@@ -11,7 +11,7 @@ export type Session = Readonly<{
   authorizationVersion: string;
   csrf: string;
   expiresAt: string;
-  accounts: readonly [Account, ...Account[]];
+  accounts: readonly Account[];
   grants: readonly string[];
   tradingLead: boolean;
 }>;
@@ -95,13 +95,13 @@ export function decodeSession(body: string): Session {
     Array.isArray(grants) && grants.every(validID) && new Set(grants).size === grants.length,
   );
   requireValid(Array.isArray(value.accounts));
-  const [first, ...rest] = value.accounts.map(account);
-  requireValid(!!first && new Set([first, ...rest].map((row) => row.id)).size === rest.length + 1);
+  const accounts = value.accounts.map(account);
+  const first = accounts[0];
+  requireValid(new Set(accounts.map((row) => row.id)).size === accounts.length);
   requireValid(typeof id === "string");
   if (role === "customer" || role === "platform-reader")
-    requireValid(!rest.length && !first.internal && first.id === id);
-  else requireValid(id === "");
-  const accounts: Session["accounts"] = [first, ...rest];
+    requireValid(!!first && accounts.length === 1 && !first.internal && first.id === id);
+  else requireValid(id === "" && (role !== "dealer" || !!first));
   return Object.freeze({
     organization,
     principal,

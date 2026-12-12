@@ -19,6 +19,13 @@ const wire = JSON.stringify;
 test("会话只允许五种角色，客户只对应唯一外部账户，员工不指定默认交易对象", () => {
   for (const role of ["customer", "platform-reader"])
     expect(decodeSession(wire({ ...sample, role })).account).toBe("ACC-1");
+  for (const role of ["operator", "ops-reader"]) {
+    const profile = { ...sample, role, account: "", accounts: [], grants: ["CONFIG_READ"] };
+    expect(decodeSession(wire(profile))).toEqual(profile);
+  }
+  expect(() =>
+    decodeSession(wire({ ...sample, role: "dealer", account: "", accounts: [] })),
+  ).toThrow();
   for (const role of ["operator", "ops-reader", "dealer"]) {
     const value = {
       ...sample,

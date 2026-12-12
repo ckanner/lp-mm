@@ -103,6 +103,8 @@ CASES = [
     ('packages/session/src/identity.ts', 'previous.principal !== user.principal', 'false', 'packages/session/test/unit/identity.test.ts', '续期不能变更主体'),
     ('packages/session/src/identity.ts', 'if (error instanceof SignInRequired) revoke();', 'if (false) revoke();', 'packages/session/test/unit/identity.test.ts', '临期和撤权'),
     ('packages/contracts/src/session.ts', 'first.id === id', 'true', 'packages/contracts/test/unit/session.test.ts', '会话字段'),
+    ('packages/contracts/src/session.ts', 'role !== "dealer" || !!first', '!!first', 'packages/contracts/test/unit/session.test.ts', '会话只允许五种角色'),
+    ('packages/contracts/src/session.ts', 'role !== "dealer" || !!first', 'true', 'packages/contracts/test/unit/session.test.ts', '会话只允许五种角色'),
     ('packages/contracts/src/session.ts', '[AEIMQUYcgkosw048]', '[A-Za-z0-9_-]', 'packages/contracts/test/unit/session.test.ts', '会话字段'),
     ('packages/contracts/src/session.ts', 'new Set(grants).size === grants.length', 'true', 'packages/contracts/test/unit/session.test.ts', '会话字段'),
     ('packages/session/src/AccessGate.tsx', 'if (pending.current) return;', 'if (false) return;', 'packages/session/test/unit/accessGate.test.tsx', '退出操作互斥'),

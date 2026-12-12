@@ -16,7 +16,7 @@ for (const app of ["platform", "ops"] as const) {
         authorizationVersion: "3",
         account: app === "platform" ? "AC1" : "",
         role: app === "platform" ? "platform-reader" : "ops-reader",
-        accounts: [{ id: "AC1", name: "测试授权账户", internal: false }],
+        accounts: app === "ops" ? [] : [{ id: "AC1", name: "测试授权账户", internal: false }],
         expiresAt: new Date(Date.now() + 600000).toISOString(),
         grants: [],
         tradingLead: false,
