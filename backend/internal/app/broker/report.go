@@ -145,6 +145,17 @@ type Prior struct {
 	Claimed                     time.Time
 }
 
+// The replay profile carries AvgPx (6) to 18 places, ties to even.
+// Compare only once at that scale. Never reconstruct cash from AvgPx:
+// authoritative value and fees are the sum of the exact individual fills.
+func matchesAverage(value, quantity, reported amount.Decimal) bool {
+	if quantity.Sign() == 0 {
+		return value.Sign() == 0 && reported.Sign() == 0
+	}
+	expected, err := value.Div(quantity, 18, amount.HalfEven)
+	return err == nil && expected == reported
+}
+
 func (r Report) Resolve(p Prior) (venue.Fill, bool) {
 	if r.Order != p.Order || r.At.Before(p.Claimed) || p.Remote != "" && r.OrderID != p.Remote ||
 		p.State.Terminal() && r.State != p.State || r.State == venue.Rejected && p.State != venue.Unknown && (r.Type != "I" || p.State != venue.Rejected) {
@@ -154,8 +165,7 @@ func (r Report) Resolve(p Prior) (venue.Fill, bool) {
 	value, _ := r.Last.Mul(r.Price)
 	value, _ = value.Add(p.Value)
 	fees, _ := p.Fees.Add(r.Fee)
-	expected, _ := sum.Mul(r.Average)
-	if sum != r.Filled || value != expected || fees.Cmp(p.FeeCap) > 0 ||
+	if sum != r.Filled || !matchesAverage(value, sum, r.Average) || fees.Cmp(p.FeeCap) > 0 ||
 		r.Type == "I" && r.State != p.State && r.State != venue.Accepted {
 		return venue.Fill{}, false
 	}

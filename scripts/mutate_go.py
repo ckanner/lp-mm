@@ -363,6 +363,8 @@ if __name__ == "__main__":
         ('internal/app/broker', 'profile.go', 'target, _ = l.Price.Add(r.FeePerBase)', 'target, _ = l.Price.Sub(r.FeePerBase)', 'TestProtectedLimitsBothSides'),
         ('internal/app/broker', 'profile.go', 'd.At.Before(b.ValidUntil)', '!d.At.After(b.ValidUntil)', 'TestProtectedLimitsBothSides'),
         ('internal/app/broker', 'profile.go', 'x.Used.Cmp(x.Deposit) <= 0', 'true', 'TestAccountAndAuthority'),
+        ('internal/app/broker', 'report.go', 'value.Div(quantity, 18, amount.HalfEven)', 'value.Div(quantity, 18, amount.Floor)', 'TestAveragePriceRounding'),
+        ('internal/app/broker', 'report.go', 'err == nil && expected == reported', 'err == nil || expected == reported', 'TestAveragePriceRounding'),
         ('internal/app/broker', 'report.go', 'fees.Cmp(p.FeeCap) > 0', 'fees.Cmp(p.FeeCap) > 1', 'TestReportValidationAndAmount'),
         ('internal/app/broker', 'report.go', 'r.At.Before(p.Claimed)', 'false', 'TestReportValidationAndAmount'),
         ('internal/app/broker', 'report.go', 'r.Order.Key.Pair, string(r.Order.Side)', '"", string(r.Order.Side)', 'TestReportValidationAndAmount'),

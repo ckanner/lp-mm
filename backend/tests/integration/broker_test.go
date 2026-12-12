@@ -228,8 +228,11 @@ func (b *brokerTrial) submit() {
 }
 func (b *brokerTrial) exec(seq int, id, typ, state, leaves, cum, last, fee string, at time.Time, replay bool) string {
 	b.t.Helper()
+	return b.fillPrice(seq, id, typ, state, leaves, cum, last, fee, at, replay, b.price, b.price)
+}
+func (b *brokerTrial) fillPrice(seq int, id, typ, state, leaves, cum, last, fee string, at time.Time, replay bool, price, avg string) string {
+	b.t.Helper()
 	stamp := at.Format(brokerStamp)
-	avg := b.price
 	if cum == "0" {
 		avg = "0"
 	}
@@ -239,7 +242,7 @@ func (b *brokerTrial) exec(seq int, id, typ, state, leaves, cum, last, fee strin
 	}
 	side += fmt.Sprintf("1=%s|55=%s|460=4|54=%s|38=1000|40=2|44=%s|15=EUR|59=3|", b.a.Alias, b.a.Pair, b.side, b.price)
 	if typ == "F" {
-		side += "32=" + last + "|31=" + b.price + "|"
+		side += "32=" + last + "|31=" + price + "|"
 	}
 	side += fmt.Sprintf("151=%s|14=%s|6=%s|75=%s|60=%s|", leaves, cum, avg, at.Format("20060102"), stamp)
 	if typ == "F" {
@@ -654,4 +657,24 @@ func TestBrokerEvidenceAndRollback(t *testing.T) {
 func runBrokerBypass(ctx context.Context, b *brokerTrial) error {
 	_, err := b.d.a.Exec(ctx, "UPDATE venue_orders SET state='REJECTED',external_id='unverified'")
 	return err
+}
+
+func TestBrokerRecurringAverage(t *testing.T) {
+	b := newBroker(t, "1")
+	b.submit()
+	b.apply(b.fillPrice(2, "Q1", "F", "1", "600", "400", "400", "0.04", brokerNow(), false, "1.12", "1.12"))
+	at := brokerNow()
+	b.apply(b.fillPrice(3, "Q2", "F", "1", "300", "700", "300", "0.03", at, false, "1.121", "1.120428571428571429"))
+	b.apply(b.fillPrice(3, "Q2", "F", "1", "300", "700", "300", "0.03", at, true, "1.121", "1.120428571428571429"))
+	expect(t, b.d.b, `(SELECT state='PARTIAL' AND filled=700 FROM venue_orders)
+ AND (SELECT count(*)=2 AND sum(quantity*price)=784.30 FROM venue_fills)
+ AND (SELECT count(*)=2 FROM journals WHERE purpose='broker')
+ AND (SELECT sum(fee)=0.07 FROM hedge_fill_costs)
+ AND (SELECT credit=300 FROM fx_broker_holds)
+ AND (SELECT NOT review FROM fx_trade_heads)`)
+	b.apply(b.fillPrice(4, "Q3", "F", "2", "0", "1000", "300", "0.03", brokerNow(), false, "1.121", "1.1206"))
+	expect(t, b.d.b, `(SELECT count(*)=3 AND sum(quantity*price)=1120.60 FROM venue_fills)
+ AND (SELECT state='FILLED' AND filled=1000 FROM venue_orders)
+ AND (SELECT count(*)=3 FROM journals WHERE purpose='broker')
+ AND NOT EXISTS(SELECT FROM fx_broker_holds)`)
 }

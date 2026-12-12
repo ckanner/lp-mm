@@ -46,7 +46,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
     TestOpsAccessIsolation TestOpsConsoleTLS \
     TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
-    TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do
+    TestBrokerRecurringAverage TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

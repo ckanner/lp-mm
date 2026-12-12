@@ -187,3 +187,42 @@ func TestBrokerCapacity(t *testing.T) {
 		t.Fatal("credit or margin")
 	}
 }
+
+func TestAveragePriceRounding(t *testing.T) {
+	s := session()
+	r := report(s)
+	p := Prior{Order: r.Order, Claimed: at, State: venue.Partial, Filled: n("400"), Value: n("448"), Fees: n("0.04"), FeeCap: n("0.1")}
+	r.ExecID, r.Price, r.Filled, r.Last, r.Leaves, r.Fee = "E2", n("1.121"), n("700"), n("300"), n("300"), n("0.03")
+	r.Average = n("1.120428571428571429")
+	fill, ok := r.Resolve(p)
+	if !r.Valid(s) || !ok || fill.Quantity != n("300") || fill.Price != n("1.121") {
+		t.Fatal("rounded average rejected", fill)
+	}
+	for _, bad := range []string{"1.120428571428571428", "1.12042857142857143", "1.12"} {
+		changed := r
+		changed.Average = n(bad)
+		if _, ok := changed.Resolve(p); ok {
+			t.Fatal("incorrect avg accepted", bad)
+		}
+	}
+	r.Type, r.ExecID, r.Last, r.Price, r.Fee = "I", "0", n("0"), n("0"), n("0")
+	p.Filled, p.Value, p.Fees = r.Filled, n("784.30"), n("0.07")
+	if _, ok = r.Resolve(p); !ok {
+		t.Fatal("status ignored prior amount")
+	}
+	r.Filled, r.Leaves, p.Filled, p.Value = n("0"), n("1000"), n("0"), n("0")
+	r.Type, r.State, r.Average = "0", venue.Accepted, n("0")
+	if _, ok = r.Resolve(p); !ok {
+		t.Fatal("empty ACK")
+	}
+	p.Value = n("1")
+	if _, ok = r.Resolve(p); ok {
+		t.Fatal("empty ACK hid value")
+	}
+	// Ties use round-to-nearest-even, never always up or down.
+	for _, pair := range [][2]string{{"1.000000000000000001", "0.5"}, {"1.000000000000000003", "0.500000000000000002"}} {
+		if !matchesAverage(n(pair[0]), n("2"), n(pair[1])) {
+			t.Fatal(pair)
+		}
+	}
+}
