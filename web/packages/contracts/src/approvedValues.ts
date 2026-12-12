@@ -53,7 +53,7 @@ function exact(input: string) {
   return BigInt(integer + decimals.padEnd(18, "0"));
 }
 
-function selection(input: unknown) {
+export function selection(input: unknown) {
   requireShape(!!input && typeof input === "object");
   if (Object.hasOwn(input, "tiers")) {
     const data = template(input);

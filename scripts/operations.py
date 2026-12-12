@@ -11,6 +11,7 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    **{f"record.{kind}": "RuleHistory" for kind in ("QUOTE_TEMPLATE", "SCHEDULE", "RATING", "LEGACY_UNAVAILABLE")},
     **{f"approved.{kind}": "RulePage" for kind in ("QUOTE_TEMPLATE", "SCHEDULE", "RATING")},
     "history.cash": "CashPage", "history.receipt": "Receipt",
     **{f"history.{n}": "Obligation" for n in range(3)},
@@ -77,6 +78,7 @@ READ = {
     "ActivePairPage": ("按客户与主体查看在用币对和依赖", BOARD + " + REGISTRY_READ"),
     "VenuePage": ("场所账户与行情状态", BOARD + " + REGISTRY_READ"),
     "RulePage": ("查看全量参数、在用值和授权选项", BOARD),
+    "RuleHistory": ("按原经办人、申请号和资源号查看一次已生效的配置，旧件无完整快照时不填明细", BOARD + " + AUDIT_READ"),
     "DictionaryPage": ("查法人、场所、币种与收付通道", REGISTRY),
     "AccountPage": ("查授权范围内的账本账户", REGISTRY),
     "Account": ("按维度预览账本账户，不写库", REGISTRY + " + ACCOUNT_MANAGE"),
@@ -130,6 +132,7 @@ ERRORS = {
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
 ENUMS = {
+    "RuleHistory.status": ["RECORDED", "LEGACY_UNAVAILABLE"],
     "InspectionFinding.severity": ["RED", "YELLOW"],
     "DictionaryChange.action": ["CREATE", "RENAME", "DISABLE"],
     "DictionaryChange.kind": ["ENTITY", "VENUE", "CURRENCY", "CHANNEL"],
@@ -184,6 +187,9 @@ def approved_models():
     for name, fields in expected.items():
         require(re.findall(r'json:"([A-Za-z]+)', raw[name]) == fields.split(), "changed approved fields " + name)
     require("*Schedule" in raw["Selection"], "missing embedded schedule")
+    applied = "kind resourceId party subject pair venue instrument account boardBefore boardAfter sourceBefore sourceAfter detailFingerprint current selected"
+    require(re.findall(r'json:"([A-Za-z]+)', raw["AppliedRule"]) == applied.split(), "changed historical rule projection")
+    require(len(re.findall(r'\bSelection\s+', raw["AppliedRule"])) == 2, "historical parameter types")
 
     def fields(**items):
         return {"type": "object", "additionalProperties": False, "properties": items, "required": list(items)}
@@ -204,7 +210,29 @@ def approved_models():
     instant = {"type": "string", "format": "date-time", "pattern": STAMP.replace("{3}", "{6}")}
     levels = ref("PolicyTier")
     windows = array(ref("PolicyWindow"))
+
+    def history(kind, before, after):
+        # History has *one* applied option and no editable alternatives.
+        rev = {"type": "string", "pattern": r"^[1-9][0-9]{0,18}$"}
+        account = {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"}
+        pair = {"type": "string", "pattern": r"^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$"}
+        empty = {"const": ""}
+        venue = kind == "SCHEDULE"
+        policy = kind == "QUOTE_TEMPLATE"
+        return fields(
+            kind={"const": kind}, resourceId={"type": "string", "pattern": "^" + kind + r"-[0-9a-f]{24}$"},
+            party=empty if venue else account, subject=account if policy else empty, pair=pair if policy else empty,
+            venue=account if venue else empty, instrument=pair if venue else empty, account=account if venue else empty,
+            boardBefore=rev, boardAfter=rev, sourceBefore=empty if venue else rev, sourceAfter=empty if venue else rev,
+            detailFingerprint=FINGERPRINT, current=ref(before), selected=ref(after),
+        )
     return {
+        "AppliedRule": {
+            "oneOf": [history("QUOTE_TEMPLATE", "CurrentTemplate", "ApprovedTemplate"),
+                      history("RATING", "CurrentRating", "ApprovedRating"),
+                      history("SCHEDULE", "PolicySchedule", "PolicySchedule")],
+            "description": "本次总表和独立来源的相邻版本。场所时段只使用总版。只能返回当时的原值和实际选择。",
+        },
         "PolicyTier": fields(through=positive, extraBps={**decimal, "pattern": r"^(?![0-9]{5})" + decimal["pattern"][1:]}),
         "CurrentTemplate": fields(value={"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$"},
                                   tiers=array(levels, 1, 5)),
@@ -230,6 +258,9 @@ def approved_models():
 
 
 def field_type(model, name, go):
+    if model == "RuleHistory" and name == "detail":
+        require(go == "policyboard.AppliedRule", "invalid historical rule selection")
+        return ref("AppliedRule")
     if model == "RuleChange" and name == "detailFingerprint":
         require(go == "string", "invalid detail fingerprint")
         return {**FINGERPRINT, "description": "模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。"}
@@ -417,6 +448,12 @@ def schemas():
                     "reference": {"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$"},
                 }},
             })
+        if model == "RuleHistory":
+            result[model].update({
+                "if": {"properties": {"status": {"const": "RECORDED"}}},
+                "then": {"required": ["detail"]},
+                "else": {"not": {"required": ["detail"]}},
+            })
         if model == "RuleChange":
             result[model].update({
                 "if": {"properties": {"resourceId": {"type": "string", "pattern": PROFILE_KEY}}},
@@ -466,6 +503,8 @@ def routes():
             prop = {"type": "string", "pattern": ID}
             if name == "limit":
                 prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements") else 100, "default": 50}
+            elif name == "resourceId" and kind == "rule-history":
+                prop = {"type": "string", "pattern": PROFILE_KEY}
             elif name == "cursor" and kind == "journal":
                 prop = LINK_CURSOR
             elif name == "cursor":
@@ -607,7 +646,8 @@ def main():
     examples.update({f"history.{n}": body for n, body in enumerate(history.pop("pages"))})
     examples.update({"history." + name: body for name, body in history.items()})
     for prefix, fixture in (("movement", "movements"), ("outbound", "payment-registry"),
-                            ("batch", "reconciliation-pages"), ("approved", "rule-details")):
+                            ("batch", "reconciliation-pages"), ("approved", "rule-details"),
+                            ("record", "rule-history")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
         examples.update({prefix + "." + k: v for k, v in data.items()})
     examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])

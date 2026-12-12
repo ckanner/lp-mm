@@ -36,6 +36,14 @@ func TestOperationsBrowserContract(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
+	var history map[string]json.RawMessage
+	historyRaw, err := os.ReadFile("../../../../web/test/fixtures/rule-history.json")
+	if err != nil || json.Unmarshal(historyRaw, &history) != nil || len(history) != 4 {
+		t.Fatal("rule history fixtures")
+	}
+	for k, body := range history {
+		examples["record."+k] = body
+	}
 	check, err := os.ReadFile("../../../../web/test/fixtures/checkup.json")
 	if err != nil {
 		t.Fatal(err)
@@ -51,30 +59,34 @@ func TestOperationsBrowserContract(t *testing.T) {
 		delete(examples, k)
 	}
 	models := map[string]any{
-		"SCHEDULE":          &board.Page{Items: &[]board.Rule{}},
-		"RATING":            &board.Page{Items: &[]board.Rule{}},
-		"QUOTE_TEMPLATE":    &board.Page{Items: &[]board.Rule{}},
-		"missingObligation": &reconboard.Line{},
-		"difference":        &reconboard.Page{},
-		"full":              &reconboard.Page{},
-		"matchedZero":       &reconboard.Page{},
-		"missing":           &reconboard.Page{},
-		"unmapped":          &reconboard.Page{},
-		"reopened":          &reconboard.Page{},
-		"verified":          &reconboard.Page{},
-		"journals":          &books.JournalPage{},
-		"journal":           &books.Journal{},
-		"cashJournal":       &books.Journal{},
-		"first":             &books.Journal{},
-		"last":              &books.Journal{},
-		"balances":          &books.BalancePage{},
-		"settlementPartial": &books.BalancePage{},
-		"settlement":        &books.BalancePage{},
-		"fees":              &books.BalancePage{},
-		"balanceExport":     &BalanceExport{},
-		"bankEntry":         &reconboard.BankEntry{},
-		"verification":      &reconboard.Verification{},
-		"active-pairs":      &board.Page{Items: &[]board.Pair{}}, "rules": &board.Page{Items: &[]board.Rule{}}, "venue-status": &board.Page{Items: &[]board.Venue{}},
+		"record.SCHEDULE":           &RuleHistory{},
+		"record.RATING":             &RuleHistory{},
+		"record.QUOTE_TEMPLATE":     &RuleHistory{},
+		"record.LEGACY_UNAVAILABLE": &RuleHistory{},
+		"SCHEDULE":                  &board.Page{Items: &[]board.Rule{}},
+		"RATING":                    &board.Page{Items: &[]board.Rule{}},
+		"QUOTE_TEMPLATE":            &board.Page{Items: &[]board.Rule{}},
+		"missingObligation":         &reconboard.Line{},
+		"difference":                &reconboard.Page{},
+		"full":                      &reconboard.Page{},
+		"matchedZero":               &reconboard.Page{},
+		"missing":                   &reconboard.Page{},
+		"unmapped":                  &reconboard.Page{},
+		"reopened":                  &reconboard.Page{},
+		"verified":                  &reconboard.Page{},
+		"journals":                  &books.JournalPage{},
+		"journal":                   &books.Journal{},
+		"cashJournal":               &books.Journal{},
+		"first":                     &books.Journal{},
+		"last":                      &books.Journal{},
+		"balances":                  &books.BalancePage{},
+		"settlementPartial":         &books.BalancePage{},
+		"settlement":                &books.BalancePage{},
+		"fees":                      &books.BalancePage{},
+		"balanceExport":             &BalanceExport{},
+		"bankEntry":                 &reconboard.BankEntry{},
+		"verification":              &reconboard.Verification{},
+		"active-pairs":              &board.Page{Items: &[]board.Pair{}}, "rules": &board.Page{Items: &[]board.Rule{}}, "venue-status": &board.Page{Items: &[]board.Venue{}},
 		"checkup": &checkup.Report{}, "ruleChange": &board.Change{}, "halt": &board.Halt{}, "restore": &board.Restore{}, "resume": &board.Resume{},
 		"dictionaries": &registry.Page{Items: &[]registry.Dictionary{}}, "externals": &registry.Page{Items: &[]registry.External{}}, "accounts": &registry.Page{Items: &[]registry.Account{}}, "recipients": &registry.Page{Items: &[]registry.Recipient{}},
 		"dictionaryChange": &registry.DictionaryChange{}, "accountChange": &registry.AccountChange{}, "externalChange": &registry.ExternalChange{}, "recipientChange": &registry.RecipientChange{}, "reveal": &registry.Reveal{},

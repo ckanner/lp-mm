@@ -109,6 +109,9 @@ func TestOpsListener(t *testing.T) {
 				path += "?" + pair[1]
 			}
 		}
+		if route.resource == "rule-history" {
+			path += "&actor=finance&resourceId=rule"
+		}
 		if route.method == "GET" {
 			call("GET", path, "", 200)
 			if in.Query.Resource != route.resource || in.Command != nil {
@@ -158,6 +161,14 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(in)
 	}
 	call("GET", "/ops/v1/traces/trade.7", "", 200)
+	const historyPath = "/ops/v1/rule-history?"
+	call("GET", historyPath+"operationId=action&actor=lead&resourceId=field", "", 200)
+	if in.Query != (ops.Query{Resource: "rule-history", ID: "action", Actor: "lead", ResourceID: "field"}) || in.Command != nil {
+		t.Fatal(in)
+	}
+	for _, invalid := range []string{"actor=lead&resourceId=field", "operationId=action&resourceId=field", "operationId=action&actor=lead", "operationId=action&actor=lead&resourceId=field&actor=other", "operationId=action&actor=lead&resourceId=field&entity=other", "operationId=action&actor=lead&resourceId=field&cursor=x"} {
+		call("GET", historyPath+invalid, "", 400)
+	}
 	call("GET", "/ops/v1/audit-log?scope=configuration&actor=staff&action=LOGIN&resourceId=admin&from=a&until=b", "", 200)
 	if in.Query.Scope != "configuration" || in.Query.Actor != "staff" || in.Query.Action != "LOGIN" || in.Query.ResourceID != "admin" || in.Query.From != "a" || in.Query.Until != "b" {
 		t.Fatal(in)
@@ -248,6 +259,15 @@ func TestOpsListener(t *testing.T) {
 	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "INVALID_CONFIG": 422} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
+	}
+	fail = &ops.Failure{Code: "REPORT_TOO_LARGE", OperationID: "edit-one"}
+	denied := browserCall(h, b, "POST", "/ops/v1/rules", string(examples["ruleChange"]), "Cookie", cookie, "X-CSRF-Token", tk.CSRF())
+	var problem struct {
+		ops.Failure
+		RequestID string `json:"requestId"`
+	}
+	if denied.Code != 422 || json.Unmarshal(denied.Body.Bytes(), &problem) != nil || problem.RequestID == "" || problem.Code != "REPORT_TOO_LARGE" || problem.OperationID != "edit-one" {
+		t.Fatal("unbound rejection", denied.Code, problem)
 	}
 	fail = errors.New("hidden")
 	call("GET", "/ops/v1/risk", "", 503)

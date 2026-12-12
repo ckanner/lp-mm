@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -123,6 +125,8 @@ func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
 
 type opResult struct {
 	ops.Receipt
+	changedUS               int64
+	history                 *board.AppliedRule
 	party, subject, account string
 	global                  bool
 }
@@ -269,7 +273,9 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 			return Result{}, e
 		}
 		a := result.Audit
-		a.Actor, a.Reason, a.OperationID, a.EffectiveAt = s.Actor, m.reason, id, opStamp(v.StartedUs)
+		// Admission precedes the policy lock. Record the board's own clock
+		// whenever the operation published a new configuration.
+		a.Actor, a.Reason, a.OperationID, a.EffectiveAt = s.Actor, m.reason, id, opStamp(cmp.Or(result.changedUS, v.StartedUs))
 		result.OperationID = id
 		if result.Status == "" {
 			result.Status = "APPLIED"
@@ -282,7 +288,10 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 				return Result{}, err
 			}
 		}
-		payload, _ := json.Marshal(result.Receipt)
+		payload, e := result.encode(s.Entity, m)
+		if e != nil {
+			return Result{}, e
+		}
 		e = f.q.SaveOperation(ctx, db.SaveOperationParams{EntityID: s.Entity, CommandID: v.ID, Party: result.party, SubjectID: result.subject, AccountKey: result.account, GlobalAccess: result.global, Receipt: payload})
 		r = result.Receipt
 		return Result{ID: v.ID}, e
@@ -332,6 +341,8 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	}
 	var data any
 	switch q.Resource {
+	case "rule-history":
+		data, e = f.ruleHistory(ctx, s, q)
 	case "context", "health", "staff", "audit-log":
 		data, e = f.readSystem(ctx, s, q, c, size)
 	case "operations", "audit":

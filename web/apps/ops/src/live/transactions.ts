@@ -523,7 +523,16 @@ export function transactions(
             pointer,
             note: "旧登记已关闭，只能按原操作号查询。请勿换号或重试登记。",
           };
-        const message = refusals.get(`${reply.status}:${issue.code}`);
+        // The archive limit rejects the original write before it can commit.
+        // This error also exists on read paths, which never release a pointer.
+        const message =
+          reply.status === 422 &&
+          issue.code === "REPORT_TOO_LARGE" &&
+          command?.kind === "rule" &&
+          command.row.detail &&
+          issue.operationId === pointer.operationId
+            ? "变更记录过长，未保存。请精简原因或请审批人核对模板，再重新确认。"
+            : refusals.get(`${reply.status}:${issue.code}`);
         if (
           !command ||
           !message ||

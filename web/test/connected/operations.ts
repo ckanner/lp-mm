@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import type * as api from "../../packages/contracts/src/operations";
+import { ruleHistory, rules } from "../../packages/contracts/src/policyboard";
 import movementCases from "../fixtures/movements.json" with { type: "json" };
 import { button, forbidden, journey, press, response, select, text, wrap } from "./browser";
 import type { Fixture } from "./fixture";
@@ -54,6 +55,51 @@ async function submit(page: Page, path: string, title: string, reason: string) {
   }, id);
   expect(stored).toEqual(receipt);
   return { input, receipt };
+}
+const pauseReason = "核验场所暂停的审批快照";
+async function scheduleRecord(page: Page) {
+  const log = await response(page, base + "/audit-log", "GET", () => press(page, "配置变更记录"));
+  const records: ReturnType<typeof api.auditLog> = await log.json();
+  const row = records.items.find((item) => item.reason === pauseReason);
+  if (!row) throw Error("找不到首笔时段回执");
+  expect(row).toMatchObject({
+    actor: "finance",
+    oldValue: "normal",
+    newValue: "pause",
+    kind: "RULE_MANAGE",
+    result: "SUCCESS",
+  });
+  await page
+    .locator("details.live-record")
+    .filter({ hasText: row.operationId })
+    .locator("summary")
+    .press("Enter");
+  const reply = await response(page, base + "/rule-history", "GET", () =>
+    press(page, "查看当时参数 · 场所时段"),
+  );
+  expect(Object.fromEntries(new URL(reply.url()).searchParams)).toEqual({
+    operationId: row.operationId,
+    resourceId: row.resourceId,
+    actor: row.actor,
+  });
+  const record = ruleHistory(await reply.json());
+  expect(record.status).toBe("RECORDED");
+  expect(record.audit).toMatchObject({
+    operationId: row.operationId,
+    resourceId: row.resourceId,
+    actor: row.actor,
+    reason: pauseReason,
+    version: "4",
+  });
+  const region = page.getByRole("region", { name: "变更时参数" });
+  await expect(region.getByText("改前 · normal")).toBeVisible();
+  await expect(region.getByText("改后 · pause")).toBeVisible();
+  await expect(region.getByText("改后暂停 1")).toBeVisible();
+  await expect(region.getByText("3 → 4")).toBeVisible();
+  await expect(region.getByRole("button")).toHaveCount(0);
+  await wrap(page, 390);
+  await wrap(page, 1280);
+  return record;
 }
 async function audit(page: Page, id: string, expected: unknown) {
   await text(page, "操作号", id);
@@ -297,6 +343,43 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       await wrap(page, 390);
       await wrap(page, 1280);
     });
+    await test.step("停用再恢复同一时段，审计能核实第一次暂停的完整边界", async () => {
+      await response(page, base + "/rules", "GET", () => press(page, "开关和参数"));
+      const change = async (before: string, value: string, version: string, reason: string) => {
+        const detail = await response(page, base + "/rules", "GET", () =>
+          press(page, /场所开放与暂停时段/),
+        );
+        const row = rules(await detail.json()).items[0];
+        if (!row?.detail) throw Error("场所时段未提供已批准的值");
+        expect(row.value).toBe(before);
+        expect(row.version).toBe(version);
+        await select(page, "新值", value);
+        const { input, receipt } = await submit(page, "/rules", "参数变更", reason);
+        expect(input).toMatchObject({
+          oldValue: before,
+          value,
+          detailFingerprint: row.detail.fingerprint,
+          expectedVersion: version,
+          resourceId: row.resourceId,
+        });
+        expect(receipt).not.toHaveProperty("_ruleHistory");
+        expect(receipt).not.toHaveProperty("_ruleDigest");
+        return {
+          operationId: input.operationId,
+          current: row.detail.current,
+          selected: row.detail.options.find((entry) => entry.value === value),
+          detailFingerprint: row.detail.fingerprint,
+        };
+      };
+      const original = await change("normal", "pause", "3", pauseReason);
+      await response(page, base + "/rules", "GET", () => press(page, /清除限定编号/));
+      await change("pause", "normal", "4", "核实历史不随当前时段改变");
+      expect(count("/rules")).toBe(3);
+      const first = await scheduleRecord(page);
+      const { operationId, ...frozen } = original;
+      expect(first.audit.operationId).toBe(operationId);
+      expect(first.detail).toMatchObject(frozen);
+    });
     await test.step("开通预绑定职员，查审计及脱敏健康状态", async () => {
       const staff = await response(page, `${base}/staff`, "GET", () =>
         press(page, "内部用户和角色"),
@@ -512,6 +595,9 @@ export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
       credit = contains(await catalogue(page, "对手方管理", "parties"), fixture.party);
       expect(credit.value).toMatch(/^199999(?:\.0+)?$/);
       await expect(button(page, "复核变更")).toHaveCount(0);
+    });
+    await test.step("独立只读人员核同一经办人的历史快照", async () => {
+      await scheduleRecord(page);
     });
     await test.step("内部只读无法管理职员或查看详细诊断", async () => {
       await press(page, "系统健康");

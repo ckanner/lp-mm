@@ -214,6 +214,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		if v.Value == x.Value || !slices.Contains(v.Options, x.Value) {
 			return board.Result{}, opInvalid()
 		}
+		var sourceAfter int64
 		updated := b.Profile.Revision + 1
 		if v.target != nil {
 			*v.target = x.Value
@@ -231,6 +232,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 			if e != nil {
 				return board.Result{}, e
 			}
+			sourceAfter = result.ID
 			if legacy {
 				updated = result.ID
 			}
@@ -245,6 +247,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 			return board.Result{}, e
 		}
 		return board.Result{Section: v.Section, ResourceID: v.ResourceID, Party: v.Party, Subject: v.Subject, AccountKey: v.Account, Global: v.Party == "",
+			ChangedUS: b.at, History: v.appliedRule(x.Value, updated, sourceAfter),
 			OldValue: v.Value, NewValue: x.Value, Currency: v.Unit, Version: opNumber(updated)}, nil
 	}
 	return board.Result{}, opMissing()

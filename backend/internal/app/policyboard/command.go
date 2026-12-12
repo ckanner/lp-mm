@@ -71,6 +71,8 @@ func (p Prepared) Position() int64     { return p.position }
 func (p Prepared) Command() Command    { return p.command }
 
 type Result struct {
+	ChangedUS                                                                              int64        `json:"-"`
+	History                                                                                *AppliedRule `json:"-"`
 	Section, ResourceID, OldValue, NewValue, Version, Currency, Party, AccountKey, Subject string
 	Global                                                                                 bool
 }

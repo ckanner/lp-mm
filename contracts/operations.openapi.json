@@ -406,6 +406,238 @@
         ],
         "type": "object"
       },
+      "AppliedRule": {
+        "description": "本次总表和独立来源的相邻版本。场所时段只使用总版。只能返回当时的原值和实际选择。",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "const": ""
+              },
+              "boardAfter": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "boardBefore": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "current": {
+                "$ref": "#/components/schemas/CurrentTemplate"
+              },
+              "detailFingerprint": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "instrument": {
+                "const": ""
+              },
+              "kind": {
+                "const": "QUOTE_TEMPLATE"
+              },
+              "pair": {
+                "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+                "type": "string"
+              },
+              "party": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string"
+              },
+              "resourceId": {
+                "pattern": "^QUOTE_TEMPLATE-[0-9a-f]{24}$",
+                "type": "string"
+              },
+              "selected": {
+                "$ref": "#/components/schemas/ApprovedTemplate"
+              },
+              "sourceAfter": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "sourceBefore": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "subject": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string"
+              },
+              "venue": {
+                "const": ""
+              }
+            },
+            "required": [
+              "kind",
+              "resourceId",
+              "party",
+              "subject",
+              "pair",
+              "venue",
+              "instrument",
+              "account",
+              "boardBefore",
+              "boardAfter",
+              "sourceBefore",
+              "sourceAfter",
+              "detailFingerprint",
+              "current",
+              "selected"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "const": ""
+              },
+              "boardAfter": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "boardBefore": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "current": {
+                "$ref": "#/components/schemas/CurrentRating"
+              },
+              "detailFingerprint": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "instrument": {
+                "const": ""
+              },
+              "kind": {
+                "const": "RATING"
+              },
+              "pair": {
+                "const": ""
+              },
+              "party": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string"
+              },
+              "resourceId": {
+                "pattern": "^RATING-[0-9a-f]{24}$",
+                "type": "string"
+              },
+              "selected": {
+                "$ref": "#/components/schemas/ApprovedRating"
+              },
+              "sourceAfter": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "sourceBefore": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "subject": {
+                "const": ""
+              },
+              "venue": {
+                "const": ""
+              }
+            },
+            "required": [
+              "kind",
+              "resourceId",
+              "party",
+              "subject",
+              "pair",
+              "venue",
+              "instrument",
+              "account",
+              "boardBefore",
+              "boardAfter",
+              "sourceBefore",
+              "sourceAfter",
+              "detailFingerprint",
+              "current",
+              "selected"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string"
+              },
+              "boardAfter": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "boardBefore": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "current": {
+                "$ref": "#/components/schemas/PolicySchedule"
+              },
+              "detailFingerprint": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "instrument": {
+                "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+                "type": "string"
+              },
+              "kind": {
+                "const": "SCHEDULE"
+              },
+              "pair": {
+                "const": ""
+              },
+              "party": {
+                "const": ""
+              },
+              "resourceId": {
+                "pattern": "^SCHEDULE-[0-9a-f]{24}$",
+                "type": "string"
+              },
+              "selected": {
+                "$ref": "#/components/schemas/PolicySchedule"
+              },
+              "sourceAfter": {
+                "const": ""
+              },
+              "sourceBefore": {
+                "const": ""
+              },
+              "subject": {
+                "const": ""
+              },
+              "venue": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "resourceId",
+              "party",
+              "subject",
+              "pair",
+              "venue",
+              "instrument",
+              "account",
+              "boardBefore",
+              "boardAfter",
+              "sourceBefore",
+              "sourceAfter",
+              "detailFingerprint",
+              "current",
+              "selected"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ApprovedRating": {
         "additionalProperties": false,
         "properties": {
@@ -2267,6 +2499,9 @@
             "type": "string"
           },
           "currentVersion": {
+            "type": "string"
+          },
+          "operationId": {
             "type": "string"
           },
           "requestId": {
@@ -4877,6 +5112,48 @@
             "$ref": "#/components/schemas/ScheduleDetail"
           }
         ]
+      },
+      "RuleHistory": {
+        "additionalProperties": false,
+        "else": {
+          "not": {
+            "required": [
+              "detail"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "RECORDED"
+            }
+          }
+        },
+        "properties": {
+          "audit": {
+            "$ref": "#/components/schemas/Audit"
+          },
+          "detail": {
+            "$ref": "#/components/schemas/AppliedRule"
+          },
+          "status": {
+            "enum": [
+              "RECORDED",
+              "LEGACY_UNAVAILABLE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "audit",
+          "status"
+        ],
+        "then": {
+          "required": [
+            "detail"
+          ]
+        },
+        "type": "object"
       },
       "RulePage": {
         "additionalProperties": false,
@@ -9024,6 +9301,78 @@
         },
         "summary": "读取风险与估值时点。仅 RECON_READ 可见对账差异。超过 100 行或字节预算时 differences 为空，differenceSummary 给出原批次和差异总数，到对应批次分页查看",
         "x-required-grant": "RISK_READ"
+      }
+    },
+    "/ops/v1/rule-history": {
+      "get": {
+        "operationId": "readRuleHistory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "operationId",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resourceId",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleHistory"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "按原经办人、申请号和资源号查看一次已生效的配置，旧件无完整快照时不填明细",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + AUDIT_READ"
       }
     },
     "/ops/v1/rules": {

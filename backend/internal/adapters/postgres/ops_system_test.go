@@ -66,7 +66,7 @@ func TestOpsSystemReads(t *testing.T) {
 	for _, bad := range [][]byte{asJSON([]staffInfo{{}}), []byte("null")} {
 		orderRun(t, []sqlStep{context, rowOf("OpsStaff", bad)}, opRead(t, s, list), ErrInvalid)
 	}
-	log := auditEvent{Address: "127.0.0.1", Section: "access", RowID: "A1", Stamp: orderUS, Kind: "LOGIN", Result: "SUCCESS"}
+	log := auditEvent{Mark: "2:3", Address: "127.0.0.1", Section: "access", RowID: "A1", Stamp: orderUS, Kind: "LOGIN", Result: "SUCCESS"}
 	query := ops.Query{Resource: "audit-log", Limit: 1, Scope: "operations", From: "2026-01-01T00:00:00.000Z"}
 	opSuccess(t, []sqlStep{context, rowOf("OpsAuditEvents", asJSON([]auditEvent{log, log}))}, opRead(t, s, query))
 	for _, bad := range [][]byte{asJSON([]auditEvent{{}}), []byte("null")} {

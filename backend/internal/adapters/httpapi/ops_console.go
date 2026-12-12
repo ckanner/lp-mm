@@ -67,6 +67,7 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/context", "context", "", "", "DeskContext"},
 	{"GET", "/ops/v1/staff", "staff", "limit cursor", "", "StaffPage"},
 	{"GET", "/ops/v1/audit-log", "audit-log", "scope! actor action resourceId from until limit cursor", "", "AuditLog"},
+	{"GET", "/ops/v1/rule-history", "rule-history", "operationId! actor! resourceId!", "", "RuleHistory"},
 	{"GET", "/ops/v1/health", "health", "", "", "HealthSnapshot"},
 	{"POST", "/ops/v1/staff", "", "", "StaffChange", "Receipt"},
 	{"GET", "/ops/v1/catalogue", "catalogue", "section! limit cursor", "", "Catalogue"},

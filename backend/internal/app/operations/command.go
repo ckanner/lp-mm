@@ -40,6 +40,7 @@ type Query struct {
 	Limit                                                                              int32
 }
 type Failure struct {
+	OperationID    string `json:"operationId,omitempty"`
 	Code           string `json:"code"`
 	CurrentVersion string `json:"currentVersion"`
 }

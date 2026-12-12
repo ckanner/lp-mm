@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/reportpage"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
@@ -111,6 +112,7 @@ func (f *Facts) changeStaff(ctx context.Context, r id.Request, s ops.Operator, c
 }
 
 type auditEvent struct {
+	Mark                                          string
 	Stamp                                         int64
 	RowID                                         string `json:"row_id"`
 	OperationID                                   string `json:"operation_id"`
@@ -148,17 +150,27 @@ func (f *Facts) logPage(ctx context.Context, s ops.Operator, q ops.Query, c opCu
 	if json.Unmarshal(rows, &records) != nil || records == nil {
 		return ops.AuditLog{}, ErrInvalid
 	}
+	// Recheck the cut in the same statement that produced this page. A
+	// continuation was only offered when at least one further row existed.
+	if c.Last != "" && (len(records) == 0 || c.Mark != records[0].Mark) {
+		return ops.AuditLog{}, opError("VERSION_CONFLICT")
+	}
 	page := ops.AuditLog{AsOf: opStamp(c.Cut), Items: []ops.LogEntry{}}
-	for i, x := range records {
-		if i == int(limit) {
-			page.NextCursor = c.encode()
-			break
-		}
-		if x.Address == "" || x.Section == "" || x.Kind == "" || x.Result == "" || x.Stamp <= 0 || !id.ValidID(x.RowID) {
+	for _, x := range records[:min(len(records), int(limit))] {
+		if x.Mark == "" || x.Address == "" || x.Section == "" || x.Kind == "" || x.Result == "" || x.Stamp <= 0 || !id.ValidID(x.RowID) {
 			return ops.AuditLog{}, ErrInvalid
 		}
 		page.Items = append(page.Items, ops.LogEntry{OperationID: x.OperationID, Actor: x.Actor, Address: x.Address, Section: x.Section, Kind: x.Kind, ResourceID: x.ResourceID, OldValue: x.OldValue, NewValue: x.NewValue, At: opStamp(x.Stamp), Result: x.Result, Reason: x.Reason})
-		c.Last, c.At = x.RowID, x.Stamp
+	}
+	n, ok := reportpage.Fit(page.Items)
+	if !ok {
+		return ops.AuditLog{}, opError("REPORT_TOO_LARGE")
+	}
+	page.Items = page.Items[:n]
+	if n < len(records) {
+		last := records[n-1]
+		c.Last, c.At, c.Mark = last.RowID, last.Stamp, last.Mark
+		page.NextCursor = c.encode()
 	}
 	return page, nil
 }

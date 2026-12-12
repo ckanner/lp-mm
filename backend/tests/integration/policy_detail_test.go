@@ -212,6 +212,13 @@ func TestPolicyReceiptUpgrade(t *testing.T) {
 	requireOK(t, d.importPolicy(t, d.approval))
 	sameReceipt(t, approved, opsDo(t, d.database, d.op, command, ""))
 	sameReceipt(t, approved, opsGet(t, d.database, d.op, ops.Query{Resource: "operations", ID: command.OperationID}, "").(ops.Receipt))
+	auditor := d.op
+	auditor.Actor, auditor.Role, auditor.TradingLead = "reader", "ops-reader", false
+	auditor.Grants = []string{"OPS_CONTEXT", "AUDIT_READ", "CONFIG_READ"}
+	legacy := opsGet(t, d.database, auditor, ops.Query{Resource: "rule-history", Actor: d.op.Actor, ID: command.OperationID, ResourceID: id}, "").(ops.RuleHistory)
+	if legacy.Status != "LEGACY_UNAVAILABLE" || legacy.Detail != nil || legacy.Audit != *approved.Audit {
+		t.Fatal("inferred a historical template from today's references", legacy)
+	}
 	old := opsChoice(t, d.database, d.op, "prices", "QUOTE_TEMPLATE")
 	if old.Editable || old.Value != "small" {
 		t.Fatal("unreviewed managed command enabled")
