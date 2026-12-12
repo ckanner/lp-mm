@@ -1,0 +1,155 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/hertz/pkg/app/server"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+)
+
+func TestOpsListener(t *testing.T) {
+	b := browserFor(id.Operations)
+	h := Operations(inertListener{})
+	o := OpsConsole{Browser: b}
+	if o.Bind(h) != id.ErrInvalid {
+		t.Fatal("missing runner")
+	}
+	tk := authn.Issue()
+	var in ops.Request
+	var calls int
+	var fail error
+	var response any = ops.Receipt{OperationID: "op"}
+	o.Run = func(_ context.Context, r id.Request, rules id.Rules, k authn.Ticket, i ops.Request) (any, error) {
+		calls++
+		if r.Surface != id.Operations || k.Cookie() != tk.Cookie() || r.Organization != b.Organization || rules != b.Rules {
+			t.Fatal("wrong boundary")
+		}
+		in = i
+		return response, fail
+	}
+	other := o
+	other.Site = id.Platform
+	if other.Bind(Operations(inertListener{})) != id.ErrInvalid {
+		t.Fatal("wrong browser surface")
+	}
+	if o.Bind(Platform(inertListener{})) != id.ErrInvalid || o.Bind(server.New()) != id.ErrInvalid {
+		t.Fatal("platform route accepted")
+	}
+	if e := o.Bind(h); e != nil {
+		t.Fatal(e)
+	}
+	cookie := b.cookie() + "=" + tk.Cookie()
+	call := func(method, path, body string, status int, extra ...string) {
+		t.Helper()
+		headers := append([]string{"Cookie", cookie, "X-CSRF-Token", tk.CSRF()}, extra...)
+		out := browserCall(h, b, method, path, body, headers...)
+		if out.Code != status {
+			t.Fatalf("%s %s expected %d, got %d %s", method, path, status, out.Code, out.Body.String())
+		}
+		if out.Code != 404 && string(out.Result().Header.Peek("Cache-Control")) != "no-store" {
+			t.Fatal("cacheable")
+		}
+	}
+	raw, e := os.ReadFile("../../../../web/test/fixtures/operations.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var examples map[string]json.RawMessage
+	if e = json.Unmarshal(raw, &examples); e != nil {
+		t.Fatal(e)
+	}
+	for _, route := range consoleRoutes {
+		path := strings.ReplaceAll(route.path, ":id", "B-301")
+		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
+		for _, pair := range [][2]string{{"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
+			if strings.Contains(route.parameters, pair[0]) {
+				path += "?" + pair[1]
+			}
+		}
+		if route.method == "GET" {
+			call("GET", path, "", 200)
+			if in.Query.Resource != route.resource || in.Command != nil {
+				t.Fatal(in)
+			}
+		} else {
+			body := string(examples[strings.ToLower(route.body[:1])+route.body[1:]])
+			call("POST", path, body, 200)
+			if in.Command == nil || in.Command.CommandID() == "" {
+				t.Fatal(in)
+			}
+			if c, ok := in.Command.(ops.Followup); ok && c.Batch != "B-301" {
+				t.Fatal(c)
+			}
+			if c, ok := in.Command.(ops.Review); ok && c.ExternalID != "B-301" {
+				t.Fatal(c)
+			}
+		}
+	}
+	if calls != len(consoleRoutes) {
+		t.Fatal(calls)
+	}
+	call("GET", "/ops/v1/cash-events?limit=2&cursor=x&party=a", "", 200)
+	if in.Query.Limit != 2 || in.Query.Cursor != "x" || in.Query.ID != "a" {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/traces/trade.7", "", 200)
+	start := calls
+	for _, extra := range [][]string{nil, {"X-CSRF-Token", authn.Issue().CSRF()}} {
+		headers := append([]string{"Cookie", cookie}, extra...)
+		if out := browserCall(h, b, "GET", "/ops/v1/risk", "", headers...); out.Code != 403 {
+			t.Fatalf("read without the current tab's proof returned %d", out.Code)
+		}
+	}
+	for _, bad := range []string{"catalogue", "catalogue?section=risk&section%21=users", "audit?operationId=.", "customer-users?party=a&party=b", "risk?actor=a", "risk?bad;%20=x", "cash-events?limit=0", "cash-events?limit=101", "cash-events?limit=01", "obligations/wrong.key", "risk?x=" + strings.Repeat("x", 1536)} {
+		call("GET", "/ops/v1/"+bad, "", 400)
+	}
+	call("GET", "/ops/v1/risk", "", 401, "Cookie", "-")
+	call("GET", "/ops/v1/risk", "", 403, "Origin", "https://platform.localhost")
+	call("GET", "/ops/v1/risk", "", 400, "X-Account-ID", "client")
+	call("POST", "/ops/v1/reversals", "{}", 403, "X-CSRF-Token", "-")
+	call("POST", "/ops/v1/reversals?party=admin", "{}", 400)
+	call("POST", "/ops/v1/reconciliations/B-1/findings/D-1/notes", string(examples["followup"]), 400)
+	u, err := json.Marshal(examples["userChange"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := string(u)
+	for _, raw := range []string{"null", "{}", strings.Replace(user, `"unlock":false`, `"unlock": null`, 1), strings.Replace(user, `"unlock":false`, `"unlock": "false"`, 1),
+		strings.Replace(user, `"unlock":false,`, "", 1), strings.Replace(user, `"role":`, `"r\u006fle":"dealer", "role":`, 1), strings.Replace(user, `"role":`, `"actor":"p","role":`, 1)} {
+		call("POST", "/ops/v1/customer-users", raw, 400)
+	}
+	if calls != start {
+		t.Fatal("invalid request reached command")
+	}
+	if _, err := opsBody("unknown", nil, "", ""); err != id.ErrInvalid {
+		t.Fatal(err)
+	}
+	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "INVALID_CONFIG": 422} {
+		fail = &ops.Failure{Code: code}
+		call("GET", "/ops/v1/risk", "", status)
+	}
+	fail = errors.New("hidden")
+	call("GET", "/ops/v1/risk", "", 503)
+	fail = nil
+	response = make(chan int)
+	call("GET", "/ops/v1/risk", "", 503)
+	response = ops.Receipt{Status: "EXECUTION_MISMATCH", Audit: &ops.Audit{Version: "4"}}
+	call("POST", "/ops/v1/external-orders/H-11/review", string(examples["review"]), 409)
+	call("GET", "/ops/v1/operations/lookup", "", 200)
+}
+func stringValue(t *testing.T, raw []byte, k string) string {
+	t.Helper()
+	var x map[string]string
+	if e := json.Unmarshal(raw, &x); e != nil {
+		t.Fatal(e)
+	}
+	return x[k]
+}

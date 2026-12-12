@@ -156,3 +156,4 @@ jobs:
           go install github.com/cloudwego/hertz/cmd/hz@v0.9.8
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           python3 scripts/contracts.py
+          python3 -B scripts/operations.py

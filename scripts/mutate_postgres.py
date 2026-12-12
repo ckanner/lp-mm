@@ -173,4 +173,25 @@ if __name__ == "__main__":
         probe(*case)
     probe("internal/adapters/postgres","hedge_reports.go","r.ExpectedVersion != prior.Version","r.ExpectedVersion == prior.Version","TestExternalProofRace")
     probe("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionAtClose")
+
+    for case in [
+        ('internal/adapters/postgres', 'ops.go', '!s.Within(row.Party, row.AccountKey)', '!s.Within(row.Party, "")', 'TestOpsFunding'),
+        ('internal/app/operations', 'command.go', 'return s.TradingLead', 'return true', 'TestOpsCatalogue'),
+        ('internal/adapters/postgres', 'ops_policy.go', ' || len(tiers) > 4', '', 'TestOpsPolicyTemplates'),
+        ('internal/adapters/postgres', 'ops_trace.go', 'ExternalRead: s.Has("EXTERNAL_READ")', 'ExternalRead: true', 'TestOpsTrace'),
+        ('internal/adapters/postgres', 'ops_settlement.go', 'o.CashVersion != x.CashVersion', 'false', 'TestOpsAllocation'),
+        ('internal/adapters/postgres', 'ops_settlement.go', 't.Source.Purpose == "DEPOSIT" && !s.Has("DEPOSIT_ALLOCATE")', 'false', 'TestOpsCollateral'),
+        ('internal/adapters/postgres', 'ops_cash.go', 'if t.Verifier == s.Actor {', 'if false {', 'TestOpsFunding'),
+        ('internal/adapters/postgres', 'ops_recon.go', 'n.OperationID), Actor: n.Actor', 'n.OperationID + "x"), Actor: n.Actor', 'TestOpsTrace'),
+    ]:
+        probe(*case)
+
+    for case in [
+        ('internal/adapters/postgres', 'orders_gate.go', 'r.Disabled || gen <= 0', 'gen <= 0', 'TestOpsPolicyChannel'),
+        ('internal/adapters/postgres', 'ops_catalogue.go', 'account: o.Account,', 'account: "",', 'TestOpsPolicyChannel'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'p.Tiers = choices[value]', 'p.Tiers = nil', 'TestOpsPolicyTemplates'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'p.Near = value', 'p.Near = "1"', 'TestOpsPolicyRatings'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'p.Multiplier = value, choices[value]', 'p.Multiplier = value, "5"', 'TestOpsPolicyRatings'),
+    ]:
+        probe(*case)
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestBinanceNetReconciliation")
