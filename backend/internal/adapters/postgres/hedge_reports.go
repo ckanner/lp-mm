@@ -64,6 +64,10 @@ func (f *Facts) orderHistory(ctx context.Context, p hedge.Plan, id int64) (int64
 // Apply the risk leg, inventory-side journal, optional fee and original
 // position/task audit to the same stable external fill. No implicit rounding.
 func (f *Facts) bookHedgeFill(ctx context.Context, p hedge.Plan, order int64, actor string, x venue.Fill) error {
+	return f.bookVenueFill(ctx, p, order, actor, "spot", x)
+}
+
+func (f *Facts) bookVenueFill(ctx context.Context, p hedge.Plan, order int64, actor, purpose string, x venue.Fill) error {
 	added, err := changed(f.q.ClaimVenueFill(ctx, db.ClaimVenueFillParams{EntityID: p.Entity, OrderID: order, TradeID: x.TradeID,
 		Qty: x.Quantity.String(), PriceText: x.Price.String(), ExecutedAt: pgtype.Timestamptz{Time: x.At, Valid: true}}))
 	if err != nil {
@@ -88,7 +92,7 @@ func (f *Facts) bookHedgeFill(ctx context.Context, p hedge.Plan, order int64, ac
 	if x.Fee.Sign() > 0 {
 		fees = []Entry{{p.Expense, x.FeeAsset, "D", x.Fee.String()}, {p.Inventory, x.FeeAsset, "C", x.Fee.String()}}
 	}
-	j := Journal{Entity: p.Entity, Kind: "VENUE_FILL", Reference: "venue:" + strconv.FormatInt(added.ID, 10), Purpose: "spot", Actor: actor}
+	j := Journal{Entity: p.Entity, Kind: "VENUE_FILL", Reference: "venue:" + strconv.FormatInt(added.ID, 10), Purpose: purpose, Actor: actor}
 	row := db.PositionAndTaskParams{EntityID: p.Entity, FillID: added.ID, DeltaText: movement.NetBase().String()}
 	return f.postSpot(ctx, row, j, p.Instrument, p.Trading, p.Inventory, p.Order.Side == venue.Sell, x.Quantity, x.Price, fees...)
 }

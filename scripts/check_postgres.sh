@@ -45,7 +45,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsUsers \
     TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
     TestOpsAccessIsolation TestOpsConsoleTLS \
-    TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings; do
+    TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
+    TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do
@@ -53,7 +54,7 @@ for source in simulator loopback; do
     grep -F "PASS: TestSpotContract/$source/$test " "$out/replay.log"
   done
 done
-for venue in Bitstamp Kraken; do
+for venue in Bitstamp Kraken Broker; do
   for test in V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12; do
     grep -F "PASS: Test${venue}Contract/$test " "$out/replay.log"
   done
