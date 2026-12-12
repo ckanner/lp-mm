@@ -134,7 +134,63 @@ def verify(path):
     for key, parts in required.items():
         check(all(f"IF(项目总览!{x}," in rows["N" + keys[key]] for x in parts), key + " 缺少验收条件")
     verify_progress(rows, keys, tasks, summary["C43"])
-    print("通过　67 项任务、两种批次、交付证据、先行条件及关键签收公式与计划一致。")
+    verify_operations(book, tasks, keys)
+    print("通过　67 个主任务、21 个后台子项、16 例后台验收、两种批次及签收公式与计划一致。")
+
+
+def verify_operations(book, tasks, parents):
+    ops, summary, main = book["后台验收"], book["项目总览"], book["研发任务"]
+    items = sorted((b for t in tasks for b in t.get("operations", [])), key=lambda b: b["id"])
+    check(len(items) == 21, "后台子项数量")
+    ids = {b["id"]: str(i) for i, b in enumerate(items, 8)}
+    children = {}
+    for key, col in (("J", "G"), ("K", "H")):
+        span = f"{col}8:{col}22"
+        check(all(part in ops[col + "5"] for part in [f"COUNT({span})=ROWS({span})",
+              f"MIN({span})>0", f"SUM({span})"]), "后台工量缺失不得按零处理")
+        check(f"SUM({key}40:{key}41)+后台验收!{col}5/C42" in summary[key+"42"], "总览后台预算错误")
+    source = (ROOT / "engineering/05-验收用例.md").read_text(encoding="utf-8")
+    cases = [list(map(str.strip, line.split("|")[1:-1]))
+             for line in source.splitlines() if line.startswith("| OB")]
+    check(len(cases) == 16, "后台验收数量")
+    case_ids = {}
+
+    def signed(row, code, state):
+        formula = ops["Q"+row]
+        required = [f'B{row}="{code}"', f'E{row}="{state}"', f'COUNT(P{row})=1', f'P{row}>0',
+                    f'TRIM(M{row})<>TRIM(O{row})', *(f"LEN(TRIM({c}{row}))>0" for c in "MNO")]
+        check(all(part in formula for part in required), code + " 后台复核人或凭据校验缺失")
+        if ops.get("E"+row) == state:
+            author, reviewer, date = (ops.get(c+row) for c in "MOP")
+            check(identity(author) and identity(reviewer) and identity(author) != identity(reviewer)
+                  and isinstance(date, float) and date > 0 and identity(ops.get("N"+row)),
+                  code + " 缺独立验收记录")
+        return formula
+
+    for n, (code, host, proof) in enumerate(cases, 33):
+        row = case_ids[code] = str(n)
+        check([ops[c+row] for c in "BCDF"] == [code, host, ops["D"+ids[host]], proof],
+              code + " 后台验收说明错位")
+        signed(row, code, "通过")
+    for item in items:
+        key = item["id"]
+        row = ids[key]
+        children.setdefault(item["parent"], []).append(row)
+        fields = [item[k] for k in ("id", "parent", "stage", "state", "name")]
+        fields += ["、".join(item["needs"]) or "—", item["owner"], item["refs"], item["evidence"]]
+        check([ops[c+row] for c in "BCDEFIJKL"] == fields, key + " 与后台任务表不一致")
+        days = [float(k) for k in item["days"].split("～")] if item["stage"] == "G2" else ["", ""]
+        check([ops.get(c+row, "") for c in "GH"] == days, key + " 增量人日错误")
+        needed = [ids[p] for p in item["needs"]] + [case_ids[p] for p in item["keys"] if p.startswith("OB")]
+        formula = signed(row, key, "已复核")
+        check(re.findall(r'Q(\d+)="记录齐全"', formula) == needed, key + " 后台前置或验收条件错位")
+        if item["state"] == "已复核":
+            check(all(ops["E"+i] in ("已复核", "通过") for i in needed), key + " 前置尚未复核")
+    for parent, expected in children.items():
+        row = parents[parent]
+        check(re.findall(r'后台验收!Q(\d+)="记录齐全"', main["N"+row]) == expected, parent + " 缺后台签收")
+        if main["I"+row] in ("待验收", "已验收"):
+            check(all(ops["E"+r] == "已复核" for r in expected), parent + " 后台子项未核齐")
 
 
 def identity(name):
