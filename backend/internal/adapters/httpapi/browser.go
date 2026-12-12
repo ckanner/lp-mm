@@ -1,0 +1,129 @@
+package httpapi
+
+import (
+	"crypto/rand"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"mime"
+	"net"
+	"net/url"
+	"strings"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/gen/trading"
+)
+
+// Scope and public origin are provisioned separately on each listener. A
+// browser may never choose the legal entity or supply a trusted client IP.
+type Browser struct {
+	Site                 id.Surface
+	Origin, Organization string
+	Rules                id.Rules
+}
+
+func (b Browser) valid() bool {
+	u, e := url.Parse(b.Origin)
+	return e == nil && u.Scheme == "https" && u.Hostname() != "" && b.Origin == "https://"+u.Host &&
+		b.Site.Valid() && id.ValidID(b.Organization) && b.Rules.Valid()
+}
+
+func (b Browser) cookie() string { return "__Host-lpmm-" + string(b.Site) }
+
+func exactHeader(c *app.RequestContext, key, expected string, optional bool) bool {
+	h := c.Request.Header.PeekAll(key)
+	return len(h) == 0 && optional || len(h) == 1 && string(h[0]) == expected
+}
+
+func (b Browser) begin(c *app.RequestContext) (id.Request, error) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cross-Origin-Resource-Policy", "same-origin")
+	host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+	r := id.Request{Surface: b.Site, Organization: b.Organization, Address: host, RequestID: rand.Text()}
+	c.Header("X-Request-ID", r.RequestID)
+	write := c.IsPost()
+	if !r.Valid() || "https://"+string(c.Request.Header.Host()) != b.Origin ||
+		!exactHeader(c, "Origin", b.Origin, !write) || !exactHeader(c, "Sec-Fetch-Site", "same-origin", true) {
+		return r, id.ErrDenied
+	}
+	if write {
+		mt, params, err := mime.ParseMediaType(string(c.Request.Header.ContentType()))
+		if err != nil || mt != "application/json" || len(params) > 0 && (len(params) != 1 || !strings.EqualFold(params["charset"], "utf-8")) {
+			return r, id.ErrInvalid
+		}
+	} else if len(c.Request.Body()) > 0 {
+		return r, id.ErrInvalid
+	}
+	return r, nil
+}
+
+func (b Browser) ticket(c *app.RequestContext) (authn.Ticket, error) {
+	token, count := "", 0
+	c.VisitAllCookie(func(name, value []byte) {
+		if string(name) == b.cookie() {
+			token = string(value)
+			count++
+		}
+	})
+	t, err := authn.Parse(token)
+	if count != 1 || err != nil {
+		return authn.Ticket{}, id.ErrLogin
+	}
+	if c.IsPost() {
+		h := c.Request.Header.PeekAll("X-CSRF-Token")
+		if len(h) != 1 || !t.Matches(string(h[0])) {
+			return authn.Ticket{}, id.ErrDenied
+		}
+	}
+	return t, nil
+}
+
+// Reject duplicate keys, nulls and protobuf field-name aliases before decoding.
+// json/v2 checks escaped duplicate names and UTF-8 on the original input.
+func readMessage(body []byte, m proto.Message) error {
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(body, &fields) != nil || fields == nil {
+		return id.ErrInvalid
+	}
+	desc := m.ProtoReflect().Descriptor().Fields()
+	for k, v := range fields {
+		f := desc.ByJSONName(k)
+		if f == nil || v.Kind() == 'n' || f.Kind() == protoreflect.StringKind && v.Kind() != '"' {
+			return id.ErrInvalid
+		}
+	}
+	if protojson.Unmarshal(body, m) != nil {
+		return id.ErrInvalid
+	}
+	return nil
+}
+
+func reply(c *app.RequestContext, status int, message proto.Message) {
+	data, err := (protojson.MarshalOptions{EmitDefaultValues: true}).Marshal(message)
+	if err != nil {
+		panic("invalid response")
+	}
+	c.Data(status, "application/json", data)
+}
+
+func failure(c *app.RequestContext, r id.Request, err error) {
+	code, status := "RESULT_UNKNOWN", 503
+	switch {
+	case errors.Is(err, id.ErrInvalid):
+		code, status = "INVALID_REQUEST", 400
+	case errors.Is(err, id.ErrDenied):
+		code, status = "FORBIDDEN", 403
+	case errors.Is(err, id.ErrLogin):
+		code, status = "UNAUTHENTICATED", 401
+	case errors.Is(err, id.ErrLimited):
+		code, status = "RATE_LIMITED", 429
+	}
+	reply(c, status, &trading.Problem{Code: code, RequestId: r.RequestID})
+}

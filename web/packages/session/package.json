@@ -4,6 +4,12 @@
   "type": "module",
   "exports": {
     "./roles": "./src/roles.ts",
-    "./intent": "./src/intent.ts"
+    "./intent": "./src/intent.ts",
+    "./identity": "./src/identity.ts",
+    "./AccessGate": "./src/AccessGate.tsx"
+  },
+  "dependencies": {
+    "@lpmm/contracts": "workspace:*",
+    "react": "19.3.1"
   }
 }

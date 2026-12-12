@@ -71,3 +71,42 @@ message LookupOrder {
 message LookupQuote {
   string quote_id = 1;
 }
+
+// A browser session uses an HttpOnly cookie. Never include the bearer secret,
+// verifier, enrollment material or private venue credentials in any reply.
+message Empty {}
+message LoginRequest {
+  string username = 1;
+  string password = 2;
+  string otp = 3;
+}
+message AccountAccess {
+  string id = 1;
+  string name = 2;
+  bool internal = 3;
+}
+message Session {
+  string organization = 1;
+  string principal = 2;
+  string account = 3;
+  string role = 4;
+  string authorization_version = 5;
+  string csrf = 6;
+  string expires_at = 7;
+  repeated AccountAccess accounts = 8;
+  repeated string grants = 9;
+  bool trading_lead = 10;
+}
+message PairPrecision {
+  uint32 quantity = 1;
+  uint32 price = 2;
+  uint32 amount = 3;
+}
+message PairAccess {
+  string base = 1;
+  string counter = 2;
+  PairPrecision precision = 3;
+}
+message PairDirectory {
+  repeated PairAccess items = 1;
+}

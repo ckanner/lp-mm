@@ -384,6 +384,9 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
 | T21 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [PR 13](https://github.com/ckanner/lp-mm/pull/13) 排队后再次验证写出期限。发送后失联只查原号 |
 | T22 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [余额竞争](./delivery/T21-T22.md) 余额先到也只入账一次。无法判定是否包含本次扣减时冻结到重新观察 |
+| T26 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [口令、登录锁和会话](./delivery/T26-T28.md) HTTPS 直连主库，续期、退出与重复动态口令验证通过 |
+| T27 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [五角色与资源矩阵](./delivery/T26-T28.md) 含错站点、改权、锁内到期。实际路由逐项联验 |
+| T28 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [用户、机构、来源独立限额](./delivery/T26-T28.md) 复核假凭据、审计和浏览器构建。真实告警和运维交接待 C3、D4 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
 | T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
@@ -398,4 +401,4 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
 | T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |
-| T63 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 部分收付、交付后释放、降级缺口。待接入受权接口 |
+| T63 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [PR 14](https://github.com/ckanner/lp-mm/pull/14) 修复分配缺重分类分录，冲回逐笔反向记账，待主库联验 |

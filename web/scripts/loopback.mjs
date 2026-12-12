@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Agent } from "node:https";
+import { preview } from "vite";
+
+// This server only previews already built production bundles. It cannot
+// expose the Vite source tree, target non-loopback APIs or skip TLS checks.
+export function settings(app, env) {
+  assert(app === "platform" || app === "ops", "需要明确指定 platform 或 ops");
+  const base = app === "platform" ? "/v1/" : "/ops/v1/";
+  const target = env[`LPMM_${app.toUpperCase()}_API`];
+  assert(
+    /^https:\/\/(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}$/.test(target),
+    "上游必须为 HTTPS 回环地址及端口",
+  );
+  const endpoint = new URL(target);
+  const port = app === "platform" ? 5173 : 5174;
+  assert(endpoint.port !== String(port), "禁止代理回当前服务");
+  const host = `${app}.localhost:${port}`;
+  return { base, port, host, target: endpoint.origin };
+}
+export function allowedHost(req, expected) {
+  return req.headers.host === expected;
+}
+export async function serve(app, env) {
+  const { base, host, port, target } = settings(app, env);
+  const cert = readFileSync(env.LPMM_LOCAL_CERT);
+  const key = readFileSync(env.LPMM_LOCAL_KEY);
+  const ca = readFileSync(env.LPMM_LOCAL_CA);
+  const server = await preview({
+    root: `apps/${app}`,
+    configFile: "vite.config.ts",
+    mode: "production",
+    plugins: [
+      {
+        name: "loopback-host",
+        configurePreviewServer(instance) {
+          instance.middlewares.use((req, res, next) => {
+            if (!allowedHost(req, host)) {
+              res.writeHead(403);
+              res.end();
+              return;
+            }
+            next();
+          });
+        },
+      },
+    ],
+    preview: {
+      host: "127.0.0.1",
+      port,
+      strictPort: true,
+      cors: false,
+      https: { cert, key },
+      proxy: { [base]: { target, changeOrigin: false, secure: true, agent: new Agent({ ca }) } },
+    },
+  });
+  console.log(`本地联调 https://${host}/app`);
+  return server;
+}
+if (import.meta.main) await serve(process.argv[2], process.env);

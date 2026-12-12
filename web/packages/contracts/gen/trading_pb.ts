@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trading.proto.
  */
 export const file_trading: GenFile = /*@__PURE__*/
-  fileDesc("Cg10cmFkaW5nLnByb3RvEgdscG1tLnYxIigKBUxldmVsEhAKCHF1YW50aXR5GAEgASgJEg0KBXByaWNlGAIgASgJImIKDFF1b3RlUmVxdWVzdBIMCgRwYWlyGAEgASgJEgwKBHNpZGUYAiABKAkSEgoIcXVhbnRpdHkYAyABKAlIABIQCgZhbW91bnQYBCABKAlIAEIQCg5yZXF1ZXN0ZWRfc2l6ZSLZAQoFUXVvdGUSEAoIcXVvdGVfaWQYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCRITCgtzZXJ2ZXJfdGltZRgDIAEoCRIeCgZsZXZlbHMYBCADKAsyDi5scG1tLnYxLkxldmVsEhUKDXVzZWRfcXVhbnRpdHkYBSABKAkSFAoMbWF4X3F1YW50aXR5GAYgASgJEhAKCHJldmlzaW9uGAcgASgJEgwKBHBhaXIYCCABKAkSDAoEc2lkZRgJIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYCiABKAkiXwoMT3JkZXJSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCRIQCghxdWFudGl0eRgDIAEoCRISCgpzZWVuX3ByaWNlGAQgASgJIqsCCgxPcmRlclJlY2VpcHQSFwoPY2xpZW50X29yZGVyX2lkGAEgASgJEhAKCG9yZGVyX2lkGAIgASgJEg8KB2ZpbGxfaWQYAyABKAkSEAoIcXVvdGVfaWQYBCABKAkSDAoEcGFpchgFIAEoCRIMCgRzaWRlGAYgASgJEhAKCHF1YW50aXR5GAcgASgJEg0KBXByaWNlGAggASgJEg4KBmFtb3VudBgJIAEoCRIRCglmaWxsZWRfYXQYCiABKAkSFQoNdXNlZF9xdWFudGl0eRgLIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYDCABKAkSKAoQcmVtYWluaW5nX2xldmVscxgNIAMoCzIOLmxwbW0udjEuTGV2ZWwSEAoIcmV2aXNpb24YDiABKAkiUgoHUHJvYmxlbRIMCgRjb2RlGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSJQoNY3VycmVudF9xdW90ZRgDIAEoCzIOLmxwbW0udjEuUXVvdGUiJgoLTG9va3VwT3JkZXISFwoPY2xpZW50X29yZGVyX2lkGAEgASgJIh8KC0xvb2t1cFF1b3RlEhAKCHF1b3RlX2lkGAEgASgJQj9aPWdpdGh1Yi5jb20vY2thbm5lci9scC1tbS9iYWNrZW5kL2ludGVybmFsL2dlbi90cmFkaW5nO3RyYWRpbmdiBnByb3RvMw");
+  fileDesc("Cg10cmFkaW5nLnByb3RvEgdscG1tLnYxIigKBUxldmVsEhAKCHF1YW50aXR5GAEgASgJEg0KBXByaWNlGAIgASgJImIKDFF1b3RlUmVxdWVzdBIMCgRwYWlyGAEgASgJEgwKBHNpZGUYAiABKAkSEgoIcXVhbnRpdHkYAyABKAlIABIQCgZhbW91bnQYBCABKAlIAEIQCg5yZXF1ZXN0ZWRfc2l6ZSLZAQoFUXVvdGUSEAoIcXVvdGVfaWQYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCRITCgtzZXJ2ZXJfdGltZRgDIAEoCRIeCgZsZXZlbHMYBCADKAsyDi5scG1tLnYxLkxldmVsEhUKDXVzZWRfcXVhbnRpdHkYBSABKAkSFAoMbWF4X3F1YW50aXR5GAYgASgJEhAKCHJldmlzaW9uGAcgASgJEgwKBHBhaXIYCCABKAkSDAoEc2lkZRgJIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYCiABKAkiXwoMT3JkZXJSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCRIQCghxdWFudGl0eRgDIAEoCRISCgpzZWVuX3ByaWNlGAQgASgJIqsCCgxPcmRlclJlY2VpcHQSFwoPY2xpZW50X29yZGVyX2lkGAEgASgJEhAKCG9yZGVyX2lkGAIgASgJEg8KB2ZpbGxfaWQYAyABKAkSEAoIcXVvdGVfaWQYBCABKAkSDAoEcGFpchgFIAEoCRIMCgRzaWRlGAYgASgJEhAKCHF1YW50aXR5GAcgASgJEg0KBXByaWNlGAggASgJEg4KBmFtb3VudBgJIAEoCRIRCglmaWxsZWRfYXQYCiABKAkSFQoNdXNlZF9xdWFudGl0eRgLIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYDCABKAkSKAoQcmVtYWluaW5nX2xldmVscxgNIAMoCzIOLmxwbW0udjEuTGV2ZWwSEAoIcmV2aXNpb24YDiABKAkiUgoHUHJvYmxlbRIMCgRjb2RlGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSJQoNY3VycmVudF9xdW90ZRgDIAEoCzIOLmxwbW0udjEuUXVvdGUiJgoLTG9va3VwT3JkZXISFwoPY2xpZW50X29yZGVyX2lkGAEgASgJIh8KC0xvb2t1cFF1b3RlEhAKCHF1b3RlX2lkGAEgASgJIgcKBUVtcHR5Ij8KDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCRILCgNvdHAYAyABKAkiOwoNQWNjb3VudEFjY2VzcxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGludGVybmFsGAMgASgIIuIBCgdTZXNzaW9uEhQKDG9yZ2FuaXphdGlvbhgBIAEoCRIRCglwcmluY2lwYWwYAiABKAkSDwoHYWNjb3VudBgDIAEoCRIMCgRyb2xlGAQgASgJEh0KFWF1dGhvcml6YXRpb25fdmVyc2lvbhgFIAEoCRIMCgRjc3JmGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSKAoIYWNjb3VudHMYCCADKAsyFi5scG1tLnYxLkFjY291bnRBY2Nlc3MSDgoGZ3JhbnRzGAkgAygJEhQKDHRyYWRpbmdfbGVhZBgKIAEoCCJACg1QYWlyUHJlY2lzaW9uEhAKCHF1YW50aXR5GAEgASgNEg0KBXByaWNlGAIgASgNEg4KBmFtb3VudBgDIAEoDSJWCgpQYWlyQWNjZXNzEgwKBGJhc2UYASABKAkSDwoHY291bnRlchgCIAEoCRIpCglwcmVjaXNpb24YAyABKAsyFi5scG1tLnYxLlBhaXJQcmVjaXNpb24iMwoNUGFpckRpcmVjdG9yeRIiCgVpdGVtcxgBIAMoCzITLmxwbW0udjEuUGFpckFjY2Vzc0I/Wj1naXRodWIuY29tL2NrYW5uZXIvbHAtbW0vYmFja2VuZC9pbnRlcm5hbC9nZW4vdHJhZGluZzt0cmFkaW5nYgZwcm90bzM");
 
 /**
  * Wire numbers are decimal strings. Their scale comes from the locked instrument.
@@ -316,3 +316,206 @@ export type LookupQuote = Message<"lpmm.v1.LookupQuote"> & {
  */
 export const LookupQuoteSchema: GenMessage<LookupQuote> = /*@__PURE__*/
   messageDesc(file_trading, 7);
+
+/**
+ * A browser session uses an HttpOnly cookie. Never include the bearer secret,
+ * verifier, enrollment material or private venue credentials in any reply.
+ *
+ * @generated from message lpmm.v1.Empty
+ */
+export type Empty = Message<"lpmm.v1.Empty"> & {
+};
+
+/**
+ * Describes the message lpmm.v1.Empty.
+ * Use `create(EmptySchema)` to create a new message.
+ */
+export const EmptySchema: GenMessage<Empty> = /*@__PURE__*/
+  messageDesc(file_trading, 8);
+
+/**
+ * @generated from message lpmm.v1.LoginRequest
+ */
+export type LoginRequest = Message<"lpmm.v1.LoginRequest"> & {
+  /**
+   * @generated from field: string username = 1;
+   */
+  username: string;
+
+  /**
+   * @generated from field: string password = 2;
+   */
+  password: string;
+
+  /**
+   * @generated from field: string otp = 3;
+   */
+  otp: string;
+};
+
+/**
+ * Describes the message lpmm.v1.LoginRequest.
+ * Use `create(LoginRequestSchema)` to create a new message.
+ */
+export const LoginRequestSchema: GenMessage<LoginRequest> = /*@__PURE__*/
+  messageDesc(file_trading, 9);
+
+/**
+ * @generated from message lpmm.v1.AccountAccess
+ */
+export type AccountAccess = Message<"lpmm.v1.AccountAccess"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: bool internal = 3;
+   */
+  internal: boolean;
+};
+
+/**
+ * Describes the message lpmm.v1.AccountAccess.
+ * Use `create(AccountAccessSchema)` to create a new message.
+ */
+export const AccountAccessSchema: GenMessage<AccountAccess> = /*@__PURE__*/
+  messageDesc(file_trading, 10);
+
+/**
+ * @generated from message lpmm.v1.Session
+ */
+export type Session = Message<"lpmm.v1.Session"> & {
+  /**
+   * @generated from field: string organization = 1;
+   */
+  organization: string;
+
+  /**
+   * @generated from field: string principal = 2;
+   */
+  principal: string;
+
+  /**
+   * @generated from field: string account = 3;
+   */
+  account: string;
+
+  /**
+   * @generated from field: string role = 4;
+   */
+  role: string;
+
+  /**
+   * @generated from field: string authorization_version = 5;
+   */
+  authorizationVersion: string;
+
+  /**
+   * @generated from field: string csrf = 6;
+   */
+  csrf: string;
+
+  /**
+   * @generated from field: string expires_at = 7;
+   */
+  expiresAt: string;
+
+  /**
+   * @generated from field: repeated lpmm.v1.AccountAccess accounts = 8;
+   */
+  accounts: AccountAccess[];
+
+  /**
+   * @generated from field: repeated string grants = 9;
+   */
+  grants: string[];
+
+  /**
+   * @generated from field: bool trading_lead = 10;
+   */
+  tradingLead: boolean;
+};
+
+/**
+ * Describes the message lpmm.v1.Session.
+ * Use `create(SessionSchema)` to create a new message.
+ */
+export const SessionSchema: GenMessage<Session> = /*@__PURE__*/
+  messageDesc(file_trading, 11);
+
+/**
+ * @generated from message lpmm.v1.PairPrecision
+ */
+export type PairPrecision = Message<"lpmm.v1.PairPrecision"> & {
+  /**
+   * @generated from field: uint32 quantity = 1;
+   */
+  quantity: number;
+
+  /**
+   * @generated from field: uint32 price = 2;
+   */
+  price: number;
+
+  /**
+   * @generated from field: uint32 amount = 3;
+   */
+  amount: number;
+};
+
+/**
+ * Describes the message lpmm.v1.PairPrecision.
+ * Use `create(PairPrecisionSchema)` to create a new message.
+ */
+export const PairPrecisionSchema: GenMessage<PairPrecision> = /*@__PURE__*/
+  messageDesc(file_trading, 12);
+
+/**
+ * @generated from message lpmm.v1.PairAccess
+ */
+export type PairAccess = Message<"lpmm.v1.PairAccess"> & {
+  /**
+   * @generated from field: string base = 1;
+   */
+  base: string;
+
+  /**
+   * @generated from field: string counter = 2;
+   */
+  counter: string;
+
+  /**
+   * @generated from field: lpmm.v1.PairPrecision precision = 3;
+   */
+  precision?: PairPrecision | undefined;
+};
+
+/**
+ * Describes the message lpmm.v1.PairAccess.
+ * Use `create(PairAccessSchema)` to create a new message.
+ */
+export const PairAccessSchema: GenMessage<PairAccess> = /*@__PURE__*/
+  messageDesc(file_trading, 13);
+
+/**
+ * @generated from message lpmm.v1.PairDirectory
+ */
+export type PairDirectory = Message<"lpmm.v1.PairDirectory"> & {
+  /**
+   * @generated from field: repeated lpmm.v1.PairAccess items = 1;
+   */
+  items: PairAccess[];
+};
+
+/**
+ * Describes the message lpmm.v1.PairDirectory.
+ * Use `create(PairDirectorySchema)` to create a new message.
+ */
+export const PairDirectorySchema: GenMessage<PairDirectory> = /*@__PURE__*/
+  messageDesc(file_trading, 14);

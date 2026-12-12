@@ -306,7 +306,14 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
 
-  packages/session: {}
+  packages/session:
+    dependencies:
+      '@lpmm/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
 
   packages/trading:
     dependencies:

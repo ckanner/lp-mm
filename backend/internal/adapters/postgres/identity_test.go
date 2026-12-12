@@ -1,0 +1,218 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
+)
+
+var authReq = identity.Request{Organization: "issuer", RequestID: "req", Address: "127.0.0.1", Surface: identity.Platform}
+var authPolicy = identity.Rules{Failures: 4, LoginPerMinute: 30, UserPerSecond: 12, ClientPerSecond: 31, Idle: time.Minute, Absolute: time.Hour}
+var accessProfile = identity.Profile{Organization: "issuer", Principal: "alice", Role: identity.Customer, Account: "ac", Accounts: []identity.Account{{ID: "ac", Name: "示例"}}}
+var auditSQL = countOf("AuditAccess", 1)
+var clockSQL = rowOf("IdentityTime", int64(300000))
+var limitSQL = rowOf("TryBudget", int32(1))
+
+func TestEnrollAndRevoke(t *testing.T) {
+	r := authReq
+	r.Surface = identity.Operations
+	x := IdentityChange{Profile: accessProfile, Enabled: true, Credential: identity.Credential{Salt: make([]byte, 16), Hash: make([]byte, 32), Box: make([]byte, 60)}}
+	change := func(f *Facts) error { _, err := f.PutIdentity(t.Context(), r, "admin", x); return err }
+	tail := []sqlStep{countOf("SaveIdentityHistory", 1), auditSQL}
+	create := append([]sqlStep{rowOf("CreateIdentity", int64(1))}, tail...)
+	runSQL(t, create, change, nil)
+	interruptSQL(t, create, change)
+	x.Expected = 1
+	runSQL(t, nil, change, identity.ErrInvalid)
+	x.Credential = identity.Credential{}
+	edit := append([]sqlStep{rowOf("ChangeIdentity", int64(2)), countOf("DropPrincipalSessions", 1)}, tail...)
+	runSQL(t, edit, change, nil)
+	interruptSQL(t, edit, change)
+	runSQL(t, []sqlStep{sqlError("ChangeIdentity", pgx.ErrNoRows)}, change, ErrConflict)
+	x.Profile.Principal = "admin"
+	runSQL(t, nil, change, identity.ErrInvalid)
+}
+
+type authCase func(*Store) error
+
+func runAccess(t *testing.T, steps []sqlStep, fn authCase, want error, commits int) {
+	t.Helper()
+	tx := &scriptTx{fakeTx: &fakeTx{t: t}, script: steps}
+	for _, k := range steps {
+		tx.steps = append(tx.steps, k.step)
+	}
+	got := fn(New(tx))
+	if !errors.Is(got, want) || len(tx.script) > 0 || tx.commit+tx.rollback != tx.begin || tx.commit != commits {
+		t.Fatalf("got %v, want %v, remaining %d, commits %d want %d", got, want, len(tx.script), tx.commit, commits)
+	}
+}
+func breakAccess(t *testing.T, steps []sqlStep, fn authCase) {
+	t.Helper()
+	for i, k := range steps {
+		runAccess(t, append(slices.Clone(steps[:i]), sqlError(k.name, io.EOF)), fn, io.EOF, 0)
+	}
+}
+
+func TestChallengeBeforeDerivation(t *testing.T) {
+	fn := func(s *Store) error {
+		c, err := s.Challenge(t.Context(), authReq, "alice", authPolicy)
+		if err != nil && c.Revision != 0 {
+			t.Error("challenge leaked")
+		}
+		return err
+	}
+	path := []sqlStep{clockSQL, limitSQL, rowOf("LoginSecret", int64(1), []byte("salt"), []byte("secret"), []byte("factor"), int64(10)), auditSQL}
+	runAccess(t, path, fn, nil, 1)
+	breakAccess(t, path, fn)
+	runAccess(t, []sqlStep{clockSQL, limitSQL, sqlError("LoginSecret", pgx.ErrNoRows), auditSQL}, fn, nil, 1)
+	runAccess(t, []sqlStep{clockSQL, sqlError("TryBudget", pgx.ErrNoRows), auditSQL}, fn, identity.ErrLimited, 1)
+}
+
+func TestLockedIdentityProof(t *testing.T) {
+	ctx := t.Context()
+	x := authn.Proof{Revision: 1, Step: 10, Digest: authn.Issue().Digest()}
+	f := func(s *Store) error {
+		sess, err := s.Establish(ctx, authReq, "alice", authPolicy, x)
+		if err != nil && sess.Principal != "" || err == nil && (sess.Principal != "alice" || sess.ExpiresAt.UnixMilli() != 360000) {
+			t.Fatal(sess, err)
+		}
+		return err
+	}
+	row := func(p identity.Profile, enabled, locked bool, step int64) sqlStep {
+		return rowOf("LockIdentity", int64(1), asJSON(p), enabled, locked, step)
+	}
+	fresh := row(accessProfile, true, false, 8)
+	ok := []sqlStep{fresh, clockSQL, countOf("ConfirmFactor", 1), countOf("CreateSession", 1), auditSQL}
+	runAccess(t, ok, f, nil, 1)
+	breakAccess(t, ok, f)
+	x.Step = 9
+	runAccess(t, ok, f, nil, 1)
+	ops := accessProfile
+	ops.Role = identity.Operator
+	ops.Account = ""
+	for _, step := range []sqlStep{row(accessProfile, false, false, 0), row(accessProfile, true, true, 0), row(ops, true, false, 0), sqlError("LockIdentity", pgx.ErrNoRows)} {
+		runAccess(t, []sqlStep{step, auditSQL}, f, identity.ErrLogin, 1)
+	}
+	malformed := accessProfile
+	malformed.Principal = "other"
+	runAccess(t, []sqlStep{row(malformed, true, false, 8)}, f, identity.ErrInvalid, 0)
+	x.Revision = 2
+	runAccess(t, []sqlStep{fresh, auditSQL}, f, identity.ErrLogin, 1)
+	x.Revision = 1
+	for _, bad := range []int64{11, 8, 0} {
+		x.Step = bad
+		lock := []sqlStep{fresh, clockSQL, rowOf("LoginFailure", true), countOf("DropPrincipalSessions", 3), auditSQL}
+		runAccess(t, lock, f, identity.ErrLogin, 1)
+		breakAccess(t, lock, f)
+		runAccess(t, []sqlStep{fresh, clockSQL, rowOf("LoginFailure", false), auditSQL}, f, identity.ErrLogin, 1)
+	}
+	x.Step = 7
+	runAccess(t, []sqlStep{row(accessProfile, true, false, 0), clockSQL, rowOf("LoginFailure", false), auditSQL}, f, identity.ErrLogin, 1)
+}
+
+func sessionSQL(name string, p identity.Profile, until int64) sqlStep {
+	return rowOf(name, p.Principal, int64(1), asJSON(p), until, int64(330000))
+}
+func TestSessionAdmissionLimits(t *testing.T) {
+	tk := authn.Issue()
+	action := identity.Current
+	q := authReq
+	invoke := func(s *Store) error {
+		out, err := s.Session(t.Context(), q, authPolicy, tk, action)
+		if err != nil && out.Cookie() != "" {
+			t.Fatal("disclosed failed ticket")
+		}
+		if err == nil {
+			if action == identity.Logout && out.Cookie() != "" || action == identity.Current && out.Cookie() != tk.Cookie() || action == identity.Renew && out.Cookie() == tk.Cookie() {
+				t.Fatal(action)
+			}
+			if action != identity.Logout && out.ExpiresAt.UnixMilli() != 330000 {
+				t.Fatal("slid past absolute deadline")
+			}
+		}
+		return err
+	}
+	lock := sessionSQL("LockSession", accessProfile, 320000)
+	common := []sqlStep{lock, clockSQL, limitSQL, limitSQL}
+	cases := []sqlStep{countOf("SlideSession", 1), auditSQL}
+	runAccess(t, slices.Concat(common, cases), invoke, nil, 1)
+	breakAccess(t, slices.Concat(common, cases), invoke)
+	runAccess(t, []sqlStep{sqlError("LockSession", pgx.ErrNoRows), auditSQL}, invoke, identity.ErrLogin, 1)
+	runAccess(t, []sqlStep{sessionSQL("LockSession", accessProfile, 300000), clockSQL, auditSQL}, invoke, identity.ErrLogin, 1)
+	runAccess(t, []sqlStep{sessionSQL("LockSession", identity.Profile{}, 320000), clockSQL}, invoke, identity.ErrInvalid, 0)
+	for _, i := range []int{2, 3} {
+		runAccess(t, append(slices.Clone(common[:i]), sqlError("TryBudget", pgx.ErrNoRows), auditSQL), invoke, identity.ErrLimited, 1)
+	}
+	action = identity.Renew
+	path := slices.Concat(common, []sqlStep{countOf("DropSession", 1), countOf("CreateSession", 1), auditSQL})
+	runAccess(t, path, invoke, nil, 1)
+	breakAccess(t, path, invoke)
+	action = identity.Logout
+	runAccess(t, []sqlStep{lock, clockSQL, countOf("DropSession", 1), auditSQL}, invoke, nil, 1)
+	q.RequestID = ""
+	runAccess(t, nil, invoke, identity.ErrInvalid, 0)
+	action = identity.Read
+	runAccess(t, nil, invoke, identity.ErrDenied, 0)
+}
+
+func TestBusinessScopeAndRevocation(t *testing.T) {
+	ctx := context.Background()
+	tk := authn.Issue()
+	x := identity.Access{Action: identity.Trade}
+	var called int
+	var fail error
+	run := func(s *Store) error {
+		called = 0
+		return s.WithAccess(ctx, authReq, authPolicy, tk, x, func(_ *Facts, g Grant) error {
+			called++
+			if g.Target != "ac" && x.Action != identity.Halt {
+				t.Fatal("wrong scope")
+			}
+			return fail
+		})
+	}
+	a := sessionSQL("LockSession", accessProfile, 320000)
+	b := sessionSQL("ReadSession", accessProfile, 320000)
+	check := []sqlStep{a, clockSQL, limitSQL, limitSQL, countOf("SlideSession", 1), auditSQL}
+	use := []sqlStep{b, clockSQL, clockSQL, auditSQL}
+	runAccess(t, slices.Concat(check, use), run, nil, 2)
+	if called != 1 {
+		t.Fatal("did not call")
+	}
+	for i, k := range use {
+		runAccess(t, slices.Concat(check, use[:i], []sqlStep{sqlError(k.name, io.EOF), auditSQL}), run, io.EOF, 2)
+	}
+	runAccess(t, slices.Concat(check, []sqlStep{sqlError("ReadSession", pgx.ErrNoRows), auditSQL}), run, identity.ErrLogin, 2)
+	if called != 0 {
+		t.Fatal("revoked session used")
+	}
+	runAccess(t, slices.Concat(check, []sqlStep{b, clockSQL, rowOf("IdentityTime", int64(320000)), auditSQL}), run, identity.ErrLogin, 2)
+	fail = ErrInvalid
+	runAccess(t, slices.Concat(check, []sqlStep{b, clockSQL, auditSQL}), run, ErrInvalid, 2)
+	runAccess(t, slices.Concat(check, []sqlStep{b, clockSQL, sqlError("AuditAccess", io.EOF)}), run, io.EOF, 1)
+	if called != 1 {
+		t.Fatal("wrong work count")
+	}
+	fail = nil
+	x.Account = "other"
+	runAccess(t, []sqlStep{a, clockSQL, auditSQL}, run, identity.ErrDenied, 1)
+	if called != 0 {
+		t.Fatal("unauthorized action")
+	}
+	x = identity.Access{Action: identity.Halt}
+	dealer := accessProfile
+	dealer.Account = ""
+	dealer.Role = identity.Trader
+	rd := sessionSQL("ReadSession", dealer, 320000)
+	runAccess(t, []sqlStep{rd, clockSQL, auditSQL, rd, clockSQL, clockSQL, auditSQL}, run, nil, 2)
+	x.Action = identity.Renew
+	runAccess(t, nil, run, identity.ErrDenied, 0)
+}

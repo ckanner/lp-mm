@@ -1,0 +1,146 @@
+.access-shell {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: #edf3f6;
+  padding: 32px 16px;
+}
+.access-panel {
+  width: min(420px, 100%);
+  border-radius: 14px;
+  overflow: hidden;
+  background: white;
+  box-shadow: 0 12px 44px #233d4e14;
+  border: 1px solid var(--line);
+}
+.access-header,
+.access-brand {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  color: white;
+}
+.access-header {
+  margin-inline: auto;
+  padding: 10px 24px;
+  max-width: 1600px;
+  flex-wrap: wrap;
+}
+.access-header > span:nth-child(3) {
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.access-header button {
+  min-height: 44px;
+  background: transparent;
+  color: white;
+  border: 1px solid #729298;
+  border-radius: 6px;
+  padding: 8px 16px;
+}
+.access-header button:where(:hover) {
+  background: #20475e;
+}
+.access-brand {
+  background: #102b3e;
+  justify-content: space-between;
+  padding: 20px 30px;
+  font-weight: 600;
+}
+.access-body {
+  padding: 26px 30px 32px;
+}
+.access-body h1 {
+  font-size: 25px;
+  line-height: 1.4;
+  margin: 0 0 20px;
+}
+.access-body form,
+.access-body label {
+  display: grid;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.access-body form {
+  gap: 18px;
+}
+.access-body input {
+  min-height: 46px;
+  border: 1px solid #8096a8;
+  width: 100%;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 16px;
+}
+.access-body input[name="otp"] {
+  letter-spacing: 0.38em;
+  font-variant-numeric: tabular-nums;
+}
+.access-body button {
+  min-height: 46px;
+  border: 0;
+  border-radius: 6px;
+  margin-top: 5px;
+  background: #006653;
+  color: white;
+  font-weight: 700;
+  width: 100%;
+  font-size: 16px;
+}
+.access-body button:hover {
+  background: #005343;
+}
+.access-body p {
+  color: #435d6f;
+  line-height: 1.7;
+  font-size: 14px;
+  margin: 0 0 16px;
+}
+.access-body p[role="alert"] {
+  color: #9f252d;
+  margin-bottom: 0;
+}
+.account-home {
+  margin: 42px auto;
+  padding-inline: 24px;
+  max-width: 1060px;
+}
+.account-home h1 {
+  font-size: 24px;
+}
+.account-home ul {
+  padding: 0;
+  list-style: none;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.account-home li {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 20px;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.account-home li + li {
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 620px) {
+  .access-body,
+  .access-brand {
+    padding: 20px;
+  }
+  .access-header {
+    gap: 10px;
+    padding: 12px;
+  }
+  .access-header > span:nth-child(3) {
+    margin: 0;
+    flex-basis: 100%;
+  }
+}

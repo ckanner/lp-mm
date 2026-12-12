@@ -5,18 +5,29 @@ import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "vite";
 import { checkBundledModule, inventory } from "./boundaries.mjs";
+import { seedCanaries, verifyAssets } from "./credential-check.mjs";
+import { verifyProfile } from "./profile.mjs";
 
+const demo = process.argv[2] === "--demo";
+assert(process.argv.length === 2 || (demo && process.argv.length === 3), "仅允许显式 --demo 参数");
 const plan = inventory();
+const markers = seedCanaries(process.env);
 mkdirSync("artifacts/build", { recursive: true });
 for (const entry of ["platform", "ops"]) {
   const root = `apps/${entry}`;
   const sibling = entry === "ops" ? "platform" : "ops";
   const forbidden = entry === "ops" ? "trading" : "operations";
-  const result = await build({ root, configFile: "vite.config.ts" });
+  const name = demo ? `demo-${entry}` : entry;
+  const target = demo ? `artifacts/${name}` : `${root}/dist`;
+  const result = await build({
+    root,
+    configFile: "vite.config.ts",
+    mode: demo ? name : "production",
+  });
   const members = new Set();
   const assets = {};
   for (const output of result.output) {
-    const content = readFileSync(join(root, "dist", output.fileName));
+    const content = readFileSync(join(target, output.fileName));
     assets[output.fileName] = {
       sha256: createHash("sha256").update(content).digest("hex"),
       gzip: gzipSync(content, { level: 9 }).length,
@@ -39,9 +50,10 @@ for (const entry of ["platform", "ops"]) {
       }
     }
   }
-  assert(members.has(`${root}/src/main.tsx`), "入口未打包");
+  verifyProfile(members, root, demo);
+  verifyAssets(target, markers);
   writeFileSync(
-    `artifacts/build/${entry}.json`,
+    `artifacts/build/${name}.json`,
     `${JSON.stringify({ sources: [...members].sort(), assets }, null, 2)}\n`,
   );
 }
