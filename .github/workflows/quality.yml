@@ -32,6 +32,19 @@ jobs:
     timeout-minutes: 16
     env:
       GOTOOLCHAIN: local
+      GOPRIVATE: github.com/ckanner/lp-mm
+    services:
+      postgres:
+        image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        env:
+          POSTGRES_USER: lpmm_test
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: local-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U lpmm_test -d postgres"
+          --health-interval 3s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -47,13 +60,20 @@ jobs:
           echo "9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  lint.tgz" | sha256sum -c -
           mkdir -p "$(go env GOPATH)/bin"
           tar -xzf lint.tgz --strip-components=1 -C "$(go env GOPATH)/bin" golangci-lint-2.16.0-linux-amd64/golangci-lint
+          curl --fail --location --retry 3 -o sqlc.tgz https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz
+          echo "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354  sqlc.tgz" | sha256sum -c -
+          tar -xzf sqlc.tgz -C "$(go env GOPATH)/bin" sqlc
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - run: sh scripts/check_go.sh
+      - name: Verify transactions, contention and isolated process recovery
+        env:
+          LPMM_TEST_DSN: postgres://lpmm_test:local-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+        run: sh scripts/check_postgres.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: go-${{ github.sha }}
-          path: backend/artifacts/unit/
+          path: backend/artifacts/
           if-no-files-found: error
           retention-days: 14
   web:

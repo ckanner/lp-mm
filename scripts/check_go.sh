@@ -2,20 +2,21 @@
 # Usage: sh scripts/check_go.sh from a checkout with the pinned tools in PATH.
 set -eu
 cd "$(dirname "$0")/.."
-export GOWORK=off GOFLAGS=
+export GOWORK=off GOFLAGS= GOPRIVATE=github.com/ckanner/lp-mm
 test "$(go env GOVERSION)" = go1.27.5
 golangci-lint version | grep -E 'version (v)?2\.16\.0([[:space:]]|$)'
+python3 -B scripts/sqlc_check.py
 (
   cd backend
   go mod verify
   go mod tidy -diff
-  unformatted=$(gofmt -l cmd internal)
+  unformatted=$(gofmt -l cmd internal tests)
   if test -n "$unformatted"; then
     printf 'gofmt required:\n%s\n' "$unformatted" >&2
     exit 1
   fi
-  go vet -tags=integration ./...
-  golangci-lint run --build-tags=integration ./...
+  go vet -tags=integration,pgrestart ./...
+  golangci-lint run --build-tags=integration,pgrestart ./...
 )
 python3 -B scripts/probe_go.py
 python3 -B scripts/go_quality.py

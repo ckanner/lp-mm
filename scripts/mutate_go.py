@@ -18,7 +18,7 @@ AMOUNT = [
 ]
 
 
-def detect(package, file, old, new, test):
+def detect(package, file, old, new, test, *, suite=None):
     path = BASE / package / file
     original = path.read_text()
     if original.count(old) != 1:
@@ -28,8 +28,9 @@ def detect(package, file, old, new, test):
         edit.write_text(original.replace(old, new))
         overlay = Path(work) / "overlay.json"
         overlay.write_text(json.dumps({"Replace": {str(path): str(edit)}}))
-        process = subprocess.run(["go", "test", "-count=1", f"-overlay={overlay}",
-                                  "-run", f"^{test}$", "./" + package],
+        flags = ["-tags=integration"] if suite else []
+        process = subprocess.run(["go", "test", "-count=1", *flags, f"-overlay={overlay}",
+                                  "-run", f"^{test}$", "./" + (suite or package)],
                                  cwd=BASE, capture_output=True, text=True, timeout=60)
         output = process.stdout + process.stderr
         if process.returncode != 1 or f"--- FAIL: {test} " not in output or "[build failed]" in output or "panic:" in output:
@@ -41,3 +42,12 @@ if __name__ == "__main__":
     for case in AMOUNT:
         detect("internal/domain/amount", *case)
     detect("internal/adapters/wire", "trading.go", "limit.Cmp(last) <= 0", "limit.Cmp(last) < 0", "TestQuoteBands")
+    simulator = "internal/adapters/simvenue"
+    detect(simulator, "match.go", "if !s.fits(o, target) {", "if false && !s.fits(o, target) {",
+           "TestNoPrecisionLossBeforeWrite")
+    detect(simulator, "match.go", "if s.paused != nil &&", "if false && s.paused != nil &&",
+           "TestNoInterleavingWhilePartial")
+    pg = "internal/adapters/postgres"
+    detect(pg, "execution.go", "value.Fixed(scale)", "value.Fixed(scale+1)", "TestCashAndPriceBounds")
+    detect(pg, "execution.go", "fill.Fee.Sign() != 0", "fill.Fee.Sign() < 0", "TestExecutionTransactions")
+    detect(pg, "facts.go", "len(whole)+len(part) <= 38", "len(whole)+len(part) <= 39", "TestPositiveDecimal")

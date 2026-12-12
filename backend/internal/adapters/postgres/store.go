@@ -1,0 +1,110 @@
+// Package postgres persists financial facts. Use-case adapters choose which
+// facts share a transaction. They must never call external venues inside it.
+package postgres
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+var (
+	ErrInvalid       = errors.New("invalid financial fact")
+	ErrConflict      = errors.New("conflicting fact or reversal")
+	ErrCapacity      = errors.New("capacity unavailable")
+	ErrUnbalanced    = errors.New("incomplete or unbalanced journal")
+	ErrCommitUnknown = errors.New("unknown commit result: look up original business key")
+)
+
+// Beginner is implemented by pgx.Conn and pgxpool.Pool.
+type Beginner interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+}
+
+type Store struct{ source Beginner }
+
+func New(source Beginner) *Store { return &Store{source: source} }
+
+// Facts is private to one callback, on one goroutine. Use-case adapters may
+// add their own typed statements here without exposing pgx.Tx outside storage.
+type Facts struct {
+	tx      pgx.Tx
+	q       *db.Queries
+	failure error
+}
+
+// WithinFacts only returns nil after COMMIT, including deferred SQL checks.
+// Discard ALL provisional results on error. Never retry an unknown commit
+// blindly: read the primary under the original identity first.
+func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err error) {
+	tx, err := s.source.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if rb := tx.Rollback(cleanup); rb != nil && !errors.Is(rb, pgx.ErrTxClosed) {
+				err = errors.Join(err, rb)
+			}
+		}
+	}()
+	facts := &Facts{tx: tx, q: db.New(tx)}
+	if err = apply(facts); err != nil {
+		return err
+	}
+	if facts.failure != nil {
+		return facts.failure
+	}
+	if err = tx.Commit(ctx); err != nil {
+		var dbErr *pgconn.PgError
+		// Only explicit server-side rejection proves nothing committed. A
+		// disconnect or SQLSTATE 40003/08007 still requires a lookup.
+		if errors.Is(err, pgx.ErrTxCommitRollback) || (errors.As(err, &dbErr) &&
+			(strings.HasPrefix(dbErr.Code, "LP") || strings.HasPrefix(dbErr.Code, "23") ||
+				dbErr.Code == "40001" || dbErr.Code == "40P01")) {
+			return classify(err)
+		}
+		return errors.Join(ErrCommitUnknown, err)
+	}
+	committed = true
+	return nil
+}
+
+// The first failure poisons this unit of work even if a caller accidentally
+// ignores the returned error (e.g. an idempotency mismatch after a hold).
+func (f *Facts) record(write func() (Result, error)) (Result, error) {
+	if f.failure != nil {
+		return Result{}, f.failure
+	}
+	result, err := write()
+	if err != nil {
+		f.failure = classify(err)
+		return Result{}, f.failure
+	}
+	return result, nil
+}
+
+func classify(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "LP001":
+			return errors.Join(ErrCapacity, err)
+		case "LP002":
+			return errors.Join(ErrUnbalanced, err)
+		case "LP005", "23505":
+			return errors.Join(ErrConflict, err)
+		case "23514", "23503", "23502":
+			return errors.Join(ErrInvalid, err)
+		}
+	}
+	return err
+}
