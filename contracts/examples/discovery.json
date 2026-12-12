@@ -1,5 +1,7 @@
 {
   "scope": "local-simulation",
+  "plannedVenues": ["Binance", "Bitstamp", "Kraken"],
+  "firstTestVenue": "Binance",
   "activeVenues": [],
   "releaseBatch": null,
   "pair": "BTC/HKD",
