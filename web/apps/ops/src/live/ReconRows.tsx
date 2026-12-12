@@ -149,7 +149,7 @@ function Investigation({ desk, page, row }: Current) {
   const venue = row.code === "RECON-02" && /^H([1-9]\d*)(?:\/F[1-9]\d*)?$/.exec(row.reference);
   const settlement = /^S([1-9]\d*)$/.exec(row.reference);
   const journal = row.verification?.journalId;
-  const external = row.code === "RECON-09" && row.field === "BALANCE" ? row.reference : "";
+  const external = row.code === "RECON-09" ? row.reference : "";
   const ledger =
     row.code === "RECON-09" ? row.account : row.layer === "EXTERNAL" ? row.reference : "";
   const symbol = assetPattern.test(row.asset) ? row.asset : "";
@@ -164,7 +164,7 @@ function Investigation({ desk, page, row }: Current) {
           核对凭证 {journal}
         </button>
       )}
-      {bookAccess(access, "JOURNAL_READ") && (
+      {(row.code !== "RECON-09" || !!row.account) && bookAccess(access, "JOURNAL_READ") && (
         <button
           type="button"
           className="ops-secondary"

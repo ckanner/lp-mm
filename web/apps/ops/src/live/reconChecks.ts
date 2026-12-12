@@ -73,9 +73,17 @@ function bankRow(page: w.Page, row: w.Line) {
       row.field === "SCOPE" && row.reason === page.bankScope && !row.account && !row.asset,
     );
   } else {
-    requireShape(validBank(row.expected, row.asset) && !!row.account);
-    if (row.field === "MAPPING") requireShape(row.reason === "UNMAPPED");
-    else requireShape(row.field === "BALANCE" && row.reason !== "UNMAPPED");
+    if (row.field === "MAPPING") {
+      requireShape(row.reason === "UNMAPPED" && row.version === "0");
+      if (!row.account) {
+        // A live external account can lack an active ledger. Its balance
+        // is unknown and its currency may come from a prior binding.
+        requireShape(!row.expected && !!row.venue && !!row.reference);
+      } else requireShape(validBank(row.expected, row.asset));
+    } else {
+      requireShape(row.field === "BALANCE" && row.reason !== "UNMAPPED");
+      requireShape(validBank(row.expected, row.asset) && !!row.account);
+    }
   }
   if (row.version === "0") {
     requireShape(
@@ -99,9 +107,14 @@ export function checkLine(page: w.Page, row: w.Line) {
     prefix = bank ? "K" : row.reason ? "D" : "M";
   const head = `${prefix}-${page.batch.slice(2)}-`;
   const suffix = row.id.slice(head.length);
+  const placeholder = bank && row.field === "MAPPING" && !row.account;
   requireShape(
     row.id.startsWith(head) &&
-      (row.field === "SCOPE" ? suffix === "0" : /^[1-9]\d{0,18}$/.test(suffix)),
+      (row.field === "SCOPE"
+        ? suffix === "0"
+        : placeholder
+          ? /^-[1-9]\d{0,18}$/.test(suffix)
+          : /^[1-9]\d{0,18}$/.test(suffix)),
   );
   if (bank) bankRow(page, row);
   else requireShape(row.version !== "0" && !row.recordedAt && !row.recordedBy && !row.proof);

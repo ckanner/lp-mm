@@ -3014,5 +3014,294 @@
       }
     ],
     "nextCursor": ""
+  },
+  "unmapped": {
+    "entity": "issuer",
+    "batch": "B-1",
+    "asOf": "2026-12-12T19:14:13.244038Z",
+    "day": "2026-12-13",
+    "zone": "Asia/Hong_Kong",
+    "owner": "finance",
+    "state": "UNKNOWN",
+    "bankScope": "CAPTURED",
+    "layers": [
+      {
+        "layer": "TRIAL",
+        "code": "",
+        "state": "MATCH",
+        "count": "3",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "TRADING",
+        "code": "",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "EXTERNAL",
+        "code": "",
+        "state": "UNKNOWN",
+        "count": "1",
+        "missing": "1",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "ORDER",
+        "code": "",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "SETTLEMENT",
+        "code": "",
+        "state": "MATCH",
+        "count": "1",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      }
+    ],
+    "checks": [
+      {
+        "layer": "TRADING",
+        "code": "RECON-01",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "ORDER",
+        "code": "RECON-02",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "EXTERNAL",
+        "code": "RECON-03",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "TRIAL",
+        "code": "RECON-04",
+        "state": "MATCH",
+        "count": "3",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "TRADING",
+        "code": "RECON-05",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "TRADING",
+        "code": "RECON-06",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "TRADING",
+        "code": "RECON-07",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "EXTERNAL",
+        "code": "RECON-08",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "EXTERNAL",
+        "code": "RECON-09",
+        "state": "UNKNOWN",
+        "count": "1",
+        "missing": "1",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "SETTLEMENT",
+        "code": "SETTLE-01",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "SETTLEMENT",
+        "code": "SETTLE-02",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "SETTLEMENT",
+        "code": "SETTLE-03",
+        "state": "EMPTY",
+        "count": "0",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      },
+      {
+        "layer": "SETTLEMENT",
+        "code": "SETTLE-04",
+        "state": "MATCH",
+        "count": "1",
+        "missing": "0",
+        "differences": "0",
+        "unexplained": "0"
+      }
+    ],
+    "items": [
+      {
+        "id": "M-1-1",
+        "version": "1",
+        "layer": "TRIAL",
+        "code": "RECON-04",
+        "asset": "USD",
+        "venue": "",
+        "account": "",
+        "reference": "USD",
+        "field": "TRIAL",
+        "expected": "0",
+        "observed": "0",
+        "difference": null,
+        "tolerance": "",
+        "state": "MATCH",
+        "severity": "NONE",
+        "reason": "",
+        "proof": "",
+        "recordedBy": "",
+        "recordedAt": "",
+        "verification": null
+      },
+      {
+        "id": "M-1-2",
+        "version": "1",
+        "layer": "TRIAL",
+        "code": "RECON-04",
+        "asset": "USD",
+        "venue": "",
+        "account": "",
+        "reference": "cash",
+        "field": "ENTRIES",
+        "expected": "0",
+        "observed": "0",
+        "difference": null,
+        "tolerance": "",
+        "state": "MATCH",
+        "severity": "NONE",
+        "reason": "",
+        "proof": "",
+        "recordedBy": "",
+        "recordedAt": "",
+        "verification": null
+      },
+      {
+        "id": "M-1-3",
+        "version": "1",
+        "layer": "TRIAL",
+        "code": "RECON-04",
+        "asset": "USD",
+        "venue": "",
+        "account": "",
+        "reference": "suspense",
+        "field": "ENTRIES",
+        "expected": "0",
+        "observed": "0",
+        "difference": null,
+        "tolerance": "",
+        "state": "MATCH",
+        "severity": "NONE",
+        "reason": "",
+        "proof": "",
+        "recordedBy": "",
+        "recordedAt": "",
+        "verification": null
+      },
+      {
+        "id": "K-1--1",
+        "version": "0",
+        "layer": "EXTERNAL",
+        "code": "RECON-09",
+        "asset": "",
+        "venue": "bank",
+        "account": "",
+        "reference": "ext-unbound",
+        "field": "MAPPING",
+        "expected": "",
+        "observed": "",
+        "difference": null,
+        "tolerance": "0",
+        "state": "UNKNOWN",
+        "severity": "YELLOW",
+        "reason": "UNMAPPED",
+        "proof": "",
+        "recordedBy": "",
+        "recordedAt": "",
+        "verification": null
+      },
+      {
+        "id": "M-1-4",
+        "version": "1",
+        "layer": "SETTLEMENT",
+        "code": "SETTLE-04",
+        "asset": "USD",
+        "venue": "",
+        "account": "",
+        "reference": "client",
+        "field": "USED",
+        "expected": "0",
+        "observed": "0",
+        "difference": null,
+        "tolerance": "",
+        "state": "MATCH",
+        "severity": "NONE",
+        "reason": "",
+        "proof": "",
+        "recordedBy": "",
+        "recordedAt": "",
+        "verification": null
+      }
+    ],
+    "nextCursor": ""
   }
 }

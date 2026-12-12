@@ -482,6 +482,12 @@ CASES = [
     ('apps/ops/src/live/ReconRows.tsx', 'batchTime(page.zone, row.recordedAt)', 'row.recordedAt', 'apps/ops/test/unit/reconViews.test.tsx', '已核实保留红项'),
     ('apps/ops/src/live/ReconRows.tsx', 'batchTime(page.zone, v.at)', 'v.at', 'apps/ops/test/unit/reconViews.test.tsx', '已核实保留红项'),
     ('apps/ops/src/live/ReconRows.tsx', 'batchTime(page.zone, page.asOf)', 'page.asOf', 'apps/ops/test/unit/reconViews.test.tsx', '录入银行观测与核实'),
+    ('apps/ops/src/live/reconChecks.ts', 'const placeholder = bank && row.field === "MAPPING" && !row.account;', 'const placeholder = false;', 'apps/ops/test/unit/reconChecks.test.tsx', '未绑定外部银行'),
+    ('apps/ops/src/live/reconChecks.ts', '!row.expected && !!row.venue && !!row.reference', '!!row.venue && !!row.reference', 'apps/ops/test/unit/reconChecks.test.tsx', '未绑定外部银行'),
+    ('apps/ops/src/live/reconChecks.ts', '!row.expected && !!row.venue && !!row.reference', '!row.expected', 'apps/ops/test/unit/reconChecks.test.tsx', '未绑定外部银行'),
+    ('apps/ops/src/live/reconChecks.ts', 'row.reason === "UNMAPPED" && row.version === "0"', 'row.version === "0"', 'apps/ops/test/unit/reconChecks.test.tsx', '未绑定外部银行'),
+    ('apps/ops/src/live/ReconRows.tsx', '(row.code !== "RECON-09" || !!row.account) && bookAccess', 'bookAccess', 'apps/ops/test/unit/reconViews.test.tsx', '缺少账本时'),
+    ('apps/ops/src/live/ReconRows.tsx', 'const external = row.code === "RECON-09" ? row.reference : "";', 'const external = "";', 'apps/ops/test/unit/reconViews.test.tsx', '缺少账本时'),
 ]
 
 

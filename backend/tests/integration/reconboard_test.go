@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -544,5 +546,32 @@ func TestReconBoardCorrectionCutoff(t *testing.T) {
 		} else {
 			out.check(t, nil, false)
 		}
+	}
+}
+
+func TestReconBoardUnmapped(t *testing.T) {
+	d, _ := boardSchema(t)
+	// An active external bank without a corresponding ledger is an unknown,
+	// not a zero balance. No observation or verification should be inferred.
+	execute(t, d.a, `INSERT INTO registry_externals(entity_id,id,kind,provider,account_alias,display_name,
+ bank_holder,bank_name,region,bank_last4,bank_index,key_id,protected_number)
+ VALUES ('issuer','ext-unbound','BANK','bank','unbound','synthetic','redacted','synthetic','US','9123',repeat('3',64),'fixture',decode(repeat('0',72),'hex'))`)
+	p := boardGet(t, d, boardOperator(), boardCapture(t, d, "unbound"), "")
+	b, err := os.ReadFile("../../../web/test/fixtures/reconboard.json")
+	requireOK(t, err)
+	var samples map[string]board.Page
+	requireOK(t, json.Unmarshal(b, &samples))
+	bank := func(items []board.Line) board.Line {
+		for _, l := range items {
+			if l.Code == board.Bank {
+				return l
+			}
+		}
+		t.Fatal("missing unmapped bank")
+		return board.Line{}
+	}
+	got := bank(p.Items)
+	if p.BankScope != "CAPTURED" || p.Checks[8].Missing != "1" || !reflect.DeepEqual(got, bank(samples["unmapped"].Items)) {
+		t.Fatalf("unmapped bank row does not match browser fixture: %+v", got)
 	}
 }

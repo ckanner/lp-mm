@@ -50,6 +50,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 		"full":              &reconboard.Page{},
 		"matchedZero":       &reconboard.Page{},
 		"missing":           &reconboard.Page{},
+		"unmapped":          &reconboard.Page{},
 		"reopened":          &reconboard.Page{},
 		"verified":          &reconboard.Page{},
 		"journals":          &books.JournalPage{},

@@ -331,7 +331,7 @@ test("银行观测保留原微秒、日期和账户，带符号法币按精度�
   expect(JSON.parse(packet({ ...explanation, input }).body)).not.toHaveProperty("journalId");
 });
 test("银行观测、核实凭据与原因均拒绝连续八位数，原号不得通过响应回传", () => {
-  const bad = "bank-" + "9".repeat(8);
+  const bad = `bank-${"9".repeat(8)}`;
   for (const patch of [{ reason: bad }, { proof: bad }]) {
     expect(() =>
       reconAction(actor(), operationId, {
@@ -406,4 +406,39 @@ test("回执绑定动作、版本、币种和原观测，重查只读原号，�
     resource: "B-1",
   });
   expect(user.request.mock.calls[1]?.[0]).toBe(`/operations/${operationId}`);
+});
+
+test("未绑定外部银行以负序号占位，仅允许空账面、黄项和原始外部编号", () => {
+  const page = w.page(raw.unmapped);
+  checkBoard(page, cut, layer);
+  const item = row(page);
+  const check = (patch: Partial<w.Line>) => checkLine(page, { ...item, ...patch });
+  expect(() => check({})).not.toThrow();
+  for (const patch of [
+    { id: "K-1-1" },
+    { id: "K-1--0" },
+    { id: "K-1--01" },
+    { id: "K-2--1" },
+    { id: "K-1---1" },
+    { expected: "0" },
+    { venue: "" },
+    { reference: "" },
+    { account: "fake" },
+    { field: "BALANCE" },
+    { reason: "MISSING_EXTERNAL" },
+    { version: "1" },
+    { observed: "0" },
+    { severity: "RED" },
+  ] as const)
+    expect(() => check(patch)).toThrow();
+  // A binding can outlive an inactive ledger, leaving only the currency.
+  expect(() => check({ asset: "USD" })).not.toThrow();
+  // Conversely a real ledger without a bank binding keeps its own key/value.
+  const onlyLedger = { id: "K-1-42", asset: "USD", account: "cash", expected: "0", reference: "" };
+  expect(() => check(onlyLedger)).not.toThrow();
+  expect(() => check({ ...onlyLedger, id: "K-1--42" })).toThrow();
+  expect(() => check({ ...onlyLedger, reason: "MISSING_EXTERNAL" })).toThrow();
+  expect(() => checkLine(page, { ...row(page, "RECON-04"), id: "M-1--1" })).toThrow();
+  expect(() => reconAction(actor(), operationId, { ...observation, row: item, page })).toThrow();
+  expect(() => reconAction(actor(), operationId, { ...explanation, row: item, page })).toThrow();
 });

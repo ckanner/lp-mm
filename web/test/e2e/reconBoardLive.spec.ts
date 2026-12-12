@@ -16,7 +16,8 @@ import { widths } from "./opsJourney";
 for (const width of widths) {
   test(`BG12+13 · ${width} · 截点、银行观测、原号复查及核实失效`, async ({ page }) => {
     test.setTimeout(65000);
-    let stage: "missing" | "difference" | "verified" | "reopened" | "matchedZero" = "missing";
+    let stage: "unmapped" | "missing" | "difference" | "verified" | "reopened" | "matchedZero" =
+      "missing";
     const queries: string[] = [],
       writes: string[] = [];
     let bankId = "";
@@ -148,6 +149,14 @@ for (const width of widths) {
     await expect(page.getByText(/全批.*相符/)).toBeVisible();
     await button("异常清单").click();
     await expect(page.getByText(/当前条件无明细/)).toBeVisible();
+    stage = "unmapped";
+    await button("刷新批次").click();
+    await button(/RECON-09.*映射/).click();
+    await expect(page.getByRole("region", { name: "明细组成" })).toContainText("ext-unbound");
+    await expect(button("录入实际余额")).toHaveCount(0);
+    await expect(button("补充核实记录")).toHaveCount(0);
+    await checkpoint("BG13-unmapped");
+    stage = "matchedZero";
     profile.role = "ops-reader";
     await page.reload();
     await button("分层对账").click();

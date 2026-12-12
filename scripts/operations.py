@@ -11,7 +11,7 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
-    "difference": "ReconPage", "full": "ReconPage", "matchedZero": "ReconPage", "missing": "ReconPage", "reopened": "ReconPage", "verified": "ReconPage",
+    "difference": "ReconPage", "full": "ReconPage", "matchedZero": "ReconPage", "missing": "ReconPage", "unmapped": "ReconPage", "reopened": "ReconPage", "verified": "ReconPage",
     "journals": "JournalPage",
     "journal": "BookJournal",
     "cashJournal": "BookJournal",

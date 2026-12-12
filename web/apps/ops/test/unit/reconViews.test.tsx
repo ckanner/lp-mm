@@ -192,11 +192,11 @@ test("已核实保留红项，刷新发现冲正后恢复未解释，不复用�
   set("关联凭证（选填）", "J-0");
   expect(screen.getByRole("alert")).toHaveTextContent("J-CASH-");
   set("关联凭证（选填）", "");
-  set("核实凭据编号", "ref-" + "1".repeat(8));
+  set("核实凭据编号", `ref-${"1".repeat(8)}`);
   set("操作原因", reason);
   expect(button("复核差异核实")).toBeDisabled();
   set("核实凭据编号", proof);
-  set("操作原因", "核实账户" + "1".repeat(8));
+  set("操作原因", `核实账户${"1".repeat(8)}`);
   expect(button("复核差异核实")).toBeDisabled();
   set("操作原因", reason);
   click("复核差异核实");
@@ -238,11 +238,11 @@ test("录入银行观测与核实分两次授权和复核，两次提交绑定�
   expect(button("复核银行观测")).toBeDisabled();
   expect(screen.getByRole("alert")).toHaveTextContent("零不带负号");
   set("实际余额 · USD", "2.00");
-  set("核实凭据编号", "bank-" + "1".repeat(8));
+  set("核实凭据编号", `bank-${"1".repeat(8)}`);
   set("操作原因", reason);
   expect(button("复核银行观测")).toBeDisabled();
   set("核实凭据编号", "first");
-  set("操作原因", "核对账户" + "1".repeat(8));
+  set("操作原因", `核对账户${"1".repeat(8)}`);
   expect(button("复核银行观测")).toBeDisabled();
   set("操作原因", "旧原因");
   set("核实凭据编号", proof);
@@ -329,4 +329,16 @@ test("无银行范围不填零，内部差异没有账户时不可预填凭证�
   set("操作原因", reason);
   click("复核差异核实");
   expect(screen.getAllByText("未指定", { selector: "dd" })).toHaveLength(2);
+});
+
+test("缺少账本时仍可核对外部银行，不能登记余额、解释或打开无关流水", () => {
+  const view = desk(["JOURNAL_READ", "REGISTRY_READ"]);
+  render(<ReconRows desk={view} page={w.page(data.unmapped)} />);
+  click(/RECON-09.*映射/);
+  expect(screen.getByRole("region", { name: "明细组成" })).toHaveTextContent("ext-unbound");
+  for (const name of ["录入实际余额", "补充核实记录", "查看相关流水"])
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  click("核对外部账户");
+  expect(view.open).toHaveBeenCalledWith("externals", "ext-unbound", expect.any(Object));
+  expect(view.submit).not.toHaveBeenCalled();
 });
