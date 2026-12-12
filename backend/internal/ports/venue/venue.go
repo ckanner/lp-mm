@@ -4,6 +4,7 @@ package venue
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -75,7 +76,18 @@ const (
 // the cumulative fill quantity against authoritative trade details.
 func (s State) Terminal() bool { return s == Filled || s == Canceled || s == Rejected }
 
+// A direct business refusal can predate creation of an exchange order.
+// Keep its local proof separate from every external order and trade ID.
+// The adapter constructs this value only from the bound submit response.
+type Refusal struct {
+	order    Order
+	code     string
+	received time.Time
+	digest   [32]byte
+}
+
 type Evidence struct {
+	Refusal Refusal
 	Order   Order
 	OrderID string
 	State   State
@@ -106,4 +118,20 @@ type Book struct {
 type Balance struct {
 	Asset             string
 	Available, Frozen amount.Decimal
+}
+
+// DirectRefusal binds the digest of an authenticated submit response to the
+// exact request. Timeouts, duplicate IDs and lookup errors are never refusals.
+func DirectRefusal(o Order, code string, at time.Time, digest [32]byte) Evidence {
+	return Evidence{Order: o, State: Rejected, At: at, Reason: code, Refusal: Refusal{order: o, code: code, received: at, digest: digest}}
+}
+
+// Proof returns a non-routable evidence reference for a direct refusal only.
+func (e Evidence) Proof() string {
+	d := e.Refusal
+	if d.digest == ([32]byte{}) || e.State != Rejected || e.OrderID != "" || e.Filled.Sign() != 0 || e.At.IsZero() ||
+		e.At != d.received || e.Order != d.order || e.Reason != d.code || (d.code != "INSUFFICIENT_FUNDS" && d.code != "MIN_NOTIONAL") {
+		return ""
+	}
+	return "declined-" + hex.EncodeToString(d.digest[:])
 }

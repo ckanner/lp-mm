@@ -31,7 +31,7 @@ func TestSpotContract(t *testing.T) {
 
 // The caller supplies only the transport. All adapters must produce the same
 // durable order, reservation, fill, de-duplication and restart evidence.
-func spotCases(t *testing.T, start func(*testing.T, simvenue.Mode, string, int) trial) {
+func spotCases(t *testing.T, start func(*testing.T, simvenue.Mode, string, int) trial, direct ...func(*testing.T, trial)) {
 	t.Helper()
 	for _, tc := range []struct {
 		id   string
@@ -57,7 +57,11 @@ func spotCases(t *testing.T, start func(*testing.T, simvenue.Mode, string, int) 
 				hidden = 1
 			}
 			x := start(t, tc.mode, "desk", hidden)
-			tc.run(t, x)
+			if tc.id == "V04" && len(direct) > 0 {
+				direct[0](t, x)
+			} else {
+				tc.run(t, x)
+			}
 			stats := x.s.Stats()
 			if stats.Sends > 1 || stats.Writes > 1 {
 				t.Fatal("implicit resubmission", stats)
@@ -81,7 +85,9 @@ func (x trial) permit(t *testing.T, d *database, id string) {
 	t.Helper()
 	ctx := t.Context()
 	x.inputs(t)
-	trade := apply(ctx, d.a, submit(fixedTrade(t, id))).check(t, nil, false)
+	customer := fixedTrade(t, id)
+	customer.Pair = x.o.Key.Pair
+	trade := apply(ctx, d.a, submit(customer)).check(t, nil, false)
 	var task int64
 	requireOK(t, d.b.QueryRow(ctx, `SELECT h.id FROM hedge_tasks h JOIN position_events p
 		ON h.entity_id=p.entity_id AND h.position_id=p.id WHERE p.customer_trade_id=$1`, trade).Scan(&task))
@@ -99,6 +105,16 @@ func (x trial) permit(t *testing.T, d *database, id string) {
 func (x trial) send(t *testing.T, want venue.State) venue.Evidence {
 	t.Helper()
 	e, err := x.r.SendOnce(t.Context(), x.api, x.o)
+	if err == nil && want == venue.Filled && e.State == venue.Accepted {
+		if e.OrderID == "" || e.Order != x.o || e.Filled.Sign() != 0 {
+			t.Fatal("acknowledgement", e)
+		}
+		ack := e
+		e, err = x.api.Lookup(t.Context(), x.o.Key)
+		if e.OrderID != ack.OrderID {
+			t.Fatal("acknowledgement points to a different order", e, ack)
+		}
+	}
 	if e.Order != x.o || e.State != want || x.s.Stats().Writes != 1 ||
 		(want == venue.Unknown && !errors.Is(err, venue.ErrUnavailable)) || (want != venue.Unknown && err != nil) {
 		t.Fatalf("send %+v %v stats=%+v", e, err, x.s.Stats())

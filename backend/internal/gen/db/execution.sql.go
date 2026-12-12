@@ -113,7 +113,7 @@ func (q *Queries) ClaimVenueSend(ctx context.Context, arg ClaimVenueSendParams) 
 
 const confirmVenueOrder = `-- name: ConfirmVenueOrder :one
 UPDATE venue_orders o SET state=$1::text, filled=$2::text::numeric,
-    external_id=$3::text
+    external_id=NULLIF($3::text,'')
 WHERE o.entity_id=$4 AND o.id=$5
     AND o.state IN ('SENDING','PARTIAL')
     AND (o.state<>$1::text OR o.filled<>$2::text::numeric)

@@ -15,6 +15,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simvenue"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -103,7 +104,6 @@ func (b *commitBounds) Commit(ctx context.Context) error {
 // Set up a separate test inventory and market feed for the signed loopback
 // client. The pricing fixture's alpha/demo credentials are never repurposed.
 func faultRoute(t *testing.T, d *database, s orders.Scope, configure ...func(*fixtureBridge)) (postgres.HedgeRequest, *cex.Client, *simvenue.Simulator) {
-	ctx := t.Context()
 	bridge := new(fixtureBridge)
 	srv := httptest.NewUnstartedServer(bridge)
 	t.Cleanup(srv.Close)
@@ -123,6 +123,15 @@ func faultRoute(t *testing.T, d *database, s orders.Scope, configure ...func(*fi
 	bridge.s, err = simvenue.New(cfg)
 	requireOK(t, err)
 	srv.Start()
+	r = fixtureAccount(t, d, s, k, rules)
+	r.Routes[0].FeeBasis = hedge.ReceiptFee
+	return r, api, bridge.s
+}
+func fixtureAccount(t *testing.T, d *database, s orders.Scope, k venue.Key, rules spot.Rules) postgres.HedgeRequest {
+	t.Helper()
+	ctx := t.Context()
+	r := hedgeContract(t, btcRisk, 1)
+	r.Intent.Trigger = "fault-16"
 	for _, asset := range []string{"BTC", "USDT"} {
 		a := postgres.Account{Entity: s.Entity, Key: "test-stock", Category: "VENUE", Owner: k.Venue, Subaccount: k.Account, Currency: asset}
 		apply(ctx, d.a, openAccount(a)).check(t, nil, false)
@@ -146,11 +155,10 @@ func faultRoute(t *testing.T, d *database, s orders.Scope, configure ...func(*fi
 	publishOrderBook(t, d, key, gen, 1, "69999", [2]string{"70000", "2"})
 	r.Routes[0].Venue, r.Routes[0].Account, r.Routes[0].Inventory = k.Venue, k.Account, "test-stock"
 	r.Routes[0].Rules, r.Routes[0].Session = rules, gen
-	r.Routes[0].FeeBasis = hedge.ReceiptFee
 	control := s.Controls[k.Pair]
 	r.Risk.Config, r.Risk.USDPerBase = control.Config, control.USDPerBase
 	r.Risk.Bid, r.Risk.Ask = units(t, "69999"), units(t, "70000")
-	return r, api, bridge.s
+	return r
 }
 
 func TestHedgeCommitToWire(t *testing.T) {

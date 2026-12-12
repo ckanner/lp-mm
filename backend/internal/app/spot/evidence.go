@@ -11,7 +11,7 @@ import (
 // trade details are independently required before applying any release.
 func ValidStatus(e venue.Evidence) bool {
 	o := e.Order
-	if e.OrderID == "" || e.At.IsZero() || !positive(o.Quantity) || !positive(o.Limit) ||
+	if (e.OrderID == "" || e.Refusal != (venue.Refusal{})) && e.Proof() == "" || e.At.IsZero() || !positive(o.Quantity) || !positive(o.Limit) ||
 		(o.Side != venue.Buy && o.Side != venue.Sell) || !scalar(e.Filled) || e.Filled.Cmp(o.Quantity) > 0 {
 		return false
 	}
@@ -34,7 +34,7 @@ func ValidStatus(e venue.Evidence) bool {
 // Reconcile validates one original order. Trade IDs are unique only within
 // venue, account/batch and symbol. Cross-order uniqueness is enforced in PG.
 func Reconcile(o venue.Order, e venue.Evidence, fills []venue.Fill) ([]venue.Fill, error) {
-	if o != e.Order || !ValidStatus(e) {
+	if o != e.Order || e.Refusal != (venue.Refusal{}) || !ValidStatus(e) {
 		return nil, venue.ErrConflict
 	}
 	seen := make(map[string]venue.Fill, len(fills))

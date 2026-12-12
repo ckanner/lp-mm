@@ -157,6 +157,20 @@ if __name__ == "__main__":
         ('internal/gen/db', 'external_proofs.sql.go', 'AND verifier=$4 AND evidence=$5', 'AND verifier<>$4 AND evidence=$5', 'TestExternalProofRace'),
     ]:
         probe(*case)
+
+    for case in [
+        ('internal/adapters/cex', 'bitstamp.go', '"ioc_order": {"true"}', '"ioc_order": {"false"}', 'TestBitstampContract/V01'),
+        ('internal/adapters/cex', 'bitstamp.go', '+ content + nonce + ts', '+ content + ts + nonce', 'TestBitstampContract/V01'),
+        ('internal/adapters/cex', 'bitstamp.go', 'case "Canceled":', 'case "Expired":', 'TestBitstampContract/V03'),
+        ('internal/adapters/cex', 'bitstamp.go', 'row[strings.ToLower(b.base)]', 'row["btc"]', 'TestBitstampPairScope'),
+        ('internal/gen/db', 'direct_decline.sql.go', 'AND d.action_id=$6', 'AND d.action_id<=$6', 'TestDirectDecline/before_recovery'),
+        ('internal/gen/db', 'direct_decline.sql.go', 'WHERE entity_id=$1 AND venue=$2', 'WHERE entity_id<>$1 AND venue=$2', 'TestBitstampOriginalOrder'),
+        ('internal/adapters/cex', 'kraken.go', '"timeinforce": {"IOC"}', '"timeinforce": {"GTC"}', 'TestKrakenContract/V01'),
+        ('internal/adapters/cex', 'kraken.go', 'sha256.Sum256([]byte(nonce + body))', 'sha256.Sum256([]byte(body + nonce))', 'TestKrakenContract/V01'),
+        ('internal/adapters/cex', 'kraken.go', '"fciq"', '"fcib"', 'TestKrakenContract/V01'),
+        ('internal/adapters/cex', 'kraken.go', '"ETHUSDT", "XETH"', '"XBTUSDT","XXBT"', 'TestKrakenPairScope'),
+    ]:
+        probe(*case)
     probe("internal/adapters/postgres","hedge_reports.go","r.ExpectedVersion != prior.Version","r.ExpectedVersion == prior.Version","TestExternalProofRace")
     probe("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionAtClose")
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestBinanceNetReconciliation")

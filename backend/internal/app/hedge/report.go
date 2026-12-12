@@ -133,7 +133,7 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	if r.Channel == Query && e == (venue.Evidence{Order: p.Order}) && len(r.Fills) == 0 {
 		return stop(prev, Verify, "NO_EVIDENCE")
 	}
-	if e.Order != p.Order || !spot.ValidStatus(e) || !token.MatchString(e.OrderID) || prev.Remote != "" && prev.Remote != e.OrderID {
+	if e.Order != p.Order || prev.Terminal == venue.Rejected && prev.Remote == "" || !spot.ValidStatus(e) || !token.MatchString(e.OrderID) || prev.Remote != "" && prev.Remote != e.OrderID {
 		return stop(prev, Alert, "ORDER_CONFLICT")
 	}
 	if r.Channel == Push && r.Sequence > prev.Sequence+1 {
@@ -230,4 +230,17 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	}
 	a.usage(p, cost, fees)
 	return a
+}
+
+// Declined handles the synchronous response to the original send only.
+// It cannot be called by the query, subscription or manual report paths.
+func Declined(p Plan, permit Permit, e venue.Evidence) (Assessment, error) {
+	if permit.Order != p.Order || permit.Intent != p.Intent || permit.RouteRevision != p.RouteRevision ||
+		permit.OrderID <= 0 || permit.ControlID <= 0 || permit.Claimed.IsZero() || e.At.Before(permit.Claimed) || !e.At.Before(permit.Deadline) ||
+		e.Order != permit.Order || e.Proof() == "" || permit.direct == nil || permit.direct.proof != e.Proof() || !permit.direct.open.CompareAndSwap(true, false) {
+		return Assessment{}, venue.ErrConflict
+	}
+	a := Assessment{Progress: Progress{Terminal: venue.Rejected}, State: venue.Rejected, Reason: e.Reason, Outcome: Applied}
+	a.usage(p, amount.Decimal{}, amount.Decimal{})
+	return a, nil
 }

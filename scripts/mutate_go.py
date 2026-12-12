@@ -281,6 +281,34 @@ if __name__ == "__main__":
     ]:
         detect(*case)
     detect("internal/adapters/cex","batch.go","c.retired.Store(true)","c.retired.Store(false)","TestBatchWaterlineAndRetirement")
+
+    for case in [
+        ('internal/adapters/cex', 'bitstamp.go', '!hmac.Equal(mac,', 'false && !hmac.Equal(mac,', 'TestBitstampRefusalAuthority'),
+        ('internal/adapters/cex', 'bitstamp.go', '!decode(r.body, &refusal, true)', '!decode(r.body, &refusal, false)', 'TestBitstampRefusalAuthority'),
+        ('internal/adapters/cex', 'bitstamp.go', 'case "400.009":', 'case "400.009","400.019":', 'TestBitstampRefusalAuthority'),
+        ('internal/adapters/cex', 'bitstamp.go', 'a.ClientID == o.Key.ClientID', 'true', 'TestBitstampRecovery'),
+        ('internal/adapters/cex', 'bitstamp.go', 'value != actual', 'value == actual', 'TestBitstampRecovery'),
+        ('internal/adapters/cex', 'bitstamp.go', 'charge.Sign() != 0 &&', 'charge.Sign() < 0 &&', 'TestBitstampRecovery'),
+        ('internal/adapters/cex', 'bitstamp.go', 'sum != total', 'sum == total', 'TestBitstampSnapshots'),
+        ('internal/adapters/cex', 'bitstamp.go', '!confirmed.State.Terminal()', 'false', 'TestBitstampRecovery'),
+        ('internal/app/hedge', 'report.go', '!permit.direct.open.CompareAndSwap(true, false)', 'false', 'TestSynchronousRefusal'),
+        ('internal/app/hedge', 'dispatch.go', 'defer p.direct.open.Store(false)', 'defer p.direct.open.Store(true)', 'TestSynchronousRefusal'),
+        ('internal/ports/venue', 'venue.go', 'e.Order != d.order ||', '', 'TestRefusalBinding'),
+        ('internal/adapters/cex', 'kraken.go', 'k.seq.last+1', 'k.seq.last', 'TestKrakenSequence'),
+        ('internal/adapters/cex', 'kraken.go', 'k.account + "\\x00" + k.symbol', 'k.account + "\\x00" + "all"', 'TestKrakenSequence'),
+        ('internal/adapters/cex', 'kraken.go', 'k.seq.ordersBlocked.Store(true)', 'k.seq.ordersBlocked.Store(false)', 'TestKrakenAdmissionAndErrors'),
+        ('internal/adapters/cex', 'kraken.go', '&& reply.Result == nil', '', 'TestKrakenAdmissionAndErrors'),
+        ('internal/adapters/cex', 'kraken.go', 'total.Sub(frozen)', 'total.Add(frozen)', 'TestKrakenPublicAndBalances'),
+        ('internal/adapters/cex', 'kraken.go', 'q.Sign() != 0', 'q.Sign() < 0', 'TestKrakenPublicAndBalances'),
+        ('internal/adapters/cex', 'kraken_history.go', 'h.ClientID != wireID ||', '', 'TestKrakenAuthoritativeHistory'),
+        ('internal/adapters/cex', 'kraken_history.go', 'done.Cursor.Next != "" ||', '', 'TestKrakenAuthoritativeHistory'),
+        ('internal/adapters/cex', 'kraken_history.go', 'x.Ordertxid != e.OrderID ||', '', 'TestKrakenAuthoritativeHistory'),
+        ('internal/adapters/cex', 'kraken_history.go', 'cost != value ||', 'cost != value && false ||', 'TestKrakenAuthoritativeHistory'),
+        ('internal/adapters/cex', 'kraken_history.go', 'f.At.After(e.At)', 'false', 'TestKrakenAuthoritativeHistory'),
+        ('internal/adapters/cex', 'kraken_history.go', 'f.At.Before(krakenTime(h.Opentm))', 'false', 'TestKrakenAuthoritativeHistory'),
+        ('internal/adapters/cex', 'kraken_history.go', 'min(i+20, len(h.Trades))', 'min(i+21, len(h.Trades))', 'TestKrakenTradePages'),
+    ]:
+        detect(*case)
     detect("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "if fundsUntil.Before(b.ValidUntil)", "if false && fundsUntil.Before(b.ValidUntil)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "fundsUntil = limit.Until", "fundsUntil = b.ValidUntil", "TestOrderBrokerDepthExpiry")

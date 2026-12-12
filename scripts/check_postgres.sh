@@ -39,12 +39,19 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestHedgeCommitToWire TestOrderDecisionAtClose \
     TestReconSchema TestReconAcknowledgedBeforeFill TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
     TestStatementLateTradeIndependentSource TestStatementVenueIsolation \
-    TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace; do
+    TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \
+    TestBitstampContract TestBitstampPairScope TestBitstampOriginalOrder TestDirectDecline \
+    TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do
   for test in V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12; do
     grep -F "PASS: TestSpotContract/$source/$test " "$out/replay.log"
+  done
+done
+for venue in Bitstamp Kraken; do
+  for test in V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12; do
+    grep -F "PASS: Test${venue}Contract/$test " "$out/replay.log"
   done
 done
 if [ "$tags" = integration,pgrestart ]; then
