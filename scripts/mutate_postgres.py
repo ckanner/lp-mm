@@ -251,3 +251,17 @@ if __name__ == "__main__":
     probe("internal/gen/db", "ops_system.sql.go", "'positions','venues','registry'", "'positions','registry'", "TestBoardConsole")
     probe("internal/gen/db", "ops_system.sql.go", "e.kind<>'BANK_REVEAL' AND e.section IN", "e.section IN", "TestRegistryConsole")
     probe("internal/adapters/postgres","ops_board.go","Currency: v.Currency","Currency: v.Party","TestBoardConsole")
+    # A cash fact can commit after the original bank cut. Visibility and
+    # reversals must be evaluated against that cut, including on replay.
+    probe(db, "ops_books.sql.go", "h.position_key=a.account_key", "h.collateral_key=a.account_key", "TestBooksLegacyBrokerPosition")
+    for old, new, test in [
+        ("NOT pg_visible_in_snapshot(p.recon_xid,t.snapshot::pg_snapshot)", "extract(epoch FROM p.recorded_at)*1000000>t.captured_us", "TestReconBoardConcurrentRegistration"),
+        ("NOT pg_visible_in_snapshot(p.recon_xid,t.snapshot::pg_snapshot)", "true", "TestReconBoardReversedExplanation"),
+        ("FROM ops_live_recon_explanations x WHERE", "FROM ops_recon_explanations x WHERE", "TestReconBoardReversedExplanation"),
+        ("x.verifier<>c.actor", "true", "TestReconBoardBankContentionAndEvidence"),
+        ("old.observed_us<=t.captured_us", "true", "TestReconBoardCashCutoff"),
+        ("pg_visible_in_snapshot(prior.recon_xid,t.snapshot::pg_snapshot)", "true", "TestReconBoardCorrectionCutoff"),
+    ]:
+        probe(db, "ops_recon_board.sql.go", old, new, test)
+    probe(pg, "ops_finance.go", "Download: payload", "Download: func()*ops.Download{if payload==nil{return &ops.Download{}};return payload}()", "TestFinanceConsoleConcurrentExport")
+    probe(pg, "ops_finance.go", "RowCount: int64(file.Rows)", "RowCount: 1", "TestFinanceConsoleExport")

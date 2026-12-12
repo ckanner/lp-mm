@@ -7,8 +7,10 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/books"
 	"github.com/ckanner/lp-mm/backend/internal/app/checkup"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 )
 
@@ -28,7 +30,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 	if err != nil || json.Unmarshal(extra, &examples) != nil {
 		t.Fatal("system fixtures")
 	}
-	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard"} {
+	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "reconboard"} {
 		raw, e := os.ReadFile("../../../../web/test/fixtures/" + name + ".json")
 		if e != nil || json.Unmarshal(raw, &examples) != nil {
 			t.Fatal(name)
@@ -39,8 +41,29 @@ func TestOperationsBrowserContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	examples["checkup"] = check
+	// The download hashes here are CSV comparison vectors, not HTTP envelopes.
+	for _, k := range []string{"balancesExport", "settlementExport", "feesExport"} {
+		delete(examples, k)
+	}
 	models := map[string]any{
-		"active-pairs": &board.Page{Items: &[]board.Pair{}}, "rules": &board.Page{Items: &[]board.Rule{}}, "venue-status": &board.Page{Items: &[]board.Venue{}},
+		"difference":        &reconboard.Page{},
+		"full":              &reconboard.Page{},
+		"matchedZero":       &reconboard.Page{},
+		"missing":           &reconboard.Page{},
+		"unmapped":          &reconboard.Page{},
+		"reopened":          &reconboard.Page{},
+		"verified":          &reconboard.Page{},
+		"journals":          &books.JournalPage{},
+		"journal":           &books.Journal{},
+		"cashJournal":       &books.Journal{},
+		"balances":          &books.BalancePage{},
+		"settlementPartial": &books.BalancePage{},
+		"settlement":        &books.BalancePage{},
+		"fees":              &books.BalancePage{},
+		"balanceExport":     &BalanceExport{},
+		"bankEntry":         &reconboard.BankEntry{},
+		"verification":      &reconboard.Verification{},
+		"active-pairs":      &board.Page{Items: &[]board.Pair{}}, "rules": &board.Page{Items: &[]board.Rule{}}, "venue-status": &board.Page{Items: &[]board.Venue{}},
 		"checkup": &checkup.Report{}, "ruleChange": &board.Change{}, "halt": &board.Halt{}, "restore": &board.Restore{}, "resume": &board.Resume{},
 		"dictionaries": &registry.Page{Items: &[]registry.Dictionary{}}, "externals": &registry.Page{Items: &[]registry.External{}}, "accounts": &registry.Page{Items: &[]registry.Account{}}, "recipients": &registry.Page{Items: &[]registry.Recipient{}},
 		"dictionaryChange": &registry.DictionaryChange{}, "accountChange": &registry.AccountChange{}, "externalChange": &registry.ExternalChange{}, "recipientChange": &registry.RecipientChange{}, "reveal": &registry.Reveal{},

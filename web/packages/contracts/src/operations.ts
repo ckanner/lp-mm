@@ -158,7 +158,7 @@ const evidence = object({
   ...cashFields,
 });
 const entryFields = { id, asset, amount: positive, debit: text, credit: text, source: ref };
-const journal = object({
+export const journal = object({
   ...entryFields,
   operationId: id,
   actor: id,

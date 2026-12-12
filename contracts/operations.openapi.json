@@ -565,6 +565,87 @@
         ],
         "type": "object"
       },
+      "BalanceExport": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "party": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "tab": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "tab",
+          "snapshot"
+        ],
+        "type": "object"
+      },
+      "BalancePage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BookBalance"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "tab": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "asOf",
+          "zone",
+          "tab",
+          "snapshot",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "Bank": {
         "additionalProperties": false,
         "properties": {
@@ -588,6 +669,66 @@
           "number",
           "bankName",
           "region"
+        ],
+        "type": "object"
+      },
+      "BankEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "amount": {
+            "description": "银行观测净余额，允许负数，拒绝负零",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "batch": {
+            "type": "string"
+          },
+          "day": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "proof": {
+            "description": "仅接受脱敏引用及理由，禁止写入银行原号",
+            "pattern": "^(?!.*[0-9]{8}).+$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "仅接受脱敏引用及理由，禁止写入银行原号",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^(?!.*[0-9]{8}).+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "batch",
+          "account",
+          "asset",
+          "day",
+          "asOf",
+          "expectedVersion",
+          "amount",
+          "proof",
+          "reason"
         ],
         "type": "object"
       },
@@ -715,6 +856,245 @@
           "instrument",
           "venues",
           "blocked"
+        ],
+        "type": "object"
+      },
+      "BookBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "ageDays": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "day": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "ledgerKey": {
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitAsset": {
+            "type": "string"
+          },
+          "oldestAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openIn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openOut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "party": {
+            "type": "string"
+          },
+          "shadowRelease": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shadowState": {
+            "type": "string"
+          },
+          "unallocated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "utilizationPct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "venue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ledgerKey",
+          "category",
+          "party",
+          "venue",
+          "currency",
+          "amount",
+          "day",
+          "openIn",
+          "openOut",
+          "unallocated",
+          "oldestAt",
+          "ageDays",
+          "limitAsset",
+          "limit",
+          "used",
+          "utilizationPct",
+          "shadowRelease",
+          "shadowState"
+        ],
+        "type": "object"
+      },
+      "BookEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "ledgerKey": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ledgerKey",
+          "category",
+          "currency",
+          "side",
+          "amount"
+        ],
+        "type": "object"
+      },
+      "BookJournal": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "blockedReason": {
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/BookEntry"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "type": "array"
+          },
+          "reversedBy": {
+            "type": "string"
+          },
+          "reverses": {
+            "type": "string"
+          },
+          "reversible": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "at",
+          "source",
+          "version",
+          "reversible",
+          "blockedReason",
+          "reverses",
+          "reversedBy",
+          "links",
+          "entries"
         ],
         "type": "object"
       },
@@ -1373,6 +1753,39 @@
         ],
         "type": "object"
       },
+      "Download": {
+        "additionalProperties": false,
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "data": {
+            "contentEncoding": "base64",
+            "maxLength": 11184812,
+            "minLength": 4,
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "rows": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "contentType",
+          "sha256",
+          "data",
+          "rows"
+        ],
+        "type": "object"
+      },
       "Edit": {
         "additionalProperties": false,
         "properties": {
@@ -1502,6 +1915,21 @@
           "at",
           "related",
           "correction"
+        ],
+        "type": "object"
+      },
+      "ExportReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "download": {
+            "$ref": "#/components/schemas/Download"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "receipt"
         ],
         "type": "object"
       },
@@ -2113,6 +2541,39 @@
         ],
         "type": "object"
       },
+      "JournalPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BookJournal"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "asOf",
+          "zone",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "Leg": {
         "additionalProperties": false,
         "properties": {
@@ -2150,6 +2611,26 @@
           "quantity",
           "price",
           "external"
+        ],
+        "type": "object"
+      },
+      "Link": {
+        "additionalProperties": false,
+        "properties": {
+          "party": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "reference",
+          "party"
         ],
         "type": "object"
       },
@@ -2692,6 +3173,241 @@
           "asOf",
           "nextCursor",
           "items"
+        ],
+        "type": "object"
+      },
+      "ReconLine": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "difference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "type": "string"
+          },
+          "recordedBy": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "tolerance": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Resolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "layer",
+          "code",
+          "asset",
+          "venue",
+          "account",
+          "reference",
+          "field",
+          "expected",
+          "observed",
+          "difference",
+          "tolerance",
+          "state",
+          "severity",
+          "reason",
+          "proof",
+          "recordedBy",
+          "recordedAt",
+          "verification"
+        ],
+        "type": "object"
+      },
+      "ReconPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "bankScope": {
+            "type": "string"
+          },
+          "batch": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReconSummary"
+            },
+            "type": "array"
+          },
+          "day": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReconLine"
+            },
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/ReconSummary"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "batch",
+          "asOf",
+          "day",
+          "zone",
+          "owner",
+          "state",
+          "bankScope",
+          "layers",
+          "checks",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "ReconSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "count": {
+            "type": "string"
+          },
+          "differences": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "missing": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "unexplained": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "code",
+          "state",
+          "count",
+          "missing",
+          "differences",
+          "unexplained"
+        ],
+        "type": "object"
+      },
+      "Resolution": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "journalId": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "at",
+          "proof",
+          "reason",
+          "journalId"
         ],
         "type": "object"
       },
@@ -3809,6 +4525,51 @@
         ],
         "type": "object"
       },
+      "Verification": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "findingId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "journalId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "proof": {
+            "description": "仅接受脱敏引用及理由，禁止写入银行原号",
+            "pattern": "^(?!.*[0-9]{8}).+$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "仅接受脱敏引用及理由，禁止写入银行原号",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^(?!.*[0-9]{8}).+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "batch",
+          "findingId",
+          "expectedVersion",
+          "proof",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Voucher": {
         "additionalProperties": false,
         "properties": {
@@ -4418,6 +5179,205 @@
         },
         "summary": "查看操作或配置变更记录",
         "x-required-grant": "OPS_CONTEXT + AUDIT_READ + 法人全范围"
+      }
+    },
+    "/ops/v1/balances": {
+      "get": {
+        "operationId": "readBalancePage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "enum": [
+                "balances",
+                "settlement",
+                "fees"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "party",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalancePage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "账户余额、待结算和手续费，同一截点分页",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + BALANCE_READ"
+      }
+    },
+    "/ops/v1/balances/export": {
+      "post": {
+        "operationId": "submitBalanceExport",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BalanceExport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportReceipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "导出本次筛选的完整快照，首次响应携带文件，重查只返回回执",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + BALANCE_READ + BALANCE_EXPORT"
       }
     },
     "/ops/v1/bank-reveals": {
@@ -5639,6 +6599,206 @@
         "x-required-grant": "OPS_CONTEXT + HEALTH_READ"
       }
     },
+    "/ops/v1/journals": {
+      "get": {
+        "operationId": "readJournalPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ledgerKey",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "party",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "referenceType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "JOURNAL",
+                "ORDER",
+                "CLIENT_ORDER",
+                "HEDGE",
+                "OPERATION"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "流水检索及关联单据",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + JOURNAL_READ"
+      }
+    },
+    "/ops/v1/journals/{id}": {
+      "get": {
+        "operationId": "readBookJournal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookJournal"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "查看凭证全部借贷分录与冲正关系",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + JOURNAL_READ"
+      }
+    },
     "/ops/v1/obligations/{id}": {
       "get": {
         "operationId": "readObligation",
@@ -6076,6 +7236,191 @@
         "x-required-grant": "RECON_READ"
       }
     },
+    "/ops/v1/reconciliations/{id}/banks": {
+      "post": {
+        "operationId": "submitBankEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "按批次截点补录或修正外部银行观测，不写账",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + RECON_READ + RECON_BANK"
+      }
+    },
+    "/ops/v1/reconciliations/{id}/board": {
+      "get": {
+        "operationId": "readReconPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "enum": [
+                "layer",
+                "currency",
+                "issues"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "layer",
+            "required": false,
+            "schema": {
+              "enum": [
+                "TRIAL",
+                "TRADING",
+                "EXTERNAL",
+                "ORDER",
+                "SETTLEMENT"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Z][A-Z0-9]{1,11}(/[A-Z][A-Z0-9]{1,11})?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "对账批次分层、按币种或异常清单，未核实数单列",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + RECON_READ"
+      }
+    },
     "/ops/v1/reconciliations/{id}/findings/{findingId}/notes": {
       "post": {
         "operationId": "submitFollowup",
@@ -6156,6 +7501,79 @@
         },
         "summary": "追加差异跟进记录",
         "x-required-grant": "RECON_READ + RECON_FOLLOWUP"
+      }
+    },
+    "/ops/v1/reconciliations/{id}/verifications": {
+      "post": {
+        "operationId": "submitVerification",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Verification"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "录入一笔有独立证据的差异核实，不消除原差异",
+        "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + RECON_READ + RECON_VERIFY"
       }
     },
     "/ops/v1/restore-risk": {

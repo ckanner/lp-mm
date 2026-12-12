@@ -42,6 +42,12 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \
     TestBitstampContract TestBitstampPairScope TestBitstampOriginalOrder TestDirectDecline \
     TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope \
+    TestBooksFeeCorrection TestBooksFees TestBooksHistory TestBooksLegacyBrokerPosition \
+    TestBooksRegisteredMovement TestBooksSnapshotAndCorrection TestBooksTransferFeeEvidence TestBooksTransferFeeVenue \
+    TestBooksTwoSidedRelease TestFinanceConsoleBankRedaction TestFinanceConsoleConcurrentExport TestFinanceConsoleExport \
+    TestFinanceConsoleRecon TestFinanceConsoleReversedVerification TestReconBoardBankContentionAndEvidence TestReconBoardConcurrentRegistration \
+    TestReconBoardInternalCorrection TestReconBoardLegacyReceiptUpgrade TestReconBoardCashCutoff TestReconBoardCorrectionCutoff TestReconBoardOriginalChecksAndBlankScope TestReconBoardUnmapped TestReconBoardReversedExplanation \
+    TestReconBoardSnapshotsAndStaleCorrection \
     TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsUsers \
     TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
     TestOpsAccessIsolation TestOpsConsoleTLS TestOpsStaffAudit TestOpsHealth TestOpsAuditOutcome \

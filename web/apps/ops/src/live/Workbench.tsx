@@ -3,6 +3,7 @@ import { Supervision } from "@lpmm/operations/Supervision";
 import { Trace } from "@lpmm/operations/Trace";
 import { useMemo } from "react";
 import { AuditLog } from "./AuditLog";
+import { Balances, Journals } from "./BooksPanel";
 import { Cash } from "./Cash";
 import { Catalogue } from "./Catalogue";
 import { Checkup } from "./Checkup";
@@ -12,6 +13,7 @@ import { monitoring } from "./monitoring";
 import type { Desk, Place } from "./navigation";
 import { PolicyBoard } from "./PolicyBoard";
 import { Recipients } from "./Recipients";
+import { ReconBoard } from "./ReconBoard";
 import { Reconciliation } from "./Reconciliation";
 import { RegistryPanel } from "./RegistryPanel";
 import { Review } from "./Review";
@@ -22,6 +24,10 @@ import { authorized } from "./transactions";
 export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
   const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
   switch (active.tool) {
+    case "balances":
+      return <Balances desk={desk} />;
+    case "journals":
+      return <Journals desk={desk} />;
     case "rules":
     case "activePairs":
     case "venues":
@@ -66,6 +72,8 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
       );
     case "cash":
       return <Cash desk={desk} />;
+    case "reconboard":
+      return <ReconBoard desk={desk} />;
     case "differences":
       return <Reconciliation desk={desk} />;
     case "review":

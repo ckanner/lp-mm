@@ -139,6 +139,14 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 		if row.Action == "RECIPIENT_MANAGE" || row.Action == "BANK_REVEAL" && row.AccountKey != "" {
 			read = "BENEFICIARY_READ"
 		}
+	case "BALANCE_EXPORT", "RECON_BANK", "RECON_VERIFY":
+		if !financeScope(s) || row.AuthRevision != s.Revision {
+			return ops.Receipt{}, opForbidden()
+		}
+		read = "RECON_READ"
+		if row.Action == "BALANCE_EXPORT" {
+			read = "BALANCE_READ"
+		}
 	case "STAFF_ADMIN":
 		if !s.EntityWide() || !s.Has("OPS_CONTEXT") {
 			return ops.Receipt{}, opForbidden()
@@ -273,6 +281,8 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	// Directory pages bind every filter in their own scope digest. Do not
 	// reinterpret that cursor as a generic console cursor on page two.
 	switch q.Resource {
+	case "journals", "journal", "balances", "recon-board":
+		return f.financePage(ctx, s, q)
 	case "checkup":
 		return f.ReadCheckup(ctx, s, q)
 	case "rules", "active-pairs", "venue-status":

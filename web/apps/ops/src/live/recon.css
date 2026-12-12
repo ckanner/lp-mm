@@ -1,0 +1,136 @@
+.recon-summary {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+.recon-summary p,
+.recon-formula p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.recon-summary :where(p + p) {
+  margin-top: 6px;
+  color: var(--text);
+  font-size: 14px;
+}
+.recon [data-state="DIFFERENCE"] {
+  color: #9b2921;
+}
+.recon [data-state="UNKNOWN"] {
+  color: #884600;
+}
+.recon [data-state="MATCH"] {
+  color: var(--action);
+}
+.recon-layers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.recon-layers section {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.recon-layers button {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--ink);
+  padding: 14px 10px;
+  font-weight: 650;
+  background: white;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 8px 8px 0 0;
+}
+.recon-layers button[aria-pressed="true"] {
+  background: var(--wash);
+  box-shadow: inset 0 3px var(--action);
+}
+.recon-layers button span {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 500;
+}
+.recon-layers button[aria-expanded] {
+  background: white;
+  color: var(--action);
+  padding: 10px;
+  min-height: 44px;
+  border-radius: 0 0 8px 8px;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.recon-layers button[aria-expanded]::after {
+  content: "＋";
+}
+.recon-layers button[aria-expanded="true"] {
+  background: var(--wash);
+}
+.recon-layers button[aria-expanded="true"]::after {
+  content: "−";
+}
+.recon-formula {
+  padding: 12px;
+  background: white;
+  border-left: 3px solid var(--action);
+  font-size: 14px;
+}
+.recon-formula h3 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+.recon-formula div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.recon-formula div p {
+  background: #f2f7fa;
+  padding: 10px;
+}
+.recon-links {
+  gap: 12px;
+  margin-block: 12px;
+}
+.recon-links button {
+  padding-inline: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.recon-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  margin: 12px 0;
+}
+.recon-filters label {
+  font-size: 14px;
+  display: grid;
+  gap: 6px;
+  flex: 1 1 210px;
+  max-width: 360px;
+  min-width: 0;
+}
+.recon-heading {
+  margin: 16px 0 12px;
+  font-size: 17px;
+}
+@media (max-width: 500px) {
+  .recon-layers {
+    grid-template-columns: 1fr 1fr;
+  }
+  .recon-filters label {
+    flex-basis: 100%;
+  }
+}

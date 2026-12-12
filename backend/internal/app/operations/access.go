@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -80,6 +81,12 @@ func (r Request) Access() (id.Access, error) {
 	// the actual institution and asset scope from locked server-side records.
 	a := id.Access{Action: id.Configure}
 	switch c := r.Command.(type) {
+	case BalanceExport:
+		a.Resource = "BALANCE_EXPORT"
+	case reconboard.BankEntry:
+		a.Resource = reconboard.EnterBank
+	case reconboard.Verification:
+		a.Resource = reconboard.Verify
 	case policyboard.Change:
 		a.Resource = "RULE_MANAGE"
 	case policyboard.Halt:

@@ -1,0 +1,28 @@
+{
+  "balanceExport": {
+    "operationId": "export-one",
+    "tab": "balances",
+    "snapshot": "1797101083230989.1111111111111111111111111111111111111111111111111111111111111111",
+    "currency": "USD"
+  },
+  "bankEntry": {
+    "operationId": "observation",
+    "batch": "B-301",
+    "account": "bank_wire",
+    "asset": "USD",
+    "day": "2026-01-01",
+    "asOf": "2026-01-01T00:00:00.123456Z",
+    "expectedVersion": "0",
+    "amount": "0",
+    "proof": "bank-1",
+    "reason": "核对银行日结单"
+  },
+  "verification": {
+    "operationId": "verify",
+    "batch": "B-301",
+    "findingId": "K-301-3",
+    "expectedVersion": "1",
+    "proof": "controller-1",
+    "reason": "独立原件已核对"
+  }
+}

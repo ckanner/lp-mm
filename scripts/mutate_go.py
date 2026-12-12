@@ -461,3 +461,43 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'policy_frame.go', 'used+n > 56<<10', 'used+n > 128<<10', 'TestBoardEncodedPageSize'),
     ]:
         detect(*case)
+
+    # books
+    domain = "internal/app/books"
+    adapter = "internal/adapters/postgres"
+    detect(domain, "journal.go", "if n.Sign() != 0 {", "if false && n.Sign() != 0 {",
+           "TestPostingBalanceByCurrency")
+    detect(domain, "journal.go", "case p.Allocated:", "case false:",
+           "TestPostingCorrections")
+    detect(domain, "balances.go", "product.Div(due, scale, amount.Floor)",
+           "product.Div(due, scale, amount.HalfEven)", "TestBalanceBusinessDaysAndPreview")
+    detect(domain, "export.go", "\"'\" + strings.Map", "\"\" + strings.Map", "TestSafeCSV")
+    detect(adapter, "books.go", 'export && !s.CanWrite("BALANCE_EXPORT")',
+           'false', "TestBooksFilterScope")
+    detect(adapter, "books.go", "token != \"\" && token != snapshot",
+           "false", "TestBooksScopedExport")
+
+    # reconboard
+    domain = "internal/app/reconboard"
+    detect(domain, "board.go", "delta.Abs().Cmp(limits[key]) <= 0",
+           "delta.Abs().Cmp(limits[key]) < 0", "TestImmutableAccountComparisons")
+    detect(domain, "board.go", "totals[key].Abs().Cmp(limits[key]) > 0",
+           "totals[key].Abs().Cmp(limits[key]) > 1", "TestVenueToleranceIsShared")
+    detect(domain, "board.go", 'l.Reason == "MISSING_EXTERNAL" ||', "false ||",
+           "TestImmutableAccountComparisons")
+    detect(domain, "board.go", "if l.Verification == nil {", "if true {", "TestImmutableAccountComparisons")
+    detect(domain, "command.go", "l.Account == x.Account", "true", "TestImmutableAccountComparisons")
+    detect("internal/adapters/postgres", "reconboard.go", "|| !s.CanWrite(c.Action())",
+           "|| false", "TestReconBoardWrites")
+    detect(domain, "command.go", "slices.Contains(layers, l.Layer)", "slices.Contains([]string{External, Order}, l.Layer)",
+           "TestReconCorrectionKinds")
+    detect(domain, "command.go", 'x.Corrected == "ABSENT"', 'x.Corrected == ""',
+           "TestReconCorrectionKinds")
+    detect(domain, "command.go", "&& !bankDigits.MatchString(raw)", "&& true", "TestStatementReferencePrivacy")
+    detect(domain, "command.go", "return !bankDigits.MatchString(raw) &&", "return true &&", "TestStatementReferencePrivacy")
+    detect("internal/app/reportpage", "page.go", "remaining < 0", "remaining <= 0", "TestFit")
+    detect(adapter, "ops_finance.go", "len(file.Data) > maxBookFile", "false", "TestExportReceipt")
+    detect(adapter, "ops_finance.go", 's.Has("OPS_CONTEXT") &&', '', "TestFinanceScope")
+    detect(adapter, "ops.go", "!financeScope(s) || row.AuthRevision != s.Revision", "!financeScope(s)", "TestFinanceScope")
+    detect(adapter, "ops_finance.go", "Currency: v.Currency", 'Currency: ""', "TestFinanceAPI")
+    detect("internal/app/operations", "access.go", "a.Resource = reconboard.Verify", "a.Resource = reconboard.EnterBank", "TestFinanceActions")
