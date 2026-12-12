@@ -1,0 +1,142 @@
+// Package cex exercises the Binance Spot Testnet wire contract on loopback.
+// It has no production URL, credential input or environment fallback.
+package cex
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+)
+
+const (
+	maxBytes   = 1 << 20
+	localVenue = "binance-fixture"
+	orderPath  = "/api/v3/order"
+)
+
+var (
+	loopback = regexp.MustCompile("^http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})$")
+	label    = regexp.MustCompile("^[A-Za-z0-9_-]{1,32}$")
+	clientID = regexp.MustCompile("^[A-Za-z0-9_-]{1,36}$")
+	asset    = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}$")
+)
+
+type Client struct {
+	base, account, symbol string
+	rules                 spot.Rules
+	now                   func() time.Time
+	stream                Stream
+	transport             http.RoundTripper
+	blockedUntil          atomic.Int64
+	session               atomic.Uint64
+}
+
+// NewLoopback accepts a numeric IPv4 loopback HTTP origin only. Account is a
+// synthetic alias, namespaced by reset batch before any order can be created.
+func NewLoopback(origin, batch, alias string, rules spot.Rules, now func() time.Time) (*Client, error) {
+	match := loopback.FindStringSubmatch(origin)
+	base, quote, _ := strings.Cut(rules.Pair, "/")
+	if match == nil || !label.MatchString(batch) || !label.MatchString(alias) || now == nil ||
+		!asset.MatchString(base) || !asset.MatchString(quote) || base == quote {
+		return nil, venue.ErrInvalid
+	}
+	port, err := strconv.ParseUint(match[1], 10, 16)
+	if err != nil {
+		return nil, venue.ErrInvalid
+	}
+	return &Client{base: origin, account: "loopback/" + batch + "/" + alias, symbol: base + quote, rules: rules, now: now,
+		stream:    Stream{Port: uint16(port), Now: now, ReadTimeout: 30 * time.Second},
+		transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16 << 10}}, nil
+}
+
+func (c *Client) Key(id string) venue.Key {
+	return venue.Key{Venue: localVenue, Account: c.account, Pair: c.rules.Pair, ClientID: id}
+}
+
+func (c *Client) owns(k venue.Key) bool {
+	return k == c.Key(k.ClientID) && clientID.MatchString(k.ClientID)
+}
+
+// A venue-wide limit blocks every REST request until the stated deadline.
+// Missing/invalid Retry-After requires explicit operator recovery. A later
+// response cannot shorten an already observed ban.
+func (c *Client) throttle(raw string) {
+	deadline := int64(math.MaxInt64)
+	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil && seconds > 0 {
+		deadline = c.now().UnixMilli() + int64(seconds)*1000
+	}
+	for old := c.blockedUntil.Load(); old < deadline; old = c.blockedUntil.Load() {
+		if c.blockedUntil.CompareAndSwap(old, deadline) {
+			return
+		}
+	}
+}
+
+// Only synthetic key material exists here. Never log a request, response body,
+// signed query, remote diagnostic or transport error containing a URL.
+func (c *Client) request(ctx context.Context, method, path string, args url.Values, dst any) error {
+	now := c.now().UnixMilli()
+	if now <= 0 || now < c.blockedUntil.Load() {
+		return venue.ErrUnavailable
+	}
+	args.Set("timestamp", strconv.FormatInt(now, 10))
+	args.Set("recvWindow", "5000")
+	payload := args.Encode()
+	mac := hmac.New(sha256.New, []byte("local-only/"+c.account))
+	mac.Write([]byte(payload))
+	payload += "&signature=" + hex.EncodeToString(mac.Sum(nil))
+	target := c.base + path
+	var body io.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader(payload)
+	} else {
+		target += "?" + payload
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return venue.ErrInvalid
+	}
+	req.Header.Set("X-MBX-APIKEY", c.account)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	// One fresh connection and one RoundTrip: no proxy, redirect or retry.
+	res, err := c.transport.RoundTrip(req)
+	if err != nil {
+		return venue.ErrUnavailable
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusTeapot {
+		c.throttle(res.Header.Get("Retry-After"))
+		return venue.ErrUnavailable
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
+	if err != nil || len(data) > maxBytes {
+		return venue.ErrUnknown
+	}
+	if method == http.MethodGet && path == orderPath && res.StatusCode == http.StatusBadRequest {
+		var reply struct{ Code int }
+		if decode(data, &reply, false) && reply.Code == -2013 {
+			return venue.ErrUnknown
+		}
+	}
+	if res.StatusCode != http.StatusOK || !decode(data, dst, false) {
+		return venue.ErrUnavailable
+	}
+	return nil
+}

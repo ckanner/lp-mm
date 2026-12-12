@@ -31,3 +31,25 @@ if __name__ == "__main__":
           'b.credits-b.debits)::text AS rebuilt_text', "TestLedgerAccountsAndCurrencyTrial")
     probe(db, "ledger.sql.go", 'AND owner_key=$4 AND subaccount=$5',
           'AND length($4::text)>0 AND subaccount=$5', "TestLedgerAccountsAndCurrencyTrial")
+    probe('internal/adapters/simvenue', 'match.go', 'OrderID: e.OrderID, TradeID:',
+          'OrderID: "wrong", TradeID:', 'TestSpotContract/simulator/V02')
+    probe('internal/adapters/cex', 'trading.go', '"timeInForce": {"IOC"}',
+          '"timeInForce": {"GTC"}', 'TestSpotContract/loopback/V01')
+    probe('internal/adapters/cex', 'trading.go', 'id = raw.OrigClientOrderID',
+          'id = raw.ClientOrderID', 'TestSpotContract/loopback/V03')
+    probe('internal/adapters/cex', 'trading.go', 'raw.OrderID == nil',
+          'raw.OrderID != nil', 'TestSpotContract/loopback/V02')
+    probe('internal/adapters/cex', 'client.go', 'args.Set("recvWindow", "5000")',
+          'args.Set("recvWindow", "9000")', 'TestSpotContract/loopback/V01')
+    probe('internal/app/spot', 'route.go', 'return r.Enabled &&',
+          'return true &&', 'TestSpotContract/simulator/V09')
+    probe('internal/app/spot', 'route.go', '!now.Before(r.SendAfter)',
+          '!now.Before(r.ReadAfter)', 'TestSpotContract/simulator/V07')
+    probe('internal/app/spot', 'route.go', 'age < r.MaxAge',
+          'age <= r.MaxAge', 'TestSpotContract/loopback/V08')
+    probe('internal/app/spot', 'route.go', 'cost.Cmp(r.MinNotional) >= 0',
+          'cost.Cmp(r.MinNotional) >= -1', 'TestSpotContract/simulator/V05')
+    probe('internal/app/spot', 'route.go', 'free[balance.Asset] = balance.Available',
+          'free[balance.Asset],_ = balance.Available.Add(balance.Frozen)', 'TestSpotContract/simulator/V06')
+    probe('internal/adapters/cex', 'client.go', 'now < c.blockedUntil.Load()',
+          'now > c.blockedUntil.Load()', 'TestLoopbackThrottle')
