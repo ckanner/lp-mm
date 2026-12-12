@@ -21,7 +21,9 @@ fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
-    TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession; do
+    TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession \
+    TestIndependentCustomersCompete TestSharedPolicy TestBudgetCrossDay TestBudgetRecheckAfterWait TestBudgetDenomination \
+    TestBudgetReversalAndAdmission TestBudgetCollateralIdentity TestBudgetDepositRace; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do
@@ -37,3 +39,5 @@ if ! python3 -B scripts/mutate_postgres.py > "$out/mutations.log" 2>&1; then
   exit 1
 fi
 cat "$out/mutations.log"
+python3 -B scripts/probe_budget.py >> "$out/mutations.log"
+tail -2 "$out/mutations.log"

@@ -53,3 +53,9 @@ if __name__ == "__main__":
           'free[balance.Asset],_ = balance.Available.Add(balance.Frozen)', 'TestSpotContract/simulator/V06')
     probe('internal/adapters/cex', 'client.go', 'now < c.blockedUntil.Load()',
           'now > c.blockedUntil.Load()', 'TestLoopbackThrottle')
+    probe(db, "capacity.sql.go", "AND NOT EXISTS(SELECT FROM journals r", "AND EXISTS(SELECT FROM journals r", "TestSharedPolicy")
+    probe(db, "capacity.sql.go", "trim_scale(l.paid)::text", "'0'", "TestSharedPolicy")
+    probe(db, "capacity.sql.go", "daily_limits.consumed+excluded.consumed", "excluded.consumed",
+          "TestIndependentCustomersCompete")
+    probe(pg, "capacity.go", "zone = b.Limits.Zone", 'zone = "UTC"', "TestBudgetRecheckAfterWait")
+    probe(pg, "capacity.go", "signed = signed.Neg()", "signed = d.Quantity", "TestBudgetRecheckAfterWait")
