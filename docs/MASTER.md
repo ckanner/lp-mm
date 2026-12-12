@@ -440,23 +440,23 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T27 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [五角色与资源矩阵](./delivery/T26-T28.md)复核错站点、撤权、锁内到期。修复无交易账户运营用户被前端误拒 |
 | T28 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [限额和审计](./delivery/T26-T28.md)假凭据扫描、只追加和构建边界通过。真实告警和交接待 C3、D4 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
-| T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
-| T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
-| T32 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 交易员手工核价、切换主体和部分停发回执。待接入受权接口 |
+| T30 | 待复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 窄屏键盘提交、原号查证和跨机构拒绝。待 A5、B13 |
+| T31 | 待复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 实取成交和下载确认单，直调被拒，待 B7 |
+| T32 | 待复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 持仓快照与停发原号、确认范围查证 |
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安格式回放](./delivery/T34-T64.md)签名回环 V01～V12、手续费、净仓位与账本核过。缺 C1 专用环境和外部取证 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
-| T37 | 待复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [FIX 成交回报](./delivery/T37.md) 本地 V01～12、重连补报及头寸保证金核验，待 T42、T43、C2 和 B6 |
-| T38 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 客户账号、限额与模板受权写入。BG01～04 的七组导航、职员与银行白名单继续实施 |
-| T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 风险与成交链按法人受限查询，停用渠道不参与新报价。待 BG05～07、14 |
-| T40 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 登记、冲正和差异追踪。新白名单、跨入口防重和三层核对待 BG08～10、12～13 |
-| T41 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 人工查证复用 T23 的原外单与独立证据，待回环浏览器与主库联测 |
+| T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
+| T38 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 授信版本、预绑定用户、按申请号查审计。待七组和权限矩阵 |
+| T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 实查成交穿透及持仓。待七组体检与场所窗口 |
+| T40 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 既有资金凭据、冲正和对账入口，待白名单与三层核验 |
+| T41 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 只读用户无核查写入口。外单查证由 PG19 回放，待真实场所验证 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [交收释放](./delivery/T10-T25.md)分笔收齐仍需交付，冲回恢复原占用、日用量不退 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
-| T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |
-| T63 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 客户收付分配与冲回、未履约义务和占用分列，OB02 的释放规则未签 |
+| T62 | 待复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 实际盘口与核价、切主体清理旧报价，待 B13 |
+| T63 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 同一客户订单双边核销后回查主库占用归零。待 OB02、账龄与余额页 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [批次重置](./delivery/T34-T64.md)回环验证只写一次，旧单仍保留占用。测试网未接通，禁止生产回退 |
 | T65 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Kraken 本地 V01～12，仍缺 C1、T43、T66 和独占账号 |

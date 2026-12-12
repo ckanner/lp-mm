@@ -1,0 +1,217 @@
+import { type Decoder, read, requireShape } from "@lpmm/contracts/operations";
+import { validID } from "@lpmm/contracts/session";
+import type { Access } from "@lpmm/session/identity";
+import { Facts } from "@lpmm/ui/Desk";
+import { type ReactNode, useEffect, useState } from "react";
+import type { Command } from "./transactions";
+
+export type Context = { access: Access; submit: (command: Command) => void };
+type Props<T> = {
+  access: Access;
+  path: string;
+  query?: string;
+  decode: Decoder<T>;
+  check?: (data: T) => void;
+  children: (data: T) => ReactNode;
+};
+export function Remote<T>(props: Props<T>) {
+  return <Read key={`${props.path}?${props.query ?? ""}`} {...props} />;
+}
+function Read<T>({ access, path, query, decode, check, children }: Props<T>) {
+  const [item, show] = useState<T>();
+  const [failed, report] = useState(false);
+  // Network reads belong to the mounted route, never to a later selection.
+  const [spec] = useState(() => ({ access, path, query, decode, check }));
+  useEffect(() => {
+    if (failed) return;
+    const controller = new AbortController(),
+      { signal } = controller;
+    async function load() {
+      try {
+        const result = await spec.access.request(spec.path, {
+          signal,
+          query: new URLSearchParams(spec.query),
+        });
+        if (signal.aborted) return;
+        requireShape(result.status === 200);
+        const data = read(spec.decode, result.body);
+        spec.check?.(data);
+        show(data);
+      } catch {
+        if (!signal.aborted) report(true);
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [failed, spec]);
+  if (failed)
+    return (
+      <aside className="ops-notice live-read" role="alert" data-warn="true">
+        未取得可核实的记录，请核对权限、编号和连接。
+        <button type="button" className="ops-secondary" onClick={() => report(false)}>
+          重新查询
+        </button>
+      </aside>
+    );
+  return item === undefined ? <p role="status">正在读取授权记录…</p> : children(item);
+}
+export function Lookup({
+  label,
+  initial = "",
+  children,
+}: {
+  label: string;
+  initial?: string;
+  children: (id: string) => ReactNode;
+}) {
+  const [draft, edit] = useState(initial),
+    [id, search] = useState(initial);
+  const [version, refresh] = useState(0);
+  const value = draft.trim(),
+    valid = validID(value);
+  return (
+    <>
+      <form
+        className="ops-query live-query"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (valid) {
+            search(value);
+            refresh((previous) => previous + 1);
+          }
+        }}
+      >
+        <label>
+          {label}
+          <input
+            value={draft}
+            onChange={(e) => {
+              edit(e.currentTarget.value);
+              search("");
+            }}
+            autoComplete="off"
+            maxLength={64}
+          />
+        </label>
+        <button className="ops-secondary" type="submit" disabled={!valid}>
+          查询{label}
+        </button>
+      </form>
+      {id && <div key={version}>{children(id)}</div>}
+    </>
+  );
+}
+export function Queue<T extends { nextCursor: string }>({
+  path,
+  access,
+  filter,
+  limit = 30,
+  decode,
+  check,
+  children,
+}: {
+  path: string;
+  access: Access;
+  filter: Record<string, string>;
+  limit?: number;
+  decode: Decoder<T>;
+  check: (row: T) => void;
+  children: (data: T) => ReactNode;
+}) {
+  const [history, record] = useState<string[]>([]);
+  const query = new URLSearchParams({ ...filter, limit: String(limit) });
+  const cursor = history.at(-1);
+  if (cursor) query.set("cursor", cursor);
+  return (
+    <Remote
+      access={access}
+      path={path}
+      query={query.toString()}
+      decode={decode}
+      check={(row) => {
+        requireShape(!history.includes(row.nextCursor) && /^[!-~]{0,512}$/.test(row.nextCursor));
+        check(row);
+      }}
+    >
+      {(data) => (
+        <>
+          {children(data)}
+          {(cursor || data.nextCursor) && (
+            <div className="ops-actions">
+              <button
+                type="button"
+                className="ops-secondary"
+                disabled={!cursor}
+                onClick={() => record(history.slice(0, -1))}
+              >
+                上一页
+              </button>
+              <span>第 {history.length + 1} 页</span>
+              <button
+                type="button"
+                className="ops-secondary"
+                disabled={!data.nextCursor}
+                onClick={() => record([...history, data.nextCursor])}
+              >
+                下一页
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </Remote>
+  );
+}
+type PropsConfirm = {
+  title: string;
+  canSubmit: boolean;
+  facts: readonly (readonly [string, string])[];
+  children: ReactNode;
+  commit: (reason: string) => void;
+};
+export function Confirm({ title, canSubmit, facts, children, commit }: PropsConfirm) {
+  const [reason, update] = useState(""),
+    [ready, review] = useState(false);
+  const note = reason.trim();
+  return (
+    <div className="ops-edit">
+      {ready ? (
+        <>
+          <h3>请核对{title}内容</h3>
+          <Facts values={[...facts, ["操作原因", note]]} />
+          <div className="ops-actions">
+            <button type="button" className="ops-primary" onClick={() => commit(note)}>
+              确认{title}
+            </button>
+            <button type="button" className="ops-secondary" onClick={() => review(false)}>
+              返回修改
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          {children}
+          <label>
+            操作原因
+            <textarea
+              rows={2}
+              maxLength={120}
+              value={reason}
+              onChange={(event) => update(event.currentTarget.value)}
+            />
+          </label>
+          <div className="ops-actions">
+            <button
+              type="button"
+              className="ops-primary"
+              disabled={!canSubmit || !note || /[\p{Cc}\p{Cf}]/u.test(note)}
+              onClick={() => review(true)}
+            >
+              复核{title}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

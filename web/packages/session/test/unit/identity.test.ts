@@ -43,15 +43,18 @@ test("只发送同源凭据并禁止重定向，写操作绑定 CSRF 与授权�
     "/v1/pairs?pair=BTC%2FUSD",
     { method: "GET", headers: { "X-Account-ID": account } },
   ]);
-  expect(api.mock.calls[2]?.[1]?.headers).not.toHaveProperty("X-CSRF-Token");
+  expect(api.mock.calls[2]?.[1]?.headers).toHaveProperty("X-CSRF-Token", user.csrf);
   api.mockResolvedValueOnce(response({}));
   await lease.access.request("/trader/control");
   expect(api.mock.calls[3]?.[1]?.headers).not.toHaveProperty("X-Account-ID");
+  api.mockResolvedValueOnce(response({}));
+  await lease.access.request("/trader/positions");
+  expect(api.mock.calls[4]?.[1]?.headers).not.toHaveProperty("X-Account-ID");
   for (const target of [undefined, "", "AC-08"])
     await expect(
       lease.access.request("/quotes", target === undefined ? {} : { account: target }),
     ).rejects.toThrow();
-  expect(api).toHaveBeenCalledTimes(4);
+  expect(api).toHaveBeenCalledTimes(5);
 });
 test("禁止异常路径、无会话写入、越权交易员与只读操作，两个入口角色互斥", async () => {
   const api = vi
@@ -100,12 +103,14 @@ test("响应必须是受限 UTF-8 流，内容类型与下载匹配，不能静�
   api.mockResolvedValueOnce(
     new Response("csv", { headers: { "Content-Type": "text/csv; charset=UTF-8" } }),
   );
-  expect(await send("platform", "/orders/ID/confirmation", { csv: true })).toEqual({
+  expect(await send("platform", "/orders/ID/confirmation", { csv: true }, session())).toEqual({
     status: 200,
     body: "csv",
   });
   api.mockResolvedValueOnce(response({}, 404));
-  expect((await send("platform", "/orders/ID/confirmation", { csv: true })).status).toBe(404);
+  expect((await send("platform", "/orders/ID/confirmation", { csv: true }, session())).status).toBe(
+    404,
+  );
 });
 function invalidStream() {
   return new ReadableStream({
@@ -163,4 +168,65 @@ test("续期不能变更主体，429 和 503 不能作为登录成功，注销�
     { body: "{}", headers: { "X-CSRF-Token": "A".repeat(43) } },
   ]);
   await expect(lease.access.request("/orders", { account: "AC-07" })).rejects.toThrow();
+});
+
+test("受保护 GET 和下载用同一会话令牌，初读例外，失去原会话的请求本地拒绝", async () => {
+  const user = session("operator");
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(user));
+  const lease = await authenticate({ ...auth(), area: "ops" });
+  expect(api.mock.calls[0]?.[1]?.headers).not.toHaveProperty("X-CSRF-Token");
+  api.mockResolvedValueOnce(response({}));
+  await lease.access.request("/cash-events");
+  expect(api.mock.calls[1]?.[1]?.headers).toHaveProperty("X-CSRF-Token", user.csrf);
+  api.mockResolvedValueOnce(new Response("csv", { headers: { "Content-Type": "text/csv" } }));
+  await lease.access.request("/confirmation", { csv: true });
+  expect(api.mock.calls[2]?.[1]?.headers).toHaveProperty("X-CSRF-Token", user.csrf);
+  await expect(send("ops", "/cash-events", {})).rejects.toBeInstanceOf(SignInRequired);
+  expect(api).toHaveBeenCalledTimes(3);
+});
+test("回到前台必须复核授权快照，错误码、令牌变化、权限变化及在途撤销不能解锁旧页", async () => {
+  const user = session();
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(user));
+  const lease = await authenticate(auth());
+  api.mockResolvedValueOnce(response(user));
+  await lease.verify(signal());
+  expect(api.mock.calls[1]).toMatchObject([
+    "/v1/session",
+    { headers: { "X-CSRF-Token": user.csrf } },
+  ]);
+  for (const r of [
+    response({}, 503),
+    response({ ...user, expiresAt: expiry(500) }),
+    response({ ...user, csrf: "E".repeat(43) }),
+    response({ ...user, authorizationVersion: "9" }),
+    response({ ...user, principal: "OTHER" }),
+  ]) {
+    api.mockResolvedValueOnce(r);
+    await expect(lease.verify(signal())).rejects.toBeInstanceOf(SignInRequired);
+  }
+  api.mockImplementationOnce(async () => {
+    lease.close();
+    return response(user);
+  });
+  await expect(lease.verify(signal())).rejects.toThrow();
+});
+test("仅服务端闲置截止后移时允许继续使用，但客户端不因此延长原会话", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const original = session("operator", { expiresAt: expiry(30000) });
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(original));
+  const revoked = vi.fn();
+  const lease = await authenticate({ ...auth(revoked), area: "ops" });
+  api.mockResolvedValueOnce(response({ ...original, expiresAt: expiry(45000) }));
+  await lease.verify(signal());
+  expect(lease.access.profile.expiresAt).toBe(original.expiresAt);
+  api.mockResolvedValueOnce(response({ ...original, expiresAt: expiry(20000) }));
+  await expect(lease.verify(signal())).rejects.toBeInstanceOf(SignInRequired);
+  api.mockResolvedValueOnce(
+    response({ ...original, expiresAt: expiry(60000), grants: ["CONFIG_READ"] }),
+  );
+  await expect(lease.verify(signal())).rejects.toBeInstanceOf(SignInRequired);
+  vi.setSystemTime(Date.now() + 30001);
+  await expect(lease.access.request("/cash-events")).rejects.toThrow();
+  expect(revoked).toHaveBeenCalledTimes(1);
+  expect(api).toHaveBeenCalledTimes(4);
 });

@@ -37,6 +37,11 @@ test("联合调试只允许当前入口代理到独立的 HTTPS 回环地址", (
   assert.equal(ops.base, "/ops/v1/");
   assert.equal(ops.target, env.LPMM_OPS_API);
   assert(allowedHost({ headers: { host: "ops.localhost:5174" } }, ops.host));
+  assert(allowedHost({ headers: { ":authority": ops.host } }, ops.host));
+  assert(allowedHost({ headers: { host: ops.host, ":authority": ops.host } }, ops.host));
+  assert(!allowedHost({ headers: { host: ops.host, ":authority": "untrusted" } }, ops.host));
+  assert(!allowedHost({ headers: { host: "untrusted", ":authority": ops.host } }, ops.host));
+  assert(!allowedHost({ headers: {} }, ops.host));
   assert(!allowedHost({ headers: { host: "platform.localhost:5173" } }, ops.host));
   assert.throws(() => settings("admin", env));
   for (const target of [

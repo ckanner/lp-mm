@@ -1,0 +1,342 @@
+//go:build integration && connected
+
+package integration
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"math/big"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/httpapi"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+)
+
+// Use a private, one-use root, and pin the leaf separately in Chromium.
+// Never modify the machine's trust store or suppress certificate checks.
+func connectedCertificate(t *testing.T, dir string) tls.Certificate {
+	t.Helper()
+	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	requireOK(t, e)
+	now := time.Now()
+	root := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
+	root.Subject.CommonName = "LP-MM temporary integration root"
+	ca, e := x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key)
+	requireOK(t, e)
+	leaf, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	requireOK(t, e)
+	profile := &x509.Certificate{SerialNumber: big.NewInt(2), NotBefore: root.NotBefore, NotAfter: root.NotAfter, DNSNames: []string{"platform.localhost", "ops.localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, e := x509.CreateCertificate(rand.Reader, profile, root, &leaf.PublicKey, key)
+	requireOK(t, e)
+	encoded, e := x509.MarshalPKCS8PrivateKey(leaf)
+	requireOK(t, e)
+	for file, block := range map[string]pem.Block{"ca": {Type: "CERTIFICATE", Bytes: ca}, "crt": {Type: "CERTIFICATE", Bytes: der}, "key": {Type: "PRIVATE KEY", Bytes: encoded}} {
+		requireOK(t, os.WriteFile(filepath.Join(dir, file), pem.EncodeToMemory(&block), 0600))
+	}
+	cert, e := tls.LoadX509KeyPair(filepath.Join(dir, "crt"), filepath.Join(dir, "key"))
+	requireOK(t, e)
+	return cert
+}
+
+func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
+	t.Helper()
+	key := make([]byte, 32)
+	rand.Read(key)
+	vault, e := password.New(key, 4)
+	requireOK(t, e)
+	client := id.Account{ID: "client", Name: "示例客户"}
+	profiles := []id.Profile{
+		{Organization: "issuer", Principal: "buyer", Account: "client", Role: id.Customer, Accounts: []id.Account{client}},
+		{Organization: "issuer", Principal: "viewer", Account: "client", Role: id.CustomerReader, Accounts: []id.Account{client}},
+		{Organization: "issuer", Principal: "dealer", Role: id.Trader, Accounts: []id.Account{client, {ID: "internal", Name: "内部账户", Internal: true}}, Grants: []string{"RISK_READ"}},
+		consoleAdmin(),
+		{Organization: "issuer", Principal: "observer", Role: id.OpsReader, Grants: []string{"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"}},
+		{Organization: "issuer", Principal: "candidate", Account: "client", Role: id.CustomerReader, Accounts: []id.Account{client}},
+	}
+	users := map[id.Role]any{}
+	for _, p := range profiles {
+		f := authFixture{database: d, request: id.Request{Surface: id.Operations, Organization: "issuer", RequestID: rand.Text(), Address: "127.0.0.1"}}
+		pass, seed := rand.Text(), make([]byte, 32)
+		rand.Read(seed)
+		credential, e := vault.Enroll(p.Organization, p.Principal, pass, seed)
+		requireOK(t, e)
+		enabled := p.Principal != "candidate"
+		requireOK(t, f.update(t, postgres.IdentityChange{Profile: p, Enabled: enabled, Credential: credential}))
+		if enabled {
+			users[p.Role] = map[string]any{"username": p.Principal, "password": pass, "secret": seed}
+		}
+	}
+	raw, e := json.Marshal(map[string]any{"users": users, "party": "client", "internalAccount": "internal", "pair": "BTC/USDT", "quantity": "0.05"})
+	requireOK(t, e)
+	requireOK(t, os.WriteFile(filepath.Join(dir, "users"), raw, 0600))
+	return vault
+}
+
+func connectedInputs(t *testing.T, d *database) desk.Inputs {
+	t.Helper()
+	s, p := configureOrders(t, d)
+	ctx := t.Context()
+	opsCashAccounts(t, d)
+	for _, v := range []postgres.VerifiedCash{opsVerified("payment", "USDT", "3503.5", "RECEIPT"), opsVerified("delivery", "BTC", "0.05", "DELIVERY")} {
+		apply(ctx, d.a, opsTrust(v)).check(t, nil, false)
+	}
+	// Give the internal desk its own legal subject and ledgers. It cannot use
+	// the client's line, cash or quotes when the operator changes the target.
+	s.Institution, s.Subject, p.ClientAccount = "internal", "internal", "house"
+	for _, currency := range []string{"BTC", "USDT"} {
+		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "house", Category: "CLIENT", Owner: "internal", Subaccount: "trade", Currency: currency})).check(t, nil, false)
+	}
+	apply(ctx, d.a, limitsFor("internal", 0, credit("100000"))).check(t, nil, false)
+	apply(ctx, d.a, limitsFor("internal", 0, grant("BTC"))).check(t, nil, false)
+	k := catalog.Key{Entity: "issuer", Institution: "internal", Pair: "BTC/USDT"}
+	product := catalog.Product{Enabled: true, PrecisionSet: true, Spot: k.Pair, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true}, Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
+	apply(ctx, d.a, instrumentWrite(k, product, 0, "operator")).check(t, nil, false)
+	apply(ctx, d.a, tradingRule(s, k.Pair, p, 0)).check(t, nil, false)
+	return desk.Inputs{Live: s.Live, Observations: s.Observations, Controls: s.Controls, BrokerLimits: s.BrokerLimits}
+}
+
+func connectedStore(t *testing.T, d *database) *postgres.Store {
+	t.Helper()
+	cfg, e := pgxpool.ParseConfig(os.Getenv("LPMM_TEST_DSN"))
+	requireOK(t, e)
+	cfg.ConnConfig = d.cfg.Copy()
+	cfg.MaxConns = 5
+	pool, e := pgxpool.NewWithConfig(t.Context(), cfg)
+	requireOK(t, e)
+	t.Cleanup(pool.Close)
+	requireOK(t, pool.Ping(t.Context()))
+	return postgres.New(pool)
+}
+
+func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault *password.Vault, store *postgres.Store, app postgres.Desk) string {
+	t.Helper()
+	ln, e := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})
+	requireOK(t, e)
+	t.Cleanup(func() { _ = ln.Close() })
+	makeServer, origin := httpapi.Platform, "https://platform.localhost:5173"
+	if site == id.Operations {
+		makeServer, origin = httpapi.Operations, "https://ops.localhost:5174"
+	}
+	h := makeServer(ln)
+	rules := id.Rules{Failures: 3, LoginPerMinute: 100, UserPerSecond: 100, ClientPerSecond: 100, Idle: time.Minute, Absolute: time.Hour}
+	auth := authn.Service{Repository: store, Verifier: vault, Rules: rules}
+	b := httpapi.Browser{Site: site, Origin: origin, Organization: "issuer", Rules: rules}
+	requireOK(t, (httpapi.Sessions{Browser: b, Login: auth.Login, Lookup: store.Session}).Bind(h))
+	if site == id.Platform {
+		requireOK(t, (httpapi.Trading{Browser: b, Run: app.Run}).Bind(h))
+	} else {
+		requireOK(t, (httpapi.OpsConsole{Browser: b, Run: store.RunOperations}).Bind(h))
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Run() }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		if err := h.Shutdown(ctx); err != nil {
+			t.Error(err)
+			_ = ln.Close()
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-ctx.Done():
+			t.Error("listener did not stop")
+		}
+	})
+	return "https://" + ln.Addr().String()
+}
+
+func connectedSender(t *testing.T, store *postgres.Store) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	gate := hedge.NewGate("issuer", "spot-1", "session-1")
+	requireOK(t, gate.Sync(ctx, store))
+	done := make(chan error, 1)
+	go func() {
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		defer gate.Revoke()
+		for {
+			select {
+			case <-ctx.Done():
+				done <- nil
+				return
+			case <-tick.C:
+				if err := gate.Sync(ctx, store); err != nil {
+					if ctx.Err() != nil {
+						err = nil
+					}
+					done <- err
+					return
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// The isolated venue has a book and external snapshots but no order outlet.
+// Keep publishing real observations through the same adapters as the desk.
+// A slow browser must not depend on extending the production freshness limit.
+func connectedFeed(t *testing.T, store *postgres.Store, inputs desk.Inputs) {
+	t.Helper()
+	src := market.Source{Venue: "alpha", Pair: "BTC/USDT"}
+	book := market.Snapshot{Source: src, Session: inputs.Live[src], Version: 1,
+		Bids: []market.Level{{Price: units(t, "69990"), Quantity: units(t, "1000000")}},
+		Asks: []market.Level{
+			{Price: units(t, "70000"), Quantity: units(t, "0.05")},
+			{Price: units(t, "70039.96"), Quantity: units(t, "0.05")},
+			{Price: units(t, "70079.96"), Quantity: units(t, "1")},
+		}}
+	var balances []postgres.Stock
+	for _, asset := range []string{"BTC", "ETH", "USDT"} {
+		qty := "2"
+		if asset == "USDT" {
+			qty = "200000"
+		}
+		balances = append(balances, postgres.Stock{Entity: "issuer", Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: asset, Available: units(t, qty)})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	refresh := func() error {
+		book.At = time.Now().UTC().Truncate(time.Microsecond)
+		err := store.WithinFacts(ctx, func(f *postgres.Facts) error {
+			for _, s := range balances {
+				s.Observed, s.Expires = book.At, book.At.Add(time.Minute)
+				if _, err := f.ObserveStock(ctx, s, book.Version); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		book.Version++
+		return store.PublishBook(ctx, book)
+	}
+	if err := refresh(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		tick := time.NewTicker(10 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				done <- nil
+				return
+			case <-tick.C:
+				if err := refresh(); err != nil {
+					if ctx.Err() != nil {
+						err = nil
+					}
+					done <- err
+					return
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestConnectedDesk(t *testing.T) {
+	if os.Getenv("DEBUG") != "" || os.Getenv("PWDEBUG") != "" {
+		t.Fatal("turn off debug logging for private fixtures")
+	}
+	d := openDatabase(t)
+	// Exercise the exact combined migration set, not a subset per feature.
+	paths, e := filepath.Glob("../../db/migrations/*.sql")
+	requireOK(t, e)
+	if len(paths) < 24 || filepath.Base(paths[0]) != "00001_facts.sql" {
+		t.Fatal("migration set incomplete")
+	}
+	for _, p := range paths[1:] {
+		extendSchema(t, d, strings.TrimSuffix(filepath.Base(p), ".sql"))
+	}
+	dir := t.TempDir()
+	cert := connectedCertificate(t, dir)
+	vault := connectedUsers(t, d, dir)
+	inputs := connectedInputs(t, d)
+	trading, control, ops := connectedStore(t, d), connectedStore(t, d), connectedStore(t, d)
+	app := postgres.Desk{Trading: trading, Control: control, Snapshot: func(entity string) desk.Inputs {
+		if entity != "issuer" {
+			return desk.Inputs{}
+		}
+		return inputs
+	}}
+	connectedSender(t, connectedStore(t, d))
+	connectedFeed(t, connectedStore(t, d), inputs)
+	hlog.SetOutput(io.Discard)
+	t.Cleanup(func() { hlog.SetOutput(os.Stderr) })
+	platformURL := connectedServer(t, id.Platform, cert, vault, trading, app)
+	opsURL := connectedServer(t, id.Operations, cert, vault, ops, postgres.Desk{})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.connected.ts")
+	cmd.Dir = "../../../web"
+	// Explicit allowlist. No DSN, application configuration or inherited proxy.
+	env := []string{"LPMM_PLATFORM_API=" + platformURL, "LPMM_OPS_API=" + opsURL, "LPMM_CONNECTED_FIXTURE=" + filepath.Join(dir, "users"),
+		"LPMM_LOCAL_CERT=" + filepath.Join(dir, "crt"), "LPMM_LOCAL_KEY=" + filepath.Join(dir, "key"), "LPMM_LOCAL_CA=" + filepath.Join(dir, "ca")}
+	for _, key := range []string{"PATH", "HOME", "LANG", "TMPDIR", "LPMM_CHROME", "PLAYWRIGHT_BROWSERS_PATH", "CI", "PNPM_HOME", "XDG_CACHE_HOME"} {
+		if v, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+v)
+		}
+	}
+	cmd.Env = env
+	raw, err := cmd.CombinedOutput()
+	// Only the dedicated reporter may print status and static test labels.
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.Contains(line, " · ") && len(line) < 512 {
+			t.Log(line)
+		}
+	}
+	if err != nil || bytes.Count(raw, []byte("passed · ")) != 5 || !bytes.Contains(raw, []byte("联调 passed")) {
+		t.Fatalf("connected browser journey failed: %v", err)
+	}
+	expect(t, d.a, `(SELECT count(*) FROM customer_trades)=1
+ AND (SELECT count(*) FROM order_receipts)=1
+ AND (SELECT used FROM capacity_usage WHERE institution_id='client')=0
+ AND (SELECT sum(balance) FROM ledger_accounts)=0
+ AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY currency HAVING sum(balance)<>0)
+ AND NOT EXISTS(SELECT FROM venue_orders)
+ AND (SELECT count(*) FROM execution_controls WHERE halted)=1
+ AND (SELECT count(*) FROM execution_acks WHERE node_id='spot-1')=1`)
+}

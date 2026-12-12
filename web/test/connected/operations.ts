@@ -1,0 +1,324 @@
+import { randomUUID } from "node:crypto";
+import { expect, type Page, test } from "@playwright/test";
+import type * as api from "../../packages/contracts/src/operations";
+import { button, forbidden, journey, press, response, select, text, wrap } from "./browser";
+import type { Fixture } from "./fixture";
+import type { Receipt } from "./platform";
+
+type Book = ReturnType<typeof api.obligation>;
+type Policy = ReturnType<typeof api.capacity>;
+type Credit = ReturnType<typeof api.catalogue>["items"][number];
+const base = "/ops/v1";
+const money = /^3503\.50*$/,
+  zero = /^0(?:\.0+)?$/;
+const facts = [
+  { id: "payment", asset: "USDT", amount: "3503.5", direction: "IN", purpose: "RECEIPT" },
+  { id: "delivery", asset: "BTC", amount: "0.05", direction: "OUT", purpose: "DELIVERY" },
+] as const;
+function contains(list: readonly Credit[], party: string) {
+  const credit = list.find((row) => row.kind === "CREDIT_LIMIT" && row.partyId === party);
+  if (!credit) throw new Error("缺少授权机构授信配置");
+  return credit;
+}
+async function submit(page: Page, path: string, title: string, reason: string) {
+  await text(page, "操作原因", reason);
+  await press(page, `复核${title}`);
+  const result = await response(page, base + path, "POST", () => press(page, `确认${title}`));
+  expect(await result.request().headerValue("x-account-id")).toBeNull();
+  const input = result.request().postDataJSON(),
+    id = input.operationId;
+  const receipt = await result.json();
+  expect(id).toMatch(/^[a-z0-9-]{36}$/);
+  expect(receipt.operationId).toBe(id);
+  expect(receipt.audit.operationId).toBe(id);
+  expect(receipt.audit.reason).toBe(reason);
+  expect(receipt.status).toBe("APPLIED");
+  await expect(page.getByText(/已核实操作回执/)).toBeVisible();
+  const stored = await page.evaluate(async (id) => {
+    const session = await fetch("/ops/v1/session", {
+      mode: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!session.ok) return null;
+    const { csrf } = await session.json();
+    const result = await fetch(`/ops/v1/operations/${id}`, {
+      headers: { "X-CSRF-Token": csrf },
+      mode: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+    });
+    return result.ok ? result.json() : null;
+  }, id);
+  expect(stored).toEqual(receipt);
+  return { input, receipt };
+}
+async function audit(page: Page, id: string, expected: unknown) {
+  await text(page, "操作号", id);
+  const result = await response(page, `${base}/audit`, "GET", () => press(page, "查询操作号"));
+  expect(await result.json()).toEqual(expected);
+  await expect(page.getByText(`操作记录 ${id}`).last()).toBeVisible();
+}
+async function catalogue(page: Page, name: string, section: string) {
+  const reply = await response(page, `${base}/catalogue`, "GET", () => press(page, name));
+  expect(new URL(reply.url()).searchParams.get("section")).toBe(section);
+  const items: ReturnType<typeof api.catalogue> = await reply.json();
+  expect(items.items.every((item) => item.section === section)).toBe(true);
+  await expect(page.getByText(/目录版本/)).toBeVisible();
+  return items.items;
+}
+async function linked(page: Page, id: string) {
+  await press(page, "订单穿透");
+  await page.getByRole("searchbox", { name: "订单、交易腿、外单、成交或凭证编号" }).fill(id);
+  const reply = await response(page, `${base}/traces/${id}`, "GET", () => press(page, "查询链路"));
+  const linked: ReturnType<typeof api.trace> = await reply.json();
+  expect(linked.orderId).toBe(id);
+  expect(linked.amount).toMatch(money);
+  await expect(page.getByRole("heading", { name: `客户订单 ${id}` })).toBeVisible();
+  return linked;
+}
+function terms(page: Page, obligation: string, party: string, action: () => Promise<unknown>) {
+  return Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === `${base}/obligations/${obligation}`, {
+      timeout: 12000,
+    }),
+    page.waitForResponse(
+      (r) => new URL(r.url()).pathname === `${base}/counterparties/${party}/capacity`,
+      { timeout: 12000 },
+    ),
+    action(),
+  ]).then(async ([terms, policy]) => {
+    expect([terms.status(), policy.status()]).toEqual([200, 200]);
+    const row: Book = await terms.json(),
+      cap: Policy = await policy.json();
+    expect([row.party, row.id, cap.party, cap.policyVersion, cap.cashVersion]).toEqual([
+      party,
+      obligation,
+      party,
+      row.policyVersion,
+      row.cashVersion,
+    ]);
+    await expect(button(page, "查看机构交易能力")).toBeVisible();
+    return { row, cap };
+  });
+}
+function registration(id: (typeof facts)[number], party: string) {
+  return {
+    eventId: id.id,
+    party,
+    account: "cash",
+    statement: "statement",
+    line: id.id,
+    proof: `proof-${id.id}`,
+    asset: id.asset,
+    amount: id.amount,
+    direction: id.direction,
+    purpose: id.purpose,
+    at: "2025-01-01T00:00:00.123Z",
+  };
+}
+export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
+  const party = fixture.party,
+    operation = new Map<string, string>();
+  await journey(page, fixture, "operator", async (count) => {
+    await test.step("六模块目录、机构授信变更与操作审计", async () => {
+      await expect(page.getByText(/目录版本/)).toBeVisible();
+      await catalogue(page, "各项配置", "settings");
+      await catalogue(page, "价格梯", "prices");
+      await catalogue(page, "敞口", "risk");
+      await catalogue(page, "币对管理", "pairs");
+      await catalogue(page, "持仓管理", "positions");
+      const credit = contains(await catalogue(page, "对手方管理", "parties"), party);
+      expect(credit.value).toMatch(/^200000(?:\.0+)?$/);
+      await press(page, /client.*授信额度/);
+      await text(page, "新的授信额度", "199999");
+      const { input, receipt } = await submit(
+        page,
+        "/configuration/changes",
+        "变更",
+        "联调核对授信版本",
+      );
+      expect(input.resourceId).toBe(credit.resourceId);
+      expect(input.expectedVersion).toBe(credit.version);
+      expect(receipt.audit.oldValue).toMatch(/^200000(?:\.0+)?$/);
+      expect(receipt.audit.newValue).toMatch(/^199999(?:\.0+)?$/);
+      await audit(page, receipt.operationId, receipt.audit);
+    });
+    await test.step("仅开通预绑定客户用户，无凭据交换", async () => {
+      const list = await response(page, `${base}/customer-users`, "GET", () =>
+        press(page, "客户用户"),
+      );
+      const users: ReturnType<typeof api.users> = await list.json();
+      const candidate = users.items.find((item) => item.principal === "candidate");
+      expect(candidate?.enabled).toBe(false);
+      await press(page, /candidate/);
+      await select(page, "使用状态", "enabled");
+      const { input, receipt } = await submit(
+        page,
+        "/customer-users",
+        "用户变更",
+        "联调开通预绑定测试用户",
+      );
+      expect(input).toEqual({
+        principal: "candidate",
+        party,
+        expectedVersion: candidate?.version,
+        role: candidate?.role,
+        enabled: true,
+        unlock: false,
+        operationId: receipt.operationId,
+        reason: "联调开通预绑定测试用户",
+      });
+      await press(page, /candidate/);
+      await expect(page.getByRole("combobox", { name: "使用状态" })).toHaveValue("enabled");
+      await audit(page, receipt.operationId, receipt.audit);
+    });
+    let obligation = "";
+    await test.step("敞口、订单穿透与待交收原始占用", async () => {
+      await catalogue(page, "敞口", "risk");
+      const risk = await response(page, `${base}/risk`, "GET", () => press(page, "风险监控"));
+      expect(
+        (await risk.json()).positions.some((item: { pair: string }) => item.pair === trade.pair),
+      ).toBe(true);
+      await expect(page.locator("main")).toContainText(trade.pair);
+      await catalogue(page, "持仓管理", "positions");
+      const report = await linked(page, trade.orderId);
+      expect(report.quoteId).toBe(trade.quoteId);
+      expect(report.party).toBe(party);
+      obligation = report.obligationId;
+      expect(obligation).toMatch(/^S-[1-9]\d*$/);
+      const { cap, row } = await terms(page, obligation, party, () =>
+        press(page, `查看履约 ${obligation}`),
+      );
+      expect(row.state).toBe("RECEIVABLE");
+      expect(row.reserve).toMatch(money);
+      expect(cap.capacity.used).toMatch(money);
+    });
+    await test.step("核对两笔预置凭据后登记，逐笔复核借贷方向", async () => {
+      await catalogue(page, "持仓管理", "positions");
+      await response(page, `${base}/cash-events`, "GET", () => press(page, "资金登记与冲正"));
+      for (const source of facts) {
+        const trusted = registration(source, party);
+        await press(page, new RegExp(source.id));
+        await text(page, `核对金额 · ${source.asset}`, source.amount);
+        await text(page, "核对凭据编号", trusted.proof);
+        const { input, receipt } = await submit(
+          page,
+          "/cash-events",
+          "登记",
+          "联调核对已验证收付事实",
+        );
+        const row = receipt.journal;
+        expect(input).toMatchObject({
+          ...trusted,
+          amount:
+            source.id === "payment"
+              ? expect.stringMatching(money)
+              : expect.stringMatching(/^0\.050*$/),
+        });
+        expect(row.proof).toBe(trusted.proof);
+        expect([row.debit, row.credit]).toEqual(
+          source.direction === "IN" ? ["cash", "suspense"] : ["suspense", "cash"],
+        );
+        operation.set(source.id, row.id);
+        await expect(page.getByText(`登记凭证 ${row.id}`)).toBeVisible();
+      }
+      expect(count("/cash-events")).toBe(2);
+    });
+    await test.step("核销来款仅减少应收，交付核销后才释放原占用", async () => {
+      await catalogue(page, "对手方管理", "parties");
+      await press(page, "履约核销");
+      await text(page, "履约单号", obligation);
+      let current = await terms(page, obligation, party, () => press(page, "查询履约单号"));
+      for (const source of facts) {
+        const prior = current.row;
+        await press(page, new RegExp(source.id));
+        await text(page, `本次核销金额 · ${source.asset}`, source.amount);
+        current = await terms(page, obligation, party, async () => {
+          const { input } = await submit(
+            page,
+            "/allocations",
+            "核销",
+            "联调按已登记的履约事实分配",
+          );
+          expect(input).toMatchObject({
+            source: source.id,
+            journal: operation.get(source.id),
+            obligationId: obligation,
+            expectedVersion: prior.version,
+            policyVersion: prior.policyVersion,
+            cashVersion: prior.cashVersion,
+            amount: source.amount,
+          });
+        });
+        const { cap, row } = current;
+        expect(row.incoming.open).toMatch(zero);
+        if (source.id === "payment") {
+          expect(row.state).toBe("DELIVERY");
+          expect(row.outgoing.open).toMatch(/^0\.050*$/);
+          expect(cap.capacity.used).toMatch(money);
+        } else {
+          expect(row.state).toBe("CLOSED");
+          expect(row.outgoing.open).toMatch(zero);
+          expect(cap.capacity.used).toMatch(zero);
+        }
+      }
+      expect(count("/allocations")).toBe(2);
+      await expect(button(page, "复核核销")).toHaveCount(0);
+      await wrap(page, 390);
+    });
+  });
+}
+
+export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
+  await journey(page, fixture, "ops-reader", async () => {
+    let credit: Credit | undefined;
+    await test.step("内部只读查看结清、凭证和独立对账入口", async () => {
+      await expect(page.getByText(/目录版本/)).toBeVisible();
+      await expect(button(page, "客户用户")).toHaveCount(0);
+      await catalogue(page, "持仓管理", "positions");
+      const linkedTrade = await linked(page, trade.orderId);
+      expect(linkedTrade.entries.length).toBeGreaterThan(0);
+      expect(linkedTrade.evidence.length).toBeGreaterThanOrEqual(2);
+      const id = linkedTrade.obligationId;
+      const { cap, row } = await terms(page, id, fixture.party, () =>
+        press(page, `查看履约 ${id}`),
+      );
+      expect(row.state).toBe("CLOSED");
+      expect(cap.capacity.used).toMatch(zero);
+      await expect(button(page, "复核核销")).toHaveCount(0);
+      await catalogue(page, "持仓管理", "positions");
+      await response(page, `${base}/cash-events`, "GET", () => press(page, "资金登记与冲正"));
+      await expect(button(page, /payment/)).toBeVisible();
+      await expect(button(page, /复核冲正|复核登记/)).toHaveCount(0);
+      await response(page, `${base}/reconciliations`, "GET", () => press(page, "对账差异"));
+      await expect(page.getByText(/暂无可见的对账批次/)).toBeVisible();
+      await press(page, "外单核查");
+      await expect(page.getByRole("textbox", { name: "外单号" })).toBeVisible();
+      await expect(button(page, "复核凭据核查")).toHaveCount(0);
+      credit = contains(await catalogue(page, "对手方管理", "parties"), fixture.party);
+      expect(credit.value).toMatch(/^199999(?:\.0+)?$/);
+      await expect(button(page, "复核变更")).toHaveCount(0);
+    });
+    await test.step("内部只读直接提交财务和配置操作被拒，授信版本未变", async () => {
+      if (!credit) throw new Error("缺少只读授信快照");
+      const reason = "联调核对只读权限";
+      await forbidden(page, "ops", "/configuration/changes", {
+        operationId: randomUUID(),
+        resourceId: credit.resourceId,
+        expectedVersion: credit.version,
+        value: "199998",
+        reason,
+      });
+      await forbidden(page, "ops", "/cash-events", {
+        ...registration(facts[0], fixture.party),
+        operationId: randomUUID(),
+        reason,
+      });
+      await forbidden(page, "ops", `/customer-users?party=${fixture.party}`, null);
+      await catalogue(page, "各项配置", "settings");
+      const fresh = contains(await catalogue(page, "对手方管理", "parties"), fixture.party);
+      expect([fresh.version, fresh.value]).toEqual([credit.version, credit.value]);
+    });
+  });
+}

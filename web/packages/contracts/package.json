@@ -4,6 +4,9 @@
   "type": "module",
   "exports": {
     ".": "./src/trading.ts",
+    "./trader": "./src/trader.ts",
+    "./operations": "./src/operations.ts",
+    "./orders": "./src/orders.ts",
     "./session": "./src/session.ts"
   },
   "dependencies": {

@@ -1,0 +1,93 @@
+import { expect, test } from "vitest";
+import examples from "../../../../test/fixtures/operations.json";
+import * as wire from "../../src/operations";
+
+test("Go 与 TS 使用同一组运营 DTO 样例，逐个字段对照且拒绝额外或错误类型", () => {
+  const readers: Record<keyof typeof examples, wire.Decoder<unknown>> = wire;
+  expect(Object.keys(examples)).toHaveLength(25);
+  for (const [name, example] of Object.entries(examples)) {
+    const read = readers[name as keyof typeof examples];
+    expect(wire.read(read, JSON.stringify(example))).toEqual(example);
+    expect(() => read({ ...example, unknownField: "other" })).toThrow();
+    for (const key of Object.keys(example))
+      expect(() => read({ ...example, [key]: {} }), `${name}.${key}`).toThrow();
+  }
+});
+test("所有层级拒绝重复键和转义别名，原因中的引号及冒号仍可正常传输", () => {
+  const sample = JSON.stringify(examples.trace);
+  const reason = '复核 "id": "not-a-key" 与 斜线 \\\\';
+  expect(wire.read(wire.change, JSON.stringify({ ...examples.change, reason })).reason).toBe(
+    reason,
+  );
+  for (const body of [
+    "[]",
+    "null",
+    "true",
+    "{",
+    sample + " ".repeat(65536),
+    sample.replace('"held":', String.raw`"h\u0065ld":"0.04","held":`),
+    sample.replace('"pair":', '"pair":"BTC/USDT","pair":'),
+    sample.replace('"pair":', '"__proto__":{},"pair":'),
+  ])
+    expect(() => wire.read(wire.trace, body)).toThrow();
+});
+test("资金数量和证据引用拒绝指数、符号、超精度、控制字符及未识别业务用途", () => {
+  const sample = examples.cashEvent;
+  for (const patch of [
+    { amount: "0" },
+    { amount: "0.00" },
+    { amount: "01" },
+    { amount: "-1" },
+    { amount: "-0.00" },
+    { amount: "1e2" },
+    { amount: "1".repeat(39) },
+    { amount: 3 },
+    { amount: "1.0000000000000000001" },
+    { asset: "btc" },
+    { purpose: "FEE" },
+    { purpose: "UNCLAIMED" },
+    { direction: "INBOUND" },
+    { proof: "a".repeat(129) },
+    { proof: "" },
+    { reason: "" },
+    { reason: "剩".repeat(121) },
+    { reason: "　" },
+    { reason: "a\u202E" },
+    { reason: "a\n" },
+    { reason: "a".repeat(2049) },
+    { eventId: "/no" },
+    { at: "2026-12-12T00:00:00Z" },
+    { at: "2026-02-29T00:00:00.000Z" },
+    { at: "2026-13-01T00:00:00.000Z" },
+  ])
+    expect(() => wire.cashEvent({ ...sample, ...patch })).toThrow();
+  expect(
+    wire.cashEvent({ ...sample, amount: "12345678901234567890.123456789012345678" }),
+  ).toBeDefined();
+});
+test("空数组、可空事实和显式零分开处理，数值精度与版本必须合法", () => {
+  const risk = examples.risk,
+    source = examples.cashPage.sources[0];
+  expect(wire.risk({ ...risk, positions: [], alerts: [] }).positions).toEqual([]);
+  expect(
+    wire.risk({ ...risk, aggregate: { ...risk.aggregate, exposure: "0" } }).aggregate.exposure,
+  ).toBe("0");
+  expect(wire.trace({ ...examples.trace, batch: null }).batch).toBeNull();
+  expect(wire.issue({ code: "INVALID_CONFIG", requestId: "E1" })).toBeDefined();
+  for (const patch of [
+    { positions: null },
+    { positions: [{}] },
+    { revision: "0" },
+    { revision: "01" },
+    { aggregate: { asset: "USDT", limit: "0" } },
+    { halted: "false" },
+    { asOf: "?" },
+  ])
+    expect(() => wire.risk({ ...risk, ...patch })).toThrow();
+  for (const scale of [-1, 19, 1.3, "2"])
+    expect(() =>
+      wire.cashPage({ ...examples.cashPage, sources: [{ ...source, scale }] }),
+    ).toThrow();
+  expect(() => wire.batch({ ...examples.batch, findingCount: "00" })).toThrow();
+  expect(() => wire.trace({ ...examples.trace, pair: "BTC/USD-1" })).toThrow();
+});

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { AccessGate } from "../../src/AccessGate";
+import * as identity from "../../src/identity";
 import { expiry, response, session } from "../samples";
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -13,7 +14,10 @@ function login() {
   fill("密码", "local:test");
   fill("六位动态口令", "012345");
 }
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 test("登录先验动态口令，失败清空表单，续期替换授权，退出返回登录", async () => {
   const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({}, 401));
@@ -83,7 +87,8 @@ test("读取故障不能进入样例，注销结果未知只检查会话，撤�
   expect(screen.queryByText("受保护的操作")).toBeNull();
 });
 test("页面恢复时重查会话，迟到请求丢弃，切回已过期页及时清屏", async () => {
-  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(session()));
+  const profile = session("customer", { expiresAt: expiry(120000), authorizationVersion: "4" });
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(profile));
   render(<AccessGate area="platform" />);
   await screen.findByText("授权账户");
   window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
@@ -99,16 +104,15 @@ test("页面恢复时重查会话，迟到请求丢弃，切回已过期页及�
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
   );
   present("正在核验");
-  api.mockResolvedValueOnce(
-    response(session("customer", { expiresAt: expiry(2000), authorizationVersion: "4" })),
-  );
+  expect(screen.getByText("授权账户")).not.toBeVisible();
+  api.mockResolvedValueOnce(response(profile));
   await act(async () =>
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
   );
   await act(async () => finish(response(session("operator"))));
   present("授权版本 4");
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + 3000);
+  vi.setSystemTime(Date.now() + 130000);
   act(() => document.dispatchEvent(new Event("visibilitychange")));
   present("会话或授权已失效");
   expect(screen.queryByText("远岸示例")).toBeNull();
@@ -148,4 +152,111 @@ test("退出操作互斥，已卸载视图忽略迟到的成功响应", async ()
   view.unmount();
   await act(async () => finish(response(null, 204)));
   expect(screen.queryByText("已安全退出。")).toBeNull();
+});
+
+test("另一标签更换角色或 Cookie 后当前页面立即清空，不接收新身份的数据", async () => {
+  const sessions: Channel[] = [];
+  class Channel {
+    onmessage?: () => void;
+    postMessage = vi.fn();
+    close = vi.fn();
+    readonly name: string;
+    constructor(name: string) {
+      this.name = name;
+      sessions.push(this);
+    }
+  }
+  vi.stubGlobal("BroadcastChannel", Channel);
+  const first = session("operator"),
+    other = { ...first, principal: "OTHER" };
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(first));
+  const view = render(<AccessGate area="ops" />);
+  await screen.findByText("授权账户");
+  const peer = sessions[0];
+  if (!peer) throw Error();
+  expect(peer.name).toBe("lpmm:session:ops");
+  act(() => peer.onmessage?.());
+  present("会话或授权已失效");
+  expect(screen.queryByText("授权账户")).toBeNull();
+  api.mockResolvedValueOnce(response(first));
+  login();
+  await userEvent.setup().click(button("登录"));
+  expect(peer.postMessage.mock.calls).toEqual([["changed"]]);
+  api.mockResolvedValueOnce(response(other));
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  present("会话或授权已失效");
+  expect(screen.queryByText(/OTHER/)).toBeNull();
+  view.unmount();
+  expect(peer.close).toHaveBeenCalledTimes(1);
+});
+test("浏览器不允许广播仍须隐藏旧内容、回到前台重新核验、退出时废弃核验", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const first = session();
+  const api = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({}, 401))
+    .mockResolvedValueOnce(response(first));
+  const view = render(<AccessGate area="platform" />);
+  await screen.findByLabelText("账号");
+  await act(async () =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+  expect(screen.getByText("授权账户")).toBeVisible();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(screen.getByText("授权账户")).not.toBeVisible();
+  expect(api).toHaveBeenCalledTimes(2);
+  hidden.mockReturnValue(false);
+  api.mockResolvedValueOnce(response(first));
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(screen.getByText("授权账户")).toBeVisible();
+  let release: (r: Response) => void = () => {};
+  api.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        release = r;
+      }),
+  );
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  view.unmount();
+  await act(async () => release(response(first)));
+  expect(api.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+});
+
+test("核验完成但渲染前再次切到后台，上一核验不得提前打开旧页面", async () => {
+  const profile = session("operator");
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(profile));
+  const lease = await identity.authenticate({
+    area: "ops",
+    signal: new AbortController().signal,
+    revoked: vi.fn(),
+  });
+  let unlock: () => void = () => {};
+  const verify = vi.fn().mockReturnValue(
+    new Promise<void>((resolve) => {
+      unlock = resolve;
+    }),
+  );
+  vi.spyOn(identity, "authenticate").mockResolvedValue({ ...lease, verify });
+  render(<AccessGate area="ops" />);
+  await screen.findByText("授权账户");
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  await act(async () => unlock());
+  expect(verify.mock.calls[0]?.[0].aborted).toBe(true);
+  expect(screen.getByText("授权账户")).not.toBeVisible();
+});
+test("前台静止直到自然过期时清屏，无须操作下一条接口", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    response(session("customer", { expiresAt: expiry(100) })),
+  );
+  await act(async () => {
+    render(<AccessGate area="platform" />);
+  });
+  expect(screen.getByText("授权账户")).toBeVisible();
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  present("会话或授权已失效");
+  expect(screen.queryByText("授权账户")).toBeNull();
 });

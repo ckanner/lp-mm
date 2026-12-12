@@ -13,6 +13,7 @@ export type Access = Readonly<{
 }>;
 export type Lease = Readonly<{
   access: Access;
+  verify: (signal: AbortSignal) => Promise<void>;
   renew: (signal: AbortSignal) => Promise<Lease>;
   logout: (signal: AbortSignal) => Promise<undefined>;
   close: () => void;
@@ -66,7 +67,7 @@ async function start(
       throw new Error("会话路径仅允许身份管理器调用");
     if (view === "readonly" && options.body !== undefined) throw new Error("当前账户只读");
     if (area === "platform") {
-      const globalControl = /^\/trader\/(?:control|risk|halt|resume)(?:\/|$)/.test(path);
+      const globalControl = /^\/trader\/(?:control|positions|halt|resume)(?:\/|$)/.test(path);
       if (path.startsWith("/trader/") && view !== "dealer")
         throw new Error("当前账户没有交易员权限");
       if (!globalControl && !options.account) throw new Error("需明确选择交易账户");
@@ -87,6 +88,21 @@ async function start(
   return {
     access: { profile: Object.freeze(profile), request },
     close,
+    async verify(signal) {
+      valid();
+      const reply = await send(area, "/session", { signal }, user);
+      signal.throwIfAborted();
+      valid();
+      // A successful read may slide the server idle deadline forward.
+      // Keep the original shorter local deadline and all other fields pinned.
+      if (reply.status !== 200) throw new SignInRequired();
+      const fresh = decodeSession(reply.body);
+      if (
+        Date.parse(fresh.expiresAt) < Date.parse(user.expiresAt) ||
+        JSON.stringify({ ...fresh, expiresAt: user.expiresAt }) !== JSON.stringify(user)
+      )
+        throw new SignInRequired();
+    },
     renew(signal) {
       valid();
       return start({ area, signal, revoked }, "/session/renew", "{}", user);

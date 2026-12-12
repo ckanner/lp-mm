@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./cash.css": "./src/cash.css",
+    "./operations.css": "./src/operations.css",
     "./Console": "./src/Console.tsx",
     "./settlement": "./src/settlement.ts",
     "./SettlementPanel": "./src/SettlementPanel.tsx",

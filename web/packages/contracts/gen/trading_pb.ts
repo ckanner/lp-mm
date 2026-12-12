@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trading.proto.
  */
 export const file_trading: GenFile = /*@__PURE__*/
-  fileDesc("Cg10cmFkaW5nLnByb3RvEgdscG1tLnYxIigKBUxldmVsEhAKCHF1YW50aXR5GAEgASgJEg0KBXByaWNlGAIgASgJImIKDFF1b3RlUmVxdWVzdBIMCgRwYWlyGAEgASgJEgwKBHNpZGUYAiABKAkSEgoIcXVhbnRpdHkYAyABKAlIABIQCgZhbW91bnQYBCABKAlIAEIQCg5yZXF1ZXN0ZWRfc2l6ZSLZAQoFUXVvdGUSEAoIcXVvdGVfaWQYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCRITCgtzZXJ2ZXJfdGltZRgDIAEoCRIeCgZsZXZlbHMYBCADKAsyDi5scG1tLnYxLkxldmVsEhUKDXVzZWRfcXVhbnRpdHkYBSABKAkSFAoMbWF4X3F1YW50aXR5GAYgASgJEhAKCHJldmlzaW9uGAcgASgJEgwKBHBhaXIYCCABKAkSDAoEc2lkZRgJIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYCiABKAkiXwoMT3JkZXJSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCRIQCghxdWFudGl0eRgDIAEoCRISCgpzZWVuX3ByaWNlGAQgASgJIqsCCgxPcmRlclJlY2VpcHQSFwoPY2xpZW50X29yZGVyX2lkGAEgASgJEhAKCG9yZGVyX2lkGAIgASgJEg8KB2ZpbGxfaWQYAyABKAkSEAoIcXVvdGVfaWQYBCABKAkSDAoEcGFpchgFIAEoCRIMCgRzaWRlGAYgASgJEhAKCHF1YW50aXR5GAcgASgJEg0KBXByaWNlGAggASgJEg4KBmFtb3VudBgJIAEoCRIRCglmaWxsZWRfYXQYCiABKAkSFQoNdXNlZF9xdWFudGl0eRgLIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYDCABKAkSKAoQcmVtYWluaW5nX2xldmVscxgNIAMoCzIOLmxwbW0udjEuTGV2ZWwSEAoIcmV2aXNpb24YDiABKAkiUgoHUHJvYmxlbRIMCgRjb2RlGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSJQoNY3VycmVudF9xdW90ZRgDIAEoCzIOLmxwbW0udjEuUXVvdGUiJgoLTG9va3VwT3JkZXISFwoPY2xpZW50X29yZGVyX2lkGAEgASgJIh8KC0xvb2t1cFF1b3RlEhAKCHF1b3RlX2lkGAEgASgJIgcKBUVtcHR5Ij8KDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCRILCgNvdHAYAyABKAkiOwoNQWNjb3VudEFjY2VzcxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGludGVybmFsGAMgASgIIuIBCgdTZXNzaW9uEhQKDG9yZ2FuaXphdGlvbhgBIAEoCRIRCglwcmluY2lwYWwYAiABKAkSDwoHYWNjb3VudBgDIAEoCRIMCgRyb2xlGAQgASgJEh0KFWF1dGhvcml6YXRpb25fdmVyc2lvbhgFIAEoCRIMCgRjc3JmGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSKAoIYWNjb3VudHMYCCADKAsyFi5scG1tLnYxLkFjY291bnRBY2Nlc3MSDgoGZ3JhbnRzGAkgAygJEhQKDHRyYWRpbmdfbGVhZBgKIAEoCCJACg1QYWlyUHJlY2lzaW9uEhAKCHF1YW50aXR5GAEgASgNEg0KBXByaWNlGAIgASgNEg4KBmFtb3VudBgDIAEoDSJWCgpQYWlyQWNjZXNzEgwKBGJhc2UYASABKAkSDwoHY291bnRlchgCIAEoCRIpCglwcmVjaXNpb24YAyABKAsyFi5scG1tLnYxLlBhaXJQcmVjaXNpb24iMwoNUGFpckRpcmVjdG9yeRIiCgVpdGVtcxgBIAMoCzITLmxwbW0udjEuUGFpckFjY2Vzc0I/Wj1naXRodWIuY29tL2NrYW5uZXIvbHAtbW0vYmFja2VuZC9pbnRlcm5hbC9nZW4vdHJhZGluZzt0cmFkaW5nYgZwcm90bzM");
+  fileDesc("Cg10cmFkaW5nLnByb3RvEgdscG1tLnYxIigKBUxldmVsEhAKCHF1YW50aXR5GAEgASgJEg0KBXByaWNlGAIgASgJImIKDFF1b3RlUmVxdWVzdBIMCgRwYWlyGAEgASgJEgwKBHNpZGUYAiABKAkSEgoIcXVhbnRpdHkYAyABKAlIABIQCgZhbW91bnQYBCABKAlIAEIQCg5yZXF1ZXN0ZWRfc2l6ZSLZAQoFUXVvdGUSEAoIcXVvdGVfaWQYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCRITCgtzZXJ2ZXJfdGltZRgDIAEoCRIeCgZsZXZlbHMYBCADKAsyDi5scG1tLnYxLkxldmVsEhUKDXVzZWRfcXVhbnRpdHkYBSABKAkSFAoMbWF4X3F1YW50aXR5GAYgASgJEhAKCHJldmlzaW9uGAcgASgJEgwKBHBhaXIYCCABKAkSDAoEc2lkZRgJIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYCiABKAkiXwoMT3JkZXJSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCRIQCghxdWFudGl0eRgDIAEoCRISCgpzZWVuX3ByaWNlGAQgASgJIqsCCgxPcmRlclJlY2VpcHQSFwoPY2xpZW50X29yZGVyX2lkGAEgASgJEhAKCG9yZGVyX2lkGAIgASgJEg8KB2ZpbGxfaWQYAyABKAkSEAoIcXVvdGVfaWQYBCABKAkSDAoEcGFpchgFIAEoCRIMCgRzaWRlGAYgASgJEhAKCHF1YW50aXR5GAcgASgJEg0KBXByaWNlGAggASgJEg4KBmFtb3VudBgJIAEoCRIRCglmaWxsZWRfYXQYCiABKAkSFQoNdXNlZF9xdWFudGl0eRgLIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYDCABKAkSKAoQcmVtYWluaW5nX2xldmVscxgNIAMoCzIOLmxwbW0udjEuTGV2ZWwSEAoIcmV2aXNpb24YDiABKAkiUgoHUHJvYmxlbRIMCgRjb2RlGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSJQoNY3VycmVudF9xdW90ZRgDIAEoCzIOLmxwbW0udjEuUXVvdGUiJgoLTG9va3VwT3JkZXISFwoPY2xpZW50X29yZGVyX2lkGAEgASgJIh8KC0xvb2t1cFF1b3RlEhAKCHF1b3RlX2lkGAEgASgJIgcKBUVtcHR5Ij8KDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCRILCgNvdHAYAyABKAkiOwoNQWNjb3VudEFjY2VzcxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGludGVybmFsGAMgASgIIuIBCgdTZXNzaW9uEhQKDG9yZ2FuaXphdGlvbhgBIAEoCRIRCglwcmluY2lwYWwYAiABKAkSDwoHYWNjb3VudBgDIAEoCRIMCgRyb2xlGAQgASgJEh0KFWF1dGhvcml6YXRpb25fdmVyc2lvbhgFIAEoCRIMCgRjc3JmGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSKAoIYWNjb3VudHMYCCADKAsyFi5scG1tLnYxLkFjY291bnRBY2Nlc3MSDgoGZ3JhbnRzGAkgAygJEhQKDHRyYWRpbmdfbGVhZBgKIAEoCCJACg1QYWlyUHJlY2lzaW9uEhAKCHF1YW50aXR5GAEgASgNEg0KBXByaWNlGAIgASgNEg4KBmFtb3VudBgDIAEoDSJWCgpQYWlyQWNjZXNzEgwKBGJhc2UYASABKAkSDwoHY291bnRlchgCIAEoCRIpCglwcmVjaXNpb24YAyABKAsyFi5scG1tLnYxLlBhaXJQcmVjaXNpb24iMwoNUGFpckRpcmVjdG9yeRIiCgVpdGVtcxgBIAMoCzITLmxwbW0udjEuUGFpckFjY2VzcyJGCglPcmRlclBhZ2USJAoFaXRlbXMYASADKAsyFS5scG1tLnYxLk9yZGVyUmVjZWlwdBITCgtuZXh0X2N1cnNvchgCIAEoCSKbAQoLT3JkZXJGaWx0ZXISEQoEcGFpchgBIAEoCUgAiAEBEhEKBGZyb20YAiABKAlIAYgBARIPCgJ0bxgDIAEoCUgCiAEBEhMKBmN1cnNvchgEIAEoCUgDiAEBEhIKBWxpbWl0GAUgASgNSASIAQFCBwoFX3BhaXJCBwoFX2Zyb21CBQoDX3RvQgkKB19jdXJzb3JCCAoGX2xpbWl0Ih8KC09yZGVyRGV0YWlsEhAKCG9yZGVyX2lkGAEgASgJIkEKDUxhZGRlclJlcXVlc3QSDAoEcGFpchgBIAEoCRIVCghxdWFudGl0eRgCIAEoCUgAiAEBQgsKCV9xdWFudGl0eSJCCgtMYWRkZXJMZXZlbBIQCghxdWFudGl0eRgBIAEoCRINCgVwcmljZRgCIAEoCRISCgppbmRpY2F0aXZlGAMgASgJItkBCgZMYWRkZXISDAoEcGFpchgBIAEoCRIOCgZzb3VyY2UYAiABKAkSDgoGc2VyaWFsGAMgASgJEhMKC3NlcnZlcl90aW1lGAQgASgJEhIKCmV4cGlyZXNfYXQYBSABKAkSIQoDYnV5GAYgAygLMhQubHBtbS52MS5MYWRkZXJMZXZlbBIiCgRzZWxsGAcgAygLMhQubHBtbS52MS5MYWRkZXJMZXZlbBIWCg5tYW51YWxfYWxsb3dlZBgIIAEoCBIZChFtYXhfZGV2aWF0aW9uX2JwcxgJIAEoCSJjCgtNYW51YWxRdW90ZRIRCgl0YXJnZXRfaWQYASABKAkSEAoIcXVvdGVfaWQYAiABKAkSEAoIcXVhbnRpdHkYAyABKAkSDQoFcHJpY2UYBCABKAkSDgoGcmVhc29uGAUgASgJIiEKC0hhbHRDb21tYW5kEhIKCmNvbW1hbmRfaWQYASABKAkiMQoISGFsdE5vZGUSCgoCaWQYASABKAkSDQoFc3RhdGUYAiABKAkSCgoCYXQYAyABKAkinAEKDENvbnRyb2xTdGF0ZRISCgpjb21tYW5kX2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEhQKDHJlcXVlc3RlZF9hdBgDIAEoCRINCgVzY29wZRgEIAEoCRINCgVwaGFzZRgFIAEoCRIgCgVub2RlcxgGIAMoCzIRLmxwbW0udjEuSGFsdE5vZGUSEAoIcmVxdWlyZWQYByADKAkiXAoJUmlza1RvdGFsEg0KBWFzc2V0GAEgASgJEhUKCGV4cG9zdXJlGAIgASgJSACIAQESEgoFbGltaXQYAyABKAlIAYgBAUILCglfZXhwb3N1cmVCCAoGX2xpbWl0IvsCCgxSaXNrUG9zaXRpb24SDAoEcGFpchgBIAEoCRILCgNuZXQYAiABKAkSEQoEYmFuZBgDIAEoCUgAiAEBEg8KB3BlbmRpbmcYBCABKAkSDAoEc2lkZRgFIAEoCRIVCghzZW5kYWJsZRgGIAEoCUgBiAEBEhUKDWF2ZXJhZ2VfcHJpY2UYByABKAkSEAoIcmVhbGl6ZWQYCCABKAkSFwoKdW5yZWFsaXplZBgJIAEoCUgCiAEBEhIKBWxpbWl0GAogASgJSAOIAQESDgoGcmVhc29uGAsgASgJEh4KEWV4dGVybmFsX29yZGVyX2lkGAwgASgJSASIAQESEgoFc2luY2UYDSABKAlIBYgBARITCgZkdWVfYXQYDiABKAlIBogBAUIHCgVfYmFuZEILCglfc2VuZGFibGVCDQoLX3VucmVhbGl6ZWRCCAoGX2xpbWl0QhQKEl9leHRlcm5hbF9vcmRlcl9pZEIICgZfc2luY2VCCQoHX2R1ZV9hdCKWAQoLUmlza0JhbGFuY2USDQoFYXNzZXQYASABKAkSEQoEYmFuaxgCIAEoCUgAiAEBEhIKBXZlbnVlGAMgASgJSAGIAQESEwoGYnJva2VyGAQgASgJSAKIAQESEwoGbWFyZ2luGAUgASgJSAOIAQFCBwoFX2JhbmtCCAoGX3ZlbnVlQgkKB19icm9rZXJCCQoHX21hcmdpbiLRAQoMUmlza1NuYXBzaG90EhAKCHJldmlzaW9uGAEgASgJEhMKC3NlcnZlcl90aW1lGAIgASgJEg0KBWFzX29mGAMgASgJEiUKCWFnZ3JlZ2F0ZRgEIAEoCzISLmxwbW0udjEuUmlza1RvdGFsEhIKCmV4cGlyZXNfYXQYBSABKAkSKAoJcG9zaXRpb25zGAYgAygLMhUubHBtbS52MS5SaXNrUG9zaXRpb24SJgoIYmFsYW5jZXMYByADKAsyFC5scG1tLnYxLlJpc2tCYWxhbmNlQj9aPWdpdGh1Yi5jb20vY2thbm5lci9scC1tbS9iYWNrZW5kL2ludGVybmFsL2dlbi90cmFkaW5nO3RyYWRpbmdiBnByb3RvMw");
 
 /**
  * Wire numbers are decimal strings. Their scale comes from the locked instrument.
@@ -519,3 +519,508 @@ export type PairDirectory = Message<"lpmm.v1.PairDirectory"> & {
  */
 export const PairDirectorySchema: GenMessage<PairDirectory> = /*@__PURE__*/
   messageDesc(file_trading, 14);
+
+/**
+ * @generated from message lpmm.v1.OrderPage
+ */
+export type OrderPage = Message<"lpmm.v1.OrderPage"> & {
+  /**
+   * @generated from field: repeated lpmm.v1.OrderReceipt items = 1;
+   */
+  items: OrderReceipt[];
+
+  /**
+   * @generated from field: string next_cursor = 2;
+   */
+  nextCursor: string;
+};
+
+/**
+ * Describes the message lpmm.v1.OrderPage.
+ * Use `create(OrderPageSchema)` to create a new message.
+ */
+export const OrderPageSchema: GenMessage<OrderPage> = /*@__PURE__*/
+  messageDesc(file_trading, 15);
+
+/**
+ * @generated from message lpmm.v1.OrderFilter
+ */
+export type OrderFilter = Message<"lpmm.v1.OrderFilter"> & {
+  /**
+   * @generated from field: optional string pair = 1;
+   */
+  pair?: string | undefined;
+
+  /**
+   * @generated from field: optional string from = 2;
+   */
+  from?: string | undefined;
+
+  /**
+   * @generated from field: optional string to = 3;
+   */
+  to?: string | undefined;
+
+  /**
+   * @generated from field: optional string cursor = 4;
+   */
+  cursor?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 5;
+   */
+  limit?: number | undefined;
+};
+
+/**
+ * Describes the message lpmm.v1.OrderFilter.
+ * Use `create(OrderFilterSchema)` to create a new message.
+ */
+export const OrderFilterSchema: GenMessage<OrderFilter> = /*@__PURE__*/
+  messageDesc(file_trading, 16);
+
+/**
+ * @generated from message lpmm.v1.OrderDetail
+ */
+export type OrderDetail = Message<"lpmm.v1.OrderDetail"> & {
+  /**
+   * @generated from field: string order_id = 1;
+   */
+  orderId: string;
+};
+
+/**
+ * Describes the message lpmm.v1.OrderDetail.
+ * Use `create(OrderDetailSchema)` to create a new message.
+ */
+export const OrderDetailSchema: GenMessage<OrderDetail> = /*@__PURE__*/
+  messageDesc(file_trading, 17);
+
+/**
+ * @generated from message lpmm.v1.LadderRequest
+ */
+export type LadderRequest = Message<"lpmm.v1.LadderRequest"> & {
+  /**
+   * @generated from field: string pair = 1;
+   */
+  pair: string;
+
+  /**
+   * @generated from field: optional string quantity = 2;
+   */
+  quantity?: string | undefined;
+};
+
+/**
+ * Describes the message lpmm.v1.LadderRequest.
+ * Use `create(LadderRequestSchema)` to create a new message.
+ */
+export const LadderRequestSchema: GenMessage<LadderRequest> = /*@__PURE__*/
+  messageDesc(file_trading, 18);
+
+/**
+ * @generated from message lpmm.v1.LadderLevel
+ */
+export type LadderLevel = Message<"lpmm.v1.LadderLevel"> & {
+  /**
+   * @generated from field: string quantity = 1;
+   */
+  quantity: string;
+
+  /**
+   * @generated from field: string price = 2;
+   */
+  price: string;
+
+  /**
+   * @generated from field: string indicative = 3;
+   */
+  indicative: string;
+};
+
+/**
+ * Describes the message lpmm.v1.LadderLevel.
+ * Use `create(LadderLevelSchema)` to create a new message.
+ */
+export const LadderLevelSchema: GenMessage<LadderLevel> = /*@__PURE__*/
+  messageDesc(file_trading, 19);
+
+/**
+ * @generated from message lpmm.v1.Ladder
+ */
+export type Ladder = Message<"lpmm.v1.Ladder"> & {
+  /**
+   * @generated from field: string pair = 1;
+   */
+  pair: string;
+
+  /**
+   * @generated from field: string source = 2;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string serial = 3;
+   */
+  serial: string;
+
+  /**
+   * @generated from field: string server_time = 4;
+   */
+  serverTime: string;
+
+  /**
+   * @generated from field: string expires_at = 5;
+   */
+  expiresAt: string;
+
+  /**
+   * @generated from field: repeated lpmm.v1.LadderLevel buy = 6;
+   */
+  buy: LadderLevel[];
+
+  /**
+   * @generated from field: repeated lpmm.v1.LadderLevel sell = 7;
+   */
+  sell: LadderLevel[];
+
+  /**
+   * @generated from field: bool manual_allowed = 8;
+   */
+  manualAllowed: boolean;
+
+  /**
+   * @generated from field: string max_deviation_bps = 9;
+   */
+  maxDeviationBps: string;
+};
+
+/**
+ * Describes the message lpmm.v1.Ladder.
+ * Use `create(LadderSchema)` to create a new message.
+ */
+export const LadderSchema: GenMessage<Ladder> = /*@__PURE__*/
+  messageDesc(file_trading, 20);
+
+/**
+ * @generated from message lpmm.v1.ManualQuote
+ */
+export type ManualQuote = Message<"lpmm.v1.ManualQuote"> & {
+  /**
+   * @generated from field: string target_id = 1;
+   */
+  targetId: string;
+
+  /**
+   * @generated from field: string quote_id = 2;
+   */
+  quoteId: string;
+
+  /**
+   * @generated from field: string quantity = 3;
+   */
+  quantity: string;
+
+  /**
+   * @generated from field: string price = 4;
+   */
+  price: string;
+
+  /**
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message lpmm.v1.ManualQuote.
+ * Use `create(ManualQuoteSchema)` to create a new message.
+ */
+export const ManualQuoteSchema: GenMessage<ManualQuote> = /*@__PURE__*/
+  messageDesc(file_trading, 21);
+
+/**
+ * @generated from message lpmm.v1.HaltCommand
+ */
+export type HaltCommand = Message<"lpmm.v1.HaltCommand"> & {
+  /**
+   * @generated from field: string command_id = 1;
+   */
+  commandId: string;
+};
+
+/**
+ * Describes the message lpmm.v1.HaltCommand.
+ * Use `create(HaltCommandSchema)` to create a new message.
+ */
+export const HaltCommandSchema: GenMessage<HaltCommand> = /*@__PURE__*/
+  messageDesc(file_trading, 22);
+
+/**
+ * @generated from message lpmm.v1.HaltNode
+ */
+export type HaltNode = Message<"lpmm.v1.HaltNode"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string state = 2;
+   */
+  state: string;
+
+  /**
+   * @generated from field: string at = 3;
+   */
+  at: string;
+};
+
+/**
+ * Describes the message lpmm.v1.HaltNode.
+ * Use `create(HaltNodeSchema)` to create a new message.
+ */
+export const HaltNodeSchema: GenMessage<HaltNode> = /*@__PURE__*/
+  messageDesc(file_trading, 23);
+
+/**
+ * @generated from message lpmm.v1.ControlState
+ */
+export type ControlState = Message<"lpmm.v1.ControlState"> & {
+  /**
+   * @generated from field: string command_id = 1;
+   */
+  commandId: string;
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string;
+
+  /**
+   * @generated from field: string requested_at = 3;
+   */
+  requestedAt: string;
+
+  /**
+   * @generated from field: string scope = 4;
+   */
+  scope: string;
+
+  /**
+   * @generated from field: string phase = 5;
+   */
+  phase: string;
+
+  /**
+   * @generated from field: repeated lpmm.v1.HaltNode nodes = 6;
+   */
+  nodes: HaltNode[];
+
+  /**
+   * @generated from field: repeated string required = 7;
+   */
+  required: string[];
+};
+
+/**
+ * Describes the message lpmm.v1.ControlState.
+ * Use `create(ControlStateSchema)` to create a new message.
+ */
+export const ControlStateSchema: GenMessage<ControlState> = /*@__PURE__*/
+  messageDesc(file_trading, 24);
+
+/**
+ * @generated from message lpmm.v1.RiskTotal
+ */
+export type RiskTotal = Message<"lpmm.v1.RiskTotal"> & {
+  /**
+   * @generated from field: string asset = 1;
+   */
+  asset: string;
+
+  /**
+   * @generated from field: optional string exposure = 2;
+   */
+  exposure?: string | undefined;
+
+  /**
+   * @generated from field: optional string limit = 3;
+   */
+  limit?: string | undefined;
+};
+
+/**
+ * Describes the message lpmm.v1.RiskTotal.
+ * Use `create(RiskTotalSchema)` to create a new message.
+ */
+export const RiskTotalSchema: GenMessage<RiskTotal> = /*@__PURE__*/
+  messageDesc(file_trading, 25);
+
+/**
+ * @generated from message lpmm.v1.RiskPosition
+ */
+export type RiskPosition = Message<"lpmm.v1.RiskPosition"> & {
+  /**
+   * @generated from field: string pair = 1;
+   */
+  pair: string;
+
+  /**
+   * @generated from field: string net = 2;
+   */
+  net: string;
+
+  /**
+   * @generated from field: optional string band = 3;
+   */
+  band?: string | undefined;
+
+  /**
+   * @generated from field: string pending = 4;
+   */
+  pending: string;
+
+  /**
+   * @generated from field: string side = 5;
+   */
+  side: string;
+
+  /**
+   * @generated from field: optional string sendable = 6;
+   */
+  sendable?: string | undefined;
+
+  /**
+   * @generated from field: string average_price = 7;
+   */
+  averagePrice: string;
+
+  /**
+   * @generated from field: string realized = 8;
+   */
+  realized: string;
+
+  /**
+   * @generated from field: optional string unrealized = 9;
+   */
+  unrealized?: string | undefined;
+
+  /**
+   * @generated from field: optional string limit = 10;
+   */
+  limit?: string | undefined;
+
+  /**
+   * @generated from field: string reason = 11;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: optional string external_order_id = 12;
+   */
+  externalOrderId?: string | undefined;
+
+  /**
+   * @generated from field: optional string since = 13;
+   */
+  since?: string | undefined;
+
+  /**
+   * @generated from field: optional string due_at = 14;
+   */
+  dueAt?: string | undefined;
+};
+
+/**
+ * Describes the message lpmm.v1.RiskPosition.
+ * Use `create(RiskPositionSchema)` to create a new message.
+ */
+export const RiskPositionSchema: GenMessage<RiskPosition> = /*@__PURE__*/
+  messageDesc(file_trading, 26);
+
+/**
+ * Absent means no verified balance, never an implicit zero.
+ *
+ * @generated from message lpmm.v1.RiskBalance
+ */
+export type RiskBalance = Message<"lpmm.v1.RiskBalance"> & {
+  /**
+   * @generated from field: string asset = 1;
+   */
+  asset: string;
+
+  /**
+   * @generated from field: optional string bank = 2;
+   */
+  bank?: string | undefined;
+
+  /**
+   * @generated from field: optional string venue = 3;
+   */
+  venue?: string | undefined;
+
+  /**
+   * @generated from field: optional string broker = 4;
+   */
+  broker?: string | undefined;
+
+  /**
+   * @generated from field: optional string margin = 5;
+   */
+  margin?: string | undefined;
+};
+
+/**
+ * Describes the message lpmm.v1.RiskBalance.
+ * Use `create(RiskBalanceSchema)` to create a new message.
+ */
+export const RiskBalanceSchema: GenMessage<RiskBalance> = /*@__PURE__*/
+  messageDesc(file_trading, 27);
+
+/**
+ * @generated from message lpmm.v1.RiskSnapshot
+ */
+export type RiskSnapshot = Message<"lpmm.v1.RiskSnapshot"> & {
+  /**
+   * @generated from field: string revision = 1;
+   */
+  revision: string;
+
+  /**
+   * @generated from field: string server_time = 2;
+   */
+  serverTime: string;
+
+  /**
+   * @generated from field: string as_of = 3;
+   */
+  asOf: string;
+
+  /**
+   * @generated from field: lpmm.v1.RiskTotal aggregate = 4;
+   */
+  aggregate?: RiskTotal | undefined;
+
+  /**
+   * @generated from field: string expires_at = 5;
+   */
+  expiresAt: string;
+
+  /**
+   * @generated from field: repeated lpmm.v1.RiskPosition positions = 6;
+   */
+  positions: RiskPosition[];
+
+  /**
+   * @generated from field: repeated lpmm.v1.RiskBalance balances = 7;
+   */
+  balances: RiskBalance[];
+};
+
+/**
+ * Describes the message lpmm.v1.RiskSnapshot.
+ * Use `create(RiskSnapshotSchema)` to create a new message.
+ */
+export const RiskSnapshotSchema: GenMessage<RiskSnapshot> = /*@__PURE__*/
+  messageDesc(file_trading, 28);

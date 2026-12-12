@@ -28,10 +28,10 @@ test("穿透每条腿、外单、成交键、分录与凭据。外部证据缺�
       confirmed: "0.04",
       held: "0.06",
     });
-    expect(trace?.batch.checks.filter((row) => row.code.startsWith("RECON-"))).toHaveLength(8);
-    expect(trace?.batch.checks.filter((row) => row.code.startsWith("STL-"))).toHaveLength(4);
-    expect(trace?.batch.checks.find((row) => row.code === "RECON-02")?.state).toBe("UNVERIFIED");
-    expect(trace?.batch.checks.find((row) => row.code === "RECON-03")?.state).toBe("DIFFERENCE");
+    expect(trace?.batch?.checks.filter((row) => row.code.startsWith("RECON-"))).toHaveLength(8);
+    expect(trace?.batch?.checks.filter((row) => row.code.startsWith("STL-"))).toHaveLength(4);
+    expect(trace?.batch?.checks.find((row) => row.code === "RECON-02")?.state).toBe("UNVERIFIED");
+    expect(trace?.batch?.checks.find((row) => row.code === "RECON-03")?.state).toBe("DIFFERENCE");
   }
   expect((await gateway.trace("IN-881", signal))?.orderId).toBe("O-5816");
   expect(await gateway.trace("H-OTHER", signal)).toBeUndefined();

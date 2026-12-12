@@ -32,7 +32,7 @@ const states = {
   REVIEW: "冲回待核查",
 };
 const cash = (amount: string, asset = "USD") => `${grouped(amount)} ${asset}`;
-function CapacityView({ data }: { data: Capacity }) {
+export function CapacityView({ data, asset = "USD" }: { data: Capacity; asset?: string }) {
   const { deposit } = data;
   const missing = data.status === "MISSING";
   return (
@@ -43,15 +43,15 @@ function CapacityView({ data }: { data: Capacity }) {
       </div>
       <div className="capacity-values">
         <div>
-          <span>有效上限 · USD</span>
+          <span>有效上限 · {asset}</span>
           <strong>{missing ? "未配置" : grouped(data.limit)}</strong>
         </div>
         <div>
-          <span>未结占用 · USD</span>
+          <span>未结占用 · {asset}</span>
           <strong>{grouped(data.used)}</strong>
         </div>
         <div>
-          <span>额度缺口 · USD</span>
+          <span>额度缺口 · {asset}</span>
           <strong data-stop={data.status === "GAP"}>
             {missing ? "待核定" : grouped(data.gap)}
           </strong>
@@ -60,20 +60,20 @@ function CapacityView({ data }: { data: Capacity }) {
       {deposit && (
         <Facts
           values={[
-            ["核实预存", cash(deposit.verified)],
+            ["核实预存", cash(deposit.verified, asset)],
             ["入账凭证", deposit.proof || "尚未核实"],
-            ["提款冻结", cash(deposit.withdrawal)],
-            ["已抵付", cash(deposit.offset)],
-            ["合格本金", cash(deposit.principal)],
+            ["提款冻结", cash(deposit.withdrawal, asset)],
+            ["已抵付", cash(deposit.offset, asset)],
+            ["合格本金", cash(deposit.principal, asset)],
             ["评级倍率", deposit.multiple ? `${deposit.multiple} 倍` : "未配置"],
           ]}
         />
       )}
       <Facts
         values={[
-          ["临近线", missing ? "待核定" : cash(data.line)],
-          ["距临近线可新增", cash(data.available)],
-          ["当日成交累计", cash(data.daily)],
+          ["临近线", missing ? "待核定" : cash(data.line, asset)],
+          ["距临近线可新增", cash(data.available, asset)],
+          ["当日成交累计", cash(data.daily, asset)],
         ]}
       />
       <p className="ops-muted">可新增量仅反映机构额度。实际收付以核实流水为准。</p>

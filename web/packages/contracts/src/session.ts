@@ -141,18 +141,17 @@ export function decodePairs(body: string): readonly Pair[] {
   requireValid(new Set(items.map((row) => `${row.base}/${row.counter}`)).size === items.length);
   return Object.freeze(items);
 }
+export function loginIssue({ username, password, otp }: Credentials) {
+  if (typeof username !== "string" || !validID(username.trim()))
+    return "请填写账号，限 1 至 64 位字母、数字、下划线或短横线，首位为字母或数字。";
+  if (typeof password !== "string" || !password || new TextEncoder().encode(password).length > 256)
+    return "请填写密码，UTF-8 编码不得超过 256 字节。";
+  if (typeof otp !== "string" || !/^\d{6}$/.test(otp)) return "请填写六位数字口令。";
+  return "";
+}
 export function encodeLogin(credentials: Credentials) {
   const { username, password, otp } = credentials;
-  requireValid(
-    typeof username === "string" &&
-      !!username.trim() &&
-      username.length <= 128 &&
-      typeof password === "string" &&
-      !!password &&
-      password.length <= 1024 &&
-      typeof otp === "string" &&
-      /^\d{6}$/.test(otp),
-  );
+  requireValid(!loginIssue(credentials));
   return toJsonString(
     LoginRequestSchema,
     create(LoginRequestSchema, { username: username.trim(), password, otp }),

@@ -66,7 +66,7 @@ export type TraceReport = Timestamped &
     legs: readonly Leg[];
     entries: readonly Entry[];
     evidence: readonly { id: string; source: string; asset: string; amount: string }[];
-    batch: Readonly<{
+    batch: null | Readonly<{
       id: string;
       asOf: string;
       entity: string;
@@ -90,7 +90,7 @@ export function contains(report: TraceReport, reference: string) {
     report.orderId,
     report.quoteId,
     report.obligationId,
-    report.batch.id,
+    report.batch?.id,
     ...report.evidence.map((item) => item.id),
     ...report.entries.map((row) => row.id),
   ];
@@ -102,6 +102,7 @@ export function contains(report: TraceReport, reference: string) {
 }
 
 export class NoReadAccess extends Error {}
+export class Ambiguous extends Error {}
 
 export function useSnapshot<T extends Timestamped>(
   read: (signal: AbortSignal) => Promise<T | undefined>,
@@ -142,6 +143,9 @@ export function useSnapshot<T extends Timestamped>(
       if (error instanceof NoReadAccess) {
         show(undefined);
         report("查阅权限已失效，已清除上次记录。");
+      } else if (error instanceof Ambiguous) {
+        show(undefined);
+        report("此编号关联多笔订单，请改用完整订单号。");
       } else {
         report("读取失败，请稍后刷新。");
       }
