@@ -202,3 +202,43 @@ if __name__ == "__main__":
         ("internal/adapters/postgres","permission.go","if at >= g.ExpiresAt.UnixMilli()", "if false && at >= g.ExpiresAt.UnixMilli()", "TestBusinessScopeAndRevocation"),
     ]:
         detect(*case)
+
+    for case in [
+        ('internal/app/hedge', 'control.go', 'a.At.Before(s.ChangedAt)', 'a.At.After(s.ChangedAt)', 'TestCompleteStopEvidence'),
+        ('internal/app/hedge', 'control.go', 'len(s.Required) == 0 ||', '', 'TestCompleteStopEvidence'),
+        ('internal/app/hedge', 'write_gate.go', 'len(g.active) == 0', 'len(g.active) >= 0', 'TestGateAdmission'),
+        ('internal/app/hedge', 'write_gate.go', 'h.cancel()', '_ = h', 'TestGateAdmission'),
+        ('internal/app/hedge', 'write_gate.go', '!g.lost &&', '', 'TestGateAdmission'),
+        ('internal/app/hedge', 'write_gate.go', 'c.Revision < prev.Revision', 'c.Revision+1 < prev.Revision', 'TestGateSyncFailure'),
+        ('internal/app/hedge', 'recovery.go', 'p.Attempt >= r.Policy.EscalateAttempts', 'p.Attempt > r.Policy.EscalateAttempts', 'TestPrimaryReadBackoff'),
+        ('internal/app/hedge', 'recovery.go', 'p.Started.Sub(p.Dispatched) >= r.Policy.EscalateAfter', 'p.Started.Sub(p.Dispatched) > r.Policy.EscalateAfter', 'TestPrimaryReadBackoff'),
+        ('internal/app/hedge', 'recovery.go', 'wait *= 2', 'wait *= 3', 'TestPrimaryReadBackoff'),
+        ('internal/app/hedge', 'report.go', 'stop(prev, Verify, "NO_EVIDENCE")', 'stop(prev, Alert, "NO_EVIDENCE")', 'TestPrimaryReadBackoff'),
+        ('internal/domain/orders', 'orders.go', 't.Used.Add(q)', 'q.Add(t.Used.Neg())', 'TestCumulativeTerms'),
+        ('internal/domain/orders', 'orders.go', '!now.Before(t.ExpiresAt)', 'now.After(t.ExpiresAt)', 'TestCumulativeTerms'),
+        ('internal/domain/orders', 'orders.go', 'price != l.Price', 'false && price != l.Price', 'TestCumulativeTerms'),
+        ('internal/domain/orders', 'orders.go', 'proposed.Cmp(rate) < 0', 'proposed.Cmp(rate) < -1', 'TestAdjustmentAndInventory'),
+        ('internal/domain/orders', 'routes.go', 'change.Cmp(headroom) > 0', 'change.Cmp(headroom) > 1', 'TestProjectedRisk'),
+        ('internal/domain/orders', 'routes.go', 'after.Cmp(limit.MaxUSD) > 0', 'after.Cmp(limit.MaxUSD) > 1', 'TestProjectedRisk'),
+        ('internal/domain/orders', 'routes.go', 'next.Cmp(short.Neg()) < 0', 'next.Cmp(short.Neg()) < -1', 'TestProjectedRisk'),
+        ('internal/adapters/postgres', 'orders_quote.go', 'if !g.At.Before(t.ExpiresAt)', 'if g.At.After(t.ExpiresAt)', 'TestOrderUnitCommitGuards'),
+        ('internal/adapters/postgres', 'orders_place.go', 'r.Replay = true', 'r.Replay = false', 'TestOrderUnitReplay'),
+        ('internal/adapters/postgres', 'orders_place.go', 'q.manual && !s.CanAdjust', 'q.manual && false', 'TestOrderUnitCommitGuards'),
+        ('internal/adapters/postgres', 'orders_read.go', 'c = orderCursor{}', 'c.Scope = binding', 'TestOrderUnitRead'),
+        ('internal/domain/funding', 'proof.go', '!p.Verified ||', 'false && !p.Verified ||', 'TestManualProof'),
+        ('internal/domain/funding', 'proof.go', 'p.pair("D", "MARGIN"', 'p.pair("D", "CLIENT"', 'TestManualProof'),
+        ('internal/domain/funding', 'proof.go', 'p.pair("D", "CLIENT", p.Institution', 'p.pair("C", "CLIENT", p.Institution', 'TestManualProof'),
+        ('internal/domain/funding', 'proof.go', 'p.pair("C", "VENUE"', 'p.pair("D", "VENUE"', 'TestManualProof'),
+        ('internal/domain/funding', 'proof.go', 'p.Currency == p.Received.Currency', 'false && p.Currency == p.Received.Currency', 'TestManualProof'),
+        ('internal/adapters/postgres', 'funding.go', 'if origin.Kind == string(funding.Deposit)', 'if false && origin.Kind == string(funding.Deposit)', 'TestCashCorrections'),
+        ('internal/domain/settlement', 'settlement.go', 's.Received.Add(c.Delta)', 's.Received.Sub(c.Delta)', 'TestTwoSidedSettlement'),
+        ('internal/domain/settlement', 'settlement.go', 's.Review = "EARLY_DELIVERY"', 's.Review = ""', 'TestLateEarlyAndRejected'),
+        ('internal/domain/settlement', 'settlement.go', 'if !old && !now.Before(s.Deadline)', 'if !old && now.After(s.Deadline)', 'TestLateEarlyAndRejected'),
+        ('internal/domain/settlement', 'settlement.go', 's.Released = s.Review == "" && s.Received == s.Receivable && s.Delivered == s.Payable', 's.Released = s.Review == "" && s.Received == s.Receivable', 'TestTwoSidedSettlement'),
+        ('internal/domain/settlement', 'settlement.go', 'effect = Restore', 'effect = Hold', 'TestTwoSidedSettlement'),
+        ('internal/domain/settlement', 'settlement.go', 's.Review = "REVERSED"', 's.Review = ""', 'TestTwoSidedSettlement'),
+    ]:
+        detect(*case)
+    detect("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionClock")
+    detect("internal/adapters/postgres", "orders_gate.go", "if fundsUntil.Before(b.ValidUntil)", "if false && fundsUntil.Before(b.ValidUntil)", "TestOrderDecisionClock")
+    detect("internal/adapters/postgres", "orders_gate.go", "fundsUntil = limit.Until", "fundsUntil = b.ValidUntil", "TestOrderBrokerDepthExpiry")

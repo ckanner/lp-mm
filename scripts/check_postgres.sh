@@ -29,7 +29,14 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestHedgeDuplicateAndReversal TestHedgeSharedStockAndRollback TestHedgeNoPartialReservation TestHedgeLedgerAuthority TestHedgeBlockedAtDeadline \
     TestHedgeDispatchQuota TestHedgeStaleBeforeWrite TestHedgeConcurrentSend TestHedgeProcessBoundaries TestHedgeReportOrderAndFees \
     TestHedgeTerminalBeforeDetails TestHedgeBookingRollback TestHedgeLateVenueFacts TestHedgeConcurrentReceipts TestHedgeTradeScope TestHedgeStockSnapshotOverlapsReport \
-    TestIdentityLifecycle TestIdentityOneFactorAndLock TestIdentityMeterAndExpiry TestIdentityConcurrentBudget TestIdentityTransactionBoundary TestBrowserSessionTLS; do
+    TestIdentityLifecycle TestIdentityOneFactorAndLock TestIdentityMeterAndExpiry TestIdentityConcurrentBudget TestIdentityTransactionBoundary TestBrowserSessionTLS \
+    TestOrderPricingReplayAndScopes TestOrderExpiryAndClosedQuote TestOrderRollbackAndCapacity TestOrderTraderAdjustments \
+    TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
+    TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \
+    TestCashManualFXAndVenue TestSettlementHKDTwoReceiptsAndReturn TestSettlementReverseSideAndEarlyDelivery TestSettlementConcurrency \
+    TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHedgeProbeLeaseAndRollback \
+    TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
+    TestHedgeCommitToWire TestOrderDecisionAtClose; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do
@@ -39,6 +46,7 @@ for source in simulator loopback; do
 done
 if [ "$tags" = integration,pgrestart ]; then
   grep "PASS: TestPostgresCrashAndReplay " "$out/replay.log"
+  grep "PASS: TestFaultsPrimaryCrash " "$out/replay.log"
 fi
 if ! python3 -B scripts/mutate_postgres.py > "$out/mutations.log" 2>&1; then
   cat "$out/mutations.log" >&2

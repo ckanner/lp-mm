@@ -1,0 +1,150 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/jackc/pgx/v5"
+)
+
+type orderTx struct{ *scriptTx }
+
+func (tx *orderTx) BeginTx(ctx context.Context, o pgx.TxOptions) (pgx.Tx, error) {
+	_, err := tx.fakeTx.BeginTx(ctx, o)
+	return tx, err
+}
+func (tx *orderTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	s := tx.next(sql, args)
+	rows := &riskRows{}
+	if len(s.values) != 0 {
+		rows.data = s.values[0].([][]any)
+	}
+	return rows, s.err
+}
+func orderRun(t *testing.T, steps []sqlStep, fn transactionCase, want error) {
+	t.Helper()
+	tx := &orderTx{&scriptTx{fakeTx: &fakeTx{t: t}, script: steps}}
+	for _, k := range steps {
+		tx.steps = append(tx.steps, k.step)
+	}
+	err := New(tx).WithinFacts(t.Context(), fn)
+	if !errors.Is(err, want) || len(tx.script) != 0 || tx.begin != 1 || tx.commit+tx.rollback != 1 || (tx.commit == 1) != (want == nil) {
+		t.Fatalf("want %v, got %v, SQL left %d (%v), commit %d rollback %d", want, err, len(tx.script), tx.steps, tx.commit, tx.rollback)
+	}
+}
+func orderInterrupt(t *testing.T, steps []sqlStep, fn transactionCase) {
+	t.Helper()
+	for i, k := range steps {
+		t.Run(fmt.Sprintf("%d-%s", i, k.name), func(t *testing.T) {
+			orderRun(t, append(slices.Clone(steps[:i]), sqlError(k.name, io.EOF)), fn, io.EOF)
+		})
+	}
+}
+
+type orderMock struct {
+	scope   orders.Scope
+	policy  orders.Policy
+	product catalog.Product
+	req     orders.Request
+	intent  orders.Intent
+	source  market.Source
+	level   pricing.Level
+}
+
+var orderUS = sampleTime.UnixMicro()
+var nextHour = sampleTime.Add(time.Hour).UnixMicro()
+
+func orderFixture(t *testing.T) orderMock {
+	t.Helper()
+	b, _, _ := marketExample()
+	k := b.Source
+	p := catalog.Product{Enabled: true, PrecisionSet: true, Spot: k.Pair, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true},
+		Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
+	in := riskInput(t)
+	c := orders.Control{At: sampleTime, Until: sampleTime.Add(time.Hour), Config: in.Config, USDPerBase: in.USDPerBase, USDPerQuote: in.USDPerQuote,
+		Window: risk.Window{Key: in.Position.Key, Revision: 1, ShortWait: time.Minute, LongWait: time.Minute}}
+	s := orders.Scope{Entity: "desk", Institution: "client", Subject: "client", Actor: "user", Channel: orders.Customer, AuthorizationRevision: 1,
+		CanQuote: true, CanTrade: true, CanRead: true, CanExport: true, Live: map[market.Source]int64{k: 7}, Controls: map[string]orders.Control{k.Pair: c},
+		Observations: map[string]catalog.Observation{"USDT": {Entity: "desk", Asset: "USDT", Source: "observed", At: sampleTime, Until: c.Until,
+			InventoryKnown: true, Inventory: decimalValue(t, "200000"), Price: decimalValue(t, "1")}}}
+	policy := orders.Policy{ClientAccount: "settle", TradingAccount: "trading", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000",
+		TTL: 30 * time.Second, SettleWithin: 24 * time.Hour, Tiers: []orders.Tier{{Through: "1", ExtraBPS: "0"}},
+		Routes:    []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}},
+		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: nextHour}}
+	level := pricing.Level{Quantity: decimalValue(t, "1"), Price: decimalValue(t, "100.1"), Amount: decimalValue(t, "100.1"), BaseBPS: decimalValue(t, "10"), UnitCost: "100",
+		Spot: pricing.Reference{Source: k, Session: 7, Version: 30, PolicyRevision: 10, At: sampleTime, ValidUntil: sampleTime.Add(time.Second), Rate: "100"}}
+	return orderMock{s, policy, p, orders.Request{Pair: k.Pair, Side: "BUY", Quantity: "1"}, orders.Intent{ClientOrderID: "C1", QuoteID: "Q1", Quantity: "1", SeenPrice: "100.1"}, k, level}
+}
+func orderBudget() []sqlStep {
+	cfg := capacity.Policy{Mode: capacity.Credit, Currency: "USD", CreditLine: "1000", Absolute: "1000", Near: "900", FromUS: 1, UntilUS: nextHour}
+	return []sqlStep{
+		rowOf("LockBudget", int64(1), asJSON(cfg), "0"), rowOf("LockCapacity", "0", "USD"),
+		rowOf("LockBudget", int64(2), asJSON(capacity.Direction{Asset: "BTC", Long: "3", Short: "3", Threshold: "1"}), "0"),
+		rowOf("LockBudget", int64(3), asJSON(capacity.Global{Currency: "USD", Zone: "UTC", Single: "500", Day: "1000"}), "0"),
+		rowOf("ReadBusinessDay", orderUS, "2026-12-12", "0"),
+	}
+}
+func orderPosition() []sqlStep {
+	return []sqlStep{countOf(riskEnsure, 1), countOf(riskLock, 1), countOf("EnsurePosition", 1), rowOf("LockRiskPosition", mockRiskForOrder()...)}
+}
+func mockRiskForOrder() []any {
+	return []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0), int64(0), false}
+}
+func stateStep(rev int64, halt bool) sqlStep {
+	return rowOf("ExecutionState", "start", rev, "writer", halt, orderUS)
+}
+func orderBook() sqlStep {
+	_, _, cfg := marketExample()
+	data := asJSON(storedLevels{Bids: []priceLevel{{"99", "3"}}, Asks: []priceLevel{{"100", "3"}}})
+	return rowOf("ReadMarketBook", int64(10), int64(7), int64(30), orderUS, orderUS, cfg, data, orderUS)
+}
+func (m orderMock) gates() []sqlStep {
+	return slices.Concat([]sqlStep{rowOf("LockQuoteGuard", "desk"), rowOf("TradingPolicy", int64(1), asJSON(m.policy)),
+		rowOf("CurrentInstrument", int64(1), asJSON(m.product), int64(0), false, orderUS)}, orderBudget(), orderPosition(),
+		[]sqlStep{rowOf("PendingHedges", "0", "0"), rowOf("LockHedgeSource", int64(7)), rowOf("LockTradingStock", int64(1))}, orderBudget(),
+		[]sqlStep{stateStep(1, false), rowOf("SettlementHeld", int64(0)), orderBook(), rowOf("HedgeFreeStock", "10000", nextHour), rowOf("OtherRiskPositions")})
+}
+func (m orderMock) terms() []sqlStep {
+	data := orderGate{}.evidence([]pricing.Level{m.level}, "")
+	return []sqlStep{rowOf("LockQuoteUsage", int64(1)), rowOf("ReadQuote", m.req.Pair, m.req.Side, data, int64(1), int64(1), int64(0), orderUS+10000000, false, false, "0", int64(1), false, orderUS)}
+}
+func (m orderMock) steps() []sqlStep {
+	pos := orderPosition()
+	return slices.Concat([]sqlStep{rowOf("ClaimOrderIntent", int64(1))}, m.terms(), m.gates(),
+		[]sqlStep{rowOf("ClaimCustomerTrade", int64(3)), rowOf("BeginBudget", int64(2))}, orderBudget(),
+		[]sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(4)), countOf("AuditHold", 1), rowOf("RecordLimit", int64(2)),
+			rowOf("DecisionHold", int64(4), orderUS), rowOf("ConsumeQuote", int64(2))},
+		pos[:2], []sqlStep{rowOf("AddRiskEvent", int64(5))}, pos[2:], []sqlStep{rowOf("SaveRiskLeg", int64(1))}, pos, pos,
+		[]sqlStep{rowOf("OtherRiskPositions"), rowOf("RecordRiskAction", int64(6)), rowOf("ClaimJournal", int64(7)),
+			countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1),
+			countOf("PositionAndTask", 1), rowOf("OpenObligation", int64(8)), stateStep(1, false), countOf("WriteReceipt", 1), countOf("OrderAudit", 1)})
+}
+func TestOrderUnitAtomic(t *testing.T) {
+	m := orderFixture(t)
+	var q orders.Quote
+	var r orders.Receipt
+	quote := func(f *Facts) error { var e error; q, e = f.RequestQuote(t.Context(), m.scope, m.req); return e }
+	place := func(f *Facts) error { var e error; r, e = f.PlaceOrder(t.Context(), m.scope, m.intent); return e }
+	steps := append(m.gates(), rowOf("CreateQuote", "Q1"), countOf("OrderAudit", 1))
+	orderRun(t, steps, quote, nil)
+	if q.QuoteID != "Q1" || q.MaxQuantity != "1" || q.Levels[0].Price != "100.1" {
+		t.Fatal(q)
+	}
+	orderInterrupt(t, steps, quote)
+	orderRun(t, m.steps(), place, nil)
+	if r.OrderID != "O3" || r.FillID != "F5" || r.Amount != "100.1" || r.RemainingQuantity != "0" || r.Replay || r.Mismatch {
+		t.Fatal(r)
+	}
+	orderInterrupt(t, m.steps(), place)
+}
