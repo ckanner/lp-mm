@@ -79,7 +79,7 @@ func TestOpsReview(t *testing.T) {
 	opFail(t, []sqlStep{opClaim()}, opWrite(t, s, stale), "INVALID_CONFIG")
 	check := func(tx *proofTx, cmd ops.Review, status, code string, expected error) {
 		t.Helper()
-		tx.values["ClaimOperation"] = []any{int64(1), orderUS}
+		tx.values["ClaimOperation"] = []any{int64(1), orderUS, false}
 		if code != "" {
 			expected = errors.New("matched " + code)
 		}

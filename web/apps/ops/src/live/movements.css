@@ -1,0 +1,113 @@
+.pay-id,
+.pay-record,
+.pay-agree {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.pay-id {
+  justify-content: space-between;
+  background: var(--wash);
+  padding: 10px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pay-record {
+  display: grid;
+  grid-template-columns: minmax(142px, 1fr) minmax(90px, 1fr) minmax(160px, 1.5fr) minmax(
+      140px,
+      1fr
+    );
+  padding: 12px 0;
+  border-block-start: 1px solid var(--line);
+  font-size: 14px;
+}
+.pay-record b {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.pay-record time {
+  text-align: right;
+}
+.pay-history {
+  display: grid;
+  gap: 14px;
+}
+.pay-history [data-active="true"] {
+  border-color: var(--action);
+}
+.pay-card h3 {
+  margin: 0;
+}
+.pay-card .ops-muted {
+  font-size: 14px;
+  font-weight: 400;
+}
+.pay-card h3 .ops-muted {
+  margin-inline-start: 8px;
+}
+.pay-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  margin: 12px 0;
+}
+.pay-edit label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+.pay-edit :is(select, input, textarea) {
+  min-width: 0;
+  width: 100%;
+}
+.pay-edit textarea {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 9px;
+  resize: vertical;
+  color: var(--ink);
+  font: inherit;
+}
+.ops-layout .ops-main label.pay-agree {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 600;
+}
+.ops-layout .ops-main .pay-agree input[type="checkbox"] {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+@media (max-width: 810px) {
+  .pay-record {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+  .pay-record time {
+    text-align: left;
+  }
+  .pay-record span:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 530px) {
+  .pay-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .pay-fields label:has(textarea) {
+    grid-column: 1 / -1;
+  }
+  .pay-fields :is(input, select) {
+    padding-inline: 6px;
+  }
+  .pay-record {
+    font-size: 13px;
+  }
+}

@@ -18,7 +18,8 @@ FROM (SELECT c.id, c.entity_id, c.verifier, c.event_id, c.institution_id, c.acco
    (SELECT r.receipt->'journal' FROM ops_receipts r WHERE r.entity_id=c.entity_id AND r.receipt ? 'journal'
          AND r.receipt->'journal'->>'id'='J-CASH-'||c.correction) AS corrected
  FROM ops_cash_state c
- WHERE c.entity_id=$1::text AND ($2::text='' OR c.institution_id=$2)
+ WHERE (to_regclass('ops_payment_aliases') IS NULL OR c.original > 0)
+  AND c.entity_id=$1::text AND ($2::text='' OR c.institution_id=$2)
   AND ($3::boolean OR c.institution_id=ANY($4::text[]))
   AND ($5::boolean OR c.account_key=ANY($6::text[]))
   AND c.event_id>$7::text ORDER BY c.event_id LIMIT $8::integer

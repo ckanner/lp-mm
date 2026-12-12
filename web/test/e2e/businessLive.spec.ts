@@ -15,6 +15,8 @@ for (const width of widths) {
       account: "",
       grants: [
         "RULE_MANAGE",
+        "REGISTRY_READ",
+        "JOURNAL_READ",
         "OPS_CONTEXT",
         "CONFIG_READ",
         sample.catalogue.items[0]?.resourceId,
@@ -96,6 +98,7 @@ for (const width of widths) {
     await expect(page.locator(".ops-watermark")).toHaveAttribute("data-stamp", "ORG1  /  OP-1");
     await expect(page.getByRole("navigation").locator("legend")).toHaveText([
       "资金运营",
+      "字典和账户",
       "规则和开关",
       "对账",
       "交易运营",

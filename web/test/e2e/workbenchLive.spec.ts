@@ -1,13 +1,13 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import sample from "../fixtures/operations.json" with { type: "json" };
-import { allocatedBook, business, closedReview, reversed, unbooked } from "../opsBusiness";
+import { allocatedBook, business, closedReview, reversed } from "../opsBusiness";
 import { receipt } from "../opsReceipts";
 import { widths } from "./opsJourney";
 
 const origin = "http://127.0.0.1:4176";
 for (const width of widths) {
-  test(`运营核查 · ${width} px · 穿透、核查、对账、登记、分配和冲正`, async ({ page }) => {
+  test(`运营核查 · ${width} px · 穿透、核查、对账、历史、分配和冲正`, async ({ page }) => {
     test.setTimeout(60000);
     await page.setViewportSize({ width, height: 900 });
     const errors: string[] = [];
@@ -19,7 +19,7 @@ for (const width of widths) {
       authorizationVersion: "4",
       csrf: "A".repeat(43),
       expiresAt: new Date(Date.now() + 600000).toISOString(),
-      grants: business,
+      grants: [...business, "OPS_CONTEXT", "JOURNAL_READ", "REGISTRY_READ"],
       tradingLead: false,
       accounts: [{ id: "CP-011", name: "远岸贸易", internal: false }],
     };
@@ -33,7 +33,6 @@ for (const width of widths) {
     const reason = "已核对原始凭证";
     const changes = new Map<string, [Parameters<typeof receipt>[0], Record<string, unknown>]>([
       [review, ["review", { proof: "V-418", expectedVersion: "3" }]],
-      [cash, ["record", sample.cashEvent]],
       [notes, ["follow", { findingId: "D-801-1", expectedVersion: "2", proof: "EX-9" }]],
       [allocation, ["allocate", { ...sample.allocation, expectedVersion: "3", amount: "4009.00" }]],
       [reversal, ["reverse", sample.reversal]],
@@ -54,24 +53,14 @@ for (const width of widths) {
       if (request.method() === "GET") {
         const data = new Map<string, unknown>([
           ["/session", profile],
+          [
+            "/context",
+            { entity: "ORG1", zone: "UTC", revision: "1", asOf: "2026-12-12T12:00:00.000Z" },
+          ],
           ["/risk", sample.risk],
           ["/traces/H-7016", sample.trace],
           [review, operations.has(review) ? closedReview : sample.reviewCase],
-          [
-            cash,
-            operations.has(cash)
-              ? {
-                  ...sample.cashPage,
-                  journal: (operations.has(reversal)
-                    ? reversed.journal
-                    : sample.cashPage.journal
-                  ).map((item) => ({
-                    ...item,
-                    operationId: operations.get(item.reverses ? reversal : cash),
-                  })),
-                }
-              : unbooked,
-          ],
+          [cash, operations.has(reversal) ? reversed : sample.cashPage],
           ["/reconciliations", sample.batches],
           [
             batch,
@@ -142,6 +131,16 @@ for (const width of widths) {
       await type("操作原因", reason);
       await enter(`复核${title}`);
       expect(operations.size).toBe(count);
+      if (title === "冲正") {
+        await expect(page.getByText("冲正借方")).toBeVisible();
+        await expect(page.getByText("冲正贷方")).toBeVisible();
+        await shot("reverse-review");
+      }
+      if (title === "核销") {
+        await expect(page.getByText("核销方向")).toBeVisible();
+        await expect(page.getByText("来源流水")).toBeVisible();
+        await shot("allocation-review");
+      }
       await enter(`确认${title}`);
       await expect(page.getByText(/已核实操作回执/)).toBeVisible();
       expect(operations.size).toBe(count + 1);
@@ -159,11 +158,7 @@ for (const width of widths) {
     await submit("凭据核查");
     await expect(page.getByText(/撤余已确认/)).toBeVisible();
     await enter("资金登记与冲正");
-    await type("核对金额 · USDT", "7009.000");
-    await expect(page.getByRole("alert")).toHaveText(/金额或精度/);
-    await type("核对金额 · USDT", "7009");
-    await type("核对凭据编号", "bank/12.3:in");
-    await submit("登记");
+    await expect(button("复核登记")).toHaveCount(0);
     await page.getByText(/登记凭证.*J-CASH-83/).click();
     await shot("cash");
     await enter("对账差异");
@@ -200,7 +195,7 @@ for (const width of widths) {
     await expect(page.getByText(/原记录已冲正/)).toBeVisible();
     for (const name of ["外单核查", "风险监控", "对账差异", "订单穿透", "复核冲正"])
       await expect(button(name)).toHaveCount(0);
-    expect([...operations.keys()]).toEqual([review, cash, notes, allocation, reversal]);
+    expect([...operations.keys()]).toEqual([review, notes, allocation, reversal]);
     expect(errors).toEqual([]);
   });
 }

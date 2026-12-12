@@ -2,6 +2,7 @@ import { type Section, sections } from "@lpmm/operations/configuration";
 import type { Access } from "@lpmm/session/identity";
 import type { Pointer } from "@lpmm/session/pending";
 import { bookAccess } from "./books";
+import { movementAccess, type Payment } from "./movements";
 import { policyAccess } from "./policy";
 import type { Context } from "./Remote";
 import { boardAccess } from "./reconChecks";
@@ -33,6 +34,7 @@ export const tools = {
   trace: "订单穿透",
   review: "外单核查",
   cash: "资金登记与冲正",
+  movements: "资金业务登记",
   differences: "对账差异",
 };
 export type Tool = keyof typeof tools;
@@ -49,15 +51,29 @@ export const ruleSections = {
 };
 export type Origin = {
   ruleSection?: keyof typeof ruleSections | undefined;
-  via: "checkup" | "guides" | "activePairs" | "venues" | "balances" | "journals" | "reconboard";
+  via:
+    | "movements"
+    | "checkup"
+    | "guides"
+    | "activePairs"
+    | "venues"
+    | "balances"
+    | "journals"
+    | "reconboard";
+  settlement?: { party: string; currency: string; amount: string };
   ledger?: { ledgerKey: string; currency: string };
   label: string;
   returnTarget: string;
   party?: string | undefined;
 };
-export type View = { place: Place; target: string; origin?: Origin | undefined };
+export type View = {
+  payment?: Payment | undefined;
+  place: Place;
+  target: string;
+  origin?: Origin | undefined;
+};
 export type Desk = Context &
-  Pick<View, "target" | "origin"> & {
+  Pick<View, "target" | "origin" | "payment"> & {
     open: (page: PageId, target?: string, origin?: Origin) => void;
   };
 export function menu(access: Access) {
@@ -82,6 +98,7 @@ export function menu(access: Access) {
     routes.push({ section: "risk", tool: "watch" }, { section: "positions", tool: "trace" });
   if (authorized(access, "EXTERNAL_READ")) routes.push({ section: "positions", tool: "review" });
   if (authorized(access, "CASH_READ")) routes.push({ section: "positions", tool: "cash" });
+  if (movementAccess(access)) routes.push({ tool: "movements" });
   if (authorized(access, "RECON_READ")) routes.push({ section: "positions", tool: "differences" });
   if (boardAccess(access)) routes.push({ tool: "reconboard" });
   if (authorized(access, "STAFF_READ")) routes.push({ tool: "staff" });
@@ -254,10 +271,15 @@ export const pages: Record<PageId, Info> = {
     label: tools.review,
     guide: "先核实场所凭据和未决余量，再按原外单版本提交核查。",
   },
+  movements: {
+    group: "funds",
+    label: tools.movements,
+    guide: "核对客户往来、自有资金与外部流水。先预览分录及影响，再确认登记。",
+  },
   cash: {
     group: "funds",
     label: tools.cash,
-    guide: "核对外部流水和原始凭据。错账须引用原凭证冲正。",
+    guide: "本页查历史收付与冲正。新业务请在资金业务登记中核对，错账须引用原凭证。",
   },
   differences: {
     group: "reconciliation",
@@ -283,7 +305,12 @@ export function openTool(
   };
 }
 export function destination(routes: Place[], pointer: Pointer, command?: Command, resource = "") {
-  const page = pointer.page;
+  const page =
+    pointer.page === "cash-reversal"
+      ? "cash"
+      : pointer.page === "payee"
+        ? "movements"
+        : pointer.page;
   const place = routes.find((item) => pageId(item) === page);
   if (!place) return;
   let target = resource;
@@ -299,6 +326,6 @@ export function destination(routes: Place[], pointer: Pointer, command?: Command
   if (command?.kind === "allocate") target = command.input.obligationId;
   if (command?.kind === "review") target = command.externalId;
   if (command?.kind === "follow") target = command.batch;
-  if (command?.kind === "record") target = command.input.eventId;
+  if (command?.kind === "move") target = command.payment.request.operationId;
   return { place, target };
 }

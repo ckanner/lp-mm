@@ -31,6 +31,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
@@ -111,9 +112,6 @@ func connectedInputs(t *testing.T, d *database) desk.Inputs {
 	s, p := configureOrders(t, d)
 	ctx := t.Context()
 	opsCashAccounts(t, d)
-	for _, v := range []postgres.VerifiedCash{opsVerified("payment", "USDT", "3503.5", "RECEIPT"), opsVerified("delivery", "BTC", "0.05", "DELIVERY")} {
-		apply(ctx, d.a, opsTrust(v)).check(t, nil, false)
-	}
 	// Give the internal desk its own legal subject and ledgers. It cannot use
 	// the client's line, cash or quotes when the operator changes the target.
 	s.Institution, s.Subject, p.ClientAccount = "internal", "internal", "house"
@@ -140,13 +138,52 @@ func connectedDirectory(t *testing.T, d *database) *postgres.Store {
 	clear(key)
 	requireOK(t, e)
 	b := enrollBoard(t, d, orders.Scope{}, k, "")
-	for _, v := range [][3]string{{"CHANNEL", "BITCOIN", "CHAIN"}, {"CURRENCY", "EUR", ""}} {
+	for _, v := range [][3]string{{"CHANNEL", "BITCOIN", "CHAIN"}, {"CHANNEL", "ETHEREUM", "CHAIN"}, {"CURRENCY", "EUR", ""}} {
 		b.save(t, registry.DictionaryChange{Edit: regEdit("code-" + v[1]), Kind: v[0], Code: v[1], Name: v[1], ChannelType: v[2]})
 	}
 	b.save(t, regBank())
 	requireOK(t, b.importPolicy(t, b.approval))
+	connectedMovements(t, b)
 	return connectedProtected(t, d, k)
 }
+func connectedMovements(t *testing.T, b *boardBench) {
+	t.Helper()
+	ctx := t.Context()
+	d := paymentBench{registryBench: b.registryBench}
+	d.op.Grants = append(d.op.Grants, "CASH_READ", "CASH_REGISTER", "CASH_REVERSE", "JOURNAL_READ")
+	target := registry.RecipientChange{Edit: regEdit("add-chain-wallet"), ID: "wallet", OwnerKind: "CUSTOMER", Party: "client", Currency: "BTC", Channel: "BITCOIN", Network: "BITCOIN", Address: "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"}
+	d.save(t, target)
+	fingerprint, e := registry.TargetProof("issuer", nil, target)
+	requireOK(t, e)
+	for _, spec := range [][6]string{
+		{"RECEIPT", "in", "payment", "USDT", "ETHEREUM", "3503.5"},
+		{"DELIVERY", "out", "delivery", "BTC", "BITCOIN", "-0.05"},
+	} {
+		kind, side, proof, currency, chain, qty := spec[0], spec[1], spec[2], spec[3], spec[4], spec[5]
+		var account string
+		requireOK(t, d.a.QueryRow(ctx, "SELECT account_key FROM registry_bindings WHERE entity_id='issuer' AND external_id='alpha-demo' AND currency=$1", currency).Scan(&account))
+		leg := mv.Leg{LegID: side, Proof: proof, ExternalID: "alpha-demo", ExternalVersion: "1", LedgerKey: account, Channel: chain, Network: chain, Currency: currency, Amount: qty}
+		var receiver string
+		if side == "in" {
+			leg.Source = "user-credit"
+			leg.Reference = strings.Repeat("a", 64)
+		} else {
+			leg.RecipientID, leg.RecipientVersion, receiver = target.ID, "1", fingerprint
+			leg.Reference = strings.Repeat("b", 64)
+		}
+		v := mv.Verification{Entity: "issuer", Kind: kind, Party: "client", Verifier: "auditor", Legs: []mv.Evidence{{Leg: leg, Counter: "suspense", TargetRef: receiver, OccurredAt: d.paymentAt(t)}}}
+		apply(ctx, d.a, paymentTrust(v)).check(t, nil, false)
+	}
+	// Exercise an independent reversal, never an instruction to transfer funds.
+	accounts, e := regBank().Accounts("issuer")
+	requireOK(t, e)
+	d.bank = accounts[0].LedgerKey
+	deposit, v := d.inbound(t, "DEPOSIT", "prior-security", "1")
+	apply(ctx, d.a, paymentTrust(v)).check(t, nil, false)
+	original := d.submit(t, d.confirmed(t, deposit), "")
+	apply(ctx, d.a, paymentApproval(original.Journal.ID, "confirm-correction")).check(t, nil, false)
+}
+
 func connectedProtected(t *testing.T, d *database, k *registry.Protector) *postgres.Store {
 	t.Helper()
 	cfg, e := pgxpool.ParseConfig(os.Getenv("LPMM_TEST_DSN"))
@@ -313,7 +350,7 @@ func TestConnectedDesk(t *testing.T) {
 	// Exercise the exact combined migration set, not a subset per feature.
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
-	if len(paths) < 32 || filepath.Base(paths[0]) != "00001_facts.sql" {
+	if len(paths) < 33 || filepath.Base(paths[0]) != "00001_facts.sql" {
 		t.Fatal("migration set incomplete")
 	}
 	for _, p := range paths[1:] {
@@ -366,6 +403,10 @@ func TestConnectedDesk(t *testing.T) {
  AND (SELECT sum(balance) FROM ledger_accounts)=0
  AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY currency HAVING sum(balance)<>0)
  AND (SELECT count(*) FROM registry_reveals)=1
+ AND (SELECT count(*) FROM ops_movements)=3
+ AND (SELECT count(*) FROM ops_movement_reversals)=1
+ AND (SELECT count(*) FROM ops_commands WHERE action='CASH_REGISTER' AND actor='finance')=2
+ AND (SELECT count(*) FROM ops_commands WHERE action='CASH_REVERSE' AND actor='finance')=1
  AND EXISTS(SELECT FROM registry_recipients WHERE id='sample-self' AND owner_kind='OWN' AND active)
  AND EXISTS(SELECT FROM ledger_accounts WHERE entity_id='issuer' AND category='FEE' AND subaccount='maker' AND currency='USD')
  AND NOT EXISTS(SELECT FROM venue_orders)

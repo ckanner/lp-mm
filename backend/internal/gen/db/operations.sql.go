@@ -11,7 +11,8 @@ import (
 
 const claimOperation = `-- name: ClaimOperation :one
 INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint,request_id,peer)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us
+VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us,
+ (to_regclass('ops_payment_aliases') IS NOT NULL)::boolean AS payment_book
 `
 
 type ClaimOperationParams struct {
@@ -26,8 +27,9 @@ type ClaimOperationParams struct {
 }
 
 type ClaimOperationRow struct {
-	ID        int64
-	StartedUs int64
+	ID          int64
+	StartedUs   int64
+	PaymentBook bool
 }
 
 func (q *Queries) ClaimOperation(ctx context.Context, arg ClaimOperationParams) (ClaimOperationRow, error) {
@@ -42,7 +44,7 @@ func (q *Queries) ClaimOperation(ctx context.Context, arg ClaimOperationParams) 
 		arg.Peer,
 	)
 	var i ClaimOperationRow
-	err := row.Scan(&i.ID, &i.StartedUs)
+	err := row.Scan(&i.ID, &i.StartedUs, &i.PaymentBook)
 	return i, err
 }
 
@@ -155,7 +157,8 @@ func (q *Queries) OperationResource(ctx context.Context, arg OperationResourcePa
 }
 
 const readOperation = `-- name: ReadOperation :one
-SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,r.receipt
+SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,r.receipt,
+ (to_regclass('ops_payment_aliases') IS NOT NULL)::boolean AS payment_book
 FROM ops_commands c JOIN ops_receipts r ON c.entity_id=r.entity_id AND c.id=r.command_id
 WHERE c.entity_id=$1 AND c.actor=$2 AND c.operation_id=$3
 `
@@ -175,6 +178,7 @@ type ReadOperationRow struct {
 	AccountKey   string
 	GlobalAccess bool
 	Receipt      []byte
+	PaymentBook  bool
 }
 
 func (q *Queries) ReadOperation(ctx context.Context, arg ReadOperationParams) (ReadOperationRow, error) {
@@ -189,6 +193,7 @@ func (q *Queries) ReadOperation(ctx context.Context, arg ReadOperationParams) (R
 		&i.AccountKey,
 		&i.GlobalAccess,
 		&i.Receipt,
+		&i.PaymentBook,
 	)
 	return i, err
 }

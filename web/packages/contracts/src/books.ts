@@ -36,7 +36,7 @@ function event(value: unknown) {
   requireShape(eventCode.test(name));
   return name;
 }
-const entry = object({
+export const entry = object({
   ledgerKey: ref,
   category,
   currency: asset,

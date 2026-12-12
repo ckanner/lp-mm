@@ -37,7 +37,7 @@ func TestOpsStaffAdmin(t *testing.T) {
 	opFail(t, []sqlStep{opClaim(), rowOf("LockOpsStaff", asJSON(p), int64(1), true, false)}, invoke, "INVALID_CONFIG")
 	c.Principal = s.Actor
 	opFail(t, start[:1], invoke, "FORBIDDEN")
-	prior := []sqlStep{rowOf("ReadOperation", "STAFF_ADMIN", "ok", int64(1), "", "", "", true, asJSON(ops.Receipt{OperationID: "new", Audit: &ops.Audit{}}))}
+	prior := []sqlStep{rowOf("ReadOperation", "STAFF_ADMIN", "ok", int64(1), "", "", "", true, asJSON(ops.Receipt{OperationID: "new", Audit: &ops.Audit{}}), false)}
 	q := ops.Query{Resource: "operations", ID: "new"}
 	opSuccess(t, prior, opRead(t, s, q))
 	s.AllAccounts = false

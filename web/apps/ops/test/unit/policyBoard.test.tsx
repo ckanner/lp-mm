@@ -194,7 +194,8 @@ test("在用币对保留受阻前的有效报价，交易所和经纪商缺证�
   expect(screen.getByText("当前受阻")).toBeVisible();
   expect(screen.getByText("仍有余量")).toBeVisible();
   expect(screen.getByText("暂无可用余量")).toBeVisible();
-  expect(screen.getByText(/无可用场所/)).toBeVisible();
+  expect(screen.getByText("该腿无可用场所，币对敞口无法对冲")).toHaveAttribute("data-warn", "true");
+  expect(screen.getAllByText(/敞口无法对冲/)).toHaveLength(1);
   const first = screen.getAllByRole("button", { name: "核对币对开关" })[0];
   if (!first) throw Error();
   fireEvent.click(first);

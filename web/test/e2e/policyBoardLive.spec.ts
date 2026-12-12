@@ -17,6 +17,15 @@ import { widths } from "./opsJourney";
 for (const width of widths) {
   test(`BG05 · ${width} · 负责人授权、独立停发、同号待查与双版本恢复`, async ({ page }) => {
     test.setTimeout(60000);
+    const pairs = sample["active-pairs"];
+    const unavailable = {
+      ...pairs,
+      items: pairs.items.map((row) => ({
+        ...row,
+        blocked: true,
+        legs: row.legs.map((leg) => ({ ...leg, venues: [], blocked: true })),
+      })),
+    };
     const writes: string[] = [],
       queries: string[] = [];
     let policyId = "",
@@ -33,7 +42,7 @@ for (const width of widths) {
           if (path === "/catalogue") return { json: { ...operations.catalogue, items: [] } };
           if (path === "/active-pairs" || path === "/venue-status")
             return {
-              json: path === "/active-pairs" ? sample["active-pairs"] : sample["venue-status"],
+              json: path === "/active-pairs" ? unavailable : sample["venue-status"],
             };
           if (path === "/rules") {
             const id = url.searchParams.get("id");
@@ -102,6 +111,8 @@ for (const width of widths) {
     await page.reload();
     await press("在用币对");
     await expect(page.getByText("仍有余量")).toBeVisible();
+    await expect(page.getByText("该腿无可用场所，币对敞口无法对冲")).toBeVisible();
+    await checkpoint("BG05-no-venue");
     await press("场所状态");
     await expect(page.getByText("暂无记录")).toBeVisible();
     await press("开关和参数");

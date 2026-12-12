@@ -173,6 +173,11 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	if json.Unmarshal(row.Receipt, &r) != nil || r.OperationID != id || r.Audit == nil {
 		return ops.Receipt{}, ErrInvalid
 	}
+	if read == "CASH_READ" && (row.PaymentBook || r.Current != nil) {
+		if err := f.checkMovementReplay(ctx, s, row, r.Current != nil); err != nil {
+			return ops.Receipt{}, err
+		}
+	}
 	if read == "CONFIG_READ" && !canReplayBoard(s, row.Action, row.AuthRevision, r.Audit.ResourceID) {
 		return ops.Receipt{}, opForbidden()
 	}
@@ -232,9 +237,14 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 		case ops.Change:
 			result, e = f.opChange(ctx, s, x)
 		case ops.CashEvent:
+			// New registrations require the sealed proof and recipient path. This
+			// gate is after ClaimOperation so pre-upgrade receipts remain replayable.
+			if v.PaymentBook {
+				return Result{}, opError("MOVEMENT_REQUIRED")
+			}
 			result, e = f.opRegister(ctx, s, x)
 		case ops.Reversal:
-			result, e = f.opReverse(ctx, s, x)
+			result, e = f.reverseRegistration(ctx, s, x, v.PaymentBook)
 		case ops.Followup:
 			result, e = f.opFollow(ctx, s, x)
 		case ops.Review:
@@ -281,6 +291,11 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	// Directory pages bind every filter in their own scope digest. Do not
 	// reinterpret that cursor as a generic console cursor on page two.
 	switch q.Resource {
+	case "movements":
+		if !s.Has("OPS_CONTEXT") {
+			return nil, opForbidden()
+		}
+		return f.ReadMovements(ctx, s, q)
 	case "journals", "journal", "balances", "recon-board":
 		return f.financePage(ctx, s, q)
 	case "checkup":

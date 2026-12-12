@@ -261,7 +261,16 @@ if __name__ == "__main__":
         ("x.verifier<>c.actor", "true", "TestReconBoardBankContentionAndEvidence"),
         ("old.observed_us<=t.captured_us", "true", "TestReconBoardCashCutoff"),
         ("pg_visible_in_snapshot(prior.recon_xid,t.snapshot::pg_snapshot)", "true", "TestReconBoardCorrectionCutoff"),
+        ("v.occurred_us<=t.captured_us","true","TestReconBoardMovementCutoff"),
     ]:
         probe(db, "ops_recon_board.sql.go", old, new, test)
     probe(pg, "ops_finance.go", "Download: payload", "Download: func()*ops.Download{if payload==nil{return &ops.Download{}};return payload}()", "TestFinanceConsoleConcurrentExport")
     probe(pg, "ops_finance.go", "RowCount: int64(file.Rows)", "RowCount: 1", "TestFinanceConsoleExport")
+
+    # Registered payments, legacy receipts and correction authority.
+    probe("internal/gen/db", "ops_recon_board.sql.go", "AND v.account_key=$2::text", "AND true", "TestReconBoardMovementEvidence")
+    probe("internal/gen/db", "ops_recon_board.sql.go", "SELECT sum(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)", "SELECT max(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)", "TestReconBoardMovementEvidence")
+    probe("internal/gen/db", "ops_recon_board.sql.go", "AND v.proof=c.proof", "AND true", "TestReconBoardMovementEvidence")
+    probe("internal/gen/db", "ops_cash.sql.go", "to_regclass('ops_payment_aliases') IS NULL OR c.original > 0", "true", "TestMovementConsole")
+    probe("internal/gen/db", "operations.sql.go", "to_regclass('ops_payment_aliases') IS NOT NULL)::boolean AS payment_book\n`", "false)::boolean AS payment_book\n`", "TestMovementConsoleUpgrade")
+    probe("internal/adapters/postgres", "books.go", " && s.Has(\"REGISTRY_READ\")", "", "TestMovementConsoleUpgrade")

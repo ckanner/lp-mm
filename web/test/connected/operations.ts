@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import type * as api from "../../packages/contracts/src/operations";
+import movementCases from "../fixtures/movements.json" with { type: "json" };
 import { button, forbidden, journey, press, response, select, text, wrap } from "./browser";
 import type { Fixture } from "./fixture";
 import type { Receipt } from "./platform";
@@ -118,6 +119,54 @@ function registration(id: (typeof facts)[number], party: string) {
     at: "2025-01-01T00:00:00.123Z",
   };
 }
+async function record(page: Page, party: string, source: (typeof facts)[number]) {
+  const pay = source.direction === "OUT",
+    label = pay ? "付款" : "收款";
+  await press(page, "新增登记");
+  if (pay) {
+    await select(page, "登记类型", "DELIVERY");
+    await press(page, "生成");
+  }
+  await select(page, "客户机构", party);
+  await select(page, label + "账户", "alpha-demo");
+  await select(page, label + "币种", source.asset);
+  await select(page, label + "网络", pay ? "BITCOIN" : "ETHEREUM");
+  const amount = pay ? "-" + source.amount : source.amount;
+  await text(page, label + "金额", amount);
+  if (pay) await select(page, "收款方", "wallet");
+  else await text(page, "来源编号", "user-credit");
+  await text(page, label + "流水号", (pay ? "b" : "a").repeat(64));
+  await text(page, label + "凭据编号", source.id);
+  await text(page, "操作原因", "联调核对已发生的收付");
+  const pre = await response(page, base + "/movements/preview", "POST", () =>
+    press(page, "预览登记"),
+  );
+  const quote = await pre.json();
+  expect(quote.canSubmit).toBe(true);
+  expect(quote.netBefore).toBe(amount);
+  expect(quote.netAfter).toBe("0");
+  expect(quote.entries).toHaveLength(2);
+  expect(quote.snapshot).toMatch(/^[a-f0-9]{64}$/);
+  if (quote.warnings.length) await page.getByLabel("已核对全部警告").press("Space");
+  const result = await response(page, base + "/movements", "POST", () => press(page, "确认登记"));
+  expect(result.request().postDataJSON()).toEqual({
+    ...pre.request().postDataJSON(),
+    snapshot: quote.snapshot,
+  });
+  const { journal, operationId, current } = await result.json();
+  expect(operationId).toBe(quote.operationId);
+  expect(current).toMatchObject({ kind: source.purpose, status: "POSTED", journalId: journal.id });
+  expect(journal).toMatchObject({
+    source: source.id,
+    proof: source.id,
+    amount: source.amount,
+    asset: source.asset,
+  });
+  const key = quote.legs[0].ledgerKey;
+  expect([journal.debit, journal.credit]).toEqual(pay ? ["suspense", key] : [key, "suspense"]);
+  await expect(page.getByText(new RegExp("凭证.*" + journal.id)).first()).toBeVisible();
+  return journal.id as string;
+}
 async function books(page: Page, admin: boolean) {
   const journals = await response(page, base + "/journals", "GET", () => press(page, "流水与追踪"));
   const { items } = await journals.json();
@@ -131,6 +180,18 @@ async function books(page: Page, admin: boolean) {
   expect(journal.entries.length).toBeGreaterThanOrEqual(2);
   await expect(page.getByText(/逐币核对.*合计 0/)).toBeVisible();
   if (!admin) await expect(button(page, "复核原动作冲正")).toHaveCount(0);
+  if (admin) {
+    const original = items.find(({ reversible }: { reversible: boolean }) => reversible);
+    expect(original).toBeTruthy();
+    if (original.id !== cash.id)
+      await response(page, base + "/journals/" + original.id, "GET", () =>
+        press(page, new RegExp(original.id + "\\b")),
+      );
+    await text(page, "更正凭据编号", "confirm-correction");
+    const { receipt } = await submit(page, "/reversals", "原动作冲正", "已再次核对独立更正凭据");
+    expect(receipt.current.reverses).toBe(original.id);
+    expect(receipt.current.status).toBe("REVERSED");
+  }
   const balance = await response(page, base + "/balances", "GET", () =>
     press(page, "余额与待结算"),
   );
@@ -328,6 +389,7 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
     });
     await test.step("按所有权登记自有链上收款方", async () => {
       await press(page, "收款白名单");
+      await press(page, /payee/);
       await expect(page.getByText("•••• 1234")).toBeVisible();
       await press(page, "新增收款方");
       await select(page, "收款方归属", "OWN");
@@ -363,34 +425,13 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
     });
     await test.step("核对两笔预置凭据后登记，逐笔复核借贷方向", async () => {
       await catalogue(page, "持仓管理", "positions");
-      await response(page, `${base}/cash-events`, "GET", () => press(page, "资金登记与冲正"));
+      await response(page, base + "/movements", "GET", () => press(page, "资金业务登记"));
       for (const source of facts) {
-        const trusted = registration(source, party);
-        await press(page, new RegExp(source.id));
-        await text(page, `核对金额 · ${source.asset}`, source.amount);
-        await text(page, "核对凭据编号", trusted.proof);
-        const { input, receipt } = await submit(
-          page,
-          "/cash-events",
-          "登记",
-          "联调核对已验证收付事实",
-        );
-        const row = receipt.journal;
-        expect(input).toMatchObject({
-          ...trusted,
-          amount:
-            source.id === "payment"
-              ? expect.stringMatching(money)
-              : expect.stringMatching(/^0\.050*$/),
-        });
-        expect(row.proof).toBe(trusted.proof);
-        expect([row.debit, row.credit]).toEqual(
-          source.direction === "IN" ? ["cash", "suspense"] : ["suspense", "cash"],
-        );
-        operation.set(source.id, row.id);
-        await expect(page.getByText(`登记凭证 ${row.id}`)).toBeVisible();
+        operation.set(source.id, await record(page, party, source));
       }
-      expect(count("/cash-events")).toBe(2);
+      expect(count("/cash-events")).toBe(0);
+      expect(count("/movements/preview")).toBe(2);
+      expect(count("/movements")).toBe(2);
     });
     await test.step("核销来款仅减少应收，交付核销后才释放原占用", async () => {
       await catalogue(page, "对手方管理", "parties");
@@ -503,6 +544,11 @@ export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
         expectedVersion: credit.version,
         value: "199998",
         reason,
+      });
+      await forbidden(page, "ops", "/movements/preview", movementCases.exchange);
+      await forbidden(page, "ops", "/movements", {
+        ...movementCases.receipt,
+        snapshot: movementCases.receiptPreview.snapshot,
       });
       await forbidden(page, "ops", "/cash-events", {
         ...registration(facts[0], fixture.party),

@@ -22,7 +22,7 @@ type financeConsole func(ops.Request) (any, error)
 func financeLogin(t *testing.T, d *database, role id.Role) financeConsole {
 	t.Helper()
 	p := consoleAdmin()
-	p.Grants = append(p.Grants, "OPS_CONTEXT", "BALANCE_READ", "BALANCE_EXPORT", "JOURNAL_READ", b.EnterBank, b.Verify)
+	p.Grants = append(p.Grants, "OPS_CONTEXT", "REGISTRY_READ", "BALANCE_READ", "BALANCE_EXPORT", "JOURNAL_READ", b.EnterBank, b.Verify)
 	p.Role = role
 	if role != id.Operator {
 		p.Principal = "reader"

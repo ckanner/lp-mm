@@ -1,9 +1,10 @@
 import * as api from "@lpmm/contracts/operations";
+import { pending } from "@lpmm/session/pending";
 import { afterEach, expect, test } from "vitest";
 import sample from "../../../../test/fixtures/operations.json";
 import { receipt } from "../../../../test/opsReceipts";
 import { type Command, transactions } from "../../src/live/transactions";
-import { operator, reply, supervisor } from "../operator";
+import { all, operator, reply, supervisor } from "../operator";
 
 const remove = <T extends { operationId: string }>({ operationId: _id, ...rest }: T) => rest;
 const user: Command = { kind: "user", input: remove(api.userChange(sample.userChange)) };
@@ -12,7 +13,6 @@ const change: Command = {
   section: "parties",
   input: remove(api.change(sample.change)),
 };
-const record: Command = { kind: "record", input: remove(api.cashEvent(sample.cashEvent)) };
 const reverse: Command = { kind: "reverse", input: remove(api.reversal(sample.reversal)) };
 const follow: Command = {
   kind: "follow",
@@ -29,18 +29,18 @@ type OriginalCommand = Extract<Command, { kind: Parameters<typeof receipt>[0] }>
 const cases: [OriginalCommand, string, string][] = [
   [user, "/customer-users", "users"],
   [change, "/configuration/changes", "parties"],
-  [record, "/cash-events", "cash"],
-  [reverse, "/reversals", "cash"],
+  [reverse, "/reversals", "cash-reversal"],
   [follow, "/reconciliations/B-801/findings/D-801-1/notes", "differences"],
   [review, "/external-orders/H-7016/review", "review"],
   [allocate, "/allocations", "settlement"],
 ];
+const authorized = () => supervisor([...all, "REGISTRY_READ", "JOURNAL_READ"]);
 const signal = new AbortController().signal;
 afterEach(() => sessionStorage.clear());
 test.each(cases)(
   "写操作 $kind 仅发送约定字段，写前原主体锁，回执后释放 %s",
   async (command, path, page) => {
-    const client = supervisor(),
+    const client = authorized(),
       gateway = transactions(client);
     let key = "";
     client.request.mockImplementationOnce(async (_path, input) => {
@@ -82,7 +82,7 @@ test.each(cases)("缺少角色、读权或动作授权不能生成写请求 %s",
   }
 });
 test("路径注入与多余身份字段均在锁前拒绝", () => {
-  const client = supervisor(),
+  const client = authorized(),
     gateway = transactions(client);
   expect(() => gateway.submit({ ...follow, batch: "../" })).toThrow();
   expect(() => gateway.submit({ ...review, externalId: "other/id" })).toThrow();
@@ -92,7 +92,7 @@ test("路径注入与多余身份字段均在锁前拒绝", () => {
   expect(gateway.current()).toBeUndefined();
 });
 test("超时、查空、错误主体或响应号不匹配仍锁原号，重新登录仅查询", async () => {
-  const client = supervisor(),
+  const client = authorized(),
     gateway = transactions(client);
   client.request.mockRejectedValueOnce(Error());
   const result = await gateway.submit(change),
@@ -138,27 +138,25 @@ test("明确冲突及拒绝解除锁，幂等冲突、状态未知与错误号�
     [503, "RESULT_UNKNOWN", false],
     [429, "RATE_LIMITED", false],
   ] as const) {
-    const client = supervisor(),
+    const client = authorized(),
       gateway = transactions(client);
     client.request.mockResolvedValueOnce(reply({ code, requestId: "r-9" }, status));
     expect((await gateway.submit(change)).kind).toBe(known ? "rejected" : "unknown");
     expect(!!gateway.current()).toBe(!known);
     sessionStorage.clear();
   }
-  const client = supervisor(),
+  const client = authorized(),
     gateway = transactions(client);
   client.request.mockResolvedValueOnce(reply({ ...sample.issue, operationId: "other" }, 409));
   expect((await gateway.submit(change)).kind).toBe("unknown");
   expect(gateway.current()).toBeDefined();
 });
-test("资金回执、分配和审批必须与原指令目标一致，原金额不符拒绝解锁", async () => {
+test("资金回执、分配和审批必须与原指令目标一致，异常凭据拒绝解锁", async () => {
   for (const [command, field, patch] of [
-    [record, "journal", { source: "IN-88" }],
-    [record, "journal", { reverses: "J-7" }],
-    [record, "journal", { asset: "HKD" }],
-    [record, "journal", { amount: "1" }],
-    [record, "journal", { actor: "P2" }],
-    [record, "journal", { operationId: "different" }],
+    [reverse, "journal", { actor: "P2" }],
+    [reverse, "journal", { operationId: "different" }],
+    [reverse, "journal", { reason: "9".repeat(8) }],
+    [reverse, "journal", { proof: "9".repeat(8) }],
     [reverse, "journal", { reverses: "J-8" }],
     [follow, "finding", { notes: [] }],
     [follow, "finding", { id: "D-4" }],
@@ -167,7 +165,7 @@ test("资金回执、分配和审批必须与原指令目标一致，原金额�
     [review, "current", { externalId: "H-9" }],
     [allocate, "current", { id: "S-9" }],
   ] as const) {
-    const client = supervisor(),
+    const client = authorized(),
       gateway = transactions(client);
     client.request.mockImplementationOnce(async (_path, input) => {
       const row = receipt(command.kind, JSON.parse(input?.body ?? "{}").operationId);
@@ -179,7 +177,7 @@ test("资金回执、分配和审批必须与原指令目标一致，原金额�
   }
 });
 test("外单核查冲突回执只确认已隔离，不提示成交成功", async () => {
-  const client = supervisor(),
+  const client = authorized(),
     gateway = transactions(client);
   client.request.mockImplementationOnce(async (_, input) =>
     reply({
@@ -194,14 +192,51 @@ test("外单核查冲突回执只确认已隔离，不提示成交成功", async
   expect(gateway.current()).toBeUndefined();
 });
 test.each(cases)("同主体恢复只按原操作号和原模块核验每种回执 %s", async (command) => {
-  const client = supervisor(),
+  const client = authorized(),
     gateway = transactions(client);
   client.request.mockRejectedValueOnce(new Error());
   const { pointer } = await gateway.submit(command);
-  const second = operator({ authorizationVersion: "7" }),
+  const second =
+      command.kind === "reverse" ? authorized() : operator({ authorizationVersion: "7" }),
     resumed = transactions(second);
   second.request.mockResolvedValueOnce(reply(receipt(command.kind, pointer.operationId)));
   expect((await resumed.inspect(signal)).kind).toBe("saved");
   expect(second.request.mock.calls).toEqual([[`/operations/${pointer.operationId}`, { signal }]]);
   expect(gateway.current()).toBeUndefined();
+});
+
+test("旧冲正缺权时阻断提交及回查，身份变化保留原锁，旧登记只能查原号", async () => {
+  const client = authorized();
+  const record = pending(client.profile, "operations");
+  for (const missing of [
+    "OPS_CONTEXT",
+    "OPS_ALL_PARTIES",
+    "OPS_ALL_ACCOUNTS",
+    "CASH_READ",
+    "CASH_REVERSE",
+    "JOURNAL_READ",
+    "REGISTRY_READ",
+  ]) {
+    const access = operator({
+      ...client.profile,
+      grants: client.profile.grants.filter((x) => x !== missing),
+    });
+    expect(() => transactions(access).submit(reverse)).toThrow("缺少操作授权");
+    for (const page of ["cash-reversal", "journals"] as const) {
+      record.reserve("previous", page);
+      expect(() => transactions(access).inspect(signal)).toThrow("原操作授权已失效");
+      expect(access.request).not.toHaveBeenCalled();
+      record.release("previous");
+    }
+  }
+  record.reserve("previous", "cash");
+  client.request.mockResolvedValueOnce(reply({ code: "MOVEMENT_REQUIRED", requestId: "a" }, 422));
+  expect(await transactions(client).inspect(signal)).toMatchObject({
+    kind: "unknown",
+    note: expect.stringContaining("只能按原操作号查询"),
+  });
+  const reader = operator({ grants: ["CASH_REGISTER", "CASH_READ"] });
+  reader.request.mockResolvedValueOnce(reply(receipt("reverse", "previous")));
+  expect((await transactions(reader).inspect(signal)).kind).toBe("unknown");
+  expect(record.read()?.operationId).toBe("previous");
 });
