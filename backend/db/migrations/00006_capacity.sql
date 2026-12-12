@@ -7,6 +7,15 @@ CREATE FUNCTION budget_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$
 $$;
 -- +goose StatementEnd
 
+-- Bind the denomination once, regardless of whether the global rule or
+-- the first institution arrives first (including concurrent setup).
+CREATE TABLE budget_currencies (
+    entity_id text PRIMARY KEY,
+    currency text NOT NULL CHECK(currency IN ('USD','EUR','JPY','GBP','SGD','HKD','CAD','AUD','CHF'))
+);
+CREATE TRIGGER budget_currency_immutable BEFORE UPDATE OR DELETE ON budget_currencies
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
 -- Empty institution denotes the entity-wide rule. An empty asset on an
 -- institution denotes the single shared policy across all its instruments.
 CREATE TABLE budget_heads (
@@ -37,6 +46,15 @@ CREATE TRIGGER budget_version_immutable BEFORE UPDATE OR DELETE ON budget_versio
 -- +goose StatementBegin
 CREATE FUNCTION save_budget_version() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF NEW.asset='' THEN
+        INSERT INTO budget_currencies(entity_id,currency)
+            VALUES(NEW.entity_id,NEW.policy->>'Currency')
+            ON CONFLICT DO NOTHING;
+        IF NOT EXISTS (SELECT FROM budget_currencies WHERE entity_id=NEW.entity_id
+                         AND currency=NEW.policy->>'Currency') THEN
+            RAISE EXCEPTION 'inconsistent risk currency' USING ERRCODE='LP005';
+        END IF;
+    END IF;
     INSERT INTO budget_versions(entity_id,institution_id,asset,revision,actor,policy)
         VALUES(NEW.entity_id,NEW.institution_id,NEW.asset,NEW.revision,NEW.actor,NEW.policy);
     RETURN NEW;
@@ -61,6 +79,81 @@ CREATE TABLE deposit_lots (
     FOREIGN KEY(entity_id,journal_id,line_no) REFERENCES entries(entity_id,journal_id,line_no)
 );
 CREATE INDEX deposits_by_owner ON deposit_lots(entity_id,institution_id,journal_id);
+
+-- Every writer of eligible collateral, including a generic journal reversal,
+-- must acquire the same locks as admission. A new lot and a reversal of its
+-- original receipt serialize even when neither can yet see the other's row.
+-- +goose StatementBegin
+CREATE FUNCTION lock_collateral(e text, owner_id text, invalidate boolean) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    prepaid boolean;
+BEGIN
+    SELECT policy->>'Mode'='DEPOSIT' INTO prepaid FROM budget_heads
+        WHERE entity_id=e AND institution_id=owner_id AND asset='' FOR UPDATE;
+    -- A previously derived ceiling is no longer evidence. The next revaluation
+    -- or admission computes it from the locked facts. No prior hold is removed.
+    IF invalidate AND prepaid THEN
+        UPDATE capacity_usage SET ceiling=0 WHERE entity_id=e AND institution_id=owner_id;
+    ELSE
+        PERFORM 1 FROM capacity_usage WHERE entity_id=e AND institution_id=owner_id FOR UPDATE;
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE FUNCTION guard_deposit_lot() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    principal numeric;
+BEGIN
+    IF TG_OP='DELETE' OR (TG_OP='UPDATE' AND
+       (NEW.entity_id,NEW.institution_id,NEW.journal_id,NEW.line_no)
+       IS DISTINCT FROM (OLD.entity_id,OLD.institution_id,OLD.journal_id,OLD.line_no)) THEN
+        RAISE EXCEPTION 'immutable deposit identity' USING ERRCODE='LP003';
+    END IF;
+    SELECT e.amount INTO principal FROM journals j
+        JOIN entries e ON (j.entity_id,j.id)=(e.entity_id,e.journal_id)
+        JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(e.entity_id,e.account_key,e.currency)
+        WHERE j.entity_id=NEW.entity_id AND j.id=NEW.journal_id AND e.line_no=NEW.line_no
+          AND j.event_kind='DEPOSIT' AND j.purpose='verified' AND e.side='C'
+          AND a.category='MARGIN' AND a.owner_key=NEW.institution_id
+        FOR NO KEY UPDATE OF j;
+    IF NOT FOUND OR NEW.paid+NEW.frozen>principal OR
+       (TG_OP='INSERT' AND EXISTS (SELECT FROM journals WHERE entity_id=NEW.entity_id
+                              AND reverses_journal_id=NEW.journal_id)) THEN
+        RAISE EXCEPTION 'invalid deposit allocation' USING ERRCODE='LP005';
+    END IF;
+    PERFORM lock_collateral(NEW.entity_id,NEW.institution_id,true);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER deposit_lot_changes BEFORE INSERT OR UPDATE OR DELETE ON deposit_lots
+    FOR EACH ROW EXECUTE FUNCTION guard_deposit_lot();
+
+-- +goose StatementBegin
+CREATE FUNCTION serialize_deposit_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    owner_id text;
+BEGIN
+    PERFORM 1 FROM journals WHERE entity_id=NEW.entity_id AND id=NEW.reverses_journal_id
+        AND event_kind='DEPOSIT' AND purpose='verified' FOR NO KEY UPDATE;
+    IF FOUND THEN
+        SELECT institution_id INTO owner_id FROM deposit_lots
+            WHERE entity_id=NEW.entity_id AND journal_id=NEW.reverses_journal_id;
+        IF FOUND THEN
+            -- Lock before claiming a unique reversal. Only a successful
+            -- INSERT may invalidate a ceiling; ON CONFLICT is a read-only replay.
+            PERFORM lock_collateral(NEW.entity_id,owner_id,TG_WHEN='AFTER');
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER lock_before_reversal BEFORE INSERT ON journals
+    FOR EACH ROW WHEN (NEW.reverses_journal_id IS NOT NULL) EXECUTE FUNCTION serialize_deposit_reversal();
+CREATE TRIGGER reverse_collateral AFTER INSERT ON journals
+    FOR EACH ROW WHEN (NEW.reverses_journal_id IS NOT NULL) EXECUTE FUNCTION serialize_deposit_reversal();
 
 CREATE TABLE daily_limits (
     entity_id text NOT NULL,
@@ -121,7 +214,7 @@ CREATE CONSTRAINT TRIGGER managed_hold AFTER INSERT ON capacity_holds DEFERRABLE
     FOR EACH ROW EXECUTE FUNCTION check_admission_hold();
 
 -- +goose Down
-LOCK TABLE budget_heads,deposit_lots,daily_limits,budget_claims,budget_decisions IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE budget_currencies,budget_heads,deposit_lots,daily_limits,budget_claims,budget_decisions IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -134,7 +227,13 @@ $$;
 -- +goose StatementEnd
 DROP TRIGGER managed_hold ON capacity_holds;
 DROP FUNCTION check_admission_hold();
+DROP TRIGGER lock_before_reversal ON journals;
+DROP TRIGGER reverse_collateral ON journals;
+DROP FUNCTION serialize_deposit_reversal();
+DROP TRIGGER deposit_lot_changes ON deposit_lots;
+DROP FUNCTION guard_deposit_lot();
+DROP FUNCTION lock_collateral(text,text,boolean);
 ALTER TABLE budget_claims DROP CONSTRAINT budget_must_complete;
-DROP TABLE budget_decisions,budget_claims,daily_limits,deposit_lots,budget_versions,budget_heads;
+DROP TABLE budget_decisions,budget_claims,daily_limits,deposit_lots,budget_versions,budget_heads,budget_currencies;
 DROP FUNCTION save_budget_version();
 DROP FUNCTION budget_now();

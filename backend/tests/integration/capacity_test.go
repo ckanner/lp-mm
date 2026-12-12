@@ -208,3 +208,130 @@ func TestBudgetRecheckAfterWait(t *testing.T) {
 	expect(t, d.b, "(SELECT net_qty FROM budget_heads WHERE asset='BTC')=-2")
 	apply(ctx, d.a, charge(aWithID(short, "over"))).check(t, capacity.ErrLimit, false)
 }
+
+func TestBudgetDenomination(t *testing.T) {
+	for _, globalFirst := range []bool{true, false} {
+		d, _, _ := capacitySchema(t)
+		ctx := t.Context()
+		mismatch := credit("500")
+		mismatch.Currency = "HKD"
+		gh := dailyRule("500")
+		gh.Currency = "HKD"
+		a, b, retry := limitsFor("", 0, dailyRule("500")), limitsFor("client", 0, mismatch), limitsFor("client", 0, credit("500"))
+		if !globalFirst {
+			a, b, retry = b, a, limitsFor("", 0, gh)
+		}
+		_, second := d.contend(t, a, b, false)
+		second.check(t, postgres.ErrConflict, false)
+		apply(ctx, d.b, b).check(t, postgres.ErrConflict, false)
+		expect(t, d.b, "(SELECT count(*) FROM budget_versions)=1 AND (SELECT count(*) FROM budget_heads)=1")
+		apply(ctx, d.b, retry).check(t, nil, false)
+		expect(t, d.a, `(SELECT count(*) FROM budget_heads)=2
+   AND NOT EXISTS(SELECT FROM budget_heads h JOIN budget_currencies c USING(entity_id)
+                   WHERE h.policy->>'Currency'<>c.currency)`)
+	}
+}
+
+func budgetCollateral(t *testing.T) (*database, int64) {
+	t.Helper()
+	d, _, _ := capacitySchema(t)
+	ctx := t.Context()
+	p := credit("200")
+	p.Mode, p.CreditLine, p.Rating, p.Multiplier = capacity.Deposit, "", "B", "1"
+	p.Conversions = map[string]capacity.Discount{"USD": {Rate: "1", Factor: "1"}}
+	apply(ctx, d.a, limitsFor("", 0, dailyRule("200"))).check(t, nil, false)
+	apply(ctx, d.a, limitsFor("client", 0, p)).check(t, nil, false)
+	apply(ctx, d.a, limitsFor("client", 0, grant("BTC"))).check(t, nil, false)
+	for _, acc := range []postgres.Account{
+		{Entity: "issuer", Key: "cash", Owner: "bank", Category: "BANK", Subaccount: "one", Currency: "USD"},
+		{Entity: "issuer", Key: "margin", Owner: "client", Category: "MARGIN", Subaccount: "one", Currency: "USD"},
+	} {
+		apply(ctx, d.a, openAccount(acc)).check(t, nil, false)
+	}
+	j := postgres.Journal{Entity: "issuer", Actor: "finance", Kind: "DEPOSIT", Purpose: "verified", Reference: "receipt", Lines: []postgres.Entry{
+		{Account: "cash", Currency: "USD", Side: "D", Amount: "100"}, {Account: "margin", Currency: "USD", Side: "C", Amount: "100"},
+	}}
+	id := apply(ctx, d.a, post(j)).check(t, nil, false)
+	return d, id
+}
+
+const lotForBudget = "INSERT INTO deposit_lots(entity_id,institution_id,journal_id,line_no) VALUES ('issuer','client',$1,2)"
+
+func TestBudgetReversalAndAdmission(t *testing.T) {
+	for _, firstReversal := range []bool{true, false} {
+		for _, rollback := range []bool{true, false} {
+			d, id := budgetCollateral(t)
+			execute(t, d.a, lotForBudget, id)
+			a := charge(admission(t, "client", "before", "BTC", "50"))
+			r := reverse("issuer", "reverse", id)
+			if firstReversal {
+				_, next := d.contend(t, r, a, rollback)
+				if rollback {
+					next.check(t, nil, false)
+					expect(t, d.b, "(SELECT used=50 AND ceiling=100 FROM capacity_usage)")
+					continue
+				}
+				next.check(t, capacity.ErrOver, false)
+				expect(t, d.b, "(SELECT used=0 AND ceiling=0 FROM capacity_usage) AND NOT EXISTS(SELECT FROM budget_decisions)")
+			} else {
+				_, next := d.contend(t, a, r, rollback)
+				next.check(t, nil, false)
+				if rollback {
+					expect(t, d.a, "(SELECT used=0 AND ceiling=0 FROM capacity_usage)")
+				} else {
+					expect(t, d.a, "(SELECT used=50 AND ceiling=0 FROM capacity_usage) AND (SELECT count(*) FROM budget_decisions)=1")
+				}
+			}
+			apply(t.Context(), d.b, charge(admission(t, "client", "after", "BTC", "1"))).check(t, capacity.ErrOver, false)
+			expect(t, d.a, "(SELECT count(*) FROM journals WHERE event_kind='REVERSAL')=1 AND (SELECT balance=0 FROM ledger_accounts WHERE account_key='cash')")
+		}
+	}
+}
+func TestBudgetCollateralIdentity(t *testing.T) {
+	d, id := budgetCollateral(t)
+	ctx := t.Context()
+	_, err := d.a.Exec(ctx, "INSERT INTO deposit_lots VALUES ('issuer','client',$1,1,0,0)", id)
+	code(t, err, "LP005")
+	execute(t, d.a, lotForBudget, id)
+	for _, bad := range []string{"UPDATE deposit_lots SET institution_id='other'", "UPDATE deposit_lots SET line_no=1", "DELETE FROM deposit_lots"} {
+		_, err := d.a.Exec(ctx, bad)
+		code(t, err, "LP003")
+	}
+	_, err = d.a.Exec(ctx, "UPDATE deposit_lots SET paid=80,frozen=21")
+	code(t, err, "LP005")
+	newDB, second := budgetCollateral(t)
+	apply(ctx, newDB.a, reverse("issuer", "correct", second)).check(t, nil, false)
+	_, err = newDB.b.Exec(ctx, lotForBudget, second)
+	code(t, err, "LP005")
+}
+
+func TestBudgetDepositRace(t *testing.T) {
+	for _, reverseFirst := range []bool{true, false} {
+		d, id := budgetCollateral(t)
+		register := func(ctx context.Context, _ *postgres.Facts) (postgres.Result, error) {
+			c := d.a
+			if reverseFirst {
+				c = d.b
+			}
+			_, err := c.Exec(ctx, lotForBudget, id)
+			return postgres.Result{ID: id}, err
+		}
+		original := reverse("issuer", "void", id)
+		if reverseFirst {
+			_, out := d.contend(t, original, register, false)
+			code(t, out.err, "LP005")
+		} else {
+			_, out := d.contend(t, register, original, false)
+			out.check(t, nil, false)
+		}
+		apply(t.Context(), d.a, charge(admission(t, "client", "new", "BTC", "1"))).check(t, capacity.ErrOver, false)
+	}
+	d, id := budgetCollateral(t)
+	execute(t, d.a, lotForBudget, id)
+	freeze := func(ctx context.Context, _ *postgres.Facts) (postgres.Result, error) {
+		_, err := d.a.Exec(ctx, "UPDATE deposit_lots SET frozen=95")
+		return postgres.Result{ID: id}, err
+	}
+	_, out := d.contend(t, freeze, charge(admission(t, "client", "frozen", "BTC", "10")), false)
+	out.check(t, capacity.ErrOver, false)
+}
