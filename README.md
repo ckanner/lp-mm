@@ -2,7 +2,7 @@
 
 机构客户按数量询价、确认成交，交易员管理报价和敞口，运营核对外部收付和账务。系统要能说明客户究竟成交了多少、场所还有多少委托未决，以及交收后能释放多少额度。
 
-**当前进度**　G0 已有独立的主库回放与[平台和运营页面走查](docs/delivery/T58.md)。当前页面使用本地数据，支持交易员核价、客户成交、原单查证和确认单样例。外部通道、实盘交易和生产发布尚未开放。仓库含业务资料，仅限获授权成员使用。
+**当前进度**　[G0 复核](docs/delivery/G0.md)已有独立的主库回放与[平台和运营页面走查](docs/delivery/T58.md)。当前页面使用本地数据，支持交易员核价、客户成交、原单查证和确认单样例。外部通道、实盘交易和生产发布尚未开放。仓库含业务资料，仅限获授权成员使用。
 
 [文档导航](docs/README.md) · [技术方案](docs/02-系统技术方案.md) · [研发总计划](docs/MASTER.md) · [技术选型实测](docs/engineering/06-WebSocket与前端选型.md) · [协作规范](AGENTS.md)
 
@@ -39,7 +39,7 @@
 | 开发第一笔交易 | [后端模块与接口](docs/engineering/02-后端模块与接口.md)、[前端与交互](docs/engineering/03-前端与UI设计.md) |
 | 排期和签收 | [MASTER](docs/MASTER.md)、[执行表](docs/outputs/01a2688b-6331-7e63-8fe9-043769bb8e58/LP-MM-研发与验收.xlsx)、[质量门禁](docs/engineering/04-测试与质量门禁.md)、[验收用例](docs/engineering/05-验收用例.md) |
 
-当前进度见 [MASTER 执行记录](docs/MASTER.md#7-当前执行记录)，G0 按[交易与结算样例](docs/delivery/T01.md)在隔离环境实施。
+当前进度见 [MASTER 执行记录](docs/MASTER.md#7-当前执行记录)，G1 的[品种准入与账本复算](docs/delivery/T07-T17.md)按[交易与结算样例](docs/delivery/T01.md)在隔离环境实施。
 
 ## 怎样安排并行开发
 

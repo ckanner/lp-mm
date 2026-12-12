@@ -18,7 +18,8 @@ if grep -q -- '--- SKIP:' "$out/replay.log"; then
   echo 'Skipped integration test' >&2
   exit 1
 fi
-for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes; do
+for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
+    TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial; do
   grep "PASS: $test " "$out/replay.log"
 done
 if [ "$tags" = integration,pgrestart ]; then

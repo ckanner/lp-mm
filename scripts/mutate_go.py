@@ -51,3 +51,14 @@ if __name__ == "__main__":
     detect(pg, "execution.go", "value.Fixed(scale)", "value.Fixed(scale+1)", "TestCashAndPriceBounds")
     detect(pg, "execution.go", "fill.Fee.Sign() != 0", "fill.Fee.Sign() < 0", "TestExecutionTransactions")
     detect(pg, "facts.go", "len(whole)+len(part) <= 38", "len(whole)+len(part) <= 39", "TestPositiveDecimal")
+
+    for old, new, test in [
+        ('return Divide,', 'return Multiply,', 'TestFiatMatrix'),
+        ('!v.FiatEnabled ||', '', 'TestFiatMatrix'),
+        ('m.Inventory.Cmp(a.limit) > 0', 'm.Inventory.Cmp(a.limit) >= 0', 'TestNewAssetRequiresApproval'),
+        ('m.Price.Cmp(a.lower) < 0', 'false', 'TestNewAssetRequiresApproval'),
+        ('!s.PermitAnchor ||', '', 'TestNewAssetRequiresApproval'),
+        ('scale != p.AmountScale ||', 'scale < -1 ||', 'TestFiatMatrix'),
+        ('m.Asset != s.Asset ||', '', 'TestNewAssetRequiresApproval'),
+    ]:
+        detect("internal/domain/catalog", "catalog.go", old, new, test)

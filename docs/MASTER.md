@@ -373,8 +373,10 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T04 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [双连接争额、冲正与 WAL 恢复](./delivery/T04-T06.md)通过 [PR #6](https://github.com/ckanner/lp-mm/pull/6) |
 | T05 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [模拟场所](./delivery/T04-T06.md)修复极小量及暂停期插队，独立重放确认，场所权限待 C1 |
 | T06 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [三段回放](./delivery/T04-T06.md)含杀发送进程及两种终态，原号仅写出一次。单腿、固定授信、零费率 |
-| T29 | 待复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口和金额组件](./delivery/T58.md)完成六种宽度、键盘、角色样例与分包检查 |
+| T07 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [品种准入](./delivery/T07-T17.md)覆盖九法币与三条路径，新增资产须独立批准及核对来源。B5 待签 |
+| T17 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [逐币试算](./delivery/T07-T17.md)覆盖八类账户、跨法人、重放及两户差错相抵。实际科目 B6 待核 |
+| T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
 | T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
-| T58 | 待复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [本地入口与截图](./delivery/T58.md)可走查。待 T01、A1、B13 补参考图及金额、重复成交规则 |
+| T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |

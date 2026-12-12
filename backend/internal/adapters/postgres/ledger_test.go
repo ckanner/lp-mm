@@ -1,0 +1,110 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"io"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func TestAccountClaim(t *testing.T) {
+	a := Account{"legal", "acct", "EQUITY", "owner", "main", "USD"}
+	for _, cat := range []string{"VENUE", "CLIENT", "TRADING", "FEE", "EQUITY", "BANK", "BROKER", "MARGIN"} {
+		v := a
+		v.Category = cat
+		if !v.valid() {
+			t.Error(cat)
+		}
+	}
+	for _, tc := range []struct {
+		category string
+		steps    []step
+		replay   bool
+		want     error
+	}{
+		{"UNKNOWN", nil, false, ErrInvalid},
+		{"EQUITY", []step{{"OpenLedgerAccount", 1, nil}}, false, nil},
+		{"EQUITY", []step{{"OpenLedgerAccount", 0, io.EOF}}, false, io.EOF},
+		{"EQUITY", []step{{"OpenLedgerAccount", 0, pgx.ErrNoRows}, {"FindLedgerAccount", 1, nil}}, true, nil},
+		{"EQUITY", []step{{"OpenLedgerAccount", 0, pgx.ErrNoRows}, {"FindLedgerAccount", 0, pgx.ErrNoRows}}, false, ErrConflict},
+	} {
+		a.Category = tc.category
+		tx := &fakeTx{t: t, steps: tc.steps}
+		var result Result
+		err := New(tx).WithinFacts(t.Context(), func(f *Facts) error {
+			var err error
+			result, err = f.OpenAccount(t.Context(), a)
+			return err
+		})
+		if !errors.Is(err, tc.want) || len(tx.steps) != 0 || result.Replay != tc.replay || (result.ID > 0) != (tc.want == nil) {
+			t.Fatalf("%+v %v", result, err)
+		}
+	}
+}
+
+type trialRows struct {
+	pgx.Rows
+	data [][]string
+}
+
+func (r *trialRows) Close()     {}
+func (r *trialRows) Err() error { return nil }
+func (r *trialRows) Next() bool { return len(r.data) > 0 }
+func (r *trialRows) Scan(dst ...any) error {
+	for i, x := range r.data[0] {
+		*dst[i].(*string) = x
+	}
+	r.data = r.data[1:]
+	return nil
+}
+
+type trialTx struct {
+	*fakeTx
+	rows *trialRows
+}
+
+func (tx *trialTx) BeginTx(ctx context.Context, o pgx.TxOptions) (pgx.Tx, error) {
+	_, err := tx.fakeTx.BeginTx(ctx, o)
+	return tx, err
+}
+func (tx *trialTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return tx.rows, tx.take(sql, args).err
+}
+func TestTrialSnapshot(t *testing.T) {
+	row := []string{"desk", "bank", "BANK", "institution", "cash", "HKD", "10", "12", "-2", "-2", "0", "0"}
+	for _, tc := range []struct {
+		entity             string
+		lines              int
+		index              int
+		value              string
+		read, commit, want error
+		ok                 bool
+	}{
+		{"", 0, 0, "", nil, nil, ErrInvalid, false},
+		{"desk", 0, 0, "", io.EOF, nil, io.EOF, false},
+		{"desk", 0, 0, "", nil, nil, nil, false},
+		{"desk", 1, 0, "other", nil, nil, ErrInvalid, false},
+		{"desk", 1, 2, "OTHER", nil, nil, ErrInvalid, false},
+		{"desk", 1, 11, "0", nil, io.EOF, ErrCommitUnknown, false},
+		{"desk", 1, 10, "0.01", nil, nil, nil, false},
+		{"desk", 1, 11, "-0.01", nil, nil, nil, false},
+		{"desk", 1, 11, "0", nil, nil, nil, true},
+	} {
+		rows := &trialRows{}
+		if tc.lines > 0 {
+			r := append([]string{}, row...)
+			r[tc.index] = tc.value
+			rows.data = [][]string{r}
+		}
+		tx := &trialTx{&fakeTx{t: t, steps: []step{{"RebuildLedger", 0, tc.read}}, commitErr: tc.commit}, rows}
+		result, err := New(tx).TrialBalance(t.Context(), tc.entity)
+		if !errors.Is(err, tc.want) || result.Balanced != tc.ok || (err != nil && len(result.Accounts) > 0) || (err == nil && len(result.Accounts) != tc.lines) {
+			t.Fatalf("trial %+v err %v", result, err)
+		}
+		if result.Balanced && (result.Accounts[0].Rebuilt != "-2" || result.Accounts[0].Owner != "institution") {
+			t.Fatal("projection")
+		}
+	}
+}
