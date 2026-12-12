@@ -1,5 +1,5 @@
 import * as wire from "@lpmm/contracts/operations";
-import { utc } from "@lpmm/operations/queries";
+import { businessTime, useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
 import { distinct, Items, money, validProof } from "./Items";
@@ -43,7 +43,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
                 <small>{row.owner}</small>
               </span>
               <span>
-                {row.asOf.slice(0, 10)}
+                {businessTime(row.zone).at(row.asOf).slice(0, 10)}
                 <strong>{row.findingCount} 项差异</strong>
               </span>
             </>
@@ -54,7 +54,10 @@ export function Reconciliation({ desk }: { desk: Desk }) {
               access={desk.access}
               path={`/reconciliations/${row.id}`}
               decode={wire.batch}
-              check={(data) => checkBatch(data, row.id, entity)}
+              check={(data) => {
+                checkBatch(data, row.id, entity);
+                wire.requireShape(data.zone === row.zone && data.asOf === row.asOf);
+              }}
             >
               {(data) => (
                 <>
@@ -66,7 +69,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
                       {data.zone}　{data.owner}
                     </span>
                   </div>
-                  <p className="ops-muted">证据截止　{utc(data.asOf)}</p>
+                  <p className="ops-muted">证据截止　{businessTime(data.zone).at(data.asOf)}</p>
                   <div className="live-checks">
                     {data.checks.map((item) => (
                       <div key={item.code}>
@@ -102,6 +105,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
   );
 }
 function Difference({ item, desk }: { item: Finding; desk: Desk }) {
+  const { at } = useBusinessTime();
   const [proof, edit] = useState("");
   return (
     <details className="live-record">
@@ -123,7 +127,7 @@ function Difference({ item, desk }: { item: Finding; desk: Desk }) {
       {item.notes.map((note) => (
         <div key={note.operationId} className="live-note">
           <b>
-            {note.actor}　·　{utc(note.at)}
+            {note.actor}　·　{at(note.at)}
           </b>
           <p>{note.reason}</p>
           <p>
@@ -141,12 +145,15 @@ function Difference({ item, desk }: { item: Finding; desk: Desk }) {
             ["当前版本", item.version],
             ["补充凭据", proof],
           ]}
-          commit={(reason) =>
-            desk.submit({
-              kind: "follow",
-              batch: item.batch,
-              input: { reason, findingId: item.id, expectedVersion: item.version, proof },
-            })
+          commit={(reason, operationId) =>
+            desk.submit(
+              {
+                kind: "follow",
+                batch: item.batch,
+                input: { reason, findingId: item.id, expectedVersion: item.version, proof },
+              },
+              operationId,
+            )
           }
         >
           <p className="ops-muted">跟进只追加说明和证据引用，原差异由后续独立批次复验。</p>

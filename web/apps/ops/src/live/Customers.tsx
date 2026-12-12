@@ -116,19 +116,22 @@ function CustomerEditor({ row, desk }: { row: Customer; desk: Desk }) {
           ["使用状态", `${status(row.enabled)} → ${status(enabled)}`],
           ["登录锁定", unlock ? "解除锁定" : "保持不变"],
         ]}
-        commit={(reason) =>
-          desk.submit({
-            kind: "user",
-            input: {
-              party: row.party,
-              principal: row.principal,
-              expectedVersion: row.version,
-              role,
-              enabled,
-              unlock,
-              reason,
+        commit={(reason, operationId) =>
+          desk.submit(
+            {
+              kind: "user",
+              input: {
+                party: row.party,
+                principal: row.principal,
+                expectedVersion: row.version,
+                role,
+                enabled,
+                unlock,
+                reason,
+              },
             },
-          })
+            operationId,
+          )
         }
       >
         <label>

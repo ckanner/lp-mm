@@ -67,6 +67,7 @@ export type TraceReport = Timestamped &
     entries: readonly Entry[];
     evidence: readonly { id: string; source: string; asset: string; amount: string }[];
     batch: null | Readonly<{
+      zone: string;
       id: string;
       asOf: string;
       entity: string;

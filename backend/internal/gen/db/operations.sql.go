@@ -10,8 +10,8 @@ import (
 )
 
 const claimOperation = `-- name: ClaimOperation :one
-INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint)
-VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us
+INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint,request_id,peer)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us
 `
 
 type ClaimOperationParams struct {
@@ -21,6 +21,8 @@ type ClaimOperationParams struct {
 	AuthRevision int64
 	Action       string
 	Fingerprint  string
+	RequestID    string
+	Peer         string
 }
 
 type ClaimOperationRow struct {
@@ -36,6 +38,8 @@ func (q *Queries) ClaimOperation(ctx context.Context, arg ClaimOperationParams) 
 		arg.AuthRevision,
 		arg.Action,
 		arg.Fingerprint,
+		arg.RequestID,
+		arg.Peer,
 	)
 	var i ClaimOperationRow
 	err := row.Scan(&i.ID, &i.StartedUs)

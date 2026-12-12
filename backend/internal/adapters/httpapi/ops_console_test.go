@@ -66,10 +66,14 @@ func TestOpsListener(t *testing.T) {
 	if e = json.Unmarshal(raw, &examples); e != nil {
 		t.Fatal(e)
 	}
+	system, e := os.ReadFile("../../../../web/test/fixtures/operations-new.json")
+	if e != nil || json.Unmarshal(system, &examples) != nil {
+		t.Fatal("system fixtures")
+	}
 	for _, route := range consoleRoutes {
 		path := strings.ReplaceAll(route.path, ":id", "B-301")
 		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
-		for _, pair := range [][2]string{{"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
+		for _, pair := range [][2]string{{"scope!", "scope=operations"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
 			if strings.Contains(route.parameters, pair[0]) {
 				path += "?" + pair[1]
 			}
@@ -101,6 +105,10 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(in)
 	}
 	call("GET", "/ops/v1/traces/trade.7", "", 200)
+	call("GET", "/ops/v1/audit-log?scope=configuration&actor=staff&action=LOGIN&resourceId=admin&from=a&until=b", "", 200)
+	if in.Query.Scope != "configuration" || in.Query.Actor != "staff" || in.Query.Action != "LOGIN" || in.Query.ResourceID != "admin" || in.Query.From != "a" || in.Query.Until != "b" {
+		t.Fatal(in)
+	}
 	start := calls
 	for _, extra := range [][]string{nil, {"X-CSRF-Token", authn.Issue().CSRF()}} {
 		headers := append([]string{"Cookie", cookie}, extra...)

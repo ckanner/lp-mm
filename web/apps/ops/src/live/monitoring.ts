@@ -71,6 +71,7 @@ export function monitoring(access: Access): QueryGateway {
           id: batch.id,
           entity: batch.entity,
           asOf: batch.asOf,
+          zone: batch.zone,
           cursor:
             batch.cursors
               .map((row) => `${row.venue} / ${row.account} · ${row.cursor}`)

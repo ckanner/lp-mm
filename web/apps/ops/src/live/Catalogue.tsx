@@ -1,7 +1,7 @@
 import * as wire from "@lpmm/contracts/operations";
 import type { Section } from "@lpmm/operations/configuration";
-import { utc } from "@lpmm/operations/queries";
 import { grouped, units } from "@lpmm/ui/Amount";
+import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useId, useState } from "react";
 import { Confirm, type Context, Lookup, Queue, Remote } from "./Remote";
@@ -142,12 +142,13 @@ export function AuditLookup({ context }: { context: Context }) {
   );
 }
 function Directory({ context, model }: { context: Context; model: Model }) {
+  const { at } = useBusinessTime();
   const [id, select] = useState<string>();
   const row = model.items.find((item) => item.resourceId === id) ?? model.items[0];
   return (
     <>
       <p className="ops-muted live-stamp">
-        目录版本 {model.revision}　·　快照 {utc(model.asOf)}
+        目录版本 {model.revision}　·　快照 {at(model.asOf)}
       </p>
       {row ? (
         <div className="ops-grid">
@@ -186,6 +187,7 @@ function Directory({ context, model }: { context: Context; model: Model }) {
   );
 }
 function Audit({ entry }: { entry: RecordLine }) {
+  const { at } = useBusinessTime();
   return (
     <details className="live-record">
       <summary>
@@ -198,7 +200,7 @@ function Audit({ entry }: { entry: RecordLine }) {
           ["新值", entry.newValue],
           ["单位", entry.currency || "—"],
           ["版本", entry.version],
-          ["生效时间", utc(entry.effectiveAt)],
+          ["生效时间", at(entry.effectiveAt)],
           ["操作原因", entry.reason],
         ]}
       />
@@ -243,17 +245,20 @@ function Detail({ row, context }: { row: Resource; context: Context }) {
             ["当前值", display(row)],
             ["拟改为", display(row, next)],
           ]}
-          commit={(reason) =>
-            context.submit({
-              kind: "change",
-              section: row.section,
-              input: {
-                reason,
-                resourceId: row.resourceId,
-                expectedVersion: row.version,
-                value: next,
+          commit={(reason, operationId) =>
+            context.submit(
+              {
+                kind: "change",
+                section: row.section,
+                input: {
+                  reason,
+                  resourceId: row.resourceId,
+                  expectedVersion: row.version,
+                  value: next,
+                },
               },
-            })
+              operationId,
+            )
           }
         >
           {row.kind === "NEAR_LIMIT" && (

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,13 +27,23 @@ type Beginner interface {
 	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
 }
 
-type Store struct{ source Beginner }
+type Store struct {
+	source  Beginner
+	signals ops.Signals
+}
+
+// ObserveSystem updates only the process-local read model. It never checks
+// or modifies an account and cannot grant permission to quote or send.
+func (s *Store) ObserveSystem(entity, key string, sample ops.Signal) bool {
+	return s.signals.Observe(entity, key, sample)
+}
 
 func New(source Beginner) *Store { return &Store{source: source} }
 
 // Facts is private to one callback, on one goroutine. Use-case adapters may
 // add their own typed statements here without exposing pgx.Tx outside storage.
 type Facts struct {
+	signals *ops.Signals
 	tx      pgx.Tx
 	q       *db.Queries
 	failure error
@@ -56,7 +67,7 @@ func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err 
 			}
 		}
 	}()
-	facts := &Facts{tx: tx, q: db.New(tx)}
+	facts := &Facts{tx: tx, q: db.New(tx), signals: &s.signals}
 	if err = apply(facts); err != nil {
 		return err
 	}

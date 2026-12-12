@@ -1,0 +1,58 @@
+-- name: OpsContext :one
+SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS now_us,
+ revision,coalesce(policy->>'Zone','')::text AS business_zone
+FROM budget_heads WHERE entity_id=$1 AND institution_id='' AND asset='';
+
+-- name: LockOpsStaff :one
+SELECT u.profile,u.revision,u.enabled,u.locked FROM access_users u
+WHERE u.entity_id=$1 AND u.principal=$2 AND u.profile->>'Role' IN ('operator','ops-reader','dealer')
+FOR UPDATE;
+
+-- name: OpsStaff :one
+SELECT coalesce(jsonb_agg(to_jsonb(staff) ORDER BY staff.stamp DESC,staff.principal DESC),'[]'::jsonb)::jsonb AS items
+FROM (
+ SELECT u.principal,u.profile,u.revision,u.enabled,u.locked,
+  (extract(epoch FROM v.recorded_at)*1000000)::bigint AS stamp
+ FROM access_users u JOIN access_revisions v USING(entity_id,principal,revision)
+ WHERE u.entity_id=sqlc.arg(entity)::text AND u.profile->>'Role' IN ('operator','ops-reader','dealer')
+ AND (extract(epoch FROM v.recorded_at)*1000000)::bigint<=sqlc.arg(cut)::bigint
+ AND ((extract(epoch FROM v.recorded_at)*1000000)::bigint,u.principal)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
+ ORDER BY v.recorded_at DESC,u.principal DESC LIMIT sqlc.arg(max_rows)::int
+) staff;
+
+-- name: OpsAuditEvents :one
+-- Keep an admitted but rolled back action as a rejection. A new successful
+-- command has a richer immutable receipt. Do not duplicate it in access_events.
+WITH events AS (
+ SELECT (extract(epoch FROM c.started_at)*1000000)::bigint AS stamp,'C'||c.id AS row_id,
+ c.actor,c.operation_id,coalesce(nullif(c.peer,''),'UNKNOWN') AS address,r.receipt#>>'{audit,section}' AS section,
+ r.receipt#>>'{audit,kind}' AS kind,r.receipt#>>'{audit,resourceId}' AS resource_id,
+ -- Recording a quarantine or an outstanding check is not a successful
+ -- review. Keep its outcome and the operator's original reason separately.
+ CASE WHEN r.receipt->>'status' IN ('EXECUTION_MISMATCH','VERIFY') THEN r.receipt->>'status'
+      WHEN r.receipt->>'status' IN ('APPLIED','ACK','DUPLICATE') THEN 'SUCCESS' ELSE 'FAILED' END AS result,
+ r.receipt#>>'{audit,reason}' AS reason,
+ r.receipt#>>'{audit,oldValue}' AS old_value,r.receipt#>>'{audit,newValue}' AS new_value
+ FROM ops_commands c JOIN ops_receipts r ON (c.entity_id,c.id)=(r.entity_id,r.command_id)
+ WHERE c.entity_id=sqlc.arg(entity)::text
+ UNION ALL
+ SELECT (extract(epoch FROM a.occurred_at)*1000000)::bigint,'A'||a.id,
+ a.principal,'',a.peer,'access',a.action,coalesce(nullif(a.resource,''),a.target),
+ CASE WHEN a.outcome='OK' THEN 'SUCCESS' WHEN a.outcome IN ('DENIED','LOCKED','LIMITED','EXPIRED') THEN 'DENIED' ELSE 'FAILED' END,
+ a.outcome,'',''
+ FROM access_events a WHERE a.entity_id=sqlc.arg(entity)::text AND a.site='ops'
+ AND a.outcome<>'ADMITTED' AND a.action<>'LOGIN_ATTEMPT' AND sqlc.arg(scope)::text='operations'
+ AND NOT (a.outcome='OK' AND EXISTS (SELECT FROM ops_commands c
+    WHERE c.entity_id=a.entity_id AND c.actor=a.principal AND c.request_id<>'' AND c.request_id=a.request_id))
+)
+SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY page.stamp DESC,page.row_id DESC),'[]'::jsonb)::jsonb AS items
+FROM (
+ SELECT * FROM events e
+ WHERE (sqlc.arg(scope)::text='operations' OR e.section IN ('parties','settings','prices','risk','pairs','positions','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients'))
+ AND (sqlc.arg(actor)::text='' OR e.actor=sqlc.arg(actor))
+ AND (sqlc.arg(kind)::text='' OR e.kind=sqlc.arg(kind))
+ AND (sqlc.arg(resource)::text='' OR e.resource_id=sqlc.arg(resource))
+ AND e.stamp<=sqlc.arg(cut)::bigint AND e.stamp>=sqlc.arg(since_us)::bigint AND e.stamp<sqlc.arg(until_us)::bigint
+ AND (e.stamp,e.row_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
+ ORDER BY e.stamp DESC,e.row_id DESC LIMIT sqlc.arg(max_rows)::int
+) page;

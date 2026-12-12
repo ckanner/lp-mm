@@ -1,4 +1,5 @@
 import { grouped } from "@lpmm/ui/Amount";
+import { businessTime, useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useCallback, useState } from "react";
 import type { PanelContext } from "./Console";
@@ -8,7 +9,6 @@ import {
   type QueryGateway,
   type TraceReport,
   useSnapshot,
-  utc,
   validReference,
 } from "./queries";
 import "./queries.css";
@@ -118,11 +118,12 @@ function Projection({
   );
 }
 function Order({ report, visit }: { report: TraceReport; visit: PanelContext["visit"] }) {
+  const { at } = useBusinessTime();
   const [base, counter] = report.pair.split("/");
   return (
     <>
       <p className="ops-source">
-        最后可信时点　{utc(report.asOf)}　·　修订 {report.revision}
+        最后可信时点　{at(report.asOf)}　·　修订 {report.revision}
       </p>
       <div className="ops-journey">
         <div className="ops-detail">
@@ -143,7 +144,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
               ["报价编号", report.quoteId],
               ["数量", `${grouped(report.quantity)} ${base}`],
               ["单价", `${grouped(report.price)} ${counter}`],
-              ["成交时间", utc(report.filledAt)],
+              ["成交时间", at(report.filledAt)],
               ["履约单", report.obligationId],
             ]}
           />
@@ -195,6 +196,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
   );
 }
 function LegView({ leg }: { leg: Leg }) {
+  const { at } = useBusinessTime();
   const [base, counter] = leg.pair.split("/");
   return (
     <section className="ops-leg" aria-label={`交易腿 ${leg.id}`}>
@@ -228,7 +230,7 @@ function LegView({ leg }: { leg: Leg }) {
                 ],
                 ["已确认", `${grouped(order.confirmed)} ${base}`],
                 ["仍占用", `${grouped(order.held)} ${base}`],
-                ["最后事件", utc(order.lastEvent)],
+                ["最后事件", at(order.lastEvent)],
               ]}
             />
             {order.fills.map((fill) => (
@@ -236,7 +238,7 @@ function LegView({ leg }: { leg: Leg }) {
                 <strong>{fill.fillId}</strong>　{grouped(fill.quantity)} {base}　×　
                 {grouped(fill.price)} {counter}
                 <br />
-                {utc(fill.at)}
+                {at(fill.at)}
               </p>
             ))}
           </div>
@@ -254,7 +256,7 @@ function Comparison({ batch }: { batch: TraceReport["batch"] }) {
         <span>{batch.entity}</span>
       </div>
       <p className="ops-muted">
-        截止 {utc(batch.asOf)}　·　来源游标 {batch.cursor}
+        截止 {businessTime(batch.zone).at(batch.asOf)}　·　来源游标 {batch.cursor}
       </p>
       {batch.checks.map((item) => (
         <details key={item.code} data-verified={item.state === "MATCHED"}>

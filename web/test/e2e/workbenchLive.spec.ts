@@ -147,7 +147,7 @@ for (const width of widths) {
       expect(operations.size).toBe(count + 1);
     };
     await page.goto(`${origin}/app`);
-    await enter("敞口");
+    await enter("风险监控");
     await expect(button("穿透 H-7016")).toBeVisible();
     await shot("risk");
     await enter("穿透 H-7016");
@@ -172,7 +172,7 @@ for (const width of widths) {
     await submit("跟进");
     await page.getByText(/待新批次复验/).click();
     await shot("notes");
-    await enter("对手方管理");
+    await enter("交易能力");
     await enter("履约核销");
     await type("履约单号", "S-5816");
     await enter("查询履约单号");
@@ -186,7 +186,7 @@ for (const width of widths) {
     await enter("查看机构交易能力");
     await expect(page.getByText("额度缺口 · 暂停新增")).toBeVisible();
     await shot("capacity");
-    await enter("持仓管理");
+    await enter("订单穿透");
     await enter("资金登记与冲正");
     await type("核对冲回凭据编号", "COR-44");
     await submit("冲正");
@@ -196,9 +196,9 @@ for (const width of widths) {
     profile.authorizationVersion = "5";
     profile.grants = business.filter((grant) => grant !== "OPS_ALL_ACCOUNTS");
     await page.reload();
-    await enter("持仓管理");
+    await enter("资金登记与冲正");
     await expect(page.getByText(/原记录已冲正/)).toBeVisible();
-    for (const name of ["外单核查", "敞口", "对账差异", "订单穿透", "复核冲正"])
+    for (const name of ["外单核查", "风险监控", "对账差异", "订单穿透", "复核冲正"])
       await expect(button(name)).toHaveCount(0);
     expect([...operations.keys()]).toEqual([review, cash, notes, allocation, reversal]);
     expect(errors).toEqual([]);

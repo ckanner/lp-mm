@@ -390,3 +390,16 @@ if __name__ == "__main__":
         ('internal/adapters/postgres','desk_view.go','if err == nil && adjust {','if err == nil && !adjust {','TestDealerPreview'),
     ]:
         detect(*case)
+
+    for case in [
+        ('internal/app/operations', 'system.go', 'p.TradingLead || ', '', 'TestStaffScope'),
+        ('internal/app/operations', 'system.go', 'p.Principal == s.Actor || ', '', 'TestStaffScope'),
+        ('internal/app/operations', 'system.go', 'strings.HasSuffix(g, "_ADMIN")', 'strings.HasSuffix(g, "_ADMIN") && false', 'TestStaffScope'),
+        ('internal/app/operations', 'system.go', '!x.At.After(old.At)', 'x.At.Before(old.At)', 'TestServiceSignals'),
+        ('internal/app/operations', 'system.go', '!at.Before(v.Until)', 'at.After(v.Until)', 'TestServiceSignals'),
+        ('internal/app/operations', 'system.go', 'if detail {', 'if true {', 'TestServiceSignals'),
+        ('internal/adapters/postgres', 'ops_system.go', 'scope.BusinessZone == "Local"', 'false', 'TestOpsSystemReads'),
+        ('internal/adapters/postgres', 'ops_system.go', 'row.Revision != version', 'row.Revision > version', 'TestOpsStaffAdmin'),
+        ('internal/adapters/postgres', 'ops_system.go', 'p.Surface() != (id.Profile{Role: role}).Surface()', 'false', 'TestOpsStaffAdmin'),
+    ]:
+        detect(*case)

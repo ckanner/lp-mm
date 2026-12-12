@@ -144,6 +144,7 @@ const partial: TraceReport = {
   ],
   evidence: [{ id: "V-418", source: "成交 E-418", asset: "BTC", amount: "0.04" }],
   batch: {
+    zone: "UTC",
     id: "B-801",
     asOf,
     entity: "演示香港主体",
@@ -270,6 +271,13 @@ const customer: TraceReport = {
     },
   ],
   evidence: [{ id: "IN-881", source: "远岸首笔来款", asset: "HKD", amount: "30000.00" }],
-  batch: { id: "B-802", asOf, entity: "演示香港主体", cursor: "fx-B-800", checks: clear },
+  batch: {
+    zone: "UTC",
+    id: "B-802",
+    asOf,
+    entity: "演示香港主体",
+    cursor: "fx-B-800",
+    checks: clear,
+  },
 };
 export const traces = [partial, customer];

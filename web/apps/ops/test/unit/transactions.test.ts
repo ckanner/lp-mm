@@ -25,7 +25,8 @@ const review: Command = {
   input: remove(api.review(sample.review)),
 };
 const allocate: Command = { kind: "allocate", input: remove(api.allocation(sample.allocation)) };
-const cases: [Command, string, string][] = [
+type OriginalCommand = Extract<Command, { kind: Parameters<typeof receipt>[0] }>;
+const cases: [OriginalCommand, string, string][] = [
   [user, "/customer-users", "users"],
   [change, "/configuration/changes", "parties"],
   [record, "/cash-events", "cash"],

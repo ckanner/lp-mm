@@ -1,7 +1,8 @@
 import { grouped } from "@lpmm/ui/Amount";
+import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Exposure } from "@lpmm/ui/Exposure";
 import type { PanelContext } from "./Console";
-import { type QueryGateway, useSnapshot, utc } from "./queries";
+import { type QueryGateway, useSnapshot } from "./queries";
 import "./queries.css";
 
 export function Supervision({
@@ -11,6 +12,7 @@ export function Supervision({
   gateway: QueryGateway;
   visit: PanelContext["visit"];
 }) {
+  const { at } = useBusinessTime();
   const { refresh, snapshot, issue, loading, stale } = useSnapshot(gateway.risk);
   return (
     <section className="ops-risk" aria-label="风险监控">
@@ -29,7 +31,7 @@ export function Supervision({
       {snapshot && (
         <>
           <p className="ops-source">
-            数据源　{snapshot.source}　·　快照有效至 {utc(snapshot.expiresAt)}
+            数据源　{snapshot.source}　·　快照有效至 {at(snapshot.expiresAt)}
           </p>
           <section className="ops-alerts" aria-label="风险告警">
             {snapshot.alerts.length === 0 && <p>当前无告警记录</p>}
@@ -40,7 +42,7 @@ export function Supervision({
                     {alert.id}　·　{alert.source}
                   </h3>
                   <p>{alert.text}</p>
-                  <p>始于 {utc(alert.since)}</p>
+                  <p>始于 {at(alert.since)}</p>
                 </div>
                 {/^R-[0-9]+$/.test(alert.reference) ? (
                   <p>请核对风险规则 {alert.reference} 和当前持仓</p>

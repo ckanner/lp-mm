@@ -6,6 +6,7 @@ const pages = [
   "settings",
   "parties",
   "users",
+  "staff",
   "prices",
   "risk",
   "pairs",

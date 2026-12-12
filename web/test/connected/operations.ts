@@ -144,6 +144,33 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       expect(receipt.audit.newValue).toMatch(/^199999(?:\.0+)?$/);
       await audit(page, receipt.operationId, receipt.audit);
     });
+    await test.step("开通预绑定职员，查审计及脱敏健康状态", async () => {
+      const staff = await response(page, `${base}/staff`, "GET", () =>
+        press(page, "内部用户和角色"),
+      );
+      const list: ReturnType<typeof api.staff> = await staff.json();
+      expect(list.items.some((p) => p.principal === "assistant1" && !p.enabled && p.editable)).toBe(
+        true,
+      );
+      await press(page, /assistant1/);
+      await select(page, "使用状态", "enabled");
+      await submit(page, "/staff", "人员变更", "开通核对");
+      await expect(page.getByLabel("使用状态")).toHaveValue("enabled");
+      await press(page, "查该人员的变更记录");
+      await expect(page.getByText("STAFF_ADMIN", { exact: true })).toBeVisible();
+      await press(page, "配置变更记录");
+      await expect(page.getByText("CREDIT_LIMIT", { exact: true })).toBeVisible();
+      let reads = 0;
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname === `${base}/health` && req.method() === "GET") reads++;
+      });
+      await press(page, "系统健康");
+      await expect(page.getByText("查看诊断明细")).toHaveCount(12);
+      expect(reads).toBe(1);
+      await response(page, `${base}/health`, "GET", () => press(page, "重新检测"));
+      await expect(page.getByRole("heading", { name: "主数据库" })).toBeVisible();
+      expect(reads).toBe(2);
+    });
     await test.step("仅开通预绑定客户用户，无凭据交换", async () => {
       const list = await response(page, `${base}/customer-users`, "GET", () =>
         press(page, "客户用户"),
@@ -299,6 +326,23 @@ export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
       credit = contains(await catalogue(page, "对手方管理", "parties"), fixture.party);
       expect(credit.value).toMatch(/^199999(?:\.0+)?$/);
       await expect(button(page, "复核变更")).toHaveCount(0);
+    });
+    await test.step("内部只读无法管理职员或查看详细诊断", async () => {
+      await press(page, "系统健康");
+      await expect(page.getByRole("heading", { name: "主数据库" })).toBeVisible();
+      await expect(page.getByText("查看诊断明细")).toHaveCount(0);
+      await press(page, "内部用户和角色");
+      await press(page, /assistant1/);
+      await expect(page.getByText(/仅可查看此人员/)).toBeVisible();
+      await forbidden(page, "ops", "/staff", {
+        operationId: randomUUID(),
+        principal: "assistant1",
+        role: "operator",
+        expectedVersion: "2",
+        enabled: true,
+        unlock: false,
+        reason: "非法改岗",
+      });
     });
     await test.step("内部只读直接提交财务和配置操作被拒，授信版本未变", async () => {
       if (!credit) throw new Error("缺少只读授信快照");

@@ -45,6 +45,17 @@ const kind = choice(
 );
 const mode = choice("CREDIT", "DEPOSIT");
 const snapshot = { asOf: timestamp, revision: version };
+function zone(value: unknown) {
+  const name = text(value);
+  requireShape(
+    /^(?:UTC|[A-Z][a-zA-Z_]+(?:\/[A-Za-z][A-Za-z0-9_+-]*){1,2})$/.test(name) && name.length <= 64,
+  );
+  // A batch keeps its original time zone even if the current business
+  // calendar has changed or this user can only read reconciliations.
+  new Intl.DateTimeFormat("en-GB", { timeZone: name });
+  return name;
+}
+export const businessContext = object({ ...snapshot, entity: id, zone });
 const clock = { ...snapshot, serverTime: timestamp, expiresAt: timestamp };
 export const audit = object({
   section: id,
@@ -99,7 +110,7 @@ const summary = {
   owner: text,
   entity: id,
   asOf: timestamp,
-  zone: text,
+  zone,
   checks: list(check),
   findingCount: count,
 };
@@ -327,6 +338,45 @@ export const users = object({
   items: list(object({ ...customer, locked: boolean, version })),
   nextCursor: text,
 });
+const employee = {
+  principal: id,
+  role: choice("operator", "ops-reader", "dealer"),
+  enabled: boolean,
+};
+export const staffMember = object({
+  ...employee,
+  locked: boolean,
+  version,
+  tradingLead: boolean,
+  editable: boolean,
+});
+export const staff = object({ asOf: timestamp, nextCursor: text, items: list(staffMember) });
+export const staffChange = object({ ...versioned, ...employee, unlock: boolean });
+export const auditResource = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+export function resourceRef(value: unknown) {
+  const key = text(value);
+  requireShape(auditResource.test(key));
+  return key;
+}
+export const auditLog = object({
+  asOf: timestamp,
+  nextCursor: text,
+  items: list(
+    object({
+      operationId: blank(id),
+      actor: blank(id),
+      at: timestamp,
+      address: reason,
+      section: id,
+      kind: id,
+      resourceId: blank(resourceRef),
+      result: choice("SUCCESS", "DENIED", "FAILED", "EXECUTION_MISMATCH", "VERIFY"),
+      reason: text,
+      oldValue: text,
+      newValue: text,
+    }),
+  ),
+});
 export const userChange = object({ ...versioned, ...customer, unlock: boolean });
 export const change = object({ ...versioned, resourceId: resourceKey, value: text });
 export const cashEvent = object({ ...cashFields, ...instruction, eventId: id });
@@ -350,4 +400,32 @@ export const issue = object({
   requestId: id,
   currentVersion: optional(blank(version)),
   operationId: optional(id),
+});
+
+export const health = object({
+  ...snapshot,
+  entity: id,
+  items: list(
+    object({
+      id,
+      name: reason,
+      kind: choice(
+        "PROCESS",
+        "DATABASE",
+        "CEX_MARKET",
+        "CEX_TRADE",
+        "FIX",
+        "RECONCILIATION",
+        "SWEEP",
+        "ALERT",
+      ),
+      state: choice("ONLINE", "OFFLINE", "UNKNOWN", "TIMEOUT", "DISCONNECTED"),
+      summary: reason,
+      lastHealthyAt: blank(timestamp),
+      impact: reason,
+      diagnostics: list(
+        object({ label: choice("code", "latencyMs", "lagMs", "ageMs", "attempts"), value: text }),
+      ),
+    }),
+  ),
 });

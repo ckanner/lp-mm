@@ -32,11 +32,16 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 	return data, nil
 }
 func (f *Facts) operations(ctx context.Context, r id.Request, s ops.Operator, in ops.Request) (any, error) {
+	s.Peer = r.Address
+	s.RequestID = r.RequestID
 	if in.Command == nil {
 		if in.Query.Resource == "customer-users" {
 			return f.opCustomers(ctx, s, in.Query)
 		}
 		return f.ReadOperations(ctx, s, in.Query)
+	}
+	if c, ok := in.Command.(ops.StaffChange); ok {
+		return f.writeCommand(ctx, s, c, func(ctx context.Context) (ops.Audit, error) { return f.changeStaff(ctx, r, s, c) })
 	}
 	if c, ok := in.Command.(ops.UserChange); ok {
 		return f.WriteUserOperation(ctx, s, c, func(ctx context.Context) (ops.Audit, error) { return f.changeCustomer(ctx, r, s, c) })

@@ -17,7 +17,7 @@ func opsSchema(t *testing.T) (*database, []string) {
 	t.Helper()
 	d, _ := statementSchema(t)
 	var downs []string
-	for _, name := range []string{"00019_external_proofs", "00021_operations", "00022_operations_cash", "00023_operations_views", "00024_policy_choices"} {
+	for _, name := range []string{"00019_external_proofs", "00021_operations", "00022_operations_cash", "00023_operations_views", "00024_policy_choices", "00026_ops_system"} {
 		up, down := extendSchema(t, d, name)
 		requireOK(t, d.migrate(t.Context(), down))
 		requireOK(t, d.migrate(t.Context(), up))

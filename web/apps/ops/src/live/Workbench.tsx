@@ -2,19 +2,30 @@ import type { TraceReport } from "@lpmm/operations/queries";
 import { Supervision } from "@lpmm/operations/Supervision";
 import { Trace } from "@lpmm/operations/Trace";
 import { useMemo } from "react";
+import { AuditLog } from "./AuditLog";
 import { Cash } from "./Cash";
 import { Catalogue } from "./Catalogue";
 import { Customers } from "./Customers";
+import { Health } from "./Health";
 import { monitoring } from "./monitoring";
 import type { Desk, Place } from "./navigation";
 import { Reconciliation } from "./Reconciliation";
 import { Review } from "./Review";
 import { Capacity, Settlement } from "./Settlement";
+import { Staff } from "./Staff";
 import { authorized } from "./transactions";
 
 export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
   const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
   switch (active.tool) {
+    case "health":
+      return <Health access={desk.access} />;
+    case "staff":
+      return <Staff desk={desk} />;
+    case "actions":
+      return <AuditLog desk={desk} scope="operations" />;
+    case "changes":
+      return <AuditLog desk={desk} scope="configuration" />;
     case "catalogue":
       return <Catalogue context={desk} section={active.section} />;
     case "users":

@@ -66,7 +66,14 @@ const order: TraceReport = {
   ],
   entries: [],
   evidence: [],
-  batch: { id: "B-1", asOf: clock.asOf, entity: "本地企业", cursor: "P-1", checks: [] },
+  batch: {
+    zone: "UTC",
+    id: "B-1",
+    asOf: clock.asOf,
+    entity: "本地企业",
+    cursor: "P-1",
+    checks: [],
+  },
 };
 const gateway = () => ({
   risk: vi.fn<QueryGateway["risk"]>().mockResolvedValue(sample),

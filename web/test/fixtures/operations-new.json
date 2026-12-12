@@ -1,0 +1,101 @@
+{
+  "context": {
+    "entity": "issuer",
+    "zone": "Asia/Hong_Kong",
+    "asOf": "2026-12-12T12:30:00.000Z",
+    "revision": "1"
+  },
+  "staff": {
+    "asOf": "2026-12-12T12:30:00.000Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "principal": "analyst",
+        "role": "ops-reader",
+        "enabled": true,
+        "locked": false,
+        "version": "1",
+        "tradingLead": false,
+        "editable": true
+      }
+    ]
+  },
+  "staffChange": {
+    "operationId": "staff-test",
+    "principal": "analyst",
+    "expectedVersion": "1",
+    "role": "ops-reader",
+    "enabled": false,
+    "unlock": false,
+    "reason": "岗位轮换"
+  },
+  "staffChanged": {
+    "operationId": "staff-test",
+    "revision": "12",
+    "status": "APPLIED",
+    "audit": {
+      "section": "users",
+      "operationId": "staff-test",
+      "resourceId": "analyst",
+      "kind": "STAFF_ADMIN",
+      "oldValue": "ops-reader/enabled",
+      "newValue": "ops-reader/disabled",
+      "currency": "",
+      "version": "2",
+      "actor": "finance",
+      "effectiveAt": "2026-12-12T12:30:00.000Z",
+      "reason": "岗位轮换"
+    }
+  },
+  "auditLog": {
+    "asOf": "2026-12-12T12:30:00.000Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "operationId": "staff-test",
+        "actor": "finance",
+        "at": "2026-12-12T12:30:00.000Z",
+        "address": "127.0.0.1",
+        "section": "users",
+        "kind": "STAFF_ADMIN",
+        "resourceId": "analyst",
+        "result": "SUCCESS",
+        "reason": "岗位轮换",
+        "oldValue": "ops-reader/enabled",
+        "newValue": "ops-reader/disabled"
+      }
+    ]
+  },
+  "health": {
+    "entity": "issuer",
+    "asOf": "2026-12-12T12:30:00.000Z",
+    "revision": "2",
+    "items": [
+      {
+        "id": "system",
+        "name": "主系统",
+        "kind": "PROCESS",
+        "state": "ONLINE",
+        "summary": "已响应",
+        "lastHealthyAt": "2026-12-12T12:30:00.000Z",
+        "impact": "无法办理新的查询和登记",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "OK"
+          }
+        ]
+      },
+      {
+        "id": "binance-trade",
+        "name": "币安交易接口",
+        "kind": "CEX_TRADE",
+        "state": "UNKNOWN",
+        "summary": "未接入",
+        "lastHealthyAt": "",
+        "impact": "无法提交或查询币安委托",
+        "diagnostics": []
+      }
+    ]
+  }
+}

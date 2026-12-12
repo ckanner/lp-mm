@@ -20,7 +20,12 @@ func TestOperationsBrowserContract(t *testing.T) {
 	if err = json.Unmarshal(raw, &examples); err != nil {
 		t.Fatal(err)
 	}
+	extra, err := os.ReadFile("../../../../web/test/fixtures/operations-new.json")
+	if err != nil || json.Unmarshal(extra, &examples) != nil {
+		t.Fatal("system fixtures")
+	}
 	models := map[string]any{
+		"context": &DeskContext{}, "staff": &StaffPage{}, "staffChange": &StaffChange{}, "staffChanged": &Receipt{}, "auditLog": &AuditLog{}, "health": &HealthSnapshot{},
 		"users": &CustomerPage{}, "userChange": &UserChange{}, "userChanged": &Receipt{},
 		"catalogue": &Catalogue{}, "audit": &Audit{}, "batches": &BatchPage{}, "batch": &Batch{},
 		"cashPage": &CashPage{}, "capacity": &PartyCapacity{}, "obligation": &Obligation{},

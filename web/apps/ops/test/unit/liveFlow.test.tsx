@@ -170,7 +170,7 @@ test("告警到穿透再到外单，仅提交原外单号与原版本凭据，�
   booked(client, "review");
   client.request.mockResolvedValueOnce(reply(closedReview));
   render(<Operations access={client} />);
-  await user.click(button("敞口"));
+  await user.click(button("风险监控"));
   await user.click(await screen.findByRole("button", { name: "穿透 H-7016" }));
   await user.click(await screen.findByRole("button", { name: "核查外单 H-7016" }));
   await screen.findByLabelText("场所凭据编号");
@@ -237,7 +237,7 @@ test("仅敞口授权不能从穿透越权访问外单或履约，歧义编号�
   render(<Operations access={client} />);
   await screen.findByText(/风险规则 R-10/);
   expect(screen.queryByRole("button", { name: "穿透 R-10" })).toBeNull();
-  await user.click(button("持仓管理"));
+  await user.click(button("订单穿透"));
   expect(button("查询链路")).toBeDisabled();
   type(/订单、交易腿/, "Q-2087");
   await user.click(button("查询链路"));
@@ -258,7 +258,7 @@ test("订单直接查看履约，核销须有同版策略、现金版本及未�
   for (const data of [allocatedBook, sample.capacity, sample.capacity])
     client.request.mockResolvedValueOnce(reply(data));
   render(<Operations access={client} />);
-  await user.click(button("持仓管理"));
+  await user.click(button("订单穿透"));
   type(/订单、交易腿/, "O-2088");
   await user.click(button("查询链路"));
   await user.click(await screen.findByRole("button", { name: "查看履约 S-5816" }));

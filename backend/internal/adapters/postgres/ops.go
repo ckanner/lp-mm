@@ -47,6 +47,7 @@ type opCursor struct {
 	Scope string
 	Last  string
 	At    int64
+	Cut   int64 `json:",omitempty"`
 }
 
 func (c opCursor) encode() string {
@@ -55,7 +56,7 @@ func (c opCursor) encode() string {
 }
 func pageFor(s ops.Operator, q ops.Query) (opCursor, int32, error) {
 	size, e := q.PageSize()
-	binding := cashReference("ops", s.Entity, s.Actor, opNumber(s.Revision), q.Resource, q.Section, q.ID)
+	binding := cashReference("ops", s.Entity, s.Actor, opNumber(s.Revision), q.Resource, q.Section, q.ID, q.Scope, q.Actor, q.Action, q.ResourceID, q.From, q.Until)
 	if e != nil {
 		return opCursor{}, 0, e
 	}
@@ -77,6 +78,8 @@ type opCommand struct {
 func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
 	var m opCommand
 	switch x := c.(type) {
+	case ops.StaffChange:
+		m.action, m.read, m.reason, m.path = "STAFF_ADMIN", "STAFF_READ", x.Reason, x.Principal
 	case ops.UserCommand:
 		m.path, m.reason = x.UserAction()
 		if !catalog.ValidSubject(m.path) {
@@ -126,6 +129,11 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	}
 	read := "CONFIG_READ"
 	switch row.Action {
+	case "STAFF_ADMIN":
+		if !s.EntityWide() || !s.Has("OPS_CONTEXT") {
+			return ops.Receipt{}, opForbidden()
+		}
+		read = "STAFF_READ"
 	case "USER_ADMIN":
 		read = "USER_ADMIN"
 	case "CASH_REGISTER", "CASH_REVERSE":
@@ -168,11 +176,11 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 		if e != nil {
 			return Result{}, e
 		}
-		if !s.CanWrite(m.action) || !s.Has(m.read) || m.action == "USER_ADMIN" && (apply == nil || !s.Manages(m.path)) {
+		if !s.CanWrite(m.action) || !s.Has(m.read) || m.action == "STAFF_ADMIN" && (apply == nil || !s.Has("OPS_CONTEXT") || !s.EntityWide()) || m.action == "USER_ADMIN" && (apply == nil || !s.Manages(m.path)) {
 			return Result{}, opForbidden()
 		}
 		id := c.CommandID()
-		v, e := f.q.ClaimOperation(ctx, db.ClaimOperationParams{EntityID: s.Entity, Actor: s.Actor, OperationID: id, AuthRevision: s.Revision, Action: m.action, Fingerprint: m.digest})
+		v, e := f.q.ClaimOperation(ctx, db.ClaimOperationParams{EntityID: s.Entity, Actor: s.Actor, OperationID: id, AuthRevision: s.Revision, Action: m.action, Fingerprint: m.digest, RequestID: s.RequestID, Peer: s.Peer})
 		if errors.Is(e, pgx.ErrNoRows) {
 			r, e = f.priorOperation(ctx, s, id, m.digest)
 			// An intent won by another actor is never a receipt lookup.
@@ -187,6 +195,10 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 		}
 		var result opResult
 		switch x := c.(type) {
+		case ops.StaffChange:
+			var a ops.Audit
+			a, e = apply(ctx)
+			result = opResult{global: true, Receipt: ops.Receipt{Audit: &a}}
 		case ops.UserCommand:
 			var a ops.Audit
 			a, e = apply(ctx)
@@ -249,6 +261,8 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	}
 	var data any
 	switch q.Resource {
+	case "context", "health", "staff", "audit-log":
+		data, e = f.readSystem(ctx, s, q, c, size)
 	case "operations", "audit":
 		var r ops.Receipt
 		r, e = f.priorOperation(ctx, s, q.ID, "")

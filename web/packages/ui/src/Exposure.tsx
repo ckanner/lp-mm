@@ -1,4 +1,5 @@
 import { AmountText, grouped } from "./Amount";
+import { useBusinessTime } from "./BusinessTime";
 import { Facts } from "./Desk";
 import "./exposure.css";
 
@@ -42,9 +43,6 @@ const reason = {
   SETTLED: "已对冲",
 };
 const fact = (value: string | null) => (value === null ? "未知" : grouped(value));
-const utc = (value: string | null) =>
-  value === null ? "未知" : value.replace("T", " ").replace("Z", " UTC");
-
 export function Exposure({
   snapshot,
   stale,
@@ -54,10 +52,11 @@ export function Exposure({
   stale: boolean;
   blocked: boolean;
 }) {
+  const { at } = useBusinessTime();
   return (
     <div className="exposure">
       <div className="snapshot-line">
-        <span>最后可信时点　{utc(snapshot.asOf)}</span>
+        <span>最后可信时点　{at(snapshot.asOf)}</span>
         <span>修订 {snapshot.revision}</span>
         <span>
           合计风险占用 / 限额　{fact(snapshot.aggregate.exposure)} /{" "}
@@ -119,6 +118,7 @@ function PositionCard({
   stale: boolean;
   blocked: boolean;
 }) {
+  const { at } = useBusinessTime();
   const [base, counter] = item.pair.split("/") as [string, string];
   const band = item.band === null ? "未知" : `±${item.band} ${base}`;
   const action = item.side === "BUY" ? "买入" : "卖出";
@@ -158,7 +158,7 @@ function PositionCard({
       </div>
       <div className="snapshot-line">
         <span>{item.externalOrderId ? `外单 ${item.externalOrderId}` : `持仓带 ${band}`}</span>
-        <span>{item.dueAt ? `原到期 ${utc(item.dueAt)}` : `状态始于 ${utc(item.since)}`}</span>
+        <span>{item.dueAt ? `原到期 ${at(item.dueAt)}` : `状态始于 ${at(item.since)}`}</span>
       </div>
       <details>
         <summary>持仓、限额与损益</summary>
@@ -169,7 +169,7 @@ function PositionCard({
             ["已实现损益", `${grouped(item.realized)} ${counter}`],
             ["持仓带", band],
             ["标的上限", `${fact(item.limit)} ${base}`],
-            ["状态开始", utc(item.since)],
+            ["状态开始", at(item.since)],
           ]}
         />
       </details>

@@ -32,6 +32,11 @@ type opsRoute struct {
 }
 
 var consoleRoutes = []opsRoute{
+	{"GET", "/ops/v1/context", "context", "", "", "DeskContext"},
+	{"GET", "/ops/v1/staff", "staff", "limit cursor", "", "StaffPage"},
+	{"GET", "/ops/v1/audit-log", "audit-log", "scope! actor action resourceId from until limit cursor", "", "AuditLog"},
+	{"GET", "/ops/v1/health", "health", "", "", "HealthSnapshot"},
+	{"POST", "/ops/v1/staff", "", "", "StaffChange", "Receipt"},
 	{"GET", "/ops/v1/catalogue", "catalogue", "section! limit cursor", "", "Catalogue"},
 	{"GET", "/ops/v1/audit", "audit", "operationId!", "", "Audit"},
 	{"GET", "/ops/v1/operations/:id", "operations", "", "", "Receipt"},
@@ -170,6 +175,18 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 				return ops.Request{}, id.ErrInvalid
 			}
 			q.ID = v
+		case "scope":
+			q.Scope = v
+		case "actor":
+			q.Actor = v
+		case "action":
+			q.Action = v
+		case "resourceId":
+			q.ResourceID = v
+		case "from":
+			q.From = v
+		case "until":
+			q.Until = v
 		case "section":
 			q.Section = v
 		case "cursor":
@@ -203,6 +220,8 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 }
 func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) {
 	switch kind {
+	case "StaffChange":
+		return decodeOps[ops.StaffChange](raw)
 	case "UserChange":
 		return decodeOps[ops.UserChange](raw)
 	case "Change":

@@ -1,6 +1,6 @@
 -- name: ClaimOperation :one
-INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint)
-VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us;
+INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint,request_id,peer)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us;
 
 -- name: ReadOperation :one
 SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,r.receipt
