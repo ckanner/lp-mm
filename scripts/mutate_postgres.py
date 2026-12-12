@@ -59,3 +59,15 @@ if __name__ == "__main__":
           "TestIndependentCustomersCompete")
     probe(pg, "capacity.go", "zone = b.Limits.Zone", 'zone = "UTC"', "TestBudgetRecheckAfterWait")
     probe(pg, "capacity.go", "signed = signed.Neg()", "signed = d.Quantity", "TestBudgetRecheckAfterWait")
+
+    for before,after in [
+     ("AND c.definition #>> '{Hours,Always}' = 'false'","AND true"),
+     ('AND fx_receive_heads.sender=excluded.sender', 'AND true'),
+     ('AND m.generation=$6', 'AND m.generation>=$6'),
+     ('AND h.next_in=$1::bigint', 'AND true'),
+     ('AND h.target=$9', "AND $9::text<>''"),
+     ("AND h.logged_on=($2::text NOT IN ('A','4'))",'AND true'),
+     ('AND opened_us<=$3::bigint','AND true'),
+     ('AND $3::bigint<=extract(epoch FROM clock_timestamp())*1000000','AND true'),
+    ]:
+     probe('internal/gen/db','fx.sql.go',before,after,'TestFXAuthorityAndAtomicity')

@@ -101,21 +101,23 @@ func decodeLevels(rows []priceLevel) ([]market.Level, error) {
 // AdvanceMarket locks and checks the authority row. No concurrent receiver
 // can swap either the generation or policy before the matching levels commit.
 func (s *Store) PublishBook(ctx context.Context, b market.Snapshot) error {
-	return s.WithinFacts(ctx, func(f *Facts) error {
-		r, err := f.q.AdvanceMarket(ctx, db.AdvanceMarketParams{Venue: b.Venue, Symbol: b.Pair, Generation: b.Session, Seq: b.Version, Captured: b.At.UnixMicro()})
-		if err != nil {
-			return marketError(err)
-		}
-		p, err := policy(r.Definition)
-		if err != nil {
-			return err
-		}
-		if err = b.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime)); err != nil {
-			return err
-		}
-		data, _ := json.Marshal(storedLevels{Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
-		return f.q.WriteMarketBook(ctx, db.WriteMarketBookParams{Venue: b.Venue, Pair: b.Pair, Generation: b.Session, SequenceNo: b.Version, Levels: data})
-	})
+	return s.WithinFacts(ctx, func(f *Facts) error { return f.publishBook(ctx, b) })
+}
+
+func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) error {
+	r, err := f.q.AdvanceMarket(ctx, db.AdvanceMarketParams{Venue: b.Venue, Symbol: b.Pair, Generation: b.Session, Seq: b.Version, Captured: b.At.UnixMicro()})
+	if err != nil {
+		return marketError(err)
+	}
+	p, err := policy(r.Definition)
+	if err != nil {
+		return err
+	}
+	if err = b.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime)); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(storedLevels{Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
+	return f.q.WriteMarketBook(ctx, db.WriteMarketBookParams{Venue: b.Venue, Pair: b.Pair, Generation: b.Session, SequenceNo: b.Version, Levels: data})
 }
 
 // LoadBook is the storage port, used only through a live feed handle. It

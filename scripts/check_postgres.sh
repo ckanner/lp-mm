@@ -23,7 +23,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestSpotContract TestLoopbackThrottle \
     TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession \
     TestIndependentCustomersCompete TestSharedPolicy TestBudgetCrossDay TestBudgetRecheckAfterWait TestBudgetDenomination \
-    TestBudgetReversalAndAdmission TestBudgetCollateralIdentity TestBudgetDepositRace; do
+    TestBudgetReversalAndAdmission TestBudgetCollateralIdentity TestBudgetDepositRace \
+    TestFXGapReconnectAndDirection TestFXClosedHoursAndSpot TestFXAuthorityAndAtomicity; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do
