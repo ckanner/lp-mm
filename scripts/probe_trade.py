@@ -464,7 +464,7 @@ CASES = [
     ('apps/ops/src/live/reconChecks.ts', 'row.id.startsWith(head)', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '银行范围未签'),
     ('apps/ops/src/live/reconChecks.ts', 'delta === signedUnits(row.observed) - signedUnits(row.expected)', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '逐分量核对方向'),
     ('apps/ops/src/live/reconChecks.ts', 'magnitude <= exact(row.tolerance, 18)', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '逐分量核对方向'),
-    ('apps/ops/src/live/reconChecks.ts', 'row.code === "RECON-03"', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '逐分量核对方向'),
+    ('apps/ops/src/live/reconChecks.ts', 'if (!allowed) requireShape(row.code === "RECON-03")', 'if (!allowed) requireShape(true)', 'apps/ops/test/unit/reconChecks.test.tsx', '逐分量核对方向'),
     ('apps/ops/src/live/reconChecks.ts', 'BigInt(open.length) <= BigInt(check.unexplained)', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '逐分量核对方向'),
     ('apps/ops/src/live/reconChecks.ts', 'row.verification.at >= page.asOf', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '逐分量核对方向'),
     ('apps/ops/src/live/reconChecks.ts', '!(value.startsWith("-") && n === 0n)', 'true', 'apps/ops/test/unit/reconChecks.test.tsx', '银行观测保留原微秒'),
