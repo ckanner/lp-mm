@@ -446,6 +446,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安格式回放](./delivery/T34-T64.md)签名回环 V01～V12、手续费、净仓位与账本核过。缺 C1 专用环境和外部取证 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
+| T36 | 待复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [Bitstamp 合成回环](./delivery/T36-T65.md) V01～12、重启原单与同步拒单。C1 与 T43 待补，A2 未定启用顺序 |
 | T38 | 开发中 | 开发中 | Codex 全栈 | docs/engineering/07-运营后台实施方案.md | [后台改版](./engineering/07-运营后台实施方案.md) BG01～04。原六入口已模拟，待七组授权、账户与白名单联调 |
 | T39 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 订单穿透、迟到风险快照与未知余额。待接入受权接口 |
 | T40 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 登记、冲正、查原号及保留原差额。待接入受权接口 |
@@ -457,3 +458,4 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |
 | T63 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [PR 14](https://github.com/ckanner/lp-mm/pull/14) 修复分配缺重分类分录，冲回逐笔反向记账，待主库联验 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [批次重置](./delivery/T34-T64.md)回环验证只写一次，旧单仍保留占用。测试网未接通，禁止生产回退 |
+| T65 | 待复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [Kraken 合成回环](./delivery/T36-T65.md) V01～12、共享序列、分页与恢复。待账号独占、实测与 T66 核准 |

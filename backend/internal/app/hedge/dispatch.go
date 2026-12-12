@@ -3,6 +3,7 @@ package hedge
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
@@ -12,20 +13,29 @@ import (
 // Permit is returned to the winner of a committed SENDING transition only.
 // An uncertain commit must never expose this value to a transport.
 type Permit struct {
+	direct *refusalAttempt
 	Intent
 	Order                             venue.Order
 	OrderID, ControlID, RouteRevision int64
 	Claimed, Deadline                 time.Time
 }
 
+// This in-process capability exists only during the synchronous submit
+// callback. Neither a stored permit nor a restarted worker can recreate it.
+type refusalAttempt struct {
+	proof string
+	open  atomic.Bool
+}
+
 // Enter is the last stop check for both normal and forced orders. It must
 // reject a revoked writer or changed control and return a cancellable write
 // context and release callback. It cannot call the transport itself.
 type Dispatcher struct {
-	Claim  func(context.Context, Intent) (Permit, error)
-	Enter  func(context.Context, Permit) (context.Context, func(), error)
-	Sender venue.Sender
-	Now    func() time.Time
+	Decline func(context.Context, Permit, venue.Evidence) error
+	Claim   func(context.Context, Intent) (Permit, error)
+	Enter   func(context.Context, Permit) (context.Context, func(), error)
+	Sender  venue.Sender
+	Now     func() time.Time
 }
 
 // Dispatch tries one write only. From the committed claim onwards, every
@@ -62,6 +72,17 @@ func (d Dispatcher) Dispatch(ctx context.Context, i Intent) (venue.Evidence, err
 	reply, err := d.Sender.SendOnce(bounded, o)
 	if err != nil || reply.Order != o || !spot.ValidStatus(reply) {
 		return unknown, errors.Join(venue.ErrUnknown, err)
+	}
+	if reply.Refusal != (venue.Refusal{}) {
+		if d.Decline == nil || bounded.Err() != nil {
+			return unknown, venue.ErrUnknown
+		}
+		p.direct = &refusalAttempt{proof: reply.Proof()}
+		p.direct.open.Store(true)
+		defer p.direct.open.Store(false)
+		if err = d.Decline(bounded, p, reply); err != nil {
+			return unknown, errors.Join(venue.ErrUnknown, err)
+		}
 	}
 	return reply, nil
 }

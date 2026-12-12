@@ -2,8 +2,9 @@
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
 9b55a708d87aabb8cadf1c14267edab76cc2ae984feaf714ddd08cf5343f7aa2  internal/gen/db/control.sql.go
 0c9302e79a855e76de414411e9c730a96b56c46782e65d19f7f4b919a7771799  internal/gen/db/db.go
+f9b8dc0f735e6a835ac80dfeabe3d81a2ef76dff049671a5cd7b815042eccf07  internal/gen/db/direct_decline.sql.go
 5bcf6e867471436ae0fc37164f35a7e41e944e575f0453246adbc28676005b0b  internal/gen/db/dispatch.sql.go
-959d2957a1fb67d2d3e5d575c8c4b596a9c42ef137386d2904d8c4d9e0570ff8  internal/gen/db/execution.sql.go
+b39b9d33b54da3897142e668730ac3afdd467d22da59f021459fc3414c6411a8  internal/gen/db/execution.sql.go
 cd405be8543169d741651c3900835dfe1e95df709ad39b2e59e85b28a9c94880  internal/gen/db/external_proofs.sql.go
 52f67259c8c42261b2a84d28e5e135229c2ab3cce33f2f7eb676b87dcb6a5118  internal/gen/db/facts.sql.go
 28f7ae3d6082fd84a7a9af6eece1b3e2364a6a8bcdfe796387d217e7d6a03c5a  internal/gen/db/funding.sql.go

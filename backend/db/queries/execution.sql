@@ -60,7 +60,7 @@ WHERE entity_id=sqlc.arg(entity_id) AND order_id=sqlc.arg(order_id) AND trade_id
 
 -- name: ConfirmVenueOrder :one
 UPDATE venue_orders o SET state=sqlc.arg(next_state)::text, filled=sqlc.arg(total)::text::numeric,
-    external_id=sqlc.arg(external_id)::text
+    external_id=NULLIF(sqlc.arg(external_id)::text,'')
 WHERE o.entity_id=sqlc.arg(entity_id) AND o.id=sqlc.arg(order_id)
     AND o.state IN ('SENDING','PARTIAL')
     AND (o.state<>sqlc.arg(next_state)::text OR o.filled<>sqlc.arg(total)::text::numeric)
