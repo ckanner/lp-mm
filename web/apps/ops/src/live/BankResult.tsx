@@ -1,18 +1,25 @@
 import type { Disclosure } from "@lpmm/contracts/registry";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
+
+export function watchPrivacy(leave: () => void) {
+  const events = ["pagehide", "blur", "beforeprint"];
+  for (const name of events) window.addEventListener(name, leave);
+  document.addEventListener("visibilitychange", leave);
+  return () => {
+    for (const name of events) window.removeEventListener(name, leave);
+    document.removeEventListener("visibilitychange", leave);
+  };
+}
 
 export function BankResult({ value, close }: { value: Disclosure; close: () => void }) {
   const [end] = useState(() => Math.min(Date.parse(value.expiresAt), Date.now() + 120000));
   const remaining = document.hidden ? 0 : end - Date.now();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const timer = window.setTimeout(close, document.hidden ? 0 : Math.max(0, end - Date.now()));
-    const events = ["pagehide", "blur", "beforeprint"];
-    for (const name of events) window.addEventListener(name, close);
-    document.addEventListener("visibilitychange", close);
+    const detach = watchPrivacy(close);
     return () => {
       window.clearTimeout(timer);
-      for (const name of events) window.removeEventListener(name, close);
-      document.removeEventListener("visibilitychange", close);
+      detach();
     };
   }, [close, end]);
   return (

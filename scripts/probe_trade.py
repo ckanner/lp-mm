@@ -310,6 +310,9 @@ CASES = [
     ('apps/ops/src/live/recipient.ts', 'row.newValue === (command.input.action === "CREATE" ? "ACTIVE" : "DISABLED")', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款方原号回查'),
     ('apps/ops/src/live/Remote.tsx', 'if (scope !== draft.scope)', 'if (false)', 'apps/ops/test/unit/recipients.test.tsx', '客户银行原号输入'),
     ("packages/contracts/src/registry.ts", "Array.from(label).length <= 228", "Array.from(label).length <= 120", "apps/ops/test/unit/registry.test.ts", "账本派生名称按完整维度解码，手工预览、外部绑定与停用历史键保持可追溯"),
+    ('apps/ops/src/live/BankResult.tsx', 'import { useLayoutEffect,', 'import { useEffect as useLayoutEffect,', 'apps/ops/test/unit/directory.test.tsx', '首次渲染的失焦事件'),
+    ('apps/ops/src/live/Operations.tsx', 'privacy.current !== opened', 'false', 'apps/ops/test/unit/directory.test.tsx', '揭示在途切离或隐藏后'),
+    ('apps/ops/src/live/Operations.tsx', 'document.hidden ? -1 : privacy.current', 'privacy.current', 'apps/ops/test/unit/directory.test.tsx', '揭示在途切离或隐藏后'),
 ]
 
 

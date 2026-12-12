@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import sample from "../../../../test/fixtures/operations-new.json";
 import fixture from "../../../../test/fixtures/registry.json";
@@ -463,4 +464,55 @@ test("无全域账户或无客户归属时不可新增手工账户，授权内�
   restricted.request.mockResolvedValue(reply(fixture.accounts));
   await panel("accounts", makeDesk(restricted));
   expect(screen.queryByRole("button", { name: "新增账本账户" })).toBeNull();
+});
+
+function BlurOnMount({ close }: { close: () => void }) {
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event("blur"));
+  }, []);
+  return <BankResult value={first().disclosure} close={close} />;
+}
+
+test("首次渲染的失焦事件在显示前就应隐藏银行原号", () => {
+  const close = vi.fn();
+  render(<BlurOnMount close={close} />);
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test("揭示在途切离或隐藏后，不因重获焦点展示迟到的原号或重新揭示", async () => {
+  for (const event of ["blur", "pagehide", "beforeprint", "visibilitychange", "hidden"]) {
+    const client = access();
+    let finish = () => {};
+    client.request
+      .mockResolvedValueOnce(reply(sample.context))
+      .mockResolvedValueOnce(reply(fixture.dictionaries))
+      .mockResolvedValueOnce(reply(fixture.externals))
+      .mockImplementationOnce(
+        (_, opts) =>
+          new Promise((resolve) => {
+            finish = () => resolve(reply(first(JSON.parse(opts?.body ?? "{}").operationId)));
+          }),
+      )
+      .mockResolvedValueOnce(reply(fixture.externals));
+    const view = render(<Operations access={client} />);
+    await screen.findByText(/目录快照/);
+    click("外部账户");
+    await screen.findByText("•••• 5001");
+    input("账户操作", "REVEAL");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(event === "hidden");
+    confirm("查看完整银行账号");
+    expect(client.request.mock.calls[3]?.[0]).toBe("/bank-reveals");
+    if (event !== "hidden")
+      fireEvent(event === "visibilitychange" ? document : window, new Event(event));
+    hidden.mockRestore();
+    fireEvent(window, new Event("focus"));
+    await act(async () => finish());
+    expect(screen.queryByRole("region", { name: "本次授权查看" })).toBeNull();
+    expect(document.body.textContent).not.toContain(beneficiary.number);
+    await screen.findByText(/原号已隐藏/);
+    await screen.findByText("•••• 5001");
+    expect(client.request.mock.calls.filter(([path]) => path === "/bank-reveals")).toHaveLength(1);
+    expect(sessionStorage.length).toBe(0);
+    view.unmount();
+  }
 });

@@ -1,7 +1,7 @@
 import type { Access } from "@lpmm/session/identity";
 import { BusinessTime } from "@lpmm/ui/BusinessTime";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BankResult } from "./BankResult";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BankResult, watchPrivacy } from "./BankResult";
 import { useCalendar } from "./business";
 import {
   destination,
@@ -72,8 +72,22 @@ function Workspace({ access }: { access: Access }) {
   const [busy, report] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  // Observe departures before the first request, not just after its response.
+  // Returning focus never makes a previous disclosure safe to show again.
+  const privacy = useRef(0);
+  useLayoutEffect(
+    () =>
+      watchPrivacy(() => {
+        privacy.current += 1;
+        update((current) =>
+          typeof current === "object" && "disclosure" in current ? undefined : current,
+        );
+      }),
+    [],
+  );
   async function run(command?: Command, operationId?: string) {
     if (request.current) return;
+    const opened = document.hidden ? -1 : privacy.current;
     const controller = new AbortController();
     request.current = controller;
     report(true);
@@ -82,6 +96,10 @@ function Workspace({ access }: { access: Access }) {
         ? service.submit(command, operationId)
         : service.inspect(controller.signal));
       if (controller.signal.aborted) return;
+      if (outcome.kind === "saved" && outcome.disclosure && privacy.current !== opened) {
+        delete outcome.disclosure;
+        outcome.message = "窗口已切离，原号已隐藏。请重新核对后申请查看。";
+      }
       select(
         outcome.kind === "unknown" ? undefined : destination(routes, outcome.pointer, command),
       );
