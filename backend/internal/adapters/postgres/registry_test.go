@@ -102,8 +102,8 @@ func TestRegistryDirectoryWrites(t *testing.T) {
 	opFail(t, []sqlStep{edit}, registryWrite(t, restricted, manual), "FORBIDDEN")
 	manual.Edit = disable
 	stop := registryWrite(t, s, manual)
-	opSuccess(t, []sqlStep{edit, countOf("CloseRegistryLedger", 1), audit}, stop)
-	opFail(t, []sqlStep{edit, countOf("CloseRegistryLedger", 0)}, stop, "VERSION_CONFLICT")
+	opSuccess(t, []sqlStep{edit, rowOf("CloseRegistryLedger", "actual"), audit}, stop)
+	opFail(t, []sqlStep{edit, sqlError("CloseRegistryLedger", pgx.ErrNoRows)}, stop, "VERSION_CONFLICT")
 	client := func(s ops.Operator, party string) transactionCase {
 		return func(f *Facts) error {
 			a, e := f.OpenClientAccounts(t.Context(), s, party, []string{"USD"})

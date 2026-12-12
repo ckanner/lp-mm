@@ -352,7 +352,8 @@ export const staffMember = object({
 });
 export const staff = object({ asOf: timestamp, nextCursor: text, items: list(staffMember) });
 export const staffChange = object({ ...versioned, ...employee, unlock: boolean });
-export const auditResource = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+export const auditResource =
+  /^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11})$/;
 export function resourceRef(value: unknown) {
   const key = text(value);
   requireShape(auditResource.test(key));

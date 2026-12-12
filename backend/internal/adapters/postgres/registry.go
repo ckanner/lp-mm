@@ -180,12 +180,16 @@ func (f *Facts) registryAccount(ctx context.Context, s ops.Operator, x registry.
 		_, e := f.registryOpen(ctx, s.Entity, a, false)
 		return r, e
 	}
-	n, e := f.q.CloseRegistryLedger(ctx, db.CloseRegistryLedgerParams{Entity: s.Entity, LedgerKey: a.LedgerKey, Currency: a.Currency, Category: a.Category, OwnerKey: a.Owner, Sub: a.Subaccount, Expected: opID(x.ExpectedVersion, "")})
-	if e == nil && n != 1 {
+	key, e := f.q.CloseRegistryLedger(ctx, db.CloseRegistryLedgerParams{Entity: s.Entity, Currency: a.Currency, Category: a.Category, OwnerKey: a.Owner, Sub: a.Subaccount, Expected: opID(x.ExpectedVersion, "")})
+	if errors.Is(e, pgx.ErrNoRows) {
 		return r, ErrConflict
 	}
+	if e != nil {
+		return r, e
+	}
+	r.AccountKey, r.ResourceID = key, key+":"+a.Currency
 	r.Version, r.OldValue, r.NewValue = "2", "ACTIVE", "DISABLED"
-	return r, e
+	return r, nil
 }
 
 func (f *Facts) OpenClientAccounts(ctx context.Context, s ops.Operator, party string, assets []string) ([]registry.Account, error) {

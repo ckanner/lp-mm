@@ -79,19 +79,21 @@ SELECT account_key,registry_active,trim_scale(balance)::text AS balance,registry
  (extract(epoch FROM registry_updated_at)*1000000)::bigint AS changed_us FROM ledger_accounts
  WHERE entity_id=$1 AND category=$2 AND owner_key=$3 AND subaccount=$4 AND currency=$5 FOR UPDATE;
 
--- name: CloseRegistryLedger :execrows
+-- name: CloseRegistryLedger :one
+-- The five-part dimension is unique. Historical keys may predate Preview.
 UPDATE ledger_accounts a SET registry_active=false,registry_revision=registry_revision+1,registry_updated_at=clock_timestamp()
- WHERE a.entity_id=sqlc.arg(entity) AND a.account_key=sqlc.arg(ledger_key) AND a.currency=sqlc.arg(currency)
+ WHERE a.entity_id=sqlc.arg(entity) AND a.currency=sqlc.arg(currency)
  AND a.category=sqlc.arg(category) AND a.owner_key=sqlc.arg(owner_key) AND a.subaccount=sqlc.arg(sub)
  AND a.registry_active AND a.registry_revision=sqlc.arg(expected) AND a.balance=0
  AND NOT EXISTS(SELECT FROM registry_bindings b WHERE b.entity_id=a.entity_id AND b.account_key=a.account_key AND b.currency=a.currency)
- AND NOT EXISTS(SELECT FROM registry_busy_accounts p WHERE p.entity_id=a.entity_id AND p.account_key=a.account_key);
+ AND NOT EXISTS(SELECT FROM registry_busy_accounts p WHERE p.entity_id=a.entity_id AND p.account_key=a.account_key AND p.currency=a.currency)
+ RETURNING a.account_key;
 
 -- name: CloseRegistryExternal :one
 -- Lock every bound currency in posting order. Refuse any nonzero currency,
 -- pending resource, inventory under review or live trading policy.
 WITH bound AS MATERIALIZED (
- SELECT a.id,a.balance,a.account_key,a.registry_active
+ SELECT a.id,a.balance,a.account_key,a.currency,a.registry_active
  FROM ledger_accounts a JOIN registry_bindings b
   ON (b.entity_id,b.account_key,b.currency)=(a.entity_id,a.account_key,a.currency)
  WHERE b.entity_id=sqlc.arg(entity) AND b.external_id=sqlc.arg(external_id)
@@ -101,7 +103,7 @@ WITH bound AS MATERIALIZED (
  WHERE e.entity_id=sqlc.arg(entity) AND e.id=sqlc.arg(external_id) AND e.active AND e.revision=sqlc.arg(expected)
  AND EXISTS(SELECT FROM bound)
  AND NOT EXISTS(SELECT FROM bound WHERE balance<>0 OR NOT registry_active)
- AND NOT EXISTS(SELECT FROM registry_busy_accounts p JOIN bound b ON b.account_key=p.account_key WHERE p.entity_id=e.entity_id)
+ AND NOT EXISTS(SELECT FROM registry_busy_accounts p JOIN bound b ON b.account_key=p.account_key AND b.currency=p.currency WHERE p.entity_id=e.entity_id)
  RETURNING e.revision
 ), closed AS (
  UPDATE ledger_accounts a SET registry_active=false,registry_revision=registry_revision+1,registry_updated_at=clock_timestamp()

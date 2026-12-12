@@ -373,3 +373,35 @@ test("银行揭示仅首次本号本资源返回，丢失回执只查曾用申�
     ),
   );
 });
+
+test("账本派生名称按完整维度解码，手工预览、外部绑定与停用历史键保持可追溯", () => {
+  const owner = "v".repeat(64),
+    subaccount = "a".repeat(64);
+  const name = ["VENUE", owner, subaccount, "BTC"].join(" / ");
+  const full = {
+    ...account,
+    role: "VENUE",
+    owner,
+    subaccount,
+    name,
+    currency: "BTC",
+    category: "VENUE",
+  };
+  expect(w.preview(full).name).toBe(name);
+  const many = {
+    ...fixture.accounts.items[0],
+    ...full,
+    updatedAt: ledger.updatedAt,
+    status: "ACTIVE",
+    version: "1",
+  };
+  expect(w.account(many).name).toBe(name);
+  expect(
+    w.externals({ ...fixture.externals, items: [{ ...venue, accounts: [many] }] }).items[0]
+      ?.accounts[0]?.name,
+  ).toBe(name);
+  expect(() => w.preview({ ...full, name: "X".repeat(229) })).toThrow();
+  expect(() => w.preview({ ...full, name: " " })).toThrow();
+  expect(() => w.preview({ ...full, name: "a\nb" })).toThrow();
+  expect(() => w.external({ ...venue, name })).toThrow();
+});

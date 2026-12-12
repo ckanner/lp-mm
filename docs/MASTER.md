@@ -448,7 +448,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
-| T38 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG03-04.md | [BG03、04](./delivery/BG03-04.md) 字典、外部户、账本及白名单已接主库和浏览器。出金强制核对在 BG09 验证，授权矩阵待联验 |
+| T38 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG03-04.md | [BG03、04](./delivery/BG03-04.md) 字典、外部户、账本及白名单已接主库和浏览器。PR #25 已补历史键、跨币种和长名称回归。出金与授权待联验 |
 | T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG01-02-14.md | [BG14](./delivery/BG01-02-14.md) 十二张只读快照和脱敏诊断随 PR #24 合并。规则、体检与场所实测待补 |
 | T40 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 既有资金凭据、冲正和对账入口，待白名单与三层核验 |
 | T41 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 只读用户无核查写入口。外单查证由 PG19 回放，待真实场所验证 |

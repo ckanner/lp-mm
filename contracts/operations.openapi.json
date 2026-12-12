@@ -102,6 +102,8 @@
             "type": "string"
           },
           "name": {
+            "maxLength": 228,
+            "minLength": 1,
             "type": "string"
           },
           "owner": {
@@ -3653,7 +3655,7 @@
             "name": "resourceId",
             "required": false,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11})$",
               "type": "string"
             }
           },

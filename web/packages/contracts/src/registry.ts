@@ -8,7 +8,6 @@ import {
   list,
   object,
   optional,
-  reason,
   ref,
   requireShape,
   signed,
@@ -80,7 +79,13 @@ const accountFields = {
   ...dimensions,
   ledgerKey: ref,
   category: choice("CLIENT", "TRADING", "FEE", "EQUITY", "VENUE", "BANK", "BROKER", "MARGIN"),
-  name: reason,
+  // Derived from role (15), owner (64), subaccount (128), currency (12)
+  // and three " / " separators. Operator-entered labels keep their own limit.
+  name(value: unknown) {
+    const label = text(value);
+    requireShape(!!label.trim() && Array.from(label).length <= 228);
+    return label;
+  },
 };
 export const account = object({
   ...state,

@@ -128,6 +128,8 @@ CREATE FUNCTION registry_live_inputs() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
  e text:=NEW.entity_id;
  keys text[]:='{}';
+ quote_keys text[]:='{}';
+ quote_currency text;
  codes text[]:='{}';
  venues text[]:='{}';
 BEGIN
@@ -144,13 +146,16 @@ BEGIN
   WHEN 'capacity_usage' THEN codes:=ARRAY[NEW.currency];
   WHEN 'budget_currencies' THEN codes:=ARRAY[NEW.currency];
   WHEN 'budget_heads' THEN codes:=ARRAY[NEW.asset,NEW.policy->>'Currency'];
-  WHEN 'registry_pending' THEN keys:=ARRAY[NEW.account_key];
-  WHEN 'hedge_inventory' THEN keys:=ARRAY[NEW.ledger_key]; venues:=ARRAY[NEW.venue];
-  WHEN 'hedge_plans' THEN keys:=ARRAY[NEW.inventory_account,NEW.trading_account,NEW.expense_account]; venues:=ARRAY[NEW.venue];
-  WHEN 'venue_orders' THEN keys:=ARRAY[NEW.inventory_account,NEW.trading_account]; venues:=ARRAY[NEW.venue];
+  WHEN 'registry_pending' THEN keys:=ARRAY[NEW.account_key]; codes:=ARRAY[NEW.currency];
+  WHEN 'hedge_inventory' THEN keys:=ARRAY[NEW.ledger_key]; codes:=ARRAY[NEW.asset]; venues:=ARRAY[NEW.venue];
+  WHEN 'hedge_plans' THEN codes:=string_to_array(NEW.instrument,'/'); keys:=ARRAY[NEW.inventory_account,NEW.trading_account,NEW.expense_account]; venues:=ARRAY[NEW.venue];
+  WHEN 'venue_orders' THEN codes:=string_to_array(NEW.pair,'/'); keys:=ARRAY[NEW.inventory_account,NEW.trading_account]; venues:=ARRAY[NEW.venue];
   WHEN 'fx_trade_heads' THEN
    IF NOT NEW.enabled THEN RETURN NEW; END IF;
-   keys:=ARRAY[NEW.position_key,NEW.collateral_key,NEW.trading_key,NEW.expense_key]; venues:=ARRAY[NEW.venue];
+   codes:=string_to_array(NEW.pair,'/');
+   quote_currency:=split_part(NEW.pair,'/',2);
+   quote_keys:=ARRAY[NEW.collateral_key,NEW.expense_key];
+   keys:=ARRAY[NEW.position_key,NEW.trading_key]; venues:=ARRAY[NEW.venue];
   WHEN 'fiat_versions' THEN
    IF NOT NEW.enabled THEN RETURN NEW; END IF;
    codes:=ARRAY[NEW.currency];
@@ -160,12 +165,20 @@ BEGIN
   WHEN 'trading_policies' THEN
    codes:=string_to_array(NEW.pair,'/');
    keys:=ARRAY[NEW.definition->>'ClientAccount',NEW.definition->>'TradingAccount'];
-   keys:=keys||ARRAY(SELECT x->>'Inventory' FROM jsonb_array_elements(NULLIF(NEW.definition->'Routes','null'::jsonb)) x);
+   -- A route's own leg can differ from the customer pair. Legacy routes
+   -- without a symbol have no safe currency projection, so check all of them.
+   IF EXISTS(SELECT FROM jsonb_array_elements(NULLIF(NEW.definition->'Routes','null'::jsonb)) x
+         JOIN ledger_accounts a ON a.entity_id=e AND a.account_key=x->>'Inventory'
+         WHERE NOT a.registry_active AND (NULLIF(x->>'Pair','') IS NULL OR a.currency=ANY(string_to_array(x->>'Pair','/')))) THEN
+    RAISE EXCEPTION 'inactive inventory currency' USING ERRCODE='LP005';
+   END IF;
    venues:=ARRAY(SELECT x->>'Venue' FROM jsonb_array_elements(NULLIF(NEW.definition->'Routes','null'::jsonb)) x);
  END CASE;
  IF EXISTS(SELECT FROM registry_codes c WHERE c.entity_id=e AND NOT c.active AND
   (c.kind='ENTITY' OR c.kind='CURRENCY' AND c.code=ANY(codes) OR c.kind='VENUE' AND c.code=ANY(venues)))
- OR EXISTS(SELECT FROM ledger_accounts a WHERE a.entity_id=e AND NOT a.registry_active AND a.account_key=ANY(keys)) THEN
+ OR EXISTS(SELECT FROM ledger_accounts a WHERE a.entity_id=e AND NOT a.registry_active AND
+     ((a.account_key=ANY(keys) AND a.currency=ANY(codes))
+      OR (a.account_key=ANY(quote_keys) AND a.currency=quote_currency))) THEN
   RAISE EXCEPTION 'inactive registry reference' USING ERRCODE='LP005';
  END IF;
  RETURN NEW;
@@ -192,20 +205,30 @@ CREATE VIEW registry_current_products AS
  SELECT DISTINCT ON(entity_id,institution_id,pair) entity_id,institution_id,pair,definition
  FROM instrument_versions ORDER BY entity_id,institution_id,pair,revision DESC;
 CREATE VIEW registry_busy_accounts AS
- SELECT entity_id,account_key FROM registry_pending
- UNION ALL SELECT h.entity_id,h.ledger_key FROM hedge_inventory h WHERE h.available<>0 OR h.refresh_required
- UNION ALL SELECT i.entity_id,i.ledger_key FROM hedge_inventory i JOIN hedge_holds h
+ SELECT entity_id,account_key,currency FROM registry_pending
+ UNION ALL SELECT h.entity_id,h.ledger_key,h.asset FROM hedge_inventory h WHERE h.available<>0 OR h.refresh_required
+ UNION ALL SELECT i.entity_id,i.ledger_key,i.asset FROM hedge_inventory i JOIN hedge_holds h
   ON (i.entity_id,i.venue,i.venue_account,i.asset)=(h.entity_id,h.venue,h.venue_account,h.asset) WHERE h.held>0
- UNION ALL SELECT o.entity_id,unnest(ARRAY[o.inventory_account,o.trading_account]) FROM venue_orders o WHERE o.in_flight>0
- UNION ALL SELECT p.entity_id,unnest(ARRAY[p.inventory_account,p.trading_account,p.expense_account])
-  FROM pending_hedges h JOIN hedge_plans p ON (p.entity_id,p.id)=(h.entity_id,h.plan_id)
- UNION ALL SELECT p.entity_id,unnest(ARRAY[p.inventory_account,p.trading_account,p.expense_account])
-  FROM hedge_review_accounts r JOIN hedge_plans p ON (r.entity_id,r.venue,r.venue_account)=(p.entity_id,p.venue,p.venue_account)
- UNION ALL SELECT entity_id,unnest(ARRAY[position_key,collateral_key,trading_key,expense_key])
+ UNION ALL SELECT o.entity_id,k.account_key,c.currency FROM venue_orders o
+  CROSS JOIN LATERAL unnest(ARRAY[o.inventory_account,o.trading_account]) k(account_key)
+  CROSS JOIN LATERAL unnest(string_to_array(o.pair,'/')) c(currency) WHERE o.in_flight>0
+ UNION ALL SELECT p.entity_id,k.account_key,c.currency FROM hedge_plans p
+  CROSS JOIN LATERAL unnest(ARRAY[p.inventory_account,p.trading_account,p.expense_account]) k(account_key)
+  CROSS JOIN LATERAL unnest(string_to_array(p.instrument,'/')) c(currency)
+  WHERE EXISTS(SELECT FROM pending_hedges h WHERE (p.entity_id,p.id)=(h.entity_id,h.plan_id))
+   OR EXISTS(SELECT FROM hedge_review_accounts r WHERE (r.entity_id,r.venue,r.venue_account)=(p.entity_id,p.venue,p.venue_account))
+ UNION ALL SELECT h.entity_id,k.account_key,c.currency FROM fx_trade_heads h
+  CROSS JOIN LATERAL unnest(ARRAY[h.position_key,h.trading_key]) k(account_key)
+  CROSS JOIN LATERAL unnest(string_to_array(h.pair,'/')) c(currency) WHERE h.enabled OR h.review
+ UNION ALL SELECT entity_id,unnest(ARRAY[collateral_key,expense_key]),split_part(pair,'/',2)
   FROM fx_trade_heads WHERE enabled OR review
- UNION ALL SELECT entity_id,unnest(ARRAY[definition->>'ClientAccount',definition->>'TradingAccount']) FROM registry_current_routes
- UNION ALL SELECT entity_id,x->>'Inventory' FROM registry_current_routes r
-  CROSS JOIN LATERAL jsonb_array_elements(NULLIF(r.definition->'Routes','null'::jsonb)) x;
+ UNION ALL SELECT r.entity_id,k.account_key,c.currency FROM registry_current_routes r
+  CROSS JOIN LATERAL unnest(ARRAY[definition->>'ClientAccount',definition->>'TradingAccount']) k(account_key)
+  CROSS JOIN LATERAL unnest(string_to_array(r.pair,'/')) c(currency)
+ UNION ALL SELECT r.entity_id,a.account_key,a.currency FROM registry_current_routes r
+  CROSS JOIN LATERAL jsonb_array_elements(NULLIF(r.definition->'Routes','null'::jsonb)) x
+  JOIN ledger_accounts a ON a.entity_id=r.entity_id AND a.account_key=x->>'Inventory'
+    AND (NULLIF(x->>'Pair','') IS NULL OR a.currency=ANY(string_to_array(x->>'Pair','/')));
 
 -- +goose Down
 -- +goose StatementBegin

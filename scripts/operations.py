@@ -121,6 +121,8 @@ def field_type(model, name, go):
         spec["enum"] = ENUMS[model + "." + name]
     if name in ("asOf", "serverTime", "expiresAt", "filledAt", "at", "effectiveAt", "since", "dueAt", "checkedAt", "lastEvent"):
         spec.update(format="date-time", pattern=STAMP)
+    if model == "Account" and name == "name":
+        spec.update(minLength=1, maxLength=228)
     if name == "number" and model in ("Bank", "Disclosure"):
         spec.update(pattern="^[0-9]{8,34}$", description="仅当前授权流程可见，禁止缓存或记录原号")
     if model in WRITE:
@@ -231,7 +233,7 @@ def routes():
             elif name in ("from", "until"):
                 prop = {"type": "string", "format": "date-time", "pattern": STAMP}
             elif name == "resourceId":
-                prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
+                prop = {"type": "string", "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11})$"}
             elif name == "section":
                 prop = {"type": "string", "enum": ["parties", "settings", "prices", "risk", "pairs", "positions"]}
             parameters.append({"name": name, "in": "query", "required": arg.endswith("!"), "schema": prop})

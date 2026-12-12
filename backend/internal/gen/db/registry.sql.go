@@ -50,7 +50,7 @@ func (q *Queries) ChangeRegistryCode(ctx context.Context, arg ChangeRegistryCode
 
 const closeRegistryExternal = `-- name: CloseRegistryExternal :one
 WITH bound AS MATERIALIZED (
- SELECT a.id,a.balance,a.account_key,a.registry_active
+ SELECT a.id,a.balance,a.account_key,a.currency,a.registry_active
  FROM ledger_accounts a JOIN registry_bindings b
   ON (b.entity_id,b.account_key,b.currency)=(a.entity_id,a.account_key,a.currency)
  WHERE b.entity_id=$1 AND b.external_id=$2
@@ -60,7 +60,7 @@ WITH bound AS MATERIALIZED (
  WHERE e.entity_id=$1 AND e.id=$2 AND e.active AND e.revision=$3
  AND EXISTS(SELECT FROM bound)
  AND NOT EXISTS(SELECT FROM bound WHERE balance<>0 OR NOT registry_active)
- AND NOT EXISTS(SELECT FROM registry_busy_accounts p JOIN bound b ON b.account_key=p.account_key WHERE p.entity_id=e.entity_id)
+ AND NOT EXISTS(SELECT FROM registry_busy_accounts p JOIN bound b ON b.account_key=p.account_key AND b.currency=p.currency WHERE p.entity_id=e.entity_id)
  RETURNING e.revision
 ), closed AS (
  UPDATE ledger_accounts a SET registry_active=false,registry_revision=registry_revision+1,registry_updated_at=clock_timestamp()
@@ -84,39 +84,38 @@ func (q *Queries) CloseRegistryExternal(ctx context.Context, arg CloseRegistryEx
 	return affected, err
 }
 
-const closeRegistryLedger = `-- name: CloseRegistryLedger :execrows
+const closeRegistryLedger = `-- name: CloseRegistryLedger :one
 UPDATE ledger_accounts a SET registry_active=false,registry_revision=registry_revision+1,registry_updated_at=clock_timestamp()
- WHERE a.entity_id=$1 AND a.account_key=$2 AND a.currency=$3
- AND a.category=$4 AND a.owner_key=$5 AND a.subaccount=$6
- AND a.registry_active AND a.registry_revision=$7 AND a.balance=0
+ WHERE a.entity_id=$1 AND a.currency=$2
+ AND a.category=$3 AND a.owner_key=$4 AND a.subaccount=$5
+ AND a.registry_active AND a.registry_revision=$6 AND a.balance=0
  AND NOT EXISTS(SELECT FROM registry_bindings b WHERE b.entity_id=a.entity_id AND b.account_key=a.account_key AND b.currency=a.currency)
- AND NOT EXISTS(SELECT FROM registry_busy_accounts p WHERE p.entity_id=a.entity_id AND p.account_key=a.account_key)
+ AND NOT EXISTS(SELECT FROM registry_busy_accounts p WHERE p.entity_id=a.entity_id AND p.account_key=a.account_key AND p.currency=a.currency)
+ RETURNING a.account_key
 `
 
 type CloseRegistryLedgerParams struct {
-	Entity    string
-	LedgerKey string
-	Currency  string
-	Category  string
-	OwnerKey  string
-	Sub       string
-	Expected  int64
+	Entity   string
+	Currency string
+	Category string
+	OwnerKey string
+	Sub      string
+	Expected int64
 }
 
-func (q *Queries) CloseRegistryLedger(ctx context.Context, arg CloseRegistryLedgerParams) (int64, error) {
-	result, err := q.db.Exec(ctx, closeRegistryLedger,
+// The five-part dimension is unique. Historical keys may predate Preview.
+func (q *Queries) CloseRegistryLedger(ctx context.Context, arg CloseRegistryLedgerParams) (string, error) {
+	row := q.db.QueryRow(ctx, closeRegistryLedger,
 		arg.Entity,
-		arg.LedgerKey,
 		arg.Currency,
 		arg.Category,
 		arg.OwnerKey,
 		arg.Sub,
 		arg.Expected,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var account_key string
+	err := row.Scan(&account_key)
+	return account_key, err
 }
 
 const createRegistryBinding = `-- name: CreateRegistryBinding :exec

@@ -61,6 +61,12 @@ test("营业时区分钟双向校验，拒绝不可能日期、夏令时跳时�
 });
 test("审计筛选仅按完整编号和合法半开区间发送", () => {
   expect(auditQuery("configuration", filled, hk)).toEqual(filters);
+  const resourceId = `ledger/${"A".repeat(121)}:USD`;
+  expect(auditQuery("operations", { ...empty, resourceId }, hk)).toEqual({
+    scope: "operations",
+    resourceId,
+  });
+  expect(auditQuery("operations", { ...empty, resourceId: `x${resourceId}` }, hk)).toBeUndefined();
   expect(auditQuery("operations", empty, hk)).toEqual({ scope: "operations" });
   expect(
     auditQuery("operations", { ...empty, resourceId: "ledger-1:v.1", from: filled.from }, hk),

@@ -228,6 +228,8 @@ if __name__ == "__main__":
         ("e.id=$19 AND e.revision=$20", "e.id=$19 AND $20::bigint>0", "TestRegistryOwnTransfer"),
     ]:
         probe("internal/gen/db", "recipients.sql.go", *case)
+    probe("internal/adapters/postgres", "registry.go", 'r.AccountKey, r.ResourceID = key, key+', 'r.AccountKey, r.ResourceID = a.LedgerKey, key+', "TestRegistryLegacyManualClose")
+    probe("internal/gen/db", "registry.sql.go", "p.account_key=a.account_key AND p.currency=a.currency", "p.account_key=a.account_key", "TestRegistryCurrencyScope")
     probe("internal/adapters/postgres", "ops.go", "x.Reason(), x.Fingerprint()", 'x.Reason(), "constant"', "TestRegistryConsole")
     probe("internal/app/registry", "prepare.go", "p.payload, p.bank.Index, p.session", 'p.payload, p.bank.Index, "ignored"', "TestRegistryConsole")
     probe("internal/adapters/postgres", "ops_registry.go", "Disclosure: disclosure}", 'Disclosure: func()*registry.Disclosure{if disclosure==nil{return &registry.Disclosure{}};return disclosure}()}', "TestRegistryConsole")
