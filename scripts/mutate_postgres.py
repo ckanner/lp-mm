@@ -136,4 +136,14 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'settlement.go', 'if !batch && a.Expected != s.Revision', 'if false && !batch && a.Expected != s.Revision', 'TestSettlementConcurrency'),
     ]:
         probe(*case)
+
+    for case in [
+        ('internal/adapters/postgres', 'recon.go', 'bytes.Equal(actual, rebuilt)', '(true || bytes.Equal(actual, rebuilt))', 'TestReconAllDiscrepancies'),
+        ('internal/adapters/postgres', 'recon.go', 'f.Version++', 'f.Version += 2', 'TestReconMatchingAndNotes'),
+        ('internal/adapters/postgres', 'recon.go', 'f.Notes = append(f.Notes, n)', 'f.Notes = append(f.Notes, n, n)', 'TestReconMatchingAndNotes'),
+        ('internal/adapters/postgres', 'statements.go', 'ObservedUs: p.ObservedUS', 'ObservedUs: p.CutUS', 'TestStatementPagesAndAmendments'),
+        ('internal/adapters/postgres', 'statements.go', 'CutID: b.CutID, Source: ref.Source', 'CutID: b.CutID + 1, Source: ref.Source', 'TestStatementLateTradeIndependentSource'),
+        ('internal/adapters/postgres', 'statements.go', 'Cursor: v.PageCursor', 'Cursor: v.Previous', 'TestStatementPagesAndAmendments'),
+    ]:
+        probe(*case)
     probe("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionAtClose")
