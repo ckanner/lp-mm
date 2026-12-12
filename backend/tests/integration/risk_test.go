@@ -229,6 +229,10 @@ func TestRiskStopAndApproval(t *testing.T) {
 	waiter.check(t, postgres.ErrConflict, false)
 	apply(ctx, d.a, riskRun(in, nil, &got)).check(t, postgres.ErrConflict, false)
 	in.At = riskAt.Add(4 * time.Second)
+	stale := in
+	stale.Config.Revision--
+	apply(ctx, d.b, riskRun(stale, nil, &got)).check(t, postgres.ErrConflict, false)
+	expect(t, d.b, "(SELECT config_revision=4 FROM risk_actions WHERE reason='STOP_RESTORED') AND NOT EXISTS(SELECT FROM risk_actions WHERE config_revision=3)")
 	apply(ctx, d.a, riskRun(in, nil, &got)).check(t, nil, false)
 	if got.StopLatched || got.Mode != risk.Normal || got.Sendable != riskUnits(t, "-0.4") {
 		t.Fatal(got)

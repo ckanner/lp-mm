@@ -47,6 +47,8 @@ type Lot struct {
 type Position struct {
 	Key
 	Revision, ControlID              int64
+	ConfigRevision                   int64
+	RouteBlocked                     bool
 	Net, Average, OpenCost, Realized amount.Decimal
 	Lots                             []Lot
 	Stopped                          bool
@@ -151,6 +153,7 @@ func (p Position) Apply(eventID int64, m Movement) (Position, error) {
 	}
 	if next.Net.Sign() != p.Net.Sign() {
 		next.ExcessSince = time.Time{}
+		next.RouteBlocked = false
 	}
 	if opened.Sign() != 0 {
 		wait := m.Window.LongWait

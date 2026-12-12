@@ -47,7 +47,7 @@ func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision)
 		"prior_control": in.Position.ControlID, "net": d.Net.String(), "pending_buy": d.Pending.Buy.String(), "pending_sell": d.Pending.Sell.String(),
 		"target": d.Target.String(), "sendable": d.Sendable.String(), "limit": d.LimitPrice.String(), "mode": d.Mode,
 		"excess_us": optionalMicros(d.ExcessSince), "due_us": optionalMicros(d.DueAt), "stop": d.StopLatched, "alarm": d.Alarm,
-		"block_buy": d.BlockBuy, "block_sell": d.BlockSell, "band_fallback": d.BandFallback,
+		"block_buy": d.BlockBuy, "block_sell": d.BlockSell, "band_fallback": d.BandFallback, "route_blocked": d.RouteBlocked,
 	})
 	return detail
 }
@@ -56,13 +56,17 @@ func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision)
 // entity lock. Pending must be read after LockPosition in this transaction.
 // Application code supplies trusted quotes, policy, clock and halt status.
 func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[string]amount.Decimal) (risk.Decision, error) {
+	return f.evaluateRisk(ctx, in, marks, nil)
+}
+
+func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[string]amount.Decimal, executable func(risk.Decision) bool) (risk.Decision, error) {
 	var d risk.Decision
 	result, err := f.record(func() (Result, error) {
 		p, err := f.LockPosition(ctx, in.Position.Key)
 		if err != nil {
 			return Result{}, err
 		}
-		if p.Revision != in.Position.Revision || p.ControlID != in.Position.ControlID {
+		if p.Revision != in.Position.Revision || p.ControlID != in.Position.ControlID || (in.Config.Revision > 0 && in.Config.Revision < p.ConfigRevision) {
 			return Result{}, ErrConflict
 		}
 		gross, used, err := f.portfolio(ctx, p.Key, marks)
@@ -70,7 +74,7 @@ func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[strin
 			return Result{}, err
 		}
 		in.Position, in.OtherUSD = p, gross
-		d, err = risk.Decide(in)
+		d, err = risk.Resolve(in, executable)
 		if err != nil {
 			return Result{}, err
 		}
@@ -81,7 +85,7 @@ func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[strin
 		return changed(f.q.RecordRiskAction(ctx, db.RecordRiskActionParams{
 			Entity: p.Entity, Instrument: p.Instrument, Revision: p.Revision, ConfigRevision: d.ConfigRevision, PreviousControl: p.ControlID,
 			Actor: "SYSTEM", AtUs: d.At.UnixMicro(), Reason: d.Reason, Detail: riskEvidence(in, used, d), Stopped: d.StopLatched,
-			ExcessUs: optionalMicros(d.ExcessSince), WakeUs: wake,
+			ExcessUs: optionalMicros(d.ExcessSince), WakeUs: wake, RouteBlocked: d.RouteBlocked,
 		}))
 	})
 	if err != nil {
@@ -108,6 +112,7 @@ func (f *Facts) RestoreRisk(ctx context.Context, expected risk.Position, actor s
 		detail, _ := json.Marshal(map[string]int64{"prior_control": p.ControlID})
 		return changed(f.q.RecordRiskAction(ctx, db.RecordRiskActionParams{
 			Entity: p.Entity, Instrument: p.Instrument, Revision: p.Revision, PreviousControl: p.ControlID, Actor: actor,
+			ConfigRevision: p.ConfigRevision, RouteBlocked: p.RouteBlocked,
 			AtUs: at.UnixMicro(), Reason: "STOP_RESTORED", Detail: detail, ExcessUs: optionalMicros(p.ExcessSince), WakeUs: at.UnixMicro(),
 		}))
 	})

@@ -52,6 +52,7 @@ type Decision struct {
 	Reason                              string
 	BlockBuy, BlockSell                 bool // desk base directions; reverse for customer sides
 	StopLatched, Alarm, BandFallback    bool
+	RouteBlocked                        bool
 }
 
 var one, _ = amount.Parse("1", 0)
@@ -228,6 +229,13 @@ func (d *Decision) route(in Input, priced bool) {
 // Decide is a deterministic projection. New reservations require locking and
 // re-evaluating this snapshot, including all unconfirmed orders, in one transaction.
 func Decide(in Input) (Decision, error) {
+	return Resolve(in, nil)
+}
+
+// Resolve runs the final executable-route check before recording a decision.
+// A pricing-only call must never clear a failed emergency execution just
+// because the public book has a qualifying price.
+func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 	p := in.Position
 	if !p.Valid() || !instant(in.At) || in.At.Before(p.ExcessSince) || !bounded(in.Bid, in.Ask, in.USDPerQuote, in.Quantity, in.Threshold, in.Pending.Buy, in.Pending.Sell) ||
 		in.USDPerQuote.Sign() <= 0 || in.OtherUSD.Sign() < 0 || in.Quantity.Sign() < 0 || in.Pending.Buy.Sign() < 0 || in.Pending.Sell.Sign() < 0 {
@@ -239,8 +247,8 @@ func Decide(in Input) (Decision, error) {
 		}
 	}
 	c, fallback, err := in.Config.validate(in.USDPerBase)
-	if err != nil {
-		return Decision{}, err
+	if err != nil || c.Revision < p.ConfigRevision {
+		return Decision{}, ErrPolicy
 	}
 	d := Decision{Key: p.Key, Revision: p.Revision, ConfigRevision: c.Revision, At: in.At, Net: p.Net, Pending: in.Pending, Mode: Hold, StopLatched: p.Stopped, BandFallback: fallback, Alarm: fallback}
 	l := c.Long
@@ -257,5 +265,22 @@ func Decide(in Input) (Decision, error) {
 	}
 	d.target(p, c, l.Band)
 	d.route(in, markErr == nil)
+	// A genuine reduction can remove the entire expired/excess quantity.
+	// Pending, stale or halted paths alone do not prove resolution.
+	d.RouteBlocked = p.RouteBlocked && d.Net.Sign() != 0 && d.Reason != "IN_BAND"
+	if d.Sendable.Sign() != 0 && executable != nil {
+		failed := !executable(d)
+		d.RouteBlocked = failed && (d.Mode == Forced || d.Mode == Stop || d.Mode == Expired || d.RouteBlocked)
+		if failed {
+			d.Sendable, d.Reason = amount.Decimal{}, "NO_EXECUTABLE_ROUTE"
+		}
+	}
+	if d.RouteBlocked {
+		d.Alarm = true
+		d.blockIncrease()
+		if d.Sendable.Sign() != 0 {
+			d.Sendable, d.Reason = amount.Decimal{}, "NO_EXECUTABLE_ROUTE"
+		}
+	}
 	return d, nil
 }

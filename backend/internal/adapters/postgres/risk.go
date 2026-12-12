@@ -37,7 +37,8 @@ func saveLots(lots []risk.Lot) []byte {
 	return data
 }
 func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error) {
-	p := risk.Position{Key: k, Revision: row.Revision, ControlID: row.ControlID, Stopped: row.Stopped}
+	p := risk.Position{Key: k, Revision: row.Revision, ControlID: row.ControlID, Stopped: row.Stopped,
+		ConfigRevision: row.ConfigRevision, RouteBlocked: row.RouteBlocked}
 	if row.ExcessUs != 0 {
 		p.ExcessSince = time.UnixMicro(row.ExcessUs).UTC()
 	}

@@ -8,6 +8,8 @@ def probe(package, file, before, after, test):
 
 if __name__ == "__main__":
     db = "internal/gen/db"
+    probe("internal/adapters/postgres", "risk_control.go", "ConfigRevision: p.ConfigRevision,", "ConfigRevision: 1,", "TestRiskStopAndApproval")
+    probe("internal/adapters/postgres", "risk_control.go", "RouteBlocked: d.RouteBlocked,", "RouteBlocked: false,", "TestHedgeBlockedAtDeadline")
     pg = "internal/adapters/postgres"
     probe(pg, "execution.go", "t.Side == venue.Buy, t.Quantity",
           "t.Side == venue.Sell, t.Quantity", "TestG0Capacity")

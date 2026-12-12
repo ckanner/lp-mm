@@ -222,3 +222,49 @@ func TestInvalidEvidence(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestRouteBlockSurvivesQuote(t *testing.T) {
+	reduced := fixture(open(t, "0.01", "-1"))
+	reduced.Position.RouteBlocked = true
+	if d, err := risk.Decide(reduced); err != nil || d.RouteBlocked || d.Alarm || d.Reason != "IN_BAND" {
+		t.Fatal("reduction left no overdue quantity", d, err)
+	}
+	for _, tc := range []struct {
+		mode  risk.Mode
+		after time.Duration
+		stop  bool
+	}{
+		{risk.Normal, 0, false}, {risk.Forced, 10 * time.Second, false}, {risk.Expired, time.Minute, false}, {risk.Stop, 0, true},
+	} {
+		in := fixture(open(t, "0.35", "-35"))
+		in.Position.ExcessSince = at
+		if tc.mode == risk.Expired {
+			in.Config.MaxExcess = time.Hour
+		}
+		in.At = at.Add(tc.after)
+		in.Position.Stopped = tc.stop
+		d, err := risk.Resolve(in, func(d risk.Decision) bool {
+			if d.Mode != tc.mode || d.Reason != "ELIGIBLE" {
+				t.Fatal(tc.mode, d)
+			}
+			return false
+		})
+		urgent := tc.mode != risk.Normal
+		if err != nil || d.Sendable.Sign() != 0 || d.RouteBlocked != urgent || d.Alarm != urgent || d.BlockBuy != urgent || d.BlockSell != tc.stop || d.Reason != "NO_EXECUTABLE_ROUTE" {
+			t.Fatal(d, err)
+		}
+		in.Position.RouteBlocked = d.RouteBlocked
+		preview, err := risk.Decide(in)
+		if err != nil || preview.Allows(n("0.01")) == urgent || urgent && preview.Reason != "NO_EXECUTABLE_ROUTE" {
+			t.Fatal("preview", preview, err)
+		}
+		restored, err := risk.Resolve(in, func(risk.Decision) bool { return true })
+		if err != nil || restored.RouteBlocked || restored.Reason != "ELIGIBLE" || restored.StopLatched != tc.stop {
+			t.Fatal(restored, err)
+		}
+		in.Position.ConfigRevision = in.Config.Revision + 1
+		if _, err = risk.Decide(in); !errors.Is(err, risk.ErrPolicy) {
+			t.Fatal("downgrade", err)
+		}
+	}
+}

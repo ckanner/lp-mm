@@ -153,29 +153,28 @@ nextRoute:
 	return offers, nil
 }
 
-func (f *Facts) hedgeInputs(ctx context.Context, r HedgeRequest, p risk.Position, excluding int64) (risk.Decision, []hedge.Offer, error) {
+func (f *Facts) hedgeInputs(ctx context.Context, r HedgeRequest, p risk.Position, excluding int64, check func(risk.Decision, []hedge.Offer) bool) (risk.Decision, error) {
 	var zero risk.Decision
 	pending, err := f.pendingHedges(ctx, p.Key, excluding)
 	if err != nil {
-		return zero, nil, err
+		return zero, err
 	}
 	routes, err := f.lockHedgeRoutes(ctx, p.Key, r.Routes)
 	if err != nil {
-		return zero, nil, err
+		return zero, err
 	}
 	us, err := f.q.HedgeClock(ctx)
 	if err != nil {
-		return zero, nil, err
+		return zero, err
 	}
 	offers, err := f.offers(ctx, p.Key, routes, us, excluding)
 	if err != nil {
-		return zero, nil, err
+		return zero, err
 	}
 	in := r.Risk
 	in.Position, in.Pending, in.At = p, pending, time.UnixMicro(us).UTC()
 	in.VenueAvailable = in.VenueAvailable && len(offers) > 0
-	d, err := f.EvaluateRisk(ctx, in, r.Marks)
-	return d, offers, err
+	return f.evaluateRisk(ctx, in, r.Marks, func(d risk.Decision) bool { return check(d, offers) })
 }
 
 func (f *Facts) saveHedge(ctx context.Context, p hedge.Plan, action int64) (Result, error) {
@@ -215,18 +214,21 @@ func (f *Facts) ReserveHedge(ctx context.Context, r HedgeRequest) (HedgeResult, 
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return replay(id, err)
 		}
-		d, offers, err := f.hedgeInputs(ctx, r, p, 0)
+		var plan hedge.Plan
+		d, err := f.hedgeInputs(ctx, r, p, 0, func(d risk.Decision, offers []hedge.Offer) bool {
+			candidate, err := hedge.Pick(i, d, r.Risk.Config.Minimum, offers)
+			plan = candidate
+			return err == nil
+		})
 		if err != nil {
 			return Result{}, err
 		}
 		out.Decision, out.Reason = d, d.Reason
+		if d.Reason == "NO_EXECUTABLE_ROUTE" {
+			return Result{}, f.q.SaveHedgeBlock(ctx, db.SaveHedgeBlockParams{ActionID: d.ControlID, EntityID: i.Entity, Instrument: i.Instrument, TriggerRef: i.Trigger, Reason: out.Reason})
+		}
 		if d.Sendable.Sign() == 0 {
 			return Result{}, nil
-		}
-		plan, err := hedge.Pick(i, d, r.Risk.Config.Minimum, offers)
-		if err != nil {
-			out.Reason = "NO_EXECUTABLE_ROUTE"
-			return Result{}, f.q.SaveHedgeBlock(ctx, db.SaveHedgeBlockParams{ActionID: d.ControlID, EntityID: i.Entity, Instrument: i.Instrument, TriggerRef: i.Trigger, Reason: out.Reason})
 		}
 		return f.saveHedge(ctx, plan, d.ControlID)
 	})

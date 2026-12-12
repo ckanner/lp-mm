@@ -55,7 +55,7 @@ var sampleTime = time.Unix(1234, 0).UTC()
 
 func mockRisk(t *testing.T, names ...string) *riskTx {
 	t.Helper()
-	tx := &riskTx{fakeTx: &fakeTx{t: t}, position: []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0)}}
+	tx := &riskTx{fakeTx: &fakeTx{t: t}, position: []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0), int64(0), false}}
 	for _, name := range names {
 		tx.steps = append(tx.steps, step{name, 17, nil})
 	}
@@ -63,7 +63,7 @@ func mockRisk(t *testing.T, names ...string) *riskTx {
 }
 func (tx *riskTx) seed(t *testing.T) {
 	lots := []risk.Lot{{EventID: 4, Quantity: decimalValue(t, "1"), OpenedAt: sampleTime, DueAt: sampleTime.Add(time.Second)}}
-	tx.position = []any{int64(1), "1", "100", "100", "0", saveLots(lots), false, int64(4), sampleTime.UnixMicro()}
+	tx.position = []any{int64(1), "1", "100", "100", "0", saveLots(lots), false, int64(4), sampleTime.UnixMicro(), int64(1), false}
 }
 func (tx *riskTx) failed(step int, err error) {
 	tx.steps[step].err = err

@@ -216,3 +216,41 @@ func TestHedgeLedgerAuthority(t *testing.T) {
 		t.Fatal(out, got)
 	}
 }
+
+func TestHedgeBlockedAtDeadline(t *testing.T) {
+	d, _ := hedgeSchema(t)
+	ctx := t.Context()
+	stockFixture(t, d, "5")
+	x := riskFill(t, btcRisk, 923, "-0.08", "100", 0)
+	apply(ctx, d.a, riskPost(x)).check(t, nil, false)
+	r := hedgeRequest(t, d, btcRisk)
+	var out postgres.HedgeResult
+	requireOK(t, apply(ctx, d.a, reserveHedge(r, &out)).err)
+	got := out.Decision
+	if out.ID != 0 || got.Mode != risk.Expired || got.Reason != "NO_EXECUTABLE_ROUTE" || !got.Alarm || got.Sendable.Sign() != 0 || got.Allows(units(t, "0.01").Neg()) || !got.Allows(units(t, "0.01")) {
+		t.Fatalf("expired short must reject added exposure when stock is insufficient: %+v", got)
+	}
+	expect(t, d.b, `(SELECT count(*)=1 FROM hedge_blocks b JOIN risk_actions a ON a.id=b.action_id
+ JOIN positions p ON p.control_id=a.id WHERE a.reason=b.reason AND p.reason=a.reason
+ AND a.detail->>'sendable'='0' AND a.detail @> '{"alarm":true,"block_buy":false,"block_sell":true}'::jsonb)
+ AND NOT EXISTS(SELECT FROM hedge_plans) AND NOT EXISTS(SELECT FROM hedge_holds)`)
+	p := riskCheck(t, d.b, btcRisk, "-0.08", "100", "0")
+	in := r.Risk
+	in.Position, in.At = p, got.At
+	if again, err := risk.Decide(in); err != nil || again.Allows(units(t, "0.01").Neg()) {
+		t.Fatal("a quote check alone cleared the execution block", again, err)
+	}
+	// New verified inventory allows a real plan to replace the failed attempt.
+	j := postgres.Journal{Entity: "issuer", Kind: "CAPITAL", Reference: "refill", Purpose: "fixture", Actor: "operator", Lines: []postgres.Entry{
+		{Account: "inventory", Currency: "USDT", Side: "D", Amount: "25"}, {Account: "capital", Currency: "USDT", Side: "C", Amount: "25"}}}
+	apply(ctx, d.b, post(j)).check(t, nil, false)
+	var now time.Time
+	requireOK(t, d.b.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now))
+	s := postgres.Stock{Entity: "issuer", Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "USDT", Available: units(t, "30"), Observed: now, Expires: now.Add(time.Minute)}
+	apply(ctx, d.b, stockChange(s, 1)).check(t, nil, false)
+	apply(ctx, d.b, reserveHedge(r, &out)).check(t, nil, false)
+	if out.ID == 0 || out.Reason != "ELIGIBLE" || out.Decision.BlockSell || out.Decision.Alarm {
+		t.Fatal("replan", out)
+	}
+	expect(t, d.a, "(SELECT count(*)=1 FROM hedge_plans) AND (SELECT count(*)=1 FROM hedge_blocks)")
+}

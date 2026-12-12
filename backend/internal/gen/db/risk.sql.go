@@ -68,7 +68,7 @@ func (q *Queries) LockRiskBook(ctx context.Context, entityID string) error {
 }
 
 const lockRiskPosition = `-- name: LockRiskPosition :one
-SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us
+SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked
 FROM positions WHERE entity_id=$1 AND instrument=$2 FOR UPDATE
 `
 
@@ -78,15 +78,17 @@ type LockRiskPositionParams struct {
 }
 
 type LockRiskPositionRow struct {
-	Revision  int64
-	Net       string
-	Average   string
-	OpenCost  string
-	Realized  string
-	Lots      []byte
-	Stopped   bool
-	ControlID int64
-	ExcessUs  int64
+	Revision       int64
+	Net            string
+	Average        string
+	OpenCost       string
+	Realized       string
+	Lots           []byte
+	Stopped        bool
+	ControlID      int64
+	ExcessUs       int64
+	ConfigRevision int64
+	RouteBlocked   bool
 }
 
 func (q *Queries) LockRiskPosition(ctx context.Context, arg LockRiskPositionParams) (LockRiskPositionRow, error) {
@@ -102,6 +104,8 @@ func (q *Queries) LockRiskPosition(ctx context.Context, arg LockRiskPositionPara
 		&i.Stopped,
 		&i.ControlID,
 		&i.ExcessUs,
+		&i.ConfigRevision,
+		&i.RouteBlocked,
 	)
 	return i, err
 }
@@ -144,22 +148,25 @@ func (q *Queries) OtherRiskPositions(ctx context.Context, arg OtherRiskPositions
 const recordRiskAction = `-- name: RecordRiskAction :one
 WITH action AS (
  INSERT INTO risk_actions(entity_id,instrument,revision,config_revision,reason,actor,at_us,detail)
- VALUES($5,$6,$7,$8,
-        $9,$10,$11,$12)
+ VALUES($6,$7,$8,$9,
+        $10,$11,$12,$13)
  RETURNING id, entity_id, instrument, revision, config_revision, reason, actor, at_us, recorded_at, detail
 )
 UPDATE positions p SET stopped=$1,control_id=a.id,reason=a.reason,
-       excess_us=$2,wake_us=$3
+       config_revision=a.config_revision,route_blocked=$2,
+       excess_us=$3,wake_us=$4
 FROM action a
 WHERE p.entity_id=a.entity_id AND p.instrument=a.instrument AND p.revision=a.revision
- AND p.control_id=$4
+ AND p.control_id=$5
+ AND p.config_revision<=a.config_revision
  AND NOT EXISTS(SELECT FROM risk_actions before_action WHERE before_action.id=p.control_id AND
-     (before_action.at_us>a.at_us OR (a.config_revision>0 AND before_action.config_revision>a.config_revision)))
+     before_action.at_us>a.at_us)
 RETURNING p.control_id
 `
 
 type RecordRiskActionParams struct {
 	Stopped         bool
+	RouteBlocked    bool
 	ExcessUs        int64
 	WakeUs          int64
 	PreviousControl int64
@@ -176,6 +183,7 @@ type RecordRiskActionParams struct {
 func (q *Queries) RecordRiskAction(ctx context.Context, arg RecordRiskActionParams) (int64, error) {
 	row := q.db.QueryRow(ctx, recordRiskAction,
 		arg.Stopped,
+		arg.RouteBlocked,
 		arg.ExcessUs,
 		arg.WakeUs,
 		arg.PreviousControl,
@@ -326,6 +334,7 @@ WITH next_leg AS (
  RETURNING entity_id, instrument, revision, event_id, quantity, price, counter_value, fee, fee_currency, window_revision, long_us, short_us, net, average, open_cost, realized
 )
 UPDATE positions p SET revision=l.revision,net=l.net,average=l.average,open_cost=l.open_cost,realized=l.realized,
+    route_blocked=(p.route_blocked AND sign(p.net)=sign(l.net)),
     lots=$1,excess_us=$2,wake_us=$3,reason='RECALCULATE'
 FROM next_leg l
 WHERE p.entity_id=l.entity_id AND p.instrument=l.instrument AND p.revision=l.revision-1

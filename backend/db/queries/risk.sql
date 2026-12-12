@@ -8,7 +8,7 @@ SELECT entity_id FROM risk_books WHERE entity_id=$1 FOR UPDATE;
 INSERT INTO positions(entity_id,instrument) VALUES($1,$2) ON CONFLICT DO NOTHING;
 
 -- name: LockRiskPosition :one
-SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us
+SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked
 FROM positions WHERE entity_id=$1 AND instrument=$2 FOR UPDATE;
 
 -- name: AddRiskEvent :one
@@ -29,6 +29,7 @@ WITH next_leg AS (
  RETURNING *
 )
 UPDATE positions p SET revision=l.revision,net=l.net,average=l.average,open_cost=l.open_cost,realized=l.realized,
+    route_blocked=(p.route_blocked AND sign(p.net)=sign(l.net)),
     lots=sqlc.arg(lots),excess_us=sqlc.arg(excess_us),wake_us=sqlc.arg(wake_us),reason='RECALCULATE'
 FROM next_leg l
 WHERE p.entity_id=l.entity_id AND p.instrument=l.instrument AND p.revision=l.revision-1
@@ -46,12 +47,14 @@ WITH action AS (
  RETURNING *
 )
 UPDATE positions p SET stopped=sqlc.arg(stopped),control_id=a.id,reason=a.reason,
+       config_revision=a.config_revision,route_blocked=sqlc.arg(route_blocked),
        excess_us=sqlc.arg(excess_us),wake_us=sqlc.arg(wake_us)
 FROM action a
 WHERE p.entity_id=a.entity_id AND p.instrument=a.instrument AND p.revision=a.revision
  AND p.control_id=sqlc.arg(previous_control)
+ AND p.config_revision<=a.config_revision
  AND NOT EXISTS(SELECT FROM risk_actions before_action WHERE before_action.id=p.control_id AND
-     (before_action.at_us>a.at_us OR (a.config_revision>0 AND before_action.config_revision>a.config_revision)))
+     before_action.at_us>a.at_us)
 RETURNING p.control_id;
 
 -- name: RiskDue :many

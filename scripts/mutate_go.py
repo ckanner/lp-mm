@@ -41,6 +41,9 @@ def detect(package, file, old, new, test, *, suite=None):
 if __name__ == "__main__":
     for case in AMOUNT:
         detect("internal/domain/amount", *case)
+    detect("internal/domain/risk", "decision.go", "d.Mode == Forced || d.Mode == Stop || d.Mode == Expired || d.RouteBlocked",
+           "d.Mode == Stop || d.RouteBlocked", "TestRouteBlockSurvivesQuote")
+    detect("internal/domain/risk", "decision.go", "c.Revision < p.ConfigRevision", "false", "TestRouteBlockSurvivesQuote")
     detect("internal/adapters/wire", "trading.go", "limit.Cmp(last) <= 0", "limit.Cmp(last) < 0", "TestQuoteBands")
     simulator = "internal/adapters/simvenue"
     detect(simulator, "match.go", "if !s.fits(o, target) {", "if false && !s.fits(o, target) {",
