@@ -81,7 +81,9 @@ export function verifyTerms(order: Terms, id: string) {
     if (order.state === "CLOSED") wire.requireShape(open === 0n);
   }
   distinct(order.sources.map((item) => item.id));
-  distinct(order.allocations.map((item) => item.operationId));
+  // A historical display ID can repeat across actors. Each assignment has
+  // its own journal, unique within the authenticated entity.
+  distinct(order.allocations.map((item) => item.journal));
   const sources = new Map(order.sources.map((row) => [row.id, row]));
   const allocated = new Set<string>();
   for (const item of order.allocations) {
@@ -130,7 +132,7 @@ function markTerms(row: Terms, history: readonly PageMark<string>[]): PageMark<s
       row.cashVersion,
       row.state,
     ]),
-    ids: row.allocations.map((item) => item.operationId),
+    ids: row.allocations.map((item) => item.journal),
     groups,
   };
 }
@@ -272,7 +274,7 @@ function Allocate({
       {order.allocations
         .filter((item) => item.source === row.id)
         .map((entry) => (
-          <div className="live-note" key={entry.operationId}>
+          <div className="live-note" key={entry.journal}>
             <b>已核销 {money(entry.amount, row.asset)}</b>
             <p>
               {entry.journal}　·　操作号 {entry.operationId}

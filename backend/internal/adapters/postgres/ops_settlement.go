@@ -196,10 +196,17 @@ func (f *Facts) fitAllocationReceipt(ctx context.Context, s ops.Operator, row db
 	}
 	raw, _ := json.Marshal(r)
 	if len(raw) <= 64<<10 && o.NextCursor == "" {
+		// Display IDs were scoped by actor in older receipts. Never select
+		// one of several homonyms based on presentation order.
+		matches, linked := 0, false
 		for _, a := range o.Allocations {
-			if a.OperationID == r.OperationID && slices.ContainsFunc(o.Sources, func(src ops.Source) bool { return src.ID == a.Source }) {
-				return nil
+			if a.OperationID == r.OperationID {
+				matches++
+				linked = slices.ContainsFunc(o.Sources, func(src ops.Source) bool { return src.ID == a.Source })
 			}
+		}
+		if matches == 1 && linked {
+			return nil
 		}
 	}
 	// Restore just the immutable assignment under the original authorization

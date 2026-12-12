@@ -104,6 +104,21 @@ test("收付翻页发生版本冲突时明确重读首页，不重试旧游标�
     null,
   ]);
 });
+test("核销凭证区分重名操作号，页内和跨页均可读取", async () => {
+  const client = office();
+  const duplicateLabel = { ...claim, operationId: "same" };
+  const next = second.allocations.map((item) => ({ ...item, operationId: "same" }));
+  client.request
+    .mockResolvedValueOnce(reply({ ...first, allocations: [duplicateLabel] }))
+    .mockResolvedValueOnce(reply(capacity))
+    .mockResolvedValueOnce(reply({ ...second, allocations: next }))
+    .mockResolvedValueOnce(reply(capacity));
+  start(client);
+  await hit("下一页");
+  await screen.findByText(/J-11.*操作号 same/);
+  expect(screen.getByText(/J-10.*操作号 same/)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 test("同一核销号不可跨页重复，不接受不同截点、版本或履约状态的下一页", async () => {
   for (const changed of [
     { asOf: core.obligation.asOf },
@@ -112,6 +127,7 @@ test("同一核销号不可跨页重复，不接受不同截点、版本或履�
     { cashVersion: "99" },
     { state: "REVIEW" },
     { allocations: [claim] },
+    { allocations: [{ ...claim, operationId: "other" }] },
   ]) {
     const client = office();
     client.request
@@ -154,8 +170,13 @@ test("履约正常页面要求核销逐笔同源、编号唯一、金额精度�
     expect(() => check(current)).toThrow();
   for (const allocations of [
     [entry, entry],
+    [entry, { ...entry, operationId: "other" }],
     [{ ...entry, source: "wrong" }],
-    Array.from({ length: 30 }, (_, index) => ({ ...claim, operationId: `A-${index}` })),
+    Array.from({ length: 30 }, (_, index) => ({
+      ...claim,
+      operationId: `A-${index}`,
+      journal: `J-${index + 1}`,
+    })),
   ])
     expect(() => check({ ...first, allocations })).toThrow();
   expect(() =>

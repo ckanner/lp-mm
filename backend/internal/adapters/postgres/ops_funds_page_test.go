@@ -98,7 +98,8 @@ func TestFundsArchivedReceipt(t *testing.T) {
 	s := opAdmin()
 	q := ops.Query{Resource: "operations", ID: "paid"}
 	assigned := ops.Assigned{OperationID: "paid", Source: "event", Journal: "J-89", Amount: "1"}
-	history := slices.Repeat([]ops.Assigned{assigned}, 1000)
+	history := slices.Repeat([]ops.Assigned{{OperationID: "unrelated", Source: "unrelated", Journal: "J-70", Amount: "2"}}, 1000)
+	history[999] = assigned
 	o := ops.Obligation{ID: "S-1", Party: "client", Version: "3", AsOf: opStamp(orderUS), Sources: []ops.Source{{ID: "event", Remaining: "3"}, {ID: "unrelated"}}, Allocations: history, NextCursor: "old"}
 	r := ops.Receipt{OperationID: "paid", Audit: &ops.Audit{Actor: s.Actor, Kind: "SETTLEMENT_ALLOCATE", ResourceID: "S-1", Version: "3", OperationID: "paid"}, Current: o}
 	step := func() sqlStep {
@@ -126,6 +127,11 @@ func TestFundsArchivedReceipt(t *testing.T) {
 	for _, source := range []string{"event", "not-saved"} {
 		o.Sources[0].ID = source
 		o.Allocations, o.NextCursor = history, ""
+		r.Current = o
+		opSuccess(t, []sqlStep{step(), lookup}, read)
+		// Two old actor-scoped actions can have the same display ID.
+		// Resolve the archived assignment using its actor and revision.
+		o.Allocations = []ops.Assigned{assigned, {OperationID: "paid", Journal: "J-88", Source: "unrelated", Amount: "2"}}
 		r.Current = o
 		opSuccess(t, []sqlStep{step(), lookup}, read)
 		// A small first page may lack either or both sides of this link.
