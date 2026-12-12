@@ -12,7 +12,7 @@ export type Options = Readonly<{
 export class SignInRequired extends Error {}
 export class RateLimited extends Error {}
 
-async function bounded(response: Response) {
+async function bounded(response: Response, forExport: boolean) {
   const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (!response.body || !type) throw new Error("响应内容不完整");
   const reader = response.body.getReader();
@@ -24,7 +24,7 @@ async function bounded(response: Response) {
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > 65536) throw new Error("响应过大");
+      if (bytes > 65536 && (!forExport || bytes > 12 * 1024 * 1024)) throw new Error("响应过大");
       result += decoder.decode(chunk.value, { stream: true });
     }
     return { type, body: result + decoder.decode() };
@@ -71,7 +71,10 @@ export async function send(
   });
   if (response.status === 401 || response.status === 403) throw new SignInRequired();
   if (response.status === 204) return { status: 204, body: "" };
-  const { type, body } = await bounded(response);
+  const { type, body } = await bounded(
+    response,
+    area === "ops" && path === "/balances/export" && write && !query && response.status === 200,
+  );
   if (type !== (input.csv && response.status === 200 ? "text/csv" : "application/json"))
     throw new Error("响应类型不符");
   return { status: response.status, body };

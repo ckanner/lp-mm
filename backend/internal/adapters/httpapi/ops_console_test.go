@@ -78,10 +78,14 @@ func TestOpsListener(t *testing.T) {
 	if err != nil || json.Unmarshal(policyRaw, &examples) != nil {
 		t.Fatal("policy fixtures")
 	}
+	finance, err := os.ReadFile("../../../../web/test/fixtures/finance-commands.json")
+	if err != nil || json.Unmarshal(finance, &examples) != nil {
+		t.Fatal("finance fixtures")
+	}
 	for _, route := range consoleRoutes {
 		path := strings.ReplaceAll(route.path, ":id", "B-301")
 		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
-		for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
+		for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"tab!", "tab=balances"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
 			if strings.Contains(route.parameters, pair[0]) {
 				path += "?" + pair[1]
 			}
@@ -125,7 +129,30 @@ func TestOpsListener(t *testing.T) {
 	if in.Query.Kind != "CEX" || in.Query.Search != "desk" {
 		t.Fatal(in)
 	}
+	call("GET", "/ops/v1/journals?referenceType=CLIENT_ORDER&reference=X&party=alpha&ledgerKey=a&limit=200", "", 200)
+	if in.Query.ReferenceType != "CLIENT_ORDER" || in.Query.Reference != "X" || in.Query.Party != "alpha" || in.Query.LedgerKey != "a" || in.Query.Limit != 200 {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/balances?tab=balances&category=FEE&limit=150", "", 200)
+	if in.Query.Tab != "balances" || in.Query.BookCategory != "FEE" || in.Query.Limit != 150 {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/balances?tab=settlement&party=alpha&venue=demo", "", 200)
+	if in.Query.Party != "alpha" || in.Query.Venue != "demo" {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/reconciliations/B-301/board?layer=EXTERNAL&view=issues&asset=USD", "", 200)
+	if in.Query.ID != "B-301" || in.Query.View != "issues" || in.Query.Layer != "EXTERNAL" || in.Query.Asset != "USD" {
+		t.Fatal(in)
+	}
 	start := calls
+	call("GET", "/ops/v1/journals?limit=201", "", 400)
+	call("GET", "/ops/v1/balances?limit=3", "", 400)
+	call("GET", "/ops/v1/journals/J-1?party=client", "", 400)
+	call("GET", "/ops/v1/reconciliations/B-301/board?limit=101", "", 400)
+	call("POST", "/ops/v1/reconciliations/B-302/banks", string(examples["bankEntry"]), 400)
+	call("POST", "/ops/v1/reconciliations/B-302/verifications", string(examples["verification"]), 400)
+	call("POST", "/ops/v1/balances/export", strings.Replace(string(examples["balanceExport"]), "{", `{"limit":100,`, 1), 400)
 	call("POST", "/ops/v1/externals", strings.Replace(string(examples["externalChange"]), "{", `{"bank":null,`, 1), 400)
 	call("POST", "/ops/v1/externals", `{"id":"x","name":"bad","bank":{"phone":true}}`, 400)
 	call("GET", "/ops/v1/accounts/preview?role=FEE&owner=issuer", "", 400)

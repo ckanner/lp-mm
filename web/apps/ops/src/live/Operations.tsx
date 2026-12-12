@@ -2,6 +2,7 @@ import type { Access } from "@lpmm/session/identity";
 import { BusinessTime } from "@lpmm/ui/BusinessTime";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BankResult, watchPrivacy } from "./BankResult";
+import { downloadOnce } from "./bookActions";
 import { useCalendar } from "./business";
 import { Emergency } from "./Emergency";
 import {
@@ -109,6 +110,14 @@ function Workspace({ access }: { access: Access }) {
           ? undefined
           : destination(routes, outcome.pointer, command, outcome.resource),
       );
+      if (outcome.kind === "saved" && outcome.download) {
+        try {
+          downloadOnce(outcome.download);
+        } catch {
+          outcome.message = "已核实导出记录，但未能启动下载。请核对浏览器设置。";
+        }
+        delete outcome.download;
+      }
       update(outcome);
     } catch {
       update("damaged");
@@ -258,7 +267,9 @@ function Page({
         <h1>{info.label}</h1>
         <p>{info.guide}</p>
       </div>
-      {info.group === "funds" && <p className="ops-effect">只登记已发生的收付，提交后不会转钱。</p>}
+      {info.group === "funds" && id !== "balances" && id !== "journals" && (
+        <p className="ops-effect">只登记已发生的收付，提交后不会转钱。</p>
+      )}
       {origin && (
         <aside className="live-read ops-notice">
           <span>

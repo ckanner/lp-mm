@@ -83,9 +83,9 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 	users := map[id.Role]any{}
 	for _, p := range profiles {
 		if p.Surface() == id.Operations {
-			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ", "CHECKS_READ")
+			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ", "CHECKS_READ", "BALANCE_READ", "JOURNAL_READ")
 			if p.Role == id.Operator {
-				p.Grants = append(p.Grants, "STAFF_ADMIN", "RULE_MANAGE", "HALT", "RESUME_RISK", "RESUME_SENDING", ops.ResourceID("issuer", "SHORT_BAND", "", "", "BTC/USDT"), "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE")
+				p.Grants = append(p.Grants, "STAFF_ADMIN", "RULE_MANAGE", "HALT", "RESUME_RISK", "RESUME_SENDING", ops.ResourceID("issuer", "SHORT_BAND", "", "", "BTC/USDT"), "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE", "BALANCE_EXPORT", "RECON_BANK", "RECON_VERIFY")
 			}
 		}
 		f := authFixture{database: d, request: id.Request{Surface: id.Operations, Organization: "issuer", RequestID: rand.Text(), Address: "127.0.0.1"}}
@@ -313,7 +313,7 @@ func TestConnectedDesk(t *testing.T) {
 	// Exercise the exact combined migration set, not a subset per feature.
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
-	if len(paths) < 30 || filepath.Base(paths[0]) != "00001_facts.sql" {
+	if len(paths) < 32 || filepath.Base(paths[0]) != "00001_facts.sql" {
 		t.Fatal("migration set incomplete")
 	}
 	for _, p := range paths[1:] {
@@ -323,6 +323,7 @@ func TestConnectedDesk(t *testing.T) {
 	cert := connectedCertificate(t, dir)
 	vault := connectedUsers(t, d, dir)
 	inputs := connectedInputs(t, d)
+	boardCapture(t, d, "connected-cut")
 	trading, control, ops := connectedStore(t, d), connectedStore(t, d), connectedDirectory(t, d)
 	app := postgres.Desk{Trading: trading, Control: control, Snapshot: func(entity string) desk.Inputs {
 		if entity != "issuer" {
@@ -372,6 +373,8 @@ func TestConnectedDesk(t *testing.T) {
  AND (SELECT enabled AND revision=2 FROM access_users WHERE principal='assistant1')
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='STAFF_ADMIN')
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='RULE_MANAGE')
+ AND (SELECT count(*)=1 FROM ops_commands WHERE action='BALANCE_EXPORT')
+ AND (SELECT count(*)=1 FROM ops_book_exports WHERE row_count>0 AND filters->>'tab'='balances')
  AND EXISTS(SELECT FROM ops_policy_versions WHERE revision=3 AND profile#>>'{Limits,0,ShortBand}'='0.1')
  AND (SELECT count(*) FROM execution_acks WHERE node_id='spot-1')=1`)
 }

@@ -1,12 +1,17 @@
 import { type Section, sections } from "@lpmm/operations/configuration";
 import type { Access } from "@lpmm/session/identity";
 import type { Pointer } from "@lpmm/session/pending";
+import { bookAccess } from "./books";
 import { policyAccess } from "./policy";
 import type { Context } from "./Remote";
+import { boardAccess } from "./reconChecks";
 import { keyOf, whole } from "./registry";
 import { authorized, type Command, managed } from "./transactions";
 
 export const tools = {
+  reconboard: "分层对账",
+  journals: "流水与追踪",
+  balances: "余额与待结算",
   rules: "开关和参数",
   activePairs: "在用币对",
   venues: "场所状态",
@@ -44,7 +49,8 @@ export const ruleSections = {
 };
 export type Origin = {
   ruleSection?: keyof typeof ruleSections | undefined;
-  via: "checkup" | "guides" | "activePairs" | "venues";
+  via: "checkup" | "guides" | "activePairs" | "venues" | "balances" | "journals" | "reconboard";
+  ledger?: { ledgerKey: string; currency: string };
   label: string;
   returnTarget: string;
   party?: string | undefined;
@@ -77,6 +83,7 @@ export function menu(access: Access) {
   if (authorized(access, "EXTERNAL_READ")) routes.push({ section: "positions", tool: "review" });
   if (authorized(access, "CASH_READ")) routes.push({ section: "positions", tool: "cash" });
   if (authorized(access, "RECON_READ")) routes.push({ section: "positions", tool: "differences" });
+  if (boardAccess(access)) routes.push({ tool: "reconboard" });
   if (authorized(access, "STAFF_READ")) routes.push({ tool: "staff" });
   if (authorized(access, "AUDIT_READ")) routes.push({ tool: "actions" }, { tool: "changes" });
   if (
@@ -86,6 +93,8 @@ export function menu(access: Access) {
     )
   )
     routes.push({ tool: "checkup" }, { tool: "guides" });
+  if (bookAccess(access, "JOURNAL_READ")) routes.push({ tool: "journals" });
+  if (bookAccess(access, "BALANCE_READ")) routes.push({ tool: "balances" });
   if (authorized(access, "HEALTH_READ")) routes.push({ tool: "health" });
   if (authorized(access, "REGISTRY_READ"))
     routes.push({ tool: "dictionaries" }, { tool: "externals" }, { tool: "accounts" });
@@ -108,6 +117,22 @@ type PageId = ReturnType<typeof pageId>;
 type Info = { group: keyof typeof groups; label: string; guide: string };
 // Display groups never replace the server catalogue section or a pending command key.
 export const pages: Record<PageId, Info> = {
+  reconboard: {
+    group: "reconciliation",
+    label: tools.reconboard,
+    guide:
+      "对账只读，刷新不会改账。差异查清后请到资金运营补登记或冲正。核实只追加处理记录，保留原始差额。",
+  },
+  journals: {
+    group: "funds",
+    label: tools.journals,
+    guide: "按记账动作追溯原订单、申请和关联凭证。核对每种币的借贷合计，错账须引用原动作冲正。",
+  },
+  balances: {
+    group: "funds",
+    label: tools.balances,
+    guide: "账面余额按币种分列。资产为正，负债和权益为负。不同币种不合计。",
+  },
   rules: {
     group: "rules",
     label: tools.rules,
@@ -264,6 +289,9 @@ export function destination(routes: Place[], pointer: Pointer, command?: Command
   let target = resource;
   if (command?.kind === "rule" || command?.kind === "resume" || command?.kind === "restore")
     target = command.row.resourceId;
+  if (command?.kind === "observe" || command?.kind === "explain") target = command.page.batch;
+  if (command?.kind === "correct") target = command.row.id;
+  if (command?.kind === "export") target = command.filter.tab ?? "";
   if (command?.kind === "recipient") target = command.input.id;
   if (command?.kind === "registry") target = keyOf(command);
   if (command?.kind === "staff") target = command.input.principal;

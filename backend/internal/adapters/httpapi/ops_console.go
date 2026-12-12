@@ -17,6 +17,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
@@ -34,6 +35,13 @@ type opsRoute struct {
 }
 
 var consoleRoutes = []opsRoute{
+	{"GET", "/ops/v1/journals", "journals", "kind from until currency ledgerKey party referenceType reference limit cursor", "", "JournalPage"},
+	{"GET", "/ops/v1/journals/:id", "journal", "", "", "BookJournal"},
+	{"GET", "/ops/v1/balances", "balances", "tab! category currency party venue from until limit cursor", "", "BalancePage"},
+	{"GET", "/ops/v1/reconciliations/:id/board", "recon-board", "view layer asset limit cursor", "", "ReconPage"},
+	{"POST", "/ops/v1/balances/export", "", "", "BalanceExport", "ExportReceipt"},
+	{"POST", "/ops/v1/reconciliations/:id/banks", "", "", "BankEntry", "Receipt"},
+	{"POST", "/ops/v1/reconciliations/:id/verifications", "", "", "Verification", "Receipt"},
 	{"GET", "/ops/v1/checkup", "checkup", "section limit cursor", "", "CheckupReport"},
 	{"GET", "/ops/v1/rules", "rules", "id section limit cursor", "", "RulePage"},
 	{"GET", "/ops/v1/active-pairs", "active-pairs", "id limit cursor", "", "ActivePairPage"},
@@ -192,6 +200,24 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		switch k {
 		case "id":
 			q.ID = v
+		case "tab":
+			q.Tab = v
+		case "category":
+			q.BookCategory = v
+		case "ledgerKey":
+			q.LedgerKey = v
+		case "referenceType":
+			q.ReferenceType = v
+		case "reference":
+			q.Reference = v
+		case "venue":
+			q.Venue = v
+		case "asset":
+			q.Asset = v
+		case "view":
+			q.View = v
+		case "layer":
+			q.Layer = v
 		case "ownerKind":
 			q.OwnerKind = v
 		case "status":
@@ -211,7 +237,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		case "subaccount":
 			q.Subaccount = v
 		case "party", "operationId":
-			if route.resource == "recipients" {
+			if route.resource == "recipients" || route.resource == "journals" || route.resource == "balances" {
 				q.Party = v
 				continue
 			}
@@ -237,7 +263,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 			q.Cursor = v
 		case "limit":
 			n, err := strconv.ParseInt(v, 10, 32)
-			if err != nil || n < 1 || n > 100 || strconv.FormatInt(n, 10) != v {
+			if err != nil || n < 1 || n > 200 || n > 100 && route.resource != "journals" && route.resource != "balances" || strconv.FormatInt(n, 10) != v {
 				return ops.Request{}, id.ErrInvalid
 			}
 			q.Limit = int32(n)
@@ -268,6 +294,20 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 }
 func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) {
 	switch kind {
+	case "BalanceExport":
+		return decodeOps[ops.BalanceExport](raw)
+	case "BankEntry":
+		x, e := decodeOps[reconboard.BankEntry](raw)
+		if e != nil || ref == "" || ref != x.Batch {
+			return nil, id.ErrInvalid
+		}
+		return x, nil
+	case "Verification":
+		x, e := decodeOps[reconboard.Verification](raw)
+		if e != nil || ref == "" || ref != x.Batch {
+			return nil, id.ErrInvalid
+		}
+		return x, nil
 	case "RuleChange":
 		return decodeOps[policyboard.Change](raw)
 	case "Halt":

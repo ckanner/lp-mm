@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import type * as api from "../../packages/contracts/src/operations";
 import { button, forbidden, journey, press, response, select, text, wrap } from "./browser";
@@ -117,6 +118,54 @@ function registration(id: (typeof facts)[number], party: string) {
     at: "2025-01-01T00:00:00.123Z",
   };
 }
+async function books(page: Page, admin: boolean) {
+  const journals = await response(page, base + "/journals", "GET", () => press(page, "流水与追踪"));
+  const { items } = await journals.json();
+  const cash = items.find(({ id }: { id: string }) => id.startsWith("J-CASH-"));
+  expect(cash).toBeTruthy();
+  const proof = await response(page, base + "/journals/" + cash.id, "GET", () =>
+    press(page, new RegExp(cash.id + "\\b")),
+  );
+  const journal = await proof.json();
+  expect(journal.id).toBe(cash.id);
+  expect(journal.entries.length).toBeGreaterThanOrEqual(2);
+  await expect(page.getByText(/逐币核对.*合计 0/)).toBeVisible();
+  if (!admin) await expect(button(page, "复核原动作冲正")).toHaveCount(0);
+  const balance = await response(page, base + "/balances", "GET", () =>
+    press(page, "余额与待结算"),
+  );
+  const list = await balance.json();
+  expect(list.items.length).toBeGreaterThan(0);
+  if (admin) {
+    await press(page, "导出 CSV");
+    const [download, result] = await Promise.all([
+      page.waitForEvent("download", { timeout: 10000 }),
+      response(page, base + "/balances/export", "POST", () => press(page, "确认导出")),
+    ]);
+    const { receipt, download: file } = await result.json();
+    const bytes = await readFile(await download.path());
+    expect(download.suggestedFilename()).toBe(file.filename);
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(file.sha256);
+    expect(bytes.toString("base64")).toBe(file.data);
+    expect(receipt.audit.newValue).toBe(file.sha256);
+    expect(file.rows).toBeGreaterThanOrEqual(list.items.length);
+    expect(result.request().postDataJSON().snapshot).toBe(list.snapshot);
+    await expect(page.getByText(/发起下载/)).toBeVisible();
+    await download.delete();
+  } else {
+    await expect(button(page, "导出 CSV")).toHaveCount(0);
+  }
+  await response(page, base + "/reconciliations", "GET", () => press(page, "分层对账"));
+  const batch = await response(page, base + "/reconciliations/B-1/board", "GET", () =>
+    press(page, /B-1\b/),
+  );
+  expect((await batch.json()).batch).toBe("B-1");
+  await response(page, base + "/reconciliations/B-1/board", "GET", () => press(page, "异常清单"));
+  await expect(button(page, "异常清单")).toHaveAttribute("aria-pressed", "true");
+  if (!admin) await expect(button(page, /复核银行观测|补充核实记录/)).toHaveCount(0);
+  await wrap(page, 390);
+}
+
 export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
   const party = fixture.party,
     operation = new Map<string, string>();
@@ -385,6 +434,10 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       await expect(button(page, "复核核销")).toHaveCount(0);
       await wrap(page, 390);
     });
+    await test.step("逐币核对分录、校验 CSV 文件与分层批次", async () => {
+      await books(page, true);
+      expect(count("/balances/export")).toBe(1);
+    });
   });
 }
 
@@ -410,7 +463,8 @@ export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
       await expect(button(page, /payment/)).toBeVisible();
       await expect(button(page, /复核冲正|复核登记/)).toHaveCount(0);
       await response(page, `${base}/reconciliations`, "GET", () => press(page, "对账差异"));
-      await expect(page.getByText(/暂无可见的对账批次/)).toBeVisible();
+      await expect(button(page, /B-1\b/)).toBeVisible();
+      await books(page, false);
       await press(page, "外单核查");
       await expect(page.getByRole("textbox", { name: "外单号" })).toBeVisible();
       await expect(button(page, "复核凭据核查")).toHaveCount(0);

@@ -8,6 +8,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -29,6 +30,8 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 		actor := ops.Scope(g.Session)
 		actor.RequestID, actor.Peer = r.RequestID, r.Address
 		switch input.Command.(type) {
+		case ops.BalanceExport, reconboard.BankEntry, reconboard.Verification:
+			data, err = f.writeFinance(ctx, actor, input.Command)
 		case policyboard.Change, policyboard.Halt, policyboard.Resume, policyboard.Restore:
 			data, err = f.writeBoard(ctx, actor, input.Command)
 		case registry.DictionaryChange, registry.AccountChange, registry.RecipientChange, registry.ExternalChange, registry.Reveal:

@@ -1,3 +1,4 @@
+import { file as verifiedFile } from "@lpmm/contracts/books";
 import * as wire from "@lpmm/contracts/operations";
 import { type Disclosure, disclosure as verifiedNumber } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
@@ -5,13 +6,27 @@ import type { Section } from "@lpmm/operations/configuration";
 import type { Access, Reply } from "@lpmm/session/identity";
 import { type Pointer, pending } from "@lpmm/session/pending";
 import { units } from "@lpmm/ui/Amount";
+import {
+  type Correction,
+  type Download,
+  type ExportCommand,
+  materialize,
+  prepareCorrection,
+  prepareExport,
+  verifyCorrection,
+  verifyExport,
+} from "./bookActions";
 import { type PolicyCommand, preparePolicy, rulePermission, verifyPolicy } from "./policy";
 import { type RecipientCommand, recipientDispatch, verifyRecipient } from "./recipient";
+import { type ReconAction, reconAction, verifyRecon } from "./reconWrites";
 import { type Registration, registration, verifyRegistration } from "./registry";
 
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
 export type StaffMember = ReturnType<typeof wire.staffMember>;
 export type Command =
+  | ReconAction
+  | ExportCommand
+  | Correction
   | PolicyCommand
   | RecipientCommand
   | Registration
@@ -39,6 +54,7 @@ export type Outcome =
       disclosure?: Disclosure;
       controlVersion?: string;
       resource?: string;
+      download?: Download;
     };
 
 export function authorized(access: Access, grant: string) {
@@ -86,6 +102,10 @@ function validStaffUpdate(access: Access, command: Extract<Command, { kind: "sta
   );
 }
 function prepare(operationId: string, command: Command, access: Access): Dispatch {
+  if (command.kind === "observe" || command.kind === "explain")
+    return reconAction(access, operationId, command);
+  if (command.kind === "export") return prepareExport(access, operationId, command);
+  if (command.kind === "correct") return prepareCorrection(access, operationId, command);
   if (command.kind === "recipient") return recipientDispatch(access, operationId, command);
   if (command.kind === "registry") return registration(access, operationId, command);
   if (
@@ -169,6 +189,15 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
   const { page, operationId } = pointer;
   switch (page) {
+    case "reconboard":
+      return verifyRecon(
+        body,
+        command && (command.kind === "observe" || command.kind === "explain") ? command : undefined,
+      );
+    case "balances":
+      return verifyExport(body, command?.kind === "export" ? command : undefined);
+    case "journals":
+      return verifyCorrection(body, command?.kind === "correct" ? command : undefined);
     case "halt":
     case "rules":
       return verifyPolicy(
@@ -308,7 +337,20 @@ export function transactions(
           receipt.status === "EXECUTION_MISMATCH"
             ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
             : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
-        if (pointer.page === "rules") result.resource = receipt.audit.resourceId;
+        if (pointer.page === "reconboard")
+          result.resource = receipt.audit.resourceId.replace(/^[KD]-(\d+)-\d+$/, "B-$1");
+        if (["rules", "journals", "balances"].includes(pointer.page))
+          result.resource = receipt.audit.resourceId;
+        if ("download" in receipt) {
+          if (receipt.download && command?.kind === "export") {
+            result.download = await materialize(
+              verifiedFile(receipt.download),
+              command,
+              access.profile.organization,
+            );
+            result.message = "已核实导出记录并发起下载。";
+          } else result.message = "已核实导出记录。原申请只有首次响应提供文件。";
+        }
         if (pointer.page === "halt") {
           wire.requireShape(BigInt(receipt.audit.version) >= BigInt(minimum));
           result.controlVersion = receipt.audit.version;

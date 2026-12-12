@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -59,5 +60,14 @@ func TestConsoleAdmission(t *testing.T) {
 	u := UserChange{Party: "client", OperationID: "id", Reason: "edit"}
 	if p, r := u.UserAction(); p != "client" || r != "edit" || u.CommandID() != "id" {
 		t.Fatal(u)
+	}
+}
+
+func TestFinanceActions(t *testing.T) {
+	for grant, cmd := range map[string]Command{"BALANCE_EXPORT": BalanceExport{OperationID: "action"}, "RECON_BANK": reconboard.BankEntry{OperationID: "action"}, "RECON_VERIFY": reconboard.Verification{OperationID: "action"}} {
+		a, e := (Request{Command: cmd}).Access()
+		if e != nil || a.Action != id.Configure || a.Resource != grant || cmd.CommandID() != "action" {
+			t.Fatal(a, e)
+		}
 	}
 }

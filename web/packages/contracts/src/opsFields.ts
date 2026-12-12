@@ -5,7 +5,11 @@ export function requireShape(valid: boolean): asserts valid {
   if (!valid) throw new TypeError("运营数据格式无效");
 }
 export function read<T>(decode: Decoder<T>, body: string): T {
-  requireShape(new TextEncoder().encode(body).length <= 65536);
+  return readSized(decode, body, 65536);
+}
+// Only the single, typed one-time file envelope uses the larger transport limit.
+export function readSized<T>(decode: Decoder<T>, body: string, limit: number): T {
+  requireShape(new TextEncoder().encode(body).length <= limit);
   // JSON.parse validates syntax, then its reviver counts the surviving keys.
   // Tokenize complete strings (including escaped quotes) so even a repeated
   // escaped property name in a nested array invalidates the whole response.
@@ -15,7 +19,7 @@ export function read<T>(decode: Decoder<T>, body: string): T {
       fields += Object.keys(current).length;
     return current;
   });
-  for (const token of body.matchAll(/"(?:[^"\\]|\\.)*"\s*(:?)/g)) if (token[1]) fields--;
+  for (const token of body.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"\s*(:?)/g)) if (token[1]) fields--;
   requireShape(fields === 0);
   return decode(value);
 }

@@ -4,6 +4,9 @@ import type { Access } from "./identity";
 const pages = [
   "halt",
   "rules",
+  "journals",
+  "balances",
+  "reconboard",
   "settings",
   "parties",
   "users",

@@ -11,6 +11,17 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    "difference": "ReconPage", "full": "ReconPage", "matchedZero": "ReconPage", "missing": "ReconPage", "reopened": "ReconPage", "verified": "ReconPage",
+    "journals": "JournalPage",
+    "journal": "BookJournal",
+    "cashJournal": "BookJournal",
+    "balances": "BalancePage",
+    "settlementPartial": "BalancePage",
+    "settlement": "BalancePage",
+    "fees": "BalancePage",
+    "balanceExport": "BalanceExport",
+    "bankEntry": "BankEntry",
+    "verification": "Verification",
     "active-pairs": "ActivePairPage", "rules": "RulePage", "venue-status": "VenuePage", "checkup": "CheckupReport",
     "ruleChange": "RuleChange", "halt": "Halt", "restore": "Restore", "resume": "Resume",
     "dictionaries": "DictionaryPage", "accounts": "AccountPage", "externals": "ExternalPage",
@@ -29,7 +40,12 @@ REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
 BOARD = "OPS_CONTEXT + CONFIG_READ + 法人全范围"
 LEAD = BOARD + " + 交易台负责人"
+FINANCE = "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + "
 READ = {
+    "JournalPage": ("流水检索及关联单据", FINANCE + "JOURNAL_READ"),
+    "BookJournal": ("查看凭证全部借贷分录与冲正关系", FINANCE + "JOURNAL_READ"),
+    "BalancePage": ("账户余额、待结算和手续费，同一截点分页", FINANCE + "BALANCE_READ"),
+    "ReconPage": ("对账批次分层、按币种或异常清单，未核实数单列", FINANCE + "RECON_READ"),
     "CheckupReport": ("检查当前配置并定位缺项，不修改配置", BOARD + " + REGISTRY_READ + BENEFICIARY_READ + CHECKS_READ"),
     "ActivePairPage": ("按客户与主体查看在用币对和依赖", BOARD + " + REGISTRY_READ"),
     "VenuePage": ("场所账户与行情状态", BOARD + " + REGISTRY_READ"),
@@ -57,6 +73,9 @@ READ = {
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
 }
 WRITE = {
+    "BalanceExport": ("导出本次筛选的完整快照，首次响应携带文件，重查只返回回执", FINANCE + "BALANCE_READ + BALANCE_EXPORT"),
+    "BankEntry": ("按批次截点补录或修正外部银行观测，不写账", FINANCE + "RECON_READ + RECON_BANK"),
+    "Verification": ("录入一笔有独立证据的差异核实，不消除原差异", FINANCE + "RECON_READ + RECON_VERIFY"),
     "RuleChange": ("按原值和版本变更授权参数", LEAD + " + RULE_MANAGE + resourceId"),
     "Halt": ("紧急停发新增对冲", LEAD + " + HALT"),
     "Resume": ("核验全部发送节点和独立证据后恢复", LEAD + " + RESUME_SENDING"),
@@ -120,6 +139,10 @@ def ref(name):
 
 
 def field_type(model, name, go):
+    if go == "[]byte" and model == "Download":
+        return {"type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 11184812}
+    if go == "int" and model == "Download" and name == "rows":
+        return {"type": "integer", "minimum": 0, "maximum": 2**31-1}
     if go.startswith("[]"):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
@@ -135,7 +158,7 @@ def field_type(model, name, go):
     if model + "." + name in ENUMS:
         spec["enum"] = ENUMS[model + "." + name]
     if name in ("asOf", "serverTime", "expiresAt", "filledAt", "at", "effectiveAt", "since", "dueAt", "checkedAt", "lastEvent"):
-        micro = model in ("ActivePairPage", "VenuePage", "RulePage", "CheckupReport", "InspectionFinding")
+        micro = model in ("ReconPage", "Resolution", "BankEntry", "ActivePairPage", "VenuePage", "RulePage", "CheckupReport", "InspectionFinding")
         spec.update(format="date-time", pattern=STAMP.replace("{3}", "{6}") if micro else STAMP)
     if model == "Account" and name == "name":
         spec.update(minLength=1, maxLength=228)
@@ -145,12 +168,16 @@ def field_type(model, name, go):
         if name in ("operationId", "party", "principal", "eventId", "findingId", "obligationId", "journalId"):
             spec["pattern"] = ID
         if name in ("expectedVersion", "policyVersion", "cashVersion"):
-            create = model in ("DictionaryChange", "AccountChange", "ExternalChange", "RecipientChange")
+            create = model in ("BankEntry", "DictionaryChange", "AccountChange", "ExternalChange", "RecipientChange")
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
         if name == "amount":
             spec.update(pattern=NUM, description="精确十进制正数，最多 38 位有效数和 18 位小数，另受币种精度约束")
+        if model == "BankEntry" and name == "amount":
+            spec.update(pattern=NUM.replace("^", "^-?"), description="银行观测净余额，允许负数，拒绝负零")
+        if model in ("Verification", "BankEntry") and name in ("reason", "proof"):
+            spec.update(pattern="^(?!.*[0-9]{8}).+$", description="仅接受脱敏引用及理由，禁止写入银行原号")
         if name == "resourceId":
             spec["pattern"] = "^[A-Z_]+-[0-9a-f]{24}$"
     return spec
@@ -177,6 +204,20 @@ def board_models():
     return shared
 
 
+def finance_models():
+    books = structures("app/books/model.go")
+    board = structures("app/reconboard/model.go")
+    out = {"BookEntry": books["Entry"], "Link": books["Link"], "BookBalance": books["Balance"]}
+    out["BalancePage"] = books["BalancePage"].replace("[]Balance", "[]BookBalance")
+    out["BookJournal"] = books["Journal"].replace("[]Entry", "[]BookEntry")
+    out["JournalPage"] = books["JournalPage"].replace("[]Journal", "[]BookJournal")
+    out.update({x: board[x] for x in ("BankEntry", "Verification", "Resolution")})
+    out["ReconSummary"] = board["Summary"]
+    out["ReconLine"] = board["Line"]
+    out["ReconPage"] = board["Page"].replace("[]Summary", "[]ReconSummary").replace("[]Line", "[]ReconLine")
+    return out
+
+
 def schemas():
     blocks = {}
     for path in sorted(DTO.glob("*.go")):
@@ -194,6 +235,9 @@ def schemas():
     board = board_models()
     require(not board.keys() & shared.keys(), "ambiguous board model")
     shared.update(board)
+    financial = finance_models()
+    require(not financial.keys() & shared.keys(), "ambiguous financial model")
+    shared.update(financial)
     require(not blocks.keys() & shared.keys(), "ambiguous model name")
     blocks.update(shared)
     result = {}
@@ -257,9 +301,18 @@ def routes():
             name = arg.rstrip("!")
             prop = {"type": "string", "pattern": ID}
             if name == "limit":
-                prop = {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+                prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals") else 100, "default": 50}
             elif name == "cursor":
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
+            elif name in ("ledgerKey", "reference", "venue"):
+                prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
+            elif name == "asset":
+                prop = {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}(/[A-Z][A-Z0-9]{1,11})?$"}
+            elif name in ("view", "tab", "layer", "referenceType"):
+                prop = {"type": "string", "enum": {
+                    "view": ["layer", "currency", "issues"], "tab": ["balances", "settlement", "fees"],
+                    "layer": ["TRIAL", "TRADING", "EXTERNAL", "ORDER", "SETTLEMENT"],
+                    "referenceType": ["JOURNAL", "ORDER", "CLIENT_ORDER", "HEDGE", "OPERATION"]}[name]}
             elif name == "status":
                 prop = {"type": "string", "enum": ["ACTIVE", "DISABLED"]}
             elif name == "ownerKind":
@@ -339,8 +392,11 @@ def main():
     args = parser.parse_args()
     models = schemas()
     examples = json.loads(FIXTURES.read_text(), object_pairs_hook=unique)
-    for name in ("operations-new", "registry", "registry-commands", "board-commands", "policyboard"):
+    for name in ("operations-new", "registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "reconboard"):
         more = json.loads(FIXTURES.with_name(name + ".json").read_text(), object_pairs_hook=unique)
+        if name == "books":
+            for csv in ("balancesExport", "feesExport", "settlementExport"):
+                del more[csv]  # CSV digests compared by browser tests, not response bodies.
         require(not more.keys() & examples.keys(), "shadowed console example")
         examples.update(more)
     examples["checkup"] = json.loads(FIXTURES.with_name("checkup.json").read_text(), object_pairs_hook=unique)
