@@ -38,7 +38,61 @@ def detect(package, file, old, new, test, *, suite=None):
         print(f"detected {test}: {old!r} -> {new!r}")
 
 
+# T64 uses only the synthetic recorded transport. Failure must come from
+# the named assertion, including the boundary between signing and dispatch.
+PREFLIGHT = [
+    ("filters_preflight.go", "row.Count == nil", "row.Count == nil && false", "TestPreflightIncompleteQuota"),
+    ("filters_preflight.go", "|| len(rows) == 0", "", "TestPreflightIncompleteQuota"),
+    ("filters_preflight.go", "used = *r.Count", "used = 0", "TestPreflightRefreshQuota"),
+    ("fees_preflight.go", "actual.Cmp(expected) != 0", "actual.Cmp(expected) != 0 || d.Discount != f.Discount.Discount", "TestPreflightDiscountPrecision"),
+    ("fees_preflight.go", "actual.Cmp(expected) != 0", "actual.Cmp(expected) < 0 && false", "TestPreflightWireRejections"),
+    ("binance_preflight.go", "|| !filters.remainingQuota()", "", "TestPreflightRefreshQuota"),
+    ("filters_preflight.go", "enoughQuota(rows, 3, 60)", "enoughQuota(rows, 5, 120)", "TestPreflightRefreshQuota"),
+    ("filters_preflight.go", "used > r.Limit-needed", "used >= r.Limit-needed", "TestPreflightRefreshQuota"),
+    ("client.go", "dispatch.UTC().Before(at.UTC())", "false", "TestPreflightSignerClock"),
+    ("client.go", "dispatch.After(signedAt.Add(signedWindow))", "false", "TestPreflightSignerClock"),
+    ("client.go", "dispatch.After(signedAt.Add(signedWindow))", "!dispatch.Before(signedAt.Add(signedWindow))", "TestPreflightSignerClock"),
+    ("binance_preflight.go", "at.UnixMilli() >= c.blockedUntil.Load()", "true", "TestPreflightThrottledReply"),
+    ("binance_preflight.go", "p.owner != (TrialOwner{Entity: in.Entity, Trial: in.Trial, UID: in.UID})", "p.owner.UID != in.UID", "TestPreflightPinnedTrial"),
+    ("binance_preflight.go", "p.owner != (TrialOwner{Entity: in.Entity, Trial: in.Trial, UID: in.UID})", "p.owner.Trial != in.Trial", "TestPreflightPinnedTrial"),
+    ("binance_preflight.go", "!p.used.CompareAndSwap(false, true)", "false", "TestPreflightSpent"),
+    ("filters_preflight.go", "orderedBounds(r.BidLimitMultDown, r.BidLimitMultUp) &&", "", "TestPreflightNoReferenceStillChecksShape"),
+    ("filters_preflight.go", "orderedBounds(r.AskLimitMultDown, r.AskLimitMultUp) &&", "", "TestPreflightNoReferenceStillChecksShape"),
+    ("filters_preflight.go", "lo.Cmp(hi) <= 0", "lo.Cmp(hi) >= 0", "TestPreflightBTC"),
+    ("binance_preflight.go", "in.SpotOnly &&", "", "TestPreflightDenials"),
+    ("binance_preflight.go", "!u.Unresolved &&", "", "TestPreflightDenials"),
+    ("binance_preflight.go", "a.UID != in.UID ||", "", "TestPreflightDenials"),
+    ("binance_preflight.go", "position.Add(locked)", "position.Add(amount.Decimal{})", "TestPreflightDenials"),
+    ("binance_preflight.go", "free.Sub(held[entry.Asset])", "free.Sub(amount.Decimal{})", "TestPreflightDenials"),
+    ("binance_preflight.go", "/api/v3/order/test", "/api/v3/order", "TestPreflightBTC"),
+    ("fees_preflight.go", "side == venue.Sell", "side == venue.Buy", "TestPreflightBTC"),
+    ("fees_preflight.go", "|| !*d.EnabledForSymbol", "|| *d.EnabledForSymbol", "TestPreflightWireRejections"),
+    ("fees_preflight.go", "perLot, 0, amount.Ceiling", "perLot, 0, amount.Floor", "TestPreflightBTC"),
+    ("fees_preflight.go", "rates[i] != (trialPair{m, t})", "rates[i] == (trialPair{m, t})", "TestPreflightBTC"),
+    ("filters_preflight.go", "current >= f.MaxNumOrders", "current > f.MaxNumOrders", "TestPreflightDenials"),
+    ("filters_preflight.go", "in.Usage.SymbolOpen >= f.MaxNumOrders", "in.Usage.SymbolOpen > f.MaxNumOrders", "TestPreflightDenials"),
+    ("filters_preflight.go", "position.Cmp(limit) > 0", "position.Cmp(limit) < 0", "TestPreflightDenials"),
+    ("filters_preflight.go", "need.Cmp(bound) > 0", "need.Cmp(bound) < 0", "TestPreflightWireRejections"),
+    ("filters_preflight.go", "if !priceBand(in, f)", "if false && !priceBand(in, f)", "TestPreflightWireRejections"),
+    ("binance_preflight.go", "!in.Observed.Before(r.Starts) &&", "", "TestPreflightRejectsPreviousWindow"),
+    ("binance_preflight.go", "at.Before(r.Ends)", "!at.After(r.Ends)", "TestPreflightDispatchWindow"),
+    ("binance_preflight.go", "at.Sub(in.Observed) < r.MaxAge", "at.Sub(in.Observed) <= r.MaxAge", "TestPreflightDispatchWindow"),
+    ("binance_preflight.go", "&account, in.validAt", "&account, nil", "TestPreflightDispatchWindow"),
+    ("binance_preflight.go", "&filters, in.validAt", "&filters, nil", "TestPreflightDispatchWindow"),
+    ("binance_preflight.go", "&fees, in.validAt", "&fees, nil", "TestPreflightDispatchWindow"),
+    ("binance_preflight.go", "&raw, in.validAt", "&raw, nil", "TestPreflightDispatchWindow"),
+    ("client.go", "(!valid(at) || !valid(signedAt))", "!valid(signedAt)", "TestPreflightTimestampPrecision"),
+    ("client.go", "(!valid(at) || !valid(signedAt))", "!valid(at)", "TestPreflightTimestampPrecision"),
+    ("client.go", "|| valid != nil && (!valid(at) || !valid(signedAt))", "", "TestPreflightSigningAndHandoff"),
+    ("client.go", "!valid(dispatch) ||", "", "TestPreflightSigningAndHandoff"),
+    ("client.go", "|| c.retired.Load() || dispatch.UnixMilli()", "|| dispatch.UnixMilli()", "TestPreflightSigningAndHandoff"),
+    ("client.go", "dispatch.UnixMilli() < c.blockedUntil.Load()", "dispatch.UnixMilli() <= 0", "TestPreflightSigningAndHandoff"),
+]
+
+
 if __name__ == "__main__":
+    for case in PREFLIGHT:
+        detect("internal/adapters/cex", *case)
     for case in AMOUNT:
         detect("internal/domain/amount", *case)
     detect("internal/adapters/postgres", "client_opening.go", "x.Verifier == s.Actor", "false", "TestClientOpeningAuthority")

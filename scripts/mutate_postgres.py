@@ -43,7 +43,7 @@ if __name__ == "__main__":
           'id = raw.ClientOrderID', 'TestSpotContract/loopback/V03')
     probe('internal/adapters/cex', 'trading.go', 'raw.OrderID == nil',
           'raw.OrderID != nil', 'TestSpotContract/loopback/V02')
-    probe('internal/adapters/cex', 'client.go', 'args.Set("recvWindow", "5000")',
+    probe('internal/adapters/cex', 'client.go', 'args.Set("recvWindow", strconv.FormatInt(signedWindow.Milliseconds(), 10))',
           'args.Set("recvWindow", "9000")', 'TestSpotContract/loopback/V01')
     probe('internal/app/spot', 'route.go', 'return r.Enabled &&',
           'return true &&', 'TestSpotContract/simulator/V09')
