@@ -2,7 +2,7 @@
 INSERT INTO recon_cuts(entity_id,reference,actor,owner_key,zone,captured_us,snapshot,brokers,material)
 SELECT sqlc.arg(entity)::text,sqlc.arg(reference)::text,sqlc.arg(actor)::text,sqlc.arg(owner)::text,sqlc.arg(zone)::text,
  (extract(epoch FROM statement_timestamp())*1000000)::bigint,pg_current_snapshot()::text,
- sqlc.arg(brokers)::jsonb,recon_material(sqlc.arg(entity),sqlc.arg(brokers))
+ sqlc.arg(brokers)::jsonb,recon_spot_net(sqlc.arg(entity),recon_material(sqlc.arg(entity),sqlc.arg(brokers)))
 ON CONFLICT DO NOTHING RETURNING id;
 
 -- name: MatchReconCut :one

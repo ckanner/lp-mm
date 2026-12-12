@@ -112,3 +112,18 @@ func TestPositionInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFeeTakenFromAcquiredBase(t *testing.T) {
+	f := risk.Fill{Key: key, ID: 1, At: at, Quantity: n("0.1"), Price: n("70000"), Fee: n("0.0001"), FeeCurrency: "BTC"}
+	if !f.Valid() || f.NetBase() != n("0.0999") {
+		t.Fatal(f)
+	}
+	f.Fee = f.Quantity
+	if f.Valid() {
+		t.Fatal("fee swallowed entire acquisition")
+	}
+	f.FeeCurrency = "USDT"
+	if !f.Valid() || f.NetBase() != n("0.1") {
+		t.Fatal(f)
+	}
+}

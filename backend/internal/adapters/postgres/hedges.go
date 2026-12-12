@@ -18,8 +18,6 @@ import (
 
 // Stock carries externally observed free funds only. Frozen funds and
 // expected incoming transfers are never part of the spendable figure.
-// Observed must be a verified cutoff or the query START time, never the
-// response arrival time. A stale in-flight response cannot lift a hold.
 type Stock struct {
 	Entity, Venue, Account, LedgerKey, Asset string
 	Available                                amount.Decimal
@@ -185,7 +183,7 @@ func (f *Facts) saveHedge(ctx context.Context, p hedge.Plan, action int64) (Resu
 		Entity: p.Entity, Instrument: p.Instrument, ActionID: action, TriggerRef: p.Trigger, RouteRevision: p.RouteRevision,
 		Venue: o.Key.Venue, Account: o.Key.Account, ClientID: o.Key.ClientID, Side: string(o.Side), Qty: o.Quantity.String(), Price: o.Limit.String(),
 		Rate: p.FeeRate.String(), Fee: p.FeeCap.String(), Trading: p.Trading, Inventory: p.Inventory, Expense: p.Expense,
-		Mode: string(p.Mode), Generation: p.Session, Seq: p.Version, PolicyRevision: p.PolicyRevision}))
+		Mode: string(p.Mode), FeeBasis: string(p.FeeBasis), Generation: p.Session, Seq: p.Version, PolicyRevision: p.PolicyRevision}))
 	if err != nil {
 		return Result{}, err
 	}

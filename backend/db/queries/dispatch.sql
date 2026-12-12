@@ -1,7 +1,7 @@
 -- name: LockHedgePlan :one
 SELECT id,position_revision,config_revision,route_revision,venue,venue_account,client_order_id,
     side,quantity::text AS qty,limit_price::text AS price,fee_rate::text AS rate,fee_cap::text AS fee,
-    trading_account,inventory_account,expense_account,mode,generation,sequence_no,policy_revision,planned_us
+    trading_account,inventory_account,expense_account,mode,generation,sequence_no,policy_revision,planned_us,fee_basis
 FROM hedge_plans WHERE entity_id=$1 AND instrument=$2 AND trigger_ref=$3 FOR UPDATE;
 
 -- name: CheckUnsent :one

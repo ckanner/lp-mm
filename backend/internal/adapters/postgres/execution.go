@@ -131,7 +131,12 @@ func (f *Facts) postSpot(ctx context.Context, p db.PositionAndTaskParams, j Jour
 	if posted.Replay {
 		return ErrConflict
 	}
-	p.Asset, p.DeltaText, p.JournalID = base, delta.String(), posted.ID
+	// Managed fills may carry a validated net base amount after a
+	// fee from receipts. Gross notionals still drive the journal lines.
+	if p.DeltaText == "" {
+		p.DeltaText = delta.String()
+	}
+	p.Asset, p.JournalID = base, posted.ID
 	return f.q.PositionAndTask(ctx, p)
 }
 

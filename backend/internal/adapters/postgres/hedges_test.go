@@ -66,7 +66,7 @@ func requestFixture(t *testing.T) HedgeRequest {
 	rules := spot.Rules{Pair: riskKey.Instrument, Price: spot.Grid{Min: x("0.01"), Max: x("200"), Step: x("0.01")}, Quantity: spot.Grid{Min: x("0.01"), Max: x("1"), Step: x("0.01")}, MinNotional: x("0.1")}
 	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: sampleTime.Add(-time.Hour), Ends: sampleTime.Add(time.Hour), MaxAge: time.Second}
 	return HedgeRequest{Intent: hedge.Intent{Key: riskKey, Trigger: "trade-10"}, Risk: riskInput(t),
-		Routes: []hedge.Route{{Route: route, Revision: 8, Session: 1, Trading: "desk", Inventory: "inventory", Expense: "fee", FeeRate: x("0.001"), SendInterval: time.Second}}}
+		Routes: []hedge.Route{{Route: route, Revision: 8, Session: 1, Trading: "desk", Inventory: "inventory", Expense: "fee", FeeBasis: hedge.QuoteFee, FeeRate: x("0.001"), SendInterval: time.Second}}}
 }
 
 func TestHedgeAuthority(t *testing.T) {

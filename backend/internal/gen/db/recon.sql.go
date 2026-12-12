@@ -51,7 +51,7 @@ const captureRecon = `-- name: CaptureRecon :one
 INSERT INTO recon_cuts(entity_id,reference,actor,owner_key,zone,captured_us,snapshot,brokers,material)
 SELECT $1::text,$2::text,$3::text,$4::text,$5::text,
  (extract(epoch FROM statement_timestamp())*1000000)::bigint,pg_current_snapshot()::text,
- $6::jsonb,recon_material($1,$6)
+ $6::jsonb,recon_spot_net($1,recon_material($1,$6))
 ON CONFLICT DO NOTHING RETURNING id
 `
 

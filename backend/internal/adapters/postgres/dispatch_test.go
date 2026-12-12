@@ -20,7 +20,7 @@ var hedgeDispatch = slices.Concat(hedgeReady, []string{"TakeHedgeSlot", "Enqueue
 func mockPlan(t *testing.T, steps ...string) *hedgeTx {
 	tx := mockHedge(t, steps...)
 	i := requestFixture(t).Intent
-	tx.values["LockHedgePlan"] = []any{int64(7), int64(1), int64(3), int64(8), "alpha", "demo", i.ClientID(), "SELL", "0.9", "99.9", "0.001", "0.08991", "desk", "inventory", "fee", "NORMAL", int64(1), int64(5), int64(10), sampleTime.UnixMicro()}
+	tx.values["LockHedgePlan"] = []any{int64(7), int64(1), int64(3), int64(8), "alpha", "demo", i.ClientID(), "SELL", "0.9", "99.9", "0.001", "0.08991", "desk", "inventory", "fee", "NORMAL", int64(1), int64(5), int64(10), sampleTime.UnixMicro(), "QUOTE"}
 	return tx
 }
 func TestWithdrawHedge(t *testing.T) {

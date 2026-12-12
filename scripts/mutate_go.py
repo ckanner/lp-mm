@@ -159,7 +159,7 @@ if __name__ == "__main__":
     for before,after,test in [
      ('amount.Floor','amount.Ceiling','TestSelectionAndFeeHold'),
      ('one.Add(r.FeeRate)','one.Sub(r.FeeRate)','TestSelectionAndFeeHold'),
-     ('one.Sub(r.FeeRate)','one.Add(r.FeeRate)','TestSelectionAndFeeHold'),
+     ('one.Sub(r.FeeRate)\n\t}', 'one.Add(r.FeeRate)\n\t}', 'TestSelectionAndFeeHold'),
      ('feePrice = b.Bids[0].Price','feePrice = limit','TestSelectionAndFeeHold'),
      ('price < 0','price > 0','TestSelectionAndFeeHold'),
      ('protected.Cmp(d.LimitPrice) > 0','protected.Cmp(d.LimitPrice) > 1','TestRefuseUnsafeOrUnavailable'),
@@ -254,6 +254,33 @@ if __name__ == "__main__":
         ('internal/adapters/statement', 'sample.go', 'when != strconv.FormatInt(ts, 10)', 'false && when != strconv.FormatInt(ts, 10)', 'TestRedactedProfiles'),
     ]:
         detect(*case)
+
+    for case in [
+        ('internal/adapters/cex', 'symbol.go', '!s.IsSpotTradingAllowed ||', '', 'TestBinanceSymbolRules'),
+        ('internal/adapters/cex', 'symbol.go', 's.Status != "TRADING"', 'false', 'TestBinanceSymbolRules'),
+        ('internal/adapters/cex', 'symbol.go', '!slices.Contains(s.OrderTypes, "LIMIT")', '!slices.Contains(s.OrderTypes, "MARKET")', 'TestBinanceSymbolRules'),
+        ('internal/adapters/cex', 'symbol.go', 'if seen[f.FilterType] {', 'if false {', 'TestBinanceSymbolRules'),
+        ('internal/adapters/cex', 'symbol.go', 's.Symbol != base+quote', 'false', 'TestBinanceSymbolRules'),
+        ('internal/app/hedge', 'plan.go', 'r.FeeBasis.Valid() &&', '', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'plan.go', 'fixed.FeeBasis != r.FeeBasis ||', '', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'plan.go', 'limit.Div(factor, amount.MaxScale, amount.Ceiling)', 'limit.Mul(factor)', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'plan.go', 'if p.FeeBasis == ReceiptFee {', 'if false {', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'plan.go', 'notional = aligned', 'notional = limit', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'report.go', 'spent = amount.Decimal{}', 'spent = fee', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'report.go', 'f.Fee.Cmp(allowance) > 0', 'f.Fee.Cmp(allowance) < 0', 'TestApprovedReceiptFees'),
+        ('internal/app/hedge', 'report.go', 'f.FeeAsset != asset', 'f.FeeAsset == asset', 'TestApprovedReceiptFees'),
+        ('internal/domain/risk', 'position.go', 'f.Quantity.Sub(f.Fee)', 'f.Quantity.Add(f.Fee)', 'TestFeeTakenFromAcquiredBase'),
+        ('internal/adapters/postgres', 'external_proofs.go', 'orderID != "H-"+strconv.FormatInt(n, 10)', 'false', 'TestExternalRead'),
+        ('internal/adapters/postgres', 'external_proofs.go', 'order != n ||', 'order < 0 ||', 'TestExternalRead'),
+        ('internal/adapters/postgres', 'external_proofs.go', 'latest.Verifier == actor', 'false', 'TestExternalReviewAuthority'),
+        ('internal/adapters/postgres', 'external_proofs.go', 'latest.ProofRef != proof', 'false', 'TestExternalReviewAuthority'),
+        ('internal/adapters/postgres', 'external_proofs.go', '!identifier.MatchString(t.TradeID)', 'false', 'TestExternalProofCodec'),
+        ('internal/adapters/postgres', 'external_proofs.go', 'doc.Trades = append(doc.Trades,', 'doc.Trades = append(doc.Trades[:0],', 'TestExternalProofCodec'),
+        ('internal/adapters/postgres', 'external_proofs.go', 't.FeeAsset = ""', 't.FeeAsset = "BAD"', 'TestExternalProofCodec'),
+        ('internal/adapters/postgres', 'external_proofs.go', 'ExpectedVersion: x.prior.Version', 'ExpectedVersion: x.prior.Version+1', 'TestExternalReviewAuthority'),
+    ]:
+        detect(*case)
+    detect("internal/adapters/cex","batch.go","c.retired.Store(true)","c.retired.Store(false)","TestBatchWaterlineAndRetirement")
     detect("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "if fundsUntil.Before(b.ValidUntil)", "if false && fundsUntil.Before(b.ValidUntil)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "fundsUntil = limit.Until", "fundsUntil = b.ValidUntil", "TestOrderBrokerDepthExpiry")

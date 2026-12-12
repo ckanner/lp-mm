@@ -50,17 +50,18 @@ FROM hedge_inventory i
 JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(i.entity_id,i.ledger_key,i.asset)
 WHERE i.entity_id=sqlc.arg(entity) AND i.venue=sqlc.arg(venue) AND i.venue_account=sqlc.arg(account)
  AND i.asset=sqlc.arg(asset) AND i.ledger_key=sqlc.arg(ledger_key)
+ AND NOT EXISTS(SELECT FROM hedge_review_accounts a WHERE (a.entity_id,a.venue,a.venue_account)=(i.entity_id,i.venue,i.venue_account))
  AND NOT i.refresh_required AND i.observed_us<=sqlc.arg(at_us) AND i.expires_us>sqlc.arg(at_us);
 
 -- name: SaveHedgePlan :one
 INSERT INTO hedge_plans(entity_id,instrument,trigger_ref,position_revision,risk_action_id,config_revision,route_revision,
  venue,venue_account,client_order_id,side,quantity,limit_price,fee_rate,fee_cap,trading_account,inventory_account,
- expense_account,mode,generation,sequence_no,policy_revision,planned_us)
+ expense_account,mode,generation,sequence_no,policy_revision,planned_us,fee_basis)
 SELECT r.entity_id,r.instrument,sqlc.arg(trigger_ref),r.revision,r.id,r.config_revision,sqlc.arg(route_revision),
  sqlc.arg(venue),sqlc.arg(account),sqlc.arg(client_id),sqlc.arg(side),sqlc.arg(qty)::text::numeric,
  sqlc.arg(price)::text::numeric,sqlc.arg(rate)::text::numeric,sqlc.arg(fee)::text::numeric,
  sqlc.arg(trading),sqlc.arg(inventory),sqlc.arg(expense),sqlc.arg(mode),sqlc.arg(generation),sqlc.arg(seq),
- sqlc.arg(policy_revision),r.at_us FROM risk_actions r
+ sqlc.arg(policy_revision),r.at_us,sqlc.arg(fee_basis) FROM risk_actions r
 WHERE r.id=sqlc.arg(action_id) AND r.entity_id=sqlc.arg(entity) AND r.instrument=sqlc.arg(instrument)
  AND r.reason='ELIGIBLE' RETURNING id;
 

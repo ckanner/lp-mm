@@ -63,7 +63,7 @@ func TestReceiptRollbackAtEveryStep(t *testing.T) {
 	r.Channel = hedge.Manual
 	r.Authorized = true
 	r.ExpectedVersion = 2
-	run(mockReceipt(t, receiptRead[:3]...), ErrConflict)
+	run(mockReceipt(t), ErrInvalid)
 	r.Authorized = false
 	run(mockReceipt(t), ErrInvalid)
 }

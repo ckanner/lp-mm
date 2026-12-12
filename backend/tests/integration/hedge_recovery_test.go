@@ -131,11 +131,11 @@ func TestHedgeRecoveryAfterKill(t *testing.T) {
 			requireOK(t, err)
 			manual := hedge.Report{Intent: r.Intent, Channel: hedge.Manual, Actor: "checker", Reference: "proof", Authorized: true,
 				ExpectedVersion: last.Assessment.Version, Evidence: e, Fills: fills}
-			if _, err = fresh.RecordHedgeReport(ctx, manual); !errors.Is(err, postgres.ErrConflict) {
-				t.Fatal("stale manual proof", err)
+			if _, err = fresh.RecordHedgeReport(ctx, manual); !errors.Is(err, postgres.ErrInvalid) {
+				t.Fatal("direct manual proof", err)
 			}
 			manual.ExpectedVersion = got.Assessment.Version
-			reported(t, d.b, manual, hedge.Duplicate)
+			verifiedReplay(t, d, manual)
 			if sim.Stats().Writes != 1 || sim.Stats().Sends != 1 || sim.Stats().Lookups != 4 {
 				t.Fatal(sim.Stats())
 			}

@@ -146,4 +146,17 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'statements.go', 'Cursor: v.PageCursor', 'Cursor: v.Previous', 'TestStatementPagesAndAmendments'),
     ]:
         probe(*case)
+
+    for case in [
+        ('internal/adapters/postgres', 'risk.go', 'Quantity: x.NetBase().String()', 'Quantity: x.Quantity.String()', 'TestBinanceCommission/BTC'),
+        ('internal/adapters/postgres', 'hedge_reports.go', 'DeltaText: movement.NetBase().String()', 'DeltaText: signed.String()', 'TestBinanceCommission/BTC'),
+        ('internal/gen/db', 'hedges.sql.go', 'FROM hedge_review_accounts a WHERE', 'FROM hedge_review_accounts a WHERE false AND', 'TestBinanceFeeStopsAccount/claimed_false'),
+        ('internal/gen/db', 'write_gate.sql.go', 'FROM hedge_review_accounts a WHERE', 'FROM hedge_review_accounts a WHERE false AND', 'TestBinanceFeeStopsAccount/claimed_false'),
+        ('internal/adapters/postgres', 'hedge_reports.go', '!r.Valid() || r.Channel == hedge.Manual', '!r.Valid()', 'TestHedgeReportOrderAndFees'),
+        ('internal/gen/db', 'external_proofs.sql.go', 'AND x.observed_version=$3 ORDER BY', 'AND x.observed_version<=$3 ORDER BY', 'TestExternalProofRace'),
+        ('internal/gen/db', 'external_proofs.sql.go', 'AND verifier=$4 AND evidence=$5', 'AND verifier<>$4 AND evidence=$5', 'TestExternalProofRace'),
+    ]:
+        probe(*case)
+    probe("internal/adapters/postgres","hedge_reports.go","r.ExpectedVersion != prior.Version","r.ExpectedVersion == prior.Version","TestExternalProofRace")
     probe("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionAtClose")
+    probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestBinanceNetReconciliation")

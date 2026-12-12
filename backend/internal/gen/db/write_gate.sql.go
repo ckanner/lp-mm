@@ -17,6 +17,7 @@ JOIN positions r ON (r.entity_id,r.instrument,r.revision)=(p.entity_id,p.instrum
 WHERE c.entity_id=$1 AND c.command_id=$2 AND NOT c.halted
  AND c.revision=$3 AND c.writer=$4 AND $5::text=ANY(c.required)
  AND NOT EXISTS(SELECT FROM execution_controls n WHERE n.entity_id=c.entity_id AND n.revision>c.revision)
+ AND NOT EXISTS(SELECT FROM hedge_review_accounts a WHERE (a.entity_id,a.venue,a.venue_account)=(p.entity_id,p.venue,p.venue_account))
  AND p.instrument=$6 AND p.trigger_ref=$7
  AND ($8::bigint=0 OR (
      EXISTS(

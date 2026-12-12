@@ -1,7 +1,6 @@
 // Package hedge plans a single bounded immediate-or-cancel spot order.
 // Risk decisions are signed from the desk, inventory holds are unsigned.
-// The local profile charges a capped fee in the quote asset. FX margin and
-// different fee assets require independently approved venue contracts.
+// The contract must explicitly identify how approved fees are deducted.
 package hedge
 
 import (
@@ -34,9 +33,21 @@ func (i Intent) ClientID() string {
 	return "H-" + hex.EncodeToString(h[:17])
 }
 
+// FeeBasis is a versioned server-side approval. Neither the zero value
+// nor a third-asset discount authorizes a send without an approved profile.
+type FeeBasis string
+
+const (
+	QuoteFee   FeeBasis = "QUOTE"
+	ReceiptFee FeeBasis = "RECEIVED"
+)
+
+func (b FeeBasis) Valid() bool { return b == QuoteFee || b == ReceiptFee }
+
 // Route is the current approved configuration supplied by the operator port.
 // The application overwrites Route.Now with the locked primary clock.
 type Route struct {
+	FeeBasis FeeBasis
 	spot.Route
 	Revision, Session           int64
 	Trading, Inventory, Expense string
@@ -51,7 +62,7 @@ func (r Route) Valid(k risk.Key) bool {
 	return k.Valid() && fiat != nil && r.Rules.Pair == k.Instrument && r.Revision > 0 && r.Session > 0 &&
 		token.MatchString(r.Venue) && token.MatchString(r.Account) && token.MatchString(r.Trading) &&
 		token.MatchString(r.Inventory) && token.MatchString(r.Expense) && r.Trading != r.Inventory && r.Trading != r.Expense && r.Inventory != r.Expense &&
-		rate == nil && r.FeeRate.Cmp(one) < 0 && r.SendInterval >= time.Microsecond && r.SendInterval%time.Microsecond == 0
+		r.FeeBasis.Valid() && rate == nil && r.FeeRate.Cmp(one) < 0 && r.SendInterval >= time.Microsecond && r.SendInterval%time.Microsecond == 0
 }
 
 type Offer struct {
@@ -62,6 +73,7 @@ type Offer struct {
 }
 
 type Plan struct {
+	FeeBasis FeeBasis
 	Intent
 	Order                                           venue.Order
 	PositionRevision, ConfigRevision, RouteRevision int64
@@ -81,6 +93,9 @@ type Charge struct {
 // principal only by their confirmed quantity. Unknowns do not release a cent.
 func (p Plan) Charges(remaining, feeLeft amount.Decimal) []Charge {
 	base, quote, _ := strings.Cut(p.Instrument, "/")
+	if p.FeeBasis == ReceiptFee {
+		feeLeft = amount.Decimal{}
+	}
 	if p.Order.Side == venue.Buy {
 		principal, _ := remaining.Mul(p.Order.Limit)
 		total, _ := principal.Add(feeLeft)
@@ -142,7 +157,7 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 	aligned, _ := n.Mul(step)
 	if fixed != nil {
 		if fixed.PolicyRevision != b.PolicyRevision || fixed.PositionRevision != d.Revision || fixed.ConfigRevision != d.ConfigRevision || fixed.RouteRevision != r.Revision ||
-			fixed.Trading != r.Trading || fixed.Inventory != r.Inventory || fixed.Expense != r.Expense || fixed.FeeRate != r.FeeRate ||
+			fixed.Trading != r.Trading || fixed.Inventory != r.Inventory || fixed.Expense != r.Expense || fixed.FeeRate != r.FeeRate || fixed.FeeBasis != r.FeeBasis ||
 			fixed.Order.Quantity.Cmp(aligned) > 0 {
 			return Plan{}, false
 		}
@@ -159,6 +174,13 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 		limit = fixed.Order.Limit
 	}
 	protected, _ := limit.Mul(factor)
+	inBase := buy && r.FeeBasis == ReceiptFee
+	if inBase {
+		// Protect the cost per net unit including commission withheld
+		// from received base. Round upward for the buyer.
+		factor, _ = one.Sub(r.FeeRate)
+		protected, _ = limit.Div(factor, amount.MaxScale, amount.Ceiling)
+	}
 	if buy && protected.Cmp(d.LimitPrice) > 0 || !buy && protected.Cmp(d.LimitPrice) < 0 {
 		return Plan{}, false
 	}
@@ -169,6 +191,9 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 		feePrice = b.Bids[0].Price
 	}
 	notional, _ := feePrice.Mul(aligned)
+	if inBase {
+		notional = aligned
+	}
 	cap, _ := notional.Mul(r.FeeRate)
 	cap, _ = cap.Round(amount.MaxScale, amount.Ceiling)
 	if fixed != nil {
@@ -178,14 +203,24 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 		cap = fixed.FeeCap
 	}
 	_, quote, _ := strings.Cut(i.Instrument, "/")
+	reserve := spot.FeeReserve{Asset: quote, Amount: cap}
+	if r.FeeBasis == ReceiptFee {
+		if cap.Cmp(notional) >= 0 {
+			return Plan{}, false
+		}
+		reserve = spot.FeeReserve{}
+	}
 	book := venue.Book{Pair: b.Pair, At: b.At, Session: uint64(b.Session), Version: uint64(b.Version), Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)}
-	if r.Preflight(order, book, x.Balances, spot.FeeReserve{Asset: quote, Amount: cap}) != nil {
+	if r.Preflight(order, book, x.Balances, reserve) != nil {
 		return Plan{}, false
 	}
 	net, _ := gross.Mul(factor)
+	if inBase {
+		net, _ = gross.Div(factor, amount.MaxScale, amount.Ceiling)
+	}
 	return Plan{Intent: i, Order: order, PositionRevision: d.Revision, ConfigRevision: d.ConfigRevision, RouteRevision: r.Revision,
 		Session: b.Session, Version: b.Version, PolicyRevision: b.PolicyRevision, Trading: r.Trading, Inventory: r.Inventory, Expense: r.Expense,
-		Mode: d.Mode, FeeRate: r.FeeRate, FeeCap: cap, Effective: net, At: d.At}, true
+		Mode: d.Mode, FeeBasis: r.FeeBasis, FeeRate: r.FeeRate, FeeCap: cap, Effective: net, At: d.At}, true
 }
 
 func better(p, best Plan) bool {
