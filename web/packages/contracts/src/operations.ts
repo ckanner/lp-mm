@@ -50,6 +50,9 @@ function zone(value: unknown) {
   requireShape(
     /^(?:UTC|[A-Z][a-zA-Z_]+(?:\/[A-Za-z][A-Za-z0-9_+-]*){1,2})$/.test(name) && name.length <= 64,
   );
+  // A batch keeps its original time zone even if the current business
+  // calendar has changed or this user can only read reconciliations.
+  new Intl.DateTimeFormat("en-GB", { timeZone: name });
   return name;
 }
 export const businessContext = object({ ...snapshot, entity: id, zone });
@@ -107,7 +110,7 @@ const summary = {
   owner: text,
   entity: id,
   asOf: timestamp,
-  zone: text,
+  zone,
   checks: list(check),
   findingCount: count,
 };
@@ -367,7 +370,7 @@ export const auditLog = object({
       section: id,
       kind: id,
       resourceId: blank(resourceRef),
-      result: choice("SUCCESS", "DENIED", "FAILED"),
+      result: choice("SUCCESS", "DENIED", "FAILED", "EXECUTION_MISMATCH", "VERIFY"),
       reason: text,
       oldValue: text,
       newValue: text,

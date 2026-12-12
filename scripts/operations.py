@@ -58,7 +58,7 @@ ENUMS = {
     "StaffMember.role": ["operator", "ops-reader", "dealer"],
     "StaffChange.role": ["operator", "ops-reader", "dealer"],
     "HealthCard.state": ["ONLINE", "OFFLINE", "UNKNOWN", "TIMEOUT", "DISCONNECTED"],
-    "LogEntry.result": ["SUCCESS", "DENIED", "FAILED"],
+    "LogEntry.result": ["SUCCESS", "DENIED", "FAILED", "EXECUTION_MISMATCH", "VERIFY"],
     "Customer.role": ["customer", "platform-reader"],
     "UserChange.role": ["customer", "platform-reader"],
     "CashEvent.direction": ["IN", "OUT"], "CashEvent.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"],

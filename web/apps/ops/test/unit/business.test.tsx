@@ -199,7 +199,7 @@ test("只收回授权也须卸载已打开的详情与旧导航", async () => {
   expect(after.request).not.toHaveBeenCalled();
 });
 
-test("对账和穿透的原批次应匹配业务时区与批次时点，跨日按日切显示", async () => {
+test("对账和穿透的原批次按当时日切显示，历史时区不依赖当前显示设置", async () => {
   const client = operator({ grants: ["OPS_CONTEXT", ...all] });
   const asOf = "2026-12-12T16:01:00.123Z";
   const batch = { ...sample.batch, asOf, zone: context.zone };
@@ -207,30 +207,31 @@ test("对账和穿透的原批次应匹配业务时区与批次时点，跨日�
     ...sample.batches,
     items: sample.batches.items.map((row) => ({ ...row, asOf, zone: context.zone })),
   };
-  client.request.mockResolvedValue(reply(sample.trace));
+  client.request
+    .mockResolvedValueOnce(reply(sample.trace))
+    .mockResolvedValueOnce(reply({ ...sample.trace, batch: { ...batch, zone: "Unknown/Where" } }));
   await expect(
-    monitoring(client, "UTC").trace(sample.trace.orderId, new AbortController().signal),
-  ).resolves.toMatchObject({ orderId: sample.trace.orderId });
+    monitoring(client).trace(sample.trace.orderId, new AbortController().signal),
+  ).resolves.toMatchObject({ orderId: sample.trace.orderId, batch: { zone: "UTC" } });
   await expect(
-    monitoring(client, context.zone).trace(sample.trace.orderId, new AbortController().signal),
+    monitoring(client).trace(sample.trace.orderId, new AbortController().signal),
   ).rejects.toThrow();
-  const recon = operator({ grants: ["OPS_CONTEXT", "RECON_READ", ...wide] });
+  const recon = operator({ grants: ["RECON_READ", ...wide] });
   recon.request
-    .mockResolvedValueOnce(reply(context))
-    .mockResolvedValueOnce(reply(sample.batches))
     .mockResolvedValueOnce(reply(list))
     .mockResolvedValueOnce(reply({ ...batch, zone: "UTC" }))
     .mockResolvedValueOnce(reply({ ...batch, asOf: context.asOf }))
     .mockResolvedValueOnce(reply(batch));
   const user = userEvent.setup();
   render(<Operations access={recon} />);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const retry = await screen.findByRole("button", { name: "重新查询" });
-    expect(recon.request.mock.calls).toHaveLength(i === 0 ? 2 : i + 3);
+    expect(recon.request.mock.calls).toHaveLength(i + 2);
     await user.click(retry);
   }
   await screen.findByText(/证据截止.*2026-12-13 00:01:00.123 Asia\/Hong_Kong/);
   expect(button(/B-801/)).toHaveTextContent("2026-12-13");
+  expect(recon.request.mock.calls.map(([path]) => path)).not.toContain("/context");
 });
 
 test("未决普通操作可浏览授权记录，确认表单全部锁定，只查原申请", async () => {

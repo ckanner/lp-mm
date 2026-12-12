@@ -1,5 +1,5 @@
 import { grouped } from "@lpmm/ui/Amount";
-import { useBusinessTime } from "@lpmm/ui/BusinessTime";
+import { businessTime, useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useCallback, useState } from "react";
 import type { PanelContext } from "./Console";
@@ -248,7 +248,6 @@ function LegView({ leg }: { leg: Leg }) {
   );
 }
 function Comparison({ batch }: { batch: TraceReport["batch"] }) {
-  const { at } = useBusinessTime();
   if (!batch) return <p className="ops-muted">尚无可见的关联对账批次。</p>;
   return (
     <section className="ops-comparison">
@@ -257,7 +256,7 @@ function Comparison({ batch }: { batch: TraceReport["batch"] }) {
         <span>{batch.entity}</span>
       </div>
       <p className="ops-muted">
-        截止 {at(batch.asOf)}　·　来源游标 {batch.cursor}
+        截止 {businessTime(batch.zone).at(batch.asOf)}　·　来源游标 {batch.cursor}
       </p>
       {batch.checks.map((item) => (
         <details key={item.code} data-verified={item.state === "MATCHED"}>

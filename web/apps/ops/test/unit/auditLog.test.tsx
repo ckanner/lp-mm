@@ -195,3 +195,25 @@ test("改筛选立即撤下旧结果，无效查询无请求，清空回到第�
   expect(screen.getByLabelText("资源编号")).toHaveValue("");
   expect(client.request.mock.calls[4]?.[1]?.query?.toString()).toBe("scope=configuration&limit=50");
 });
+
+test("外单核查冲突和待核实不能显示为成功，保留原操作理由", async () => {
+  const client = access();
+  const review = {
+    ...first,
+    section: "external",
+    kind: "EXTERNAL_REVIEW",
+    reason: "独立查询有差异",
+    result: "EXECUTION_MISMATCH",
+  };
+  client.request
+    .mockResolvedValueOnce(reply(sample.context))
+    .mockResolvedValueOnce(
+      reply({ ...page, items: [review, { ...review, operationId: "review2", result: "VERIFY" }] }),
+    );
+  render(<Operations access={client} />);
+  await screen.findByText("本页 2 条");
+  expect(screen.getByText("成交不符，已隔离")).toBeVisible();
+  expect(screen.getByText("等待核实")).toBeVisible();
+  expect(screen.queryByText("成功")).toBeNull();
+  expect(screen.getAllByText("独立查询有差异")).toHaveLength(2);
+});

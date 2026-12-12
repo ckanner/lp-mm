@@ -27,7 +27,11 @@ WITH events AS (
  SELECT (extract(epoch FROM c.started_at)*1000000)::bigint AS stamp,'C'||c.id AS row_id,
  c.actor,c.operation_id,coalesce(nullif(c.peer,''),'UNKNOWN') AS address,r.receipt#>>'{audit,section}' AS section,
  r.receipt#>>'{audit,kind}' AS kind,r.receipt#>>'{audit,resourceId}' AS resource_id,
- 'SUCCESS' AS result,r.receipt#>>'{audit,reason}' AS reason,
+ -- Recording a quarantine or an outstanding check is not a successful
+ -- review. Keep its outcome and the operator's original reason separately.
+ CASE WHEN r.receipt->>'status' IN ('EXECUTION_MISMATCH','VERIFY') THEN r.receipt->>'status'
+      WHEN r.receipt->>'status' IN ('APPLIED','ACK','DUPLICATE') THEN 'SUCCESS' ELSE 'FAILED' END AS result,
+ r.receipt#>>'{audit,reason}' AS reason,
  r.receipt#>>'{audit,oldValue}' AS old_value,r.receipt#>>'{audit,newValue}' AS new_value
  FROM ops_commands c JOIN ops_receipts r ON (c.entity_id,c.id)=(r.entity_id,r.command_id)
  WHERE c.entity_id=sqlc.arg(entity)::text

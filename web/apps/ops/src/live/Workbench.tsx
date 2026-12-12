@@ -1,7 +1,6 @@
 import type { TraceReport } from "@lpmm/operations/queries";
 import { Supervision } from "@lpmm/operations/Supervision";
 import { Trace } from "@lpmm/operations/Trace";
-import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { useMemo } from "react";
 import { AuditLog } from "./AuditLog";
 import { Cash } from "./Cash";
@@ -17,8 +16,7 @@ import { Staff } from "./Staff";
 import { authorized } from "./transactions";
 
 export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
-  const { zone } = useBusinessTime();
-  const gateway = useMemo(() => monitoring(desk.access, zone), [desk.access, zone]);
+  const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
   switch (active.tool) {
     case "health":
       return <Health access={desk.access} />;

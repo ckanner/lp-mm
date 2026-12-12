@@ -1,5 +1,5 @@
 import * as wire from "@lpmm/contracts/operations";
-import { useBusinessTime } from "@lpmm/ui/BusinessTime";
+import { businessTime, useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
 import { distinct, Items, money, validProof } from "./Items";
@@ -19,7 +19,6 @@ export function checkBatch(row: Batch, id: string, entity: string) {
   distinct(row.checks.map((check) => check.code));
 }
 export function Reconciliation({ desk }: { desk: Desk }) {
-  const { at, zone } = useBusinessTime();
   const entity = desk.access.profile.organization;
   return (
     <Queue
@@ -28,7 +27,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
       filter={{}}
       decode={wire.batches}
       check={(page) => {
-        wire.requireShape(page.items.every((item) => item.entity === entity && item.zone === zone));
+        wire.requireShape(page.items.every((item) => item.entity === entity));
         distinct(page.items.map((item) => item.id));
       }}
     >
@@ -44,7 +43,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
                 <small>{row.owner}</small>
               </span>
               <span>
-                {at(row.asOf).slice(0, 10)}
+                {businessTime(row.zone).at(row.asOf).slice(0, 10)}
                 <strong>{row.findingCount} 项差异</strong>
               </span>
             </>
@@ -57,7 +56,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
               decode={wire.batch}
               check={(data) => {
                 checkBatch(data, row.id, entity);
-                wire.requireShape(data.zone === zone && data.asOf === row.asOf);
+                wire.requireShape(data.zone === row.zone && data.asOf === row.asOf);
               }}
             >
               {(data) => (
@@ -70,7 +69,7 @@ export function Reconciliation({ desk }: { desk: Desk }) {
                       {data.zone}　{data.owner}
                     </span>
                   </div>
-                  <p className="ops-muted">证据截止　{at(data.asOf)}</p>
+                  <p className="ops-muted">证据截止　{businessTime(data.zone).at(data.asOf)}</p>
                   <div className="live-checks">
                     {data.checks.map((item) => (
                       <div key={item.code}>

@@ -196,3 +196,33 @@ func TestOpsHealth(t *testing.T) {
 		t.Fatal("stale health snapshot")
 	}
 }
+
+// A durable receipt records both the operator action and any adverse
+// business outcome. A database commit alone is not a successful assessment.
+func TestOpsAuditOutcome(t *testing.T) {
+	d, _ := opsSchema(t)
+	extendSchema(t, d, "00011_identity")
+	apply(t.Context(), d.a, limitsFor("", 0, dailyRule("500000"))).check(t, nil, false)
+	actor := opsAdmin()
+	actor.Grants = append(actor.Grants, "OPS_CONTEXT", "AUDIT_READ")
+	for _, status := range []string{"ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"} {
+		execute(t, d.a, `WITH claimed AS (
+    INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint)
+    VALUES('issuer','operator',$1,1,'EXTERNAL_REVIEW',repeat('a',64)) RETURNING id,operation_id
+  )
+  INSERT INTO ops_receipts(command_id,entity_id,party,subject_id,account_key,global_access,receipt)
+  SELECT id,'issuer','','','',true,jsonb_build_object('operationId',operation_id,'status',operation_id,
+   'audit',jsonb_build_object('section','external','kind','EXTERNAL_REVIEW','resourceId','venue-order','reason','evidence checked','oldValue','PENDING','newValue','HELD'))
+  FROM claimed`, status)
+	}
+	page := opsGet(t, d, actor, ops.Query{Resource: "audit-log", Scope: "operations", Action: "EXTERNAL_REVIEW"}, "").(ops.AuditLog)
+	if len(page.Items) != 4 {
+		t.Fatal("review missing")
+	}
+	for _, x := range page.Items {
+		want := map[string]string{"ACK": "SUCCESS", "DUPLICATE": "SUCCESS", "VERIFY": "VERIFY", "EXECUTION_MISMATCH": "EXECUTION_MISMATCH"}[x.OperationID]
+		if x.Result != want || x.Reason != "evidence checked" {
+			t.Fatal(x.OperationID, x.Result, want)
+		}
+	}
+}

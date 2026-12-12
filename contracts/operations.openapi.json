@@ -1419,7 +1419,9 @@
             "enum": [
               "SUCCESS",
               "DENIED",
-              "FAILED"
+              "FAILED",
+              "EXECUTION_MISMATCH",
+              "VERIFY"
             ],
             "type": "string"
           },

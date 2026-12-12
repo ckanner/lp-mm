@@ -6,7 +6,13 @@ import { auditQuery, checkAudit, type Filters, type Scope } from "./auditQueries
 import type { Desk } from "./navigation";
 import { Queue } from "./Remote";
 
-const states = { SUCCESS: "成功", DENIED: "已拒绝", FAILED: "失败" };
+const states = {
+  SUCCESS: "成功",
+  DENIED: "已拒绝",
+  FAILED: "失败",
+  EXECUTION_MISMATCH: "成交不符，已隔离",
+  VERIFY: "等待核实",
+};
 const defaults: Filters = { actor: "", action: "", resourceId: "", from: "", until: "" };
 const labels: Record<keyof Filters, string> = {
   actor: "经办人",

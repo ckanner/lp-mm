@@ -7,7 +7,7 @@ import { authorized } from "./transactions";
 
 const state = { MATCH: "MATCHED", ALERT: "DIFFERENCE", EMPTY: "UNVERIFIED" } as const;
 
-export function monitoring(access: Access, zone = "UTC"): QueryGateway {
+export function monitoring(access: Access): QueryGateway {
   async function read<T>(path: string, decode: wire.Decoder<T>, signal: AbortSignal) {
     const { status, body } = await access.request(path, { signal });
     if (status === 404) return;
@@ -47,9 +47,7 @@ export function monitoring(access: Access, zone = "UTC"): QueryGateway {
       const { batch, legs } = report;
       if (batch)
         wire.requireShape(
-          authorized(access, "RECON_READ") &&
-            batch.entity === access.profile.organization &&
-            batch.zone === zone,
+          authorized(access, "RECON_READ") && batch.entity === access.profile.organization,
         );
       const external = authorized(access, "EXTERNAL_READ"),
         cash = authorized(access, "CASH_READ");
@@ -73,6 +71,7 @@ export function monitoring(access: Access, zone = "UTC"): QueryGateway {
           id: batch.id,
           entity: batch.entity,
           asOf: batch.asOf,
+          zone: batch.zone,
           cursor:
             batch.cursors
               .map((row) => `${row.venue} / ${row.account} · ${row.cursor}`)

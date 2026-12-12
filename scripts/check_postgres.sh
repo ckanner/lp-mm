@@ -44,7 +44,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope \
     TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsUsers \
     TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
-    TestOpsAccessIsolation TestOpsConsoleTLS TestOpsStaffAudit TestOpsHealth \
+    TestOpsAccessIsolation TestOpsConsoleTLS TestOpsStaffAudit TestOpsHealth TestOpsAuditOutcome \
     TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
     TestBrokerRecurringAverage TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do
   grep "PASS: $test " "$out/replay.log"
