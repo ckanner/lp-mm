@@ -1,0 +1,26 @@
+node_modules/.pnpm/@rc-component+cascader@1.26.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@rc-component/cascader/es/Cascader.d.ts(25,11): error TS2430: Interface 'BaseCascaderProps<OptionType, ValueField>' incorrectly extends interface 'Omit<BaseSelectPropsWithoutPrivate, "labelInValue" | "mode" | "showSearch" | "tokenSeparators">'.
+  Types of property 'placement' are incompatible.
+    Type 'Placement | undefined' is not assignable to type 'Placement'.
+      Type 'undefined' is not assignable to type 'Placement'.
+node_modules/.pnpm/@rc-component+cascader@1.26.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@rc-component/cascader/es/Cascader.d.ts(70,229): error TS2344: Type 'Required<OptionType>' does not satisfy the constraint 'DefaultOptionType'.
+  Type 'Required<OptionType>' is not assignable to type 'BaseOptionType'.
+    Types of property 'disabled' are incompatible.
+      Type 'OptionType["disabled"]' is not assignable to type 'boolean'.
+        Type 'boolean | undefined' is not assignable to type 'boolean'.
+          Type 'undefined' is not assignable to type 'boolean'.
+node_modules/.pnpm/@rc-component+cascader@1.26.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@rc-component/cascader/es/Cascader.d.ts(70,277): error TS2344: Type 'Required<OptionType>' does not satisfy the constraint 'DefaultOptionType'.
+  Type 'Required<OptionType>' is not assignable to type 'BaseOptionType'.
+    Types of property 'disabled' are incompatible.
+      Type 'OptionType["disabled"]' is not assignable to type 'boolean'.
+        Type 'boolean | undefined' is not assignable to type 'boolean'.
+          Type 'undefined' is not assignable to type 'boolean'.
+node_modules/.pnpm/@rc-component+image@1.10.1_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@rc-component/image/es/PreviewGroup.d.ts(6,18): error TS2430: Interface 'GroupPreviewConfig' incorrectly extends interface 'InternalPreviewConfig'.
+  Types of property 'imageRender' are incompatible.
+    Type '(originalNode: ReactElement<unknown, string | JSXElementConstructor<any>>, info: { transform: TransformType; current: number; image: ImgInfo; }) => ReactNode' is not assignable to type '(originalNode: ReactElement<unknown, string | JSXElementConstructor<any>>, info: { transform: TransformType; current?: number; image: ImgInfo; }) => ReactNode'.
+      Types of parameters 'info' and 'info' are incompatible.
+        Type '{ transform: TransformType; current?: number; image: ImgInfo; }' is not assignable to type '{ transform: TransformType; current: number; image: ImgInfo; }'.
+          Property 'current' is optional in type '{ transform: TransformType; current?: number; image: ImgInfo; }' but required in type '{ transform: TransformType; current: number; image: ImgInfo; }'.
+node_modules/.pnpm/@rc-component+menu@1.6.3_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@rc-component/menu/es/MenuItem.d.ts(3,18): error TS2320: Interface 'MenuItemProps' cannot simultaneously extend types 'Omit<MenuItemType, "key" | "label" | "ref">' and 'Omit<HTMLAttributes<HTMLLIElement>, "onClick" | "onMouseEnter" | "onMouseLeave" | "onSelect">'.
+  Named property 'className' of types 'Omit<MenuItemType, "key" | "label" | "ref">' and 'Omit<HTMLAttributes<HTMLLIElement>, "onClick" | "onMouseEnter" | "onMouseLeave" | "onSelect">' are not identical.
+node_modules/.pnpm/@rc-component+menu@1.6.3_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@rc-component/menu/es/MenuItem.d.ts(3,18): error TS2320: Interface 'MenuItemProps' cannot simultaneously extend types 'Omit<MenuItemType, "key" | "label" | "ref">' and 'Omit<HTMLAttributes<HTMLLIElement>, "onClick" | "onMouseEnter" | "onMouseLeave" | "onSelect">'.
+  Named property 'style' of types 'Omit<MenuItemType, "key" | "label" | "ref">' and 'Omit<HTMLAttributes<HTMLLIElement>, "onClick" | "onMouseEnter" | "onMouseLeave" | "onSelect">' are not identical.

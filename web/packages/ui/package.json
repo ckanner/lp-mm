@@ -1,0 +1,14 @@
+{
+  "name": "@lpmm/ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./Desk": "./src/Desk.tsx",
+    "./theme.css": "./src/theme.css"
+  },
+  "dependencies": {
+    "antd": "6.7.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

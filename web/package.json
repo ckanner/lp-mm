@@ -1,0 +1,45 @@
+{
+  "name": "@lpmm/web",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": "26.15.0",
+    "pnpm": "12.29.0"
+  },
+  "scripts": {
+    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build",
+    "lint": "biome check --error-on-warnings . && node scripts/boundaries.mjs",
+    "format": "biome check --write .",
+    "typecheck": "tsc --project tsconfig.json && node scripts/declarations.mjs",
+    "unit": "node scripts/unit.mjs",
+    "test:guards": "node --test scripts/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "dev:platform": "vite apps/platform --config vite.config.ts --host 127.0.0.1 --strictPort --port 5173",
+    "dev:ops": "vite apps/ops --config vite.config.ts --host 127.0.0.1 --strictPort --port 5174",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@babel/parser": "8.1.6",
+    "@biomejs/biome": "2.6.10",
+    "@bufbuild/protobuf": "2.17.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@playwright/test": "1.66.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}
