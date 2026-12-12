@@ -9,7 +9,11 @@ golangci-lint version | grep -E 'version (v)?2\.16\.0([[:space:]]|$)'
   cd backend
   go mod verify
   go mod tidy -diff
-  test -z "$(gofmt -l cmd internal)"
+  unformatted=$(gofmt -l cmd internal)
+  if test -n "$unformatted"; then
+    printf 'gofmt required:\n%s\n' "$unformatted" >&2
+    exit 1
+  fi
   go vet -tags=integration ./...
   golangci-lint run --build-tags=integration ./...
 )

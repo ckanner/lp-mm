@@ -4,7 +4,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "vite";
+import { checkBundledModule, inventory } from "./boundaries.mjs";
 
+const plan = inventory();
 mkdirSync("artifacts/build", { recursive: true });
 for (const entry of ["platform", "ops"]) {
   const root = `apps/${entry}`;
@@ -31,7 +33,10 @@ for (const entry of ["platform", "ops"]) {
           !id.includes("/antd/es/table/") && !id.includes("/@rc-component/table/"),
           "交易入口不加载运营表格",
         );
-      if (source.startsWith("apps/") || source.startsWith("packages/")) members.add(source);
+      if (source.startsWith("apps/") || source.startsWith("packages/")) {
+        checkBundledModule(plan, root, source);
+        members.add(source);
+      }
     }
   }
   assert(members.has(`${root}/src/main.tsx`), "入口未打包");

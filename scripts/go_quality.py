@@ -54,7 +54,8 @@ def check_layer(pkg, imports):
         elif layer == "domain":
             allowed = edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
         elif layer in {"app", "ports"}:
-            allowed = "." not in edge.split("/")[0] and edge not in {"database/sql", "net/http"}
+            top = edge.split("/")[0]
+            allowed = "." not in top and top not in {"database", "net", "syscall", "os", "unsafe"}
         else:
             allowed = True
         require(allowed, f"forbidden dependency {path} -> {edge}")
@@ -149,7 +150,7 @@ def run(root, out):
     passed = set()
     for line in events.read_text().splitlines():
         event = json.loads(line)
-        if rc and event.get("Output"):
+        if rc and root == ROOT and event.get("Output"):
             print(event["Output"], end="")
         require(event["Action"] != "skip", "skipped unit test " + line)
         if event["Action"] == "pass" and "Test" in event:

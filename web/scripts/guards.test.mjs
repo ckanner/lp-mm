@@ -3,7 +3,18 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { checkBundledModule } from "./boundaries.mjs";
 import { validate } from "./coverage.mjs";
+
+test("HTML 直接加载的测试代码不得进入构建", () => {
+  const plan = {
+    sources: new Map([[resolve("apps/platform/src/main.tsx"), "platform"]]),
+    generated: new Set(),
+  };
+  const check = (source) => checkBundledModule(plan, "apps/platform", source);
+  check("apps/platform/src/main.tsx");
+  assert.throws(() => check("apps/platform/test/fixture.ts"), /未经清点/);
+});
 
 function workspace(t) {
   mkdirSync("artifacts", { recursive: true });

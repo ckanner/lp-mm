@@ -146,7 +146,15 @@ export function inventory() {
     checked.add(file);
   }
   for (const file of sources.keys()) visit(file);
-  return { sources, tests: tests.map((file) => resolve(file)), hashes };
+  return { sources, generated, tests: tests.map((file) => resolve(file)), hashes };
+}
+
+export function checkBundledModule(plan, root, source) {
+  if (source === root + "/index.html" || source.endsWith(".css")) return;
+  assert(
+    plan.sources.has(resolve(source)) || plan.generated.has(resolve(source)),
+    "构建包含未经清点的源码 " + source,
+  );
 }
 
 if (import.meta.main) {

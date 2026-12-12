@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import os
 import sys
 
-from go_quality import MODULE, counts, run, require
+from go_quality import MODULE, check_layer, counts, run, require
 
 SOURCE = "internal/domain/guard/value.go"
 BASE = 'package guard\nfunc Allows(n int) bool { return n > 0 }\n'
@@ -43,6 +43,14 @@ def probe(change=None, expected=""):
 
 
 def main():
+    for layer in ("app/quote", "ports"):
+        for edge in ("net", "net/http/httputil", "database/sql/driver", "os/exec"):
+            try:
+                check_layer(f"{MODULE}/internal/{layer}", [edge])
+            except ValueError as error:
+                require("forbidden dependency" in str(error), str(error))
+            else:
+                raise ValueError("unrestricted dependency " + edge)
     line = MODULE + "/" + SOURCE + ":1.1,2.3 1 "
     require(sum(counts("mode: atomic\n" + line + "1\n" + line + "0", {SOURCE: MODULE}).values()) == 1,
             "repeated blocks counted twice")
