@@ -19,8 +19,15 @@ if grep -q -- '--- SKIP:' "$out/replay.log"; then
   exit 1
 fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
-    TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial; do
+    TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
+    TestSpotContract TestLoopbackThrottle \
+    TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession; do
   grep "PASS: $test " "$out/replay.log"
+done
+for source in simulator loopback; do
+  for test in V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12; do
+    grep -F "PASS: TestSpotContract/$source/$test " "$out/replay.log"
+  done
 done
 if [ "$tags" = integration,pgrestart ]; then
   grep "PASS: TestPostgresCrashAndReplay " "$out/replay.log"

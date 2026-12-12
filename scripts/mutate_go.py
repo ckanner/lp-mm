@@ -30,7 +30,7 @@ def detect(package, file, old, new, test, *, suite=None):
         overlay.write_text(json.dumps({"Replace": {str(path): str(edit)}}))
         flags = ["-tags=integration"] if suite else []
         process = subprocess.run(["go", "test", "-count=1", *flags, f"-overlay={overlay}",
-                                  "-run", f"^{test}$", "./" + (suite or package)],
+                                  "-run", "^" + "$/^".join(test.split("/")) + "$", "./" + (suite or package)],
                                  cwd=BASE, capture_output=True, text=True, timeout=60)
         output = process.stdout + process.stderr
         if process.returncode != 1 or f"--- FAIL: {test} " not in output or "[build failed]" in output or "panic:" in output:
@@ -62,3 +62,25 @@ if __name__ == "__main__":
         ('m.Asset != s.Asset ||', '', 'TestNewAssetRequiresApproval'),
     ]:
         detect("internal/domain/catalog", "catalog.go", old, new, test)
+
+    for old, new, test in [
+        ('now.Sub(s.At) >= p.TTL', 'now.Sub(s.At) > p.TTL', 'TestCompleteBook'),
+        ('s.At.After(now) ||', '', 'TestCompleteBook'),
+        ('level.Quantity.Cmp(quantity) >= 0', 'level.Quantity.Cmp(quantity) > 0', 'TestVisibleDepth'),
+        ('w.Start <= now.UnixMicro()', 'w.Start < now.UnixMicro()', 'TestCalendarAndPause'),
+    ]:
+        detect("internal/domain/market", "market.go", old, new, test)
+
+    for old, new, test in [
+        ('s.closed || b.Session != s.ID()', 's.closed', 'TestReadinessRequiresFreshAuthority'),
+        ('s.closed = true', 's.closed = false', 'TestReadinessRequiresFreshAuthority'),
+        ('if !b.Covers(side, q)', 'if false && !b.Covers(side, q)', 'TestIndependentVenues'),
+    ]:
+        detect("internal/app/marketdata", "session.go", old, new, test)
+    detect('internal/app/spot', 'evidence.go', 'if old != f {',
+          'if false && old != f {', 'TestEvidence')
+    detect("internal/adapters/cex", "json.go", "r > 127", "r > 65535", "TestAmbiguousReplyKeys")
+    detect("internal/adapters/cex", "market.go", "elapsed < s.ReadTimeout", "elapsed <= s.ReadTimeout",
+           "TestSlowConsumerCannotRefreshBufferedFrames")
+    detect("internal/adapters/cex", "market.go", "last = book.Version", "last = book.Version; book.Version--",
+           "TestLatestOnlyWhilePersisting")
