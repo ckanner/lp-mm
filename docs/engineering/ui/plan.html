@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>研发依赖与验收 | LP-MM</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#112f42;--muted:#506879;--line:#d9e3e6;--paper:white;--bg:#f2f6f6;--teal:#006653;--soft:#e4f5ef;--sky:#e7f1fb;--blue:#205784}
+body{margin:0;background:var(--bg);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+h1,h2,h3,p,ul{margin:0}h1{font-size:21px;font-weight:650}h2{font-size:24px}h3{font-size:15px}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;background:white;min-width:0;min-height:38px;padding:7px 12px;cursor:pointer}
+input[type=search]{cursor:text}button:hover{border-color:var(--teal);color:var(--teal)}:focus-visible{outline:3px solid #e7982b;outline-offset:2px}
+button:disabled{cursor:default;color:#546576;background:var(--bg);border-color:var(--bg)}
+header{background:var(--ink);color:white}.wrap{max-width:1450px;padding-inline:3.8vw;margin:auto}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.split{justify-content:space-between}
+header .wrap{padding-block:16px}.brand{font-size:16px;letter-spacing:.03em;color:#92eed8;padding-right:18px;border-right:1px solid #ffffff55}
+header small{color:#d6e4e9;font-size:13px}.simulate{background:white;border-bottom:1px solid var(--line)}
+.simulate .wrap{padding-block:16px}.simulate label,.ctrl{font-size:14px;font-weight:600}
+.switch{display:flex;align-items:center;border-radius:8px;background:#eaf1f1;padding:3px}
+.switch button{background:none;border:0;min-height:34px;padding:5px 15px}
+.switch [aria-pressed=true]{background:var(--teal);color:white}
+#preset{min-width:188px;font-weight:500}.dim{color:var(--muted);font-size:14px}
+#summary{font-size:14px;padding:15px 0;color:var(--muted)}#summary b{color:var(--ink)}
+.layout{display:grid;grid-template-columns:minmax(330px,30%) 1fr;gap:20px;align-items:start;padding-bottom:28px}
+aside,article{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-width:0}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:16px;border-bottom:1px solid var(--line)}.filters>*{width:100%;font-size:14px}
+.filters input{grid-column:span 2}.filters .result{display:flex;align-items:center;justify-content:space-between}
+#count{font-size:13px;color:var(--muted)}.mini{border:none;padding:0;min-height:30px;font-size:13px;color:var(--teal)}
+#list{max-height:max(410px,calc(100vh - 364px));overflow:auto;overscroll-behavior:contain;padding:6px;scrollbar-gutter:stable}
+.task{display:flex;gap:12px;align-items:baseline;width:100%;text-align:left;padding:12px 10px;border:1px solid transparent}
+.task+.task{margin-top:2px}.task:hover{background:#f4f8f9}.task.active{background:var(--soft);border-color:#9bcdbd;color:#034c42}
+.id{font:600 14px/1.5 ui-monospace,SFMono-Regular,monospace;color:var(--teal)}
+.task b{display:block;font-size:15px}.task small{display:block;font-size:13px;color:var(--muted);margin-top:3px}
+.task .tag{margin-left:auto;align-self:center}
+.tag{display:inline-block;white-space:nowrap;border-radius:5px;font-size:13px;line-height:1.7;padding:1px 7px;font-weight:550}
+.wait{background:#edf1f5;color:#44596c}.ready{background:var(--soft);color:#005a45}.early{background:#fff1cf;color:#865100}.done{background:var(--sky);color:var(--blue)}
+#choose{display:none}article{padding:24px 26px;overflow-wrap:anywhere}.title{gap:10px;margin-bottom:6px}.title .id{font-size:20px}
+.flow{display:grid;grid-template-columns:1fr 26px 1.05fr 26px 1fr;align-items:center;gap:5px;margin:22px 0;min-height:156px}
+.flow h3{font-weight:550;font-size:13px;color:var(--muted);margin:0 0 7px}
+.flow ul{list-style:none;padding:0;display:grid;gap:6px}.flow .link{width:100%;text-align:left;display:flex;align-items:baseline;gap:8px;padding:7px 9px;font-size:14px;line-height:1.42}
+.link .id{font-size:13px}.link.passed{color:#125989;background:#eef7ff;border-color:#cfdfef}
+.arrow{height:1px;background:#859fa7;position:relative}.arrow:after{content:"";position:absolute;right:1px;top:-3px;width:6px;height:6px;border:solid #79939e;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.focus{padding:19px 10px;text-align:center;background:var(--ink);border-radius:10px;color:white}
+.focus b{display:block;color:#94e9d8;font-size:14px;letter-spacing:.05em}
+.focus strong{display:block;margin-block:6px;font-size:17px}.focus small{color:#d6e4e9}
+.callout{border-left:3px solid var(--teal);background:#edf7f4;padding:13px 16px;border-radius:0 8px 8px 0}
+.callout h3{color:#005845}.callout p{margin-top:4px}
+.evidence{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:19px 0}
+.evidence p{margin-top:7px}.field{display:flex;align-items:center;gap:9px}.num{font-size:12px;color:var(--blue);background:var(--sky);border-radius:5px;padding:1px 6px}
+.refs{padding-block:14px;border-top:1px solid var(--line)}.refs span{font-size:14px;color:var(--muted)}
+.bottom{background:#f5f8fa;padding:14px 16px;margin:0 -4px -3px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:14px}
+.bottom button{background:var(--teal);color:white;border:0;white-space:nowrap;padding:9px 14px}
+.empty{padding:18px}footer{font-size:13px;color:var(--muted);padding:0 0 30px}
+@media(max-width:1130px){.wrap{padding-inline:2.5vw}.layout{grid-template-columns:305px 1fr;gap:14px}article{padding:19px}.flow{grid-template-columns:1fr 13px 1fr 13px 1fr;gap:3px}.bottom{flex-wrap:wrap}.focus{padding:15px 8px}.flow .link{display:block}.link .id{display:block}.filters{padding:12px}.task{padding:11px 6px;gap:8px}}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.wrap{padding-inline:16px}#list{display:none}#choose{display:block;grid-column:1/-1}.filters{grid-template-columns:1.1fr 1fr 1fr}.filters input{grid-column:auto}.filters .result{grid-column:1/-1}.filters #state{grid-column:1/-1}.flow .link{display:flex}.simulate .wrap{gap:10px}.simulate label{flex:1}#preset{flex:1}header small{width:100%}.flow{min-height:0}}
+@media(max-width:590px){.brand{padding-right:12px}h1{font-size:19px}h2{font-size:20px}.wrap{padding-inline:12px}.filters{grid-template-columns:1fr 1fr;gap:7px}.filters input,.filters #state{grid-column:span 2}header .wrap{gap:3px;padding-block:12px}.simulate label{flex-basis:100%}.simulate .wrap{padding-block:10px}.simulate button{min-height:35px}input,button,select{min-height:42px}.flow{grid-template-columns:1fr;gap:10px;margin:18px 0}.flow ul{grid-template-columns:1fr 1fr}.arrow{height:14px;width:1px;margin:auto}.arrow:after{top:auto;bottom:0;right:-3px;transform:rotate(135deg)}.flow .link{display:block;height:100%}.flow .focus{padding:10px}.focus strong{display:inline-block;margin:0 8px}.focus b{display:inline}.focus small{display:block}.evidence{grid-template-columns:1fr;gap:12px}.bottom button{width:100%}article{padding:15px}.title .id{font-size:17px}.row{gap:8px}#summary{padding:12px 0}.filters .result{height:26px}}
+#summary{display:flex;gap:7px 16px;flex-wrap:wrap}
+#summary span{white-space:nowrap}
+details{border-radius:9px;background:white;border:1px solid var(--line);margin-bottom:15px}
+summary{cursor:pointer;font-weight:600;padding:10px 15px;color:var(--teal)}
+details .dim{padding:0 16px 12px}
+.matrix{display:grid;grid-template-columns:66px repeat(3,minmax(0,1fr));font-size:14px;align-items:stretch}
+.matrix>div,.matrix>b{border-top:1px solid var(--line);padding:7px 10px;text-align:left}
+.matrix>b{background:#edf3f5;position:sticky;top:0;z-index:1}
+.matrix .rank{font-weight:600;text-align:center;background:#f5f8fa;display:grid;place-items:center}
+.matrix button{display:inline-block;text-align:left;font-size:13px;padding:5px 8px;min-height:32px;margin:2px;white-space:normal}
+.matrix button[aria-current=true]{background:var(--ink);color:white}
+@media(max-width:590px){
+ #reset{order:1;margin-left:auto;font-size:13px;padding:5px 7px;min-height:36px}
+ .simulate label{order:2}.switch button{padding-inline:10px}.ctrl{gap:5px}
+ #summary{font-size:13px;gap:4px 12px}.matrix{grid-template-columns:33px repeat(3,minmax(0,1fr));font-size:13px}
+ .matrix>div,.matrix>b{padding:5px 3px}.matrix button{margin:2px 0;min-height:44px;width:100%;padding:3px 5px;overflow-wrap:anywhere}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap row split"><div class="row"><strong class="brand">LP-MM</strong><h1>研发依赖与验收</h1></div><small>规划推演　仅在本页模拟，刷新清空，不写入执行表</small></div></header>
+<section class="simulate" aria-label="排程假设"><div class="wrap row split">
+<div class="row ctrl">第三家交易所<div class="switch" role="group" aria-label="A2 批次"><button aria-pressed="true" data-batch="0">分批</button><button aria-pressed="false" data-batch="1">同批</button></div></div>
+<label class="row" for="preset">假设进度<select id="preset">
+<option value="start">尚未开工</option><option value="ui">契约与组件已验</option><option value="G0">G0 已验</option><option value="G1">G1 已验</option><option value="G2">G2 已验</option><option value="G3">G3 已验</option>
+</select></label>
+<button id="reset">重置推演</button>
+</div></section>
+<main class="wrap">
+<div id="summary" role="status"></div>
+<details id="levels">
+<summary>查看全部任务的串并行顺序</summary>
+<p class="dim">按完整前置分层，同层任务没有相互依赖。一个人负责多项时分时做。层号不表示周次，每项只等自己的前置。点击任务查看可先行部分。</p>
+<div class="matrix" id="matrix"></div>
+</details>
+<div class="layout">
+<aside aria-label="任务列表">
+<div class="filters">
+<input type="search" id="search" placeholder="查编号、任务或用例" aria-label="查编号、任务或用例">
+<select id="phase" aria-label="阶段"><option value="">所有阶段</option><option value="首发">首发范围</option><option>G0</option><option>G1</option><option>G2</option><option>G3</option><option>G4</option><option>G5</option><option>后续</option></select>
+<select id="owner" aria-label="主责"><option value="">所有主责</option><option value="A">交易与账务</option><option value="B">场所与执行</option><option value="F">前端</option></select>
+<select id="state" aria-label="按依赖筛选"><option value="">所有条件</option><option value="ready">前置已齐</option><option value="early">可先行</option><option value="wait">待上游</option><option value="done">模拟已验</option></select>
+<div class="result"><span id="count"></span><button id="clear" class="mini">清空筛选</button></div>
+<select id="choose" aria-label="选择任务"></select>
+</div>
+<div id="list"></div>
+</aside>
+<article id="detail" tabindex="-1" aria-label="任务依赖与验收详情"></article>
+</div>
+</main>
+<footer class="wrap">前置已齐仅说明技术依赖满足。外部资料、人员、测试证据和 D1、D2、D5 授权须另行核验。前后任务可点击查看。</footer>
+<script id="plan-data" type="application/json">
+[
+{"id":"T01","name":"业务与范围","lead":"A+B","effort":"2","deliverable":"明确六模块和两套结算时序、首批币对、第三家批次。登记精简 PRD、截图、新号、测试权限和未决项","refs":"A1～A5、M-04、M-06、M-08","keys":["M-04","M-06","M-08"],"evidence":"把第三家留作未定，确认两套工量和责任人都能查到。留范围表和未决清单","early":[],"preview":"","scenarios":[{"stage":"G0","needs":[],"level":1},{"stage":"G0","needs":[],"level":1}]},
+{"id":"T02","name":"工程基线","lead":"B","effort":"3","deliverable":"空环境生成和构建双端，锁版、CI、依赖规则、测试目录落地。故意少一个包或分支须失败","refs":"X01、X02","keys":["X01","X02"],"evidence":"故意漏包、漏分支、反向导入。留失败日志及修复后双端构建、锁文件和覆盖清单","early":[],"preview":"","scenarios":[{"stage":"G0","needs":[],"level":1},{"stage":"G0","needs":[],"level":1}]},
+{"id":"T03","name":"契约与金额","lead":"A","effort":"3","deliverable":"IDL、错误码、金额值对象、双端样例。金额数值型和日元小数拒绝，字符串零保留","refs":"API-01～02、SAFE-01、X03","keys":["API-01","API-02","SAFE-01","X03"],"evidence":"同一 JSON 双端解码，拒绝重复键、非法精度。留版本化请求、响应与错误样例","early":["T01"],"preview":"起草消息、金额与错误样例，人工核对正反例，T02 后再跑双端生成","scenarios":[{"stage":"G0","needs":["T01","T02"],"level":2},{"stage":"G0","needs":["T01","T02"],"level":2}]},
+{"id":"T04","name":"主库与事务","lead":"A","effort":"3","deliverable":"空库迁移，主键、事件键、事务和审计骨架。额度与冲正并发时只成功一次","refs":"SAFE-06～07、X04","keys":["SAFE-06","SAFE-07","X04"],"evidence":"两个连接同时抢额度和冲正，注入回滚。留迁移记录、提交结果与余额差异","early":[],"preview":"","scenarios":[{"stage":"G0","needs":["T03"],"level":3},{"stage":"G0","needs":["T03"],"level":3}]},
+{"id":"T05","name":"模拟场所","lead":"B","effort":"4","deliverable":"生成可控深度、发单、查撤与回报，模拟 40% 成交后断线。保存固定币对、稳定号、原始事件及重放结果","refs":"A2、C1、C2、V01～V04、M-09","keys":["V01","V02","V03","V04","M-09"],"evidence":"断线后分别补全成、撤余与重复成交。留固定种子、委托号和重放轨迹","early":[],"preview":"","scenarios":[{"stage":"G0","needs":["T03"],"level":3},{"stage":"G0","needs":["T03"],"level":3}]},
+{"id":"T06","name":"首笔闭环","lead":"A+B","effort":"5","deliverable":"一个币对、固定授信、最小订单和分录。主方案 §10.1 本地演示读深度、下单、收发、争额、断线及迟到全成和撤余","refs":"F01、F05、F08、F13、X04、M-01","keys":["F01","F05","F08","F13","X04","M-01"],"evidence":"争额只准一笔，断线重启只查原号。留三段回放、发送次数、仓位和分录快照","early":[],"preview":"","scenarios":[{"stage":"G0","needs":["T04","T05"],"level":4},{"stage":"G0","needs":["T04","T05"],"level":4}]},
+{"id":"T07","name":"品种目录","lead":"A","effort":"4","deliverable":"九法币、三类路径、精度和日历。用 USDC、RLUSD 验证资产可配、缺条件禁用，不继承 USDT 锚定","refs":"PAIR-01～06、PAIR-08、B5、L01～L03、S09","keys":["PAIR-01","PAIR-02","PAIR-03","PAIR-04","PAIR-05","PAIR-06","PAIR-08","L01","L02","L03","S09"],"evidence":"禁用缺来源的新币，休市拒报。留品种配置差异及三类路径的准入矩阵","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T06"],"level":5},{"stage":"G1","needs":["T06"],"level":5}]},
+{"id":"T08","name":"行情快照","lead":"B","effort":"6","deliverable":"多源盘口与版本持久化。断流、失效、重启和倒灌禁用，完整重同步后才可报价，无业务缓存依赖","refs":"VENUE-06～07、QUOTE-02、QUOTE-08、C1、V08、S14、M-02","keys":["VENUE-06","VENUE-07","QUOTE-02","QUOTE-08","V08","S14","M-02"],"evidence":"旧连接迟到、库写失败后不得沿用旧价。留连接代次、库内版本和恢复时间线","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T07","T33"],"level":6},{"stage":"G1","needs":["T07","T33"],"level":6}]},
+{"id":"T09","name":"分档定价","lead":"A","effort":"6","deliverable":"深度、点差优先级、按客户方向舍入后逐档选优。以两家源价顺序不同于对客价顺序的反例验算","refs":"QUOTE-01～06、QUOTE-13～16、B2、X05","keys":["QUOTE-01","QUOTE-02","QUOTE-03","QUOTE-04","QUOTE-05","QUOTE-06","QUOTE-13","QUOTE-14","QUOTE-15","QUOTE-16","X05"],"evidence":"颠倒原价与最终价排序，买卖各验跨档舍入。留逐档成本、加点及选优明细","early":["T07"],"preview":"用固定盘口、模拟汇率跑纯定价与舍入，实接取数另验","scenarios":[{"stage":"G1","needs":["T07","T08","T35"],"level":7},{"stage":"G1","needs":["T07","T08","T35"],"level":7}]},
+{"id":"T10","name":"报价与改价","lead":"A","effort":"4","deliverable":"检查机构能力与存量报价。手工单档，过偏离、优于成本和系统无价拒绝","refs":"QUOTE-07～12、PLATT-07～09、B1、B3、W10","keys":["QUOTE-07","QUOTE-08","QUOTE-09","QUOTE-10","QUOTE-11","QUOTE-12","PLATT-07","PLATT-08","PLATT-09","W10"],"evidence":"越权、无价和过偏离均拒绝，历史价不改。留原价、派生报价及拒绝审计","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T09","T15","T59"],"level":8},{"stage":"G1","needs":["T09","T15","T59"],"level":8}]},
+{"id":"T11","name":"额度与日切","lead":"A","effort":"4","deliverable":"客户方向、币种、全局单笔及日限额，同日竞争和跨日重放互不干扰","refs":"ORDER-07～09、B4、F13、X04","keys":["ORDER-07","ORDER-08","ORDER-09","F13","X04"],"evidence":"跨日重放旧单、并发争全局余量。留两天额度前后值和唯一成功记录","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T06","T07"],"level":6},{"stage":"G1","needs":["T06","T07"],"level":6}]},
+{"id":"T12","name":"受理与回执","lead":"A","effort":"5","deliverable":"锁后准入、累计选档与所见价。义务、未结、日限、持仓和凭证一起提交。成功可查，拒绝可复用原号","refs":"ORDER-01～06、ORDER-10、ORDER-12～13、W03、W04、W09、X06","keys":["ORDER-01","ORDER-02","ORDER-03","ORDER-04","ORDER-05","ORDER-06","ORDER-10","ORDER-12","ORDER-13","W03","W04","W09","X06"],"evidence":"回执丢失后同号重试、事务半途失败。留请求对照、一次占用与全套分录","early":["T03"],"preview":"用存储、时钟和策略替身测幂等意图。真实额度竞争、到期任务及账本须跑同一事务","scenarios":[{"stage":"G1","needs":["T10","T11","T13","T14","T17","T59","T61"],"level":9},{"stage":"G1","needs":["T10","T11","T13","T14","T17","T59","T61"],"level":9}]},
+{"id":"T13","name":"拆腿","lead":"A","effort":"4","deliverable":"三类路径按最终成交金额闭合，汇率腿按配置产生，无凭空换汇","refs":"ORDER-11、L01～L08","keys":["ORDER-11","L01","L02","L03","L04","L05","L06","L07","L08"],"evidence":"只成一条腿，未成腿保留敞口。留三类交易逐币种金额及尾差复算表","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T07","T09"],"level":8},{"stage":"G1","needs":["T07","T09"],"level":8}]},
+{"id":"T14","name":"净仓与盈亏","lead":"A","effort":"5","deliverable":"合并同标的，跨零翻仓、费用和流水可重建。客户腿和外部成交各只驱动一次","refs":"HEDGE-02～03、HEDGE-12～13、B9、P01、P10","keys":["HEDGE-02","HEDGE-03","HEDGE-12","HEDGE-13","P01","P10"],"evidence":"跨零翻向再重复送达。留成交键、均价、已实现损益和重建差额","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T07","T17"],"level":6},{"stage":"G1","needs":["T07","T17"],"level":6}]},
+{"id":"T15","name":"风控决策","lead":"B","effort":"6","deliverable":"带宽、数量和美元上限、合计、超带、止损、禁报方向及恢复矩阵","refs":"RISK-01～09、P02～P10、L07","keys":["RISK-01","RISK-02","RISK-03","RISK-04","RISK-05","RISK-06","RISK-07","RISK-08","RISK-09","P02","P03","P04","P05","P06","P07","P08","P09","P10","L07"],"evidence":"在限额等值处与相邻最小单位分别试单。留准入、禁报、止损与恢复矩阵","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T11","T14"],"level":7},{"stage":"G1","needs":["T11","T14"],"level":7}]},
+{"id":"T16","name":"计划与预占","lead":"B","effort":"6","deliverable":"按已确认仓与在途重算。两标的争同一账户库存不超占，反向冲突先查证","refs":"HEDGE-01、HEDGE-04～06、HEDGE-08～11、B10、P03、F14","keys":["HEDGE-01","HEDGE-04","HEDGE-05","HEDGE-06","HEDGE-08","HEDGE-09","HEDGE-10","HEDGE-11","P03","F14"],"evidence":"两标的争库存、未决时翻仓。留可发量复算、预占明细和并发胜者","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T14","T15","T33","T61"],"level":9},{"stage":"G1","needs":["T14","T15","T33","T61"],"level":9}]},
+{"id":"T17","name":"复式子账","lead":"A","effort":"5","deliverable":"八类账户、法人校验、事件摘要、借贷分录和余额重建。逐币种差额一最小单位也拒绝","refs":"LEDGER-01～02、LEDGER-04、LEDGER-06、B6、X07","keys":["LEDGER-01","LEDGER-02","LEDGER-04","LEDGER-06","X07"],"evidence":"错法人、跨币抵平及差一最小单位都应回滚。留逐币种试算平衡及重建结果","early":["T04"],"preview":"先用凭证夹具证明逐币配平与回滚，T06 后用首笔事件复核","scenarios":[{"stage":"G1","needs":["T06"],"level":5},{"stage":"G1","needs":["T06"],"level":5}]},
+{"id":"T18","name":"资金登记与冲正","lead":"A","effort":"4","deliverable":"按外部凭据幂等登记资金事实。重复冲正失败，原凭证不变","refs":"LEDGER-03、LEDGER-05、B4、B6、X07","keys":["LEDGER-03","LEDGER-05","X07"],"evidence":"同流水换操作号、同凭证并发冲正。留唯一入账、反向凭证与原凭证摘要","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T11","T17"],"level":7},{"stage":"G1","needs":["T11","T17"],"level":7}]},
+{"id":"T19","name":"模拟对账","lead":"A","effort":"5","deliverable":"原八项与交收检查分别注入差异。能追到未结、分配、日切及原始凭据，只告警不改账","refs":"RECON-01～08、X08、S05～S06、M-03","keys":["RECON-01","RECON-02","RECON-03","RECON-04","RECON-05","RECON-06","RECON-07","RECON-08","X08","S05","S06","M-03"],"evidence":"每类对账各造匹配和差异，禁止自动调账。留八类结果、交收差异与负责人","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T12","T18","T22","T60"],"level":12},{"stage":"G1","needs":["T12","T18","T22","T60"],"level":12}]},
+{"id":"T20","name":"真实账单核对","lead":"A","effort":"6","deliverable":"首发场所账单与游标，迟到成交、手续费和经纪商头寸跨日可追查。财务复核样例，第三家另走 T66","refs":"B6、C1、C2、X08","keys":["X08"],"evidence":"迟到费用与跨日成交重拉。留各场所独立游标、账单差异和财务签核","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T19","T36","T37"],"level":19},{"stage":"G2","needs":["T19","T36","T37"],"level":19}]},
+{"id":"T21","name":"发送与限频","lead":"B","effort":"5","deliverable":"先预占、再提交发送资格、再写网络。代理和重试中间件不重复下单，保护价外不发","refs":"SAFE-03、HEDGE-07、V01、F06～F08","keys":["SAFE-03","HEDGE-07","V01","F06","F07","F08"],"evidence":"写出边界断线，代理不得补发。留状态提交时点、网络写次数与限频记录","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T16"],"level":10},{"stage":"G1","needs":["T16"],"level":10}]},
+{"id":"T22","name":"回报入账","lead":"B","effort":"6","deliverable":"同订单串行，成交去重，部分成交、退单和冲突明细正确入账、释放及告警","refs":"SAFE-04～05、F02～F05","keys":["SAFE-04","SAFE-05","F02","F03","F04","F05"],"evidence":"同一成交重复、乱序和同键异内容。留成交键、分录数量、占用与告警","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T14","T17","T21"],"level":11},{"stage":"G1","needs":["T14","T17","T21"],"level":11}]},
+{"id":"T23","name":"未知单恢复","lead":"B","effort":"5","deliverable":"重启扫描，查空保留占用，人工凭据走同一处理入口，无重发或漏查","refs":"HEDGE-14、SAFE-02、AVAIL-02～03、B8、F01、F06～F10","keys":["HEDGE-14","SAFE-02","AVAIL-02","AVAIL-03","F01","F06","F07","F08","F09","F10"],"evidence":"重启连续查空后补到成交。留逐次查证、剩余占用和零重发证据","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T22"],"level":12},{"stage":"G1","needs":["T22"],"level":12}]},
+{"id":"T24","name":"熔断及强制执行","lead":"B","effort":"5","deliverable":"普通和强制下单共享最后检查点。控制请求独立资源，停发后继续查单，解除需授权","refs":"HEDGE-15、SAFE-08、P06、P07、F15～F17","keys":["HEDGE-15","SAFE-08","P06","P07","F15","F16","F17"],"evidence":"拥塞时同时排普通与强制单再熔断。留各端停发时间及仍可查单的日志","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T15","T21","T23"],"level":13},{"stage":"G1","needs":["T15","T21","T23"],"level":13}]},
+{"id":"T25","name":"故障执行器","lead":"B","effort":"4","deliverable":"可按事件注入故障，固定种子、多次回放，汇总外部写出、余额、持仓与恢复用时","refs":"F01～F17、X09","keys":["F01","F02","F03","F04","F05","F06","F07","F08","F09","F10","F11","F12","F13","F14","F15","F16","F17","X09"],"evidence":"逐个触发 F01～F17，重复种子复现。留时间线与发送、账务、恢复断言","early":["T05"],"preview":"搭故障注入与可控时钟，用模拟状态验证断点可以触发","scenarios":[{"stage":"G1","needs":["T12","T23","T24"],"level":14},{"stage":"G1","needs":["T12","T23","T24"],"level":14}]},
+{"id":"T26","name":"身份与会话","lead":"B","effort":"5","deliverable":"账号、密码、两步验证、锁定、告警、会话轮换及失效。过期后不能续提旧单","refs":"PLATC-01、AUTH-01、AUTH-04、W06～W07","keys":["PLATC-01","AUTH-01","AUTH-04","W06","W07"],"evidence":"会话过期和连续登录失败。留锁定、撤权及旧会话重试被拒的脱敏记录","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T04"],"level":4},{"stage":"G1","needs":["T04"],"level":4}]},
+{"id":"T27","name":"授权与隔离","lead":"B","effort":"4","deliverable":"五角色、客户归属、内部账户与代客授权、分入口部署。直接访问接口也逐资源检查","refs":"AUTH-02～03、AUTH-07～08、SEC-01～02、W01～W02","keys":["AUTH-02","AUTH-03","AUTH-07","AUTH-08","SEC-01","SEC-02","W01","W02"],"evidence":"绕过页面直调他客与内网接口。留五角色的允许和拒绝矩阵及响应字段","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T26"],"level":5},{"stage":"G1","needs":["T26"],"level":5}]},
+{"id":"T28","name":"审计及密钥","lead":"B","effort":"3.5","deliverable":"按用户与客户限流，脱敏报文、配置及操作记录只追加。验证凭据不进入日志和前端","refs":"AUTH-05～06、SEC-03、VENUE-03、X10","keys":["AUTH-05","AUTH-06","SEC-03","VENUE-03","X10"],"evidence":"用假密钥跑限流和审计。留日志、浏览器包脱敏扫描及越权改审计拒绝结果","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T27","T33"],"level":6},{"stage":"G1","needs":["T27","T33"],"level":6}]},
+{"id":"T29","name":"双应用与组件","lead":"F","effort":"5","deliverable":"两个独立入口、设计标记、金额、阶梯、状态提示与权限夹具。键盘可完成关键流程","refs":"B7、X11、M-08","keys":["X11","M-08"],"evidence":"键盘和窄屏跑双入口，交易首屏不加载运营模块。留依赖图、包体和组件报告","early":["T02"],"preview":"双入口、主题、键盘与无权限空态。契约和价格梯确认后再签公共组件","scenarios":[{"stage":"G1","needs":["T03","T58"],"level":3},{"stage":"G1","needs":["T03","T58"],"level":3}]},
+{"id":"T30","name":"客户深度成交","lead":"F","effort":"8","deliverable":"本机构阶梯、到期、连点保护、单次提交回执、主动再次成交、价格变化及查原单","refs":"PLATC-02～06、W03～W05、W08～W09、S12","keys":["PLATC-02","PLATC-03","PLATC-04","PLATC-05","PLATC-06","W03","W04","W05","W08","W09","S12"],"evidence":"双击、过期、断线只查原单。留浏览器轨迹、请求次数与服务端唯一成交","early":["T29"],"preview":"按 T03 夹具模拟超时、过期、双击与查原单，只断言本地状态和请求次数","scenarios":[{"stage":"G1","needs":["T12","T27","T28","T29"],"level":10},{"stage":"G1","needs":["T12","T27","T28","T29"],"level":10}]},
+{"id":"T31","name":"订单与确认单","lead":"F+A","effort":"5","deliverable":"筛选、详情与导出，未确认结果可恢复，回执和下载均无内部字段","refs":"PLATC-07～08、B7、W01、X06","keys":["PLATC-07","PLATC-08","W01","X06"],"evidence":"替换他客订单号、撤权后下载应失败。留实接口响应、文件字段对照与审计","early":["T29"],"preview":"模拟分页、未知、拒绝访问和下载字段。A 提供订单投影与下载接口","scenarios":[{"stage":"G1","needs":["T12","T27","T28","T29"],"level":10},{"stage":"G1","needs":["T12","T27","T28","T29"],"level":10}]},
+{"id":"T32","name":"交易员工作台","lead":"F","effort":"7","deliverable":"代客、内部账户、改价、持仓及一键熔断。交易员草稿与真实回执分开，操作可追查","refs":"PLATT-01～09、B3、W05、W10、F15","keys":["PLATT-01","PLATT-02","PLATT-03","PLATT-04","PLATT-05","PLATT-06","PLATT-07","PLATT-08","PLATT-09","W05","W10","F15"],"evidence":"代客切换时旧价迟到，排队发单时熔断。留工作台轨迹、控制版本和停发记录","early":["T29"],"preview":"搭工作台和熔断提示，模拟各发送端响应不齐。真实停发时间线另验","scenarios":[{"stage":"G1","needs":["T24","T30","T31","T62"],"level":14},{"stage":"G1","needs":["T24","T30","T31","T62"],"level":14}]},
+{"id":"T33","name":"场所协议与测试套件","lead":"B","effort":"7","deliverable":"行情、交易、查撤、余额、补单查询和凭据边界。模拟适配器跑通同一套契约","refs":"VENUE-01～02、V01～V12","keys":["VENUE-01","VENUE-02","V01","V02","V03","V04","V05","V06","V07","V08","V09","V10","V11","V12"],"evidence":"将一种模拟回报标识改错，契约套件须失败。留 V01～V12 模拟结果及修复记录","early":["T05"],"preview":"在模拟器先写 12 项通道契约与回报夹具，T06 后复放真实本地写入","scenarios":[{"stage":"G1","needs":["T05","T06"],"level":5},{"stage":"G1","needs":["T05","T06"],"level":5}]},
+{"id":"T34","name":"币安现货","lead":"B","effort":"10～14","deliverable":"接入正式适配器，跑稳定委托号、即时限价、补查与终态等整套契约。模拟故障与外部记录分开","refs":"C1、VENUE-05、V01～V12","keys":["VENUE-05","V01","V02","V03","V04","V05","V06","V07","V08","V09","V10","V11","V12"],"evidence":"测试网断连、撤余、补报。留币安独立 V01～V12、稳定号及余额复核","early":["T08","T28"],"preview":"先验报文编解码、签名夹具和只读行情。测试网交易按 T64 授权窗口","scenarios":[{"stage":"G1","needs":["T08","T23","T28","T33","T64"],"level":15},{"stage":"G1","needs":["T08","T23","T28","T33","T64"],"level":15}]},
+{"id":"T35","name":"外汇行情与会话","lead":"A+B","effort":"7","deliverable":"FIX 字典、时段、报价方向、序号和重连。休市数据不能继续报价","refs":"C2、VENUE-04、L05、V09","keys":["VENUE-04","L05","V09"],"evidence":"重连序号跳跃和休市报价。留脱敏 FIX 会话、重同步及报价方向核算","early":["T07"],"preview":"按 C2 版本准备字典、报价方向和休市样例。无经纪商资料先留模拟","scenarios":[{"stage":"G1","needs":["T07","T33"],"level":6},{"stage":"G1","needs":["T07","T33"],"level":6}]},
+{"id":"T36","name":"第二家 CEX","lead":"B","effort":"7～10","deliverable":"复用适配接口，核对成交标识范围差异，核心算法无场所特判，独立出具验收记录","refs":"C1、V01～V12、X02","keys":["V01","V02","V03","V04","V05","V06","V07","V08","V09","V10","V11","V12","X02"],"evidence":"跨品种同成交号和限频。留第二家 V01～V12、差异表与核心算法变更检查","early":["T34"],"preview":"提前整理第二家的成交键、精度和查证差异，仅在本地跑契约","scenarios":[{"stage":"G2","needs":["T34","T42","T43"],"level":18},{"stage":"G2","needs":["T34","T42","T43"],"level":18}]},
+{"id":"T37","name":"FIX 交易认证","lead":"B","effort":"9～12","deliverable":"交易回报、重连补报、头寸及保证金核验。取得经纪商的会话与业务认证记录","refs":"C2、V01～V12","keys":["V01","V02","V03","V04","V05","V06","V07","V08","V09","V10","V11","V12"],"evidence":"断线补报与头寸不符。留经纪商 V01～V12、FIX 认证和保证金核对","early":["T35"],"preview":"先准备认证脚本与脱敏 FIX 回放，在 T43 验完隔离后联调","scenarios":[{"stage":"G2","needs":["T35","T42","T43"],"level":18},{"stage":"G2","needs":["T35","T42","T43"],"level":18}]},
+{"id":"T38","name":"运营配置","lead":"F+A","effort":"5","deliverable":"按六模块配置对手方、角色、额度、品种与通道。并发版本冲突拒绝，前后值可追溯","refs":"OPS-01～03、X10、M-08、S13","keys":["OPS-01","OPS-02","OPS-03","X10","M-08","S13"],"evidence":"双人并改同一版本，一方冲突。留六入口权限、配置差异和服务端审计","early":["T29"],"preview":"做六入口、版本冲突、只读与禁用状态。配置写入须由后端校验","scenarios":[{"stage":"G2","needs":["T27","T28","T29","T59"],"level":8},{"stage":"G2","needs":["T27","T28","T29","T59"],"level":8}]},
+{"id":"T39","name":"查询与风险","lead":"F+A+B","effort":"5","deliverable":"订单穿透到外单、告警和对账，持仓与币种敞口分开，标明数据时点","refs":"OPS-04～05、X11","keys":["OPS-04","OPS-05","X11"],"evidence":"迟到快照不得覆盖新状态。留订单、外单、敞口和对账的同标识穿透记录","early":["T29"],"preview":"模拟订单与外单穿透、过时风险快照。A 供对账查询，B 供风控数据","scenarios":[{"stage":"G2","needs":["T19","T24","T29","T38"],"level":14},{"stage":"G2","needs":["T19","T24","T29","T38"],"level":14}]},
+{"id":"T40","name":"登记与对账页","lead":"F+A","effort":"5","deliverable":"人工凭据、冲正、差异和处理留痕。无真实资金划转入口","refs":"OPS-06、X07、X08","keys":["OPS-06","X07","X08"],"evidence":"重复登记与冲正、越权写入。留凭证和差异追踪、拒绝响应及账本复核","early":["T29"],"preview":"用凭证夹具测登记、冲正及重复提交。真实差异和账务结果另验","scenarios":[{"stage":"G2","needs":["T18","T19","T38"],"level":13},{"stage":"G2","needs":["T18","T19","T38"],"level":13}]},
+{"id":"T41","name":"待核查页","lead":"F+B","effort":"5","deliverable":"展示最后证据与占用量。并发核查与迟到成交交叉到达仍只入账一次","refs":"OPS-07、B8、F05、X11","keys":["OPS-07","F05","X11"],"evidence":"人工核查和迟到回报竞争。留浏览器操作、一次入账与剩余占用对照","early":["T29"],"preview":"模拟核查过程中回报迟到、无授权和冲突，禁止在浏览器直接改账","scenarios":[{"stage":"G2","needs":["T23","T39"],"level":15},{"stage":"G2","needs":["T23","T39"],"level":15}]},
+{"id":"T42","name":"G1 验收","lead":"A+B","effort":"4","deliverable":"演示深度、双模式、交收、反向抵消和到期，17 项故障、首家 12 项。关联本地与测试网独立证据，复估排期","refs":"X01～X11 的 G1 部分、S01～S12、S14～S15","keys":["X01","X02","X03","X04","X05","X06","X07","X08","X09","X10","X11","S01","S02","S03","S04","S05","S06","S07","S08","S09","S10","S11","S12","S14","S15"],"evidence":"抽掉一份首家证据应拒签。留 G0、G1 逐项记录、故障回放和复估结论","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T19","T25","T32","T34"],"level":16},{"stage":"G1","needs":["T19","T25","T32","T34"],"level":16}]},
+{"id":"T43","name":"云端隔离与观测","lead":"B","effort":"4～6","deliverable":"验证本地与币安测试网记录后上云。独立密钥和出口、冷备、告警、主库恢复，场所重连按版本放行","refs":"C3、D4、MON-01～04、AVAIL-01、AVAIL-04、X12、S16","keys":["MON-01","MON-02","MON-03","MON-04","AVAIL-01","AVAIL-04","X12","S16"],"evidence":"隔离环境不得访问生产出口。留恢复演练、告警应答、密钥与网络隔离报告","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T42"],"level":17},{"stage":"G2","needs":["T42"],"level":17}]},
+{"id":"T44","name":"压测与恢复","lead":"B","effort":"4～6","deliverable":"混合负载、热点、限频、主库短断和重启。拿到两项 1 秒的逐笔证据、恢复与对账报告","refs":"C4、D3、F01～F17、X09","keys":["F01","F02","F03","F04","F05","F06","F07","F08","F09","F10","F11","F12","F13","F14","F15","F16","F17","X09"],"evidence":"热点加限频并中断主库。留逐笔时延、最大值、超时清单与恢复后对账","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T20","T36","T37","T43"],"level":20},{"stage":"G2","needs":["T20","T36","T37","T43"],"level":20}]},
+{"id":"T45","name":"验收及安全整改","lead":"A+F","effort":"4～6","deliverable":"试用五角色和六模块，复测交收、权限、键盘、窄屏、熔断及客户可见字段。高危清零","refs":"SEC-04、D3、W01～W10、X10～X11、S10～S13","keys":["SEC-04","W01","W02","W03","W04","W05","W06","W07","W08","W09","W10","X10","X11","S10","S11","S12","S13"],"evidence":"只读直调、换主体、窄屏误触。留五角色试用、独立安全报告和整改复测","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T28","T32","T40","T41","T43","T63"],"level":18},{"stage":"G2","needs":["T28","T32","T40","T41","T43","T63"],"level":18}]},
+{"id":"T46","name":"授权实盘逐笔核对","lead":"B+A","effort":"4～6","deliverable":"仅在授权窗口由指定人执行，两家 CEX 各 ≥200 笔，FX 每汇率 ≥20 笔。首批法币全链路另按 D2 核对","refs":"D1、D2、VENUE-05、L01～L08","keys":["VENUE-05","L01","L02","L03","L04","L05","L06","L07","L08"],"evidence":"先演练无授权禁止发单。留 D1、D2 和每场所逐单核对，剔除模拟与沙盒","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T20","T44","T45"],"level":21},{"stage":"G2","needs":["T20","T44","T45"],"level":21}]},
+{"id":"T47","name":"影子及连续对账","lead":"A+B","effort":"4","deliverable":"生产发单出口隔离的影子运行 5 天，另有 5 天对账无未解释差异，均保留逐日记录与外部参照","refs":"D3、X08、X12","keys":["X08","X12"],"evidence":"缺一天或未解释差异均不签。留影子与对账各五天的独立逐日明细","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T20","T43","T45"],"level":20},{"stage":"G2","needs":["T20","T43","T45","T65"],"level":20}]},
+{"id":"T48","name":"G2 放行评审","lead":"A+B","effort":"3","deliverable":"按 A2 增加同批依赖，逐条核验 §10.4。缺凭据、有未解释差异、超时或高危均保持待验","refs":"D3、D4、X12、S01～S16","keys":["X12","S01","S02","S03","S04","S05","S06","S07","S08","S09","S10","S11","S12","S13","S14","S15","S16"],"evidence":"缺一项或第三家批次不符时拒签。留同一候选版本的十项记录与审批结论","early":[],"preview":"","scenarios":[{"stage":"G2","needs":["T44","T45","T46","T47"],"level":22},{"stage":"G2","needs":["T44","T45","T46","T47","T66"],"level":23}]},
+{"id":"T49","name":"G3 限量上线","lead":"A+B","effort":"3～5","deliverable":"期初余额、限额和授权核准后发布，演练暂停与回退。连续 5 天复盘后由负责人决定是否放量","refs":"D5、MON-04、X12","keys":["MON-04","X12"],"evidence":"无 D5 时不得发布。留授权、限额核对、暂停回退记录和上线后五天复盘","early":[],"preview":"","scenarios":[{"stage":"G3","needs":["T48"],"level":23},{"stage":"G3","needs":["T48"],"level":24}]},
+{"id":"T50","name":"客户 API","lead":"A","effort":null,"deliverable":"先问机构偏好 WebSocket 或 FIX，再定简版协议、签名、IP 白名单、配额、沙盒和推送。跨渠道同号只成交一次","refs":"API-03～06、M-08","keys":["API-03","API-04","API-05","API-06","M-08"],"evidence":"跨网页与 API 重放同号，越权和超额拒绝。留沙盒契约、限频与唯一成交","early":[],"preview":"","scenarios":[{"stage":"G4","needs":["T49"],"level":24},{"stage":"G4","needs":["T49"],"level":25}]},
+{"id":"T51","name":"新法币及扩展评估","lead":"B","effort":null,"deliverable":"新法币逐种确认银行账户、每汇率 ≥20 笔对冲及 ≥10 笔全链路。第 4～5 家依需求另议，不重复算第三家","refs":"PAIR-07、VENUE-01、VENUE-05","keys":["PAIR-07","VENUE-01","VENUE-05"],"evidence":"缺银行账户或未授权不启用。留逐币种资料、对冲与全链路分开统计","early":[],"preview":"","scenarios":[{"stage":"G4","needs":["T49"],"level":24},{"stage":"G4","needs":["T49"],"level":25}]},
+{"id":"T52","name":"经营报表","lead":"A","effort":null,"deliverable":"先定同期折算、费用、零分母和跨日口径。按日、币对复算内部化率与损益","refs":"HEDGE-16、OPS-08","keys":["HEDGE-16","OPS-08"],"evidence":"零分母和跨日费用复算。留样例账本、时点汇率与报表逐项勾稽结果","early":[],"preview":"","scenarios":[{"stage":"G4","needs":["T49"],"level":24},{"stage":"G4","needs":["T49"],"level":25}]},
+{"id":"T53","name":"资金与审批","lead":"A","effort":null,"deliverable":"独立授权后实施资金划转与配置双人审批。发起与批准分离，执行结果不明先核查","refs":"LEDGER-07、OPS-09","keys":["LEDGER-07","OPS-09"],"evidence":"自批和未知结果重复执行均阻止。留隔离环境审批轨迹与外部查证结果","early":[],"preview":"","scenarios":[{"stage":"G5","needs":["T49"],"level":24},{"stage":"G5","needs":["T49"],"level":25}]},
+{"id":"T54","name":"行情与回报升级","lead":"B","effort":null,"deliverable":"头部两家增量深度与私有回报，缺序重建、订阅重连、重复成交去重","refs":"VENUE-08","keys":["VENUE-08"],"evidence":"漏增量后重建，私有回报去重。留序号、快照恢复与成交对照","early":[],"preview":"","scenarios":[{"stage":"G5","needs":["T49"],"level":24},{"stage":"G5","needs":["T49"],"level":25}]},
+{"id":"T55","name":"容量与切换","lead":"B","effort":null,"deliverable":"依压测决定是否拆进程。隔离旧发送端并核对非终态后切换，演练复活旧端无法发单","refs":"AVAIL-05、C4","keys":["AVAIL-05"],"evidence":"切换后恢复旧端，旧端发单数须为零。留同负载前后对照及单写者证据","early":[],"preview":"","scenarios":[{"stage":"G5","needs":["T50","T54"],"level":25},{"stage":"G5","needs":["T50","T54"],"level":26}]},
+{"id":"T56","name":"远期场所评估","lead":"B","effort":null,"deliverable":"依容量与需求重新评估原 6～10 家路线，逐家独立认证、限频、隔离和放行","refs":"VENUE-01","keys":["VENUE-01"],"evidence":"模拟一家限频或未认证。留逐家容量、隔离评估与暂缓启用清单","early":[],"preview":"","scenarios":[{"stage":"后续","needs":["T51","T55"],"level":26},{"stage":"后续","needs":["T51","T55"],"level":27}]},
+{"id":"T57","name":"机构功能评审","lead":"A+F","effort":null,"deliverable":"另定流式报价、客户点击手工价和客户协议增强的承诺边界、撤价及延迟验收","refs":"PLATC-09、PLATT-10","keys":["PLATC-09","PLATT-10"],"evidence":"回放手工价撤回和延迟点击。留权责、期限、拒绝规则与机构评审意见","early":[],"preview":"","scenarios":[{"stage":"后续","needs":["T50"],"level":25},{"stage":"后续","needs":["T50"],"level":26}]},
+{"id":"T58","name":"价格梯与深度评审","lead":"F+A","effort":"2～3","deliverable":"将样稿与实际截图逐项核对。交易员选客户、点梯、核金额，客户提交即回执。签回金额与重复成交语义","refs":"B13、M-07、S10～S12","keys":["M-07","S10","S11","S12"],"evidence":"点档只填草稿，切币对旧价失效。留 B13 回签、金额复算与角色演示记录","early":[],"preview":"","scenarios":[{"stage":"G0","needs":["T01"],"level":2},{"stage":"G0","needs":["T01"],"level":2}]},
+{"id":"T59","name":"双模式准入","lead":"A","effort":"5～7","deliverable":"授信、临近线、评级、折算、合格预存、机构共享占用与配置版本。试降级、跨币并发和越线拒绝","refs":"M-04、A3、B4、B11、S01～S04","keys":["M-04","S01","S02","S03","S04"],"evidence":"降级、跨币并争最后额度。留策略版本、锁后判定、一次占用和拒绝原因","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T11","T17"],"level":7},{"stage":"G1","needs":["T11","T17"],"level":7}]},
+{"id":"T60","name":"交收分配与释放","lead":"A","effort":"6～9","deliverable":"收款、分摊、预存抵付、交付和核销。两次收齐仍需交付凭据，错配、重复与冲回不误释放","refs":"M-04、B4、B6、B11、B14、S03～S06","keys":["M-04","S03","S04","S05","S06"],"evidence":"分次来款、重复分配及冲回。留收付凭据、履约单与唯一释放时间线","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T12","T18","T59"],"level":10},{"stage":"G1","needs":["T12","T18","T59"],"level":10}]},
+{"id":"T61","name":"带内到期","lead":"B","effort":"4～6","deliverable":"持久化剩余批次、期限和处理原因。部分抵消、反向翻仓、重启不拖延旧量，在途只扣一次","refs":"M-05、HEDGE-04、RISK-04、B12、D3、S07～S09","keys":["M-05","HEDGE-04","RISK-04","S07","S08","S09"],"evidence":"到期前重启并部分抵消。留原期限、在途、应发量及实际处理时点","early":[],"preview":"","scenarios":[{"stage":"G1","needs":["T14","T15"],"level":8},{"stage":"G1","needs":["T14","T15"],"level":8}]},
+{"id":"T62","name":"交易员价格梯","lead":"F+B","effort":"4～6","deliverable":"报价流使用授权线索。盘口与对客价分列，按量落档、带价、金额联动，切客户和币对丢弃旧价","refs":"M-07、B2、B13、S10～S11","keys":["M-07","S10","S11"],"evidence":"换客户后旧行情迟到，点档不发单。留授权、核价请求及金额复算轨迹","early":["T29"],"preview":"用买卖盘和迟到报价测点梯、改量、切客户。B 供盘口，A 供核价","scenarios":[{"stage":"G1","needs":["T10","T27","T29","T58"],"level":9},{"stage":"G1","needs":["T10","T27","T29","T58"],"level":9}]},
+{"id":"T63","name":"对手方与交收页","lead":"F+A","effort":"3～5","deliverable":"展示授信、预存、合格本金、占用和缺口，收付证据定位到履约单。操作按状态与角色隔离","refs":"M-04、M-08、B7、S01～S06、S13","keys":["M-04","M-08","S01","S02","S03","S04","S05","S06","S13"],"evidence":"未交付时不可释放，降级后新单受限。留两种模式的页面与账本对照","early":["T29"],"preview":"模拟授信、预存和部分交收。真实占用与释放回查 T60 结果","scenarios":[{"stage":"G2","needs":["T38","T40","T60"],"level":14},{"stage":"G2","needs":["T38","T40","T60"],"level":14}]},
+{"id":"T64","name":"币安沙盒收发","lead":"B","effort":"2～3","deliverable":"以隔离测试账号核对深度、虚拟委托、回报、查证和批次重置，禁生产回退。保存脱敏证据","refs":"M-06、M-09、C1、B14、S15、S16 沙盒部分","keys":["M-06","M-09","S15","S16"],"evidence":"测试网重置不能补发旧单。留批次、隔离账号、委托与余额的脱敏收发轨迹","early":["T08","T28"],"preview":"有 C1 时先查环境和只读行情，缺授权仅走模拟。T24 等前置通过才验证虚拟委托收发","scenarios":[{"stage":"G1","needs":["T06","T08","T24","T28","T33"],"level":14},{"stage":"G1","needs":["T06","T08","T24","T28","T33"],"level":14}]},
+{"id":"T65","name":"第三家适配与认证","lead":"B","effort":"7～10","deliverable":"复用端口与独立账户，验证场所差异、恢复、隔离、安全配置与全套 12 项。未放行默认关闭","refs":"M-06、A2、C1、V01～V12、X02","keys":["M-06","V01","V02","V03","V04","V05","V06","V07","V08","V09","V10","V11","V12","X02"],"evidence":"第三家禁用时不得发单。留独立 V01～V12、账号隔离与回报差异证据","early":[],"preview":"","scenarios":[{"stage":"G4","needs":["T36","T43"],"level":19},{"stage":"G2","needs":["T36","T43"],"level":19}]},
+{"id":"T66","name":"第三家启用核验","lead":"B+A","effort":"2～3","deliverable":"同一验收标准，核验本家授权实盘 ≥200 笔、对账、停发、压力、连续观测及回退。交验收包，另待 D5 放行","refs":"M-06、D1～D4、VENUE-05、X12","keys":["M-06","VENUE-05","X12"],"evidence":"缺本家实盘或连续观察拒签。留独立授权、逐单记录、对账与恢复证据","early":[],"preview":"","scenarios":[{"stage":"G4","needs":["T65","T44","T45","T46","T49"],"level":24},{"stage":"G2","needs":["T65","T44","T45","T46","T47"],"level":22}]},
+{"id":"T67","name":"行为分析研究","lead":"A+B","effort":null,"deliverable":"在获准的去标识数据上按时间留出样本，对比固定策略的成本、尾部风险与集中度。仅离线，不接自动下单","refs":"M-05、B12","keys":["M-05"],"evidence":"检查训练与验证时间不重叠。留脱敏许可、留出样本、基准对照与离线结论","early":[],"preview":"","scenarios":[{"stage":"G4","needs":["T52"],"level":25},{"stage":"G4","needs":["T52"],"level":26}]}
+]
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("plan-data").textContent);
+const names = {A:"交易与账务", B:"场所与执行", F:"前端"};
+const labels = {wait:"待上游", ready:"前置已齐", early:"可先行", done:"模拟已验"};
+const filters = ["search","phase","owner","state"];
+const escape = text => String(text).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const tag = t => '<span class="tag '+t.state+'">'+labels[t.state]+'</span>';
+const release = t => /^G[0-3]$/.test(t.stage);
+const requested = location.hash.slice(1);
+let current = data.some(t=>t.id===requested) ? requested : "T30";
+let batch = 0, custom = null, tasks, byId, passed;
+function mark(id){
+  if(passed.has(id))return;
+  passed.add(id);
+  byId.get(id).needs.forEach(mark);
+}
+function calculate(){
+  tasks = data.map(t => ({...t,...t.scenarios[batch]}));
+  byId = new Map(tasks.map(t => [t.id,t]));
+  passed = new Set();
+  const preset = $("preset").value;
+  if(preset==="custom")mark(custom);
+  else if(preset==="ui")mark("T29");
+  else if(preset!=="start")tasks.filter(t=>release(t)&&t.stage<=preset).forEach(t=>mark(t.id));
+  for(const t of tasks){
+    t.open = t.needs.filter(id=>!passed.has(id));
+    t.state = passed.has(t.id) ? "done" : !t.open.length ? "ready" :
+      t.preview && t.early.every(id=>passed.has(id)) ? "early" : "wait";
+    t.children = tasks.filter(n=>n.needs.includes(t.id)).map(n=>n.id);
+  }
+  const scope = tasks.filter(release);
+  const parts = ["首发 <b>"+scope.length+"</b> 项"];
+  for(const [key,label] of Object.entries(labels)){
+    parts.push(label+" <b>"+scope.filter(t=>t.state===key).length+"</b>");
+  }
+  $("summary").innerHTML = parts.map(part=>"<span>"+part+"</span>").join("");
+}
+function matrix(){
+  const levels = Math.max(...tasks.map(t=>t.level));
+  const rows = ["层","交易与账务","场所与执行","前端"].map(x=>"<b>"+x+"</b>");
+  for(let i=1;i<=levels;i++){
+    rows.push('<div class="rank">'+i+'</div>');
+    for(const lead of ["A","B","F"]){
+      const group=tasks.filter(t=>t.level===i && t.lead[0]===lead);
+      const buttons=group.map(t=>'<button class="'+t.state+'" aria-current="'+(current===t.id)+'" data-id="'+t.id+
+        '" title="'+labels[t.state]+'">'+t.id+' '+escape(t.name)+'</button>');
+      rows.push("<div>"+buttons.join("")+"</div>");
+    }
+  }
+  $("matrix").innerHTML=rows.join("");
+}
+function node(id){
+  const t = byId.get(id), done = passed.has(id);
+  return '<li><button data-id="'+id+'" class="link'+(done?" passed":"")+'"><span class="id">'+
+    (done?"✓ ":"")+id+'</span>'+escape(t.name)+'</button></li>';
+}
+function column(title, ids, fallback){
+  return '<div><h3>'+title+'　'+ids.length+'</h3>'+(ids.length ? '<ul>'+ids.map(node).join("")+'</ul>' :
+    '<p class="dim">'+fallback+'</p>')+'</div>';
+}
+function describe(t){
+  const pending = t.early.filter(key=>!passed.has(key));
+  const early = t.preview ? (pending.length ? "先通过 "+pending.join("、")+"。" : "先行条件已满足。")+t.preview : "";
+  const caption = t.open.length ? "仍待 "+t.open.join("、") : t.state==="done" ? "仅为本次假设" : "技术前置已齐";
+  const blocked = t.open.length ? "完整交付仍须收齐上游证据。" : "按任务要求完成测试与独立复核。";
+  const action = t.state==="done" ? "" : '<button id="simulate">模拟验到 '+t.id+'</button>';
+  const next = t.children.length ? "后续会用到此结果" : "本分支到此结束";
+  $("detail").innerHTML =
+    '<div class="row title"><span class="id">'+t.id+'</span><h2>'+escape(t.name)+'</h2>'+tag(t)+'</div>'+
+    '<p class="dim">'+t.stage+"　"+t.lead.split("+").map(c=>names[c]).join(" / ")+"　"+(t.effort?t.effort+" 人日":"另行估算")+'</p>'+
+    '<div class="flow">'+column("直接前置",t.needs,"没有任务前置")+'<div class="arrow"></div>'+
+    '<div class="focus"><b>'+t.id+'</b><strong>'+escape(t.name)+'</strong><small>'+caption+'</small></div>'+
+    '<div class="arrow"></div>'+column("直接下游",t.children,next)+'</div>'+
+    '<div class="callout"><h3>'+(early?"可提前验证的部分":"交付前提")+'</h3><p>'+
+    escape(early||"按完整前置开展，外部条件按回签核实。")+'</p></div>'+
+    '<div class="evidence"><section><h3 class="field"><span class="num">01</span>交付与验收要求</h3><p>'+escape(t.deliverable)+'</p></section>'+
+    '<section><h3 class="field"><span class="num">02</span>测试与签收证据</h3><p>'+escape(t.evidence)+'</p></section></div>'+
+    '<div class="refs"><b>需求与用例　</b><span>'+escape(t.refs)+'</span></div>'+
+    '<div class="bottom"><div class="dim">'+(action ? blocked+"模拟时包含该任务的全部上游。" : "该任务已纳入假设范围，正式验收请核对执行表。")+
+    '</div>'+action+'</div>';
+}
+function draw(){
+  calculate();
+  const query = $("search").value.trim().toLowerCase();
+  const phase = $("phase").value;
+  const filtered = tasks.filter(t=> (!query || [t.id,t.name,t.refs,...t.keys].join(" ").toLowerCase().includes(query))
+    && (!phase || (phase==="首发" ? release(t) : t.stage===phase))
+    && (!$("owner").value || t.lead.startsWith($("owner").value))
+    && (!$("state").value || t.state===$("state").value));
+  if(filtered.length && !filtered.some(t=>t.id===current))current=filtered[0].id;
+  matrix();
+  $("count").textContent = filtered.length+" / "+tasks.length+" 项";
+  $("list").innerHTML = filtered.map(t=>'<button class="task'+(current===t.id?" active":"")+'" data-id="'+t.id+
+    '" aria-pressed="'+(current===t.id)+'"><span class="id">'+t.id+'</span><span><b>'+escape(t.name)+'</b><small>'+
+    t.stage+'　'+names[t.lead[0]]+'</small></span>'+tag(t)+'</button>').join("");
+  $("choose").innerHTML = filtered.map(t=>'<option value="'+t.id+'">'+t.id+"　"+escape(t.name)+"　"+labels[t.state]+'</option>').join("");
+  $("choose").disabled=!filtered.length;
+  if(!filtered.length){
+    $("detail").innerHTML='<div class="empty">没有匹配的任务。请更改筛选条件。</div>';
+    return;
+  }
+  $("choose").value=current;
+  describe(byId.get(current));
+}
+function resetFilters(){filters.forEach(id=>$(id).value="")}
+function reveal(){
+  const list=$("list"), item=list.querySelector(".active");
+  if(!item||!list.offsetHeight)return;
+  const bounds=list.getBoundingClientRect(), rect=item.getBoundingClientRect();
+  if(rect.top<bounds.top||rect.bottom>bounds.bottom)list.scrollTop+=rect.top-bounds.top-list.clientHeight/3;
+}
+function setBatch(index){
+  batch=index;
+  document.querySelectorAll("[data-batch]").forEach(btn=>btn.setAttribute("aria-pressed",String(Number(btn.dataset.batch)===batch)));
+  draw();reveal();
+}
+$("preset").onchange=()=>{draw();reveal()};
+$("choose").onchange=()=>{current=$("choose").value;draw()};
+for(const id of filters)$(id).addEventListener(id==="search"?"input":"change",()=>{draw();reveal()});
+document.addEventListener("click",event=>{
+  const btn=event.target.closest("button");if(!btn)return;
+  if(btn.dataset.batch!==undefined){setBatch(Number(btn.dataset.batch));return}
+  if(btn.id==="clear"){resetFilters();draw();reveal();return}
+  if(btn.id==="reset"){
+    resetFilters();current="T30";custom=null;$("custom")?.remove();$("preset").value="start";setBatch(0);return;
+  }
+  if(btn.id==="simulate"){
+    custom=current;$("custom")?.remove();
+    const option=new Option("已验至 "+current+"（含上游）","custom");
+    option.id="custom";$("preset").add(option);$("preset").value="custom";resetFilters();
+  }else if(btn.dataset.id){
+    if(btn.closest("#detail,#levels"))resetFilters();
+    if(btn.closest("#levels"))$("levels").open=false;
+    current=btn.dataset.id;
+  }else return;
+  draw();reveal();
+  $("detail").focus({preventScroll:true});
+  if(matchMedia("(max-width:850px)").matches)$("detail").scrollIntoView({block:"start"});
+});
+draw();reveal();
+</script>
+</body>
+</html>
