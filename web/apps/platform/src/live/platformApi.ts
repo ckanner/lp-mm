@@ -32,7 +32,7 @@ export function portfolio(access: Access, account: Beneficiary) {
     if (status !== 200) throw new Error("暂时无法读取授权币对");
     return decodePairs(body);
   }
-  function trading(market: Pair, all: readonly Pair[]): Account {
+  function trading(market: Pair): Account {
     const p = market.precision;
     async function quotation(path: string, options: Options) {
       const { status, body } = await request(path, options);
@@ -51,16 +51,16 @@ export function portfolio(access: Access, account: Beneficiary) {
       async lookup(id) {
         const { status, body } = await request(`/orders/by-client-id/${original(id)}`, {});
         if (status !== 200) return;
-        const receipt = historicalReceipt(body, all);
+        const receipt = historicalReceipt(body);
         return receipt.clientOrderId === id ? receipt : undefined;
       },
     };
     return { subject, name: account.name, gateway };
   }
-  function archive(markets: readonly Pair[]): OrdersGateway {
+  function archive(): OrdersGateway {
     async function receipt(path: string, signal: AbortSignal) {
       const { status, body } = await request(path, { signal });
-      return status === 200 ? historicalReceipt(body, markets) : decodeError(status, body, general);
+      return status === 200 ? historicalReceipt(body) : decodeError(status, body, general);
     }
     return {
       async list(filters, signal) {
@@ -68,9 +68,7 @@ export function portfolio(access: Access, account: Beneficiary) {
         for (const [key, value] of Object.entries(filters))
           if (value) query.set(key, String(value));
         const { status, body } = await request("/orders", { signal, query });
-        return status === 200
-          ? decodeOrderPage(body, markets, filters)
-          : decodeError(status, body, general);
+        return status === 200 ? decodeOrderPage(body, filters) : decodeError(status, body, general);
       },
       detail: (id, signal) => receipt(`/orders/${original(id)}`, signal),
       lookup: (id, signal) => receipt(`/orders/by-client-id/${original(id)}`, signal),

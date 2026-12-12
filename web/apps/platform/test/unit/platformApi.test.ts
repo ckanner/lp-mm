@@ -8,7 +8,7 @@ const filters = { pair: "BTC/USDT", from: "", to: "", limit: 5, cursor: "" };
 test("平台接口绑定目标账户及协议精度，订单只传四项公开字段", async () => {
   const client = access();
   const api = portfolio(client, first);
-  const { gateway } = api.trading(btc, [btc]);
+  const { gateway } = api.trading(btc);
   const data = quote();
   client.request.mockResolvedValueOnce(reply({ items: [btc] }));
   expect(await api.directory(signal)).toEqual([btc]);
@@ -30,7 +30,7 @@ test("平台接口绑定目标账户及协议精度，订单只传四项公开�
 test("下单回执未知只查原号，查空、异号仍保留，变价验证同一报价", async () => {
   const client = access(),
     api = portfolio(client, first);
-  const { gateway } = api.trading(btc, [btc]);
+  const { gateway } = api.trading(btc);
   client.request.mockResolvedValueOnce(reply({ items: [] }, 500));
   await expect(api.directory(signal)).rejects.toThrow();
   client.request.mockResolvedValueOnce(unavailable);
@@ -54,7 +54,7 @@ test("下单回执未知只查原号，查空、异号仍保留，变价验证�
 });
 test("记录查询使用过滤条件和游标，详情与导出分别鉴权", async () => {
   const client = access(),
-    api = portfolio(client, first).archive([btc]);
+    api = portfolio(client, first).archive();
   const page = { items: [receipt], nextCursor: "" };
   client.request
     .mockResolvedValueOnce(reply(page))
@@ -78,4 +78,29 @@ test("记录查询使用过滤条件和游标，详情与导出分别鉴权", as
   ]) {
     expect(response).toMatchObject({ code: "NOT_FOUND" });
   }
+});
+
+test("新目录数量缩为四位后仍能原号查证、读详情和翻页，新委托保留较窄限制", async () => {
+  const client = access();
+  const api = portfolio(client, first);
+  const reduced = { ...btc, precision: { quantity: 4, amount: 2, price: 2 } };
+  const old = {
+    ...receipt,
+    quantity: "0.00012345",
+    usedQuantity: "0.00012345",
+    price: "70090.001",
+    amount: "8.65261",
+  };
+  const page = { items: [old], nextCursor: "" };
+  const { gateway } = api.trading(reduced);
+  const history = api.archive();
+  client.request
+    .mockResolvedValueOnce(reply(old))
+    .mockResolvedValueOnce(reply(old))
+    .mockResolvedValueOnce(reply(page));
+  expect(await gateway.lookup(intent.clientOrderId)).toEqual(old);
+  expect(await history.detail("O-71", signal)).toEqual(old);
+  expect(await history.list(filters, signal)).toEqual(page);
+  await expect(gateway.place({ ...intent, quantity: old.quantity })).rejects.toThrow();
+  expect(client.request).toHaveBeenCalledTimes(3);
 });

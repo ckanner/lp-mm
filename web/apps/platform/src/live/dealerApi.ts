@@ -114,10 +114,12 @@ export async function inquiry(
   market: Pair,
   internal: boolean,
   signal: AbortSignal,
+  quantity = "",
 ): Promise<Inquiry> {
   const target = account.subject.account;
   const sent = clockStart();
   const query = new URLSearchParams({ pair: pair(market) });
+  if (quantity) query.set("quantity", quantity);
   const result = await access.request("/trader/ladder", { query, signal, account: target });
   const ladder = decodeLadder(checked(result), market);
   const policy: ManualPolicy = {
@@ -141,8 +143,8 @@ export async function inquiry(
     market,
     owner: account.name,
     internal,
-    quantity: "",
-    side: "BUY",
+    quantity,
+    side: ladder.buy.length ? "BUY" : "SELL",
     received: timestamp,
     version: ladder.serial,
     ...(ladder.manualAllowed && !internal ? { manual: policy } : {}),

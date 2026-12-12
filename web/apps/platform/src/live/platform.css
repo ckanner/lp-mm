@@ -26,6 +26,7 @@
   overflow-wrap: anywhere;
 }
 .live-market select,
+.live-market input,
 .live-account select,
 .live-nav button,
 .live-failure button {
@@ -90,6 +91,14 @@ html:has(.trade-control details[open]) {
 }
 .live-account select {
   min-width: 0;
+}
+.live-market input {
+  min-width: 0;
+  width: 12ch;
+  box-sizing: content-box;
+}
+.live-market input[aria-invalid="true"] {
+  border-color: #a53520;
 }
 .terminal .live-market button.secondary {
   width: auto;

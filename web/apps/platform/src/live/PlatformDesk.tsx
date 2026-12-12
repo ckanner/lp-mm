@@ -45,7 +45,7 @@ function Workspace({
   const [failed, report] = useState(false);
 
   const client = useMemo(() => portfolio(access, account), [access, account]);
-  const archive = useMemo(() => client.archive(markets ?? []), [client, markets]);
+  const archive = useMemo(() => client.archive(), [client]);
   useEffect(() => {
     if (failed) return;
     const controller = new AbortController();
@@ -61,7 +61,7 @@ function Workspace({
     return () => controller.abort();
   }, [client, failed]);
   const available = markets ?? [];
-  const instrument = (market: Pair) => ({ market, account: client.trading(market, available) });
+  const instrument = (market: Pair) => ({ market, account: client.trading(market) });
   const [first, ...rest] = available;
   return (
     <>
@@ -129,7 +129,7 @@ function Workspace({
             internal={account.internal}
             blocked={blocked}
             markets={[first, ...rest]}
-            account={(market) => client.trading(market, available)}
+            account={(market) => client.trading(market)}
           />
         ) : (
           <Customer markets={[instrument(first), ...rest.map(instrument)]} />

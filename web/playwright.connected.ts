@@ -23,9 +23,7 @@ export default defineConfig({
   reporter: [["./test/connected/reporter.ts"]],
   use: {
     browserName: "chromium",
-    ...(process.platform === "darwin"
-      ? { channel: process.env.LPMM_CHROME === "1" ? "chrome" : "chromium" }
-      : {}),
+    channel: process.env.LPMM_CHROME === "1" ? "chrome" : "chromium",
     launchOptions: {
       args: [
         `--ignore-certificate-errors-spki-list=${fingerprint}`,

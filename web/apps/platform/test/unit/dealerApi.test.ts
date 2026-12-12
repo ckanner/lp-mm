@@ -9,7 +9,7 @@ const signal = new AbortController().signal;
 afterEach(() => sessionStorage.clear());
 test("真实交易员行情按原账户与币对读取，内部交易和未获授权不得手工改价", async () => {
   const client = access("dealer"),
-    account = portfolio(client, first).trading(btc, [btc]);
+    account = portfolio(client, first).trading(btc);
   client.request
     .mockResolvedValueOnce(reply(ladder()))
     .mockResolvedValueOnce(reply(ladder()))
@@ -44,6 +44,10 @@ test("真实交易员行情按原账户与币对读取，内部交易和未获�
   await expect(active.manual?.derive(change, signal)).resolves.toMatchObject({ code: "NOT_FOUND" });
   await expect(active.manual?.derive({ ...change, targetId: "SELF" }, signal)).rejects.toThrow();
   expect(client.request).toHaveBeenCalledTimes(5);
+  client.request.mockResolvedValueOnce(reply({ ...ladder(), buy: [] }));
+  const sell = await inquiry(client, account, btc, false, signal, "0.01");
+  expect(sell.side).toBe("SELL");
+  expect(sell.quantity).toBe("0.01");
 });
 test("全局控制和持仓不携带当前客户，未收齐回执不能解除停发原号", async () => {
   const client = access("dealer");

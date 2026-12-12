@@ -1,11 +1,6 @@
 import { expect, test } from "vitest";
 import { decodeOrderPage, historicalReceipt } from "../../src/orders";
 
-const instrument = {
-  base: "BTC",
-  counter: "USDT",
-  precision: { quantity: 8, price: 2, amount: 2 },
-};
 const query = {
   limit: 2,
   cursor: "old",
@@ -37,13 +32,18 @@ const second = {
 };
 const page = { items: [first, second], nextCursor: "new" };
 const wire = JSON.stringify;
-test("成交历史检查目录精度，已下架交易对只读历史记录", () => {
-  expect(historicalReceipt(wire(first), [])).toEqual(first);
-  expect(historicalReceipt(wire(first), [instrument])).toEqual(first);
-  expect(() => historicalReceipt(wire({ ...first, amount: "7009.001" }), [instrument])).toThrow();
-  expect(decodeOrderPage(wire(page), [instrument], query)).toEqual(page);
+test("成交历史保留成交时精度，仅接受协议上限内的不可变回执", () => {
+  const past = {
+    ...first,
+    quantity: "0.00012345",
+    usedQuantity: "0.00012345",
+    amount: "8.652610000001",
+  };
+  expect(historicalReceipt(wire(past))).toEqual(past);
+  expect(() => historicalReceipt(wire({ ...first, amount: "7.1234567890123456789" }))).toThrow();
+  expect(decodeOrderPage(wire(page), query)).toEqual(page);
   expect(
-    decodeOrderPage(wire({ items: [first], nextCursor: "" }), [], {
+    decodeOrderPage(wire({ items: [first], nextCursor: "" }), {
       ...query,
       pair: "",
       from: "",
@@ -66,13 +66,11 @@ test("非法分页、重复编号、越界时间或嵌套重复字段不进入�
     { nextCursor: "bad token" },
     { extra: "sensitive" },
   ]) {
-    expect(() => decodeOrderPage(wire({ ...page, ...patch }), [instrument], query)).toThrow(
-      "成交记录页不合法",
-    );
+    expect(() => decodeOrderPage(wire({ ...page, ...patch }), query)).toThrow("成交记录页不合法");
   }
   for (const text of [
     wire(page).replace('"orderId":', '"orderId":"X","orderId":'),
     " ".repeat(65537),
   ])
-    expect(() => decodeOrderPage(text, [], query)).toThrow();
+    expect(() => decodeOrderPage(text, query)).toThrow();
 });

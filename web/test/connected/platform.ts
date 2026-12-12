@@ -161,7 +161,16 @@ export async function dealer(page: Page, fixture: Fixture) {
       await ask.press("Enter");
       expect(count("/quotes")).toBe(0);
       expect(count("/orders")).toBe(0);
-      await text(page, "买入数量", fixture.quantity);
+      await text(page, "参考数量 BTC", fixture.quantity);
+      const exact = await response(page, "/v1/trader/ladder", "GET", () =>
+        press(page, "刷新参考盘"),
+      );
+      expect(new URL(exact.url()).searchParams.get("quantity")).toBe(fixture.quantity);
+      await expect(page.getByRole("textbox", { name: "买入数量", exact: true })).toHaveValue(
+        fixture.quantity,
+      );
+      expect(count("/quotes")).toBe(0);
+      expect(count("/orders")).toBe(0);
       const quote = await response(page, "/v1/quotes", "POST", () => press(page, "生成客户报价"));
       expect(await quote.request().headerValue("x-account-id")).toEqual(fixture.party);
       await expect(button(page, "确认买入 BTC")).toBeEnabled();

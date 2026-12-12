@@ -1,20 +1,16 @@
 import { fromJsonString } from "@bufbuild/protobuf";
 import { OrderPageSchema } from "../gen/trading_pb";
-import type { Pair } from "./session";
 import { decodeReceipt, type Receipt } from "./trading";
 
 const historical = { price: 18, quantity: 18, amount: 18 };
-// Delisted instruments may be absent from the current directory. Retain the
-// wire-level check on the original order and apply the narrower known scale
-// when present. This path is read-only and is never used for a fresh order.
-export function historicalReceipt(body: string, markets: readonly Pair[]): Receipt {
-  const receipt = decodeReceipt(body, historical);
-  const market = markets.find((item) => `${item.base}/${item.counter}` === receipt.pair);
-  return market ? decodeReceipt(body, market.precision) : receipt;
+// A receipt belongs to the product revision in effect at the fill. The
+// current directory can be narrower or missing. Only wire limits apply
+// to this immutable fact. Quote and order entry still use the live rules.
+export function historicalReceipt(body: string): Receipt {
+  return decodeReceipt(body, historical);
 }
 export function decodeOrderPage(
   body: string,
-  markets: readonly Pair[],
   query: { limit: number; cursor: string; pair: string; from: string; to: string },
 ) {
   const failure = new TypeError("成交记录页不合法");
@@ -35,7 +31,7 @@ export function decodeOrderPage(
     const orders = new Set<string>();
     let previous = "";
     const result = items.map((row) => {
-      const receipt = historicalReceipt(JSON.stringify(row), markets);
+      const receipt = historicalReceipt(JSON.stringify(row));
       const { orderId, pair, filledAt } = receipt;
       if (
         orders.has(orderId) ||

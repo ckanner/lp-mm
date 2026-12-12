@@ -267,3 +267,41 @@ test("控制端旧读取即使已成功解析，UI 应用前被新轮次替代�
   expect(button("已停发")).toBeDisabled();
   expect(screen.queryByText("对冲运行中")).toBeNull();
 });
+
+test("无完整首档时可按更小数量只读询价，禁止零、超精度和停发，换币对不继承原数量", async () => {
+  const client = access("dealer");
+  client.request
+    .mockResolvedValueOnce(reply(running))
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(unavailable)
+    .mockResolvedValueOnce(
+      reply({
+        ...ladder(),
+        buy: [{ quantity: "0.01", price: "70065.00", indicative: "70090.00" }],
+        sell: [],
+      }),
+    )
+    .mockResolvedValueOnce(reply(ladder("USDT/HKD")));
+  render(<PlatformDesk access={client} />);
+  await screen.findByText(/无法核验当前参考盘/);
+  const field = screen.getByLabelText("参考数量 BTC");
+  const enter = (value: string) => fireEvent.change(field, { target: { value } });
+  for (const invalid of ["0", "0.000000001", "1e1"]) {
+    enter(invalid);
+    expect(button("刷新参考盘")).toBeDisabled();
+  }
+  expect(client.request).toHaveBeenCalledTimes(3);
+  enter("0.01");
+  await act(async () => button("刷新参考盘").click());
+  expect(client.request.mock.calls[3]?.[0]).toBe("/trader/ladder");
+  expect(client.request.mock.calls[3]?.[1]?.query?.get("quantity")).toBe("0.01");
+  expect(screen.getByLabelText("买入数量")).toHaveValue("0.01");
+  expect(button("生成客户报价")).toBeEnabled();
+  expect(client.request).toHaveBeenCalledTimes(4);
+  await userEvent.setup().selectOptions(screen.getByLabelText("交易币对"), "USDT/HKD");
+  expect(screen.getByLabelText("参考数量 USDT")).toHaveValue("");
+  expect(client.request.mock.calls[4]?.[1]?.query?.has("quantity")).toBe(false);
+  client.request.mockResolvedValueOnce(reply(halt("stopping")));
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(button("刷新参考盘")).toBeDisabled();
+});
