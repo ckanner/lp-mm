@@ -80,5 +80,7 @@ if __name__ == "__main__":
     detect('internal/app/spot', 'evidence.go', 'if old != f {',
           'if false && old != f {', 'TestEvidence')
     detect("internal/adapters/cex", "json.go", "r > 127", "r > 65535", "TestAmbiguousReplyKeys")
-    detect("internal/adapters/cex", "market.go", "elapsed >= s.ReadTimeout", "elapsed > s.ReadTimeout",
+    detect("internal/adapters/cex", "market.go", "elapsed < s.ReadTimeout", "elapsed <= s.ReadTimeout",
            "TestSlowConsumerCannotRefreshBufferedFrames")
+    detect("internal/adapters/cex", "market.go", "last = book.Version", "last = book.Version; book.Version--",
+           "TestLatestOnlyWhilePersisting")

@@ -32,7 +32,7 @@ func (c *Client) Depth(ctx context.Context, pair string) (venue.Book, error) {
 type Stream struct {
 	Port        uint16
 	ReadTimeout time.Duration
-	Now         func() time.Time
+	Now         func() time.Time                                        // safe for concurrent reader and consumer
 	dial        func(context.Context, string, string) (net.Conn, error) // unit-test net.Pipe
 }
 
@@ -57,29 +57,64 @@ func (s Stream) Read(ctx context.Context, pair string, generation uint64, consum
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer func() { stop(); _ = conn.Close() }()
 	conn.SetReadLimit(64 << 10)
-	var last uint64
-	for {
+	read := func(last uint64) (venue.Book, error) {
 		idle := time.AfterFunc(s.ReadTimeout, func() { _ = conn.Close() })
 		kind, data, err := conn.ReadMessage()
 		if !idle.Stop() || err != nil || kind != websocket.TextMessage || ctx.Err() != nil {
-			return venue.ErrUnavailable
+			return venue.Book{}, venue.ErrUnavailable
 		}
-		// Partial-depth messages contain no exchange timestamp. At is the
-		// local UTC receipt time, never a fabricated exchange event time.
+		// This partial-depth feed provides no exchange timestamp. Stamp on
+		// read, before persistence, and never change a buffered frame's age.
 		book, err := decodeBook(data, pair, stream, generation, s.Now().UTC())
 		if err != nil || book.Version <= last {
-			return venue.ErrUnknown
+			return venue.Book{}, venue.ErrUnknown
 		}
-		last = book.Version // Full snapshots may skip update IDs.
+		return book, nil
+	}
+	first, err := read(0)
+	if err != nil {
+		return err
+	}
+	// A single reader drains the socket independently of the storage writer.
+	// Only complete snapshots may replace older undelivered snapshots.
+	latest := make(chan venue.Book, 1)
+	done := make(chan struct{})
+	var readErr error
+	go func() {
+		defer close(done)
+		defer close(latest)
+		last := first.Version
+		for {
+			book, err := read(last)
+			if err != nil {
+				readErr = err
+				return
+			}
+			last = book.Version
+			select {
+			case <-latest:
+			default:
+			}
+			latest <- book // single producer, at most one undelivered frame
+		}
+	}()
+	defer func() { _ = conn.Close(); <-done }()
+	current := func(b venue.Book) bool {
+		elapsed := s.Now().Sub(b.At)
+		return ctx.Err() == nil && elapsed >= 0 && elapsed < s.ReadTimeout
+	}
+	for book, ok := first, true; ok; book, ok = <-latest {
+		if !current(book) {
+			return venue.ErrUnavailable
+		}
 		if err := consume(book); err != nil {
 			return err
 		}
-		// A slow consumer can leave old frames buffered on the socket.
-		// Reconnect instead of timestamping the backlog as fresh depth.
-		if elapsed := s.Now().Sub(book.At); elapsed < 0 || elapsed >= s.ReadTimeout {
+		if !current(book) {
 			return venue.ErrUnavailable
 		}
 	}
+	return readErr
 }
 
 func (c *Client) Snapshots(ctx context.Context, pair string, consume func(venue.Book) error) error {

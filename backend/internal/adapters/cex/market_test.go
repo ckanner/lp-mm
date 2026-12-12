@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -216,17 +218,72 @@ func TestSlowConsumerCannotRefreshBufferedFrames(t *testing.T) {
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(frame))
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(strings.Replace(frame, ":22", ":75", 1)))
 		})
-		current := now
-		c.stream.Now = func() time.Time { return current }
+		var delta atomic.Int64
+		c.stream.Now = func() time.Time { return now.Add(time.Duration(delta.Load())) }
 		c.stream.ReadTimeout = time.Second
 		frames := 0
 		err := c.Snapshots(t.Context(), "BTC/USDT", func(b venue.Book) error {
-			current = current.Add(elapsed)
+			delta.Add(int64(elapsed))
 			frames++
 			return nil
 		})
 		if !errors.Is(err, venue.ErrUnavailable) || frames != 1 {
 			t.Fatal(err, frames)
 		}
+	}
+}
+
+// The peer sends a burst while persistence of the first frame is blocked.
+// Its final ping can only be answered if the reader drained the whole burst.
+func TestLatestOnlyWhilePersisting(t *testing.T) {
+	acknowledged := make(chan struct{})
+	c := websocketFeed(t, func(conn *websocket.Conn) {
+		for v := 22; v <= 32; v++ {
+			if err := conn.WriteMessage(websocket.TextMessage, []byte(strings.Replace(frame, ":22", fmt.Sprintf(":%d", v), 1))); err != nil {
+				return
+			}
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		conn.SetPongHandler(func(string) error { close(acknowledged); return nil })
+		_ = conn.WriteControl(websocket.PingMessage, []byte("drained"), time.Now().Add(time.Second))
+		_, _, _ = conn.ReadMessage()
+	})
+	var offset atomic.Int64
+	c.stream.Now = func() time.Time { return now.Add(time.Duration(offset.Load())) }
+	c.stream.ReadTimeout = time.Second
+	stop := errors.New("collected")
+	var versions []uint64
+	err := c.Snapshots(t.Context(), "BTC/USDT", func(b venue.Book) error {
+		versions = append(versions, b.Version)
+		if b.Version == 22 {
+			select {
+			case <-acknowledged:
+			case <-time.After(2 * time.Second):
+				return errors.New("socket stalled behind writer")
+			}
+			offset.Store(int64(200 * time.Millisecond))
+			return nil
+		}
+		if !b.At.Equal(now) {
+			t.Fatal("queued frame retimestamped", b.At)
+		}
+		return stop
+	})
+	if !errors.Is(err, stop) || !slices.Equal(versions, []uint64{22, 32}) {
+		t.Fatal(versions, err)
+	}
+}
+
+func TestExpiredBeforeConsume(t *testing.T) {
+	c := websocketFeed(t, func(conn *websocket.Conn) { _ = conn.WriteMessage(websocket.TextMessage, []byte(frame)) })
+	var count atomic.Int32
+	c.stream.Now = func() time.Time {
+		if count.Add(1) == 1 {
+			return now
+		}
+		return now.Add(time.Minute)
+	}
+	if _, err := c.Depth(t.Context(), "BTC/USDT"); !errors.Is(err, venue.ErrUnavailable) {
+		t.Fatal(err)
 	}
 }
