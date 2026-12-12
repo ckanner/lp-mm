@@ -99,3 +99,36 @@ if __name__ == "__main__":
     ]:
         detect("internal/domain/capacity", file, old, new, test)
     detect(pg, "capacity.go", "!b.At.Before(a.ExpiresAt)", "b.At.After(a.ExpiresAt)", "TestAdmitAtomic")
+
+    for file,old,new,test in [
+        ('price.go','ok && venue != ""','ok && b.Sign()>0 && venue != ""','TestChooseFinalCustomerPrice'),
+        ('price.go','len(levels) == 5','len(levels) == 6','TestSpecifiedSizeAndCaps'),
+        ('price.go','!now.Before(b.ValidUntil)','now.After(b.ValidUntil)','TestInvalidMarketAndRules'),
+        ('exact.go','total.Add(total, available)','total.Set(available)','TestLevelDepthAndSpreads'),
+        ('exact.go','e.plan.PriceScale, e.side == Buy','e.plan.PriceScale, e.side == Sell','TestChooseFinalCustomerPrice'),
+        ('exact.go','e.side == Buy && cmp > 0','e.side == Buy && cmp < 0','TestChooseFinalCustomerPrice'),
+        ('exact.go','(e.side == Buy) ==','(e.side == Sell) ==','TestFXCostAndSide'),
+        ('exact.go','e.plan.AmountScale, e.side == Buy','e.plan.AmountScale, e.side == Sell','TestBudgetSearchDoesNotAssumeSellAmountsIncrease'),
+    ]:
+        detect('internal/domain/pricing',file,old,new,test)
+    for old,new,test in [
+        ('mode = amount.Ceiling','mode = amount.Floor','TestLegMatrix'),
+        ('Residual: residual','Residual: amount.Decimal{}.Max(residual)','TestLegMatrix'),
+        ('prorate(q, tier.Spot.Rate)','prorate(tier.Quantity, tier.Spot.Rate)','TestLockedTierAndProRata'),
+        ('if p.FXOp == catalog.Multiply','if p.FXOp == catalog.Divide','TestLegMatrix'),
+        ('signed(cash, !buy), signed(usd, buy)','signed(cash, buy), signed(usd, buy)','TestLegMatrix'),
+    ]:
+        detect('internal/domain/legs','split.go',old,new,test)
+
+    fx='internal/adapters/fx'
+    for file, before, after, test in [
+     ('dictionary.go','string(raw[len(body):]) !=','false && string(raw[len(body):]) !=','TestRejectMalformed'),
+     ('dictionary.go','header(49) != binding.Sender ||','', 'TestRejectMalformed'),
+     ('dictionary.go',' || body(108) != "30"','','TestRejectMalformed'),
+     ('dictionary.go','body(123) != "Y" ||','','TestRejectMalformed'),
+     ('replay.go','e.Next != c.gapUntil','e.Next < c.gapUntil','TestSequenceFailsClosed'),
+     ('replay.go','e.SentAt.Before(c.last)','false','TestSequenceFailsClosed'),
+     ('replay.go','defer func() { err = errors.Join(err, s.Close(ctx)) }()','', 'TestGapAndReopen'),
+     ('replay.go','if err = observe(s, e.Sequence); err != nil','if err = observe(s, e.Sequence); false', 'TestReplayFailures'),
+    ]:
+     detect(fx,file,before,after,test)
