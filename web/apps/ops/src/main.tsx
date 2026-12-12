@@ -1,3 +1,5 @@
+import { operationsView, type Role } from "@lpmm/session/roles";
+import { NoAccess } from "@lpmm/ui/Access";
 import { Desk, Facts, mount } from "@lpmm/ui/Desk";
 
 const cases = [
@@ -38,23 +40,30 @@ const cases = [
   },
 ] as const;
 
-mount(
-  <Desk area="内网运营" title="交收复核" listTitle="待复核记录" records={cases}>
-    {(item) => (
-      <>
-        <p className="context">
-          {item.model}　·　{item.model === "授信后结算" ? "关联订单" : "到账凭据"} {item.reference}
-        </p>
-        <div className="highlight">
-          <span>{item.label}</span>
-          <strong>{item.amount}</strong>
-        </div>
-        <Facts values={item.facts} />
-        <div className="notice">
-          <h3>核查要点</h3>
-          <p>{item.note}</p>
-        </div>
-      </>
-    )}
-  </Desk>,
-);
+export function Review({ assignedRole }: { assignedRole: Role | null }) {
+  if (operationsView(assignedRole) !== "readonly") return <NoAccess area="内网运营" />;
+  return (
+    <Desk area="内网运营" title="交收复核" listTitle="待复核记录" records={cases}>
+      {(item) => (
+        <>
+          <p className="context">
+            {item.model}　·　{item.model === "授信后结算" ? "关联订单" : "到账凭据"}{" "}
+            {item.reference}
+          </p>
+          <div className="highlight">
+            <span>{item.label}</span>
+            <strong>{item.amount}</strong>
+          </div>
+          <Facts values={item.facts} />
+          <div className="notice">
+            <h3>核查要点</h3>
+            <p>{item.note}</p>
+          </div>
+        </>
+      )}
+    </Desk>
+  );
+}
+
+// This fixture is never a source of real permissions.
+mount(<Review assignedRole="ops-reader" />);

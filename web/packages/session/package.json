@@ -1,0 +1,9 @@
+{
+  "name": "@lpmm/session",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./roles": "./src/roles.ts",
+    "./intent": "./src/intent.ts"
+  }
+}

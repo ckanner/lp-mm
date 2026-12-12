@@ -1,0 +1,19 @@
+{
+  "name": "@lpmm/trading",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./Dealer": "./src/Dealer.tsx",
+    "./Customer": "./src/Customer.tsx",
+    "./trade": "./src/trade.ts",
+    "./pricing": "./src/pricing.ts",
+    "./archive": "./src/archive.ts",
+    "./Orders": "./src/Orders.tsx"
+  },
+  "dependencies": {
+    "@lpmm/contracts": "workspace:*",
+    "@lpmm/session": "workspace:*",
+    "@lpmm/ui": "workspace:*",
+    "react": "19.3.1"
+  }
+}

@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@lpmm/session": "workspace:*",
+    "@lpmm/contracts": "workspace:*",
+    "@lpmm/trading": "workspace:*",
     "@lpmm/ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"

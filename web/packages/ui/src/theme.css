@@ -331,3 +331,84 @@ small {
     content: none;
   }
 }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.access-empty {
+  margin-top: 12vh;
+  background: #fff;
+  border: 1px solid var(--line);
+  max-width: 520px;
+  border-radius: 12px;
+  padding: 32px;
+}
+.amount-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.amount-text > span {
+  white-space: nowrap;
+}
+.amount-field label {
+  display: block;
+  font-size: 14px;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.amount-field > div:first-of-type {
+  display: flex;
+  align-items: center;
+  border: 1px solid #829aa9;
+  border-radius: 6px;
+  background: #fff;
+  font-weight: 600;
+  min-height: 48px;
+  gap: 12px;
+  padding-right: 12px;
+}
+.amount-field > div:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
+}
+.amount-field input {
+  border: none;
+  outline: none;
+  background: transparent;
+  min-width: 0;
+  flex: 1;
+  text-align: right;
+  line-height: 1.3;
+  font-size: 20px;
+  color: var(--ink);
+  height: 46px;
+  padding: 0 0 0 12px;
+}
+.amount-field small[role="alert"] {
+  display: block;
+  color: #993423;
+  margin-top: 6px;
+}
+.amount-field > div:first-of-type > span {
+  font-size: 13px;
+  color: var(--text);
+}
+.quote-clock {
+  color: var(--action);
+}
+.expired,
+.quote-clock[data-soon="true"] {
+  color: #874700;
+}
+.quote-clock b {
+  font-size: 18px;
+}

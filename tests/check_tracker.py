@@ -158,13 +158,14 @@ def verify_progress(rows, keys, tasks, batch):
         row = keys[key]
         check([rows.get(col + row) for col in "IJK"] == [state, owner, evidence],
               key + " 实施状态、负责人或证据索引与 MASTER 不符")
-        if state == "已验收":
+        if state in ("待验收", "已验收"):
             check(local == "已复核", key + " 尚未通过本地复核")
+            for parent in deps[key]:
+                check(rows["I" + keys[parent]] == "已验收", f"{key} 的前置 {parent} 未验收")
+        if state == "已验收":
             signer, date = rows.get("L" + row), rows.get("M" + row)
             check(identity(signer) and identity(signer) != identity(owner) and isinstance(date, float) and date > 0,
                   key + " 缺独立验收人与日期")
-            for parent in deps[key]:
-                check(rows["I" + keys[parent]] == "已验收", f"{key} 的前置 {parent} 未验收")
     for key in keys.keys() - found:
         check(rows.get("I" + keys[key]) == "待实施", key + " 实际进度未登记到 MASTER")
 

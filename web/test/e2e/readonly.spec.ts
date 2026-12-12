@@ -56,7 +56,7 @@ for (const spec of entrances) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-      await page.goto(origin);
+      await page.goto(spec.entry === "platform" ? `${origin}/?sample=readonly` : origin);
       await expect(page.getByRole("heading", { name: spec.title })).toBeVisible();
       await expect(page.getByRole("heading", { name: spec.first })).toBeVisible();
       await expect(page.getByText(spec.absent)).toHaveCount(0);
