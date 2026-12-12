@@ -9,6 +9,7 @@ JOIN positions r ON (r.entity_id,r.instrument,r.revision)=(p.entity_id,p.instrum
 WHERE c.entity_id=sqlc.arg(entity) AND c.command_id=sqlc.arg(command) AND NOT c.halted
  AND c.revision=sqlc.arg(revision) AND c.writer=sqlc.arg(writer) AND sqlc.arg(node_id)::text=ANY(c.required)
  AND NOT EXISTS(SELECT FROM execution_controls n WHERE n.entity_id=c.entity_id AND n.revision>c.revision)
+ AND NOT EXISTS(SELECT FROM hedge_review_accounts a WHERE (a.entity_id,a.venue,a.venue_account)=(p.entity_id,p.venue,p.venue_account))
  AND p.instrument=sqlc.arg(instrument) AND p.trigger_ref=sqlc.arg(trigger_ref)
  AND (sqlc.arg(order_id)::bigint=0 OR (
      EXISTS(

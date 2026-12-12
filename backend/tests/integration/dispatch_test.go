@@ -28,6 +28,9 @@ func dispatchSchema(t *testing.T) (*database, string) {
 	requireOK(t, d.migrate(t.Context(), down))
 	expect(t, d.b, "to_regclass('hedge_dispatches') IS NULL AND to_regclass('hedge_plans') IS NOT NULL")
 	requireOK(t, d.migrate(t.Context(), up))
+	feeUp, feeDown := extendSchema(t, d, "00018_spot_fees")
+	requireOK(t, d.migrate(t.Context(), feeDown))
+	requireOK(t, d.migrate(t.Context(), feeUp))
 	return d, down
 }
 

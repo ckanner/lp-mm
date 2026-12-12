@@ -51,7 +51,7 @@ func (r Report) Valid() bool {
 	case Query:
 		return true
 	case Manual:
-		return r.Authorized && r.ExpectedVersion > 0
+		return r.Authorized && r.ExpectedVersion >= 0
 	default:
 		return false
 	}
@@ -105,6 +105,9 @@ func (a *Assessment) usage(p Plan, cost, fee amount.Decimal) {
 	base, _, _ := strings.Cut(p.Instrument, "/")
 	for _, c := range p.Charges(o.Quantity, p.FeeCap) {
 		spent := fee
+		if p.FeeBasis == ReceiptFee {
+			spent = amount.Decimal{}
+		}
 		if c.Asset == base {
 			spent = a.Filled
 		} else if o.Side == venue.Buy {
@@ -147,14 +150,18 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	}
 	// Normalize zero-fee denominations so two equivalent channels agree.
 	known := make(map[string]bool, len(prev.Fills))
-	_, quote, _ := strings.Cut(p.Instrument, "/")
+	base, quote, _ := strings.Cut(p.Instrument, "/")
+	asset := quote
+	if p.FeeBasis == ReceiptFee && p.Order.Side == venue.Buy {
+		asset = base
+	}
 	all := make([]venue.Fill, 0, len(prev.Fills)+len(r.Fills))
 	for _, f := range prev.Fills {
 		known[f.TradeID] = true
 	}
 	for _, chunk := range [][]venue.Fill{prev.Fills, r.Fills} {
 		for _, f := range chunk {
-			if !token.MatchString(f.TradeID) || f.At.UnixMicro() <= 0 || f.At.Nanosecond()%1000 != 0 || f.Fee.Sign() != 0 && f.FeeAsset != quote {
+			if !token.MatchString(f.TradeID) || f.At.UnixMicro() <= 0 || f.At.Nanosecond()%1000 != 0 || f.Fee.Sign() != 0 && f.FeeAsset != asset {
 				return stop(prev, Alert, "INVALID_FILL")
 			}
 			if f.Fee.Sign() == 0 {
@@ -186,6 +193,16 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 		value, _ := f.Quantity.Mul(f.Price)
 		if _, err := amount.ParsePositive(value.String(), amount.MaxScale); err != nil {
 			return stop(prev, Alert, "INEXACT_CASH")
+		}
+		if p.FeeBasis == ReceiptFee {
+			received := value
+			if asset == base {
+				received = f.Quantity
+			}
+			allowance, _ := received.Mul(p.FeeRate)
+			if f.Fee.Cmp(received) >= 0 || f.Fee.Cmp(allowance) > 0 {
+				return stop(prev, Alert, "FEE_LIMIT")
+			}
 		}
 		cost, _ = cost.Add(value)
 		fees, _ = fees.Add(f.Fee)

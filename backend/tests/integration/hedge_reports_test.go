@@ -72,11 +72,14 @@ func TestHedgeReportOrderAndFees(t *testing.T) {
 	replay.Channel = hedge.Manual
 	replay.Authorized = true
 	replay.ExpectedVersion = recorded.Version
-	if _, err := postgres.New(d.a).RecordHedgeReport(ctx, replay); !errors.Is(err, postgres.ErrConflict) {
+	if _, err := postgres.New(d.a).RecordHedgeReport(ctx, replay); !errors.Is(err, postgres.ErrInvalid) {
 		t.Fatal(err)
 	}
 	replay.ExpectedVersion = repeated.Version
-	reported(t, d.a, replay, hedge.Duplicate)
+	if _, err := postgres.New(d.a).RecordHedgeReport(ctx, replay); !errors.Is(err, postgres.ErrInvalid) {
+		t.Fatal("direct manual write", err)
+	}
+	verifiedReplay(t, d, replay)
 	if got := reported(t, d.a, ack, hedge.Verify); got.Reason != "QUANTITY_REGRESSION" {
 		t.Fatal(got)
 	}
@@ -109,7 +112,7 @@ func TestHedgeReportOrderAndFees(t *testing.T) {
 		t.Fatal(a)
 	}
 	expect(t, d.a, "(SELECT count(*)=2 FROM venue_fills) AND (SELECT count(*)=1 FROM hedge_reports WHERE outcome='ALERT')")
-	t.Log("F02/F03 push/query/manual one fill, gap and regression retained, delta accumulated: 0.2 BTC, 20.012 USDT + fees 0.02, conflict retained")
+	t.Log("F02/F03 push/query/verified manual one fill, gap and regression retained, delta accumulated: 0.2 BTC, 20.012 USDT + fees 0.02, conflict retained")
 }
 
 func TestHedgeTerminalBeforeDetails(t *testing.T) {

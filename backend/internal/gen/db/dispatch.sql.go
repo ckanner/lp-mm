@@ -53,7 +53,7 @@ func (q *Queries) EnqueueHedgeOrder(ctx context.Context, arg EnqueueHedgeOrderPa
 const lockHedgePlan = `-- name: LockHedgePlan :one
 SELECT id,position_revision,config_revision,route_revision,venue,venue_account,client_order_id,
     side,quantity::text AS qty,limit_price::text AS price,fee_rate::text AS rate,fee_cap::text AS fee,
-    trading_account,inventory_account,expense_account,mode,generation,sequence_no,policy_revision,planned_us
+    trading_account,inventory_account,expense_account,mode,generation,sequence_no,policy_revision,planned_us,fee_basis
 FROM hedge_plans WHERE entity_id=$1 AND instrument=$2 AND trigger_ref=$3 FOR UPDATE
 `
 
@@ -84,6 +84,7 @@ type LockHedgePlanRow struct {
 	SequenceNo       int64
 	PolicyRevision   int64
 	PlannedUs        int64
+	FeeBasis         string
 }
 
 func (q *Queries) LockHedgePlan(ctx context.Context, arg LockHedgePlanParams) (LockHedgePlanRow, error) {
@@ -110,6 +111,7 @@ func (q *Queries) LockHedgePlan(ctx context.Context, arg LockHedgePlanParams) (L
 		&i.SequenceNo,
 		&i.PolicyRevision,
 		&i.PlannedUs,
+		&i.FeeBasis,
 	)
 	return i, err
 }

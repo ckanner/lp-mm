@@ -40,6 +40,7 @@ type Client struct {
 	now                   func() time.Time
 	stream                Stream
 	transport             http.RoundTripper
+	retired               atomic.Bool
 	blockedUntil          atomic.Int64
 	session               atomic.Uint64
 }
@@ -89,7 +90,7 @@ func (c *Client) throttle(raw string) {
 // signed query, remote diagnostic or transport error containing a URL.
 func (c *Client) request(ctx context.Context, method, path string, args url.Values, dst any) error {
 	now := c.now().UnixMilli()
-	if now <= 0 || now < c.blockedUntil.Load() {
+	if c.retired.Load() || now <= 0 || now < c.blockedUntil.Load() {
 		return venue.ErrUnavailable
 	}
 	args.Set("timestamp", strconv.FormatInt(now, 10))
@@ -126,7 +127,7 @@ func (c *Client) request(ctx context.Context, method, path string, args url.Valu
 		return venue.ErrUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
-	if err != nil || len(data) > maxBytes {
+	if err != nil || len(data) > maxBytes || c.retired.Load() {
 		return venue.ErrUnknown
 	}
 	if method == http.MethodGet && path == orderPath && res.StatusCode == http.StatusBadRequest {

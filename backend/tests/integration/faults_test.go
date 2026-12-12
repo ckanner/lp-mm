@@ -102,7 +102,7 @@ func (b *commitBounds) Commit(ctx context.Context) error {
 
 // Set up a separate test inventory and market feed for the signed loopback
 // client. The pricing fixture's alpha/demo credentials are never repurposed.
-func faultRoute(t *testing.T, d *database, s orders.Scope) (postgres.HedgeRequest, *cex.Client, *simvenue.Simulator) {
+func faultRoute(t *testing.T, d *database, s orders.Scope, configure ...func(*fixtureBridge)) (postgres.HedgeRequest, *cex.Client, *simvenue.Simulator) {
 	ctx := t.Context()
 	bridge := new(fixtureBridge)
 	srv := httptest.NewUnstartedServer(bridge)
@@ -117,6 +117,9 @@ func faultRoute(t *testing.T, d *database, s orders.Scope) (postgres.HedgeReques
 	cfg.Start = time.Now().UTC().Truncate(time.Millisecond)
 	cfg.Venue, cfg.Account = k.Venue, k.Account
 	bridge.key = k
+	for _, setup := range configure {
+		setup(bridge)
+	}
 	bridge.s, err = simvenue.New(cfg)
 	requireOK(t, err)
 	srv.Start()
@@ -143,6 +146,7 @@ func faultRoute(t *testing.T, d *database, s orders.Scope) (postgres.HedgeReques
 	publishOrderBook(t, d, key, gen, 1, "69999", [2]string{"70000", "2"})
 	r.Routes[0].Venue, r.Routes[0].Account, r.Routes[0].Inventory = k.Venue, k.Account, "test-stock"
 	r.Routes[0].Rules, r.Routes[0].Session = rules, gen
+	r.Routes[0].FeeBasis = hedge.ReceiptFee
 	control := s.Controls[k.Pair]
 	r.Risk.Config, r.Risk.USDPerBase = control.Config, control.USDPerBase
 	r.Risk.Bid, r.Risk.Ask = units(t, "69999"), units(t, "70000")

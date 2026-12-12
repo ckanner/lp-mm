@@ -45,6 +45,7 @@ FROM hedge_inventory i
 JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(i.entity_id,i.ledger_key,i.asset)
 WHERE i.entity_id=$2 AND i.venue=$3 AND i.venue_account=$4
  AND i.asset=$5 AND i.ledger_key=$6
+ AND NOT EXISTS(SELECT FROM hedge_review_accounts a WHERE (a.entity_id,a.venue,a.venue_account)=(i.entity_id,i.venue,i.venue_account))
  AND NOT i.refresh_required AND i.observed_us<=$7 AND i.expires_us>$7
 `
 
@@ -220,13 +221,13 @@ func (q *Queries) SaveHedgeBlock(ctx context.Context, arg SaveHedgeBlockParams) 
 const saveHedgePlan = `-- name: SaveHedgePlan :one
 INSERT INTO hedge_plans(entity_id,instrument,trigger_ref,position_revision,risk_action_id,config_revision,route_revision,
  venue,venue_account,client_order_id,side,quantity,limit_price,fee_rate,fee_cap,trading_account,inventory_account,
- expense_account,mode,generation,sequence_no,policy_revision,planned_us)
+ expense_account,mode,generation,sequence_no,policy_revision,planned_us,fee_basis)
 SELECT r.entity_id,r.instrument,$1,r.revision,r.id,r.config_revision,$2,
  $3,$4,$5,$6,$7::text::numeric,
  $8::text::numeric,$9::text::numeric,$10::text::numeric,
  $11,$12,$13,$14,$15,$16,
- $17,r.at_us FROM risk_actions r
-WHERE r.id=$18 AND r.entity_id=$19 AND r.instrument=$20
+ $17,r.at_us,$18 FROM risk_actions r
+WHERE r.id=$19 AND r.entity_id=$20 AND r.instrument=$21
  AND r.reason='ELIGIBLE' RETURNING id
 `
 
@@ -248,6 +249,7 @@ type SaveHedgePlanParams struct {
 	Generation     int64
 	Seq            int64
 	PolicyRevision int64
+	FeeBasis       string
 	ActionID       int64
 	Entity         string
 	Instrument     string
@@ -272,6 +274,7 @@ func (q *Queries) SaveHedgePlan(ctx context.Context, arg SaveHedgePlanParams) (i
 		arg.Generation,
 		arg.Seq,
 		arg.PolicyRevision,
+		arg.FeeBasis,
 		arg.ActionID,
 		arg.Entity,
 		arg.Instrument,

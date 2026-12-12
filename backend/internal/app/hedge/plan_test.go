@@ -26,7 +26,7 @@ var intent = Intent{Key: risk.Key{Entity: "desk", Instrument: "BTC/USDT"}, Trigg
 func fixture(name string) Offer {
 	rules := spot.Rules{Pair: intent.Instrument, Price: spot.Grid{Min: n("0.01"), Max: n("200"), Step: n("0.01")}, Quantity: spot.Grid{Min: n("0.01"), Max: n("1"), Step: n("0.01")}, MinNotional: n("0.1")}
 	route := spot.Route{Venue: name, Account: "test", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: at.Add(-time.Hour), Ends: at.Add(time.Hour), MaxAge: time.Second}
-	return Offer{Route: Route{Route: route, Revision: 8, Session: 1, Trading: "desk", Inventory: "inventory", Expense: "fee", FeeRate: n("0.001"), SendInterval: time.Second},
+	return Offer{Route: Route{Route: route, Revision: 8, Session: 1, Trading: "desk", Inventory: "inventory", Expense: "fee", FeeBasis: QuoteFee, FeeRate: n("0.001"), SendInterval: time.Second},
 		Book: market.Snapshot{Source: market.Source{Venue: name, Pair: intent.Instrument}, Session: 1, Version: 5, PolicyRevision: 9, At: at, ValidUntil: at.Add(time.Second),
 			Bids: []market.Level{{Price: n("99.9"), Quantity: n("0.08")}, {Price: n("99.8"), Quantity: n("0.2")}},
 			Asks: []market.Level{{Price: n("100.2"), Quantity: n("0.08")}, {Price: n("100.3"), Quantity: n("0.2")}}},

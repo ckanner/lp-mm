@@ -26,7 +26,7 @@ func (f *Facts) lockHedge(ctx context.Context, i hedge.Intent) (int64, hedge.Pla
 		return 0, none, err
 	}
 	p := hedge.Plan{Intent: i, PositionRevision: r.PositionRevision, ConfigRevision: r.ConfigRevision, RouteRevision: r.RouteRevision,
-		Trading: r.TradingAccount, Inventory: r.InventoryAccount, Expense: r.ExpenseAccount, Mode: risk.Mode(r.Mode),
+		Trading: r.TradingAccount, Inventory: r.InventoryAccount, Expense: r.ExpenseAccount, Mode: risk.Mode(r.Mode), FeeBasis: hedge.FeeBasis(r.FeeBasis),
 		Session: r.Generation, Version: r.SequenceNo, PolicyRevision: r.PolicyRevision, At: time.UnixMicro(r.PlannedUs).UTC()}
 	p.Order = venue.Order{Key: venue.Key{Venue: r.Venue, Account: r.VenueAccount, ClientID: r.ClientOrderID, Pair: i.Instrument}, Side: venue.Side(r.Side)}
 	for _, x := range []struct {
@@ -37,7 +37,7 @@ func (f *Facts) lockHedge(ctx context.Context, i hedge.Intent) (int64, hedge.Pla
 			return 0, none, ErrInvalid
 		}
 	}
-	if i.ClientID() != p.Order.Key.ClientID || !validOrder(i.Entity, p.Order) {
+	if !p.FeeBasis.Valid() || i.ClientID() != p.Order.Key.ClientID || !validOrder(i.Entity, p.Order) {
 		return 0, none, ErrInvalid
 	}
 	return r.ID, p, nil

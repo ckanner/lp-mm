@@ -29,8 +29,10 @@ import (
 // fixture speaks only the exercised subset, with synthetic IDs and signatures.
 // It is not an exchange certification or a testnet connectivity check.
 type fixtureBridge struct {
-	s   *simvenue.Simulator
-	key venue.Key
+	s        *simvenue.Simulator
+	key      venue.Key
+	feeAsset string
+	fee      amount.Decimal
 }
 
 const exchangeOrderID int64 = 9007199254740993
@@ -90,6 +92,9 @@ func (b *fixtureBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]map[string]any, 0, len(fills))
 		for i, f := range fills {
+			if b.feeAsset != "" && i == 0 {
+				f.FeeAsset, f.Fee = b.feeAsset, b.fee
+			}
 			out = append(out, map[string]any{"symbol": "BTCUSDT", "id": i, "orderId": exchangeOrderID,
 				"qty": f.Quantity.String(), "price": f.Price.String(), "time": f.At.UnixMilli(),
 				"commission": f.Fee.String(), "commissionAsset": f.FeeAsset, "isBuyer": order.Order.Side == venue.Buy})
@@ -104,6 +109,9 @@ func (b *fixtureBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var rows []map[string]string
 		for _, item := range balances {
+			if item.Asset == b.feeAsset && b.s.Stats().Writes > 0 {
+				item.Available, _ = item.Available.Sub(b.fee)
+			}
 			rows = append(rows, map[string]string{"asset": item.Asset, "free": item.Available.String(), "locked": item.Frozen.String()})
 		}
 		send(map[string]any{"balances": rows})
@@ -200,6 +208,17 @@ func startTrial(t *testing.T, wire bool, mode simvenue.Mode, alias string, empty
 	key := venue.Key{Venue: cfg.Venue, Account: alias, Pair: cfg.Book.Pair, ClientID: "H-1"}
 	var api endpoint
 	if wire {
+		// An unapproved metadata change must fail before even starting the harness.
+		raw := []byte(`{"exchangeFilters":[],"symbols":[{"symbol":"BTCUSDT","baseAsset":"BTC","quoteAsset":"USDT",
+           "status":"TRADING","isSpotTradingAllowed":true,"orderTypes":["LIMIT","MARKET"],"filters":[
+           {"filterType":"PRICE_FILTER","minPrice":"0.01","maxPrice":"1000000","tickSize":"0.01"},
+           {"filterType":"LOT_SIZE","minQty":"0.00010000","maxQty":"10","stepSize":"0.0001"},
+           {"filterType":"MIN_NOTIONAL","minNotional":"10"}]}]}`)
+		published, err := cex.SymbolRules(raw, cfg.Book.Pair)
+		if err != nil || published != r.Rules {
+			t.Fatal("binance symbol specification", published, err)
+		}
+		r.Rules = published
 		bridge := new(fixtureBridge)
 		srv := httptest.NewUnstartedServer(bridge)
 		t.Cleanup(srv.Close)

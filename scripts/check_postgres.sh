@@ -38,7 +38,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
     TestHedgeCommitToWire TestOrderDecisionAtClose \
     TestReconSchema TestReconAcknowledgedBeforeFill TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
-    TestStatementLateTradeIndependentSource TestStatementVenueIsolation; do
+    TestStatementLateTradeIndependentSource TestStatementVenueIsolation \
+    TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

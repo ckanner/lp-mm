@@ -73,7 +73,8 @@ func (f *Facts) bookHedgeFill(ctx context.Context, p hedge.Plan, order int64, ac
 	if p.Order.Side == venue.Sell {
 		signed = signed.Neg()
 	}
-	event, err := f.ApplyExecution(ctx, risk.Fill{Key: p.Key, ID: added.ID, At: x.At, Quantity: signed, Price: x.Price, Fee: x.Fee, FeeCurrency: x.FeeAsset})
+	movement := risk.Fill{Key: p.Key, ID: added.ID, At: x.At, Quantity: signed, Price: x.Price, Fee: x.Fee, FeeCurrency: x.FeeAsset}
+	event, err := f.ApplyExecution(ctx, movement)
 	if err != nil {
 		return err
 	}
@@ -88,7 +89,7 @@ func (f *Facts) bookHedgeFill(ctx context.Context, p hedge.Plan, order int64, ac
 		fees = []Entry{{p.Expense, x.FeeAsset, "D", x.Fee.String()}, {p.Inventory, x.FeeAsset, "C", x.Fee.String()}}
 	}
 	j := Journal{Entity: p.Entity, Kind: "VENUE_FILL", Reference: "venue:" + strconv.FormatInt(added.ID, 10), Purpose: "spot", Actor: actor}
-	row := db.PositionAndTaskParams{EntityID: p.Entity, FillID: added.ID}
+	row := db.PositionAndTaskParams{EntityID: p.Entity, FillID: added.ID, DeltaText: movement.NetBase().String()}
 	return f.postSpot(ctx, row, j, p.Instrument, p.Trading, p.Inventory, p.Order.Side == venue.Sell, x.Quantity, x.Price, fees...)
 }
 
@@ -142,9 +143,10 @@ func (f *Facts) assessHedge(ctx context.Context, p hedge.Plan, order int64, prio
 
 // RecordHedgeReport serializes every origin on the same plan and order.
 // VERIFY and ALERT are durable non-booking outcomes, not transaction errors.
+// Manual reports are assembled by the verified proof workflow under the order lock.
 func (s *Store) RecordHedgeReport(ctx context.Context, r hedge.Report) (hedge.Assessment, error) {
 	var out hedge.Assessment
-	if !r.Valid() {
+	if !r.Valid() || r.Channel == hedge.Manual {
 		return out, ErrInvalid
 	}
 	err := s.WithinFacts(ctx, func(f *Facts) error {

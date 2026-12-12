@@ -23,11 +23,11 @@ func decode(data []byte, dst any, strict bool) bool {
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	return distinct(d)
+	return distinct(d, true)
 }
 
 // Decode walked the entire, size-bounded value first; Token sees valid JSON.
-func distinct(d *json.Decoder) bool {
+func distinct(d *json.Decoder, fold bool) bool {
 	token, _ := d.Token()
 	open, ok := token.(json.Delim)
 	if !ok {
@@ -49,13 +49,16 @@ func distinct(d *json.Decoder) bool {
 					return false
 				}
 			}
-			name := strings.ToLower(field)
+			name := field
+			if fold {
+				name = strings.ToLower(field)
+			}
 			if seen[name] {
 				return false
 			}
 			seen[name] = true
 		}
-		if !distinct(d) {
+		if !distinct(d, fold) {
 			return false
 		}
 	}

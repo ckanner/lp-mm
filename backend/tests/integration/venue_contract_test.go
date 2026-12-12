@@ -22,38 +22,47 @@ func TestSpotContract(t *testing.T) {
 		wire bool
 	}{{"simulator", false}, {"loopback", true}} {
 		t.Run(target.name, func(t *testing.T) {
-			for _, tc := range []struct {
-				id   string
-				mode simvenue.Mode
-				run  func(*testing.T, trial)
-			}{
-				{"V01", simvenue.Match, protectedOrder},
-				{"V02", simvenue.Match, authoritativeDetails},
-				{"V03", simvenue.PartialDisconnect, cancelRemainder},
-				{"V04", simvenue.Reject, explicitRefusal},
-				{"V05", simvenue.Match, invalidOrders},
-				{"V06", simvenue.PartialDisconnect, frozenBalances},
-				{"V07", simvenue.LostReply, independentQuotas},
-				{"V08", simvenue.Match, bookRecovery},
-				{"V09", simvenue.Match, manualDisable},
-				{"V10", simvenue.LostReply, disconnectRecovery},
-				{"V11", simvenue.Match, func(t *testing.T, x trial) { tradeScopes(t, x, startTrial(t, target.wire, simvenue.Match, "other", 0)) }},
-				{"V12", simvenue.PartialDisconnect, rebuildHistory},
-			} {
-				t.Run(tc.id, func(t *testing.T) {
-					hidden := 0
-					if tc.id == "V10" {
-						hidden = 1
-					}
-					x := startTrial(t, target.wire, tc.mode, "desk", hidden)
-					tc.run(t, x)
-					stats := x.s.Stats()
-					if stats.Sends > 1 || stats.Writes > 1 {
-						t.Fatal("implicit resubmission", stats)
-					}
-					t.Logf("local %s key=%+v calls=%+v", tc.id, x.o.Key, stats)
-				})
+			spotCases(t, func(t *testing.T, m simvenue.Mode, alias string, hidden int) trial {
+				return startTrial(t, target.wire, m, alias, hidden)
+			})
+		})
+	}
+}
+
+// The caller supplies only the transport. All adapters must produce the same
+// durable order, reservation, fill, de-duplication and restart evidence.
+func spotCases(t *testing.T, start func(*testing.T, simvenue.Mode, string, int) trial) {
+	t.Helper()
+	for _, tc := range []struct {
+		id   string
+		mode simvenue.Mode
+		run  func(*testing.T, trial)
+	}{
+		{"V01", simvenue.Match, protectedOrder},
+		{"V02", simvenue.Match, authoritativeDetails},
+		{"V03", simvenue.PartialDisconnect, cancelRemainder},
+		{"V04", simvenue.Reject, explicitRefusal},
+		{"V05", simvenue.Match, invalidOrders},
+		{"V06", simvenue.PartialDisconnect, frozenBalances},
+		{"V07", simvenue.LostReply, independentQuotas},
+		{"V08", simvenue.Match, bookRecovery},
+		{"V09", simvenue.Match, manualDisable},
+		{"V10", simvenue.LostReply, disconnectRecovery},
+		{"V11", simvenue.Match, func(t *testing.T, x trial) { tradeScopes(t, x, start(t, simvenue.Match, "other", 0)) }},
+		{"V12", simvenue.PartialDisconnect, rebuildHistory},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			hidden := 0
+			if tc.id == "V10" {
+				hidden = 1
 			}
+			x := start(t, tc.mode, "desk", hidden)
+			tc.run(t, x)
+			stats := x.s.Stats()
+			if stats.Sends > 1 || stats.Writes > 1 {
+				t.Fatal("implicit resubmission", stats)
+			}
+			t.Logf("local %s key=%+v calls=%+v", tc.id, x.o.Key, stats)
 		})
 	}
 }

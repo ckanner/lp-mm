@@ -79,8 +79,19 @@ func bounded(xs ...amount.Decimal) bool {
 func instant(t time.Time) bool {
 	return !t.IsZero() && t.Year() >= 1 && t.Year() <= 9999 && t.Nanosecond()%1000 == 0
 }
+
+// NetBase is the signed inventory movement. A buy paying commission
+// from its received asset acquires less base, at unchanged gross cash cost.
+func (f Fill) NetBase() amount.Decimal {
+	base, _, _ := strings.Cut(f.Instrument, "/")
+	if f.Quantity.Sign() > 0 && f.FeeCurrency == base {
+		q, _ := f.Quantity.Sub(f.Fee)
+		return q
+	}
+	return f.Quantity
+}
 func (f Fill) Valid() bool {
-	return f.ID > 0 && f.Key.Valid() && f.Quantity.Sign() != 0 && f.Price.Sign() > 0 && f.Fee.Sign() >= 0 && bounded(f.Quantity, f.Price, f.Fee) &&
+	return f.ID > 0 && f.Key.Valid() && f.NetBase().Sign()*f.Quantity.Sign() == 1 && f.Price.Sign() > 0 && f.Fee.Sign() >= 0 && bounded(f.Quantity, f.Price, f.Fee) &&
 		(asset.MatchString(f.FeeCurrency) || f.Fee.Sign() == 0 && f.FeeCurrency == "") && instant(f.At) && f.Window.ValidFor(f.Key)
 }
 

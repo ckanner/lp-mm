@@ -177,7 +177,7 @@ func (f *Facts) ApplyExecution(ctx context.Context, x risk.Fill) (Result, error)
 		raw, _ := x.Quantity.Mul(x.Price)
 		value, _ := raw.Neg().Round(amount.MaxScale, amount.HalfEven)
 		residual, _ := raw.Add(value)
-		l := bookedLeg{Instrument: x.Instrument, Quantity: x.Quantity.String(), Value: value.String(), Price: x.Price.String(),
+		l := bookedLeg{Instrument: x.Instrument, Quantity: x.NetBase().String(), Value: value.String(), Price: x.Price.String(),
 			Residual: residual.String(), Fee: x.Fee.String(), FeeCurrency: x.FeeCurrency, Window: x.Window}
 		return f.book(ctx, x.Entity, "VENUE", strconv.FormatInt(x.ID, 10), x.At, bookedRisk{Legs: []bookedLeg{l}})
 	})
