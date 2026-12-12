@@ -5,6 +5,8 @@ import type { PanelContext } from "../../src/Console";
 import { SettlementPanel } from "../../src/SettlementPanel";
 import {
   allowed,
+  hasAllocatableAmount,
+  hasExactRemainder,
   type Obligation,
   type SettlementBook,
   type SettlementGateway,
@@ -119,4 +121,47 @@ test("未核实预存不显示有效凭证", () => {
   const gateway: SettlementGateway = { current: () => book, save: vi.fn(), lookup: vi.fn() };
   render(<SettlementPanel context={context} party="CP" gateway={gateway} />);
   expect(screen.getByText("尚未核实")).toBeVisible();
+});
+
+test("精度尾款只能沿用原额，极小余额也能被完整核销", () => {
+  const row = { ...source, asset: "USDT", scale: 18, maximum: "0.0000001" };
+  expect(hasAllocatableAmount(row)).toBe(true);
+  expect(hasExactRemainder(row)).toBe(true);
+  expect(allowed(row, row.maximum)).toBe(false);
+  expect(hasExactRemainder({ ...row, asset: "BTC", maximum: "1.000000001" })).toBe(true);
+  for (const part of [
+    { asset: "UNSET" },
+    { asset: "USD" },
+    { asset: "JPY" },
+    { maximum: "0.000001" },
+    { maximum: "0" },
+    { maximum: "0.00000010" },
+    { maximum: "1.0000000" },
+    { maximum: "0.0000000000000000001" },
+    { maximum: "invalid" },
+    { journal: "" },
+    { correction: "J2" },
+    { scale: 6 },
+  ])
+    expect(hasExactRemainder({ ...row, ...part })).toBe(false);
+  expect(hasAllocatableAmount({ ...row, correction: "J2" })).toBe(false);
+});
+
+test("核销不能借历史读精度放宽新资金输入，保留更严格的来源限制", () => {
+  const legacy = { ...source, scale: 18, maximum: "1.000000001" };
+  for (const [asset, valid, invalid] of [
+    ["BTC", "0.00000001", "0.000000001"],
+    ["USDT", "0.000001", "0.0000001"],
+    ["ETH", "0.000000000000000001", "0.0000000000000000001"],
+    ["JPY", "1", "1.0"],
+    ["HKD", "0.01", "0.001"],
+  ] as const) {
+    expect(allowed({ ...legacy, asset }, valid)).toBe(true);
+    expect(allowed({ ...legacy, asset }, invalid)).toBe(false);
+    expect(allowed({ ...legacy, asset }, "2")).toBe(false);
+  }
+  expect(hasAllocatableAmount({ ...legacy, asset: "UNSET" })).toBe(false);
+  expect(hasAllocatableAmount({ ...legacy, asset: "USDT" })).toBe(true);
+  expect(allowed({ ...legacy, asset: "UNSET" }, "1")).toBe(false);
+  expect(allowed({ ...source, asset: "BTC" }, "0.001")).toBe(false);
 });

@@ -1,0 +1,22 @@
+{
+  "id": "D-1-2",
+  "version": "1",
+  "layer": "SETTLEMENT",
+  "code": "SETTLE-04",
+  "asset": "USD",
+  "venue": "",
+  "account": "",
+  "reference": "B1/H1/S?",
+  "field": "HOLD",
+  "expected": "30",
+  "observed": "NO_OBLIGATION",
+  "difference": null,
+  "tolerance": "",
+  "state": "DIFFERENCE",
+  "severity": "RED",
+  "reason": "DIFFERENCE",
+  "proof": "",
+  "recordedBy": "",
+  "recordedAt": "",
+  "verification": null
+}

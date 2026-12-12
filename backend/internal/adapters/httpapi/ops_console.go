@@ -40,7 +40,7 @@ var consoleRoutes = []opsRoute{
 	{"POST", "/ops/v1/movements/preview", "", "", "PreviewMovement", "MovementPreview"},
 	{"POST", "/ops/v1/movements", "", "", "RegisterMovement", "Receipt"},
 	{"GET", "/ops/v1/journals", "journals", "kind from until currency ledgerKey party referenceType reference limit cursor", "", "JournalPage"},
-	{"GET", "/ops/v1/journals/:id", "journal", "", "", "BookJournal"},
+	{"GET", "/ops/v1/journals/:id", "journal", "cursor", "", "BookJournal"},
 	{"GET", "/ops/v1/balances", "balances", "tab! category currency party venue from until limit cursor", "", "BalancePage"},
 	{"GET", "/ops/v1/reconciliations/:id/board", "recon-board", "view layer asset limit cursor", "", "ReconPage"},
 	{"POST", "/ops/v1/balances/export", "", "", "BalanceExport", "ExportReceipt"},

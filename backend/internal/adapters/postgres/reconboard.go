@@ -145,10 +145,10 @@ func (f *Facts) ApplyReconBoard(ctx context.Context, s ops.Operator, c board.Pre
 			if l.Version != x.ExpectedVersion {
 				return Result{}, opVersion(opID(l.Version, ""))
 			}
-			a := db.SaveReconExplanationParams{Entity: s.Entity, Batch: c.Run(), Finding: l.ID, Revision: c.Expected(), Proof: x.Proof, Actor: s.Actor,
+			a := db.SaveReconExplanationParams{Frozen: l.IsFrozenBalance(), Entity: s.Entity, Batch: c.Run(), Finding: l.ID, Revision: c.Expected(), Proof: x.Proof, Actor: s.Actor,
 				Reason: c.Reason(), Operation: c.CommandID(), Binding: l.Binding(), Asset: l.Asset, Journal: c.Journal()}
 			if c.Journal() > 0 {
-				if l.Layer != board.External || l.Difference == nil {
+				if l.Layer != board.External || l.Difference == nil || a.Frozen {
 					return Result{}, opError("EVIDENCE_MISMATCH")
 				}
 				a.Account, a.Delta = l.Reference, *l.Difference

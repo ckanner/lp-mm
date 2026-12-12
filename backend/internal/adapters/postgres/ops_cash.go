@@ -24,17 +24,24 @@ type VerifiedCash struct {
 	Event                                 ops.CashEvent
 }
 
-func opScale(asset string) int {
-	v, err := amount.FiatScale(asset)
-	if err != nil {
-		return amount.MaxScale
+// An archived source or its remainder may predate tighter input rules.
+// Its wire precision must keep the original exact value readable. Never
+// pass this read scale to ParsePositive on a new operator command.
+func opReadScale(asset string, values ...string) int {
+	n := amount.CashScale(asset)
+	for _, v := range values {
+		if v != "" {
+			if _, err := amount.Parse(v, n); err != nil {
+				return amount.MaxScale
+			}
+		}
 	}
-	return v
+	return n
 }
 func (v VerifiedCash) proof(actor, operation string) (funding.Proof, error) {
 	x := v.Event
 	at, e := time.Parse(time.RFC3339Nano, x.At)
-	n, parse := amount.ParsePositive(x.Amount, opScale(x.Asset))
+	n, parse := amount.ParsePositive(x.Amount, amount.CashScale(x.Asset))
 	if e != nil || parse != nil || x.At != opTime(at) || !orders.ValidID(x.EventID) || !recon.ValidRef(x.Proof) || !x.DirectionValid() || x.Party == "" ||
 		x.OperationID != "" || x.Reason != "" || !catalog.ValidSubject(v.Verifier) {
 		return funding.Proof{}, ErrInvalid
@@ -102,7 +109,7 @@ func opCashID(id int64) string {
 func (t opCashState) evidence() ops.Evidence {
 	x := t.Source
 	return ops.Evidence{ID: x.EventID, Entity: "", Party: x.Party, Account: x.Account, Statement: x.Statement, Line: x.Line, Proof: x.Proof, Asset: x.Asset,
-		Scale: opScale(x.Asset), Amount: x.Amount, Direction: x.Direction, Purpose: x.Purpose, At: x.At, Related: opCashID(t.Original), Correction: t.Reversal}
+		Scale: opReadScale(x.Asset, x.Amount), Amount: x.Amount, Direction: x.Direction, Purpose: x.Purpose, At: x.At, Related: opCashID(t.Original), Correction: t.Reversal}
 }
 
 // Include the observed timestamp, stable event and any in-source continuation
@@ -218,7 +225,7 @@ func (f *Facts) opRegister(ctx context.Context, s ops.Operator, x ops.CashEvent)
 	}
 	v := VerifiedCash{Entity: s.Entity, Verifier: t.Verifier, Counter: t.Counter, AssetClass: t.AssetClass, Event: t.Source}
 	p, e := v.proof(s.Actor, cashReference("ops", s.Actor, x.OperationID))
-	n, parse := amount.ParsePositive(x.Amount, opScale(x.Asset))
+	n, parse := amount.ParsePositive(x.Amount, amount.CashScale(x.Asset))
 	id, reason := x.OperationID, x.Reason
 	x.OperationID, x.Reason, x.Amount = "", "", t.Source.Amount
 	if e != nil || parse != nil || p.Amount.Cmp(n) != 0 || x != t.Source {

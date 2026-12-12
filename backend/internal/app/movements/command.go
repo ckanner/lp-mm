@@ -59,20 +59,6 @@ func ValidReason(s string) bool { return text(s, 120) }
 func text(s string, limit int) bool {
 	return strings.TrimSpace(s) != "" && !digits.MatchString(s) && utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit && strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
-func scale(currency string) int {
-	if n, e := amount.FiatScale(currency); e == nil {
-		return n
-	}
-	switch currency {
-	case "BTC":
-		return 8
-	case "USDT":
-		return 6
-	case "ETH":
-		return amount.MaxScale
-	}
-	return -1
-}
 func decimal(value string, n int, positive bool) bool {
 	d, e := amount.ParseSigned(value, n)
 	return e == nil && d.String() == value && (!positive || d.Sign() > 0)
@@ -83,7 +69,7 @@ func external(id, revision, ledger string) bool {
 func normalized(reference string) string { return strings.TrimPrefix(strings.ToLower(reference), "0x") }
 func (l Leg) valid(trusted bool) bool {
 	if !external(l.ExternalID, l.ExternalVersion, l.LedgerKey) || !catalog.ValidSubject(l.Channel) || !orders.ValidID(l.Proof) || !ValidProof(l.Proof) ||
-		!recon.ValidRef(l.Reference) || normalized(l.Reference) == "" || !decimal(l.Amount, scale(l.Currency), false) || l.Amount == "0" || trusted && l.RevealID != "" {
+		!recon.ValidRef(l.Reference) || normalized(l.Reference) == "" || !decimal(l.Amount, amount.CashScale(l.Currency), false) || l.Amount == "0" || trusted && l.RevealID != "" {
 		return false
 	}
 	_, fiatErr := amount.FiatScale(l.Currency)
@@ -102,8 +88,8 @@ func (b Broker) valid() bool {
 	_, err1 := amount.FiatScale(base)
 	_, err2 := amount.FiatScale(quote)
 	return ok && base != quote && b.Currency == quote && err1 == nil && err2 == nil && orders.ValidID(b.ExternalID) && version(b.ExternalVersion) > 0 &&
-		decimal(b.Quantity, scale(base), true) && decimal(b.Price, amount.MaxScale, true) && decimal(b.PnL, scale(quote), false) &&
-		decimal(b.Fee, scale(quote), false) && b.Fee[0] != '-' && recon.ValidRef(b.Reference)
+		decimal(b.Quantity, amount.CashScale(base), true) && decimal(b.Price, amount.MaxScale, true) && decimal(b.PnL, amount.CashScale(quote), false) &&
+		decimal(b.Fee, amount.CashScale(quote), false) && b.Fee[0] != '-' && recon.ValidRef(b.Reference)
 }
 func shape(kind, party string, legs []Leg, fee *Fee, trusted bool) bool {
 	for _, v := range legs {
@@ -125,7 +111,7 @@ func shape(kind, party string, legs []Leg, fee *Fee, trusted bool) bool {
 			kind == "EXCHANGE" && a.Currency == b.Currency || kind != "EXCHANGE" && (a.Currency != b.Currency || a.Amount != "-"+b.Amount || a.LedgerKey == b.LedgerKey) {
 			return false
 		}
-		return fee == nil || external(fee.ExternalID, fee.ExternalVersion, fee.LedgerKey) && decimal(fee.Amount, scale(fee.Currency), true) &&
+		return fee == nil || external(fee.ExternalID, fee.ExternalVersion, fee.LedgerKey) && decimal(fee.Amount, amount.CashScale(fee.Currency), true) &&
 			(fee.ExternalID == a.ExternalID || fee.ExternalID == b.ExternalID)
 	}
 	return false

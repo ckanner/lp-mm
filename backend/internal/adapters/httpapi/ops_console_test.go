@@ -174,6 +174,13 @@ func TestOpsListener(t *testing.T) {
 	if in.Query.ReferenceType != "CLIENT_ORDER" || in.Query.Reference != "X" || in.Query.Party != "alpha" || in.Query.LedgerKey != "a" || in.Query.Limit != 200 {
 		t.Fatal(in)
 	}
+	linkToken := "L.50." + strings.Repeat("a", 64)
+	call("GET", "/ops/v1/journals/J-CASH-2?cursor="+linkToken, "", 200)
+	if in.Query.Resource != "journal" || in.Query.ID != "J-CASH-2" || in.Query.Cursor != linkToken {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/journals/J-CASH-2?cursor=x&cursor=y", "", 400)
+	call("GET", "/ops/v1/journals/J-CASH-2?limit=2", "", 400)
 	call("GET", "/ops/v1/balances?tab=balances&category=FEE&limit=150", "", 200)
 	if in.Query.Tab != "balances" || in.Query.BookCategory != "FEE" || in.Query.Limit != 150 {
 		t.Fatal(in)

@@ -442,3 +442,31 @@ test("未绑定外部银行以负序号占位，仅允许空账面、黄项和�
   expect(() => reconAction(actor(), operationId, { ...observation, row: item, page })).toThrow();
   expect(() => reconAction(actor(), operationId, { ...explanation, row: item, page })).toThrow();
 });
+
+test("同额收款不能核实冻结差异，旧收款解释须拒绝，独立更正可核", () => {
+  const available = w.line({
+    ...row(difference),
+    id: "D-1-99",
+    code: "RECON-03",
+    field: "AVAILABLE",
+    recordedAt: "",
+    recordedBy: "",
+    proof: "",
+  });
+  const frozen = { ...available, field: "FROZEN" };
+  const submit = (r: w.Line, body: { proof: string; reason: string; journalId?: string }) =>
+    reconAction(actor(), operationId, {
+      kind: "explain",
+      page: { ...difference, items: [r] },
+      row: r,
+      input: body,
+    });
+  const receipt = { ...input, journalId: "J-CASH-1" };
+  expect(JSON.parse(submit(available, receipt).body).journalId).toBe("J-CASH-1");
+  expect(() => submit(frozen, receipt)).toThrow();
+  expect(JSON.parse(submit(frozen, input).body)).not.toHaveProperty("journalId");
+  const verification = row(verified).verification;
+  if (!verification) throw Error("缺少核实回执");
+  expect(() => checkLine(difference, { ...frozen, verification })).toThrow();
+  checkLine(difference, { ...frozen, verification: { ...verification, journalId: "" } });
+});

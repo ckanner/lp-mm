@@ -59,6 +59,21 @@ const link = object({
   reference: ref,
   party: blank(subject),
 });
+export const linkLimit = 50;
+function totalLinks(value: unknown) {
+  requireShape(
+    typeof value === "number" &&
+      Number.isInteger(value) &&
+      value > linkLimit &&
+      value <= 2147483647,
+  );
+  return value;
+}
+function linkCursor(value: unknown) {
+  const cursor = text(value);
+  requireShape(/^L\.[1-9]\d{0,9}\.[a-f0-9]{64}$/.test(cursor));
+  return cursor;
+}
 export const journal = object({
   id: journalID,
   kind: event,
@@ -79,6 +94,8 @@ export const journal = object({
   reverses: blank(journalID),
   reversedBy: blank(journalID),
   links: list(link),
+  linkCount: optional(totalLinks),
+  nextLinkCursor: optional(linkCursor),
   entries: list(entry),
 });
 export type Journal = ReturnType<typeof journal>;

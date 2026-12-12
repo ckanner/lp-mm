@@ -27,18 +27,20 @@ type JournalPage struct {
 	NextCursor string    `json:"nextCursor"`
 }
 type Journal struct {
-	ID            string  `json:"id"`
-	Kind          string  `json:"kind"`
-	Status        string  `json:"status"`
-	At            string  `json:"at"`
-	Source        string  `json:"source"`
-	Version       string  `json:"version"`
-	Reversible    bool    `json:"reversible"`
-	BlockedReason string  `json:"blockedReason"`
-	Reverses      string  `json:"reverses"`
-	ReversedBy    string  `json:"reversedBy"`
-	Links         []Link  `json:"links"`
-	Entries       []Entry `json:"entries"`
+	ID             string  `json:"id"`
+	Kind           string  `json:"kind"`
+	Status         string  `json:"status"`
+	At             string  `json:"at"`
+	Source         string  `json:"source"`
+	Version        string  `json:"version"`
+	Reversible     bool    `json:"reversible"`
+	BlockedReason  string  `json:"blockedReason"`
+	Reverses       string  `json:"reverses"`
+	ReversedBy     string  `json:"reversedBy"`
+	Links          []Link  `json:"links"`
+	LinkCount      int     `json:"linkCount,omitzero"`
+	NextLinkCursor string  `json:"nextLinkCursor,omitzero"`
+	Entries        []Entry `json:"entries"`
 }
 type Link struct {
 	Type      string `json:"type"`

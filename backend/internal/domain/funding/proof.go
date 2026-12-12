@@ -60,13 +60,40 @@ type Line struct {
 }
 
 func ValidCash(currency string, value amount.Decimal) bool {
-	scale, e := amount.FiatScale(currency)
-	if e != nil {
+	// Internally configured instruments can use other assets. Operations
+	// input must also pass the explicit currency allowlist before normalization.
+	scale := amount.CashScale(currency)
+	if scale < 0 {
 		scale = amount.MaxScale
 	}
-	_, e = amount.ParsePositive(value.String(), scale)
-	return e == nil && asset.MatchString(currency)
+	return validAmount(currency, value, scale)
 }
+
+// ValidFact checks an already determined trade leg or an internal collateral
+// hold. The product controls crypto trade precision. Reapplying the cash
+// form's scale here could invalidate an accepted quote or strand a freeze.
+func ValidFact(currency string, value amount.Decimal) bool {
+	scale, err := amount.FiatScale(currency)
+	if err != nil {
+		scale = amount.MaxScale
+	}
+	return validAmount(currency, value, scale)
+}
+
+func validAmount(currency string, value amount.Decimal, scale int) bool {
+	_, err := amount.ParsePositive(value.String(), scale)
+	return err == nil && asset.MatchString(currency)
+}
+
+// ExactRemainder is a narrow exception for previously booked quantities.
+// The caller supplies the smaller of locked source availability and the
+// outstanding leg. Reject padded strings even when the numeric value matches.
+func ExactRemainder(currency, raw string, maximum amount.Decimal) bool {
+	_, fiatErr := amount.FiatScale(currency)
+	return fiatErr != nil && amount.CashScale(currency) >= 0 && raw == maximum.String() &&
+		ValidFact(currency, maximum) && !ValidCash(currency, maximum)
+}
+
 func (l Leg) valid() bool {
 	return (l.AssetClass == "" || l.AssetClass == "BANK" || l.AssetClass == "VENUE") && l.Account != l.Counter && token.MatchString(l.Account) && token.MatchString(l.Counter) && ValidCash(l.Currency, l.Amount)
 }

@@ -30,7 +30,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 	if err != nil || json.Unmarshal(extra, &examples) != nil {
 		t.Fatal("system fixtures")
 	}
-	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "reconboard"} {
+	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "journal-links", "reconboard"} {
 		raw, e := os.ReadFile("../../../../web/test/fixtures/" + name + ".json")
 		if e != nil || json.Unmarshal(raw, &examples) != nil {
 			t.Fatal(name)
@@ -41,11 +41,17 @@ func TestOperationsBrowserContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	examples["checkup"] = check
+	orphan, err := os.ReadFile("../../../../web/test/fixtures/missing-obligation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples["missingObligation"] = orphan
 	// The download hashes here are CSV comparison vectors, not HTTP envelopes.
 	for _, k := range []string{"balancesExport", "settlementExport", "feesExport"} {
 		delete(examples, k)
 	}
 	models := map[string]any{
+		"missingObligation": &reconboard.Line{},
 		"difference":        &reconboard.Page{},
 		"full":              &reconboard.Page{},
 		"matchedZero":       &reconboard.Page{},
@@ -56,6 +62,8 @@ func TestOperationsBrowserContract(t *testing.T) {
 		"journals":          &books.JournalPage{},
 		"journal":           &books.Journal{},
 		"cashJournal":       &books.Journal{},
+		"first":             &books.Journal{},
+		"last":              &books.Journal{},
 		"balances":          &books.BalancePage{},
 		"settlementPartial": &books.BalancePage{},
 		"settlement":        &books.BalancePage{},

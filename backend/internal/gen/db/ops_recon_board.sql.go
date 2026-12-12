@@ -121,7 +121,7 @@ SELECT jsonb_build_object(
     ORDER BY account_key,currency,revision DESC) q),'[]'::jsonb),
  'Verified',coalesce((SELECT jsonb_object_agg(x.finding_key||'/'||x.revision,jsonb_build_object(
    'actor',x.actor,'reason',x.reason,'proof',x.proof,'journalId',coalesce('J-CASH-'||x.journal_id,''),
-   'at',to_char(x.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+   'at',to_char(x.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) ORDER BY x.id)
    FROM ops_live_recon_explanations x WHERE x.entity_id=r.entity_id AND x.run_id=r.id),'{}'::jsonb)
 )::jsonb AS board
 FROM recon_runs r JOIN recon_cuts c ON c.entity_id=r.entity_id AND c.id=r.cut_id
@@ -242,30 +242,31 @@ func (q *Queries) SaveReconCorrection(ctx context.Context, arg SaveReconCorrecti
 
 const saveReconExplanation = `-- name: SaveReconExplanation :one
 WITH cmd AS (
- SELECT $5::text AS org,$6::bigint AS batch,$7::text AS finding,
- $8::bigint AS revision,$9::text AS proof,$10::text AS actor,
- $11::text AS reason,$12::text AS operation,$13::bigint AS journal
+ SELECT $6::text AS org,$7::bigint AS batch,$8::text AS finding,
+ $9::bigint AS revision,$10::text AS proof,$11::text AS actor,
+ $12::text AS reason,$13::text AS operation,$14::bigint AS journal
 )
 INSERT INTO ops_recon_explanations(entity_id,run_id,finding_key,revision,proof,actor,reason,operation_id,journal_id)
 SELECT org,batch,finding,revision,proof,actor,reason,operation,nullif(journal,0)
  FROM cmd c WHERE NOT EXISTS (
    SELECT FROM ops_live_recon_explanations done WHERE done.entity_id=c.org AND done.run_id=c.batch
-    AND done.finding_key=c.finding AND done.revision=c.revision)
+    AND done.finding_key=c.finding AND done.revision=c.revision
+    AND (done.journal_id IS NULL OR NOT $1::boolean))
  AND ((journal=0 AND EXISTS(SELECT FROM ops_recon_corrections x
    WHERE x.entity_id=c.org AND x.run_id=c.batch AND x.finding_key=c.finding AND x.revision=c.revision
-   AND x.proof=c.proof AND x.verifier<>c.actor AND x.binding=$1::text))
+   AND x.proof=c.proof AND x.verifier<>c.actor AND x.binding=$2::text))
  OR (journal>0 AND EXISTS(
    SELECT FROM ops_receipts p JOIN recon_runs r ON r.entity_id=p.entity_id AND r.id=c.batch
    JOIN recon_cuts t ON t.entity_id=r.entity_id AND t.id=r.cut_id
    WHERE p.entity_id=c.org AND
      ((p.receipt->'journal'->>'id'='J-CASH-'||c.journal AND p.receipt->'journal'->>'proof'=c.proof
        AND EXISTS(SELECT FROM ops_cash_state old
-         WHERE old.entity_id=c.org AND old.account_key=$2::text
-          AND old.source->>'asset'=$3::text AND old.observed_us<=t.captured_us
+         WHERE old.entity_id=c.org AND old.account_key=$3::text
+          AND old.source->>'asset'=$4::text AND old.observed_us<=t.captured_us
           AND ((old.original=c.journal AND old.proof=c.proof) OR (old.correction=c.journal AND old.reversal=c.proof))))
        OR (p.receipt->'current'->>'journalId'='J-CASH-'||c.journal AND EXISTS(
          SELECT FROM ops_recon_movement_proofs v WHERE v.entity_id=c.org AND v.journal_id=c.journal
-          AND v.account_key=$2::text AND v.currency=$3::text AND v.proof=c.proof
+          AND v.account_key=$3::text AND v.currency=$4::text AND v.proof=c.proof
           AND v.occurred_us<=t.captured_us)))
    -- A correction must remove a posting that the cut actually contained.
    -- Never offset an earlier shortfall with both sides of a later round trip.
@@ -279,12 +280,13 @@ SELECT org,batch,finding,revision,proof,actor,reason,operation,nullif(journal,0)
             ELSE NOT pg_visible_in_snapshot(p.recon_xid,t.snapshot::pg_snapshot) END
    AND (SELECT sum(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)
         FROM entries e WHERE e.entity_id=c.org AND e.journal_id=c.journal
-         AND e.account_key=$2::text AND e.currency=$3::text)=nullif($4::text,'')::numeric
+         AND e.account_key=$3::text AND e.currency=$4::text)=nullif($5::text,'')::numeric
    AND NOT EXISTS(SELECT FROM journals j WHERE j.entity_id=c.org AND j.reverses_journal_id=c.journal))))
 ON CONFLICT DO NOTHING RETURNING id
 `
 
 type SaveReconExplanationParams struct {
+	Frozen    bool
 	Binding   string
 	Account   string
 	Asset     string
@@ -302,6 +304,7 @@ type SaveReconExplanationParams struct {
 
 func (q *Queries) SaveReconExplanation(ctx context.Context, arg SaveReconExplanationParams) (int64, error) {
 	row := q.db.QueryRow(ctx, saveReconExplanation,
+		arg.Frozen,
 		arg.Binding,
 		arg.Account,
 		arg.Asset,

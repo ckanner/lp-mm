@@ -241,6 +241,17 @@ if __name__ == "__main__":
         ("p.entity_id=s.entity_id AND p.net<>0", "false", "TestBoardRuleWakesOpenPosition"),
         ("p.entity_id=s.entity_id AND p.net<>0", "p.net<>0", "TestBoardRuleWakesOpenPosition"),
         ("p.wake_us=0 OR p.wake_us>s.changed_us", "true", "TestBoardRuleWakesOpenPosition"),
+        ("m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint", "true", "TestBoardVenueMarket"),
+        ("m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint", "true", "TestBoardVenueMarket"),
+        ("m.captured_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint", "true", "TestBoardVenueMarket"),
+        ("(o.entity_id,o.venue,o.venue_account)", "(e.entity_id,o.venue,o.venue_account)", "TestBoardVenueSpot"),
+        ("r.channel IN ('PUSH','QUERY')", "true", "TestBoardVenueSpot"),
+        ("a.observed<=statement_timestamp()", "true", "TestBoardVenueSpot"),
+        ("r.applied_state IN ('ACCEPTED','PARTIAL','FILLED','CANCELED')", "true", "TestBoardVenueDeclined"),
+        ("gap.kind='2'", "false", "TestBoardVenueBroker"),
+        ("r.state IN ('ACCEPTED','PARTIAL','FILLED','CANCELED')", "true", "TestBoardVenueBrokerDeclined"),
+        ("(h.entity_id,h.venue,h.venue_account)", "(h.entity_id,h.venue,e.account_alias)", "TestBoardVenueBrokerWindow"),
+        ("a.observed<e.disabled_at", "true", "TestBoardVenueBrokerWindow"),
         ("ops_resume_hash(x.facts,$6::bigint)=$8::text", "true", "TestBoardResumeEvidence"),
         ("x.verified_after<=$6::bigint", "true", "TestBoardResumeEvidence"),
         ("$7::bigint<=(extract(epoch FROM clock_timestamp())*1000000)::bigint", "true", "TestBoardResumeEvidence"),
@@ -256,6 +267,9 @@ if __name__ == "__main__":
     probe("internal/adapters/postgres","ops_board.go","Currency: v.Currency","Currency: v.Party","TestBoardConsole")
     # A cash fact can commit after the original bank cut. Visibility and
     # reversals must be evaluated against that cut, including on replay.
+    probe(db, "ops_books.sql.go", "SELECT DISTINCT l.kind,l.ref,l.party", "SELECT l.kind,l.ref,l.party", "TestBooksLinkPages")
+    probe(db, "ops_books.sql.go", "v.pos>$16::bigint", "v.pos>=$16::bigint", "TestBooksLinkPages")
+    probe(db, "ops_books.sql.go", 'ORDER BY u.kind COLLATE "C",', 'ORDER BY u.kind COLLATE "C" DESC,', "TestBooksLinkPages")
     probe(db, "ops_books.sql.go", "h.position_key=a.account_key", "h.collateral_key=a.account_key", "TestBooksLegacyBrokerPosition")
     for old, new, test in [
         ("NOT pg_visible_in_snapshot(p.recon_xid,t.snapshot::pg_snapshot)", "extract(epoch FROM p.recorded_at)*1000000>t.captured_us", "TestReconBoardConcurrentRegistration"),
@@ -271,7 +285,7 @@ if __name__ == "__main__":
     probe(pg, "ops_finance.go", "RowCount: int64(file.Rows)", "RowCount: 1", "TestFinanceConsoleExport")
 
     # Registered payments, legacy receipts and correction authority.
-    probe("internal/gen/db", "ops_recon_board.sql.go", "AND v.account_key=$2::text", "AND true", "TestReconBoardMovementEvidence")
+    probe("internal/gen/db", "ops_recon_board.sql.go", "AND v.account_key=$3::text", "AND true", "TestReconBoardMovementEvidence")
     probe("internal/gen/db", "ops_recon_board.sql.go", "SELECT sum(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)", "SELECT max(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)", "TestReconBoardMovementEvidence")
     probe("internal/gen/db", "ops_recon_board.sql.go", "AND v.proof=c.proof", "AND true", "TestReconBoardMovementEvidence")
     probe("internal/gen/db", "ops_cash.sql.go", "to_regclass('ops_payment_aliases') IS NULL OR c.original > 0", "true", "TestMovementConsole")
@@ -292,3 +306,9 @@ if __name__ == "__main__":
     probe("internal/adapters/postgres", "ops_batch.go", "dst.Notes = append(dst.Notes, notes[len(notes)-1-i])", "dst.Notes = append(dst.Notes, notes[i])", "TestOpsBatchHistory")
     probe("internal/adapters/postgres", "ops_recon.go", "if e != nil || !s.Has(\"RECON_READ\")", "if e != nil", "TestOpsRiskManyFindings")
     probe("internal/adapters/postgres", "ops_settlement.go", "Account: v.Account, Direction:", "Account: \"\", Direction:", "TestOpsAllocationHistory")
+    probe("internal/adapters/postgres", "ops_settlement.go", "amount.CashScale(t.Source.Asset)", "o.Sources[0].Scale", "TestOpsCashPrecision")
+    probe("internal/adapters/postgres", "settlement.go", "funding.ValidFact(o.Receivable", "funding.ValidCash(o.Receivable", "TestTradeUsesConfiguredPrecision")
+    probe("internal/adapters/postgres", "funding.go", "funding.ValidFact(src.Currency", "funding.ValidCash(src.Currency", "TestDepositFreezePrecision")
+    probe("internal/adapters/postgres", "reconboard.go", " || a.Frozen", "", "TestReconBoardSeparateFrozen")
+    probe("internal/gen/db", "ops_recon_board.sql.go", " ORDER BY x.id)", " ORDER BY x.id DESC)", "TestReconBoardSeparateFrozen")
+    probe("internal/gen/db", "ops_recon_board.sql.go", " OR NOT $1::boolean", " OR $1::boolean", "TestReconBoardSeparateFrozen")

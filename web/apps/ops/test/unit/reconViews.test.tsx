@@ -124,24 +124,35 @@ test("按真实线索跳转原场所单、履约、客户成交及分录，缺�
   const display = render(<ReconRows desk={view} page={{ ...page, items: rows }} />);
   click(/RECON-02.*手续费/);
   click("查看场所订单 H-1");
+  click("查看相关流水");
   click(/SETTLE-01.*未收/);
   click("查看履约 S-1");
   click(/RECON-07.*价格/);
   click("核对原始成交");
+  click("查看相关流水");
   click(/RECON-03.*可用.*BTC/);
   click("查看相关流水");
-  click("核对外部账户");
+  expect(screen.queryByRole("button", { name: "核对外部账户" })).toBeNull();
   const match = expect.objectContaining({ via: "reconboard", returnTarget: "B-1" });
   expect(view.open.mock.calls).toEqual([
     ["review", "H-1", match],
+    [
+      "journals",
+      "",
+      expect.objectContaining({ ledger: { referenceType: "HEDGE", reference: "H-1" } }),
+    ],
     ["settlement", "S-1", match],
     ["trace", "O1", match],
     [
       "journals",
       "",
+      expect.objectContaining({ ledger: { referenceType: "ORDER", reference: "O1" } }),
+    ],
+    [
+      "journals",
+      "",
       expect.objectContaining({ ledger: { ledgerKey: "inventory", currency: "BTC" } }),
     ],
-    ["externals", "", match],
   ]);
   display.unmount();
   const empty = desk();
@@ -342,4 +353,71 @@ test("缺少账本时仍可核对外部银行，不能登记余额、解释或�
   click("核对外部账户");
   expect(view.open).toHaveBeenCalledWith("externals", "ext-unbound", expect.any(Object));
   expect(view.submit).not.toHaveBeenCalled();
+});
+
+test("冻结差异只能提交独立依据，页面不提供普通收付凭证输入", () => {
+  const page = w.page(data.difference);
+  const sample = page.items.find((r) => r.code === "RECON-09");
+  if (!sample) throw Error("缺少差异");
+  const row = w.line({
+    ...sample,
+    id: "D-1-99",
+    field: "FROZEN",
+    code: "RECON-03",
+    recordedAt: "",
+    recordedBy: "",
+    proof: "",
+  });
+  const view = desk();
+  render(<ReconRows desk={view} page={{ ...page, items: [row] }} />);
+  click(/RECON-03.*冻结/);
+  click("补充核实记录");
+  expect(screen.queryByLabelText("关联凭证（选填）")).toBeNull();
+  expect(screen.getByText(/须提供独立更正依据/)).toBeVisible();
+  set("核实凭据编号", proof);
+  set("操作原因", reason);
+  click("复核差异核实");
+  click("确认差异核实");
+  expect(view.submit).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "explain", input: { proof, reason } }),
+    expect.any(String),
+  );
+});
+test("缺少账本时不按单一币种跳错银行，无法定位的币对不得跳无筛选流水或外部户", () => {
+  const view = desk(["JOURNAL_READ", "REGISTRY_READ", "RISK_READ", "EXTERNAL_READ"]);
+  const full = w.page(data.full);
+  const via = (row: unknown) => {
+    const line = w.line(row);
+    const element = render(<ReconRows desk={view} page={{ ...full, items: [line] }} />);
+    click(new RegExp(line.code));
+    return element;
+  };
+  const unknown = via({ ...data.unmapped.items.find((x) => x.field === "MAPPING"), asset: "USD" });
+  expect(screen.queryByRole("button", { name: /查流水|相关流水/ })).toBeNull();
+  unknown.unmount();
+  for (const [code, reference] of [
+    ["RECON-01", "BTC/USDT"],
+    ["RECON-02", "H0/F1"],
+    ["RECON-02", "H9223372036854775808/F1"],
+    ["RECON-07", "O0001"],
+  ]) {
+    const row = via({ ...full.items.find((x) => x.code === code), reference });
+    expect(
+      screen.queryByRole("button", {
+        name: /核对原始成交|查流水|相关流水|查看场所订单|核对外部账户/,
+      }),
+    ).toBeNull();
+    expect(screen.getByText(/缺少可定位流水/)).toBeVisible();
+    row.unmount();
+  }
+  const symbol = via({
+    ...full.items.find((x) => x.code === "RECON-04"),
+    field: "TRIAL",
+    asset: "BTC",
+  });
+  click("按 BTC 查流水");
+  expect(view.open.mock.calls).toEqual([
+    ["journals", "", expect.objectContaining({ ledger: { currency: "BTC", ledgerKey: "" } })],
+  ]);
+  symbol.unmount();
 });

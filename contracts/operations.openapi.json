@@ -1044,6 +1044,11 @@
       },
       "BookJournal": {
         "additionalProperties": false,
+        "dependentRequired": {
+          "nextLinkCursor": [
+            "linkCount"
+          ]
+        },
         "properties": {
           "at": {
             "format": "date-time",
@@ -1065,11 +1070,26 @@
           "kind": {
             "type": "string"
           },
+          "linkCount": {
+            "description": "去重后的关联总数。仅超过 50 条时每页返回，分录始终完整。",
+            "maximum": 2147483647,
+            "minimum": 51,
+            "type": "integer"
+          },
           "links": {
+            "description": "按 type、reference、party 去重排序。列表及详情默认返回首段。",
             "items": {
               "$ref": "#/components/schemas/Link"
             },
-            "type": "array"
+            "maxItems": 50,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "nextLinkCursor": {
+            "description": "取同一凭证下一页关联的游标，末页省略。与流水列表游标分开。",
+            "maxLength": 77,
+            "pattern": "^L\\.[1-9][0-9]{0,9}\\.[a-f0-9]{64}$",
+            "type": "string"
           },
           "reversedBy": {
             "type": "string"
@@ -3621,6 +3641,21 @@
       },
       "ReconLine": {
         "additionalProperties": false,
+        "else": {
+          "properties": {
+            "reference": {
+              "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$",
+              "type": "string"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "observed": {
+              "const": "NO_OBLIGATION"
+            }
+          }
+        },
         "properties": {
           "account": {
             "type": "string"
@@ -3719,6 +3754,35 @@
           "recordedAt",
           "verification"
         ],
+        "then": {
+          "properties": {
+            "code": {
+              "const": "SETTLE-04"
+            },
+            "difference": {
+              "const": null
+            },
+            "field": {
+              "const": "HOLD"
+            },
+            "layer": {
+              "const": "SETTLEMENT"
+            },
+            "reason": {
+              "const": "DIFFERENCE"
+            },
+            "reference": {
+              "pattern": "^B[1-9][0-9]{0,18}/H[1-9][0-9]{0,18}/S\\?$",
+              "type": "string"
+            },
+            "severity": {
+              "const": "RED"
+            },
+            "state": {
+              "const": "DIFFERENCE"
+            }
+          }
+        },
         "type": "object"
       },
       "ReconPage": {
@@ -7266,6 +7330,16 @@
             "required": true,
             "schema": {
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 77,
+              "pattern": "^L\\.[1-9][0-9]{0,9}\\.[a-f0-9]{64}$",
               "type": "string"
             }
           }

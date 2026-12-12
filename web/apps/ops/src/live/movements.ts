@@ -2,6 +2,7 @@ import * as w from "@lpmm/contracts/movements";
 import { requireShape } from "@lpmm/contracts/operations";
 import { cashPattern } from "@lpmm/contracts/reconboard";
 import type { Entry, External, Recipient } from "@lpmm/contracts/registry";
+import { precision } from "@lpmm/operations/settlement";
 import type { Access } from "@lpmm/session/identity";
 import { units } from "@lpmm/ui/Amount";
 import { networkAllowed } from "./address";
@@ -58,12 +59,8 @@ export function canSelect(access: Access, kind: w.Kind) {
     (!outbound(kind) || access.profile.grants.includes("BENEFICIARY_READ"))
   );
 }
-export function precision(currency: string) {
-  if (fiat.has(currency)) return currency === "JPY" ? 0 : 2;
-  if (currency === "BTC") return 8;
-  if (currency === "USDT") return 6;
-  return currency === "ETH" ? 18 : -1;
-}
+export { precision };
+
 function exact(value: string, scale: number) {
   requireShape(compact(value) === value && units(value.replace(/^-/, ""), scale) !== undefined);
 }

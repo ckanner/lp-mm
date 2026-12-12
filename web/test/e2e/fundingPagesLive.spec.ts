@@ -112,6 +112,11 @@ for (const width of widths) {
     await key(/B.*收款/);
     await expect(page.getByText(/操作号 alloc-4/)).toBeVisible();
     const amount = page.getByLabel(/本次核销金额/);
+    await page.getByLabel("操作原因", { exact: true }).fill("核对精度");
+    await amount.fill("0.0000001");
+    await expect(button("复核核销")).toBeDisabled();
+    await amount.fill("0.000001");
+    await expect(button("复核核销")).toBeEnabled();
     await amount.fill("8");
     await key("下一页");
     await expect(amount).toHaveValue("");
@@ -145,5 +150,80 @@ for (const width of widths) {
     expect(inspected).toEqual([`/operations/${id}`]);
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`BNF-03 · ${width} · 手动金额与原单尾款分开，确认后只发送一次原额`, async ({ page }) => {
+    const first = sample.pages[0];
+    const proof = first?.sources.find((item) => item.id === "B");
+    if (!first || !proof) throw new Error("缺少原单");
+    const original = "700.7007007";
+    const term = {
+      ...first,
+      incoming: { ...first.incoming, requested: original, settled: "0", open: original },
+      state: "RECEIVABLE",
+      outgoing: { ...first.outgoing, open: "0.01000001", requested: "0.01000001" },
+      sources: [{ ...proof, amount: "701", remaining: "701", maximum: original }],
+      allocations: [],
+      nextCursor: "",
+    };
+    const sent: unknown[] = [];
+    const { button, checkpoint, errors } = await openConsole(
+      page,
+      width,
+      ["SETTLEMENT_READ", "SETTLEMENT_ALLOCATE"],
+      (request, url) => {
+        const path = url.pathname.slice(7);
+        if (request.method() === "GET" && path === "/obligations/S-1") return { json: term };
+        if (request.method() === "GET" && path === "/counterparties/client/capacity")
+          return {
+            json: {
+              ...core.capacity,
+              party: term.party,
+              cashVersion: term.cashVersion,
+              policyVersion: term.policyVersion,
+              asOf: term.asOf,
+            },
+          };
+        if (request.method() === "POST" && path === "/allocations") {
+          sent.push(request.postDataJSON());
+          return { status: 503, json: { code: "RESULT_UNKNOWN", requestId: "tail-ref" } };
+        }
+        return undefined;
+      },
+    );
+    const key = (name: string | RegExp) => button(name).press("Enter");
+    await key("履约核销");
+    await page.getByLabel("履约单号", { exact: true }).fill("S-1");
+    await key("查询履约单号");
+    await key(/B.*收款/);
+    await page.getByLabel("操作原因", { exact: true }).fill("按原额结清");
+    const amount = page.getByLabel(/本次核销金额/);
+    await amount.fill("700.7007006");
+    await expect(button("复核核销")).toBeDisabled();
+    await key("使用原额 700.7007007 USDT");
+    await expect(amount).toHaveValue(original);
+    await expect(amount).not.toBeEditable();
+    await checkpoint("BG15-precise-limit");
+    await key("复核核销");
+    await expect(page.getByText("沿用原额", { exact: true })).toBeVisible();
+    await expect(page.getByText("分配额", { exact: true }).locator("..")).toContainText(original);
+    expect(sent).toEqual([]);
+    await key("确认核销");
+    await expect(button("查询原操作")).toBeVisible();
+    expect(sent).toEqual([
+      expect.objectContaining({
+        journal: proof.journal,
+        source: proof.id,
+        obligationId: term.id,
+        amount: original,
+        reason: "按原额结清",
+        expectedVersion: term.version,
+        cashVersion: term.cashVersion,
+        policyVersion: term.policyVersion,
+      }),
+    ]);
+    expect(errors).toEqual([]);
   });
 }

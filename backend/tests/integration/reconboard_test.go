@@ -575,3 +575,100 @@ func TestReconBoardUnmapped(t *testing.T) {
 		t.Fatalf("unmapped bank row does not match browser fixture: %+v", got)
 	}
 }
+
+func TestReconBoardSeparateFrozen(t *testing.T) {
+	d, _ := boardSchema(t)
+	ctx, s := t.Context(), boardOperator()
+	boardScope(t, d, true)
+	x := reconcileFixture(t, d)
+	for i, row := range x.Sheets[0].Rows {
+		if row.Kind == "BALANCE" && row.Asset == "BTC" {
+			x.Sheets[0].Rows[i].Value = map[string]string{"AVAILABLE": "2.09", "FROZEN": "0.01"}[row.Field]
+		}
+	}
+	r := compare(t, d, x, nil)
+	p := boardGet(t, d, s, r, "")
+	if p.Checks[2].Unexplained != "2" {
+		t.Fatal(p.Checks[2])
+	}
+	lines := map[string]board.Line{}
+	for _, l := range p.Items {
+		if l.Code == recon.Stock && l.Severity == board.Red {
+			if l.Difference == nil || *l.Difference != "0.01" || l.Reference != "inventory" {
+				t.Fatal(l)
+			}
+			lines[l.Field] = l
+		}
+	}
+	apply(ctx, d.a, openAccount(postgres.Account{Entity: s.Entity, Key: "suspense", Category: "CLIENT", Owner: "client", Subaccount: "UNALLOCATED", Currency: "BTC"})).check(t, nil, false)
+	v := opsVerified("late", "BTC", "0.01", "RECEIPT")
+	v.Event.Account, v.AssetClass = "inventory", "VENUE"
+	j := opsRegister(t, d, s, v)
+	verify := func(field string) board.Verification {
+		l := lines[field]
+		return board.Verification{OperationID: "verify-" + field, Batch: p.Batch, FindingID: l.ID, ExpectedVersion: l.Version, Proof: j.Proof, JournalID: j.ID, Reason: "match statement"}
+	}
+	apply(ctx, d.a, boardWrite(t, s, verify("AVAILABLE"))).check(t, nil, false)
+	frozen := verify("FROZEN")
+	opsWant(t, apply(ctx, d.a, boardWrite(t, s, frozen)).err, "EVIDENCE_MISMATCH")
+	if boardGet(t, d, s, r, "").Checks[2].Unexplained != "1" {
+		t.Fatal("cash cannot clear frozen quantity")
+	}
+	// Simulate a previously accepted explanation. Preserve the audit row
+	// but reopen this difference until a field-specific correction arrives.
+	l := lines["FROZEN"]
+	_, err := d.a.Exec(ctx, `INSERT INTO ops_recon_explanations
+		(entity_id,run_id,finding_key,revision,proof,actor,reason,operation_id,journal_id)
+		SELECT entity_id,run_id,$1,revision,proof,actor,reason,'prior-frozen',journal_id
+		FROM ops_recon_explanations WHERE operation_id='verify-AVAILABLE'`, l.ID)
+	requireOK(t, err)
+	expect(t, d.a, "(SELECT count(*)=2 FROM ops_recon_explanations)")
+	if boardGet(t, d, s, r, "").Checks[2].Unexplained != "1" {
+		t.Fatal("obsolete frozen explanation retained")
+	}
+	proof := board.Correction{Entity: p.Entity, Verifier: "independent", Proof: "frozen-update", Batch: p.Batch, FindingID: l.ID, ExpectedVersion: l.Version, Venue: l.Venue, Account: l.Account, Asset: l.Asset, Reference: l.Reference, Field: l.Field, Observed: l.Observed, Corrected: l.Expected}
+	trust := func(ctx context.Context, tx *postgres.Facts) (postgres.Result, error) {
+		return tx.TrustReconCorrection(ctx, proof)
+	}
+	proof.Field = "AVAILABLE"
+	if err = apply(ctx, d.a, trust).err; err == nil {
+		t.Fatal("observed the wrong field")
+	}
+	proof.Field = l.Field
+	apply(ctx, d.a, trust).check(t, nil, false)
+	frozen.Proof, frozen.JournalID, frozen.OperationID = proof.Proof, "", "independent-frozen"
+	apply(ctx, d.a, boardWrite(t, s, frozen)).check(t, nil, false)
+	after := boardGet(t, d, s, r, "")
+	if after.Checks[2].Unexplained != "0" || after.Checks[2].Differences != "2" {
+		t.Fatal(after.Checks[2])
+	}
+	for _, item := range after.Items {
+		if item.ID == l.ID && (item.Verification == nil || item.Verification.JournalID != "" || item.Verification.Proof != proof.Proof) {
+			t.Fatal("independent explanation not preserved", item)
+		}
+	}
+	expect(t, d.a, "(SELECT count(*)=3 FROM ops_recon_explanations)")
+}
+
+func TestReconBoardMissingObligation(t *testing.T) {
+	d, _ := boardSchema(t)
+	opsTrade(t, d)
+	// Keep the actual trade and credit hold, but hide its obligation
+	// from this isolated session's cutoff only.
+	execute(t, d.a, `CREATE TEMP TABLE settlement_status AS SELECT * FROM settlement_status WHERE false;
+	SELECT set_config('search_path','pg_temp,'||current_setting('search_path'),false);`)
+	r := boardCapture(t, d, "orphan-hold")
+	p := boardGet(t, d, boardOperator(), r, "")
+	var expected string
+	requireOK(t, d.a.QueryRow(t.Context(), "SELECT 'B'||id||'/H'||hold_id||'/S?' FROM budget_decisions WHERE entity_id='issuer'").Scan(&expected))
+	for _, line := range p.Items {
+		if line.Observed != "NO_OBLIGATION" {
+			continue
+		}
+		if line.Reference != expected || line.Code != "SETTLE-04" || line.Field != "HOLD" || line.Layer != board.Settlement || line.Reason != board.Difference || line.State != board.Difference || line.Severity != board.Red || line.Difference != nil || line.Verification != nil {
+			t.Fatal(line)
+		}
+		return
+	}
+	t.Fatal("orphan hold disappeared from the board", p.Checks)
+}

@@ -1,6 +1,7 @@
 import { read, requireShape } from "@lpmm/contracts/operations";
 import * as wire from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
+import { fiat } from "@lpmm/operations/settlement";
 import type { Access } from "@lpmm/session/identity";
 import { distinct, validProof } from "./Items";
 
@@ -66,7 +67,7 @@ export const roles = {
   MARGIN: "历史预存户",
   BROKER: "历史经纪商户",
 };
-export const fiat = new Set(["JPY", "USD", "EUR", "GBP", "CAD", "CHF", "AUD", "HKD", "SGD"]);
+export { fiat };
 export const titles = { ACTIVE: "启用", DISABLED: "停用" };
 export const dictionaryKey = (row: { kind: string; code: string }) => `${row.kind}:${row.code}`;
 export const ledgerKey = (row: { ledgerKey: string; currency: string }) =>

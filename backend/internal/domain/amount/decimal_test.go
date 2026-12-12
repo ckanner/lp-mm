@@ -286,3 +286,15 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestCashInputScales(t *testing.T) {
+	for currency, want := range map[string]int{"BTC": 8, "USDT": 6, "ETH": 18, "JPY": 0, "CHF": 2, "btc": -1, "UNSET": -1} {
+		got := amount.CashScale(currency)
+		if got != want {
+			t.Fatal(currency, got)
+		}
+		if _, err := amount.ParsePositive("1", got); (err == nil) != (want >= 0) {
+			t.Fatal(currency, err)
+		}
+	}
+}

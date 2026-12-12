@@ -14,13 +14,24 @@ type Props<T> = {
   decode: Decoder<T>;
   check?: (data: T) => void;
   restart?: (() => void) | undefined;
+  restartLabel?: string;
   conflict?: string | undefined;
   children: (data: T) => ReactNode;
 };
 export function Remote<T>(props: Props<T>) {
   return <Read key={`${props.path}?${props.query ?? ""}`} {...props} />;
 }
-function Read<T>({ access, path, query, decode, check, restart, conflict, children }: Props<T>) {
+function Read<T>({
+  access,
+  path,
+  query,
+  decode,
+  check,
+  restart,
+  restartLabel = "重读首页",
+  conflict,
+  children,
+}: Props<T>) {
   const [item, show] = useState<T>();
   const [failed, report] = useState<false | "unavailable" | "changed">(false);
   // Network reads belong to the mounted route, never to a later selection.
@@ -63,7 +74,7 @@ function Read<T>({ access, path, query, decode, check, restart, conflict, childr
           : "未取得可核实的记录，请核对权限、编号和连接。"}
         {spec.restart ? (
           <button className="ops-secondary" type="button" onClick={spec.restart}>
-            重读首页
+            {restartLabel}
           </button>
         ) : (
           <button className="ops-secondary" type="button" onClick={() => report(false)}>

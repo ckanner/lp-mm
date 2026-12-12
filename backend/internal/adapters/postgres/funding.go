@@ -130,7 +130,7 @@ func (f *Facts) FreezeDeposit(ctx context.Context, x funding.Freeze) (Result, er
 		if err != nil {
 			return Result{}, err
 		}
-		if src.Kind != string(funding.Deposit) || !funding.ValidCash(src.Currency, x.Delta.Abs()) {
+		if src.Kind != string(funding.Deposit) || !funding.ValidFact(src.Currency, x.Delta.Abs()) {
 			return Result{}, ErrInvalid
 		}
 		if err = f.lockSettlement(ctx, x.Entity, x.Institution); err != nil {

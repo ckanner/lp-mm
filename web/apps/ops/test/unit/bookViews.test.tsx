@@ -203,6 +203,10 @@ test("复核原动作展示每一条借贷，独立更正依据变化清除说�
   row = corrected;
   click(/J-CASH-6/);
   click(/J-CASH-6/);
+  await screen.findByText(/未取得可核实/);
+  expect(screen.queryByRole("button", { name: /动作编号.*J-CASH-8/ })).toBeNull();
+  click("查询首页");
+  await open(/J-CASH-6/);
   await screen.findByRole("button", { name: /动作编号.*J-CASH-8/ });
 });
 test("缺单独账户授权不可写，内部只读不出现冲正和导出", async () => {

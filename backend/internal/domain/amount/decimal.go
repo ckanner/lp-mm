@@ -99,6 +99,24 @@ func FiatScale(currency string) (int, error) {
 	}
 }
 
+// CashScale is the precision for a new human-entered cash amount. Unknown
+// currencies have no approved input scale. Existing facts, quotes and prices
+// use their own scale and must never be rounded by this table.
+func CashScale(currency string) int {
+	if n, e := FiatScale(currency); e == nil {
+		return n
+	}
+	switch currency {
+	case "BTC":
+		return 8
+	case "USDT":
+		return 6
+	case "ETH":
+		return MaxScale
+	}
+	return -1
+}
+
 func normalized(x *apd.Decimal) (Decimal, error) {
 	x.Reduce(x)
 	if x.Exponent < -workScale || x.NumDigits()+int64(max(x.Exponent, 0)) > workDigits {

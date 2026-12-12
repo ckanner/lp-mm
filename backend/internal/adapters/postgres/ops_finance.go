@@ -21,7 +21,7 @@ func (f *Facts) financePage(ctx context.Context, s ops.Operator, q ops.Query) (a
 	}
 	switch q.Resource {
 	case "journal":
-		return f.ReadJournal(ctx, s, q.ID)
+		return f.readJournal(ctx, s, q.ID, q.Cursor)
 	case "journals":
 		return f.ReadJournals(ctx, s, books.JournalQuery{Kind: q.Kind, From: q.From, Until: q.Until, Currency: q.Currency, LedgerKey: q.LedgerKey, Party: q.Party, ReferenceType: q.ReferenceType, Reference: q.Reference, Cursor: q.Cursor, Limit: q.Limit})
 	case "balances":

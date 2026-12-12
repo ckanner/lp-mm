@@ -48,3 +48,43 @@ func TestManualProof(t *testing.T) {
 		}
 	}
 }
+
+func TestCashAmountLimits(t *testing.T) {
+	for _, x := range []struct {
+		asset, qty string
+		valid      bool
+	}{
+		{"BTC", "0.00000001", true}, {"BTC", "0.000000001", false},
+		{"USDT", "0.0000001", false}, {"USDT", "0.000001", true}, {"JPY", "0.01", false},
+		{"ETH", "0.000000000000000001", true}, {"USDC", "0.0000001", true}, {"untested", "1", false},
+	} {
+		q, e := amount.Parse(x.qty, amount.MaxScale)
+		if e != nil || funding.ValidCash(x.asset, q) != x.valid {
+			t.Fatal(x, e)
+		}
+	}
+}
+
+func TestCashAndBookedPrecision(t *testing.T) {
+	for _, x := range []struct {
+		currency, maximum, raw string
+		fact, remainder        bool
+	}{
+		{"BTC", "0.000000001", "0.000000001", true, true},
+		{"USDT", "700.7007007", "700.7007007", true, true},
+		{"USDT", "0.0000001", "0.00000010", true, false},
+		{"USDT", "0.0000002", "0.0000001", true, false},
+		{"USDT", "1", "1", true, false},
+		{"USDT", "0", "0", false, false},
+		{"ETH", "0.000000000000000001", "0.000000000000000001", true, false},
+		{"USDC", "0.0000001", "0.0000001", true, false},
+		{"JPY", "0.01", "0.01", false, false},
+		{"USD", "1.001", "1.001", false, false},
+		{"invalid", "1", "1", false, false},
+	} {
+		maximum, err := amount.Parse(x.maximum, amount.MaxScale)
+		if err != nil || funding.ValidFact(x.currency, maximum) != x.fact || funding.ExactRemainder(x.currency, x.raw, maximum) != x.remainder {
+			t.Fatal(x, err)
+		}
+	}
+}

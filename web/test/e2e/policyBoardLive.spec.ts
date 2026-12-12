@@ -114,7 +114,10 @@ for (const width of widths) {
     await expect(page.getByText("该腿无可用场所，币对敞口无法对冲")).toBeVisible();
     await checkpoint("BG05-no-venue");
     await press("场所状态");
+    await expect(page.getByText("最近场所行情")).toBeVisible();
+    await expect(page.getByText("本账户最近交易接口成功时间")).toBeVisible();
     await expect(page.getByText("暂无记录")).toBeVisible();
+    await expect(page.getByText(/账户有效期内留存/)).toBeVisible();
     await press("开关和参数");
     await press(/基准点差/);
     await expect(page.getByRole("option", { name: "10000 bps" })).toBeDisabled();

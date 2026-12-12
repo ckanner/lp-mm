@@ -95,3 +95,48 @@ func TestOpsCashChargeback(t *testing.T) {
 	x.JournalID = "J-12"
 	opFail(t, []sqlStep{opClaim()}, write, "INVALID_CONFIG")
 }
+
+func TestOpsCashInputAndHistory(t *testing.T) {
+	s := opAdmin()
+	for _, row := range []struct {
+		unit, good, bad string
+		scale           int
+	}{
+		{"USDT", "3.000001", "3.0000010", 6}, {"BTC", "0.00000001", "0.000000001", 8}, {"JPY", "5", "5.0", 0},
+	} {
+		x := sampleCash()
+		x.Event.Asset, x.Event.Amount = row.unit, row.good
+		if _, e := x.proof("operator", "op"); e != nil {
+			t.Fatal(row, e)
+		}
+		read := opCashState{Source: x.Event}
+		if read.evidence().Scale != row.scale {
+			t.Fatal("wrong cash scale", row)
+		}
+		x.Event.Amount = row.bad
+		if _, e := x.proof("operator", "op"); e != ErrInvalid {
+			t.Fatal("trusted import accepted excessive precision", row, e)
+		}
+		read.Source = x.Event
+		if old := read.evidence(); old.Amount != row.bad || old.Scale != 18 {
+			t.Fatal("lost original amount", old)
+		}
+	}
+	x := opSourceSample()
+	x.Source.Asset, x.Source.Amount, x.Remaining = "USDT", "1", "1"
+	if v := opAvailable(s, x, ops.Obligation{}); v.Scale != 18 {
+		t.Fatal("cannot display two historic 7-place allocations adding up to a whole unit")
+	}
+	if opReadScale("USDT", "", "2.0000001") != 18 {
+		t.Fatal("remaining value truncated")
+	}
+	x.Source.Asset = "UNSET"
+	if x.evidence().Scale != 18 {
+		t.Fatal("unknown legacy asset lost")
+	}
+	v := sampleCash()
+	v.Event.Asset = x.Source.Asset
+	if _, e := v.proof("operator", "op"); e != ErrInvalid {
+		t.Fatal("unknown currency accepted for new import", e)
+	}
+}

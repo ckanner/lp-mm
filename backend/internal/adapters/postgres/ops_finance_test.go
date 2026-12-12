@@ -73,6 +73,7 @@ func TestFinanceWholePages(t *testing.T) {
 	q := ops.Query{Resource: "journals"}
 	opSuccess(t, rows(), opRead(t, s, ops.Query{Resource: "journal", ID: "J-CASH-2"}))
 	for i := range posts.Items {
+		posts.Items[i].LinkCount = 1
 		posts.Items[i].Links = []books.Link{{Type: "OPERATION", Reference: strings.Repeat("a", 30000)}}
 	}
 	var cursor string

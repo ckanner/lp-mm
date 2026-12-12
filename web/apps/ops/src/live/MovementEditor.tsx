@@ -149,6 +149,12 @@ function Draft({ desk, form, directory, change }: Patch & { desk: Desk }) {
   const preset = desk.origin?.settlement?.party;
   if (preset && grants.includes("OPS_ALL_PARTIES") && !Object.hasOwn(clients, preset))
     clients[preset] = `${preset} · 来自待结算`;
+  const allParties = grants.includes("OPS_ALL_PARTIES");
+  const listed = Object.keys(clients).length > 0;
+  // A failed preview remounts this form. An authorized customer entered by
+  // number must stay visible, never silently become the first list entry.
+  const [manual, choose] = useState(() => !!form.party && !Object.hasOwn(clients, form.party));
+  const byNumber = allParties && (manual || !listed);
   const available = Object.fromEntries(
     Object.entries(titles).filter(([kind]) => canSelect(access, kind as w.Kind)),
   );
@@ -167,7 +173,7 @@ function Draft({ desk, form, directory, change }: Patch & { desk: Desk }) {
           edit={(kind) => change(clear(kind as w.Kind))}
         />
         {customer(form.kind) &&
-          (Object.keys(clients).length || !grants.includes("OPS_ALL_PARTIES") ? (
+          (!byNumber ? (
             <Select
               label="客户机构"
               options={clients}
@@ -178,6 +184,18 @@ function Draft({ desk, form, directory, change }: Patch & { desk: Desk }) {
           ) : (
             <Text label="客户机构" value={form.party} edit={partyUpdate} />
           ))}
+        {customer(form.kind) && allParties && listed && (
+          <button
+            type="button"
+            className="ops-secondary"
+            onClick={() => {
+              change(clear(form.kind));
+              choose(!manual);
+            }}
+          >
+            {manual ? "从客户名单选择" : "按完整机构编号输入"}
+          </button>
+        )}
       </div>
       <div className="pay-id">
         <span>申请编号　{form.operationId || "出金请先生成申请编号"}</span>

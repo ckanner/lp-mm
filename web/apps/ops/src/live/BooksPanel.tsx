@@ -3,7 +3,7 @@ import { label } from "@lpmm/contracts/movements";
 import { requireShape } from "@lpmm/contracts/operations";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { useContext, useRef, useState } from "react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 import { eligible } from "./bookActions";
 import {
   bookAccess,
@@ -14,6 +14,7 @@ import {
   events,
   type Filters,
   filters,
+  linkKey,
   links,
   reasons,
   references,
@@ -93,7 +94,7 @@ function Browser({ desk, mode }: Props & { mode: Mode }) {
   );
   const [active, apply] = useState({ form: draft, epoch: 0 });
   const filter = filters(draft, clock);
-  function visit(next: Filters) {
+  function visit(next: Filters = draft) {
     edit(next);
     apply({ form: next, epoch: active.epoch + 1 });
   }
@@ -164,7 +165,7 @@ function Browser({ desk, mode }: Props & { mode: Mode }) {
     </>
   );
 }
-type Search = { filter: Filters; visit: (next: Filters) => void };
+type Search = { filter: Filters; visit: (next?: Filters) => void };
 function BookPage({ filter, mode, desk, visit }: Props & Search & { mode: Mode }) {
   const clock = useBusinessTime(),
     stamp = useRef("");
@@ -278,44 +279,132 @@ function JournalTable({
             <span>{clock.at(row.at)}</span>
             <span>{row.id === id ? "收起" : "分录"}</span>
           </button>
-          {row.id === id && (
-            <Remote
-              access={desk.access}
-              path={`/journals/${id}`}
-              decode={w.journal}
-              check={(record) => {
-                checkJournal(record, desk.access);
-                requireShape(
-                  record.id === row.id &&
-                    record.kind === row.kind &&
-                    record.version === row.version &&
-                    record.at === row.at,
-                );
-                requireShape(
-                  record.entries.length === row.entries.length &&
-                    record.entries.every((entry, index) => {
-                      const prior = row.entries[index];
-                      return (
-                        prior?.ledgerKey === entry.ledgerKey &&
-                        prior.amount === entry.amount &&
-                        prior.currency === entry.currency &&
-                        prior.side === entry.side &&
-                        prior.category === entry.category
-                      );
-                    }),
-                );
-              }}
-            >
-              {(record) => <JournalDetail row={record} desk={desk} visit={visit} />}
-            </Remote>
-          )}
+          {row.id === id && <JournalPages row={row} desk={desk} visit={visit} />}
         </article>
       ))}
     </section>
   );
 }
 type Detail = Props & Pick<Search, "visit"> & { row: w.Journal };
-function JournalDetail({ row, desk, visit }: Detail) {
+type LinkPosition = { cursor: string; last: string };
+function JournalPages({ row, desk, visit }: Detail) {
+  const [trail, move] = useState<LinkPosition[]>([]);
+  // Remote replaces the detail while a page is being fetched. Keep keyboard
+  // travel on the requested direction unless the user has left the pager.
+  type Direction = "next" | "prior";
+  const requested = useRef<Direction | null>(null);
+  function resume(direction: Direction, only: boolean) {
+    return (button: HTMLButtonElement | null) => {
+      if (
+        !button ||
+        button.disabled ||
+        !requested.current ||
+        (direction !== requested.current && !only)
+      )
+        return;
+      requested.current = null;
+      if (document.activeElement === document.body) button.focus();
+    };
+  }
+  const prior = trail.at(-1);
+  const offset = trail.length * w.linkLimit;
+  const restart = prior ? () => move([]) : () => visit();
+  return (
+    <Remote
+      access={desk.access}
+      path={`/journals/${row.id}`}
+      query={prior ? new URLSearchParams({ cursor: prior.cursor }).toString() : ""}
+      decode={w.journal}
+      restart={row.linkCount === undefined ? undefined : restart}
+      restartLabel={prior ? "重读首组关联" : "重读流水列表"}
+      conflict="原动作或关联版本已变化，请重新核对。"
+      check={(record) => {
+        checkJournal(record, desk.access, offset, prior?.last);
+        requireShape(
+          record.id === row.id &&
+            record.kind === row.kind &&
+            record.version === row.version &&
+            record.at === row.at &&
+            record.status === row.status &&
+            record.source === row.source &&
+            record.reversible === row.reversible &&
+            record.blockedReason === row.blockedReason &&
+            record.reverses === row.reverses &&
+            record.reversedBy === row.reversedBy &&
+            record.linkCount === row.linkCount,
+        );
+        if (!prior) {
+          requireShape(record.nextLinkCursor === row.nextLinkCursor);
+          const keys = new Set(row.links.map(linkKey));
+          requireShape(
+            record.links.length === keys.size &&
+              record.links.every((link) => keys.has(linkKey(link))),
+          );
+        }
+        requireShape(
+          record.entries.length === row.entries.length &&
+            record.entries.every((entry, index) => {
+              const prior = row.entries[index];
+              return (
+                prior?.ledgerKey === entry.ledgerKey &&
+                prior.amount === entry.amount &&
+                prior.currency === entry.currency &&
+                prior.side === entry.side &&
+                prior.category === entry.category
+              );
+            }),
+        );
+      }}
+    >
+      {(record) => (
+        <JournalDetail row={row} desk={desk} visit={visit} current={record.links}>
+          {record.linkCount !== undefined && (
+            <fieldset className="book-link-pages" aria-label="上游关联翻页">
+              <span role="status">
+                关联 {offset + 1}–{offset + record.links.length} / {record.linkCount}
+              </span>
+              <button
+                type="button"
+                className="ops-secondary"
+                ref={resume("prior", !record.nextLinkCursor)}
+                disabled={!prior}
+                onClick={() => {
+                  requested.current = "prior";
+                  move(trail.slice(0, -1));
+                }}
+              >
+                上一组关联
+              </button>
+              <button
+                type="button"
+                className="ops-secondary"
+                ref={resume("next", !prior)}
+                disabled={!record.nextLinkCursor}
+                onClick={() => {
+                  const last = record.links.at(-1);
+                  requireShape(!!last && !!record.nextLinkCursor);
+                  requested.current = "next";
+                  move([...trail, { cursor: record.nextLinkCursor, last: linkKey(last) }]);
+                }}
+              >
+                下一组关联
+              </button>
+            </fieldset>
+          )}
+        </JournalDetail>
+      )}
+    </Remote>
+  );
+}
+// A continuation page changes only the links. Confirmation always uses the
+// validated original journal, including the complete entry list.
+function JournalDetail({
+  row,
+  desk,
+  visit,
+  current,
+  children,
+}: Detail & { current: w.Journal["links"]; children: ReactNode }) {
   const [proof, enter] = useState("");
   const currencies = [...new Set(row.entries.map((line) => line.currency))];
   const lines = row.entries.map(
@@ -325,9 +414,13 @@ function JournalDetail({ row, desk, visit }: Detail) {
         `${money(entry.amount, entry.currency)}　·　${categories[entry.category]}`,
       ] as const,
   );
-  const related = [...row.links];
+  const related = [...current];
   const reverse = row.reverses || row.reversedBy;
-  if (reverse && !related.some((link) => link.type === "JOURNAL" && link.reference === reverse))
+  if (
+    !row.linkCount &&
+    reverse &&
+    !related.some((link) => link.type === "JOURNAL" && link.reference === reverse)
+  )
     related.push({ type: "JOURNAL", reference: reverse, party: "" });
   return (
     <section className="ops-detail" aria-label="记账明细">
@@ -336,7 +429,22 @@ function JournalDetail({ row, desk, visit }: Detail) {
       <p className="book-net">
         逐币核对　{currencies.map((asset) => `${asset} 合计 0`).join("　·　")}
       </p>
-      <div className="book-upstream">
+      {!!row.linkCount && reverse && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() => visit({ referenceType: "JOURNAL", reference: reverse })}
+        >
+          {row.reverses ? "查看原凭证" : "查看冲正凭证"} {reverse}
+        </button>
+      )}
+      {children}
+      <section
+        className="book-upstream"
+        data-paged={!!row.linkCount}
+        aria-label={row.linkCount ? "本组关联编号" : undefined}
+        tabIndex={row.linkCount ? 0 : undefined}
+      >
         {related.map((link) => {
           const type = link.type === "TRIGGER" ? "ORDER" : link.type;
           const title = `${links[link.type]}　${link.reference} ${link.party}`;
@@ -355,8 +463,8 @@ function JournalDetail({ row, desk, visit }: Detail) {
             <span key={title}>{title}</span>
           );
         })}
-      </div>
-      {row.links.some((entry) => entry.type === "TRIGGER") && (
+      </section>
+      {current.some((entry) => entry.type === "TRIGGER") && (
         <p className="ops-muted">该订单触发了净额对冲，不能据此将场所成交分摊给该客户。</p>
       )}
       {eligible(desk.access, row) ? (

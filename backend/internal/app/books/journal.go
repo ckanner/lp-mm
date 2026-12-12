@@ -27,6 +27,7 @@ type Posting struct {
 	Cash, Allocated, Reserved      bool
 	Entries                        []Entry
 	Links                          []Link
+	LinkCount                      int64
 }
 
 func postedID(id int64, cash bool) string {

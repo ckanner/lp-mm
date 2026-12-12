@@ -97,3 +97,20 @@ func TestOpsApply(t *testing.T) {
 	v.Evidence = 0
 	opFail(t, opSourceSteps(v), write, "EVIDENCE_MISMATCH")
 }
+
+func TestOpsExactRemainder(t *testing.T) {
+	s := opAdmin()
+	x := ops.Allocation{OperationID: "claim", Reason: "confirmed", Source: "event", Journal: "J-CASH-12", ObligationID: "S-1", Amount: "0.0000001", ExpectedVersion: "1", CashVersion: "3", PolicyVersion: "2"}
+	src := opSourceSample()
+	src.Reversal, src.Source.Asset, src.Remaining = "", "USDT", "0.0000001"
+	due := rowOf("OpsObligation", "client", int64(2), int64(0), int64(3), int64(2), "50", int64(100), "USDT", "50", "0", "BTC", "1", "0", int64(500), false, "", asJSON([]opAllocationRow{{Cash: src}}))
+	lock := rowOf("LockCashEvidence", int64(12), "RECEIPT", "USDT", "suspense", "10")
+	steps := slices.Concat(opSourceSteps(src), []sqlStep{lock}, budgets()[:2], []sqlStep{due})
+	write := func(f *Facts) error { _, err := f.WriteOperations(t.Context(), s, x); return err }
+	// Only the exact amount may reach the locked settlement recheck.
+	opFail(t, append(slices.Clone(steps), sqlError("LockCashEvidence", ErrConflict)), write, "VERSION_CONFLICT")
+	for _, raw := range []string{"0.00000010", "0.00000001", "0.0000002", "1e-7"} {
+		x.Amount = raw
+		opFail(t, steps, write, "ALLOCATION_EXCEEDED")
+	}
+}

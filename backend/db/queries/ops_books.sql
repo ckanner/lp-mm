@@ -51,9 +51,20 @@ WITH param AS (
        'side',e.side,'amount',trim_scale(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)::text) ORDER BY e.line_no)
       FROM entries e JOIN ledger_accounts a USING(entity_id,account_key,currency)
       WHERE e.entity_id=h.entity_id AND e.journal_id=h.id),
-  'Links',coalesce((SELECT jsonb_agg(DISTINCT jsonb_build_object('type',l.kind,'reference',l.ref,'party',l.party))
-      FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)),'[]'::jsonb)
+  'Links',refs.items,'LinkCount',refs.total
  ) AS item FROM candidates h
+ -- One receipt may pay thousands of trades. Limit links, never posting lines.
+ -- Deduplicate the original and its correction before numbering the page.
+ CROSS JOIN LATERAL (
+   SELECT count(*) AS total,coalesce(
+     jsonb_agg(jsonb_build_object('type',v.kind,'reference',v.ref,'party',v.party) ORDER BY v.pos)
+       FILTER (WHERE v.pos>sqlc.arg(link_offset)::bigint AND v.pos<=sqlc.arg(link_offset)::bigint+50),'[]'::jsonb) AS items
+   FROM (
+     SELECT u.*,row_number() OVER (ORDER BY u.kind COLLATE "C",u.ref COLLATE "C",u.party COLLATE "C") AS pos
+     FROM (SELECT DISTINCT l.kind,l.ref,l.party FROM ops_book_links l
+           WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)) u
+   ) v
+ ) refs
 )
 SELECT jsonb_build_object('AtUS',(extract(epoch FROM budget_now())*1000000)::bigint,'Zone',g.policy->>'Zone',
  'Watermark',(SELECT count(*) FROM journals j WHERE j.entity_id=g.entity_id)

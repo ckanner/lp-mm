@@ -10,7 +10,7 @@ mkdir -p "$out"
 rm -f "$out/replay.log" "$out/mutations.log"
 tags=integration
 if [ -n "${LPMM_TEST_PG_BIN:-}" ]; then tags=integration,pgrestart; fi
-if ! (cd backend && go test -v -shuffle=on -race -count=1 -tags="$tags" ./tests/integration/...) >"$out/replay.log" 2>&1; then
+if ! (cd backend && go test -v -shuffle=on -race -count=1 -timeout=16m -tags="$tags" ./tests/integration/...) >"$out/replay.log" 2>&1; then
   cat "$out/replay.log" >&2
   exit 1
 fi
@@ -42,11 +42,11 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \
     TestBitstampContract TestBitstampPairScope TestBitstampOriginalOrder TestDirectDecline \
     TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope \
-    TestBooksFeeCorrection TestBooksFees TestBooksHistory TestBooksLegacyBrokerPosition \
+    TestBooksLinkPages TestBooksWideJournal TestBooksPagedReversal TestBooksFeeCorrection TestBooksFees TestBooksHistory TestBooksLegacyBrokerPosition \
     TestBooksRegisteredMovement TestBooksSnapshotAndCorrection TestBooksTransferFeeEvidence TestBooksTransferFeeVenue \
     TestBooksTwoSidedRelease TestFinanceConsoleBankRedaction TestFinanceConsoleConcurrentExport TestFinanceConsoleExport \
     TestFinanceConsoleRecon TestFinanceConsoleReversedVerification TestReconBoardBankContentionAndEvidence TestReconBoardConcurrentRegistration \
-    TestReconBoardInternalCorrection TestReconBoardLegacyReceiptUpgrade TestReconBoardCashCutoff TestReconBoardCorrectionCutoff TestReconBoardMovementCutoff TestReconBoardOriginalChecksAndBlankScope TestReconBoardUnmapped TestReconBoardReversedExplanation \
+    TestReconBoardSeparateFrozen TestReconBoardMissingObligation TestReconBoardInternalCorrection TestReconBoardLegacyReceiptUpgrade TestReconBoardCashCutoff TestReconBoardCorrectionCutoff TestReconBoardMovementCutoff TestReconBoardOriginalChecksAndBlankScope TestReconBoardUnmapped TestReconBoardReversedExplanation \
     TestReconBoardSnapshotsAndStaleCorrection TestReconBoardMovementEvidence \
     TestMovementConsole TestMovementConsoleScopes TestMovementConsoleUpgrade TestPaymentCashAndCorrection \
     TestPaymentOwnTransferAndExchange TestPaymentDeliveryAndDeposit TestPaymentProofRaceAndRollback \
@@ -58,11 +58,12 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsAcceptanceMissingPayee TestOpsAcceptanceChainHash TestOpsAcceptanceTransferReversal \
     TestClientOpeningTradeAndAllocation TestClientOpeningReplayAndAuthority TestClientOpeningRollback TestClientOpeningLegacy \
     TestOpsAllocationArchiveMissingSource TestOpsBatchHistory TestOpsRiskManyFindings TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsReviewReceiptTime TestOpsCustomerSnapshot TestOpsUsers TestOpsCashGroups TestOpsAllocationHistory TestOpsAllocationArchive \
-    TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
+    TestOpsFunding TestOpsAllocation TestOpsCashPrecision TestTradeUsesConfiguredPrecision TestDepositFreezePrecision TestOpsCollateral TestTraderRiskFrame \
     TestOpsAccessIsolation TestOpsConsoleTLS TestOpsStaffAudit TestOpsHealth TestOpsAuditOutcome \
     TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
     TestRegistryUpgrade TestRegistryLifecycle TestRegistryVenueRacesAndRollback TestRegistryPayments TestRegistryRejectLatePayments \
     TestRegistryOwnTransfer TestRegistryOutstandingAndRouteReferences TestRegistryNetZeroStillBlocks TestRegistryLegacyReceivingAccount TestRegistryConsole TestRegistryLegacyManualClose TestRegistryCurrencyScope TestRegistryHedgeCurrency \
+    TestBoardVenueMarket TestBoardVenueSpot TestBoardVenueDeclined TestBoardVenueBroker TestBoardVenueBrokerDeclined TestBoardVenueBrokerWindow \
     TestBoardCheckMissingCeiling TestBoardCumulativeSpread TestBoardPairSpreadSource TestBoardConsole TestMovementEnvelope TestBoardRulesAndRealQuotes TestBoardRuleWakesOpenPosition TestBoardAuthorityAndLegacyRace TestBoardStopAndIndependentResume TestBoardRevokesClaimWithoutReleasing TestCheckupReadOnlySnapshot \
     TestBoardResumeEvidence TestBoardResumePositionRace TestBoardResumePendingAndOwnership TestBoardResumeLateAcknowledgement TestBoardResumeBrokerAndHalt \
     TestBrokerRecurringAverage TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do

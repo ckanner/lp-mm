@@ -171,7 +171,41 @@ WITH fiat AS (
  WHERE entity_id=$1 ORDER BY currency,revision DESC
 ), providers AS (
  SELECT e.id,e.provider,e.account_alias,e.kind,e.revision,e.active AND c.active AS enabled,
- (SELECT max(m.captured_us) FROM market_heads m WHERE m.venue=e.provider) AS latest,
+ -- Public quotes are retained per provider and pair, never per account.
+ -- Only report a complete retained book inside this registration's lifetime.
+ CASE WHEN $2::boolean THEN (
+   SELECT max(m.captured_us) FROM market_heads m JOIN market_books b USING(venue,pair,generation,sequence_no)
+   WHERE m.venue=e.provider AND m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint
+    AND (e.disabled_at IS NULL OR m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint)
+    AND m.captured_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
+ ) END AS latest,
+ -- A server-accepted machine response is historical evidence of communication,
+ -- not a promise of current availability. Never advance it on a manual review,
+ -- unresolved FIX gap, resend duplicate, rejection or order conflict.
+ CASE WHEN $2::boolean THEN (
+   SELECT (extract(epoch FROM max(a.observed))*1000000)::bigint FROM (
+    SELECT r.received_at AS observed
+    FROM venue_orders o JOIN hedge_reports r ON (r.entity_id,r.order_id)=(o.entity_id,o.id)
+    WHERE e.kind='CEX' AND (o.entity_id,o.venue,o.venue_account)=(e.entity_id,e.provider,e.account_alias)
+     AND o.created_at>=e.created_at AND o.sending_at<=r.received_at
+     AND r.channel IN ('PUSH','QUERY') AND r.outcome IN ('ACK','APPLIED') AND NOT r.review
+     AND r.applied_state IN ('ACCEPTED','PARTIAL','FILLED','CANCELED') AND r.remote_id<>''
+    UNION ALL
+    SELECT r.recorded_at FROM fx_trade_heads h JOIN fx_trade_received r ON r.head_id=h.id
+    LEFT JOIN venue_orders o ON (o.entity_id,o.id)=(h.entity_id,r.order_id)
+    WHERE e.kind='BROKER' AND (h.entity_id,h.venue,h.venue_account)=(e.entity_id,e.provider,e.account_alias)
+     AND r.original_us BETWEEN 0 AND r.sent_us
+     AND coalesce(nullif(r.original_us,0),r.sent_us)>=(extract(epoch FROM e.created_at)*1000000)::bigint
+     AND r.sent_us<=(extract(epoch FROM r.recorded_at)*1000000)::bigint
+     -- A high Logon is stored with a ResendRequest in the same transaction.
+     -- A later conflict can also advance next_in. It cannot clear that gap.
+     AND ((r.outcome='LOGON' AND NOT EXISTS (
+           SELECT FROM fx_trade_sent gap WHERE gap.head_id=r.head_id AND gap.generation=r.generation AND gap.kind='2'))
+       OR (r.outcome IN ('APPLIED','STATUS') AND o.created_at>=e.created_at
+           AND r.state IN ('ACCEPTED','PARTIAL','FILLED','CANCELED') AND r.remote_id<>''))
+   ) a WHERE a.observed>=e.created_at AND (e.disabled_at IS NULL OR a.observed<e.disabled_at)
+    AND a.observed<=statement_timestamp()
+ ) END AS healthy,
  (SELECT jsonb_agg(jsonb_build_object('Key',b.account_key,'Role',b.role,'Currency',b.currency) ORDER BY b.role,b.currency)
   FROM registry_bindings b JOIN ledger_accounts a USING (entity_id,account_key,currency)
   JOIN registry_codes x ON x.entity_id=b.entity_id AND x.kind='CURRENCY' AND x.code=b.currency AND x.active
@@ -221,13 +255,18 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
     WHERE p.entity_id=$1))::jsonb AS snapshot
 `
 
+type PolicyBoardFrameParams struct {
+	Entity        string
+	VenueActivity bool
+}
+
 type PolicyBoardFrameRow struct {
 	AtUs     int64
 	Snapshot []byte
 }
 
-func (q *Queries) PolicyBoardFrame(ctx context.Context, entity string) (PolicyBoardFrameRow, error) {
-	row := q.db.QueryRow(ctx, policyBoardFrame, entity)
+func (q *Queries) PolicyBoardFrame(ctx context.Context, arg PolicyBoardFrameParams) (PolicyBoardFrameRow, error) {
+	row := q.db.QueryRow(ctx, policyBoardFrame, arg.Entity, arg.VenueActivity)
 	var i PolicyBoardFrameRow
 	err := row.Scan(&i.AtUs, &i.Snapshot)
 	return i, err
