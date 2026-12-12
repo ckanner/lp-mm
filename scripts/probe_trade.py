@@ -77,6 +77,10 @@ CASES = [
     ('apps/ops/src/monitoring.ts', 'sendable: review?.sendable ?? "0.00"', 'sendable: "0.00"', 'apps/ops/test/unit/localReview.test.ts', '撤余先到只释放'),
     ('packages/operations/src/ExternalReview.tsx', 'next.id !== order.id', 'false', 'packages/operations/test/unit/externalReview.test.tsx', '异单回执和旧版本'),
     # T63
+    ('apps/ops/src/localSettlement.ts', 'scope.post(command, row);', '', 'apps/ops/test/unit/localCash.test.ts', '分配按本次净额重分类'),
+    ('apps/ops/src/localCash.ts', '...corrections,', '', 'apps/ops/test/unit/localCash.test.ts', '分配按本次净额重分类'),
+    ('apps/ops/src/localCash.ts', 'row.direction === "IN"', 'false', 'apps/ops/test/unit/localCash.test.ts', '分配按本次净额重分类'),
+    ('apps/ops/src/monitoring.ts', '.filter((row) => !row.allocationOf)', '', 'apps/ops/test/unit/localCash.test.ts', '分配按本次净额重分类'),
     ('apps/ops/src/settlementFacts.ts', 'used >= near', 'used > near', 'apps/ops/test/unit/localSettlement.test.ts', 'S01 临近线'),
     ('apps/ops/src/settlementFacts.ts', 'verified - withdrawal - offset', 'verified - withdrawal', 'apps/ops/test/unit/localSettlement.test.ts', 'S02 S03'),
     ('apps/ops/src/settlementFacts.ts', 'mode === "lower" ? "1"', 'mode === "lower" ? "4"', 'apps/ops/test/unit/localSettlement.test.ts', 'S02 S03'),

@@ -73,6 +73,7 @@ export default function OperationsSample({ writable }: { writable: boolean }) {
       active: service.active,
       catalogue: service.snapshot,
       cash: cash.gateway.current,
+      post: cash.post,
       consumed: () => setAllocation("normal"),
     });
     const review = localReview(identity, service.active, () => setReviewMode("normal"));

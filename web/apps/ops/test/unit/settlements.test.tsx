@@ -71,7 +71,7 @@ test("登记与分配分开，查回原操作后补交付，冲正恢复受限�
   present("冻结新增");
   present("24,670.20 HKD");
   present("0.00000000 BTC");
-  present("J-CASH-85");
+  present("J-CASH-87");
 });
 test("同一履约版本竞争不得重放，撤权后停止配置与分配", async () => {
   const { user, register, prepare } = open();

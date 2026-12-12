@@ -9,6 +9,7 @@ import {
   allowed,
   type SettlementBook,
   type SettlementGateway,
+  type Source,
 } from "@lpmm/operations/settlement";
 import { operationsView } from "@lpmm/session/roles";
 import {
@@ -27,6 +28,7 @@ type Scope = {
   active: () => boolean;
   catalogue: () => Catalogue;
   cash: () => CashSnapshot;
+  post: (command: AllocationRequest, row: Source) => void;
   consumed: () => void;
 };
 export function localSettlement(
@@ -82,6 +84,7 @@ export function localSettlement(
       !validReference(operationId)
     )
       return { status: "invalid" };
+    scope.post(command, row);
     allocations = [...allocations, { operationId, source, journal, amount }];
     revision++;
     const updated = current(obligation.party);

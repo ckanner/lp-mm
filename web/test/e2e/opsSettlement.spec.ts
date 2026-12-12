@@ -57,6 +57,26 @@ for (const width of widths) {
     await expect(capacity).toContainText("机构受限");
     await expect(capacity).toContainText("7,009.00");
     await reviewOperations(page, width, "frozen");
+    await button("敞口").click();
+    await button("穿透 H-7016").click();
+    const trace = page.getByRole("region", { name: "订单穿透" });
+    const search = trace.getByRole("searchbox");
+    await search.fill("S-5816");
+    await search.press("Enter");
+    for (const [ref, debit, credit] of [
+      ["J-ALLOC-84", "待认领来款", "客户应收"],
+      ["J-ALLOC-86", "客户应付", "待分配交付"],
+      ["J-UNDO-87-J-ALLOC-84", "客户应收", "待认领来款"],
+    ] as const) {
+      const line = trace.locator("details").filter({
+        has: page.locator("summary").filter({ hasText: new RegExp(`^${ref}\\s`) }),
+      });
+      await line.locator("summary").click();
+      await expect(line.getByRole("definition").nth(0)).toHaveText(debit);
+      await expect(line.getByRole("definition").nth(1)).toHaveText(credit);
+    }
+    await expect(trace.getByText(/EV-882/)).toHaveCount(1);
+    await button("对手方管理").click();
     await button(/河湾资产/).click();
     await expect(capacity).toContainText("2,000,000.00");
     await page.getByLabel("预存样例").selectOption("lower");

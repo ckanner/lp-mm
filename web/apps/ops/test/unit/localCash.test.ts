@@ -1,8 +1,11 @@
 import type { Identity } from "@lpmm/operations/configuration";
 import { booking, type CashRequest, type RecordCash, type Reverse } from "@lpmm/operations/ledger";
+import { units } from "@lpmm/ui/Amount";
 import { expect, test } from "vitest";
+import { catalogueSeed } from "../../src/directory";
 import { sources, startingCash } from "../../src/evidence";
 import { localCash } from "../../src/localCash";
+import { localSettlement } from "../../src/localSettlement";
 import { localMonitoring } from "../../src/monitoring";
 
 const actor: Identity = {
@@ -101,7 +104,7 @@ test("同一流水换操作号、支付用途或金额不可再记。不同来�
     ["IN-109", "银行户", "客户预存往来"],
     ["IN-901", "银行户", "待认领来款"],
     ["IN-882", "银行户", "待认领来款"],
-    ["OUT-883", "客户应付", "现货 A 账户"],
+    ["OUT-883", "待分配交付", "现货 A 账户"],
     ["FEE-418", "场所手续费", "现货 A 账户"],
   ] as const)
     expect(booking(fresh.current(), id).original).toMatchObject({ debit, credit });
@@ -186,4 +189,106 @@ test("差异跟进保留共同截点和差额，未复验不能变相调账", as
     note: follow.reason,
   });
   expect(gateway.current().journal).toBe(startingCash.journal);
+});
+test("分配按本次净额重分类，两次分收后一笔冲回同时抵销原款及全部分配，不重复记资产", async () => {
+  const identity = { ...actor, write: [...actor.write, "SETTLEMENT_ALLOCATE"] };
+  const cash = localCash(identity, yes);
+  const { gateway, choose } = localSettlement({
+    identity,
+    active: yes,
+    cash: cash.gateway.current,
+    post: cash.post,
+    catalogue: () => catalogueSeed,
+    consumed: () => {},
+  });
+  const current = () => gateway.current("CP-011");
+  const entries = () => cash.gateway.current().journal;
+  await cash.gateway.save(record());
+  const match = (id: string, amount: string, source = "IN-882") => {
+    const book = current();
+    const original = booking(cash.gateway.current(), source).original;
+    if (!original) throw new Error("缺初始分录");
+    return {
+      operationId: id,
+      expectedVersion: book.version,
+      cashVersion: book.cashVersion,
+      policyVersion: book.policyVersion,
+      obligationId: "S-5816",
+      source,
+      journal: original.id,
+      amount,
+      reason: "已核对单据",
+    };
+  };
+  const first = match("A-11", "10000.00");
+  choose("lost");
+  await expect(gateway.save(first)).rejects.toThrow();
+  expect((await gateway.lookup(first.operationId))?.result.status).toBe("saved");
+  expect((await gateway.save(first)).result.status).toBe("saved");
+  expect(entries().filter((j) => j.operationId === "A-11")).toMatchObject([
+    {
+      amount: "10000.00",
+      debit: "待认领来款",
+      credit: "客户应收",
+      source: "IN-882",
+      asset: "HKD",
+      allocationOf: "J-CASH-83",
+    },
+  ]);
+  expect(current().obligation?.incoming.open).toBe("14670.20");
+  expect(booking(cash.gateway.current(), "IN-882").original?.id).toBe("J-CASH-83");
+  const allocate = entries()[0];
+  if (!allocate) throw Error("missing");
+  expect(
+    (
+      await cash.gateway.save({
+        ...reverse,
+        journalId: allocate.id,
+        proof: "COR-882",
+        operationId: "F-1",
+      })
+    ).result.status,
+  ).toBe("invalid");
+  const stale = match("A-12", "14670.20");
+  await cash.gateway.save(record("OUT-883"));
+  expect((await gateway.save(stale)).result.status).toBe("conflict");
+  await gateway.save(match("A-13", "14670.20"));
+  await gateway.save(match("A-14", "0.10", "OUT-883"));
+  expect(current().obligation?.state).toBe("CLOSED");
+  expect(entries().filter((j) => j.operationId === "A-14")).toMatchObject([
+    { amount: "0.10", asset: "BTC", debit: "客户应付", credit: "待分配交付" },
+  ]);
+  const trace = () =>
+    localMonitoring(cash.gateway.current).gateway.trace("S-5816", new AbortController().signal);
+  expect((await trace())?.evidence.filter((e) => e.id === "EV-882")).toHaveLength(1);
+  const totals = async () => {
+    const rows = (await trace())?.entries;
+    if (!rows) throw Error("missing trace");
+    return ["待认领来款", "客户应收", "银行户", "客户应付", "待分配交付", "现货 A 账户"].map(
+      (name, idx) =>
+        rows.reduce((sum, row) => {
+          if (row.debit !== name && row.credit !== name) return sum;
+          expect(row.asset).toBe(idx < 3 ? "HKD" : "BTC");
+          const amount = units(row.amount, idx < 3 ? 2 : 8);
+          if (!amount) throw new Error("无效金额");
+          return sum + amount * (BigInt(row.debit === name) - BigInt(row.credit === name));
+        }, 0n),
+    );
+  };
+  expect(await totals()).toEqual([0n, 0n, 5467020n, 0n, 0n, -10000000n]);
+  const cmd = { ...reverse, journalId: "J-CASH-83", proof: "COR-882" };
+  await cash.gateway.save(cmd);
+  await cash.gateway.save(cmd);
+  expect(entries().filter((v) => v.operationId === "REV-1")).toHaveLength(3);
+  expect(
+    entries()
+      .filter((v) => v.operationId === "REV-1")
+      .map((row) => row.reverses)
+      .sort(),
+  ).toEqual(["J-ALLOC-84", "J-ALLOC-86", "J-CASH-83"]);
+  expect((await trace())?.evidence.filter((e) => e.id === "COR-882")).toHaveLength(1);
+  expect(new Set(entries().map((j) => j.id)).size).toBe(entries().length);
+  expect(await totals()).toEqual([0n, 2467020n, 3000000n, 0n, 0n, -10000000n]);
+  expect(current().obligation?.state).toBe("REVIEW");
+  expect(current().capacity.used).toBe("7009.00");
 });

@@ -45,6 +45,7 @@ const scope = (cash: () => CashSnapshot = () => ledger) => ({
   active: () => true,
   catalogue: () => catalogueSeed,
   cash,
+  post: vi.fn(),
   consumed: vi.fn(),
 });
 const request: AllocationRequest = {

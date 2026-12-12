@@ -36,6 +36,8 @@ export type Journal = Entry &
     proof: string;
     version: string;
     reverses: string;
+    /** A clearing entry points at the original cash voucher and is never a new payment. */
+    allocationOf?: string;
   }>;
 export type Finding = Readonly<{
   id: string;
@@ -94,7 +96,9 @@ export function sameExternal(a: Evidence, b: Evidence) {
   );
 }
 export function booking(snapshot: CashSnapshot, sourceId: string) {
-  const original = snapshot.journal.find((row) => row.source === sourceId && !row.reverses);
+  const original = snapshot.journal.find(
+    (row) => row.source === sourceId && !row.reverses && !row.allocationOf,
+  );
   const reversal = original && snapshot.journal.find((row) => row.reverses === original.id);
   return { original, reversal };
 }

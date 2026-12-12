@@ -13,6 +13,7 @@ import {
   sameExternal,
 } from "@lpmm/operations/ledger";
 import { validReference } from "@lpmm/operations/queries";
+import type { AllocationRequest, Source } from "@lpmm/operations/settlement";
 import { operationsView } from "@lpmm/session/roles";
 import { startingCash } from "./evidence";
 
@@ -26,7 +27,7 @@ function posting(source: Evidence) {
     case "DEPOSIT":
       return { debit: asset, credit: "客户预存往来" };
     case "DELIVERY":
-      return { debit: "客户应付", credit: asset };
+      return { debit: "待分配交付", credit: asset };
     case "FEE":
       return { debit: "场所手续费", credit: asset };
     case "RECEIPT":
@@ -46,6 +47,30 @@ export function localCash(
   let current = initial;
   let scenario: DemoResult = "normal";
   const saved = new Map<string, { command: string; reply: CashReply }>();
+  // Called synchronously by localSettlement after all amount, version, source
+  // and idempotency checks. Neither side of the entry touches the asset again.
+  function post(command: AllocationRequest, row: Source) {
+    const revision = String(BigInt(current.revision) + 1n);
+    const asOf = new Date(Date.parse(current.asOf) + 1000).toISOString();
+    const item: Journal = {
+      id: `J-ALLOC-${revision}`,
+      operationId: command.operationId,
+      allocationOf: row.journal,
+      source: row.id,
+      proof: row.proof,
+      actor: identity.principal,
+      reason: command.reason,
+      version: "1",
+      reverses: "",
+      asset: row.asset,
+      amount: command.amount,
+      at: asOf,
+      ...(row.direction === "IN"
+        ? { debit: "待认领来款", credit: "客户应收" }
+        : { debit: "客户应付", credit: "待分配交付" }),
+    };
+    current = { ...current, revision, asOf, journal: [item, ...current.journal] };
+  }
   function apply(request: CashRequest): CashResult {
     const { operationId, reason } = request;
     const invalid = { status: "invalid" } as const;
@@ -93,6 +118,7 @@ export function localCash(
       };
     }
     let entry: Journal;
+    let corrections: Journal[] = [];
     let label: string;
     if (request.kind === "record") {
       const source = current.sources.find((row) => row.id === request.source.id);
@@ -115,12 +141,23 @@ export function localCash(
       };
     } else {
       const original = current.journal.find((row) => row.id === request.journalId);
-      if (!original || original.reverses) return invalid;
+      if (!original || original.reverses || original.allocationOf) return invalid;
       const source = current.sources.find((row) => row.id === original.source);
       if (!source || source.correction !== request.proof) return invalid;
       if (original.version !== request.expectedVersion) return conflict;
       if (booking(current, original.source).reversal) return duplicate;
       label = "追加冲正";
+      corrections = current.journal
+        .filter((row) => row.allocationOf === original.id && !row.reverses)
+        .map((row) => ({
+          ...row,
+          ...item,
+          id: `J-UNDO-${revision}-${row.id}`,
+          proof: request.proof,
+          debit: row.credit,
+          credit: row.debit,
+          reverses: row.id,
+        }));
       entry = {
         ...item,
         source: original.source,
@@ -132,7 +169,7 @@ export function localCash(
         reverses: original.id,
       };
     }
-    current = { ...current, revision, asOf, journal: [entry, ...current.journal] };
+    current = { ...current, revision, asOf, journal: [entry, ...corrections, ...current.journal] };
     return {
       status: "saved",
       current,
@@ -177,6 +214,7 @@ export function localCash(
   };
   return {
     gateway,
+    post,
     choose: (next: DemoResult) => {
       scenario = next;
     },

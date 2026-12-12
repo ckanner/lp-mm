@@ -37,12 +37,14 @@ function attachCash(trace: TraceReport, book: CashSnapshot) {
     ],
     evidence: [
       ...trace.evidence,
-      ...added.map((row) => ({
-        id: row.proof,
-        source: row.source,
-        asset: row.asset,
-        amount: row.amount,
-      })),
+      ...added
+        .filter((row) => !row.allocationOf)
+        .map((row) => ({
+          id: row.proof,
+          source: row.source,
+          asset: row.asset,
+          amount: row.amount,
+        })),
     ],
   };
 }
