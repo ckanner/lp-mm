@@ -7,7 +7,7 @@ import check_tracker as tracker
 
 class TrackerTest(unittest.TestCase):
     def test_incomplete_signoff(self):
-        source = "## 7. 当前执行记录\n| T02 | 已验收 | Alice Wong | PR | 测试 |\n"
+        source = "## 7. 当前执行记录\n| T02 | 已复核 | 已验收 | Alice Wong | PR | 测试 |\n"
         rows = {"I8": "待实施", "I9": "已验收", "J9": "Alice Wong", "K9": "PR",
                 "L9": " ALICE   wong ", "M9": 46350.0}
         keys = {"T01": "8", "T02": "9"}

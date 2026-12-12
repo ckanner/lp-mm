@@ -150,7 +150,8 @@ def verify_progress(rows, keys, tasks, batch):
     for line in source.splitlines():
         if not line.startswith("| T"):
             continue
-        key, state, owner, evidence, detail = [s.strip() for s in line.split("|")[1:-1]]
+        key, local, state, owner, evidence, detail = [s.strip() for s in line.split("|")[1:-1]]
+        check(local in ("开发中", "待复核", "已复核", "受阻"), key + " 缺本地复核状态")
         check(key in keys and key not in found and state in states and owner and evidence and detail,
               key + " 进度记录不完整或重复")
         found.add(key)
@@ -158,6 +159,7 @@ def verify_progress(rows, keys, tasks, batch):
         check([rows.get(col + row) for col in "IJK"] == [state, owner, evidence],
               key + " 实施状态、负责人或证据索引与 MASTER 不符")
         if state == "已验收":
+            check(local == "已复核", key + " 尚未通过本地复核")
             signer, date = rows.get("L" + row), rows.get("M" + row)
             check(identity(signer) and identity(signer) != identity(owner) and isinstance(date, float) and date > 0,
                   key + " 缺独立验收人与日期")

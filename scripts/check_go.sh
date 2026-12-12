@@ -19,6 +19,7 @@ golangci-lint version | grep -E 'version (v)?2\.16\.0([[:space:]]|$)'
 )
 python3 -B scripts/probe_go.py
 python3 -B scripts/go_quality.py
+python3 -B scripts/mutate_go.py
 cd backend
 go build -trimpath -o bin/lpmm ./cmd/lpmm
 go test -count=1 -race -shuffle=on ./...
