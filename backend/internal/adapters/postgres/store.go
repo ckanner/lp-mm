@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -28,8 +29,9 @@ type Beginner interface {
 }
 
 type Store struct {
-	source  Beginner
-	signals ops.Signals
+	source    Beginner
+	signals   ops.Signals
+	protector *registry.Protector
 }
 
 // ObserveSystem updates only the process-local read model. It never checks

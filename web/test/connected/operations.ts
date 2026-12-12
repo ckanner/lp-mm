@@ -200,6 +200,54 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       await expect(page.getByRole("combobox", { name: "使用状态" })).toHaveValue("enabled");
       await audit(page, receipt.operationId, receipt.audit);
     });
+    await test.step("银行原号经授权查看并主动清除", async () => {
+      await press(page, "外部账户");
+      await expect(page.getByText("•••• 5001")).toBeVisible();
+      await text(page, "核验依据编号", "proof-bank");
+      await text(page, "操作原因", "回环核对尾号");
+      await press(page, "复核查看完整银行账号");
+      const reply = await response(page, base + "/bank-reveals", "POST", () =>
+        press(page, "确认查看完整银行账号"),
+      );
+      expect((await reply.headerValue("cache-control"))?.includes("no-store")).toBe(true);
+      await expect(button(page, "隐藏并返回")).toBeVisible();
+      const full = await page
+        .locator(".bank-disclosure strong")
+        .evaluate((n) => n.textContent?.length === 12 && n.textContent.endsWith("5001"));
+      expect(full).toBe(true);
+      await press(page, "隐藏并返回");
+      await expect(page.locator(".bank-disclosure")).toHaveCount(0);
+      await expect(page.getByText("•••• 5001")).toBeVisible();
+    });
+    await test.step("按维度预览并新增费用户", async () => {
+      await press(page, "账本账户");
+      await press(page, "新增账本账户");
+      await select(page, "账户类别", "FEE");
+      await text(page, "子账户", "maker");
+      await select(page, "币种", "USD");
+      const preview = await response(page, base + "/accounts/preview", "GET", () =>
+        press(page, "预览账户名"),
+      );
+      const summary = await preview.json();
+      await expect(page.getByText(summary.name, { exact: true })).toBeVisible();
+      await text(page, "核验依据编号", "proof-ledger");
+      await submit(page, "/accounts", "新增账本账户", "联调费用户");
+      await expect(page.getByRole("heading", { name: summary.name, exact: true })).toBeVisible();
+    });
+    await test.step("按所有权登记自有链上收款方", async () => {
+      await press(page, "收款白名单");
+      await expect(page.getByText("•••• 1234")).toBeVisible();
+      await press(page, "新增收款方");
+      await select(page, "收款方归属", "OWN");
+      await text(page, "收款方编号", "sample-self");
+      await select(page, "收款币种", "BTC");
+      await select(page, "链或银行通道", "BITCOIN");
+      const address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+      await text(page, "链上地址", address);
+      await text(page, "核验依据编号", "proof-chain");
+      await submit(page, "/recipients", "新增收款方", "联调链上地址");
+      await expect(page.getByText(address, { exact: true })).toBeVisible();
+    });
     let obligation = "";
     await test.step("敞口、订单穿透与待交收原始占用", async () => {
       await catalogue(page, "敞口", "risk");
@@ -343,6 +391,11 @@ export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
         unlock: false,
         reason: "非法改岗",
       });
+    });
+    await test.step("只读查看脱敏外部账户", async () => {
+      await press(page, "外部账户");
+      await expect(page.getByText("•••• 5001")).toBeVisible();
+      await expect(button(page, /查看完整银行账号/)).toHaveCount(0);
     });
     await test.step("内部只读直接提交财务和配置操作被拒，授信版本未变", async () => {
       if (!credit) throw new Error("缺少只读授信快照");

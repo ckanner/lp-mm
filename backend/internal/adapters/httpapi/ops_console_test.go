@@ -70,10 +70,14 @@ func TestOpsListener(t *testing.T) {
 	if e != nil || json.Unmarshal(system, &examples) != nil {
 		t.Fatal("system fixtures")
 	}
+	registryRaw, err := os.ReadFile("../../../../web/test/fixtures/registry-commands.json")
+	if err != nil || json.Unmarshal(registryRaw, &examples) != nil {
+		t.Fatal("registry fixtures")
+	}
 	for _, route := range consoleRoutes {
 		path := strings.ReplaceAll(route.path, ":id", "B-301")
 		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
-		for _, pair := range [][2]string{{"scope!", "scope=operations"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
+		for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
 			if strings.Contains(route.parameters, pair[0]) {
 				path += "?" + pair[1]
 			}
@@ -109,7 +113,18 @@ func TestOpsListener(t *testing.T) {
 	if in.Query.Scope != "configuration" || in.Query.Actor != "staff" || in.Query.Action != "LOGIN" || in.Query.ResourceID != "admin" || in.Query.From != "a" || in.Query.Until != "b" {
 		t.Fatal(in)
 	}
+	call("GET", "/ops/v1/recipients?ownerKind=CUSTOMER&party=user&channel=wire&status=ACTIVE&currency=USD&id=a", "", 200)
+	if in.Query.OwnerKind != "CUSTOMER" || in.Query.Party != "user" || in.Query.Channel != "wire" || in.Query.ID != "a" || in.Query.Status != "ACTIVE" || in.Query.Currency != "USD" {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/externals?kind=CEX&search=desk", "", 200)
+	if in.Query.Kind != "CEX" || in.Query.Search != "desk" {
+		t.Fatal(in)
+	}
 	start := calls
+	call("POST", "/ops/v1/externals", strings.Replace(string(examples["externalChange"]), "{", `{"bank":null,`, 1), 400)
+	call("POST", "/ops/v1/externals", `{"id":"x","name":"bad","bank":{"phone":true}}`, 400)
+	call("GET", "/ops/v1/accounts/preview?role=FEE&owner=issuer", "", 400)
 	for _, extra := range [][]string{nil, {"X-CSRF-Token", authn.Issue().CSRF()}} {
 		headers := append([]string{"Cookie", cookie}, extra...)
 		if out := browserCall(h, b, "GET", "/ops/v1/risk", "", headers...); out.Code != 403 {

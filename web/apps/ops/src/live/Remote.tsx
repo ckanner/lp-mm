@@ -173,15 +173,32 @@ export function Queue<
 function focusBack(button: HTMLButtonElement | null) {
   button?.focus();
 }
+// Switching the evidence target must erase the earlier note without remounting
+// the recipient editor or moving focus out of a partially typed organisation.
+export function useScopedText(scope?: string) {
+  const [draft, write] = useState({ scope, value: "" });
+  if (scope !== draft.scope) write({ scope, value: "" });
+  return [draft.value, (value: string) => write({ scope, value })] as const;
+}
 type PropsConfirm = {
+  evidenceScope?: string;
   title: string;
   canSubmit: boolean;
+  checkReason?: (value: string) => boolean;
   facts: readonly (readonly [string, string])[];
   children: ReactNode;
   commit: (reason: string, operationId: string) => void;
 };
-export function Confirm({ title, canSubmit, facts, children, commit }: PropsConfirm) {
-  const [reason, update] = useState(""),
+export function Confirm({
+  title,
+  canSubmit,
+  facts,
+  children,
+  commit,
+  checkReason,
+  evidenceScope,
+}: PropsConfirm) {
+  const [reason, update] = useScopedText(evidenceScope),
     [operationId, review] = useState("");
   if (useContext(PendingWrite)) return <p className="ops-muted">原申请待核实，暂时只能查阅。</p>;
   const note = reason.trim();
@@ -221,7 +238,12 @@ export function Confirm({ title, canSubmit, facts, children, commit }: PropsConf
             <button
               type="button"
               className="ops-primary"
-              disabled={!canSubmit || !note || /[\p{Cc}\p{Cf}]/u.test(note)}
+              disabled={
+                !canSubmit ||
+                !note ||
+                (checkReason && !checkReason(note)) ||
+                /[\p{Cc}\p{Cf}]/u.test(note)
+              }
               onClick={() => review(crypto.randomUUID())}
             >
               复核{title}

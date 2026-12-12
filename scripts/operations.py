@@ -11,6 +11,9 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    "dictionaries": "DictionaryPage", "accounts": "AccountPage", "externals": "ExternalPage",
+    "recipients": "RecipientPage", "dictionaryChange": "DictionaryChange", "externalChange": "ExternalChange",
+    "accountChange": "AccountChange", "recipientChange": "RecipientChange", "reveal": "Reveal",
     "context": "DeskContext", "staff": "StaffPage", "staffChange": "StaffChange", "staffChanged": "Receipt", "auditLog": "AuditLog", "health": "HealthSnapshot",
     "catalogue": "Catalogue", "audit": "Audit", "batches": "BatchPage", "batch": "Batch",
     "cashPage": "CashPage", "capacity": "PartyCapacity", "obligation": "Obligation",
@@ -20,7 +23,14 @@ MODELS = {
     "changed": "Receipt", "posted": "Receipt", "followed": "Receipt", "reviewed": "Receipt",
     "allocated": "Receipt", "userChanged": "Receipt", "issue": "Failure",
 }
+REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
+BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
 READ = {
+    "DictionaryPage": ("查法人、场所、币种与收付通道", REGISTRY),
+    "AccountPage": ("查授权范围内的账本账户", REGISTRY),
+    "Account": ("按维度预览账本账户，不写库", REGISTRY + " + ACCOUNT_MANAGE"),
+    "ExternalPage": ("查外部账户及账本绑定，仅返回银行尾号", REGISTRY),
+    "RecipientPage": ("查授权客户或自有收款白名单", BENEFICIARY),
     "DeskContext": ("读取业务时区和限额版本", "OPS_CONTEXT"),
     "StaffPage": ("读取员工及其可管理状态", "OPS_CONTEXT + STAFF_READ + 法人全范围"),
     "AuditLog": ("查看操作或配置变更记录", "OPS_CONTEXT + AUDIT_READ + 法人全范围"),
@@ -39,6 +49,11 @@ READ = {
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
 }
 WRITE = {
+    "DictionaryChange": ("创建、改名或停用字典项", REGISTRY + " + DICTIONARY_MANAGE"),
+    "ExternalChange": ("创建或停用外部账户及其逐币账本", REGISTRY + " + EXTERNAL_MANAGE"),
+    "AccountChange": ("手动创建或停用授权账本账户", REGISTRY + " + ACCOUNT_MANAGE"),
+    "RecipientChange": ("新增或停用收款白名单项", BENEFICIARY + " + RECIPIENT_MANAGE"),
+    "Reveal": ("一次性查看原号，重试仅返回回执", "OPS_CONTEXT + BANK_REVEAL + 目标读取权"),
     "StaffChange": ("变更已完成安全登记的员工", "OPS_CONTEXT + STAFF_ADMIN + STAFF_READ + 法人全范围"),
     "Change": ("更新当前授权的配置项", "CONFIG_READ + resourceId"),
     "UserChange": ("管理已线下绑定凭据的客户账号", "USER_ADMIN"),
@@ -55,6 +70,15 @@ ERRORS = {
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
 ENUMS = {
+    "DictionaryChange.action": ["CREATE", "RENAME", "DISABLE"],
+    "DictionaryChange.kind": ["ENTITY", "VENUE", "CURRENCY", "CHANNEL"],
+    "DictionaryChange.channelType": ["BANK", "CHAIN"],
+    "ExternalChange.action": ["CREATE", "DISABLE"],
+    "ExternalChange.kind": ["CEX", "BROKER", "BANK"],
+    "AccountChange.action": ["CREATE", "DISABLE"],
+    "RecipientChange.action": ["CREATE", "DISABLE"],
+    "RecipientChange.ownerKind": ["CUSTOMER", "OWN"],
+    "Reveal.action": ["REVEAL"], "Reveal.target": ["RECIPIENT", "EXTERNAL"],
     "StaffMember.role": ["operator", "ops-reader", "dealer"],
     "StaffChange.role": ["operator", "ops-reader", "dealer"],
     "HealthCard.state": ["ONLINE", "OFFLINE", "UNKNOWN", "TIMEOUT", "DISCONNECTED"],
@@ -91,17 +115,20 @@ def field_type(model, name, go):
     if go in ("int", "bool"):
         return {"type": "boolean"} if go == "bool" else {"type": "integer", "minimum": 0, "maximum": 18}
     if go != "string":
-        return ref(go)
+        return ref(go.removeprefix("registry."))
     spec = {"type": "string"}
     if model + "." + name in ENUMS:
         spec["enum"] = ENUMS[model + "." + name]
     if name in ("asOf", "serverTime", "expiresAt", "filledAt", "at", "effectiveAt", "since", "dueAt", "checkedAt", "lastEvent"):
         spec.update(format="date-time", pattern=STAMP)
+    if name == "number" and model in ("Bank", "Disclosure"):
+        spec.update(pattern="^[0-9]{8,34}$", description="仅当前授权流程可见，禁止缓存或记录原号")
     if model in WRITE:
         if name in ("operationId", "party", "principal", "eventId", "findingId", "obligationId", "journalId"):
             spec["pattern"] = ID
         if name in ("expectedVersion", "policyVersion", "cashVersion"):
-            spec["pattern"] = "^[1-9][0-9]*$"
+            create = model in ("DictionaryChange", "AccountChange", "ExternalChange", "RecipientChange")
+            spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
         if name == "amount":
@@ -116,6 +143,17 @@ def schemas():
     for path in sorted(DTO.glob("*.go")):
         if not path.name.endswith("_test.go"):
             blocks.update(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", path.read_text(), re.M | re.S))
+    directory = (SRC / "app/registry/model.go").read_text().split("// Movement is", 1)[0]
+    shared = dict(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", directory, re.M | re.S))
+    for internal in ("Query", "Result"):
+        del shared[internal]
+    page = shared.pop("Page")
+    for item in ("Dictionary", "External", "Recipient", "Account"):
+        shared[item + "Page"] = re.sub(r"\bany\b", "[]" + item, page)
+    shared["ExternalAccount"] = shared.pop("External")
+    shared["ExternalPage"] = shared["ExternalPage"].replace("[]External", "[]ExternalAccount")
+    require(not blocks.keys() & shared.keys(), "ambiguous model name")
+    blocks.update(shared)
     result = {}
 
     def build(model):
@@ -123,8 +161,8 @@ def schemas():
             return result[model]
         fields, required = {}, []
         for line in blocks[model].splitlines():
-            if model == "Batch" and line.strip() == "Summary":
-                parent = build("Summary")
+            if line.strip() in ("Summary", "Edit", "Dimensions", "State"):
+                parent = build(line.strip())
                 fields.update(parent["properties"])
                 required.extend(parent["required"])
                 continue
@@ -180,6 +218,14 @@ def routes():
                 prop = {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
             elif name == "cursor":
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
+            elif name == "status":
+                prop = {"type": "string", "enum": ["ACTIVE", "DISABLED"]}
+            elif name == "ownerKind":
+                prop = {"type": "string", "enum": ["CUSTOMER", "OWN"]}
+            elif name == "search":
+                prop = {"type": "string", "minLength": 1, "maxLength": 120}
+            elif name in ("id", "subaccount"):
+                prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
             elif name == "scope":
                 prop = {"type": "string", "enum": ["operations", "configuration"]}
             elif name in ("from", "until"):
@@ -247,9 +293,10 @@ def main():
     args = parser.parse_args()
     models = schemas()
     examples = json.loads(FIXTURES.read_text(), object_pairs_hook=unique)
-    more = json.loads(FIXTURES.with_name("operations-new.json").read_text(), object_pairs_hook=unique)
-    require(not more.keys() & examples.keys(), "shadowed console example")
-    examples.update(more)
+    for name in ("operations-new", "registry", "registry-commands"):
+        more = json.loads(FIXTURES.with_name(name + ".json").read_text(), object_pairs_hook=unique)
+        require(not more.keys() & examples.keys(), "shadowed console example")
+        examples.update(more)
     require(examples.keys() == MODELS.keys(), "browser fixture inventory changed")
     for key, model in MODELS.items():
         validate(models, examples[key], ref(model), key)

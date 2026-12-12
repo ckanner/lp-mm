@@ -24,6 +24,8 @@ DOMAIN_STD = {"bytes", "cmp", "encoding/hex", "errors", "fmt", "hash", "hash/fnv
               "math", "math/big", "math/bits", "regexp", "slices", "sort", "strconv",
               "strings", "time", "unicode", "unicode/utf8", "crypto/sha256"}
 DECIMAL = "github.com/cockroachdb/apd/v3"
+# ERC-55 requires original Keccak-256, not the FIPS SHA3-256 padding.
+KECCAK = "golang.org/x/crypto/sha3"
 
 
 def require(ok, msg):
@@ -52,7 +54,8 @@ def check_layer(pkg, imports):
             if layer == dest[0] == "adapters":
                 allowed = local[1:2] == dest[1:2]
         elif layer == "domain":
-            allowed = edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
+            allowed = (edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
+                       or (edge == KECCAK and path == "internal/domain/address"))
         elif layer in {"app", "ports"}:
             top = edge.split("/")[0]
             allowed = "." not in top and top not in {"database", "net", "syscall", "os", "unsafe"}

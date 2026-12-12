@@ -3,8 +3,18 @@ package operations
 import (
 	"testing"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
+
+func TestRegistryGrants(t *testing.T) {
+	for grant, cmd := range map[string]Command{"DICTIONARY_MANAGE": registry.DictionaryChange{}, "ACCOUNT_MANAGE": registry.AccountChange{}, "EXTERNAL_MANAGE": registry.ExternalChange{}, "RECIPIENT_MANAGE": registry.RecipientChange{}, "BANK_REVEAL": registry.Reveal{}} {
+		a, e := (Request{Command: cmd}).Access()
+		if e != nil || a.Action != id.Configure || a.Resource != grant {
+			t.Fatal(grant, a, e)
+		}
+	}
+}
 
 type unknown struct{}
 

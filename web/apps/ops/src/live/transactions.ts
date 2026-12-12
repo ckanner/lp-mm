@@ -1,13 +1,18 @@
 import * as wire from "@lpmm/contracts/operations";
+import { type Disclosure, disclosure as verifiedNumber } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
 import type { Section } from "@lpmm/operations/configuration";
 import type { Access, Reply } from "@lpmm/session/identity";
 import { type Pointer, pending } from "@lpmm/session/pending";
 import { units } from "@lpmm/ui/Amount";
+import { type RecipientCommand, recipientDispatch, verifyRecipient } from "./recipient";
+import { type Registration, registration, verifyRegistration } from "./registry";
 
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
 export type StaffMember = ReturnType<typeof wire.staffMember>;
 export type Command =
+  | RecipientCommand
+  | Registration
   | { kind: "staff"; current: StaffMember; input: Input<typeof wire.staffChange> }
   | { kind: "user"; input: Input<typeof wire.userChange> }
   | { kind: "change"; section: Section; input: Input<typeof wire.change> }
@@ -25,13 +30,15 @@ type Dispatch = Readonly<{
 }>;
 export type Outcome =
   | { kind: "unknown"; pointer: Pointer }
-  | { kind: "saved" | "rejected"; pointer: Pointer; message: string };
+  | { kind: "saved" | "rejected"; pointer: Pointer; message: string; disclosure?: Disclosure };
 
 export function authorized(access: Access, grant: string) {
   const { grants } = access.profile;
   if (!grants.includes(grant)) return false;
   if (
-    ["STAFF_READ", "AUDIT_READ", "HEALTH_READ"].includes(grant) &&
+    ["STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ"].includes(
+      grant,
+    ) &&
     !grants.includes("OPS_CONTEXT")
   )
     return false;
@@ -69,7 +76,9 @@ function validStaffUpdate(access: Access, command: Extract<Command, { kind: "sta
     (current.role !== input.role || current.enabled !== input.enabled || input.unlock)
   );
 }
-function prepare(operationId: string, command: Command): Dispatch {
+function prepare(operationId: string, command: Command, access: Access): Dispatch {
+  if (command.kind === "recipient") return recipientDispatch(access, operationId, command);
+  if (command.kind === "registry") return registration(access, operationId, command);
   const payload = { ...command.input, operationId };
   switch (command.kind) {
     case "staff":
@@ -144,6 +153,12 @@ function prepare(operationId: string, command: Command): Dispatch {
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
   const { page, operationId } = pointer;
   switch (page) {
+    case "recipients":
+      return verifyRecipient(body, command?.kind === "recipient" ? command : undefined);
+    case "dictionaries":
+    case "accounts":
+    case "externals":
+      return verifyRegistration(body, page, command?.kind === "registry" ? command : undefined);
     case "staff": {
       const result = wire.read(wire.userChanged, body),
         row = result.audit;
@@ -260,6 +275,8 @@ export function transactions(access: Access) {
           receipt.status === "EXECUTION_MISMATCH"
             ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
             : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
+        if ("disclosure" in receipt && receipt.disclosure)
+          result.disclosure = verifiedNumber(receipt.disclosure);
       } else {
         const issue = wire.read(wire.issue, reply.body);
         const message = refusals.get(`${reply.status}:${issue.code}`);
@@ -282,7 +299,7 @@ export function transactions(access: Access) {
   return {
     current: record.read,
     submit(command: Command, operationId: string = crypto.randomUUID()) {
-      const { path, body, page, read, grant } = prepare(operationId, command);
+      const { path, body, page, read, grant } = prepare(operationId, command, access);
       if (
         !writable(access, read, grant) ||
         (command.kind === "staff" && !validStaffUpdate(access, command)) ||

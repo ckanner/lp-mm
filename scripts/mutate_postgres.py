@@ -215,3 +215,19 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'ops_system.go', 's.Has("HEALTH_DETAIL")','true', 'TestOpsHealth'),
     ]:
         probe(*case)
+
+    for case in [
+        ("d.session_ref=$12", "length($12::text)>0", "TestRegistryPayments"),
+        ("d.amount_text=$15", "length($15::text)>0", "TestRegistryPayments"),
+        ("d.actor=$10", "length($10::text)>0", "TestRegistryPayments"),
+        ("d.auth_revision=$11", "$11::bigint>0", "TestRegistryPayments"),
+        ("r.party=$5", "length($5::text)>0", "TestRegistryPayments"),
+        ("r.target_ref=$8", "length($8::text)>0", "TestRegistryPayments"),
+        ("d.expires_at>clock_timestamp()", "true", "TestRegistryPayments"),
+        ("r.id=$2 AND r.active", "r.id=$2", "TestRegistryOwnTransfer"),
+        ("e.id=$19 AND e.revision=$20", "e.id=$19 AND $20::bigint>0", "TestRegistryOwnTransfer"),
+    ]:
+        probe("internal/gen/db", "recipients.sql.go", *case)
+    probe("internal/adapters/postgres", "ops.go", "x.Reason(), x.Fingerprint()", 'x.Reason(), "constant"', "TestRegistryConsole")
+    probe("internal/app/registry", "prepare.go", "p.payload, p.bank.Index, p.session", 'p.payload, p.bank.Index, "ignored"', "TestRegistryConsole")
+    probe("internal/adapters/postgres", "ops_registry.go", "Disclosure: disclosure}", 'Disclosure: func()*registry.Disclosure{if disclosure==nil{return &registry.Disclosure{}};return disclosure}()}', "TestRegistryConsole")

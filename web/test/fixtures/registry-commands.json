@@ -1,0 +1,53 @@
+{
+  "dictionaryChange": {
+    "operationId": "reg-add",
+    "action": "CREATE",
+    "expectedVersion": "0",
+    "reason": "本地核对",
+    "proof": "sample",
+    "kind": "VENUE",
+    "code": "spot",
+    "name": "现货"
+  },
+  "externalChange": {
+    "operationId": "e-add",
+    "action": "CREATE",
+    "expectedVersion": "0",
+    "reason": "本地核对",
+    "proof": "sample",
+    "id": "spot",
+    "kind": "CEX",
+    "name": "测试现货",
+    "provider": "spot",
+    "accountAlias": "example",
+    "assets": ["BTC", "USDT"]
+  },
+  "accountChange": {
+    "operationId": "a-add",
+    "action": "CREATE",
+    "expectedVersion": "0",
+    "reason": "本地核对",
+    "proof": "sample",
+    "role": "FEE",
+    "owner": "issuer",
+    "subaccount": "maker",
+    "currency": "USD"
+  },
+  "recipientChange": {
+    "operationId": "p-stop",
+    "action": "DISABLE",
+    "expectedVersion": "1",
+    "reason": "本地核对",
+    "proof": "sample",
+    "id": "counterparty"
+  },
+  "reveal": {
+    "operationId": "show",
+    "action": "REVEAL",
+    "expectedVersion": "1",
+    "reason": "本地核对",
+    "proof": "sample",
+    "target": "EXTERNAL",
+    "id": "test"
+  }
+}

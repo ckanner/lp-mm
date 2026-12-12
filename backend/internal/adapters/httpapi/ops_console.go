@@ -16,6 +16,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 )
@@ -32,6 +33,16 @@ type opsRoute struct {
 }
 
 var consoleRoutes = []opsRoute{
+	{"GET", "/ops/v1/dictionaries", "dictionaries", "id kind status limit cursor", "", "DictionaryPage"},
+	{"GET", "/ops/v1/externals", "externals", "id kind status search limit cursor", "", "ExternalPage"},
+	{"GET", "/ops/v1/accounts", "accounts", "id kind status currency limit cursor", "", "AccountPage"},
+	{"GET", "/ops/v1/accounts/preview", "account-preview", "role! owner! subaccount! currency!", "", "Account"},
+	{"GET", "/ops/v1/recipients", "recipients", "id ownerKind party currency channel status limit cursor", "", "RecipientPage"},
+	{"POST", "/ops/v1/dictionaries", "", "", "DictionaryChange", "Receipt"},
+	{"POST", "/ops/v1/externals", "", "", "ExternalChange", "Receipt"},
+	{"POST", "/ops/v1/accounts", "", "", "AccountChange", "Receipt"},
+	{"POST", "/ops/v1/recipients", "", "", "RecipientChange", "Receipt"},
+	{"POST", "/ops/v1/bank-reveals", "", "", "Reveal", "RevealReceipt"},
 	{"GET", "/ops/v1/context", "context", "", "", "DeskContext"},
 	{"GET", "/ops/v1/staff", "staff", "limit cursor", "", "StaffPage"},
 	{"GET", "/ops/v1/audit-log", "audit-log", "scope! actor action resourceId from until limit cursor", "", "AuditLog"},
@@ -170,7 +181,31 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		}
 		v := list[0]
 		switch k {
+		case "id":
+			q.ID = v
+		case "ownerKind":
+			q.OwnerKind = v
+		case "status":
+			q.Status = v
+		case "channel":
+			q.Channel = v
+		case "currency":
+			q.Currency = v
+		case "kind":
+			q.Kind = v
+		case "search":
+			q.Search = v
+		case "role":
+			q.Role = v
+		case "owner":
+			q.Owner = v
+		case "subaccount":
+			q.Subaccount = v
 		case "party", "operationId":
+			if route.resource == "recipients" {
+				q.Party = v
+				continue
+			}
 			if !id.ValidID(v) {
 				return ops.Request{}, id.ErrInvalid
 			}
@@ -202,7 +237,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 	return ops.Request{Query: q}, nil
 }
 
-// Console commands are flat, closed records. Checking presence before
+// Console commands are closed records. Checking presence before
 // decoding distinguishes an omitted bool from an explicit false.
 func decodeOps[T ops.Command](raw []byte) (T, error) {
 	var x T
@@ -211,8 +246,12 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 		return x, id.ErrInvalid
 	}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
-		name := f.Tag.Get("json")
-		if name != "-" && (len(fields[name]) == 0 || fields[name].Kind() == 'n') {
+		if f.Anonymous {
+			continue
+		}
+		name, tag, _ := strings.Cut(f.Tag.Get("json"), ",")
+		v, exists := fields[name]
+		if name != "-" && ((!exists && tag != "omitempty") || exists && v.Kind() == 'n') {
 			return x, id.ErrInvalid
 		}
 	}
@@ -220,6 +259,16 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 }
 func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) {
 	switch kind {
+	case "DictionaryChange":
+		return decodeOps[registry.DictionaryChange](raw)
+	case "ExternalChange":
+		return decodeOps[registry.ExternalChange](raw)
+	case "AccountChange":
+		return decodeOps[registry.AccountChange](raw)
+	case "RecipientChange":
+		return decodeOps[registry.RecipientChange](raw)
+	case "Reveal":
+		return decodeOps[registry.Reveal](raw)
 	case "StaffChange":
 		return decodeOps[ops.StaffChange](raw)
 	case "UserChange":

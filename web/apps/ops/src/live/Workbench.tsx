@@ -9,7 +9,9 @@ import { Customers } from "./Customers";
 import { Health } from "./Health";
 import { monitoring } from "./monitoring";
 import type { Desk, Place } from "./navigation";
+import { Recipients } from "./Recipients";
 import { Reconciliation } from "./Reconciliation";
+import { RegistryPanel } from "./RegistryPanel";
 import { Review } from "./Review";
 import { Capacity, Settlement } from "./Settlement";
 import { Staff } from "./Staff";
@@ -18,6 +20,12 @@ import { authorized } from "./transactions";
 export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
   const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
   switch (active.tool) {
+    case "recipients":
+      return <Recipients desk={desk} />;
+    case "dictionaries":
+    case "externals":
+    case "accounts":
+      return <RegistryPanel desk={desk} page={active.tool} />;
     case "health":
       return <Health access={desk.access} />;
     case "staff":

@@ -1,6 +1,7 @@
 import type { Access } from "@lpmm/session/identity";
 import { BusinessTime } from "@lpmm/ui/BusinessTime";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BankResult } from "./BankResult";
 import { useCalendar } from "./business";
 import {
   destination,
@@ -106,6 +107,8 @@ function Workspace({ access }: { access: Access }) {
         </p>
       </main>
     );
+  if (result && result.kind !== "unknown" && result.disclosure)
+    return <BankResult value={result.disclosure} close={() => update(undefined)} />;
   const pending = result?.kind === "unknown";
   const active = selection?.place ?? (pending ? undefined : routes[0]);
   function visit(place: Place, target = "") {
