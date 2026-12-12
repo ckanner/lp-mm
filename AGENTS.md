@@ -5,7 +5,7 @@
 ## 开始前
 
 1. 在仓库根目录看 `git status --short --branch` 和相关文件差异，保留已有工作。按任务阅读 [文档入口](docs/README.md)、[会后决策](docs/03-会后决策与变更.md)、[MASTER](docs/MASTER.md) 里的任务及依赖。
-2. 当前为方案与离线评审阶段。`assets/` 保存原始资料，`docs/engineering/ui/desk.html` 使用模拟数据，`docs/codex/` 和 `docs/gemini/` 是历史初稿。开发时以有效回签和当前方案为准。发现冲突时标出依据、影响和待确认项，继续做不依赖该结论的工作。
+2. 当前按 MASTER 分阶段开发。`assets/` 保存原始资料，`docs/engineering/ui/desk.html` 使用模拟数据，`docs/codex/` 和 `docs/gemini/` 是历史初稿。开发时以有效回签和当前方案为准。发现冲突时标出依据、影响和待确认项，继续做不依赖该结论的工作。
 3. 区分已确认规则、工程建议、演示值和待确认项。修改业务规则时同步当前方案、相关接口、交互、测试与验收。任务、工量或验收口径变化时对齐 [执行表](docs/outputs/01a2688b-6331-7e63-8fe9-043769bb8e58/LP-MM-研发与验收.xlsx)。沿用 M、A～D、T、S、X 等标识，保留历史可追溯性。
 4. 只改任务涉及的文件。仓库内链接用相对路径和真实大小写。不要提交本机路径、临时研究目录、构建输出、未脱敏报文、会议分享令牌、环境文件或密钥。
 
@@ -28,11 +28,12 @@
 ```sh
 node --test tests/*.test.mjs
 python3 tests/check_tracker.py
+python3 -B -m unittest discover -s tests
 git diff --check
 git diff --cached --check
 ```
 
-- 以上为当前离线检查。调整任务时先改 [MASTER](docs/MASTER.md) 的任务、先行条件、批次及工量，再执行 `node scripts/master.mjs --update` 更新[离线依赖图](docs/engineering/ui/plan.html)，同步执行表。不得直接改生成的数据块。表格的保存结构检查与动态重算取证分开，方式见[质量门禁 §3](docs/engineering/04-测试与质量门禁.md)。
+- 以上为当前离线检查。每次 PR 更新 MASTER §7 与执行表 I～K 的实际进度。保留独立评审和人工签收记录。调整任务时先改 [MASTER](docs/MASTER.md) 的任务、先行条件、批次及工量，再执行 `node scripts/master.mjs --update` 更新[离线依赖图](docs/engineering/ui/plan.html)，同步执行表。不得直接改生成的数据块。表格的保存结构检查与动态重算取证分开，方式见[质量门禁 §3](docs/engineering/04-测试与质量门禁.md)。
 - 改交互稿时，在浏览器中走一遍受影响路径，检查窄屏、键盘、错误和重试。变更截图须与实际样稿一致。链接检查无法证明业务正确或页面可用。
 - 有业务代码后执行[质量门禁](docs/engineering/04-测试与质量门禁.md)和[对应验收](docs/engineering/05-验收用例.md)。手写生产代码单测要求 Go 每包与整体语句 100%，前端每文件、每包与整体的语句、分支、函数、行均 100%。空报告、缺文件、忽略难测分支均失败。
 - 同时验证反例能使测试失败。并发、真实数据库、浏览器、协议、故障恢复、容量与授权实盘分别取证，不与单测覆盖率合并。记录实际执行命令和未验证范围，区分样稿通过、业务验收、实盘与发布。

@@ -6,6 +6,22 @@ import check_tracker as tracker
 
 
 class TrackerTest(unittest.TestCase):
+    def test_incomplete_signoff(self):
+        source = "## 7. 当前执行记录\n| T02 | 已验收 | Alice Wong | PR | 测试 |\n"
+        rows = {"I8": "待实施", "I9": "已验收", "J9": "Alice Wong", "K9": "PR",
+                "L9": " ALICE   wong ", "M9": 46350.0}
+        keys = {"T01": "8", "T02": "9"}
+        tasks = [{"id": "T02", "scenarios": [{"needs": []}, {"needs": ["T01"]}]}]
+        with patch.object(tracker.Path, "read_text", return_value=source):
+            with self.assertRaisesRegex(ValueError, "独立验收人"):
+                tracker.verify_progress(rows, keys, tasks, "分批")
+            rows["L9"] = "Bob"
+            with self.assertRaisesRegex(ValueError, "前置 T01"):
+                tracker.verify_progress(rows, keys, tasks, "同批")
+            tracker.verify_progress(rows, keys, tasks, "分批")
+            with self.assertRaisesRegex(ValueError, "有效批次"):
+                tracker.verify_progress(rows, keys, tasks, "")
+
     def test_reject_changed_proof_gates(self):
         path, = tracker.ROOT.glob("outputs/*/LP-MM-研发与验收.xlsx")
         sheets = tracker.read_book(path)
