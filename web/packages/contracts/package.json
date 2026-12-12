@@ -7,6 +7,7 @@
     "./trader": "./src/trader.ts",
     "./checkup": "./src/checkup.ts",
     "./reconboard": "./src/reconboard.ts",
+    "./movements": "./src/movements.ts",
     "./books": "./src/books.ts",
     "./policyboard": "./src/policyboard.ts",
     "./registry": "./src/registry.ts",

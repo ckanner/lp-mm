@@ -17,6 +17,12 @@ type Request struct {
 	Command Command
 }
 
+// MovementCommand is a funds request, with preview and commit subject to
+// the same admission grant. Only the movement adapter executes the intent.
+type MovementCommand interface {
+	Command
+	PreviewOnly() bool
+}
 type UserChange struct {
 	OperationID     string `json:"operationId"`
 	Party           string `json:"party"`
@@ -117,7 +123,7 @@ func (r Request) Access() (id.Access, error) {
 			return id.Access{}, id.ErrInvalid
 		}
 		a.Resource = c.ResourceID
-	case CashEvent:
+	case MovementCommand, CashEvent:
 		a.Resource = string(id.CashRegister)
 	case Reversal:
 		a.Resource = string(id.CashReverse)

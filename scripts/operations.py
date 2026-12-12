@@ -11,6 +11,23 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    "movement.exchange": "PreviewMovement",
+    "movement.exchangePreview": "MovementPreview",
+    "movement.page": "MovementPage",
+    "movement.receipt": "PreviewMovement",
+    "movement.receiptPreview": "MovementPreview",
+    "movement.receiptResponse": "Receipt",
+    "movement.reversal": "Reversal",
+    "movement.reversalResponse": "Receipt",
+    "outbound.delivery": "PreviewMovement",
+    "outbound.dictionaries": "DictionaryPage",
+    "outbound.externals": "ExternalPage",
+    "outbound.page": "MovementPage",
+    "outbound.preview": "MovementPreview",
+    "outbound.receipt": "Receipt",
+    "outbound.recipients": "RecipientPage",
+    "outbound.reveal": "Reveal",
+    "movement.confirm": "RegisterMovement",
     "difference": "ReconPage", "full": "ReconPage", "matchedZero": "ReconPage", "missing": "ReconPage", "unmapped": "ReconPage", "reopened": "ReconPage", "verified": "ReconPage",
     "journals": "JournalPage",
     "journal": "BookJournal",
@@ -41,7 +58,9 @@ BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
 BOARD = "OPS_CONTEXT + CONFIG_READ + 法人全范围"
 LEAD = BOARD + " + 交易台负责人"
 FINANCE = "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + "
+PAYMENT = "OPS_CONTEXT + CASH_READ + REGISTRY_READ"
 READ = {
+    "MovementPage": ("已登记资金动作，按操作、客户、日期和币种过滤", PAYMENT),
     "JournalPage": ("流水检索及关联单据", FINANCE + "JOURNAL_READ"),
     "BookJournal": ("查看凭证全部借贷分录与冲正关系", FINANCE + "JOURNAL_READ"),
     "BalancePage": ("账户余额、待结算和手续费，同一截点分页", FINANCE + "BALANCE_READ"),
@@ -73,6 +92,8 @@ READ = {
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
 }
 WRITE = {
+    "PreviewMovement": ("核对已发生的收付与凭据，预览全部分录、净额与警告，不占用申请号", PAYMENT + " + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"),
+    "RegisterMovement": ("按原预览提交完整动作。所有腿同成同败，登记不会发出转账", PAYMENT + " + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"),
     "BalanceExport": ("导出本次筛选的完整快照，首次响应携带文件，重查只返回回执", FINANCE + "BALANCE_READ + BALANCE_EXPORT"),
     "BankEntry": ("按批次截点补录或修正外部银行观测，不写账", FINANCE + "RECON_READ + RECON_BANK"),
     "Verification": ("录入一笔有独立证据的差异核实，不消除原差异", FINANCE + "RECON_READ + RECON_VERIFY"),
@@ -88,8 +109,8 @@ WRITE = {
     "StaffChange": ("变更已完成安全登记的员工", "OPS_CONTEXT + STAFF_ADMIN + STAFF_READ + 法人全范围"),
     "Change": ("更新当前授权的配置项", "CONFIG_READ + resourceId"),
     "UserChange": ("管理已线下绑定凭据的客户账号", "USER_ADMIN"),
-    "CashEvent": ("登记已核实的收付事实", "CASH_READ + CASH_REGISTER"),
-    "Reversal": ("按核实的冲回证据追加冲正", "CASH_READ + CASH_REVERSE"),
+    "CashEvent": ("仅重放升级前已提交的历史收付，新增登记使用 /movements，旧路径新单返回 422 MOVEMENT_REQUIRED", PAYMENT + " + CASH_REGISTER"),
+    "Reversal": ("按核实的冲回证据追加冲正", PAYMENT + " + JOURNAL_READ + CASH_REVERSE + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS"),
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "Allocation": ("按双边义务分配已核实收付", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
@@ -147,7 +168,7 @@ def field_type(model, name, go):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
         require(model == "Receipt" and name == "current", "unexpected open model")
-        return {"oneOf": [ref("ReviewCase"), ref("Obligation")]}
+        return {"oneOf": [ref("ReviewCase"), ref("Obligation"), ref("MovementCurrent")]}
     if go == "int" and model == "CheckupReport" and name in ("red", "yellow"):
         return {"type": "integer", "minimum": 0, "maximum": 2**31 - 1}
     if go in ("int", "bool"):
@@ -162,11 +183,17 @@ def field_type(model, name, go):
         spec.update(format="date-time", pattern=STAMP.replace("{3}", "{6}") if micro else STAMP)
     if model == "Account" and name == "name":
         spec.update(minLength=1, maxLength=228)
+    if model in ("RegisterMovement", "PreviewMovement", "MovementLeg", "MovementBroker") and name in ("proof", "source", "reason", "memo"):
+        spec.update(pattern="^(?!.*[0-9]{8}).*$", description="仅使用脱敏别名和已脱敏说明")
+    if model == "RegisterMovement" and name == "snapshot":
+        spec.update(pattern="^[0-9a-f]{64}$")
     if name == "number" and model in ("Bank", "Disclosure"):
         spec.update(pattern="^[0-9]{8,34}$", description="仅当前授权流程可见，禁止缓存或记录原号")
     if model in WRITE:
         if name in ("operationId", "party", "principal", "eventId", "findingId", "obligationId", "journalId"):
             spec["pattern"] = ID
+            if name == "party" and model in ("PreviewMovement", "RegisterMovement"):
+                spec["pattern"] = "^(" + ID[1:-1] + ")?$"
         if name in ("expectedVersion", "policyVersion", "cashVersion"):
             create = model in ("BankEntry", "DictionaryChange", "AccountChange", "ExternalChange", "RecipientChange")
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
@@ -204,6 +231,19 @@ def board_models():
     return shared
 
 
+def movement_models():
+    raw = structures("app/movements/model.go")
+    names = ("Leg", "Fee", "Broker", "View", "Current", "Preview", "Page", "Item")
+    def expand(body):
+        for name in names:
+            body = re.sub(r"(\s)(\*|\[\])?" + name + r"(?=\s+`json:)", r"\1\2Movement" + name, body)
+        return body.replace("[]books.Entry", "[]BookEntry")
+    out = {"Movement" + name: expand(raw[name]) for name in names}
+    out["RegisterMovement"] = expand(raw["Command"]).replace("snapshot,omitempty", "snapshot")
+    out["PreviewMovement"] = "\n".join(line for line in out["RegisterMovement"].splitlines() if 'json:"snapshot"' not in line)
+    return out
+
+
 def finance_models():
     books = structures("app/books/model.go")
     board = structures("app/reconboard/model.go")
@@ -238,6 +278,9 @@ def schemas():
     financial = finance_models()
     require(not financial.keys() & shared.keys(), "ambiguous financial model")
     shared.update(financial)
+    payments = movement_models()
+    require(not payments.keys() & shared.keys(), "ambiguous movement model")
+    shared.update(payments)
     require(not blocks.keys() & shared.keys(), "ambiguous model name")
     blocks.update(shared)
     result = {}
@@ -301,7 +344,7 @@ def routes():
             name = arg.rstrip("!")
             prop = {"type": "string", "pattern": ID}
             if name == "limit":
-                prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals") else 100, "default": 50}
+                prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements") else 100, "default": 50}
             elif name == "cursor":
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
             elif name in ("ledgerKey", "reference", "venue"):
@@ -334,13 +377,16 @@ def routes():
             elif name == "section":
                 prop = {"type": "string", "enum": ["parties", "settings", "prices", "risk", "pairs", "positions"]}
             parameters.append({"name": name, "in": "query", "required": arg.endswith("!"), "schema": prop})
-        replies = {"200": content(response, "授权后返回已提交结果")}
+        detail = "仅返回试算，不生成登记、凭证或申请回执" if body == "PreviewMovement" else "授权后返回已提交结果"
+        replies = {"200": content(response, detail)}
         replies.update({status: {"$ref": "#/components/responses/Problem" + status} for status in ERRORS})
         op = {"operationId": op_id, "summary": title, "x-required-grant": grant,
               "parameters": parameters, "responses": replies}
         if writing:
             parameters.append({"name": "Origin", "in": "header", "required": True, "schema": {"type": "string", "format": "uri"}})
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(body)}}}
+        if body == "CashEvent":
+            op["deprecated"] = True
         actions[method.lower()] = op
     expected = {"read" + x for x in READ} | {"submit" + x for x in WRITE}
     require(known == expected and sum(map(len, paths.values())) == len(expected), "missing or duplicated operation")
@@ -400,6 +446,10 @@ def main():
         require(not more.keys() & examples.keys(), "shadowed console example")
         examples.update(more)
     examples["checkup"] = json.loads(FIXTURES.with_name("checkup.json").read_text(), object_pairs_hook=unique)
+    for prefix, fixture in (("movement", "movements"), ("outbound", "payment-registry")):
+        data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
+        examples.update({prefix + "." + k: v for k, v in data.items()})
+    examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])
     require(examples.keys() == MODELS.keys(), "browser fixture inventory changed")
     for key, model in MODELS.items():
         validate(models, examples[key], ref(model), key)

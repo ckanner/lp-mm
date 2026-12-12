@@ -120,7 +120,7 @@ func TestRegistryConsoleApply(t *testing.T) {
 	opFail(t, []sqlStep{opClaim(), edit, rowOf("RegistryDependencies", false)}, invoke, "INVALID_CONFIG")
 	q := ops.Query{Resource: "operations", ID: "act"}
 	prior := func(action, account string, revision int64) []sqlStep {
-		return []sqlStep{rowOf("ReadOperation", action, "ok", revision, "", "", account, true, asJSON(ops.Receipt{OperationID: "act", Audit: &ops.Audit{}}))}
+		return []sqlStep{rowOf("ReadOperation", action, "ok", revision, "", "", account, true, asJSON(ops.Receipt{OperationID: "act", Audit: &ops.Audit{}}), false)}
 	}
 	opSuccess(t, prior("EXTERNAL_MANAGE", "", 9), opRead(t, s, q))
 	opSuccess(t, prior("BANK_REVEAL", "bank", 9), opRead(t, s, q))

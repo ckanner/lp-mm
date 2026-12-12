@@ -1,4 +1,5 @@
 import * as w from "@lpmm/contracts/books";
+import { label } from "@lpmm/contracts/movements";
 import { requireShape } from "@lpmm/contracts/operations";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
@@ -19,6 +20,7 @@ import {
   sourceNames,
 } from "./books";
 import { money, validProof } from "./Items";
+import { canSelect } from "./movements";
 import type { Desk } from "./navigation";
 import { Confirm, PendingWrite, Queue, Remote } from "./Remote";
 import { writable } from "./transactions";
@@ -360,7 +362,8 @@ function JournalDetail({ row, desk, visit }: Detail) {
       {eligible(desk.access, row) ? (
         <Confirm
           title="原动作冲正"
-          canSubmit={validProof(proof)}
+          checkReason={label}
+          canSubmit={validProof(proof) && label(proof)}
           evidenceScope={proof}
           facts={[["原动作", row.id], ["更正凭据", proof], ...lines]}
           commit={(reason, operationId) =>
@@ -397,6 +400,7 @@ const shadows = {
 function BalanceRow({ row, desk, tab }: Props & { row: w.Balance; tab: w.Tab }) {
   const clock = useBusinessTime();
   const customer = row.kind === "CUSTOMER";
+  const pending = useContext(PendingWrite);
   return (
     <article className="book-row">
       <div className="ops-heading">
@@ -421,6 +425,23 @@ function BalanceRow({ row, desk, tab }: Props & { row: w.Balance; tab: w.Tab }) 
               ["账龄", row.ageDays === null ? "—" : `${row.ageDays} 个业务日`],
             ]}
           />
+          {!pending &&
+            canSelect(desk.access, row.amount.startsWith("-") ? "DELIVERY" : "RECEIPT") && (
+              <button
+                type="button"
+                className="ops-secondary"
+                onClick={() =>
+                  desk.open("movements", "", {
+                    via: "balances",
+                    label: `${row.party}　·　${money(row.amount, row.currency)}`,
+                    returnTarget: "settlement",
+                    settlement: { party: row.party, currency: row.currency, amount: row.amount },
+                  })
+                }
+              >
+                登记本币收付
+              </button>
+            )}
           <p className="book-net">
             {row.shadowRelease === null
               ? shadows[row.shadowState]

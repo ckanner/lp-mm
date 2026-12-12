@@ -9,6 +9,7 @@ import { Catalogue } from "./Catalogue";
 import { Checkup } from "./Checkup";
 import { Customers } from "./Customers";
 import { Health } from "./Health";
+import { Movements } from "./MovementsPanel";
 import { monitoring } from "./monitoring";
 import type { Desk, Place } from "./navigation";
 import { PolicyBoard } from "./PolicyBoard";
@@ -70,6 +71,8 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
           links={(report) => <Links desk={desk} report={report} />}
         />
       );
+    case "movements":
+      return <Movements desk={desk} />;
     case "cash":
       return <Cash desk={desk} />;
     case "reconboard":

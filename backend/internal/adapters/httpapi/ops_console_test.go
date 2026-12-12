@@ -82,6 +82,25 @@ func TestOpsListener(t *testing.T) {
 	if err != nil || json.Unmarshal(finance, &examples) != nil {
 		t.Fatal("finance fixtures")
 	}
+	entries, err := os.ReadFile("../../../../web/test/fixtures/movements.json")
+	var moves map[string]json.RawMessage
+	if err != nil || json.Unmarshal(entries, &moves) != nil {
+		t.Fatal("movement fixtures")
+	}
+	var confirmed map[string]json.RawMessage
+	if json.Unmarshal(moves["receipt"], &confirmed) != nil {
+		t.Fatal("movement command")
+	}
+	var quote map[string]json.RawMessage
+	if json.Unmarshal(moves["receiptPreview"], &quote) != nil || quote["snapshot"] == nil {
+		t.Fatal("movement preview")
+	}
+	confirmed["snapshot"] = quote["snapshot"]
+	examples["previewMovement"] = moves["receipt"]
+	examples["registerMovement"], err = json.Marshal(confirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, route := range consoleRoutes {
 		path := strings.ReplaceAll(route.path, ":id", "B-301")
 		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
@@ -111,6 +130,23 @@ func TestOpsListener(t *testing.T) {
 	}
 	if calls != len(consoleRoutes) {
 		t.Fatal(calls)
+	}
+	const register = "/ops/v1/movements"
+	const preview = register + "/preview"
+	call("GET", register+"?limit=200&party=alice&kind=RECEIPT&currency=USD", "", 200)
+	if in.Query.Party != "alice" || in.Query.Limit != 200 || in.Query.Kind != "RECEIPT" || in.Query.Currency != "USD" {
+		t.Fatal(in)
+	}
+	call("GET", register+"?limit=201", "", 400)
+	call("POST", register, string(examples["previewMovement"]), 400)
+	call("POST", preview, string(examples["registerMovement"]), 400)
+	call("POST", preview, "[]", 400)
+	valid := string(examples["registerMovement"])
+	for _, invalid := range []string{strings.Replace(valid, `"network":"",`, "", 1), strings.Replace(valid, `"network":""`, `"network":null`, 1), strings.Replace(valid, `"network":""`, `"Network":""`, 1)} {
+		if invalid == valid {
+			t.Fatal("test failed to alter payload")
+		}
+		call("POST", register, invalid, 400)
 	}
 	call("GET", "/ops/v1/cash-events?limit=2&cursor=x&party=a", "", 200)
 	if in.Query.Limit != 2 || in.Query.Cursor != "x" || in.Query.ID != "a" {

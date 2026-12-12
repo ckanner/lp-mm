@@ -156,6 +156,8 @@ test("收付列表按法人、业务键、原凭证、方向、币种和金额�
     { amount: "1" },
     { proof: "wrong" },
     { debit: "OTHER" },
+    { debit: "" },
+    { credit: " " },
     { reverses: "not-allowed" },
   ])
     expect(() => check({ ...data, journal: [{ ...original, ...patch }] })).toThrow();

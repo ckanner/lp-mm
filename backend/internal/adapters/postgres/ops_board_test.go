@@ -42,7 +42,7 @@ func TestBoardConsoleAccess(t *testing.T) {
 func TestBoardReceiptRevocation(t *testing.T) {
 	_, s := frameFixture(t)
 	step := func(action, resource string, revision int64) []sqlStep {
-		return []sqlStep{rowOf("ReadOperation", action, "abc", revision, "", "", "", true, asJSON(ops.Receipt{OperationID: "cmd", Audit: &ops.Audit{Actor: s.Actor, ResourceID: resource}}))}
+		return []sqlStep{rowOf("ReadOperation", action, "abc", revision, "", "", "", true, asJSON(ops.Receipt{OperationID: "cmd", Audit: &ops.Audit{Actor: s.Actor, ResourceID: resource}}), false)}
 	}
 	read := opRead(t, s, ops.Query{Resource: "operations", ID: "cmd"})
 	for _, action := range []string{"RULE_MANAGE", "RESUME_RISK"} {

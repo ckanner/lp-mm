@@ -39,7 +39,7 @@ func opSuccess(t *testing.T, steps []sqlStep, fn transactionCase) {
 	orderRun(t, steps, fn, nil)
 	orderInterrupt(t, steps, fn)
 }
-func opClaim() sqlStep { return rowOf("ClaimOperation", int64(12), orderUS) }
+func opClaim() sqlStep { return rowOf("ClaimOperation", int64(12), orderUS, false) }
 func opSave() sqlStep  { return countOf("SaveOperation", 1) }
 
 type opUnknown struct{}
@@ -80,7 +80,7 @@ func TestOpsGuards(t *testing.T) {
 	opFail(t, nil, opWrite(t, r, ops.Change{ResourceID: "resource", OperationID: "op", Reason: "r"}), "FORBIDDEN")
 	opFail(t, []sqlStep{sqlError("ReadOperation", pgx.ErrNoRows)}, opRead(t, s, q), "NOT_FOUND")
 	row := func(action, digest string, data []byte) sqlStep {
-		return rowOf("ReadOperation", action, digest, int64(9), "client", "client", "bank", false, data)
+		return rowOf("ReadOperation", action, digest, int64(9), "client", "client", "bank", false, data, false)
 	}
 	payload := asJSON(ops.Receipt{OperationID: "op", Audit: &ops.Audit{Actor: s.Actor}})
 	for _, action := range []string{"USER_ADMIN", "resource", "CASH_REGISTER", "RECON_FOLLOWUP", "EXTERNAL_REVIEW", "SETTLEMENT_ALLOCATE"} {

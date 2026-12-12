@@ -1,0 +1,342 @@
+{
+  "exchange": {
+    "operationId": "fx-demo",
+    "kind": "EXCHANGE",
+    "party": "",
+    "legs": [
+      {
+        "legId": "out",
+        "externalId": "b",
+        "externalVersion": "1",
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "channel": "wire",
+        "network": "",
+        "currency": "USD",
+        "amount": "-20",
+        "reference": "statement-fx-demo",
+        "proof": "proof-fx-demo",
+        "source": "",
+        "recipientId": "own",
+        "recipientVersion": "1",
+        "revealId": "shown-fx-demo"
+      },
+      {
+        "legId": "in",
+        "externalId": "dest",
+        "externalVersion": "1",
+        "ledgerKey": "A-2222222222222222222222222222222222222222",
+        "channel": "wire",
+        "network": "",
+        "currency": "EUR",
+        "amount": "18",
+        "reference": "arrival-statement-fx-demo",
+        "proof": "arrival-fx-demo",
+        "source": "treasury",
+        "recipientId": "",
+        "recipientVersion": "",
+        "revealId": ""
+      }
+    ],
+    "fee": {
+      "externalId": "b",
+      "externalVersion": "1",
+      "ledgerKey": "A-1111111111111111111111111111111111111111",
+      "currency": "USD",
+      "amount": "1"
+    },
+    "memo": "",
+    "reason": "verified locally"
+  },
+  "exchangePreview": {
+    "asOf": "2026-12-12T19:16:20.410Z",
+    "operationId": "fx-demo",
+    "kind": "EXCHANGE",
+    "party": "",
+    "canSubmit": true,
+    "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "warnings": ["INSUFFICIENT_BALANCE", "RATE_UNCONFIRMED"],
+    "legs": [
+      {
+        "legId": "out",
+        "externalId": "b",
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "channel": "wire",
+        "network": "",
+        "currency": "USD",
+        "amount": "-20",
+        "source": "",
+        "recipientId": "own",
+        "occurredAt": "2026-12-12T19:16:20.394Z"
+      },
+      {
+        "legId": "in",
+        "externalId": "dest",
+        "ledgerKey": "A-2222222222222222222222222222222222222222",
+        "channel": "wire",
+        "network": "",
+        "currency": "EUR",
+        "amount": "18",
+        "source": "treasury",
+        "recipientId": "",
+        "occurredAt": "2026-12-12T19:16:20.398Z"
+      }
+    ],
+    "entries": [
+      {
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "category": "BANK",
+        "currency": "USD",
+        "side": "C",
+        "amount": "-20"
+      },
+      {
+        "ledgerKey": "exchange",
+        "category": "TRADING",
+        "currency": "USD",
+        "side": "D",
+        "amount": "20"
+      },
+      {
+        "ledgerKey": "A-2222222222222222222222222222222222222222",
+        "category": "BANK",
+        "currency": "EUR",
+        "side": "D",
+        "amount": "18"
+      },
+      {
+        "ledgerKey": "exchange",
+        "category": "TRADING",
+        "currency": "EUR",
+        "side": "C",
+        "amount": "-18"
+      },
+      {
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "category": "BANK",
+        "currency": "USD",
+        "side": "C",
+        "amount": "-1"
+      },
+      {
+        "ledgerKey": "expense",
+        "category": "FEE",
+        "currency": "USD",
+        "side": "D",
+        "amount": "1"
+      }
+    ],
+    "netBefore": "",
+    "netAfter": "",
+    "rate": "0.9",
+    "marketRate": "",
+    "thresholdBps": ""
+  },
+  "page": {
+    "asOf": "2026-12-12T19:16:20.456Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "operationId": "client-demo",
+        "journalId": "J-CASH-2",
+        "kind": "RECEIPT",
+        "party": "client",
+        "status": "POSTED",
+        "at": "2026-12-12T19:16:20.448Z",
+        "legs": [
+          {
+            "legId": "in",
+            "externalId": "b",
+            "ledgerKey": "A-1111111111111111111111111111111111111111",
+            "channel": "wire",
+            "network": "",
+            "currency": "USD",
+            "amount": "1",
+            "source": "customer-alias",
+            "recipientId": "",
+            "occurredAt": "2026-12-12T19:16:20.433Z"
+          }
+        ]
+      },
+      {
+        "operationId": "fx-demo",
+        "journalId": "J-CASH-1",
+        "kind": "EXCHANGE",
+        "party": "",
+        "status": "POSTED",
+        "at": "2026-12-12T19:16:20.422Z",
+        "legs": [
+          {
+            "legId": "out",
+            "externalId": "b",
+            "ledgerKey": "A-1111111111111111111111111111111111111111",
+            "channel": "wire",
+            "network": "",
+            "currency": "USD",
+            "amount": "-20",
+            "source": "",
+            "recipientId": "own",
+            "occurredAt": "2026-12-12T19:16:20.394Z"
+          },
+          {
+            "legId": "in",
+            "externalId": "dest",
+            "ledgerKey": "A-2222222222222222222222222222222222222222",
+            "channel": "wire",
+            "network": "",
+            "currency": "EUR",
+            "amount": "18",
+            "source": "treasury",
+            "recipientId": "",
+            "occurredAt": "2026-12-12T19:16:20.398Z"
+          }
+        ],
+        "fee": {
+          "externalId": "b",
+          "externalVersion": "1",
+          "ledgerKey": "A-1111111111111111111111111111111111111111",
+          "currency": "USD",
+          "amount": "1"
+        }
+      }
+    ]
+  },
+  "receipt": {
+    "operationId": "client-demo",
+    "kind": "RECEIPT",
+    "party": "client",
+    "legs": [
+      {
+        "legId": "in",
+        "externalId": "b",
+        "externalVersion": "1",
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "channel": "wire",
+        "network": "",
+        "currency": "USD",
+        "amount": "1",
+        "reference": "statement-client-demo",
+        "proof": "proof-client-demo",
+        "source": "customer-alias",
+        "recipientId": "",
+        "recipientVersion": "",
+        "revealId": ""
+      }
+    ],
+    "memo": "private transaction note",
+    "reason": "verified locally"
+  },
+  "receiptPreview": {
+    "asOf": "2026-12-12T19:16:20.437Z",
+    "operationId": "client-demo",
+    "kind": "RECEIPT",
+    "party": "client",
+    "canSubmit": true,
+    "snapshot": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "warnings": ["EXCESS"],
+    "legs": [
+      {
+        "legId": "in",
+        "externalId": "b",
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "channel": "wire",
+        "network": "",
+        "currency": "USD",
+        "amount": "1",
+        "source": "customer-alias",
+        "recipientId": "",
+        "occurredAt": "2026-12-12T19:16:20.433Z"
+      }
+    ],
+    "entries": [
+      {
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "category": "BANK",
+        "currency": "USD",
+        "side": "D",
+        "amount": "1"
+      },
+      {
+        "ledgerKey": "suspense",
+        "category": "CLIENT",
+        "currency": "USD",
+        "side": "C",
+        "amount": "-1"
+      }
+    ],
+    "netBefore": "0",
+    "netAfter": "-1",
+    "rate": "",
+    "marketRate": "",
+    "thresholdBps": ""
+  },
+  "receiptResponse": {
+    "audit": {
+      "kind": "CASH_REGISTER",
+      "actor": "console",
+      "reason": "verified locally",
+      "section": "cash",
+      "version": "1",
+      "currency": "USD",
+      "newValue": "POSTED",
+      "oldValue": "UNPOSTED",
+      "resourceId": "client-demo",
+      "effectiveAt": "2026-12-12T19:16:20.439Z",
+      "operationId": "client-demo"
+    },
+    "status": "APPLIED",
+    "current": {
+      "kind": "RECEIPT",
+      "status": "POSTED",
+      "reverses": "",
+      "journalId": "J-CASH-2"
+    },
+    "journal": {
+      "at": "2026-12-12T19:16:20.448Z",
+      "id": "J-CASH-2",
+      "actor": "console",
+      "asset": "USD",
+      "debit": "A-1111111111111111111111111111111111111111",
+      "proof": "proof-client-demo",
+      "amount": "1",
+      "credit": "suspense",
+      "reason": "verified locally",
+      "source": "proof-client-demo",
+      "version": "1",
+      "reverses": "",
+      "operationId": "client-demo"
+    },
+    "revision": "2",
+    "operationId": "client-demo"
+  },
+  "reversal": {
+    "operationId": "fx-reverse",
+    "journalId": "J-CASH-1",
+    "expectedVersion": "1",
+    "proof": "verified-correction",
+    "reason": "wrong entry"
+  },
+  "reversalResponse": {
+    "audit": {
+      "kind": "CASH_REVERSE",
+      "actor": "console",
+      "reason": "verified locally",
+      "section": "cash",
+      "version": "2",
+      "currency": "",
+      "newValue": "REVERSED",
+      "oldValue": "POSTED",
+      "resourceId": "J-CASH-1",
+      "effectiveAt": "2026-12-12T19:16:20.457Z",
+      "operationId": "fx-reverse"
+    },
+    "status": "APPLIED",
+    "current": {
+      "kind": "EXCHANGE",
+      "status": "REVERSED",
+      "reverses": "J-CASH-1",
+      "journalId": "J-CASH-3"
+    },
+    "revision": "3",
+    "operationId": "fx-reverse"
+  }
+}

@@ -1,0 +1,212 @@
+import { expect, test } from "@playwright/test";
+import data from "../fixtures/movements.json" with { type: "json" };
+import bank from "../fixtures/payment-registry.json" with { type: "json" };
+import { all, btc, client, empty, endpoint, hash, saved, shown, track } from "../paymentExamples";
+import { openConsole } from "./consoleJourney";
+import { widths } from "./opsJourney";
+
+test.use({ trace: "off", screenshot: "off", video: "off" });
+for (const width of widths) {
+  test(`BG09+10 · ${width} · 先核对再登记、银行一次可见、未知查原号、换汇与链上收款`, async ({
+    page,
+  }) => {
+    test.setTimeout(90000);
+    page.setDefaultTimeout(8000);
+    const requests: string[] = [];
+    let payment = "",
+      recipient = "",
+      done = false,
+      attempts = 0;
+    const { profile, button, errors, checkpoint } = await openConsole(
+      page,
+      width,
+      all,
+      (req, url) => {
+        const path = url.pathname.slice(7);
+        if (req.method() === "GET") {
+          if (path === "/movements") return { json: done ? track(payment) : empty };
+          if (path === `/operations/${payment}`) {
+            requests.push("inspect");
+            done = true;
+            return { json: saved(payment, "DELIVERY", "finance") };
+          }
+          return { json: endpoint(path) };
+        }
+        const body = req.postDataJSON();
+        requests.push(path);
+        if (path === "/bank-reveals") {
+          recipient = body.operationId;
+          expect(recipient).not.toBe(body.movementId);
+          if (body.id === "payee") {
+            payment = body.movementId;
+            expect(body).toEqual({ ...bank.reveal, operationId: recipient, movementId: payment });
+          }
+          return { json: shown(recipient, body.id, "finance") };
+        }
+        if (path === "/movements/preview" && body.kind === "EXCHANGE") {
+          expect(body).toEqual({
+            ...data.exchange,
+            operationId: body.operationId,
+            legs: data.exchange.legs.map((leg, i) => (i ? leg : { ...leg, revealId: recipient })),
+          });
+          return { json: { ...data.exchangePreview, operationId: body.operationId } };
+        }
+        if (path === "/movements/preview" && body.kind === "RECEIPT") {
+          expect(body.legs[0].reference).toBe(hash);
+          return {
+            json: {
+              ...data.receiptPreview,
+              operationId: body.operationId,
+              netBefore: "1",
+              netAfter: "0",
+              warnings: [],
+              legs: [
+                {
+                  ...data.receiptPreview.legs[0],
+                  currency: "BTC",
+                  externalId: "v",
+                  channel: "BITCOIN",
+                  network: "BITCOIN",
+                  ledgerKey: body.legs[0].ledgerKey,
+                },
+              ],
+              entries: data.receiptPreview.entries.map((x, i) =>
+                i
+                  ? { ...x, currency: "BTC" }
+                  : { ...x, category: "VENUE", currency: "BTC", ledgerKey: body.legs[0].ledgerKey },
+              ),
+            },
+          };
+        }
+        const expected = {
+          ...bank.delivery,
+          operationId: payment,
+          legs: [{ ...bank.delivery.legs[0], revealId: recipient }],
+        };
+        if (path === "/movements/preview") {
+          expect(body).toEqual(expected);
+          return attempts++ === 0
+            ? { json: {}, status: 422 }
+            : { json: { ...bank.preview, operationId: payment } };
+        }
+        if (path === "/movements") {
+          expect(body).toEqual({ ...expected, snapshot: bank.preview.snapshot });
+          return { status: 503, json: { code: "RESULT_UNKNOWN", requestId: "unknown" } };
+        }
+        return undefined;
+      },
+    );
+    const field = (name: string) => page.getByLabel(name, { exact: true });
+    const entry = (name: string, value: string) => field(name).fill(value);
+    const select = (name: string, value: string) =>
+      page.getByRole("combobox", { name, exact: true }).selectOption(value);
+    const key = (name: string) => button(name).press("Enter");
+    Object.assign(profile, { accounts: [client] });
+    await page.reload();
+    await key("资金业务登记");
+    await key("新增登记");
+    await select("登记类型", "DELIVERY");
+    await key("生成");
+    await select("客户机构", "client");
+    await select("付款账户", "b");
+    await select("付款币种", "USD");
+    await entry("付款金额", "8");
+    await expect(page.getByRole("alert")).toContainText("负数");
+    await entry("付款金额", "-8");
+    await select("收款方", "payee");
+    await entry("付款流水号", "statement-delivery-demo");
+    await entry("付款凭据编号", "proof-delivery-demo");
+    await entry("查看依据编号", bank.reveal.proof);
+    await entry("操作原因", bank.delivery.reason);
+    await checkpoint("BG09-bank");
+    await key("核对收款账号");
+    await expect(page.getByRole("region", { name: "本次授权查看" })).toBeVisible();
+    await key("核对一致并隐藏");
+    await expect(page.getByRole("region", { name: "本次授权查看" })).toHaveCount(0);
+    await key("预览登记");
+    await expect(page.getByRole("alert")).toContainText("未能核对预览");
+    await key("预览登记");
+    await expect(button("确认登记")).toBeDisabled();
+    await checkpoint("BG09-preview");
+    await field("已核对全部警告").press("Space");
+    await key("确认登记");
+    await expect(button("查询原操作")).toBeVisible();
+    expect(await page.evaluate(() => Object.values(sessionStorage))).toEqual([
+      JSON.stringify([payment, "movements"]),
+    ]);
+    await page.reload();
+    await key("查询原操作");
+    await expect(page.getByText(/凭证.*J-CASH-1/)).toBeVisible();
+    expect(requests).toEqual([
+      "/bank-reveals",
+      "/movements/preview",
+      "/movements/preview",
+      "/movements",
+      "inspect",
+    ]);
+    const history = page.locator(".pay-history");
+    await expect(history).toContainText(payment);
+    await entry("客户编号", "another");
+    await expect(history).toHaveCount(0);
+    await expect(page.getByText("筛选已更改，请查询登记。")).toBeVisible();
+    await entry("客户编号", "client");
+    await key("查询登记");
+    await expect(history).toContainText(payment);
+    await key("新增登记");
+    await select("登记类型", "EXCHANGE");
+    await key("生成");
+    for (const leg of data.exchange.legs) {
+      const name = leg.legId === "out" ? "付款" : "收款";
+      await select(`${name}账户`, leg.externalId);
+      await select(`${name}币种`, leg.currency);
+      await entry(`${name}金额`, leg.amount);
+      await entry(`${name}流水号`, leg.reference);
+      await entry(`${name}凭据编号`, leg.proof);
+      if (leg.legId === "out") await select("收款方", leg.recipientId);
+      else await entry("来源编号", leg.source);
+    }
+    await select("扣费账户", "b");
+    await select("手续费币种", "USD");
+    await entry("手续费金额", "1");
+    await entry("查看依据编号", bank.reveal.proof);
+    await entry("操作原因", data.exchange.reason);
+    await checkpoint("BG10-exchange");
+    await key("核对收款账号");
+    await key("核对一致并隐藏");
+    await key("预览登记");
+    await expect(page.getByText(/实际汇率/)).toContainText("0.9");
+    await checkpoint("BG10-rate");
+    await key("取消登记");
+    await key("新增登记");
+    await select("客户机构", "client");
+    await select("收款账户", "v");
+    await select("收款币种", "BTC");
+    await select("收款网络", "BITCOIN");
+    await entry("收款金额", "1");
+    await entry("收款流水号", hash);
+    await entry("来源编号", "customer-alias");
+    await entry("收款凭据编号", "via-btc");
+    await entry("操作原因", "核对到账");
+    await key("预览登记");
+    await expect(button("确认登记")).toBeEnabled();
+    await key("返回核对");
+    await select("登记类型", "DELIVERY");
+    await select("客户机构", "client");
+    await select("付款账户", "v");
+    await select("付款币种", "BTC");
+    await expect(field("收款方")).toHaveCount(0);
+    await select("付款网络", "BITCOIN");
+    await select("收款方", "customer-btc");
+    await expect(page.getByText(/已选收款方/)).toContainText(btc);
+    await key("取消登记");
+    expect(await page.evaluate(() => [sessionStorage.length, localStorage.length])).toEqual([0, 0]);
+    profile.role = "ops-reader";
+    profile.authorizationVersion = "4";
+    await page.reload();
+    await key("资金业务登记");
+    await expect(page.getByText(/凭证.*J-CASH-1/)).toBeVisible();
+    await expect(button("新增登记")).toHaveCount(0);
+    expect(requests.filter((x) => x === "/movements")).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
@@ -30,6 +31,8 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 		actor := ops.Scope(g.Session)
 		actor.RequestID, actor.Peer = r.RequestID, r.Address
 		switch input.Command.(type) {
+		case movements.Command:
+			data, err = f.movementCommand(ctx, actor, hex.EncodeToString(t.Digest()), input.Command.(movements.Command))
 		case ops.BalanceExport, reconboard.BankEntry, reconboard.Verification:
 			data, err = f.writeFinance(ctx, actor, input.Command)
 		case policyboard.Change, policyboard.Halt, policyboard.Resume, policyboard.Restore:

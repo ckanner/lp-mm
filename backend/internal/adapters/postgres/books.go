@@ -163,7 +163,7 @@ func (f *Facts) readBookJournals(ctx context.Context, s ops.Operator, q books.Jo
 			page.NextCursor = b.cursor(s, q, stamp, prev.AtUS, prev.ID)
 			break
 		}
-		j, e := x.Project(s.CanWrite("CASH_REVERSE") && s.Has("CASH_READ"))
+		j, e := x.Project(s.CanWrite("CASH_REVERSE") && s.Has("CASH_READ") && s.Has("REGISTRY_READ"))
 		if e != nil {
 			return empty, ErrInvalid
 		}

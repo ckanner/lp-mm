@@ -38,7 +38,8 @@ FROM (SELECT c.*,
    (SELECT r.receipt->'journal' FROM ops_receipts r WHERE r.entity_id=c.entity_id AND r.receipt ? 'journal'
          AND r.receipt->'journal'->>'id'='J-CASH-'||c.correction) AS corrected
  FROM ops_cash_state c
- WHERE c.entity_id=sqlc.arg(entity)::text AND (sqlc.arg(party)::text='' OR c.institution_id=sqlc.arg(party))
+ WHERE (to_regclass('ops_payment_aliases') IS NULL OR c.original > 0)
+  AND c.entity_id=sqlc.arg(entity)::text AND (sqlc.arg(party)::text='' OR c.institution_id=sqlc.arg(party))
   AND (sqlc.arg(all_parties)::boolean OR c.institution_id=ANY(sqlc.arg(parties)::text[]))
   AND (sqlc.arg(all_accounts)::boolean OR c.account_key=ANY(sqlc.arg(accounts)::text[]))
   AND c.event_id>sqlc.arg(after_id)::text ORDER BY c.event_id LIMIT sqlc.arg(max_rows)::integer

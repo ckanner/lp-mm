@@ -232,7 +232,10 @@ function Allocate({
           title="核销"
           canSubmit={allowed(row, value)}
           facts={[
+            ["客户机构", order.party],
             ["履约单", order.id],
+            ["来源流水", row.id],
+            ["核销方向", row.direction === "IN" ? "收款" : "交付"],
             ["原始占用", order.usageId],
             ["凭证", row.journal],
             ["分配额", money(value, row.asset)],

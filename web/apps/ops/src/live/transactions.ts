@@ -1,13 +1,14 @@
 import { file as verifiedFile } from "@lpmm/contracts/books";
+import { label } from "@lpmm/contracts/movements";
 import * as wire from "@lpmm/contracts/operations";
 import { type Disclosure, disclosure as verifiedNumber } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
 import type { Section } from "@lpmm/operations/configuration";
 import type { Access, Reply } from "@lpmm/session/identity";
 import { type Pointer, pending } from "@lpmm/session/pending";
-import { units } from "@lpmm/ui/Amount";
 import {
   type Correction,
+  correctionPermission,
   type Download,
   type ExportCommand,
   materialize,
@@ -16,6 +17,16 @@ import {
   verifyCorrection,
   verifyExport,
 } from "./bookActions";
+import { canRegister, type Payment } from "./movements";
+import {
+  approved,
+  type DisclosureRequest,
+  prepareDisclosure,
+  prepareMovement,
+  type RegistrationRequest,
+  verifyDisclosure,
+  verifyMovement,
+} from "./movementWrites";
 import { type PolicyCommand, preparePolicy, rulePermission, verifyPolicy } from "./policy";
 import { type RecipientCommand, recipientDispatch, verifyRecipient } from "./recipient";
 import { type ReconAction, reconAction, verifyRecon } from "./reconWrites";
@@ -33,7 +44,8 @@ export type Command =
   | { kind: "staff"; current: StaffMember; input: Input<typeof wire.staffChange> }
   | { kind: "user"; input: Input<typeof wire.userChange> }
   | { kind: "change"; section: Section; input: Input<typeof wire.change> }
-  | { kind: "record"; input: Input<typeof wire.cashEvent> }
+  | RegistrationRequest
+  | DisclosureRequest
   | { kind: "reverse"; input: Input<typeof wire.reversal> }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; input: Input<typeof wire.review> }
@@ -46,12 +58,13 @@ type Dispatch = Readonly<{
   body: string;
 }>;
 export type Outcome =
-  | { kind: "unknown"; pointer: Pointer }
+  | { kind: "unknown"; pointer: Pointer; note?: string }
   | {
       kind: "saved" | "rejected";
       pointer: Pointer;
       message: string;
       disclosure?: Disclosure;
+      payment?: Payment;
       controlVersion?: string;
       resource?: string;
       download?: Download;
@@ -102,6 +115,8 @@ function validStaffUpdate(access: Access, command: Extract<Command, { kind: "sta
   );
 }
 function prepare(operationId: string, command: Command, access: Access): Dispatch {
+  if (command.kind === "move") return prepareMovement(access, operationId, command);
+  if (command.kind === "payee") return prepareDisclosure(access, operationId, command);
   if (command.kind === "observe" || command.kind === "explain")
     return reconAction(access, operationId, command);
   if (command.kind === "export") return prepareExport(access, operationId, command);
@@ -141,17 +156,10 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
         grant: command.input.resourceId,
         body: JSON.stringify(wire.change(payload)),
       };
-    case "record":
-      return {
-        page: "cash",
-        path: "/cash-events",
-        read: "CASH_READ",
-        grant: "CASH_REGISTER",
-        body: JSON.stringify(wire.cashEvent(payload)),
-      };
     case "reverse":
+      wire.requireShape(label(command.input.proof) && label(command.input.reason));
       return {
-        page: "cash",
+        page: "cash-reversal",
         path: "/reversals",
         read: "CASH_READ",
         grant: "CASH_REVERSE",
@@ -189,6 +197,10 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
   const { page, operationId } = pointer;
   switch (page) {
+    case "movements":
+      return verifyMovement(body, command?.kind === "move" ? command : undefined);
+    case "payee":
+      return verifyDisclosure(body, command?.kind === "payee" ? command : undefined);
     case "reconboard":
       return verifyRecon(
         body,
@@ -243,6 +255,7 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
         );
       return result;
     }
+    case "cash-reversal":
     case "cash": {
       const result = wire.read(wire.posted, body),
         row = result.journal;
@@ -251,13 +264,8 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
           result.audit.kind === (row.reverses ? "CASH_REVERSE" : "CASH_REGISTER"),
       );
       wire.requireShape(row.actor === principal && row.operationId === operationId);
-      if (command?.kind === "record")
-        wire.requireShape(
-          row.source === command.input.eventId &&
-            !row.reverses &&
-            row.asset === command.input.asset &&
-            units(row.amount, 18) === units(command.input.amount, 18),
-        );
+      if (page === "cash-reversal") wire.requireShape(!!row.reverses);
+      wire.requireShape(label(row.proof) && label(row.reason));
       if (command?.kind === "reverse") wire.requireShape(row.reverses === command.input.journalId);
       return result;
     }
@@ -312,6 +320,21 @@ const refusals = new Map<string, string>([
   ["422:ALLOCATION_EXCEEDED", "金额超过可分配范围，未核销。"],
 ]);
 
+export function canInspect(access: Access, pointer: Pointer) {
+  switch (pointer.page) {
+    case "cash-reversal":
+    case "journals":
+      return correctionPermission(access);
+    case "cash":
+      return writable(access, "CASH_READ", "CASH_REGISTER");
+    case "movements":
+      return canRegister(access);
+    case "payee":
+      return canRegister(access) && writable(access, "BENEFICIARY_READ", "BANK_REVEAL");
+    default:
+      return true;
+  }
+}
 export function transactions(
   access: Access,
   scope: "controls" | "operations" = "operations",
@@ -329,7 +352,8 @@ export function transactions(
       if (reply.status === 200) {
         const receipt = verify(reply.body, pointer, access.profile.principal, command);
         wire.requireShape(
-          receipt.operationId === pointer.operationId &&
+          (receipt.audit.kind !== "CASH_REVERSE" || correctionPermission(access)) &&
+            receipt.operationId === pointer.operationId &&
             receipt.audit.operationId === pointer.operationId &&
             receipt.audit.actor === access.profile.principal,
         );
@@ -337,6 +361,9 @@ export function transactions(
           receipt.status === "EXECUTION_MISMATCH"
             ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
             : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
+        if (pointer.page === "movements") result.resource = pointer.operationId;
+        if (pointer.page === "payee")
+          result.message = "已核实查阅记录。只有首次响应可以查看收款账号，请重新核对后申请查看。";
         if (pointer.page === "reconboard")
           result.resource = receipt.audit.resourceId.replace(/^[KD]-(\d+)-\d+$/, "B-$1");
         if (["rules", "journals", "balances"].includes(pointer.page))
@@ -357,8 +384,16 @@ export function transactions(
         }
         if ("disclosure" in receipt && receipt.disclosure)
           result.disclosure = verifiedNumber(receipt.disclosure);
+        if (result.disclosure && command?.kind === "payee")
+          result.payment = approved(command.payment, result.disclosure);
       } else {
         const issue = wire.read(wire.issue, reply.body);
+        if (reply.status === 422 && issue.code === "MOVEMENT_REQUIRED")
+          return {
+            kind: "unknown",
+            pointer,
+            note: "旧登记已关闭，只能按原操作号查询。请勿换号或重试登记。",
+          };
         const message = refusals.get(`${reply.status}:${issue.code}`);
         if (
           !command ||
@@ -382,6 +417,7 @@ export function transactions(
       const { path, body, page, read, grant } = prepare(operationId, command, access);
       if (
         !writable(access, read, grant) ||
+        (command.kind === "reverse" && !correctionPermission(access)) ||
         (command.kind === "change" &&
           (!rulePermission(access, grant) || !!pending(access.profile, "controls").read())) ||
         (command.kind === "staff" && !validStaffUpdate(access, command)) ||
@@ -396,6 +432,7 @@ export function transactions(
     inspect(signal: AbortSignal) {
       const pointer = record.read();
       if (!pointer) throw new Error("待查记录不存在");
+      if (!canInspect(access, pointer)) throw new Error("原操作授权已失效");
       return attempt(pointer, () =>
         access.request(`/operations/${pointer.operationId}`, { signal }),
       );

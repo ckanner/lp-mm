@@ -54,7 +54,7 @@ func TestFinanceScope(t *testing.T) {
 			t.Fatal(grant, a, e)
 		}
 		step := func(rev int64) []sqlStep {
-			return []sqlStep{rowOf("ReadOperation", grant, "abc", rev, "", "", "", true, asJSON(ops.Receipt{OperationID: "cmd", Audit: &ops.Audit{Actor: s.Actor}}))}
+			return []sqlStep{rowOf("ReadOperation", grant, "abc", rev, "", "", "", true, asJSON(ops.Receipt{OperationID: "cmd", Audit: &ops.Audit{Actor: s.Actor}}), false)}
 		}
 		read := opRead(t, s, ops.Query{Resource: "operations", ID: "cmd"})
 		opSuccess(t, step(s.Revision), read)

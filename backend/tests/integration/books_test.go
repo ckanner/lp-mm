@@ -23,7 +23,7 @@ func bookSchema(t *testing.T) (*database, ops.Operator, string, string) {
 	}
 	up, down := extendSchema(t, d, "00032_ops_ledger")
 	s := opsAdmin()
-	s.Grants = append(s.Grants, "BALANCE_READ", "BALANCE_EXPORT", "JOURNAL_READ")
+	s.Grants = append(s.Grants, "BALANCE_READ", "BALANCE_EXPORT", "JOURNAL_READ", "REGISTRY_READ")
 	return d, s, up, down
 }
 

@@ -11,7 +11,7 @@ import (
 
 func booksAdmin() ops.Operator {
 	s := opAdmin()
-	s.Grants = append(s.Grants, "JOURNAL_READ", "BALANCE_READ", "BALANCE_EXPORT")
+	s.Grants = append(s.Grants, "JOURNAL_READ", "BALANCE_READ", "BALANCE_EXPORT", "REGISTRY_READ")
 	return s
 }
 func testPosts() bookBatch {

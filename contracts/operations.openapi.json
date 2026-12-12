@@ -2729,6 +2729,362 @@
         ],
         "type": "object"
       },
+      "MovementBroker": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "externalVersion": {
+            "type": "string"
+          },
+          "fee": {
+            "type": "string"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "pnl": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalId",
+          "externalVersion",
+          "pair",
+          "quantity",
+          "price",
+          "pnl",
+          "fee",
+          "currency",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "MovementCurrent": {
+        "additionalProperties": false,
+        "properties": {
+          "journalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reverses": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "journalId",
+          "reverses",
+          "kind",
+          "status"
+        ],
+        "type": "object"
+      },
+      "MovementFee": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "externalVersion": {
+            "type": "string"
+          },
+          "ledgerKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalId",
+          "externalVersion",
+          "ledgerKey",
+          "currency",
+          "amount"
+        ],
+        "type": "object"
+      },
+      "MovementItem": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "fee": {
+            "$ref": "#/components/schemas/MovementFee"
+          },
+          "journalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/MovementView"
+            },
+            "type": "array"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "journalId",
+          "kind",
+          "party",
+          "status",
+          "at",
+          "legs"
+        ],
+        "type": "object"
+      },
+      "MovementLeg": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "externalVersion": {
+            "type": "string"
+          },
+          "ledgerKey": {
+            "type": "string"
+          },
+          "legId": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "proof": {
+            "description": "仅使用脱敏别名和已脱敏说明",
+            "pattern": "^(?!.*[0-9]{8}).*$",
+            "type": "string"
+          },
+          "recipientId": {
+            "type": "string"
+          },
+          "recipientVersion": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "revealId": {
+            "type": "string"
+          },
+          "source": {
+            "description": "仅使用脱敏别名和已脱敏说明",
+            "pattern": "^(?!.*[0-9]{8}).*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "legId",
+          "externalId",
+          "externalVersion",
+          "ledgerKey",
+          "channel",
+          "network",
+          "currency",
+          "amount",
+          "reference",
+          "proof",
+          "source",
+          "recipientId",
+          "recipientVersion",
+          "revealId"
+        ],
+        "type": "object"
+      },
+      "MovementPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MovementItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "nextCursor",
+          "items"
+        ],
+        "type": "object"
+      },
+      "MovementPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "canSubmit": {
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/BookEntry"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/MovementView"
+            },
+            "type": "array"
+          },
+          "marketRate": {
+            "type": "string"
+          },
+          "netAfter": {
+            "type": "string"
+          },
+          "netBefore": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string"
+          },
+          "rate": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "thresholdBps": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "operationId",
+          "kind",
+          "party",
+          "canSubmit",
+          "snapshot",
+          "warnings",
+          "legs",
+          "entries",
+          "netBefore",
+          "netAfter",
+          "rate",
+          "marketRate",
+          "thresholdBps"
+        ],
+        "type": "object"
+      },
+      "MovementView": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "ledgerKey": {
+            "type": "string"
+          },
+          "legId": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string"
+          },
+          "recipientId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "legId",
+          "externalId",
+          "ledgerKey",
+          "channel",
+          "network",
+          "currency",
+          "amount",
+          "source",
+          "recipientId",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
       "Note": {
         "additionalProperties": false,
         "properties": {
@@ -2987,6 +3343,55 @@
         ],
         "type": "object"
       },
+      "PreviewMovement": {
+        "additionalProperties": false,
+        "properties": {
+          "broker": {
+            "$ref": "#/components/schemas/MovementBroker"
+          },
+          "fee": {
+            "$ref": "#/components/schemas/MovementFee"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/MovementLeg"
+            },
+            "type": "array"
+          },
+          "memo": {
+            "description": "仅使用脱敏别名和已脱敏说明",
+            "pattern": "^(?!.*[0-9]{8}).*$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "party": {
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "仅使用脱敏别名和已脱敏说明",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^(?!.*[0-9]{8}).*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "kind",
+          "party",
+          "legs",
+          "memo",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Receipt": {
         "additionalProperties": false,
         "properties": {
@@ -3000,6 +3405,9 @@
               },
               {
                 "$ref": "#/components/schemas/Obligation"
+              },
+              {
+                "$ref": "#/components/schemas/MovementCurrent"
               }
             ]
           },
@@ -3378,6 +3786,60 @@
           "missing",
           "differences",
           "unexplained"
+        ],
+        "type": "object"
+      },
+      "RegisterMovement": {
+        "additionalProperties": false,
+        "properties": {
+          "broker": {
+            "$ref": "#/components/schemas/MovementBroker"
+          },
+          "fee": {
+            "$ref": "#/components/schemas/MovementFee"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/MovementLeg"
+            },
+            "type": "array"
+          },
+          "memo": {
+            "description": "仅使用脱敏别名和已脱敏说明",
+            "pattern": "^(?!.*[0-9]{8}).*$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "party": {
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "仅使用脱敏别名和已脱敏说明",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^(?!.*[0-9]{8}).*$",
+            "type": "string"
+          },
+          "snapshot": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "kind",
+          "party",
+          "legs",
+          "memo",
+          "reason",
+          "snapshot"
         ],
         "type": "object"
       },
@@ -5519,6 +5981,7 @@
         "x-required-grant": "CASH_READ"
       },
       "post": {
+        "deprecated": true,
         "operationId": "submitCashEvent",
         "parameters": [
           {
@@ -5577,8 +6040,8 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "登记已核实的收付事实",
-        "x-required-grant": "CASH_READ + CASH_REGISTER"
+        "summary": "仅重放升级前已提交的历史收付，新增登记使用 /movements，旧路径新单返回 422 MOVEMENT_REQUIRED",
+        "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ + CASH_REGISTER"
       }
     },
     "/ops/v1/catalogue": {
@@ -6799,6 +7262,245 @@
         "x-required-grant": "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + JOURNAL_READ"
       }
     },
+    "/ops/v1/movements": {
+      "get": {
+        "operationId": "readMovementPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "party",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovementPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "已登记资金动作，按操作、客户、日期和币种过滤",
+        "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ"
+      },
+      "post": {
+        "operationId": "submitRegisterMovement",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterMovement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "按原预览提交完整动作。所有腿同成同败，登记不会发出转账",
+        "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"
+      }
+    },
+    "/ops/v1/movements/preview": {
+      "post": {
+        "operationId": "submitPreviewMovement",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewMovement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovementPreview"
+                }
+              }
+            },
+            "description": "仅返回试算，不生成登记、凭证或申请回执"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "核对已发生的收付与凭据，预览全部分录、净额与警告，不占用申请号",
+        "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"
+      }
+    },
     "/ops/v1/obligations/{id}": {
       "get": {
         "operationId": "readObligation",
@@ -7765,7 +8467,7 @@
           }
         },
         "summary": "按核实的冲回证据追加冲正",
-        "x-required-grant": "CASH_READ + CASH_REVERSE"
+        "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ + JOURNAL_READ + CASH_REVERSE + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS"
       }
     },
     "/ops/v1/risk": {

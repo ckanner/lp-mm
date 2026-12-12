@@ -1,4 +1,5 @@
 import * as w from "@lpmm/contracts/books";
+import { label } from "@lpmm/contracts/movements";
 import { changed, read, requireShape, reversal } from "@lpmm/contracts/operations";
 import type { Access } from "@lpmm/session/identity";
 import { bookAccess, canReverse, checkJournal, type Filters } from "./books";
@@ -16,13 +17,16 @@ export type ExportCommand = {
   asOf: string;
 };
 export type Download = { name: string; blob: Blob };
+export function correctionPermission(access: Access) {
+  return canReverse(access) && access.profile.grants.includes("REGISTRY_READ");
+}
 export function eligible(access: Access, row: w.Journal) {
-  return canReverse(access) && access.profile.grants.includes("REGISTRY_READ") && row.reversible;
+  return correctionPermission(access) && row.reversible;
 }
 export function prepareCorrection(access: Access, operationId: string, command: Correction) {
   const row = w.journal(command.row);
   checkJournal(row, access);
-  requireShape(eligible(access, row));
+  requireShape(eligible(access, row) && label(command.input.proof) && label(command.input.reason));
   const request = reversal({
     ...command.input,
     operationId,
@@ -40,6 +44,7 @@ export function prepareCorrection(access: Access, operationId: string, command: 
 export function verifyCorrection(body: string, command?: Correction) {
   const result = read(w.movementReceipt, body),
     { journal, current, audit } = result;
+  requireShape(label(audit.reason));
   requireShape(audit.kind === "CASH_REVERSE" && audit.section === "cash" && audit.version === "2");
   requireShape(/^J-CASH-[1-9]\d{0,18}$/.test(audit.resourceId));
   if (command)
@@ -57,7 +62,9 @@ export function verifyCorrection(body: string, command?: Correction) {
   } else requireShape(!!journal && audit.oldValue === journal.amount && audit.newValue === "0");
   if (journal) {
     requireShape(
-      journal.operationId === result.operationId &&
+      label(journal.proof) &&
+        label(journal.reason) &&
+        journal.operationId === result.operationId &&
         journal.actor === audit.actor &&
         journal.reverses === audit.resourceId &&
         journal.id !== journal.reverses,

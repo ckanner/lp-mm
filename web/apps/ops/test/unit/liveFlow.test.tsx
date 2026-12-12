@@ -1,3 +1,4 @@
+import { pending } from "@lpmm/session/pending";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
@@ -13,7 +14,7 @@ import {
 } from "../../../../test/opsBusiness";
 import { receipt } from "../../../../test/opsReceipts";
 import Operations from "../../src/live/Operations";
-import { operator, reply } from "../operator";
+import { operator, policyContext, reply } from "../operator";
 
 afterEach(() => sessionStorage.clear());
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -32,44 +33,46 @@ function writes(client: ReturnType<typeof operator>) {
   );
 }
 
-test("资金登记只接受原金额、原精度和已核实凭据，冲正追加反向凭证且不得再冲", async () => {
-  const client = operator({ grants: ["CASH_READ", "CASH_REGISTER", "CASH_REVERSE"] }),
+const reversalGrants = [
+  ...wide,
+  "OPS_CONTEXT",
+  "REGISTRY_READ",
+  "JOURNAL_READ",
+  "CASH_READ",
+  "CASH_REVERSE",
+];
+test("资金登记只接受新版路径，原页只读历史，冲正追加反向凭证且不得再冲", async () => {
+  const client = operator({ grants: reversalGrants }),
     user = userEvent.setup();
-  client.request.mockResolvedValueOnce(reply(unbooked));
-  booked(client, "record");
-  client.request.mockResolvedValueOnce(reply(sample.cashPage));
+  client.request
+    .mockResolvedValueOnce(reply(policyContext))
+    .mockResolvedValueOnce(reply(sample.cashPage));
   booked(client, "reverse");
   client.request.mockResolvedValueOnce(reply(reversed));
   render(<Operations access={client} />);
-  await screen.findByLabelText("核对凭据编号");
-  type("操作原因", reason);
-  type("核对金额 · USDT", "7009.000");
-  type("核对凭据编号", "bank/12.3:in");
-  expect(screen.getByRole("alert")).toHaveTextContent("金额或精度");
-  expect(button("复核登记")).toBeDisabled();
-  type("核对金额 · USDT", "7009");
-  type("核对凭据编号", "other");
-  expect(button("复核登记")).toBeDisabled();
-  type("核对凭据编号", "bank/12.3:in");
-  await user.click(button("复核登记"));
-  expect(writes(client)).toHaveLength(0);
-  await user.click(button("确认登记"));
   await screen.findByLabelText("核对冲回凭据编号");
+  expect(screen.queryByText("复核登记")).not.toBeInTheDocument();
   await user.click(screen.getByText(/登记凭证.*J-CASH-83/));
   expect(screen.getByText("UNCLAIMED")).toBeVisible();
   type("操作原因", reason);
   type("核对冲回凭据编号", "bank/12.3:in");
   expect(button("复核冲正")).toBeDisabled();
   type("核对冲回凭据编号", "COR-44");
+  type("操作原因", "9".repeat(8));
+  expect(button("复核冲正")).toBeDisabled();
+  type("操作原因", reason);
   await user.click(button("复核冲正"));
+  expect(screen.getByText("原借方").nextElementSibling).toHaveTextContent("BANK-HK");
+  expect(screen.getByText("原贷方").nextElementSibling).toHaveTextContent("UNCLAIMED");
+  expect(screen.getByText("冲正借方").nextElementSibling).toHaveTextContent("UNCLAIMED");
+  expect(screen.getByText("冲正贷方").nextElementSibling).toHaveTextContent("BANK-HK");
+  expect(screen.getByText("原金额").nextElementSibling).toHaveTextContent("7,009.00 USDT");
+  expect(writes(client)).toHaveLength(0);
   await user.click(button("确认冲正"));
   expect(await screen.findByText(/原记录已冲正/)).toBeVisible();
   expect(screen.queryByLabelText("核对冲回凭据编号")).toBeNull();
   expect(screen.getByText(/反向凭证.*J-CASH-84/)).toBeVisible();
-  expect(writes(client)).toEqual([
-    ["/cash-events", { ...sample.cashEvent, operationId: id, reason }],
-    ["/reversals", { ...sample.reversal, operationId: id, reason }],
-  ]);
+  expect(writes(client)).toEqual([["/reversals", { ...sample.reversal, operationId: id, reason }]]);
   expect(sessionStorage.length).toBe(0);
 });
 test("收付只读可逐笔查看交付和来款，选中项切换与空页不保留旧记录", async () => {
@@ -272,6 +275,11 @@ test("订单直接查看履约，核销须有同版策略、现金版本及未�
   }
   type(label, "4009.00");
   await user.click(button("复核核销"));
+  expect(screen.getByText("客户机构").nextElementSibling).toHaveTextContent("CP-011");
+  expect(screen.getByText("来源流水").nextElementSibling).toHaveTextContent("IN-882");
+  expect(screen.getByText("核销方向").nextElementSibling).toHaveTextContent("收款");
+  expect(screen.getByText("分配额").nextElementSibling).toHaveTextContent("4,009.00 USDT");
+  expect(writes(client)).toHaveLength(0);
   await user.click(button("确认核销"));
   await screen.findByText(/待交付.*版本 4/);
   expect(screen.queryByLabelText(label)).toBeNull();
@@ -286,6 +294,42 @@ test("订单直接查看履约，核销须有同版策略、现金版本及未�
   expect(screen.getByText("核实预存")).toBeVisible();
   expect(screen.getByLabelText("机构编号")).toHaveValue("CP-011");
 });
+test("交付核销复核展示所属机构、原付款流水和交付方向，返回修改不触发写入", async () => {
+  const client = operator({ grants: ["SETTLEMENT_READ", "SETTLEMENT_ALLOCATE"] }),
+    user = userEvent.setup();
+  const out = {
+    ...sample.obligation.sources[0],
+    id: "OUT-5",
+    direction: "OUT",
+    journal: "J-CASH-5",
+    amount: "0.1",
+    remaining: "0.1",
+    maximum: "0.1",
+    asset: "BTC",
+    scale: 8,
+  };
+  client.request
+    .mockResolvedValueOnce(reply({ ...allocatedBook, sources: [out] }))
+    .mockResolvedValueOnce(reply(sample.capacity));
+  render(<Operations access={client} />);
+  await user.click(button("履约核销"));
+  type("履约单号", "S-5816");
+  await user.click(button("查询履约单号"));
+  await screen.findByLabelText("本次核销金额 · BTC");
+  type("本次核销金额 · BTC", "0.08");
+  type("操作原因", reason);
+  await user.click(button("复核核销"));
+  for (const [key, expected] of [
+    ["客户机构", "CP-011"],
+    ["核销方向", "交付"],
+    ["来源流水", "OUT-5"],
+    ["分配额", "0.08 BTC"],
+  ] as const)
+    expect(screen.getByText(key).nextElementSibling).toHaveTextContent(expected);
+  await user.click(button("返回修改"));
+  expect(writes(client)).toHaveLength(0);
+});
+
 test("能力按返回币种显示，版本不一致、待复核或已结清不开放核销", async () => {
   const client = operator({ grants: ["SETTLEMENT_READ", "SETTLEMENT_ALLOCATE"] }),
     user = userEvent.setup();
@@ -341,4 +385,49 @@ test("能力按返回币种显示，版本不一致、待复核或已结清不�
   }
   expect(screen.getByText(/暂无可见的收付凭证/)).toBeVisible();
   expect(writes(client)).toHaveLength(0);
+});
+
+test("历史冲正缺任意一项授权不可操作，重挂也不回查或泄漏原操作号", async () => {
+  for (const missing of reversalGrants) {
+    const access = operator({ grants: reversalGrants.filter((x) => x !== missing) });
+    access.request.mockImplementation(async (path) =>
+      reply(path === "/context" ? policyContext : sample.cashPage),
+    );
+    if (missing !== "CASH_READ") {
+      const view = render(<Operations access={access} />);
+      await screen.findByText(/已核实收付/);
+      expect(screen.queryByText("复核冲正")).toBeNull();
+      view.unmount();
+    }
+    const store = pending(access.profile, "operations");
+    store.reserve("undo-original", "cash-reversal");
+    const preview = render(<Operations access={access} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("原操作授权已失效");
+    expect(screen.queryByText(/undo-original/)).toBeNull();
+    expect(screen.queryByText("查询原操作")).toBeNull();
+    expect(store.read()?.operationId).toBe("undo-original");
+    preview.unmount();
+    sessionStorage.clear();
+  }
+});
+test("旧登记仅查询原号，不重开登记；撤权后不再展示原号和查询按钮", async () => {
+  const access = operator({ grants: ["CASH_READ", "CASH_REGISTER"] });
+  const store = pending(access.profile, "operations");
+  store.reserve("legacy-id", "cash");
+  access.request.mockResolvedValueOnce(
+    reply({ code: "MOVEMENT_REQUIRED", requestId: "ask-1" }, 422),
+  );
+  const view = render(<Operations access={access} />);
+  fireEvent.click(button("查询原操作"));
+  expect(await screen.findByText(/旧登记已关闭/)).toBeVisible();
+  expect(store.read()?.operationId).toBe("legacy-id");
+  expect(access.request.mock.calls).toEqual([
+    ["/operations/legacy-id", { signal: expect.any(AbortSignal) }],
+  ]);
+  view.rerender(
+    <Operations access={operator({ grants: ["CASH_READ"], authorizationVersion: "4" })} />,
+  );
+  expect(screen.queryByText(/legacy-id/)).toBeNull();
+  expect(screen.queryByText("查询原操作")).toBeNull();
+  expect(store.read()?.operationId).toBe("legacy-id");
 });

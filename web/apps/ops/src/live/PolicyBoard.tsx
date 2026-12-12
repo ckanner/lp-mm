@@ -304,7 +304,12 @@ function ActivePairs({ rows, desk }: Rows<ReturnType<typeof w.activePairs>["item
           />
           {row.legs.map((leg) => (
             <p key={leg.instrument}>
-              <b>{leg.instrument}</b>　{leg.venues.join("、") || "无可用场所"}　
+              <b>{leg.instrument}</b>
+              {"　"}
+              {leg.venues.join("、") || (
+                <span data-warn="true">该腿无可用场所，币对敞口无法对冲</span>
+              )}
+              {"　"}
               <span data-warn={leg.blocked}>{leg.blocked ? "受阻" : "可用"}</span>
             </p>
           ))}

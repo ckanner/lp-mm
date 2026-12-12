@@ -5,6 +5,7 @@ import { BankResult, watchPrivacy } from "./BankResult";
 import { downloadOnce } from "./bookActions";
 import { useCalendar } from "./business";
 import { Emergency } from "./Emergency";
+import { checked, type Payment } from "./movements";
 import {
   destination,
   groups,
@@ -20,7 +21,7 @@ import {
 import { PendingWrite } from "./Remote";
 import { Workbench } from "./Workbench";
 import "@lpmm/operations/cash.css";
-import { type Command, type Outcome, transactions } from "./transactions";
+import { type Command, canInspect, type Outcome, transactions } from "./transactions";
 import "@lpmm/operations/operations.css";
 import "./operations.css";
 
@@ -103,6 +104,7 @@ function Workspace({ access }: { access: Access }) {
       if (controller.signal.aborted) return;
       if (outcome.kind === "saved" && outcome.disclosure && privacy.current !== opened) {
         delete outcome.disclosure;
+        delete outcome.payment;
         outcome.message = "窗口已切离，原号已隐藏。请重新核对后申请查看。";
       }
       select(
@@ -140,8 +142,20 @@ function Workspace({ access }: { access: Access }) {
         </p>
       </main>
     );
-  if (result && result.kind !== "unknown" && result.disclosure)
-    return <BankResult value={result.disclosure} close={() => update(undefined)} />;
+  if (result && result.kind !== "unknown" && result.disclosure) {
+    const { payment } = result;
+    return (
+      <BankResult
+        value={result.disclosure}
+        close={() => update(undefined)}
+        payment={payment}
+        accept={() => {
+          update(undefined);
+          select({ ...checked(selection), payment });
+        }}
+      />
+    );
+  }
   const pending = result?.kind === "unknown";
   const active = selection?.place ?? (pending ? undefined : routes[0]);
   function visit(place: Place, target = "", origin?: Origin) {
@@ -189,13 +203,20 @@ function Workspace({ access }: { access: Access }) {
         {pending && (
           <section className="ops-pending">
             <h1>操作结果待核实</h1>
-            <p>请查询原操作。确认前可查阅其他页面，不能再次提交或手工解除资金占用。</p>
-            <div className="ops-progress" role="status">
-              <strong>原操作号　{result.pointer.operationId}</strong>
-              <button className="ops-secondary" type="button" onClick={() => run()}>
-                查询原操作
-              </button>
-            </div>
+            {result.note && <p>{result.note}</p>}
+            {canInspect(access, result.pointer) ? (
+              <>
+                <p>请查询原操作。确认前可查阅其他页面，不能再次提交或手工解除资金占用。</p>
+                <div className="ops-progress" role="status">
+                  <strong>原操作号　{result.pointer.operationId}</strong>
+                  <button className="ops-secondary" type="button" onClick={() => run()}>
+                    查询原操作
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p role="alert">原操作授权已失效，已保留待核实记录。请联系有权人员处理。</p>
+            )}
           </section>
         )}
         {result && !pending && (
@@ -228,6 +249,7 @@ function Workspace({ access }: { access: Access }) {
                   submit={run}
                   target={selection?.target ?? ""}
                   origin={selection?.origin}
+                  payment={selection?.payment}
                   routes={routes}
                   visit={visit}
                 />
@@ -246,6 +268,7 @@ function Page({
   submit,
   target,
   origin,
+  payment,
   routes,
   visit,
 }: {
@@ -253,6 +276,7 @@ function Page({
   active: Place;
   submit: (command: Command, id: string) => void;
   target: string;
+  payment: Payment | undefined;
   routes: Place[];
   origin: Origin | undefined;
   visit: (place: Place, target?: string, origin?: Origin) => void;
@@ -285,11 +309,12 @@ function Page({
         </aside>
       )}
       <Workbench
-        key={JSON.stringify([id, target, origin])}
+        key={JSON.stringify([id, target, origin, payment?.request.operationId])}
         active={active}
         desk={{
           access,
           target,
+          payment,
           submit,
           origin,
           open,

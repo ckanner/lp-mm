@@ -268,9 +268,9 @@ flowchart LR
 | BG06 | T39 | BG05 | B+F | 1.5～2.5 | 体检红项与定位 | CHK-01～03、CHK-06 | OB09，七类缺失逐项注入，检查不改配置 | 待复核 |
 | BG07 | T39 | BG04、BG06 | F+B | 1～2 | 五类黄项、五条向导 | CHK-04～05 | 过期与缺项逐个复现，黄项不充当红项 | 待复核 |
 | BG08 | T40 | BG01、BG03 | A+F | 0.5～1 | 流水筛选、追踪、逐项冲正 | JRN-01～06、JRN-08 | OB05 先验冲正夹具、OB06，重复冲正和成交冲正失败，逐币配平 | 待复核 |
-| BG09 | T40 | BG04、BG08 | A+F | 1～2 | 入金、出金和外部凭据去重 | WDR-01～06、DEP-01～04 | OB01、OB03、OB04，换号换入口仍不能重复记账 | 开发中 |
-| BG10 | T40 | BG09 | A+F | 1～2 | 划转、换汇、回补与经纪商了结 | TRF-01～05、STL-01、STL-07 | 实测 OB05、自有白名单与跨入口去重，逐币配平，未签了结禁入真账 | 开发中 |
-| BG11 | T63 | BG09 | F+A | 1～1.5 | 客户结算、待结账龄、余额、手续费及导出 | STL-02～06、BAL-01～05、BAL-08 | OB02，分次收付、先付、反向及冲回，净额与准入独立核验 | 开发中 |
+| BG09 | T40 | BG04、BG08 | A+F | 1～2 | 入金、出金和外部凭据去重 | WDR-01～06、DEP-01～04 | OB01、OB03、OB04，换号换入口仍不能重复记账 | 待复核 |
+| BG10 | T40 | BG09 | A+F | 1～2 | 划转、换汇、回补与经纪商了结 | TRF-01～05、STL-01、STL-07 | 实测 OB05、自有白名单与跨入口去重，逐币配平，未签了结禁入真账 | 待复核 |
+| BG11 | T63 | BG09 | F+A | 1～1.5 | 客户结算、待结账龄、余额、手续费及导出 | STL-02～06、BAL-01～05、BAL-08 | OB02，分次收付、先付、反向及冲回，净额与准入独立核验 | 待复核 |
 | BG12 | T40 | BG08 | A+F | 1.5～2 | 三层对账、逐单差异及解释事件 | RCN-01～07、RCN-09 | OB10，红黄分层，核实不改原差额，不补写分录 | 待复核 |
 | BG13 | T40 | BG03、BG12 | A+F | 1.5～2 | 银行余额日录与第三层比对 | RCN-08 | 缺数黄、超差红、多账户不得净抵，留每日证据 | 待复核 |
 | BG14 | T39 | BG01 | B+F | 1.5～2 | 手动健康快照、影响与安全诊断 | SYS-05～09 | OB13，断连恢复、来源脱敏、无自动刷新和运维按钮 | 待复核 |
@@ -450,13 +450,13 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
 | T38 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG03-04.md | [PR #25](https://github.com/ckanner/lp-mm/pull/25) 账户、字典与收款方合入，补齐原号切窗隐藏和真实账户权限。后台全路由复核待 BG15 |
 | T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG05-07.md | [PR #26](https://github.com/ckanner/lp-mm/pull/26) 合入规则与体检，调整持仓带立即重排未清持仓，保留原期限。待 BG15 与正式参数 |
-| T40 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG08-13.md | [流水和对账](./delivery/BG08-13.md) 已核逐币配平、账单截点、并发导出和冲正后重开差异。待资金登记与 BG15 |
+| T40 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG09-10.md | [PR #27](https://github.com/ckanner/lp-mm/pull/27) 已核对账和导出。[收付登记](./delivery/BG09-10.md) 覆盖同款防重、手续费与冲正。待 BG15 和经纪商了结回签。 |
 | T41 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T30-T63.md | [五角色联调](./delivery/T30-T63.md) 只读用户无核查写入口。外单查证由 PG19 回放，待真实场所验证 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [交收释放](./delivery/T10-T25.md)分笔收齐仍需交付，冲回恢复原占用、日用量不退 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
-| T63 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG08-13.md | [财务工作台](./delivery/BG08-13.md) 余额、待结账龄、费用与导出已联验，待 BG09 统一登记、OB02 及 B4 回签 |
+| T63 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG09-10.md | [双边核销](./delivery/BG09-10.md) 已在本地走通收取 3503.5 USDT 和交付 0.05 BTC。待 B4、ORDER-14 及大批历史回执验收。 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [批次重置](./delivery/T34-T64.md)回环验证只写一次，旧单仍保留占用。测试网未接通，禁止生产回退 |
 | T65 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Kraken 本地 V01～12，仍缺 C1、T43、T66 和独占账号 |

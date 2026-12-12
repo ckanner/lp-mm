@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
@@ -35,6 +36,9 @@ type opsRoute struct {
 }
 
 var consoleRoutes = []opsRoute{
+	{"GET", "/ops/v1/movements", "movements", "kind party currency from until limit cursor", "", "MovementPage"},
+	{"POST", "/ops/v1/movements/preview", "", "", "PreviewMovement", "MovementPreview"},
+	{"POST", "/ops/v1/movements", "", "", "RegisterMovement", "Receipt"},
 	{"GET", "/ops/v1/journals", "journals", "kind from until currency ledgerKey party referenceType reference limit cursor", "", "JournalPage"},
 	{"GET", "/ops/v1/journals/:id", "journal", "", "", "BookJournal"},
 	{"GET", "/ops/v1/balances", "balances", "tab! category currency party venue from until limit cursor", "", "BalancePage"},
@@ -237,7 +241,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		case "subaccount":
 			q.Subaccount = v
 		case "party", "operationId":
-			if route.resource == "recipients" || route.resource == "journals" || route.resource == "balances" {
+			if route.resource == "recipients" || route.resource == "journals" || route.resource == "balances" || route.resource == "movements" {
 				q.Party = v
 				continue
 			}
@@ -263,7 +267,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 			q.Cursor = v
 		case "limit":
 			n, err := strconv.ParseInt(v, 10, 32)
-			if err != nil || n < 1 || n > 200 || n > 100 && route.resource != "journals" && route.resource != "balances" || strconv.FormatInt(n, 10) != v {
+			if err != nil || n < 1 || n > 200 || n > 100 && route.resource != "journals" && route.resource != "balances" && route.resource != "movements" || strconv.FormatInt(n, 10) != v {
 				return ops.Request{}, id.ErrInvalid
 			}
 			q.Limit = int32(n)
@@ -294,6 +298,8 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 }
 func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) {
 	switch kind {
+	case "PreviewMovement", "RegisterMovement":
+		return decodeMovement(raw, kind == "PreviewMovement")
 	case "BalanceExport":
 		return decodeOps[ops.BalanceExport](raw)
 	case "BankEntry":
@@ -351,4 +357,22 @@ func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) 
 		return x, e
 	}
 	return nil, id.ErrInvalid
+}
+
+// Require every leg field, including intentionally empty strings (e.g. a
+// network on bank transfers). Round-trip the closed string-only record to
+// distinguish absent/null nested members from explicit empty values.
+func decodeMovement(raw []byte, preview bool) (ops.Command, error) {
+	x, e := decodeOps[movements.Command](raw)
+	if e != nil || x.PreviewOnly() != preview {
+		return nil, id.ErrInvalid
+	}
+	var before, after any
+	normalized, _ := json.Marshal(x)
+	_ = json.Unmarshal(raw, &before)
+	_ = json.Unmarshal(normalized, &after)
+	if !reflect.DeepEqual(before, after) {
+		return nil, id.ErrInvalid
+	}
+	return x, nil
 }

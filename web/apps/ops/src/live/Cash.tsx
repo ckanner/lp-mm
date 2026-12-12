@@ -1,12 +1,13 @@
+import { label } from "@lpmm/contracts/movements";
 import * as wire from "@lpmm/contracts/operations";
-import { matchesAmount, purposes } from "@lpmm/operations/ledger";
+import { purposes } from "@lpmm/operations/ledger";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
+import { correctionPermission } from "./bookActions";
 import { distinct, exact, Items, money } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Queue } from "./Remote";
-import { writable } from "./transactions";
 
 type Ledger = ReturnType<typeof wire.cashPage>;
 type Event = Ledger["sources"][number];
@@ -22,12 +23,15 @@ export function verifyLedger(ledger: Ledger, entity: string) {
     wire.requireShape(
       row.entity === entity && (row.direction === "OUT") === (row.purpose === "DELIVERY"),
     );
+    wire.requireShape(label(row.proof) && label(row.correction));
     const amount = exact(row.amount, row.scale);
     const lines = ledger.journal.filter((line) => line.source === row.id);
     const original = lines.find((line) => !line.reverses);
     wire.requireShape((original?.id ?? "") === row.related);
     wire.requireShape(lines.length <= 2);
     for (const line of lines) {
+      wire.requireShape(label(line.reason));
+      wire.requireShape(!!line.debit.trim() && !!line.credit.trim());
       wire.requireShape(row.asset === line.asset && exact(line.amount, row.scale) === amount);
       if (line.reverses) {
         wire.requireShape(!!original);
@@ -87,14 +91,11 @@ export function Cash({ desk }: { desk: Desk }) {
 }
 function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonly Journal[] }) {
   const { at } = useBusinessTime();
-  const [value, edit] = useState(""),
-    [proof, type] = useState("");
+  const [proof, type] = useState("");
   const reversal = entries.find((line) => !!line.reverses);
   const journal = entries.find((line) => !line.reverses);
   const complete = money(row.amount, row.asset);
-  const canRecord = !journal && writable(desk.access, "CASH_READ", "CASH_REGISTER");
-  const canCorrect =
-    journal && !reversal && row.correction && writable(desk.access, "CASH_READ", "CASH_REVERSE");
+  const canCorrect = journal && !reversal && row.correction && correctionPermission(desk.access);
   return (
     <>
       <div className="ops-heading">
@@ -144,73 +145,19 @@ function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonl
             ? "同一外部流水只能登记一次。"
             : "本笔尚未登记。"}
       </p>
-      {canRecord && (
-        <Confirm
-          title="登记"
-          canSubmit={matchesAmount(row, value) && proof === row.proof}
-          facts={[
-            ["流水", row.id],
-            ["账户", row.account],
-            ["机构", row.party],
-            ["用途", purposes[row.purpose]],
-            ["金额", complete],
-            ["证据", row.proof],
-          ]}
-          commit={(reason, operationId) =>
-            desk.submit(
-              {
-                kind: "record",
-                input: {
-                  reason,
-                  eventId: row.id,
-                  account: row.account,
-                  party: row.party,
-                  statement: row.statement,
-                  line: row.line,
-                  asset: row.asset,
-                  amount: row.amount,
-                  direction: row.direction,
-                  purpose: row.purpose,
-                  at: row.at,
-                  proof: row.proof,
-                },
-              },
-              operationId,
-            )
-          }
-        >
-          <label>
-            核对金额 · {row.asset}
-            <input
-              inputMode="decimal"
-              maxLength={39}
-              value={value}
-              onChange={(e) => edit(e.currentTarget.value)}
-            />
-          </label>
-          {value && !matchesAmount(row, value) && (
-            <p className="ops-hint" role="alert">
-              金额或精度与原始流水不符。
-            </p>
-          )}
-          <label>
-            核对凭据编号
-            <input
-              autoComplete="off"
-              maxLength={128}
-              value={proof}
-              onChange={(e) => type(e.currentTarget.value)}
-            />
-          </label>
-        </Confirm>
-      )}
       {canCorrect && (
         <Confirm
           title="冲正"
-          canSubmit={proof === row.correction}
+          checkReason={label}
+          canSubmit={label(proof) && proof === row.correction}
           facts={[
             ["原凭证", journal.id],
+            ["客户机构", row.party],
+            ["原借方", journal.debit],
+            ["原贷方", journal.credit],
             ["原金额", complete],
+            ["冲正借方", journal.credit],
+            ["冲正贷方", journal.debit],
             ["冲正依据", row.correction],
           ]}
           commit={(reason, operationId) =>
