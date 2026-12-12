@@ -6,6 +6,17 @@ import check_tracker as tracker
 
 
 class TrackerTest(unittest.TestCase):
+    def test_no_acceptance_queue_with_unsigned_inputs(self):
+        header = "## 7. 当前执行记录\n| T58 | 已复核 | 待验收 | Alice | PR | 界面 |\n"
+        keys = {"T01": "8", "T58": "65"}
+        rows = {"I8": "待实施", "I65": "待验收", "J65": "Alice", "K65": "PR"}
+        tasks = [{"id": "T58", "scenarios": [{"needs": ["T01"]}] * 2}]
+        for batch in ("分批", "同批"):
+            with patch.object(tracker.Path, "read_text", return_value=header), self.assertRaisesRegex(ValueError, "前置 T01"):
+                tracker.verify_progress(rows, keys, tasks, batch)
+            with patch.object(tracker.Path, "read_text", return_value=header.replace("已复核", "待复核")), self.assertRaisesRegex(ValueError, "尚未通过本地复核"):
+                tracker.verify_progress(rows, keys, tasks, batch)
+
     def test_incomplete_signoff(self):
         source = "## 7. 当前执行记录\n| T02 | 已复核 | 已验收 | Alice Wong | PR | 测试 |\n"
         rows = {"I8": "待实施", "I9": "已验收", "J9": "Alice Wong", "K9": "PR",

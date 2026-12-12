@@ -21,3 +21,13 @@ test("运营入口切换两类交收凭据，始终只读", async () => {
   expect(screen.queryByText("询价工作台")).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });
+test("运营只读入口拦截平台和未授权角色", async () => {
+  const { Review } = await import("../../src/main");
+  const { render } = await import("@testing-library/react");
+  document.body.innerHTML = "";
+  const view = render(<Review assignedRole="dealer" />);
+  expect(view.container).toHaveTextContent("无权访问内网运营");
+  expect(screen.queryByText("远岸投资")).toBeNull();
+  view.rerender(<Review assignedRole={null} />);
+  expect(screen.queryByRole("button")).toBeNull();
+});

@@ -1,0 +1,178 @@
+.orders-grid {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.78fr) minmax(320px, 1fr);
+  gap: 16px;
+}
+.order-filters,
+.order-lookup {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.order-filters {
+  margin-bottom: 18px;
+}
+.orders form label {
+  display: grid;
+  gap: 5px;
+  color: var(--text);
+  font-size: 13px;
+  min-width: 0;
+  flex: 1;
+}
+.orders form input,
+.orders form select {
+  margin: 0;
+  border: 1px solid #8399a7;
+  background: #fff;
+  color: var(--ink);
+  padding: 0 10px;
+  min-height: 44px;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  border-radius: 6px;
+}
+.order-lookup {
+  width: min(100%, 460px);
+}
+.orders .order-filters label {
+  flex: 1 1 110px;
+}
+.orders .order-filters label:has([type="date"]) {
+  flex-basis: 150px;
+}
+.orders form .primary,
+.orders form .secondary {
+  width: auto;
+  min-height: 44px;
+  padding-block: 10px;
+}
+.archive-message {
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  background: #fff;
+  border-left: 3px solid var(--action);
+}
+.order-table {
+  table-layout: fixed;
+}
+.order-table th:where(:first-child),
+.order-table td:where(:first-child) {
+  text-align: left;
+}
+.order-table th {
+  padding-block: 12px;
+}
+.order-table td {
+  height: 80px;
+  padding-block: 8px;
+}
+.order-table time {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.order-table button {
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--action);
+  padding: 4px 0;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.order-table .tag {
+  display: inline-block;
+  margin-bottom: 4px;
+}
+.order-table td b {
+  font-size: 16px;
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.pagination span {
+  margin-right: auto;
+}
+.pagination button {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  color: var(--action);
+}
+.pagination button:hover:enabled {
+  background: var(--wash);
+}
+.archive-empty {
+  text-align: center;
+  padding: 64px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.confirmation .facts {
+  font-size: 14px;
+}
+.confirmation .facts > div {
+  padding-block: 12px;
+}
+.confirmation .facts dd {
+  max-width: 100%;
+}
+.orders .confirmation .primary {
+  margin-top: 20px;
+}
+@media (max-width: 960px) {
+  .orders-grid {
+    grid-template-columns: 1fr;
+  }
+  .order-lookup {
+    width: min(100%, 410px);
+  }
+}
+@media (max-width: 600px) {
+  .order-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .orders .order-filters label:first-child {
+    grid-column: 1 / -1;
+  }
+  .orders form input {
+    width: 100%;
+    padding-inline: 6px;
+  }
+  .order-lookup {
+    width: 100%;
+  }
+  .order-table td,
+  .order-table td b,
+  .order-table th,
+  .order-table time {
+    font-size: 12px;
+  }
+  .order-table td b {
+    display: block;
+  }
+  .order-table .amount-text span {
+    display: block;
+    line-height: 1.4;
+  }
+  .pagination {
+    font-size: 13px;
+  }
+  .pagination button {
+    padding: 6px 10px;
+  }
+  .order-table td {
+    height: 74px;
+  }
+}

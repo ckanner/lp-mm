@@ -5,11 +5,12 @@ import { expect, test, vi } from "vitest";
 test("交易入口只读，切换询价时完整替换方向、主体和币种", async () => {
   const fetch = vi.spyOn(globalThis, "fetch");
   const user = userEvent.setup();
+  window.history.replaceState({}, "", "/?sample=readonly");
   document.body.innerHTML = '<div id="root"></div>';
   await act(async () => {
     await import("../../src/main");
   });
-  expect(screen.getByRole("heading", { name: "询价工作台" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "询价工作台" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "澄海资本" })).toBeVisible();
   expect(screen.getByText("7,009.00 USDT")).toBeVisible();
   await user.click(screen.getByRole("button", { name: /南湾资产/ }));

@@ -370,7 +370,11 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T01 | 已复核 | 待验收 | Codex | docs/delivery/T01.md | [范围与复算](./delivery/T01.md)保留回签项。已定三家现货，先测币安，[测试网账号](./delivery/C1.md)、币对及首发批次待定 |
 | T02 | 已复核 | 已验收 | Codex 工程组 | docs/delivery/T02.md | [PR #3 技术验收](./delivery/T02.md)通过。独立复核代理于 2026-12-12 在干净副本复跑 cea7e5d |
 | T03 | 已复核 | 待评审 | Codex 工程组 | docs/delivery/T03.md | [消息与金额](./delivery/T03.md)已通过 [PR #4](https://github.com/ckanner/lp-mm/pull/4) 独立复核、77 条跨端样例及 CI。正式范围随 T01 复核 |
-| T04 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [事务与主库](./delivery/T04-T06.md)完成两会话争额、并发冲正、原子回滚和本机强停恢复 |
-| T05 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [模拟场所](./delivery/T04-T06.md)已修复拆分精度及 IOC 插队问题。测试网待 C1 |
-| T06 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [首笔回放](./delivery/T04-T06.md)验证争额、进程被杀、两次查空、迟到全成和撤余。仅单腿、固定授信及零费率 |
-| T58 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T01.md | 先准备走查与金额正反例。截图、金额反算和同一报价的成交次数待 A1、B13 |
+| T04 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [双连接争额、冲正与 WAL 恢复](./delivery/T04-T06.md)通过 [PR #6](https://github.com/ckanner/lp-mm/pull/6) |
+| T05 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [模拟场所](./delivery/T04-T06.md)修复极小量及暂停期插队，独立重放确认，场所权限待 C1 |
+| T06 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [三段回放](./delivery/T04-T06.md)含杀发送进程及两种终态，原号仅写出一次。单腿、固定授信、零费率 |
+| T29 | 待复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口和金额组件](./delivery/T58.md)完成六种宽度、键盘、角色样例与分包检查 |
+| T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
+| T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
+| T58 | 待复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [本地入口与截图](./delivery/T58.md)可走查。待 T01、A1、B13 补参考图及金额、重复成交规则 |
+| T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |

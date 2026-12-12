@@ -1,0 +1,704 @@
+.terminal {
+  --muted: #536b7d;
+  --soft: #f4f8fa;
+  --pending: #794509;
+  --pending-bg: #fff3df;
+  --sell: #a04125;
+  --sell-bg: #fdf2ed;
+  --gap: 18px;
+  width: min(1352px, 94%);
+  margin: 0 auto 48px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.terminal.customer {
+  max-width: 1120px;
+}
+.terminal h1 {
+  font-size: 26px;
+  line-height: 1.4;
+  margin: 4px 0 0;
+  letter-spacing: 0;
+}
+.terminal button {
+  border: 0;
+  background: none;
+  font-weight: 600;
+  min-height: 44px;
+  border-radius: 6px;
+}
+.terminal button:where(:disabled) {
+  background: #e8eff2;
+  color: #536b7d;
+  cursor: not-allowed;
+}
+.terminal button:where(:enabled:active) {
+  transform: translateY(1px);
+}
+.terminal select {
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  min-height: 44px;
+  border: 1px solid #8399a7;
+  border-radius: 6px;
+  padding: 0 12px;
+  margin-left: 10px;
+}
+.terminal .primary,
+.terminal .secondary {
+  display: block;
+  width: 100%;
+  padding: 11px 14px;
+}
+.terminal .primary:where(:enabled) {
+  color: #fff;
+  background: var(--action);
+}
+:where(.terminal) .primary:where(:enabled):hover {
+  background: #004e40;
+}
+.terminal .secondary {
+  color: var(--action);
+  background: #fff;
+  border: 1px solid #83a59e;
+}
+.terminal .secondary:where(:hover) {
+  background: var(--wash);
+}
+.trade-title,
+.trade-heading,
+.identity,
+.flow :where(button) > span,
+.source-line,
+.ticket-lines div,
+.ticket-price,
+.quote-line,
+.select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.trade-title {
+  gap: 12px;
+  min-height: 112px;
+  padding: 22px 0;
+  font-size: 14px;
+  color: var(--text);
+}
+.trade-title h1 {
+  color: var(--ink);
+}
+.identity {
+  padding: 10px 0;
+  gap: 12px;
+}
+.identity strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.identity span:where(:last-child) {
+  padding-left: 12px;
+  border-left: 1px solid #a5b9c5;
+}
+.eyebrow {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.dealer-grid,
+.client-grid {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+.dealer-grid {
+  grid-template-columns: minmax(224px, 22fr) minmax(372px, 43fr) minmax(290px, 30fr);
+}
+.client-grid {
+  grid-template-columns: minmax(0, 1.7fr) minmax(318px, 1fr);
+  gap: 20px;
+  --gap: 24px;
+}
+.trade-panel,
+.recent {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 2px 4px #102b3e04;
+  min-width: 0;
+}
+.trade-panel {
+  padding: var(--gap);
+}
+.trade-panel h2,
+.recent h2 {
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.trade-heading {
+  color: var(--muted);
+  font-size: 14px;
+  margin-bottom: 18px;
+}
+:where(.trade-heading) > .instrument {
+  font-size: 16px;
+  color: var(--ink);
+}
+.instrument {
+  white-space: nowrap;
+  font-weight: 650;
+}
+.instrument > span {
+  color: var(--muted);
+  font-weight: 500;
+}
+.terminal .tag {
+  font-size: 13px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: var(--soft);
+  color: #384f63;
+}
+.terminal [data-side="BUY"] {
+  --accent: var(--action);
+  --tint: var(--wash);
+}
+.terminal [data-side="SELL"] {
+  --accent: var(--sell);
+  --tint: var(--sell-bg);
+}
+.terminal .tag[data-side] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.trade-note {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin-top: 16px;
+}
+.flow ul {
+  padding: 0;
+  list-style: none;
+  margin: 0 calc(0px - var(--gap));
+  border-bottom: 1px solid var(--line);
+}
+.flow li {
+  border-top: 1px solid var(--line);
+}
+.flow button {
+  text-align: left;
+  width: 100%;
+  display: grid;
+  gap: 7px;
+  padding: 15px var(--gap);
+  border-radius: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.flow button:where(:hover) {
+  background: var(--soft);
+}
+.flow button:where([aria-pressed="true"]) {
+  background: #eef8f6;
+  box-shadow: inset 4px 0 var(--action);
+}
+.flow :where(button) b {
+  font-size: 16px;
+}
+.flow small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.flow .amount-text {
+  font-weight: 650;
+}
+.flow :where(.amount-text) > span {
+  font-size: 12px;
+}
+.source-line,
+.quote-line,
+.ticket-owner,
+.ticket-price,
+.select-row {
+  font-size: 14px;
+  color: var(--muted);
+}
+.source-line {
+  margin: -8px 0 14px;
+}
+.ladder {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: 14px;
+}
+.ladder th,
+.ladder td {
+  padding: 0 10px;
+  line-height: 1.45;
+}
+.ladder th {
+  font-size: 13px;
+  font-weight: 500;
+  padding-block: 8px;
+  background: var(--soft);
+  color: var(--text);
+}
+.ladder td {
+  height: 48px;
+  border-bottom: 1px solid #e6edf0;
+}
+.ladder :where(tr[aria-current="true"]) td {
+  background: #ebf4fb;
+}
+.ladder :where(tr[aria-current="true"]) td:where(:first-child) {
+  box-shadow: inset 3px 0 #24648c;
+}
+.book tbody[data-side="BUY"] {
+  --accent: var(--sell);
+  --tint: #fae5d9;
+}
+.book tbody[data-side="SELL"] {
+  --accent: var(--action);
+  --tint: #d3f1e6;
+  border-top: 8px solid #f1f5f7;
+}
+.book th:first-child,
+.book td:where(:first-child) {
+  text-align: center;
+  width: 19%;
+  padding: 0;
+}
+.book td:where(:last-child) {
+  position: relative;
+  isolation: isolate;
+}
+.book td i {
+  position: absolute;
+  right: 0;
+  inset-block: 9px;
+  z-index: -1;
+  background: var(--tint);
+}
+.book :where(td) b {
+  color: var(--accent);
+}
+.book button:where(:enabled) {
+  color: var(--accent);
+  font-size: 14px;
+  min-width: 56px;
+  padding: 0 10px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.book button:where(:hover:enabled) {
+  background: var(--tint);
+}
+.side-control {
+  min-width: 0;
+  border: none;
+  display: flex;
+  padding: 3px;
+  margin: 0;
+  gap: 2px;
+  background: #eef3f5;
+  border-radius: 8px;
+}
+.side-control button {
+  flex: 1;
+  min-width: 78px;
+  padding: 0 10px;
+  color: var(--muted);
+}
+.side-control button:where(:hover) {
+  background: white;
+}
+.side-control button:where([aria-pressed="true"]) {
+  background: var(--accent);
+  color: white;
+}
+.ticket-owner {
+  margin: -8px 0 14px;
+}
+.ticket .amount-field {
+  margin: 16px 0;
+}
+.ticket-lines {
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+.ticket-lines dt {
+  color: var(--muted);
+}
+.ticket-lines dd {
+  font-weight: 600;
+  max-width: 100%;
+  margin-left: auto;
+}
+.ticket-lines :where(.amount-text) > span {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.ticket-lines > div:where(:last-child) {
+  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+}
+.ticket-lines > :where(div:last-child) dd {
+  font-size: 16px;
+}
+.ticket-total {
+  margin: 16px 0;
+  background: #eff6f7;
+  padding: 14px 16px;
+  border-radius: 6px;
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.ticket-total > span {
+  color: var(--text);
+  font-size: 13px;
+}
+.ticket-total strong {
+  font-size: clamp(24px, 2.1vw, 30px);
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.ticket-total .amount-text > span {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.ticket-price b {
+  font-size: 17px;
+  color: var(--ink);
+}
+.ticket .secondary {
+  margin-top: 10px;
+}
+.quote-line {
+  padding: 10px 0;
+  border-block: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.depth-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 20px 0;
+  gap: 16px;
+}
+.depth-stats > div {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.depth-stats b {
+  color: var(--ink);
+  font-size: 20px;
+}
+.depth-stats .amount-text > span {
+  font-size: 14px;
+}
+.quotes td {
+  height: 64px;
+}
+.quotes button:enabled {
+  color: var(--action);
+  border: 1px solid var(--action);
+  background: white;
+  padding: 0 14px;
+}
+.quotes button:enabled:hover {
+  color: #fff;
+  background: var(--action);
+}
+.recent {
+  margin-top: 20px;
+  padding: 18px 24px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.recent strong {
+  color: var(--ink);
+}
+.waiting {
+  min-height: 248px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  color: var(--muted);
+  text-align: center;
+}
+.waiting h3 {
+  font-size: 17px;
+  color: var(--ink);
+}
+.warning {
+  background: var(--pending-bg);
+  color: var(--pending);
+  padding: 12px 14px;
+  border-radius: 6px;
+  margin: 14px 0;
+  font-size: 14px;
+}
+.result {
+  grid-column: span 2;
+  max-width: 648px;
+  width: 100%;
+  padding: 24px 32px;
+  justify-self: center;
+  margin: auto;
+}
+.result h2 {
+  font-size: 23px;
+  margin: 8px 0 12px;
+}
+.result .confirmed {
+  color: var(--action);
+}
+.result .facts > div {
+  padding: 10px 0;
+}
+.result .facts dd {
+  max-width: 100%;
+}
+.result > .primary,
+.result .actions {
+  margin-top: 20px;
+}
+.result .actions {
+  display: flex;
+  gap: 10px;
+}
+@media (max-width: 1160px) {
+  .terminal {
+    --gap: 14px;
+    width: 96%;
+  }
+  .dealer-grid {
+    gap: 12px;
+  }
+  .client-grid {
+    --gap: 18px;
+  }
+  .ladder td,
+  .ladder th {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 970px) {
+  .terminal {
+    --gap: 16px;
+    width: 94%;
+  }
+  .dealer-grid,
+  .client-grid {
+    grid-template-columns: minmax(0, 1.3fr) minmax(294px, 1fr);
+    gap: 12px;
+  }
+  .flow {
+    grid-column: 1 / -1;
+  }
+  .flow ul {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border: 0;
+    margin: 0;
+    gap: 8px;
+  }
+  .flow li {
+    border: none;
+  }
+  .flow button {
+    border: 1px solid var(--line);
+    padding: 10px 12px;
+    border-radius: 6px;
+    gap: 4px;
+  }
+  .flow button:where([aria-pressed="true"]) {
+    border-color: var(--action);
+  }
+  .flow .trade-heading {
+    margin-bottom: 10px;
+  }
+  .flow .trade-note {
+    margin-top: 8px;
+  }
+  .client-grid {
+    --gap: 14px;
+  }
+  .quotes button:enabled {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .terminal {
+    width: min(94%, 560px);
+    --gap: 14px;
+    margin-bottom: 28px;
+  }
+  .client-grid,
+  .dealer-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .trade-title {
+    min-height: auto;
+    padding: 16px 0;
+    gap: 8px;
+  }
+  .trade-title h1 {
+    font-size: 22px;
+  }
+  .trade-title label {
+    font-size: 13px;
+    display: grid;
+    gap: 4px;
+  }
+  .trade-title select {
+    margin-left: 0;
+  }
+  .identity {
+    gap: 8px;
+    padding: 0;
+    justify-content: start;
+    font-size: 13px;
+  }
+  .identity strong {
+    font-size: 14px;
+  }
+  .identity span:where(:last-child) {
+    padding-left: 8px;
+  }
+  .flow ul {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .flow button {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 8px 10px;
+  }
+  .flow :where(button) > span {
+    font-size: 13px;
+    gap: 4px;
+    flex-direction: column;
+    align-items: start;
+  }
+  .flow :where(button) b {
+    font-size: 14px;
+  }
+  .flow :where(button) > span:last-child {
+    align-items: end;
+  }
+  .flow .trade-note {
+    display: none;
+  }
+  .flow .tag {
+    font-size: 12px;
+    padding: 1px 5px;
+  }
+  .book td {
+    height: 45px;
+  }
+  .ladder {
+    font-size: 13px;
+  }
+  .ladder th {
+    font-size: 12px;
+  }
+  .ladder th,
+  .ladder td {
+    padding-inline: 4px;
+  }
+  .book button:where(:enabled) {
+    min-width: 42px;
+    padding-inline: 2px;
+    font-size: 13px;
+  }
+  .source-line {
+    font-size: 13px;
+  }
+  .quotes td {
+    height: 52px;
+  }
+  .quotes button:enabled {
+    padding-inline: 6px;
+  }
+  .depth-stats {
+    margin-block: 14px;
+  }
+  .depth-stats b {
+    font-size: 18px;
+  }
+  .trade-heading {
+    margin-bottom: 12px;
+  }
+  .trade-heading h2 {
+    font-size: 16px;
+  }
+  .client-depth .side-control button {
+    min-width: 68px;
+    padding: 0 6px;
+  }
+  .recent {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: 12px;
+    padding: 14px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .recent > *:nth-child(even) {
+    text-align: right;
+  }
+  .recent strong {
+    grid-column: 1 / -1;
+    text-align: right;
+  }
+  .waiting {
+    min-height: 130px;
+    padding: 24px 0;
+  }
+  .result {
+    grid-column: auto;
+    padding: 18px;
+  }
+  .result .facts {
+    font-size: 14px;
+  }
+  .result .actions {
+    flex-wrap: wrap;
+  }
+}
+.book tbody tr {
+  position: relative;
+}
+.book button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.book tbody tr:hover {
+  background: var(--soft);
+}

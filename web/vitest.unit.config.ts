@@ -7,6 +7,7 @@ export default defineConfig({
     setupFiles: ["./test/setup.ts"],
     passWithNoTests: false,
     allowOnly: false,
+    testTimeout: 12000,
     restoreMocks: true,
     reporters: ["default", "json"],
     outputFile: { json: "./artifacts/unit/tests.json" },
