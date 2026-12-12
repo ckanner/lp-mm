@@ -11,6 +11,7 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    "context": "DeskContext", "staff": "StaffPage", "staffChange": "StaffChange", "staffChanged": "Receipt", "auditLog": "AuditLog", "health": "HealthSnapshot",
     "catalogue": "Catalogue", "audit": "Audit", "batches": "BatchPage", "batch": "Batch",
     "cashPage": "CashPage", "capacity": "PartyCapacity", "obligation": "Obligation",
     "risk": "Risk", "trace": "Trace", "reviewCase": "ReviewCase", "users": "CustomerPage",
@@ -20,6 +21,10 @@ MODELS = {
     "allocated": "Receipt", "userChanged": "Receipt", "issue": "Failure",
 }
 READ = {
+    "DeskContext": ("读取业务时区和限额版本", "OPS_CONTEXT"),
+    "StaffPage": ("读取员工及其可管理状态", "OPS_CONTEXT + STAFF_READ + 法人全范围"),
+    "AuditLog": ("查看操作或配置变更记录", "OPS_CONTEXT + AUDIT_READ + 法人全范围"),
+    "HealthSnapshot": ("只读服务健康快照", "OPS_CONTEXT + HEALTH_READ"),
     "Catalogue": ("查询授权配置与最近一次修改", "CONFIG_READ"),
     "Audit": ("按本人操作号查变更", "原操作当前授权"),
     "Receipt": ("按本人操作号查已提交结果", "原操作当前授权"),
@@ -34,6 +39,7 @@ READ = {
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
 }
 WRITE = {
+    "StaffChange": ("变更已完成安全登记的员工", "OPS_CONTEXT + STAFF_ADMIN + STAFF_READ + 法人全范围"),
     "Change": ("更新当前授权的配置项", "CONFIG_READ + resourceId"),
     "UserChange": ("管理已线下绑定凭据的客户账号", "USER_ADMIN"),
     "CashEvent": ("登记已核实的收付事实", "CASH_READ + CASH_REGISTER"),
@@ -49,6 +55,10 @@ ERRORS = {
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
 ENUMS = {
+    "StaffMember.role": ["operator", "ops-reader", "dealer"],
+    "StaffChange.role": ["operator", "ops-reader", "dealer"],
+    "HealthCard.state": ["ONLINE", "OFFLINE", "UNKNOWN", "TIMEOUT", "DISCONNECTED"],
+    "LogEntry.result": ["SUCCESS", "DENIED", "FAILED"],
     "Customer.role": ["customer", "platform-reader"],
     "UserChange.role": ["customer", "platform-reader"],
     "CashEvent.direction": ["IN", "OUT"], "CashEvent.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"],
@@ -136,7 +146,7 @@ def schemas():
                          "properties": fields, "required": required}
         return result[model]
 
-    for name in sorted(blocks.keys() - {"Operator", "Request", "Query"}):
+    for name in sorted(blocks.keys() - {"Operator", "Request", "Query", "Signal", "sample", "Signals"}):
         build(name)
     return result
 
@@ -170,6 +180,12 @@ def routes():
                 prop = {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
             elif name == "cursor":
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
+            elif name == "scope":
+                prop = {"type": "string", "enum": ["operations", "configuration"]}
+            elif name in ("from", "until"):
+                prop = {"type": "string", "format": "date-time", "pattern": STAMP}
+            elif name == "resourceId":
+                prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
             elif name == "section":
                 prop = {"type": "string", "enum": ["parties", "settings", "prices", "risk", "pairs", "positions"]}
             parameters.append({"name": name, "in": "query", "required": arg.endswith("!"), "schema": prop})
@@ -231,6 +247,9 @@ def main():
     args = parser.parse_args()
     models = schemas()
     examples = json.loads(FIXTURES.read_text(), object_pairs_hook=unique)
+    more = json.loads(FIXTURES.with_name("operations-new.json").read_text(), object_pairs_hook=unique)
+    require(not more.keys() & examples.keys(), "shadowed console example")
+    examples.update(more)
     require(examples.keys() == MODELS.keys(), "browser fixture inventory changed")
     for key, model in MODELS.items():
         validate(models, examples[key], ref(model), key)

@@ -6,6 +6,7 @@
     "./Desk": "./src/Desk.tsx",
     "./theme.css": "./src/theme.css",
     "./Amount": "./src/Amount.tsx",
+    "./BusinessTime": "./src/BusinessTime.tsx",
     "./Clock": "./src/Clock.tsx",
     "./Access": "./src/Access.tsx",
     "./Exposure": "./src/Exposure.tsx"

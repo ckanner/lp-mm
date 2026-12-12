@@ -1,6 +1,6 @@
 import * as wire from "@lpmm/contracts/operations";
 import { matchesAmount, purposes } from "@lpmm/operations/ledger";
-import { utc } from "@lpmm/operations/queries";
+import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
 import { distinct, exact, Items, money } from "./Items";
@@ -41,6 +41,7 @@ export function verifyLedger(ledger: Ledger, entity: string) {
   }
 }
 export function Cash({ desk }: { desk: Desk }) {
+  const { at } = useBusinessTime();
   return (
     <Queue
       path="/cash-events"
@@ -52,7 +53,7 @@ export function Cash({ desk }: { desk: Desk }) {
       {(data) => (
         <>
           <p className="ops-muted live-stamp">
-            已核实收付　·　{utc(data.asOf)}　·　版本 {data.revision}
+            已核实收付　·　{at(data.asOf)}　·　版本 {data.revision}
           </p>
           <Items
             initial={desk.target}
@@ -85,6 +86,7 @@ export function Cash({ desk }: { desk: Desk }) {
   );
 }
 function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonly Journal[] }) {
+  const { at } = useBusinessTime();
   const [value, edit] = useState(""),
     [proof, type] = useState("");
   const reversal = entries.find((line) => !!line.reverses);
@@ -111,7 +113,7 @@ function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonl
           ["账户", row.account],
           ["对账单 / 明细", `${row.statement} / ${row.line}`],
           ["外部凭据", row.proof],
-          ["发生时间", utc(row.at)],
+          ["发生时间", at(row.at)],
         ]}
       />
       {entries.map((line) => (
@@ -129,7 +131,7 @@ function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonl
               ["操作号", line.operationId],
               ["操作人", line.actor],
               ["操作原因", line.reason],
-              ["记账时间", utc(line.at)],
+              ["记账时间", at(line.at)],
             ]}
           />
         </details>
@@ -154,24 +156,27 @@ function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonl
             ["金额", complete],
             ["证据", row.proof],
           ]}
-          commit={(reason) =>
-            desk.submit({
-              kind: "record",
-              input: {
-                reason,
-                eventId: row.id,
-                account: row.account,
-                party: row.party,
-                statement: row.statement,
-                line: row.line,
-                asset: row.asset,
-                amount: row.amount,
-                direction: row.direction,
-                purpose: row.purpose,
-                at: row.at,
-                proof: row.proof,
+          commit={(reason, operationId) =>
+            desk.submit(
+              {
+                kind: "record",
+                input: {
+                  reason,
+                  eventId: row.id,
+                  account: row.account,
+                  party: row.party,
+                  statement: row.statement,
+                  line: row.line,
+                  asset: row.asset,
+                  amount: row.amount,
+                  direction: row.direction,
+                  purpose: row.purpose,
+                  at: row.at,
+                  proof: row.proof,
+                },
               },
-            })
+              operationId,
+            )
           }
         >
           <label>
@@ -208,11 +213,14 @@ function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonl
             ["原金额", complete],
             ["冲正依据", row.correction],
           ]}
-          commit={(reason) =>
-            desk.submit({
-              kind: "reverse",
-              input: { reason, journalId: journal.id, expectedVersion: journal.version, proof },
-            })
+          commit={(reason, operationId) =>
+            desk.submit(
+              {
+                kind: "reverse",
+                input: { reason, journalId: journal.id, expectedVersion: journal.version, proof },
+              },
+              operationId,
+            )
           }
         >
           <p className="ops-notice" data-warn="true">

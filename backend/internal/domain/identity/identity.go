@@ -84,7 +84,8 @@ func cleanName(n string) bool {
 }
 func readGrant(g string) bool {
 	switch g {
-	case "CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS":
+	case "OPS_CONTEXT", "AUDIT_READ", "STAFF_READ", "HEALTH_READ", "HEALTH_DETAIL", "REGISTRY_READ", "BENEFICIARY_READ", "JOURNAL_READ", "BALANCE_READ", "CHECKS_READ",
+		"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS":
 		return true
 	}
 	return strings.HasPrefix(g, "LEDGER_") && ValidID(g[len("LEDGER_"):])

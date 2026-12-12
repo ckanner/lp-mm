@@ -205,3 +205,12 @@ if __name__ == "__main__":
     ]:
         probe(*case)
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestBinanceNetReconciliation")
+
+    for case in [
+        ('internal/adapters/postgres', 'ops_system.go', 'p.Grants = nil','p.Grants = []string{"RISK_READ"}', 'TestOpsStaffAudit'),
+        ('internal/adapters/postgres', 'ops_system.go', 'q.Resource == "staff" && (!s.Has("STAFF_READ") || !s.EntityWide())', 'false', 'TestOpsHealth'),
+        ('internal/gen/db', 'ops_system.sql.go', 'OR e.actor=$2', 'OR true', 'TestOpsStaffAudit'),
+        ('internal/gen/db', 'ops_system.sql.go', 'AND a.outcome<>\'ADMITTED\'', 'AND a.outcome=\'ADMITTED\'', 'TestOpsStaffAudit'),
+        ('internal/adapters/postgres', 'ops_system.go', 's.Has("HEALTH_DETAIL")','true', 'TestOpsHealth'),
+    ]:
+        probe(*case)

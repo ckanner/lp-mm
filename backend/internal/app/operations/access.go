@@ -78,6 +78,8 @@ func (r Request) Access() (id.Access, error) {
 	// the actual institution and asset scope from locked server-side records.
 	a := id.Access{Action: id.Configure}
 	switch c := r.Command.(type) {
+	case StaffChange:
+		a.Resource = "STAFF_ADMIN"
 	case UserChange:
 		a = id.Access{Action: id.UserAdmin, Account: c.Party, Resource: c.Principal}
 	case Change:

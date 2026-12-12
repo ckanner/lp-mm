@@ -6,7 +6,9 @@ import { type Pointer, pending } from "@lpmm/session/pending";
 import { units } from "@lpmm/ui/Amount";
 
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
+export type StaffMember = ReturnType<typeof wire.staffMember>;
 export type Command =
+  | { kind: "staff"; current: StaffMember; input: Input<typeof wire.staffChange> }
   | { kind: "user"; input: Input<typeof wire.userChange> }
   | { kind: "change"; section: Section; input: Input<typeof wire.change> }
   | { kind: "record"; input: Input<typeof wire.cashEvent> }
@@ -28,8 +30,13 @@ export type Outcome =
 export function authorized(access: Access, grant: string) {
   const { grants } = access.profile;
   if (!grants.includes(grant)) return false;
+  if (
+    ["STAFF_READ", "AUDIT_READ", "HEALTH_READ"].includes(grant) &&
+    !grants.includes("OPS_CONTEXT")
+  )
+    return false;
   return (
-    !["RISK_READ", "EXTERNAL_READ", "RECON_READ"].includes(grant) ||
+    !["RISK_READ", "EXTERNAL_READ", "RECON_READ", "STAFF_READ", "AUDIT_READ"].includes(grant) ||
     (grants.includes("OPS_ALL_PARTIES") && grants.includes("OPS_ALL_ACCOUNTS"))
   );
 }
@@ -43,9 +50,36 @@ export function managed(access: Access) {
     ? access.profile.accounts.filter((account) => !account.internal)
     : [];
 }
+export function canManageStaff(access: Access, row: StaffMember) {
+  return (
+    writable(access, "STAFF_READ", "STAFF_ADMIN") &&
+    row.editable &&
+    !row.tradingLead &&
+    row.principal !== access.profile.principal
+  );
+}
+function validStaffUpdate(access: Access, command: Extract<Command, { kind: "staff" }>) {
+  const { current, input } = command;
+  return (
+    canManageStaff(access, current) &&
+    input.principal === current.principal &&
+    input.expectedVersion === current.version &&
+    (current.role === "dealer") === (input.role === "dealer") &&
+    (!input.unlock || current.locked) &&
+    (current.role !== input.role || current.enabled !== input.enabled || input.unlock)
+  );
+}
 function prepare(operationId: string, command: Command): Dispatch {
   const payload = { ...command.input, operationId };
   switch (command.kind) {
+    case "staff":
+      return {
+        page: "staff",
+        path: "/staff",
+        read: "STAFF_READ",
+        grant: "STAFF_ADMIN",
+        body: JSON.stringify(wire.staffChange(payload)),
+      };
     case "user":
       return {
         page: "users",
@@ -110,6 +144,19 @@ function prepare(operationId: string, command: Command): Dispatch {
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
   const { page, operationId } = pointer;
   switch (page) {
+    case "staff": {
+      const result = wire.read(wire.userChanged, body),
+        row = result.audit;
+      wire.requireShape(
+        row.section === "users" && row.kind === "STAFF_ADMIN" && row.resourceId !== principal,
+      );
+      if (command?.kind === "staff")
+        wire.requireShape(
+          row.resourceId === command.input.principal &&
+            BigInt(row.version) > BigInt(command.input.expectedVersion),
+        );
+      return result;
+    }
     case "users": {
       const result = wire.read(wire.userChanged, body),
         row = result.audit;
@@ -234,11 +281,11 @@ export function transactions(access: Access) {
   }
   return {
     current: record.read,
-    submit(command: Command) {
-      const operationId = crypto.randomUUID();
+    submit(command: Command, operationId: string = crypto.randomUUID()) {
       const { path, body, page, read, grant } = prepare(operationId, command);
       if (
         !writable(access, read, grant) ||
+        (command.kind === "staff" && !validStaffUpdate(access, command)) ||
         (command.kind === "user" &&
           (command.input.principal === access.profile.principal ||
             !managed(access).some((row) => row.id === command.input.party)))

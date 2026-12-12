@@ -1,7 +1,7 @@
 import * as wire from "@lpmm/contracts/operations";
-import { utc } from "@lpmm/operations/queries";
 import { CapacityView } from "@lpmm/operations/SettlementPanel";
 import { allowed } from "@lpmm/operations/settlement";
+import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useState } from "react";
 import { distinct, exact, Items, money } from "./Items";
@@ -41,6 +41,7 @@ function Party({
   );
 }
 export function Capacity({ desk }: { desk: Desk }) {
+  const { at } = useBusinessTime();
   return (
     <Lookup label="机构编号" initial={desk.target}>
       {(id) => (
@@ -57,7 +58,7 @@ export function Capacity({ desk }: { desk: Desk }) {
                     策略 {item.policyVersion}　/　资金 {item.cashVersion}
                   </span>
                 </div>
-                <p className="ops-muted">快照　{utc(item.asOf)}</p>
+                <p className="ops-muted">快照　{at(item.asOf)}</p>
                 <CapacityView
                   asset={item.asset}
                   data={deposit ? { ...metrics, deposit } : metrics}
@@ -110,6 +111,7 @@ export function Settlement({ desk }: { desk: Desk }) {
   );
 }
 function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Policy }) {
+  const { at } = useBusinessTime();
   const incoming = order.incoming,
     outgoing = order.outgoing;
   const aligned =
@@ -131,7 +133,7 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
           </span>
         </div>
         <p className="ops-muted">
-          {utc(order.asOf)}　·　策略 {order.policyVersion}　/　资金 {order.cashVersion}
+          {at(order.asOf)}　·　策略 {order.policyVersion}　/　资金 {order.cashVersion}
         </p>
         <Facts
           values={[
@@ -238,20 +240,23 @@ function Allocate({
             ["资金版本", order.cashVersion],
             ["策略版本", order.policyVersion],
           ]}
-          commit={(reason) =>
-            desk.submit({
-              kind: "allocate",
-              input: {
-                reason,
-                source: row.id,
-                journal: row.journal,
-                obligationId: order.id,
-                amount: value,
-                expectedVersion: order.version,
-                cashVersion: order.cashVersion,
-                policyVersion: order.policyVersion,
+          commit={(reason, operationId) =>
+            desk.submit(
+              {
+                kind: "allocate",
+                input: {
+                  reason,
+                  source: row.id,
+                  journal: row.journal,
+                  obligationId: order.id,
+                  amount: value,
+                  expectedVersion: order.version,
+                  cashVersion: order.cashVersion,
+                  policyVersion: order.policyVersion,
+                },
               },
-            })
+              operationId,
+            )
           }
         >
           <label>

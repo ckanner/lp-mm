@@ -79,6 +79,12 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 	}
 	users := map[id.Role]any{}
 	for _, p := range profiles {
+		if p.Surface() == id.Operations {
+			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ")
+			if p.Role == id.Operator {
+				p.Grants = append(p.Grants, "STAFF_ADMIN", "HEALTH_DETAIL")
+			}
+		}
 		f := authFixture{database: d, request: id.Request{Surface: id.Operations, Organization: "issuer", RequestID: rand.Text(), Address: "127.0.0.1"}}
 		pass, seed := rand.Text(), make([]byte, 32)
 		rand.Read(seed)
@@ -90,6 +96,7 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 			users[p.Role] = map[string]any{"username": p.Principal, "password": pass, "secret": seed}
 		}
 	}
+	consoleSubject(t, d, id.Profile{Organization: "issuer", Principal: "assistant1", Role: id.OpsReader}, false)
 	raw, e := json.Marshal(map[string]any{"users": users, "party": "client", "internalAccount": "internal", "pair": "BTC/USDT", "quantity": "0.05"})
 	requireOK(t, e)
 	requireOK(t, os.WriteFile(filepath.Join(dir, "users"), raw, 0600))
@@ -338,5 +345,7 @@ func TestConnectedDesk(t *testing.T) {
  AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY currency HAVING sum(balance)<>0)
  AND NOT EXISTS(SELECT FROM venue_orders)
  AND (SELECT count(*) FROM execution_controls WHERE halted)=1
+ AND (SELECT enabled AND revision=2 FROM access_users WHERE principal='assistant1')
+ AND (SELECT count(*)=1 FROM ops_commands WHERE action='STAFF_ADMIN')
  AND (SELECT count(*) FROM execution_acks WHERE node_id='spot-1')=1`)
 }

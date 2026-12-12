@@ -1,5 +1,5 @@
 import * as wire from "@lpmm/contracts/operations";
-import { utc } from "@lpmm/operations/queries";
+import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
 import { distinct, exact, money } from "./Items";
@@ -40,6 +40,7 @@ export function Review({ desk }: { desk: Desk }) {
   );
 }
 function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
+  const { at } = useBusinessTime();
   const [proof, edit] = useState("");
   const [base, counter] = item.pair.split("/") as [string, string];
   const pending = item.state === "UNVERIFIED";
@@ -63,8 +64,8 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
             ["仍在途", money(item.held, base)],
             ["已释放", money(item.released, base)],
             ["当前可新增", item.sendable === null ? "未知" : money(item.sendable, base)],
-            ["最后事件", item.lastEvent ? utc(item.lastEvent) : "未知"],
-            ["最近查证", item.checkedAt ? utc(item.checkedAt) : "未知"],
+            ["最后事件", item.lastEvent ? at(item.lastEvent) : "未知"],
+            ["最近查证", item.checkedAt ? at(item.checkedAt) : "未知"],
           ]}
         />
         <p className="ops-notice" data-warn={pending}>
@@ -80,12 +81,15 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
               ["仍在途", money(item.held, base)],
               ["原凭据", item.proof],
             ]}
-            commit={(reason) =>
-              desk.submit({
-                kind: "review",
-                externalId: item.externalId,
-                input: { expectedVersion: item.revision, proof, reason },
-              })
+            commit={(reason, operationId) =>
+              desk.submit(
+                {
+                  kind: "review",
+                  externalId: item.externalId,
+                  input: { expectedVersion: item.revision, proof, reason },
+                },
+                operationId,
+              )
             }
           >
             <p className="ops-muted">
@@ -116,7 +120,7 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
               values={[
                 ["数量", money(fill.quantity, base)],
                 ["单价", money(fill.price, counter)],
-                ["成交时点", utc(fill.at)],
+                ["成交时点", at(fill.at)],
                 ["凭据", fill.proof || "未知"],
               ]}
             />

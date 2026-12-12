@@ -1,7 +1,19 @@
-import { sections } from "@lpmm/operations/configuration";
 import type { Access } from "@lpmm/session/identity";
+import { BusinessTime } from "@lpmm/ui/BusinessTime";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { destination, menu, type Place, tools, type View } from "./navigation";
+import { useCalendar } from "./business";
+import {
+  destination,
+  groups,
+  menu,
+  navigation,
+  openTool,
+  type Place,
+  pageId,
+  pages,
+  type View,
+} from "./navigation";
+import { PendingWrite } from "./Remote";
 import { Workbench } from "./Workbench";
 import "@lpmm/operations/cash.css";
 import { type Command, type Outcome, transactions } from "./transactions";
@@ -16,31 +28,62 @@ function restore(service: ReturnType<typeof transactions>): Outcome | "damaged" 
     return "damaged";
   }
 }
-
 export default function Operations({ access }: { access: Access }) {
+  const {
+    organization,
+    principal,
+    role,
+    account,
+    authorizationVersion,
+    grants,
+    accounts,
+    tradingLead,
+  } = access.profile;
+  return (
+    <div className="ops-surface">
+      <div
+        className="ops-watermark"
+        data-stamp={`${organization}  /  ${principal}`}
+        aria-hidden="true"
+      />
+      <Workspace
+        key={JSON.stringify([
+          organization,
+          principal,
+          role,
+          account,
+          authorizationVersion,
+          grants,
+          accounts,
+          tradingLead,
+        ])}
+        access={access}
+      />
+    </div>
+  );
+}
+function Workspace({ access }: { access: Access }) {
   const service = useMemo(() => transactions(access), [access]);
   const routes = useMemo(() => menu(access), [access]);
+  const { calendar, reload } = useCalendar(access, !!routes.length);
   const [selection, select] = useState<View>();
-  const active = selection?.place ?? routes[0];
-  function visit(place: Place, target = "") {
-    update(undefined);
-    select({ place, target });
-  }
   const [result, update] = useState(() => restore(service));
   const [busy, report] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  async function run(command?: Command) {
+  async function run(command?: Command, operationId?: string) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
     report(true);
     try {
       const outcome = await (command
-        ? service.submit(command)
+        ? service.submit(command, operationId)
         : service.inspect(controller.signal));
       if (controller.signal.aborted) return;
-      select(destination(routes, outcome.pointer, command));
+      select(
+        outcome.kind === "unknown" ? undefined : destination(routes, outcome.pointer, command),
+      );
       update(outcome);
     } catch {
       update("damaged");
@@ -63,94 +106,138 @@ export default function Operations({ access }: { access: Access }) {
         </p>
       </main>
     );
-  if (result?.kind === "unknown")
-    return (
-      <main className="ops-width ops-main">
-        <h1>操作结果待核实</h1>
-        <p>请查询原操作。确认前不能再次提交，也不能手工解除资金占用。</p>
-        <div className="ops-progress" role="status">
-          <strong>原操作号　{result.pointer.operationId}</strong>
-          <button className="ops-secondary" type="button" onClick={() => run()}>
-            查询原操作
-          </button>
-        </div>
-      </main>
-    );
-  if (!active)
-    return (
-      <main className="ops-width ops-main">
-        <h1>暂无可用的运营模块</h1>
-        <p>请联系管理员核对当前账户的读取权限。</p>
-      </main>
-    );
-  const { section } = active;
-  const modules = routes.filter(
-    (place, index) => routes.findIndex((tab) => tab.section === place.section) === index,
-  );
-  const tabs = routes.filter((place) => place.section === section);
-  const target = selection?.target ?? "";
+  const pending = result?.kind === "unknown";
+  const active = selection?.place ?? (pending ? undefined : routes[0]);
+  function visit(place: Place, target = "") {
+    if (!pending) update(undefined);
+    select({ place, target });
+  }
   return (
-    <>
-      <nav className="ops-nav" aria-label="运营模块">
-        <div className="ops-width">
-          {modules.map((place) => (
-            <button
-              type="button"
-              key={place.section}
-              aria-current={section === place.section ? "page" : undefined}
-              onClick={() => visit(place)}
-            >
-              {sections[place.section]}
-            </button>
+    <div className="ops-width ops-layout">
+      {routes.length > 0 && (
+        <nav className="ops-menu" aria-label="运营模块">
+          {navigation(routes).map(({ label, items }) => (
+            <fieldset key={label}>
+              <legend>{label}</legend>
+              {items.map((place) => (
+                <button
+                  type="button"
+                  key={pageId(place)}
+                  aria-current={active === place ? "page" : undefined}
+                  onClick={() => visit(place)}
+                >
+                  {pages[pageId(place)].label}
+                </button>
+              ))}
+            </fieldset>
           ))}
-        </div>
-      </nav>
-      <main className="ops-width ops-main">
-        <div className="ops-heading ops-title">
-          <div>
-            <p>运营中心　/　{access.profile.organization}</p>
-            <h1>{sections[section]}</h1>
-          </div>
-          <p>
-            {access.profile.role === "operator" ? "按授权范围复核" : "内部只读"}
-            <br />
-            授权版本 {access.profile.authorizationVersion}
-          </p>
-        </div>
-        {result && (
+        </nav>
+      )}
+      <main className="ops-main">
+        <header className="ops-strip">
+          <span>
+            {access.profile.organization}　/　
+            {access.profile.role === "operator" ? "按授权范围复核" : "内部只读"}　·　授权版本{" "}
+            {access.profile.authorizationVersion}
+          </span>
+          {typeof calendar !== "string" &&
+            (calendar.snapshot ? (
+              <button className="ops-sync" type="button" onClick={reload}>
+                核对时区　{calendar.clock.at(calendar.snapshot.asOf)} · 版本{" "}
+                {calendar.snapshot.revision}
+              </button>
+            ) : (
+              <span>时间显示 · UTC</span>
+            ))}
+        </header>
+        {pending && (
+          <section className="ops-pending">
+            <h1>操作结果待核实</h1>
+            <p>请查询原操作。确认前可查阅其他页面，不能再次提交或手工解除资金占用。</p>
+            <div className="ops-progress" role="status">
+              <strong>原操作号　{result.pointer.operationId}</strong>
+              <button className="ops-secondary" type="button" onClick={() => run()}>
+                查询原操作
+              </button>
+            </div>
+          </section>
+        )}
+        {result && !pending && (
           <p role="status" className="ops-notice" data-warn={result.kind === "rejected"}>
             {result.message}　操作号 {result.pointer.operationId}
           </p>
         )}
-        {tabs.length > 1 && (
-          <nav className="ops-tabs" aria-label="模块功能">
-            {tabs.map((tab) => (
-              <button
-                type="button"
-                key={tab.tool}
-                aria-pressed={tab === active}
-                onClick={() => visit(tab)}
-              >
-                {tools[tab.tool]}
-              </button>
-            ))}
-          </nav>
+        {routes.length === 0 && (
+          <>
+            <h1>暂无可用的运营模块</h1>
+            <p>请联系管理员核对当前账户的读取权限。</p>
+          </>
         )}
-        <Workbench
-          key={JSON.stringify([section, active.tool, target])}
-          active={active}
-          desk={{
-            access,
-            target,
-            submit: run,
-            open: (tool, id) => {
-              const next = routes.find((tab) => tab.tool === tool);
-              select(next && { place: next, target: id ?? "" });
-              update(undefined);
-            },
-          }}
-        />
+        {calendar === "loading" ? (
+          <p role="status">正在核对法人和业务时区…</p>
+        ) : calendar === "failed" ? (
+          <aside className="ops-notice live-read" role="alert" data-warn="true">
+            法人、时区或版本无法核实，已暂停业务页面。
+            <button type="button" className="ops-secondary" onClick={reload}>
+              重查业务时区
+            </button>
+          </aside>
+        ) : (
+          active && (
+            <BusinessTime value={calendar.clock}>
+              <PendingWrite value={pending}>
+                <Page
+                  access={access}
+                  active={active}
+                  submit={run}
+                  target={selection?.target ?? ""}
+                  routes={routes}
+                  visit={visit}
+                />
+              </PendingWrite>
+            </BusinessTime>
+          )
+        )}
       </main>
+    </div>
+  );
+}
+
+function Page({
+  access,
+  active,
+  submit,
+  target,
+  routes,
+  visit,
+}: {
+  access: Access;
+  active: Place;
+  submit: (command: Command, id: string) => void;
+  target: string;
+  routes: Place[];
+  visit: (place: Place, target?: string) => void;
+}) {
+  const id = pageId(active);
+  const info = pages[id];
+  return (
+    <>
+      <div className="ops-title ops-intro">
+        <p>{groups[info.group]}</p>
+        <h1>{info.label}</h1>
+        <p>{info.guide}</p>
+      </div>
+      {info.group === "funds" && <p className="ops-effect">只登记已发生的收付，提交后不会转钱。</p>}
+      <Workbench
+        key={JSON.stringify([id, target])}
+        active={active}
+        desk={{
+          access,
+          target,
+          submit,
+          open: openTool(routes, visit),
+        }}
+      />
     </>
   );
 }

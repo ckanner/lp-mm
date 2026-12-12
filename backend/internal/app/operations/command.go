@@ -17,16 +17,24 @@ type Operator struct {
 	Parties     []string
 	Customers   []string
 	Accounts    []string
+	RequestID   string
+	Peer        string
 	TradingLead bool
 	AllParties  bool
 	AllAccounts bool
 }
 type Query struct {
-	Resource string
-	ID       string
-	Section  string
-	Cursor   string
-	Limit    int32
+	Scope      string
+	Actor      string
+	Action     string
+	ResourceID string
+	From       string
+	Until      string
+	Resource   string
+	ID         string
+	Section    string
+	Cursor     string
+	Limit      int32
 }
 type Failure struct {
 	Code           string `json:"code"`

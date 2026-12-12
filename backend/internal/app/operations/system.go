@@ -1,0 +1,194 @@
+package operations
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+)
+
+// All local calendar displays are derived from the same rule as the day limit.
+type DeskContext struct {
+	Entity   string `json:"entity"`
+	Zone     string `json:"zone"`
+	AsOf     string `json:"asOf"`
+	Revision string `json:"revision"`
+}
+
+type StaffChange struct {
+	OperationID     string `json:"operationId"`
+	Principal       string `json:"principal"`
+	ExpectedVersion string `json:"expectedVersion"`
+	Role            string `json:"role"`
+	Enabled         bool   `json:"enabled"`
+	Unlock          bool   `json:"unlock"`
+	Reason          string `json:"reason"`
+}
+
+func (x StaffChange) CommandID() string { return x.OperationID }
+
+type StaffPage struct {
+	AsOf       string        `json:"asOf"`
+	NextCursor string        `json:"nextCursor"`
+	Items      []StaffMember `json:"items"`
+}
+type StaffMember struct {
+	Principal   string `json:"principal"`
+	Role        string `json:"role"`
+	Enabled     bool   `json:"enabled"`
+	Locked      bool   `json:"locked"`
+	Version     string `json:"version"`
+	TradingLead bool   `json:"tradingLead"`
+	Editable    bool   `json:"editable"`
+}
+
+type AuditLog struct {
+	AsOf       string     `json:"asOf"`
+	NextCursor string     `json:"nextCursor"`
+	Items      []LogEntry `json:"items"`
+}
+type LogEntry struct {
+	OperationID string `json:"operationId"`
+	Actor       string `json:"actor"`
+	At          string `json:"at"`
+	Address     string `json:"address"`
+	Section     string `json:"section"`
+	Kind        string `json:"kind"`
+	ResourceID  string `json:"resourceId"`
+	Result      string `json:"result"`
+	Reason      string `json:"reason"`
+	OldValue    string `json:"oldValue"`
+	NewValue    string `json:"newValue"`
+}
+
+// A role change accepts neither arbitrary grants nor a new authentication
+// surface. Role conversion removes all previous grants. New rights are always
+// granted by independent enrollment. Peers with administrative powers are
+// protected from takeover by each other.
+func (s Operator) ManagesStaff(p id.Profile) bool {
+	if !s.CanWrite("STAFF_ADMIN") || !s.Has("STAFF_READ") || !s.EntityWide() || p.Organization != s.Entity || p.Principal == s.Actor || p.TradingLead || !p.Valid() {
+		return false
+	}
+	return (p.Role == id.Operator || p.Role == id.OpsReader || p.Role == id.Trader) && !slices.ContainsFunc(p.Grants, func(g string) bool {
+		return strings.HasSuffix(g, "_ADMIN") || g == "APPROVAL_GRANT"
+	})
+}
+
+type HealthSnapshot struct {
+	Entity   string       `json:"entity"`
+	AsOf     string       `json:"asOf"`
+	Revision string       `json:"revision"`
+	Items    []HealthCard `json:"items"`
+}
+type HealthCard struct {
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	Kind          string       `json:"kind"`
+	State         string       `json:"state"`
+	Summary       string       `json:"summary"`
+	LastHealthyAt string       `json:"lastHealthyAt"`
+	Impact        string       `json:"impact"`
+	Diagnostics   []Diagnostic `json:"diagnostics"`
+}
+type Diagnostic struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// Signal comes from a trusted process monitor. There is deliberately no
+// arbitrary error, URL, account, header or response text in this structure.
+type Signal struct {
+	At    time.Time
+	Until time.Time
+	State string
+}
+type sample struct {
+	Signal
+	last time.Time
+}
+type Signals struct {
+	mu      sync.RWMutex
+	samples map[string]sample
+}
+
+var sensors = []struct{ key, name, kind, impact string }{
+	{"system", "主系统", "PROCESS", "无法办理新的查询和登记"},
+	{"database", "主数据库", "DATABASE", "成交、记账和资金查询不可用"},
+	{"binance-market", "币安行情", "CEX_MARKET", "报价不能使用币安深度"},
+	{"binance-trade", "币安交易接口", "CEX_TRADE", "无法提交或查询币安委托"},
+	{"bitstamp-market", "Bitstamp 行情", "CEX_MARKET", "报价不能使用 Bitstamp 深度"},
+	{"bitstamp-trade", "Bitstamp 交易接口", "CEX_TRADE", "无法提交或查询 Bitstamp 委托"},
+	{"kraken-market", "Kraken 行情", "CEX_MARKET", "报价不能使用 Kraken 深度"},
+	{"kraken-trade", "Kraken 交易接口", "CEX_TRADE", "无法提交或查询 Kraken 委托"},
+	{"broker", "外汇经纪商会话", "FIX", "外汇腿不能使用该会话报价或对冲"},
+	{"reconciliation", "定时对账", "RECONCILIATION", "未取得新批次时不能确认账实一致"},
+	{"sweep", "兜底扫描", "SWEEP", "未决委托或超时风险不能自动跟进"},
+	{"alert", "告警渠道", "ALERT", "值班人可能无法收到通知"},
+}
+var states = map[string]string{"ONLINE": "已响应", "OFFLINE": "服务离线", "UNKNOWN": "未接入或未取到数据", "TIMEOUT": "检测超时", "DISCONNECTED": "连接已断开"}
+
+// Observe is internal only. A late or duplicate callback cannot replace the
+// result of a newer observation, including a disconnect.
+func (r *Signals) Observe(entity, key string, x Signal) bool {
+	if !id.ValidID(entity) || states[x.State] == "" || x.At.IsZero() || !x.Until.After(x.At) || x.Until.Sub(x.At) > 24*time.Hour {
+		return false
+	}
+	for _, def := range sensors[2:] {
+		if def.key != key {
+			continue
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		index := entity + "/" + key
+		if r.samples == nil {
+			r.samples = make(map[string]sample)
+		}
+		old := r.samples[index]
+		if !x.At.After(old.At) {
+			return false
+		}
+		if x.State == "ONLINE" {
+			old.last = x.At
+		}
+		r.samples[index] = sample{x, old.last}
+		return true
+	}
+	return false
+}
+
+// Snapshot is called only after a successful authenticated primary read.
+// The two self checks refer to that read. A DB outage fails the entire
+// request instead of returning an old, misleading green snapshot.
+func (r *Signals) Snapshot(entity string, at time.Time, revision string, detail bool) HealthSnapshot {
+	stamp := func(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+	page := HealthSnapshot{Entity: entity, AsOf: stamp(at), Revision: revision}
+	if r != nil {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+	}
+	for n, def := range sensors {
+		state, last := "UNKNOWN", ""
+		if n < 2 {
+			state, last = "ONLINE", page.AsOf
+		} else if r != nil {
+			v := r.samples[entity+"/"+def.key]
+			if !v.last.IsZero() && !v.last.After(at) {
+				last = stamp(v.last)
+			}
+			if !v.At.IsZero() && !v.At.After(at) {
+				state = v.State
+				if !at.Before(v.Until) {
+					state = "TIMEOUT"
+				}
+			}
+		}
+		card := HealthCard{ID: def.key, Name: def.name, Kind: def.kind, Impact: def.impact, State: state, Summary: states[state], LastHealthyAt: last, Diagnostics: []Diagnostic{}}
+		if detail {
+			card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: state})
+		}
+		page.Items = append(page.Items, card)
+	}
+	return page
+}

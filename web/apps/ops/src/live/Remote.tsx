@@ -2,10 +2,11 @@ import { type Decoder, read, requireShape } from "@lpmm/contracts/operations";
 import { validID } from "@lpmm/contracts/session";
 import type { Access } from "@lpmm/session/identity";
 import { Facts } from "@lpmm/ui/Desk";
-import { type ReactNode, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { Command } from "./transactions";
 
-export type Context = { access: Access; submit: (command: Command) => void };
+export const PendingWrite = createContext(false);
+export type Context = { access: Access; submit: (command: Command, operationId: string) => void };
 type Props<T> = {
   access: Access;
   path: string;
@@ -101,7 +102,12 @@ export function Lookup({
     </>
   );
 }
-export function Queue<T extends { nextCursor: string }>({
+export function Queue<
+  T extends { nextCursor: string } & (
+    | { items: readonly unknown[] }
+    | { sources: readonly unknown[] }
+  ),
+>({
   path,
   access,
   filter,
@@ -119,7 +125,8 @@ export function Queue<T extends { nextCursor: string }>({
   children: (data: T) => ReactNode;
 }) {
   const [history, record] = useState<string[]>([]);
-  const query = new URLSearchParams({ ...filter, limit: String(limit) });
+  const size = Math.min(limit, 200);
+  const query = new URLSearchParams({ ...filter, limit: String(size) });
   const cursor = history.at(-1);
   if (cursor) query.set("cursor", cursor);
   return (
@@ -129,6 +136,7 @@ export function Queue<T extends { nextCursor: string }>({
       query={query.toString()}
       decode={decode}
       check={(row) => {
+        requireShape(("items" in row ? row.items : row.sources).length <= size);
         requireShape(!history.includes(row.nextCursor) && /^[!-~]{0,512}$/.test(row.nextCursor));
         check(row);
       }}
@@ -162,28 +170,37 @@ export function Queue<T extends { nextCursor: string }>({
     </Remote>
   );
 }
+function focusBack(button: HTMLButtonElement | null) {
+  button?.focus();
+}
 type PropsConfirm = {
   title: string;
   canSubmit: boolean;
   facts: readonly (readonly [string, string])[];
   children: ReactNode;
-  commit: (reason: string) => void;
+  commit: (reason: string, operationId: string) => void;
 };
 export function Confirm({ title, canSubmit, facts, children, commit }: PropsConfirm) {
   const [reason, update] = useState(""),
-    [ready, review] = useState(false);
+    [operationId, review] = useState("");
+  if (useContext(PendingWrite)) return <p className="ops-muted">原申请待核实，暂时只能查阅。</p>;
   const note = reason.trim();
   return (
     <div className="ops-edit">
-      {ready ? (
+      {operationId ? (
         <>
           <h3>请核对{title}内容</h3>
-          <Facts values={[...facts, ["操作原因", note]]} />
+          <Facts values={[...facts, ["操作原因", note], ["申请编号", operationId]]} />
           <div className="ops-actions">
-            <button type="button" className="ops-primary" onClick={() => commit(note)}>
+            <button type="button" className="ops-primary" onClick={() => commit(note, operationId)}>
               确认{title}
             </button>
-            <button type="button" className="ops-secondary" onClick={() => review(false)}>
+            <button
+              type="button"
+              className="ops-secondary"
+              ref={focusBack}
+              onClick={() => review("")}
+            >
               返回修改
             </button>
           </div>
@@ -205,7 +222,7 @@ export function Confirm({ title, canSubmit, facts, children, commit }: PropsConf
               type="button"
               className="ops-primary"
               disabled={!canSubmit || !note || /[\p{Cc}\p{Cf}]/u.test(note)}
-              onClick={() => review(true)}
+              onClick={() => review(crypto.randomUUID())}
             >
               复核{title}
             </button>
