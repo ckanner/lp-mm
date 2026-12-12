@@ -17,6 +17,12 @@ import (
 )
 
 func hedgeSchema(t *testing.T) (*database, string) {
+	d, down := planningSchema(t)
+	extendSchema(t, d, "00010_hedge_execution")
+	return d, down
+}
+
+func planningSchema(t *testing.T) (*database, string) {
 	d, _, _ := riskSchema(t)
 	up, down := extendSchema(t, d, "00009_hedges")
 	requireOK(t, d.migrate(t.Context(), down))
@@ -81,9 +87,12 @@ func hedgeRequest(t *testing.T, d *database, k risk.Key) postgres.HedgeRequest {
 	gen, err := postgres.New(d.a).OpenFeed(ctx, key)
 	requireOK(t, err)
 	hedgeBook(t, d, k, gen, 1, "100.1")
+	return hedgeContract(t, k, gen)
+}
+func hedgeContract(t *testing.T, k risk.Key, gen int64) postgres.HedgeRequest {
 	rules := spot.Rules{Pair: k.Instrument, Price: spot.Grid{Min: units(t, "0.01"), Max: units(t, "200"), Step: units(t, "0.01")},
 		Quantity: spot.Grid{Min: units(t, "0.01"), Max: units(t, "1"), Step: units(t, "0.01")}, MinNotional: units(t, "0.1")}
-	route := spot.Route{Venue: key.Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: time.Now().Add(-time.Hour), Ends: time.Now().Add(time.Hour), MaxAge: time.Minute}
+	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: time.Now().Add(-time.Hour), Ends: time.Now().Add(time.Hour), MaxAge: time.Minute}
 	return postgres.HedgeRequest{Intent: hedge.Intent{Key: k, Trigger: "initial"}, Risk: riskCase(t, k, 0), Marks: map[string]amount.Decimal{"ETH/USDT": units(t, "100"), "BTC/USDT": units(t, "100")},
 		Routes: []hedge.Route{{Route: route, Revision: 7, Session: gen, Trading: "desk", Inventory: "inventory", Expense: "expense", FeeRate: units(t, "0.001"), SendInterval: time.Millisecond}}}
 }

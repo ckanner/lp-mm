@@ -107,7 +107,7 @@ func (f *Facts) RecordCustomerTrade(ctx context.Context, t CustomerTrade) (Resul
 
 // The desk sells to a buying client and buys from a selling venue. Positions
 // are desk-signed. A debit increases the balance of the corresponding account.
-func (f *Facts) postSpot(ctx context.Context, p db.PositionAndTaskParams, j Journal, pair, desk, other string, deskSells bool, qty, price amount.Decimal) error {
+func (f *Facts) postSpot(ctx context.Context, p db.PositionAndTaskParams, j Journal, pair, desk, other string, deskSells bool, qty, price amount.Decimal, feeLines ...Entry) error {
 	base, quote, _ := strings.Cut(pair, "/")
 	cash, err := qty.Mul(price)
 	if err != nil || !validCash(quote, cash) {
@@ -123,6 +123,7 @@ func (f *Facts) postSpot(ctx context.Context, p db.PositionAndTaskParams, j Jour
 		{debit, base, "D", qty.String()}, {credit, base, "C", qty.String()},
 		{credit, quote, "D", cash.String()}, {debit, quote, "C", cash.String()},
 	}
+	j.Lines = append(j.Lines, feeLines...)
 	posted, err := f.Post(ctx, j)
 	if err != nil {
 		return err

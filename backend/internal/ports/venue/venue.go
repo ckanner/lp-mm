@@ -18,6 +18,8 @@ var (
 	ErrUnknown     = errors.New("no authoritative order evidence")
 )
 
+// Sender must respect context cancellation and its deadline through
+// connection acquisition, queues and the transport write. Never retry.
 type Sender interface {
 	SendOnce(context.Context, Order) (Evidence, error)
 }

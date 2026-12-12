@@ -8,6 +8,8 @@ def probe(package, file, before, after, test):
 
 if __name__ == "__main__":
     db = "internal/gen/db"
+    probe(db, "hedge_reports.sql.go", "i.revision<>c.stock_revision", "false", "TestHedgeStockSnapshotOverlapsReport")
+    probe(db, "hedges.sql.go", "refresh_required=false", "refresh_required=true", "TestHedgeStockSnapshotOverlapsReport")
     probe("internal/adapters/postgres", "risk_control.go", "ConfigRevision: p.ConfigRevision,", "ConfigRevision: 1,", "TestRiskStopAndApproval")
     probe("internal/adapters/postgres", "risk_control.go", "RouteBlocked: d.RouteBlocked,", "RouteBlocked: false,", "TestHedgeBlockedAtDeadline")
     pg = "internal/adapters/postgres"
@@ -86,3 +88,16 @@ if __name__ == "__main__":
      ("hedge_inventory.changed_us<excluded.observed_us","hedge_inventory.changed_us<=excluded.observed_us","TestHedgeDuplicateAndReversal"),
     ]:
      probe('internal/gen/db','hedges.sql.go',before,after,test)
+
+    for module, file, before, after, test in [
+        ('internal/gen/db', 'dispatch.sql.go', 'hedge_send_slots.next_us<=$4::bigint', 'hedge_send_slots.next_us>=$4::bigint', 'TestHedgeDispatchQuota'),
+        ('internal/gen/db', 'dispatch.sql.go', 'SET held=0', 'SET held=h.held', 'TestHedgeStaleBeforeWrite'),
+        ('internal/gen/db', 'hedge_reports.sql.go', 'h.id DESC LIMIT 1', 'h.id ASC LIMIT 1', 'TestHedgeReportOrderAndFees'),
+        ('internal/gen/db', 'hedge_reports.sql.go', 'i.available-m.debit', 'i.available+m.debit', 'TestHedgeReportOrderAndFees'),
+        ('internal/gen/db', 'hedge_reports.sql.go', 'h.spent-b.spent AS debit', 'h.spent AS debit', 'TestHedgeReportOrderAndFees'),
+        ('internal/gen/db', 'hedge_reports.sql.go', 'order_id<>$5', 'order_id=$5', 'TestHedgeTradeScope'),
+        ('internal/adapters/postgres', 'hedge_reports.go', '{p.Expense, x.FeeAsset, "D",', '{p.Trading, x.FeeAsset, "D",', 'TestHedgeReportOrderAndFees'),
+        ('internal/adapters/postgres', 'hedge_reports.go', 'p.Order.Side == venue.Sell {', 'p.Order.Side == venue.Buy {', 'TestHedgeReportOrderAndFees'),
+        ('internal/adapters/postgres', 'hedge_reports.go', 'r.ExpectedVersion != prior.Version', 'r.ExpectedVersion == prior.Version', 'TestHedgeReportOrderAndFees'),
+    ]:
+        probe(module, file, before, after, test)
