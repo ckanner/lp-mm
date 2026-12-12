@@ -125,6 +125,11 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	if prev.Review && r.Channel != Manual {
 		return stop(prev, Alert, "REVIEW_REQUIRED")
 	}
+	// An empty original-ID lookup advances only the review version. It
+	// must never close the order, mask a conflict or alter a prior fill.
+	if r.Channel == Query && e == (venue.Evidence{Order: p.Order}) && len(r.Fills) == 0 {
+		return stop(prev, Verify, "NO_EVIDENCE")
+	}
 	if e.Order != p.Order || !spot.ValidStatus(e) || !token.MatchString(e.OrderID) || prev.Remote != "" && prev.Remote != e.OrderID {
 		return stop(prev, Alert, "ORDER_CONFLICT")
 	}

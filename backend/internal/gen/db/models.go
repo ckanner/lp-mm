@@ -3,3 +3,16 @@
 //   sqlc v1.31.1
 
 package db
+
+type ExecutionControl struct {
+	EntityID  string
+	Revision  int64
+	CommandID string
+	Actor     string
+	Reason    string
+	Writer    string
+	Halted    bool
+	Expected  int64
+	Required  []string
+	ChangedUs int64
+}

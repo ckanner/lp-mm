@@ -17,7 +17,8 @@ import (
 
 // The restart suite owns a separate disposable cluster. Never use PGDATA,
 // a DSN, an existing postmaster PID, or any service supplied by the caller.
-func TestPostgresCrashAndReplay(t *testing.T) {
+func crashCluster(t *testing.T) (string, func(string, ...string) error) {
+	t.Helper()
 	bin := os.Getenv("LPMM_TEST_PG_BIN")
 	if !filepath.IsAbs(bin) {
 		t.Fatal("LPMM_TEST_PG_BIN must be an absolute PostgreSQL 19 binary directory")
@@ -67,7 +68,12 @@ func TestPostgresCrashAndReplay(t *testing.T) {
 	if err := ctl("start"); err != nil {
 		t.Fatal(err)
 	}
-	d := fresh(t, fmt.Sprintf("host='%s' port=59871 user=lpmm_test dbname=postgres sslmode=disable connect_timeout=5", base))
+	return fmt.Sprintf("host='%s' port=59871 user=lpmm_test dbname=postgres sslmode=disable connect_timeout=5", base), ctl
+}
+func TestPostgresCrashAndReplay(t *testing.T) {
+	dsn, ctl := crashCluster(t)
+	var err error
+	d := fresh(t, dsn)
 	d.seed(t)
 	riskBeforeCrash(t, d)
 	ctx := t.Context()

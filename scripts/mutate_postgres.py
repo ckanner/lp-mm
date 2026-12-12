@@ -112,3 +112,27 @@ if __name__ == "__main__":
         (db, "identity.sql.go", "last_step=$3,failures=0", "last_step=$3-1,failures=0", "TestIdentityOneFactorAndLock"),
     ]:
         probe(*case)
+
+    for case in [
+        ('internal/gen/db', 'write_gate.sql.go', 'i.refresh_required OR cut.stock_revision', 'false OR cut.stock_revision', 'TestHedgeGateRejectsUnverifiedBalance'),
+        ('internal/gen/db', 'write_gate.sql.go', 'cut.stock_revision IS DISTINCT FROM i.revision', 'false', 'TestHedgeGateRejectsUnverifiedBalance'),
+        ('internal/gen/db', 'write_gate.sql.go', 'p.planned_us>c.changed_us', 'p.planned_us>0', 'TestHedgeResumeRejectsOldQueue'),
+        ('internal/gen/db', 'write_gate.sql.go', 'n.revision>c.revision', 'n.revision+1<c.revision', 'TestHedgeResumeRejectsOldQueue'),
+        ('internal/gen/db', 'control.sql.go', 'cardinality(x.required)<>', 'cardinality(x.required)<', 'TestHedgeControlEpoch'),
+        ('internal/gen/db', 'control.sql.go', '$5::text=(SELECT x.writer', '$5::text<>(SELECT x.writer', 'TestHedgeControlEpoch'),
+        ('internal/gen/db', 'control.sql.go', 'AND $1::text=ANY(c.required)', 'AND $1::text IS NOT NULL', 'TestHedgeControlEpoch'),
+        ('internal/gen/db', 'recovery.sql.go', 'x.worker=$7', 'x.worker<>$7', 'TestHedgeProbeLeaseAndRollback'),
+        ('internal/gen/db', 'recovery.sql.go', 'q.manual OR $5::boolean', 'q.manual AND $5::boolean', 'TestHedgeRecoveryAfterKill'),
+        ('internal/gen/db', 'recovery.sql.go', 'x.lease_us>(extract', 'x.lease_us<(extract', 'TestHedgeProbeLeaseAndRollback'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'if control.Halted {', 'if false && control.Halted {', 'TestOrderLinkGenerationAndEmergencyStop'),
+        ('internal/adapters/postgres', 'orders_place.go', 'r.QuoteID != x.QuoteID || r.Quantity != qty.String()', 'false && (r.QuoteID != x.QuoteID || r.Quantity != qty.String())', 'TestOrderPricingReplayAndScopes'),
+        ('internal/adapters/postgres', 'orders_place.go', 'at.Add(o.gate.Policy.SettleWithin)', 'at.Add(-o.gate.Policy.SettleWithin)', 'TestOrderDisconnectAndLostReply'),
+        ('internal/adapters/postgres', 'funding.go', 'p.Account, p.Statement, p.Detail', 'p.Account, p.Statement, p.Operation', 'TestCashIdentityAndCorrections'),
+        ('internal/adapters/postgres', 'funding.go', 'if p.Kind == funding.Deposit', 'if false && p.Kind == funding.Deposit', 'TestCashDepositLocksAndEligibility'),
+        ('internal/adapters/postgres', 'settlement.go', 'if !a.approved {', 'if false && !a.approved {', 'TestSettlementDepositNotCashTwice'),
+        ('internal/adapters/postgres', 'settlement.go', 'rem.Cmp(a.change.Delta) < 0', 'rem.Cmp(a.change.Delta) < -1', 'TestSettlementConcurrency'),
+        ('internal/adapters/postgres', 'settlement.go', 'if !x.Authorized ||', 'if false && !x.Authorized ||', 'TestSettlementHKDTwoReceiptsAndReturn'),
+        ('internal/adapters/postgres', 'settlement.go', 'Delta: q.Neg()', 'Delta: q', 'TestSettlementHKDTwoReceiptsAndReturn'),
+        ('internal/adapters/postgres', 'settlement.go', 'if !batch && a.Expected != s.Revision', 'if false && !batch && a.Expected != s.Revision', 'TestSettlementConcurrency'),
+    ]:
+        probe(*case)

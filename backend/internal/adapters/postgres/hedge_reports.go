@@ -148,41 +148,46 @@ func (s *Store) RecordHedgeReport(ctx context.Context, r hedge.Report) (hedge.As
 		return out, ErrInvalid
 	}
 	err := s.WithinFacts(ctx, func(f *Facts) error {
-		id, p, err := f.lockHedge(ctx, r.Intent)
-		if err != nil {
-			return err
-		}
-		order, prior, err := f.orderHistory(ctx, p, id)
-		if err != nil {
-			return err
-		}
-		if r.Channel == hedge.Manual && r.ExpectedVersion != prior.Version {
-			return ErrConflict
-		}
-		if _, err = f.LockPosition(ctx, p.Key); err != nil {
-			return err
-		}
-		if err = f.lockHedgeInventory(ctx, p); err != nil {
-			return err
-		}
-		a, err := f.assessHedge(ctx, p, order, prior, r)
-		if err != nil {
-			return err
-		}
-		if a.Outcome == hedge.Applied {
-			if err = f.applyHedge(ctx, p, id, order, r.Actor, a); err != nil {
-				return err
-			}
-		}
-		a.Version, err = f.q.RecordHedgeReport(ctx, db.RecordHedgeReportParams{EntityID: p.Entity, OrderID: order,
-			Actor: r.Actor, EvidenceRef: r.Reference, Channel: string(r.Channel), InputSeq: r.Sequence, ProofHash: hedgeProof(r),
-			Outcome: string(a.Outcome), Reason: a.Reason, TrustedSeq: a.Sequence, RemoteID: a.Remote, AnnouncedText: a.Announced.String(),
-			Terminal: string(a.Terminal), Review: a.Review, AppliedState: string(a.State), BookedText: a.Filled.String()})
-		out = a
-		return err
+		return f.saveHedgeReport(ctx, r, &out)
 	})
 	if err != nil {
 		return hedge.Assessment{}, err
 	}
 	return out, nil
+}
+
+// Recovery completes the lease in the same transaction as this report.
+func (f *Facts) saveHedgeReport(ctx context.Context, r hedge.Report, out *hedge.Assessment) error {
+	id, p, err := f.lockHedge(ctx, r.Intent)
+	if err != nil {
+		return err
+	}
+	order, prior, err := f.orderHistory(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	if r.Channel == hedge.Manual && r.ExpectedVersion != prior.Version {
+		return ErrConflict
+	}
+	if _, err = f.LockPosition(ctx, p.Key); err != nil {
+		return err
+	}
+	if err = f.lockHedgeInventory(ctx, p); err != nil {
+		return err
+	}
+	a, err := f.assessHedge(ctx, p, order, prior, r)
+	if err != nil {
+		return err
+	}
+	if a.Outcome == hedge.Applied {
+		if err = f.applyHedge(ctx, p, id, order, r.Actor, a); err != nil {
+			return err
+		}
+	}
+	a.Version, err = f.q.RecordHedgeReport(ctx, db.RecordHedgeReportParams{EntityID: p.Entity, OrderID: order,
+		Actor: r.Actor, EvidenceRef: r.Reference, Channel: string(r.Channel), InputSeq: r.Sequence, ProofHash: hedgeProof(r),
+		Outcome: string(a.Outcome), Reason: a.Reason, TrustedSeq: a.Sequence, RemoteID: a.Remote, AnnouncedText: a.Announced.String(),
+		Terminal: string(a.Terminal), Review: a.Review, AppliedState: string(a.State), BookedText: a.Filled.String()})
+	*out = a
+	return err
 }
