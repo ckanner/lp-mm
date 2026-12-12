@@ -25,14 +25,19 @@
 | 开发第一笔交易 | [后端模块与接口](docs/engineering/02-后端模块与接口.md)、[前端与交互](docs/engineering/03-前端与UI设计.md) |
 | 排期和签收 | [MASTER](docs/MASTER.md)、[执行表](docs/outputs/01a2688b-6331-7e63-8fe9-043769bb8e58/LP-MM-研发与验收.xlsx)、[质量门禁](docs/engineering/04-测试与质量门禁.md)、[验收用例](docs/engineering/05-验收用例.md) |
 
+## 怎样安排并行开发
+
+下载[离线依赖图](docs/engineering/ui/plan.html)在浏览器打开。展开任务顺序可按交易、执行、前端三条线排工。选择「契约与组件已验」，筛选「前端」「可先行」，可看到 9 项能先用模拟接口测试的工作。真实接口联调和签收条件见 [MASTER](docs/MASTER.md)。
+
 ## 一期技术边界
 
 - 一个 Go 模块化单体，CloudWeGo Hertz 承载 HTTP，PostgreSQL 保存报价、额度、成交、账本与恢复任务。交易所行情由 Go 主动订阅。二期机构推送协议待确认。
 - React + TypeScript + Vite 分别构建交易平台和内网运营后台。Ant Design 提供通用控件，价格梯、金额、回执和风险提示单独设计。
 - 先并行推进 T01 业务确认与 T02 工程基线，随后评审 T58 价格梯、打通 T06 本地回放。验收顺序为本地模拟、现货测试网、云端隔离环境、获授权的小额实盘和生产放行。
 
-当前用 Node.js 运行离线文档检查，无需安装依赖。检查覆盖本地链接、交互稿入口和任务编号，业务构建、单测与集成验证在工程建成后独立执行。
+用 Node.js 和 Python 3 标准库检查文档、两种批次的任务依赖、验收范围与执行表，无需安装第三方依赖。业务构建、单测与集成验证在工程建成后独立执行。
 
 ```sh
-node --test tests/docs.test.mjs
+node --test tests/*.test.mjs
+python3 tests/check_tracker.py
 ```
