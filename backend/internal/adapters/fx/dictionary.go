@@ -1,4 +1,4 @@
-// Package fx replays a narrow local FIX 4.4 market-data profile. Broker FIX
+// Package fx replays narrow local FIX 4.4 market and trading profiles. Broker FIX
 // dictionaries, session reset rules and real trading remain subject to C2.
 package fx
 
@@ -24,7 +24,7 @@ import (
 //go:embed fix44-market.xml
 var profile string
 
-var ErrProtocol = errors.New("invalid local FIX market data")
+var ErrProtocol = errors.New("invalid local FIX frame")
 
 const (
 	stamp   = "20060102-15:04:05.000000"
@@ -75,7 +75,9 @@ func readFrame(r *bufio.Reader) ([]byte, error) {
 
 // Validate framing and the local tag grammar before the generic FIX parser.
 // No binary XML fields, nested groups, embedded checksums or raw input in errors.
-func envelope(raw []byte) bool {
+func envelope(raw []byte) bool { return checkEnvelope(raw, nil) }
+
+func checkEnvelope(raw []byte, trade *Dictionary) bool {
 	if len(raw) < len(begin)+12 || len(raw) > maxBody+32 || !bytes.HasPrefix(raw, []byte(begin)) {
 		return false
 	}
@@ -96,6 +98,14 @@ func envelope(raw []byte) bool {
 		k, v, ok := strings.Cut(field, "=")
 		if !ok || v == "" || len(v) > 64 || seen[k] {
 			return false
+		}
+		if trade != nil {
+			tag, err := strconv.Atoi(k)
+			if err != nil || tag == 10 || strconv.Itoa(tag) != k || trade.data.FieldTypeByTag[tag] == nil {
+				return false
+			}
+			seen[k] = true
+			continue
 		}
 		if k == "268" {
 			n, err := strconv.ParseUint(v, 10, 8)

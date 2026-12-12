@@ -194,4 +194,14 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'ops_policy.go', 'p.Multiplier = value, choices[value]', 'p.Multiplier = value, "5"', 'TestOpsPolicyRatings'),
     ]:
         probe(*case)
+
+    for case in [
+        ('internal/adapters/postgres', 'broker_reports.go', 'prev.SeqMatch || prev.Same', 'false', 'TestBrokerDisconnectReplay'),
+        ('internal/adapters/postgres', 'broker_reports.go', 'h.NextIn + 1', 'h.NextIn + 2', 'TestBrokerDisconnectReplay'),
+        ('internal/adapters/postgres', 'broker_reports.go', 'if conflict {', 'if conflict && false {', 'TestBrokerEvidenceAndRollback/missing_fill'),
+        ('internal/adapters/postgres', 'broker_reports.go', 'x.Type == "F" {', 'x.Type == "X" {', 'TestBrokerContract/V02'),
+        ('internal/gen/db', 'broker.sql.go', 'AND x.matched AND x.cut_us>h.changed_us AND x.until_us', 'AND true AND x.cut_us>h.changed_us AND x.until_us', 'TestBrokerContract/V06'),
+        ('internal/gen/db', 'broker.sql.go', 'h.generation=d.generation AND h.revision=d.revision', 'h.generation>=d.generation AND h.revision=d.revision', 'TestBrokerEvidenceAndRollback/writer_fenced'),
+    ]:
+        probe(*case)
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestBinanceNetReconciliation")

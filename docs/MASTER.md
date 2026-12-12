@@ -447,6 +447,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安格式回放](./delivery/T34-T64.md)签名回环 V01～V12、手续费、净仓位与账本核过。缺 C1 专用环境和外部取证 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
+| T37 | 待复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [FIX 成交回报](./delivery/T37.md) 本地 V01～12、重连补报及头寸保证金核验，待 T42、T43、C2 和 B6 |
 | T38 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 客户账号、限额与模板受权写入。BG01～04 的七组导航、职员与银行白名单继续实施 |
 | T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 风险与成交链按法人受限查询，停用渠道不参与新报价。待 BG05～07、14 |
 | T40 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/T38-T63.md | [运营接口](./delivery/T38-T63.md) 登记、冲正和差异追踪。新白名单、跨入口防重和三层核对待 BG08～10、12～13 |

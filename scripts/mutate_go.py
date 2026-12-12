@@ -356,3 +356,24 @@ if __name__ == "__main__":
     ]:
         detect(*case)
     detect("internal/adapters/httpapi", "browser.go", "bootstrap && c.IsGet()", "(bootstrap || c.IsGet())", "TestOpsListener")
+
+    for case in [
+        ('internal/app/broker', 'profile.go', 'qty.Cmp(p.Order.Quantity) >= 0', '(true || qty.Cmp(p.Order.Quantity) >= 0)', 'TestBrokerCapacity'),
+        ('internal/app/broker', 'profile.go', 'required, _ := p.Margin.Add(p.Fee)', 'required, _ := p.Margin.Sub(p.Fee)', 'TestBrokerCapacity'),
+        ('internal/app/broker', 'profile.go', 'target, _ = l.Price.Add(r.FeePerBase)', 'target, _ = l.Price.Sub(r.FeePerBase)', 'TestProtectedLimitsBothSides'),
+        ('internal/app/broker', 'profile.go', 'd.At.Before(b.ValidUntil)', '!d.At.After(b.ValidUntil)', 'TestProtectedLimitsBothSides'),
+        ('internal/app/broker', 'profile.go', 'x.Used.Cmp(x.Deposit) <= 0', 'true', 'TestAccountAndAuthority'),
+        ('internal/app/broker', 'report.go', 'value.Div(quantity, 18, amount.HalfEven)', 'value.Div(quantity, 18, amount.Floor)', 'TestAveragePriceRounding'),
+        ('internal/app/broker', 'report.go', 'err == nil && expected == reported', 'err == nil || expected == reported', 'TestAveragePriceRounding'),
+        ('internal/app/broker', 'report.go', 'fees.Cmp(p.FeeCap) > 0', 'fees.Cmp(p.FeeCap) > 1', 'TestReportValidationAndAmount'),
+        ('internal/app/broker', 'report.go', 'r.At.Before(p.Claimed)', 'false', 'TestReportValidationAndAmount'),
+        ('internal/app/broker', 'report.go', 'r.Order.Key.Pair, string(r.Order.Side)', '"", string(r.Order.Side)', 'TestReportValidationAndAmount'),
+        ('internal/app/broker', 'report.go', '!e.Report.At.After(origin)', 'true', 'TestAccountAndAuthority'),
+        ('internal/adapters/fx', 'trading.go', 'body(1) != x.Alias ||', '', 'TestBrokerDictionary'),
+        ('internal/adapters/fx', 'trading.go', 'body(479) != quote', 'body(479) == quote', 'TestBrokerDictionary'),
+        ('internal/adapters/fx', 'trading.go', 'header(43) != "Y"', 'header(43) == "Y"', 'TestBrokerDictionary'),
+        ('internal/adapters/fx', 'trading.go', 'body(460) != "4" ||', '', 'TestBrokerDictionary'),
+        ('internal/adapters/postgres', 'broker.go', 'h.Review ||', '', 'TestBrokerClaimRollback'),
+        ('internal/adapters/postgres', 'broker.go', '!h.Enabled ||', '', 'TestBrokerClaimRollback'),
+    ]:
+        detect(*case)

@@ -1,3 +1,4 @@
+5d5b11adb051ae8f8a5bfad6e746723d3650793d128967f9cd24590a6e5a5782  internal/gen/db/broker.sql.go
 278c9b2bbae4d1de306a3b1110bde56ceba595e8a15421a6c9c145185f18caae  internal/gen/db/capacity.sql.go
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
 9b55a708d87aabb8cadf1c14267edab76cc2ae984feaf714ddd08cf5343f7aa2  internal/gen/db/control.sql.go

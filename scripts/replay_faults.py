@@ -27,7 +27,7 @@ FAULTS = {
     "F09": ("客户事务中断及已提交回执丢失", "TestFaultsPrimaryCrash", "TestOrderDisconnectAndLostReply"),
     "F10": ("回报写入断库、连接中断及丢失唤醒", "TestFaultsPrimaryCrash", "TestHedgeReportDisconnect", "TestHedgeBookingRollback", "TestHedgeCommitToWire"),
     "F11": ("单源断流、旧快照和手工关闭", "TestMarketSessionAndFences", "TestMarketOutageRequiresNewSession", "TestMarketReconnectAndOldWriterContend", "TestOrderManualSourceRecovery"),
-    "F12": ("限频、FIX 行情断连恢复及查证租约", "TestLoopbackThrottle", "TestFXGapReconnectAndDirection", "TestHedgeProbeLeaseAndRollback", "TestHedgeDispatchQuota"),
+    "F12": ("限频、FIX 行情及交易断线补报与查证租约", "TestBrokerDisconnectReplay", "TestLoopbackThrottle", "TestFXGapReconnectAndDirection", "TestHedgeProbeLeaseAndRollback", "TestHedgeDispatchQuota"),
     "F13": ("同号、最后档、机构和日上限竞争", "TestOrderPricingReplayAndScopes", "TestOrderRollbackAndCapacity", "TestOrderMultiQuoteBudget/institution", "TestOrderMultiQuoteBudget/daily", "TestIndependentCustomersCompete"),
     "F14": ("共享库存与未决订单反向", "TestHedgeSharedStockAndRollback", "TestHedgeDuplicateAndReversal"),
     "F15": ("普通在写与强制排队时独立停发", "TestHedgeHaltUnderLoad"),
@@ -35,13 +35,14 @@ FAULTS = {
     "F17": ("失权、重启及旧计划重放", "TestHedgeResumeRejectsOldQueue", "TestHedgeControlEpoch", "TestHedgeGateRejectsUnverifiedBalance"),
 }
 LIMITS = {
-    "F12": "FIX 交易补报另需 T37 和 C2 证据",
+    "F12": "FIX 本地回放通过后仍需 C2 经纪商认证与实测",
     "F15": "本地双发送端和独立连接，D3 与全部授权通道时延另验",
     "F16": "同机单调时钟保守上界，生产负载与 D3 测量另验",
 }
 # Only synthetic financial summaries explicitly logged by the named fixtures
 # are retained. Never copy Go failure output or environment into a report.
 PROOF = {
+    "TestBrokerDisconnectReplay": ("FIX 4.4 loopback: A1 D2",),
     "TestHedgeRecoveryAfterKill/sent": ("attempt=1 ", "attempt=2 ", "F01/F08 "),
     "TestHedgeRecoveryAfterKill/claimed": ("attempt=1 ", "attempt=2 ", "F07 "),
     "TestHedgeRecoveryAfterKill/pending": ("F06 ",),
