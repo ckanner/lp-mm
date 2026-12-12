@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package lpmm.v1;
+option go_package = "github.com/ckanner/lp-mm/backend/internal/gen/routes;routes";
+
+import "api.proto";
+import "trading.proto";
+
+// Only the platform listener exposes these authenticated routes.
+service Platform {
+  rpc QuotePrice(QuoteRequest) returns (Quote) { option (api.post) = "/v1/quotes"; }
+  rpc GetQuote(LookupQuote) returns (Quote) { option (api.get) = "/v1/quotes/:quoteId"; }
+  rpc Place(OrderRequest) returns (OrderReceipt) { option (api.post) = "/v1/orders"; }
+  rpc Lookup(LookupOrder) returns (OrderReceipt) { option (api.get) = "/v1/orders/by-client-id/:clientOrderId"; }
+}

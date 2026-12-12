@@ -1,0 +1,11 @@
+{
+  "name": "@lpmm/contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/trading.ts"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0"
+  }
+}

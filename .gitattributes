@@ -6,3 +6,5 @@
 *.webp binary
 *.xlsx binary
 *.zip binary
+
+*.pb binary

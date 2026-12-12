@@ -4,7 +4,9 @@ go 1.27.5
 
 require (
 	github.com/cloudwego/hertz v0.10.6
+	github.com/cockroachdb/apd/v3 v3.2.3
 	golang.org/x/sync v0.25.0
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
@@ -22,5 +24,4 @@ require (
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	golang.org/x/arch v0.0.0-20210923205945-b76863e36670 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 )

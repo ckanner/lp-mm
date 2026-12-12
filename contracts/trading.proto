@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package lpmm.v1;
+option go_package = "github.com/ckanner/lp-mm/backend/internal/gen/trading;trading";
+
+// Wire numbers are decimal strings. Their scale comes from the locked instrument.
+message Level {
+  string quantity = 1;
+  string price = 2;
+}
+
+message QuoteRequest {
+  string pair = 1;
+  string side = 2;
+  oneof requested_size {
+    string quantity = 3;
+    string amount = 4;
+  }
+}
+
+message Quote {
+  string quote_id = 1;
+  string expires_at = 2;
+  string server_time = 3;
+  repeated Level levels = 4;
+  string used_quantity = 5;
+  string max_quantity = 6;
+  string revision = 7;
+  string pair = 8;
+  string side = 9;
+  string remaining_quantity = 10;
+}
+
+message OrderRequest {
+  string client_order_id = 1;
+  string quote_id = 2;
+  string quantity = 3;
+  string seen_price = 4;
+}
+
+// Never add private costs, counterparty ratings or venue trade IDs to this projection.
+message OrderReceipt {
+  string client_order_id = 1;
+  string order_id = 2;
+  string fill_id = 3;
+  string quote_id = 4;
+  string pair = 5;
+  string side = 6;
+  string quantity = 7;
+  string price = 8;
+  string amount = 9;
+  string filled_at = 10;
+  string used_quantity = 11;
+  string remaining_quantity = 12;
+  repeated Level remaining_levels = 13;
+  string revision = 14;
+}
+
+message Problem {
+  string code = 1;
+  string request_id = 2;
+  // Present only for a 409 on the original authorized quote. A new price
+  // always needs another explicit decision by the user.
+  Quote current_quote = 3;
+}
+
+message LookupOrder {
+  string client_order_id = 1;
+}
+
+message LookupQuote {
+  string quote_id = 1;
+}
