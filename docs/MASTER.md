@@ -374,11 +374,13 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T05 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [模拟场所](./delivery/T04-T06.md)修复极小量及暂停期插队，独立重放确认，场所权限待 C1 |
 | T06 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [三段回放](./delivery/T04-T06.md)含杀发送进程及两种终态，原号仅写出一次。单腿、固定授信、零费率 |
 | T07 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [品种准入](./delivery/T07-T17.md)九法币及新资产反例通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。B5 待签 |
-| T08 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [主库行情](./delivery/T08-T33.md)覆盖代次、重连和双来源，故障禁用。外部时间和流量待 C1 |
+| T08 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [主库行情和慢写](./delivery/T08-T33.md)通过 [PR #9](https://github.com/ckanner/lp-mm/pull/9)。真实延迟和流量待 C1 |
+| T11 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [方向与日切](./delivery/T11-T59.md)在主库复现并争、等待跨日和重放。时区及额度口径待 B4 |
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
 | T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
-| T33 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [十二项场所契约](./delivery/T08-T33.md)在进程内及本机 TCP 各运行一组。按场所实测另验 |
+| T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
+| T59 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [授信和预存](./delivery/T11-T59.md)覆盖临近、跨币、冻结、降级和抵付扣除。待 A3、B11 和 T60 联调 |
 | T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |

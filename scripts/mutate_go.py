@@ -84,3 +84,18 @@ if __name__ == "__main__":
            "TestSlowConsumerCannotRefreshBufferedFrames")
     detect("internal/adapters/cex", "market.go", "last = book.Version", "last = book.Version; book.Version--",
            "TestLatestOnlyWhilePersisting")
+
+    for file, old, new, test in [
+        ("policy.go", "if !l.Verified {", "if false {", "TestPrepaid"),
+        ("policy.go", "net.Sub(frozen)", "net.Add(frozen)", "TestPrepaid"),
+        ("policy.go", "eligible.Mul(mult)", "eligible.Add(mult)", "TestPrepaid"),
+        ("policy.go", "after.Cmp(s.Near) > 0", "after.Cmp(s.Near) >= 0", "TestNear"),
+        ("policy.go", "now.UnixMicro() >= p.UntilUS", "now.UnixMicro() > p.UntilUS", "TestNear"),
+        ("limits.go", "cash.Round(scale, amount.Ceiling)", "cash.Round(scale, amount.Floor)", "TestLimits"),
+        ("limits.go", "direction = net.Neg()", "direction = net", "TestLimits"),
+        ("limits.go", "grant.Sign() == 0 || ", "", "TestLimits"),
+        ("limits.go", "quantity.Cmp(threshold) > 0", "quantity.Cmp(threshold) >= 0", "TestLimits"),
+        ("limits.go", "dayAfter.Cmp(total) > 0", "dayAfter.Cmp(total) >= 0", "TestLimits"),
+    ]:
+        detect("internal/domain/capacity", file, old, new, test)
+    detect(pg, "capacity.go", "!b.At.Before(a.ExpiresAt)", "b.At.After(a.ExpiresAt)", "TestAdmitAtomic")

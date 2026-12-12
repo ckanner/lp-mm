@@ -21,7 +21,8 @@ fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
-    TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession; do
+    TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession \
+    TestIndependentCustomersCompete TestSharedPolicy TestBudgetCrossDay TestBudgetRecheckAfterWait; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

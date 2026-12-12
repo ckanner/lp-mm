@@ -1,3 +1,4 @@
+278c9b2bbae4d1de306a3b1110bde56ceba595e8a15421a6c9c145185f18caae  internal/gen/db/capacity.sql.go
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
 0c9302e79a855e76de414411e9c730a96b56c46782e65d19f7f4b919a7771799  internal/gen/db/db.go
 959d2957a1fb67d2d3e5d575c8c4b596a9c42ef137386d2904d8c4d9e0570ff8  internal/gen/db/execution.sql.go
