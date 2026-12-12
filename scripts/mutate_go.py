@@ -239,3 +239,6 @@ if __name__ == "__main__":
         ('internal/domain/settlement', 'settlement.go', 's.Review = "REVERSED"', 's.Review = ""', 'TestTwoSidedSettlement'),
     ]:
         detect(*case)
+    detect("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionClock")
+    detect("internal/adapters/postgres", "orders_gate.go", "if fundsUntil.Before(b.ValidUntil)", "if false && fundsUntil.Before(b.ValidUntil)", "TestOrderDecisionClock")
+    detect("internal/adapters/postgres", "orders_gate.go", "fundsUntil = limit.Until", "fundsUntil = b.ValidUntil", "TestOrderBrokerDepthExpiry")

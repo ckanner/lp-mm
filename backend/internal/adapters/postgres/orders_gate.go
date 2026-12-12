@@ -34,6 +34,7 @@ func (f *Facts) PutTradingPolicy(ctx context.Context, k catalog.Key, subject str
 
 type orderGate struct {
 	orders.Gate
+	product         catalog.Version
 	controlRevision int64
 	rules           pricing.Rules
 	budget          BudgetSnapshot
@@ -124,6 +125,7 @@ func (f *Facts) readBooks(ctx context.Context, s orders.Scope, routes []liveRout
 			return nil, err
 		}
 		var available amount.Decimal
+		var fundsUntil time.Time
 		if r.spending != "" {
 			free, err := f.q.HedgeFreeStock(ctx, db.HedgeFreeStockParams{Entity: s.Entity, Venue: r.source.Venue, Account: r.account, Asset: r.spending, LedgerKey: r.inventory, AtUs: at.UnixMicro()})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -133,15 +135,22 @@ func (f *Facts) readBooks(ctx context.Context, s orders.Scope, routes []liveRout
 				return nil, err
 			}
 			available, _ = amount.Parse(free.Free, 18)
+			fundsUntil = time.UnixMicro(free.ExpiresUs).UTC()
 		} else {
 			limit := s.BrokerLimits[r.source]
 			if limit.At.IsZero() || limit.At.After(at) || !at.Before(limit.Until) {
 				continue
 			}
 			available = limit.Base
+			fundsUntil = limit.Until
 			if r.quote {
 				available = limit.Quote
 			}
+		}
+		// A live market alone does not establish spendable depth. Carry
+		// the earlier deadline into Gate.covered at the final decision.
+		if fundsUntil.Before(b.ValidUntil) {
+			b.ValidUntil = fundsUntil
 		}
 		if book, ok := orders.LimitBook(b, available, r.quote); ok {
 			books = append(books, book)
@@ -216,6 +225,7 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if err != nil {
 		return orderGate{}, err
 	}
+	g.product = v
 	g.stable = s.Observations[v.Product.Settlement.Asset]
 	g.controls = s.Controls
 	base, _, _ := strings.Cut(pair, "/")

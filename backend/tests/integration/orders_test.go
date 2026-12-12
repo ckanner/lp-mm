@@ -579,3 +579,43 @@ func TestOrderManualSourceRecovery(t *testing.T) {
 	}
 	price("70070")
 }
+
+func TestOrderDecisionAtClose(t *testing.T) {
+	d, _ := orderSchema(t)
+	s, _ := configureOrders(t, d)
+	ctx := t.Context()
+	now := orderClock(t, d)
+	closeAt := now.Add(time.Second)
+	var product catalog.Product
+	requireOK(t, d.a.QueryRow(ctx, "SELECT definition FROM instrument_versions WHERE institution_id='client' AND pair=$1 ORDER BY revision DESC LIMIT 1", btcRisk.Instrument).Scan(&product))
+	product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: now.Add(-time.Minute).UnixMicro(), End: closeAt.UnixMicro()}}}
+	k := catalog.Key{Entity: s.Entity, Institution: s.Institution, Pair: btcRisk.Instrument}
+	apply(ctx, d.a, instrumentWrite(k, product, 1, "operator")).check(t, nil, false)
+	// Advance only after the gate and before Admit reads the primary's
+	// valuation clock. No wall-clock sleeps or coarse deadline assumptions.
+	execute(t, d.a, `CREATE TABLE order_clock(at_time timestamptz NOT NULL,decision timestamptz NOT NULL);
+    CREATE OR REPLACE FUNCTION budget_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT at_time FROM order_clock; $$;
+    CREATE FUNCTION advance_to_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN UPDATE order_clock SET at_time=decision;RETURN NEW; END $$;
+    CREATE TRIGGER use_decision BEFORE INSERT ON customer_trades FOR EACH ROW EXECUTE FUNCTION advance_to_decision();`)
+	_, err := d.a.Exec(ctx, "INSERT INTO order_clock VALUES ($1,$2)", now, closeAt)
+	requireOK(t, err)
+	q := orderQuote(t, d, s, orders.Request{Pair: k.Pair, Side: "BUY"}, nil)
+	if !q.ExpiresAt.After(closeAt) {
+		t.Fatal("fixture must isolate market close from quote expiry")
+	}
+	intent := orders.Intent{ClientOrderID: "closing", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}
+	var r orders.Receipt
+	apply(ctx, d.a, executeOrder(s, intent, &r)).check(t, orders.ErrClosed, false)
+	expect(t, d.b, `(SELECT used FROM quote_usage)=0 AND (SELECT used FROM capacity_usage)=0
+     AND NOT EXISTS(SELECT FROM order_intents) AND NOT EXISTS(SELECT FROM customer_trades)
+     AND NOT EXISTS(SELECT FROM budget_claims) AND NOT EXISTS(SELECT FROM daily_limits)
+     AND NOT EXISTS(SELECT FROM risk_legs) AND NOT EXISTS(SELECT FROM order_receipts)
+     AND NOT EXISTS(SELECT FROM journals WHERE event_kind='CLIENT_TRADE')`)
+	_, err = d.a.Exec(ctx, "UPDATE order_clock SET decision=$1", closeAt.Add(-time.Microsecond))
+	requireOK(t, err)
+	apply(ctx, d.a, executeOrder(s, intent, &r)).check(t, nil, false)
+	if !r.FilledAt.Equal(closeAt.Add(-time.Microsecond)) {
+		t.Fatal(r)
+	}
+}

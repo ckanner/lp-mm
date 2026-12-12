@@ -123,8 +123,13 @@ func (f *Facts) admitOrder(ctx context.Context, s orders.Scope, o orderPlan) (in
 		return 0, 0, time.Time{}, err
 	}
 	at := time.UnixMicro(row.FilledUs).UTC()
-	if at.Before(o.gate.At) || !at.Before(o.gate.stable.Until) {
+	if at.Before(o.gate.At) {
 		return 0, 0, time.Time{}, orders.ErrUnavailable
+	}
+	// Admit can cross the half-open session boundary while waiting for a
+	// lock. Use the same product revision and the primary's booking clock.
+	if _, err = o.gate.product.Resolve(at, o.gate.stable); err != nil {
+		return 0, 0, time.Time{}, orderError(err)
 	}
 	g := o.gate.Gate
 	g.At = at

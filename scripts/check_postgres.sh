@@ -36,7 +36,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestCashManualFXAndVenue TestSettlementHKDTwoReceiptsAndReturn TestSettlementReverseSideAndEarlyDelivery TestSettlementConcurrency \
     TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHedgeProbeLeaseAndRollback \
     TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
-    TestHedgeCommitToWire; do
+    TestHedgeCommitToWire TestOrderDecisionAtClose; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

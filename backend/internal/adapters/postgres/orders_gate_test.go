@@ -195,3 +195,30 @@ func TestOrderUnitCommitGuards(t *testing.T) {
 	m.scope.Controls[m.req.Pair] = old
 	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1), rowOf("ConsumeQuote", int64(2))), place, orders.ErrUnavailable)
 }
+
+func TestOrderDecisionClock(t *testing.T) {
+	m := orderFixture(t)
+	place := func(f *Facts) error { _, e := f.PlaceOrder(t.Context(), m.scope, m.intent); return e }
+	m.product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: orderUS, End: orderUS + 1}}}
+	steps := m.steps()
+	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1)), place, orders.ErrClosed)
+	orderRun(t, m.steps(), place, nil)
+	m = orderFixture(t)
+	steps = m.steps()
+	steps[slices.IndexFunc(steps, func(s sqlStep) bool { return s.name == "HedgeFreeStock" })].values[1] = orderUS + 1
+	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1)), place, orders.ErrUnavailable)
+}
+
+func TestOrderBrokerDepthExpiry(t *testing.T) {
+	m := orderFixture(t)
+	r := liveRoute{source: market.Source{Venue: "broker", Pair: "EUR/USD"}, session: 7}
+	until := sampleTime.Add(time.Microsecond)
+	m.scope.BrokerLimits = map[market.Source]orders.BrokerLimit{r.source: {At: sampleTime, Until: until, Base: decimalValue(t, "2")}}
+	runSQL(t, []sqlStep{orderBook()}, func(f *Facts) error {
+		b, e := f.readBooks(t.Context(), m.scope, []liveRoute{r}, sampleTime)
+		if len(b) != 1 || !b[0].ValidUntil.Equal(until) {
+			t.Fatal("broker limit must expire even while the book remains valid", b)
+		}
+		return e
+	}, nil)
+}

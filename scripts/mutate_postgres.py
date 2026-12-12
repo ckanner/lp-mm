@@ -136,3 +136,4 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'settlement.go', 'if !batch && a.Expected != s.Revision', 'if false && !batch && a.Expected != s.Revision', 'TestSettlementConcurrency'),
     ]:
         probe(*case)
+    probe("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionAtClose")
