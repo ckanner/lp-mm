@@ -378,10 +378,12 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T09 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [分档定价](./delivery/T09-T13-T35.md)含选优反转、两侧预算穷举，通过 [PR #11](https://github.com/ckanner/lp-mm/pull/11)。B2、B13 待签 |
 | T11 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [日切和并争](./delivery/T11-T59.md)含锁后跨日，法人币种已统一。通过 [PR #10](https://github.com/ckanner/lp-mm/pull/10) |
 | T13 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [成交拆腿](./delivery/T09-T13-T35.md)按本笔现金逐币闭合，T60 联测待补 |
-| T14 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [净仓与损益](./delivery/T14-T16.md)可重建，含抵消、翻向、外部成交键和费用。B9 待签 |
-| T15 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [风控边界](./delivery/T14-T16.md)含方向、组合、价格保护、止损与恢复。权限仍需 T27 联测 |
-| T16 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [现货计划与预占](./delivery/T14-T16.md)含共享库存并争、滞后余额、手续费回滚。外汇保证金待 C2 |
+| T14 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [净仓与损益](./delivery/T14-T16.md)含抵消、翻向、成交键。见 [PR #12](https://github.com/ckanner/lp-mm/pull/12)，B9 待签 |
+| T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [风控](./delivery/T14-T16.md)修复解除止损后版本回退，旧策略在读取和提交均拦截 |
+| T16 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [现货计划](./delivery/T14-T16.md)补足到期选路失败告警和持久禁增险，外汇保证金待 C2 |
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
+| T21 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [发送资格](./delivery/T21-T22.md)含领取前、提交后、已写出时进程中断。未决只查不补发 |
+| T22 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [部分回报与费用](./delivery/T21-T22.md)含缺明细、异序、重复、并发冲突和原子回滚。非计价币扣费待 T34 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
 | T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
@@ -389,5 +391,5 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
-| T61 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [带内到期](./delivery/T14-T16.md)在隔离主库重启后原时点最多新增 0.03。B12、D3 待确认 |
+| T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
 | T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |

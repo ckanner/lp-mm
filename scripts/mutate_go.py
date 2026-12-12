@@ -166,3 +166,19 @@ if __name__ == "__main__":
      ('cap.Cmp(fixed.FeeCap) > 0','cap.Cmp(fixed.FeeCap) > 1','TestRefuseUnsafeOrUnavailable'),
     ]:
      detect('internal/app/hedge','plan.go',before,after,test)
+
+    for file, before, after, test in [
+        ('dispatch.go', '!now.Before(p.Deadline)', 'now.After(p.Deadline)', 'TestWriteBoundary'),
+        ('dispatch.go', 'now.Before(p.Claimed) ||', '', 'TestWriteBoundary'),
+        ('dispatch.go', 'reply.Order != o ||', '', 'TestWriteBoundary'),
+        ('dispatch.go', 'defer leave()', '_ = leave', 'TestWriteBoundary'),
+        ('report.go', 'r.Sequence > prev.Sequence+1', 'r.Sequence > prev.Sequence+5', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'r.Sequence <= prev.Sequence', 'r.Sequence < prev.Sequence-1', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'fees.Cmp(p.FeeCap) > 0', 'fees.Cmp(p.FeeCap) > 1', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'f.At.Nanosecond()%1000 != 0 ||', '', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'if !known[f.TradeID]', 'if true || !known[f.TradeID]', 'TestConfirmedRemainder'),
+        ('report.go', 'left, cap = amount.Decimal{}, amount.Decimal{}', 'left, cap = left, cap', 'TestConfirmedRemainder'),
+        ('report.go', 'a.State = a.Terminal', 'a.State = e.State', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'r.ExpectedVersion != prev.Version', 'r.ExpectedVersion < prev.Version', 'TestReportEvidenceBoundaries'),
+    ]:
+        detect("internal/app/hedge", file, before, after, test)
