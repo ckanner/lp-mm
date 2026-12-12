@@ -4,6 +4,8 @@ f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/d
 959d2957a1fb67d2d3e5d575c8c4b596a9c42ef137386d2904d8c4d9e0570ff8  internal/gen/db/execution.sql.go
 52f67259c8c42261b2a84d28e5e135229c2ab3cce33f2f7eb676b87dcb6a5118  internal/gen/db/facts.sql.go
 89da6023b6bf16d1f410fac9e597fa3924a62de291c83826af1ab658d05ebc35  internal/gen/db/fx.sql.go
+b24dd422af462d9f76be7fdd3539755bd455f1db22fa3692c8aa0ddb8d09f3cd  internal/gen/db/hedges.sql.go
 670a8670f4b229e192e1d7215af28c3f84cc414c575ac2257b1cf1aa467fe3c7  internal/gen/db/ledger.sql.go
 ec8e6882188d8f923d8e13f504749a3dbfbe82853304f167ad74235b010bdd57  internal/gen/db/market.sql.go
 32770f33e478323473e2db31f580667847225871a8cab646c1babb2716cc3e72  internal/gen/db/models.go
+e7928bc986e5659dc2c873164ea682b453a4303101dbb087b93a0f015e89e0ae  internal/gen/db/risk.sql.go

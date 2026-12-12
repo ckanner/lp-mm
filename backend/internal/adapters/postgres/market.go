@@ -125,31 +125,37 @@ func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) error {
 func (s *Store) LoadBook(ctx context.Context, k market.Source, id int64) (market.Snapshot, error) {
 	var book market.Snapshot
 	err := s.WithinFacts(ctx, func(f *Facts) error {
-		r, err := f.q.ReadMarketBook(ctx, db.ReadMarketBookParams{Venue: k.Venue, Symbol: k.Pair, Generation: id})
-		if err != nil {
-			return marketError(err)
-		}
-		p, err := policy(r.Definition)
-		if err != nil {
-			return err
-		}
-		var levels storedLevels
-		reader := json.NewDecoder(bytes.NewReader(r.Levels))
-		reader.DisallowUnknownFields()
-		if reader.Decode(&levels) != nil {
-			return market.ErrInvalid
-		}
-		bids, e1 := decodeLevels(levels.Bids)
-		asks, e2 := decodeLevels(levels.Asks)
-		if e1 != nil || e2 != nil {
-			return market.ErrInvalid
-		}
-		book = market.Snapshot{Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
-		book.ValidUntil = p.Deadline(book.At)
-		return book.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime))
+		var err error
+		book, err = f.loadBook(ctx, k, id)
+		return err
 	})
 	if err != nil {
 		return market.Snapshot{}, err
 	}
 	return book, nil
+}
+
+func (f *Facts) loadBook(ctx context.Context, k market.Source, id int64) (market.Snapshot, error) {
+	r, err := f.q.ReadMarketBook(ctx, db.ReadMarketBookParams{Venue: k.Venue, Symbol: k.Pair, Generation: id})
+	if err != nil {
+		return market.Snapshot{}, marketError(err)
+	}
+	p, err := policy(r.Definition)
+	if err != nil {
+		return market.Snapshot{}, err
+	}
+	var levels storedLevels
+	reader := json.NewDecoder(bytes.NewReader(r.Levels))
+	reader.DisallowUnknownFields()
+	if reader.Decode(&levels) != nil {
+		return market.Snapshot{}, market.ErrInvalid
+	}
+	bids, e1 := decodeLevels(levels.Bids)
+	asks, e2 := decodeLevels(levels.Asks)
+	if e1 != nil || e2 != nil {
+		return market.Snapshot{}, market.ErrInvalid
+	}
+	book := market.Snapshot{Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
+	book.ValidUntil = p.Deadline(book.At)
+	return book, book.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime))
 }

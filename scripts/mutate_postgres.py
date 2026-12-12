@@ -8,6 +8,8 @@ def probe(package, file, before, after, test):
 
 if __name__ == "__main__":
     db = "internal/gen/db"
+    probe("internal/adapters/postgres", "risk_control.go", "ConfigRevision: p.ConfigRevision,", "ConfigRevision: 1,", "TestRiskStopAndApproval")
+    probe("internal/adapters/postgres", "risk_control.go", "RouteBlocked: d.RouteBlocked,", "RouteBlocked: false,", "TestHedgeBlockedAtDeadline")
     pg = "internal/adapters/postgres"
     probe(pg, "execution.go", "t.Side == venue.Buy, t.Quantity",
           "t.Side == venue.Sell, t.Quantity", "TestG0Capacity")
@@ -71,3 +73,16 @@ if __name__ == "__main__":
      ('AND $3::bigint<=extract(epoch FROM clock_timestamp())*1000000','AND true'),
     ]:
      probe('internal/gen/db','fx.sql.go',before,after,'TestFXAuthorityAndAtomicity')
+
+    probe("internal/adapters/postgres","risk_control.go","if !authorized ||","if false && !authorized ||","TestRiskStopAndApproval")
+    probe("internal/adapters/postgres","risk_control.go","wake := optionalMicros(d.DueAt)","wake := optionalMicros(d.DueAt.Add(time.Microsecond))","TestRiskWakeRecovery")
+    probe("internal/adapters/postgres","risk.go","FeeCurrency: x.FeeCurrency","FeeCurrency: \"USD\"","TestRiskCrossReplayAndRebuild")
+    for before,after,test in [
+     ('trim_scale(LEAST(i.available,a.balance)-','trim_scale(i.available-', 'TestHedgeLedgerAuthority'),
+     ("AND t.category='TRADING' AND", "AND", "TestHedgeLedgerAuthority"),
+     ("AND t.category='FEE' AND", "AND", "TestHedgeLedgerAuthority"),
+     ("AND h.plan_id<>$1::bigint","AND h.plan_id=$1::bigint","TestHedgeSharedStockAndRollback"),
+     ("sum(pending) FILTER(WHERE side='SELL')","sum(pending) FILTER(WHERE side='BUY')","TestHedgeDuplicateAndReversal"),
+     ("hedge_inventory.changed_us<excluded.observed_us","hedge_inventory.changed_us<=excluded.observed_us","TestHedgeDuplicateAndReversal"),
+    ]:
+     probe('internal/gen/db','hedges.sql.go',before,after,test)

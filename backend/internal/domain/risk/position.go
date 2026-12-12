@@ -1,0 +1,188 @@
+// Package risk projects confirmed movements onto net exposure. Nothing in
+// this package reserves inventory or transmits a venue order.
+package risk
+
+import (
+	"errors"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+)
+
+var (
+	ErrInvalid = errors.New("invalid exposure evidence")
+	ErrPolicy  = errors.New("incomplete or inconsistent risk policy")
+	subject    = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$")
+	asset      = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}$")
+)
+
+type Key struct{ Entity, Instrument string }
+
+func (k Key) Valid() bool {
+	b, q, _ := strings.Cut(k.Instrument, "/")
+	return subject.MatchString(k.Entity) && asset.MatchString(b) && asset.MatchString(q) && b != q
+}
+
+// Window freezes the approved holding period at confirmation. The zero
+// value means no waiting permission, including an unplanned reverse fill.
+type Window struct {
+	Key
+	Revision            int64
+	LongWait, ShortWait time.Duration
+}
+
+func (w Window) ValidFor(k Key) bool {
+	return w == (Window{}) || w.Key == k && w.Revision > 0 && min(w.LongWait, w.ShortWait) >= 0 && w.LongWait%time.Microsecond == 0 && w.ShortWait%time.Microsecond == 0
+}
+
+type Lot struct {
+	EventID         int64
+	Quantity        amount.Decimal // unsigned remainder
+	OpenedAt, DueAt time.Time
+}
+type Position struct {
+	Key
+	Revision, ControlID              int64
+	ConfigRevision                   int64
+	RouteBlocked                     bool
+	Net, Average, OpenCost, Realized amount.Decimal
+	Lots                             []Lot
+	Stopped                          bool
+	ExcessSince                      time.Time
+}
+type Fill struct {
+	Key
+	ID                   int64
+	Quantity, Price, Fee amount.Decimal // signed desk base, positive price and unsigned fee
+	FeeCurrency          string
+	At                   time.Time
+	Window               Window
+}
+type Movement struct {
+	Quantity, Value amount.Decimal // opposite signs, actual rounded counter-value
+	At              time.Time
+	Window          Window
+}
+
+func bounded(xs ...amount.Decimal) bool {
+	for _, x := range xs {
+		if _, e := amount.ParseSigned(x.String(), amount.MaxScale); e != nil {
+			return false
+		}
+	}
+	return true
+}
+func instant(t time.Time) bool {
+	return !t.IsZero() && t.Year() >= 1 && t.Year() <= 9999 && t.Nanosecond()%1000 == 0
+}
+func (f Fill) Valid() bool {
+	return f.ID > 0 && f.Key.Valid() && f.Quantity.Sign() != 0 && f.Price.Sign() > 0 && f.Fee.Sign() >= 0 && bounded(f.Quantity, f.Price, f.Fee) &&
+		(asset.MatchString(f.FeeCurrency) || f.Fee.Sign() == 0 && f.FeeCurrency == "") && instant(f.At) && f.Window.ValidFor(f.Key)
+}
+
+func (p Position) Valid() bool {
+	if !p.Key.Valid() || p.Revision < 0 || p.ControlID < 0 || !bounded(p.Net, p.Average, p.OpenCost, p.Realized) || (!p.ExcessSince.IsZero() && !instant(p.ExcessSince)) {
+		return false
+	}
+	if p.Net.Sign() == 0 {
+		return p.OpenCost.Sign() == 0 && p.Average.Sign() == 0 && len(p.Lots) == 0 && p.ExcessSince.IsZero()
+	}
+	if p.Revision == 0 || p.Average.Sign() <= 0 || p.OpenCost.Sign() <= 0 {
+		return false
+	}
+	avg, _ := p.OpenCost.Div(p.Net.Abs(), amount.MaxScale, amount.HalfEven)
+	rem := p.Net.Abs()
+	for _, l := range p.Lots {
+		if l.EventID <= 0 || l.Quantity.Sign() <= 0 || l.Quantity.Cmp(rem) > 0 || !bounded(l.Quantity) || !instant(l.OpenedAt) || !instant(l.DueAt) || l.DueAt.Before(l.OpenedAt) {
+			return false
+		}
+		rem, _ = rem.Sub(l.Quantity)
+	}
+	return rem.Sign() == 0 && avg == p.Average
+}
+
+// Each input has been bounded to 38/18. Apportion the closed cost once,
+// keeping the rounding remainder on the open quantity until its final close.
+func share(cost, closed, total amount.Decimal) amount.Decimal {
+	a, _ := cost.Mul(closed)
+	v, _ := a.Div(total, amount.MaxScale, amount.HalfEven)
+	return v
+}
+func reduce(lots []Lot, q amount.Decimal) []Lot {
+	for q.Sign() > 0 {
+		l := &lots[0]
+		delta := q.Min(l.Quantity)
+		l.Quantity, _ = l.Quantity.Sub(delta)
+		q, _ = q.Sub(delta)
+		if l.Quantity.Sign() == 0 {
+			lots = lots[1:]
+		}
+	}
+	return lots
+}
+
+// Apply uses weighted-average cost (B9 proposal). FIFO is only for aging,
+// never for cost attribution. Gross realized P&L remains in quote currency.
+// Execution fees are immutable per-currency facts, never silently FX-converted.
+func (p Position) Apply(eventID int64, m Movement) (Position, error) {
+	if !p.Valid() || p.Revision == math.MaxInt64 || eventID <= 0 || !m.Window.ValidFor(p.Key) || !instant(m.At) || m.Quantity.Sign()*m.Value.Sign() != -1 || !bounded(m.Quantity, m.Value) {
+		return Position{}, ErrInvalid
+	}
+	next := p
+	next.Revision++
+	next.Net, _ = p.Net.Add(m.Quantity)
+	next.Lots = slices.Clone(p.Lots)
+	opened, cost := m.Quantity.Abs(), m.Value.Abs()
+	if p.Net.Sign()*m.Quantity.Sign() < 0 {
+		closed := opened.Min(p.Net.Abs())
+		oldCost := share(p.OpenCost, closed, p.Net.Abs())
+		newCost := share(cost, closed, opened)
+		pnl, _ := newCost.Sub(oldCost)
+		if p.Net.Sign() < 0 {
+			pnl = pnl.Neg()
+		}
+		next.Realized, _ = p.Realized.Add(pnl)
+		next.OpenCost, _ = p.OpenCost.Sub(oldCost)
+		opened, _ = opened.Sub(closed)
+		cost, _ = cost.Sub(newCost)
+		next.Lots = reduce(next.Lots, closed)
+	}
+	if next.Net.Sign() != p.Net.Sign() {
+		next.ExcessSince = time.Time{}
+		next.RouteBlocked = false
+	}
+	if opened.Sign() != 0 {
+		wait := m.Window.LongWait
+		if next.Net.Sign() < 0 {
+			wait = m.Window.ShortWait
+		}
+		next.Lots = append(next.Lots, Lot{eventID, opened, m.At, m.At.Add(wait)})
+		next.OpenCost, _ = next.OpenCost.Add(cost)
+	}
+	next.Average = amount.Decimal{}
+	if next.Net.Sign() != 0 {
+		next.Average, _ = next.OpenCost.Div(next.Net.Abs(), amount.MaxScale, amount.HalfEven)
+	}
+	if !next.Valid() {
+		return Position{}, ErrInvalid
+	}
+	return next, nil
+}
+
+// Mark uses the executable close side. Missing or crossed prices cannot
+// be interpreted as a zero loss. The result is exact in quote currency.
+func (p Position) Mark(bid, ask amount.Decimal) (amount.Decimal, error) {
+	if !p.Valid() || bid.Sign() <= 0 || bid.Cmp(ask) > 0 || !bounded(bid, ask) {
+		return amount.Decimal{}, ErrInvalid
+	}
+	if p.Net.Sign() < 0 {
+		x, _ := p.Net.Mul(ask)
+		return x.Add(p.OpenCost)
+	}
+	x, _ := p.Net.Mul(bid)
+	return x.Sub(p.OpenCost)
+}

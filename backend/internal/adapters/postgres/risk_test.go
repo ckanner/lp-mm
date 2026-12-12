@@ -1,0 +1,255 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/jackc/pgx/v5"
+)
+
+type riskTx struct {
+	*fakeTx
+	position []any
+	rows     [][]any
+}
+type riskRows struct {
+	pgx.Rows
+	data [][]any
+}
+
+func (*riskRows) Close()       {}
+func (*riskRows) Err() error   { return nil }
+func (r *riskRows) Next() bool { return len(r.data) > 0 }
+func (r *riskRows) Scan(dst ...any) error {
+	row := typedRow{r.data[0]}
+	r.data = r.data[1:]
+	return row.Scan(dst...)
+}
+func (tx *riskTx) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	_, err := tx.fakeTx.BeginTx(ctx, opts)
+	return tx, err
+}
+func (tx *riskTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	s := tx.take(sql, args)
+	if s.err == nil && s.name == "LockRiskPosition" {
+		return typedRow{tx.position}
+	}
+	return s
+}
+func (tx *riskTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return &riskRows{data: tx.rows}, tx.take(sql, args).err
+}
+
+var riskKey = risk.Key{Entity: "desk", Instrument: "BTC/USDT"}
+var sampleTime = time.Unix(1234, 0).UTC()
+
+func mockRisk(t *testing.T, names ...string) *riskTx {
+	t.Helper()
+	tx := &riskTx{fakeTx: &fakeTx{t: t}, position: []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0), int64(0), false}}
+	for _, name := range names {
+		tx.steps = append(tx.steps, step{name, 17, nil})
+	}
+	return tx
+}
+func (tx *riskTx) seed(t *testing.T) {
+	lots := []risk.Lot{{EventID: 4, Quantity: decimalValue(t, "1"), OpenedAt: sampleTime, DueAt: sampleTime.Add(time.Second)}}
+	tx.position = []any{int64(1), "1", "100", "100", "0", saveLots(lots), false, int64(4), sampleTime.UnixMicro(), int64(1), false}
+}
+func (tx *riskTx) failed(step int, err error) {
+	tx.steps[step].err = err
+	tx.steps = tx.steps[:step+1]
+}
+func (tx *riskTx) check(t *testing.T, want error, apply func(*Facts) error) {
+	t.Helper()
+	err := New(tx).WithinFacts(t.Context(), apply)
+	if !errors.Is(err, want) || len(tx.steps) != 0 || (tx.commit == 1) != (want == nil) {
+		t.Fatal(err, want, tx.steps, tx.commit)
+	}
+}
+
+const (
+	riskEnsure = "EnsureRiskBook"
+	riskLock   = "LockRiskBook"
+)
+
+var positionRead = []string{riskEnsure, riskLock, "EnsurePosition", "LockRiskPosition"}
+
+func TestPositionReader(t *testing.T) {
+	for _, tc := range []struct {
+		index int
+		bad   any
+	}{
+		{1, "NaN"}, {5, []byte("null")}, {5, []byte(`[{"Quantity":"-1"}]`)}, {2, "2"},
+	} {
+		tx := mockRisk(t, positionRead...)
+		tx.position[tc.index] = tc.bad
+		tx.check(t, ErrInvalid, func(f *Facts) error { _, _ = f.LockPosition(t.Context(), riskKey); return nil })
+	}
+	for i := range positionRead {
+		tx := mockRisk(t, positionRead...)
+		tx.failed(i, io.EOF)
+		tx.check(t, io.EOF, func(f *Facts) error { _, err := f.LockPosition(t.Context(), riskKey); return err })
+	}
+	mockRisk(t).check(t, ErrInvalid, func(f *Facts) error { _, e := f.LockPosition(t.Context(), risk.Key{}); return e })
+}
+func TestExecutionRiskWrites(t *testing.T) {
+	ctx := t.Context()
+	x := risk.Fill{Key: riskKey, ID: 2, Quantity: decimalValue(t, "1"), Price: decimalValue(t, "99"), At: sampleTime}
+	write := func(f *Facts) error { _, e := f.ApplyExecution(ctx, x); return e }
+	names := []string{riskEnsure, riskLock, "AddRiskEvent", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg"}
+	for i := range names {
+		tx := mockRisk(t, names...)
+		tx.failed(i, io.EOF)
+		tx.check(t, io.EOF, write)
+	}
+	mockRisk(t, names...).check(t, nil, write)
+	tx := mockRisk(t, riskEnsure, riskLock, "AddRiskEvent", "ReplayRiskEvent")
+	tx.steps[2].err = pgx.ErrNoRows
+	tx.check(t, nil, func(f *Facts) error {
+		r, e := f.ApplyExecution(ctx, x)
+		if !r.Replay || r.ID != 17 {
+			t.Fatal(r)
+		}
+		return e
+	})
+	x.Quantity, x.Price = decimalValue(t, "0.000000000000000001"), decimalValue(t, "0.01")
+	mockRisk(t, names[:5]...).check(t, risk.ErrInvalid, write)
+	x.Price = amount.Decimal{}
+	mockRisk(t).check(t, ErrInvalid, write)
+}
+func TestClientRiskWrites(t *testing.T) {
+	at := sampleTime
+	p := catalog.Plan{Key: catalog.Key{Entity: "desk", Institution: "a", Pair: "BTC/EUR"}, Spot: riskKey.Instrument, FX: "EUR/USD", FXOp: catalog.Divide, Revision: 1, FiatRevision: 2,
+		AnchorAsset: "USDT", AnchorRate: decimalValue(t, "1"), QuantityScale: 2, PriceScale: 2, AmountScale: 2}
+	ref := func(pair, rate string) pricing.Reference {
+		return pricing.Reference{Source: market.Source{Pair: pair, Venue: "demo"}, Session: 1, Version: 4, PolicyRevision: 2, Rate: pricing.Ratio(rate)}
+	}
+	level := pricing.Level{Quantity: decimalValue(t, "1"), Price: decimalValue(t, "10"), Amount: decimalValue(t, "10"), Spot: ref(p.Spot, "10"), FX: ref(p.FX, "1")}
+	a, err := legs.Split(p, pricing.Buy, level, level.Quantity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := risk.Window{Key: riskKey, Revision: 2, LongWait: 5 * time.Second}
+	write := func(f *Facts) error { _, err := f.ApplyRisk(t.Context(), "ref", a, at, window); return err }
+	mockRisk(t, riskEnsure, riskLock, "AddRiskEvent", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg").check(t, nil, write)
+	if _, err = customerBooking(a, []risk.Window{window, window}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("duplicate policy", err)
+	}
+	window.Instrument = "ADA/USDT"
+	mockRisk(t).check(t, ErrInvalid, write)
+	window.Key = riskKey
+	at = at.Add(time.Nanosecond)
+	mockRisk(t).check(t, ErrInvalid, write)
+	at = sampleTime
+	a.Legs[0].Value = decimalValue(t, "123")
+	mockRisk(t).check(t, ErrInvalid, write)
+}
+func riskInput(t *testing.T) risk.Input {
+	x := func(s string) amount.Decimal { return decimalValue(t, s) }
+	l := risk.Limit{Band: x("0.1"), MaxQuantity: x("3"), MaxUSD: x("500")}
+	return risk.Input{Position: risk.Position{Key: riskKey, Revision: 1, ControlID: 4}, At: sampleTime, Bid: x("99"), Ask: x("101"),
+		USDPerBase: x("100"), USDPerQuote: x("1"), VenueAvailable: true,
+		Config: risk.Config{Revision: 3, BandsSet: true, Long: l, Short: l, Minimum: x("0.01"), MaxGrossUSD: x("120"), MaxLossUSD: x("10"),
+			NormalTolerance: x("0.01"), ForcedTolerance: x("0.03"), MaxExcess: 10 * time.Second}}
+}
+func TestEvaluateTransaction(t *testing.T) {
+	in := riskInput(t)
+	ctx := t.Context()
+	marks := map[string]amount.Decimal{"ETH/USDT": decimalValue(t, "20")}
+	var d risk.Decision
+	eval := func(f *Facts) error { var e error; d, e = f.EvaluateRisk(ctx, in, marks); return e }
+	preview := slices.Concat(positionRead, []string{"OtherRiskPositions", "RecordRiskAction"})
+	runner := func() *riskTx {
+		tx := mockRisk(t, preview...)
+		tx.seed(t)
+		tx.rows = [][]any{{"ETH/USDT", "-1"}}
+		return tx
+	}
+	runner().check(t, nil, eval)
+	if d.ControlID != 17 || !d.BlockBuy || d.BlockSell || d.Sendable.String() != "-0.9" || d.DueAt != sampleTime.Add(time.Second) {
+		t.Fatal(d)
+	}
+	for _, i := range []int{1, 4, 5} {
+		tx := runner()
+		tx.failed(i, io.EOF)
+		tx.check(t, io.EOF, eval)
+		if d != (risk.Decision{}) {
+			t.Fatal("leaked decision", d)
+		}
+	}
+	mockRisk(t, positionRead...).check(t, ErrConflict, eval)
+	tx := runner()
+	tx.rows = [][]any{{"DOGE/USDT", "0.1"}}
+	tx.steps = tx.steps[:5]
+	tx.check(t, risk.ErrInvalid, eval)
+	in.Config.Revision = 0
+	tx = runner()
+	tx.steps = tx.steps[:5]
+	tx.check(t, risk.ErrPolicy, eval)
+}
+func TestRiskRestore(t *testing.T) {
+	in := riskInput(t)
+	authorized := true
+	restore := func(f *Facts) error {
+		_, err := f.RestoreRisk(t.Context(), in.Position, "lead", authorized, in.At)
+		return err
+	}
+	tx := mockRisk(t, slices.Concat(positionRead, []string{"RecordRiskAction"})...)
+	tx.seed(t)
+	tx.position[6] = true
+	tx.check(t, nil, restore)
+	tx = mockRisk(t, positionRead...)
+	tx.seed(t)
+	tx.check(t, ErrConflict, restore)
+	tx = mockRisk(t, positionRead...)
+	tx.failed(3, io.EOF)
+	tx.check(t, io.EOF, restore)
+	authorized = false
+	mockRisk(t).check(t, ErrInvalid, restore)
+}
+func TestRiskWakeAndReplay(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		limit      int32
+		fail, want error
+	}{{2, nil, nil}, {2, io.EOF, io.EOF}, {-1, nil, ErrInvalid}} {
+		tx := mockRisk(t, "RiskDue")
+		tx.rows = [][]any{{riskKey.Instrument, sampleTime.UnixMicro()}}
+		tx.steps[0].err = tc.fail
+		if tc.limit < 0 {
+			tx.steps = nil
+		}
+		got, err := New(tx).DueRisk(ctx, riskKey.Entity, sampleTime, RiskWake{}, tc.limit)
+		if !errors.Is(err, tc.want) || len(tx.steps) != 0 || err == nil && (len(got) != 1 || got[0].Key != riskKey || got[0].At != sampleTime) || err != nil && got != nil {
+			t.Fatal(got, err)
+		}
+	}
+	for _, tc := range []struct {
+		index int
+		qty   string
+		want  error
+	}{
+		{-1, "1", nil}, {3, "1", io.EOF}, {4, "1", io.EOF}, {-1, "NaN", ErrInvalid}, {-1, "-1", risk.ErrInvalid},
+	} {
+		tx := mockRisk(t, slices.Concat(positionRead, []string{"RiskMovements"})...)
+		tx.seed(t)
+		tx.rows = [][]any{{int64(1), int64(4), tc.qty, "-100", int64(5), int64(1000000), int64(0), sampleTime.UnixMicro()}}
+		if tc.index >= 0 {
+			tx.failed(tc.index, io.EOF)
+		}
+		got, err := New(tx).RebuildRisk(ctx, riskKey)
+		if !errors.Is(err, tc.want) || len(tx.steps) != 0 || got.Matches != (err == nil) {
+			t.Fatal(got, err)
+		}
+	}
+}
