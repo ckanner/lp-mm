@@ -46,7 +46,17 @@ WITH
  pos AS (SELECT * FROM positions WHERE entity_id=org),
  trades AS (SELECT * FROM customer_trades WHERE entity_id=org),
  events AS (SELECT * FROM risk_events WHERE entity_id=org),
- ex AS (SELECT * FROM venue_orders WHERE entity_id=org),
+ -- ACK does not book a trade or release a hold. Recover only a confirmed
+ -- identity from this cut. An unverified remote ID alone is insufficient.
+ ex AS (
+   SELECT o.*,h.review,
+      CASE WHEN o.state='SENDING' AND h.applied_state='ACCEPTED'
+           THEN nullif(h.remote_id,'') END AS accepted_id
+   FROM venue_orders o LEFT JOIN LATERAL (
+      SELECT z.applied_state,z.remote_id,z.review FROM hedge_reports z
+      WHERE z.entity_id=o.entity_id AND z.order_id=o.id ORDER BY z.id DESC LIMIT 1
+   ) h ON true WHERE o.entity_id=org
+ ),
  fills AS (SELECT * FROM venue_fills WHERE entity_id=org),
  customer_legs AS (
   SELECT e.id AS event_id,t.id AS trade_id,v->>'Instrument' AS instrument,(v->>'Quantity')::numeric AS quantity,
@@ -107,8 +117,7 @@ WITH
    UNION ALL SELECT 'RECON-02','H'||o.id,o.pair,'SUM',trim_scale(o.filled)::text,
       trim_scale(coalesce(sum(f.quantity),0))::text FROM ex o LEFT JOIN fills f ON f.order_id=o.id
       GROUP BY o.id,o.pair,o.filled
-   UNION ALL SELECT 'RECON-02','H'||h.order_id,o.pair,'REVIEW','CLEAR','OPEN'
-      FROM ex o JOIN LATERAL (SELECT * FROM hedge_reports z WHERE z.entity_id=org AND z.order_id=o.id ORDER BY z.id DESC LIMIT 1) h ON true WHERE h.review
+   UNION ALL SELECT 'RECON-02','H'||o.id,o.pair,'REVIEW','CLEAR','OPEN' FROM ex o WHERE o.review
    UNION ALL SELECT 'RECON-04',currency,currency,'TRIAL','0',trim_scale(total)::text FROM trial
    UNION ALL SELECT 'RECON-04',a.account_key,a.currency,'ENTRIES',trim_scale(a.balance)::text,trim_scale(coalesce(sum(m.signed),0))::text
       FROM accounts a LEFT JOIN moves m ON m.account_key=a.account_key AND m.currency=a.currency GROUP BY a.account_key,a.currency,a.balance
@@ -157,8 +166,9 @@ WITH
  ),
  outside(code,trace,venue,account,kind,asset,reference,field,expected) AS (
     SELECT 'RECON-02','H'||o.id,o.venue,o.venue_account,'ORDER',o.pair,o.client_order_id,v.field,v.val
-    FROM ex o CROSS JOIN LATERAL (VALUES ('STATE',o.state),('SIDE',o.side),('QUANTITY',trim_scale(o.quantity)::text),
-      ('FILLED',trim_scale(o.filled)::text),('REMOTE_ID',coalesce(o.external_id,'UNKNOWN'))) v(field,val)
+    FROM ex o CROSS JOIN LATERAL (VALUES ('STATE',CASE WHEN o.accepted_id IS NOT NULL THEN 'ACCEPTED' ELSE o.state END),
+      ('SIDE',o.side),('QUANTITY',trim_scale(o.quantity)::text),('FILLED',trim_scale(o.filled)::text),
+      ('REMOTE_ID',coalesce(o.external_id,o.accepted_id,'UNKNOWN'))) v(field,val)
     WHERE o.state<>'PENDING_SEND'
     UNION ALL SELECT 'RECON-02','H'||o.id||'/F'||f.id,o.venue,o.venue_account,'FILL',o.pair,f.trade_id,v.field,v.val
     FROM fills f JOIN ex o ON o.id=f.order_id LEFT JOIN hedge_fill_costs h ON h.entity_id=org AND h.fill_id=f.id

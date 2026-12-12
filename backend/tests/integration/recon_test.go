@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 	"github.com/jackc/pgx/v5"
 
 	"testing"
@@ -29,6 +30,47 @@ func reconSchema(t *testing.T) (*database, string) {
 func TestReconSchema(t *testing.T) {
 	d, _ := reconSchema(t)
 	expect(t, d.a, `recon_material('issuer','[]')->'Metrics'='[]'::jsonb`)
+}
+
+func TestReconAcknowledgedBeforeFill(t *testing.T) {
+	d, _ := reconSchema(t)
+	s, _ := configureOrders(t, d)
+	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
+	hedgeBook(t, d, btcRisk, s.Live[key], 2, "100.1")
+	hedgePosition(t, d, btcRisk, 1, "-0.3")
+	req := hedgeContract(t, btcRisk, s.Live[key])
+	apply(t.Context(), d.a, reserveHedge(req, &postgres.HedgeResult{})).check(t, nil, false)
+	fill := hedgeReport(t, d, req)
+	ack := fill
+	ack.Evidence.State, ack.Evidence.Filled, ack.Fills = venue.Accepted, riskUnits(t, "0"), nil
+	first := capture(t, d, reconCapture("sent"))
+	reported(t, d.b, ack, hedge.Acknowledged)
+	second := capture(t, d, reconCapture("accepted"))
+	reported(t, d.b, ack, hedge.Duplicate)
+	third := capture(t, d, reconCapture("duplicate"))
+	assertPending(t, d.a, btcRisk, "0.2", "0")
+	fill.Sequence = 2
+	reported(t, d.b, fill, hedge.Applied)
+
+	// Compare old cuts after the fill. A received order has an identity but
+	// no trade, whereas a dispatch without confirmation remains unknown.
+	id := ack.Evidence.Order.Key.ClientID
+	for _, c := range []recon.Cut{first, second, third} {
+		ext := sheet(c, "alpha", "demo", "order-page",
+			datum("ORDER", key.Pair, id, "STATE", "ACCEPTED"), datum("ORDER", key.Pair, id, "REMOTE_ID", "remote-8"),
+			datum("ORDER", key.Pair, id, "SIDE", "BUY"), datum("ORDER", key.Pair, id, "QUANTITY", "0.2"),
+			datum("ORDER", key.Pair, id, "FILLED", "0"))
+		r := compare(t, d, recon.Request{Entity: c.Entity, Reference: "ack-" + strconv.FormatInt(c.ID, 10), Actor: "operator", Owner: "finance", CutID: c.ID, Sheets: []recon.Sheet{ext}}, nil)
+		var differences []recon.Finding
+		for _, f := range r.Findings {
+			if f.Check == recon.Order {
+				differences = append(differences, f)
+			}
+		}
+		if (c.ID == first.ID && len(differences) != 2) || (c.ID != first.ID && len(differences) != 0) {
+			t.Fatalf("cut %d: %+v", c.ID, differences)
+		}
+	}
 }
 
 func reconCapture(ref string) recon.Capture {

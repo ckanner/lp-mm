@@ -37,7 +37,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHedgeProbeLeaseAndRollback \
     TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
     TestHedgeCommitToWire TestOrderDecisionAtClose \
-    TestReconSchema TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
+    TestReconSchema TestReconAcknowledgedBeforeFill TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
     TestStatementLateTradeIndependentSource TestStatementVenueIsolation; do
   grep "PASS: $test " "$out/replay.log"
 done
