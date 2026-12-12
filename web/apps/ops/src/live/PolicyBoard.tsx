@@ -4,7 +4,7 @@ import { Facts } from "@lpmm/ui/Desk";
 import { useContext, useState } from "react";
 import { Interlock } from "./Emergency";
 import { validProof } from "./Items";
-import type { Desk } from "./navigation";
+import { type Desk, ruleSections as sections } from "./navigation";
 import {
   checkPairs,
   checkRules,
@@ -18,14 +18,6 @@ import {
 import { Confirm, Queue } from "./Remote";
 import "./policy.css";
 
-const sections = {
-  settings: "全局与业务开关",
-  parties: "客户限额与评级",
-  prices: "价格与档位",
-  pairs: "客户币对",
-  risk: "敞口和止损",
-  venues: "场所与时段",
-};
 type Props = { desk: Desk; page: "rules" | "activePairs" | "venues" };
 function instant(at: (stamp: string) => string, stamp: string) {
   return stamp ? at(stamp).replace(/ (\S+)$/, `${stamp.slice(23, 26)} $1`) : "暂无记录";
@@ -56,7 +48,7 @@ function scope(row: Rule) {
   );
 }
 export function PolicyBoard({ desk, page }: Props) {
-  const [section, choose] = useState(""),
+  const [section, choose] = useState<string>(desk.origin?.ruleSection ?? ""),
     [id, select] = useState(desk.target),
     [epoch, bump] = useState(0);
   const { blocked, minimum } = useContext(Interlock);

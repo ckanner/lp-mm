@@ -34,7 +34,16 @@ export type Tool = keyof typeof tools;
 export type Place =
   | { section: Section; tool: "catalogue" }
   | { section?: Section; tool: Exclude<Tool, "catalogue"> };
+export const ruleSections = {
+  settings: "全局与业务开关",
+  parties: "客户限额与评级",
+  prices: "价格与档位",
+  pairs: "客户币对",
+  risk: "敞口和止损",
+  venues: "场所与时段",
+};
 export type Origin = {
+  ruleSection?: keyof typeof ruleSections | undefined;
   via: "checkup" | "guides" | "activePairs" | "venues";
   label: string;
   returnTarget: string;

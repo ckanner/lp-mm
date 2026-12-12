@@ -342,3 +342,76 @@ func TestBoardRevokesClaimWithoutReleasing(t *testing.T) {
 	assertPending(t, d.a, btcRisk, "0", "1")
 	expect(t, d.a, "(SELECT count(*)=1 FROM venue_orders WHERE state='SENDING') AND (SELECT count(*)=1 FROM hedge_holds WHERE held>0)")
 }
+
+// An out-of-band position cannot wait for the pre-change lot deadline.
+// Publication is only a scheduling hint. The risk engine still evaluates
+// the actual position and the new authority under the portfolio lock.
+func TestBoardRuleWakesOpenPosition(t *testing.T) {
+	d := boardSetup(t)
+	ctx := t.Context()
+	d.approval.Limits[0].ShortWaitMS = "120000"
+	requireOK(t, d.importPolicy(t, d.approval))
+	d.edit(t, "SHORT_BAND", "0.1", true)
+	quote := orderQuote(t, d.database, d.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
+	intent := orders.Intent{ClientOrderID: "held", QuoteID: quote.QuoteID, Quantity: "0.05", SeenPrice: quote.Levels[0].Price}
+	apply(ctx, d.a, executeOrder(d.scope, intent, &orders.Receipt{})).check(t, nil, false)
+	var old string
+	requireOK(t, d.a.QueryRow(ctx, "SELECT lots::text FROM positions WHERE entity_id='issuer' AND instrument='BTC/USDT' AND net=-0.05 AND wake_us>(extract(epoch FROM clock_timestamp())*1e6)::bigint").Scan(&old))
+	due := func(n int) {
+		rows, e := postgres.New(d.a).DueRisk(ctx, "issuer", orderClock(t, d.database), postgres.RiskWake{}, 8)
+		requireOK(t, e)
+		if len(rows) != n || n == 1 && rows[0].Key != btcRisk {
+			t.Fatalf("pending policy reassessment: want %d, got %+v", n, rows)
+		}
+	}
+	due(0)
+	d.edit(t, "LONG_BAND", "3", false)
+	due(0)
+
+	// Failure after writing the new profile must also roll back its wake.
+	r := d.rule(t, "SHORT_BAND")
+	p, err := board.Prepare(d.op.Entity, board.Change{OperationID: "rolled-back", ResourceID: r.ResourceID, ExpectedVersion: r.Version, OldValue: r.Value, Value: "0", Reason: "rehearsal"})
+	requireOK(t, err)
+	cancelled := errors.New("roll back after publication")
+	err = postgres.New(d.a).WithinFacts(ctx, func(f *postgres.Facts) error {
+		if _, e := f.ApplyPolicyBoard(ctx, d.op, p); e != nil {
+			return e
+		}
+		return cancelled
+	})
+	if !errors.Is(err, cancelled) || d.rule(t, "SHORT_BAND").Value != "0.1" {
+		t.Fatal(err)
+	}
+	due(0)
+
+	// A second tenant and a flat local instrument must remain untouched.
+	other := btcRisk
+	other.Entity = "independent"
+	fill := riskFill(t, other, 2001, "0.05", "100", 0)
+	fill.At = orderClock(t, d.database)
+	apply(ctx, d.a, riskPost(fill)).check(t, nil, false)
+	// This separate tenant has no policy imported in the test. Seed only
+	// its future scheduler cursor, not its fill, balances or lot facts.
+	execute(t, d.a, "UPDATE positions SET wake_us=wake_us+30000000 WHERE entity_id='independent'")
+	execute(t, d.a, "INSERT INTO positions(entity_id,instrument) VALUES('issuer','ETH/USDT') ON CONFLICT DO NOTHING")
+	d.edit(t, "SHORT_BAND", "0", true)
+	due(1)
+	expect(t, d.a, "(SELECT wake_us>(extract(epoch FROM clock_timestamp())*1e6)::bigint FROM positions WHERE entity_id='independent') AND (SELECT wake_us=0 FROM positions WHERE entity_id='issuer' AND instrument='ETH/USDT')")
+	// A second publication must not defer work already due.
+	d.edit(t, "LONG_BAND", "0.1", true)
+	expect(t, d.a, "(SELECT wake_us=(SELECT changed_us FROM ops_policy_versions WHERE entity_id='issuer' AND revision=3) FROM positions WHERE entity_id='issuer' AND instrument='BTC/USDT')")
+	var after string
+	requireOK(t, d.a.QueryRow(ctx, "SELECT lots::text FROM positions WHERE entity_id='issuer' AND instrument='BTC/USDT' AND config_revision=2 AND net=-0.05").Scan(&after))
+	if after != old {
+		t.Fatal("publication changed lot deadlines")
+	}
+	in := riskCase(t, btcRisk, 1)
+	in.At = orderClock(t, d.database)
+	in.Bid, in.Ask = units(t, "69999"), units(t, "70001")
+	in.USDPerBase = units(t, "70000")
+	var result risk.Decision
+	apply(ctx, d.a, riskRun(in, nil, &result)).check(t, nil, false)
+	if result.ConfigRevision != 4 || result.Target.String() != "0.05" || result.Sendable.String() != "0.05" {
+		t.Fatal(result)
+	}
+}

@@ -1,9 +1,9 @@
-import type { Report } from "@lpmm/contracts/checkup";
+import type { Finding, Report } from "@lpmm/contracts/checkup";
 import { requireShape } from "@lpmm/contracts/operations";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { useEffect, useRef, useState } from "react";
 import { inspect, locationOf } from "./inspection";
-import { type Desk, pages } from "./navigation";
+import { type Desk, type Origin, pages, ruleSections } from "./navigation";
 import "./checkup.css";
 
 type Props = { desk: Desk; page: "checkup" | "guides" };
@@ -77,6 +77,62 @@ export function Checkup({ desk, page }: Props) {
     </>
   );
 }
+type Guide = Report["guides"][number];
+type Step = Guide["steps"][number];
+type Destination =
+  | { page: "rules"; ruleSection: keyof typeof ruleSections }
+  | { page: Step["section"] | "activePairs"; ruleSection?: never };
+
+// The diagnostic section is a wire classification, not the name of a screen.
+// In particular, even a pair-specific anchor must be checked against the global rate.
+const destinations: Record<Finding["code"], Destination> = {
+  ACCOUNT_BINDING: { page: "externals" },
+  ANCHOR_RATE: { page: "rules", ruleSection: "settings" },
+  FIAT_BANK: { page: "externals" },
+  MISSING_SPREAD: { page: "rules", ruleSection: "prices" },
+  TIER_LIMIT: { page: "rules", ruleSection: "prices" },
+  NO_ROUTE: { page: "pairs" },
+  POSITION_LIMIT: { page: "rules", ruleSection: "risk" },
+  VENUE_FEE: { page: "rules", ruleSection: "venues" },
+  CUSTOMER_LIMIT: { page: "parties" },
+  DEPEG_THRESHOLD: { page: "rules", ruleSection: "settings" },
+  NO_RECIPIENT: { page: "recipients" },
+  POSITION_BAND: { page: "rules", ruleSection: "risk" },
+  STALE_SPEC: { page: "rules", ruleSection: "venues" },
+};
+function stepTarget(guide: Guide, step: Step, index: number): Destination {
+  // The validated VENUE sequence has a distinct fee/schedule step before activation.
+  if (guide.id === "VENUE" && index === 2) return { page: "rules", ruleSection: "venues" };
+  const { section } = step;
+  if (section === "settings" || section === "prices" || section === "risk")
+    return { page: "rules", ruleSection: section };
+  return { page: section };
+}
+function Jump({
+  desk,
+  destination,
+  id,
+  origin,
+}: {
+  desk: Desk;
+  destination: Destination;
+  id: string;
+  origin: Origin;
+}) {
+  const { page, ruleSection } = destination;
+  const label = `前往${ruleSection ? ruleSections[ruleSection] : pages[page].label}`;
+  return (
+    <button
+      className="ops-secondary"
+      type="button"
+      aria-label={origin.via === "checkup" ? `${label}，${origin.label}` : undefined}
+      onClick={() => desk.open(page, id, { ...origin, ruleSection })}
+    >
+      {label}
+    </button>
+  );
+}
+
 const filters = { ALL: "全部", RED: "红项", YELLOW: "黄项" };
 type Detail = { report: Report; desk: Desk };
 const size = 25;
@@ -115,21 +171,21 @@ function Results({ report, desk }: Detail) {
                   <p>{where}</p>
                   <small>{row.code}</small>
                 </div>
-                <button
-                  className="ops-secondary"
-                  type="button"
-                  aria-label={`前往${pages[row.section].label}，${row.description}${where}`}
-                  onClick={() =>
-                    desk.open(row.section, row.resourceId, {
-                      via: "checkup",
-                      label: `${row.description}　·　${where}`,
-                      party: row.party,
-                      returnTarget: filter,
-                    })
+                <Jump
+                  desk={desk}
+                  destination={
+                    row.code === "NO_ROUTE" && row.instrument
+                      ? { page: "activePairs" }
+                      : destinations[row.code]
                   }
-                >
-                  前往{pages[row.section].label}
-                </button>
+                  id={row.resourceId}
+                  origin={{
+                    via: "checkup",
+                    label: `${row.description}　·　${where}`,
+                    party: row.party,
+                    returnTarget: filter,
+                  }}
+                />
               </li>
             );
           })}
@@ -184,19 +240,16 @@ function Guides({ report, desk }: Detail) {
           <li key={step.label + step.section}>
             <span>{String(index + 1).padStart(2, "0")}</span>
             <strong>{step.label}</strong>
-            <button
-              type="button"
-              className="ops-secondary"
-              onClick={() =>
-                desk.open(step.section, "", {
-                  via: "guides",
-                  label: `${guide.title}　·　${index + 1}　${step.label}`,
-                  returnTarget: guide.id,
-                })
-              }
-            >
-              前往{pages[step.section].label}
-            </button>
+            <Jump
+              desk={desk}
+              destination={stepTarget(guide, step, index)}
+              id=""
+              origin={{
+                via: "guides",
+                label: `${guide.title}　·　${index + 1}　${step.label}`,
+                returnTarget: guide.id,
+              }}
+            />
           </li>
         ))}
       </ol>

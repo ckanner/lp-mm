@@ -121,6 +121,15 @@ func TestRegistryConsole(t *testing.T) {
 	}
 	get(ops.Query{Resource: "operations", ID: "show"})
 	get(ops.Query{Resource: "audit", ID: "show"})
+	access := ops.Query{Resource: "audit-log", Scope: "operations", Action: "BANK_REVEAL"}
+	reads := get(access).(ops.AuditLog)
+	if len(reads.Items) != 1 || reads.Items[0].OperationID != show.OperationID || reads.Items[0].OldValue != "MASKED" || reads.Items[0].NewValue != "DISCLOSED_ONCE" {
+		t.Fatal("missing bank read audit")
+	}
+	access.Scope = "configuration"
+	if len(get(access).(ops.AuditLog).Items) != 0 {
+		t.Fatal("an authorized bank read is not a configuration change")
+	}
 	for _, kind := range []string{"operations", "configuration"} {
 		get(ops.Query{Resource: "audit-log", Scope: kind})
 	}

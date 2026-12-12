@@ -16,6 +16,7 @@ func TestBoardConsole(t *testing.T) {
 	d := boardSetup(t)
 	requireOK(t, d.importPolicy(t, d.approval))
 	profile := consoleAdmin()
+	profile.Grants = append(profile.Grants, "AUDIT_READ")
 	for _, grant := range d.op.Grants {
 		if !slices.Contains(profile.Grants, grant) {
 			profile.Grants = append(profile.Grants, grant)
@@ -92,6 +93,22 @@ func TestBoardConsole(t *testing.T) {
 	deny(ops.Request{Command: board.Resume{OperationID: "run", ExpectedVersion: halt.Audit.Version, Proof: "not-verified", Reason: "尝试恢复"}})
 	expect(t, d.a, `(SELECT count(*)=2 FROM ops_policy_versions) AND (SELECT count(*)=1 FROM execution_controls WHERE halted)
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='RULE_MANAGE') AND (SELECT count(*)=1 FROM ops_commands WHERE action='HALT')`)
+	route := d.rule(t, "SOURCE_ENABLED")
+	change := board.Change{OperationID: "pause-route", ResourceID: route.ResourceID, ExpectedVersion: route.Version, OldValue: "true", Value: "false", Reason: "核对场所停用"}
+	saved := write(change)
+	if saved.Audit.Section != "venues" || write(change).Revision != saved.Revision {
+		t.Fatal("wrong source audit")
+	}
+	for _, scope := range []string{"operations", "configuration"} {
+		log := get(ops.Query{Resource: "audit-log", Scope: scope, Actor: profile.Principal, Action: "RULE_MANAGE", ResourceID: route.ResourceID}).(ops.AuditLog)
+		if len(log.Items) != 1 {
+			t.Fatalf("%s should show the venue change exactly once, got %d", scope, len(log.Items))
+		}
+		row := log.Items[0]
+		if row.OperationID != change.OperationID || row.OldValue != "true" || row.NewValue != "false" || row.Section != "venues" || row.Reason != change.Reason {
+			t.Fatal(row)
+		}
+	}
 }
 
 // The pre-BG09 registry check alone can neither post an unlinked

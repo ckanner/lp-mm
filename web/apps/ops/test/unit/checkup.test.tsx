@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import sample from "../../../../test/fixtures/checkup.json";
 import fixtures from "../../../../test/fixtures/operations.json";
 import business from "../../../../test/fixtures/operations-new.json";
+import board from "../../../../test/fixtures/policyboard.json";
 import { Checkup } from "../../src/live/Checkup";
 import { inspect, locationOf } from "../../src/live/inspection";
 import { menu, openTool, pageId } from "../../src/live/navigation";
@@ -133,6 +134,7 @@ test("七红五黄与告警定位逐项绑定，不接受伪完成、错版、�
     one({ id: "C-A" }),
     one({ resourceId: "" }),
     one({ resourceId: "12345678" }),
+    one({ resourceId: "12345678", venue: "spot" }),
     one({ ...anchor, resourceId: "sidecar" }),
     { ...one({ severity: "YELLOW" }), red: 0, yellow: 1, complete: true },
     one({ code: "POSITION_BAND", section: "risk", resourceId: "" }),
@@ -315,6 +317,114 @@ test("完整报告在本地分页与筛选，不额外取数", async () => {
   expect(ctx.access.request).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ["ACCOUNT_BINDING", "externals", "externals", "", "orphan"],
+  ["ANCHOR_RATE", "settings", "rules", "settings"],
+  ["ANCHOR_RATE", "pairs", "rules", "settings"],
+  ["FIAT_BANK", "externals", "externals"],
+  ["MISSING_SPREAD", "prices", "rules", "prices"],
+  ["TIER_LIMIT", "prices", "rules", "prices"],
+  ["NO_ROUTE", "pairs", "pairs"],
+  ["POSITION_LIMIT", "risk", "rules", "risk"],
+  ["VENUE_FEE", "settings", "rules", "venues"],
+  ["CUSTOMER_LIMIT", "parties", "parties"],
+  ["DEPEG_THRESHOLD", "settings", "rules", "settings"],
+  ["NO_RECIPIENT", "recipients", "recipients"],
+  ["POSITION_BAND", "risk", "rules", "risk"],
+  ["STALE_SPEC", "settings", "rules", "venues"],
+])("体检定位 %s / %s 到 %s", async (code, section, page, category = "", id = "") => {
+  const ctx = desk(),
+    user = userEvent.setup();
+  const source = sample.items.find(
+    (item) => item.code === (code === "TIER_LIMIT" ? "MISSING_SPREAD" : code),
+  );
+  const red = source?.severity === "RED" ? 1 : 0;
+  const item = {
+    ...source,
+    code,
+    section,
+    resourceId: id,
+    instrument: code === "NO_ROUTE" ? undefined : source?.instrument,
+  };
+  ctx.access.request.mockResolvedValueOnce(
+    reply({ ...sample, complete: !red, red, yellow: 1 - red, items: [item] }),
+  );
+  render(<Checkup page="checkup" desk={ctx} />);
+  const row = await screen.findByRole("listitem");
+  await user.click(within(row).getByRole("button"));
+  expect(ctx.open).toHaveBeenCalledExactlyOnceWith(
+    page,
+    id,
+    expect.objectContaining({
+      via: "checkup",
+      returnTarget: "ALL",
+      ruleSection: category || undefined,
+    }),
+  );
+  expect(ctx.submit).not.toHaveBeenCalled();
+});
+
+test("场所尚未开户允许空号，受阻腿到在用币对并保留标的", async () => {
+  const user = userEvent.setup(),
+    ctx = desk();
+  ctx.access.request.mockResolvedValueOnce(
+    reply({
+      ...sample,
+      items: [{ ...binding, resourceId: "", venue: "spot" }, ...sample.items.slice(1)],
+    }),
+  );
+  render(<Checkup page="checkup" desk={ctx} />);
+  await screen.findByText("当前配置未完成");
+  await user.click(button(/前往外部账户，外部/));
+  expect(ctx.open).toHaveBeenLastCalledWith(
+    "externals",
+    "",
+    expect.objectContaining({ label: expect.stringContaining("场所 spot") }),
+  );
+  await user.click(button(/前往在用币对/));
+  expect(ctx.open).toHaveBeenLastCalledWith(
+    "activePairs",
+    "",
+    expect.objectContaining({ label: expect.stringContaining("标的 EUR/USD") }),
+  );
+});
+
+test("按体检项进入规则分区，拒绝读取不回退旧目录，返回保留筛选和只读权限", async () => {
+  const user = userEvent.setup(),
+    access = actor();
+  const calls: string[] = [];
+  access.request.mockImplementation(async (path, options) => {
+    if (path === "/context") return reply(business.context);
+    if (path === "/checkup") return reply(sample);
+    if (path === "/catalogue") return reply({ ...fixtures.catalogue, items: [] });
+    calls.push(`${path}?${options?.query ?? ""}`);
+    if (calls.length === 1) return reply({ code: "FORBIDDEN", requestId: "Q-1" }, 403);
+    return reply({
+      ...board.rules,
+      items: board.rules.items.filter((row) => row.section === "risk"),
+    });
+  });
+  render(<Operations access={access} />);
+  await user.click(await screen.findByRole("button", { name: "体检结果" }));
+  await user.click(await screen.findByRole("button", { name: "黄项" }));
+  await user.click(button(/前往全局与业务开关，USDT/));
+  expect(await screen.findByRole("alert")).toHaveTextContent("核对权限");
+  expect(screen.getByLabelText("配置类别")).toHaveValue("settings");
+  expect(screen.queryByText("脱锚上界")).toBeNull();
+  await user.click(button("返回体检结果"));
+  expect(button("黄项")).toHaveAttribute("aria-pressed", "true");
+  await user.click(button(/前往敞口和止损，持仓带/));
+  expect(screen.getByText(/来自体检结果.*EUR\/USD/)).toBeVisible();
+  expect(screen.getByLabelText("配置类别")).toHaveValue("risk");
+  await user.click(button(/多头持仓带/));
+  expect(screen.getByText(/当前参数只可查阅/)).toBeVisible();
+  expect(screen.queryByLabelText("新值")).toBeNull();
+  expect(calls).toEqual(["/rules?section=settings&limit=50", "/rules?section=risk&limit=50"]);
+  await user.click(button("返回体检结果"));
+  expect(button("黄项")).toHaveAttribute("aria-pressed", "true");
+  expect(access.request.mock.calls.every(([, options]) => options?.body === undefined)).toBe(true);
+});
+
 test("受控跳转传递原客户与外部户定位，配置向导只导航不下发写请求", async () => {
   const user = userEvent.setup(),
     access = actor();
@@ -325,6 +435,7 @@ test("受控跳转传递原客户与外部户定位，配置向导只导航不�
     if (path === "/checkup") return reply(sample);
     if (path === "/context") return reply(business.context);
     if (path === "/catalogue") return reply({ ...fixtures.catalogue, items: [] });
+    if (path === "/rules") return reply({ ...board.rules, items: [] });
     return reply({ entity: empty.entity, asOf: empty.asOf, nextCursor: "", items: [] });
   });
   render(<Operations access={access} />);
@@ -353,10 +464,27 @@ test("受控跳转传递原客户与外部户定位，配置向导只导航不�
     for (const step of guide.steps) expect(list.getByText(step.label)).toBeVisible();
   }
   await user.click(button("新开法币"));
-  await user.click(button("前往各项配置"));
-  expect(calls.at(-1)).toContain("/catalogue?section=settings");
+  expect(button("前往币对管理")).toBeVisible();
+  await user.click(button("前往全局与业务开关"));
+  expect(calls.at(-1)).toBe("/rules?section=settings&limit=50");
   expect(screen.getByText(/来自配置向导.*PAIR-07/)).toBeVisible();
   await user.click(button("返回配置向导"));
   expect(button("新开法币")).toHaveAttribute("aria-pressed", "true");
+  await user.click(button("前往敞口和止损"));
+  expect(calls.at(-1)).toBe("/rules?section=risk&limit=50");
+  await user.click(button("返回配置向导"));
+  await user.click(button("前往价格与档位"));
+  expect(calls.at(-1)).toBe("/rules?section=prices&limit=50");
+  await user.click(button("返回配置向导"));
+  await user.click(button("新增场所"));
+  await user.click(button("前往场所与时段"));
+  expect(calls.at(-1)).toBe("/rules?section=venues&limit=50");
+  await user.click(button("返回配置向导"));
+  expect(button("新增场所")).toHaveAttribute("aria-pressed", "true");
+  await user.click(button("前往全局与业务开关"));
+  expect(calls.at(-1)).toBe("/rules?section=settings&limit=50");
+  await user.click(button("返回配置向导"));
+  await user.click(button("前往体检结果"));
+  expect(screen.getByText(/来自配置向导.*重新体检/)).toBeVisible();
   expect(access.request.mock.calls.every(([, options]) => options?.body === undefined)).toBe(true);
 });

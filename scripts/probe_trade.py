@@ -372,6 +372,28 @@ CASES = [
     ('apps/ops/src/live/BankResult.tsx', 'import { useLayoutEffect,', 'import { useEffect as useLayoutEffect,', 'apps/ops/test/unit/directory.test.tsx', '首次渲染的失焦事件'),
     ('apps/ops/src/live/Operations.tsx', 'privacy.current !== opened', 'false', 'apps/ops/test/unit/directory.test.tsx', '揭示在途切离或隐藏后'),
     ('apps/ops/src/live/Operations.tsx', 'document.hidden ? -1 : privacy.current', 'privacy.current', 'apps/ops/test/unit/directory.test.tsx', '揭示在途切离或隐藏后'),
+# BG26-routing 体检和向导按实际规则分区定位
+    ('apps/ops/src/live/Checkup.tsx', 'ANCHOR_RATE: { page: "rules", ruleSection: "settings" }', 'ANCHOR_RATE: { page: "settings" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'DEPEG_THRESHOLD: { page: "rules", ruleSection: "settings" }', 'DEPEG_THRESHOLD: { page: "settings" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'POSITION_BAND: { page: "rules", ruleSection: "risk" }', 'POSITION_BAND: { page: "risk" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'POSITION_LIMIT: { page: "rules", ruleSection: "risk" }', 'POSITION_LIMIT: { page: "risk" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'VENUE_FEE: { page: "rules", ruleSection: "venues" }', 'VENUE_FEE: { page: "settings" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'STALE_SPEC: { page: "rules", ruleSection: "venues" }', 'STALE_SPEC: { page: "settings" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'MISSING_SPREAD: { page: "rules", ruleSection: "prices" }', 'MISSING_SPREAD: { page: "prices" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'TIER_LIMIT: { page: "rules", ruleSection: "prices" }', 'TIER_LIMIT: { page: "prices" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'row.code === "NO_ROUTE" && row.instrument', 'false', 'apps/ops/test/unit/checkup.test.tsx', '场所尚未开户'),
+    ('apps/ops/src/live/Checkup.tsx', 'id={row.resourceId}', 'id=""', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'guide.id === "VENUE" && index === 2', 'false', 'apps/ops/test/unit/checkup.test.tsx', '受控跳转传递'),
+    ('apps/ops/src/live/Checkup.tsx', 'returnTarget: filter', 'returnTarget: "ALL"', 'apps/ops/test/unit/checkup.test.tsx', '按体检项进入规则分区'),
+    ('apps/ops/src/live/Checkup.tsx', 'returnTarget: guide.id', 'returnTarget: ""', 'apps/ops/test/unit/checkup.test.tsx', '受控跳转传递'),
+    ('apps/ops/src/live/PolicyBoard.tsx', 'desk.origin?.ruleSection ?? ""', '""', 'apps/ops/test/unit/checkup.test.tsx', '按体检项进入规则分区'),
+    ('apps/ops/src/live/inspection.ts', ': !!row.venue', ': true', 'apps/ops/test/unit/checkup.test.tsx', '七红五黄与告警定位'),
+    ('apps/ops/src/live/inspection.ts', ': !!row.venue', ': false', 'apps/ops/test/unit/checkup.test.tsx', '场所尚未开户'),
+# BG26-log 场所开关历史和银行揭示分区
+    ('apps/ops/src/live/auditQueries.ts', '"venues",', '', 'apps/ops/test/unit/auditLog.test.tsx', '场所开关修改'),
+    ('apps/ops/src/live/auditQueries.ts', '"registry",', '', 'apps/ops/test/unit/auditLog.test.tsx', '配置仅含已生效'),
+    ('apps/ops/src/live/auditQueries.ts', '"beneficiaries",', '', 'apps/ops/test/unit/auditLog.test.tsx', '配置仅含已生效'),
+    ('apps/ops/src/live/auditQueries.ts', 'row.kind !== "BANK_REVEAL" &&', '', 'apps/ops/test/unit/auditLog.test.tsx', '查阅银行原号'),
 ]
 
 

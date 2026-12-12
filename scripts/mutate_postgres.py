@@ -235,6 +235,9 @@ if __name__ == "__main__":
     probe("internal/adapters/postgres", "ops_registry.go", "Disclosure: disclosure}", 'Disclosure: func()*registry.Disclosure{if disclosure==nil{return &registry.Disclosure{}};return disclosure}()}', "TestRegistryConsole")
 
     for old, new, test in [
+        ("p.entity_id=s.entity_id AND p.net<>0", "false", "TestBoardRuleWakesOpenPosition"),
+        ("p.entity_id=s.entity_id AND p.net<>0", "p.net<>0", "TestBoardRuleWakesOpenPosition"),
+        ("p.wake_us=0 OR p.wake_us>s.changed_us", "true", "TestBoardRuleWakesOpenPosition"),
         ("ops_resume_hash(x.facts,$6::bigint)=$8::text", "true", "TestBoardResumeEvidence"),
         ("x.verified_after<=$6::bigint", "true", "TestBoardResumeEvidence"),
         ("$7::bigint<=(extract(epoch FROM clock_timestamp())*1000000)::bigint", "true", "TestBoardResumeEvidence"),
@@ -245,4 +248,6 @@ if __name__ == "__main__":
         probe("internal/gen/db", "policy_board.sql.go", old, new, test)
     probe("internal/adapters/postgres","policy_fields.go","pair.Value = p.PairBPS","pair.Value = o.Raw","TestBoardPairSpreadSource")
     probe("internal/adapters/postgres","policy_frame.go",'!b.ladder(policy, o.Symbol, "")','false',"TestBoardCheckMissingCeiling")
+    probe("internal/gen/db", "ops_system.sql.go", "'positions','venues','registry'", "'positions','registry'", "TestBoardConsole")
+    probe("internal/gen/db", "ops_system.sql.go", "e.kind<>'BANK_REVEAL' AND e.section IN", "e.section IN", "TestRegistryConsole")
     probe("internal/adapters/postgres","ops_board.go","Currency: v.Currency","Currency: v.Party","TestBoardConsole")

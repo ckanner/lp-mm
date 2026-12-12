@@ -256,7 +256,15 @@ WITH saved AS (
         $5::jsonb,$6,$7::bigint FROM risk_books b
  WHERE b.entity_id=$8 AND coalesce((b.ops_policy->>'Revision')::bigint,0)=$9::bigint
  AND ($5::jsonb->>'UntilUS')::bigint>(extract(epoch FROM clock_timestamp())*1000000)::bigint
- RETURNING entity_id,revision,profile
+ RETURNING entity_id,revision,profile,changed_us
+), reconsider AS (
+ -- The caller already owns this entity's risk book. Limits, route status
+ -- and cross-instrument exposure can all invalidate a waiting decision.
+ -- Only move a wake forward. Lots retain the original confirmation times
+ -- and deadlines, and risk calculation owns the next control revision.
+ UPDATE positions p SET wake_us=s.changed_us FROM saved s
+ WHERE p.entity_id=s.entity_id AND p.net<>0
+   AND (p.wake_us=0 OR p.wake_us>s.changed_us)
 )
 UPDATE risk_books b SET ops_policy=s.profile FROM saved s WHERE b.entity_id=s.entity_id RETURNING s.revision
 `

@@ -47,7 +47,14 @@ function verify(page: Report) {
     requireShape(row.revision === page.revision && row.asOf === page.asOf);
     requireShape((row.severity === "RED") === Object.hasOwn(red, row.code));
     requireShape((routes[row.code] as readonly string[]).includes(row.section));
-    requireShape(row.code === "ACCOUNT_BINDING" ? validObjectId(row.resourceId) : !row.resourceId);
+    // A configured venue without any external account has no ID to link to yet.
+    requireShape(
+      row.code === "ACCOUNT_BINDING"
+        ? row.resourceId
+          ? validObjectId(row.resourceId)
+          : !!row.venue
+        : !row.resourceId,
+    );
     if (row.section === "recipients" || row.section === "parties") requireShape(!!row.party);
   }
 }

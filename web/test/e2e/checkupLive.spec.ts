@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import sample from "../fixtures/checkup.json" with { type: "json" };
 import operations from "../fixtures/operations.json" with { type: "json" };
+import board from "../fixtures/policyboard.json" with { type: "json" };
 import { openConsole } from "./consoleJourney";
 import { widths } from "./opsJourney";
 
@@ -27,6 +28,16 @@ for (const width of widths) {
         if (request.method() !== "GET") return undefined;
         if (url.pathname === "/ops/v1/catalogue")
           return { json: { ...operations.catalogue, items: [] } };
+        if (url.pathname === "/ops/v1/rules") {
+          const section = url.searchParams.get("section");
+          if (!section || url.search !== `?section=${section}&limit=50`) return undefined;
+          return {
+            json: {
+              ...board.rules,
+              items: board.rules.items.filter((row) => row.section === section),
+            },
+          };
+        }
         if (url.pathname === "/ops/v1/checkup") {
           queries.push(url.search);
           if (url.search === "?limit=50") return { json: first };
@@ -66,6 +77,19 @@ for (const width of widths) {
     await expect(button("清除限定编号 orphan")).toBeVisible();
     await button("返回体检结果").press("Enter");
     await expect(button("红项")).toHaveAttribute("aria-pressed", "true");
+    await button(/前往全局与业务开关，缺少本版/).press("Enter");
+    await expect(page.getByLabel("配置类别")).toHaveValue("settings");
+    await expect(button(/锚定汇率/)).toBeVisible();
+    await button("返回体检结果").press("Enter");
+    await expect(button("红项")).toHaveAttribute("aria-pressed", "true");
+    await button(/前往敞口和止损，双向持仓上限/).press("Enter");
+    await expect(page.getByLabel("配置类别")).toHaveValue("risk");
+    await expect(page.getByText(/来自体检结果.*BTC\/USDT/)).toBeVisible();
+    await button(/多头数量上限/).press("Space");
+    await expect(page.getByText(/当前参数只可查阅/)).toBeVisible();
+    await expect(page.getByLabel("新值")).toHaveCount(0);
+    await checkpoint("BG06-position");
+    await button("返回体检结果").press("Enter");
     await button("黄项").press("Enter");
     await expect(findings.getByRole("listitem")).toHaveCount(5);
     await button(/前往收款白名单/).press("Enter");
@@ -74,8 +98,9 @@ for (const width of widths) {
     await button("新开法币").press("Enter");
     await expect(page.getByText(/完成 PAIR-07/)).toBeVisible();
     await checkpoint("BG07-fiat");
-    await button("前往各项配置").press("Enter");
-    await expect(page.getByRole("heading", { name: "各项配置" })).toBeVisible();
+    await button("前往全局与业务开关").press("Enter");
+    await expect(page.getByRole("heading", { name: "开关和参数" })).toBeVisible();
+    await expect(page.getByLabel("配置类别")).toHaveValue("settings");
     await button("返回配置向导").press("Enter");
     await expect(button("新开法币")).toHaveAttribute("aria-pressed", "true");
     await button("前往体检结果").press("Enter");
@@ -83,6 +108,11 @@ for (const width of widths) {
     profile.role = "ops-reader";
     await page.reload();
     await button("体检结果").press("Enter");
+    await expect(findings.getByRole("listitem")).toHaveCount(12);
+    await button(/前往场所与时段，场所费率/).press("Enter");
+    await expect(page.getByLabel("配置类别")).toHaveValue("venues");
+    await expect(button(/场所手续费率/)).toBeVisible();
+    await button("返回体检结果").press("Enter");
     await expect(findings.getByRole("listitem")).toHaveCount(12);
     profile.grants = profile.grants.filter((grant) => grant !== "OPS_ALL_PARTIES");
     await page.reload();
