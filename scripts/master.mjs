@@ -130,6 +130,15 @@ export function graph(tasks, batch) {
   return nodes;
 }
 
+export function inputIds(text) {
+  const inputs = [];
+  for (const [, type, low, high] of text.matchAll(/\b([ABCD])(\d+)(?:～\1?(\d+))?/g)) {
+    assert.ok(+low <= +(high ?? low), "Reversed input range " + text);
+    for (let n = +low; n <= +(high ?? low); n++) inputs.push(type + n);
+  }
+  return inputs;
+}
+
 export function planData(source) {
   const tasks = parseMaster(source);
   const graphs = batches.map((b) => graph(tasks, b));
@@ -138,7 +147,7 @@ export function planData(source) {
       const { stage, needs, level } = nodes.get(id);
       return { stage, needs, level };
     });
-    return { id, name, lead, effort, deliverable, refs, keys: expand(refs), evidence, early, preview, scenarios };
+    return { id, name, lead, effort, deliverable, refs, keys: [...expand(refs), ...inputIds(refs)], evidence, early, preview, scenarios };
   });
 }
 

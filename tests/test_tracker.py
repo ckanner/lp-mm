@@ -1,0 +1,22 @@
+"""Regression probes for conditions that a substring comparison cannot verify."""
+import unittest
+from unittest.mock import patch
+
+import check_tracker as tracker
+
+
+class TrackerTest(unittest.TestCase):
+    def test_reject_changed_proof_gates(self):
+        path, = tracker.ROOT.glob("outputs/*/LP-MM-研发与验收.xlsx")
+        sheets = tracker.read_book(path)
+        for cell, original, wrong in (
+            ("N49", "I22=12", "I22=120"),
+            ("N55", "I31=10", "I31=100"),
+            ("N10", "INDEX(N8:N74", "INDEX(I8:I74"),
+            ("N55", "N8:N74,MATCH(项目总览", "I8:I74,MATCH(项目总览"),
+        ):
+            values = sheets["研发任务"]
+            self.assertIn(original, values[cell])
+            with self.subTest(cell=cell, wrong=wrong), patch.object(tracker, "read_book", return_value=sheets), \
+                    patch.dict(values, {cell: values[cell].replace(original, wrong)}), self.assertRaises(ValueError):
+                tracker.verify(path)

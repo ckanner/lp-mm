@@ -27,6 +27,11 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def dependency_check(ref):
+    return (f'IF(COUNTIFS(B8:B74,{ref})=1,INDEX(N8:N74,'
+            f'MATCH({ref},B8:B74,0))="记录齐全",FALSE)')
+
+
 def read_book(path):
     """Read the reference cells and stored formula text from the OOXML package."""
     def strings(node):
@@ -91,12 +96,16 @@ def verify(path):
         check(all(test in gate for test in signatures),
               message + " 缺独立复核、证据或日期检查")
         fixed = re.findall(r'MATCH\("(T\d\d)"', gate)
+        for parent in fixed:
+            check(dependency_check(f'"{parent}"') in gate, message + f" 前置 {parent} 未核签收列")
         label = rows["F" + row]
         for i, case in enumerate(item["scenarios"]):
             needs = fixed.copy()
             if key in BRANCH:
                 col = BRANCH[key]
-                check(f"项目总览!{col}57" in label and f"MATCH(项目总览!{col}57" in gate, message + " 批次公式不一致")
+                ref = f"项目总览!{col}57"
+                branch = f'IF({ref}="—",TRUE,{dependency_check(ref)})'
+                check(ref in label and branch in gate, message + " 批次公式不一致")
                 extra = summary[f"{col}{58+i}"]
                 if extra != "—":
                     needs.append(extra)
@@ -123,7 +132,7 @@ def verify(path):
         "T48": ['I29=IF(项目总览!C43="同批",109,97)', "I30=12", "E49=13", "I31=10"],
     }
     for key, parts in required.items():
-        check(all(x in rows["N" + keys[key]] for x in parts), key + " 缺少验收条件")
+        check(all(f"IF(项目总览!{x}," in rows["N" + keys[key]] for x in parts), key + " 缺少验收条件")
     print("通过　67 项任务、两种批次、交付证据、先行条件及关键签收公式与计划一致。")
 
 

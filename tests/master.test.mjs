@@ -153,6 +153,10 @@ test("Deliberate omissions, unknown tasks and cycles in just one branch are bloc
 
 test("Offline view includes the current tasks, both batch rules and no remote scripts", () => {
   const html = read(board);
+  const data = planData(source);
+  assert.ok(data.find(t => t.id === "T01").keys.includes("A4"));
+  assert.ok(data.find(t => t.id === "T66").keys.includes("D3"));
+  assert.ok(!data.find(t => t.id === "T61").keys.includes("B1"));
   assert.ok(withPlan(html, planData(source)) === html, "Run node scripts/master.mjs --update");
   assert.doesNotMatch(html, /<(?:script|link|img)\b[^>]*(?:src|href)=["']https?:/i);
 });
