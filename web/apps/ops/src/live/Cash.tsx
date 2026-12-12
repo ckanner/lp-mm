@@ -52,6 +52,10 @@ export function Cash({ desk }: { desk: Desk }) {
       access={desk.access}
       filter={{}}
       decode={wire.cashPage}
+      mark={(data) => ({
+        snapshot: JSON.stringify([data.revision, data.asOf]),
+        ids: data.sources.map((row) => row.id),
+      })}
       check={(data) => verifyLedger(data, desk.access.profile.organization)}
     >
       {(data) => (

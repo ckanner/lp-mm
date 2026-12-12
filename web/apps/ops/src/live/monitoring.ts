@@ -1,4 +1,5 @@
 import * as wire from "@lpmm/contracts/operations";
+import { batchPattern } from "@lpmm/contracts/reconboard";
 import { validID } from "@lpmm/contracts/session";
 import { Ambiguous, NoReadAccess, type QueryGateway } from "@lpmm/operations/queries";
 import type { Access } from "@lpmm/session/identity";
@@ -21,6 +22,12 @@ export function monitoring(access: Access): QueryGateway {
     async risk(signal) {
       const report = await read("/risk", wire.risk, signal);
       if (!report) return;
+      const { differenceSummary, differences } = report;
+      wire.requireShape(differences.length <= 100);
+      if (!authorized(access, "RECON_READ"))
+        wire.requireShape(!differenceSummary && !differences.length);
+      if (differenceSummary)
+        wire.requireShape(!differences.length && batchPattern.test(differenceSummary.batch));
       const ids = new Set<string>();
       const positions = report.positions.map(({ externalOrderId, dueAt, ...row }) => {
         wire.requireShape(!ids.has(row.pair));
@@ -47,7 +54,12 @@ export function monitoring(access: Access): QueryGateway {
       const { batch, legs } = report;
       if (batch)
         wire.requireShape(
-          authorized(access, "RECON_READ") && batch.entity === access.profile.organization,
+          authorized(access, "RECON_READ") &&
+            batch.entity === access.profile.organization &&
+            batchPattern.test(batch.id) &&
+            (batch.summaryOnly === undefined
+              ? batch.findingCount === String(batch.findings.length)
+              : batch.summaryOnly && !batch.findings.length && !batch.cursors.length),
         );
       const external = authorized(access, "EXTERNAL_READ"),
         cash = authorized(access, "CASH_READ");
@@ -72,17 +84,19 @@ export function monitoring(access: Access): QueryGateway {
           entity: batch.entity,
           asOf: batch.asOf,
           zone: batch.zone,
-          cursor:
-            batch.cursors
-              .map((row) => `${row.venue} / ${row.account} · ${row.cursor}`)
-              .join("，") || "未知",
+          cursor: batch.summaryOnly
+            ? `仅含批次摘要，${batch.findingCount} 项差异，请打开原批次核对。`
+            : batch.cursors
+                .map((row) => `${row.venue} / ${row.account} · ${row.cursor}`)
+                .join("，") || "未知",
           checks: batch.checks.map((row) => ({
             code: row.code,
             state: state[row.state],
             label: `${row.count} 条`,
-            reason:
-              batch.findings.find((item) => item.code === row.code)?.reason ??
-              "本批次未记录具体差异",
+            reason: batch.summaryOnly
+              ? "差异详情与来源游标请到原批次查阅。"
+              : (batch.findings.find((item) => item.code === row.code)?.reason ??
+                "本批次未记录具体差异"),
           })),
         },
       };

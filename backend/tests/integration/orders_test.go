@@ -54,6 +54,13 @@ func publishOrderBook(t *testing.T, d *database, key market.Source, gen, version
 // sessions and balances. The customer request only carries pair/side/size.
 func configureOrders(t *testing.T, d *database) (orders.Scope, orders.Policy) {
 	t.Helper()
+	return configureOrderClient(t, d, "")
+}
+
+// Earlier migrations use the historical fixture. The managed path supplies
+// an already opened client and never seeds a second budget or ledger.
+func configureOrderClient(t *testing.T, d *database, settlement string) (orders.Scope, orders.Policy) {
+	t.Helper()
 	ctx := t.Context()
 	_, startErr := postgres.New(d.a).ChangeExecution(ctx, hedge.Command{Entity: "issuer", ID: "start", Actor: "manager", Writer: "session-1", CanResume: true, Reconciled: true, Required: []string{"spot-1"}})
 	requireOK(t, startErr)
@@ -62,14 +69,19 @@ func configureOrders(t *testing.T, d *database) (orders.Scope, orders.Policy) {
 	begin, end := now.Add(-time.Hour), now.Add(time.Hour)
 	for _, currency := range []string{"BTC", "USDT", "EUR", "USD"} {
 		a := postgres.Account{Entity: "issuer", Key: "settle", Category: "CLIENT", Owner: "client", Subaccount: "trade", Currency: currency}
-		apply(ctx, d.a, openAccount(a)).check(t, nil, false)
+		if settlement == "" {
+			apply(ctx, d.a, openAccount(a)).check(t, nil, false)
+		}
 		if currency == "EUR" || currency == "USD" {
 			a.Key, a.Category, a.Owner, a.Subaccount = "desk", "TRADING", "issuer", "main"
 			apply(ctx, d.a, openAccount(a)).check(t, nil, false)
 		}
 	}
 	apply(ctx, d.a, limitsFor("", 0, dailyRule("500000"))).check(t, nil, false)
-	apply(ctx, d.a, limitsFor("client", 0, credit("200000"))).check(t, nil, false)
+	if settlement == "" {
+		settlement = "settle"
+		apply(ctx, d.a, limitsFor("client", 0, credit("200000"))).check(t, nil, false)
+	}
 	apply(ctx, d.a, limitsFor("client", 0, grant("BTC"))).check(t, nil, false)
 	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	source := feedPolicy()
@@ -90,7 +102,7 @@ func configureOrders(t *testing.T, d *database) (orders.Scope, orders.Policy) {
 	s := orders.Scope{Entity: "issuer", Institution: "client", Subject: "client", Actor: "user", Channel: orders.Customer, AuthorizationRevision: 1, CanQuote: true, CanTrade: true, CanRead: true, CanExport: true,
 		Live: map[market.Source]int64{key: session}, Controls: map[string]orders.Control{key.Pair: control},
 		Observations: map[string]catalog.Observation{"USDT": {Entity: "issuer", Asset: "USDT", Source: "observed", At: begin, Until: end, InventoryKnown: true, Inventory: units(t, "200000"), Price: units(t, "1")}}}
-	policy := orders.Policy{ClientAccount: "settle", TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
+	policy := orders.Policy{ClientAccount: settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
 		Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
 		Routes:    []orders.Route{{Venue: key.Venue, Pair: key.Pair, Account: "demo", Inventory: "inventory"}},
 		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 2, Rate: "1", FromUS: begin.UnixMicro(), UntilUS: end.UnixMicro()}}

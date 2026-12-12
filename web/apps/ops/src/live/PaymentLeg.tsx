@@ -4,7 +4,7 @@ import type { External, Recipient } from "@lpmm/contracts/registry";
 import type { Access } from "@lpmm/session/identity";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { bookAccess, checkBalances } from "./books";
-import { money } from "./Items";
+import { money, ReadTime } from "./Items";
 import { blank, currencies, endpoint, type Form, type Part, wallets } from "./movementDraft";
 import { netAfter } from "./movementPlan";
 import { type Directory, payees, precision, validAmount } from "./movements";
@@ -48,12 +48,15 @@ function Net({
       {(data) => {
         const net = data.items[0]?.amount;
         return (
-          <p className="book-net">
-            当前未结净额　{net ? money(net, part.currency) : "无待结"}　·　登记后试算　
-            {validAmount(part.amount, part.currency, side)
-              ? money(netAfter(net ?? "0", part.amount), part.currency)
-              : "待填金额"}
-          </p>
+          <>
+            <ReadTime label="净额快照" asOf={data.asOf} />
+            <p className="book-net">
+              当前未结净额　{net ? money(net, part.currency) : "无待结"}　·　登记后试算　
+              {validAmount(part.amount, part.currency, side)
+                ? money(netAfter(net ?? "0", part.amount), part.currency)
+                : "待填金额"}
+            </p>
+          </>
         );
       }}
     </Remote>

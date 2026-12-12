@@ -20,7 +20,7 @@ func TestOpsSessionBoundary(t *testing.T) {
 		}
 		if e == nil {
 			p := data.(ops.CustomerPage)
-			if p.NextCursor == "" || len(p.Items) != 1 {
+			if p.AsOf != opStamp(1700000000123456) || p.NextCursor == "" || len(p.Items) != 1 {
 				t.Fatal(p)
 			}
 		}
@@ -34,13 +34,13 @@ func TestOpsSessionBoundary(t *testing.T) {
 	a := sessionSQL("LockSession", profile, 320000)
 	b := sessionSQL("ReadSession", profile, 320000)
 	check := []sqlStep{a, clockSQL, limitSQL, limitSQL, countOf("SlideSession", 1), auditSQL}
-	page := rowOf("OpsCustomers", asJSON([]ops.Customer{{Principal: "one"}, {Principal: "two"}}))
+	page := rowOf("OpsCustomers", asJSON([]ops.Customer{{Principal: "one"}, {Principal: "two"}}), int64(1700000000123456), int64(1700000000000000))
 	runAccess(t, append(check, b, clockSQL, page, clockSQL, auditSQL), call, nil, 2)
 	runAccess(t, append(check, b, clockSQL, page, rowOf("IdentityTime", int64(320000)), auditSQL), call, id.ErrLogin, 2)
 	s := ops.Scope(id.Session{Profile: profile, Revision: 1})
 	invoke := func(f *Facts) error { _, e := f.operations(t.Context(), r, s, in); return e }
 	opSuccess(t, []sqlStep{page}, invoke)
-	orderRun(t, []sqlStep{rowOf("OpsCustomers", []byte("null"))}, invoke, ErrInvalid)
+	orderRun(t, []sqlStep{rowOf("OpsCustomers", []byte("null"), int64(1700000000123456), int64(0))}, invoke, ErrInvalid)
 	in.Query.Limit = 200
 	opFail(t, nil, invoke, "INVALID_CONFIG")
 	in.Query.ID = "ungranted"

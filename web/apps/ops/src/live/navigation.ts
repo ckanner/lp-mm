@@ -325,7 +325,7 @@ export function destination(routes: Place[], pointer: Pointer, command?: Command
   if (command?.kind === "user") target = command.input.party;
   if (command?.kind === "allocate") target = command.input.obligationId;
   if (command?.kind === "review") target = command.externalId;
-  if (command?.kind === "follow") target = command.batch;
+  if (command?.kind === "follow") target = command.input.findingId;
   if (command?.kind === "move") target = command.payment.request.operationId;
   return { place, target };
 }

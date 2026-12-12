@@ -1,4 +1,4 @@
-import { type Decoder, read, requireShape } from "@lpmm/contracts/operations";
+import { type Decoder, issue, read, requireShape } from "@lpmm/contracts/operations";
 import { validID } from "@lpmm/contracts/session";
 import type { Access } from "@lpmm/session/identity";
 import { Facts } from "@lpmm/ui/Desk";
@@ -13,16 +13,18 @@ type Props<T> = {
   query?: string;
   decode: Decoder<T>;
   check?: (data: T) => void;
+  restart?: (() => void) | undefined;
+  conflict?: string | undefined;
   children: (data: T) => ReactNode;
 };
 export function Remote<T>(props: Props<T>) {
   return <Read key={`${props.path}?${props.query ?? ""}`} {...props} />;
 }
-function Read<T>({ access, path, query, decode, check, children }: Props<T>) {
+function Read<T>({ access, path, query, decode, check, restart, conflict, children }: Props<T>) {
   const [item, show] = useState<T>();
-  const [failed, report] = useState(false);
+  const [failed, report] = useState<false | "unavailable" | "changed">(false);
   // Network reads belong to the mounted route, never to a later selection.
-  const [spec] = useState(() => ({ access, path, query, decode, check }));
+  const [spec] = useState(() => ({ access, path, query, decode, check, restart }));
   useEffect(() => {
     if (failed) return;
     const controller = new AbortController(),
@@ -34,12 +36,20 @@ function Read<T>({ access, path, query, decode, check, children }: Props<T>) {
           query: new URLSearchParams(spec.query),
         });
         if (signal.aborted) return;
+        if (
+          spec.restart &&
+          result.status === 409 &&
+          read(issue, result.body).code === "VERSION_CONFLICT"
+        ) {
+          report("changed");
+          return;
+        }
         requireShape(result.status === 200);
         const data = read(spec.decode, result.body);
         spec.check?.(data);
         show(data);
       } catch {
-        if (!signal.aborted) report(true);
+        if (!signal.aborted) report("unavailable");
       }
     }
     load();
@@ -48,10 +58,18 @@ function Read<T>({ access, path, query, decode, check, children }: Props<T>) {
   if (failed)
     return (
       <aside className="ops-notice live-read" role="alert" data-warn="true">
-        未取得可核实的记录，请核对权限、编号和连接。
-        <button type="button" className="ops-secondary" onClick={() => report(false)}>
-          重新查询
-        </button>
+        {failed === "changed"
+          ? (conflict ?? "资金记录已变化，请从首页重新核对。")
+          : "未取得可核实的记录，请核对权限、编号和连接。"}
+        {spec.restart ? (
+          <button className="ops-secondary" type="button" onClick={spec.restart}>
+            重读首页
+          </button>
+        ) : (
+          <button className="ops-secondary" type="button" onClick={() => report(false)}>
+            重新查询
+          </button>
+        )}
       </aside>
     );
   return item === undefined ? <p role="status">正在读取授权记录…</p> : children(item);
@@ -102,16 +120,26 @@ export function Lookup({
     </>
   );
 }
+// A source may occur again on the next financial page. A single allocation cannot.
+export type PageMark<Group = never> = {
+  snapshot: string;
+  ids: readonly string[];
+  groups?: ReadonlyMap<string, Group>;
+};
 export function Queue<
   T extends { nextCursor: string } & (
     | { items: readonly unknown[] }
     | { sources: readonly unknown[] }
   ),
+  Group = never,
 >({
   path,
   access,
   filter,
   limit = 30,
+  mark,
+  conflict,
+  pagerLabel = "",
   decode,
   check,
   children,
@@ -120,14 +148,17 @@ export function Queue<
   access: Access;
   filter: Record<string, string>;
   limit?: number;
+  mark?: (data: T, history: readonly PageMark<Group>[]) => PageMark<Group>;
+  conflict?: string;
+  pagerLabel?: string;
   decode: Decoder<T>;
   check: (row: T) => void;
   children: (data: T) => ReactNode;
 }) {
-  const [history, record] = useState<string[]>([]);
+  const [history, record] = useState<Array<PageMark<Group> & { cursor: string }>>([]);
   const size = Math.min(limit, 200);
   const query = new URLSearchParams({ ...filter, limit: String(size) });
-  const cursor = history.at(-1);
+  const cursor = history.at(-1)?.cursor;
   if (cursor) query.set("cursor", cursor);
   return (
     <Remote
@@ -135,10 +166,23 @@ export function Queue<
       path={path}
       query={query.toString()}
       decode={decode}
+      restart={mark && cursor ? () => record([]) : undefined}
+      conflict={conflict}
       check={(row) => {
         requireShape(("items" in row ? row.items : row.sources).length <= size);
-        requireShape(!history.includes(row.nextCursor) && /^[!-~]{0,512}$/.test(row.nextCursor));
+        requireShape(
+          !history.some((prior) => prior.cursor === row.nextCursor) &&
+            /^[!-~]{0,512}$/.test(row.nextCursor),
+        );
         check(row);
+        if (mark) {
+          const current = mark(row, history);
+          const keys = new Set(current.ids);
+          for (const prior of history) {
+            requireShape(prior.snapshot === current.snapshot);
+            requireShape(!prior.ids.some((key) => keys.has(key)));
+          }
+        }
       }}
     >
       {(data) => (
@@ -152,16 +196,24 @@ export function Queue<
                 disabled={!cursor}
                 onClick={() => record(history.slice(0, -1))}
               >
-                上一页
+                {pagerLabel}上一页
               </button>
               <span>第 {history.length + 1} 页</span>
               <button
                 type="button"
                 className="ops-secondary"
                 disabled={!data.nextCursor}
-                onClick={() => record([...history, data.nextCursor])}
+                onClick={() =>
+                  record([
+                    ...history,
+                    {
+                      cursor: data.nextCursor,
+                      ...(mark ? mark(data, history) : { snapshot: "", ids: [] }),
+                    },
+                  ])
+                }
               >
-                下一页
+                {pagerLabel}下一页
               </button>
             </div>
           )}

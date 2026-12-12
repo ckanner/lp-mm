@@ -21,8 +21,10 @@ type Check struct {
 }
 type Batch struct {
 	Summary
-	Cursors  []Cursor  `json:"cursors"`
-	Findings []Finding `json:"findings"`
+	NextCursor  string    `json:"nextCursor,omitempty"`
+	SummaryOnly bool      `json:"summaryOnly,omitzero"`
+	Cursors     []Cursor  `json:"cursors"`
+	Findings    []Finding `json:"findings"`
 }
 type Cursor struct {
 	Venue   string `json:"venue"`

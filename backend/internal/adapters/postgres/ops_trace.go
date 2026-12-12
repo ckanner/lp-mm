@@ -31,6 +31,11 @@ func (f *Facts) opTrace(ctx context.Context, s ops.Operator, id string) (ops.Tra
 			return ops.Trace{}, e
 		}
 		t.Batch = &batch
+		if encodedSize(t) > batchMaxBytes {
+			t.Batch.SummaryOnly = true
+			t.Batch.Findings = []ops.Finding{}
+			t.Batch.Cursors = []ops.Cursor{}
+		}
 	}
 	return t, nil
 }

@@ -74,17 +74,17 @@ func (f *Facts) opCustomers(ctx context.Context, s ops.Operator, q ops.Query) (o
 	if e != nil {
 		return ops.CustomerPage{}, e
 	}
-	rows, e := f.q.OpsCustomers(ctx, db.OpsCustomersParams{Entity: s.Entity, Party: q.ID, Actor: s.Actor, AfterPrincipal: c.Last, MaxRows: size + 1})
+	rows, e := f.q.OpsCustomers(ctx, db.OpsCustomersParams{Entity: s.Entity, Party: q.ID, Actor: s.Actor, AfterPrincipal: c.Last, BeforeUs: c.At, MaxRows: size + 1})
 	if e != nil {
 		return ops.CustomerPage{}, e
 	}
-	var page ops.CustomerPage
-	if json.Unmarshal(rows, &page.Items) != nil || page.Items == nil {
+	page := ops.CustomerPage{AsOf: opStamp(rows.AsOfUs)}
+	if json.Unmarshal(rows.Items, &page.Items) != nil || page.Items == nil {
 		return ops.CustomerPage{}, ErrInvalid
 	}
 	if len(page.Items) > int(size) {
 		page.Items = page.Items[:size]
-		c.Last = page.Items[size-1].Principal
+		c.Last, c.At = page.Items[size-1].Principal, rows.LastUs
 		page.NextCursor = c.encode()
 	}
 	return page, nil

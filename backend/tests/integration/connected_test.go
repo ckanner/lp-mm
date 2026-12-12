@@ -374,29 +374,7 @@ func TestConnectedDesk(t *testing.T) {
 	t.Cleanup(func() { hlog.SetOutput(os.Stderr) })
 	platformURL := connectedServer(t, id.Platform, cert, vault, trading, app)
 	opsURL := connectedServer(t, id.Operations, cert, vault, ops, postgres.Desk{})
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.connected.ts")
-	cmd.Dir = "../../../web"
-	// Explicit allowlist. No DSN, application configuration or inherited proxy.
-	env := []string{"LPMM_PLATFORM_API=" + platformURL, "LPMM_OPS_API=" + opsURL, "LPMM_CONNECTED_FIXTURE=" + filepath.Join(dir, "users"),
-		"LPMM_LOCAL_CERT=" + filepath.Join(dir, "crt"), "LPMM_LOCAL_KEY=" + filepath.Join(dir, "key"), "LPMM_LOCAL_CA=" + filepath.Join(dir, "ca")}
-	for _, key := range []string{"PATH", "HOME", "LANG", "TMPDIR", "LPMM_CHROME", "PLAYWRIGHT_BROWSERS_PATH", "CI", "PNPM_HOME", "XDG_CACHE_HOME"} {
-		if v, ok := os.LookupEnv(key); ok {
-			env = append(env, key+"="+v)
-		}
-	}
-	cmd.Env = env
-	raw, err := cmd.CombinedOutput()
-	// Only the dedicated reporter may print status and static test labels.
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		if strings.Contains(line, " · ") && len(line) < 512 {
-			t.Log(line)
-		}
-	}
-	if err != nil || bytes.Count(raw, []byte("passed · ")) != 5 || !bytes.Contains(raw, []byte("联调 passed")) {
-		t.Fatalf("connected browser journey failed: %v", err)
-	}
+	connectedJourney(t, dir, platformURL, opsURL, "journey.spec.ts", "", 5)
 	expect(t, d.a, `(SELECT count(*) FROM customer_trades)=1
  AND (SELECT count(*) FROM order_receipts)=1
  AND (SELECT used FROM capacity_usage WHERE institution_id='client')=0
@@ -418,4 +396,34 @@ func TestConnectedDesk(t *testing.T) {
  AND (SELECT count(*)=1 FROM ops_book_exports WHERE row_count>0 AND filters->>'tab'='balances')
  AND EXISTS(SELECT FROM ops_policy_versions WHERE revision=3 AND profile#>>'{Limits,0,ShortBand}'='0.1')
  AND (SELECT count(*) FROM execution_acks WHERE node_id='spot-1')=1`)
+}
+
+func connectedJourney(t *testing.T, dir, platformURL, opsURL, spec, external string, count int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.connected.ts", spec)
+	cmd.Dir = "../../../web"
+	// Explicit allowlist. No DSN, application configuration or inherited proxy.
+	env := []string{"LPMM_PLATFORM_API=" + platformURL, "LPMM_OPS_API=" + opsURL, "LPMM_CONNECTED_FIXTURE=" + filepath.Join(dir, "users"),
+		"LPMM_LOCAL_CERT=" + filepath.Join(dir, "crt"), "LPMM_LOCAL_KEY=" + filepath.Join(dir, "key"), "LPMM_LOCAL_CA=" + filepath.Join(dir, "ca")}
+	for _, key := range []string{"PATH", "HOME", "LANG", "TMPDIR", "LPMM_CHROME", "PLAYWRIGHT_BROWSERS_PATH", "CI", "PNPM_HOME", "XDG_CACHE_HOME"} {
+		if v, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+v)
+		}
+	}
+	if external != "" {
+		env = append(env, "LPMM_REVIEW_ID="+external)
+	}
+	cmd.Env = env
+	raw, err := cmd.CombinedOutput()
+	// Only the dedicated reporter may print status and static test labels.
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.Contains(line, " · ") && len(line) < 512 {
+			t.Log(line)
+		}
+	}
+	if err != nil || bytes.Count(raw, []byte("passed · ")) != count || !bytes.Contains(raw, []byte("联调 passed")) {
+		t.Fatalf("connected browser journey failed: %v", err)
+	}
 }

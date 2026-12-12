@@ -1,6 +1,7 @@
 import { file as verifiedFile } from "@lpmm/contracts/books";
 import { label } from "@lpmm/contracts/movements";
 import * as wire from "@lpmm/contracts/operations";
+import { issuePattern } from "@lpmm/contracts/reconboard";
 import { type Disclosure, disclosure as verifiedNumber } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
 import type { Section } from "@lpmm/operations/configuration";
@@ -17,6 +18,7 @@ import {
   verifyCorrection,
   verifyExport,
 } from "./bookActions";
+import { exact } from "./Items";
 import { canRegister, type Payment } from "./movements";
 import {
   approved,
@@ -49,7 +51,7 @@ export type Command =
   | { kind: "reverse"; input: Input<typeof wire.reversal> }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; input: Input<typeof wire.review> }
-  | { kind: "allocate"; input: Input<typeof wire.allocation> };
+  | { kind: "allocate"; sourceAccount: string; input: Input<typeof wire.allocation> };
 type Dispatch = Readonly<{
   path: string;
   read: string;
@@ -194,6 +196,54 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
   }
 }
 
+function verifiedAllocation(body: string, command?: Extract<Command, { kind: "allocate" }>) {
+  const result = wire.read(wire.allocated, body);
+  const { current: row, audit } = result;
+  wire.requireShape(
+    audit.section === "settlement" &&
+      audit.kind === "SETTLEMENT_ALLOCATE" &&
+      audit.resourceId === row.id,
+  );
+  const matches = row.allocations.filter((claim) => claim.operationId === result.operationId);
+  const claim = matches[0];
+  wire.requireShape(!!claim && matches.length === 1);
+  wire.requireShape(new Set(row.sources.map((item) => item.id)).size === row.sources.length);
+  const source = row.sources.find((item) => item.id === claim.source);
+  if (row.allocationOnly !== undefined) {
+    wire.requireShape(
+      row.allocationOnly === true &&
+        row.allocations.length === 1 &&
+        row.sources.length <= 1 &&
+        !row.nextCursor,
+    );
+  }
+  // An older receipt can prove the allocation, but its first
+  // historical page may have omitted that source. Only accept it on lookup.
+  if (source) {
+    wire.requireShape(!audit.currency || audit.currency === source.asset);
+    wire.requireShape(exact(claim.amount, source.scale) <= exact(source.amount, source.scale));
+  } else wire.requireShape(!command && row.allocationOnly === true && row.sources.length === 0);
+  if (command)
+    wire.requireShape(
+      row.id === command.input.obligationId &&
+        claim.source === command.input.source &&
+        source?.journal === command.input.journal &&
+        // Compare the selected alias in memory, without adding it to the command body.
+        row.sources.every((item) => item.account !== undefined) &&
+        source.account === command.sourceAccount &&
+        exact(claim.amount, 18) === exact(command.input.amount, 18),
+    );
+  const settlementNote =
+    source && !source.account
+      ? "历史回执未附来源账户，请按履约单重新查询。"
+      : row.allocationOnly
+        ? source
+          ? "仅含本次核销，请按履约单核查完整记录。"
+          : "历史凭据未随附，请按履约单重新查询。"
+        : "";
+  return { ...result, settlementNote };
+}
+
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
   const { page, operationId } = pointer;
   switch (page) {
@@ -273,10 +323,16 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
       const result = wire.read(wire.followed, body),
         row = result.finding;
       wire.requireShape(
-        result.audit.section === "reconciliations" && result.audit.kind === "RECON_FOLLOWUP",
+        result.audit.section === "reconciliations" &&
+          result.audit.kind === "RECON_FOLLOWUP" &&
+          result.audit.resourceId === row.id &&
+          issuePattern.test(row.id) &&
+          row.id.startsWith("D-") &&
+          row.batch === row.id.replace(/^D-(\d+)-\d+$/, "B-$1"),
       );
       wire.requireShape(
-        row.notes.some((note) => note.actor === principal && note.operationId === operationId),
+        row.notes.filter((note) => note.actor === principal && note.operationId === operationId)
+          .length === 1,
       );
       if (command?.kind === "follow")
         wire.requireShape(row.id === command.input.findingId && row.batch === command.batch);
@@ -285,21 +341,17 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
     case "review": {
       const result = wire.read(wire.reviewed, body);
       wire.requireShape(
-        result.audit.section === "external" && result.audit.kind === "EXTERNAL_REVIEW",
+        result.audit.section === "external" &&
+          result.audit.kind === "EXTERNAL_REVIEW" &&
+          result.audit.resourceId === result.current.externalId &&
+          /^H-[1-9]\d{0,18}$/.test(result.current.externalId),
       );
       if (command?.kind === "review")
         wire.requireShape(result.current.externalId === command.externalId);
       return result;
     }
-    case "settlement": {
-      const result = wire.read(wire.allocated, body),
-        row = result.current;
-      wire.requireShape(
-        result.audit.section === "settlement" && result.audit.kind === "SETTLEMENT_ALLOCATE",
-      );
-      if (command?.kind === "allocate") wire.requireShape(row.id === command.input.obligationId);
-      return result;
-    }
+    case "settlement":
+      return verifiedAllocation(body, command?.kind === "allocate" ? command : undefined);
     default: {
       const result = wire.read(wire.changed, body),
         row = result.audit;
@@ -322,6 +374,12 @@ const refusals = new Map<string, string>([
 
 export function canInspect(access: Access, pointer: Pointer) {
   switch (pointer.page) {
+    case "differences":
+      return writable(access, "RECON_READ", "RECON_FOLLOWUP");
+    case "review":
+      return writable(access, "EXTERNAL_READ", "EXTERNAL_REVIEW");
+    case "settlement":
+      return writable(access, "SETTLEMENT_READ", "SETTLEMENT_ALLOCATE");
     case "cash-reversal":
     case "journals":
       return correctionPermission(access);
@@ -361,12 +419,16 @@ export function transactions(
           receipt.status === "EXECUTION_MISMATCH"
             ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
             : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
+        if ("settlementNote" in receipt) {
+          result.resource = receipt.audit.resourceId;
+          if (receipt.settlementNote) result.message += `。${receipt.settlementNote}`;
+        }
         if (pointer.page === "movements") result.resource = pointer.operationId;
         if (pointer.page === "payee")
           result.message = "已核实查阅记录。只有首次响应可以查看收款账号，请重新核对后申请查看。";
         if (pointer.page === "reconboard")
           result.resource = receipt.audit.resourceId.replace(/^[KD]-(\d+)-\d+$/, "B-$1");
-        if (["rules", "journals", "balances"].includes(pointer.page))
+        if (["rules", "journals", "balances", "review", "differences"].includes(pointer.page))
           result.resource = receipt.audit.resourceId;
         if ("download" in receipt) {
           if (receipt.download && command?.kind === "export") {

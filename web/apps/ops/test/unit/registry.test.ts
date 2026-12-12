@@ -129,11 +129,16 @@ test("只使用启用字典页，整组查不全、条目重复、循环游标�
   const client = access(),
     query = new AbortController();
   const load = () => activeCodes(client, query.signal);
-  const first = { ...data, items: data.items.slice(0, 1), nextCursor: "abc" };
+  const first = {
+    ...data,
+    asOf: "2026-12-12T13:01:00.000Z",
+    items: data.items.slice(0, 1),
+    nextCursor: "abc",
+  };
   client.request
     .mockResolvedValueOnce(reply(first))
     .mockResolvedValueOnce(reply({ ...data, items: data.items.slice(1) }));
-  expect(await load()).toEqual(data.items);
+  expect(await load()).toEqual({ entries: data.items, reads: [first.asOf, data.asOf] });
   expect(client.request.mock.calls[1]?.[1]?.query?.toString()).toBe(
     "status=ACTIVE&limit=100&cursor=abc",
   );

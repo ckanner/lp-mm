@@ -62,7 +62,7 @@ jobs:
           retention-days: 14
   postgres:
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 38
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -128,7 +128,7 @@ jobs:
           retention-days: 14
   web-probes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: web
@@ -191,6 +191,14 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/connected-browser
           LPMM_TEST_DSN: postgres://lpmm_test:local-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
         run: sh scripts/check_connected.sh
+      - name: Summarize synthetic role checks
+        run: python3 -B scripts/ci_connected_summary.py > "$RUNNER_TEMP/connected-public.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: connected-${{ github.sha }}
+          path: ${{ runner.temp }}/connected-public.json
+          if-no-files-found: error
+          retention-days: 14
   contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

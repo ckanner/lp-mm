@@ -49,8 +49,10 @@ func (q *Queries) ClaimOperation(ctx context.Context, arg ClaimOperationParams) 
 }
 
 const latestReconProblems = `-- name: LatestReconProblems :one
-SELECT coalesce((SELECT r.result->'Findings' FROM recon_runs r JOIN recon_cuts c ON r.entity_id=c.entity_id AND r.cut_id=c.id
- WHERE r.entity_id=$1::text ORDER BY c.captured_us DESC,r.id DESC LIMIT 1),'[]'::jsonb)::jsonb AS issues
+SELECT coalesce((SELECT jsonb_build_object('id',r.id,'count',jsonb_array_length(r.result->'Findings'),
+ 'items',CASE WHEN jsonb_array_length(r.result->'Findings')<=100 THEN r.result->'Findings' ELSE '[]'::jsonb END)
+ FROM recon_runs r JOIN recon_cuts c ON r.entity_id=c.entity_id AND r.cut_id=c.id
+ WHERE r.entity_id=$1::text ORDER BY c.captured_us DESC,r.id DESC LIMIT 1),'{}'::jsonb)::jsonb AS issues
 `
 
 func (q *Queries) LatestReconProblems(ctx context.Context, entity string) ([]byte, error) {
@@ -95,15 +97,23 @@ func (q *Queries) ListReconReports(ctx context.Context, arg ListReconReportsPara
 
 const listResources = `-- name: ListResources :one
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS now_us,
- coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.resource_id),'[]'::jsonb)::jsonb AS resources
+ coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.changed_us DESC,a.resource_id),'[]'::jsonb)::jsonb AS resources
 FROM (
- SELECT r.entity_id, r.party, r.subject, r.section, r.kind, r.symbol, r.version, r.raw, r.unit, r.mode, r.used, r.policy, r.enabled, r.resource_id, r.choices, r.route, r.account, to_regclass('ops_policy_versions') IS NOT NULL AS managed,(SELECT log.receipt->'audit' FROM ops_commands c JOIN ops_receipts log
-   ON c.entity_id=log.entity_id AND c.id=log.command_id WHERE c.entity_id=r.entity_id AND c.action=r.resource_id
-   ORDER BY c.id DESC LIMIT 1) AS latest_audit
- FROM ops_resources r WHERE r.entity_id=$1::text AND r.section=$2::text
+ SELECT r.entity_id, r.party, r.subject, r.section, r.kind, r.symbol, r.version, r.raw, r.unit, r.mode, r.used, r.policy, r.enabled, r.resource_id, r.choices, r.route, r.account, to_regclass('ops_policy_versions') IS NOT NULL AS managed,last_change.latest_audit,
+   coalesce(last_change.changed_us,1) AS changed_us
+ FROM ops_resources r
+ LEFT JOIN LATERAL (
+   SELECT log.receipt->'audit' AS latest_audit,(extract(epoch FROM c.started_at)*1000000)::bigint AS changed_us
+   FROM ops_commands c JOIN ops_receipts log ON c.entity_id=log.entity_id AND c.id=log.command_id
+   WHERE c.entity_id=r.entity_id AND c.action=r.resource_id
+   ORDER BY c.started_at DESC,c.id DESC LIMIT 1
+ ) AS last_change ON true
+ WHERE r.entity_id=$1::text AND r.section=$2::text
   AND ($3::boolean OR (r.party=ANY($4::text[]) AND (r.subject='' OR r.subject=ANY($4))))
   AND (r.account='' OR $5::boolean OR r.account=ANY($6::text[]))
-  AND r.resource_id>$7::text ORDER BY r.resource_id LIMIT $8::integer
+  AND (coalesce(last_change.changed_us,1)<$7::bigint OR
+       (coalesce(last_change.changed_us,1)=$7::bigint AND r.resource_id>$8::text))
+ ORDER BY changed_us DESC,r.resource_id LIMIT $9::integer
 ) a
 `
 
@@ -114,6 +124,7 @@ type ListResourcesParams struct {
 	Parties      []string
 	AllAccounts  bool
 	Accounts     []string
+	BeforeUs     int64
 	AfterID      string
 	MaxRows      int32
 }
@@ -131,6 +142,7 @@ func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) (L
 		arg.Parties,
 		arg.AllAccounts,
 		arg.Accounts,
+		arg.BeforeUs,
 		arg.AfterID,
 		arg.MaxRows,
 	)
@@ -157,7 +169,13 @@ func (q *Queries) OperationResource(ctx context.Context, arg OperationResourcePa
 }
 
 const readOperation = `-- name: ReadOperation :one
-SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,r.receipt,
+SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,
+ -- Historical review receipts did not have a query timestamp. Use the
+ -- original receipt time, not today's read time. Never rewrite the evidence.
+ CASE WHEN c.action='EXTERNAL_REVIEW' AND jsonb_typeof(r.receipt->'current')='object'
+      AND NOT (r.receipt->'current' ? 'asOf')
+   THEN jsonb_set(r.receipt,'{current,asOf}',to_jsonb(to_char(r.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+   ELSE r.receipt END::jsonb AS receipt,
  (to_regclass('ops_payment_aliases') IS NOT NULL)::boolean AS payment_book
 FROM ops_commands c JOIN ops_receipts r ON c.entity_id=r.entity_id AND c.id=r.command_id
 WHERE c.entity_id=$1 AND c.actor=$2 AND c.operation_id=$3

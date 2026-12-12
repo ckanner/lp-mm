@@ -289,3 +289,39 @@ func TestOpsConsoleTLS(t *testing.T) {
 	}
 	expect(t, d.a, "(SELECT count(*)=2 FROM ops_commands) AND (SELECT count(*)=1 FROM cash_evidence) AND EXISTS(SELECT FROM access_events WHERE outcome='REJECTED')")
 }
+
+func TestOpsCustomerSnapshot(t *testing.T) {
+	d, _ := opsSchema(t)
+	extendSchema(t, d, "00011_identity")
+	manager := consoleSubject(t, d, consoleAdmin(), true)
+	ticket := manager.login(t)
+	ctx := t.Context()
+	read := func(cursor string) ops.CustomerPage {
+		in := ops.Request{Query: ops.Query{Resource: "customer-users", ID: "client", Limit: 1, Cursor: cursor}}
+		raw, e := postgres.New(d.a).RunOperations(ctx, manager.request, manager.Rules, ticket, in)
+		requireOK(t, e)
+		p := raw.(ops.CustomerPage)
+		stamp, e := time.Parse("2006-01-02T15:04:05.000Z", p.AsOf)
+		requireOK(t, e)
+		if stamp.IsZero() || stamp.Before(time.Now().Add(-time.Minute)) || stamp.After(time.Now().Add(time.Second)) {
+			t.Fatal(p.AsOf)
+		}
+		return p
+	}
+	if empty := read(""); len(empty.Items) != 0 || empty.NextCursor != "" {
+		t.Fatal(empty)
+	}
+	for _, name := range []string{"zulu", "alpha", "delta"} {
+		user := consoleClient()
+		user.Principal = name
+		consoleSubject(t, d, user, true)
+	}
+	cursor := ""
+	for i, want := range []string{"delta", "alpha", "zulu"} {
+		p := read(cursor)
+		if len(p.Items) != 1 || p.Items[0].Principal != want || (p.NextCursor == "") != (i == 2) {
+			t.Fatal(p)
+		}
+		cursor = p.NextCursor
+	}
+}

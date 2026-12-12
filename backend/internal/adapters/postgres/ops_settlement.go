@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/reportpage"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/settlement"
@@ -97,7 +100,7 @@ func opTerms(r db.OpsObligationRow) (ops.Obligation, error) {
 }
 func opAvailable(s ops.Operator, t opCashState, o ops.Obligation) ops.Source {
 	v := t.evidence()
-	x := ops.Source{ID: v.ID, Direction: v.Direction, Asset: v.Asset, Scale: v.Scale, Proof: v.Proof, Journal: v.Related, Correction: opCashID(t.Correction), Amount: v.Amount, Remaining: t.Remaining, Maximum: "0"}
+	x := ops.Source{ID: v.ID, Account: v.Account, Direction: v.Direction, Asset: v.Asset, Scale: v.Scale, Proof: v.Proof, Journal: v.Related, Correction: opCashID(t.Correction), Amount: v.Amount, Remaining: t.Remaining, Maximum: "0"}
 	side := o.Incoming
 	if v.Direction == "OUT" {
 		side = o.Outgoing
@@ -109,42 +112,123 @@ func opAvailable(s ops.Operator, t opCashState, o ops.Obligation) ops.Source {
 	}
 	return x
 }
-func (f *Facts) opObligation(ctx context.Context, s ops.Operator, id string, c opCursor, size int32) (ops.Obligation, error) {
-	return f.opObligationFor(ctx, s, id, c, size, "")
+
+type opAllocationRow struct {
+	Cash   opCashState
+	Action *opAssignment
 }
-func (f *Facts) opObligationFor(ctx context.Context, s ops.Operator, id string, c opCursor, size int32, target string) (ops.Obligation, error) {
+type opAssignment struct {
+	Actor  string
+	ID, At int64
+	ops.Assigned
+}
+
+func (f *Facts) opObligation(ctx context.Context, s ops.Operator, id string, c opCursor, size int32) (ops.Obligation, error) {
+	return f.opObligationFor(ctx, s, id, c, size, "", 0)
+}
+func (f *Facts) opObligationFor(ctx context.Context, s ops.Operator, id string, c opCursor, size int32, target string, assignment int64) (ops.Obligation, error) {
 	r, e := f.q.OpsObligation(ctx, db.OpsObligationParams{Entity: s.Entity, Obligation: opID(id, "S-"), AllParties: s.AllParties, Parties: s.Parties,
-		AllAccounts: s.AllAccounts, Accounts: s.Accounts, AfterID: c.Last, MaxRows: size + 1, Target: target})
+		AllAccounts: s.AllAccounts, Accounts: s.Accounts, BeforeUs: c.At, BeforeID: c.Last, BeforeAction: c.ActionID, ActionUs: c.ActionAt, MaxRows: size + 1, Target: target, Assignment: assignment})
 	if e != nil {
 		return ops.Obligation{}, e
 	}
 	o, e := opTerms(r)
-	var src []opCashState
-	var allocations []struct {
-		Actor string
-		ops.Assigned
-	}
-	if e != nil || json.Unmarshal(r.Sources, &src) != nil || json.Unmarshal(r.Assigned, &allocations) != nil {
+	var history []opAllocationRow
+	if e != nil || json.Unmarshal(r.History, &history) != nil {
 		return ops.Obligation{}, ErrInvalid
 	}
-	o.ID = id
-	shown := make(map[string]bool)
-	for i, t := range src {
-		if i == int(size) {
-			o.NextCursor = c.encode()
-			break
-		}
-		o.Sources = append(o.Sources, opAvailable(s, t, o))
-		c.Last = t.Source.EventID
-		shown[c.Last] = true
+	version := cashReference("history", o.CashVersion, o.PolicyVersion, o.Version, o.State)
+	if e = c.checkFundsPage(r.AtUs, size, version); e != nil {
+		return ops.Obligation{}, e
 	}
-	for _, a := range allocations {
-		if shown[a.Source] {
+	o.ID, o.AsOf = id, opStamp(c.Cut)
+	// Bound the number of assignments as well as the number of sources.
+	// Keep only the first copy of each source on a page, but repeat it on
+	// continuation pages so a single page is always self-contained.
+	type part struct {
+		Source   ops.Source
+		Assigned *ops.Assigned
+	}
+	rows := make([]part, min(len(history), int(size)))
+	for i := range rows {
+		rows[i].Source = opAvailable(s, history[i].Cash, o)
+		if a := history[i].Action; a != nil {
 			a.OperationID = opDisplayRef(a.Actor, a.OperationID)
-			o.Allocations = append(o.Allocations, a.Assigned)
+			rows[i].Assigned = &a.Assigned
 		}
+	}
+	n, ok := reportpage.Fit(rows)
+	if !ok {
+		return ops.Obligation{}, opError("REPORT_TOO_LARGE")
+	}
+	for i, r := range rows[:n] {
+		if i == 0 || r.Source.ID != rows[i-1].Source.ID {
+			o.Sources = append(o.Sources, r.Source)
+		}
+		if r.Assigned != nil {
+			o.Allocations = append(o.Allocations, *r.Assigned)
+		}
+	}
+	if n < len(history) {
+		last := history[n-1]
+		c.ActionAt, c.ActionID = 0, 0
+		if last.Action != nil && history[n].Cash.Source.EventID == last.Cash.Source.EventID {
+			c.ActionAt, c.ActionID = last.Action.At, last.Action.ID
+		}
+		o.NextCursor = c.nextFundsPage(last.Cash, size, version)
 	}
 	return o, nil
+}
+
+// A legacy acknowledgement could store only the first 50 sources and
+// silently omit this very action. An obsolete page cursor cannot resume on
+// the new history projection. Preserve complete, deliverable replies.
+func (f *Facts) fitAllocationReceipt(ctx context.Context, s ops.Operator, row db.ReadOperationRow, r *ops.Receipt) error {
+	var saved struct{ Current ops.Obligation }
+	if json.Unmarshal(row.Receipt, &saved) != nil {
+		return ErrInvalid
+	}
+	o := saved.Current
+	revision := opID(o.Version, "")
+	if o.Party == "" || o.Party != row.Party || o.ID != r.Audit.ResourceID || revision < 2 ||
+		o.Version != r.Audit.Version || r.Audit.OperationID != r.OperationID || r.Audit.Actor != s.Actor || r.Audit.Kind != row.Action {
+		return ErrInvalid
+	}
+	raw, _ := json.Marshal(r)
+	if len(raw) <= 64<<10 && o.NextCursor == "" {
+		// Display IDs were scoped by actor in older receipts. Never select
+		// one of several homonyms based on presentation order.
+		matches, linked := 0, false
+		for _, a := range o.Allocations {
+			if a.OperationID == r.OperationID {
+				matches++
+				linked = slices.ContainsFunc(o.Sources, func(src ops.Source) bool { return src.ID == a.Source })
+			}
+		}
+		if matches == 1 && linked {
+			return nil
+		}
+	}
+	// Restore just the immutable assignment under the original authorization
+	// scope and version. Never substitute a present-day source balance.
+	entry, e := f.q.ArchivedAllocation(ctx, db.ArchivedAllocationParams{EntityID: s.Entity, Actor: s.Actor,
+		OperationID: opRef(s.Actor, r.OperationID), ObligationID: opID(o.ID, "S-"), InstitutionID: row.Party,
+		Revision: revision - 1, AccountKey: row.AccountKey})
+	if e != nil {
+		return e
+	}
+	src := o.Sources
+	o.Sources = []ops.Source{}
+	for _, x := range src {
+		if x.ID == entry.EventID {
+			o.Sources = append(o.Sources, x)
+			break
+		}
+	}
+	o.Allocations = []ops.Assigned{{OperationID: r.OperationID, Source: entry.EventID, Journal: entry.Journal, Amount: entry.Amount}}
+	o.NextCursor, o.AllocationOnly = "", true
+	r.Current = o
+	return nil
 }
 func (f *Facts) opAllocate(ctx context.Context, s ops.Operator, x ops.Allocation) (opResult, error) {
 	t, e := f.opSource(ctx, s, x.Source, 0)
@@ -164,7 +248,7 @@ func (f *Facts) opAllocate(ctx context.Context, s ops.Operator, x ops.Allocation
 	if e = f.lockSettlement(ctx, s.Entity, owner); e != nil {
 		return opResult{}, e
 	}
-	o, e := f.opObligationFor(ctx, s, x.ObligationID, opCursor{}, 1, x.Source)
+	o, e := f.opObligationFor(ctx, s, x.ObligationID, opCursor{At: math.MaxInt64}, 1, x.Source, 0)
 	if e != nil {
 		return opResult{}, e
 	}
@@ -181,16 +265,19 @@ func (f *Facts) opAllocate(ctx context.Context, s ops.Operator, x ops.Allocation
 		return opResult{}, opError("ALLOCATION_EXCEEDED")
 	}
 	cmd := settlement.Command{Key: settlement.Key{Entity: s.Entity, Institution: owner, ObligationID: opID(o.ID, "S-")}, Actor: s.Actor, Operation: opRef(s.Actor, x.OperationID), Expected: revision - 1}
-	_, e = f.Allocate(ctx, settlement.Allocation{Command: cmd, EvidenceID: t.Evidence, Quantity: n, DepositApproved: s.Has("DEPOSIT_ALLOCATE")})
+	applied, e := f.Allocate(ctx, settlement.Allocation{Command: cmd, EvidenceID: t.Evidence, Quantity: n, DepositApproved: s.Has("DEPOSIT_ALLOCATE")})
 	if e != nil {
 		return opResult{}, e
 	}
-	page := ops.Query{Resource: "obligations", ID: o.ID}
-	c, size, _ := pageFor(s, page)
-	current, e := f.opObligation(ctx, s, o.ID, c, size)
+	current, e := f.opObligationFor(ctx, s, o.ID, opCursor{At: math.MaxInt64}, 1, x.Source, applied.ID)
 	if e != nil {
 		return opResult{}, e
 	}
+	if len(current.Sources) != 1 || current.Sources[0].ID != x.Source || len(current.Allocations) != 1 ||
+		current.Allocations[0].Source != x.Source || current.Allocations[0].OperationID != x.OperationID || current.Allocations[0].Amount != n.String() || current.NextCursor != "" {
+		return opResult{}, ErrInvalid
+	}
+	current.AllocationOnly = true
 	a := ops.Audit{Section: "settlement", Kind: "SETTLEMENT_ALLOCATE", Version: current.Version, ResourceID: o.ID, Currency: t.Source.Asset, OldValue: o.State, NewValue: current.State}
 	return opResult{party: owner, account: t.Source.Account, Receipt: ops.Receipt{Audit: &a, Current: current}}, nil
 }

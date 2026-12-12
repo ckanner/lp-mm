@@ -23,6 +23,18 @@ import { managed, transactions } from "../../src/live/transactions";
 import { operator, policyContext, reply, supervisor } from "../operator";
 
 afterEach(() => sessionStorage.clear());
+test("用户列表、外单核查与原号回执均须服务端提供严格的读取时点", () => {
+  for (const asOf of [undefined, null, "", "2026-02-29T13:00:00.000Z", "2026-12-12T13:00:00Z"]) {
+    expect(() => wire.users({ ...sample.users, asOf })).toThrow();
+    expect(() => wire.reviewCase({ ...sample.reviewCase, asOf })).toThrow();
+    expect(() =>
+      wire.reviewed({ ...sample.reviewed, current: { ...sample.reviewed.current, asOf } }),
+    ).toThrow();
+  }
+  expect(wire.users(sample.users).asOf).toBe(sample.users.asOf);
+  expect(wire.reviewCase(sample.reviewCase).asOf).toBe(sample.reviewCase.asOf);
+  expect(wire.reviewed(sample.reviewed).current.asOf).toBe(sample.reviewed.current.asOf);
+});
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -137,6 +149,7 @@ test("客户开通需变更角色和状态后确认，不展示初始密码或�
     .mockImplementationOnce(async () => reply({ ...sample.userChanged.audit, operationId: id }));
   render(<Operations access={client} />);
   await screen.findByLabelText("客户角色");
+  expect(screen.getByText(/客户用户快照/)).toHaveTextContent("2026-12-12 13:00:00.000 UTC");
   expect(screen.getByLabelText("客户机构").querySelectorAll("option")).toHaveLength(2);
   expect(client.request.mock.calls[0]?.[1]?.query?.toString()).toBe("party=CP-011&limit=50");
   expect(screen.queryByLabelText(/密码|动态口令/)).toBeNull();
@@ -208,6 +221,7 @@ test("切机构清空待确认，解锁不改原角色，版本冲突回到该�
   expect(client.request.mock.calls[3]?.[1]?.query?.get("party")).toBe("CP-022");
   field("客户机构", "CP-011");
   expect(await screen.findByText(/暂无可见的机构用户/)).toBeVisible();
+  expect(screen.getByText(/客户用户快照/)).toHaveTextContent("2026-12-12 13:00:00.000 UTC");
   expect(client.request.mock.calls.filter(([, req]) => !!req?.body)).toHaveLength(1);
 });
 test("资源号、审批名单和类型必须匹配，未批准评级或模板、错误通道开关及越限金额不可提交", () => {

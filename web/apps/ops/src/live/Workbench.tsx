@@ -60,7 +60,12 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
       return <Settlement desk={desk} />;
     case "watch":
       return (
-        <Supervision gateway={gateway} visit={(_section, target) => desk.open("trace", target)} />
+        <Supervision
+          gateway={gateway}
+          visit={(_section, target) => desk.open("trace", target)}
+          showDifferences={authorized(desk.access, "RECON_READ")}
+          openBatch={(id) => desk.open("differences", id)}
+        />
       );
     case "trace":
       return (
@@ -84,9 +89,19 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
   }
 }
 function Links({ desk, report }: { desk: Desk; report: TraceReport }) {
+  const batch = report.batch;
   const orders = new Set(report.legs.flatMap((leg) => leg.external.map((item) => item.id)));
   return (
     <div className="ops-actions">
+      {batch && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() => desk.open("differences", batch.id)}
+        >
+          查看对账批次 {batch.id}
+        </button>
+      )}
       {authorized(desk.access, "SETTLEMENT_READ") && (
         <button
           type="button"

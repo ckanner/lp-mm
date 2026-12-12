@@ -161,6 +161,14 @@ func TestOpsCatalogue(t *testing.T) {
 		}
 	}
 	q.Section, q.Limit = "risk", 1
+	check := q
+	for _, kind := range []string{"QUANTITY_THRESHOLD", "SHORT_LIMIT", "LONG_LIMIT"} {
+		part := opsGet(t, d, s, check, "").(ops.Catalogue)
+		if len(part.Items) != 1 || part.Items[0].Kind != kind || len(part.Audit) != 1 || part.Audit[0].ResourceID != part.Items[0].ResourceID {
+			t.Fatalf("latest changes first: want %s, got %+v", kind, part.Items)
+		}
+		check.Cursor = part.NextCursor
+	}
 	p := opsGet(t, d, s, q, "").(ops.Catalogue)
 	q.Cursor = p.NextCursor
 	if q.Cursor == "" || opsGet(t, d, s, q, "").(ops.Catalogue).Items[0].ResourceID == p.Items[0].ResourceID {

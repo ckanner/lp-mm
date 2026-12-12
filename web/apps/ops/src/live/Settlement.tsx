@@ -4,9 +4,9 @@ import { allowed } from "@lpmm/operations/settlement";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useState } from "react";
-import { distinct, exact, Items, money } from "./Items";
+import { distinct, exact, Items, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
-import { Confirm, Lookup, Queue, Remote } from "./Remote";
+import { Confirm, Lookup, type PageMark, Queue, Remote } from "./Remote";
 import { writable } from "./transactions";
 
 type Terms = ReturnType<typeof wire.obligation>;
@@ -72,6 +72,7 @@ export function Capacity({ desk }: { desk: Desk }) {
     </Lookup>
   );
 }
+const fundingLimit = 30;
 export function verifyTerms(order: Terms, id: string) {
   wire.requireShape(order.id === id);
   for (const side of [order.incoming, order.outgoing]) {
@@ -80,6 +81,18 @@ export function verifyTerms(order: Terms, id: string) {
     if (order.state === "CLOSED") wire.requireShape(open === 0n);
   }
   distinct(order.sources.map((item) => item.id));
+  // A historical display ID can repeat across actors. Each assignment has
+  // its own journal, unique within the authenticated entity.
+  distinct(order.allocations.map((item) => item.journal));
+  const sources = new Map(order.sources.map((row) => [row.id, row]));
+  const allocated = new Set<string>();
+  for (const item of order.allocations) {
+    const source = sources.get(item.source);
+    wire.requireShape(source !== undefined);
+    wire.requireShape(exact(item.amount, source.scale) <= exact(source.amount, source.scale));
+    allocated.add(item.source);
+  }
+  wire.requireShape(order.allocations.length + sources.size - allocated.size <= fundingLimit);
   for (const row of order.sources) {
     const side = row.direction === "IN" ? order.incoming : order.outgoing;
     const remaining = exact(row.remaining, row.scale),
@@ -89,6 +102,40 @@ export function verifyTerms(order: Terms, id: string) {
       wire.requireShape(row.asset === side.asset && exact(row.maximum, 18) <= exact(side.open, 18));
   }
 }
+function markTerms(row: Terms, history: readonly PageMark<string>[]): PageMark<string> {
+  const groups = new Map<string, string>();
+  for (const source of row.sources) {
+    // A receipt may span pages. Compare its financial identity in memory only.
+    const signature = JSON.stringify([
+      source.account,
+      source.journal,
+      source.direction,
+      source.asset,
+      source.scale,
+      source.amount,
+      source.maximum,
+      source.remaining,
+    ]);
+    for (const page of history) {
+      const prior = page.groups?.get(source.id);
+      wire.requireShape(prior === undefined || prior === signature);
+    }
+    groups.set(source.id, signature);
+  }
+  return {
+    snapshot: JSON.stringify([
+      row.id,
+      row.party,
+      row.asOf,
+      row.version,
+      row.policyVersion,
+      row.cashVersion,
+      row.state,
+    ]),
+    ids: row.allocations.map((item) => item.journal),
+    groups,
+  };
+}
 export function Settlement({ desk }: { desk: Desk }) {
   return (
     <Lookup label="履约单号" initial={desk.target}>
@@ -97,7 +144,9 @@ export function Settlement({ desk }: { desk: Desk }) {
           path={`/obligations/${id}`}
           access={desk.access}
           filter={{}}
+          limit={fundingLimit}
           decode={wire.obligation}
+          mark={markTerms}
           check={(row) => verifyTerms(row, id)}
         >
           {(order) => (
@@ -133,8 +182,9 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
           </span>
         </div>
         <p className="ops-muted">
-          {at(order.asOf)}　·　策略 {order.policyVersion}　/　资金 {order.cashVersion}
+          履约快照　{at(order.asOf)}　·　策略 {order.policyVersion}　/　资金 {order.cashVersion}
         </p>
+        <ReadTime label="客户能力快照" asOf={policy.asOf} />
         <Facts
           values={[
             ["原始占用编号", order.usageId],
@@ -170,6 +220,9 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
           </button>
         </div>
       </section>
+      <p className="ops-muted">
+        仅显示本页核销记录，同一凭据的记录可能跨页。应收、应付及未分配金额请勿跨页相加。
+      </p>
       <Items
         title="收付凭证"
         rows={order.sources}
@@ -210,6 +263,7 @@ function Allocate({
       </div>
       <Facts
         values={[
+          ["来源账户别名", row.account],
           ["凭据", row.proof],
           ["入账凭证", row.journal || "尚未登记"],
           ["原金额", money(row.amount, row.asset)],
@@ -220,7 +274,7 @@ function Allocate({
       {order.allocations
         .filter((item) => item.source === row.id)
         .map((entry) => (
-          <div className="live-note" key={entry.operationId}>
+          <div className="live-note" key={entry.journal}>
             <b>已核销 {money(entry.amount, row.asset)}</b>
             <p>
               {entry.journal}　·　操作号 {entry.operationId}
@@ -235,6 +289,7 @@ function Allocate({
             ["客户机构", order.party],
             ["履约单", order.id],
             ["来源流水", row.id],
+            ["来源账户", row.account],
             ["核销方向", row.direction === "IN" ? "收款" : "交付"],
             ["原始占用", order.usageId],
             ["凭证", row.journal],
@@ -247,6 +302,7 @@ function Allocate({
             desk.submit(
               {
                 kind: "allocate",
+                sourceAccount: row.account,
                 input: {
                   reason,
                   source: row.id,

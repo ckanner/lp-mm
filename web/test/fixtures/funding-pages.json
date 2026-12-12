@@ -1,0 +1,330 @@
+{
+  "cash": {
+    "revision": "1797108275772497",
+    "asOf": "2026-12-12T20:44:35.772Z",
+    "sources": [
+      {
+        "id": "C",
+        "entity": "issuer",
+        "account": "cash",
+        "party": "client",
+        "statement": "statement",
+        "line": "C",
+        "proof": "proof-C",
+        "asset": "USDT",
+        "scale": 18,
+        "amount": "200",
+        "direction": "IN",
+        "purpose": "RECEIPT",
+        "at": "2025-01-01T00:00:00.123Z",
+        "related": "J-CASH-7",
+        "correction": ""
+      },
+      {
+        "id": "B",
+        "entity": "issuer",
+        "account": "cash",
+        "party": "client",
+        "statement": "statement",
+        "line": "B",
+        "proof": "proof-B",
+        "asset": "USDT",
+        "scale": 18,
+        "amount": "200",
+        "direction": "IN",
+        "purpose": "RECEIPT",
+        "at": "2025-01-01T00:00:00.123Z",
+        "related": "J-CASH-6",
+        "correction": ""
+      }
+    ],
+    "journal": [
+      {
+        "id": "J-CASH-7",
+        "source": "C",
+        "operationId": "C",
+        "actor": "operator",
+        "reason": "approved",
+        "at": "2026-12-12T20:44:35.029Z",
+        "proof": "proof-C",
+        "version": "1",
+        "reverses": "",
+        "amount": "200",
+        "asset": "USDT",
+        "debit": "cash",
+        "credit": "suspense"
+      },
+      {
+        "id": "J-CASH-6",
+        "source": "B",
+        "operationId": "B",
+        "actor": "operator",
+        "reason": "approved",
+        "at": "2026-12-12T20:44:35.021Z",
+        "proof": "proof-B",
+        "version": "1",
+        "reverses": "",
+        "amount": "200",
+        "asset": "USDT",
+        "debit": "cash",
+        "credit": "suspense"
+      }
+    ],
+    "nextCursor": "funds-0"
+  },
+  "pages": [
+    {
+      "id": "S-1",
+      "party": "client",
+      "usageId": "U-1",
+      "reserve": "3503.5",
+      "version": "6",
+      "cashVersion": "9",
+      "policyVersion": "1",
+      "state": "PARTIAL",
+      "asOf": "2026-12-12T20:44:35.759Z",
+      "incoming": {
+        "asset": "USDT",
+        "requested": "3503.5",
+        "settled": "5",
+        "open": "3498.5",
+        "scale": 18
+      },
+      "outgoing": {
+        "asset": "BTC",
+        "requested": "0.05",
+        "settled": "0",
+        "open": "0.05",
+        "scale": 18
+      },
+      "sources": [
+        {
+          "id": "C",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "proof-C",
+          "journal": "J-CASH-7",
+          "correction": "",
+          "amount": "200",
+          "remaining": "200",
+          "maximum": "200",
+          "scale": 18,
+          "account": "cash"
+        },
+        {
+          "id": "B",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "proof-B",
+          "journal": "J-CASH-6",
+          "correction": "",
+          "amount": "200",
+          "remaining": "196",
+          "maximum": "196",
+          "scale": 18,
+          "account": "cash"
+        }
+      ],
+      "allocations": [
+        {
+          "operationId": "alloc-4",
+          "source": "B",
+          "journal": "J-12",
+          "amount": "1"
+        }
+      ],
+      "nextCursor": "funds-1"
+    },
+    {
+      "id": "S-1",
+      "party": "client",
+      "usageId": "U-1",
+      "reserve": "3503.5",
+      "version": "6",
+      "cashVersion": "9",
+      "policyVersion": "1",
+      "state": "PARTIAL",
+      "asOf": "2026-12-12T20:44:35.759Z",
+      "incoming": {
+        "asset": "USDT",
+        "requested": "3503.5",
+        "settled": "5",
+        "open": "3498.5",
+        "scale": 18
+      },
+      "outgoing": {
+        "asset": "BTC",
+        "requested": "0.05",
+        "settled": "0",
+        "open": "0.05",
+        "scale": 18
+      },
+      "sources": [
+        {
+          "id": "B",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "proof-B",
+          "journal": "J-CASH-6",
+          "correction": "",
+          "amount": "200",
+          "remaining": "196",
+          "maximum": "196",
+          "scale": 18,
+          "account": "cash"
+        }
+      ],
+      "allocations": [
+        {
+          "operationId": "alloc-3",
+          "source": "B",
+          "journal": "J-11",
+          "amount": "1"
+        },
+        {
+          "operationId": "alloc-2",
+          "source": "B",
+          "journal": "J-10",
+          "amount": "1"
+        }
+      ],
+      "nextCursor": "funds-2"
+    },
+    {
+      "id": "S-1",
+      "party": "client",
+      "usageId": "U-1",
+      "reserve": "3503.5",
+      "version": "6",
+      "cashVersion": "9",
+      "policyVersion": "1",
+      "state": "PARTIAL",
+      "asOf": "2026-12-12T20:44:35.759Z",
+      "incoming": {
+        "asset": "USDT",
+        "requested": "3503.5",
+        "settled": "5",
+        "open": "3498.5",
+        "scale": 18
+      },
+      "outgoing": {
+        "asset": "BTC",
+        "requested": "0.05",
+        "settled": "0",
+        "open": "0.05",
+        "scale": 18
+      },
+      "sources": [
+        {
+          "id": "B",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "proof-B",
+          "journal": "J-CASH-6",
+          "correction": "",
+          "amount": "200",
+          "remaining": "196",
+          "maximum": "196",
+          "scale": 18,
+          "account": "cash"
+        },
+        {
+          "id": "A",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "proof-A",
+          "journal": "J-CASH-5",
+          "correction": "",
+          "amount": "200",
+          "remaining": "199",
+          "maximum": "199",
+          "scale": 18,
+          "account": "cash"
+        }
+      ],
+      "allocations": [
+        {
+          "operationId": "alloc-1",
+          "source": "B",
+          "journal": "J-9",
+          "amount": "1"
+        },
+        {
+          "operationId": "alloc-0",
+          "source": "A",
+          "journal": "J-8",
+          "amount": "1"
+        }
+      ],
+      "nextCursor": ""
+    }
+  ],
+  "receipt": {
+    "operationId": "alloc-4",
+    "revision": "12",
+    "status": "APPLIED",
+    "audit": {
+      "section": "settlement",
+      "operationId": "alloc-4",
+      "resourceId": "S-1",
+      "kind": "SETTLEMENT_ALLOCATE",
+      "oldValue": "PARTIAL",
+      "newValue": "PARTIAL",
+      "currency": "USDT",
+      "version": "6",
+      "actor": "operator",
+      "effectiveAt": "2026-12-12T20:44:35.624Z",
+      "reason": "confirmed"
+    },
+    "current": {
+      "allocationOnly": true,
+      "id": "S-1",
+      "party": "client",
+      "usageId": "U-1",
+      "reserve": "3503.5",
+      "version": "6",
+      "cashVersion": "9",
+      "policyVersion": "1",
+      "state": "PARTIAL",
+      "asOf": "2026-12-12T20:44:35.689Z",
+      "incoming": {
+        "asset": "USDT",
+        "requested": "3503.5",
+        "settled": "5",
+        "open": "3498.5",
+        "scale": 18
+      },
+      "outgoing": {
+        "asset": "BTC",
+        "requested": "0.05",
+        "settled": "0",
+        "open": "0.05",
+        "scale": 18
+      },
+      "sources": [
+        {
+          "id": "B",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "proof-B",
+          "journal": "J-CASH-6",
+          "correction": "",
+          "amount": "200",
+          "remaining": "196",
+          "maximum": "196",
+          "scale": 18,
+          "account": "cash"
+        }
+      ],
+      "allocations": [
+        {
+          "operationId": "alloc-4",
+          "source": "B",
+          "journal": "J-12",
+          "amount": "1"
+        }
+      ],
+      "nextCursor": ""
+    }
+  }
+}

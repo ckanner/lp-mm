@@ -52,12 +52,14 @@ func (f *Facts) opReports(ctx context.Context, s ops.Operator, c opCursor, size 
 		return ops.BatchPage{}, ErrInvalid
 	}
 	page := ops.BatchPage{AsOf: opStamp(row.NowUs), Items: []ops.Summary{}}
+	bytes := encodedSize(page)
 	for i, item := range items {
-		if i == int(size) {
+		summary := opSummary(item.ID, item.Body, item.Count)
+		bytes += encodedSize(summary) + 1
+		if i == int(size) || bytes > batchMaxBytes {
 			page.NextCursor = c.encode()
 			break
 		}
-		summary := opSummary(item.ID, item.Body, item.Count)
 		page.Items = append(page.Items, summary)
 		c.At, c.Last = item.Body.Cut.At.UnixMicro(), summary.ID
 	}
@@ -110,13 +112,24 @@ func (f *Facts) opRisk(ctx context.Context, s ops.Operator) (ops.Risk, error) {
 	if e != nil {
 		return ops.Risk{}, e
 	}
-	var issues []recon.Finding
+	var issues struct {
+		ID    int64
+		Count int
+		Items []recon.Finding
+	}
 	if json.Unmarshal(raw, &issues) != nil {
 		return ops.Risk{}, ErrInvalid
 	}
-	for _, issue := range issues {
+	if issues.Count < 0 || issues.Count > 0 && issues.ID <= 0 || issues.Count <= 100 && issues.Count != len(issues.Items) {
+		return ops.Risk{}, ErrInvalid
+	}
+	for _, issue := range issues.Items {
 		x := opFinding(0, "", issue)
 		r.Differences = append(r.Differences, ops.Difference{Asset: x.Asset, Source: x.Source, Reason: x.Reason, Difference: x.Difference})
+	}
+	if issues.Count > 100 || issues.Count > 0 && encodedSize(r) > batchMaxBytes {
+		r.Differences = []ops.Difference{}
+		r.DifferenceSummary = &ops.DifferenceSummary{Batch: "B-" + opNumber(issues.ID), FindingCount: opNumber(int64(issues.Count))}
 	}
 	return r, nil
 }

@@ -1,0 +1,49 @@
+import json
+from pathlib import Path
+import re
+import unittest
+
+from scripts.ci_connected_summary import EXPECTED, summary
+
+
+def sample(order):
+    rows = ["-test.shuffle 123", "private marker"]
+    for test in order:
+        rows.append(f"=== RUN   {test}")
+        for role in sorted(EXPECTED[test], key=lambda role: role == "外单核查"):
+            rows.append(f"    connected_test.go:42: passed · {role} · 注销、清理与跨站检查 · 25 ms ")
+        rows.append(f"--- PASS: {test} (1.23s)")
+    rows += ["PASS", "ok  \tgithub.com/ckanner/lp-mm/backend/tests/integration\t4.000s"]
+    return "\n".join(rows) + "\n"
+
+
+class TestConnectedSummary(unittest.TestCase):
+    def test_only_fixed_counts_for_either_test_order(self):
+        for order in (list(EXPECTED), list(reversed(EXPECTED))):
+            report = summary(sample(order))
+            self.assertEqual(report, {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1,
+                                      "investigation": 1, "releaseApproved": False})
+            self.assertNotIn("private", json.dumps(report))
+
+    def test_reject_partial_duplicate_skipped_or_failed(self):
+        valid = sample(list(EXPECTED))
+        for damaged in (
+            "", sample(["TestConnectedDesk"]),
+            sample(["TestConnectedDesk", "TestConnectedDesk", "TestConnectedInvestigation"]),
+            valid.replace("客户交易", "客户只读"), valid.replace("外单核查", "运营操作"),
+            re.sub(r".*触发对冲.*\n", "", valid),
+            valid.replace("触发对冲", "交换").replace("外单核查", "触发对冲").replace("交换", "外单核查"),
+            valid.replace("客户交易", "额外角色"), valid.replace("--- PASS:", "--- SKIP:"),
+            valid.replace("--- PASS:", "--- FAIL:"), valid.replace("\nPASS\n", "\n"),
+            valid + "FAIL\n", valid.replace("private marker", "passed · 客户交易 · "),
+        ):
+            with self.assertRaises(ValueError):
+                summary(damaged)
+
+    def test_archive_one_file_only_after_success(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/quality.yml"
+        job = workflow.read_text().split("\n  connected:\n", 1)[1].split("\n  contracts:\n", 1)[0]
+        self.assertLess(job.index("sh scripts/check_connected.sh"), job.index("ci_connected_summary.py"))
+        self.assertEqual(re.findall(r"^ +path: (.+)$", job, re.M),
+                         ["${{ runner.temp }}/connected-public.json"])
+        self.assertNotIn("always()", job)

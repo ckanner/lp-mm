@@ -67,6 +67,7 @@ for (const width of widths) {
             operations.has(notes)
               ? {
                   ...sample.batch,
+                  cursors: [],
                   findings: sample.batch.findings.map((item) => ({
                     ...item,
                     version: "3",
@@ -101,7 +102,7 @@ for (const width of widths) {
         expect([...operations.values()]).not.toContain(operationId);
         expect(body).toEqual({ ...change[1], operationId, reason });
         operations.set(path, operationId);
-        return route.fulfill({ json: receipt(change[0], operationId) });
+        return route.fulfill({ json: receipt(change[0], operationId, body.amount) });
       }
       errors.push(path);
       return route.abort();
@@ -153,6 +154,7 @@ for (const width of widths) {
     await expect(button("核查外单 H-7016")).toBeVisible();
     await shot("trace");
     await enter("核查外单 H-7016");
+    await expect(page.getByText(/外单核查快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
     await type("场所凭据编号", "V-418");
     await shot("review");
     await submit("凭据核查");
@@ -162,15 +164,18 @@ for (const width of widths) {
     await page.getByText(/登记凭证.*J-CASH-83/).click();
     await shot("cash");
     await enter("对账差异");
+    await expect(page.getByText(/批次列表快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
     await page.getByText(/D-801-1.*待跟进/).click();
     await type("补充凭据编号", "EX-9");
     await submit("跟进");
-    await page.getByText(/待新批次复验/).click();
+    await expect(page.getByText(/待新批次复验/)).toBeVisible();
     await shot("notes");
     await enter("交易能力");
     await enter("履约核销");
     await type("履约单号", "S-5816");
     await enter("查询履约单号");
+    await expect(page.getByText(/履约快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
+    await expect(page.getByText(/客户能力快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
     await type("本次核销金额 · USDT", "4010.00");
     await type("操作原因", reason);
     await expect(button("复核核销")).toBeDisabled();

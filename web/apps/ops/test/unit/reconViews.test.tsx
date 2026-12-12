@@ -63,6 +63,7 @@ test("批次按原时区展示，跨法人、错批次、过时分页和无授�
   expect(x.mock.calls[4]?.[1]?.query?.get("cursor")).toBe("cursor.50");
   click("返回批次列表");
   await screen.findByText(/暂无可读/);
+  expect(screen.getByText(/批次列表快照/)).toHaveTextContent("2026-12-13 00:00:00.000 UTC");
 });
 test("按币种、单层和异常筛选独立刷新，清空过时明细，未知对象只能显示原始编号", async () => {
   const view = desk([], "B-1", true);
