@@ -1,0 +1,156 @@
+import { type Clock, calibrate, clockStart, isLive, useCountdown } from "@lpmm/ui/Clock";
+import type { RiskSnapshot } from "@lpmm/ui/Exposure";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Timestamped = Pick<RiskSnapshot, "serverTime" | "asOf" | "revision" | "expiresAt">;
+export type Alert = Readonly<{
+  id: string;
+  source: string;
+  text: string;
+  since: string;
+  reference: string;
+}>;
+export type RiskReport = RiskSnapshot &
+  Readonly<{
+    source: string;
+    halted: boolean;
+    alerts: readonly Alert[];
+    differences: readonly {
+      asset: string;
+      source: string;
+      difference: string | null;
+      reason: string;
+    }[];
+  }>;
+export type Fill = Readonly<{ fillId: string; quantity: string; price: string; at: string }>;
+export type External = Readonly<{
+  id: string;
+  revision: string;
+  venue: string;
+  side: "BUY" | "SELL";
+  state: "OPEN" | "FILLED" | "UNVERIFIED" | "CANCELLED";
+  requested: string;
+  confirmed: string;
+  held: string;
+  lastEvent: string;
+  fills: readonly Fill[];
+}>;
+export type Leg = Readonly<{
+  id: string;
+  pair: string;
+  type: "SPOT" | "FX" | "ANCHOR";
+  quantity: string;
+  price: string;
+  external: readonly External[];
+}>;
+export type Entry = Readonly<{
+  id: string;
+  asset: string;
+  amount: string;
+  debit: string;
+  credit: string;
+  source: string;
+}>;
+export type TraceReport = Timestamped &
+  Readonly<{
+    orderId: string;
+    quoteId: string;
+    party: string;
+    side: "BUY" | "SELL";
+    quantity: string;
+    price: string;
+    amount: string;
+    pair: string;
+    filledAt: string;
+    obligationId: string;
+    legs: readonly Leg[];
+    entries: readonly Entry[];
+    evidence: readonly { id: string; source: string; asset: string; amount: string }[];
+    batch: Readonly<{
+      id: string;
+      asOf: string;
+      entity: string;
+      cursor: string;
+      checks: readonly {
+        code: string;
+        label: string;
+        state: "MATCHED" | "DIFFERENCE" | "UNVERIFIED";
+        reason: string;
+      }[];
+    }>;
+  }>;
+export interface QueryGateway {
+  risk(signal: AbortSignal): Promise<RiskReport | undefined>;
+  trace(reference: string, signal: AbortSignal): Promise<TraceReport | undefined>;
+}
+export const utc = (value: string) => value.replace("T", " ").replace("Z", " UTC");
+export const validReference = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
+export function contains(report: TraceReport, reference: string) {
+  const ids = [
+    report.orderId,
+    report.quoteId,
+    report.obligationId,
+    report.batch.id,
+    ...report.evidence.map((item) => item.id),
+    ...report.entries.map((row) => row.id),
+  ];
+  for (const leg of report.legs) {
+    ids.push(leg.id);
+    for (const order of leg.external) ids.push(order.id, ...order.fills.map((fill) => fill.fillId));
+  }
+  return ids.includes(reference);
+}
+
+export class NoReadAccess extends Error {}
+
+export function useSnapshot<T extends Timestamped>(
+  read: (signal: AbortSignal) => Promise<T | undefined>,
+) {
+  const [data, show] = useState<{ snapshot: T; clock: Clock }>();
+  const [issue, report] = useState("");
+  const [loading, setLoading] = useState(true);
+  const active = useRef<AbortController | null>(null);
+  const version = useRef(0n);
+  const asOf = useRef("");
+  const seconds = useCountdown(data?.clock);
+  const refresh = useCallback(async () => {
+    active.current?.abort();
+    const request = new AbortController();
+    active.current = request;
+    const sent = clockStart();
+    setLoading(true);
+    try {
+      const snapshot = await read(request.signal);
+      if (request.signal.aborted) return;
+      if (!snapshot) {
+        show(undefined);
+        report("未找到匹配的授权记录，请核对编号。");
+      } else if (
+        BigInt(snapshot.revision) <= version.current ||
+        snapshot.asOf < asOf.current ||
+        snapshot.asOf > snapshot.serverTime
+      ) {
+        report("返回版本未更新，已保留最后可信记录。");
+      } else {
+        version.current = BigInt(snapshot.revision);
+        asOf.current = snapshot.asOf;
+        show({ snapshot, clock: calibrate(sent, snapshot) });
+        report("");
+      }
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (error instanceof NoReadAccess) {
+        show(undefined);
+        report("查阅权限已失效，已清除上次记录。");
+      } else {
+        report("读取失败，请稍后刷新。");
+      }
+    }
+    setLoading(false);
+  }, [read]);
+  useEffect(() => {
+    refresh();
+    return () => active.current?.abort();
+  }, [refresh]);
+  return { refresh, snapshot: data?.snapshot, issue, loading, stale: !!issue || !isLive(seconds) };
+}

@@ -1,6 +1,6 @@
 import { decodeReceipt, type Receipt } from "@lpmm/contracts";
 import { confirmationCSV, type OrdersGateway } from "@lpmm/trading/archive";
-import { orders } from "./sampleAccount";
+import { delegatedReceipts, orders } from "./sampleAccount";
 
 const history = [
   ["3096", "BTC/USDT", "BUY", "0.10", "70090.00", "7009.00", "12T12:46:19"],
@@ -34,7 +34,7 @@ const samples = history.map(([n, pair, side, quantity, price, amount, at]) =>
 );
 
 function records(): Receipt[] {
-  return [...samples, ...orders.values()].sort(
+  return [...samples, ...orders.values(), ...delegatedReceipts.values()].sort(
     (left, right) =>
       right.filledAt.localeCompare(left.filledAt) || right.orderId.localeCompare(left.orderId),
   );

@@ -8,7 +8,9 @@
     "./trade": "./src/trade.ts",
     "./pricing": "./src/pricing.ts",
     "./archive": "./src/archive.ts",
-    "./Orders": "./src/Orders.tsx"
+    "./Orders": "./src/Orders.tsx",
+    "./manual": "./src/manual.ts",
+    "./TraderDesk": "./src/TraderDesk.tsx"
   },
   "dependencies": {
     "@lpmm/contracts": "workspace:*",

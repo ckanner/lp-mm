@@ -1,0 +1,247 @@
+import { grouped } from "@lpmm/ui/Amount";
+import { Facts } from "@lpmm/ui/Desk";
+import { useCallback, useState } from "react";
+import type { PanelContext } from "./Console";
+import {
+  contains,
+  type Leg,
+  type QueryGateway,
+  type TraceReport,
+  useSnapshot,
+  utc,
+  validReference,
+} from "./queries";
+import "./queries.css";
+
+const labels = { SPOT: "现货", FX: "外汇", ANCHOR: "锚定折算" };
+const status = {
+  OPEN: "执行中",
+  UNVERIFIED: "回报中断 · 保留占用",
+  FILLED: "完整成交",
+  CANCELLED: "撤余确认",
+};
+const result = { MATCHED: "相符", DIFFERENCE: "有差异", UNVERIFIED: "待核查" };
+type Props = { gateway: QueryGateway; initial: string; visit: PanelContext["visit"] };
+export function Trace({ gateway, initial, visit }: Props) {
+  const [reference, setReference] = useState(initial);
+  const [field, setField] = useState(initial);
+  const query = field.trim();
+  const invalid = !validReference(query);
+  return (
+    <section className="ops-trace" aria-label="订单穿透">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!invalid) setReference(query);
+        }}
+      >
+        <label>
+          订单、交易腿、外单、成交或凭证编号
+          <input
+            type="search"
+            aria-invalid={invalid}
+            value={field}
+            onChange={(event) => setField(event.target.value)}
+          />
+        </label>
+        <button className="ops-primary" type="submit" disabled={invalid}>
+          查询链路
+        </button>
+        {invalid && (
+          <p className="ops-hint" role="status">
+            请核对编号，最多 64 个字符。
+          </p>
+        )}
+      </form>
+      <Projection key={reference} reference={reference} gateway={gateway} visit={visit} />
+    </section>
+  );
+}
+function Projection({ gateway, reference, visit }: Omit<Props, "initial"> & { reference: string }) {
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const report = await gateway.trace(reference, signal);
+      return report && contains(report, reference) ? report : undefined;
+    },
+    [gateway, reference],
+  );
+  const { refresh, snapshot, loading, issue, stale } = useSnapshot(read);
+  return (
+    <>
+      <div className="ops-heading">
+        <h2>关联编号　{reference}</h2>
+        <button type="button" className="ops-secondary" onClick={refresh}>
+          刷新链路
+        </button>
+      </div>
+      {loading && <p role="status">正在查询原始流水…</p>}
+      {issue && (
+        <p className="ops-notice" data-warn="true" role="status">
+          {issue}
+        </p>
+      )}
+      {snapshot && (
+        <>
+          {stale && (
+            <p role="alert" className="ops-notice" data-warn="true">
+              仅供历史核对，操作前请刷新。
+            </p>
+          )}
+          <Order report={snapshot} visit={visit} />
+        </>
+      )}
+    </>
+  );
+}
+function Order({ report, visit }: { report: TraceReport; visit: PanelContext["visit"] }) {
+  const [base, counter] = report.pair.split("/");
+  return (
+    <>
+      <p className="ops-source">
+        最后可信时点　{utc(report.asOf)}　·　修订 {report.revision}
+      </p>
+      <div className="ops-journey">
+        <div className="ops-detail">
+          <div className="ops-heading">
+            <h2>客户订单　{report.orderId}</h2>
+            <span>{report.party}</span>
+          </div>
+          <p className="ops-value">
+            <span>
+              {report.pair}　·　{report.side === "BUY" ? "买入" : "卖出"}
+            </span>
+            <strong>
+              {grouped(report.amount)} {counter}
+            </strong>
+          </p>
+          <Facts
+            values={[
+              ["报价编号", report.quoteId],
+              ["数量", `${grouped(report.quantity)} ${base}`],
+              ["单价", `${grouped(report.price)} ${counter}`],
+              ["成交时间", utc(report.filledAt)],
+              ["履约单", report.obligationId],
+            ]}
+          />
+          {report.legs.map((leg) => (
+            <LegView key={leg.id} leg={leg} />
+          ))}
+          <button type="button" className="ops-secondary" onClick={() => visit("risk")}>
+            返回敞口
+          </button>
+        </div>
+        <div className="ops-detail">
+          <h2>分录与凭证</h2>
+          {report.entries.length === 0 && <p>尚无入账分录</p>}
+          {report.entries.map((entry) => (
+            <details key={entry.id} className="ops-journal">
+              <summary>
+                <span>
+                  {entry.id}　·　{entry.source}
+                </span>
+                <strong>
+                  {grouped(entry.amount)} {entry.asset}
+                </strong>
+              </summary>
+              <Facts
+                values={[
+                  ["借方", entry.debit],
+                  ["贷方", entry.credit],
+                  ["同币借贷各", `${grouped(entry.amount)} ${entry.asset}`],
+                ]}
+              />
+            </details>
+          ))}
+          <h3>外部凭据</h3>
+          {report.evidence.length === 0 && <p>尚无可用凭据</p>}
+          {report.evidence.map((item) => (
+            <p className="ops-evidence" key={item.id}>
+              <span>
+                {item.id}　·　{item.source}
+              </span>
+              <b>
+                {grouped(item.amount)} {item.asset}
+              </b>
+            </p>
+          ))}
+          <Comparison batch={report.batch} />
+        </div>
+      </div>
+    </>
+  );
+}
+function LegView({ leg }: { leg: Leg }) {
+  const [base, counter] = leg.pair.split("/");
+  return (
+    <section className="ops-leg" aria-label={`交易腿 ${leg.id}`}>
+      <div className="ops-heading">
+        <h3>
+          {labels[leg.type]}　·　{leg.pair}
+        </h3>
+        <span>{leg.id}</span>
+      </div>
+      <p>
+        {grouped(leg.quantity)} {base}　×　{grouped(leg.price)} {counter}
+      </p>
+      {leg.type === "ANCHOR" ? (
+        <p className="ops-muted">仅用于估值，没有实际换汇委托。</p>
+      ) : leg.external.length === 0 ? (
+        <p>未发外单</p>
+      ) : (
+        leg.external.map((order) => (
+          <div key={order.id} className="ops-external">
+            <div className="ops-heading">
+              <strong>
+                {order.id}　·　{order.venue}
+              </strong>
+              <b>{status[order.state]}</b>
+            </div>
+            <Facts
+              values={[
+                [
+                  order.side === "BUY" ? "委托买入" : "委托卖出",
+                  `${grouped(order.requested)} ${base}`,
+                ],
+                ["已确认", `${grouped(order.confirmed)} ${base}`],
+                ["仍占用", `${grouped(order.held)} ${base}`],
+                ["最后事件", utc(order.lastEvent)],
+              ]}
+            />
+            {order.fills.map((fill) => (
+              <p key={fill.fillId} className="ops-fill">
+                <strong>{fill.fillId}</strong>　{grouped(fill.quantity)} {base}　×　
+                {grouped(fill.price)} {counter}
+                <br />
+                {utc(fill.at)}
+              </p>
+            ))}
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+function Comparison({ batch }: { batch: TraceReport["batch"] }) {
+  return (
+    <section className="ops-comparison">
+      <div className="ops-heading">
+        <h3>对账批次　{batch.id}</h3>
+        <span>{batch.entity}</span>
+      </div>
+      <p className="ops-muted">
+        截止 {utc(batch.asOf)}　·　来源游标 {batch.cursor}
+      </p>
+      {batch.checks.map((item) => (
+        <details key={item.code} data-verified={item.state === "MATCHED"}>
+          <summary>
+            <span>
+              {item.code}　·　{item.label}
+            </span>
+            <b>{result[item.state]}</b>
+          </summary>
+          <p>{item.reason}</p>
+        </details>
+      ))}
+    </section>
+  );
+}

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@lpmm/operations": "workspace:*",
     "@lpmm/session": "workspace:*",
     "@lpmm/ui": "workspace:*",
     "react": "19.3.1",

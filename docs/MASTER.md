@@ -382,14 +382,20 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [风控](./delivery/T14-T16.md)修复解除止损后版本回退，旧策略在读取和提交均拦截 |
 | T16 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [现货计划](./delivery/T14-T16.md)补足到期选路失败告警和持久禁增险，外汇保证金待 C2 |
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
-| T21 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [发送资格](./delivery/T21-T22.md)含领取前、提交后、已写出时进程中断。未决只查不补发 |
-| T22 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [部分回报与费用](./delivery/T21-T22.md)含缺明细、异序、重复、并发冲突和原子回滚。非计价币扣费待 T34 |
+| T21 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [PR 13](https://github.com/ckanner/lp-mm/pull/13) 排队后再次验证写出期限。发送后失联只查原号 |
+| T22 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [余额竞争](./delivery/T21-T22.md) 余额先到也只入账一次。无法判定是否包含本次扣减时冻结到重新观察 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [客户样例](./delivery/T58.md)多次、单次和回执中断均可复现。待真实身份和订单联调 |
 | T31 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [记录样例](./delivery/T58.md)支持游标、查原单和十列下载。B7 与后端下载授权待核 |
+| T32 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 交易员手工核价、切换主体和部分停发回执。待接入受权接口 |
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
+| T38 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 六入口、版本冲突、只读与撤权。待接入受权接口 |
+| T39 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 订单穿透、迟到风险快照与未知余额。待接入受权接口 |
+| T40 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 登记、冲正、查原号及保留原差额。待接入受权接口 |
+| T41 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 人工核查与迟到回报争用。待接入受权接口 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
 | T62 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T58.md | [交易员样例](./delivery/T58.md)验证选档、换主体和金额。授权线索、核价与盘口接入待联调 |
+| T63 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T32-T63.md | [浏览器模拟](./delivery/T32-T63.md) 部分收付、交付后释放、降级缺口。待接入受权接口 |

@@ -39,6 +39,11 @@ export const hkd = {
 // Fixture IDs cannot be reused across instruments or screen remounts.
 let nextQuote = 2086;
 let nextOrder = 3096;
+// A plain opaque sequence for all live review quotes. The separate namespace
+// cannot collide with the static archive or disclose how a price was derived.
+export function issueQuoteId() {
+  return `Q-D-${++nextQuote}`;
+}
 
 // In-memory review fixture. This module has no URL, credentials, transport or
 // fallback to a live service. Each response is checked by the T03 wire codec.
@@ -57,7 +62,7 @@ export function localVenue(
     const now = Date.now();
     active = decodeQuote(
       JSON.stringify({
-        quoteId: `Q-${++nextQuote}`,
+        quoteId: issueQuoteId(),
         pair: pair(market),
         side,
         revision: "1",
@@ -190,5 +195,14 @@ export function localVenue(
       return orders.get(clientOrderId);
     },
   };
-  return { gateway, opening };
+  return {
+    gateway,
+    opening,
+    replace: (expected: Quote, value: Quote) => {
+      if (active.quoteId !== expected.quoteId || active.revision !== expected.revision)
+        return false;
+      active = value;
+      return true;
+    },
+  };
 }

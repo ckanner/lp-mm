@@ -28,6 +28,67 @@ CASES = [
     ("Orders.tsx", 'value.code === "FORBIDDEN"', "false", "orders.test.tsx", "下载时重新请求"),
     ("archive.ts", "value.toISOString().slice(0, 10) !== day", "false", "orders.test.tsx", "日历使用 UTC"),
     ("trade.ts", ' || stage.kind === "loading"', "", "trade.test.ts", "用户撤销时中止读取"),
+    # T32
+    ('manual.ts', 'offered < limit', 'false', 'trader.test.tsx', '两方向成本红线'),
+    ('manual.ts', 'distance * 10000n > base', 'distance * 10000n >= base', 'trader.test.tsx', '偏离闭区间'),
+    ('manual.ts', 'received.expiresAt <= original.expiresAt', 'true', 'trader.test.tsx', '不延长原有效期'),
+    ('trade.ts', '(derive && !derive.valid(response))', 'false', 'trader.test.tsx', '异常派生价失效'),
+    ('control.ts', '!required.every((id) => ids.has(id))', 'false', 'trader.test.tsx', '全部必需执行端回执'),
+    ('control.ts', 'current.commandId !== next.commandId', 'false', 'trader.test.tsx', '正确指令'),
+    ('control.ts', 'Date.parse(node.at) >= Date.parse(control.requestedAt)', 'true', 'trader.test.tsx', '全部必需执行端回执'),
+    ('TraderDesk.tsx', 'BigInt(snapshot.revision) <= revision.current', 'false', 'trader.test.tsx', '风险快照保留最后可信时点'),
+    ('Dealer.tsx', 'if (blocked)', 'if (false)', 'trader.test.tsx', '停发响应丢失后立刻阻止新增'),
+    # T38
+    ('packages/operations/src/configuration.ts', 'if (row.disabled) return row.disabled;', '', 'packages/operations/test/unit/configuration.test.tsx', '许可范围校验'),
+    ('packages/operations/src/Console.tsx', 'identity.write.includes(item.id)', 'true', 'packages/operations/test/unit/configuration.test.tsx', '角色与动作同时校验'),
+    ('packages/operations/src/Console.tsx', 'BigInt(result.current.revision) < BigInt(current.revision)', 'false', 'packages/operations/test/unit/configuration.test.tsx', '服务端旧版响应'),
+    ('packages/operations/src/useOperation.tsx', 'if (pending.current) return;', '', 'packages/operations/test/unit/configuration.test.tsx', '两次读取只派发一次'),
+    ('packages/operations/src/useOperation.tsx', 'if (reply?.operationId !== id)', 'if (!reply)', 'packages/operations/test/unit/configuration.test.tsx', '未知只按原操作号查'),
+    ('apps/ops/src/localOperations.ts', '!identity.write.includes(row.id)', 'false', 'apps/ops/test/unit/operations.test.tsx', '资源清单分别拦截'),
+    ('apps/ops/src/localOperations.ts', 'row.version !== command.expectedVersion', 'false', 'apps/ops/test/unit/operations.test.tsx', '两人写同版本'),
+    ('apps/ops/src/localOperations.ts', 'memo.command.value === command.value', 'true', 'apps/ops/test/unit/operations.test.tsx', '同号异参拒绝'),
+    # T39
+    ('packages/operations/src/queries.ts', 'BigInt(snapshot.revision) <= version.current', 'false', 'packages/operations/test/unit/queries.test.tsx', '版本回退'),
+    ('packages/operations/src/queries.ts', 'snapshot.asOf < asOf.current', 'false', 'packages/operations/test/unit/queries.test.tsx', '版本回退'),
+    ('packages/operations/src/queries.ts', 'if (request.signal.aborted) return;', '', 'packages/operations/test/unit/queries.test.tsx', '晚到的旧读'),
+    ('packages/operations/src/queries.ts', 'if (error instanceof NoReadAccess)', 'if (false)', 'packages/operations/test/unit/queries.test.tsx', '撤读权立即清空'),
+    ('packages/operations/src/Trace.tsx', 'report && contains(report, reference)', 'report', 'packages/operations/test/unit/queries.test.tsx', '返回错误目标'),
+    ('apps/ops/src/monitoring.ts', 'sendable: due ? "30.00" : "0.00"', 'sendable: due ? "50.00" : "0.00"', 'apps/ops/test/unit/monitoring.test.tsx', '带内原期限'),
+    ('apps/ops/src/traces.ts', 'held: "0.06"', 'held: "0.00"', 'apps/ops/test/unit/monitoring.test.tsx', '外部证据缺失'),
+    # T40
+    ('apps/ops/src/localCash.ts', '!identity.write.includes(cashGrant[request.kind])', 'false', 'apps/ops/test/unit/localCash.test.ts', '每项权限鉴别'),
+    ('apps/ops/src/localCash.ts', 'fingerprint(source) !== fingerprint(request.source)', 'false', 'apps/ops/test/unit/localCash.test.ts', '同一流水换操作号'),
+    ('apps/ops/src/localCash.ts', 'sameExternal(source, row)', 'false', 'apps/ops/test/unit/localCash.test.ts', '同一流水换操作号'),
+    ('apps/ops/src/localCash.ts', 'original.version !== request.expectedVersion', 'false', 'apps/ops/test/unit/localCash.test.ts', '凭据不符和版本冲突'),
+    ('apps/ops/src/localCash.ts', 'booking(current, original.source).reversal', 'false', 'apps/ops/test/unit/localCash.test.ts', '并发冲正只追加一份'),
+    ('apps/ops/src/localCash.ts', 'debit: original.credit', 'debit: original.debit', 'apps/ops/test/unit/localCash.test.ts', '并发冲正只追加一份'),
+    ('apps/ops/src/localCash.ts', 'finding.state !== "OPEN"', 'false', 'apps/ops/test/unit/localCash.test.ts', '差异跟进保留'),
+    ('packages/operations/src/CheckEntries.tsx', '[row.journal, row.asset]', '[row.journal]', 'packages/operations/test/unit/ledger.test.tsx', '逐币、逐凭证验算'),
+    ('packages/operations/src/CheckEntries.tsx', '[row.journal, row.asset]', '[row.asset]', 'packages/operations/test/unit/ledger.test.tsx', '逐币、逐凭证验算'),
+    # T41
+    ('apps/ops/src/localReview.ts', 'expectedVersion !== previous.revision', 'false', 'apps/ops/test/unit/localReview.test.ts', '迟到成交抢先'),
+    ('apps/ops/src/localReview.ts', 'identity.write.includes("EXTERNAL_REVIEW")', 'true', 'apps/ops/test/unit/localReview.test.ts', '核查必须有授权'),
+    ('apps/ops/src/localReview.ts', 'prior.quantity === fill.quantity', 'true', 'apps/ops/test/unit/localReview.test.ts', '分笔成交从未决扣减'),
+    ('apps/ops/src/localReview.ts', 'cancelled === decimal(amount, 2)', '!!cancelled', 'apps/ops/test/unit/localReview.test.ts', '撤单累计先到'),
+    ('apps/ops/src/localReview.ts', 'amount > hundredths(pendingCancel)', 'false', 'apps/ops/test/unit/localReview.test.ts', '撤单累计先到'),
+    ('apps/ops/src/localReview.ts', 'fill && amount !== target', 'false', 'apps/ops/test/unit/localReview.test.ts', '分笔成交从未决扣减'),
+    ('apps/ops/src/localReview.ts', 'saved.proof === input.proof', 'true', 'apps/ops/test/unit/localReview.test.ts', '查证查空与回执遗失'),
+    ('apps/ops/src/localReview.ts', 'held: state === "UNVERIFIED" ? open : zero', 'held: zero', 'apps/ops/test/unit/localReview.test.ts', '撤单累计先到'),
+    ('apps/ops/src/monitoring.ts', 'sendable: review?.sendable ?? "0.00"', 'sendable: "0.00"', 'apps/ops/test/unit/localReview.test.ts', '撤余先到只释放'),
+    ('packages/operations/src/ExternalReview.tsx', 'next.id !== order.id', 'false', 'packages/operations/test/unit/externalReview.test.tsx', '异单回执和旧版本'),
+    # T63
+    ('apps/ops/src/settlementFacts.ts', 'used >= near', 'used > near', 'apps/ops/test/unit/localSettlement.test.ts', 'S01 临近线'),
+    ('apps/ops/src/settlementFacts.ts', 'verified - withdrawal - offset', 'verified - withdrawal', 'apps/ops/test/unit/localSettlement.test.ts', 'S02 S03'),
+    ('apps/ops/src/settlementFacts.ts', 'mode === "lower" ? "1"', 'mode === "lower" ? "4"', 'apps/ops/test/unit/localSettlement.test.ts', 'S02 S03'),
+    ('apps/ops/src/settlementFacts.ts', 'obligation.state === "CLOSED" ? 0n', 'obligation.state === "DELIVERY" ? 0n', 'apps/ops/test/unit/localSettlement.test.ts', 'S05 两边归零'),
+    ('apps/ops/src/settlementFacts.ts', 'if (frozen) return "REVIEW";', 'if (false) return "REVIEW";', 'apps/ops/test/unit/localSettlement.test.ts', 'S05 两边归零'),
+    ('apps/ops/src/settlementFacts.ts', 'open < remaining ? decimal(open, scale) : row.remaining', 'row.remaining', 'apps/ops/test/unit/localSettlement.test.ts', 'S06 两笔各认领'),
+    ('apps/ops/src/localSettlement.ts', 'command.expectedVersion !== book.version', 'false', 'apps/ops/test/unit/localSettlement.test.ts', 'S06 两笔各认领'),
+    ('apps/ops/src/localSettlement.ts', 'command.cashVersion !== book.cashVersion', 'false', 'apps/ops/test/unit/localSettlement.test.ts', '分配同时验证'),
+    ('apps/ops/src/localSettlement.ts', 'command.policyVersion !== book.policyVersion', 'false', 'apps/ops/test/unit/localSettlement.test.ts', '分配同时验证'),
+    ('apps/ops/src/localSettlement.ts', 'scope.identity.write.includes("SETTLEMENT_ALLOCATE")', 'true', 'apps/ops/test/unit/localSettlement.test.ts', '分配同时验证'),
+    ('apps/ops/src/localSettlement.ts', 'key === previous.key', 'true', 'apps/ops/test/unit/localSettlement.test.ts', '回执中断后只查原操作号'),
+    ('packages/operations/src/settlement.ts', 'value <= maximum', 'true', 'packages/operations/test/unit/settlementPanel.test.tsx', '允许金额取证据'),
 ]
 
 
@@ -35,7 +96,7 @@ def run(vitest, root, filename):
     report = root / "artifacts/unit/tests.json"
     report.unlink(missing_ok=True)
     result = subprocess.run(
-        [str(vitest), "run", "--config", "vitest.unit.config.ts", "packages/trading/test/unit/" + filename],
+        [str(vitest), "run", "--config", "vitest.unit.config.ts", filename if "/" in filename else "packages/trading/test/unit/" + filename],
         capture_output=True, text=True, cwd=root, timeout=90, check=False,
     )
     if not report.is_file():
@@ -63,18 +124,19 @@ def main():
     results = []
     with tempfile.TemporaryDirectory(prefix="mutation-", dir=base.parent) as temp:
         root = Path(temp)
-        for name in ("packages", "test"):
+        for name in ("packages", "apps", "test"):
             shutil.copytree(base / name, root / name, ignore=shutil.ignore_patterns("dist", "node_modules"))
         for name in ("package.json", "vitest.unit.config.ts", "tsconfig.json"):
             shutil.copy(base / name, root / name)
-        for node in [base / "node_modules", *(base / "packages").glob("*/node_modules")]:
+        for node in [base / "node_modules", *(base / "packages").glob("*/node_modules"),
+                     *(base / "apps").glob("*/node_modules")]:
             (root / node.relative_to(base)).symlink_to(node, target_is_directory=True)
 
         for test in sorted({case[3] for case in CASES}):
             if run(vitest, root, test) != (0, []):
                 raise RuntimeError("原始测试失败 " + test)
         for module, old, new, test, expected in CASES:
-            path = root / "packages/trading/src" / module
+            path = root / module if "/" in module else root / "packages/trading/src" / module
             source = path.read_text(encoding="utf-8")
             if old not in source:
                 raise RuntimeError("变异位置需复核 " + module + " " + old)
@@ -86,7 +148,7 @@ def main():
             results.append(dict(module=module, mutation=old, failed=failures, rejected=rejected))
     report.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not all(item["rejected"] for item in results):
-        raise SystemExit("存在未拦截的交易变异")
+        raise SystemExit("存在未拦截的交易或运营变异")
 
 
 if __name__ == "__main__":

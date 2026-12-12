@@ -1,6 +1,9 @@
 import { operationsView, type Role } from "@lpmm/session/roles";
 import { NoAccess } from "@lpmm/ui/Access";
 import { Desk, Facts, mount } from "@lpmm/ui/Desk";
+import { lazy, Suspense } from "react";
+
+import "./review.css";
 
 const cases = [
   {
@@ -65,5 +68,32 @@ export function Review({ assignedRole }: { assignedRole: Role | null }) {
   );
 }
 
-// This fixture is never a source of real permissions.
-mount(<Review assignedRole="ops-reader" />);
+// This chooser exists only in the isolated local review host. The production
+// host injects a verified session and does not import any review gateways.
+const Sample = lazy(() => import("./OperationsSample"));
+export function ReviewHost() {
+  const sample = new URLSearchParams(window.location.search).get("sample") ?? "legacy";
+  if (sample === "legacy")
+    return (
+      <>
+        <Review assignedRole="ops-reader" />
+        <footer className="shell review-links">
+          <a href="?sample=reader">六模块只读样例</a>
+          <a href="?sample=operator">六模块操作样例</a>
+        </footer>
+      </>
+    );
+  if (sample !== "operator" && sample !== "reader") return <NoAccess area="内网运营" />;
+  return (
+    <Suspense
+      fallback={
+        <main className="shell">
+          <p role="status">正在载入运营样例…</p>
+        </main>
+      }
+    >
+      <Sample writable={sample === "operator"} />
+    </Suspense>
+  );
+}
+mount(<ReviewHost />);

@@ -1,0 +1,92 @@
+.ops-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.ops-tabs button {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 14px;
+  min-height: 44px;
+  font-weight: 600;
+  padding: 8px 18px;
+}
+.ops-tabs button[aria-pressed="true"] {
+  color: var(--action);
+  background: #e4f4f0;
+  border-color: #7baea2;
+}
+.ops-cash :where(.ops-edit) h3 {
+  margin: 14px 0 6px;
+}
+.ops-voucher {
+  margin-block: 16px;
+  padding: 16px;
+  border-left: 3px solid #7895a8;
+  border-radius: 0 8px 8px 0;
+  background: #f0f6f9;
+}
+.ops-voucher + .ops-voucher {
+  border-color: #9a5504;
+  background: #fff7e8;
+}
+.ops-voucher .facts > div {
+  font-size: 14px;
+  padding-block: 9px;
+}
+.ops-voucher h3 {
+  font-size: 16px;
+  margin: 0;
+}
+.ops-voucher p {
+  font-size: 14px;
+  color: #794603;
+  margin: 10px 0;
+}
+.ops-cash .ops-actions {
+  justify-content: flex-end;
+}
+.ops-cash + .ops-notice {
+  margin-top: 12px;
+}
+.ops-scenario {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  color: var(--text);
+  font-size: 14px;
+}
+.ops-scenario select {
+  width: auto;
+  min-height: 38px;
+}
+@media (max-width: 680px) {
+  .ops-tabs button {
+    font-size: 13px;
+    padding: 8px 10px;
+  }
+  .ops-cash .ops-actions .ops-primary {
+    flex: 1;
+  }
+  .ops-voucher {
+    padding: 12px;
+  }
+  .ops-voucher .facts dd {
+    max-width: 70%;
+  }
+}
+
+.ops-proof {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.ops-proof summary {
+  color: var(--action);
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;
+}
