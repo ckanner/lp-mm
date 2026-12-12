@@ -1,0 +1,189 @@
+"""Run clean unit tests and enforce file, architecture and raw Go statement budgets."""
+from collections import defaultdict
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+MODULE = "github.com/ckanner/lp-mm/backend"
+ROOT = Path(__file__).resolve().parents[1] / "backend"
+LAYERS = {
+    "domain": {"domain"},
+    "ports": {"domain", "ports"},
+    "app": {"domain", "app", "ports"},
+    "adapters": {"domain", "app", "ports", "adapters", "gen"},
+    "bootstrap": {"domain", "app", "ports", "adapters", "bootstrap", "gen"},
+    "cmd": {"bootstrap"},
+    "gen": {"gen"},
+}
+DOMAIN_STD = {"bytes", "cmp", "encoding/hex", "errors", "fmt", "hash", "hash/fnv", "maps",
+              "math", "math/big", "math/bits", "regexp", "slices", "sort", "strconv",
+              "strings", "time", "unicode", "unicode/utf8", "crypto/sha256"}
+DECIMAL = "github.com/cockroachdb/apd/v3"
+
+
+def require(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def go(root, *args):
+    return subprocess.check_output(["go", *args], cwd=root, text=True).strip()
+
+
+def local_path(pkg):
+    require(pkg.startswith(MODULE + "/"), "unexpected package " + pkg)
+    return pkg[len(MODULE) + 1:]
+
+
+def check_layer(pkg, imports):
+    path = local_path(pkg)
+    local = path.removeprefix("internal/").split("/")
+    layer = local[0]
+    require(layer in LAYERS, "unknown layer " + path)
+    for edge in imports:
+        if edge.startswith(MODULE + "/"):
+            dest = local_path(edge).removeprefix("internal/").split("/")
+            allowed = dest[0] in LAYERS[layer]
+            if layer == dest[0] == "adapters":
+                allowed = local[1:2] == dest[1:2]
+        elif layer == "domain":
+            allowed = edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
+        elif layer in {"app", "ports"}:
+            top = edge.split("/")[0]
+            allowed = "." not in top and top not in {"database", "net", "syscall", "os", "unsafe"}
+        else:
+            allowed = True
+        require(allowed, f"forbidden dependency {path} -> {edge}")
+
+
+def inventory(root):
+    require(go(root, "list", "-m") == MODULE, "wrong module")
+    require(list(root.rglob("go.mod")) == [root / "go.mod"], "unexpected nested module")
+    # Go returns a stream of objects. Keep only the source packages in this module.
+    raw = go(root, "list", "-deps", "-json=ImportPath,GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles", "./...")
+    packages, cursor, decoder = [], 0, json.JSONDecoder()
+    while cursor < len(raw):
+        item, end = decoder.raw_decode(raw, cursor)
+        if item["ImportPath"].startswith(MODULE + "/"):
+            packages.append(item)
+        cursor = end
+        while cursor < len(raw) and raw[cursor].isspace():
+            cursor += 1
+    sources, tested, generated = {}, set(), set()
+    manifest = root / "internal/gen.sha256"
+    if manifest.is_file():
+        for line in manifest.read_text().splitlines():
+            digest, name = line.split("  ")
+            require(name.startswith("internal/gen/") and not Path(name).is_absolute()
+                    and ".." not in Path(name).parts, "invalid generated path")
+            require(hashlib.sha256((root / name).read_bytes()).hexdigest() == digest,
+                    "modified generated source " + name)
+            generated.add(name)
+    for p in packages:
+        pkg = p["ImportPath"]
+        files = p.get("GoFiles", []) + p.get("CgoFiles", [])
+        if not files:
+            continue
+        check_layer(pkg, p.get("Imports", []))
+        for file in files:
+            name = local_path(pkg) + "/" + file
+            if name.startswith("internal/gen/"):
+                require(name in generated, "unverified generated source " + name)
+                continue
+            require(p.get("TestGoFiles") or p.get("XTestGoFiles"), "no unit tests " + name)
+            sources[name] = pkg
+            tested.add(pkg)
+    disk = set()
+    for file in root.rglob("*.go"):
+        name = file.relative_to(root).as_posix()
+        require(not file.is_symlink(), "symlink in source " + name)
+        if name.endswith("_test.go"):
+            continue
+        disk.add(name)
+    require(sources and disk == set(sources) | generated,
+            "source inventory mismatch " + str(sorted(disk ^ (set(sources) | generated))))
+    return packages, sources, sorted(tested)
+
+
+def counts(profile, sources):
+    lines = profile.splitlines()
+    require(lines and lines[0] == "mode: atomic", "invalid coverage header")
+    blocks = {}
+    for line in lines[1:]:
+        match = re.fullmatch(r"(.+\.go):(\d+\.\d+,\d+\.\d+) (\d+) (\d+)", line)
+        require(match, "unknown coverage format " + line)
+        path, span, size, count = match.groups()
+        name = local_path(path)
+        require(name in sources, "unaccounted file " + name)
+        key = (name, span)
+        weight, hit = blocks.get(key, (int(size), False))
+        require(weight == int(size), "inconsistent block " + line)
+        blocks[key] = weight, hit or int(count) > 0
+    missing = sorted(set(sources) - {key[0] for key in blocks})
+    require(not missing, "missing coverage " + str(missing))
+    totals = defaultdict(int)
+    gaps = []
+    for (path, span), (weight, hit) in blocks.items():
+        totals[sources[path]] += weight
+        if not hit and weight:
+            gaps.append(f"{path}:{span} ({weight})")
+    require(not gaps, "uncovered statements\n" + "\n".join(gaps))
+    require(totals and all(totals.values()), "empty coverage")
+    return dict(sorted(totals.items()))
+
+
+def run(root, out):
+    packages, sources, tested = inventory(root)
+    (out / "packages.json").write_text(json.dumps(packages, indent=2))
+    (out / "sources.json").write_text(json.dumps(sources, indent=2, sort_keys=True))
+    profile = out / "go.out"
+    events = out / "go-tests.jsonl"
+    with events.open("w") as log:
+        rc = subprocess.run(["go", "test", "-count=1", "-shuffle=on", "-covermode=atomic",
+                             "-coverpkg=" + ",".join(tested), "-coverprofile=" + str(profile),
+                             "-json", *tested], stdout=log, cwd=root).returncode
+    passed = set()
+    for line in events.read_text().splitlines():
+        event = json.loads(line)
+        if rc and root == ROOT and event.get("Output"):
+            print(event["Output"], end="")
+        require(event["Action"] != "skip", "skipped unit test " + line)
+        if event["Action"] == "pass" and "Test" in event:
+            passed.add(event["Package"])
+    require(not rc and passed == set(tested), "unit suite failed or missing package tests")
+    by_package = counts(profile.read_text(), sources)
+    (out / "statements.json").write_text(json.dumps(by_package, indent=2))
+    (out / "functions.txt").write_text(go(root, "tool", "cover", "-func=" + str(profile)) + "\n")
+    go(root, "tool", "cover", "-html=" + str(profile), "-o", str(out / "go.html"))
+    for package, num in by_package.items():
+        print(f"{local_path(package)} {num}/{num}")
+    total = sum(by_package.values())
+    print(f"Go unit | {len(sources)} files | {total}/{total} statements")
+
+
+def main():
+    out = ROOT / "artifacts/unit"
+    out.mkdir(parents=True, exist_ok=True)
+    # A failed run must leave no successful summary from a prior commit.
+    for file in ("go.out", "functions.txt", "go.html", "statements.json", "go-tests.jsonl",
+                 "packages.json", "sources.json"):
+        (out / file).unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as temp:
+        try:
+            run(ROOT, Path(temp))
+        finally:
+            for file in Path(temp).iterdir():
+                file.replace(out / file.name)
+
+
+if __name__ == "__main__":
+    os.environ.update(GOWORK="off", GOFLAGS="")
+    try:
+        main()
+    except (ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

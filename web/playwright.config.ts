@@ -1,0 +1,23 @@
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "test/e2e",
+  retries: 0,
+  forbidOnly: true,
+  workers: 2,
+  outputDir: "artifacts/browser/traces",
+  reporter: [["list"], ["json", { outputFile: "artifacts/browser/results.json" }]],
+  use: {
+    // The macOS headless shell can stall on frame callbacks. Use the matching full Chromium.
+    ...(process.platform === "darwin"
+      ? { channel: process.env.LPMM_CHROME === "1" ? "chrome" : "chromium" }
+      : {}),
+    trace: "retain-on-failure",
+    locale: "zh-CN",
+  },
+  webServer: ["platform", "ops"].map((app, index) => ({
+    command: `pnpm exec vite preview apps/${app} --config vite.config.ts --host 127.0.0.1 --strictPort --port ${4173 + index}`,
+    url: `http://127.0.0.1:${4173 + index}`,
+    reuseExistingServer: false,
+  })),
+});

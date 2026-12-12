@@ -1,0 +1,16 @@
+{
+  "files": {
+    "includes": [
+      "**",
+      "!!**/dist",
+      "!!**/artifacts",
+      "!!**/test-results",
+      "!!**/playwright-report",
+      "!!packages/contracts/gen"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "javascript": { "formatter": { "quoteStyle": "double", "semicolons": "always" } },
+  "linter": { "rules": { "preset": "recommended" } },
+  "css": { "formatter": { "enabled": true } }
+}

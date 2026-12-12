@@ -1,0 +1,97 @@
+// Package bootstrap assembles the two local HTTP listeners and owns their lifetime.
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/httpapi"
+)
+
+type Config struct {
+	Platform string
+	Ops      string
+}
+
+// Run returns only after both listeners have stopped. Neither may serve
+// until both addresses have been validated and successfully bound.
+func Run(ctx context.Context, cfg Config) error {
+	return run(ctx, cfg, net.Listen)
+}
+
+func run(ctx context.Context, cfg Config, listen func(string, string) (net.Listener, error)) error {
+	var port uint16
+	for _, addr := range []string{cfg.Platform, cfg.Ops} {
+		ap, err := netip.ParseAddrPort(addr)
+		if err != nil || !ap.Addr().IsLoopback() || ap.Addr().Zone() != "" || ap.Port() == 0 {
+			return errors.New("仅允许回环 IP 和非零端口")
+		}
+		if ap.Port() == port {
+			return errors.New("平台与运营端口必须不同")
+		}
+		port = ap.Port()
+	}
+
+	if ctx.Err() != nil {
+		return nil
+	}
+	platform, err := listen("tcp", cfg.Platform)
+	if err != nil {
+		return fmt.Errorf("平台监听失败: %w", err)
+	}
+	ops, err := listen("tcp", cfg.Ops)
+	if err != nil {
+		return errors.Join(fmt.Errorf("运营监听失败: %w", err), platform.Close())
+	}
+
+	group, ctx := errgroup.WithContext(ctx)
+	group.Go(func() error { return serve(ctx, platform, httpapi.Platform) })
+	group.Go(func() error { return serve(ctx, ops, httpapi.Operations) })
+	return group.Wait()
+}
+
+type startupListener struct {
+	net.Listener
+	ready func()
+}
+
+func (l startupListener) Accept() (net.Conn, error) {
+	l.ready()
+	return l.Listener.Accept()
+}
+
+func serve(ctx context.Context, ln net.Listener, newServer func(net.Listener) *server.Hertz) error {
+	// Hertz closes ln during Shutdown. Also release it on early Run errors.
+	defer func() { _ = ln.Close() }()
+	// Calling Shutdown before Hertz marks itself running can leave Run
+	// blocked in Accept. Even an early signal waits for the first Accept.
+	started := make(chan struct{})
+	h := newServer(startupListener{ln, sync.OnceFunc(func() { close(started) })})
+	done := make(chan error, 1)
+	go func() { done <- h.Run() }()
+
+	var stop <-chan struct{}
+	for {
+		select {
+		case <-started:
+			started = nil
+			stop = ctx.Done()
+		case err := <-done:
+			return errors.Join(fmt.Errorf("监听 %s 意外结束", ln.Addr()), err)
+		case <-stop:
+			// The shutdown budget starts at cancellation, independently
+			// of the canceled run context. Keep it below Hertz's own limit.
+			grace, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return errors.Join(h.Shutdown(grace), <-done, grace.Err())
+		}
+	}
+}

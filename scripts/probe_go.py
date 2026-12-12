@@ -1,0 +1,76 @@
+"""Inject one fault per throwaway Go module. The real source tree is never modified."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
+import sys
+
+from go_quality import MODULE, check_layer, counts, run, require
+
+SOURCE = "internal/domain/guard/value.go"
+BASE = 'package guard\nfunc Allows(n int) bool { return n > 0 }\n'
+TEST = '''package guard
+import "testing"
+func TestLimit(t *testing.T) {
+    if Allows(0) || !Allows(1) { t.Error("boundary mismatch") }
+}
+'''
+
+
+def probe(change=None, expected=""):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name, value in {
+            "go.mod": f"module {MODULE}\n\ngo 1.27.5\n",
+            SOURCE: BASE,
+            "internal/domain/guard/value_test.go": TEST,
+            **(change or {}),
+        }.items():
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(value)
+        artifacts = root / "artifacts"
+        artifacts.mkdir()
+        try:
+            run(root, artifacts)
+        except ValueError as exc:
+            require(expected and expected in str(exc), "wrong rejection " + str(exc))
+            if expected == "unit suite failed":
+                require("boundary mismatch" in (artifacts / "go-tests.jsonl").read_text(),
+                        "mutation did not reach the assertion")
+            print("blocked:", expected)
+            return
+        require(not expected, "missed: " + expected)
+
+
+def main():
+    for layer in ("app/quote", "ports"):
+        for edge in ("net", "net/http/httputil", "database/sql/driver", "os/exec"):
+            try:
+                check_layer(f"{MODULE}/internal/{layer}", [edge])
+            except ValueError as error:
+                require("forbidden dependency" in str(error), str(error))
+            else:
+                raise ValueError("unrestricted dependency " + edge)
+    line = MODULE + "/" + SOURCE + ":1.1,2.3 1 "
+    require(sum(counts("mode: atomic\n" + line + "1\n" + line + "0", {SOURCE: MODULE}).values()) == 1,
+            "repeated blocks counted twice")
+    probe()
+    probe({"internal/domain/unseen/extra.go": "package unseen\nfunc Run() {}\n"}, "no unit tests")
+    probe({"internal/domain/guard/untested.go": "package guard\nfunc Lost() int { return 9 }\n"},
+          "uncovered statements")
+    probe({"internal/domain/guard/hidden.go": "//go:build other\n\n" + BASE}, "source inventory mismatch")
+    probe({"internal/gen/custom.go": "package gen\nfunc Handwritten() int {return 1}\n"},
+          "unverified generated source")
+    probe({SOURCE: BASE.replace("func Allows", f'import _ "{MODULE}/internal/adapters/bad"\nfunc Allows'),
+           "internal/adapters/bad/file.go": "package bad\nfunc Bad() {}\n",
+           "internal/adapters/bad/file_test.go": "package bad\n"}, "forbidden dependency")
+    probe({SOURCE: BASE.replace("> 0", ">= 0")}, "unit suite failed")
+    probe()
+
+
+if __name__ == "__main__":
+    os.environ.update(GOWORK="off", GOFLAGS="")
+    try:
+        main()
+    except ValueError as error:
+        sys.exit(str(error))
