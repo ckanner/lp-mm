@@ -65,7 +65,8 @@ WITH events AS (
 SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY page.stamp DESC,page.row_id DESC),'[]'::jsonb)::jsonb AS items
 FROM (
  SELECT stamp, row_id, actor, operation_id, address, section, kind, resource_id, result, reason, old_value, new_value FROM events e
- WHERE ($1::text='operations' OR e.section IN ('parties','settings','prices','risk','pairs','positions','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients'))
+ WHERE ($1::text='operations' OR
+        (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients')))
  AND ($2::text='' OR e.actor=$2)
  AND ($3::text='' OR e.kind=$3)
  AND ($4::text='' OR e.resource_id=$4)

@@ -84,6 +84,7 @@ func (f *Facts) lockInstrument(ctx context.Context, k risk.Key) (risk.Position, 
 	if err != nil {
 		return risk.Position{}, err
 	}
+	f.profile = row.Profile
 	return loadPosition(k, row)
 }
 

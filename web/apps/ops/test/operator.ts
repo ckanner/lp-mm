@@ -33,3 +33,18 @@ export function operator(overrides: Partial<Access["profile"]> = {}) {
   return { profile, request: vi.fn<Access["request"]>() };
 }
 export const reply = (value: unknown, status = 200) => ({ status, body: JSON.stringify(value) });
+
+export const policyContext = {
+  entity: "ORG1",
+  zone: "UTC",
+  asOf: "2026-12-12T13:00:00.000Z",
+  revision: "8",
+};
+export function supervisor(grants = all) {
+  return operator({
+    tradingLead: true,
+    grants: [
+      ...new Set([...grants, "OPS_CONTEXT", "RULE_MANAGE", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"]),
+    ],
+  });
+}

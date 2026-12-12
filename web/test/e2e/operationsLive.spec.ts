@@ -17,8 +17,15 @@ for (const width of widths) {
       authorizationVersion: "4",
       csrf: token,
       expiresAt: new Date(Date.now() + 600000).toISOString(),
-      grants: ["CONFIG_READ", "CREDIT_LIMIT-0da03369831c06c21d1e838b"],
-      tradingLead: false,
+      grants: [
+        "RULE_MANAGE",
+        "OPS_CONTEXT",
+        "OPS_ALL_PARTIES",
+        "OPS_ALL_ACCOUNTS",
+        "CONFIG_READ",
+        "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+      ],
+      tradingLead: true,
       accounts: [],
     };
     let operationId = "",
@@ -47,6 +54,15 @@ for (const width of widths) {
         post = req.method() === "POST";
       if (headers["x-account-id"]) errors.push("不得指定交易账户");
       if (path === "/ops/v1/session" && !post) return route.fulfill({ json: profile });
+      if (path === "/ops/v1/context" && !url.search)
+        return route.fulfill({
+          json: {
+            entity: profile.organization,
+            zone: "UTC",
+            asOf: "2026-12-12T13:00:00.000Z",
+            revision: "8",
+          },
+        });
       if (path === "/ops/v1/catalogue" && !post && url.searchParams.get("section") === "parties") {
         directories++;
         const current = queries > 1;

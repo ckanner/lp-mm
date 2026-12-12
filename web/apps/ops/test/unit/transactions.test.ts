@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import sample from "../../../../test/fixtures/operations.json";
 import { receipt } from "../../../../test/opsReceipts";
 import { type Command, transactions } from "../../src/live/transactions";
-import { operator, reply } from "../operator";
+import { operator, reply, supervisor } from "../operator";
 
 const remove = <T extends { operationId: string }>({ operationId: _id, ...rest }: T) => rest;
 const user: Command = { kind: "user", input: remove(api.userChange(sample.userChange)) };
@@ -40,7 +40,7 @@ afterEach(() => sessionStorage.clear());
 test.each(cases)(
   "写操作 $kind 仅发送约定字段，写前原主体锁，回执后释放 %s",
   async (command, path, page) => {
-    const client = operator(),
+    const client = supervisor(),
       gateway = transactions(client);
     let key = "";
     client.request.mockImplementationOnce(async (_path, input) => {
@@ -82,7 +82,7 @@ test.each(cases)("缺少角色、读权或动作授权不能生成写请求 %s",
   }
 });
 test("路径注入与多余身份字段均在锁前拒绝", () => {
-  const client = operator(),
+  const client = supervisor(),
     gateway = transactions(client);
   expect(() => gateway.submit({ ...follow, batch: "../" })).toThrow();
   expect(() => gateway.submit({ ...review, externalId: "other/id" })).toThrow();
@@ -92,7 +92,7 @@ test("路径注入与多余身份字段均在锁前拒绝", () => {
   expect(gateway.current()).toBeUndefined();
 });
 test("超时、查空、错误主体或响应号不匹配仍锁原号，重新登录仅查询", async () => {
-  const client = operator(),
+  const client = supervisor(),
     gateway = transactions(client);
   client.request.mockRejectedValueOnce(Error());
   const result = await gateway.submit(change),
@@ -138,14 +138,14 @@ test("明确冲突及拒绝解除锁，幂等冲突、状态未知与错误号�
     [503, "RESULT_UNKNOWN", false],
     [429, "RATE_LIMITED", false],
   ] as const) {
-    const client = operator(),
+    const client = supervisor(),
       gateway = transactions(client);
     client.request.mockResolvedValueOnce(reply({ code, requestId: "r-9" }, status));
     expect((await gateway.submit(change)).kind).toBe(known ? "rejected" : "unknown");
     expect(!!gateway.current()).toBe(!known);
     sessionStorage.clear();
   }
-  const client = operator(),
+  const client = supervisor(),
     gateway = transactions(client);
   client.request.mockResolvedValueOnce(reply({ ...sample.issue, operationId: "other" }, 409));
   expect((await gateway.submit(change)).kind).toBe("unknown");
@@ -167,7 +167,7 @@ test("资金回执、分配和审批必须与原指令目标一致，原金额�
     [review, "current", { externalId: "H-9" }],
     [allocate, "current", { id: "S-9" }],
   ] as const) {
-    const client = operator(),
+    const client = supervisor(),
       gateway = transactions(client);
     client.request.mockImplementationOnce(async (_path, input) => {
       const row = receipt(command.kind, JSON.parse(input?.body ?? "{}").operationId);
@@ -179,7 +179,7 @@ test("资金回执、分配和审批必须与原指令目标一致，原金额�
   }
 });
 test("外单核查冲突回执只确认已隔离，不提示成交成功", async () => {
-  const client = operator(),
+  const client = supervisor(),
     gateway = transactions(client);
   client.request.mockImplementationOnce(async (_, input) =>
     reply({
@@ -194,7 +194,7 @@ test("外单核查冲突回执只确认已隔离，不提示成交成功", async
   expect(gateway.current()).toBeUndefined();
 });
 test.each(cases)("同主体恢复只按原操作号和原模块核验每种回执 %s", async (command) => {
-  const client = operator(),
+  const client = supervisor(),
     gateway = transactions(client);
   client.request.mockRejectedValueOnce(new Error());
   const { pointer } = await gateway.submit(command);

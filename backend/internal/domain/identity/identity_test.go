@@ -21,7 +21,7 @@ func profile(role id.Role) id.Profile {
 	}
 	if role == id.Operator {
 		p.TradingLead = true
-		p.Grants = []string{"RULE1", "USER_ADMIN", "RESUME_RISK", "RESUME_SENDING", "CASH_REGISTER", "CASH_REVERSE", "SETTLEMENT_ALLOCATE", "RECON_FOLLOWUP", "EXTERNAL_REVIEW"}
+		p.Grants = []string{"HALT", "RULE1", "USER_ADMIN", "RESUME_RISK", "RESUME_SENDING", "CASH_REGISTER", "CASH_REVERSE", "SETTLEMENT_ALLOCATE", "RECON_FOLLOWUP", "EXTERNAL_REVIEW"}
 	}
 	return p
 }
@@ -34,7 +34,7 @@ func TestFiveRoles(t *testing.T) {
 		id.CustomerReader: {id.Read, id.Export},
 		id.Trader:         {id.Read, id.Export, id.Quote, id.Trade, id.Manual, id.Halt, id.Desk},
 		id.OpsReader:      {id.OpsView},
-		id.Operator:       {id.OpsView, id.Configure, id.UserAdmin, id.Resume, id.RestoreSending, id.CashRegister, id.CashReverse, id.CashAllocate, id.Reconcile, id.Investigate},
+		id.Operator:       {id.Halt, id.OpsView, id.Configure, id.UserAdmin, id.Resume, id.RestoreSending, id.CashRegister, id.CashReverse, id.CashAllocate, id.Reconcile, id.Investigate},
 	}
 	for role, actions := range cases {
 		p := profile(role)
@@ -57,7 +57,7 @@ func TestFiveRoles(t *testing.T) {
 	}
 	o := profile(id.Operator)
 	o.TradingLead = false
-	for _, x := range []id.Access{{Action: id.Configure, Resource: "MISSING"}, {Action: id.Resume}, {Action: id.RestoreSending}, {Action: id.CashRegister}} {
+	for _, x := range []id.Access{{Action: id.Halt}, {Action: id.Configure, Resource: "MISSING"}, {Action: id.Resume}, {Action: id.RestoreSending}, {Action: id.CashRegister}} {
 		if _, e := o.Authorize(id.Operations, x); e == nil {
 			t.Fatal(x)
 		}
@@ -131,5 +131,17 @@ func TestReadGrants(t *testing.T) {
 	p.Grants = []string{"RISK_READ"}
 	if p.Valid() {
 		t.Fatal("risk data for customer")
+	}
+}
+
+func TestSwitchGrantsIndependent(t *testing.T) {
+	for _, allowed := range []id.Action{id.Halt, id.Resume, id.RestoreSending} {
+		p := profile(id.Operator)
+		p.Grants = []string{string(allowed)}
+		for _, a := range []id.Action{id.Halt, id.Resume, id.RestoreSending} {
+			if _, e := p.Authorize(id.Operations, id.Access{Action: a}); (e == nil) != (allowed == a) {
+				t.Fatalf("grant %v, attempted action %v, error %v", allowed, a, e)
+			}
+		}
 	}
 }

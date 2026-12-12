@@ -99,7 +99,7 @@ func orderPosition() []sqlStep {
 	return []sqlStep{countOf(riskEnsure, 1), countOf(riskLock, 1), countOf("EnsurePosition", 1), rowOf("LockRiskPosition", mockRiskForOrder()...)}
 }
 func mockRiskForOrder() []any {
-	return []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0), int64(0), false}
+	return []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0), int64(0), false, ""}
 }
 func stateStep(rev int64, halt bool) sqlStep {
 	return rowOf("ExecutionState", "start", rev, "writer", halt, orderUS)
@@ -110,7 +110,7 @@ func orderBook() sqlStep {
 	return rowOf("ReadMarketBook", int64(10), int64(7), int64(30), orderUS, orderUS, cfg, data, orderUS)
 }
 func (m orderMock) gates() []sqlStep {
-	return slices.Concat([]sqlStep{rowOf("LockQuoteGuard", "desk"), rowOf("TradingPolicy", int64(1), asJSON(m.policy)),
+	return slices.Concat([]sqlStep{rowOf("LockQuoteGuard", ""), rowOf("TradingPolicy", int64(1), asJSON(m.policy)),
 		rowOf("CurrentInstrument", int64(1), asJSON(m.product), int64(0), false, orderUS)}, orderBudget(), orderPosition(),
 		[]sqlStep{rowOf("PendingHedges", "0", "0"), rowOf("LockHedgeSource", int64(7)), rowOf("LockTradingStock", int64(1))}, orderBudget(),
 		[]sqlStep{stateStep(1, false), rowOf("SettlementHeld", int64(0)), orderBook(), rowOf("HedgeFreeStock", "10000", nextHour), rowOf("OtherRiskPositions")})

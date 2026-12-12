@@ -5,10 +5,12 @@ import { useMemo } from "react";
 import { AuditLog } from "./AuditLog";
 import { Cash } from "./Cash";
 import { Catalogue } from "./Catalogue";
+import { Checkup } from "./Checkup";
 import { Customers } from "./Customers";
 import { Health } from "./Health";
 import { monitoring } from "./monitoring";
 import type { Desk, Place } from "./navigation";
+import { PolicyBoard } from "./PolicyBoard";
 import { Recipients } from "./Recipients";
 import { Reconciliation } from "./Reconciliation";
 import { RegistryPanel } from "./RegistryPanel";
@@ -20,6 +22,13 @@ import { authorized } from "./transactions";
 export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
   const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
   switch (active.tool) {
+    case "rules":
+    case "activePairs":
+    case "venues":
+      return <PolicyBoard desk={desk} page={active.tool} />;
+    case "checkup":
+    case "guides":
+      return <Checkup desk={desk} page={active.tool} />;
     case "recipients":
       return <Recipients desk={desk} />;
     case "dictionaries":

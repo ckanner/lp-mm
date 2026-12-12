@@ -5,12 +5,14 @@ import type { Section } from "@lpmm/operations/configuration";
 import type { Access, Reply } from "@lpmm/session/identity";
 import { type Pointer, pending } from "@lpmm/session/pending";
 import { units } from "@lpmm/ui/Amount";
+import { type PolicyCommand, preparePolicy, rulePermission, verifyPolicy } from "./policy";
 import { type RecipientCommand, recipientDispatch, verifyRecipient } from "./recipient";
 import { type Registration, registration, verifyRegistration } from "./registry";
 
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
 export type StaffMember = ReturnType<typeof wire.staffMember>;
 export type Command =
+  | PolicyCommand
   | RecipientCommand
   | Registration
   | { kind: "staff"; current: StaffMember; input: Input<typeof wire.staffChange> }
@@ -30,7 +32,14 @@ type Dispatch = Readonly<{
 }>;
 export type Outcome =
   | { kind: "unknown"; pointer: Pointer }
-  | { kind: "saved" | "rejected"; pointer: Pointer; message: string; disclosure?: Disclosure };
+  | {
+      kind: "saved" | "rejected";
+      pointer: Pointer;
+      message: string;
+      disclosure?: Disclosure;
+      controlVersion?: string;
+      resource?: string;
+    };
 
 export function authorized(access: Access, grant: string) {
   const { grants } = access.profile;
@@ -79,6 +88,13 @@ function validStaffUpdate(access: Access, command: Extract<Command, { kind: "sta
 function prepare(operationId: string, command: Command, access: Access): Dispatch {
   if (command.kind === "recipient") return recipientDispatch(access, operationId, command);
   if (command.kind === "registry") return registration(access, operationId, command);
+  if (
+    command.kind === "halt" ||
+    command.kind === "rule" ||
+    command.kind === "restore" ||
+    command.kind === "resume"
+  )
+    return preparePolicy(access, operationId, command);
   const payload = { ...command.input, operationId };
   switch (command.kind) {
     case "staff":
@@ -153,6 +169,19 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
   const { page, operationId } = pointer;
   switch (page) {
+    case "halt":
+    case "rules":
+      return verifyPolicy(
+        body,
+        page,
+        command &&
+          (command.kind === "halt" ||
+            command.kind === "rule" ||
+            command.kind === "restore" ||
+            command.kind === "resume")
+          ? command
+          : undefined,
+      );
     case "recipients":
       return verifyRecipient(body, command?.kind === "recipient" ? command : undefined);
     case "dictionaries":
@@ -254,8 +283,12 @@ const refusals = new Map<string, string>([
   ["422:ALLOCATION_EXCEEDED", "金额超过可分配范围，未核销。"],
 ]);
 
-export function transactions(access: Access) {
-  const record = pending(access.profile, "operations");
+export function transactions(
+  access: Access,
+  scope: "controls" | "operations" = "operations",
+  minimum = "0",
+) {
+  const record = pending(access.profile, scope);
   async function attempt(
     pointer: Pointer,
     request: () => Promise<Reply>,
@@ -275,6 +308,11 @@ export function transactions(access: Access) {
           receipt.status === "EXECUTION_MISMATCH"
             ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
             : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
+        if (pointer.page === "rules") result.resource = receipt.audit.resourceId;
+        if (pointer.page === "halt") {
+          wire.requireShape(BigInt(receipt.audit.version) >= BigInt(minimum));
+          result.controlVersion = receipt.audit.version;
+        }
         if ("disclosure" in receipt && receipt.disclosure)
           result.disclosure = verifiedNumber(receipt.disclosure);
       } else {
@@ -302,6 +340,8 @@ export function transactions(access: Access) {
       const { path, body, page, read, grant } = prepare(operationId, command, access);
       if (
         !writable(access, read, grant) ||
+        (command.kind === "change" &&
+          (!rulePermission(access, grant) || !!pending(access.profile, "controls").read())) ||
         (command.kind === "staff" && !validStaffUpdate(access, command)) ||
         (command.kind === "user" &&
           (command.input.principal === access.profile.principal ||

@@ -1,11 +1,17 @@
 import { type Section, sections } from "@lpmm/operations/configuration";
 import type { Access } from "@lpmm/session/identity";
 import type { Pointer } from "@lpmm/session/pending";
+import { policyAccess } from "./policy";
 import type { Context } from "./Remote";
-import { keyOf } from "./registry";
+import { keyOf, whole } from "./registry";
 import { authorized, type Command, managed } from "./transactions";
 
 export const tools = {
+  rules: "开关和参数",
+  activePairs: "在用币对",
+  venues: "场所状态",
+  checkup: "体检结果",
+  guides: "配置向导",
   catalogue: "配置目录",
   dictionaries: "基础字典",
   externals: "外部账户",
@@ -28,8 +34,26 @@ export type Tool = keyof typeof tools;
 export type Place =
   | { section: Section; tool: "catalogue" }
   | { section?: Section; tool: Exclude<Tool, "catalogue"> };
-export type Desk = Context & { target: string; open: (tool: Tool, target?: string) => void };
-export type View = { place: Place; target: string };
+export const ruleSections = {
+  settings: "全局与业务开关",
+  parties: "客户限额与评级",
+  prices: "价格与档位",
+  pairs: "客户币对",
+  risk: "敞口和止损",
+  venues: "场所与时段",
+};
+export type Origin = {
+  ruleSection?: keyof typeof ruleSections | undefined;
+  via: "checkup" | "guides" | "activePairs" | "venues";
+  label: string;
+  returnTarget: string;
+  party?: string | undefined;
+};
+export type View = { place: Place; target: string; origin?: Origin | undefined };
+export type Desk = Context &
+  Pick<View, "target" | "origin"> & {
+    open: (page: PageId, target?: string, origin?: Origin) => void;
+  };
 export function menu(access: Access) {
   const routes: Place[] = [];
   if (access.profile.role !== "operator" && access.profile.role !== "ops-reader") return routes;
@@ -37,6 +61,11 @@ export function menu(access: Access) {
     for (const section of Object.keys(sections) as Section[])
       if (section !== "positions" || authorized(access, "RISK_READ"))
         routes.push({ section, tool: "catalogue" });
+  if (policyAccess(access)) {
+    routes.push({ tool: "rules" });
+    if (authorized(access, "REGISTRY_READ"))
+      routes.push({ tool: "activePairs" }, { tool: "venues" });
+  }
   if (managed(access).length) routes.push({ section: "parties", tool: "users" });
   if (authorized(access, "SETTLEMENT_READ"))
     routes.push(
@@ -50,6 +79,13 @@ export function menu(access: Access) {
   if (authorized(access, "RECON_READ")) routes.push({ section: "positions", tool: "differences" });
   if (authorized(access, "STAFF_READ")) routes.push({ tool: "staff" });
   if (authorized(access, "AUDIT_READ")) routes.push({ tool: "actions" }, { tool: "changes" });
+  if (
+    whole(access) &&
+    ["CHECKS_READ", "CONFIG_READ", "REGISTRY_READ", "BENEFICIARY_READ"].every((grant) =>
+      authorized(access, grant),
+    )
+  )
+    routes.push({ tool: "checkup" }, { tool: "guides" });
   if (authorized(access, "HEALTH_READ")) routes.push({ tool: "health" });
   if (authorized(access, "REGISTRY_READ"))
     routes.push({ tool: "dictionaries" }, { tool: "externals" }, { tool: "accounts" });
@@ -72,6 +108,31 @@ type PageId = ReturnType<typeof pageId>;
 type Info = { group: keyof typeof groups; label: string; guide: string };
 // Display groups never replace the server catalogue section or a pending command key.
 export const pages: Record<PageId, Info> = {
+  rules: {
+    group: "rules",
+    label: tools.rules,
+    guide: "按配置版本复核开关和参数。资金敏感项须由获授权的交易台负责人修改，保存时再次核对版本。",
+  },
+  activePairs: {
+    group: "rules",
+    label: tools.activePairs,
+    guide: "按客户和主体查启用的币对。有效报价可能仍有未用余量，当前受阻时也要核实原承诺。",
+  },
+  venues: {
+    group: "rules",
+    label: tools.venues,
+    guide: "核对接单账户最近行情及正常记录。启用状态不代表当前可接单。",
+  },
+  checkup: {
+    group: "checks",
+    label: tools.checkup,
+    guide: "红项可能阻断报价、对冲或记账。黄项需要留意，红项清零后仍须人工核对开通条件。",
+  },
+  guides: {
+    group: "checks",
+    label: tools.guides,
+    guide: "选择要新增的业务，按顺序核对。向导只提供导航，不会代填或启用开关。",
+  },
   recipients: {
     group: "registry",
     label: tools.recipients,
@@ -188,18 +249,21 @@ export function navigation(routes: Place[]) {
 // Resolve again against the active lease. A link may outlive a permission change.
 export function openTool(
   routes: Place[],
-  visit: (place: Place, target?: string) => void,
+  visit: (place: Place, target?: string, origin?: Origin) => void,
 ): Desk["open"] {
-  return (tool, target) => {
-    const next = routes.find((entry) => entry.tool === tool);
-    if (next) visit(next, target);
+  return (tool, target, origin) => {
+    const next = routes.find((entry) => pageId(entry) === tool);
+    if (next && origin) visit(next, target, origin);
+    else if (next) visit(next, target);
   };
 }
-export function destination(routes: Place[], pointer: Pointer, command?: Command) {
+export function destination(routes: Place[], pointer: Pointer, command?: Command, resource = "") {
   const page = pointer.page;
   const place = routes.find((item) => pageId(item) === page);
   if (!place) return;
-  let target = "";
+  let target = resource;
+  if (command?.kind === "rule" || command?.kind === "resume" || command?.kind === "restore")
+    target = command.row.resourceId;
   if (command?.kind === "recipient") target = command.input.id;
   if (command?.kind === "registry") target = keyOf(command);
   if (command?.kind === "staff") target = command.input.principal;

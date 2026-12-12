@@ -85,12 +85,29 @@ test("审计筛选仅按完整编号和合法半开区间发送", () => {
 
 test("配置仅含已生效、可追溯的授权变更，响应严格匹配人员动作资源及时段", () => {
   checkAudit(log, filters);
-  for (const section of ["dictionaries", "externals", "accounts", "recipients"])
+  for (const section of [
+    "parties",
+    "settings",
+    "prices",
+    "risk",
+    "pairs",
+    "positions",
+    "venues",
+    "dictionaries",
+    "externals",
+    "accounts",
+    "recipients",
+    "registry",
+    "beneficiaries",
+    "controls",
+  ])
     checkAudit(auditLog({ ...page, items: [{ ...first, section, resourceId: "VENUE:main" }] }), {
       scope: "configuration",
     });
   for (const patch of [
     { section: "users" },
+    { section: "balances" },
+    { section: "cash" },
     { operationId: "" },
     { actor: "" },
     { resourceId: "" },
@@ -200,6 +217,55 @@ test("改筛选立即撤下旧结果，无效查询无请求，清空回到第�
   await screen.findByText(/暂无已授权/);
   expect(screen.getByLabelText("资源编号")).toHaveValue("");
   expect(client.request.mock.calls[4]?.[1]?.query?.toString()).toBe("scope=configuration&limit=50");
+});
+
+test("查阅银行原号仅留在操作记录，不能进入配置变更", async () => {
+  const client = access();
+  const event = {
+    ...first,
+    section: "recipients",
+    kind: "BANK_REVEAL",
+    oldValue: "MASKED",
+    newValue: "DISCLOSED_ONCE",
+  };
+  const data = auditLog({ ...page, items: [event] });
+  expect(() => checkAudit(data, { scope: "configuration" })).toThrow();
+  client.request.mockResolvedValueOnce(reply(sample.context)).mockResolvedValueOnce(reply(data));
+  render(<Operations access={client} />);
+  expect(await screen.findByText("BANK_REVEAL")).toBeVisible();
+  expect(screen.queryByText(/MASKED|DISCLOSED_ONCE/)).toBeNull();
+});
+
+test("场所开关修改可按资源追溯改前改后，内部只读无写入", async () => {
+  const user = userEvent.setup(),
+    client = access();
+  const resourceId = "SOURCE_ENABLED-111111111111111111111111";
+  const row = {
+    ...first,
+    section: "venues",
+    kind: "RULE_MANAGE",
+    resourceId,
+    oldValue: "true",
+    newValue: "false",
+  };
+  client.request
+    .mockResolvedValueOnce(reply(sample.context))
+    .mockResolvedValueOnce(reply(sample.auditLog))
+    .mockResolvedValueOnce(reply({ ...page, items: [] }))
+    .mockResolvedValueOnce(reply({ ...page, items: [row] }));
+  render(<Operations access={client} />);
+  await screen.findByText("STAFF_ADMIN");
+  await user.click(button("配置变更记录"));
+  fireEvent.change(screen.getByLabelText("资源编号"), { target: { value: resourceId } });
+  await user.click(button("查询记录"));
+  await user.click(await screen.findByText("RULE_MANAGE"));
+  expect(screen.getByText(resourceId)).toBeVisible();
+  expect(screen.getByText("true")).toBeVisible();
+  expect(screen.getByText("false")).toBeVisible();
+  expect(client.request.mock.calls[3]?.[1]?.query?.toString()).toBe(
+    `scope=configuration&resourceId=${resourceId}&limit=50`,
+  );
+  expect(client.request.mock.calls.every(([, opts]) => opts?.body === undefined)).toBe(true);
 });
 
 test("外单核查冲突和待核实不能显示为成功，保留原操作理由", async () => {

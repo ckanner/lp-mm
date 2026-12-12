@@ -18,6 +18,12 @@ WHERE c.entity_id=$1 AND c.command_id=$2 AND NOT c.halted
  AND c.revision=$3 AND c.writer=$4 AND $5::text=ANY(c.required)
  AND NOT EXISTS(SELECT FROM execution_controls n WHERE n.entity_id=c.entity_id AND n.revision>c.revision)
  AND NOT EXISTS(SELECT FROM hedge_review_accounts a WHERE (a.entity_id,a.venue,a.venue_account)=(p.entity_id,p.venue,p.venue_account))
+ AND EXISTS (SELECT FROM risk_books rb WHERE rb.entity_id=r.entity_id AND
+     (to_jsonb(rb)->>'ops_policy' IS NULL OR (
+      to_jsonb(rb)#>>'{ops_policy,Blocked}'='false'
+      AND (to_jsonb(rb)#>>'{ops_policy,Revision}')::bigint=r.config_revision
+      AND extract(epoch FROM clock_timestamp())*1000000>=(to_jsonb(rb)#>>'{ops_policy,FromUS}')::bigint
+      AND extract(epoch FROM clock_timestamp())*1000000<(to_jsonb(rb)#>>'{ops_policy,UntilUS}')::bigint)))
  AND p.instrument=$6 AND p.trigger_ref=$7
  AND ($8::bigint=0 OR (
      EXISTS(

@@ -8,8 +8,9 @@ SELECT entity_id FROM risk_books WHERE entity_id=$1 FOR UPDATE;
 INSERT INTO positions(entity_id,instrument) VALUES($1,$2) ON CONFLICT DO NOTHING;
 
 -- name: LockRiskPosition :one
-SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked
-FROM positions WHERE entity_id=$1 AND instrument=$2 FOR UPDATE;
+SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked,
+ coalesce((SELECT to_jsonb(b)->>'ops_policy' FROM risk_books b WHERE b.entity_id=p.entity_id),'')::text AS profile
+FROM positions p WHERE p.entity_id=$1 AND p.instrument=$2 FOR UPDATE OF p;
 
 -- name: AddRiskEvent :one
 INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES ($1,$2,$3,$4,$5)

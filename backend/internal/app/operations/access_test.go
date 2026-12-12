@@ -3,6 +3,7 @@ package operations
 import (
 	"testing"
 
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -35,6 +36,10 @@ func TestConsoleAdmission(t *testing.T) {
 		{Request{Query: Query{Resource: "customer-users", ID: "client"}}, id.Access{Action: id.UserAdmin, Account: "client"}},
 		{Request{Command: UserChange{Party: "client", Principal: "p"}}, id.Access{Action: id.UserAdmin, Account: "client", Resource: "p"}},
 		{Request{Command: Change{ResourceID: field}}, id.Access{Action: id.Configure, Resource: field}},
+		{Request{Command: board.Change{}}, id.Access{Action: id.Configure, Resource: "RULE_MANAGE"}},
+		{Request{Command: board.Halt{}}, id.Access{Action: id.Halt, Resource: "HALT"}},
+		{Request{Command: board.Resume{}}, id.Access{Action: id.RestoreSending, Resource: "HALT"}},
+		{Request{Command: board.Restore{}}, id.Access{Action: id.Resume, Resource: "RESUME_RISK"}},
 		{Request{Command: CashEvent{}}, id.Access{Action: id.Configure, Resource: "CASH_REGISTER"}},
 		{Request{Command: Reversal{}}, id.Access{Action: id.Configure, Resource: "CASH_REVERSE"}},
 		{Request{Command: Followup{}}, id.Access{Action: id.Configure, Resource: "RECON_FOLLOWUP"}},

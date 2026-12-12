@@ -284,3 +284,10 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 	}
 	return d, nil
 }
+
+// Approved rejects even the protective zero-band fallback when importing
+// operator settings. A fallback is never evidence of signed permissions.
+func (c Config) Approved(rate amount.Decimal) bool {
+	_, fallback, err := c.validate(rate)
+	return err == nil && !fallback
+}

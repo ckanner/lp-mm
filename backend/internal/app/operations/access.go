@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -79,6 +80,14 @@ func (r Request) Access() (id.Access, error) {
 	// the actual institution and asset scope from locked server-side records.
 	a := id.Access{Action: id.Configure}
 	switch c := r.Command.(type) {
+	case policyboard.Change:
+		a.Resource = "RULE_MANAGE"
+	case policyboard.Halt:
+		a = id.Access{Action: id.Halt, Resource: "HALT"}
+	case policyboard.Resume:
+		a = id.Access{Action: id.RestoreSending, Resource: "HALT"}
+	case policyboard.Restore:
+		a = id.Access{Action: id.Resume, Resource: "RESUME_RISK"}
 	case registry.DictionaryChange:
 		a.Resource = "DICTIONARY_MANAGE"
 	case registry.ExternalChange:

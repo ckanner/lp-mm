@@ -74,6 +74,10 @@ func TestOpsListener(t *testing.T) {
 	if err != nil || json.Unmarshal(registryRaw, &examples) != nil {
 		t.Fatal("registry fixtures")
 	}
+	policyRaw, err := os.ReadFile("../../../../web/test/fixtures/board-commands.json")
+	if err != nil || json.Unmarshal(policyRaw, &examples) != nil {
+		t.Fatal("policy fixtures")
+	}
 	for _, route := range consoleRoutes {
 		path := strings.ReplaceAll(route.path, ":id", "B-301")
 		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))

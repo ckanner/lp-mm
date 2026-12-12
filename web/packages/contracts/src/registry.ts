@@ -34,12 +34,12 @@ function name(value: unknown) {
   requireShape(safeName(checked));
   return checked;
 }
-function subject(value: unknown) {
+export function subject(value: unknown) {
   const checked = text(value);
   requireShape(codePattern.test(checked));
   return checked;
 }
-function updated(value: unknown) {
+export function updated(value: unknown) {
   const stamp = text(value);
   requireShape(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(stamp));
   timestamp(`${stamp.slice(0, 23)}Z`);

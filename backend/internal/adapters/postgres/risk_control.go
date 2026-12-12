@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -65,6 +66,17 @@ func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[strin
 		p, err := f.LockPosition(ctx, in.Position.Key)
 		if err != nil {
 			return Result{}, err
+		}
+		if f.profile != "" {
+			var managed board.Runtime
+			if json.Unmarshal([]byte(f.profile), &managed) != nil || !managed.Active(p.Entity, in.At.UnixMicro()) {
+				return Result{}, risk.ErrPolicy
+			}
+			cfg, _, ok := managed.Control(p.Instrument)
+			if !ok {
+				return Result{}, risk.ErrPolicy
+			}
+			in.Config = cfg
 		}
 		if p.Revision != in.Position.Revision || p.ControlID != in.Position.ControlID || (in.Config.Revision > 0 && in.Config.Revision < p.ConfigRevision) {
 			return Result{}, ErrConflict

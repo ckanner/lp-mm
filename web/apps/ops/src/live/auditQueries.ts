@@ -23,6 +23,9 @@ const sections = new Set([
   "accounts",
   "recipients",
   "controls",
+  "venues",
+  "registry",
+  "beneficiaries",
 ]);
 const day = 86400000;
 
@@ -70,6 +73,7 @@ export function checkAudit(data: ReturnType<typeof auditLog>, query: Record<stri
     if (query.scope === "configuration")
       requireShape(
         sections.has(row.section) &&
+          row.kind !== "BANK_REVEAL" &&
           row.result === "SUCCESS" &&
           !!row.operationId &&
           !!row.actor &&

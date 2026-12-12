@@ -165,6 +165,9 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	if json.Unmarshal(row.Receipt, &r) != nil || r.OperationID != id || r.Audit == nil {
 		return ops.Receipt{}, ErrInvalid
 	}
+	if read == "CONFIG_READ" && !canReplayBoard(s, row.Action, row.AuthRevision, r.Audit.ResourceID) {
+		return ops.Receipt{}, opForbidden()
+	}
 	return r, nil
 }
 
@@ -270,6 +273,10 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	// Directory pages bind every filter in their own scope digest. Do not
 	// reinterpret that cursor as a generic console cursor on page two.
 	switch q.Resource {
+	case "checkup":
+		return f.ReadCheckup(ctx, s, q)
+	case "rules", "active-pairs", "venue-status":
+		return f.ReadPolicyBoard(ctx, s, q)
 	case "dictionaries", "accounts", "externals", "recipients", "account-preview":
 		return f.registryPage(ctx, s, q)
 	}

@@ -8,7 +8,7 @@ import { receipt } from "../../../../test/opsReceipts";
 import { changed, checkPage } from "../../src/live/Catalogue";
 import Operations from "../../src/live/Operations";
 import { Remote } from "../../src/live/Remote";
-import { operator, reply } from "../operator";
+import { operator, policyContext, reply, supervisor } from "../operator";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const catalogue = wire.catalogue(examples.catalogue);
@@ -114,7 +114,7 @@ test("内部只读可查六模块与审计，无授予读取权限时完全不�
   expect(none.request).not.toHaveBeenCalled();
 });
 test("配置变更复核后才提交，版本冲突重新查目录，不允许自动套用原变更", async () => {
-  const client = operator(),
+  const client = supervisor(),
     user = userEvent.setup();
   const other = {
     ...row,
@@ -124,6 +124,7 @@ test("配置变更复核后才提交，版本冲突重新查目录，不允许�
     displayName: "备用额度",
   } as const;
   client.request
+    .mockResolvedValueOnce(reply(policyContext))
     .mockResolvedValueOnce(reply(page({ ...row, minimum: "", maximum: "" }, other)))
     .mockResolvedValueOnce(reply(examples.issue, 409))
     .mockResolvedValueOnce(reply(page({ ...row, version: "19", value: "22.00" })));
@@ -141,7 +142,7 @@ test("配置变更复核后才提交，版本冲突重新查目录，不允许�
   expect(button("复核变更")).toBeDisabled();
   select("操作原因", " 更新额度 ");
   await user.click(button("复核变更"));
-  expect(client.request).toHaveBeenCalledTimes(1);
+  expect(client.request).toHaveBeenCalledTimes(2);
   await user.click(button("返回修改"));
   expect(screen.getByLabelText(field)).toHaveValue("3000000.00");
   await user.click(button("复核变更"));
@@ -149,11 +150,12 @@ test("配置变更复核后才提交，版本冲突重新查目录，不允许�
   expect(await screen.findByText(/版本已变化/)).toBeVisible();
   expect(await screen.findByLabelText(field)).toHaveValue("22.00");
   expect(client.request.mock.calls.map(([path]) => path)).toEqual([
+    "/context",
     "/catalogue",
     "/configuration/changes",
     "/catalogue",
   ]);
-  expect(JSON.parse(client.request.mock.calls[1]?.[1]?.body ?? "{}")).toEqual({
+  expect(JSON.parse(client.request.mock.calls[2]?.[1]?.body ?? "{}")).toEqual({
     operationId: expect.any(String),
     resourceId: "CREDIT_LIMIT-0da03369831c06c21d1e838b",
     expectedVersion: "18",
@@ -194,20 +196,22 @@ test("游标翻页、禁用的净持仓和只读资源，重复游标必须拦�
   expect(screen.getByText(/仅供核查/)).toBeVisible();
 });
 test("交易开关未知时只显示原操作号，重载查空继续锁，查询成功后按原模块重载", async () => {
-  const client = operator({ grants: ["CONFIG_READ", "PAIR_ENABLED-110000000000000000000000"] }),
+  const client = supervisor(["CONFIG_READ", "PAIR_ENABLED-110000000000000000000000"]),
     user = userEvent.setup();
   client.request
+    .mockResolvedValueOnce(reply(policyContext))
     .mockResolvedValueOnce(reply(page()))
     .mockResolvedValueOnce(reply(page(pair)))
     .mockRejectedValueOnce(Error());
   const view = render(<Operations access={client} />);
+  await screen.findByText(/当前模块暂无/);
   await user.click(button("币对管理"));
   await user.selectOptions(await screen.findByLabelText("新的交易开关"), "false");
   select("操作原因", "停用");
   await user.click(button("复核变更"));
   await user.click(button("确认变更"));
   expect(screen.getByText("操作结果待核实")).toBeVisible();
-  const id = JSON.parse(client.request.mock.calls[2]?.[1]?.body ?? "{}").operationId;
+  const id = JSON.parse(client.request.mock.calls[3]?.[1]?.body ?? "{}").operationId;
   view.unmount();
   const restored = operator();
   restored.request

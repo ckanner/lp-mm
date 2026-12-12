@@ -20,7 +20,7 @@ import { checkUsers } from "../../src/live/Customers";
 import { menu } from "../../src/live/navigation";
 import Operations from "../../src/live/Operations";
 import { managed, transactions } from "../../src/live/transactions";
-import { operator, reply } from "../operator";
+import { operator, policyContext, reply, supervisor } from "../operator";
 
 afterEach(() => sessionStorage.clear());
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -250,9 +250,10 @@ test("资源号、审批名单和类型必须匹配，未批准评级或模板�
   expect(changed(check(near), "499999.99")).toBe(true);
 });
 test("机构评级、临近线与通道按授权选项展示，模板由已批准值替换自定义配置", async () => {
-  const client = operator({ grants: policyGrants }),
+  const client = supervisor(policyGrants),
     user = userEvent.setup();
   client.request
+    .mockResolvedValueOnce(reply(policyContext))
     .mockResolvedValueOnce(reply(configuration(rating, near)))
     .mockResolvedValueOnce(reply(configuration(venue)))
     .mockResolvedValueOnce(reply(configuration(template)))
@@ -278,7 +279,7 @@ test("机构评级、临近线与通道按授权选项展示，模板由已批�
   await user.click(button("复核变更"));
   await user.click(button("确认变更"));
   expect(await screen.findByText(/仅供核查/)).toBeVisible();
-  expect(JSON.parse(client.request.mock.calls[3]?.[1]?.body ?? "{}")).toEqual({
+  expect(JSON.parse(client.request.mock.calls[4]?.[1]?.body ?? "{}")).toEqual({
     operationId: expect.any(String),
     resourceId: template.resourceId,
     expectedVersion: "18",

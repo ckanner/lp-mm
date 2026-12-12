@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/checkup"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 )
 
@@ -26,13 +28,20 @@ func TestOperationsBrowserContract(t *testing.T) {
 	if err != nil || json.Unmarshal(extra, &examples) != nil {
 		t.Fatal("system fixtures")
 	}
-	for _, name := range []string{"registry", "registry-commands"} {
+	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard"} {
 		raw, e := os.ReadFile("../../../../web/test/fixtures/" + name + ".json")
 		if e != nil || json.Unmarshal(raw, &examples) != nil {
 			t.Fatal(name)
 		}
 	}
+	check, err := os.ReadFile("../../../../web/test/fixtures/checkup.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples["checkup"] = check
 	models := map[string]any{
+		"active-pairs": &board.Page{Items: &[]board.Pair{}}, "rules": &board.Page{Items: &[]board.Rule{}}, "venue-status": &board.Page{Items: &[]board.Venue{}},
+		"checkup": &checkup.Report{}, "ruleChange": &board.Change{}, "halt": &board.Halt{}, "restore": &board.Restore{}, "resume": &board.Resume{},
 		"dictionaries": &registry.Page{Items: &[]registry.Dictionary{}}, "externals": &registry.Page{Items: &[]registry.External{}}, "accounts": &registry.Page{Items: &[]registry.Account{}}, "recipients": &registry.Page{Items: &[]registry.Recipient{}},
 		"dictionaryChange": &registry.DictionaryChange{}, "accountChange": &registry.AccountChange{}, "externalChange": &registry.ExternalChange{}, "recipientChange": &registry.RecipientChange{}, "reveal": &registry.Reveal{},
 		"context": &DeskContext{}, "staff": &StaffPage{}, "staffChange": &StaffChange{}, "staffChanged": &Receipt{}, "auditLog": &AuditLog{}, "health": &HealthSnapshot{},

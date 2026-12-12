@@ -281,14 +281,15 @@ func (q *Queries) ListReceipts(ctx context.Context, arg ListReceiptsParams) ([]L
 }
 
 const lockQuoteGuard = `-- name: LockQuoteGuard :one
-SELECT entity_id FROM quote_guards WHERE entity_id=$1 FOR SHARE
+SELECT coalesce((SELECT to_jsonb(b)->>'ops_policy' FROM risk_books b WHERE b.entity_id=g.entity_id),'')::text AS profile
+FROM quote_guards g WHERE g.entity_id=$1 FOR SHARE OF g
 `
 
 func (q *Queries) LockQuoteGuard(ctx context.Context, entityID string) (string, error) {
 	row := q.db.QueryRow(ctx, lockQuoteGuard, entityID)
-	var entity_id string
-	err := row.Scan(&entity_id)
-	return entity_id, err
+	var profile string
+	err := row.Scan(&profile)
+	return profile, err
 }
 
 const lockQuoteUsage = `-- name: LockQuoteUsage :one

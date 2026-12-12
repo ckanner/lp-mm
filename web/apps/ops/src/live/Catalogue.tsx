@@ -3,9 +3,10 @@ import type { Section } from "@lpmm/operations/configuration";
 import { grouped, units } from "@lpmm/ui/Amount";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
+import { Interlock } from "./Emergency";
+import { rulePermission } from "./policy";
 import { Confirm, type Context, Lookup, Queue, Remote } from "./Remote";
-import { writable } from "./transactions";
 
 type Model = ReturnType<typeof wire.catalogue>;
 type Resource = Model["items"][number];
@@ -211,11 +212,12 @@ function Detail({ row, context }: { row: Resource; context: Context }) {
   const field = useId();
   const [next, edit] = useState(row.value);
   const permitted =
+    !useContext(Interlock).blocked &&
     row.editable &&
     row.kind !== "POSITION" &&
     row.kind !== "DEPOSIT_LIMIT" &&
     (!choice(row) || row.options.length > 0) &&
-    writable(context.access, "CONFIG_READ", row.resourceId);
+    rulePermission(context.access, row.resourceId);
   const label = names[row.kind];
   return (
     <section className="ops-detail" aria-label="当前配置">

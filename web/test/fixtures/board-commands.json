@@ -1,0 +1,27 @@
+{
+  "ruleChange": {
+    "operationId": "edit-one",
+    "resourceId": "SHORT_BAND-7e9edfce6d6da5bef4d61381",
+    "expectedVersion": "1",
+    "oldValue": "0",
+    "value": "0.1",
+    "reason": "核对小额区间"
+  },
+  "halt": {
+    "operationId": "stop",
+    "reason": "暂停新对冲"
+  },
+  "resume": {
+    "operationId": "resume",
+    "expectedVersion": "2",
+    "proof": "verified",
+    "reason": "已核实恢复条件"
+  },
+  "restore": {
+    "operationId": "restore",
+    "expectedVersion": "2",
+    "positionVersion": "5",
+    "instrument": "BTC/USDT",
+    "reason": "已完成持仓复核"
+  }
+}

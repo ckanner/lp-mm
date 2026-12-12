@@ -213,6 +213,82 @@
         ],
         "type": "object"
       },
+      "ActivePair": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/BoardLeg"
+            },
+            "type": "array"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string"
+          },
+          "quoting": {
+            "type": "boolean"
+          },
+          "section": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "party",
+          "subject",
+          "pair",
+          "version",
+          "enabled",
+          "quoting",
+          "blocked",
+          "legs",
+          "section"
+        ],
+        "type": "object"
+      },
+      "ActivePairPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivePair"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "asOf",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "Aggregate": {
         "additionalProperties": false,
         "properties": {
@@ -619,6 +695,29 @@
         ],
         "type": "object"
       },
+      "BoardLeg": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "venues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "instrument",
+          "venues",
+          "blocked"
+        ],
+        "type": "object"
+      },
       "Capacity": {
         "additionalProperties": false,
         "properties": {
@@ -871,6 +970,62 @@
           "code",
           "state",
           "count"
+        ],
+        "type": "object"
+      },
+      "CheckupReport": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "guides": {
+            "items": {
+              "$ref": "#/components/schemas/Guide"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InspectionFinding"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "red": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "settingsRevision": {
+            "type": "string"
+          },
+          "yellow": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "settingsRevision",
+          "asOf",
+          "complete",
+          "red",
+          "yellow",
+          "items",
+          "nextCursor",
+          "guides"
         ],
         "type": "object"
       },
@@ -1711,6 +1866,48 @@
         ],
         "type": "object"
       },
+      "Guide": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "Halt": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "reason"
+        ],
+        "type": "object"
+      },
       "HealthCard": {
         "additionalProperties": false,
         "properties": {
@@ -1787,6 +1984,70 @@
           "asOf",
           "revision",
           "items"
+        ],
+        "type": "object"
+      },
+      "InspectionFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "RED",
+              "YELLOW"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "code",
+          "description",
+          "revision",
+          "asOf",
+          "section",
+          "resourceId"
         ],
         "type": "object"
       },
@@ -1889,6 +2150,40 @@
           "quantity",
           "price",
           "external"
+        ],
+        "type": "object"
+      },
+      "Location": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "resourceId"
         ],
         "type": "object"
       },
@@ -2485,6 +2780,66 @@
         ],
         "type": "object"
       },
+      "Restore": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "positionVersion": {
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "instrument",
+          "expectedVersion",
+          "positionVersion",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "Resume": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "proof",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Reveal": {
         "additionalProperties": false,
         "properties": {
@@ -2798,6 +3153,166 @@
         ],
         "type": "object"
       },
+      "Rule": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string"
+          },
+          "positionVersion": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resourceId",
+          "section",
+          "kind",
+          "name",
+          "value",
+          "unit",
+          "source",
+          "description",
+          "version",
+          "actor",
+          "updatedAt",
+          "sensitive",
+          "editable",
+          "options",
+          "party",
+          "subject",
+          "pair",
+          "venue",
+          "instrument",
+          "account"
+        ],
+        "type": "object"
+      },
+      "RuleChange": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "oldValue": {
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "resourceId": {
+            "pattern": "^[A-Z_]+-[0-9a-f]{24}$",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "resourceId",
+          "expectedVersion",
+          "oldValue",
+          "value",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "RulePage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "asOf",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "Side": {
         "additionalProperties": false,
         "properties": {
@@ -3010,6 +3525,22 @@
         ],
         "type": "object"
       },
+      "Step": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "label"
+        ],
+        "type": "object"
+      },
       "Summary": {
         "additionalProperties": false,
         "properties": {
@@ -3202,6 +3733,79 @@
           "enabled",
           "unlock",
           "reason"
+        ],
+        "type": "object"
+      },
+      "Venue": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lastHealthyAt": {
+            "type": "string"
+          },
+          "lastMarketAt": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalId",
+          "venue",
+          "account",
+          "kind",
+          "enabled",
+          "lastMarketAt",
+          "lastHealthyAt",
+          "version",
+          "section"
+        ],
+        "type": "object"
+      },
+      "VenuePage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Venue"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "asOf",
+          "items",
+          "nextCursor"
         ],
         "type": "object"
       },
@@ -3498,6 +4102,81 @@
         "x-required-grant": "OPS_CONTEXT + REGISTRY_READ + ACCOUNT_MANAGE"
       }
     },
+    "/ops/v1/active-pairs": {
+      "get": {
+        "operationId": "readActivePairPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivePairPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "按客户与主体查看在用币对和依赖",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + REGISTRY_READ"
+      }
+    },
     "/ops/v1/allocations": {
       "post": {
         "operationId": "submitAllocation",
@@ -3655,7 +4334,7 @@
             "name": "resourceId",
             "required": false,
             "schema": {
-              "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11})$",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
               "type": "string"
             }
           },
@@ -4022,6 +4701,84 @@
         },
         "summary": "查询授权配置与最近一次修改",
         "x-required-grant": "CONFIG_READ"
+      }
+    },
+    "/ops/v1/checkup": {
+      "get": {
+        "operationId": "readCheckupReport",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "enum": [
+                "RED",
+                "YELLOW"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckupReport"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "检查当前配置并定位缺项，不修改配置",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + REGISTRY_READ + BENEFICIARY_READ + CHECKS_READ"
       }
     },
     "/ops/v1/configuration/changes": {
@@ -4774,6 +5531,70 @@
         "x-required-grant": "OPS_CONTEXT + REGISTRY_READ + EXTERNAL_MANAGE"
       }
     },
+    "/ops/v1/halt": {
+      "post": {
+        "operationId": "submitHalt",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Halt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "紧急停发新增对冲",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + 交易台负责人 + HALT"
+      }
+    },
     "/ops/v1/health": {
       "get": {
         "operationId": "readHealthSnapshot",
@@ -5337,6 +6158,134 @@
         "x-required-grant": "RECON_READ + RECON_FOLLOWUP"
       }
     },
+    "/ops/v1/restore-risk": {
+      "post": {
+        "operationId": "submitRestore",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Restore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "核对止损和持仓版本后恢复风险带",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + 交易台负责人 + RESUME_RISK + resourceId"
+      }
+    },
+    "/ops/v1/resume": {
+      "post": {
+        "operationId": "submitResume",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Resume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "核验全部发送节点和独立证据后恢复",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"
+      }
+    },
     "/ops/v1/reversals": {
       "post": {
         "operationId": "submitReversal",
@@ -5443,6 +6392,159 @@
         },
         "summary": "读取风险与估值时点",
         "x-required-grant": "RISK_READ"
+      }
+    },
+    "/ops/v1/rules": {
+      "get": {
+        "operationId": "readRulePage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "enum": [
+                "parties",
+                "settings",
+                "prices",
+                "risk",
+                "pairs",
+                "venues"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "查看全量参数、在用值和授权选项",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围"
+      },
+      "post": {
+        "operationId": "submitRuleChange",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "按原值和版本变更授权参数",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + 交易台负责人 + RULE_MANAGE + resourceId"
       }
     },
     "/ops/v1/staff": {
@@ -5625,6 +6727,81 @@
         },
         "summary": "按关联编号查成交链",
         "x-required-grant": "RISK_READ"
+      }
+    },
+    "/ops/v1/venue-status": {
+      "get": {
+        "operationId": "readVenuePage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenuePage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "场所账户与行情状态",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + REGISTRY_READ"
       }
     }
   },

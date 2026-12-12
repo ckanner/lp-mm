@@ -27,8 +27,8 @@ export function Recipients({ desk }: Props) {
   const access = desk.access;
   const [adding, open] = useState(false);
   const [draft, edit] = useState({
-    ownerKind: "",
-    party: "",
+    ownerKind: desk.origin?.party ? "CUSTOMER" : "",
+    party: desk.origin?.party ?? "",
     currency: "",
     channel: "",
     status: "",

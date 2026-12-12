@@ -68,8 +68,9 @@ func (q *Queries) LockRiskBook(ctx context.Context, entityID string) error {
 }
 
 const lockRiskPosition = `-- name: LockRiskPosition :one
-SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked
-FROM positions WHERE entity_id=$1 AND instrument=$2 FOR UPDATE
+SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked,
+ coalesce((SELECT to_jsonb(b)->>'ops_policy' FROM risk_books b WHERE b.entity_id=p.entity_id),'')::text AS profile
+FROM positions p WHERE p.entity_id=$1 AND p.instrument=$2 FOR UPDATE OF p
 `
 
 type LockRiskPositionParams struct {
@@ -89,6 +90,7 @@ type LockRiskPositionRow struct {
 	ExcessUs       int64
 	ConfigRevision int64
 	RouteBlocked   bool
+	Profile        string
 }
 
 func (q *Queries) LockRiskPosition(ctx context.Context, arg LockRiskPositionParams) (LockRiskPositionRow, error) {
@@ -106,6 +108,7 @@ func (q *Queries) LockRiskPosition(ctx context.Context, arg LockRiskPositionPara
 		&i.ExcessUs,
 		&i.ConfigRevision,
 		&i.RouteBlocked,
+		&i.Profile,
 	)
 	return i, err
 }

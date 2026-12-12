@@ -48,7 +48,8 @@ WITH events AS (
 SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY page.stamp DESC,page.row_id DESC),'[]'::jsonb)::jsonb AS items
 FROM (
  SELECT * FROM events e
- WHERE (sqlc.arg(scope)::text='operations' OR e.section IN ('parties','settings','prices','risk','pairs','positions','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients'))
+ WHERE (sqlc.arg(scope)::text='operations' OR
+        (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients')))
  AND (sqlc.arg(actor)::text='' OR e.actor=sqlc.arg(actor))
  AND (sqlc.arg(kind)::text='' OR e.kind=sqlc.arg(kind))
  AND (sqlc.arg(resource)::text='' OR e.resource_id=sqlc.arg(resource))

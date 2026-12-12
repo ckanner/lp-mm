@@ -10,6 +10,12 @@ WHERE c.entity_id=sqlc.arg(entity) AND c.command_id=sqlc.arg(command) AND NOT c.
  AND c.revision=sqlc.arg(revision) AND c.writer=sqlc.arg(writer) AND sqlc.arg(node_id)::text=ANY(c.required)
  AND NOT EXISTS(SELECT FROM execution_controls n WHERE n.entity_id=c.entity_id AND n.revision>c.revision)
  AND NOT EXISTS(SELECT FROM hedge_review_accounts a WHERE (a.entity_id,a.venue,a.venue_account)=(p.entity_id,p.venue,p.venue_account))
+ AND EXISTS (SELECT FROM risk_books rb WHERE rb.entity_id=r.entity_id AND
+     (to_jsonb(rb)->>'ops_policy' IS NULL OR (
+      to_jsonb(rb)#>>'{ops_policy,Blocked}'='false'
+      AND (to_jsonb(rb)#>>'{ops_policy,Revision}')::bigint=r.config_revision
+      AND extract(epoch FROM clock_timestamp())*1000000>=(to_jsonb(rb)#>>'{ops_policy,FromUS}')::bigint
+      AND extract(epoch FROM clock_timestamp())*1000000<(to_jsonb(rb)#>>'{ops_policy,UntilUS}')::bigint)))
  AND p.instrument=sqlc.arg(instrument) AND p.trigger_ref=sqlc.arg(trigger_ref)
  AND (sqlc.arg(order_id)::bigint=0 OR (
      EXISTS(
