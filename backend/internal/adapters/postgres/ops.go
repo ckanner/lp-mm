@@ -1,0 +1,308 @@
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
+	"github.com/jackc/pgx/v5"
+)
+
+func opError(code string) error { return &ops.Failure{Code: code} }
+func opInvalid() error          { return opError("INVALID_CONFIG") }
+func opForbidden() error        { return opError("FORBIDDEN") }
+func opMissing() error          { return opError("NOT_FOUND") }
+func opVersion(version int64) error {
+	return &ops.Failure{Code: "VERSION_CONFLICT", CurrentVersion: opNumber(version)}
+}
+func opID(raw, prefix string) int64 {
+	if !strings.HasPrefix(raw, prefix) {
+		return 0
+	}
+	n, e := strconv.ParseInt(strings.TrimPrefix(raw, prefix), 10, 64)
+	if e != nil || n <= 0 || n == math.MaxInt64 || raw != prefix+opNumber(n) {
+		return 0
+	}
+	return n
+}
+func opReason(raw string) bool {
+	return utf8.ValidString(raw) && strings.TrimSpace(raw) != "" && utf8.RuneCountInString(raw) <= 120 && strings.IndexFunc(raw, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}) < 0
+}
+
+type opCursor struct {
+	Scope string
+	Last  string
+	At    int64
+}
+
+func (c opCursor) encode() string {
+	raw, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+func pageFor(s ops.Operator, q ops.Query) (opCursor, int32, error) {
+	size, e := q.PageSize()
+	binding := cashReference("ops", s.Entity, s.Actor, opNumber(s.Revision), q.Resource, q.Section, q.ID)
+	if e != nil {
+		return opCursor{}, 0, e
+	}
+	c := opCursor{Scope: binding, At: math.MaxInt64}
+	if q.Cursor != "" {
+		data, err := base64.RawURLEncoding.DecodeString(q.Cursor)
+		c = opCursor{}
+		if err != nil || json.Unmarshal(data, &c) != nil || c.Scope != binding || !orders.ValidID(c.Last) || c.At <= 0 {
+			return opCursor{}, 0, opInvalid()
+		}
+	}
+	return c, size, nil
+}
+
+type opCommand struct {
+	action, read, reason, path, digest string
+}
+
+func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
+	var m opCommand
+	switch x := c.(type) {
+	case ops.UserCommand:
+		m.path, m.reason = x.UserAction()
+		if !catalog.ValidSubject(m.path) {
+			return m, opInvalid()
+		}
+		m.action, m.read = "USER_ADMIN", "USER_ADMIN"
+	case ops.Change:
+		if !orders.ValidID(x.ResourceID) {
+			return m, opInvalid()
+		}
+		m.action, m.read, m.reason = x.ResourceID, "CONFIG_READ", x.Reason
+	case ops.CashEvent:
+		m.action, m.read, m.reason = "CASH_REGISTER", "CASH_READ", x.Reason
+	case ops.Reversal:
+		m.action, m.read, m.reason = "CASH_REVERSE", "CASH_READ", x.Reason
+	case ops.Followup:
+		m.action, m.read, m.reason, m.path = "RECON_FOLLOWUP", "RECON_READ", x.Reason, x.Batch
+	case ops.Review:
+		m.action, m.read, m.reason, m.path = "EXTERNAL_REVIEW", "EXTERNAL_READ", x.Reason, x.ExternalID
+	case ops.Allocation:
+		m.action, m.read, m.reason = "SETTLEMENT_ALLOCATE", "SETTLEMENT_READ", x.Reason
+	default:
+		return m, opInvalid()
+	}
+	if !orders.ValidID(c.CommandID()) || !opReason(m.reason) {
+		return m, opInvalid()
+	}
+	payload, err := json.Marshal([]any{s.Entity, s.Actor, m.action, m.path, c})
+	if err != nil {
+		return m, opInvalid()
+	}
+	sum := sha256.Sum256(payload)
+	m.digest = hex.EncodeToString(sum[:])
+	return m, nil
+}
+
+type opResult struct {
+	ops.Receipt
+	party, subject, account string
+	global                  bool
+}
+
+func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest string) (ops.Receipt, error) {
+	row, e := f.q.ReadOperation(ctx, db.ReadOperationParams{EntityID: s.Entity, Actor: s.Actor, OperationID: id})
+	if e != nil {
+		return ops.Receipt{}, e
+	}
+	read := "CONFIG_READ"
+	switch row.Action {
+	case "USER_ADMIN":
+		read = "USER_ADMIN"
+	case "CASH_REGISTER", "CASH_REVERSE":
+		read = "CASH_READ"
+	case "RECON_FOLLOWUP":
+		read = "RECON_READ"
+	case "EXTERNAL_REVIEW":
+		read = "EXTERNAL_READ"
+	case "SETTLEMENT_ALLOCATE":
+		read = "SETTLEMENT_READ"
+	}
+	if row.Action == "USER_ADMIN" && !s.Manages(row.Party) || !s.Has(read) || !s.CanWrite(row.Action) || !s.Within(row.Party, row.AccountKey) || !s.Within(row.SubjectID, "") || row.GlobalAccess && !s.AllParties || (read == "RECON_READ" || read == "EXTERNAL_READ") && !s.AllAccounts || read == "SETTLEMENT_READ" && row.AuthRevision != s.Revision {
+		return ops.Receipt{}, opForbidden()
+	}
+	if digest != "" && row.Fingerprint != digest {
+		return ops.Receipt{}, opError("OPERATION_MISMATCH")
+	}
+	var r ops.Receipt
+	if json.Unmarshal(row.Receipt, &r) != nil || r.OperationID != id || r.Audit == nil {
+		return ops.Receipt{}, ErrInvalid
+	}
+	return r, nil
+}
+
+// Invoke only from the transaction that verified the session and locked the
+// authorization version. A failed business write poisons the entire callback.
+func (f *Facts) WriteOperations(ctx context.Context, s ops.Operator, c ops.Command) (ops.Receipt, error) {
+	return f.writeCommand(ctx, s, c, nil)
+}
+
+// WriteUserOperation shares the business transaction, durable retry identity
+// and review trail with the console. The callback uses this same Facts handle.
+func (f *Facts) WriteUserOperation(ctx context.Context, s ops.Operator, c ops.UserCommand, apply func(context.Context) (ops.Audit, error)) (ops.Receipt, error) {
+	return f.writeCommand(ctx, s, c, apply)
+}
+func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command, apply func(context.Context) (ops.Audit, error)) (ops.Receipt, error) {
+	var r ops.Receipt
+	_, err := f.record(func() (Result, error) {
+		m, e := opAction(s, c)
+		if e != nil {
+			return Result{}, e
+		}
+		if !s.CanWrite(m.action) || !s.Has(m.read) || m.action == "USER_ADMIN" && (apply == nil || !s.Manages(m.path)) {
+			return Result{}, opForbidden()
+		}
+		id := c.CommandID()
+		v, e := f.q.ClaimOperation(ctx, db.ClaimOperationParams{EntityID: s.Entity, Actor: s.Actor, OperationID: id, AuthRevision: s.Revision, Action: m.action, Fingerprint: m.digest})
+		if errors.Is(e, pgx.ErrNoRows) {
+			r, e = f.priorOperation(ctx, s, id, m.digest)
+			// An intent won by another actor is never a receipt lookup.
+			// A fresh GET remains indistinguishable from a missing key.
+			if errors.Is(e, pgx.ErrNoRows) {
+				return Result{}, opError("OPERATION_MISMATCH")
+			}
+			return Result{Replay: true}, e
+		}
+		if e != nil {
+			return Result{}, e
+		}
+		var result opResult
+		switch x := c.(type) {
+		case ops.UserCommand:
+			var a ops.Audit
+			a, e = apply(ctx)
+			if e == nil && (a.Section != "users" || a.Kind != "USER_ADMIN" || a.ResourceID == "" || opID(a.Version, "") == 0) {
+				return Result{}, opInvalid()
+			}
+			result = opResult{party: m.path, Receipt: ops.Receipt{Audit: &a}}
+		case ops.Change:
+			result, e = f.opChange(ctx, s, x)
+		case ops.CashEvent:
+			result, e = f.opRegister(ctx, s, x)
+		case ops.Reversal:
+			result, e = f.opReverse(ctx, s, x)
+		case ops.Followup:
+			result, e = f.opFollow(ctx, s, x)
+		case ops.Review:
+			result, e = f.opReview(ctx, s, x)
+		case ops.Allocation:
+			result, e = f.opAllocate(ctx, s, x)
+		}
+		if e != nil {
+			return Result{}, e
+		}
+		a := result.Audit
+		a.Actor, a.Reason, a.OperationID, a.EffectiveAt = s.Actor, m.reason, id, opStamp(v.StartedUs)
+		result.OperationID = id
+		if result.Status == "" {
+			result.Status = "APPLIED"
+		}
+		if result.Revision == "" {
+			result.Revision = opNumber(v.ID)
+		}
+		payload, _ := json.Marshal(result.Receipt)
+		e = f.q.SaveOperation(ctx, db.SaveOperationParams{EntityID: s.Entity, CommandID: v.ID, Party: result.party, SubjectID: result.subject, AccountKey: result.account, GlobalAccess: result.global, Receipt: payload})
+		r = result.Receipt
+		return Result{ID: v.ID}, e
+	})
+	if err != nil {
+		return ops.Receipt{}, opPublicError(err)
+	}
+	return r, nil
+}
+func opPublicError(e error) error {
+	switch {
+	case errors.Is(e, pgx.ErrNoRows):
+		return opMissing()
+	case errors.Is(e, ErrConflict):
+		return opError("VERSION_CONFLICT")
+	default:
+		return e
+	}
+}
+func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query) (any, error) {
+	if !s.Valid() {
+		return nil, opForbidden()
+	}
+	c, size, e := pageFor(s, q)
+	if e != nil {
+		return nil, e
+	}
+	var data any
+	switch q.Resource {
+	case "operations", "audit":
+		var r ops.Receipt
+		r, e = f.priorOperation(ctx, s, q.ID, "")
+		data = r
+		if q.Resource == "audit" {
+			data = r.Audit
+		}
+	case "catalogue":
+		if !s.Has("CONFIG_READ") || q.Section == "positions" && (!s.Has("RISK_READ") || !s.EntityWide()) {
+			return nil, opForbidden()
+		}
+		data, e = f.opCatalogue(ctx, s, q, c, size)
+	case "reconciliations":
+		if !s.Has("RECON_READ") || !s.EntityWide() {
+			return nil, opForbidden()
+		}
+		if q.ID == "" {
+			data, e = f.opReports(ctx, s, c, size)
+		} else {
+			data, e = f.opReport(ctx, s, q.ID)
+		}
+	case "risk", "traces":
+		if !s.Has("RISK_READ") || !s.EntityWide() {
+			return nil, opForbidden()
+		}
+		if q.Resource == "risk" {
+			data, e = f.opRisk(ctx, s)
+		} else {
+			data, e = f.opTrace(ctx, s, q.ID)
+		}
+	case "review":
+		if !s.Has("EXTERNAL_READ") || !s.EntityWide() {
+			return nil, opForbidden()
+		}
+		data, e = f.opExternal(ctx, s, q.ID)
+	case "cash-events":
+		if !s.Has("CASH_READ") || !s.Within(q.ID, "") {
+			return nil, opForbidden()
+		}
+		data, e = f.opCashPage(ctx, s, q.ID, c, size)
+	case "capacity", "obligations":
+		if !s.Has("SETTLEMENT_READ") {
+			return nil, opForbidden()
+		}
+		if q.Resource == "capacity" {
+			data, e = f.opCapacity(ctx, s, q.ID)
+		} else {
+			data, e = f.opObligation(ctx, s, q.ID, c, size)
+		}
+	default:
+		return nil, opMissing()
+	}
+	if e != nil {
+		return nil, opPublicError(e)
+	}
+	return data, nil
+}

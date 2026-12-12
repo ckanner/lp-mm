@@ -1,0 +1,48 @@
+package operations
+
+import (
+	"testing"
+
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+)
+
+type unknown struct{}
+
+func (unknown) CommandID() string { return "op" }
+func TestConsoleAdmission(t *testing.T) {
+	grants := []string{"USER_ADMIN", "LEDGER_bank", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"}
+	s := Scope(id.Session{Revision: 1, Profile: id.Profile{Role: id.Operator, Organization: "issuer", Principal: "admin", Grants: grants, Accounts: []id.Account{{ID: "client"}, {ID: "other", Internal: true}}}})
+	grants[0] = "removed"
+	if !s.EntityWide() || !s.Manages("client") || s.Manages("other") || s.Manages("missing") || len(s.Accounts) != 1 || s.Accounts[0] != "bank" || len(s.Parties) != 2 {
+		t.Fatal(s)
+	}
+	field := ResourceID("issuer", "CREDIT_LIMIT", "client", "", "")
+	for _, tc := range []struct {
+		r    Request
+		want id.Access
+	}{
+		{Request{Query: Query{Resource: "risk"}}, id.Access{Action: id.OpsView, Resource: "risk"}},
+		{Request{Query: Query{Resource: "customer-users", ID: "client"}}, id.Access{Action: id.UserAdmin, Account: "client"}},
+		{Request{Command: UserChange{Party: "client", Principal: "p"}}, id.Access{Action: id.UserAdmin, Account: "client", Resource: "p"}},
+		{Request{Command: Change{ResourceID: field}}, id.Access{Action: id.Configure, Resource: field}},
+		{Request{Command: CashEvent{}}, id.Access{Action: id.Configure, Resource: "CASH_REGISTER"}},
+		{Request{Command: Reversal{}}, id.Access{Action: id.Configure, Resource: "CASH_REVERSE"}},
+		{Request{Command: Followup{}}, id.Access{Action: id.Configure, Resource: "RECON_FOLLOWUP"}},
+		{Request{Command: Review{}}, id.Access{Action: id.Configure, Resource: "EXTERNAL_REVIEW"}},
+		{Request{Command: Allocation{}}, id.Access{Action: id.Configure, Resource: "SETTLEMENT_ALLOCATE"}},
+	} {
+		a, e := tc.r.Access()
+		if a != tc.want || e != nil {
+			t.Fatal(a, tc.want, e)
+		}
+	}
+	for _, x := range []Request{{Query: Query{ID: "shadow"}, Command: Reversal{}}, {Command: unknown{}}, {Command: Change{ResourceID: "USER_ADMIN"}}, {Command: Change{ResourceID: "CASH_REGISTER"}}} {
+		if _, e := x.Access(); e != id.ErrInvalid {
+			t.Fatal(x, e)
+		}
+	}
+	u := UserChange{Party: "client", OperationID: "id", Reason: "edit"}
+	if p, r := u.UserAction(); p != "client" || r != "edit" || u.CommandID() != "id" {
+		t.Fatal(u)
+	}
+}

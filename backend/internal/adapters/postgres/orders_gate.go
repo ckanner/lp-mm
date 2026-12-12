@@ -85,7 +85,7 @@ func (f *Facts) lockBooks(ctx context.Context, s orders.Scope, g orderGate, side
 	for _, r := range routes {
 		source := market.Source{Venue: r.Venue, Pair: r.Pair}
 		gen := s.Live[source]
-		if gen <= 0 || r.Pair != g.Plan.Spot && r.Pair != g.Plan.FX {
+		if r.Disabled || gen <= 0 || r.Pair != g.Plan.Spot && r.Pair != g.Plan.FX {
 			continue
 		}
 		_, err := f.q.LockHedgeSource(ctx, db.LockHedgeSourceParams{Venue: r.Venue, Pair: r.Pair, Generation: gen})

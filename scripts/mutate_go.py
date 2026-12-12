@@ -312,4 +312,47 @@ if __name__ == "__main__":
     detect("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "if fundsUntil.Before(b.ValidUntil)", "if false && fundsUntil.Before(b.ValidUntil)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "fundsUntil = limit.Until", "fundsUntil = b.ValidUntil", "TestOrderBrokerDepthExpiry")
+
+    for case in [
+        ('internal/app/operations', 'command.go', 's.Role != "operator" || !s.Has(grant)', '!s.Has(grant)', 'TestOperationsAccess'),
+        ('internal/app/operations', 'accounts.go', 'x.Purpose == "DEPOSIT"', 'x.Purpose == "DELIVERY"', 'TestOperationsAccess'),
+        ('internal/app/operations', 'supervision.go', 'r.Differences = nil', 'r.Differences = r.Differences[:1]', 'TestOperationsAccess'),
+        ('internal/app/operations', 'catalogue.go', 'kind, party, subject, symbol}', 'kind, party, party, symbol}', 'TestResourceKeys'),
+        ('internal/adapters/postgres', 'ops.go', 'row.Fingerprint != digest', 'false && row.Fingerprint != digest', 'TestOpsGuards'),
+        ('internal/adapters/postgres', 'ops_catalogue.go', 'opID(x.ExpectedVersion, "") != o.Version', 'false', 'TestOpsResources'),
+        ('internal/adapters/postgres', 'ops_cash.go', 'p.Amount.Cmp(n) != 0', 'false && p.Amount.Cmp(n) != 0', 'TestOpsCashJournal'),
+        ('internal/adapters/postgres', 'ops_cash.go', 't.Reversal != x.Proof', 'false', 'TestOpsCashChargeback'),
+        ('internal/adapters/postgres', 'ops_settlement.go', 'o.PolicyVersion != x.PolicyVersion', 'false', 'TestOpsApply'),
+        ('internal/adapters/postgres', 'ops_settlement.go', 'n.Cmp(maxQty) > 0', 'false && n.Cmp(maxQty) > 0', 'TestOpsApply'),
+        ('internal/adapters/postgres', 'ops_review.go', 'status = "EXECUTION_MISMATCH"', 'status = "APPLIED"', 'TestOpsReview'),
+        ('internal/app/operations', 'access.go', 'if !a.Internal {', 'if true {', 'TestConsoleAdmission'),
+        ('internal/app/operations', 'access.go', 'slices.Contains(s.Customers, party)', '(s.AllParties || slices.Contains(s.Customers, party))', 'TestConsoleAdmission'),
+        ('internal/app/operations', 'access.go', 'a.Resource = string(id.CashReverse)', 'a.Resource = string(id.CashRegister)', 'TestConsoleAdmission'),
+        ('internal/app/operations', 'access.go', 'q != (Query{})', 'false', 'TestConsoleAdmission'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'o.Site != id.Operations', 'false', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'strings.HasSuffix(k, "!")', 'false', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'json.RejectUnknownMembers(true)', 'json.RejectUnknownMembers(false)', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'x.FindingID != finding', 'false', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', "fields[name].Kind() == 'n'", 'false', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'v.Status == "EXECUTION_MISMATCH"', 'false', 'TestOpsListener'),
+        ('internal/adapters/postgres', 'ops.go', 's.Entity, s.Actor, m.action, m.path, c', 's.Entity, m.action, m.path, c', 'TestOpsGuards'),
+        ('internal/adapters/postgres', 'ops_access.go', 'row.Revision != expected', 'false', 'TestOpsUserEnrollmentBoundary'),
+        ('internal/adapters/postgres', 'ops_access.go', 'c.Principal == s.Actor', 'false', 'TestOpsUserEnrollmentBoundary'),
+        ('internal/adapters/postgres', 'ops_access.go', 'c.Unlock && !row.Locked', 'false', 'TestOpsUserEnrollmentBoundary'),
+        ('internal/adapters/postgres', 'ops_access.go', 'if !s.Manages(q.ID) {', 'if false {', 'TestOpsSessionBoundary'),
+    ]:
+        detect(*case)
     detect("internal/domain/recon", "statement.go", "p.Profile != SpotC", "p.Profile != \"KRAKEN_OTHER\"", "TestRedactedProfiles", suite="internal/adapters/statement")
+
+    for case in [
+        ('internal/app/operations', 'catalogue.go', 'account, inventory}', 'account, account}', 'TestVenueGrantKeys'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'x.Expected == 0', 'false', 'TestOpsChoices'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'x.Ratings[p.Rating] != p.Multiplier', 'false', 'TestOpsChoices'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'check.Validate() != nil', 'false && check.Validate() != nil', 'TestOpsChoices'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'if seen[key] {', 'if false && seen[key] {', 'TestOpsChoices'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'choices[p.Rating] != p.Multiplier', 'false', 'TestOpsEditPolicy'),
+        ('internal/adapters/postgres', 'ops_policy.go', 'o.Account != o.Route.Inventory', 'false', 'TestOpsEditPolicy'),
+        ('internal/adapters/postgres', 'ops_catalogue.go', 's.Within(o.Party, o.Account)', 's.Within(o.Party, "")', 'TestOpsEditPolicy'),
+    ]:
+        detect(*case)
+    detect("internal/adapters/httpapi", "browser.go", "bootstrap && c.IsGet()", "(bootstrap || c.IsGet())", "TestOpsListener")

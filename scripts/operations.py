@@ -1,0 +1,262 @@
+"""Build and verify the internal OpenAPI contract from the typed console boundary."""
+import argparse
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "backend/internal"
+DTO = SRC / "app/operations"
+ROUTER = SRC / "adapters/httpapi/ops_console.go"
+TARGET = ROOT / "contracts/operations.openapi.json"
+FIXTURES = ROOT / "web/test/fixtures/operations.json"
+MODELS = {
+    "catalogue": "Catalogue", "audit": "Audit", "batches": "BatchPage", "batch": "Batch",
+    "cashPage": "CashPage", "capacity": "PartyCapacity", "obligation": "Obligation",
+    "risk": "Risk", "trace": "Trace", "reviewCase": "ReviewCase", "users": "CustomerPage",
+    "change": "Change", "cashEvent": "CashEvent", "reversal": "Reversal", "followup": "Followup",
+    "review": "Review", "allocation": "Allocation", "userChange": "UserChange",
+    "changed": "Receipt", "posted": "Receipt", "followed": "Receipt", "reviewed": "Receipt",
+    "allocated": "Receipt", "userChanged": "Receipt", "issue": "Failure",
+}
+READ = {
+    "Catalogue": ("查询授权配置与最近一次修改", "CONFIG_READ"),
+    "Audit": ("按本人操作号查变更", "原操作当前授权"),
+    "Receipt": ("按本人操作号查已提交结果", "原操作当前授权"),
+    "Risk": ("读取风险与估值时点", "RISK_READ"),
+    "Trace": ("按关联编号查成交链", "RISK_READ"),
+    "CashPage": ("读取受权的已核实流水", "CASH_READ"),
+    "BatchPage": ("读取对账批次列表", "RECON_READ"),
+    "Batch": ("查看原差异和后续跟进", "RECON_READ"),
+    "PartyCapacity": ("查机构交易能力和在用额度", "SETTLEMENT_READ"),
+    "Obligation": ("查双边义务和分配凭据", "SETTLEMENT_READ"),
+    "ReviewCase": ("查看外单及最新已核实证据", "EXTERNAL_READ"),
+    "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
+}
+WRITE = {
+    "Change": ("更新当前授权的配置项", "CONFIG_READ + resourceId"),
+    "UserChange": ("管理已线下绑定凭据的客户账号", "USER_ADMIN"),
+    "CashEvent": ("登记已核实的收付事实", "CASH_READ + CASH_REGISTER"),
+    "Reversal": ("按核实的冲回证据追加冲正", "CASH_READ + CASH_REVERSE"),
+    "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
+    "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
+    "Allocation": ("按双边义务分配已核实收付", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
+}
+ERRORS = {
+    "400": "请求字段、路径或类型不合法", "401": "会话失效", "403": "未授权或跨站请求",
+    "404": "授权范围内未找到", "409": "版本冲突、歧义或重复事实",
+    "422": "配置、证据或核销数量不符合约束", "429": "请求超过限制",
+    "503": "服务不可用或提交结果未知。只允许查询原操作号",
+}
+ENUMS = {
+    "Customer.role": ["customer", "platform-reader"],
+    "UserChange.role": ["customer", "platform-reader"],
+    "CashEvent.direction": ["IN", "OUT"], "CashEvent.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"],
+    "Finding.state": ["OPEN", "RECHECK"], "Check.state": ["MATCH", "EMPTY", "ALERT"],
+    "Capacity.status": ["READY", "MISSING", "FROZEN", "LIMIT", "NEAR", "GAP"],
+    "Obligation.state": ["RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"],
+    "Leg.type": ["SPOT", "FX", "ANCHOR"],
+    "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"],
+}
+ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+NUM = r"^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$"
+STAMP = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
+
+
+def require(condition, msg):
+    if not condition:
+        raise ValueError(msg)
+
+
+def ref(name):
+    return {"$ref": "#/components/schemas/" + name}
+
+
+def field_type(model, name, go):
+    if go.startswith("[]"):
+        return {"type": "array", "items": field_type(model, name, go[2:])}
+    if go == "any":
+        require(model == "Receipt" and name == "current", "unexpected open model")
+        return {"oneOf": [ref("ReviewCase"), ref("Obligation")]}
+    if go in ("int", "bool"):
+        return {"type": "boolean"} if go == "bool" else {"type": "integer", "minimum": 0, "maximum": 18}
+    if go != "string":
+        return ref(go)
+    spec = {"type": "string"}
+    if model + "." + name in ENUMS:
+        spec["enum"] = ENUMS[model + "." + name]
+    if name in ("asOf", "serverTime", "expiresAt", "filledAt", "at", "effectiveAt", "since", "dueAt", "checkedAt", "lastEvent"):
+        spec.update(format="date-time", pattern=STAMP)
+    if model in WRITE:
+        if name in ("operationId", "party", "principal", "eventId", "findingId", "obligationId", "journalId"):
+            spec["pattern"] = ID
+        if name in ("expectedVersion", "policyVersion", "cashVersion"):
+            spec["pattern"] = "^[1-9][0-9]*$"
+        if name == "reason":
+            spec.update(minLength=1, maxLength=120)
+        if name == "amount":
+            spec.update(pattern=NUM, description="精确十进制正数，最多 38 位有效数和 18 位小数，另受币种精度约束")
+        if name == "resourceId":
+            spec["pattern"] = "^[A-Z_]+-[0-9a-f]{24}$"
+    return spec
+
+
+def schemas():
+    blocks = {}
+    for path in sorted(DTO.glob("*.go")):
+        if not path.name.endswith("_test.go"):
+            blocks.update(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", path.read_text(), re.M | re.S))
+    result = {}
+
+    def build(model):
+        if model in result:
+            return result[model]
+        fields, required = {}, []
+        for line in blocks[model].splitlines():
+            if model == "Batch" and line.strip() == "Summary":
+                parent = build("Summary")
+                fields.update(parent["properties"])
+                required.extend(parent["required"])
+                continue
+            m = re.fullmatch(r'\s*\w+\s+(\S+)\s+`json:"([^",]+)(,omitempty)?"`', line)
+            require(m, "Unclassified field in " + model + ": " + line)
+            go, name, optional = m.groups()
+            if name == "-":
+                continue
+            if not optional or model == "Receipt" and name in ("status", "audit"):
+                required.append(name)
+            item = field_type(model, name, go.lstrip("*"))
+            if go.startswith("*") and not optional:
+                item = {"anyOf": [item, {"type": "null"}]}
+            fields[name] = item
+        if model == "Failure":
+            fields["requestId"] = {"type": "string"}
+            required = ["code", "requestId"]
+        result[model] = {"type": "object", "additionalProperties": False,
+                         "properties": fields, "required": required}
+        return result[model]
+
+    for name in sorted(blocks.keys() - {"Operator", "Request", "Query"}):
+        build(name)
+    return result
+
+
+def content(model, desc):
+    return {"description": desc, "content": {"application/json": {"schema": ref(model)}}}
+
+
+def routes():
+    source = ROUTER.read_text().split("var consoleRoutes = []opsRoute{", 1)[1].split("\n}", 1)[0]
+    paths, known = {}, set()
+    for row in source.strip().splitlines():
+        method, path, kind, params, body, response = json.loads("[" + row.strip()[1:-2] + "]")
+        require(path.startswith("/ops/v1/") and method in ("GET", "POST"), "wrong listener")
+        target = re.sub(r":(\w+)", r"{\1}", path)
+        actions = paths.setdefault(target, {})
+        require(method.lower() not in actions, "duplicate route " + method + " " + path)
+        writing = method == "POST"
+        require((bool(body), bool(kind)) == (writing, not writing), "route has multiple targets")
+        title, grant = WRITE[body] if writing else READ[response]
+        op_id = ("submit" + body) if writing else ("read" + response)
+        known.add(op_id)
+        parameters = []
+        for name in re.findall(r":(\w+)", path):
+            pattern = ID if kind != "traces" else "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+            parameters.append({"name": name, "in": "path", "required": True, "schema": {"type": "string", "pattern": pattern}})
+        for arg in params.split():
+            name = arg.rstrip("!")
+            prop = {"type": "string", "pattern": ID}
+            if name == "limit":
+                prop = {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+            elif name == "cursor":
+                prop = {"type": "string", "minLength": 1, "maxLength": 512}
+            elif name == "section":
+                prop = {"type": "string", "enum": ["parties", "settings", "prices", "risk", "pairs", "positions"]}
+            parameters.append({"name": name, "in": "query", "required": arg.endswith("!"), "schema": prop})
+        replies = {"200": content(response, "授权后返回已提交结果")}
+        replies.update({status: {"$ref": "#/components/responses/Problem" + status} for status in ERRORS})
+        op = {"operationId": op_id, "summary": title, "x-required-grant": grant,
+              "parameters": parameters, "responses": replies}
+        if writing:
+            parameters.append({"name": "Origin", "in": "header", "required": True, "schema": {"type": "string", "format": "uri"}})
+            op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(body)}}}
+        actions[method.lower()] = op
+    expected = {"read" + x for x in READ} | {"submit" + x for x in WRITE}
+    require(known == expected and sum(map(len, paths.values())) == len(expected), "missing or duplicated operation")
+    return paths
+
+
+def validate(models, value, spec, path):
+    if "$ref" in spec:
+        validate(models, value, models[spec["$ref"].rsplit("/", 1)[1]], path)
+        return
+    if "oneOf" in spec or "anyOf" in spec:
+        matches = 0
+        for branch in spec.get("oneOf", spec.get("anyOf")):
+            try:
+                validate(models, value, branch, path)
+                matches += 1
+            except ValueError:
+                pass
+        require(matches == 1, "no unique schema " + path)
+        return
+    tag = spec["type"]
+    types = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int, "null": type(None)}
+    require(type(value) is types[tag], "wrong type " + path)
+    if tag == "object":
+        require(set(spec["required"]) <= value.keys() <= spec["properties"].keys(), "wrong keys " + path)
+        for name, v in value.items():
+            validate(models, v, spec["properties"][name], path + "." + name)
+    if tag == "array":
+        for entry in value:
+            validate(models, entry, spec["items"], path + "[]")
+    if tag == "integer":
+        require(spec["minimum"] <= value <= spec["maximum"], "outside bounds " + path)
+    if tag == "string":
+        require(spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", len(value)), "length " + path)
+        if "pattern" in spec:
+            require(re.fullmatch(spec["pattern"], value), "pattern " + path)
+        if "enum" in spec:
+            require(value in spec["enum"], "enum " + path)
+
+
+def unique(pairs):
+    require(len(pairs) == len(dict(pairs)), "duplicate key in example")
+    return dict(pairs)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    models = schemas()
+    examples = json.loads(FIXTURES.read_text(), object_pairs_hook=unique)
+    require(examples.keys() == MODELS.keys(), "browser fixture inventory changed")
+    for key, model in MODELS.items():
+        validate(models, examples[key], ref(model), key)
+    spec = {
+        "openapi": "3.1.1",
+        "info": {"title": "LP-MM 内网运营接口", "version": "1.0.0",
+                 "description": "仅在运营监听器使用。会话由独立登录服务建立。各项权限还须满足法人、主体与账户范围。提交结果未知时按原操作号查询。"},
+        "paths": routes(),
+        "security": [{"OpsSession": [], "CSRF": []}],
+        "components": {
+            "securitySchemes": {
+                "OpsSession": {"type": "apiKey", "in": "cookie", "name": "__Host-lpmm-ops"},
+                "CSRF": {"type": "apiKey", "in": "header", "name": "X-CSRF-Token"},
+            },
+            "responses": {"Problem" + code: content("Failure", desc) for code, desc in ERRORS.items()},
+            "schemas": models,
+        },
+    }
+    raw = json.dumps(spec, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    for name in re.findall(r'"\$ref": "#/components/schemas/(\w+)"', raw):
+        require(name in models, "unknown model " + name)
+    if args.write:
+        TARGET.write_text(raw)
+    require(TARGET.read_text() == raw, "Regenerate with python3 scripts/operations.py --write")
+    print(f"Operations contract | {len(READ)+len(WRITE)} routes | {len(models)} schemas | {len(examples)} browser examples")
+
+
+if __name__ == "__main__":
+    main()

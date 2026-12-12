@@ -1,0 +1,39 @@
+-- name: ClaimOperation :one
+INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint)
+VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id,(extract(epoch FROM started_at)*1000000)::bigint AS started_us;
+
+-- name: ReadOperation :one
+SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,r.receipt
+FROM ops_commands c JOIN ops_receipts r ON c.entity_id=r.entity_id AND c.id=r.command_id
+WHERE c.entity_id=$1 AND c.actor=$2 AND c.operation_id=$3;
+
+-- name: SaveOperation :exec
+INSERT INTO ops_receipts(entity_id,command_id,party,subject_id,account_key,global_access,receipt) VALUES($1,$2,$3,$4,$5,$6,$7);
+
+-- name: OperationResource :one
+SELECT to_jsonb(r)::jsonb AS resource FROM ops_resources r WHERE r.entity_id=$1 AND r.resource_id=sqlc.arg(resource_id)::text;
+
+-- name: ListResources :one
+SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS now_us,
+ coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.resource_id),'[]'::jsonb)::jsonb AS resources
+FROM (
+ SELECT r.*,(SELECT log.receipt->'audit' FROM ops_commands c JOIN ops_receipts log
+   ON c.entity_id=log.entity_id AND c.id=log.command_id WHERE c.entity_id=r.entity_id AND c.action=r.resource_id
+   ORDER BY c.id DESC LIMIT 1) AS latest_audit
+ FROM ops_resources r WHERE r.entity_id=sqlc.arg(entity)::text AND r.section=sqlc.arg(section)::text
+  AND (sqlc.arg(global_access)::boolean OR (r.party=ANY(sqlc.arg(parties)::text[]) AND (r.subject='' OR r.subject=ANY(sqlc.arg(parties)))))
+  AND (r.account='' OR sqlc.arg(all_accounts)::boolean OR r.account=ANY(sqlc.arg(accounts)::text[]))
+  AND r.resource_id>sqlc.arg(after_id)::text ORDER BY r.resource_id LIMIT sqlc.arg(max_rows)::integer
+) a;
+
+-- name: ListReconReports :one
+SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS now_us,
+ coalesce(jsonb_agg(jsonb_build_object('ID',q.id,'Body',q.result-'Findings','Count',jsonb_array_length(q.result->'Findings'))
+   ORDER BY q.captured_us DESC,q.id DESC),'[]'::jsonb)::jsonb AS reports
+FROM (SELECT r.id,r.result,c.captured_us FROM recon_runs r JOIN recon_cuts c ON r.entity_id=c.entity_id AND r.cut_id=c.id
+ WHERE r.entity_id=sqlc.arg(entity)::text AND (c.captured_us,r.id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::bigint)
+ ORDER BY c.captured_us DESC,r.id DESC LIMIT sqlc.arg(max_rows)::integer) q;
+
+-- name: LatestReconProblems :one
+SELECT coalesce((SELECT r.result->'Findings' FROM recon_runs r JOIN recon_cuts c ON r.entity_id=c.entity_id AND r.cut_id=c.id
+ WHERE r.entity_id=sqlc.arg(entity)::text ORDER BY c.captured_us DESC,r.id DESC LIMIT 1),'[]'::jsonb)::jsonb AS issues;

@@ -45,7 +45,7 @@ func (s Sessions) call(ctx context.Context, c *app.RequestContext, r id.Request,
 		}
 		return s.Login(ctx, r, in.Username, in.Password, in.Otp)
 	}
-	t, err := s.ticket(c)
+	t, err := s.ticket(c, action == id.Current)
 	if err != nil {
 		return authn.Ticket{}, err
 	}

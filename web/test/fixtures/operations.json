@@ -1,0 +1,779 @@
+{
+  "catalogue": {
+    "revision": "32",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "resourceId": "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+        "section": "parties",
+        "kind": "CREDIT_LIMIT",
+        "version": "18",
+        "displayName": "远岸贸易",
+        "value": "2500000.00",
+        "currency": "USD",
+        "partyId": "CP-011",
+        "pair": "",
+        "used": "7009.00",
+        "mode": "CREDIT",
+        "enabled": true,
+        "scale": 2,
+        "editable": true,
+        "reason": "",
+        "minimum": "0.00",
+        "maximum": "5000000.00",
+        "options": []
+      }
+    ],
+    "audit": [
+      {
+        "section": "parties",
+        "operationId": "set-01",
+        "resourceId": "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+        "kind": "CREDIT_LIMIT",
+        "oldValue": "2300000.00",
+        "newValue": "2500000.00",
+        "currency": "USD",
+        "version": "18",
+        "actor": "OP-1",
+        "effectiveAt": "2026-12-12T13:00:00.000Z",
+        "reason": "已核对原始凭证"
+      }
+    ]
+  },
+  "audit": {
+    "section": "parties",
+    "operationId": "set-01",
+    "resourceId": "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+    "kind": "CREDIT_LIMIT",
+    "oldValue": "2300000.00",
+    "newValue": "2500000.00",
+    "currency": "USD",
+    "version": "18",
+    "actor": "OP-1",
+    "effectiveAt": "2026-12-12T13:00:00.000Z",
+    "reason": "已核对原始凭证"
+  },
+  "batches": {
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "items": [
+      {
+        "id": "B-801",
+        "owner": "RISK",
+        "entity": "ORG1",
+        "asOf": "2026-12-12T13:00:00.000Z",
+        "zone": "UTC",
+        "checks": [
+          {
+            "code": "LEDGER",
+            "state": "MATCH",
+            "count": "12"
+          },
+          {
+            "code": "VENUE",
+            "state": "ALERT",
+            "count": "1"
+          },
+          {
+            "code": "BANK",
+            "state": "EMPTY",
+            "count": "0"
+          }
+        ],
+        "findingCount": "1"
+      }
+    ],
+    "nextCursor": ""
+  },
+  "batch": {
+    "id": "B-801",
+    "owner": "RISK",
+    "entity": "ORG1",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "zone": "UTC",
+    "checks": [
+      {
+        "code": "LEDGER",
+        "state": "MATCH",
+        "count": "12"
+      },
+      {
+        "code": "VENUE",
+        "state": "ALERT",
+        "count": "1"
+      },
+      {
+        "code": "BANK",
+        "state": "EMPTY",
+        "count": "0"
+      }
+    ],
+    "findingCount": "1",
+    "cursors": [
+      {
+        "venue": "A",
+        "account": "FX-2",
+        "cursor": "C-4"
+      }
+    ],
+    "findings": [
+      {
+        "id": "D-801-1",
+        "batch": "B-801",
+        "code": "VENUE",
+        "asset": "USDT",
+        "source": "场所 A",
+        "reference": "H-7016",
+        "expected": "7009.00",
+        "observed": "7008.00",
+        "difference": "-1.00",
+        "reason": "场所净额与内部入账不符",
+        "version": "2",
+        "proof": "EX-9",
+        "owner": "RISK",
+        "state": "RECHECK",
+        "notes": [
+          {
+            "operationId": "follow-01",
+            "proof": "EX-9",
+            "actor": "OP-1",
+            "at": "2026-12-12T13:00:00.000Z",
+            "reason": "已核对原始凭证"
+          }
+        ]
+      }
+    ]
+  },
+  "cashPage": {
+    "revision": "83",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "nextCursor": "",
+    "sources": [
+      {
+        "id": "IN-882",
+        "entity": "ORG1",
+        "scale": 2,
+        "related": "J-CASH-83",
+        "correction": "COR-44",
+        "account": "BANK-HK",
+        "party": "CP-011",
+        "statement": "ST-01",
+        "line": "02",
+        "proof": "bank/12.3:in",
+        "asset": "USDT",
+        "amount": "7009.00",
+        "direction": "IN",
+        "purpose": "RECEIPT",
+        "at": "2026-12-12T12:59:00.000Z"
+      }
+    ],
+    "journal": [
+      {
+        "id": "J-CASH-83",
+        "asset": "USDT",
+        "amount": "7009.00",
+        "debit": "BANK-HK",
+        "credit": "UNCLAIMED",
+        "source": "IN-882",
+        "operationId": "record-01",
+        "actor": "OP-1",
+        "reason": "已核对原始凭证",
+        "at": "2026-12-12T13:00:00.000Z",
+        "proof": "bank/12.3:in",
+        "version": "1",
+        "reverses": ""
+      }
+    ]
+  },
+  "capacity": {
+    "party": "CP-011",
+    "policyVersion": "18",
+    "cashVersion": "83",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "mode": "DEPOSIT",
+    "asset": "USD",
+    "capacity": {
+      "limit": "500000.00",
+      "line": "400000.00",
+      "used": "1200000.00",
+      "available": "0.00",
+      "gap": "700000.00",
+      "daily": "1200000.00",
+      "status": "GAP",
+      "deposit": {
+        "verified": "500000.00",
+        "principal": "500000.00",
+        "multiple": "1",
+        "withdrawal": "0.00",
+        "offset": "0.00",
+        "proof": "J-8"
+      }
+    }
+  },
+  "obligation": {
+    "id": "S-5816",
+    "party": "CP-011",
+    "usageId": "U-5816",
+    "reserve": "7009.00",
+    "version": "3",
+    "policyVersion": "18",
+    "cashVersion": "83",
+    "state": "PARTIAL",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "incoming": {
+      "asset": "USDT",
+      "requested": "7009.00",
+      "settled": "3000.00",
+      "open": "4009.00",
+      "scale": 2
+    },
+    "outgoing": {
+      "asset": "BTC",
+      "requested": "0.10",
+      "settled": "0.00000000",
+      "open": "0.10000000",
+      "scale": 8
+    },
+    "sources": [
+      {
+        "id": "IN-882",
+        "direction": "IN",
+        "asset": "USDT",
+        "proof": "bank/12.3:in",
+        "journal": "J-CASH-83",
+        "correction": "",
+        "amount": "7009.00",
+        "remaining": "4009.00",
+        "maximum": "4009.00",
+        "scale": 2
+      }
+    ],
+    "allocations": [
+      {
+        "operationId": "alloc-01",
+        "source": "IN-882",
+        "journal": "J-CASH-83",
+        "amount": "3000.00"
+      }
+    ],
+    "nextCursor": ""
+  },
+  "risk": {
+    "revision": "4",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "serverTime": "2026-12-12T13:00:00.000Z",
+    "expiresAt": "2026-12-12T13:01:00.000Z",
+    "aggregate": {
+      "asset": "USDT",
+      "exposure": null,
+      "limit": "5000000.00"
+    },
+    "positions": [
+      {
+        "pair": "BTC/USDT",
+        "net": "-0.06",
+        "band": null,
+        "pending": "0.06",
+        "side": "BUY",
+        "sendable": null,
+        "averagePrice": "70000.00",
+        "unrealized": null,
+        "realized": "-1.00",
+        "limit": null,
+        "reason": "UNVERIFIED",
+        "since": null,
+        "dueAt": null,
+        "externalOrderId": "H-7016"
+      }
+    ],
+    "balances": [
+      {
+        "asset": "BTC",
+        "bank": null,
+        "venue": "5.00",
+        "broker": null,
+        "margin": "0.1"
+      }
+    ],
+    "source": "场所 A",
+    "halted": true,
+    "alerts": [
+      {
+        "id": "AL-091",
+        "source": "现货 A",
+        "text": "0.06 BTC 待核实",
+        "since": "2026-12-12T12:59:00.000Z",
+        "reference": "H-7016"
+      }
+    ],
+    "differences": [
+      {
+        "asset": "USDT",
+        "source": "场所 A",
+        "difference": "-1.00",
+        "reason": "净额不符"
+      },
+      {
+        "asset": "HKD",
+        "source": "银行",
+        "difference": null,
+        "reason": "未取得同截点回单"
+      }
+    ]
+  },
+  "trace": {
+    "revision": "4",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "serverTime": "2026-12-12T13:00:00.000Z",
+    "expiresAt": "2026-12-12T13:01:00.000Z",
+    "orderId": "O-2088",
+    "quoteId": "Q-2087",
+    "party": "CP-011",
+    "side": "BUY",
+    "quantity": "0.10",
+    "price": "70090.00",
+    "amount": "7009.00",
+    "pair": "BTC/USDT",
+    "filledAt": "2026-12-12T12:59:00.000Z",
+    "obligationId": "S-5816",
+    "legs": [
+      {
+        "id": "L-2088",
+        "type": "SPOT",
+        "pair": "BTC/USDT",
+        "quantity": "0.10",
+        "price": "70090.00",
+        "external": [
+          {
+            "id": "H-7016",
+            "revision": "3",
+            "venue": "SPOT-A",
+            "side": "BUY",
+            "requested": "0.10",
+            "confirmed": "0.04",
+            "held": "0.06",
+            "state": "UNVERIFIED",
+            "lastEvent": "2026-12-12T12:59:00.000Z",
+            "fills": [
+              {
+                "fillId": "E-418",
+                "price": "70000.00",
+                "quantity": "0.04",
+                "at": "2026-12-12T12:59:00.000Z",
+                "proof": "V-418"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "entries": [
+      {
+        "id": "J-CASH-83",
+        "asset": "USDT",
+        "amount": "7009.00",
+        "debit": "BANK-HK",
+        "credit": "UNCLAIMED",
+        "source": "IN-882"
+      }
+    ],
+    "evidence": [
+      {
+        "id": "V-882",
+        "source": "IN-882",
+        "asset": "USDT",
+        "amount": "7009.00"
+      }
+    ],
+    "batch": {
+      "id": "B-801",
+      "owner": "RISK",
+      "entity": "ORG1",
+      "asOf": "2026-12-12T13:00:00.000Z",
+      "zone": "UTC",
+      "checks": [
+        {
+          "code": "LEDGER",
+          "state": "MATCH",
+          "count": "12"
+        },
+        {
+          "code": "VENUE",
+          "state": "ALERT",
+          "count": "1"
+        },
+        {
+          "code": "BANK",
+          "state": "EMPTY",
+          "count": "0"
+        }
+      ],
+      "findingCount": "1",
+      "cursors": [
+        {
+          "venue": "A",
+          "account": "FX-2",
+          "cursor": "C-4"
+        }
+      ],
+      "findings": [
+        {
+          "id": "D-801-1",
+          "batch": "B-801",
+          "code": "VENUE",
+          "asset": "USDT",
+          "source": "场所 A",
+          "reference": "H-7016",
+          "expected": "7009.00",
+          "observed": "7008.00",
+          "difference": "-1.00",
+          "reason": "场所净额与内部入账不符",
+          "version": "2",
+          "proof": "EX-9",
+          "owner": "RISK",
+          "state": "RECHECK",
+          "notes": [
+            {
+              "operationId": "follow-01",
+              "proof": "EX-9",
+              "actor": "OP-1",
+              "at": "2026-12-12T13:00:00.000Z",
+              "reason": "已核对原始凭证"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "reviewCase": {
+    "revision": "3",
+    "venue": "SPOT-A",
+    "side": "BUY",
+    "requested": "0.10",
+    "confirmed": "0.04",
+    "held": "0.06",
+    "state": "UNVERIFIED",
+    "lastEvent": "2026-12-12T12:59:00.000Z",
+    "fills": [
+      {
+        "fillId": "E-418",
+        "price": "70000.00",
+        "quantity": "0.04",
+        "at": "2026-12-12T12:59:00.000Z",
+        "proof": "V-418"
+      }
+    ],
+    "externalId": "H-7016",
+    "account": "A-01",
+    "pair": "BTC/USDT",
+    "released": "0.00",
+    "sendable": null,
+    "checkedAt": null,
+    "proof": "V-418",
+    "reason": "已核对原始凭证"
+  },
+  "change": {
+    "operationId": "set-01",
+    "resourceId": "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+    "expectedVersion": "17",
+    "value": "2500000.00",
+    "reason": "已核对原始凭证"
+  },
+  "cashEvent": {
+    "account": "BANK-HK",
+    "party": "CP-011",
+    "statement": "ST-01",
+    "line": "02",
+    "proof": "bank/12.3:in",
+    "asset": "USDT",
+    "amount": "7009.00",
+    "direction": "IN",
+    "purpose": "RECEIPT",
+    "at": "2026-12-12T12:59:00.000Z",
+    "eventId": "IN-882",
+    "operationId": "record-01",
+    "reason": "已核对原始凭证"
+  },
+  "reversal": {
+    "operationId": "corr-01",
+    "journalId": "J-CASH-83",
+    "expectedVersion": "1",
+    "proof": "COR-44",
+    "reason": "已核对原始凭证"
+  },
+  "followup": {
+    "operationId": "follow-01",
+    "findingId": "D-801-1",
+    "expectedVersion": "1",
+    "proof": "EX-9",
+    "reason": "已核对原始凭证"
+  },
+  "review": {
+    "operationId": "review-01",
+    "expectedVersion": "2",
+    "proof": "V-418",
+    "reason": "已核对原始凭证"
+  },
+  "allocation": {
+    "operationId": "alloc-01",
+    "source": "IN-882",
+    "journal": "J-CASH-83",
+    "amount": "3000.00",
+    "policyVersion": "18",
+    "cashVersion": "83",
+    "expectedVersion": "2",
+    "obligationId": "S-5816",
+    "reason": "已核对原始凭证"
+  },
+  "changed": {
+    "operationId": "set-01",
+    "revision": "32",
+    "audit": {
+      "section": "parties",
+      "operationId": "set-01",
+      "resourceId": "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+      "kind": "CREDIT_LIMIT",
+      "oldValue": "2300000.00",
+      "newValue": "2500000.00",
+      "currency": "USD",
+      "version": "18",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "已核对原始凭证"
+    },
+    "status": "APPLIED"
+  },
+  "posted": {
+    "operationId": "record-01",
+    "revision": "83",
+    "status": "APPLIED",
+    "journal": {
+      "id": "J-CASH-83",
+      "asset": "USDT",
+      "amount": "7009.00",
+      "debit": "BANK-HK",
+      "credit": "UNCLAIMED",
+      "source": "IN-882",
+      "operationId": "record-01",
+      "actor": "OP-1",
+      "reason": "已核对原始凭证",
+      "at": "2026-12-12T13:00:00.000Z",
+      "proof": "bank/12.3:in",
+      "version": "1",
+      "reverses": ""
+    },
+    "audit": {
+      "section": "cash",
+      "operationId": "record-01",
+      "resourceId": "IN-882",
+      "kind": "CASH_REGISTER",
+      "oldValue": "0",
+      "newValue": "7009.00",
+      "currency": "",
+      "version": "83",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "已核对原始凭证"
+    }
+  },
+  "followed": {
+    "operationId": "follow-01",
+    "revision": "2",
+    "finding": {
+      "id": "D-801-1",
+      "batch": "B-801",
+      "code": "VENUE",
+      "asset": "USDT",
+      "source": "场所 A",
+      "reference": "H-7016",
+      "expected": "7009.00",
+      "observed": "7008.00",
+      "difference": "-1.00",
+      "reason": "场所净额与内部入账不符",
+      "version": "2",
+      "proof": "EX-9",
+      "owner": "RISK",
+      "state": "RECHECK",
+      "notes": [
+        {
+          "operationId": "follow-01",
+          "proof": "EX-9",
+          "actor": "OP-1",
+          "at": "2026-12-12T13:00:00.000Z",
+          "reason": "已核对原始凭证"
+        }
+      ]
+    },
+    "audit": {
+      "section": "reconciliations",
+      "operationId": "follow-01",
+      "resourceId": "D-801-1",
+      "kind": "RECON_FOLLOWUP",
+      "oldValue": "1",
+      "newValue": "2",
+      "currency": "",
+      "version": "2",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "已核对原始凭证"
+    },
+    "status": "APPLIED"
+  },
+  "reviewed": {
+    "operationId": "review-01",
+    "revision": "3",
+    "current": {
+      "revision": "3",
+      "venue": "SPOT-A",
+      "side": "BUY",
+      "requested": "0.10",
+      "confirmed": "0.04",
+      "held": "0.06",
+      "state": "UNVERIFIED",
+      "lastEvent": "2026-12-12T12:59:00.000Z",
+      "fills": [
+        {
+          "fillId": "E-418",
+          "price": "70000.00",
+          "quantity": "0.04",
+          "at": "2026-12-12T12:59:00.000Z",
+          "proof": "V-418"
+        }
+      ],
+      "externalId": "H-7016",
+      "account": "A-01",
+      "pair": "BTC/USDT",
+      "released": "0.00",
+      "sendable": null,
+      "checkedAt": null,
+      "proof": "V-418",
+      "reason": "已核对原始凭证"
+    },
+    "audit": {
+      "section": "external",
+      "operationId": "review-01",
+      "resourceId": "H-7016",
+      "kind": "EXTERNAL_REVIEW",
+      "oldValue": "UNVERIFIED",
+      "newValue": "UNVERIFIED",
+      "currency": "",
+      "version": "3",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "已核对原始凭证"
+    },
+    "status": "ACK"
+  },
+  "allocated": {
+    "operationId": "alloc-01",
+    "revision": "3",
+    "current": {
+      "id": "S-5816",
+      "party": "CP-011",
+      "usageId": "U-5816",
+      "reserve": "7009.00",
+      "version": "3",
+      "policyVersion": "18",
+      "cashVersion": "83",
+      "state": "PARTIAL",
+      "asOf": "2026-12-12T13:00:00.000Z",
+      "incoming": {
+        "asset": "USDT",
+        "requested": "7009.00",
+        "settled": "3000.00",
+        "open": "4009.00",
+        "scale": 2
+      },
+      "outgoing": {
+        "asset": "BTC",
+        "requested": "0.10",
+        "settled": "0.00000000",
+        "open": "0.10000000",
+        "scale": 8
+      },
+      "sources": [
+        {
+          "id": "IN-882",
+          "direction": "IN",
+          "asset": "USDT",
+          "proof": "bank/12.3:in",
+          "journal": "J-CASH-83",
+          "correction": "",
+          "amount": "7009.00",
+          "remaining": "4009.00",
+          "maximum": "4009.00",
+          "scale": 2
+        }
+      ],
+      "allocations": [
+        {
+          "operationId": "alloc-01",
+          "source": "IN-882",
+          "journal": "J-CASH-83",
+          "amount": "3000.00"
+        }
+      ],
+      "nextCursor": ""
+    },
+    "audit": {
+      "section": "settlement",
+      "operationId": "alloc-01",
+      "resourceId": "S-5816",
+      "kind": "SETTLEMENT_ALLOCATE",
+      "oldValue": "2",
+      "newValue": "3",
+      "currency": "",
+      "version": "3",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "已核对原始凭证"
+    },
+    "status": "APPLIED"
+  },
+  "issue": {
+    "code": "VERSION_CONFLICT",
+    "requestId": "r-28",
+    "currentVersion": "19"
+  },
+  "users": {
+    "items": [
+      {
+        "party": "CP-011",
+        "principal": "client-01",
+        "role": "platform-reader",
+        "enabled": false,
+        "locked": false,
+        "version": "7"
+      }
+    ],
+    "nextCursor": ""
+  },
+  "userChange": {
+    "operationId": "user-01",
+    "party": "CP-011",
+    "principal": "client-01",
+    "expectedVersion": "7",
+    "role": "customer",
+    "enabled": true,
+    "unlock": false,
+    "reason": "核对机构授权后开通客户交易"
+  },
+  "userChanged": {
+    "operationId": "user-01",
+    "revision": "33",
+    "audit": {
+      "section": "users",
+      "operationId": "user-01",
+      "resourceId": "client-01",
+      "kind": "USER_ADMIN",
+      "oldValue": "platform-reader / disabled",
+      "newValue": "customer / enabled",
+      "currency": "",
+      "version": "8",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "核对机构授权后开通客户交易"
+    },
+    "status": "APPLIED"
+  }
+}

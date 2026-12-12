@@ -1,0 +1,229 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+)
+
+type OpsConsole struct {
+	Browser
+	Run func(context.Context, id.Request, id.Rules, authn.Ticket, ops.Request) (any, error)
+}
+
+// scripts/operations.py compares this single registration table, the DTOs
+// and the shared browser examples with contracts/operations.openapi.json.
+type opsRoute struct {
+	method, path, resource, parameters, body, response string
+}
+
+var consoleRoutes = []opsRoute{
+	{"GET", "/ops/v1/catalogue", "catalogue", "section! limit cursor", "", "Catalogue"},
+	{"GET", "/ops/v1/audit", "audit", "operationId!", "", "Audit"},
+	{"GET", "/ops/v1/operations/:id", "operations", "", "", "Receipt"},
+	{"GET", "/ops/v1/risk", "risk", "", "", "Risk"},
+	{"GET", "/ops/v1/traces/:id", "traces", "", "", "Trace"},
+	{"GET", "/ops/v1/cash-events", "cash-events", "party limit cursor", "", "CashPage"},
+	{"GET", "/ops/v1/reconciliations", "reconciliations", "limit cursor", "", "BatchPage"},
+	{"GET", "/ops/v1/reconciliations/:id", "reconciliations", "", "", "Batch"},
+	{"GET", "/ops/v1/counterparties/:id/capacity", "capacity", "", "", "PartyCapacity"},
+	{"GET", "/ops/v1/obligations/:id", "obligations", "limit cursor", "", "Obligation"},
+	{"GET", "/ops/v1/external-orders/:id/review", "review", "", "", "ReviewCase"},
+	{"GET", "/ops/v1/customer-users", "customer-users", "party! limit cursor", "", "CustomerPage"},
+	{"POST", "/ops/v1/customer-users", "", "", "UserChange", "Receipt"},
+	{"POST", "/ops/v1/configuration/changes", "", "", "Change", "Receipt"},
+	{"POST", "/ops/v1/cash-events", "", "", "CashEvent", "Receipt"},
+	{"POST", "/ops/v1/reversals", "", "", "Reversal", "Receipt"},
+	{"POST", "/ops/v1/reconciliations/:id/findings/:findingId/notes", "", "", "Followup", "Receipt"},
+	{"POST", "/ops/v1/external-orders/:id/review", "", "", "Review", "Receipt"},
+	{"POST", "/ops/v1/allocations", "", "", "Allocation", "Receipt"},
+}
+
+func (o OpsConsole) Bind(h *server.Hertz) error {
+	if !o.valid() || o.Site != id.Operations || o.Run == nil {
+		return id.ErrInvalid
+	}
+	internal := false
+	for _, registered := range h.Routes() {
+		if !strings.HasPrefix(registered.Path, "/ops/") {
+			return id.ErrInvalid
+		}
+		if registered.Path == "/ops/healthz" {
+			internal = true
+		}
+	}
+	if !internal {
+		return id.ErrInvalid
+	}
+	for _, route := range consoleRoutes {
+		h.Handle(route.method, route.path, o.handleConsole(route))
+	}
+	return nil
+}
+func (o OpsConsole) handleConsole(route opsRoute) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		req, err := o.begin(c)
+		if err != nil {
+			failure(c, req, err)
+			return
+		}
+		ticket, err := o.ticket(c, false)
+		if err != nil {
+			failure(c, req, err)
+			return
+		}
+		input, err := route.decode(c)
+		if err != nil {
+			failure(c, req, err)
+			return
+		}
+		data, err := o.Run(ctx, req, o.Rules, ticket, input)
+		if err != nil {
+			opsProblem(c, req, err)
+			return
+		}
+		// A quarantined fact is committed. It must not be turned into a failed
+		// transaction. Subsequent GET by operationId returns its durable receipt.
+		if v, ok := data.(ops.Receipt); ok && c.IsPost() && v.Status == "EXECUTION_MISMATCH" {
+			opsProblem(c, req, &ops.Failure{Code: v.Status, CurrentVersion: v.Audit.Version})
+			return
+		}
+		body, err := json.Marshal(data)
+		if err != nil || data == nil {
+			failure(c, req, err)
+			return
+		}
+		c.Data(200, "application/json", body)
+	}
+}
+func opsProblem(c *app.RequestContext, r id.Request, err error) {
+	var cause *ops.Failure
+	if !errors.As(err, &cause) {
+		failure(c, r, err)
+		return
+	}
+	status := 422
+	switch cause.Code {
+	case "NOT_FOUND":
+		status = 404
+	case "FORBIDDEN":
+		status = 403
+	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "EXECUTION_MISMATCH":
+		status = 409
+	}
+	body, _ := json.Marshal(struct {
+		ops.Failure
+		RequestID string `json:"requestId"`
+	}{*cause, r.RequestID})
+	c.Data(status, "application/json", body)
+}
+
+func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
+	if len(c.Request.Header.PeekAll("X-Account-ID")) != 0 || len(c.Request.Header.PeekAll("Authorization")) != 0 {
+		return ops.Request{}, id.ErrInvalid
+	}
+	raw := string(c.URI().QueryString())
+	ref := c.Param("id")
+	if len(raw) > 1536 || ref != "" && !id.ValidID(ref) && (route.resource != "traces" || !recon.ValidRef(ref)) {
+		return ops.Request{}, id.ErrInvalid
+	}
+	if route.method == "POST" {
+		if raw != "" {
+			return ops.Request{}, id.ErrInvalid
+		}
+		cmd, e := opsBody(route.body, c.Request.Body(), ref, c.Param("findingId"))
+		return ops.Request{Command: cmd}, e
+	}
+	q := ops.Query{Resource: route.resource, ID: ref}
+	values, e := url.ParseQuery(raw)
+	if e != nil {
+		return ops.Request{}, id.ErrInvalid
+	}
+	allowed := strings.Fields(route.parameters)
+	for _, rule := range allowed {
+		if param, mandatory := strings.CutSuffix(rule, "!"); mandatory && !values.Has(param) {
+			return ops.Request{}, id.ErrInvalid
+		}
+	}
+	for k, list := range values {
+		if strings.HasSuffix(k, "!") || len(list) != 1 || list[0] == "" || !slices.Contains(allowed, k) && !slices.Contains(allowed, k+"!") {
+			return ops.Request{}, id.ErrInvalid
+		}
+		v := list[0]
+		switch k {
+		case "party", "operationId":
+			if !id.ValidID(v) {
+				return ops.Request{}, id.ErrInvalid
+			}
+			q.ID = v
+		case "section":
+			q.Section = v
+		case "cursor":
+			q.Cursor = v
+		case "limit":
+			n, err := strconv.ParseInt(v, 10, 32)
+			if err != nil || n < 1 || n > 100 || strconv.FormatInt(n, 10) != v {
+				return ops.Request{}, id.ErrInvalid
+			}
+			q.Limit = int32(n)
+		}
+	}
+	return ops.Request{Query: q}, nil
+}
+
+// Console commands are flat, closed records. Checking presence before
+// decoding distinguishes an omitted bool from an explicit false.
+func decodeOps[T ops.Command](raw []byte) (T, error) {
+	var x T
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &x, json.RejectUnknownMembers(true)) != nil {
+		return x, id.ErrInvalid
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
+		name := f.Tag.Get("json")
+		if name != "-" && (len(fields[name]) == 0 || fields[name].Kind() == 'n') {
+			return x, id.ErrInvalid
+		}
+	}
+	return x, nil
+}
+func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) {
+	switch kind {
+	case "UserChange":
+		return decodeOps[ops.UserChange](raw)
+	case "Change":
+		return decodeOps[ops.Change](raw)
+	case "CashEvent":
+		return decodeOps[ops.CashEvent](raw)
+	case "Reversal":
+		return decodeOps[ops.Reversal](raw)
+	case "Allocation":
+		return decodeOps[ops.Allocation](raw)
+	case "Followup":
+		x, e := decodeOps[ops.Followup](raw)
+		if e != nil || !id.ValidID(finding) || x.FindingID != finding {
+			return nil, id.ErrInvalid
+		}
+		x.Batch = ref
+		return x, nil
+	case "Review":
+		x, e := decodeOps[ops.Review](raw)
+		x.ExternalID = ref
+		return x, e
+	}
+	return nil, id.ErrInvalid
+}

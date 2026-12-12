@@ -41,7 +41,11 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestStatementLateTradeIndependentSource TestStatementVenueIsolation \
     TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \
     TestBitstampContract TestBitstampPairScope TestBitstampOriginalOrder TestDirectDecline \
-    TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope; do
+    TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope \
+    TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsUsers \
+    TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
+    TestOpsAccessIsolation TestOpsConsoleTLS \
+    TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

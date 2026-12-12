@@ -1,0 +1,64 @@
+package operations
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+)
+
+// Round-trip the exact same examples read by the TypeScript decoder. Go's
+// decoder alone accepts missing zero values and aliases. Comparing the JSON
+// projection catches those changes, including omitted versus null versus [].
+func TestOperationsBrowserContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../../web/test/fixtures/operations.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var examples map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &examples); err != nil {
+		t.Fatal(err)
+	}
+	models := map[string]any{
+		"users": &CustomerPage{}, "userChange": &UserChange{}, "userChanged": &Receipt{},
+		"catalogue": &Catalogue{}, "audit": &Audit{}, "batches": &BatchPage{}, "batch": &Batch{},
+		"cashPage": &CashPage{}, "capacity": &PartyCapacity{}, "obligation": &Obligation{},
+		"risk": &Risk{}, "trace": &Trace{}, "reviewCase": &ReviewCase{},
+		"change": &Change{}, "cashEvent": &CashEvent{}, "reversal": &Reversal{},
+		"followup": &Followup{}, "review": &Review{}, "allocation": &Allocation{},
+		"changed": &Receipt{}, "posted": &Receipt{}, "followed": &Receipt{},
+		"reviewed": &Receipt{Current: &ReviewCase{}}, "allocated": &Receipt{Current: &Obligation{}},
+		"issue": &struct {
+			Failure
+			RequestID string `json:"requestId"`
+		}{},
+	}
+	if len(models) != len(examples) {
+		t.Fatalf("DTO 数量 %d，样例 %d", len(models), len(examples))
+	}
+	for name, target := range models {
+		t.Run(name, func(t *testing.T) {
+			original := examples[name]
+			decoder := json.NewDecoder(bytes.NewReader(original))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(target); err != nil {
+				t.Fatal(err)
+			}
+			actual, err := json.Marshal(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var before, after any
+			if err := json.Unmarshal(original, &before); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(actual, &after); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Errorf("字段、类型或空值约定与浏览器不符，实际 %s", actual)
+			}
+		})
+	}
+}

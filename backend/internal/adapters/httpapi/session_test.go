@@ -151,6 +151,7 @@ func TestBrowserGuard(t *testing.T) {
 		{"GET", "", "", 401, nil},
 		{"GET", "", "", 401, []string{"Cookie", "__Host-lpmm-ops=" + lease.Cookie()}},
 		{"GET", "", "", 401, []string{"Cookie", cookie + "; " + cookie}},
+		{"GET", "", "", 403, []string{"Cookie", cookie, "X-CSRF-Token", authn.Issue().CSRF()}},
 		{"GET", "", "", 403, []string{"Cookie", cookie, "Origin", "https://other.localhost"}},
 		{"GET", "", "", 403, []string{"Host", "other.localhost"}},
 		{"GET", "", "", 403, []string{"Sec-Fetch-Site", "same-site"}},

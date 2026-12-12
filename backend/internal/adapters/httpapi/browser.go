@@ -64,7 +64,10 @@ func (b Browser) begin(c *app.RequestContext) (id.Request, error) {
 	return r, nil
 }
 
-func (b Browser) ticket(c *app.RequestContext) (authn.Ticket, error) {
+// A different tab may replace the shared Cookie. Bind every protected read
+// and write to the session held by this page. Only the session bootstrap
+// itself can discover the token, and it must not ignore a mismatched proof.
+func (b Browser) ticket(c *app.RequestContext, bootstrap bool) (authn.Ticket, error) {
 	token, count := "", 0
 	c.VisitAllCookie(func(name, value []byte) {
 		if string(name) == b.cookie() {
@@ -76,11 +79,12 @@ func (b Browser) ticket(c *app.RequestContext) (authn.Ticket, error) {
 	if count != 1 || err != nil {
 		return authn.Ticket{}, id.ErrLogin
 	}
-	if c.IsPost() {
-		h := c.Request.Header.PeekAll("X-CSRF-Token")
-		if len(h) != 1 || !t.Matches(string(h[0])) {
-			return authn.Ticket{}, id.ErrDenied
-		}
+	h := c.Request.Header.PeekAll("X-CSRF-Token")
+	if bootstrap && c.IsGet() && len(h) == 0 {
+		return t, nil
+	}
+	if len(h) != 1 || !t.Matches(string(h[0])) {
+		return authn.Ticket{}, id.ErrDenied
 	}
 	return t, nil
 }

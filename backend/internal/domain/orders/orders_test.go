@@ -28,7 +28,7 @@ func example(t *testing.T) (Gate, pricing.Rules) {
 	t.Helper()
 	k := catalog.Key{Entity: "desk", Institution: "org", Pair: "BTC/USDT"}
 	p := Policy{ClientAccount: "client", TradingAccount: "trading", GlobalBPS: "10", ManualBPS: "30", TTL: 30 * time.Second, SettleWithin: time.Hour,
-		Tiers: []Tier{{"1", "0"}, {"2", "10"}}, Routes: []Route{{"A", k.Pair, "wallet", "stock"}}, CustomerBPS: map[string]string{"A": "10"},
+		Tiers: []Tier{{"1", "0"}, {"2", "10"}}, Routes: []Route{{Venue: "A", Pair: k.Pair, Account: "wallet", Inventory: "stock"}}, CustomerBPS: map[string]string{"A": "10"},
 		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: now.Add(time.Hour).UnixMicro()}}
 	r, e := p.Rules(k, 1)
 	if e != nil {

@@ -96,7 +96,10 @@ type Conflict struct {
 func (c *Conflict) Error() string { return c.Code }
 
 type Tier struct{ Through, ExtraBPS string }
-type Route struct{ Venue, Pair, Account, Inventory string }
+type Route struct {
+	Venue, Pair, Account, Inventory string
+	Disabled                        bool `json:",omitempty"`
+}
 type Policy struct {
 	ClientAccount, TradingAccount, GlobalBPS, PairBPS, ManualBPS, LongUSD, ShortUSD string
 	CustomerBPS                                                                     map[string]string
