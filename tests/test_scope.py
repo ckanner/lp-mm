@@ -13,10 +13,20 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(EXAMPLE["scope"], "local-simulation")
         self.assertIsNone(EXAMPLE["releaseBatch"])
         self.assertEqual(EXAMPLE["activeVenues"], [])
+        self.assertEqual(EXAMPLE["pair"], "BTC/HKD")
+        self.assertEqual(EXAMPLE["prefund"]["currency"], "USD")
+
+    def test_money_is_decimal_text(self):
+        for group in ("prefund", "credit"):
+            for key, value in EXAMPLE[group].items():
+                if key == "currency":
+                    continue
+                for entry in value if isinstance(value, list) else [value]:
+                    self.assertIsInstance(entry, str)
+                    self.assertRegex(entry, r"^(0|[1-9]\d*)(\.\d+)?$")
 
     def test_credit_settles_only_after_delivery(self):
         row = EXAMPLE["credit"]
-        self.assertTrue(all(isinstance(x, str) for x in row.values() if not isinstance(x, list)))
         due = Decimal(row["quantityBTC"]) * Decimal(row["priceHKD"])
         self.assertEqual(due, Decimal(row["dueHKD"]))
         reservation = due / Decimal(row["hkdPerUSD"])

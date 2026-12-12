@@ -133,13 +133,18 @@ def verify(path):
     }
     for key, parts in required.items():
         check(all(f"IF(项目总览!{x}," in rows["N" + keys[key]] for x in parts), key + " 缺少验收条件")
-    if path.resolve().is_relative_to(ROOT / "outputs"):
-        verify_progress(rows, keys)
+    verify_progress(rows, keys, tasks, summary["C43"])
     print("通过　67 项任务、两种批次、交付证据、先行条件及关键签收公式与计划一致。")
 
 
-def verify_progress(rows, keys):
+def identity(name):
+    return " ".join(name.split()).casefold() if isinstance(name, str) else ""
+
+
+def verify_progress(rows, keys, tasks, batch):
     source = (ROOT / "MASTER.md").read_text(encoding="utf-8").split("## 7. 当前执行记录")[1]
+    check(batch in ("同批", "分批"), "C43 必须选有效批次")
+    deps = {task["id"]: task["scenarios"][int(batch == "同批")]["needs"] for task in tasks}
     states = ("待实施", "开发中", "待评审", "待验收", "已验收", "受阻")
     found = set()
     for line in source.splitlines():
@@ -154,8 +159,10 @@ def verify_progress(rows, keys):
               key + " 实施状态、负责人或证据索引与 MASTER 不符")
         if state == "已验收":
             signer, date = rows.get("L" + row), rows.get("M" + row)
-            check(signer and signer.strip() and signer.strip() != owner and isinstance(date, float) and date > 0,
+            check(identity(signer) and identity(signer) != identity(owner) and isinstance(date, float) and date > 0,
                   key + " 缺独立验收人与日期")
+            for parent in deps[key]:
+                check(rows["I" + keys[parent]] == "已验收", f"{key} 的前置 {parent} 未验收")
     for key in keys.keys() - found:
         check(rows.get("I" + keys[key]) == "待实施", key + " 实际进度未登记到 MASTER")
 
