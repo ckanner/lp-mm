@@ -244,6 +244,7 @@ export function useScopedText(scope?: string) {
   return [draft.value, (value: string) => write({ scope, value })] as const;
 }
 type PropsConfirm = {
+  overview?: ReactNode;
   evidenceScope?: string;
   title: string;
   canSubmit: boolean;
@@ -253,6 +254,7 @@ type PropsConfirm = {
   commit: (reason: string, operationId: string) => void;
 };
 export function Confirm({
+  overview,
   title,
   canSubmit,
   facts,
@@ -263,7 +265,13 @@ export function Confirm({
 }: PropsConfirm) {
   const [reason, update] = useScopedText(evidenceScope),
     [operationId, review] = useState("");
-  if (useContext(PendingWrite)) return <p className="ops-muted">原申请待核实，暂时只能查阅。</p>;
+  if (useContext(PendingWrite))
+    return (
+      <>
+        {overview}
+        <p className="ops-muted">原申请待核实，暂时只能查阅。</p>
+      </>
+    );
   const note = reason.trim();
   return (
     <div className="ops-edit">
@@ -287,6 +295,7 @@ export function Confirm({
         </>
       ) : (
         <>
+          {overview}
           {children}
           <label>
             操作原因

@@ -168,7 +168,7 @@ test("在用币对保留受阻前的有效报价，交易所和经纪商缺证�
         ],
       }),
     )
-    .mockResolvedValueOnce(reply({ ...catalogue.catalogue, items: [] }))
+    .mockResolvedValueOnce(reply({ ...noRows, asOf: pairs.asOf }))
     .mockResolvedValueOnce(reply(noRows))
     .mockResolvedValueOnce(
       reply({
@@ -199,7 +199,7 @@ test("在用币对保留受阻前的有效报价，交易所和经纪商缺证�
   const first = screen.getAllByRole("button", { name: "核对币对开关" })[0];
   if (!first) throw Error();
   fireEvent.click(first);
-  await screen.findByText(/当前模块暂无/);
+  await screen.findByText(/未找到与原对象精确匹配/);
   expect(access.request.mock.calls.at(-1)?.[1]?.query?.get("section")).toBe("pairs");
   click("返回在用币对");
   await screen.findByText("暂无启用的客户币对。");

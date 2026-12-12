@@ -11,6 +11,7 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    **{f"approved.{kind}": "RulePage" for kind in ("QUOTE_TEMPLATE", "SCHEDULE", "RATING")},
     "history.cash": "CashPage", "history.receipt": "Receipt",
     **{f"history.{n}": "Obligation" for n in range(3)},
     "batch.first": "Batch", "batch.second": "Batch", "batch.focused": "Batch",
@@ -169,7 +170,72 @@ def ref(name):
 LINK_CURSOR = {"type": "string", "maxLength": 77, "pattern": r"^L\.[1-9][0-9]{0,9}\.[a-f0-9]{64}$"}
 
 
+PROFILE_KEY = r"^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$"
+FINGERPRINT = {"type": "string", "pattern": r"^[0-9a-f]{64}$"}
+
+
+def approved_models():
+    """Map the Go tagged union explicitly. Never make the payload an open object."""
+    raw = structures("app/policyboard/detail.go")
+    expected = {
+        "RuleDetail": "fingerprint current options", "Selection": "multiplier value tiers",
+        "Tier": "through extraBps", "Schedule": "zone always sessions pauses maxLevels", "Window": "start end",
+    }
+    for name, fields in expected.items():
+        require(re.findall(r'json:"([A-Za-z]+)', raw[name]) == fields.split(), "changed approved fields " + name)
+    require("*Schedule" in raw["Selection"], "missing embedded schedule")
+
+    def fields(**items):
+        return {"type": "object", "additionalProperties": False, "properties": items, "required": list(items)}
+
+    def array(item, minimum=0, maximum=None):
+        schema = {"type": "array", "minItems": minimum, "items": item}
+        if maximum is not None:
+            schema["maxItems"] = maximum
+        return schema
+
+    def choice(current, allowed, limit):
+        return fields(fingerprint=FINGERPRINT, current=ref(current), options=array(ref(allowed), 0, limit))
+
+    name = {"type": "string", "pattern": ID}
+    # At most 38 digits (the decimal point does not count).
+    decimal = {"type": "string", "pattern": r"^(?!(?:[.]?[0-9]){39})" + NUM[1:]}
+    positive = {**decimal, "pattern": r"^(?=.*[1-9])" + decimal["pattern"][1:]}
+    instant = {"type": "string", "format": "date-time", "pattern": STAMP.replace("{3}", "{6}")}
+    levels = ref("PolicyTier")
+    windows = array(ref("PolicyWindow"))
+    return {
+        "PolicyTier": fields(through=positive, extraBps={**decimal, "pattern": r"^(?![0-9]{5})" + decimal["pattern"][1:]}),
+        "CurrentTemplate": fields(value={"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$"},
+                                  tiers=array(levels, 1, 5)),
+        "ApprovedTemplate": fields(value=name, tiers=array(levels, 1, 4)),
+        "PolicyWindow": fields(start=instant, end=instant),
+        "PolicySchedule": {
+            **fields(value=name, zone={"type": "string", "const": "UTC"}, always={"type": "boolean"},
+                     sessions=windows, pauses=windows, maxLevels={"type": "integer", "minimum": 1, "maximum": 1000}),
+            "if": {"properties": {"always": {"const": True}}},
+            "then": {"properties": {"sessions": array(ref("PolicyWindow"), 0, 0)}},
+            "else": {"properties": {"sessions": array(ref("PolicyWindow"), 1)}},
+        },
+        "CurrentRating": fields(value={"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"}, multiplier=positive),
+        "ApprovedRating": fields(value=name, multiplier=positive),
+        "TemplateDetail": choice("CurrentTemplate", "ApprovedTemplate", 32),
+        "RatingDetail": choice("CurrentRating", "ApprovedRating", 32),
+        "ScheduleDetail": choice("PolicySchedule", "PolicySchedule", 128),
+        "RuleDetail": {
+            "oneOf": [ref("TemplateDetail"), ref("RatingDetail"), ref("ScheduleDetail")],
+            "description": "仅按资源编号单查时提供。当前值和候选顺序逐一对应规则。数量严格递增，附加点差不递减且小于 10000 基点。营业和暂停窗口以 UTC 记录，各自按时间顺序、左闭右开且不重叠。全天营业时 sessions 为空，仍要核对暂停时段。",
+        },
+    }
+
+
 def field_type(model, name, go):
+    if model == "RuleChange" and name == "detailFingerprint":
+        require(go == "string", "invalid detail fingerprint")
+        return {**FINGERPRINT, "description": "模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。"}
+    if model == "Rule" and name == "detail":
+        require(go == "RuleDetail", "invalid rule detail")
+        return ref(go)
     if model == "BookJournal" and name == "linkCount" and go == "int":
         return {"type": "integer", "minimum": 51, "maximum": 2**31 - 1,
                 "description": "去重后的关联总数。仅超过 50 条时每页返回，分录始终完整。"}
@@ -298,7 +364,8 @@ def schemas():
     shared.update(payments)
     require(not blocks.keys() & shared.keys(), "ambiguous model name")
     blocks.update(shared)
-    result = {}
+    result = approved_models()
+    require(not result.keys() & blocks.keys(), "duplicate policy model")
 
     def build(model):
         if model in result:
@@ -350,6 +417,19 @@ def schemas():
                     "reference": {"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$"},
                 }},
             })
+        if model == "RuleChange":
+            result[model].update({
+                "if": {"properties": {"resourceId": {"type": "string", "pattern": PROFILE_KEY}}},
+                "then": {"required": ["detailFingerprint"]},
+                "else": {"not": {"required": ["detailFingerprint"]}},
+            })
+        if model == "Rule":
+            result[model]["dependentSchemas"] = {
+                "detail": {"oneOf": [
+                    {"required": ["kind", "detail"], "properties": {"kind": {"const": k}, "detail": ref(v)}}
+                    for k, v in (("RATING", "RatingDetail"), ("QUOTE_TEMPLATE", "TemplateDetail"), ("SCHEDULE", "ScheduleDetail"))
+                ]},
+            }
         if model == "BookJournal":
             result[model]["dependentRequired"] = {"nextLinkCursor": ["linkCount"]}
         return result[model]
@@ -455,6 +535,11 @@ def validate(models, value, spec, path):
     if spec.keys() == {"const"}:
         require(value == spec["const"], "constant " + path)
         return
+    if "type" not in spec and "properties" in spec:
+        require(isinstance(value, dict) and set(spec["required"]) <= value.keys(), "missing keys " + path)
+        for key, field in spec["properties"].items():
+            validate(models, value[key], field, path + "." + key)
+        return
     tag = spec["type"]
     types = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int, "null": type(None)}
     require(type(value) is types[tag], "wrong type " + path)
@@ -463,15 +548,26 @@ def validate(models, value, spec, path):
     if tag == "object":
         require(set(spec["required"]) <= value.keys() <= spec["properties"].keys(), "wrong keys " + path)
         if "if" in spec:
-            matches = all(value[k] == v["const"] for k, v in spec["if"]["properties"].items())
-            for k, rule in spec["then" if matches else "else"]["properties"].items():
+            try:
+                for k, rule in spec["if"]["properties"].items():
+                    validate(models, value[k], rule, path + "." + k)
+                branch = spec["then"]
+            except ValueError:
+                branch = spec["else"]
+            require(set(branch.get("required", [])) <= value.keys(), "missing conditional field " + path)
+            if "not" in branch:
+                require(not set(branch["not"]["required"]) <= value.keys(), "forbidden field " + path)
+            for k, rule in branch.get("properties", {}).items():
                 validate(models, value[k], rule, path + "." + k)
+        for field, child in spec.get("dependentSchemas", {}).items():
+            if field in value:
+                validate(models, value, child, path)
         for field, needed in spec.get("dependentRequired", {}).items():
             require(field not in value or set(needed) <= value.keys(), "dependent fields " + path)
         for name, v in value.items():
             validate(models, v, spec["properties"][name], path + "." + name)
     if tag == "array":
-        require(len(value) <= spec.get("maxItems", len(value)), "too many items " + path)
+        require(spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", len(value)), "array size " + path)
         if spec.get("uniqueItems"):
             require(len(value) == len({json.dumps(x, sort_keys=True) for x in value}), "duplicate items " + path)
         for entry in value:
@@ -511,7 +607,7 @@ def main():
     examples.update({f"history.{n}": body for n, body in enumerate(history.pop("pages"))})
     examples.update({"history." + name: body for name, body in history.items()})
     for prefix, fixture in (("movement", "movements"), ("outbound", "payment-registry"),
-                            ("batch", "reconciliation-pages")):
+                            ("batch", "reconciliation-pages"), ("approved", "rule-details")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
         examples.update({prefix + "." + k: v for k, v in data.items()})
     examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])

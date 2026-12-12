@@ -1,3 +1,4 @@
+import { requireShape } from "@lpmm/contracts/operations";
 import * as wire from "@lpmm/contracts/registry";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
@@ -30,6 +31,13 @@ import {
 import { writable } from "./transactions";
 
 export function Externals({ desk, filter }: RegistryProps) {
+  const scope = desk.origin?.scope;
+  const matches = (row: wire.External) => {
+    if (scope?.code === "FIAT_BANK")
+      return row.kind === "BANK" && row.accounts.some((item) => item.currency === scope.currency);
+    if (scope?.code === "ACCOUNT_BINDING" && scope.venue) return row.provider === scope.venue;
+    return true;
+  };
   return (
     <Queue
       access={desk.access}
@@ -37,14 +45,37 @@ export function Externals({ desk, filter }: RegistryProps) {
       filter={filter}
       limit={10}
       decode={wire.externals}
-      check={(page) => checkExternals(page, desk.access.profile.organization, filter)}
+      check={(page) => {
+        checkExternals(page, desk.access.profile.organization, filter);
+        const venue = desk.origin?.venueRef;
+        if (venue && desk.target) {
+          requireShape(page.asOf >= venue.asOf.slice(0, 23) + "Z");
+          requireShape(
+            page.items.every(
+              (row) =>
+                row.id === venue.externalId &&
+                row.provider === venue.venue &&
+                row.accountAlias === venue.account &&
+                row.kind === venue.kind &&
+                row.version === venue.version,
+            ),
+          );
+        }
+      }}
     >
       {(page) => (
         <Stamp asOf={page.asOf}>
+          {scope && !desk.target && (
+            <p className="ops-notice">
+              诊断未指定账户编号，仅列本页符合条件的账户。未找到时请翻页或转人工核实。
+            </p>
+          )}
           <Items
+            manual={!!scope}
             title="外部账户"
             initial={desk.target}
-            rows={page.items}
+            pin={desk.pin}
+            rows={page.items.filter(matches)}
             summary={(row) => (
               <>
                 <span>
@@ -70,7 +101,8 @@ export function Externals({ desk, filter }: RegistryProps) {
   );
 }
 function ExternalRecord({ desk, row }: { desk: Desk; row: wire.External }) {
-  const manage = whole(desk.access) && row.status === "ACTIVE";
+  const manage =
+    (!desk.origin?.scope || !!desk.target) && whole(desk.access) && row.status === "ACTIVE";
   const canReveal = manage && !!row.bank && writable(desk.access, "REGISTRY_READ", "BANK_REVEAL");
   const canDisable = manage && writable(desk.access, "REGISTRY_READ", "EXTERNAL_MANAGE");
   const [action, select] = useState<"REVEAL" | "DISABLE">(canReveal ? "REVEAL" : "DISABLE");
@@ -227,7 +259,9 @@ export function bankFacts(bank: wire.Bank) {
   ] as const;
 }
 export function NewExternal({ desk, codes }: { desk: Desk; codes: readonly wire.Entry[] }) {
-  const [kind, select] = useState<wire.External["kind"]>("CEX");
+  const [kind, select] = useState<wire.External["kind"]>(
+    desk.origin?.scope?.code === "FIAT_BANK" ? "BANK" : "CEX",
+  );
   const [id, identify] = useState(""),
     [name, rename] = useState(""),
     [alias, set] = useState(""),

@@ -30,11 +30,18 @@ for (const width of widths) {
           return { json: { ...operations.catalogue, items: [] } };
         if (url.pathname === "/ops/v1/rules") {
           const section = url.searchParams.get("section");
-          if (!section || url.search !== `?section=${section}&limit=50`) return undefined;
+          const id = url.searchParams.get("id");
+          if (!section || url.searchParams.get("limit") !== "50") return undefined;
           return {
             json: {
               ...board.rules,
-              items: board.rules.items.filter((row) => row.section === section),
+              items: board.rules.items
+                .filter((row) => row.section === section && (!id || row.resourceId === id))
+                .map((row) => ({
+                  ...row,
+                  version: sample.settingsRevision,
+                  venue: row.venue ? "spot" : "",
+                })),
             },
           };
         }

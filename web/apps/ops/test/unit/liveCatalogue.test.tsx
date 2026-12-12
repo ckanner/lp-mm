@@ -213,8 +213,15 @@ test("交易开关未知时只显示原操作号，重载查空继续锁，查�
   expect(screen.getByText("操作结果待核实")).toBeVisible();
   const id = JSON.parse(client.request.mock.calls[3]?.[1]?.body ?? "{}").operationId;
   view.unmount();
-  const restored = operator();
+  const revoked = operator();
+  const lost = render(<Operations access={revoked} />);
+  expect(screen.getByText(/原操作授权已失效/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查询原操作" })).toBeNull();
+  expect(revoked.request).not.toHaveBeenCalled();
+  lost.unmount();
+  const restored = supervisor(["CONFIG_READ", pair.resourceId]);
   restored.request
+    .mockResolvedValueOnce(reply(policyContext))
     .mockResolvedValueOnce(reply({ code: "NOT_FOUND", requestId: "r-1" }, 404))
     .mockResolvedValueOnce(
       reply({
@@ -233,11 +240,12 @@ test("交易开关未知时只显示原操作号，重载查空继续锁，查�
     )
     .mockResolvedValueOnce(reply(page({ ...pair, value: "false" })));
   render(<Operations access={restored} />);
-  expect(restored.request).not.toHaveBeenCalled();
+  expect(restored.request).toHaveBeenCalledTimes(1);
   await user.click(button("查询原操作"));
   await user.click(button("查询原操作"));
   expect(await screen.findByText(/已核实操作回执/)).toBeVisible();
   expect(restored.request.mock.calls.map(([path]) => path)).toEqual([
+    "/context",
     `/operations/${id}`,
     `/operations/${id}`,
     "/catalogue",

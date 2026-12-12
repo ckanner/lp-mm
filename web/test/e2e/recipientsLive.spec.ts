@@ -31,9 +31,12 @@ for (const width of widths) {
               updatedAt: sample.recipients.items[0]?.updatedAt,
               status: submitted.length === 1 ? "ACTIVE" : "DISABLED",
             };
-            const rows = submitted.length
-              ? [item, ...sample.recipients.items]
-              : sample.recipients.items;
+            const rows =
+              url.searchParams.get("id") === "test-payee"
+                ? [item]
+                : submitted.length
+                  ? [item, ...sample.recipients.items]
+                  : sample.recipients.items;
             return { json: { ...sample.recipients, items: rows } };
           }
         }

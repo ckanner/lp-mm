@@ -2,11 +2,13 @@ import { type Section, sections } from "@lpmm/operations/configuration";
 import type { Access } from "@lpmm/session/identity";
 import type { Pointer } from "@lpmm/session/pending";
 import { bookAccess } from "./books";
+import type { Pin } from "./Items";
 import { movementAccess, type Payment } from "./movements";
 import { policyAccess } from "./policy";
 import type { Context } from "./Remote";
 import { boardAccess } from "./reconChecks";
 import { keyOf, whole } from "./registry";
+import type { Target } from "./ruleTargets";
 import { authorized, type Command, managed } from "./transactions";
 
 export const tools = {
@@ -50,11 +52,22 @@ export const ruleSections = {
   venues: "场所与时段",
 };
 export type Origin = {
+  previous?: Origin | undefined;
+  venueRef?: {
+    externalId: string;
+    venue: string;
+    kind: string;
+    account: string;
+    version: string;
+    asOf: string;
+  };
+  scope?: Target;
   ruleSection?: keyof typeof ruleSections | undefined;
   via:
     | "movements"
     | "checkup"
     | "guides"
+    | "rules"
     | "activePairs"
     | "venues"
     | "balances"
@@ -70,13 +83,14 @@ export type Origin = {
   party?: string | undefined;
 };
 export type View = {
+  pin?: Pin | undefined;
   payment?: Payment | undefined;
   place: Place;
   target: string;
   origin?: Origin | undefined;
 };
 export type Desk = Context &
-  Pick<View, "target" | "origin" | "payment"> & {
+  Pick<View, "target" | "origin" | "payment" | "pin"> & {
     open: (page: PageId, target?: string, origin?: Origin) => void;
   };
 export function menu(access: Access) {
@@ -307,7 +321,13 @@ export function openTool(
     else if (next) visit(next, target);
   };
 }
-export function destination(routes: Place[], pointer: Pointer, command?: Command, resource = "") {
+export function destination(
+  routes: Place[],
+  pointer: Pointer,
+  command?: Command,
+  resource = "",
+  pin?: Pin,
+) {
   const page =
     pointer.page === "cash-reversal"
       ? "cash"
@@ -321,14 +341,23 @@ export function destination(routes: Place[], pointer: Pointer, command?: Command
     target = command.row.resourceId;
   if (command?.kind === "observe" || command?.kind === "explain") target = command.page.batch;
   if (command?.kind === "correct") target = command.row.id;
+  if (command?.kind === "reverse") target = command.sourceId;
   if (command?.kind === "export") target = command.filter.tab ?? "";
   if (command?.kind === "recipient") target = command.input.id;
   if (command?.kind === "registry") target = keyOf(command);
   if (command?.kind === "staff") target = command.input.principal;
-  if (command?.kind === "user") target = command.input.party;
+  if (command?.kind === "change") target = command.input.resourceId;
+  // A lookup identifies a principal only. An institution is known only on a direct command.
+  if (page === "users") {
+    target = "";
+    if (command?.kind === "user") {
+      target = command.input.party;
+      pin ??= { id: command.input.principal, version: command.input.expectedVersion };
+    }
+  }
   if (command?.kind === "allocate") target = command.input.obligationId;
   if (command?.kind === "review") target = command.externalId;
   if (command?.kind === "follow") target = command.input.findingId;
   if (command?.kind === "move") target = command.payment.request.operationId;
-  return { place, target };
+  return { place, target, pin };
 }

@@ -51,6 +51,7 @@ export function Accounts({ desk, filter }: RegistryProps) {
             <Items
               title="账本账户"
               initial={desk.target}
+              pin={desk.pin}
               rows={page.items.map((row) => ({ id: ledgerKey(row), ...row }))}
               summary={(row) => (
                 <>

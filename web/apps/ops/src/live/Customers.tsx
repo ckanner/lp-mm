@@ -18,17 +18,26 @@ export function checkUsers(data: Page, party: string, operator: string) {
 
 export function Customers({ desk }: { desk: Desk }) {
   const accounts = managed(desk.access);
-  const party = accounts.find((row) => row.id === desk.target) ?? accounts[0];
-  wire.requireShape(!!party);
+  const [manual, choose] = useState("");
+  const explicit = desk.pin && !desk.target;
+  const party =
+    desk.target || explicit
+      ? accounts.find((row) => row.id === (desk.target || manual))
+      : accounts[0];
   return (
     <>
       <div className="live-query live-party">
         <label>
           客户机构
           <select
-            value={party.id}
-            onChange={(event) => desk.open("users", event.currentTarget.value)}
+            value={party?.id ?? ""}
+            onChange={(event) =>
+              explicit
+                ? choose(event.currentTarget.value)
+                : desk.open("users", event.currentTarget.value)
+            }
           >
+            {!party && <option value="">请选择有权管理的机构</option>}
             {accounts.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.name} · {row.id}
@@ -38,42 +47,58 @@ export function Customers({ desk }: { desk: Desk }) {
         </label>
         <span>仅管理已绑定密码和动态口令的客户。初始凭据需由独立渠道交付。</span>
       </div>
-      <Queue
-        key={party.id}
-        path="/customer-users"
-        access={desk.access}
-        filter={{ party: party.id }}
-        limit={50}
-        decode={wire.users}
-        check={(data) => checkUsers(data, party.id, desk.access.profile.principal)}
-      >
-        {(data) => (
-          <>
-            <ReadTime label="客户用户快照" asOf={data.asOf} />
-            <Items
-              title="机构用户"
-              rows={data.items.map((row) => ({ ...row, id: row.principal }))}
-              summary={(row) => (
-                <>
-                  <span>
-                    <b>{row.principal}</b>
-                    <small>版本 {row.version}</small>
-                  </span>
-                  <span>
-                    {roles[row.role]}
-                    <strong>
-                      {status(row.enabled)}
-                      {row.locked && " · 已锁定"}
-                    </strong>
-                  </span>
-                </>
-              )}
-            >
-              {(row) => <CustomerEditor row={row} desk={desk} />}
-            </Items>
-          </>
-        )}
-      </Queue>
+      {!party && (
+        <p className="ops-notice" role="status">
+          {desk.pin
+            ? `原用户名 ${desk.pin.id}。回执不能代选机构，请先核实归属。`
+            : "原机构已不可用，请先核实授权。"}
+        </p>
+      )}
+      {explicit && (
+        <button className="ops-secondary" type="button" onClick={() => desk.open("users", manual)}>
+          退出原号定位
+        </button>
+      )}
+      {party && (
+        <Queue
+          key={party.id}
+          path="/customer-users"
+          access={desk.access}
+          filter={{ party: party.id }}
+          limit={50}
+          decode={wire.users}
+          check={(data) => checkUsers(data, party.id, desk.access.profile.principal)}
+        >
+          {(data) => (
+            <>
+              <ReadTime label="客户用户快照" asOf={data.asOf} />
+              <Items
+                title="机构用户"
+                pin={desk.pin}
+                initial={desk.pin?.id ?? ""}
+                rows={data.items.map((row) => ({ ...row, id: row.principal }))}
+                summary={(row) => (
+                  <>
+                    <span>
+                      <b>{row.principal}</b>
+                      <small>版本 {row.version}</small>
+                    </span>
+                    <span>
+                      {roles[row.role]}
+                      <strong>
+                        {status(row.enabled)}
+                        {row.locked && " · 已锁定"}
+                      </strong>
+                    </span>
+                  </>
+                )}
+              >
+                {(row) => <CustomerEditor row={row} desk={desk} />}
+              </Items>
+            </>
+          )}
+        </Queue>
+      )}
       <AuditLookup context={desk} />
     </>
   );

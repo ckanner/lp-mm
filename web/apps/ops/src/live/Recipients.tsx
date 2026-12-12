@@ -17,7 +17,7 @@ import {
 } from "./RegistryControls";
 import { Queue } from "./Remote";
 import { checkRecipients, ownerAllowed, supported } from "./recipient";
-import { titles, validBank, validObjectId, whole } from "./registry";
+import { directoryScope, titles, validBank, validObjectId, whole } from "./registry";
 import { authorized, writable } from "./transactions";
 
 const customers = { CUSTOMER: "客户" };
@@ -27,6 +27,7 @@ export function Recipients({ desk }: Props) {
   const access = desk.access;
   const [adding, open] = useState(false);
   const [draft, edit] = useState({
+    id: desk.target,
     ownerKind: desk.origin?.party ? "CUSTOMER" : "",
     party: desk.origin?.party ?? "",
     currency: "",
@@ -36,10 +37,7 @@ export function Recipients({ desk }: Props) {
   const [active, search] = useState({ filter: draft, version: 0 });
   const global = whole(access),
     administration = writable(access, "BENEFICIARY_READ", "RECIPIENT_MANAGE");
-  const available =
-    global ||
-    access.profile.grants.includes("OPS_ALL_PARTIES") ||
-    access.profile.accounts.some((row) => !row.internal);
+  const available = directoryScope(access, "recipients");
   if (adding)
     return (
       <section className="ops-detail registry-add">
@@ -68,19 +66,33 @@ export function Recipients({ desk }: Props) {
           if (valid) search({ filter: draft, version: active.version + 1 });
         }}
       >
-        <Select
-          label="归属"
-          value={draft.ownerKind}
-          options={global ? owners : customers}
-          blank="授权范围"
-          edit={(ownerKind) => edit({ ...draft, ownerKind, party: "" })}
-        />
-        {draft.ownerKind !== "OWN" && (
-          <Text
-            label="客户机构编号"
-            value={draft.party}
-            edit={(party) => edit({ ...draft, party })}
-          />
+        {draft.id && (
+          <button type="button" className="ops-secondary" onClick={() => desk.open("recipients")}>
+            清除限定编号 {draft.id}
+          </button>
+        )}
+        {desk.origin?.party ? (
+          <label>
+            客户机构编号
+            <input readOnly value={desk.origin.party} />
+          </label>
+        ) : (
+          <>
+            <Select
+              label="归属"
+              value={draft.ownerKind}
+              options={global ? owners : customers}
+              blank="授权范围"
+              edit={(ownerKind) => edit({ ...draft, ownerKind, party: "" })}
+            />
+            {draft.ownerKind !== "OWN" && (
+              <Text
+                label="客户机构编号"
+                value={draft.party}
+                edit={(party) => edit({ ...draft, party })}
+              />
+            )}
+          </>
         )}
         <Text
           label="币种"
@@ -126,8 +138,10 @@ export function Recipients({ desk }: Props) {
           {(data) => (
             <Stamp asOf={data.asOf}>
               <Items
+                manual={!!desk.origin?.party}
                 title="收款方"
                 initial={desk.target}
+                pin={desk.pin}
                 rows={data.items}
                 summary={(row) => (
                   <>
@@ -211,7 +225,7 @@ function Recipient({ desk, row, editable }: Props & { row: wire.Recipient; edita
 function AddRecipient({ desk, codes }: Props & { codes: readonly wire.Entry[] }) {
   const { access } = desk;
   const [ownerKind, choose] = useState<wire.Recipient["ownerKind"]>("CUSTOMER");
-  const [party, select] = useState(""),
+  const [party, select] = useState(desk.origin?.party ?? ""),
     [currency, switchTo] = useState(""),
     [channel, route] = useState("");
   const [id, identify] = useState(""),
@@ -276,38 +290,44 @@ function AddRecipient({ desk, codes }: Props & { codes: readonly wire.Entry[] })
         )
       }
     >
-      <Select
-        label="收款方归属"
-        value={ownerKind}
-        options={whole(access) ? owners : customers}
-        edit={(value) => {
-          choose(value);
-          select("");
-          clear();
-        }}
-      />
-      {ownerKind === "CUSTOMER" &&
-        (access.profile.grants.includes("OPS_ALL_PARTIES") ? (
-          <Text
-            label="客户机构编号"
-            value={party}
-            edit={(value) => {
-              select(value);
-              clear();
-            }}
-          />
-        ) : (
+      {desk.origin?.party ? (
+        <p>本次收款方归属　客户 {party}</p>
+      ) : (
+        <>
           <Select
-            label="客户机构"
-            value={party}
-            blank="选择授权机构"
-            options={parties}
+            label="收款方归属"
+            value={ownerKind}
+            options={whole(access) ? owners : customers}
             edit={(value) => {
-              select(value);
+              choose(value);
+              select("");
               clear();
             }}
           />
-        ))}
+          {ownerKind === "CUSTOMER" &&
+            (access.profile.grants.includes("OPS_ALL_PARTIES") ? (
+              <Text
+                label="客户机构编号"
+                value={party}
+                edit={(value) => {
+                  select(value);
+                  clear();
+                }}
+              />
+            ) : (
+              <Select
+                label="客户机构"
+                value={party}
+                blank="选择授权机构"
+                options={parties}
+                edit={(value) => {
+                  select(value);
+                  clear();
+                }}
+              />
+            ))}
+        </>
+      )}
       <Text label="收款方编号" value={id} edit={identify} />
       <Select
         label="收款币种"

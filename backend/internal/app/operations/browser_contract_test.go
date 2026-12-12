@@ -30,7 +30,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 	if err != nil || json.Unmarshal(extra, &examples) != nil {
 		t.Fatal("system fixtures")
 	}
-	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "journal-links", "reconboard"} {
+	for _, name := range []string{"registry", "registry-commands", "board-commands", "policyboard", "rule-details", "finance-commands", "books", "journal-links", "reconboard"} {
 		raw, e := os.ReadFile("../../../../web/test/fixtures/" + name + ".json")
 		if e != nil || json.Unmarshal(raw, &examples) != nil {
 			t.Fatal(name)
@@ -51,6 +51,9 @@ func TestOperationsBrowserContract(t *testing.T) {
 		delete(examples, k)
 	}
 	models := map[string]any{
+		"SCHEDULE":          &board.Page{Items: &[]board.Rule{}},
+		"RATING":            &board.Page{Items: &[]board.Rule{}},
+		"QUOTE_TEMPLATE":    &board.Page{Items: &[]board.Rule{}},
 		"missingObligation": &reconboard.Line{},
 		"difference":        &reconboard.Page{},
 		"full":              &reconboard.Page{},

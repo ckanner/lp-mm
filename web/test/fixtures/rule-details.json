@@ -1,0 +1,184 @@
+{
+  "QUOTE_TEMPLATE": {
+    "revision": "45170cadb72d0369712ab7d25a638bf57ab4a5a94243ab8d4c196b5d1fc95160",
+    "asOf": "2026-12-12T22:36:07.552764Z",
+    "items": [
+      {
+        "detail": {
+          "fingerprint": "1e935bf10fe4d82d844cb785b3354a48ca8f14bc4cc5ec5e43f4ab207ea1e61d",
+          "current": {
+            "value": "",
+            "tiers": [
+              {
+                "through": "0.05",
+                "extraBps": "0"
+              },
+              {
+                "through": "0.1",
+                "extraBps": "0"
+              },
+              {
+                "through": "0.2",
+                "extraBps": "0"
+              },
+              {
+                "through": "0.3",
+                "extraBps": "1.7"
+              },
+              {
+                "through": "0.4",
+                "extraBps": "2.5"
+              }
+            ]
+          },
+          "options": [
+            {
+              "value": "small",
+              "tiers": [
+                {
+                  "through": "0.02",
+                  "extraBps": "1"
+                }
+              ]
+            }
+          ]
+        },
+        "resourceId": "QUOTE_TEMPLATE-37c99d806da82730ae1c599e",
+        "section": "prices",
+        "kind": "QUOTE_TEMPLATE",
+        "name": "报价数量档模板",
+        "value": "",
+        "unit": "",
+        "source": "ops_resources",
+        "description": "报价数量档模板。保存前核对原值、新值和单位，提交后重新读取生效版本。",
+        "version": "1",
+        "actor": "reviewer",
+        "updatedAt": "2026-12-12T22:36:07.488106Z",
+        "sensitive": true,
+        "editable": true,
+        "options": ["small"],
+        "party": "client",
+        "subject": "client",
+        "pair": "BTC/USDT",
+        "venue": "",
+        "instrument": "",
+        "account": ""
+      }
+    ],
+    "nextCursor": ""
+  },
+  "RATING": {
+    "revision": "7c5c6e5e8474f67b7247a34d9b9345efc7215065e1693b76ddd20ac8e442e802",
+    "asOf": "2026-12-12T22:36:08.679910Z",
+    "items": [
+      {
+        "detail": {
+          "fingerprint": "564e745c683a31a4934db990c4ac8b534b5d3181b04e43c1ffaa31339756db0b",
+          "current": {
+            "multiplier": "4",
+            "value": "A"
+          },
+          "options": [
+            {
+              "multiplier": "1.5",
+              "value": "B"
+            },
+            {
+              "multiplier": "4",
+              "value": "A"
+            }
+          ]
+        },
+        "resourceId": "RATING-86507fb5ba90b52da7a4ebb7",
+        "section": "parties",
+        "kind": "RATING",
+        "name": "客户评级",
+        "value": "A",
+        "unit": "",
+        "source": "ops_resources",
+        "description": "客户评级。保存前核对原值、新值和单位，提交后重新读取生效版本。",
+        "version": "1",
+        "actor": "treasury",
+        "updatedAt": "2026-12-12T22:36:08.637572Z",
+        "sensitive": true,
+        "editable": true,
+        "options": ["B", "A"],
+        "party": "client",
+        "subject": "",
+        "pair": "",
+        "venue": "",
+        "instrument": "",
+        "account": ""
+      }
+    ],
+    "nextCursor": ""
+  },
+  "SCHEDULE": {
+    "revision": "83255d9d909c3c48f4fd0837e351fb558e25619461796c99c826864ce8ed9334",
+    "asOf": "2026-12-12T22:36:09.628342Z",
+    "items": [
+      {
+        "detail": {
+          "fingerprint": "4e176fe7c56c1f2cd29335cdebf790d28dc26d9acdf77e0cbdbc09c669a2d668",
+          "current": {
+            "value": "normal",
+            "zone": "UTC",
+            "always": true,
+            "sessions": [],
+            "pauses": [],
+            "maxLevels": 5
+          },
+          "options": [
+            {
+              "value": "pause",
+              "zone": "UTC",
+              "always": false,
+              "sessions": [
+                {
+                  "start": "2026-01-01T00:00:00.000000Z",
+                  "end": "2026-01-01T00:00:08.000000Z"
+                }
+              ],
+              "pauses": [
+                {
+                  "start": "2026-01-01T00:00:00.000123Z",
+                  "end": "2026-01-01T00:00:00.000456Z"
+                }
+              ],
+              "maxLevels": 17
+            },
+            {
+              "value": "normal",
+              "zone": "UTC",
+              "always": true,
+              "sessions": [],
+              "pauses": [],
+              "maxLevels": 5
+            }
+          ]
+        },
+        "resourceId": "SCHEDULE-2cad2826544ebf2f9057e646",
+        "section": "venues",
+        "kind": "SCHEDULE",
+        "name": "场所开放与暂停时段",
+        "value": "normal",
+        "unit": "模板",
+        "source": "ops_policy_versions",
+        "description": "场所开放与暂停时段。保存前核对原值、新值和单位，提交后重新读取生效版本。",
+        "version": "1",
+        "actor": "importer",
+        "updatedAt": "2026-12-12T22:36:09.602554Z",
+        "sensitive": true,
+        "editable": true,
+        "options": ["pause", "normal"],
+        "party": "",
+        "subject": "",
+        "pair": "",
+        "venue": "alpha",
+        "instrument": "BTC/USDT",
+        "account": "demo"
+      }
+    ],
+    "nextCursor": ""
+  }
+}

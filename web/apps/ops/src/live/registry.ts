@@ -72,6 +72,26 @@ export const titles = { ACTIVE: "启用", DISABLED: "停用" };
 export const dictionaryKey = (row: { kind: string; code: string }) => `${row.kind}:${row.code}`;
 export const ledgerKey = (row: { ledgerKey: string; currency: string }) =>
   `${row.ledgerKey}:${row.currency}`;
+// Codes may contain colons. Dictionary kind is the first part; ledger currency is the last.
+export function registryLocation(page: Directory, key: string) {
+  if (!key) return { id: "", kind: "", currency: "" };
+  if (page === "dictionaries") {
+    const colon = key.indexOf(":");
+    const kind = key.slice(0, colon),
+      id = key.slice(colon + 1);
+    requireShape(colon > 0 && Object.hasOwn(codes, kind) && wire.codePattern.test(id));
+    return { id, kind, currency: "" };
+  }
+  if (page === "accounts") {
+    const colon = key.lastIndexOf(":");
+    const id = key.slice(0, colon),
+      currency = key.slice(colon + 1);
+    requireShape(colon > 0 && validProof(id) && wire.assetPattern.test(currency));
+    return { id, kind: "", currency };
+  }
+  requireShape(validObjectId(key));
+  return { id: key, kind: "", currency: "" };
+}
 export function keyOf(command: Registration) {
   switch (command.page) {
     case "dictionaries":
@@ -85,6 +105,13 @@ export function keyOf(command: Registration) {
 export function whole(access: Access) {
   const list = access.profile.grants;
   return list.includes("OPS_ALL_ACCOUNTS") && list.includes("OPS_ALL_PARTIES");
+}
+export function directoryScope(access: Access, page: Directory | "recipients") {
+  if (page === "externals" || page === "dictionaries") return whole(access);
+  const customers =
+    access.profile.grants.includes("OPS_ALL_PARTIES") ||
+    access.profile.accounts.some((row) => !row.internal);
+  return customers && (page === "recipients" || access.profile.grants.includes("OPS_ALL_ACCOUNTS"));
 }
 export function partyAllowed(access: Access, party: string) {
   return (
@@ -325,6 +352,7 @@ export function verifyRegistration(body: string, page: Directory, command?: Regi
     row = receipt.audit;
   const bank = row.kind === "BANK_REVEAL";
   requireShape(row.section === page && (bank ? page === "externals" : row.kind === grants[page]));
+  registryLocation(page, row.resourceId);
   if (command) {
     requireShape(command.page === page && row.resourceId === keyOf(command) && bank === reveal);
     const revision = BigInt(command.input.expectedVersion);

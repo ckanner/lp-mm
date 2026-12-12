@@ -324,10 +324,10 @@ test.each([
   ["FIAT_BANK", "externals", "externals"],
   ["MISSING_SPREAD", "prices", "rules", "prices"],
   ["TIER_LIMIT", "prices", "rules", "prices"],
-  ["NO_ROUTE", "pairs", "pairs"],
+  ["NO_ROUTE", "pairs", "rules", "pairs"],
   ["POSITION_LIMIT", "risk", "rules", "risk"],
   ["VENUE_FEE", "settings", "rules", "venues"],
-  ["CUSTOMER_LIMIT", "parties", "parties"],
+  ["CUSTOMER_LIMIT", "parties", "rules", "parties"],
   ["DEPEG_THRESHOLD", "settings", "rules", "settings"],
   ["NO_RECIPIENT", "recipients", "recipients"],
   ["POSITION_BAND", "risk", "rules", "risk"],
@@ -357,7 +357,7 @@ test.each([
     id,
     expect.objectContaining({
       via: "checkup",
-      returnTarget: "ALL",
+      returnTarget: `ALL@${source?.id}`,
       ruleSection: category || undefined,
     }),
   );
@@ -401,7 +401,9 @@ test("按体检项进入规则分区，拒绝读取不回退旧目录，返回�
     if (calls.length === 1) return reply({ code: "FORBIDDEN", requestId: "Q-1" }, 403);
     return reply({
       ...board.rules,
-      items: board.rules.items.filter((row) => row.section === "risk"),
+      items: board.rules.items
+        .filter((row) => row.kind === "LONG_BAND")
+        .map((row) => ({ ...row, instrument: "EUR/USD", version: sample.settingsRevision })),
     });
   });
   render(<Operations access={access} />);
@@ -416,10 +418,14 @@ test("按体检项进入规则分区，拒绝读取不回退旧目录，返回�
   await user.click(button(/前往敞口和止损，持仓带/));
   expect(screen.getByText(/来自体检结果.*EUR\/USD/)).toBeVisible();
   expect(screen.getByLabelText("配置类别")).toHaveValue("risk");
-  await user.click(button(/多头持仓带/));
-  expect(screen.getByText(/当前参数只可查阅/)).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: /多头持仓带/ }));
+  expect(await screen.findByText(/当前参数只可查阅/)).toBeVisible();
   expect(screen.queryByLabelText("新值")).toBeNull();
-  expect(calls).toEqual(["/rules?section=settings&limit=50", "/rules?section=risk&limit=50"]);
+  expect(calls).toEqual([
+    "/rules?section=settings&limit=50",
+    "/rules?section=risk&limit=50",
+    `/rules?section=risk&id=${board.rules.items.find((row) => row.kind === "LONG_BAND")?.resourceId}&limit=50`,
+  ]);
   await user.click(button("返回体检结果"));
   expect(button("黄项")).toHaveAttribute("aria-pressed", "true");
   expect(access.request.mock.calls.every(([, options]) => options?.body === undefined)).toBe(true);
@@ -487,4 +493,30 @@ test("受控跳转传递原客户与外部户定位，配置向导只导航不�
   await user.click(button("前往体检结果"));
   expect(screen.getByText(/来自配置向导.*重新体检/)).toBeVisible();
   expect(access.request.mock.calls.every(([, options]) => options?.body === undefined)).toBe(true);
+});
+test("体检跨页往返按原诊断编号恢复，变更后重新定位不能借用旧页下标", async () => {
+  const ctx = desk(),
+    user = userEvent.setup();
+  const report = { ...green, complete: false, red: 26, items: many(26) };
+  ctx.access.request
+    .mockResolvedValueOnce(reply(report))
+    .mockResolvedValueOnce(reply(report))
+    .mockResolvedValueOnce(reply({ ...report, red: 1, items: many(1) }));
+  const view = render(<Checkup page="checkup" desk={ctx} />);
+  await screen.findByText("1–25 / 26");
+  await user.click(button("红项"));
+  await user.click(button("下一页"));
+  await user.click(button(/前往外部账户/));
+  const key = ctx.open.mock.calls[0]?.[2].returnTarget;
+  expect(key).toBe(`RED@${report.items[25]?.id}`);
+  view.unmount();
+  const next = render(<Checkup page="checkup" desk={{ ...ctx, target: key }} />);
+  expect(await screen.findByText("编号 R-25")).toBeVisible();
+  expect(button("红项")).toHaveAttribute("aria-pressed", "true");
+  expect(button(/前往外部账户/)).toHaveFocus();
+  next.unmount();
+  render(<Checkup page="checkup" desk={{ ...ctx, target: key }} />);
+  expect(await screen.findByText("编号 R-0")).toBeVisible();
+  expect(screen.queryByText("编号 R-25")).toBeNull();
+  expect(screen.getByText(/原体检项已变化/)).toBeVisible();
 });

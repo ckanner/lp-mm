@@ -1,7 +1,10 @@
 package policyboard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +16,7 @@ import (
 )
 
 func TestCommandIdentity(t *testing.T) {
-	c := Change{"op", "LONG_BAND-a", "1", "0", "1", "核实"}
+	c := Change{"op", "LONG_BAND-a", "1", "0", "1", "核实", ""}
 	halt := Halt{"h", "手动停发"}
 	resume := Resume{"r", "2", "proof", "恢复"}
 	restore := Restore{"s", "BTC/USDT", "4", "0", "审核"}
@@ -30,7 +33,7 @@ func TestCommandIdentity(t *testing.T) {
 	if first.Fingerprint() == other.Fingerprint() {
 		t.Fatal("old value not bound")
 	}
-	for _, x := range []Command{nil, &c, Change{}, Change{"op", "id", "1", "0", "0", "approve"}, Halt{"bad", "\r"}, Halt{"bad", "a\u200fb"}, Resume{}, Resume{"a", "0", "ok", "r"}, Restore{}, Restore{"s", "BTC/USDT", "1", "-1", "r"}} {
+	for _, x := range []Command{nil, &c, Change{}, Change{"op", "id", "1", "0", "0", "approve", ""}, Halt{"bad", "\r"}, Halt{"bad", "a\u200fb"}, Resume{}, Resume{"a", "0", "ok", "r"}, Restore{}, Restore{"s", "BTC/USDT", "1", "-1", "r"}} {
 		if _, e := Prepare("desk", x); e == nil {
 			t.Fatalf("accepted %T", x)
 		}
@@ -182,6 +185,28 @@ func TestResumeReference(t *testing.T) {
 		edit(&p)
 		if p.ValidReference() {
 			t.Fatal("invalid proof")
+		}
+	}
+}
+
+// The absent optional field must preserve the exact old intent digest, so
+// already committed requests keep replaying after the migration.
+func TestDetailCommandIdentity(t *testing.T) {
+	x := Change{OperationID: "op", ResourceID: "SCHEDULE-id", ExpectedVersion: "1", OldValue: "day", Value: "night", Reason: "verified"}
+	legacy, err := Prepare("desk", x)
+	prior := sha256.Sum256([]byte(`["desk","RULE_MANAGE",{"operationId":"op","resourceId":"SCHEDULE-id","expectedVersion":"1","oldValue":"day","value":"night","reason":"verified"}]`))
+	if err != nil || legacy.Fingerprint() != hex.EncodeToString(prior[:]) {
+		t.Fatal("historical fingerprint changed", legacy.Fingerprint(), err)
+	}
+	x.DetailFingerprint = strings.Repeat("a", 64)
+	v, e := Prepare("desk", x)
+	if e != nil || v.Fingerprint() == legacy.Fingerprint() {
+		t.Fatal("reviewed content not bound")
+	}
+	for _, invalid := range []string{strings.Repeat("0", 63), strings.Repeat("0", 65), strings.Repeat("A", 64), strings.Repeat("g", 64)} {
+		x.DetailFingerprint = invalid
+		if _, e = Prepare("desk", x); e == nil {
+			t.Fatal("invalid digest accepted")
 		}
 	}
 }

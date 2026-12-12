@@ -37,7 +37,11 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 		}
 		choices := []string{}
 		for _, v := range b.Profile.Choices[r.ResourceID] {
-			if len(r.Options) == 0 || slices.Contains(r.Options, v) {
+			// A signed name alone cannot introduce an unapproved template.
+			if o.calendar != nil && !o.calendar.Schedules[v].Enabled {
+				continue
+			}
+			if len(r.Options) == 0 && !namedChoice(r.Kind) || slices.Contains(r.Options, v) {
 				choices = append(choices, v)
 			}
 		}
@@ -123,7 +127,8 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 	for i := range p.Sources {
 		x := &p.Sources[i]
 		group("venues", x.Instrument, x.Venue, x.Account, boardAttribute{"SOURCE_ENABLED", "场所开关", "", &x.Enabled},
-			boardAttribute{"MARKET_TTL", "行情有效期", "ms", &x.TTLMS}, boardAttribute{"SCHEDULE", "场所开放与暂停时段", "模板", &x.Schedule})
+			boardAttribute{"MARKET_TTL", "行情有效期", "ms", &x.TTLMS})
+		add(boardOriginal{calendar: x}, board.Rule{Section: "venues", Kind: "SCHEDULE", Name: "场所开放与暂停时段", Instrument: x.Instrument, Venue: x.Venue, Account: x.Account, Unit: "模板", Source: "ops_policy_versions"}, &x.Schedule, true)
 		if x.FeeBasis == "PER_BASE" {
 			group("venues", x.Instrument, x.Venue, x.Account, boardAttribute{"FX_FEE", "每单位外汇手续费", "报价币", &x.FeePerBase})
 		} else {

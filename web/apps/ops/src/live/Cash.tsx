@@ -168,6 +168,7 @@ function Item({ desk, row, entries }: { desk: Desk; row: Event; entries: readonl
             desk.submit(
               {
                 kind: "reverse",
+                sourceId: row.id,
                 input: { reason, journalId: journal.id, expectedVersion: journal.version, proof },
               },
               operationId,

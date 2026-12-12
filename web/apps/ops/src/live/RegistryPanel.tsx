@@ -5,7 +5,16 @@ import { Dictionaries, NewDictionary } from "./Dictionaries";
 import { Externals, NewExternal } from "./Externals";
 import type { Desk } from "./navigation";
 import { ActiveCodes, CanEdit, Select, Text } from "./RegistryControls";
-import { codes, type Directory, grants, kinds, roles, titles, whole } from "./registry";
+import {
+  codes,
+  type Directory,
+  directoryScope,
+  grants,
+  kinds,
+  registryLocation,
+  roles,
+  titles,
+} from "./registry";
 import { writable } from "./transactions";
 import "./registry.css";
 
@@ -16,19 +25,15 @@ const dirs = {
 };
 export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
   const [draft, edit] = useState({
-    kind: "",
+    ...registryLocation(page, desk.target),
+    ...(desk.origin?.scope?.code === "FIAT_BANK" ? { kind: "BANK" } : {}),
     status: "",
     search: "",
-    id: desk.origin ? desk.target : "",
   });
   const [query, apply] = useState({ filters: draft, version: 0 });
   const [adding, show] = useState(false);
   const { label, component: List, options } = dirs[page];
-  const active =
-    whole(desk.access) ||
-    (page === "accounts" &&
-      desk.access.profile.grants.includes("OPS_ALL_ACCOUNTS") &&
-      desk.access.profile.accounts.some((row) => !row.internal));
+  const active = directoryScope(desk.access, page);
   const mayWrite = writable(desk.access, "REGISTRY_READ", grants[page]) && active;
   if (adding)
     return (
@@ -70,7 +75,7 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
           <button
             className="ops-secondary"
             type="button"
-            onClick={() => edit({ ...draft, id: "" })}
+            onClick={() => edit({ ...draft, ...registryLocation(page, "") })}
           >
             清除限定编号 {draft.id}
           </button>
@@ -107,7 +112,11 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
         </CanEdit>
       </form>
       {query.filters === draft ? (
-        <List key={query.version} desk={desk} filter={filter} />
+        <List
+          key={query.version}
+          desk={draft.id ? desk : { ...desk, target: "", pin: undefined }}
+          filter={filter}
+        />
       ) : (
         <p role="status">
           {valid ? "条件已更改，请查询目录。" : "请核对编号或名称，不能含银行账号。"}

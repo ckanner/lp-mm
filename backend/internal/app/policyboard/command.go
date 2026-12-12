@@ -23,12 +23,13 @@ var ErrInvalid = errors.New("invalid policy board command")
 
 type Command interface{ CommandID() string }
 type Change struct {
-	OperationID     string `json:"operationId"`
-	ResourceID      string `json:"resourceId"`
-	ExpectedVersion string `json:"expectedVersion"`
-	OldValue        string `json:"oldValue"`
-	Value           string `json:"value"`
-	Reason          string `json:"reason"`
+	OperationID       string `json:"operationId"`
+	ResourceID        string `json:"resourceId"`
+	ExpectedVersion   string `json:"expectedVersion"`
+	OldValue          string `json:"oldValue"`
+	Value             string `json:"value"`
+	Reason            string `json:"reason"`
+	DetailFingerprint string `json:"detailFingerprint,omitempty"`
 }
 type Halt struct {
 	OperationID string `json:"operationId"`
@@ -92,7 +93,8 @@ func Prepare(entity string, c Command) (Prepared, error) {
 	switch x := c.(type) {
 	case Change:
 		p.action, p.reason, p.expected = "RULE_MANAGE", x.Reason, version(x.ExpectedVersion)
-		if !orders.ValidID(x.ResourceID) || !text(x.Value) || x.OldValue != "" && !text(x.OldValue) || x.OldValue == x.Value {
+		if !orders.ValidID(x.ResourceID) || !text(x.Value) || x.OldValue != "" && !text(x.OldValue) || x.OldValue == x.Value ||
+			!x.validDetailProof() {
 			return Prepared{}, ErrInvalid
 		}
 	case Halt:

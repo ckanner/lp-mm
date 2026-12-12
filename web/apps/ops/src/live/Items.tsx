@@ -41,22 +41,45 @@ export function validProof(value: string) {
     return false;
   }
 }
-export function Items<Row extends { id: string }>({
+export function MissingTarget({ id }: { id: string }) {
+  return (
+    <p className="ops-notice" data-warn="true" role="status">
+      本页未包含原操作对象 {id}，请翻页查找或人工核实编号和授权。
+    </p>
+  );
+}
+export type Pin = { id: string; version: string };
+// A receipt's audit.version belongs to that resource only, not the configuration page.
+export function requireCurrent(
+  rows: readonly { resourceId: string; version: string }[],
+  pin?: Pin,
+) {
+  if (pin)
+    requireShape(
+      rows.every((row) => row.resourceId !== pin.id || BigInt(row.version) >= BigInt(pin.version)),
+    );
+}
+export function Items<Row extends { id: string; version?: string }>({
   rows,
   title,
   initial = "",
+  pin,
+  manual = false,
   summary,
   children,
 }: {
   rows: readonly Row[];
   title: string;
   initial?: string;
+  pin?: Pin | undefined;
+  manual?: boolean;
   summary: (row: Row) => ReactNode;
   children: (row: Row) => ReactNode;
 }) {
   const [id, select] = useState(initial);
-  const item = rows.find((row) => row.id === id) ?? rows[0];
-  if (!item) return <p className="ops-detail">暂无可见的{title}。</p>;
+  const item = id ? rows.find((row) => row.id === id) : manual ? undefined : rows[0];
+  if (!rows.length)
+    return id ? <MissingTarget id={id} /> : <p className="ops-detail">暂无可见的{title}。</p>;
   return (
     <div className="ops-grid">
       <section className="ops-directory" aria-label={title}>
@@ -75,9 +98,23 @@ export function Items<Row extends { id: string }>({
           </button>
         ))}
       </section>
-      <section className="ops-detail" aria-label={`${title}详情`} key={item.id}>
-        {children(item)}
-      </section>
+      {!item ? (
+        id ? (
+          <MissingTarget id={id} />
+        ) : (
+          <p className="ops-detail" role="status">
+            请核实完整编号后，选择需查看的对象。
+          </p>
+        )
+      ) : pin?.id === item.id && BigInt(item.version ?? "0") < BigInt(pin.version) ? (
+        <p className="ops-notice" role="alert">
+          读取版本早于回执，请重新核实原操作对象 {item.id}。
+        </p>
+      ) : (
+        <section className="ops-detail" aria-label={`${title}详情`} key={item.id}>
+          {children(item)}
+        </section>
+      )}
     </div>
   );
 }

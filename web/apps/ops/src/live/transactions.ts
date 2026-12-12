@@ -18,7 +18,7 @@ import {
   verifyCorrection,
   verifyExport,
 } from "./bookActions";
-import { exact } from "./Items";
+import { exact, type Pin } from "./Items";
 import { canRegister, type Payment } from "./movements";
 import {
   approved,
@@ -29,10 +29,16 @@ import {
   verifyDisclosure,
   verifyMovement,
 } from "./movementWrites";
-import { type PolicyCommand, preparePolicy, rulePermission, verifyPolicy } from "./policy";
+import { lead, type PolicyCommand, preparePolicy, rulePermission, verifyPolicy } from "./policy";
 import { type RecipientCommand, recipientDispatch, verifyRecipient } from "./recipient";
 import { type ReconAction, reconAction, verifyRecon } from "./reconWrites";
-import { type Registration, registration, verifyRegistration } from "./registry";
+import {
+  directoryScope,
+  grants,
+  type Registration,
+  registration,
+  verifyRegistration,
+} from "./registry";
 
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
 export type StaffMember = ReturnType<typeof wire.staffMember>;
@@ -48,7 +54,7 @@ export type Command =
   | { kind: "change"; section: Section; input: Input<typeof wire.change> }
   | RegistrationRequest
   | DisclosureRequest
-  | { kind: "reverse"; input: Input<typeof wire.reversal> }
+  | { kind: "reverse"; sourceId: string; input: Input<typeof wire.reversal> }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; input: Input<typeof wire.review> }
   | { kind: "allocate"; sourceAccount: string; input: Input<typeof wire.allocation> };
@@ -69,6 +75,7 @@ export type Outcome =
       payment?: Payment;
       controlVersion?: string;
       resource?: string;
+      pin?: Pin;
       download?: Download;
     };
 
@@ -151,6 +158,7 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
         body: JSON.stringify(wire.userChange(payload)),
       };
     case "change":
+      wire.requireShape(!/^(?:RATING|QUOTE_TEMPLATE|SCHEDULE)-/.test(command.input.resourceId));
       return {
         page: command.section,
         path: "/configuration/changes",
@@ -316,8 +324,11 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
       wire.requireShape(row.actor === principal && row.operationId === operationId);
       if (page === "cash-reversal") wire.requireShape(!!row.reverses);
       wire.requireShape(label(row.proof) && label(row.reason));
-      if (command?.kind === "reverse") wire.requireShape(row.reverses === command.input.journalId);
-      return result;
+      if (command?.kind === "reverse")
+        wire.requireShape(
+          row.reverses === command.input.journalId && row.source === command.sourceId,
+        );
+      return { ...result, cashSource: row.source };
     }
     case "differences": {
       const result = wire.read(wire.followed, body),
@@ -374,6 +385,36 @@ const refusals = new Map<string, string>([
 
 export function canInspect(access: Access, pointer: Pointer) {
   switch (pointer.page) {
+    case "staff":
+      return writable(access, "STAFF_READ", "STAFF_ADMIN");
+    case "users":
+      return managed(access).length > 0;
+    case "dictionaries":
+    case "accounts":
+      return (
+        directoryScope(access, pointer.page) &&
+        writable(access, "REGISTRY_READ", grants[pointer.page])
+      );
+    case "externals":
+      return (
+        directoryScope(access, pointer.page) &&
+        (writable(access, "REGISTRY_READ", "EXTERNAL_MANAGE") ||
+          writable(access, "REGISTRY_READ", "BANK_REVEAL"))
+      );
+    case "recipients":
+      return (
+        directoryScope(access, pointer.page) &&
+        writable(access, "BENEFICIARY_READ", "RECIPIENT_MANAGE")
+      );
+    case "settings":
+    case "parties":
+    case "prices":
+    case "pairs":
+    case "risk":
+    case "positions":
+      return lead(access, "RULE_MANAGE");
+    case "rules":
+      return ["RESUME_SENDING", "RESUME_RISK", "RULE_MANAGE"].some((grant) => lead(access, grant));
     case "differences":
       return writable(access, "RECON_READ", "RECON_FOLLOWUP");
     case "review":
@@ -423,11 +464,37 @@ export function transactions(
           result.resource = receipt.audit.resourceId;
           if (receipt.settlementNote) result.message += `。${receipt.settlementNote}`;
         }
+        if (pointer.page === "externals")
+          wire.requireShape(writable(access, "REGISTRY_READ", receipt.audit.kind));
+        if (
+          ["staff", "users", "dictionaries", "externals", "accounts", "recipients"].includes(
+            pointer.page,
+          )
+        ) {
+          result.resource = receipt.audit.resourceId;
+          result.pin = { id: receipt.audit.resourceId, version: receipt.audit.version };
+        }
+        if ("cashSource" in receipt) result.resource = wire.ref(receipt.cashSource);
         if (pointer.page === "movements") result.resource = pointer.operationId;
         if (pointer.page === "payee")
           result.message = "已核实查阅记录。只有首次响应可以查看收款账号，请重新核对后申请查看。";
         if (pointer.page === "reconboard")
           result.resource = receipt.audit.resourceId.replace(/^[KD]-(\d+)-\d+$/, "B-$1");
+        if (
+          ["settings", "prices", "pairs", "risk", "parties", "positions"].includes(pointer.page)
+        ) {
+          wire.requireShape(rulePermission(access, receipt.audit.resourceId));
+          result.resource = receipt.audit.resourceId;
+          result.pin = { id: result.resource, version: receipt.audit.version };
+        }
+        if (pointer.page === "rules") {
+          const { kind, resourceId } = receipt.audit;
+          result.pin = { id: resourceId, version: receipt.audit.version };
+          wire.requireShape(
+            lead(access, kind) &&
+              (kind === "RESUME_SENDING" || access.profile.grants.includes(resourceId)),
+          );
+        }
         if (["rules", "journals", "balances", "review", "differences"].includes(pointer.page))
           result.resource = receipt.audit.resourceId;
         if ("download" in receipt) {

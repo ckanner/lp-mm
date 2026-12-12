@@ -1,9 +1,9 @@
 import * as w from "@lpmm/contracts/policyboard";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Interlock } from "./Emergency";
-import { validProof } from "./Items";
+import { requireCurrent, validProof } from "./Items";
 import { type Desk, ruleSections as sections } from "./navigation";
 import {
   checkPairs,
@@ -15,7 +15,9 @@ import {
   type Rule,
   rulePermission,
 } from "./policy";
-import { Confirm, Queue } from "./Remote";
+import { Confirm, Queue, Remote } from "./Remote";
+import { validObjectId } from "./registry";
+import { locate, type Target, verifySelected } from "./ruleTargets";
 import "./policy.css";
 
 type Props = { desk: Desk; page: "rules" | "activePairs" | "venues" };
@@ -51,6 +53,7 @@ export function PolicyBoard({ desk, page }: Props) {
   const [section, choose] = useState<string>(desk.origin?.ruleSection ?? ""),
     [id, select] = useState(desk.target),
     [epoch, bump] = useState(0);
+  const target = desk.origin?.scope;
   const { blocked, minimum } = useContext(Interlock);
   const filter: Record<string, string> = {};
   if (section) filter.section = section;
@@ -62,6 +65,7 @@ export function PolicyBoard({ desk, page }: Props) {
           <label>
             配置类别
             <select
+              disabled={!!target}
               value={section}
               onChange={(e) => {
                 select("");
@@ -90,19 +94,24 @@ export function PolicyBoard({ desk, page }: Props) {
         <p role="alert">停发状态待核实，已暂停显示开关、报价和接单状态。</p>
       ) : (
         <div key={JSON.stringify([epoch, id, section, minimum])}>
-          {page === "rules" ? (
+          {target ? (
+            <Located desk={desk} section={section} minimum={minimum} target={target} />
+          ) : page === "rules" ? (
             <Queue
               access={desk.access}
               path="/rules"
               filter={filter}
               limit={50}
               decode={w.rules}
-              check={(data) => checkRules(data, filter, minimum)}
+              check={(data) => {
+                checkRules(data, filter, minimum);
+                requireCurrent(data.items, desk.pin);
+              }}
             >
               {(data) => (
                 <>
                   <Stamp snapshot={data} />
-                  <RuleTable desk={desk} rows={data.items} />
+                  <RuleTable desk={desk} rows={data.items} after={data.asOf} />
                 </>
               )}
             </Queue>
@@ -118,7 +127,7 @@ export function PolicyBoard({ desk, page }: Props) {
               {(data) => (
                 <>
                   <Stamp snapshot={data} />
-                  <ActivePairs rows={data.items} desk={desk} />
+                  <ActivePairs rows={data.items} desk={desk} asOf={data.asOf} />
                 </>
               )}
             </Queue>
@@ -134,7 +143,7 @@ export function PolicyBoard({ desk, page }: Props) {
               {(data) => (
                 <>
                   <Stamp snapshot={data} />
-                  <Venues rows={data.items} desk={desk} />
+                  <Venues rows={data.items} desk={desk} asOf={data.asOf} />
                 </>
               )}
             </Queue>
@@ -145,7 +154,11 @@ export function PolicyBoard({ desk, page }: Props) {
   );
 }
 type Rows<T> = { desk: Desk; rows: readonly T[] };
-function RuleTable({ rows, desk }: Rows<Rule>) {
+function recheck(desk: Desk, row: Rule) {
+  return !!desk.origin?.scope || (w.needsDetail(row.kind) && !row.detail);
+}
+function RuleTable({ rows, desk, after }: Rows<Rule> & { after: string }) {
+  const { minimum } = useContext(Interlock);
   const { at } = useBusinessTime(),
     [id, select] = useState("");
   if (!rows.length) return <p className="ops-detail">当前条件下暂无配置。</p>;
@@ -182,43 +195,146 @@ function RuleTable({ rows, desk }: Rows<Rule>) {
               </span>
               <span>{current ? "收起" : "核对"}</span>
             </button>
-            {current && <RuleDetail desk={desk} row={row} />}
+            {current &&
+              (recheck(desk, row) ? (
+                <Remote
+                  access={desk.access}
+                  path="/rules"
+                  query={new URLSearchParams({
+                    section: row.section,
+                    id: row.resourceId,
+                    limit: "50",
+                  }).toString()}
+                  decode={(input) => verifySelected(w.rules(input), row, after, minimum)}
+                >
+                  {(page) => (
+                    <>
+                      <Stamp snapshot={page} />
+                      <RuleDetail desk={desk} row={page.selected} asOf={page.asOf} />
+                    </>
+                  )}
+                </Remote>
+              ) : (
+                <RuleDetail desk={desk} row={row} />
+              ))}
           </article>
         );
       })}
     </section>
   );
 }
-function RuleDetail({ desk, row }: { desk: Desk; row: Rule }) {
+type ReviewFact = [string, string];
+
+function selectionFacts(
+  label: string,
+  option: w.Selection | undefined,
+  { at, zone }: ReturnType<typeof useBusinessTime>,
+  pair: string,
+): ReviewFact[] {
+  if (!option) return [];
+  if ("multiplier" in option) return [[`${label}预存倍率`, `${option.multiplier} 倍`]];
+  if ("tiers" in option)
+    return option.tiers.map((tier, index) => [
+      `${label}第 ${index + 1} 档`,
+      `数量至 ${tier.through} ${pair.split("/")[0]} · 附加 ${tier.extraBps} 基点`,
+    ]);
+  // Repeated local clock readings in the autumn can denote different instants.
+  const offset = new Intl.DateTimeFormat("en-GB", { timeZone: zone, timeZoneName: "longOffset" });
+  function boundary(stamp: string) {
+    const label = instant(at, stamp);
+    if (zone === "UTC") return label;
+    const suffix = offset
+      .formatToParts(new Date(stamp))
+      .filter((part) => part.type === "timeZoneName")
+      .map((part) => part.value)
+      .join("");
+    return `${label} (${suffix})`;
+  }
+  const hours: ReviewFact[] = [
+    [`${label}盘口深度`, `${option.maxLevels} 档`],
+    [`${label}开放规则`, option.always ? "全天开放，扣除暂停时段" : "仅在开放时段内交易"],
+    [`${label}时段边界`, "含开始时点，不含结束时点。暂停优先。"],
+  ];
+  for (const [kind, rows] of [
+    ["开放", option.sessions],
+    ["暂停", option.pauses],
+  ] as const) {
+    for (const [index, period] of rows.entries()) {
+      hours.push([
+        `${label}${kind} ${index + 1}`,
+        `${boundary(period.start)} 至 ${boundary(period.end)}`,
+      ]);
+    }
+  }
+  if (!option.pauses.length) hours.push([`${label}暂停`, "无暂停时段"]);
+  return hours;
+}
+
+function RuleDetail({ desk, row, asOf }: { desk: Desk; row: Rule; asOf?: string }) {
   const [value, pick] = useState(""),
     [proof, enter] = useState("");
+  const clock = useBusinessTime();
+  const selected = row.detail?.options.find((option) => value === option.value);
+  const current = selectionFacts("当前", row.detail?.current, clock, row.pair);
+  const proposed = selectionFacts("拟用", selected, clock, row.pair);
   const control = row.kind === "HALT" || row.kind === "RESUME_RISK";
   const resume = row.kind === "HALT";
-  const facts: [string, string][] = [
+  const permitted = control
+    ? enabledControl(desk.access, row)
+    : desk.origin?.scope?.code !== "STALE_SPEC" &&
+      row.editable &&
+      rulePermission(desk.access, row.resourceId);
+  const facts: ReviewFact[] = [
     ["资源编号", row.resourceId],
+    ["来源", row.source],
+    ["配置类型", `${sections[row.section]} · ${row.kind}`],
     ["原版本", row.version],
     ["当前值", displayValue(row, row.value)],
     ["适用范围", scope(row)],
+    ...current,
   ];
   if (row.positionVersion !== undefined) facts.push(["仓位版本", row.positionVersion]);
+  const overview = <Facts values={facts} />;
   return (
     <section className="ops-detail policy-detail" aria-label="配置核对">
       <p>{row.description}</p>
-      <Facts
-        values={[
-          ...facts,
-          ["来源", row.source],
-          ["配置类型", `${sections[row.section]} · ${row.kind}`],
-        ]}
-      />
+      {!permitted && overview}
+      {row.kind === "RATING" && (
+        <p className="ops-muted">预存倍率受额度上限约束。调低后原有占用继续保留。</p>
+      )}
+      {asOf && row.kind === "VENUE_ENABLED" && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() =>
+            desk.open("rules", "", {
+              via: "rules",
+              previous: desk.origin,
+              label: scope(row),
+              returnTarget: "",
+              ruleSection: "venues",
+              scope: {
+                code: "SOURCE",
+                asOf,
+                venue: row.venue,
+                instrument: row.instrument,
+                settingsRevision: row.version,
+              },
+            })
+          }
+        >
+          核对此通道的场所源和时段
+        </button>
+      )}
       {row.kind === "FIAT_ENABLED" && (
         <p className="ops-notice" data-warn="true">
           开通前须按 PAIR-07 核实收付款账户、报价腿、额度和对冲条件。
         </p>
       )}
       {control ? (
-        enabledControl(desk.access, row) ? (
+        permitted ? (
           <Confirm
+            overview={overview}
             title={resume ? "恢复发送" : "恢复持仓带"}
             facts={[
               ...facts,
@@ -252,12 +368,13 @@ function RuleDetail({ desk, row }: { desk: Desk; row: Rule }) {
         ) : (
           <p className="ops-muted">此状态仅供核实，当前无可用的恢复操作。</p>
         )
-      ) : row.editable && rulePermission(desk.access, row.resourceId) ? (
+      ) : permitted ? (
         <Confirm
+          overview={overview}
           title="参数变更"
           canSubmit={maySet(desk.access, row, value)}
           evidenceScope={value}
-          facts={[...facts, ["拟改为", displayValue(row, value)]]}
+          facts={[...facts, ["拟改为", displayValue(row, value)], ...proposed]}
           commit={(reason, operationId) =>
             desk.submit({ kind: "rule", row, input: { reason, value } }, operationId)
           }
@@ -275,6 +392,7 @@ function RuleDetail({ desk, row }: { desk: Desk; row: Rule }) {
               ))}
             </select>
           </label>
+          {!!proposed.length && <Facts values={proposed} />}
           <p className="ops-muted">
             只可选已批准的值。保存后按新版本重新读取，版本冲突请重新核对。
           </p>
@@ -285,7 +403,11 @@ function RuleDetail({ desk, row }: { desk: Desk; row: Rule }) {
     </section>
   );
 }
-function ActivePairs({ rows, desk }: Rows<ReturnType<typeof w.activePairs>["items"][number]>) {
+function ActivePairs({
+  rows,
+  desk,
+  asOf,
+}: Rows<ReturnType<typeof w.activePairs>["items"][number]> & { asOf: string }) {
   if (!rows.length) return <p className="ops-detail">暂无启用的客户币对。</p>;
   return (
     <section className="policy-cards" aria-label="客户币对状态">
@@ -302,6 +424,11 @@ function ActivePairs({ rows, desk }: Rows<ReturnType<typeof w.activePairs>["item
               ["有效报价", row.quoting ? "仍有余量" : "暂无可用余量"],
             ]}
           />
+          {desk.origin?.scope && (
+            <p className="ops-muted">
+              先核对受阻腿的客户通道和场所源。币对开关会影响该客户的整个币对。
+            </p>
+          )}
           {row.legs.map((leg) => (
             <p key={leg.instrument}>
               <b>{leg.instrument}</b>
@@ -311,14 +438,49 @@ function ActivePairs({ rows, desk }: Rows<ReturnType<typeof w.activePairs>["item
               )}
               {"　"}
               <span data-warn={leg.blocked}>{leg.blocked ? "受阻" : "可用"}</span>
+              {(!desk.origin?.scope || desk.origin.scope.instrument === leg.instrument) && (
+                <button
+                  type="button"
+                  className="ops-secondary"
+                  onClick={() =>
+                    desk.open("rules", "", {
+                      via: "activePairs",
+                      previous: desk.origin,
+                      label: `${row.party} · ${row.subject} · ${row.pair} · ${leg.instrument}`,
+                      returnTarget: "",
+                      ruleSection: "settings",
+                      scope: {
+                        code: "CHANNEL",
+                        party: row.party,
+                        subject: row.subject,
+                        pair: row.pair,
+                        instrument: leg.instrument,
+                        asOf,
+                        settingsRevision: desk.origin?.scope?.settingsRevision,
+                      },
+                    })
+                  }
+                >
+                  核对 {leg.instrument} 通道
+                </button>
+              )}
             </p>
           ))}
           <button
             className="ops-secondary"
             type="button"
             onClick={() =>
-              desk.open("pairs", "", {
+              desk.open("rules", "", {
                 via: "activePairs",
+                previous: desk.origin,
+                ruleSection: "pairs",
+                scope: {
+                  code: "NO_ROUTE",
+                  party: row.party,
+                  pair: row.pair,
+                  asOf,
+                  settingsRevision: desk.origin?.scope?.settingsRevision,
+                },
                 label: `${row.party}　·　${row.subject}　·　${row.pair}`,
                 returnTarget: "",
               })
@@ -331,7 +493,11 @@ function ActivePairs({ rows, desk }: Rows<ReturnType<typeof w.activePairs>["item
     </section>
   );
 }
-function Venues({ rows, desk }: Rows<ReturnType<typeof w.venues>["items"][number]>) {
+function Venues({
+  rows,
+  desk,
+  asOf,
+}: Rows<ReturnType<typeof w.venues>["items"][number]> & { asOf: string }) {
   const { at } = useBusinessTime();
   if (!rows.length) return <p className="ops-detail">暂无接单场所账户。</p>;
   return (
@@ -353,21 +519,89 @@ function Venues({ rows, desk }: Rows<ReturnType<typeof w.venues>["items"][number
           <p className="ops-muted">
             仅显示账户有效期内留存的场所行情和本账户已确认的通信。缺少记录时请核对采集来源，当前连接请查看系统健康。
           </p>
-          <button
-            className="ops-secondary"
-            type="button"
-            onClick={() =>
-              desk.open("externals", row.externalId, {
-                via: "venues",
-                label: `${row.venue}　·　${row.account}`,
-                returnTarget: "",
-              })
-            }
-          >
-            核对外部账户 {row.externalId}
-          </button>
+          {validObjectId(row.externalId) ? (
+            <button
+              className="ops-secondary"
+              type="button"
+              onClick={() =>
+                desk.open("externals", row.externalId, {
+                  venueRef: {
+                    externalId: row.externalId,
+                    venue: row.venue,
+                    account: row.account,
+                    kind: row.kind,
+                    version: row.version,
+                    asOf,
+                  },
+                  via: "venues",
+                  label: `${row.venue}　·　${row.account}`,
+                  returnTarget: "",
+                })
+              }
+            >
+              核对外部账户 {row.externalId}
+            </button>
+          ) : (
+            <p className="ops-notice">外部账户编号不可定位，请人工核实归属。</p>
+          )}
         </article>
       ))}
     </section>
+  );
+}
+function Located({
+  desk,
+  target,
+  section,
+  minimum,
+}: {
+  desk: Desk;
+  target: Target;
+  section: string;
+  minimum: string;
+}) {
+  const [state, update] = useState<"failed" | Awaited<ReturnType<typeof locate>>>();
+  useEffect(() => {
+    const task = new AbortController();
+    locate(desk.access, task.signal, target, section, minimum)
+      .then((data) => {
+        task.signal.throwIfAborted();
+        update(data);
+      })
+      .catch(() => {
+        if (!task.signal.aborted) update("failed");
+      });
+    return () => task.abort();
+  }, [desk.access, target, section, minimum]);
+  if (!state) return <p role="status">正在核对原对象和授权范围…</p>;
+  if (state === "failed")
+    return (
+      <p className="ops-notice" data-warn="true" role="alert">
+        未能确认相同版本，请核对权限及配置，返回重新体检或读取。范围过大时请人工核实。
+      </p>
+    );
+  return (
+    <>
+      <Stamp snapshot={state} />
+      {target.code === "STALE_SPEC" && (
+        <p className="ops-notice" data-warn="true">
+          请联系场所维护人员核实并更新可信规格。以下行情有效期只供核对，调整它无法刷新规格。
+        </p>
+      )}
+      {target.code === "SOURCE" && (
+        <p className="ops-notice">
+          仅按场所和标的列出场所源。请另核实场所账户，不能凭库存账户推断归属。
+        </p>
+      )}
+      {!state.items.length ? (
+        <p className="ops-notice" data-warn="true" role="status">
+          未找到与原对象精确匹配的可见记录。请返回核实配置、主体和权限，必要时转人工处理。
+        </p>
+      ) : state.page === "activePairs" ? (
+        <ActivePairs rows={state.items} desk={desk} asOf={state.asOf} />
+      ) : (
+        <RuleTable desk={desk} rows={state.items} after={state.asOf} />
+      )}
+    </>
   );
 }

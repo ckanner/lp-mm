@@ -266,3 +266,19 @@ func stringValue(t *testing.T, raw []byte, k string) string {
 	}
 	return x[k]
 }
+
+func TestRuleProofPresence(t *testing.T) {
+	const change = `{"operationId":"test","expectedVersion":"1","resourceId":"SHORT_BAND-7e9edfce6d6da5bef4d61381","oldValue":"0","value":"0.1","reason":"checked"`
+	if _, err := opsBody("RuleChange", []byte(change+"}"), "", ""); err != nil {
+		t.Fatal("pre-upgrade receipt cannot be replayed", err)
+	}
+	for _, proof := range []string{`""`, "null", "[]", "0"} {
+		if _, err := opsBody("RuleChange", []byte(change+`,"detailFingerprint":`+proof+"}"), "", ""); err != id.ErrInvalid {
+			t.Errorf("accepted explicit proof %s", proof)
+		}
+	}
+	approved := strings.Replace(change, "SHORT_BAND-", "RATING-", 1)
+	if _, err := opsBody("RuleChange", []byte(approved+`,"detailFingerprint":"`+strings.Repeat("f", 64)+`"}`), "", ""); err != nil {
+		t.Fatal("approved proof", err)
+	}
+}

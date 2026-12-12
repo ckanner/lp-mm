@@ -110,7 +110,7 @@ function Workspace({ access }: { access: Access }) {
       select(
         outcome.kind === "unknown"
           ? undefined
-          : destination(routes, outcome.pointer, command, outcome.resource),
+          : destination(routes, outcome.pointer, command, outcome.resource, outcome.pin),
       );
       if (outcome.kind === "saved" && outcome.download) {
         try {
@@ -248,6 +248,7 @@ function Workspace({ access }: { access: Access }) {
                   active={active}
                   submit={run}
                   target={selection?.target ?? ""}
+                  pin={selection?.pin}
                   origin={selection?.origin}
                   payment={selection?.payment}
                   routes={routes}
@@ -267,6 +268,7 @@ function Page({
   active,
   submit,
   target,
+  pin,
   origin,
   payment,
   routes,
@@ -276,6 +278,7 @@ function Page({
   active: Place;
   submit: (command: Command, id: string) => void;
   target: string;
+  pin: View["pin"];
   payment: Payment | undefined;
   routes: Place[];
   origin: Origin | undefined;
@@ -302,18 +305,19 @@ function Page({
           <button
             className="ops-secondary"
             type="button"
-            onClick={() => open(origin.via, origin.returnTarget)}
+            onClick={() => open(origin.via, origin.returnTarget, origin.previous)}
           >
             返回{pages[origin.via].label}
           </button>
         </aside>
       )}
       <Workbench
-        key={JSON.stringify([id, target, origin, payment?.request.operationId])}
+        key={JSON.stringify([id, target, pin, origin, payment?.request.operationId])}
         active={active}
         desk={{
           access,
           target,
+          pin,
           payment,
           submit,
           origin,

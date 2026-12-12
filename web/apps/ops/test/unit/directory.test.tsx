@@ -362,7 +362,7 @@ test("查阅原号仅限一次，切窗、打印、离开和到期销毁，自�
     .mockImplementationOnce(async (_, opts) =>
       reply(first(JSON.parse(opts?.body ?? "{}").operationId)),
     )
-    .mockResolvedValueOnce(reply(fixture.externals));
+    .mockResolvedValueOnce(reply({ ...fixture.externals, items: [bank] }));
   render(<Operations access={client} />);
   await screen.findByText(/目录快照/);
   click("外部账户");
@@ -493,7 +493,7 @@ test("揭示在途切离或隐藏后，不因重获焦点展示迟到的原号�
             finish = () => resolve(reply(first(JSON.parse(opts?.body ?? "{}").operationId)));
           }),
       )
-      .mockResolvedValueOnce(reply(fixture.externals));
+      .mockResolvedValueOnce(reply({ ...fixture.externals, items: [bank] }));
     const view = render(<Operations access={client} />);
     await screen.findByText(/目录快照/);
     click("外部账户");

@@ -70,7 +70,15 @@ func TestBoardSwitchAccess(t *testing.T) {
 func boardChange(t *testing.T, b boardFrame, s ops.Operator, kind, value string) board.Change {
 	t.Helper()
 	v := lookupRule(t, b, s, kind)
-	return board.Change{OperationID: "local", ResourceID: v.ResourceID, ExpectedVersion: v.Version, OldValue: v.Value, Value: value, Reason: "checked"}
+	x := board.Change{OperationID: "local", ResourceID: v.ResourceID, ExpectedVersion: v.Version, OldValue: v.Value, Value: value, Reason: "checked"}
+	rows, e := b.rows(s, ops.Query{Resource: "rules", ID: v.ResourceID})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if d := rows.([]board.Rule)[0].Detail; d != nil {
+		x.DetailFingerprint = d.Fingerprint
+	}
+	return x
 }
 func TestBoardWriteVersionAndPrivileges(t *testing.T) {
 	b, s := frameFixture(t)
@@ -125,9 +133,16 @@ func TestBoardTradingEdits(t *testing.T) {
 	b.Profile.Sources[0].Enabled = "false"
 	c := boardChange(t, b, s, "VENUE_ENABLED", "true")
 	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
-	b.Resources[3].Policy = asJSON("invalid")
 	c = boardChange(t, b, s, "QUOTE_TEMPLATE", "next")
+	b.Resources[3].Policy = asJSON("invalid")
 	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
+	// The source writer must also reject malformed approved data when
+	// exercised on its own, before any policy append or revision change.
+	broken := boardField{original: b.Resources[3], Rule: board.Rule{Kind: "QUOTE_TEMPLATE"}}
+	opFail(t, nil, func(f *Facts) error {
+		_, err := f.changeBoardSource(t.Context(), s, b, broken, "next")
+		return err
+	}, "INVALID_CONFIG")
 	b.Profile.Marks = nil
 	c = boardChange(t, b, s, "GLOBAL_BPS", "15")
 	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
