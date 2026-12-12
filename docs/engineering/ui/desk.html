@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>LP-MM · 机构柜台交互稿</title>
+<style>
+:root{--navy:#102b3e;--ink:#142b40;--dim:#53697c;--line:#dce5ea;--bg:#f0f4f6;--paper:#fff;--jade:#006452;--mint:#e3f5ee;--red:#ac2c3c;--pink:#fcebef;--amber:#885009;--sand:#fff3da;--info:#eaf3fb;--indigo:#205680}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Inter","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums lining-nums}
+button,input,select{font:inherit;color:inherit;line-height:1.5}button,select{cursor:pointer}button{background:transparent;border:0;border-radius:6px;font-weight:580;padding:0}button:hover:not(:disabled){filter:brightness(.92)}button:disabled{cursor:not-allowed;color:#657887;background:#e7edf0;border-color:transparent}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #0071ba;outline-offset:3px}
+header{color:#fff;background:var(--navy)}header button:focus-visible{outline-color:#7af2da}header button:hover:not(:disabled){color:#90eed5}
+.frame{max-width:1512px;padding:0 clamp(20px,3.75vw,60px);margin:auto}
+.flex,.row,.start,.brand,.pair,.status,.tab,.flow,.actions{display:flex;align-items:center;gap:10px;min-width:0}.row{justify-content:space-between}.start{align-items:flex-start}.wrap{flex-wrap:wrap}.gap{gap:16px}.row>*{min-width:0}
+.brand{font-size:21px;letter-spacing:-.8px;font-weight:800;gap:8px}.brand span span{color:#80e5c9}.mark{display:inline-flex;align-items:flex-end;gap:3px;transform:skew(-15deg);height:25px;margin-right:5px}.mark b{width:5px;height:46%;background:#67e1c0}.mark b:nth-child(2){height:73%}.mark b:nth-child(3){height:100%;background:#fff}
+.bar{min-height:66px}.bar nav,.tab{display:flex;align-self:stretch;margin-right:auto;margin-left:30px;align-items:stretch;gap:28px}.bar nav button,.tab button{border-radius:0;border-bottom:3px solid transparent;padding:3px 0 0;color:#c9d8e2;font-size:15px}.bar nav .on,.bar nav button[aria-current]{border-color:#70e8c7;color:#fff}.preview{color:#ffe4a3;font-size:12px;font-weight:550;border:1px solid #807456;padding:3px 8px;border-radius:4px}.ghost{color:#d5e5ed;font-size:13px;display:flex;align-items:center;gap:5px;padding:7px}
+main.frame{padding-bottom:32px}.pagehead{padding:24px 0 21px;gap:14px;flex-wrap:wrap}.pagehead p{margin:0 0 4px;color:var(--dim);font-size:13px}.pagehead p strong{color:var(--jade)}.pagehead .actions{flex-wrap:wrap;justify-content:flex-end}
+h1,h2,h3,h4,p{margin:0}h1{font-size:28px;letter-spacing:-.7px;line-height:1.28}h2{font-size:19px;line-height:1.4}h3{font-size:16px}h4{font-size:15px}
+small,.small{font-size:13px;color:var(--dim);font-weight:450}small b{color:var(--ink)}.sub{font-size:12px;color:var(--dim)}.muted{color:var(--dim)}.em{font-weight:650}.big{font-size:22px;font-weight:650;letter-spacing:-.4px}.cash{font-size:28px;letter-spacing:-.7px;font-weight:700;line-height:1.3}.currency{font-size:.62em;font-weight:570;letter-spacing:0;margin-left:5px}
+.r{text-align:right}.num{white-space:nowrap}.buy{color:var(--jade)}.sell{color:var(--red)}.warn{color:var(--amber)}.dot{background:currentColor;border-radius:50%;width:7px;height:7px;display:inline-block;flex:none}.light{background:var(--mint);color:var(--jade)}.amber{background:var(--sand);color:var(--amber)}.blue{background:var(--info);color:var(--indigo)}.red{background:var(--pink);color:var(--red)}.gray{background:#edf2f5;color:#4e6578}
+.badge{display:inline-flex;gap:6px;align-items:center;vertical-align:middle;padding:4px 9px;border-radius:5px;font-weight:600;font-size:12px;white-space:nowrap}.note{padding:12px 14px;display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.65;border-radius:7px}.note svg{flex:none;margin-top:2px}.fine{display:flex;gap:7px;color:var(--dim);font-size:12px;justify-content:center;align-items:center}
+.btn{min-height:40px;padding:9px 15px;border:1px solid #bfced7;background:white;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:600;white-space:nowrap}.btn:hover:not(:disabled){border-color:var(--jade)}.primary{background:var(--jade);color:white;border-color:var(--jade)}.danger{background:var(--red);color:#fff;border-color:var(--red)}.minor{color:var(--jade);font-size:13px;display:inline-flex;align-items:center;gap:4px}.full{width:100%;min-height:47px;font-size:16px}.full+small{text-align:center;display:block;margin-top:8px}.chip{padding:5px 11px;min-height:34px;border-radius:6px;background:white;font-size:13px;border:1px solid var(--line)}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 4px #172b3d04;min-width:0;overflow:hidden}
+.pad{padding:22px 24px}.hd{padding:18px 20px;border-bottom:1px solid #e7edf1}.stack{display:flex;flex-direction:column;gap:16px;min-width:0}.stack.tight{gap:11px}.stack.loose{gap:20px}.mt{margin-top:18px}.mb{margin-bottom:18px}.rule{border-top:1px solid var(--line);padding-top:16px}
+.desk{display:grid;gap:16px;grid-template-columns:minmax(235px, .79fr) minmax(420px, 1.33fr) minmax(326px,1fr);align-items:stretch}.two{display:grid;gap:18px;grid-template-columns:minmax(0,1.46fr) minmax(350px,1fr)}.even{grid-template-columns:repeat(2,minmax(0,1fr))}.gaplet{gap:10px}.col{display:flex;flex-direction:column}.grow{flex-grow:1}.footer{padding:14px 18px;background:#f8fafb;border-top:1px solid var(--line);margin-top:auto}
+.leads{padding:10px}.lead{padding:15px 13px;width:100%;display:block;text-align:left;border:1px solid transparent;border-radius:8px;font-weight:450}.lead:hover{background:#f5faf9}.lead.active{border-color:#78b4a4;background:#eaf8f3;box-shadow:inset 3px 0 var(--jade)}.lead+.lead{margin-top:5px}.lead strong{font-size:15px}.lead .pair{font-size:17px;font-weight:650;margin-top:10px;letter-spacing:-.25px}.lead time{font-size:12px;color:var(--dim)}.lead .row:last-child{margin-top:3px}.avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#035747;background:#daf2eb;font-weight:700;flex:none;font-size:14px}
+.coin{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:#a95100;color:white;font-size:22px;font-weight:600}.coin.eth{background:#4c5cb2}.coin.usdt{background:#06735e}.pair{gap:8px}.pair strong{font-size:21px}.pair em{font-weight:500;font-size:.85em;color:var(--dim);font-style:normal}
+.book{padding:8px 18px 14px}.depth{display:grid;grid-template-columns:52px 1.28fr 1fr 1.04fr;gap:6px;width:100%;text-align:right;align-items:center;font-size:14px;padding:0 10px;min-height:41px;position:relative;isolation:isolate;border-radius:4px;font-weight:500}.depth:before{content:"";position:absolute;width:var(--v);top:2px;right:0;bottom:2px;z-index:-1;background:var(--shade);border-radius:4px}.depth>*:first-child{text-align:left}.depth b{font-size:15px}.depth .side{font-weight:560;font-size:13px}.depth.title{font-size:12px;color:var(--dim);font-weight:450;min-height:36px}
+.depth:hover,.depth.pick{box-shadow:inset 0 0 0 1.5px currentColor}.depth.pick{font-weight:700}.depth.title:hover{box-shadow:none}.ask{--shade:#fceef1;color:var(--red)}.bid{--shade:#e3f5ef;color:var(--jade)}.depth span:nth-last-child(-n+2){color:var(--ink)}
+.mid{font-size:13px;margin:6px 0;padding:11px;border-top:1px solid #e6edf2;border-bottom:1px solid #e6edf2;background:#f7f9fb}.mid strong{font-size:18px;margin-left:8px}
+.ticket{padding:17px 20px;flex:1;display:flex;flex-direction:column;gap:13px}.tick{padding:4px;background:#eef2f5;border-radius:7px;display:flex;gap:3px}.tick button{flex:1;padding:8px 12px;min-height:36px;color:var(--dim)}.tick button[aria-pressed=true]{color:var(--jade);background:white;box-shadow:0 1px 4px #1b34451a}.tick button.neg[aria-pressed=true]{color:var(--red)}.tick button.positive[aria-pressed=true]{background:#006452;color:#fff}.tick button.negative[aria-pressed=true]{background:#ac2c3c;color:#fff}
+.field{position:relative;display:flex;align-items:center;gap:9px;border:1px solid #a6bac9;border-radius:7px;padding:8px 13px;background:#fff}.field input{width:100%;min-width:0;border:0;background:transparent;font-weight:600;font-size:19px;padding:0}.field:focus-within{outline:2px solid #16816b}.field input:focus-visible{outline:none}.field span{color:var(--dim);font-size:13px;font-weight:600}.ticket label{display:block;font-size:13px;margin-bottom:6px}
+.kv{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.kv>span:first-child{color:var(--dim);flex:none}.kv>b,.kv strong{text-align:right}.kv+.kv{margin-top:10px}.costs{padding:12px 14px;background:#f4f7f9;border-radius:7px}.costs .kv{font-size:13px}.money{font-size:25px;letter-spacing:-.4px;font-weight:650}.right{margin-left:auto}.tags{display:flex;flex-wrap:wrap;gap:7px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.tabs button{padding:9px 16px;border-radius:7px;color:#485f72}.tabs button[aria-pressed=true]{color:white;background:#163b50}.rail{display:flex;gap:6px;align-items:center;justify-content:space-between;border-radius:10px;background:white;padding:7px;border:1px solid var(--line)}.rail button{flex:1;color:#40566b;display:flex;gap:8px;align-items:center;justify-content:center;padding:12px;white-space:nowrap}.rail button[aria-pressed=true]{color:#fff;background:#15384c}.rail button:hover:not([aria-pressed=true]){background:var(--bg)}
+.data{display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));grid-auto-rows:auto;gap:12px 0}.data>div{padding:2px 22px;border-left:1px solid var(--line)}.data>div:first-child{padding-left:0;border:0}.data>div:last-child{padding-right:0}.data .big{display:block;margin-top:7px}.data .sub{margin:6px 0 0}
+.track{border-radius:5px;overflow:hidden;background:#e6edf0;height:9px;position:relative}.track>div{background:#06846b;height:100%;border-radius:5px}.track>i{position:absolute;top:0;bottom:0;width:3px;background:#9a5d00}.track.alert>div{background:#cb830f}.track.hard>div{background:var(--red)}
+.blocktitle{margin-bottom:15px}.quote .kv{font-size:15px}.ledger{padding:0 0 0 22px;margin:0;list-style:none}.ledger li{position:relative;padding:0 0 19px 11px;border-left:1px solid #b4c8d0}.ledger li:last-child{padding-bottom:0;border:0}.ledger li:before{content:"";width:10px;height:10px;position:absolute;top:6px;left:-6px;background:#08775f;box-shadow:0 0 0 3px white;border-radius:50%}.ledger li.next:before{background:#cf8508}.ledger p{font-size:13px;color:var(--dim);margin-top:4px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{font-weight:500;padding:14px 12px;border-bottom:1px solid var(--line);text-align:right}th{background:#f3f6f8;color:#4f6477;font-weight:550;font-size:13px}th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:none}tr.picked{background:var(--mint);color:var(--jade);box-shadow:inset 3px 0 var(--jade)}tr.picked td{font-weight:650}.plain{border:1px solid currentColor;padding:7px 12px;background:white;color:var(--jade);font-weight:600;min-height:38px}
+.result{display:flex;align-items:center;gap:16px}.result svg{flex:none}.result span{display:block}.check{border-radius:100%;display:grid;place-items:center;height:48px;width:48px;flex:none}.tone{background:#f3f7fa;border-radius:8px;padding:20px}.help{font-size:13px;color:var(--dim);line-height:1.7}
+.visually-hidden{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;white-space:nowrap}.sr{scroll-margin-top:14px}.diff{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.diff>div{padding:14px;background:#f4f7fa;border-radius:8px}
+@media(max-width:1200px){.desktop{display:none}.frame{padding:0 24px}.desk{grid-template-columns:225px minmax(350px,1.25fr) minmax(298px,1fr);gap:12px}.depth{grid-template-columns:43px 1.26fr 1fr 1fr;font-size:13px;padding:0 6px}.depth b{font-size:14px}.pad{padding:18px}.hd{padding:14px 16px}.ticket{padding:14px}.bar nav{gap:22px;margin-left:12px}.big{font-size:20px}}
+@media(max-width:970px){.desk{grid-template-columns:1.18fr 1fr}.desk>.card:first-child{grid-column:1/-1}.leads{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.lead+.lead{margin:0}.lead{padding:10px}.desk>.card:first-child .footer{display:none}.rail{display:grid;grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}.bar nav{gap:12px;margin-left:8px}.bar nav button{font-size:14px}.bar{gap:12px}.data{grid-template-columns:repeat(2,minmax(0,1fr))}.data>div:nth-child(odd){border:0;padding-left:0}.data>div:nth-child(even){padding-right:0}.data[style*="--n:3"]{grid-template-columns:repeat(3,1fr)}.data[style*="--n:3"]>div{padding:0 6px}.brand{font-size:20px}.preview{font-size:11px}}
+@media(max-width:740px){.frame{padding:0 16px}.bar{flex-wrap:wrap;padding:13px 0 0;gap:8px}.bar nav{width:100%;min-height:44px;justify-content:space-around;margin:0;order:3}.bar nav button{font-size:14px}.desk{display:flex;flex-direction:column}.pagehead{padding:18px 0}.pagehead .actions{justify-content:flex-start;max-width:100%}.leads{display:flex;flex-direction:column}.lead .pair{margin:0;font-size:14px}.lead{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px}.lead time{display:none}.lead .row:last-child{grid-column:1/-1}.lead.active{box-shadow:inset 2px 0 var(--jade)}.rail button{font-size:13px;padding:9px 5px;gap:4px}.rail button svg{display:none}.rail{gap:4px}.pad{padding:16px}.stack{gap:13px}.data>div{padding:0 10px}.big{font-size:18px}.cash{font-size:23px}.money{font-size:22px}.mobilehide{display:none}h1{font-size:24px}h2{font-size:17px}.r{text-align:left}.result{gap:12px}.tick button{padding:8px 6px}.btn{padding:8px 11px}.actions{flex-wrap:wrap}.diff{grid-template-columns:1fr}.data[style*="--n:3"]{grid-template-columns:1fr;gap:10px}.data[style*="--n:3"]>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:0;border:0}.data[style*="--n:3"] .big{margin:0}.data[style*="--n:3"] .sub{width:100%;margin:0}.tabs{gap:4px}.tabs button{padding:8px}.gap{gap:10px}.row{flex-wrap:wrap}.field input{font-size:17px}th,td{font-size:12px;padding:10px 5px}td .plain{padding:4px 6px;font-size:12px}.book{padding:7px 10px}.depth{font-size:12px;grid-template-columns:36px 1fr .8fr .8fr;gap:3px}.depth b{font-size:13px}.depth.title{font-size:11px}.desk>.card:first-child .hd{padding-bottom:8px;border-bottom:0}.badge{font-size:12px}.ticket .badge,.lead .badge{font-size:11px}.note{padding:10px}.kv{flex-wrap:wrap}.ticket{gap:13px}.kv>span:first-child{font-size:13px}.quote>h2{flex:1}.help{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div class="frame"><div class="row bar"><div class="brand" aria-label="LP-MM"><i class="mark" aria-hidden="true"><b></b><b></b><b></b></i><span>LP<span>MM</span></span></div><nav id="views" aria-label="切换评审视角"></nav><div class="flex"><span class="preview">离线演示 · 模拟数据</span><button id="reset" class="ghost" data-a="reset">重置</button></div></div></div></header>
+<main class="frame" id="main"></main>
+<div role="status" id="notice" class="visually-hidden"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const svg=(name,size=17)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${{
+ arrow:'M4 12h16m-6-6 6 6-6 6',clock:'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18M12 7v5l3 2',
+ info:'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18M12 11v5m0-9v.5',check:'M5 12l4 4L19 6',
+ alert:'M12 8v4m0 4v.5M3 20h18a1 1 0 0 0 .5-1.6L13 3a1.2 1.2 0 0 0-2 0L2 18.4A1.2 1.2 0 0 0 3 20',
+ halt:'M12 2v9M6 5a9 9 0 1 0 12 0',person:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
+ tune:'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0m6 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+ depth:'M4 5h12m-12 5h9m-9 5h16M4 20h6',wave:'M2 12h5l3-8 4 16 3-8h5',pair:'M3 8h17l-5-5M21 16H4l5 5',
+ hold:'M4 19V9m6 10V4m6 15v-7m5 7H2',reset:'M3 10a9 9 0 1 1 1 7M3 4v6h6',gear:'M4 6h16M4 12h16'
+}[name]}"/></svg>`;
+const badge=(t,c='light')=>`<span class="badge ${c}">${t}</span>`;
+const note=(t,c='blue')=>`<div class="note ${c}">${svg(c==='amber'||c==='red'?'alert':'info')}<span>${t}</span></div>`;
+const btn=(a,t,c='btn',off=false)=>`<button data-a="${a}" class="${c}" ${off?'disabled':''}>${t}</button>`;
+const toggle=(a,t,active,c='')=>`<button data-a="${a}" aria-pressed="${active}" class="${c}">${t}</button>`;
+const kv=(l,v)=>`<div class="kv"><span>${l}</span><b>${v}</b></div>`;
+const marker=(txt,c='buy')=>`<span class="flex ${c}"><i class="dot"></i>${txt}</span>`;
+const cash=(v,u,cls='big')=>`<span class="${cls} num">${v}<span class="currency">${u}</span></span>`;
+const stat=(l,v,info='')=>`<div><small>${l}</small>${v}${info?`<div class="sub">${info}</div>`:''}</div>`;
+const head=(area,title,extra='')=>`<div class="row pagehead"><div><p>${area}</p><h1 tabindex="-1">${title}</h1></div><div class="actions gap">${extra}</div></div>`;
+const pair=(b,u)=>`<span class="pair"><span aria-hidden="true" class="coin ${b.toLowerCase()}">${b==='BTC'?'₿':b==='ETH'?'Ξ':'₮'}</span><strong>${b} <em>/ ${u}</em></strong></span>`;
+// 价格和数量使用整数系数。数量精度为两位小数，价格精度随币对。
+const pow=d=>10n**BigInt(d);
+const fmt=(v,d=2)=>{v=BigInt(v);const n=v<0n?-v:v;return (v<0n?'−':'')+(n/pow(d)).toString().replace(/\B(?=(\d{3})+(?!\d))/g,',')+(d?'.'+(n%pow(d)).toString().padStart(d,'0'):'')};
+const dec=(v,d=2)=>fmt(v,d).replaceAll(',','');
+const read=v=>{const m=/^(\d{1,8})(?:\.(\d{1,2}))?$/.exec(v.trim());return m?BigInt(m[1])*100n+BigInt((m[2]||'').padEnd(2,'0')):0n};
+const amt=(price,q,d,buy)=>{const a=price*q,p=pow(d);return (a+(buy?p-1n:0n))/p};
+const account=[
+ {id:'R-3208',name:'澄海资本',b:'BTC',u:'USDT',d:2,q:10n,buy:true,time:'13:04:30',vol:[5n,10n,15n,20n],ask:[7000000n,7004000n,7007000n,7010000n],bid:[6999400n,6996000n,6993000n,6990000n],sell:[6992400n,6990700n,6989100n,6987300n],take:[7007000n,7009000n,7011000n,7013000n],mode:'授信'},
+ {id:'R-3207',name:'南湾资产',b:'USDT',u:'HKD',d:4,q:20000000n,buy:false,time:'13:04:21',vol:[5000000n,10000000n,20000000n,30000000n],ask:[78010n,78030n,78050n,78070n],bid:[77990n,77970n,77950n,77930n],sell:[77910n,77900n,77890n,77880n],take:[78090n,78100n,78110n,78120n],mode:'预存'},
+ {id:'R-3206',name:'内部账户 01',b:'ETH',u:'USDT',d:2,q:200n,buy:true,time:'13:03:58',vol:[100n,200n,500n,1000n],ask:[358000n,358100n,358200n,358300n],bid:[357980n,357880n,357780n,357680n],sell:[357620n,357570n,357500n,357450n],take:[358360n,358410n,358470n,358530n],mode:'内部'}
+];
+const freshTrade=i=>({i,buy:account[i].buy,q:account[i].q.toString(),picked:-1,state:'draft',version:0});
+const freshCustomer=()=>({state:'ready',buy:true,used:5n,q:5n,price:0n,receipt:null,prev:true,retry:false,seq:3097,quote:2086,request:0});
+let t,c,o,halt,trView,serial,quoteCount,oneUse;
+function start(){trView=0;serial=4207;quoteCount=0;oneUse=false;t=freshTrade(0);t.picked=1;c=freshCustomer();o={area:0,mode:'credit',used:80,step:0,rate:4,isNew:false,age:0,inspect:false};halt=false}
+start();
+const nav=['交易员工作台','客户深度下单','内网后台'];
+const spaces=['对手方管理','各项配置','价格梯','敞口','币对管理','持仓管理'];
+const navhash=['desk','client','ops','config','prices','risk','pairs','position'];
+let view=0;
+const selected=()=>account[t.i];
+const stop=()=>`${marker(halt?'已停止新对冲':'对冲运行中',halt?'sell':'buy')}${btn('halt',svg('halt')+(halt?'已停止':'一键停止新对冲'),'btn danger',halt)}`;
+function tradeFigure(q,a=selected(),buy=t.buy){
+ const k=a.vol.findIndex(x=>x>=q);
+ if(q<=0n||k===-1)return null;
+ const prices=buy?a.ask:a.bid;
+ let left=q,total=0n;
+ for(let j=0;j<=k;j++){const chunk=j===k?left:a.vol[j]-(a.vol[j-1]||0n);total+=chunk*prices[j];left-=chunk}
+ const price=(buy?a.take:a.sell)[k];
+ return {k,price,limit:prices[k],cost:(total+(buy?q-1n:0n))/q,sum:amt(price,q,a.d,buy)};
+}
+
+function trader(){
+ if(trView)return head('交易平台　/　交易员视角',trView===1?'风险总览':'外单与持仓',stop())+'<div class="mb">'+btn('tback','← 返回交易员报价','minor')+'</div>'+(trView===1?risk():position());
+ const a=selected(),b=a.b,u=a.u,side=t.buy?'买入':'卖出',role=t.i===2?'内部':'代客',done=t.state==='done';
+ const action=halt?note('已模拟停发。未确认的订单继续查证，重置演示后可重新开始。','amber'):'';
+ const leads=account.map((x,i)=>`<button class="lead ${i===t.i?'active':''}" data-a="lead${i}" aria-pressed="${i===t.i}"><span class="row"><strong>${x.name}</strong><time>${x.time}</time></span><span class="pair">${x.b} / ${x.u}</span><span class="row"><span class="${x.buy?'buy':'sell'} em">${x.buy?'买入':'卖出'} ${fmt(x.q)} ${x.b}</span><span class="sub">${x.mode}</span></span></button>`).join('');
+ const rows=buy=> (buy?[3,2,1,0]:[0,1,2,3]).map(j=>`<button class="depth ${buy?'ask':'bid'} ${t.buy===buy&&j===t.picked?'pick':''}" style="--v:${[23,43,65,89][j]}%" data-a="${buy?'ask':'bid'}${j}" aria-label="选${buy?'卖':'买'}${j+1}，${fmt((buy?a.ask:a.bid)[j],a.d)} ${u}，累计 ${fmt(a.vol[j])} ${b}" ${done?'disabled':''}><span class="side">${buy?'卖':'买'} ${j+1}</span><b>${fmt((buy?a.ask:a.bid)[j],a.d)}</b><span>${fmt(a.vol[j]-(a.vol[j-1]||0n))}</span><span>${fmt(a.vol[j])}</span></button>`).join('');
+ return head('交易平台　/　交易员视角','询价与报价',stop())+
+ `${action}<div class="desk ${halt?'mt':''}">
+ <section class="card col"><div class="row hd"><h2>询价流</h2>${badge('3 条线索','gray')}</div>
+ <div class="leads">${leads}</div><div class="footer"><div class="em">Telegram · 模拟线索</div><p class="sub" style="margin-top:5px">切换询价会清空当前草稿。请先核对授权机构和交易方向。</p></div></section>
+ <section class="card col"><div class="row hd">${pair(b,u)}${badge('市场深度 · 参考','blue')}</div>
+ <div class="book grow"><div class="depth title"><span>档位</span><span>价格 ${u}</span><span>档量 ${b}</span><span>累计 ${b}</span></div>${rows(true)}
+ <div class="mid row"><div>中间价<strong>${fmt((a.ask[0]+a.bid[0])/2n,a.d)}</strong></div><span class="sub">快照 · 13:04:30</span></div>${rows(false)}</div>
+ <div class="footer small flex">${svg('info')}选档带入方向、参考价与累计量，不提交订单。</div></section>
+ <section class="card col"><div class="row hd"><h2>${role}报价单</h2>${badge(done?'已模拟成交':t.state==='live'?'已核价 · 示例 30 秒':'草稿',t.state==='draft'?'gray':'light')}</div>
+ <div class="ticket"><div class="row"><div class="flex"><span class="avatar">${a.name.slice(0,1)}</span><strong>${a.name}</strong></div><span class="small">${a.id}　·　${a.mode}</span></div>
+ <div class="tick">${toggle('tb','买入 '+b,t.buy,'positive')}${toggle('ts','卖出 '+b,!t.buy,'negative')}</div>
+ <div><label for="tqty">本次${side}数量</label><div class="field"><input id="tqty" value="${dec(BigInt(t.q))}" inputmode="decimal" autocomplete="off" maxlength="12" ${done?'disabled':''}><span>${b}</span></div></div>
+ <div id="traderCalc" class="stack tight grow">${calcTrade(BigInt(t.q))}</div></div></section></div>
+ <div class="card pad mt row gap"><div class="flex"><span class="avatar">${svg('wave',21)}</span><div><h3>外单 H-7016　${badge('待核查','amber')}</h3><small>BTC / USDT · 回报中断</small></div></div>
+ <div>${marker('已确认 0.04 BTC')}<small>原委托 0.10 BTC</small></div><div><strong>仍占用 0.06 BTC</strong><p class="sub">可新增 0.00 BTC</p></div>${btn('risk','查看风险 '+svg('arrow'),'btn')}</div>`
+}
+function calcTrade(q){
+ const a=selected(),f=tradeFigure(q),u=a.u,live=t.state==='live',done=t.state==='done';
+ if(!f)return note('请输入大于零、最多两位小数且不超过 '+fmt(a.vol[3])+' '+a.b+' 的数量。','amber')+btn('tquote',t.i===2?'生成账户报价':'生成客户报价','btn full',true);
+ const noun=t.i===2?'账户':'客户';
+ const v=price=>fmt(price,a.d)+' '+u;
+ return `<div class="costs">${kv((t.picked<0?'覆盖':'选中')+' · '+(t.buy?'卖':'买')+(f.k+1)+' 参考价',v(f.limit))}${kv('加权成本',v(f.cost))}${kv('单位价差',v(t.buy?f.price-f.cost:f.cost-f.price))}</div>
+ <div>${kv(live||done?'已核单价':t.i===2?'预计账户单价':'预计对客单价',v(f.price))}${kv(noun+(t.buy?'应付':'应收'),cash(fmt(f.sum),u,'money'))}</div>
+ ${done?note('模拟成交 · O-'+serial+'　'+a.name+' '+(t.buy?'买入 ':'卖出 ')+fmt(q)+' '+a.b,'light')+btn('tagain','返回新草稿','btn full'):
+ (live?`<div class="row small">${badge('Q-T'+(t.i+1)+'-'+t.version)}${btn('texp','演示报价过期','minor')}</div>`:(t.state==='expired'?note('原报价已过期，请重新核价。','amber'):''))
+ +`<div style="margin-top:auto">${btn(live?'tconfirm':'tquote',halt?'已停发，暂停新单':live?'确认'+(t.i===2?'内部':'代客')+(t.buy?'买入':'卖出')+' '+fmt(q)+' '+a.b:'生成'+noun+'报价 '+svg('arrow'),'btn primary full',halt)}
+ <small>${live?'模拟确认 · 不发送任何真实订单':'核价后才能确认成交'}</small></div>`}`
+}
+
+const clientLevels=()=> (c.buy?[7007000n,7009000n,7013000n]:[6992400n,6990700n,6987300n]).map((p,i)=>({max:[5n,10n,20n][i],p}));
+function clientFigure(){
+ const level=clientLevels().find(v=>v.max>=c.used+c.q);
+ return level&&c.q>0n?{p:level.p,max:level.max,total:amt(level.p,c.q,2,c.buy)}:null
+}
+function customer(){
+ const name='示例机构 A',word=c.buy?'买入':'卖出',pay=c.buy?'应付':'应收',done=c.state==='done',unknown=c.state==='unknown',exp=c.state==='expired',locked=exp||done||unknown||halt;
+ const cf=clientFigure();
+ const rows=clientLevels().map(l=>{const avail=l.max>c.used?l.max-c.used:0n;
+ return `<tr class="${cf&&cf.max===l.max&&!locked?'picked':''}"><td>${fmt(l.max)}</td><td>${fmt(avail)}</td><td>${fmt(l.p)}</td><td>${avail===0n?'已用完':locked?'—':btn('fill'+avail,word+' '+fmt(avail),'plain')}</td></tr>`}).join('');
+ const title=done?'成交回执':unknown?'查询原单':'深度下单';
+ const top=head('机构客户平台　/　'+name,title,`${badge('模拟时钟','gray')}${c.state==='ready'?toggle('modeOne',oneUse?'单次报价 ✓':'试用单次报价',oneUse,'btn '+(oneUse?'light':''))+btn('expire','演示过期','btn')+toggle('timeout',c.retry?'下次回执中断 ✓':'模拟回执中断',c.retry,'btn '+(c.retry?'amber':'')):''}`);
+ const info=`<div class="row blocktitle">${pair('BTC','USDT')}${badge(exp?'报价已过期':unknown?'结果待核实':done?'成交已确认':halt?'暂停报价':svg('clock',15)+' 有效期剩余 00:30',exp||unknown||halt?'amber':'light')}</div>
+ <div class="row wrap"><span class="muted">报价单　<b>Q-${c.quote}</b></span><span>已成交 <b>${fmt(c.used)} BTC</b></span><span>剩余量 <b>${fmt(20n-c.used)} BTC</b></span></div>`;
+ let right='',left='';
+ if(unknown){
+  left=`<div class="result"><div class="check amber">${svg('clock',28)}</div><div><h2>已提交，回执暂未收到</h2><small>客户订单号　${c.pending.key}</small></div></div>
+  <div class="mt tone">${kv('本次'+word,fmt(c.pending.q)+' BTC')}${kv('提交时所见单价',fmt(c.pending.p)+' USDT')}${kv('预计'+pay,fmt(c.pending.sum)+' USDT')}</div>
+  <div class="mt">${note('请保留客户订单号。即使原报价已经过期，也必须先查清这次提交。','amber')}</div>`;
+  right=`<h2>核实这一笔</h2><p class="muted">系统将按原订单号查询。查询不会生成新的成交。</p>${btn('check','模拟查回原单　'+svg('arrow'),'btn primary full')}<p class="fine">当前场景预设原单已成交</p>`;
+ }else if(done){
+  const r=c.receipt;
+  left=`<div class="result mb"><div class="check light">${svg('check',25)}</div><div><h2>${word} ${fmt(r.q)} BTC 已成交</h2><small>订单号　O-${r.seq}　·　成交号　F-${r.seq}</small></div></div>
+  <div class="rule">${kv('交易币对','BTC / USDT')}${kv('本次单价',fmt(r.p)+' USDT')}${kv('本次'+pay,cash(fmt(r.sum),'USDT','cash buy'))}${kv('成交时间',r.time+' UTC')}${kv('客户订单号',r.key)}</div>
+  <div class="mt">${note('本次操作已结束。成交金额已确认，资金交付以双方的收付凭据为准。','light')}</div>`;
+  right=`<h2>报价 Q-${c.quote}</h2><div>${kv('本报价累计成交',fmt(c.used)+' BTC')}${kv('剩余可成交量',fmt(oneUse?0n:20n-c.used)+' BTC')}</div>
+  <p class="muted">${oneUse?'本报价按单次使用演示，成交后已关闭。下次需重新询价。':c.used===20n?'本报价已用完。':'如需追加一笔，请主动选择再次成交。累计数量决定下一笔的适用单价。'}</p>
+  ${!oneUse&&c.used<20n&&!halt?btn('again','使用剩余报价再次成交','btn full'):''}${btn('new','重新询价','btn full',halt)}`
+ }else{
+  left=info+`<div class="row mt"><h3>${word}价格阶梯</h3><div class="tick">${toggle('cb','买入',c.buy,'positive')}${toggle('cs','卖出',!c.buy,'negative')}</div></div>
+  <table class="mt"><thead><tr><th>累计上限<span class="mobilehide"> BTC</span></th><th>可追加<span class="mobilehide"> BTC</span></th><th>单价 USDT</th><th>按档成交</th></tr></thead><tbody>${rows}</tbody></table>
+  <div class="mt">${note('每档按钮按所示数量直接提交。可追加量不能相加，已成交部分保留原价。')}</div>`;
+  right=`<div class="row"><h2>自定数量</h2>${badge(word+' BTC',c.buy?'light':'red')}</div>
+  <div><label for="cqty" class="small">本次${word}数量</label><div class="field" style="margin-top:7px"><input id="cqty" inputmode="decimal" maxlength="12" value="${dec(c.q)}" autocomplete="off" ${locked?'disabled':''}><span>BTC</span></div></div>
+  <div id="clientCalc" class="stack loose">${calcClient()}</div>`
+ }
+ let prior=c.receipt||(c.prev?{q:5n,p:7007000n,sum:350350n,seq:3097,time:'13:00:04'}:null);
+ return top+(oneUse&&c.state==='ready'?`<div class="mb">${note('备选交互 · 成交一次即关闭这份报价。切换方案时会重新生成样例报价。','blue')}</div>`:'')+`<div class="two"><section class="card pad quote">${left}</section><section class="card pad stack loose">${right}</section></div>`+
+ (prior&&!done&&!unknown?`<section class="card pad mt"><div class="row mb"><h2>本报价最近成交</h2>${badge('已成交')}</div><div class="row gap"><span>订单　O-${prior.seq}</span><b>${word} ${fmt(prior.q)} BTC</b><span>单价　${fmt(prior.p)} USDT</span><b>${pay}　${fmt(prior.sum)} USDT</b><small>${prior.time} UTC</small></div></section>`:'')+
+ (c.retry&&!unknown&&!done?`<div class="mt">${note('已选回执中断。本次提交后只可查询原单。','amber')}</div>`:'');
+}
+function calcClient(){
+ const f=clientFigure();
+ if(c.state==='expired'||halt)return note(halt?'暂停新单。已成交的订单保留。':'报价已过期。旧价仅供核对，请重新询价。','amber')+btn('new','重新询价','btn full primary',halt);
+ if(!f)return note('请输入有效数量，最多两位小数，且不超过本报价的剩余量。','amber')+btn('cc','确认成交','btn full',true);
+ return `<div>${kv('成交后累计',fmt(c.used+c.q)+' BTC')}${kv('本次适用单价',fmt(f.p)+' USDT')}</div>
+ <div class="rule">${kv(c.buy?'本次应付':'本次应收',cash(fmt(f.total),'USDT','cash'))}</div>
+ ${btn('cc','确认'+(c.buy?'买入 ':'卖出 ')+fmt(c.q)+' BTC '+svg('arrow'),'btn primary full')}<p class="fine">模拟提交 · 以返回的成交回执为准</p>`
+}
+function submitClient(){
+ if(c.state!=='ready'||halt)return;
+ const f=clientFigure();if(!f)return;
+ c.request++;c.pending={key:'INT-'+c.quote+'-'+c.request,q:c.q,p:f.p,sum:f.total};
+ c.state='unknown';if(!c.retry)finishClient()
+}
+function finishClient(){
+ if(c.state!=='unknown'||!c.pending)return;
+ c.used+=c.pending.q;c.seq++;c.receipt={...c.pending,seq:c.seq,time:new Date(Date.UTC(2026,11,12,13,0,8+c.request)).toISOString().slice(11,19)};c.pending=null;c.state='done';c.retry=false;
+}
+function askAgain(buy){
+ if(c.state==='unknown'||halt)return;
+ c={...freshCustomer(),buy,used:0n,prev:false,seq:c.seq,quote:c.quote+1,request:c.request}
+}
+
+function settlement(){
+ const isCredit=o.mode==='credit',paid=o.step>=1,cleared=o.step===2;
+ const used=BigInt(o.used)*10000n-(cleared?7009n:0n),cap=1000000n,near=800000n,free=used<near?near-used:0n;
+ const pct=Number(used*10000n/cap)/100;
+ const name=isCredit?'远岸投资':'河湾资产';
+ const picker=`<div class="row wrap gap"><div class="tick">${toggle('credit','授信 · 远岸投资',isCredit)}${toggle('deposit','预存 · 河湾资产',!isCredit)}</div><small>演示参数　/　独立案例，金额为等值测算</small></div>`;
+ const receipt=`<div class="card pad stack loose"><div class="row"><h2>交收单 S-5816</h2>${badge(cleared?'已结清':paid?'待交付':'部分已收',cleared?'light':'amber')}</div>
+  <div class="row">${pair('BTC','HKD')}<small>客户买入　0.10 BTC</small></div>
+  <div class="tone">${kv('应收', '54,670.20 HKD') }${kv('已收',paid?'54,670.20 HKD':'30,000.00 HKD')}${kv('仍需收取',paid?'0.00 HKD':'24,670.20 HKD')}${kv('待交付',cleared?'0.00 BTC':'0.10 BTC')}</div>
+  <div>${kv('本单未结占用',cleared?'0.00 USD':'7,009.00 USD')}<p class="sub">成交时折算　7.80 HKD / USD</p></div>
+  <div>${cleared?note('已核对两笔来款与交付证明。仅释放本单 7,009.00 USD，原日累计不变。','light'):paid?note('已收齐。需核实外部交付凭据后才能结清，当前占用保持不变。','amber'):note('已核实首笔到账。款项未收齐，暂不交付。','amber')}</div>
+  ${btn(cleared?'replay':paid?'deliver':'receive',cleared?'重新演示交收':paid?'模拟登记外部交付凭据':'模拟登记第二笔来款','btn full '+(cleared?'':'primary'))}
+  <p class="fine">仅登记样例凭据 · 不执行转账或提币</p></div>`;
+ const credit=`<section class="card pad stack loose"><div class="row"><div class="flex"><div class="avatar">远</div><div><h2>${name}</h2><small>机构 C-008　·　授信后结算</small></div></div>${badge(used>=cap?'已到上限':used>=near?'先结算再下单':'允许核价',used>=cap?'red':used>=near?'amber':'light')}</div>
+  <div class="rule"><div class="row"><small>未结占用 / 授信额度</small><strong class="${used>=near?'warn':'buy'}">${pct}%</strong></div>
+  <div style="margin:8px 0 14px">${cash(fmt(used,0),'','cash')}<span class="muted big"> / 1,000,000 USD</span></div>
+  <div class="track ${used>=cap?'hard':used>=near?'alert':''}"><div style="width:${pct}%"></div><i style="left:80%"></i></div><div class="row" style="margin-top:7px"><small>0</small><small class="warn">临近结算线 80% · 示例</small></div></div>
+  <div class="diff"><div><small>名义剩余 USD</small><p class="big">${fmt(cap-used,0)}</p></div><div><small>至临近线可用 USD</small><p class="big buy">${fmt(free,0)}</p></div><div><small>本单占用 USD</small><p class="big">${cleared?'0':'7,009'}</p></div></div>
+  <div class="tick">${[60,80,100].map(n=>toggle('usage'+n,n+'% 起点',o.used===n)).join('')}</div>
+  <div class="row"><h3>外部凭据</h3><span class="sub">O-5816　·　原占用按成交时汇率</span></div>
+  <div class="stack tight">${kv('HK-0612-01　首笔到账','30,000.00 HKD') }${kv('HK-0612-02　补齐款项',paid?'24,670.20 HKD':'待核实') }${kv('OUT-5816　交付凭据',cleared?'0.10 BTC':'未登记')}</div>
+  <p class="help">示例按整单结清释放。切换起点将重置本单，实际还需逐项核对方向、日限与库存。</p></section>`;
+ const trial=o.isNew;
+ const limit=500000n*BigInt(o.rate),gap=1200000n>limit?1200000n-limit:0n;
+ const deposit=`<section class="card pad stack loose"><div class="row"><div class="flex"><div class="avatar">河</div><div><h2>河湾资产</h2><small>机构 C-012　·　预存模式</small></div></div>${badge(gap?(trial?'能力不足':'暂停新增'):'能力检查正常',gap?'red':'light')}</div>
+ <div class="rule"><h3>评级对应倍数</h3><div class="tick" style="margin-top:12px">${toggle('rate4','评级 A · 4 倍',o.rate===4)}${toggle('rate1','评级 B · 1 倍',o.rate===1)}</div></div>
+ <div class="diff"><div><small>合格本金 USD</small><p class="big">500,000</p></div><div><small>评级倍数</small><p class="big">${o.rate} ×</p></div><div><small>交易上限 USD</small><p class="big">${fmt(limit,0)}</p></div></div>
+ <div>${kv('已核实预存 · IN-109','500,000.00 USD')}${kv(trial?'本次拟申请':'原未结交易占用','1,200,000.00 USD') }${kv('未覆盖金额',cash(fmt(gap,0),'USD',gap?'big sell':'big'))}</div>
+ ${note('评级改变可承接的交易规模。实际到账仍是 500,000.00 USD，不能把倍数记成资金。')}</section>
+ <section class="card pad stack loose"><h2>预存能力演算</h2><div class="tick">${toggle('priorLimit','已有未结交易',!trial)}${toggle('tryLimit','试算一笔新单',trial)}</div><small>${trial?'无其他占用，拟新增一笔 120 万美元等值交易。':'固定原有未结占用，切换评级观察缺口。'}</small>
+ <div class="tone"><small>${trial?(gap?'申请缺口':'若通过，剩余能力'):'本项剩余能力'}</small><div>${cash(fmt(gap?(trial?gap:0n):limit-1200000n,0),'USD',gap&&trial?'cash sell':'cash')}</div></div>
+ ${trial?(gap?note('本次 120 万超过能力上限 50 万，拒绝新增。未发生资金收付。','red'):note('本次通过评级能力检查。单笔、日限、库存与方向风险仍需核验，尚未成交。','light')):gap?note('原有交易仍须履约，降级后缺口 700,000 USD。暂停新单并核查，不消除原始占用。','red'):note('未结占用在放大上限以内。单笔、每日限额、库存及方向风险仍需另外检查。','light')}
+ ${btn(o.rate===4?'rate1':'rate4',o.rate===4?'模拟降至 1 倍':'恢复 4 倍示例','btn full primary')}
+ <p class="help">示例单独演示评级影响。额度、折扣和评级表须由业务方签回。系统不会自动补缴或划款。</p></section>`;
+ return `<div class="stack">${picker}<div class="two">${isCredit?credit+receipt:deposit}</div></div>`;
+}
+
+function risk(){
+ const age=o.age,off=age>0,due=age>=30,net=off?'0.05':'0.08';
+ return `<section class="card pad stack"><div class="row gap"><div class="flex"><h2>敞口与等待期限</h2>${badge('模拟时间 · '+age+' s',due?'amber':'gray')}</div>${btn('position','核查外单 H-7016 '+svg('arrow'),'minor')}</div>
+ ${note('未确认数量不减少真实持仓，但会占用可新增对冲量。下方为两组独立示例。')}
+ <div class="rule row">${pair('BTC','USDT')}${badge('回报中断 · 只查原单','amber')}</div>
+ <div class="data">${stat('实际净持仓',cash('−0.06','BTC'))}${stat('在途买入',cash('0.06','BTC'))}${stat('可新增买入',cash('0.00','BTC'))}${stat('已确认成交',cash('0.04','BTC'))}</div></section>
+ <section class="card pad mt stack loose"><div class="row"><div><h2>稳定币持仓演算</h2><small>假设有可执行市场 · 数量单位为千枚 · 最长等待 30 秒</small></div>${badge(due?'已到期':'等待反向流',due?'amber':'light')}</div>
+ <div class="two"><div class="stack"><div class="row"><span>10:00:00</span><strong>${due?'已到原定期限':'剩余 '+(30-age)+' 秒'}</strong><span>10:00:30</span></div><div class="track ${due?'alert':''}"><div style="width:${Math.round(age*100/30)}%"></div></div>
+ <div class="tick">${toggle('age0','最初持有',age===0)}${toggle('age20','第 20 秒 · 抵消',age===20)}${toggle('age30','第 30 秒 · 到期',age===30)}</div>
+ <div>${kv('原始净仓','+0.08') }${kv('反向成交',off?'−0.03':'0.00') }${kv('当前净仓','+'+net)}${kv('其他策略已发、同向在途量',off?'0.02':'0.00')}</div></div>
+ <div class="tone stack"><span>本次最多可新增卖出</span>${cash(due&&!halt?'0.03':'0.00','千枚','cash')}
+ <p class="help">${halt?'已停发。保持原到期时间和风险原因，继续查证。':due?'0.08 − 0.03 − 0.02 = 0.03。保留原始到期点，仍要检查价格、最小量及可用市场。':off?'反向流减少净仓，期限仍按原始批次计算。':'尚在持有期内，先等待反向流。'}</p>
+ ${btn(due?'age0':off?'age30':'age20',due?'重放场景':off?'推进到原到期点':'推进至第 20 秒','btn')}</div></div></section>`
+}
+function position(){
+ return `<div class="two"><section class="card pad stack loose"><div class="row"><h2>标的持仓</h2>${badge('13:04:30 UTC','gray')}</div>
+ <table><thead><tr><th>标的</th><th>净量</th><th>均价</th><th>状态</th></tr></thead><tbody>
+ <tr class="picked"><td>BTC / USDT</td><td>−0.06</td><td>70,090.00</td><td>待核查</td></tr>
+ <tr><td>ETH / USDT</td><td>+0.12</td><td>3,580.45</td><td>带内等待</td></tr>
+ <tr><td>EUR / USD</td><td>0.00</td><td>—</td><td>已对冲</td></tr></tbody></table>
+ <div class="row"><h3>核对记录</h3>${btn('risk','查看敞口 '+svg('arrow'),'minor')}</div>
+ <div class="tone">${kv('原始买入委托','0.10 BTC')}${kv('已确认成交 · E-418','0.04 BTC')}${kv('仍未确认','0.06 BTC')}</div>
+ ${note('按原单核查未成部分。没有可核实的终态凭据，不能重发、释放或冲正。','amber')}</section>
+ <section class="card pad stack loose"><div class="row"><h2>外单 H-7016</h2>${badge('待核查','amber')}</div><small>现货账户 · BTC / USDT　　时间 UTC</small>
+ <ol class="ledger"><li><strong>13:02:10　委托已受理</strong><p>稳定委托号 H-7016</p></li><li><strong>13:02:11　部分成交</strong><p>0.04 BTC 已入账，保留剩余占用</p></li><li class="next"><strong>13:02:12　回报连接中断</strong><p>只查询原单，未重复发送</p></li><li class="next"><strong>13:04:30　仍待最终凭据</strong><p>核查期间若有迟到回报，将按成交键去重。</p></li></ol>
+ ${btn('inspect',o.inspect?'收起核查依据':'查看核查依据','btn') }${o.inspect?note('需要同一场所、账户和订单的最终累计成交、成交明细、撤余证明及核查人。示例缺少终态证据。'):''}</section></div>`;
+}
+function otherPanel(){
+ const list=[
+ ['各项配置','规则版本 V-017','查看变更记录','版本与操作审计',['临近结算线','80% · 演示','已用额达到临近线时先结算，禁止新增。'],['持仓策略','BTC 即时处理','等待权限、持仓带与强制处置分别检查。'],['价格保护','启用','熔断优先，即使是强制单也不可绕过。'],['操作审计','示例版本','13:01:26　运营复核 → V-017 生效。历史记录只增不改。']],
+ ['价格梯','历史报价 Q-1706 · 复核','查看点差依据','成交数量 0.10 BTC',['盘口卖一','70,000.00 USDT','0.05 BTC 可见。'],['盘口卖二','70,040.00 USDT','再取 0.05 BTC，累计 0.10。'],['加权成本','70,020.00 USDT','两档各取 0.05 BTC，合计成本 7,002.00 USDT。'],['对客单价','70,090.00 USDT','示例每枚加 70.00 USDT。按 0.10 BTC 核算，对客总金额 7,009.00 USDT。']],
+ ['币对管理','资产与交易路径','查看启用条件','稳定币逐一配置',['BTC / USDT','示例已启用','加密腿，现货库存与交易规格已填写。'],['USDT / HKD','仅模拟','美元锚定与 USD/HKD 独立配置，交易时段另核。'],['USDC','未启用','缺价格源、脱锚策略及处置路径。'],['RLUSD','未启用','缺交易对、市场、结算资格及独立风险上限。']]
+ ][o.area===1?0:o.area===2?1:2];
+ const lines=list.slice(4);
+ return `<div class="two"><section class="card pad stack loose"><div class="row"><h2>${list[1]}</h2>${badge('仅供复核','gray')}</div>
+ ${lines.map((r,i)=>`<div class="row rule"><span class="em">${r[0]}</span><div class="flex"><b>${r[1]}</b>${btn('info'+i,'详情 '+svg('arrow',15),'minor')}</div></div>`).join('')}</section>
+ <section class="card pad stack loose"><small>${list[3]}</small><h2>${lines[o.info][0]}</h2><div class="tone"><strong class="big">${lines[o.info][1]}</strong></div><p>${lines[o.info][2]}</p>
+ <div class="rule">${note(o.area===2?'内网价格梯仅复核，不提供直接下单。':'配置示例只读，正式变更要按授权和版本留存审计记录。')}</div></section></div>`
+}
+function ops(){
+ const links=spaces.map((s,i)=>toggle('space'+i,svg(['person','tune','depth','wave','pair','hold'][i])+s,o.area===i)).join('');
+ return head('运营后台　/　内网视角',spaces[o.area],badge('内网演示','gray')+'<span class="flex">'+svg('person')+' 运营复核</span>')+
+ `<nav class="rail mb" aria-label="运营模块">${links}</nav>`+(o.area===0?settlement():o.area===3?risk():o.area===5?position():otherPanel());
+}
+
+function render(focus='',top=false,msg=''){
+ $('views').innerHTML=nav.map((n,i)=>`<button data-a="nav${i}" ${i===view?'aria-current="page"':''}>${n}</button>`).join('');
+ $('main').innerHTML=[trader,customer,ops][view]();
+ $('notice').textContent=msg;
+ if(top)window.scrollTo(0,0);
+ const el=(focus&&document.querySelector('button:not(:disabled)[data-a="'+focus+'"]'))||document.querySelector('h1');
+ if(el&&focus)el.focus({preventScroll:!top});
+}
+function route(i,initial=false){
+ trView=0;
+ view=Math.min(2,i);
+ if(i>=2){o.area=i-2;o.info=0;o.inspect=false}
+ const hash='#'+navhash[i];
+ if(location.hash!==hash){try{history.replaceState(null,'',hash)}catch{}}
+ render(initial?'':'nav'+view,true)
+}
+function goHash(ev){const i=navhash.indexOf(location.hash.slice(1));route(i<0?0:i,!ev)}
+window.addEventListener('hashchange',goHash);
+function draft(){t.state='draft';t.version=0;t.picked=-1}
+document.addEventListener('input',e=>{
+ if(e.target.id==='tqty'&&t.state!=='done'){
+  draft();const q=read(e.target.value);t.q=String(q);
+  document.querySelectorAll('.depth.pick').forEach(b=>b.classList.remove('pick'));
+  $('traderCalc').innerHTML=calcTrade(q);
+  const label=document.querySelector('.desk section:nth-child(3) .hd .badge');label.textContent='草稿';label.className='badge gray';
+ }
+ if(e.target.id==='cqty'&&c.state==='ready'){
+  c.q=read(e.target.value);$('clientCalc').innerHTML=calcClient();
+  const k=clientLevels().findIndex(x=>x.max>=c.used+c.q);
+  document.querySelectorAll('tbody tr').forEach((r,i)=>r.classList.toggle('picked',c.q>0n&&i===k))
+ }
+});
+document.addEventListener('click',e=>{
+ const el=e.target.closest('button[data-a]');if(!el||el.disabled)return;
+ const a=el.dataset.a,index=Number(a.slice(-1));
+ let top=false,focus=a,msg='';
+ if(e.detail>1&&['tconfirm','deliver','tagain','replay','new','again','check'].includes(a))return;
+ if(a==='reset'){start();return route(0)}
+ if(a.startsWith('nav'))return route(index);
+ if(a.startsWith('space'))return route(index+2);
+ if(view===0&&['risk','position','tback'].includes(a)){trView=a==='risk'?1:a==='position'?2:0;return render('heading',true)}
+ if(a==='risk')return route(5);
+ if(a==='position')return route(7);
+ if(a==='halt'){halt=true;if(t.state!=='done')draft();msg='已停止新对冲，已发订单保留核查'}
+ else if(a.startsWith('lead')){t=freshTrade(index);msg='已选择'+selected().name+'，原草稿已清除'}
+ else if(a==='tb'||a==='ts'){draft();t.buy=a==='tb'}
+ else if(a.startsWith('ask')||a.startsWith('bid')){
+  draft();t.buy=a.startsWith('ask');t.picked=index;t.q=String(selected().vol[index]);
+  msg='草稿已更新，尚未提交'
+ }
+ else if(a==='tquote'&&!halt&&tradeFigure(BigInt(t.q))){t.state='live';t.version=++quoteCount;msg='已核价，等待确认';focus='tconfirm'}
+ else if(a==='texp'){t.state='expired';msg='已模拟过期';focus='tquote'}
+ else if(a==='tconfirm'&&t.state==='live'&&!halt&&tradeFigure(BigInt(t.q))){t.state='done';serial++;msg='已模拟成交';focus='tagain'}
+ else if(a==='tagain'){t=freshTrade(t.i);focus='tquote'}
+ else if(a==='modeOne'&&c.state==='ready'&&!halt){oneUse=!oneUse;askAgain(c.buy);msg=oneUse?'本报价仅限一次成交':'报价允许多次主动成交'}
+ else if(a==='timeout'&&c.state==='ready'){c.retry=!c.retry}
+ else if(a==='expire'&&c.state==='ready'){c.state='expired';c.retry=false;focus='new';msg='本次报价已过期'}
+ else if(a==='cb'||a==='cs'){if(c.buy!==(a==='cb'))askAgain(a==='cb')}
+ else if(a==='cc'||a.startsWith('fill')){
+  if(c.state!=='ready'||halt)return;
+  if(a!=='cc')c.q=BigInt(a.slice(4));submitClient();top=true;focus='heading';msg=c.state==='unknown'?'结果待查，只可查原单':'本次操作结束'
+ }
+ else if(a==='check'){finishClient();top=true;msg='已按原单号找回回执';focus='heading'}
+ else if(a==='again'&&!oneUse&&c.state==='done'&&c.used<20n&&!halt){c.state='ready';c.q=c.used+5n<=20n?5n:20n-c.used;focus='heading';top=true}
+ else if(a==='new'&&c.state!=='unknown'){askAgain(c.buy);top=true;focus='heading'}
+ else if(a==='credit'||a==='deposit'){o.mode=a;msg=a==='credit'?'授信样例':'预存样例'}
+ else if(a.startsWith('usage')){o.used=Number(a.slice(5));o.step=0;msg='已切换模拟使用率'}
+ else if(a==='receive'&&o.step===0){o.step=1;focus='heading';msg='已收齐，尚未交付，额度保持占用'}
+ else if(a==='deliver'&&o.step===1){o.step=2;focus='heading';msg='已核销，释放原占用 7009 美元'}
+ else if(a==='replay'){o.step=0;focus='heading'}
+ else if(a==='priorLimit'||a==='tryLimit'){o.isNew=a==='tryLimit'}
+ else if(a==='rate1'||a==='rate4'){o.rate=index;msg='倍率已变更，本金保持不变'}
+ else if(a.startsWith('age')){o.age=Number(a.slice(3))}
+ else if(a.startsWith('info')){o.info=index}
+ else if(a==='inspect'){o.inspect=!o.inspect}
+ else return;
+ render(focus,top,msg)
+});
+$('reset').innerHTML=svg('reset',15)+' 重置';
+goHash();
+</script>
+</body>
+</html>

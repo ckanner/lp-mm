@@ -1,0 +1,39 @@
+# Local workspace
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local configuration, credentials and raw captures
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.har
+*.pcap
+*.pcapng
+/secrets/
+/.local/
+*.log
+*.dump
+
+# Build products and test output
+/bin/
+/backend/bin/
+*.test
+*.out
+coverage/
+node_modules/
+.pnpm-store/
+.vite/
+dist/
+*.tsbuildinfo
+playwright-report/
+test-results/
