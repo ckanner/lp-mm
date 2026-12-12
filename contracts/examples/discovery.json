@@ -1,0 +1,19 @@
+{
+  "scope": "local-simulation",
+  "activeVenues": [],
+  "releaseBatch": null,
+  "pair": "BTC/HKD",
+  "credit": {
+    "priceHKD": "546702.00", "quantityBTC": "0.10", "hkdPerUSD": "7.80",
+    "dueHKD": "54670.20", "usedUSD": "792991", "reserveUSD": "7009",
+    "nearUSD": "800000", "limitUSD": "1000000",
+    "receiptsHKD": ["30000.00", "24670.20"],
+    "outstandingAfterReceipt": ["24670.20", "0.00"],
+    "afterFinalReceiptUSD": "800000", "afterDeliveryUSD": "792991"
+  },
+  "prefund": {
+    "currency": "USD", "principal": "500000", "multiplier": "4",
+    "ceiling": "2000000", "used": "1200000", "newMultiplier": "1",
+    "shortfall": "700000", "cashAfterDowngrade": "500000"
+  }
+}

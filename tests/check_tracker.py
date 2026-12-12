@@ -133,7 +133,31 @@ def verify(path):
     }
     for key, parts in required.items():
         check(all(f"IF(项目总览!{x}," in rows["N" + keys[key]] for x in parts), key + " 缺少验收条件")
+    if path.resolve().is_relative_to(ROOT / "outputs"):
+        verify_progress(rows, keys)
     print("通过　67 项任务、两种批次、交付证据、先行条件及关键签收公式与计划一致。")
+
+
+def verify_progress(rows, keys):
+    source = (ROOT / "MASTER.md").read_text(encoding="utf-8").split("## 7. 当前执行记录")[1]
+    states = ("待实施", "开发中", "待评审", "待验收", "已验收", "受阻")
+    found = set()
+    for line in source.splitlines():
+        if not line.startswith("| T"):
+            continue
+        key, state, owner, evidence, detail = [s.strip() for s in line.split("|")[1:-1]]
+        check(key in keys and key not in found and state in states and owner and evidence and detail,
+              key + " 进度记录不完整或重复")
+        found.add(key)
+        row = keys[key]
+        check([rows.get(col + row) for col in "IJK"] == [state, owner, evidence],
+              key + " 实施状态、负责人或证据索引与 MASTER 不符")
+        if state == "已验收":
+            signer, date = rows.get("L" + row), rows.get("M" + row)
+            check(signer and signer.strip() and signer.strip() != owner and isinstance(date, float) and date > 0,
+                  key + " 缺独立验收人与日期")
+    for key in keys.keys() - found:
+        check(rows.get("I" + keys[key]) == "待实施", key + " 实际进度未登记到 MASTER")
 
 
 if __name__ == "__main__":

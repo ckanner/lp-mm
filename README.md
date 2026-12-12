@@ -25,6 +25,8 @@
 | 开发第一笔交易 | [后端模块与接口](docs/engineering/02-后端模块与接口.md)、[前端与交互](docs/engineering/03-前端与UI设计.md) |
 | 排期和签收 | [MASTER](docs/MASTER.md)、[执行表](docs/outputs/01a2688b-6331-7e63-8fe9-043769bb8e58/LP-MM-研发与验收.xlsx)、[质量门禁](docs/engineering/04-测试与质量门禁.md)、[验收用例](docs/engineering/05-验收用例.md) |
 
+当前进度见 [MASTER 执行记录](docs/MASTER.md#7-当前执行记录)，G0 按[交易与结算样例](docs/delivery/T01.md)在隔离环境实施。
+
 ## 怎样安排并行开发
 
 下载[离线依赖图](docs/engineering/ui/plan.html)在浏览器打开。展开任务顺序可按交易、执行、前端三条线排工。选择「契约与组件已验」，筛选「前端」「可先行」，可看到 9 项能先用模拟接口测试的工作。真实接口联调和签收条件见 [MASTER](docs/MASTER.md)。
@@ -40,4 +42,5 @@
 ```sh
 node --test tests/*.test.mjs
 python3 tests/check_tracker.py
+python3 -B -m unittest discover -s tests
 ```
