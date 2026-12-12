@@ -239,6 +239,22 @@ if __name__ == "__main__":
         ('internal/domain/settlement', 'settlement.go', 's.Review = "REVERSED"', 's.Review = ""', 'TestTwoSidedSettlement'),
     ]:
         detect(*case)
+
+    for case in [
+        ('internal/domain/recon', 'rate.go', 'gap.Sign() >= 0', 'gap.Sign() > 0', 'TestRebuildSpread'),
+        ('internal/domain/recon', 'rate.go', 'unit.RatString() != string(x.UnitCost)', 'false && unit.RatString() != string(x.UnitCost)', 'TestRebuildSpread'),
+        ('internal/domain/recon', 'recon.go', 'b.Sub(a)', 'a.Sub(b)', 'TestMatching'),
+        ('internal/domain/recon', 'recon.go', 'reason = "MISSING_EXTERNAL"', 'reason = "DIFFERENCE"', 'TestMatching'),
+        ('internal/domain/recon', 'recon.go', 's.CutUS != c.At.UnixMicro()', 'false && s.CutUS != c.At.UnixMicro()', 'TestMatching'),
+        ('internal/domain/recon', 'recon.go', 'n.Expected > 0', 'n.Expected >= 0', 'TestReconInput'),
+        ('internal/domain/recon', 'statement.go', 'p.ObservedUS < p.CutUS', 'false && p.ObservedUS < p.CutUS', 'TestSampleChain'),
+        ('internal/domain/recon', 'statement.go', 'raw.EffectiveUS > p.CutUS', 'false && raw.EffectiveUS > p.CutUS', 'TestSampleChain'),
+        ('internal/domain/recon', 'statement.go', 'p.Sequence > 1 && !ValidRef(p.Previous)', 'p.Sequence > 2 && !ValidRef(p.Previous)', 'TestSampleChain'),
+        ('internal/domain/recon', 'statement.go', 'if item != old {', 'if false && item != old {', 'TestSampleChain'),
+        ('internal/adapters/statement', 'sample.go', 'when != strconv.FormatInt(ts, 10)', 'false && when != strconv.FormatInt(ts, 10)', 'TestRedactedProfiles'),
+    ]:
+        detect(*case)
     detect("internal/adapters/postgres", "orders_place.go", "o.gate.product.Resolve(at, o.gate.stable)", "o.gate.product.Resolve(o.gate.At, o.gate.stable)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "if fundsUntil.Before(b.ValidUntil)", "if false && fundsUntil.Before(b.ValidUntil)", "TestOrderDecisionClock")
     detect("internal/adapters/postgres", "orders_gate.go", "fundsUntil = limit.Until", "fundsUntil = b.ValidUntil", "TestOrderBrokerDepthExpiry")
+    detect("internal/domain/recon", "statement.go", "p.Profile != SpotC", "p.Profile != \"KRAKEN_OTHER\"", "TestRedactedProfiles", suite="internal/adapters/statement")
