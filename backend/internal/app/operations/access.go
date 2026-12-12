@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
@@ -78,6 +79,16 @@ func (r Request) Access() (id.Access, error) {
 	// the actual institution and asset scope from locked server-side records.
 	a := id.Access{Action: id.Configure}
 	switch c := r.Command.(type) {
+	case registry.DictionaryChange:
+		a.Resource = "DICTIONARY_MANAGE"
+	case registry.ExternalChange:
+		a.Resource = "EXTERNAL_MANAGE"
+	case registry.AccountChange:
+		a.Resource = "ACCOUNT_MANAGE"
+	case registry.RecipientChange:
+		a.Resource = "RECIPIENT_MANAGE"
+	case registry.Reveal:
+		a.Resource = "BANK_REVEAL"
 	case StaffChange:
 		a.Resource = "STAFF_ADMIN"
 	case UserChange:
@@ -104,4 +115,10 @@ func (r Request) Access() (id.Access, error) {
 		return id.Access{}, id.ErrInvalid
 	}
 	return a, nil
+}
+
+// RevealReceipt is only a response envelope. A replay has no disclosure.
+type RevealReceipt struct {
+	Receipt    Receipt              `json:"receipt"`
+	Disclosure *registry.Disclosure `json:"disclosure,omitempty"`
 }

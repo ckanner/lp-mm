@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
@@ -23,7 +25,14 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 	var data any
 	err := s.WithAccess(ctx, r, rules, t, access, func(f *Facts, g Grant) error {
 		var err error
-		data, err = f.operations(ctx, r, ops.Scope(g.Session), input)
+		actor := ops.Scope(g.Session)
+		actor.RequestID, actor.Peer = r.RequestID, r.Address
+		switch input.Command.(type) {
+		case registry.DictionaryChange, registry.AccountChange, registry.RecipientChange, registry.ExternalChange, registry.Reveal:
+			data, err = f.writeRegistry(ctx, actor, hex.EncodeToString(t.Digest()), s.protector, input.Command)
+		default:
+			data, err = f.operations(ctx, r, actor, input)
+		}
 		return err
 	})
 	if err != nil {

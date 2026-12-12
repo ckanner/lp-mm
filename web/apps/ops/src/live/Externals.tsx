@@ -1,0 +1,335 @@
+import * as wire from "@lpmm/contracts/registry";
+import { Facts } from "@lpmm/ui/Desk";
+import { useState } from "react";
+import { Items, money } from "./Items";
+import type { Desk } from "./navigation";
+import {
+  CanEdit,
+  ChangeLog,
+  choices,
+  type RegistryProps,
+  Review,
+  Select,
+  Stamp,
+  Text,
+} from "./RegistryControls";
+import { Queue } from "./Remote";
+import {
+  checkExternals,
+  fiat,
+  kinds,
+  ledgerKey,
+  roles,
+  titles,
+  validAlias,
+  validBank,
+  validObjectId,
+  whole,
+  zeroBalance,
+} from "./registry";
+import { writable } from "./transactions";
+
+export function Externals({ desk, filter }: RegistryProps) {
+  return (
+    <Queue
+      access={desk.access}
+      path="/externals"
+      filter={filter}
+      limit={10}
+      decode={wire.externals}
+      check={(page) => checkExternals(page, desk.access.profile.organization, filter)}
+    >
+      {(page) => (
+        <Stamp asOf={page.asOf}>
+          <Items
+            title="外部账户"
+            initial={desk.target}
+            rows={page.items}
+            summary={(row) => (
+              <>
+                <span>
+                  <b>
+                    {row.name} · {row.id}
+                  </b>
+                  <small>
+                    {kinds[row.kind]} · {row.accountAlias}
+                  </small>
+                </span>
+                <span>
+                  {desk.access.profile.organization}
+                  <strong>{titles[row.status]}</strong>
+                </span>
+              </>
+            )}
+          >
+            {(row) => <ExternalRecord desk={desk} row={row} />}
+          </Items>
+        </Stamp>
+      )}
+    </Queue>
+  );
+}
+function ExternalRecord({ desk, row }: { desk: Desk; row: wire.External }) {
+  const manage = whole(desk.access) && row.status === "ACTIVE";
+  const canReveal = manage && !!row.bank && writable(desk.access, "REGISTRY_READ", "BANK_REVEAL");
+  const canDisable = manage && writable(desk.access, "REGISTRY_READ", "EXTERNAL_MANAGE");
+  const [action, select] = useState<"REVEAL" | "DISABLE">(canReveal ? "REVEAL" : "DISABLE");
+  const ready = row.accounts.every((account) => zeroBalance(account.balance));
+  const facts = [
+    ["外部账户编号", row.id],
+    ["原版本", row.version],
+    ["标识", row.accountAlias],
+    ["渠道", row.provider],
+  ] as const;
+  return (
+    <>
+      <div className="ops-heading">
+        <h2>{row.name}</h2>
+        <span>
+          {titles[row.status]} · 版本 {row.version}
+        </span>
+      </div>
+      <Facts
+        values={[
+          ["法人", desk.access.profile.organization],
+          ["账户类型", kinds[row.kind]],
+          ...facts,
+        ]}
+      />
+      {row.bank && (
+        <Facts
+          values={[
+            ["户名", row.bank.holder],
+            ["银行", row.bank.bankName],
+            ["地区", row.bank.region],
+            ["银行账号", `•••• ${row.bank.last4}`],
+          ]}
+        />
+      )}
+      <ChangeLog desk={desk} id={row.id} />
+      <h3 className="registry-heading">绑定账本与余额</h3>
+      <ul className="registry-balances">
+        {row.accounts.map((item) => (
+          <li key={ledgerKey(item)}>
+            <span>
+              {roles[item.role]}
+              <small>{item.ledgerKey}</small>
+            </span>
+            <strong>{money(item.balance, item.currency)}</strong>
+          </li>
+        ))}
+      </ul>
+      <CanEdit enabled={canReveal || canDisable}>
+        {canReveal && canDisable && (
+          <Select<"REVEAL" | "DISABLE">
+            label="账户操作"
+            value={action}
+            options={{ REVEAL: "查看完整银行账号", DISABLE: "停用外部账户" }}
+            edit={select}
+          />
+        )}
+        {action === "REVEAL" ? (
+          <Review
+            key="reveal"
+            title="查看完整银行账号"
+            valid
+            facts={facts}
+            send={(e, id) =>
+              desk.submit(
+                {
+                  kind: "registry",
+                  page: "externals",
+                  row,
+                  input: {
+                    ...e,
+                    action,
+                    id: row.id,
+                    target: "EXTERNAL",
+                    expectedVersion: row.version,
+                  },
+                },
+                id,
+              )
+            }
+          >
+            <p className="ops-muted">账号仅在本次核验通过后显示一次。切换页面会隐藏账号。</p>
+          </Review>
+        ) : ready ? (
+          <Review
+            key="disable"
+            title="停用外部账户"
+            valid
+            facts={[...facts, ["同步停用", `${row.accounts.length} 个绑定账本账户`]]}
+            send={(e, id) =>
+              desk.submit(
+                {
+                  kind: "registry",
+                  page: "externals",
+                  row,
+                  input: { ...e, action, id: row.id, expectedVersion: row.version },
+                },
+                id,
+              )
+            }
+          >
+            <p className="ops-notice" data-warn="true">
+              停用前系统将复核余额、在途订单和未完成的审批。绑定账本将一起停用。
+            </p>
+          </Review>
+        ) : (
+          <p className="ops-notice" data-warn="true">
+            绑定账本还有余额，不能停用。
+          </p>
+        )}
+      </CanEdit>
+    </>
+  );
+}
+
+export const blankBank = { holder: "", number: "", region: "", bankName: "" };
+export function BankForm({ bank, change }: { bank: wire.Bank; change: (bank: wire.Bank) => void }) {
+  return (
+    <>
+      <Text
+        label="户名"
+        value={bank.holder}
+        edit={(holder) => change({ ...bank, holder })}
+        max={120}
+      />
+      <Text
+        label="银行名称"
+        value={bank.bankName}
+        edit={(bankName) => change({ ...bank, bankName })}
+        max={120}
+      />
+      <Text
+        label="国家或地区（两位大写字母）"
+        value={bank.region}
+        edit={(region) => change({ ...bank, region })}
+        max={2}
+      />
+      <Text
+        label="银行账号（8 至 34 位数字）"
+        value={bank.number}
+        edit={(number) => change({ ...bank, number })}
+        secret
+        max={34}
+      />
+    </>
+  );
+}
+export function bankFacts(bank: wire.Bank) {
+  return [
+    ["户名", bank.holder],
+    ["银行", bank.bankName],
+    ["地区", bank.region],
+    ["账号尾号", bank.number.slice(-4)],
+  ] as const;
+}
+export function NewExternal({ desk, codes }: { desk: Desk; codes: readonly wire.Entry[] }) {
+  const [kind, select] = useState<wire.External["kind"]>("CEX");
+  const [id, identify] = useState(""),
+    [name, rename] = useState(""),
+    [alias, set] = useState(""),
+    [provider, choose] = useState("");
+  const [bank, edit] = useState<wire.Bank>(blankBank);
+  const [assets, list] = useState<string[]>([]);
+  const banking = kind === "BANK";
+  const providers = choices(
+    codes.filter((row) => (banking ? row.channelType === "BANK" : row.kind === "VENUE")),
+  );
+  const available = codes.filter(
+    (row) => row.kind === "CURRENCY" && (!banking || fiat.has(row.code)),
+  );
+  const valid =
+    validObjectId(id) &&
+    wire.safeName(name) &&
+    validAlias(alias) &&
+    Object.hasOwn(providers, provider) &&
+    assets.length > 0 &&
+    assets.length <= 32 &&
+    (!banking || validBank(bank));
+  return (
+    <Review
+      key={kind}
+      title="新增外部账户"
+      valid={valid}
+      facts={[
+        ["外部账户编号", id],
+        ["类型", kinds[kind]],
+        ["名称", name],
+        ["渠道", provider],
+        ["外部标识", alias],
+        ["绑定币种", assets.join(" · ")],
+        ...(banking ? bankFacts(bank) : []),
+      ]}
+      send={(e, key) =>
+        desk.submit(
+          {
+            kind: "registry",
+            page: "externals",
+            input: {
+              ...e,
+              action: "CREATE",
+              id,
+              kind,
+              name,
+              provider,
+              accountAlias: alias,
+              assets,
+              expectedVersion: "0",
+              ...(banking ? { bank } : {}),
+            },
+          },
+          key,
+        )
+      }
+    >
+      <Select
+        label="外部账户类型"
+        value={kind}
+        options={kinds}
+        edit={(value) => {
+          select(value);
+          edit(blankBank);
+          choose("");
+          list([]);
+          set("");
+          identify("");
+          rename("");
+        }}
+      />
+      <Text label="外部账户编号" value={id} edit={identify} />
+      <Text label="名称" value={name} edit={rename} max={120} />
+      <Select
+        label={banking ? "银行通道" : "场所"}
+        value={provider}
+        options={providers}
+        blank="选择已启用项"
+        edit={choose}
+      />
+      <Text label="外部标识（非敏感别名）" value={alias} edit={set} />
+      <fieldset className="registry-assets">
+        <legend>绑定币种（最多 32 种）</legend>
+        {available.map(({ code }) => (
+          <label key={code}>
+            <input
+              type="checkbox"
+              checked={assets.includes(code)}
+              onChange={(event) =>
+                list(
+                  event.currentTarget.checked
+                    ? [...assets, code]
+                    : assets.filter((asset) => asset !== code),
+                )
+              }
+            />
+            {code}
+          </label>
+        ))}
+        {!available.length && <p>暂无适用币种，请先启用字典项。</p>}
+      </fieldset>
+      {banking && <BankForm bank={bank} change={edit} />}
+    </Review>
+  );
+}

@@ -333,7 +333,7 @@ if __name__ == "__main__":
         ('internal/adapters/httpapi', 'ops_console.go', 'strings.HasSuffix(k, "!")', 'false', 'TestOpsListener'),
         ('internal/adapters/httpapi', 'ops_console.go', 'json.RejectUnknownMembers(true)', 'json.RejectUnknownMembers(false)', 'TestOpsListener'),
         ('internal/adapters/httpapi', 'ops_console.go', 'x.FindingID != finding', 'false', 'TestOpsListener'),
-        ('internal/adapters/httpapi', 'ops_console.go', "fields[name].Kind() == 'n'", 'false', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', "v.Kind() == 'n'", "v.Kind() == ']'", 'TestOpsListener'),
         ('internal/adapters/httpapi', 'ops_console.go', 'v.Status == "EXECUTION_MISMATCH"', 'false', 'TestOpsListener'),
         ('internal/adapters/postgres', 'ops.go', 's.Entity, s.Actor, m.action, m.path, c', 's.Entity, m.action, m.path, c', 'TestOpsGuards'),
         ('internal/adapters/postgres', 'ops_access.go', 'row.Revision != expected', 'false', 'TestOpsUserEnrollmentBoundary'),
@@ -401,5 +401,22 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'ops_system.go', 'scope.BusinessZone == "Local"', 'false', 'TestOpsSystemReads'),
         ('internal/adapters/postgres', 'ops_system.go', 'row.Revision != version', 'row.Revision > version', 'TestOpsStaffAdmin'),
         ('internal/adapters/postgres', 'ops_system.go', 'p.Surface() != (id.Profile{Role: role}).Surface()', 'false', 'TestOpsStaffAdmin'),
+    ]:
+        detect(*case)
+
+    for case in [
+        ("internal/app/registry", "prepare.go", "p.payload, p.bank.Index, p.session", "p.payload, p.bank.Last4, p.session", "TestProtect"),
+        ("internal/app/registry", "prepare.go", "bytes.Contains(sanitized, []byte(b.Number))", "false && bytes.Contains(sanitized, []byte(b.Number))", "TestProtect"),
+        ("internal/app/registry", "prepare.go", "nil, b.Ciphertext,", "nil, b.Ciphertext[1:],", "TestProtect"),
+        ("internal/domain/address", "network.go", "return sum == 1", "return sum != 0", "TestAddresses"),
+        ("internal/domain/address", "network.go", "if c >= 'A'", "if false && c >= 'A'", "TestAddresses"),
+        ("internal/app/registry", "request.go", '"BTC": 8', '"BTC": 9', "TestMovements"),
+        ("internal/app/registry", "request.go", "|| seen[m.LegID]", "|| false && seen[m.LegID]", "TestMovements"),
+        ("internal/adapters/postgres", "registry_payments.go", '!s.Has("BANK_REVEAL")', "false", "TestRegistryPaymentAuthorization"),
+        ("internal/adapters/postgres", "registry_payments.go", '!s.Has("CASH_READ")', "false", "TestRegistryPaymentAuthorization"),
+        ("internal/adapters/postgres", "registry_payments.go", '!s.Has("BENEFICIARY_READ")', "false", "TestRegistryPaymentAuthorization"),
+        ("internal/adapters/postgres", "registry.go", "if !row.RegistryActive", "if false && !row.RegistryActive", "TestRegistryDirectoryWrites"),
+        ("internal/adapters/postgres", "registry_read.go", "remaining -= len(wire) + 1", "remaining -= len(wire) / 3", "TestRegistryConsoleRead"),
+        ("internal/adapters/postgres", "ops.go", 'row.AuthRevision != s.Revision || !s.Has("OPS_CONTEXT")', '!s.Has("OPS_CONTEXT")', "TestRegistryConsoleApply"),
     ]:
         detect(*case)

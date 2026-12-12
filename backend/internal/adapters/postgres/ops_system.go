@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"regexp"
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
-	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
@@ -130,10 +130,14 @@ func auditBoundary(raw string, empty int64) int64 {
 	}
 	return stamp.UnixMicro()
 }
+
+// A historical ledger key can be 128 bytes before adding its currency.
+var auditRef = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11})$`)
+
 func (f *Facts) logPage(ctx context.Context, s ops.Operator, q ops.Query, c opCursor, limit int32) (ops.AuditLog, error) {
 	start, end := auditBoundary(q.From, 0), auditBoundary(q.Until, math.MaxInt64)
 	if start < 0 || end <= start || q.Scope != "operations" && q.Scope != "configuration" || q.Actor != "" && !id.ValidID(q.Actor) ||
-		q.Action != "" && !id.ValidID(q.Action) || q.ResourceID != "" && !recon.ValidRef(q.ResourceID) {
+		q.Action != "" && !id.ValidID(q.Action) || q.ResourceID != "" && !auditRef.MatchString(q.ResourceID) {
 		return ops.AuditLog{}, opInvalid()
 	}
 	rows, e := f.q.OpsAuditEvents(ctx, db.OpsAuditEventsParams{Entity: s.Entity, Scope: q.Scope, Actor: q.Actor, Kind: q.Action, Resource: q.ResourceID, SinceUs: start, UntilUs: end, Cut: c.Cut, BeforeUs: c.At, BeforeID: c.Last, MaxRows: limit + 1})

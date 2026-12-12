@@ -1,0 +1,220 @@
+{
+  "accounts": {
+    "entity": "issuer",
+    "asOf": "2026-12-12T16:12:54.617Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.578470Z",
+        "role": "BANK",
+        "owner": "wire",
+        "subaccount": "bank1",
+        "currency": "USD",
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "category": "BANK",
+        "name": "BANK / wire / bank1 / USD",
+        "externalId": "b",
+        "balance": "0"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.576509Z",
+        "role": "BANK",
+        "owner": "wire",
+        "subaccount": "bank1",
+        "currency": "EUR",
+        "ledgerKey": "A-1111111111111111111111111111111111111111",
+        "category": "BANK",
+        "name": "BANK / wire / bank1 / EUR",
+        "externalId": "b",
+        "balance": "0"
+      }
+    ]
+  },
+  "dictionaries": {
+    "entity": "issuer",
+    "asOf": "2026-12-12T16:12:54.603Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.559860Z",
+        "kind": "CURRENCY",
+        "code": "JPY",
+        "name": "JPY"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.558422Z",
+        "kind": "CURRENCY",
+        "code": "BTC",
+        "name": "BTC"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.555461Z",
+        "kind": "CURRENCY",
+        "code": "EUR",
+        "name": "EUR"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.552779Z",
+        "kind": "CURRENCY",
+        "code": "USD",
+        "name": "USD"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.551424Z",
+        "kind": "VENUE",
+        "code": "fx",
+        "name": "fx"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.550102Z",
+        "kind": "VENUE",
+        "code": "spot",
+        "name": "spot"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.548802Z",
+        "kind": "CHANNEL",
+        "code": "BITCOIN",
+        "name": "BITCOIN",
+        "channelType": "CHAIN"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.547608Z",
+        "kind": "CHANNEL",
+        "code": "wire",
+        "name": "wire",
+        "channelType": "BANK"
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.544542Z",
+        "kind": "ENTITY",
+        "code": "issuer",
+        "name": "issuer"
+      }
+    ]
+  },
+  "externals": {
+    "entity": "issuer",
+    "asOf": "2026-12-12T16:12:54.614Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.575563Z",
+        "id": "b",
+        "kind": "BANK",
+        "name": "Regional",
+        "provider": "wire",
+        "accountAlias": "bank1",
+        "bank": {
+          "holder": "Office",
+          "last4": "5001",
+          "bankName": "Test",
+          "region": "HK"
+        },
+        "accounts": [
+          {
+            "status": "ACTIVE",
+            "version": "1",
+            "updatedAt": "2026-12-12T16:12:54.576509Z",
+            "role": "BANK",
+            "owner": "wire",
+            "subaccount": "bank1",
+            "currency": "EUR",
+            "ledgerKey": "A-1111111111111111111111111111111111111111",
+            "category": "BANK",
+            "name": "BANK / wire / bank1 / EUR",
+            "externalId": "b",
+            "balance": "0"
+          },
+          {
+            "status": "ACTIVE",
+            "version": "1",
+            "updatedAt": "2026-12-12T16:12:54.578470Z",
+            "role": "BANK",
+            "owner": "wire",
+            "subaccount": "bank1",
+            "currency": "USD",
+            "ledgerKey": "A-1111111111111111111111111111111111111111",
+            "category": "BANK",
+            "name": "BANK / wire / bank1 / USD",
+            "externalId": "b",
+            "balance": "0"
+          }
+        ]
+      },
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.562639Z",
+        "id": "v",
+        "kind": "CEX",
+        "name": "Local",
+        "provider": "spot",
+        "accountAlias": "alias",
+        "accounts": [
+          {
+            "status": "ACTIVE",
+            "version": "1",
+            "updatedAt": "2026-12-12T16:12:54.567285Z",
+            "role": "VENUE",
+            "owner": "spot",
+            "subaccount": "alias",
+            "currency": "BTC",
+            "ledgerKey": "A-2222222222222222222222222222222222222222",
+            "category": "VENUE",
+            "name": "VENUE / spot / alias / BTC",
+            "externalId": "v",
+            "balance": "0"
+          }
+        ]
+      }
+    ]
+  },
+  "recipients": {
+    "entity": "issuer",
+    "asOf": "2026-12-12T16:12:54.620Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "status": "ACTIVE",
+        "version": "1",
+        "updatedAt": "2026-12-12T16:12:54.582245Z",
+        "id": "payee",
+        "ownerKind": "CUSTOMER",
+        "party": "client",
+        "currency": "USD",
+        "channel": "wire",
+        "bank": {
+          "holder": "Customer",
+          "last4": "1234",
+          "bankName": "Synthetic",
+          "region": "HK"
+        }
+      }
+    ]
+  }
+}

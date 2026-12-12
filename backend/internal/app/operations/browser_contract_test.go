@@ -6,6 +6,8 @@ import (
 	"os"
 	"reflect"
 	"testing"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 )
 
 // Round-trip the exact same examples read by the TypeScript decoder. Go's
@@ -24,7 +26,15 @@ func TestOperationsBrowserContract(t *testing.T) {
 	if err != nil || json.Unmarshal(extra, &examples) != nil {
 		t.Fatal("system fixtures")
 	}
+	for _, name := range []string{"registry", "registry-commands"} {
+		raw, e := os.ReadFile("../../../../web/test/fixtures/" + name + ".json")
+		if e != nil || json.Unmarshal(raw, &examples) != nil {
+			t.Fatal(name)
+		}
+	}
 	models := map[string]any{
+		"dictionaries": &registry.Page{Items: &[]registry.Dictionary{}}, "externals": &registry.Page{Items: &[]registry.External{}}, "accounts": &registry.Page{Items: &[]registry.Account{}}, "recipients": &registry.Page{Items: &[]registry.Recipient{}},
+		"dictionaryChange": &registry.DictionaryChange{}, "accountChange": &registry.AccountChange{}, "externalChange": &registry.ExternalChange{}, "recipientChange": &registry.RecipientChange{}, "reveal": &registry.Reveal{},
 		"context": &DeskContext{}, "staff": &StaffPage{}, "staffChange": &StaffChange{}, "staffChanged": &Receipt{}, "auditLog": &AuditLog{}, "health": &HealthSnapshot{},
 		"users": &CustomerPage{}, "userChange": &UserChange{}, "userChanged": &Receipt{},
 		"catalogue": &Catalogue{}, "audit": &Audit{}, "batches": &BatchPage{}, "batch": &Batch{},

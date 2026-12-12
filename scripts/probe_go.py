@@ -43,8 +43,10 @@ def probe(change=None, expected=""):
 
 
 def main():
-    for layer in ("app/quote", "ports"):
-        for edge in ("net", "net/http/httputil", "database/sql/driver", "os/exec"):
+    for layer in ("app/quote", "ports", "domain/amount", "domain/address"):
+        for edge in ("net", "net/http/httputil", "database/sql/driver", "os/exec", "golang.org/x/crypto/sha3", "golang.org/x/crypto/bcrypt"):
+            if layer == "domain/address" and edge == "golang.org/x/crypto/sha3":
+                continue
             try:
                 check_layer(f"{MODULE}/internal/{layer}", [edge])
             except ValueError as error:

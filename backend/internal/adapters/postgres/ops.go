@@ -78,6 +78,8 @@ type opCommand struct {
 func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
 	var m opCommand
 	switch x := c.(type) {
+	case preparedCommand:
+		m.action, m.read, m.reason, m.path = x.Action(), x.ReadGrant(), x.Reason(), x.Fingerprint()
 	case ops.StaffChange:
 		m.action, m.read, m.reason, m.path = "STAFF_ADMIN", "STAFF_READ", x.Reason, x.Principal
 	case ops.UserCommand:
@@ -129,6 +131,14 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	}
 	read := "CONFIG_READ"
 	switch row.Action {
+	case "DICTIONARY_MANAGE", "ACCOUNT_MANAGE", "EXTERNAL_MANAGE", "RECIPIENT_MANAGE", "BANK_REVEAL":
+		if row.AuthRevision != s.Revision || !s.Has("OPS_CONTEXT") || row.GlobalAccess && !s.EntityWide() {
+			return ops.Receipt{}, opForbidden()
+		}
+		read = "REGISTRY_READ"
+		if row.Action == "RECIPIENT_MANAGE" || row.Action == "BANK_REVEAL" && row.AccountKey != "" {
+			read = "BENEFICIARY_READ"
+		}
 	case "STAFF_ADMIN":
 		if !s.EntityWide() || !s.Has("OPS_CONTEXT") {
 			return ops.Receipt{}, opForbidden()
@@ -195,6 +205,8 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 		}
 		var result opResult
 		switch x := c.(type) {
+		case preparedCommand:
+			result, e = x.apply(ctx)
 		case ops.StaffChange:
 			var a ops.Audit
 			a, e = apply(ctx)
@@ -254,6 +266,12 @@ func opPublicError(e error) error {
 func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query) (any, error) {
 	if !s.Valid() {
 		return nil, opForbidden()
+	}
+	// Directory pages bind every filter in their own scope digest. Do not
+	// reinterpret that cursor as a generic console cursor on page two.
+	switch q.Resource {
+	case "dictionaries", "accounts", "externals", "recipients", "account-preview":
+		return f.registryPage(ctx, s, q)
 	}
 	c, size, e := pageFor(s, q)
 	if e != nil {

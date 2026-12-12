@@ -31,6 +31,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -80,9 +81,9 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 	users := map[id.Role]any{}
 	for _, p := range profiles {
 		if p.Surface() == id.Operations {
-			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ")
+			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ")
 			if p.Role == id.Operator {
-				p.Grants = append(p.Grants, "STAFF_ADMIN", "HEALTH_DETAIL")
+				p.Grants = append(p.Grants, "STAFF_ADMIN", "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE")
 			}
 		}
 		f := authFixture{database: d, request: id.Request{Surface: id.Operations, Organization: "issuer", RequestID: rand.Text(), Address: "127.0.0.1"}}
@@ -127,6 +128,26 @@ func connectedInputs(t *testing.T, d *database) desk.Inputs {
 }
 
 func connectedStore(t *testing.T, d *database) *postgres.Store {
+	return connectedProtected(t, d, nil)
+}
+func connectedDirectory(t *testing.T, d *database) *postgres.Store {
+	t.Helper()
+	key := make([]byte, 32)
+	rand.Read(key)
+	k, e := registry.NewProtector("fixture", key)
+	clear(key)
+	requireOK(t, e)
+	s := opsAdmin()
+	s.Grants = append(s.Grants, "REGISTRY_READ", "BENEFICIARY_READ", "ACCOUNT_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE", "EXTERNAL_MANAGE", "DICTIONARY_MANAGE")
+	b := registryBench{database: d, op: s, key: k}
+	for _, v := range [][3]string{{"ENTITY", "issuer", ""}, {"CHANNEL", "wire", "BANK"}, {"CHANNEL", "BITCOIN", "CHAIN"}, {"CURRENCY", "BTC", ""}, {"CURRENCY", "USD", ""}, {"CURRENCY", "EUR", ""}} {
+		b.save(t, registry.DictionaryChange{Edit: regEdit("code-" + v[1]), Kind: v[0], Code: v[1], Name: v[1], ChannelType: v[2]})
+	}
+	b.save(t, regBank())
+	b.save(t, regTarget())
+	return connectedProtected(t, d, k)
+}
+func connectedProtected(t *testing.T, d *database, k *registry.Protector) *postgres.Store {
 	t.Helper()
 	cfg, e := pgxpool.ParseConfig(os.Getenv("LPMM_TEST_DSN"))
 	requireOK(t, e)
@@ -136,7 +157,7 @@ func connectedStore(t *testing.T, d *database) *postgres.Store {
 	requireOK(t, e)
 	t.Cleanup(pool.Close)
 	requireOK(t, pool.Ping(t.Context()))
-	return postgres.New(pool)
+	return postgres.NewProtected(pool, k)
 }
 
 func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault *password.Vault, store *postgres.Store, app postgres.Desk) string {
@@ -302,7 +323,7 @@ func TestConnectedDesk(t *testing.T) {
 	cert := connectedCertificate(t, dir)
 	vault := connectedUsers(t, d, dir)
 	inputs := connectedInputs(t, d)
-	trading, control, ops := connectedStore(t, d), connectedStore(t, d), connectedStore(t, d)
+	trading, control, ops := connectedStore(t, d), connectedStore(t, d), connectedDirectory(t, d)
 	app := postgres.Desk{Trading: trading, Control: control, Snapshot: func(entity string) desk.Inputs {
 		if entity != "issuer" {
 			return desk.Inputs{}
@@ -343,6 +364,9 @@ func TestConnectedDesk(t *testing.T) {
  AND (SELECT used FROM capacity_usage WHERE institution_id='client')=0
  AND (SELECT sum(balance) FROM ledger_accounts)=0
  AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY currency HAVING sum(balance)<>0)
+ AND (SELECT count(*) FROM registry_reveals)=1
+ AND EXISTS(SELECT FROM registry_recipients WHERE id='sample-self' AND owner_kind='OWN' AND active)
+ AND EXISTS(SELECT FROM ledger_accounts WHERE entity_id='issuer' AND category='FEE' AND subaccount='maker' AND currency='USD')
  AND NOT EXISTS(SELECT FROM venue_orders)
  AND (SELECT count(*) FROM execution_controls WHERE halted)=1
  AND (SELECT enabled AND revision=2 FROM access_users WHERE principal='assistant1')

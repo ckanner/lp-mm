@@ -2,10 +2,15 @@ import { type Section, sections } from "@lpmm/operations/configuration";
 import type { Access } from "@lpmm/session/identity";
 import type { Pointer } from "@lpmm/session/pending";
 import type { Context } from "./Remote";
+import { keyOf } from "./registry";
 import { authorized, type Command, managed } from "./transactions";
 
 export const tools = {
   catalogue: "配置目录",
+  dictionaries: "基础字典",
+  externals: "外部账户",
+  accounts: "账本账户",
+  recipients: "收款白名单",
   health: "系统健康",
   staff: "内部用户和角色",
   actions: "操作记录",
@@ -46,6 +51,9 @@ export function menu(access: Access) {
   if (authorized(access, "STAFF_READ")) routes.push({ tool: "staff" });
   if (authorized(access, "AUDIT_READ")) routes.push({ tool: "actions" }, { tool: "changes" });
   if (authorized(access, "HEALTH_READ")) routes.push({ tool: "health" });
+  if (authorized(access, "REGISTRY_READ"))
+    routes.push({ tool: "dictionaries" }, { tool: "externals" }, { tool: "accounts" });
+  if (authorized(access, "BENEFICIARY_READ")) routes.push({ tool: "recipients" });
   return routes;
 }
 export const groups = {
@@ -64,6 +72,26 @@ type PageId = ReturnType<typeof pageId>;
 type Info = { group: keyof typeof groups; label: string; guide: string };
 // Display groups never replace the server catalogue section or a pending command key.
 export const pages: Record<PageId, Info> = {
+  recipients: {
+    group: "registry",
+    label: tools.recipients,
+    guide: "只登记已通过独立渠道核实的收款方。变更目标时请先新增，核实后再停用旧记录。",
+  },
+  dictionaries: {
+    group: "registry",
+    label: tools.dictionaries,
+    guide: "编码登记后固定。显示名可修改，已被引用的编码不能停用。",
+  },
+  externals: {
+    group: "registry",
+    label: tools.externals,
+    guide: "每家场所仅设一个接单账户。新登记时自动绑定账本账户，这里不保管场所密钥。",
+  },
+  accounts: {
+    group: "registry",
+    label: tools.accounts,
+    guide: "场所、银行和经纪商账户按外部账户自动生成。客户开户自动建立往来户，此处可按需补建。",
+  },
   health: {
     group: "system",
     label: tools.health,
@@ -172,6 +200,8 @@ export function destination(routes: Place[], pointer: Pointer, command?: Command
   const place = routes.find((item) => pageId(item) === page);
   if (!place) return;
   let target = "";
+  if (command?.kind === "recipient") target = command.input.id;
+  if (command?.kind === "registry") target = keyOf(command);
   if (command?.kind === "staff") target = command.input.principal;
   if (command?.kind === "user") target = command.input.party;
   if (command?.kind === "allocate") target = command.input.obligationId;

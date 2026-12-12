@@ -1,0 +1,191 @@
+import { expect, test } from "@playwright/test";
+import sample from "../fixtures/registry.json" with { type: "json" };
+import { wide } from "../opsBusiness";
+import { openConsole } from "./consoleJourney";
+import { widths } from "./opsJourney";
+
+// Even synthetic bank numbers should stay out of traces and screenshots.
+test.use({ trace: "off", screenshot: "off", video: "off" });
+for (const width of widths) {
+  test(`BG03 · ${width} px · 字典改名、外部账户一次查号、账本预览和只读隔离`, async ({ page }) => {
+    const grants = [
+      ...wide,
+      "REGISTRY_READ",
+      "DICTIONARY_MANAGE",
+      "EXTERNAL_MANAGE",
+      "ACCOUNT_MANAGE",
+      "BANK_REVEAL",
+    ];
+    const internal = `${"8".repeat(8)}5001`;
+    const writes: string[] = [],
+      selected: string[] = [];
+    const preview = {
+      role: "FEE",
+      owner: "issuer",
+      subaccount: "maker",
+      currency: "USD",
+      name: "FEE / issuer / maker / USD",
+      category: "FEE",
+      balance: "0",
+      status: "",
+      version: "",
+      updatedAt: "",
+      ledgerKey: "A-maker",
+    };
+    const proof = "copy-1",
+      reason = "核对登记资料";
+    const { button, checkpoint, profile, errors } = await openConsole(
+      page,
+      width,
+      grants,
+      (req, url) => {
+        const target = url.pathname;
+        if (req.method() === "GET") {
+          if (target === "/ops/v1/dictionaries" && url.search === "?status=ACTIVE&limit=100")
+            return { json: sample.dictionaries };
+          if (target === "/ops/v1/dictionaries" && url.search === "?limit=50") {
+            const items = sample.dictionaries.items.map((row) =>
+              row.code === "JPY" && writes.length ? { ...row, version: "2", name: "日元" } : row,
+            );
+            return { json: { ...sample.dictionaries, items } };
+          }
+          if (target === "/ops/v1/externals" && url.search === "?limit=10")
+            return { json: sample.externals };
+          if (target === "/ops/v1/accounts" && url.search === "?limit=50") {
+            const items = writes.includes("accounts")
+              ? [
+                  {
+                    ...preview,
+                    version: "1",
+                    status: "ACTIVE",
+                    updatedAt: sample.accounts.items[0]?.updatedAt,
+                  },
+                  ...sample.accounts.items,
+                ]
+              : sample.accounts.items;
+            return { json: { ...sample.accounts, items } };
+          }
+          if (
+            target === "/ops/v1/accounts/preview" &&
+            url.search === "?role=FEE&owner=issuer&subaccount=maker&currency=USD"
+          )
+            return { json: preview };
+        }
+        if (req.method() !== "POST" || url.search) return undefined;
+        const body = req.postDataJSON(),
+          operationId = body.operationId;
+        if (!operationId || body.proof !== proof || body.reason !== reason)
+          throw Error("操作意图不匹配");
+        selected.push(operationId);
+        const receipt = (section: string, kind: string, resourceId: string, version: string) => {
+          writes.push(section);
+          return {
+            operationId,
+            status: "APPLIED",
+            revision: "8",
+            audit: {
+              actor: "finance",
+              version,
+              operationId,
+              section,
+              kind,
+              resourceId,
+              oldValue: "",
+              newValue: "核实",
+              currency: "",
+              effectiveAt: new Date().toISOString(),
+              reason,
+            },
+          };
+        };
+        if (
+          target === "/ops/v1/dictionaries" &&
+          body.action === "RENAME" &&
+          body.name === "日元" &&
+          body.expectedVersion === "1" &&
+          body.kind === "CURRENCY" &&
+          body.code === "JPY"
+        )
+          return { json: receipt("dictionaries", "DICTIONARY_MANAGE", "CURRENCY:JPY", "2") };
+        if (
+          target === "/ops/v1/bank-reveals" &&
+          body.action === "REVEAL" &&
+          body.id === "b" &&
+          body.target === "EXTERNAL" &&
+          body.expectedVersion === "1"
+        )
+          return {
+            json: {
+              receipt: receipt("externals", "BANK_REVEAL", "b", "1"),
+              disclosure: {
+                revealId: operationId,
+                number: internal,
+                expiresAt: new Date(Date.now() + 60000).toISOString(),
+              },
+            },
+          };
+        if (
+          target === "/ops/v1/accounts" &&
+          body.action === "CREATE" &&
+          body.currency === "USD" &&
+          body.expectedVersion === "0" &&
+          body.subaccount === "maker" &&
+          body.owner === "issuer" &&
+          body.role === "FEE" &&
+          !body.name
+        )
+          return { json: receipt("accounts", "ACCOUNT_MANAGE", "A-maker:USD", "1") };
+        return undefined;
+      },
+    );
+    const approve = async (title: string) => {
+      const before = writes.length;
+      await page.getByLabel("核验依据编号").fill(proof);
+      await page.getByLabel("操作原因").fill(reason);
+      await button(`复核${title}`).press("Enter");
+      await expect(button("返回修改")).toBeFocused();
+      expect(writes).toHaveLength(before);
+      const current = await page.getByText(/^[a-f0-9-]{36}$/).textContent();
+      await button(`确认${title}`).press("Enter");
+      await expect.poll(() => selected[before]).toBe(current);
+    };
+    await page.getByLabel("新显示名").fill("日元");
+    await approve("修改显示名");
+    await expect(page.getByRole("heading", { name: "日元", exact: true })).toBeVisible();
+    await button("外部账户").press("Enter");
+    await expect(page.getByText("•••• 5001")).toBeVisible();
+    await checkpoint("BG03-bound");
+    await approve("查看完整银行账号");
+    await expect(button("隐藏并返回")).toBeVisible();
+    expect(
+      await page
+        .locator(".bank-disclosure strong")
+        .evaluate((el, n) => el.textContent === n, internal),
+    ).toBe(true);
+    expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+    await button("隐藏并返回").press("Enter");
+    await expect(page.getByText("•••• 5001")).toBeVisible();
+    expect(
+      await page.locator("body").evaluate((el, n) => (el.textContent ?? "").includes(n), internal),
+    ).toBe(false);
+    await button("账本账户").press("Enter");
+    await button("新增账本账户").press("Enter");
+    await page.getByLabel("账户类别").selectOption("FEE");
+    await page.getByLabel("子账户").fill("maker");
+    await page.getByLabel("币种").selectOption("USD");
+    await button("预览账户名").press("Enter");
+    await expect(page.getByText(preview.name, { exact: true })).toBeVisible();
+    await checkpoint("BG03-preview");
+    await approve("新增账本账户");
+    await expect(page.getByRole("heading", { name: preview.name, exact: true })).toBeVisible();
+    expect(writes).toEqual(["dictionaries", "externals", "accounts"]);
+    profile.grants = ["OPS_CONTEXT", "REGISTRY_READ"];
+    profile.role = "ops-reader";
+    profile.principal = "viewer";
+    await page.reload();
+    await button("外部账户").press("Enter");
+    await expect(page.getByText("•••• 5001")).toBeVisible();
+    await expect(button(/新增|复核/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}

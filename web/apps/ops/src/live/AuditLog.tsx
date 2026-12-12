@@ -36,7 +36,9 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
   const clock = useBusinessTime();
   const [form, edit] = useState({
     ...defaults,
-    ...(desk.target ? { action: "STAFF_ADMIN", resourceId: desk.target } : {}),
+    ...(desk.target
+      ? { action: scope === "operations" ? "STAFF_ADMIN" : "", resourceId: desk.target }
+      : {}),
   });
   const [active, apply] = useState({ query: form, version: 1 });
   const query = auditQuery(scope, form, clock);

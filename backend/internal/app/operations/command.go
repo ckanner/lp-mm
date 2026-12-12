@@ -24,17 +24,18 @@ type Operator struct {
 	AllAccounts bool
 }
 type Query struct {
-	Scope      string
-	Actor      string
-	Action     string
-	ResourceID string
-	From       string
-	Until      string
-	Resource   string
-	ID         string
-	Section    string
-	Cursor     string
-	Limit      int32
+	Kind, Status, Search, OwnerKind, Party, Currency, Channel, Role, Owner, Subaccount string
+	Scope                                                                              string
+	Actor                                                                              string
+	Action                                                                             string
+	ResourceID                                                                         string
+	From                                                                               string
+	Until                                                                              string
+	Resource                                                                           string
+	ID                                                                                 string
+	Section                                                                            string
+	Cursor                                                                             string
+	Limit                                                                              int32
 }
 type Failure struct {
 	Code           string `json:"code"`

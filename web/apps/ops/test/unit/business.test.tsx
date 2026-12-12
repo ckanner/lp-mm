@@ -63,7 +63,7 @@ test("七组结构只展开已授权的实页，六个配置键和旧待查记�
   }
   for (const role of ["customer", "platform-reader", "dealer"] as const)
     expect(menu(operator({ role }))).toEqual([]);
-  const client = operator({ grants: ["OPS_CONTEXT", "REGISTRY_READ", "CHECKS_READ"] });
+  const client = operator({ grants: ["OPS_CONTEXT", "CHECKS_READ"] });
   render(<Operations access={client} />);
   expect(screen.queryByRole("navigation")).toBeNull();
   expect(client.request).not.toHaveBeenCalled();

@@ -46,6 +46,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
     TestOpsAccessIsolation TestOpsConsoleTLS TestOpsStaffAudit TestOpsHealth TestOpsAuditOutcome \
     TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
+    TestRegistryUpgrade TestRegistryLifecycle TestRegistryVenueRacesAndRollback TestRegistryPayments TestRegistryRejectLatePayments \
+    TestRegistryOwnTransfer TestRegistryOutstandingAndRouteReferences TestRegistryNetZeroStillBlocks TestRegistryLegacyReceivingAccount TestRegistryConsole TestRegistryLegacyManualClose TestRegistryCurrencyScope TestRegistryHedgeCurrency \
     TestBrokerRecurringAverage TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do
   grep "PASS: $test " "$out/replay.log"
 done

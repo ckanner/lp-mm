@@ -269,6 +269,50 @@ CASES = [
     ('apps/ops/src/live/Health.tsx', 'if (signal.aborted) return;', '', 'apps/ops/test/unit/health.test.tsx', '旧检测分别迟到'),
     ('apps/ops/src/live/Health.tsx', 'if (!signal.aborted) show("failed");', 'show("failed");', 'apps/ops/test/unit/health.test.tsx', '旧检测分别迟到'),
     ('apps/ops/src/live/Health.tsx', 'checkHealth(verified, access, last.current);', 'checkHealth(verified, access);', 'apps/ops/test/unit/health.test.tsx', '手动快照先撤下旧绿灯'),
+# BG03 字典、外部账户、账本和单次查号
+    ('apps/ops/src/live/registry.ts', 'data.entity === entity', 'true', 'apps/ops/test/unit/registry.test.ts', '字典项编码'),
+    ('apps/ops/src/live/registry.ts', '!filter.currency || row.currency === filter.currency', 'true', 'apps/ops/test/unit/registry.test.ts', '同一账本键'),
+    ('apps/ops/src/live/registry.ts', 'account.externalId === row.id', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
+    ('apps/ops/src/live/registry.ts', 'account.status === row.status', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
+    ('apps/ops/src/live/registry.ts', 'account.owner === row.provider', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
+    ('apps/ops/src/live/registry.ts', 'roles.size === expected.length', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
+    ('apps/ops/src/live/registry.ts', 'row.currency === input.currency', 'true', 'apps/ops/test/unit/registry.test.ts', '机构权限与手工账户维度'),
+    ('apps/ops/src/live/registry.ts', 'owner === access.profile.organization', 'true', 'apps/ops/test/unit/registry.test.ts', '机构权限与手工账户维度'),
+    ('apps/ops/src/live/registry.ts', '(input.expectedVersion === "0") === create', 'true', 'apps/ops/test/unit/registry.test.ts', '字典与外部写严格限定版本'),
+    ('apps/ops/src/live/registry.ts', '(row.kind === "BANK") === !!row.bank);', 'true);', 'apps/ops/test/unit/registry.test.ts', '字典与外部写严格限定版本'),
+    ('apps/ops/src/live/registry.ts', 'validReference(input.proof)', 'true', 'apps/ops/test/unit/registry.test.ts', '字典与外部写严格限定版本'),
+    ('apps/ops/src/live/registry.ts', 'current.version === input.expectedVersion', 'true', 'apps/ops/test/unit/registry.test.ts', '字典与外部写严格限定版本'),
+    ('apps/ops/src/live/registry.ts', 'disclosure.revealId === receipt.operationId', 'true', 'apps/ops/test/unit/registry.test.ts', '银行揭示仅首次本号本资源'),
+    ('apps/ops/src/live/registry.ts', 'disclosure.number.slice(-4) === command.row?.bank?.last4', 'true', 'apps/ops/test/unit/registry.test.ts', '银行揭示仅首次本号本资源'),
+    ('apps/ops/src/live/registry.ts', 'disclosure.expiresAt > row.effectiveAt', 'true', 'apps/ops/test/unit/registry.test.ts', '银行揭示仅首次本号本资源'),
+    ('apps/ops/src/live/registry.ts', 'row.resourceId === keyOf(command)', 'true', 'apps/ops/test/unit/registry.test.ts', '银行揭示仅首次本号本资源'),
+    ('apps/ops/src/live/BankResult.tsx', '"blur",', '', 'apps/ops/test/unit/directory.test.tsx', '查阅原号仅限一次'),
+    ('apps/ops/src/live/BankResult.tsx', 'remaining > 0', 'true', 'apps/ops/test/unit/directory.test.tsx', '查阅原号仅限一次'),
+    ('apps/ops/src/live/Accounts.tsx', 'zeroBalance(row.balance)', 'true', 'apps/ops/test/unit/directory.test.tsx', '限制账户只能选授权机构'),
+    ('apps/ops/src/live/Externals.tsx', 'zeroBalance(account.balance)', 'true', 'apps/ops/test/unit/directory.test.tsx', '停用时关联账本同行'),
+# BG04 白名单归属、校验和与证据隔离
+    ('apps/ops/src/live/address.ts', 'return sum === 1;', 'return true;', 'apps/ops/test/unit/recipients.test.tsx', '比特币仅小写主网'),
+    ('apps/ops/src/live/address.ts', '(word & 15) !== 0', 'false', 'apps/ops/test/unit/recipients.test.tsx', '比特币仅小写主网'),
+    ('apps/ops/src/live/address.ts', 'upper !== (char === char.toUpperCase())', 'false', 'apps/ops/test/unit/recipients.test.tsx', '以太坊只允许'),
+    ('apps/ops/src/live/address.ts', 'if (!networkAllowed(asset, network)) return false;', '', 'apps/ops/test/unit/recipients.test.tsx', '以太坊只允许'),
+    ('apps/ops/src/live/address.ts', 'state[5] = 1n;', 'state[5] = 6n;', 'apps/ops/test/unit/recipients.test.tsx', '以太坊只允许'),
+    ('apps/ops/src/live/recipient.ts', 'page.entity === access.profile.organization', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款白名单强制客户'),
+    ('apps/ops/src/live/recipient.ts', 'row[key] === filter[key]', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款白名单强制客户'),
+    ('apps/ops/src/live/recipient.ts', '!party && whole(access)', '!party', 'apps/ops/test/unit/recipients.test.tsx', '收款白名单强制客户'),
+    ('apps/ops/src/live/recipient.ts', 'partyAllowed(access, party)', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款白名单强制客户'),
+    ('apps/ops/src/live/recipient.ts', 'row.channel === row.network', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款白名单强制客户'),
+    ('apps/ops/src/live/recipient.ts', 'row.address === undefined', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款白名单强制客户'),
+    ('apps/ops/src/live/recipient.ts', 'access.profile.grants.includes("REGISTRY_READ")', 'true', 'apps/ops/test/unit/recipients.test.tsx', '写网关逐项复核'),
+    ('apps/ops/src/live/recipient.ts', 'row.status === "ACTIVE"', 'true', 'apps/ops/test/unit/recipients.test.tsx', '写网关逐项复核'),
+    ('apps/ops/src/live/recipient.ts', 'row.version === input.expectedVersion', 'true', 'apps/ops/test/unit/recipients.test.tsx', '写网关逐项复核'),
+    ('apps/ops/src/live/recipient.ts', 'row.resourceId === command.input.id', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款方原号回查'),
+    ('apps/ops/src/live/recipient.ts', 'BigInt(row.version) === BigInt(command.input.expectedVersion) + 1n', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款方原号回查'),
+    ('apps/ops/src/live/recipient.ts', 'row.newValue === (command.input.action === "CREATE" ? "ACTIVE" : "DISABLED")', 'true', 'apps/ops/test/unit/recipients.test.tsx', '收款方原号回查'),
+    ('apps/ops/src/live/Remote.tsx', 'if (scope !== draft.scope)', 'if (false)', 'apps/ops/test/unit/recipients.test.tsx', '客户银行原号输入'),
+    ("packages/contracts/src/registry.ts", "Array.from(label).length <= 228", "Array.from(label).length <= 120", "apps/ops/test/unit/registry.test.ts", "账本派生名称按完整维度解码，手工预览、外部绑定与停用历史键保持可追溯"),
+    ('apps/ops/src/live/BankResult.tsx', 'import { useLayoutEffect,', 'import { useEffect as useLayoutEffect,', 'apps/ops/test/unit/directory.test.tsx', '首次渲染的失焦事件'),
+    ('apps/ops/src/live/Operations.tsx', 'privacy.current !== opened', 'false', 'apps/ops/test/unit/directory.test.tsx', '揭示在途切离或隐藏后'),
+    ('apps/ops/src/live/Operations.tsx', 'document.hidden ? -1 : privacy.current', 'privacy.current', 'apps/ops/test/unit/directory.test.tsx', '揭示在途切离或隐藏后'),
 ]
 
 
@@ -310,7 +354,18 @@ def main():
             shutil.copy(base / name, root / name)
         for node in [base / "node_modules", *(base / "packages").glob("*/node_modules"),
                      *(base / "apps").glob("*/node_modules")]:
-            (root / node.relative_to(base)).symlink_to(node, target_is_directory=True)
+            # pnpm 的工作区链接必须落到副本，否则跨包测试会读取未变异的源文件。
+            dest = root / node.relative_to(base)
+            dest.mkdir()
+            for child in node.iterdir():
+                if child.name != "@lpmm":
+                    (dest / child.name).symlink_to(child, target_is_directory=child.is_dir())
+                    continue
+                scope = dest / child.name
+                scope.mkdir()
+                for package in child.iterdir():
+                    target = root / package.resolve(strict=True).relative_to(base)
+                    (scope / package.name).symlink_to(target.resolve(strict=True), target_is_directory=True)
 
         for test in sorted({case[3] for case in CASES}):
             if run(vitest, root, test) != (0, []):
