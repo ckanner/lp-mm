@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 CASES = [
+    ("trade.ts", "journal(subject).reject(id);", "void id;", "trade.test.ts", "卸载后只解除"),
     ("pricing.ts", "denominator - 1n", "0n", "pricing.test.ts", "精确累计分档"),
     ("trade.ts", "if (abort.signal.aborted) return;", "", "trade.test.ts", "用户撤销时中止读取"),
     ("trade.ts", "BigInt(response.revision) < BigInt(previous.quote.revision)",

@@ -8,7 +8,7 @@ import {
   secondsLeft,
   useCountdown,
 } from "@lpmm/ui/Clock";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { exact, type Market, pair, preview, quoteSide } from "./pricing";
 
 // A gateway is bound by the host to one authenticated principal and account.
@@ -90,6 +90,16 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
     current.current = next;
     setStage(next);
   }
+
+  const waiting = stage.kind === "pending" && stage.phase !== "posting" ? stage.id : undefined;
+  useLayoutEffect(() => {
+    if (!waiting) return;
+    return journal(subject).onRejection(waiting, () => {
+      const next = { kind: "draft" } as const;
+      current.current = next;
+      setStage(next);
+    });
+  }, [subject, waiting]);
 
   function clear() {
     if (current.current.kind === "pending") return;
@@ -189,11 +199,12 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
     change({ kind: "pending", id, phase: "posting" });
     try {
       const result = await gateway.place(intent);
+      const refused = result.state === "rejected" && result.clientOrderId === id;
+      if (refused) journal(subject).reject(id);
       if (!active.current) return;
       if (result.state === "filled") {
         succeed(id, result.receipt, result.requiresReview);
-      } else if (result.state === "rejected" && result.clientOrderId === id) {
-        journal(subject).release(id);
+      } else if (refused) {
         retry.current = id;
         change({
           kind: "rejected",
@@ -210,14 +221,15 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
   async function lookup() {
     if (stage.kind !== "pending" || stage.phase !== "unknown" || current.current !== stage) return;
     const { id } = stage;
-    change({ kind: "pending", id, phase: "checking" });
+    const checking = { kind: "pending", id, phase: "checking" } as const;
+    change(checking);
     try {
       const receipt = await gateway.lookup(id);
-      if (!active.current) return;
+      if (!active.current || current.current !== checking) return;
       if (receipt) succeed(id, receipt, false);
       else unknown(id);
     } catch {
-      if (active.current) unknown(id);
+      if (active.current && current.current === checking) unknown(id);
     }
   }
 

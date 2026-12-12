@@ -149,6 +149,23 @@ test("查空、错号和限频保留原锁，只有同号回执可解锁", async
   expect(ledger.pending()).toBeNull();
   expect(detail().getByText("F-1")).toBeVisible();
 });
+test("离开交易后收到原单明确拒绝，成交记录结束待查，放弃旧的在途读取", async () => {
+  const { gateway, user, props } = setup();
+  const ledger = journal(subject);
+  ledger.reserve("C-1");
+  const pending = deferred<typeof order>();
+  gateway.lookup.mockReturnValueOnce(pending.promise);
+  render(<Orders {...props} />);
+  await user.click(button("查询原单"));
+  act(() => ledger.reject("OTHER"));
+  expect(screen.getByRole("textbox")).toHaveAttribute("readonly");
+  await act(async () => ledger.reject("C-1"));
+  await act(async () => pending.resolve(order));
+  expect(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  expect(gateway.list).toHaveBeenCalledTimes(1);
+  expect(detail().getByText("请选择订单号")).toBeVisible();
+});
 test("损坏的本地待查记录不进入查询", () => {
   const { gateway, props } = setup();
   vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => {

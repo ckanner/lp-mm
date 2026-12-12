@@ -249,3 +249,60 @@ test("明确拒绝先刷新，用户再确认保留原号和新价格，成功�
   await act(() => result.current.submit("0.05"));
   expect(gateway.place.mock.calls[2]?.[0].clientOrderId).not.toBe(first?.clientOrderId);
 });
+
+test.each(["before", "during", "error", "wrong", "superseded"])(
+  "卸载后只解除同一主体同号的明确拒绝，已重开的查证也不再锁死 %s",
+  async (mode) => {
+    const { result, ledger, gateway, unmount } = prepare();
+    const reply = deferred<OrderResult>();
+    gateway.place.mockReturnValueOnce(reply.promise);
+    let posting!: Promise<void>;
+    act(() => {
+      posting = result.current.submit("0.05");
+    });
+    const id = String(ledger.pending());
+    unmount();
+    const other = fixture("B");
+    const otherLedger = journal(other.account.subject);
+    otherLedger.reserve(id);
+    const otherView = renderHook(() => useTrade(other.account, market));
+    const read = deferred<Receipt | undefined>();
+    const reopened = mode === "during" || mode === "error" ? prepare() : undefined;
+    let lookup: Promise<void> | undefined;
+    if (reopened) {
+      reopened.gateway.lookup.mockReturnValueOnce(read.promise);
+      act(() => {
+        lookup = reopened.result.current.lookup();
+      });
+    }
+    if (mode === "superseded") {
+      ledger.release(id);
+      ledger.reserve("NEWER");
+    }
+    await act(async () => {
+      reply.resolve({
+        state: "rejected",
+        clientOrderId: mode === "wrong" ? "OTHER" : id,
+        next: "requote",
+        problem: { requestId: "R", code: "LIMIT_EXCEEDED" },
+      });
+      await posting;
+    });
+    if (reopened) {
+      expect(reopened.result.current.stage.kind).toBe("draft");
+      await act(async () => {
+        if (mode === "error") read.reject(new Error("late error"));
+        else read.resolve(undefined);
+        await lookup;
+      });
+      expect(reopened.result.current.stage.kind).toBe("draft");
+      expect(reopened.gateway.place).not.toHaveBeenCalled();
+    }
+    expect(otherLedger.pending()).toBe(id);
+    expect(otherView.result.current.stage.kind).toBe("pending");
+    const expected = mode === "superseded" ? "NEWER" : mode === "wrong" ? id : null;
+    expect(ledger.pending()).toBe(expected);
+    expect(prepare(false).result.current.stage.kind).toBe(expected ? "pending" : "draft");
+    expect(gateway.place).toHaveBeenCalledTimes(1);
+  },
+);

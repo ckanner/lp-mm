@@ -3,7 +3,7 @@ import { journal, type Subject } from "@lpmm/session/intent";
 import { NoAccess } from "@lpmm/ui/Access";
 import { AmountText, grouped } from "@lpmm/ui/Amount";
 import { Facts } from "@lpmm/ui/Desk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   allOrders,
   downloadConfirmation,
@@ -60,6 +60,15 @@ function OrderHistory({ name, subject, pairs, gateway, canDownload }: Props) {
   const [notice, report] = useState("");
   const [busy, loading] = useState(false);
   const request = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    if (!pending) return;
+    return journal(subject).onRejection(pending, () => {
+      request.current?.abort();
+      setId("");
+      remember(null);
+    });
+  }, [subject, pending]);
 
   // A new read invalidates the previous delivery, including any pending file.
   // A late response after a subject/authorization change cannot trigger a save.

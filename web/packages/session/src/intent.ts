@@ -4,6 +4,10 @@ export type Subject = Readonly<{
   account: string;
 }>;
 
+// A page can be reopened before its original POST completes. Only deliver
+// a definitive refusal to views waiting for the same subject and intent.
+const refusals = new EventTarget();
+
 // Never persist a bearer token, a price, an amount or a response. Only a lookup
 // key, bound to the original legal entity, actor and beneficiary, may survive.
 export function journal(subject: Subject) {
@@ -12,6 +16,11 @@ export function journal(subject: Subject) {
     subject.principal,
     subject.account,
   ])}`;
+  function release(clientOrderId: string) {
+    if (sessionStorage.getItem(key) !== clientOrderId) return false;
+    sessionStorage.removeItem(key);
+    return true;
+  }
   return {
     pending() {
       const id = sessionStorage.getItem(key);
@@ -24,8 +33,14 @@ export function journal(subject: Subject) {
       sessionStorage.setItem(key, clientOrderId);
       return true;
     },
-    release(clientOrderId: string) {
-      if (sessionStorage.getItem(key) === clientOrderId) sessionStorage.removeItem(key);
+    release,
+    reject(clientOrderId: string) {
+      if (release(clientOrderId)) refusals.dispatchEvent(new Event(`${key}:${clientOrderId}`));
+    },
+    onRejection(clientOrderId: string, notify: () => void) {
+      const event = `${key}:${clientOrderId}`;
+      refusals.addEventListener(event, notify);
+      return () => refusals.removeEventListener(event, notify);
     },
   };
 }
