@@ -176,6 +176,9 @@ test("资金回执、分配和审批必须与原指令目标一致，异常凭�
       return reply({
         ...row,
         [field]: { ...Reflect.get(row, field), ...patch },
+        // A receipt and its audit row can agree with each other while
+        // pointing at a different order from the one actually submitted.
+        ...(command.kind === "review" ? { audit: { ...row.audit, resourceId: "H-9" } } : {}),
         ...(command.kind === "allocate" ? { audit: { ...row.audit, resourceId: "S-9" } } : {}),
       });
     });
