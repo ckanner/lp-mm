@@ -69,6 +69,7 @@ func TestPostgresCrashAndReplay(t *testing.T) {
 	}
 	d := fresh(t, fmt.Sprintf("host='%s' port=59871 user=lpmm_test dbname=postgres sslmode=disable connect_timeout=5", base))
 	d.seed(t)
+	riskBeforeCrash(t, d)
 	ctx := t.Context()
 	var hold, book postgres.Result
 	if err := postgres.New(d.a).WithinFacts(ctx, func(f *postgres.Facts) error {
@@ -91,6 +92,7 @@ func TestPostgresCrashAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := connect(t, d.cfg)
+	riskAfterCrash(t, after)
 	expect(t, after, `(SELECT sum(used) FROM capacity_usage)=15 AND (SELECT count(*) FROM capacity_holds)=1
   AND (SELECT count(*) FROM journals)=1 AND (SELECT count(*) FROM entries)=4 AND (SELECT count(*) FROM audit_events)=2`)
 	if apply(ctx, after, reserve("order", "15")).check(t, nil, true) != hold.ID ||

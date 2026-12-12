@@ -24,7 +24,9 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession \
     TestIndependentCustomersCompete TestSharedPolicy TestBudgetCrossDay TestBudgetRecheckAfterWait TestBudgetDenomination \
     TestBudgetReversalAndAdmission TestBudgetCollateralIdentity TestBudgetDepositRace \
-    TestFXGapReconnectAndDirection TestFXClosedHoursAndSpot TestFXAuthorityAndAtomicity; do
+    TestFXGapReconnectAndDirection TestFXClosedHoursAndSpot TestFXAuthorityAndAtomicity \
+    TestRiskCrossReplayAndRebuild TestRiskNetCustomerAndIndependentLegs TestRiskPortfolioSerialization TestRiskStopAndApproval TestRiskWakeRecovery \
+    TestHedgeDuplicateAndReversal TestHedgeSharedStockAndRollback TestHedgeNoPartialReservation TestHedgeLedgerAuthority; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

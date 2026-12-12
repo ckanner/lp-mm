@@ -132,3 +132,34 @@ if __name__ == "__main__":
      ('replay.go','if err = observe(s, e.Sequence); err != nil','if err = observe(s, e.Sequence); false', 'TestReplayFailures'),
     ]:
      detect(fx,file,before,after,test)
+
+
+    for file,old,new,test in [
+        ('position.go','p.Realized.Add(pnl)','p.Realized.Sub(pnl)','TestPositionCrossAndWeightedCost'),
+        ('position.go','p.Net.Mul(ask)','p.Net.Mul(bid)','TestPositionCrossAndWeightedCost'),
+        ('position.go','m.At.Add(wait)','m.At.Add(wait+time.Microsecond)','TestPositionCrossAndWeightedCost'),
+        ('decision.go','d.Target.Abs().Sub(same)','d.Target.Abs().Add(same)','TestBandWaitAndProtection'),
+        ('decision.go','same.Cmp(d.Net.Abs()) > 0','same.Cmp(d.Net.Abs()) > 1','TestBandWaitAndProtection'),
+        ('decision.go','d.Target = excess.Max(expired).Min(n)','d.Target, _ = excess.Add(expired)','TestDueFIFOAndMinimum'),
+        ('decision.go','!d.At.Before(lot.DueAt)','d.At.After(lot.DueAt)','TestDueFIFOAndMinimum'),
+        ('decision.go','excess.Cmp(c.Minimum) >= 0','excess.Cmp(c.Minimum) > 0','TestDueFIFOAndMinimum'),
+        ('decision.go','in.Bid.Cmp(d.LimitPrice) < 0','in.Bid.Cmp(d.LimitPrice) <= 0','TestBandWaitAndProtection'),
+        ('decision.go','value.Cmp(c.MaxLossUSD.Neg()) <= 0','value.Cmp(c.MaxLossUSD.Neg()) < 0','TestLossAndControls'),
+        ('decision.go','usd.Cmp(l.MaxUSD) >= 0','usd.Cmp(l.MaxUSD) > 0','TestLimits'),
+        ('decision.go','net.Cmp(short.Neg()) <= 0','net.Cmp(short.Neg()) < 0','TestUSDGate'),
+    ]:
+        detect("internal/domain/risk",file,old,new,test)
+
+    detect("internal/adapters/postgres","risk_control.go","q.Abs().Mul(m)","q.Mul(m)","TestEvaluateTransaction")
+    for before,after,test in [
+     ('amount.Floor','amount.Ceiling','TestSelectionAndFeeHold'),
+     ('one.Add(r.FeeRate)','one.Sub(r.FeeRate)','TestSelectionAndFeeHold'),
+     ('one.Sub(r.FeeRate)','one.Add(r.FeeRate)','TestSelectionAndFeeHold'),
+     ('feePrice = b.Bids[0].Price','feePrice = limit','TestSelectionAndFeeHold'),
+     ('price < 0','price > 0','TestSelectionAndFeeHold'),
+     ('protected.Cmp(d.LimitPrice) > 0','protected.Cmp(d.LimitPrice) > 1','TestRefuseUnsafeOrUnavailable'),
+     ('fixed.PositionRevision != d.Revision ||','', 'TestRefuseUnsafeOrUnavailable'),
+     ('fixed.Order.Quantity.Cmp(aligned) > 0','fixed.Order.Quantity.Cmp(aligned) > 1','TestRefuseUnsafeOrUnavailable'),
+     ('cap.Cmp(fixed.FeeCap) > 0','cap.Cmp(fixed.FeeCap) > 1','TestRefuseUnsafeOrUnavailable'),
+    ]:
+     detect('internal/app/hedge','plan.go',before,after,test)
