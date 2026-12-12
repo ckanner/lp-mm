@@ -1,0 +1,68 @@
+.settlement-panel {
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+.capacity-view,
+.obligation,
+.sources {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  margin-top: 18px;
+}
+.capacity-view [data-stop="true"] {
+  color: #9b391a;
+}
+.capacity-view :where(.ops-heading) strong {
+  font-size: 14px;
+}
+.capacity-values {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-radius: 8px;
+  background: #eff6f8;
+}
+.capacity-values > div {
+  padding: 14px;
+}
+.capacity-values strong {
+  display: block;
+  font-size: clamp(18px, 1.55vw, 24px);
+  font-variant-numeric: tabular-nums;
+  margin-top: 6px;
+}
+.capacity-values span {
+  font-size: 14px;
+  color: #475f72;
+}
+.source-line {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+.source-line .ops-actions {
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+.source-line p {
+  margin: 8px 0;
+}
+.ops-detail > .ops-scenario {
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+@media (max-width: 1080px) {
+  .capacity-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .capacity-values > div {
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+  }
+  .capacity-values strong {
+    margin: 0;
+    text-align: right;
+  }
+}

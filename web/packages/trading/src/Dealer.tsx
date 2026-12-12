@@ -1,7 +1,10 @@
 import { AmountInput, AmountText, decimal, grouped } from "@lpmm/ui/Amount";
 import { type Clock, isLive, secondsLeft, useCountdown } from "@lpmm/ui/Clock";
+import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
 import { Instrument, isOutcome, QuoteStatus, ResultPanel, SideControl, Total } from "./Common";
+import { ManualEditor } from "./ManualEditor";
+import { type Change, type ManualPolicy, validChange } from "./manual";
 import {
   direction,
   exact,
@@ -20,6 +23,7 @@ export type Inquiry = Readonly<{
   market: Market;
   owner: string;
   internal: boolean;
+  manual?: ManualPolicy;
   quantity: string;
   side: Side;
   received: string;
@@ -34,7 +38,13 @@ export type Inquiry = Readonly<{
   };
 }>;
 
-export function Dealer({ inquiries }: { inquiries: readonly Inquiry[] }) {
+export function Dealer({
+  inquiries,
+  blocked = false,
+}: {
+  inquiries: readonly Inquiry[];
+  blocked?: boolean;
+}) {
   const [id, select] = useState<string>();
   const selected = inquiries.find((item) => item.id === id) ?? inquiries[0];
   if (!selected)
@@ -101,16 +111,21 @@ export function Dealer({ inquiries }: { inquiries: readonly Inquiry[] }) {
             pair(selected.market),
           ])}
           item={selected}
+          blocked={blocked}
         />
       </div>
     </main>
   );
 }
 
-function QuoteDraft({ item }: { item: Inquiry }) {
+function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
   const { account, market, source } = item;
   const [side, setSide] = useState(item.side);
   const [quantity, setQuantity] = useState(item.quantity);
+  const [manual, modify] = useState<"closed" | "editing" | { change: Change; baseline: string }>(
+    "closed",
+  );
+  const applied = typeof manual === "object";
   const freshness = useCountdown(source.clock);
   const trade = useTrade(account, market);
   const { stage, seconds } = trade;
@@ -122,19 +137,63 @@ function QuoteDraft({ item }: { item: Inquiry }) {
 
   function edit(next: Side, text: string) {
     trade.clear();
+    modify("closed");
     setSide(next);
     setQuantity(text);
   }
   function request() {
+    modify("closed");
     if (isLive(secondsLeft(source.clock))) trade.request({ pair: pair(market), side, quantity });
   }
   if (isOutcome(stage))
-    return <ResultPanel trade={trade} market={market} name={account.name} onReset={trade.clear} />;
+    return (
+      <ResultPanel
+        trade={trade}
+        market={market}
+        name={account.name}
+        onReset={() => edit(side, quantity)}
+      >
+        {applied && stage.kind === "filled" && !stage.review && (
+          <details className="price-trace">
+            <summary>交易员改价记录</summary>
+            <Facts
+              values={[
+                ["询价号", item.id],
+                ["操作主体", account.subject.principal],
+                ["委托账户", manual.change.targetId],
+                ["系统报价号", manual.change.quoteId],
+                ["系统单价", manual.baseline],
+                ["派生单价", manual.change.price],
+                ["改价原因", manual.change.reason],
+              ]}
+            />
+          </details>
+        )}
+      </ResultPanel>
+    );
+  if (blocked)
+    return (
+      <section className="trade-panel result">
+        <h2>暂停新报价与提交</h2>
+        <p className="trade-note">停发状态以控制端的确认为准。原单查证与回报入账继续。</p>
+      </section>
+    );
+  const policy = item.manual;
+  const canModify = policy && !applied && fresh && quote && signed && draft;
   const price = quote ? signed?.level.price : draft?.selected.indicative;
   const values = [
     ["选中档市场价", draft?.selected.price],
     ["加权成本", draft?.cost],
-    ["预计每单位差价", draft?.spread],
+    [
+      "预计每单位差价",
+      signed && draft
+        ? decimal(
+            (exact(signed.level.price, p.price) - exact(draft.cost, p.price)) *
+              (side === "BUY" ? 1n : -1n),
+            p.price,
+          )
+        : draft?.spread,
+    ],
     [quote ? "已核单价" : "预计对客单价", price],
   ] as const;
   return (
@@ -196,7 +255,7 @@ function QuoteDraft({ item }: { item: Inquiry }) {
       <section className="trade-panel ticket">
         <div className="trade-heading">
           <h2>报价单</h2>
-          <span className="tag">{quote ? "已核价" : "草稿"}</span>
+          <span className="tag">{quote ? (applied ? "手工报价" : "已核价") : "草稿"}</span>
         </div>
         <p className="ticket-owner">
           {account.name}　·　{item.id}
@@ -221,20 +280,57 @@ function QuoteDraft({ item }: { item: Inquiry }) {
         </dl>
         <Total side={side} value={quote ? signed?.total : draft?.total} unit={market.counter} />
         <QuoteStatus trade={trade} />
+        {applied && quote && (
+          <p className="warning">
+            由 {manual.change.quoteId} 原单价 {manual.baseline} 调整。原因为{manual.change.reason}。
+          </p>
+        )}
         {quote && !signed && (
           <p role="alert" className="warning">
             当前可用数量不足，请调整后重新核价。
           </p>
         )}
         {quote && isLive(seconds) ? (
-          <button
-            className="primary"
-            type="button"
-            disabled={!signed}
-            onClick={() => trade.submit(quantity)}
-          >
-            确认{direction(side)} {market.base}
-          </button>
+          canModify && manual === "editing" ? (
+            <ManualEditor
+              market={market}
+              side={side}
+              price={signed.level.price}
+              cost={draft.cost}
+              maximum={policy.maxDeviationBps}
+              cancel={() => modify("closed")}
+              submit={(value, reason) => {
+                const change = {
+                  targetId: account.subject.account,
+                  quoteId: quote.quoteId,
+                  quantity,
+                  price: value,
+                  reason,
+                };
+                modify({ change, baseline: signed.level.price });
+                trade.request({ pair: pair(market), side, quantity }, undefined, {
+                  issue: (signal) => policy.derive(change, signal),
+                  valid: (result) => validChange(quote, change, result, market),
+                });
+              }}
+            />
+          ) : (
+            <>
+              <button
+                className="primary"
+                type="button"
+                disabled={!signed}
+                onClick={() => trade.submit(quantity)}
+              >
+                确认{direction(side)} {market.base}
+              </button>
+              {canModify && (
+                <button className="secondary" type="button" onClick={() => modify("editing")}>
+                  手工改价
+                </button>
+              )}
+            </>
+          )
         ) : (
           <button
             className="primary"

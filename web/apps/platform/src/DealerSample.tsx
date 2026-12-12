@@ -1,7 +1,10 @@
-import { Dealer, type Inquiry } from "@lpmm/trading/Dealer";
+import type { Inquiry } from "@lpmm/trading/Dealer";
 import type { Market, Side, SourceLevel } from "@lpmm/trading/pricing";
+import { TraderDesk } from "@lpmm/trading/TraderDesk";
 import { calibrate, clockStart } from "@lpmm/ui/Clock";
 import { useState } from "react";
+import { localHalt, localManual, localRisk } from "./dealerDesk";
+import { customerAccount, delegatedReceipts } from "./sampleAccount";
 import { btc, hkd, localVenue } from "./venue";
 
 type Row = readonly [quantity: string, ask: string, bid: string, buy: string, sell: string];
@@ -30,11 +33,12 @@ function sample(
     quantity: level.quantity,
     price: level.indicative,
   });
-  const { gateway } = localVenue(
+  const target = internal ? "house-01" : id === "R-3208" ? customerAccount.subject.account : "B";
+  const venue = localVenue(
     market,
     { BUY: BUY.map(indicative), SELL: SELL.map(indicative) },
     { single: true, outcome: "normal" },
-    new Map(),
+    target === customerAccount.subject.account ? delegatedReceipts : new Map(),
   );
   const now = Date.now();
   return {
@@ -48,9 +52,10 @@ function sample(
     version: "V-24.6",
     account: {
       name,
-      gateway,
-      subject: { organization: "DEMO-HK", principal: "DEMO-DEALER", account: id },
+      gateway: venue.gateway,
+      subject: { organization: "DEMO-HK", principal: "DEMO-DEALER", account: target },
     },
+    ...(!internal ? { manual: localManual(target, market, { BUY, SELL }, venue) } : {}),
     source: {
       name: "本地合成盘",
       serial: `MD-${id.slice(2)}`,
@@ -96,5 +101,5 @@ export default function DealerSample() {
       true,
     ),
   ]);
-  return <Dealer inquiries={inquiries} />;
+  return <TraderDesk inquiries={inquiries} port={localHalt} positions={localRisk} />;
 }

@@ -1,0 +1,175 @@
+import { AmountText, grouped } from "./Amount";
+import { Facts } from "./Desk";
+import "./exposure.css";
+
+export type Position = Readonly<{
+  pair: string;
+  net: string;
+  band: string;
+  pending: string;
+  side: "BUY" | "SELL";
+  sendable: string;
+  averagePrice: string;
+  realized: string;
+  unrealized: string;
+  limit: string;
+  reason: "UNVERIFIED" | "WAITING" | "DUE" | "OVER_BAND" | "SETTLED";
+  externalOrderId?: string;
+  since: string;
+  dueAt?: string;
+}>;
+export type Balance = Readonly<{
+  asset: string;
+  bank: string | null;
+  venue: string | null;
+  broker: string | null;
+  margin: string | null;
+}>;
+export type RiskSnapshot = Readonly<{
+  revision: string;
+  serverTime: string;
+  asOf: string;
+  aggregate: Readonly<{ asset: string; exposure: string; limit: string }>;
+  expiresAt: string;
+  positions: readonly Position[];
+  balances: readonly Balance[];
+}>;
+const reason = {
+  UNVERIFIED: "回报中断 · 只查原单",
+  WAITING: "带内等待",
+  DUE: "到期待处理",
+  OVER_BAND: "超过持仓带",
+  SETTLED: "已对冲",
+};
+const utc = (value: string) => value.replace("T", " ").replace("Z", " UTC");
+
+export function Exposure({
+  snapshot,
+  stale,
+  blocked,
+}: {
+  snapshot: RiskSnapshot;
+  stale: boolean;
+  blocked: boolean;
+}) {
+  return (
+    <div className="exposure">
+      <div className="snapshot-line">
+        <span>最后可信时点　{utc(snapshot.asOf)}</span>
+        <span>修订 {snapshot.revision}</span>
+        <span>
+          合计风险占用 / 限额　{grouped(snapshot.aggregate.exposure)} /{" "}
+          {grouped(snapshot.aggregate.limit)} {snapshot.aggregate.asset}
+        </span>
+      </div>
+      {stale && (
+        <p className="warning" role="alert">
+          数据已过期。保留最后快照供核查，不能据此新增对冲。
+        </p>
+      )}
+      {blocked && (
+        <p className="warning" role="status">
+          停发控制生效中，暂停新增。未确认的存量外单继续查证。
+        </p>
+      )}
+      {snapshot.positions.length === 0 && <p>暂无持仓快照</p>}
+      <div className="exposure-list">
+        {snapshot.positions.map((item) => (
+          <PositionCard key={item.pair} item={item} stale={stale} blocked={blocked} />
+        ))}
+      </div>
+      <section className="balance-table">
+        <h2>币种头寸</h2>
+        <p>按各账户所属资产列示。保证金单列，不能与可用余额相加。</p>
+        <table>
+          <caption className="visually-hidden">各币种头寸与保证金</caption>
+          <thead>
+            <tr>
+              <th scope="col">币种</th>
+              <th scope="col">银行</th>
+              <th scope="col">交易所</th>
+              <th scope="col">经纪商</th>
+              <th scope="col">保证金</th>
+            </tr>
+          </thead>
+          <tbody>
+            {snapshot.balances.map((row) => (
+              <tr key={row.asset}>
+                <th scope="row">{row.asset}</th>
+                {(["bank", "venue", "broker", "margin"] as const).map((field) => (
+                  <td key={field}>{row[field] === null ? "未知" : grouped(row[field])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+function PositionCard({
+  item,
+  stale,
+  blocked,
+}: {
+  item: Position;
+  stale: boolean;
+  blocked: boolean;
+}) {
+  const [base, counter] = item.pair.split("/") as [string, string];
+  const action = item.side === "BUY" ? "买入" : "卖出";
+  return (
+    <section className="position-card">
+      <div className="snapshot-line">
+        <h2>{item.pair}</h2>
+        <span>{reason[item.reason]}</span>
+      </div>
+      <div className="position-stats">
+        <div>
+          <span>实际净持仓</span>
+          <strong>
+            <AmountText value={item.net} unit={base} />
+          </strong>
+        </div>
+        <div>
+          <span>在途{action}</span>
+          <strong>
+            <AmountText value={item.pending} unit={base} />
+          </strong>
+        </div>
+        <div>
+          <span>可新增{action}</span>
+          <strong>
+            {stale ? (
+              "待刷新"
+            ) : blocked ? (
+              "已暂停"
+            ) : (
+              <AmountText value={item.sendable} unit={base} />
+            )}
+          </strong>
+        </div>
+      </div>
+      <div className="snapshot-line">
+        <span>
+          {item.externalOrderId ? `外单 ${item.externalOrderId}` : `持仓带 ±${item.band} ${base}`}
+        </span>
+        <span>{item.dueAt ? `原到期 ${utc(item.dueAt)}` : `状态始于 ${utc(item.since)}`}</span>
+      </div>
+      <details>
+        <summary>持仓、限额与损益</summary>
+        <Facts
+          values={[
+            ["持仓均价", `${grouped(item.averagePrice)} ${counter}`],
+            ["未实现损益", `${grouped(item.unrealized)} ${counter}`],
+            ["已实现损益", `${grouped(item.realized)} ${counter}`],
+            ["持仓带", `±${item.band} ${base}`],
+            ["标的上限", `${item.limit} ${base}`],
+            ["状态开始", utc(item.since)],
+          ]}
+        />
+      </details>
+    </section>
+  );
+}

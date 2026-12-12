@@ -107,7 +107,14 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
     change({ kind: "draft" });
   }
 
-  async function request(input: QuoteRequest, previous?: Snapshot) {
+  async function request(
+    input: QuoteRequest,
+    previous?: Snapshot,
+    derive?: {
+      issue: (signal: AbortSignal) => Promise<Quote | Problem>;
+      valid: (quote: Quote) => boolean;
+    },
+  ) {
     if (current.current !== stage || stage.kind === "pending" || stage.kind === "loading") return;
     if (!navigator.onLine) {
       change({ kind: "offline" });
@@ -118,9 +125,11 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
     change({ kind: "loading" });
     const sent = clockStart();
     try {
-      const response = await (previous
-        ? gateway.refresh(previous.quote.quoteId, abort.signal)
-        : gateway.quote(input, abort.signal));
+      const response = await (derive
+        ? derive.issue(abort.signal)
+        : previous
+          ? gateway.refresh(previous.quote.quoteId, abort.signal)
+          : gateway.quote(input, abort.signal));
       if (abort.signal.aborted) return;
       if ("code" in response) {
         change({ kind: "failed", code: response.code });
@@ -131,13 +140,19 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
         (response.quoteId !== previous.quote.quoteId ||
           response.expiresAt !== previous.quote.expiresAt ||
           BigInt(response.revision) < BigInt(previous.quote.revision));
-      if (stale || response.pair !== pair(market) || response.side !== input.side) {
+      if (
+        stale ||
+        response.pair !== pair(market) ||
+        response.side !== input.side ||
+        (derive && !derive.valid(response))
+      ) {
         change({ kind: "failed", code: "NO_QUOTE" });
         return;
       }
       const updated = calibrate(sent, response);
+      const prior = derive && stage.kind === "ready" ? stage.snapshot : previous;
       const clock =
-        previous && secondsLeft(previous.clock) <= secondsLeft(updated) ? previous.clock : updated;
+        prior && secondsLeft(prior.clock) <= secondsLeft(updated) ? prior.clock : updated;
       change({ kind: "ready", snapshot: { quote: response, clock } });
     } catch {
       if (!abort.signal.aborted) change({ kind: "failed", code: "NO_QUOTE" });

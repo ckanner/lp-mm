@@ -1,0 +1,22 @@
+{
+  "name": "@lpmm/operations",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./Console": "./src/Console.tsx",
+    "./settlement": "./src/settlement.ts",
+    "./SettlementPanel": "./src/SettlementPanel.tsx",
+    "./review": "./src/review.ts",
+    "./ledger": "./src/ledger.ts",
+    "./Cash": "./src/Cash.tsx",
+    "./queries": "./src/queries.ts",
+    "./Supervision": "./src/Supervision.tsx",
+    "./Trace": "./src/Trace.tsx",
+    "./configuration": "./src/configuration.ts"
+  },
+  "dependencies": {
+    "@lpmm/session": "workspace:*",
+    "@lpmm/ui": "workspace:*",
+    "react": "19.3.1"
+  }
+}

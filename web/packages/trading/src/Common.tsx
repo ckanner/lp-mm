@@ -2,6 +2,7 @@ import type { QuoteRequest, Receipt } from "@lpmm/contracts";
 import { AmountText, grouped } from "@lpmm/ui/Amount";
 import { isLive, QuoteClock } from "@lpmm/ui/Clock";
 import { Facts } from "@lpmm/ui/Desk";
+import type { ReactNode } from "react";
 import { direction, type Market, pair, quoteSide, type Side } from "./pricing";
 import type { Trade } from "./trade";
 import "./workbench.css";
@@ -104,9 +105,10 @@ type OutcomeProps = {
   name: string;
   onReset: () => void;
   onRepeat?: (receipt: Receipt) => void;
+  children?: ReactNode;
 };
 
-export function ResultPanel({ trade, market, name, onReset, onRepeat }: OutcomeProps) {
+export function ResultPanel({ trade, market, name, onReset, onRepeat, children }: OutcomeProps) {
   const { stage } = trade;
   if (stage.kind === "unavailable")
     return (
@@ -197,6 +199,7 @@ export function ResultPanel({ trade, market, name, onReset, onRepeat }: OutcomeP
           ["成交后余量", `${grouped(receipt.remainingQuantity)} ${base}`],
         ]}
       />
+      {children}
       <div className="actions">
         {repeat && (
           <button

@@ -1,0 +1,11 @@
+.review-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 12px auto 36px;
+}
+.review-links a {
+  color: var(--action);
+  padding-block: 10px;
+  text-underline-offset: 3px;
+}
