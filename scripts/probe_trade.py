@@ -351,7 +351,18 @@ def main():
             shutil.copy(base / name, root / name)
         for node in [base / "node_modules", *(base / "packages").glob("*/node_modules"),
                      *(base / "apps").glob("*/node_modules")]:
-            (root / node.relative_to(base)).symlink_to(node, target_is_directory=True)
+            # pnpm 的工作区链接必须落到副本，否则跨包测试会读取未变异的源文件。
+            dest = root / node.relative_to(base)
+            dest.mkdir()
+            for child in node.iterdir():
+                if child.name != "@lpmm":
+                    (dest / child.name).symlink_to(child, target_is_directory=child.is_dir())
+                    continue
+                scope = dest / child.name
+                scope.mkdir()
+                for package in child.iterdir():
+                    target = root / package.resolve(strict=True).relative_to(base)
+                    (scope / package.name).symlink_to(target.resolve(strict=True), target_is_directory=True)
 
         for test in sorted({case[3] for case in CASES}):
             if run(vitest, root, test) != (0, []):
