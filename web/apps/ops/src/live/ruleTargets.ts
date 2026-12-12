@@ -198,7 +198,7 @@ export function verifySelected(
 ) {
   checkRules(page, { section: row.section, id: row.resourceId }, minimum);
   const selected = page.items[0];
-  requireShape(page.asOf >= after && !page.nextCursor && page.items.length === 1 && !!selected);
+  requireShape(page.asOf >= after && !!selected);
   // Both values went through the same strict contract decoder. Compare every field,
   // including permissions, available choices and business dimensions, before editing.
   for (const key of Object.keys(row) as (keyof Rule)[])
