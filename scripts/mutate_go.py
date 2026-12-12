@@ -184,3 +184,21 @@ if __name__ == "__main__":
         ('report.go', 'r.ExpectedVersion != prev.Version', 'r.ExpectedVersion < prev.Version', 'TestReportEvidenceBoundaries'),
     ]:
         detect("internal/app/hedge", file, before, after, test)
+
+    # Authentication and browser boundaries
+    for case in [
+        ("internal/domain/identity", "identity.go", "p.Role == Trader || p.Role == Customer", "p.Role != Operator", "TestFiveRoles"),
+        ("internal/domain/identity", "identity.go", "!slices.ContainsFunc(p.Accounts", "false && !slices.ContainsFunc(p.Accounts", "TestFiveRoles"),
+        ("internal/domain/identity", "identity.go", "p.Role == OpsReader && !readGrant(g)", "false", "TestReadGrants"),
+        ("internal/app/authn", "authn.go", "base64.RawURLEncoding.Strict()", "base64.RawURLEncoding", "TestTokenIsolation"),
+        ("internal/adapters/password", "password.go", "subtle.ConstantTimeCompare(hash, c.Hash) != 1", "false && subtle.ConstantTimeCompare(hash, c.Hash) != 1", "TestPasswordAndFactor"),
+        ("internal/adapters/password", "password.go", "previous|current == 0", "false && previous|current == 0", "TestPasswordAndFactor"),
+        ("internal/adapters/password", "password.go", ' + "|" + user)', ')', "TestPasswordAndFactor"),
+        ("internal/adapters/httpapi", "browser.go", "count != 1", "count < 1", "TestBrowserGuard"),
+        ("internal/adapters/httpapi", "browser.go", "!t.Matches(string(h[0]))", "false", "TestBrowserGuard"),
+        ("internal/adapters/httpapi", "browser.go", '!exactHeader(c, "Origin", b.Origin, !write)', "false", "TestBrowserGuard"),
+        ("internal/adapters/httpapi", "browser.go", 'desc.ByJSONName(k)', 'desc.ByName(protoreflect.Name(k))', "TestWireErrors"),
+        ("internal/adapters/httpapi", "session.go", "Secure; HttpOnly; SameSite=Strict", "Secure; SameSite=Lax", "TestSessionIsolation"),
+        ("internal/adapters/postgres","permission.go","if at >= g.ExpiresAt.UnixMilli()", "if false && at >= g.ExpiresAt.UnixMilli()", "TestBusinessScopeAndRevocation"),
+    ]:
+        detect(*case)

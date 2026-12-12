@@ -93,6 +93,21 @@ CASES = [
     ('apps/ops/src/localSettlement.ts', 'scope.identity.write.includes("SETTLEMENT_ALLOCATE")', 'true', 'apps/ops/test/unit/localSettlement.test.ts', '分配同时验证'),
     ('apps/ops/src/localSettlement.ts', 'key === previous.key', 'true', 'apps/ops/test/unit/localSettlement.test.ts', '回执中断后只查原操作号'),
     ('packages/operations/src/settlement.ts', 'value <= maximum', 'true', 'packages/operations/test/unit/settlementPanel.test.tsx', '允许金额取证据'),
+    # Tlogin
+    ('packages/session/src/http.ts', 'redirect: "error"', 'redirect: "follow"', 'packages/session/test/unit/identity.test.ts', '只发送同源凭据'),
+    ('packages/session/src/http.ts', 'if (session) headers["X-CSRF-Token"] = session.csrf;', 'if (session) headers["X-CSRF-Token"] = "ignored";', 'packages/session/test/unit/identity.test.ts', '只发送同源凭据'),
+    ('packages/session/src/http.ts', 'row.id === input.account', 'true', 'packages/session/test/unit/identity.test.ts', '只发送同源凭据'),
+    ('packages/session/src/http.ts', 'bytes > 65536', 'false', 'packages/session/test/unit/identity.test.ts', '响应必须是受限 UTF-8'),
+    ('packages/session/src/identity.ts', 'view === "readonly" && options.body !== undefined', 'false', 'packages/session/test/unit/identity.test.ts', '禁止异常路径'),
+    ('packages/session/src/identity.ts', 'view === "denied"', 'false', 'packages/session/test/unit/identity.test.ts', '禁止异常路径'),
+    ('packages/session/src/identity.ts', 'previous.principal !== user.principal', 'false', 'packages/session/test/unit/identity.test.ts', '续期不能变更主体'),
+    ('packages/session/src/identity.ts', 'if (error instanceof SignInRequired) revoke();', 'if (false) revoke();', 'packages/session/test/unit/identity.test.ts', '临期和撤权'),
+    ('packages/contracts/src/session.ts', 'first.id === id', 'true', 'packages/contracts/test/unit/session.test.ts', '会话字段'),
+    ('packages/contracts/src/session.ts', 'role !== "dealer" || !!first', '!!first', 'packages/contracts/test/unit/session.test.ts', '会话只允许五种角色'),
+    ('packages/contracts/src/session.ts', 'role !== "dealer" || !!first', 'true', 'packages/contracts/test/unit/session.test.ts', '会话只允许五种角色'),
+    ('packages/contracts/src/session.ts', '[AEIMQUYcgkosw048]', '[A-Za-z0-9_-]', 'packages/contracts/test/unit/session.test.ts', '会话字段'),
+    ('packages/contracts/src/session.ts', 'new Set(grants).size === grants.length', 'true', 'packages/contracts/test/unit/session.test.ts', '会话字段'),
+    ('packages/session/src/AccessGate.tsx', 'if (pending.current) return;', 'if (false) return;', 'packages/session/test/unit/accessGate.test.tsx', '退出操作互斥'),
 ]
 
 

@@ -8,8 +8,21 @@ import "trading.proto";
 
 // Only the platform listener exposes these authenticated routes.
 service Platform {
+  rpc ListPairs(Empty) returns (PairDirectory) { option (api.get) = "/v1/pairs"; }
   rpc QuotePrice(QuoteRequest) returns (Quote) { option (api.post) = "/v1/quotes"; }
   rpc GetQuote(LookupQuote) returns (Quote) { option (api.get) = "/v1/quotes/:quoteId"; }
   rpc Place(OrderRequest) returns (OrderReceipt) { option (api.post) = "/v1/orders"; }
   rpc Lookup(LookupOrder) returns (OrderReceipt) { option (api.get) = "/v1/orders/by-client-id/:clientOrderId"; }
+  rpc Login(LoginRequest) returns (Session) { option (api.post) = "/v1/session/login"; }
+  rpc SessionInfo(Empty) returns (Session) { option (api.get) = "/v1/session"; }
+  rpc Renew(Empty) returns (Session) { option (api.post) = "/v1/session/renew"; }
+  rpc Logout(Empty) returns (Empty) { option (api.post) = "/v1/session/logout"; }
+}
+
+// Bind only on the separate operations listener.
+service Operations {
+  rpc OpsLogin(LoginRequest) returns (Session) { option (api.post) = "/ops/v1/session/login"; }
+  rpc OpsSessionInfo(Empty) returns (Session) { option (api.get) = "/ops/v1/session"; }
+  rpc OpsRenew(Empty) returns (Session) { option (api.post) = "/ops/v1/session/renew"; }
+  rpc OpsLogout(Empty) returns (Empty) { option (api.post) = "/ops/v1/session/logout"; }
 }

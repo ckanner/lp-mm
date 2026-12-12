@@ -1,0 +1,151 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { AccessGate } from "../../src/AccessGate";
+import { expiry, response, session } from "../samples";
+
+const button = (name: string) => screen.getByRole("button", { name });
+const present = (text: string) => expect(document.body).toHaveTextContent(text);
+const fill = (name: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(name), { target: { value } });
+function login() {
+  fill("账号", "demo");
+  fill("密码", "local:test");
+  fill("六位动态口令", "012345");
+}
+afterEach(() => vi.useRealTimers());
+
+test("登录先验动态口令，失败清空表单，续期替换授权，退出返回登录", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({}, 401));
+  const user = userEvent.setup();
+  render(<AccessGate area="platform" />);
+  await screen.findByLabelText("账号");
+  await user.click(button("登录"));
+  present("请填写账号");
+  fill("账号", "demo");
+  await user.click(button("登录"));
+  fill("密码", "test");
+  fill("六位动态口令", "12x");
+  await user.click(button("登录"));
+  expect(api).toHaveBeenCalledTimes(1);
+  login();
+  api.mockResolvedValueOnce(response({}, 401));
+  await user.click(button("登录"));
+  present("不正确");
+  expect(screen.getByLabelText("密码")).toHaveValue("");
+  login();
+  api.mockResolvedValueOnce(response({}, 429));
+  await user.click(button("登录"));
+  present("频繁");
+  expect(screen.getByLabelText("六位动态口令")).toHaveValue("");
+  login();
+  api.mockResolvedValueOnce(
+    response(session("dealer", { accounts: [{ id: "H", name: "内部甲", internal: true }] })),
+  );
+  await user.click(button("登录"));
+  present("内部账户");
+  present("授权版本 2");
+  api.mockResolvedValueOnce(response(session("dealer", { authorizationVersion: "3" })));
+  await user.click(button("续期"));
+  present("授权版本 3");
+  api.mockResolvedValueOnce(response(null, 204));
+  await user.click(button("退出"));
+  present("已安全退出");
+  expect(screen.queryByText("授权账户")).toBeNull();
+});
+test("读取故障不能进入样例，注销结果未知只检查会话，撤权清除旧内容", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(Error("not shown"));
+  const user = userEvent.setup();
+  render(
+    <AccessGate area="ops">
+      {(access) => (
+        <button type="button" onClick={() => access.request("/risk").catch(() => {})}>
+          受保护的操作
+        </button>
+      )}
+    </AccessGate>,
+  );
+  await screen.findByText(/无法确认当前会话/);
+  expect(screen.queryByLabelText("账号")).toBeNull();
+  api.mockResolvedValueOnce(response({}, 429));
+  await user.click(button("检查当前会话"));
+  present("频繁");
+  api.mockResolvedValueOnce(response(session("operator")));
+  await user.click(button("检查当前会话"));
+  api.mockRejectedValueOnce(Error("lost"));
+  await user.click(button("退出"));
+  present("退出结果尚未确认");
+  api.mockResolvedValueOnce(response(session("operator")));
+  await user.click(button("检查当前会话"));
+  api.mockResolvedValueOnce(response({}, 403));
+  await user.click(button("受保护的操作"));
+  present("会话或授权已失效");
+  expect(screen.queryByText("受保护的操作")).toBeNull();
+});
+test("页面恢复时重查会话，迟到请求丢弃，切回已过期页及时清屏", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(session()));
+  render(<AccessGate area="platform" />);
+  await screen.findByText("授权账户");
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+  expect(api).toHaveBeenCalledTimes(1);
+  let finish: (r: Response) => void = () => {};
+  api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await act(async () =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+  present("正在核验");
+  api.mockResolvedValueOnce(
+    response(session("customer", { expiresAt: expiry(2000), authorizationVersion: "4" })),
+  );
+  await act(async () =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+  await act(async () => finish(response(session("operator"))));
+  present("授权版本 4");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 3000);
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  present("会话或授权已失效");
+  expect(screen.queryByText("远岸示例")).toBeNull();
+});
+test("同一批次重复提交登录仅发送一次，续期被拒绝后要求重新登录", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({}, 401));
+  render(<AccessGate area="platform" />);
+  await screen.findByLabelText("账号");
+  login();
+  const submit = button("登录");
+  api.mockResolvedValueOnce(response(session()));
+  await act(async () => {
+    submit.click();
+    submit.click();
+  });
+  expect(api).toHaveBeenCalledTimes(2);
+  api.mockResolvedValueOnce(response({}, 403));
+  await userEvent.setup().click(button("续期"));
+  present("当前会话已结束");
+});
+test("退出操作互斥，已卸载视图忽略迟到的成功响应", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(session()));
+  const view = render(<AccessGate area="platform" />);
+  const exit = await screen.findByRole("button", { name: "退出" });
+  let finish: (value: Response) => void = () => {};
+  api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  act(() => {
+    exit.click();
+    exit.click();
+  });
+  expect(api).toHaveBeenCalledTimes(2);
+  view.unmount();
+  await act(async () => finish(response(null, 204)));
+  expect(screen.queryByText("已安全退出。")).toBeNull();
+});

@@ -101,3 +101,14 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'hedge_reports.go', 'r.ExpectedVersion != prior.Version', 'r.ExpectedVersion == prior.Version', 'TestHedgeReportOrderAndFees'),
     ]:
         probe(module, file, before, after, test)
+
+    # Authentication and session integrity under PostgreSQL contention
+    for case in [
+        (pg, "identity.go", "x.Step <= row.LastStep", "x.Step < row.LastStep", "TestIdentityOneFactorAndLock"),
+        (pg, "identity.go", "|| x.Revision != row.Revision", "|| false", "TestIdentityOneFactorAndLock"),
+        (pg, "permission.go", '"CLIENT", ev.Target, second', '"USER", ev.Target, second', "TestIdentityMeterAndExpiry"),
+        (db, "identity.sql.go", "FOR SHARE OF a,s", "FOR SHARE OF s", "TestIdentityTransactionBoundary"),
+        (db, "identity.sql.go", "access_limits.used<", "access_limits.used<=", "TestIdentityConcurrentBudget"),
+        (db, "identity.sql.go", "last_step=$3,failures=0", "last_step=$3-1,failures=0", "TestIdentityOneFactorAndLock"),
+    ]:
+        probe(*case)

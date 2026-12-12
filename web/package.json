@@ -8,7 +8,7 @@
     "pnpm": "12.29.0"
   },
   "scripts": {
-    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build",
+    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build && pnpm run build:demo",
     "lint": "biome check --error-on-warnings . && node scripts/boundaries.mjs",
     "format": "biome check --write .",
     "typecheck": "tsc --project tsconfig.json && node scripts/declarations.mjs",
@@ -17,7 +17,13 @@
     "build": "node scripts/build.mjs",
     "dev:platform": "vite apps/platform --config vite.config.ts --host 127.0.0.1 --strictPort --port 5173",
     "dev:ops": "vite apps/ops --config vite.config.ts --host 127.0.0.1 --strictPort --port 5174",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:demo": "node scripts/build.mjs --demo",
+    "dev:demo-platform": "vite apps/platform --config vite.config.ts --host 127.0.0.1 --strictPort --port 5173 --mode demo-platform",
+    "dev:demo-ops": "vite apps/ops --config vite.config.ts --host 127.0.0.1 --strictPort --port 5174 --mode demo-ops",
+    "serve:platform": "node scripts/loopback.mjs platform",
+    "serve:ops": "node scripts/loopback.mjs ops",
+    "test:loopback": "node scripts/loopback-check.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

@@ -655,6 +655,444 @@ func (x *LookupQuote) GetQuoteId() string {
 	return ""
 }
 
+// A browser session uses an HttpOnly cookie. Never include the bearer secret,
+// verifier, enrollment material or private venue credentials in any reply.
+type Empty struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Empty) Reset() {
+	*x = Empty{}
+	mi := &file_trading_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Empty) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Empty) ProtoMessage() {}
+
+func (x *Empty) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Empty.ProtoReflect.Descriptor instead.
+func (*Empty) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{8}
+}
+
+type LoginRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
+	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	Otp           string                 `protobuf:"bytes,3,opt,name=otp,proto3" json:"otp,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoginRequest) Reset() {
+	*x = LoginRequest{}
+	mi := &file_trading_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoginRequest) ProtoMessage() {}
+
+func (x *LoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoginRequest.ProtoReflect.Descriptor instead.
+func (*LoginRequest) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *LoginRequest) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *LoginRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *LoginRequest) GetOtp() string {
+	if x != nil {
+		return x.Otp
+	}
+	return ""
+}
+
+type AccountAccess struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Internal      bool                   `protobuf:"varint,3,opt,name=internal,proto3" json:"internal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountAccess) Reset() {
+	*x = AccountAccess{}
+	mi := &file_trading_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountAccess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountAccess) ProtoMessage() {}
+
+func (x *AccountAccess) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountAccess.ProtoReflect.Descriptor instead.
+func (*AccountAccess) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AccountAccess) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AccountAccess) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AccountAccess) GetInternal() bool {
+	if x != nil {
+		return x.Internal
+	}
+	return false
+}
+
+type Session struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Organization         string                 `protobuf:"bytes,1,opt,name=organization,proto3" json:"organization,omitempty"`
+	Principal            string                 `protobuf:"bytes,2,opt,name=principal,proto3" json:"principal,omitempty"`
+	Account              string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
+	Role                 string                 `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	AuthorizationVersion string                 `protobuf:"bytes,5,opt,name=authorization_version,json=authorizationVersion,proto3" json:"authorization_version,omitempty"`
+	Csrf                 string                 `protobuf:"bytes,6,opt,name=csrf,proto3" json:"csrf,omitempty"`
+	ExpiresAt            string                 `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Accounts             []*AccountAccess       `protobuf:"bytes,8,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	Grants               []string               `protobuf:"bytes,9,rep,name=grants,proto3" json:"grants,omitempty"`
+	TradingLead          bool                   `protobuf:"varint,10,opt,name=trading_lead,json=tradingLead,proto3" json:"trading_lead,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *Session) Reset() {
+	*x = Session{}
+	mi := &file_trading_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Session) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Session) ProtoMessage() {}
+
+func (x *Session) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Session.ProtoReflect.Descriptor instead.
+func (*Session) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Session) GetOrganization() string {
+	if x != nil {
+		return x.Organization
+	}
+	return ""
+}
+
+func (x *Session) GetPrincipal() string {
+	if x != nil {
+		return x.Principal
+	}
+	return ""
+}
+
+func (x *Session) GetAccount() string {
+	if x != nil {
+		return x.Account
+	}
+	return ""
+}
+
+func (x *Session) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *Session) GetAuthorizationVersion() string {
+	if x != nil {
+		return x.AuthorizationVersion
+	}
+	return ""
+}
+
+func (x *Session) GetCsrf() string {
+	if x != nil {
+		return x.Csrf
+	}
+	return ""
+}
+
+func (x *Session) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *Session) GetAccounts() []*AccountAccess {
+	if x != nil {
+		return x.Accounts
+	}
+	return nil
+}
+
+func (x *Session) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
+}
+
+func (x *Session) GetTradingLead() bool {
+	if x != nil {
+		return x.TradingLead
+	}
+	return false
+}
+
+type PairPrecision struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Quantity      uint32                 `protobuf:"varint,1,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	Price         uint32                 `protobuf:"varint,2,opt,name=price,proto3" json:"price,omitempty"`
+	Amount        uint32                 `protobuf:"varint,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairPrecision) Reset() {
+	*x = PairPrecision{}
+	mi := &file_trading_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairPrecision) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairPrecision) ProtoMessage() {}
+
+func (x *PairPrecision) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairPrecision.ProtoReflect.Descriptor instead.
+func (*PairPrecision) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *PairPrecision) GetQuantity() uint32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+func (x *PairPrecision) GetPrice() uint32 {
+	if x != nil {
+		return x.Price
+	}
+	return 0
+}
+
+func (x *PairPrecision) GetAmount() uint32 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+type PairAccess struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Base          string                 `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
+	Counter       string                 `protobuf:"bytes,2,opt,name=counter,proto3" json:"counter,omitempty"`
+	Precision     *PairPrecision         `protobuf:"bytes,3,opt,name=precision,proto3" json:"precision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairAccess) Reset() {
+	*x = PairAccess{}
+	mi := &file_trading_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairAccess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairAccess) ProtoMessage() {}
+
+func (x *PairAccess) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairAccess.ProtoReflect.Descriptor instead.
+func (*PairAccess) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PairAccess) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *PairAccess) GetCounter() string {
+	if x != nil {
+		return x.Counter
+	}
+	return ""
+}
+
+func (x *PairAccess) GetPrecision() *PairPrecision {
+	if x != nil {
+		return x.Precision
+	}
+	return nil
+}
+
+type PairDirectory struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*PairAccess          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairDirectory) Reset() {
+	*x = PairDirectory{}
+	mi := &file_trading_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairDirectory) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairDirectory) ProtoMessage() {}
+
+func (x *PairDirectory) ProtoReflect() protoreflect.Message {
+	mi := &file_trading_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairDirectory.ProtoReflect.Descriptor instead.
+func (*PairDirectory) Descriptor() ([]byte, []int) {
+	return file_trading_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *PairDirectory) GetItems() []*PairAccess {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 var File_trading_proto protoreflect.FileDescriptor
 
 const file_trading_proto_rawDesc = "" +
@@ -713,7 +1151,40 @@ const file_trading_proto_rawDesc = "" +
 	"\vLookupOrder\x12&\n" +
 	"\x0fclient_order_id\x18\x01 \x01(\tR\rclientOrderId\"(\n" +
 	"\vLookupQuote\x12\x19\n" +
-	"\bquote_id\x18\x01 \x01(\tR\aquoteIdB?Z=github.com/ckanner/lp-mm/backend/internal/gen/trading;tradingb\x06proto3"
+	"\bquote_id\x18\x01 \x01(\tR\aquoteId\"\a\n" +
+	"\x05Empty\"X\n" +
+	"\fLoginRequest\x12\x1a\n" +
+	"\busername\x18\x01 \x01(\tR\busername\x12\x1a\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x10\n" +
+	"\x03otp\x18\x03 \x01(\tR\x03otp\"O\n" +
+	"\rAccountAccess\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\binternal\x18\x03 \x01(\bR\binternal\"\xd0\x02\n" +
+	"\aSession\x12\"\n" +
+	"\forganization\x18\x01 \x01(\tR\forganization\x12\x1c\n" +
+	"\tprincipal\x18\x02 \x01(\tR\tprincipal\x12\x18\n" +
+	"\aaccount\x18\x03 \x01(\tR\aaccount\x12\x12\n" +
+	"\x04role\x18\x04 \x01(\tR\x04role\x123\n" +
+	"\x15authorization_version\x18\x05 \x01(\tR\x14authorizationVersion\x12\x12\n" +
+	"\x04csrf\x18\x06 \x01(\tR\x04csrf\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\a \x01(\tR\texpiresAt\x122\n" +
+	"\baccounts\x18\b \x03(\v2\x16.lpmm.v1.AccountAccessR\baccounts\x12\x16\n" +
+	"\x06grants\x18\t \x03(\tR\x06grants\x12!\n" +
+	"\ftrading_lead\x18\n" +
+	" \x01(\bR\vtradingLead\"Y\n" +
+	"\rPairPrecision\x12\x1a\n" +
+	"\bquantity\x18\x01 \x01(\rR\bquantity\x12\x14\n" +
+	"\x05price\x18\x02 \x01(\rR\x05price\x12\x16\n" +
+	"\x06amount\x18\x03 \x01(\rR\x06amount\"p\n" +
+	"\n" +
+	"PairAccess\x12\x12\n" +
+	"\x04base\x18\x01 \x01(\tR\x04base\x12\x18\n" +
+	"\acounter\x18\x02 \x01(\tR\acounter\x124\n" +
+	"\tprecision\x18\x03 \x01(\v2\x16.lpmm.v1.PairPrecisionR\tprecision\":\n" +
+	"\rPairDirectory\x12)\n" +
+	"\x05items\x18\x01 \x03(\v2\x13.lpmm.v1.PairAccessR\x05itemsB?Z=github.com/ckanner/lp-mm/backend/internal/gen/trading;tradingb\x06proto3"
 
 var (
 	file_trading_proto_rawDescOnce sync.Once
@@ -727,26 +1198,36 @@ func file_trading_proto_rawDescGZIP() []byte {
 	return file_trading_proto_rawDescData
 }
 
-var file_trading_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_trading_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_trading_proto_goTypes = []any{
-	(*Level)(nil),        // 0: lpmm.v1.Level
-	(*QuoteRequest)(nil), // 1: lpmm.v1.QuoteRequest
-	(*Quote)(nil),        // 2: lpmm.v1.Quote
-	(*OrderRequest)(nil), // 3: lpmm.v1.OrderRequest
-	(*OrderReceipt)(nil), // 4: lpmm.v1.OrderReceipt
-	(*Problem)(nil),      // 5: lpmm.v1.Problem
-	(*LookupOrder)(nil),  // 6: lpmm.v1.LookupOrder
-	(*LookupQuote)(nil),  // 7: lpmm.v1.LookupQuote
+	(*Level)(nil),         // 0: lpmm.v1.Level
+	(*QuoteRequest)(nil),  // 1: lpmm.v1.QuoteRequest
+	(*Quote)(nil),         // 2: lpmm.v1.Quote
+	(*OrderRequest)(nil),  // 3: lpmm.v1.OrderRequest
+	(*OrderReceipt)(nil),  // 4: lpmm.v1.OrderReceipt
+	(*Problem)(nil),       // 5: lpmm.v1.Problem
+	(*LookupOrder)(nil),   // 6: lpmm.v1.LookupOrder
+	(*LookupQuote)(nil),   // 7: lpmm.v1.LookupQuote
+	(*Empty)(nil),         // 8: lpmm.v1.Empty
+	(*LoginRequest)(nil),  // 9: lpmm.v1.LoginRequest
+	(*AccountAccess)(nil), // 10: lpmm.v1.AccountAccess
+	(*Session)(nil),       // 11: lpmm.v1.Session
+	(*PairPrecision)(nil), // 12: lpmm.v1.PairPrecision
+	(*PairAccess)(nil),    // 13: lpmm.v1.PairAccess
+	(*PairDirectory)(nil), // 14: lpmm.v1.PairDirectory
 }
 var file_trading_proto_depIdxs = []int32{
-	0, // 0: lpmm.v1.Quote.levels:type_name -> lpmm.v1.Level
-	0, // 1: lpmm.v1.OrderReceipt.remaining_levels:type_name -> lpmm.v1.Level
-	2, // 2: lpmm.v1.Problem.current_quote:type_name -> lpmm.v1.Quote
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	0,  // 0: lpmm.v1.Quote.levels:type_name -> lpmm.v1.Level
+	0,  // 1: lpmm.v1.OrderReceipt.remaining_levels:type_name -> lpmm.v1.Level
+	2,  // 2: lpmm.v1.Problem.current_quote:type_name -> lpmm.v1.Quote
+	10, // 3: lpmm.v1.Session.accounts:type_name -> lpmm.v1.AccountAccess
+	12, // 4: lpmm.v1.PairAccess.precision:type_name -> lpmm.v1.PairPrecision
+	13, // 5: lpmm.v1.PairDirectory.items:type_name -> lpmm.v1.PairAccess
+	6,  // [6:6] is the sub-list for method output_type
+	6,  // [6:6] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_trading_proto_init() }
@@ -764,7 +1245,7 @@ func file_trading_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trading_proto_rawDesc), len(file_trading_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -2,21 +2,21 @@
 
 机构客户按数量询价、确认成交，交易员管理报价和敞口，运营核对外部收付和账务。系统要能说明客户究竟成交了多少、场所还有多少委托未决，以及交收后能释放多少额度。
 
-**当前进度**　[G0 复核](docs/delivery/G0.md)已有独立的主库回放与[平台和运营页面走查](docs/delivery/T58.md)。当前页面使用本地数据，支持交易员核价、客户成交、原单查证和确认单样例。外部通道、实盘交易和生产发布尚未开放。仓库含业务资料，仅限获授权成员使用。
+**当前进度**　[G0 复核](docs/delivery/G0.md)已有独立的主库回放与[平台演示](docs/delivery/T58.md)。[交易台和运营演示](docs/delivery/T32-T63.md)支持核价、停发、查账、收付与交收。两套演示和[身份验证入口](docs/delivery/T26-T28.md)分别构建。外部通道、实盘交易和生产发布尚未开放。仓库含业务资料，仅限获授权成员使用。
 
 [文档导航](docs/README.md) · [技术方案](docs/02-系统技术方案.md) · [研发总计划](docs/MASTER.md) · [技术选型实测](docs/engineering/06-WebSocket与前端选型.md) · [协作规范](AGENTS.md)
 
-## 本地启动
+## 本地演示
 
 环境和完整检查见 [T02 工程记录](docs/delivery/T02.md)。以下命令从仓库根目录开始。三个进程分别使用独立终端，全部绑定回环地址。
 
 ```sh
 (cd backend && GOTOOLCHAIN=go1.27.5 go run ./cmd/lpmm)
-(cd web && pnpm install --frozen-lockfile --strict-peer-dependencies && pnpm dev:platform)
-(cd web && pnpm dev:ops)
+(cd web && pnpm install --frozen-lockfile --strict-peer-dependencies && pnpm dev:demo-platform)
+(cd web && pnpm dev:demo-ops)
 ```
 
-平台与运营页面分别使用 5173、5174 端口。健康检查分别为 `http://127.0.0.1:8080/healthz` 和 `http://127.0.0.1:8081/ops/healthz`。下方交互稿用于讨论需求，工程页面的实际功能以执行记录为准。
+平台与运营演示分别使用 5173、5174 端口。第一个进程默认只做健康检查，分别为 `http://127.0.0.1:8080/healthz` 和 `http://127.0.0.1:8081/ops/healthz`。演示使用合成数据，无需登录，不接这个进程。正式入口的独立打包、双站点 HTTPS 和会话复核见 [Web 说明](web/README.md)。迁移不设默认账号。
 
 首笔交易按[本地回放说明](docs/delivery/T04-T06.md)在独立 PostgreSQL 19.0 运行。下单只到进程内模拟器。可检查抢占、重复成交、进程崩溃后的原号恢复、迟到全成和撤余。
 
