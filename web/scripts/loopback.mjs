@@ -20,7 +20,9 @@ export function settings(app, env) {
   return { base, port, host, target: endpoint.origin };
 }
 export function allowedHost(req, expected) {
-  return req.headers.host === expected;
+  const host = req.headers.host;
+  const authority = req.headers[":authority"];
+  return (host ?? authority) === expected && (authority === undefined || authority === expected);
 }
 export async function serve(app, env) {
   const { base, host, port, target } = settings(app, env);
@@ -41,6 +43,9 @@ export async function serve(app, env) {
               res.end();
               return;
             }
+            // Browser HTTP/2 has :authority. Forward the verified authority
+            // as Host to the HTTP/1.1 upstream, never a client-selected host.
+            req.headers.host = host;
             next();
           });
         },

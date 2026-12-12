@@ -1,0 +1,277 @@
+import * as wire from "@lpmm/contracts/operations";
+import { utc } from "@lpmm/operations/queries";
+import { CapacityView } from "@lpmm/operations/SettlementPanel";
+import { allowed } from "@lpmm/operations/settlement";
+import { Facts } from "@lpmm/ui/Desk";
+import { type ReactNode, useState } from "react";
+import { distinct, exact, Items, money } from "./Items";
+import type { Desk } from "./navigation";
+import { Confirm, Lookup, Queue, Remote } from "./Remote";
+import { writable } from "./transactions";
+
+type Terms = ReturnType<typeof wire.obligation>;
+type Source = Terms["sources"][number];
+type Policy = ReturnType<typeof wire.capacity>;
+const status = {
+  RECEIVABLE: "待收款",
+  PARTIAL: "部分已收",
+  DELIVERY: "待交付",
+  DELIVERING: "部分已交付",
+  CLOSED: "已结清",
+  REVIEW: "待复核",
+};
+function Party({
+  desk,
+  id,
+  children,
+}: {
+  desk: Desk;
+  id: string;
+  children: (policy: Policy) => ReactNode;
+}) {
+  return (
+    <Remote
+      path={`/counterparties/${id}/capacity`}
+      access={desk.access}
+      decode={wire.capacity}
+      check={(row) => wire.requireShape(row.party === id)}
+    >
+      {children}
+    </Remote>
+  );
+}
+export function Capacity({ desk }: { desk: Desk }) {
+  return (
+    <Lookup label="机构编号" initial={desk.target}>
+      {(id) => (
+        <Party id={id} desk={desk}>
+          {(item) => {
+            const { deposit, ...metrics } = item.capacity;
+            return (
+              <section className="ops-detail">
+                <div className="ops-heading">
+                  <h2>
+                    {item.party} · {item.mode === "CREDIT" ? "授信" : "预存"}
+                  </h2>
+                  <span>
+                    策略 {item.policyVersion}　/　资金 {item.cashVersion}
+                  </span>
+                </div>
+                <p className="ops-muted">快照　{utc(item.asOf)}</p>
+                <CapacityView
+                  asset={item.asset}
+                  data={deposit ? { ...metrics, deposit } : metrics}
+                />
+                <p className="ops-muted">策略调整仅影响后续新增，既有履约按原始占用核查。</p>
+              </section>
+            );
+          }}
+        </Party>
+      )}
+    </Lookup>
+  );
+}
+export function verifyTerms(order: Terms, id: string) {
+  wire.requireShape(order.id === id);
+  for (const side of [order.incoming, order.outgoing]) {
+    const open = exact(side.open, side.scale);
+    wire.requireShape(exact(side.requested, side.scale) === exact(side.settled, side.scale) + open);
+    if (order.state === "CLOSED") wire.requireShape(open === 0n);
+  }
+  distinct(order.sources.map((item) => item.id));
+  for (const row of order.sources) {
+    const side = row.direction === "IN" ? order.incoming : order.outgoing;
+    const remaining = exact(row.remaining, row.scale),
+      maximum = exact(row.maximum, row.scale);
+    wire.requireShape(remaining <= exact(row.amount, row.scale) && maximum <= remaining);
+    if (maximum)
+      wire.requireShape(row.asset === side.asset && exact(row.maximum, 18) <= exact(side.open, 18));
+  }
+}
+export function Settlement({ desk }: { desk: Desk }) {
+  return (
+    <Lookup label="履约单号" initial={desk.target}>
+      {(id) => (
+        <Queue
+          path={`/obligations/${id}`}
+          access={desk.access}
+          filter={{}}
+          decode={wire.obligation}
+          check={(row) => verifyTerms(row, id)}
+        >
+          {(order) => (
+            <Party id={order.party} desk={desk}>
+              {(policy) => <Book order={order} policy={policy} desk={desk} />}
+            </Party>
+          )}
+        </Queue>
+      )}
+    </Lookup>
+  );
+}
+function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Policy }) {
+  const incoming = order.incoming,
+    outgoing = order.outgoing;
+  const aligned =
+    order.policyVersion === policy.policyVersion && order.cashVersion === policy.cashVersion;
+  const canAllocate =
+    aligned &&
+    order.state !== "CLOSED" &&
+    order.state !== "REVIEW" &&
+    writable(desk.access, "SETTLEMENT_READ", "SETTLEMENT_ALLOCATE");
+  return (
+    <>
+      <section className="ops-detail live-book">
+        <div className="ops-heading">
+          <h2>
+            {order.party}　·　{order.id}
+          </h2>
+          <span>
+            {status[order.state]}　/　版本 {order.version}
+          </span>
+        </div>
+        <p className="ops-muted">
+          {utc(order.asOf)}　·　策略 {order.policyVersion}　/　资金 {order.cashVersion}
+        </p>
+        <Facts
+          values={[
+            ["原始占用编号", order.usageId],
+            ["原始占用", aligned ? money(order.reserve, policy.asset) : "待核对计量币种"],
+            [
+              "应收 / 已收",
+              `${money(incoming.requested, incoming.asset)} / ${money(incoming.settled, incoming.asset)}`,
+            ],
+            ["尚未收取", money(incoming.open, incoming.asset)],
+            [
+              "应交 / 已交",
+              `${money(outgoing.requested, outgoing.asset)} / ${money(outgoing.settled, outgoing.asset)}`,
+            ],
+            ["尚未交付", money(outgoing.open, outgoing.asset)],
+          ]}
+        />
+        <p className="ops-notice" data-warn={!aligned || order.state !== "CLOSED"}>
+          {!aligned
+            ? "资金或策略版本已变化，请重新查询履约单。"
+            : order.state === "CLOSED"
+              ? "收付两侧均已完成，请按凭证核对释放记录。"
+              : order.state === "REVIEW"
+                ? "当前需人工复核，暂停核销，保留原始占用。"
+                : "两侧均完成前保留原始占用，单侧完成不释放。"}
+        </p>
+        <div className="ops-actions">
+          <button
+            type="button"
+            className="ops-secondary"
+            onClick={() => desk.open("capacity", order.party)}
+          >
+            查看机构交易能力
+          </button>
+        </div>
+      </section>
+      <Items
+        title="收付凭证"
+        rows={order.sources}
+        summary={(row) => (
+          <>
+            <span>
+              <b>{row.id}</b>
+              <small>{row.direction === "IN" ? "收款" : "交付"}</small>
+            </span>
+            <span>
+              可核销<strong>{money(row.maximum, row.asset)}</strong>
+            </span>
+          </>
+        )}
+      >
+        {(row) => <Allocate row={row} order={order} desk={desk} permitted={canAllocate} />}
+      </Items>
+    </>
+  );
+}
+function Allocate({
+  desk,
+  row,
+  order,
+  permitted,
+}: {
+  desk: Desk;
+  row: Source;
+  order: Terms;
+  permitted: boolean;
+}) {
+  const [value, edit] = useState("");
+  return (
+    <>
+      <div className="ops-heading">
+        <h2>{row.id}</h2>
+        <span>{row.asset}</span>
+      </div>
+      <Facts
+        values={[
+          ["凭据", row.proof],
+          ["入账凭证", row.journal || "尚未登记"],
+          ["原金额", money(row.amount, row.asset)],
+          ["未分配", money(row.remaining, row.asset)],
+          ["冲回凭证", row.correction || "—"],
+        ]}
+      />
+      {order.allocations
+        .filter((item) => item.source === row.id)
+        .map((entry) => (
+          <div className="live-note" key={entry.operationId}>
+            <b>已核销 {money(entry.amount, row.asset)}</b>
+            <p>
+              {entry.journal}　·　操作号 {entry.operationId}
+            </p>
+          </div>
+        ))}
+      {permitted && allowed(row, row.maximum) ? (
+        <Confirm
+          title="核销"
+          canSubmit={allowed(row, value)}
+          facts={[
+            ["履约单", order.id],
+            ["原始占用", order.usageId],
+            ["凭证", row.journal],
+            ["分配额", money(value, row.asset)],
+            ["履约版本", order.version],
+            ["资金版本", order.cashVersion],
+            ["策略版本", order.policyVersion],
+          ]}
+          commit={(reason) =>
+            desk.submit({
+              kind: "allocate",
+              input: {
+                reason,
+                source: row.id,
+                journal: row.journal,
+                obligationId: order.id,
+                amount: value,
+                expectedVersion: order.version,
+                cashVersion: order.cashVersion,
+                policyVersion: order.policyVersion,
+              },
+            })
+          }
+        >
+          <label>
+            本次核销金额 · {row.asset}
+            <input
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              value={value}
+              maxLength={39}
+              onChange={(event) => edit(event.currentTarget.value)}
+            />
+          </label>
+          <p className="ops-muted">
+            须大于零，不超过 {money(row.maximum, row.asset)}。核销只分配已登记事实。
+          </p>
+        </Confirm>
+      ) : (
+        <p className="ops-muted">此笔暂不可分配。</p>
+      )}
+    </>
+  );
+}

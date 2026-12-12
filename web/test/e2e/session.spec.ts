@@ -33,6 +33,10 @@ for (const app of ["platform", "ops"] as const) {
         }
         if (!["xhr", "fetch"].includes(req.resourceType())) return route.continue();
         const path = url.pathname;
+        if (app === "platform" && path === "/v1/pairs" && req.method() === "GET")
+          return route.fulfill({ status: 200, json: { items: [] } });
+        if (app === "platform" && path === "/v1/orders" && req.method() === "GET")
+          return route.fulfill({ status: 200, json: { items: [], nextCursor: "" } });
         if (url.search) errors.push("会话不应带查询参数");
         const headers = req.headers();
         if (path === auth && req.method() === "GET")

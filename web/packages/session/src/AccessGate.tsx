@@ -1,5 +1,13 @@
-import type { Credentials } from "@lpmm/contracts/session";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type Credentials, loginIssue } from "@lpmm/contracts/session";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type Area, RateLimited, SignInRequired } from "./http";
 import { type Access, authenticate, type Lease } from "./identity";
 import "./access.css";
@@ -44,9 +52,22 @@ function failed(action: Action, error: unknown): GateState {
   };
 }
 type Props = { area: Area; children?: (access: Access) => ReactNode };
+function changes(area: Area, invalidate: () => void) {
+  try {
+    const channel = new BroadcastChannel(`lpmm:session:${area}`);
+    channel.onmessage = invalidate;
+    return channel;
+  } catch {
+    // Browser policy may forbid cross-tab messages. The bound HTTP reads
+    // and foreground revalidation still apply independently.
+    return undefined;
+  }
+}
 export function AccessGate({ area, children }: Props) {
   const [state, show] = useState<GateState>({ kind: "busy", message: progress.check });
   const active = useRef<Lease | null>(null);
+  const peers = useRef<BroadcastChannel | undefined>(undefined);
+  const [paused, conceal] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const clear = useCallback(() => {
     pending.current?.abort();
@@ -69,6 +90,8 @@ export function AccessGate({ area, children }: Props) {
       active.current = null;
       const lease = await attempt;
       if (controller.signal.aborted) return;
+      if (action !== "check") peers.current?.postMessage("changed");
+      conceal(false);
       if (lease) {
         active.current = lease;
         show({ kind: "ready", lease });
@@ -84,8 +107,9 @@ export function AccessGate({ area, children }: Props) {
     [area, revoked, run],
   );
   useEffect(() => {
+    peers.current = changes(area, revoked);
     const onRestore = (event: PageTransitionEvent) => {
-      if (event.persisted) {
+      if (event.persisted && !active.current) {
         clear();
         check();
       }
@@ -93,13 +117,17 @@ export function AccessGate({ area, children }: Props) {
     window.addEventListener("pageshow", onRestore);
     check();
     return () => {
+      peers.current?.close();
+      peers.current = undefined;
       window.removeEventListener("pageshow", onRestore);
       clear();
     };
-  }, [check, clear]);
-  useEffect(() => {
+  }, [area, check, clear, revoked]);
+  useLayoutEffect(() => {
     if (state.kind !== "ready") return;
-    const expiry = Date.parse(state.lease.access.profile.expiresAt);
+    const lease = state.lease;
+    const expiry = Date.parse(lease.access.profile.expiresAt);
+    let validation: AbortController | undefined;
     let timer: number;
     function verify() {
       window.clearTimeout(timer);
@@ -107,11 +135,32 @@ export function AccessGate({ area, children }: Props) {
       if (remaining <= 0) revoked();
       else timer = window.setTimeout(verify, Math.min(60000, remaining));
     }
+    function foreground() {
+      validation?.abort();
+      conceal(true);
+      if (document.hidden) return;
+      const request = new AbortController();
+      validation = request;
+      lease.verify(request.signal).then(
+        () => {
+          if (!request.signal.aborted) conceal(false);
+        },
+        () => {
+          if (!request.signal.aborted) revoked();
+        },
+      );
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) foreground();
+    }
     verify();
-    document.addEventListener("visibilitychange", verify);
+    document.addEventListener("visibilitychange", foreground);
+    window.addEventListener("pageshow", restore);
     return () => {
+      validation?.abort();
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", verify);
+      document.removeEventListener("visibilitychange", foreground);
+      window.removeEventListener("pageshow", restore);
     };
   }, [state, revoked]);
   if (state.kind === "ready") {
@@ -119,44 +168,47 @@ export function AccessGate({ area, children }: Props) {
     const { profile } = lease.access;
     return (
       <>
-        <header className="masthead">
-          <div className="access-header">
-            <span className="brand">
-              <i aria-hidden="true" />
-              LP-MM
-            </span>
-            <span>{titles[area]}</span>
-            <span>
-              {profile.principal}　·　{roles[profile.role]}
-            </span>
-            <button type="button" onClick={() => run("renew", lease.renew)}>
-              续期
-            </button>
-            <button type="button" onClick={() => run("logout", lease.logout)}>
-              退出
-            </button>
-          </div>
-        </header>
-        {children ? (
-          children(lease.access)
-        ) : (
-          <main className="account-home">
-            <p>
-              {profile.organization}　·　授权版本 {profile.authorizationVersion}
-            </p>
-            <h1>授权账户</h1>
-            <ul>
-              {profile.accounts.map((row) => (
-                <li key={row.id}>
-                  <strong>{row.name}</strong>
-                  <span>
-                    {row.id}　·　{row.internal ? "内部账户" : "机构账户"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </main>
-        )}
+        {paused && <p role="status">{progress.check}</p>}
+        <div hidden={paused}>
+          <header className="masthead">
+            <div className="access-header">
+              <span className="brand">
+                <i aria-hidden="true" />
+                LP-MM
+              </span>
+              <span>{titles[area]}</span>
+              <span>
+                {profile.principal}　·　{roles[profile.role]}
+              </span>
+              <button type="button" onClick={() => run("renew", lease.renew)}>
+                续期
+              </button>
+              <button type="button" onClick={() => run("logout", lease.logout)}>
+                退出
+              </button>
+            </div>
+          </header>
+          {children ? (
+            children(lease.access)
+          ) : (
+            <main className="account-home">
+              <p>
+                {profile.organization}　·　授权版本 {profile.authorizationVersion}
+              </p>
+              <h1>授权账户</h1>
+              <ul>
+                {profile.accounts.map((row) => (
+                  <li key={row.id}>
+                    <strong>{row.name}</strong>
+                    <span>
+                      {row.id}　·　{row.internal ? "内部账户" : "机构账户"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </main>
+          )}
+        </div>
       </>
     );
   }
@@ -193,7 +245,7 @@ export function AccessGate({ area, children }: Props) {
   );
 }
 function Login({ submit }: { submit: (credentials: Credentials) => void }) {
-  const [invalid, report] = useState(false);
+  const [invalid, report] = useState("");
   function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -201,8 +253,9 @@ function Login({ submit }: { submit: (credentials: Credentials) => void }) {
     const username = String(fields.get("username")).trim(),
       password = String(fields.get("password")),
       otp = String(fields.get("otp"));
-    if (!username || !password || !/^\d{6}$/.test(otp)) {
-      report(true);
+    const issue = loginIssue({ username, password, otp });
+    if (issue) {
+      report(issue);
       return;
     }
     form.reset();
@@ -235,7 +288,7 @@ function Login({ submit }: { submit: (credentials: Credentials) => void }) {
           required
         />
       </label>
-      {invalid && <p role="alert">请填写账号、密码和六位数字口令。</p>}
+      {invalid && <p role="alert">{invalid}</p>}
       <button type="submit">登录</button>
     </form>
   );

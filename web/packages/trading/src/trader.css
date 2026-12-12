@@ -156,3 +156,10 @@
     gap: 6px;
   }
 }
+.control-alert {
+  color: #874400;
+  font-size: 14px;
+}
+.control-alert .risk-link {
+  flex-shrink: 0;
+}

@@ -1,0 +1,114 @@
+.live-account,
+.live-nav,
+.live-failure {
+  margin: 0 auto;
+  padding: 12px 24px;
+  width: min(100%, 1600px);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.live-market,
+.live-market label,
+.live-account label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.live-nav {
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.live-nav strong {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.live-market select,
+.live-account select,
+.live-nav button,
+.live-failure button {
+  background: white;
+  border: 1px solid #aec0ca;
+  border-radius: 6px;
+  padding: 8px 16px;
+  min-height: 44px;
+  color: #26485a;
+  font-size: 14px;
+  max-width: 100%;
+}
+.live-nav button[aria-pressed="true"] {
+  color: #006451;
+  background: #e7f6f1;
+  border-color: #75afa1;
+  font-weight: 700;
+}
+.live-failure {
+  color: #764006;
+  background: #fff4e4;
+  justify-content: space-between;
+}
+@media (max-width: 620px) {
+  .live-account,
+  .live-nav,
+  .live-failure {
+    padding: 10px 12px;
+  }
+}
+.live-ticket .result {
+  grid-column: 1 / -1;
+}
+.live-market,
+.live-market label {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .live-market,
+  .live-market label {
+    gap: 8px;
+  }
+  .live-market select {
+    padding: 6px 9px;
+  }
+}
+html:has(.trade-control) {
+  scroll-padding-top: 76px;
+}
+html:has(.trade-control details[open]) {
+  scroll-padding-top: calc(76px + 34vh);
+}
+.live-nav .live-account {
+  width: auto;
+  max-width: 100%;
+  margin: 0 auto 0 0;
+  padding: 0;
+}
+.live-account label {
+  max-width: 100%;
+}
+.live-account select {
+  min-width: 0;
+}
+.terminal .live-market button.secondary {
+  width: auto;
+}
+@media (max-width: 620px) {
+  body:has(.trade-control) .access-header > span:nth-child(3) {
+    flex-basis: auto;
+    margin-right: auto;
+  }
+  .live-nav .live-account {
+    width: 100%;
+  }
+  .live-nav .live-account label {
+    flex: 1;
+  }
+  .live-nav .live-account select {
+    flex: 1;
+  }
+  .live-nav:has(.live-account) button {
+    flex: 1;
+  }
+}

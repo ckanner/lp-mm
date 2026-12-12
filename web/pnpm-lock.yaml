@@ -251,6 +251,9 @@ importers:
 
   apps/ops:
     dependencies:
+      '@lpmm/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@lpmm/operations':
         specifier: workspace:*
         version: link:../../packages/operations

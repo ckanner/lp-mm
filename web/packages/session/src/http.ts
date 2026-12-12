@@ -43,11 +43,11 @@ export async function send(
   const headers: Record<string, string> = {
     Accept: input.csv ? "text/csv, application/json" : "application/json",
   };
-  if (write) {
-    headers["Content-Type"] = "application/json";
-    if (session) headers["X-CSRF-Token"] = session.csrf;
-    else if (path !== "/session/login") throw new SignInRequired();
-  }
+  // A different tab can replace the browser's shared cookie. Bind every
+  // protected read (including CSV) to the exact lease that owns this view.
+  if (session) headers["X-CSRF-Token"] = session.csrf;
+  else if (path !== (write ? "/session/login" : "/session")) throw new SignInRequired();
+  if (write) headers["Content-Type"] = "application/json";
   if (input.account) {
     if (!session?.accounts.some((row) => row.id === input.account))
       throw new Error("没有此账户的权限");

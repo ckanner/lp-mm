@@ -3,6 +3,7 @@
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
 9b55a708d87aabb8cadf1c14267edab76cc2ae984feaf714ddd08cf5343f7aa2  internal/gen/db/control.sql.go
 0c9302e79a855e76de414411e9c730a96b56c46782e65d19f7f4b919a7771799  internal/gen/db/db.go
+7faae11e635cc37185f001a52a73a04edac7410a337bb98de2a6c63f8f1fc2b0  internal/gen/db/desk.sql.go
 f9b8dc0f735e6a835ac80dfeabe3d81a2ef76dff049671a5cd7b815042eccf07  internal/gen/db/direct_decline.sql.go
 5bcf6e867471436ae0fc37164f35a7e41e944e575f0453246adbc28676005b0b  internal/gen/db/dispatch.sql.go
 b39b9d33b54da3897142e668730ac3afdd467d22da59f021459fc3414c6411a8  internal/gen/db/execution.sql.go

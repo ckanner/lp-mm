@@ -99,9 +99,15 @@ test("流程只接受六位动态口令并保留密码前后空格，身份不�
     password: " sample ",
     otp: "012345",
   });
+  expect(
+    JSON.parse(encodeLogin({ ...input, username: "A".repeat(64), password: `${"汉".repeat(85)}x` }))
+      .password,
+  ).toHaveLength(86);
   for (const patch of [
     { username: " " },
-    { username: "x".repeat(129) },
+    { username: "x".repeat(65) },
+    { username: "/forbidden" },
+    { password: "汉".repeat(86) },
     { password: "" },
     { password: "x".repeat(1025) },
     { otp: "12345" },

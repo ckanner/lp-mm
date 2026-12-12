@@ -110,3 +110,100 @@ message PairAccess {
 message PairDirectory {
   repeated PairAccess items = 1;
 }
+
+message OrderPage {
+  repeated OrderReceipt items = 1;
+  string next_cursor = 2;
+}
+message OrderFilter {
+  optional string pair = 1;
+  optional string from = 2;
+  optional string to = 3;
+  optional string cursor = 4;
+  optional uint32 limit = 5;
+}
+message OrderDetail {
+  string order_id = 1;
+}
+message LadderRequest {
+  string pair = 1;
+  optional string quantity = 2;
+}
+message LadderLevel {
+  string quantity = 1;
+  string price = 2;
+  string indicative = 3;
+}
+message Ladder {
+  string pair = 1;
+  string source = 2;
+  string serial = 3;
+  string server_time = 4;
+  string expires_at = 5;
+  repeated LadderLevel buy = 6;
+  repeated LadderLevel sell = 7;
+  bool manual_allowed = 8;
+  string max_deviation_bps = 9;
+}
+message ManualQuote {
+  string target_id = 1;
+  string quote_id = 2;
+  string quantity = 3;
+  string price = 4;
+  string reason = 5;
+}
+message HaltCommand {
+  string command_id = 1;
+}
+message HaltNode {
+  string id = 1;
+  string state = 2;
+  string at = 3;
+}
+message ControlState {
+  string command_id = 1;
+  string revision = 2;
+  string requested_at = 3;
+  string scope = 4;
+  string phase = 5;
+  repeated HaltNode nodes = 6;
+  repeated string required = 7;
+}
+message RiskTotal {
+  string asset = 1;
+  optional string exposure = 2;
+  optional string limit = 3;
+}
+message RiskPosition {
+  string pair = 1;
+  string net = 2;
+  optional string band = 3;
+  string pending = 4;
+  string side = 5;
+  optional string sendable = 6;
+  string average_price = 7;
+  string realized = 8;
+  optional string unrealized = 9;
+  optional string limit = 10;
+  string reason = 11;
+  optional string external_order_id = 12;
+  optional string since = 13;
+  optional string due_at = 14;
+}
+// Absent means no verified balance, never an implicit zero.
+message RiskBalance {
+  string asset = 1;
+  optional string bank = 2;
+  optional string venue = 3;
+  optional string broker = 4;
+  optional string margin = 5;
+}
+message RiskSnapshot {
+  string revision = 1;
+  string server_time = 2;
+  string as_of = 3;
+  RiskTotal aggregate = 4;
+  string expires_at = 5;
+  repeated RiskPosition positions = 6;
+  repeated RiskBalance balances = 7;
+}

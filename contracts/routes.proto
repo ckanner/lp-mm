@@ -13,6 +13,16 @@ service Platform {
   rpc GetQuote(LookupQuote) returns (Quote) { option (api.get) = "/v1/quotes/:quoteId"; }
   rpc Place(OrderRequest) returns (OrderReceipt) { option (api.post) = "/v1/orders"; }
   rpc Lookup(LookupOrder) returns (OrderReceipt) { option (api.get) = "/v1/orders/by-client-id/:clientOrderId"; }
+  rpc ListOrders(OrderFilter) returns (OrderPage) { option (api.get) = "/v1/orders"; }
+  rpc OrderByID(OrderDetail) returns (OrderReceipt) { option (api.get) = "/v1/orders/:orderId"; }
+  // Download as a CSV projection of the authorized receipt.
+  rpc Confirmation(OrderDetail) returns (OrderReceipt) { option (api.get) = "/v1/orders/:orderId/confirmation"; }
+  rpc ReadLadder(LadderRequest) returns (Ladder) { option (api.get) = "/v1/trader/ladder"; }
+  rpc OverridePrice(ManualQuote) returns (Quote) { option (api.post) = "/v1/trader/quotes/manual"; }
+  rpc ReadPositions(Empty) returns (RiskSnapshot) { option (api.get) = "/v1/trader/positions"; }
+  rpc ReadControl(Empty) returns (ControlState) { option (api.get) = "/v1/trader/control"; }
+  rpc Halt(HaltCommand) returns (ControlState) { option (api.post) = "/v1/trader/halt"; }
+  rpc LookupHalt(HaltCommand) returns (ControlState) { option (api.get) = "/v1/trader/halt/:commandId"; }
   rpc Login(LoginRequest) returns (Session) { option (api.post) = "/v1/session/login"; }
   rpc SessionInfo(Empty) returns (Session) { option (api.get) = "/v1/session"; }
   rpc Renew(Empty) returns (Session) { option (api.post) = "/v1/session/renew"; }

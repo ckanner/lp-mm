@@ -1,0 +1,206 @@
+import * as api from "@lpmm/contracts/operations";
+import { afterEach, expect, test } from "vitest";
+import sample from "../../../../test/fixtures/operations.json";
+import { receipt } from "../../../../test/opsReceipts";
+import { type Command, transactions } from "../../src/live/transactions";
+import { operator, reply } from "../operator";
+
+const remove = <T extends { operationId: string }>({ operationId: _id, ...rest }: T) => rest;
+const user: Command = { kind: "user", input: remove(api.userChange(sample.userChange)) };
+const change: Command = {
+  kind: "change",
+  section: "parties",
+  input: remove(api.change(sample.change)),
+};
+const record: Command = { kind: "record", input: remove(api.cashEvent(sample.cashEvent)) };
+const reverse: Command = { kind: "reverse", input: remove(api.reversal(sample.reversal)) };
+const follow: Command = {
+  kind: "follow",
+  batch: sample.batch.id,
+  input: remove(api.followup(sample.followup)),
+};
+const review: Command = {
+  kind: "review",
+  externalId: sample.reviewCase.externalId,
+  input: remove(api.review(sample.review)),
+};
+const allocate: Command = { kind: "allocate", input: remove(api.allocation(sample.allocation)) };
+const cases: [Command, string, string][] = [
+  [user, "/customer-users", "users"],
+  [change, "/configuration/changes", "parties"],
+  [record, "/cash-events", "cash"],
+  [reverse, "/reversals", "cash"],
+  [follow, "/reconciliations/B-801/findings/D-801-1/notes", "differences"],
+  [review, "/external-orders/H-7016/review", "review"],
+  [allocate, "/allocations", "settlement"],
+];
+const signal = new AbortController().signal;
+afterEach(() => sessionStorage.clear());
+test.each(cases)(
+  "写操作 $kind 仅发送约定字段，写前原主体锁，回执后释放 %s",
+  async (command, path, page) => {
+    const client = operator(),
+      gateway = transactions(client);
+    let key = "";
+    client.request.mockImplementationOnce(async (_path, input) => {
+      key = JSON.parse(input?.body ?? "{}").operationId;
+      expect(Object.values(sessionStorage)).toEqual([JSON.stringify([key, page])]);
+      return reply(receipt(command.kind, key));
+    });
+    const result = await gateway.submit(command);
+    expect(result.kind).toBe("saved");
+    expect(result.pointer).toEqual({ operationId: key, page });
+    expect(client.request.mock.calls[0]?.[0]).toBe(path);
+    expect(JSON.parse(client.request.mock.calls[0]?.[1]?.body ?? "{}")).toEqual({
+      ...command.input,
+      operationId: key,
+    });
+    expect(gateway.current()).toBeUndefined();
+  },
+);
+test.each(cases)("缺少角色、读权或动作授权不能生成写请求 %s", async (command) => {
+  for (const profile of [
+    { role: "ops-reader" as const },
+    { grants: ["CONFIG_READ", "CASH_READ", "RECON_READ", "SETTLEMENT_READ", "EXTERNAL_READ"] },
+    {
+      grants: [
+        "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+        "CASH_REGISTER",
+        "CASH_REVERSE",
+        "SETTLEMENT_ALLOCATE",
+        "EXTERNAL_REVIEW",
+        "RECON_FOLLOWUP",
+      ],
+    },
+  ]) {
+    const client = operator(profile),
+      gateway = transactions(client);
+    expect(() => gateway.submit(command)).toThrow("缺少操作授权");
+    expect(client.request).not.toHaveBeenCalled();
+    expect(gateway.current()).toBeUndefined();
+  }
+});
+test("路径注入与多余身份字段均在锁前拒绝", () => {
+  const client = operator(),
+    gateway = transactions(client);
+  expect(() => gateway.submit({ ...follow, batch: "../" })).toThrow();
+  expect(() => gateway.submit({ ...review, externalId: "other/id" })).toThrow();
+  const input = { ...change.input, principal: "OTHER" };
+  expect(() => gateway.submit({ ...change, input })).toThrow();
+  expect(client.request).not.toHaveBeenCalled();
+  expect(gateway.current()).toBeUndefined();
+});
+test("超时、查空、错误主体或响应号不匹配仍锁原号，重新登录仅查询", async () => {
+  const client = operator(),
+    gateway = transactions(client);
+  client.request.mockRejectedValueOnce(Error());
+  const result = await gateway.submit(change),
+    key = result.pointer.operationId;
+  expect(result.kind).toBe("unknown");
+  expect(() => gateway.submit(change)).toThrow("先核查原操作");
+  expect(JSON.stringify(sessionStorage)).not.toMatch(
+    /2500000|凭证|密码|otp|csrf|银行|CREDIT_LIMIT-0da03369831c06c21d1e838b/i,
+  );
+  expect(transactions(operator({ principal: "P2" })).current()).toBeUndefined();
+  const renewed = operator({ authorizationVersion: "8" });
+  const next = transactions(renewed),
+    audit = { ...sample.audit, operationId: key };
+  for (const response of [
+    reply({ code: "NOT_FOUND", requestId: "r1" }, 404),
+    reply({ code: "VERSION_CONFLICT", requestId: "r1" }, 409),
+    reply({ ...sample.changed, audit }),
+    reply({ ...sample.changed, operationId: key }),
+    reply({ ...sample.changed, operationId: key, audit: { ...audit, actor: "P2" } }),
+    reply({ ...sample.changed, operationId: key, audit: { ...audit, section: "settings" } }),
+    reply(receipt("allocate", key)),
+  ]) {
+    renewed.request.mockResolvedValueOnce(response);
+    expect((await next.inspect(signal)).kind).toBe("unknown");
+    expect(next.current()?.operationId).toBe(key);
+  }
+  renewed.request.mockResolvedValueOnce(reply(receipt("change", key)));
+  expect((await next.inspect(signal)).kind).toBe("saved");
+  expect(next.current()).toBeUndefined();
+  expect(
+    renewed.request.mock.calls.every(
+      ([path, input]) => path === `/operations/${key}` && !input?.body,
+    ),
+  ).toBe(true);
+  expect(() => next.inspect(signal)).toThrow("待查记录不存在");
+});
+test("明确冲突及拒绝解除锁，幂等冲突、状态未知与错误号不匹配保留锁", async () => {
+  for (const [status, code, known] of [
+    [409, "VERSION_CONFLICT", true],
+    [409, "DUPLICATE_CASH_EVENT", true],
+    [409, "OPERATION_MISMATCH", false],
+    [422, "INVALID_CONFIG", true],
+    [503, "RESULT_UNKNOWN", false],
+    [429, "RATE_LIMITED", false],
+  ] as const) {
+    const client = operator(),
+      gateway = transactions(client);
+    client.request.mockResolvedValueOnce(reply({ code, requestId: "r-9" }, status));
+    expect((await gateway.submit(change)).kind).toBe(known ? "rejected" : "unknown");
+    expect(!!gateway.current()).toBe(!known);
+    sessionStorage.clear();
+  }
+  const client = operator(),
+    gateway = transactions(client);
+  client.request.mockResolvedValueOnce(reply({ ...sample.issue, operationId: "other" }, 409));
+  expect((await gateway.submit(change)).kind).toBe("unknown");
+  expect(gateway.current()).toBeDefined();
+});
+test("资金回执、分配和审批必须与原指令目标一致，原金额不符拒绝解锁", async () => {
+  for (const [command, field, patch] of [
+    [record, "journal", { source: "IN-88" }],
+    [record, "journal", { reverses: "J-7" }],
+    [record, "journal", { asset: "HKD" }],
+    [record, "journal", { amount: "1" }],
+    [record, "journal", { actor: "P2" }],
+    [record, "journal", { operationId: "different" }],
+    [reverse, "journal", { reverses: "J-8" }],
+    [follow, "finding", { notes: [] }],
+    [follow, "finding", { id: "D-4" }],
+    [follow, "finding", { batch: "B-4" }],
+    [change, "audit", { resourceId: "CP-other" }],
+    [review, "current", { externalId: "H-9" }],
+    [allocate, "current", { id: "S-9" }],
+  ] as const) {
+    const client = operator(),
+      gateway = transactions(client);
+    client.request.mockImplementationOnce(async (_path, input) => {
+      const row = receipt(command.kind, JSON.parse(input?.body ?? "{}").operationId);
+      return reply({ ...row, [field]: { ...Reflect.get(row, field), ...patch } });
+    });
+    expect((await gateway.submit(command)).kind, JSON.stringify(patch)).toBe("unknown");
+    expect(gateway.current()).toBeDefined();
+    sessionStorage.clear();
+  }
+});
+test("外单核查冲突回执只确认已隔离，不提示成交成功", async () => {
+  const client = operator(),
+    gateway = transactions(client);
+  client.request.mockImplementationOnce(async (_, input) =>
+    reply({
+      ...receipt("review", JSON.parse(input?.body ?? "{}").operationId),
+      status: "EXECUTION_MISMATCH",
+    }),
+  );
+  expect(await gateway.submit(review)).toMatchObject({
+    kind: "rejected",
+    message: expect.stringContaining("保留占用"),
+  });
+  expect(gateway.current()).toBeUndefined();
+});
+test.each(cases)("同主体恢复只按原操作号和原模块核验每种回执 %s", async (command) => {
+  const client = operator(),
+    gateway = transactions(client);
+  client.request.mockRejectedValueOnce(new Error());
+  const { pointer } = await gateway.submit(command);
+  const second = operator({ authorizationVersion: "7" }),
+    resumed = transactions(second);
+  second.request.mockResolvedValueOnce(reply(receipt(command.kind, pointer.operationId)));
+  expect((await resumed.inspect(signal)).kind).toBe("saved");
+  expect(second.request.mock.calls).toEqual([[`/operations/${pointer.operationId}`, { signal }]]);
+  expect(gateway.current()).toBeUndefined();
+});

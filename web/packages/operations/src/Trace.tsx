@@ -1,6 +1,6 @@
 import { grouped } from "@lpmm/ui/Amount";
 import { Facts } from "@lpmm/ui/Desk";
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import type { PanelContext } from "./Console";
 import {
   contains,
@@ -21,8 +21,13 @@ const status = {
   CANCELLED: "撤余确认",
 };
 const result = { MATCHED: "相符", DIFFERENCE: "有差异", UNVERIFIED: "待核查" };
-type Props = { gateway: QueryGateway; initial: string; visit: PanelContext["visit"] };
-export function Trace({ gateway, initial, visit }: Props) {
+type Props = {
+  gateway: QueryGateway;
+  initial: string;
+  visit: PanelContext["visit"];
+  links?: (report: TraceReport) => ReactNode;
+};
+export function Trace({ gateway, initial, visit, ...options }: Props) {
   const [reference, setReference] = useState(initial);
   const [field, setField] = useState(initial);
   const query = field.trim();
@@ -39,25 +44,43 @@ export function Trace({ gateway, initial, visit }: Props) {
           订单、交易腿、外单、成交或凭证编号
           <input
             type="search"
-            aria-invalid={invalid}
+            aria-invalid={!!field && invalid}
             value={field}
-            onChange={(event) => setField(event.target.value)}
+            onChange={(event) => {
+              setField(event.target.value);
+              setReference("");
+            }}
           />
         </label>
         <button className="ops-primary" type="submit" disabled={invalid}>
           查询链路
         </button>
-        {invalid && (
+        {field && invalid && (
           <p className="ops-hint" role="status">
             请核对编号，最多 64 个字符。
           </p>
         )}
       </form>
-      <Projection key={reference} reference={reference} gateway={gateway} visit={visit} />
+      {reference ? (
+        <Projection
+          key={reference}
+          reference={reference}
+          gateway={gateway}
+          visit={visit}
+          {...options}
+        />
+      ) : (
+        <p className="ops-muted">请输入授权范围内的完整编号。</p>
+      )}
     </section>
   );
 }
-function Projection({ gateway, reference, visit }: Omit<Props, "initial"> & { reference: string }) {
+function Projection({
+  gateway,
+  reference,
+  visit,
+  links,
+}: Omit<Props, "initial"> & { reference: string }) {
   const read = useCallback(
     async (signal: AbortSignal) => {
       const report = await gateway.trace(reference, signal);
@@ -88,6 +111,7 @@ function Projection({ gateway, reference, visit }: Omit<Props, "initial"> & { re
             </p>
           )}
           <Order report={snapshot} visit={visit} />
+          {links?.(snapshot)}
         </>
       )}
     </>
@@ -132,7 +156,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
         </div>
         <div className="ops-detail">
           <h2>分录与凭证</h2>
-          {report.entries.length === 0 && <p>尚无入账分录</p>}
+          {report.entries.length === 0 && <p>尚无可见的入账分录</p>}
           {report.entries.map((entry) => (
             <details key={entry.id} className="ops-journal">
               <summary>
@@ -153,7 +177,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
             </details>
           ))}
           <h3>外部凭据</h3>
-          {report.evidence.length === 0 && <p>尚无可用凭据</p>}
+          {report.evidence.length === 0 && <p>尚无可见的外部凭据</p>}
           {report.evidence.map((item) => (
             <p className="ops-evidence" key={item.id}>
               <span>
@@ -186,7 +210,7 @@ function LegView({ leg }: { leg: Leg }) {
       {leg.type === "ANCHOR" ? (
         <p className="ops-muted">仅用于估值，没有实际换汇委托。</p>
       ) : leg.external.length === 0 ? (
-        <p>未发外单</p>
+        <p>尚无可见的关联外单</p>
       ) : (
         leg.external.map((order) => (
           <div key={order.id} className="ops-external">
@@ -222,6 +246,7 @@ function LegView({ leg }: { leg: Leg }) {
   );
 }
 function Comparison({ batch }: { batch: TraceReport["batch"] }) {
+  if (!batch) return <p className="ops-muted">尚无可见的关联对账批次。</p>;
   return (
     <section className="ops-comparison">
       <div className="ops-heading">

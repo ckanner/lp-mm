@@ -377,3 +377,16 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'broker.go', '!h.Enabled ||', '', 'TestBrokerClaimRollback'),
     ]:
         detect(*case)
+    for case in [
+        ('internal/app/desk','desk.go','current != target','current != target && false','TestScopeFromTicket'),
+        ('internal/app/desk','desk.go','global && i.Target != ""','global && i.Target == ""','TestDeskPrivileges'),
+        ('internal/domain/pricing','depth.go','size.Sign() <= 0','size.Sign() < 0','TestMarginalDeskBands'),
+        ('internal/adapters/httpapi','desk_reply.go','!a.At.Before(p.ChangedAt)','true','TestStopRequiresEverySender'),
+        ('internal/adapters/httpapi','desk_reply.go','if p.AllStopped() {','if len(p.Acks)>0 {','TestStopRequiresEverySender'),
+        ('internal/adapters/httpapi','desk_reply.go','!id.ValidID(r.ClientOrderID)','false','TestTradingListener'),
+        ('internal/adapters/httpapi','desk_reply.go','len(data) > 64<<10','len(data) > 128<<10','TestTradingListener'),
+        ('internal/adapters/postgres','desk.go','i.Reference != x.CommandID','false','TestDeskControlHistory'),
+        ('internal/adapters/postgres','desk.go','if !slices.Contains(g.Grants, "RISK_READ")','if slices.Contains(g.Grants, "RISK_READ")','TestDeskReads'),
+        ('internal/adapters/postgres','desk_view.go','if err == nil && adjust {','if err == nil && !adjust {','TestDealerPreview'),
+    ]:
+        detect(*case)

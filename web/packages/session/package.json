@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./roles": "./src/roles.ts",
+    "./pending": "./src/pending.ts",
     "./intent": "./src/intent.ts",
     "./identity": "./src/identity.ts",
     "./AccessGate": "./src/AccessGate.tsx"

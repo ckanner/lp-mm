@@ -9,6 +9,7 @@
     "./pricing": "./src/pricing.ts",
     "./archive": "./src/archive.ts",
     "./Orders": "./src/Orders.tsx",
+    "./control": "./src/control.ts",
     "./manual": "./src/manual.ts",
     "./TraderDesk": "./src/TraderDesk.tsx"
   },

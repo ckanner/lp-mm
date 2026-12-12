@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@lpmm/contracts": "workspace:*",
     "@lpmm/operations": "workspace:*",
     "@lpmm/session": "workspace:*",
     "@lpmm/ui": "workspace:*",

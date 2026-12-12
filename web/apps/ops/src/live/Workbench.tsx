@@ -1,0 +1,73 @@
+import type { TraceReport } from "@lpmm/operations/queries";
+import { Supervision } from "@lpmm/operations/Supervision";
+import { Trace } from "@lpmm/operations/Trace";
+import { useMemo } from "react";
+import { Cash } from "./Cash";
+import { Catalogue } from "./Catalogue";
+import { Customers } from "./Customers";
+import { monitoring } from "./monitoring";
+import type { Desk, Place } from "./navigation";
+import { Reconciliation } from "./Reconciliation";
+import { Review } from "./Review";
+import { Capacity, Settlement } from "./Settlement";
+import { authorized } from "./transactions";
+
+export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
+  const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
+  switch (active.tool) {
+    case "catalogue":
+      return <Catalogue context={desk} section={active.section} />;
+    case "users":
+      return <Customers desk={desk} />;
+    case "capacity":
+      return <Capacity desk={desk} />;
+    case "settlement":
+      return <Settlement desk={desk} />;
+    case "watch":
+      return (
+        <Supervision gateway={gateway} visit={(_section, target) => desk.open("trace", target)} />
+      );
+    case "trace":
+      return (
+        <Trace
+          initial={desk.target}
+          gateway={gateway}
+          visit={() => desk.open("watch")}
+          links={(report) => <Links desk={desk} report={report} />}
+        />
+      );
+    case "cash":
+      return <Cash desk={desk} />;
+    case "differences":
+      return <Reconciliation desk={desk} />;
+    case "review":
+      return <Review desk={desk} />;
+  }
+}
+function Links({ desk, report }: { desk: Desk; report: TraceReport }) {
+  const orders = new Set(report.legs.flatMap((leg) => leg.external.map((item) => item.id)));
+  return (
+    <div className="ops-actions">
+      {authorized(desk.access, "SETTLEMENT_READ") && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() => desk.open("settlement", report.obligationId)}
+        >
+          查看履约 {report.obligationId}
+        </button>
+      )}
+      {authorized(desk.access, "EXTERNAL_READ") &&
+        [...orders].map((id) => (
+          <button
+            type="button"
+            className="ops-secondary"
+            key={id}
+            onClick={() => desk.open("review", id)}
+          >
+            核查外单 {id}
+          </button>
+        ))}
+    </div>
+  );
+}

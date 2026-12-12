@@ -42,13 +42,17 @@ export function Supervision({
                   <p>{alert.text}</p>
                   <p>始于 {utc(alert.since)}</p>
                 </div>
-                <button
-                  type="button"
-                  className="ops-secondary"
-                  onClick={() => visit("positions", alert.reference)}
-                >
-                  穿透 {alert.reference}
-                </button>
+                {/^R-[0-9]+$/.test(alert.reference) ? (
+                  <p>请核对风险规则 {alert.reference} 和当前持仓</p>
+                ) : (
+                  <button
+                    type="button"
+                    className="ops-secondary"
+                    onClick={() => visit("positions", alert.reference)}
+                  >
+                    穿透 {alert.reference}
+                  </button>
+                )}
               </div>
             ))}
           </section>

@@ -1,0 +1,258 @@
+import * as wire from "@lpmm/contracts/operations";
+import { validID } from "@lpmm/contracts/session";
+import type { Section } from "@lpmm/operations/configuration";
+import type { Access, Reply } from "@lpmm/session/identity";
+import { type Pointer, pending } from "@lpmm/session/pending";
+import { units } from "@lpmm/ui/Amount";
+
+type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
+export type Command =
+  | { kind: "user"; input: Input<typeof wire.userChange> }
+  | { kind: "change"; section: Section; input: Input<typeof wire.change> }
+  | { kind: "record"; input: Input<typeof wire.cashEvent> }
+  | { kind: "reverse"; input: Input<typeof wire.reversal> }
+  | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
+  | { kind: "review"; externalId: string; input: Input<typeof wire.review> }
+  | { kind: "allocate"; input: Input<typeof wire.allocation> };
+type Dispatch = Readonly<{
+  path: string;
+  read: string;
+  grant: string;
+  page: Pointer["page"];
+  body: string;
+}>;
+export type Outcome =
+  | { kind: "unknown"; pointer: Pointer }
+  | { kind: "saved" | "rejected"; pointer: Pointer; message: string };
+
+export function authorized(access: Access, grant: string) {
+  const { grants } = access.profile;
+  if (!grants.includes(grant)) return false;
+  return (
+    !["RISK_READ", "EXTERNAL_READ", "RECON_READ"].includes(grant) ||
+    (grants.includes("OPS_ALL_PARTIES") && grants.includes("OPS_ALL_ACCOUNTS"))
+  );
+}
+export function writable(access: Access, read: string, grant: string) {
+  return (
+    access.profile.role === "operator" && authorized(access, read) && authorized(access, grant)
+  );
+}
+export function managed(access: Access) {
+  return access.profile.role === "operator" && authorized(access, "USER_ADMIN")
+    ? access.profile.accounts.filter((account) => !account.internal)
+    : [];
+}
+function prepare(operationId: string, command: Command): Dispatch {
+  const payload = { ...command.input, operationId };
+  switch (command.kind) {
+    case "user":
+      return {
+        page: "users",
+        path: "/customer-users",
+        read: "USER_ADMIN",
+        grant: "USER_ADMIN",
+        body: JSON.stringify(wire.userChange(payload)),
+      };
+    case "change":
+      return {
+        page: command.section,
+        path: "/configuration/changes",
+        read: "CONFIG_READ",
+        grant: command.input.resourceId,
+        body: JSON.stringify(wire.change(payload)),
+      };
+    case "record":
+      return {
+        page: "cash",
+        path: "/cash-events",
+        read: "CASH_READ",
+        grant: "CASH_REGISTER",
+        body: JSON.stringify(wire.cashEvent(payload)),
+      };
+    case "reverse":
+      return {
+        page: "cash",
+        path: "/reversals",
+        read: "CASH_READ",
+        grant: "CASH_REVERSE",
+        body: JSON.stringify(wire.reversal(payload)),
+      };
+    case "follow":
+      wire.requireShape(validID(command.batch));
+      return {
+        page: "differences",
+        path: `/reconciliations/${command.batch}/findings/${command.input.findingId}/notes`,
+        read: "RECON_READ",
+        grant: "RECON_FOLLOWUP",
+        body: JSON.stringify(wire.followup(payload)),
+      };
+    case "review":
+      wire.requireShape(validID(command.externalId));
+      return {
+        page: "review",
+        path: `/external-orders/${command.externalId}/review`,
+        read: "EXTERNAL_READ",
+        grant: "EXTERNAL_REVIEW",
+        body: JSON.stringify(wire.review(payload)),
+      };
+    case "allocate":
+      return {
+        page: "settlement",
+        path: "/allocations",
+        read: "SETTLEMENT_READ",
+        grant: "SETTLEMENT_ALLOCATE",
+        body: JSON.stringify(wire.allocation(payload)),
+      };
+  }
+}
+
+function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
+  const { page, operationId } = pointer;
+  switch (page) {
+    case "users": {
+      const result = wire.read(wire.userChanged, body),
+        row = result.audit;
+      wire.requireShape(
+        row.section === "users" && row.kind === "USER_ADMIN" && row.resourceId !== principal,
+      );
+      if (command?.kind === "user")
+        wire.requireShape(
+          row.resourceId === command.input.principal &&
+            BigInt(row.version) > BigInt(command.input.expectedVersion),
+        );
+      return result;
+    }
+    case "cash": {
+      const result = wire.read(wire.posted, body),
+        row = result.journal;
+      wire.requireShape(
+        result.audit.section === "cash" &&
+          result.audit.kind === (row.reverses ? "CASH_REVERSE" : "CASH_REGISTER"),
+      );
+      wire.requireShape(row.actor === principal && row.operationId === operationId);
+      if (command?.kind === "record")
+        wire.requireShape(
+          row.source === command.input.eventId &&
+            !row.reverses &&
+            row.asset === command.input.asset &&
+            units(row.amount, 18) === units(command.input.amount, 18),
+        );
+      if (command?.kind === "reverse") wire.requireShape(row.reverses === command.input.journalId);
+      return result;
+    }
+    case "differences": {
+      const result = wire.read(wire.followed, body),
+        row = result.finding;
+      wire.requireShape(
+        result.audit.section === "reconciliations" && result.audit.kind === "RECON_FOLLOWUP",
+      );
+      wire.requireShape(
+        row.notes.some((note) => note.actor === principal && note.operationId === operationId),
+      );
+      if (command?.kind === "follow")
+        wire.requireShape(row.id === command.input.findingId && row.batch === command.batch);
+      return result;
+    }
+    case "review": {
+      const result = wire.read(wire.reviewed, body);
+      wire.requireShape(
+        result.audit.section === "external" && result.audit.kind === "EXTERNAL_REVIEW",
+      );
+      if (command?.kind === "review")
+        wire.requireShape(result.current.externalId === command.externalId);
+      return result;
+    }
+    case "settlement": {
+      const result = wire.read(wire.allocated, body),
+        row = result.current;
+      wire.requireShape(
+        result.audit.section === "settlement" && result.audit.kind === "SETTLEMENT_ALLOCATE",
+      );
+      if (command?.kind === "allocate") wire.requireShape(row.id === command.input.obligationId);
+      return result;
+    }
+    default: {
+      const result = wire.read(wire.changed, body),
+        row = result.audit;
+      wire.requireShape(row.section === page);
+      if (command?.kind === "change")
+        wire.requireShape(row.resourceId === command.input.resourceId);
+      return result;
+    }
+  }
+}
+const refusals = new Map<string, string>([
+  ["409:VERSION_CONFLICT", "版本已变化，未保存。请按最新内容重新核对。"],
+  ["409:DUPLICATE_CASH_EVENT", "该流水已登记，未重复入账。"],
+  ["409:ALREADY_REVERSED", "原凭证已被冲正。"],
+  ["409:EXECUTION_MISMATCH", "外单回报不符，保留原占用。"],
+  ["422:INVALID_CONFIG", "配置内容无效，未保存。"],
+  ["422:EVIDENCE_MISMATCH", "证据内容不符，未保存。"],
+  ["422:ALLOCATION_EXCEEDED", "金额超过可分配范围，未核销。"],
+]);
+
+export function transactions(access: Access) {
+  const record = pending(access.profile, "operations");
+  async function attempt(
+    pointer: Pointer,
+    request: () => Promise<Reply>,
+    command?: Command,
+  ): Promise<Outcome> {
+    try {
+      const reply = await request();
+      let result: Outcome;
+      if (reply.status === 200) {
+        const receipt = verify(reply.body, pointer, access.profile.principal, command);
+        wire.requireShape(
+          receipt.operationId === pointer.operationId &&
+            receipt.audit.operationId === pointer.operationId &&
+            receipt.audit.actor === access.profile.principal,
+        );
+        result =
+          receipt.status === "EXECUTION_MISMATCH"
+            ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
+            : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
+      } else {
+        const issue = wire.read(wire.issue, reply.body);
+        const message = refusals.get(`${reply.status}:${issue.code}`);
+        if (
+          !command ||
+          !message ||
+          (issue.operationId && issue.operationId !== pointer.operationId)
+        )
+          return { kind: "unknown", pointer };
+        result = { kind: "rejected", pointer, message };
+      }
+      record.release(pointer.operationId);
+      return result;
+    } catch {
+      // A failed response, a missing record, or a wrong identity never proves
+      // that a write failed. Preserve the original lookup key across reloads.
+      return { kind: "unknown", pointer };
+    }
+  }
+  return {
+    current: record.read,
+    submit(command: Command) {
+      const operationId = crypto.randomUUID();
+      const { path, body, page, read, grant } = prepare(operationId, command);
+      if (
+        !writable(access, read, grant) ||
+        (command.kind === "user" &&
+          (command.input.principal === access.profile.principal ||
+            !managed(access).some((row) => row.id === command.input.party)))
+      )
+        throw new Error("缺少操作授权");
+      record.reserve(operationId, page);
+      return attempt({ operationId, page }, () => access.request(path, { body }), command);
+    },
+    inspect(signal: AbortSignal) {
+      const pointer = record.read();
+      if (!pointer) throw new Error("待查记录不存在");
+      return attempt(pointer, () =>
+        access.request(`/operations/${pointer.operationId}`, { signal }),
+      );
+    },
+  };
+}

@@ -1,0 +1,26 @@
+#!/bin/sh
+# From a fresh checkout run within with_pg19.sh or an isolated CI service.
+# Do not pass credentials or a pre-existing server to the browser runner.
+set -eu
+cd "$(dirname "$0")/.."
+export GOWORK=off GOFLAGS= GOPRIVATE=github.com/ckanner/lp-mm
+test "$(go env GOVERSION)" = go1.27.5
+: "${LPMM_TEST_DSN:?isolated postgres required}"
+test -f web/node_modules/@playwright/test/cli.js
+# Vite preview serves dist, never the source tree. Build both sites here so
+# old assets cannot pass for the current commit, even on a warm checkout.
+(cd web && pnpm run build)
+out=backend/artifacts/connected
+mkdir -p "$out"
+log="$out/connected.log"
+if ! (cd backend && go test -count=1 -shuffle=on -race -v -tags=integration,connected -run '^TestConnectedDesk$' -timeout=5m ./tests/integration) >"$log" 2>&1; then
+    cat "$log" >&2
+    exit 1
+fi
+cat "$log"
+test "$(grep -c 'passed · ' "$log")" -eq 5
+for role in 客户交易 客户只读 交易员 运营操作 内部只读; do
+    grep -qF "passed · $role · " "$log"
+done
+grep -q '^--- PASS: TestConnectedDesk ' "$log"
+if grep -q -- '--- SKIP:' "$log"; then exit 1; fi

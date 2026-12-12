@@ -1,6 +1,6 @@
 import { type Clock, calibrate, clockStart, isLive, useCountdown } from "@lpmm/ui/Clock";
 import { Exposure, type RiskSnapshot } from "@lpmm/ui/Exposure";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { acceptControl, type CommandState, type HaltGateway, phaseOf } from "./control";
 import { Dealer, type Inquiry } from "./Dealer";
 import "./trader.css";
@@ -56,28 +56,40 @@ function useHalt(port: HaltGateway) {
   return { phase, control, send, busy, blocked };
 }
 
-export function TraderDesk({
-  inquiries,
-  port,
-  positions,
-}: {
+type Frame = {
   inquiries: readonly Inquiry[];
-  port: HaltGateway;
   positions: RiskGateway;
-}) {
+  children?: (blocked: boolean) => ReactNode;
+  canReadRisk?: boolean;
+};
+
+export function TraderDesk({ port, ...props }: Frame & { port: HaltGateway }) {
+  return <TraderConsole {...props} status={useHalt(port)} />;
+}
+
+export function TraderConsole({
+  inquiries,
+  status,
+  positions,
+  children,
+  canReadRisk = true,
+  retry,
+}: Frame & { status: ReturnType<typeof useHalt>; retry?: (() => void) | undefined }) {
   const [risk, showRisk] = useState(false);
-  const { phase, control, send, busy, blocked } = useHalt(port);
+  const { phase, control, send, busy, blocked } = status;
   const initial = phase === "RUNNING";
   return (
     <>
       <aside className="trade-control" aria-label="对冲控制">
         <div>
-          <button type="button" className="risk-link" onClick={() => showRisk(!risk)}>
-            {risk ? "返回报价" : "持仓与敞口"}
-          </button>
+          {canReadRisk && (
+            <button type="button" className="risk-link" onClick={() => showRisk(!risk)}>
+              {risk ? "返回报价" : "持仓与敞口"}
+            </button>
+          )}
           <div className="control-status" data-blocked={blocked}>
             <strong role="status">{busy ? "正在等待控制端回应" : description[phase]}</strong>
-            <span>版本 {control.revision}</span>
+            <span>{control.revision === "0" ? "版本待查" : `版本 ${control.revision}`}</span>
           </div>
           <button
             className="halt"
@@ -92,7 +104,15 @@ export function TraderDesk({
                 : "查询停发进度"}
           </button>
         </div>
-        {!initial && (
+        {retry && (
+          <div className="control-alert" role="alert">
+            <span>无法确认当前控制状态。暂停新增，原指令仍需核实。</span>
+            <button type="button" className="risk-link" onClick={retry}>
+              重新查询控制状态
+            </button>
+          </div>
+        )}
+        {!initial && control.commandId && (
           <details className="sender-list">
             <summary>停发范围与执行端回执</summary>
             <p>全部普通与强制新发　·　指令 {control.commandId}</p>
@@ -108,8 +128,10 @@ export function TraderDesk({
           </details>
         )}
       </aside>
-      {risk ? (
+      {canReadRisk && risk ? (
         <Risk positions={positions} blocked={blocked} />
+      ) : children ? (
+        children(blocked)
       ) : (
         <Dealer inquiries={inquiries} blocked={blocked} />
       )}

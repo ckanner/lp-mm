@@ -5,17 +5,17 @@ import "./exposure.css";
 export type Position = Readonly<{
   pair: string;
   net: string;
-  band: string;
+  band: string | null;
   pending: string;
   side: "BUY" | "SELL";
-  sendable: string;
+  sendable: string | null;
   averagePrice: string;
   realized: string;
-  unrealized: string;
-  limit: string;
+  unrealized: string | null;
+  limit: string | null;
   reason: "UNVERIFIED" | "WAITING" | "DUE" | "OVER_BAND" | "SETTLED";
   externalOrderId?: string;
-  since: string;
+  since: string | null;
   dueAt?: string;
 }>;
 export type Balance = Readonly<{
@@ -29,7 +29,7 @@ export type RiskSnapshot = Readonly<{
   revision: string;
   serverTime: string;
   asOf: string;
-  aggregate: Readonly<{ asset: string; exposure: string; limit: string }>;
+  aggregate: Readonly<{ asset: string; exposure: string | null; limit: string | null }>;
   expiresAt: string;
   positions: readonly Position[];
   balances: readonly Balance[];
@@ -41,7 +41,9 @@ const reason = {
   OVER_BAND: "超过持仓带",
   SETTLED: "已对冲",
 };
-const utc = (value: string) => value.replace("T", " ").replace("Z", " UTC");
+const fact = (value: string | null) => (value === null ? "未知" : grouped(value));
+const utc = (value: string | null) =>
+  value === null ? "未知" : value.replace("T", " ").replace("Z", " UTC");
 
 export function Exposure({
   snapshot,
@@ -58,8 +60,8 @@ export function Exposure({
         <span>最后可信时点　{utc(snapshot.asOf)}</span>
         <span>修订 {snapshot.revision}</span>
         <span>
-          合计风险占用 / 限额　{grouped(snapshot.aggregate.exposure)} /{" "}
-          {grouped(snapshot.aggregate.limit)} {snapshot.aggregate.asset}
+          合计风险占用 / 限额　{fact(snapshot.aggregate.exposure)} /{" "}
+          {fact(snapshot.aggregate.limit)} {snapshot.aggregate.asset}
         </span>
       </div>
       {stale && (
@@ -118,6 +120,7 @@ function PositionCard({
   blocked: boolean;
 }) {
   const [base, counter] = item.pair.split("/") as [string, string];
+  const band = item.band === null ? "未知" : `±${item.band} ${base}`;
   const action = item.side === "BUY" ? "买入" : "卖出";
   return (
     <section className="position-card">
@@ -145,6 +148,8 @@ function PositionCard({
               "待刷新"
             ) : blocked ? (
               "已暂停"
+            ) : item.sendable === null ? (
+              "未知"
             ) : (
               <AmountText value={item.sendable} unit={base} />
             )}
@@ -152,9 +157,7 @@ function PositionCard({
         </div>
       </div>
       <div className="snapshot-line">
-        <span>
-          {item.externalOrderId ? `外单 ${item.externalOrderId}` : `持仓带 ±${item.band} ${base}`}
-        </span>
+        <span>{item.externalOrderId ? `外单 ${item.externalOrderId}` : `持仓带 ${band}`}</span>
         <span>{item.dueAt ? `原到期 ${utc(item.dueAt)}` : `状态始于 ${utc(item.since)}`}</span>
       </div>
       <details>
@@ -162,10 +165,10 @@ function PositionCard({
         <Facts
           values={[
             ["持仓均价", `${grouped(item.averagePrice)} ${counter}`],
-            ["未实现损益", `${grouped(item.unrealized)} ${counter}`],
+            ["未实现损益", `${fact(item.unrealized)} ${counter}`],
             ["已实现损益", `${grouped(item.realized)} ${counter}`],
-            ["持仓带", `±${item.band} ${base}`],
-            ["标的上限", `${item.limit} ${base}`],
+            ["持仓带", band],
+            ["标的上限", `${fact(item.limit)} ${base}`],
             ["状态开始", utc(item.since)],
           ]}
         />

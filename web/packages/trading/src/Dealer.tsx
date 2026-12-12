@@ -1,7 +1,7 @@
 import { AmountInput, AmountText, decimal, grouped } from "@lpmm/ui/Amount";
 import { type Clock, isLive, secondsLeft, useCountdown } from "@lpmm/ui/Clock";
 import { Facts } from "@lpmm/ui/Desk";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Instrument, isOutcome, QuoteStatus, ResultPanel, SideControl, Total } from "./Common";
 import { ManualEditor } from "./ManualEditor";
 import { type Change, type ManualPolicy, validChange } from "./manual";
@@ -118,7 +118,16 @@ export function Dealer({
   );
 }
 
-function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
+export function PausedTrading() {
+  return (
+    <section className="trade-panel result">
+      <h2>暂停新报价与提交</h2>
+      <p className="trade-note">停发状态以控制端的确认为准。原单查证与回报入账继续。</p>
+    </section>
+  );
+}
+
+export function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
   const { account, market, source } = item;
   const [side, setSide] = useState(item.side);
   const [quantity, setQuantity] = useState(item.quantity);
@@ -145,6 +154,14 @@ function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
     modify("closed");
     if (isLive(secondsLeft(source.clock))) trade.request({ pair: pair(market), side, quantity });
   }
+  // An execution fence invalidates open prices, including a quote arriving
+  // after the fence. A submitted order keeps its original lookup and receipt.
+  useEffect(() => {
+    if (blocked && (stage.kind === "ready" || stage.kind === "loading")) {
+      trade.clear();
+      modify("closed");
+    }
+  }, [blocked, stage, trade]);
   if (isOutcome(stage))
     return (
       <ResultPanel
@@ -158,7 +175,7 @@ function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
             <summary>交易员改价记录</summary>
             <Facts
               values={[
-                ["询价号", item.id],
+                [item.id === item.source.serial ? "行情编号" : "询价号", item.id],
                 ["操作主体", account.subject.principal],
                 ["委托账户", manual.change.targetId],
                 ["系统报价号", manual.change.quoteId],
@@ -171,13 +188,7 @@ function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
         )}
       </ResultPanel>
     );
-  if (blocked)
-    return (
-      <section className="trade-panel result">
-        <h2>暂停新报价与提交</h2>
-        <p className="trade-note">停发状态以控制端的确认为准。原单查证与回报入账继续。</p>
-      </section>
-    );
+  if (blocked) return <PausedTrading />;
   const policy = item.manual;
   const canModify = policy && !applied && fresh && quote && signed && draft;
   const price = quote ? signed?.level.price : draft?.selected.indicative;
@@ -266,7 +277,7 @@ function QuoteDraft({ item, blocked }: { item: Inquiry; blocked: boolean }) {
           unit={market.base}
           value={quantity}
           onValue={(text) => edit(side, text)}
-          issue={!draft ? "请输入精度及市场深度内的正数。" : undefined}
+          issue={quantity && !draft ? "请输入精度及市场深度内的正数。" : undefined}
         />
         <dl className="ticket-lines">
           {values.map(([label, value]) => (

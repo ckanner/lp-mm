@@ -1,0 +1,269 @@
+import { decodeControl } from "@lpmm/contracts/trader";
+import type { Reply } from "@lpmm/session/identity";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { halt, ladder, running } from "../../../../test/dealerSample";
+import * as api from "../../src/live/dealerApi";
+import { PlatformDesk } from "../../src/live/PlatformDesk";
+import { access, btc, hkd, quote, receipt, reply, unavailable } from "../liveSample";
+
+const button = (name: RegExp | string) => screen.getByRole("button", { name });
+const catalogue = reply({ items: [btc, hkd] });
+afterEach(() => {
+  sessionStorage.clear();
+  vi.useRealTimers();
+});
+test("控制端异常暂停新增，仍可查成交；重试后切自营或换币对清空原报价", async () => {
+  const client = access("dealer"),
+    user = userEvent.setup();
+  client.request
+    .mockResolvedValueOnce(unavailable)
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(reply(ladder()))
+    .mockResolvedValueOnce(reply({ items: [], nextCursor: "" }))
+    .mockResolvedValueOnce(reply(running))
+    .mockResolvedValueOnce(unavailable);
+  render(<PlatformDesk access={client} />);
+  await screen.findByText("暂停新报价与提交");
+  await user.click(button("成交记录"));
+  expect(client.request.mock.calls[3]?.[0]).toBe("/orders");
+  await user.click(button("重新查询控制状态"));
+  await user.click(button("报价工作台"));
+  await screen.findByText(/无法核验当前参考盘/);
+  expect(screen.queryByRole("button", { name: "持仓与敞口" })).toBeNull();
+  client.request.mockResolvedValueOnce(reply(ladder())).mockResolvedValueOnce(reply(quote()));
+  await user.click(button("刷新参考盘"));
+  await user.click(button(/卖 1，填入买入/));
+  expect(client.request).toHaveBeenCalledTimes(7);
+  await user.click(button("生成客户报价"));
+  expect(button("手工改价")).toBeEnabled();
+  client.request
+    .mockResolvedValueOnce(reply(ladder("USDT/HKD")))
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(reply(ladder()));
+  await user.selectOptions(screen.getByLabelText("交易币对"), "USDT/HKD");
+  expect(screen.queryByText("手工改价")).toBeNull();
+  expect(client.request.mock.calls[8]?.[1]?.query?.get("pair")).toBe("USDT/HKD");
+  await user.selectOptions(screen.getByLabelText("交易主体"), "SELF");
+  expect(button("生成内部报价")).toBeDisabled();
+  expect(client.request.mock.calls[10]?.[1]?.account).toBe("SELF");
+  client.request
+    .mockResolvedValueOnce(reply({ items: [], nextCursor: "" }))
+    .mockResolvedValueOnce(reply(ladder()));
+  await user.click(button("成交记录"));
+  await user.click(button("报价工作台"));
+  expect(button("生成内部报价")).toBeDisabled();
+});
+test("停发后刷新页面拿不到新深度，仍显示停发原因并可查成交", async () => {
+  const client = access("dealer");
+  client.request
+    .mockResolvedValueOnce(reply(halt("stop-8")))
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(unavailable);
+  await act(async () => {
+    render(<PlatformDesk access={client} />);
+  });
+  expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+  expect(screen.queryByText(/无法核验当前参考盘/)).toBeNull();
+  expect(button("已停发")).toBeDisabled();
+  expect(button("成交记录")).toBeEnabled();
+  expect(screen.queryByText("生成客户报价")).toBeNull();
+});
+test("正式手工改价先派生单档报价，另行确认才发订单且回执标注行情编号", async () => {
+  const client = access("dealer"),
+    user = userEvent.setup();
+  const initial = quote(),
+    price = "70085.00";
+  client.request
+    .mockResolvedValueOnce(reply(running))
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(reply(ladder()))
+    .mockResolvedValueOnce(reply(initial))
+    .mockResolvedValueOnce(
+      reply({ ...initial, quoteId: "Q-Man", levels: [{ quantity: "0.10", price }] }),
+    )
+    .mockImplementationOnce(async (_, input) =>
+      reply({
+        ...receipt,
+        clientOrderId: JSON.parse(input?.body ?? "{}").clientOrderId,
+        quoteId: "Q-Man",
+        price,
+        amount: "7008.50",
+      }),
+    );
+  render(<PlatformDesk access={client} />);
+  await user.click(await screen.findByRole("button", { name: /卖 1，填入买入/ }));
+  await user.click(button("生成客户报价"));
+  await user.click(button("手工改价"));
+  await user.type(screen.getByLabelText(/拟改后单价/), price);
+  await user.type(screen.getByLabelText("改价原因"), "客户约定");
+  await user.click(button("生成单档手工报价"));
+  expect(client.request).toHaveBeenCalledTimes(5);
+  await user.click(button("确认买入 BTC"));
+  expect(client.request.mock.calls[5]?.[1]?.body).toContain("Q-Man");
+  await user.click(screen.getByText("交易员改价记录"));
+  expect(screen.getByText("行情编号")).toBeVisible();
+});
+test.each([true, false])("卸载后控制与行情请求的迟到结果不污染当前主体 · 成功=%s", async (ok) => {
+  const client = access("dealer");
+  for (const path of ["/trader/control", "/trader/ladder"]) {
+    if (path === "/trader/ladder")
+      client.request.mockResolvedValueOnce(reply(running)).mockResolvedValueOnce(catalogue);
+    let finish: (value: Reply) => void = () => {};
+    let fail: (error: Error) => void = () => {};
+    const late = new Promise<Reply>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    });
+    client.request.mockReturnValueOnce(late);
+    const view = render(<PlatformDesk access={client} />);
+    if (path === "/trader/ladder") await screen.findByText("正在读取最新参考盘…");
+    await waitFor(() => expect(client.request.mock.calls.at(-1)?.[0]).toBe(path));
+    view.unmount();
+    await act(async () => {
+      if (ok) finish(reply(path === "/trader/ladder" ? ladder() : running));
+      else fail(Error());
+    });
+    expect(client.request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+  }
+});
+
+test("停发可抢占首屏慢读，状态待查也只能按原指令核查，抢占前的旧结果不得恢复", async () => {
+  const client = access("dealer");
+  let finish: (r: Reply) => void = () => {};
+  const late = new Promise<Reply>((resolve) => {
+    finish = resolve;
+  });
+  let fail: (e: Error) => void = () => {};
+  const posting = new Promise<Reply>((_, reject) => {
+    fail = reject;
+  });
+  client.request
+    .mockReturnValueOnce(late)
+    .mockReturnValueOnce(posting)
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(reply(ladder()));
+  render(<PlatformDesk access={client} />);
+  const stop = button("一键停止新对冲");
+  act(() => {
+    stop.click();
+    stop.click();
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(client.request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  const id = JSON.parse(client.request.mock.calls[1]?.[1]?.body ?? "{}").commandId;
+  expect(id).toMatch(/^[a-z0-9-]{36}$/);
+  expect(client.request.mock.calls.map(([path]) => path)).toEqual([
+    "/trader/control",
+    "/trader/halt",
+  ]);
+  await act(async () => finish(reply(running)));
+  expect(button("一键停止新对冲")).toBeDisabled();
+  await act(async () => fail(Error()));
+  expect(button("查询停发进度")).toBeEnabled();
+  await screen.findByText("暂停新报价与提交");
+  expect(screen.queryByText("对冲运行中")).toBeNull();
+  const stopped = reply(halt(id));
+  client.request.mockResolvedValueOnce(stopped).mockResolvedValueOnce(stopped);
+  await act(async () => button("查询停发进度").click());
+  expect(button("已停发")).toBeDisabled();
+  expect(client.request.mock.calls.slice(-2).map(([path]) => path)).toEqual([
+    `/trader/halt/${id}`,
+    "/trader/control",
+  ]);
+  expect(sessionStorage.length).toBe(0);
+});
+
+test("初读 503 时停发入口独立可用，前台复核发现已恢复时不沿用旧停发状态", async () => {
+  const client = access("dealer");
+  client.request
+    .mockResolvedValueOnce(unavailable)
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(reply(ladder()));
+  render(<PlatformDesk access={client} />);
+  await screen.findByText("暂停新报价与提交");
+  expect(button("重新查询控制状态")).toBeEnabled();
+  const stop = button("一键停止新对冲");
+  expect(stop).toBeEnabled();
+  let command = "";
+  client.request
+    .mockImplementationOnce(async (_, input) => {
+      command = JSON.parse(input?.body ?? "{}").commandId;
+      return reply(halt(command));
+    })
+    .mockImplementationOnce(async () => reply(halt(command)));
+  await act(async () => stop.click());
+  expect(button("已停发")).toBeDisabled();
+  client.request.mockResolvedValueOnce(reply({ ...running, revision: "10" }));
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(await screen.findByText("对冲运行中")).toBeVisible();
+  expect(button("一键停止新对冲")).toBeEnabled();
+  expect(screen.queryByText("暂停新报价与提交")).toBeNull();
+});
+
+test("同一标签周期刷新、回前台刷新、离线即封锁，已核报价在恢复后不可直接提交", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const client = access("dealer");
+  client.request
+    .mockResolvedValueOnce(reply(running))
+    .mockResolvedValueOnce(catalogue)
+    .mockResolvedValueOnce(reply(ladder()))
+    .mockResolvedValueOnce(reply(quote()));
+  render(<PlatformDesk access={client} />);
+  fireEvent.click(await screen.findByRole("button", { name: /卖 1，填入买入/ }));
+  await act(async () => button("生成客户报价").click());
+  expect(button("确认买入 BTC")).toBeEnabled();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(client.request).toHaveBeenCalledTimes(4);
+  hidden.mockReturnValue(false);
+  let resolve: (r: Reply) => void = () => {};
+  client.request.mockReturnValueOnce(
+    new Promise((r) => {
+      resolve = r;
+    }),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(client.request).toHaveBeenCalledTimes(5);
+  client.request.mockResolvedValueOnce(reply(halt("OTHER")));
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(button("已停发")).toBeDisabled();
+  expect(client.request.mock.calls[4]?.[1]?.signal?.aborted).toBe(true);
+  await act(async () => resolve(reply(running)));
+  expect(button("已停发")).toBeDisabled();
+  client.request.mockResolvedValueOnce(reply({ ...running, revision: "10" }));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(button("生成客户报价")).toBeEnabled();
+  expect(screen.queryByText("确认买入 BTC")).toBeNull();
+  client.request.mockRejectedValueOnce(Error("offline"));
+  await act(async () => window.dispatchEvent(new Event("offline")));
+  expect(button("一键停止新对冲")).toBeEnabled();
+  expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+  expect(client.request.mock.calls.filter(([path]) => path === "/orders")).toEqual([]);
+});
+test("控制端旧读取即使已成功解析，UI 应用前被新轮次替代时也必须丢弃", async () => {
+  const client = access("dealer");
+  const feed = api.control(client);
+  type Snapshot = Awaited<ReturnType<typeof feed.read>>;
+  let finish: (value: Snapshot) => void = () => {};
+  const slow = new Promise<Snapshot>((r) => {
+    finish = r;
+  });
+  const read = vi
+    .fn<typeof feed.read>()
+    .mockReturnValueOnce(slow)
+    .mockResolvedValueOnce(decodeControl(JSON.stringify(halt("active"))));
+  vi.spyOn(api, "control").mockReturnValue({ ...feed, read });
+  client.request.mockResolvedValueOnce(catalogue).mockResolvedValueOnce(reply(ladder()));
+  render(<PlatformDesk access={client} />);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(button("已停发")).toBeDisabled();
+  expect(read.mock.calls[0]?.[0].aborted).toBe(true);
+  await act(async () => finish(decodeControl(JSON.stringify(running))));
+  expect(button("已停发")).toBeDisabled();
+  expect(screen.queryByText("对冲运行中")).toBeNull();
+});

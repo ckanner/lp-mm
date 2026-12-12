@@ -1,0 +1,353 @@
+// The console uses the Go JSON DTOs. Every field is checked, including nullable
+// facts. A missing value is different from a known zero or an explicit null.
+import {
+  amount,
+  asset,
+  blank,
+  boolean,
+  choice,
+  count,
+  id,
+  list,
+  nullable,
+  object,
+  optional,
+  pair,
+  positive,
+  reason,
+  ref,
+  requireShape,
+  scale,
+  signed,
+  text,
+  timestamp,
+  version,
+} from "./opsFields";
+
+export { type Decoder, read, ref, requireShape } from "./opsFields";
+
+const section = choice("parties", "settings", "prices", "risk", "pairs", "positions");
+const kind = choice(
+  "RATING",
+  "NEAR_LIMIT",
+  "VENUE_ENABLED",
+  "QUOTE_TEMPLATE",
+  "CREDIT_LIMIT",
+  "DEPOSIT_LIMIT",
+  "SINGLE_LIMIT",
+  "DAILY_LIMIT",
+  "PAIR_BPS",
+  "PAIR_ENABLED",
+  "LONG_LIMIT",
+  "SHORT_LIMIT",
+  "QUANTITY_THRESHOLD",
+  "POSITION",
+);
+const mode = choice("CREDIT", "DEPOSIT");
+const snapshot = { asOf: timestamp, revision: version };
+const clock = { ...snapshot, serverTime: timestamp, expiresAt: timestamp };
+export const audit = object({
+  section: id,
+  operationId: id,
+  resourceId: id,
+  kind: id,
+  oldValue: text,
+  newValue: text,
+  currency: text,
+  version,
+  actor: id,
+  effectiveAt: timestamp,
+  reason,
+});
+function resourceKey(value: unknown) {
+  const key = id(value);
+  requireShape(/^[A-Z_]+-[0-9a-f]{24}$/.test(key));
+  return key;
+}
+const resource = object({
+  resourceId: resourceKey,
+  section,
+  kind,
+  version,
+  displayName: text,
+  value: text,
+  currency: text,
+  partyId: blank(id),
+  pair: blank((value) =>
+    typeof value === "string" && value.includes("/") ? pair(value) : asset(value),
+  ),
+  used: blank(signed),
+  mode: blank(mode),
+  enabled: boolean,
+  scale,
+  editable: boolean,
+  reason: text,
+  minimum: blank(amount),
+  maximum: blank(amount),
+  options: list(text),
+});
+export const catalogue = object({
+  ...snapshot,
+  items: list(resource),
+  audit: list(audit),
+  nextCursor: text,
+});
+
+const check = object({ code: id, state: choice("MATCH", "ALERT", "EMPTY"), count });
+const summary = {
+  id,
+  owner: text,
+  entity: id,
+  asOf: timestamp,
+  zone: text,
+  checks: list(check),
+  findingCount: count,
+};
+const cursor = object({ venue: text, account: text, cursor: text });
+const note = object({ operationId: id, proof: ref, actor: id, at: timestamp, reason });
+const finding = object({
+  id,
+  batch: id,
+  code: id,
+  asset: blank(asset),
+  source: text,
+  reference: text,
+  expected: text,
+  observed: text,
+  difference: nullable(signed),
+  reason: text,
+  version,
+  proof: blank(ref),
+  owner: text,
+  state: choice("OPEN", "RECHECK"),
+  notes: list(note),
+});
+export const batch = object({ ...summary, cursors: list(cursor), findings: list(finding) });
+export const batches = object({ asOf: timestamp, items: list(object(summary)), nextCursor: text });
+
+const direction = choice("IN", "OUT");
+const cashFields = {
+  account: ref,
+  party: id,
+  statement: ref,
+  line: ref,
+  proof: ref,
+  asset,
+  amount: positive,
+  direction,
+  purpose: choice("RECEIPT", "DEPOSIT", "DELIVERY"),
+  at: timestamp,
+};
+const evidence = object({
+  id,
+  entity: id,
+  scale,
+  related: blank(id),
+  correction: blank(ref),
+  ...cashFields,
+});
+const entryFields = { id, asset, amount: positive, debit: text, credit: text, source: ref };
+const journal = object({
+  ...entryFields,
+  operationId: id,
+  actor: id,
+  reason,
+  at: timestamp,
+  proof: ref,
+  version,
+  reverses: blank(id),
+});
+export const cashPage = object({
+  ...snapshot,
+  sources: list(evidence),
+  journal: list(journal),
+  nextCursor: text,
+});
+
+const deposit = object({
+  verified: amount,
+  principal: amount,
+  multiple: amount,
+  withdrawal: amount,
+  offset: amount,
+  proof: blank(ref),
+});
+const metrics = object({
+  limit: amount,
+  line: amount,
+  used: amount,
+  available: amount,
+  gap: amount,
+  daily: amount,
+  status: choice("READY", "MISSING", "FROZEN", "LIMIT", "NEAR", "GAP"),
+  deposit: optional(deposit),
+});
+const policy = { policyVersion: version, cashVersion: version };
+export const capacity = object({
+  party: id,
+  ...policy,
+  asOf: timestamp,
+  mode,
+  asset,
+  capacity: metrics,
+});
+const side = object({ asset, requested: amount, settled: amount, open: amount, scale });
+const source = object({
+  id,
+  direction,
+  asset,
+  proof: ref,
+  journal: blank(id),
+  correction: blank(ref),
+  amount: positive,
+  remaining: amount,
+  maximum: amount,
+  scale,
+});
+const assignment = { operationId: id, source: id, journal: id, amount: positive };
+export const obligation = object({
+  id,
+  party: id,
+  usageId: id,
+  reserve: amount,
+  version,
+  ...policy,
+  state: choice("RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"),
+  asOf: timestamp,
+  incoming: side,
+  outgoing: side,
+  sources: list(source),
+  allocations: list(object(assignment)),
+  nextCursor: text,
+});
+
+const tradeSide = choice("BUY", "SELL");
+const legPosition = object({
+  pair,
+  net: signed,
+  band: nullable(amount),
+  pending: amount,
+  side: tradeSide,
+  sendable: nullable(amount),
+  averagePrice: amount,
+  unrealized: nullable(signed),
+  realized: signed,
+  limit: nullable(amount),
+  reason: choice("UNVERIFIED", "WAITING", "DUE", "OVER_BAND", "SETTLED"),
+  since: nullable(timestamp),
+  dueAt: nullable(timestamp),
+  externalOrderId: blank(id),
+});
+const aggregate = object({ asset, exposure: nullable(amount), limit: nullable(amount) });
+const balance = object({
+  asset,
+  bank: nullable(signed),
+  venue: nullable(signed),
+  broker: nullable(signed),
+  margin: nullable(signed),
+});
+const alert = object({ id, source: text, text, since: timestamp, reference: id });
+const difference = object({ asset, source: text, difference: nullable(signed), reason: text });
+export const risk = object({
+  ...clock,
+  aggregate,
+  positions: list(legPosition),
+  balances: list(balance),
+  source: text,
+  halted: boolean,
+  alerts: list(alert),
+  differences: list(difference),
+});
+const fill = object({
+  fillId: ref,
+  quantity: positive,
+  price: positive,
+  at: timestamp,
+  proof: blank(ref),
+});
+const execution = {
+  revision: version,
+  venue: text,
+  side: tradeSide,
+  requested: positive,
+  confirmed: amount,
+  held: amount,
+  state: choice("UNVERIFIED", "OPEN", "FILLED", "CANCELLED"),
+  lastEvent: nullable(timestamp),
+  fills: list(fill),
+};
+const external = object({ id, ...execution });
+const leg = object({
+  id,
+  type: choice("SPOT", "FX", "ANCHOR"),
+  pair,
+  quantity: positive,
+  price: positive,
+  external: list(external),
+});
+const voucher = object({ id: ref, source: ref, asset, amount: positive });
+export const trace = object({
+  ...clock,
+  orderId: id,
+  quoteId: id,
+  party: id,
+  side: tradeSide,
+  quantity: positive,
+  price: positive,
+  amount: positive,
+  pair,
+  filledAt: timestamp,
+  obligationId: id,
+  legs: list(leg),
+  entries: list(object(entryFields)),
+  evidence: list(voucher),
+  batch: nullable(batch),
+});
+export const reviewCase = object({
+  ...execution,
+  externalId: id,
+  account: ref,
+  pair,
+  released: amount,
+  sendable: nullable(amount),
+  checkedAt: nullable(timestamp),
+  proof: blank(ref),
+  reason: text,
+});
+
+const instruction = { operationId: id, reason };
+const versioned = { ...instruction, expectedVersion: version };
+const customer = {
+  party: id,
+  principal: id,
+  role: choice("customer", "platform-reader"),
+  enabled: boolean,
+};
+export const users = object({
+  items: list(object({ ...customer, locked: boolean, version })),
+  nextCursor: text,
+});
+export const userChange = object({ ...versioned, ...customer, unlock: boolean });
+export const change = object({ ...versioned, resourceId: resourceKey, value: text });
+export const cashEvent = object({ ...cashFields, ...instruction, eventId: id });
+export const reversal = object({ ...versioned, journalId: id, proof: ref });
+export const followup = object({ ...versioned, findingId: id, proof: ref });
+export const review = object({ ...versioned, proof: ref });
+export const allocation = object({ ...versioned, ...assignment, ...policy, obligationId: id });
+const receipt = { operationId: id, revision: version, status: choice("APPLIED"), audit };
+export const changed = object(receipt);
+export const userChanged = object(receipt);
+export const posted = object({ ...receipt, journal });
+export const followed = object({ ...receipt, finding });
+export const reviewed = object({
+  ...receipt,
+  status: choice("APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"),
+  current: reviewCase,
+});
+export const allocated = object({ ...receipt, current: obligation });
+export const issue = object({
+  code: id,
+  requestId: id,
+  currentVersion: optional(blank(version)),
+  operationId: optional(id),
+});
