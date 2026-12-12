@@ -285,3 +285,51 @@ func TestHedgeTradeScope(t *testing.T) {
  AND (SELECT count(*)=1 FROM hedge_reports WHERE outcome='ALERT') AND (SELECT net=-0.22 FROM positions)`)
 	assertPending(t, d.b, btcRisk, "0.12", "0")
 }
+
+// The balance response may reach storage before a delayed fill that it
+// already reflects. Local receipt time cannot prove an exchange fact cutoff.
+func TestHedgeStockSnapshotOverlapsReport(t *testing.T) {
+	for _, observed := range []string{"19.92", "99"} {
+		t.Run(observed, func(t *testing.T) {
+			d, req := reserved(t, "-0.9")
+			ctx := t.Context()
+			r := hedgeReport(t, d, req)
+			r.Evidence.State = venue.Filled
+			r.Evidence.Filled = units(t, "0.8")
+			r.Fills[0].Quantity = r.Evidence.Filled
+			r.Fills[0].Fee = units(t, "0.08")
+			stock := postgres.Stock{Entity: "issuer", Venue: "alpha", Account: "demo", Asset: "USDT", LedgerKey: "inventory"}
+			observe := func(v string, revision int64) {
+				t.Helper()
+				requireOK(t, d.b.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&stock.Observed))
+				stock.Expires = stock.Observed.Add(time.Minute)
+				stock.Available = units(t, v)
+				apply(ctx, d.b, stockChange(stock, revision)).check(t, nil, false)
+			}
+			observe(observed, 1)
+			reported(t, d.a, r, hedge.Applied)
+			reported(t, d.b, r, hedge.Duplicate)
+			expect(t, d.b, `(SELECT count(*)=1 FROM venue_fills)
+ AND (SELECT held=0 AND spent=80.08 FROM hedge_holds)
+ AND (SELECT balance=19.92 FROM ledger_accounts WHERE account_key='inventory' AND currency='USDT')
+ AND (SELECT available=$1::text::numeric AND refresh_required FROM hedge_inventory WHERE asset='USDT')
+ AND (SELECT count(*)=1 FROM hedge_dispatch_cuts c JOIN hedge_stock_debits u USING(entity_id,plan_id,asset)
+      WHERE c.stock_revision=1 AND u.observed_revision=2 AND u.refresh_required
+       AND u.debit=80.08 AND u.before_debit=$1::text::numeric)`, observed)
+			// The same old response cannot re-enable the balance.
+			apply(ctx, d.a, stockChange(stock, 2)).check(t, postgres.ErrConflict, false)
+			hedgePosition(t, d, btcRisk, 2, "-0.05")
+			req.Intent.Trigger = "next"
+			var out postgres.HedgeResult
+			requireOK(t, apply(ctx, d.a, reserveHedge(req, &out)).err)
+			if out.ID != 0 {
+				t.Fatal("overlapping balance admitted more stock", out)
+			}
+			observe("19.92", 2)
+			apply(ctx, d.a, reserveHedge(req, &out)).check(t, nil, false)
+			expect(t, d.a, "(SELECT available=19.92 AND NOT refresh_required AND revision=3 FROM hedge_inventory WHERE asset='USDT') AND (SELECT count(*)=2 FROM hedge_plans)")
+			_, err := d.a.Exec(ctx, "DELETE FROM hedge_stock_debits")
+			code(t, err, "LP003")
+		})
+	}
+}

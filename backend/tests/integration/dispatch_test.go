@@ -23,7 +23,7 @@ import (
 )
 
 func dispatchSchema(t *testing.T) (*database, string) {
-	d, _ := hedgeSchema(t)
+	d, _ := planningSchema(t)
 	up, down := extendSchema(t, d, "00010_hedge_execution")
 	requireOK(t, d.migrate(t.Context(), down))
 	expect(t, d.b, "to_regclass('hedge_dispatches') IS NULL AND to_regclass('hedge_plans') IS NOT NULL")

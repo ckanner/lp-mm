@@ -45,7 +45,7 @@ FROM hedge_inventory i
 JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(i.entity_id,i.ledger_key,i.asset)
 WHERE i.entity_id=$2 AND i.venue=$3 AND i.venue_account=$4
  AND i.asset=$5 AND i.ledger_key=$6
- AND i.observed_us<=$7 AND i.expires_us>$7
+ AND NOT i.refresh_required AND i.observed_us<=$7 AND i.expires_us>$7
 `
 
 type HedgeFreeStockParams struct {
@@ -162,7 +162,7 @@ FROM hedge_inventory i
 JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(i.entity_id,i.ledger_key,i.asset)
 WHERE i.entity_id=$3 AND i.venue=$4 AND i.venue_account=$5
  AND i.asset=$6 AND i.ledger_key=$7
- AND i.expires_us>extract(epoch FROM clock_timestamp())*1000000
+ AND NOT i.refresh_required AND i.expires_us>extract(epoch FROM clock_timestamp())*1000000
  AND LEAST(i.available,a.balance)>=$2::text::numeric+COALESCE((SELECT sum(h.held) FROM hedge_holds h
       WHERE (h.entity_id,h.venue,h.venue_account,h.asset)=(i.entity_id,i.venue,i.venue_account,i.asset)
        AND h.held>0),0)
@@ -294,7 +294,7 @@ WHERE a.entity_id=$7 AND a.account_key=$8
  AND ($3::bigint=0 OR EXISTS(SELECT FROM hedge_inventory i
      WHERE (i.entity_id,i.venue,i.venue_account,i.asset)=(a.entity_id,$1,$2,a.currency)))
 ON CONFLICT(entity_id,venue,venue_account,asset) DO UPDATE SET revision=excluded.revision,available=excluded.available,
- observed_us=excluded.observed_us,expires_us=excluded.expires_us,changed_us=excluded.changed_us
+ observed_us=excluded.observed_us,expires_us=excluded.expires_us,changed_us=excluded.changed_us,refresh_required=false
 WHERE hedge_inventory.revision=$3::bigint AND hedge_inventory.ledger_key=excluded.ledger_key
  AND hedge_inventory.changed_us<excluded.observed_us
 RETURNING revision

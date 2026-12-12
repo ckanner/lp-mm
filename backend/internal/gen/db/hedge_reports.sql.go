@@ -68,11 +68,20 @@ WITH previous AS (
  FROM previous b
  WHERE (h.entity_id,h.plan_id,h.asset)=(b.entity_id,b.plan_id,b.asset)
   AND $4::text::numeric<=b.held AND $5::text::numeric>=b.spent
- RETURNING h.entity_id,h.venue,h.venue_account,h.asset,h.spent-b.spent AS debit
+ RETURNING h.entity_id,h.plan_id,h.asset,h.venue,h.venue_account,h.spent,h.spent-b.spent AS debit
+), facts AS (
+ INSERT INTO hedge_stock_debits(entity_id,plan_id,asset,observed_revision,before_debit,debit,spent,refresh_required)
+ SELECT m.entity_id,m.plan_id,m.asset,i.revision,i.available,m.debit,m.spent,
+    i.refresh_required OR (m.debit>0 AND (i.revision<>c.stock_revision OR i.available<m.debit))
+ FROM moved m JOIN hedge_dispatch_cuts c USING(entity_id,plan_id,asset)
+ JOIN hedge_inventory i USING(entity_id,venue,venue_account,asset)
+ RETURNING entity_id,plan_id,asset,debit,refresh_required
 )
-UPDATE hedge_inventory i SET available=trim_scale(i.available-m.debit),changed_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint
-FROM moved m WHERE (i.entity_id,i.venue,i.venue_account,i.asset)=(m.entity_id,m.venue,m.venue_account,m.asset)
- AND i.available>=m.debit
+UPDATE hedge_inventory i SET refresh_required=m.refresh_required,
+ available=CASE WHEN m.refresh_required THEN i.available ELSE trim_scale(i.available-m.debit) END,
+ changed_us=GREATEST(i.changed_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint)
+FROM facts m JOIN moved h USING(entity_id,plan_id,asset)
+WHERE (i.entity_id,i.venue,i.venue_account,i.asset)=(h.entity_id,h.venue,h.venue_account,h.asset)
 RETURNING i.revision
 `
 

@@ -55,7 +55,11 @@ func (d Dispatcher) Dispatch(ctx context.Context, i Intent) (venue.Evidence, err
 	if write.Err() != nil || ctx.Err() != nil || now.Before(p.Claimed) || !now.Before(p.Deadline) {
 		return unknown, venue.ErrUnknown
 	}
-	reply, err := d.Sender.SendOnce(write, o)
+	// Limit connection setup, queuing and the actual write, even if the
+	// independent stop gate supplied only a cancellation signal.
+	bounded, cancel := context.WithDeadline(write, p.Deadline)
+	defer cancel()
+	reply, err := d.Sender.SendOnce(bounded, o)
 	if err != nil || reply.Order != o || !spot.ValidStatus(reply) {
 		return unknown, errors.Join(venue.ErrUnknown, err)
 	}

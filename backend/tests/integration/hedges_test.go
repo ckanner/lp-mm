@@ -17,6 +17,12 @@ import (
 )
 
 func hedgeSchema(t *testing.T) (*database, string) {
+	d, down := planningSchema(t)
+	extendSchema(t, d, "00010_hedge_execution")
+	return d, down
+}
+
+func planningSchema(t *testing.T) (*database, string) {
 	d, _, _ := riskSchema(t)
 	up, down := extendSchema(t, d, "00009_hedges")
 	requireOK(t, d.migrate(t.Context(), down))

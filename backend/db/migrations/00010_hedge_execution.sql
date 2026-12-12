@@ -26,6 +26,39 @@ CREATE TABLE hedge_dispatches (
 CREATE TRIGGER hedge_dispatch_immutable BEFORE UPDATE OR DELETE ON hedge_dispatches
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
+-- A balance observed after the send claim might already include its fills.
+-- Per-asset revisions avoid comparing clocks at different venues.
+ALTER TABLE hedge_inventory ADD COLUMN refresh_required boolean NOT NULL DEFAULT false;
+CREATE TABLE hedge_dispatch_cuts (
+    entity_id text NOT NULL,
+    plan_id bigint NOT NULL,
+    asset text NOT NULL,
+    stock_revision bigint NOT NULL CHECK(stock_revision>0),
+    PRIMARY KEY(entity_id,plan_id,asset),
+    FOREIGN KEY(entity_id,plan_id) REFERENCES hedge_dispatches,
+    FOREIGN KEY(entity_id,plan_id,asset) REFERENCES hedge_holds
+);
+CREATE TRIGGER hedge_cut_immutable BEFORE UPDATE OR DELETE ON hedge_dispatch_cuts
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
+-- Retain the observed ceiling and the cumulative confirmed expense separately.
+-- Unknown overlap blocks reuse of this balance, never booking of a valid fill.
+CREATE TABLE hedge_stock_debits (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id text NOT NULL,
+    plan_id bigint NOT NULL,
+    asset text NOT NULL,
+    observed_revision bigint NOT NULL CHECK(observed_revision>0),
+    before_debit numeric NOT NULL CHECK(valid_magnitude(before_debit)),
+    debit numeric NOT NULL CHECK(valid_magnitude(debit)),
+    spent numeric NOT NULL CHECK(valid_magnitude(spent) AND spent>=debit),
+    refresh_required boolean NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY(entity_id,plan_id,asset) REFERENCES hedge_dispatch_cuts
+);
+CREATE TRIGGER hedge_debit_immutable BEFORE UPDATE OR DELETE ON hedge_stock_debits
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
 -- A G1 order and its immutable dispatch must be committed together or not at
 -- all. Only G0 orders may exist in the legacy unsent state after commit.
 -- +goose StatementBegin
@@ -129,4 +162,6 @@ DROP FUNCTION require_hedge_booking();
 DROP TABLE hedge_fill_costs,hedge_reports;
 DROP TRIGGER hedge_dispatch_required ON venue_orders;
 DROP FUNCTION require_hedge_dispatch();
+DROP TABLE hedge_stock_debits,hedge_dispatch_cuts;
+ALTER TABLE hedge_inventory DROP COLUMN refresh_required;
 DROP TABLE hedge_dispatches,hedge_send_slots;

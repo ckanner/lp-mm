@@ -8,6 +8,8 @@ def probe(package, file, before, after, test):
 
 if __name__ == "__main__":
     db = "internal/gen/db"
+    probe(db, "hedge_reports.sql.go", "i.revision<>c.stock_revision", "false", "TestHedgeStockSnapshotOverlapsReport")
+    probe(db, "hedges.sql.go", "refresh_required=false", "refresh_required=true", "TestHedgeStockSnapshotOverlapsReport")
     probe("internal/adapters/postgres", "risk_control.go", "ConfigRevision: p.ConfigRevision,", "ConfigRevision: 1,", "TestRiskStopAndApproval")
     probe("internal/adapters/postgres", "risk_control.go", "RouteBlocked: d.RouteBlocked,", "RouteBlocked: false,", "TestHedgeBlockedAtDeadline")
     pg = "internal/adapters/postgres"

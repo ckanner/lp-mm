@@ -28,7 +28,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestRiskCrossReplayAndRebuild TestRiskNetCustomerAndIndependentLegs TestRiskPortfolioSerialization TestRiskStopAndApproval TestRiskWakeRecovery \
     TestHedgeDuplicateAndReversal TestHedgeSharedStockAndRollback TestHedgeNoPartialReservation TestHedgeLedgerAuthority TestHedgeBlockedAtDeadline \
     TestHedgeDispatchQuota TestHedgeStaleBeforeWrite TestHedgeConcurrentSend TestHedgeProcessBoundaries TestHedgeReportOrderAndFees \
-    TestHedgeTerminalBeforeDetails TestHedgeBookingRollback TestHedgeLateVenueFacts TestHedgeConcurrentReceipts TestHedgeTradeScope; do
+    TestHedgeTerminalBeforeDetails TestHedgeBookingRollback TestHedgeLateVenueFacts TestHedgeConcurrentReceipts TestHedgeTradeScope TestHedgeStockSnapshotOverlapsReport; do
   grep "PASS: $test " "$out/replay.log"
 done
 for source in simulator loopback; do

@@ -86,3 +86,39 @@ func TestWriteBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteDeadlineCoversConnectionWait(t *testing.T) {
+	plan, err := Pick(intent, decision("0.2", "101"), n("0.01"), []Offer{fixture("a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	end := start.Add(100 * time.Millisecond)
+	wrote, released := false, false
+	d := Dispatcher{
+		Claim: func(context.Context, Intent) (Permit, error) {
+			return Permit{Intent: intent, Order: plan.Order, OrderID: 7, ControlID: 8, RouteRevision: 9, Claimed: start, Deadline: end}, nil
+		},
+		Enter: func(ctx context.Context, _ Permit) (context.Context, func(), error) {
+			return ctx, func() { released = true }, nil
+		},
+		Now: func() time.Time { return start },
+		Sender: senderFunc(func(ctx context.Context, o venue.Order) (venue.Evidence, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok || !deadline.Equal(end) {
+				t.Errorf("network deadline %v want %v", deadline, end)
+			}
+			select {
+			case <-ctx.Done():
+				return venue.Evidence{}, ctx.Err()
+			case <-time.After(time.Second):
+				wrote = true
+				return venue.Evidence{Order: o}, nil
+			}
+		}),
+	}
+	got, err := d.Dispatch(t.Context(), intent)
+	if !errors.Is(err, venue.ErrUnknown) || wrote || !released || got.Order != plan.Order {
+		t.Fatal(got, err, wrote, released)
+	}
+}

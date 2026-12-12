@@ -138,6 +138,7 @@ func (q *Queries) MatchWithdrawal(ctx context.Context, arg MatchWithdrawalParams
 }
 
 const registerDispatch = `-- name: RegisterDispatch :one
+WITH sent AS (
 INSERT INTO hedge_dispatches(entity_id,plan_id,order_id,action_id,generation,sequence_no,claimed_us,deadline_us,next_us)
 SELECT p.entity_id,p.id,o.id,r.id,$1,$2,r.at_us,$3::bigint,$4
 FROM hedge_plans p JOIN venue_orders o ON o.entity_id=p.entity_id AND o.plan_id=p.id
@@ -145,7 +146,18 @@ JOIN risk_actions r ON r.entity_id=p.entity_id AND r.instrument=p.instrument AND
 WHERE p.entity_id=$5 AND p.id=$6 AND o.id=$7
  AND r.id=$8 AND r.config_revision=p.config_revision AND r.reason='ELIGIBLE'
  AND o.state='SENDING' AND extract(epoch FROM clock_timestamp())*1000000<$3::bigint
-RETURNING order_id
+RETURNING entity_id,plan_id,order_id
+), cuts AS (
+ INSERT INTO hedge_dispatch_cuts(entity_id,plan_id,asset,stock_revision)
+ SELECT s.entity_id,s.plan_id,h.asset,i.revision FROM sent s
+ JOIN hedge_holds h USING(entity_id,plan_id)
+ JOIN hedge_inventory i USING(entity_id,venue,venue_account,asset)
+ WHERE NOT i.refresh_required
+ RETURNING asset
+)
+SELECT s.order_id FROM sent s
+WHERE (SELECT count(*) FROM cuts)>0 AND
+ (SELECT count(*) FROM cuts)=(SELECT count(*) FROM hedge_holds h WHERE h.entity_id=s.entity_id AND h.plan_id=s.plan_id)
 `
 
 type RegisterDispatchParams struct {

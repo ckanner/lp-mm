@@ -18,6 +18,8 @@ import (
 
 // Stock carries externally observed free funds only. Frozen funds and
 // expected incoming transfers are never part of the spendable figure.
+// Observed must be a verified cutoff or the query START time, never the
+// response arrival time. A stale in-flight response cannot lift a hold.
 type Stock struct {
 	Entity, Venue, Account, LedgerKey, Asset string
 	Available                                amount.Decimal
