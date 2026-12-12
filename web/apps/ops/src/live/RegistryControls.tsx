@@ -3,7 +3,7 @@ import * as wire from "@lpmm/contracts/registry";
 import type { Access } from "@lpmm/session/identity";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { type ReactNode, useContext, useEffect, useState } from "react";
-import { distinct } from "./Items";
+import { distinct, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, PendingWrite, useScopedText } from "./Remote";
 import { checkCodes, validReference } from "./registry";
@@ -116,6 +116,7 @@ export function CanEdit({ enabled, children }: { enabled: boolean; children: Rea
 
 export async function activeCodes(access: Access, signal: AbortSignal) {
   const active: wire.Entry[] = [];
+  const reads: string[] = [];
   const seen = new Set<string>();
   let cursor = "";
   do {
@@ -128,12 +129,13 @@ export async function activeCodes(access: Access, signal: AbortSignal) {
     checkCodes(page, access.profile.organization, { status: "ACTIVE" });
     requireShape(page.items.length <= 100);
     active.push(...page.items);
+    reads.push(page.asOf);
     cursor = page.nextCursor;
     requireShape(!seen.has(cursor) && /^[!-~]{0,512}$/.test(cursor));
     seen.add(cursor);
   } while (cursor);
   distinct(active.map((row) => `${row.kind}:${row.code}`));
-  return active;
+  return { entries: active, reads };
 }
 export function ActiveCodes({
   access,
@@ -142,7 +144,9 @@ export function ActiveCodes({
   access: Access;
   children: (rows: readonly wire.Entry[]) => ReactNode;
 }) {
-  const [rows, set] = useState<wire.Entry[] | "failed" | "loading">("loading");
+  const [rows, set] = useState<{ entries: wire.Entry[]; reads: string[] } | "failed" | "loading">(
+    "loading",
+  );
   useEffect(() => {
     if (rows !== "loading") return;
     const controller = new AbortController(),
@@ -166,7 +170,12 @@ export function ActiveCodes({
         </button>
       </aside>
     );
-  return children(rows);
+  return (
+    <>
+      <ReadTime label="启用字典读取" asOf={rows.reads} />
+      {children(rows.entries)}
+    </>
+  );
 }
 export type RegistryProps = { desk: Desk; filter: Record<string, string> };
 export function Stamp({ asOf, children }: { asOf: string; children: ReactNode }) {

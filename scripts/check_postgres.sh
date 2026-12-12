@@ -52,7 +52,12 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestPaymentOwnTransferAndExchange TestPaymentDeliveryAndDeposit TestPaymentProofRaceAndRollback \
     TestPaymentUntrustedTransferAndClose TestPaymentChainTopUp TestPaymentStorageGuards TestPaymentBothSidesRequired \
     TestPaymentReversalForeignKeysDoNotBlockBalanceLocks TestPaymentBankToVenueWithFeeAsset TestPaymentProofRoleExclusive \
-    TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsUsers \
+    TestOpsAcceptanceRevision TestOpsReadOnlyWrites TestOpsHealthRefreshTLS TestOpsAcceptanceMovementPreview \
+    TestOpsAcceptanceTwoSides TestOpsAcceptanceNoTradeReversals TestOpsAcceptanceThreeChecks TestOpsAcceptanceBoardRecheck \
+    TestOpsAcceptanceVenueCorrection TestOpsAcceptancePartialFinance TestOpsAcceptanceCapitalOutReplay \
+    TestOpsAcceptanceMissingPayee TestOpsAcceptanceChainHash TestOpsAcceptanceTransferReversal \
+    TestClientOpeningTradeAndAllocation TestClientOpeningReplayAndAuthority TestClientOpeningRollback TestClientOpeningLegacy \
+    TestOpsAllocationArchiveMissingSource TestOpsBatchHistory TestOpsRiskManyFindings TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsExternal TestOpsReviewReceiptTime TestOpsCustomerSnapshot TestOpsUsers TestOpsCashGroups TestOpsAllocationHistory TestOpsAllocationArchive \
     TestOpsFunding TestOpsAllocation TestOpsCollateral TestTraderRiskFrame \
     TestOpsAccessIsolation TestOpsConsoleTLS TestOpsStaffAudit TestOpsHealth TestOpsAuditOutcome \
     TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
@@ -77,6 +82,7 @@ if [ "$tags" = integration,pgrestart ]; then
   grep "PASS: TestPostgresCrashAndReplay " "$out/replay.log"
   grep "PASS: TestFaultsPrimaryCrash " "$out/replay.log"
 fi
+sh scripts/check_ops.sh
 if ! python3 -B scripts/mutate_postgres.py > "$out/mutations.log" 2>&1; then
   cat "$out/mutations.log" >&2
   exit 1

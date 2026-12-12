@@ -24,7 +24,11 @@ const review: Command = {
   externalId: sample.reviewCase.externalId,
   input: remove(api.review(sample.review)),
 };
-const allocate: Command = { kind: "allocate", input: remove(api.allocation(sample.allocation)) };
+const allocate: Command = {
+  kind: "allocate",
+  sourceAccount: "BANK-HK",
+  input: remove(api.allocation(sample.allocation)),
+};
 type OriginalCommand = Extract<Command, { kind: Parameters<typeof receipt>[0] }>;
 const cases: [OriginalCommand, string, string][] = [
   [user, "/customer-users", "users"],
@@ -169,7 +173,11 @@ test("资金回执、分配和审批必须与原指令目标一致，异常凭�
       gateway = transactions(client);
     client.request.mockImplementationOnce(async (_path, input) => {
       const row = receipt(command.kind, JSON.parse(input?.body ?? "{}").operationId);
-      return reply({ ...row, [field]: { ...Reflect.get(row, field), ...patch } });
+      return reply({
+        ...row,
+        [field]: { ...Reflect.get(row, field), ...patch },
+        ...(command.kind === "allocate" ? { audit: { ...row.audit, resourceId: "S-9" } } : {}),
+      });
     });
     expect((await gateway.submit(command)).kind, JSON.stringify(patch)).toBe("unknown");
     expect(gateway.current()).toBeDefined();

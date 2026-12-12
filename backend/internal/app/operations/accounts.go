@@ -67,20 +67,21 @@ type Deposit struct {
 	Proof      string `json:"proof"`
 }
 type Obligation struct {
-	ID            string     `json:"id"`
-	Party         string     `json:"party"`
-	UsageID       string     `json:"usageId"`
-	Reserve       string     `json:"reserve"`
-	Version       string     `json:"version"`
-	CashVersion   string     `json:"cashVersion"`
-	PolicyVersion string     `json:"policyVersion"`
-	State         string     `json:"state"`
-	AsOf          string     `json:"asOf"`
-	Incoming      Side       `json:"incoming"`
-	Outgoing      Side       `json:"outgoing"`
-	Sources       []Source   `json:"sources"`
-	Allocations   []Assigned `json:"allocations"`
-	NextCursor    string     `json:"nextCursor"`
+	AllocationOnly bool       `json:"allocationOnly,omitzero"`
+	ID             string     `json:"id"`
+	Party          string     `json:"party"`
+	UsageID        string     `json:"usageId"`
+	Reserve        string     `json:"reserve"`
+	Version        string     `json:"version"`
+	CashVersion    string     `json:"cashVersion"`
+	PolicyVersion  string     `json:"policyVersion"`
+	State          string     `json:"state"`
+	AsOf           string     `json:"asOf"`
+	Incoming       Side       `json:"incoming"`
+	Outgoing       Side       `json:"outgoing"`
+	Sources        []Source   `json:"sources"`
+	Allocations    []Assigned `json:"allocations"`
+	NextCursor     string     `json:"nextCursor"`
 }
 type Side struct {
 	Asset     string `json:"asset"`
@@ -89,7 +90,10 @@ type Side struct {
 	Open      string `json:"open"`
 	Scale     int    `json:"scale"`
 }
+
+// Source identifies the authorized ledger by its alias. Pre-upgrade receipts may omit it.
 type Source struct {
+	Account    string `json:"account,omitempty"`
 	ID         string `json:"id"`
 	Direction  string `json:"direction"`
 	Asset      string `json:"asset"`

@@ -3,6 +3,7 @@ import sample from "./fixtures/operations.json" with { type: "json" };
 export function receipt(
   kind: "user" | "change" | "record" | "reverse" | "follow" | "allocate" | "review",
   operationId: string,
+  allocationAmount = sample.allocation.amount,
 ) {
   if (kind === "user")
     return {
@@ -33,7 +34,11 @@ export function receipt(
         ...header,
         current: {
           ...sample.obligation,
-          allocations: sample.obligation.allocations.map((row) => ({ ...row, operationId })),
+          allocations: sample.obligation.allocations.map((row) => ({
+            ...row,
+            operationId,
+            amount: allocationAmount,
+          })),
         },
       };
     case "review":

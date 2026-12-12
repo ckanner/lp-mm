@@ -23,9 +23,10 @@ const type = (label: string | RegExp, value: string) =>
 const reason = "已核对原始凭证";
 const id = expect.any(String);
 function booked(client: ReturnType<typeof operator>, kind: Parameters<typeof receipt>[0]) {
-  client.request.mockImplementationOnce(async (_path, req) =>
-    reply(receipt(kind, JSON.parse(req?.body ?? "{}").operationId)),
-  );
+  client.request.mockImplementationOnce(async (_path, req) => {
+    const body = JSON.parse(req?.body ?? "{}");
+    return reply(receipt(kind, body.operationId, body.amount));
+  });
 }
 function writes(client: ReturnType<typeof operator>) {
   return client.request.mock.calls.flatMap(([path, params]) =>
@@ -119,11 +120,15 @@ test("对账差异按批次编号跟进，新增备注后保留历史依据和�
       reference: "",
     })),
   };
-  client.request.mockResolvedValueOnce(reply(batches)).mockResolvedValueOnce(reply(opened));
+  client.request
+    .mockResolvedValueOnce(reply({ ...batches, asOf: "2026-12-12T13:34:00.789Z" }))
+    .mockResolvedValueOnce(reply(opened));
   booked(client, "follow");
-  client.request.mockResolvedValueOnce(reply(batches)).mockResolvedValueOnce(reply(batch));
+  client.request.mockResolvedValueOnce(reply({ ...batch, cursors: [] }));
   render(<Operations access={client} />);
   await user.click(await screen.findByText(/D-801-1.*待跟进/));
+  expect(screen.getByText(/批次列表快照/)).toHaveTextContent("2026-12-12 13:34:00.789 UTC");
+  expect(button(/B-801/)).toHaveTextContent("2026-12-12 13:00:00.000 UTC");
   expect(screen.getAllByText("未知")).toHaveLength(4);
   type("补充凭据编号", "../");
   type("操作原因", reason);
@@ -131,7 +136,7 @@ test("对账差异按批次编号跟进，新增备注后保留历史依据和�
   type("补充凭据编号", "EX-9");
   await user.click(button("复核跟进"));
   await user.click(button("确认跟进"));
-  await user.click(await screen.findByText(/D-801-1.*待新批次复验/));
+  expect(await screen.findByText(/D-801-1.*待新批次复验/)).toBeVisible();
   expect(screen.getByText(/证据 EX-9/)).toBeVisible();
   expect(screen.getByText("-1.00 USDT")).toBeVisible();
   expect(writes(client)).toEqual([
@@ -178,6 +183,7 @@ test("告警到穿透再到外单，仅提交原外单号与原版本凭据，�
   await user.click(await screen.findByRole("button", { name: "核查外单 H-7016" }));
   await screen.findByLabelText("场所凭据编号");
   expect(screen.getByText(/未确认，保留原占用/)).toBeVisible();
+  expect(screen.getByText(/外单核查快照/)).toHaveTextContent("2026-12-12 13:00:00.000 UTC");
   type("操作原因", reason);
   type("场所凭据编号", "E-418");
   expect(button("复核凭据核查")).toBeDisabled();
@@ -231,12 +237,13 @@ test("仅敞口授权不能从穿透越权访问外单或履约，歧义编号�
     .mockResolvedValueOnce(
       reply({
         ...sample.risk,
+        differences: [],
         alerts: sample.risk.alerts.map((row) => ({ ...row, reference: "R-10" })),
       }),
     )
     .mockResolvedValueOnce(reply(sample.issue, 409))
     .mockResolvedValueOnce(reply(scopedTrace))
-    .mockResolvedValueOnce(reply(sample.risk));
+    .mockResolvedValueOnce(reply({ ...sample.risk, differences: [] }));
   render(<Operations access={client} />);
   await screen.findByText(/风险规则 R-10/);
   expect(screen.queryByRole("button", { name: "穿透 R-10" })).toBeNull();
@@ -255,7 +262,11 @@ test("仅敞口授权不能从穿透越权访问外单或履约，歧义编号�
 test("订单直接查看履约，核销须有同版策略、现金版本及未超额的登记凭证", async () => {
   const client = operator({ grants: business }),
     user = userEvent.setup();
-  for (const data of [sample.trace, sample.obligation, sample.capacity])
+  for (const data of [
+    sample.trace,
+    sample.obligation,
+    { ...sample.capacity, asOf: "2026-12-12T13:00:01.800Z" },
+  ])
     client.request.mockResolvedValueOnce(reply(data));
   booked(client, "allocate");
   for (const data of [allocatedBook, sample.capacity, sample.capacity])
@@ -267,7 +278,10 @@ test("订单直接查看履约，核销须有同版策略、现金版本及未�
   await user.click(await screen.findByRole("button", { name: "查看履约 S-5816" }));
   const label = "本次核销金额 · USDT";
   await screen.findByLabelText(label);
+  expect(screen.getByText("来源账户别名").nextElementSibling).toHaveTextContent("BANK-HK");
   expect(screen.getByText(/已核销 3,000.00 USDT/)).toBeVisible();
+  expect(screen.getByText(/履约快照/)).toHaveTextContent("2026-12-12 13:00:00.000 UTC");
+  expect(screen.getByText(/客户能力快照/)).toHaveTextContent("2026-12-12 13:00:01.800 UTC");
   type("操作原因", reason);
   for (const invalid of ["0", "4009.001", "4010", "-1"]) {
     type(label, invalid);
@@ -277,6 +291,7 @@ test("订单直接查看履约，核销须有同版策略、现金版本及未�
   await user.click(button("复核核销"));
   expect(screen.getByText("客户机构").nextElementSibling).toHaveTextContent("CP-011");
   expect(screen.getByText("来源流水").nextElementSibling).toHaveTextContent("IN-882");
+  expect(screen.getByText("来源账户").nextElementSibling).toHaveTextContent("BANK-HK");
   expect(screen.getByText("核销方向").nextElementSibling).toHaveTextContent("收款");
   expect(screen.getByText("分配额").nextElementSibling).toHaveTextContent("4,009.00 USDT");
   expect(writes(client)).toHaveLength(0);
@@ -300,6 +315,7 @@ test("交付核销复核展示所属机构、原付款流水和交付方向，�
   const out = {
     ...sample.obligation.sources[0],
     id: "OUT-5",
+    account: "ledger:BTC/2",
     direction: "OUT",
     journal: "J-CASH-5",
     amount: "0.1",
@@ -309,7 +325,7 @@ test("交付核销复核展示所属机构、原付款流水和交付方向，�
     scale: 8,
   };
   client.request
-    .mockResolvedValueOnce(reply({ ...allocatedBook, sources: [out] }))
+    .mockResolvedValueOnce(reply({ ...allocatedBook, sources: [out], allocations: [] }))
     .mockResolvedValueOnce(reply(sample.capacity));
   render(<Operations access={client} />);
   await user.click(button("履约核销"));
@@ -323,6 +339,7 @@ test("交付核销复核展示所属机构、原付款流水和交付方向，�
     ["客户机构", "CP-011"],
     ["核销方向", "交付"],
     ["来源流水", "OUT-5"],
+    ["来源账户", "ledger:BTC/2"],
     ["分配额", "0.08 BTC"],
   ] as const)
     expect(screen.getByText(key).nextElementSibling).toHaveTextContent(expected);
@@ -353,13 +370,14 @@ test("能力按返回币种显示，版本不一致、待复核或已结清不�
   for (const [terms, policy] of [
     [obligation, { ...capacity, policyVersion: "19" }],
     [obligation, { ...capacity, cashVersion: "84" }],
-    [{ ...obligation, state: "REVIEW", sources: [out] }, capacity],
+    [{ ...obligation, state: "REVIEW", sources: [out], allocations: [] }, capacity],
     [
       {
         ...allocatedBook,
         state: "CLOSED",
         outgoing: { ...obligation.outgoing, settled: "0.10", open: "0" },
         sources: [],
+        allocations: [],
       },
       capacity,
     ],

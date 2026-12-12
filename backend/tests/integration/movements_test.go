@@ -555,8 +555,16 @@ func TestPaymentStorageGuards(t *testing.T) {
 	expect(t, d.a, "(SELECT count(*) FROM journals)=3 AND (SELECT count(*) FROM ops_movement_reversals)=1")
 }
 func TestPaymentBothSidesRequired(t *testing.T) {
-	ctx := t.Context()
 	board := boardSetup(t)
+	for _, asset := range []string{"BTC", "USDT"} {
+		apply(t.Context(), board.a, openAccount(postgres.Account{Entity: "issuer", Key: "suspense", Category: "CLIENT", Owner: "client", Subaccount: "UNALLOCATED", Currency: asset})).check(t, nil, false)
+	}
+	paymentBothSides(t, board, "suspense")
+}
+
+func paymentBothSides(t *testing.T, board *boardBench, unallocated string) {
+	t.Helper()
+	ctx := t.Context()
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments"} {
 		extendSchema(t, board.database, name)
 	}
@@ -570,9 +578,6 @@ func TestPaymentBothSidesRequired(t *testing.T) {
 	d.save(t, target)
 	fingerprint, e := registry.TargetProof("issuer", nil, target)
 	requireOK(t, e)
-	for _, asset := range []string{"BTC", "USDT"} {
-		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "suspense", Category: "CLIENT", Owner: "client", Subaccount: "UNALLOCATED", Currency: asset})).check(t, nil, false)
-	}
 	quote := orderQuote(t, d.database, board.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
 	order := orders.Intent{ClientOrderID: "both-sides", QuoteID: quote.QuoteID, Quantity: "0.05", SeenPrice: "70070"}
 	apply(ctx, d.a, executeOrder(board.scope, order, &orders.Receipt{})).check(t, nil, false)
@@ -589,7 +594,7 @@ func TestPaymentBothSidesRequired(t *testing.T) {
 			l.RecipientID, l.RecipientVersion, targetRef = target.ID, "1", fingerprint
 		}
 		c := mv.Command{OperationID: "book-" + legID, Kind: kind, Party: "client", Reason: "verified locally", Legs: []mv.Leg{l}}
-		v := mv.Verification{Entity: "issuer", Kind: kind, Party: "client", Verifier: "auditor", Legs: []mv.Evidence{{Leg: l, Counter: "suspense", TargetRef: targetRef, OccurredAt: d.paymentAt(t)}}}
+		v := mv.Verification{Entity: "issuer", Kind: kind, Party: "client", Verifier: "auditor", Legs: []mv.Evidence{{Leg: l, Counter: unallocated, TargetRef: targetRef, OccurredAt: d.paymentAt(t)}}}
 		apply(ctx, d.a, paymentTrust(v)).check(t, nil, false)
 		preview := d.preview(t, c, "")
 		if preview.NetBefore != qty || preview.NetAfter != "0" {

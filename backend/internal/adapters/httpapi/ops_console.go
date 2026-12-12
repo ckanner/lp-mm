@@ -76,7 +76,7 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/traces/:id", "traces", "", "", "Trace"},
 	{"GET", "/ops/v1/cash-events", "cash-events", "party limit cursor", "", "CashPage"},
 	{"GET", "/ops/v1/reconciliations", "reconciliations", "limit cursor", "", "BatchPage"},
-	{"GET", "/ops/v1/reconciliations/:id", "reconciliations", "", "", "Batch"},
+	{"GET", "/ops/v1/reconciliations/:id", "reconciliations", "findingId limit cursor", "", "Batch"},
 	{"GET", "/ops/v1/counterparties/:id/capacity", "capacity", "", "", "PartyCapacity"},
 	{"GET", "/ops/v1/obligations/:id", "obligations", "limit cursor", "", "Obligation"},
 	{"GET", "/ops/v1/external-orders/:id/review", "review", "", "", "ReviewCase"},
@@ -204,6 +204,8 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		switch k {
 		case "id":
 			q.ID = v
+		case "findingId":
+			q.FindingID = v
 		case "tab":
 			q.Tab = v
 		case "category":

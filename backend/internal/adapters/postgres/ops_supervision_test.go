@@ -50,7 +50,7 @@ func TestOpsRiskDetail(t *testing.T) {
 	s := opAdmin()
 	q := ops.Query{Resource: "risk"}
 	facts := []sqlStep{rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]")),
-		rowOf("LatestReconProblems", asJSON([]recon.Finding{{Reason: "gap", Difference: "3"}}))}
+		rowOf("LatestReconProblems", asJSON(map[string]any{"id": 11, "count": 1, "items": []recon.Finding{{Reason: "gap", Difference: "3"}}}))}
 	opSuccess(t, facts, opRead(t, s, q))
 	orderRun(t, []sqlStep{facts[0], rowOf("LatestReconProblems", []byte("bad"))}, opRead(t, s, q), ErrInvalid)
 	s.Grants = []string{"RISK_READ"}
@@ -111,8 +111,11 @@ func TestOpsReview(t *testing.T) {
 	tx := proofFixture(t, conflict...)
 	tx.values["OtherTradeOwner"] = []any{true}
 	check(tx, c, "EXECUTION_MISMATCH", "", nil)
-	x := ExternalSnapshot{State: "CANCELED", Filled: "0.4", Quantity: "0.9", Fills: receiptExample(t).Fills, FillProof: map[string]string{"trade-1": "proof"}}
+	x := ExternalSnapshot{AsOf: sampleTime, State: "CANCELED", Filled: "0.4", Quantity: "0.9", Fills: receiptExample(t).Fills, FillProof: map[string]string{"trade-1": "proof"}}
 	y := opReviewCase(x)
+	if y.AsOf != opTime(sampleTime) {
+		t.Fatal(y)
+	}
 	if y.Released != "0.5" || len(y.Fills) != 1 || y.Fills[0].Proof != "proof" {
 		t.Fatal(y)
 	}

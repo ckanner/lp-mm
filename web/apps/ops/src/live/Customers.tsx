@@ -2,7 +2,7 @@ import * as wire from "@lpmm/contracts/operations";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
 import { AuditLookup } from "./Catalogue";
-import { distinct, Items } from "./Items";
+import { distinct, Items, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Queue } from "./Remote";
 import { managed } from "./transactions";
@@ -48,27 +48,30 @@ export function Customers({ desk }: { desk: Desk }) {
         check={(data) => checkUsers(data, party.id, desk.access.profile.principal)}
       >
         {(data) => (
-          <Items
-            title="机构用户"
-            rows={data.items.map((row) => ({ ...row, id: row.principal }))}
-            summary={(row) => (
-              <>
-                <span>
-                  <b>{row.principal}</b>
-                  <small>版本 {row.version}</small>
-                </span>
-                <span>
-                  {roles[row.role]}
-                  <strong>
-                    {status(row.enabled)}
-                    {row.locked && " · 已锁定"}
-                  </strong>
-                </span>
-              </>
-            )}
-          >
-            {(row) => <CustomerEditor row={row} desk={desk} />}
-          </Items>
+          <>
+            <ReadTime label="客户用户快照" asOf={data.asOf} />
+            <Items
+              title="机构用户"
+              rows={data.items.map((row) => ({ ...row, id: row.principal }))}
+              summary={(row) => (
+                <>
+                  <span>
+                    <b>{row.principal}</b>
+                    <small>版本 {row.version}</small>
+                  </span>
+                  <span>
+                    {roles[row.role]}
+                    <strong>
+                      {status(row.enabled)}
+                      {row.locked && " · 已锁定"}
+                    </strong>
+                  </span>
+                </>
+              )}
+            >
+              {(row) => <CustomerEditor row={row} desk={desk} />}
+            </Items>
+          </>
         )}
       </Queue>
       <AuditLookup context={desk} />

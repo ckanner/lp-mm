@@ -15,6 +15,7 @@ export type RiskReport = RiskSnapshot &
     source: string;
     halted: boolean;
     alerts: readonly Alert[];
+    differenceSummary?: { batch: string; findingCount: string } | undefined;
     differences: readonly {
       asset: string;
       source: string;

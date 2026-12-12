@@ -136,6 +136,11 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 		out = append(out, boardField{Rule: board.Rule{Section: "risk", Kind: "RESUME_RISK", Name: "止损状态", Instrument: v.Instrument, Value: strconv.FormatBool(v.Stopped), Source: "positions", Sensitive: true,
 			Actor: v.Actor, UpdatedAt: boardTime(v.Changed), ResourceID: ops.ResourceID(s.Entity, "RESUME_RISK", "", "", v.Instrument), Version: opNumber(v.Control), PositionVersion: opNumber(v.Revision), Options: []string{}, Description: "恢复持仓带需要当前止损与仓位两个版本。"}})
 	}
-	slices.SortFunc(out, func(a, b boardField) int { return strings.Compare(a.ResourceID, b.ResourceID) })
+	slices.SortFunc(out, func(a, b boardField) int {
+		if a.UpdatedAt != b.UpdatedAt {
+			return strings.Compare(b.UpdatedAt, a.UpdatedAt)
+		}
+		return strings.Compare(a.ResourceID, b.ResourceID)
+	})
 	return out, nil
 }

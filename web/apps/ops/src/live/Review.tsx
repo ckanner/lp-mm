@@ -2,7 +2,7 @@ import * as wire from "@lpmm/contracts/operations";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
-import { distinct, exact, money } from "./Items";
+import { distinct, exact, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Lookup, Remote } from "./Remote";
 import { writable } from "./transactions";
@@ -53,6 +53,7 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
           </h2>
           <span>版本 {item.revision}</span>
         </div>
+        <ReadTime label="外单核查快照" asOf={item.asOf} />
         <p className="ops-value">
           <span>{item.side === "BUY" ? "已发买入" : "已发卖出"}</span>
           <strong>{money(item.requested, base)}</strong>

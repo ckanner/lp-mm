@@ -24,6 +24,7 @@ type Operator struct {
 	AllAccounts bool
 }
 type Query struct {
+	FindingID                                                                          string
 	Tab, BookCategory, Venue, LedgerKey, ReferenceType, Reference, Layer, View, Asset  string
 	Kind, Status, Search, OwnerKind, Party, Currency, Channel, Role, Owner, Subaccount string
 	Scope                                                                              string

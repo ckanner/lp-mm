@@ -1,0 +1,471 @@
+{
+  "first": {
+    "id": "B-801",
+    "owner": "RISK",
+    "entity": "ORG1",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "zone": "UTC",
+    "checks": [
+      {
+        "code": "LEDGER",
+        "state": "MATCH",
+        "count": "12"
+      },
+      {
+        "code": "VENUE",
+        "state": "ALERT",
+        "count": "1"
+      },
+      {
+        "code": "BANK",
+        "state": "EMPTY",
+        "count": "0"
+      }
+    ],
+    "findingCount": "1",
+    "cursors": [
+      {
+        "venue": "A",
+        "account": "FX-2",
+        "cursor": "C-4"
+      }
+    ],
+    "findings": [
+      {
+        "id": "D-801-1",
+        "batch": "B-801",
+        "code": "VENUE",
+        "asset": "USDT",
+        "source": "场所 A",
+        "reference": "H-7016",
+        "expected": "7009.00",
+        "observed": "7008.00",
+        "difference": "-1.00",
+        "reason": "场所净额与内部入账不符",
+        "version": "3",
+        "proof": "EX-10",
+        "owner": "RISK",
+        "state": "RECHECK",
+        "notes": [
+          {
+            "operationId": "follow-02",
+            "proof": "EX-10",
+            "actor": "OP-1",
+            "at": "2026-12-12T13:01:00.025Z",
+            "reason": "原后续报告已归档"
+          }
+        ]
+      }
+    ],
+    "nextCursor": "notes-1"
+  },
+  "second": {
+    "id": "B-801",
+    "owner": "RISK",
+    "entity": "ORG1",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "zone": "UTC",
+    "checks": [
+      {
+        "code": "LEDGER",
+        "state": "MATCH",
+        "count": "12"
+      },
+      {
+        "code": "VENUE",
+        "state": "ALERT",
+        "count": "1"
+      },
+      {
+        "code": "BANK",
+        "state": "EMPTY",
+        "count": "0"
+      }
+    ],
+    "findingCount": "1",
+    "cursors": [],
+    "findings": [
+      {
+        "id": "D-801-1",
+        "batch": "B-801",
+        "code": "VENUE",
+        "asset": "USDT",
+        "source": "场所 A",
+        "reference": "H-7016",
+        "expected": "7009.00",
+        "observed": "7008.00",
+        "difference": "-1.00",
+        "reason": "场所净额与内部入账不符",
+        "version": "3",
+        "proof": "EX-10",
+        "owner": "RISK",
+        "state": "RECHECK",
+        "notes": [
+          {
+            "operationId": "follow-01",
+            "proof": "EX-9",
+            "actor": "OP-1",
+            "at": "2026-12-12T13:00:00.000Z",
+            "reason": "已核对原始凭证"
+          }
+        ]
+      }
+    ]
+  },
+  "focused": {
+    "id": "B-801",
+    "owner": "RISK",
+    "entity": "ORG1",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "zone": "UTC",
+    "checks": [
+      {
+        "code": "LEDGER",
+        "state": "MATCH",
+        "count": "12"
+      },
+      {
+        "code": "VENUE",
+        "state": "ALERT",
+        "count": "1"
+      },
+      {
+        "code": "BANK",
+        "state": "EMPTY",
+        "count": "0"
+      }
+    ],
+    "findingCount": "1",
+    "cursors": [],
+    "findings": [
+      {
+        "id": "D-801-1",
+        "batch": "B-801",
+        "code": "VENUE",
+        "asset": "USDT",
+        "source": "场所 A",
+        "reference": "H-7016",
+        "expected": "7009.00",
+        "observed": "7008.00",
+        "difference": "-1.00",
+        "reason": "场所净额与内部入账不符",
+        "version": "3",
+        "proof": "EX-10",
+        "owner": "RISK",
+        "state": "RECHECK",
+        "notes": [
+          {
+            "operationId": "follow-02",
+            "proof": "EX-10",
+            "actor": "OP-1",
+            "at": "2026-12-12T13:01:00.025Z",
+            "reason": "原后续报告已归档"
+          }
+        ]
+      }
+    ],
+    "nextCursor": "notes-1"
+  },
+  "summary": {
+    "revision": "4",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "serverTime": "2026-12-12T13:00:00.000Z",
+    "expiresAt": "2026-12-12T13:01:00.000Z",
+    "orderId": "O-2088",
+    "quoteId": "Q-2087",
+    "party": "CP-011",
+    "side": "BUY",
+    "quantity": "0.10",
+    "price": "70090.00",
+    "amount": "7009.00",
+    "pair": "BTC/USDT",
+    "filledAt": "2026-12-12T12:59:00.000Z",
+    "obligationId": "S-5816",
+    "legs": [
+      {
+        "id": "L-2088",
+        "type": "SPOT",
+        "pair": "BTC/USDT",
+        "quantity": "0.10",
+        "price": "70090.00",
+        "external": [
+          {
+            "id": "H-7016",
+            "revision": "3",
+            "venue": "SPOT-A",
+            "side": "BUY",
+            "requested": "0.10",
+            "confirmed": "0.04",
+            "held": "0.06",
+            "state": "UNVERIFIED",
+            "lastEvent": "2026-12-12T12:59:00.000Z",
+            "fills": [
+              {
+                "fillId": "E-418",
+                "price": "70000.00",
+                "quantity": "0.04",
+                "at": "2026-12-12T12:59:00.000Z",
+                "proof": "V-418"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "entries": [
+      {
+        "id": "J-CASH-83",
+        "asset": "USDT",
+        "amount": "7009.00",
+        "debit": "BANK-HK",
+        "credit": "UNCLAIMED",
+        "source": "IN-882"
+      }
+    ],
+    "evidence": [
+      {
+        "id": "V-882",
+        "source": "IN-882",
+        "asset": "USDT",
+        "amount": "7009.00"
+      }
+    ],
+    "batch": {
+      "id": "B-801",
+      "owner": "RISK",
+      "entity": "ORG1",
+      "asOf": "2026-12-12T13:00:00.000Z",
+      "zone": "UTC",
+      "checks": [
+        {
+          "code": "LEDGER",
+          "state": "MATCH",
+          "count": "12"
+        },
+        {
+          "code": "VENUE",
+          "state": "ALERT",
+          "count": "1"
+        },
+        {
+          "code": "BANK",
+          "state": "EMPTY",
+          "count": "0"
+        }
+      ],
+      "findingCount": "1",
+      "cursors": [],
+      "findings": [],
+      "summaryOnly": true
+    }
+  },
+  "follow": {
+    "operationId": "follow-02",
+    "revision": "2",
+    "finding": {
+      "id": "D-801-1",
+      "batch": "B-801",
+      "code": "VENUE",
+      "asset": "USDT",
+      "source": "场所 A",
+      "reference": "H-7016",
+      "expected": "7009.00",
+      "observed": "7008.00",
+      "difference": "-1.00",
+      "reason": "场所净额与内部入账不符",
+      "version": "3",
+      "proof": "EX-10",
+      "owner": "RISK",
+      "state": "RECHECK",
+      "notes": [
+        {
+          "operationId": "follow-02",
+          "proof": "EX-10",
+          "actor": "OP-1",
+          "at": "2026-12-12T13:01:00.025Z",
+          "reason": "原后续报告已归档"
+        }
+      ]
+    },
+    "audit": {
+      "section": "reconciliations",
+      "operationId": "follow-02",
+      "resourceId": "D-801-1",
+      "kind": "RECON_FOLLOWUP",
+      "oldValue": "2",
+      "newValue": "3",
+      "currency": "",
+      "version": "3",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:01:00.025Z",
+      "reason": "原后续报告已归档"
+    },
+    "status": "APPLIED"
+  },
+  "pairBatch": {
+    "id": "B-801",
+    "owner": "RISK",
+    "entity": "ORG1",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "zone": "UTC",
+    "checks": [
+      {
+        "code": "RECON-02",
+        "state": "ALERT",
+        "count": "1"
+      }
+    ],
+    "findingCount": "1",
+    "cursors": [
+      {
+        "venue": "A",
+        "account": "FX-2",
+        "cursor": "C-4"
+      }
+    ],
+    "findings": [
+      {
+        "id": "D-801-1",
+        "batch": "B-801",
+        "code": "RECON-02",
+        "asset": "BTC/USDT",
+        "source": "alpha",
+        "reference": "H1/F1",
+        "expected": "0.008",
+        "observed": "0.018",
+        "difference": "0.01",
+        "reason": "DIFFERENCE",
+        "version": "2",
+        "proof": "EX-9",
+        "owner": "RISK",
+        "state": "RECHECK",
+        "notes": [
+          {
+            "operationId": "follow-01",
+            "proof": "EX-9",
+            "actor": "OP-1",
+            "at": "2026-12-12T13:00:00.000Z",
+            "reason": "已核对原始凭证"
+          }
+        ]
+      }
+    ]
+  },
+  "risk": {
+    "revision": "4",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "serverTime": "2026-12-12T13:00:00.000Z",
+    "expiresAt": "2026-12-12T13:01:00.000Z",
+    "aggregate": {
+      "asset": "USDT",
+      "exposure": null,
+      "limit": "5000000.00"
+    },
+    "positions": [
+      {
+        "pair": "BTC/USDT",
+        "net": "-0.06",
+        "band": null,
+        "pending": "0.06",
+        "side": "BUY",
+        "sendable": null,
+        "averagePrice": "70000.00",
+        "unrealized": null,
+        "realized": "-1.00",
+        "limit": null,
+        "reason": "UNVERIFIED",
+        "since": null,
+        "dueAt": null,
+        "externalOrderId": "H-7016"
+      }
+    ],
+    "balances": [
+      {
+        "asset": "BTC",
+        "bank": null,
+        "venue": "5.00",
+        "broker": null,
+        "margin": "0.1"
+      }
+    ],
+    "source": "场所 A",
+    "halted": true,
+    "alerts": [
+      {
+        "id": "AL-091",
+        "source": "现货 A",
+        "text": "0.06 BTC 待核实",
+        "since": "2026-12-12T12:59:00.000Z",
+        "reference": "H-7016"
+      }
+    ],
+    "differences": [],
+    "differenceSummary": {
+      "batch": "B-801",
+      "findingCount": "123"
+    }
+  },
+  "riskItems": {
+    "revision": "4",
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "serverTime": "2026-12-12T13:00:00.000Z",
+    "expiresAt": "2026-12-12T13:01:00.000Z",
+    "aggregate": {
+      "asset": "USDT",
+      "exposure": null,
+      "limit": "5000000.00"
+    },
+    "positions": [
+      {
+        "pair": "BTC/USDT",
+        "net": "-0.06",
+        "band": null,
+        "pending": "0.06",
+        "side": "BUY",
+        "sendable": null,
+        "averagePrice": "70000.00",
+        "unrealized": null,
+        "realized": "-1.00",
+        "limit": null,
+        "reason": "UNVERIFIED",
+        "since": null,
+        "dueAt": null,
+        "externalOrderId": "H-7016"
+      }
+    ],
+    "balances": [
+      {
+        "asset": "BTC",
+        "bank": null,
+        "venue": "5.00",
+        "broker": null,
+        "margin": "0.1"
+      }
+    ],
+    "source": "场所 A",
+    "halted": true,
+    "alerts": [
+      {
+        "id": "AL-091",
+        "source": "现货 A",
+        "text": "0.06 BTC 待核实",
+        "since": "2026-12-12T12:59:00.000Z",
+        "reference": "H-7016"
+      }
+    ],
+    "differences": [
+      {
+        "asset": "BTC/USDT",
+        "source": "alpha",
+        "difference": "0.01",
+        "reason": "DIFFERENCE"
+      },
+      {
+        "asset": "BTC/USDT",
+        "source": "alpha",
+        "difference": null,
+        "reason": "MISSING_EXTERNAL"
+      }
+    ]
+  }
+}

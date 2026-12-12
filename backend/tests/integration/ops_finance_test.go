@@ -136,13 +136,13 @@ func TestOpsAllocation(t *testing.T) {
 	j := opsRegister(t, d, s, opsVerified("A", "USDT", "3503.5", "RECEIPT"))
 	delivery := opsRegister(t, d, s, opsVerified("B", "BTC", "0.05", "DELIVERY"))
 	o := opsDue(t, d, s)
-	if len(o.Sources) != 2 || o.Sources[0].Maximum != "3503.5" || o.State != "RECEIVABLE" || delivery.Debit != "suspense" {
+	if len(o.Sources) != 2 || o.Sources[0].ID != "B" || o.Sources[1].ID != "A" || o.Sources[1].Maximum != "3503.5" || o.State != "RECEIVABLE" || delivery.Debit != "suspense" {
 		t.Fatal(o, delivery)
 	}
 	q := ops.Query{Resource: "obligations", ID: o.ID, Limit: 1}
 	pg := opsGet(t, d, s, q, "").(ops.Obligation)
 	q.Cursor = pg.NextCursor
-	if q.Cursor == "" || opsGet(t, d, s, q, "").(ops.Obligation).Sources[0].ID != "B" {
+	if q.Cursor == "" || opsGet(t, d, s, q, "").(ops.Obligation).Sources[0].ID != "A" {
 		t.Fatal(pg)
 	}
 	c := opsClaim(o, j, "allocation", "1000")
@@ -174,7 +174,7 @@ func TestOpsAllocation(t *testing.T) {
 		t.Fatal(winner.Current)
 	}
 	o = opsDue(t, d, s)
-	if o.Sources[0].Remaining != "2503.5" || len(o.Allocations) != 1 || o.Allocations[0].OperationID != "allocation" {
+	if o.Sources[1].Remaining != "2503.5" || len(o.Allocations) != 1 || o.Allocations[0].OperationID != "allocation" {
 		t.Fatal(o)
 	}
 	opsDo(t, d, s, opsClaim(o, j, "remaining", "2503.5"), "")
@@ -197,7 +197,7 @@ func TestOpsAllocation(t *testing.T) {
 	opsDo(t, d, s, ops.Reversal{OperationID: "return", JournalID: j.ID, ExpectedVersion: "1", Proof: "correction", Reason: "verified"}, "")
 	restored := opsLine(t, d, s)
 	o = opsDue(t, d, s)
-	if restored.Capacity.Used != original.Capacity.Used || restored.Capacity.Status != "FROZEN" || o.State != "REVIEW" || o.Incoming.Open != "3503.5" || len(o.Allocations) != 1 || o.Sources[0].Maximum != "0" {
+	if restored.Capacity.Used != original.Capacity.Used || restored.Capacity.Status != "FROZEN" || o.State != "REVIEW" || o.Incoming.Open != "3503.5" || len(o.Allocations) != 1 || o.Sources[1].Maximum != "0" {
 		t.Fatal(restored, o)
 	}
 }

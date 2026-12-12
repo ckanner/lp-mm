@@ -228,6 +228,9 @@ if __name__ == "__main__":
         ("e.id=$19 AND e.revision=$20", "e.id=$19 AND $20::bigint>0", "TestRegistryOwnTransfer"),
     ]:
         probe("internal/gen/db", "recipients.sql.go", *case)
+    probe("internal/gen/db", "client_opening.sql.go", "AND (NOT registry_active OR NOT (", "AND false AND (NOT registry_active OR NOT (", "TestClientOpeningLegacy")
+    probe("internal/adapters/postgres", "client_opening.go", "if prior == \"\" {", "if true {", "TestClientOpeningReplayAndAuthority")
+    probe("internal/adapters/postgres", "client_opening.go", "Settlement: accounts[0].LedgerKey", "Settlement: accounts[1].LedgerKey", "TestClientOpeningTradeAndAllocation")
     probe("internal/adapters/postgres", "registry.go", 'r.AccountKey, r.ResourceID = key, key+', 'r.AccountKey, r.ResourceID = a.LedgerKey, key+', "TestRegistryLegacyManualClose")
     probe("internal/gen/db", "registry.sql.go", "p.account_key=a.account_key AND p.currency=a.currency", "p.account_key=a.account_key", "TestRegistryCurrencyScope")
     probe("internal/adapters/postgres", "ops.go", "x.Reason(), x.Fingerprint()", 'x.Reason(), "constant"', "TestRegistryConsole")
@@ -274,3 +277,18 @@ if __name__ == "__main__":
     probe("internal/gen/db", "ops_cash.sql.go", "to_regclass('ops_payment_aliases') IS NULL OR c.original > 0", "true", "TestMovementConsole")
     probe("internal/gen/db", "operations.sql.go", "to_regclass('ops_payment_aliases') IS NOT NULL)::boolean AS payment_book\n`", "false)::boolean AS payment_book\n`", "TestMovementConsoleUpgrade")
     probe("internal/adapters/postgres", "books.go", " && s.Has(\"REGISTRY_READ\")", "", "TestMovementConsoleUpgrade")
+
+    # T63 source and allocation pagination must neither skip nor repeat.
+    probe("internal/gen/db", "ops_settlement.sql.go", "a.revision=$6", "$6::bigint>0", "TestOpsAllocationArchiveMissingSource")
+    probe("internal/gen/db", "ops_settlement.sql.go", "p.account_key=$7", "$7::text<>''", "TestOpsAllocationArchiveMissingSource")
+    probe("internal/gen/db", "ops_settlement.sql.go", "x.id)<($13::bigint,$10::bigint)", "x.id)<=($13::bigint,$10::bigint)", "TestOpsAllocationHistory")
+    probe("internal/gen/db", "ops_cash.sql.go", "ORDER BY c.observed_us DESC,c.event_id DESC", "ORDER BY c.observed_us ASC,c.event_id ASC", "TestOpsCashGroups")
+
+    probe("internal/gen/db", "ops_users.sql.go", "ORDER BY r.recorded_at DESC,u.principal DESC LIMIT", "ORDER BY r.recorded_at ASC,u.principal ASC LIMIT", "TestOpsCustomerSnapshot")
+    probe("internal/adapters/postgres", "ops_access.go", "page.Items[size-1].Principal, rows.LastUs", "page.Items[size-1].Principal, c.At", "TestOpsCustomerSnapshot")
+    probe("internal/gen/db", "operations.sql.go", "r.recorded_at AT TIME ZONE 'UTC'", "statement_timestamp() AT TIME ZONE 'UTC'", "TestOpsReviewReceiptTime")
+    probe("internal/gen/db", "operations.sql.go", "ORDER BY changed_us DESC,r.resource_id", "ORDER BY changed_us ASC,r.resource_id", "TestOpsCatalogue")
+    probe("internal/adapters/postgres", "ops_batch.go", "s.Actor, opNumber(s.Revision)", "s.Actor, opNumber(1)", "TestOpsBatchHistory")
+    probe("internal/adapters/postgres", "ops_batch.go", "dst.Notes = append(dst.Notes, notes[len(notes)-1-i])", "dst.Notes = append(dst.Notes, notes[i])", "TestOpsBatchHistory")
+    probe("internal/adapters/postgres", "ops_recon.go", "if e != nil || !s.Has(\"RECON_READ\")", "if e != nil", "TestOpsRiskManyFindings")
+    probe("internal/adapters/postgres", "ops_settlement.go", "Account: v.Account, Direction:", "Account: \"\", Direction:", "TestOpsAllocationHistory")

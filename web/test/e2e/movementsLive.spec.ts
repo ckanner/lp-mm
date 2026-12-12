@@ -106,10 +106,17 @@ for (const width of widths) {
     await key("资金业务登记");
     await key("新增登记");
     await select("登记类型", "DELIVERY");
+    await expect(page.getByText(/启用字典读取/)).toContainText(
+      "2026-12-13 03:29:07.435 Asia/Hong_Kong",
+    );
+    await expect(page.getByText(/收付选项读取/)).toContainText(
+      "2026-12-13 03:29:07.438 Asia/Hong_Kong",
+    );
     await key("生成");
     await select("客户机构", "client");
     await select("付款账户", "b");
     await select("付款币种", "USD");
+    await checkpoint("BG09-options");
     await entry("付款金额", "8");
     await expect(page.getByRole("alert")).toContainText("负数");
     await entry("付款金额", "-8");

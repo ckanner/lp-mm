@@ -1,17 +1,22 @@
 package operations
 
+type DifferenceSummary struct {
+	Batch        string `json:"batch"`
+	FindingCount string `json:"findingCount"`
+}
 type Risk struct {
-	Revision    string       `json:"revision"`
-	ServerTime  string       `json:"serverTime"`
-	AsOf        string       `json:"asOf"`
-	ExpiresAt   string       `json:"expiresAt"`
-	Aggregate   Aggregate    `json:"aggregate"`
-	Positions   []Position   `json:"positions"`
-	Balances    []Balance    `json:"balances"`
-	Source      string       `json:"source"`
-	Halted      bool         `json:"halted"`
-	Alerts      []Alert      `json:"alerts"`
-	Differences []Difference `json:"differences"`
+	DifferenceSummary *DifferenceSummary `json:"differenceSummary,omitempty"`
+	Revision          string             `json:"revision"`
+	ServerTime        string             `json:"serverTime"`
+	AsOf              string             `json:"asOf"`
+	ExpiresAt         string             `json:"expiresAt"`
+	Aggregate         Aggregate          `json:"aggregate"`
+	Positions         []Position         `json:"positions"`
+	Balances          []Balance          `json:"balances"`
+	Source            string             `json:"source"`
+	Halted            bool               `json:"halted"`
+	Alerts            []Alert            `json:"alerts"`
+	Differences       []Difference       `json:"differences"`
 }
 type Aggregate struct {
 	Asset    string  `json:"asset"`
@@ -116,6 +121,7 @@ type Voucher struct {
 	Amount string `json:"amount"`
 }
 type ReviewCase struct {
+	AsOf       string  `json:"asOf"`
 	ExternalID string  `json:"externalId"`
 	Revision   string  `json:"revision"`
 	Venue      string  `json:"venue"`

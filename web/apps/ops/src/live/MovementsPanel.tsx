@@ -5,7 +5,7 @@ import type { Access } from "@lpmm/session/identity";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { useContext, useEffect, useState } from "react";
 import { bookAccess, filters } from "./books";
-import { distinct, money } from "./Items";
+import { distinct, money, ReadTime } from "./Items";
 import { MovementEditor } from "./MovementEditor";
 import { canRegister, checkHistory, type Directory, titles } from "./movements";
 import type { Desk } from "./navigation";
@@ -45,19 +45,22 @@ async function collect<T extends { id: string }>(
 }
 export async function loadAccounts(access: Access, signal: AbortSignal) {
   const status = { status: "ACTIVE" };
+  const reads: string[] = [];
   const externals = await collect(access, signal, "/externals", (v) => {
     const page = registry.externals(v);
     checkExternals(page, access.profile.organization, status);
+    reads.push(page.asOf);
     return page;
   });
   const recipients = access.profile.grants.includes("BENEFICIARY_READ")
     ? await collect(access, signal, "/recipients", (v) => {
         const page = registry.recipients(v);
         checkRecipients(page, access, status);
+        reads.push(page.asOf);
         return page;
       })
     : [];
-  return { externals, recipients };
+  return { externals, recipients, reads };
 }
 
 function Accounts({
@@ -69,7 +72,9 @@ function Accounts({
   codes: readonly registry.Entry[];
   cancel: () => void;
 }) {
-  const [state, update] = useState<"waiting" | "failed" | Directory>("waiting");
+  const [state, update] = useState<"waiting" | "failed" | (Directory & { reads: string[] })>(
+    "waiting",
+  );
   const { access } = desk;
   useEffect(() => {
     if (state !== "waiting") return;
@@ -95,7 +100,12 @@ function Accounts({
         </button>
       </aside>
     );
-  return <MovementEditor desk={desk} directory={state} cancel={cancel} />;
+  return (
+    <>
+      <ReadTime label="收付选项读取" asOf={state.reads} />
+      <MovementEditor desk={desk} directory={state} cancel={cancel} />
+    </>
+  );
 }
 function History({ desk }: { desk: Desk }) {
   const clock = useBusinessTime();
@@ -160,7 +170,7 @@ function History({ desk }: { desk: Desk }) {
           {(page) => (
             <>
               <p className="ops-muted live-stamp">
-                登记记录　{clock.at(page.asOf)}　·　{clock.zone}　·　本页 {page.items.length} 笔
+                登记记录　{clock.at(page.asOf)}　·　本页 {page.items.length} 笔
               </p>
               {!page.items.length && <p className="ops-detail">暂无符合条件的已登记业务。</p>}
               <div className="pay-history">

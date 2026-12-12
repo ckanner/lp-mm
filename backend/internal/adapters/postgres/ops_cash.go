@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/reportpage"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/funding"
@@ -83,6 +84,7 @@ func (f *Facts) VerifyCorrection(ctx context.Context, entity, verifier, journalI
 }
 
 type opCashState struct {
+	Observed                                int64 `json:"observed_us"`
 	Source                                  ops.CashEvent
 	Verifier, Reviewer, Reversal, Remaining string
 	Counter                                 string `json:"counter_key"`
@@ -102,30 +104,68 @@ func (t opCashState) evidence() ops.Evidence {
 	return ops.Evidence{ID: x.EventID, Entity: "", Party: x.Party, Account: x.Account, Statement: x.Statement, Line: x.Line, Proof: x.Proof, Asset: x.Asset,
 		Scale: opScale(x.Asset), Amount: x.Amount, Direction: x.Direction, Purpose: x.Purpose, At: x.At, Related: opCashID(t.Original), Correction: t.Reversal}
 }
+
+// Include the observed timestamp, stable event and any in-source continuation
+// in the version check. A cursor never substitutes for current grants.
+func (c opCursor) fundsMark(size int32, version string) string {
+	return cashReference("funds", c.Scope, opNumber(c.Cut), opNumber(c.At), c.Last,
+		opNumber(c.ActionAt), opNumber(c.ActionID), opNumber(int64(size)), version)
+}
+func (c *opCursor) checkFundsPage(now int64, size int32, version string) error {
+	if c.Last == "" {
+		c.Cut = now
+	} else if c.Cut <= 0 || c.Cut > now || c.Mark != c.fundsMark(size, version) {
+		return opError("VERSION_CONFLICT")
+	}
+	return nil
+}
+func (c opCursor) nextFundsPage(last opCashState, size int32, version string) string {
+	c.Last, c.At = last.Source.EventID, last.Observed
+	c.Mark = c.fundsMark(size, version)
+	return c.encode()
+}
+
 func (f *Facts) opCashPage(ctx context.Context, s ops.Operator, party string, c opCursor, size int32) (ops.CashPage, error) {
-	row, e := f.q.ListOpsCash(ctx, db.ListOpsCashParams{Entity: s.Entity, Party: party, AllParties: s.AllParties, Parties: s.Parties, AllAccounts: s.AllAccounts, Accounts: s.Accounts, AfterID: c.Last, MaxRows: size + 1})
+	row, e := f.q.ListOpsCash(ctx, db.ListOpsCashParams{Entity: s.Entity, Party: party, AllParties: s.AllParties, Parties: s.Parties, AllAccounts: s.AllAccounts, Accounts: s.Accounts, BeforeUs: c.At, BeforeID: c.Last, MaxRows: size + 1})
 	if e != nil {
+		return ops.CashPage{}, e
+	}
+	version := opNumber(row.Watermark)
+	if e = c.checkFundsPage(row.AtUs, size, version); e != nil {
 		return ops.CashPage{}, e
 	}
 	var data []opCashState
 	if json.Unmarshal(row.Items, &data) != nil {
 		return ops.CashPage{}, ErrInvalid
 	}
-	page := ops.CashPage{Revision: opNumber(row.AtUs), AsOf: opStamp(row.AtUs), Sources: []ops.Evidence{}, Journal: []ops.Journal{}}
-	for i, t := range data {
-		if i == int(size) {
-			page.NextCursor = c.encode()
-			break
-		}
-		v := t.evidence()
-		v.Entity = s.Entity
-		page.Sources = append(page.Sources, v)
-		c.Last = v.ID
-		for _, j := range []*ops.Journal{t.Booked, t.Corrected} {
+	// Measure whole source groups after JSON escaping. The original and its
+	// possible reversal must remain together, including on a shortened page.
+	type group struct {
+		Source   ops.Evidence
+		Journals []ops.Journal
+	}
+	groups := make([]group, min(len(data), int(size)))
+	for i := range groups {
+		g := &groups[i]
+		g.Source = data[i].evidence()
+		g.Source.Entity = s.Entity
+		for _, j := range []*ops.Journal{data[i].Booked, data[i].Corrected} {
 			if j != nil {
-				page.Journal = append(page.Journal, *j)
+				g.Journals = append(g.Journals, *j)
 			}
 		}
+	}
+	n, ok := reportpage.Fit(groups)
+	if !ok {
+		return ops.CashPage{}, opError("REPORT_TOO_LARGE")
+	}
+	page := ops.CashPage{Revision: opNumber(c.Cut), AsOf: opStamp(c.Cut), Sources: []ops.Evidence{}, Journal: []ops.Journal{}}
+	for _, g := range groups[:n] {
+		page.Sources = append(page.Sources, g.Source)
+		page.Journal = append(page.Journal, g.Journals...)
+	}
+	if n < len(data) {
+		page.NextCursor = c.nextFundsPage(data[n-1], size, version)
 	}
 	return page, nil
 }

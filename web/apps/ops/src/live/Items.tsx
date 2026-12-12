@@ -1,6 +1,26 @@
 import { ref, requireShape } from "@lpmm/contracts/operations";
 import { grouped, units } from "@lpmm/ui/Amount";
+import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { type ReactNode, useState } from "react";
+
+export function ReadTime({ label, asOf }: { label: string; asOf: string | readonly string[] }) {
+  const { at } = useBusinessTime();
+  // All page stamps have a strict UTC millisecond format. A range calls out separate reads.
+  const [start, ...others] = typeof asOf === "string" ? [asOf] : [...new Set(asOf)].sort();
+  requireShape(start !== undefined);
+  const end = others.at(-1);
+  return (
+    <p className="ops-muted live-stamp">
+      {label}　<time dateTime={start}>{at(start)}</time>
+      {end && (
+        <>
+          {" "}
+          至 <time dateTime={end}>{at(end)}</time>
+        </>
+      )}
+    </p>
+  );
+}
 
 export function distinct(ids: readonly string[]) {
   requireShape(new Set(ids).size === ids.length);

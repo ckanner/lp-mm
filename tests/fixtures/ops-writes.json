@@ -1,0 +1,222 @@
+{
+  "submitAccountChange": {
+    "action": "CONFIGURE",
+    "key": "accountChange",
+    "method": "POST",
+    "path": "/ops/v1/accounts",
+    "resource": "ACCOUNT_MANAGE",
+    "route": "/ops/v1/accounts",
+    "sample": "registry-commands.json",
+    "target": ""
+  },
+  "submitAllocation": {
+    "action": "CONFIGURE",
+    "key": "allocation",
+    "method": "POST",
+    "path": "/ops/v1/allocations",
+    "resource": "SETTLEMENT_ALLOCATE",
+    "route": "/ops/v1/allocations",
+    "sample": "operations.json",
+    "target": ""
+  },
+  "submitBalanceExport": {
+    "action": "CONFIGURE",
+    "key": "balanceExport",
+    "method": "POST",
+    "path": "/ops/v1/balances/export",
+    "resource": "BALANCE_EXPORT",
+    "route": "/ops/v1/balances/export",
+    "sample": "finance-commands.json",
+    "target": ""
+  },
+  "submitBankEntry": {
+    "action": "CONFIGURE",
+    "key": "bankEntry",
+    "method": "POST",
+    "path": "/ops/v1/reconciliations/B-301/banks",
+    "resource": "RECON_BANK",
+    "route": "/ops/v1/reconciliations/{id}/banks",
+    "sample": "finance-commands.json",
+    "target": ""
+  },
+  "submitCashEvent": {
+    "action": "CONFIGURE",
+    "key": "cashEvent",
+    "method": "POST",
+    "path": "/ops/v1/cash-events",
+    "resource": "CASH_REGISTER",
+    "route": "/ops/v1/cash-events",
+    "sample": "operations.json",
+    "target": ""
+  },
+  "submitChange": {
+    "action": "CONFIGURE",
+    "key": "change",
+    "method": "POST",
+    "path": "/ops/v1/configuration/changes",
+    "resource": "CREDIT_LIMIT-0da03369831c06c21d1e838b",
+    "route": "/ops/v1/configuration/changes",
+    "sample": "operations.json",
+    "target": ""
+  },
+  "submitDictionaryChange": {
+    "action": "CONFIGURE",
+    "key": "dictionaryChange",
+    "method": "POST",
+    "path": "/ops/v1/dictionaries",
+    "resource": "DICTIONARY_MANAGE",
+    "route": "/ops/v1/dictionaries",
+    "sample": "registry-commands.json",
+    "target": ""
+  },
+  "submitExternalChange": {
+    "action": "CONFIGURE",
+    "key": "externalChange",
+    "method": "POST",
+    "path": "/ops/v1/externals",
+    "resource": "EXTERNAL_MANAGE",
+    "route": "/ops/v1/externals",
+    "sample": "registry-commands.json",
+    "target": ""
+  },
+  "submitFollowup": {
+    "action": "CONFIGURE",
+    "key": "followup",
+    "method": "POST",
+    "path": "/ops/v1/reconciliations/B-801/findings/D-801-1/notes",
+    "resource": "RECON_FOLLOWUP",
+    "route": "/ops/v1/reconciliations/{id}/findings/{findingId}/notes",
+    "sample": "operations.json",
+    "target": ""
+  },
+  "submitHalt": {
+    "action": "HALT",
+    "key": "halt",
+    "method": "POST",
+    "path": "/ops/v1/halt",
+    "resource": "HALT",
+    "route": "/ops/v1/halt",
+    "sample": "board-commands.json",
+    "target": ""
+  },
+  "submitPreviewMovement": {
+    "action": "CONFIGURE",
+    "key": "exchange",
+    "method": "POST",
+    "path": "/ops/v1/movements/preview",
+    "resource": "CASH_REGISTER",
+    "route": "/ops/v1/movements/preview",
+    "sample": "movements.json",
+    "target": ""
+  },
+  "submitRecipientChange": {
+    "action": "CONFIGURE",
+    "key": "recipientChange",
+    "method": "POST",
+    "path": "/ops/v1/recipients",
+    "resource": "RECIPIENT_MANAGE",
+    "route": "/ops/v1/recipients",
+    "sample": "registry-commands.json",
+    "target": ""
+  },
+  "submitRegisterMovement": {
+    "action": "CONFIGURE",
+    "key": "receipt",
+    "method": "POST",
+    "path": "/ops/v1/movements",
+    "resource": "CASH_REGISTER",
+    "route": "/ops/v1/movements",
+    "sample": "movements.json",
+    "target": ""
+  },
+  "submitRestore": {
+    "action": "RESUME_RISK",
+    "key": "restore",
+    "method": "POST",
+    "path": "/ops/v1/restore-risk",
+    "resource": "RESUME_RISK",
+    "route": "/ops/v1/restore-risk",
+    "sample": "board-commands.json",
+    "target": ""
+  },
+  "submitResume": {
+    "action": "RESUME_SENDING",
+    "key": "resume",
+    "method": "POST",
+    "path": "/ops/v1/resume",
+    "resource": "HALT",
+    "route": "/ops/v1/resume",
+    "sample": "board-commands.json",
+    "target": ""
+  },
+  "submitReveal": {
+    "action": "CONFIGURE",
+    "key": "reveal",
+    "method": "POST",
+    "path": "/ops/v1/bank-reveals",
+    "resource": "BANK_REVEAL",
+    "route": "/ops/v1/bank-reveals",
+    "sample": "registry-commands.json",
+    "target": ""
+  },
+  "submitReversal": {
+    "action": "CONFIGURE",
+    "key": "reversal",
+    "method": "POST",
+    "path": "/ops/v1/reversals",
+    "resource": "CASH_REVERSE",
+    "route": "/ops/v1/reversals",
+    "sample": "operations.json",
+    "target": ""
+  },
+  "submitReview": {
+    "action": "CONFIGURE",
+    "key": "review",
+    "method": "POST",
+    "path": "/ops/v1/external-orders/H-7016/review",
+    "resource": "EXTERNAL_REVIEW",
+    "route": "/ops/v1/external-orders/{id}/review",
+    "sample": "operations.json",
+    "target": ""
+  },
+  "submitRuleChange": {
+    "action": "CONFIGURE",
+    "key": "ruleChange",
+    "method": "POST",
+    "path": "/ops/v1/rules",
+    "resource": "RULE_MANAGE",
+    "route": "/ops/v1/rules",
+    "sample": "board-commands.json",
+    "target": ""
+  },
+  "submitStaffChange": {
+    "action": "CONFIGURE",
+    "key": "staffChange",
+    "method": "POST",
+    "path": "/ops/v1/staff",
+    "resource": "STAFF_ADMIN",
+    "route": "/ops/v1/staff",
+    "sample": "operations-new.json",
+    "target": ""
+  },
+  "submitUserChange": {
+    "action": "USER_ADMIN",
+    "key": "userChange",
+    "method": "POST",
+    "path": "/ops/v1/customer-users",
+    "resource": "client-01",
+    "route": "/ops/v1/customer-users",
+    "sample": "operations.json",
+    "target": "CP-011"
+  },
+  "submitVerification": {
+    "action": "CONFIGURE",
+    "key": "verification",
+    "method": "POST",
+    "path": "/ops/v1/reconciliations/B-301/verifications",
+    "resource": "RECON_VERIFY",
+    "route": "/ops/v1/reconciliations/{id}/verifications",
+    "sample": "finance-commands.json",
+    "target": ""
+  }
+}

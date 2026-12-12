@@ -39,7 +39,7 @@ func proofFixture(t *testing.T, names ...string) *proofTx {
 		t.Fatal(err)
 	}
 	tx.values["ExternalIntent"] = []any{r.Instrument, r.Trigger}
-	tx.values["ExternalSummary"] = []any{"SENDING", "0.9", "PENDING_CHECK", sampleTime.UnixMicro(), "proof", sampleTime.UnixMicro(), false}
+	tx.values["ExternalSummary"] = []any{"SENDING", "0.9", "PENDING_CHECK", sampleTime.UnixMicro(), "proof", sampleTime.UnixMicro(), false, sampleTime.Add(time.Second).UnixMicro()}
 	tx.values["LatestExternalProof"] = []any{"proof", "source", data}
 	return tx
 }
@@ -59,7 +59,7 @@ func TestExternalRead(t *testing.T) {
 		return err
 	}
 	proofFixture(t, externalRead...).checkProof(t, nil, read)
-	if s.OrderID != id || s.Quantity != "0.9" || s.Side != "SELL" || s.Version != 1 || s.LastReportAt != sampleTime || s.VerifiedAt != sampleTime ||
+	if s.AsOf != sampleTime.Add(time.Second) || s.OrderID != id || s.Quantity != "0.9" || s.Side != "SELL" || s.Version != 1 || s.LastReportAt != sampleTime || s.VerifiedAt != sampleTime ||
 		s.FillProof["abc"] != "proof-0" || s.Proof != "proof" || len(s.Holds) != 1 || s.Holds[0].Held.String() != "0.9" {
 		t.Fatal(s)
 	}

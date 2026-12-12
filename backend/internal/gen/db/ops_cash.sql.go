@@ -10,51 +10,62 @@ import (
 )
 
 const listOpsCash = `-- name: ListOpsCash :one
+WITH visible AS NOT MATERIALIZED (
+ SELECT c.id, c.entity_id, c.verifier, c.event_id, c.institution_id, c.account_key, c.counter_key, c.asset_class, c.statement_id, c.detail_id, c.proof, c.observed_us, c.source, c.evidence, c.original, c.correction, c.reviewer, c.reversal, c.remaining FROM ops_cash_state c
+ WHERE (to_regclass('ops_payment_aliases') IS NULL OR c.original > 0)
+  AND c.entity_id=$4::text AND ($5::text='' OR c.institution_id=$5)
+  AND ($6::boolean OR c.institution_id=ANY($7::text[]))
+  AND ($8::boolean OR c.account_key=ANY($9::text[]))
+)
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
- coalesce(jsonb_agg(to_jsonb(page_row) ORDER BY page_row.event_id),'[]'::jsonb)::jsonb AS items
+ (SELECT count(*) + count(*) FILTER(WHERE x.evidence>0) + count(*) FILTER (WHERE x.correction>0)
+     + count(*) FILTER (WHERE x.reversal<>'') FROM visible x)::bigint AS watermark,
+ coalesce(jsonb_agg(to_jsonb(page_row) ORDER BY page_row.observed_us DESC,page_row.event_id DESC),'[]'::jsonb)::jsonb AS items
 FROM (SELECT c.id, c.entity_id, c.verifier, c.event_id, c.institution_id, c.account_key, c.counter_key, c.asset_class, c.statement_id, c.detail_id, c.proof, c.observed_us, c.source, c.evidence, c.original, c.correction, c.reviewer, c.reversal, c.remaining,
    (SELECT r.receipt->'journal' FROM ops_receipts r WHERE r.entity_id=c.entity_id AND r.receipt ? 'journal'
          AND r.receipt->'journal'->>'id'='J-CASH-'||c.original) AS booked,
    (SELECT r.receipt->'journal' FROM ops_receipts r WHERE r.entity_id=c.entity_id AND r.receipt ? 'journal'
          AND r.receipt->'journal'->>'id'='J-CASH-'||c.correction) AS corrected
- FROM ops_cash_state c
- WHERE (to_regclass('ops_payment_aliases') IS NULL OR c.original > 0)
-  AND c.entity_id=$1::text AND ($2::text='' OR c.institution_id=$2)
-  AND ($3::boolean OR c.institution_id=ANY($4::text[]))
-  AND ($5::boolean OR c.account_key=ANY($6::text[]))
-  AND c.event_id>$7::text ORDER BY c.event_id LIMIT $8::integer
+ FROM visible c
+ WHERE (c.observed_us,c.event_id)<($1::bigint,$2::text)
+ ORDER BY c.observed_us DESC,c.event_id DESC LIMIT $3::integer
 ) page_row
 `
 
 type ListOpsCashParams struct {
+	BeforeUs    int64
+	BeforeID    string
+	MaxRows     int32
 	Entity      string
 	Party       string
 	AllParties  bool
 	Parties     []string
 	AllAccounts bool
 	Accounts    []string
-	AfterID     string
-	MaxRows     int32
 }
 
 type ListOpsCashRow struct {
-	AtUs  int64
-	Items []byte
+	AtUs      int64
+	Watermark int64
+	Items     []byte
 }
 
+// Only include authorized sources in the version check. All four input
+// facts are immutable, so late commits also invalidate a continuation.
 func (q *Queries) ListOpsCash(ctx context.Context, arg ListOpsCashParams) (ListOpsCashRow, error) {
 	row := q.db.QueryRow(ctx, listOpsCash,
+		arg.BeforeUs,
+		arg.BeforeID,
+		arg.MaxRows,
 		arg.Entity,
 		arg.Party,
 		arg.AllParties,
 		arg.Parties,
 		arg.AllAccounts,
 		arg.Accounts,
-		arg.AfterID,
-		arg.MaxRows,
 	)
 	var i ListOpsCashRow
-	err := row.Scan(&i.AtUs, &i.Items)
+	err := row.Scan(&i.AtUs, &i.Watermark, &i.Items)
 	return i, err
 }
 

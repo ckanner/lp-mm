@@ -10,7 +10,7 @@ import (
 )
 
 func opReviewCase(x ExternalSnapshot) ops.ReviewCase {
-	c := ops.ReviewCase{ExternalID: x.OrderID, Revision: opNumber(x.Version), Venue: x.Venue, Account: x.Account, Pair: x.Instrument, Side: x.Side,
+	c := ops.ReviewCase{AsOf: opTime(x.AsOf), ExternalID: x.OrderID, Revision: opNumber(x.Version), Venue: x.Venue, Account: x.Account, Pair: x.Instrument, Side: x.Side,
 		State: "OPEN", Requested: x.Quantity, Confirmed: x.Filled, Held: x.Pending, Released: "0", Reason: x.Reason, Proof: x.Proof, Fills: []ops.Fill{},
 		CheckedAt: opOptionalTime(optionalMicros(x.VerifiedAt)), LastEvent: opOptionalTime(optionalMicros(x.LastReportAt))}
 	switch x.State {

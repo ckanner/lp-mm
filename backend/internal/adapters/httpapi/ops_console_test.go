@@ -148,6 +148,11 @@ func TestOpsListener(t *testing.T) {
 		}
 		call("POST", register, invalid, 400)
 	}
+	call("GET", "/ops/v1/reconciliations/B-301?findingId=D-301-3&limit=30&cursor=next", "", 200)
+	if in.Query.ID != "B-301" || in.Query.FindingID != "D-301-3" || in.Query.Limit != 30 || in.Query.Cursor != "next" {
+		t.Fatal(in)
+	}
+	call("GET", "/ops/v1/reconciliations?findingId=D-301-3", "", 400)
 	call("GET", "/ops/v1/cash-events?limit=2&cursor=x&party=a", "", 200)
 	if in.Query.Limit != 2 || in.Query.Cursor != "x" || in.Query.ID != "a" {
 		t.Fatal(in)
@@ -181,6 +186,17 @@ func TestOpsListener(t *testing.T) {
 	if in.Query.ID != "B-301" || in.Query.View != "issues" || in.Query.Layer != "EXTERNAL" || in.Query.Asset != "USD" {
 		t.Fatal(in)
 	}
+	response = ops.Obligation{ID: "S-1", Sources: []ops.Source{{ID: "one", Account: "desk-A"}}}
+	detail := browserCall(h, b, "GET", "/ops/v1/obligations/S-1?limit=30", "", "Cookie", cookie, "X-CSRF-Token", tk.CSRF())
+	if detail.Code != 200 || strings.Contains(detail.Body.String(), `"allocationOnly"`) || !strings.Contains(detail.Body.String(), `"account":"desk-A"`) {
+		t.Fatal("detail contains a receipt-only field or is missing its source alias")
+	}
+	response = ops.Receipt{OperationID: "op", Current: ops.Obligation{AllocationOnly: true, ID: "S-1"}}
+	ack := browserCall(h, b, "GET", "/ops/v1/operations/op", "", "Cookie", cookie, "X-CSRF-Token", tk.CSRF())
+	if ack.Code != 200 || !strings.Contains(ack.Body.String(), `"allocationOnly":true`) {
+		t.Fatal("missing receipt-only marker")
+	}
+	response = ops.Receipt{OperationID: "op"}
 	start := calls
 	call("GET", "/ops/v1/journals?limit=201", "", 400)
 	call("GET", "/ops/v1/balances?limit=3", "", 400)

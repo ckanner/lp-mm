@@ -192,10 +192,14 @@ func (f *Facts) registryAccount(ctx context.Context, s ops.Operator, x registry.
 	return r, nil
 }
 
+func canOpenClientAccounts(s ops.Operator, party string) bool {
+	return s.CanWrite("ACCOUNT_MANAGE") && s.Has("REGISTRY_READ") && s.AllAccounts && s.Within(party, "")
+}
+
 func (f *Facts) OpenClientAccounts(ctx context.Context, s ops.Operator, party string, assets []string) ([]registry.Account, error) {
 	var out []registry.Account
 	_, err := f.record(func() (Result, error) {
-		if !s.CanWrite("ACCOUNT_MANAGE") || !s.Has("REGISTRY_READ") || !s.AllAccounts || !s.Within(party, "") {
+		if !canOpenClientAccounts(s, party) {
 			return Result{}, opForbidden()
 		}
 		if party == "" || !registry.Assets(assets) {
@@ -208,7 +212,7 @@ func (f *Facts) OpenClientAccounts(ctx context.Context, s ops.Operator, party st
 			return Result{}, e
 		}
 		for _, c := range assets {
-			for _, sub := range []string{"SETTLEMENT", "UNALLOCATED"} {
+			for i, sub := range []string{"SETTLEMENT", "UNALLOCATED"} {
 				a, e := registry.Preview(s.Entity, registry.Dimensions{Role: "CLIENT", Owner: party, Subaccount: sub, Currency: c})
 				if e != nil {
 					return Result{}, ErrInvalid
@@ -216,6 +220,9 @@ func (f *Facts) OpenClientAccounts(ctx context.Context, s ops.Operator, party st
 				item, e := f.registryOpen(ctx, s.Entity, a, true)
 				if e != nil {
 					return Result{}, e
+				}
+				if len(out) > i && out[i].LedgerKey != item.LedgerKey {
+					return Result{}, ErrConflict
 				}
 				out = append(out, item)
 			}

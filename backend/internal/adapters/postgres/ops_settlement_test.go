@@ -40,14 +40,23 @@ func TestOpsCapacity(t *testing.T) {
 	orderRun(t, step("0", []byte("bad"), false), read, ErrInvalid)
 }
 func opDueStep(owed string, sources []opCashState) sqlStep {
-	assignments := []map[string]string{{"Actor": "operator", "OperationID": opRef("operator", "paid"), "Source": "event", "Amount": "1", "Journal": "J-9"}}
-	return rowOf("OpsObligation", "client", int64(2), int64(0), int64(3), int64(2), "50", int64(100), "USD", owed, "1", "BTC", "1", "0", int64(500), false, "", asJSON(sources), asJSON(assignments))
+	history := make([]opAllocationRow, 0, len(sources))
+	for i, src := range sources {
+		src.Observed = 100
+		history = append(history, opAllocationRow{Cash: src, Action: &opAssignment{Actor: "operator", ID: int64(7 - i), At: 100, Assigned: ops.Assigned{OperationID: opRef("operator", "paid"), Source: "event", Amount: "10", Journal: "J-3"}}})
+	}
+	return rowOf("OpsObligation", "client", int64(2), int64(0), int64(3), int64(2), "50", int64(100), "USD", owed, "1", "BTC", "1", "0", int64(500), false, "", asJSON(history))
 }
 func TestOpsSettlement(t *testing.T) {
 	s := opAdmin()
 	q := ops.Query{Resource: "obligations", ID: "S-1", Limit: 1}
 	src := opSourceSample()
 	src.Source.Direction, src.Source.Asset = "OUT", "BTC"
+	src.Source.Account = "bank-ledger"
+	projected := opAvailable(s, src, ops.Obligation{})
+	if projected.Account != src.Source.Account || projected.Account == src.Counter {
+		t.Fatal("missing or incorrect settlement source alias")
+	}
 	read := opRead(t, s, q)
 	opSuccess(t, []sqlStep{opDueStep("50", []opCashState{src, src})}, read)
 	for _, x := range []string{"bad", "0"} {
@@ -57,7 +66,16 @@ func TestOpsSettlement(t *testing.T) {
 func TestOpsApply(t *testing.T) {
 	s := opAdmin()
 	x := ops.Allocation{OperationID: "paid", Reason: "confirmed", Source: "event", Journal: "J-CASH-12", ObligationID: "S-1", Amount: "10", ExpectedVersion: "1", CashVersion: "3", PolicyVersion: "2"}
-	write := func(f *Facts) error { _, err := f.WriteOperations(t.Context(), s, x); return err }
+	write := func(f *Facts) error {
+		r, err := f.WriteOperations(t.Context(), s, x)
+		if err == nil {
+			item := r.Current.(ops.Obligation)
+			if !item.AllocationOnly || len(item.Allocations) != 1 || item.Allocations[0].OperationID != x.OperationID || item.NextCursor != "" {
+				t.Fatal("wrong receipt")
+			}
+		}
+		return err
+	}
 	v := opSourceSample()
 	v.Reversal = ""
 	start := slices.Concat(opSourceSteps(v), []sqlStep{opPayLock()}, budgets()[:2])
@@ -65,6 +83,9 @@ func TestOpsApply(t *testing.T) {
 	full := slices.Concat(locked, settledSteps(opPayLock(), "0", "0"), []sqlStep{
 		rowOf("AvailablePayment", "10"), rowOf("ClaimJournal", int64(3)), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1), rowOf("RecordAllocation", int64(7)), opDueStep("50", []opCashState{v}), opSave()})
 	opSuccess(t, full, write)
+	unexpected := append(slices.Clone(full[:len(full)-2]), opDueStep("50", nil))
+	orderRun(t, unexpected, write, ErrInvalid)
+
 	opFail(t, append(start, opDueStep("50", nil)), write, "EVIDENCE_MISMATCH")
 	x.Amount = "10.01"
 	opFail(t, locked, write, "ALLOCATION_EXCEEDED")

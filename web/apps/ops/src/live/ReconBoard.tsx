@@ -2,7 +2,7 @@ import { batches, requireShape } from "@lpmm/contracts/operations";
 import * as w from "@lpmm/contracts/reconboard";
 import { businessTime } from "@lpmm/ui/BusinessTime";
 import { useRef, useState } from "react";
-import { distinct } from "./Items";
+import { distinct, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { ReconRows } from "./ReconRows";
 import { Queue } from "./Remote";
@@ -96,30 +96,33 @@ export function ReconBoard({ desk }: Props) {
         }
       }}
     >
-      {(page) =>
-        page.items.length ? (
-          <section aria-label="选择对账批次">
-            <p className="ops-muted">
-              选择原始截点查看银行观测与最新核实情况。批次时间按当时的业务时区显示。
-            </p>
-            {page.items.map((item) => (
-              <button
-                className="policy-line"
-                type="button"
-                key={item.id}
-                onClick={() => choose(item)}
-              >
-                <strong>{item.id}</strong>
-                <span>{item.owner}</span>
-                <span>{businessTime(item.zone).at(item.asOf)}</span>
-                <span>查看</span>
-              </button>
-            ))}
-          </section>
-        ) : (
-          <p className="ops-detail">暂无可读的对账批次。</p>
-        )
-      }
+      {(page) => (
+        <>
+          <ReadTime label="批次列表快照" asOf={page.asOf} />
+          {page.items.length ? (
+            <section aria-label="选择对账批次">
+              <p className="ops-muted">
+                选择原始截点查看银行观测与最新核实情况。批次时间按当时的业务时区显示。
+              </p>
+              {page.items.map((item) => (
+                <button
+                  className="policy-line"
+                  type="button"
+                  key={item.id}
+                  onClick={() => choose(item)}
+                >
+                  <strong>{item.id}</strong>
+                  <span>{item.owner}</span>
+                  <span>{businessTime(item.zone).at(item.asOf)}</span>
+                  <span>查看</span>
+                </button>
+              ))}
+            </section>
+          ) : (
+            <p className="ops-detail">暂无可读的对账批次。</p>
+          )}
+        </>
+      )}
     </Queue>
   );
 }

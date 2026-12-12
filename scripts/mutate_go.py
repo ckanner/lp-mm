@@ -41,6 +41,11 @@ def detect(package, file, old, new, test, *, suite=None):
 if __name__ == "__main__":
     for case in AMOUNT:
         detect("internal/domain/amount", *case)
+    detect("internal/adapters/postgres", "client_opening.go", "x.Verifier == s.Actor", "false", "TestClientOpeningAuthority")
+    detect("internal/adapters/postgres", "client_opening.go", "!canOpenClientAccounts(s, x.Party)", "false", "TestClientOpeningAuthority")
+    detect("internal/adapters/postgres", "client_opening.go", "prior != \"\" && prior != digest", "false", "TestClientOpening")
+    detect("internal/adapters/postgres", "client_opening.go", "state.NowUs >= x.Policy.UntilUS", "state.NowUs > x.Policy.UntilUS", "TestClientOpening")
+    detect("internal/adapters/postgres", "registry.go", "if len(out) > i && out[i].LedgerKey != item.LedgerKey", "if false && len(out) > i && out[i].LedgerKey != item.LedgerKey", "TestClientOpening")
     detect("internal/app/hedge", "dispatch.go", "context.WithDeadline(write, p.Deadline)",
            "context.WithCancel(write)", "TestWriteDeadlineCoversConnectionWait")
     detect("internal/domain/risk", "decision.go", "d.Mode == Forced || d.Mode == Stop || d.Mode == Expired || d.RouteBlocked",
@@ -552,3 +557,30 @@ if __name__ == "__main__":
     detect("internal/adapters/postgres", "ops_movements.go", "if managed {", "if false && managed {", "TestOpsMovementReverseGate")
     detect("internal/adapters/postgres", "ops.go", "if v.PaymentBook {", "if false && v.PaymentBook {", "TestOpsMovementCommands")
     detect("internal/adapters/postgres", "ops.go", "if read == \"CASH_READ\" && (row.PaymentBook || r.Current != nil) {", "if false {", "TestOpsMovementReceiptGrants")
+
+    # T63 bounded source groups, allocation history and archive recovery.
+    detect("internal/adapters/postgres", "ops_cash.go", "if n < len(data) {", "if false {", "TestFundsPageEnvelope")
+    detect("internal/adapters/postgres", "ops_cash.go", " || c.Mark != c.fundsMark(size, version)", "", "TestFundsHistoryBoundary")
+    detect("internal/adapters/postgres", "ops_settlement.go", "len(raw) <= 64<<10", "len(raw) > 0", "TestFundsArchivedReceipt")
+    detect("internal/adapters/postgres", "ops_settlement.go", "len(raw) <= 64<<10 && o.NextCursor == \"\"", "len(raw) <= 64<<10", "TestFundsArchivedReceipt")
+    detect("internal/adapters/postgres", "ops_settlement.go", "a.OperationID == r.OperationID && slices.ContainsFunc", "slices.ContainsFunc", "TestFundsArchivedReceipt")
+    detect("internal/adapters/postgres", "ops_settlement.go", "return src.ID == a.Source", "return true", "TestFundsArchivedReceipt")
+    detect("internal/adapters/postgres", "ops_settlement.go", "o.Version != r.Audit.Version || ", "", "TestFundsArchivedReceipt")
+    detect("internal/adapters/postgres", "ops_settlement.go", "current.AllocationOnly = true", "current.AllocationOnly = false", "TestOpsApply")
+
+    detect("internal/adapters/postgres", "ops_access.go", "opStamp(rows.AsOfUs)", "opStamp(0)", "TestOpsSessionBoundary")
+    detect("internal/adapters/postgres", "ops_review.go", "opTime(x.AsOf)", "opTime(x.LastReportAt)", "TestOpsReview")
+    detect("internal/adapters/postgres", "external_proofs.go", "time.UnixMicro(v.AsOfUs).UTC()", "time.UnixMicro(v.VerifiedUs).UTC()", "TestExternalRead")
+    detect("internal/adapters/postgres", "ops_batch.go", "line.ID, line.Version)", "line.ID)", "TestOpsBatchPages")
+    detect("internal/adapters/postgres", "ops_batch.go", "cursor(int(pos)) != q.Cursor", "false", "TestOpsBatchPages")
+    detect("internal/adapters/postgres", "ops_batch.go", "bytes+n+1 > batchMaxBytes", "bytes+n+1 > 512<<10", "TestOpsBatchBodyBudget")
+    detect("internal/adapters/postgres", "ops_batch.go", "full.Cursors = nil", "full.Cursors = append(full.Cursors, ops.Cursor{})", "TestOpsBatchPages")
+    detect("internal/adapters/postgres", "ops_batch.go", "last.Actor != r.Audit.Actor ||", "", "TestOpsLongNote")
+    detect("internal/adapters/postgres", "ops_batch.go", "last.OperationID != r.OperationID ||", "", "TestOpsLongNote")
+    detect("internal/adapters/postgres", "ops_trace.go", "t.Batch.SummaryOnly = true", "t.Batch.SummaryOnly = false", "TestOpsLongNote")
+    detect("internal/adapters/postgres", "ops_recon.go", "issues.Count > 100 ||", "false ||", "TestOpsRiskSummary")
+    detect("internal/adapters/postgres", "policy_fields.go", "strings.Compare(b.UpdatedAt, a.UpdatedAt)", "strings.Compare(a.UpdatedAt, b.UpdatedAt)", "TestBoardRecentFirst")
+    detect("internal/adapters/postgres", "policy_frame.go", "strings.Compare(b.LastMarketAt, a.LastMarketAt)", "strings.Compare(a.LastMarketAt, b.LastMarketAt)", "TestBoardRecentFirst")
+    detect("internal/adapters/httpapi", "ops_console.go", "q.FindingID = v", "q.FindingID = q.ID", "TestOpsListener")
+    detect("internal/adapters/postgres", "ops_settlement.go", "Account: v.Account, Direction:", "Account: t.Counter, Direction:", "TestOpsSettlement")
+    detect("internal/app/operations", "accounts.go", "allocationOnly,omitzero", "allocationOnly,omitempty", "TestOpsListener", suite="internal/adapters/httpapi")

@@ -144,10 +144,15 @@ test("只读历史逐笔显示费用、方向和来源，可按时间及客户�
 test("账户和白名单逐页校验，未授权不加载，拒绝游标环及跨页重复", async () => {
   const access = fake(grants.filter((g) => g !== "BENEFICIARY_READ"));
   access.request
-    .mockResolvedValueOnce(reply({ ...bank.externals, items: [], nextCursor: "next" }))
+    .mockResolvedValueOnce(
+      reply({ ...bank.externals, asOf: "2026-12-12T18:00:00.000Z", items: [], nextCursor: "next" }),
+    )
     .mockResolvedValueOnce(reply(bank.externals));
   const signal = new AbortController().signal;
-  expect((await loadAccounts(access, signal)).recipients).toEqual([]);
+  expect(await loadAccounts(access, signal)).toMatchObject({
+    recipients: [],
+    reads: ["2026-12-12T18:00:00.000Z", bank.externals.asOf],
+  });
   expect(access.request.mock.calls.map((x) => x[0])).toEqual(["/externals", "/externals"]);
   expect(access.request.mock.calls[1]?.[1]?.query?.get("cursor")).toBe("next");
   for (const page of [bank.externals, { ...bank.externals, nextCursor: "next" }]) {
@@ -184,6 +189,13 @@ test("新增收款先预览，修改回退清除警告确认，确认同号快�
     return reply(scoped(access, path));
   });
   await mount(access);
+  expect(screen.getByText(/启用字典读取/)).toHaveTextContent(
+    "2026-12-13 03:29:07.435 Asia/Hong_Kong",
+  );
+  const read = screen.getByText(/收付选项读取/);
+  expect(read).toHaveTextContent(
+    "2026-12-13 03:29:07.433 Asia/Hong_Kong 至 2026-12-13 03:29:07.438 Asia/Hong_Kong",
+  );
   inbound();
   fill("备注（选填）", "1".repeat(8));
   expect(button("预览登记")).toBeDisabled();
@@ -490,6 +502,7 @@ test("余额穿透预填方向，预览前已看到净额和试算，变更币�
   expect(screen.getByLabelText("付款金额")).toHaveValue("-0.3");
   fill("付款账户", "v");
   expect(await screen.findByText(/当前未结净额/)).toHaveTextContent("0 BTC");
+  expect(screen.getByText(/净额快照/)).toHaveTextContent("2026-12-13 02:44:43.239 Asia/Hong_Kong");
   fill("付款金额", "-0.2");
   expect(screen.getByText(/当前未结净额/)).toHaveTextContent("-0.1 BTC");
   amount = "0.5";
@@ -500,6 +513,7 @@ test("余额穿透预填方向，预览前已看到净额和试算，变更币�
   fill("收款账户", "b");
   fill("收款币种", "USD");
   expect(await screen.findByText(/当前未结净额/)).toHaveTextContent("无待结");
+  expect(screen.getByText(/净额快照/)).toHaveTextContent("2026-12-13 02:44:43.239 Asia/Hong_Kong");
   fill("收款金额", "1");
   expect(screen.getByText(/当前未结净额/)).toHaveTextContent("-1 USD");
 });

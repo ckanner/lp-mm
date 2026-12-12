@@ -8,12 +8,20 @@ import "./queries.css";
 export function Supervision({
   gateway,
   visit,
+  showDifferences = true,
+  openBatch,
 }: {
   gateway: QueryGateway;
   visit: PanelContext["visit"];
+  showDifferences?: boolean;
+  openBatch?: (id: string) => void;
 }) {
   const { at } = useBusinessTime();
   const { refresh, snapshot, issue, loading, stale } = useSnapshot(gateway.risk);
+  const summary = snapshot?.differenceSummary;
+  // Several independent checks can have identical projections. Use the
+  // occurrence within the same result, never just the asset and venue.
+  const duplicates = new Map<string, number>();
   return (
     <section className="ops-risk" aria-label="风险监控">
       <div className="ops-heading">
@@ -59,24 +67,52 @@ export function Supervision({
             ))}
           </section>
           <Exposure snapshot={snapshot} stale={stale} blocked={snapshot.halted} />
-          <section className="ops-differences">
-            <h2>余额差异</h2>
-            <p className="ops-muted">
-              场所与账面采用相同截止时点。只有双方数据齐全才展示差额，差异需凭证核查。
-            </p>
-            {snapshot.differences.length === 0 && <p>暂无差异记录</p>}
-            {snapshot.differences.map((row) => (
-              <div key={`${row.source}-${row.asset}`}>
-                <b>
-                  {row.source} · {row.asset}
-                </b>
-                <span>{row.reason}</span>
-                <strong>
-                  {row.difference === null ? "未知" : `${grouped(row.difference)} ${row.asset}`}
-                </strong>
-              </div>
-            ))}
-          </section>
+          {showDifferences && (
+            <section className="ops-differences">
+              <h2>对账差异</h2>
+              {summary ? (
+                <div>
+                  <b>全批 {summary.findingCount} 项差异</b>
+                  <span>此处仅显示摘要，请打开原批次核对。</span>
+                  {openBatch && (
+                    <button
+                      type="button"
+                      className="ops-secondary"
+                      onClick={() => openBatch(summary.batch)}
+                    >
+                      查看对账批次 {summary.batch}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <p className="ops-muted">
+                    下列差值取自原批次。币对标识核对对象，差值单位以对应核查字段为准。
+                  </p>
+                  {snapshot.differences.length === 0 && <p>暂无差异记录</p>}
+                  {snapshot.differences.map((row) => {
+                    const key = JSON.stringify([row.source, row.asset, row.reason, row.difference]);
+                    const count = (duplicates.get(key) ?? 0) + 1;
+                    duplicates.set(key, count);
+                    const value = row.difference === null ? "未知" : grouped(row.difference);
+                    return (
+                      <div key={`${key}/${count}`}>
+                        <b>
+                          {row.source} · {row.asset}
+                        </b>
+                        <span>{row.reason}</span>
+                        <strong>
+                          {row.difference === null || row.asset.includes("/")
+                            ? value
+                            : `${value} ${row.asset}`}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </section>
+          )}
         </>
       )}
     </section>

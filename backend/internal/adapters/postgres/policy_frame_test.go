@@ -224,3 +224,28 @@ func TestBoardEncodedPageSize(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardRecentFirst(t *testing.T) {
+	b, s := frameFixture(t)
+	b.Resources[0].Changed = orderUS + 10
+	b.Resources[2].Changed = orderUS + 50
+	b.Providers = append(b.Providers, boardProvider{ID: "z", Latest: orderUS}, boardProvider{ID: "a", Latest: orderUS}, boardProvider{ID: "b", Latest: orderUS + 1})
+	v := b.venues("")
+	var keys []string
+	for _, row := range v {
+		keys = append(keys, row.ExternalID)
+	}
+	if !slices.Equal(keys, []string{"b", "a", "z", "id"}) {
+		t.Fatalf("market observations: got %v", keys)
+	}
+	rows, err := b.fields(s)
+	if err != nil || len(rows) < 2 || rows[0].ResourceID != b.Resources[2].ResourceID || rows[1].ResourceID != b.Resources[0].ResourceID {
+		t.Fatalf("changed rules must sort first: %v", err)
+	}
+	for i := 1; i < len(rows); i++ {
+		prev, row := rows[i-1], rows[i]
+		if row.UpdatedAt > prev.UpdatedAt || row.UpdatedAt == prev.UpdatedAt && row.ResourceID <= prev.ResourceID {
+			t.Fatalf("unstable rules at %d", i)
+		}
+	}
+}

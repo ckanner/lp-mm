@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
@@ -22,15 +23,19 @@ func TestOpsExternal(t *testing.T) {
 	r := hedgeReport(t, d, req)
 	id := externalID(t, d)
 	q := ops.Query{Resource: "review", ID: id}
+	var start time.Time
+	requireOK(t, d.a.QueryRow(ctx, "SELECT statement_timestamp()").Scan(&start))
 	before := opsGet(t, d, s, q, "").(ops.ReviewCase)
-	if before.Held != "0.2" || before.Proof != "" || before.State != "UNVERIFIED" || before.CheckedAt != nil || before.Revision != "1" {
+	at, e := time.Parse("2006-01-02T15:04:05.000Z", before.AsOf)
+	requireOK(t, e)
+	if at.Before(start.Truncate(time.Millisecond)) || before.Held != "0.2" || before.Proof != "" || before.State != "UNVERIFIED" || before.CheckedAt != nil || before.Revision != "1" {
 		t.Fatal(before)
 	}
 	c := ops.Review{OperationID: "review1", ExternalID: id, ExpectedVersion: before.Revision, Proof: "evidence", Reason: "query confirmed"}
 	opsDo(t, d, s, c, "EVIDENCE_MISMATCH")
 	apply(ctx, d.a, importExternal(id, "independent", c.Proof, r)).check(t, nil, false)
 	waiting := opsGet(t, d, s, q, "").(ops.ReviewCase)
-	if waiting.Proof != c.Proof || waiting.CheckedAt == nil || waiting.Held != before.Held {
+	if waiting.AsOf < before.AsOf || waiting.Proof != c.Proof || waiting.CheckedAt == nil || waiting.Held != before.Held {
 		t.Fatal(waiting)
 	}
 	untrusted := s
@@ -43,7 +48,7 @@ func TestOpsExternal(t *testing.T) {
 	opsWant(t, out.err, "VERSION_CONFLICT")
 	sameReceipt(t, a, opsDo(t, d, s, c, ""))
 	current := a.Current.(ops.ReviewCase)
-	if current.Proof != "" || current.CheckedAt != nil || current.Held != "0.12" || len(current.Fills) != 1 || current.Fills[0].Proof != c.Proof || current.LastEvent == nil {
+	if current.AsOf < waiting.AsOf || current.Proof != "" || current.CheckedAt != nil || current.Held != "0.12" || len(current.Fills) != 1 || current.Fills[0].Proof != c.Proof || current.LastEvent == nil {
 		t.Fatal(current)
 	}
 	reported(t, d.b, r, hedge.Duplicate)
@@ -82,4 +87,26 @@ func TestOpsUsers(t *testing.T) {
 	if n != 1 {
 		t.Fatal("ran revoked operation")
 	}
+}
+
+func TestOpsReviewReceiptTime(t *testing.T) {
+	d, _ := opsSchema(t)
+	s := opsAdmin()
+	// Old payloads lack an asOf field. Only the authenticated receipt transaction
+	// can answer when those results were captured. Never mutate that record.
+	execute(t, d.a, `WITH k AS (
+ INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint)
+ VALUES('issuer','operator','historical-review',1,'EXTERNAL_REVIEW',repeat('a',64)) RETURNING id)
+ INSERT INTO ops_receipts(command_id,entity_id,party,subject_id,account_key,global_access,receipt,recorded_at)
+ SELECT id,'issuer','','','',true,
+  '{"operationId":"historical-review","audit":{"kind":"EXTERNAL_REVIEW"},"current":{"externalId":"H-308"}}',
+  '2026-12-12T20:34:56.321987+08:00' FROM k`)
+	for range 2 {
+		a := opsGet(t, d, s, ops.Query{Resource: "operations", ID: "historical-review"}, "").(ops.Receipt)
+		v := a.Current.(map[string]any)
+		if v["asOf"] != "2026-12-12T12:34:56.321Z" || v["externalId"] != "H-308" {
+			t.Fatalf("legacy receipt: %+v", v)
+		}
+	}
+	expect(t, d.a, `NOT EXISTS(SELECT FROM ops_receipts WHERE (receipt->'current') ? 'asOf')`)
 }

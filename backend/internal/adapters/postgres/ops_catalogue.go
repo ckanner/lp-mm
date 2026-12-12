@@ -17,6 +17,7 @@ import (
 )
 
 type opResource struct {
+	ChangedUS                                                             int64 `json:"changed_us"`
 	Managed                                                               bool
 	Latest                                                                *ops.Audit `json:"latest_audit"`
 	ResourceID                                                            string     `json:"resource_id"`
@@ -78,7 +79,7 @@ func (f *Facts) opCatalogue(ctx context.Context, s ops.Operator, q ops.Query, c 
 		return ops.Catalogue{}, opInvalid()
 	}
 	row, e := f.q.ListResources(ctx, db.ListResourcesParams{Entity: s.Entity, Section: q.Section, GlobalAccess: s.AllParties,
-		Parties: s.Parties, Accounts: s.Accounts, AllAccounts: s.AllAccounts, AfterID: c.Last, MaxRows: size + 1})
+		Parties: s.Parties, Accounts: s.Accounts, AllAccounts: s.AllAccounts, BeforeUs: c.At, AfterID: c.Last, MaxRows: size + 1})
 	if e != nil {
 		return ops.Catalogue{}, e
 	}
@@ -96,7 +97,7 @@ func (f *Facts) opCatalogue(ctx context.Context, s ops.Operator, q ops.Query, c 
 		if item.Latest != nil {
 			page.Audit = append(page.Audit, *item.Latest)
 		}
-		c.Last = item.ResourceID
+		c.Last, c.At = item.ResourceID, max(1, item.ChangedUS)
 	}
 	return page, nil
 }

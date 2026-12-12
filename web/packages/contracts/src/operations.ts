@@ -116,11 +116,15 @@ const summary = {
 };
 const cursor = object({ venue: text, account: text, cursor: text });
 const note = object({ operationId: id, proof: ref, actor: id, at: timestamp, reason });
+function reconSymbol(value: unknown) {
+  const name = text(value);
+  return name.includes("/") ? pair(name) : asset(name);
+}
 const finding = object({
   id,
   batch: id,
   code: id,
-  asset: blank(asset),
+  asset: blank(reconSymbol),
   source: text,
   reference: text,
   expected: text,
@@ -133,7 +137,9 @@ const finding = object({
   state: choice("OPEN", "RECHECK"),
   notes: list(note),
 });
-export const batch = object({ ...summary, cursors: list(cursor), findings: list(finding) });
+const report = { ...summary, cursors: list(cursor), findings: list(finding) };
+export const batch = object({ ...report, nextCursor: optional(text) });
+const traceBatch = object({ ...report, summaryOnly: optional(boolean) });
 export const batches = object({ asOf: timestamp, items: list(object(summary)), nextCursor: text });
 
 const direction = choice("IN", "OUT");
@@ -203,7 +209,7 @@ export const capacity = object({
   capacity: metrics,
 });
 const side = object({ asset, requested: amount, settled: amount, open: amount, scale });
-const source = object({
+const source = {
   id,
   direction,
   asset,
@@ -214,9 +220,9 @@ const source = object({
   remaining: amount,
   maximum: amount,
   scale,
-});
+};
 const assignment = { operationId: id, source: id, journal: id, amount: positive };
-export const obligation = object({
+const terms = {
   id,
   party: id,
   usageId: id,
@@ -227,10 +233,11 @@ export const obligation = object({
   asOf: timestamp,
   incoming: side,
   outgoing: side,
-  sources: list(source),
+  sources: list(object({ ...source, account: ref })),
   allocations: list(object(assignment)),
   nextCursor: text,
-});
+};
+export const obligation = object(terms);
 
 const tradeSide = choice("BUY", "SELL");
 const legPosition = object({
@@ -258,7 +265,12 @@ const balance = object({
   margin: nullable(signed),
 });
 const alert = object({ id, source: text, text, since: timestamp, reference: id });
-const difference = object({ asset, source: text, difference: nullable(signed), reason: text });
+const difference = object({
+  asset: reconSymbol,
+  source: text,
+  difference: nullable(signed),
+  reason: text,
+});
 export const risk = object({
   ...clock,
   aggregate,
@@ -268,6 +280,7 @@ export const risk = object({
   halted: boolean,
   alerts: list(alert),
   differences: list(difference),
+  differenceSummary: optional(object({ batch: id, findingCount: count })),
 });
 const fill = object({
   fillId: ref,
@@ -312,9 +325,10 @@ export const trace = object({
   legs: list(leg),
   entries: list(object(entryFields)),
   evidence: list(voucher),
-  batch: nullable(batch),
+  batch: nullable(traceBatch),
 });
 export const reviewCase = object({
+  asOf: timestamp,
   ...execution,
   externalId: id,
   account: ref,
@@ -335,6 +349,7 @@ const customer = {
   enabled: boolean,
 };
 export const users = object({
+  asOf: timestamp,
   items: list(object({ ...customer, locked: boolean, version })),
   nextCursor: text,
 });
@@ -395,7 +410,15 @@ export const reviewed = object({
   status: choice("APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"),
   current: reviewCase,
 });
-export const allocated = object({ ...receipt, current: obligation });
+export const allocated = object({
+  ...receipt,
+  current: object({
+    ...terms,
+    // A pre-account receipt may only be used to verify the original operation.
+    sources: list(object({ ...source, account: optional(ref) })),
+    allocationOnly: optional(boolean),
+  }),
+});
 export const issue = object({
   code: id,
   requestId: id,

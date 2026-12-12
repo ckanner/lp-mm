@@ -23,7 +23,7 @@ type ExternalSnapshot struct {
 	OrderID, ClientID, Venue, Account, Instrument, Side, Quantity, LimitPrice, Filled, Pending, State, Reason, Proof string
 	Version                                                                                                          int64
 	Review                                                                                                           bool
-	VerifiedAt, LastReportAt                                                                                         time.Time
+	AsOf, VerifiedAt, LastReportAt                                                                                   time.Time
 	Fills                                                                                                            []venue.Fill
 	FillProof                                                                                                        map[string]string
 	Holds                                                                                                            []hedge.Usage
@@ -81,7 +81,7 @@ func (f *Facts) ExternalReview(ctx context.Context, entity, orderID string) (Ext
 		return s, err
 	}
 	o := x.p.Order
-	s = ExternalSnapshot{OrderID: orderID, ClientID: o.Key.ClientID, Venue: o.Key.Venue, Account: o.Key.Account, Instrument: x.p.Instrument,
+	s = ExternalSnapshot{AsOf: time.UnixMicro(v.AsOfUs).UTC(), OrderID: orderID, ClientID: o.Key.ClientID, Venue: o.Key.Venue, Account: o.Key.Account, Instrument: x.p.Instrument,
 		Side: string(o.Side), Quantity: o.Quantity.String(), LimitPrice: o.Limit.String(), Filled: x.prior.Filled.String(), Pending: v.Pending,
 		State: v.State, Reason: v.Reason, Proof: v.Proof, Version: x.prior.Version + 1, Review: x.prior.Review || v.Manual,
 		Fills: x.prior.Fills, FillProof: map[string]string{}}

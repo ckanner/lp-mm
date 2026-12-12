@@ -190,6 +190,7 @@ test("复核原动作展示每一条借贷，独立更正依据变化清除说�
       { proof, reason, operationId: expect.any(String), expectedVersion: "1", journalId: cash.id },
     ],
   ]);
+  await screen.findByRole("button", { name: /J-CASH-6.*已冲正/ });
   expect(search("/journals").at(-1)).toEqual({
     referenceType: "JOURNAL",
     reference: cash.id,

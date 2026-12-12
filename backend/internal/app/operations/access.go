@@ -38,6 +38,7 @@ func (c UserChange) CommandID() string            { return c.OperationID }
 func (c UserChange) UserAction() (string, string) { return c.Party, c.Reason }
 
 type CustomerPage struct {
+	AsOf       string     `json:"asOf"`
 	Items      []Customer `json:"items"`
 	NextCursor string     `json:"nextCursor"`
 }

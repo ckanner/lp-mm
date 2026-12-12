@@ -11,6 +11,11 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    "history.cash": "CashPage", "history.receipt": "Receipt",
+    **{f"history.{n}": "Obligation" for n in range(3)},
+    "batch.first": "Batch", "batch.second": "Batch", "batch.focused": "Batch",
+    "batch.summary": "Trace", "batch.follow": "Receipt", "batch.pairBatch": "Batch",
+    "batch.risk": "Risk", "batch.riskItems": "Risk",
     "movement.exchange": "PreviewMovement",
     "movement.exchangePreview": "MovementPreview",
     "movement.page": "MovementPage",
@@ -81,13 +86,13 @@ READ = {
     "Catalogue": ("查询授权配置与最近一次修改", "CONFIG_READ"),
     "Audit": ("按本人操作号查变更", "原操作当前授权"),
     "Receipt": ("按本人操作号查已提交结果", "原操作当前授权"),
-    "Risk": ("读取风险与估值时点", "RISK_READ"),
+    "Risk": ("读取风险与估值时点。仅 RECON_READ 可见对账差异。超过 100 行或字节预算时 differences 为空，differenceSummary 给出原批次和差异总数，到对应批次分页查看", "RISK_READ"),
     "Trace": ("按关联编号查成交链", "RISK_READ"),
-    "CashPage": ("读取受权的已核实流水", "CASH_READ"),
+    "CashPage": ("按发生时间与流水号倒序读取收付。原件与冲正在同页，按字节提前分页，版本变化后从首页重读", "CASH_READ"),
     "BatchPage": ("读取对账批次列表", "RECON_READ"),
-    "Batch": ("查看原差异和后续跟进", "RECON_READ"),
+    "Batch": ("按批次或 findingId 查差异，limit 按每条来源游标和备注计数，无备注的差异计一条。备注倒序，版本、状态、总数与最近证明仍按完整批次。定位单条时不带来源游标。游标与申请人、授权版本、筛选和页长绑定，新增备注后重读首页。穿透中的 summaryOnly 批次仅含汇总", "RECON_READ"),
     "PartyCapacity": ("查机构交易能力和在用额度", "SETTLEMENT_READ"),
-    "Obligation": ("查双边义务和分配凭据", "SETTLEMENT_READ"),
+    "Obligation": ("按收付时间与流水号倒序读取，凭据内按核销时间与序号倒序。单凭据可跨页，续页重复来源并附后续核销。limit 计来源与核销组合，版本变化后从首页重读", "SETTLEMENT_READ"),
     "ReviewCase": ("查看外单及最新已核实证据", "EXTERNAL_READ"),
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
 }
@@ -113,7 +118,7 @@ WRITE = {
     "Reversal": ("按核实的冲回证据追加冲正", PAYMENT + " + JOURNAL_READ + CASH_REVERSE + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS"),
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
-    "Allocation": ("按双边义务分配已核实收付", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
+    "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
     "400": "请求字段、路径或类型不合法", "401": "会话失效", "403": "未授权或跨站请求",
@@ -295,7 +300,7 @@ def schemas():
                 fields.update(parent["properties"])
                 required.extend(parent["required"])
                 continue
-            m = re.fullmatch(r'\s*\w+\s+(\S+)\s+`json:"([^",]+)(,omitempty)?"`', line)
+            m = re.fullmatch(r'\s*\w+\s+(\S+)\s+`json:"([^",]+)(,omitempty|,omitzero)?"`', line)
             require(m, "Unclassified field in " + model + ": " + line)
             go, name, optional = m.groups()
             if name == "-":
@@ -303,6 +308,12 @@ def schemas():
             if not optional or model == "Receipt" and name in ("status", "audit"):
                 required.append(name)
             item = field_type(model, name, go.lstrip("*"))
+            if model == "Source" and name == "account":
+                item.update(description="已授权的收付来源账户别名。当前履约明细和新核销必有，旧回执可以缺省。不能按输入指定。")
+            if model == "Batch" and name == "summaryOnly":
+                item.update(const=True, description="仅限穿透查询中的批次摘要，来源和差异明细从对应批次分页获取。")
+            if model == "Obligation" and name == "allocationOnly":
+                item.update(const=True, description="仅操作回执可有。只含本次核销，nextCursor 为空。旧回执若未保存所选来源则 sources 为空，余额请重查。")
             if go.startswith("*") and not optional:
                 item = {"anyOf": [item, {"type": "null"}]}
             fields[name] = item
@@ -347,6 +358,8 @@ def routes():
                 prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements") else 100, "default": 50}
             elif name == "cursor":
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
+            elif name == "findingId":
+                prop = {"type": "string", "pattern": "^D-[1-9][0-9]*-[1-9][0-9]*$"}
             elif name in ("ledgerKey", "reference", "venue"):
                 prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
             elif name == "asset":
@@ -410,6 +423,8 @@ def validate(models, value, spec, path):
     tag = spec["type"]
     types = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int, "null": type(None)}
     require(type(value) is types[tag], "wrong type " + path)
+    if "const" in spec:
+        require(value == spec["const"], "constant " + path)
     if tag == "object":
         require(set(spec["required"]) <= value.keys() <= spec["properties"].keys(), "wrong keys " + path)
         for name, v in value.items():
@@ -446,7 +461,12 @@ def main():
         require(not more.keys() & examples.keys(), "shadowed console example")
         examples.update(more)
     examples["checkup"] = json.loads(FIXTURES.with_name("checkup.json").read_text(), object_pairs_hook=unique)
-    for prefix, fixture in (("movement", "movements"), ("outbound", "payment-registry")):
+    history = json.loads(FIXTURES.with_name("funding-pages.json").read_text(), object_pairs_hook=unique)
+    require(set(history) == {"pages", "cash", "receipt"}, "funding page fixtures")
+    examples.update({f"history.{n}": body for n, body in enumerate(history.pop("pages"))})
+    examples.update({"history." + name: body for name, body in history.items()})
+    for prefix, fixture in (("movement", "movements"), ("outbound", "payment-registry"),
+                            ("batch", "reconciliation-pages")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
         examples.update({prefix + "." + k: v for k, v in data.items()})
     examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])

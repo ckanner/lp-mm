@@ -245,7 +245,8 @@
         "amount": "7009.00",
         "remaining": "4009.00",
         "maximum": "4009.00",
-        "scale": 2
+        "scale": 2,
+        "account": "BANK-HK"
       }
     ],
     "allocations": [
@@ -446,6 +447,7 @@
     }
   },
   "reviewCase": {
+    "asOf": "2026-12-12T13:00:00.000Z",
     "revision": "3",
     "venue": "SPOT-A",
     "side": "BUY",
@@ -640,6 +642,7 @@
           "proof": "V-418"
         }
       ],
+      "asOf": "2026-12-12T13:00:00.000Z",
       "externalId": "H-7016",
       "account": "A-01",
       "pair": "BTC/USDT",
@@ -702,7 +705,8 @@
           "amount": "7009.00",
           "remaining": "4009.00",
           "maximum": "4009.00",
-          "scale": 2
+          "scale": 2,
+          "account": "BANK-HK"
         }
       ],
       "allocations": [
@@ -736,6 +740,7 @@
     "currentVersion": "19"
   },
   "users": {
+    "asOf": "2026-12-12T13:00:00.000Z",
     "items": [
       {
         "party": "CP-011",

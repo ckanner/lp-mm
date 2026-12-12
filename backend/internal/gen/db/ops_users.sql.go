@@ -43,38 +43,50 @@ func (q *Queries) LockOpsCustomer(ctx context.Context, arg LockOpsCustomerParams
 }
 
 const opsCustomers = `-- name: OpsCustomers :one
-SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.principal),'[]'::jsonb)::jsonb AS items
+SELECT coalesce(jsonb_agg(to_jsonb(c)-'saved_us' ORDER BY c.saved_us DESC,c.principal DESC),'[]'::jsonb)::jsonb AS items,
+       (extract(epoch FROM statement_timestamp())*1000000)::bigint AS as_of_us,
+       coalesce((array_agg(c.saved_us ORDER BY c.saved_us DESC,c.principal DESC))[$1::integer-1],0)::bigint AS last_us
 FROM (
  SELECT u.principal, u.profile->>'Account' AS party, u.profile->>'Role' AS role,
-        u.enabled,u.locked,u.revision::text AS version
- FROM access_users u
- WHERE u.entity_id=$1::text AND u.profile->>'Account'=$2::text
-  AND u.principal<>$3::text AND u.profile->>'Role' IN ('customer','platform-reader')
-  AND u.profile->'Accounts'->0->>'ID'=$2
+        u.enabled,u.locked,u.revision::text AS version,
+        (extract(epoch FROM r.recorded_at)*1000000)::bigint AS saved_us
+ FROM access_users u JOIN access_revisions r ON r.entity_id=u.entity_id AND r.principal=u.principal AND r.revision=u.revision
+ WHERE u.entity_id=$2::text AND u.profile->>'Account'=$3::text
+  AND u.principal<>$4::text AND u.profile->>'Role' IN ('customer','platform-reader')
+  AND u.profile->'Accounts'->0->>'ID'=$3
   AND u.profile->'Accounts'->0->>'Internal'='false' AND jsonb_array_length(u.profile->'Accounts')=1
-  AND u.principal>$4::text
- ORDER BY u.principal LIMIT $5::integer
+  AND ((extract(epoch FROM r.recorded_at)*1000000)::bigint,u.principal)
+       < ($5::bigint,$6::text)
+ ORDER BY r.recorded_at DESC,u.principal DESC LIMIT $1::integer
 ) c
 `
 
 type OpsCustomersParams struct {
+	MaxRows        int32
 	Entity         string
 	Party          string
 	Actor          string
+	BeforeUs       int64
 	AfterPrincipal string
-	MaxRows        int32
+}
+
+type OpsCustomersRow struct {
+	Items  []byte
+	AsOfUs int64
+	LastUs int64
 }
 
 // Credentials, TOTP counters and session material never leave this table.
-func (q *Queries) OpsCustomers(ctx context.Context, arg OpsCustomersParams) ([]byte, error) {
+func (q *Queries) OpsCustomers(ctx context.Context, arg OpsCustomersParams) (OpsCustomersRow, error) {
 	row := q.db.QueryRow(ctx, opsCustomers,
+		arg.MaxRows,
 		arg.Entity,
 		arg.Party,
 		arg.Actor,
+		arg.BeforeUs,
 		arg.AfterPrincipal,
-		arg.MaxRows,
 	)
-	var items []byte
-	err := row.Scan(&items)
-	return items, err
+	var i OpsCustomersRow
+	err := row.Scan(&i.Items, &i.AsOfUs, &i.LastUs)
+	return i, err
 }

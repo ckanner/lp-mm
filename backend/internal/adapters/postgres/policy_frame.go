@@ -190,6 +190,12 @@ func (b boardFrame) venues(id string) []board.Venue {
 		}
 		out = append(out, board.Venue{ExternalID: v.ID, Venue: v.Provider, Account: v.Alias, Kind: v.Kind, Enabled: v.Enabled, LastMarketAt: boardTime(v.Latest), Version: opNumber(v.Revision), Section: "venues"})
 	}
+	slices.SortFunc(out, func(a, b board.Venue) int {
+		if a.LastMarketAt != b.LastMarketAt {
+			return strings.Compare(b.LastMarketAt, a.LastMarketAt)
+		}
+		return strings.Compare(a.ExternalID, b.ExternalID)
+	})
 	return out
 }
 func (b boardFrame) rows(s ops.Operator, q ops.Query) (any, error) {

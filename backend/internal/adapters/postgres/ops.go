@@ -44,10 +44,13 @@ func opReason(raw string) bool {
 }
 
 type opCursor struct {
-	Scope string
-	Last  string
-	At    int64
-	Cut   int64 `json:",omitempty"`
+	Scope    string
+	Last     string
+	At       int64
+	Cut      int64  `json:",omitempty"`
+	ActionAt int64  `json:"t,omitempty"`
+	ActionID int64  `json:"i,omitempty"`
+	Mark     string `json:"m,omitempty"`
 }
 
 func (c opCursor) encode() string {
@@ -173,6 +176,16 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	if json.Unmarshal(row.Receipt, &r) != nil || r.OperationID != id || r.Audit == nil {
 		return ops.Receipt{}, ErrInvalid
 	}
+	if row.Action == "SETTLEMENT_ALLOCATE" {
+		if err := f.fitAllocationReceipt(ctx, s, row, &r); err != nil {
+			return ops.Receipt{}, err
+		}
+	}
+	if row.Action == "RECON_FOLLOWUP" {
+		if err := fitNoteReceipt(&r); err != nil {
+			return ops.Receipt{}, err
+		}
+	}
 	if read == "CASH_READ" && (row.PaymentBook || r.Current != nil) {
 		if err := f.checkMovementReplay(ctx, s, row, r.Current != nil); err != nil {
 			return ops.Receipt{}, err
@@ -264,6 +277,11 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 		if result.Revision == "" {
 			result.Revision = opNumber(v.ID)
 		}
+		if m.action == "RECON_FOLLOWUP" {
+			if err := fitNoteReceipt(&result.Receipt); err != nil {
+				return Result{}, err
+			}
+		}
 		payload, _ := json.Marshal(result.Receipt)
 		e = f.q.SaveOperation(ctx, db.SaveOperationParams{EntityID: s.Entity, CommandID: v.ID, Party: result.party, SubjectID: result.subject, AccountKey: result.account, GlobalAccess: result.global, Receipt: payload})
 		r = result.Receipt
@@ -290,6 +308,9 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	}
 	// Directory pages bind every filter in their own scope digest. Do not
 	// reinterpret that cursor as a generic console cursor on page two.
+	if q.Resource == "reconciliations" && q.ID != "" {
+		return f.opReportPage(ctx, s, q)
+	}
 	switch q.Resource {
 	case "movements":
 		if !s.Has("OPS_CONTEXT") {
@@ -329,11 +350,7 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 		if !s.Has("RECON_READ") || !s.EntityWide() {
 			return nil, opForbidden()
 		}
-		if q.ID == "" {
-			data, e = f.opReports(ctx, s, c, size)
-		} else {
-			data, e = f.opReport(ctx, s, q.ID)
-		}
+		data, e = f.opReports(ctx, s, c, size)
 	case "risk", "traces":
 		if !s.Has("RISK_READ") || !s.EntityWide() {
 			return nil, opForbidden()

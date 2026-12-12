@@ -85,6 +85,11 @@ func TestOpsGuards(t *testing.T) {
 	payload := asJSON(ops.Receipt{OperationID: "op", Audit: &ops.Audit{Actor: s.Actor}})
 	for _, action := range []string{"USER_ADMIN", "resource", "CASH_REGISTER", "RECON_FOLLOWUP", "EXTERNAL_REVIEW", "SETTLEMENT_ALLOCATE"} {
 		step := row(action, "abc", payload)
+		if action == "SETTLEMENT_ALLOCATE" {
+			step = row(action, "abc", asJSON(ops.Receipt{OperationID: "op", Audit: &ops.Audit{Actor: s.Actor, Kind: action,
+				OperationID: "op", Version: "2", ResourceID: "S-1"}, Current: ops.Obligation{ID: "S-1", Party: "client",
+				Version: "2", AllocationOnly: true, Sources: []ops.Source{{ID: "one"}}, Allocations: []ops.Assigned{{OperationID: "op", Source: "one"}}}}))
+		}
 		opSuccess(t, []sqlStep{step}, opRead(t, s, q))
 		opFail(t, []sqlStep{step}, opRead(t, r, q), "FORBIDDEN")
 	}

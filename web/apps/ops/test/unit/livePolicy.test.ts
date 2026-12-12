@@ -205,6 +205,7 @@ test("核销上限不得超过同币种净额，双侧都无余量才能结清",
   check(book);
   check({
     ...book,
+    allocations: [],
     sources: [
       {
         ...source,
@@ -220,6 +221,7 @@ test("核销上限不得超过同币种净额，双侧都无余量才能结清",
   check({
     ...book,
     state: "CLOSED",
+    allocations: [],
     sources: [],
     incoming: { ...book.incoming, settled: "7009.00", open: "0" },
     outgoing: { ...book.outgoing, settled: "0.10", open: "0" },

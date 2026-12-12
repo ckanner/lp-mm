@@ -83,6 +83,10 @@ for (const width of widths) {
       },
     );
     await button("分层对账").press("Enter");
+    await expect(page.getByText(/批次列表快照/)).toContainText(
+      "2026-12-13 08:00:00.000 Asia/Hong_Kong",
+    );
+    await checkpoint("BG12-batches");
     await button(/B-1/).press("Enter");
     await page.getByText("核对口径", { exact: true }).nth(2).press("Enter");
     await expect(page.getByText(/实测－账面＝差额/)).toBeVisible();

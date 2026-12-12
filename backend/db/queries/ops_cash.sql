@@ -30,17 +30,25 @@ FROM cash_evidence e LEFT JOIN cash_corrections c ON c.entity_id=e.entity_id AND
 WHERE e.entity_id=$1 AND e.id=$2;
 
 -- name: ListOpsCash :one
+-- Only include authorized sources in the version check. All four input
+-- facts are immutable, so late commits also invalidate a continuation.
+WITH visible AS NOT MATERIALIZED (
+ SELECT c.* FROM ops_cash_state c
+ WHERE (to_regclass('ops_payment_aliases') IS NULL OR c.original > 0)
+  AND c.entity_id=sqlc.arg(entity)::text AND (sqlc.arg(party)::text='' OR c.institution_id=sqlc.arg(party))
+  AND (sqlc.arg(all_parties)::boolean OR c.institution_id=ANY(sqlc.arg(parties)::text[]))
+  AND (sqlc.arg(all_accounts)::boolean OR c.account_key=ANY(sqlc.arg(accounts)::text[]))
+)
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
- coalesce(jsonb_agg(to_jsonb(page_row) ORDER BY page_row.event_id),'[]'::jsonb)::jsonb AS items
+ (SELECT count(*) + count(*) FILTER(WHERE x.evidence>0) + count(*) FILTER (WHERE x.correction>0)
+     + count(*) FILTER (WHERE x.reversal<>'') FROM visible x)::bigint AS watermark,
+ coalesce(jsonb_agg(to_jsonb(page_row) ORDER BY page_row.observed_us DESC,page_row.event_id DESC),'[]'::jsonb)::jsonb AS items
 FROM (SELECT c.*,
    (SELECT r.receipt->'journal' FROM ops_receipts r WHERE r.entity_id=c.entity_id AND r.receipt ? 'journal'
          AND r.receipt->'journal'->>'id'='J-CASH-'||c.original) AS booked,
    (SELECT r.receipt->'journal' FROM ops_receipts r WHERE r.entity_id=c.entity_id AND r.receipt ? 'journal'
          AND r.receipt->'journal'->>'id'='J-CASH-'||c.correction) AS corrected
- FROM ops_cash_state c
- WHERE (to_regclass('ops_payment_aliases') IS NULL OR c.original > 0)
-  AND c.entity_id=sqlc.arg(entity)::text AND (sqlc.arg(party)::text='' OR c.institution_id=sqlc.arg(party))
-  AND (sqlc.arg(all_parties)::boolean OR c.institution_id=ANY(sqlc.arg(parties)::text[]))
-  AND (sqlc.arg(all_accounts)::boolean OR c.account_key=ANY(sqlc.arg(accounts)::text[]))
-  AND c.event_id>sqlc.arg(after_id)::text ORDER BY c.event_id LIMIT sqlc.arg(max_rows)::integer
+ FROM visible c
+ WHERE (c.observed_us,c.event_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
+ ORDER BY c.observed_us DESC,c.event_id DESC LIMIT sqlc.arg(max_rows)::integer
 ) page_row;

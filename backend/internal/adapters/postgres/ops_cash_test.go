@@ -44,8 +44,8 @@ func TestOpsCashProofs(t *testing.T) {
 	source := opSourceSample()
 	source.Booked = &ops.Journal{ID: "J-CASH-12"}
 	source.Source.Asset = "BTC"
-	opSuccess(t, []sqlStep{rowOf("ListOpsCash", orderUS, asJSON([]opCashState{source, source}))}, opRead(t, s, q))
-	orderRun(t, []sqlStep{rowOf("ListOpsCash", orderUS, []byte("bad"))}, opRead(t, s, q), ErrInvalid)
+	opSuccess(t, []sqlStep{rowOf("ListOpsCash", orderUS, int64(2), asJSON([]opCashState{source, source}))}, opRead(t, s, q))
+	orderRun(t, []sqlStep{rowOf("ListOpsCash", orderUS, int64(2), []byte("bad"))}, opRead(t, s, q), ErrInvalid)
 }
 func TestOpsCashJournal(t *testing.T) {
 	s := opAdmin()

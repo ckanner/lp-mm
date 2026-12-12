@@ -55,11 +55,22 @@ func boardSetup(t *testing.T) *boardBench {
 
 func enrollBoard(t *testing.T, d *database, scope orders.Scope, k *registry.Protector, down string) *boardBench {
 	t.Helper()
+	return enrollBoardRules(t, boardDirectory(t, d, k), scope, down)
+}
+
+func boardDirectory(t *testing.T, d *database, k *registry.Protector) *registryBench {
+	t.Helper()
 	v := &registryBench{database: d, key: k, op: ops.Operator{Entity: "issuer", Actor: "console", Role: "operator", Revision: 1, AllParties: true, AllAccounts: true, TradingLead: true,
 		Grants: []string{"CONFIG_READ", "REGISTRY_READ", "CHECKS_READ", "BENEFICIARY_READ", "OPS_CONTEXT", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "RECIPIENT_MANAGE", "RULE_MANAGE", "HALT", "RESUME_SENDING", "RESUME_RISK"}}}
 	for _, item := range [][3]string{{"ENTITY", "issuer", ""}, {"VENUE", "alpha", ""}, {"CURRENCY", "BTC", ""}, {"CURRENCY", "USDT", ""}, {"CURRENCY", "ETH", ""}, {"CURRENCY", "USD", ""}, {"CHANNEL", "wire", "BANK"}} {
 		v.save(t, registry.DictionaryChange{Edit: regEdit("add-" + item[1]), Kind: item[0], Code: item[1], Name: item[1], ChannelType: item[2]})
 	}
+	return v
+}
+
+func enrollBoardRules(t *testing.T, v *registryBench, scope orders.Scope, down string) *boardBench {
+	t.Helper()
+	d := v.database
 	x := regSpot()
 	x.ID = "alpha-demo"
 	x.Provider = "alpha"
@@ -243,6 +254,7 @@ func TestBoardAuthorityAndLegacyRace(t *testing.T) {
 }
 
 func TestBoardStopAndIndependentResume(t *testing.T) {
+	t.Run("TraderStopOnly", obTraderStopOnly)
 	d := boardSetup(t)
 	ctx := t.Context()
 	requireOK(t, d.importPolicy(t, d.approval))

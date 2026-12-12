@@ -193,6 +193,7 @@ for (const width of widths) {
     await select("新的机构评级").selectOption("B");
     await shot("rating");
     await enter("客户用户");
+    await expect(page.getByText(/客户用户快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
     await expect(select("客户机构").locator("option")).toHaveCount(2);
     await expect(page.getByLabel(/密码|口令/)).toHaveCount(0);
     await select("客户角色").selectOption("customer");
