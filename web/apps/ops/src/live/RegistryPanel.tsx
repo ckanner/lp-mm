@@ -15,7 +15,12 @@ const dirs = {
   accounts: { label: "账本账户", component: Accounts, options: roles },
 };
 export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
-  const [draft, edit] = useState({ kind: "", status: "", search: "" });
+  const [draft, edit] = useState({
+    kind: "",
+    status: "",
+    search: "",
+    id: desk.origin ? desk.target : "",
+  });
   const [query, apply] = useState({ filters: draft, version: 0 });
   const [adding, show] = useState(false);
   const { label, component: List, options } = dirs[page];
@@ -61,6 +66,15 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
           if (valid) apply({ filters: draft, version: query.version + 1 });
         }}
       >
+        {draft.id && (
+          <button
+            className="ops-secondary"
+            type="button"
+            onClick={() => edit({ ...draft, id: "" })}
+          >
+            清除限定编号 {draft.id}
+          </button>
+        )}
         <Select
           label="类别"
           value={draft.kind}

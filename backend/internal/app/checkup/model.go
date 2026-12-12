@@ -1,0 +1,142 @@
+// Package checkup evaluates a single, sanitized configuration snapshot.
+// An inspection is read-only and never authorizes a switch or payment.
+package checkup
+
+import (
+	"errors"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"time"
+)
+
+var ErrInvalid = errors.New("invalid configuration snapshot")
+
+type Profile struct {
+	Ceilings   map[string]string `json:"ceilings"`
+	Venues     []Venue           `json:"venues"`
+	Routes     []Source          `json:"routes"`
+	Limits     []Limit           `json:"limits"`
+	AnchorRate string            `json:"anchorRate"`
+	DepegLower string            `json:"depegLower"`
+	DepegUpper string            `json:"depegUpper"`
+}
+type Venue struct {
+	Venue   string `json:"venue"`
+	Enabled bool   `json:"enabled"`
+	FeeRate string `json:"feeRate"`
+}
+type Source struct {
+	Venue      string `json:"venue"`
+	Instrument string `json:"instrument"`
+	Enabled    bool   `json:"enabled"`
+	Available  bool   `json:"available"`
+	SpecAt     string `json:"specAt"`
+	FeeRate    string `json:"feeRate,omitempty"`
+}
+type Limit struct {
+	Instrument string `json:"instrument"`
+	Enabled    bool   `json:"enabled"`
+	LongBand   string `json:"longBand"`
+	ShortBand  string `json:"shortBand"`
+	LongLimit  string `json:"longLimit"`
+	ShortLimit string `json:"shortLimit"`
+}
+
+type Snapshot struct {
+	Single, Currency         string
+	RegistryRevision         int64
+	Entity, SettingsRevision string
+	Profile                  Profile
+	Customers                []Customer
+	Products                 []Product
+	Policies                 []Policy
+	Externals                []External
+	Fiats                    []Fiat
+}
+type Customer struct {
+	Party, Limit string
+	Revision     int64
+	Recipient    bool
+}
+type Product struct {
+	Party, Pair, Spot, FX, Settlement, Rate string
+	Revision                                int64
+	Enabled, PermitAnchor                   bool
+}
+type Policy struct {
+	Tiers                                    []orders.Tier
+	Valuation                                capacity.Valuation
+	Party, Subject, Pair, PairBPS, GlobalBPS string
+	Revision                                 int64
+	CustomerBPS                              map[string]string
+	Routes                                   []Route
+}
+type Route struct {
+	Venue, Pair, Account, Inventory string
+	Disabled                        bool
+}
+type External struct {
+	ID, Kind, Provider, Alias string
+	Enabled                   bool
+	Revision                  int64
+	Accounts                  []Binding
+}
+type Binding struct {
+	Role, Category, Owner, Subaccount, Currency, Key string
+	Active                                           bool
+	Revision                                         int64
+}
+type Fiat struct {
+	Currency string
+	Revision int64
+	Enabled  bool
+}
+
+type Location struct {
+	Section    string `json:"section"`
+	ResourceID string `json:"resourceId"`
+	Party      string `json:"party,omitempty"`
+	Subject    string `json:"subject,omitempty"`
+	Pair       string `json:"pair,omitempty"`
+	Venue      string `json:"venue,omitempty"`
+	Instrument string `json:"instrument,omitempty"`
+	Currency   string `json:"currency,omitempty"`
+}
+type Finding struct {
+	ID          string `json:"id"`
+	Severity    string `json:"severity"`
+	Code        string `json:"code"`
+	Description string `json:"description"`
+	Revision    string `json:"revision"`
+	AsOf        string `json:"asOf"`
+	Location
+}
+type Step struct {
+	Section string `json:"section"`
+	Label   string `json:"label"`
+}
+type Guide struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Steps []Step `json:"steps"`
+}
+type Report struct {
+	Revision         string    `json:"revision"`
+	SettingsRevision string    `json:"settingsRevision"`
+	AsOf             string    `json:"asOf"`
+	Complete         bool      `json:"complete"`
+	Red              int       `json:"red"`
+	Yellow           int       `json:"yellow"`
+	Items            []Finding `json:"items"`
+	NextCursor       string    `json:"nextCursor"`
+	Guides           []Guide   `json:"guides"`
+}
+
+// Input time is kept outside the versioned snapshot so a refresh that only
+// advances the clock retains the same configuration fingerprint.
+type Input struct {
+	Snapshot
+	AsOf time.Time
+}
+
+func (s Snapshot) revision() string { return fingerprint(s) }

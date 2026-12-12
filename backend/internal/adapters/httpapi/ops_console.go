@@ -16,6 +16,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
@@ -33,6 +34,14 @@ type opsRoute struct {
 }
 
 var consoleRoutes = []opsRoute{
+	{"GET", "/ops/v1/checkup", "checkup", "section limit cursor", "", "CheckupReport"},
+	{"GET", "/ops/v1/rules", "rules", "id section limit cursor", "", "RulePage"},
+	{"GET", "/ops/v1/active-pairs", "active-pairs", "id limit cursor", "", "ActivePairPage"},
+	{"GET", "/ops/v1/venue-status", "venue-status", "id limit cursor", "", "VenuePage"},
+	{"POST", "/ops/v1/rules", "", "", "RuleChange", "Receipt"},
+	{"POST", "/ops/v1/halt", "", "", "Halt", "Receipt"},
+	{"POST", "/ops/v1/resume", "", "", "Resume", "Receipt"},
+	{"POST", "/ops/v1/restore-risk", "", "", "Restore", "Receipt"},
 	{"GET", "/ops/v1/dictionaries", "dictionaries", "id kind status limit cursor", "", "DictionaryPage"},
 	{"GET", "/ops/v1/externals", "externals", "id kind status search limit cursor", "", "ExternalPage"},
 	{"GET", "/ops/v1/accounts", "accounts", "id kind status currency limit cursor", "", "AccountPage"},
@@ -259,6 +268,14 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 }
 func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) {
 	switch kind {
+	case "RuleChange":
+		return decodeOps[policyboard.Change](raw)
+	case "Halt":
+		return decodeOps[policyboard.Halt](raw)
+	case "Resume":
+		return decodeOps[policyboard.Resume](raw)
+	case "Restore":
+		return decodeOps[policyboard.Restore](raw)
 	case "DictionaryChange":
 		return decodeOps[registry.DictionaryChange](raw)
 	case "ExternalChange":

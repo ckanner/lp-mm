@@ -7,7 +7,8 @@ WHERE sqlc.arg(expected)=coalesce((SELECT max(p.revision) FROM trading_policies 
 ON CONFLICT DO NOTHING;
 
 -- name: LockQuoteGuard :one
-SELECT entity_id FROM quote_guards WHERE entity_id=$1 FOR SHARE;
+SELECT coalesce((SELECT to_jsonb(b)->>'ops_policy' FROM risk_books b WHERE b.entity_id=g.entity_id),'')::text AS profile
+FROM quote_guards g WHERE g.entity_id=$1 FOR SHARE OF g;
 
 -- name: TradingPolicy :one
 SELECT revision,definition FROM trading_policies

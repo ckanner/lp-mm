@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -57,7 +58,50 @@ func (p Policy) Rules(k catalog.Key, revision int64) (pricing.Rules, error) {
 		prev = pricing.Tier{Through: q, ExtraBPS: extra}
 		r.Tiers = append(r.Tiers, prev)
 	}
+
+	// Reject a schedule that would make a participating venue fail the
+	// pricing engine. A client override has priority over both defaults.
+	for _, route := range p.Routes {
+		if route.Disabled {
+			continue
+		}
+		basis := r.PairBPS
+		if x, ok := r.CustomerBPS[route.Venue]; ok {
+			basis = &x
+		}
+		if basis == nil {
+			basis = r.GlobalBPS
+		}
+		if basis != nil && !pricing.SpreadFits(*basis, prev.ExtraBPS) {
+			return pricing.Rules{}, ErrInvalid
+		}
+	}
 	return r, nil
+}
+
+// WithinSingle values the deepest new operations tier at the approved
+// maximum price. All tiers must increase and share the same live conversion.
+func (p Policy) WithinSingle(pair, ceiling, single, currency string, at time.Time) bool {
+	if len(p.Tiers) == 0 || len(p.Tiers) > 4 || p.Valuation.Into != currency {
+		return false
+	}
+	_, quote, _ := strings.Cut(pair, "/")
+	cap, e := amount.ParsePositive(single, amount.MaxScale)
+	price, err := amount.ParsePositive(ceiling, amount.MaxScale)
+	if e != nil || err != nil || p.Valuation.From != quote {
+		return false
+	}
+	var last amount.Decimal
+	for _, t := range p.Tiers {
+		qty, e := amount.ParsePositive(t.Through, amount.MaxScale)
+		if e != nil || qty.Cmp(last) <= 0 {
+			return false
+		}
+		last = qty
+	}
+	notional, _ := price.Mul(last)
+	cash, e := p.Valuation.Convert(notional, at)
+	return e == nil && cash.Cmp(cap) <= 0
 }
 
 func (r Request) Pricing(p catalog.Plan) (pricing.Request, error) {

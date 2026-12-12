@@ -109,7 +109,7 @@ func (s *Store) AcquireHedge(ctx context.Context, r HedgeRequest) (hedge.Permit,
 			return err
 		}
 		var chosen hedge.Offer
-		d, err := f.hedgeInputs(ctx, r, position, id, func(d risk.Decision, offers []hedge.Offer) bool {
+		d, err := f.hedgeInputs(ctx, &r, position, id, func(d risk.Decision, offers []hedge.Offer) bool {
 			for _, x := range offers {
 				if hedge.Recheck(p, d, r.Risk.Config.Minimum, x) {
 					chosen = x

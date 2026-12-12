@@ -5,6 +5,8 @@
   "exports": {
     ".": "./src/trading.ts",
     "./trader": "./src/trader.ts",
+    "./checkup": "./src/checkup.ts",
+    "./policyboard": "./src/policyboard.ts",
     "./registry": "./src/registry.ts",
     "./operations": "./src/operations.ts",
     "./orders": "./src/orders.ts",

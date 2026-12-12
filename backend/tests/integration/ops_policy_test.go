@@ -67,6 +67,10 @@ func TestOpsPolicyChannel(t *testing.T) {
 	// repeat routing under the lock and cannot use the old venue.
 	_, r := d.contend(t, opsWrite(s, disabled, nil), executeOrder(scope, old, &orders.Receipt{}), false)
 	r.check(t, orders.ErrUnavailable, false)
+	// The current board requires full scope on replay. Test the receipt's
+	// inventory binding independently so that restriction cannot mask a lost key.
+	expect(t, d.a, `(SELECT r.account_key='inventory' FROM ops_receipts r JOIN ops_commands c
+ ON c.entity_id=r.entity_id AND c.id=r.command_id WHERE c.entity_id='issuer' AND c.operation_id='close')`)
 	opsGet(t, d, restricted, ops.Query{Resource: "operations", ID: "close"}, "FORBIDDEN")
 	orderQuote(t, d, scope, req, orders.ErrUnavailable)
 	if latest := readQuote(t, d.a, scope, q.QuoteID, nil); latest.UsedQuantity != "0" {

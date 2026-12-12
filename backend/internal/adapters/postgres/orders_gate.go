@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -36,6 +37,9 @@ type orderGate struct {
 	orders.Gate
 	product         catalog.Version
 	controlRevision int64
+	profile         string
+	boardRevision   int64
+	boardUntil      time.Time
 	rules           pricing.Rules
 	budget          BudgetSnapshot
 	controls        map[string]orders.Control
@@ -46,7 +50,9 @@ type orderGate struct {
 func (f *Facts) policyFor(ctx context.Context, k catalog.Key, subject string) (orderGate, catalog.Version, error) {
 	var g orderGate
 	product := catalog.Version{Key: k}
-	if _, err := f.q.LockQuoteGuard(ctx, k.Entity); err != nil {
+	var err error
+	g.profile, err = f.q.LockQuoteGuard(ctx, k.Entity)
+	if err != nil {
 		return g, product, err
 	}
 	row, err := f.q.TradingPolicy(ctx, db.TradingPolicyParams{EntityID: k.Entity, InstitutionID: k.Institution, SubjectID: subject, Pair: k.Pair})
@@ -72,6 +78,7 @@ func (f *Facts) policyFor(ctx context.Context, k catalog.Key, subject string) (o
 }
 
 type liveRoute struct {
+	authority                    *board.Runtime
 	source                       market.Source
 	session                      int64
 	spending, account, inventory string
@@ -123,6 +130,12 @@ func (f *Facts) readBooks(ctx context.Context, s orders.Scope, routes []liveRout
 		}
 		if err != nil {
 			return nil, err
+		}
+		if r.authority != nil {
+			src, ok := r.authority.Source(r.source.Venue, r.source.Pair, r.account, r.inventory)
+			if !ok || !r.authority.Fence(src, &b, at.UnixMicro()) || !src.Charge(&b) {
+				continue
+			}
 		}
 		var available amount.Decimal
 		var fundsUntil time.Time
@@ -241,6 +254,13 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if err != nil {
 		return orderGate{}, err
 	}
+	// A direct stable/fiat quote can have no position legs. It still
+	// requires a fresh configuration read after the quote guard waits.
+	if len(g.Controls) == 0 && g.profile != "" {
+		if g.profile, err = f.q.AnchorOnlyPolicy(ctx, s.Entity); err != nil {
+			return orderGate{}, err
+		}
+	}
 	routes, err := f.lockBooks(ctx, s, g, side)
 	if err != nil {
 		return orderGate{}, err
@@ -277,6 +297,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 		if err != nil {
 			return orderGate{}, ErrInvalid
 		}
+	}
+	if !f.guardQuote(&g, routes) {
+		return orderGate{}, orders.ErrUnavailable
 	}
 	g.Books, err = f.readBooks(ctx, s, routes, g.At)
 	if err != nil {

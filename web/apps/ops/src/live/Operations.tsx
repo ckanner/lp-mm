@@ -3,11 +3,13 @@ import { BusinessTime } from "@lpmm/ui/BusinessTime";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BankResult, watchPrivacy } from "./BankResult";
 import { useCalendar } from "./business";
+import { Emergency } from "./Emergency";
 import {
   destination,
   groups,
   menu,
   navigation,
+  type Origin,
   openTool,
   type Place,
   pageId,
@@ -47,7 +49,8 @@ export default function Operations({ access }: { access: Access }) {
         data-stamp={`${organization}  /  ${principal}`}
         aria-hidden="true"
       />
-      <Workspace
+      <Emergency
+        access={access}
         key={JSON.stringify([
           organization,
           principal,
@@ -58,8 +61,9 @@ export default function Operations({ access }: { access: Access }) {
           accounts,
           tradingLead,
         ])}
-        access={access}
-      />
+      >
+        <Workspace access={access} />
+      </Emergency>
     </div>
   );
 }
@@ -101,7 +105,9 @@ function Workspace({ access }: { access: Access }) {
         outcome.message = "窗口已切离，原号已隐藏。请重新核对后申请查看。";
       }
       select(
-        outcome.kind === "unknown" ? undefined : destination(routes, outcome.pointer, command),
+        outcome.kind === "unknown"
+          ? undefined
+          : destination(routes, outcome.pointer, command, outcome.resource),
       );
       update(outcome);
     } catch {
@@ -129,9 +135,9 @@ function Workspace({ access }: { access: Access }) {
     return <BankResult value={result.disclosure} close={() => update(undefined)} />;
   const pending = result?.kind === "unknown";
   const active = selection?.place ?? (pending ? undefined : routes[0]);
-  function visit(place: Place, target = "") {
+  function visit(place: Place, target = "", origin?: Origin) {
     if (!pending) update(undefined);
-    select({ place, target });
+    select({ place, target, origin });
   }
   return (
     <div className="ops-width ops-layout">
@@ -212,6 +218,7 @@ function Workspace({ access }: { access: Access }) {
                   active={active}
                   submit={run}
                   target={selection?.target ?? ""}
+                  origin={selection?.origin}
                   routes={routes}
                   visit={visit}
                 />
@@ -229,6 +236,7 @@ function Page({
   active,
   submit,
   target,
+  origin,
   routes,
   visit,
 }: {
@@ -237,10 +245,12 @@ function Page({
   submit: (command: Command, id: string) => void;
   target: string;
   routes: Place[];
-  visit: (place: Place, target?: string) => void;
+  origin: Origin | undefined;
+  visit: (place: Place, target?: string, origin?: Origin) => void;
 }) {
   const id = pageId(active);
   const info = pages[id];
+  const open = openTool(routes, visit);
   return (
     <>
       <div className="ops-title ops-intro">
@@ -249,14 +259,29 @@ function Page({
         <p>{info.guide}</p>
       </div>
       {info.group === "funds" && <p className="ops-effect">只登记已发生的收付，提交后不会转钱。</p>}
+      {origin && (
+        <aside className="live-read ops-notice">
+          <span>
+            来自{pages[origin.via].label}　{origin.label}
+          </span>
+          <button
+            className="ops-secondary"
+            type="button"
+            onClick={() => open(origin.via, origin.returnTarget)}
+          >
+            返回{pages[origin.via].label}
+          </button>
+        </aside>
+      )}
       <Workbench
-        key={JSON.stringify([id, target])}
+        key={JSON.stringify([id, target, origin])}
         active={active}
         desk={{
           access,
           target,
           submit,
-          open: openTool(routes, visit),
+          origin,
+          open,
         }}
       />
     </>

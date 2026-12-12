@@ -29,8 +29,14 @@ for (const width of widths) {
       authorizationVersion: "4",
       csrf: "A".repeat(43),
       expiresAt: new Date(Date.now() + 600000).toISOString(),
-      grants: policyGrants,
-      tradingLead: false,
+      grants: [
+        "RULE_MANAGE",
+        "OPS_CONTEXT",
+        "OPS_ALL_PARTIES",
+        "OPS_ALL_ACCOUNTS",
+        ...policyGrants,
+      ],
+      tradingLead: true,
       accounts: issuer,
     };
     const writes: string[] = [];
@@ -53,6 +59,15 @@ for (const width of widths) {
       const path = url.pathname.slice(7);
       if (request.method() === "GET") {
         if (path === "/session") return route.fulfill({ json: profile });
+        if (path === "/context" && !url.search)
+          return route.fulfill({
+            json: {
+              entity: profile.organization,
+              zone: "UTC",
+              asOf: "2026-12-12T13:00:00.000Z",
+              revision: "8",
+            },
+          });
         if (path === "/catalogue") {
           const section = url.searchParams.get("section");
           if (section === "parties") return route.fulfill({ json: configuration(rating, near) });

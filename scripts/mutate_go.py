@@ -420,3 +420,44 @@ if __name__ == "__main__":
         ("internal/adapters/postgres", "ops.go", 'row.AuthRevision != s.Revision || !s.Has("OPS_CONTEXT")', '!s.Has("OPS_CONTEXT")', "TestRegistryConsoleApply"),
     ]:
         detect(*case)
+
+    for old, new in [
+        ("v.VerifiedUS < v.UntilUS", "v.VerifiedUS <= v.UntilUS"),
+        ("v.VerifiedUS >= v.CapturedUS", "v.VerifiedUS >= 0"),
+        ("err == nil && len(v.Fingerprint) == 64", "err == nil"),
+    ]:
+        detect("internal/app/policyboard", "model.go", old, new, "TestResumeReference")
+    for case in [
+        ('internal/app/policyboard', 'command.go', 'x.OldValue == x.Value', 'false', 'TestCommandIdentity'),
+        ('internal/app/policyboard', 'command.go', 'entity, p.action, c', 'entity, p.action, c.CommandID()', 'TestCommandIdentity'),
+        ('internal/app/policyboard', 'profile.go', 'us < r.UntilUS', 'us <= r.UntilUS', 'TestSigningChecks'),
+        ('internal/app/policyboard', 'profile.go', '!r.Blocked', 'true', 'TestSigningChecks'),
+        ('internal/app/policyboard', 'profile.go', 'fee.Sign() == 0', 'true', 'TestSignedBookPrice'),
+        ('internal/domain/orders', 'policy.go', 'len(p.Tiers) > 4', 'len(p.Tiers) > 5', 'TestLadderConversion'),
+        ('internal/domain/orders', 'policy.go', 'qty.Cmp(last) <= 0', 'qty.Cmp(last) < 0', 'TestLadderConversion'),
+        ('internal/domain/orders', 'policy.go', 'cash.Cmp(cap) <= 0', 'cash.Cmp(cap) >= 0', 'TestLadderConversion'),
+        ('internal/app/policyboard', 'profile.go', 'l.Quantity.Mul(factor)', 'l.Quantity.Mul(one)', 'TestSignedBookPrice'),
+        ('internal/app/policyboard', 'profile.go', 'time.UnixMicro(r.UntilUS).UTC()', 'time.UnixMicro(r.UntilUS+1).UTC()', 'TestSignedBookPrice'),
+        ('internal/domain/risk', 'decision.go', 'err == nil && !fallback', 'err == nil || fallback', 'TestExplicitRiskApproval'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!s.TradingLead ||', 'false ||', 'TestBoardSwitchAccess'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!s.CanWrite(x.ResourceID)', 'false', 'TestBoardWriteVersionAndPrivileges'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!legacy && x.OldValue != v.Value', 'false', 'TestBoardWriteVersionAndPrivileges'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!slices.Contains(v.Options, x.Value)', 'false', 'TestBoardWriteVersionAndPrivileges'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!b.bound(s)', 's.ExternalID==""', 'TestBoardSignedImport'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'state.ChangedAt.UnixMicro() >= until', 'state.ChangedAt.UnixMicro() > until', 'TestBoardSwitchAccess'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!b.ladder(p, item.Symbol, value)', 'false', 'TestBoardTradingEdits'),
+        ('internal/adapters/postgres', 'policy_runtime.go', 'src.Revision != x.Revision', 'false', 'TestBoardDispatchFilter'),
+        ('internal/adapters/postgres', 'policy_runtime.go', 'src.FeeBasis != string(x.FeeBasis)', 'false', 'TestBoardDispatchFilter'),
+        ('internal/adapters/postgres', 'policy_runtime.go', 'src.FeePerBase != r.FeePerBase.String()', 'false', 'TestBoardFXFeeAndBinding'),
+        ('internal/adapters/postgres', 'ops_catalogue.go', 'if o.Managed {', 'if false {', 'TestBoardLegacyUsesNewGate'),
+        ('internal/adapters/postgres', 'policy_frame.go', 'if c.Last != key', 'if false', 'TestBoardProjection'),
+        ('internal/domain/orders', 'policy.go', '!pricing.SpreadFits(*basis, prev.ExtraBPS)', 'false && !pricing.SpreadFits(*basis, prev.ExtraBPS)', 'TestTradingSpreadBound'),
+        ('internal/app/checkup', 'products.go', 'pricing.SpreadFits(base, extra)', 'pricing.SpreadFits(base, extra) || true', 'TestInspectionQuoteTerms'),
+        ('internal/app/checkup', 'check.go', 'c.in.AsOf.Sub(at) > 24*time.Hour', 'c.in.AsOf.Sub(at) >= 24*time.Hour', 'TestSeverityAndGuides'),
+        ('internal/app/checkup', 'check.go', 'c.out.Complete = c.out.Red == 0', 'c.out.Complete = c.out.Yellow == 0', 'TestSeverityAndGuides'),
+        ('internal/adapters/postgres', 'ops_board.go', 'revision != s.Revision', 'false', 'TestBoardReceiptRevocation'),
+        ('internal/adapters/postgres', 'ops_board.go', 's.CanWrite(resource)', 'true', 'TestBoardReceiptRevocation'),
+        ('internal/domain/identity', 'identity.go', 'slices.Contains(p.Grants, string(Halt))', 'true', 'TestSwitchGrantsIndependent'),
+        ('internal/adapters/postgres', 'policy_frame.go', 'used+n > 56<<10', 'used+n > 128<<10', 'TestBoardEncodedPageSize'),
+    ]:
+        detect(*case)

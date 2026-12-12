@@ -49,6 +49,7 @@ type Facts struct {
 	tx      pgx.Tx
 	q       *db.Queries
 	failure error
+	profile string
 }
 
 // WithinFacts only returns nil after COMMIT, including deferred SQL checks.

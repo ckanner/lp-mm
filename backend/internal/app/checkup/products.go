@@ -1,0 +1,148 @@
+package checkup
+
+import (
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
+	"strings"
+
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+)
+
+type productKey struct{ party, pair string }
+
+func (c *inspection) products() {
+	policies := map[productKey][]Policy{}
+	for _, p := range c.in.Policies {
+		k := productKey{p.Party, p.Pair}
+		policies[k] = append(policies[k], p)
+	}
+	active := false
+	for _, p := range c.in.Products {
+		if !p.Enabled {
+			continue
+		}
+		active = true
+		list := policies[productKey{p.Party, p.Pair}]
+		if len(list) == 0 {
+			list = []Policy{{}}
+		}
+		base, quote, _ := strings.Cut(p.Pair, "/")
+		at := Location{Party: p.Party, Pair: p.Pair, Section: "pairs"}
+		if p.Settlement == "" || base != p.Settlement && p.Spot != base+"/"+p.Settlement ||
+			base == p.Settlement && p.Spot != "" || !fxMatches(quote, p.Settlement, p.FX) {
+			c.add("NO_ROUTE", "产品缺少必要腿或存在无法匹配的币种", at)
+		}
+		if quote != p.Settlement {
+			rate, e := amount.ParsePositive(p.Rate, amount.MaxScale)
+			anchor, err := amount.ParsePositive(c.in.Profile.AnchorRate, amount.MaxScale)
+			if !p.PermitAnchor || e != nil || err == nil && rate.Cmp(anchor) != 0 {
+				c.add("ANCHOR_RATE", "本币对的锚定授权、汇率或版本不匹配", at)
+			}
+		}
+		for _, policy := range list {
+			at.Subject = policy.Subject
+			c.checkPolicy(at, p, policy)
+		}
+	}
+	if !active {
+		c.add("NO_ROUTE", "当前没有可检查的启用产品", Location{Section: "pairs"})
+	}
+}
+
+func fxMatches(quote, settlement, fx string) bool {
+	switch quote {
+	case settlement, "USD":
+		return fx == ""
+	case "EUR", "GBP", "AUD":
+		return fx == quote+"/USD"
+	case "JPY", "CAD", "CHF", "HKD", "SGD":
+		return fx == "USD/"+quote
+	}
+	return false
+}
+
+func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
+	if ceilings := c.in.Profile.Ceilings; ceilings != nil {
+		rule := orders.Policy{Tiers: policy.Tiers, Valuation: policy.Valuation}
+		if !rule.WithinSingle(p.Pair, ceilings[p.Pair], c.in.Single, c.in.Currency, c.in.AsOf) {
+			where := loc
+			where.Section = "prices"
+			c.add("TIER_LIMIT", "估值上限、换算时点或数量档不符合单笔限额", where)
+		}
+	}
+	basis := p.Spot
+	if basis == "" {
+		basis = p.FX
+	}
+	priced := false
+	invalidBasis := false
+	foundBasis := false
+	for _, pair := range []string{p.Spot, p.FX} {
+		if pair == "" {
+			continue
+		}
+		c.limit(pair)
+		available := false
+		for _, r := range policy.Routes {
+			if r.Disabled || r.Pair != pair {
+				continue
+			}
+			v := c.venues[r.Venue]
+			k := market.Source{Venue: r.Venue, Pair: pair}
+			source := c.sources[k]
+			if !v.Enabled || !source.Enabled || !source.Available {
+				continue
+			}
+			x, ok := c.accounts[r.Venue]
+			if !ok || !x.matches(r, pair == p.Spot) {
+				if ok && x.bound() {
+					c.binding(x, pair)
+				}
+				continue
+			}
+			available = true
+			if pair == basis {
+				foundBasis = true
+				if spread(policy, r.Venue) {
+					priced = true
+				} else if _, set := policy.CustomerBPS[r.Venue]; set || policy.PairBPS != "" || policy.GlobalBPS != "" {
+					invalidBasis = true
+					at := loc
+					at.Section, at.Venue = "prices", r.Venue
+					c.add("MISSING_SPREAD", "当前点差与末档加点合计必须小于 10000 bps", at)
+				}
+			}
+		}
+		if !available {
+			at := loc
+			at.Instrument = pair
+			c.add("NO_ROUTE", "该腿没有启用、可用且匹配账户的场所", at)
+		}
+	}
+	if !foundBasis {
+		priced = spread(policy, "")
+	}
+	if !priced && !invalidBasis {
+		loc.Section = "prices"
+		c.add("MISSING_SPREAD", "客户场所、币对和全局点差均无可用值", loc)
+	}
+}
+func spread(policy Policy, venue string) bool {
+	if b, ok := policy.CustomerBPS[venue]; venue != "" && ok {
+		return totalBelowLimit(b, policy.Tiers)
+	}
+	if policy.PairBPS != "" {
+		return totalBelowLimit(policy.PairBPS, policy.Tiers)
+	}
+	return totalBelowLimit(policy.GlobalBPS, policy.Tiers)
+}
+
+func totalBelowLimit(value string, tiers []orders.Tier) bool {
+	if len(tiers) == 0 {
+		return validRate(value, true)
+	}
+	base, e := amount.Parse(value, amount.MaxScale)
+	extra, err := amount.Parse(tiers[len(tiers)-1].ExtraBPS, amount.MaxScale)
+	return e == nil && err == nil && pricing.SpreadFits(base, extra)
+}

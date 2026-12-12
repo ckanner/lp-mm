@@ -17,6 +17,7 @@ import (
 )
 
 type opResource struct {
+	Managed                                                               bool
 	Latest                                                                *ops.Audit `json:"latest_audit"`
 	ResourceID                                                            string     `json:"resource_id"`
 	Party, Subject, Section, Kind, Symbol, Raw, Unit, Mode, Used, Account string
@@ -64,7 +65,7 @@ func (o opResource) view(s ops.Operator) ops.Resource {
 	case "CREDIT_LIMIT", "SINGLE_LIMIT", "DAILY_LIMIT", "DEPOSIT_LIMIT":
 		r.Scale, _ = amount.FiatScale(o.Unit)
 	}
-	if o.Kind == "POSITION" || o.Kind == "DEPOSIT_LIMIT" {
+	if o.Kind == "POSITION" || o.Kind == "DEPOSIT_LIMIT" || o.Managed && (!s.Has("RULE_MANAGE") || !canReadBoard(s)) {
 		r.Editable = false
 	}
 	if !r.Editable {
@@ -166,6 +167,14 @@ func (f *Facts) opChange(ctx context.Context, s ops.Operator, x ops.Change) (opR
 	var o opResource
 	if json.Unmarshal(raw, &o) != nil || o.ResourceID != x.ResourceID {
 		return opResult{}, ErrInvalid
+	}
+	if o.Managed {
+		r, e := f.ApplyLegacyPolicy(ctx, s, x)
+		if e != nil {
+			return opResult{}, e
+		}
+		audit := ops.Audit{Section: r.Section, ResourceID: r.ResourceID, Kind: o.Kind, OldValue: r.OldValue, NewValue: r.NewValue, Currency: r.Currency, Version: r.Version}
+		return opResult{party: r.Party, subject: r.Subject, account: r.AccountKey, global: r.Global, Receipt: ops.Receipt{Audit: &audit}}, nil
 	}
 	view := o.view(s)
 	if !o.visible(s) || !view.Editable {

@@ -89,6 +89,13 @@ func scalar(d amount.Decimal, scale int, zero bool) bool {
 	_, err := amount.Parse(fixed, scale)
 	return err == nil && (zero || d.Sign() > 0)
 }
+
+// SpreadFits applies the same upper bound at configuration, inspection
+// and quotation. The last tier has the highest validated adjustment.
+func SpreadFits(base, adjustment amount.Decimal) bool {
+	return scalar(base, 18, true) && scalar(adjustment, 18, true) && new(big.Rat).Add(rat(base), rat(adjustment)).Cmp(big.NewRat(10000, 1)) < 0
+}
+
 func (r Rules) basis(venue string) (amount.Decimal, string) {
 	if b, ok := r.CustomerBPS[venue]; ok && venue != "" {
 		return b, CustomerVenue
@@ -164,7 +171,7 @@ func (e *engine) prepare(books []market.Snapshot, now time.Time) error {
 			if scope == "" {
 				continue
 			}
-			if !scalar(base, 18, true) || new(big.Rat).Add(rat(base), rat(prev.ExtraBPS)).Cmp(big.NewRat(10000, 1)) >= 0 {
+			if !SpreadFits(base, prev.ExtraBPS) {
 				return ErrInvalid
 			}
 			e.routes = append(e.routes, route{spot: a, fx: b, base: base, scope: scope, rank: name + "|" + fxName})

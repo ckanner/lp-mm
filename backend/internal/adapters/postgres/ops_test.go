@@ -55,6 +55,7 @@ func (opUser) CommandID() string              { return "op" }
 func (x opUser) UserAction() (string, string) { return x.Party, "updated" }
 func TestOpsGuards(t *testing.T) {
 	s := opAdmin()
+	s.Grants = append(s.Grants, "OPS_CONTEXT", "RULE_MANAGE")
 	for _, x := range []ops.Command{opUnknown{}, opUser{}, opUser{Party: "client", Extra: make(chan int)}, ops.Change{}, ops.CashEvent{OperationID: "op", Reason: "line\nbreak"}, ops.Allocation{OperationID: "!", Reason: "ok"}} {
 		opFail(t, nil, opWrite(t, s, x), "INVALID_CONFIG")
 	}

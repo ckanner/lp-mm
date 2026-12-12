@@ -1,0 +1,321 @@
+{
+  "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+  "settingsRevision": "12",
+  "asOf": "2026-12-12T15:00:00.000001Z",
+  "complete": false,
+  "red": 7,
+  "yellow": 5,
+  "items": [
+    {
+      "id": "C-abc7fbf1751b5dea879d2dc5a2b0e81d",
+      "severity": "RED",
+      "code": "ACCOUNT_BINDING",
+      "description": "外部账户缺少有效的同主体、同用途账本绑定",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "externals",
+      "resourceId": "orphan"
+    },
+    {
+      "id": "C-c997a3d38e263f763f83987acb74d0a2",
+      "severity": "RED",
+      "code": "ANCHOR_RATE",
+      "description": "缺少本版经核准的锚定汇率",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "settings",
+      "resourceId": "",
+      "currency": "USDT"
+    },
+    {
+      "id": "C-00219ffedc6c2ef1099c1db8a9738208",
+      "severity": "RED",
+      "code": "FIAT_BANK",
+      "description": "缺少同币种的有效收付款银行户",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "externals",
+      "resourceId": "",
+      "currency": "EUR"
+    },
+    {
+      "id": "C-dcacf029218cd257ce35bdda1a51eea1",
+      "severity": "RED",
+      "code": "MISSING_SPREAD",
+      "description": "客户场所、币对和全局点差均无可用值",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "prices",
+      "resourceId": "",
+      "party": "client",
+      "subject": "customer",
+      "pair": "BTC/EUR"
+    },
+    {
+      "id": "C-b7f2dfda173df0a87d89b83c179c131b",
+      "severity": "RED",
+      "code": "NO_ROUTE",
+      "description": "该腿没有启用、可用且匹配账户的场所",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "pairs",
+      "resourceId": "",
+      "party": "client",
+      "subject": "customer",
+      "pair": "BTC/EUR",
+      "instrument": "EUR/USD"
+    },
+    {
+      "id": "C-8c2d0816916b0bbda33e7a8934126578",
+      "severity": "RED",
+      "code": "POSITION_LIMIT",
+      "description": "双向持仓上限缺失、无效或小于持仓带",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "risk",
+      "resourceId": "",
+      "instrument": "BTC/USDT"
+    },
+    {
+      "id": "C-27173c5ddd8918fd05d8f287daaaafd8",
+      "severity": "RED",
+      "code": "VENUE_FEE",
+      "description": "场所费率缺失或无效",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "settings",
+      "resourceId": "",
+      "venue": "spot",
+      "instrument": "BTC/USDT"
+    },
+    {
+      "id": "C-b8a09b0bc3f68a2b6071a493603c47f8",
+      "severity": "YELLOW",
+      "code": "CUSTOMER_LIMIT",
+      "description": "客户未配置有效限额",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "parties",
+      "resourceId": "",
+      "party": "client"
+    },
+    {
+      "id": "C-c86c90dea49a74aff7d99b66e8cc8d29",
+      "severity": "YELLOW",
+      "code": "DEPEG_THRESHOLD",
+      "description": "USDT 脱锚上下界缺失或无效",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "settings",
+      "resourceId": "",
+      "currency": "USDT"
+    },
+    {
+      "id": "C-97cd2cbae90ca534249d3e9d7faf232c",
+      "severity": "YELLOW",
+      "code": "NO_RECIPIENT",
+      "description": "客户没有启用的收款白名单",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "recipients",
+      "resourceId": "",
+      "party": "client"
+    },
+    {
+      "id": "C-27e3762ae3946d10d5fd819b0a3d4216",
+      "severity": "YELLOW",
+      "code": "POSITION_BAND",
+      "description": "持仓带缺失的方向按 0 核对",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "risk",
+      "resourceId": "",
+      "instrument": "EUR/USD"
+    },
+    {
+      "id": "C-925649f7bf338534dd52ef377a6aa364",
+      "severity": "YELLOW",
+      "code": "STALE_SPEC",
+      "description": "场所规格超过一天未刷新或核验时点无效",
+      "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
+      "asOf": "2026-12-12T15:00:00.000001Z",
+      "section": "settings",
+      "resourceId": "",
+      "venue": "spot",
+      "instrument": "BTC/USDT"
+    }
+  ],
+  "nextCursor": "",
+  "guides": [
+    {
+      "id": "VENUE",
+      "title": "新增场所",
+      "steps": [
+        {
+          "section": "dictionaries",
+          "label": "登记场所和币种"
+        },
+        {
+          "section": "externals",
+          "label": "登记接单户并核对账本绑定"
+        },
+        {
+          "section": "settings",
+          "label": "核对场所规格、交易时段和费率"
+        },
+        {
+          "section": "pairs",
+          "label": "匹配币对和对冲腿"
+        },
+        {
+          "section": "checkup",
+          "label": "重新体检，逐项核对红项"
+        },
+        {
+          "section": "settings",
+          "label": "完成开通核对后再启用"
+        }
+      ]
+    },
+    {
+      "id": "BANK",
+      "title": "新增银行账户",
+      "steps": [
+        {
+          "section": "dictionaries",
+          "label": "登记银行通道和法币"
+        },
+        {
+          "section": "externals",
+          "label": "登记银行账户"
+        },
+        {
+          "section": "accounts",
+          "label": "核对收付款账本和币种"
+        },
+        {
+          "section": "recipients",
+          "label": "核对自有转出目标"
+        },
+        {
+          "section": "checkup",
+          "label": "重新体检，逐项核对红项"
+        },
+        {
+          "section": "settings",
+          "label": "完成开通核对后再启用"
+        }
+      ]
+    },
+    {
+      "id": "FIAT",
+      "title": "新开法币",
+      "steps": [
+        {
+          "section": "dictionaries",
+          "label": "启用法币编码"
+        },
+        {
+          "section": "externals",
+          "label": "登记同币种收付款银行户"
+        },
+        {
+          "section": "pairs",
+          "label": "配置币对和兑换腿"
+        },
+        {
+          "section": "prices",
+          "label": "设置点差"
+        },
+        {
+          "section": "parties",
+          "label": "核对客户限额"
+        },
+        {
+          "section": "risk",
+          "label": "配置外汇持仓带和上限"
+        },
+        {
+          "section": "checkup",
+          "label": "重新体检，逐项核对红项"
+        },
+        {
+          "section": "settings",
+          "label": "完成 PAIR-07 核对后再启用法币"
+        }
+      ]
+    },
+    {
+      "id": "PAIR",
+      "title": "新增币对",
+      "steps": [
+        {
+          "section": "dictionaries",
+          "label": "核对币种和场所"
+        },
+        {
+          "section": "externals",
+          "label": "确认对应的场所和银行账户"
+        },
+        {
+          "section": "pairs",
+          "label": "定义币对、定价腿和执行腿"
+        },
+        {
+          "section": "prices",
+          "label": "配置有效点差和档位"
+        },
+        {
+          "section": "risk",
+          "label": "配置双向持仓带及上限"
+        },
+        {
+          "section": "checkup",
+          "label": "重新体检，逐项核对红项"
+        },
+        {
+          "section": "settings",
+          "label": "完成开通核对后再启用"
+        }
+      ]
+    },
+    {
+      "id": "CUSTOMER",
+      "title": "新增客户",
+      "steps": [
+        {
+          "section": "dictionaries",
+          "label": "核对法人和币种"
+        },
+        {
+          "section": "externals",
+          "label": "核对收付款通道及账户"
+        },
+        {
+          "section": "parties",
+          "label": "开通客户并配置限额"
+        },
+        {
+          "section": "accounts",
+          "label": "核对往来和待分配账本"
+        },
+        {
+          "section": "recipients",
+          "label": "登记客户收款白名单"
+        },
+        {
+          "section": "prices",
+          "label": "核对客户币对及点差"
+        },
+        {
+          "section": "checkup",
+          "label": "重新体检，逐项核对红项"
+        },
+        {
+          "section": "settings",
+          "label": "完成开通核对后再启用"
+        }
+      ]
+    }
+  ]
+}

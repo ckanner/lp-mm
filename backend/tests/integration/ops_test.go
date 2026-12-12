@@ -94,7 +94,7 @@ func TestOpsCatalogue(t *testing.T) {
 	}
 	c := ops.Change{OperationID: "limits", ResourceID: id, ExpectedVersion: "1", Value: "1234.50", Reason: "line change"}
 	opsDo(t, d, s, c, "FORBIDDEN")
-	s.Grants = append(s.Grants, id)
+	s.Grants = append(s.Grants, id, "OPS_CONTEXT", "RULE_MANAGE")
 	misgranted := s
 	misgranted.TradingLead = false
 	opsDo(t, d, misgranted, c, "FORBIDDEN")
@@ -252,7 +252,7 @@ func TestOpsIntentKey(t *testing.T) {
 		s := opsAdmin()
 		limit := ops.ResourceID("issuer", "CREDIT_LIMIT", "client", "", "")
 		pricing := ops.ResourceID("issuer", "PAIR_BPS", "client", "client", "BTC/USDT")
-		s.Grants = append(s.Grants, limit, pricing)
+		s.Grants = append(s.Grants, limit, pricing, "OPS_CONTEXT", "RULE_MANAGE")
 		other := s
 		other.Actor = "other"
 		a := ops.Change{OperationID: "org-key", ResourceID: limit, ExpectedVersion: "1", Value: "1234.50", Reason: "update"}

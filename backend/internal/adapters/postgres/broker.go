@@ -195,6 +195,9 @@ func (s *Store) AcquireBroker(ctx context.Context, x broker.Session, r broker.Re
 		if err != nil {
 			return err
 		}
+		if !guardBroker(f.profile, x, &r, &b, at) {
+			return venue.ErrUnavailable
+		}
 		in := r.Risk
 		in.Position, in.Pending, in.At = p, pending, time.UnixMicro(at).UTC()
 		in.Bid, _ = b.Bids[0].Price.Sub(r.FeePerBase)

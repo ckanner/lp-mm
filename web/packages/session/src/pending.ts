@@ -3,6 +3,7 @@ import type { Access } from "./identity";
 
 const pages = [
   "halt",
+  "rules",
   "settings",
   "parties",
   "users",

@@ -147,8 +147,10 @@ func (p Profile) Authorize(site Surface, r Access) (string, error) {
 		ok = (p.Role == Trader || p.Role == Customer) && target != ""
 	case Manual:
 		ok = p.Role == Trader && target != ""
-	case Halt, Desk:
+	case Desk:
 		ok = p.Role == Trader
+	case Halt:
+		ok = p.Role == Trader || p.Role == Operator && p.TradingLead && slices.Contains(p.Grants, string(Halt))
 	case OpsView:
 		ok = site == Operations
 	case Configure:

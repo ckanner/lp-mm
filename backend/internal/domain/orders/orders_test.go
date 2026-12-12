@@ -245,3 +245,44 @@ func TestProjectedRisk(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestTradingSpreadBound(t *testing.T) {
+	g, _ := example(t)
+	p := g.Policy
+	p.GlobalBPS = "9990"
+	check := func(valid bool) {
+		t.Helper()
+		if _, e := p.Rules(g.Plan.Key, 1); (e == nil) != valid {
+			t.Fatal(p, e)
+		}
+	}
+	check(true)
+	delete(p.CustomerBPS, "A")
+	check(false)
+	p.PairBPS = "9989.999999999999999999"
+	check(true)
+	p.CustomerBPS["A"] = "9990"
+	check(false)
+	p.Routes[0].Disabled = true
+	check(true)
+}
+
+func TestLadderConversion(t *testing.T) {
+	g, _ := example(t)
+	p := g.Policy
+	ok := func() bool { return p.WithinSingle("BTC/USDT", "100", "200", "USD", g.At) }
+	if !ok() || p.WithinSingle("BTC/USDT", "0", "200", "USD", g.At) || p.WithinSingle("BTC/USDT", "100", "199.99", "USD", g.At) {
+		t.Fatal("invalid conversion")
+	}
+	p.Valuation.UntilUS = g.At.UnixMicro()
+	if ok() {
+		t.Fatal("expired conversion")
+	}
+	p.Valuation.UntilUS = g.At.Add(time.Hour).UnixMicro()
+	for _, tiers := range [][]Tier{nil, {{"2", "0"}, {"2", "0"}}, {{"0.1", "0"}, {"0.2", "0"}, {"0.3", "0"}, {"0.4", "0"}, {"0.5", "0"}}} {
+		p.Tiers = tiers
+		if ok() {
+			t.Fatal(tiers)
+		}
+	}
+}

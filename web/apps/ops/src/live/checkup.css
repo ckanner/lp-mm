@@ -1,0 +1,110 @@
+.check-head {
+  padding: 16px;
+  background: #f1f6fa;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.check-head strong {
+  color: #a62b26;
+  margin-right: 20px;
+}
+.check-head strong[data-ready="true"] {
+  color: var(--action);
+}
+.check-head p {
+  margin: 6px 0 0;
+}
+.check-version {
+  font-size: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.check-version summary {
+  width: fit-content;
+  padding-block: 12px;
+  cursor: pointer;
+  color: var(--action);
+}
+.check-options {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin: 8px 0 12px;
+}
+.check-options button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 15px;
+}
+.check-options button:is(:hover, [aria-pressed="true"]) {
+  color: var(--action);
+  background: var(--wash);
+  border-color: var(--action);
+}
+.check-results {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  font-size: 15px;
+}
+.check-results li {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.check-results li > span {
+  color: var(--action);
+  background: var(--wash);
+  border-radius: 5px;
+  padding: 5px 8px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.check-results [data-tone="RED"] {
+  color: #982a22;
+  background: #ffebe9;
+}
+.check-results [data-tone="YELLOW"] {
+  color: #774100;
+  background: #fff0c6;
+}
+.check-results p {
+  color: var(--text);
+  margin: 3px 0;
+  font-size: 14px;
+}
+.check-results small {
+  color: var(--text);
+  font-family: monospace;
+}
+@media (max-width: 700px) {
+  .check-results li {
+    grid-template-columns: 48px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 10px;
+  }
+  .check-results button {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .check-options button {
+    padding-inline: 12px;
+  }
+}

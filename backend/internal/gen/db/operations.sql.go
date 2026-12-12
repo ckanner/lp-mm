@@ -95,7 +95,7 @@ const listResources = `-- name: ListResources :one
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS now_us,
  coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.resource_id),'[]'::jsonb)::jsonb AS resources
 FROM (
- SELECT r.entity_id, r.party, r.subject, r.section, r.kind, r.symbol, r.version, r.raw, r.unit, r.mode, r.used, r.policy, r.enabled, r.resource_id, r.choices, r.route, r.account,(SELECT log.receipt->'audit' FROM ops_commands c JOIN ops_receipts log
+ SELECT r.entity_id, r.party, r.subject, r.section, r.kind, r.symbol, r.version, r.raw, r.unit, r.mode, r.used, r.policy, r.enabled, r.resource_id, r.choices, r.route, r.account, to_regclass('ops_policy_versions') IS NOT NULL AS managed,(SELECT log.receipt->'audit' FROM ops_commands c JOIN ops_receipts log
    ON c.entity_id=log.entity_id AND c.id=log.command_id WHERE c.entity_id=r.entity_id AND c.action=r.resource_id
    ORDER BY c.id DESC LIMIT 1) AS latest_audit
  FROM ops_resources r WHERE r.entity_id=$1::text AND r.section=$2::text
@@ -138,7 +138,7 @@ func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) (L
 }
 
 const operationResource = `-- name: OperationResource :one
-SELECT to_jsonb(r)::jsonb AS resource FROM ops_resources r WHERE r.entity_id=$1 AND r.resource_id=$2::text
+SELECT (to_jsonb(r)||jsonb_build_object('managed',to_regclass('ops_policy_versions') IS NOT NULL))::jsonb AS resource FROM ops_resources r WHERE r.entity_id=$1 AND r.resource_id=$2::text
 `
 
 type OperationResourceParams struct {
@@ -146,6 +146,7 @@ type OperationResourceParams struct {
 	ResourceID string
 }
 
+// Only archived schemas preceding BG05 lack the signed policy tables.
 func (q *Queries) OperationResource(ctx context.Context, arg OperationResourceParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, operationResource, arg.EntityID, arg.ResourceID)
 	var resource []byte

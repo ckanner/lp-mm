@@ -31,10 +31,12 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 )
 
 // Use a private, one-use root, and pin the leaf separately in Chromium.
@@ -81,9 +83,9 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 	users := map[id.Role]any{}
 	for _, p := range profiles {
 		if p.Surface() == id.Operations {
-			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ")
+			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ", "CHECKS_READ")
 			if p.Role == id.Operator {
-				p.Grants = append(p.Grants, "STAFF_ADMIN", "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE")
+				p.Grants = append(p.Grants, "STAFF_ADMIN", "RULE_MANAGE", "HALT", "RESUME_RISK", "RESUME_SENDING", ops.ResourceID("issuer", "SHORT_BAND", "", "", "BTC/USDT"), "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE")
 			}
 		}
 		f := authFixture{database: d, request: id.Request{Surface: id.Operations, Organization: "issuer", RequestID: rand.Text(), Address: "127.0.0.1"}}
@@ -137,14 +139,12 @@ func connectedDirectory(t *testing.T, d *database) *postgres.Store {
 	k, e := registry.NewProtector("fixture", key)
 	clear(key)
 	requireOK(t, e)
-	s := opsAdmin()
-	s.Grants = append(s.Grants, "REGISTRY_READ", "BENEFICIARY_READ", "ACCOUNT_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE", "EXTERNAL_MANAGE", "DICTIONARY_MANAGE")
-	b := registryBench{database: d, op: s, key: k}
-	for _, v := range [][3]string{{"ENTITY", "issuer", ""}, {"CHANNEL", "wire", "BANK"}, {"CHANNEL", "BITCOIN", "CHAIN"}, {"CURRENCY", "BTC", ""}, {"CURRENCY", "USD", ""}, {"CURRENCY", "EUR", ""}} {
+	b := enrollBoard(t, d, orders.Scope{}, k, "")
+	for _, v := range [][3]string{{"CHANNEL", "BITCOIN", "CHAIN"}, {"CURRENCY", "EUR", ""}} {
 		b.save(t, registry.DictionaryChange{Edit: regEdit("code-" + v[1]), Kind: v[0], Code: v[1], Name: v[1], ChannelType: v[2]})
 	}
 	b.save(t, regBank())
-	b.save(t, regTarget())
+	requireOK(t, b.importPolicy(t, b.approval))
 	return connectedProtected(t, d, k)
 }
 func connectedProtected(t *testing.T, d *database, k *registry.Protector) *postgres.Store {
@@ -313,7 +313,7 @@ func TestConnectedDesk(t *testing.T) {
 	// Exercise the exact combined migration set, not a subset per feature.
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
-	if len(paths) < 24 || filepath.Base(paths[0]) != "00001_facts.sql" {
+	if len(paths) < 30 || filepath.Base(paths[0]) != "00001_facts.sql" {
 		t.Fatal("migration set incomplete")
 	}
 	for _, p := range paths[1:] {
@@ -371,5 +371,7 @@ func TestConnectedDesk(t *testing.T) {
  AND (SELECT count(*) FROM execution_controls WHERE halted)=1
  AND (SELECT enabled AND revision=2 FROM access_users WHERE principal='assistant1')
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='STAFF_ADMIN')
+ AND (SELECT count(*)=1 FROM ops_commands WHERE action='RULE_MANAGE')
+ AND EXISTS(SELECT FROM ops_policy_versions WHERE revision=3 AND profile#>>'{Limits,0,ShortBand}'='0.1')
  AND (SELECT count(*) FROM execution_acks WHERE node_id='spot-1')=1`)
 }

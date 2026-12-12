@@ -153,7 +153,7 @@ nextRoute:
 	return offers, nil
 }
 
-func (f *Facts) hedgeInputs(ctx context.Context, r HedgeRequest, p risk.Position, excluding int64, check func(risk.Decision, []hedge.Offer) bool) (risk.Decision, error) {
+func (f *Facts) hedgeInputs(ctx context.Context, r *HedgeRequest, p risk.Position, excluding int64, check func(risk.Decision, []hedge.Offer) bool) (risk.Decision, error) {
 	var zero risk.Decision
 	pending, err := f.pendingHedges(ctx, p.Key, excluding)
 	if err != nil {
@@ -168,6 +168,10 @@ func (f *Facts) hedgeInputs(ctx context.Context, r HedgeRequest, p risk.Position
 		return zero, err
 	}
 	offers, err := f.offers(ctx, p.Key, routes, us, excluding)
+	if err != nil {
+		return zero, err
+	}
+	offers, err = guardOffers(f.profile, r, offers, us)
 	if err != nil {
 		return zero, err
 	}
@@ -215,7 +219,7 @@ func (f *Facts) ReserveHedge(ctx context.Context, r HedgeRequest) (HedgeResult, 
 			return replay(id, err)
 		}
 		var plan hedge.Plan
-		d, err := f.hedgeInputs(ctx, r, p, 0, func(d risk.Decision, offers []hedge.Offer) bool {
+		d, err := f.hedgeInputs(ctx, &r, p, 0, func(d risk.Decision, offers []hedge.Offer) bool {
 			candidate, err := hedge.Pick(i, d, r.Risk.Config.Minimum, offers)
 			plan = candidate
 			return err == nil

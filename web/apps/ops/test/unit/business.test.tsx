@@ -9,7 +9,7 @@ import { monitoring } from "../../src/live/monitoring";
 import { destination, groups, menu, navigation, openTool, pageId } from "../../src/live/navigation";
 import Operations from "../../src/live/Operations";
 import { Queue } from "../../src/live/Remote";
-import { all, operator, reply } from "../operator";
+import { all, operator, reply, supervisor } from "../operator";
 
 const context = {
   entity: "ORG1",
@@ -235,7 +235,7 @@ test("对账和穿透的原批次按当时日切显示，历史时区不依赖�
 });
 
 test("未决普通操作可浏览授权记录，确认表单全部锁定，只查原申请", async () => {
-  const client = operator({ grants: [...all, "OPS_CONTEXT"] });
+  const client = supervisor();
   const record = pending(client.profile, "operations");
   record.reserve("first-attempt", "parties");
   client.request
@@ -265,8 +265,11 @@ test("未决普通操作可浏览授权记录，确认表单全部锁定，只�
 });
 
 test("二次确认默认焦点在返回修改，预览申请号与唯一写请求一致", async () => {
-  const client = operator();
-  client.request.mockResolvedValueOnce(reply(sample.catalogue)).mockRejectedValueOnce(Error());
+  const client = supervisor();
+  client.request
+    .mockResolvedValueOnce(reply(context))
+    .mockResolvedValueOnce(reply(sample.catalogue))
+    .mockRejectedValueOnce(Error());
   const user = userEvent.setup();
   render(<Operations access={client} />);
   fireEvent.change(await screen.findByLabelText("新的授信额度"), {
@@ -280,13 +283,13 @@ test("二次确认默认焦点在返回修改，预览申请号与唯一写请�
       .textContent;
   const first = id();
   await user.keyboard("{Enter}");
-  expect(client.request).toHaveBeenCalledTimes(1);
+  expect(client.request).toHaveBeenCalledTimes(2);
   await user.click(button("复核变更"));
   const second = id();
   expect(second).not.toBe(first);
   await user.click(button("确认变更"));
-  expect(JSON.parse(client.request.mock.calls[1]?.[1]?.body ?? "{}").operationId).toBe(second);
-  expect(client.request).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(client.request.mock.calls[2]?.[1]?.body ?? "{}").operationId).toBe(second);
+  expect(client.request).toHaveBeenCalledTimes(3);
 });
 test("列表强制每页不超 200，过量响应不渲染", async () => {
   const client = operator();

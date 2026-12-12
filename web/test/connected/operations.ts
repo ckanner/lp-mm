@@ -144,6 +144,49 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       expect(receipt.audit.newValue).toMatch(/^199999(?:\.0+)?$/);
       await audit(page, receipt.operationId, receipt.audit);
     });
+    await test.step("在用币对、场所、持仓带变更与同版体检", async () => {
+      const inspection = async (version: string) => {
+        const result = await response(page, base + "/checkup", "GET", () =>
+          press(page, "体检结果"),
+        );
+        const report = await result.json();
+        expect(report.settingsRevision).toBe(version);
+        expect(report.guides).toHaveLength(5);
+        await expect(
+          page.getByText(report.complete ? "红项清零" : "当前配置未完成", { exact: true }),
+        ).toBeVisible();
+        await expect(button(page, "重新体检")).toBeEnabled();
+        return report;
+      };
+      const before = await inspection("2");
+      const pairs = await response(page, base + "/active-pairs", "GET", () =>
+        press(page, "在用币对"),
+      );
+      expect((await pairs.json()).items).toHaveLength(2);
+      const venues = await response(page, base + "/venue-status", "GET", () =>
+        press(page, "场所状态"),
+      );
+      expect((await venues.json()).items[0].venue).toBe("alpha");
+      await response(page, base + "/rules", "GET", () => press(page, "开关和参数"));
+      await select(page, "配置类别", "risk");
+      await press(page, /空头持仓带/);
+      await select(page, "新值", "0.1");
+      const { input, receipt } = await submit(page, "/rules", "参数变更", "联调核对持仓带上下界");
+      expect(input.oldValue).toBe("0");
+      expect(receipt.audit).toMatchObject({
+        currency: "BTC",
+        kind: "RULE_MANAGE",
+        newValue: "0.1",
+        version: "3",
+      });
+      expect(count("/rules")).toBe(1);
+      const after = await inspection("3");
+      expect(after.revision).not.toBe(before.revision);
+      await response(page, base + "/checkup", "GET", () => press(page, "重新体检"));
+      await expect(button(page, "重新体检")).toBeEnabled();
+      await wrap(page, 390);
+      await wrap(page, 1280);
+    });
     await test.step("开通预绑定职员，查审计及脱敏健康状态", async () => {
       const staff = await response(page, `${base}/staff`, "GET", () =>
         press(page, "内部用户和角色"),

@@ -233,3 +233,16 @@ if __name__ == "__main__":
     probe("internal/adapters/postgres", "ops.go", "x.Reason(), x.Fingerprint()", 'x.Reason(), "constant"', "TestRegistryConsole")
     probe("internal/app/registry", "prepare.go", "p.payload, p.bank.Index, p.session", 'p.payload, p.bank.Index, "ignored"', "TestRegistryConsole")
     probe("internal/adapters/postgres", "ops_registry.go", "Disclosure: disclosure}", 'Disclosure: func()*registry.Disclosure{if disclosure==nil{return &registry.Disclosure{}};return disclosure}()}', "TestRegistryConsole")
+
+    for old, new, test in [
+        ("ops_resume_hash(x.facts,$6::bigint)=$8::text", "true", "TestBoardResumeEvidence"),
+        ("x.verified_after<=$6::bigint", "true", "TestBoardResumeEvidence"),
+        ("$7::bigint<=(extract(epoch FROM clock_timestamp())*1000000)::bigint", "true", "TestBoardResumeEvidence"),
+        ("p.verifier<>$4::text", "$4::text<>''", "TestBoardStopAndIndependentResume"),
+        ("ops_resume_hash(x.facts,p.captured_us)=p.fingerprint", "true", "TestBoardResumeLateAcknowledgement"),
+        ("pg_advisory_xact_lock(hashtextextended", "pg_advisory_xact_lock_shared(hashtextextended", "TestBoardResumePositionRace"),
+    ]:
+        probe("internal/gen/db", "policy_board.sql.go", old, new, test)
+    probe("internal/adapters/postgres","policy_fields.go","pair.Value = p.PairBPS","pair.Value = o.Raw","TestBoardPairSpreadSource")
+    probe("internal/adapters/postgres","policy_frame.go",'!b.ladder(policy, o.Symbol, "")','false',"TestBoardCheckMissingCeiling")
+    probe("internal/adapters/postgres","ops_board.go","Currency: v.Currency","Currency: v.Party","TestBoardConsole")

@@ -31,11 +31,12 @@ type quoteEvidence struct {
 	Policy, Direction, Global                                          int64
 	Risk                                                               map[string]int64
 	PriorPrice                                                         string
+	BoardRevision                                                      int64
 }
 
 func (g orderGate) evidence(levels []pricing.Level, old string) []byte {
 	b := g.budget
-	e := quoteEvidence{AnchorAsset: g.stable.Asset, AnchorRate: g.Plan.AnchorRate.String(), AnchorPrice: g.stable.Price.String(),
+	e := quoteEvidence{BoardRevision: g.boardRevision, AnchorAsset: g.stable.Asset, AnchorRate: g.Plan.AnchorRate.String(), AnchorPrice: g.stable.Price.String(),
 		AnchorSource: g.stable.Source, AnchorQuantity: g.stable.Inventory.String(), AnchorAt: g.stable.At.UnixMicro(), AnchorUntil: g.stable.Until.UnixMicro(),
 		Policy: b.PolicyRevision, Direction: b.DirectionRevision, Global: b.GlobalRevision, Risk: map[string]int64{}, PriorPrice: old}
 	for pair, c := range g.Controls {
@@ -84,9 +85,9 @@ func orderError(err error) error {
 
 type lockedTerms struct {
 	orders.Terms
-	policy, product, fiat int64
-	manual                bool
-	at                    time.Time
+	policy, product, fiat, board int64
+	manual                       bool
+	at                           time.Time
 }
 
 func (f *Facts) terms(ctx context.Context, s orders.Scope, id string, lock bool) (lockedTerms, error) {
@@ -110,13 +111,15 @@ func (f *Facts) terms(ctx context.Context, s orders.Scope, id string, lock bool)
 	if err != nil {
 		return lockedTerms{}, err
 	}
+	var env quoteEvidence
+	_ = json.Unmarshal(r.Snapshot, &env)
 	used, err := amount.Parse(r.UsedQty, 18)
 	if err != nil || used.Cmp(levels[len(levels)-1].Quantity) > 0 {
 		return lockedTerms{}, ErrInvalid
 	}
 	return lockedTerms{Terms: orders.Terms{ID: id, Pair: r.Pair, Side: r.Side, Levels: levels, Used: used, Revision: r.Revision,
 		ExpiresAt: time.UnixMicro(r.ExpiresUs).UTC(), Closed: r.Closed, SingleUse: r.SingleUse}, at: time.UnixMicro(r.NowUs).UTC(),
-		policy: r.PolicyRevision, product: r.ProductRevision, fiat: r.FiatRevision, manual: r.Manual}, nil
+		policy: r.PolicyRevision, board: env.BoardRevision, product: r.ProductRevision, fiat: r.FiatRevision, manual: r.Manual}, nil
 }
 func (f *Facts) LookupQuote(ctx context.Context, s orders.Scope, id string) (orders.Quote, error) {
 	if !s.Valid() || !s.CanRead && !s.CanQuote {
@@ -143,6 +146,9 @@ func (f *Facts) RecordTradeRejection(ctx context.Context, s orders.Scope, ref, c
 }
 func (f *Facts) saveQuote(ctx context.Context, s orders.Scope, g orderGate, side string, levels []pricing.Level, parent lockedTerms, reason, prior string) (orders.Quote, error) {
 	end := g.At.Add(g.Policy.TTL).Truncate(time.Millisecond)
+	if !g.boardUntil.IsZero() && g.boardUntil.Before(end) {
+		end = g.boardUntil
+	}
 	if parent.ID != "" && end.After(parent.ExpiresAt) {
 		end = parent.ExpiresAt
 	}
@@ -183,7 +189,7 @@ func (t lockedTerms) matches(g orderGate) error {
 	if !g.At.Before(t.ExpiresAt) {
 		return orders.ErrExpired
 	}
-	if t.product != g.Plan.Revision || t.fiat != g.Plan.FiatRevision || t.policy != g.rules.Revision {
+	if t.board != g.boardRevision || t.product != g.Plan.Revision || t.fiat != g.Plan.FiatRevision || t.policy != g.rules.Revision {
 		return orders.ErrUnavailable
 	}
 	return nil

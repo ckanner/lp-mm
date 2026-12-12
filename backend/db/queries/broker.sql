@@ -94,6 +94,12 @@ WHERE c.entity_id=sqlc.arg(entity) AND c.command_id=sqlc.arg(command) AND NOT c.
     JOIN ledger_accounts q ON q.entity_id=h.entity_id AND q.account_key=h.position_key AND q.currency=split_part(h.pair,'/',2)
     JOIN ledger_accounts g ON g.entity_id=h.entity_id AND g.account_key=h.collateral_key AND g.currency=q.currency
     WHERE d.entity_id=c.entity_id AND d.order_id=sqlc.arg(order_id) AND h.enabled AND NOT h.review
+ AND EXISTS (SELECT FROM risk_books rb WHERE rb.entity_id=p.entity_id AND
+     (to_jsonb(rb)->>'ops_policy' IS NULL OR (
+      to_jsonb(rb)#>>'{ops_policy,Blocked}'='false'
+      AND (to_jsonb(rb)#>>'{ops_policy,Revision}')::bigint=p.config_revision
+      AND extract(epoch FROM clock_timestamp())*1000000>=(to_jsonb(rb)#>>'{ops_policy,FromUS}')::bigint
+      AND extract(epoch FROM clock_timestamp())*1000000<(to_jsonb(rb)#>>'{ops_policy,UntilUS}')::bigint)))
       AND h.logon_seq>0 AND h.next_in>h.logon_seq AND x.matched AND x.cut_us>h.changed_us
       AND NOT EXISTS(SELECT FROM fx_broker_checks z WHERE z.head_id=h.id AND z.cut_us>x.cut_us)
       AND (x.base,x.counter,x.deposit)=(b.balance,q.balance,g.balance)

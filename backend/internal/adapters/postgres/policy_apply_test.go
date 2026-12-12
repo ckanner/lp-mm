@@ -1,0 +1,161 @@
+package postgres
+
+import (
+	"slices"
+	"testing"
+
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestBoardSignedImport(t *testing.T) {
+	b, _ := frameFixture(t)
+	v := b.Profile.Approval
+	importRun := func(f *Facts) error { _, e := f.ApprovePolicyBoard(t.Context(), v); return e }
+	orderRun(t, frameSteps(b), importRun, ErrConflict)
+	b.Profile = board.Runtime{}
+	opSuccess(t, append(frameSteps(b), rowOf("SaveBoardPolicy", int64(1))), importRun)
+	v.Sources[0].Account = "other"
+	orderRun(t, frameSteps(b), importRun, ErrInvalid)
+	v.UntilUS = orderUS
+	orderRun(t, frameSteps(b), importRun, ErrInvalid)
+	v.Entity = "!"
+	orderRun(t, nil, importRun, ErrInvalid)
+	proof := board.ResumeProof{CapturedUS: orderUS, VerifiedUS: orderUS, Fingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Entity: "desk", Revision: 2, Proof: "local", Verifier: "reviewer", Writer: "new", Nodes: []string{"b", "a"}, UntilUS: nextHour}
+	run := func(f *Facts) error { _, e := f.ApproveBoardResume(t.Context(), proof); return e }
+	capture := func(f *Facts) error {
+		cut, e := f.CaptureBoardResume(t.Context(), proof.Entity, proof.Revision)
+		if e == nil && (cut.Fingerprint != proof.Fingerprint || cut.CapturedUS != orderUS || string(cut.Facts) != "{}") {
+			t.Fatal(cut)
+		}
+		return e
+	}
+	opSuccess(t, []sqlStep{rowOf("CaptureResumeCut", proof.Fingerprint, orderUS, []byte("{}"))}, capture)
+	opSuccess(t, []sqlStep{countOf("LockResumeFacts", 1), rowOf("AddResumeProof", int64(2))}, run)
+	proof.Nodes = []string{"a", "b", "a"}
+	orderRun(t, nil, run, ErrInvalid)
+}
+func prepareBoard(t *testing.T, s ops.Operator, x board.Command) transactionCase {
+	t.Helper()
+	p, e := board.Prepare(s.Entity, x)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return func(f *Facts) error { _, e := f.ApplyPolicyBoard(t.Context(), s, p); return e }
+}
+func TestBoardSwitchAccess(t *testing.T) {
+	_, s := frameFixture(t)
+	halt := board.Halt{OperationID: "stop", Reason: "emergency"}
+	limited := s
+	limited.TradingLead = false
+	opFail(t, nil, prepareBoard(t, limited, halt), "FORBIDDEN")
+	steps := []sqlStep{countOf("EnsureExecutionLock", 1), rowOf("LockExecution", "desk"), sqlError("ExecutionCommand", pgx.ErrNoRows), rowOf("AppendExecution", int64(2), orderUS)}
+	for _, prior := range []bool{true, false} {
+		opSuccess(t, append(slices.Clone(steps), rowOf("PriorBoardSwitch", prior)), prepareBoard(t, s, halt))
+	}
+	resume := board.Resume{OperationID: "run", ExpectedVersion: "2", Proof: "verified", Reason: "new lease"}
+	proof := func(end int64) sqlStep { return rowOf("FindResumeProof", "newwriter", []string{"a"}, end) }
+	opSuccess(t, append([]sqlStep{countOf("LockResumeFacts", 1), proof(nextHour)}, steps...), prepareBoard(t, s, resume))
+	opFail(t, append([]sqlStep{countOf("LockResumeFacts", 1), proof(orderUS)}, steps...), prepareBoard(t, s, resume), "VERSION_CONFLICT")
+	restore := board.Restore{OperationID: "restore", Instrument: riskKey.Instrument, ExpectedVersion: "5", PositionVersion: "0", Reason: "verified"}
+	pos := mockRiskForOrder()
+	pos[6], pos[7] = true, int64(5)
+	opsSteps := append([]sqlStep{rowOf("HedgeClock", orderUS)}, orderPosition()...)
+	opsSteps[len(opsSteps)-1] = rowOf("LockRiskPosition", pos...)
+	opSuccess(t, append(opsSteps, rowOf("RecordRiskAction", int64(7))), prepareBoard(t, s, restore))
+	restore.Instrument = "ETH/USDT"
+	opFail(t, nil, prepareBoard(t, s, restore), "FORBIDDEN")
+}
+func boardChange(t *testing.T, b boardFrame, s ops.Operator, kind, value string) board.Change {
+	t.Helper()
+	v := lookupRule(t, b, s, kind)
+	return board.Change{OperationID: "local", ResourceID: v.ResourceID, ExpectedVersion: v.Version, OldValue: v.Value, Value: value, Reason: "checked"}
+}
+func TestBoardWriteVersionAndPrivileges(t *testing.T) {
+	b, s := frameFixture(t)
+	c := boardChange(t, b, s, "LONG_BAND", "0.2")
+	saved := rowOf("SaveBoardPolicy", int64(2))
+	opSuccess(t, append(frameSteps(b), saved), prepareBoard(t, s, c))
+	limited := s
+	limited.Grants = slices.DeleteFunc(slices.Clone(s.Grants), func(g string) bool { return g == c.ResourceID })
+	opFail(t, nil, prepareBoard(t, limited, c), "FORBIDDEN")
+	invalid := c
+	invalid.ResourceID = "resource"
+	opFail(t, frameSteps(b), prepareBoard(t, s, invalid), "NOT_FOUND")
+	invalid = c
+	invalid.OldValue = "0.3"
+	opFail(t, frameSteps(b), prepareBoard(t, s, invalid), "VERSION_CONFLICT")
+	invalid = c
+	invalid.ExpectedVersion = "2"
+	opFail(t, frameSteps(b), prepareBoard(t, s, invalid), "VERSION_CONFLICT")
+	invalid = c
+	invalid.Value = "0.03"
+	opFail(t, frameSteps(b), prepareBoard(t, s, invalid), "INVALID_CONFIG")
+	invalid.Value = "3"
+	opFail(t, frameSteps(b), prepareBoard(t, s, invalid), "INVALID_CONFIG")
+	b.Profile.Blocked = true
+	opFail(t, frameSteps(b), prepareBoard(t, s, c), "FORBIDDEN")
+	b.Profile.Blocked = false
+	b.Resources[1].Policy = asJSON(12)
+	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
+	b.Resources[1].Kind = "UNKNOWN"
+	if lookupRule(t, b, s, "UNKNOWN").Name != "UNKNOWN" || b.one("unknown", "", "").Version != 0 {
+		t.Fatal("missing field")
+	}
+}
+func TestBoardTradingEdits(t *testing.T) {
+	b, s := frameFixture(t)
+	for _, tc := range []struct{ kind, value, write string }{
+		{"GLOBAL_BPS", "15", "AddTradingPolicy"}, {"MANUAL_BPS", "15", "AddTradingPolicy"}, {"QUOTE_TTL", "150", "AddTradingPolicy"},
+		{"USD_SHORT", "150", "AddTradingPolicy"}, {"USD_LONG", "150", "AddTradingPolicy"}, {"CUSTOMER_BPS", "15", "AddTradingPolicy"},
+		{"FIAT_ENABLED", "false", "AppendFiat"}, {"QUOTE_TEMPLATE", "next", "AddTradingPolicy"}, {"SINGLE_LIMIT", "150", "SetBudget"},
+		{"PAIR_ENABLED", "false", "AppendInstrument"}, {"VENUE_ENABLED", "false", "AddTradingPolicy"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			c := boardChange(t, b, s, tc.kind, tc.value)
+			opSuccess(t, append(frameSteps(b), countOf(tc.write, 1), rowOf("SaveBoardPolicy", int64(2))), prepareBoard(t, s, c))
+		})
+	}
+	for _, tc := range [][2]string{{"QUOTE_TEMPLATE", "bad"}, {"SINGLE_LIMIT", "50"}, {"USD_LONG", "0"}, {"PAIR_BPS", "bad"}, {"GLOBAL_BPS", "10000"}} {
+		c := boardChange(t, b, s, tc[0], tc[1])
+		opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
+	}
+	b.Resources[4].Raw = "false"
+	b.Profile.Sources[0].Enabled = "false"
+	c := boardChange(t, b, s, "VENUE_ENABLED", "true")
+	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
+	b.Resources[3].Policy = asJSON("invalid")
+	c = boardChange(t, b, s, "QUOTE_TEMPLATE", "next")
+	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
+	b.Profile.Marks = nil
+	c = boardChange(t, b, s, "GLOBAL_BPS", "15")
+	opFail(t, frameSteps(b), prepareBoard(t, s, c), "INVALID_CONFIG")
+	bad := boardField{original: b.Resources[1], Rule: board.Rule{Kind: "unknown"}}
+	b, s = frameFixture(t)
+	opFail(t, nil, func(f *Facts) error { _, e := f.changeBoardSource(t.Context(), s, b, bad, "15"); return e }, "FORBIDDEN")
+}
+func TestBoardAnchorUpdate(t *testing.T) {
+	b, s := frameFixture(t)
+	v := boardChange(t, b, s, "ANCHOR_RATE", "1.001")
+	opSuccess(t, append(frameSteps(b), rowOf("SaveBoardPolicy", int64(2))), prepareBoard(t, s, v))
+	m := orderFixture(t).product
+	m.Settlement.PermitAnchor = true
+	b.Resources[0].Symbol = "BTC/USD"
+	b.Resources[0].Policy = asJSON(m)
+	opSuccess(t, append(frameSteps(b), countOf("AppendInstrument", 1), rowOf("SaveBoardPolicy", int64(2))), prepareBoard(t, s, v))
+	b.Resources[0].Policy = asJSON(20)
+	opFail(t, frameSteps(b), prepareBoard(t, s, v), "INVALID_CONFIG")
+}
+func TestBoardLegacyUsesNewGate(t *testing.T) {
+	b, s := frameFixture(t)
+	x := b.Resources[1]
+	c := ops.Change{OperationID: "change", ResourceID: x.ResourceID, ExpectedVersion: "1", Value: "15", Reason: "verified"}
+	fn := func(f *Facts) error { _, e := f.opChange(t.Context(), s, c); return e }
+	steps := append([]sqlStep{rowOf("OperationResource", asJSON(x))}, frameSteps(b)...)
+	opSuccess(t, append(slices.Clone(steps), countOf("AddTradingPolicy", 1), rowOf("SaveBoardPolicy", int64(2))), fn)
+	c.Value = "70"
+	opFail(t, steps, fn, "INVALID_CONFIG")
+	c.Value = ""
+	opFail(t, steps[:1], fn, "INVALID_CONFIG")
+}
