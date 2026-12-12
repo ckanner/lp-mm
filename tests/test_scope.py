@@ -12,6 +12,8 @@ class ScopeTest(unittest.TestCase):
     def test_no_venue_or_production_batch_implied(self):
         self.assertEqual(EXAMPLE["scope"], "local-simulation")
         self.assertIsNone(EXAMPLE["releaseBatch"])
+        self.assertEqual(EXAMPLE["plannedVenues"], ["Binance", "Bitstamp", "Kraken"])
+        self.assertEqual(EXAMPLE["firstTestVenue"], "Binance")
         self.assertEqual(EXAMPLE["activeVenues"], [])
         self.assertEqual(EXAMPLE["pair"], "BTC/HKD")
         self.assertEqual(EXAMPLE["prefund"]["currency"], "USD")
