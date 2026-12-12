@@ -76,6 +76,12 @@ type Frame struct {
 }
 type stats struct{ count, missing, differences, unexplained int }
 
+// A movement changes the ledger balance. It cannot establish the amount
+// frozen by the venue, even when the available and frozen deltas coincide.
+func (l Line) IsFrozenBalance() bool {
+	return l.Code == recon.Stock && l.Field == "FROZEN"
+}
+
 func (s *stats) add(l Line) {
 	s.count++
 	switch l.Severity {
@@ -160,7 +166,11 @@ func (f *Frame) classify(items []Line) error {
 			if l.Severity != Red {
 				return ErrInvalid
 			}
-			l.Verification = &v
+			// Preserve legacy journal-only explanations in the audit log,
+			// but reopen their frozen differences for independent evidence.
+			if !l.IsFrozenBalance() || v.JournalID == "" {
+				l.Verification = &v
+			}
 		}
 	}
 	return nil

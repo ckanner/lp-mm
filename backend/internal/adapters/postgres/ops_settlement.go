@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/reportpage"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/funding"
 	"github.com/ckanner/lp-mm/backend/internal/domain/settlement"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
@@ -73,7 +74,7 @@ func (f *Facts) opCapacity(ctx context.Context, s ops.Operator, id string) (ops.
 }
 
 func opSide(asset, requested, settled string) ops.Side {
-	return ops.Side{Asset: asset, Requested: requested, Settled: settled, Scale: opScale(asset)}
+	return ops.Side{Asset: asset, Requested: requested, Settled: settled, Scale: opReadScale(asset, requested, settled)}
 }
 func opTerms(r db.OpsObligationRow) (ops.Obligation, error) {
 	o := ops.Obligation{Party: r.InstitutionID, UsageID: "U-" + opNumber(r.HoldID), Reserve: r.Reserve, Version: opNumber(r.Revision + 1),
@@ -109,6 +110,12 @@ func opAvailable(s ops.Operator, t opCashState, o ops.Obligation) ops.Source {
 		rem, _ := amount.Parse(t.Remaining, amount.MaxScale)
 		open, _ := amount.Parse(side.Open, amount.MaxScale)
 		x.Maximum = rem.Min(open).String()
+	}
+	// Older crypto allocations may carry finer fractions even when their
+	// sum and the remaining balance happen to have a short representation.
+	// Use one stable read scale for the source across all history pages.
+	if _, err := amount.FiatScale(v.Asset); err != nil {
+		x.Scale = amount.MaxScale
 	}
 	return x
 }
@@ -259,8 +266,11 @@ func (f *Facts) opAllocate(ctx context.Context, s ops.Operator, x ops.Allocation
 	if o.Version != x.ExpectedVersion || o.PolicyVersion != x.PolicyVersion || o.CashVersion != x.CashVersion {
 		return opResult{}, opVersion(revision)
 	}
-	n, e := amount.ParsePositive(x.Amount, o.Sources[0].Scale)
+	n, e := amount.ParsePositive(x.Amount, amount.CashScale(t.Source.Asset))
 	maxQty, _ := amount.Parse(o.Sources[0].Maximum, amount.MaxScale)
+	if e != nil && funding.ExactRemainder(t.Source.Asset, x.Amount, maxQty) {
+		n, e = maxQty, nil
+	}
 	if e != nil || n.Cmp(maxQty) > 0 {
 		return opResult{}, opError("ALLOCATION_EXCEEDED")
 	}

@@ -52,6 +52,51 @@ function start(client: ReturnType<typeof office>) {
   fireEvent.change(screen.getByLabelText("履约单号"), { target: { value: first.id } });
   fireEvent.click(screen.getByRole("button", { name: "查询履约单号" }));
 }
+test("微量尾款必须主动选择原额，不能手填超位或替换另一条来源", async () => {
+  const sample = {
+    ...first,
+    incoming: { ...first.incoming, requested: "5.0000007", open: "0.0000007" },
+    sources: [{ ...source, maximum: "0.0000007" }],
+  };
+  const live = office();
+  live.request.mockResolvedValueOnce(reply(sample)).mockResolvedValueOnce(reply(capacity));
+  start(live);
+  await hit(/B.*收款/);
+  const input = screen.getByLabelText(/本次核销金额/);
+  const choose = screen.getByRole("button", { name: "使用原额 0.0000007 USDT" });
+  const check = screen.getByRole("button", { name: "复核核销" });
+  fireEvent.change(screen.getByLabelText("操作原因"), { target: { value: "核对原额" } });
+  for (const value of ["0.0000007", "0.0000006", "0.00000070"]) {
+    fireEvent.change(input, { target: { value } });
+    expect(check).toBeDisabled();
+  }
+  fireEvent.click(choose);
+  expect(input).toHaveValue("0.0000007");
+  expect(input).toHaveAttribute("readonly");
+  expect(check).toBeEnabled();
+  await hit("改为手动输入");
+  expect(input).toHaveValue("");
+  expect(check).toBeDisabled();
+  await hit("使用原额 0.0000007 USDT");
+  await hit("复核核销");
+  expect(screen.getByText("分配额").parentElement).toHaveTextContent("0.0000007 USDT");
+  expect(screen.getByText("核销方式").parentElement).toHaveTextContent("沿用原额");
+  expect(live.request.mock.calls.some(([, opts]) => opts?.body)).toBe(false);
+  expect(() =>
+    verifyTerms(
+      wire.obligation({
+        ...sample,
+        sources: [{ ...source, maximum: "0.0000006" }],
+      }),
+      first.id,
+    ),
+  ).toThrow();
+  const residual = { ...source, remaining: "0.0000005", maximum: "0.0000005" };
+  expect(() =>
+    verifyTerms(wire.obligation({ ...sample, sources: [residual] }), first.id),
+  ).not.toThrow();
+});
+
 test("同凭据多页不拼账，后页看不到前一页的金额草稿、核销或审批状态", async () => {
   const client = office();
   for (const row of [first, second, last, second])
@@ -60,7 +105,16 @@ test("同凭据多页不拼账，后页看不到前一页的金额草稿、核�
   await hit(/B.*收款/);
   expect(screen.getByText(/仅显示本页核销记录/)).toBeVisible();
   expect(screen.getByText(/操作号 alloc-4/)).toHaveTextContent("J-12");
-  fireEvent.change(screen.getByLabelText(/本次核销金额/), { target: { value: "8" } });
+  const amount = screen.getByLabelText(/本次核销金额/);
+  fireEvent.change(screen.getByLabelText("操作原因"), { target: { value: "核对结算流水" } });
+  const confirm = screen.getByRole("button", { name: "复核核销" });
+  for (const value of ["0.0000001", "1.0000000"]) {
+    fireEvent.change(amount, { target: { value } });
+    expect(confirm).toBeDisabled();
+  }
+  fireEvent.change(amount, { target: { value: "0.000001" } });
+  expect(confirm).toBeEnabled();
+  fireEvent.change(amount, { target: { value: "8" } });
   await hit("下一页");
   await screen.findByText(/操作号 alloc-3/);
   expect(screen.getByText(/操作号 alloc-2/)).toHaveTextContent("J-10");

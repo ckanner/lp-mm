@@ -100,6 +100,13 @@ function bankRow(page: w.Page, row: w.Line) {
     );
   }
 }
+export function acceptsPosting(row: w.Line) {
+  return (
+    row.layer === "EXTERNAL" &&
+    row.difference !== null &&
+    !(row.code === "RECON-03" && row.field === "FROZEN")
+  );
+}
 const unknown = ["MISSING_EXTERNAL", "UNCONFIRMED", "NO_SNAPSHOT", "UNMAPPED"];
 export function checkLine(page: w.Page, row: w.Line) {
   requireShape(row.layer === w.checks[row.code] && !!row.field);
@@ -119,7 +126,12 @@ export function checkLine(page: w.Page, row: w.Line) {
   if (bank) bankRow(page, row);
   else requireShape(row.version !== "0" && !row.recordedAt && !row.recordedBy && !row.proof);
   requireShape((row.tolerance !== "") === (row.layer === "EXTERNAL"));
-  if (row.verification) requireShape(row.severity === "RED" && row.verification.at >= page.asOf);
+  if (row.verification)
+    requireShape(
+      row.severity === "RED" &&
+        row.verification.at >= page.asOf &&
+        (!row.verification.journalId || acceptsPosting(row)),
+    );
   const unavailable = unknown.includes(row.reason),
     allowed = row.reason === "TOLERATED";
   if (unavailable) {

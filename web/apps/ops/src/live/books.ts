@@ -77,7 +77,7 @@ export function bookAccess(access: Access, read: "JOURNAL_READ" | "BALANCE_READ"
     access.profile.grants.includes(read)
   );
 }
-function numbered(value: string, pattern: RegExp) {
+export function numbered(value: string, pattern: RegExp) {
   return pattern.test(value) && BigInt(value.replace(/^\D+/, "")) <= 9223372036854775807n;
 }
 export function bookReference(kind: string, key: string, party: string | undefined) {
@@ -138,7 +138,30 @@ const facts = new Map([
   ["ALLOCATION", "SETTLEMENT"],
   ["REVERSAL", "CORRECTION"],
 ]);
-export function checkJournal(row: w.Journal, access: Access) {
+// The protocol restricts these three fields to ASCII. A zero byte separates
+// prefixes while preserving the database's field-by-field COLLATE C ordering.
+export function linkKey(link: w.Journal["links"][number]) {
+  return [link.type, link.reference, link.party].join("\0");
+}
+function checkLinks(row: w.Journal, offset: number, priorKey: string) {
+  const { links, linkCount, nextLinkCursor } = row;
+  const keys = links.map(linkKey);
+  if (linkCount === undefined) {
+    // A small historic journal can be unsorted, but is always complete.
+    requireShape(offset === 0 && !nextLinkCursor && links.length <= w.linkLimit);
+    distinct(keys);
+    return;
+  }
+  const end = offset + links.length;
+  requireShape(links.length > 0 && links.length === Math.min(w.linkLimit, linkCount - offset));
+  if (end === linkCount) requireShape(nextLinkCursor === undefined);
+  else requireShape(!!nextLinkCursor && nextLinkCursor.startsWith(`L.${end}.`));
+  for (const key of keys) {
+    requireShape(priorKey < key);
+    priorKey = key;
+  }
+}
+export function checkJournal(row: w.Journal, access: Access, offset = 0, priorKey = "") {
   const cash = row.id.startsWith("J-CASH-");
   requireShape(row.source === (facts.get(row.kind) ?? (cash ? "MOVEMENT" : "LEDGER")));
   requireShape(row.reversible === (row.blockedReason === ""));
@@ -153,7 +176,7 @@ export function checkJournal(row: w.Journal, access: Access) {
   else if (row.source !== "MOVEMENT") requireShape(row.blockedReason === "UNSUPPORTED");
   else requireShape(["ALLOCATED", "RESERVED", "FORBIDDEN", ""].includes(row.blockedReason));
   if (row.reversible) requireShape(canReverse(access));
-  distinct(row.links.map((entry) => JSON.stringify([entry.type, entry.reference, entry.party])));
+  checkLinks(row, offset, priorKey);
   requireShape(row.entries.length >= 2);
   const totals = new Map<string, bigint>();
   for (const entry of row.entries) {

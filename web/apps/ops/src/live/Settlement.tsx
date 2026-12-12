@@ -1,6 +1,11 @@
 import * as wire from "@lpmm/contracts/operations";
 import { CapacityView } from "@lpmm/operations/SettlementPanel";
-import { allowed } from "@lpmm/operations/settlement";
+import {
+  allowed,
+  hasAllocatableAmount,
+  hasExactRemainder,
+  inputScale,
+} from "@lpmm/operations/settlement";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useState } from "react";
@@ -100,6 +105,8 @@ export function verifyTerms(order: Terms, id: string) {
     wire.requireShape(remaining <= exact(row.amount, row.scale) && maximum <= remaining);
     if (maximum)
       wire.requireShape(row.asset === side.asset && exact(row.maximum, 18) <= exact(side.open, 18));
+    if (hasExactRemainder(row))
+      wire.requireShape(maximum === remaining || row.maximum === side.open);
   }
 }
 function markTerms(row: Terms, history: readonly PageMark<string>[]): PageMark<string> {
@@ -254,7 +261,11 @@ function Allocate({
   order: Terms;
   permitted: boolean;
 }) {
-  const [value, edit] = useState("");
+  const [typed, edit] = useState("");
+  const [useLimit, choose] = useState(false);
+  const precise = hasExactRemainder(row);
+  const full = precise && useLimit;
+  const value = full ? row.maximum : typed;
   return (
     <>
       <div className="ops-heading">
@@ -281,10 +292,10 @@ function Allocate({
             </p>
           </div>
         ))}
-      {permitted && allowed(row, row.maximum) ? (
+      {permitted && hasAllocatableAmount(row) ? (
         <Confirm
           title="核销"
-          canSubmit={allowed(row, value)}
+          canSubmit={full || allowed(row, value)}
           facts={[
             ["客户机构", order.party],
             ["履约单", order.id],
@@ -293,6 +304,7 @@ function Allocate({
             ["核销方向", row.direction === "IN" ? "收款" : "交付"],
             ["原始占用", order.usageId],
             ["凭证", row.journal],
+            ["核销方式", full ? "沿用原额" : "手动输入"],
             ["分配额", money(value, row.asset)],
             ["履约版本", order.version],
             ["资金版本", order.cashVersion],
@@ -326,11 +338,30 @@ function Allocate({
               autoComplete="off"
               value={value}
               maxLength={39}
+              readOnly={full}
               onChange={(event) => edit(event.currentTarget.value)}
             />
           </label>
+          {precise && (
+            <>
+              <p className="ops-muted">
+                原单未结额或来源余额含更细的尾款。使用原额可精确核销，不能拆分尾款或舍入。
+              </p>
+              <button
+                type="button"
+                className="ops-secondary"
+                onClick={() => {
+                  edit("");
+                  choose(!full);
+                }}
+              >
+                {full ? "改为手动输入" : `使用原额 ${money(row.maximum, row.asset)}`}
+              </button>
+            </>
+          )}
           <p className="ops-muted">
-            须大于零，不超过 {money(row.maximum, row.asset)}。核销只分配已登记事实。
+            手动输入须大于零，不超过 {money(row.maximum, row.asset)}，最多 {inputScale(row)}{" "}
+            位小数。核销只分配已登记事实。
           </p>
         </Confirm>
       ) : (

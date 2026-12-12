@@ -28,7 +28,7 @@ type Obligation struct {
 func (f *Facts) OpenObligation(ctx context.Context, o Obligation) (Result, error) {
 	return f.record(func() (Result, error) {
 		if !validKeys(o.Entity, o.ClientOrderID, o.Actor) || !catalog.ValidSubject(o.Institution) || o.JournalID < 0 ||
-			!funding.ValidCash(o.Receivable.Currency, o.Receivable.Amount) || !funding.ValidCash(o.Payable.Currency, o.Payable.Amount) ||
+			!funding.ValidFact(o.Receivable.Currency, o.Receivable.Amount) || !funding.ValidFact(o.Payable.Currency, o.Payable.Amount) ||
 			o.Receivable.Currency == o.Payable.Currency || o.DueAt.UnixMicro() <= 0 || o.DueAt.Year() > 9999 || o.DueAt.Nanosecond()%1000 != 0 {
 			return Result{}, ErrInvalid
 		}
@@ -169,10 +169,10 @@ func (f *Facts) movement(ctx context.Context, a settlementAction, p db.LockCashE
 		q, err := amount.ParsePositive(row.Quantity, amount.MaxScale)
 		return settlement.Change{Action: row.Action, Delta: q.Neg()}, row.JournalID, err
 	}
-	action, unit := settlement.Receive, s.ReceiveCurrency
+	action, unit, open := settlement.Receive, s.ReceiveCurrency, s.Uncollected
 	switch funding.Kind(p.Kind) {
 	case funding.Delivery:
-		action, unit = settlement.Deliver, s.PayCurrency
+		action, unit, open = settlement.Deliver, s.PayCurrency, s.Undelivered
 	case funding.Deposit:
 		if !a.approved {
 			return settlement.Change{}, 0, ErrInvalid
@@ -181,7 +181,7 @@ func (f *Facts) movement(ctx context.Context, a settlementAction, p db.LockCashE
 	default:
 		return settlement.Change{}, 0, ErrInvalid
 	}
-	if unit != p.Currency || !funding.ValidCash(unit, a.change.Delta) {
+	if unit != p.Currency {
 		return settlement.Change{}, 0, ErrInvalid
 	}
 	available, err := f.q.AvailablePayment(ctx, db.AvailablePaymentParams{EntityID: a.Entity, ID: a.source})
@@ -191,6 +191,9 @@ func (f *Facts) movement(ctx context.Context, a settlementAction, p db.LockCashE
 	rem, err := amount.Parse(available, amount.MaxScale)
 	if err != nil || rem.Cmp(a.change.Delta) < 0 {
 		return settlement.Change{}, 0, ErrConflict
+	}
+	if !funding.ValidCash(unit, a.change.Delta) && !funding.ExactRemainder(unit, a.change.Delta.String(), rem.Min(open)) {
+		return settlement.Change{}, 0, ErrInvalid
 	}
 	return settlement.Change{Action: action, Delta: a.change.Delta}, 0, nil
 }

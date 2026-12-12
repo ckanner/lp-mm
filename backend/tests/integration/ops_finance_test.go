@@ -231,3 +231,36 @@ func TestOpsCollateral(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
+
+func TestOpsCashPrecision(t *testing.T) {
+	d, _ := opsSchema(t)
+	opsTrade(t, d)
+	opsCashAccounts(t, d)
+	s := opsAdmin()
+	j := opsRegister(t, d, s, opsVerified("A", "USDT", "3503.5", "RECEIPT"))
+	deliver := opsRegister(t, d, s, opsVerified("B", "BTC", "0.05", "DELIVERY"))
+	o := opsDue(t, d, s)
+	for i, x := range []struct {
+		journal   ops.Journal
+		bad, good string
+	}{
+		{j, "0.0000001", "0.000001"},
+		{j, "0.0000010", "3503.499999"},
+		{deliver, "0.000000001", "0.00000001"},
+		{deliver, "0.000000010", "0.04999999"},
+	} {
+		id := "precision-" + string(rune('a'+i))
+		opsDo(t, d, s, opsClaim(o, x.journal, id, x.bad), "ALLOCATION_EXCEEDED")
+		next := opsDue(t, d, s)
+		if next.Version != o.Version || next.CashVersion != o.CashVersion || len(next.Allocations) != i || opsLine(t, d, s).Capacity.Used != "3503.5" {
+			t.Fatal("invalid precision consumed the source or released capacity")
+		}
+		valid := opsClaim(o, x.journal, id, x.good)
+		receipt := opsDo(t, d, s, valid, "")
+		sameReceipt(t, receipt, opsDo(t, d, s, valid, ""))
+		o = opsDue(t, d, s)
+	}
+	if o.State != "CLOSED" || len(o.Allocations) != 4 || o.Incoming.Scale != 6 || o.Outgoing.Scale != 8 || opsLine(t, d, s).Capacity.Used != "0" {
+		t.Fatal(o)
+	}
+}

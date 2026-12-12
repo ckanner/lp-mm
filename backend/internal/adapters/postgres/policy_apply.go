@@ -26,7 +26,7 @@ func (f *Facts) ApprovePolicyBoard(ctx context.Context, v board.Approval) (Resul
 		if !catalog.ValidSubject(v.Entity) || v.Expected < 0 {
 			return Result{}, ErrInvalid
 		}
-		b, err := f.boardFrame(ctx, v.Entity, true)
+		b, err := f.lockBoardFrame(ctx, v.Entity)
 		if err != nil {
 			return Result{}, err
 		}
@@ -175,7 +175,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 	if !s.CanWrite(x.ResourceID) {
 		return board.Result{}, opForbidden()
 	}
-	b, e := f.boardFrame(ctx, s.Entity, true)
+	b, e := f.lockBoardFrame(ctx, s.Entity)
 	if e != nil {
 		return board.Result{}, e
 	}

@@ -98,6 +98,52 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("全域客户可在名单和完整机构编号间切换，变更时清除金额、凭据和上一名客户", async () => {
+  const access = fake(all);
+  seed(access);
+  const view = await mount(access);
+  inbound();
+  expect(button("预览登记")).toBeEnabled();
+  click("按完整机构编号输入");
+  const field = screen.getByLabelText("客户机构");
+  expect(field.tagName).toBe("INPUT");
+  expect(field).toHaveValue("");
+  expect(screen.getByLabelText("收款金额")).toHaveValue("");
+  expect(screen.getByLabelText("收款凭据编号")).toHaveValue("");
+  expect(screen.getByLabelText("操作原因")).toHaveValue("");
+  expect(button("预览登记")).toBeDisabled();
+  inbound();
+  fill("客户机构", "another");
+  expect(screen.getByLabelText("收款金额")).toHaveValue("");
+  fill("收款账户", incoming.externalId);
+  fill("收款币种", incoming.currency);
+  fill("收款金额", incoming.amount);
+  fill("收款流水号", incoming.reference);
+  fill("收款凭据编号", incoming.proof);
+  fill("来源编号", incoming.source);
+  fill("操作原因", data.receipt.reason);
+  expect(button("预览登记")).toBeEnabled();
+  access.request.mockRejectedValueOnce(new Error("fail"));
+  click("预览登记");
+  await screen.findByText(/未发出登记请求/);
+  expect(screen.getByLabelText("客户机构").tagName).toBe("INPUT");
+  expect(screen.getByLabelText("客户机构")).toHaveValue("another");
+  expect(calls(access)).toEqual([
+    ["/movements/preview", expect.objectContaining({ party: "another" })],
+  ]);
+  click("从客户名单选择");
+  expect(screen.getByLabelText("客户机构").tagName).toBe("SELECT");
+  expect(screen.getByLabelText("客户机构")).toHaveValue("");
+  expect(screen.getByLabelText("收款金额")).toHaveValue("");
+  expect(calls(access)).toHaveLength(1);
+  view.unmount();
+  const limited = fake();
+  seed(limited);
+  await mount(limited);
+  expect(screen.getByLabelText("客户机构").tagName).toBe("SELECT");
+  expect(screen.queryByRole("button", { name: "按完整机构编号输入" })).toBeNull();
+});
+
 test("只读历史逐笔显示费用、方向和来源，可按时间及客户筛选，点击原凭证返回", async () => {
   const access = fake([...all, "JOURNAL_READ"], true);
   access.request.mockImplementation(async (path, opts) => {

@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +69,16 @@ func bookArgs(s ops.Operator, q books.JournalQuery, id string) (db.BookJournalsP
 	if id != "" {
 		p.Journal, p.CashOnly = bookJournalID(id)
 		p.MaxRows = 1
+		if q.Cursor != "" {
+			parts := bookLinkToken.FindStringSubmatch(q.Cursor)
+			if parts == nil {
+				return p, false
+			}
+			p.LinkOffset = bookNumber(parts[1])
+			if p.LinkOffset > math.MaxInt32 || p.LinkOffset%bookLinkLimit != 0 {
+				return p, false
+			}
+		}
 		return p, p.Journal > 0
 	}
 	if !bookFilter(p.FromUs, p.UntilUs, q.Limit, q.Currency, q.Party) || q.Kind != "" && !books.ValidKind(q.Kind) ||
@@ -97,6 +109,33 @@ type bookBatch struct {
 	Items           []books.Posting
 }
 
+// The list uses a time/key cursor. A detail continuation can change only
+// the link offset within this journal, never the journal's posting lines.
+const bookLinkLimit = 50
+
+var bookLinkToken = regexp.MustCompile(`^L\.([1-9][0-9]{0,9})\.[a-f0-9]{64}$`)
+
+func (b bookBatch) linkCursor(s ops.Operator, j books.Journal, total, offset int64) string {
+	return "L." + opNumber(offset) + "." + bookDigest(s, "journal-links-v1", j.ID, j.Version,
+		j.Reversible, j.BlockedReason, b.Zone, b.Watermark, total, offset)
+}
+
+func (b bookBatch) pageLinks(s ops.Operator, j *books.Journal, total, offset int64, token string) error {
+	if offset > 0 && (offset >= total || token != b.linkCursor(s, *j, total, offset)) {
+		return opError("VERSION_CONFLICT")
+	}
+	if total < 0 || total > math.MaxInt32 || int64(len(j.Links)) != min(total-offset, bookLinkLimit) {
+		return ErrInvalid
+	}
+	if total > bookLinkLimit {
+		j.LinkCount = int(total)
+		if offset+bookLinkLimit < total {
+			j.NextLinkCursor = b.linkCursor(s, *j, total, offset+bookLinkLimit)
+		}
+	}
+	return nil
+}
+
 func (b bookBatch) cursor(s ops.Operator, q books.JournalQuery, at, before, id int64) string {
 	q.Cursor = ""
 	return strings.Join([]string{opNumber(at), opNumber(before), opNumber(id), bookDigest(s, q, b.Zone, b.Watermark, at, before, id)}, ".")
@@ -105,10 +144,13 @@ func (f *Facts) ReadJournals(ctx context.Context, s ops.Operator, q books.Journa
 	return f.readBookJournals(ctx, s, q, "")
 }
 func (f *Facts) ReadJournal(ctx context.Context, s ops.Operator, id string) (books.Journal, error) {
+	return f.readJournal(ctx, s, id, "")
+}
+func (f *Facts) readJournal(ctx context.Context, s ops.Operator, id, cursor string) (books.Journal, error) {
 	if id == "" {
 		return books.Journal{}, opInvalid()
 	}
-	page, err := f.readBookJournals(ctx, s, books.JournalQuery{}, id)
+	page, err := f.readBookJournals(ctx, s, books.JournalQuery{Cursor: cursor}, id)
 	if err != nil {
 		return books.Journal{}, err
 	}
@@ -127,7 +169,7 @@ func (f *Facts) readBookJournals(ctx context.Context, s ops.Operator, q books.Jo
 		return empty, opInvalid()
 	}
 	var stamp int64
-	if q.Cursor != "" {
+	if id == "" && q.Cursor != "" {
 		parts := strings.Split(q.Cursor, ".")
 		if len(parts) != 4 {
 			return empty, opInvalid()
@@ -151,7 +193,7 @@ func (f *Facts) readBookJournals(ctx context.Context, s ops.Operator, q books.Jo
 	if _, err = time.LoadLocation(b.Zone); err != nil {
 		return empty, ErrInvalid
 	}
-	if q.Cursor == "" {
+	if id != "" || q.Cursor == "" {
 		stamp = b.AtUS
 	} else if q.Cursor != b.cursor(s, q, stamp, p.BeforeUs, p.BeforeID) || stamp > b.AtUS {
 		return empty, opError("VERSION_CONFLICT")
@@ -166,6 +208,9 @@ func (f *Facts) readBookJournals(ctx context.Context, s ops.Operator, q books.Jo
 		j, e := x.Project(s.CanWrite("CASH_REVERSE") && s.Has("CASH_READ") && s.Has("REGISTRY_READ"))
 		if e != nil {
 			return empty, ErrInvalid
+		}
+		if e = b.pageLinks(s, &j, x.LinkCount, p.LinkOffset, q.Cursor); e != nil {
+			return empty, e
 		}
 		page.Items = append(page.Items, j)
 	}

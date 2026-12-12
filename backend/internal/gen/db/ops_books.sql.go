@@ -154,9 +154,20 @@ WITH param AS (
        'side',e.side,'amount',trim_scale(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)::text) ORDER BY e.line_no)
       FROM entries e JOIN ledger_accounts a USING(entity_id,account_key,currency)
       WHERE e.entity_id=h.entity_id AND e.journal_id=h.id),
-  'Links',coalesce((SELECT jsonb_agg(DISTINCT jsonb_build_object('type',l.kind,'reference',l.ref,'party',l.party))
-      FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)),'[]'::jsonb)
+  'Links',refs.items,'LinkCount',refs.total
  ) AS item FROM candidates h
+ -- One receipt may pay thousands of trades. Limit links, never posting lines.
+ -- Deduplicate the original and its correction before numbering the page.
+ CROSS JOIN LATERAL (
+   SELECT count(*) AS total,coalesce(
+     jsonb_agg(jsonb_build_object('type',v.kind,'reference',v.ref,'party',v.party) ORDER BY v.pos)
+       FILTER (WHERE v.pos>$16::bigint AND v.pos<=$16::bigint+50),'[]'::jsonb) AS items
+   FROM (
+     SELECT u.kind, u.ref, u.party,row_number() OVER (ORDER BY u.kind COLLATE "C",u.ref COLLATE "C",u.party COLLATE "C") AS pos
+     FROM (SELECT DISTINCT l.kind,l.ref,l.party FROM ops_book_links l
+           WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)) u
+   ) v
+ ) refs
 )
 SELECT jsonb_build_object('AtUS',(extract(epoch FROM budget_now())*1000000)::bigint,'Zone',g.policy->>'Zone',
  'Watermark',(SELECT count(*) FROM journals j WHERE j.entity_id=g.entity_id)
@@ -169,21 +180,22 @@ FROM budget_heads g JOIN param p ON p.org=g.entity_id WHERE g.institution_id='' 
 `
 
 type BookJournalsParams struct {
-	Org      string
-	Journal  int64
-	CashOnly bool
-	Kind     string
-	Currency string
-	Party    string
-	Account  string
-	FromUs   int64
-	UntilUs  int64
-	BeforeUs int64
-	BeforeID int64
-	RefType  string
-	Ref      string
-	Root     int64
-	MaxRows  int32
+	Org        string
+	Journal    int64
+	CashOnly   bool
+	Kind       string
+	Currency   string
+	Party      string
+	Account    string
+	FromUs     int64
+	UntilUs    int64
+	BeforeUs   int64
+	BeforeID   int64
+	RefType    string
+	Ref        string
+	Root       int64
+	MaxRows    int32
+	LinkOffset int64
 }
 
 // Every line, relationship and reversal on a page comes from the same MVCC
@@ -205,6 +217,7 @@ func (q *Queries) BookJournals(ctx context.Context, arg BookJournalsParams) ([]b
 		arg.Ref,
 		arg.Root,
 		arg.MaxRows,
+		arg.LinkOffset,
 	)
 	var payload []byte
 	err := row.Scan(&payload)

@@ -33,9 +33,11 @@ MODELS = {
     "outbound.recipients": "RecipientPage",
     "outbound.reveal": "Reveal",
     "movement.confirm": "RegisterMovement",
+    "missingObligation": "ReconLine",
     "difference": "ReconPage", "full": "ReconPage", "matchedZero": "ReconPage", "missing": "ReconPage", "unmapped": "ReconPage", "reopened": "ReconPage", "verified": "ReconPage",
     "journals": "JournalPage",
     "journal": "BookJournal",
+    "first": "BookJournal", "last": "BookJournal",
     "cashJournal": "BookJournal",
     "balances": "BalancePage",
     "settlementPartial": "BalancePage",
@@ -164,7 +166,15 @@ def ref(name):
     return {"$ref": "#/components/schemas/" + name}
 
 
+LINK_CURSOR = {"type": "string", "maxLength": 77, "pattern": r"^L\.[1-9][0-9]{0,9}\.[a-f0-9]{64}$"}
+
+
 def field_type(model, name, go):
+    if model == "BookJournal" and name == "linkCount" and go == "int":
+        return {"type": "integer", "minimum": 51, "maximum": 2**31 - 1,
+                "description": "去重后的关联总数。仅超过 50 条时每页返回，分录始终完整。"}
+    if model == "BookJournal" and name == "nextLinkCursor" and go == "string":
+        return {**LINK_CURSOR, "description": "取同一凭证下一页关联的游标，末页省略。与流水列表游标分开。"}
     if go == "[]byte" and model == "Download":
         return {"type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 11184812}
     if go == "int" and model == "Download" and name == "rows":
@@ -308,6 +318,8 @@ def schemas():
             if not optional or model == "Receipt" and name in ("status", "audit"):
                 required.append(name)
             item = field_type(model, name, go.lstrip("*"))
+            if model == "BookJournal" and name == "links":
+                item.update(maxItems=50, uniqueItems=True, description="按 type、reference、party 去重排序。列表及详情默认返回首段。")
             if model == "Source" and name == "account":
                 item.update(description="已授权的收付来源账户别名。当前履约明细和新核销必有，旧回执可以缺省。不能按输入指定。")
             if model == "Batch" and name == "summaryOnly":
@@ -322,6 +334,24 @@ def schemas():
             required = ["code", "requestId"]
         result[model] = {"type": "object", "additionalProperties": False,
                          "properties": fields, "required": required}
+        if model == "ReconLine":
+            # A missing obligation is an observation, never a request ID.
+            # The literal question mark is reserved for one local finding.
+            result[model].update({
+                "if": {"properties": {"observed": {"const": "NO_OBLIGATION"}}},
+                "then": {"properties": {
+                    "reference": {"type": "string", "pattern": r"^B[1-9][0-9]{0,18}/H[1-9][0-9]{0,18}/S\?$"},
+                    "code": {"const": "SETTLE-04"}, "layer": {"const": "SETTLEMENT"},
+                    "field": {"const": "HOLD"}, "state": {"const": "DIFFERENCE"},
+                    "severity": {"const": "RED"}, "reason": {"const": "DIFFERENCE"},
+                    "difference": {"const": None},
+                }},
+                "else": {"properties": {
+                    "reference": {"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$"},
+                }},
+            })
+        if model == "BookJournal":
+            result[model]["dependentRequired"] = {"nextLinkCursor": ["linkCount"]}
         return result[model]
 
     for name in sorted(blocks.keys() - {"Operator", "Request", "Query", "Signal", "sample", "Signals"}):
@@ -356,6 +386,8 @@ def routes():
             prop = {"type": "string", "pattern": ID}
             if name == "limit":
                 prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements") else 100, "default": 50}
+            elif name == "cursor" and kind == "journal":
+                prop = LINK_CURSOR
             elif name == "cursor":
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
             elif name == "findingId":
@@ -420,6 +452,9 @@ def validate(models, value, spec, path):
                 pass
         require(matches == 1, "no unique schema " + path)
         return
+    if spec.keys() == {"const"}:
+        require(value == spec["const"], "constant " + path)
+        return
     tag = spec["type"]
     types = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int, "null": type(None)}
     require(type(value) is types[tag], "wrong type " + path)
@@ -427,9 +462,18 @@ def validate(models, value, spec, path):
         require(value == spec["const"], "constant " + path)
     if tag == "object":
         require(set(spec["required"]) <= value.keys() <= spec["properties"].keys(), "wrong keys " + path)
+        if "if" in spec:
+            matches = all(value[k] == v["const"] for k, v in spec["if"]["properties"].items())
+            for k, rule in spec["then" if matches else "else"]["properties"].items():
+                validate(models, value[k], rule, path + "." + k)
+        for field, needed in spec.get("dependentRequired", {}).items():
+            require(field not in value or set(needed) <= value.keys(), "dependent fields " + path)
         for name, v in value.items():
             validate(models, v, spec["properties"][name], path + "." + name)
     if tag == "array":
+        require(len(value) <= spec.get("maxItems", len(value)), "too many items " + path)
+        if spec.get("uniqueItems"):
+            require(len(value) == len({json.dumps(x, sort_keys=True) for x in value}), "duplicate items " + path)
         for entry in value:
             validate(models, entry, spec["items"], path + "[]")
     if tag == "integer":
@@ -453,13 +497,14 @@ def main():
     args = parser.parse_args()
     models = schemas()
     examples = json.loads(FIXTURES.read_text(), object_pairs_hook=unique)
-    for name in ("operations-new", "registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "reconboard"):
+    for name in ("operations-new", "registry", "registry-commands", "board-commands", "policyboard", "finance-commands", "books", "journal-links", "reconboard"):
         more = json.loads(FIXTURES.with_name(name + ".json").read_text(), object_pairs_hook=unique)
         if name == "books":
             for csv in ("balancesExport", "feesExport", "settlementExport"):
                 del more[csv]  # CSV digests compared by browser tests, not response bodies.
         require(not more.keys() & examples.keys(), "shadowed console example")
         examples.update(more)
+    examples["missingObligation"] = json.loads(FIXTURES.with_name("missing-obligation.json").read_text(), object_pairs_hook=unique)
     examples["checkup"] = json.loads(FIXTURES.with_name("checkup.json").read_text(), object_pairs_hook=unique)
     history = json.loads(FIXTURES.with_name("funding-pages.json").read_text(), object_pairs_hook=unique)
     require(set(history) == {"pages", "cash", "receipt"}, "funding page fixtures")

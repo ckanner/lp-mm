@@ -12,14 +12,15 @@ import (
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
 type boardProvider struct {
-	ID, Provider, Kind string
-	Alias              string `json:"account_alias"`
-	Revision, Latest   int64
-	Enabled            bool
-	Bindings           []boardBinding
+	ID, Provider, Kind        string
+	Alias                     string `json:"account_alias"`
+	Revision, Latest, Healthy int64
+	Enabled                   bool
+	Bindings                  []boardBinding
 }
 type boardBinding struct{ Key, Role, Currency string }
 type boardFiat struct {
@@ -62,22 +63,25 @@ type boardFrame struct {
 	at                   int64
 }
 
-func (f *Facts) boardFrame(ctx context.Context, entity string, lock bool) (boardFrame, error) {
-	if lock {
-		if _, err := f.q.LockPolicyRegistry(ctx, entity); err != nil {
-			return boardFrame{}, err
-		}
-		if _, err := f.q.LockBoardQuote(ctx, entity); err != nil {
-			return boardFrame{}, err
-		}
-		if err := f.q.FreezeBoardLimits(ctx, entity); err != nil {
-			return boardFrame{}, err
-		}
-		if err := f.lockBook(ctx, entity); err != nil {
-			return boardFrame{}, err
-		}
+func (f *Facts) lockBoardFrame(ctx context.Context, entity string) (boardFrame, error) {
+	if _, err := f.q.LockPolicyRegistry(ctx, entity); err != nil {
+		return boardFrame{}, err
 	}
-	row, e := f.q.PolicyBoardFrame(ctx, entity)
+	if _, err := f.q.LockBoardQuote(ctx, entity); err != nil {
+		return boardFrame{}, err
+	}
+	if err := f.q.FreezeBoardLimits(ctx, entity); err != nil {
+		return boardFrame{}, err
+	}
+	if err := f.lockBook(ctx, entity); err != nil {
+		return boardFrame{}, err
+	}
+	return f.readBoardFrame(ctx, entity, false)
+}
+
+// Exclude activity history from the path holding risk and account locks.
+func (f *Facts) readBoardFrame(ctx context.Context, entity string, activity bool) (boardFrame, error) {
+	row, e := f.q.PolicyBoardFrame(ctx, db.PolicyBoardFrameParams{Entity: entity, VenueActivity: activity})
 	if e != nil {
 		return boardFrame{}, e
 	}
@@ -182,13 +186,20 @@ func boardTime(us int64) string {
 	}
 	return time.UnixMicro(us).UTC().Format("2006-01-02T15:04:05.000000Z")
 }
+func (b boardFrame) observed(us int64) string {
+	if us > b.at {
+		return ""
+	}
+	return boardTime(us)
+}
 func (b boardFrame) venues(id string) []board.Venue {
 	out := []board.Venue{}
 	for _, v := range b.Providers {
 		if id != "" && id != v.ID {
 			continue
 		}
-		out = append(out, board.Venue{ExternalID: v.ID, Venue: v.Provider, Account: v.Alias, Kind: v.Kind, Enabled: v.Enabled, LastMarketAt: boardTime(v.Latest), Version: opNumber(v.Revision), Section: "venues"})
+		out = append(out, board.Venue{ExternalID: v.ID, Venue: v.Provider, Account: v.Alias, Kind: v.Kind, Enabled: v.Enabled,
+			LastMarketAt: b.observed(v.Latest), LastHealthyAt: b.observed(v.Healthy), Version: opNumber(v.Revision), Section: "venues"})
 	}
 	slices.SortFunc(out, func(a, b board.Venue) int {
 		if a.LastMarketAt != b.LastMarketAt {
@@ -279,7 +290,7 @@ func (f *Facts) ReadPolicyBoard(ctx context.Context, s ops.Operator, q ops.Query
 	if e != nil {
 		return board.Page{}, e
 	}
-	b, e := f.boardFrame(ctx, s.Entity, false)
+	b, e := f.readBoardFrame(ctx, s.Entity, q.Resource == "venue-status")
 	if e != nil {
 		return board.Page{}, e
 	}

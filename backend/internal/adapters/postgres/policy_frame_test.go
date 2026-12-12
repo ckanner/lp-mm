@@ -229,6 +229,7 @@ func TestBoardRecentFirst(t *testing.T) {
 	b, s := frameFixture(t)
 	b.Resources[0].Changed = orderUS + 10
 	b.Resources[2].Changed = orderUS + 50
+	b.at = orderUS + 1
 	b.Providers = append(b.Providers, boardProvider{ID: "z", Latest: orderUS}, boardProvider{ID: "a", Latest: orderUS}, boardProvider{ID: "b", Latest: orderUS + 1})
 	v := b.venues("")
 	var keys []string
@@ -247,5 +248,43 @@ func TestBoardRecentFirst(t *testing.T) {
 		if row.UpdatedAt > prev.UpdatedAt || row.UpdatedAt == prev.UpdatedAt && row.ResourceID <= prev.ResourceID {
 			t.Fatalf("unstable rules at %d", i)
 		}
+	}
+}
+
+func TestBoardVenueTimes(t *testing.T) {
+	b, s := frameFixture(t)
+	b.Providers[0].Latest = orderUS
+	b.Providers[0].Healthy = orderUS - 1
+	b.Providers = append(b.Providers, boardProvider{ID: "old", Enabled: false, Latest: orderUS + 1, Healthy: orderUS + 2})
+	q := ops.Query{Resource: "venue-status", Limit: 1}
+	page := func() board.Page {
+		t.Helper()
+		var p board.Page
+		opSuccess(t, []sqlStep{frameStep(b)}, func(f *Facts) error {
+			result, e := f.ReadPolicyBoard(t.Context(), s, q)
+			if e == nil {
+				p = result
+			}
+			return e
+		})
+		return p
+	}
+	first := page()
+	v := first.Items.([]board.Venue)[0]
+	if first.NextCursor == "" || v.ExternalID != "id" || v.LastMarketAt != first.AsOf || v.LastHealthyAt != boardTime(orderUS-1) {
+		t.Fatal("timing fields were not projected independently", v)
+	}
+	q.Cursor = first.NextCursor
+	next := page()
+	v = next.Items.([]board.Venue)[0]
+	if next.NextCursor != "" || next.Revision != first.Revision || v.ExternalID != "old" || v.LastHealthyAt != "" || v.LastMarketAt != "" {
+		t.Fatal("invalid or future observations", v)
+	}
+	b.Providers[0].Healthy++
+	opFail(t, []sqlStep{frameStep(b)}, opRead(t, s, q), "VERSION_CONFLICT")
+	for _, drop := range []string{"REGISTRY_READ", "CONFIG_READ", "OPS_CONTEXT"} {
+		limited := s
+		limited.Grants = slices.DeleteFunc(slices.Clone(s.Grants), func(grant string) bool { return grant == drop })
+		opFail(t, nil, opRead(t, limited, q), "FORBIDDEN")
 	}
 }

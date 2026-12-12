@@ -346,10 +346,13 @@ function Venues({ rows, desk }: Rows<ReturnType<typeof w.venues>["items"][number
             values={[
               ["场所类型", row.kind === "CEX" ? "交易所" : "经纪商"],
               ["账户 / 版本", `${row.account} / ${row.version}`],
-              ["最近行情", instant(at, row.lastMarketAt)],
-              ["最近正常", instant(at, row.lastHealthyAt)],
+              ["最近场所行情", instant(at, row.lastMarketAt)],
+              ["本账户最近交易接口成功时间", instant(at, row.lastHealthyAt)],
             ]}
           />
+          <p className="ops-muted">
+            仅显示账户有效期内留存的场所行情和本账户已确认的通信。缺少记录时请核对采集来源，当前连接请查看系统健康。
+          </p>
           <button
             className="ops-secondary"
             type="button"

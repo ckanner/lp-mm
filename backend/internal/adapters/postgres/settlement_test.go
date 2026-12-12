@@ -130,3 +130,16 @@ func TestCorrectPaymentBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestLockedAllocationRemainder(t *testing.T) {
+	src := rowOf("LockCashEvidence", int64(3), "DELIVERY", "BTC", "suspense", "1")
+	steps := settledSteps(src, "50", "0.999999997")
+	x := settlement.Allocation{Command: settleCmd, EvidenceID: 7, Quantity: decimalValue(t, "0.000000001")}
+	apply := func(f *Facts) error { _, err := f.Allocate(t.Context(), x); return err }
+	// A value below both locked bounds is an arbitrary split, not a residual.
+	runSQL(t, append(slices.Clone(steps), rowOf("AvailablePayment", "0.000000002")), apply, ErrInvalid)
+	for _, c := range [][2]string{{"0.000000001", "0.000000001"}, {"0.000000003", "1"}} {
+		x.Quantity = decimalValue(t, c[0])
+		runSQL(t, slices.Concat(steps, []sqlStep{rowOf("AvailablePayment", c[1]), sqlError("ClaimJournal", ErrConflict)}), apply, ErrConflict)
+	}
+}

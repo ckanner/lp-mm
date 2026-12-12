@@ -1,7 +1,7 @@
 import { changed, read, requireShape } from "@lpmm/contracts/operations";
 import * as w from "@lpmm/contracts/reconboard";
 import type { Access } from "@lpmm/session/identity";
-import { boardAccess, checkLine, compact, validBank } from "./reconChecks";
+import { acceptsPosting, boardAccess, checkLine, compact, validBank } from "./reconChecks";
 
 type RecordOf = { proof: string; reason: string };
 export type ReconAction = { page: w.Page; row: w.Line } & (
@@ -41,7 +41,7 @@ export function reconAction(access: Access, operationId: string, action: ReconAc
       body: JSON.stringify(body),
     };
   }
-  requireShape(explainable(row));
+  requireShape(explainable(row) && (action.input.journalId === undefined || acceptsPosting(row)));
   const body = w.verify({ ...shared, ...input, findingId: row.id });
   return {
     ...dispatch,

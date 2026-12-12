@@ -159,6 +159,12 @@ func TestBoardRulesAndRealQuotes(t *testing.T) {
 	requireOK(t, d.importPolicy(t, d.approval))
 	code(t, d.migrate(ctx, d.down), "LP007")
 	p := d.query(t, ops.Query{Resource: "venue-status"}).Items.([]board.Venue)
+	if len(p) != 1 || p[0].LastMarketAt != "" {
+		t.Fatal("pre-registration quote leaked into account status")
+	}
+	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
+	publishOrderBook(t, d.database, key, d.scope.Live[key], 2, "69990", [2]string{"70000", "0.05"}, [2]string{"70039.96", "0.05"}, [2]string{"70079.96", "1"})
+	p = d.query(t, ops.Query{Resource: "venue-status"}).Items.([]board.Venue)
 	if len(p) != 1 || p[0].LastMarketAt == "" || p[0].LastHealthyAt != "" || !p[0].Enabled {
 		t.Fatal(p)
 	}

@@ -24,7 +24,7 @@ SELECT jsonb_build_object(
     ORDER BY account_key,currency,revision DESC) q),'[]'::jsonb),
  'Verified',coalesce((SELECT jsonb_object_agg(x.finding_key||'/'||x.revision,jsonb_build_object(
    'actor',x.actor,'reason',x.reason,'proof',x.proof,'journalId',coalesce('J-CASH-'||x.journal_id,''),
-   'at',to_char(x.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+   'at',to_char(x.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) ORDER BY x.id)
    FROM ops_live_recon_explanations x WHERE x.entity_id=r.entity_id AND x.run_id=r.id),'{}'::jsonb)
 )::jsonb AS board
 FROM recon_runs r JOIN recon_cuts c ON c.entity_id=r.entity_id AND c.id=r.cut_id
@@ -50,7 +50,8 @@ INSERT INTO ops_recon_explanations(entity_id,run_id,finding_key,revision,proof,a
 SELECT org,batch,finding,revision,proof,actor,reason,operation,nullif(journal,0)
  FROM cmd c WHERE NOT EXISTS (
    SELECT FROM ops_live_recon_explanations done WHERE done.entity_id=c.org AND done.run_id=c.batch
-    AND done.finding_key=c.finding AND done.revision=c.revision)
+    AND done.finding_key=c.finding AND done.revision=c.revision
+    AND (done.journal_id IS NULL OR NOT sqlc.arg(frozen)::boolean))
  AND ((journal=0 AND EXISTS(SELECT FROM ops_recon_corrections x
    WHERE x.entity_id=c.org AND x.run_id=c.batch AND x.finding_key=c.finding AND x.revision=c.revision
    AND x.proof=c.proof AND x.verifier<>c.actor AND x.binding=sqlc.arg(binding)::text))

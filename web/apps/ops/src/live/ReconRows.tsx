@@ -1,13 +1,14 @@
 import type { Line, Page } from "@lpmm/contracts/reconboard";
 import { cashPattern, safeAlias } from "@lpmm/contracts/reconboard";
-import { assetPattern, safeName } from "@lpmm/contracts/registry";
+import { assetPattern, codePattern, safeName } from "@lpmm/contracts/registry";
+import { validID } from "@lpmm/contracts/session";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
-import { bookAccess } from "./books";
+import { bookAccess, bookReference, numbered } from "./books";
 import { validProof } from "./Items";
-import type { Desk } from "./navigation";
+import type { Desk, Origin } from "./navigation";
 import { Confirm } from "./Remote";
-import { batchTime, compact, validBank } from "./reconChecks";
+import { acceptsPosting, batchTime, compact, validBank } from "./reconChecks";
 import { bankable, explainable } from "./reconWrites";
 import { authorized, writable } from "./transactions";
 
@@ -143,16 +144,55 @@ function LineDetail({ desk, page, row }: Current) {
   );
 }
 
+// SETTLE-01/02 carry S{obligation} or S…/A…/V…/J{allocation}.
+// The H in B…/H…/S… is a hold, and never a venue hedge.
+const allocation = /^S([1-9]\d*)(?:\/A[1-9]\d*\/V[1-9]\d*\/J([1-9]\d*))?$/;
+function obligation(row: Line) {
+  if (row.code === "SETTLE-01" || row.code === "SETTLE-02") return allocation.exec(row.reference);
+  if (row.code === "SETTLE-04" && row.field === "HOLD")
+    return /^B[1-9]\d*\/H[1-9]\d*\/S([1-9]\d*)$/.exec(row.reference);
+  return;
+}
+function journalTarget(row: Line, action: string | undefined): Origin["ledger"] {
+  if (row.code === "RECON-02") {
+    const match = /^H([1-9]\d*)(?:\/F[1-9]\d*)?$/.exec(row.reference);
+    if (!match) return;
+    const reference = `H-${match[1]}`;
+    if (bookReference("HEDGE", reference, undefined)) return { referenceType: "HEDGE", reference };
+    return;
+  }
+  if (row.code === "RECON-07") {
+    if (bookReference("ORDER", row.reference, undefined))
+      return { referenceType: "ORDER", reference: row.reference };
+    return;
+  }
+  const journal =
+    row.code === "SETTLE-03" ? /^(?:V[1-9]\d*\/)?J([1-9]\d*)$/.exec(row.reference)?.[1] : action;
+  if (journal && bookReference("JOURNAL", `J-${journal}`, undefined))
+    return { referenceType: "JOURNAL", reference: `J-${journal}` };
+  const currency = assetPattern.test(row.asset) ? row.asset : "";
+  if (row.code === "SETTLE-04" && row.field === "USED" && codePattern.test(row.reference))
+    return { party: row.reference, currency };
+  const ledger = row.layer === "EXTERNAL" || (row.code === "RECON-04" && row.field === "ENTRIES");
+  const ledgerKey = row.code === "RECON-09" ? row.account : ledger ? row.reference : "";
+  if (ledgerKey || currency) return { ledgerKey, currency };
+  return;
+}
 function Investigation({ desk, page, row }: Current) {
   const { access } = desk;
   const target = { via: "reconboard", label: row.id, returnTarget: page.batch } as const;
-  const venue = row.code === "RECON-02" && /^H([1-9]\d*)(?:\/F[1-9]\d*)?$/.exec(row.reference);
-  const settlement = /^S([1-9]\d*)$/.exec(row.reference);
+  const warning =
+    row.observed === "NO_OBLIGATION"
+      ? "占用未关联履约。请按上方预算与占用编号核查。"
+      : row.reason === "MISSING_INTERNAL"
+        ? "只有外部编号。请向场所核对原始记录。"
+        : "";
+  const ref = warning ? undefined : obligation(row);
+  const settlement = ref?.[1];
+  const query = warning ? undefined : journalTarget(row, ref?.[2]);
+  const order = query && "referenceType" in query ? query : undefined;
   const journal = row.verification?.journalId;
   const external = row.code === "RECON-09" ? row.reference : "";
-  const ledger =
-    row.code === "RECON-09" ? row.account : row.layer === "EXTERNAL" ? row.reference : "";
-  const symbol = assetPattern.test(row.asset) ? row.asset : "";
   return (
     <div className="ops-actions recon-links">
       {journal && bookAccess(access, "JOURNAL_READ") && (
@@ -164,58 +204,68 @@ function Investigation({ desk, page, row }: Current) {
           核对凭证 {journal}
         </button>
       )}
-      {(row.code !== "RECON-09" || !!row.account) && bookAccess(access, "JOURNAL_READ") && (
-        <button
-          type="button"
-          className="ops-secondary"
-          onClick={() =>
-            desk.open("journals", "", {
-              ...target,
-              ledger: { ledgerKey: ledger, currency: symbol },
-            })
-          }
-        >
-          查看相关流水
-        </button>
-      )}
-      {venue && authorized(access, "EXTERNAL_READ") && (
-        <button
-          type="button"
-          className="ops-secondary"
-          onClick={() => desk.open("review", `H-${venue[1]}`, target)}
-        >
-          查看场所订单 H-{venue[1]}
-        </button>
-      )}
-      {settlement && row.layer === "SETTLEMENT" && authorized(access, "SETTLEMENT_READ") && (
-        <button
-          type="button"
-          className="ops-secondary"
-          onClick={() => desk.open("settlement", `S-${settlement[1]}`, target)}
-        >
-          查看履约 S-{settlement[1]}
-        </button>
-      )}
-      {row.layer === "EXTERNAL" && authorized(access, "REGISTRY_READ") && (
-        <button
-          type="button"
-          className="ops-secondary"
-          onClick={() => desk.open("externals", external, target)}
-        >
-          核对外部账户
-        </button>
-      )}
-      {row.code === "RECON-07" &&
-        /^O[1-9]\d*$/.test(row.reference) &&
-        authorized(access, "RISK_READ") && (
+      {warning && <p className="ops-muted">{warning}</p>}
+      {!warning &&
+        (row.code !== "RECON-09" || !!row.account) &&
+        bookAccess(access, "JOURNAL_READ") &&
+        (query ? (
           <button
             type="button"
             className="ops-secondary"
-            onClick={() => desk.open("trace", row.reference, target)}
+            onClick={() => desk.open("journals", "", { ...target, ledger: query })}
           >
-            核对原始成交
+            {"ledgerKey" in query && !query.ledgerKey
+              ? `按 ${query.currency} 查流水`
+              : "查看相关流水"}
+          </button>
+        ) : (
+          <p className="ops-muted">
+            缺少可定位流水的账本、订单号或单一币种。请按上方核对信息查证。
+          </p>
+        ))}
+      {order?.referenceType === "HEDGE" && authorized(access, "EXTERNAL_READ") && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() => desk.open("review", order.reference, target)}
+        >
+          查看场所订单 {order.reference}
+        </button>
+      )}
+      {settlement &&
+        numbered(settlement, /^[1-9]\d{0,18}$/) &&
+        authorized(access, "SETTLEMENT_READ") && (
+          <button
+            type="button"
+            className="ops-secondary"
+            onClick={() => desk.open("settlement", `S-${settlement}`, target)}
+          >
+            查看履约 S-{settlement}
           </button>
         )}
+      {!warning &&
+        row.layer === "EXTERNAL" &&
+        authorized(access, "REGISTRY_READ") &&
+        (validID(external) ? (
+          <button
+            type="button"
+            className="ops-secondary"
+            onClick={() => desk.open("externals", external, target)}
+          >
+            核对外部账户
+          </button>
+        ) : (
+          <p className="ops-muted">未提供外部账户编号。请按上方机构、账户及关联编号核对。</p>
+        ))}
+      {order?.referenceType === "ORDER" && authorized(access, "RISK_READ") && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() => desk.open("trace", row.reference, target)}
+        >
+          核对原始成交
+        </button>
+      )}
     </div>
   );
 }
@@ -251,6 +301,7 @@ function Evidence({ desk, row, page }: Current) {
 function EvidenceForm({ desk, page, row, bank }: Current & { bank: boolean }) {
   const [value, edit] = useState(""),
     [proof, enter] = useState("");
+  const posting = acceptsPosting(row);
   const valid = bank ? validBank(value, row.asset) : !value || cashPattern.test(value);
   const field = bank ? "实际余额" : "关联凭证";
   const shown = bank ? compact(value) : value || "独立外部更正";
@@ -289,17 +340,21 @@ function EvidenceForm({ desk, page, row, bank }: Current & { bank: boolean }) {
       <p>
         {bank
           ? "只登记当日实际观测。负余额可录入，真实零填 0。更正会新增版本，旧核实不会沿用。"
-          : "关联同法人、同账户和同币种的已登记或冲正凭证。不填凭证时，须已有经独立确认的外部更正依据。"}
+          : !posting
+            ? "这项差异须提供独立更正依据。普通收付款凭证不能解释冻结余额或交易记录。"
+            : "关联同法人、同账户和同币种的已登记或冲正凭证。不填凭证时，须已有经独立确认的外部更正依据。"}
       </p>
-      <label>
-        {bank ? `实际余额 · ${row.asset}` : "关联凭证（选填）"}
-        <input
-          autoComplete="off"
-          value={value}
-          maxLength={64}
-          onChange={(e) => edit(e.target.value)}
-        />
-      </label>
+      {(bank || posting) && (
+        <label>
+          {bank ? `实际余额 · ${row.asset}` : "关联凭证（选填）"}
+          <input
+            autoComplete="off"
+            value={value}
+            maxLength={64}
+            onChange={(e) => edit(e.target.value)}
+          />
+        </label>
+      )}
       {!valid && (
         <p role="alert">
           {bank

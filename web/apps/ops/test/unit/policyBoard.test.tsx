@@ -206,7 +206,13 @@ test("在用币对保留受阻前的有效报价，交易所和经纪商缺证�
   click("场所状态");
   await screen.findByText("交易所");
   expect(screen.getByText("经纪商")).toBeVisible();
-  expect(screen.getByText("暂无记录")).toBeVisible();
+  const latest = screen.getAllByText("本账户最近交易接口成功时间");
+  expect(latest[0]?.nextElementSibling).toHaveTextContent("暂无记录");
+  expect(latest[1]?.nextElementSibling).toHaveTextContent(/UTC/);
+  expect(screen.getAllByText("最近场所行情")[0]?.nextElementSibling).toHaveTextContent(
+    /18:12:36.560140 UTC/,
+  );
+  expect(screen.getAllByText(/账户有效期内留存/)).toHaveLength(2);
   expect(screen.getByText("账户已停用")).toBeVisible();
   click("核对外部账户 alpha-demo");
   expect(access.request.mock.calls.at(-1)?.[1]?.query?.get("id")).toBe("alpha-demo");

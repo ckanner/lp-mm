@@ -456,6 +456,8 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'policy_runtime.go', 'src.FeePerBase != r.FeePerBase.String()', 'false', 'TestBoardFXFeeAndBinding'),
         ('internal/adapters/postgres', 'ops_catalogue.go', 'if o.Managed {', 'if false {', 'TestBoardLegacyUsesNewGate'),
         ('internal/adapters/postgres', 'policy_frame.go', 'if c.Last != key', 'if false', 'TestBoardProjection'),
+        ('internal/adapters/postgres', 'policy_frame.go', 'us > b.at', 'us >= b.at', 'TestBoardVenueTimes'),
+        ('internal/adapters/postgres', 'policy_frame.go', 'b.observed(v.Healthy)', 'b.observed(v.Latest)', 'TestBoardVenueTimes'),
         ('internal/domain/orders', 'policy.go', '!pricing.SpreadFits(*basis, prev.ExtraBPS)', 'false && !pricing.SpreadFits(*basis, prev.ExtraBPS)', 'TestTradingSpreadBound'),
         ('internal/app/checkup', 'products.go', 'pricing.SpreadFits(base, extra)', 'pricing.SpreadFits(base, extra) || true', 'TestInspectionQuoteTerms'),
         ('internal/app/checkup', 'check.go', 'c.in.AsOf.Sub(at) > 24*time.Hour', 'c.in.AsOf.Sub(at) >= 24*time.Hour', 'TestSeverityAndGuides'),
@@ -481,6 +483,11 @@ if __name__ == "__main__":
            'false', "TestBooksFilterScope")
     detect(adapter, "books.go", "token != \"\" && token != snapshot",
            "false", "TestBooksScopedExport")
+
+    detect(adapter, "books.go", "offset+bookLinkLimit < total", "offset+bookLinkLimit+1 < total", "TestBookLinkCursor")
+    detect(adapter, "books.go", "token != b.linkCursor(s, *j, total, offset)", "false", "TestBookLinkCursor")
+    detect(adapter, "books.go", "b.Zone, b.Watermark, total, offset", "b.Zone, int64(0), total, offset", "TestBookLinkCursor")
+    detect(adapter, "books.go", "if total > bookLinkLimit {", "if total >= bookLinkLimit {", "TestBookLinkCursor")
 
     # reconboard
     domain = "internal/app/reconboard"
@@ -515,7 +522,7 @@ if __name__ == "__main__":
     detect("internal/adapters/postgres", "movements_reverse.go", "|| !mv.ValidReason(x.Reason)", "", "TestMovementReverse")
     detect("internal/app/movements", "command.go", "c.Memo != \"\" && !text(c.Memo, 500)", "false", "TestCommandInvalid")
     detect("internal/app/movements", "command.go", "l.Amount == \"0\"", "false", "TestCommandInvalid")
-    detect("internal/app/movements", "command.go", "return 8", "return 9", "TestCommandInvalid")
+    detect("internal/app/movements", "command.go", "amount.CashScale(l.Currency)", "amount.MaxScale", "TestCommandInvalid")
     detect("internal/app/movements", "command.go", "strings.TrimPrefix(strings.ToLower(reference), \"0x\")", "strings.ToLower(reference)", "TestCommandInvalid")
     detect("internal/app/movements", "command.go", "a.Amount != \"-\"+b.Amount", "false", "TestCommandInvalid")
     detect("internal/app/movements", "command.go", "a.LedgerKey == b.LedgerKey", "false", "TestCommandInvalid")
@@ -585,3 +592,14 @@ if __name__ == "__main__":
     detect("internal/adapters/httpapi", "ops_console.go", "q.FindingID = v", "q.FindingID = q.ID", "TestOpsListener")
     detect("internal/adapters/postgres", "ops_settlement.go", "Account: v.Account, Direction:", "Account: t.Counter, Direction:", "TestOpsSettlement")
     detect("internal/app/operations", "accounts.go", "allocationOnly,omitzero", "allocationOnly,omitempty", "TestOpsListener", suite="internal/adapters/httpapi")
+    detect("internal/domain/amount", "decimal.go", "return 6\n", "return 18\n", "TestCashInputScales")
+    detect("internal/domain/amount", "decimal.go", "return 8\n", "return 18\n", "TestCashInputScales")
+    detect("internal/domain/funding", "proof.go", "scale := amount.CashScale(currency)", "scale := amount.MaxScale", "TestCashAmountLimits")
+    detect("internal/domain/funding", "proof.go", "raw == maximum.String()", "true", "TestCashAndBookedPrecision")
+    detect("internal/domain/funding", "proof.go", "&& !ValidCash(currency, maximum)", "", "TestCashAndBookedPrecision")
+    detect("internal/adapters/postgres", "ops_settlement.go", "n, e = maxQty, nil", "n = maxQty", "TestOpsExactRemainder")
+    detect("internal/adapters/postgres", "settlement.go", "rem.Min(open)", "rem.Max(open)", "TestLockedAllocationRemainder")
+    detect("internal/adapters/postgres", "ops_cash.go", "if _, err := amount.Parse(v, n); err != nil", "if _, err := amount.Parse(v, n); false && err != nil", "TestOpsCashInputAndHistory")
+    detect("internal/adapters/postgres", "ops_settlement.go", "x.Scale = amount.MaxScale", "x.Scale = v.Scale", "TestOpsCashInputAndHistory")
+    detect("internal/app/reconboard", "board.go", "l.Field == \"FROZEN\"", "l.Field == \"AVAILABLE\"", "TestFrozenSourceScope")
+    detect("internal/app/reconboard", "board.go", "|| v.JournalID == \"\"", "|| true", "TestFrozenSourceScope")

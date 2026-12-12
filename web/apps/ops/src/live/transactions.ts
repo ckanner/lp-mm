@@ -369,7 +369,7 @@ const refusals = new Map<string, string>([
   ["409:EXECUTION_MISMATCH", "外单回报不符，保留原占用。"],
   ["422:INVALID_CONFIG", "配置内容无效，未保存。"],
   ["422:EVIDENCE_MISMATCH", "证据内容不符，未保存。"],
-  ["422:ALLOCATION_EXCEEDED", "金额超过可分配范围，未核销。"],
+  ["422:ALLOCATION_EXCEEDED", "请检查核销金额、币种精度和可分配余额。本次未核销。"],
 ]);
 
 export function canInspect(access: Access, pointer: Pointer) {

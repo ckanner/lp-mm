@@ -1,4 +1,4 @@
-import { units } from "@lpmm/ui/Amount";
+import { decimal, units } from "@lpmm/ui/Amount";
 import type { RecordLine } from "./configuration";
 
 export type Capacity = Readonly<{
@@ -81,8 +81,45 @@ export interface SettlementGateway {
   save(input: AllocationRequest): Promise<AllocationReply>;
   lookup(id: string): Promise<AllocationReply | undefined>;
 }
+export const fiat = new Set(["JPY", "USD", "EUR", "GBP", "CAD", "CHF", "AUD", "HKD", "SGD"]);
+export function precision(currency: string) {
+  if (fiat.has(currency)) return currency === "JPY" ? 0 : 2;
+  if (currency === "BTC") return 8;
+  if (currency === "USDT") return 6;
+  return currency === "ETH" ? 18 : -1;
+}
+// A historical source can carry more decimal places than a new payment.
+// Compare at the exact stored scale, but validate the original input first.
+export function inputScale(source: Source) {
+  return Math.min(precision(source.asset), source.scale);
+}
 export function allowed(source: Source, amount: string) {
   const value = units(amount, source.scale),
     maximum = units(source.maximum, source.scale);
-  return !!value && !!maximum && value <= maximum && !!source.journal && !source.correction;
+  return (
+    !!units(amount, inputScale(source)) &&
+    !!value &&
+    !!maximum &&
+    value <= maximum &&
+    !!source.journal &&
+    !source.correction
+  );
+}
+// An existing obligation or receipt may have a longer fractional tail
+// than new cash inputs. Its exact limit is never a new editable precision.
+export function hasExactRemainder(source: Source) {
+  const scale = precision(source.asset);
+  return (
+    scale >= 0 &&
+    !fiat.has(source.asset) &&
+    !!source.journal &&
+    !source.correction &&
+    !!units(source.maximum, source.scale) &&
+    units(source.maximum, scale) === undefined &&
+    /[1-9]$/.test(source.maximum)
+  );
+}
+export function hasAllocatableAmount(source: Source) {
+  const scale = inputScale(source);
+  return hasExactRemainder(source) || (scale >= 0 && allowed(source, decimal(1n, scale)));
 }

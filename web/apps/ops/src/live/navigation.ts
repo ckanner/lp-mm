@@ -61,7 +61,10 @@ export type Origin = {
     | "journals"
     | "reconboard";
   settlement?: { party: string; currency: string; amount: string };
-  ledger?: { ledgerKey: string; currency: string };
+  ledger?:
+    | { ledgerKey: string; currency: string }
+    | { party: string; currency: string }
+    | { referenceType: "HEDGE" | "ORDER" | "JOURNAL"; reference: string };
   label: string;
   returnTarget: string;
   party?: string | undefined;

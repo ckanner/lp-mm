@@ -100,7 +100,7 @@ const verification = object({
   reason: note,
   journalId: blank(journal),
 });
-export const line = object({
+const readLine = object({
   id,
   version: count,
   layer,
@@ -108,7 +108,7 @@ export const line = object({
   asset: blank(symbol),
   venue: blank(ref),
   account: blank(ref),
-  reference: blank(ref),
+  reference: text,
   field: text,
   expected: text,
   observed: text,
@@ -132,6 +132,26 @@ export const line = object({
   recordedAt: blank(updated),
   verification: nullable(verification),
 });
+// The cut records /S? when an existing hold has no obligation. Keep this
+// anomaly readable without admitting '?' into any other reference or request.
+export function line(value: unknown) {
+  const row = readLine(value);
+  if (row.observed === "NO_OBLIGATION") {
+    const match = /^B([1-9]\d{0,18})\/H([1-9]\d{0,18})\/S\?$/.exec(row.reference);
+    requireShape(
+      !!match &&
+        match.slice(1).every((id) => BigInt(id) <= 9223372036854775807n) &&
+        row.layer === "SETTLEMENT" &&
+        row.code === "SETTLE-04" &&
+        row.field === "HOLD" &&
+        row.state === "DIFFERENCE" &&
+        row.severity === "RED" &&
+        row.reason === "DIFFERENCE" &&
+        row.difference === null,
+    );
+  } else blank(ref)(row.reference);
+  return row;
+}
 const cut = { batch, asOf: updated, day };
 export const page = object({
   entity: subject,

@@ -389,3 +389,24 @@ func TestStatementReferencePrivacy(t *testing.T) {
 		}
 	}
 }
+
+func TestFrozenSourceScope(t *testing.T) {
+	f := Frame{Verified: map[string]Resolution{"D-1-3/1": {JournalID: "J-CASH-2"}}}
+	delta := "0.01"
+	line := Line{ID: "D-1-3", Version: "1", Code: recon.Stock, Field: "FROZEN", Asset: "BTC", Expected: "0", Observed: delta, Difference: &delta, Reason: Difference}
+	for _, c := range []struct {
+		field, journal string
+		accepted       bool
+	}{
+		{"FROZEN", "J-CASH-2", false}, {"AVAILABLE", "J-CASH-2", true}, {"FROZEN", "", true},
+	} {
+		v := f.Verified["D-1-3/1"]
+		v.JournalID = c.journal
+		f.Verified["D-1-3/1"] = v
+		line.Field = c.field
+		rows := []Line{line}
+		if e := f.classify(rows); e != nil || (rows[0].Verification != nil) != c.accepted {
+			t.Fatal(c, rows, e)
+		}
+	}
+}
