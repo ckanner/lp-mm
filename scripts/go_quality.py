@@ -75,12 +75,15 @@ def inventory(root):
         while cursor < len(raw) and raw[cursor].isspace():
             cursor += 1
     sources, tested, generated = {}, set(), set()
-    manifest = root / "internal/gen.sha256"
-    if manifest.is_file():
+    for manifest in (root / "internal/gen.sha256", root / "internal/sqlc.sha256"):
+        if not manifest.is_file():
+            continue
         for line in manifest.read_text().splitlines():
             digest, name = line.split("  ")
             require(name.startswith("internal/gen/") and not Path(name).is_absolute()
                     and ".." not in Path(name).parts, "invalid generated path")
+            require((manifest.name == "sqlc.sha256") == name.startswith("internal/gen/db/")
+                    and name not in generated, "wrong or repeated generation source " + name)
             require(hashlib.sha256((root / name).read_bytes()).hexdigest() == digest,
                     "modified generated source " + name)
             generated.add(name)

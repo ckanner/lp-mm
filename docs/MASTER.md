@@ -370,4 +370,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T01 | 已复核 | 待验收 | Codex | docs/delivery/T01.md | [范围与复算](./delivery/T01.md)保留回签项。已定三家现货，先测币安，[测试网账号](./delivery/C1.md)、币对及首发批次待定 |
 | T02 | 已复核 | 已验收 | Codex 工程组 | docs/delivery/T02.md | [PR #3 技术验收](./delivery/T02.md)通过。独立复核代理于 2026-12-12 在干净副本复跑 cea7e5d |
 | T03 | 已复核 | 待评审 | Codex 工程组 | docs/delivery/T03.md | [消息与金额](./delivery/T03.md)已通过 [PR #4](https://github.com/ckanner/lp-mm/pull/4) 独立复核、77 条跨端样例及 CI。正式范围随 T01 复核 |
+| T04 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [事务与主库](./delivery/T04-T06.md)完成两会话争额、并发冲正、原子回滚和本机强停恢复 |
+| T05 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [模拟场所](./delivery/T04-T06.md)已修复拆分精度及 IOC 插队问题。测试网待 C1 |
+| T06 | 待复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [首笔回放](./delivery/T04-T06.md)验证争额、进程被杀、两次查空、迟到全成和撤余。仅单腿、固定授信及零费率 |
 | T58 | 开发中 | 开发中 | Codex 前端 | docs/delivery/T01.md | 先准备走查与金额正反例。截图、金额反算和同一报价的成交次数待 A1、B13 |
