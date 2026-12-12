@@ -25,3 +25,9 @@ if __name__ == "__main__":
           "THEN -1 ELSE 1 END >= $6::text::numeric * 0", "TestG0LateOutcomes")
     probe(pg, "execution.go", "if err == nil && (e.State == venue.Canceled ||",
           "if err == nil && (false ||", "TestG0LateOutcomes")
+    probe(pg, "ledger.go", ' || r.DifferenceText != "0"', '',
+          "TestLedgerAccountsAndCurrencyTrial")
+    probe(db, "ledger.sql.go", 'b.debits-b.credits)::text AS rebuilt_text',
+          'b.credits-b.debits)::text AS rebuilt_text', "TestLedgerAccountsAndCurrencyTrial")
+    probe(db, "ledger.sql.go", 'AND owner_key=$4 AND subaccount=$5',
+          'AND length($4::text)>0 AND subaccount=$5', "TestLedgerAccountsAndCurrencyTrial")
