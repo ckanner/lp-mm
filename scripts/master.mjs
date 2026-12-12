@@ -139,15 +139,57 @@ export function inputIds(text) {
   return inputs;
 }
 
+// Child gates are part of a T delivery. Keeping them separate avoids adding
+// the whole cost of an existing feature to each parent's original estimate.
+export function operationsPlan(source, tasks) {
+  const graphByBatch = batches.map((batch) => graph(tasks, batch));
+  const items = new Map();
+  for (const fields of table(source, "后台任务 | 归属")) {
+    const [id, parent, needs, owner, days, name, refs, evidence, state] = fields;
+    assert.ok(fields.length === 9 && fields.every(Boolean), "Missing BG field");
+    assert.equal(id, "BG" + String(items.size + 1).padStart(2, "0"), "Out-of-order BG task");
+    assert.match(state, /^(待实施|开发中|待复核|已复核|受阻)$/);
+    assert.match(owner, /^[ABF](\+[ABF])*$/);
+    const upstream = needs === "—" ? [] : needs.split("、");
+    assert.equal(new Set(upstream).size, upstream.length, "Duplicate BG dependency");
+    const stage = graphByBatch[0].get(parent)?.stage;
+    assert.ok(["G2", "G4", "G5"].includes(stage), "Invalid parent " + parent);
+    const limits = days.split("～").map(Number);
+    assert.ok(stage === "G2" ? limits.length === 2 && limits[0] > 0 && limits[1] >= limits[0]
+      : days === "另估", "Invalid BG budget " + id);
+    const ancestors = new Set(upstream);
+    for (const key of upstream) {
+      const prior = items.get(key);
+      assert.ok(prior, "Unknown BG dependency or cycle " + key);
+      assert.ok(prior.parent === parent || graphByBatch.every(g => g.get(parent).upstream.has(prior.parent)),
+        "Incompatible BG dependency " + key + " → " + id);
+      for (const code of prior.ancestors) ancestors.add(code);
+    }
+    const keys = refs.split("、").flatMap(ref => {
+      const m = ref.match(/^([A-Z]+-|OB)(\d\d)(?:～(\d\d))?$/);
+      assert.ok(m && Number(m[2]) <= Number(m[3] ?? m[2]), "Invalid BG scope " + ref);
+      return Array.from({ length: Number(m[3] ?? m[2]) - Number(m[2]) + 1 },
+        (_, n) => m[1] + String(Number(m[2]) + n).padStart(2, "0"));
+    });
+    items.set(id, {id, parent, stage, needs: upstream, owner, days, name, refs, evidence, state, keys, ancestors});
+  }
+  assert.equal(items.size, 21);
+  assert.equal(items.get("BG15").ancestors.size, 14, "BG15 must cover all first-release modules");
+  return [...items.values()].map(({ancestors, ...item}) => item);
+}
+
 export function planData(source) {
   const tasks = parseMaster(source);
+  const children = operationsPlan(source, tasks);
   const graphs = batches.map((b) => graph(tasks, b));
   return tasks.map(({ id, name, lead, effort, deliverable, refs, evidence, early, preview }) => {
     const scenarios = graphs.map((nodes) => {
       const { stage, needs, level } = nodes.get(id);
       return { stage, needs, level };
     });
-    return { id, name, lead, effort, deliverable, refs, keys: [...expand(refs), ...inputIds(refs)], evidence, early, preview, scenarios };
+    const operations = children.filter(t => t.parent === id);
+    return { id, name, lead, effort, deliverable, refs, keys: [...expand(refs), ...inputIds(refs)], evidence, early, preview, scenarios,
+      ...(operations.length ? { operations } : {}) };
   });
 }
 
