@@ -105,9 +105,16 @@ func TestBookPaging(t *testing.T) {
 	if len(first.Items) != 1 || first.NextCursor == "" {
 		t.Fatal(first)
 	}
+	// A filter can now include broker postings newer than this page's last
+	// row even when no journal was appended during the upgrade.
+	prev := b.Items[0]
+	legacy := q
+	legacy.Cursor = strings.Join([]string{opNumber(b.AtUS), opNumber(prev.AtUS), opNumber(prev.ID),
+		bookDigest(s, q, b.Zone, b.Watermark, b.AtUS, prev.AtUS, prev.ID)}, ".")
 	q.Cursor = first.NextCursor
 	b.Items = b.Items[1:]
 	b.AtUS += 10000
+	opFail(t, rows(b), read(legacy, &second), "VERSION_CONFLICT")
 	opSuccess(t, rows(b), read(q, &second))
 	if len(second.Items) != 1 || second.Items[0].ID != "J-CASH-1" || second.NextCursor != "" || second.AsOf != first.AsOf {
 		t.Fatal(second)

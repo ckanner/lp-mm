@@ -807,6 +807,7 @@ if __name__ == "__main__":
     detect(adapter, "books.go", "token != \"\" && token != snapshot",
            "false", "TestBooksScopedExport")
 
+    detect(adapter, "books.go", '"journals-fx-v2", ', "", "TestBookPaging")
     detect(adapter, "books.go", "offset+bookLinkLimit < total", "offset+bookLinkLimit+1 < total", "TestBookLinkCursor")
     detect(adapter, "books.go", "token != b.linkCursor(s, *j, total, offset)", "false", "TestBookLinkCursor")
     detect(adapter, "books.go", "b.Zone, b.Watermark, total, offset", "b.Zone, int64(0), total, offset", "TestBookLinkCursor")

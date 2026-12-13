@@ -167,3 +167,56 @@ for (const width of widths) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [390, 1280]) {
+  test(`JRN-04 · ${width} · 升级后拒绝旧游标，保留客户重读首页`, async ({ page }) => {
+    const queries: string[] = [];
+    let upgrade = false;
+    const { button, checkpoint, errors } = await openConsole(
+      page,
+      width,
+      ["JOURNAL_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"],
+      (req, url) => {
+        if (req.method() !== "GET" || url.pathname !== "/ops/v1/journals") return undefined;
+        const query = url.searchParams;
+        if (!query.has("party")) return { json: { ...data.journals, items: [] } };
+        queries.push(query.toString());
+        expect(query.get("party")).toBe("client");
+        if (query.has("cursor")) {
+          expect(query.get("cursor")).toBe("prior");
+          upgrade = true;
+          return { status: 409, json: { code: "VERSION_CONFLICT", requestId: "journal-upgrade" } };
+        }
+        return {
+          json: {
+            ...data.journals,
+            asOf: upgrade ? "2026-12-13T00:00:00.000Z" : data.journals.asOf,
+            items: [{ ...data.journal, id: upgrade ? "J-5" : "J-4" }],
+            nextCursor: upgrade ? "" : "prior",
+          },
+        };
+      },
+    );
+    await expect(page.getByText(/暂无记账动作/)).toBeVisible();
+    await page.getByLabel("客户机构").fill("client");
+    await button("查询首页").press("Enter");
+    await expect(button(/J-4/)).toBeVisible();
+    await button("下一页").press("Enter");
+    await expect(page.getByRole("alert")).toContainText("流水或关联已变化");
+    await expect(button(/J-4/)).toHaveCount(0);
+    await expect(button("重新查询")).toHaveCount(0);
+    await checkpoint("JRN-04-legacy");
+    await button("重读首页").press("Enter");
+    await expect(button(/J-5/)).toBeVisible();
+    await expect(page.getByLabel("客户机构")).toHaveValue("client");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(button("下一页")).toHaveCount(0);
+    expect(queries.map((q) => Object.fromEntries(new URLSearchParams(q)))).toEqual([
+      { party: "client", limit: "200" },
+      { party: "client", limit: "200", cursor: "prior" },
+      { party: "client", limit: "200" },
+    ]);
+    await checkpoint("JRN-04-reload");
+    expect(errors).toEqual([]);
+  });
+}

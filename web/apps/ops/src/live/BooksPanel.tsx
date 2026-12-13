@@ -6,6 +6,7 @@ import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useContext, useRef, useState } from "react";
 import { eligible } from "./bookActions";
 import {
+  balanceKey,
   bookAccess,
   categories,
   checkBalances,
@@ -167,12 +168,7 @@ function Browser({ desk, mode }: Props & { mode: Mode }) {
 }
 type Search = { filter: Filters; visit: (next?: Filters) => void };
 function BookPage({ filter, mode, desk, visit }: Props & Search & { mode: Mode }) {
-  const clock = useBusinessTime(),
-    stamp = useRef("");
-  function bind(token: string) {
-    requireShape(!stamp.current || stamp.current === token);
-    stamp.current = token;
-  }
+  const clock = useBusinessTime();
   if (mode === "journals")
     return (
       <Queue
@@ -181,10 +177,9 @@ function BookPage({ filter, mode, desk, visit }: Props & Search & { mode: Mode }
         filter={filter}
         limit={200}
         decode={w.journals}
-        check={(data) => {
-          checkJournals(data, filter, desk.access, clock);
-          bind(data.asOf);
-        }}
+        check={(data) => checkJournals(data, filter, desk.access, clock)}
+        mark={(data) => ({ snapshot: data.asOf, ids: data.items.map((row) => row.id) })}
+        conflict="流水或关联已变化，请保留当前条件从首页重新核对。"
       >
         {(data) => (
           <>
@@ -203,10 +198,12 @@ function BookPage({ filter, mode, desk, visit }: Props & Search & { mode: Mode }
       filter={filter}
       limit={200}
       decode={w.balances}
-      check={(data) => {
-        checkBalances(data, filter, desk.access, clock);
-        bind(data.snapshot);
-      }}
+      check={(data) => checkBalances(data, filter, desk.access, clock)}
+      mark={(data) => ({
+        snapshot: JSON.stringify([data.snapshot, data.asOf]),
+        ids: data.items.map(balanceKey),
+      })}
+      conflict="账务快照已变化，请保留当前条件从首页重新核对。"
     >
       {(data) => (
         <>
@@ -221,19 +218,7 @@ function BookPage({ filter, mode, desk, visit }: Props & Search & { mode: Mode }
           {data.items.length ? (
             <div className="book-rows">
               {data.items.map((row) => (
-                <BalanceRow
-                  key={JSON.stringify([
-                    row.kind,
-                    row.ledgerKey,
-                    row.currency,
-                    row.party,
-                    row.venue,
-                    row.day,
-                  ])}
-                  row={row}
-                  desk={desk}
-                  tab={mode}
-                />
+                <BalanceRow key={balanceKey(row)} row={row} desk={desk} tab={mode} />
               ))}
             </div>
           ) : (

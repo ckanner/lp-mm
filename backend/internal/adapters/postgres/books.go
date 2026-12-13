@@ -138,7 +138,9 @@ func (b bookBatch) pageLinks(s ops.Operator, j *books.Journal, total, offset int
 
 func (b bookBatch) cursor(s ops.Operator, q books.JournalQuery, at, before, id int64) string {
 	q.Cursor = ""
-	return strings.Join([]string{opNumber(at), opNumber(before), opNumber(id), bookDigest(s, q, b.Zone, b.Watermark, at, before, id)}, ".")
+	// FX links widen party-filtered pages without changing the journal watermark.
+	// Reject pre-upgrade cursors so the caller cannot skip newly visible entries.
+	return strings.Join([]string{opNumber(at), opNumber(before), opNumber(id), bookDigest(s, "journals-fx-v2", q, b.Zone, b.Watermark, at, before, id)}, ".")
 }
 func (f *Facts) ReadJournals(ctx context.Context, s ops.Operator, q books.JournalQuery) (books.JournalPage, error) {
 	return f.readBookJournals(ctx, s, q, "")
