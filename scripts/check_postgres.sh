@@ -48,6 +48,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestRiskCustomerFlatBeforePlanning TestRiskBandBothSides TestRiskMirrorPending \
     TestRiskProtectedPrices TestRiskMinimumCrossing TestRiskForceAfterWait TestRiskStopAtLoss \
     TestOrderNotionalRecovery TestOrderPortfolioContention \
+    TestFiatLegs TestFiatLegs/L01 TestFiatLegs/L02 TestFiatLegs/L03 TestFiatLegs/L06 \
+    TestFiatLegsClosed TestFiatBooksAfterHours \
     TestRegistryHistoricalPrivacy TestRegistryUpgradeReplay \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \

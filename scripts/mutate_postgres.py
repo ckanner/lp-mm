@@ -136,6 +136,17 @@ def risk_boundaries(probe):
     probe("internal/domain/orders", "routes.go", "change.Cmp(headroom) > 0", "change.Cmp(headroom) > 1", "TestOrderPortfolioContention/projected")
 
 
+def fiat_legs(probe):
+    probe("internal/domain/pricing", "exact.go", "return b.Bids", "return b.Asks", "TestFiatLegs/L01")
+    probe("internal/domain/legs", "split.go", "if p.FXOp == catalog.Multiply {", "if false && p.FXOp == catalog.Multiply {", "TestFiatLegs/L02")
+    probe("internal/domain/orders", "policy.go", "amount.ParsePositive(r.Amount, p.AmountScale)", 'amount.ParsePositive("", p.AmountScale)', "TestFiatLegs/L02")
+    probe("internal/domain/legs", "split.go", "stable, err = cash.Div(p.AnchorRate, amount.MaxScale, amount.HalfEven)", "stable, err = prorate(q, tier.Spot.Rate)", "TestFiatLegs/L03")
+    probe("internal/domain/catalog", "catalog.go", "at.UnixMicro() < w.End", "at.UnixMicro() <= w.End", "TestFiatLegsClosed")
+    probe("internal/domain/catalog", "catalog.go", "if !p.Hours.Open(now) {", "if false && !p.Hours.Open(now) {", "TestFiatBooksAfterHours")
+    probe("internal/gen/db", "ops_trace.sql.go", "a.revision=l.revision", "a.revision>=l.revision", "TestFiatLegs/L06")
+    probe("internal/app/broker", "profile.go", "cash(quote, value) &&", "(cash(quote, value) || true) &&", "TestFiatLegs/L06")
+
+
 def bank_privacy(probe):
     probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
@@ -581,6 +592,7 @@ def register(probe):
     exchange_ledgers(probe)
     movement_fee_currency(probe)
     risk_boundaries(probe)
+    fiat_legs(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
