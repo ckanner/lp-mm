@@ -476,6 +476,8 @@ CASES = [
     ('apps/ops/src/live/registry.ts', 'account.externalId === row.id', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
     ('apps/ops/src/live/registry.ts', 'account.status === row.status', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
     ('apps/ops/src/live/registry.ts', 'account.owner === row.provider', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
+    ('apps/ops/src/live/registry.ts', 'row.accountAlias + suffix === account.subaccount', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
+    ('apps/ops/src/live/registry.ts', 'fiat.has(account.currency)', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
     ('apps/ops/src/live/registry.ts', 'roles.size === expected.length', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),
     ('apps/ops/src/live/registry.ts', 'row.currency === input.currency', 'true', 'apps/ops/test/unit/registry.test.ts', '机构权限与手工账户维度'),
     ('apps/ops/src/live/registry.ts', 'owner === access.profile.organization', 'true', 'apps/ops/test/unit/registry.test.ts', '机构权限与手工账户维度'),
