@@ -168,4 +168,13 @@ func (x Correction) Matches(l Line) bool {
 		l.Reference == x.Reference && l.Asset == x.Asset && l.Field == x.Field && l.Observed != "" &&
 		l.Observed == x.Observed && matches && l.Proof != x.Proof
 }
-func (l Line) Binding() string { return digest(l) }
+
+// The GET-only navigation hint depends on reader grants. Keep the
+// original binding identical for all readers and historical corrections.
+func (l Line) Binding() string {
+	l.OrderKind = ""
+	if l.Difference == nil {
+		l.Difference = l.identityDiff
+	}
+	return digest(l)
+}

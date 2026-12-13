@@ -74,7 +74,7 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
       return (
         <Trace
           initial={desk.target}
-          externalOnly={!!desk.fromRisk}
+          externalOnly={desk.origin?.traceKind ?? !!desk.fromRisk}
           gateway={gateway}
           visit={() => desk.open("watch")}
           links={(report) => <Links desk={desk} report={report} />}

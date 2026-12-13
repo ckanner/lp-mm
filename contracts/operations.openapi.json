@@ -4454,6 +4454,119 @@
       },
       "ReconLine": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "field": {
+            "oneOf": [
+              {
+                "properties": {
+                  "code": {
+                    "const": "RECON-02"
+                  },
+                  "difference": {
+                    "const": null
+                  },
+                  "expected": {
+                    "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$",
+                    "type": "string"
+                  },
+                  "field": {
+                    "enum": [
+                      "REMOTE_ID",
+                      "ORDER_ID"
+                    ],
+                    "type": "string"
+                  },
+                  "layer": {
+                    "const": "ORDER"
+                  },
+                  "observed": {
+                    "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field",
+                  "code",
+                  "layer",
+                  "expected",
+                  "observed",
+                  "difference"
+                ]
+              },
+              {
+                "properties": {
+                  "code": {
+                    "const": "RECON-02"
+                  },
+                  "difference": {
+                    "const": null
+                  },
+                  "expected": {
+                    "const": "[UNCONFIRMED]"
+                  },
+                  "field": {
+                    "const": "REMOTE_ID"
+                  },
+                  "layer": {
+                    "const": "ORDER"
+                  },
+                  "observed": {
+                    "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field",
+                  "code",
+                  "layer",
+                  "expected",
+                  "observed",
+                  "difference"
+                ]
+              },
+              {
+                "properties": {
+                  "expected": {
+                    "pattern": "^(?!NO_OBLIGATION$)[\\s\\S]*$",
+                    "type": "string"
+                  },
+                  "field": {
+                    "pattern": "^(?!(?:REMOTE_ID|ORDER_ID)$)[\\s\\S]*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field",
+                  "expected"
+                ]
+              }
+            ]
+          },
+          "orderKind": {
+            "properties": {
+              "code": {
+                "const": "RECON-02"
+              },
+              "layer": {
+                "const": "ORDER"
+              },
+              "reason": {
+                "pattern": "^(?!MISSING_INTERNAL$).*$",
+                "type": "string"
+              },
+              "reference": {
+                "pattern": "^H[1-9][0-9]{0,18}(?:/F[1-9][0-9]{0,18})?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "layer",
+              "reason",
+              "reference"
+            ]
+          }
+        },
         "else": {
           "properties": {
             "reference": {
@@ -4464,6 +4577,10 @@
         },
         "if": {
           "properties": {
+            "field": {
+              "pattern": "^(?!(?:REMOTE_ID|ORDER_ID)$)[\\s\\S]*$",
+              "type": "string"
+            },
             "observed": {
               "const": "NO_OBLIGATION"
             }
@@ -4502,6 +4619,14 @@
             "type": "string"
           },
           "observed": {
+            "type": "string"
+          },
+          "orderKind": {
+            "description": "只读的已核实派发类型。旧件、缺权限或无可证来源时省略。不可据币对或编号自行推断。",
+            "enum": [
+              "SPOT",
+              "FX"
+            ],
             "type": "string"
           },
           "proof": {

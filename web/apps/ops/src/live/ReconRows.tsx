@@ -1,5 +1,5 @@
 import type { Line, Page } from "@lpmm/contracts/reconboard";
-import { cashPattern, safeAlias } from "@lpmm/contracts/reconboard";
+import { cashPattern, orderIdentifier, safeAlias } from "@lpmm/contracts/reconboard";
 import { assetPattern, codePattern, safeName } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
 import { Facts } from "@lpmm/ui/Desk";
@@ -46,6 +46,7 @@ const fields: Record<string, string> = {
   QUANTITY: "数量",
   FILLED: "已成交",
   REMOTE_ID: "场所回报号",
+  REVIEW: "回报复核",
   SIDE: "方向",
   STATE: "状态",
   SUM: "合计",
@@ -87,7 +88,7 @@ export function ReconRows({ desk, page }: Props) {
                 {row.asset}　{row.reference || row.account || row.id}
               </span>
             </span>
-            <span>{row.difference ?? "—"}</span>
+            <span>{orderIdentifier(row) ? "原号比对" : (row.difference ?? "—")}</span>
             <span>
               <strong data-state={row.state}>
                 {severity[row.severity]}　{row.verification && "已核实"}
@@ -116,9 +117,16 @@ function LineDetail({ desk, page, row }: Current) {
           ["账户", row.account || "未指定"],
           ["关联编号", row.reference || "未指定"],
           ["币种或币对", row.asset || "未指定"],
-          ["预期", row.expected || "未知"],
+          [
+            "预期",
+            row.field === "REMOTE_ID" && row.expected === "[UNCONFIRMED]"
+              ? "尚未确认远端单号"
+              : row.expected || "未知",
+          ],
           ["实测", row.observed || "未知"],
-          ["实测－预期", row.difference ?? "无可比差额"],
+          orderIdentifier(row)
+            ? ["核对方式", "按原号逐字比对"]
+            : ["实测－预期", row.difference ?? "无可比差额"],
           ["允许差额", row.tolerance || "不适用"],
         ]}
       />
@@ -155,11 +163,11 @@ function obligation(row: Line) {
 }
 function journalTarget(row: Line, action: string | undefined): Origin["ledger"] {
   if (row.code === "RECON-02") {
-    const match = /^H([1-9]\d*)(?:\/F[1-9]\d*)?$/.exec(row.reference);
-    if (!match) return;
+    // Both local identifiers must be addressable. The order API reserves MaxInt64.
+    const match = /^H([1-9]\d{0,18})(?:\/F([1-9]\d{0,18}))?$/.exec(row.reference);
+    if (!match || match.slice(1).some((id) => id && BigInt(id) >= 9223372036854775807n)) return;
     const reference = `H-${match[1]}`;
-    if (bookReference("HEDGE", reference, undefined)) return { referenceType: "HEDGE", reference };
-    return;
+    return { referenceType: "HEDGE", reference };
   }
   if (row.code === "RECON-07") {
     if (bookReference("ORDER", row.reference, undefined))
@@ -182,7 +190,7 @@ function Investigation({ desk, page, row }: Current) {
   const { access } = desk;
   const target = { via: "reconboard", label: row.id, returnTarget: page.batch } as const;
   const warning =
-    row.observed === "NO_OBLIGATION"
+    row.observed === "NO_OBLIGATION" && !orderIdentifier(row)
       ? "占用未关联履约。请按上方预算与占用编号核查。"
       : row.reason === "MISSING_INTERNAL"
         ? "只有外部编号。请向场所核对原始记录。"
@@ -224,13 +232,32 @@ function Investigation({ desk, page, row }: Current) {
           </p>
         ))}
       {order?.referenceType === "HEDGE" && authorized(access, "EXTERNAL_READ") && (
-        <button
-          type="button"
-          className="ops-secondary"
-          onClick={() => desk.open("review", order.reference, target)}
-        >
-          查看场所订单 {order.reference}
-        </button>
+        <>
+          {row.orderKind === "SPOT" && (
+            <button
+              type="button"
+              className="ops-secondary"
+              onClick={() => desk.open("review", order.reference, target)}
+            >
+              查看场所订单 {order.reference}
+            </button>
+          )}
+          {row.orderKind === "FX" && authorized(access, "RISK_READ") && (
+            <button
+              type="button"
+              className="ops-secondary"
+              onClick={() =>
+                desk.open("trace", order.reference, {
+                  ...target,
+                  traceKind: "FX",
+                  label: `${page.batch} · ${row.id} · ${row.reference}。当前链路仅供核对，净额对冲不能归属单一客户。原截点请返回批次查看。`,
+                })
+              }
+            >
+              追溯外汇外单 {order.reference}
+            </button>
+          )}
+        </>
       )}
       {settlement &&
         numbered(settlement, /^[1-9]\d{0,18}$/) &&

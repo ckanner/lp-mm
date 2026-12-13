@@ -6,6 +6,7 @@ import (
 	"math"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
@@ -23,7 +24,7 @@ func opFinding(id int64, owner string, x recon.Finding) ops.Finding {
 	if f.Source == "" {
 		f.Source = "LEDGER"
 	}
-	if x.Difference != "" {
+	if x.Difference != "" && !reconboard.IsOrderIdentifier(x) {
 		f.Difference = &x.Difference
 	}
 	for _, n := range x.Notes {
@@ -31,6 +32,38 @@ func opFinding(id int64, owner string, x recon.Finding) ops.Finding {
 	}
 	return f
 }
+
+// Old receipts predate the ID projection. Recover the type only from the
+// sealed finding named by this operation's own note. Never substitute newer
+// notes, version, proof, values or a finding with a similar reference.
+func (f *Facts) projectFollowup(ctx context.Context, s ops.Operator, r *ops.Receipt) error {
+	line := r.Finding
+	if line == nil || line.Code != recon.Order || line.Difference == nil {
+		return nil
+	}
+	row, err := f.q.OriginalFollowupFinding(ctx, db.OriginalFollowupFindingParams{
+		EntityID: s.Entity, Actor: s.Actor, OperationID: opRef(s.Actor, r.OperationID),
+	})
+	if err != nil {
+		return err
+	}
+	var original recon.Finding
+	if json.Unmarshal(row.Original, &original) != nil || original.ID != row.FindingID ||
+		original.Difference != *line.Difference || line.Version != opNumber(row.Revision) || line.Proof != row.Proof ||
+		r.Audit.Actor != s.Actor || r.Audit.ResourceID != line.ID || r.Audit.Version != line.Version ||
+		r.Audit.OperationID != r.OperationID || r.Audit.Kind != "RECON_FOLLOWUP" {
+		return ErrInvalid
+	}
+	view := opFinding(row.RunID, row.OwnerKey, original)
+	if line.ID != view.ID || line.Batch != view.Batch || line.Code != view.Code || line.Asset != view.Asset ||
+		line.Source != view.Source || line.Reference != view.Reference || line.Owner != view.Owner ||
+		line.Expected != view.Expected || line.Observed != view.Observed || line.Reason != view.Reason {
+		return ErrInvalid
+	}
+	line.Difference = view.Difference
+	return nil
+}
+
 func (f *Facts) opReports(ctx context.Context, s ops.Operator, c opCursor, size int32) (ops.BatchPage, error) {
 	last := int64(math.MaxInt64)
 	if c.Last != "" {

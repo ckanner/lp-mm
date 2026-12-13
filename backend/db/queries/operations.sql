@@ -15,6 +15,16 @@ SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key
 FROM ops_commands c JOIN ops_receipts r ON c.entity_id=r.entity_id AND c.id=r.command_id
 WHERE c.entity_id=$1 AND c.actor=$2 AND c.operation_id=$3;
 
+-- name: OriginalFollowupFinding :one
+-- Historical operation receipts lack Kind and Field. Resolve the immutable
+-- finding through this actor's original note, never through today's version.
+SELECT n.run_id,n.finding_id,n.revision,n.proof,r.owner_key,
+ (r.result->'Findings'->((n.finding_id-1)::integer))::jsonb AS original
+FROM recon_notes n JOIN recon_runs r ON r.entity_id=n.entity_id AND r.id=n.run_id
+WHERE n.entity_id=$1 AND n.actor=$2 AND n.operation_id=$3
+ AND r.result->'Cut'->>'Entity'=n.entity_id
+ AND n.finding_id<=jsonb_array_length(r.result->'Findings');
+
 -- name: SaveOperation :exec
 INSERT INTO ops_receipts(entity_id,command_id,party,subject_id,account_key,global_access,receipt) VALUES($1,$2,$3,$4,$5,$6,$7);
 

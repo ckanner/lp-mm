@@ -36,6 +36,7 @@ MODELS = {
     "outbound.reveal": "Reveal",
     "movement.confirm": "RegisterMovement",
     "missingObligation": "ReconLine",
+    **{f"literal.{name}": "ReconLine" for name in ("remote", "fill", "digits", "awaiting")},
     "difference": "ReconPage", "full": "ReconPage", "matchedZero": "ReconPage", "missing": "ReconPage", "unmapped": "ReconPage", "reopened": "ReconPage", "verified": "ReconPage",
     "journals": "JournalPage",
     "journal": "BookJournal",
@@ -477,10 +478,37 @@ def schemas():
                 "bookInvalid": {"required": ["blocked"], "properties": {"blocked": {"const": True}}}
             }
         if model == "ReconLine":
+            fields["orderKind"].update(enum=["SPOT", "FX"], description="只读的已核实派发类型。旧件、缺权限或无可证来源时省略。不可据币对或编号自行推断。")
+            reference = {"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$"}
+            other = {"type": "string", "pattern": r"^(?!(?:REMOTE_ID|ORDER_ID)$)[\s\S]*$"}
+            result[model]["dependentSchemas"] = {
+                # Venue identifiers are compared as opaque strings on both sides.
+                # NO_OBLIGATION and decimal-looking values are legal identifiers.
+                "field": {"oneOf": [
+                    {"required": ["field", "code", "layer", "expected", "observed", "difference"], "properties": {
+                        "field": {"type": "string", "enum": ["REMOTE_ID", "ORDER_ID"]},
+                        "code": {"const": "RECON-02"}, "layer": {"const": "ORDER"},
+                        "expected": reference, "observed": reference, "difference": {"const": None},
+                    }},
+                    {"required": ["field", "code", "layer", "expected", "observed", "difference"], "properties": {
+                        "field": {"const": "REMOTE_ID"}, "code": {"const": "RECON-02"}, "layer": {"const": "ORDER"},
+                        "expected": {"const": "[UNCONFIRMED]"}, "observed": reference, "difference": {"const": None},
+                    }},
+                    {"required": ["field", "expected"], "properties": {
+                        "field": other,
+                        "expected": {"type": "string", "pattern": r"^(?!NO_OBLIGATION$)[\s\S]*$"},
+                    }},
+                ]},
+                "orderKind": {"required": ["code", "layer", "reason", "reference"], "properties": {
+                    "code": {"const": "RECON-02"}, "layer": {"const": "ORDER"},
+                    "reason": {"type": "string", "pattern": r"^(?!MISSING_INTERNAL$).*$"},
+                    "reference": {"type": "string", "pattern": r"^H[1-9][0-9]{0,18}(?:/F[1-9][0-9]{0,18})?$"},
+                }},
+            }
             # A missing obligation is an observation, never a request ID.
             # The literal question mark is reserved for one local finding.
             result[model].update({
-                "if": {"properties": {"observed": {"const": "NO_OBLIGATION"}}},
+                "if": {"properties": {"observed": {"const": "NO_OBLIGATION"}, "field": other}},
                 "then": {"properties": {
                     "reference": {"type": "string", "pattern": r"^B[1-9][0-9]{0,18}/H[1-9][0-9]{0,18}/S\?$"},
                     "code": {"const": "SETTLE-04"}, "layer": {"const": "SETTLEMENT"},
@@ -488,9 +516,7 @@ def schemas():
                     "severity": {"const": "RED"}, "reason": {"const": "DIFFERENCE"},
                     "difference": {"const": None},
                 }},
-                "else": {"properties": {
-                    "reference": {"type": "string", "pattern": r"^(?:[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})?$"},
-                }},
+                "else": {"properties": {"reference": reference}},
             })
         if model == "RuleHistory":
             result[model].update({
@@ -761,7 +787,7 @@ def main():
     require(set(history) == {"pages", "cash", "receipt"}, "funding page fixtures")
     examples.update({f"history.{n}": body for n, body in enumerate(history.pop("pages"))})
     examples.update({"history." + name: body for name, body in history.items()})
-    for prefix, fixture in (("movement", "movements"), ("outbound", "payment-registry"),
+    for prefix, fixture in (("literal", "recon-literal"), ("movement", "movements"), ("outbound", "payment-registry"),
                             ("batch", "reconciliation-pages"), ("approved", "rule-details"),
                             ("record", "rule-history")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)

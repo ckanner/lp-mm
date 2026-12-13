@@ -116,6 +116,10 @@ func sheet(c recon.Cut, venue, account, cursor string, rows ...recon.Datum) reco
 }
 func reconcileFixture(t *testing.T, d *database) recon.Request {
 	t.Helper()
+	return reconcileRemoteFixture(t, d, "remote-8")
+}
+func reconcileRemoteFixture(t *testing.T, d *database, remote string) recon.Request {
+	t.Helper()
 	ctx := t.Context()
 	s, p := configureOrders(t, d)
 	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
@@ -130,6 +134,7 @@ func reconcileFixture(t *testing.T, d *database) recon.Request {
 	var reserved postgres.HedgeResult
 	apply(ctx, d.a, reserveHedge(req, &reserved)).check(t, nil, false)
 	proof := hedgeReport(t, d, req)
+	proof.Evidence.OrderID, proof.Fills[0].OrderID = remote, remote
 	reported(t, d.a, proof, hedge.Applied)
 	for _, spec := range [][4]string{{"cash", "BANK", "bank", "main"}, {"deposit", "MARGIN", "client", "deposit"}, {"broker-pos", "BROKER", "fx", "position"}, {"broker-margin", "BROKER", "fx", "margin"}, {"capital", "EQUITY", "issuer", "main"}} {
 		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: spec[0], Category: spec[1], Owner: spec[2], Subaccount: spec[3], Currency: "USD"})).check(t, nil, false)
@@ -147,7 +152,7 @@ func reconcileFixture(t *testing.T, d *database) recon.Request {
 	cex := sheet(cut, "alpha", "demo", "spot-1",
 		datum("ORDER", key.Pair, outer, "STATE", "PARTIAL"), datum("ORDER", key.Pair, outer, "SIDE", "BUY"),
 		datum("ORDER", key.Pair, outer, "QUANTITY", proof.Evidence.Order.Quantity.String()), datum("ORDER", key.Pair, outer, "FILLED", "0.08"),
-		datum("ORDER", key.Pair, outer, "REMOTE_ID", "remote-8"), datum("FILL", key.Pair, inner, "ORDER_ID", outer),
+		datum("ORDER", key.Pair, outer, "REMOTE_ID", remote), datum("FILL", key.Pair, inner, "ORDER_ID", outer),
 		datum("FILL", key.Pair, inner, "QUANTITY", "0.08"), datum("FILL", key.Pair, inner, "PRICE", "100"),
 		datum("FILL", key.Pair, inner, "FEE", "0.008"), datum("FILL", key.Pair, inner, "FEE_ASSET", "USDT"),
 		datum("FILL", key.Pair, inner, "EXECUTED_US", strconv.FormatInt(proof.Fills[0].At.UnixMicro(), 10)))
