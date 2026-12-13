@@ -8,6 +8,7 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/jackc/pgx/v5"
 )
 
 func directoryAdmin() ops.Operator {
@@ -128,4 +129,52 @@ func TestRegistryConsoleApply(t *testing.T) {
 	opFail(t, prior("BANK_REVEAL", "bank", 9), opRead(t, registryOperator(), q), "FORBIDDEN")
 	s.AllAccounts = false
 	opFail(t, prior("ACCOUNT_MANAGE", "", 9), opRead(t, s, q), "FORBIDDEN")
+}
+
+func TestRegistryReceiptOnly(t *testing.T) {
+	s := directoryAdmin()
+	key, e := registry.NewProtector("test", []byte("0123456789abcdef0123456789abcdef"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	x := registry.Reveal{Edit: registryEdit("REVEAL"), Target: "EXTERNAL", ID: "b"}
+	x.Reason = "1234-5678"
+	intent, e := registry.Identify(s.Entity, "same", key, x)
+	if e != nil {
+		t.Fatal(e)
+	}
+	m, e := opAction(s, preparedCommand{protectedIntent: intent})
+	if e != nil || m.digest == "" {
+		t.Fatal("missing receipt identity")
+	}
+	session := "same"
+	call := func(f *Facts) error {
+		data, e := f.writeRegistry(t.Context(), s, session, key, x)
+		if e != nil {
+			if data != nil {
+				t.Fatal("data returned on rejection")
+			}
+			return e
+		}
+		r, ok := data.(ops.RevealReceipt)
+		if !ok || r.Disclosure != nil || r.Receipt.OperationID != "act" || r.Receipt.Audit.Reason != "原备注含长数字，已隐藏" {
+			t.Fatal("second disclosure or unmasked historical receipt")
+		}
+		return nil
+	}
+	opFail(t, []sqlStep{opClaim()}, call, "INVALID_CONFIG")
+	receipt := ops.Receipt{OperationID: "act", Audit: &ops.Audit{Section: "externals", Reason: x.Reason}}
+	prior := []sqlStep{sqlError("ClaimOperation", pgx.ErrNoRows), rowOf("ReadOperation", "BANK_REVEAL", m.digest, s.Revision, "", "", "", true, asJSON(receipt), false)}
+	opSuccess(t, prior, call)
+	session = "different"
+	opFail(t, prior, call, "OPERATION_MISMATCH")
+	session = "same"
+	s.Revision++
+	opFail(t, prior, call, "FORBIDDEN")
+	s.Revision--
+	s.AllParties = false
+	opFail(t, prior, call, "FORBIDDEN")
+	s = directoryAdmin()
+	s.Actor = "other"
+	opFail(t, []sqlStep{sqlError("ClaimOperation", pgx.ErrNoRows), sqlError("ReadOperation", pgx.ErrNoRows)}, call, "OPERATION_MISMATCH")
 }
