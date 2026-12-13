@@ -1,12 +1,13 @@
 package checkup
 
 import (
-	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
-	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
+	"slices"
 	"strings"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
 )
 
 type productKey struct{ party, pair string }
@@ -34,11 +35,7 @@ func (c *inspection) products() {
 			c.add("NO_ROUTE", "产品缺少必要腿或存在无法匹配的币种", at)
 		}
 		if quote != p.Settlement {
-			rate, e := amount.ParsePositive(p.Rate, amount.MaxScale)
-			anchor, err := amount.ParsePositive(c.in.Profile.AnchorRate, amount.MaxScale)
-			if !p.PermitAnchor || e != nil || err == nil && rate.Cmp(anchor) != 0 {
-				c.add("ANCHOR_RATE", "本币对的锚定授权、汇率或版本不匹配", at)
-			}
+			c.anchor(at, p, quote)
 		}
 		for _, policy := range list {
 			at.Subject = policy.Subject
@@ -47,6 +44,31 @@ func (c *inspection) products() {
 	}
 	if !active {
 		c.add("NO_ROUTE", "当前没有可检查的启用产品", Location{Section: "pairs"})
+	}
+}
+
+// The quote guard compares all three strings exactly, including scale.
+// A missing global approval already has its own settings-level diagnosis.
+func (c *inspection) anchor(at Location, p Product, quote string) {
+	approved := c.in.ApprovedAnchor
+	_, rateErr := amount.ParsePositive(p.Rate, amount.MaxScale)
+	if !p.PermitAnchor || rateErr != nil || p.Lower == "" || p.Upper == "" ||
+		c.in.SettingsRevision != "" && (p.Rate != approved.Rate || p.Lower != approved.Lower || p.Upper != approved.Upper) {
+		c.add("ANCHOR_RATE", "币对的锚定授权、汇率或脱锚上下界与批准版不匹配", at)
+	}
+	if _, err := amount.FiatScale(quote); err != nil || !p.PermitAnchor {
+		return
+	}
+	// Resolve requires the latest enabled fiat version. The independent
+	// bank check compares approval with a currently bound bank. Missing
+	// physical accounts are already reported once per enabled currency.
+	if !slices.ContainsFunc(c.in.Fiats, func(f Fiat) bool {
+		return f.Currency == quote && f.Enabled && f.Revision > 0
+	}) {
+		at.Currency = quote
+		c.add("ANCHOR_RATE", "启用的锚定币对所需法币已停用或尚未配置", at)
+	} else if c.in.SettingsRevision != "" && c.banks[quote] && !slices.Contains(approved.BankCurrencies, quote) {
+		c.add("FIAT_BANK", "当前已有同币种银行户，报价批准版尚未覆盖该法币", Location{Section: "externals", Currency: quote})
 	}
 }
 

@@ -84,7 +84,8 @@ type Destination =
   | { page: Step["section"] | "activePairs"; ruleSection?: never };
 
 // The diagnostic section is a wire classification, not the name of a screen.
-// In particular, even a pair-specific anchor must be checked against the global rate.
+// Both anchor terms and the per-currency switch live in settings. Preserve
+// the diagnostic section in scope so a global USDT alert stays global.
 const destinations: Record<Finding["code"], Destination> = {
   ACCOUNT_BINDING: { page: "externals" },
   ANCHOR_RATE: { page: "rules", ruleSection: "settings" },

@@ -1,0 +1,38 @@
+{
+  "terms": {
+    "id": "C-0618866fbe8df574728667e7c3fd916f",
+    "severity": "RED",
+    "code": "ANCHOR_RATE",
+    "description": "币对的锚定授权、汇率或脱锚上下界与批准版不匹配",
+    "revision": "7c1c25fdd64a4acd7de2deebbb951b806b0ab0c2c0cb4db5684721cc3a40c091",
+    "asOf": "2026-12-13T05:21:08.287759Z",
+    "section": "pairs",
+    "resourceId": "",
+    "party": "client",
+    "pair": "BTC/USD"
+  },
+  "fiat": {
+    "id": "C-f03a4d35dc2e239f76d9e0324f040167",
+    "severity": "RED",
+    "code": "ANCHOR_RATE",
+    "description": "启用的锚定币对所需法币已停用或尚未配置",
+    "revision": "a59960f2bf948d67645e649491402adaa6bae9d85f3e12891ee0a1d7ade13ece",
+    "asOf": "2026-12-13T05:21:10.981071Z",
+    "section": "pairs",
+    "resourceId": "",
+    "party": "client",
+    "pair": "BTC/USD",
+    "currency": "USD"
+  },
+  "bank": {
+    "id": "C-2ebe59f6d1ce4cb2d951d107e1bca9d0",
+    "severity": "RED",
+    "code": "FIAT_BANK",
+    "description": "当前已有同币种银行户，报价批准版尚未覆盖该法币",
+    "revision": "f0404da799007bf803a300285b62078dcdbeec0d39ab04469d524445e623ba18",
+    "asOf": "2026-12-13T05:21:12.249361Z",
+    "section": "externals",
+    "resourceId": "",
+    "currency": "USD"
+  }
+}

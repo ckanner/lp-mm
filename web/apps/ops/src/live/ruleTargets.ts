@@ -5,8 +5,10 @@ import type { Access } from "@lpmm/session/identity";
 import { checkPairs, checkRules, policyAccess, type Rule } from "./policy";
 
 type Pair = ReturnType<typeof w.activePairs>["items"][number];
+export const anchorTerms = ["ANCHOR_RATE", "DEPEG_LOWER", "DEPEG_UPPER"];
 export type Target = {
   code: Finding["code"] | "CHANNEL" | "SOURCE";
+  section?: Finding["section"];
   asOf: string;
   settingsRevision?: string | undefined;
   party?: string | undefined;
@@ -28,14 +30,8 @@ export function matchesRule(target: Target, row: Rule) {
   const { party, subject, pair, instrument, venue } = target;
   const customer = row.party === party && row.pair === pair;
   const policy = customer && row.subject === subject;
-  const global = !(
-    row.party ||
-    row.subject ||
-    row.pair ||
-    row.instrument ||
-    row.venue ||
-    row.account
-  );
+  const unscoped = !(row.party || row.subject || row.pair || row.venue || row.account);
+  const global = unscoped && !row.instrument;
   const priced = !!row.venue && !!row.instrument && !!row.account;
   switch (target.code) {
     case "NO_ROUTE":
@@ -73,7 +69,15 @@ export function matchesRule(target: Target, row: Rule) {
         row.kind === "MARKET_TTL" && priced && row.venue === venue && row.instrument === instrument
       );
     case "ANCHOR_RATE":
-      return global && row.kind === "ANCHOR_RATE";
+      if (target.section !== "pairs") return global && row.kind === "ANCHOR_RATE";
+      if (target.currency)
+        return (
+          unscoped &&
+          row.kind === "FIAT_ENABLED" &&
+          row.instrument === target.currency &&
+          row.source === "fiat_versions"
+        );
+      return global && row.source === "ops_policy_versions" && anchorTerms.includes(row.kind);
     case "DEPEG_THRESHOLD":
       return global && ["DEPEG_LOWER", "DEPEG_UPPER"].includes(row.kind);
     case "MISSING_SPREAD":
@@ -191,6 +195,8 @@ export async function locate(
   // The checkup ties to the signed profile version. Query digests are filter-specific.
   if (target.settingsRevision !== undefined)
     requireShape(data.items.every((row) => row.version === target.settingsRevision));
+  if (target.code === "ANCHOR_RATE" && target.section === "pairs")
+    requireShape(new Set(data.items.map((row) => row.kind)).size === data.items.length);
   return { page: "rules" as const, ...data };
 }
 export function verifySelected(

@@ -1,7 +1,7 @@
 import { requireShape } from "@lpmm/contracts/operations";
 import * as wire from "@lpmm/contracts/registry";
 import { Facts } from "@lpmm/ui/Desk";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Items, money } from "./Items";
 import type { Desk } from "./navigation";
 import {
@@ -30,7 +30,11 @@ import {
 } from "./registry";
 import { writable } from "./transactions";
 
-export function Externals({ desk, filter }: RegistryProps) {
+export function Externals({
+  desk,
+  filter,
+  missingBank,
+}: RegistryProps & { missingBank?: ReactNode }) {
   const scope = desk.origin?.scope;
   const matches = (row: wire.External) => {
     if (scope?.code === "FIAT_BANK")
@@ -47,6 +51,7 @@ export function Externals({ desk, filter }: RegistryProps) {
       decode={wire.externals}
       check={(page) => {
         checkExternals(page, desk.access.profile.organization, filter);
+        if (scope?.code === "FIAT_BANK") requireShape(page.asOf >= `${scope.asOf.slice(0, 23)}Z`);
         const venue = desk.origin?.venueRef;
         if (venue && desk.target) {
           requireShape(page.asOf >= venue.asOf.slice(0, 23) + "Z");
@@ -63,40 +68,57 @@ export function Externals({ desk, filter }: RegistryProps) {
         }
       }}
     >
-      {(page) => (
-        <Stamp asOf={page.asOf}>
-          {scope && !desk.target && (
-            <p className="ops-notice">
-              诊断未指定账户编号，仅列本页符合条件的账户。未找到时请翻页或转人工核实。
-            </p>
-          )}
-          <Items
-            manual={!!scope}
-            title="外部账户"
-            initial={desk.target}
-            pin={desk.pin}
-            rows={page.items.filter(matches)}
-            summary={(row) => (
+      {(page, firstPage) => {
+        const rows = page.items.filter(matches);
+        return (
+          <Stamp asOf={page.asOf}>
+            {scope && !desk.target && (
+              <p className="ops-notice">
+                诊断未指定账户编号，仅列本页符合条件的账户。未找到时请翻页或转人工核实。
+              </p>
+            )}
+            {scope?.code === "FIAT_BANK" && (
               <>
-                <span>
-                  <b>
-                    {row.name} · {row.id}
-                  </b>
-                  <small>
-                    {kinds[row.kind]} · {row.accountAlias}
-                  </small>
-                </span>
-                <span>
-                  {desk.access.profile.organization}
-                  <strong>{titles[row.status]}</strong>
-                </span>
+                <p className="ops-notice">
+                  请核对 {scope.currency}{" "}
+                  收付款绑定。已有有效银行户时，请核实报价批准版是否覆盖该币种，无需重复开户。
+                </p>
+                {firstPage &&
+                  !page.nextCursor &&
+                  !filter.status &&
+                  !filter.search &&
+                  !rows.some((row) => row.status === "ACTIVE") &&
+                  missingBank}
               </>
             )}
-          >
-            {(row) => <ExternalRecord desk={desk} row={row} />}
-          </Items>
-        </Stamp>
-      )}
+            <Items
+              manual={!!scope}
+              title="外部账户"
+              initial={desk.target}
+              pin={desk.pin}
+              rows={rows}
+              summary={(row) => (
+                <>
+                  <span>
+                    <b>
+                      {row.name} · {row.id}
+                    </b>
+                    <small>
+                      {kinds[row.kind]} · {row.accountAlias}
+                    </small>
+                  </span>
+                  <span>
+                    {desk.access.profile.organization}
+                    <strong>{titles[row.status]}</strong>
+                  </span>
+                </>
+              )}
+            >
+              {(row) => <ExternalRecord desk={desk} row={row} />}
+            </Items>
+          </Stamp>
+        );
+      }}
     </Queue>
   );
 }

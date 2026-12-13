@@ -17,7 +17,7 @@ import {
 } from "./policy";
 import { Confirm, Queue, Remote } from "./Remote";
 import { validObjectId } from "./registry";
-import { locate, type Target, verifySelected } from "./ruleTargets";
+import { anchorTerms, locate, type Target, verifySelected } from "./ruleTargets";
 import { instant, type ReviewFact, selectionFacts } from "./selectionFacts";
 import "./policy.css";
 
@@ -543,6 +543,15 @@ function Located({
   return (
     <>
       <Stamp snapshot={state} />
+      {target.code === "ANCHOR_RATE" && target.section === "pairs" && (
+        <p className="ops-notice">
+          {target.currency
+            ? `核对 ${target.currency} 法币开关。未配置时请联系负责人核实该币种。`
+            : state.items.length === anchorTerms.length
+              ? "请将币对的锚定授权、汇率及脱锚上下界逐项与批准版核对。"
+              : "未查全锚定汇率、脱锚下界和上界。请联系负责人核对生效的批准版。"}
+        </p>
+      )}
       {target.code === "STALE_SPEC" && (
         <p className="ops-notice" data-warn="true">
           请联系场所维护人员核实并更新可信规格。以下行情有效期只供核对，调整它无法刷新规格。

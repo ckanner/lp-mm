@@ -24,9 +24,10 @@ const dirs = {
   accounts: { label: "账本账户", component: Accounts, options: roles },
 };
 export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
+  const bank = desk.origin?.scope?.code === "FIAT_BANK";
   const [draft, edit] = useState({
     ...registryLocation(page, desk.target),
-    ...(desk.origin?.scope?.code === "FIAT_BANK" ? { kind: "BANK" } : {}),
+    ...(bank ? { kind: "BANK" } : {}),
     status: "",
     search: "",
   });
@@ -62,6 +63,13 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
   const { search } = draft;
   const valid = !search || wire.safeName(search);
   const filter = Object.fromEntries(Object.entries(draft).filter(([, value]) => !!value));
+  const create = (
+    <CanEdit enabled={mayWrite}>
+      <button type="button" className="ops-primary" onClick={() => show(true)}>
+        新增{label}
+      </button>
+    </CanEdit>
+  );
   return (
     <>
       <form
@@ -84,8 +92,8 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
           label="类别"
           value={draft.kind}
           edit={(kind) => edit({ ...draft, kind })}
-          options={options as Record<string, string>}
-          blank="全部类别"
+          options={bank ? { BANK: kinds.BANK } : (options as Record<string, string>)}
+          blank={bank ? "" : "全部类别"}
         />
         <Select
           label="状态"
@@ -105,17 +113,14 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
         <button type="submit" className="ops-secondary" disabled={!valid}>
           查询目录
         </button>
-        <CanEdit enabled={mayWrite}>
-          <button type="button" className="ops-primary" onClick={() => show(true)}>
-            新增{label}
-          </button>
-        </CanEdit>
+        {!bank && create}
       </form>
       {query.filters === draft ? (
         <List
           key={query.version}
           desk={draft.id ? desk : { ...desk, target: "", pin: undefined }}
           filter={filter}
+          missingBank={bank && create}
         />
       ) : (
         <p role="status">

@@ -60,6 +60,20 @@ def board_depth():
             probe("internal/gen/db", file, before, after, test)
 
 
+def checkup_anchors():
+    for before, after, test in [
+        ("p.definition #>> '{Settlement,Lower}'", "(SELECT approved_anchor->>'Lower' FROM config)", "TestCheckupAnchorBounds"),
+        ("p.definition #>> '{Settlement,Upper}'", "(SELECT approved_anchor->>'Upper' FROM config)", "TestCheckupAnchorBounds"),
+        ("p.definition #>> '{Settlement,Rate}'", "trim_scale(nullif(p.definition #>> '{Settlement,Rate}','')::numeric)::text", "TestCheckupAnchorScale"),
+        ("ORDER BY currency,revision DESC", "ORDER BY currency,revision ASC", "TestCheckupAnchorFiat"),
+        ("p.profile->'BankCurrencies'", """'["USD"]'::jsonb""", "TestCheckupAnchorBank"),
+        ("p.profile->'DepegUpper'", "v.payload->'depegUpper'", "TestCheckupAnchorProjection"),
+        ("p.profile->'DepegLower'", "v.payload->'depegLower'", "TestCheckupAnchorProjection"),
+        ("p.revision=v.revision::bigint", "p.revision=1", "TestCheckupAnchorProjection"),
+    ]:
+        probe("internal/gen/db", "checkup.sql.go", before, after, test)
+
+
 def board_book_checks():
     pg = "internal/adapters/postgres"
     probe(pg, "policy_books.go", "prepareQuoteBook(&authority, c.Source, &b, us)",
@@ -75,6 +89,7 @@ def board_book_checks():
 
 if __name__ == "__main__":
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
+    checkup_anchors()
     board_book_checks()
     board_depth()
     item_stamps()

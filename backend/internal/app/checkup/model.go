@@ -42,6 +42,13 @@ type Limit struct {
 	ShortLimit string `json:"shortLimit"`
 }
 
+// AnchorTerms is the small subset of the signed runtime used by guardQuote.
+// It can differ from the current directory and legacy diagnostic projections.
+type AnchorTerms struct {
+	Rate, Lower, Upper string
+	BankCurrencies     []string
+}
+
 type Snapshot struct {
 	// Only the identity of a route that fails book decoding is retained.
 	// Include it in the revision so a recovery cannot reuse an old cursor.
@@ -50,6 +57,7 @@ type Snapshot struct {
 	RegistryRevision         int64
 	Entity, SettingsRevision string
 	Profile                  Profile
+	ApprovedAnchor           AnchorTerms
 	Customers                []Customer
 	Products                 []Product
 	Policies                 []Policy
@@ -62,9 +70,9 @@ type Customer struct {
 	Recipient    bool
 }
 type Product struct {
-	Party, Pair, Spot, FX, Settlement, Rate string
-	Revision                                int64
-	Enabled, PermitAnchor                   bool
+	Party, Pair, Spot, FX, Settlement, Rate, Lower, Upper string
+	Revision                                              int64
+	Enabled, PermitAnchor                                 bool
 }
 type Policy struct {
 	Tiers                                    []orders.Tier

@@ -12,7 +12,11 @@ WITH policies AS (
  -- Check the feed before applying the account schedule, as readBooks does.
  -- A malformed live feed can abort all quotes. Over-limit or empty feed
  -- sides need no raw levels: the shared decoder rejects an empty book.
- SELECT v.revision,v.payload,(
+ -- Compare actual product terms with the approved runtime, independently
+ -- of the diagnostic payload and of banks registered after that approval.
+ SELECT v.revision,v.payload,
+   jsonb_build_object('Rate',p.profile->'AnchorRate','Lower',p.profile->'DepegLower',
+     'Upper',p.profile->'DepegUpper','BankCurrencies',p.profile->'BankCurrencies') AS approved_anchor,(
    SELECT jsonb_agg(CASE WHEN m.active AND m.sequence_no>0 AND b.levels IS NOT NULL THEN
     jsonb_build_object('Route',r.route,'Source',s.src,'UntilUS',p.profile->'UntilUS',
       'Revision',m.revision,'Generation',m.generation,'SequenceNo',m.sequence_no,
@@ -70,6 +74,7 @@ WITH policies AS (
 )
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS captured,
  jsonb_build_object('Entity',sqlc.arg(entity)::text,'SettingsRevision',(SELECT revision FROM config),
+ 'ApprovedAnchor',(SELECT approved_anchor FROM config),
  'Profile',(SELECT payload FROM config),'RouteBooks',(SELECT route_books FROM config),
  'Single',(SELECT policy->>'Single' FROM budget_heads WHERE entity_id=sqlc.arg(entity) AND institution_id='' AND asset=''),
  'Currency',(SELECT policy->>'Currency' FROM budget_heads WHERE entity_id=sqlc.arg(entity) AND institution_id='' AND asset=''),
@@ -77,6 +82,7 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS captured,
  'Products',(SELECT jsonb_agg(jsonb_build_object('Party',p.institution_id,'Pair',p.pair,'Revision',p.revision,
    'Enabled',p.definition->'Enabled','Spot',p.definition->>'Spot','FX',p.definition->>'FX',
    'Settlement',p.definition #>> '{Settlement,Asset}','Rate',p.definition #>> '{Settlement,Rate}',
+   'Lower',p.definition #>> '{Settlement,Lower}','Upper',p.definition #>> '{Settlement,Upper}',
    'PermitAnchor',p.definition #> '{Settlement,PermitAnchor}') ORDER BY p.institution_id,p.pair) FROM products p),
  'Policies',(SELECT jsonb_agg(jsonb_build_object('Party',p.institution_id,'Subject',p.subject_id,
     'Pair',p.pair,'Revision',p.revision,'PairBPS',p.definition->>'PairBPS','GlobalBPS',p.definition->>'GlobalBPS',
