@@ -189,16 +189,25 @@ export function decodeRisk(body: string) {
     const { pair, externalOrderId, dueAt, since } = row;
     requireWire(/^[A-Z][A-Z0-9]{1,11}\/[A-Z][A-Z0-9]{1,11}$/.test(pair));
     const reason = member(row.reason, ["UNVERIFIED", "WAITING", "DUE", "OVER_BAND", "SETTLED"]);
+    const held = decimal(row.pending) > 0n;
     const unavailable = row.sendable === undefined || decimal(row.sendable) === 0n;
+    if (held) requireWire(reason === "UNVERIFIED");
     if (reason === "UNVERIFIED") requireWire(unavailable);
-    if (reason === "WAITING") requireWire(!!dueAt && unavailable);
-    if (dueAt !== undefined) requireWire(time(dueAt) >= (since ?? ""));
+    if (since !== undefined) requireWire(time(since) <= asOf);
+    // With a hold, since dates the plan or dispatch. The original lot
+    // deadline survives both the dispatch and any later partial fill.
+    if (dueAt !== undefined) {
+      time(dueAt);
+      if (!held && since !== undefined) requireWire(dueAt >= since);
+    }
+    // The wire truncates sub-millisecond time differences.
+    if (reason === "WAITING") requireWire(!!dueAt && unavailable && dueAt >= asOf);
     if (externalOrderId !== undefined) id(externalOrderId);
     return {
       pair,
       net: signed(row.net),
       band: bounded(row.band),
-      pending: amount(row.pending),
+      pending: row.pending,
       side: member(row.side, ["BUY", "SELL"]),
       sendable: bounded(row.sendable),
       averagePrice: amount(row.averagePrice),
@@ -206,7 +215,7 @@ export function decodeRisk(body: string) {
       unrealized: balance(row.unrealized),
       limit: bounded(row.limit),
       reason,
-      since: since === undefined ? null : time(since),
+      since: since ?? null,
       ...(externalOrderId ? { externalOrderId } : {}),
       ...(dueAt ? { dueAt } : {}),
     };

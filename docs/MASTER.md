@@ -442,7 +442,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 五角色联调、交易确认及原号查证通过，待 A5、B13 |
 | T31 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 修复历史精度收紧后的查证与翻页。确认单下载和越权拒绝通过，待 B7 |
-| T32 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 持仓与停发查证通过，补低于首档时只读询价 |
+| T32 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T32-risk-time.md | [持仓起点与原到期](./delivery/T32-risk-time.md) 在途量由 0.05 降至 0.03 BTC，原到期不变。已验迟到翻向、未决禁增发及[停发](./delivery/T30-T63.md)。待同版负载和试用。 |
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安回环](./delivery/T34-T64.md) 交易规则、佣金与账户过滤已交叉校验，买卖分别验算可用资产。未接通 C1 测试网，未用真实资金。 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
@@ -455,7 +455,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-materials.md | [隔离联验](./delivery/T43-materials.md) 六套临时库分别复测收付、回滚、审批停发、查原号、对账及独立冲正。待 T42、C3、客户环境与告警。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
-| T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [验收对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已补锚定体检、查账及外单二次确认。待联验交易员在途持仓、逐币净额和正式试用、安全复测。 |
+| T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [验收对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已复验外单核查前后交易员持仓及内部只读反查，待逐币净额、试用和独立安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
 | T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |

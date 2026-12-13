@@ -57,14 +57,26 @@ export const position = {
   externalOrderId: "E-108",
   since: now,
 };
-export const risk = () => ({
-  revision: "8",
-  asOf: new Date().toISOString(),
-  ...stamp(),
-  aggregate: { asset: "USDT", exposure: "25600.00", limit: "5000000.00" },
-  positions: [
-    position,
-    { ...position, pair: "ETH/USDT", reason: "WAITING", dueAt: later, externalOrderId: undefined },
-  ],
-  balances: [{ asset: "BTC", bank: "0", venue: "8", margin: "1.24" }],
-});
+export const risk = () => {
+  const { serverTime, expiresAt } = stamp();
+  return {
+    revision: "8",
+    asOf: serverTime,
+    serverTime,
+    expiresAt,
+    aggregate: { asset: "USDT", exposure: "25600.00", limit: "5000000.00" },
+    positions: [
+      { ...position, since: serverTime },
+      {
+        ...position,
+        pair: "ETH/USDT",
+        pending: "0",
+        reason: "WAITING",
+        since: serverTime,
+        dueAt: expiresAt,
+        externalOrderId: undefined,
+      },
+    ],
+    balances: [{ asset: "BTC", bank: "0", venue: "8", margin: "1.24" }],
+  };
+};
