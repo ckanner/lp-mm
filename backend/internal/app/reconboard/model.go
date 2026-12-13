@@ -43,10 +43,12 @@ type Line struct {
 	Venue        string      `json:"venue"`
 	Account      string      `json:"account"`
 	Reference    string      `json:"reference"`
+	OrderKind    string      `json:"orderKind,omitempty"`
 	Field        string      `json:"field"`
 	Expected     string      `json:"expected"`
 	Observed     string      `json:"observed"`
 	Difference   *string     `json:"difference"`
+	identityDiff *string     `json:"-"`
 	Tolerance    string      `json:"tolerance"`
 	State        string      `json:"state"`
 	Severity     string      `json:"severity"`

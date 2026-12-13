@@ -109,6 +109,7 @@ const readLine = object({
   venue: blank(ref),
   account: blank(ref),
   reference: text,
+  orderKind: optional(choice("SPOT", "FX")),
   field: text,
   expected: text,
   observed: text,
@@ -132,11 +133,22 @@ const readLine = object({
   recordedAt: blank(updated),
   verification: nullable(verification),
 });
+// An order's remote identifier and a fill's order identifier are opaque
+// venue values. A decimal-looking name is still compared byte for byte.
+export function orderIdentifier(row: { field: string }) {
+  return row.field === "REMOTE_ID" || row.field === "ORDER_ID";
+}
 // The cut records /S? when an existing hold has no obligation. Keep this
 // anomaly readable without admitting '?' into any other reference or request.
 export function line(value: unknown) {
   const row = readLine(value);
-  if (row.observed === "NO_OBLIGATION") {
+  const identifier = orderIdentifier(row);
+  if (identifier) {
+    requireShape(row.code === "RECON-02" && row.layer === "ORDER" && row.difference === null);
+    if (row.field !== "REMOTE_ID" || row.expected !== "[UNCONFIRMED]") blank(ref)(row.expected);
+    blank(ref)(row.observed);
+  } else requireShape(row.expected !== "NO_OBLIGATION");
+  if (row.observed === "NO_OBLIGATION" && !identifier) {
     const match = /^B([1-9]\d{0,18})\/H([1-9]\d{0,18})\/S\?$/.exec(row.reference);
     requireShape(
       !!match &&

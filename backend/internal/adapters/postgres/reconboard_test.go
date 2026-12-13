@@ -124,3 +124,56 @@ func TestReconBoardAuthoritativeImports(t *testing.T) {
 	correction.Observed = "20"
 	runSQL(t, steps, trusted, ErrInvalid)
 }
+
+func TestReconBoardOrderAccess(t *testing.T) {
+	s, frame := sampleBoard(t)
+	cut := frame.Report.Cut
+	src := recon.Source{Venue: "local", Account: "broker"}
+	frame.Metrics = []recon.Metric{
+		{Check: recon.Order, Trace: "H4/F7", Source: src, Datum: recon.Datum{Key: recon.Key{Kind: "FILL", Reference: "trade", Asset: "EUR/USD", Field: "FEE"}, Value: "0.1"}},
+		{Check: recon.Order, Trace: "H4", Source: src, Datum: recon.Datum{Key: recon.Key{Kind: "ORDER", Reference: "order", Asset: "EUR/USD", Field: "STATE"}, Value: "FILLED"}},
+	}
+	report, err := recon.Compare(cut, frame.Metrics, recon.Request{Entity: s.Entity, Reference: "today", Actor: s.Actor, Owner: "finance", CutID: cut.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame.Report = report
+	read := func(s ops.Operator, want string) transactionCase {
+		return func(tx *Facts) error {
+			p, e := tx.ReadReconBoard(t.Context(), s, board.Query{Batch: "B-3"})
+			if e != nil {
+				return e
+			}
+			n := 0
+			for _, line := range p.Items {
+				if line.Code == recon.Order {
+					n++
+					if line.OrderKind != want || line.Reason != "MISSING_EXTERNAL" {
+						t.Fatal(line)
+					}
+				}
+			}
+			if n != 2 {
+				t.Fatal(n)
+			}
+			return nil
+		}
+	}
+	base := rowOf("ReadReconBoard", asJSON(frame))
+	batch := func(raw []byte) []sqlStep {
+		return []sqlStep{base, rowOf("ReconOrderSources", raw)}
+	}
+	facts := map[string]board.OrderSource{
+		"H4":    {OrderKind: "FX", Kind: "ORDER", Pair: "EUR/USD", Venue: src.Venue, Account: src.Account, Reference: "order"},
+		"H4/F7": {OrderKind: "FX", Kind: "FILL", Pair: "EUR/USD", Venue: src.Venue, Account: src.Account, Reference: "trade"},
+	}
+	opSuccess(t, batch(asJSON(facts)), read(s, "FX"))
+	opSuccess(t, batch([]byte("{}")), read(s, ""))
+	for _, bad := range []string{"null", "{"} {
+		runSQL(t, batch([]byte(bad)), read(s, ""), ErrInvalid)
+	}
+	s.Grants = slices.DeleteFunc(s.Grants, func(g string) bool { return g == "EXTERNAL_READ" })
+	opSuccess(t, []sqlStep{base}, read(s, ""))
+	s.AllAccounts = false
+	opFail(t, nil, read(s, ""), "FORBIDDEN")
+}

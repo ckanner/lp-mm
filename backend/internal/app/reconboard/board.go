@@ -65,6 +65,7 @@ type Trade struct {
 	Pair string
 }
 type Frame struct {
+	OrderSources map[string]OrderSource `json:"-"`
 	RunID        int64
 	Report       recon.Report
 	Metrics      []recon.Metric
@@ -276,6 +277,9 @@ func (f *Frame) Build(entity string, id int64) (Page, error) {
 			l.Observed, l.Reason = x.Observed, x.Reason
 			if x.Difference != "" {
 				l.Difference = &x.Difference
+				if IsOrderIdentifier(x) {
+					l.identityDiff = l.Difference
+				}
 			}
 			if m.Check == recon.Broker && m.Field == "MAPPING" && x.Observed == "UNMAPPED" {
 				l.Reason = "UNMAPPED"
@@ -283,6 +287,9 @@ func (f *Frame) Build(entity string, id int64) (Page, error) {
 		}
 		if m.Venue == "" && m.Compare != "" && l.Observed != m.Compare {
 			return Page{}, ErrInvalid
+		}
+		if i < len(f.Metrics) {
+			l.OrderKind = f.orderKind(m)
 		}
 		p.Items = append(p.Items, l)
 	}
@@ -357,6 +364,11 @@ func (p Page) Select(q Query, actor string, revision int64) (Page, error) {
 	for _, l := range p.Items {
 		if q.Layer != "" && q.Layer != l.Layer || q.Asset != "" && q.Asset != l.Asset || q.View == "issues" && l.Severity == None {
 			continue
+		}
+		// Mask only the returned copy. Original reports and correction
+		// bindings must retain the historical arithmetic, even a zero.
+		if l.identityDiff != nil {
+			l.Difference = nil
 		}
 		rows = append(rows, l)
 	}

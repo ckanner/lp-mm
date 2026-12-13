@@ -53,6 +53,7 @@ export const ruleSections = {
 };
 export type Origin = {
   previous?: Origin | undefined;
+  traceKind?: "FX";
   venueRef?: {
     externalId: string;
     venue: string;

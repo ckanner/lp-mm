@@ -29,6 +29,27 @@ class FinanceWire(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.check(dict(sample, **change))
 
+    def test_venue_identifiers_are_text_even_when_named_like_local_markers(self):
+        sample = json.loads(ops.FIXTURES.with_name("recon-literal.json").read_text())
+        for row in sample.values():
+            self.check(row)
+            self.check(dict(row, expected="NO_OBLIGATION", observed="NO_OBLIGATION",
+                            id="M-1-1", state="MATCH", severity="NONE", reason=""))
+            legacy = dict(row)
+            del legacy["orderKind"]
+            self.check(legacy)
+            for patch in [
+                {"code": "SETTLE-04"}, {"layer": "SETTLEMENT"},
+                {"expected": "B1/H1/S?"}, {"observed": "?"}, {"reference": "B1/H1/S?"},
+                {"expected": "[UNCONFIRMED]", "field": "ORDER_ID"}, {"observed": "[UNCONFIRMED]"},
+                {"expected": "123", "observed": "123.0", "difference": "0"},
+                {"expected": "123", "observed": "124", "difference": "1"},
+                {"field": "PRICE", "expected": "NO_OBLIGATION"},
+                {"field": "STATE", "observed": "NO_OBLIGATION"},
+            ]:
+                with self.subTest(field=row["field"], change=patch), self.assertRaises(ValueError):
+                    self.check(dict(legacy, **patch))
+
     def test_link_groups_are_bounded_and_distinct(self):
         samples = json.loads(ops.FIXTURES.with_name("journal-links.json").read_text())
         first = samples["first"]

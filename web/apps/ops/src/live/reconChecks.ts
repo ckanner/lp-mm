@@ -126,6 +126,17 @@ export function checkLine(page: w.Page, row: w.Line) {
   if (bank) bankRow(page, row);
   else requireShape(row.version !== "0" && !row.recordedAt && !row.recordedBy && !row.proof);
   requireShape((row.tolerance !== "") === (row.layer === "EXTERNAL"));
+  if (w.orderIdentifier(row)) {
+    requireShape(!!row.expected || !!row.observed);
+    const reason = !row.expected
+      ? "MISSING_INTERNAL"
+      : !row.observed
+        ? "MISSING_EXTERNAL"
+        : row.expected === row.observed
+          ? ""
+          : "DIFFERENCE";
+    requireShape(row.reason === reason);
+  }
   if (row.verification)
     requireShape(
       row.severity === "RED" &&

@@ -97,3 +97,34 @@ SELECT id FROM ops_recon_corrections WHERE entity_id=$1 AND run_id=$2 AND findin
 -- Serializes an explanation with a concurrent reversal and its FK check.
 -- SaveReconExplanation then evaluates the committed result afresh.
 SELECT id FROM journals WHERE entity_id=$1 AND id=$2 FOR UPDATE;
+
+-- name: ReconOrderSources :one
+-- One bounded set of IDs from the sealed local metrics, never IDs from an
+-- external-only finding. Only immutable dispatch identity is relevant here.
+WITH candidates AS MATERIALIZED (
+ SELECT o.entity_id,o.id,o.venue,o.venue_account,o.pair,o.client_order_id,o.plan_id,o.fx_reference
+ FROM venue_orders o
+ WHERE o.entity_id=sqlc.arg(entity)::text AND o.id=ANY(sqlc.arg(orders)::bigint[])
+), dispatched AS MATERIALIZED (
+ SELECT c.entity_id,c.id,c.venue,c.venue_account,c.pair,c.client_order_id,'SPOT'::text AS route
+ FROM candidates c JOIN hedge_dispatches d ON d.entity_id=c.entity_id AND d.order_id=c.id AND d.plan_id=c.plan_id
+ JOIN hedge_plans p ON p.entity_id=d.entity_id AND p.id=d.plan_id
+  AND (p.venue,p.venue_account,p.instrument,p.client_order_id)=(c.venue,c.venue_account,c.pair,c.client_order_id)
+ UNION ALL
+ SELECT c.entity_id,c.id,c.venue,c.venue_account,c.pair,c.client_order_id,'FX'
+ FROM candidates c JOIN fx_dispatches x ON x.entity_id=c.entity_id AND x.order_id=c.id
+ JOIN fx_trade_heads h ON h.entity_id=x.entity_id AND h.id=x.head_id
+  AND (h.venue,h.venue_account,h.pair)=(c.venue,c.venue_account,c.pair)
+ WHERE c.fx_reference IS NOT NULL
+), origins AS (
+ SELECT 'H'||d.id AS trace,d.route,d.venue,d.venue_account,d.pair,'ORDER'::text AS kind,d.client_order_id AS ref
+ FROM dispatched d
+ UNION ALL
+ SELECT 'H'||d.id||'/F'||f.id,d.route,d.venue,d.venue_account,d.pair,'FILL',f.trade_id
+ FROM dispatched d JOIN venue_fills f ON f.entity_id=d.entity_id AND f.order_id=d.id
+  AND (f.venue,f.venue_account,f.pair)=(d.venue,d.venue_account,d.pair)
+ WHERE f.id=ANY(sqlc.arg(fills)::bigint[])
+)
+SELECT coalesce(jsonb_object_agg(z.trace,jsonb_build_object(
+ 'OrderKind',z.route,'Kind',z.kind,'Pair',z.pair,'Venue',z.venue,'Account',z.venue_account,'Reference',z.ref
+)), '{}'::jsonb)::jsonb AS sources FROM origins z;

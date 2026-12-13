@@ -820,6 +820,18 @@ if __name__ == "__main__":
     detect(adapter, "books.go", "if total > bookLinkLimit {", "if total >= bookLinkLimit {", "TestBookLinkCursor")
 
     # reconboard
+    detect("internal/app/reconboard", "board.go", "if i < len(f.Metrics) {", "if true {", "TestOrderPresentationAndBinding")
+    detect("internal/app/reconboard", "command.go", 'l.OrderKind = ""', '', "TestOrderPresentationAndBinding")
+    detect("internal/app/reconboard", "order.go", 'm.Account != x.Account', 'false', "TestOrderKeysAndOrigins")
+    detect("internal/app/reconboard", "order.go", 'x.Account == ""', 'false', "TestOrderKeysAndOrigins")
+    detect("internal/adapters/postgres", "reconboard.go", 'false, s.Has("EXTERNAL_READ")', 'false, true', "TestReconBoardOrderAccess")
+    detect("internal/app/reconboard", "board.go", "if l.identityDiff != nil {", "if false {", "TestOrderIdentityProjection")
+    detect("internal/app/reconboard", "command.go", "l.Difference = l.identityDiff", "l.Difference = nil", "TestOrderIdentityProjection")
+    detect("internal/app/reconboard", "order.go", 'x.Field == "ORDER_ID"', "true", "TestOrderIdentityProjection")
+    detect("internal/adapters/postgres", "ops_recon.go", "!reconboard.IsOrderIdentifier(x)", "(true || !reconboard.IsOrderIdentifier(x))", "TestOpsOrderIdentityViews")
+    detect("internal/adapters/postgres", "ops_recon.go", "line.Difference = view.Difference", "line.Difference = nil", "TestOpsOriginalFollowupIdentity")
+    detect("internal/adapters/postgres", "ops_recon.go", "original.ID != row.FindingID ||", "", "TestOpsOriginalFollowupIdentity")
+    detect("internal/adapters/postgres", "ops_recon.go", "line.Batch != view.Batch ||", "", "TestOpsOriginalFollowupIdentity")
     domain = "internal/app/reconboard"
     detect(domain, "board.go", "delta.Abs().Cmp(limits[key]) <= 0",
            "delta.Abs().Cmp(limits[key]) < 0", "TestImmutableAccountComparisons")

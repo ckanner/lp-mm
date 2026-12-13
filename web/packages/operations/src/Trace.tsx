@@ -25,7 +25,7 @@ const result = { MATCHED: "相符", DIFFERENCE: "有差异", UNVERIFIED: "待核
 type Props = {
   gateway: QueryGateway;
   initial: string;
-  externalOnly?: boolean;
+  externalOnly?: boolean | "FX";
   visit: PanelContext["visit"];
   links?: (report: TraceReport) => ReactNode;
 };
@@ -94,9 +94,14 @@ function Projection({
   const read = useCallback(
     async (signal: AbortSignal) => {
       const report = await gateway.trace(reference, signal);
-      // A risk link names an order, never a same-key fill on another order.
+      // An external link names an order, never a same-key fill. The board
+      // also pins its original order kind until an explicit manual search.
       if (externalOnly)
-        return report?.legs.some((leg) => leg.external.some((order) => order.id === reference))
+        return report?.legs.some(
+          (leg) =>
+            (externalOnly !== "FX" || leg.type === "FX") &&
+            leg.external.some((order) => order.id === reference),
+        )
           ? report
           : undefined;
       return report && contains(report, reference) ? report : undefined;
@@ -136,7 +141,7 @@ function Projection({
             reference={reference}
             externalOnly={!!externalOnly}
           />
-          {links?.(snapshot)}
+          {externalOnly !== "FX" && links?.(snapshot)}
         </>
       )}
     </>

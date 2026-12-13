@@ -17,7 +17,7 @@ func boardAccess(s ops.Operator) bool {
 
 // The cut lock also serializes different re-runs against the same external
 // bank observation. Read the statement in a new READ COMMITTED snapshot.
-func (f *Facts) board(ctx context.Context, entity string, id int64, lock bool) (board.Page, int64, error) {
+func (f *Facts) board(ctx context.Context, entity string, id int64, lock, external bool) (board.Page, int64, error) {
 	if id <= 0 {
 		return board.Page{}, 0, opInvalid()
 	}
@@ -33,6 +33,19 @@ func (f *Facts) board(ctx context.Context, entity string, id int64, lock bool) (
 	var frame board.Frame
 	if json.Unmarshal(raw, &frame) != nil {
 		return board.Page{}, 0, ErrInvalid
+	}
+	// Only an authorized GET can add navigation. Never import a route from
+	// the statement or include it in a correction command or receipt.
+	if external {
+		if orders, fills := frame.OrderKeys(); len(orders) != 0 {
+			origins, err := f.q.ReconOrderSources(ctx, db.ReconOrderSourcesParams{Entity: entity, Orders: orders, Fills: fills})
+			if err != nil {
+				return board.Page{}, 0, err
+			}
+			if json.Unmarshal(origins, &frame.OrderSources) != nil || frame.OrderSources == nil {
+				return board.Page{}, 0, ErrInvalid
+			}
+		}
 	}
 	p, e := frame.Build(entity, id)
 	if e != nil {
@@ -50,7 +63,7 @@ func (f *Facts) ReadReconBoard(ctx context.Context, s ops.Operator, q board.Quer
 	if !boardAccess(s) {
 		return board.Page{}, opForbidden()
 	}
-	page, _, e := f.board(ctx, s.Entity, board.RunID(q.Batch), false)
+	page, _, e := f.board(ctx, s.Entity, board.RunID(q.Batch), false, s.Has("EXTERNAL_READ"))
 	if e != nil {
 		return board.Page{}, e
 	}
@@ -86,7 +99,7 @@ func (f *Facts) TrustReconScope(ctx context.Context, x board.SignedScope) (Resul
 func (f *Facts) TrustReconCorrection(ctx context.Context, x board.Correction) (Result, error) {
 	return f.record(func() (Result, error) {
 		id := board.RunID(x.Batch)
-		page, _, e := f.board(ctx, x.Entity, id, true)
+		page, _, e := f.board(ctx, x.Entity, id, true, false)
 		if e != nil {
 			return Result{}, e
 		}
@@ -119,7 +132,7 @@ func (f *Facts) ApplyReconBoard(ctx context.Context, s ops.Operator, c board.Pre
 				return Result{}, e
 			}
 		}
-		p, cut, e := f.board(ctx, s.Entity, c.Run(), true)
+		p, cut, e := f.board(ctx, s.Entity, c.Run(), true, false)
 		if e != nil {
 			return Result{}, e
 		}

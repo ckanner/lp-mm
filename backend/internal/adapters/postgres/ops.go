@@ -198,6 +198,9 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 		if err := fitNoteReceipt(&r); err != nil {
 			return ops.Receipt{}, err
 		}
+		if err := f.projectFollowup(ctx, s, &r); err != nil {
+			return ops.Receipt{}, err
+		}
 	}
 	if read == "CASH_READ" && (row.PaymentBook || r.Current != nil) {
 		if err := f.checkMovementReplay(ctx, s, row, r.Current != nil); err != nil {

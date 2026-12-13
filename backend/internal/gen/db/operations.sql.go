@@ -168,6 +168,46 @@ func (q *Queries) OperationResource(ctx context.Context, arg OperationResourcePa
 	return resource, err
 }
 
+const originalFollowupFinding = `-- name: OriginalFollowupFinding :one
+SELECT n.run_id,n.finding_id,n.revision,n.proof,r.owner_key,
+ (r.result->'Findings'->((n.finding_id-1)::integer))::jsonb AS original
+FROM recon_notes n JOIN recon_runs r ON r.entity_id=n.entity_id AND r.id=n.run_id
+WHERE n.entity_id=$1 AND n.actor=$2 AND n.operation_id=$3
+ AND r.result->'Cut'->>'Entity'=n.entity_id
+ AND n.finding_id<=jsonb_array_length(r.result->'Findings')
+`
+
+type OriginalFollowupFindingParams struct {
+	EntityID    string
+	Actor       string
+	OperationID string
+}
+
+type OriginalFollowupFindingRow struct {
+	RunID     int64
+	FindingID int64
+	Revision  int64
+	Proof     string
+	OwnerKey  string
+	Original  []byte
+}
+
+// Historical operation receipts lack Kind and Field. Resolve the immutable
+// finding through this actor's original note, never through today's version.
+func (q *Queries) OriginalFollowupFinding(ctx context.Context, arg OriginalFollowupFindingParams) (OriginalFollowupFindingRow, error) {
+	row := q.db.QueryRow(ctx, originalFollowupFinding, arg.EntityID, arg.Actor, arg.OperationID)
+	var i OriginalFollowupFindingRow
+	err := row.Scan(
+		&i.RunID,
+		&i.FindingID,
+		&i.Revision,
+		&i.Proof,
+		&i.OwnerKey,
+		&i.Original,
+	)
+	return i, err
+}
+
 const readOperation = `-- name: ReadOperation :one
 SELECT c.action,c.fingerprint,c.auth_revision,r.party,r.subject_id,r.account_key,r.global_access,
  -- Historical review receipts did not have a query timestamp. Use the
