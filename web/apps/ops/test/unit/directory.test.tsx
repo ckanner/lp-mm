@@ -37,6 +37,19 @@ function confirm(title: string) {
   fill();
   click(`复核${title}`);
   expect(button("返回修改")).toHaveFocus();
+  if (["停用字典项", "停用外部账户", "停用账本账户"].includes(title)) {
+    expect(
+      screen.getByText(
+        "本法人当前交易配置将失效。重新核准前暂停新报价和新对冲，在途订单仍须核查。",
+      ),
+    ).toBeVisible();
+  } else {
+    expect(screen.queryByText("停用影响")).toBeNull();
+  }
+  if (title === "停用账本账户")
+    expect(
+      screen.getByText("余额为零仍须核对开户记录、交易配置和未清义务。仍在使用的账户不能停用。"),
+    ).toBeVisible();
   click(`确认${title}`);
 }
 function makeDesk(client = access()) {
@@ -71,6 +84,7 @@ test("字典项双确认，编码固定，改名与停用各自留证据，新�
   input("新显示名", "日元");
   fill();
   click("复核修改显示名");
+  expect(screen.queryByText("停用影响")).toBeNull();
   expect(desk.submit).not.toHaveBeenCalled();
   click("确认修改显示名");
   expect(payload(desk)).toEqual({

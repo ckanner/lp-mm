@@ -20,7 +20,7 @@ func data() Input {
 		},
 		ApprovedAnchor: AnchorTerms{Rate: "1", Lower: "0.99", Upper: "1.01", BankCurrencies: []string{"EUR"}},
 		Products:       []Product{{Party: "client", Pair: "BTC/EUR", Spot: "BTC/USDT", FX: "EUR/USD", Settlement: "USDT", Rate: "1", Lower: "0.99", Upper: "1.01", Revision: 1, Enabled: true, PermitAnchor: true}},
-		Policies:       []Policy{{nil, capacity.Valuation{}, "client", "customer", "BTC/EUR", "0", "", 1, map[string]string{}, []Route{{"spot", "BTC/USDT", "spotacct", "inventory", false}, {"fx", "EUR/USD", "fxacct", "position", false}}}},
+		Policies:       []Policy{{Party: "client", Subject: "customer", Pair: "BTC/EUR", PairBPS: "0", Revision: 1, CustomerBPS: map[string]string{}, Routes: []Route{{"spot", "BTC/USDT", "spotacct", "inventory", false}, {"fx", "EUR/USD", "fxacct", "position", false}}}},
 		Customers:      []Customer{{"client", "100", 1, true}},
 		Externals: []External{
 			{"bank", "BANK", "wire", "bankacct", true, 1, []Binding{{"BANK", "BANK", "wire", "bankacct", "EUR", "bank", true, 1}}},

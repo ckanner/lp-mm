@@ -95,6 +95,10 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS captured,
    'Lower',p.definition #>> '{Settlement,Lower}','Upper',p.definition #>> '{Settlement,Upper}',
    'PermitAnchor',p.definition #> '{Settlement,PermitAnchor}') ORDER BY p.institution_id,p.pair) FROM products p),
  'Policies',(SELECT jsonb_agg(jsonb_build_object('Party',p.institution_id,'Subject',p.subject_id,
+    'MissingAccounts',EXISTS(SELECT FROM risk_books rb WHERE rb.entity_id=$1 AND to_jsonb(rb)->'ops_policy' IS NOT NULL)
+      AND 4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=$1 AND a.category='CLIENT'
+        AND a.owner_key=p.institution_id AND a.currency=ANY(string_to_array(p.pair,'/')) AND a.registry_active
+        AND (a.subaccount='UNALLOCATED' OR a.account_key=p.definition->>'ClientAccount')),
     'Pair',p.pair,'Revision',p.revision,'PairBPS',p.definition->>'PairBPS','GlobalBPS',p.definition->>'GlobalBPS',
     'Tiers',p.definition->'Tiers','Valuation',p.definition->'Valuation','CustomerBPS',p.definition->'CustomerBPS','Routes',p.definition->'Routes')
     ORDER BY p.institution_id,p.subject_id,p.pair) FROM policies p),

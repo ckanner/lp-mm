@@ -87,6 +87,9 @@ func fxMatches(quote, settlement, fx string) bool {
 }
 
 func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
+	if policy.MissingAccounts {
+		c.add("NO_ROUTE", "客户缺少已启用的结算户或待分配户，请核对币对两侧的账户", loc)
+	}
 	if ceilings := c.in.Profile.Ceilings; ceilings != nil {
 		rule := orders.Policy{Tiers: policy.Tiers, Valuation: policy.Valuation}
 		if !rule.WithinSingle(p.Pair, ceilings[p.Pair], c.in.Single, c.in.Currency, c.in.AsOf) {

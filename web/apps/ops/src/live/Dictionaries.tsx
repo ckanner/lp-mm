@@ -6,6 +6,7 @@ import type { Desk } from "./navigation";
 import {
   CanEdit,
   ChangeLog,
+  disableImpact,
   type RegistryProps,
   Review,
   Select,
@@ -95,6 +96,7 @@ function DictionaryEdit({ desk, row }: { desk: Desk; row: wire.Entry }) {
         ["原版本", row.version],
         ["原显示名", row.name],
         ["变更为", change ? name : "停用"],
+        ...(change ? [] : [disableImpact]),
       ]}
       send={(e, id) =>
         desk.submit(

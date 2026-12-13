@@ -31,6 +31,11 @@ type boardBench struct {
 
 func boardSetup(t *testing.T) *boardBench {
 	t.Helper()
+	return boardWithClearing(t, "BTC", "USDT", "USD", "EUR")
+}
+
+func boardWithClearing(t *testing.T, currencies ...string) *boardBench {
+	t.Helper()
 	d := openDatabase(t)
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
@@ -48,6 +53,9 @@ func boardSetup(t *testing.T) *boardBench {
 		}
 	}
 	scope, _ := configureOrders(t, d)
+	for _, asset := range currencies {
+		apply(t.Context(), d.a, openAccount(postgres.Account{Entity: scope.Entity, Key: "suspense", Category: "CLIENT", Owner: scope.Institution, Subaccount: "UNALLOCATED", Currency: asset})).check(t, nil, false)
+	}
 	k, e := registry.NewProtector("local", []byte("0123456789abcdef0123456789abcdef"))
 	requireOK(t, e)
 	return enrollBoard(t, d, scope, k, down)

@@ -316,6 +316,14 @@ def stable_settlement():
     detect("internal/adapters/postgres", "orders_gate.go", "!orders.SettlementSupported(pair, v.Product.Settlement.Asset) {\n\t\treturn orderGate{}, orders.ErrUnavailable", "!orders.SettlementSupported(pair, v.Product.Settlement.Asset) {\n\t\treturn orderGate{}, orders.ErrLimit", "TestUnsupportedSettlement")
 
 
+def client_ledger():
+    pg = "internal/adapters/postgres"
+    detect(pg, "orders_gate.go", "if err == nil && n == 1 {", "if false {", "TestOrderUnitGate")
+    detect(pg, "registry.go", 'x.Role == "CLIENT" && x.Action == "DISABLE"', 'x.Role == "CLIENT" && x.Action == "CREATE"', "TestRegistryDirectoryWrites")
+    detect(pg, "registry.go", 'if x.Role == "CLIENT" {\n\t\t_, err := f.q.RegistryLedger', 'if false {\n\t\t_, err := f.q.RegistryLedger', "TestRegistryDirectoryWrites")
+    detect("internal/app/checkup", "products.go", "if policy.MissingAccounts {", "if false {", "TestCheckupSettlement")
+
+
 def trade_party():
     detect("internal/adapters/httpapi", "ops_console.go", 'values.Get("scope") == "trading"', 'values.Get("scope") == "orders"', "TestOpsListener")
     detect("internal/adapters/httpapi", "ops_console.go", 'route.resource == "audit-log" && k == "party" && values.Get("scope") == "trading"', 'k == "party"', "TestOpsListener")
@@ -366,6 +374,7 @@ def deposit_opening():
 
 if __name__ == "__main__":
     stable_settlement()
+    client_ledger()
     trade_party()
     quote_rejections()
     dollar_warnings()

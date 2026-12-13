@@ -8,6 +8,7 @@ import {
   CanEdit,
   ChangeLog,
   choices,
+  disableImpact,
   type RegistryProps,
   Review,
   Select,
@@ -213,7 +214,7 @@ function ExternalRecord({ desk, row }: { desk: Desk; row: wire.External }) {
             key="disable"
             title="停用外部账户"
             valid
-            facts={[...facts, ["同步停用", `${row.accounts.length} 个绑定账本账户`]]}
+            facts={[...facts, ["同步停用", `${row.accounts.length} 个绑定账本账户`], disableImpact]}
             send={(e, id) =>
               desk.submit(
                 {

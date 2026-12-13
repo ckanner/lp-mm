@@ -17,6 +17,17 @@ func untilStep(steps []sqlStep, key string) []sqlStep {
 	i := slices.IndexFunc(steps, func(x sqlStep) bool { return x.name == key })
 	return slices.Clone(steps[:i])
 }
+
+// A successful policy append must re-read the active clearing path after
+// any wait on the registry guard. Other board edits use a single write.
+func policyWrite(steps []sqlStep, name string) []sqlStep {
+	steps = append(steps, countOf(name, 1))
+	if name == "AddTradingPolicy" {
+		steps = append(steps, rowOf("TradingPolicy", int64(2), []byte("{}")))
+	}
+	return steps
+}
+
 func TestOrderUnitGate(t *testing.T) {
 	ctx := t.Context()
 	m := orderFixture(t)
@@ -26,7 +37,11 @@ func TestOrderUnitGate(t *testing.T) {
 		_, e := f.PutTradingPolicy(ctx, k, m.scope.Subject, p, 1, m.scope.Actor)
 		return e
 	}
-	runSQL(t, []sqlStep{countOf("AddTradingPolicy", 1)}, write, nil)
+	runSQL(t, policyWrite(nil, "AddTradingPolicy"), write, nil)
+	runSQL(t, []sqlStep{countOf("AddTradingPolicy", 0)}, write, ErrConflict)
+	runSQL(t, []sqlStep{sqlError("AddTradingPolicy", io.EOF)}, write, io.EOF)
+	runSQL(t, []sqlStep{countOf("AddTradingPolicy", 1), sqlError("TradingPolicy", pgx.ErrNoRows)}, write, ErrConflict)
+	runSQL(t, []sqlStep{countOf("AddTradingPolicy", 1), sqlError("TradingPolicy", io.EOF)}, write, io.EOF)
 	p.TTL = 0
 	runSQL(t, nil, write, orders.ErrInvalid)
 	m.scope.Actor = ""

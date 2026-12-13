@@ -102,7 +102,12 @@ WITH RECURSIVE fiat AS (
  FROM registry_externals e LEFT JOIN registry_codes c ON c.entity_id=e.entity_id AND c.kind='VENUE' AND c.code=e.provider
  WHERE e.entity_id=sqlc.arg(entity) AND e.kind<>'BANK'
 ), resource_rows AS (
- SELECT * FROM ops_resources WHERE entity_id=sqlc.arg(entity) AND kind<>'POSITION'
+ SELECT o.*,CASE WHEN sqlc.arg(pair_depth)::boolean AND o.kind='PAIR_BPS' THEN
+   4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='CLIENT'
+      AND a.owner_key=o.party AND a.currency=ANY(string_to_array(o.symbol,'/')) AND a.registry_active
+      AND (a.subaccount='UNALLOCATED' OR a.account_key=o.policy->>'ClientAccount'))
+   ELSE false END AS "MissingAccounts"
+ FROM ops_resources o WHERE o.entity_id=sqlc.arg(entity) AND o.kind<>'POSITION'
 ), candidate_routes AS (
  SELECT DISTINCT route FROM resource_rows WHERE kind='VENUE_ENABLED' AND enabled AND sqlc.arg(pair_depth)::boolean
 ), pair_settings AS (

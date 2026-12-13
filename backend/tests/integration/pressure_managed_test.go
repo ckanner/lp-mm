@@ -23,7 +23,9 @@ import (
 // The historical replay remains separate. This path exercises the actual
 // managed policy guard and registry, with a distinct loopback namespace.
 func managedSite(t *testing.T) (*boardBench, orders.Policy) {
-	d := boardSetup(t)
+	// The second pressure pair adds ETH settlement in pressureRoutes.
+	// Its incoming funds also need an active UNALLOCATED account.
+	d := boardWithClearing(t, "BTC", "USDT", "USD", "EUR", "ETH")
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments"} {
 		extendSchema(t, d.database, name)
 	}

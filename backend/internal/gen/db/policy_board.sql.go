@@ -213,7 +213,12 @@ WITH RECURSIVE fiat AS (
  FROM registry_externals e LEFT JOIN registry_codes c ON c.entity_id=e.entity_id AND c.kind='VENUE' AND c.code=e.provider
  WHERE e.entity_id=$1 AND e.kind<>'BANK'
 ), resource_rows AS (
- SELECT entity_id, party, subject, section, kind, symbol, version, raw, unit, mode, used, policy, enabled, resource_id, choices, route, account FROM ops_resources WHERE entity_id=$1 AND kind<>'POSITION'
+ SELECT o.entity_id, o.party, o.subject, o.section, o.kind, o.symbol, o.version, o.raw, o.unit, o.mode, o.used, o.policy, o.enabled, o.resource_id, o.choices, o.route, o.account,CASE WHEN $3::boolean AND o.kind='PAIR_BPS' THEN
+   4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='CLIENT'
+      AND a.owner_key=o.party AND a.currency=ANY(string_to_array(o.symbol,'/')) AND a.registry_active
+      AND (a.subaccount='UNALLOCATED' OR a.account_key=o.policy->>'ClientAccount'))
+   ELSE false END AS "MissingAccounts"
+ FROM ops_resources o WHERE o.entity_id=$1 AND o.kind<>'POSITION'
 ), candidate_routes AS (
  SELECT DISTINCT route FROM resource_rows WHERE kind='VENUE_ENABLED' AND enabled AND $3::boolean
 ), pair_settings AS (
