@@ -33,7 +33,10 @@ const review: Command = {
 };
 const allocate: Command = {
   kind: "allocate",
+  purpose: "RECEIPT",
   sourceAccount: "BANK-HK",
+  asset: "USDT",
+  party: sample.obligation.party,
   input: remove(api.allocation(sample.allocation)),
 };
 type OriginalCommand = Extract<Command, { kind: Parameters<typeof receipt>[0] }>;

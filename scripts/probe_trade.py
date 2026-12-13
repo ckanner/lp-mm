@@ -12,6 +12,17 @@ from threading import Event
 
 
 CASES = [
+    # BG09 本金、抵付、历史来源与多笔保证金
+    ('packages/contracts/src/operations.ts', '(row.withdrawal === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
+    ('packages/contracts/src/operations.ts', '(row.offset === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
+    ('packages/operations/src/SettlementPanel.tsx', '折算分项超出可表示范围', '折算分项均为零', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
+    ('apps/ops/src/live/Settlement.tsx', '["核销方向", allocationPurpose[row.purpose]]', '["核销方向", row.direction === "IN" ? "收款" : "交付"]', 'apps/ops/test/unit/depositPages.test.tsx', '核销时明确本金影响'),
+    ('apps/ops/src/live/Settlement.tsx', '!deposit || authorized(desk.access, "DEPOSIT_ALLOCATE")', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '未获抵付权限'),
+    ('apps/ops/src/live/Settlement.tsx', '      source.purpose,', '', 'apps/ops/test/unit/fundingPages.test.tsx', '核销同一来源跨页'),
+    ('apps/ops/src/live/transactions.ts', 'source.purpose === command.purpose', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '不接受与原快照不同的用途'),
+    ('apps/ops/src/live/transactions.ts', 'command.kind === "correct" || command.kind === "allocate"', 'command.kind === "correct"', 'apps/ops/test/unit/depositPages.test.tsx', '不接受与原快照不同的用途'),
+    ('apps/ops/src/live/CapacityReport.tsx', 'exact(lot.amount, 18) >= exact(lot.frozen, 18) + exact(lot.paid, 18)', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '合计错配'),
+    ('apps/ops/src/live/CapacityReport.tsx', 'nextCursor ? seen < count : seen === count', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '合计错配'),
     ("apps/ops/src/live/policy.ts", "!!row.actor === !!row.updatedAt", "true", "apps/ops/test/unit/policy.test.tsx", "真实规则快照"),
     ("apps/ops/src/live/policy.ts", "!!row.bookInvalid === row.legs.some((leg) => !!leg.bookInvalid)", "true", "apps/ops/test/unit/policy.test.tsx", "在用币对分别"),
     ("apps/ops/src/live/policy.ts", "!leg.bookInvalid || leg.blocked", "true", "apps/ops/test/unit/policy.test.tsx", "在用币对分别"),
@@ -697,7 +708,7 @@ CASES = [
     ('apps/ops/src/live/Cash.tsx', '["原借方", journal.debit]', '["原借方", journal.credit]', 'apps/ops/test/unit/liveFlow.test.tsx', '资金登记只接受新版路径'),
     ('apps/ops/src/live/Cash.tsx', '["冲正借方", journal.credit]', '["冲正借方", journal.debit]', 'apps/ops/test/unit/liveFlow.test.tsx', '资金登记只接受新版路径'),
     ('apps/ops/src/live/Cash.tsx', '["冲正贷方", journal.debit]', '["冲正贷方", journal.credit]', 'apps/ops/test/unit/liveFlow.test.tsx', '资金登记只接受新版路径'),
-    ('apps/ops/src/live/Settlement.tsx', '["核销方向", row.direction === "IN" ? "收款" : "交付"]', '["核销方向", "收款"]', 'apps/ops/test/unit/liveFlow.test.tsx', '交付核销复核'),
+    ('apps/ops/src/live/Settlement.tsx', '["核销方向", allocationPurpose[row.purpose]]', '["核销方向", "收款"]', 'apps/ops/test/unit/liveFlow.test.tsx', '交付核销复核'),
     ('apps/ops/src/live/Settlement.tsx', '["来源流水", row.id]', '["来源流水", row.journal]', 'apps/ops/test/unit/liveFlow.test.tsx', '订单直接查看履约'),
     ('apps/ops/src/live/Settlement.tsx', '["客户机构", order.party]', '["客户机构", order.id]', 'apps/ops/test/unit/liveFlow.test.tsx', '订单直接查看履约'),
 # BG15-move 跨页面客户和筛选
@@ -773,8 +784,8 @@ CASES = [
     ('packages/operations/src/Supervision.tsx', '${key}/${count}', '${row.source}/${row.asset}', 'apps/ops/test/unit/history.test.tsx', '原批次同场所同币对'),
     ('apps/ops/src/live/Workbench.tsx', 'desk.open("differences", id)', 'desk.open("differences")', 'apps/ops/test/unit/history.test.tsx', '风险差异过大'),
 # BG15-account BNF-04 核销所选账户、跨页一致性与历史回执
-    ('packages/contracts/src/operations.ts', '{ ...source, account: ref }', '{ ...source, account: optional(ref) }', 'apps/ops/test/unit/fundingPages.test.tsx', '来源账户只接受可信别名'),
-    ('packages/contracts/src/operations.ts', '{ ...source, account: optional(ref) }', '{ ...source, account: ref }', 'apps/ops/test/unit/fundingPages.test.tsx', '读取历史核销允许缺来源账户'),
+    ('packages/contracts/src/operations.ts', '{ ...source, account: ref, purpose: cashFields.purpose }', '{ ...source, account: optional(ref), purpose: cashFields.purpose }', 'apps/ops/test/unit/fundingPages.test.tsx', '来源账户只接受可信别名'),
+    ('packages/contracts/src/operations.ts', 'account: optional(ref),\n  purpose: optional(cashFields.purpose),', 'account: ref,\n  purpose: optional(cashFields.purpose),', 'apps/ops/test/unit/fundingPages.test.tsx', '读取历史核销允许缺来源账户'),
     ('apps/ops/src/live/Settlement.tsx', '["来源账户别名", row.account]', '["来源账户别名", row.id]', 'apps/ops/test/unit/liveFlow.test.tsx', '订单直接查看履约'),
     ('apps/ops/src/live/Settlement.tsx', '["来源账户", row.account]', '["来源账户", row.asset]', 'apps/ops/test/unit/liveFlow.test.tsx', '交付核销复核展示所属机构'),
     ('apps/ops/src/live/Settlement.tsx', 'prior === undefined || prior === signature', 'true', 'apps/ops/test/unit/fundingPages.test.tsx', '核销同一来源跨页'),

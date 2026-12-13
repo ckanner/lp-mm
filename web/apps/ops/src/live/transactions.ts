@@ -48,6 +48,11 @@ import {
   reviewReader,
 } from "./reviewPages";
 
+export const allocationPurpose = {
+  RECEIPT: "收款",
+  DELIVERY: "交付",
+  DEPOSIT: "预存抵付",
+};
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
 export type StaffMember = ReturnType<typeof wire.staffMember>;
 export type Command =
@@ -71,7 +76,14 @@ export type Command =
     }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; clientId: string; input: Input<typeof wire.review> }
-  | { kind: "allocate"; sourceAccount: string; input: Input<typeof wire.allocation> };
+  | {
+      kind: "allocate";
+      sourceAccount: string;
+      asset: string;
+      party: string;
+      purpose: keyof typeof allocationPurpose;
+      input: Input<typeof wire.allocation>;
+    };
 type Dispatch = Readonly<{
   path: string;
   read: string;
@@ -258,6 +270,9 @@ function verifiedAllocation(body: string, command?: Extract<Command, { kind: "al
         // Compare the selected alias in memory, without adding it to the command body.
         row.sources.every((item) => item.account !== undefined) &&
         source.account === command.sourceAccount &&
+        source.asset === command.asset &&
+        row.party === command.party &&
+        source.purpose === command.purpose &&
         exact(claim.amount, 18) === exact(command.input.amount, 18),
     );
   const settlementNote =
@@ -268,7 +283,12 @@ function verifiedAllocation(body: string, command?: Extract<Command, { kind: "al
           ? "仅含本次核销，请按履约单核查完整记录。"
           : "历史凭据未随附，请按履约单重新查询。"
         : "";
-  return { ...result, settlementNote };
+  const purpose = source?.purpose;
+  const applied = purpose
+    ? `${allocationPurpose[purpose]} ${claim.amount} ${source.asset}（${row.id}，来源 ${source.id}）。` +
+      (purpose === "DEPOSIT" ? "已抵付部分从预存本金扣除，不重复入账。" : "")
+    : "历史回执未附用途，请按履约单重新查询。";
+  return { ...result, settlementNote: applied + settlementNote };
 }
 
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {
@@ -489,11 +509,13 @@ export function canInspect(access: Access, pointer: Pointer) {
       return true;
   }
 }
-// A component can remount while a correction is outstanding. Keep the
+// A component can remount while a correction or allocation is outstanding. Keep the
 // expected original in memory for this access only. The stored lookup
 // pointer remains just the operation ID and page. Never replay the POST.
-type ExpectedCorrection = Pointer & { command: Extract<Command, { kind: "reverse" | "correct" }> };
-const corrections = new WeakMap<Access, ExpectedCorrection>();
+type ExpectedPosting = Pointer & {
+  command: Extract<Command, { kind: "reverse" | "correct" | "allocate" }>;
+};
+const expectations = new WeakMap<Access, ExpectedPosting>();
 
 export function transactions(
   access: Access,
@@ -514,7 +536,7 @@ export function transactions(
       const reply = await request();
       let result: Outcome;
       if (reply.status === 200) {
-        const expected = corrections.get(access);
+        const expected = expectations.get(access);
         const original =
           expected?.operationId === pointer.operationId && expected.page === pointer.page;
         const receipt = verify(
@@ -539,7 +561,7 @@ export function transactions(
         }
         if ("settlementNote" in receipt) {
           result.resource = receipt.audit.resourceId;
-          if (receipt.settlementNote) result.message += `。${receipt.settlementNote}`;
+          result.message += `。${receipt.settlementNote}`;
         }
         if (pointer.page === "externals")
           wire.requireShape(writable(access, "REGISTRY_READ", receipt.audit.kind));
@@ -631,7 +653,8 @@ export function transactions(
       }
       if (reviews) signal.throwIfAborted();
       record.release(pointer.operationId);
-      if (corrections.get(access)?.operationId === pointer.operationId) corrections.delete(access);
+      if (expectations.get(access)?.operationId === pointer.operationId)
+        expectations.delete(access);
       return result;
     } catch (issue) {
       if (issue instanceof ReviewReadIssue)
@@ -651,6 +674,9 @@ export function transactions(
       const { path, body, page, read, grant } = prepare(operationId, command, access);
       if (
         !writable(access, read, grant) ||
+        (command.kind === "allocate" &&
+          command.purpose === "DEPOSIT" &&
+          !authorized(access, "DEPOSIT_ALLOCATE")) ||
         (command.kind === "reverse" && !correctionPermission(access)) ||
         (command.kind === "change" &&
           (!rulePermission(access, grant) || !!pending(access.profile, "controls").read())) ||
@@ -660,12 +686,12 @@ export function transactions(
             !managed(access).some((row) => row.id === command.input.party)))
       )
         throw new Error("缺少操作授权");
-      const correction =
-        command.kind === "reverse" || command.kind === "correct"
+      const snapshot =
+        command.kind === "reverse" || command.kind === "correct" || command.kind === "allocate"
           ? structuredClone(command)
           : undefined;
       record.reserve(operationId, page);
-      if (correction) corrections.set(access, { operationId, page, command: correction });
+      if (snapshot) expectations.set(access, { operationId, page, command: snapshot });
       return attempt({ operationId, page }, () => access.request(path, { body }), command, signal);
     },
     inspect(signal: AbortSignal) {

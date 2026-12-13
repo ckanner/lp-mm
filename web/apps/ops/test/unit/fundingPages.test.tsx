@@ -32,7 +32,10 @@ const capacity = {
 };
 const command: Command = {
   kind: "allocate",
+  purpose: "RECEIPT",
   sourceAccount: source.account,
+  asset: source.asset,
+  party: first.party,
   input: {
     source: claim.source,
     journal: source.journal,
@@ -364,6 +367,7 @@ test("读取历史核销允许缺来源账户，必须提示重查履约单，�
 });
 test("核销同一来源跨页不得改户、换凭证或改币种，重读首页才可重新分配", async () => {
   for (const changed of [
+    { purpose: "DEPOSIT" },
     { account: "ledger:OTHER" },
     { account: undefined },
     { journal: "J-CASH-7" },

@@ -97,7 +97,7 @@ READ = {
     "CashPage": ("按发生时间与流水号倒序读取收付。原件与冲正在同页，按字节提前分页，版本变化后从首页重读", "CASH_READ"),
     "BatchPage": ("读取对账批次列表", "RECON_READ"),
     "Batch": ("按批次或 findingId 查差异，limit 按每条来源游标和备注计数，无备注的差异计一条。备注倒序，版本、状态、总数与最近证明仍按完整批次。定位单条时不带来源游标。游标与申请人、授权版本、筛选和页长绑定，新增备注后重读首页。穿透中的 summaryOnly 批次仅含汇总", "RECON_READ"),
-    "PartyCapacity": ("查机构交易能力和在用额度", "SETTLEMENT_READ"),
+    "PartyCapacity": ("查机构交易能力及折算汇总。逐笔未冲正原币预存按凭证递增，需另有 CASH_READ 和 OPS_ALL_ACCOUNTS。后续页绑定同一财务快照", "SETTLEMENT_READ"),
     "Obligation": ("按收付时间与流水号倒序读取，凭据内按核销时间与序号倒序。单凭据可跨页，续页重复来源并附后续核销。limit 计来源与核销组合，版本变化后从首页重读", "SETTLEMENT_READ"),
     "ReviewCase": ("查看外单及最新已核实证据", "EXTERNAL_READ"),
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
@@ -156,6 +156,7 @@ ENUMS = {
     "CashEvent.direction": ["IN", "OUT"], "CashEvent.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"],
     "Finding.state": ["OPEN", "RECHECK"], "Check.state": ["MATCH", "EMPTY", "ALERT"],
     "Capacity.status": ["READY", "MISSING", "FROZEN", "LIMIT", "NEAR", "GAP"],
+    "Source.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"], "Source.direction": ["IN", "OUT"],
     "Obligation.state": ["RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"],
     "Leg.type": ["SPOT", "FX", "ANCHOR"],
     "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"],
@@ -310,7 +311,7 @@ def field_type(model, name, go):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
         require(model == "Receipt" and name == "current", "unexpected open model")
-        return {"oneOf": [ref("ArchivedReviewCase"), ref("LegacyReviewCase"), ref("Obligation"), ref("MovementCurrent")]}
+        return {"oneOf": [ref("ArchivedReviewCase"), ref("LegacyReviewCase"), ref("ArchivedObligation"), ref("MovementCurrent")]}
     if go == "int" and model == "CheckupReport" and name in ("red", "yellow"):
         return {"type": "integer", "minimum": 0, "maximum": 2**31 - 1}
     if go in ("int", "bool"):
@@ -472,6 +473,44 @@ def schemas():
             required = ["code", "requestId"]
         result[model] = {"type": "object", "additionalProperties": False,
                          "properties": fields, "required": required}
+        if model == "Source":
+            fields["purpose"].update(description="已核验原始用途。许可抵付的客户预存与普通收款均为 IN，不能凭方向互换。旧核销回执可能缺失。")
+            result[model]["dependentSchemas"] = {
+                "purpose": {"oneOf": [
+                    {"required": ["purpose", "direction"], "properties": {
+                        "purpose": {"type": "string", "enum": ["RECEIPT", "DEPOSIT"]}, "direction": {"const": "IN"}}},
+                    {"required": ["purpose", "direction"], "properties": {
+                        "purpose": {"const": "DELIVERY"}, "direction": {"const": "OUT"}}},
+                ]}
+            }
+        if model == "Deposit":
+            # The three derived figures are reported together. An unrepresentable
+            # breakdown never erases the net principal, raw lots, or revisions.
+            derived = ("verified", "withdrawal", "offset")
+            for key in derived:
+                fields[key]["anyOf"][0].update(
+                    pattern=r"^(?:0|[1-9][0-9]{0,37}|(?=[0-9.]{3,39}$)(?:0|[1-9][0-9]*)\.[0-9]{1,18})$",
+                    maxLength=39)
+                fields[key]["description"] = "任一折算分项超出 38 位时，verified、withdrawal 和 offset 同时为 null。合格本金及原币金额仍有效。"
+            result[model]["dependentSchemas"] = {"verified": {"oneOf": [
+                {"required": list(derived), "properties": {k: {"type": "string"} for k in derived}},
+                {"required": [*derived, "count"], "properties": {
+                    **{k: {"type": "null"} for k in derived},
+                    "count": {"type": "string", "pattern": "^[1-9][0-9]*$"}}},
+            ]}}
+            fields["count"].update(pattern=r"^(?:0|[1-9][0-9]{0,17})$", description="本次折算依据的全部未冲正入账笔数，含被冻结和已抵付的原始入账。")
+            fields["proof"].update(description="仅授权且恰好一笔时附凭证。多笔时为空，不能用单张凭证核实合计。")
+            fields["items"].update(minItems=1, maxItems=100, description="本页原币明细。无入账、缺收付读取权限或无全部账户范围时省略。")
+            fields["nextCursor"].update(minLength=1, maxLength=512)
+            result[model].update({
+                "dependentRequired": {"nextCursor": ["items"]},
+                "if": {"properties": {"count": {"const": "1"}}},
+                "then": {"not": {"required": ["nextCursor"]}},
+                "else": {"properties": {"proof": {"const": ""}}},
+            })
+        if model == "DepositLot":
+            fields["journal"].update(pattern="^J-[1-9][0-9]{0,18}$")
+            fields["amount"].update(description="本笔原币入账额。paid 为已抵付，frozen 为冻结，三者均按原币显示。")
         if model in ("ActivePair", "BoardLeg"):
             fields["bookInvalid"].update(const=True, description="启用场所的盘口损坏，可能导致整笔报价失败。正常时省略。")
             result[model]["dependentSchemas"] = {
@@ -596,6 +635,14 @@ def schemas():
 
     for name in sorted(blocks.keys() - {"Operator", "Request", "Query", "Signal", "sample", "Signals"}):
         build(name)
+    # Preserve historical receipts without an alias or purpose. A current
+    # settlement source must identify both before the operator can post.
+    source = result["Source"]
+    result["CurrentSource"] = {**source, "required": [*source["required"], "account", "purpose"]}
+    obligation = result["Obligation"]
+    result["ArchivedObligation"] = obligation
+    result["Obligation"] = {**obligation, "properties": {**obligation["properties"],
+        "sources": {"type": "array", "items": ref("CurrentSource")}}}
     return result
 
 

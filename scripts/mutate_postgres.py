@@ -9,6 +9,13 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def deposit_details(probe):
+    probe('internal/adapters/postgres', 'ops_settlement.go', 'Purpose: v.Purpose', 'Purpose: "RECEIPT"', 'TestOpsDepositPages')
+    probe('internal/adapters/postgres', 'ops_settlement.go', 's.Has("CASH_READ") && s.AllAccounts', 's.Has("CASH_READ")', 'TestOpsDepositPages')
+    probe('internal/adapters/postgres', 'ops_settlement.go', 'if len(lots) == 1 {', 'if len(lots) >= 1 {', 'TestOpsDepositPages')
+    probe('internal/adapters/postgres', 'ops_settlement.go', 'Frozen: l.Frozen', 'Frozen: l.Paid', 'TestOpsDepositPages')
+
+
 def dual_venue(probe):
     spot = "TestDualVenue/spot-reply-lost"
     fx = "TestDualVenue/fx-link-lost"
@@ -75,6 +82,8 @@ def deposit_opening(probe):
     probe(pg, "ops_settlement.go", '(v.Purpose != "DEPOSIT" || s.Has("DEPOSIT_ALLOCATE"))', "true", order)
     probe(pg, "ops_policy.go", "p.Rating, p.Multiplier = value, choices[value]", "p.Rating, p.Multiplier = value, choices[p.Rating]", order)
     probe(pg, "orders_quote.go", "t.board != g.boardRevision || ", "", order)
+    probe(pg, "settlement.go", "if p.Kind == string(funding.Deposit) {", "if false {", order)
+    probe(pg, "settlement.go", "if _, err := f.RevalueCapacity(ctx, a.Entity, a.Institution); err != nil {\n\t\t\treturn 0, err\n\t\t}", "", order)
 
 
 def lifecycle_funds(probe):
@@ -373,6 +382,7 @@ def trace_fx(probe):
 
 
 def register(probe):
+    deposit_details(probe)
     dual_venue(probe)
     anchor_settlement(probe)
     pair_and_expiry(probe)

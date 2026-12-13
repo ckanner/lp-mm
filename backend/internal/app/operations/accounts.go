@@ -58,13 +58,30 @@ type Capacity struct {
 	Status    string   `json:"status"`
 	Deposit   *Deposit `json:"deposit,omitempty"`
 }
+
+// DepositLot is one unreversed posting in its native asset, before haircut.
+// Paid and frozen amounts are disjoint and already reflected in the aggregate.
+type DepositLot struct {
+	Journal string `json:"journal"`
+	Asset   string `json:"asset"`
+	Amount  string `json:"amount"`
+	Paid    string `json:"paid"`
+	Frozen  string `json:"frozen"`
+}
+
+// Verified, Withdrawal and Offset are one breakdown. When an intermediate
+// or difference exceeds wire precision, all three are null. The approved
+// net principal and original journal amounts are still independent facts.
 type Deposit struct {
-	Verified   string `json:"verified"`
-	Principal  string `json:"principal"`
-	Multiple   string `json:"multiple"`
-	Withdrawal string `json:"withdrawal"`
-	Offset     string `json:"offset"`
-	Proof      string `json:"proof"`
+	Count      string       `json:"count"`
+	Items      []DepositLot `json:"items,omitempty"`
+	NextCursor string       `json:"nextCursor,omitempty"`
+	Verified   *string      `json:"verified"`
+	Principal  string       `json:"principal"`
+	Multiple   string       `json:"multiple"`
+	Withdrawal *string      `json:"withdrawal"`
+	Offset     *string      `json:"offset"`
+	Proof      string       `json:"proof"`
 }
 type Obligation struct {
 	AllocationOnly bool       `json:"allocationOnly,omitzero"`
@@ -93,6 +110,7 @@ type Side struct {
 
 // Source identifies the authorized ledger by its alias. Pre-upgrade receipts may omit it.
 type Source struct {
+	Purpose    string `json:"purpose,omitempty"`
 	Account    string `json:"account,omitempty"`
 	ID         string `json:"id"`
 	Direction  string `json:"direction"`

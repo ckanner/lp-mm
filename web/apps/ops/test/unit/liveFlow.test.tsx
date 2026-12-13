@@ -315,7 +315,7 @@ test("订单直接查看履约，核销须有同版策略、现金版本及未�
   ]);
   await user.click(button("查看机构交易能力"));
   expect(await screen.findByText("额度缺口 · 暂停新增")).toBeVisible();
-  expect(screen.getByText("核实预存")).toBeVisible();
+  expect(screen.getByText("核实预存折算合计")).toBeVisible();
   expect(screen.getByLabelText("机构编号")).toHaveValue("CP-011");
 });
 test("交付核销复核展示所属机构、原付款流水和交付方向，返回修改不触发写入", async () => {
@@ -326,6 +326,7 @@ test("交付核销复核展示所属机构、原付款流水和交付方向，�
     id: "OUT-5",
     account: "ledger:BTC/2",
     direction: "OUT",
+    purpose: "DELIVERY",
     journal: "J-CASH-5",
     amount: "0.1",
     remaining: "0.1",
@@ -368,6 +369,7 @@ test("能力按返回币种显示，版本不一致、待复核或已结清不�
   const out = {
     ...obligation.sources[0],
     direction: "OUT",
+    purpose: "DELIVERY",
     amount: "0.1",
     maximum: "0",
     remaining: "0.1",
@@ -397,7 +399,7 @@ test("能力按返回币种显示，版本不一致、待复核或已结清不�
   await user.click(button("查询机构编号"));
   expect(await screen.findByText("CP-011 · 授信")).toBeVisible();
   expect(screen.getByText("有效上限 · HKD")).toBeVisible();
-  expect(screen.queryByText("核实预存")).toBeNull();
+  expect(screen.queryByText("核实预存折算合计")).toBeNull();
   await user.click(button("履约核销"));
   type("履约单号", "S-5816");
   for (const expected of [

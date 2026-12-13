@@ -307,6 +307,17 @@ def trace_paging():
            "traceSnapshot(s, q.ID, t)", "TestTraceScope")
 
 
+def deposit_details():
+    detect('internal/adapters/postgres', 'ops_settlement.go', 'string(row.Lots)', '""', 'TestOpsDepositPages')
+    pg = "internal/adapters/postgres"
+    case = "TestOpsDepositProjection"
+    for name in ("unblocked", "original"):
+        guard = name + ", err := p.Assess(used, unlocked, at)\n\tif err != nil && !errors.Is(err, capacity.ErrFrozen) {\n\t\treturn d"
+        detect(pg, "ops_settlement.go", guard, guard.replace("return d", "return nil"), case)
+    detect(pg, "ops_settlement.go", "if freezeErr != nil || offsetErr != nil", "if freezeErr != nil && offsetErr != nil", case)
+    detect(pg, "ops_settlement.go", "new(offset.String())", "new(frozen.String())", case)
+
+
 def deposit_opening():
     detect("internal/app/registry", "validation.go", 'Role: "MARGIN", Owner: party', 'Role: "CLIENT", Owner: party', "TestClientDeposit")
     detect("internal/app/registry", "validation.go", 'case "TRADING", "FEE", "EQUITY":', 'case "MARGIN":\n\tcase "TRADING", "FEE", "EQUITY":', "TestClientDeposit")
@@ -315,6 +326,7 @@ def deposit_opening():
 
 
 if __name__ == "__main__":
+    deposit_details()
     deposit_opening()
     trace_reference()
     risk_fx_warnings()

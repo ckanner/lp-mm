@@ -1,5 +1,4 @@
 import * as wire from "@lpmm/contracts/operations";
-import { CapacityView } from "@lpmm/operations/SettlementPanel";
 import {
   allowed,
   hasAllocatableAmount,
@@ -9,10 +8,11 @@ import {
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useState } from "react";
+import { CapacityReport } from "./CapacityReport";
 import { distinct, exact, Items, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Lookup, type PageMark, Queue, Remote } from "./Remote";
-import { writable } from "./transactions";
+import { allocationPurpose, authorized, writable } from "./transactions";
 
 type Terms = ReturnType<typeof wire.obligation>;
 type Source = Terms["sources"][number];
@@ -46,34 +46,9 @@ function Party({
   );
 }
 export function Capacity({ desk }: { desk: Desk }) {
-  const { at } = useBusinessTime();
   return (
     <Lookup label="机构编号" initial={desk.target}>
-      {(id) => (
-        <Party id={id} desk={desk}>
-          {(item) => {
-            const { deposit, ...metrics } = item.capacity;
-            return (
-              <section className="ops-detail">
-                <div className="ops-heading">
-                  <h2>
-                    {item.party} · {item.mode === "CREDIT" ? "授信" : "预存"}
-                  </h2>
-                  <span>
-                    策略 {item.policyVersion}　/　资金 {item.cashVersion}
-                  </span>
-                </div>
-                <p className="ops-muted">快照　{at(item.asOf)}</p>
-                <CapacityView
-                  asset={item.asset}
-                  data={deposit ? { ...metrics, deposit } : metrics}
-                />
-                <p className="ops-muted">策略调整仅影响后续新增，既有履约按原始占用核查。</p>
-              </section>
-            );
-          }}
-        </Party>
-      )}
+      {(id) => <CapacityReport desk={desk} id={id} />}
     </Lookup>
   );
 }
@@ -117,6 +92,7 @@ function markTerms(row: Terms, history: readonly PageMark<string>[]): PageMark<s
       source.account,
       source.journal,
       source.direction,
+      source.purpose,
       source.asset,
       source.scale,
       source.amount,
@@ -237,7 +213,7 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
           <>
             <span>
               <b>{row.id}</b>
-              <small>{row.direction === "IN" ? "收款" : "交付"}</small>
+              <small>{allocationPurpose[row.purpose]}</small>
             </span>
             <span>
               可核销<strong>{money(row.maximum, row.asset)}</strong>
@@ -265,6 +241,8 @@ function Allocate({
   const [useLimit, choose] = useState(false);
   const precise = hasExactRemainder(row);
   const full = precise && useLimit;
+  const deposit = row.purpose === "DEPOSIT";
+  const hasPermission = !deposit || authorized(desk.access, "DEPOSIT_ALLOCATE");
   const value = full ? row.maximum : typed;
   return (
     <>
@@ -274,6 +252,7 @@ function Allocate({
       </div>
       <Facts
         values={[
+          ["核销用途", allocationPurpose[row.purpose]],
           ["来源账户别名", row.account],
           ["凭据", row.proof],
           ["入账凭证", row.journal || "尚未登记"],
@@ -282,6 +261,12 @@ function Allocate({
           ["冲回凭证", row.correction || "—"],
         ]}
       />
+      {deposit && (
+        <p className="ops-notice" data-warn="true">
+          预存抵付会扣减预存本金，可能降低交易额度。不会新增入账。
+          {!hasPermission && "当前无预存抵付权限。"}
+        </p>
+      )}
       {order.allocations
         .filter((item) => item.source === row.id)
         .map((entry) => (
@@ -292,7 +277,7 @@ function Allocate({
             </p>
           </div>
         ))}
-      {permitted && hasAllocatableAmount(row) ? (
+      {permitted && hasPermission && hasAllocatableAmount(row) ? (
         <Confirm
           title="核销"
           canSubmit={full || allowed(row, value)}
@@ -301,7 +286,8 @@ function Allocate({
             ["履约单", order.id],
             ["来源流水", row.id],
             ["来源账户", row.account],
-            ["核销方向", row.direction === "IN" ? "收款" : "交付"],
+            ["核销方向", allocationPurpose[row.purpose]],
+            ...(deposit ? [["本金影响", "按抵付额扣减预存本金，可能降低交易额度。"] as const] : []),
             ["原始占用", order.usageId],
             ["凭证", row.journal],
             ["核销方式", full ? "沿用原额" : "手动输入"],
@@ -315,6 +301,9 @@ function Allocate({
               {
                 kind: "allocate",
                 sourceAccount: row.account,
+                asset: row.asset,
+                party: order.party,
+                purpose: row.purpose,
                 input: {
                   reason,
                   source: row.id,
