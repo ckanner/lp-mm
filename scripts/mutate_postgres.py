@@ -9,6 +9,33 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def dual_venue(probe):
+    spot = "TestDualVenue/spot-reply-lost"
+    fx = "TestDualVenue/fx-link-lost"
+    pg = "internal/adapters/postgres"
+    db = "internal/gen/db"
+    app = "internal/app/hedge"
+    probe(db, "hedges.sql.go", "FROM pending_hedges", "FROM (SELECT * FROM pending_hedges WHERE plan_id<>0) AS spot_only", fx)
+    probe(app, "report.go", 'return stop(prev, Verify, "NO_EVIDENCE")', 'return stop(prev, Acknowledged, "NO_EVIDENCE")', spot)
+    probe(pg, "broker_reports.go", 'input.Outcome = "STATUS"', 'input.Outcome = "APPLIED"', fx)
+    probe(pg, "hedge_reports.go", "Held: u.Held.String(), Spent: u.Spent.String()", "Held: u.Held.String(), Spent: u.Held.String()", spot)
+    probe(pg, "broker_reports.go", "Expense: e.Expense}", "Expense: e.Trading}", spot)
+    probe(app, "report.go", 'a.Outcome, a.Reason = Duplicate, "UNCHANGED"', 'a.Outcome, a.Reason = Verify, "UNCHANGED"', fx)
+    probe(db, "ops_trace.sql.go", "WHERE m.outcome='APPLIED' AND m.event_type='F'", "WHERE m.outcome IN ('APPLIED','DUPLICATE') AND m.event_type='F'", spot)
+    probe(db, "ops_trace.sql.go", "trim_scale(r.in_flight)::text AS held", "trim_scale(r.filled)::text AS held", fx)
+
+
+def anchor_settlement(probe):
+    case = "TestAnchorSettlement"
+    pg = "internal/adapters/postgres"
+    probe(pg, "risk.go", "CashRounding: a.CashRounding.String()", "CashRounding: a.Anchor.Residual.String()", case)
+    probe(pg, "risk.go", "AnchorUSD: a.Anchor.USD.String()", "AnchorUSD: a.Amount.String()", case)
+    probe(pg, "risk.go", "Residual: l.Residual.String()", "Residual: a.CashRounding.String()", case)
+    probe(pg, "risk.go", "Source: l.Source})", "Source: tier.Spot})", case)
+    probe(pg, "settlement.go", "debit, credit = s.payAccount, p.CounterKey", "debit, credit = p.CounterKey, s.payAccount", case)
+    probe("internal/domain/settlement", "settlement.go", 's.Released = s.Review == "" && s.Received == s.Receivable && s.Delivered == s.Payable', 's.Released = s.Review == "" && s.Received == s.Receivable && s.Delivered.Sign() > 0', case)
+
+
 def pair_and_expiry(probe):
     paired = "TestDualPairDay/BTC-first"
     pg = "internal/adapters/postgres"
@@ -346,6 +373,8 @@ def trace_fx(probe):
 
 
 def register(probe):
+    dual_venue(probe)
+    anchor_settlement(probe)
     pair_and_expiry(probe)
     deposit_opening(probe)
     lifecycle_funds(probe)
