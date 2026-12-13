@@ -59,6 +59,43 @@ export async function verifyOriginal(page: Page, id: string, receipt: unknown) {
   }, id);
   expect(stored).toEqual(receipt);
 }
+async function venueHealth(
+  page: Page,
+  action: "系统健康" | "重新检测",
+  state: "ONLINE" | "DISCONNECTED",
+  detail: boolean,
+) {
+  const reply = await response(page, `${base}/health`, "GET", () => press(page, action));
+  const snapshot: ReturnType<typeof api.health> = await reply.json();
+  const row = snapshot.items.find((item) => item.id === "binance-trade");
+  if (!row) throw Error("缺少模拟交易接口");
+  expect(row.state).toBe(state);
+  expect(Date.parse(row.lastHealthyAt)).toBeLessThanOrEqual(Date.parse(snapshot.asOf));
+  const cards = page.getByRole("region", { name: "系统健康检查" });
+  const card = cards.getByRole("article", { name: "币安交易接口" });
+  await expect(cards.getByRole("heading", { name: "主数据库" })).toBeVisible();
+  await expect(cards.getByRole("article")).toHaveCount(12);
+  await expect(page.getByText("查看诊断明细")).toHaveCount(detail ? 12 : 0);
+  await expect(button(page, /重启|切主|切换主|测试发单/)).toHaveCount(0);
+  if (detail) {
+    await card.locator("summary").press("Enter");
+    await expect(card.getByText(state, { exact: true })).toBeVisible();
+  } else {
+    expect(snapshot.items.every((item) => item.diagnostics.length === 0)).toBe(true);
+  }
+  // The monitor has already advanced. Inspecting diagnostics must retain
+  // this snapshot until the next explicit refresh.
+  const online = state === "ONLINE";
+  await expect(card.getByText(online ? "在线" : "已断开", { exact: true })).toBeVisible();
+  await expect(card.getByText(online ? "已响应" : "连接已断开")).toBeVisible();
+  await expect(card.getByText("无法提交或查询币安委托")).toBeVisible();
+  await expect(card.locator("time")).toBeVisible();
+  await expect(card.locator("time")).toHaveAttribute("datetime", row.lastHealthyAt);
+  await expect(page.locator(".health-head time")).toBeVisible();
+  await expect(page.locator(".health-head time")).toHaveAttribute("datetime", snapshot.asOf);
+  return { last: Date.parse(row.lastHealthyAt), at: Date.parse(snapshot.asOf) };
+}
+
 const pauseReason = "核验场所暂停的审批快照";
 async function scheduleRecord(page: Page) {
   const log = await response(page, base + "/audit-log", "GET", () => press(page, "配置变更记录"));
@@ -418,12 +455,16 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       page.on("request", (req) => {
         if (new URL(req.url()).pathname === `${base}/health` && req.method() === "GET") reads++;
       });
-      await press(page, "系统健康");
-      await expect(page.getByText("查看诊断明细")).toHaveCount(12);
+      const online = await venueHealth(page, "系统健康", "ONLINE", true);
       expect(reads).toBe(1);
-      await response(page, `${base}/health`, "GET", () => press(page, "重新检测"));
-      await expect(page.getByRole("heading", { name: "主数据库" })).toBeVisible();
+      const down = await venueHealth(page, "重新检测", "DISCONNECTED", true);
       expect(reads).toBe(2);
+      expect(down.at).toBeGreaterThan(online.at);
+      expect(down.last).toBe(online.last);
+      const recovered = await venueHealth(page, "重新检测", "ONLINE", true);
+      expect(reads).toBe(3);
+      expect(recovered.at).toBeGreaterThan(down.at);
+      expect(recovered.last).toBeGreaterThan(online.last);
     });
     await test.step("仅开通预绑定客户用户，无凭据交换", async () => {
       const list = await response(page, `${base}/customer-users`, "GET", () =>
@@ -618,9 +659,7 @@ export async function observer(page: Page, fixture: Fixture, trade: Receipt) {
       await scheduleRecord(page);
     });
     await test.step("内部只读无法管理职员或查看详细诊断", async () => {
-      await press(page, "系统健康");
-      await expect(page.getByRole("heading", { name: "主数据库" })).toBeVisible();
-      await expect(page.getByText("查看诊断明细")).toHaveCount(0);
+      await venueHealth(page, "系统健康", "ONLINE", false);
       await press(page, "内部用户和角色");
       await press(page, /assistant1/);
       await expect(page.getByText(/仅可查看此人员/)).toBeVisible();
