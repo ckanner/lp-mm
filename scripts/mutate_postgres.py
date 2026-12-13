@@ -6,6 +6,31 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def pair_and_expiry():
+    paired = "TestDualPairDay/BTC-first"
+    pg = "internal/adapters/postgres"
+    db = "internal/gen/db"
+    probe("internal/domain/capacity", "limits.go", "cash.Round(scale, amount.Ceiling)", "cash.Round(scale, amount.HalfEven)", paired)
+    probe(db, "capacity.sql.go", "DO UPDATE SET ceiling=0", "DO UPDATE SET ceiling=0,used=0", paired)
+    probe(db, "ops_settlement.sql.go", "AND a.business_day=(m.at AT TIME ZONE (g.policy->>'Zone'))::date", "AND true", paired)
+    probe(pg, "capacity.go", "FX: d.Valuation, Pair: d.Pair", "FX: capacity.Valuation{}, Pair: d.Pair", paired)
+    probe(pg, "capacity.go", "zone = b.Limits.Zone", 'zone = "UTC"', "TestDualPairDay/ETH-first")
+    probe(pg, "capacity.go", "ceiling := b.State.Ceiling.String()", "ceiling := b.Policy.Absolute", "TestDualPairDay/ETH-first")
+
+    case = "TestBandPendingAtExpiry/remaining"
+    probe(db, "write_gate.sql.go", "AND o.state='SENDING'", "AND o.state='FILLED'", case)
+    probe(db, "hedges.sql.go", "$3,$4,$5,$6,$7::text::numeric",
+          "$3,$4,CASE WHEN $14::text='EXPIRED' THEN 'H-' || repeat('a',34) ELSE $5::text END,$6,$7::text::numeric", case)
+    probe(db, "hedges.sql.go", "FROM pending_hedges",
+          "FROM (SELECT p.* FROM pending_hedges p WHERE NOT EXISTS (SELECT FROM hedge_dispatches d JOIN hedge_reports h USING(entity_id, order_id) WHERE d.entity_id=p.entity_id AND d.plan_id=p.plan_id AND h.outcome='ACK')) AS visible", case)
+    probe(db, "hedges.sql.go", "FROM pending_hedges",
+          "FROM (SELECT p.* FROM pending_hedges p WHERE EXISTS (SELECT FROM venue_orders o WHERE o.entity_id=p.entity_id AND o.plan_id=p.plan_id)) AS visible", case)
+    probe(db, "risk.sql.go", "wake_us>0 AND wake_us<=$2", "wake_us>0 AND wake_us<$2", case)
+    probe("internal/domain/risk", "decision.go", "d.Target.Abs().Sub(same)", "d.Target.Abs().Sub(opposite)", case)
+    probe("internal/domain/risk", "decision.go", "same.Cmp(d.Net.Abs()) > 0",
+          "d.Net.Sign() != 0 && same.Cmp(d.Net.Abs()) > 0", "TestBandPendingAtExpiry/flat")
+
+
 def deposit_opening():
     pg = "internal/adapters/postgres"
     probe(pg, "client_opening.go", "for _, asset := range deposits {", "for _, asset := range x.Assets {", "TestClientDepositDimensions")
@@ -318,6 +343,7 @@ def trace_fx():
 
 
 if __name__ == "__main__":
+    pair_and_expiry()
     deposit_opening()
     lifecycle_funds()
     trace_delivery()
