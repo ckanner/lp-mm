@@ -1,3 +1,4 @@
+from itertools import permutations
 import json
 from pathlib import Path
 import re
@@ -10,19 +11,24 @@ def sample(order):
     rows = ["-test.shuffle 123", "private marker"]
     for test in order:
         rows.append(f"=== RUN   {test}")
+        source = {
+            "TestConnectedDesk": "connected_test.go",
+            "TestConnectedInvestigation": "connected_review_test.go",
+            "TestConnectedFXRecon": "connected_fx_recon_test.go",
+        }[test]
         for role in sorted(EXPECTED[test], key=lambda role: role == "外单核查"):
-            rows.append(f"    connected_test.go:42: passed · {role} · 注销、清理与跨站检查 · 25 ms ")
+            rows.append(f"    {source}:42: passed · {role} · 注销、清理与跨站检查 · 25 ms ")
         rows.append(f"--- PASS: {test} (1.23s)")
     rows += ["PASS", "ok  \tgithub.com/ckanner/lp-mm/backend/tests/integration\t4.000s"]
     return "\n".join(rows) + "\n"
 
 
 class TestConnectedSummary(unittest.TestCase):
-    def test_only_fixed_counts_for_either_test_order(self):
-        for order in (list(EXPECTED), list(reversed(EXPECTED))):
+    def test_only_fixed_counts_for_every_test_order(self):
+        for order in permutations(EXPECTED):
             report = summary(sample(order))
             self.assertEqual(report, {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1,
-                                      "investigation": 1, "releaseApproved": False})
+                                      "investigation": 1, "fxReconciliation": 1, "releaseApproved": False})
             self.assertNotIn("private", json.dumps(report))
 
     def test_reject_partial_duplicate_skipped_or_failed(self):
@@ -36,6 +42,24 @@ class TestConnectedSummary(unittest.TestCase):
             valid.replace("客户交易", "额外角色"), valid.replace("--- PASS:", "--- SKIP:"),
             valid.replace("--- PASS:", "--- FAIL:"), valid.replace("\nPASS\n", "\n"),
             valid + "FAIL\n", valid.replace("private marker", "passed · 客户交易 · "),
+        ):
+            with self.assertRaises(ValueError):
+                summary(damaged)
+
+    def test_must_prove_one_distinct_fx_journey(self):
+        valid = sample(list(EXPECTED))
+        self.assertEqual(valid.count("passed · "), 8)
+        self.assertEqual(valid.count("passed · 外汇对账 · "), 1)
+        for damaged in (
+            sample(["TestConnectedDesk", "TestConnectedInvestigation"]),
+            sample([*EXPECTED, "TestConnectedFXRecon"]),
+            re.sub(r".*外汇对账.*\n", "", valid),
+            valid.replace("外汇对账", "外单核查"),
+            valid.replace("connected_fx_recon_test.go", "connected_test.go"),
+            valid.replace("connected_review_test.go", "connected_fx_recon_test.go"),
+            valid.replace("外汇对账 · 注销、清理与跨站检查", "外汇对账 · 尚未退出"),
+            valid.replace("passed · 外汇对账", "failed · 外汇对账"),
+            valid.replace("passed · 外汇对账", "skipped · 外汇对账"),
         ):
             with self.assertRaises(ValueError):
                 summary(damaged)

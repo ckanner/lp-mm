@@ -450,12 +450,12 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37-FX-trace.md | [经纪商回环](./delivery/T37.md)验证 12 项。[外汇追溯](./delivery/T37-FX-trace.md)复核缺序、跨账户重号、历史终态和隐藏详情时的说明文案。仍待 C2 和现场认证。 |
 | T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T38-contention.md | [双人同版竞争](./delivery/T38-contention.md) 两个有权会话仅一次生效，复核提交前不可见、败者重读、双方审计。另见[审批与恢复](./delivery/T43-materials.md)，待甲方角色回签。 |
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇链路](./delivery/RCN-05.md)区分原对账批次和当前外单。[风险原号](./delivery/T32-FX-risk.md)、[合单](./delivery/T37-FX-trace.md)、[长号](./delivery/T39-references.md)与[分批](./delivery/T39-trace-pages.md)分验。待试用。 |
-| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [逐单原号](./delivery/RCN-05.md)按派发定位。[受理](./delivery/T20-ack.md)、[流水](./delivery/JRN-04-FX.md)、[四方截点](./delivery/T20-cut.md)与[冲正](./delivery/BG15-contention.md)已测，待原件。 |
+| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [四批只读联验](./delivery/RCN-05.md)核对外汇原号、两张凭证与旧批次。[受理](./delivery/T20-ack.md)、[截点](./delivery/T20-cut.md)及[冲正](./delivery/BG15-contention.md)分验。待原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [核查分流](./delivery/RCN-05.md)仅现货进入核查，外汇按原外单追溯。[确认](./delivery/BNF-04.md)区分累计和新增、分币费用。待独立场所凭证、费率与授权。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-ci.md | [本机 G1](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。[CI 重跑](./delivery/T42-ci.md)保留原失败。缺同版复估、币安测试网 13 项及签署原件。 |
-| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-cleanup.md | [分窗联调](./delivery/T43-local.md)核对三身份。[中断恢复](./delivery/T43-cleanup.md)复验退出和端口释放。另有[独立原件](./delivery/T43-materials.md)和[模拟对冲](./delivery/T43-auto.md)，待 T42、C3 与客户环境。 |
+| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇对账](./delivery/RCN-05.md)实连本地双站，八条路径各自留证。[分窗](./delivery/T43-local.md)、[退出](./delivery/T43-cleanup.md)、[原件](./delivery/T43-materials.md)及[对冲](./delivery/T43-auto.md)另验。待 T42、C3 与客户环境。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
-| T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [对照表](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定，OB10 增四方账页、OB12 增[双人同版](./delivery/T38-contention.md)。待甲方试用与独立安全复测。 |
+| T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项核对](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。OB10 增[四批联验](./delivery/RCN-05.md)，OB12 核[双人同版](./delivery/T38-contention.md)。待试用与独立安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
 | T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |

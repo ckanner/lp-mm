@@ -19,6 +19,7 @@ function labelsFor(phase) {
   ];
 }
 const extra = {
+  fxBoard: "外汇对账",
   reversal: "未核销收款与独立冲正",
   recon: "固定批次对账差异与独立更正",
   policy: "审批同名替换与模板生效",
@@ -28,6 +29,16 @@ const extra = {
 const venue = labelsFor("venue");
 const [dealerBefore, dealerAfter, reader] = venue.slice(-4);
 const steps = {
+  fxBoard: [
+    login,
+    ...Array.from(
+      readFileSync(new URL("../test/connected/fxBoard.spec.ts", import.meta.url), "utf8").matchAll(
+        /await test\.step\(\s*"([^"]+)"/g,
+      ),
+      (match) => match[1],
+    ),
+    logout,
+  ],
   reversal: labelsFor("reversal"),
   recon: labelsFor("recon"),
   venue: [
@@ -72,7 +83,8 @@ function report(
   const original = process.stdout.write;
   let output = "";
   try {
-    process.env.LPMM_MATERIALS_PHASE = phase;
+    if (phase === "fxBoard") delete process.env.LPMM_MATERIALS_PHASE;
+    else process.env.LPMM_MATERIALS_PHASE = phase;
     process.stdout.write = (chunk) => {
       output += chunk;
       return true;
@@ -110,6 +122,7 @@ function report(
 
 test("收付、规则审批及外单须完成各自全部步骤，缺步、出错、错序或重跑均拒绝", async () => {
   assert.equal(labels.length, 15);
+  assert.equal(steps.fxBoard.length, 6);
   assert.equal(steps.recon.length, 8);
   assert.equal(steps.reversal.length, 9);
   assert.equal(steps.policy.length, 8);
@@ -118,10 +131,11 @@ test("收付、规则审批及外单须完成各自全部步骤，缺步、出�
   assert.equal(steps.after.length, 18);
   for (const [phase, names] of Object.entries(steps)) {
     const good = report(phase, names);
+    const marker = phase === "fxBoard" ? "" : `LPMM_MATERIALS_${phase.toUpperCase()}_OK\n`;
     assert.equal(await good.end, undefined);
     assert.equal(
       good.output,
-      `passed · ${extra[phase] ?? "独立原件与同笔客户成交"} · 注销、清理与跨站检查 · 17 ms\nLPMM_MATERIALS_${phase.toUpperCase()}_OK\n联调 passed\n`,
+      `passed · ${extra[phase] ?? "独立原件与同笔客户成交"} · 注销、清理与跨站检查 · 17 ms\n${marker}联调 passed\n`,
     );
     const reject = async ({ output, end }) => {
       assert.deepEqual(await end, { status: "failed" });
