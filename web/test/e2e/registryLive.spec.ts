@@ -248,3 +248,75 @@ for (const width of widths) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of widths) {
+  test(`BG03 · ${width} px · 银行别名重合时按编号检索并核对正确的账本`, async ({ page }) => {
+    const original = sample.externals.items.find((row) => row.kind === "BANK");
+    const ledger = sample.accounts.items.find(
+      (row) => row.role === "BANK" && row.currency === "USD",
+    );
+    if (!original || !ledger) throw new Error("缺少银行样例");
+    const ids = ["ref-2026_1212", "ref-2026_1213"];
+    const accounts = ids.map((externalId, index) => ({
+      ...ledger,
+      externalId,
+      ledgerKey: `A-${String(index + 1).repeat(40)}`,
+      subaccount: "BANK-HIDDEN",
+      name: "BANK / wire / BANK-HIDDEN / USD",
+    }));
+    const items = accounts.map((row) => ({
+      ...original,
+      id: row.externalId,
+      accountAlias: "BANK-HIDDEN",
+      name: "已隐藏",
+      bank: { ...original.bank, holder: "已隐藏" },
+      accounts: [row],
+    }));
+    const selected = items[1];
+    if (!selected) throw new Error("缺少第二笔样例");
+    const calls: string[] = [];
+    const { button, checkpoint, errors } = await openConsole(
+      page,
+      width,
+      [...wide, "REGISTRY_READ"],
+      (req, url) => {
+        if (req.method() !== "GET") return;
+        if (url.pathname === "/ops/v1/dictionaries" && url.search === "?limit=50")
+          return { json: sample.dictionaries };
+        if (url.pathname === "/ops/v1/accounts" && url.search === "?limit=50")
+          return { json: { ...sample.accounts, items: accounts } };
+        if (url.pathname !== "/ops/v1/externals") return;
+        calls.push(url.search);
+        if (url.search === "?limit=10") return { json: { ...sample.externals, items } };
+        if (url.search === `?id=${selected.id}&limit=10`)
+          return { json: { ...sample.externals, items: [selected] } };
+        return undefined;
+      },
+    );
+    await button("外部账户").press("Enter");
+    await expect(page.getByText(`已隐藏 · ${selected.id}`)).toBeVisible();
+    await page.getByLabel("编号或名称").fill(selected.id);
+    await expect(button("查询目录")).toBeDisabled();
+    await page.getByRole("combobox", { name: "查找方式" }).selectOption("id");
+    await expect(page.getByLabel("外部账户编号")).toHaveValue("");
+    await page.getByLabel("外部账户编号").fill(selected.id);
+    await button("查询目录").press("Enter");
+    await expect(page.getByText("•••• 5001")).toBeVisible();
+    await expect(page.getByText("已隐藏 · ref-2026_1212")).toHaveCount(0);
+    await expect(
+      page.getByText(selected.accounts[0]?.ledgerKey ?? "missing", { exact: true }),
+    ).toBeVisible();
+    await expect(button(/查看完整|停用/)).toHaveCount(0);
+    expect(calls).toEqual(["?limit=10", `?id=${selected.id}&limit=10`]);
+    await checkpoint("BG03-bank-id");
+    await button("账本账户").press("Enter");
+    await expect(button(/外部账户 ref-2026_1212 · 账本键 A-1/)).toBeVisible();
+    await button(/外部账户 ref-2026_1213 · 账本键 A-2/).press("Enter");
+    const pane = page.getByRole("region", { name: "账本账户详情" });
+    await expect(pane.getByText(selected.id, { exact: true })).toBeVisible();
+    await expect(pane.getByText(`A-${"2".repeat(40)}`, { exact: true })).toBeVisible();
+    await expect(pane.getByText("ref-2026_1212", { exact: true })).toHaveCount(0);
+    await checkpoint("BG03-bank-ledger");
+    expect(errors).toEqual([]);
+  });
+}

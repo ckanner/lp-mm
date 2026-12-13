@@ -109,6 +109,12 @@ def board_stock(probe):
     probe('internal/gen/db', 'policy_board.sql.go', 'AND h.held>0),0))::text END', 'AND h.held<0),0))::text END', 'TestBoardStockHold')
 
 
+def bank_privacy(probe):
+    probe("internal/adapters/postgres", "registry_read.go", "redact(&items[i])", "", "TestRegistryHistoricalPrivacy")
+    probe("internal/adapters/postgres", "ops_system.go", "OldValue: x.publicValue(x.OldValue)", "OldValue: x.OldValue", "TestRegistryHistoricalPrivacy")
+    probe("internal/adapters/postgres", "registry.go", "registry.PublicName(changed.Previous)", "changed.Previous", "TestRegistryHistoricalPrivacy")
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -531,6 +537,7 @@ def register(probe):
     monitor_facts(probe)
     books_rebook(probe)
     board_stock(probe)
+    bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

@@ -90,7 +90,7 @@ function DictionaryEdit({ desk, row }: { desk: Desk; row: wire.Entry }) {
     <Review
       key={action}
       title={change ? "修改显示名" : "停用字典项"}
-      valid={!change || (name !== row.name && wire.safeName(name))}
+      valid={!change || (name !== row.name && wire.safeRegistryText(name))}
       facts={[
         ["编码", row.code],
         ["原版本", row.version],
@@ -149,7 +149,7 @@ export function NewDictionary({ desk }: { desk: Desk }) {
     <Review
       key={kind + type}
       title="新增字典项"
-      valid={validDictionary(kind, code, entity, type) && wire.safeName(name)}
+      valid={validDictionary(kind, code, entity, type) && wire.safeRegistryText(name)}
       facts={[
         ["类别", channel ? channels[type] : codes[kind]],
         ["固定编码", code],

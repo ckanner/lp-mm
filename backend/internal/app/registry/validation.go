@@ -29,11 +29,18 @@ var (
 	reference    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-func safeText(v string) bool {
+func labelText(v string) bool {
 	return utf8.ValidString(v) && len(v) > 0 && utf8.RuneCountInString(v) <= 120 &&
-		strings.TrimSpace(v) == v && !digits.MatchString(v) &&
+		strings.TrimSpace(v) == v &&
 		strings.IndexFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
+
+func safeText(v string) bool { return !HasLongNumber(v) && labelText(v) }
+
+// Independently verified payment evidence must reproduce the original
+// target/v1 digest, even for a payee registered before grouped numbers
+// were rejected. This check never admits a new registry entry.
+func proofText(v string) bool { return !digits.MatchString(v) && labelText(v) }
 
 func version(v string) bool {
 	n, e := strconv.ParseInt(v, 10, 64)
@@ -62,8 +69,8 @@ func validDictionary(entity string, d DictionaryChange) bool {
 	return false
 }
 
-func (b Bank) valid() bool {
-	return safeText(b.Holder) && safeText(b.BankName) && region.MatchString(b.Region) && number.MatchString(b.Number) &&
+func (b Bank) valid(label func(string) bool) bool {
+	return label(b.Holder) && label(b.BankName) && region.MatchString(b.Region) && number.MatchString(b.Number) &&
 		strings.Trim(b.Number, "0") != ""
 }
 
@@ -99,7 +106,7 @@ func validExternal(x ExternalChange) bool {
 				return false
 			}
 		}
-		return x.Bank != nil && x.Bank.valid()
+		return x.Bank != nil && x.Bank.valid(safeText) && !HasLongNumber(x.AccountAlias)
 	case "CEX", "BROKER":
 		return x.Bank == nil
 	}
@@ -110,13 +117,13 @@ func owner(kind, party string) bool {
 	return kind == "OWN" && party == "" || kind == "CUSTOMER" && catalog.ValidSubject(party)
 }
 
-func validTarget(x RecipientChange) bool {
+func validTarget(x RecipientChange, label func(string) bool) bool {
 	if !owner(x.OwnerKind, x.Party) || !currency.MatchString(x.Currency) || !catalog.ValidSubject(x.Channel) {
 		return false
 	}
 	if x.Bank != nil {
 		_, e := amount.FiatScale(x.Currency)
-		return e == nil && x.Network == "" && x.Tag == "" && x.Address == "" && x.Bank.valid()
+		return e == nil && x.Network == "" && x.Tag == "" && x.Address == "" && x.Bank.valid(label)
 	}
 	return x.Channel == x.Network && address.Valid(x.Currency, x.Network, x.Address, x.Tag)
 }
@@ -128,7 +135,7 @@ func validRecipient(x RecipientChange) bool {
 	if x.Action == "DISABLE" {
 		return x == (RecipientChange{Edit: x.Edit, ID: x.ID})
 	}
-	return x.Action == "CREATE" && validTarget(x)
+	return x.Action == "CREATE" && validTarget(x, safeText)
 }
 
 func validReveal(r Reveal) bool {
@@ -168,7 +175,7 @@ func Preview(entity string, d Dimensions) (Account, error) {
 			return Account{}, ErrInvalid
 		}
 	case "VENUE", "BANK":
-		if !catalog.ValidSubject(d.Subaccount) || digits.MatchString(d.Subaccount) {
+		if !catalog.ValidSubject(d.Subaccount) || digits.MatchString(d.Subaccount) || d.Role == "BANK" && HasLongNumber(d.Subaccount) {
 			return Account{}, ErrInvalid
 		}
 	case "BROKER_POSITION", "BROKER_MARGIN":

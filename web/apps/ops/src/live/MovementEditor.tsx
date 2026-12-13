@@ -1,4 +1,5 @@
 import * as w from "@lpmm/contracts/movements";
+import { safeRegistryText } from "@lpmm/contracts/registry";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useEffect, useRef, useState } from "react";
@@ -266,6 +267,11 @@ function Draft({ desk, form, directory, change }: Patch & { desk: Desk }) {
           />
         </label>
       </div>
+      {bank && form.reason && !safeRegistryText(form.reason) && (
+        <p className="ops-notice" role="alert" data-warn="true">
+          请修改操作原因。核对银行账号时，原因不能含分隔的长数字、控制字符或首尾空格。
+        </p>
+      )}
       <p className="ops-muted">
         流水请填外部哈希或银行流水标识。来源和凭据请填内部别名。别名、原因和备注禁止连续 8
         位数字，不要填写账号原号或原文。

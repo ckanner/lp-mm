@@ -100,7 +100,7 @@ func (f *Facts) registryCode(ctx context.Context, entity string, x registry.Dict
 	if errors.Is(e, pgx.ErrNoRows) {
 		return r, ErrConflict
 	}
-	r.OldValue, r.Version = changed.Previous, opNumber(changed.Revision)
+	r.OldValue, r.Version = registry.PublicName(changed.Previous), opNumber(changed.Revision)
 	return r, e
 }
 

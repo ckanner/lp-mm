@@ -62,6 +62,11 @@ export function Accounts({ desk, filter }: RegistryProps) {
                     <small>
                       {roles[row.role]} · {row.owner}
                     </small>
+                    {row.role === "BANK" && (
+                      <small>
+                        外部账户 {row.externalId || "无"} · 账本键 {row.ledgerKey}
+                      </small>
+                    )}
                   </span>
                   <span>
                     {titles[row.status]}

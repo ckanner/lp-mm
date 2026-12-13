@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
+	"strings"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
@@ -18,15 +20,16 @@ func (f *Facts) BankBindings(ctx context.Context, s ops.Operator, currency strin
 	if e != nil {
 		return nil, e
 	}
-	return registryItems[registry.Account](rows)
+	return registryItems(rows, (*registry.Account).Redact)
 }
 
-func registryItems[T any](rows [][]byte) ([]T, error) {
+func registryItems[T any](rows [][]byte, redact func(*T)) ([]T, error) {
 	items := make([]T, len(rows))
 	for i, b := range rows {
 		if e := json.Unmarshal(b, &items[i]); e != nil {
 			return nil, ErrInvalid
 		}
+		redact(&items[i])
 	}
 	return items, nil
 }
@@ -94,13 +97,20 @@ func (f *Facts) ReadRegistry(ctx context.Context, s ops.Operator, q registry.Que
 	page.Entity, page.AsOf = s.Entity, opStamp(r.Captured)
 	switch q.Resource {
 	case "dictionaries":
-		page.Items, e = registryItems[registry.Dictionary](items)
+		page.Items, e = registryItems(items, (*registry.Dictionary).Redact)
 	case "externals":
-		page.Items, e = registryItems[registry.External](items)
+		var accounts []registry.External
+		accounts, e = registryItems(items, (*registry.External).Redact)
+		// An older display name may have matched only a hidden fragment.
+		// Keep the cursor over the underlying rows, even on an empty page.
+		term := strings.ToLower(q.Search)
+		page.Items = slices.DeleteFunc(accounts, func(x registry.External) bool {
+			return x.Name == registry.HiddenName && !strings.Contains(strings.ToLower(x.ID), term) && !strings.Contains(x.Name, term)
+		})
 	case "accounts":
-		page.Items, e = registryItems[registry.Account](items)
+		page.Items, e = registryItems(items, (*registry.Account).Redact)
 	case "recipients":
-		page.Items, e = registryItems[registry.Recipient](items)
+		page.Items, e = registryItems(items, (*registry.Recipient).Redact)
 	}
 	return page, e
 }

@@ -166,15 +166,19 @@ export function zeroBalance(value: string) {
 }
 export function validBank(row: wire.Bank) {
   return (
-    wire.safeName(row.holder) &&
-    wire.safeName(row.bankName) &&
+    wire.safeRegistryText(row.holder) &&
+    wire.safeRegistryText(row.bankName) &&
     /^[A-Z]{2}$/.test(row.region) &&
     wire.numberPattern.test(row.number) &&
     /[1-9]/.test(row.number)
   );
 }
-export function validAlias(value: string) {
-  return wire.codePattern.test(value) && !/\d{8}/.test(value);
+export function validAlias(value: string, banking = false) {
+  return (
+    wire.codePattern.test(value) &&
+    !/\d{8}/.test(value) &&
+    (!banking || wire.safeRegistryText(value))
+  );
 }
 export function validReference(value: string) {
   return validProof(value) && !wire.numberPattern.test(value);
@@ -245,7 +249,7 @@ export function checkExternals(
     requireShape(
       (row.kind === "BANK") === !!row.bank &&
         row.accounts.length > 0 &&
-        validAlias(row.accountAlias),
+        validAlias(row.accountAlias, row.kind === "BANK"),
     );
     distinct(row.accounts.map(ledgerKey));
     const expected = {
@@ -312,7 +316,7 @@ export function registration(access: Access, operationId: string, cmd: Registrat
         const row = wire.externalCreate(payload);
         requireShape(
           whole(access) &&
-            validAlias(row.accountAlias) &&
+            validAlias(row.accountAlias, row.kind === "BANK") &&
             row.assets.length > 0 &&
             row.assets.length <= 32,
         );

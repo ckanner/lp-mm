@@ -368,6 +368,22 @@ def board_stock():
     detect('internal/adapters/postgres', 'policy_books.go', 'Stock: len(c.Stock) > 0', 'Stock: false', 'TestBoardBookDiagnostics')
 
 
+def bank_privacy():
+    detect("internal/adapters/postgres", "ops_trade_audit.go", "registry.HasLongNumber(x.Reason)", "false", "TestTradeReasonPrivacy")
+    detect("internal/app/registry", "validation.go", "!HasLongNumber(v) &&", "", "TestRegistryPrivateText")
+    detect("internal/app/registry", "validation.go", " && !HasLongNumber(x.AccountAlias)", "", "TestRegistryPrivateAliases")
+    detect("internal/app/registry", "prepare.go", "sanitized = idSeparators.ReplaceAll(sanitized, nil)", "", "TestRegistryPrivateAliases")
+    detect("internal/app/registry", "privacy.go", "._:/", ".:/", "TestRegistryPrivateText")
+    detect("internal/app/registry", "privacy.go", "._:/", "._/", "TestRegistryPrivateText")
+    detect("internal/app/registry", "privacy.go", "._:/", "._:", "TestRegistryPrivateText")
+    detect("internal/app/registry", "prepare.go", "validTarget(x, proofText)", "validTarget(x, safeText)", "TestRegistryHistoricalTargetProof")
+    detect("internal/app/registry", "validation.go", "validTarget(x, safeText)", "validTarget(x, proofText)", "TestRegistryHistoricalTargetProof")
+    detect("internal/app/registry", "validation.go", "!digits.MatchString(v) && labelText(v)", "labelText(v)", "TestRegistryHistoricalTargetProof")
+    detect("internal/app/registry", "privacy.go", "a.Subaccount = hiddenBankAlias", "a.Subaccount = a.Owner", "TestRegistryReadModels")
+    detect("internal/adapters/postgres", "ops.go", 'if read == "REGISTRY_READ" || read == "BENEFICIARY_READ"', 'if read == "REGISTRY_READ"', "TestRegistryAuditPrivacy")
+    detect("internal/adapters/postgres", "registry_read.go", "x.Name == registry.HiddenName &&", "false &&", "TestRegistryPrivateSearch")
+
+
 def quote_rejections():
     pg = 'internal/adapters/postgres'
     detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
@@ -376,7 +392,6 @@ def quote_rejections():
     detect(pg,'orders_gate.go','if !r.expired {','if false && !r.expired {','TestQuoteRejectionCodes')
     detect(pg,'orders_gate.go','r.expired = ok && !at.Before(b.ValidUntil)','r.expired = ok && at.After(b.ValidUntil)','TestQuoteRejectionFacts')
     detect(pg,'orders_gate.go','g.At.UnixMicro() >= v.UntilUS','g.At.UnixMicro() > v.UntilUS','TestQuoteRejectionFacts')
-    detect(pg,'ops_trade_audit.go','privateTradeNumber.MatchString(x.Reason)','false','TestTradeReasonPrivacy')
     detect(pg,'orders_gate.go','!c.Valid(g.Controls[symbol].Position.Key, g.At)','!c.Valid(g.Controls[symbol].Position.Key, g.At) && g.marks[symbol].Sign() > 0','TestAllLegControlsBeforePortfolio')
     detect(pg,'ops_trade_audit.go','x.Kind == "REJECT_"+x.Reason','true','TestTradeAuditProjection')
     detect(pg,'ops_trade_audit.go','m.ParentID == x.ResourceID','false','TestTradeAuditProjection')
@@ -417,6 +432,7 @@ if __name__ == "__main__":
     trade_party()
     books_rebook()
     board_stock()
+    bank_privacy()
     quote_rejections()
     dollar_warnings()
     deposit_details()

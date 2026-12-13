@@ -180,6 +180,14 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	if json.Unmarshal(row.Receipt, &r) != nil || r.OperationID != id || r.Audit == nil {
 		return ops.Receipt{}, ErrInvalid
 	}
+	if read == "REGISTRY_READ" || read == "BENEFICIARY_READ" {
+		// Redact the reply copy only, leaving the saved evidence and the
+		// original fingerprint used above for idempotency untouched.
+		view := auditEvent{Section: r.Audit.Section, Reason: r.Audit.Reason}
+		r.Audit.Reason = view.publicReason()
+		r.Audit.OldValue = view.publicValue(r.Audit.OldValue)
+		r.Audit.NewValue = view.publicValue(r.Audit.NewValue)
+	}
 	if row.Action == "EXTERNAL_REVIEW" && r.Current != nil {
 		// Do not reconstruct old receipts from a later, different proof.
 		current, ok := r.Current.(map[string]any)

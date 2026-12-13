@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"unicode/utf8"
 
@@ -51,7 +52,7 @@ type Sealed struct {
 // TargetProof uses only immutable dimensions from the independently verified
 // payment. It excludes local operation IDs, recipient IDs, status and reason.
 func TargetProof(entity string, key *Protector, x RecipientChange) (string, error) {
-	if !catalog.ValidSubject(entity) || !validTarget(x) {
+	if !catalog.ValidSubject(entity) || !validTarget(x, proofText) {
 		return "", ErrInvalid
 	}
 	var bank, holder string
@@ -127,6 +128,11 @@ func (p Prepared) Unseal(b Sealed) (string, error) {
 	return string(raw), nil
 }
 
+// A proof or operation ID can legitimately contain dates or long serials.
+// Only compare against this command's own number. JSON quotes keep fields
+// separate, including when the original ID uses punctuation between groups.
+var idSeparators = regexp.MustCompile(`[-_.:/]`)
+
 func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, error) {
 	var p Prepared
 	if !catalog.ValidSubject(entity) {
@@ -194,6 +200,7 @@ func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, err
 		// A repeated bank number in an alias, free-text reference or edit ID
 		// must not escape to the ordinary receipt or audit trail.
 		sanitized, _ := json.Marshal(p.payload)
+		sanitized = idSeparators.ReplaceAll(sanitized, nil)
 		if bytes.Contains(sanitized, []byte(b.Number)) {
 			return Prepared{}, ErrInvalid
 		}

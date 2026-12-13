@@ -1,26 +1,35 @@
 package postgres
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 )
 
-// Apply the ledger's long-number rule to historical free text before
-// handing the page to any transport. Dashes, spaces and format characters
-// between digits are common in pasted account numbers.
-var privateTradeNumber = regexp.MustCompile(`\p{Nd}(?:[\p{Z}\p{Pd}.\p{Cf}]*\p{Nd}){7}`)
-
+// Only registry notes and manual price adjustments are free text here.
+// Rejection codes, resource IDs and numeric risk settings stay verbatim.
 func (x auditEvent) publicReason() string {
-	if x.Trade != nil && x.Trade.Adjustment != nil && privateTradeNumber.MatchString(x.Reason) {
+	note := x.Trade != nil && x.Trade.Adjustment != nil
+	switch x.Section {
+	case "dictionaries", "accounts", "externals", "recipients":
+		note = true
+	}
+	if note && registry.HasLongNumber(x.Reason) {
 		return "原备注含长数字，已隐藏"
 	}
 	return x.Reason
+}
+
+func (x auditEvent) publicValue(value string) string {
+	if x.Section == "dictionaries" {
+		return registry.PublicName(value)
+	}
+	return value
 }
 
 func tradeRejection(event string) bool {

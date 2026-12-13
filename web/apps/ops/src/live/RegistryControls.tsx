@@ -96,7 +96,7 @@ export function Review({
       evidenceScope={evidenceScope}
       canSubmit={valid && validReference(proof)}
       facts={[...facts, ["核验依据", proof]]}
-      checkReason={wire.safeName}
+      checkReason={wire.safeRegistryText}
       commit={(reason, id) => send({ proof, reason }, id)}
     >
       {children}
