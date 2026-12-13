@@ -155,6 +155,21 @@ def open_probes():
         probe("internal/gen/db", "recovery.sql.go", "q.entity_id=$1 AND NOT q.closed", predicate, "TestHasOpenProbes")
 
 
+def simultaneous_rules():
+    # A stale preview must lose even if both changes were approved and use
+    # unique operation IDs. Audit fields are verified from another session.
+    for before, after in [
+        ("if rev != p.Expected() || !legacy && x.OldValue != v.Value {",
+         "if false {"),
+        ("if rev != p.Expected() || !legacy && x.OldValue != v.Value {\n\t\t\treturn board.Result{}, opVersion(rev)",
+         "if rev != p.Expected() || !legacy && x.OldValue != v.Value {\n\t\t\treturn board.Result{}, opVersion(p.Expected())"),
+        ("OldValue: v.Value, NewValue: x.Value, Currency: v.Unit", "OldValue: x.Value, NewValue: x.Value, Currency: v.Unit"),
+        ("previous+1, s.Actor, b.at", "previous+1, b.Profile.Actor, b.at"),
+    ]:
+        probe("internal/adapters/postgres", "policy_apply.go", before, after,
+              "TestOpsAcceptanceConcurrentConfig")
+
+
 def funding_races():
     pg = "internal/adapters/postgres"
     db = "internal/gen/db"
@@ -172,6 +187,7 @@ def funding_races():
 
 
 if __name__ == "__main__":
+    simultaneous_rules()
     funding_races()
     open_probes()
     currency_net_checks()

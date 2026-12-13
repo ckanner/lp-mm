@@ -55,12 +55,13 @@ class OpsScenarios(unittest.TestCase):
         for number, name in [(1,"CapitalOutReplay"), (3,"MissingPayee"), (4,"ChainHash"), (5,"TransferReversal")]:
             self.assertIn("TestOpsAcceptance" + name, suite.CASES["OB%02d" % number])
 
-    def test_required_funding_and_statement_cases(self):
+    def test_required_operations_cases(self):
         for case, required in {
             "OB03": {"TestRegistryPayments", "TestRegistryRejectLatePayments"},
             "OB04": {"TestOpsAcceptanceConcurrentChainImport"},
             "OB05": {"TestOpsAcceptanceConcurrentTransferReversal"},
             "OB10": {"TestStatementSnapshotCut", "TestStatementJointBoard"},
+            "OB12": {"TestOpsAcceptanceConcurrentConfig"},
         }.items():
             with self.subTest(case=case):
                 self.assertTrue(required.issubset(suite.CASES[case]))
