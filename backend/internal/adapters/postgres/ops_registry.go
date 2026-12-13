@@ -48,7 +48,7 @@ func (f *Facts) writeRegistry(ctx context.Context, s ops.Operator, session strin
 	if !s.Has("OPS_CONTEXT") {
 		return nil, opForbidden()
 	}
-	p, e := registry.Prepare(s.Entity, session, key, x)
+	intent, e := registry.Identify(s.Entity, session, key, x)
 	if e != nil {
 		if errors.Is(e, registry.ErrProtected) {
 			return nil, e
@@ -56,7 +56,13 @@ func (f *Facts) writeRegistry(ctx context.Context, s ops.Operator, session strin
 		return nil, opInvalid()
 	}
 	var disclosure *registry.Disclosure
-	cmd := preparedCommand{protectedIntent: p, apply: func(ctx context.Context) (opResult, error) {
+	cmd := preparedCommand{protectedIntent: intent, apply: func(ctx context.Context) (opResult, error) {
+		// Only a newly claimed ID reaches apply. Returning an error rolls
+		// back the provisional claim before any directory or audit write.
+		p, err := intent.Admit()
+		if err != nil {
+			return opResult{}, opInvalid()
+		}
 		v, e := f.ApplyRegistry(ctx, s, p)
 		if e != nil {
 			return opResult{}, e
@@ -72,7 +78,7 @@ func (f *Facts) writeRegistry(ctx context.Context, s ops.Operator, session strin
 		}
 		return nil, e
 	}
-	if p.Action() == "BANK_REVEAL" {
+	if intent.Action() == "BANK_REVEAL" {
 		return ops.RevealReceipt{Receipt: receipt, Disclosure: disclosure}, nil
 	}
 	return receipt, nil

@@ -369,15 +369,18 @@ def board_stock():
 
 
 def bank_privacy():
+    detect("internal/app/registry", "prepare.go", "i.replayOnly || ", "", "TestRegistryIntent")
+    detect("internal/app/registry", "prepare.go", "old, err := prepare(entity, session, key, cmd, true)", "old, err := prepare(entity, session, key, cmd, false)", "TestRegistryIntent")
+    detect("internal/adapters/postgres", "ops_registry.go", "if intent.Action() == \"BANK_REVEAL\"", "if intent.Action() == \"REPLAY\"", "TestRegistryReceiptOnly")
     detect("internal/adapters/postgres", "ops_trade_audit.go", "registry.HasLongNumber(x.Reason)", "false", "TestTradeReasonPrivacy")
     detect("internal/app/registry", "validation.go", "!HasLongNumber(v) &&", "", "TestRegistryPrivateText")
-    detect("internal/app/registry", "validation.go", " && !HasLongNumber(x.AccountAlias)", "", "TestRegistryPrivateAliases")
+    detect("internal/app/registry", "validation.go", " && (original || !HasLongNumber(x.AccountAlias))", "", "TestRegistryPrivateAliases")
     detect("internal/app/registry", "prepare.go", "sanitized = idSeparators.ReplaceAll(sanitized, nil)", "", "TestRegistryPrivateAliases")
     detect("internal/app/registry", "privacy.go", "._:/", ".:/", "TestRegistryPrivateText")
     detect("internal/app/registry", "privacy.go", "._:/", "._/", "TestRegistryPrivateText")
     detect("internal/app/registry", "privacy.go", "._:/", "._:", "TestRegistryPrivateText")
     detect("internal/app/registry", "prepare.go", "validTarget(x, proofText)", "validTarget(x, safeText)", "TestRegistryHistoricalTargetProof")
-    detect("internal/app/registry", "validation.go", "validTarget(x, safeText)", "validTarget(x, proofText)", "TestRegistryHistoricalTargetProof")
+    detect("internal/app/registry", "validation.go", "validTarget(x, label)", "validTarget(x, proofText)", "TestRegistryHistoricalTargetProof")
     detect("internal/app/registry", "validation.go", "!digits.MatchString(v) && labelText(v)", "labelText(v)", "TestRegistryHistoricalTargetProof")
     detect("internal/app/registry", "privacy.go", "a.Subaccount = hiddenBankAlias", "a.Subaccount = a.Owner", "TestRegistryReadModels")
     detect("internal/adapters/postgres", "ops.go", 'if read == "REGISTRY_READ" || read == "BENEFICIARY_READ"', 'if read == "REGISTRY_READ"', "TestRegistryAuditPrivacy")
