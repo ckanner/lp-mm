@@ -300,7 +300,10 @@
   text-underline-offset: 4px;
   text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.book button:where(:hover:enabled) {
+/* A transform would anchor the full-row hit area to the small button
+   between pointerdown and pointerup, losing clicks on price and quantity. */
+.book button:where(:hover:enabled, :active:enabled) {
+  transform: none;
   background: var(--tint);
 }
 .side-control {
