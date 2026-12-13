@@ -1,10 +1,13 @@
 import { auditLog } from "@lpmm/contracts/operations";
+import { historyKind } from "@lpmm/contracts/policyboard";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useState } from "react";
-import { auditQuery, checkAudit, type Filters, type Scope } from "./auditQueries";
+import { auditMark, auditQuery, checkAudit, type Filters, type Scope } from "./auditQueries";
+import { History, historyNames } from "./History";
 import type { Desk } from "./navigation";
 import { Queue } from "./Remote";
+import { authorized } from "./transactions";
 
 const states = {
   SUCCESS: "成功",
@@ -42,6 +45,9 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
   });
   const [active, apply] = useState({ query: form, version: 1 });
   const query = auditQuery(scope, form, clock);
+  if (!authorized(desk.access, "AUDIT_READ"))
+    return <p role="alert">审计查询授权已失效，请核实访问范围。</p>;
+  const { organization, principal, role, authorizationVersion, grants } = desk.access.profile;
   function submit(filter: Filters) {
     apply({ query: filter, version: active.version + 1 });
   }
@@ -89,14 +95,24 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
       ) : active.query !== form ? (
         <p role="status">筛选已更改，请查询记录。</p>
       ) : (
-        <Queue
-          key={active.version}
+        <Queue<ReturnType<typeof auditLog>, string>
+          key={JSON.stringify([
+            active.version,
+            scope,
+            organization,
+            principal,
+            role,
+            authorizationVersion,
+            grants,
+          ])}
           path="/audit-log"
           access={desk.access}
           filter={query}
           limit={50}
           decode={auditLog}
           check={(data) => checkAudit(data, query)}
+          mark={(data, history) => auditMark(data, scope, history)}
+          conflict="审计记录已变化，请从首页重新核对。"
         >
           {(data) => (
             <section className="ops-detail audit-list" aria-label="历史记录">
@@ -106,38 +122,56 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
               </div>
               {data.items.length === 0 && <p className="ops-muted">当前条件下暂无已授权的记录。</p>}
               {records(data).map(({ row, key }) => (
-                <details className="live-record" key={key}>
-                  <summary>
-                    <span>{row.kind}</span>
-                    <span>{row.actor || "登录前"}</span>
-                    <span data-result={row.result}>{states[row.result]}</span>
-                    <time dateTime={row.at}>{clock.at(row.at)}</time>
-                  </summary>
-                  <Facts
-                    values={[
-                      ["来源地址", row.address],
-                      ["业务分区", row.section],
-                      ["资源编号", row.resourceId || "未记录"],
-                      ["申请编号", row.operationId || "未记录"],
-                      ["原因", row.reason || "未记录"],
-                    ]}
-                  />
-                  {scope === "configuration" && (
-                    <div className="live-columns audit-values">
-                      <div>
-                        改前<strong>{row.oldValue || "未设置"}</strong>
-                      </div>
-                      <div>
-                        改后<strong>{row.newValue || "未设置"}</strong>
-                      </div>
-                    </div>
-                  )}
-                </details>
+                <Entry key={key} access={desk.access} scope={scope} row={row} />
               ))}
             </section>
           )}
         </Queue>
       )}
     </>
+  );
+}
+
+function Entry({
+  access,
+  scope,
+  row,
+}: {
+  access: Desk["access"];
+  scope: Scope;
+  row: ReturnType<typeof auditLog>["items"][number];
+}) {
+  const clock = useBusinessTime();
+  const [open, setOpen] = useState(false);
+  const named = scope === "configuration" ? historyKind(row) : undefined;
+  return (
+    <details
+      className="live-record"
+      onToggle={(event) => {
+        if (!event.currentTarget.open) setOpen(false);
+      }}
+    >
+      <summary>
+        <span>
+          {row.kind}
+          {named && <small className="history-name">{historyNames[named]}</small>}
+        </span>
+        <span>{row.actor || "登录前"}</span>
+        <span data-result={row.result}>{states[row.result]}</span>
+        <time dateTime={row.at}>{clock.at(row.at)}</time>
+      </summary>
+      <Facts
+        values={[
+          ["来源地址", row.address],
+          ["业务分区", row.section],
+          ["资源编号", row.resourceId || "未记录"],
+          ["申请编号", row.operationId || "未记录"],
+          ["原因", row.reason || "未记录"],
+        ]}
+      />
+      {scope === "configuration" && (
+        <History access={access} row={row} open={open} toggle={() => setOpen(!open)} />
+      )}
+    </details>
   );
 }

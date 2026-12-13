@@ -1,0 +1,52 @@
+.audit-list .history-name {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.history-snapshot {
+  margin-top: 16px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.history-snapshot h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.history-snapshot > .facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+}
+.history-snapshot .facts > div {
+  padding-block: 10px;
+}
+.history-snapshot .facts :is(dt, dd) {
+  min-width: 0;
+  max-width: 100%;
+}
+.history-snapshot .audit-values {
+  align-items: stretch;
+}
+.history-snapshot .audit-values > div {
+  min-width: 0;
+}
+.history-snapshot .audit-values .facts {
+  margin: 6px 0 0;
+}
+.history-snapshot .audit-values .facts > div:last-child {
+  border-bottom: 0;
+}
+.history-snapshot .ops-muted {
+  margin-top: 12px;
+}
+.history-snapshot code {
+  font-size: 13px;
+}
+@media (max-width: 1050px) {
+  .history-snapshot > .facts,
+  .history-snapshot .audit-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

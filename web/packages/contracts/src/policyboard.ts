@@ -1,6 +1,7 @@
 import { detail, fingerprint, verifyDetail } from "./approvedValues";
 
 export { needsDetail, type Selection } from "./approvedValues";
+export { historyKind, type RuleHistory, ruleHistory } from "./ruleHistory";
 
 import { revision } from "./checkup";
 import {

@@ -17,6 +17,13 @@ type Request struct {
 	Command Command
 }
 
+// RuleHistory requires a separate audit read. It is not part of Receipt.
+type RuleHistory struct {
+	Audit  Audit                    `json:"audit"`
+	Status string                   `json:"status"`
+	Detail *policyboard.AppliedRule `json:"detail,omitempty"`
+}
+
 // MovementCommand is a funds request, with preview and commit subject to
 // the same admission grant. Only the movement adapter executes the intent.
 type MovementCommand interface {

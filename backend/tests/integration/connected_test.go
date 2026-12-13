@@ -86,7 +86,7 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 		if p.Surface() == id.Operations {
 			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ", "CHECKS_READ", "BALANCE_READ", "JOURNAL_READ")
 			if p.Role == id.Operator {
-				p.Grants = append(p.Grants, "STAFF_ADMIN", "RULE_MANAGE", "HALT", "RESUME_RISK", "RESUME_SENDING", ops.ResourceID("issuer", "SHORT_BAND", "", "", "BTC/USDT"), "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE", "BALANCE_EXPORT", "RECON_BANK", "RECON_VERIFY")
+				p.Grants = append(p.Grants, "STAFF_ADMIN", "RULE_MANAGE", "HALT", "RESUME_RISK", "RESUME_SENDING", ops.ResourceID("issuer", "SHORT_BAND", "", "", "BTC/USDT"), ops.ResourceID("issuer", "SCHEDULE", "", "", "BTC/USDT@alpha@demo"), "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE", "BALANCE_EXPORT", "RECON_BANK", "RECON_VERIFY")
 			}
 		}
 		f := authFixture{database: d, request: id.Request{Surface: id.Operations, Organization: "issuer", RequestID: rand.Text(), Address: "127.0.0.1"}}
@@ -391,7 +391,15 @@ func TestConnectedDesk(t *testing.T) {
  AND (SELECT count(*) FROM execution_controls WHERE halted)=1
  AND (SELECT enabled AND revision=2 FROM access_users WHERE principal='assistant1')
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='STAFF_ADMIN')
- AND (SELECT count(*)=1 FROM ops_commands WHERE action='RULE_MANAGE')
+ AND (SELECT count(*)=3 FROM ops_commands WHERE action='RULE_MANAGE')
+ AND (SELECT count(*)=2 FROM ops_receipts WHERE receipt ? '_ruleHistory' AND receipt ? '_ruleDigest')
+ AND EXISTS(SELECT FROM ops_receipts WHERE receipt#>>'{_ruleHistory,current,value}'='normal'
+   AND receipt#>>'{_ruleHistory,selected,value}'='pause' AND receipt#>>'{_ruleHistory,boardBefore}'='3'
+   AND receipt#>>'{_ruleHistory,boardAfter}'='4' AND jsonb_array_length(receipt#>'{_ruleHistory,selected,pauses}')=1)
+ AND EXISTS(SELECT FROM ops_receipts WHERE receipt#>>'{_ruleHistory,current,value}'='pause'
+   AND receipt#>>'{_ruleHistory,selected,value}'='normal' AND receipt#>>'{_ruleHistory,boardBefore}'='4'
+   AND receipt#>>'{_ruleHistory,boardAfter}'='5' AND jsonb_array_length(receipt#>'{_ruleHistory,current,pauses}')=1)
+ AND EXISTS(SELECT FROM ops_policy_versions WHERE revision=5 AND profile#>>'{Sources,0,Schedule}'='normal')
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='BALANCE_EXPORT')
  AND (SELECT count(*)=1 FROM ops_book_exports WHERE row_count>0 AND filters->>'tab'='balances')
  AND EXISTS(SELECT FROM ops_policy_versions WHERE revision=3 AND profile#>>'{Limits,0,ShortBand}'='0.1')

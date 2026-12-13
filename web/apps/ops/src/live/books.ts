@@ -4,7 +4,7 @@ import { assetPattern, codePattern } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
 import type { Access } from "@lpmm/session/identity";
 import type { businessTime } from "@lpmm/ui/BusinessTime";
-import { toUTC } from "./auditQueries";
+import { toUTC } from "./filterTime";
 import { distinct, exact, validProof } from "./Items";
 import { whole } from "./registry";
 

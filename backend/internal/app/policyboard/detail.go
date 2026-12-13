@@ -45,3 +45,24 @@ type Window struct {
 	Start string `json:"start"`
 	End   string `json:"end"`
 }
+
+// AppliedRule is the operator's original reviewed selection. The board revision
+// covers the whole profile. A price or rating has a separate policy revision.
+// Never attach unselected alternatives to this historical projection.
+type AppliedRule struct {
+	Kind              string    `json:"kind"`
+	ResourceID        string    `json:"resourceId"`
+	Party             string    `json:"party"`
+	Subject           string    `json:"subject"`
+	Pair              string    `json:"pair"`
+	Venue             string    `json:"venue"`
+	Instrument        string    `json:"instrument"`
+	Account           string    `json:"account"`
+	BoardBefore       string    `json:"boardBefore"`
+	BoardAfter        string    `json:"boardAfter"`
+	SourceBefore      string    `json:"sourceBefore"`
+	SourceAfter       string    `json:"sourceAfter"`
+	DetailFingerprint string    `json:"detailFingerprint"`
+	Current           Selection `json:"current"`
+	Selected          Selection `json:"selected"`
+}

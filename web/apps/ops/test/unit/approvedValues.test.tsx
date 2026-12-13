@@ -32,6 +32,43 @@ const manager = () =>
   ]);
 afterEach(() => sessionStorage.clear());
 
+test("超长变更只凭本次明细申请号和明确回滚解锁，查回、错号及普通操作继续保留", async () => {
+  const submit = {
+    kind: "rule",
+    row: w.rule(schedule),
+    input: { value: pause.value, reason },
+  } as const;
+  const requestId = "R-oversize";
+  const code = "REPORT_TOO_LARGE";
+  const operationId = "rule-history-8";
+  const issue = { code, requestId, currentVersion: "", operationId };
+  const access = manager();
+  const writes = transactions(access);
+  access.request.mockResolvedValueOnce(reply(issue, 422));
+  expect(await writes.submit(submit, operationId)).toMatchObject({
+    kind: "rejected",
+    message: expect.stringContaining("变更记录过长"),
+  });
+  expect(writes.current()).toBeUndefined();
+  access.request.mockResolvedValueOnce(reply({ code: "INVALID_CONFIG", requestId }, 422));
+  expect((await writes.submit(submit, "rule-history-9")).kind).toBe("rejected");
+  expect(access.request).toHaveBeenCalledTimes(2);
+  for (const [body, status, command] of [
+    [{ code, requestId }, 422, submit],
+    [{ ...issue, operationId: "another" }, 422, submit],
+    [issue, 503, submit],
+    [issue, 422, { kind: "rule", row: w.rule(spread), input: { value: "20", reason } }],
+  ] as const) {
+    sessionStorage.clear();
+    access.request.mockResolvedValueOnce(reply(body, status));
+    expect((await writes.submit(command, operationId)).kind).toBe("unknown");
+    expect(writes.current()?.operationId).toBe(operationId);
+    access.request.mockResolvedValueOnce(reply(issue, 422));
+    expect((await writes.inspect(new AbortController().signal)).kind).toBe("unknown");
+    expect(writes.current()?.operationId).toBe(operationId);
+  }
+});
+
 test("整笔核对类型、原值、候选顺序及摘要，列表和单查不能互换", () => {
   for (const page of Object.values(sample)) {
     const row = checked(page.items[0]);

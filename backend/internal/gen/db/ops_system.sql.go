@@ -41,7 +41,11 @@ func (q *Queries) LockOpsStaff(ctx context.Context, arg LockOpsStaffParams) (Loc
 
 const opsAuditEvents = `-- name: OpsAuditEvents :one
 WITH events AS (
- SELECT (extract(epoch FROM c.started_at)*1000000)::bigint AS stamp,'C'||c.id AS row_id,
+ -- RULE_MANAGE uses the board's post-lock clock. Legacy receipts already
+ -- record admission there. Other events keep their original ordering.
+ SELECT (extract(epoch FROM CASE WHEN c.action='RULE_MANAGE'
+         THEN coalesce(nullif(r.receipt#>>'{audit,effectiveAt}','')::timestamptz,c.started_at)
+         ELSE c.started_at END)*1000000)::bigint AS stamp,'C'||c.id AS row_id,
  c.actor,c.operation_id,coalesce(nullif(c.peer,''),'UNKNOWN') AS address,r.receipt#>>'{audit,section}' AS section,
  r.receipt#>>'{audit,kind}' AS kind,r.receipt#>>'{audit,resourceId}' AS resource_id,
  -- Recording a quarantine or an outstanding check is not a successful
@@ -51,32 +55,43 @@ WITH events AS (
  r.receipt#>>'{audit,reason}' AS reason,
  r.receipt#>>'{audit,oldValue}' AS old_value,r.receipt#>>'{audit,newValue}' AS new_value
  FROM ops_commands c JOIN ops_receipts r ON (c.entity_id,c.id)=(r.entity_id,r.command_id)
- WHERE c.entity_id=$11::text
+ WHERE c.entity_id=$4::text
  UNION ALL
  SELECT (extract(epoch FROM a.occurred_at)*1000000)::bigint,'A'||a.id,
  a.principal,'',a.peer,'access',a.action,coalesce(nullif(a.resource,''),a.target),
  CASE WHEN a.outcome='OK' THEN 'SUCCESS' WHEN a.outcome IN ('DENIED','LOCKED','LIMITED','EXPIRED') THEN 'DENIED' ELSE 'FAILED' END,
  a.outcome,'',''
- FROM access_events a WHERE a.entity_id=$11::text AND a.site='ops'
- AND a.outcome<>'ADMITTED' AND a.action<>'LOGIN_ATTEMPT' AND $1::text='operations'
+ FROM access_events a WHERE a.entity_id=$4::text AND a.site='ops'
+ AND a.outcome<>'ADMITTED' AND a.action<>'LOGIN_ATTEMPT' AND $5::text='operations'
  AND NOT (a.outcome='OK' AND EXISTS (SELECT FROM ops_commands c
     WHERE c.entity_id=a.entity_id AND c.actor=a.principal AND c.request_id<>'' AND c.request_id=a.request_id))
+), matching AS (
+ -- Measure the whole filtered set before the keyset predicate. An insert
+ -- admitted before the cut but committed between requests requires a restart.
+ -- IDs are immutable. Also detect switches between access and receipt rows.
+ SELECT e.stamp, e.row_id, e.actor, e.operation_id, e.address, e.section, e.kind, e.resource_id, e.result, e.reason, e.old_value, e.new_value, (count(*) OVER ())::text || ':' ||
+   (bit_xor(hashtextextended(e.row_id,0)) OVER ())::text AS mark
+ FROM events e
+ WHERE ($5::text='operations' OR
+        (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients')))
+ AND ($6::text='' OR e.actor=$6)
+ AND ($7::text='' OR e.kind=$7)
+ AND ($8::text='' OR e.resource_id=$8)
+ AND e.stamp<=$9::bigint AND e.stamp>=$10::bigint AND e.stamp<$11::bigint
 )
 SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY page.stamp DESC,page.row_id DESC),'[]'::jsonb)::jsonb AS items
 FROM (
- SELECT stamp, row_id, actor, operation_id, address, section, kind, resource_id, result, reason, old_value, new_value FROM events e
- WHERE ($1::text='operations' OR
-        (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients')))
- AND ($2::text='' OR e.actor=$2)
- AND ($3::text='' OR e.kind=$3)
- AND ($4::text='' OR e.resource_id=$4)
- AND e.stamp<=$5::bigint AND e.stamp>=$6::bigint AND e.stamp<$7::bigint
- AND (e.stamp,e.row_id)<($8::bigint,$9::text)
- ORDER BY e.stamp DESC,e.row_id DESC LIMIT $10::int
+ SELECT stamp, row_id, actor, operation_id, address, section, kind, resource_id, result, reason, old_value, new_value, mark FROM matching e
+ WHERE (e.stamp,e.row_id)<($1::bigint,$2::text)
+ ORDER BY e.stamp DESC,e.row_id DESC LIMIT $3::int
 ) page
 `
 
 type OpsAuditEventsParams struct {
+	BeforeUs int64
+	BeforeID string
+	MaxRows  int32
+	Entity   string
 	Scope    string
 	Actor    string
 	Kind     string
@@ -84,16 +99,16 @@ type OpsAuditEventsParams struct {
 	Cut      int64
 	SinceUs  int64
 	UntilUs  int64
-	BeforeUs int64
-	BeforeID string
-	MaxRows  int32
-	Entity   string
 }
 
 // Keep an admitted but rolled back action as a rejection. A new successful
 // command has a richer immutable receipt. Do not duplicate it in access_events.
 func (q *Queries) OpsAuditEvents(ctx context.Context, arg OpsAuditEventsParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, opsAuditEvents,
+		arg.BeforeUs,
+		arg.BeforeID,
+		arg.MaxRows,
+		arg.Entity,
 		arg.Scope,
 		arg.Actor,
 		arg.Kind,
@@ -101,10 +116,6 @@ func (q *Queries) OpsAuditEvents(ctx context.Context, arg OpsAuditEventsParams) 
 		arg.Cut,
 		arg.SinceUs,
 		arg.UntilUs,
-		arg.BeforeUs,
-		arg.BeforeID,
-		arg.MaxRows,
-		arg.Entity,
 	)
 	var items []byte
 	err := row.Scan(&items)

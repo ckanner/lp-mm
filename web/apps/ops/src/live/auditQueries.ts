@@ -1,8 +1,8 @@
 import { type auditLog, auditResource, requireShape } from "@lpmm/contracts/operations";
 import { validID } from "@lpmm/contracts/session";
-import type { businessTime } from "@lpmm/ui/BusinessTime";
+import { type Clock, toUTC } from "./filterTime";
+import type { PageMark } from "./Remote";
 
-type Clock = ReturnType<typeof businessTime>;
 export type Scope = "operations" | "configuration";
 export type Filters = {
   actor: string;
@@ -27,27 +27,6 @@ const sections = new Set([
   "registry",
   "beneficiaries",
 ]);
-const day = 86400000;
-
-// Resolve the wall clock on both sides of an offset change. A gap has no
-// candidate and a repeated minute has two. Never silently pick either side.
-export function toUTC(clock: Clock, value: string) {
-  if (!/^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return;
-  const iso = `${value}:00.000Z`;
-  const nominal = Date.parse(iso);
-  if (!Number.isFinite(nominal) || new Date(nominal).toISOString() !== iso) return;
-  const wall = (ms: number) =>
-    `${clock.at(new Date(ms).toISOString()).slice(0, 23).replace(" ", "T")}Z`;
-  const matches = new Set<string>();
-  for (const probe of [nominal - day, nominal, nominal + day]) {
-    const delta = Date.parse(wall(probe)) - probe;
-    if (!Number.isFinite(delta)) continue;
-    const candidate = nominal - delta;
-    if (wall(candidate) === iso) matches.add(new Date(candidate).toISOString());
-  }
-  return matches.size === 1 ? [...matches][0] : undefined;
-}
-
 export function auditQuery(scope: Scope, form: Filters, clock: Clock) {
   const query: Record<string, string> = { scope };
   for (const field of ["actor", "action", "resourceId"] as const) {
@@ -86,4 +65,30 @@ export function checkAudit(data: ReturnType<typeof auditLog>, query: Record<stri
     requireShape(!query.from || row.at >= query.from);
     requireShape(!query.until || row.at < query.until);
   }
+}
+// Time is a non-strict boundary. Several commands can have the same millisecond.
+// Only successful configuration commands have a stable public identity.
+// In the operations view repeated attempts (including anonymous ones) are distinct.
+export function auditMark(
+  data: ReturnType<typeof auditLog>,
+  scope: Scope,
+  history: readonly PageMark<string>[],
+): PageMark<string> {
+  const first = data.items[0],
+    prior = history.at(-1);
+  requireShape(!!first || !data.nextCursor);
+  if (prior && first) {
+    const boundary = prior.groups?.get("oldest");
+    requireShape(!!boundary && first.at <= boundary);
+  }
+  const ids =
+    scope === "configuration"
+      ? data.items.map((row) => JSON.stringify([row.actor, row.operationId, row.resourceId]))
+      : [];
+  requireShape(new Set(ids).size === ids.length);
+  return {
+    snapshot: data.asOf,
+    ids,
+    groups: new Map([["oldest", data.items.at(-1)?.at ?? data.asOf]]),
+  };
 }

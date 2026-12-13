@@ -1,0 +1,179 @@
+{
+  "LEGACY_UNAVAILABLE": {
+    "audit": {
+      "section": "prices",
+      "operationId": "prior",
+      "resourceId": "QUOTE_TEMPLATE-37c99d806da82730ae1c599e",
+      "kind": "QUOTE_TEMPLATE",
+      "oldValue": "",
+      "newValue": "small",
+      "currency": "",
+      "version": "4",
+      "actor": "console",
+      "effectiveAt": "2026-12-12T23:10:39.590Z",
+      "reason": "verified change"
+    },
+    "status": "LEGACY_UNAVAILABLE"
+  },
+  "QUOTE_TEMPLATE": {
+    "audit": {
+      "section": "prices",
+      "operationId": "reviewed-QUOTE_TEMPLATE",
+      "resourceId": "QUOTE_TEMPLATE-37c99d806da82730ae1c599e",
+      "kind": "RULE_MANAGE",
+      "oldValue": "",
+      "newValue": "small",
+      "currency": "",
+      "version": "2",
+      "actor": "finance",
+      "effectiveAt": "2026-12-12T23:10:40.411Z",
+      "reason": "reviewed approved terms"
+    },
+    "status": "RECORDED",
+    "detail": {
+      "kind": "QUOTE_TEMPLATE",
+      "resourceId": "QUOTE_TEMPLATE-37c99d806da82730ae1c599e",
+      "party": "client",
+      "subject": "client",
+      "pair": "BTC/USDT",
+      "venue": "",
+      "instrument": "",
+      "account": "",
+      "boardBefore": "1",
+      "boardAfter": "2",
+      "sourceBefore": "3",
+      "sourceAfter": "4",
+      "detailFingerprint": "8f308d6bb6fbfac60696824a0ef89b8a5a3082bff1bb0847e24d327297b0d429",
+      "current": {
+        "value": "",
+        "tiers": [
+          {
+            "through": "0.05",
+            "extraBps": "0"
+          },
+          {
+            "through": "0.1",
+            "extraBps": "0"
+          },
+          {
+            "through": "0.2",
+            "extraBps": "0"
+          },
+          {
+            "through": "0.3",
+            "extraBps": "1.7"
+          },
+          {
+            "through": "0.4",
+            "extraBps": "2.5"
+          }
+        ]
+      },
+      "selected": {
+        "value": "small",
+        "tiers": [
+          {
+            "through": "0.02",
+            "extraBps": "1.5"
+          }
+        ]
+      }
+    }
+  },
+  "RATING": {
+    "audit": {
+      "section": "parties",
+      "operationId": "reviewed-RATING",
+      "resourceId": "RATING-86507fb5ba90b52da7a4ebb7",
+      "kind": "RULE_MANAGE",
+      "oldValue": "A",
+      "newValue": "B",
+      "currency": "",
+      "version": "3",
+      "actor": "finance",
+      "effectiveAt": "2026-12-12T23:10:40.439Z",
+      "reason": "reviewed approved terms"
+    },
+    "status": "RECORDED",
+    "detail": {
+      "kind": "RATING",
+      "resourceId": "RATING-86507fb5ba90b52da7a4ebb7",
+      "party": "client",
+      "subject": "",
+      "pair": "",
+      "venue": "",
+      "instrument": "",
+      "account": "",
+      "boardBefore": "2",
+      "boardAfter": "3",
+      "sourceBefore": "3",
+      "sourceAfter": "4",
+      "detailFingerprint": "55a2a2c4e6e2f5acdce5ab3d828cf6afeb54f2317eb5aeaa2d46b407cd8029d6",
+      "current": {
+        "multiplier": "4",
+        "value": "A"
+      },
+      "selected": {
+        "multiplier": "1.5",
+        "value": "B"
+      }
+    }
+  },
+  "SCHEDULE": {
+    "audit": {
+      "section": "venues",
+      "operationId": "reviewed-SCHEDULE",
+      "resourceId": "SCHEDULE-2cad2826544ebf2f9057e646",
+      "kind": "RULE_MANAGE",
+      "oldValue": "normal",
+      "newValue": "pause",
+      "currency": "模板",
+      "version": "4",
+      "actor": "finance",
+      "effectiveAt": "2026-12-12T23:10:40.458Z",
+      "reason": "reviewed approved terms"
+    },
+    "status": "RECORDED",
+    "detail": {
+      "kind": "SCHEDULE",
+      "resourceId": "SCHEDULE-2cad2826544ebf2f9057e646",
+      "party": "",
+      "subject": "",
+      "pair": "",
+      "venue": "alpha",
+      "instrument": "BTC/USDT",
+      "account": "demo",
+      "boardBefore": "3",
+      "boardAfter": "4",
+      "sourceBefore": "",
+      "sourceAfter": "",
+      "detailFingerprint": "03ce1815508ab4cfcd96cf458789c816b948bca719811f74a24180422a955123",
+      "current": {
+        "value": "normal",
+        "zone": "UTC",
+        "always": true,
+        "sessions": [],
+        "pauses": [],
+        "maxLevels": 5
+      },
+      "selected": {
+        "value": "pause",
+        "zone": "UTC",
+        "always": false,
+        "sessions": [
+          {
+            "start": "2026-01-01T00:00:00.000000Z",
+            "end": "2026-01-01T00:00:08.000000Z"
+          }
+        ],
+        "pauses": [
+          {
+            "start": "2026-01-01T00:00:00.000123Z",
+            "end": "2026-01-01T00:00:00.000456Z"
+          }
+        ],
+        "maxLevels": 17
+      }
+    }
+  }
+}

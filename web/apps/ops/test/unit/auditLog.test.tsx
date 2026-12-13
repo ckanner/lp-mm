@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import sample from "../../../../test/fixtures/operations-new.json";
 import { wide } from "../../../../test/opsBusiness";
-import { auditQuery, checkAudit, toUTC } from "../../src/live/auditQueries";
+import { auditMark, auditQuery, checkAudit } from "../../src/live/auditQueries";
+import { toUTC } from "../../src/live/filterTime";
 import Operations from "../../src/live/Operations";
 import { operator, reply } from "../operator";
 
@@ -288,4 +289,157 @@ test("外单核查冲突和待核实不能显示为成功，保留原操作理�
   expect(screen.getByText("等待核实")).toBeVisible();
   expect(screen.queryByText("成功")).toBeNull();
   expect(screen.getAllByText("独立查询有差异")).toHaveLength(2);
+});
+const olderAt = "2026-12-12T12:29:00.000Z";
+const laterAt = "2026-12-12T12:29:30.000Z";
+const second = { ...first, operationId: "another", at: olderAt, reason: "第二笔" };
+const start = { ...page, items: [first, second], nextCursor: "next" };
+const last = { ...second, operationId: "tail", reason: "本页末笔" };
+async function configList(...answers: ReturnType<typeof reply>[]) {
+  const client = access();
+  for (const result of [reply(sample.context), reply({ ...page, items: [] }), ...answers])
+    client.request.mockResolvedValueOnce(result);
+  const view = render(<Operations access={client} />);
+  await screen.findByText(/暂无已授权/);
+  fireEvent.click(button("配置变更记录"));
+  return { client, view };
+}
+test("配置审计拒绝跨页换截点、时间反序或重复原操作，丢弃后只重读首页", async () => {
+  for (const answer of [
+    { ...page, asOf: "2026-12-12T12:31:00.000Z", items: [last] },
+    { ...page, asOf: laterAt, items: [last] },
+    {
+      ...page,
+      items: [
+        { ...last, at: laterAt },
+        { ...last, operationId: "older" },
+      ],
+    },
+    { ...page, items: [{ ...first, at: olderAt, reason: "相同操作不同时间" }] },
+    { ...page, items: [{ ...last }, { ...last, at: "2026-12-12T12:28:59.999Z" }] },
+    { ...page, items: [], nextCursor: "unreachable" },
+  ]) {
+    const { client, view } = await configList(
+      reply(start),
+      reply(answer),
+      reply({ ...page, items: [last] }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+    await screen.findByText(/未取得可核实的记录/);
+    expect(screen.queryByLabelText("历史记录")).toBeNull();
+    expect(screen.queryByText("第二笔")).toBeNull();
+    fireEvent.click(button("重读首页"));
+    await screen.findByText(last.reason);
+    expect(client.request.mock.calls.at(-1)?.[1]?.query?.toString()).toBe(
+      "scope=configuration&limit=50",
+    );
+    view.unmount();
+  }
+});
+test("配置审计同毫秒可跨页，原经办人、操作号和资源号三项必须全部相同才算重号", async () => {
+  const actor = { ...last, actor: "clerk", reason: "不同经办人" };
+  const subject = { ...last, resourceId: "another-item", reason: "不同资源" };
+  const op = { ...last, operationId: "another-order", reason: "不同原单" };
+  const { client } = await configList(
+    reply({ ...page, items: [last], nextCursor: "n2" }),
+    reply({ ...page, items: [actor, subject, op], nextCursor: "n3" }),
+    reply({ ...page, items: [{ ...last, at: "2026-12-12T12:28:00.000Z", reason: "隔页重复" }] }),
+    reply({ ...page, items: [actor] }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await screen.findByText("本页 3 条");
+  for (const entry of [actor, subject, op])
+    expect(screen.getByText(entry.reason)).toBeInTheDocument();
+  fireEvent.click(button("下一页"));
+  expect(await screen.findByText(/未取得可核实的记录/)).toBeVisible();
+  expect(screen.queryByText("隔页重复")).toBeNull();
+  fireEvent.click(button("重读首页"));
+  await screen.findByText(actor.reason);
+  expect(client.request.mock.calls.slice(2).map(([, opts]) => opts?.query?.get("cursor"))).toEqual([
+    null,
+    "n2",
+    "n3",
+    null,
+  ]);
+});
+
+test("配置审计首页同号不同时间不冒充独立变更，重新查询后丢弃错误状态", async () => {
+  await configList(
+    reply({ ...page, items: [first, { ...first, at: olderAt, reason: "重复变更" }] }),
+    reply(page),
+  );
+  await screen.findByText(/未取得可核实的记录/);
+  expect(screen.queryByText("重复变更")).toBeNull();
+  fireEvent.click(button("重新查询"));
+  expect(await screen.findByText(first.kind)).toBeVisible();
+});
+
+test("操作日志保留重复登录和同号尝试，跨页仍校验顺序、截点和延迟提交", async () => {
+  const login = {
+    ...last,
+    actor: "",
+    operationId: "",
+    resourceId: "",
+    kind: "LOGIN",
+    section: "login",
+    result: "DENIED",
+  };
+  const attempts = [login, login, last, last];
+  const p1 = { ...page, items: attempts, nextCursor: "continue" };
+  const client = access();
+  const changed = { ...page, asOf: "2026-12-12T12:31:00.000Z", items: [last] };
+  for (const data of [
+    reply(sample.context),
+    reply(p1),
+    reply({ ...page, items: attempts, nextCursor: "older" }),
+    reply({ ...page, items: [{ ...last, at: laterAt }] }),
+    reply(p1),
+    reply(changed),
+    reply(p1),
+    reply({ code: "VERSION_CONFLICT", requestId: "audit-refetch" }, 409),
+    reply(page),
+  ])
+    client.request.mockResolvedValueOnce(data);
+  render(<Operations access={client} />);
+  for (let index = 0; index < 2; index++) {
+    await screen.findByText("本页 4 条");
+    expect(screen.getAllByText("登录前")).toHaveLength(2);
+    expect(screen.getAllByText(last.reason)).toHaveLength(4);
+    fireEvent.click(button("下一页"));
+  }
+  for (const step of ["order", "cut", "conflict"]) {
+    const conflict = step === "conflict";
+    expect(
+      await screen.findByText(conflict ? /审计记录已变化/ : /未取得可核实的记录/),
+    ).toBeVisible();
+    expect(screen.queryByText(last.reason)).toBeNull();
+    fireEvent.click(button("重读首页"));
+    if (!conflict) fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  }
+  await screen.findByText("本页 1 条");
+  expect(client.request.mock.calls.slice(1).map(([, opts]) => opts?.query?.get("cursor"))).toEqual([
+    null,
+    "continue",
+    "older",
+    null,
+    "continue",
+    null,
+    "continue",
+    null,
+  ]);
+});
+
+test("续页必须提供上页末行边界，空页不能再发游标", () => {
+  const mark = auditMark(log, "configuration", []);
+  expect(mark.snapshot).toBe(page.asOf);
+  expect(mark.ids).toEqual([JSON.stringify([first.actor, first.operationId, first.resourceId])]);
+  expect(() => auditMark(log, "operations", [{ snapshot: page.asOf, ids: [] }])).toThrow();
+  expect(() =>
+    auditMark(log, "operations", [{ snapshot: page.asOf, ids: [], groups: new Map() }]),
+  ).toThrow();
+  expect(() =>
+    auditMark({ ...log, items: [], nextCursor: "retry" }, "configuration", []),
+  ).toThrow();
+  const terminal = auditMark({ ...log, items: [] }, "operations", [mark]);
+  expect(terminal.ids).toEqual([]);
 });

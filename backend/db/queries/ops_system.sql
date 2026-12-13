@@ -24,7 +24,11 @@ FROM (
 -- Keep an admitted but rolled back action as a rejection. A new successful
 -- command has a richer immutable receipt. Do not duplicate it in access_events.
 WITH events AS (
- SELECT (extract(epoch FROM c.started_at)*1000000)::bigint AS stamp,'C'||c.id AS row_id,
+ -- RULE_MANAGE uses the board's post-lock clock. Legacy receipts already
+ -- record admission there. Other events keep their original ordering.
+ SELECT (extract(epoch FROM CASE WHEN c.action='RULE_MANAGE'
+         THEN coalesce(nullif(r.receipt#>>'{audit,effectiveAt}','')::timestamptz,c.started_at)
+         ELSE c.started_at END)*1000000)::bigint AS stamp,'C'||c.id AS row_id,
  c.actor,c.operation_id,coalesce(nullif(c.peer,''),'UNKNOWN') AS address,r.receipt#>>'{audit,section}' AS section,
  r.receipt#>>'{audit,kind}' AS kind,r.receipt#>>'{audit,resourceId}' AS resource_id,
  -- Recording a quarantine or an outstanding check is not a successful
@@ -44,16 +48,23 @@ WITH events AS (
  AND a.outcome<>'ADMITTED' AND a.action<>'LOGIN_ATTEMPT' AND sqlc.arg(scope)::text='operations'
  AND NOT (a.outcome='OK' AND EXISTS (SELECT FROM ops_commands c
     WHERE c.entity_id=a.entity_id AND c.actor=a.principal AND c.request_id<>'' AND c.request_id=a.request_id))
-)
-SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY page.stamp DESC,page.row_id DESC),'[]'::jsonb)::jsonb AS items
-FROM (
- SELECT * FROM events e
+), matching AS (
+ -- Measure the whole filtered set before the keyset predicate. An insert
+ -- admitted before the cut but committed between requests requires a restart.
+ -- IDs are immutable. Also detect switches between access and receipt rows.
+ SELECT e.*, (count(*) OVER ())::text || ':' ||
+   (bit_xor(hashtextextended(e.row_id,0)) OVER ())::text AS mark
+ FROM events e
  WHERE (sqlc.arg(scope)::text='operations' OR
         (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients')))
  AND (sqlc.arg(actor)::text='' OR e.actor=sqlc.arg(actor))
  AND (sqlc.arg(kind)::text='' OR e.kind=sqlc.arg(kind))
  AND (sqlc.arg(resource)::text='' OR e.resource_id=sqlc.arg(resource))
  AND e.stamp<=sqlc.arg(cut)::bigint AND e.stamp>=sqlc.arg(since_us)::bigint AND e.stamp<sqlc.arg(until_us)::bigint
- AND (e.stamp,e.row_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
+)
+SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY page.stamp DESC,page.row_id DESC),'[]'::jsonb)::jsonb AS items
+FROM (
+ SELECT * FROM matching e
+ WHERE (e.stamp,e.row_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
  ORDER BY e.stamp DESC,e.row_id DESC LIMIT sqlc.arg(max_rows)::int
 ) page;
