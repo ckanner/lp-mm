@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import sample from "../fixtures/operations-new.json" with { type: "json" };
+import { observe, reading, withoutDetails } from "../healthSample";
 import { openConsole } from "./consoleJourney";
 import { widths } from "./opsJourney";
 
@@ -9,7 +9,7 @@ for (const width of widths) {
     let state: "ONLINE" | "OFFLINE" | "TIMEOUT" = "ONLINE",
       detail = true,
       outage = false;
-    const original = sample.health.items[1];
+    let fault: "replay" | "missing" | undefined;
     const { button, profile, errors, checkpoint } = await openConsole(
       page,
       width,
@@ -19,47 +19,19 @@ for (const width of widths) {
           return undefined;
         readings.push(state);
         if (outage) return { status: 503, json: { requestId: "failed", code: "UNAVAILABLE" } };
-        const asOf = `2026-12-12T12:30:0${readings.length}.000Z`;
-        const cards = [
-          sample.health.items[0],
-          {
-            ...original,
-            state,
-            summary: { ONLINE: "接口有响应", OFFLINE: "服务离线", TIMEOUT: "检测超时" }[state],
-            lastHealthyAt: state === "ONLINE" ? asOf : sample.context.asOf,
-            diagnostics: [
-              { label: "code", value: state },
-              { label: "latencyMs", value: "72" },
-            ],
-          },
-          {
-            id: "kraken-market",
-            name: "Kraken 行情",
-            kind: "CEX_MARKET",
-            state: "DISCONNECTED",
-            summary: "行情连接已中断",
-            lastHealthyAt: sample.context.asOf,
-            impact: "报价不能使用 Kraken 深度",
-            diagnostics: [{ label: "code", value: "DISCONNECTED" }],
-          },
-          {
-            id: "sweep",
-            name: "兜底扫描",
-            kind: "SWEEP",
-            state: "UNKNOWN",
-            summary: "尚未取得数据",
-            lastHealthyAt: "",
-            impact: "超时风险不能自动跟进",
-            diagnostics: [],
-          },
-        ];
-        return {
-          json: {
-            ...sample.health,
-            asOf,
-            items: detail ? cards : cards.map((row) => ({ ...row, diagnostics: [] })),
-          },
-        };
+        const snapshot = reading((fault === "replay" ? 3 : readings.length) * 1000);
+        const row = observe(
+          snapshot,
+          "binance-trade",
+          state,
+          { ONLINE: "接口有响应", OFFLINE: "服务离线", TIMEOUT: "检测超时" }[state],
+          state === "TIMEOUT" ? "ONLINE" : state,
+        );
+        if (state === "TIMEOUT") row.diagnostics.push({ label: "lagMs", value: "230" });
+        row.diagnostics.push({ label: "latencyMs", value: "72" });
+        observe(snapshot, "kraken-market", "DISCONNECTED", "行情连接已中断");
+        if (fault === "missing") snapshot.items.pop();
+        return { json: detail ? snapshot : withoutDetails(snapshot) };
       },
     );
     const target = page.getByRole("article", { name: "币安交易接口" });
@@ -67,7 +39,9 @@ for (const width of widths) {
     await expect(target.getByText("在线", { exact: true })).toBeVisible();
     state = "OFFLINE";
     await expect(target.getByText("在线", { exact: true })).toBeVisible();
-    await expect(page.getByText("暂无正常记录")).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(12);
+    await expect(page.getByText("暂无正常记录")).toHaveCount(6);
+    await expect(page.getByText("查看诊断明细")).toHaveCount(12);
     expect(readings).toEqual(["ONLINE"]);
     await recheck.press("Enter");
     await expect(target.getByText("离线", { exact: true })).toBeVisible();
@@ -81,6 +55,13 @@ for (const width of widths) {
     await recheck.press("Enter");
     await expect(target.getByText("在线", { exact: true })).toBeVisible();
     await expect(target.getByText("2026-12-12 20:30:03.000 Asia/Hong_Kong")).toBeVisible();
+    for (const issue of ["replay", "missing"] as const) {
+      fault = issue;
+      await recheck.press("Enter");
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.getByRole("article")).toHaveCount(0);
+    }
+    fault = undefined;
     outage = true;
     await recheck.press("Enter");
     await expect(page.getByRole("alert")).toBeVisible();
@@ -89,6 +70,10 @@ for (const width of widths) {
     state = "TIMEOUT";
     await recheck.press("Enter");
     await expect(target.getByText("超时", { exact: true })).toBeVisible();
+    await target.locator("summary").press("Enter");
+    await expect(target.getByText(/上次采样已过期/)).toBeVisible();
+    await expect(target.getByText("ONLINE", { exact: true })).toBeVisible();
+    await expect(target.getByText("在线", { exact: true })).toHaveCount(0);
     detail = false;
     profile.grants = profile.grants.filter((value) => value !== "HEALTH_DETAIL");
     profile.principal = "viewer";
@@ -96,7 +81,17 @@ for (const width of widths) {
     await page.reload();
     await expect(target.getByText("超时", { exact: true })).toBeVisible();
     await expect(page.getByText("查看诊断明细")).toHaveCount(0);
-    expect(readings).toEqual(["ONLINE", "OFFLINE", "ONLINE", "ONLINE", "TIMEOUT", "TIMEOUT"]);
+    await expect(page.getByRole("article")).toHaveCount(12);
+    expect(readings).toEqual([
+      "ONLINE",
+      "OFFLINE",
+      "ONLINE",
+      "ONLINE",
+      "ONLINE",
+      "ONLINE",
+      "TIMEOUT",
+      "TIMEOUT",
+    ]);
     expect(errors).toEqual([]);
   });
 }

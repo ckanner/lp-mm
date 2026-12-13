@@ -1,0 +1,268 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+)
+
+const (
+	issuer     = "issuer"
+	symbol     = "BTC/USDT"
+	enrollment = "local-importer"
+	worker     = "simulation-1"
+)
+
+func feed() market.Source { return market.Source{Venue: "alpha", Pair: symbol} }
+func fixed(literal string) amount.Decimal {
+	// Only literals internal to this package. Invalid values fail subsequent
+	// domain validation and cannot become an external rate.
+	x, _ := amount.ParsePositive(literal, amount.MaxScale)
+	return x
+}
+
+type localFacts interface {
+	CaptureRecon(context.Context, recon.Capture) (recon.Cut, error)
+	RunRecon(context.Context, recon.Request) (recon.Report, error)
+	PutIdentity(context.Context, id.Request, string, postgres.IdentityChange) (postgres.Result, error)
+	ChangeExecution(context.Context, hedge.Command) (hedge.Control, error)
+	OpenAccount(context.Context, postgres.Account) (postgres.Result, error)
+	Post(context.Context, postgres.Journal) (postgres.Result, error)
+	ObserveStock(context.Context, postgres.Stock, int64) (postgres.Result, error)
+	OpenClient(context.Context, ops.Operator, postgres.ClientOpening) (postgres.ClientAccounts, error)
+	PutBudget(context.Context, postgres.BudgetEdit, any) (postgres.Result, error)
+	PutSource(context.Context, market.Source, market.Policy, int64, string) (postgres.Result, error)
+	PutInstrument(context.Context, catalog.Key, catalog.Product, int64, string) (postgres.Result, error)
+	PutTradingPolicy(context.Context, catalog.Key, string, orders.Policy, int64, string) (postgres.Result, error)
+	ApplyRegistry(context.Context, ops.Operator, registry.Prepared) (registry.Result, error)
+	ApprovePolicyBoard(context.Context, board.Approval) (postgres.Result, error)
+}
+
+type demoUser struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Secret   string `json:"totpSha256Base32"`
+}
+type localScenario struct {
+	auth       *password.Vault
+	protector  *registry.Protector
+	writer     string
+	approval   board.Approval
+	identities []postgres.IdentityChange
+	directory  []registry.Prepared
+}
+
+func secret() []byte {
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	return raw
+}
+
+func profiles() []id.Profile {
+	customer := id.Account{ID: "client", Name: "演示客户"}
+	all := []id.Account{customer, {ID: "internal", Name: "演示内部账户", Internal: true}}
+	read := []string{"OPS_CONTEXT", "CONFIG_READ", "HEALTH_READ", "RISK_READ", "STAFF_READ", "AUDIT_READ", "REGISTRY_READ", "BENEFICIARY_READ",
+		"CASH_READ", "RECON_READ", "SETTLEMENT_READ", "EXTERNAL_READ", "CHECKS_READ", "BALANCE_READ", "JOURNAL_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"}
+	return []id.Profile{
+		{Organization: issuer, Principal: "buyer", Role: id.Customer, Account: customer.ID, Accounts: []id.Account{customer}},
+		{Organization: issuer, Principal: "viewer", Role: id.CustomerReader, Account: customer.ID, Accounts: []id.Account{customer}},
+		{Organization: issuer, Principal: "dealer", Role: id.Trader, Accounts: all, Grants: []string{"RISK_READ"}},
+		{Organization: issuer, Principal: "observer", Role: id.OpsReader, Grants: read},
+		{Organization: issuer, Principal: "finance", Role: id.Operator, TradingLead: true, Accounts: all,
+			Grants: append(read, "HEALTH_DETAIL", "RULE_MANAGE", "BALANCE_EXPORT", ops.ResourceID(issuer, "GLOBAL_BPS", "client", "client", symbol))},
+	}
+}
+
+func newScenario(at time.Time, authKey, bankKey []byte) (*localScenario, error) {
+	defer clear(authKey)
+	defer clear(bankKey)
+	auth, err := password.New(authKey, 4)
+	if err != nil {
+		return nil, err
+	}
+	protector, err := registry.NewProtector("local", bankKey)
+	if err != nil {
+		return nil, err
+	}
+	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at)}
+	return x, x.prepare(localDirectory())
+}
+
+// Argon2 and enrollment run before a database transaction is acquired.
+// Generated passwords and OTP material go only to the protected handoff file.
+func (x *localScenario) enroll(root string, accounts []id.Profile) error {
+	users := map[id.Role]demoUser{}
+	for _, p := range accounts {
+		pass, seed := rand.Text(), secret()
+		c, err := x.auth.Enroll(p.Organization, p.Principal, pass, seed)
+		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(seed)
+		clear(seed)
+		if err != nil {
+			return err
+		}
+		x.identities = append(x.identities, postgres.IdentityChange{Profile: p, Credential: c, Enabled: true})
+		users[p.Role] = demoUser{p.Principal, pass, encoded}
+	}
+	file, err := os.OpenFile(filepath.Join(root, "users.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(file)
+	encoder.SetIndent("", "  ")
+	return errors.Join(encoder.Encode(users), file.Close())
+}
+
+func localDirectory() []registry.Command {
+	edit := func(ref string) registry.Edit {
+		return registry.Edit{OperationID: "create-" + ref, Action: "CREATE", ExpectedVersion: "0", Reason: "一次性本地演示", Proof: "demo-" + ref}
+	}
+	var commands []registry.Command
+	for _, r := range [][2]string{{"ENTITY", issuer}, {"VENUE", "alpha"}, {"CURRENCY", "BTC"}, {"CURRENCY", "USDT"}, {"CURRENCY", "USD"}} {
+		commands = append(commands, registry.DictionaryChange{Edit: edit(r[1]), Kind: r[0], Code: r[1], Name: r[1]})
+	}
+	return append(commands, registry.ExternalChange{Edit: edit("venue"), ID: "alpha-demo", Kind: "CEX", Name: "合成盘口", Provider: "alpha", AccountAlias: "demo", Assets: []string{"BTC", "USDT"}})
+}
+func (x *localScenario) prepare(commands []registry.Command) error {
+	for _, cmd := range commands {
+		p, err := registry.Prepare(issuer, x.writer, x.protector, cmd)
+		if err != nil {
+			return err
+		}
+		x.directory = append(x.directory, p)
+	}
+	return nil
+}
+
+// The entire authority is ephemeral and deliberately has no remote venue or
+// reusable credential. BG05 validates the binding like any other import.
+func localApproval(at time.Time) board.Approval {
+	return board.Approval{Entity: issuer, Proof: "local-demo-only", Verifier: enrollment, FromUS: at.Add(-time.Minute).UnixMicro(), UntilUS: at.Add(time.Hour).UnixMicro(),
+		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: symbol, Ceiling: "80000"}},
+		Choices: map[string][]string{ops.ResourceID(issuer, "GLOBAL_BPS", "client", "client", symbol): {"10", "20"}},
+		Limits: []board.Limit{{Instrument: symbol, USDPerBase: "70000", LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
+			Minimum: "0.0001", MaxGrossUSD: "300000", MaxLossUSD: "1000", NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
+		Sources: []board.Source{{Venue: "alpha", Account: "demo", Inventory: "inventory", ExternalID: "alpha-demo", Instrument: symbol, SpecUS: at.UnixMicro(), Revision: 1,
+			Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000", Schedule: "normal",
+			Schedules: map[string]market.Policy{"normal": {Enabled: true, TTL: time.Minute, Hours: catalog.Calendar{Always: true}, MaxLevels: 5}}}},
+	}
+}
+
+func (x *localScenario) snapshot(session int64) desk.Inputs {
+	from, until := time.UnixMicro(x.approval.FromUS).UTC(), time.UnixMicro(x.approval.UntilUS).UTC()
+	limit := x.approval.Limits[0]
+	c, _, _ := limit.Control(issuer, 1)
+	return desk.Inputs{
+		Live:         map[market.Source]int64{feed(): session},
+		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: fixed(x.approval.AnchorRate)}},
+		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: fixed(limit.USDPerBase), USDPerQuote: fixed(x.approval.AnchorRate), Config: c}},
+	}
+}
+
+func initialHoldings(ctx context.Context, f localFacts) error {
+	ledgers := [][4]string{
+		{"inventory", "VENUE", "alpha", "demo"}, {"desk", "TRADING", issuer, "main"}, {"expense", "FEE", issuer, "main"}, {"capital", "EQUITY", issuer, "main"},
+	}
+	for _, asset := range balances() {
+		for _, row := range ledgers {
+			a := postgres.Account{Entity: issuer, Key: row[0], Category: row[1], Owner: row[2], Subaccount: row[3], Currency: asset.Asset}
+			if _, err := f.OpenAccount(ctx, a); err != nil {
+				return err
+			}
+		}
+		qty := asset.Available.String()
+		j := postgres.Journal{Entity: issuer, Kind: "OPENING", Reference: "local-" + asset.Asset, Purpose: "local-demo", Actor: enrollment,
+			Lines: []postgres.Entry{{Account: "inventory", Currency: asset.Asset, Side: "D", Amount: qty}, {Account: "capital", Currency: asset.Asset, Side: "C", Amount: qty}}}
+		if _, err := f.Post(ctx, j); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *localScenario) terms(ctx context.Context, f localFacts) error {
+	global := capacity.Global{Currency: "USD", Zone: "Asia/Hong_Kong", Single: "500000", Day: "500000"}
+	edit := postgres.BudgetEdit{Entity: issuer, Actor: enrollment}
+	if _, err := f.PutBudget(ctx, edit, global); err != nil {
+		return err
+	}
+	if _, err := f.PutSource(ctx, feed(), x.approval.Sources[0].Market(), 0, enrollment); err != nil {
+		return err
+	}
+	for _, party := range []string{"client", "internal"} {
+		edit.Institution = party
+		credit := capacity.Policy{Mode: capacity.Credit, Currency: "USD", CreditLine: "200000", Absolute: "200000", Near: "200000", FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}
+		// This ephemeral importer is not enrolled as a login. Give it only
+		// this customer's initial rule and account provisioning grants.
+		importer := ops.Operator{Entity: issuer, Actor: "local-opening", Revision: 1, Role: "operator", TradingLead: true,
+			AllParties: true, AllAccounts: true, Grants: []string{"OPS_CONTEXT", "CONFIG_READ", "RULE_MANAGE",
+				"REGISTRY_READ", "ACCOUNT_MANAGE", ops.ResourceID(issuer, "CREDIT_LIMIT", party, "", "")}}
+		accounts, err := f.OpenClient(ctx, importer, postgres.ClientOpening{Entity: issuer, Party: party,
+			Proof: "demo-opening-" + party, Verifier: enrollment, Assets: []string{"BTC", "USDT"}, Policy: credit})
+		if err != nil {
+			return err
+		}
+		if _, err = f.PutBudget(ctx, edit, capacity.Direction{Asset: "BTC", Long: "3", Short: "2", Threshold: "1"}); err != nil {
+			return err
+		}
+		product := catalog.Product{Enabled: true, PrecisionSet: true, Spot: symbol, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true},
+			Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
+		k := catalog.Key{Entity: issuer, Institution: party, Pair: symbol}
+		if _, err := f.PutInstrument(ctx, k, product, 0, enrollment); err != nil {
+			return err
+		}
+		policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
+			Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
+			Routes:    []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}},
+			Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 1, Rate: x.approval.AnchorRate, FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}}
+		if _, err := f.PutTradingPolicy(ctx, k, k.Institution, policy, 0, enrollment); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *localScenario) seed(ctx context.Context, f localFacts) error {
+	for _, change := range x.identities {
+		req := id.Request{Surface: id.Operations, Organization: issuer, RequestID: rand.Text(), Address: "127.0.0.1"}
+		if _, err := f.PutIdentity(ctx, req, enrollment, change); err != nil {
+			return err
+		}
+	}
+	if err := initialHoldings(ctx, f); err != nil {
+		return err
+	}
+	actor := ops.Operator{Entity: issuer, Actor: enrollment, Role: "operator", Revision: 1, AllParties: true, AllAccounts: true, Grants: []string{"REGISTRY_READ", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE"}}
+	for _, command := range x.directory {
+		if _, err := f.ApplyRegistry(ctx, actor, command); err != nil {
+			return err
+		}
+	}
+	if err := x.terms(ctx, f); err != nil {
+		return err
+	}
+	if _, err := f.ApprovePolicyBoard(ctx, x.approval); err != nil {
+		return err
+	}
+	_, err := f.ChangeExecution(ctx, hedge.Command{Entity: issuer, ID: "initialize", Actor: enrollment, Writer: x.writer, CanResume: true, Reconciled: true, Required: []string{worker}})
+	return err
+}

@@ -69,7 +69,7 @@
   "health": {
     "entity": "issuer",
     "asOf": "2026-12-12T12:30:00.000Z",
-    "revision": "2",
+    "revision": "1797078600000000",
     "items": [
       {
         "id": "system",
@@ -82,7 +82,37 @@
         "diagnostics": [
           {
             "label": "code",
-            "value": "OK"
+            "value": "ONLINE"
+          }
+        ]
+      },
+      {
+        "id": "database",
+        "name": "主数据库",
+        "kind": "DATABASE",
+        "state": "ONLINE",
+        "summary": "已响应",
+        "lastHealthyAt": "2026-12-12T12:30:00.000Z",
+        "impact": "成交、记账和资金查询不可用",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "ONLINE"
+          }
+        ]
+      },
+      {
+        "id": "binance-market",
+        "name": "币安行情",
+        "kind": "CEX_MARKET",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "报价不能使用币安深度",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
           }
         ]
       },
@@ -91,10 +121,143 @@
         "name": "币安交易接口",
         "kind": "CEX_TRADE",
         "state": "UNKNOWN",
-        "summary": "未接入",
+        "summary": "未接入或未取到数据",
         "lastHealthyAt": "",
         "impact": "无法提交或查询币安委托",
-        "diagnostics": []
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
+      },
+      {
+        "id": "bitstamp-market",
+        "name": "Bitstamp 行情",
+        "kind": "CEX_MARKET",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "报价不能使用 Bitstamp 深度",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
+      },
+      {
+        "id": "bitstamp-trade",
+        "name": "Bitstamp 交易接口",
+        "kind": "CEX_TRADE",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "无法提交或查询 Bitstamp 委托",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
+      },
+      {
+        "id": "kraken-market",
+        "name": "Kraken 行情",
+        "kind": "CEX_MARKET",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "报价不能使用 Kraken 深度",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
+      },
+      {
+        "id": "kraken-trade",
+        "name": "Kraken 交易接口",
+        "kind": "CEX_TRADE",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "无法提交或查询 Kraken 委托",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
+      },
+      {
+        "id": "broker",
+        "name": "外汇经纪商会话",
+        "kind": "FIX",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "外汇腿不能使用该会话报价或对冲",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
+      },
+      {
+        "id": "reconciliation",
+        "name": "定时对账",
+        "kind": "RECONCILIATION",
+        "state": "ONLINE",
+        "summary": "已响应",
+        "lastHealthyAt": "2026-12-12T12:29:40.000Z",
+        "impact": "未取得新批次时不能确认账实一致",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "ONLINE"
+          },
+          {
+            "label": "ageMs",
+            "value": "20000"
+          }
+        ]
+      },
+      {
+        "id": "sweep",
+        "name": "兜底扫描",
+        "kind": "SWEEP",
+        "state": "ONLINE",
+        "summary": "已响应",
+        "lastHealthyAt": "2026-12-12T12:29:58.500Z",
+        "impact": "未决委托或超时风险不能自动跟进",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "ONLINE"
+          },
+          {
+            "label": "ageMs",
+            "value": "1500"
+          }
+        ]
+      },
+      {
+        "id": "alert",
+        "name": "告警渠道",
+        "kind": "ALERT",
+        "state": "UNKNOWN",
+        "summary": "未接入或未取到数据",
+        "lastHealthyAt": "",
+        "impact": "值班人可能无法收到通知",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          }
+        ]
       }
     ]
   }

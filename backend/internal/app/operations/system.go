@@ -2,6 +2,7 @@ package operations
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -103,6 +104,8 @@ type Signal struct {
 	At    time.Time
 	Until time.Time
 	State string
+	// Pending distinguishes a completed scan with unresolved work from a missing observation.
+	Pending bool
 }
 type sample struct {
 	Signal
@@ -132,7 +135,7 @@ var states = map[string]string{"ONLINE": "已响应", "OFFLINE": "服务离线",
 // Observe is internal only. A late or duplicate callback cannot replace the
 // result of a newer observation, including a disconnect.
 func (r *Signals) Observe(entity, key string, x Signal) bool {
-	if !id.ValidID(entity) || states[x.State] == "" || x.At.IsZero() || !x.Until.After(x.At) || x.Until.Sub(x.At) > 24*time.Hour {
+	if x.Pending && (key != "sweep" || x.State != "UNKNOWN") || !id.ValidID(entity) || states[x.State] == "" || x.At.IsZero() || !x.Until.After(x.At) || x.Until.Sub(x.At) > 24*time.Hour {
 		return false
 	}
 	for _, def := range sensors[2:] {
@@ -170,6 +173,7 @@ func (r *Signals) Snapshot(entity string, at time.Time, revision string, detail 
 	}
 	for n, def := range sensors {
 		state, last := "UNKNOWN", ""
+		var observed Signal
 		if n < 2 {
 			state, last = "ONLINE", page.AsOf
 		} else if r != nil {
@@ -178,6 +182,7 @@ func (r *Signals) Snapshot(entity string, at time.Time, revision string, detail 
 				last = stamp(v.last)
 			}
 			if !v.At.IsZero() && !v.At.After(at) {
+				observed = v.Signal
 				state = v.State
 				if !at.Before(v.Until) {
 					state = "TIMEOUT"
@@ -185,8 +190,23 @@ func (r *Signals) Snapshot(entity string, at time.Time, revision string, detail 
 			}
 		}
 		card := HealthCard{ID: def.key, Name: def.name, Kind: def.kind, Impact: def.impact, State: state, Summary: states[state], LastHealthyAt: last, Diagnostics: []Diagnostic{}}
+		if state == "UNKNOWN" && observed.Pending {
+			card.Summary = "发现待处理事项，需人工核查"
+		}
 		if detail {
-			card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: state})
+			// Keep the sample distinct from the computed status. A heartbeat
+			// that was ONLINE but expired must not look like a fresh success.
+			code := state
+			if !observed.At.IsZero() {
+				code = observed.State
+			}
+			card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})
+			if !observed.At.IsZero() {
+				card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "ageMs", Value: strconv.FormatInt(at.Sub(observed.At).Milliseconds(), 10)})
+				if !at.Before(observed.Until) {
+					card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "lagMs", Value: strconv.FormatInt(at.Sub(observed.Until).Milliseconds(), 10)})
+				}
+			}
 		}
 		page.Items = append(page.Items, card)
 	}

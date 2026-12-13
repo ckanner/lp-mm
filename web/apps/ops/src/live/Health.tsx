@@ -25,37 +25,73 @@ const status = {
   DISCONNECTED: "已断开",
 };
 const labels = {
-  code: "状态码",
+  code: "采样状态码",
   latencyMs: "延迟（毫秒）",
-  lagMs: "落后（毫秒）",
-  ageMs: "采样间隔（毫秒）",
+  lagMs: "超过有效期（毫秒）",
+  ageMs: "距采样时间（毫秒）",
   attempts: "尝试次数",
 };
+
+type Card = Snapshot["items"][number];
+// Keep the full roster even when a channel has no data. Missing cards would
+// otherwise make a partial response appear to be an all-green inspection.
+const sensors = new Map<string, Card["kind"]>([
+  ["system", "PROCESS"],
+  ["database", "DATABASE"],
+  ["binance-market", "CEX_MARKET"],
+  ["binance-trade", "CEX_TRADE"],
+  ["bitstamp-market", "CEX_MARKET"],
+  ["bitstamp-trade", "CEX_TRADE"],
+  ["kraken-market", "CEX_MARKET"],
+  ["kraken-trade", "CEX_TRADE"],
+  ["broker", "FIX"],
+  ["reconciliation", "RECONCILIATION"],
+  ["sweep", "SWEEP"],
+  ["alert", "ALERT"],
+]);
+
+function checkDetails(item: Card, asOf: string, self: boolean) {
+  distinct(item.diagnostics.map((entry) => entry.label));
+  const values = new Map(item.diagnostics.map(({ label, value }) => [label, value]));
+  const code = values.get("code");
+  requireShape(code !== undefined && Object.hasOwn(status, code));
+  for (const [label, value] of values) if (label !== "code") requireShape(/^\d{1,18}$/.test(value));
+  const age = values.get("ageMs");
+  const lag = values.get("lagMs");
+  if (lag === undefined) requireShape(item.state === code);
+  else requireShape(item.state === "TIMEOUT" && age !== undefined && BigInt(lag) <= BigInt(age));
+  if (code !== "ONLINE" || self) return;
+  requireShape(age !== undefined && !!item.lastHealthyAt);
+  // Both UTC instants and the elapsed duration are independently truncated
+  // to milliseconds. Their difference can exceed the duration by one.
+  const delta = BigInt(Date.parse(asOf) - Date.parse(item.lastHealthyAt)) - BigInt(age);
+  requireShape(delta === 0n || delta === 1n);
+}
 
 export function checkHealth(
   snapshot: Snapshot,
   access: Access,
   previous?: Pick<Snapshot, "asOf" | "revision">,
 ) {
-  requireShape(snapshot.entity === access.profile.organization && snapshot.items.length > 0);
+  requireShape(authorized(access, "HEALTH_READ"));
+  requireShape(
+    snapshot.entity === access.profile.organization && snapshot.items.length === sensors.size,
+  );
   if (previous)
     requireShape(
-      snapshot.asOf >= previous.asOf && BigInt(snapshot.revision) >= BigInt(previous.revision),
+      snapshot.asOf >= previous.asOf && BigInt(snapshot.revision) > BigInt(previous.revision),
     );
   distinct(snapshot.items.map((item) => item.id));
+  const detail = authorized(access, "HEALTH_DETAIL");
   for (const item of snapshot.items) {
+    requireShape(sensors.get(item.id) === item.kind);
+    const self = item.kind === "DATABASE" || item.kind === "PROCESS";
     requireShape(
       item.lastHealthyAt <= snapshot.asOf && (item.state !== "ONLINE" || !!item.lastHealthyAt),
     );
-    requireShape(!item.diagnostics.length || authorized(access, "HEALTH_DETAIL"));
-    distinct(item.diagnostics.map((entry) => entry.label));
-    for (const diagnostic of item.diagnostics) {
-      requireShape(
-        diagnostic.label === "code"
-          ? /^[A-Z][A-Z0-9_]{0,31}$/.test(diagnostic.value)
-          : /^\d{1,18}$/.test(diagnostic.value),
-      );
-    }
+    if (self) requireShape(item.lastHealthyAt === snapshot.asOf);
+    if (detail) checkDetails(item, snapshot.asOf, self);
+    else requireShape(item.diagnostics.length === 0);
   }
 }
 
@@ -141,6 +177,9 @@ export function Health({ access }: { access: Access }) {
               {row.diagnostics.length > 0 && (
                 <details>
                   <summary>查看诊断明细</summary>
+                  {row.diagnostics.some((entry) => entry.label === "lagMs") && (
+                    <p>上次采样已过期，当前检测结果为超时。</p>
+                  )}
                   <dl>
                     {row.diagnostics.map((entry) => (
                       <div key={entry.label}>

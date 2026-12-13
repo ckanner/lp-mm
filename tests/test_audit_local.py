@@ -45,6 +45,16 @@ def local():
     return p,infra_probe.local_report()
 
 
+def local_pg():
+    return dict(scope="DISPOSABLE_PG19_ONLY", backupSha256="a"*64, copyAndVerifyMs=1, readOnlyVerified=True,
+                tradesAfterRollback=2, halted=True, rollbackScope="DRILL_PROJECTION_ONLY",
+                managed=dict(migrations=33, backupSha256="b"*64, copyAndVerifyMs=22, factsBefore="c"*64,
+                             factsReadOnly="c"*64, factsReopened="c"*64, rowsBefore="d"*64, rowsAfterReplay="d"*64,
+                             unapprovedResumeDenied=True, policyRevision=1, trades=1,
+                             movements=2, allocations=2, reconRuns=1, readOnlyVerified=True, halted=True,
+                             replayVerified=True, externalSends=0))
+
+
 class LocalAudit(unittest.TestCase):
     def test_replay_and_drill(self):
         p,i=local()
@@ -53,11 +63,36 @@ class LocalAudit(unittest.TestCase):
         self.assertEqual(result["profile"],"historical_replay")
         self.assertEqual(result["pgRestore"],"NOT_RUN")
         self.assertTrue(all(result[k] is False for k in gate.NEVER))
-        i["postgres"]=dict(scope="DISPOSABLE_PG19_ONLY",backupSha256="a"*64,copyAndVerifyMs=1,
-                           readOnlyVerified=True,tradesAfterRollback=2,halted=True)
-        self.assertEqual(gate.audit(p,i)["pgRestore"],"LOCAL_ONLY")
+        self.assertEqual(result["restoreProfiles"], [])
+        i["postgres"]=local_pg()
+        valid = gate.audit(p,i)
+        self.assertEqual(valid["pgRestore"],"LOCAL_ONLY")
+        self.assertEqual(valid["restoreProfiles"], ["historical_order_fixture", "managed_00033"])
+        self.assertEqual(valid["rollbackScope"], "DRILL_PROJECTION_ONLY")
+        self.assertEqual(valid["restoreSha256"], gate.canonical(i["postgres"]))
         i["postgres"]["halted"]=False
         with self.assertRaisesRegex(ve.EvidenceError,"LOCAL_RESTORE"):
+            gate.audit(p,i)
+
+    def test_restore_uses_both_immutable_cuts(self):
+        p,i=local()
+        for update in (dict(factsBefore="f"*64), dict(factsReadOnly="e"*64), dict(factsReopened="d"*64),
+                       dict(rowsBefore="e"*64), dict(rowsAfterReplay="e"*64), dict(unapprovedResumeDenied=False),
+                       dict(policyRevision=True), dict(migrations=32), dict(allocations=1), dict(trades=0),
+                       dict(backupSha256="a"*64), dict(backupSha256="0"*64), dict(halted=False),
+                       dict(reconRuns=0), dict(readOnlyVerified=1), dict(replayVerified=False), dict(externalSends=1),
+                       dict(copyAndVerifyMs=False), dict(extra=True)):
+            i["postgres"]=local_pg()
+            i["postgres"]["managed"].update(update)
+            with self.assertRaises(ve.EvidenceError):
+                gate.audit(p,i)
+        for key in ("managed", "rollbackScope", "copyAndVerifyMs"):
+            i["postgres"]=local_pg()
+            del i["postgres"][key]
+            with self.assertRaises(ve.EvidenceError):
+                gate.audit(p,i)
+        i["postgres"] = dict(local_pg(), rollbackScope="DATABASE")
+        with self.assertRaises(ve.EvidenceError):
             gate.audit(p,i)
 
     def test_events_not_summary_or_booleans(self):

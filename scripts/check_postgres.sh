@@ -84,6 +84,18 @@ done
 if [ "$tags" = integration,pgrestart ]; then
   grep "PASS: TestPostgresCrashAndReplay " "$out/replay.log"
   grep "PASS: TestFaultsPrimaryCrash " "$out/replay.log"
+  python3 -B - "$out/replay.log" <<'PYTHON'
+from pathlib import Path
+import sys
+from scripts.check_infra import pg_evidence
+pg_evidence(Path(sys.argv[1]).read_text())
+PYTHON
+  for test in TestInfraBackupRejectsUnsafeInputs TestInfraColdRestoreAndRollback TestInfraManagedColdRestore TestPressureReplay TestPressureManagedReplay TestPressureLateCompanion; do
+    grep -F "PASS: $test " "$out/replay.log"
+  done
+  for state in open partial canceled remainder-canceled full delayed-full; do
+    grep -F "PASS: TestPressureLateCompanion/$state " "$out/replay.log"
+  done
 fi
 sh scripts/check_ops.sh
 if ! python3 -B scripts/mutate_postgres.py > "$out/mutations.log" 2>&1; then

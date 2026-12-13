@@ -20,6 +20,7 @@ func TestCommand(t *testing.T) {
 		msg     string
 		cfg     bootstrap.Config
 	}{
+		{"local-demo", []string{"--local-demo"}, nil, 0, "", bootstrap.Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081", LocalDemo: true}},
 		{"defaults", nil, nil, 0, "", bootstrap.Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081"}},
 		{"override", []string{"-platform", "[::1]:8090", "-ops", "127.0.0.1:8091"}, nil, 0, "", bootstrap.Config{Platform: "[::1]:8090", Ops: "127.0.0.1:8091"}},
 		{"invalid", []string{"-bad"}, nil, 2, "flag", bootstrap.Config{}},

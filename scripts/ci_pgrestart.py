@@ -1,0 +1,152 @@
+"""Run only disposable PG19 process tests. Never export subprocess output."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+if __package__:
+    from . import check_infra
+else:
+    import check_infra
+
+ROOT = Path(__file__).resolve().parents[1]
+IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
+BIN = "/usr/lib/postgresql/19/bin"
+TESTS = (
+    "TestPostgresCrashAndReplay",
+    "TestFaultsPrimaryCrash",
+    *check_infra.NAMES,
+    "TestPressureReplay",
+    "TestPressureManagedReplay",
+    "TestPressureLateCompanion",
+)
+LATE = ("open", "partial", "canceled", "remainder-canceled", "full", "delayed-full")
+SAMPLE = {"seed": 44, "rounds": 1, "workers": 2, "quotes": 1}
+CHECK = """
+test "$(id -u)" -ne 0
+test ! -w /var/lib/postgresql
+case "$(postgres --version)" in
+    "postgres (PostgreSQL) 19.0"|"postgres (PostgreSQL) 19.0 (Debian "*) ;;
+    *) exit 1 ;;
+esac
+exec /work/integration.test "$@"
+"""
+
+
+def payload(directory):
+    migrations = directory / "backend/db/migrations"
+    migrations.mkdir(parents=True)
+    (directory / "backend/tests/integration").mkdir(parents=True)
+    for sql in sorted((ROOT / "backend/db/migrations").glob("*.sql")):
+        if sql.is_symlink() or not sql.is_file():
+            raise ValueError("unexpected migration")
+        target = migrations / sql.name
+        shutil.copyfile(sql, target)
+        target.chmod(0o444)
+    if not any(migrations.iterdir()):
+        raise ValueError("no migrations")
+    for path in [directory, *directory.rglob("*")]:
+        if path.is_dir():
+            path.chmod(0o755)
+    binary = directory / "integration.test"
+    subprocess.run([
+        "go", "test", "-race", "-c", "-trimpath", "-buildvcs=false", "-mod=readonly",
+        "-tags=integration,pgrestart,timetzdata", "-o", binary, "./tests/integration",
+    ], cwd=ROOT / "backend", check=True, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=900)
+    binary.chmod(0o555)
+
+
+def docker_args(directory):
+    # Replace the image's declared volume too. All clusters use private /tmp sockets.
+    return [
+        "docker", "run", "--rm", "--init", "--pull=never", "--log-driver=none",
+        "--network=none", "--read-only", "--user=postgres", "--cpus=2",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=768m,mode=1777",
+        "--tmpfs", "/var/lib/postgresql:ro,noexec,nosuid,nodev,size=1m,mode=0555",
+        "--mount", f"type=bind,src={directory},dst=/work,readonly",
+        "--workdir=/work/backend/tests/integration", "--entrypoint=/usr/bin/env",
+        IMAGE, "-i", f"PATH={BIN}:/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp",
+        f"LPMM_TEST_PG_BIN={BIN}", "GOMAXPROCS=2",
+        *(f"LPMM_PRESSURE_{key.upper()}={value}" for key, value in SAMPLE.items()),
+        "/bin/sh", "-ec", CHECK, "pgrestart",
+        "-test.count=1", "-test.parallel=1", "-test.timeout=5m", "-test.v=test2json",
+        "-test.run=^(" + "|".join(TESTS) + ")$",
+    ]
+
+
+def validate(lines):
+    expected = set(TESTS) | {f"TestPressureLateCompanion/{name}" for name in LATE}
+    active, passed, samples = set(), set(), set()
+    markers = []
+    started = ended = False
+    for line in lines:
+        event = json.loads(line)
+        action, test = event["Action"], event.get("Test")
+        if ended:
+            raise ValueError("trailing event")
+        if not started:
+            if action != "start" or test is not None:
+                raise ValueError("missing package start")
+            started = True
+        elif action == "run" and test in expected - active - passed:
+            active.add(test)
+        elif action == "pass" and test in active:
+            active.remove(test)
+            passed.add(test)
+        elif action == "pass" and test is None and passed == expected:
+            ended = True
+        elif action == "output":
+            if "T43 " in event["Output"]:
+                if test not in active or test not in check_infra.NAMES:
+                    raise ValueError("unexpected recovery evidence")
+                markers.append((test, event["Output"].partition("T43 ")[2].rstrip("\r\n")))
+            if test in {"TestPressureReplay", "TestPressureManagedReplay"}:
+                _, marker, row = event["Output"].partition(" P44 ")
+                if marker:
+                    values = json.loads(row)
+                    if values["kind"] == "run":
+                        required = {**SAMPLE, "pg": 190000, "cpus": 2}
+                        if test not in active or test in samples or any(
+                            type(values[key]) is not int or values[key] != value
+                            for key, value in required.items()
+                        ):
+                            raise ValueError("unexpected sample")
+                        samples.add(test)
+        else:
+            raise ValueError("failed, skipped, duplicate or unexpected test")
+    if not ended or len(samples) != 2:
+        raise ValueError("incomplete process checks")
+    check_infra.recovery_summary(markers)
+    return {
+        "restoreProfiles": check_infra.RESTORE_PROFILES, "rollbackScope": check_infra.ROLLBACK_SCOPE,
+        "scope": "SYNTHETIC_PROCESS_SMOKE", "postgres": "19.0",
+        "passed": list(TESTS), "lateCases": list(LATE), "sample": SAMPLE,
+        "capacityAccepted": False, "releaseApproved": False,
+    }
+
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp) / "payload"
+        payload(directory)
+        result = subprocess.run(docker_args(directory), check=True, capture_output=True, timeout=360)
+    events = subprocess.run(["go", "tool", "test2json"], input=result.stdout,
+                            check=True, capture_output=True, timeout=30)
+    return validate(events.stdout.splitlines())
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(run(), sort_keys=True))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        if error.cmd[0] == "docker":
+            sys.exit("Isolated PG19 process tests failed or timed out.")
+        if error.cmd[1] == "test":
+            sys.exit("Compiling the Go race test binary failed or timed out.")
+        sys.exit("Converting Go test events failed or timed out.")
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit("Check the local environment, migrations and mandatory PG19 results.")

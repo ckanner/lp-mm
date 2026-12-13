@@ -45,6 +45,31 @@ def fault_report(run):
     return key, first, last
 
 
+def restore_evidence(pg):
+    if pg == "NOT_RUN":
+        return dict(pgRestore="NOT_RUN", restoreProfiles=[], rollbackScope="NOT_RUN", restoreSha256="")
+    fields(pg, "scope backupSha256 copyAndVerifyMs readOnlyVerified tradesAfterRollback halted rollbackScope managed")
+    history = digest(pg["backupSha256"])
+    integer(pg["copyAndVerifyMs"], 1)
+    require(pg["scope"] == "DISPOSABLE_PG19_ONLY" and pg["readOnlyVerified"] is True and
+            integer(pg["tradesAfterRollback"]) == 2 and pg["halted"] is True and
+            pg["rollbackScope"] == "DRILL_PROJECTION_ONLY", "LOCAL_RESTORE")
+    managed = fields(pg["managed"], "migrations backupSha256 copyAndVerifyMs factsBefore factsReadOnly factsReopened "
+                     "rowsBefore rowsAfterReplay unapprovedResumeDenied policyRevision trades movements "
+                     "allocations reconRuns readOnlyVerified halted replayVerified externalSends")
+    backup = digest(managed["backupSha256"])
+    integer(managed["copyAndVerifyMs"], 1)
+    before = digest(managed["factsBefore"])
+    prior = digest(managed["rowsBefore"])
+    require(before == managed["factsReadOnly"] == managed["factsReopened"] and
+            prior == managed["rowsAfterReplay"] and len({before, prior, history, backup, "0"*64}) == 5, "LOCAL_RESTORE_DIGEST")
+    counts = dict(migrations=33, policyRevision=1, trades=1, movements=2, allocations=2, reconRuns=1, externalSends=0)
+    require(all(integer(managed[k]) == v for k, v in counts.items()) and
+            all(managed[k] is True for k in ("readOnlyVerified", "halted", "unapprovedResumeDenied", "replayVerified")), "LOCAL_MANAGED_RESTORE")
+    return dict(pgRestore="LOCAL_ONLY", restoreProfiles=["historical_order_fixture", "managed_00033"],
+                rollbackScope=pg["rollbackScope"], restoreSha256=canonical(pg))
+
+
 def review(pressure, infra):
     import infra_probe
     import replay_pressure as p
@@ -53,12 +78,7 @@ def review(pressure, infra):
     pg = report.pop("postgres")
     baseline.pop("postgres")
     require(canonical(report) == canonical(baseline), "LOCAL_INFRA_DRIFT")
-    if pg != "NOT_RUN":
-        fields(pg, "scope backupSha256 copyAndVerifyMs readOnlyVerified tradesAfterRollback halted")
-        digest(pg["backupSha256"])
-        integer(pg["copyAndVerifyMs"])
-        require(pg["scope"] == "DISPOSABLE_PG19_ONLY" and pg["readOnlyVerified"] is True and
-                pg["tradesAfterRollback"] == 2 and pg["halted"] is True, "LOCAL_RESTORE")
+    restore = restore_evidence(pg)
     fields(pressure, "schema scope params profile acceptance clock basis events invalid summary missing local_checks_passed faults")
     require(pressure["schema"] == "lpmm.pressure.v1" and pressure["scope"] == "local_pg19_loopback_only" and
             pressure["acceptance"] == dict(C4="UNSIGNED", D3="UNSIGNED", T43="NOT_MEASURED", release=False)
@@ -96,7 +116,7 @@ def review(pressure, infra):
     require(end <= trials[0][1] < trials[1][1] and trials[0][2] <= trials[1][1]
             and trials[1][2] <= start + timedelta(seconds=300 + 2*600), "REUSED_FAULT_RUN")
     return dict(status="LOCAL_ONLY", profile=profile, pending=["C1","C2","C3","C4","D1","D2","D3","D4","D5"],
-                simulatedAlerts=len(report["simulatedAlarms"]), pgRestore="LOCAL_ONLY" if pg != "NOT_RUN" else "NOT_RUN",
+                simulatedAlerts=len(report["simulatedAlarms"]), **restore,
                 faultRows=17, maximumNs={k: v["max_ns"] for k,v in observed["bounds"].items()}, **NEVER)
 
 

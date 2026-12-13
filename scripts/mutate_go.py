@@ -672,3 +672,44 @@ if __name__ == "__main__":
     detect("internal/adapters/postgres", "rule_history.go", 'expected.digest != m.digest', 'expected.digest == ""', "TestRuleHistoryBinding")
     detect("internal/adapters/postgres", "rule_history.go", '!equalRecord(raw, row.Receipt)', "len(raw) == 0", "TestRuleHistoryIntegrity")
     detect("internal/adapters/postgres", "rule_history.go", '!ruleAdvanced(d.SourceBefore, d.SourceAfter)', "false", "TestRuleHistoryBinding")
+    for case in [
+        ('internal/app/hedge', 'coalesce.go', 'input == nil || ', '', 'TestCoalesceConfiguration'),
+        ('internal/app/hedge', 'coalesce.go', 'limit < 1', 'limit < -1', 'TestCoalesceConfiguration'),
+        ('internal/app/hedge', 'coalesce.go', 'window < 0', 'window < -1', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'window >= time.Second', 'window > time.Second', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'event.From.After(now())', 'false', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', '!event.Key.Valid()', 'false', 'TestCoalesceDeadlineFromEarliest'),
+        ('internal/app/hedge', 'coalesce.go', '!token.MatchString(event.Fill)', 'false', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'event.From.IsZero()', 'false', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'group.Count > 0 && event.Key != group.Key', 'false', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'event.From.Before(group.From)', 'event.From.After(group.From)', 'TestCoalesceDeadlineFromEarliest'),
+        ('internal/app/hedge', 'coalesce.go', 'window).Sub(now())', 'window+1).Sub(now())', 'TestCoalesceBound'),
+        ('internal/app/hedge', 'coalesce.go', 'group.Count >= limit', 'group.Count > limit', 'TestCoalesceDistinct'),
+        ('internal/app/hedge', 'coalesce.go', 'group.Count = len(seen)', 'group.Count++', 'TestCoalesceBound'),
+        ('internal/app/hedge', 'coalesce.go', 'if !open && group.Count > 0', 'if !open && group.Count >= limit', 'TestCoalesceDistinct'),
+        ('internal/app/hedge', 'coalesce.go', 'if !open && group.Count > 0', 'if !open', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'return WakeBatch{}, ctx.Err()', 'return group, nil', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'return WakeBatch{}, err', 'return group, nil', 'TestCoalesceErrors'),
+        ('internal/app/hedge', 'coalesce.go', 'if delay <= 0 || group.Count >= limit', 'if delay <= 0 || group.Count >= 1', 'TestCoalesceBound'),
+        ('internal/adapters/cex', 'managed_loopback.go', '!catalog.ValidSubject(account)', '!catalog.ValidSubject(account) && false', 'TestManagedLoopbackNamespace'),
+        ('internal/adapters/cex', 'managed_loopback.go', '"loopback:" + batch + ":" + alias', '"loopback." + batch + ":" + alias', 'TestManagedLoopbackNamespace'),
+        ('internal/adapters/cex', 'managed_loopback.go', 'c.account = account', 'c.account += account', 'TestManagedLoopbackNamespace'),
+        ('internal/adapters/cex', 'managed_loopback.go', 'return nil, err', 'return nil, venue.ErrConflict', 'TestManagedLoopbackNamespace'),
+    ]:
+        detect(*case)
+    detect("internal/app/operations", "system.go", "code = observed.State", "code = state", "TestServiceSignals")
+    detect("internal/app/operations", "system.go", "at.Sub(observed.At)", "at.Sub(observed.Until)", "TestServiceSignals")
+    detect("internal/app/operations", "system.go", "at.Sub(observed.Until)", "at.Sub(observed.At)", "TestServiceSignals")
+    for case in [
+        ('internal/app/operations', 'system.go', 'x.Pending && (key != "sweep" || x.State != "UNKNOWN")', 'false', 'TestPendingSweepSummary'),
+        ('internal/app/operations', 'system.go', 'state == "UNKNOWN" && observed.Pending', 'observed.Pending', 'TestPendingSweepSummary'),
+        ('internal/bootstrap', 'local_sites.go', 'signal.State, signal.Pending = "UNKNOWN", true', 'signal.State = "UNKNOWN"', 'TestDemoSource'),
+        ('internal/bootstrap', 'local_sites.go', 'err != nil && !job.monitor && ctx.Err() == nil', 'err != nil && ctx.Err() == nil', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'work: heartbeat}', 'work: heartbeat, monitor:true}', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'work: r.publish}', 'work: r.publish, monitor:true}', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'work: r.sweep, monitor: true', 'work: r.sweep', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'work: r.reconcile, monitor: true', 'work: r.reconcile', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'now.UTC().Truncate(time.Minute)', 'now.UTC().Truncate(time.Hour)', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'r.observe(issuer, "reconciliation", signal)', 'r.observe(issuer, "sweep", signal)', 'TestDemoMonitorRecovery'),
+    ]:
+        detect(*case)

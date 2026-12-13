@@ -37,6 +37,7 @@ export function Accounts({ desk, filter }: RegistryProps) {
     <>
       <p className="ops-muted live-stamp">
         类别决定记账用途。账户由主体或渠道、子账户和币种共同定位，同一账本键可跨币种使用。
+        后台变更记录仅包含后台提交的操作。导入开户请按原始开户凭据核查。
       </p>
       <Queue
         access={desk.access}

@@ -45,7 +45,7 @@ func TestServiceSignals(t *testing.T) {
 	if source.Observe("bad|desk", "broker", online) || source.Observe("desk", "system", online) || source.Observe("desk", "unknown", online) {
 		t.Fatal("untrusted signal")
 	}
-	for _, bad := range []Signal{{at, at, "ONLINE"}, {at, at.Add(time.Second), "ERR:secret"}, {at, at.Add(25 * time.Hour), "OFFLINE"}, {}} {
+	for _, bad := range []Signal{{At: at, Until: at, State: "ONLINE"}, {At: at, Until: at.Add(time.Second), State: "ERR:secret"}, {At: at, Until: at.Add(25 * time.Hour), State: "OFFLINE"}, {}} {
 		if source.Observe("desk", "broker", bad) {
 			t.Fatal(bad)
 		}
@@ -64,11 +64,22 @@ func TestServiceSignals(t *testing.T) {
 	read := func(entity string, at time.Time, detail bool) HealthCard {
 		return source.Snapshot(entity, at, "2", detail).Items[2]
 	}
-	if x := read("desk", down.At, true); x.State != "DISCONNECTED" || x.LastHealthyAt != before.AsOf || len(x.Diagnostics) != 1 || x.Diagnostics[0].Value != x.State {
+	if x := read("desk", down.At, true); x.State != "DISCONNECTED" || x.LastHealthyAt != before.AsOf || len(x.Diagnostics) != 2 || x.Diagnostics[0].Value != x.State || x.Diagnostics[1] != (Diagnostic{Label: "ageMs", Value: "0"}) {
 		t.Fatal(x)
 	}
 	if read("desk", at.Add(-time.Second), false).LastHealthyAt != "" || read("other", down.At, true).State != "UNKNOWN" || read("desk", down.Until, false).State != "TIMEOUT" {
 		t.Fatal("clock or scope escaped")
+	}
+	expired := read("desk", down.Until.Add(2300*time.Millisecond), true)
+	if expired.State != "TIMEOUT" || len(expired.Diagnostics) != 3 || expired.Diagnostics[0].Value != "DISCONNECTED" ||
+		expired.Diagnostics[1] != (Diagnostic{Label: "ageMs", Value: "61300"}) || expired.Diagnostics[2] != (Diagnostic{Label: "lagMs", Value: "2300"}) {
+		t.Fatal(expired)
+	}
+	if early := read("desk", at.Add(-time.Minute), true); len(early.Diagnostics) != 1 || early.Diagnostics[0].Value != "UNKNOWN" {
+		t.Fatal(early)
+	}
+	if v := read("desk", down.Until.Add(time.Hour), false); len(v.Diagnostics) != 0 {
+		t.Fatal(v)
 	}
 	var wg sync.WaitGroup
 	for i := 2; i <= 24; i++ {
@@ -82,5 +93,35 @@ func TestServiceSignals(t *testing.T) {
 	wg.Wait()
 	if got := read("desk", at.Add(25*time.Second), false); got.State != "ONLINE" || got.LastHealthyAt != "2026-12-12T00:00:24.000Z" || len(got.Diagnostics) != 0 {
 		t.Fatal(got)
+	}
+}
+
+func TestPendingSweepSummary(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	var source Signals
+	x := Signal{At: at, Until: at.Add(time.Minute), State: "UNKNOWN", Pending: true}
+	wrong := x
+	wrong.State = "ONLINE"
+	if source.Observe("desk", "broker", x) || source.Observe("desk", "sweep", wrong) || !source.Observe("desk", "sweep", x) {
+		t.Fatal("invalid pending signal handling")
+	}
+	read := func(when time.Time) HealthCard {
+		for _, item := range source.Snapshot("desk", when, "1", false).Items {
+			if item.ID == "sweep" {
+				return item
+			}
+		}
+		t.Fatal("no sweep sensor")
+		return HealthCard{}
+	}
+	if v := read(at); v.State != "UNKNOWN" || v.Summary != "发现待处理事项，需人工核查" || len(v.Diagnostics) != 0 || v.LastHealthyAt != "" {
+		t.Fatal(v)
+	}
+	if v := read(x.Until); v.State != "TIMEOUT" || v.Summary != "检测超时" {
+		t.Fatal(v)
+	}
+	x.At, x.Until, x.Pending = x.Until, x.Until.Add(time.Minute), false
+	if !source.Observe("desk", "sweep", x) || read(x.At).Summary != "未接入或未取到数据" {
+		t.Fatal("unknown status incorrectly claims backlog")
 	}
 }

@@ -17,17 +17,28 @@ import (
 )
 
 type Config struct {
-	Platform string
-	Ops      string
+	Platform  string
+	Ops       string
+	LocalDemo bool
 }
 
 // Run returns only after both listeners have stopped. Neither may serve
 // until both addresses have been validated and successfully bound.
 func Run(ctx context.Context, cfg Config) error {
+	if cfg.LocalDemo {
+		return localBootstrap(ctx, cfg)
+	}
 	return run(ctx, cfg, net.Listen)
 }
 
 func run(ctx context.Context, cfg Config, listen func(string, string) (net.Listener, error)) error {
+	return pair(ctx, cfg, listen, func(p, o net.Listener) (*server.Hertz, *server.Hertz, error) {
+		return httpapi.Platform(p), httpapi.Operations(o), nil
+	})
+}
+
+// Both route tables must be valid before either site can accept a request.
+func pair(ctx context.Context, cfg Config, listen func(string, string) (net.Listener, error), bind func(net.Listener, net.Listener) (*server.Hertz, *server.Hertz, error)) error {
 	var port uint16
 	for _, addr := range []string{cfg.Platform, cfg.Ops} {
 		ap, err := netip.ParseAddrPort(addr)
@@ -52,9 +63,14 @@ func run(ctx context.Context, cfg Config, listen func(string, string) (net.Liste
 		return errors.Join(fmt.Errorf("运营监听失败: %w", err), platform.Close())
 	}
 
+	pReady, oReady := make(chan struct{}), make(chan struct{})
+	p, o, err := bind(startupListener{platform, sync.OnceFunc(func() { close(pReady) })}, startupListener{ops, sync.OnceFunc(func() { close(oReady) })})
+	if err != nil {
+		return errors.Join(err, platform.Close(), ops.Close())
+	}
 	group, ctx := errgroup.WithContext(ctx)
-	group.Go(func() error { return serve(ctx, platform, httpapi.Platform) })
-	group.Go(func() error { return serve(ctx, ops, httpapi.Operations) })
+	group.Go(func() error { return serve(ctx, platform, p, pReady) })
+	group.Go(func() error { return serve(ctx, ops, o, oReady) })
 	return group.Wait()
 }
 
@@ -68,13 +84,11 @@ func (l startupListener) Accept() (net.Conn, error) {
 	return l.Listener.Accept()
 }
 
-func serve(ctx context.Context, ln net.Listener, newServer func(net.Listener) *server.Hertz) error {
+func serve(ctx context.Context, ln net.Listener, h *server.Hertz, started <-chan struct{}) error {
 	// Hertz closes ln during Shutdown. Also release it on early Run errors.
 	defer func() { _ = ln.Close() }()
 	// Calling Shutdown before Hertz marks itself running can leave Run
 	// blocked in Accept. Even an early signal waits for the first Accept.
-	started := make(chan struct{})
-	h := newServer(startupListener{ln, sync.OnceFunc(func() { close(started) })})
 	done := make(chan error, 1)
 	go func() { done <- h.Run() }()
 
