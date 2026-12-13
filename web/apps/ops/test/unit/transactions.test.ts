@@ -16,6 +16,8 @@ const change: Command = {
 const reverse: Command = {
   kind: "reverse",
   sourceId: sample.posted.journal.source,
+  purpose: "RECEIPT",
+  original: sample.posted.journal,
   input: remove(api.reversal(sample.reversal)),
 };
 const follow: Command = {

@@ -1,8 +1,12 @@
 import * as w from "@lpmm/contracts/books";
 import { label } from "@lpmm/contracts/movements";
 import { changed, read, requireShape, reversal } from "@lpmm/contracts/operations";
+import { cashPattern } from "@lpmm/contracts/reconboard";
+import { validID } from "@lpmm/contracts/session";
 import type { Access } from "@lpmm/session/identity";
 import { bookAccess, canReverse, checkJournal, type Filters } from "./books";
+import { exact } from "./Items";
+import { customer } from "./movements";
 
 export type Correction = {
   kind: "correct";
@@ -42,11 +46,21 @@ export function prepareCorrection(access: Access, operationId: string, command: 
   } as const;
 }
 export function verifyCorrection(body: string, command?: Correction) {
-  const result = read(w.movementReceipt, body),
-    { journal, current, audit } = result;
+  const result = read(w.movementReceipt, body);
+  checkCorrection(result, command);
+  return result;
+}
+
+// Both entry points use the same receipt. A receipt for a customer always
+// carries its counter-entry. A treasury correction never carries one.
+export function checkCorrection(
+  result: ReturnType<typeof w.movementReceipt>,
+  command?: Correction,
+) {
+  const { journal, current, audit } = result;
   requireShape(label(audit.reason));
   requireShape(audit.kind === "CASH_REVERSE" && audit.section === "cash" && audit.version === "2");
-  requireShape(/^J-CASH-[1-9]\d{0,18}$/.test(audit.resourceId));
+  requireShape(cashPattern.test(audit.resourceId));
   if (command)
     requireShape(audit.resourceId === command.row.id && audit.reason === command.input.reason);
   if (current) {
@@ -57,21 +71,51 @@ export function verifyCorrection(body: string, command?: Correction) {
         current.journalId.startsWith("J-CASH-"),
     );
     requireShape(audit.oldValue === "POSTED" && audit.newValue === "REVERSED");
+    requireShape(!!journal === customer(current.kind));
     if (command) requireShape(current.kind === command.row.kind);
     if (journal) requireShape(current.journalId === journal.id);
   } else requireShape(!!journal && audit.oldValue === journal.amount && audit.newValue === "0");
   if (journal) {
     requireShape(
       label(journal.proof) &&
-        label(journal.reason) &&
+        journal.reason === audit.reason &&
+        journal.asset === audit.currency &&
+        journal.version === "1" &&
+        cashPattern.test(journal.id) &&
+        validID(journal.source) &&
+        !!journal.debit.trim() &&
+        !!journal.credit.trim() &&
+        journal.debit !== journal.credit &&
         journal.operationId === result.operationId &&
         journal.actor === audit.actor &&
         journal.reverses === audit.resourceId &&
         journal.id !== journal.reverses,
     );
-    if (command) requireShape(journal.proof === command.input.proof);
+    if (command) {
+      requireShape(journal.proof === command.input.proof && customer(command.row.kind));
+      const entries = command.row.entries;
+      const value = exact(journal.amount, 18);
+      // The original debit becomes the credit of this correction. Neither the
+      // order of the lines nor trailing decimal zeroes change the amount.
+      requireShape(
+        entries.length === 2 &&
+          entries.every((entry) => entry.currency === journal.asset) &&
+          entries.some(
+            (entry) =>
+              entry.side === "D" &&
+              entry.ledgerKey === journal.credit &&
+              exact(entry.amount, 18) === value,
+          ) &&
+          entries.some(
+            (entry) =>
+              entry.side === "C" &&
+              entry.ledgerKey === journal.debit &&
+              entry.amount.startsWith("-") &&
+              exact(entry.amount.slice(1), 18) === value,
+          ),
+      );
+    }
   }
-  return result;
 }
 export function prepareExport(access: Access, operationId: string, command: ExportCommand) {
   requireShape(bookAccess(access, "BALANCE_READ"));

@@ -11,6 +11,7 @@ import type {
 // returns early cannot stand in for either half of the materials rehearsal.
 const payment = "独立原件与同笔客户成交";
 const title = {
+  reversal: "未核销收款与独立冲正",
   recon: "固定批次对账差异与独立更正",
   before: payment,
   after: payment,
@@ -23,6 +24,7 @@ const initial = "穿透本轮成交，核实原始占用与同日累计";
 const baseline = "核对登记、原始流水和两币待分配账户";
 const unchanged = "拒绝后重查原单、流水与两币待分配";
 const files = {
+  reversal: "reversal.spec.ts",
   recon: "recon.spec.ts",
   before: "materials.spec.ts",
   after: "materials.spec.ts",
@@ -33,6 +35,17 @@ function materialPhase(value: string | undefined): value is keyof typeof files {
   return value !== undefined && Object.hasOwn(files, value);
 }
 const required = {
+  reversal: [
+    login,
+    "核实原客户单占用与未分配账户",
+    "网页登记收款且不核销",
+    "无独立更正拒绝冲正且原号无回执",
+    "等待独立来源核准原收款更正",
+    "错件拒绝后网页追加反向凭证",
+    "原号重放且原件与反向分录唯一",
+    "待分配归零但原交易占用不释放",
+    logout,
+  ],
   recon: [
     login,
     "核对权限与原外单未决余量",
@@ -138,7 +151,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue|recon)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.

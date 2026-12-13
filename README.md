@@ -20,7 +20,7 @@ python3 -B scripts/local_demo.py --browser --smoke --observe-cycle
 
 上述命令用一次性库核对两个站点的只读用户、健康快照、双客户开户、报表、合成成交和连续三轮对账。交互演练改用 `python3 -B scripts/local_demo.py --browser --seconds 900`。只验证 API 可用 `--api-only --smoke`。脚本启动后只在本机显示临时账户文件的位置，不要把文件、凭据或现场日志上传到仓库。
 
-完成构建并在同一工具目录准备 `psql` 后，可单独执行 `python3 -B scripts/rehearse_local.py`。[收付联验](docs/delivery/T43-materials.md)先验证第二张凭据失败时两侧回滚，再在新库按原单登记、核销和重放。用 `python3 -B scripts/rehearse_policy.py` [复验审批与停发](docs/delivery/T43-materials.md#第二阶段验收步骤)，对照同名模板、旧证明和两代执行端应答。另可依次运行 `python3 -B scripts/rehearse_venue.py` 和 `python3 -B scripts/rehearse_recon.py`，分别验证[断线查原号](docs/delivery/T43-venue.md)和[同批核实差异](docs/delivery/T43-recon.md)。全部使用合成数据，不连接客户账户。
+完成构建并在同一工具目录准备 `psql` 后，可单独执行 `python3 -B scripts/rehearse_local.py`。[收付联验](docs/delivery/T43-materials.md)先验证第二张凭据失败时两侧回滚，再在新库按原单登记、核销和重放。用 `python3 -B scripts/rehearse_policy.py` [复验审批与停发](docs/delivery/T43-materials.md#第二阶段验收步骤)，对照同名模板、旧证明和两代执行端应答。另可依次运行 `python3 -B scripts/rehearse_venue.py` 和 `python3 -B scripts/rehearse_recon.py`，分别验证[断线查原号](docs/delivery/T43-venue.md)和[同批核实差异](docs/delivery/T43-recon.md)。`python3 -B scripts/rehearse_reversal.py` 另起新库验证[未核销收款冲正](docs/delivery/T43-reversal.md)。全部使用合成数据，不连接客户账户。
 
 ## 独立网页演示
 
