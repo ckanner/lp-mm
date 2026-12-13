@@ -59,7 +59,7 @@ class IsolatedLauncher(unittest.TestCase):
             test.assert_called_once_with("lost")
             test.reset_mock()
             self.assertEqual(run.main([]), 0)
-            self.assertEqual(test.call_args_list, [call("auto"), call("lost"), call("partial")])
+            self.assertEqual(test.call_args_list, [call("auto"), call("lost"), call("partial"), call("band")])
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 run.main(["--mode", "production"])
 

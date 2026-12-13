@@ -22,7 +22,7 @@ python3 -B scripts/local_demo.py --browser --smoke --observe-cycle
 
 完成构建并在同一工具目录准备 `psql` 后，可单独执行 `python3 -B scripts/rehearse_local.py`。[收付联验](docs/delivery/T43-materials.md)先验证第二张凭据失败时两侧回滚，再在新库按原单登记、核销和重放。用 `python3 -B scripts/rehearse_policy.py` [复验审批与停发](docs/delivery/T43-materials.md#第二阶段验收步骤)，对照同名模板、旧证明和两代执行端应答。另可依次运行 `python3 -B scripts/rehearse_venue.py` 和 `python3 -B scripts/rehearse_recon.py`，分别验证[断线查原号](docs/delivery/T43-venue.md)和[同批核实差异](docs/delivery/T43-recon.md)。`python3 -B scripts/rehearse_reversal.py` 另起新库验证[未核销收款冲正](docs/delivery/T43-reversal.md)。全部使用合成数据，不连接客户账户。
 
-[自动对冲联验](docs/delivery/T43-auto.md)用 `python3 -B scripts/rehearse_hedge.py` 复测反向抵消、仅对冲差额、断线查原号和停发后继续核查。交互演示用 `python3 -B scripts/local_demo.py --browser --hedge partial`。只有显式选择模拟模式才会驱动本机撮合，不能连接真实场所。
+[自动对冲联验](docs/delivery/T43-auto.md)用 `python3 -B scripts/rehearse_hedge.py` 复测反向抵消、仅对冲差额、断线查原号、停发后继续核查及[超带跨档](docs/delivery/T61-band.md)。交互演示用 `python3 -B scripts/local_demo.py --browser --hedge partial`。只有显式选择模拟模式才会驱动本机撮合，不能连接真实场所。
 
 ## 独立网页演示
 
