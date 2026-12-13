@@ -34,6 +34,7 @@
 
 - 先用最小反例重现总额掩盖错户和只列第一户，再用双币历史、实际拆单和直兑复测。首轮拆腿 6 个分支在原实现全失败，修订后同种子全通过。加测首笔换汇前又捕获 3 个错误。变异检查覆盖强制使用新策略、费用净额冒充毛额、遗漏基础币或计价币、跳过第二户和伪造合计。
 - [浏览器](../../web/test/e2e/reconExchangeLive.spec.ts)读取[合成快照](../../web/test/fixtures/exchange-desks.json)。Go 回归另建库核对公开差异与汇总。六种屏宽以键盘查两户，确认查询只含本户、EUR 和分页上限，返回同批，无写入口。带浏览器模拟响应的检查与真实 HTTP 联调分开计。
+- [独立对账演练](../../scripts/rehearse_recon.py)曾在 `material_ok` 中止。旧的[预期材料](../../scripts/recon_ledger.py)没有两项本金归属。客户买入 0.05 BTC，场所回补 0.02 BTC，交易户为 0.03 BTC。独立列出 `clientRisk=-0.05` 与 `otherPrincipal=0.05`，只加到 RECON-05 的交易行，继续逐字段比对。分别抹去客户风险、写反本金或退回旧格式，三次均在该项被拒。正确版本经浏览器核实，场所原始红差 0.01 BTC 仍可查，未解释数由 1 到 0，账务和在途不变。
 - [升级回退与冷恢复](../../backend/tests/integration/infra_restart_test.go)覆盖另库恢复后逐行读取、按原顺序重算两条差异。迁移测试在 00033 → 00034 → 00033 → 00034 间验证原批、凭据和账本保留。旧批不重算。受管演练使用 `managed_00034`，不把旧压力数据当成新版本结果。
 
 在仓库根目录使用锁定工具链和一次性 PG19 执行。下列浏览器命令假设已按 T02 安装依赖并构建两站。
@@ -41,6 +42,7 @@
 ```sh
 sh scripts/with_pg19.sh sh -c 'cd backend && go test -race -shuffle=on -count=1 -tags=integration -run "^TestReconExchange" ./tests/integration'
 (cd web && pnpm run check && pnpm run e2e test/e2e/reconExchangeLive.spec.ts --workers=1)
+python3 -B scripts/rehearse_recon.py
 ```
 
 完整流程另跑 [PostgreSQL 测试及变异](../../scripts/check_postgres.sh)、[进程恢复](./pgrestart.md)、[双站联调](../../scripts/check_connected.sh)和[质量门禁](../engineering/04-测试与质量门禁.md)。本地通过只能说明这些合成事实的计算和读取一致，不能代替真实渠道账单、生产容量或上线审批。

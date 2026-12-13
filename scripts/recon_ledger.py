@@ -151,7 +151,12 @@ material_ok AS (
    'LastTrade',t.id,'LastFill',f.fill_id,'LastJournal',(SELECT max(id) FROM journals),
    'LastEvent',(SELECT max(id) FROM risk_events),'LastAllocation',0,
    'Trades',jsonb_build_array(to_jsonb(t)),
-   'Metrics',(SELECT jsonb_agg(to_jsonb(m) ORDER BY "Check",trace,asset,field) FROM metrics m))
+   -- Independent 00034 amounts. Customer risk -0.05, principal +0.05,
+   -- venue fill -0.02. The desk has 0.03 BTC left.
+   'Metrics',(SELECT jsonb_agg(to_jsonb(m) ||
+       CASE WHEN "Check"='RECON-05' AND field='TRADING' THEN
+            jsonb_build_object('clientRisk','-0.05','otherPrincipal','0.05')
+       ELSE '{}'::jsonb END ORDER BY "Check",trace,asset,field) FROM metrics m))
 )
 """
 
