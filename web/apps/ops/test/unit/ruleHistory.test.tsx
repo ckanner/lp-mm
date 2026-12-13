@@ -382,7 +382,9 @@ test("身份或授权版本变更必须重新确认，异步摘要迟到后不�
   const view = render(desk(a));
   await expand(template);
   expect(await screen.findByText(/正在核对历史记录/)).toBeVisible();
-  expect(digest).toHaveBeenCalledTimes(1);
+  // The loading message precedes the asynchronous response. Switch identity
+  // only after verification has really begun, even on a busy runner.
+  await waitFor(() => expect(digest).toHaveBeenCalledTimes(1));
   expect(screen.queryByText(template.detail.detailFingerprint)).toBeNull();
   view.rerender(desk(b));
   expect(await screen.findByText(template.audit.operationId)).toBeInTheDocument();
@@ -392,12 +394,17 @@ test("身份或授权版本变更必须重新确认，异步摘要迟到后不�
   expect(details()).toBeNull();
   await expand(template);
   await screen.findByText(/正在核对历史记录/);
+  await waitFor(() => expect(digest).toHaveBeenCalledTimes(2));
   view.rerender(desk(c));
   await screen.findByText(template.audit.kind);
   expect(c.request).toHaveBeenCalledTimes(1);
+  await act(async () => resolve(new ArrayBuffer(32)));
   expect(screen.queryByText(/正在核对历史记录/)).toBeNull();
+  expect(screen.queryByText(/无法核实历史参数/)).toBeNull();
+  expect(details()).toBeNull();
   await expand(template);
   await screen.findByText(/正在核对历史记录/);
+  await waitFor(() => expect(digest).toHaveBeenCalledTimes(3));
   collapse();
   await act(async () => resolve(new ArrayBuffer(32)));
   expect(screen.queryByText(/无法核实历史参数/)).toBeNull();

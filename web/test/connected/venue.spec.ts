@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { expect, type Locator, type Page, type Response, test } from "@playwright/test";
+import { journal, journals } from "../../packages/contracts/src/books";
 import {
   auditLog,
   issue,
@@ -12,7 +13,17 @@ import {
   reviewed,
 } from "../../packages/contracts/src/operations";
 import { decodeReceipt } from "../../packages/contracts/src/trading";
-import { button, forbidden, journey, origins, press, response, text, wrap } from "./browser";
+import {
+  button,
+  forbidden,
+  journey,
+  origins,
+  press,
+  response,
+  select,
+  text,
+  wrap,
+} from "./browser";
 import { loadFixture } from "./fixture";
 import { verifyOriginal } from "./operations";
 
@@ -485,9 +496,72 @@ async function history(page: Page, receipt: Receipt) {
   return operationId;
 }
 
+// A second authorized user can trace the booking, but cannot inherit the
+// finance user's write grants or read a private copy of their receipt.
+async function traceBooking(reader: Page, external: string, operationId: string) {
+  expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
+  const path = api + "/journals";
+  await response(reader, path, "GET", () => press(reader, "流水与追踪"));
+  await select(reader, "追踪方式", "OPERATION");
+  await text(reader, "追踪编号", operationId);
+  const query = { referenceType: "OPERATION", reference: operationId, limit: "200" };
+  const first = await response(reader, path, "GET", () => press(reader, "查询首页"));
+  expect(Object.fromEntries(new URL(first.url()).searchParams)).toEqual(query);
+  const result = journals(await first.json());
+  expect(result.nextCursor).toBe("");
+  expect(result.items).toHaveLength(1);
+  const [entry] = result.items;
+  if (!entry) throw Error("本次核查未定位到成交凭证");
+  expect(entry).toMatchObject({
+    kind: "VENUE_FILL",
+    source: "HEDGE",
+    status: "POSTED",
+    reversible: false,
+    blockedReason: "UNSUPPORTED",
+    version: "1",
+  });
+  expect(entry.links.filter((l) => l.type === "OPERATION")).toEqual([
+    { type: "OPERATION", reference: operationId, party: "" },
+  ]);
+  expect(entry.links).toContainEqual({ type: "HEDGE", reference: external, party: "" });
+  expect(entry.entries).toHaveLength(4);
+  for (const [category, currency, side, amount] of [
+    ["VENUE", "BTC", "D", "0.02"],
+    ["TRADING", "BTC", "C", "-0.02"],
+    ["TRADING", "USDT", "D", "1400"],
+    ["VENUE", "USDT", "C", "-1400"],
+  ]) {
+    expect(entry.entries).toContainEqual(
+      expect.objectContaining({ category, currency, side, amount }),
+    );
+  }
+  const section = reader.getByRole("region", { name: "记账动作" });
+  const article = section
+    .getByRole("article")
+    .filter({ has: reader.getByText(entry.id, { exact: true }) });
+  const detail = await response(reader, path + "/" + entry.id, "GET", () =>
+    article.getByRole("button", { name: /分录/ }).press("Enter"),
+  );
+  expect(journal(await detail.json())).toEqual(entry);
+  const view = article.getByRole("region", { name: "记账明细" });
+  await expect(view.getByText(/逐币核对.*合计 0/)).toBeVisible();
+  await expect(view.getByRole("button", { name: /对冲单号/ })).toContainText(external);
+  await expect(button(reader, "复核原动作冲正")).toHaveCount(0);
+  const back = view.getByRole("button", { name: /申请编号/ });
+  await expect(back).toContainText(operationId);
+  await wrap(reader, 390);
+  const revisit = await response(reader, path, "GET", () => back.press("Enter"));
+  expect(Object.fromEntries(new URL(revisit.url()).searchParams)).toEqual(query);
+  const again = journals(await revisit.json());
+  expect(again.items).toEqual([entry]);
+  expect(again.nextCursor).toBe("");
+  return entry.id;
+}
+
 test("原号外单查证与部分成交", async ({ page }) => {
   const target = order();
   const path = target.path;
+  let operationId = "";
   const writes: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
@@ -542,7 +616,7 @@ test("原号外单查证与部分成交", async ({ page }) => {
       await verifyOriginal(page, saved.receipt.operationId, saved.receipt);
       return saved;
     });
-    await checkpoint("原号重放不重复成交并核实审计", async () => {
+    operationId = await checkpoint("原号重放不重复成交并核实审计", async () => {
       const { receipt, body, current } = appliedOrder;
       const replay = read(reviewed, await submit(page, target, body, 200));
       expect(replay).toEqual(receipt);
@@ -562,4 +636,15 @@ test("原号外单查证与部分成交", async ({ page }) => {
     api + path,
     `${api}/session/logout`,
   ]);
+  const reader = await page.context().newPage();
+  const readerWrites: string[] = [];
+  reader.on("request", (request) => {
+    if (request.method() === "POST") readerWrites.push(new URL(request.url()).pathname);
+  });
+  await journey(reader, target.fixture, "ops-reader", async () => {
+    await checkpoint("只读按核查申请查新增成交并反查原申请", () =>
+      traceBooking(reader, target.external, operationId),
+    );
+  });
+  expect(readerWrites).toEqual([`${api}/session/login`, `${api}/session/logout`]);
 });

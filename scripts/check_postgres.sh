@@ -42,7 +42,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \
     TestBitstampContract TestBitstampPairScope TestBitstampOriginalOrder TestDirectDecline \
     TestKrakenContract TestKrakenOriginalOrder TestKrakenPairScope \
-    TestBooksLinkPages TestBooksWideJournal TestBooksPagedReversal TestBooksFeeCorrection TestBooksFees TestBooksHistory TestBooksLegacyBrokerPosition \
+    TestBooksLinkPages TestBooksWideJournal TestBooksReviewOperations TestBooksPagedReversal TestBooksFeeCorrection TestBooksFees TestBooksHistory TestBooksLegacyBrokerPosition \
     TestBooksRegisteredMovement TestBooksSnapshotAndCorrection TestBooksTransferFeeEvidence TestBooksTransferFeeVenue \
     TestBooksTwoSidedRelease TestFinanceConsoleBankRedaction TestFinanceConsoleConcurrentExport TestFinanceConsoleExport \
     TestFinanceConsoleRecon TestFinanceConsoleReversedVerification TestReconBoardBankContentionAndEvidence TestReconBoardConcurrentRegistration \

@@ -24,10 +24,11 @@ const extra = {
   policy: "审批同名替换与模板生效",
   venue: "原号外单查证与部分成交",
 };
+const venue = labelsFor("venue");
 const steps = {
   reversal: labelsFor("reversal"),
   recon: labelsFor("recon"),
-  venue: labelsFor("venue"),
+  venue: [...venue.slice(0, -2), logout, login, ...venue.slice(-2)],
   policy: labelsFor("policy"),
   before: [login, ...labels.slice(0, 3), labels[7], logout],
   after: [
@@ -100,7 +101,7 @@ test("收付、规则审批及外单须完成各自全部步骤，缺步、出�
   assert.equal(steps.recon.length, 8);
   assert.equal(steps.reversal.length, 9);
   assert.equal(steps.policy.length, 8);
-  assert.equal(steps.venue.length, 8);
+  assert.equal(steps.venue.length, 11);
   assert.equal(steps.before.length, 6);
   assert.equal(steps.after.length, 18);
   for (const [phase, names] of Object.entries(steps)) {

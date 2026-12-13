@@ -74,6 +74,37 @@ def checkup_anchors():
         probe("internal/gen/db", "checkup.sql.go", before, after, test)
 
 
+def book_review_operations():
+    for before, after, branch in [
+        ("z.outcome='APPLIED'", "z.outcome='APPLIED' AND z.channel='MANUAL'", "original/by-operation"),
+        ("f.cumulative>r.before_qty", "f.cumulative>=r.before_qty", "original/by-operation"),
+        ("f.cumulative<=r.booked", "f.cumulative<r.booked", "original/by-operation"),
+        ("sum(x.quantity) OVER (ORDER BY x.id)", "sum(x.quantity) OVER (ORDER BY x.id DESC)", "original/by-journal"),
+        ("r.journal_id=h.id) u", "false) u", "original/by-journal"),
+        ("JOIN eligible h ON h.entity_id=r.entity_id", "JOIN ops_book_heads h ON h.entity_id=r.entity_id", "original/scope"),
+        ("AND NOT EXISTS (SELECT FROM requested_review q WHERE q.operation_id<>r.operation_id)", "", "original/later"),
+        ("AND c.actor=r.actor", "", "legacy"),
+        ("'revision',c.id::text,", "", "legacy"),
+        (",\n      'confirmed',trim_scale(r.booked)::text", "", "legacy"),
+        ("WHERE r.claims=1", "WHERE r.claims>0", "legacy"),
+        ("a.receipt#>'{audit,version}'=to_jsonb((r.id::numeric+1)::text)", "a.receipt#>'{audit,version}'=to_jsonb(r.id::text)", "legacy"),
+        ("r.channel='MANUAL' AND a.global_access", "a.global_access", "push"),
+        ("NOT EXISTS (SELECT FROM requested_review) AND (p.ref_type", "(p.ref_type", "legacy"),
+        ("AND (l.kind<>'OPERATION' OR origin.kind<>'VENUE_FILL')", "", "legacy"),
+        ("AND (l.kind<>'OPERATION' OR (h.kind<>'VENUE_FILL' AND\n       (SELECT c.action FROM ops_commands c WHERE c.entity_id=l.entity_id AND c.operation_id=l.ref)<>'EXTERNAL_REVIEW'))", "", "legacy"),
+        ("AND (l.kind<>'OPERATION' OR (h.kind<>'VENUE_FILL' AND\n               (SELECT c.action FROM ops_commands c WHERE c.entity_id=l.entity_id AND c.operation_id=l.ref)<>'EXTERNAL_REVIEW'))", "", "legacy"),
+        ("'section','external',", "", "archive/section"),
+        ("'fillId',f.trade_id,", "", "archive/fill"),
+        ("'proof',r.evidence_ref,", "", "archive/proof"),
+        ("'quantity',trim_scale(f.quantity)::text,", "", "archive/quantity"),
+        ("'price',trim_scale(f.price)::text,", "", "archive/price"),
+        (",\n     'at',to_char(f.executed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')", "", "archive/time"),
+        ("max(f.cumulative)=r.booked AND ", "", "archive/truncated"),
+        ("f.id IS NOT NULL AND v.item", "v.item", "archive/extra"),
+    ]:
+        probe("internal/gen/db", "ops_books.sql.go", before, after, "TestBooksReviewOperations/" + branch)
+
+
 def board_book_checks():
     pg = "internal/adapters/postgres"
     probe(pg, "policy_books.go", "prepareQuoteBook(&authority, c.Source, &b, us)",
@@ -90,6 +121,7 @@ def board_book_checks():
 if __name__ == "__main__":
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
     checkup_anchors()
+    book_review_operations()
     board_book_checks()
     board_depth()
     item_stamps()

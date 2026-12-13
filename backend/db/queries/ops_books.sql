@@ -7,6 +7,11 @@ WITH param AS (
   sqlc.arg(from_us)::bigint AS from_us,sqlc.arg(until_us)::bigint AS until_us,sqlc.arg(before_us)::bigint AS before_us,
   sqlc.arg(before_id)::bigint AS before_id,sqlc.arg(ref_type)::text AS ref_type,sqlc.arg(ref)::text AS ref,
   sqlc.arg(root)::bigint AS root
+), requested_review AS MATERIALIZED (
+ -- Operation ids are unique per entity. A review never goes through the
+ -- legacy cash graph, even if an old receipt contains an unrelated alias.
+ SELECT c.entity_id,c.id,c.operation_id FROM param p JOIN ops_commands c ON c.entity_id=p.org AND c.operation_id=p.ref
+ WHERE p.ref_type='OPERATION' AND c.action='EXTERNAL_REVIEW'
 ), direct AS MATERIALIZED (
  SELECT origin.root_id,origin.entity_id FROM ops_book_heads origin JOIN param k ON k.org=origin.entity_id
  WHERE k.ref_type='JOURNAL' AND origin.id=k.root AND (NOT k.cash_only OR origin.cash)
@@ -14,6 +19,9 @@ WITH param AS (
  SELECT origin.root_id,origin.entity_id FROM ops_book_links l JOIN param k ON l.entity_id=k.org
  JOIN ops_book_heads origin ON origin.entity_id=l.entity_id AND origin.id=l.journal_id
  WHERE k.ref_type IN ('OPERATION','HEDGE') AND l.kind=k.ref_type AND l.ref=k.ref
+ -- The compatibility view recognizes cash aliases even in unrelated legacy
+ -- receipts. An alias alone can never explain a venue booking.
+ AND (l.kind<>'OPERATION' OR origin.kind<>'VENUE_FILL')
 ), lineage AS MATERIALIZED (
  SELECT d.entity_id,d.root_id AS journal_id FROM direct d
  UNION
@@ -22,7 +30,7 @@ WITH param AS (
  JOIN ops_book_links y ON y.entity_id=x.entity_id AND y.ref=x.ref AND
    (x.kind=y.kind OR (x.kind IN ('ORDER','TRIGGER') AND y.kind IN ('ORDER','TRIGGER')))
  WHERE x.kind IN ('ORDER','TRIGGER','HEDGE','OBLIGATION')
-), candidates AS MATERIALIZED (
+), eligible AS NOT MATERIALIZED (
  SELECT h.* FROM ops_book_heads h JOIN param p ON p.org=h.entity_id
  WHERE (p.journal=0 OR h.id=p.journal) AND (p.journal=0 OR NOT p.cash_only OR h.cash)
  AND (p.kind='' OR h.kind=p.kind)
@@ -35,14 +43,107 @@ WITH param AS (
  AND (p.party='' OR h.party=p.party OR EXISTS (
    SELECT FROM entries i JOIN ledger_accounts a USING(entity_id,account_key,currency)
     WHERE i.entity_id=h.entity_id AND i.journal_id=h.id AND a.category IN ('CLIENT','MARGIN') AND a.owner_key=p.party)
-   OR EXISTS (SELECT FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id AND l.party=p.party))
- AND (p.ref_type='' OR EXISTS (
+   OR EXISTS (SELECT FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id AND l.party=p.party
+     AND (l.kind<>'OPERATION' OR (h.kind<>'VENUE_FILL' AND
+       (SELECT c.action FROM ops_commands c WHERE c.entity_id=l.entity_id AND c.operation_id=l.ref)<>'EXTERNAL_REVIEW'))))
+), ordinary AS MATERIALIZED (
+ SELECT h.* FROM eligible h JOIN param p ON p.org=h.entity_id
+ WHERE NOT EXISTS (SELECT FROM requested_review) AND (p.ref_type='' OR EXISTS (
     SELECT FROM lineage trail WHERE trail.entity_id=h.entity_id AND trail.journal_id=h.root_id)
   OR (p.ref_type IN ('ORDER','CLIENT_ORDER') AND EXISTS (
    SELECT FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)
     AND (l.kind=p.ref_type OR (p.ref_type='ORDER' AND l.kind='TRIGGER')) AND l.ref=p.ref
     AND (p.party='' OR l.party=p.party))))
  ORDER BY h.created_at DESC,h.id DESC LIMIT sqlc.arg(max_rows)::integer
+), review_orders AS MATERIALIZED (
+ -- Only inspect the orders on this page, or the one named by the requested
+ -- review. A malformed historical receipt must not break unrelated pages.
+ SELECT f.entity_id,f.order_id FROM ordinary h
+ JOIN position_events e ON e.entity_id=h.entity_id AND e.journal_id=h.id
+ JOIN venue_fills f ON f.entity_id=e.entity_id AND f.id=e.venue_fill_id
+ WHERE h.kind='VENUE_FILL'
+ UNION
+ SELECT c.entity_id,CASE WHEN pg_input_is_valid(substr(a.receipt#>>'{audit,resourceId}',3),'bigint')
+     THEN substr(a.receipt#>>'{audit,resourceId}',3)::bigint END
+ FROM requested_review c JOIN ops_receipts a ON a.entity_id=c.entity_id AND a.command_id=c.id
+), booked_ranges AS MATERIALIZED (
+ -- Same first-cover rule as external_fill_proofs (00019). Include ALL
+ -- channels before selecting MANUAL: a PUSH may use the very same alias.
+ SELECT o.entity_id,o.order_id,r.id,r.actor,r.channel,r.evidence_ref,r.before_qty,r.booked
+ FROM review_orders o CROSS JOIN LATERAL (
+   SELECT z.id,z.actor,z.channel,z.evidence_ref,z.booked,coalesce(max(z.booked) OVER (
+     ORDER BY z.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS before_qty
+   FROM hedge_reports z WHERE z.entity_id=o.entity_id AND z.order_id=o.order_id AND z.outcome='APPLIED'
+ ) r WHERE r.booked>r.before_qty
+), review_claims AS MATERIALIZED (
+ -- The public review version is hedge_reports.id + 1. Reject ambiguous
+ -- headers before expanding their archives. No matching on alias or time.
+ SELECT r.entity_id,r.order_id,r.id,r.booked,c.operation_id,a.receipt#>'{current,fills}' AS fills,
+   count(*) OVER (PARTITION BY r.entity_id,r.id) AS claims
+ FROM booked_ranges r
+ JOIN ops_commands c ON c.entity_id=r.entity_id AND c.actor=r.actor AND c.action='EXTERNAL_REVIEW'
+ JOIN ops_receipts a ON a.entity_id=c.entity_id AND a.command_id=c.id
+ WHERE r.channel='MANUAL' AND a.global_access AND a.party='' AND a.subject_id='' AND a.account_key=''
+   AND a.receipt#>'{audit,version}'=to_jsonb((r.id::numeric+1)::text)
+   AND jsonb_typeof(a.receipt#>'{current,fills}')='array'
+   AND a.receipt @> jsonb_build_object(
+   'operationId',c.operation_id,'revision',c.id::text,'status','APPLIED',
+   'audit',jsonb_build_object('section','external','kind',c.action,'actor',c.actor,'operationId',c.operation_id,
+      'resourceId','H-'||r.order_id),
+   'current',jsonb_build_object('externalId','H-'||r.order_id,'revision',(r.id::numeric+1)::text,
+      'confirmed',trim_scale(r.booked)::text))
+), selected_reviews AS MATERIALIZED (
+ SELECT r.* FROM review_claims r
+ WHERE r.claims=1
+ -- Keep other claimants in the uniqueness check, but an operation search
+ -- does not need to decode unrelated historical batches of this order.
+ AND NOT EXISTS (SELECT FROM requested_review q WHERE q.operation_id<>r.operation_id)
+), review_prefix AS MATERIALIZED (
+ -- Keep the ordered window outside the interval join. Multiple report
+ -- ranges on one order must not rescan its indexed fill history.
+ SELECT o.entity_id,o.order_id,f.*
+ FROM (SELECT DISTINCT entity_id,order_id FROM selected_reviews) o CROSS JOIN LATERAL (
+   SELECT x.id,x.trade_id,x.quantity,x.price,x.executed_at,row_number() OVER (ORDER BY x.id) AS ordinal,
+     sum(x.quantity) OVER (ORDER BY x.id) AS cumulative
+   FROM venue_fills x WHERE x.entity_id=o.entity_id AND x.order_id=o.order_id
+ ) f
+), review_fills AS MATERIALIZED (
+ -- BookedTrades orders the cumulative receipt by fill id, including prior
+ -- PUSH/QUERY trades. Preserve that order and each original posting proof.
+ SELECT f.entity_id,f.order_id,f.id,r.id AS report_id,f.ordinal,f.cumulative,
+   jsonb_build_object('fillId',f.trade_id,'proof',r.evidence_ref,
+     'quantity',trim_scale(f.quantity)::text,'price',trim_scale(f.price)::text,
+     'at',to_char(f.executed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) AS item
+ FROM review_prefix f JOIN booked_ranges r ON r.entity_id=f.entity_id AND r.order_id=f.order_id
+    AND f.cumulative>r.before_qty AND f.cumulative<=r.booked
+), review_receipts AS MATERIALIZED (
+ -- Expand each selected archive once, never once per posting. The complete
+ -- positive prefix must end exactly at the reported cumulative quantity.
+ SELECT r.entity_id,r.order_id,r.id,r.operation_id FROM selected_reviews r
+ CROSS JOIN LATERAL jsonb_array_elements(r.fills) WITH ORDINALITY AS v(item,ordinal)
+ LEFT JOIN review_fills f ON f.entity_id=r.entity_id AND f.order_id=r.order_id AND f.ordinal=v.ordinal
+ GROUP BY r.entity_id,r.order_id,r.id,r.operation_id,r.booked
+ HAVING max(f.cumulative)=r.booked AND bool_and(f.id IS NOT NULL AND v.item @> f.item)
+), review_links AS MATERIALIZED (
+ SELECT e.entity_id,e.journal_id,r.operation_id FROM review_receipts r
+ JOIN review_fills f ON f.entity_id=r.entity_id AND f.order_id=r.order_id AND f.report_id=r.id
+ JOIN position_events e ON e.entity_id=f.entity_id AND e.venue_fill_id=f.id
+), candidates AS MATERIALIZED (
+ -- A review request returns its own newly booked fills only. Propagating
+ -- through HEDGE here would also attribute earlier and later batches to it.
+ SELECT * FROM ordinary
+ UNION ALL
+ SELECT h.* FROM review_links r
+ JOIN eligible h ON h.entity_id=r.entity_id AND h.id=r.journal_id
+ WHERE EXISTS (SELECT FROM requested_review) AND h.kind='VENUE_FILL'
+ ORDER BY created_at DESC,id DESC LIMIT sqlc.arg(max_rows)::integer
+), page_links AS MATERIALIZED (
+ -- Read the normal relationship graph for this page once. A batch of
+ -- confirmed fills must not rescan the cash receipts for every row.
+ SELECT l.* FROM ops_book_links l JOIN (
+   SELECT entity_id,id AS journal_id FROM candidates
+   UNION SELECT entity_id,root_id FROM candidates
+ ) j ON j.entity_id=l.entity_id AND j.journal_id=l.journal_id
 ), projection AS (
  SELECT h.created_at,h.id,jsonb_build_object(
   'ID',h.id,'AtUS',(extract(epoch FROM h.created_at)*1000000)::bigint,'Kind',h.kind,'Cash',h.cash,
@@ -61,8 +162,13 @@ WITH param AS (
        FILTER (WHERE v.pos>sqlc.arg(link_offset)::bigint AND v.pos<=sqlc.arg(link_offset)::bigint+50),'[]'::jsonb) AS items
    FROM (
      SELECT u.*,row_number() OVER (ORDER BY u.kind COLLATE "C",u.ref COLLATE "C",u.party COLLATE "C") AS pos
-     FROM (SELECT DISTINCT l.kind,l.ref,l.party FROM ops_book_links l
-           WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)) u
+     FROM (SELECT DISTINCT l.kind,l.ref,l.party FROM page_links l
+           WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)
+             AND (l.kind<>'OPERATION' OR (h.kind<>'VENUE_FILL' AND
+               (SELECT c.action FROM ops_commands c WHERE c.entity_id=l.entity_id AND c.operation_id=l.ref)<>'EXTERNAL_REVIEW'))
+           UNION ALL
+           SELECT 'OPERATION',r.operation_id,'' FROM review_links r
+           WHERE r.entity_id=h.entity_id AND r.journal_id=h.id) u
    ) v
  ) refs
 )
