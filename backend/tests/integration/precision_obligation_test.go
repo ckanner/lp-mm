@@ -107,15 +107,33 @@ func TestTradeUsesConfiguredPrecision(t *testing.T) {
 	if due("S-1").State != "DELIVERY" || opsLine(t, d, admin).Capacity.Used == "0" {
 		t.Fatal("early release")
 	}
+	// The two buys and one sell share a budget. Each delivery releases
+	// only the original order's amount and signed quantity. Daily usage
+	// includes all three completed customer trades throughout.
+	outstanding := func(used, net string) {
+		t.Helper()
+		var gotUsed, gotNet, day string
+		requireOK(t, d.b.QueryRow(ctx, `SELECT trim_scale(c.used)::text,trim_scale(b.net_qty)::text,
+ (SELECT trim_scale(sum(consumed))::text FROM daily_limits WHERE entity_id=c.entity_id)
+ FROM capacity_usage c JOIN budget_heads b USING(entity_id,institution_id)
+ WHERE c.entity_id='issuer' AND c.institution_id='client' AND c.currency='USD' AND b.asset='BTC'`).Scan(&gotUsed, &gotNet, &day))
+		if gotUsed != used || gotNet != net || day != "2100.63" {
+			t.Fatalf("other tickets changed: used=%s BTC=%s daily=%s, want %s/%s/2100.63", gotUsed, gotNet, day, used, net)
+		}
+	}
+	outstanding("2100.63", "0.01000009")
 	use("S-1", coin, "ship-one", "0.01000001")
+	outstanding("1399.92", "0.00000008")
 	use("S-2", in, "residual", "0.2992993", "0.2992992", "0.2992994", "0.29929930", "700.7063063")
 	if x := due("S-2").Incoming.Open; x != "700.407007" {
 		t.Fatal(x)
 	}
 	use("S-2", rest, "balance", "700.407007", "700.4070070")
 	use("S-2", coin, "ship-two", "0.01000009")
+	outstanding("699.21", "-0.01000001")
 	use("S-3", btc, "collect", "0.01000001")
 	use("S-3", out, "settle", "699.2007992", "699.2007991", "699.2007993", "699.20079920")
+	outstanding("0", "0")
 	expect(t, d.b, `(SELECT count(*) FROM settlement_status WHERE released AND received=receivable AND delivered=payable)=3
  AND (SELECT count(*) FROM settlement_actions WHERE effect='RELEASE')=3
  AND (SELECT count(*) FROM ops_movements)=5 AND (SELECT count(*) FROM registry_movements)=5
