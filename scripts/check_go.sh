@@ -25,4 +25,6 @@ cd backend
 go build -trimpath -o bin/lpmm ./cmd/lpmm
 go test -count=1 -race -shuffle=on ./...
 go test -count=1 -tags=integration -run '^TestProcess$' ./cmd/lpmm
+go test -v -count=1 -race -tags=integration -run '^TestPreflightLoopback$' ./internal/adapters/cex > artifacts/unit/preflight.log
+grep -F 'PASS: TestPreflightLoopback ' artifacts/unit/preflight.log
 govulncheck ./...

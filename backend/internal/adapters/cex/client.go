@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	maxBytes   = 1 << 20
-	localVenue = "binance-fixture"
-	orderPath  = "/api/v3/order"
+	maxBytes     = 1 << 20
+	signedWindow = 5 * time.Second
+	localVenue   = "binance-fixture"
+	orderPath    = "/api/v3/order"
 )
 
 var (
@@ -89,12 +90,20 @@ func (c *Client) throttle(raw string) {
 // Only synthetic key material exists here. Never log a request, response body,
 // signed query, remote diagnostic or transport error containing a URL.
 func (c *Client) request(ctx context.Context, method, path string, args url.Values, dst any) error {
-	now := c.now().UnixMilli()
-	if c.retired.Load() || now <= 0 || now < c.blockedUntil.Load() {
+	return c.requestDuring(ctx, method, path, args, dst, nil)
+}
+
+// A time-limited rehearsal must still be valid at the signing timestamp
+// and when the request is handed to the in-memory or loopback transport.
+func (c *Client) requestDuring(ctx context.Context, method, path string, args url.Values, dst any, valid func(time.Time) bool) error {
+	at := c.now()
+	now := at.UnixMilli()
+	signedAt := time.UnixMilli(now)
+	if c.retired.Load() || now <= 0 || now < c.blockedUntil.Load() || valid != nil && (!valid(at) || !valid(signedAt)) {
 		return venue.ErrUnavailable
 	}
 	args.Set("timestamp", strconv.FormatInt(now, 10))
-	args.Set("recvWindow", "5000")
+	args.Set("recvWindow", strconv.FormatInt(signedWindow.Milliseconds(), 10))
 	payload := args.Encode()
 	mac := hmac.New(sha256.New, []byte("local-only/"+c.account))
 	mac.Write([]byte(payload))
@@ -115,6 +124,13 @@ func (c *Client) request(ctx context.Context, method, path string, args url.Valu
 	req.Header.Set("X-MBX-APIKEY", c.account)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if valid != nil {
+		dispatch := c.now()
+		if !valid(dispatch) || c.retired.Load() || dispatch.UnixMilli() < c.blockedUntil.Load() ||
+			dispatch.UTC().Before(at.UTC()) || dispatch.After(signedAt.Add(signedWindow)) {
+			return venue.ErrUnavailable
+		}
 	}
 	// One fresh connection and one RoundTrip: no proxy, redirect or retry.
 	res, err := c.transport.RoundTrip(req)

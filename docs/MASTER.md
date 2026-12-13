@@ -444,7 +444,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T31 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 修复历史精度收紧后的查证与翻页。确认单下载和越权拒绝通过，待 B7 |
 | T32 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 持仓与停发查证通过，补低于首档时只读询价 |
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
-| T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安格式回放](./delivery/T34-T64.md)签名回环 V01～V12、手续费、净仓位与账本核过。缺 C1 专用环境和外部取证 |
+| T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安回环](./delivery/T34-T64.md) 交易规则、佣金与账户过滤已交叉校验，买卖分别验算可用资产。未接通 C1 测试网，未用真实资金。 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
@@ -459,5 +459,5 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
 | T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [精度与核销](./delivery/BG15-T45.md) 701 USDT 依次按原额分配 700.7007007 和 0.2992993，普通手填限 6 位。双侧结清才释放，B4、B6 与 ORDER-14 待确认。 |
-| T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [批次重置](./delivery/T34-T64.md)回环验证只写一次，旧单仍保留占用。测试网未接通，禁止生产回退 |
+| T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [预检回放](./delivery/T34-T64.md) 合成账户 3 查、买卖各 1 次委托校验，撮合 0 笔。核对批次、签名窗口、实时余量和并发复用。C1、B14 仍待提供。 |
 | T65 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Kraken 本地 V01～12，仍缺 C1、T43、T66 和独占账号 |
