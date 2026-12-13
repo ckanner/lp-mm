@@ -12,6 +12,23 @@ from threading import Event
 
 
 CASES = [
+    ("apps/ops/src/live/movementDraft.ts", "ext?.accounts.find((a) => a.currency === row.currency)", "ext?.accounts.find((a) => a.currency === (row.currency === \"BTC\" ? \"USDT\" : row.currency))", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
+    ("apps/ops/src/live/MovementEditor.tsx", "{checked(plan.legs[1]).currency}（不含手续费）", "{checked(plan.legs[0]).currency}（不含手续费）", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
+    ("apps/ops/src/live/MovementEditor.tsx", "${plan.thresholdBps} bp", "${plan.marketRate} bp", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
+    ("apps/ops/src/live/MovementEditor.tsx", "市场参考与偏差阈值未知", "市场参考与偏差阈值未知 bp", "apps/ops/test/unit/movementViews.test.tsx", "换汇双腿和手续费均需明确"),
+    ("apps/ops/src/live/movementDraft.ts", "if (account?.status !== \"ACTIVE\") return [];", "if (!account) return [];", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "x.kind === \"CURRENCY\" &&", "true &&", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "x.status === \"ACTIVE\" &&", "true &&", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "precision(x.code) >= 0", "precision(x.code) > 0", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "precision(x.code) >= 0", "true", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "account.kind === (fiat.has(x.code) ? \"BANK\" : \"CEX\") &&", "true &&", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "a.status === \"ACTIVE\" && a.currency === x.code", "a.currency === x.code", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "a.status === \"ACTIVE\" && a.currency === x.code", "a.status === \"ACTIVE\"", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/movementDraft.ts", "(x) => channels(directory, account, x.code).length,", "() => true,", "apps/ops/test/unit/movements.test.tsx", "扣费币种须"),
+    ("apps/ops/src/live/MovementEditor.tsx", "  boundCurrencies,\n  brokerFields,", "  currencies as boundCurrencies,\n  brokerFields,", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
+    ("apps/ops/src/live/MovementEditor.tsx", "fee: { ...feeFields, account }", "fee: { ...fee, account }", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
+    ("apps/ops/src/live/MovementEditor.tsx", "fee: { ...fee, currency, amount: \"\" }", "fee: { ...fee, currency }", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
+    ("apps/ops/src/live/MovementEditor.tsx", "accounts.find((x) => x.id === fee.account)", "accounts.find((x) => x.id === incoming.account)", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
     ("apps/ops/src/live/reconChecks.ts", "row.reference === row.account &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
     ("apps/ops/src/live/reconChecks.ts", "row.asset.includes(\"/\") &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
     ("apps/ops/src/live/reconChecks.ts", "row.reason === \"DIFFERENCE\" &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),

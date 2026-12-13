@@ -1,7 +1,21 @@
 import { expect, test } from "@playwright/test";
 import data from "../fixtures/movements.json" with { type: "json" };
 import bank from "../fixtures/payment-registry.json" with { type: "json" };
-import { all, btc, client, empty, endpoint, hash, saved, shown, track } from "../paymentExamples";
+import {
+  all,
+  btc,
+  client,
+  empty,
+  endpoint,
+  feeDirectory,
+  hash,
+  saved,
+  shown,
+  track,
+  venueConversion,
+  venueFee,
+  venuePlan,
+} from "../paymentExamples";
 import { openConsole } from "./consoleJourney";
 import { widths } from "./opsJourney";
 
@@ -219,6 +233,87 @@ for (const width of widths) {
     await expect(page.getByText(/凭证.*J-CASH-1/)).toBeVisible();
     await expect(button("新增登记")).toHaveCount(0);
     expect(requests.filter((x) => x === "/movements")).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of widths) {
+  test(`TRF-02 · ${width} · 只关闭 BTC 通道，换汇本金仍走 USDT，手续费可记 BTC`, async ({
+    page,
+  }) => {
+    const requests: string[] = [];
+    let revealId = "";
+    const { button, checkpoint, errors } = await openConsole(page, width, all, (req, url) => {
+      const path = url.pathname.slice(7);
+      if (req.method() === "GET") return { json: feeDirectory(path) };
+      const command = req.postDataJSON();
+      requests.push(path);
+      if (path === "/bank-reveals") {
+        revealId = command.operationId;
+        return { json: shown(revealId, "own", "finance") };
+      }
+      if (path === "/movements/preview") {
+        expect(command.fee.ledgerKey).not.toEqual(command.legs[1].ledgerKey);
+        expect(command).toEqual({
+          ...venueConversion,
+          operationId: command.operationId,
+          legs: venueConversion.legs.map((leg) =>
+            leg.legId === "out" ? { ...leg, revealId } : leg,
+          ),
+        });
+        return { json: { ...venuePlan, operationId: command.operationId } };
+      }
+      return undefined;
+    });
+    const field = (name: string) => page.getByLabel(name, { exact: true });
+    const select = (name: string) => page.getByRole("combobox", { name, exact: true });
+    const key = (name: string) => button(name).press("Enter");
+    await key("资金业务登记");
+    await key("新增登记");
+    await select("登记类型").selectOption("EXCHANGE");
+    await key("生成");
+    for (const leg of venueConversion.legs) {
+      const name = leg.legId === "out" ? "付款" : "收款";
+      await select(`${name}账户`).selectOption(leg.externalId);
+      if (leg.legId === "in")
+        await expect(select("收款币种").locator('option[value="BTC"]')).toHaveCount(0);
+      await select(`${name}币种`).selectOption(leg.currency);
+      if (leg.network) await select(`${name}网络`).selectOption(leg.network);
+      await field(`${name}金额`).fill(leg.amount);
+      await field(`${name}流水号`).fill(leg.reference);
+      await field(`${name}凭据编号`).fill(leg.proof);
+      if (leg.legId === "out") await select("收款方").selectOption(leg.recipientId);
+      else await field("来源编号").fill(leg.source);
+    }
+    await select("扣费账户").selectOption("b");
+    await expect(select("手续费币种").locator('option[value="BTC"]')).toHaveCount(0);
+    await select("手续费币种").selectOption("USD");
+    await field("手续费金额").fill("1");
+    await select("扣费账户").selectOption(venueFee.externalId);
+    await expect(select("手续费币种")).toHaveValue("");
+    await expect(field("手续费金额")).toHaveValue("");
+    await select("手续费币种").selectOption(venueFee.currency);
+    await field("手续费金额").fill(venueFee.amount);
+    await field("操作原因").fill(venueConversion.reason);
+    await field("查看依据编号").fill(bank.reveal.proof);
+    await expect(page.getByText(/手续费不要求/)).toBeVisible();
+    await key("核对收款账号");
+    await key("核对一致并隐藏");
+    await key("预览登记");
+    await expect(page.getByText(/实际汇率/)).toContainText("1 USD = 0.999 USDT（不含手续费）");
+    await expect(page.getByText(/实际汇率/)).toContainText("市场参考与偏差阈值未知");
+    await expect(page.locator(".pay-record b").filter({ hasText: /^[借贷]/ })).toHaveText([
+      "贷 -20 USD",
+      "借 20 USD",
+      "借 19.98 USDT",
+      "贷 -19.98 USDT",
+      "贷 -0.00001 BTC",
+      "借 0.00001 BTC",
+    ]);
+    await expect(button("确认登记")).toBeDisabled();
+    await checkpoint("TRF-02-deducted");
+    await key("取消登记");
+    expect(requests).toEqual(["/bank-reveals", "/movements/preview"]);
     expect(errors).toEqual([]);
   });
 }

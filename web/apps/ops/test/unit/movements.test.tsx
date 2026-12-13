@@ -13,6 +13,7 @@ import {
   saved,
   shown,
 } from "../../../../test/paymentExamples";
+import { boundCurrencies, currencies } from "../../src/live/movementDraft";
 import { netAfter, preview, rate, verifyPreview } from "../../src/live/movementPlan";
 import {
   canSelect,
@@ -671,4 +672,42 @@ test("链上来源须匹配场所科目，不能把同币种同方向的银行�
       w.preview({ ...change, entries: [{ ...entries[0], category: "BANK" }, entries[1]] }),
     ),
   ).toThrow();
+});
+
+test("扣费币种须同类、同户并已启用，收付本金另查网络", () => {
+  const venue = checked(directory.externals.find((x) => x.id === "v"));
+  const btc = checked(venue.accounts.find((x) => x.currency === "BTC"));
+  const raw = checked(directory.codes.find((x) => x.kind === "CURRENCY" && x.code === "BTC"));
+  const selected = { ...venue, accounts: [btc] };
+  const listing = { ...directory, codes: [raw] };
+  expect(boundCurrencies(listing, selected)).toEqual([raw]);
+  const asset = (code: string, kind: "CEX" | "BANK") =>
+    boundCurrencies(
+      { ...listing, codes: [{ ...raw, code }] },
+      {
+        ...selected,
+        kind,
+        accounts: [{ ...btc, currency: code }],
+      },
+    );
+  expect(
+    boundCurrencies(listing, { ...selected, accounts: [{ ...btc, currency: "ETH" }] }),
+  ).toEqual([]);
+  expect(asset("BNB", "CEX")).toEqual([]);
+  expect(asset("JPY", "BANK")).toEqual([{ ...raw, code: "JPY" }]);
+  expect(currencies(listing, selected)).toEqual([]);
+  expect(currencies(directory, selected)).toEqual([raw]);
+  expect(boundCurrencies(listing)).toEqual([]);
+  expect(currencies(listing)).toEqual([]);
+  expect(boundCurrencies(listing, { ...selected, status: "DISABLED" })).toEqual([]);
+  expect(boundCurrencies(listing, { ...selected, kind: "BANK" })).toEqual([]);
+  expect(boundCurrencies(listing, { ...selected, kind: "BROKER" })).toEqual([]);
+  expect(
+    boundCurrencies(listing, { ...selected, accounts: [{ ...btc, status: "DISABLED" }] }),
+  ).toEqual([]);
+  expect(boundCurrencies(listing, { ...selected, accounts: [] })).toEqual([]);
+  expect(
+    boundCurrencies({ ...listing, codes: [{ ...raw, status: "DISABLED" }] }, selected),
+  ).toEqual([]);
+  expect(boundCurrencies({ ...listing, codes: [{ ...raw, kind: "VENUE" }] }, selected)).toEqual([]);
 });

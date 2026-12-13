@@ -675,24 +675,79 @@ func TestPaymentBankToVenueWithFeeAsset(t *testing.T) {
 	d.save(t, registry.DictionaryChange{Edit: regEdit("allow-ethereum"), Kind: "CHANNEL", Code: "ETHEREUM", ChannelType: "CHAIN", Name: "Ethereum"})
 	venue := regSpot()
 	venue.Assets = []string{"BTC", "USDT"}
+	// Import a prior per-asset account. The registry adopts its key when
+	// the venue opens the other currency with a new, different key.
+	const feeKey = "legacy-btc"
+	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: feeKey, Category: "VENUE", Owner: "spot", Subaccount: "alias", Currency: "BTC"})).check(t, nil, false)
 	d.save(t, venue)
 	var key string
 	requireOK(t, d.a.QueryRow(ctx, "SELECT account_key FROM registry_bindings WHERE entity_id='issuer' AND external_id='v' AND currency='USDT'").Scan(&key))
 	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "exchange", Category: "TRADING", Owner: "issuer", Subaccount: "main", Currency: "USDT"})).check(t, nil, false)
+	// BTC is charged on the venue's books. No BTC deposit or withdrawal is
+	// involved. Keep the asset and bindings but disable its transfer network.
+	d.save(t, registry.DictionaryChange{Edit: regClose("close-btc-channel"), Kind: "CHANNEL", Code: "BITCOIN"})
 	c, v := d.transfer(t, target, key, "EXCHANGE", "conversion")
 	incoming := &c.Legs[1]
 	incoming.ExternalID, incoming.Channel, incoming.Network, incoming.Currency, incoming.Amount, incoming.Reference = "v", "ETHEREUM", "ETHEREUM", "USDT", "19.98", strings.Repeat("3", 64)
 	v.Legs[1].Leg = *incoming
-	c.Fee = &mv.Fee{LedgerKey: key, ExternalID: "v", ExternalVersion: "1", Currency: "BTC", Amount: "0.00001"}
+	c.Fee = &mv.Fee{LedgerKey: feeKey, ExternalID: "v", ExternalVersion: "1", Currency: "BTC", Amount: "0.00001"}
 	v.Fee = c.Fee
 	apply(ctx, d.a, paymentTrust(v)).check(t, nil, false)
+	wrong, fee := c, *c.Fee
+	fee.LedgerKey = key
+	wrong.Fee = &fee
+	d.preview(t, wrong, "EVIDENCE_MISMATCH")
 	preview := d.preview(t, c, "")
-	if preview.Rate != "0.999" || preview.Entries[4].Currency != "BTC" || preview.Entries[4].Amount != "-0.00001" {
+	if preview.Rate != "0.999" || len(preview.Entries) != 6 || key == feeKey || preview.Entries[2].LedgerKey != key ||
+		preview.Entries[4].LedgerKey != feeKey || preview.Entries[4].Currency != "BTC" || preview.Entries[4].Amount != "-0.00001" ||
+		preview.Entries[5].Currency != "BTC" || preview.Entries[5].Amount != "0.00001" || preview.Entries[5].Category != "FEE" {
 		t.Fatal("wrong cross-currency fee")
 	}
 	c.Snapshot = preview.Snapshot
-	d.submit(t, d.prepare(t, c), "")
+	posted := d.submit(t, d.prepare(t, c), "")
+	q := bk.BalanceQuery{Tab: "fees", Currency: "BTC", Venue: "spot"}
+	fees := bookBalances(t, d.database, d.op, q, "")
+	if len(fees.Items) != 1 || fees.Items[0].Amount != "0.00001" || fees.Items[0].Venue != "spot" || fees.Items[0].Currency != "BTC" {
+		t.Fatal("venue fee missing from fee history", fees.Items)
+	}
+	for _, other := range []bk.BalanceQuery{
+		{Tab: "fees", Currency: "USDT", Venue: "spot"},
+		{Tab: "fees", Currency: "BTC", Venue: "other"},
+	} {
+		if len(bookBalances(t, d.database, d.op, other, "").Items) != 0 {
+			t.Fatal("cross-currency fee appeared under the wrong currency or venue")
+		}
+	}
+	expect(t, d.b, "(SELECT balance=0.00001 FROM ledger_accounts WHERE entity_id='issuer' AND account_key='expense' AND currency='BTC')")
 	expect(t, d.b, "(SELECT balance FROM ledger_accounts WHERE category='VENUE' AND currency='BTC')=-0.00001 AND (SELECT balance FROM ledger_accounts WHERE category='VENUE' AND currency='USDT')=19.98 AND (SELECT sum(balance) FROM ledger_accounts WHERE category='BANK')=-20")
+	// Reverse the complete registration under a separate authenticated
+	// operator. Both principal currencies and the third-asset fee must
+	// stay traceable on the original and reverse entry for entry.
+	run := paymentConsole(t, d)
+	read := func(id string) bk.Journal {
+		t.Helper()
+		return run.get(t, ops.Query{Resource: "journal", ID: id}).(bk.Journal)
+	}
+	first := read(posted.Current.JournalID)
+	if !first.Reversible || first.Kind != "EXCHANGE" || first.Status != "POSTED" || !slices.Equal(first.Entries, preview.Entries) {
+		t.Fatal("registered exchange differs from the six previewed entries")
+	}
+	undo := ops.Reversal{OperationID: "undo-fee", JournalID: first.ID, ExpectedVersion: first.Version, Proof: "cross-fee-approval", Reason: "verified reversal"}
+	apply(ctx, d.a, paymentApproval(undo.JournalID, undo.Proof)).check(t, nil, false)
+	reversed := run.write(t, undo).(ops.Receipt)
+	samePayment(t, reversed, run.write(t, undo).(ops.Receipt))
+	undo.OperationID = "second-fee-reversal"
+	obCashDenied(t, run, undo, "ALREADY_REVERSED")
+	checkPaymentReversal(t, first, read(first.ID), read(reversed.Current.(mv.Current).JournalID), preview.Entries)
+	net := bookBalances(t, d.database, d.op, q, "").Items
+	sameDay := len(net) == 1 && net[0].Amount == "0"
+	nextDay := len(net) == 2 && net[0].Day > net[1].Day && net[0].Amount == "-0.00001" && net[1].Amount == "0.00001"
+	if !sameDay && !nextDay {
+		t.Fatal("reversed BTC fee must net to zero, including across business days", net)
+	}
+	expect(t, d.b, `(SELECT count(*)=1 FROM ops_movement_reversals)
+	   AND (SELECT count(*)=1 FROM ops_commands WHERE action='CASH_REVERSE')
+	   AND NOT EXISTS(SELECT FROM ledger_accounts WHERE entity_id='issuer' AND balance<>0)`)
 }
 
 func TestPaymentProofRoleExclusive(t *testing.T) {

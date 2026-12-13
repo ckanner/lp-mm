@@ -9,6 +9,7 @@ import {
   outbound,
   type Payment,
   payees,
+  precision,
   validAmount,
   validate,
 } from "./movements";
@@ -56,12 +57,22 @@ export function wallets(directory: Directory, kind: w.Kind, isOut: boolean, acce
         (isOut ? access.profile.grants.includes("BANK_REVEAL") : kind !== "TOP_UP")),
   );
 }
-export function currencies(directory: Directory, account?: External) {
+// A venue may charge a bound asset without moving it over a network.
+export function boundCurrencies(directory: Directory, account?: External) {
+  if (account?.status !== "ACTIVE") return [];
   return directory.codes.filter(
     (x) =>
       x.kind === "CURRENCY" &&
-      account?.accounts.some((a) => a.currency === x.code) &&
-      channels(directory, account, x.code).length,
+      x.status === "ACTIVE" &&
+      precision(x.code) >= 0 &&
+      account.kind === (fiat.has(x.code) ? "BANK" : "CEX") &&
+      account.accounts.some((a) => a.status === "ACTIVE" && a.currency === x.code),
+  );
+}
+export function currencies(directory: Directory, account?: External) {
+  if (!account) return [];
+  return boundCurrencies(directory, account).filter(
+    (x) => channels(directory, account, x.code).length,
   );
 }
 export function endpoint(directory: Directory, leg: Part) {

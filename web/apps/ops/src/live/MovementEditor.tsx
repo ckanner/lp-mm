@@ -7,8 +7,8 @@ import { categories } from "./books";
 import { money, validProof } from "./Items";
 import {
   blank,
+  boundCurrencies,
   brokerFields,
-  currencies,
   endpoint,
   type Form,
   feeFields,
@@ -96,7 +96,7 @@ function FeeFields({ form, directory, change }: Patch) {
   const accounts = directory.externals.filter((x) =>
     [incoming.account, outgoing.account].includes(x.id),
   );
-  const assets = currencies(
+  const assets = boundCurrencies(
     directory,
     accounts.find((x) => x.id === fee.account),
   );
@@ -122,6 +122,9 @@ function FeeFields({ form, directory, change }: Patch) {
         />
         {fee.account && (
           <>
+            <p className="ops-muted">
+              按扣费账户的实际扣款币种登记。手续费不要求开通该币种的收付网络。
+            </p>
             <Select
               label="手续费币种"
               options={choices(assets)}
@@ -352,8 +355,12 @@ function Review({
       )}
       {plan.rate && (
         <p className="book-net">
-          实际汇率　{plan.rate}　·　市场参考　{plan.marketRate || "未知"}　·　偏差阈值　
-          {plan.thresholdBps || "未知"} bp
+          实际汇率　1 {checked(plan.legs[0]).currency} = {plan.rate}{" "}
+          {checked(plan.legs[1]).currency}（不含手续费）
+          <br />
+          {plan.marketRate
+            ? `市场参考　${plan.marketRate}　·　偏差阈值　${plan.thresholdBps} bp`
+            : "市场参考与偏差阈值未知"}
         </p>
       )}
       {plan.entries.map((row, index) => (
