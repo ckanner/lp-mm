@@ -122,7 +122,7 @@ func TestBoardTradingEdits(t *testing.T) {
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			c := boardChange(t, b, s, tc.kind, tc.value)
-			opSuccess(t, append(frameSteps(b), countOf(tc.write, 1), rowOf("SaveBoardPolicy", int64(2))), prepareBoard(t, s, c))
+			opSuccess(t, append(policyWrite(frameSteps(b), tc.write), rowOf("SaveBoardPolicy", int64(2))), prepareBoard(t, s, c))
 		})
 	}
 	for _, tc := range [][2]string{{"QUOTE_TEMPLATE", "bad"}, {"SINGLE_LIMIT", "50"}, {"USD_LONG", "0"}, {"PAIR_BPS", "bad"}, {"GLOBAL_BPS", "10000"}} {
@@ -168,7 +168,7 @@ func TestBoardLegacyUsesNewGate(t *testing.T) {
 	c := ops.Change{OperationID: "change", ResourceID: x.ResourceID, ExpectedVersion: "1", Value: "15", Reason: "verified"}
 	fn := func(f *Facts) error { _, e := f.opChange(t.Context(), s, c); return e }
 	steps := append([]sqlStep{rowOf("OperationResource", asJSON(x))}, frameSteps(b)...)
-	opSuccess(t, append(slices.Clone(steps), countOf("AddTradingPolicy", 1), rowOf("SaveBoardPolicy", int64(2))), fn)
+	opSuccess(t, append(policyWrite(slices.Clone(steps), "AddTradingPolicy"), rowOf("SaveBoardPolicy", int64(2))), fn)
 	c.Value = "70"
 	opFail(t, steps, fn, "INVALID_CONFIG")
 	c.Value = ""

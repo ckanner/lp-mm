@@ -556,9 +556,6 @@ func TestPaymentStorageGuards(t *testing.T) {
 }
 func TestPaymentBothSidesRequired(t *testing.T) {
 	board := boardSetup(t)
-	for _, asset := range []string{"BTC", "USDT"} {
-		apply(t.Context(), board.a, openAccount(postgres.Account{Entity: "issuer", Key: "suspense", Category: "CLIENT", Owner: "client", Subaccount: "UNALLOCATED", Currency: asset})).check(t, nil, false)
-	}
 	paymentBothSides(t, board, "suspense")
 }
 
@@ -582,6 +579,16 @@ func paymentBothSides(t *testing.T, board *boardBench, unallocated string) {
 	order := orders.Intent{ClientOrderID: "both-sides", QuoteID: quote.QuoteID, Quantity: "0.05", SeenPrice: "70070"}
 	apply(ctx, d.a, executeOrder(board.scope, order, &orders.Receipt{})).check(t, nil, false)
 	checkSettlementNet(t, d.database, "2", "200000")
+	// A zero clearing balance is expected until the first payment. Closing
+	// it here would strand the already committed trade and its entire hold.
+	d.op.Grants = append(d.op.Grants, "ACCOUNT_MANAGE")
+	for _, asset := range []string{"USDT", "BTC"} {
+		attempt := closeClientLedger("stop-live-"+asset, "client", "UNALLOCATED", asset)
+		opsWant(t, apply(ctx, d.b, d.write(t, attempt)).err, "VERSION_CONFLICT")
+	}
+	expect(t, d.a, `NOT EXISTS(SELECT FROM registry_events WHERE operation_id LIKE 'stop-live-%')
+ AND (SELECT count(*)=2 AND bool_and(registry_active AND registry_revision=1 AND balance=0)
+      FROM ledger_accounts WHERE entity_id='issuer' AND account_key=$1 AND currency IN ('USDT','BTC'))`, unallocated)
 	finance := opsAdmin()
 	postLeg := func(kind, legID, asset, chain, qty, ref string) ops.Journal {
 		t.Helper()

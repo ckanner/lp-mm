@@ -35,6 +35,7 @@ func stableDollar(t *testing.T, asset string) (*boardBench, orders.Scope, catalo
 	if asset != "USDT" {
 		b.save(t, registry.DictionaryChange{Edit: regEdit("add-" + asset), Kind: "CURRENCY", Code: asset, Name: asset})
 		for _, a := range []postgres.Account{
+			{Entity: s.Entity, Key: "suspense", Category: "CLIENT", Owner: s.Institution, Subaccount: "UNALLOCATED", Currency: asset},
 			{Entity: s.Entity, Key: "settle", Category: "CLIENT", Owner: s.Institution, Subaccount: "trade", Currency: asset},
 			{Entity: s.Entity, Key: "desk", Category: "TRADING", Owner: s.Entity, Subaccount: "main", Currency: asset},
 			{Entity: s.Entity, Key: "reserve", Category: "VENUE", Owner: "reserve", Subaccount: "custody", Currency: asset},
@@ -133,10 +134,6 @@ func TestStableDollarSettlement(t *testing.T) {
 	payments := paymentBench{registryBench: b.registryBench}
 	payments.op.Grants = append(payments.op.Grants, "CASH_READ", "CASH_REGISTER")
 	requireOK(t, d.a.QueryRow(ctx, "SELECT account_key FROM registry_bindings WHERE entity_id='issuer' AND external_id='b' AND currency='USD'").Scan(&payments.bank))
-	for _, asset := range []string{"USD", "USDT"} {
-		a := postgres.Account{Entity: s.Entity, Key: "suspense", Category: "CLIENT", Owner: s.Institution, Subaccount: "UNALLOCATED", Currency: asset}
-		apply(ctx, d.a, openAccount(a)).check(t, nil, false)
-	}
 	payments.save(t, registry.DictionaryChange{Edit: regEdit("add-ETHEREUM"), Kind: "CHANNEL", Code: "ETHEREUM", Name: "ETHEREUM", ChannelType: "CHAIN"})
 	// An anchor cannot satisfy the venue check above the per-asset threshold.
 	req := orders.Request{Pair: key.Pair, Side: "BUY"}

@@ -36,7 +36,8 @@ type boardStop struct {
 	Stopped           bool
 }
 type boardOriginal struct {
-	calendar *board.Source
+	MissingAccounts bool
+	calendar        *board.Source
 	opResource
 }
 
@@ -72,10 +73,11 @@ type boardFrame struct {
 }
 
 func (f *Facts) lockBoardFrame(ctx context.Context, entity string) (boardFrame, error) {
-	if _, err := f.q.LockPolicyRegistry(ctx, entity); err != nil {
+	// Match the trigger order of publishing and the client close path.
+	if _, err := f.q.LockBoardQuote(ctx, entity); err != nil {
 		return boardFrame{}, err
 	}
-	if _, err := f.q.LockBoardQuote(ctx, entity); err != nil {
+	if _, err := f.q.LockPolicyRegistry(ctx, entity); err != nil {
 		return boardFrame{}, err
 	}
 	if err := f.q.FreezeBoardLimits(ctx, entity); err != nil {
@@ -202,7 +204,7 @@ func (b boardFrame) pair(o boardOriginal) (board.Pair, error) {
 	if len(a.Legs) > 0 {
 		bases = a.Legs[0].Venues
 	}
-	a.Blocked = a.Blocked || !orders.SettlementSupported(o.Symbol, spec.Settlement.Asset) ||
+	a.Blocked = a.Blocked || o.MissingAccounts || !orders.SettlementSupported(o.Symbol, spec.Settlement.Asset) ||
 		!slices.ContainsFunc(bases, prices.CanPrice) || !b.Running || !b.active() || !b.ladder(policy, o.Symbol, "") || !spec.Hours.Open(time.UnixMicro(b.at))
 	// Preserve an outstanding promise even when its hedge route goes red.
 	a.Quoting = slices.Contains(b.Quotes, boardQuote{o.Party, o.Subject, o.Symbol, o.Version, p.Version, fiat, b.Profile.Revision})

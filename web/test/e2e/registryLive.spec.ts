@@ -170,12 +170,37 @@ for (const width of widths) {
       await button(`确认${title}`).press("Enter");
       await expect.poll(() => selected[before]).toBe(current);
     };
+    const reviewDisable = async (title: string) => {
+      const before = writes.length;
+      await page.getByLabel("核验依据编号").fill(proof);
+      await page.getByLabel("操作原因").fill(reason);
+      await button(`复核${title}`).press("Enter");
+      await expect(button("返回修改")).toBeFocused();
+      await expect(
+        page.getByText(
+          "本法人当前交易配置将失效。重新核准前暂停新报价和新对冲，在途订单仍须核查。",
+        ),
+      ).toBeVisible();
+      if (title === "停用账本账户")
+        await expect(
+          page.getByText("余额为零仍须核对开户记录、交易配置和未清义务。仍在使用的账户不能停用。"),
+        ).toBeVisible();
+      await checkpoint(`BG03-${title}`);
+      await button("返回修改").press("Enter");
+      expect(writes).toHaveLength(before);
+    };
+    await page.getByLabel("变更方式").selectOption("DISABLE");
+    await reviewDisable("停用字典项");
+    await page.getByLabel("变更方式").selectOption("RENAME");
     await page.getByLabel("新显示名").fill("日元");
     await approve("修改显示名");
     await expect(page.getByRole("heading", { name: "日元", exact: true })).toBeVisible();
     await button("外部账户").press("Enter");
     await expect(page.getByText("•••• 5001")).toBeVisible();
     await checkpoint("BG03-bound");
+    await page.getByLabel("账户操作").selectOption("DISABLE");
+    await reviewDisable("停用外部账户");
+    await page.getByLabel("账户操作").selectOption("REVEAL");
     await approve("查看完整银行账号");
     await expect(button("隐藏并返回")).toBeVisible();
     expect(
@@ -206,6 +231,7 @@ for (const width of widths) {
     await checkpoint("BG03-preview");
     await approve("新增账本账户");
     await expect(page.getByRole("heading", { name: preview.name, exact: true })).toBeVisible();
+    await reviewDisable("停用账本账户");
     expect(writes).toEqual(["dictionaries", "externals", "accounts"]);
     writes.length = 0;
     profile.grants = ["OPS_CONTEXT", "REGISTRY_READ"];

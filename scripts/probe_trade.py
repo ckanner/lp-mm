@@ -12,6 +12,11 @@ from threading import Event
 
 
 CASES = [
+    # BG03 停用前复核交易影响
+    ("apps/ops/src/live/Dictionaries.tsx", "change ? [] : [disableImpact]", "[]", "apps/ops/test/unit/directory.test.tsx", "字典项双确认"),
+    ("apps/ops/src/live/Dictionaries.tsx", "change ? [] : [disableImpact]", "[disableImpact]", "apps/ops/test/unit/directory.test.tsx", "字典项双确认"),
+    ("apps/ops/src/live/Externals.tsx", "disableImpact]", "]", "apps/ops/test/unit/directory.test.tsx", "停用时关联账本同行"),
+    ("apps/ops/src/live/Accounts.tsx", "余额为零仍须核对开户记录、交易配置和未清义务。仍在使用的账户不能停用。", "余额为零即可停用", "apps/ops/test/unit/directory.test.tsx", "限制账户只能选授权机构"),
     # W08、W10 交易拒报与改价来源
     ("apps/ops/src/live/AuditLog.tsx", 'authorized(desk.access, "RISK_READ")', "true", 'apps/ops/test/unit/tradeAudit.test.tsx', "撤去交易权限后"),
     ("apps/ops/src/live/TradeAudit.tsx", "quoteRefusals.has(kind)", 'kind.startsWith("REJECT_QUOTE_")', 'apps/ops/test/unit/tradeAudit.test.tsx', "只有明确的五种"),

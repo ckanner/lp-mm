@@ -89,6 +89,32 @@ UPDATE ledger_accounts a SET registry_active=false,registry_revision=registry_re
  WHERE a.entity_id=$1 AND a.currency=$2
  AND a.category=$3 AND a.owner_key=$4 AND a.subaccount=$5
  AND a.registry_active AND a.registry_revision=$6 AND a.balance=0
+ -- The opening digest covers the whole customer. Even on replay it must
+ -- still have one active settlement key and one active clearing key.
+ -- A legacy route names only its settlement key. Until both sides have
+ -- cleared, the separate UNALLOCATED key is required for either currency.
+ AND NOT (a.category='CLIENT' AND (
+    EXISTS(SELECT FROM registry_events e WHERE e.entity_id=a.entity_id AND e.resource_id=a.owner_key
+      AND e.section='accounts' AND e.action='OPEN_CLIENT')
+    OR (a.subaccount='UNALLOCATED' AND EXISTS(SELECT FROM registry_current_routes r
+      WHERE r.entity_id=a.entity_id AND r.institution_id=a.owner_key AND a.currency=ANY(string_to_array(r.pair,'/'))))
+    -- Two payments can net to zero before assignment. A released
+    -- obligation may also be reopened by a later bank return. Retain
+    -- actual posting keys until the corresponding facts are reversed.
+    OR EXISTS(SELECT FROM cash_evidence ce
+      WHERE ce.entity_id=a.entity_id AND ce.institution_id=a.owner_key
+      AND ce.counter_key=a.account_key AND ce.currency=a.currency
+      AND NOT EXISTS(SELECT FROM cash_corrections cc WHERE cc.entity_id=ce.entity_id AND cc.evidence_id=ce.id))
+    OR EXISTS(SELECT FROM entries line JOIN settlement_actions sa
+        ON sa.entity_id=line.entity_id AND sa.journal_id=line.journal_id
+      WHERE line.entity_id=a.entity_id AND line.account_key=a.account_key AND line.currency=a.currency
+      AND sa.institution_id=a.owner_key AND sa.delta>0
+      AND NOT EXISTS(SELECT FROM settlement_actions undone WHERE undone.entity_id=sa.entity_id AND undone.corrects_id=sa.id))
+    OR EXISTS(SELECT FROM settlement_status o WHERE o.entity_id=a.entity_id AND o.institution_id=a.owner_key
+      AND NOT o.released AND (
+        (o.receive_currency=a.currency AND (a.subaccount='UNALLOCATED' OR a.account_key=o.receive_account))
+        OR (o.pay_currency=a.currency AND (a.subaccount='UNALLOCATED' OR a.account_key=o.pay_account))))
+ ))
  AND NOT EXISTS(SELECT FROM registry_bindings b WHERE b.entity_id=a.entity_id AND b.account_key=a.account_key AND b.currency=a.currency)
  AND NOT EXISTS(SELECT FROM registry_busy_accounts p WHERE p.entity_id=a.entity_id AND p.account_key=a.account_key AND p.currency=a.currency)
  RETURNING a.account_key

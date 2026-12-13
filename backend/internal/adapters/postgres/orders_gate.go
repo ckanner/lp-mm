@@ -30,6 +30,15 @@ func (f *Facts) PutTradingPolicy(ctx context.Context, k catalog.Key, subject str
 		}
 		data, _ := json.Marshal(p)
 		n, err := f.q.AddTradingPolicy(ctx, db.AddTradingPolicyParams{Entity: k.Entity, Owner: k.Institution, Subject: subject, Symbol: k.Pair, Expected: expected, Payload: data, Actor: actor})
+		// The registry trigger may have waited behind a concurrent close.
+		// Re-read on a fresh READ COMMITTED snapshot while its shared lock
+		// is still held. Roll back the entire edit on a disabled cash path.
+		if err == nil && n == 1 {
+			_, err = f.q.TradingPolicy(ctx, db.TradingPolicyParams{EntityID: k.Entity, InstitutionID: k.Institution, SubjectID: subject, Pair: k.Pair})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Result{}, ErrConflict
+			}
+		}
 		return appended(expected, n, err)
 	})
 }
@@ -66,7 +75,10 @@ func (f *Facts) policyFor(ctx context.Context, k catalog.Key, subject string) (o
 	if err != nil {
 		return g, product, err
 	}
-	row, err := f.q.TradingPolicy(ctx, db.TradingPolicyParams{EntityID: k.Entity, InstitutionID: k.Institution, SubjectID: subject, Pair: k.Pair})
+	row, err := f.q.TradingPolicy(ctx, db.TradingPolicyParams{
+		EntityID: k.Entity, InstitutionID: k.Institution, SubjectID: subject, Pair: k.Pair,
+		RequireClearing: g.profile != "",
+	})
 	if err != nil {
 		return g, product, err
 	}

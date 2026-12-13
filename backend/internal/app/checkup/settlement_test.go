@@ -20,4 +20,8 @@ func TestCheckupSettlement(t *testing.T) {
 	if r = evaluate(t, x); !r.Complete || len(r.Items) != 0 {
 		t.Fatal("unsupported asset affected a supported route", r.Items)
 	}
+	x.Policies[0].MissingAccounts = true
+	if r = evaluate(t, x); r.Red != 1 || len(r.Items) != 1 || r.Items[0].Code != "NO_ROUTE" || r.Items[0].Subject != x.Policies[0].Subject || !strings.Contains(r.Items[0].Description, "待分配") {
+		t.Fatal("clearing setup must be independently visible", r.Items)
+	}
 }

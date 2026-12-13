@@ -19,6 +19,14 @@ func (f *Facts) ApplyRegistry(ctx context.Context, s ops.Operator, p registry.Pr
 		if !s.CanWrite(p.Action()) || !s.Has(p.ReadGrant()) || p.Entity() != s.Entity {
 			return Result{}, opForbidden()
 		}
+		if x, ok := p.Payload().(registry.AccountChange); ok && x.Role == "CLIENT" && x.Action == "DISABLE" {
+			// A first publish may be uncommitted while a dictionary edit
+			// creates the registry guard. Always serialize on the quote row
+			// first, in the same order as publish_trading and lockBoardFrame.
+			if _, e := f.q.LockBoardQuote(ctx, s.Entity); e != nil {
+				return Result{}, e
+			}
+		}
 		if e := f.q.EditRegistry(ctx, s.Entity); e != nil {
 			return Result{}, e
 		}
@@ -179,6 +187,18 @@ func (f *Facts) registryAccount(ctx context.Context, s ops.Operator, x registry.
 		}
 		_, e := f.registryOpen(ctx, s.Entity, a, false)
 		return r, e
+	}
+	// A concurrent journal can have opposite lines and a zero net
+	// change. Wait for its posting before reading dependent facts in a
+	// new statement. A fresh snapshot matters even if balance is unchanged.
+	if x.Role == "CLIENT" {
+		_, err := f.q.RegistryLedger(ctx, db.RegistryLedgerParams{EntityID: s.Entity, Category: a.Category, OwnerKey: a.Owner, Subaccount: a.Subaccount, Currency: a.Currency})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return r, ErrConflict
+		}
+		if err != nil {
+			return r, err
+		}
 	}
 	key, e := f.q.CloseRegistryLedger(ctx, db.CloseRegistryLedgerParams{Entity: s.Entity, Currency: a.Currency, Category: a.Category, OwnerKey: a.Owner, Sub: a.Subaccount, Expected: opID(x.ExpectedVersion, "")})
 	if errors.Is(e, pgx.ErrNoRows) {

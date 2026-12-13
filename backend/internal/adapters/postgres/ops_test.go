@@ -182,7 +182,7 @@ func TestOpsResources(t *testing.T) {
 				o.Party = ""
 			}
 			c.Value = x.value
-			opSuccess(t, append(lookup(), countOf(x.query, 1), opSave()), write)
+			opSuccess(t, append(policyWrite(lookup(), x.query), opSave()), write)
 		})
 	}
 	c.Value = "invalid"

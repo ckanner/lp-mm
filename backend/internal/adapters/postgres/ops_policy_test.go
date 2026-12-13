@@ -45,7 +45,7 @@ func TestOpsChoices(t *testing.T) {
 	x.Subject, x.Pair = "client", m.source.Pair
 	x.Templates = map[string][]orders.Tier{"standard": m.policy.Tiers}
 	trading := []sqlStep{claim, rowOf("TradingPolicy", int64(2), asJSON(m.policy))}
-	opSuccess(t, append(trading, countOf("AddTradingPolicy", 1)), submit)
+	opSuccess(t, policyWrite(trading, "AddTradingPolicy"), submit)
 	orderRun(t, []sqlStep{claim, rowOf("TradingPolicy", int64(2), []byte("invalid"))}, submit, ErrInvalid)
 	x.Expected = 1
 	orderRun(t, trading, submit, ErrConflict)
@@ -71,7 +71,7 @@ func TestOpsEditPolicy(t *testing.T) {
 	}
 	trade := func() {
 		t.Helper()
-		opSuccess(t, append(steps(), countOf("AddTradingPolicy", 1), opSave()), change)
+		opSuccess(t, append(policyWrite(steps(), "AddTradingPolicy"), opSave()), change)
 	}
 	if v := o.view(s); v.Maximum != "100" || v.Scale != 2 {
 		t.Fatal(v)

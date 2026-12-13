@@ -8,6 +8,7 @@ import {
   CanEdit,
   ChangeLog,
   choices,
+  disableImpact,
   type RegistryProps,
   Review,
   Select,
@@ -108,6 +109,11 @@ export function Accounts({ desk, filter }: RegistryProps) {
                           ["账本键", row.ledgerKey],
                           ["原版本", row.version],
                           ["余额", money(row.balance, row.currency)],
+                          [
+                            "停用条件",
+                            "余额为零仍须核对开户记录、交易配置和未清义务。仍在使用的账户不能停用。",
+                          ],
+                          disableImpact,
                         ]}
                         send={(e, id) =>
                           desk.submit(

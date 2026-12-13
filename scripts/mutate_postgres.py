@@ -18,6 +18,39 @@ def stable_settlement(probe):
     probe("internal/adapters/postgres", "risk.go", "AnchorResidual: a.Anchor.Residual.String()", 'AnchorResidual: "0"', "TestStableDollarSettlement")
 
 
+def client_ledger(probe):
+    sql = "internal/gen/db"
+    query = "registry.sql.go"
+    probe(sql, query, "ce.counter_key=a.account_key", "false", "TestClientLedgerOffsetPayments/posted")
+    probe(sql, query, "cc.evidence_id=ce.id", "false", "TestClientLedgerOffsetPayments/posted")
+    probe(sql, query, "AND currency=$5 FOR UPDATE", "AND currency=$5", "TestClientLedgerOffsetPayments/posting")
+    probe(sql, query, "sa.delta>0", "false", "TestClientLedgerObligation")
+    probe(sql, query, "e.action='OPEN_CLIENT'", "e.action='NO_OPEN'", "TestClientLedgerOpening")
+    probe(sql, query, "AND e.resource_id=a.owner_key", "", "TestClientLedgerOpening")
+    probe(sql, query, "a.subaccount='UNALLOCATED' AND EXISTS(SELECT FROM registry_current_routes", "false AND EXISTS(SELECT FROM registry_current_routes", "TestClientLedgerRoute")
+    probe(sql, query, "WHERE r.entity_id=a.entity_id AND r.institution_id", "WHERE r.institution_id", "TestClientLedgerRoute")
+    probe(sql, query, "AND r.institution_id=a.owner_key", "", "TestClientLedgerRoute")
+    probe(sql, query, "o.receive_currency=a.currency", "false", "TestClientLedgerObligation")
+    probe(sql, query, "o.pay_currency=a.currency", "false", "TestClientLedgerObligation")
+    probe(sql, query, "a.account_key=o.receive_account", "false", "TestClientLedgerObligation")
+    probe(sql, query, "a.account_key=o.pay_account", "false", "TestClientLedgerObligation")
+    probe(sql, "orders.sql.go", "WHERE active='false'", "WHERE false", "TestClientLedgerPriorStop")
+    probe(sql, "orders.sql.go", "AND a.currency=ANY(string_to_array(p.pair,'/'))", "", "TestClientLedgerPriorStop")
+    probe("internal/adapters/postgres", "orders_gate.go", "if err == nil && n == 1 {", "if false {", "TestClientLedgerRoute")
+    probe(sql, "orders.sql.go", "(SELECT count(*) FROM slots)=4", "(SELECT count(*) FROM slots)>=3", "TestClientLedgerPartial")
+    probe("internal/adapters/postgres", "registry.go", "if _, e := f.q.LockBoardQuote(ctx, s.Entity); e != nil {", "if e := error(nil); e != nil {", "TestClientLedgerFirstEdit/first-close")
+    probe("internal/adapters/postgres", "registry.go", "if _, e := f.q.LockBoardQuote(ctx, s.Entity); e != nil {", "if e := error(nil); e != nil {", "TestClientLedgerFirstEdit/first-route")
+    probe("internal/adapters/postgres", "registry.go", "if _, e := f.q.LockBoardQuote(ctx, s.Entity); e != nil {", "if e := error(nil); e != nil {", "TestClientLedgerFirstEdit/dictionary-between")
+    probe(sql, "orders.sql.go", "subaccount='SETTLEMENT' AND active IS NOT NULL", "false", "TestClientLedgerPartial")
+    probe("internal/adapters/postgres", "orders_gate.go", 'RequireClearing: g.profile != ""', 'RequireClearing: false', "TestClientLedgerManaged")
+    probe(sql, "orders.sql.go", "a.subaccount='UNALLOCATED' OR a.account_key=p.definition", "a.subaccount='UNALLOCATED' OR a.subaccount='SETTLEMENT' AND a.account_key=p.definition", "TestClientLedgerManaged")
+    probe(sql, "desk.sql.go", "OR 4=(SELECT count(*) FROM ledger_accounts", "OR 3<=(SELECT count(*) FROM ledger_accounts", "TestClientLedgerManaged")
+    probe(sql, "checkup.sql.go", "4<>(SELECT count(*) FROM ledger_accounts", "3>(SELECT count(*) FROM ledger_accounts", "TestClientLedgerManaged")
+    probe(sql, "policy_board.sql.go", "4<>(SELECT count(*) FROM ledger_accounts", "3>(SELECT count(*) FROM ledger_accounts", "TestClientLedgerManaged")
+    probe("internal/adapters/postgres", "policy_frame.go", "|| o.MissingAccounts", "", "TestClientLedgerManaged")
+    probe("internal/app/checkup", "products.go", "if policy.MissingAccounts {", "if false {", "TestClientLedgerManaged")
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -436,6 +469,7 @@ def trace_fx(probe):
 
 def register(probe):
     stable_settlement(probe)
+    client_ledger(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

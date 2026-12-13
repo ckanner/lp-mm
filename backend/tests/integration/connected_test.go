@@ -119,6 +119,7 @@ func connectedInputs(t *testing.T, d *database) desk.Inputs {
 	// the client's line, cash or quotes when the operator changes the target.
 	s.Institution, s.Subject, p.ClientAccount = "internal", "internal", "house"
 	for _, currency := range []string{"BTC", "USDT"} {
+		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "house-suspense", Category: "CLIENT", Owner: "internal", Subaccount: "UNALLOCATED", Currency: currency})).check(t, nil, false)
 		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "house", Category: "CLIENT", Owner: "internal", Subaccount: "trade", Currency: currency})).check(t, nil, false)
 	}
 	apply(ctx, d.a, limitsFor("internal", 0, credit("100000"))).check(t, nil, false)

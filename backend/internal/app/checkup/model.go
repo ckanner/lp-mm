@@ -75,6 +75,7 @@ type Product struct {
 	Enabled, PermitAnchor                                 bool
 }
 type Policy struct {
+	MissingAccounts                          bool
 	Tiers                                    []orders.Tier
 	Valuation                                capacity.Valuation
 	Party, Subject, Pair, PairBPS, GlobalBPS string

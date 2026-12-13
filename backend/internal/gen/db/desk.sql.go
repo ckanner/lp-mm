@@ -58,9 +58,15 @@ WITH current_product AS (
  SELECT DISTINCT ON (i.pair) i.pair,i.definition,i.entity_id
  FROM instrument_versions i
  WHERE i.entity_id=$1 AND i.institution_id=$2
- AND EXISTS (SELECT 1 FROM trading_policies p
-             WHERE p.entity_id=i.entity_id AND p.institution_id=i.institution_id
-             AND p.subject_id=$3 AND p.pair=i.pair)
+ AND EXISTS (SELECT FROM (
+     SELECT p.definition FROM trading_policies p
+     WHERE p.entity_id=i.entity_id AND p.institution_id=i.institution_id
+     AND p.subject_id=$3 AND p.pair=i.pair ORDER BY p.revision DESC LIMIT 1
+   ) latest
+   WHERE NOT EXISTS(SELECT FROM risk_books rb WHERE rb.entity_id=i.entity_id AND to_jsonb(rb)->'ops_policy' IS NOT NULL)
+   OR 4=(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=i.entity_id AND a.category='CLIENT'
+      AND a.owner_key=i.institution_id AND a.currency=ANY(string_to_array(i.pair,'/')) AND to_jsonb(a)->>'registry_active'='true'
+      AND (a.subaccount='UNALLOCATED' OR a.account_key=latest.definition->>'ClientAccount')))
  ORDER BY i.pair, i.revision DESC
 )
 SELECT c.pair,c.definition,COALESCE((

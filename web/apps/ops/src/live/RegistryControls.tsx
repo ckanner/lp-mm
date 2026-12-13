@@ -69,6 +69,11 @@ export function choices(rows: readonly wire.Entry[]) {
     rows.map((row) => [row.code, row.name === row.code ? row.code : `${row.name} · ${row.code}`]),
   );
 }
+export const disableImpact = [
+  "停用影响",
+  "本法人当前交易配置将失效。重新核准前暂停新报价和新对冲，在途订单仍须核查。",
+] as const;
+
 export function Review({
   evidenceScope = "",
   title,

@@ -435,16 +435,30 @@ func (q *Queries) ReadQuote(ctx context.Context, arg ReadQuoteParams) (ReadQuote
 }
 
 const tradingPolicy = `-- name: TradingPolicy :one
-SELECT revision,definition FROM trading_policies
-WHERE entity_id=$1 AND institution_id=$2 AND subject_id=$3 AND pair=$4
-ORDER BY revision DESC LIMIT 1
+WITH latest AS (
+ SELECT p.entity_id,p.institution_id,p.pair,p.revision,p.definition FROM trading_policies p
+ WHERE p.entity_id=$2 AND p.institution_id=$3
+ AND p.subject_id=$4 AND p.pair=$5
+ ORDER BY p.revision DESC LIMIT 1
+), slots AS (
+ SELECT a.subaccount,to_jsonb(a)->>'registry_active' AS active
+ FROM ledger_accounts a CROSS JOIN latest p
+ WHERE a.entity_id=p.entity_id AND a.category='CLIENT' AND a.owner_key=p.institution_id AND a.currency=ANY(string_to_array(p.pair,'/'))
+ AND (a.subaccount='UNALLOCATED' OR a.account_key=p.definition->>'ClientAccount')
+)
+SELECT p.revision,p.definition FROM latest p
+WHERE NOT EXISTS(SELECT FROM slots WHERE active='false')
+AND ((SELECT count(*) FROM slots)=4 OR (
+ NOT $1::boolean AND NOT EXISTS(
+ SELECT FROM slots WHERE subaccount='SETTLEMENT' AND active IS NOT NULL)))
 `
 
 type TradingPolicyParams struct {
-	EntityID      string
-	InstitutionID string
-	SubjectID     string
-	Pair          string
+	RequireClearing bool
+	EntityID        string
+	InstitutionID   string
+	SubjectID       string
+	Pair            string
 }
 
 type TradingPolicyRow struct {
@@ -452,8 +466,15 @@ type TradingPolicyRow struct {
 	Definition []byte
 }
 
+// Select the latest revision before checking the posting path. A blocked
+// revision must never make an earlier, less restrictive one visible.
+// Each currency needs two distinct rows. Both (key,currency) and
+// (category,owner,subaccount,currency) are unique within an entity.
+// Old settlement keys may be named trade/main. Allow staging those
+// before the registry cut, never trading on an incomplete managed path.
 func (q *Queries) TradingPolicy(ctx context.Context, arg TradingPolicyParams) (TradingPolicyRow, error) {
 	row := q.db.QueryRow(ctx, tradingPolicy,
+		arg.RequireClearing,
 		arg.EntityID,
 		arg.InstitutionID,
 		arg.SubjectID,

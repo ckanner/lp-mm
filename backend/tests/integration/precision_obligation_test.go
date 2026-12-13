@@ -26,9 +26,6 @@ func TestTradeUsesConfiguredPrecision(t *testing.T) {
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments"} {
 		extendSchema(t, d, name)
 	}
-	for _, asset := range []string{"BTC", "USDT"} {
-		apply(t.Context(), d.a, openAccount(postgres.Account{Entity: "issuer", Key: "suspense", Category: "CLIENT", Owner: "client", Subaccount: "UNALLOCATED", Currency: asset})).check(t, nil, false)
-	}
 	k := catalog.Key{Entity: s.Entity, Institution: s.Institution, Pair: btcRisk.Instrument}
 	p := catalog.Product{Enabled: true, PrecisionSet: true, Spot: k.Pair, QuantityScale: 8, PriceScale: 2, AmountScale: 8,
 		Hours:      catalog.Calendar{Always: true},
