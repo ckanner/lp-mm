@@ -429,8 +429,8 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T16 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-band.md | [超带与跨档](./delivery/T61-band.md)先补 0.05，原期限到后跨两档补 0.10。保留[反向抵消](./delivery/T43-auto.md)与[选路](./delivery/T14-T16.md)。外汇待 C2 |
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
 | T18 | 已复核 | 待评审 | Codex 后端 | docs/delivery/BG15-contention.md | [资金并发](./delivery/BG15-contention.md) 核验名单停用先后、同链同哈希争用及双人冲正。原件只保留一个有效后继，银行口径待 B6。 |
-| T19 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T19-T20.md | [PR 17](https://github.com/ckanner/lp-mm/pull/17) 十二类对账均核过正确及异常样例。修复已接单未成交的误报，后续成交不污染旧批 |
-| T20 | 开发中 | 开发中 | Codex 后端 | docs/delivery/T19-T20.md | [样例账页](./delivery/T19-T20.md)三家与经纪商各自维护游标。缺手续费、跨日成交、修订已测。真实样本与财务核准待 B6、C1、C2 |
+| T19 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T20-cut.md | [四方同批](./delivery/T20-cut.md) 现货可用和冻结、经纪商头寸和保证金按行核截点。新旧游标均拒错时，12 项匹配与差异见[原回放](./delivery/T19-T20.md)。 |
+| T20 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T20-cut.md | [四种样例账页](./delivery/T20-cut.md)同批实走导入、重读和修订。首批 6 条差异、修订后余 3 条。真实场所格式、财务复核与 B6、C1、C2 待验。 |
 | T21 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T43-auto.md | [模拟写出](./delivery/T43-auto.md)绑定许可时段、订单摘要和场所明细。临界到期和取消零写出，派发已提交只查原号 |
 | T22 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-band.md | [跨档扣款](./delivery/T61-band.md)预占 7007.996，实际支出 7005.996 USDT，余 2 释放。另验[余额竞争](./delivery/T21-T22.md) |
 | T23 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T43-auto.md | [查单闭环](./delivery/T43-auto.md)首次空查后换任务实例，停发后继续查原号，保留在途。[租约退避](./delivery/T05-clock.md)与[三个进程断点](./delivery/T10-T25.md)另验 |
@@ -450,7 +450,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
 | T38 | 待复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [审批](./delivery/T43-materials.md#第二阶段验收步骤) 已复验同名候选替换、旧摘要拒绝、逐档重审和客户询价。开户见 T43-local，真实授权待验。 |
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T39-currency-net.md | [逐币头寸](./delivery/T39-currency-net.md)两站使用同一账面口径，核对收付四个截面。[锚定体检](./delivery/BG06-anchor.md)已复验，待正式科目和试用。 |
-| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-contention.md | [资金复验](./delivery/BG15-contention.md) 两名操作者不同号冲正，同一笔仅生成一份反向凭证。[流水追踪](./delivery/JRN-04.md)已复测，待 B6、跨币费用与真实原件。 |
+| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T20-cut.md | [分层对账](./delivery/T20-cut.md) 已从运营只读会话核对四个来源游标与跨日修订，原批不变。[双人冲正](./delivery/BG15-contention.md)已核，待原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BNF-04.md | [外单确认](./delivery/BNF-04.md)按原号核对账户、方向、新增和分币费用。已复测多页冲突与只读查账。待真实场所记录、费率和权限。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-auto.md | [六套独立原件库](./delivery/T43-materials.md)及[自动对冲](./delivery/T43-auto.md)四个场景分库核对。待 T42、C3 和客户隔离环境 |

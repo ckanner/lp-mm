@@ -19,6 +19,21 @@ type Item struct {
 	Datum
 	EffectiveUS int64
 }
+
+// MatchesCut separates a point-in-time position from an earlier event.
+// A later collection or a new page header does not refresh a snapshot.
+func (i Item) MatchesCut(cutUS int64) bool {
+	if i.EffectiveUS < 1 || i.EffectiveUS > cutUS {
+		return false
+	}
+	switch i.Kind {
+	case "BALANCE", "BROKER":
+		return i.EffectiveUS == cutUS
+	default:
+		return i.Field != "EXECUTED_US" || i.Value == strconv.FormatInt(i.EffectiveUS, 10)
+	}
+}
+
 type Page struct {
 	Source
 	Entity, Actor, Profile, Proof      string
@@ -41,11 +56,11 @@ func (p Page) Normalize() (Page, error) {
 	seen := map[Key]Item{}
 	for _, raw := range p.Items {
 		x, e := raw.Normalize()
-		if e != nil || raw.EffectiveUS < 1 || raw.EffectiveUS > p.CutUS || (p.Profile == FX && x.Kind == "BALANCE") ||
-			(p.Profile != FX && x.Kind == "BROKER") || x.Field == "EXECUTED_US" && x.Value != strconv.FormatInt(raw.EffectiveUS, 10) {
+		item := Item{x, raw.EffectiveUS}
+		if e != nil || !item.MatchesCut(p.CutUS) || (p.Profile == FX && x.Kind == "BALANCE") ||
+			(p.Profile != FX && x.Kind == "BROKER") {
 			return Page{}, ErrInvalid
 		}
-		item := Item{x, raw.EffectiveUS}
 		if old, ok := seen[x.Key]; ok {
 			if item != old {
 				return Page{}, ErrDuplicate

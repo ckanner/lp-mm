@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -83,7 +84,14 @@ func TestStatementPagesAndAmendments(t *testing.T) {
 		bad := second
 		edit(&bad)
 		if bad.CutUS != c.At.UnixMicro() {
+			// Keep the rows internally consistent to reach the DB cut guard.
+			bad.Items = slices.Clone(second.Items)
 			bad.CutUS = c.At.UnixMicro() + 1
+			for i := range bad.Items {
+				if bad.Items[i].Kind == "BALANCE" {
+					bad.Items[i].EffectiveUS = bad.CutUS
+				}
+			}
 			bad.ObservedUS = bad.CutUS
 		}
 		apply(ctx, d.a, statementAdd(bad)).check(t, postgres.ErrConflict, false)
@@ -100,6 +108,10 @@ func TestStatementPagesAndAmendments(t *testing.T) {
 	current := spot
 	current.Sequence, current.Previous, current.Cursor = 3, "cursor2", "cursor3"
 	current.CutID, current.CutUS, current.ObservedUS = next.ID, next.At.UnixMicro(), next.At.UnixMicro()
+	apply(ctx, d.a, statementAdd(current)).check(t, recon.ErrInvalid, false)
+	expect(t, d.a, "NOT EXISTS(SELECT FROM statement_pages WHERE page_cursor='cursor3')")
+	current = statementPage(next, x.Sheets[0], recon.SpotA)
+	current.Sequence, current.Previous, current.Cursor = 3, "cursor2", "cursor3"
 	apply(ctx, d.a, statementAdd(current)).check(t, nil, false)
 	late := spot
 	late.Sequence, late.Previous, late.Cursor, late.ObservedUS = 4, "cursor3", "cursor4", orderClock(t, d).UnixMicro()
