@@ -164,6 +164,7 @@ ENUMS = {
     "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+TRADE_SUBJECT = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
 NUM = r"^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$"
 STAMP = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 
@@ -339,7 +340,7 @@ def field_type(model, name, go):
     if model == "TradeAudit" and name == "eventId":
         spec.update(pattern=r"^T[1-9][0-9]{0,18}$", description="独立审计事件号。同一人使用同一关联编号的多次拒绝分别留存。")
     if model == "TradeAudit" and name in ("party", "subject"):
-        spec.update(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+        spec.update(pattern=TRADE_SUBJECT)
     if model == "QuoteAdjustment" and name == "parentId":
         spec.update(pattern=r"^Q[1-9][0-9]{0,18}$", description="派生报价的原报价号。原档价取自改价当时保存的 PriorPrice。")
     if model == "QuoteAdjustment" and name == "pair":
@@ -733,9 +734,9 @@ def routes():
             elif name == "scope":
                 prop = {"type": "string", "enum": ["operations", "configuration", "trading"]}
             elif kind == "audit-log" and name == "party":
-                prop["description"] = "仅 trading 支持。按目标机构编号精确匹配。"
+                prop.update(pattern=TRADE_SUBJECT, description="仅 trading 支持。按目标机构编号精确匹配，兼容含点号、冒号的历史机构。")
             elif kind == "audit-log" and name == "actor":
-                prop.update(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$", description="按操作者匹配。仅交易审计兼容含点号、冒号的历史操作者。")
+                prop.update(pattern=TRADE_SUBJECT, description="按操作者匹配。仅交易审计兼容含点号、冒号的历史操作者。")
             elif kind == "audit-log" and name == "action":
                 prop.update(pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|REJECT_[A-Z][A-Z0-9_]{0,63})$",
                             description="交易审计仅接受 QUOTE_ADJUSTED 或准确的 REJECT_* 事件码。")

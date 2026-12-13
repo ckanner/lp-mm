@@ -21,6 +21,25 @@ class TraceContract(unittest.TestCase):
     def validate(self, value):
         ops.validate(self.models, value, ops.ref("Trace"), "response")
 
+    def test_party_pattern_matches_trade_audit_only(self):
+        def params(endpoint):
+            route = self.spec["paths"]["/ops/v1/" + endpoint]["get"]
+            return {p["name"]: p["schema"] for p in route["parameters"]}
+
+        audit = params("audit-log")
+        trade = self.models["TradeAudit"]["properties"]["party"]
+        cash = params("cash-events")["party"]
+        for key in ("actor", "party"):
+            self.assertEqual(audit[key]["pattern"], trade["pattern"])
+            for historical in ("client.1:HK", "A" + ":" * 63):
+                ops.validate(self.models, historical, audit[key], key)
+                with self.assertRaises(ValueError):
+                    ops.validate(self.models, historical, cash, "party")
+            for bad in (".client", "a|b", "A" + ":" * 64):
+                with self.assertRaises(ValueError):
+                    ops.validate(self.models, bad, audit[key], key)
+        ops.validate(self.models, "client_1-HK", cash, "party")
+
     def test_null_or_summary(self):
         self.validate(self.sample)
         self.validate(dict(self.sample, batch=None))

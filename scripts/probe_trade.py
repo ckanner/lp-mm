@@ -12,6 +12,9 @@ from threading import Event
 
 
 CASES = [
+    # W08、W10 历史目标机构与普通订单编号分开核对
+    ("apps/ops/src/live/auditQueries.ts", 'field === "actor" || field === "party"', 'field === "actor"', "apps/ops/test/unit/tradeAudit.test.tsx", "按改价人、机构"),
+    ("apps/ops/src/live/auditQueries.ts", 'field === "actor" || field === "party"', 'field !== "action"', "apps/ops/test/unit/tradeAudit.test.tsx", "按改价人、机构"),
     # W08、W10 交易拒报与改价来源
     ("apps/ops/src/live/AuditLog.tsx", 'authorized(desk.access, "RISK_READ")', "true", 'apps/ops/test/unit/tradeAudit.test.tsx', "撤去交易权限后"),
     ("apps/ops/src/live/TradeAudit.tsx", "quoteRefusals.has(kind)", 'kind.startsWith("REJECT_QUOTE_")', 'apps/ops/test/unit/tradeAudit.test.tsx', "只有明确的五种"),
