@@ -142,8 +142,6 @@ def board_book_checks():
         ("r.Fence(s, b, us) && s.Charge(b)", "r.Fence(s, b, us)"),
         ("r.Fence(s, b, us) && s.Charge(b)", "s.Charge(b)"),
         ("rate == r.FeeRate", "rate != r.FeeRate"),
-        ("fiatErr == nil || c.Stock", "fiatErr == nil || true"),
-        ("fiatErr == nil || c.Stock", "fiatErr == nil && c.Stock"),
         ("r.Available && r.Enabled", "r.Enabled"),
         ("r.Available && r.Enabled", "r.Available"),
     ]:
@@ -360,6 +358,16 @@ def books_rebook():
     detect("internal/adapters/postgres", "books.go", '"journal-links-v2", ', '"journal-links-v1", ', "TestBookLinkCursor")
 
 
+def board_stock():
+    detect('internal/adapters/postgres', 'policy_books.go', 'fiatErr == nil || c.hasDepth(b, base, false)', 'fiatErr == nil || true || c.hasDepth(b, base, false)', 'TestBoardBookValidity')
+    detect('internal/adapters/postgres', 'policy_books.go', 'fiatErr == nil || c.hasDepth(b, base, false)', 'fiatErr == nil && c.hasDepth(b, base, false)', 'TestBoardBookValidity')
+    detect('internal/adapters/postgres', 'policy_books.go', 'c.hasDepth(b, base, false)', 'c.hasDepth(b, base, true)', 'TestBoardBookValidity')
+    detect('internal/adapters/postgres', 'policy_books.go', 'c.hasDepth(b, quote, true)', 'c.hasDepth(b, quote, false)', 'TestBoardBookValidity')
+    detect('internal/adapters/postgres', 'policy_books.go', '|| c.hasDepth(b, quote, true)', '&& c.hasDepth(b, quote, true)', 'TestBoardBookValidity')
+    detect('internal/adapters/postgres', 'policy_books.go', 'Stock: len(c.Stock) > 0', 'Stock: true', 'TestBoardBookDiagnostics')
+    detect('internal/adapters/postgres', 'policy_books.go', 'Stock: len(c.Stock) > 0', 'Stock: false', 'TestBoardBookDiagnostics')
+
+
 def quote_rejections():
     pg = 'internal/adapters/postgres'
     detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
@@ -408,6 +416,7 @@ if __name__ == "__main__":
     monitor_facts()
     trade_party()
     books_rebook()
+    board_stock()
     quote_rejections()
     dollar_warnings()
     deposit_details()

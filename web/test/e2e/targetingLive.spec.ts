@@ -174,6 +174,7 @@ for (const width of widths) {
     await expect(page.getByRole("article")).toHaveCount(1);
     await expect(page.getByText(/another/)).toHaveCount(0);
     await expect(page.getByText("盘口异常，报价受阻")).toBeVisible();
+    await expect(page.getByText(/至少一侧有可用深度/)).toContainText("询价时复核");
     await expect(page.getByText(/即使还有其他场所/)).toBeVisible();
     await expect(page.getByRole("article")).toContainText("通过检查的场所　beta");
     await expect(page.getByText(/该腿无可用场所|配置可用/)).toHaveCount(0);

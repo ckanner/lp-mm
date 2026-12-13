@@ -121,6 +121,7 @@ for (const width of widths) {
     await press("在用币对");
     await expect(page.getByText("仍有余量")).toBeVisible();
     await expect(page.getByText("该腿无可用场所，币对敞口无法对冲")).toBeVisible();
+    await expect(page.getByText(/至少一侧有可用深度/)).toBeVisible();
     await checkpoint("BG05-no-venue");
     await press("场所状态");
     await expect(page.getByText("最近场所行情")).toBeVisible();

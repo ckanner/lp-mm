@@ -90,6 +90,25 @@ def books_rebook(probe):
     probe("internal/gen/db", "ops_books.sql.go", "to_jsonb(v)->>'prior_journal'", "v.body->>'prior_journal'", "TestBooksRegisteredMovement")
 
 
+def board_stock(probe):
+    probe('internal/gen/db', 'checkup.sql.go', "END),'{}'::jsonb)", "END),jsonb_build_object('USDT','1'))", 'TestBoardDepthStock')
+    probe('internal/gen/db', 'checkup.sql.go', 'NOT i.refresh_required AND i.observed_us', 'i.observed_us', 'TestBoardStockCut/refresh')
+    probe('internal/gen/db', 'checkup.sql.go', 'AND i.observed_us<=', 'AND 0<=', 'TestBoardStockCut/future')
+    probe('internal/gen/db', 'checkup.sql.go', 'AND i.expires_us>', 'AND 9223372036854775807::bigint>', 'TestBoardStockCut/expired')
+    probe('internal/gen/db', 'checkup.sql.go', 'WHERE (x.entity_id,x.venue,x.venue_account)=(i.entity_id,i.venue,i.venue_account)', 'WHERE false', 'TestBoardStockReview')
+    probe('internal/gen/db', 'checkup.sql.go', 'least(i.available,a.balance)', 'i.available', 'TestBoardStockCut/ledger')
+    probe('internal/gen/db', 'checkup.sql.go', 'least(i.available,a.balance)', 'a.balance', 'TestBoardStockCut/empty')
+    probe('internal/gen/db', 'checkup.sql.go', 'AND h.held>0),0))::text END', 'AND h.held<0),0))::text END', 'TestBoardStockHold')
+    probe('internal/gen/db', 'policy_board.sql.go', "END),'{}'::jsonb)", "END),jsonb_build_object('USDT','1'))", 'TestBoardDepthStock')
+    probe('internal/gen/db', 'policy_board.sql.go', 'NOT i.refresh_required AND i.observed_us', 'i.observed_us', 'TestBoardStockCut/refresh')
+    probe('internal/gen/db', 'policy_board.sql.go', 'AND i.observed_us<=', 'AND 0<=', 'TestBoardStockCut/future')
+    probe('internal/gen/db', 'policy_board.sql.go', 'AND i.expires_us>', 'AND 9223372036854775807::bigint>', 'TestBoardStockCut/expired')
+    probe('internal/gen/db', 'policy_board.sql.go', 'WHERE (x.entity_id,x.venue,x.venue_account)=(i.entity_id,i.venue,i.venue_account)', 'WHERE false', 'TestBoardStockReview')
+    probe('internal/gen/db', 'policy_board.sql.go', 'least(i.available,a.balance)', 'i.available', 'TestBoardStockCut/ledger')
+    probe('internal/gen/db', 'policy_board.sql.go', 'least(i.available,a.balance)', 'a.balance', 'TestBoardStockCut/empty')
+    probe('internal/gen/db', 'policy_board.sql.go', 'AND h.held>0),0))::text END', 'AND h.held<0),0))::text END', 'TestBoardStockHold')
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -288,7 +307,6 @@ def board_depth(probe):
         for before, after, test in [
             ("(cap.schedule->>'MaxLevels')::int", "1000", "TestBoardDepthSignal"),
             ("jsonb_array_length(b.levels->'Bids')", "1", "TestBoardDepthSides"),
-            ("'Stock',EXISTS(", "'Stock',true OR EXISTS(", "TestBoardDepthStock"),
             ("LEFT JOIN market_books b USING(venue,pair,generation,sequence_no)",
              "LEFT JOIN market_books b USING(venue,pair)", "TestBoardDepthCut"),
             ("(h.definition->>'MaxLevels')::int", "1000", "TestBoardDepthFeed"),
@@ -512,6 +530,7 @@ def register(probe):
     obligation_review(probe)
     monitor_facts(probe)
     books_rebook(probe)
+    board_stock(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

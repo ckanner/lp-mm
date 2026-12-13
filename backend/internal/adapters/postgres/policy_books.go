@@ -9,6 +9,7 @@ import (
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
@@ -16,7 +17,8 @@ import (
 // a checkup fingerprint, rule result, cursor or diagnostic message.
 type routeBook struct {
 	Route                                                           checkup.Route
-	WithinDepth, Stock                                              bool
+	WithinDepth                                                     bool
+	Stock                                                           map[string]string
 	Source                                                          board.Source
 	UntilUS, Revision, Generation, SequenceNo, OpenedUS, CapturedUS int64
 	Definition, Levels                                              json.RawMessage
@@ -42,12 +44,22 @@ func (c routeBook) inspect(us int64) (usable, invalid bool) {
 	// The view has already selected the active approval. Fence also intersects
 	// its expiry with the feed's expiry and the selected schedule's deadline.
 	authority := board.Runtime{Approval: board.Approval{UntilUS: c.UntilUS}}
-	// As in lockBooks, a spot route needs a registered spending side.
-	// FX legs instead draw on broker limits. This configuration check does
-	// not promise that either amount is sufficient for a particular order.
-	base, _, _ := strings.Cut(c.Route.Pair, "/")
+	if !c.WithinDepth || c.Source.Account != c.Route.Account || c.Source.Inventory != c.Route.Inventory || !prepareQuoteBook(&authority, c.Source, &b, us) {
+		return false, false
+	}
+	// The spot hedge spends base at bids for a customer sell, quote
+	// at (fee-adjusted) asks for a buy. At least one side must retain
+	// depth. FX uses separate broker limits supplied only at quote time.
+	base, quote, _ := strings.Cut(c.Route.Pair, "/")
 	_, fiatErr := amount.FiatScale(base)
-	return (fiatErr == nil || c.Stock) && c.WithinDepth && c.Source.Account == c.Route.Account && c.Source.Inventory == c.Route.Inventory && prepareQuoteBook(&authority, c.Source, &b, us), false
+	return fiatErr == nil || c.hasDepth(b, base, false) || c.hasDepth(b, quote, true), false
+}
+
+func (c routeBook) hasDepth(b market.Snapshot, asset string, quote bool) bool {
+	// A registered but unusable side is null in the private snapshot.
+	free, _ := amount.Parse(c.Stock[asset], amount.MaxScale)
+	_, ok := orders.LimitBook(b, free, quote)
+	return ok
 }
 
 // A missing or malformed book can only take a route out of service. Return
@@ -63,7 +75,7 @@ func checkRouteBooks(routes []checkup.Source, books []json.RawMessage, us int64)
 		}
 		live, bad := c.inspect(us)
 		if bad {
-			invalid = append(invalid, checkup.BookFailure{Route: c.Route, Stock: c.Stock})
+			invalid = append(invalid, checkup.BookFailure{Route: c.Route, Stock: len(c.Stock) > 0})
 		} else if live {
 			fees[market.Source{Venue: c.Source.Venue, Pair: c.Source.Instrument}] = c.Source.FeeRate
 		}

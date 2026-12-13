@@ -1,7 +1,7 @@
 4ca9da0bd09718ea4387a51870576be954771736728cba6b87ec9b7e6bfa304a  internal/gen/db/broker.sql.go
 278c9b2bbae4d1de306a3b1110bde56ceba595e8a15421a6c9c145185f18caae  internal/gen/db/capacity.sql.go
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
-952196097029a98ffd4237243014f221235e60b9c8ce02fb7eeaafa2f60876ea  internal/gen/db/checkup.sql.go
+bdf69954fecf4f7e13515063b59553bd062d16a0fd501100ffe05b57f644844a  internal/gen/db/checkup.sql.go
 c8078ffee3ae2886e052e5f953ee5fa4dfcb126009f7c67108f615ee09727ff5  internal/gen/db/client_opening.sql.go
 9b55a708d87aabb8cadf1c14267edab76cc2ae984feaf714ddd08cf5343f7aa2  internal/gen/db/control.sql.go
 0c9302e79a855e76de414411e9c730a96b56c46782e65d19f7f4b919a7771799  internal/gen/db/db.go
@@ -33,7 +33,7 @@ dc95e48dac40ca177b74764467b7df74bde9689321e689017b25e13686566f0c  internal/gen/d
 527c703edeb1a56692977f1f63dc070380906d2583ecb9e289960b81f1c41d42  internal/gen/db/ops_trade_audit.sql.go
 398bd358bb18dd25d09240c3e51aa30e9e9453602d968511a3026bbebbb48ac6  internal/gen/db/ops_users.sql.go
 f0a5b23df9ea2b46deb8b88e3843781389cffca1652314ecf3f7bb4b02e04c4b  internal/gen/db/orders.sql.go
-da285dc5e9258d2d34ae25f64475160dbf6cfc13bc9c3b870243b22bd2adf3a1  internal/gen/db/policy_board.sql.go
+91d75515eb0003c57e1cdd4746c154a463ab86895b10c88f33a219dc08ccfd31  internal/gen/db/policy_board.sql.go
 b9dd691a40dcfc1b1652e4daca2e2893bce7753228a73bd735dda196589b9e98  internal/gen/db/recipients.sql.go
 958dddb01877cb6ee9f04dd3c2e20c4412ceb74740c36469bd2a846c39e538da  internal/gen/db/recon.sql.go
 322e4729a31f76ecdeab9baddc9738af3268bd8036423db5466641db1ab7aa0c  internal/gen/db/recovery.sql.go
