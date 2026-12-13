@@ -159,6 +159,7 @@ ENUMS = {
     "Finding.state": ["OPEN", "RECHECK"], "Check.state": ["MATCH", "EMPTY", "ALERT"],
     "Capacity.status": ["READY", "MISSING", "FROZEN", "LIMIT", "NEAR", "GAP"],
     "Source.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"], "Source.direction": ["IN", "OUT"],
+    "Obligation.reviewReason": ["OVERDUE", "EARLY_DELIVERY", "REVERSED", "DISPUTED"],
     "Obligation.state": ["RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"],
     "Leg.type": ["SPOT", "FX", "ANCHOR"],
     "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"],
@@ -328,6 +329,9 @@ def field_type(model, name, go):
         spec["enum"] = ENUMS[model + "." + name]
     if name in ("asOf", "serverTime", "expiresAt", "filledAt", "at", "effectiveAt", "since", "dueAt", "checkedAt", "lastEvent"):
         micro = model in ("ReconPage", "Resolution", "BankEntry", "ActivePairPage", "VenuePage", "RulePage", "CheckupReport", "InspectionFinding")
+        if model == "Obligation" and name == "dueAt":
+            micro = True
+            spec["description"] = "原履约截止时间，UTC 六位小数。状态和待复核原因由服务端按当前截点判定。"
         spec.update(format="date-time", pattern=STAMP.replace("{3}", "{6}") if micro else STAMP)
     if model in ("ReviewCase", "ReviewPreview", "ReviewFill") and name in ("clientId", "remoteId", "fillId"):
         spec.update(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
@@ -478,6 +482,8 @@ def schemas():
                 item.update(description="已授权的收付来源账户别名。当前履约明细和新核销必有，旧回执可以缺省。不能按输入指定。")
             if model == "Batch" and name == "summaryOnly":
                 item.update(const=True, description="仅限穿透查询中的批次摘要，来源和差异明细从对应批次分页获取。")
+            if model == "Obligation" and name == "reviewReason":
+                item.update(description="仅待复核有原因。补核销不得解除复核或重复交付，旧回执可缺原因与截止时间。")
             if model == "Obligation" and name == "allocationOnly":
                 item.update(const=True, description="仅操作回执可有。只含本次核销，nextCursor 为空。旧回执若未保存所选来源则 sources 为空，余额请重查。")
             if go.startswith("*") and not optional:
@@ -659,10 +665,18 @@ def schemas():
     # settlement source must identify both before the operator can post.
     source = result["Source"]
     result["CurrentSource"] = {**source, "required": [*source["required"], "account", "purpose"]}
+    # Before deadlines were exposed, REVIEW could be archived without
+    # a reason. The pair must be consistent in every new snapshot.
     obligation = result["Obligation"]
+    obligation.update({
+        "if": {"required": ["dueAt"], "properties": {"state": {"const": "REVIEW"}}},
+        "then": {"required": ["reviewReason"]},
+        "else": {"not": {"required": ["reviewReason"]}},
+    })
     result["ArchivedObligation"] = obligation
-    result["Obligation"] = {**obligation, "properties": {**obligation["properties"],
-        "sources": {"type": "array", "items": ref("CurrentSource")}}}
+    live = {k: v for k, v in obligation["properties"].items() if k != "allocationOnly"}
+    result["Obligation"] = {**obligation, "required": [*obligation["required"], "dueAt"],
+        "properties": {**live, "sources": {"type": "array", "items": ref("CurrentSource")}}}
     return result
 
 
@@ -757,6 +771,9 @@ def routes():
         replies.update({status: {"$ref": "#/components/responses/Problem" + status} for status in ERRORS})
         op = {"operationId": op_id, "summary": title, "x-required-grant": grant,
               "parameters": parameters, "responses": replies}
+        if body == "Allocation":
+            op["description"] = ("已核验且仍有可分配额的收付款可在待复核状态补核销。新回执 current 含 dueAt，"
+                                 "待复核必含 reviewReason。核销不等同复核放行，不发起交付。原申请重放沿用历史回执。")
         if kind == "traces":
             op["description"] = (
                 "运营身份须有 RISK_READ、OPS_ALL_PARTIES 和 OPS_ALL_ACCOUNTS，范围限当前法人。"
@@ -806,6 +823,7 @@ def validate(models, value, spec, path):
         require(set(spec["required"]) <= value.keys() <= spec["properties"].keys(), "wrong keys " + path)
         if "if" in spec:
             try:
+                require(set(spec["if"].get("required", [])) <= value.keys(), "conditional keys " + path)
                 for k, rule in spec["if"]["properties"].items():
                     validate(models, value[k], rule, path + "." + k)
                 branch = spec["then"]

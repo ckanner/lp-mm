@@ -255,7 +255,19 @@ test("余额按账户和币种查原分录并可返回，待结试算不改变�
   };
   const settlement = {
     ...data.settlementPartial,
-    items: [...data.settlementPartial.items, hidden],
+    items: [
+      ...data.settlementPartial.items,
+      hidden,
+      {
+        ...base,
+        party: "reversed",
+        limit: "0.00",
+        utilizationPct: null,
+        shadowState: "UNALLOCATED",
+        shadowRelease: null,
+        unallocated: "-1",
+      },
+    ],
   };
   access.request.mockImplementation(async (path, req) => {
     if (path === "/journals") return reply({ ...data.journals, items: [] });
@@ -287,7 +299,11 @@ test("余额按账户和币种查原分录并可返回，待结试算不改变�
   expect(screen.getAllByText("3503.5 / 200000 USD")).toHaveLength(2);
   expect(screen.getByText("未知 / 未知")).toBeVisible();
   expect(screen.getByText("无未清成交")).toBeVisible();
-  expect(screen.getByText("依据不足")).toBeVisible();
+  expect(screen.getByText(/暂停单侧试算，请核对履约状态与授信依据/)).toBeVisible();
+  expect(screen.getByText("无可用额度")).toBeVisible();
+  expect(screen.getByText("未知")).toBeVisible();
+  expect(screen.getByText(/有未分配的收付款/)).toBeVisible();
+  expect(screen.queryByText("已收未分配")).toBeNull();
   set("客户机构", "client");
   set("场所", "fx");
   expect(button("查询首页")).toBeDisabled();

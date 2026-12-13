@@ -51,6 +51,17 @@ def client_ledger(probe):
     probe("internal/app/checkup", "products.go", "if policy.MissingAccounts {", "if false {", "TestClientLedgerManaged")
 
 
+def obligation_review(probe):
+    probe("internal/gen/db", "ops_books.sql.go", "s.due_us<=p.now_us", "s.due_us<p.now_us", "TestBooksObligationCut")
+    probe("internal/gen/db", "ops_books.sql.go", "receive_currency AS asset FROM overdue", "pay_currency AS asset FROM overdue", "TestBooksObligationCut")
+    probe("internal/gen/db", "ops_books.sql.go", "pay_currency AS asset FROM overdue", "receive_currency AS asset FROM overdue", "TestBooksObligationCut")
+    probe("internal/adapters/postgres", "ops_settlement.go", "o.ReviewReason = status.Review", "o.ReviewReason = r.Review", "TestOpsObligationReview/OVERDUE")
+    probe("internal/adapters/postgres", "ops_settlement.go", "if x.Correction == \"\" && t.Reversal == \"\"", "if o.State != \"REVIEW\" && x.Correction == \"\" && t.Reversal == \"\"", "TestOpsObligationReview/EARLY_DELIVERY")
+    probe("internal/adapters/postgres", "ops_settlement.go", "current.AllocationOnly = true", "current.AllocationOnly = true; current.ReviewReason = \"\"", "TestOpsObligationReview/DISPUTED")
+    probe("internal/domain/settlement", "settlement.go", "s.Released = s.Review == \"\" && s.Received == s.Receivable && s.Delivered == s.Payable", "s.Released = s.Received == s.Receivable && s.Delivered == s.Payable", "TestOpsAllocation")
+    probe("internal/app/operations", "accounts.go", "`json:\"dueAt,omitempty\"`", "`json:\"dueAt\"`", "TestOpsAllocationArchive")
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -470,6 +481,7 @@ def trace_fx(probe):
 def register(probe):
     stable_settlement(probe)
     client_ledger(probe)
+    obligation_review(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

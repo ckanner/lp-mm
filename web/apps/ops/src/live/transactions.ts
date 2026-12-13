@@ -48,6 +48,13 @@ import {
   reviewReader,
 } from "./reviewPages";
 
+export const reviewReasons = {
+  OVERDUE: "已到履约期限",
+  EARLY_DELIVERY: "收款未齐时已交付",
+  REVERSED: "原核销已冲回",
+  DISPUTED: "履约存在争议",
+} as const;
+
 export const allocationPurpose = {
   RECEIPT: "收款",
   DELIVERY: "交付",
@@ -241,7 +248,9 @@ function verifiedAllocation(body: string, command?: Extract<Command, { kind: "al
   wire.requireShape(
     audit.section === "settlement" &&
       audit.kind === "SETTLEMENT_ALLOCATE" &&
-      audit.resourceId === row.id,
+      audit.resourceId === row.id &&
+      audit.version === row.version &&
+      (audit.newValue === row.state || (row.dueAt === undefined && audit.newValue === row.version)),
   );
   const matches = row.allocations.filter((claim) => claim.operationId === result.operationId);
   const claim = matches[0];
@@ -264,7 +273,8 @@ function verifiedAllocation(body: string, command?: Extract<Command, { kind: "al
   } else wire.requireShape(!command && row.allocationOnly === true && row.sources.length === 0);
   if (command)
     wire.requireShape(
-      row.id === command.input.obligationId &&
+      row.dueAt !== undefined &&
+        row.id === command.input.obligationId &&
         claim.source === command.input.source &&
         source?.journal === command.input.journal &&
         // Compare the selected alias in memory, without adding it to the command body.
@@ -288,7 +298,13 @@ function verifiedAllocation(body: string, command?: Extract<Command, { kind: "al
     ? `${allocationPurpose[purpose]} ${claim.amount} ${source.asset}（${row.id}，来源 ${source.id}）。` +
       (purpose === "DEPOSIT" ? "已抵付部分从预存本金扣除，不重复入账。" : "")
     : "历史回执未附用途，请按履约单重新查询。";
-  return { ...result, settlementNote: applied + settlementNote };
+  const reviewNote =
+    row.state !== "REVIEW"
+      ? ""
+      : row.reviewReason
+        ? `回执记载待复核（${reviewReasons[row.reviewReason]}），本次核销未释放占用。请勿重复交付。`
+        : "历史回执未记录复核原因，请查当前履约单。";
+  return { ...result, settlementNote: applied + reviewNote + settlementNote };
 }
 
 function verify(body: string, pointer: Pointer, principal: string, command?: Command) {

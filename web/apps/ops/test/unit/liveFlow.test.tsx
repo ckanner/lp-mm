@@ -357,7 +357,7 @@ test("交付核销复核展示所属机构、原付款流水和交付方向，�
   expect(writes(client)).toHaveLength(0);
 });
 
-test("能力按返回币种显示，版本不一致、待复核或已结清不开放核销", async () => {
+test("能力按返回币种显示，版本不一致、待复核但凭据已冲正或已结清不开放核销", async () => {
   const client = operator({ grants: ["SETTLEMENT_READ", "SETTLEMENT_ALLOCATE"] }),
     user = userEvent.setup();
   const { capacity, obligation } = sample;
@@ -381,7 +381,10 @@ test("能力按返回币种显示，版本不一致、待复核或已结清不�
   for (const [terms, policy] of [
     [obligation, { ...capacity, policyVersion: "19" }],
     [obligation, { ...capacity, cashVersion: "84" }],
-    [{ ...obligation, state: "REVIEW", sources: [out], allocations: [] }, capacity],
+    [
+      { ...obligation, state: "REVIEW", reviewReason: "REVERSED", sources: [out], allocations: [] },
+      capacity,
+    ],
     [
       {
         ...allocatedBook,

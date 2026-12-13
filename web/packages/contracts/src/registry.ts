@@ -13,6 +13,7 @@ import {
   signed,
   text,
   timestamp,
+  timestampMicros as updated,
   version,
 } from "./opsFields";
 
@@ -39,12 +40,8 @@ export function subject(value: unknown) {
   requireShape(codePattern.test(checked));
   return checked;
 }
-export function updated(value: unknown) {
-  const stamp = text(value);
-  requireShape(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(stamp));
-  timestamp(`${stamp.slice(0, 23)}Z`);
-  return stamp;
-}
+export { updated };
+
 const state = { status: choice("ACTIVE", "DISABLED"), version, updatedAt: updated };
 const kind = choice("ENTITY", "VENUE", "CURRENCY", "CHANNEL");
 const channel = choice("BANK", "CHAIN");

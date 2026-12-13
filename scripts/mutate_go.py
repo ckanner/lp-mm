@@ -324,6 +324,14 @@ def client_ledger():
     detect("internal/app/checkup", "products.go", "if policy.MissingAccounts {", "if false {", "TestCheckupSettlement")
 
 
+def obligation_review():
+    detect("internal/adapters/postgres", "ops_settlement.go", "status.Deadline.Format(\"2006-01-02T15:04:05.000000Z\")", "opStamp(r.DueUs)", "TestOpsObligationTerms")
+    detect("internal/adapters/postgres", "ops_settlement.go", "r.DueUs <= 0", "r.DueUs < 0", "TestOpsObligationTerms")
+    detect("internal/adapters/postgres", "ops_settlement.go", "status.Deadline.Year() > 9999", "false", "TestOpsObligationTerms")
+    detect("internal/adapters/postgres", "ops_settlement.go", "default:\n\t\treturn ops.Obligation{}, ErrInvalid", "default:\n\t\to.ReviewReason = status.Review", "TestOpsObligationTerms")
+    detect("internal/adapters/postgres", "ops_settlement.go", "status, e := state.Project(time.UnixMicro(r.AtUs))", "status, e := state.Project(time.UnixMicro(r.AtUs - 1))", "TestOpsObligationTerms")
+
+
 def quote_rejections():
     pg = 'internal/adapters/postgres'
     detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
@@ -368,6 +376,7 @@ def deposit_opening():
 if __name__ == "__main__":
     stable_settlement()
     client_ledger()
+    obligation_review()
     quote_rejections()
     dollar_warnings()
     deposit_details()

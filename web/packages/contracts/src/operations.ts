@@ -21,6 +21,7 @@ import {
   signed,
   text,
   timestamp,
+  timestampMicros,
   version,
 } from "./opsFields";
 
@@ -251,7 +252,19 @@ function validSource<T extends ReturnType<typeof savedSource>>(row: T) {
   return row;
 }
 const assignment = { operationId: id, source: id, journal: id, amount: positive };
+const reviewReason = optional(choice("OVERDUE", "EARLY_DELIVERY", "REVERSED", "DISPUTED"));
+function checkReview<
+  T extends { state: string; dueAt: string | undefined; reviewReason: string | undefined },
+>(row: T) {
+  // Earlier receipts can omit both. A new REVIEW always states why it is held.
+  requireShape(
+    (row.reviewReason !== undefined) === (row.state === "REVIEW" && row.dueAt !== undefined),
+  );
+  return row;
+}
 const terms = {
+  dueAt: timestampMicros,
+  reviewReason,
   id,
   party: id,
   usageId: id,
@@ -266,7 +279,8 @@ const terms = {
   allocations: list(object(assignment)),
   nextCursor: text,
 };
-export const obligation = object(terms);
+const liveTerms = object(terms);
+export const obligation = (value: unknown) => checkReview(liveTerms(value));
 
 const tradeSide = choice("BUY", "SELL");
 const legPosition = object({
@@ -695,14 +709,16 @@ export const reviewed = object({
   status: choice("APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"),
   current: receiptReview,
 });
+const savedTerms = object({
+  ...terms,
+  dueAt: optional(timestampMicros),
+  // A pre-account receipt may only be used to verify the original operation.
+  sources: list((value) => validSource(savedSource(value))),
+  allocationOnly: optional(boolean),
+});
 export const allocated = object({
   ...receipt,
-  current: object({
-    ...terms,
-    // A pre-account receipt may only be used to verify the original operation.
-    sources: list((value) => validSource(savedSource(value))),
-    allocationOnly: optional(boolean),
-  }),
+  current: (value: unknown) => checkReview(savedTerms(value)),
 });
 export const issue = object({
   code: id,

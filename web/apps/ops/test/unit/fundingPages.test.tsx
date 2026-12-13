@@ -182,7 +182,8 @@ test("同一核销号不可跨页重复，不接受不同截点、版本或履�
     { version: "99" },
     { policyVersion: "99" },
     { cashVersion: "99" },
-    { state: "REVIEW" },
+    { state: "REVIEW", reviewReason: "OVERDUE" },
+    { dueAt: "2026-12-13T20:44:35.987655Z" },
     { allocations: [claim] },
     { allocations: [{ ...claim, operationId: "other" }] },
   ]) {
@@ -389,4 +390,164 @@ test("核销同一来源跨页不得改户、换凭证或改币种，重读首�
     expect(client.request.mock.calls.every(([, opts]) => !opts?.body)).toBe(true);
     cleanup();
   }
+});
+
+test("复核原因严格配对，只有原回执可同时缺少期限和原因", () => {
+  const live = { ...first, state: "REVIEW", reviewReason: "DISPUTED" };
+  const saved = { ...cut, state: "REVIEW", reviewReason: "DISPUTED" };
+  expect(wire.obligation(live).dueAt).toBe("2026-12-13T20:44:35.987654Z");
+  for (const patch of [
+    { reviewReason: undefined },
+    { reviewReason: "UNKNOWN" },
+    { reviewReason: "" },
+    { reviewReason: null },
+    { dueAt: undefined },
+    { dueAt: "2026-11-31T03:04:00.123456Z" },
+    { dueAt: first.asOf },
+    { dueAt: "2026-12-13T00:00:00.12345Z" },
+    { state: "CLOSED" },
+    { state: "RECEIVABLE" },
+  ]) {
+    expect(() => wire.obligation({ ...live, ...patch })).toThrow();
+    expect(() => wire.allocated({ ...original, current: { ...saved, ...patch } })).toThrow();
+  }
+  expect(() => wire.obligation({ ...first, dueAt: undefined })).toThrow();
+  expect(() => wire.obligation({ ...first, allocationOnly: true })).toThrow();
+  for (const state of ["REVIEW", "PARTIAL"]) {
+    expect(
+      wire.allocated({ ...original, current: { ...cut, state, dueAt: undefined } }).current
+        .reviewReason,
+    ).toBeUndefined();
+  }
+});
+
+test("待复核仍可补核销有余量的已核实原件，保留占用并禁止重复交付", async () => {
+  for (const [reviewReason, label] of [
+    ["OVERDUE", "已到履约期限"],
+    ["EARLY_DELIVERY", "收款未齐时已交付"],
+    ["REVERSED", "原核销已冲回"],
+    ["DISPUTED", "履约存在争议"],
+  ] as const) {
+    const client = office();
+    const order = {
+      ...first,
+      state: "REVIEW",
+      reviewReason,
+      dueAt: reviewReason === "OVERDUE" ? "2026-12-12T20:44:35.758999Z" : first.dueAt,
+    };
+    client.request.mockResolvedValueOnce(reply(order)).mockResolvedValueOnce(reply(capacity));
+    start(client);
+    await hit(/B.*收款/);
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText(/两侧核销完毕仍须独立复核/)).toBeVisible();
+    expect(screen.getByText("履约截止").nextElementSibling).toHaveTextContent(
+      reviewReason === "OVERDUE" ? ".758999" : ".987654",
+    );
+    fireEvent.change(screen.getByLabelText(/本次核销金额/), { target: { value: "1.00" } });
+    fireEvent.change(screen.getByLabelText("操作原因"), { target: { value: "核对已登记凭据" } });
+    await hit("复核核销");
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    expect(screen.getByText(/仅补核销，保留占用/)).toBeVisible();
+    expect(client.request.mock.calls.filter(([, opts]) => opts?.body)).toHaveLength(0);
+    cleanup();
+  }
+});
+
+test("待复核没有解除授权，读者不能核销，已收齐也不能重复交付", async () => {
+  const order = { ...first, state: "REVIEW", reviewReason: "DISPUTED" };
+  const paid = {
+    ...order,
+    incoming: { ...first.incoming, settled: first.incoming.requested, open: "0" },
+    outgoing: { ...first.outgoing, settled: first.outgoing.requested, open: "0" },
+    sources: first.sources.map((row) => ({ ...row, maximum: "0" })),
+  };
+  for (const [client, item] of [
+    [office(["SETTLEMENT_READ"]), order],
+    [office(), paid],
+  ] as const) {
+    client.request.mockResolvedValueOnce(reply(item)).mockResolvedValueOnce(reply(capacity));
+    start(client);
+    await hit(/B.*收款/);
+    expect(screen.getByText("履约存在争议")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^(复核核销|确认核销|解除复核|再次交付)$/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/本次核销金额/)).toBeNull();
+    cleanup();
+  }
+});
+
+test("核销回执显示冻结原因，缺期限的新回执保留原号，旧回执不得推断原因", async () => {
+  const client = office(),
+    service = transactions(client);
+  const freeze = {
+    ...original,
+    audit: { ...original.audit, newValue: "REVIEW" },
+    current: { ...cut, state: "REVIEW", reviewReason: "REVERSED" },
+  };
+  client.request.mockResolvedValueOnce(reply(freeze));
+  expect(await service.submit(command, id)).toMatchObject({
+    kind: "saved",
+    message: expect.stringContaining("原核销已冲回"),
+  });
+  expect(service.current()).toBeUndefined();
+  const history = { ...freeze, current: { ...cut, state: "REVIEW", dueAt: undefined } };
+  client.request.mockResolvedValueOnce(reply(history));
+  expect((await service.submit(command, id)).kind).toBe("unknown");
+  expect(service.current()?.operationId).toBe(id);
+  client.request.mockResolvedValueOnce(reply(history));
+  expect((await service.inspect(new AbortController().signal)).kind).toBe("unknown");
+  expect(service.current()?.operationId).toBe(id);
+  const reloaded = office();
+  reloaded.request.mockResolvedValueOnce(reply(history));
+  const restored = transactions(reloaded);
+  expect(restored.current()?.operationId).toBe(id);
+  expect(await restored.inspect(new AbortController().signal)).toMatchObject({
+    kind: "saved",
+    message: expect.stringContaining("历史回执未记录复核原因"),
+  });
+  expect(restored.current()).toBeUndefined();
+});
+
+test("同一状态的复核原因跨页变更后须重读首页", async () => {
+  const client = office();
+  client.request
+    .mockResolvedValueOnce(reply({ ...first, state: "REVIEW", reviewReason: "DISPUTED" }))
+    .mockResolvedValueOnce(reply(capacity))
+    .mockResolvedValueOnce(reply({ ...second, state: "REVIEW", reviewReason: "REVERSED" }))
+    .mockResolvedValueOnce(reply(capacity));
+  start(client);
+  await hit("下一页");
+  expect(await screen.findByRole("alert")).toHaveTextContent("未取得可核实");
+  expect(screen.getByRole("button", { name: "重读首页" })).toBeVisible();
+  expect(client.request).toHaveBeenCalledTimes(3);
+});
+
+test("核销审计的版本和状态须与回执对应，旧版本号只用于历史查询", async () => {
+  const client = office(),
+    service = transactions(client);
+  for (const [patch, current] of [
+    [{ version: "7" }, cut],
+    [{ newValue: "CLOSED" }, cut],
+    [{ newValue: cut.version }, cut],
+    [{ newValue: "5" }, { ...cut, dueAt: undefined }],
+  ] as const) {
+    pending(client.profile, "operations").reserve(id, "settlement");
+    client.request.mockResolvedValueOnce(
+      reply({ ...original, audit: { ...original.audit, ...patch }, current }),
+    );
+    expect((await service.inspect(new AbortController().signal)).kind).toBe("unknown");
+    expect(service.current()?.operationId).toBe(id);
+    sessionStorage.clear();
+  }
+  pending(client.profile, "operations").reserve(id, "settlement");
+  client.request.mockResolvedValueOnce(
+    reply({
+      ...original,
+      audit: { ...original.audit, newValue: cut.version },
+      current: { ...cut, dueAt: undefined },
+    }),
+  );
+  expect((await service.inspect(new AbortController().signal)).kind).toBe("saved");
+  expect(service.current()).toBeUndefined();
 });

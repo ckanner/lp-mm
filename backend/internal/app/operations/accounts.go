@@ -83,6 +83,9 @@ type Deposit struct {
 	Offset     *string      `json:"offset"`
 	Proof      string       `json:"proof"`
 }
+
+// Obligation includes the immutable deadline in all current views. Older
+// receipts may predate both dueAt and reviewReason. Never infer either.
 type Obligation struct {
 	AllocationOnly bool       `json:"allocationOnly,omitzero"`
 	ID             string     `json:"id"`
@@ -93,6 +96,8 @@ type Obligation struct {
 	CashVersion    string     `json:"cashVersion"`
 	PolicyVersion  string     `json:"policyVersion"`
 	State          string     `json:"state"`
+	DueAt          string     `json:"dueAt,omitempty"`
+	ReviewReason   string     `json:"reviewReason,omitempty"`
 	AsOf           string     `json:"asOf"`
 	Incoming       Side       `json:"incoming"`
 	Outgoing       Side       `json:"outgoing"`
