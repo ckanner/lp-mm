@@ -217,7 +217,7 @@ jobs:
       - run: cd web && pnpm exec playwright install --with-deps --no-shell chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/connected-browser
-      - name: Verify five roles against HTTPS and an isolated primary
+      - name: Verify role journeys, dealer orders and customer isolation against HTTPS and an isolated primary
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/connected-browser
           LPMM_TEST_DSN: postgres://lpmm_test:local-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable

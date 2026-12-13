@@ -45,6 +45,7 @@ export async function response(
     action(),
   ]);
   if (result.status() !== status) throw new Error(`HTTP ${result.status()}`);
+  expect(await result.headerValue("cache-control")).toBe("no-store");
   return result;
 }
 
@@ -56,9 +57,10 @@ export async function forbidden(
   path: string,
   body: Record<string, unknown> | null,
   account?: string,
+  status: 403 | 404 | 422 = 403,
 ) {
   const result = await page.evaluate(
-    async ({ base, endpoint, payload, target }) => {
+    async ({ base, endpoint, payload, target, expected }) => {
       const session = await fetch(`${base}/session`, {
         mode: "same-origin",
         redirect: "error",
@@ -81,14 +83,16 @@ export async function forbidden(
       });
       const row = await rejected.json();
       return (
-        rejected.status === 403 &&
-        row.code === "FORBIDDEN" &&
+        rejected.status === expected &&
+        rejected.headers.get("cache-control") === "no-store" &&
+        row.code ===
+          ({ 403: "FORBIDDEN", 404: "NOT_FOUND", 422: "LIMIT_EXCEEDED" } as const)[expected] &&
         Object.keys(row).every((key) =>
           ["code", "requestId", "currentVersion", "operationId"].includes(key),
         )
       );
     },
-    { base: prefixes[site], endpoint: path, payload: body, target: account },
+    { base: prefixes[site], endpoint: path, payload: body, target: account, expected: status },
   );
   expect(result).toBe(true);
 }

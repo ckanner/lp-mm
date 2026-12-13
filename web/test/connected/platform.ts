@@ -16,7 +16,7 @@ export type Receipt = {
   amount: string;
   filledAt: string;
 };
-const columns = [
+export const columns = [
   "orderId",
   "clientOrderId",
   "fillId",
@@ -28,7 +28,7 @@ const columns = [
   "amount",
   "filledAt",
 ] as const;
-const secrets = /成本|点差|内部账户|评级|对冲|模拟|持仓|保证金|交易场所/;
+export const secrets = /成本|点差|内部账户|评级|对冲|模拟|持仓|保证金|交易场所/;
 
 export async function customer(page: Page, fixture: Fixture): Promise<Receipt> {
   let receipt: Receipt | undefined;
@@ -95,6 +95,25 @@ export async function customer(page: Page, fixture: Fixture): Promise<Receipt> {
   return receipt;
 }
 
+export async function confirmation(page: Page, row: Receipt) {
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    response(page, `/v1/orders/${row.orderId}/confirmation`, "GET", () =>
+      press(page, /下载确认单/),
+    ),
+  ]);
+  try {
+    expect(file.suggestedFilename()).toBe(`confirmation-${row.orderId}.csv`);
+    const report = (await readFile(await file.path(), "utf8"))
+      .replace(/^\uFEFF/, "")
+      .trimEnd()
+      .split(/\r?\n/);
+    expect(report).toEqual([columns.join(","), columns.map((key) => row[key]).join(",")]);
+  } finally {
+    await file.delete();
+  }
+}
+
 export async function reader(page: Page, fixture: Fixture, row: Receipt) {
   await journey(page, fixture, "platform-reader", async (count) => {
     await test.step("本机构只读复核同一成交与确认单白名单", async () => {
@@ -104,17 +123,7 @@ export async function reader(page: Page, fixture: Fixture, row: Receipt) {
       );
       expect(await found.json()).toEqual(row);
       await expect(page.locator("main")).not.toContainText(secrets);
-      const [file] = await Promise.all([page.waitForEvent("download"), press(page, /下载确认单/)]);
-      try {
-        expect(file.suggestedFilename()).toBe(`confirmation-${row.orderId}.csv`);
-        const report = (await readFile(await file.path(), "utf8"))
-          .replace(/^\uFEFF/, "")
-          .trimEnd()
-          .split(/\r?\n/);
-        expect(report).toEqual([columns.join(","), columns.map((key) => row[key]).join(",")]);
-      } finally {
-        await file.delete();
-      }
+      await confirmation(page, row);
       expect(count("/orders")).toBe(0);
     });
     await test.step("只读账号直接访问提交、改价与停发接口均被拒绝", async () => {

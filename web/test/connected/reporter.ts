@@ -116,10 +116,142 @@ const required = {
   ],
 } as const;
 
+type Flow = { label: string; steps: readonly string[] };
+// A Go test starts one browser process per spec. Keep a fixed sequence within
+// that spec, even when Go shuffles the independent databases between runs.
+const flows = new Map<string, readonly Flow[]>([
+  [
+    "journey.spec.ts",
+    [
+      {
+        label: "客户交易",
+        steps: [login, "客户窄屏询价、键盘提交一次", "按原客户订单号查证并复核他账户拒绝", logout],
+      },
+      {
+        label: "客户只读",
+        steps: [
+          login,
+          "本机构只读复核同一成交与确认单白名单",
+          "只读账号直接访问提交、改价与停发接口均被拒绝",
+          logout,
+        ],
+      },
+      {
+        label: "运营操作",
+        steps: [
+          login,
+          "六模块目录、机构授信变更与操作审计",
+          "在用币对、场所、持仓带变更与同版体检",
+          "停用再恢复同一时段，审计能核实第一次暂停的完整边界",
+          "开通预绑定职员，查审计及脱敏健康状态",
+          "仅开通预绑定客户用户，无凭据交换",
+          "银行原号经授权查看并主动清除",
+          "按维度预览并新增费用户",
+          "按所有权登记自有链上收款方",
+          "敞口、订单穿透与待交收原始占用",
+          "核对两笔预置凭据后登记，逐笔复核借贷方向",
+          "核销来款仅减少应收，交付核销后才释放原占用",
+          "逐币核对分录、校验 CSV 文件与分层批次",
+          logout,
+        ],
+      },
+      {
+        label: "内部只读",
+        steps: [
+          login,
+          "内部只读查看结清、凭证和独立对账入口",
+          "独立只读人员核同一经办人的历史快照",
+          "内部只读无法管理职员或查看详细诊断",
+          "只读查看脱敏外部账户",
+          "内部只读直接提交财务和配置操作被拒，授信版本未变",
+          logout,
+        ],
+      },
+      {
+        label: "交易员",
+        steps: [
+          login,
+          "代客点档只改草稿，切换内部主体后旧价作废",
+          "交易员全局持仓按真实风险快照展示",
+          "一次停发指令，按原指令核查同一范围和状态",
+          logout,
+        ],
+      },
+    ],
+  ],
+  [
+    "dealer.spec.ts",
+    [
+      {
+        label: "代客改价",
+        steps: [
+          login,
+          "客户原档拒绝低于成本和超偏离，合法派生仍未成交",
+          "已提交的代客回执迟于切换主体和内部询价",
+          "切回客户仅按原号查回，收据不重记",
+          logout,
+        ],
+      },
+      {
+        label: "客户回看",
+        steps: [
+          login,
+          "同渠道普通报价归本人，改价不改变下次客户价格",
+          "客户查本人代客单，列表、原号、详情与确认单同价",
+          "客户不能自行使用交易员派生报价",
+          logout,
+        ],
+      },
+      {
+        label: "改价审计",
+        steps: [login, "只读运营按改价人筛选，核对原报价号和派生报价号", logout],
+      },
+      {
+        label: "客户隔离",
+        steps: [
+          login,
+          "另一客户有独立报价及有效登录，订单列表没有代客单",
+          "另一客户按本方身份查报价、详情、确认单和提交均被拒",
+          logout,
+        ],
+      },
+    ],
+  ],
+  [
+    "review.spec.ts",
+    [{ label: "外单核查", steps: [login, "独立凭据核对外单，未成交部分仍在途", logout] }],
+  ],
+  [
+    "exposure.spec.ts",
+    [{ label: "触发对冲", steps: [login, "客户实走一笔买入，触发单一受控对冲", logout] }],
+  ],
+]);
+
+function complete(task: TestCase, result: TestResult, expected: readonly string[]) {
+  const steps = result.steps.filter((step) => step.category === "test.step");
+  return (
+    task.expectedStatus === "passed" &&
+    result.status === "passed" &&
+    result.retry === 0 &&
+    Number.isSafeInteger(result.duration) &&
+    result.duration >= 0 &&
+    !result.error &&
+    !result.errors.length &&
+    !result.annotations.some((item) => item.type === "skip" || item.type === "fixme") &&
+    result.steps.every(noSkip) &&
+    steps.length === expected.length &&
+    steps.every((step, index) => !step.error && step.title === expected[index])
+  );
+}
+
 // Skipped test.step calls can yield a passing TestResult. The annotation
 // also survives on nested steps even when the parent itself was not skipped.
 function noSkip(step: TestStep): boolean {
-  return !step.annotations.some((item) => item.type === "skip") && step.steps.every(noSkip);
+  return (
+    !(step.category === "test.step" && step.error) &&
+    !step.annotations.some((item) => item.type === "skip" || item.type === "fixme") &&
+    step.steps.every(noSkip)
+  );
 }
 
 // Playwright's default diagnostics may include login values or DOM snapshots.
@@ -130,6 +262,8 @@ export default class ConnectedReporter implements Reporter {
   private materials = false;
   private duration: number | undefined;
   private failed = false;
+  private expected: readonly Flow[] | undefined;
+  private passed: string[] = [];
 
   printsToStdio() {
     return true;
@@ -139,43 +273,42 @@ export default class ConnectedReporter implements Reporter {
     process.stderr.write("联调执行器错误，请核对本地代理和隔离测试环境。\n");
   }
   onTestEnd(task: TestCase, result: TestResult) {
+    const file = basename(task.location.file);
+    const spec = flows.get(file);
+    const flow = spec?.[this.runs];
     this.runs++;
-    // The Go harness launches this read-only journey directly. It has no
-    // external materials phase, and must never emit a materials receipt.
-    if (
-      this.phase === undefined &&
-      (basename(task.location.file) === files.fxBoard || task.title === title.fxBoard)
-    )
+    // Only the Go harness invokes the read-only FX path without an explicit phase.
+    if (this.phase === undefined && (file === files.fxBoard || task.title === title.fxBoard)) {
       this.phase = "fxBoard";
-    if (
-      this.phase !== undefined ||
-      Object.values(files).some((file) => file === basename(task.location.file))
-    ) {
+    }
+    if (this.phase !== undefined || Object.values(files).some((name) => file === name)) {
       this.materials = true;
       const phase = this.phase;
-      const steps = result.steps.filter((step) => step.category === "test.step");
       if (
         materialPhase(phase) &&
-        basename(task.location.file) === files[phase] &&
+        file === files[phase] &&
         task.title === title[phase] &&
-        task.expectedStatus === "passed" &&
-        result.status === "passed" &&
-        result.retry === 0 &&
-        !result.errors.length &&
-        !result.annotations.some((item) => item.type === "skip" || item.type === "fixme") &&
-        result.steps.every(noSkip) &&
-        steps.length === required[phase].length &&
-        steps.every((step, index) => !step.error && step.title === required[phase][index])
+        complete(task, result, required[phase])
       ) {
         this.duration = result.duration;
         return;
       }
-      this.failed = true;
+    } else if (flow && spec) {
+      this.expected ??= spec;
+      if (
+        spec === this.expected &&
+        task.title === flow.label &&
+        complete(task, result, flow.steps)
+      ) {
+        this.passed.push(`passed · ${flow.label} · ${logout} · ${result.duration} ms\n`);
+        return;
+      }
     }
+    this.failed = true;
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:dealer|platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.
@@ -198,9 +331,8 @@ export default class ConnectedReporter implements Reporter {
       process.stdout.write(`failed · ${label} · 业务步骤未完成 ${diagnosis}\n`);
       return;
     }
-    process.stdout.write(
-      `${result.status} · ${task.title} · ${stage?.title ?? "初始化"} · ${result.duration} ms ${diagnosis}\n`,
-    );
+    const step = stage && flow?.steps.includes(stage.title) ? stage.title : "步骤不完整";
+    process.stdout.write(`failed · ${flow?.label ?? "未登记路径"} · ${step} · ${diagnosis}\n`);
   }
   onEnd(result: FullResult) {
     if (this.materials || this.phase !== undefined) {
@@ -219,6 +351,18 @@ export default class ConnectedReporter implements Reporter {
       process.stdout.write(
         `passed · ${title[this.phase]} · ${logout} · ${this.duration} ms\n${marker}`,
       );
+    } else {
+      if (
+        this.failed ||
+        result.status !== "passed" ||
+        !this.expected ||
+        this.passed.length !== this.expected.length ||
+        this.runs !== this.passed.length
+      ) {
+        process.stdout.write("联调 failed\n");
+        return Promise.resolve({ status: "failed" as const });
+      }
+      process.stdout.write(this.passed.join(""));
     }
     process.stdout.write(`联调 ${result.status}\n`);
     return;

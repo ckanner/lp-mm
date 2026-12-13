@@ -69,7 +69,7 @@ func connectedCertificate(t *testing.T, dir string) tls.Certificate {
 	return cert
 }
 
-func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
+func connectedUsers(t *testing.T, d *database, dir string, other ...id.Account) *password.Vault {
 	t.Helper()
 	key := make([]byte, 32)
 	rand.Read(key)
@@ -84,7 +84,10 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 		{Organization: "issuer", Principal: "observer", Role: id.OpsReader, Grants: []string{"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"}},
 		{Organization: "issuer", Principal: "candidate", Account: "client", Role: id.CustomerReader, Accounts: []id.Account{client}},
 	}
-	users := map[id.Role]any{}
+	for _, a := range other {
+		profiles = append(profiles, id.Profile{Organization: "issuer", Principal: "buyer-" + a.ID, Account: a.ID, Role: id.Customer, Accounts: []id.Account{a}})
+	}
+	users := map[string]any{}
 	for _, p := range profiles {
 		if p.Surface() == id.Operations {
 			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ", "CHECKS_READ", "BALANCE_READ", "JOURNAL_READ")
@@ -100,7 +103,14 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 		enabled := p.Principal != "candidate"
 		requireOK(t, f.update(t, postgres.IdentityChange{Profile: p, Enabled: enabled, Credential: credential}))
 		if enabled {
-			users[p.Role] = map[string]any{"username": p.Principal, "password": pass, "secret": seed}
+			slot := string(p.Role)
+			if p.Role == id.Customer && p.Account != client.ID {
+				slot = p.Account
+			}
+			if _, exists := users[slot]; exists {
+				t.Fatal("duplicate browser identity")
+			}
+			users[slot] = map[string]any{"username": p.Principal, "password": pass, "secret": seed}
 		}
 	}
 	consoleSubject(t, d, id.Profile{Organization: "issuer", Principal: "assistant1", Role: id.OpsReader}, false)
@@ -110,45 +120,63 @@ func connectedUsers(t *testing.T, d *database, dir string) *password.Vault {
 	return vault
 }
 
-func connectedInputs(t *testing.T, d *database) desk.Inputs {
+func connectedInputs(t *testing.T, d *database, second bool) desk.Inputs {
 	t.Helper()
 	s, p := configureOrders(t, d)
-	ctx := t.Context()
 	opsCashAccounts(t, d)
-	// Give the internal desk its own legal subject and ledgers. It cannot use
-	// the client's line, cash or quotes when the operator changes the target.
-	s.Institution, s.Subject, p.ClientAccount = "internal", "internal", "house"
-	for _, currency := range []string{"BTC", "USDT"} {
-		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "house-suspense", Category: "CLIENT", Owner: "internal", Subaccount: "UNALLOCATED", Currency: currency})).check(t, nil, false)
-		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "house", Category: "CLIENT", Owner: "internal", Subaccount: "trade", Currency: currency})).check(t, nil, false)
+	houseLimit := "100000"
+	if second {
+		// At the same ask, the other customer pays 20 bps and the house
+		// pays 5 bps. Neither can use the first customer's 10 bps line.
+		p.GlobalBPS = "20"
+		connectedSubject(t, d, s, p, "second", "other", "50000")
+		p.GlobalBPS = "5"
+		// 0.05 BTC fits this limit, but the customer's 0.1 and 0.2 tiers do not.
+		houseLimit = "5000"
 	}
-	apply(ctx, d.a, limitsFor("internal", 0, credit("100000"))).check(t, nil, false)
-	apply(ctx, d.a, limitsFor("internal", 0, grant("BTC"))).check(t, nil, false)
-	k := catalog.Key{Entity: "issuer", Institution: "internal", Pair: "BTC/USDT"}
+	connectedSubject(t, d, s, p, "internal", "house", houseLimit)
+	return desk.Inputs{Live: s.Live, Observations: s.Observations, Controls: s.Controls, BrokerLimits: s.BrokerLimits}
+}
+
+func connectedSubject(t *testing.T, d *database, s orders.Scope, p orders.Policy, party, ledger, limit string) {
+	t.Helper()
+	ctx := t.Context()
+	s.Institution, s.Subject, p.ClientAccount = party, party, ledger
+	for _, currency := range []string{"BTC", "USDT"} {
+		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: ledger + "-suspense", Category: "CLIENT", Owner: party, Subaccount: "UNALLOCATED", Currency: currency})).check(t, nil, false)
+		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: ledger, Category: "CLIENT", Owner: party, Subaccount: "trade", Currency: currency})).check(t, nil, false)
+	}
+	apply(ctx, d.a, limitsFor(party, 0, credit(limit))).check(t, nil, false)
+	apply(ctx, d.a, limitsFor(party, 0, grant("BTC"))).check(t, nil, false)
+	k := catalog.Key{Entity: "issuer", Institution: party, Pair: "BTC/USDT"}
 	product := catalog.Product{Enabled: true, PrecisionSet: true, Spot: k.Pair, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true}, Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
 	apply(ctx, d.a, instrumentWrite(k, product, 0, "operator")).check(t, nil, false)
 	apply(ctx, d.a, tradingRule(s, k.Pair, p, 0)).check(t, nil, false)
-	return desk.Inputs{Live: s.Live, Observations: s.Observations, Controls: s.Controls, BrokerLimits: s.BrokerLimits}
 }
 
 func connectedStore(t *testing.T, d *database) *postgres.Store {
 	return connectedProtected(t, d, nil)
 }
-func connectedDirectory(t *testing.T, d *database) *postgres.Store {
+func connectedBoard(t *testing.T, d *database) *boardBench {
 	t.Helper()
 	key := make([]byte, 32)
 	rand.Read(key)
 	k, e := registry.NewProtector("fixture", key)
 	clear(key)
 	requireOK(t, e)
-	b := enrollBoard(t, d, orders.Scope{}, k, "")
+	return enrollBoard(t, d, orders.Scope{}, k, "")
+}
+
+func connectedDirectory(t *testing.T, d *database) *postgres.Store {
+	t.Helper()
+	b := connectedBoard(t, d)
 	for _, v := range [][3]string{{"CHANNEL", "BITCOIN", "CHAIN"}, {"CHANNEL", "ETHEREUM", "CHAIN"}, {"CURRENCY", "EUR", ""}} {
 		b.save(t, registry.DictionaryChange{Edit: regEdit("code-" + v[1]), Kind: v[0], Code: v[1], Name: v[1], ChannelType: v[2]})
 	}
 	b.save(t, regBank())
 	requireOK(t, b.importPolicy(t, b.approval))
 	connectedMovements(t, b)
-	return connectedProtected(t, d, k)
+	return connectedProtected(t, d, b.key)
 }
 func connectedMovements(t *testing.T, b *boardBench) {
 	t.Helper()
@@ -267,7 +295,11 @@ func connectedHealth(t *testing.T, store *postgres.Store) func() {
 	return sample
 }
 
-func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault *password.Vault, store *postgres.Store, app postgres.Desk, afterHealth ...func()) string {
+type connectedApplication interface {
+	Run(context.Context, id.Request, id.Rules, authn.Ticket, desk.Input) (desk.Output, error)
+}
+
+func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault *password.Vault, store *postgres.Store, app connectedApplication, afterHealth ...func()) string {
 	t.Helper()
 	ln, e := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})
 	requireOK(t, e)
@@ -423,7 +455,8 @@ func connectedFeed(t *testing.T, store *postgres.Store, inputs desk.Inputs) {
 	})
 }
 
-func TestConnectedDesk(t *testing.T) {
+func connectedDatabase(t *testing.T) *database {
+	t.Helper()
 	if os.Getenv("DEBUG") != "" || os.Getenv("PWDEBUG") != "" {
 		t.Fatal("turn off debug logging for private fixtures")
 	}
@@ -437,10 +470,15 @@ func TestConnectedDesk(t *testing.T) {
 	for _, p := range paths[1:] {
 		extendSchema(t, d, strings.TrimSuffix(filepath.Base(p), ".sql"))
 	}
+	return d
+}
+
+func TestConnectedDesk(t *testing.T) {
+	d := connectedDatabase(t)
 	dir := t.TempDir()
 	cert := connectedCertificate(t, dir)
 	vault := connectedUsers(t, d, dir)
-	inputs := connectedInputs(t, d)
+	inputs := connectedInputs(t, d, false)
 	boardCapture(t, d, "connected-cut")
 	trading, control, ops := connectedStore(t, d), connectedStore(t, d), connectedDirectory(t, d)
 	app := postgres.Desk{Trading: trading, Control: control, Snapshot: func(entity string) desk.Inputs {

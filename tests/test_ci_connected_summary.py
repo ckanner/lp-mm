@@ -12,11 +12,18 @@ def sample(order):
     for test in order:
         rows.append(f"=== RUN   {test}")
         source = {
+            "TestConnectedDealer": "connected_dealer_test.go",
             "TestConnectedDesk": "connected_test.go",
             "TestConnectedInvestigation": "connected_review_test.go",
             "TestConnectedFXRecon": "connected_fx_recon_test.go",
         }[test]
-        for role in sorted(EXPECTED[test], key=lambda role: role == "外单核查"):
+        roles = {
+            "TestConnectedDealer": ["代客改价", "客户回看", "改价审计", "客户隔离"],
+            "TestConnectedDesk": ["客户交易", "客户只读", "运营操作", "内部只读", "交易员"],
+            "TestConnectedInvestigation": ["触发对冲", "外单核查"],
+            "TestConnectedFXRecon": ["外汇对账"],
+        }[test]
+        for role in roles:
             rows.append(f"    {source}:42: passed · {role} · 注销、清理与跨站检查 · 25 ms ")
         rows.append(f"--- PASS: {test} (1.23s)")
     rows += ["PASS", "ok  \tgithub.com/ckanner/lp-mm/backend/tests/integration\t4.000s"]
@@ -28,7 +35,9 @@ class TestConnectedSummary(unittest.TestCase):
         for order in permutations(EXPECTED):
             report = summary(sample(order))
             self.assertEqual(report, {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1,
-                                      "investigation": 1, "fxReconciliation": 1, "releaseApproved": False})
+                                      "investigation": 1, "fxReconciliation": 1, "dealerOrder": 1,
+                                      "customerReview": 1, "priceAudit": 1, "partyIsolation": 1,
+                                      "releaseApproved": False})
             self.assertNotIn("private", json.dumps(report))
 
     def test_reject_partial_duplicate_skipped_or_failed(self):
@@ -46,12 +55,46 @@ class TestConnectedSummary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summary(damaged)
 
+    def test_extras_cannot_be_hidden_behind_twelve_successes(self):
+        valid = sample(list(EXPECTED))
+        marker = "=== RUN   TestConnectedDealer\n"
+        for state in ("skipped", "failed", "interrupted", "timedOut", "passed"):
+            row = f"    connected_dealer_test.go:84: {state} · 代客改价 · 初始化 · 0 ms\n"
+            for damaged in (row + valid, valid.replace(marker, marker + row),
+                            valid.replace("\nPASS\n", f"\n{row}PASS\n")):
+                self.assertEqual(damaged.count("注销、清理与跨站检查"), 12)
+                with self.assertRaises(ValueError):
+                    summary(damaged)
+        swapped = valid.replace("运营操作", "占位").replace("内部只读", "运营操作").replace("占位", "内部只读")
+        with self.assertRaises(ValueError):
+            summary(swapped)
+
+    def test_dealer_chain_owns_all_four_steps_in_order(self):
+        valid = sample(list(EXPECTED))
+        with self.assertRaises(ValueError):
+            summary(sample([test for test in EXPECTED if test != "TestConnectedDealer"]))
+        with self.assertRaises(ValueError):
+            summary(valid.replace("connected_dealer_test.go", "connected_test.go"))
+        sequence = ["代客改价", "客户回看", "改价审计", "客户隔离"]
+        for i, role in enumerate(sequence):
+            for damaged in (re.sub(r".*" + role + r".*\n", "", valid),
+                            valid.replace(role, sequence[(i + 1) % len(sequence)]),
+                            valid.replace("passed · " + role, "skipped · " + role)):
+                with self.assertRaises(ValueError):
+                    summary(damaged)
+        for order in permutations(sequence):
+            if list(order) == sequence:
+                continue
+            changed = re.sub("|".join(sequence), lambda m: order[sequence.index(m[0])], valid)
+            with self.assertRaises(ValueError):
+                summary(changed)
+
     def test_must_prove_one_distinct_fx_journey(self):
         valid = sample(list(EXPECTED))
-        self.assertEqual(valid.count("passed · "), 8)
+        self.assertEqual(valid.count("passed · "), 12)
         self.assertEqual(valid.count("passed · 外汇对账 · "), 1)
         for damaged in (
-            sample(["TestConnectedDesk", "TestConnectedInvestigation"]),
+            sample([test for test in EXPECTED if test != "TestConnectedFXRecon"]),
             sample([*EXPECTED, "TestConnectedFXRecon"]),
             re.sub(r".*外汇对账.*\n", "", valid),
             valid.replace("外汇对账", "外单核查"),
