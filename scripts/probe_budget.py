@@ -7,6 +7,8 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00034_recon_exchange", "END ORDER BY n,ordinal)", "END ORDER BY n,ordinal) FILTER (WHERE item->>'Check'<>'RECON-05')",
+     "TestLifecycleLateFillAndRecon", "missing trading, rolling, price or capacity evidence"),
     ("00032_ops_ledger", "CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END AS amount", "e.amount AS amount", "TestPaymentBankToVenueWithFeeAsset", "reversed BTC fee must net to zero"),
     ("00034_recon_exchange", "split_part(coalesce(a.pair,f.pair),'/',2)", "h.asset", "TestReconExchangeLegacy", "unknown legacy desk was inferred from ledger balances"),
     ("00034_recon_exchange", "sum(l.quantity) FILTER (WHERE b.id IS NOT NULL)", "0::numeric", "TestReconExchangeFX", "split-before-open USD/JPY trading mismatch"),

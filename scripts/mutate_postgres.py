@@ -271,6 +271,18 @@ def lifecycle_funds(probe):
         probe("internal/gen/db", file, before, after, case)
 
 
+def lifecycle_late(probe):
+    case = "TestLifecycleLateFillAndRecon"
+    probe("internal/app/hedge", "report.go", "a.Terminal = e.State", "a.Terminal = prev.Terminal", case)
+    probe("internal/app/hedge", "report.go", "if !known[f.TradeID] {", "if !known[f.TradeID] && prev.Filled.Sign() == 0 {", case)
+    probe("internal/domain/recon", "recon.go", " || s.CutUS != c.At.UnixMicro()", "", case)
+    probe("internal/app/reconboard", "command.go", "l.Expected == x.Corrected", 'x.Corrected != ""', case)
+    probe("internal/gen/db", "ops_trace.sql.go", "ORDER BY ('B-'||b.id=$1::text) DESC,", "ORDER BY ('B-'||b.id=$1::text) ASC,", case)
+    probe("internal/adapters/postgres", "orders_place.go", 'FillID: "F" + strconv.FormatInt(fillID, 10)', 'FillID: "F999"', case)
+    probe("internal/adapters/postgres", "ops_settlement.go", 'UsageID: "U-" + opNumber(r.HoldID)', 'UsageID: "U-999"', case)
+    probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_spot_net_v33($1,recon_material($1,$6))", case)
+
+
 def trader_risk_times(probe):
     for before, after in [
         ("lot_clock.first_opened", "(p.lots->0->>'Opened')::bigint"),
@@ -563,6 +575,7 @@ def register(probe):
     pair_and_expiry(probe)
     deposit_opening(probe)
     lifecycle_funds(probe)
+    lifecycle_late(probe)
     trace_delivery(probe)
     trace_fx(probe)
     risk_fx(probe)

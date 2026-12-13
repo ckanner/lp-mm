@@ -17,10 +17,12 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -41,7 +43,7 @@ func lifecycleSetup(t *testing.T) (*paymentBench, orders.Scope, postgres.ClientA
 	apply(t.Context(), d.a, importClient(client, &accounts)).check(t, nil, false)
 	s, _ := configureOrderClient(t, d, accounts.Settlement)
 	b := enrollBoardRules(t, v, s, down)
-	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments"} {
+	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 		extendSchema(t, d, name)
 	}
 	b.approval.Sources[0].FeeRate = "0.001"
@@ -84,11 +86,11 @@ func lifecycleBuyer(t *testing.T, d *database, s orders.Scope) func(desk.Input) 
 }
 
 // The local matching engine has zero fees. Model a separate synthetic
-// commission notice for its single fill, identically on every delivery.
+// commission notice for the first fill, identically on every delivery.
 func lifecycleFee(t *testing.T, fill venue.Fill) venue.Fill {
 	t.Helper()
 	if fill.Fee.Sign() != 0 || fill.FeeAsset != "USDT" || fill.Price.String() != "100" || fill.Quantity.String() != "0.08" {
-		t.Fatal("commission sample requires a single 0.08 BTC match at 100")
+		t.Fatal("first commission sample requires a 0.08 BTC match at 100")
 	}
 	fill.Fee = units(t, "0.008")
 	return fill
@@ -238,8 +240,30 @@ func lifecycleStock(t *testing.T, d *database, btc, usdt string) {
 }
 
 func TestLifecycleFundsAndHedge(t *testing.T) {
+	lifecycleFundsAndHedge(t, venue.Canceled)
+}
+
+func TestLifecycleLateFillAndRecon(t *testing.T) {
+	lifecycleFundsAndHedge(t, venue.Filled)
+}
+
+func lifecycleFundsAndHedge(t *testing.T, terminal venue.State) {
 	p, scope, accounts, wallet := lifecycleSetup(t)
 	d, ctx := p.database, t.Context()
+	zone, err := time.LoadLocation("Asia/Hong_Kong")
+	requireOK(t, err)
+	if terminal == venue.Filled {
+		p.op.Grants = append(p.op.Grants, board.Verify)
+		lifecycleScope(t, d, zone)
+	}
+	var cuts []lifecycleCut
+	checkpoint := func(ref string) {
+		t.Helper()
+		if terminal == venue.Filled {
+			c := capture(t, d, recon.Capture{Entity: scope.Entity, Reference: ref, Actor: "collector", Owner: "finance", Zone: zone.String()})
+			cuts = append(cuts, lifecycleCut{c, lifecycleDigest(t, d, c)})
+		}
+	}
 	client, run := lifecycleBuyer(t, d, scope), paymentConsole(t, p)
 	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	publishOrderBook(t, d, key, scope.Live[key], 2, "99.9", [2]string{"100", "1"})
@@ -260,8 +284,6 @@ func TestLifecycleFundsAndHedge(t *testing.T) {
 		return tr
 	}
 	obligation := trace(order.OrderID).ObligationID
-	zone, err := time.LoadLocation("Asia/Hong_Kong")
-	requireOK(t, err)
 	check := func(state, used, due, owed string) ops.Obligation {
 		t.Helper()
 		o := run.get(t, ops.Query{Resource: "obligations", ID: obligation}).(ops.Obligation)
@@ -351,17 +373,20 @@ func TestLifecycleFundsAndHedge(t *testing.T) {
 	check("RECEIVABLE", "20.05", "20.05", "0.2")
 	partial("2.08", "199991.992", "2")
 	lifecycleProbe(t, d, report.ClientID(), true)
+	checkpoint("before-receipt")
 	in, received := lifecycleCash(t, p, run, accounts.Unallocated, "")
 	collect := opsClaim(check("RECEIVABLE", "20.05", "20.05", "0.2"), *received.Journal, "collect-life", order.Amount)
 	collected := run.write(t, collect).(ops.Receipt)
 	check("DELIVERY", "20.05", "0", "0.2")
 	partial("2.08", "200012.042", "2")
+	checkpoint("collected")
 	out, paid := lifecycleCash(t, p, run, accounts.Unallocated, wallet)
 	deliver := opsClaim(check("DELIVERY", "20.05", "0", "0.2"), *paid.Journal, "deliver-life", order.Quantity)
 	partial("1.88", "200012.042", "1.88")
 	delivered := run.write(t, deliver).(ops.Receipt)
 	check("CLOSED", "0", "0", "0")
 	partial("1.88", "200012.042", "1.88")
+	checkpoint("delivered")
 	req.Intent.Trigger = "while-pending"
 	var blocked postgres.HedgeResult
 	requireOK(t, apply(ctx, d.b, reserveHedge(req, &blocked)).err)
@@ -400,37 +425,56 @@ func TestLifecycleFundsAndHedge(t *testing.T) {
 	reported(t, d.b, late, hedge.Duplicate)
 	partial("1.88", "200012.042", "1.88")
 
-	// Cancellation at the simulator alone has no authority to release a
-	// local reservation. Confirm the original number with its full history.
-	_, err = sim.Cancel(ctx, fill.Key)
-	requireOK(t, err)
-	partial("1.88", "200012.042", "1.88")
-	lifecycleProbe(t, d, report.ClientID(), true)
-	final := observe()
-	if final.Evidence.State != venue.Canceled || final.Evidence.OrderID != report.Evidence.OrderID || final.Fills[0] != fill {
-		t.Fatal("cancellation did not preserve the original match")
+	var final hedge.Report
+	state, confirmed, released := "CANCELLED", "0.08", "0.12"
+	if terminal == venue.Filled {
+		final = lifecycleComplete(t, d, req, sim, report, func() {
+			check("CLOSED", "0", "0", "0")
+			partial("1.88", "200012.042", "1.88")
+		})
+		checkpoint("filled")
+		state, confirmed, released = "FILLED", "0.2", "0"
+	} else {
+		// Cancellation at the simulator alone has no authority to release a
+		// local reservation. Confirm the original number with its full history.
+		_, err = sim.Cancel(ctx, fill.Key)
+		requireOK(t, err)
+		partial("1.88", "200012.042", "1.88")
+		lifecycleProbe(t, d, report.ClientID(), true)
+		final = observe()
+		if final.Evidence.State != venue.Canceled || final.Evidence.OrderID != report.Evidence.OrderID || final.Fills[0] != fill {
+			t.Fatal("cancellation did not preserve the original match")
+		}
+		reported(t, d.a, final, hedge.Applied)
+		lifecycleProbe(t, d, report.ClientID(), false)
+		reported(t, d.b, observe(), hedge.Duplicate)
+		lifecycleProbe(t, d, report.ClientID(), false)
+		if sim.Stats() != (simvenue.Stats{Sends: 1, Writes: 1, Lookups: 4, FillQueries: 3, Cancels: 1}) {
+			t.Fatal(sim.Stats())
+		}
+		assertPending(t, d.b, btcRisk, "0", "0")
+		lifecycleResidual(t, d, req)
+		lifecycleStock(t, d, "1.88", "199991.992")
 	}
-	reported(t, d.a, final, hedge.Applied)
-	lifecycleProbe(t, d, report.ClientID(), false)
-	reported(t, d.b, observe(), hedge.Duplicate)
-	lifecycleProbe(t, d, report.ClientID(), false)
-	if sim.Stats() != (simvenue.Stats{Sends: 1, Writes: 1, Lookups: 4, FillQueries: 3, Cancels: 1}) {
-		t.Fatal(sim.Stats())
-	}
-	assertPending(t, d.b, btcRisk, "0", "0")
-	lifecycleResidual(t, d, req)
-	lifecycleStock(t, d, "1.88", "199991.992")
 	closed := check("CLOSED", "0", "0", "0")
 	current := run.get(t, review).(ops.ReviewCase)
 	if current.ExternalID != external || current.ClientID != report.ClientID() || current.Pair != order.Pair ||
-		current.State != "CANCELLED" || current.Venue != "alpha" || current.Account != "demo" || current.Side != "BUY" ||
-		current.Requested != "0.2" || current.Held != "0" || current.Released != "0.12" || current.Confirmed != "0.08" ||
-		len(current.Fills) != 1 || current.Fills[0].Proof != approve.Proof || current.Fills[0].FillID != fill.TradeID ||
+		current.State != state || current.Venue != "alpha" || current.Account != "demo" || current.Side != "BUY" ||
+		current.Requested != "0.2" || current.Held != "0" || current.Released != released || current.Confirmed != confirmed ||
+		len(current.Fills) != len(final.Fills) || current.Fills[0].Proof != approve.Proof || current.Fills[0].FillID != fill.TradeID ||
 		current.Fills[0].Quantity != "0.08" || current.Fills[0].Price != "100" {
 		t.Fatal("terminal review lost the confirmed fill")
 	}
-	verifyLinks := lifecycleLinks(t, d, accounts, order, closed, fill, collect, deliver)
-	for _, ref := range []string{external, fill.TradeID, received.Journal.ID, paid.Journal.ID} {
+	refs := []string{external, fill.TradeID, received.Journal.ID, paid.Journal.ID}
+	if terminal == venue.Filled {
+		tail := current.Fills[1]
+		if tail.FillID != final.Fills[1].TradeID || tail.Proof != final.Reference || tail.Quantity != "0.12" || tail.Price != "100" {
+			t.Fatal("late fill is missing or attributed to the first proof")
+		}
+		refs = append(refs, tail.FillID)
+	}
+	verifyLinks := lifecycleLinks(t, d, accounts, order, closed, final.Fills, collect, deliver)
+	for _, ref := range refs {
 		tr := trace(ref)
 		if tr.ObligationID != obligation || len(tr.Legs[0].External) != 1 {
 			t.Fatal("incomplete statement of customer, venue and settlement facts")
@@ -443,13 +487,16 @@ func TestLifecycleFundsAndHedge(t *testing.T) {
 			t.Fatal("trace lost the confirmed venue fill")
 		}
 	}
-	lifecycleBooks(t, d, accounts, order, closed, report)
+	lifecycleBooks(t, d, accounts, order, closed, final)
+	if terminal == venue.Filled {
+		lifecycleReconcile(t, d, run, order, closed, cuts, report, final)
+	}
 }
 
 // Derive the public identifiers from the underlying facts, independently
 // of the trace query. The receipt journal and its allocation are distinct
 // entries which both point back to the same original cash voucher.
-func lifecycleLinks(t *testing.T, d *database, accounts postgres.ClientAccounts, order orders.Receipt, closed ops.Obligation, fill venue.Fill, collect, deliver ops.Allocation) func(ops.Trace) {
+func lifecycleLinks(t *testing.T, d *database, accounts postgres.ClientAccounts, order orders.Receipt, closed ops.Obligation, fills []venue.Fill, collect, deliver ops.Allocation) func(ops.Trace) {
 	t.Helper()
 	if closed.AllocationOnly || closed.NextCursor != "" || len(closed.Sources) != 2 || len(closed.Allocations) != 2 {
 		t.Fatal("incomplete settlement history")
@@ -475,30 +522,36 @@ func lifecycleLinks(t *testing.T, d *database, accounts postgres.ClientAccounts,
 	}
 	collected := assignment(collect, "RECEIVE", "IN", "USDT")
 	delivered := assignment(deliver, "DELIVER", "OUT", "BTC")
-	var trade, execution, voucher string
+	var trade string
 	requireOK(t, d.b.QueryRow(t.Context(), `SELECT 'J-'||journal_id FROM obligations
  WHERE entity_id='issuer' AND 'S-'||id=$1 AND 'O'||trade_id=$2`, closed.ID, order.OrderID).Scan(&trade))
-	requireOK(t, d.b.QueryRow(t.Context(), `SELECT 'J-'||p.journal_id,'V-'||f.id
- FROM venue_fills f JOIN position_events p ON (p.entity_id,p.venue_fill_id)=(f.entity_id,f.id)
- WHERE f.entity_id='issuer' AND f.venue=$1 AND f.venue_account=$2 AND f.pair=$3 AND f.trade_id=$4`,
-		fill.Key.Venue, fill.Key.Account, fill.Key.Pair, fill.TradeID).Scan(&execution, &voucher))
 	cashIn := "J-" + strings.TrimPrefix(collect.Journal, "J-CASH-")
 	cashOut := "J-" + strings.TrimPrefix(deliver.Journal, "J-CASH-")
 	want := []ops.Entry{
 		{ID: trade, Source: order.OrderID, Asset: "USDT", Amount: "20.05", Debit: accounts.Settlement, Credit: "desk"},
 		{ID: trade + "-3", Source: order.OrderID, Asset: "BTC", Amount: "0.2", Debit: "desk", Credit: accounts.Settlement},
-		{ID: execution, Source: fill.TradeID, Asset: "BTC", Amount: "0.08", Debit: "inventory", Credit: "desk"},
-		{ID: execution + "-3", Source: fill.TradeID, Asset: "USDT", Amount: "8", Debit: "desk", Credit: "inventory"},
-		{ID: execution + "-5", Source: fill.TradeID, Asset: "USDT", Amount: "0.008", Debit: "expense", Credit: "inventory"},
 		{ID: cashIn, Source: collect.Journal, Asset: "USDT", Amount: "20.05", Debit: "inventory", Credit: accounts.Unallocated},
 		{ID: collected, Source: collect.Journal, Asset: "USDT", Amount: "20.05", Debit: accounts.Unallocated, Credit: accounts.Settlement},
 		{ID: cashOut, Source: deliver.Journal, Asset: "BTC", Amount: "0.2", Debit: accounts.Unallocated, Credit: "inventory"},
 		{ID: delivered, Source: deliver.Journal, Asset: "BTC", Amount: "0.2", Debit: accounts.Settlement, Credit: accounts.Unallocated},
 	}
 	proofs := []ops.Voucher{
-		{ID: voucher, Source: fill.TradeID, Asset: "BTC", Amount: "0.08"},
 		{ID: collect.Journal, Source: closed.ID, Asset: "USDT", Amount: "20.05"},
 		{ID: deliver.Journal, Source: closed.ID, Asset: "BTC", Amount: "0.2"},
+	}
+	for _, fill := range fills {
+		var execution, voucher string
+		requireOK(t, d.b.QueryRow(t.Context(), `SELECT 'J-'||p.journal_id,'V-'||f.id
+ FROM venue_fills f JOIN position_events p ON (p.entity_id,p.venue_fill_id)=(f.entity_id,f.id)
+ WHERE f.entity_id='issuer' AND f.venue=$1 AND f.venue_account=$2 AND f.pair=$3 AND f.trade_id=$4`,
+			fill.Key.Venue, fill.Key.Account, fill.Key.Pair, fill.TradeID).Scan(&execution, &voucher))
+		principal, err := fill.Quantity.Mul(fill.Price)
+		requireOK(t, err)
+		want = append(want,
+			ops.Entry{ID: execution, Source: fill.TradeID, Asset: "BTC", Amount: fill.Quantity.String(), Debit: "inventory", Credit: "desk"},
+			ops.Entry{ID: execution + "-3", Source: fill.TradeID, Asset: "USDT", Amount: principal.String(), Debit: "desk", Credit: "inventory"},
+			ops.Entry{ID: execution + "-5", Source: fill.TradeID, Asset: "USDT", Amount: fill.Fee.String(), Debit: "expense", Credit: "inventory"})
+		proofs = append(proofs, ops.Voucher{ID: voucher, Source: fill.TradeID, Asset: "BTC", Amount: fill.Quantity.String()})
 	}
 	return func(tr ops.Trace) {
 		t.Helper()
@@ -520,9 +573,19 @@ func lifecycleLinks(t *testing.T, d *database, accounts postgres.ClientAccounts,
 
 func lifecycleBooks(t *testing.T, d *database, accounts postgres.ClientAccounts, order orders.Receipt, closed ops.Obligation, report hedge.Report) {
 	t.Helper()
-	// Follow immutable identifiers from this receipt through the two risk
-	// events. A common account, symbol or timestamp cannot identify a trade.
-	expect(t, d.b, `(SELECT count(*)=1 FROM order_receipts r
+	// Each execution joins the original customer order, hold, plan, venue
+	// order, fee and risk event. Sharing a pair and a timestamp is insufficient.
+	full := report.Evidence.State == venue.Filled
+	type match struct{ proof, quantity, fee string }
+	rows := []match{{"life-proof", "0.08", "0.008"}}
+	if full {
+		rows = append(rows, match{"lookup-final", "0.12", "0.012"})
+	}
+	if len(rows) != len(report.Fills) {
+		t.Fatal("unexpected number of matches")
+	}
+	for i, row := range rows {
+		expect(t, d.b, `(SELECT count(*)=1 FROM order_receipts r
  JOIN customer_trades c ON (c.entity_id,c.id)=(r.entity_id,r.trade_id)
  JOIN obligations o ON (o.entity_id,o.trade_id)=(r.entity_id,r.trade_id)
  JOIN budget_decisions b ON (b.entity_id,b.id,b.hold_id)=(o.entity_id,o.decision_id,o.hold_id)
@@ -533,28 +596,33 @@ func lifecycleBooks(t *testing.T, d *database, accounts postgres.ClientAccounts,
  JOIN venue_orders v ON (v.entity_id,v.plan_id)=(p.entity_id,p.id)
  JOIN venue_fills f ON (f.entity_id,f.order_id)=(v.entity_id,v.id)
  JOIN hedge_fill_costs fee ON (fee.entity_id,fee.fill_id)=(f.entity_id,f.id)
+ JOIN hedge_reports a ON (a.entity_id,a.order_id)=(v.entity_id,v.id) AND a.outcome='APPLIED'
+    AND a.evidence_ref=$10 AND a.remote_id=v.external_id
+    AND a.booked=CASE WHEN $13::integer=2 THEN 0.08 ELSE 0.2 END
  JOIN risk_legs h ON (h.entity_id,h.event_id)=(f.entity_id,fee.risk_event_id)
  WHERE r.entity_id='issuer' AND r.institution_id='client' AND r.subject_id='client'
  AND 'O'||c.id=$1 AND c.client_order_id=$2 AND r.quote_id=$3 AND 'F'||r.fill_id=$4
  AND o.client_order_id=c.client_order_id AND 'S-'||o.id=$5 AND 'U-'||b.hold_id=$6
  AND b.notional=20.05 AND dl.consumed=20.05 AND l.quantity=-0.2 AND l.revision=1
  AND v.client_order_id=$7 AND v.external_id=$8 AND v.venue='alpha' AND v.venue_account='demo'
- AND v.state='CANCELED' AND v.in_flight=0 AND v.quantity=0.2 AND v.filled=0.08
- AND f.trade_id=$9 AND f.price=100 AND f.quantity=0.08 AND fee.asset='USDT' AND fee.fee=0.008
- AND h.instrument=l.instrument AND h.revision=2 AND h.quantity=0.08)`,
-		order.OrderID, order.ClientOrderID, order.QuoteID, order.FillID, closed.ID, closed.UsageID,
-		report.ClientID(), report.Evidence.OrderID, report.Fills[0].TradeID)
+ AND v.state=CASE WHEN $14::boolean THEN 'FILLED' ELSE 'CANCELED' END AND v.in_flight=0 AND v.quantity=0.2
+ AND v.filled=CASE WHEN $14 THEN 0.2 ELSE 0.08 END
+ AND f.trade_id=$9 AND f.price=100 AND f.quantity=$11::text::numeric AND fee.asset='USDT' AND fee.fee=$12::text::numeric
+ AND h.instrument=l.instrument AND h.revision=$13 AND h.quantity=f.quantity)`,
+			order.OrderID, order.ClientOrderID, order.QuoteID, order.FillID, closed.ID, closed.UsageID,
+			report.ClientID(), report.Evidence.OrderID, report.Fills[i].TradeID, row.proof, row.quantity, row.fee, i+2, full)
+	}
 	expect(t, d.b, `(SELECT count(*)=1 FROM order_receipts) AND (SELECT count(*)=1 FROM budget_decisions)
- AND (SELECT count(*)=1 FROM hedge_plans) AND (SELECT count(*)=1 FROM venue_orders) AND (SELECT count(*)=1 FROM venue_fills)
+ AND (SELECT count(*)=1 FROM hedge_plans) AND (SELECT count(*)=1 FROM venue_orders) AND (SELECT count(*)=1+$1::boolean::integer FROM venue_fills)
  AND (SELECT count(*)=5 FROM ops_commands WHERE actor='finance')
- AND (SELECT held=0 AND spent=8.008 FROM hedge_holds)
+ AND (SELECT held=0 AND spent=CASE WHEN $1 THEN 20.02 ELSE 8.008 END FROM hedge_holds)
  AND (SELECT count(*)=2 FROM ops_movements) AND NOT EXISTS(SELECT FROM ops_movement_reversals)
  AND (SELECT count(*)=2 AND count(*) FILTER (WHERE action='RECEIVE' AND effect='HOLD' AND delta=20.05)=1
     AND count(*) FILTER (WHERE action='DELIVER' AND effect='RELEASE' AND delta=0.2)=1 FROM settlement_actions)
  AND (SELECT count(*)=4 AND bool_and(balance=0) FROM ledger_accounts WHERE category='CLIENT')
- AND (SELECT balance=0.008 FROM ledger_accounts WHERE account_key='expense' AND currency='USDT')
- AND (SELECT count(*)=9 FROM journals) AND (SELECT count(*)=24 FROM entries)
- AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY entity_id,currency HAVING sum(balance)<>0)`)
+ AND (SELECT balance=CASE WHEN $1 THEN 0.02 ELSE 0.008 END FROM ledger_accounts WHERE account_key='expense' AND currency='USDT')
+ AND (SELECT count(*)=9+$1::integer FROM journals) AND (SELECT count(*)=24+6*$1::integer FROM entries)
+ AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY entity_id,currency HAVING sum(balance)<>0)`, full)
 	// Compare multisets so a second balanced booking, a fee folded into
 	// principal or a debit on the wrong client subaccount is observable.
 	expect(t, d.b, `NOT EXISTS (
@@ -572,8 +640,16 @@ func lifecycleBooks(t *testing.T, d *database, accounts postgres.ClientAccounts,
    ('DELIVERY',$2,'BTC','D',0.2),('DELIVERY','inventory','BTC','C',0.2),
    ('ALLOCATION',$2,'USDT','D',20.05),('ALLOCATION',$1,'USDT','C',20.05),
    ('ALLOCATION',$1,'BTC','D',0.2),('ALLOCATION',$2,'BTC','C',0.2)
+   UNION ALL SELECT * FROM (VALUES
+   ('VENUE_FILL','inventory','BTC','D',0.12),('VENUE_FILL','desk','BTC','C',0.12),
+   ('VENUE_FILL','desk','USDT','D',12),('VENUE_FILL','inventory','USDT','C',12),
+   ('VENUE_FILL','expense','USDT','D',0.012),('VENUE_FILL','inventory','USDT','C',0.012)
+   ) AS late WHERE $3::boolean
  )
- (TABLE actual EXCEPT ALL TABLE wanted) UNION ALL (TABLE wanted EXCEPT ALL TABLE actual))`, accounts.Settlement, accounts.Unallocated)
+ (TABLE actual EXCEPT ALL TABLE wanted) UNION ALL (TABLE wanted EXCEPT ALL TABLE actual))`, accounts.Settlement, accounts.Unallocated, full)
+	if full {
+		return
+	}
 	check, err := postgres.New(d.b).RebuildRisk(t.Context(), btcRisk)
 	requireOK(t, err)
 	if !check.Matches || check.Rebuilt.Revision != 2 || check.Rebuilt.Net.String() != "-0.12" {
