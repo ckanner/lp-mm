@@ -48,8 +48,18 @@ func (f *Facts) ReadStatement(ctx context.Context, x recon.Statement) (recon.She
 		return recon.Sheet{}, e
 	}
 	s := recon.Sheet{Entity: x.Entity, Source: x.Source, Cursor: x.Cursor, CutUS: r.CutUs}
-	if json.Unmarshal(r.Cells, &s.Rows) != nil || len(s.Rows) == 0 {
+	// An old cursor can still contain a stale snapshot. Only discard row
+	// timestamps after checking every surviving cell, including amendments.
+	var items []recon.Item
+	if json.Unmarshal(r.Cells, &items) != nil || len(items) == 0 {
 		return recon.Sheet{}, ErrInvalid
+	}
+	s.Rows = make([]recon.Datum, len(items))
+	for i, item := range items {
+		if !item.MatchesCut(s.CutUS) {
+			return recon.Sheet{}, recon.ErrCut
+		}
+		s.Rows[i] = item.Datum
 	}
 	return s, nil
 }

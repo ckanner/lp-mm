@@ -320,6 +320,8 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'recon.go', 'f.Notes = append(f.Notes, n)', 'f.Notes = append(f.Notes, n, n)', 'TestReconMatchingAndNotes'),
         ('internal/adapters/postgres', 'statements.go', 'ObservedUs: p.ObservedUS', 'ObservedUs: p.CutUS', 'TestStatementPagesAndAmendments'),
         ('internal/adapters/postgres', 'statements.go', 'CutID: b.CutID, Source: ref.Source', 'CutID: b.CutID + 1, Source: ref.Source', 'TestStatementLateTradeIndependentSource'),
+        ('internal/adapters/postgres', 'statements.go', 'if !item.MatchesCut(s.CutUS)', 'if false', 'TestStatementSnapshotCut'),
+        ('internal/adapters/postgres', 'statements.go', 'if !item.MatchesCut(s.CutUS)', 'if i == 0 && !item.MatchesCut(s.CutUS)', 'TestStatementSnapshotCut'),
         ('internal/adapters/postgres', 'statements.go', 'Cursor: v.PageCursor', 'Cursor: v.Previous', 'TestStatementPagesAndAmendments'),
     ]:
         probe(*case)

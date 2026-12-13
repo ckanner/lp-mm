@@ -19,11 +19,15 @@ func TestStatementTransactions(t *testing.T) {
 	interruptSQL(t, steps, head)
 	x := recon.Batch{Entity: p.Entity, Reference: "run", Actor: "operator", Owner: "finance", CutID: 1, Statements: []recon.Cursor{{Source: p.Source, Cursor: p.Cursor}}}
 	run := func(f *Facts) error { _, e := f.ReconcileStatements(ctx, x); return e }
-	steps = []sqlStep{rowOf("StatementRows", orderUS, asJSON([]recon.Datum{line})),
+	steps = []sqlStep{rowOf("StatementRows", orderUS, asJSON(p.Items)),
 		rowOf("ReadReconCut", p.Entity, p.CutID, "UTC", orderUS, "1:5", asJSON(reconMaterial{Metrics: []recon.Metric{}, Trades: []reconTrade{}})), rowOf("SaveReconRun", int64(3))}
 	runSQL(t, steps, run, nil)
 	interruptSQL(t, steps, run)
 	runSQL(t, []sqlStep{rowOf("StatementRows", orderUS, []byte("[]"))}, run, ErrInvalid)
+	bad := []recon.Item{p.Items[0], {Datum: recon.Datum{Key: recon.Key{Kind: "BALANCE", Asset: "ETH", Reference: "ETH", Field: "AVAILABLE"}, Value: "1"}, EffectiveUS: orderUS - 1}}
+	runSQL(t, []sqlStep{rowOf("StatementRows", orderUS, asJSON(bad))}, run, recon.ErrCut)
+	bad[1].EffectiveUS = 0
+	runSQL(t, []sqlStep{rowOf("StatementRows", orderUS, asJSON(bad))}, run, recon.ErrCut)
 	x.Statements[0].Cursor = ""
 	runSQL(t, nil, run, recon.ErrInvalid)
 	x.Statements = nil
