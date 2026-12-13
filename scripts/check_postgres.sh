@@ -1,8 +1,15 @@
 #!/bin/sh
 # Never use a pre-existing service or user's default PostgreSQL settings.
 set -eu
+# Full run by default. CI uses two explicit parts and checks both receipts.
+if [ "$#" -eq 0 ]; then
+  set -- all
+elif [ "$#" -ne 1 ] || { [ "$1" != odd ] && [ "$1" != even ]; }; then
+  echo 'expected no arguments, odd or even' >&2
+  exit 1
+fi
 cd "$(dirname "$0")/.."
-export GOWORK=off GOFLAGS= GOPRIVATE=github.com/ckanner/lp-mm
+export GOWORK=off GOFLAGS='' GOPRIVATE=github.com/ckanner/lp-mm
 test "$(go env GOVERSION)" = go1.27.5
 : "${LPMM_TEST_DSN:?run inside with_pg19.sh or a disposable CI job}"
 out=backend/artifacts/integration
@@ -56,7 +63,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsAcceptanceTwoSides TestOpsAcceptanceNoTradeReversals TestOpsAcceptanceThreeChecks TestOpsAcceptanceBoardRecheck TestOpsAcceptanceConcurrentConfig \
     TestOpsAcceptanceVenueCorrection TestOpsAcceptancePartialFinance TestOpsAcceptanceCapitalOutReplay \
     TestOpsAcceptanceMissingPayee TestOpsAcceptanceChainHash TestOpsAcceptanceTransferReversal TestOpsAcceptanceConcurrentChainImport TestOpsAcceptanceConcurrentTransferReversal \
-    TestClientOpeningTradeAndAllocation TestClientOpeningReplayAndAuthority TestClientOpeningRollback TestClientOpeningLegacy \
+    TestLifecycleFundsAndHedge TestClientOpeningTradeAndAllocation TestClientOpeningReplayAndAuthority TestClientOpeningRollback TestClientOpeningLegacy \
     TestOpsAllocationArchiveMissingSource TestOpsBatchHistory TestOpsRiskManyFindings TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsTraceLarge TestOpsTraceReference \
     TestOpsTraceFX TestOpsTraceFXNetting TestOpsTraceFXHold TestOpsTraceFXAccount TestOpsTraceFXTerminal TestOpsExternal TestOpsExternalPreview TestOpsReviewLarge TestOpsReviewReceiptTime TestOpsCustomerSnapshot TestOpsUsers TestOpsCashGroups TestOpsAllocationHistory TestOpsAllocationArchive \
     TestOpsFunding TestOpsAllocation TestOpsCashPrecision TestTradeUsesConfiguredPrecision TestDepositFreezePrecision TestOpsCollateral TestTraderRiskFrame TestTraderRiskLateLots TestRiskCurrencyNet TestOpsRiskFX TestOpsRiskFXReview TestOpsRiskFXWarnings TestOpsRiskFXPortfolio \
@@ -105,10 +112,8 @@ PYTHON
   done
 fi
 sh scripts/check_ops.sh
-if ! python3 -B scripts/mutate_postgres.py > "$out/mutations.log" 2>&1; then
+if ! python3 -B -u scripts/pg_parts.py "$1" > "$out/mutations.log" 2>&1; then
   cat "$out/mutations.log" >&2
   exit 1
 fi
 cat "$out/mutations.log"
-python3 -B scripts/probe_budget.py >> "$out/mutations.log"
-tail -2 "$out/mutations.log"
