@@ -424,9 +424,9 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T11 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S04-S07.md | [双币争额](./delivery/S04-S07.md)仅一笔成交，切至预存并跨日仍占 15 USD。[锁后日切](./delivery/T11-T59.md)见 [PR #10](https://github.com/ckanner/lp-mm/pull/10) |
 | T12 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S04-S07.md | [两张独立报价](./delivery/S04-S07.md)核对原号重放与拒单无残留。[PR #16](https://github.com/ckanner/lp-mm/pull/16) 含[收市和库存边界](./delivery/T10-T25.md)。待 A5 |
 | T13 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T20-late.md | [迟到全成](./delivery/T20-late.md)逐笔核对额度与分录。[双腿与锚定尾差](./delivery/L04-L08.md)核对现金、均价与占用。[原规则](./delivery/T09-T13-T35.md)及[交收撤余](./delivery/T13-T60.md)保留。待正式原件 |
-| T14 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-lots.md | [净仓与损益](./delivery/T14-T16.md)含翻向和重建。[迟到成交](./delivery/T61-lots.md)按原开仓时间抵消，旧库需先核批次。B9 待签 |
-| T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/L07.md | [美元双向到线](./delivery/L07.md)复核增险旧报价和阈值变更。[止损](./delivery/T14-T16.md)与[乱序减仓](./delivery/T61-lots.md)另验。待 B12 |
-| T16 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S04-S07.md | [到期](./delivery/S04-S07.md)净仓 0.05 已占 0.02，只补 0.03。另见[跨档](./delivery/T61-band.md)、[抵消](./delivery/T43-auto.md)和[选路](./delivery/T14-T16.md)。外汇待 C2 |
+| T14 | 已复核 | 待评审 | Codex 后端 | docs/delivery/P01-P09.md | [风险联验](./delivery/P01-P09.md)核对双向成交抵消与零写出。[净仓与损益](./delivery/T14-T16.md)含翻向和重建。[迟到成交](./delivery/T61-lots.md)按原开仓时间抵消，旧库需先核批次。B9 待签 |
+| T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/P01-P09.md | [风险联验](./delivery/P01-P09.md)单项 10 降至 5 复报，跨标的争额和重估拒绝旧单。[美元双向到线](./delivery/L07.md)复核增险旧报价和阈值变更。[止损](./delivery/T14-T16.md)与[乱序减仓](./delivery/T61-lots.md)另验。待 B12 |
+| T16 | 已复核 | 待评审 | Codex 后端 | docs/delivery/P01-P09.md | [风险联验](./delivery/P01-P09.md)双向已占 0.08 只补 0.17，再算无新增。[到期](./delivery/S04-S07.md)净仓 0.05 已占 0.02，只补 0.03。另见[跨档](./delivery/T61-band.md)、[抵消](./delivery/T43-auto.md)和[选路](./delivery/T14-T16.md)。外汇待 C2 |
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
 | T18 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T13-T60.md | [收付与核销](./delivery/T13-T60.md)绑定同一履约，已分配款不能直接冲正。[资金并发](./delivery/BG15-contention.md)分别核对白名单、哈希与冲正。待 B6。 |
 | T19 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T20-ack.md | [确认与原号](./delivery/T20-ack.md)复核现货、外汇及单笔冲突。[四方截点](./delivery/T20-cut.md)逐行核对，12 项匹配与差异见[原回放](./delivery/T19-T20.md)。 |
