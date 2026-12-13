@@ -4,10 +4,12 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/simvenue"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
@@ -16,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Only advance the planner's standalone clock read. The original dispatch,
+// Only advance HedgeClock in planning and rechecking. The original dispatch,
 // inventory, book, holds, recovery queue and all writes use the real database.
 type bandClock struct {
 	*pgx.Conn
@@ -250,6 +252,109 @@ func runBandPending(t *testing.T, reconnect func(*testing.T, *database) *pgx.Con
       AND sum(held) FILTER (WHERE asset='BTC')=$3::text::numeric
       AND sum(held) FILTER (WHERE asset='USDT')=$3::text::numeric*99.9*0.001 FROM hedge_holds)`,
 				first.ID, tc.net, total, initial.Trigger, initial.ClientID(), ack.OrderID)
+			dispatchBandExpiry(t, c, req, enable.Writer, initial, expiry, due, unsent)
 		})
 	}
+}
+
+type bandWire struct {
+	route hedge.Route
+	sim   *simvenue.Simulator
+}
+
+func (w bandWire) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence, error) {
+	return w.route.SendOnce(ctx, w.sim, o)
+}
+
+// Exercise the gated dispatcher, independent of the single-account demo loop
+// that conservatively pauses all new work while any probe remains open.
+func dispatchBandExpiry(t *testing.T, c *pgx.Conn, req postgres.HedgeRequest, writer string,
+	initial, expiry hedge.Intent, due time.Time, unsent []hedge.Unsent) {
+	t.Helper()
+	ctx := t.Context()
+	store := postgres.New(c)
+	gate := hedge.NewGate(initial.Entity, "spot-1", writer)
+	requireOK(t, gate.Sync(ctx, store))
+	// The rescan was at due+1us. Replay the locked recheck at due+2us
+	// and use the simulator's own WRITE event, not the claimed timestamp.
+	clock := &bandClock{Conn: c, at: due.Add(2 * time.Microsecond)}
+	cfg := simvenue.Fixture(90)
+	cfg.Venue, cfg.Account, cfg.Start = "alpha", "demo", clock.at
+	// The original order still encumbers 0.02 of the 2 BTC fixture.
+	cfg.BaseBalance, cfg.QuoteBalance = units(t, "1.98"), units(t, "100")
+	cfg.Book.Bids = []venue.Level{{Price: units(t, "99.9"), Quantity: units(t, "1")}}
+	cfg.Book.Asks = []venue.Level{{Price: units(t, "100.1"), Quantity: units(t, "1")}}
+	sim, err := simvenue.New(cfg)
+	requireOK(t, err)
+	route := req.Routes[0]
+	route.Now = func() time.Time { return clock.at }
+	sender := gate.Bind(store.CheckHedgeWrite, func(ctx context.Context, i hedge.Intent) (hedge.Permit, error) {
+		req.Intent = i
+		return postgres.New(clock).AcquireHedge(ctx, req)
+	}, bandWire{route, sim}, route.Now)
+
+	// A stale read of either trigger must fail before transport, including
+	// a second attempt before the new order's result reaches the database.
+	if _, err := sender.Dispatch(ctx, initial); !errors.Is(err, venue.ErrUnavailable) {
+		t.Fatal("stale original position admitted after restart", err)
+	}
+	if len(unsent) == 0 {
+		if _, err := sender.Dispatch(ctx, expiry); !errors.Is(err, venue.ErrUnavailable) ||
+			clock.reads != 0 || sim.Stats() != (simvenue.Stats{}) || sim.LastWrite().Kind != "" {
+			t.Fatal("flat desk attempted another write", err, clock.reads, sim.Stats())
+		}
+		t.Log("S07 flat, no additional sends or writes, original ACK still pending 0.02 BTC")
+		return
+	}
+	reply, err := sender.Dispatch(ctx, unsent[0].Intent)
+	if err != nil {
+		t.Fatal("expiry remainder was not dispatched", err)
+	}
+	if _, err := sender.Dispatch(ctx, expiry); !errors.Is(err, postgres.ErrConflict) {
+		t.Fatal("already claimed expiry plan admitted a second time", err)
+	}
+	write := sim.LastWrite()
+	if clock.reads != 1 || sim.Stats() != (simvenue.Stats{Sends: 1, Writes: 1}) || write.Kind != "WRITE" ||
+		write.Key != reply.Order.Key || write.Key.ClientID != expiry.ClientID() || write.Side != venue.Sell ||
+		write.Quantity != "0.03" || write.Limit != "99.9" || write.At.Before(due) || !write.At.Before(reply.At) ||
+		reply.State != venue.Filled || reply.Filled != units(t, "0.03") {
+		t.Fatal("unexpected expiry write or response", clock.reads, sim.Stats(), write, reply.State, reply.Filled)
+	}
+	remaining, err := store.UnsentHedges(ctx, initial.Entity, 0, 2)
+	requireOK(t, err)
+	if len(remaining) != 0 {
+		t.Fatal("dispatched plan still eligible", remaining)
+	}
+	assertPending(t, c, btcRisk, "0", "0.05")
+	expect(t, c, `(SELECT count(*)=2 FROM hedge_dispatches)
+ AND (SELECT count(*)=4 AND bool_and(held=original AND spent=0) FROM hedge_holds)
+ AND NOT EXISTS (SELECT FROM venue_fills)
+ AND (SELECT d.claimed_us=$2 AND d.claimed_us<=$3 AND $3<d.deadline_us
+       AND o.client_order_id=$4 AND o.state='SENDING' AND o.in_flight=0.03 AND NOT q.closed
+      FROM hedge_dispatches d JOIN venue_orders o ON (o.entity_id,o.id,o.plan_id)=(d.entity_id,d.order_id,d.plan_id)
+      JOIN hedge_recovery_queue q ON (q.entity_id,q.order_id)=(o.entity_id,o.id) WHERE d.plan_id=$1)`,
+		unsent[0].ID, clock.at.UnixMicro(), write.At.UnixMicro(), write.Key.ClientID)
+
+	// A successful write or reply alone must not release either hold.
+	verified, fills, err := route.Recover(ctx, sim, reply.Order)
+	requireOK(t, err)
+	if verified != reply || len(fills) != 1 || fills[0].Price != reply.Order.Limit || fills[0].Fee.Sign() != 0 ||
+		sim.Stats() != (simvenue.Stats{Sends: 1, Writes: 1, Lookups: 1, FillQueries: 1}) {
+		t.Fatal("expiry lookup did not confirm the simulated sale", fills, sim.Stats())
+	}
+	reported(t, c, hedge.Report{Intent: expiry, Channel: hedge.Query, Actor: "receiver",
+		Reference: "expiry-fill", Evidence: verified, Fills: fills}, hedge.Applied)
+	assertPending(t, c, btcRisk, "0", "0.02")
+	riskCheck(t, c, btcRisk, "0.02", "100", "-0.003")
+	expect(t, c, `(SELECT count(*)=1 AND bool_and(quantity=0.03 AND trade_id=$3) FROM venue_fills)
+ AND (SELECT count(*)=2 AND bool_and(
+      (o.client_order_id=$1 AND o.state='SENDING' AND o.in_flight=0.02 AND NOT q.closed)
+      OR (o.client_order_id=$2 AND o.state='FILLED' AND o.filled=0.03 AND q.closed))
+      FROM venue_orders o JOIN hedge_recovery_queue q ON (q.entity_id,q.order_id)=(o.entity_id,o.id))
+ AND (SELECT count(*)=4 AND bool_and(
+      (o.client_order_id=$1 AND h.held=h.original AND h.spent=0)
+      OR (o.client_order_id=$2 AND h.held=0 AND h.spent=CASE WHEN h.asset='BTC' THEN 0.03 ELSE 0 END))
+      AND sum(h.held) FILTER (WHERE h.asset='BTC')=0.02 AND sum(h.held) FILTER (WHERE h.asset='USDT')=0.001998
+      FROM hedge_holds h JOIN venue_orders o USING(entity_id,plan_id))`, initial.ClientID(), expiry.ClientID(), fills[0].TradeID)
+	t.Logf("S07 original due=%s, replay WRITE=%s (+%s), sold 0.03 BTC once, original ACK still pending 0.02", due, write.At, write.At.Sub(due))
 }
