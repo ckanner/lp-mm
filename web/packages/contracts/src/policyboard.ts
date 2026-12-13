@@ -75,7 +75,7 @@ export const domains = {
     "DEPEG_UPPER",
     "HALT",
   ],
-  pairs: ["PAIR_ENABLED"],
+  pairs: ["PAIR_ENABLED", "PAIR_SETUP"],
   venues: ["SOURCE_ENABLED", "SCHEDULE", "FEE_RATE", "FX_FEE", "MARKET_TTL"],
 } as const;
 const ruleRow = object({
@@ -111,7 +111,7 @@ const ruleRow = object({
 });
 export function rule(input: unknown) {
   const row = ruleRow(input);
-  verifyDetail(row.kind, row.value, row.options, row.detail);
+  verifyDetail(row.kind, row.value, row.options, row.detail, row);
   return row;
 }
 export type Rule = ReturnType<typeof rule>;
@@ -172,8 +172,13 @@ const ruleChange = object({
 export function change(input: unknown) {
   const checked = ruleChange(input);
   requireShape(
-    !!checked.detailFingerprint === /^(?:SCHEDULE|QUOTE_TEMPLATE|RATING)-/.test(checked.resourceId),
+    !!checked.detailFingerprint ===
+      /^(?:SCHEDULE|QUOTE_TEMPLATE|RATING|PAIR_SETUP)-/.test(checked.resourceId),
   );
+  if (checked.resourceId.startsWith("PAIR_SETUP-")) {
+    requireShape(/^PAIR_SETUP-[a-f0-9]{24}$/.test(checked.resourceId));
+    requireShape(checked.oldValue === "UNCONFIGURED" && id(checked.value) !== checked.oldValue);
+  }
   return checked;
 }
 export const halt = object(common);

@@ -56,6 +56,16 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestBandOverlapAtExpiry/stop TestBandOverlapAtExpiry/halt TestBandOverlapAtExpiry/flip \
     TestPendingMovementsLifecycle TestPendingMovementsGroups TestPendingMovementsIncomplete TestPendingMovementsPaging TestPendingMovementsChain \
     TestCheckupPreviewFiat TestCheckupPreviewCustomers TestCheckupPreviewBank TestCheckupPreviewRisk \
+    TestPairSetup TestPairSetup/EUR TestPairSetup/JPY TestPairSetup/USD \
+    TestPairSetupApproval TestPairSetupApproval/already-authorized TestPairSetupApproval/five-tiers TestPairSetupApproval/mismatched-anchor \
+    TestPairSetupApproval/missing-client TestPairSetupApproval/missing-leg TestPairSetupApproval/missing-limit TestPairSetupApproval/other-bank \
+    TestPairSetupApproval/other-currency TestPairSetupApproval/repeated-subject TestPairSetupApproval/same-alias TestPairSetupApproval/unverified-account \
+    TestPairSetupApproval/withdrawn TestPairSetupApproval/wrong-fx TestPairSetupAuthority TestPairSetupConcurrent \
+    TestPairSetupConcurrent/independent TestPairSetupConcurrent/retry TestPairSetupDependencies TestPairSetupDependencies/bank \
+    TestPairSetupDependencies/customer TestPairSetupDependencies/direction TestPairSetupDependencies/switch TestPairSetupDependencies/withdrawal \
+    TestPairSetupDependenciesMissing TestPairSetupDependenciesMissing/clearing TestPairSetupDependenciesMissing/client TestPairSetupDependenciesMissing/frozen \
+    TestPairSetupDependenciesMissing/single TestPairSetupDependenciesMissing/trading TestPairSetupExpiry TestPairSetupOtherRules TestPairSetupPriorFacts \
+    TestPairSetupPriorFacts/orphan TestPairSetupPriorFacts/withdrawn TestPairSetupRevocation TestPairSetupRollback \
     TestCapacityDowngrade TestCapacityDowngrade/order TestCapacityDowngrade/rating TestLedgerIncome \
     TestTwoBookChoice TestTwoBookChoice/AB/BUY TestTwoBookChoice/AB/SELL TestTwoBookChoice/BA/BUY TestTwoBookChoice/BA/SELL \
     TestTwoBookChoice/B-first-in-lock-order/BUY TestTwoBookChoice/B-first-in-lock-order/SELL \

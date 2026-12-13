@@ -36,6 +36,14 @@ func TestOperationsBrowserContract(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
+	var setup map[string]json.RawMessage
+	setupRaw, err := os.ReadFile("../../../../web/test/fixtures/pair-setup.json")
+	if err != nil || json.Unmarshal(setupRaw, &setup) != nil {
+		t.Fatal("setup fixtures")
+	}
+	for k, v := range setup {
+		examples["setup."+k] = v
+	}
 	var history map[string]json.RawMessage
 	historyRaw, err := os.ReadFile("../../../../web/test/fixtures/rule-history.json")
 	if err != nil || json.Unmarshal(historyRaw, &history) != nil || len(history) != 4 {
@@ -59,6 +67,10 @@ func TestOperationsBrowserContract(t *testing.T) {
 		delete(examples, k)
 	}
 	models := map[string]any{
+		"setup.change":              &board.Change{},
+		"setup.receipt":             &Receipt{},
+		"setup.page":                &board.Page{Items: &[]board.Rule{}},
+		"setup.history":             &RuleHistory{},
 		"record.SCHEDULE":           &RuleHistory{},
 		"record.RATING":             &RuleHistory{},
 		"record.QUOTE_TEMPLATE":     &RuleHistory{},

@@ -5,6 +5,7 @@ import { useContext, useEffect, useState } from "react";
 import { Interlock } from "./Emergency";
 import { requireCurrent, validProof } from "./Items";
 import { type Desk, ruleSections as sections } from "./navigation";
+import { PairSetup } from "./PairSetup";
 import {
   checkPairs,
   checkRules,
@@ -48,8 +49,17 @@ function scope(row: Rule) {
   );
 }
 export function PolicyBoard({ desk, page }: Props) {
-  const [section, choose] = useState<string>(desk.origin?.ruleSection ?? ""),
-    [id, select] = useState(desk.target),
+  // An installed setup is no longer a candidate. Read the resulting rules,
+  // never a stale detail page for the consumed resource.
+  const installed = desk.pin?.id.startsWith("PAIR_SETUP-");
+  const setupOnly =
+    desk.origin?.via === "guides" &&
+    desk.origin.returnTarget === "FIAT" &&
+    desk.origin.ruleSection === "pairs";
+  const [section, choose] = useState<string>(
+      installed ? "pairs" : (desk.origin?.ruleSection ?? ""),
+    ),
+    [id, select] = useState(installed ? "" : desk.target),
     [epoch, bump] = useState(0);
   const target = desk.origin?.scope;
   const { blocked, minimum } = useContext(Interlock);
@@ -63,7 +73,7 @@ export function PolicyBoard({ desk, page }: Props) {
           <label>
             配置类别
             <select
-              disabled={!!target}
+              disabled={!!target || setupOnly}
               value={section}
               onChange={(e) => {
                 select("");
@@ -88,6 +98,12 @@ export function PolicyBoard({ desk, page }: Props) {
           重新读取
         </button>
       </div>
+      {setupOnly && (
+        <p className="ops-notice" data-warn="true">
+          此处仅核对独立批准的首配组合。建立客户产品和全部主体策略后，法人法币仍关闭。开通须另行授权并核实
+          PAIR-07。
+        </p>
+      )}
       {blocked ? (
         <p role="alert">停发状态待核实，已暂停显示开关、报价和接单状态。</p>
       ) : (
@@ -102,14 +118,28 @@ export function PolicyBoard({ desk, page }: Props) {
               limit={50}
               decode={w.rules}
               check={(data) => {
-                checkRules(data, filter, minimum);
+                checkRules(data, filter, minimum, desk.access);
                 requireCurrent(data.items, desk.pin);
               }}
             >
               {(data) => (
                 <>
                   <Stamp snapshot={data} />
-                  <RuleTable desk={desk} rows={data.items} after={data.asOf} />
+                  {setupOnly && !data.items.some((row) => row.kind === "PAIR_SETUP") ? (
+                    <p className="ops-detail">
+                      本页没有可见的首配组合。请核对后续页面、独立批准、账户及权限。
+                    </p>
+                  ) : (
+                    <RuleTable
+                      desk={desk}
+                      rows={
+                        setupOnly
+                          ? data.items.filter((row) => row.kind === "PAIR_SETUP")
+                          : data.items
+                      }
+                      after={data.asOf}
+                    />
+                  )}
                 </>
               )}
             </Queue>
@@ -205,7 +235,9 @@ function RuleTable({ rows, desk, after }: Rows<Rule> & { after: string }) {
                     id: row.resourceId,
                     limit: "50",
                   }).toString()}
-                  decode={(input) => verifySelected(w.rules(input), row, after, minimum)}
+                  decode={(input) =>
+                    verifySelected(w.rules(input), row, after, minimum, desk.access)
+                  }
                 >
                   {(page) => (
                     <>
@@ -247,6 +279,8 @@ function RuleDetail({ desk, row, asOf }: { desk: Desk; row: Rule; asOf?: string 
     ...current,
   ];
   if (row.positionVersion !== undefined) facts.push(["仓位版本", row.positionVersion]);
+  if (row.kind === "PAIR_SETUP")
+    return <PairSetup desk={desk} row={row} facts={facts} permitted={permitted} />;
   const overview = <Facts values={facts} />;
   return (
     <section className="ops-detail policy-detail" aria-label="配置核对">
@@ -555,6 +589,11 @@ function Located({
               : "未查全锚定汇率、脱锚下界和上界。请联系负责人核对生效的批准版。"}
         </p>
       )}
+      {target.code === "NO_ROUTE" && target.currency && (
+        <p className="ops-notice" data-warn="true">
+          仅列出以 {target.currency} 计价的获批首配组合。请逐项核对客户与币对，首配后法币仍关闭。
+        </p>
+      )}
       {target.code === "STALE_SPEC" && (
         <p className="ops-notice" data-warn="true">
           请联系场所维护人员核实并更新可信规格。以下行情有效期只供核对，调整它无法刷新规格。
@@ -568,6 +607,15 @@ function Located({
       {!state.items.length ? (
         <p className="ops-notice" data-warn="true" role="status">
           未找到与原对象精确匹配的可见记录。请返回核实配置、主体和权限，必要时转人工处理。
+          {target.code === "NO_ROUTE" && target.currency && (
+            <button
+              className="ops-secondary"
+              type="button"
+              onClick={() => desk.open("guides", "FIAT", desk.origin)}
+            >
+              按新开法币向导核对
+            </button>
+          )}
         </p>
       ) : state.page === "activePairs" ? (
         <ActivePairs rows={state.items} desk={desk} asOf={state.asOf} />

@@ -29,6 +29,9 @@
 .history-snapshot .audit-values {
   align-items: stretch;
 }
+.history-snapshot[data-kind="PAIR_SETUP"] .audit-values {
+  grid-template-columns: minmax(0, 1fr);
+}
 .history-snapshot .audit-values > div {
   min-width: 0;
 }

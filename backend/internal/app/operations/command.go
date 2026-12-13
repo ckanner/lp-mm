@@ -148,7 +148,7 @@ func (s Operator) CanWrite(grant string) bool {
 	kind, _, _ := strings.Cut(grant, "-")
 	switch kind {
 	case "CREDIT_LIMIT", "DEPOSIT_LIMIT", "NEAR_LIMIT", "SINGLE_LIMIT", "DAILY_LIMIT", "LONG_LIMIT", "SHORT_LIMIT",
-		"QUANTITY_THRESHOLD", "RATING", "PAIR_BPS", "QUOTE_TEMPLATE", "PAIR_ENABLED", "VENUE_ENABLED":
+		"QUANTITY_THRESHOLD", "RATING", "PAIR_BPS", "QUOTE_TEMPLATE", "PAIR_ENABLED", "VENUE_ENABLED", "PAIR_SETUP":
 		return s.TradingLead
 	}
 	return true

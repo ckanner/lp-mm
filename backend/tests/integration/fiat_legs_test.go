@@ -42,10 +42,15 @@ type fiatSite struct {
 	closeAt time.Time
 }
 
-func newFiatSite(t *testing.T, untilClose time.Duration, currencies ...string) *fiatSite {
+// Prepare the funded and registered execution accounts without preinstalling
+// a fiat product, a subject policy, a fiat switch or a board approval.
+func emptyFiatSite(t *testing.T, untilClose time.Duration, clearing ...string) *fiatSite {
 	t.Helper()
 	ctx := t.Context()
-	d := boardWithClearing(t, "BTC", "USDT", "USD", "EUR", "JPY")
+	if clearing == nil {
+		clearing = []string{"BTC", "USDT", "USD", "EUR", "JPY"}
+	}
+	d := boardWithClearing(t, clearing...)
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 		extendSchema(t, d.database, name)
 	}
@@ -69,29 +74,42 @@ func newFiatSite(t *testing.T, untilClose time.Duration, currencies ...string) *
 	x.addSpot(t)
 	d.scope.BrokerLimits = make(map[market.Source]orders.BrokerLimit)
 	x.closeAt = orderClock(t, d.database).Add(untilClose)
-	for _, ccy := range currencies {
-		k, product := anchorDefinition()
-		k.Pair = "BTC/" + ccy
-		p := d.storedTradingPolicy(t)
-		p.Valuation.From = ccy
-		p.Routes = []orders.Route{{Venue: x.spot.Routes[0].Venue, Account: x.spot.Routes[0].Account, Inventory: "test-stock", Pair: btcRisk.Instrument}}
-		ceiling := "80000"
-		if ccy != "USD" {
-			product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: x.closeAt.Add(-time.Hour).UnixMicro(), End: x.closeAt.UnixMicro()}}}
-			product.FX, p.Valuation.Rate = "EUR/USD", "1.12"
-			if ccy == "JPY" {
-				product.FX, product.AmountScale, p.Valuation.Rate, ceiling = "USD/JPY", 0, "0.006666666666666666", "12000000"
-			}
-			b := x.addBroker(t, product.FX, "fx-"+ccy)
-			x.brokers[ccy] = b
-			p.Routes = append(p.Routes, orders.Route{Venue: b.a.Venue, Pair: b.a.Pair, Account: b.a.Alias, Inventory: b.a.Position})
+	return x
+}
+
+func (x *fiatSite) fiatInputs(t *testing.T, ccy string) (catalog.Key, catalog.Product, orders.Policy) {
+	t.Helper()
+	k, product := anchorDefinition()
+	k.Pair = "BTC/" + ccy
+	p := x.storedTradingPolicy(t)
+	p.Valuation.From = ccy
+	p.Routes = []orders.Route{{Venue: x.spot.Routes[0].Venue, Account: x.spot.Routes[0].Account, Inventory: "test-stock", Pair: btcRisk.Instrument}}
+	ceiling := "80000"
+	if ccy != "USD" {
+		product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: x.closeAt.Add(-time.Hour).UnixMicro(), End: x.closeAt.UnixMicro()}}}
+		product.FX, p.Valuation.Rate = "EUR/USD", "1.12"
+		if ccy == "JPY" {
+			product.FX, product.AmountScale, p.Valuation.Rate, ceiling = "USD/JPY", 0, "0.006666666666666666", "12000000"
 		}
+		b := x.addBroker(t, product.FX, "fx-"+ccy)
+		x.brokers[ccy] = b
+		p.Routes = append(p.Routes, orders.Route{Venue: b.a.Venue, Pair: b.a.Pair, Account: b.a.Alias, Inventory: b.a.Position})
+	}
+	x.approval.Marks = append(x.approval.Marks, board.Mark{Pair: k.Pair, Ceiling: ceiling})
+	return k, product, p
+}
+
+func newFiatSite(t *testing.T, untilClose time.Duration, currencies ...string) *fiatSite {
+	t.Helper()
+	x := emptyFiatSite(t, untilClose)
+	d, ctx := x.boardBench, t.Context()
+	for _, ccy := range currencies {
+		k, product, p := x.fiatInputs(t, ccy)
 		apply(ctx, d.a, instrumentWrite(k, product, 0, "operator")).check(t, nil, false)
 		apply(ctx, d.a, func(ctx context.Context, f *postgres.Facts) (postgres.Result, error) {
 			return f.SetFiat(ctx, "issuer", ccy, true, 0, "operator")
 		}).check(t, nil, false)
 		apply(ctx, d.a, tradingRule(d.scope, k.Pair, p, 0)).check(t, nil, false)
-		d.approval.Marks = append(d.approval.Marks, board.Mark{Pair: k.Pair, Ceiling: ceiling})
 	}
 	requireOK(t, d.importPolicy(t, d.approval))
 	return x

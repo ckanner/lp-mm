@@ -35,6 +35,10 @@ export function matchesRule(target: Target, row: Rule) {
   const priced = !!row.venue && !!row.instrument && !!row.account;
   switch (target.code) {
     case "NO_ROUTE":
+      // An empty simulated market has no customer or leg to follow. Only
+      // approved initial configurations for the quoted fiat can resolve it.
+      if (target.currency)
+        return row.kind === "PAIR_SETUP" && row.pair.endsWith(`/${target.currency}`);
       return row.kind === "PAIR_ENABLED" && customer && !row.subject;
     case "CHANNEL":
       return row.kind === "VENUE_ENABLED" && policy && row.instrument === instrument && priced;
@@ -188,7 +192,7 @@ export async function locate(
     path: "/rules",
     filter,
     decode: w.rules,
-    check: (page) => checkRules(page, filter, minimum),
+    check: (page) => checkRules(page, filter, minimum, access),
     key: (row) => row.resourceId,
     matches: (row) => matchesRule(target, row),
   });
@@ -204,8 +208,9 @@ export function verifySelected(
   row: Rule,
   after: string,
   minimum: string,
+  access?: Access,
 ) {
-  checkRules(page, { section: row.section, id: row.resourceId }, minimum);
+  checkRules(page, { section: row.section, id: row.resourceId }, minimum, access);
   const selected = page.items[0];
   requireShape(page.asOf >= after && !!selected);
   // Both values went through the same strict contract decoder. Compare every field,

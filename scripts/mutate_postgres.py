@@ -192,6 +192,15 @@ def preview_fiat(probe):
     probe("internal/app/checkup", "check.go", 'case "CUSTOMER_LIMIT", "NO_RECIPIENT", "POSITION_BAND",', 'case "POSITION_LIMIT", "CUSTOMER_LIMIT", "NO_RECIPIENT", "POSITION_BAND",', "TestCheckupPreviewRisk")
 
 
+def approved_pair(probe):
+    probe("internal/adapters/postgres", "policy_setup.go", "f.SetFiat(ctx, s.Entity, x.Currency, false, 0, s.Actor)", "f.SetFiat(ctx, s.Entity, x.Currency, true, 0, s.Actor)", "TestPairSetup/USD")
+    probe("internal/gen/db", "policy_board.sql.go", "AND t.institution_id=x.v->>'Party' AND t.pair=x.v->>'Pair'", "AND t.institution_id=x.v->>'Party' AND t.subject_id=x.v->>'Party' AND t.pair=x.v->>'Pair'", "TestPairSetupPriorFacts/orphan")
+    probe("internal/adapters/postgres", "ops.go", "err != nil || !setupGranted(s, stored.setupGrants)", "err != nil && !setupGranted(s, stored.setupGrants)", "TestPairSetupAuthority")
+    probe("internal/adapters/postgres", "policy_apply.go", "SetupUntil: b.setupUntil", "SetupUntil: 0", "TestPairSetupExpiry")
+    probe("internal/adapters/postgres", "policy_setup.go", "usable && c.Accounts && customer.Enabled", "usable && customer.Enabled", "TestPairSetupDependenciesMissing/clearing")
+    probe("internal/adapters/postgres", "policy_setup.go", "if fiat.Enabled {", "if false {", "TestPairSetupDependencies/switch")
+
+
 def customer_to_ledger(probe):
     probe("internal/adapters/postgres", "ops_settlement.go", "Gap: state.Deficit.String()", 'Gap: "0"', "TestCapacityDowngrade/order")
     probe("internal/adapters/postgres", "orders_quote.go", "t.board != g.boardRevision || ", "", "TestCapacityDowngrade/rating")
@@ -655,6 +664,7 @@ def register(probe):
     expiry_matrix(probe)
     pending_payments(probe)
     preview_fiat(probe)
+    approved_pair(probe)
     customer_to_ledger(probe)
     bank_privacy(probe)
     trade_audit(probe)

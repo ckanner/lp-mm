@@ -121,6 +121,31 @@ type Flow = { label: string; steps: readonly string[] };
 // that spec, even when Go shuffles the independent databases between runs.
 const flows = new Map<string, readonly Flow[]>([
   [
+    "pairSetup.spec.ts",
+    [
+      {
+        label: "首配复核",
+        steps: [
+          login,
+          "未配产品时模拟启用，按币种定位获批首配",
+          "逐主体核对价格、路线与关闭中的法币开关",
+          "仅提交一次并按原号核对首配快照",
+          "现状有红项，模拟无红，返回现状仍关闭",
+          logout,
+        ],
+      },
+      {
+        label: "法币禁报",
+        steps: [
+          login,
+          "已开币对正常询价，未开币对不可选",
+          "同一客户双向直询未开币对均无报价",
+          logout,
+        ],
+      },
+    ],
+  ],
+  [
     "journey.spec.ts",
     [
       {
@@ -329,7 +354,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:customer|dealer|platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:customer|dealer|platform|browser|operations|fixture|review|exposure|materials|policy|pairSetup|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.

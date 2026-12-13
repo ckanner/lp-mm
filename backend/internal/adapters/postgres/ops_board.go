@@ -34,6 +34,6 @@ func (f *Facts) writeBoard(ctx context.Context, s ops.Operator, x ops.Command) (
 			return opResult{}, err
 		}
 		a := ops.Audit{Section: v.Section, Kind: p.Action(), ResourceID: v.ResourceID, Currency: v.Currency, Version: v.Version, NewValue: v.NewValue, OldValue: v.OldValue}
-		return opResult{Receipt: ops.Receipt{Audit: &a}, changedUS: v.ChangedUS, history: v.History, party: v.Party, subject: v.Subject, account: v.AccountKey, global: v.Global}, nil
+		return opResult{Receipt: ops.Receipt{Audit: &a}, changedUS: v.ChangedUS, history: v.History, setupGrants: v.SetupGrants, party: v.Party, subject: v.Subject, account: v.AccountKey, global: v.Global}, nil
 	}})
 }

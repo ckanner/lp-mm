@@ -71,6 +71,13 @@ func connectedCertificate(t *testing.T, dir string) tls.Certificate {
 
 func connectedUsers(t *testing.T, d *database, dir string, other ...id.Account) *password.Vault {
 	t.Helper()
+	return connectedUsersWithOperator(t, d, dir, nil, other...)
+}
+
+// A limited operator replaces the default finance profile before enrollment.
+// Do not grant the ordinary console permissions to a scoped approval journey.
+func connectedUsersWithOperator(t *testing.T, d *database, dir string, operator *id.Profile, other ...id.Account) *password.Vault {
+	t.Helper()
 	key := make([]byte, 32)
 	rand.Read(key)
 	vault, e := password.New(key, 4)
@@ -89,7 +96,9 @@ func connectedUsers(t *testing.T, d *database, dir string, other ...id.Account) 
 	}
 	users := map[string]any{}
 	for _, p := range profiles {
-		if p.Surface() == id.Operations {
+		if p.Role == id.Operator && operator != nil {
+			p = *operator
+		} else if p.Surface() == id.Operations {
 			p.Grants = append(p.Grants, "OPS_CONTEXT", "STAFF_READ", "AUDIT_READ", "HEALTH_READ", "REGISTRY_READ", "BENEFICIARY_READ", "CHECKS_READ", "BALANCE_READ", "JOURNAL_READ")
 			if p.Role == id.Operator {
 				p.Grants = append(p.Grants, "STAFF_ADMIN", "RULE_MANAGE", "HALT", "RESUME_RISK", "RESUME_SENDING", ops.ResourceID("issuer", "SHORT_BAND", "", "", "BTC/USDT"), ops.ResourceID("issuer", "SCHEDULE", "", "", "BTC/USDT@alpha@demo"), "HEALTH_DETAIL", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "BANK_REVEAL", "RECIPIENT_MANAGE", "BALANCE_EXPORT", "RECON_BANK", "RECON_VERIFY")

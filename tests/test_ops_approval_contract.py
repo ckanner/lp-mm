@@ -46,6 +46,39 @@ class ApprovedValues(unittest.TestCase):
                         self.check(dict(raw, detailFingerprint=proof), "RuleChange")
                 self.check(dict(raw, detailFingerprint=row["detail"]["fingerprint"]), "RuleChange")
 
+    def test_setup_requires_an_approved_alias_and_a_recorded_snapshot(self):
+        example = json.loads(ops.FIXTURES.with_name("pair-setup.json").read_text())
+        cmd = example["change"]
+        row = example["page"]["items"][0]
+        record = example["history"]
+        for model, item in (("RuleChange", cmd), ("Rule", row), ("RuleHistory", record)):
+            self.check(item, model)
+        for model, item, patches in [
+            ("RuleChange", cmd, [{"oldValue": "0"}, {"value": "bad.id"}, {"value": "UNCONFIGURED"},
+                                  {"detailFingerprint": ""}, {"detailFingerprint": "z" * 64}]),
+            ("Rule", row, [{"options": []}, {"options": row["options"] * 2}, {"options": ["bad.id"]},
+                           {"value": "0"}, {"kind": "PAIR_ENABLED"}, {"section": "venues"}]),
+            ("RuleHistory", record, [
+                {"audit": dict(record["audit"], **patch)} for patch in (
+                    {"oldValue": "0"}, {"newValue": "bad.id"}, {"kind": "RATING"},
+                    {"resourceId": "RATING-" + "1" * 24}, {"section": "parties"},
+                )
+            ]),
+        ]:
+            for patch in patches:
+                with self.subTest(model=model, patch=patch), self.assertRaises(ValueError):
+                    self.check(dict(item, **patch), model)
+        no_proof = dict(cmd)
+        del no_proof["detailFingerprint"]
+        with self.assertRaises(ValueError):
+            self.check(no_proof, "RuleChange")
+        for status in ("LEGACY_UNAVAILABLE", "RECORDED"):
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                self.check(dict(audit=record["audit"], status=status), "RuleHistory")
+        routes = json.loads(ops.TARGET.read_text())["paths"]
+        for route in ("/ops/v1/rules", "/ops/v1/rule-history"):
+            self.assertIn("REGISTRY_READ", routes[route]["get"]["x-required-grant"])
+
     def test_detail_is_strict_and_optional_for_lists(self):
         for kind, page in self.pages.items():
             self.check(page, "RulePage")

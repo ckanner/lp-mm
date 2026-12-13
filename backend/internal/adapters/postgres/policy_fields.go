@@ -41,7 +41,7 @@ func (b *boardFrame) ruleStamp(id string, head int64, stamp boardItemStamp) (str
 }
 
 func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
-	out := []boardField{}
+	out := b.setupFields(s)
 	allowed := b.active() && s.TradingLead && s.CanWrite("RULE_MANAGE")
 	add := func(o boardOriginal, r board.Rule, ptr *string, editable bool) {
 		if r.ResourceID == "" {

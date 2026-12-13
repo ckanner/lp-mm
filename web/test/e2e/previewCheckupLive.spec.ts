@@ -141,6 +141,10 @@ test("BG06 · 模拟未配置的币种，按法币向导核对现状，再回模
     if (request.method() !== "GET") return undefined;
     if (url.pathname === "/ops/v1/catalogue")
       return { json: { ...operations.catalogue, items: [] } };
+    if (url.pathname === "/ops/v1/rules" && url.search === "?section=pairs&limit=50") {
+      calls.push(url.search);
+      return { json: { asOf: sample.asOf, revision: sample.revision, items: [], nextCursor: "" } };
+    }
     if (url.pathname !== "/ops/v1/checkup") return undefined;
     calls.push(url.search);
     if (url.search === now)
@@ -164,8 +168,10 @@ test("BG06 · 模拟未配置的币种，按法币向导核对现状，再回模
   await button("体检结果").press("Enter");
   const mode = page.getByRole("combobox", { name: "体检范围" });
   await mode.press("j");
-  const jump = /前往配置向导，模拟启用 JPY.*币种 JPY/;
+  const jump = /前往客户币对，模拟启用 JPY.*币种 JPY/;
   await button(jump).press("Enter");
+  await expect(page.getByText(/仅列出以 JPY 计价的获批首配组合/)).toBeVisible();
+  await button("按新开法币向导核对").press("Enter");
   await expect(button("新开法币")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("现状体检", { exact: true })).toBeVisible();
   await expect(page.getByText("红项清零")).toBeVisible();
@@ -176,6 +182,6 @@ test("BG06 · 模拟未配置的币种，按法币向导核对现状，再回模
   await button("返回体检结果").press("Enter");
   await expect(button(jump)).toBeFocused();
   await expect(mode).toHaveValue("JPY");
-  expect(calls).toEqual([now, yen, now, now, now, yen]);
+  expect(calls).toEqual([now, yen, "?section=pairs&limit=50", now, now, now, yen]);
   expect(errors).toEqual([]);
 });

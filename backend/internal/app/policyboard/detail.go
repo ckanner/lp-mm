@@ -21,9 +21,10 @@ type RuleDetail struct {
 // An unnamed current ladder is a custom policy, including former five-tier
 // products. Candidates have approved IDs and at most four tiers.
 type Selection struct {
-	Multiplier string `json:"multiplier,omitempty"`
-	Value      string `json:"value"`
-	Tiers      []Tier `json:"tiers,omitempty"`
+	Setup      *SetupDetail `json:"setup,omitempty"`
+	Multiplier string       `json:"multiplier,omitempty"`
+	Value      string       `json:"value"`
+	Tiers      []Tier       `json:"tiers,omitempty"`
 	*Schedule
 }
 

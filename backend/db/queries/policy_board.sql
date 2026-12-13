@@ -5,13 +5,28 @@ SELECT entity_id FROM registry_guards WHERE entity_id=$1 FOR SHARE;
 INSERT INTO quote_guards(entity_id) VALUES ($1)
 ON CONFLICT(entity_id) DO UPDATE SET entity_id=excluded.entity_id RETURNING entity_id;
 
+-- name: LockSetupBudgets :exec
+-- Quote and registry guards are already held. Lock the customer's root
+-- before its direction and the entity's global limit, as in the order gate.
+SELECT h.revision FROM budget_heads h
+WHERE h.entity_id=sqlc.arg(entity) AND EXISTS (
+ SELECT FROM risk_books b JOIN ops_policy_versions p ON p.entity_id=b.entity_id
+  AND p.imported AND p.proof=b.ops_policy->>'Proof'
+ CROSS JOIN LATERAL jsonb_array_elements(p.profile->'PairSetups') x(v)
+ WHERE b.entity_id=h.entity_id AND h.institution_id=x.v->>'Party'
+  AND h.asset IN ('',split_part(x.v->>'Pair','/',1))
+  AND sqlc.arg(resource)::text='PAIR_SETUP-'||left(encode(sha256(convert_to(
+   concat_ws('|',h.entity_id,'PAIR_SETUP',h.institution_id,'',x.v->>'Pair'),'UTF8')),'hex'),24)
+)
+ORDER BY h.institution_id,h.asset<>'' FOR UPDATE OF h;
+
 -- name: SaveBoardPolicy :one
 WITH saved AS (
  INSERT INTO ops_policy_versions(entity_id,revision,actor,proof,imported,profile,payload,changed_us)
  SELECT b.entity_id,sqlc.arg(revision)::bigint,sqlc.arg(actor),sqlc.arg(proof),sqlc.arg(imported),
         sqlc.arg(profile)::jsonb,sqlc.arg(payload),sqlc.arg(changed_us)::bigint FROM risk_books b
  WHERE b.entity_id=sqlc.arg(entity) AND coalesce((b.ops_policy->>'Revision')::bigint,0)=sqlc.arg(expected)::bigint
- AND (sqlc.arg(profile)::jsonb->>'UntilUS')::bigint>(extract(epoch FROM clock_timestamp())*1000000)::bigint
+ AND least((sqlc.arg(profile)::jsonb->>'UntilUS')::bigint,nullif(sqlc.arg(setup_until)::bigint,0))>(extract(epoch FROM clock_timestamp())*1000000)::bigint
  RETURNING entity_id,revision,profile,changed_us
 ), reconsider AS (
  -- The caller already owns this entity's risk book. Limits, route status
@@ -22,7 +37,9 @@ WITH saved AS (
  WHERE p.entity_id=s.entity_id AND p.net<>0
    AND (p.wake_us=0 OR p.wake_us>s.changed_us)
 )
-UPDATE risk_books b SET ops_policy=s.profile FROM saved s WHERE b.entity_id=s.entity_id RETURNING s.revision;
+-- Keep independent templates only in the immutable import. Quote and
+-- hedge readers never deserialize candidate accounts or execution policies.
+UPDATE risk_books b SET ops_policy=s.profile-'PairSetups' FROM saved s WHERE b.entity_id=s.entity_id RETURNING s.revision;
 
 -- name: CaptureResumeCut :one
 WITH cut AS (
@@ -101,6 +118,37 @@ WITH RECURSIVE fiat AS (
   WHERE b.entity_id=e.entity_id AND b.external_id=e.id AND a.registry_active) AS bindings
  FROM registry_externals e LEFT JOIN registry_codes c ON c.entity_id=e.entity_id AND c.kind='VENUE' AND c.code=e.provider
  WHERE e.entity_id=sqlc.arg(entity) AND e.kind<>'BANK'
+), setup_banks AS (
+ SELECT b.external_id AS id,b.account_key AS key,b.currency
+ FROM registry_bindings b JOIN registry_externals e ON e.id=b.external_id AND e.entity_id=b.entity_id
+ JOIN registry_codes c ON c.entity_id=b.entity_id AND c.kind='CHANNEL' AND c.channel_type='BANK' AND c.code=e.provider
+ JOIN registry_codes v ON v.entity_id=b.entity_id AND v.kind='CURRENCY' AND v.code=b.currency
+ JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(b.entity_id,b.account_key,b.currency)
+ WHERE b.entity_id=sqlc.arg(entity) AND e.kind='BANK' AND b.role='BANK' AND a.category='BANK'
+  AND c.active AND v.active AND e.active AND a.registry_active
+), setup_candidates AS (
+ -- Pin the exact imported authority. A later edit of another rule can
+ -- refresh BankCurrencies but must never approve an additional binding.
+ SELECT x.n,x.v AS template,p.profile->'BankCurrencies' @> jsonb_build_array(x.v->>'Currency') AS approved,
+   NOT EXISTS (
+    SELECT FROM jsonb_array_elements(x.v->'Policies') y(pol)
+    CROSS JOIN LATERAL unnest(string_to_array(x.v->>'Pair','/')) u(ccy)
+    WHERE NOT EXISTS(SELECT FROM registry_codes c WHERE c.entity_id=b.entity_id
+      AND c.kind='CURRENCY' AND c.code=u.ccy AND c.active)
+    OR 3<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=b.entity_id
+      AND a.registry_active AND a.currency=u.ccy AND (
+        a.category='CLIENT' AND a.owner_key=x.v->>'Party'
+         AND (a.subaccount='UNALLOCATED' OR a.account_key=y.pol#>>'{Policy,ClientAccount}')
+        OR a.category='TRADING' AND a.owner_key=b.entity_id AND a.account_key=y.pol#>>'{Policy,TradingAccount}'))
+   ) AS accounts
+ FROM risk_books b JOIN ops_policy_versions p ON p.entity_id=b.entity_id AND p.imported
+   AND p.proof=b.ops_policy->>'Proof' AND p.changed_us::text=b.ops_policy->>'ImportedUS'
+ CROSS JOIN LATERAL jsonb_array_elements(p.profile->'PairSetups') WITH ORDINALITY x(v,n)
+ WHERE sqlc.arg(pair_setups)::boolean AND b.entity_id=sqlc.arg(entity)
+   AND NOT EXISTS (SELECT FROM instrument_versions i WHERE i.entity_id=b.entity_id
+     AND i.institution_id=x.v->>'Party' AND i.pair=x.v->>'Pair')
+   AND NOT EXISTS (SELECT FROM trading_policies t WHERE t.entity_id=b.entity_id
+     AND t.institution_id=x.v->>'Party' AND t.pair=x.v->>'Pair')
 ), resource_rows AS (
  SELECT o.*,CASE WHEN sqlc.arg(pair_depth)::boolean AND o.kind='PAIR_BPS' THEN
    4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='CLIENT'
@@ -368,13 +416,10 @@ WITH RECURSIVE fiat AS (
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
  jsonb_build_object('Entity',sqlc.arg(entity)::text,
  'Registered',EXISTS(SELECT FROM registry_codes WHERE entity_id=sqlc.arg(entity) AND kind='ENTITY' AND active),
- 'BankCurrencies',(SELECT jsonb_agg(DISTINCT b.currency ORDER BY b.currency)
-  FROM registry_bindings b JOIN registry_externals e ON e.id=b.external_id AND e.entity_id=b.entity_id
-  JOIN registry_codes c ON c.entity_id=b.entity_id AND c.kind='CHANNEL' AND c.channel_type='BANK' AND c.code=e.provider
-  JOIN registry_codes v ON v.entity_id=b.entity_id AND v.kind='CURRENCY' AND v.code=b.currency
-  JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(b.entity_id,b.account_key,b.currency)
-  WHERE b.entity_id=sqlc.arg(entity) AND e.kind='BANK' AND b.role='BANK' AND a.category='BANK'
-   AND c.active AND v.active AND e.active AND a.registry_active),
+ 'BankCurrencies',(SELECT jsonb_agg(DISTINCT currency ORDER BY currency) FROM setup_banks),
+ 'Banks',CASE WHEN sqlc.arg(pair_setups)::boolean THEN (SELECT jsonb_agg(to_jsonb(s)) FROM setup_banks s) END,
+ 'Candidates',CASE WHEN sqlc.arg(pair_setups)::boolean THEN
+   (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.n) FROM setup_candidates s) END,
  -- The rules projection uses independently checked origin rows. Do not
  -- decode a stale or malformed historical Changes hint into the live DTO.
  'Profile',(SELECT CASE WHEN sqlc.arg(rule_stamps)::boolean THEN ops_policy-'Changes' ELSE ops_policy END

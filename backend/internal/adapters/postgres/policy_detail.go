@@ -26,6 +26,12 @@ func (f *boardField) describe(entity string) error {
 	var err error
 	revision := f.original.Version
 	switch f.Kind {
+	case setupKind:
+		g := f.original.setup
+		selections = []board.Selection{{Value: f.Value}}
+		for _, candidate := range g.Offers {
+			selections = append(selections, candidate.detail(g.Fiat))
+		}
 	case "RATING":
 		selections, err = f.ratingSelections()
 	case "QUOTE_TEMPLATE":
@@ -42,7 +48,13 @@ func (f *boardField) describe(entity string) error {
 	if err != nil {
 		return err
 	}
-	raw, _ := json.Marshal([]any{entity, f.ResourceID, f.Version, revision, selections})
+	parts := []any{entity, f.ResourceID, f.Version, revision, selections}
+	if f.original.setup != nil {
+		// The executable bindings are intentionally absent from the public
+		// selection but must remain part of the reviewed fingerprint.
+		parts = append(parts, f.original.setup)
+	}
+	raw, _ := json.Marshal(parts)
 	sum := sha256.Sum256(raw)
 	f.Detail = &board.RuleDetail{Fingerprint: hex.EncodeToString(sum[:]), Current: selections[0], Options: selections[1:]}
 	// A locked write deliberately omits historical attribution. Use the

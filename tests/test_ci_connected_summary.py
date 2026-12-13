@@ -12,6 +12,7 @@ def sample(order):
     for test in order:
         rows.append(f"=== RUN   {test}")
         source = {
+            "TestConnectedPairSetup": "connected_pair_setup_test.go",
             "TestConnectedCustomer": "connected_customer_test.go",
             "TestConnectedDealer": "connected_dealer_test.go",
             "TestConnectedDesk": "connected_test.go",
@@ -19,6 +20,7 @@ def sample(order):
             "TestConnectedFXRecon": "connected_fx_recon_test.go",
         }[test]
         roles = {
+            "TestConnectedPairSetup": ["首配复核", "法币禁报"],
             "TestConnectedCustomer": ["客户连续成交与会话恢复"],
             "TestConnectedDealer": ["代客改价", "客户回看", "改价审计", "客户隔离"],
             "TestConnectedDesk": ["客户交易", "客户只读", "运营操作", "内部只读", "交易员"],
@@ -39,7 +41,7 @@ class TestConnectedSummary(unittest.TestCase):
             self.assertEqual(report, {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1,
                                       "investigation": 1, "fxReconciliation": 1, "dealerOrder": 1,
                                       "customerReview": 1, "priceAudit": 1, "partyIsolation": 1, "customerRecovery": 1,
-                                      "releaseApproved": False})
+                                      "pairSetup": 1, "fiatClosed": 1, "releaseApproved": False})
             self.assertNotIn("private", json.dumps(report))
 
     def test_reject_partial_duplicate_skipped_or_failed(self):
@@ -57,14 +59,14 @@ class TestConnectedSummary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summary(damaged)
 
-    def test_extras_cannot_be_hidden_behind_thirteen_successes(self):
+    def test_extras_cannot_be_hidden_behind_fifteen_successes(self):
         valid = sample(list(EXPECTED))
         marker = "=== RUN   TestConnectedDealer\n"
         for state in ("skipped", "failed", "interrupted", "timedOut", "passed"):
             row = f"    connected_dealer_test.go:84: {state} · 代客改价 · 初始化 · 0 ms\n"
             for damaged in (row + valid, valid.replace(marker, marker + row),
                             valid.replace("\nPASS\n", f"\n{row}PASS\n")):
-                self.assertEqual(damaged.count("注销、清理与跨站检查"), 13)
+                self.assertEqual(damaged.count("注销、清理与跨站检查"), 15)
                 with self.assertRaises(ValueError):
                     summary(damaged)
         swapped = valid.replace("运营操作", "占位").replace("内部只读", "运营操作").replace("占位", "内部只读")
@@ -93,7 +95,7 @@ class TestConnectedSummary(unittest.TestCase):
 
     def test_must_prove_one_distinct_fx_journey(self):
         valid = sample(list(EXPECTED))
-        self.assertEqual(valid.count("passed · "), 13)
+        self.assertEqual(valid.count("passed · "), 15)
         self.assertEqual(valid.count("passed · 外汇对账 · "), 1)
         for damaged in (
             sample([test for test in EXPECTED if test != "TestConnectedFXRecon"]),
@@ -105,6 +107,20 @@ class TestConnectedSummary(unittest.TestCase):
             valid.replace("外汇对账 · 注销、清理与跨站检查", "外汇对账 · 尚未退出"),
             valid.replace("passed · 外汇对账", "failed · 外汇对账"),
             valid.replace("passed · 外汇对账", "skipped · 外汇对账"),
+        ):
+            with self.assertRaises(ValueError):
+                summary(damaged)
+
+    def test_setup_and_customer_must_run_in_order_on_their_own_database(self):
+        valid = sample(list(EXPECTED))
+        pair = "TestConnectedPairSetup"
+        for damaged in (
+            sample([name for name in EXPECTED if name != pair]), sample([*EXPECTED, pair]),
+            valid.replace("connected_pair_setup_test.go", "connected_test.go"),
+            valid.replace("首配复核", "占位").replace("法币禁报", "首配复核").replace("占位", "法币禁报"),
+            valid.replace("首配复核", "运营操作"), valid.replace("法币禁报", "客户交易"),
+            re.sub(r".*首配复核.*\n", "", valid), re.sub(r".*法币禁报.*\n", "", valid),
+            valid.replace("passed · 法币禁报", "skipped · 法币禁报"),
         ):
             with self.assertRaises(ValueError):
                 summary(damaged)

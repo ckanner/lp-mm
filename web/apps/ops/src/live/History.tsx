@@ -11,6 +11,7 @@ import "./history.css";
 
 type Entry = ReturnType<typeof auditLog>["items"][number];
 export const historyNames = {
+  PAIR_SETUP: "法币币对首配",
   SCHEDULE: "场所时段",
   QUOTE_TEMPLATE: "报价阶梯",
   RATING: "客户评级",
@@ -76,15 +77,19 @@ function Snapshot({ record, entity }: { record: RuleHistory; entity: string }) {
           ["标的", detail.instrument],
         ]
       : [["客户", detail.party]];
-  if (detail.pair) scope.push(["主体", detail.subject], ["币对", detail.pair]);
+  if (detail.subject) scope.push(["主体", detail.subject]);
+  if (detail.pair) scope.push(["币对", detail.pair]);
   scope.push(
     ["生效时间", clock.at(record.audit.effectiveAt)],
     ["配置版本", `${detail.boardBefore} → ${detail.boardAfter}`],
   );
   if (detail.sourceAfter)
-    scope.push(["来源版本", `${detail.sourceBefore} → ${detail.sourceAfter}`]);
+    scope.push([
+      detail.kind === "PAIR_SETUP" ? "产品与主体策略版本" : "来源版本",
+      `${detail.sourceBefore} → ${detail.sourceAfter}`,
+    ]);
   return (
-    <section aria-label="变更时参数" className="history-snapshot">
+    <section aria-label="变更时参数" className="history-snapshot" data-kind={detail.kind}>
       <div className="ops-heading">
         <h3>{historyNames[detail.kind]} · 变更时参数</h3>
         <span>历史快照</span>
@@ -92,7 +97,9 @@ function Snapshot({ record, entity }: { record: RuleHistory; entity: string }) {
       <Facts values={scope} />
       <div className="live-columns audit-values">
         <div>
-          <strong>改前 · {detail.current.value || "自定义阶梯"}</strong>
+          <strong>
+            改前 · {detail.kind === "PAIR_SETUP" ? "未配置" : detail.current.value || "自定义阶梯"}
+          </strong>
           <Facts values={selectionFacts("改前", detail.current, clock, detail.pair)} />
         </div>
         <div>
@@ -123,13 +130,18 @@ export function History({
     kind &&
     row.result === "SUCCESS" &&
     authorized(access, "AUDIT_READ") &&
-    authorized(access, "CONFIG_READ");
+    authorized(access, "CONFIG_READ") &&
+    (kind !== "PAIR_SETUP" || authorized(access, "REGISTRY_READ"));
   return (
     <>
       <div className="live-columns audit-values">
         <div>
           改前
-          <strong>{row.oldValue || (kind === "QUOTE_TEMPLATE" ? "自定义阶梯" : "未设置")}</strong>
+          <strong>
+            {kind === "PAIR_SETUP" && row.oldValue === "UNCONFIGURED"
+              ? "未配置"
+              : row.oldValue || (kind === "QUOTE_TEMPLATE" ? "自定义阶梯" : "未设置")}
+          </strong>
         </div>
         <div>
           改后<strong>{row.newValue || "未设置"}</strong>
