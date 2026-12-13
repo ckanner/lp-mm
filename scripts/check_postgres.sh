@@ -1,6 +1,13 @@
 #!/bin/sh
 # Never use a pre-existing service or user's default PostgreSQL settings.
 set -eu
+# Full run by default. CI uses two explicit parts and checks both receipts.
+if [ "$#" -eq 0 ]; then
+  set -- all
+elif [ "$#" -ne 1 ] || { [ "$1" != odd ] && [ "$1" != even ]; }; then
+  echo 'expected no arguments, odd or even' >&2
+  exit 1
+fi
 cd "$(dirname "$0")/.."
 export GOWORK=off GOFLAGS='' GOPRIVATE=github.com/ckanner/lp-mm
 test "$(go env GOVERSION)" = go1.27.5
@@ -110,7 +117,7 @@ PYTHON
   done
 fi
 sh scripts/check_ops.sh
-if ! (python3 -B -u scripts/mutate_postgres.py && python3 -B -u scripts/probe_budget.py) > "$out/mutations.log" 2>&1; then
+if ! python3 -B -u scripts/pg_parts.py "$1" > "$out/mutations.log" 2>&1; then
   cat "$out/mutations.log" >&2
   exit 1
 fi
