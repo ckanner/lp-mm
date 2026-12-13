@@ -32,8 +32,14 @@ type Config struct {
 	Venue, Account            string
 	Book                      venue.Book
 	BaseBalance, QuoteBalance amount.Decimal
-	Mode                      Mode
-	EmptyLookups              int // Hide a received order from this many initial queries.
+	// FillStep optionally binds orders, depth and partial fills to the
+	// same lot size. Zero preserves arbitrary-precision replay fixtures.
+	FillStep     amount.Decimal
+	Mode         Mode
+	EmptyLookups int // Hide a received order from this many initial queries.
+	// Now opts into a continuous local venue. Use time.Now for wall time or
+	// nil for replay. Called under the venue lock, it must not reenter.
+	Now func() time.Time
 }
 
 // Fixture returns a fresh, zero-fee BTC/USDT book with two levels per side.
@@ -89,12 +95,15 @@ type Simulator struct {
 }
 
 func New(cfg Config) (*Simulator, error) {
+	if cfg.Now != nil {
+		cfg.Start = cfg.Start.UTC().Truncate(time.Microsecond)
+	}
 	base, quote, ok := strings.Cut(cfg.Book.Pair, "/")
 	bids, asks := cfg.Book.Bids, cfg.Book.Asks
 	validPair := ok && base != "" && quote != "" && base != quote && !strings.Contains(quote, "/")
 	if !validPair || cfg.Account == "" || cfg.Venue == "" || cfg.Start.IsZero() ||
 		cfg.Mode > LostReply || cfg.EmptyLookups < 0 || !valid(cfg.BaseBalance) || !valid(cfg.QuoteBalance) ||
-		!levels(bids, -1) || !levels(asks, 1) || bids[0].Price.Cmp(asks[0].Price) >= 0 {
+		!valid(cfg.FillStep) || !levels(bids, -1, cfg.FillStep) || !levels(asks, 1, cfg.FillStep) || bids[0].Price.Cmp(asks[0].Price) >= 0 {
 		return nil, venue.ErrInvalid
 	}
 	cfg.Book.Bids, cfg.Book.Asks = slices.Clone(bids), slices.Clone(asks)
@@ -104,7 +113,7 @@ func New(cfg Config) (*Simulator, error) {
 		base:  venue.Balance{Asset: base, Available: cfg.BaseBalance},
 		quote: venue.Balance{Asset: quote, Available: cfg.QuoteBalance},
 	}
-	s.snapshot("BOOK")
+	s.cfg.Book.At = s.snapshot("BOOK")
 	return s, nil
 }
 
@@ -113,12 +122,20 @@ func valid(x amount.Decimal) bool {
 	return err == nil
 }
 
-func levels(rows []venue.Level, direction int) bool {
+func onGrid(q, step amount.Decimal) bool {
+	if step.Sign() == 0 {
+		return true
+	}
+	_, err := q.Div(step, 0, amount.Exact)
+	return err == nil
+}
+
+func levels(rows []venue.Level, direction int, step amount.Decimal) bool {
 	if len(rows) == 0 {
 		return false
 	}
 	for i, row := range rows {
-		if row.Price.Sign() <= 0 || row.Quantity.Sign() <= 0 || !valid(row.Price) || !valid(row.Quantity) ||
+		if row.Price.Sign() <= 0 || row.Quantity.Sign() <= 0 || !valid(row.Price) || !valid(row.Quantity) || !onGrid(row.Quantity, step) ||
 			(i > 0 && row.Price.Cmp(rows[i-1].Price) != direction) {
 			return false
 		}
@@ -126,17 +143,36 @@ func levels(rows []venue.Level, direction int) bool {
 	return true
 }
 
+// A live venue samples the clock once per recorded event. Start bounds the
+// first sample. A zero, repeated or regressing sample advances logical time
+// by one microsecond. This orders evidence but does not authorize a write.
+func (s *Simulator) nextTime() time.Time {
+	n := len(s.events)
+	if s.cfg.Now == nil {
+		return s.cfg.Start.Add(time.Duration(n) * time.Millisecond)
+	}
+	floor := s.cfg.Start
+	if n > 0 {
+		floor = s.events[n-1].At.Add(time.Microsecond)
+	}
+	at := s.cfg.Now().UTC().Truncate(time.Microsecond)
+	if at.IsZero() || at.Before(floor) {
+		return floor
+	}
+	return at
+}
+
 func (s *Simulator) emit(e Event) time.Time {
 	e.Seed = s.cfg.Seed
 	e.Sequence = uint64(len(s.events)) + 1
-	e.At = s.cfg.Start.Add(time.Duration(len(s.events)) * time.Millisecond)
+	e.At = s.nextTime()
 	s.events = append(s.events, e)
 	return e.At
 }
 
-func (s *Simulator) snapshot(kind string) {
+func (s *Simulator) snapshot(kind string) time.Time {
 	b := s.cfg.Book
-	s.emit(Event{Kind: kind, Key: venue.Key{Venue: s.cfg.Venue, Account: s.cfg.Account, Pair: b.Pair},
+	return s.emit(Event{Kind: kind, Key: venue.Key{Venue: s.cfg.Venue, Account: s.cfg.Account, Pair: b.Pair},
 		Reason: fmt.Sprintf("session=%d version=%d bids=%v asks=%v", b.Session, b.Version, b.Bids, b.Asks)})
 }
 

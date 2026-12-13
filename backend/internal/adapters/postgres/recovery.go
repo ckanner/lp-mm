@@ -14,6 +14,20 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
+// HasOpenProbes includes unresolved orders even when no query is due.
+func (s *Store) HasOpenProbes(ctx context.Context, entity string) (bool, error) {
+	if !identifier.MatchString(entity) {
+		return false, ErrInvalid
+	}
+	var open bool
+	err := s.WithinFacts(ctx, func(f *Facts) error {
+		var err error
+		open, err = f.q.HasOpenProbes(ctx, entity)
+		return err
+	})
+	return open && err == nil, err
+}
+
 // UnsentHedges pages reserved plans lacking a committed send. The caller
 // must still re-evaluate each plan, or withdraw the never-sent reservation.
 func (s *Store) UnsentHedges(ctx context.Context, entity string, after int64, limit int32) ([]hedge.Unsent, error) {

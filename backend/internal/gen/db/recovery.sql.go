@@ -128,6 +128,20 @@ func (q *Queries) FinishProbe(ctx context.Context, arg FinishProbeParams) (Finis
 	return i, err
 }
 
+const hasOpenProbes = `-- name: HasOpenProbes :one
+SELECT EXISTS (
+  SELECT 1 FROM hedge_recovery_queue q
+  WHERE q.entity_id=$1 AND NOT q.closed
+)
+`
+
+func (q *Queries) HasOpenProbes(ctx context.Context, entityID string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOpenProbes, entityID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const unsentHedges = `-- name: UnsentHedges :many
 SELECT p.id,p.instrument,p.trigger_ref FROM hedge_plans p
 WHERE p.entity_id=$1 AND p.id>$2

@@ -24,7 +24,7 @@ func (s *Simulator) accepts(o venue.Order) bool {
 	k := o.Key
 	return k.Venue == s.cfg.Venue && k.Account == s.cfg.Account && k.Pair == s.cfg.Book.Pair && k.ClientID != "" &&
 		(o.Side == venue.Buy || o.Side == venue.Sell) &&
-		o.Quantity.Sign() > 0 && o.Limit.Sign() > 0 && valid(o.Quantity) && valid(o.Limit)
+		o.Quantity.Sign() > 0 && o.Limit.Sign() > 0 && valid(o.Quantity) && valid(o.Limit) && onGrid(o.Quantity, s.cfg.FillStep)
 }
 
 // SendOnce counts every invocation separately from the simulated wire writes.
@@ -55,6 +55,15 @@ func (s *Simulator) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence
 	target := o.Quantity
 	if s.cfg.Mode == PartialDisconnect {
 		target = exact(target.Mul(exact(amount.Parse("0.4", 1))))
+		// Only the simulator creates a scripted split. Never round an
+		// exchange-reported fill, the order itself or the remaining hold.
+		if step := s.cfg.FillStep; step.Sign() > 0 {
+			lots := exact(target.Div(step, 0, amount.Floor))
+			if lots.Sign() == 0 {
+				return unknown, venue.ErrInvalid
+			}
+			target = exact(lots.Mul(step))
+		}
 	}
 	if !s.fits(o, target) {
 		return unknown, venue.ErrInvalid
@@ -104,6 +113,7 @@ func freeze(wallet *venue.Balance, reserve amount.Decimal) {
 // before a write can consume an order ID or become visible in the trace.
 func (s *Simulator) fits(o venue.Order, target amount.Decimal) bool {
 	preview := Simulator{cfg: s.cfg, base: s.base, quote: s.quote}
+	preview.cfg.Now = nil // A precision check cannot consume the live event clock.
 	wallet, reserve := preview.funding(o, o.Quantity)
 	if !valid(target) || !valid(reserve) {
 		return false

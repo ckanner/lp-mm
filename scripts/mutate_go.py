@@ -155,7 +155,29 @@ def board_book_checks():
     detect("internal/app/checkup", "products.go", "if c.in.InvalidBooks.Rejects", "if false && c.in.InvalidBooks.Rejects", "TestInspectionInvalidBooks")
 
 
+def venue_clock():
+    sim = "internal/adapters/simvenue"
+    detect(sim, "match.go", "target.Div(step, 0, amount.Floor)", "target.Div(step, 0, amount.Ceiling)", "TestPartialWholeLots")
+    detect(sim, "match.go", "if lots.Sign() == 0", "if lots.Sign() < 0", "TestRejectOffGridBeforeWrite")
+    detect(sim, "match.go", " && onGrid(o.Quantity, s.cfg.FillStep)", "", "TestRejectOffGridBeforeWrite")
+    detect(sim, "simulator.go", " || !onGrid(row.Quantity, step)", "", "TestRejectOffGridBeforeWrite")
+    detect(sim, "simulator.go", "!valid(cfg.FillStep) || ", "", "TestRejectOffGridBeforeWrite")
+    simulator = "internal/adapters/simvenue"
+    detect(simulator, "simulator.go", 's.cfg.Book.At = s.snapshot("BOOK")',
+           's.snapshot("BOOK")', "TestLiveClockAcrossOrders")
+    detect(simulator, "simulator.go", "time.Duration(n) * time.Millisecond",
+           "time.Duration(n) * time.Microsecond", "TestReplayClock")
+    detect(simulator, "simulator.go", "if s.cfg.Now == nil {",
+           "if s.cfg.Now == nil || n > 0 {", "TestLiveClockAcrossOrders")
+    detect(simulator, "simulator.go", "s.events[n-1].At.Add(time.Microsecond)",
+           "s.events[n-1].At", "TestLiveClockRollback")
+    detect(simulator, "match.go", "preview.cfg.Now = nil", "", "TestLiveClockAcrossOrders")
+    detect("internal/adapters/postgres", "recovery.go", "return open && err == nil, err",
+           "return open, err", "TestHasOpenProbes")
+
+
 if __name__ == "__main__":
+    venue_clock()
     detect("internal/adapters/httpapi", "desk_reply.go", "Net: b.Net,", "Net: b.Bank,", "TestRiskNetWire")
     detect("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicyRatingReview")
     checkup_anchors()
