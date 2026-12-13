@@ -1,20 +1,54 @@
 import * as wire from "@lpmm/contracts/operations";
 import { batchPattern } from "@lpmm/contracts/reconboard";
 import { validID } from "@lpmm/contracts/session";
-import { Ambiguous, NoReadAccess, type QueryGateway } from "@lpmm/operations/queries";
+import { Ambiguous, NoReadAccess, type QueryGateway, TraceChanged } from "@lpmm/operations/queries";
 import type { Access } from "@lpmm/session/identity";
 import { units } from "@lpmm/ui/Amount";
+import { readTrace } from "./tracePages";
 import { authorized } from "./transactions";
 
 const state = { MATCH: "MATCHED", ALERT: "DIFFERENCE", EMPTY: "UNVERIFIED" } as const;
 
+function visible(access: Access, report: ReturnType<typeof wire.trace>) {
+  const { batch, legs, page } = report;
+  if (batch)
+    wire.requireShape(
+      authorized(access, "RECON_READ") &&
+        batch.entity === access.profile.organization &&
+        batchPattern.test(batch.id) &&
+        (batch.summaryOnly === undefined
+          ? batch.findingCount === String(batch.findings.length)
+          : batch.summaryOnly && !batch.findings.length && !batch.cursors.length),
+    );
+  const external = authorized(access, "EXTERNAL_READ"),
+    cash = authorized(access, "CASH_READ");
+  if (page) {
+    wire.requireShape(external || !page.orderCount);
+    wire.requireShape(cash || !page.entryCount);
+  }
+  if (!external) wire.requireShape(legs.every((leg) => !leg.external.length));
+  if (!cash) wire.requireShape(!report.entries.length);
+  if (!external || !cash)
+    wire.requireShape(
+      report.evidence.every(
+        (voucher) =>
+          (cash && voucher.id.startsWith("J-CASH-")) || (external && voucher.id.startsWith("V-")),
+      ),
+    );
+}
+
 export function monitoring(access: Access): QueryGateway {
-  async function read<T>(path: string, decode: wire.Decoder<T>, signal: AbortSignal) {
-    const { status, body } = await access.request(path, { signal });
+  async function read<T>(path: string, decode: wire.Decoder<T>, signal: AbortSignal, cursor = "") {
+    const { status, body } = await access.request(path, {
+      signal,
+      ...(cursor && { query: new URLSearchParams({ cursor }) }),
+    });
     if (status === 404) return;
     if (status === 403) throw new NoReadAccess();
-    if (status === 409 && wire.read(wire.issue, body).code === "VERSION_CONFLICT")
+    if (status === 409 && wire.read(wire.issue, body).code === "VERSION_CONFLICT") {
+      if (cursor) throw new TraceChanged();
       throw new Ambiguous();
+    }
     wire.requireShape(status === 200);
     return wire.read(decode, body);
   }
@@ -49,30 +83,26 @@ export function monitoring(access: Access): QueryGateway {
     },
     async trace(reference, signal) {
       wire.requireShape(validID(reference));
-      const report = await read(`/traces/${reference}`, wire.trace, signal);
+      const subject = JSON.stringify(access.profile);
+      function active() {
+        signal.throwIfAborted();
+        if (
+          JSON.stringify(access.profile) !== subject ||
+          !(Date.parse(access.profile.expiresAt) > Date.now()) ||
+          !authorized(access, "RISK_READ")
+        )
+          throw new NoReadAccess();
+      }
+      const report = await readTrace(async (cursor) => {
+        active();
+        const part = await read(`/traces/${reference}`, wire.trace, signal, cursor);
+        active();
+        if (part) visible(access, part);
+        return part;
+      });
+      active();
       if (!report) return;
       const { batch, legs } = report;
-      if (batch)
-        wire.requireShape(
-          authorized(access, "RECON_READ") &&
-            batch.entity === access.profile.organization &&
-            batchPattern.test(batch.id) &&
-            (batch.summaryOnly === undefined
-              ? batch.findingCount === String(batch.findings.length)
-              : batch.summaryOnly && !batch.findings.length && !batch.cursors.length),
-        );
-      const external = authorized(access, "EXTERNAL_READ"),
-        cash = authorized(access, "CASH_READ");
-      if (!external) wire.requireShape(legs.every((leg) => !leg.external.length));
-      if (!cash) wire.requireShape(!report.entries.length);
-      if (!external || !cash)
-        wire.requireShape(
-          report.evidence.every(
-            (voucher) =>
-              (cash && voucher.id.startsWith("J-CASH-")) ||
-              (external && voucher.id.startsWith("V-")),
-          ),
-        );
       return {
         ...report,
         legs: legs.map((leg) => ({

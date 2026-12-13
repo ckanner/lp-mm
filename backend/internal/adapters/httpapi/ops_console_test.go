@@ -161,6 +161,14 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(in)
 	}
 	call("GET", "/ops/v1/traces/trade.7", "", 200)
+	token := "T.F1.37." + strings.Repeat("a", 64)
+	call("GET", "/ops/v1/traces/trade.7?cursor="+token, "", 200)
+	if in.Query != (ops.Query{Resource: "traces", ID: "trade.7", Cursor: token}) {
+		t.Fatal("trace cursor or reference was lost")
+	}
+	for _, bad := range []string{"limit=1", "cursor=", "cursor=a&cursor=b", "cursor=x&scope=other"} {
+		call("GET", "/ops/v1/traces/O1?"+bad, "", 400)
+	}
 	const historyPath = "/ops/v1/rule-history?"
 	call("GET", historyPath+"operationId=action&actor=lead&resourceId=field", "", 200)
 	if in.Query != (ops.Query{Resource: "rule-history", ID: "action", Actor: "lead", ResourceID: "field"}) || in.Command != nil {

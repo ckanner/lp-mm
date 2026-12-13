@@ -60,25 +60,42 @@ type Difference struct {
 	Difference *string `json:"difference"`
 	Reason     string  `json:"reason"`
 }
+
+// TracePage indexes the ordered visible facts, not bytes. Each external
+// order contributes one row per fill, or a single row if it has no fills.
+// Journal pairs and vouchers then each contribute one row.
+type TracePage struct {
+	Snapshot      string `json:"snapshot"`
+	Offset        int    `json:"offset"`
+	Take          int    `json:"take"`
+	Total         int    `json:"total"`
+	OrderCount    int    `json:"orderCount"`
+	FillCount     int    `json:"fillCount"`
+	EntryCount    int    `json:"entryCount"`
+	EvidenceCount int    `json:"evidenceCount"`
+	NextCursor    string `json:"nextCursor"`
+}
+
 type Trace struct {
-	OrderID      string    `json:"orderId"`
-	QuoteID      string    `json:"quoteId"`
-	Party        string    `json:"party"`
-	Side         string    `json:"side"`
-	Quantity     string    `json:"quantity"`
-	Price        string    `json:"price"`
-	Amount       string    `json:"amount"`
-	Pair         string    `json:"pair"`
-	FilledAt     string    `json:"filledAt"`
-	ObligationID string    `json:"obligationId"`
-	Revision     string    `json:"revision"`
-	AsOf         string    `json:"asOf"`
-	ServerTime   string    `json:"serverTime"`
-	ExpiresAt    string    `json:"expiresAt"`
-	Legs         []Leg     `json:"legs"`
-	Entries      []Entry   `json:"entries"`
-	Evidence     []Voucher `json:"evidence"`
-	Batch        *Batch    `json:"batch"`
+	Page         *TracePage `json:"page,omitempty"`
+	OrderID      string     `json:"orderId"`
+	QuoteID      string     `json:"quoteId"`
+	Party        string     `json:"party"`
+	Side         string     `json:"side"`
+	Quantity     string     `json:"quantity"`
+	Price        string     `json:"price"`
+	Amount       string     `json:"amount"`
+	Pair         string     `json:"pair"`
+	FilledAt     string     `json:"filledAt"`
+	ObligationID string     `json:"obligationId"`
+	Revision     string     `json:"revision"`
+	AsOf         string     `json:"asOf"`
+	ServerTime   string     `json:"serverTime"`
+	ExpiresAt    string     `json:"expiresAt"`
+	Legs         []Leg      `json:"legs"`
+	Entries      []Entry    `json:"entries"`
+	Evidence     []Voucher  `json:"evidence"`
+	Batch        *Batch     `json:"batch"`
 }
 type Leg struct {
 	ID       string     `json:"id"`

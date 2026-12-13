@@ -6129,6 +6129,36 @@
       },
       "Trace": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "page": {
+            "properties": {
+              "batch": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "cursors": {
+                        "maxItems": 0
+                      },
+                      "findings": {
+                        "maxItems": 0
+                      },
+                      "summaryOnly": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "summaryOnly"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "properties": {
           "amount": {
             "type": "string"
@@ -6182,6 +6212,9 @@
           "orderId": {
             "type": "string"
           },
+          "page": {
+            "$ref": "#/components/schemas/TracePage"
+          },
           "pair": {
             "type": "string"
           },
@@ -6228,6 +6261,68 @@
           "entries",
           "evidence",
           "batch"
+        ],
+        "type": "object"
+      },
+      "TracePage": {
+        "additionalProperties": false,
+        "description": "超长成交链才有。按腿、外单及各单成交顺序，每笔成交占一行，无成交的外单占一行。随后按分录对、凭证各一行。每页携带订单和各腿表头，跨页外单重复表头。offset 从零开始，take 为本页事实数，total 为整链事实数。同一查询编号、操作者、授权版本和完整事实共用一个 snapshot。首页到末页收齐后才可展示。末页 nextCursor 为空。",
+        "properties": {
+          "entryCount": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "evidenceCount": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fillCount": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nextCursor": {
+            "maxLength": 80,
+            "pattern": "^(T\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})?$",
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "orderCount": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "snapshot": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "take": {
+            "maximum": 400,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "total": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot",
+          "offset",
+          "take",
+          "total",
+          "orderCount",
+          "fillCount",
+          "entryCount",
+          "evidenceCount",
+          "nextCursor"
         ],
         "type": "object"
       },
@@ -10306,6 +10401,17 @@
             "required": true,
             "schema": {
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "只接受同一成交链上一页的游标。续页冲突后按原编号从首页重读。",
+              "maxLength": 80,
+              "pattern": "^(T\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})$",
               "type": "string"
             }
           }

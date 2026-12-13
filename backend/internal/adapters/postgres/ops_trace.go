@@ -3,14 +3,15 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	wire "encoding/json/v2"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
-func (f *Facts) opTrace(ctx context.Context, s ops.Operator, id string) (ops.Trace, error) {
-	row, e := f.q.OpsTrace(ctx, db.OpsTraceParams{Entity: s.Entity, Reference: id, ExternalRead: s.Has("EXTERNAL_READ"), CashRead: s.Has("CASH_READ"), ReconRead: s.Has("RECON_READ")})
+func (f *Facts) opTrace(ctx context.Context, s ops.Operator, q ops.Query) (ops.Trace, error) {
+	row, e := f.q.OpsTrace(ctx, db.OpsTraceParams{Entity: s.Entity, Reference: q.ID, ExternalRead: s.Has("EXTERNAL_READ"), CashRead: s.Has("CASH_READ"), ReconRead: s.Has("RECON_READ")})
 	if e != nil {
 		return ops.Trace{}, e
 	}
@@ -31,11 +32,27 @@ func (f *Facts) opTrace(ctx context.Context, s ops.Operator, id string) (ops.Tra
 			return ops.Trace{}, e
 		}
 		t.Batch = &batch
-		if encodedSize(t) > batchMaxBytes {
-			t.Batch.SummaryOnly = true
-			t.Batch.Findings = []ops.Finding{}
-			t.Batch.Cursors = []ops.Cursor{}
-		}
 	}
-	return t, nil
+	return traceDelivery(s, q, t)
+}
+
+func traceDelivery(s ops.Operator, q ops.Query, t ops.Trace) (ops.Trace, error) {
+	original := t
+	if t.Batch != nil && encodedSize(t) > batchMaxBytes {
+		// Keep the original notes and cursors for snapshot validation even
+		// when only the batch summary is visible in this response.
+		t.Batch = &ops.Batch{Summary: original.Batch.Summary, Findings: []ops.Finding{}, Cursors: []ops.Cursor{}}
+		t.Batch.SummaryOnly = true
+	}
+	raw, err := wire.Marshal(t)
+	if err != nil {
+		return ops.Trace{}, ErrInvalid
+	}
+	if len(raw) <= 64<<10 {
+		if q.Cursor != "" {
+			return ops.Trace{}, opError("VERSION_CONFLICT")
+		}
+		return t, nil
+	}
+	return tracePage(t, traceSnapshot(s, q.ID, original), q.Cursor)
 }
