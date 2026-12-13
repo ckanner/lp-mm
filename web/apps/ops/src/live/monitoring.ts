@@ -38,10 +38,19 @@ function visible(access: Access, report: ReturnType<typeof wire.trace>) {
 }
 
 export function monitoring(access: Access): QueryGateway {
-  async function read<T>(path: string, decode: wire.Decoder<T>, signal: AbortSignal, cursor = "") {
+  async function read<T>(
+    path: string,
+    decode: wire.Decoder<T>,
+    signal: AbortSignal,
+    cursor = "",
+    reference?: string,
+  ) {
+    const query = new URLSearchParams();
+    if (reference) query.set("reference", reference);
+    if (cursor) query.set("cursor", cursor);
     const { status, body } = await access.request(path, {
       signal,
-      ...(cursor && { query: new URLSearchParams({ cursor }) }),
+      ...(query.size && { query }),
     });
     if (status === 404) return;
     if (status === 403) throw new NoReadAccess();
@@ -82,20 +91,25 @@ export function monitoring(access: Access): QueryGateway {
       return { ...report, positions };
     },
     async trace(reference, signal) {
-      wire.requireShape(validID(reference));
+      wire.ref(reference);
+      // Only ordinary IDs belong in the path. Keep venue identifiers opaque,
+      // including embedded slashes and dot segments, on every continuation.
+      const short = validID(reference);
+      const path = short ? `/traces/${reference}` : "/traces";
       const subject = JSON.stringify(access.profile);
       function active() {
         signal.throwIfAborted();
         if (
           JSON.stringify(access.profile) !== subject ||
           !(Date.parse(access.profile.expiresAt) > Date.now()) ||
+          (access.profile.role !== "operator" && access.profile.role !== "ops-reader") ||
           !authorized(access, "RISK_READ")
         )
           throw new NoReadAccess();
       }
       const report = await readTrace(async (cursor) => {
         active();
-        const part = await read(`/traces/${reference}`, wire.trace, signal, cursor);
+        const part = await read(path, wire.trace, signal, cursor, short ? undefined : reference);
         active();
         if (part) visible(access, part);
         return part;

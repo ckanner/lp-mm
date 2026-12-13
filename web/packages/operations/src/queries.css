@@ -79,13 +79,29 @@
   min-width: min(210px, 100%);
 }
 .ops-trace input {
+  width: 100%;
+  min-width: 0;
   margin-top: 4px;
   min-height: 44px;
   font-size: 16px;
 }
-.ops-trace .ops-hint {
+.ops-trace form > :where(p) {
   width: 100%;
   margin: 0;
+}
+.ops-trace > .ops-secondary {
+  margin-bottom: 12px;
+}
+.ops-trace :where(.ops-heading h2, .ops-fill, .ops-evidence > span, .ops-journal summary > span) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ops-trace .ops-match {
+  color: #573302;
+  background: #ffecab;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .ops-trace .ops-heading h2 {
   font-size: 17px;

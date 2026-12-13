@@ -74,6 +74,7 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/audit", "audit", "operationId!", "", "Audit"},
 	{"GET", "/ops/v1/operations/:id", "operations", "cursor", "", "Receipt"},
 	{"GET", "/ops/v1/risk", "risk", "", "", "Risk"},
+	{"GET", "/ops/v1/traces", "traces", "reference! cursor", "", "Trace"},
 	{"GET", "/ops/v1/traces/:id", "traces", "cursor", "", "Trace"},
 	{"GET", "/ops/v1/cash-events", "cash-events", "party limit cursor", "", "CashPage"},
 	{"GET", "/ops/v1/reconciliations", "reconciliations", "limit cursor", "", "BatchPage"},
@@ -216,7 +217,16 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		case "referenceType":
 			q.ReferenceType = v
 		case "reference":
-			q.Reference = v
+			// A venue trade ID can contain '/' and is never a trusted
+			// segment of a URL. Decode the query exactly once.
+			if route.resource == "traces" {
+				if !recon.ValidRef(v) {
+					return ops.Request{}, id.ErrInvalid
+				}
+				q.ID = v
+			} else {
+				q.Reference = v
+			}
 		case "venue":
 			q.Venue = v
 		case "asset":

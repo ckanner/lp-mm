@@ -269,6 +269,16 @@ def local_wheel():
            "r.ChangedUs > x.Observed.UnixMicro()", "TestConfirmStockPair")
 
 
+def trace_reference():
+    for before, after in [
+        ('"reference! cursor", "", "Trace"', '"reference cursor", "", "Trace"'),
+        ('if !recon.ValidRef(v) {', 'if false {'),
+        ('if route.resource == "traces" {', 'if false {'),
+        ('q.ID = v\n\t\t\t} else {\n\t\t\t\tq.Reference = v', 'q.ID = strings.ToLower(v)\n\t\t\t} else {\n\t\t\t\tq.Reference = v'),
+    ]:
+        detect("internal/adapters/httpapi", "ops_console.go", before, after, "TestOpsListener")
+
+
 def trace_paging():
     for before, after, test in [
         ("s.Entity, s.Actor, s.Revision", "s.Entity, s.Actor, 0", "TestTraceScope"),
@@ -288,6 +298,7 @@ def trace_paging():
 
 
 if __name__ == "__main__":
+    trace_reference()
     trace_paging()
     local_wheel()
     venue_clock()

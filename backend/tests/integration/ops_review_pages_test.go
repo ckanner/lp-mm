@@ -72,6 +72,11 @@ func reviewWindow(t *testing.T, b []byte, action string) ops.ReviewCase {
 
 func reviewArchive(t *testing.T, c *obTLS, b []byte, action string, legacy bool) ops.ReviewCase {
 	t.Helper()
+	return reviewArchiveWithFirst(t, c, b, action, legacy, "T0000000000001")
+}
+
+func reviewArchiveWithFirst(t *testing.T, c *obTLS, b []byte, action string, legacy bool, firstTrade string) ops.ReviewCase {
+	t.Helper()
 	var first ops.ReviewCase
 	for n := 0; n < 560; {
 		row := reviewWindow(t, b, action)
@@ -95,7 +100,11 @@ func reviewArchive(t *testing.T, c *obTLS, b []byte, action string, legacy bool)
 		}
 	}
 	for i, f := range first.Fills {
-		if f.FillID != fmt.Sprintf("T%013d", i+1) || f.Quantity != "0.00001" || f.Price != "100" || f.Proof != "checked-original-2" {
+		want := fmt.Sprintf("T%013d", i+1)
+		if i == 0 {
+			want = firstTrade
+		}
+		if f.FillID != want || f.Quantity != "0.00001" || f.Price != "100" || f.Proof != "checked-original-2" {
 			t.Fatal("wrong immutable trade ordering or source", i)
 		}
 	}
