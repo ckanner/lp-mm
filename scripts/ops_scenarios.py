@@ -21,7 +21,7 @@ CASES = {
     "OB10": ("TestOpsAcceptanceVenueCorrection", "TestFinanceConsoleReversedVerification",
              "TestStatementSnapshotCut", "TestStatementJointBoard"),
     "OB11": ("TestBoardStopAndIndependentResume",),
-    "OB12": ("TestOpsAcceptanceBoardRecheck",),
+    "OB12": ("TestOpsAcceptanceBoardRecheck", "TestOpsAcceptanceConcurrentConfig"),
     "OB13": ("TestOpsHealthRefreshTLS", "TestOpsHealth"),
 }
 CHILDREN = {
