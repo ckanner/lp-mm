@@ -209,10 +209,24 @@ func TestOpsAcceptanceTransferReversal(t *testing.T) {
 	undo.OperationID = "another-reversal"
 	obCashDenied(t, run, undo, "ALREADY_REVERSED")
 	original, correction := get(first.ID), get(reversed.Current.(mv.Current).JournalID)
+	checkPaymentReversal(t, first, original, correction, legs)
+	expect(t, d.b, `(SELECT count(*)=3 FROM journals) AND (SELECT count(*)=10 FROM entries)
+ AND (SELECT count(*)=1 FROM ops_movement_reversals) AND (SELECT count(*)=1 FROM ops_commands WHERE action='CASH_REVERSE')
+ AND NOT EXISTS(SELECT FROM ops_commands WHERE operation_id=$1)
+ AND (SELECT count(*)=2 FROM ops_movement_legs WHERE operation_id=$2)
+ AND (SELECT balance=21 FROM ledger_accounts WHERE currency='USD' AND account_key=$3)
+ AND (SELECT balance=0 FROM ledger_accounts WHERE currency='USD' AND account_key=$4)
+ AND (SELECT balance=0 FROM ledger_accounts WHERE currency='USD' AND account_key='expense')`,
+		undo.OperationID, c.OperationID, d.bank, dest)
+}
+
+func checkPaymentReversal(t *testing.T, first, original, correction bk.Journal, legs []bk.Entry) {
+	t.Helper()
 	if original.Reversible || original.Status != "REVERSED" || original.ReversedBy != correction.ID ||
 		correction.Kind != "REVERSAL" || correction.Reversible || correction.Reverses != first.ID || !slices.Equal(original.Entries, legs) {
 		t.Fatal("original transfer or reversal link changed")
 	}
+	legs = slices.Clone(legs)
 	for i := range legs {
 		if legs[i].Side == "C" {
 			legs[i].Amount, legs[i].Side = strings.TrimPrefix(legs[i].Amount, "-"), "D"
@@ -223,14 +237,6 @@ func TestOpsAcceptanceTransferReversal(t *testing.T) {
 	if !slices.Equal(correction.Entries, legs) {
 		t.Fatal("reversal omitted or changed a principal or fee entry")
 	}
-	expect(t, d.b, `(SELECT count(*)=3 FROM journals) AND (SELECT count(*)=10 FROM entries)
- AND (SELECT count(*)=1 FROM ops_movement_reversals) AND (SELECT count(*)=1 FROM ops_commands WHERE action='CASH_REVERSE')
- AND NOT EXISTS(SELECT FROM ops_commands WHERE operation_id=$1)
- AND (SELECT count(*)=2 FROM ops_movement_legs WHERE operation_id=$2)
- AND (SELECT balance=21 FROM ledger_accounts WHERE currency='USD' AND account_key=$3)
- AND (SELECT balance=0 FROM ledger_accounts WHERE currency='USD' AND account_key=$4)
- AND (SELECT balance=0 FROM ledger_accounts WHERE currency='USD' AND account_key='expense')`,
-		undo.OperationID, c.OperationID, d.bank, dest)
 }
 
 // Bind local scenario logs to the same backend revision as OB08 plus every

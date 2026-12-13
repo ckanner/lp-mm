@@ -109,6 +109,15 @@ def board_stock(probe):
     probe('internal/gen/db', 'policy_board.sql.go', 'AND h.held>0),0))::text END', 'AND h.held<0),0))::text END', 'TestBoardStockHold')
 
 
+def movement_fee_currency(probe):
+    test = "TestPaymentBankToVenueWithFeeAsset"
+    probe("internal/app/movements", "command.go", "*c.Fee != *v.Fee", "c.Fee.Currency != v.Fee.Currency", test)
+    probe("internal/app/movements", "plan.go", "accountKey{v.Expense, f.Currency}", "accountKey{v.Expense, v.Legs[0].Leg.Currency}", test)
+    probe("internal/app/movements", "plan.go", "p.append(a, n.Neg())", "p.append(a, n)", test)
+    probe("internal/gen/db", "ops_books.sql.go", "WHERE p.tab='fees' AND (p.cur='' OR p.cur=f.currency)", "WHERE p.tab='fees'", test)
+    probe("internal/gen/db", "ops_books.sql.go", "AND (p.venue='' OR p.venue=f.venue)", "", test)
+
+
 def exchange_ledgers(probe):
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_spot_net_v33($1,recon_material($1,$6))", "TestReconExchangeTrading")
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestReconExchangeCommission")
@@ -543,6 +552,7 @@ def register(probe):
     books_rebook(probe)
     board_stock(probe)
     exchange_ledgers(probe)
+    movement_fee_currency(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)

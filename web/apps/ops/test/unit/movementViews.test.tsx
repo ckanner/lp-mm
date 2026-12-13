@@ -12,12 +12,16 @@ import {
   context,
   empty,
   endpoint,
+  feeDirectory,
   grants,
   hash,
   recipients,
   saved,
   shown,
   track,
+  venueConversion,
+  venueFee,
+  venuePlan,
 } from "../../../../test/paymentExamples";
 import { BankResult } from "../../src/live/BankResult";
 import { loadAccounts } from "../../src/live/MovementsPanel";
@@ -447,7 +451,10 @@ test("换汇双腿和手续费均需明确，提交前按参考价与净额校�
   click("核对收款账号");
   await open("核对一致并隐藏");
   click("预览登记");
-  expect(await screen.findByText(/实际汇率/)).toHaveTextContent("未知");
+  const actual = await screen.findByText(/实际汇率/);
+  expect(actual).toHaveTextContent("1 USD = 0.9 EUR（不含手续费）");
+  expect(actual).toHaveTextContent("市场参考与偏差阈值未知");
+  expect(actual).not.toHaveTextContent("bp");
   expect(screen.getByText(/缺有效市场参考价/)).toBeVisible();
   expect(screen.getByText(/手续费.*1 USD/)).toBeVisible();
 });
@@ -663,3 +670,70 @@ test.each([false, true])(
     expect(screen.queryByText("确认登记")).toBeNull();
   },
 );
+
+test("手续费只按扣费账户的有效绑定选择，停用 BTC 网络只影响本金", async () => {
+  const access = fake(all);
+  const plans: unknown[] = [];
+  access.request.mockImplementation(async (path, opts) => {
+    if (path === "/bank-reveals")
+      return reply(shown(JSON.parse(checked(opts?.body)).operationId, "own"));
+    if (path === "/movements/preview") {
+      const command = JSON.parse(checked(opts?.body));
+      plans.push([command.fee, command.legs[1].ledgerKey]);
+      return reply({
+        ...venuePlan,
+        operationId: command.operationId,
+        marketRate: "1",
+        thresholdBps: "5",
+        warnings: ["INSUFFICIENT_BALANCE", "RATE_DEVIATION"],
+      });
+    }
+    return reply(feeDirectory(path));
+  });
+  await mount(access);
+  fill("登记类型", "EXCHANGE");
+  click("生成");
+  for (const row of venueConversion.legs) {
+    const label = row.legId === "out" ? "付款" : "收款";
+    fill(`${label}账户`, row.externalId);
+    if (row.legId === "in") expect(screen.getByLabelText("收款币种")).not.toHaveTextContent("BTC");
+    fill(`${label}币种`, row.currency);
+    if (row.network) fill(`${label}网络`, row.network);
+    fill(`${label}金额`, row.amount);
+    fill(`${label}流水号`, row.reference);
+    fill(`${label}凭据编号`, row.proof);
+    if (row.legId === "out") fill("收款方", row.recipientId);
+    else fill("来源编号", row.source);
+  }
+  fill("扣费账户", "b");
+  expect(screen.getByLabelText("手续费币种")).not.toHaveTextContent("BTC");
+  fill("扣费账户", venueFee.externalId);
+  const fees = screen.getByLabelText("手续费币种");
+  expect(fees).toHaveTextContent("BTC");
+  expect(fees).not.toHaveTextContent(/USD(?!T)|JPY|EUR/);
+  fill("手续费币种", venueFee.currency);
+  fill("手续费金额", venueFee.amount);
+  // A fee cannot be silently carried to another account or denomination.
+  fill("手续费币种", "USDT");
+  expect(screen.getByLabelText("手续费金额")).toHaveValue("");
+  fill("手续费金额", "1");
+  fill("扣费账户", "b");
+  expect(screen.getByLabelText("手续费币种")).toHaveValue("");
+  expect(screen.getByLabelText("手续费金额")).toHaveValue("");
+  fill("扣费账户", venueFee.externalId);
+  expect(screen.getByLabelText("手续费币种")).toHaveValue("");
+  fill("手续费币种", venueFee.currency);
+  fill("手续费金额", venueFee.amount);
+  fill("操作原因", venueConversion.reason);
+  fill("查看依据编号", bank.reveal.proof);
+  click("核对收款账号");
+  await open("核对一致并隐藏");
+  expect(plans).toEqual([]);
+  click("预览登记");
+  expect(await screen.findByText(/手续费.*0.00001 BTC/)).toBeVisible();
+  const actual = screen.getByText(/实际汇率/);
+  expect(actual).toHaveTextContent("1 USD = 0.999 USDT（不含手续费）");
+  expect(actual).toHaveTextContent("市场参考 1 · 偏差阈值 5 bp");
+  expect(screen.getByText(/超出已确认的市场偏差阈值/)).toBeVisible();
+  expect(plans).toEqual([[venueFee, venuePlan.entries[2]?.ledgerKey]]);
+});

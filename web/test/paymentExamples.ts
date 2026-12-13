@@ -101,3 +101,81 @@ export function endpoint(path: string) {
   }
   throw new Error(path);
 }
+
+// The active venue has a BTC wallet but BTC transfers are unavailable.
+// The exchange can still debit its own fee in BTC.
+export function feeDirectory(path: string) {
+  if (path === "/dictionaries")
+    return {
+      ...bank.dictionaries,
+      items: bank.dictionaries.items.filter((x) => x.code !== "BITCOIN"),
+    };
+  if (path === "/recipients") return bank.recipients;
+  if (path === "/movements") return empty;
+  if (path === "/externals")
+    return {
+      ...bank.externals,
+      items: bank.externals.items.map((ext) =>
+        ext.id !== venueFee.externalId
+          ? ext
+          : {
+              ...ext,
+              accounts: ext.accounts.map((a) =>
+                a.currency === venueFee.currency ? { ...a, ledgerKey: venueFee.ledgerKey } : a,
+              ),
+            },
+      ),
+    };
+  return endpoint(path);
+}
+const venue = bank.externals.items.find((x) => x.id === "v");
+const wallet = venue?.accounts.find((x) => x.currency === "USDT");
+if (!venue || !wallet) throw Error("缺场所 USDT 绑定");
+export const venueFee = {
+  externalId: venue.id,
+  externalVersion: venue.version,
+  ledgerKey: "legacy-btc",
+  currency: "BTC",
+  amount: "0.00001",
+};
+const arrival = {
+  externalId: venue.id,
+  ledgerKey: wallet.ledgerKey,
+  channel: "ETHEREUM",
+  network: "ETHEREUM",
+  currency: "USDT",
+  amount: "19.98",
+};
+export const venueConversion = {
+  ...data.exchange,
+  fee: venueFee,
+  legs: data.exchange.legs.map((leg) =>
+    leg.legId === "in"
+      ? { ...leg, ...arrival, externalVersion: venue.version, reference: hash }
+      : leg,
+  ),
+};
+export const venuePlan = {
+  ...data.exchangePreview,
+  legs: data.exchangePreview.legs.map((leg) => (leg.legId === "in" ? { ...leg, ...arrival } : leg)),
+  rate: "0.999",
+  entries: [
+    ...data.exchangePreview.entries.slice(0, 2),
+    {
+      ledgerKey: wallet.ledgerKey,
+      category: "VENUE",
+      side: "D",
+      currency: "USDT",
+      amount: "19.98",
+    },
+    { ledgerKey: "exchange", category: "TRADING", side: "C", currency: "USDT", amount: "-19.98" },
+    {
+      ledgerKey: venueFee.ledgerKey,
+      category: "VENUE",
+      side: "C",
+      currency: "BTC",
+      amount: "-0.00001",
+    },
+    { ledgerKey: "expense", category: "FEE", side: "D", currency: "BTC", amount: "0.00001" },
+  ],
+};
