@@ -1,10 +1,11 @@
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { exact, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Lookup } from "./Remote";
-import { ReviewDetails, summary } from "./ReviewDetails";
+import { matchReview, ReviewDetails, summary } from "./ReviewDetails";
+import { reviewAmounts } from "./reviewAmounts";
 import { type Case, ReviewReadIssue, reviewReader } from "./reviewPages";
 
 import { authorized, writable } from "./transactions";
@@ -72,11 +73,17 @@ function Load({ desk, id }: { desk: Desk; id: string }) {
 function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
   const { at } = useBusinessTime();
   const [proof, edit] = useState("");
-  const [base] = item.pair.split("/") as [string, string];
+  const [base, counter] = item.pair.split("/") as [string, string];
+  const report = useMemo(() => matchReview(item), [item]);
+  const amounts = useMemo(() => reviewAmounts(report), [report]);
   const pending = item.state === "UNVERIFIED";
   const canCheck = pending || (item.state === "OPEN" && exact(item.held, 18) > 0n);
   return (
-    <section className="ops-detail external-review" aria-label="外单核查详情">
+    <section
+      className="ops-detail external-review"
+      aria-label="外单核查详情"
+      data-review-conflict={item.preview && amounts.conflict}
+    >
       <div className="ops-heading">
         <h2>
           {item.externalId}　·　{item.pair}
@@ -103,17 +110,28 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
       <p className="ops-notice" data-warn={pending}>
         {phase[item.state]}。{item.reason}
       </p>
-      <ReviewDetails item={item} />
+      <ReviewDetails report={report} />
       {canCheck && item.preview && writable(desk.access, "EXTERNAL_READ", "EXTERNAL_REVIEW") && (
         <Confirm
           title="凭据核查"
           canSubmit={proof === item.proof}
           facts={[
             ["原外单", item.externalId],
+            ["版本", item.revision],
+            ["场所", item.venue],
+            ["账户", item.account],
+            ["交易对", item.pair],
+            [
+              "方向",
+              item.side === "BUY"
+                ? `买入 ${base}，支付 ${counter}`
+                : `卖出 ${base}，收取 ${counter}`,
+            ],
             ["场所原号", item.clientId],
             ...summary(item.preview, base),
-            ["版本", item.revision],
+            ["已入账成交", money(item.confirmed, base)],
             ["仍在途", money(item.held, base)],
+            ...amounts.facts,
             ["原凭据", item.proof],
           ]}
           commit={(reason, operationId) =>

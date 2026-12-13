@@ -35,11 +35,7 @@ function compare(fill: Preview["fills"][number], posted: Case["fills"][number] |
   return "已入账同号，原始明细一致";
 }
 
-export function ReviewDetails({ item }: { item: ArchivedCase }) {
-  const { at } = useBusinessTime();
-  const [group, select] = useState(0);
-  const grid = useRef<HTMLDivElement>(null);
-  const [base, counter] = item.pair.split("/") as [string, string];
+export function matchReview(item: ArchivedCase) {
   const preview = observation(item);
   // Group only the display. The two streams have independent orderings,
   // and the counterpart of a trade may be many pages away.
@@ -52,6 +48,15 @@ export function ReviewDetails({ item }: { item: ArchivedCase }) {
     return { fill, posted, match: compare(fill, posted) };
   });
   const differences = rows.filter((row) => row.match === "同号成交不一致");
+  return { item, preview, observed, rows, missing, differences };
+}
+
+export function ReviewDetails({ report }: { report: ReturnType<typeof matchReview> }) {
+  const { at } = useBusinessTime();
+  const [group, select] = useState(0);
+  const grid = useRef<HTMLDivElement>(null);
+  const { item, preview, observed, rows, missing, differences } = report;
+  const [base, counter] = item.pair.split("/") as [string, string];
   const groups = Math.ceil(Math.max(rows.length, item.fills.length) / perGroup);
   const start = group * perGroup;
   const observedGroup = rows.slice(start, start + perGroup);
@@ -271,7 +276,7 @@ export function Archive({ receipt }: { receipt: ReviewReceipt }) {
               ["已释放", money(item.released, base)],
             ]}
           />
-          <ReviewDetails item={item} />
+          <ReviewDetails report={matchReview(item)} />
         </>
       )}
     </details>

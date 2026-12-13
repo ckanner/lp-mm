@@ -371,6 +371,16 @@ async function confirm(page: Page, target: Order, row: Case) {
   await expect(view.getByRole("heading", { name: "请核对凭据核查内容" })).toBeVisible();
   await expect(fact(view, "原外单")).toHaveText(target.external);
   await expect(fact(view, "场所原号")).toHaveText(target.clientId);
+  await expect(fact(view, "场所")).toHaveText("alpha");
+  await expect(fact(view, "账户")).toHaveText("demo");
+  await expect(fact(view, "交易对")).toHaveText("BTC/USDT");
+  await expect(fact(view, "方向")).toHaveText("买入 BTC，支付 USDT");
+  await expect(fact(view, "已入账成交")).toHaveText("0 BTC");
+  await expect(fact(view, "待核新增成交")).toHaveText("1 笔 · 0.02 BTC");
+  await expect(fact(view, "新增计价金额（不含费）")).toHaveText("1,400 USDT");
+  await expect(fact(view, "新增手续费")).toHaveText("0");
+  await expect(fact(view, "核查提示")).toHaveText("仅计新成交，以核查回执为准。");
+  await expect(view.locator("input,select,textarea,[contenteditable]")).toHaveCount(0);
   await expect(fact(view, "版本")).toHaveText(row.revision);
   await expect(fact(view, "仍在途")).toHaveText("0.05 BTC");
   await expect(fact(view, "原凭据")).toHaveText(row.proof);
