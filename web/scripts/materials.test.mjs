@@ -7,13 +7,24 @@ const spec = readFileSync(new URL("../test/connected/materials.spec.ts", import.
 const labels = Array.from(spec.matchAll(/await checkpoint\(\s*"([^"]+)"/g), (match) => match[1]);
 const login = "双因子登录与入口隔离";
 const logout = "注销、清理与跨站检查";
-const controls = readFileSync(new URL("../test/connected/policy.spec.ts", import.meta.url), "utf8");
-const policy = Array.from(
-  controls.matchAll(/await checkpoint\(\s*"([^"]+)"/g),
-  (match) => match[1],
-);
+function labelsFor(phase) {
+  const suite = readFileSync(
+    new URL(`../test/connected/${phase}.spec.ts`, import.meta.url),
+    "utf8",
+  );
+  return [
+    login,
+    ...Array.from(suite.matchAll(/await checkpoint\(\s*"([^"]+)"/g), (match) => match[1]),
+    logout,
+  ];
+}
+const extra = {
+  policy: "审批同名替换与模板生效",
+  venue: "原号外单查证与部分成交",
+};
 const steps = {
-  policy: [login, ...policy, logout],
+  venue: labelsFor("venue"),
+  policy: labelsFor("policy"),
   before: [login, ...labels.slice(0, 3), labels[7], logout],
   after: [
     login,
@@ -37,7 +48,7 @@ function report(
     repeat,
     retry = 0,
     finish = "passed",
-    file = phase === "policy" ? "policy.spec.ts" : "materials.spec.ts",
+    file = Object.hasOwn(extra, phase) ? `${phase}.spec.ts` : "materials.spec.ts",
   } = {},
 ) {
   const previous = process.env.LPMM_MATERIALS_PHASE;
@@ -51,7 +62,7 @@ function report(
     };
     const reporter = new ConnectedReporter();
     const task = {
-      title: phase === "policy" ? "审批同名替换与模板生效" : "独立原件与同笔客户成交",
+      title: extra[phase] ?? "独立原件与同笔客户成交",
       location: { file },
       expectedStatus: "passed",
     };
@@ -80,9 +91,10 @@ function report(
   }
 }
 
-test("收付和规则审批必须分别完成准确的六步、十八步和八步，缺步、出错、错序或重跑均拒绝", async () => {
+test("收付、规则审批及外单须完成各自全部步骤，缺步、出错、错序或重跑均拒绝", async () => {
   assert.equal(labels.length, 15);
   assert.equal(steps.policy.length, 8);
+  assert.equal(steps.venue.length, 8);
   assert.equal(steps.before.length, 6);
   assert.equal(steps.after.length, 18);
   for (const [phase, names] of Object.entries(steps)) {
@@ -90,7 +102,7 @@ test("收付和规则审批必须分别完成准确的六步、十八步和八�
     assert.equal(await good.end, undefined);
     assert.equal(
       good.output,
-      `passed · ${phase === "policy" ? "审批同名替换与模板生效" : "独立原件与同笔客户成交"} · 注销、清理与跨站检查 · 17 ms\nLPMM_MATERIALS_${phase.toUpperCase()}_OK\n联调 passed\n`,
+      `passed · ${extra[phase] ?? "独立原件与同笔客户成交"} · 注销、清理与跨站检查 · 17 ms\nLPMM_MATERIALS_${phase.toUpperCase()}_OK\n联调 passed\n`,
     );
     const reject = async ({ output, end }) => {
       assert.deepEqual(await end, { status: "failed" });

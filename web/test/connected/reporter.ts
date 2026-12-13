@@ -10,13 +10,37 @@ import type {
 // Keep this checklist independent of the spec. A green test that simply
 // returns early cannot stand in for either half of the materials rehearsal.
 const payment = "独立原件与同笔客户成交";
-const title = { before: payment, after: payment, policy: "审批同名替换与模板生效" } as const;
+const title = {
+  before: payment,
+  after: payment,
+  policy: "审批同名替换与模板生效",
+  venue: "原号外单查证与部分成交",
+} as const;
 const login = "双因子登录与入口隔离";
 const logout = "注销、清理与跨站检查";
 const initial = "穿透本轮成交，核实原始占用与同日累计";
 const baseline = "核对登记、原始流水和两币待分配账户";
 const unchanged = "拒绝后重查原单、流水与两币待分配";
+const files = {
+  before: "materials.spec.ts",
+  after: "materials.spec.ts",
+  policy: "policy.spec.ts",
+  venue: "venue.spec.ts",
+} as const;
+function materialPhase(value: string | undefined): value is keyof typeof files {
+  return value !== undefined && Object.hasOwn(files, value);
+}
 const required = {
+  venue: [
+    login,
+    "核实外单范围与原号未决占用",
+    "无独立凭据拒绝核查且不入账",
+    "等待独立场所查证原号",
+    "重查凭据并拒绝错件",
+    "网页确认部分成交并保留未决余量",
+    "原号重放不重复成交并核实审计",
+    logout,
+  ],
   policy: [
     login,
     "核实唯一可写模板和授权范围",
@@ -76,15 +100,14 @@ export default class ConnectedReporter implements Reporter {
     this.runs++;
     if (
       this.phase !== undefined ||
-      ["materials.spec.ts", "policy.spec.ts"].includes(basename(task.location.file))
+      Object.values(files).some((file) => file === basename(task.location.file))
     ) {
       this.materials = true;
       const phase = this.phase;
       const steps = result.steps.filter((step) => step.category === "test.step");
       if (
-        (phase === "before" || phase === "after" || phase === "policy") &&
-        basename(task.location.file) ===
-          (phase === "policy" ? "policy.spec.ts" : "materials.spec.ts") &&
+        materialPhase(phase) &&
+        basename(task.location.file) === files[phase] &&
         task.title === title[phase] &&
         task.expectedStatus === "passed" &&
         result.status === "passed" &&
@@ -103,7 +126,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure|materials|policy)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.
@@ -132,7 +155,7 @@ export default class ConnectedReporter implements Reporter {
   onEnd(result: FullResult) {
     if (this.materials || this.phase !== undefined) {
       if (
-        (this.phase !== "before" && this.phase !== "after" && this.phase !== "policy") ||
+        !materialPhase(this.phase) ||
         this.failed ||
         this.runs !== 1 ||
         this.duration === undefined ||

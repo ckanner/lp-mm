@@ -1,6 +1,6 @@
 #!/bin/sh
 # The service container used for the role tests is intentionally inaccessible
-# to this rehearsal. Build a private PG19 installation for two local clusters.
+# to this rehearsal. Build a private PG19 installation for isolated local clusters.
 set -eu
 cd "$(dirname "$0")/.."
 test "${GITHUB_ACTIONS:-}" = true
@@ -27,3 +27,4 @@ trap 'rm -rf -- "$work"' EXIT
 # connection settings, third-party inputs, and reuse of a running application.
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_local.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_policy.py
+LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_venue.py

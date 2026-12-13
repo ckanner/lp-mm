@@ -43,6 +43,7 @@ func fixed(literal string) amount.Decimal {
 }
 
 type localFacts interface {
+	venueFacts
 	VerifyMovement(context.Context, mv.Verification) (postgres.Result, error)
 	CaptureRecon(context.Context, recon.Capture) (recon.Cut, error)
 	RunRecon(context.Context, recon.Request) (recon.Report, error)

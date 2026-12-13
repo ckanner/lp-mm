@@ -80,6 +80,9 @@ func (r *localSites) snapshot(entity string) desk.Inputs {
 	if entity != issuer {
 		return desk.Inputs{}
 	}
+	if r.peer != nil && r.peer.venue != nil {
+		return r.peer.venue.stock.desk(r.inputs)
+	}
 	return r.inputs
 }
 func (r *localSites) bind(platform, operations net.Listener) (*server.Hertz, *server.Hertz, error) {
@@ -105,27 +108,39 @@ func balances() []postgres.Stock {
 	}
 }
 
-// All prices and balances originate in this process. There is no Sender,
-// exchange transport, credential discovery or production fallback.
+func localBook(session, version int64, at time.Time) market.Snapshot {
+	return market.Snapshot{Source: feed(), Session: session, Version: version, At: at,
+		Bids: []market.Level{{Price: fixed("69990"), Quantity: fixed("1")}},
+		Asks: []market.Level{{Price: fixed("70000"), Quantity: fixed("0.05")}, {Price: fixed("70039.96"), Quantity: fixed("0.05")}, {Price: fixed("70079.96"), Quantity: fixed("1")}}}
+}
+
+func observeLocal(ctx context.Context, f localFacts, rows []postgres.Stock, at time.Time, revision int64) error {
+	for i := range rows {
+		rows[i].Observed, rows[i].Expires = at, at.Add(time.Minute)
+		if _, e := f.ObserveStock(ctx, rows[i], revision); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// No remote transport in any mode. Only the private venue rehearsal can
+// change the synthetic balances. Book publication has its own sequence.
 func (r *localSites) publish(ctx context.Context, now time.Time) error {
 	at := now.UTC().Truncate(time.Microsecond)
-	err := r.source.change(ctx, func(ctx context.Context, f localFacts) error {
-		for _, s := range balances() {
-			s.Observed, s.Expires = at, at.Add(time.Minute)
-			if _, e := f.ObserveStock(ctx, s, r.version); e != nil {
-				return e
-			}
-		}
-		return nil
-	})
+	var err error
+	if r.peer != nil && r.peer.venue != nil {
+		err = r.peer.venue.observe(ctx, r.source, at)
+	} else {
+		err = r.source.change(ctx, func(ctx context.Context, f localFacts) error {
+			return observeLocal(ctx, f, balances(), at, r.version)
+		})
+	}
 	if err != nil {
 		return err
 	}
 	r.version++
-	b := market.Snapshot{Source: feed(), Session: r.inputs.Live[feed()], Version: r.version, At: at,
-		Bids: []market.Level{{Price: fixed("69990"), Quantity: fixed("1")}},
-		Asks: []market.Level{{Price: fixed("70000"), Quantity: fixed("0.05")}, {Price: fixed("70039.96"), Quantity: fixed("0.05")}, {Price: fixed("70079.96"), Quantity: fixed("1")}}}
-	return r.source.PublishBook(ctx, b)
+	return r.source.PublishBook(ctx, localBook(r.inputs.Live[feed()], r.version, at))
 }
 
 // The main process captures and compares one cut per minute, outside the
@@ -188,6 +203,10 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 		shift := newPolicyHandoff(r, gate)
 		defer shift.next.Revoke()
 		heartbeat = shift.sync
+	}
+	if r.peer != nil && r.peer.venue != nil {
+		v := r.peer.venue
+		v.gate, v.check, v.acquire = gate, r.control.CheckHedgeWrite, r.trading.AcquireHedge
 	}
 	jobs := r.jobs(heartbeat)
 	for _, job := range jobs {

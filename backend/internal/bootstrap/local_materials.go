@@ -31,6 +31,7 @@ type materialPeer struct {
 	run    string
 	key    []byte
 	policy *policyPeer
+	venue  *venuePeer
 }
 
 func openPeer(binding string) (*materialPeer, error) {
@@ -76,10 +77,14 @@ func (p *materialPeer) authenticate(ctx context.Context) error {
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(key)) != p.run {
 		if policyCommitment(key) != p.run {
-			clear(key)
-			return errIsolation
+			if venueCommitment(key) != p.run {
+				clear(key)
+				return errIsolation
+			}
+			p.venue = newVenuePeer()
+		} else {
+			p.policy = newPolicyPeer()
 		}
-		p.policy = newPolicyPeer()
 	}
 	p.key = key
 	return nil
@@ -178,6 +183,10 @@ func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) e
 	if x.peer.policy != nil {
 		return x.policySetup(users)
 	}
+	if x.peer.venue != nil {
+		venueSetup(users)
+		return nil
+	}
 	for i := range users {
 		if users[i].Role == id.Operator {
 			users[i].Grants = append(users[i].Grants, "CASH_REGISTER", "SETTLEMENT_ALLOCATE")
@@ -230,6 +239,9 @@ func (x *localScenario) pairNotes(note materialNote) ([2]mv.Verification, bool) 
 func (r *localSites) acceptMaterial(ctx context.Context, note materialNote) (string, error) {
 	if r.peer != nil && r.peer.policy != nil {
 		return r.acceptPolicy(ctx, note, time.Now())
+	}
+	if r.peer != nil && r.peer.venue != nil {
+		return r.acceptVenue(ctx, note, time.Now())
 	}
 	pair, ok := r.pairNotes(note)
 	if !ok {

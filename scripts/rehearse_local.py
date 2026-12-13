@@ -13,6 +13,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,7 +63,7 @@ def issuer(root, *, rollback=False, purpose="settlement"):
         service, source = socket.socketpair()
         stack.enter_context(service)
         stack.enter_context(source)
-        programs = {"settlement": "local_statement.py", "policy": "local_approval.py"}
+        programs = {"settlement": "local_statement.py", "policy": "local_approval.py", "venue": "local_venue.py"}
         require(purpose in programs and (not rollback or purpose == "settlement"), "未知的受信来源")
         program = Path(__file__).with_name(programs[purpose]).resolve()
         proc = subprocess.Popen([sys.executable, "-I", "-B", "-S", str(program), str(source.fileno())],
@@ -89,6 +90,34 @@ def issuer(root, *, rollback=False, purpose="settlement"):
                     proc.wait()
             proc.stdin.close()
             proc.stdout.close()
+
+@contextmanager
+def session(root, users, role):
+    port, host, prefix = (8081, OPERATIONS, "/ops/v1") if role in {"operator", "ops-reader"} else (8080, PLATFORM, "/v1")
+    record = users[role]
+    status, headers, raw = app.request(root, port, host, prefix + "/session/login", app.login_body(record))
+    cookie = headers.get("Set-Cookie", "")
+    require(status == 200 and cookie.startswith("__Host-lpmm-"), "联验登录被拒")
+    ticket = json.loads(raw)
+    require(ticket["role"] == role and ticket["principal"] == record["username"], "联验身份不符")
+    credentials = {"Cookie": cookie.split(";")[0], "X-CSRF-Token": ticket["csrf"]}
+
+    def send(path, body=None, *, account=None, want=200, error=None):
+        fields = dict(credentials)
+        if account is not None:
+            fields["X-Account-ID"] = account
+        code, _, data = app.request(root, port, host, prefix + path, body, fields)
+        require(code == want, f"接口复验 HTTP {code}，预期 {want}")
+        answer = json.loads(data)
+        require(isinstance(answer, dict) and (not error or answer.get("code") == error), "接口应答不符")
+        return answer
+
+    try:
+        yield send
+    finally:
+        require(app.request(root, port, host, prefix + "/session/logout", {}, credentials)[0] == 204,
+                "联验会话未关闭")
+
 
 def trade(root, records):
     row = records["customer"]
@@ -122,11 +151,42 @@ def fixture(root, records, receipt=None):
     return path
 
 
-TITLES = {"before": "独立原件与同笔客户成交", "after": "独立原件与同笔客户成交", "policy": "审批同名替换与模板生效"}
+TITLES = {"before": "独立原件与同笔客户成交", "after": "独立原件与同笔客户成交", "policy": "审批同名替换与模板生效",
+          "venue": "原号外单查证与部分成交"}
 
 
-def browser(root, inputs, phase, *, coordinate=None):
-    require(phase in TITLES and (phase == "policy") == callable(coordinate), "网页核验阶段无效")
+def rendezvous(browser, sync, on_ready, marker):
+    require(marker in (b"REPLACED\n", b"VERIFIED\n"), "联验同步信号无效")
+    deadline = time.monotonic() + 60
+    while browser.poll() is None:
+        require(not app.STOP and time.monotonic() < deadline, "等待复核界面超时")
+        try:
+            fd = os.open(sync / "ready", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            time.sleep(0.05)
+            continue
+        with os.fdopen(fd, "rb") as raw:
+            info = os.fstat(raw.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                    and not info.st_mode & 0o077 and info.st_size <= 6, "联验同步目录异常")
+            if info.st_size < 6:
+                time.sleep(0.02)
+                continue
+            require(raw.read(7) == b"READY\n", "首次复核不完整")
+        on_ready()
+        with (sync / "pending").open("xb") as out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(marker)
+        os.replace(sync / "pending", sync / "done")
+        return
+
+
+def browser(root, inputs, phase, *, coordinate=None, external=None):
+    require(phase in TITLES and (phase in ("policy", "venue")) == callable(coordinate), "网页核验阶段无效")
+    if phase == "venue":
+        require(type(external) is str and re.fullmatch(r"H-[1-9][0-9]{0,18}", external), "缺少本轮原外单")
+    else:
+        require(external is None, "不能跨场次传入单号")
     node = shutil.which("node")
     require(node and all((app.WEB / f"apps/{app_name}/dist/index.html").is_file()
                          for app_name in ("platform", "ops")), "请先完成两站构建")
@@ -138,11 +198,13 @@ def browser(root, inputs, phase, *, coordinate=None):
                LPMM_CONNECTED_FIXTURE=str(inputs), LPMM_LOCAL_CERT=str(root / "crt"),
                LPMM_LOCAL_KEY=str(root / "key"), LPMM_LOCAL_CA=str(root / "ca"))
     name = "materials.spec.ts"
-    if phase == "policy":
-        name = "policy.spec.ts"
-        sync = root / "policy-sync"
+    if coordinate:
+        name = phase + ".spec.ts"
+        sync = root / (phase + "-sync")
         sync.mkdir(mode=0o700)
-        env["LPMM_POLICY_SYNC"] = str(sync)
+        env["LPMM_" + phase.upper() + "_SYNC"] = str(sync)
+        if external:
+            env["LPMM_REVIEW_ID"] = external
     args = [node, "node_modules/@playwright/test/cli.js", "test",
             "--config", "playwright.connected.ts", name]
     proc = subprocess.Popen(args, cwd=app.WEB, env=env, stdin=subprocess.DEVNULL,
@@ -165,7 +227,7 @@ def check_browser(code, raw, phase):
     if (phase not in TITLES or code != 0 or len(result) != 3 or
             result[1:] != [f"LPMM_MATERIALS_{phase.upper()}_OK", "联调 passed"] or not re.fullmatch(
                 rf"passed · {TITLES[phase]} · 注销、清理与跨站检查 · [0-9]+ ms", result[0])):
-        positions = re.findall(r"\b(?:materials[.]spec|policy[.]spec|operations|browser|fixture)[.]ts:[0-9]{1,5}:[0-9]{1,4}\b", "\n".join(result))
+        positions = re.findall(r"\b(?:materials[.]spec|policy[.]spec|venue[.]spec|operations|browser|fixture)[.]ts:[0-9]{1,5}:[0-9]{1,4}\b", "\n".join(result))
         raise LocalError("业务页面复验未通过 " + " ".join(positions[:4]))
 
 
