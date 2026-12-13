@@ -2,6 +2,7 @@ package risk_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -125,5 +126,71 @@ func TestFeeTakenFromAcquiredBase(t *testing.T) {
 	f.FeeCurrency = "USDT"
 	if !f.Valid() || f.NetBase() != n("0.1") {
 		t.Fatal(f)
+	}
+}
+
+// A venue buy executed before the customer flipped the desk long, but
+// reached the ledger afterwards. That unplanned exposure has no wait.
+func TestLateExecutionReducesOldestExposure(t *testing.T) {
+	recent := move(t, risk.Position{Key: key}, "0.1", "-10", 1)
+	p, err := recent.Apply(2, risk.Movement{Quantity: n("0.2"), Value: n("-20"), At: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := slices.Clone(p.Lots)
+	in := fixture(p)
+	in.At = at.Add(2 * time.Second)
+	check(t, in, risk.Expired, "-0.2", "-0.2", "ELIGIBLE")
+	in.Pending.Sell = n("0.2")
+	check(t, in, risk.Expired, "-0.2", "0", "PENDING")
+
+	left := move(t, p, "-0.2", "20", 3)
+	in = fixture(left)
+	in.At = recent.Lots[0].DueAt.Add(-time.Microsecond)
+	check(t, in, risk.Hold, "0", "0", "IN_BAND")
+	if !slices.Equal(p.Lots, original) || !slices.Equal(left.Lots, recent.Lots) || left.Net != n("0.1") {
+		t.Fatalf("expected the customer's original 0.1 to keep waiting, got %+v", left.Lots)
+	}
+	in.At = recent.Lots[0].DueAt
+	check(t, in, risk.Expired, "-0.1", "-0.1", "ELIGIBLE")
+}
+
+func TestLotOrderPreservesBookingAndTies(t *testing.T) {
+	// Deadlines increase in booking order, but opening times do not.
+	// At +2s, event 99 was booked before event 1.
+	p := risk.Position{Key: key}
+	for _, row := range []struct {
+		id        int64
+		q, v      string
+		sec, wait time.Duration
+	}{
+		{20, "0.1", "-10", 7, 3},
+		{99, "0.3", "-30", 2, 10},
+		{9, "0.2", "-20", 5, 11},
+		{1, "0.1", "-10", 2, 20},
+	} {
+		window := win
+		window.LongWait = row.wait * time.Second
+		var err error
+		p, err = p.Apply(row.id, risk.Movement{Quantity: n(row.q), Value: n(row.v), At: at.Add(row.sec * time.Second), Window: window})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := slices.Clone(p.Lots)
+	partial := move(t, p, "-0.12", "13.2", 8)
+	want := slices.Clone(original)
+	want[1].Quantity = n("0.18")
+	if !slices.Equal(partial.Lots, want) || !slices.Equal(p.Lots, original) || partial.Realized != n("1.2") {
+		t.Fatalf("partial offset must reduce the first booking at the oldest instant: %+v", partial)
+	}
+	left := move(t, partial, "-0.28", "30.8", 9)
+	if !slices.Equal(left.Lots, []risk.Lot{original[0], original[2]}) || !slices.Equal(partial.Lots, want) || left.OpenCost != n("30") || left.Realized != n("4") {
+		t.Fatalf("survivors must keep their booking order and deadlines: %+v", left)
+	}
+	flip := move(t, left, "-0.5", "55", 10)
+	if len(flip.Lots) != 1 || flip.Lots[0].Quantity != n("0.2") || !flip.Lots[0].DueAt.Equal(at.Add(10*time.Second+win.ShortWait)) ||
+		flip.Net != n("-0.2") || flip.OpenCost != n("22") || flip.Average != n("110") || flip.Realized != n("7") {
+		t.Fatal(flip)
 	}
 }
