@@ -334,6 +334,7 @@ if __name__ == "__main__":
         ('internal/app/operations', 'access.go', 'slices.Contains(s.Customers, party)', '(s.AllParties || slices.Contains(s.Customers, party))', 'TestConsoleAdmission'),
         ('internal/app/operations', 'access.go', 'a.Resource = string(id.CashReverse)', 'a.Resource = string(id.CashRegister)', 'TestConsoleAdmission'),
         ('internal/app/operations', 'access.go', 'q != (Query{})', 'false', 'TestConsoleAdmission'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'name == "detailFingerprint" &&', 'false &&', 'TestRuleProofPresence'),
         ('internal/adapters/httpapi', 'ops_console.go', 'o.Site != id.Operations', 'false', 'TestOpsListener'),
         ('internal/adapters/httpapi', 'ops_console.go', 'strings.HasSuffix(k, "!")', 'false', 'TestOpsListener'),
         ('internal/adapters/httpapi', 'ops_console.go', 'json.RejectUnknownMembers(true)', 'json.RejectUnknownMembers(false)', 'TestOpsListener'),
@@ -434,6 +435,14 @@ if __name__ == "__main__":
         detect("internal/app/policyboard", "model.go", old, new, "TestResumeReference")
     for case in [
         ('internal/app/policyboard', 'command.go', 'x.OldValue == x.Value', 'false', 'TestCommandIdentity'),
+        ('internal/app/policyboard', 'detail.go', 'detailDigest.MatchString(x.DetailFingerprint)', 'true', 'TestDetailCommandIdentity'),
+        ('internal/adapters/postgres', 'policy_fields.go', 'len(r.Options) == 0 && !namedChoice(r.Kind)', 'len(r.Options) == 0', 'TestPolicyReviewScope'),
+        ('internal/adapters/postgres', 'policy_fields.go', '!o.calendar.Schedules[v].Enabled', 'false', 'TestPolicyReviewSchedule'),
+        ('internal/adapters/postgres', 'policy_detail.go', 'ExtraBPS: t.ExtraBPS', 'ExtraBPS: "0"', 'TestPolicyReviewScope'),
+        ('internal/adapters/postgres', 'policy_detail.go', 'factor := factors[name]', 'factor := policy.Multiplier', 'TestPolicyRatingReview'),
+        ('internal/adapters/postgres', 'policy_detail.go', 'End: boardTime(w.End)', 'End: boardTime(w.End-1)', 'TestPolicyReviewSchedule'),
+        ('internal/adapters/postgres', 'policy_detail.go', 'len(row)+1 > boardByteLimit', 'len(row)+1 > 128<<10', 'TestPolicyReviewSchedule'),
+        ('internal/adapters/postgres', 'policy_apply.go', '|| namedChoice(v.Kind)', '', 'TestPolicyRatingReview'),
         ('internal/app/policyboard', 'command.go', 'entity, p.action, c', 'entity, p.action, c.CommandID()', 'TestCommandIdentity'),
         ('internal/app/policyboard', 'profile.go', 'us < r.UntilUS', 'us <= r.UntilUS', 'TestSigningChecks'),
         ('internal/app/policyboard', 'profile.go', '!r.Blocked', 'true', 'TestSigningChecks'),
@@ -465,7 +474,7 @@ if __name__ == "__main__":
         ('internal/adapters/postgres', 'ops_board.go', 'revision != s.Revision', 'false', 'TestBoardReceiptRevocation'),
         ('internal/adapters/postgres', 'ops_board.go', 's.CanWrite(resource)', 'true', 'TestBoardReceiptRevocation'),
         ('internal/domain/identity', 'identity.go', 'slices.Contains(p.Grants, string(Halt))', 'true', 'TestSwitchGrantsIndependent'),
-        ('internal/adapters/postgres', 'policy_frame.go', 'used+n > 56<<10', 'used+n > 128<<10', 'TestBoardEncodedPageSize'),
+        ('internal/adapters/postgres', 'policy_frame.go', 'used+n > boardByteLimit', 'used+n > 128<<10', 'TestBoardEncodedPageSize'),
     ]:
         detect(*case)
 

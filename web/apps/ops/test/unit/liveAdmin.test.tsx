@@ -263,7 +263,7 @@ test("资源号、审批名单和类型必须匹配，未批准评级或模板�
   expect(changed(check(near), "500000.01")).toBe(false);
   expect(changed(check(near), "499999.99")).toBe(true);
 });
-test("机构评级、临近线与通道按授权选项展示，模板由已批准值替换自定义配置", async () => {
+test("机构评级和报价模板旧入口只读，临近线与通道保留原权限", async () => {
   const client = supervisor(policyGrants),
     user = userEvent.setup();
   client.request
@@ -271,33 +271,43 @@ test("机构评级、临近线与通道按授权选项展示，模板由已批�
     .mockResolvedValueOnce(reply(configuration(rating, near)))
     .mockResolvedValueOnce(reply(configuration(venue)))
     .mockResolvedValueOnce(reply(configuration(template)))
-    .mockResolvedValueOnce(reply(sample.issue, 409))
-    .mockResolvedValueOnce(reply(configuration({ ...template, options: [] })));
+    .mockResolvedValueOnce(reply(sample.issue, 409));
   render(<Operations access={client} />);
-  expect(await screen.findByLabelText("新的机构评级")).toHaveValue("A");
-  await user.selectOptions(screen.getByLabelText("新的机构评级"), "B");
-  field("操作原因", "复核评级");
-  await user.click(button("复核变更"));
-  expect(screen.getByText("B")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "核对机构评级明细" })).toBeVisible();
+  expect(screen.queryByLabelText("新的机构评级")).toBeNull();
   await user.click(button(/临近线/));
   expect(screen.getByText(/按机构计量币种/)).toBeVisible();
   await user.click(button("各项配置"));
   expect(await screen.findByLabelText("新的交易通道")).toHaveValue("true");
   expect(screen.getByText(/停用通道只影响/)).toBeVisible();
   await user.click(button("价格梯"));
-  const fieldTemplate = await screen.findByLabelText("新的报价模板");
-  expect(fieldTemplate).toHaveValue("");
-  expect(fieldTemplate.querySelector("option")).toBeDisabled();
-  await user.selectOptions(fieldTemplate, "二级阶梯");
-  field("操作原因", "替换批准模板");
-  await user.click(button("复核变更"));
-  await user.click(button("确认变更"));
-  expect(await screen.findByText(/仅供核查/)).toBeVisible();
-  expect(JSON.parse(client.request.mock.calls[4]?.[1]?.body ?? "{}")).toEqual({
-    operationId: expect.any(String),
-    resourceId: template.resourceId,
-    expectedVersion: "18",
-    value: "二级阶梯",
-    reason: "替换批准模板",
-  });
+  const link = await screen.findByRole("button", { name: "核对报价模板明细" });
+  expect(screen.queryByLabelText("新的报价模板")).toBeNull();
+  expect(screen.getAllByText("自定义配置").length).toBeGreaterThan(0);
+  await user.click(link);
+  expect(
+    client.request.mock.calls.some(
+      ([path, opts]) => path === "/rules" && opts?.query?.get("id") === template.resourceId,
+    ),
+  ).toBe(true);
+  expect(client.request.mock.calls.every(([, opts]) => !opts?.body)).toBe(true);
+});
+
+test("报价模板只读时正确区分自定义与具名模板", async () => {
+  for (const value of ["CUSTOM", "一级阶梯"]) {
+    const client = supervisor(policyGrants);
+    client.request
+      .mockResolvedValueOnce(reply(policyContext))
+      .mockResolvedValueOnce(reply(configuration(rating)))
+      .mockResolvedValueOnce(reply(configuration({ ...template, value })));
+    const view = render(<Operations access={client} />);
+    await screen.findByRole("button", { name: "核对机构评级明细" });
+    await userEvent.click(button("价格梯"));
+    await screen.findByRole("button", { name: "核对报价模板明细" });
+    expect(screen.getAllByText(value === "CUSTOM" ? "自定义配置" : value).length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByLabelText("新的报价模板")).toBeNull();
+    view.unmount();
+  }
 });

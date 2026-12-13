@@ -1,3 +1,7 @@
+import { detail, fingerprint, verifyDetail } from "./approvedValues";
+
+export { needsDetail, type Selection } from "./approvedValues";
+
 import { revision } from "./checkup";
 import {
   asset,
@@ -73,7 +77,8 @@ export const domains = {
   pairs: ["PAIR_ENABLED"],
   venues: ["SOURCE_ENABLED", "SCHEDULE", "FEE_RATE", "FX_FEE", "MARKET_TTL"],
 } as const;
-export const rule = object({
+const ruleRow = object({
+  detail: optional(detail),
   resourceId: id,
   section: choice("parties", "prices", "risk", "settings", "pairs", "venues"),
   kind: choice(...Object.values(domains).flat()),
@@ -103,6 +108,11 @@ export const rule = object({
   instrument: reference,
   account,
 });
+export function rule(input: unknown) {
+  const row = ruleRow(input);
+  verifyDetail(row.kind, row.value, row.options, row.detail);
+  return row;
+}
 export type Rule = ReturnType<typeof rule>;
 export const rules = object({ ...shape, items: list(rule) });
 const leg = object({ instrument: pair, venues: list(subject), blocked: boolean });
@@ -146,7 +156,20 @@ function rationale(value: unknown) {
 }
 const common = { operationId: id, reason: rationale };
 const action = { ...common, expectedVersion: version };
-export const change = object({ ...action, resourceId: id, oldValue: text, value: reason });
+const ruleChange = object({
+  ...action,
+  resourceId: id,
+  oldValue: text,
+  value: reason,
+  detailFingerprint: optional(fingerprint),
+});
+export function change(input: unknown) {
+  const checked = ruleChange(input);
+  requireShape(
+    !!checked.detailFingerprint === /^(?:SCHEDULE|QUOTE_TEMPLATE|RATING)-/.test(checked.resourceId),
+  );
+  return checked;
+}
 export const halt = object(common);
 export const resume = object({ ...action, proof: ref });
 export const restore = object({ ...action, instrument: pair, positionVersion: count });

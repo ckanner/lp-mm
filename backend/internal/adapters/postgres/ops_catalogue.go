@@ -93,7 +93,12 @@ func (f *Facts) opCatalogue(ctx context.Context, s ops.Operator, q ops.Query, c 
 			page.NextCursor = c.encode()
 			break
 		}
-		page.Items = append(page.Items, item.view(s))
+		resource := item.view(s)
+		if item.Managed && namedChoice(item.Kind) {
+			// The legacy command has no field to bind the reviewed option.
+			resource.Editable, resource.Reason = false, "READ_ONLY"
+		}
+		page.Items = append(page.Items, resource)
 		if item.Latest != nil {
 			page.Audit = append(page.Audit, *item.Latest)
 		}

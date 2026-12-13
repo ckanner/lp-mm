@@ -45,9 +45,8 @@ const switches = [
   "HALT",
   "RESUME_RISK",
 ];
-const selections = ["SCHEDULE", "QUOTE_TEMPLATE", "RATING"];
 export function displayValue(row: Rule, value: string) {
-  if (!value) return "未配置";
+  if (!value) return row.kind === "QUOTE_TEMPLATE" ? "自定义配置" : "未配置";
   if (row.kind === "HALT") return value === "true" ? "已下达停发" : "允许发送";
   if (row.kind === "RESUME_RISK") return value === "true" ? "止损中" : "未止损";
   if (switches.includes(row.kind)) return value === "true" ? "启用" : "停用";
@@ -55,7 +54,7 @@ export function displayValue(row: Rule, value: string) {
 }
 function numeric(row: Rule, value: string) {
   if (switches.includes(row.kind)) return value === "true" || value === "false";
-  if (selections.includes(row.kind)) return value.trim() === value;
+  if (w.needsDetail(row.kind)) return value.trim() === value;
   if (row.kind.startsWith("TIER_")) {
     const [quantity, bps, ...extra] = value.split(" / ");
     return (
@@ -72,6 +71,7 @@ function numeric(row: Rule, value: string) {
 export function maySet(access: Access, row: Rule, value: string) {
   return (
     row.editable &&
+    (!w.needsDetail(row.kind) || !!row.detail) &&
     rulePermission(access, row.resourceId) &&
     value !== row.value &&
     row.options.includes(value) &&
@@ -80,6 +80,18 @@ export function maySet(access: Access, row: Rule, value: string) {
 }
 function checkRule(row: Rule) {
   requireShape((w.domains[row.section] as readonly string[]).includes(row.kind));
+  if (w.needsDetail(row.kind)) {
+    const calendar = row.kind === "SCHEDULE";
+    requireShape(
+      row.sensitive && row.source === (calendar ? "ops_policy_versions" : "ops_resources"),
+    );
+    requireShape(
+      calendar
+        ? !!row.venue && row.instrument.includes("/") && !!row.account && row.unit === "模板"
+        : !!row.party && !row.unit,
+    );
+    if (row.kind === "QUOTE_TEMPLATE") requireShape(!!row.subject && row.pair.includes("/"));
+  }
   const halt = row.kind === "HALT",
     stop = row.kind === "RESUME_RISK";
   requireShape(
@@ -108,8 +120,10 @@ export function checkRules(
   minimum: string,
 ) {
   distinct(data.items.map((row) => row.resourceId));
+  if (filter.id) requireShape(data.items.length <= 1 && !data.nextCursor);
   for (const row of data.items) {
     checkRule(row);
+    requireShape(!!row.detail === (!!filter.id && w.needsDetail(row.kind)));
     requireShape(
       (!filter.id || row.resourceId === filter.id) &&
         (!filter.section || row.section === filter.section),
@@ -170,6 +184,7 @@ export function preparePolicy(access: Access, operationId: string, command: Poli
       body: JSON.stringify(
         w.change({
           ...base,
+          ...(row.detail ? { detailFingerprint: row.detail.fingerprint } : {}),
           oldValue: row.value,
           value: command.input.value,
           resourceId: row.resourceId,

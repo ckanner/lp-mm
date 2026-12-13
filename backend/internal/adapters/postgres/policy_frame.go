@@ -38,6 +38,7 @@ type boardStop struct {
 	Stopped           bool
 }
 type boardOriginal struct {
+	calendar *board.Source
 	opResource
 	Actor   string
 	Changed int64
@@ -236,12 +237,19 @@ func (b boardFrame) rows(s ops.Operator, q ops.Query) (any, error) {
 		}
 		for _, f := range all {
 			if (q.ID == "" || q.ID == f.ResourceID) && (q.Section == "" || f.Section == q.Section) {
+				if q.ID != "" {
+					if err := f.describe(b.Entity); err != nil {
+						return nil, err
+					}
+				}
 				items = append(items, f.Rule)
 			}
 		}
 		return items, nil
 	}
 }
+
+const boardByteLimit = 56 << 10
 
 // Each page must fit the browser's byte limit, including HTML escaping.
 // Recompute boundaries from this same immutable projection, so changing a
@@ -255,15 +263,15 @@ func boardSlice[T any](rows []T, start, size int64) ([]T, int64, error) {
 	for i, x := range rows {
 		raw, _ := json.Marshal(x)
 		n := len(raw) + 1
-		if int64(i)-begin == size || used+n > 56<<10 {
-			if n > 56<<10 && used == 0 {
+		if int64(i)-begin == size || used+n > boardByteLimit {
+			if n > boardByteLimit && used == 0 {
 				return nil, 0, ErrInvalid
 			}
 			if begin == start {
 				return rows[begin:i:i], int64(i), nil
 			}
 			begin, used = int64(i), 0
-			if begin > start || n > 56<<10 {
+			if begin > start || n > boardByteLimit {
 				return nil, 0, opInvalid()
 			}
 		}

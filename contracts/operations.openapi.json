@@ -406,6 +406,46 @@
         ],
         "type": "object"
       },
+      "ApprovedRating": {
+        "additionalProperties": false,
+        "properties": {
+          "multiplier": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "value": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "multiplier"
+        ],
+        "type": "object"
+      },
+      "ApprovedTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyTier"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          },
+          "value": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "tiers"
+        ],
+        "type": "object"
+      },
       "Assigned": {
         "additionalProperties": false,
         "properties": {
@@ -1434,6 +1474,46 @@
           "items",
           "nextCursor",
           "guides"
+        ],
+        "type": "object"
+      },
+      "CurrentRating": {
+        "additionalProperties": false,
+        "properties": {
+          "multiplier": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "value": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "multiplier"
+        ],
+        "type": "object"
+      },
+      "CurrentTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyTier"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          },
+          "value": {
+            "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "tiers"
         ],
         "type": "object"
       },
@@ -3288,6 +3368,118 @@
         ],
         "type": "object"
       },
+      "PolicySchedule": {
+        "additionalProperties": false,
+        "else": {
+          "properties": {
+            "sessions": {
+              "items": {
+                "$ref": "#/components/schemas/PolicyWindow"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "always": {
+              "const": true
+            }
+          }
+        },
+        "properties": {
+          "always": {
+            "type": "boolean"
+          },
+          "maxLevels": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pauses": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyWindow"
+            },
+            "minItems": 0,
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyWindow"
+            },
+            "minItems": 0,
+            "type": "array"
+          },
+          "value": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "zone": {
+            "const": "UTC",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "zone",
+          "always",
+          "sessions",
+          "pauses",
+          "maxLevels"
+        ],
+        "then": {
+          "properties": {
+            "sessions": {
+              "items": {
+                "$ref": "#/components/schemas/PolicyWindow"
+              },
+              "maxItems": 0,
+              "minItems": 0,
+              "type": "array"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "PolicyTier": {
+        "additionalProperties": false,
+        "properties": {
+          "extraBps": {
+            "pattern": "^(?![0-9]{5})(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "through": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "through",
+          "extraBps"
+        ],
+        "type": "object"
+      },
+      "PolicyWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
       "Position": {
         "additionalProperties": false,
         "properties": {
@@ -3444,6 +3636,32 @@
           "legs",
           "memo",
           "reason"
+        ],
+        "type": "object"
+      },
+      "RatingDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/CurrentRating"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovedRating"
+            },
+            "maxItems": 32,
+            "minItems": 0,
+            "type": "array"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "current",
+          "options"
         ],
         "type": "object"
       },
@@ -4441,6 +4659,54 @@
       },
       "Rule": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "detail": {
+            "oneOf": [
+              {
+                "properties": {
+                  "detail": {
+                    "$ref": "#/components/schemas/RatingDetail"
+                  },
+                  "kind": {
+                    "const": "RATING"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "detail"
+                ]
+              },
+              {
+                "properties": {
+                  "detail": {
+                    "$ref": "#/components/schemas/TemplateDetail"
+                  },
+                  "kind": {
+                    "const": "QUOTE_TEMPLATE"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "detail"
+                ]
+              },
+              {
+                "properties": {
+                  "detail": {
+                    "$ref": "#/components/schemas/ScheduleDetail"
+                  },
+                  "kind": {
+                    "const": "SCHEDULE"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "detail"
+                ]
+              }
+            ]
+          }
+        },
         "properties": {
           "account": {
             "type": "string"
@@ -4450,6 +4716,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "detail": {
+            "$ref": "#/components/schemas/RuleDetail"
           },
           "editable": {
             "type": "boolean"
@@ -4535,7 +4804,27 @@
       },
       "RuleChange": {
         "additionalProperties": false,
+        "else": {
+          "not": {
+            "required": [
+              "detailFingerprint"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "resourceId": {
+              "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        },
         "properties": {
+          "detailFingerprint": {
+            "description": "模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
           "expectedVersion": {
             "pattern": "^[1-9][0-9]*$",
             "type": "string"
@@ -4568,7 +4857,26 @@
           "value",
           "reason"
         ],
+        "then": {
+          "required": [
+            "detailFingerprint"
+          ]
+        },
         "type": "object"
+      },
+      "RuleDetail": {
+        "description": "仅按资源编号单查时提供。当前值和候选顺序逐一对应规则。数量严格递增，附加点差不递减且小于 10000 基点。营业和暂停窗口以 UTC 记录，各自按时间顺序、左闭右开且不重叠。全天营业时 sessions 为空，仍要核对暂停时段。",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TemplateDetail"
+          },
+          {
+            "$ref": "#/components/schemas/RatingDetail"
+          },
+          {
+            "$ref": "#/components/schemas/ScheduleDetail"
+          }
+        ]
       },
       "RulePage": {
         "additionalProperties": false,
@@ -4596,6 +4904,32 @@
           "asOf",
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      },
+      "ScheduleDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/PolicySchedule"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PolicySchedule"
+            },
+            "maxItems": 128,
+            "minItems": 0,
+            "type": "array"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "current",
+          "options"
         ],
         "type": "object"
       },
@@ -4869,6 +5203,32 @@
           "zone",
           "checks",
           "findingCount"
+        ],
+        "type": "object"
+      },
+      "TemplateDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/CurrentTemplate"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovedTemplate"
+            },
+            "maxItems": 32,
+            "minItems": 0,
+            "type": "array"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "current",
+          "options"
         ],
         "type": "object"
       },

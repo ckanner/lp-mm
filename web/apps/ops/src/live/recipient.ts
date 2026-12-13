@@ -92,7 +92,11 @@ export function recipientDispatch(access: Access, operationId: string, command: 
 export function verifyRecipient(body: string, command?: RecipientCommand) {
   const result = read(wire.applied, body),
     row = result.audit;
-  requireShape(row.section === "recipients" && row.kind === "RECIPIENT_MANAGE");
+  requireShape(
+    row.section === "recipients" &&
+      row.kind === "RECIPIENT_MANAGE" &&
+      validObjectId(row.resourceId),
+  );
   if (command) {
     requireShape(row.resourceId === command.input.id);
     requireShape(BigInt(row.version) === BigInt(command.input.expectedVersion) + 1n);

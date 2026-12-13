@@ -43,15 +43,37 @@ for (const width of widths) {
         if (req.method() === "GET") {
           if (target === "/ops/v1/dictionaries" && url.search === "?status=ACTIVE&limit=100")
             return { json: sample.dictionaries };
-          if (target === "/ops/v1/dictionaries" && url.search === "?limit=50") {
+          if (
+            target === "/ops/v1/dictionaries" &&
+            url.search === (writes.length ? "?id=JPY&kind=CURRENCY&limit=50" : "?limit=50")
+          ) {
             const items = sample.dictionaries.items.map((row) =>
               row.code === "JPY" && writes.length ? { ...row, version: "2", name: "日元" } : row,
             );
-            return { json: { ...sample.dictionaries, items } };
+            return {
+              json: {
+                ...sample.dictionaries,
+                items: writes.length ? items.filter((x) => x.code === "JPY") : items,
+              },
+            };
           }
-          if (target === "/ops/v1/externals" && url.search === "?limit=10")
-            return { json: sample.externals };
-          if (target === "/ops/v1/accounts" && url.search === "?limit=50") {
+          if (
+            target === "/ops/v1/externals" &&
+            url.search === (writes.includes("externals") ? "?id=b&limit=10" : "?limit=10")
+          )
+            return {
+              json: {
+                ...sample.externals,
+                items: writes.includes("externals")
+                  ? sample.externals.items.filter((row) => row.id === "b")
+                  : sample.externals.items,
+              },
+            };
+          if (
+            target === "/ops/v1/accounts" &&
+            url.search ===
+              (writes.includes("accounts") ? "?id=A-maker&currency=USD&limit=50" : "?limit=50")
+          ) {
             const items = writes.includes("accounts")
               ? [
                   {
@@ -60,7 +82,6 @@ for (const width of widths) {
                     status: "ACTIVE",
                     updatedAt: sample.accounts.items[0]?.updatedAt,
                   },
-                  ...sample.accounts.items,
                 ]
               : sample.accounts.items;
             return { json: { ...sample.accounts, items } };
@@ -179,6 +200,7 @@ for (const width of widths) {
     await approve("新增账本账户");
     await expect(page.getByRole("heading", { name: preview.name, exact: true })).toBeVisible();
     expect(writes).toEqual(["dictionaries", "externals", "accounts"]);
+    writes.length = 0;
     profile.grants = ["OPS_CONTEXT", "REGISTRY_READ"];
     profile.role = "ops-reader";
     profile.principal = "viewer";

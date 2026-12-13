@@ -5,7 +5,9 @@ import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
 import { useContext, useId, useState } from "react";
 import { Interlock } from "./Emergency";
-import { rulePermission } from "./policy";
+import { MissingTarget, requireCurrent } from "./Items";
+import type { Desk } from "./navigation";
+import { policyAccess, rulePermission } from "./policy";
 import { Confirm, type Context, Lookup, Queue, Remote } from "./Remote";
 
 type Model = ReturnType<typeof wire.catalogue>;
@@ -83,7 +85,9 @@ export function checkPage(data: Model, section: Section) {
             (!row.editable || row.options.includes(row.value)),
         );
       if (row.kind === "QUOTE_TEMPLATE")
-        wire.requireShape(!row.value || row.value === "CUSTOM" || row.options.includes(row.value));
+        wire.requireShape(
+          !row.editable || !row.value || row.value === "CUSTOM" || row.options.includes(row.value),
+        );
     } else {
       const text = row.kind === "POSITION" ? row.value.replace(/^-/, "") : row.value;
       wire.requireShape(units(text, row.scale) !== undefined);
@@ -103,7 +107,7 @@ export function changed(row: Resource, next: string) {
     (!row.maximum || (max !== undefined && value <= max))
   );
 }
-export function Catalogue({ context, section }: { context: Context; section: Section }) {
+export function Catalogue({ context, section }: { context: Desk; section: Section }) {
   return (
     <>
       <Queue
@@ -111,7 +115,10 @@ export function Catalogue({ context, section }: { context: Context; section: Sec
         access={context.access}
         filter={{ section }}
         decode={wire.catalogue}
-        check={(data) => checkPage(data, section)}
+        check={(data) => {
+          checkPage(data, section);
+          requireCurrent(data.items, context.pin);
+        }}
       >
         {(data) => <Directory context={context} model={data} />}
       </Queue>
@@ -142,16 +149,16 @@ export function AuditLookup({ context }: { context: Context }) {
     </section>
   );
 }
-function Directory({ context, model }: { context: Context; model: Model }) {
+function Directory({ context, model }: { context: Desk; model: Model }) {
   const { at } = useBusinessTime();
-  const [id, select] = useState<string>();
-  const row = model.items.find((item) => item.resourceId === id) ?? model.items[0];
+  const [id, select] = useState(context.target);
+  const row = id ? model.items.find((item) => item.resourceId === id) : model.items[0];
   return (
     <>
       <p className="ops-muted live-stamp">
         目录版本 {model.revision}　·　快照 {at(model.asOf)}
       </p>
-      {row ? (
+      {model.items.length || id ? (
         <div className="ops-grid">
           <section className="ops-directory" aria-label="配置对象">
             <div className="ops-heading">
@@ -176,7 +183,11 @@ function Directory({ context, model }: { context: Context; model: Model }) {
               </button>
             ))}
           </section>
-          <Detail key={row.resourceId} row={row} context={context} />
+          {row ? (
+            <Detail key={row.resourceId} row={row} context={context} />
+          ) : (
+            <MissingTarget id={id} />
+          )}
         </div>
       ) : (
         <p className="ops-detail">当前模块暂无已授权的配置记录。</p>
@@ -208,11 +219,13 @@ function Audit({ entry }: { entry: RecordLine }) {
     </details>
   );
 }
-function Detail({ row, context }: { row: Resource; context: Context }) {
+function Detail({ row, context }: { row: Resource; context: Desk }) {
   const field = useId();
   const [next, edit] = useState(row.value);
+  const governed = row.kind === "QUOTE_TEMPLATE" || row.kind === "RATING";
   const permitted =
     !useContext(Interlock).blocked &&
+    !governed &&
     row.editable &&
     row.kind !== "POSITION" &&
     row.kind !== "DEPOSIT_LIMIT" &&
@@ -237,6 +250,15 @@ function Detail({ row, context }: { row: Resource; context: Context }) {
           ["当前占用", row.used ? `${grouped(row.used)} ${row.currency}`.trim() : "未知"],
         ]}
       />
+      {governed && policyAccess(context.access) && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() => context.open("rules", row.resourceId)}
+        >
+          核对{label}明细
+        </button>
+      )}
       {permitted ? (
         <Confirm
           title="变更"
@@ -269,18 +291,10 @@ function Detail({ row, context }: { row: Resource; context: Context }) {
           {row.kind === "VENUE_ENABLED" && (
             <p className="ops-muted">停用通道只影响后续发送，原外单仍需逐笔查证。</p>
           )}
-          {row.kind === "RATING" && (
-            <p className="ops-muted">只可选择已批准评级。调低倍率后原占用继续保留。</p>
-          )}
           <label htmlFor={field}>
             新的{label}
             {choice(row) ? (
               <select id={field} value={next} onChange={(e) => edit(e.currentTarget.value)}>
-                {!row.options.includes(row.value) && (
-                  <option value={row.value} disabled>
-                    {display(row)}
-                  </option>
-                )}
                 {row.options.map((value) => (
                   <option value={value} key={value}>
                     {display(row, value)}
@@ -311,7 +325,10 @@ function Detail({ row, context }: { row: Resource; context: Context }) {
           )}
         </Confirm>
       ) : (
-        <p className="ops-muted">仅供核查。当前记录或账户未开放变更。</p>
+        <p className="ops-muted">
+          仅供核查。
+          {governed ? "请到开关和参数核对批准内容后再变更。" : "当前记录或账户未开放变更。"}
+        </p>
       )}
     </section>
   );

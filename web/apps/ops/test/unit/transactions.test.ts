@@ -13,7 +13,11 @@ const change: Command = {
   section: "parties",
   input: remove(api.change(sample.change)),
 };
-const reverse: Command = { kind: "reverse", input: remove(api.reversal(sample.reversal)) };
+const reverse: Command = {
+  kind: "reverse",
+  sourceId: sample.posted.journal.source,
+  input: remove(api.reversal(sample.reversal)),
+};
 const follow: Command = {
   kind: "follow",
   batch: sample.batch.id,
@@ -107,7 +111,10 @@ test("超时、查空、错误主体或响应号不匹配仍锁原号，重新�
     /2500000|凭证|密码|otp|csrf|银行|CREDIT_LIMIT-0da03369831c06c21d1e838b/i,
   );
   expect(transactions(operator({ principal: "P2" })).current()).toBeUndefined();
-  const renewed = operator({ authorizationVersion: "8" });
+  const expired = operator({ authorizationVersion: "8" });
+  expect(() => transactions(expired).inspect(signal)).toThrow("原操作授权已失效");
+  expect(expired.request).not.toHaveBeenCalled();
+  const renewed = authorized();
   const next = transactions(renewed),
     audit = { ...sample.audit, operationId: key };
   for (const response of [
@@ -166,6 +173,7 @@ test("资金回执、分配和审批必须与原指令目标一致，异常凭�
     [follow, "finding", { id: "D-4" }],
     [follow, "finding", { batch: "B-4" }],
     [change, "audit", { resourceId: "CP-other" }],
+    [reverse, "journal", { source: "wrong-source" }],
     [review, "current", { externalId: "H-9" }],
     [allocate, "current", { id: "S-9" }],
   ] as const) {
@@ -208,7 +216,9 @@ test.each(cases)("同主体恢复只按原操作号和原模块核验每种回�
   client.request.mockRejectedValueOnce(new Error());
   const { pointer } = await gateway.submit(command);
   const second =
-      command.kind === "reverse" ? authorized() : operator({ authorizationVersion: "7" }),
+      command.kind === "reverse" || command.kind === "change"
+        ? authorized()
+        : operator({ authorizationVersion: "7" }),
     resumed = transactions(second);
   second.request.mockResolvedValueOnce(reply(receipt(command.kind, pointer.operationId)));
   expect((await resumed.inspect(signal)).kind).toBe("saved");

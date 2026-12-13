@@ -190,7 +190,8 @@ for (const width of widths) {
     };
     await page.goto(`${origin}/app`);
     await expect(button("持仓管理")).toHaveCount(0);
-    await select("新的机构评级").selectOption("B");
+    await expect(select("新的机构评级")).toHaveCount(0);
+    await expect(button("核对机构评级明细")).toBeVisible();
     await shot("rating");
     await enter("客户用户");
     await expect(page.getByText(/客户用户快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
@@ -211,11 +212,16 @@ for (const width of widths) {
     );
     await page.reload();
     await enter("查询原操作");
+    await expect(select("客户机构")).toHaveValue("");
+    await expect(page.getByText(/原用户名.*client-01/)).toBeVisible();
+    await expect(select("使用状态")).toHaveCount(0);
+    await select("客户机构").selectOption("CP-011");
     await expect(select("使用状态")).toHaveValue("enabled");
     await page.getByRole("textbox", { name: "操作号", exact: true }).fill(String(writes[0]));
     await enter("查询操作号");
     await page.getByText(/操作记录/).click();
     await expect(page.getByText(sample.userChange.reason)).toBeVisible();
+    await enter("退出原号定位");
     await select("客户机构").selectOption("CP-022");
     await expect(page.getByRole("heading", { name: "client-02" })).toBeVisible();
     await expect(page.getByText(/操作记录|已核实操作回执/)).toHaveCount(0);
@@ -230,7 +236,8 @@ for (const width of widths) {
     await expect(select("使用状态")).toHaveValue("disabled");
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await enter("价格梯");
-    await select("新的报价模板").selectOption("二级阶梯");
+    await expect(select("新的报价模板")).toHaveCount(0);
+    await expect(button("核对报价模板明细")).toBeVisible();
     await shot("template");
     await enter("各项配置");
     await select("新的交易通道").selectOption("false");

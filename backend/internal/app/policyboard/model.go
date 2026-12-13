@@ -14,27 +14,28 @@ type Page struct {
 	NextCursor string `json:"nextCursor"`
 }
 type Rule struct {
-	PositionVersion string   `json:"positionVersion,omitempty"`
-	ResourceID      string   `json:"resourceId"`
-	Section         string   `json:"section"`
-	Kind            string   `json:"kind"`
-	Name            string   `json:"name"`
-	Value           string   `json:"value"`
-	Unit            string   `json:"unit"`
-	Source          string   `json:"source"`
-	Description     string   `json:"description"`
-	Version         string   `json:"version"`
-	Actor           string   `json:"actor"`
-	UpdatedAt       string   `json:"updatedAt"`
-	Sensitive       bool     `json:"sensitive"`
-	Editable        bool     `json:"editable"`
-	Options         []string `json:"options"`
-	Party           string   `json:"party"`
-	Subject         string   `json:"subject"`
-	Pair            string   `json:"pair"`
-	Venue           string   `json:"venue"`
-	Instrument      string   `json:"instrument"`
-	Account         string   `json:"account"`
+	Detail          *RuleDetail `json:"detail,omitempty"`
+	PositionVersion string      `json:"positionVersion,omitempty"`
+	ResourceID      string      `json:"resourceId"`
+	Section         string      `json:"section"`
+	Kind            string      `json:"kind"`
+	Name            string      `json:"name"`
+	Value           string      `json:"value"`
+	Unit            string      `json:"unit"`
+	Source          string      `json:"source"`
+	Description     string      `json:"description"`
+	Version         string      `json:"version"`
+	Actor           string      `json:"actor"`
+	UpdatedAt       string      `json:"updatedAt"`
+	Sensitive       bool        `json:"sensitive"`
+	Editable        bool        `json:"editable"`
+	Options         []string    `json:"options"`
+	Party           string      `json:"party"`
+	Subject         string      `json:"subject"`
+	Pair            string      `json:"pair"`
+	Venue           string      `json:"venue"`
+	Instrument      string      `json:"instrument"`
+	Account         string      `json:"account"`
 }
 type Pair struct {
 	Party   string `json:"party"`

@@ -91,10 +91,10 @@ const destinations: Record<Finding["code"], Destination> = {
   FIAT_BANK: { page: "externals" },
   MISSING_SPREAD: { page: "rules", ruleSection: "prices" },
   TIER_LIMIT: { page: "rules", ruleSection: "prices" },
-  NO_ROUTE: { page: "pairs" },
+  NO_ROUTE: { page: "rules", ruleSection: "pairs" },
   POSITION_LIMIT: { page: "rules", ruleSection: "risk" },
   VENUE_FEE: { page: "rules", ruleSection: "venues" },
-  CUSTOMER_LIMIT: { page: "parties" },
+  CUSTOMER_LIMIT: { page: "rules", ruleSection: "parties" },
   DEPEG_THRESHOLD: { page: "rules", ruleSection: "settings" },
   NO_RECIPIENT: { page: "recipients" },
   POSITION_BAND: { page: "rules", ruleSection: "risk" },
@@ -111,20 +111,27 @@ function stepTarget(guide: Guide, step: Step, index: number): Destination {
 function Jump({
   desk,
   destination,
+  focus,
   id,
   origin,
 }: {
   desk: Desk;
   destination: Destination;
+  focus?: boolean;
   id: string;
   origin: Origin;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
   const { page, ruleSection } = destination;
   const label = `前往${ruleSection ? ruleSections[ruleSection] : pages[page].label}`;
   return (
     <button
       className="ops-secondary"
       type="button"
+      ref={ref}
       aria-label={origin.via === "checkup" ? `${label}，${origin.label}` : undefined}
       onClick={() => desk.open(page, id, { ...origin, ruleSection })}
     >
@@ -137,11 +144,25 @@ const filters = { ALL: "全部", RED: "红项", YELLOW: "黄项" };
 type Detail = { report: Report; desk: Desk };
 const size = 25;
 function Results({ report, desk }: Detail) {
-  const [filter, choose] = useState(desk.target || "ALL");
-  const [offset, move] = useState(0);
+  const [level, returning] = desk.target.split("@");
+  const [filter, choose] = useState(level || "ALL");
   const rows = report.items.filter((row) => filter === "ALL" || row.severity === filter);
+  const [offset, move] = useState(
+    () =>
+      Math.floor(
+        Math.max(
+          0,
+          rows.findIndex((row) => row.id === returning),
+        ) / size,
+      ) * size,
+  );
   return (
     <>
+      {returning && !report.items.some((row) => row.id === returning) && (
+        <p className="ops-notice" role="status">
+          原体检项已变化，请按最新结果核查。
+        </p>
+      )}
       <fieldset className="check-options" aria-label="筛选严重程度">
         {Object.entries(filters).map(([value, label]) => (
           <button
@@ -179,11 +200,13 @@ function Results({ report, desk }: Detail) {
                       : destinations[row.code]
                   }
                   id={row.resourceId}
+                  focus={row.id === returning}
                   origin={{
                     via: "checkup",
                     label: `${row.description}　·　${where}`,
                     party: row.party,
-                    returnTarget: filter,
+                    returnTarget: `${filter}@${row.id}`,
+                    scope: { ...row, asOf: report.asOf, settingsRevision: report.settingsRevision },
                   }}
                 />
               </li>

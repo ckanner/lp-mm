@@ -187,7 +187,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		if v.ResourceID != x.ResourceID {
 			continue
 		}
-		if !v.Editable || legacy && v.Source != "ops_resources" {
+		if !v.Editable || legacy && (v.Source != "ops_resources" || namedChoice(v.Kind)) {
 			return board.Result{}, opForbidden()
 		}
 		rev := b.Profile.Revision
@@ -197,6 +197,19 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		}
 		if rev != p.Expected() || !legacy && x.OldValue != v.Value {
 			return board.Result{}, opVersion(rev)
+		}
+		// Signed options can change under the same name, independently
+		// of a board revision. Rebuild the projection inside the write lock.
+		// A replay of a committed operation returns before reaching this point.
+		if err := v.describe(b.Entity); err != nil {
+			return board.Result{}, err
+		}
+		if v.Detail != nil {
+			if v.Detail.Fingerprint != x.DetailFingerprint {
+				return board.Result{}, opVersion(rev)
+			}
+		} else if x.DetailFingerprint != "" {
+			return board.Result{}, opInvalid()
 		}
 		if v.Value == x.Value || !slices.Contains(v.Options, x.Value) {
 			return board.Result{}, opInvalid()

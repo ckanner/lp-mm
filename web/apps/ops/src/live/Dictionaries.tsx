@@ -33,6 +33,7 @@ export function Dictionaries({ desk, filter }: RegistryProps) {
           <Items
             title="字典项"
             initial={desk.target}
+            pin={desk.pin}
             rows={page.items.map((row) => ({ id: dictionaryKey(row), ...row }))}
             summary={(row) => (
               <>

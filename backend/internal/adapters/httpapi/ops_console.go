@@ -292,6 +292,10 @@ func decodeOps[T ops.Command](raw []byte) (T, error) {
 		}
 		name, tag, _ := strings.Cut(f.Tag.Get("json"), ",")
 		v, exists := fields[name]
+		// Only omission can replay a command predating rule-detail proofs.
+		if name == "detailFingerprint" && string(v) == `""` {
+			return x, id.ErrInvalid
+		}
 		if name != "-" && ((!exists && tag != "omitempty") || exists && v.Kind() == 'n') {
 			return x, id.ErrInvalid
 		}

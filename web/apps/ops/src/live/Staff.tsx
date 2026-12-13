@@ -28,15 +28,11 @@ export function Staff({ desk }: { desk: Desk }) {
       {(page) => (
         <>
           <p className="ops-muted live-stamp">内部人员快照　{at(page.asOf)}</p>
-          {desk.target && !page.items.some((row) => row.principal === desk.target) && (
-            <p className="ops-notice" data-warn="true">
-              本页未包含原操作对象，请核对人员编号再操作。
-            </p>
-          )}
           <Items
             title="内部人员"
             rows={page.items.map((row) => ({ ...row, id: row.principal }))}
             initial={desk.target}
+            pin={desk.pin}
             summary={(row) => (
               <>
                 <span>

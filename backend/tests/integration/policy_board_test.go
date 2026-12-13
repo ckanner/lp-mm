@@ -137,7 +137,11 @@ func (d *boardBench) call(t *testing.T, c board.Command) (board.Result, error) {
 func (d *boardBench) edit(t *testing.T, kind, value string, want bool) {
 	t.Helper()
 	r := d.rule(t, kind)
-	result, e := d.call(t, board.Change{OperationID: "edit-" + kind + "-" + r.Version, ResourceID: r.ResourceID, ExpectedVersion: r.Version, OldValue: r.Value, Value: value, Reason: "local policy review"})
+	cmd := board.Change{OperationID: "edit-" + kind + "-" + r.Version, ResourceID: r.ResourceID, ExpectedVersion: r.Version, OldValue: r.Value, Value: value, Reason: "local policy review"}
+	if detail := d.query(t, ops.Query{Resource: "rules", ID: r.ResourceID}).Items.([]board.Rule)[0].Detail; detail != nil {
+		cmd.DetailFingerprint = detail.Fingerprint
+	}
+	result, e := d.call(t, cmd)
 	if !r.Editable || !slices.Contains(r.Options, value) || (e == nil) != want {
 		t.Fatal(kind, r, e)
 	}

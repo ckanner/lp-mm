@@ -31,7 +31,8 @@ for (const width of widths) {
     let policyId = "",
       haltId = "",
       confirmed = false,
-      hold = true;
+      hold = true,
+      delayed = true;
     const { profile, button, errors, checkpoint } = await openConsole(
       page,
       width,
@@ -48,7 +49,15 @@ for (const width of widths) {
             const id = url.searchParams.get("id");
             const rows = sample.rules.items.map((row) => {
               if (row.kind === "HALT" && confirmed) return resume;
-              if (row.kind === "RESUME_RISK" && hold) return stopped;
+              if (row.kind === "RESUME_RISK") {
+                if (hold) return stopped;
+                // The first read after the write is deliberately one revision behind.
+                if (delayed) {
+                  delayed = false;
+                  return stopped;
+                }
+                return { ...row, version: "18", positionVersion: "9" };
+              }
               if (row.kind === "GLOBAL_BPS" && confirmed)
                 return { ...row, value: "20", version: "2" };
               return row;
@@ -153,6 +162,9 @@ for (const width of widths) {
     await press("复核恢复持仓带");
     await checkpoint("BG05-controls");
     await press("确认恢复持仓带");
+    await expect(page.getByText(/未取得可核实的记录/)).toBeVisible();
+    await expect(button(/止损状态/)).toHaveCount(0);
+    await press("重新查询");
     await expect(page.getByText("未止损")).toBeVisible();
     expect(writes).toEqual(["/rules", "/halt", "/resume", "/restore-risk"]);
     expect(queries).toEqual([`/operations/${haltId}`, `/operations/${policyId}`]);
