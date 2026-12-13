@@ -73,6 +73,23 @@ def monitor_facts(probe):
     probe("internal/adapters/postgres", "monitor.go", "Batch: monitorLimit + 1", "Batch: monitorLimit", "TestMonitorOverflow")
 
 
+def books_rebook(probe):
+    probe("internal/gen/db", "ops_books.sql.go", "WHERE $12::text IN ('JOURNAL','OPERATION','HEDGE')", "WHERE $12::text IN ('OPERATION','HEDGE')", "TestBooksReplacementAllocation")
+    probe("internal/gen/db", "ops_books.sql.go", "AND (SELECT e.customer_trade_id FROM position_events e\n        WHERE e.entity_id=h.entity_id AND e.journal_id=h.id) IS NOT NULL", "AND true", "TestBooksLegacyTrade")
+    probe("internal/gen/db", "ops_books.sql.go", "h.book_kind=p.kind", "h.kind=p.kind", "TestBooksLegacyTrade")
+    probe("internal/gen/db", "ops_books.sql.go", "AND $4::text<>'CUSTOMER_FILL'", "", "TestBooksLegacyTrade")
+    probe("internal/gen/db", "ops_books.sql.go", "'Kind',h.book_kind", "'Kind',h.kind", "TestBooksLegacyTrade")
+    probe("internal/gen/db", "ops_books.sql.go", "a.prior_id AS adjacent", "a.journal_id AS adjacent", "TestBooksReplacementTrail")
+    probe("internal/gen/db", "ops_books.sql.go", "a.original_key||'|J-CASH-'||a.journal_id", "a.original_key||'|J-'||a.journal_id", "TestBooksReplacementTrail")
+    probe("internal/gen/db", "ops_books.sql.go", "(to_jsonb(n)->>'prior_journal')::bigint=a.journal_id", "(to_jsonb(n)->>'prior_journal')::bigint<>a.journal_id", "TestBooksReplacementRace")
+    probe("internal/gen/db", "ops_books.sql.go", "FROM origins d JOIN journal_links x", "FROM direct d JOIN journal_links x", "TestBooksReplacementAllocation")
+    probe("internal/gen/db", "ops_books.sql.go", "e.journal_id=o.journal_id OFFSET 0", "false OFFSET 0", "TestBooksReplacementAllocation")
+    probe("internal/gen/db", "ops_books.sql.go", "WHERE p.prior_id IS NOT NULL", "WHERE false", "TestBooksReplacementFX")
+    probe("internal/gen/db", "ops_books.sql.go", "'J-CASH-'||p.prior_id,''", "'J-CASH-'||p.prior_id,'client'", "TestBooksReplacementTrail")
+    probe("internal/gen/db", "ops_books.sql.go", "SELECT DISTINCT entity_id,root_id FROM candidates WHERE cash", "SELECT DISTINCT entity_id,id AS root_id FROM candidates WHERE cash", "TestBooksReplacementTrail")
+    probe("internal/gen/db", "ops_books.sql.go", "to_jsonb(v)->>'prior_journal'", "v.body->>'prior_journal'", "TestBooksRegisteredMovement")
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -443,8 +460,8 @@ def books_fx(probe):
         ("JOIN journal_links y", "JOIN ops_book_links y"),
         ("FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id",
          "FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id"),
-        ("FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN",
-         "FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN"),
+        ("FROM param p JOIN journal_links l ON l.entity_id=p.org",
+         "FROM param p JOIN ops_book_links l ON l.entity_id=p.org"),
         ("FROM journal_links l JOIN (", "FROM ops_book_links l JOIN ("),
         ("d.order_id=o.id\n JOIN fx_trade_heads h ON h.entity_id=d.entity_id AND h.id=d.head_id\n  AND h.venue=o.venue AND h.venue_account=o.venue_account AND h.pair=o.pair",
          "true\n JOIN fx_trade_heads h ON h.entity_id=d.entity_id AND h.id=d.head_id AND h.pair=o.pair"),
@@ -494,6 +511,7 @@ def register(probe):
     client_ledger(probe)
     obligation_review(probe)
     monitor_facts(probe)
+    books_rebook(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

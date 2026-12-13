@@ -355,6 +355,11 @@ def trade_party():
     detect("internal/adapters/postgres", "ops_trade_audit.go", 'orders.ValidID(q.ResourceID)', 'catalog.ValidSubject(q.ResourceID)', "TestTradePartyFilter")
 
 
+def books_rebook():
+    detect("internal/adapters/postgres", "books.go", '"journals-rebook-v3", ', '"journals-fx-v2", ', "TestBookPaging")
+    detect("internal/adapters/postgres", "books.go", '"journal-links-v2", ', '"journal-links-v1", ', "TestBookLinkCursor")
+
+
 def quote_rejections():
     pg = 'internal/adapters/postgres'
     detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
@@ -402,6 +407,7 @@ if __name__ == "__main__":
     obligation_review()
     monitor_facts()
     trade_party()
+    books_rebook()
     quote_rejections()
     dollar_warnings()
     deposit_details()
@@ -911,7 +917,7 @@ if __name__ == "__main__":
     detect(adapter, "books.go", "token != \"\" && token != snapshot",
            "false", "TestBooksScopedExport")
 
-    detect(adapter, "books.go", '"journals-fx-v2", ', "", "TestBookPaging")
+    detect(adapter, "books.go", '"journals-rebook-v3", ', "", "TestBookPaging")
     detect(adapter, "books.go", "offset+bookLinkLimit < total", "offset+bookLinkLimit+1 < total", "TestBookLinkCursor")
     detect(adapter, "books.go", "token != b.linkCursor(s, *j, total, offset)", "false", "TestBookLinkCursor")
     detect(adapter, "books.go", "b.Zone, b.Watermark, total, offset", "b.Zone, int64(0), total, offset", "TestBookLinkCursor")

@@ -6,9 +6,12 @@ import {
   context,
   corrected,
   grants,
+  initialDeposit,
   proof,
   reason,
+  rebooked,
   reversal,
+  voided,
 } from "../../../../test/bookExamples";
 import book from "../../../../test/fixtures/books.json";
 import pg from "../../../../test/fixtures/journal-links.json";
@@ -125,7 +128,7 @@ test("大单关联翻组不丢原件或冲正入口，按对方凭证定位", as
     const view = render(<Operations access={access} />);
     await click(new RegExp(item.id));
     expect(await screen.findByText("关联 1–50 / 53")).toBeVisible();
-    expect(screen.getByRole("button", { name: title })).toBeVisible();
+    expect(screen.getByRole("button", { name: title })).toHaveAccessibleDescription(/清除当前筛选/);
     await click("下一组关联");
     expect(await screen.findByText("关联 51–53 / 53")).toBeVisible();
     expect(
@@ -396,4 +399,81 @@ test("关联明细迟到时不从筛选框抢回键盘焦点", async () => {
   ready();
   await screen.findByText("关联 51–53 / 53");
   expect(control).toHaveFocus();
+});
+
+test("重登按更正前凭证追溯时清空客户，核销和冲正链接不得误标为重登", async () => {
+  const access = read();
+  const queries: Record<string, string>[] = [];
+  const allocated = {
+    ...book.journal,
+    kind: "ALLOCATION",
+    source: "SETTLEMENT",
+    links: [
+      { type: "JOURNAL", reference: "J-CASH-12", party: "client" },
+      { type: "ORDER", reference: "O1", party: "new-client" },
+      { type: "CLIENT_ORDER", reference: "local-order", party: "client" },
+    ],
+  };
+  const chain = [rebooked, voided, initialDeposit];
+  access.request.mockImplementation(async (path, req) => {
+    if (path === "/context") return reply(context);
+    if (path !== "/journals") {
+      return reply([...chain, allocated].find((item) => path === `/journals/${item.id}`));
+    }
+    const params = Object.fromEntries(req?.query ?? []);
+    queries.push(params);
+    return reply({
+      ...book.journals,
+      items: params.reference ? chain : params.party ? [rebooked] : [allocated],
+    });
+  });
+  render(<Operations access={access} />);
+  await click(new RegExp(allocated.id));
+  expect(await screen.findByRole("button", { name: /动作编号.*J-CASH-12 client/ })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("客户机构"), { target: { value: "new-client" } });
+  await click("查询首页");
+  await click(/J-CASH-9/);
+  expect(
+    await screen.findByRole("button", { name: /更正前凭证.*J-CASH-6/ }),
+  ).toHaveAccessibleDescription(/清除当前筛选/);
+  await click(/更正前凭证.*J-CASH-6/);
+  await click(/J-CASH-8/);
+  expect(await screen.findByRole("button", { name: /动作编号.*J-CASH-6/ })).toBeVisible();
+  expect(screen.getByLabelText("客户机构")).toHaveValue("");
+  expect(screen.getByLabelText("追踪编号")).toHaveValue(cash.id);
+  expect(queries.slice(-2)).toEqual([
+    { party: "new-client", limit: "200" },
+    { referenceType: "JOURNAL", reference: cash.id, limit: "200" },
+  ]);
+  expect(screen.queryByText("原动作冲正")).toBeNull();
+  for (const [id, op] of [
+    [/J-CASH-9/, "reg-other"],
+    [/J-CASH-6.*已冲正/, "reg-a"],
+  ] as const) {
+    await click(id);
+    await click(new RegExp(`申请编号.*${op}`));
+    expect(await screen.findByRole("button", { name: /J-CASH-9/ })).toBeVisible();
+    expect(queries.at(-1)).toEqual({ referenceType: "OPERATION", reference: op, limit: "200" });
+  }
+  await click("清除条件");
+  await click(new RegExp(allocated.id));
+  await click(/客户原始订单号.*local-order/);
+  expect(queries.at(-1)).toEqual({
+    referenceType: "CLIENT_ORDER",
+    reference: "local-order",
+    party: "client",
+    limit: "200",
+  });
+  await click("清除条件");
+  await click(new RegExp(allocated.id));
+  await click(/系统订单号.*O1/);
+  expect(queries.at(-1)).toEqual({ referenceType: "ORDER", reference: "O1", limit: "200" });
+  await click("清除条件");
+  await click(new RegExp(allocated.id));
+  await click(/动作编号.*J-CASH-12/);
+  expect(queries.at(-1)).toEqual({
+    referenceType: "JOURNAL",
+    reference: "J-CASH-12",
+    limit: "200",
+  });
 });

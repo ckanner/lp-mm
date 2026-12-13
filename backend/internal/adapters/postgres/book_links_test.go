@@ -46,6 +46,10 @@ func TestBookLinkCursor(t *testing.T) {
 		t.Fatal("missing first continuation")
 	}
 	token := first.NextLinkCursor
+	b := batch(50, 50, 101)
+	legacy := "L.50." + bookDigest(s, "journal-links-v1", first.ID, first.Version, first.Reversible,
+		first.BlockedReason, b.Zone, b.Watermark, int64(101), int64(50))
+	opFail(t, rows(b), opRead(t, s, query(legacy)), "VERSION_CONFLICT")
 	second := read(batch(50, 50, 101), token)
 	if second.LinkCount != 101 || !strings.HasPrefix(second.NextLinkCursor, "L.100.") || !slices.Equal(first.Entries, second.Entries) {
 		t.Fatal("lost continuation before last link")

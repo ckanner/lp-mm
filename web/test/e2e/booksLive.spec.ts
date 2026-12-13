@@ -1,6 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { cash, corrected, csv, exported, grants, proof, reason, reversal } from "../bookExamples";
+import {
+  cash,
+  corrected,
+  csv,
+  exported,
+  grants,
+  initialDeposit,
+  proof,
+  reason,
+  rebooked,
+  reversal,
+  voided,
+} from "../bookExamples";
 import data from "../fixtures/books.json" with { type: "json" };
 import old from "../fixtures/operations.json" with { type: "json" };
 import { openConsole } from "./consoleJourney";
@@ -217,6 +229,75 @@ for (const width of [390, 1280]) {
       { party: "client", limit: "200" },
     ]);
     await checkpoint("JRN-04-reload");
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`JRN-04 · ${width} · 更正客户后从重登回查原款和冲正`, async ({ page }) => {
+    const lookups: Record<string, string>[] = [];
+    const trail = [rebooked, voided, initialDeposit];
+    const { button, checkpoint, errors } = await openConsole(
+      page,
+      width,
+      ["JOURNAL_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"],
+      (req, url) => {
+        if (req.method() !== "GET") return undefined;
+        const path = url.pathname.slice(7);
+        if (path === "/journals") {
+          const q = Object.fromEntries(url.searchParams);
+          lookups.push(q);
+          const items =
+            q.party === "new-client"
+              ? [rebooked]
+              : q.party === "client"
+                ? trail.slice(1)
+                : [cash.id, "reg-a", "reg-other"].includes(q.reference ?? "")
+                  ? trail
+                  : [];
+          return { json: { ...data.journals, items } };
+        }
+        const found = trail.find((item) => path === `/journals/${item.id}`);
+        return found ? { json: found } : undefined;
+      },
+    );
+    await expect(page.getByText(/暂无记账动作/)).toBeVisible();
+    await page.getByLabel("客户机构").fill("new-client");
+    await button("查询首页").press("Enter");
+    await button(/J-CASH-9/).press("Enter");
+    const detail = page.getByRole("region", { name: "记账明细" });
+    await expect(detail).toContainText("deposit-2");
+    await expect(detail).toContainText("48 USD");
+    await expect(button(/复核原动作冲正/)).toHaveCount(0);
+    const prior = button(/更正前凭证.*J-CASH-6/);
+    await expect(prior).toHaveAccessibleDescription(/清除当前筛选.*客户原始订单号/);
+    await prior.focus();
+    await checkpoint("JRN-04-rebook");
+    await prior.press("Enter");
+    await expect(page.getByLabel("客户机构")).toHaveValue("");
+    await expect(page.getByLabel("追踪方式")).toHaveValue("JOURNAL");
+    await expect(page.getByLabel("追踪编号")).toHaveValue(cash.id);
+    await expect(button(/J-CASH-9/)).toBeVisible();
+    await expect(button(/J-CASH-8/)).toBeVisible();
+    await button(/J-CASH-6.*已冲正/).press("Enter");
+    await expect(detail).toContainText("50 USD");
+    await expect(detail).not.toContainText("deposit-2");
+    await expect(detail.getByRole("button", { name: /动作编号.*J-CASH-8/ })).toBeVisible();
+    expect(lookups.slice(-2)).toEqual([
+      { party: "new-client", limit: "200" },
+      { referenceType: "JOURNAL", reference: cash.id, limit: "200" },
+    ]);
+    await checkpoint("JRN-04-prior");
+    for (const op of ["reg-a", "reg-other"]) {
+      if (op === "reg-other") await button(/J-CASH-9/).press("Enter");
+      await button(new RegExp(`申请编号.*${op}`)).press("Enter");
+      await expect(page.getByLabel("追踪编号")).toHaveValue(op);
+      await expect(page.getByLabel("客户机构")).toHaveValue("");
+      await expect(button(/J-CASH-6.*已冲正/)).toBeVisible();
+      await expect(button(/J-CASH-8/)).toBeVisible();
+      await expect(button(/J-CASH-9/)).toBeVisible();
+      expect(lookups.at(-1)).toEqual({ referenceType: "OPERATION", reference: op, limit: "200" });
+    }
     expect(errors).toEqual([]);
   });
 }
