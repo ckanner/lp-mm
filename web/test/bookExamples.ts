@@ -52,7 +52,7 @@ export const reversal = {
     reason,
     at: context.asOf,
     proof,
-    version: "2",
+    version: "1",
     reverses: cash.id,
   },
 };

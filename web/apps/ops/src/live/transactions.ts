@@ -1,7 +1,7 @@
-import { file as verifiedFile } from "@lpmm/contracts/books";
+import { movementReceipt, file as verifiedFile } from "@lpmm/contracts/books";
 import { label } from "@lpmm/contracts/movements";
 import * as wire from "@lpmm/contracts/operations";
-import { issuePattern } from "@lpmm/contracts/reconboard";
+import { cashPattern, issuePattern } from "@lpmm/contracts/reconboard";
 import { type Disclosure, disclosure as verifiedNumber } from "@lpmm/contracts/registry";
 import { validID } from "@lpmm/contracts/session";
 import type { Section } from "@lpmm/operations/configuration";
@@ -9,6 +9,7 @@ import type { Access, Reply } from "@lpmm/session/identity";
 import { type Pointer, pending } from "@lpmm/session/pending";
 import {
   type Correction,
+  checkCorrection,
   correctionPermission,
   type Download,
   type ExportCommand,
@@ -61,7 +62,13 @@ export type Command =
   | { kind: "change"; section: Section; input: Input<typeof wire.change> }
   | RegistrationRequest
   | DisclosureRequest
-  | { kind: "reverse"; sourceId: string; input: Input<typeof wire.reversal> }
+  | {
+      kind: "reverse";
+      sourceId: string;
+      purpose: ReturnType<typeof wire.cashPage>["sources"][number]["purpose"];
+      original: Pick<ReturnType<typeof wire.journal>, "amount" | "asset" | "debit" | "credit">;
+      input: Input<typeof wire.reversal>;
+    }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; clientId: string; input: Input<typeof wire.review> }
   | { kind: "allocate"; sourceAccount: string; input: Input<typeof wire.allocation> };
@@ -175,7 +182,11 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
         body: JSON.stringify(wire.change(payload)),
       };
     case "reverse":
-      wire.requireShape(label(command.input.proof) && label(command.input.reason));
+      wire.requireShape(
+        command.input.expectedVersion === "1" &&
+          label(command.input.proof) &&
+          label(command.input.reason),
+      );
       return {
         page: "cash-reversal",
         path: "/reversals",
@@ -323,19 +334,46 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
     }
     case "cash-reversal":
     case "cash": {
-      const result = wire.read(wire.posted, body),
-        row = result.journal;
-      wire.requireShape(
-        result.audit.section === "cash" &&
-          result.audit.kind === (row.reverses ? "CASH_REVERSE" : "CASH_REGISTER"),
-      );
-      wire.requireShape(row.actor === principal && row.operationId === operationId);
-      if (page === "cash-reversal") wire.requireShape(!!row.reverses);
-      wire.requireShape(label(row.proof) && label(row.reason));
-      if (command?.kind === "reverse")
+      const result = wire.read(movementReceipt, body);
+      const { journal: row, current, audit } = result;
+      // Legacy "cash" pointers predate movement receipts. Never infer a new
+      // registration or a treasury action from a customer history pointer.
+      wire.requireShape(!!row && (page !== "cash" || !current));
+      if (page === "cash-reversal" || row.reverses) {
+        checkCorrection(result);
+        if (command?.kind === "reverse") {
+          const { original, input } = command;
+          wire.requireShape(
+            row.reverses === input.journalId &&
+              row.source === command.sourceId &&
+              row.proof === input.proof &&
+              row.reason === input.reason &&
+              (!current || current.kind === command.purpose) &&
+              row.asset === original.asset &&
+              row.amount === original.amount &&
+              row.debit === original.credit &&
+              row.credit === original.debit,
+          );
+        }
+      } else {
         wire.requireShape(
-          row.reverses === command.input.journalId && row.source === command.sourceId,
+          audit.section === "cash" &&
+            audit.kind === "CASH_REGISTER" &&
+            audit.version === "1" &&
+            row.version === "1" &&
+            audit.currency === row.asset &&
+            cashPattern.test(row.id) &&
+            !!row.debit.trim() &&
+            !!row.credit.trim() &&
+            row.debit !== row.credit &&
+            audit.resourceId === row.source &&
+            audit.oldValue === "0" &&
+            audit.newValue === row.amount &&
+            audit.reason === row.reason,
         );
+        wire.requireShape(row.actor === principal && row.operationId === operationId);
+        wire.requireShape(label(row.proof) && label(row.reason));
+      }
       return { ...result, cashSource: row.source };
     }
     case "differences": {
@@ -451,6 +489,12 @@ export function canInspect(access: Access, pointer: Pointer) {
       return true;
   }
 }
+// A component can remount while a correction is outstanding. Keep the
+// expected original in memory for this access only. The stored lookup
+// pointer remains just the operation ID and page. Never replay the POST.
+type ExpectedCorrection = Pointer & { command: Extract<Command, { kind: "reverse" | "correct" }> };
+const corrections = new WeakMap<Access, ExpectedCorrection>();
+
 export function transactions(
   access: Access,
   scope: "controls" | "operations" = "operations",
@@ -470,7 +514,15 @@ export function transactions(
       const reply = await request();
       let result: Outcome;
       if (reply.status === 200) {
-        const receipt = verify(reply.body, pointer, access.profile.principal, command);
+        const expected = corrections.get(access);
+        const original =
+          expected?.operationId === pointer.operationId && expected.page === pointer.page;
+        const receipt = verify(
+          reply.body,
+          pointer,
+          access.profile.principal,
+          original ? expected.command : command,
+        );
         wire.requireShape(
           (receipt.audit.kind !== "CASH_REVERSE" || correctionPermission(access)) &&
             receipt.operationId === pointer.operationId &&
@@ -579,6 +631,7 @@ export function transactions(
       }
       if (reviews) signal.throwIfAborted();
       record.release(pointer.operationId);
+      if (corrections.get(access)?.operationId === pointer.operationId) corrections.delete(access);
       return result;
     } catch (issue) {
       if (issue instanceof ReviewReadIssue)
@@ -607,7 +660,12 @@ export function transactions(
             !managed(access).some((row) => row.id === command.input.party)))
       )
         throw new Error("缺少操作授权");
+      const correction =
+        command.kind === "reverse" || command.kind === "correct"
+          ? structuredClone(command)
+          : undefined;
       record.reserve(operationId, page);
+      if (correction) corrections.set(access, { operationId, page, command: correction });
       return attempt({ operationId, page }, () => access.request(path, { body }), command, signal);
     },
     inspect(signal: AbortSignal) {

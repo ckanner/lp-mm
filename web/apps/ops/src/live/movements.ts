@@ -32,7 +32,7 @@ export const titles = {
   TOP_UP: "回补 CEX",
   BROKER_CLOSE: "经纪商头寸了结 · 仅预览",
 } satisfies Record<w.Kind, string>;
-export function customer(kind: w.Kind) {
+export function customer(kind: string) {
   return ["RECEIPT", "DEPOSIT", "DELIVERY"].includes(kind);
 }
 export function dual(kind: w.Kind) {

@@ -28,10 +28,11 @@ var localMaterials string
 
 type materialPeer struct {
 	net.Conn
-	run    string
-	key    []byte
-	policy *policyPeer
-	venue  *venuePeer
+	run      string
+	key      []byte
+	policy   *policyPeer
+	venue    *venuePeer
+	reversal *reversalPeer
 }
 
 func openPeer(binding string) (*materialPeer, error) {
@@ -75,7 +76,9 @@ func (p *materialPeer) authenticate(ctx context.Context) error {
 		clear(key)
 		return errIsolation
 	}
-	if reconCommitment(key) == p.run {
+	if reversalCommitment(key) == p.run {
+		p.reversal = &reversalPeer{}
+	} else if reconCommitment(key) == p.run {
 		p.venue = newVenuePeer()
 		p.venue.recon = &venueReconciliation{}
 	} else if fmt.Sprintf("%x", sha256.Sum256(key)) != p.run {
@@ -179,9 +182,16 @@ func wallet() registry.RecipientChange {
 		ID: "wallet", OwnerKind: "CUSTOMER", Party: "client", Currency: "BTC", Channel: "BITCOIN", Network: "BITCOIN",
 		Address: "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"}
 }
+func localChannel(code string) registry.DictionaryChange {
+	return registry.DictionaryChange{Edit: registry.Edit{OperationID: "local-" + code, Action: "CREATE", ExpectedVersion: "0", Reason: "本机合成渠道", Proof: "local-" + code},
+		Kind: "CHANNEL", Code: code, Name: code, ChannelType: "CHAIN"}
+}
 func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) error {
 	if err := x.peer.authenticate(ctx); err != nil {
 		return err
+	}
+	if x.peer.reversal != nil {
+		return x.reversalSetup(users)
 	}
 	if x.peer.policy != nil {
 		return x.policySetup(users)
@@ -197,8 +207,7 @@ func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) e
 	}
 	var add []registry.Command
 	for _, code := range []string{"BITCOIN", "ETHEREUM"} {
-		add = append(add, registry.DictionaryChange{Edit: registry.Edit{OperationID: "local-" + code, Action: "CREATE", ExpectedVersion: "0", Reason: "本机合成渠道", Proof: "local-" + code},
-			Kind: "CHANNEL", Code: code, Name: code, ChannelType: "CHAIN"})
+		add = append(add, localChannel(code))
 	}
 	return x.prepare(append(add, wallet()))
 }
@@ -240,6 +249,9 @@ func (x *localScenario) pairNotes(note materialNote) ([2]mv.Verification, bool) 
 	return proofs, true
 }
 func (r *localSites) acceptMaterial(ctx context.Context, note materialNote) (string, error) {
+	if r.peer != nil && r.peer.reversal != nil {
+		return r.acceptReversal(ctx, note, time.Now())
+	}
 	if r.peer != nil && r.peer.policy != nil {
 		return r.acceptPolicy(ctx, note, time.Now())
 	}

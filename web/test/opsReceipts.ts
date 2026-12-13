@@ -53,16 +53,36 @@ export function receipt(
         },
       };
     case "record":
-    case "reverse":
       return {
         ...sample.posted,
         ...header,
+        audit: { ...header.audit, currency: sample.posted.journal.asset, version: "1" },
+        journal: { ...sample.posted.journal, operationId },
+      };
+    case "reverse": {
+      const original = sample.posted.journal;
+      return {
+        ...sample.posted,
+        operationId,
+        audit: {
+          ...header.audit,
+          resourceId: original.id,
+          version: "2",
+          currency: original.asset,
+          oldValue: original.amount,
+          newValue: "0",
+        },
         journal: {
-          ...sample.posted.journal,
+          ...original,
+          id: "J-CASH-84",
           operationId,
-          reverses: kind === "reverse" ? sample.reversal.journalId : "",
+          reverses: original.id,
+          proof: sample.reversal.proof,
+          debit: original.credit,
+          credit: original.debit,
         },
       };
+    }
   }
 }
 

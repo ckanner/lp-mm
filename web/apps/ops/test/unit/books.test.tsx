@@ -286,6 +286,13 @@ test("冲正回单同时支持历史单腿与完整多腿，不得跨原动作�
   action(legacy);
   for (const bad of [
     multi,
+    { ...reversal, current: { ...reversal.current, kind: "DELIVERY" } },
+    { ...reversal, journal: undefined },
+    {
+      ...reversal,
+      audit: { ...reversal.audit, reason: "不同" },
+      journal: { ...reversal.journal, reason: "不同" },
+    },
     { ...legacy, journal: undefined },
     { ...legacy, audit: { ...legacy.audit, oldValue: "0" } },
     ...[
@@ -306,6 +313,101 @@ test("冲正回单同时支持历史单腿与完整多腿，不得跨原动作�
     ),
   ])
     expect(() => action(bad)).toThrow();
+});
+test("冲正逐笔反向核对原分录，旧版客户回执不抵其他业务", () => {
+  const legacy = {
+    ...reversal,
+    current: undefined,
+    audit: { ...reversal.audit, oldValue: "50", newValue: "0" },
+  };
+  const { entries } = cash;
+  const transfer: Correction = { ...correction, row: w.journal({ ...cash, kind: "TRANSFER" }) };
+  const multi = {
+    ...reversal,
+    journal: undefined,
+    current: { ...reversal.current, kind: "TRANSFER" },
+  };
+  verifyCorrection(JSON.stringify(multi), transfer);
+  expect(() => verifyCorrection(JSON.stringify(legacy), transfer)).toThrow();
+  for (const base of [reversal, legacy]) {
+    const read = (entries: unknown) =>
+      verifyCorrection(JSON.stringify(base), {
+        ...correction,
+        row: w.journal({ ...cash, entries }),
+      });
+    read([...entries].reverse().map((row) => ({ ...row, amount: row.amount + ".00" })));
+    expect(() => read([...entries, ...entries])).toThrow();
+    expect(() =>
+      read(entries.map((e) => (e.side === "C" ? { ...e, amount: "150" } : e))),
+    ).toThrow();
+    for (const side of ["C", "D"]) {
+      expect(() => read(entries.map((e) => ({ ...e, side })))).toThrow();
+    }
+    for (const index of [0, 1]) {
+      for (const change of [
+        { currency: "JPY" },
+        { ledgerKey: "other" },
+        { amount: index ? "-51" : "51" },
+      ])
+        expect(() =>
+          read(entries.map((e, i) => (i === index ? { ...e, ...change } : e))),
+        ).toThrow();
+    }
+    for (const [journal, audit] of [
+      [{ amount: "51" }, base.current ? {} : { oldValue: "51" }],
+      [{ asset: "JPY" }, { currency: "JPY" }],
+      [{ debit: reversal.journal.credit, credit: reversal.journal.debit }, {}],
+    ] as const) {
+      expect(() =>
+        action({
+          ...base,
+          journal: { ...base.journal, ...journal },
+          audit: { ...base.audit, ...audit },
+        }),
+      ).toThrow();
+    }
+  }
+});
+test("流水更正首次及原号重查都拒绝错金额，查空也不解除待查", async () => {
+  const access = actor(),
+    api = transactions(access);
+  const bad = { ...reversal, journal: { ...reversal.journal, amount: "51" } };
+  access.request
+    .mockResolvedValueOnce(reply(bad))
+    .mockResolvedValueOnce(reply(bad))
+    .mockResolvedValueOnce(reply({ code: "NOT_FOUND", operationId }, 404))
+    .mockResolvedValueOnce(reply(reversal));
+  expect((await api.submit(correction, operationId)).kind).toBe("unknown");
+  const again = transactions(access),
+    signal = new AbortController().signal;
+  expect((await again.inspect(signal)).kind).toBe("unknown");
+  expect((await again.inspect(signal)).kind).toBe("unknown");
+  expect(again.current()).toEqual({ operationId, page: "journals" });
+  expect((await again.inspect(signal)).kind).toBe("saved");
+  expect(again.current()).toBeUndefined();
+});
+test("流水冲正重新登录只读原号，不能拿审计与币种不符的回执解锁", async () => {
+  const first = actor();
+  first.request.mockRejectedValueOnce(Error());
+  expect((await transactions(first).submit(correction, operationId)).kind).toBe("unknown");
+  expect(Object.values(sessionStorage)).toEqual([JSON.stringify([operationId, "journals"])]);
+  const renewed = actor();
+  const api = transactions(renewed),
+    signal = new AbortController().signal;
+  renewed.request
+    .mockResolvedValueOnce(
+      reply({
+        ...reversal,
+        journal: { ...reversal.journal, asset: "JPY" },
+      }),
+    )
+    .mockResolvedValueOnce(reply(reversal));
+  expect((await api.inspect(signal)).kind).toBe("unknown");
+  expect((await api.inspect(signal)).kind).toBe("saved");
+  expect(renewed.request.mock.calls.map(([path]) => path)).toEqual([
+    `/operations/${operationId}`,
+    `/operations/${operationId}`,
+  ]);
 });
 test("原冲正回执待查只使用当前主体的原操作号，跨操作回执不得解除", async () => {
   const access = actor(),

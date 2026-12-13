@@ -63,7 +63,7 @@ def issuer(root, *, rollback=False, purpose="settlement"):
         service, source = socket.socketpair()
         stack.enter_context(service)
         stack.enter_context(source)
-        programs = {"recon": "local_recon.py", "settlement": "local_statement.py", "policy": "local_approval.py", "venue": "local_venue.py"}
+        programs = {"reversal": "local_reversal.py", "recon": "local_recon.py", "settlement": "local_statement.py", "policy": "local_approval.py", "venue": "local_venue.py"}
         require(purpose in programs and (not rollback or purpose == "settlement"), "未知的受信来源")
         program = Path(__file__).with_name(programs[purpose]).resolve()
         proc = subprocess.Popen([sys.executable, "-I", "-B", "-S", str(program), str(source.fileno())],
@@ -151,7 +151,7 @@ def fixture(root, records, receipt=None):
     return path
 
 
-TITLES = {"recon": "固定批次对账差异与独立更正", "before": "独立原件与同笔客户成交", "after": "独立原件与同笔客户成交", "policy": "审批同名替换与模板生效",
+TITLES = {"reversal": "未核销收款与独立冲正", "recon": "固定批次对账差异与独立更正", "before": "独立原件与同笔客户成交", "after": "独立原件与同笔客户成交", "policy": "审批同名替换与模板生效",
           "venue": "原号外单查证与部分成交"}
 
 
@@ -182,7 +182,7 @@ def rendezvous(browser, sync, on_ready, marker):
 
 
 def browser(root, inputs, phase, *, coordinate=None, external=None, batch=None, cut_at=None):
-    require(phase in TITLES and (phase in ("policy", "venue", "recon")) == callable(coordinate), "网页核验阶段无效")
+    require(phase in TITLES and (phase in ("policy", "venue", "recon", "reversal")) == callable(coordinate), "网页核验阶段无效")
     if phase in ("venue", "recon"):
         require(type(external) is str and re.fullmatch(r"H-[1-9][0-9]{0,18}", external), "缺少本轮原外单")
     else:
@@ -237,7 +237,7 @@ def check_browser(code, raw, phase):
     if (phase not in TITLES or code != 0 or len(result) != 3 or
             result[1:] != [f"LPMM_MATERIALS_{phase.upper()}_OK", "联调 passed"] or not re.fullmatch(
                 rf"passed · {TITLES[phase]} · 注销、清理与跨站检查 · [0-9]+ ms", result[0])):
-        positions = re.findall(r"\b(?:materials[.]spec|policy[.]spec|venue[.]spec|recon[.]spec|operations|browser|fixture)[.]ts:[0-9]{1,5}:[0-9]{1,4}\b", "\n".join(result))
+        positions = re.findall(r"\b(?:materials[.]spec|policy[.]spec|venue[.]spec|recon[.]spec|reversal[.]spec|operations|browser|fixture)[.]ts:[0-9]{1,5}:[0-9]{1,4}\b", "\n".join(result))
         raise LocalError("业务页面复验未通过 " + " ".join(positions[:4]))
 
 
