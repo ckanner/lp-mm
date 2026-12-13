@@ -30,3 +30,4 @@ LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_policy.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_venue.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_recon.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_reversal.py
+LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_hedge.py

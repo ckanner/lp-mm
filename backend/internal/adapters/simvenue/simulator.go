@@ -92,6 +92,7 @@ type Simulator struct {
 	base, quote venue.Balance
 	stats       Stats
 	events      []Event
+	lastWrite   Event
 }
 
 func New(cfg Config) (*Simulator, error) {
@@ -162,10 +163,22 @@ func (s *Simulator) nextTime() time.Time {
 	return at
 }
 
+// LastWrite returns a copy of the latest simulated wire event, or the
+// zero event before any write. It never advances the local venue clock.
+func (s *Simulator) LastWrite() Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastWrite
+}
+
 func (s *Simulator) emit(e Event) time.Time {
+	return s.emitAt(e, s.nextTime())
+}
+
+func (s *Simulator) emitAt(e Event, at time.Time) time.Time {
 	e.Seed = s.cfg.Seed
 	e.Sequence = uint64(len(s.events)) + 1
-	e.At = s.nextTime()
+	e.At = at
 	s.events = append(s.events, e)
 	return e.At
 }

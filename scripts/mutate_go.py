@@ -176,7 +176,101 @@ def venue_clock():
            "return open, err", "TestHasOpenProbes")
 
 
+def local_wheel():
+    simulator = "internal/adapters/simvenue"
+    for before, after in [
+        ("if err := ctx.Err(); err != nil", "if err := ctx.Err(); false"),
+        ("!at.Before(end)", "at.After(end)"),
+        ('s.emitAt(event("WRITE", unknown), at)', 's.emitAt(event("WRITE", unknown), s.nextTime())'),
+        ("s.lastWrite = s.events[len(s.events)-1]", ""),
+    ]:
+        detect(simulator, "match.go", before, after, "TestWriteClockFence")
+    for old, new, test in [
+        ('cfg.FillStep = fixed(wheelStep)', '', "PartialGrid"),
+        ('v.At.UnixMicro()', 'v.At.UnixMilli()', "Continuous"),
+        ('v.Quantity, v.Limit', 'v.Limit, v.Quantity', "Recovery"),
+        ('if materials != "" {', 'if false {', "Isolation"),
+        ('"0.1", "0.1"', '"0", "0.1"', "Isolation"),
+        ('"8000", "8000"', '"8000", "0"', "Isolation"),
+        ('w.lost.Store(true)', '', "SnapshotRace"),
+        ('w.gate.Revoke()', '', "LostControlReads"),
+        ('signal.State, signal.Pending = "UNKNOWN", true', 'signal.State = "UNKNOWN"', "Recovery"),
+        ('s.Sends, s.Writes, s.Lookups', 's.Writes, s.Writes, s.Lookups', "Statistics"),
+        ('s.Lookups, s.FillQueries', 's.Lookups, s.Lookups', "Recovery"),
+        ('err = os.Rename(f.Name(), filepath.Join(w.root, "hedge.json"))',
+         '_ = os.Rename(f.Name(), filepath.Join(w.root, "hedge.json"))', "WalletBounds"),
+    ]:
+        detect("internal/bootstrap", "local_wheel.go", old, new, "TestWheel" + test)
+    for old, new, test in [
+        ('Initial: 4 * time.Second', 'Initial: time.Second', "Recovery"),
+        ('Maximum: 30 * time.Second', 'Maximum: 60 * time.Second', "Recovery"),
+        ('EscalateAttempts: 3', 'EscalateAttempts: 4', "Recovery"),
+        ('k.Venue != w.route.Venue || ', '', "Authority"),
+        ('k.Account != w.route.Account || ', '', "Authority"),
+        (' || k.Pair != symbol', '', "Authority"),
+        ('probeReader{w.sim}', 'w.sim', "Authority"),
+        ('if result.Attempt == 1 {', 'if result.Attempt > 0 {', "UnknownAfterCommit"),
+        ('w.task = w.newSweep()', '', "Recovery"),
+        ('w.note.Rebuilds+1', '1', "Recovery"),
+        ('result.Assessment.State == venue.Rejected', 'false', "NoReplacement"),
+        ('result.Assessment.State == venue.Canceled', 'false', "CancelKeepsFill"),
+        ('if err != nil && !errors.Is(err, venue.ErrUnknown) {',
+         'if err != nil && !errors.Is(err, venue.ErrUnknown) && !errors.Is(err, postgres.ErrCommitUnknown) {', "ClaimCommitUnknown"),
+        ('if w.note.Open || s != w.task', 'if s != w.task', "Recovery"),
+        ('len(queued) > 1', 'len(queued) > 2', "Scope"),
+        ('queued[0].Key != wheelKey()', 'false', "Scope"),
+        ('if w.checkStock {', 'if false {', "StockUnsent"),
+        ('!at.Before(w.stockUntil)', 'false', "ExpiredUnsent"),
+        ('if w.stopped || at.Before(s.retry)', 'if w.stopped', "SameIntent"),
+        ('due[0].Key != wheelKey()', 'false', "Scope"),
+        ('due[0].At.After(at)', 'false', "Scope"),
+        ('c.Revision == 1', 'c.Revision >= 1', "Authority"),
+        ('c.Writer == w.writer', 'true', "Authority"),
+        ('!w.authorized(c)', 'false && !w.authorized(c)', "Authority"),
+        ('p.Revision, p.ControlID', 'p.Revision, p.Revision', "Continuous"),
+        ('if result.Replay {', 'if false {', "ObsoleteHold"),
+        ('w.view.Store(prev)', '_ = prev', "NoPlan"),
+        ('result.Decision.Alarm || ', '', "NoPlan"),
+        ('result.Reason == "NO_EXECUTABLE_ROUTE"', 'false', "NoPlan"),
+        ('!errors.Is(err, venue.ErrUnknown)', 'true', "UnknownAfterCommit"),
+        ('if w.sim.Stats().Writes != before {', 'if w.sim.Stats().Writes >= before {', "ExpiredPermit"),
+        ('w.sim.Reconnect()', '', "Recovery"),
+        ('if !errors.Is(err, venue.ErrUnavailable)', 'if err != nil', "SameIntent"),
+    ]:
+        detect("internal/bootstrap", "local_wheel_task.go", old, new, "TestWheel" + test)
+    for old, new, test in [
+        ('w.book.At = time.Time{}', '', "PriceCommitUncertain"),
+        ('w.reopen = true', '', "PriceCommitUncertain"),
+        ('w.book.Version + 1', 'int64(1)', "Continuous"),
+        ('if depth.At.After(at) {', 'if false {', "MarketEventClock"),
+        ('wallet.Asset != rows[i].Asset || ', '', "WalletBounds"),
+        ('wallet.Frozen.Sign() != 0 || ', '', "WalletBounds"),
+        (' || wallet.Available.Sign() < 0', '', "WalletBounds"),
+        ('rows[i].Available = wallet.Available', '', "Continuous"),
+        ('checkVenueLedger(ctx, f, rows)', 'error(nil)', "Failures"),
+        ('w.stockRevision++\n\tw.stockUntil', 'w.stockUntil', "Continuous"),
+        ('w.stockRevision++\n\t\t\tw.stockAttempt', 'w.stockAttempt', "StockCommit"),
+        ('if w.stockAttempt != nil {', 'if false {', "StockCommit"),
+        ('if applied {', 'if applied || err == nil {', "StockRollback"),
+        ('if applied {', 'w.stockAttempt = nil\n\t\tif applied {', "StockRetry"),
+        ('feed(): w.book.Session', 'feed(): 42', "Recovery"),
+    ]:
+        detect("internal/bootstrap", "local_wheel_market.go", old, new, "TestWheel" + test)
+    for condition in [
+        "rows[0].Revision != rows[1].Revision", "r.EntityID != x.Entity", "r.Venue != x.Venue",
+        "r.VenueAccount != x.Account", "r.LedgerKey != x.LedgerKey", "r.Asset != x.Asset",
+        "r.RefreshRequired", "r.ObservedAmount != x.Available.String()", "r.ObservedUs != x.Observed.UnixMicro()",
+        "r.ExpiresUs != x.Expires.UnixMicro()", "r.ChangedUs != r.ObservedUs", "r.Revision != expected",
+    ]:
+        detect("internal/adapters/postgres", "hedges.go", condition, "false", "TestConfirmStockPair")
+    detect("internal/adapters/postgres", "hedges.go", "return applied && err == nil, err",
+           "return applied, err", "TestConfirmStockPair")
+    detect("internal/adapters/postgres", "hedges.go", "r.ChangedUs >= x.Observed.UnixMicro()",
+           "r.ChangedUs > x.Observed.UnixMicro()", "TestConfirmStockPair")
+
+
 if __name__ == "__main__":
+    local_wheel()
     venue_clock()
     detect("internal/adapters/httpapi", "desk_reply.go", "Net: b.Net,", "Net: b.Bank,", "TestRiskNetWire")
     detect("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicyRatingReview")

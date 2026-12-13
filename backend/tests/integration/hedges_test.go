@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -202,7 +203,67 @@ func TestHedgeNoPartialReservation(t *testing.T) {
 	}
 }
 
+func testStockConfirmation(t *testing.T) {
+	d, _ := hedgeSchema(t)
+	cash := stockFixture(t, d, "100")
+	other := cash
+	other.Asset, other.Available = "BTC", units(t, "2")
+	// Request reverse lexical order. The ETH row must stay out of the cut.
+	pair := [2]postgres.Stock{cash, other}
+	ctx := t.Context()
+	primary := postgres.New(d.b)
+	verify := func(p [2]postgres.Stock, expected int64, applied bool, want error) {
+		t.Helper()
+		got, err := primary.ConfirmStockPair(ctx, p, expected)
+		if got != applied || !errors.Is(err, want) {
+			t.Fatal("wrong pair confirmation", got, err)
+		}
+	}
+	verify(pair, 0, true, nil)
+	var at time.Time
+	requireOK(t, d.b.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at))
+	for i := range pair {
+		pair[i].Observed = at
+		pair[i].Expires = at.Add(time.Minute)
+	}
+	pair[0].Available = units(t, "95")
+	// A read which still sees revision 1 must not claim that revision 2
+	// committed. Use the existing post-COMMIT reply-loss fault for both rows.
+	verify(pair, 1, false, nil)
+	err := postgres.New(orderDropReply{d.a}).WithinFacts(ctx, func(f *postgres.Facts) error {
+		for _, v := range pair {
+			if _, err := f.ObserveStock(ctx, v, 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if !errors.Is(err, postgres.ErrCommitUnknown) {
+		t.Fatal("expected lost commit acknowledgement", err)
+	}
+	verify(pair, 1, true, nil)
+	wrong := pair
+	wrong[0].Available = units(t, "96")
+	verify(wrong, 1, false, postgres.ErrConflict)
+	for _, field := range []func(*postgres.Stock){
+		func(s *postgres.Stock) { s.Entity = "other" }, func(s *postgres.Stock) { s.Venue = "other" },
+		func(s *postgres.Stock) { s.Account = "other" }, func(s *postgres.Stock) { s.LedgerKey = "other" },
+		func(s *postgres.Stock) { s.Observed = s.Observed.Add(time.Microsecond) }, func(s *postgres.Stock) { s.Expires = s.Expires.Add(time.Microsecond) },
+	} {
+		bad := pair
+		field(&bad[0])
+		field(&bad[1])
+		verify(bad, 1, false, postgres.ErrConflict)
+	}
+	newer := pair[1]
+	requireOK(t, d.b.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&newer.Observed))
+	apply(ctx, d.a, stockChange(newer, 2)).check(t, nil, false)
+	verify(pair, 1, false, postgres.ErrConflict)
+	expect(t, d.b, "(SELECT sum(revision)=6 FROM hedge_inventory) AND NOT EXISTS(SELECT FROM hedge_holds)")
+}
+
 func TestHedgeLedgerAuthority(t *testing.T) {
+	t.Run("stock_confirmation", testStockConfirmation)
 	d, _ := hedgeSchema(t)
 	ctx := t.Context()
 	stock := stockFixture(t, d, "15")
