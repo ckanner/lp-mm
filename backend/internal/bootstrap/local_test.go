@@ -32,7 +32,9 @@ func checkLocal(t *testing.T, err error) {
 }
 func privateFolder(t *testing.T) string {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "lpmm-demo-")
+	// MkdirTemp appends a variable-length number. The valid fixture must
+	// always meet the same suffix bound as the Python launcher.
+	root, err := os.MkdirTemp("/tmp", "lpmm-demo-fixture-")
 	checkLocal(t, err)
 	t.Cleanup(func() { checkLocal(t, os.RemoveAll(root)) })
 	return root
@@ -48,6 +50,14 @@ func ephemeralCert(t *testing.T, dir string) {
 	checkLocal(t, err)
 	for name, b := range map[string]pem.Block{"crt": {Type: "CERTIFICATE", Bytes: cert}, "key": {Type: "PRIVATE KEY", Bytes: data}} {
 		checkLocal(t, os.WriteFile(filepath.Join(dir, name), pem.EncodeToMemory(&b), 0600))
+	}
+}
+
+func TestLocalRootLength(t *testing.T) {
+	for _, n := range []int{1, 7, 8, 32, 33} {
+		if demoRoot.MatchString("/tmp/lpmm-demo-"+strings.Repeat("2", n)) != (n >= 8 && n <= 32) {
+			t.Fatal("unexpected isolation boundary for suffix length", n)
+		}
 	}
 }
 
