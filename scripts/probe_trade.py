@@ -12,6 +12,23 @@ from threading import Event
 
 
 CASES = [
+    # BG11 复核期间只许按原件补核销，展示和回执须能区分当前与历史
+    ("packages/contracts/src/operations.ts", "(row.reviewReason !== undefined) ===", "true ||", "apps/ops/test/unit/fundingPages.test.tsx", "复核原因严格配对"),
+    ("packages/contracts/src/operations.ts", "row.state === \"REVIEW\" && row.dueAt !== undefined", "row.state === \"REVIEW\"", "apps/ops/test/unit/fundingPages.test.tsx", "复核原因严格配对"),
+    ("packages/contracts/src/operations.ts", "dueAt: timestampMicros,", "dueAt: optional(timestampMicros),", "apps/ops/test/unit/fundingPages.test.tsx", "复核原因严格配对"),
+    ("packages/contracts/src/operations.ts", "checkReview(savedTerms(value))", "savedTerms(value)", "apps/ops/test/unit/fundingPages.test.tsx", "复核原因严格配对"),
+    ("apps/ops/src/live/transactions.ts", "audit.version === row.version &&", "", "apps/ops/test/unit/fundingPages.test.tsx", "核销审计的版本"),
+    ("apps/ops/src/live/transactions.ts", "audit.newValue === row.state ||", "true ||", "apps/ops/test/unit/fundingPages.test.tsx", "核销审计的版本"),
+    ("apps/ops/src/live/transactions.ts", "row.dueAt === undefined && audit.newValue === row.version", "audit.newValue === row.version", "apps/ops/test/unit/fundingPages.test.tsx", "核销审计的版本"),
+    ("apps/ops/src/live/transactions.ts", "row.dueAt !== undefined &&", "", "apps/ops/test/unit/fundingPages.test.tsx", "核销回执显示冻结原因"),
+    ("apps/ops/src/live/transactions.ts", "row.state !== \"REVIEW\"", "true", "apps/ops/test/unit/fundingPages.test.tsx", "核销回执显示冻结原因"),
+    ("apps/ops/src/live/Settlement.tsx", "order.state !== \"CLOSED\" &&", "order.state !== \"CLOSED\" && order.state !== \"REVIEW\" &&", "apps/ops/test/unit/fundingPages.test.tsx", "待复核仍可补核销"),
+    ("apps/ops/src/live/Settlement.tsx", "row.dueAt,", "", "apps/ops/test/unit/fundingPages.test.tsx", "同一核销号不可跨页重复"),
+    ("apps/ops/src/live/Settlement.tsx", "row.reviewReason,", "", "apps/ops/test/unit/fundingPages.test.tsx", "同一状态的复核原因跨页"),
+    ("apps/ops/src/live/Settlement.tsx", "instant(at, order.dueAt)", "at(order.dueAt)", "apps/ops/test/unit/fundingPages.test.tsx", "待复核仍可补核销"),
+    ("apps/ops/src/live/Settlement.tsx", "仅补核销，保留占用。", "收齐后自动释放。", "apps/ops/test/unit/fundingPages.test.tsx", "待复核仍可补核销"),
+    ("apps/ops/src/live/BooksPanel.tsx", "\"无可用额度\"", "\"未知\"", "apps/ops/test/unit/bookViews.test.tsx", "待结试算不改变占用"),
+    ("apps/ops/src/live/BooksPanel.tsx", "有未分配的收付款", "有未分配的收款", "apps/ops/test/unit/bookViews.test.tsx", "待结试算不改变占用"),
     # BG03 停用前复核交易影响
     ("apps/ops/src/live/Dictionaries.tsx", "change ? [] : [disableImpact]", "[]", "apps/ops/test/unit/directory.test.tsx", "字典项双确认"),
     ("apps/ops/src/live/Dictionaries.tsx", "change ? [] : [disableImpact]", "[disableImpact]", "apps/ops/test/unit/directory.test.tsx", "字典项双确认"),
@@ -782,7 +799,7 @@ CASES = [
     ('apps/ops/src/live/Settlement.tsx', 'row.allocations.map((item) => item.journal)', 'row.allocations.map((item) => item.operationId)', 'apps/ops/test/unit/fundingPages.test.tsx', '核销凭证区分重名操作号'),
     ('apps/ops/src/live/Settlement.tsx', 'order.allocations.map((item) => item.journal)', 'order.allocations.map((item) => item.operationId)', 'apps/ops/test/unit/fundingPages.test.tsx', '核销凭证区分重名操作号'),
     ('apps/ops/src/live/Settlement.tsx', 'row.allocations.map((item) => item.journal)', 'row.sources.map((item) => item.id)', 'apps/ops/test/unit/fundingPages.test.tsx', '同凭据多页不拼账'),
-    ('packages/contracts/src/operations.ts', 'export const obligation = object(terms);', 'export const obligation = object({...terms, allocationOnly:optional(boolean)});', 'apps/ops/test/unit/fundingPages.test.tsx', '履约正常页面要求核销'),
+    ('packages/contracts/src/operations.ts', 'const liveTerms = object(terms);', 'const liveTerms = object({...terms, allocationOnly:optional(boolean)});', 'apps/ops/test/unit/fundingPages.test.tsx', '履约正常页面要求核销'),
     ('apps/ops/src/live/transactions.ts', 'row.allocations.length === 1', 'true', 'apps/ops/test/unit/fundingPages.test.tsx', '拒绝串单'),
     ('apps/ops/src/live/transactions.ts', 'audit.resourceId === row.id', 'true', 'apps/ops/test/unit/fundingPages.test.tsx', '拒绝串单'),
     ('apps/ops/src/live/transactions.ts', 'source?.journal === command.input.journal', 'true', 'apps/ops/test/unit/fundingPages.test.tsx', '拒绝串单'),

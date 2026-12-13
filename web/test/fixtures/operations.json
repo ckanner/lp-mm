@@ -229,6 +229,7 @@
     "policyVersion": "18",
     "cashVersion": "83",
     "state": "PARTIAL",
+    "dueAt": "2026-12-13T13:00:00.123456Z",
     "asOf": "2026-12-12T13:00:00.000Z",
     "incoming": {
       "asset": "USDT",
@@ -727,6 +728,7 @@
       "policyVersion": "18",
       "cashVersion": "83",
       "state": "PARTIAL",
+      "dueAt": "2026-12-13T13:00:00.123456Z",
       "asOf": "2026-12-12T13:00:00.000Z",
       "incoming": {
         "asset": "USDT",
@@ -773,8 +775,8 @@
       "operationId": "alloc-01",
       "resourceId": "S-5816",
       "kind": "SETTLEMENT_ALLOCATE",
-      "oldValue": "2",
-      "newValue": "3",
+      "oldValue": "PARTIAL",
+      "newValue": "PARTIAL",
       "currency": "",
       "version": "3",
       "actor": "OP-1",

@@ -10,6 +10,7 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/funding"
+	"github.com/ckanner/lp-mm/backend/internal/domain/settlement"
 )
 
 func opsCashAccounts(t *testing.T, d *database) {
@@ -200,6 +201,31 @@ func TestOpsAllocation(t *testing.T) {
 	if restored.Capacity.Used != original.Capacity.Used || restored.Capacity.Status != "FROZEN" || o.State != "REVIEW" || o.Incoming.Open != "3503.5" || len(o.Allocations) != 1 || o.Sources[1].Maximum != "0" {
 		t.Fatal(restored, o)
 	}
+	// The legacy correction above unwound both receipt allocations. A new
+	// receipt may cover the open amount, never duplicate the paid BTC.
+	if o.ReviewReason != "REVERSED" || o.DueAt == "" || o.Outgoing.Open != "0" {
+		t.Fatal("missing return details")
+	}
+	replacement := opsRegister(t, d, s, opsVerified("replacement", "USDT", "3503.5", "RECEIPT"))
+	compensate := opsClaim(opsDue(t, d, s), replacement, "restore-receipt", "3503.5")
+	written := opsDo(t, d, s, compensate, "")
+	held := written.Current.(ops.Obligation)
+	if held.DueAt != o.DueAt || held.ReviewReason != "REVERSED" || held.State != "REVIEW" || held.Incoming.Open != "0" || held.Outgoing.Open != "0" ||
+		opsLine(t, d, s).Capacity.Used != original.Capacity.Used {
+		t.Fatal("replacement did not preserve the original freeze")
+	}
+	key := settlement.Key{Entity: s.Entity, Institution: "client", ObligationID: 1}
+	resolution := settlement.Review{Command: settlement.Command{Key: key, Actor: "supervisor", Operation: "validate-replacement", Expected: 6}, Reason: "VERIFIED", Authorized: true, Resolve: true}
+	apply(ctx, d.a, reviewDebt(resolution)).check(t, nil, false)
+	apply(ctx, d.b, reviewDebt(resolution)).check(t, nil, true)
+	if closed := opsDue(t, d, s); closed.State != "CLOSED" || closed.ReviewReason != "" || closed.DueAt != o.DueAt || opsLine(t, d, s).Capacity.Used != "0" {
+		t.Fatal("replacement not settled after resolution")
+	}
+	sameReceipt(t, written, opsDo(t, d, s, compensate, ""))
+	expect(t, d.a, `(SELECT count(*)=1 FROM settlement_actions WHERE effect='RESTORE')
+ AND (SELECT count(*)=2 FROM settlement_actions WHERE effect='RELEASE')
+ AND (SELECT count(*)=1 FROM cash_evidence WHERE kind='DELIVERY')
+ AND (SELECT consumed=3503.5 FROM daily_limits)`)
 }
 func TestOpsCollateral(t *testing.T) {
 	d, _ := opsSchema(t)

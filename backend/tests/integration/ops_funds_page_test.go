@@ -218,7 +218,8 @@ func archiveAllocation(t *testing.T, d *database, s ops.Operator, cmd ops.Alloca
 			}
 			page.Cursor = old.NextCursor
 		}
-		// Historical receipts never contained the new display alias.
+		// The old writer had neither deadline and review metadata nor account aliases.
+		old.DueAt, old.ReviewReason = "", ""
 		for i := range old.Sources {
 			old.Sources[i].Account = ""
 		}
@@ -290,6 +291,11 @@ func TestOpsAllocationArchive(t *testing.T) {
 	checkFundsSize(t, read)
 	sameReceipt(t, read, opsDo(t, d, s, cmd, ""))
 	view := read.Current.(ops.Obligation)
+	raw, err := json.Marshal(view)
+	requireOK(t, err)
+	if strings.Contains(string(raw), `"dueAt"`) || strings.Contains(string(raw), `"reviewReason"`) || fresh.Current.(ops.Obligation).DueAt == "" {
+		t.Fatal("the archived reply and the current settlement must keep their respective schemas")
+	}
 	if !view.AllocationOnly || view.Version != archived.Version || view.AsOf != archived.AsOf || view.NextCursor != "" || !slices.Equal(view.Sources, archived.Sources) || !slices.Equal(view.Allocations, archived.Allocations[350:]) {
 		t.Fatal("did not preserve historical terms", view)
 	}

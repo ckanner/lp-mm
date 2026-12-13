@@ -701,6 +701,23 @@
       },
       "ArchivedObligation": {
         "additionalProperties": false,
+        "else": {
+          "not": {
+            "required": [
+              "reviewReason"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "state": {
+              "const": "REVIEW"
+            }
+          },
+          "required": [
+            "dueAt"
+          ]
+        },
         "properties": {
           "allocationOnly": {
             "const": true,
@@ -719,6 +736,12 @@
             "type": "string"
           },
           "cashVersion": {
+            "type": "string"
+          },
+          "dueAt": {
+            "description": "原履约截止时间，UTC 六位小数。状态和待复核原因由服务端按当前截点判定。",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
             "type": "string"
           },
           "id": {
@@ -740,6 +763,16 @@
             "type": "string"
           },
           "reserve": {
+            "type": "string"
+          },
+          "reviewReason": {
+            "description": "仅待复核有原因。补核销不得解除复核或重复交付，旧回执可缺原因与截止时间。",
+            "enum": [
+              "OVERDUE",
+              "EARLY_DELIVERY",
+              "REVERSED",
+              "DISPUTED"
+            ],
             "type": "string"
           },
           "sources": {
@@ -782,6 +815,11 @@
           "allocations",
           "nextCursor"
         ],
+        "then": {
+          "required": [
+            "reviewReason"
+          ]
+        },
         "type": "object"
       },
       "ArchivedReviewCase": {
@@ -4212,12 +4250,24 @@
       },
       "Obligation": {
         "additionalProperties": false,
-        "properties": {
-          "allocationOnly": {
-            "const": true,
-            "description": "仅操作回执可有。只含本次核销，nextCursor 为空。旧回执若未保存所选来源则 sources 为空，余额请重查。",
-            "type": "boolean"
+        "else": {
+          "not": {
+            "required": [
+              "reviewReason"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "state": {
+              "const": "REVIEW"
+            }
           },
+          "required": [
+            "dueAt"
+          ]
+        },
+        "properties": {
           "allocations": {
             "items": {
               "$ref": "#/components/schemas/Assigned"
@@ -4230,6 +4280,12 @@
             "type": "string"
           },
           "cashVersion": {
+            "type": "string"
+          },
+          "dueAt": {
+            "description": "原履约截止时间，UTC 六位小数。状态和待复核原因由服务端按当前截点判定。",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
             "type": "string"
           },
           "id": {
@@ -4251,6 +4307,16 @@
             "type": "string"
           },
           "reserve": {
+            "type": "string"
+          },
+          "reviewReason": {
+            "description": "仅待复核有原因。补核销不得解除复核或重复交付，旧回执可缺原因与截止时间。",
+            "enum": [
+              "OVERDUE",
+              "EARLY_DELIVERY",
+              "REVERSED",
+              "DISPUTED"
+            ],
             "type": "string"
           },
           "sources": {
@@ -4291,8 +4357,14 @@
           "outgoing",
           "sources",
           "allocations",
-          "nextCursor"
+          "nextCursor",
+          "dueAt"
         ],
+        "then": {
+          "required": [
+            "reviewReason"
+          ]
+        },
         "type": "object"
       },
       "PartyCapacity": {
@@ -7506,6 +7578,7 @@
     },
     "/ops/v1/allocations": {
       "post": {
+        "description": "已核验且仍有可分配额的收付款可在待复核状态补核销。新回执 current 含 dueAt，待复核必含 reviewReason。核销不等同复核放行，不发起交付。原申请重放沿用历史回执。",
         "operationId": "submitAllocation",
         "parameters": [
           {

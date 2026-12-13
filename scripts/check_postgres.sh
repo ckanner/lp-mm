@@ -41,6 +41,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestStableAdmission TestStableAdmission/USDC TestStableAdmission/RLUSD TestStableDollarSettlement \
     TestClientLedgerOpening TestClientLedgerRoute TestClientLedgerObligation TestClientLedgerPriorStop TestClientLedgerPartial TestClientLedgerFirstEdit TestClientLedgerFirstEdit/first-close TestClientLedgerFirstEdit/first-route TestClientLedgerFirstEdit/dictionary-between TestClientLedgerManaged TestClientLedgerImpact \
     TestClientLedgerOffsetPayments TestClientLedgerOffsetPayments/posted TestClientLedgerOffsetPayments/posting \
+    TestBooksObligationCut TestOpsObligationReview TestOpsObligationReview/EARLY_DELIVERY TestOpsObligationReview/OVERDUE TestOpsObligationReview/DISPUTED \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \

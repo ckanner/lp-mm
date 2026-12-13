@@ -1,12 +1,15 @@
 package postgres
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
 func TestOpsCapacity(t *testing.T) {
@@ -219,5 +222,48 @@ func TestOpsDepositProjection(t *testing.T) {
 	d := report.Capacity.Deposit
 	if report.Capacity.Status != "FROZEN" || d == nil || d.Principal != "25" || d.Verified == nil || *d.Verified != "30" || d.Withdrawal == nil || *d.Withdrawal != "3" || d.Offset == nil || *d.Offset != "2" {
 		t.Fatal("a frozen policy still has a valid valuation", report)
+	}
+}
+
+// A review may first appear at read time, even though no allocation has
+// happened since the last snapshot. Do not truncate the immutable deadline.
+func TestOpsObligationTerms(t *testing.T) {
+	due := time.Date(2026, 12, 12, 10, 11, 12, 123456000, time.UTC).UnixMicro()
+	for _, c := range []struct {
+		offset        int64
+		review        string
+		released      bool
+		state, reason string
+	}{
+		{-1, "", false, "RECEIVABLE", ""},
+		{0, "", false, "REVIEW", "OVERDUE"},
+		{1, "", true, "CLOSED", ""},
+		{-1, "EARLY_DELIVERY", false, "REVIEW", "EARLY_DELIVERY"},
+		{1, "REVERSED", false, "REVIEW", "REVERSED"},
+		{1, "DISPUTED", false, "REVIEW", "DISPUTED"},
+	} {
+		r := db.OpsObligationRow{DueUs: due, AtUs: due + c.offset, Review: c.review, Released: c.released, Receivable: "10", Received: "0", Payable: "1", Delivered: "0"}
+		if c.released {
+			r.Received, r.Delivered = r.Receivable, r.Payable
+		}
+		o, err := opTerms(r)
+		if err != nil || o.State != c.state || o.ReviewReason != c.reason || o.DueAt != "2026-12-12T10:11:12.123456Z" {
+			t.Fatalf("wrong deadline or review: got %q %q %q, want %q %q, err=%v", o.DueAt, o.State, o.ReviewReason, c.state, c.reason, err)
+		}
+		body, err := json.Marshal(o)
+		if err != nil || !strings.Contains(string(body), `"dueAt":"2026-12-12T10:11:12.123456Z"`) || strings.Contains(string(body), `"reviewReason":`) != (c.reason != "") {
+			t.Fatal("wire review metadata missing or spurious")
+		}
+	}
+	for _, c := range []struct {
+		due    int64
+		review string
+	}{
+		{0, ""}, {-1, ""}, {time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro(), ""}, {due, "an unrestricted note"},
+	} {
+		o, err := opTerms(db.OpsObligationRow{DueUs: c.due, AtUs: due, Review: c.review, Receivable: "10", Received: "0", Payable: "1", Delivered: "0"})
+		if err != ErrInvalid || o.ReviewReason != "" || o.DueAt != "" {
+			t.Fatal("invalid terms projected")
+		}
 	}
 }

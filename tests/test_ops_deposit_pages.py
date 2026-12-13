@@ -26,6 +26,25 @@ class DepositWire(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ops.validate(self.models, historical, ops.ref("Obligation"), "live")
 
+    def test_review_projection_and_legacy_receipts(self):
+        terms = ops.ref("Obligation")
+        review = {**self.live, "state": "REVIEW", "reviewReason": "OVERDUE"}
+        prior = {k: v for k, v in review.items() if k not in ("dueAt", "reviewReason")}
+        ops.validate(self.models, prior, self.current, "legacy")
+        for spec in (terms, self.current):
+            for code in ("OVERDUE", "EARLY_DELIVERY", "DISPUTED", "REVERSED"):
+                ops.validate(self.models, {**review, "reviewReason": code}, spec, "review")
+            for bad in ({**prior, "dueAt": self.live["dueAt"]},
+                        {**prior, "reviewReason": "DISPUTED"},
+                        {**review, "reviewReason": "UNKNOWN"}, {**review, "state": "CLOSED"},
+                        {**review, "dueAt": self.live["asOf"]}, {**review, "asOf": self.live["dueAt"]}):
+                with self.assertRaises(ValueError):
+                    ops.validate(self.models, bad, spec, "inconsistent")
+        for bad in (prior, {**self.live, "allocationOnly": True}):
+            with self.assertRaises(ValueError):
+                ops.validate(self.models, bad, terms, "incomplete")
+        ops.validate(self.models, {**review, "allocationOnly": True}, self.current, "receipt")
+
     def test_non_interchangeable_source_purposes(self):
         source = self.live["sources"][0]
         for purpose, direction in (("RECEIPT", "IN"), ("DEPOSIT", "IN"), ("DELIVERY", "OUT")):

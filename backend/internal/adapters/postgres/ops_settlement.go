@@ -127,7 +127,7 @@ func opTerms(r db.OpsObligationRow) (ops.Obligation, error) {
 	o := ops.Obligation{Party: r.InstitutionID, UsageID: "U-" + opNumber(r.HoldID), Reserve: r.Reserve, Version: opNumber(r.Revision + 1),
 		CashVersion: opNumber(r.CashVersion), PolicyVersion: opNumber(r.PolicyVersion), AsOf: opStamp(r.AtUs), Sources: []ops.Source{}, Allocations: []ops.Assigned{},
 		Incoming: opSide(r.ReceiveCurrency, r.Receivable, r.Received), Outgoing: opSide(r.PayCurrency, r.Payable, r.Delivered)}
-	state := settlement.State{Released: r.Released, Review: r.Review, Deadline: time.UnixMicro(r.DueUs)}
+	state := settlement.State{Released: r.Released, Review: r.Review, Deadline: time.UnixMicro(r.DueUs).UTC()}
 	for _, v := range []struct {
 		text string
 		n    *amount.Decimal
@@ -139,7 +139,16 @@ func opTerms(r db.OpsObligationRow) (ops.Obligation, error) {
 		*v.n = x
 	}
 	status, e := state.Project(time.UnixMicro(r.AtUs))
-	if e != nil {
+	if e != nil || r.DueUs <= 0 || status.Deadline.Year() > 9999 {
+		return ops.Obligation{}, ErrInvalid
+	}
+	// The deadline can pass without a write. Only expose the projected
+	// reason code, never a verifier's note or the last stored flag alone.
+	o.DueAt = status.Deadline.Format("2006-01-02T15:04:05.000000Z")
+	switch status.Review {
+	case "", "OVERDUE", "EARLY_DELIVERY", "REVERSED", "DISPUTED":
+		o.ReviewReason = status.Review
+	default:
 		return ops.Obligation{}, ErrInvalid
 	}
 	o.Incoming.Open, o.Outgoing.Open = status.Uncollected.String(), status.Undelivered.String()

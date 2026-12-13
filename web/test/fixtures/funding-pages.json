@@ -82,6 +82,7 @@
       "cashVersion": "9",
       "policyVersion": "1",
       "state": "PARTIAL",
+      "dueAt": "2026-12-13T20:44:35.987654Z",
       "asOf": "2026-12-12T20:44:35.759Z",
       "incoming": {
         "asset": "USDT",
@@ -146,6 +147,7 @@
       "cashVersion": "9",
       "policyVersion": "1",
       "state": "PARTIAL",
+      "dueAt": "2026-12-13T20:44:35.987654Z",
       "asOf": "2026-12-12T20:44:35.759Z",
       "incoming": {
         "asset": "USDT",
@@ -202,6 +204,7 @@
       "cashVersion": "9",
       "policyVersion": "1",
       "state": "PARTIAL",
+      "dueAt": "2026-12-13T20:44:35.987654Z",
       "asOf": "2026-12-12T20:44:35.759Z",
       "incoming": {
         "asset": "USDT",
@@ -291,6 +294,7 @@
       "cashVersion": "9",
       "policyVersion": "1",
       "state": "PARTIAL",
+      "dueAt": "2026-12-13T20:44:35.987654Z",
       "asOf": "2026-12-12T20:44:35.689Z",
       "incoming": {
         "asset": "USDT",

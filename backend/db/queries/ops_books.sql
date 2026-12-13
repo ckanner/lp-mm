@@ -245,8 +245,21 @@ WITH filter AS (
  AND (p.from_us=0 OR f.created_at>=timestamptz 'epoch'+p.from_us*interval '1 microsecond')
  AND (p.until_us=0 OR f.created_at<timestamptz 'epoch'+p.until_us*interval '1 microsecond')
  GROUP BY f.venue,f.currency,(f.created_at AT TIME ZONE p.zone)::date
+), overdue AS MATERIALIZED (
+ -- The clock can advance without a settlement write. Build both affected
+ -- currency keys once at the same instant as the preview and its export.
+ SELECT s.entity_id,s.institution_id,s.receive_currency,s.pay_currency
+ FROM param p JOIN settlement_status s ON s.entity_id=p.org
+ WHERE p.tab='settlement' AND p.venue='' AND (p.party='' OR p.party=s.institution_id)
+ AND NOT s.released AND s.due_us<=p.now_us AND (p.cur='' OR p.cur IN (s.receive_currency,s.pay_currency))
+), late_legs AS (
+ SELECT entity_id,institution_id,receive_currency AS asset FROM overdue
+ UNION
+ SELECT entity_id,institution_id,pay_currency AS asset FROM overdue
 ), clients AS MATERIALIZED (
- SELECT c.* FROM ops_book_customers c JOIN param p ON c.entity_id=p.org
+ SELECT c.*, (c.disputed OR o.asset IS NOT NULL) AS in_review
+ FROM ops_book_customers c JOIN param p ON c.entity_id=p.org
+ LEFT JOIN late_legs o ON o.entity_id=c.entity_id AND o.institution_id=c.party AND o.asset=c.currency
  WHERE p.tab='settlement' AND p.venue='' AND (p.party='' OR p.party=c.party) AND (p.cur='' OR p.cur=c.currency)
 ), rules AS (
  SELECT b.institution_id,b.policy,trim_scale(u.used)::text AS used,
@@ -268,7 +281,7 @@ SELECT jsonb_build_object('AtUS',p.now_us,'Zone',p.zone,
      'amount',trim_scale(f.amount)::text,'day',to_char(f.day,'YYYY-MM-DD')) ORDER BY f.day DESC,f.venue,f.currency) FROM fees f)
    ELSE (SELECT jsonb_agg(b.item ORDER BY b.account_key,b.currency) FROM brokers b) END,
  'Customers',(SELECT jsonb_agg(jsonb_build_object('Party',c.party,'Currency',c.currency,'Net',c.net,'OpenIn',c.open_in,
-    'OpenOut',c.open_out,'Unapplied',c.unapplied,'Oldest',c.oldest,'Disputed',c.disputed,'Claims',c.claims,
+    'OpenOut',c.open_out,'Unapplied',c.unapplied,'Oldest',c.oldest,'Disputed',c.in_review,'Claims',c.claims,
     'Pending',c.pending) ORDER BY c.party,c.currency) FROM clients c),
  'Rules',(SELECT jsonb_object_agg(r.institution_id,jsonb_build_object('Policy',r.policy,'Used',r.used,'Lots',r.lots)) FROM rules r)
  )::jsonb AS payload FROM param p;

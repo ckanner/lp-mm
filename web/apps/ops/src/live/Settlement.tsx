@@ -12,7 +12,8 @@ import { CapacityReport } from "./CapacityReport";
 import { distinct, exact, Items, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Lookup, type PageMark, Queue, Remote } from "./Remote";
-import { allocationPurpose, authorized, writable } from "./transactions";
+import { instant } from "./selectionFacts";
+import { allocationPurpose, authorized, reviewReasons, writable } from "./transactions";
 
 type Terms = ReturnType<typeof wire.obligation>;
 type Source = Terms["sources"][number];
@@ -114,6 +115,8 @@ function markTerms(row: Terms, history: readonly PageMark<string>[]): PageMark<s
       row.policyVersion,
       row.cashVersion,
       row.state,
+      row.dueAt,
+      row.reviewReason,
     ]),
     ids: row.allocations.map((item) => item.journal),
     groups,
@@ -151,7 +154,6 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
   const canAllocate =
     aligned &&
     order.state !== "CLOSED" &&
-    order.state !== "REVIEW" &&
     writable(desk.access, "SETTLEMENT_READ", "SETTLEMENT_ALLOCATE");
   return (
     <>
@@ -170,6 +172,10 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
         <ReadTime label="客户能力快照" asOf={policy.asOf} />
         <Facts
           values={[
+            ["履约截止", instant(at, order.dueAt)],
+            ...(order.reviewReason
+              ? [["复核原因", reviewReasons[order.reviewReason]] as const]
+              : []),
             ["原始占用编号", order.usageId],
             ["原始占用", aligned ? money(order.reserve, policy.asset) : "待核对计量币种"],
             [
@@ -190,7 +196,7 @@ function Book({ desk, order, policy }: { desk: Desk; order: Terms; policy: Polic
             : order.state === "CLOSED"
               ? "收付两侧均已完成，请按凭证核对释放记录。"
               : order.state === "REVIEW"
-                ? "当前需人工复核，暂停核销，保留原始占用。"
+                ? "当前需人工复核，保留原始占用。仅可补核销已核实的收付款。两侧核销完毕仍须独立复核，请勿重复交付。"
                 : "两侧均完成前保留原始占用，单侧完成不释放。"}
         </p>
         <div className="ops-actions">
@@ -292,6 +298,12 @@ function Allocate({
             ["凭证", row.journal],
             ["核销方式", full ? "沿用原额" : "手动输入"],
             ["分配额", money(value, row.asset)],
+            ...(order.reviewReason
+              ? [
+                  ["复核原因", reviewReasons[order.reviewReason]] as const,
+                  ["处理结果", "仅补核销，保留占用。不发起交付，也不解除复核。"] as const,
+                ]
+              : []),
             ["履约版本", order.version],
             ["资金版本", order.cashVersion],
             ["策略版本", order.policyVersion],

@@ -486,8 +486,8 @@ function JournalDetail({
 const shadows = {
   PREVIEW: "收款已核销",
   DEPOSIT: "预存模式不推算",
-  UNALLOCATED: "已收未分配",
-  UNAVAILABLE: "依据不足",
+  UNALLOCATED: "有未分配的收付款，请按原凭据逐笔核销。",
+  UNAVAILABLE: "暂停单侧试算，请核对履约状态与授信依据。",
   NONE: "暂无可推算的核销",
 };
 function BalanceRow({ row, desk, tab }: Props & { row: w.Balance; tab: w.Tab }) {
@@ -513,7 +513,14 @@ function BalanceRow({ row, desk, tab }: Props & { row: w.Balance; tab: w.Tab }) 
                 "正式占用 / 限额",
                 `${row.used ?? "未知"} / ${row.limit ?? "未知"} ${row.limitAsset}`.trim(),
               ],
-              ["占用比例", row.utilizationPct === null ? "未知" : `${row.utilizationPct}%`],
+              [
+                "占用比例",
+                row.utilizationPct === null
+                  ? row.limit === null
+                    ? "未知"
+                    : "无可用额度"
+                  : `${row.utilizationPct}%`,
+              ],
               ["最早未清成交", row.oldestAt ? clock.at(row.oldestAt) : "无未清成交"],
               ["账龄", row.ageDays === null ? "—" : `${row.ageDays} 个业务日`],
             ]}

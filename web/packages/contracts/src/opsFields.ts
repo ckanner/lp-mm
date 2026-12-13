@@ -81,6 +81,12 @@ export function timestamp(value: unknown) {
   requireShape(Number.isFinite(date.getTime()) && date.toISOString() === checked);
   return checked;
 }
+export function timestampMicros(value: unknown) {
+  const stamp = text(value);
+  requireShape(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(stamp));
+  timestamp(`${stamp.slice(0, 23)}Z`);
+  return stamp;
+}
 export function signed(value: unknown) {
   const checked = text(value);
   requireShape(

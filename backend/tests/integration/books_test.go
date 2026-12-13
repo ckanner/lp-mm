@@ -435,3 +435,53 @@ func TestBooksTransferFeeEvidence(t *testing.T) {
 	apply(ctx, d.a, reverse("issuer", "undo", j)).check(t, nil, false)
 	expect(t, d.a, "(SELECT count(*)=2 AND sum(amount)=0 FROM ops_book_fees WHERE venue='beta')")
 }
+
+func TestBooksObligationCut(t *testing.T) {
+	d, s, _, _ := bookSchema(t)
+	opsTrade(t, d)
+	opsCashAccounts(t, d)
+	receipt := opsRegister(t, d, s, opsVerified("paid", "USDT", "3503.5", "RECEIPT"))
+	opsDo(t, d, s, opsClaim(opsDue(t, d, s), receipt, "received", "3503.5"), "")
+	var deadline int64
+	requireOK(t, d.a.QueryRow(t.Context(), "SELECT due_us FROM obligations WHERE id=1").Scan(&deadline))
+	execute(t, d.a, `CREATE TABLE book_clock(at_time timestamptz);
+ CREATE OR REPLACE FUNCTION budget_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT at_time FROM book_clock; $$`)
+	execute(t, d.a, "INSERT INTO book_clock VALUES($1)", time.UnixMicro(deadline-1))
+	q := bk.BalanceQuery{Tab: "settlement", Party: "client"}
+	before := bookBalances(t, d, s, q, "")
+	if len(before.Items) != 2 || before.Items[1].Currency != "USDT" || before.Items[1].ShadowState != "PREVIEW" || before.Items[1].ShadowRelease == nil || *before.Items[1].ShadowRelease != "3503.5" {
+		t.Fatal("missing live preview immediately before the deadline")
+	}
+	export := q
+	export.Snapshot = before.Snapshot
+	if !bytes.Contains(bookExport(t, d, s, export, "").Data, []byte("'3503.5,'PREVIEW")) {
+		t.Fatal("missing live preview in export")
+	}
+	// No settlement or scheduled task has stored OVERDUE yet. Read the
+	// obligation, exposure and export at precisely the same business time.
+	execute(t, d.a, "UPDATE book_clock SET at_time=$1", time.UnixMicro(deadline))
+	if o := opsDue(t, d, s); o.State != "REVIEW" || o.ReviewReason != "OVERDUE" || o.DueAt != time.UnixMicro(deadline).UTC().Format("2006-01-02T15:04:05.000000Z") {
+		t.Fatal("late obligation")
+	}
+	if u := opsLine(t, d, s).Capacity; u.Status != "FROZEN" || u.Used != "3503.5" || u.Available != "0" {
+		t.Fatal("unexpected hold", u)
+	}
+	current := bookBalances(t, d, s, q, "")
+	if len(current.Items) != 2 || current.Items[0].Currency != "BTC" || current.Items[1].Currency != "USDT" {
+		t.Fatal("missing leg")
+	}
+	for _, row := range current.Items {
+		if row.ShadowState != "UNAVAILABLE" || row.ShadowRelease != nil || row.Used == nil || *row.Used != "3503.5" {
+			t.Fatal("stale preview at deadline", row.Currency, row.ShadowState)
+		}
+	}
+	bookExport(t, d, s, export, "VERSION_CONFLICT")
+	export.Snapshot = current.Snapshot
+	file := bookExport(t, d, s, export, "")
+	if file.Rows != 2 || bytes.Count(file.Data, []byte(",,'UNAVAILABLE\r\n")) != 2 || bytes.Contains(file.Data, []byte("PREVIEW")) {
+		t.Fatal("export did not withhold both previews")
+	}
+	expect(t, d.a, `(SELECT review='' AND NOT released FROM settlement_status WHERE id=1)
+	 AND (SELECT count(*)=1 FROM settlement_actions)
+	 AND (SELECT used=3503.5 FROM capacity_usage WHERE institution_id='client')`)
+}
