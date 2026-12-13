@@ -104,9 +104,16 @@ async function check(page, role, identity, whileActive) {
   await page.getByLabel("密码", { exact: true }).fill(user.password);
   await page.getByLabel("六位动态口令", { exact: true }).fill(user.otp);
   const submit = (text) => page.getByRole("button", { name: text, exact: true }).press("Enter");
-  const [response, control] = await Promise.all([
+  // Switching to positions unmounts the dealer ticket and aborts a pending
+  // ladder read. Observe the actual reference book before leaving the ticket.
+  const [response, control, ladder] = await Promise.all([
     page.waitForResponse(origins[index] + login),
     role === "dealer" ? page.waitForResponse(origins[0] + "/v1/trader/control") : null,
+    role === "dealer" ? page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return url.origin === origins[0] && url.pathname === "/v1/trader/ladder"
+        && url.searchParams.size === 1 && url.searchParams.get("pair") === "BTC/USDT";
+    }) : null,
     submit("登录"),
   ]);
   verify(response.status() === 200 && (await response.json()).role === role);
@@ -115,7 +122,19 @@ async function check(page, role, identity, whileActive) {
   verify(cookies.length === 1 && cookies.every((c) => c.name === "__Host-lpmm-" + name
       && c.secure && c.httpOnly && c.sameSite === "Strict" && c.path === "/"));
   verify((await page.context().cookies(origins[1 - index])).length === 0);
+  let ladderAt;
   if (role === "dealer") {
+    verify(ladder.status() === 200 && ladder.request().method() === "GET"
+      && await ladder.request().headerValue("x-account-id") === "client");
+    const book = await ladder.json();
+    verify(book.pair === "BTC/USDT" && book.source === "alpha" && /^[a-f0-9]{64}$/.test(book.serial));
+    // The first marginal prices are the venue book. The adjusted customer
+    // price is verified separately when the actual customer requests it.
+    verify(book.buy[0].quantity === "0.05" && book.buy[0].price === "70000"
+      && book.sell[0].quantity === "0.05" && book.sell[0].price === "69990");
+    verify(Date.parse(book.serverTime) < Date.parse(book.expiresAt));
+    await page.getByRole("button", { name: /卖 1，填入买入/ }).waitFor();
+    ladderAt = book.serverTime;
     verify(control.ok() && control.request().method() === "GET");
     const state = await control.json();
     verify(state.scope === "ALL" && state.revision === "1" && state.phase === "RUNNING");
@@ -169,6 +188,7 @@ async function check(page, role, identity, whileActive) {
   verify(logout.ok());
   await page.getByRole("button", { name: "登录", exact: true }).waitFor();
   verify((await page.context().cookies()).length === 0);
+  return ladderAt;
 }
 
 async function main() {
@@ -219,9 +239,10 @@ async function main() {
     const dealer = dual ? await visit(await isolated(), origins[0], "交易员 · LP-MM 本机演示") : undefined;
     if (smoke) {
       // Logging out in one same-origin window must not displace the other.
+      let ladderAt;
       await check(customer, "platform-reader", identity, async () => {
         verify(dealer.context() !== main && (await dealer.context().cookies()).length === 0);
-        await check(dealer, "dealer", identity);
+        ladderAt = await check(dealer, "dealer", identity);
         verify((await main.cookies(origins[0])).length === 1);
         await customer.locator(".access-header").getByText("客户只读").first().waitFor();
         const [orders] = await Promise.all([
@@ -238,6 +259,9 @@ async function main() {
       });
       await check(ops, "ops-reader", identity);
       verify(valid);
+      // The parent only needs this public time to locate the reference
+      // read between the first two cuts. Never emit identities or bodies.
+      process.stdout.write(ladderAt);
     } else {
       await once(browser, "disconnected");
     }
