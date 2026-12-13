@@ -14,6 +14,7 @@ import sys
 import time
 from zoneinfo import ZoneInfo
 
+import hedge_band
 import hedge_ledger
 import local_demo as app
 from local_demo import LocalError, require
@@ -22,6 +23,7 @@ import rehearse_policy as policy
 
 ZONE = ZoneInfo("Asia/Hong_Kong")
 STOP_ID = "hedge-stop"
+CASES = (*app.HEDGE_MODES, "band")
 COUNT = {"sends", "writes", "lookups", "fillQueries", "empty", "reconnects", "rebuilds"}
 
 
@@ -208,22 +210,27 @@ def exercise(root, tools, service, mode, buyer, dealer, reader):
 
 
 def run_case(mode):
-    with trial.temporary() as root, sites(root, mode) as (service, tools, users):
+    scenario = "auto" if mode == "band" else mode
+    with trial.temporary() as root, sites(root, scenario) as (service, tools, users):
         day = datetime.now(ZONE).date()
         with trial.session(root, users, "customer") as buyer, trial.session(root, users, "dealer") as dealer, \
                 trial.session(root, users, "ops-reader") as reader:
-            exercise(root, tools, service, mode, buyer, dealer, reader)
+            if mode == "band":
+                hedge_band.exercise(root, tools, service, scenario, buyer, dealer, reader,
+                                    place=place, wait_cut=wait_cut, position=position)
+            else:
+                exercise(root, tools, service, mode, buyer, dealer, reader)
         require(day == datetime.now(ZONE).date(), "跨业务日须重新执行")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=app.HEDGE_MODES)
+    parser.add_argument("--mode", choices=CASES)
     args = parser.parse_args(argv)
     os.umask(0o077)
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, app.stop)
-    for mode in (args.mode,) if args.mode else app.HEDGE_MODES:
+    for mode in (args.mode,) if args.mode else CASES:
         run_case(mode)
     return 0
 
