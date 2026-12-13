@@ -65,6 +65,7 @@ export type Origin = {
   scope?: Target;
   ruleSection?: keyof typeof ruleSections | undefined;
   via:
+    | "capacity"
     | "movements"
     | "checkup"
     | "guides"

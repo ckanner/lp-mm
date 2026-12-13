@@ -79,7 +79,7 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/cash-events", "cash-events", "party limit cursor", "", "CashPage"},
 	{"GET", "/ops/v1/reconciliations", "reconciliations", "limit cursor", "", "BatchPage"},
 	{"GET", "/ops/v1/reconciliations/:id", "reconciliations", "findingId limit cursor", "", "Batch"},
-	{"GET", "/ops/v1/counterparties/:id/capacity", "capacity", "", "", "PartyCapacity"},
+	{"GET", "/ops/v1/counterparties/:id/capacity", "capacity", "limit cursor", "", "PartyCapacity"},
 	{"GET", "/ops/v1/obligations/:id", "obligations", "limit cursor", "", "Obligation"},
 	{"GET", "/ops/v1/external-orders/:id/review", "review", "cursor", "", "ReviewCase"},
 	{"GET", "/ops/v1/customer-users", "customer-users", "party! limit cursor", "", "CustomerPage"},

@@ -23,7 +23,41 @@ import (
 func opRef(actor, id string) string         { return cashReference("ops", actor)[:36] + "-" + id }
 func opDisplayRef(actor, ref string) string { return strings.TrimPrefix(ref, opRef(actor, "")) }
 
-func (f *Facts) opCapacity(ctx context.Context, s ops.Operator, id string) (ops.PartyCapacity, error) {
+// projectDeposit keeps exact, independently verified facts even when the
+// supplementary valuation cannot be represented. Deductions use differences
+// of per-lot rounded valuations so they add back to the verified total.
+func projectDeposit(p capacity.Policy, used string, lots []capacity.Lot, at time.Time, net amount.Decimal) *ops.Deposit {
+	d := &ops.Deposit{Count: opNumber(int64(len(lots))), Multiple: p.Multiplier, Principal: net.String()}
+	unlocked := slices.Clone(lots)
+	for i := range unlocked {
+		unlocked[i].Frozen = "0"
+	}
+	unblocked, err := p.Assess(used, unlocked, at)
+	if err != nil && !errors.Is(err, capacity.ErrFrozen) {
+		return d
+	}
+	for i := range unlocked {
+		unlocked[i].Paid = "0"
+	}
+	original, err := p.Assess(used, unlocked, at)
+	if err != nil && !errors.Is(err, capacity.ErrFrozen) {
+		return d
+	}
+	// Both operands passed Assess. Their difference can still require an
+	// extra digit if the operands have different fractional scales.
+	frozen, _ := unblocked.Eligible.Sub(net)
+	offset, _ := original.Eligible.Sub(unblocked.Eligible)
+	scale, _ := amount.FiatScale(p.Currency)
+	_, freezeErr := amount.Parse(frozen.String(), scale)
+	_, offsetErr := amount.Parse(offset.String(), scale)
+	if freezeErr != nil || offsetErr != nil {
+		return d
+	}
+	d.Verified, d.Withdrawal, d.Offset = new(original.Eligible.String()), new(frozen.String()), new(offset.String())
+	return d
+}
+
+func (f *Facts) opCapacity(ctx context.Context, s ops.Operator, id string, page opCursor, size int32) (ops.PartyCapacity, error) {
 	if !s.Within(id, "") {
 		return ops.PartyCapacity{}, opForbidden()
 	}
@@ -53,24 +87,37 @@ func (f *Facts) opCapacity(ctx context.Context, s ops.Operator, id string) (ops.
 		c.Status = "NEAR"
 	}
 	if p.Mode == capacity.Deposit && c.Status != "MISSING" {
-		// Every amount is in the policy currency. Reuse the same per-lot
-		// conversion and rounding as admission to avoid summing unlike assets.
-		d := ops.Deposit{Multiple: p.Multiplier, Principal: state.Eligible.String()}
-		for i, l := range lots {
-			lots[i].Frozen = "0"
-			d.Proof = "J-" + l.Reference
-		}
-		unblocked, _ := p.Assess(row.Used, lots, at)
-		for i := range lots {
-			lots[i].Paid = "0"
-		}
-		original, _ := p.Assess(row.Used, lots, at)
-		frozen, _ := unblocked.Eligible.Sub(state.Eligible)
-		offset, _ := original.Eligible.Sub(unblocked.Eligible)
-		d.Verified, d.Withdrawal, d.Offset = original.Eligible.String(), frozen.String(), offset.String()
-		c.Deposit = &d
+		c.Deposit = projectDeposit(p, row.Used, lots, at, state.Eligible)
 	}
-	return ops.PartyCapacity{Party: id, PolicyVersion: opNumber(row.Revision), CashVersion: opNumber(row.CashVersion), AsOf: opStamp(row.AtUs), Mode: p.Mode, Asset: p.Currency, Capacity: c}, nil
+	// A page is valid only for the same actor, scope and financial snapshot.
+	// Revalue on every read. Freezes, reversals and changes which leave the
+	// aggregate unchanged must also invalidate an outstanding cursor.
+	version := cashReference("collateral", opNumber(row.Revision), opNumber(row.CashVersion), c.Used, c.Daily, c.Status, string(row.Lots))
+	if e = page.checkFundsPage(row.AtUs, size, version); e != nil {
+		return ops.PartyCapacity{}, e
+	}
+	details := c.Deposit != nil && s.Has("CASH_READ") && s.AllAccounts
+	start := opID(page.Last, "")
+	if page.Last != "" && (!details || start == 0 || start >= int64(len(lots))) {
+		return ops.PartyCapacity{}, opError("VERSION_CONFLICT")
+	}
+	if details {
+		end := min(start+int64(size), int64(len(lots)))
+		// OpsCapacity orders by immutable journal ID. No aliases, statement
+		// references or unrestricted customer account data are projected.
+		for _, l := range lots[start:end] {
+			c.Deposit.Items = append(c.Deposit.Items, ops.DepositLot{Journal: "J-" + l.Reference, Asset: l.Currency, Amount: l.Principal, Paid: l.Paid, Frozen: l.Frozen})
+		}
+		if len(lots) == 1 {
+			c.Deposit.Proof = c.Deposit.Items[0].Journal
+		}
+		if end < int64(len(lots)) {
+			page.Last = opNumber(end)
+			page.Mark = page.fundsMark(size, version)
+			c.Deposit.NextCursor = page.encode()
+		}
+	}
+	return ops.PartyCapacity{Party: id, PolicyVersion: opNumber(row.Revision), CashVersion: opNumber(row.CashVersion), AsOf: opStamp(page.Cut), Mode: p.Mode, Asset: p.Currency, Capacity: c}, nil
 }
 
 func opSide(asset, requested, settled string) ops.Side {
@@ -101,7 +148,7 @@ func opTerms(r db.OpsObligationRow) (ops.Obligation, error) {
 }
 func opAvailable(s ops.Operator, t opCashState, o ops.Obligation) ops.Source {
 	v := t.evidence()
-	x := ops.Source{ID: v.ID, Account: v.Account, Direction: v.Direction, Asset: v.Asset, Scale: v.Scale, Proof: v.Proof, Journal: v.Related, Correction: opCashID(t.Correction), Amount: v.Amount, Remaining: t.Remaining, Maximum: "0"}
+	x := ops.Source{ID: v.ID, Purpose: v.Purpose, Account: v.Account, Direction: v.Direction, Asset: v.Asset, Scale: v.Scale, Proof: v.Proof, Journal: v.Related, Correction: opCashID(t.Correction), Amount: v.Amount, Remaining: t.Remaining, Maximum: "0"}
 	side := o.Incoming
 	if v.Direction == "OUT" {
 		side = o.Outgoing

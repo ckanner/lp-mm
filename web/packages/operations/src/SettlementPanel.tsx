@@ -58,16 +58,30 @@ export function CapacityView({ data, asset = "USD" }: { data: Capacity; asset?: 
         </div>
       </div>
       {deposit && (
-        <Facts
-          values={[
-            ["核实预存", cash(deposit.verified, asset)],
-            ["入账凭证", deposit.proof || "尚未核实"],
-            ["提款冻结", cash(deposit.withdrawal, asset)],
-            ["已抵付", cash(deposit.offset, asset)],
-            ["合格本金", cash(deposit.principal, asset)],
-            ["评级倍率", deposit.multiple ? `${deposit.multiple} 倍` : "未配置"],
-          ]}
-        />
+        <>
+          {deposit.verified !== null && deposit.withdrawal !== null && deposit.offset !== null ? (
+            <Facts
+              values={[
+                ["核实预存折算合计", cash(deposit.verified, asset)],
+                ["提款冻结", cash(deposit.withdrawal, asset)],
+                ["已抵付", cash(deposit.offset, asset)],
+              ]}
+            />
+          ) : (
+            <p className="live-note" role="status">
+              折算分项超出可表示范围。合格本金仍按原币逐笔核定，请按凭证复核冻结与抵付。
+            </p>
+          )}
+          <Facts
+            values={[
+              deposit.count === undefined
+                ? ["入账凭证", deposit.proof || "尚未核实"]
+                : ["未冲正预存", `${deposit.count} 笔`],
+              ["合格本金", cash(deposit.principal, asset)],
+              ["评级倍率", deposit.multiple ? `${deposit.multiple} 倍` : "未配置"],
+            ]}
+          />
+        </>
       )}
       <Facts
         values={[

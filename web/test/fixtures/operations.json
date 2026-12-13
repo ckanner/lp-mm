@@ -206,7 +206,17 @@
         "multiple": "1",
         "withdrawal": "0.00",
         "offset": "0.00",
-        "proof": "J-8"
+        "proof": "J-8",
+        "count": "1",
+        "items": [
+          {
+            "journal": "J-8",
+            "asset": "USD",
+            "amount": "500000.00",
+            "paid": "0",
+            "frozen": "0"
+          }
+        ]
       }
     }
   },
@@ -246,7 +256,8 @@
         "remaining": "4009.00",
         "maximum": "4009.00",
         "scale": 2,
-        "account": "BANK-HK"
+        "account": "BANK-HK",
+        "purpose": "RECEIPT"
       }
     ],
     "allocations": [
@@ -743,7 +754,8 @@
           "remaining": "4009.00",
           "maximum": "4009.00",
           "scale": 2,
-          "account": "BANK-HK"
+          "account": "BANK-HK",
+          "purpose": "RECEIPT"
         }
       ],
       "allocations": [

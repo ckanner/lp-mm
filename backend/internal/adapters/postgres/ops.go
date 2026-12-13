@@ -404,7 +404,7 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 			return nil, opForbidden()
 		}
 		if q.Resource == "capacity" {
-			data, e = f.opCapacity(ctx, s, q.ID)
+			data, e = f.opCapacity(ctx, s, q.ID, c, size)
 		} else {
 			data, e = f.opObligation(ctx, s, q.ID, c, size)
 		}

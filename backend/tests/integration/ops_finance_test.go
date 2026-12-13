@@ -227,7 +227,7 @@ func TestOpsCollateral(t *testing.T) {
 	}
 	opsDo(t, d, s, cmd, "")
 	a := opsLine(t, d, s)
-	if b := a.Capacity.Deposit; b.Principal != "150" || b.Withdrawal != "150" || b.Offset != "200" || a.Capacity.Limit != "600" || a.Capacity.Used != snap.Capacity.Used {
+	if b := a.Capacity.Deposit; b.Principal != "150" || b.Withdrawal == nil || *b.Withdrawal != "150" || b.Offset == nil || *b.Offset != "200" || a.Capacity.Limit != "600" || a.Capacity.Used != snap.Capacity.Used {
 		t.Fatal(a, b)
 	}
 }

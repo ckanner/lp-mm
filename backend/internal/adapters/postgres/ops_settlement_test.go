@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
@@ -28,7 +29,7 @@ func TestOpsCapacity(t *testing.T) {
 	}
 	p := asJSON(policySample())
 	opSuccess(t, step("79", p, false), read)
-	if d := v.Capacity.Deposit; d.Principal != "25" || d.Verified != "30" || d.Withdrawal != "3" || d.Offset != "2" || v.Capacity.Status != "READY" {
+	if d := v.Capacity.Deposit; d.Principal != "25" || d.Verified == nil || *d.Verified != "30" || d.Withdrawal == nil || *d.Withdrawal != "3" || d.Offset == nil || *d.Offset != "2" || v.Capacity.Status != "READY" {
 		t.Fatal(v, d)
 	}
 	for _, test := range [][2]string{{"80", "NEAR"}, {"100", "LIMIT"}, {"101", "GAP"}, {"1", "FROZEN"}, {"bad", "MISSING"}} {
@@ -112,5 +113,111 @@ func TestOpsExactRemainder(t *testing.T) {
 	for _, raw := range []string{"0.00000010", "0.00000001", "0.0000002", "1e-7"} {
 		x.Amount = raw
 		opFail(t, steps, write, "ALLOCATION_EXCEEDED")
+	}
+}
+
+func TestOpsDepositPages(t *testing.T) {
+	s := opAdmin()
+	q := ops.Query{Resource: "capacity", ID: "client", Limit: 1}
+	lots := []capacity.Lot{
+		{Currency: "USD", Reference: "12", Principal: "30", Frozen: "3", Paid: "2", Verified: true},
+		{Currency: "USD", Reference: "13", Principal: "9", Frozen: "1", Paid: "0", Verified: true},
+	}
+	steps := func(at int64) []sqlStep {
+		return []sqlStep{rowOf("OpsCapacity", asJSON(policySample()), int64(3), int64(4), "8", at, "7", false, asJSON(lots))}
+	}
+	var v ops.PartyCapacity
+	read := func(f *Facts) error {
+		x, e := f.ReadOperations(t.Context(), s, q)
+		if e == nil {
+			v = x.(ops.PartyCapacity)
+		}
+		return e
+	}
+	opSuccess(t, steps(60), read)
+	d := v.Capacity.Deposit
+	if d.Count != "2" || d.Proof != "" || d.Verified == nil || *d.Verified != "39" || d.Offset == nil || *d.Offset != "2" || d.Withdrawal == nil || *d.Withdrawal != "4" || d.Principal != "33" || len(d.Items) != 1 || d.Items[0] != (ops.DepositLot{Journal: "J-12", Asset: "USD", Amount: "30", Paid: "2", Frozen: "3"}) || d.NextCursor == "" {
+		t.Fatal(d)
+	}
+	first := v.AsOf
+	q.Cursor = d.NextCursor
+	opSuccess(t, steps(80), read)
+	if next := v.Capacity.Deposit; v.AsOf != first || next.Count != "2" || next.Proof != "" || len(next.Items) != 1 || next.Items[0].Journal != "J-13" || next.NextCursor != "" {
+		t.Fatal(next)
+	}
+	// A same-principal redistribution must still invalidate the page.
+	lots[0].Frozen, lots[1].Frozen = "2", "2"
+	opFail(t, steps(80), read, "VERSION_CONFLICT")
+	lots[0].Frozen, lots[1].Frozen = "3", "1"
+	s.AllAccounts = false
+	opFail(t, steps(80), read, "VERSION_CONFLICT")
+	q.Cursor = ""
+	lots = lots[:1]
+	for _, cfg := range []struct {
+		accounts bool
+		grants   []string
+	}{{false, s.Grants}, {true, []string{"SETTLEMENT_READ"}}} {
+		s.AllAccounts, s.Grants = cfg.accounts, cfg.grants
+		opSuccess(t, steps(100), read)
+		if x := v.Capacity.Deposit; x.Count != "1" || x.Proof != "" || x.NextCursor != "" || x.Items != nil || x.Principal != "25" {
+			t.Fatal("account details escaped the normal cash scope")
+		}
+	}
+	s = opAdmin()
+	opSuccess(t, steps(100), read)
+	if x := v.Capacity.Deposit; x.Proof != "J-12" || x.Count != "1" || len(x.Items) != 1 {
+		t.Fatal(x)
+	}
+}
+
+func TestOpsDepositProjection(t *testing.T) {
+	s := opAdmin()
+	var report ops.PartyCapacity
+	read := func(f *Facts) error {
+		x, e := f.ReadOperations(t.Context(), s, ops.Query{Resource: "capacity", ID: "client"})
+		if e == nil {
+			report = x.(ops.PartyCapacity)
+		}
+		return e
+	}
+	p := policySample()
+	p.Conversions["USDT"] = capacity.Discount{Rate: "1" + strings.Repeat("0", 35) + ".01", Factor: "1"}
+	step := func(l capacity.Lot) []sqlStep {
+		return []sqlStep{rowOf("OpsCapacity", asJSON(p), int64(3), int64(4), "1", int64(100), "7", false, asJSON([]capacity.Lot{l}))}
+	}
+	// The net is one unit in both cases and fits into 38 digits. At the
+	// specified FX rate 99 units need 37 whole and 2 fractional digits,
+	// while 100 units give an exact, representable 38-digit integer.
+	// A 38 digit net can be valid even when a restored projection or
+	// difference no longer fits. The core decision must remain available.
+	for _, tc := range []struct{ name, original, frozen, paid string }{
+		{"unlocked", "100", "98", "1"},
+		{"gross", "99", "0", "98"},
+		{"withdrawal", "100", "99", "0"},
+		{"offset", "100", "0", "99"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := capacity.Lot{Currency: "USDT", Reference: "12", Principal: tc.original, Frozen: tc.frozen, Paid: tc.paid, Verified: true}
+			opSuccess(t, step(l), read)
+			d := report.Capacity.Deposit
+			if d == nil || d.Principal != p.Conversions["USDT"].Rate || d.Count != "1" || len(d.Items) != 1 ||
+				d.Items[0].Amount != tc.original || d.Items[0].Paid != tc.paid || d.Items[0].Frozen != tc.frozen ||
+				report.Capacity.Status != "READY" || report.Capacity.Limit != "100" || report.Capacity.Available != "79" ||
+				report.PolicyVersion != "3" || report.CashVersion != "4" {
+				t.Fatal("lost independently verified net, authority or source amounts", report)
+			}
+			raw := string(asJSON(d))
+			for _, name := range []string{"verified", "withdrawal", "offset"} {
+				if !strings.Contains(raw, "\""+name+"\":null") {
+					t.Fatalf("unrepresentable breakdown must be explicitly unavailable: %s", raw)
+				}
+			}
+		})
+	}
+	p.Frozen = true
+	opSuccess(t, step(capacity.Lot{Currency: "USD", Reference: "12", Principal: "30", Frozen: "3", Paid: "2", Verified: true}), read)
+	d := report.Capacity.Deposit
+	if report.Capacity.Status != "FROZEN" || d == nil || d.Principal != "25" || d.Verified == nil || *d.Verified != "30" || d.Withdrawal == nil || *d.Withdrawal != "3" || d.Offset == nil || *d.Offset != "2" {
+		t.Fatal("a frozen policy still has a valid valuation", report)
 	}
 }

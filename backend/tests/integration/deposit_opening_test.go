@@ -144,8 +144,8 @@ func depositOrder(t *testing.T, historical string) {
 		}
 		if line.Party != "client" || line.Mode != capacity.Deposit || line.Asset != "USD" || c.Status != status ||
 			c.Used != used || c.Daily != daily || c.Limit != limit || c.Available != available || c.Gap != gap ||
-			c.Deposit == nil || c.Deposit.Principal != principal || c.Deposit.Verified != principal ||
-			c.Deposit.Multiple != multiple || c.Deposit.Withdrawal != "0" || c.Deposit.Offset != "0" {
+			c.Deposit == nil || c.Deposit.Principal != principal || c.Deposit.Verified == nil || *c.Deposit.Verified != principal ||
+			c.Deposit.Multiple != multiple || c.Deposit.Withdrawal == nil || *c.Deposit.Withdrawal != "0" || c.Deposit.Offset == nil || *c.Deposit.Offset != "0" {
 			t.Fatalf("expected %s deposit line, got status %s, used %s, daily %s, available %s, gap %s", status, c.Status, c.Used, c.Daily, c.Available, c.Gap)
 		}
 		expect(t, d.b, `(SELECT used=$1::text::numeric AND ceiling=$2::text::numeric
@@ -251,6 +251,97 @@ func depositOrder(t *testing.T, historical string) {
 	}
 	expect(t, d.b, "(SELECT count(*)=$1 FROM ledger_accounts WHERE owner_key='client' AND category='MARGIN')", approved)
 	depositBooks(t, d, accounts, *j, proof.Legs[0].At(), order, tr.ObligationID)
+	depositOffset(t, b, *j, accounts, o.ID)
+	if account("USDT", "-2000") != margin || !reflect.DeepEqual(client(desk.Input{Task: desk.Lookup, Reference: order.ClientOrderID}, nil).Receipt, order) {
+		t.Fatal("offset changed the opened account or original customer trade")
+	}
+	client(quote, orders.ErrLimit)
+}
+
+func depositOffset(t *testing.T, b *boardBench, j ops.Journal, accounts postgres.ClientAccounts, obligation string) {
+	t.Helper()
+	d := b.database
+	// An independent operator can apply collateral to a verified obligation.
+	// Neither the original cashier nor the rating approver has this grant.
+	operator := consoleAdmin()
+	operator.Principal, operator.TradingLead = "allocator", false
+	operator.Grants = []string{"OPS_CONTEXT", "OPS_ALL_ACCOUNTS", "OPS_ALL_PARTIES", "SETTLEMENT_READ", "SETTLEMENT_ALLOCATE", "DEPOSIT_ALLOCATE", "CASH_READ"}
+	run := historySession(t, b, operator)
+	read := func() ops.Obligation {
+		return run(ops.Request{Query: ops.Query{Resource: "obligations", ID: obligation}}, "").(ops.Obligation)
+	}
+	before := read()
+	if len(before.Sources) != 1 || before.Sources[0].Purpose != "DEPOSIT" || before.Sources[0].Journal != j.ID || before.Sources[0].Maximum != "2500" {
+		t.Fatal("expected the full original lot under the new authority")
+	}
+	claim := opsClaim(before, j, "offset-deposit", "500")
+	command := ops.Request{Command: claim}
+	posted := run(command, "").(ops.Receipt)
+	a := posted.Audit
+	if posted.Status != "APPLIED" || posted.OperationID != claim.OperationID || a == nil || a.Actor != operator.Principal ||
+		a.Kind != "SETTLEMENT_ALLOCATE" || a.ResourceID != obligation || a.OldValue != "RECEIVABLE" || a.NewValue != "PARTIAL" || a.Currency != "USDT" {
+		t.Fatal("wrong deposit allocation audit")
+	}
+	samePayment(t, posted, run(command, "").(ops.Receipt))
+	samePayment(t, posted, run(ops.Request{Query: ops.Query{Resource: "operations", ID: claim.OperationID}}, "").(ops.Receipt))
+	changed := claim
+	changed.Amount = "501"
+	run(ops.Request{Command: changed}, "OPERATION_MISMATCH")
+	changed.OperationID = "offset-stale"
+	run(ops.Request{Command: changed}, "VERSION_CONFLICT")
+
+	// The stored receipt and a fresh read must identify both journals.
+	current, after := posted.Current.(ops.Obligation), read()
+	if !current.AllocationOnly || after.AllocationOnly || after.Version == before.Version || after.CashVersion == before.CashVersion ||
+		after.PolicyVersion != before.PolicyVersion || a.Version != after.Version || after.UsageID != before.UsageID ||
+		current.Version != after.Version || current.CashVersion != after.CashVersion || current.Incoming != after.Incoming || current.Outgoing != after.Outgoing ||
+		len(after.Allocations) != 1 || !slices.Equal(current.Allocations, after.Allocations) || len(after.Sources) != 1 || !slices.Equal(current.Sources, after.Sources) ||
+		after.State != "PARTIAL" || after.Incoming.Open != "3003.5" || after.Incoming.Settled != claim.Amount || after.Outgoing.Open != "0.05" {
+		t.Fatal("wrong settlement state after replay")
+	}
+	src, assigned := after.Sources[0], after.Allocations[0]
+	if src.ID != j.Source || src.Journal != j.ID || src.Account != j.Debit || src.Purpose != "DEPOSIT" || src.Remaining != "2000" || src.Maximum != "2000" ||
+		assigned.OperationID != claim.OperationID || assigned.Source != j.Source || assigned.Amount != claim.Amount {
+		t.Fatal("wrong source or residual after replay")
+	}
+	line := run(ops.Request{Query: ops.Query{Resource: "capacity", ID: "client"}}, "").(ops.PartyCapacity)
+	c := line.Capacity
+	lot := c.Deposit
+	if line.PolicyVersion != after.PolicyVersion || line.CashVersion != after.CashVersion || c.Status != "GAP" || c.Used != "3503.5" ||
+		c.Limit != "1600" || c.Available != "0" || c.Gap != "1903.5" || lot == nil || lot.Multiple != "1" ||
+		lot.Principal != "1600" || lot.Verified == nil || *lot.Verified != "2000" || lot.Offset == nil || *lot.Offset != "400" || lot.Withdrawal == nil || *lot.Withdrawal != "0" || lot.Count != "1" ||
+		len(lot.Items) != 1 || lot.Items[0] != (ops.DepositLot{Journal: strings.Replace(j.ID, "J-CASH-", "J-", 1), Asset: "USDT", Amount: "2500", Paid: "500", Frozen: "0"}) {
+		t.Fatal("wrong original lot, eligible collateral or exposure after replay")
+	}
+	// The single offset reclassifies an existing liability. It cannot
+	// create another deposit, release the hold or change the BTC position.
+	expect(t, d.b, `(SELECT count(*)=1 FROM settlement_actions a
+ JOIN cash_evidence e ON (e.entity_id,e.id)=(a.entity_id,a.evidence_id)
+ JOIN deposit_lots l ON (l.entity_id,l.journal_id)=(e.entity_id,e.journal_id)
+ JOIN journals j ON (j.entity_id,j.id)=(a.entity_id,a.journal_id)
+ JOIN entries dr ON dr.entity_id=j.entity_id AND dr.journal_id=j.id AND dr.side='D'
+ JOIN entries cr ON cr.entity_id=j.entity_id AND cr.journal_id=j.id AND cr.side='C'
+ WHERE a.entity_id='issuer' AND a.institution_id='client' AND a.actor='allocator' AND 'S-'||a.obligation_id=$1
+ AND 'J-CASH-'||e.journal_id=$2 AND e.kind='DEPOSIT' AND e.amount=2500 AND l.paid=500 AND l.frozen=0
+ AND a.action='RECEIVE' AND a.delta=500 AND a.effect='HOLD' AND NOT a.released
+ AND 'J-'||j.id=$3 AND j.event_kind='ALLOCATION' AND j.line_count=2
+ AND dr.currency='USDT' AND dr.amount=500 AND dr.account_key=$4
+ AND cr.currency='USDT' AND cr.amount=500 AND cr.account_key=$5)
+ AND (SELECT used=3503.5 AND ceiling=1600 FROM capacity_usage WHERE entity_id='issuer' AND institution_id='client')
+ AND (SELECT balance=3003.5 FROM ledger_accounts WHERE account_key=$5 AND currency='USDT')
+ AND (SELECT count(*)=2 AND bool_and(balance=0) FROM ledger_accounts WHERE account_key=$6)
+ AND (SELECT count(*)=1 AND min(consumed)=3503.5 FROM daily_limits)
+ AND (SELECT count(*)=1 FROM ops_movements) AND (SELECT count(*)=1 FROM cash_evidence)
+ AND (SELECT count(*)=1 FROM settlement_actions) AND (SELECT count(*)=1 FROM order_receipts)
+ AND (SELECT count(*)=6 FROM journals) AND (SELECT count(*)=14 FROM entries)
+ AND NOT EXISTS(SELECT FROM ledger_accounts GROUP BY entity_id,currency HAVING sum(balance)<>0)`,
+		obligation, j.ID, assigned.Journal, j.Credit, accounts.Settlement, accounts.Unallocated)
+	riskCurrencies(t, d, "issuer").check(t, "USDT", "203503.5", "", "202500", "", "2000")
+	position, err := postgres.New(d.b).RebuildRisk(t.Context(), btcRisk)
+	requireOK(t, err)
+	if !position.Matches || position.Rebuilt.Revision != 1 || position.Rebuilt.Net.String() != "-0.05" {
+		t.Fatal("deposit offset changed the original position")
+	}
 }
 
 func depositBooks(t *testing.T, d *database, accounts postgres.ClientAccounts, journal ops.Journal, observed time.Time, order orders.Receipt, obligation string) {

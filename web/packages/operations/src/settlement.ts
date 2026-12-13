@@ -10,11 +10,12 @@ export type Capacity = Readonly<{
   daily: string;
   status: "READY" | "MISSING" | "FROZEN" | "LIMIT" | "NEAR" | "GAP";
   deposit?: Readonly<{
-    verified: string;
+    count?: string;
+    verified: string | null;
     principal: string;
     multiple: string;
-    withdrawal: string;
-    offset: string;
+    withdrawal: string | null;
+    offset: string | null;
     proof: string;
   }>;
 }>;

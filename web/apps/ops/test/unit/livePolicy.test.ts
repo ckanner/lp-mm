@@ -210,6 +210,7 @@ test("核销上限不得超过同币种净额，双侧都无余量才能结清",
       {
         ...source,
         direction: "OUT",
+        purpose: "DELIVERY",
         asset: "BTC",
         scale: 8,
         amount: "0.1",

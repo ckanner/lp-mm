@@ -181,14 +181,29 @@ export const cashPage = object({
   nextCursor: text,
 });
 
-const deposit = object({
-  verified: amount,
+const depositFields = object({
+  count,
+  items: optional(
+    list(object({ journal: id, asset, amount: positive, paid: amount, frozen: amount })),
+  ),
+  nextCursor: optional(text),
+  verified: nullable(amount),
   principal: amount,
   multiple: amount,
-  withdrawal: amount,
-  offset: amount,
+  withdrawal: nullable(amount),
+  offset: nullable(amount),
   proof: blank(ref),
 });
+function deposit(value: unknown) {
+  const row = depositFields(value);
+  const missing = row.verified === null;
+  requireShape(
+    (row.withdrawal === null) === missing &&
+      (row.offset === null) === missing &&
+      (!missing || row.count !== "0"),
+  );
+  return row;
+}
 const metrics = object({
   limit: amount,
   line: amount,
@@ -221,6 +236,20 @@ const source = {
   maximum: amount,
   scale,
 };
+// Current reads require the verified purpose. Old receipts can only
+// describe what was persisted at the time of the allocation.
+const liveSource = object({ ...source, account: ref, purpose: cashFields.purpose });
+const savedSource = object({
+  ...source,
+  account: optional(ref),
+  purpose: optional(cashFields.purpose),
+});
+function validSource<T extends ReturnType<typeof savedSource>>(row: T) {
+  requireShape(
+    row.purpose === undefined || (row.purpose === "DELIVERY") === (row.direction === "OUT"),
+  );
+  return row;
+}
 const assignment = { operationId: id, source: id, journal: id, amount: positive };
 const terms = {
   id,
@@ -233,7 +262,7 @@ const terms = {
   asOf: timestamp,
   incoming: side,
   outgoing: side,
-  sources: list(object({ ...source, account: ref })),
+  sources: list((value) => validSource(liveSource(value))),
   allocations: list(object(assignment)),
   nextCursor: text,
 };
@@ -575,7 +604,7 @@ export const allocated = object({
   current: object({
     ...terms,
     // A pre-account receipt may only be used to verify the original operation.
-    sources: list(object({ ...source, account: optional(ref) })),
+    sources: list((value) => validSource(savedSource(value))),
     allocationOnly: optional(boolean),
   }),
 });

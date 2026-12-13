@@ -188,7 +188,7 @@ func dualPairBudget(t *testing.T, d *database, win, lose dualPair, at time.Time,
 			t.Fatal("credit winner should leave exactly USD 5 available", line)
 		}
 	} else if line.PolicyVersion != "3" || c.Limit != "0" || c.Available != "0" || c.Status != "GAP" || c.Gap != "15" ||
-		c.Deposit == nil || c.Deposit.Principal != "0" || c.Deposit.Verified != "0" || c.Deposit.Multiple != "1" {
+		c.Deposit == nil || c.Deposit.Principal != "0" || c.Deposit.Verified == nil || *c.Deposit.Verified != "0" || c.Deposit.Multiple != "1" {
 		t.Fatal("unfunded deposit mode must keep USD 15 outstanding and block new usage", line)
 	}
 	expect(t, d.b, `(SELECT count(*)=1 AND bool_and(currency='USD' AND used=15 AND ceiling=$1::text::numeric)

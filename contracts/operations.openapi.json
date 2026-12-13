@@ -695,6 +695,91 @@
         ],
         "type": "object"
       },
+      "ArchivedObligation": {
+        "additionalProperties": false,
+        "properties": {
+          "allocationOnly": {
+            "const": true,
+            "description": "仅操作回执可有。只含本次核销，nextCursor 为空。旧回执若未保存所选来源则 sources 为空，余额请重查。",
+            "type": "boolean"
+          },
+          "allocations": {
+            "items": {
+              "$ref": "#/components/schemas/Assigned"
+            },
+            "type": "array"
+          },
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "cashVersion": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "incoming": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "outgoing": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "party": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "reserve": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "RECEIVABLE",
+              "PARTIAL",
+              "DELIVERY",
+              "DELIVERING",
+              "CLOSED",
+              "REVIEW"
+            ],
+            "type": "string"
+          },
+          "usageId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "party",
+          "usageId",
+          "reserve",
+          "version",
+          "cashVersion",
+          "policyVersion",
+          "state",
+          "asOf",
+          "incoming",
+          "outgoing",
+          "sources",
+          "allocations",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "ArchivedReviewCase": {
         "additionalProperties": false,
         "dependentSchemas": {
@@ -1951,6 +2036,113 @@
         ],
         "type": "object"
       },
+      "CurrentSource": {
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "purpose": {
+            "oneOf": [
+              {
+                "properties": {
+                  "direction": {
+                    "const": "IN"
+                  },
+                  "purpose": {
+                    "enum": [
+                      "RECEIPT",
+                      "DEPOSIT"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "purpose",
+                  "direction"
+                ]
+              },
+              {
+                "properties": {
+                  "direction": {
+                    "const": "OUT"
+                  },
+                  "purpose": {
+                    "const": "DELIVERY"
+                  }
+                },
+                "required": [
+                  "purpose",
+                  "direction"
+                ]
+              }
+            ]
+          }
+        },
+        "properties": {
+          "account": {
+            "description": "已授权的收付来源账户别名。当前履约明细和新核销必有，旧回执可以缺省。不能按输入指定。",
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "correction": {
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "IN",
+              "OUT"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "journal": {
+            "type": "string"
+          },
+          "maximum": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "purpose": {
+            "description": "已核验原始用途。许可抵付的客户预存与普通收款均为 IN，不能凭方向互换。旧核销回执可能缺失。",
+            "enum": [
+              "RECEIPT",
+              "DEPOSIT",
+              "DELIVERY"
+            ],
+            "type": "string"
+          },
+          "remaining": {
+            "type": "string"
+          },
+          "scale": {
+            "maximum": 18,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "direction",
+          "asset",
+          "proof",
+          "journal",
+          "correction",
+          "amount",
+          "remaining",
+          "maximum",
+          "scale",
+          "account",
+          "purpose"
+        ],
+        "type": "object"
+      },
       "CurrentTemplate": {
         "additionalProperties": false,
         "properties": {
@@ -2056,33 +2248,187 @@
       },
       "Deposit": {
         "additionalProperties": false,
+        "dependentRequired": {
+          "nextCursor": [
+            "items"
+          ]
+        },
+        "dependentSchemas": {
+          "verified": {
+            "oneOf": [
+              {
+                "properties": {
+                  "offset": {
+                    "type": "string"
+                  },
+                  "verified": {
+                    "type": "string"
+                  },
+                  "withdrawal": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "verified",
+                  "withdrawal",
+                  "offset"
+                ]
+              },
+              {
+                "properties": {
+                  "count": {
+                    "pattern": "^[1-9][0-9]*$",
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "null"
+                  },
+                  "verified": {
+                    "type": "null"
+                  },
+                  "withdrawal": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "verified",
+                  "withdrawal",
+                  "offset",
+                  "count"
+                ]
+              }
+            ]
+          }
+        },
+        "else": {
+          "properties": {
+            "proof": {
+              "const": ""
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "count": {
+              "const": "1"
+            }
+          }
+        },
         "properties": {
+          "count": {
+            "description": "本次折算依据的全部未冲正入账笔数，含被冻结和已抵付的原始入账。",
+            "pattern": "^(?:0|[1-9][0-9]{0,17})$",
+            "type": "string"
+          },
+          "items": {
+            "description": "本页原币明细。无入账、缺收付读取权限或无全部账户范围时省略。",
+            "items": {
+              "$ref": "#/components/schemas/DepositLot"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
           "multiple": {
             "type": "string"
           },
-          "offset": {
+          "nextCursor": {
+            "maxLength": 512,
+            "minLength": 1,
             "type": "string"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "maxLength": 39,
+                "pattern": "^(?:0|[1-9][0-9]{0,37}|(?=[0-9.]{3,39}$)(?:0|[1-9][0-9]*)\\.[0-9]{1,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "任一折算分项超出 38 位时，verified、withdrawal 和 offset 同时为 null。合格本金及原币金额仍有效。"
           },
           "principal": {
             "type": "string"
           },
           "proof": {
+            "description": "仅授权且恰好一笔时附凭证。多笔时为空，不能用单张凭证核实合计。",
             "type": "string"
           },
           "verified": {
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 39,
+                "pattern": "^(?:0|[1-9][0-9]{0,37}|(?=[0-9.]{3,39}$)(?:0|[1-9][0-9]*)\\.[0-9]{1,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "任一折算分项超出 38 位时，verified、withdrawal 和 offset 同时为 null。合格本金及原币金额仍有效。"
           },
           "withdrawal": {
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 39,
+                "pattern": "^(?:0|[1-9][0-9]{0,37}|(?=[0-9.]{3,39}$)(?:0|[1-9][0-9]*)\\.[0-9]{1,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "任一折算分项超出 38 位时，verified、withdrawal 和 offset 同时为 null。合格本金及原币金额仍有效。"
           }
         },
         "required": [
+          "count",
           "verified",
           "principal",
           "multiple",
           "withdrawal",
           "offset",
           "proof"
+        ],
+        "then": {
+          "not": {
+            "required": [
+              "nextCursor"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DepositLot": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "本笔原币入账额。paid 为已抵付，frozen 为冻结，三者均按原币显示。",
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "frozen": {
+            "type": "string"
+          },
+          "journal": {
+            "pattern": "^J-[1-9][0-9]{0,18}$",
+            "type": "string"
+          },
+          "paid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "journal",
+          "asset",
+          "amount",
+          "paid",
+          "frozen"
         ],
         "type": "object"
       },
@@ -3882,7 +4228,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/Source"
+              "$ref": "#/components/schemas/CurrentSource"
             },
             "type": "array"
           },
@@ -4272,7 +4618,7 @@
                 "$ref": "#/components/schemas/LegacyReviewCase"
               },
               {
-                "$ref": "#/components/schemas/Obligation"
+                "$ref": "#/components/schemas/ArchivedObligation"
               },
               {
                 "$ref": "#/components/schemas/MovementCurrent"
@@ -5985,6 +6331,44 @@
       },
       "Source": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "purpose": {
+            "oneOf": [
+              {
+                "properties": {
+                  "direction": {
+                    "const": "IN"
+                  },
+                  "purpose": {
+                    "enum": [
+                      "RECEIPT",
+                      "DEPOSIT"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "purpose",
+                  "direction"
+                ]
+              },
+              {
+                "properties": {
+                  "direction": {
+                    "const": "OUT"
+                  },
+                  "purpose": {
+                    "const": "DELIVERY"
+                  }
+                },
+                "required": [
+                  "purpose",
+                  "direction"
+                ]
+              }
+            ]
+          }
+        },
         "properties": {
           "account": {
             "description": "已授权的收付来源账户别名。当前履约明细和新核销必有，旧回执可以缺省。不能按输入指定。",
@@ -6000,6 +6384,10 @@
             "type": "string"
           },
           "direction": {
+            "enum": [
+              "IN",
+              "OUT"
+            ],
             "type": "string"
           },
           "id": {
@@ -6012,6 +6400,15 @@
             "type": "string"
           },
           "proof": {
+            "type": "string"
+          },
+          "purpose": {
+            "description": "已核验原始用途。许可抵付的客户预存与普通收款均为 IN，不能凭方向互换。旧核销回执可能缺失。",
+            "enum": [
+              "RECEIPT",
+              "DEPOSIT",
+              "DELIVERY"
+            ],
             "type": "string"
           },
           "remaining": {
@@ -7924,6 +8321,27 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7962,7 +8380,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "查机构交易能力和在用额度",
+        "summary": "查机构交易能力及折算汇总。逐笔未冲正原币预存按凭证递增，需另有 CASH_READ 和 OPS_ALL_ACCOUNTS。后续页绑定同一财务快照",
         "x-required-grant": "SETTLEMENT_READ"
       }
     },

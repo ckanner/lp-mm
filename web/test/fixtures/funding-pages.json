@@ -109,7 +109,8 @@
           "remaining": "200",
           "maximum": "200",
           "scale": 18,
-          "account": "cash"
+          "account": "cash",
+          "purpose": "RECEIPT"
         },
         {
           "id": "B",
@@ -122,7 +123,8 @@
           "remaining": "196",
           "maximum": "196",
           "scale": 18,
-          "account": "cash"
+          "account": "cash",
+          "purpose": "RECEIPT"
         }
       ],
       "allocations": [
@@ -171,7 +173,8 @@
           "remaining": "196",
           "maximum": "196",
           "scale": 18,
-          "account": "cash"
+          "account": "cash",
+          "purpose": "RECEIPT"
         }
       ],
       "allocations": [
@@ -226,7 +229,8 @@
           "remaining": "196",
           "maximum": "196",
           "scale": 18,
-          "account": "cash"
+          "account": "cash",
+          "purpose": "RECEIPT"
         },
         {
           "id": "A",
@@ -239,7 +243,8 @@
           "remaining": "199",
           "maximum": "199",
           "scale": 18,
-          "account": "cash"
+          "account": "cash",
+          "purpose": "RECEIPT"
         }
       ],
       "allocations": [
@@ -313,7 +318,8 @@
           "remaining": "196",
           "maximum": "196",
           "scale": 18,
-          "account": "cash"
+          "account": "cash",
+          "purpose": "RECEIPT"
         }
       ],
       "allocations": [
