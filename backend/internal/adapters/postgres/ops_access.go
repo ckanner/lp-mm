@@ -26,9 +26,16 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 		return nil, e
 	}
 	var data any
+	var actor ops.Operator
+	// Fill cursors select a delivery window, never the facts used for a
+	// decision. Do not feed them to the generic SQL list cursor parser.
+	query := input.Query
+	if query.Resource == "review" || query.Resource == "operations" {
+		input.Query.Cursor = ""
+	}
 	err := s.WithAccess(ctx, r, rules, t, access, func(f *Facts, g Grant) error {
 		var err error
-		actor := ops.Scope(g.Session)
+		actor = ops.Scope(g.Session)
 		actor.RequestID, actor.Peer = r.RequestID, r.Address
 		switch input.Command.(type) {
 		case movements.Command:
@@ -47,7 +54,8 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 	if err != nil {
 		return nil, err
 	}
-	return data, nil
+	// An oversize reply must not roll back a committed fill or quarantine.
+	return reviewDelivery(actor, query, data)
 }
 func (f *Facts) operations(ctx context.Context, r id.Request, s ops.Operator, in ops.Request) (any, error) {
 	s.Peer = r.Address

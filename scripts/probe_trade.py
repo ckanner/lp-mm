@@ -1,10 +1,14 @@
 """Run from the repository root or web/. Mutate a disposable copy, never the checkout."""
 
+import argparse
 import json
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
+from threading import Event
 
 
 CASES = [
@@ -254,7 +258,7 @@ CASES = [
     ('apps/ops/src/live/Cash.tsx', 'proof === row.correction}', 'true}', 'apps/ops/test/unit/liveFlow.test.tsx', '资金登记只接受'),
     ('apps/ops/src/live/Reconciliation.tsx', 'row.findingCount === String(row.findings.length)', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '对账差异必须'),
     ('apps/ops/src/live/Reconciliation.tsx', 'item.batch === id', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '对账差异必须'),
-    ('apps/ops/src/live/Review.tsx', 'confirmed + exact(row.held, 18) + exact(row.released, 18) === requested', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '外单占用'),
+    ('apps/ops/src/live/reviewPages.ts', 'confirmed + exact(row.held, 18) + exact(row.released, 18) === requested', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '外单占用'),
     ('apps/ops/src/live/Review.tsx', 'proof === item.proof', 'true', 'apps/ops/test/unit/liveFlow.test.tsx', '告警到穿透'),
     ('apps/ops/src/live/Settlement.tsx', 'maximum <= remaining', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '核销上限'),
     ('apps/ops/src/live/Settlement.tsx', 'exact(row.maximum, 18) <= exact(side.open, 18)', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '核销上限'),
@@ -859,15 +863,37 @@ CASES = [
     ('apps/ops/src/live/auditQueries.ts', 'scope === "configuration"\n      ? data.items.map', 'true\n      ? data.items.map', 'apps/ops/test/unit/auditLog.test.tsx', '操作日志保留重复登录'),
     ('apps/ops/src/live/auditQueries.ts', '    ids,', '    ids: [],', 'apps/ops/test/unit/auditLog.test.tsx', '配置审计拒绝跨页'),
     ('apps/ops/src/live/History.tsx', '上方时间为申请时间', '上方时间为生效时间', 'apps/ops/test/unit/ruleHistory.test.tsx', '旧审批没有精确快照'),
-    ('apps/ops/src/live/Review.tsx', 'fill.comparison === "DIFFERENT" ||', 'false ||', 'apps/ops/test/unit/venuePreview.test.tsx', '同一毫秒内的差异'),
-    ('apps/ops/src/live/Review.tsx', 'verifyTotal(snapshot.fills, filled);', '', 'apps/ops/test/unit/venuePreview.test.tsx', '场所累计量按十进制'),
+    ('apps/ops/src/live/ReviewDetails.tsx', 'fill.comparison === "DIFFERENT" ||', 'false ||', 'apps/ops/test/unit/venuePreview.test.tsx', '同一毫秒内的差异'),
+    ('apps/ops/src/live/reviewPages.ts', 'verifyTotal(snapshot.fills, filled);', '', 'apps/ops/test/unit/venuePreview.test.tsx', '场所累计量按十进制'),
     ('apps/ops/src/live/Review.tsx', '(item.state === "OPEN" && exact(item.held, 18) > 0n)', 'false', 'apps/ops/test/unit/venuePreview.test.tsx', '部分成交在途遇新凭据'),
-    ('apps/ops/src/live/Review.tsx', '["手续费", money(fill.fee, fill.feeAsset)]', '["手续费", "0"]', 'apps/ops/test/unit/venuePreview.test.tsx', '核查确认前完整对照'),
+    ('apps/ops/src/live/ReviewDetails.tsx', '["手续费", money(fill.fee, fill.feeAsset)]', '["手续费", "0"]', 'apps/ops/test/unit/venuePreview.test.tsx', '核查确认前完整对照'),
     ('packages/contracts/src/operations.ts', '(entry.fee === "0") === (entry.feeAsset === "")', 'true', 'apps/ops/test/unit/venuePreview.test.tsx', '场所累计量按十进制'),
     ('apps/ops/src/live/transactions.ts', 'result.current.clientId === command.clientId', 'true', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
     ('apps/ops/src/live/transactions.ts', 'BigInt(result.current.revision) > BigInt(command.input.expectedVersion)', 'BigInt(result.current.revision) >= BigInt(command.input.expectedVersion)', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
     ('apps/ops/src/live/transactions.ts', 'result.audit.newValue === result.current.state', 'true', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
     ('apps/ops/src/live/transactions.ts', 'result.current.preview === null', 'true', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
+    ('apps/ops/src/live/ReviewDetails.tsx', '[index % perGroup]?.focus()', '[0]?.focus()', 'apps/ops/test/unit/reviewGroups.test.tsx', '同号只差原始费用'),
+    ('apps/ops/src/live/reviewPages.ts', 'status === 422 && code === "REPORT_TOO_LARGE"', 'false', 'apps/ops/test/unit/reviewPages.test.ts', '单条记录过大要人工核查'),
+    ('apps/ops/src/live/transactions.ts', 'if (reviews) checkDelivery(reply.status, issue.code, !command);', '', 'apps/ops/test/unit/reviewPages.test.ts', '单条记录过大要人工核查'),
+    ('packages/contracts/src/operations.ts', 'page.source === source', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '每页双侧条数'),
+    ('packages/contracts/src/operations.ts', 'input <= 2_147_483_647', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '每页双侧条数'),
+    ('packages/contracts/src/operations.ts', 'take <= 50', 'take <= 51', 'apps/ops/test/unit/reviewPages.test.ts', '每页双侧条数'),
+    ('packages/contracts/src/operations.ts', 'booked === expected(bookedCount)', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '每页双侧条数'),
+    ('packages/contracts/src/operations.ts', 'previewCount === 0 : observed === expected(previewCount)', 'true : observed === expected(previewCount)', 'apps/ops/test/unit/reviewPages.test.ts', '每页双侧条数'),
+    ('packages/contracts/src/operations.ts', 'cursor[2] === String(end)', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '每页双侧条数'),
+    ('apps/ops/src/live/reviewPages.ts', 'page.offset === 0', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '版本、同版换件'),
+    ('apps/ops/src/live/reviewPages.ts', 'part.page.offset === page.offset + page.take', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '版本、同版换件'),
+    ('apps/ops/src/live/reviewPages.ts', 'part.asOf >= asOf', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '版本、同版换件'),
+    ('apps/ops/src/live/reviewPages.ts', 'header(next) === key', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '版本、同版换件'),
+    ('apps/ops/src/live/reviewPages.ts', 'JSON.stringify(access.profile) === scope', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '授权、主体、角色、到期'),
+    ('apps/ops/src/live/reviewPages.ts', 'signal.throwIfAborted();', '', 'apps/ops/test/unit/reviewPages.test.ts', '授权、主体、角色、到期'),
+    ('apps/ops/src/live/reviewPages.ts', '(f.comparison !== "NEW") === posted.has(f.fillId)', 'true', 'apps/ops/test/unit/reviewPages.test.ts', '版本、同版换件'),
+    ('apps/ops/src/live/reviewPages.ts', 'observed.push(...evidence.fills)', 'observed.unshift(...evidence.fills)', 'apps/ops/test/unit/reviewPages.test.ts', '双侧各自保留原始顺序'),
+    ('apps/ops/src/live/transactions.ts', 'result.review = await reviews.archive(receipt.archive);', 'result.review = receipt.archive;', 'apps/ops/test/unit/reviewPages.test.ts', '换主体或回执身份'),
+    ('apps/ops/src/live/transactions.ts', 'issue.code === "EXECUTION_MISMATCH"', 'false', 'apps/ops/test/unit/reviewPages.test.ts', '归档 409 核查冲突'),
+    ('apps/ops/src/live/ReviewDetails.tsx', 'rows.slice(start, start + perGroup)', 'rows', 'apps/ops/test/unit/reviewGroups.test.tsx', '只在收齐两侧后开放凭据'),
+    ('apps/ops/src/live/ReviewDetails.tsx', 'fill.comparison === "DIFFERENT"', 'false', 'apps/ops/test/unit/reviewGroups.test.tsx', '同号只差原始费用'),
+    ('apps/ops/src/live/Operations.tsx', 'request.current?.abort();\n              request.current = null;', 'request.current = null;', 'apps/ops/test/unit/reviewGroups.test.tsx', '主动停止续读'),
 ]
 
 
@@ -889,53 +915,146 @@ def run(vitest, root, filename):
     ]
 
 
-def main():
-    base = Path.cwd()
+def copy_workspace(base, root):
+    for name in ("packages", "apps", "test"):
+        shutil.copytree(base / name, root / name, ignore=shutil.ignore_patterns("dist", "node_modules"))
+    for name in ("package.json", "vitest.unit.config.ts", "tsconfig.json"):
+        shutil.copy(base / name, root / name)
+    for node in [base / "node_modules", *(base / "packages").glob("*/node_modules"),
+                 *(base / "apps").glob("*/node_modules")]:
+        # pnpm 的工作区链接必须落到副本，否则跨包测试会读取未变异的源文件。
+        dest = root / node.relative_to(base)
+        dest.mkdir()
+        for child in node.iterdir():
+            if child.name in {".vite", ".vite-temp", ".cache"}:
+                continue  # Vitest/Vite 必须写各自的本地缓存。
+            if child.name != "@lpmm":
+                (dest / child.name).symlink_to(child, target_is_directory=child.is_dir())
+                continue
+            scope = dest / child.name
+            scope.mkdir()
+            for package in child.iterdir():
+                target = root / package.resolve(strict=True).relative_to(base)
+                (scope / package.name).symlink_to(target.resolve(strict=True), target_is_directory=True)
+
+
+def partition(cases, jobs):
+    """Keep each test with its mutations, balancing Vitest calls including baselines."""
+    groups = {}
+    for index, case in enumerate(cases):
+        groups.setdefault(case[3], []).append(index)
+    lanes = [[] for _ in range(min(jobs, len(groups)))]
+    loads = [0] * len(lanes)
+    for test in sorted(groups, key=lambda name: (-len(groups[name]), name)):
+        lane = min(range(len(lanes)), key=loads.__getitem__)
+        lanes[lane].extend(groups[test])
+        loads[lane] += 1 + len(groups[test])
+    return [sorted(lane) for lane in lanes]
+
+
+def phase(pool, roots, queues, action):
+    # Only one loop may write each root's sources and artifacts/unit/tests.json.
+    stop = Event()
+
+    def worker(root, queue):
+        rows = []
+        try:
+            for item in queue:
+                if stop.is_set():
+                    break
+                rows.append(action(root, item))
+        except BaseException:
+            stop.set()
+            raise
+        return rows
+
+    try:
+        futures = [pool.submit(worker, root, queue) for root, queue in zip(roots, queues, strict=True)]
+        return [row for future in futures for row in future.result()]
+    finally:
+        # A later submit can fail while another queue is already running.
+        stop.set()
+
+
+def mutate(vitest, root, index, case):
+    module, old, new, test, expected = case
+    path = root / module if "/" in module else root / "packages/trading/src" / module
+    source = path.read_text(encoding="utf-8")
+    if not old or old == new or old not in source or not expected:
+        raise RuntimeError("变异位置需复核 " + module + " " + old)
+    try:
+        path.write_text(source.replace(old, new, 1), encoding="utf-8")
+        code, failures = run(vitest, root, test)
+    finally:
+        path.write_text(source, encoding="utf-8")
+    print(index + 1, module, expected, "已拦截" if blocked(code, failures, expected) else "未拦截", flush=True)
+    return index, case, code, failures
+
+
+def blocked(code, failures, expected):
+    return code == 1 and any(expected in title for title in failures)
+
+
+def ordered(cases, rows):
+    # Compare the full case, including replacement and test title. Some CASES are identical.
+    results = [None] * len(cases)
+    for index, case, code, failures in rows:
+        if (type(index) is not int or not 0 <= index < len(cases) or results[index] is not None
+                or case != cases[index] or type(code) is not int or not isinstance(failures, list)
+                or not all(isinstance(title, str) for title in failures)):
+            raise RuntimeError("变异结果编号重复或内容不符")
+        module, old, _, _, expected = case
+        results[index] = dict(module=module, mutation=old, failed=failures,
+                              rejected=blocked(code, failures, expected))
+    if not results or None in results:
+        raise RuntimeError("缺少变异结果")
+    return results
+
+
+def execute(base, vitest, cases, jobs):
+    lanes = partition(cases, jobs)
+    indices = [index for lane in lanes for index in lane]
+    if (not cases or not all(lanes) or any(type(i) is not int for i in indices)
+            or sorted(indices) != list(range(len(cases)))):
+        raise RuntimeError("变异调度编号不完整或重复")
+    expected = sorted({case[3] for case in cases})
+    baselines = [sorted({cases[index][3] for index in lane}) for lane in lanes]
+    if len(lanes) != min(jobs, len(expected)) or sorted(test for lane in baselines for test in lane) != expected:
+        raise RuntimeError("测试文件分组不符")
+
+    def baseline(root, test):
+        if run(vitest, root, test) != (0, []):
+            raise RuntimeError("原始测试失败 " + test)
+        return test
+
+    with ExitStack() as stack:
+        roots = []
+        for _ in lanes:
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="mutation-", dir=base.parent)))
+            copy_workspace(base, root)
+            roots.append(root)
+        with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+            completed = phase(pool, roots, baselines, baseline)
+            if sorted(completed) != expected:
+                raise RuntimeError("基线执行缺失或重复")
+            rows = phase(pool, roots, lanes, lambda root, i: mutate(vitest, root, i, cases[i]))
+            return ordered(cases, rows)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="并发工作目录数，默认 1")
+    args = parser.parse_args(argv)
+    base = Path.cwd().resolve(strict=True)
     if (base / "web/package.json").is_file():
         base = base / "web"
+    report = base / "artifacts/unit/trade-probes.json"
+    report.unlink(missing_ok=True)
     vitest = base / "node_modules/.bin/vitest"
     if not vitest.is_file():
         raise SystemExit("请在 web 中安装锁定依赖并配置项目 Node.js 环境")
-    folder = base / "artifacts/unit"
-    folder.mkdir(parents=True, exist_ok=True)
-    report = folder / "trade-probes.json"
-    report.unlink(missing_ok=True)
-    results = []
-    with tempfile.TemporaryDirectory(prefix="mutation-", dir=base.parent) as temp:
-        root = Path(temp)
-        for name in ("packages", "apps", "test"):
-            shutil.copytree(base / name, root / name, ignore=shutil.ignore_patterns("dist", "node_modules"))
-        for name in ("package.json", "vitest.unit.config.ts", "tsconfig.json"):
-            shutil.copy(base / name, root / name)
-        for node in [base / "node_modules", *(base / "packages").glob("*/node_modules"),
-                     *(base / "apps").glob("*/node_modules")]:
-            # pnpm 的工作区链接必须落到副本，否则跨包测试会读取未变异的源文件。
-            dest = root / node.relative_to(base)
-            dest.mkdir()
-            for child in node.iterdir():
-                if child.name != "@lpmm":
-                    (dest / child.name).symlink_to(child, target_is_directory=child.is_dir())
-                    continue
-                scope = dest / child.name
-                scope.mkdir()
-                for package in child.iterdir():
-                    target = root / package.resolve(strict=True).relative_to(base)
-                    (scope / package.name).symlink_to(target.resolve(strict=True), target_is_directory=True)
-
-        for test in sorted({case[3] for case in CASES}):
-            if run(vitest, root, test) != (0, []):
-                raise RuntimeError("原始测试失败 " + test)
-        for module, old, new, test, expected in CASES:
-            path = root / module if "/" in module else root / "packages/trading/src" / module
-            source = path.read_text(encoding="utf-8")
-            if old not in source:
-                raise RuntimeError("变异位置需复核 " + module + " " + old)
-            path.write_text(source.replace(old, new, 1), encoding="utf-8")
-            code, failures = run(vitest, root, test)
-            path.write_text(source, encoding="utf-8")
-            rejected = code == 1 and any(expected in title for title in failures)
-            print(module, expected, "已拦截" if rejected else "未拦截", flush=True)
-            results.append(dict(module=module, mutation=old, failed=failures, rejected=rejected))
+    results = execute(base, vitest, tuple(CASES), args.jobs)
+    report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not all(item["rejected"] for item in results):
         raise SystemExit("存在未拦截的交易或运营变异")

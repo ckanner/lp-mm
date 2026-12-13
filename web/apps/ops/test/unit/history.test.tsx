@@ -7,6 +7,7 @@ import sample from "../../../../test/fixtures/operations.json";
 import pages from "../../../../test/fixtures/reconciliation-pages.json";
 import { business, closedReview, wide } from "../../../../test/opsBusiness";
 import { receipt, reviewOutcome } from "../../../../test/opsReceipts";
+import { archive, largeOrder } from "../../../../test/reviewPages";
 import { monitoring } from "../../src/live/monitoring";
 import { checked } from "../../src/live/movements";
 import Operations from "../../src/live/Operations";
@@ -47,6 +48,17 @@ test.each(["ACK", "VERIFY", "DUPLICATE", "EXECUTION_MISMATCH"])(
   },
 );
 test("回查外单或跟进必须核对审核对象与当前读写权限", async () => {
+  // A mismatched first page must stop before any request for another order.
+  const head = archive(largeOrder(51, null), 0, "review-wrong-order");
+  const reader = operator({ grants: review });
+  pending(reader.profile, "operations").reserve(head.operationId, "review");
+  reader.request.mockResolvedValueOnce(
+    reply({ ...head, audit: { ...head.audit, resourceId: "H-9999" } }),
+  );
+  expect((await transactions(reader).inspect(signal)).kind).toBe("unknown");
+  expect(paths(reader)).toEqual([`/operations/${head.operationId}`]);
+  expect(transactions(reader).current()?.operationId).toBe(head.operationId);
+  sessionStorage.clear();
   for (const [page, grants, body] of [
     ["review", review, sample.reviewed],
     ["differences", scope, pages.follow],

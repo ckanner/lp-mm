@@ -139,7 +139,20 @@ type ReviewFill struct {
 	FeeAsset   string `json:"feeAsset"`
 	At         string `json:"at"`
 }
+
+// ReviewPage is present only for oversized outer responses. The two
+// independently ordered arrays use the same offset and may end on different pages.
+type ReviewPage struct {
+	Source       string `json:"source"`
+	Snapshot     string `json:"snapshot"`
+	Offset       int    `json:"offset"`
+	Take         int    `json:"take"`
+	BookedCount  int    `json:"bookedCount"`
+	PreviewCount int    `json:"previewCount"`
+	NextCursor   string `json:"nextCursor"`
+}
 type ReviewCase struct {
+	Page       *ReviewPage    `json:"page,omitempty"`
 	ClientID   string         `json:"clientId"`
 	Preview    *ReviewPreview `json:"preview"`
 	AsOf       string         `json:"asOf"`

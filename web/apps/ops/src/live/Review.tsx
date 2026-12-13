@@ -1,162 +1,78 @@
-import * as wire from "@lpmm/contracts/operations";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { useState } from "react";
-import { distinct, exact, money, ReadTime } from "./Items";
+import { useEffect, useState } from "react";
+import { exact, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
-import { Confirm, Lookup, Remote } from "./Remote";
-import { writable } from "./transactions";
+import { Confirm, Lookup } from "./Remote";
+import { ReviewDetails, summary } from "./ReviewDetails";
+import { type Case, ReviewReadIssue, reviewReader } from "./reviewPages";
 
-type Case = ReturnType<typeof wire.reviewCase>;
-type Preview = NonNullable<Case["preview"]>;
-const status = {
-  ACCEPTED: "场所已受理",
-  PARTIAL: "部分成交",
-  FILLED: "完整成交",
-  CANCELED: "场所已撤余",
-  REJECTED: "场所拒绝",
-};
+import { authorized, writable } from "./transactions";
+
+export { checkCase } from "./reviewPages";
+
 const phase = {
   OPEN: "执行中",
   UNVERIFIED: "未确认，保留原占用",
   FILLED: "完整成交",
   CANCELLED: "撤余已确认",
 };
-export function checkCase(row: Case, id: string) {
-  wire.requireShape(row.externalId === id);
-  const requested = exact(row.requested, 18),
-    confirmed = exact(row.confirmed, 18);
-  wire.requireShape(confirmed + exact(row.held, 18) + exact(row.released, 18) === requested);
-  verifyTotal(row.fills, confirmed);
-  if (row.preview) {
-    const snapshot = row.preview;
-    const filled = exact(snapshot.filled, 18);
-    verifyTotal(snapshot.fills, filled);
-    const posted = new Set(row.fills.map((f) => f.fillId));
-    for (const f of snapshot.fills)
-      wire.requireShape((f.comparison !== "NEW") === posted.has(f.fillId));
-    // Check each source independently. Contradictions between a valid source
-    // and the posted history must remain visible to the operator.
-    switch (snapshot.status) {
-      case "ACCEPTED":
-      case "REJECTED":
-        wire.requireShape(filled === 0n);
-        break;
-      case "FILLED":
-        wire.requireShape(filled === requested);
-        break;
-      case "CANCELED":
-        wire.requireShape(filled < requested);
-        break;
-      case "PARTIAL":
-        wire.requireShape(filled > 0n && filled < requested);
-        break;
-    }
-  }
-  if (row.state === "UNVERIFIED" || exact(row.held, 18) > 0n)
-    wire.requireShape(row.sendable === null || exact(row.sendable, 18) === 0n);
-}
-function verifyTotal(fills: readonly { fillId: string; quantity: string }[], total: bigint) {
-  distinct(fills.map((fill) => fill.fillId));
-  wire.requireShape(fills.reduce((n, fill) => n + exact(fill.quantity, 18), 0n) === total);
-}
-
-function summary(preview: Preview, base: string) {
-  return [
-    ["场所订单号", preview.remoteId],
-    ["场所状态", status[preview.status]],
-    ["场所累计成交", money(preview.filled, base)],
-  ] as const;
-}
-
-type Match = "尚无同号入账" | "已入账同号，原始明细一致" | "同号成交不一致";
-function compare(fill: Preview["fills"][number], posted: Case["fills"][number] | undefined): Match {
-  if (!posted) return "尚无同号入账";
-  if (
-    fill.comparison === "DIFFERENT" ||
-    exact(posted.quantity, 18) !== exact(fill.quantity, 18) ||
-    exact(posted.price, 18) !== exact(fill.price, 18) ||
-    posted.at !== fill.at
-  )
-    return "同号成交不一致";
-  return "已入账同号，原始明细一致";
-}
-
-function Observation({
-  item,
-  preview,
-  base,
-  counter,
-}: {
-  item: Case;
-  preview: Preview;
-  base: string;
-  counter: string;
-}) {
-  const { at } = useBusinessTime();
-  const known = new Map(item.fills.map((f) => [f.fillId, f]));
-  const observed = new Set(preview.fills.map((f) => f.fillId));
-  const missing = item.fills.filter((f) => !observed.has(f.fillId));
-  return (
-    <section className="review-observed" aria-label="待核查成交明细">
-      <div className="ops-heading">
-        <h3>待核查成交明细</h3>
-        <span>{preview.fills.length} 笔</span>
-      </div>
-      <p className="ops-muted">
-        本次回报待核实，尚未入账。场所累计成交包含已入账的同号成交，核实时只计算一次。
-      </p>
-      <Facts
-        values={[...summary(preview, base), ["凭据", item.proof], ["回报时点", at(preview.at)]]}
-      />
-      {missing.length > 0 && (
-        <p className="ops-notice" data-warn="true">
-          本次回报缺少已入账成交 {missing.map((f) => f.fillId).join("、")}，请逐笔核实。
-        </p>
-      )}
-      {preview.fills.length === 0 && <p className="ops-muted">场所未返回逐笔成交。</p>}
-      {preview.fills.map((fill) => {
-        const match = compare(fill, known.get(fill.fillId));
-        return (
-          <div className="live-note" key={fill.fillId}>
-            <strong>{fill.fillId}</strong>
-            <p className="review-match" data-warn={match === "同号成交不一致"}>
-              {match}
-            </p>
-            <Facts
-              values={[
-                ["数量", money(fill.quantity, base)],
-                ["单价", money(fill.price, counter)],
-                ["手续费", money(fill.fee, fill.feeAsset)],
-                ["成交时点", at(fill.at)],
-              ]}
-            />
-          </div>
-        );
-      })}
-    </section>
-  );
-}
 export function Review({ desk }: { desk: Desk }) {
   return (
     <Lookup label="外单号" initial={desk.target}>
-      {(id) => (
-        <Remote
-          access={desk.access}
-          path={`/external-orders/${id}/review`}
-          decode={wire.reviewCase}
-          check={(data) => checkCase(data, id)}
-        >
-          {(data) => <ReviewPanel desk={desk} item={data} />}
-        </Remote>
-      )}
+      {(id) => <Load desk={desk} id={id} />}
     </Lookup>
   );
+}
+
+function Load({ desk, id }: { desk: Desk; id: string }) {
+  const [value, show] = useState<Case | string>("正在读取外单…");
+  const [failure, fail] = useState("");
+  const { access } = desk;
+  useEffect(() => {
+    if (failure) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function read() {
+      try {
+        if (!authorized(access, "EXTERNAL_READ")) throw Error("授权已失效");
+        const result = await reviewReader(access, signal, show).live(id);
+        show(result);
+      } catch (error) {
+        if (!signal.aborted)
+          fail(
+            error instanceof ReviewReadIssue
+              ? error.message
+              : "外单信息不完整，请核对权限、编号和连接。",
+          );
+      }
+    }
+    read();
+    return () => controller.abort();
+  }, [access, id, failure]);
+  if (failure)
+    return (
+      <aside className="ops-notice live-read" data-warn="true" role="alert">
+        {failure}
+        <button
+          className="ops-secondary"
+          type="button"
+          onClick={() => {
+            show("正在重读外单…");
+            fail("");
+          }}
+        >
+          重读外单
+        </button>
+      </aside>
+    );
+  if (typeof value === "string") return <p role="status">正在核对完整记录。{value}</p>;
+  return <ReviewPanel desk={desk} item={value} />;
 }
 function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
   const { at } = useBusinessTime();
   const [proof, edit] = useState("");
-  const [base, counter] = item.pair.split("/") as [string, string];
+  const [base] = item.pair.split("/") as [string, string];
   const pending = item.state === "UNVERIFIED";
   const canCheck = pending || (item.state === "OPEN" && exact(item.held, 18) > 0n);
   return (
@@ -187,31 +103,7 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
       <p className="ops-notice" data-warn={pending}>
         {phase[item.state]}。{item.reason}
       </p>
-      <div className="live-columns review-columns">
-        {item.preview && (
-          <Observation item={item} preview={item.preview} base={base} counter={counter} />
-        )}
-        <section className="review-posted" aria-label="已确认成交明细">
-          <div className="ops-heading">
-            <h3>已确认成交明细</h3>
-            <span>{item.fills.length} 笔</span>
-          </div>
-          {item.fills.length === 0 && <p className="ops-muted">暂无可核实的逐笔成交。</p>}
-          {item.fills.map((fill) => (
-            <div key={fill.fillId} className="live-note">
-              <strong>{fill.fillId}</strong>
-              <Facts
-                values={[
-                  ["数量", money(fill.quantity, base)],
-                  ["单价", money(fill.price, counter)],
-                  ["成交时点", at(fill.at)],
-                  ["凭据", fill.proof || "未知"],
-                ]}
-              />
-            </div>
-          ))}
-        </section>
-      </div>
+      <ReviewDetails item={item} />
       {canCheck && item.preview && writable(desk.access, "EXTERNAL_READ", "EXTERNAL_REVIEW") && (
         <Confirm
           title="凭据核查"

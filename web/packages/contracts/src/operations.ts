@@ -327,8 +327,49 @@ export const trace = object({
   evidence: list(voucher),
   batch: nullable(traceBatch),
 });
+function rowCount(input: unknown) {
+  requireShape(
+    typeof input === "number" &&
+      Number.isSafeInteger(input) &&
+      input >= 0 &&
+      input <= 2_147_483_647,
+  );
+  return input;
+}
+const reviewPage = object({
+  source: choice("LIVE", "RECEIPT"),
+  snapshot: text,
+  offset: rowCount,
+  take: rowCount,
+  bookedCount: rowCount,
+  previewCount: rowCount,
+  nextCursor: text,
+});
+type Page = ReturnType<typeof reviewPage>;
+function checkSlice(
+  page: Page | undefined,
+  source: Page["source"],
+  booked: number,
+  observed: number | undefined,
+) {
+  if (!page) return;
+  const { offset, take, bookedCount, previewCount, nextCursor } = page;
+  const end = offset + take,
+    count = Math.max(bookedCount, previewCount);
+  requireShape(page.source === source && /^[0-9a-f]{64}$/.test(page.snapshot));
+  requireShape(take >= 1 && take <= 50 && end <= count);
+  const expected = (total: number) => Math.max(0, Math.min(take, total - offset));
+  requireShape(booked === expected(bookedCount));
+  requireShape(observed === undefined ? previewCount === 0 : observed === expected(previewCount));
+  if (end === count) requireShape(nextCursor === "");
+  else {
+    const cursor = /^([LR])\.F1\.([1-9]\d{0,9})\.[0-9a-f]{64}$/.exec(nextCursor);
+    requireShape(cursor !== null && cursor[1] === source[0] && cursor[2] === String(end));
+  }
+}
 const reviewFields = {
   asOf: timestamp,
+  page: optional(reviewPage),
   ...execution,
   externalId: id,
   account: ref,
@@ -369,8 +410,9 @@ const preview = object({
   fills: list(observedFill),
 });
 const currentReview = object({ ...reviewFields, clientId: ref, preview: nullable(preview) });
-export function reviewCase(input: unknown) {
+function readCurrentReview(input: unknown, source: Page["source"]) {
   const row = currentReview(input);
+  checkSlice(row.page, source, row.fills.length, row.preview?.fills.length);
   const verified = row.proof !== "";
   requireShape(verified === (row.preview !== null) && verified === (row.checkedAt !== null));
   if (row.preview)
@@ -379,13 +421,21 @@ export function reviewCase(input: unknown) {
   return row;
 }
 
+export function reviewCase(input: unknown) {
+  return readCurrentReview(input, "LIVE");
+}
+
 // An immutable old receipt can be looked up. It cannot populate a live review.
 const archivedReview = object(reviewFields);
-function receiptReview(input: unknown) {
+function receiptReview(
+  input: unknown,
+): ReturnType<typeof reviewCase> | ReturnType<typeof archivedReview> {
   requireShape(input !== null && typeof input === "object");
-  return Object.hasOwn(input, "clientId") || Object.hasOwn(input, "preview")
-    ? reviewCase(input)
-    : archivedReview(input);
+  if (Object.hasOwn(input, "clientId") || Object.hasOwn(input, "preview"))
+    return readCurrentReview(input, "RECEIPT");
+  const row = archivedReview(input);
+  checkSlice(row.page, "RECEIPT", row.fills.length, undefined);
+  return row;
 }
 
 const instruction = { operationId: id, reason };

@@ -695,6 +695,182 @@
         ],
         "type": "object"
       },
+      "ArchivedReviewCase": {
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "page": {
+            "properties": {
+              "page": {
+                "properties": {
+                  "source": {
+                    "const": "RECEIPT"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              }
+            },
+            "required": [
+              "page"
+            ]
+          }
+        },
+        "description": "fills 为已入账成交。preview 为本版最新独立核查的完整场所回报，可能与已入账成交冲突。确认前须逐笔核对。",
+        "else": {
+          "properties": {
+            "checkedAt": {
+              "type": "string"
+            },
+            "preview": {
+              "$ref": "#/components/schemas/ReviewPreview"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "proof": {
+              "const": ""
+            }
+          }
+        },
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "checkedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clientId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$",
+            "type": "string"
+          },
+          "confirmed": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/Fill"
+            },
+            "type": "array"
+          },
+          "held": {
+            "type": "string"
+          },
+          "lastEvent": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page": {
+            "$ref": "#/components/schemas/ReviewPage"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proof": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "released": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "sendable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "side": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientId",
+          "preview",
+          "asOf",
+          "externalId",
+          "revision",
+          "venue",
+          "account",
+          "pair",
+          "side",
+          "state",
+          "requested",
+          "confirmed",
+          "held",
+          "released",
+          "sendable",
+          "checkedAt",
+          "lastEvent",
+          "fills",
+          "proof",
+          "reason"
+        ],
+        "then": {
+          "properties": {
+            "checkedAt": {
+              "type": "null"
+            },
+            "preview": {
+              "type": "null"
+            }
+          }
+        },
+        "type": "object"
+      },
       "Assigned": {
         "additionalProperties": false,
         "properties": {
@@ -3015,7 +3191,26 @@
       },
       "LegacyReviewCase": {
         "additionalProperties": false,
-        "description": "仅限未保存场所原号和待核快照的历史回执。两项同时缺省。",
+        "dependentSchemas": {
+          "page": {
+            "properties": {
+              "page": {
+                "properties": {
+                  "source": {
+                    "const": "RECEIPT"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              }
+            },
+            "required": [
+              "page"
+            ]
+          }
+        },
+        "description": "仅限未保存原始客户单号和待核快照的历史回执。两项同时缺省。",
         "properties": {
           "account": {
             "type": "string"
@@ -3063,6 +3258,9 @@
                 "type": "null"
               }
             ]
+          },
+          "page": {
+            "$ref": "#/components/schemas/ReviewPage"
           },
           "pair": {
             "type": "string"
@@ -4054,7 +4252,7 @@
           "current": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ReviewCase"
+                "$ref": "#/components/schemas/ArchivedReviewCase"
               },
               {
                 "$ref": "#/components/schemas/LegacyReviewCase"
@@ -4859,6 +5057,25 @@
       },
       "ReviewCase": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "page": {
+            "properties": {
+              "page": {
+                "properties": {
+                  "source": {
+                    "const": "LIVE"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              }
+            },
+            "required": [
+              "page"
+            ]
+          }
+        },
         "description": "fills 为已入账成交。preview 为本版最新独立核查的完整场所回报，可能与已入账成交冲突。确认前须逐笔核对。",
         "else": {
           "properties": {
@@ -4928,6 +5145,9 @@
                 "type": "null"
               }
             ]
+          },
+          "page": {
+            "$ref": "#/components/schemas/ReviewPage"
           },
           "pair": {
             "type": "string"
@@ -5078,6 +5298,83 @@
           "properties": {
             "feeAsset": {
               "const": ""
+            }
+          }
+        },
+        "type": "object"
+      },
+      "ReviewPage": {
+        "additionalProperties": false,
+        "description": "仅超长核查响应附带。按相同 offset、take 分别读取两侧数组。汇总值覆盖整单，全部加载并校验后才能确认。末页游标为空。",
+        "else": {
+          "properties": {
+            "nextCursor": {
+              "maxLength": 80,
+              "pattern": "^(R\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})?$",
+              "type": "string"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "source": {
+              "const": "LIVE"
+            }
+          }
+        },
+        "properties": {
+          "bookedCount": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nextCursor": {
+            "maxLength": 80,
+            "pattern": "^([LR]\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})?$",
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "previewCount": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "snapshot": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "LIVE",
+              "RECEIPT"
+            ],
+            "type": "string"
+          },
+          "take": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "snapshot",
+          "offset",
+          "take",
+          "bookedCount",
+          "previewCount",
+          "nextCursor"
+        ],
+        "then": {
+          "properties": {
+            "nextCursor": {
+              "maxLength": 80,
+              "pattern": "^(L\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})?$",
+              "type": "string"
             }
           }
         },
@@ -7729,6 +8026,17 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "当前外单核查的后续页。使用前页原游标，变更后从首页重读。",
+              "maxLength": 80,
+              "pattern": "^(L\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8652,6 +8960,17 @@
             "required": true,
             "schema": {
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "仅用于原操作号的外单核查回执后续页。使用前页原游标，变更后从首页重读。",
+              "maxLength": 80,
+              "pattern": "^(R\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})$",
               "type": "string"
             }
           }

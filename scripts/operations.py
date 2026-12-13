@@ -132,7 +132,8 @@ ERRORS = {
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
 ENUMS = {
-    "ReviewFill.comparison": ["NEW","SAME","DIFFERENT"],
+    "ReviewPage.source": ["LIVE", "RECEIPT"],
+    "ReviewFill.comparison": ["NEW", "SAME", "DIFFERENT"],
     "ReviewPreview.status": ["ACCEPTED", "PARTIAL", "FILLED", "CANCELED", "REJECTED"],
     "RuleHistory.status": ["RECORDED", "LEGACY_UNAVAILABLE"],
     "InspectionFinding.severity": ["RED", "YELLOW"],
@@ -259,7 +260,25 @@ def approved_models():
     }
 
 
+def review_cursor(prefix, optional=False):
+    marker = prefix + r"\.F1\.[1-9][0-9]{0,9}\.[0-9a-f]{64}"
+    return {"type": "string", "maxLength": 80, "pattern": "^(" + marker + (")?$" if optional else ")$")}
+
+
+def review_origin(source):
+    page = {"required": ["source"], "properties": {"source": {"const": source}}}
+    return {"page": {"required": ["page"], "properties": {"page": page}}}
+
+
 def field_type(model, name, go):
+    if model == "ReviewPage":
+        if go == "int":
+            return {"type": "integer", "minimum": 1 if name == "take" else 0,
+                    "maximum": 50 if name == "take" else 2**31 - 1}
+        if name == "snapshot":
+            return FINGERPRINT
+        if name == "nextCursor":
+            return review_cursor("[LR]", True)
     if model == "RuleHistory" and name == "detail":
         require(go == "policyboard.AppliedRule", "invalid historical rule selection")
         return ref("AppliedRule")
@@ -282,7 +301,7 @@ def field_type(model, name, go):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
         require(model == "Receipt" and name == "current", "unexpected open model")
-        return {"oneOf": [ref("ReviewCase"), ref("LegacyReviewCase"), ref("Obligation"), ref("MovementCurrent")]}
+        return {"oneOf": [ref("ArchivedReviewCase"), ref("LegacyReviewCase"), ref("Obligation"), ref("MovementCurrent")]}
     if go == "int" and model == "CheckupReport" and name in ("red", "yellow"):
         return {"type": "integer", "minimum": 0, "maximum": 2**31 - 1}
     if go in ("int", "bool"):
@@ -481,13 +500,20 @@ def schemas():
                     for k, v in (("RATING", "RatingDetail"), ("QUOTE_TEMPLATE", "TemplateDetail"), ("SCHEDULE", "ScheduleDetail"))
                 ]},
             }
+        if model == "ReviewPage":
+            result[model].update({
+                "description": "仅超长核查响应附带。按相同 offset、take 分别读取两侧数组。汇总值覆盖整单，全部加载并校验后才能确认。末页游标为空。",
+                "if": {"properties": {"source": {"const": "LIVE"}}},
+                "then": {"properties": {"nextCursor": review_cursor("L", True)}},
+                "else": {"properties": {"nextCursor": review_cursor("R", True)}},
+            })
         if model == "ReviewCase":
             # Only immutable receipts issued before previews existed may omit both.
             pair = {"clientId", "preview"}
             require(pair <= set(required), "current review must identify the order and pending report")
             result["LegacyReviewCase"] = {
                 "type": "object", "additionalProperties": False,
-                "description": "仅限未保存场所原号和待核快照的历史回执。两项同时缺省。",
+                "description": "仅限未保存原始客户单号和待核快照的历史回执。两项同时缺省。",
                 "properties": {k: v for k, v in fields.items() if k not in pair},
                 "required": [k for k in required if k not in pair],
             }
@@ -497,6 +523,10 @@ def schemas():
                 "then": {"properties": {"preview": {"type": "null"}, "checkedAt": {"type": "null"}}},
                 "else": {"properties": {"preview": ref("ReviewPreview"), "checkedAt": {"type": "string"}}},
             })
+            # A replay is archived even when all new preview fields exist.
+            result["ArchivedReviewCase"] = {**result[model], "dependentSchemas": review_origin("RECEIPT")}
+            result["LegacyReviewCase"]["dependentSchemas"] = review_origin("RECEIPT")
+            result[model]["dependentSchemas"] = review_origin("LIVE")
         if model == "ReviewFill":
             result[model].update({
                 "if": {"properties": {"fee": {"const": "0"}}},
@@ -541,6 +571,9 @@ def routes():
                 prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements") else 100, "default": 50}
             elif name == "resourceId" and kind == "rule-history":
                 prop = {"type": "string", "pattern": PROFILE_KEY}
+            elif name == "cursor" and kind in ("review", "operations"):
+                prop = review_cursor("L" if kind == "review" else "R")
+                prop["description"] = ("当前外单核查的后续页。" if kind == "review" else "仅用于原操作号的外单核查回执后续页。") + "使用前页原游标，变更后从首页重读。"
             elif name == "cursor" and kind == "journal":
                 prop = LINK_CURSOR
             elif name == "cursor":
