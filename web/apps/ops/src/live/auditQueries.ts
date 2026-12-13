@@ -41,7 +41,7 @@ export function auditQuery(scope: Scope, form: Filters, clock: Clock) {
     if (!value) continue;
     if (scope === "trading") {
       if (
-        field === "actor"
+        field === "actor" || field === "party"
           ? !tradeSubject.test(value)
           : field === "action"
             ? !tradeAction.test(value)

@@ -8,7 +8,6 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
-	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 )
 
@@ -32,7 +31,7 @@ func tradeRejection(event string) bool {
 // Actor and target originate in the historical trading scope. Request,
 // order and quote references use the narrower order ID grammar.
 func validTradeFilter(q ops.Query) bool {
-	return (q.Actor == "" || catalog.ValidSubject(q.Actor)) && (q.ID == "" || id.ValidID(q.ID)) &&
+	return (q.Actor == "" || catalog.ValidSubject(q.Actor)) && (q.ID == "" || catalog.ValidSubject(q.ID)) &&
 		(q.ResourceID == "" || orders.ValidID(q.ResourceID)) &&
 		(q.Action == "" || q.Action == "QUOTE_ADJUSTED" || tradeRejection(q.Action))
 }
