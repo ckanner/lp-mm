@@ -72,8 +72,16 @@ func checkBench(t *testing.T) *registryBench {
 	session, e := postgres.New(d.a).OpenFeed(t.Context(), key)
 	requireOK(t, e)
 	publishOrderBook(t, d.database, key, session, 1, "69990", [2]string{"70000", "1"})
+	// Registering the account does not fund it. Both the statement and
+	// the journal must show usable stock before this read-only cut.
+	capital := postgres.Account{Entity: d.op.Entity, Key: "capital", Category: "EQUITY", Owner: d.op.Entity, Subaccount: "main", Currency: "USDT"}
+	apply(t.Context(), d.a, openAccount(capital)).check(t, nil, false)
+	apply(t.Context(), d.a, post(postgres.Journal{Entity: d.op.Entity, Kind: "OPENING", Reference: "initial-USDT", Purpose: "fixture", Actor: "operator", Lines: []postgres.Entry{
+		{Account: src.Inventory, Currency: "USDT", Side: "D", Amount: "100000"},
+		{Account: capital.Key, Currency: "USDT", Side: "C", Amount: "100000"},
+	}})).check(t, nil, false)
 	stock := postgres.Stock{Entity: d.op.Entity, Venue: key.Venue, Account: src.Account, LedgerKey: src.Inventory,
-		Asset: "USDT", Observed: orderClock(t, d.database)}
+		Asset: "USDT", Available: units(t, "100000"), Observed: orderClock(t, d.database)}
 	stock.Expires = stock.Observed.Add(time.Minute)
 	apply(t.Context(), d.a, stockChange(stock, 0)).check(t, nil, false)
 	// Enforce read-only at the server. The application cannot silently insert a
@@ -95,6 +103,10 @@ func (d *registryBench) inspect(t *testing.T, q ops.Query) (checkup.Report, erro
 
 func TestCheckupReadOnlySnapshot(t *testing.T) {
 	d := checkBench(t)
+	const unchanged = "NOT EXISTS(SELECT FROM ops_commands) AND NOT EXISTS(SELECT FROM registry_movements)" +
+		" AND (SELECT count(*)=1 AND bool_and(entity_id='issuer' AND event_kind='OPENING' AND reference='initial-USDT') FROM journals)" +
+		" AND (SELECT count(*)=2 AND bool_and(currency='USDT' AND amount=100000) FROM entries)"
+	expect(t, d.b, unchanged)
 	q := ops.Query{Resource: "checkup"}
 	first, e := d.inspect(t, q)
 	requireOK(t, e)
@@ -163,5 +175,5 @@ func TestCheckupReadOnlySnapshot(t *testing.T) {
 	if missing.Complete || missing.SettingsRevision != "" || missing.Red == 0 {
 		t.Fatal("empty settings accepted")
 	}
-	expect(t, d.b, "NOT EXISTS(SELECT FROM ops_commands) AND NOT EXISTS(SELECT FROM registry_movements) AND NOT EXISTS(SELECT FROM journals)")
+	expect(t, d.b, unchanged)
 }

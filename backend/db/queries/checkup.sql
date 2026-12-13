@@ -23,10 +23,21 @@ WITH policies AS (
       'OpenedUS',m.opened_us,'CapturedUS',m.captured_us,'Definition',h.definition,
       'WithinDepth',size.bids BETWEEN 1 AND lim.maximum AND size.asks BETWEEN 1 AND lim.maximum,
       'Levels',CASE WHEN size.bids BETWEEN 1 AND size.feed AND size.asks BETWEEN 1 AND size.feed THEN b.levels END,
-      -- For spot, lockBooks must be able to select at least one spending
-      -- side; available funds are checked later, after decoding the book.
-      'Stock',EXISTS(
-        SELECT FROM hedge_inventory i WHERE i.entity_id=v.entity_id AND i.venue=m.venue
+      -- Keep registered keys even when unusable: lockBooks selects
+      -- the feed before readBooks checks HedgeFreeStock. No hold is
+      -- excluded for a new request. Both views use the statement cut.
+      'Stock',(
+        SELECT coalesce(jsonb_object_agg(i.asset,CASE
+          WHEN NOT i.refresh_required AND i.observed_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
+           AND i.expires_us>(extract(epoch FROM statement_timestamp())*1000000)::bigint
+           AND NOT EXISTS(SELECT FROM hedge_review_accounts x
+             WHERE (x.entity_id,x.venue,x.venue_account)=(i.entity_id,i.venue,i.venue_account))
+          THEN trim_scale(least(i.available,a.balance)-coalesce((SELECT sum(h.held) FROM hedge_holds h
+            WHERE (h.entity_id,h.venue,h.venue_account,h.asset)=(i.entity_id,i.venue,i.venue_account,i.asset)
+              AND h.held>0),0))::text END),'{}'::jsonb)
+        FROM hedge_inventory i JOIN ledger_accounts a
+          ON (a.entity_id,a.account_key,a.currency)=(i.entity_id,i.ledger_key,i.asset)
+        WHERE i.entity_id=v.entity_id AND i.venue=m.venue
           AND i.venue_account=r.route->>'Account' AND i.ledger_key=r.route->>'Inventory'
           AND i.asset IN (split_part(m.pair,'/',1),split_part(m.pair,'/',2)))
     ) END ORDER BY r.route)

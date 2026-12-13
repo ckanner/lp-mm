@@ -364,6 +364,9 @@ function ActivePairs({
   if (!rows.length) return <p className="ops-detail">暂无启用的客户币对。</p>;
   return (
     <section className="policy-cards" aria-label="客户币对状态">
+      <p className="ops-muted">
+        现货场所通过检查，表示当前快照中至少一侧有可用深度。具体方向、数量和会话状态在询价时复核。
+      </p>
       {rows.map((row) => (
         <article key={JSON.stringify([row.party, row.subject, row.pair])}>
           <div className="ops-heading">

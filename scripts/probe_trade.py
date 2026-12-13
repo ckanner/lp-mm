@@ -12,6 +12,7 @@ from threading import Event
 
 
 CASES = [
+    ("apps/ops/src/live/PolicyBoard.tsx", "至少一侧有可用深度", "双侧均可成交", "apps/ops/test/unit/policyBoard.test.tsx", "有健康场所仍显示"),
     ("apps/ops/src/live/BooksPanel.tsx", 'type === "CLIENT_ORDER" ? link.party : ""', 'link.party', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
     ("apps/ops/src/live/BooksPanel.tsx", 'type === "CLIENT_ORDER" ? link.party : ""', 'type === "ORDER" || type === "CLIENT_ORDER" ? link.party : ""', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
     ("apps/ops/src/live/BooksPanel.tsx", 'type === "CLIENT_ORDER" ? link.party : ""', '""', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),

@@ -11,7 +11,7 @@ import (
 
 func validRouteBook(s board.Source) routeBook {
 	b, _, def := marketExample()
-	return routeBook{Route: checkup.Route{Venue: s.Venue, Pair: s.Instrument, Account: s.Account, Inventory: s.Inventory}, WithinDepth: true, Stock: true, Source: s, UntilUS: nextHour, Revision: 1, Generation: b.Session, SequenceNo: b.Version,
+	return routeBook{Route: checkup.Route{Venue: s.Venue, Pair: s.Instrument, Account: s.Account, Inventory: s.Inventory}, WithinDepth: true, Stock: map[string]string{"BTC": "1", "USDT": "100000"}, Source: s, UntilUS: nextHour, Revision: 1, Generation: b.Session, SequenceNo: b.Version,
 		OpenedUS: orderUS - 100, CapturedUS: orderUS - 1, Definition: def,
 		Levels: asJSON(storedLevels{Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})}
 }
@@ -24,7 +24,7 @@ func TestBoardBookValidity(t *testing.T) {
 		t.Fatal("healthy route unavailable")
 	}
 	for reason, change := range map[string]func(*routeBook){
-		"stock":         func(v *routeBook) { v.Stock = false },
+		"stock":         func(v *routeBook) { v.Stock = nil },
 		"head":          func(v *routeBook) { v.Revision = 0 },
 		"session":       func(v *routeBook) { v.Generation = 0 },
 		"sequence":      func(v *routeBook) { v.SequenceNo = 0 },
@@ -50,8 +50,25 @@ func TestBoardBookValidity(t *testing.T) {
 		}
 	}
 
+	for _, tc := range []struct {
+		asset, free string
+		want        bool
+	}{
+		{"BTC", "0.000000000000000001", true}, {"USDT", "0.000000000000000001", false},
+		// Ask 2 becomes 2.002 after fees. Two quote units of 10^-18
+		// cannot pay for one base unit afterwards, while three can.
+		{"USDT", "0.000000000000000002", false}, {"USDT", "0.000000000000000003", true},
+		{"BTC", "", false}, {"USDT", "1", true}, {"USDT", "-1", false}, {"ETH", "100", false},
+	} {
+		one := good
+		one.Stock = map[string]string{tc.asset: tc.free}
+		if live, bad := one.inspect(orderUS); live != tc.want || bad {
+			t.Fatalf("unexpected capped depth for %v: live=%t bad=%t", tc, live, bad)
+		}
+	}
+
 	fx := good
-	fx.Stock = false
+	fx.Stock = nil
 	fx.Route.Pair, fx.Source.Instrument = "EUR/USD", "EUR/USD"
 	fx.Source.FeeBasis, fx.Source.FeeRate, fx.Source.FeePerBase = "PER_BASE", "0", "0.01"
 	fx.Source.Collateral = "margin"
@@ -113,9 +130,9 @@ func TestBoardBookDiagnostics(t *testing.T) {
 	test(bad, true)
 	// The inventory lock happens before decoding. The board source gate,
 	// including its schedule and enabled switch, is checked afterwards.
-	bad.Stock = false
+	bad.Stock = nil
 	test(bad, false)
-	bad.Stock = true
+	bad.Stock = map[string]string{"USDT": ""}
 	bad.Source.Enabled = "false"
 	test(bad, true)
 	stale := good

@@ -374,6 +374,9 @@ test("有健康场所仍显示另一来源盘口异常造成的阻断", async ()
   await enter(access, "在用币对");
   expect(await screen.findByText("盘口异常，报价受阻")).toHaveAttribute("data-warn", "true");
   expect(screen.getByText(/即使还有其他场所/)).toBeVisible();
+  expect(screen.getByText(/至少一侧有可用深度/)).toHaveTextContent(
+    "具体方向、数量和会话状态在询价时复核",
+  );
   expect(screen.getByText("BTC/USDT", { selector: "b" }).parentElement).toHaveTextContent("beta");
   expect(screen.queryByText(/该腿无可用场所/)).toBeNull();
   expect(screen.queryByText("配置可用")).toBeNull();
