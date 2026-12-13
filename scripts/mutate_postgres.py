@@ -147,6 +147,19 @@ def fiat_legs(probe):
     probe("internal/app/broker", "profile.go", "cash(quote, value) &&", "(cash(quote, value) || true) &&", "TestFiatLegs/L06")
 
 
+def credit_settlement(probe):
+    probe("internal/domain/capacity", "policy.go", "after.Cmp(s.Near) > 0", "after.Cmp(s.Near) >= 0", "TestCapacityWitness/S01")
+    probe("internal/domain/capacity", "policy.go", "err != nil || after.Cmp(s.Ceiling) > 0", "err != nil", "TestCapacityWitness/S01-hard")
+    probe("internal/domain/capacity", "policy.go", "mult, _ := parse(p.Multiplier)", 'mult, _ := parse("4")', "TestCapacityWitness/S02")
+    case = "TestSettlementHKDMirror/SELL"
+    probe("internal/domain/pricing", "exact.go", "if (e.side == Buy) == (e.plan.FXOp == catalog.Divide) {",
+          "if e.side == Buy && e.plan.FXOp == catalog.Divide {", case)
+    probe("internal/gen/db", "settlement.sql.go", "SELECT sum(a.delta) FROM settlement_actions a WHERE a.entity_id=e.entity_id AND a.evidence_id=e.id",
+          "SELECT sum(a.delta) FROM settlement_actions a WHERE a.entity_id=e.entity_id AND a.evidence_id=e.id AND a.action='RECEIVE'", case)
+    probe("internal/adapters/postgres", "settlement.go", "if a.change.Action == settlement.Deliver {",
+          "if a.change.Action == settlement.Deliver && s.Delivered.Sign() == 0 {", case)
+
+
 def bank_privacy(probe):
     probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
@@ -593,6 +606,7 @@ def register(probe):
     movement_fee_currency(probe)
     risk_boundaries(probe)
     fiat_legs(probe)
+    credit_settlement(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)

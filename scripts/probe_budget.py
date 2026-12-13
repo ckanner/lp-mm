@@ -7,6 +7,10 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00014_settlement", "SET net_qty=trim_scale(net_qty+direction*original.signed_quantity)", "SET net_qty=0",
+     "TestCapacityWitness", "unexpected remaining USDT direction: got 0, want 1"),
+    ("00014_settlement", "SET used=trim_scale(used+direction*original.notional)", "SET used=0",
+     "TestTradeUsesConfiguredPrecision", "other tickets changed: used=0 BTC=0.00000008 daily=2100.63"),
     ("00034_recon_exchange", "END ORDER BY n,ordinal)", "END ORDER BY n,ordinal) FILTER (WHERE item->>'Check'<>'RECON-05')",
      "TestLifecycleLateFillAndRecon", "missing trading, rolling, price or capacity evidence"),
     ("00032_ops_ledger", "CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END AS amount", "e.amount AS amount", "TestPaymentBankToVenueWithFeeAsset", "reversed BTC fee must net to zero"),

@@ -50,6 +50,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOrderNotionalRecovery TestOrderPortfolioContention \
     TestFiatLegs TestFiatLegs/L01 TestFiatLegs/L02 TestFiatLegs/L03 TestFiatLegs/L06 \
     TestFiatLegsClosed TestFiatBooksAfterHours \
+    TestCapacityWitness TestCapacityWitness/S01 TestCapacityWitness/S01-hard TestCapacityWitness/S02 \
+    TestSettlementHKDMirror TestSettlementHKDMirror/BUY TestSettlementHKDMirror/SELL \
     TestRegistryHistoricalPrivacy TestRegistryUpgradeReplay \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
