@@ -77,6 +77,6 @@ export const risk = () => {
         externalOrderId: undefined,
       },
     ],
-    balances: [{ asset: "BTC", bank: "0", venue: "8", margin: "1.24" }],
+    balances: [{ asset: "BTC", net: "6.70", bank: "0", venue: "8", margin: "1.24" }],
   };
 };

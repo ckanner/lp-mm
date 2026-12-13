@@ -24,9 +24,12 @@ func TestTraderRiskFrame(t *testing.T) {
 	}
 	reconcileFixture(t, d)
 	frame := read()
-	if len(frame.Positions) != 1 || len(frame.Balances) != 4 || frame.Aggregate.Exposure == nil || *frame.Aggregate.Exposure != "22" || frame.Halted || frame.Revision == empty.Revision || len(frame.Alerts) > 0 {
+	if len(frame.Positions) != 1 || len(frame.Balances) != 5 || frame.Aggregate.Exposure == nil || *frame.Aggregate.Exposure != "22" || frame.Halted || frame.Revision == empty.Revision || len(frame.Alerts) > 0 {
 		t.Fatal(frame)
 	}
+	got := riskCurrencies(t, d, "issuer")
+	got.check(t, "EUR", "0", "", "", "", "")
+	got.check(t, "USD", "19", "50", "", "19", "50")
 	p := frame.Positions[0]
 	if p.Pending != "0.22" || p.Side != "BUY" || p.Net != "-0.22" || p.Sendable == nil || *p.Sendable != "0" || p.Since == nil || p.ExternalOrderID != "H-1" || p.Reason != "UNVERIFIED" {
 		t.Fatal(p)

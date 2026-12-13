@@ -63,6 +63,8 @@ test("带内原期限不因抵消或刷新后移。旧版本和过期数据不�
   vi.useFakeTimers();
   render(<OperationsSample writable />);
   await act(async () => button("敞口").click());
+  present("已记账净头寸");
+  expect(screen.getByRole("table", { name: "各币种头寸与保证金" })).toHaveTextContent("118,500.00");
   present("0.06 BTC");
   present("0.00 BTC");
   present("20.00 USDT");

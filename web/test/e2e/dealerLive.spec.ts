@@ -194,6 +194,8 @@ for (const width of widths) {
     await expect(button("确认买入 BTC")).toBeVisible();
     await expect(button("手工改价")).toHaveCount(0);
     await button("持仓与敞口").click();
+    const balances = page.getByRole("table", { name: "各币种头寸与保证金" });
+    await expect(balances.getByText("6.70", { exact: true })).toBeVisible();
     await expect(page.getByText("未知", { exact: true })).toBeVisible();
     await picture("risk");
     await button("一键停止新对冲").press("Enter");

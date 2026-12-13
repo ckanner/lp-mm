@@ -128,7 +128,25 @@ def board_book_checks():
     probe("internal/app/checkup", "products.go", 'c.add("BOOK_INVALID",', 'c.add("NO_ROUTE",', "TestBoardDepthMixed")
 
 
+def currency_net_checks():
+    probe("internal/adapters/postgres", "ops_risk.go", 's.Role != "dealer" || ', "", "TestRiskCurrencyNet")
+    # The same posted amounts serve both sites. Use real settlement and
+    # ledger fixtures, including a currency with only a client account.
+    for before, after, test in [
+        ("trim_scale(sum(balance)) AS net", "trim_scale(sum(balance) FILTER(WHERE category='VENUE')) AS net", "TestPaymentBothSidesRequired"),
+        ("'VENUE','CLIENT','MARGIN'", "'VENUE','MARGIN'", "TestTraderRiskFrame"),
+        ("FROM ledger_accounts WHERE entity_id=$1 AND category", "FROM ledger_accounts WHERE category", "TestRiskCurrencyNet"),
+        ("'CLIENT','MARGIN')", "'CLIENT','MARGIN','TRADING')", "TestRiskCurrencyNet"),
+        ("THEN net::text END AS net", "THEN (net-coalesce(margin,0))::text END AS net", "TestRiskCurrencyNet"),
+        ("THEN net::text END AS net", "THEN round(net,8)::text END AS net", "TestRiskCurrencyNet"),
+        ("valid_magnitude(abs(net)) THEN net::text", "true THEN net::text", "TestRiskCurrencyNet"),
+        ("valid_magnitude(abs(bank)) THEN bank::text END", "valid_magnitude(abs(bank)) THEN bank::text ELSE '0' END", "TestRiskCurrencyNet"),
+    ]:
+        probe("internal/gen/db", "ops_risk.sql.go", before, after, test)
+
+
 if __name__ == "__main__":
+    currency_net_checks()
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
     trader_risk_times()
     checkup_anchors()

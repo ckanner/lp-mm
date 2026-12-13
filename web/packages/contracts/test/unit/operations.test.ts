@@ -91,3 +91,29 @@ test("空数组、可空事实和显式零分开处理，数值精度与版本�
   expect(() => wire.batch({ ...examples.batch, findingCount: "00" })).toThrow();
   expect(() => wire.trace({ ...examples.trace, pair: "BTC/USD-1" })).toThrow();
 });
+
+test("运营按币种净头寸保留负值、显式零和未知，缺少字段或重复币种拒绝", () => {
+  const valid = {
+    asset: "BTC",
+    bank: null,
+    venue: "2",
+    broker: null,
+    margin: "1",
+    net: "-9007199254740993.123456789123456789",
+  };
+  const read = (balances: unknown[]) => wire.risk({ ...examples.risk, balances }).balances;
+  const rows = [valid, { ...valid, asset: "USD", net: "0" }, { ...valid, asset: "EUR", net: null }];
+  expect(read(rows)).toEqual(rows);
+  for (const net of [
+    undefined,
+    0,
+    "-0",
+    "-0.000",
+    "1e-2",
+    "1.0000000000000000001",
+    "9".repeat(39),
+  ]) {
+    expect(() => read([{ ...valid, net }])).toThrow();
+  }
+  expect(() => read([valid, { ...valid, net: "0" }])).toThrow();
+});

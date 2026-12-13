@@ -156,6 +156,7 @@ def board_book_checks():
 
 
 if __name__ == "__main__":
+    detect("internal/adapters/httpapi", "desk_reply.go", "Net: b.Net,", "Net: b.Bank,", "TestRiskNetWire")
     detect("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicyRatingReview")
     checkup_anchors()
     board_book_checks()

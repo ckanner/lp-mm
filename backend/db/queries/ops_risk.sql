@@ -49,14 +49,25 @@ WITH
      CASE WHEN unknown OR stopped OR route_blocked OR (detail->>'alarm')::boolean THEN reason END AS "Warning",
      control_id AS "ControlID",evaluated IS DISTINCT FROM revision AS "Stale"
    FROM current_risk
- ), balances AS (
-   SELECT currency AS asset,
-     trim_scale(sum(balance) FILTER(WHERE category='BANK'))::text AS bank,
-     trim_scale(sum(balance) FILTER(WHERE category='VENUE'))::text AS venue,
-     trim_scale(sum(balance) FILTER(WHERE category='BROKER'))::text AS broker,
-     trim_scale(-sum(balance) FILTER(WHERE category='MARGIN'))::text AS margin
-   FROM ledger_accounts WHERE entity_id=sqlc.arg(entity) AND category IN ('BANK','VENUE','BROKER','MARGIN')
+ ), posted AS (
+   -- Same signed scope as currency_exposures.net. Group once so an absent
+   -- source stays NULL and the display-only margin sign cannot affect net.
+   SELECT currency AS asset,trim_scale(sum(balance)) AS net,
+     trim_scale(sum(balance) FILTER(WHERE category='BANK')) AS bank,
+     trim_scale(sum(balance) FILTER(WHERE category='VENUE')) AS venue,
+     trim_scale(sum(balance) FILTER(WHERE category='BROKER')) AS broker,
+     trim_scale(-sum(balance) FILTER(WHERE category='MARGIN')) AS margin
+   FROM ledger_accounts WHERE entity_id=sqlc.arg(entity) AND category IN ('BANK','BROKER','VENUE','CLIENT','MARGIN')
    GROUP BY currency
+ ), balances AS (
+   -- Aggregates can exceed the decimal contract even with valid account rows.
+   SELECT asset,
+     CASE WHEN valid_magnitude(abs(net)) THEN net::text END AS net,
+     CASE WHEN valid_magnitude(abs(bank)) THEN bank::text END AS bank,
+     CASE WHEN valid_magnitude(abs(venue)) THEN venue::text END AS venue,
+     CASE WHEN valid_magnitude(abs(broker)) THEN broker::text END AS broker,
+     CASE WHEN valid_magnitude(abs(margin)) THEN margin::text END AS margin
+   FROM posted
  )
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,
  jsonb_build_object('Asset','USD',

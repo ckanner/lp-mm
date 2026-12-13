@@ -139,6 +139,8 @@ test("模拟风险使用原状态时间，到期重新读取才展示可新增�
   vi.setSystemTime(Date.now() - 60000);
   render(<DealerSample />);
   await act(async () => button("持仓与敞口").click());
+  present("已记账净头寸");
+  expect(screen.getByRole("table", { name: "各币种头寸与保证金" })).toHaveTextContent("68,000.00");
   present("回报中断 · 只查原单");
   present("带内等待");
   present("外单 H-7016");

@@ -197,6 +197,9 @@ message RiskBalance {
   optional string venue = 3;
   optional string broker = 4;
   optional string margin = 5;
+  // Signed posted net, including client claims and margin exactly once.
+  // A missing field (including older frames) means unknown, never zero.
+  optional string net = 6;
 }
 message RiskSnapshot {
   string revision = 1;

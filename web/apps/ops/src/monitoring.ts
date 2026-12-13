@@ -179,13 +179,28 @@ export function localMonitoring(readCash?: () => CashSnapshot, readReview?: () =
         balances: [
           {
             asset: "USDT",
+            net: null,
             bank: null,
             venue: decimal(5000000n - (confirmed - 4n) * 70000n, 2),
             broker: null,
             margin: null,
           },
-          { asset: "HKD", bank: "30000.00", venue: null, broker: "90000.00", margin: "1500.00" },
-          { asset: "USD", bank: "500000.00", venue: null, broker: "25000.00", margin: "1200.00" },
+          {
+            asset: "HKD",
+            net: "118500.00",
+            bank: "30000.00",
+            venue: null,
+            broker: "90000.00",
+            margin: "1500.00",
+          },
+          {
+            asset: "USD",
+            net: "523800.00",
+            bank: "500000.00",
+            venue: null,
+            broker: "25000.00",
+            margin: "1200.00",
+          },
         ],
       };
       return report;

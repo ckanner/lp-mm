@@ -382,6 +382,7 @@
     "balances": [
       {
         "asset": "BTC",
+        "net": "4.84",
         "bank": null,
         "venue": "5.00",
         "broker": null,
@@ -436,6 +437,7 @@
     "balances": [
       {
         "asset": "BTC",
+        "net": "4.84",
         "bank": null,
         "venue": "5.00",
         "broker": null,

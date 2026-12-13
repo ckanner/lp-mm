@@ -147,8 +147,22 @@ export const localRisk: RiskGateway = async (signal) => {
       },
     ],
     balances: [
-      { asset: "USDT", bank: null, venue: "50000.00", broker: "1000.00", margin: "0.00" },
-      { asset: "HKD", bank: "60000.00", venue: null, broker: "10000.00", margin: "2000.00" },
+      {
+        asset: "USDT",
+        net: "51000.00",
+        bank: null,
+        venue: "50000.00",
+        broker: "1000.00",
+        margin: "0.00",
+      },
+      {
+        asset: "HKD",
+        net: "68000.00",
+        bank: "60000.00",
+        venue: null,
+        broker: "10000.00",
+        margin: "2000.00",
+      },
     ],
   };
 };

@@ -581,6 +581,7 @@ func paymentBothSides(t *testing.T, board *boardBench, unallocated string) {
 	quote := orderQuote(t, d.database, board.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
 	order := orders.Intent{ClientOrderID: "both-sides", QuoteID: quote.QuoteID, Quantity: "0.05", SeenPrice: "70070"}
 	apply(ctx, d.a, executeOrder(board.scope, order, &orders.Receipt{})).check(t, nil, false)
+	checkSettlementNet(t, d.database, "2", "200000")
 	finance := opsAdmin()
 	postLeg := func(kind, legID, asset, chain, qty, ref string) ops.Journal {
 		t.Helper()
@@ -604,7 +605,9 @@ func paymentBothSides(t *testing.T, board *boardBench, unallocated string) {
 		return *d.submit(t, d.prepare(t, c), "").Journal
 	}
 	recv := postLeg("RECEIPT", "in", "USDT", "ETHEREUM", "3503.5", "a")
+	checkSettlementNet(t, d.database, "2", "203503.5")
 	paid := postLeg("DELIVERY", "out", "BTC", "BITCOIN", "-0.05", "b")
+	checkSettlementNet(t, d.database, "1.95", "203503.5")
 	if x := opsLine(t, d.database, finance); x.Capacity.Used != "3503.5" {
 		t.Fatal("registration released trade limit")
 	}
@@ -615,6 +618,7 @@ func paymentBothSides(t *testing.T, board *boardBench, unallocated string) {
 		t.Fatal("single allocation released trade limit")
 	}
 	opsDo(t, d.database, finance, opsClaim(o, paid, "settle-delivery", "0.05"), "")
+	checkSettlementNet(t, d.database, "1.95", "203503.5")
 	x := ops.Reversal{OperationID: "undo-allocated", JournalID: recv.ID, Proof: "correction-proof", ExpectedVersion: "1", Reason: "correction"}
 	apply(ctx, d.a, paymentApproval(recv.ID, x.Proof)).check(t, nil, false)
 	d.submit(t, x, "VERSION_CONFLICT")

@@ -321,6 +321,9 @@ def field_type(model, name, go):
         spec.update(pattern=r"^(?!0$)(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$"
                     if name in ("quantity", "price") else r"^(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$",
                     maxLength=39)
+    if model == "Balance" and name == "net":
+        spec.update(pattern=r"^(?!-0(?:\.0+)?$)-?(?=[0-9.]{1,39}$)(0|[1-9][0-9]{0,37})(\.[0-9]{1,18})?$",
+                    maxLength=40, description="已记账净头寸，银行、经纪商、交易所、客户应收应付和保证金按账面符号各计一次。未知时返回 null。")
     if model == "Account" and name == "name":
         spec.update(minLength=1, maxLength=228)
     if model in ("RegisterMovement", "PreviewMovement", "MovementLeg", "MovementBroker") and name in ("proof", "source", "reason", "memo"):
