@@ -47,6 +47,77 @@
       "reason": "岗位轮换"
     }
   },
+  "tradeAudit": {
+    "asOf": "2026-12-12T12:30:00.000Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "actor": "dealer",
+        "at": "2026-12-12T12:29:00.000Z",
+        "operationId": "",
+        "address": "UNKNOWN",
+        "section": "trading",
+        "resourceId": "Q101",
+        "oldValue": "",
+        "newValue": "",
+        "kind": "QUOTE_ADJUSTED",
+        "result": "SUCCESS",
+        "reason": "按授权调整该档",
+        "trade": {
+          "eventId": "T503",
+          "party": "client",
+          "subject": "client",
+          "channel": "TRADER",
+          "adjustment": {
+            "parentId": "Q100",
+            "pair": "BTC/USDT",
+            "side": "BUY",
+            "quantity": "0.05",
+            "priorPrice": "70070",
+            "price": "70050"
+          }
+        }
+      },
+      {
+        "actor": "dealer",
+        "at": "2026-12-12T12:29:00.000Z",
+        "operationId": "",
+        "address": "UNKNOWN",
+        "section": "trading",
+        "resourceId": "Q101",
+        "oldValue": "",
+        "newValue": "",
+        "kind": "REJECT_QUOTE_EXPIRED",
+        "result": "DENIED",
+        "reason": "QUOTE_EXPIRED",
+        "trade": {
+          "eventId": "T502",
+          "party": "client",
+          "subject": "client",
+          "channel": "TRADER"
+        }
+      },
+      {
+        "actor": "alice",
+        "at": "2026-12-12T12:29:00.000Z",
+        "operationId": "",
+        "address": "UNKNOWN",
+        "section": "trading",
+        "resourceId": "try-1",
+        "oldValue": "",
+        "newValue": "",
+        "kind": "REJECT_QUOTE_BOOK_STALE",
+        "result": "DENIED",
+        "reason": "QUOTE_BOOK_STALE",
+        "trade": {
+          "eventId": "T501",
+          "party": "client",
+          "subject": "client",
+          "channel": "CUSTOMER"
+        }
+      }
+    ]
+  },
   "auditLog": {
     "asOf": "2026-12-12T12:30:00.000Z",
     "nextCursor": "",

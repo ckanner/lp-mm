@@ -188,6 +188,23 @@ func TestOpsListener(t *testing.T) {
 	for _, invalid := range []string{"actor=lead&resourceId=field", "operationId=action&resourceId=field", "operationId=action&actor=lead", "operationId=action&actor=lead&resourceId=field&actor=other", "operationId=action&actor=lead&resourceId=field&entity=other", "operationId=action&actor=lead&resourceId=field&cursor=x"} {
 		call("GET", historyPath+invalid, "", 400)
 	}
+	const tradePath = "/ops/v1/audit-log?scope=trading"
+	call("GET", tradePath+"&actor=dealer&party=client&resourceId=Q100&action=QUOTE_ADJUSTED&limit=50&cursor=abc", "", 200)
+	if in.Query != (ops.Query{Resource: "audit-log", Scope: "trading", Actor: "dealer", ID: "client", ResourceID: "Q100", Action: "QUOTE_ADJUSTED", Limit: 50, Cursor: "abc"}) || in.Command != nil {
+		t.Fatal("wrong trading audit scope", in.Query)
+	}
+	for _, filter := range []string{"party=client.1%3AHK&scope=trading", "scope=trading&party=client.1:HK"} {
+		call("GET", "/ops/v1/audit-log?"+filter, "", 200)
+		if in.Query.ID != "client.1:HK" || in.Query.Scope != "trading" {
+			t.Fatal("lost historical trading institution")
+		}
+	}
+	for _, path := range []string{"/ops/v1/cash-events?party=client.1", "/ops/v1/audit-log?party=client.1&scope=operations", "/ops/v1/audit-log?party=client:1&scope=configuration", historyPath + "operationId=client.1&actor=lead&resourceId=field"} {
+		call("GET", path, "", 400)
+	}
+	for _, invalid := range []string{"party=client%2F1", "party=client%253A1", "party=.client", "party=client&party=other", "actor=dealer&actor=other", "party=" + strings.Repeat("p", 65), "entity=other", "resourceId="} {
+		call("GET", tradePath+"&"+invalid, "", 400)
+	}
 	call("GET", "/ops/v1/audit-log?scope=configuration&actor=staff&action=LOGIN&resourceId=admin&from=a&until=b", "", 200)
 	if in.Query.Scope != "configuration" || in.Query.Actor != "staff" || in.Query.Action != "LOGIN" || in.Query.ResourceID != "admin" || in.Query.From != "a" || in.Query.Until != "b" {
 		t.Fatal(in)

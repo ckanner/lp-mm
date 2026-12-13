@@ -76,6 +76,12 @@ export function QuoteStatus({ trade }: { trade: Trade }) {
       return (
         <p role="alert" className="warning">
           {publicReason[stage.code] ?? "暂时无法报价，请稍后重试。"}
+          {stage.requestId && (
+            <span>
+              {" "}
+              询价请求号 <bdi>{stage.requestId}</bdi>
+            </span>
+          )}
         </p>
       );
     case "ready":

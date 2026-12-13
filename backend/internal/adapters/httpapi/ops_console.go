@@ -20,6 +20,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 )
@@ -66,7 +67,7 @@ var consoleRoutes = []opsRoute{
 	{"POST", "/ops/v1/bank-reveals", "", "", "Reveal", "RevealReceipt"},
 	{"GET", "/ops/v1/context", "context", "", "", "DeskContext"},
 	{"GET", "/ops/v1/staff", "staff", "limit cursor", "", "StaffPage"},
-	{"GET", "/ops/v1/audit-log", "audit-log", "scope! actor action resourceId from until limit cursor", "", "AuditLog"},
+	{"GET", "/ops/v1/audit-log", "audit-log", "scope! actor action resourceId party from until limit cursor", "", "AuditLog"},
 	{"GET", "/ops/v1/rule-history", "rule-history", "operationId! actor! resourceId!", "", "RuleHistory"},
 	{"GET", "/ops/v1/health", "health", "", "", "HealthSnapshot"},
 	{"POST", "/ops/v1/staff", "", "", "StaffChange", "Receipt"},
@@ -258,7 +259,13 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 				q.Party = v
 				continue
 			}
-			if !id.ValidID(v) {
+			// Query keys are iterated in no particular order. Select the
+			// historical trading grammar from the full parsed request.
+			validID := id.ValidID
+			if route.resource == "audit-log" && k == "party" && values.Get("scope") == "trading" {
+				validID = catalog.ValidSubject
+			}
+			if !validID(v) {
 				return ops.Request{}, id.ErrInvalid
 			}
 			q.ID = v

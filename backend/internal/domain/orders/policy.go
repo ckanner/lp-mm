@@ -126,19 +126,44 @@ func (r Request) Pricing(p catalog.Plan) (pricing.Request, error) {
 	return q, nil
 }
 
-// The normalized direction cap removes unreachable size before exact budget
-// search. The final rounded cash of every returned tier is checked again.
-func Cap(r pricing.Rules, p catalog.Plan, q pricing.Request, v capacity.Valuation, l capacity.Limits, s capacity.State) (pricing.Rules, pricing.Request, error) {
+func directionRoom(p catalog.Plan, side string, l capacity.Limits) amount.Decimal {
 	a, _ := amount.ParseSigned(l.Net, 18)
 	direction := l.Long
-	if q.Side == pricing.Sell {
+	if side == pricing.Sell {
 		a = a.Neg()
 		direction = l.Short
 	}
 	grant, _ := amount.Parse(direction, 18)
+	if grant.Sign() <= 0 {
+		return amount.Decimal{}
+	}
 	room, _ := grant.Sub(a)
 	room, _ = room.Round(p.QuantityScale, amount.Floor)
-	if len(r.Tiers) == 0 || grant.Sign() <= 0 || room.Sign() <= 0 || s.Available.Sign() <= 0 {
+	return room
+}
+
+// DirectionLimited explains a refused request using the same signed room
+// and quantity grid as Cap. An amount budget does not specify a base size.
+func (g Gate) DirectionLimited(r pricing.Rules, req Request) bool {
+	q, err := req.Pricing(g.Plan)
+	if err != nil {
+		return false
+	}
+	room := directionRoom(g.Plan, q.Side, g.Limits)
+	if room.Sign() <= 0 {
+		return true
+	}
+	if q.Quantity != nil {
+		return q.Quantity.Cmp(room) > 0
+	}
+	return q.Amount == nil && len(r.Tiers) > 0 && r.Tiers[0].Through.Cmp(room) > 0
+}
+
+// The normalized direction cap removes unreachable size before exact budget
+// search. The final rounded cash of every returned tier is checked again.
+func Cap(r pricing.Rules, p catalog.Plan, q pricing.Request, v capacity.Valuation, l capacity.Limits, s capacity.State) (pricing.Rules, pricing.Request, error) {
+	room := directionRoom(p, q.Side, l)
+	if len(r.Tiers) == 0 || room.Sign() <= 0 || s.Available.Sign() <= 0 {
 		return pricing.Rules{}, pricing.Request{}, ErrLimit
 	}
 	ceiling := room.Min(r.Tiers[len(r.Tiers)-1].Through)

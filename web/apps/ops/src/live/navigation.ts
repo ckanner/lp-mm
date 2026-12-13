@@ -232,7 +232,7 @@ export const pages: Record<PageId, Info> = {
   actions: {
     group: "system",
     label: tools.actions,
-    guide: "按经办人、操作类型和时间查询记录，展开核对来源地址和处理结果。",
+    guide: "按经办人、操作类型和时间查询记录，展开核对当时的处理结果。",
   },
   changes: {
     group: "system",

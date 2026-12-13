@@ -307,6 +307,27 @@ def trace_paging():
            "traceSnapshot(s, q.ID, t)", "TestTraceScope")
 
 
+def trade_party():
+    detect("internal/adapters/httpapi", "ops_console.go", 'values.Get("scope") == "trading"', 'values.Get("scope") == "orders"', "TestOpsListener")
+    detect("internal/adapters/httpapi", "ops_console.go", 'route.resource == "audit-log" && k == "party" && values.Get("scope") == "trading"', 'k == "party"', "TestOpsListener")
+    detect("internal/adapters/postgres", "ops_trade_audit.go", 'catalog.ValidSubject(q.ID)', 'orders.ValidID(q.ID)', "TestTradePartyFilter")
+    detect("internal/adapters/postgres", "ops_trade_audit.go", 'orders.ValidID(q.ResourceID)', 'catalog.ValidSubject(q.ResourceID)', "TestTradePartyFilter")
+
+
+def quote_rejections():
+    pg = 'internal/adapters/postgres'
+    detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
+    detect(pg,'desk.go','if task == desk.Quote {','if task != desk.Override {','TestQuoteRejectionCodes')
+    detect(pg,'desk.go','if errors.Is(err, ErrCommitUnknown) {','if false && errors.Is(err, ErrCommitUnknown) {','TestDeskAuthority')
+    detect(pg,'orders_gate.go','if !r.expired {','if false && !r.expired {','TestQuoteRejectionCodes')
+    detect(pg,'orders_gate.go','r.expired = ok && !at.Before(b.ValidUntil)','r.expired = ok && at.After(b.ValidUntil)','TestQuoteRejectionFacts')
+    detect(pg,'orders_gate.go','g.At.UnixMicro() >= v.UntilUS','g.At.UnixMicro() > v.UntilUS','TestQuoteRejectionFacts')
+    detect(pg,'ops_trade_audit.go','privateTradeNumber.MatchString(x.Reason)','false','TestTradeReasonPrivacy')
+    detect(pg,'orders_gate.go','!c.Valid(g.Controls[symbol].Position.Key, g.At)','!c.Valid(g.Controls[symbol].Position.Key, g.At) && g.marks[symbol].Sign() > 0','TestAllLegControlsBeforePortfolio')
+    detect(pg,'ops_trade_audit.go','x.Kind == "REJECT_"+x.Reason','true','TestTradeAuditProjection')
+    detect(pg,'ops_trade_audit.go','m.ParentID == x.ResourceID','false','TestTradeAuditProjection')
+
+
 def dollar_warnings():
     detect('internal/adapters/postgres', 'ops_risk.go', 'b.Asset == "USD"', 'b.Asset == "USDT"', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'hit = hit || alarm', 'hit = alarm', 'TestDollarWarnings')
@@ -335,6 +356,8 @@ def deposit_opening():
 
 
 if __name__ == "__main__":
+    trade_party()
+    quote_rejections()
     dollar_warnings()
     deposit_details()
     deposit_opening()

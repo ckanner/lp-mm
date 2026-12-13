@@ -3742,6 +3742,20 @@
       },
       "LogEntry": {
         "additionalProperties": false,
+        "else": {
+          "not": {
+            "required": [
+              "trade"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "section": {
+              "const": "trading"
+            }
+          }
+        },
         "properties": {
           "actor": {
             "type": "string"
@@ -3784,6 +3798,10 @@
           },
           "section": {
             "type": "string"
+          },
+          "trade": {
+            "$ref": "#/components/schemas/TradeAudit",
+            "description": "仅在 trading 返回。QUOTE_ADJUSTED 使用 resourceId 表示派生报价号、reason 表示改价原因，改价原因含疑似长数字时整条备注隐藏。SUCCESS 仅表示已生成报价。REJECT_* 按原事件展示，resourceId 可能是请求号、报价号或客户单号，不推断为成交。"
           }
         },
         "required": [
@@ -3799,6 +3817,11 @@
           "oldValue",
           "newValue"
         ],
+        "then": {
+          "required": [
+            "trade"
+          ]
+        },
         "type": "object"
       },
       "MovementBroker": {
@@ -4578,6 +4601,51 @@
           "legs",
           "memo",
           "reason"
+        ],
+        "type": "object"
+      },
+      "QuoteAdjustment": {
+        "additionalProperties": false,
+        "properties": {
+          "pair": {
+            "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+            "type": "string"
+          },
+          "parentId": {
+            "description": "派生报价的原报价号。原档价取自改价当时保存的 PriorPrice。",
+            "pattern": "^Q[1-9][0-9]{0,18}$",
+            "type": "string"
+          },
+          "price": {
+            "maxLength": 39,
+            "pattern": "^(?!0$)(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          },
+          "priorPrice": {
+            "maxLength": 39,
+            "pattern": "^(?!0$)(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          },
+          "quantity": {
+            "maxLength": 39,
+            "pattern": "^(?!0$)(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "parentId",
+          "pair",
+          "side",
+          "quantity",
+          "priorPrice",
+          "price"
         ],
         "type": "object"
       },
@@ -6865,6 +6933,41 @@
         ],
         "type": "object"
       },
+      "TradeAudit": {
+        "additionalProperties": false,
+        "properties": {
+          "adjustment": {
+            "$ref": "#/components/schemas/QuoteAdjustment"
+          },
+          "channel": {
+            "enum": [
+              "TRADER",
+              "CUSTOMER"
+            ],
+            "type": "string"
+          },
+          "eventId": {
+            "description": "独立审计事件号。同一人使用同一关联编号的多次拒绝分别留存。",
+            "pattern": "^T[1-9][0-9]{0,18}$",
+            "type": "string"
+          },
+          "party": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "subject": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId",
+          "party",
+          "subject",
+          "channel"
+        ],
+        "type": "object"
+      },
       "UserChange": {
         "additionalProperties": false,
         "properties": {
@@ -7530,7 +7633,8 @@
             "schema": {
               "enum": [
                 "operations",
-                "configuration"
+                "configuration",
+                "trading"
               ],
               "type": "string"
             }
@@ -7540,7 +7644,8 @@
             "name": "actor",
             "required": false,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "description": "按操作者匹配。仅交易审计兼容含点号、冒号的历史操作者。",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
               "type": "string"
             }
           },
@@ -7549,7 +7654,8 @@
             "name": "action",
             "required": false,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "description": "交易审计仅接受 QUOTE_ADJUSTED 或准确的 REJECT_* 事件码。",
+              "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|REJECT_[A-Z][A-Z0-9_]{0,63})$",
               "type": "string"
             }
           },
@@ -7558,7 +7664,18 @@
             "name": "resourceId",
             "required": false,
             "schema": {
+              "description": "trading 仅接受普通订单编号，最长 64 位。可按原报价号、派生报价号或拒绝关联号查询。",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "party",
+            "required": false,
+            "schema": {
+              "description": "仅 trading 支持。按目标机构编号精确匹配，兼容含点号、冒号的历史机构。",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
               "type": "string"
             }
           },
@@ -7640,8 +7757,8 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "查看操作或配置变更记录",
-        "x-required-grant": "OPS_CONTEXT + AUDIT_READ + 法人全范围"
+        "summary": "查看操作、配置变更或交易审计记录",
+        "x-required-grant": "OPS_CONTEXT + AUDIT_READ + 法人全范围。trading 另需 RISK_READ"
       }
     },
     "/ops/v1/balances": {

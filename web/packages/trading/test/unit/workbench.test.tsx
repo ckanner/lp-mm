@@ -161,9 +161,12 @@ test("受限、离线、无报价和其他错误均只显示允许的客户文�
   await user.click(button("获取报价"));
   present("暂时无法报价");
   expect(document.body).not.toHaveTextContent("PRIVATE_REASON");
+  expect(screen.queryByText(/询价请求号/)).toBeNull();
   await user.click(button("获取报价"));
   present("当前休市");
+  expect(screen.getByRole("alert")).toHaveTextContent("询价请求号 X");
   await user.click(button("获取报价"));
+  expect(screen.queryByText(/询价请求号/)).toBeNull();
   present("本张报价已无余量");
   expect(button("确认买入 BTC")).toBeDisabled();
   await user.click(button("重新询价"));

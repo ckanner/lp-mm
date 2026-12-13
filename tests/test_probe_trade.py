@@ -111,8 +111,12 @@ class TestTradeProbes(unittest.TestCase):
                     raise response
                 return response
 
-            with patch.object(probes, "run", run), self.assertRaises(RuntimeError):
+            with patch.object(probes, "run", run), self.assertRaises(RuntimeError) as error:
                 probes.main(["--jobs", "2"])
+            if not isinstance(response, Exception):
+                code, failed = response
+                self.assertEqual(str(error.exception),
+                                 f"原始测试失败 {B[3]} exit={code} failed={json.dumps(failed)}")
             self.assertFalse(self.report.exists())
         for rows in ([A[3]], [A[3], A[3]]):
             with patch.object(probes, "phase", return_value=rows) as phase, self.assertRaises(RuntimeError):

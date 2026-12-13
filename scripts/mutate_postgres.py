@@ -9,6 +9,33 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def trade_audit(probe):
+    test = 'TestOpsTradeAudit'
+    go = pg = 'internal/adapters/postgres'
+    db = 'internal/gen/db'
+    sql = 'ops_trade_audit.sql.go'
+    probe(pg,'desk.go','rejectionCode(in.Task, err)','desk.Rejection(err)','TestQuoteRejection')
+    probe(pg,'orders_gate.go','!b.ValidUntil.IsZero() && !at.Before(b.ValidUntil)','!at.Before(b.ValidUntil)','TestQuoteRejection')
+    probe(pg,'orders_quote.go','quoteRefusal{err, quoteDirection}','err','TestQuoteRejection')
+    probe(go, "ops_system.go", ' || q.Scope == "trading" && !s.Has("RISK_READ")', "", test)
+    probe(db, sql, "WHERE a.entity_id=$1::text AND (q.quote_id", "WHERE (q.quote_id", test)
+    probe(db, sql, " OR q.parent_id=$4", "", test)
+    probe(db, sql, "q.snapshot->>'PriorPrice'", "q.snapshot#>>'{Levels,0,Price}'", test)
+    probe(db, sql, "(m.stamp,m.row_id)<(", "(m.stamp,m.row_id)<=(", test)
+    probe(go, "ops_system.go", "c.Mark != records[0].Mark", "false", test)
+    probe(go, 'ops_system.go', 'Reason: x.publicReason()', 'Reason: x.Reason', test)
+    probe(go, 'orders_gate.go', 'if !c.Valid(g.Controls[symbol].Position.Key, g.At) {', 'if !c.Valid(g.Controls[symbol].Position.Key, g.At) { if len(g.Controls)>1 { return orders.ErrUnavailable }', 'TestOrderFXQuoteAndLegs')
+
+
+def quote_audit_journey(probe):
+    test = "TestQuoteAuditJourney"
+    http = "internal/adapters/httpapi"
+    probe(http, "desk.go", "Code: code, RequestId: r.RequestID", 'Code: "QUOTE_DIRECTION_LIMIT", RequestId: r.RequestID', test)
+    probe("internal/adapters/postgres", "desk.go", "ref := req.RequestID", "ref := scope.Subject", test)
+    probe(http, "ops_console.go", 'case "resourceId":\n\t\t\tq.ResourceID = v', 'case "resourceId":\n\t\t\tcontinue', test)
+    probe("internal/gen/db", "ops_trade_audit.sql.go", "OR a.reference=$4 ", "", test)
+
+
 def dollar_warnings(probe):
     probe('internal/adapters/postgres', 'policy_apply.go', 'p.LongUSD = value', 'p.ShortUSD = value', 'TestNetUSDBoard')
     probe('internal/adapters/postgres', 'policy_apply.go', 'p.ShortUSD = value', 'p.LongUSD = value', 'TestNetUSDBoard')
@@ -399,6 +426,8 @@ def trace_fx(probe):
 
 
 def register(probe):
+    trade_audit(probe)
+    quote_audit_journey(probe)
     dollar_warnings(probe)
     deposit_details(probe)
     dual_venue(probe)

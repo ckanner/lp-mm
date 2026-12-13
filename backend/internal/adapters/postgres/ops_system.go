@@ -16,7 +16,7 @@ import (
 func (f *Facts) readSystem(ctx context.Context, s ops.Operator, q ops.Query, c opCursor, limit int32) (any, error) {
 	if !s.Has("OPS_CONTEXT") || q.Resource == "health" && !s.Has("HEALTH_READ") ||
 		q.Resource == "staff" && (!s.Has("STAFF_READ") || !s.EntityWide()) ||
-		q.Resource == "audit-log" && (!s.Has("AUDIT_READ") || !s.EntityWide()) {
+		q.Resource == "audit-log" && (!s.Has("AUDIT_READ") || !s.EntityWide() || q.Scope == "trading" && !s.Has("RISK_READ")) {
 		return nil, opForbidden()
 	}
 	scope, err := f.q.OpsContext(ctx, s.Entity)
@@ -112,6 +112,7 @@ func (f *Facts) changeStaff(ctx context.Context, r id.Request, s ops.Operator, c
 }
 
 type auditEvent struct {
+	Trade                                         *ops.TradeAudit
 	Mark                                          string
 	Stamp                                         int64
 	RowID                                         string `json:"row_id"`
@@ -138,11 +139,26 @@ var auditRef = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z
 
 func (f *Facts) logPage(ctx context.Context, s ops.Operator, q ops.Query, c opCursor, limit int32) (ops.AuditLog, error) {
 	start, end := auditBoundary(q.From, 0), auditBoundary(q.Until, math.MaxInt64)
-	if start < 0 || end <= start || q.Scope != "operations" && q.Scope != "configuration" || q.Actor != "" && !id.ValidID(q.Actor) ||
-		q.Action != "" && !id.ValidID(q.Action) || q.ResourceID != "" && !auditRef.MatchString(q.ResourceID) {
+	if start < 0 || end <= start {
 		return ops.AuditLog{}, opInvalid()
 	}
-	rows, e := f.q.OpsAuditEvents(ctx, db.OpsAuditEventsParams{Entity: s.Entity, Scope: q.Scope, Actor: q.Actor, Kind: q.Action, Resource: q.ResourceID, SinceUs: start, UntilUs: end, Cut: c.Cut, BeforeUs: c.At, BeforeID: c.Last, MaxRows: limit + 1})
+	var rows []byte
+	var e error
+	if q.Scope == "trading" {
+		if !validTradeFilter(q) {
+			return ops.AuditLog{}, opInvalid()
+		}
+		rows, e = f.q.OpsTradeAuditEvents(ctx, db.OpsTradeAuditEventsParams{
+			Entity: s.Entity, Actor: q.Actor, Kind: q.Action, Resource: q.ResourceID, Party: q.ID, SinceUs: start, UntilUs: end,
+			Cut: c.Cut, BeforeUs: c.At, BeforeID: c.Last, MaxRows: limit + 1,
+		})
+	} else {
+		if q.ID != "" || q.Scope != "operations" && q.Scope != "configuration" || q.Actor != "" && !id.ValidID(q.Actor) ||
+			q.Action != "" && !id.ValidID(q.Action) || q.ResourceID != "" && !auditRef.MatchString(q.ResourceID) {
+			return ops.AuditLog{}, opInvalid()
+		}
+		rows, e = f.q.OpsAuditEvents(ctx, db.OpsAuditEventsParams{Entity: s.Entity, Scope: q.Scope, Actor: q.Actor, Kind: q.Action, Resource: q.ResourceID, SinceUs: start, UntilUs: end, Cut: c.Cut, BeforeUs: c.At, BeforeID: c.Last, MaxRows: limit + 1})
+	}
 	if e != nil {
 		return ops.AuditLog{}, e
 	}
@@ -157,10 +173,10 @@ func (f *Facts) logPage(ctx context.Context, s ops.Operator, q ops.Query, c opCu
 	}
 	page := ops.AuditLog{AsOf: opStamp(c.Cut), Items: []ops.LogEntry{}}
 	for _, x := range records[:min(len(records), int(limit))] {
-		if x.Mark == "" || x.Address == "" || x.Section == "" || x.Kind == "" || x.Result == "" || x.Stamp <= 0 || !id.ValidID(x.RowID) {
+		if x.Mark == "" || x.Address == "" || x.Section == "" || x.Kind == "" || x.Result == "" || x.Stamp <= 0 || !id.ValidID(x.RowID) || !x.validTrade(s.Entity, q) {
 			return ops.AuditLog{}, ErrInvalid
 		}
-		page.Items = append(page.Items, ops.LogEntry{OperationID: x.OperationID, Actor: x.Actor, Address: x.Address, Section: x.Section, Kind: x.Kind, ResourceID: x.ResourceID, OldValue: x.OldValue, NewValue: x.NewValue, At: opStamp(x.Stamp), Result: x.Result, Reason: x.Reason})
+		page.Items = append(page.Items, ops.LogEntry{Trade: x.Trade, OperationID: x.OperationID, Actor: x.Actor, Address: x.Address, Section: x.Section, Kind: x.Kind, ResourceID: x.ResourceID, OldValue: x.OldValue, NewValue: x.NewValue, At: opStamp(x.Stamp), Result: x.Result, Reason: x.publicReason()})
 	}
 	n, ok := reportpage.Fit(page.Items)
 	if !ok {

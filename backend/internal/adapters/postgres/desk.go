@@ -25,6 +25,39 @@ type Desk struct {
 	Snapshot         func(entity string) desk.Inputs
 }
 
+// quoteRefusal carries only a server-defined audit code. The error text and
+// the public errors.Is chain stay those of the original business rejection.
+type quoteRefusal struct {
+	error
+	code string
+}
+
+const (
+	quoteBookStale = "QUOTE_BOOK_STALE"
+	quoteNoRoute   = "QUOTE_NO_ROUTE"
+	quoteDirection = "QUOTE_DIRECTION_LIMIT"
+	quoteValuation = "QUOTE_RISK_VALUATION"
+)
+
+func (e quoteRefusal) Unwrap() error { return e.error }
+
+func rejectionCode(task desk.Task, err error) string {
+	code := desk.Rejection(err)
+	if task == desk.Quote {
+		if code == "MARKET_CLOSED" {
+			return "QUOTE_MARKET_CLOSED"
+		}
+		var reason quoteRefusal
+		if (code == "NO_QUOTE" || code == "LIMIT_EXCEEDED") && errors.As(err, &reason) {
+			switch reason.code {
+			case quoteBookStale, quoteNoRoute, quoteDirection, quoteValuation:
+				return reason.code
+			}
+		}
+	}
+	return code
+}
+
 func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket authn.Ticket, in desk.Input) (desk.Output, error) {
 	access, err := in.Access()
 	if err != nil || req.Surface != id.Platform {
@@ -61,7 +94,7 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 	if errors.Is(err, ErrCommitUnknown) {
 		return desk.Output{}, ErrCommitUnknown
 	}
-	if code := desk.Rejection(err); code != "" && scope.Valid() && (in.Task == desk.Place || in.Task == desk.Override || in.Task == desk.Quote) {
+	if code := rejectionCode(in.Task, err); code != "" && scope.Valid() && (in.Task == desk.Place || in.Task == desk.Override || in.Task == desk.Quote) {
 		// The order transaction has rolled back. Append a separate refusal;
 		// never record a refusal if PostgreSQL did not confirm the outcome.
 		ref := req.RequestID

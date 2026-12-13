@@ -7,6 +7,7 @@ import { auditMark, auditQuery, checkAudit, type Filters, type Scope } from "./a
 import { History, historyNames } from "./History";
 import type { Desk } from "./navigation";
 import { Queue } from "./Remote";
+import { TradeEntry, TradeHelp } from "./TradeAudit";
 import { authorized } from "./transactions";
 
 const states = {
@@ -17,12 +18,19 @@ const states = {
   VERIFY: "等待核实",
 };
 const defaults: Filters = { actor: "", action: "", resourceId: "", from: "", until: "" };
-const labels: Record<keyof Filters, string> = {
+const labels: Record<Exclude<keyof Filters, "party">, string> = {
   actor: "经办人",
   action: "操作类型",
   resourceId: "资源编号",
   from: "起始时间（包含）",
   until: "结束时间（不含）",
+};
+const tradeLabels = {
+  ...labels,
+  actor: "操作者",
+  action: "交易事件码",
+  resourceId: "报价号或拒绝关联号",
+  party: "目标机构",
 };
 function records(data: ReturnType<typeof auditLog>) {
   // Attempt logs can share the same second and the same application number.
@@ -35,18 +43,43 @@ function records(data: ReturnType<typeof auditLog>) {
     return { key: `${key}/${n}`, row };
   });
 }
-export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
+export function AuditLog({ desk, scope }: { desk: Desk; scope: Exclude<Scope, "trading"> }) {
+  const [trading, select] = useState(false);
+  if (
+    !authorized(desk.access, "AUDIT_READ") ||
+    !["operator", "ops-reader"].includes(desk.access.profile.role)
+  )
+    return <p role="alert">审计查询授权已失效，请核实访问范围。</p>;
+  const canInspect = scope === "operations" && authorized(desk.access, "RISK_READ");
+  const selected = canInspect && trading ? "trading" : scope;
+  return (
+    <>
+      {canInspect && (
+        <nav className="ops-tabs" aria-label="操作记录类别">
+          <button type="button" aria-pressed={!trading} onClick={() => select(false)}>
+            后台操作
+          </button>
+          <button type="button" aria-pressed={trading} onClick={() => select(true)}>
+            改价与拒绝记录
+          </button>
+        </nav>
+      )}
+      <AuditView key={selected} desk={desk} scope={selected} />
+    </>
+  );
+}
+
+function AuditView({ desk, scope }: { desk: Desk; scope: Scope }) {
   const clock = useBusinessTime();
-  const [form, edit] = useState({
+  const fields = scope === "trading" ? tradeLabels : labels;
+  const [form, edit] = useState<Filters>({
     ...defaults,
-    ...(desk.target
+    ...(scope !== "trading" && desk.target
       ? { action: scope === "operations" ? "STAFF_ADMIN" : "", resourceId: desk.target }
       : {}),
   });
   const [active, apply] = useState({ query: form, version: 1 });
   const query = auditQuery(scope, form, clock);
-  if (!authorized(desk.access, "AUDIT_READ"))
-    return <p role="alert">审计查询授权已失效，请核实访问范围。</p>;
   const { organization, principal, role, authorizationVersion, grants } = desk.access.profile;
   function submit(filter: Filters) {
     apply({ query: filter, version: active.version + 1 });
@@ -60,12 +93,13 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
           if (query) submit(form);
         }}
       >
-        {(Object.keys(labels) as (keyof Filters)[]).map((field) => (
+        {(Object.entries(fields) as [keyof Filters, string][]).map(([field, label]) => (
           <label key={field}>
-            {labels[field]}
+            {label}
             <input
               type={field === "from" || field === "until" ? "datetime-local" : "text"}
-              value={form[field]}
+              value={form[field] ?? ""}
+              list={scope === "trading" && field === "action" ? "trade-audit-actions" : undefined}
               autoComplete="off"
               onChange={(event) => edit({ ...form, [field]: event.currentTarget.value })}
             />
@@ -87,6 +121,7 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
           </button>
         </div>
         <p className="ops-muted">时间范围按 {clock.zone} 解释，操作类型和编号需完整匹配。</p>
+        {scope === "trading" && <TradeHelp />}
       </form>
       {!query ? (
         <p role="alert" className="ops-hint">
@@ -121,9 +156,13 @@ export function AuditLog({ desk, scope }: { desk: Desk; scope: Scope }) {
                 <span>截至 {clock.at(data.asOf)}</span>
               </div>
               {data.items.length === 0 && <p className="ops-muted">当前条件下暂无已授权的记录。</p>}
-              {records(data).map(({ row, key }) => (
-                <Entry key={key} access={desk.access} scope={scope} row={row} />
-              ))}
+              {records(data).map(({ row, key }) =>
+                "trade" in row ? (
+                  <TradeEntry key={row.trade.eventId} row={row} />
+                ) : (
+                  <Entry key={key} access={desk.access} scope={scope} row={row} />
+                ),
+              )}
             </section>
           )}
         </Queue>

@@ -13,6 +13,7 @@ for (const width of widths) {
     const token = "A".repeat(43);
     let role = "customer",
       id = "",
+      inquiries = 0,
       posts = 0,
       queries = 0,
       deny = false;
@@ -74,6 +75,8 @@ for (const width of widths) {
           JSON.stringify(req.postDataJSON()) !== JSON.stringify({ pair: "BTC/USDT", side: "BUY" })
         )
           errors.push("报价字段不符");
+        if (++inquiries === 1)
+          return route.fulfill({ status: 422, json: { code: "NO_QUOTE", requestId: "try-1" } });
         return route.fulfill({
           json: {
             quoteId: "Q71",
@@ -123,7 +126,15 @@ for (const width of widths) {
     const desk = page.locator("main");
     await page.goto(`${origin}/app?sample=dealer`);
     await button("获取报价").press("Enter");
+    const alert = page.getByRole("alert").filter({ hasText: "询价请求号" });
+    await expect(alert).toContainText("暂时无法报价，请稍后重试。");
+    await expect(alert.getByText("try-1", { exact: true })).toBeVisible();
+    await expect(desk).not.toContainText(/行情已过期|QUOTE_BOOK_STALE/);
+    expect([inquiries, posts]).toEqual([1, 0]);
+    await button("获取报价").press("Enter");
     await expect(button(/按档买入/)).toBeEnabled();
+    await expect(page.getByText("try-1", { exact: true })).toHaveCount(0);
+    expect(inquiries).toBe(2);
     expect(posts).toBe(0);
     await expect(desk).not.toContainText(/成本|点差|内部|评级|对冲|模拟/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
