@@ -91,7 +91,7 @@ class TestPostgresParts(unittest.TestCase):
             with patch.object(pg.mutate_postgres, "register", lambda emit: [emit(*row) for row in invalid]):
                 with self.assertRaises(ValueError):
                     pg.plan("odd")
-        with patch.object(pg.mutate_postgres, "lifecycle_funds", lambda emit: None):
+        with patch.object(pg.mutate_postgres, "pair_and_expiry", lambda emit: None):
             with self.assertRaisesRegex(ValueError, "inventory shrank"):
                 pg.plan("all")
         with patch.object(pg.probe_budget, "CASES", ()):
