@@ -20,6 +20,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 )
@@ -258,7 +259,13 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 				q.Party = v
 				continue
 			}
-			if !id.ValidID(v) {
+			// Query keys are iterated in no particular order. Select the
+			// historical trading grammar from the full parsed request.
+			validID := id.ValidID
+			if route.resource == "audit-log" && k == "party" && values.Get("scope") == "trading" {
+				validID = catalog.ValidSubject
+			}
+			if !validID(v) {
 				return ops.Request{}, id.ErrInvalid
 			}
 			q.ID = v
