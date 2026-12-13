@@ -354,3 +354,35 @@ test("只读账号看不到停发或参数写入，权限收回保留已申请�
   expect(screen.queryByRole("button", { name: "紧急停发" })).toBeNull();
   expect(screen.getByText(/逐个核实/)).toBeVisible();
 });
+
+test("有健康场所仍显示另一来源盘口异常造成的阻断", async () => {
+  const access = client(),
+    pairs = data["active-pairs"];
+  access.request.mockResolvedValueOnce(
+    reply({
+      ...pairs,
+      items: [
+        {
+          ...pairs.items[0],
+          blocked: true,
+          bookInvalid: true,
+          legs: [{ instrument: "BTC/USDT", venues: ["beta"], blocked: true, bookInvalid: true }],
+        },
+      ],
+    }),
+  );
+  await enter(access, "在用币对");
+  expect(await screen.findByText("盘口异常，报价受阻")).toHaveAttribute("data-warn", "true");
+  expect(screen.getByText(/即使还有其他场所/)).toBeVisible();
+  expect(screen.getByText("BTC/USDT", { selector: "b" }).parentElement).toHaveTextContent("beta");
+  expect(screen.queryByText(/该腿无可用场所/)).toBeNull();
+  expect(screen.queryByText("配置可用")).toBeNull();
+});
+
+test("旧版来源引用标为脱敏，不能误认成用户名", async () => {
+  const access = client(),
+    actor = "ACTOR-REF-123456789012345678901234";
+  access.request.mockResolvedValueOnce(rules({ ...spread, actor }));
+  await enter(access);
+  expect(await screen.findByText("修改人已脱敏 · " + actor)).toBeVisible();
+});

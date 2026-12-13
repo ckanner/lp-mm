@@ -520,3 +520,50 @@ test("体检跨页往返按原诊断编号恢复，变更后重新定位不能�
   expect(screen.queryByText("编号 R-25")).toBeNull();
   expect(screen.getByText(/原体检项已变化/)).toBeVisible();
 });
+
+test("盘口异常精确指向客户、主体、币对、场所和交易腿，拒绝错色及残缺定位", async () => {
+  const item = {
+    ...binding,
+    resourceId: "",
+    code: "BOOK_INVALID",
+    section: "pairs",
+    party: "client",
+    subject: "agent",
+    pair: "BTC/USDT",
+    instrument: "BTC/USDT",
+    venue: "alpha",
+    description: "当前启用场所的盘口无效，可能导致整笔报价被拒绝",
+  };
+  const report = { ...sample, red: 1, yellow: 0, items: [item] };
+  for (const patch of [
+    { severity: "YELLOW" },
+    { party: undefined },
+    { subject: undefined },
+    { pair: undefined },
+    { instrument: undefined },
+    { venue: undefined },
+    { section: "settings" },
+    { currency: "BTC" },
+    { resourceId: "wrong" },
+  ])
+    await expect(readOne({ ...report, items: [{ ...item, ...patch }] })).rejects.toThrow();
+  const ctx = desk();
+  ctx.access.request.mockResolvedValueOnce(reply(report));
+  render(<Checkup page="checkup" desk={ctx} />);
+  await screen.findByText(item.description);
+  await userEvent.setup().click(button(/前往在用币对/));
+  expect(ctx.open).toHaveBeenLastCalledWith(
+    "activePairs",
+    "",
+    expect.objectContaining({
+      scope: expect.objectContaining({
+        code: "BOOK_INVALID",
+        party: "client",
+        subject: "agent",
+        venue: "alpha",
+        pair: "BTC/USDT",
+        instrument: "BTC/USDT",
+      }),
+    }),
+  );
+});

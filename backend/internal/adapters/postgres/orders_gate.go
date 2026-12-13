@@ -133,7 +133,7 @@ func (f *Facts) readBooks(ctx context.Context, s orders.Scope, routes []liveRout
 		}
 		if r.authority != nil {
 			src, ok := r.authority.Source(r.source.Venue, r.source.Pair, r.account, r.inventory)
-			if !ok || !r.authority.Fence(src, &b, at.UnixMicro()) || !src.Charge(&b) {
+			if !ok || !prepareQuoteBook(r.authority, src, &b, at.UnixMicro()) {
 				continue
 			}
 		}

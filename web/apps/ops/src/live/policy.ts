@@ -128,6 +128,7 @@ export function checkRules(
       (!filter.id || row.resourceId === filter.id) &&
         (!filter.section || row.section === filter.section),
     );
+    requireShape(!!row.actor === !!row.updatedAt);
     requireShape(row.updatedAt <= data.asOf);
     if (row.kind === "HALT") requireShape(BigInt(row.version) >= BigInt(minimum));
   }
@@ -137,7 +138,9 @@ export function checkPairs(data: ReturnType<typeof w.activePairs>) {
   for (const row of data.items) {
     requireShape(row.enabled);
     distinct(row.legs.map((leg) => leg.instrument));
+    requireShape(!!row.bookInvalid === row.legs.some((leg) => !!leg.bookInvalid));
     for (const leg of row.legs) {
+      requireShape(!leg.bookInvalid || leg.blocked);
       distinct(leg.venues);
       requireShape(leg.blocked || leg.venues.length > 0);
       requireShape(!leg.blocked || row.blocked);

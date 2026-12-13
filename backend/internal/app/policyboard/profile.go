@@ -47,6 +47,9 @@ type Mark struct{ Pair, Ceiling string }
 type Stamp struct {
 	Actor string
 	AtUS  int64
+	// Bind the effective board clock to the exact changed source version.
+	// Earlier profiles, and edits within the profile itself, have no binding.
+	SourceAfter int64 `json:",omitempty"`
 }
 type Runtime struct {
 	BankCurrencies []string

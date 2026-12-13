@@ -449,13 +449,13 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
 | T38 | 待复核 | 开发中 | Codex 全栈 | docs/delivery/T43-local.md | [开户与配置](./delivery/T43-local.md) 已在双站从空库开通两名合成客户，核对八行余额与四个账本键。真实审批和授权待验。 |
-| T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [健康与查询](./delivery/BG15-T45.md) 12 张卡和三轮定时对账已回放。需修正逐项修改时间和盘口深度提示，再由运营试用。 |
+| T39 | 待复核 | 开发中 | Codex 全栈 | docs/delivery/BG05-07.md | [逐项与盘口](./delivery/BG05-07.md) 已核变更归属、盘口异常、库存与点差。12 张健康卡和三轮对账已回放，待三家真实资料及运营试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [分录与对账](./delivery/BG15-T45.md) 1,202 条关联分页、旧件冲正、冻结和未履约差异已复核。待 B6、同链单笔双侧流水、容差和外部原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [PR #29](https://github.com/ckanner/lp-mm/pull/29) 同单 0.2 BTC、0.08 成交与 0.12 未决核对。回执与审计共同串单也拒绝。待场所独立凭证。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-local.md | [双站](./delivery/T43-local.md) 已测独立进程、动态码、会话隔离、成交与定时对账。两套冷恢复仅限本机，缺 T42、C3 和真实告警。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
-| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。独立进程已核开户、健康和周期对账，仍需五角色试用与独立安全复测。 |
+| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已复验逐项参数和盘口误报，仍需五角色试用与独立安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
 | T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |

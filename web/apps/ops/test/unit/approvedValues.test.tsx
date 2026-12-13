@@ -349,3 +349,26 @@ test("夏令时回拨时区分同一当地时间的两次出现", async () => {
     ),
   ).toBeVisible();
 });
+
+test("时段只剩当前定义仍能查看全部窗口，不出现同值写入入口", async () => {
+  const access = manager(),
+    submit = vi.fn();
+  const current = {
+    ...schedule,
+    editable: false,
+    options: [],
+    detail: { ...schedule.detail, options: [] },
+  };
+  access.request.mockResolvedValue(reply({ ...sample.SCHEDULE, items: [current] }));
+  render(
+    <PolicyBoard
+      page="rules"
+      desk={{ access, submit, open: vi.fn(), target: schedule.resourceId }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(schedule.name) }));
+  expect(await screen.findByText(/当前参数只可查阅/)).toBeVisible();
+  expect(screen.getByText(/全天开放，扣除暂停时段/)).toBeVisible();
+  expect(screen.queryByLabelText("新值")).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+});

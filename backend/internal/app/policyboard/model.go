@@ -38,20 +38,22 @@ type Rule struct {
 	Account         string      `json:"account"`
 }
 type Pair struct {
-	Party   string `json:"party"`
-	Subject string `json:"subject"`
-	Pair    string `json:"pair"`
-	Version string `json:"version"`
-	Enabled bool   `json:"enabled"`
-	Quoting bool   `json:"quoting"`
-	Blocked bool   `json:"blocked"`
-	Legs    []Leg  `json:"legs"`
-	Section string `json:"section"`
+	BookInvalid bool   `json:"bookInvalid,omitempty"`
+	Party       string `json:"party"`
+	Subject     string `json:"subject"`
+	Pair        string `json:"pair"`
+	Version     string `json:"version"`
+	Enabled     bool   `json:"enabled"`
+	Quoting     bool   `json:"quoting"`
+	Blocked     bool   `json:"blocked"`
+	Legs        []Leg  `json:"legs"`
+	Section     string `json:"section"`
 }
 type Leg struct {
-	Instrument string   `json:"instrument"`
-	Venues     []string `json:"venues"`
-	Blocked    bool     `json:"blocked"`
+	BookInvalid bool     `json:"bookInvalid,omitempty"`
+	Instrument  string   `json:"instrument"`
+	Venues      []string `json:"venues"`
+	Blocked     bool     `json:"blocked"`
 }
 type Venue struct {
 	ExternalID    string `json:"externalId"`

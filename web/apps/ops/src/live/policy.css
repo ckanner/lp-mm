@@ -29,6 +29,9 @@
 .policy-line:is(:hover, [aria-expanded="true"]) {
   background: var(--wash);
 }
+.policy-leg > span {
+  min-width: 0;
+}
 .policy-line > span > span {
   display: block;
   font-size: 13px;
@@ -105,10 +108,20 @@
 .policy-cards [data-warn="false"] {
   color: var(--action);
 }
+.policy-leg {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 14px 0 0;
+}
 .policy-cards button {
   margin-top: 12px;
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+.policy-cards .policy-leg button {
+  margin-top: 0;
 }
 @media (max-width: 760px) {
   .policy-label {

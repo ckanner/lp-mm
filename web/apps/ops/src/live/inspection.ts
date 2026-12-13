@@ -13,6 +13,7 @@ const red = {
   MISSING_SPREAD: ["prices"],
   TIER_LIMIT: ["prices"],
   NO_ROUTE: ["pairs"],
+  BOOK_INVALID: ["pairs"],
   POSITION_LIMIT: ["risk"],
   VENUE_FEE: ["settings"],
 } as const;
@@ -55,6 +56,15 @@ function verify(page: Report) {
           : !!row.venue
         : !row.resourceId,
     );
+    if (row.code === "BOOK_INVALID")
+      requireShape(
+        !!row.party &&
+          !!row.subject &&
+          !!row.pair &&
+          !!row.instrument &&
+          !!row.venue &&
+          !row.currency,
+      );
     if (row.section === "recipients" || row.section === "parties") requireShape(!!row.party);
   }
 }

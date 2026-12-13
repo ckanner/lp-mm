@@ -175,6 +175,11 @@ test("在用币对跨页定位需独立读权与客户主体和腿完全一致",
     )
     .mockResolvedValueOnce(reply(market));
   expect((await locate(user, signal, check, "", "0")).items).toEqual(market.items);
+  user.request.mockResolvedValueOnce(reply(market));
+  expect((await locate(user, signal, request("BOOK_INVALID"), "", "0")).items).toEqual(
+    market.items,
+  );
+  await expect(locate(user, signal, request("SOURCE"), "", "0")).rejects.toThrow();
   for (const patch of [
     { party: "other" },
     { pair: "BTC/USD" },

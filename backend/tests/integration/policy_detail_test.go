@@ -5,6 +5,8 @@ package integration
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -159,7 +161,7 @@ func TestPolicyScheduleReview(t *testing.T) {
 	requireOK(t, d.importPolicy(t, a))
 	v := d.detail(t, id)
 	pause := v.Detail.Options[0]
-	if !slices.Equal(v.Options, []string{"pause", "normal"}) || !v.Detail.Current.Always || len(v.Detail.Current.Sessions) != 0 || v.Detail.Current.Sessions == nil ||
+	if !slices.Equal(v.Options, []string{"pause"}) || !v.Detail.Current.Always || len(v.Detail.Current.Sessions) != 0 || v.Detail.Current.Sessions == nil ||
 		v.Detail.Current.Pauses == nil || pause.Zone != "UTC" || pause.Always || pause.MaxLevels != 17 ||
 		pause.Sessions[0].Start != "2026-01-01T00:00:00.000000Z" || pause.Sessions[0].End != "2026-01-01T00:00:08.000000Z" ||
 		pause.Pauses[0].Start != "2026-01-01T00:00:00.000123Z" || pause.Pauses[0].End != "2026-01-01T00:00:00.000456Z" {
@@ -255,4 +257,61 @@ func TestPolicyReceiptUpgrade(t *testing.T) {
 		t.Fatal("wrong audited template")
 	}
 	expect(t, d.a, "(SELECT count(*)=2 FROM ops_policy_versions) AND (SELECT count(*)=1 FROM ops_commands WHERE action='RULE_MANAGE')")
+}
+
+// A large but valid approval may fit only if one drops the public actor
+// and change time. The locked write checks the same budget as GET, even
+// when the caller already knows the independently approved fingerprint.
+func TestBoardStampDetailBudget(t *testing.T) {
+	d := boardSetup(t)
+	a := d.approval
+	id := ops.ResourceID(d.op.Entity, "SCHEDULE", "", "", btcRisk.Instrument+"@alpha@demo")
+	a.Choices[id] = []string{"pause", "select"}
+	small := a.Sources[0].Schedules["normal"]
+	small.MaxLevels = 4
+	a.Sources[0].Schedules["select"] = small
+	requireOK(t, d.importPolicy(t, a))
+	v := d.detail(t, id)
+	v.Actor, v.UpdatedAt = "", ""
+	encoded, _ := json.Marshal(v)
+	window, _ := json.Marshal(v.Detail.Options[0].Pauses[0])
+	const budget = 56 << 10
+	extra := (budget - 10 - len(encoded) - 1) / (len(window) + 1)
+	padding := (budget - 10 - len(encoded) - 1 - extra*(len(window)+1)) / 2
+	name := "pause" + strings.Repeat("x", padding)
+	profile := &a.Sources[0]
+	calendar := profile.Schedules["pause"]
+	before := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	calendar.Pauses = nil
+	v.Detail.Options[0].Pauses = nil
+	for i := 0; i <= extra; i++ {
+		start := before.Add(time.Duration(i) * 2 * time.Minute)
+		end := start.Add(time.Minute)
+		calendar.Pauses = append(calendar.Pauses, catalog.Window{Start: start.UnixMicro(), End: end.UnixMicro()})
+		const format = "2006-01-02T15:04:05.000000Z"
+		v.Detail.Options[0].Pauses = append(v.Detail.Options[0].Pauses, board.Window{Start: start.Format(format), End: end.Format(format)})
+	}
+	profile.Schedules[name] = calendar
+	a.Choices[id][0] = name
+	a.Expected, a.Proof = 1, "approved-large-calendar"
+	requireOK(t, d.importPolicy(t, a))
+	current := d.rule(t, "SCHEDULE")
+	v.Options[0], v.Detail.Options[0].Value = name, name
+	v.Version = current.Version
+	body, _ := json.Marshal([]any{d.op.Entity, id, v.Version, profile.Revision, append([]board.Selection{v.Detail.Current}, v.Detail.Options...)})
+	digest := sha256.Sum256(body)
+	v.Detail.Fingerprint = hex.EncodeToString(digest[:])
+	unstamped, _ := json.Marshal(v)
+	v.Actor, v.UpdatedAt = current.Actor, current.UpdatedAt
+	stamped, _ := json.Marshal(v)
+	t.Logf("approved %d windows name=%d bytes: unstamped=%d stamped=%d", extra+1, len(name), len(unstamped)+1, len(stamped)+1)
+	if len(unstamped)+1 > budget || len(stamped)+1 <= budget {
+		t.Fatal("invalid boundary witness")
+	}
+	opsGet(t, d.database, d.op, ops.Query{Resource: "rules", ID: id}, "REPORT_TOO_LARGE")
+	lead := historySession(t, d, historyLead(d))
+	lead(ops.Request{Command: reviewedChange(v, "select")}, "REPORT_TOO_LARGE")
+	if after := d.rule(t, "SCHEDULE"); after.Version != v.Version || after.Value != v.Value {
+		t.Fatal("saved unreadable calendar")
+	}
 }

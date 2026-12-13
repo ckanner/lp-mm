@@ -42,6 +42,7 @@ const finding = object({
     "MISSING_SPREAD",
     "TIER_LIMIT",
     "NO_ROUTE",
+    "BOOK_INVALID",
     "POSITION_LIMIT",
     "VENUE_FEE",
     "CUSTOMER_LIMIT",

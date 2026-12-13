@@ -215,8 +215,25 @@
       },
       "ActivePair": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "bookInvalid": {
+            "properties": {
+              "blocked": {
+                "const": true
+              }
+            },
+            "required": [
+              "blocked"
+            ]
+          }
+        },
         "properties": {
           "blocked": {
+            "type": "boolean"
+          },
+          "bookInvalid": {
+            "const": true,
+            "description": "启用场所的盘口损坏，可能导致整笔报价失败。正常时省略。",
             "type": "boolean"
           },
           "enabled": {
@@ -1118,8 +1135,25 @@
       },
       "BoardLeg": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "bookInvalid": {
+            "properties": {
+              "blocked": {
+                "const": true
+              }
+            },
+            "required": [
+              "blocked"
+            ]
+          }
+        },
         "properties": {
           "blocked": {
+            "type": "boolean"
+          },
+          "bookInvalid": {
+            "const": true,
+            "description": "启用场所的盘口损坏，可能导致整笔报价失败。正常时省略。",
             "type": "boolean"
           },
           "instrument": {

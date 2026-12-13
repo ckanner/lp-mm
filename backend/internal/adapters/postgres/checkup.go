@@ -27,11 +27,15 @@ func (f *Facts) ReadCheckup(ctx context.Context, s ops.Operator, q ops.Query) (c
 	if e != nil {
 		return checkup.Report{}, e
 	}
-	in := checkup.Input{AsOf: time.UnixMicro(row.Captured).UTC()}
-	if json.Unmarshal(row.Snapshot, &in.Snapshot) != nil || in.Entity != s.Entity {
+	var cut struct {
+		checkup.Snapshot
+		RouteBooks []json.RawMessage
+	}
+	if json.Unmarshal(row.Snapshot, &cut) != nil || cut.Entity != s.Entity {
 		return checkup.Report{}, ErrInvalid
 	}
-	report, e := checkup.Evaluate(in)
+	cut.InvalidBooks = checkRouteBooks(cut.Profile.Routes, cut.RouteBooks, row.Captured)
+	report, e := checkup.Evaluate(checkup.Input{Snapshot: cut.Snapshot, AsOf: time.UnixMicro(row.Captured).UTC()})
 	if e != nil {
 		return checkup.Report{}, ErrInvalid
 	}

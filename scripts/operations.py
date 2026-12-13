@@ -432,6 +432,11 @@ def schemas():
             required = ["code", "requestId"]
         result[model] = {"type": "object", "additionalProperties": False,
                          "properties": fields, "required": required}
+        if model in ("ActivePair", "BoardLeg"):
+            fields["bookInvalid"].update(const=True, description="启用场所的盘口损坏，可能导致整笔报价失败。正常时省略。")
+            result[model]["dependentSchemas"] = {
+                "bookInvalid": {"required": ["blocked"], "properties": {"blocked": {"const": True}}}
+            }
         if model == "ReconLine":
             # A missing obligation is an observation, never a request ID.
             # The literal question mark is reserved for one local finding.

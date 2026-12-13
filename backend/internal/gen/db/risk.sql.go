@@ -152,7 +152,22 @@ const recordRiskAction = `-- name: RecordRiskAction :one
 WITH action AS (
  INSERT INTO risk_actions(entity_id,instrument,revision,config_revision,reason,actor,at_us,detail)
  VALUES($6,$7,$8,$9,
-        $10,$11,$12,$13)
+        $10,$11,$12,$13::jsonb || coalesce((
+    -- A projection hint only. Never change the current control ID or the
+    -- original evidence. Carry a transition across repeated evaluations
+    -- with a single indexed lookup of the already locked position's head.
+    SELECT CASE
+     WHEN p.stopped<>$1::boolean THEN '{"stop_origin":"SELF"}'::jsonb
+     WHEN p.control_id=0 THEN '{"stop_origin":0}'::jsonb
+     WHEN a.detail->'stop_origin'='"SELF"'::jsonb THEN jsonb_build_object('stop_origin',a.id)
+     WHEN jsonb_typeof(a.detail->'stop_origin')='number' AND pg_input_is_valid(a.detail->>'stop_origin','bigint')
+      THEN jsonb_build_object('stop_origin',a.detail->'stop_origin')
+     ELSE '{}'::jsonb END
+    FROM positions p LEFT JOIN risk_actions a ON a.id=p.control_id
+     AND a.entity_id=p.entity_id AND a.instrument=p.instrument
+    WHERE p.entity_id=$6 AND p.instrument=$7
+     AND p.control_id=$5
+   ),'{}'::jsonb))
  RETURNING id, entity_id, instrument, revision, config_revision, reason, actor, at_us, recorded_at, detail
 )
 UPDATE positions p SET stopped=$1,control_id=a.id,reason=a.reason,

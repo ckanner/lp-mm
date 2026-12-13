@@ -43,6 +43,9 @@ type Limit struct {
 }
 
 type Snapshot struct {
+	// Only the identity of a route that fails book decoding is retained.
+	// Include it in the revision so a recovery cannot reuse an old cursor.
+	InvalidBooks             BookFailures `json:",omitempty"`
 	Single, Currency         string
 	RegistryRevision         int64
 	Entity, SettingsRevision string
@@ -75,6 +78,24 @@ type Route struct {
 	Venue, Pair, Account, Inventory string
 	Disabled                        bool
 }
+
+// Trading checks a spot inventory registration before loading the book.
+// Broker limits are read after decoding. Keep the distinction per product.
+type BookFailure struct {
+	Route Route
+	Stock bool
+}
+type BookFailures []BookFailure
+
+func (invalid BookFailures) Rejects(r Route, spot bool) bool {
+	for _, f := range invalid {
+		if f.Route == r && (!spot || f.Stock) {
+			return true
+		}
+	}
+	return false
+}
+
 type External struct {
 	ID, Kind, Provider, Alias string
 	Enabled                   bool

@@ -159,7 +159,10 @@ export async function locate(
 ) {
   requireShape(policyAccess(access));
   if (!section) {
-    requireShape(target.code === "NO_ROUTE" && access.profile.grants.includes("REGISTRY_READ"));
+    requireShape(
+      (target.code === "NO_ROUTE" || target.code === "BOOK_INVALID") &&
+        access.profile.grants.includes("REGISTRY_READ"),
+    );
     const data = await collect<Pair>({
       access,
       signal,

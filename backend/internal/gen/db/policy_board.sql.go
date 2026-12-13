@@ -166,14 +166,14 @@ func (q *Queries) LockResumeFacts(ctx context.Context, entity string) error {
 }
 
 const policyBoardFrame = `-- name: PolicyBoardFrame :one
-WITH fiat AS (
- SELECT DISTINCT ON(currency) currency,revision,enabled,actor,(extract(epoch FROM recorded_at)*1000000)::bigint AS changed FROM fiat_versions
+WITH RECURSIVE fiat AS (
+ SELECT DISTINCT ON(currency) currency,revision,enabled FROM fiat_versions
  WHERE entity_id=$1 ORDER BY currency,revision DESC
 ), providers AS (
  SELECT e.id,e.provider,e.account_alias,e.kind,e.revision,e.active AND c.active AS enabled,
  -- Public quotes are retained per provider and pair, never per account.
  -- Only report a complete retained book inside this registration's lifetime.
- CASE WHEN $2::boolean THEN (
+ CASE WHEN $4::boolean THEN (
    SELECT max(m.captured_us) FROM market_heads m JOIN market_books b USING(venue,pair,generation,sequence_no)
    WHERE m.venue=e.provider AND m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint
     AND (e.disabled_at IS NULL OR m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint)
@@ -182,7 +182,7 @@ WITH fiat AS (
  -- A server-accepted machine response is historical evidence of communication,
  -- not a promise of current availability. Never advance it on a manual review,
  -- unresolved FIX gap, resend duplicate, rejection or order conflict.
- CASE WHEN $2::boolean THEN (
+ CASE WHEN $4::boolean THEN (
    SELECT (extract(epoch FROM max(a.observed))*1000000)::bigint FROM (
     SELECT r.received_at AS observed
     FROM venue_orders o JOIN hedge_reports r ON (r.entity_id,r.order_id)=(o.entity_id,o.id)
@@ -212,18 +212,253 @@ WITH fiat AS (
   WHERE b.entity_id=e.entity_id AND b.external_id=e.id AND a.registry_active) AS bindings
  FROM registry_externals e LEFT JOIN registry_codes c ON c.entity_id=e.entity_id AND c.kind='VENUE' AND c.code=e.provider
  WHERE e.entity_id=$1 AND e.kind<>'BANK'
-), resources AS (
- SELECT r.entity_id, r.party, r.subject, r.section, r.kind, r.symbol, r.version, r.raw, r.unit, r.mode, r.used, r.policy, r.enabled, r.resource_id, r.choices, r.route, r.account,u.actor,(extract(epoch FROM u.recorded_at)*1000000)::bigint AS changed
- FROM ops_resources r LEFT JOIN LATERAL (
-  SELECT i.actor,i.recorded_at FROM instrument_versions i
-   WHERE r.kind='PAIR_ENABLED' AND (i.entity_id,i.institution_id,i.pair,i.revision)=(r.entity_id,r.party,r.symbol,r.version)
-  UNION ALL SELECT p.actor,p.recorded_at FROM trading_policies p
-   WHERE r.kind IN ('PAIR_BPS','VENUE_ENABLED','QUOTE_TEMPLATE') AND
-   (p.entity_id,p.institution_id,p.subject_id,p.pair,p.revision)=(r.entity_id,r.party,r.subject,r.symbol,r.version)
-  UNION ALL SELECT v.actor,v.recorded_at FROM budget_versions v
-   WHERE r.kind NOT IN ('PAIR_ENABLED','PAIR_BPS','VENUE_ENABLED','QUOTE_TEMPLATE') AND
-    (v.entity_id,v.institution_id,v.asset,v.revision)=(r.entity_id,r.party,r.symbol,r.version)
- ) u ON true WHERE r.entity_id=$1 AND r.kind<>'POSITION'
+), resource_rows AS (
+ SELECT entity_id, party, subject, section, kind, symbol, version, raw, unit, mode, used, policy, enabled, resource_id, choices, route, account FROM ops_resources WHERE entity_id=$1 AND kind<>'POSITION'
+), candidate_routes AS (
+ SELECT DISTINCT route FROM resource_rows WHERE kind='VENUE_ENABLED' AND enabled AND $3::boolean
+), pair_settings AS (
+ -- Check the feed before applying the account schedule, as readBooks does.
+ -- A malformed live feed can abort all quotes. Over-limit or empty feed
+ -- sides need no raw levels: the shared decoder rejects an empty book.
+ SELECT v.revision,v.payload,(
+   SELECT jsonb_agg(CASE WHEN m.active AND m.sequence_no>0 AND b.levels IS NOT NULL THEN
+    jsonb_build_object('Route',r.route,'Source',s.src,'UntilUS',p.profile->'UntilUS',
+      'Revision',m.revision,'Generation',m.generation,'SequenceNo',m.sequence_no,
+      'OpenedUS',m.opened_us,'CapturedUS',m.captured_us,'Definition',h.definition,
+      'WithinDepth',size.bids BETWEEN 1 AND lim.maximum AND size.asks BETWEEN 1 AND lim.maximum,
+      'Levels',CASE WHEN size.bids BETWEEN 1 AND size.feed AND size.asks BETWEEN 1 AND size.feed THEN b.levels END,
+      -- For spot, lockBooks must be able to select at least one spending
+      -- side; available funds are checked later, after decoding the book.
+      'Stock',EXISTS(
+        SELECT FROM hedge_inventory i WHERE i.entity_id=v.entity_id AND i.venue=m.venue
+          AND i.venue_account=r.route->>'Account' AND i.ledger_key=r.route->>'Inventory'
+          AND i.asset IN (split_part(m.pair,'/',1),split_part(m.pair,'/',2)))
+    ) END ORDER BY r.route)
+   -- Customer routes select the feed before Source checks the approval.
+   -- A later withdrawal of a source does not retire its feed session.
+   FROM candidate_routes r
+   LEFT JOIN jsonb_array_elements(p.profile->'Sources') s(src)
+     ON s.src->>'Venue'=r.route->>'Venue' AND s.src->>'Instrument'=r.route->>'Pair'
+    AND s.src->>'Account'=r.route->>'Account' AND s.src->>'Inventory'=r.route->>'Inventory'
+   LEFT JOIN market_heads m ON m.venue=r.route->>'Venue' AND m.pair=r.route->>'Pair'
+   LEFT JOIN market_books b USING(venue,pair,generation,sequence_no)
+   LEFT JOIN market_source_versions h USING(venue,pair,revision)
+   CROSS JOIN LATERAL (SELECT s.src->'Schedules'->(s.src->>'Schedule') AS schedule) cap
+   CROSS JOIN LATERAL (SELECT least(1000,coalesce((h.definition->>'MaxLevels')::int,0)) AS feed,
+     CASE WHEN jsonb_typeof(b.levels->'Bids')='array' THEN jsonb_array_length(b.levels->'Bids') ELSE 0 END AS bids,
+     CASE WHEN jsonb_typeof(b.levels->'Asks')='array' THEN jsonb_array_length(b.levels->'Asks') ELSE 0 END AS asks) size
+   CROSS JOIN LATERAL (SELECT least(size.feed,coalesce((cap.schedule->>'MaxLevels')::int,0)) AS maximum) lim
+ ) AS route_books
+ FROM ops_check_settings v
+ JOIN ops_policy_versions p ON p.entity_id=v.entity_id AND p.revision=v.revision::bigint
+ WHERE v.entity_id=$1::text AND $3::boolean
+), rule_series(family,party,subject,symbol,revision,actor,at_us,expected,doc,preceding_version,prior_us,head) AS (
+ -- Only the rules read asks for history. Keep this and all following CTEs
+ -- behind that flag and the final CASE, including on generic query plans.
+ -- Each immutable source has an independent version sequence. An import of
+ -- the board may legitimately skip numbers already used by positions.
+ SELECT s.family,s.party,s.subject,s.symbol,s.revision,s.actor,s.at_us,s.expected,s.doc,
+    lag(revision,1,0::bigint) OVER seq AS preceding_version,lag(at_us,1,0::bigint) OVER seq AS prior_us,
+    max(revision) OVER (PARTITION BY family,party,subject,symbol) AS head
+ FROM (
+    SELECT 'TRADING' AS family,institution_id AS party,subject_id AS subject,pair AS symbol,
+      revision,actor,(extract(epoch FROM recorded_at)*1000000)::bigint AS at_us,
+      to_jsonb(revision-1) AS expected,definition AS doc
+    FROM trading_policies WHERE entity_id=$1
+    UNION ALL SELECT 'BUDGET',institution_id,'',asset,revision,actor,
+      (extract(epoch FROM recorded_at)*1000000)::bigint,to_jsonb(revision-1),policy
+    FROM budget_versions WHERE entity_id=$1
+    UNION ALL SELECT 'INSTRUMENT',institution_id,'',pair,revision,actor,
+      (extract(epoch FROM recorded_at)*1000000)::bigint,to_jsonb(revision-1),definition
+    FROM instrument_versions WHERE entity_id=$1
+    UNION ALL SELECT 'FIAT','','',currency,revision,actor,
+      (extract(epoch FROM recorded_at)*1000000)::bigint,to_jsonb(revision-1),to_jsonb(enabled)
+    FROM fiat_versions WHERE entity_id=$1
+    UNION ALL SELECT 'BOARD','','','',revision,actor,changed_us,
+      CASE WHEN imported THEN profile->'Expected' ELSE to_jsonb(revision-1) END,profile
+    FROM ops_policy_versions WHERE entity_id=$1
+ ) s WHERE $2::boolean
+ WINDOW seq AS (PARTITION BY family,party,subject,symbol ORDER BY revision)
+), rule_items AS (
+ -- Compare the actual selected values, never the board approval, the set of
+ -- alternative choices, an inherited spread, or the clock of a sibling.
+ SELECT s.family,s.party,s.subject,s.symbol,s.revision,s.actor,s.at_us,s.expected,
+   s.preceding_version,s.prior_us,s.head,i.kind,i.address,i.val,
+   lag(s.revision,1,0::bigint) OVER item AS seen_version,
+   lag(i.val) OVER item AS previous_value
+ FROM rule_series s
+ CROSS JOIN LATERAL (
+   SELECT p.key AS kind,s.symbol::text AS address,p.value AS val FROM jsonb_each(
+    CASE s.family
+     WHEN 'INSTRUMENT' THEN jsonb_build_object('PAIR_ENABLED',s.doc->'Enabled')
+     WHEN 'FIAT' THEN jsonb_build_object('FIAT_ENABLED',s.doc)
+     WHEN 'TRADING' THEN jsonb_build_object('PAIR_BPS',s.doc->'PairBPS','GLOBAL_BPS',s.doc->'GlobalBPS',
+       'MANUAL_BPS',s.doc->'ManualBPS','QUOTE_TTL',s.doc->'TTL','USD_LONG',s.doc->'LongUSD','USD_SHORT',s.doc->'ShortUSD')
+     WHEN 'BUDGET' THEN CASE
+       WHEN s.party='' THEN jsonb_build_object('SINGLE_LIMIT',jsonb_build_array(s.doc->'Single',s.doc->'Currency'),
+         'DAILY_LIMIT',jsonb_build_array(s.doc->'Day',s.doc->'Currency'))
+       WHEN s.symbol<>'' THEN jsonb_build_object('LONG_LIMIT',s.doc->'Long','SHORT_LIMIT',s.doc->'Short',
+         'QUANTITY_THRESHOLD',s.doc->'Threshold')
+       ELSE jsonb_build_object('NEAR_LIMIT',jsonb_build_array(s.doc->'Near',s.doc->'Currency'),
+         CASE WHEN s.doc->>'Mode'='CREDIT' THEN 'CREDIT_LIMIT' ELSE 'DEPOSIT_LIMIT' END,
+         jsonb_build_array(coalesce(nullif(s.doc->>'CreditLine',''),s.doc->>'Absolute'),s.doc->'Currency'),
+         'RATING',CASE WHEN s.doc->>'Mode'='DEPOSIT' AND s.doc->>'Rating'<>'' AND s.doc->>'Multiplier'<>''
+               THEN jsonb_build_array(s.doc->'Rating',s.doc->'Multiplier') END) END
+     ELSE jsonb_build_object('ANCHOR_RATE',s.doc->'AnchorRate','DEPEG_LOWER',s.doc->'DepegLower',
+       'DEPEG_UPPER',s.doc->'DepegUpper') END
+   ) p(key,value)
+   UNION ALL
+   -- The chosen label can be withdrawn, newly assigned, or reused for a
+   -- different ladder. Resolve it only from the approval valid at this cut.
+   SELECT 'QUOTE_TEMPLATE',s.symbol::text,
+     CASE WHEN choice.label IS NOT NULL THEN jsonb_build_array(choice.label,s.doc->'Tiers') END
+   FROM LATERAL (
+     SELECT min(t.key) AS label FROM jsonb_each((
+       SELECT CASE WHEN EXISTS (
+           SELECT FROM trading_policies a WHERE
+            (a.entity_id,a.institution_id,a.subject_id,a.pair,a.revision,a.actor)=
+            (c.entity_id,c.institution_id,c.subject_id,c.pair,c.revision,c.actor)
+         ) THEN c.options END
+       FROM ops_choice_sets c WHERE c.entity_id=$1
+         AND (c.institution_id,c.subject_id,c.pair)=(s.party,s.subject,s.symbol)
+         AND c.revision<=s.revision ORDER BY c.revision DESC LIMIT 1
+     )) t(key,value) WHERE t.value=s.doc->'Tiers'
+   ) choice WHERE s.family='TRADING'
+   UNION ALL
+   SELECT 'TIER_'||t.n,s.symbol::text,jsonb_build_array(t.v->'Through',t.v->'ExtraBPS')
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.doc->'Tiers')='array' THEN s.doc->'Tiers' END)
+     WITH ORDINALITY t(v,n) WHERE s.family='TRADING'
+   UNION ALL
+   SELECT 'VENUE_ENABLED',concat_ws('@',s.symbol,r.v->>'Venue',r.v->>'Pair',r.v->>'Account',r.v->>'Inventory'),
+     coalesce(r.v->'Disabled','false'::jsonb)
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.doc->'Routes')='array' THEN s.doc->'Routes' END) r(v)
+   WHERE s.family='TRADING'
+   UNION ALL
+   SELECT 'CUSTOMER_BPS',concat_ws('@',s.symbol,r.v->>'Venue',r.v->>'Account'),
+     coalesce(s.doc->'CustomerBPS'->(r.v->>'Venue'),'""'::jsonb)
+   FROM (
+     SELECT DISTINCT ON (v->>'Venue') v
+     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.doc->'Routes')='array' THEN s.doc->'Routes' END)
+       WITH ORDINALITY a(v,n) ORDER BY v->>'Venue',n
+   ) r WHERE s.family='TRADING'
+   UNION ALL
+   SELECT a.key,l.v->>'Instrument',a.value
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.doc->'Limits')='array' THEN s.doc->'Limits' END) l(v)
+   CROSS JOIN LATERAL jsonb_each(jsonb_build_object(
+     'LONG_BAND',l.v->'LongBand','SHORT_BAND',l.v->'ShortBand','LONG_CAP',l.v->'LongLimit','SHORT_CAP',l.v->'ShortLimit',
+     'LONG_USD',l.v->'LongUSD','SHORT_USD',l.v->'ShortUSD','MINIMUM',l.v->'Minimum','GROSS_USD',l.v->'MaxGrossUSD',
+     'LOSS_USD',l.v->'MaxLossUSD','NORMAL_TOLERANCE',l.v->'NormalTolerance','FORCED_TOLERANCE',l.v->'ForcedTolerance',
+     'MAX_EXCESS',l.v->'MaxExcessMS','LONG_WAIT',l.v->'LongWaitMS','SHORT_WAIT',l.v->'ShortWaitMS')) a(key,value)
+   WHERE s.family='BOARD'
+   UNION ALL
+   SELECT a.key,concat_ws('@',src.v->>'Instrument',src.v->>'Venue',src.v->>'Account'),a.value
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.doc->'Sources')='array' THEN s.doc->'Sources' END) src(v)
+   CROSS JOIN LATERAL (SELECT src.v->'Schedules'->(src.v->>'Schedule') AS selected) cal
+   CROSS JOIN LATERAL jsonb_each(jsonb_build_object(
+     'SOURCE_ENABLED',src.v->'Enabled','MARKET_TTL',src.v->'TTLMS',
+     'SCHEDULE',CASE WHEN cal.selected->>'Enabled'='true' THEN
+       jsonb_build_array(src.v->'Schedule',cal.selected->'MaxLevels',cal.selected#>'{Hours,Always}',
+        coalesce(nullif(cal.selected#>'{Hours,Sessions}','null'::jsonb),'[]'::jsonb),
+        coalesce(nullif(cal.selected->'Pauses','null'::jsonb),'[]'::jsonb)) END,
+     CASE WHEN src.v->>'FeeBasis'='PER_BASE' THEN 'FX_FEE' ELSE 'FEE_RATE' END,
+     CASE WHEN src.v->>'FeeBasis'='PER_BASE' THEN src.v->'FeePerBase'
+          ELSE jsonb_build_array(src.v->'FeeBasis',src.v->'FeeRate') END)) a(key,value)
+   WHERE s.family='BOARD'
+ ) i
+ WINDOW item AS (PARTITION BY s.family,s.party,s.subject,s.symbol,i.kind,i.address ORDER BY s.revision)
+), rule_changes AS (
+ -- A -> B -> A belongs to the last A, even if both changes share a clock.
+ -- A missing predecessor invalidates attribution through an unchanged run.
+ SELECT DISTINCT ON (family,party,subject,symbol,kind,address) family, party, subject, symbol, revision, actor, at_us, expected, preceding_version, prior_us, head, kind, address, val, seen_version, previous_value
+ FROM rule_items
+ WHERE val IS DISTINCT FROM previous_value OR seen_version<>preceding_version OR preceding_version=0
+    OR expected IS DISTINCT FROM to_jsonb(preceding_version)
+ ORDER BY family,party,subject,symbol,kind,address,revision DESC
+), rule_origins AS (
+ SELECT m.family, m.party, m.subject, m.symbol, m.revision, m.actor, m.at_us, m.expected, m.preceding_version, m.prior_us, m.head, m.kind, m.address, m.val, m.seen_version, m.previous_value,kind||'-'||left(encode(sha256(convert_to(concat_ws('|',$1::text,kind,party,subject,address),'UTF8')),'hex'),24) AS rid,
+   CASE WHEN left(kind,5)='TIER_' THEN 'QUOTE_TEMPLATE' ELSE kind END AS direct_kind
+ FROM rule_changes m
+ WHERE expected=to_jsonb(preceding_version) AND val IS NOT NULL AND val<>'null'::jsonb
+), rule_dates AS (
+ SELECT o.family, o.party, o.subject, o.symbol, o.revision, o.actor, o.at_us, o.expected, o.preceding_version, o.prior_us, o.head, o.kind, o.address, o.val, o.seen_version, o.previous_value, o.rid, o.direct_kind,direct_kind||'-'||left(encode(sha256(convert_to(concat_ws('|',$1::text,direct_kind,party,subject,address),'UTF8')),'hex'),24) AS direct_id
+ FROM rule_origins o
+), rule_edits AS (
+ -- A console publication is timed at its locked board cut, not at the
+ -- later INSERT of its underlying source row. Pre-binding named edits may
+ -- use their immutable SYS-03 receipt, but never a bare Actor/AtUS hint.
+ SELECT DISTINCT p.actor,p.changed_us,k.key AS rid,CASE
+   WHEN k.value ? 'SourceAfter' THEN k.value->>'SourceAfter'
+   WHEN split_part(k.key,'-',1) IN ('QUOTE_TEMPLATE','RATING') THEN (
+   SELECT min(r.receipt#>>'{_ruleHistory,sourceAfter}')
+   FROM ops_commands c JOIN ops_receipts r ON (r.entity_id,r.command_id)=(c.entity_id,c.id)
+   WHERE c.entity_id=p.entity_id AND c.actor=p.actor AND c.action='RULE_MANAGE'
+    AND r.receipt#>>'{_ruleHistory,resourceId}'=k.key
+    AND r.receipt#>>'{_ruleHistory,boardAfter}'=p.revision::text
+    AND r.receipt#>>'{audit,resourceId}'=k.key
+    AND r.receipt#>>'{audit,version}'=p.revision::text
+    AND r.receipt#>>'{audit,actor}'=p.actor AND r.receipt->>'status'='APPLIED'
+    AND r.receipt->>'_ruleDigest' ~ '^[a-f0-9]{64}$'
+    AND r.receipt#>>'{audit,effectiveAt}'=to_char(to_timestamp(p.changed_us/1000000.0) AT TIME ZONE 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+   HAVING count(*)=1
+ ) END AS source_revision
+ FROM ops_policy_versions p CROSS JOIN LATERAL
+   jsonb_each(CASE WHEN jsonb_typeof(p.profile->'Changes')='object' THEN p.profile->'Changes' END) k(key,value)
+ WHERE $2::boolean AND p.entity_id=$1 AND NOT p.imported
+   AND k.value->>'Actor'=p.actor AND k.value->'AtUS'=to_jsonb(p.changed_us)
+), rule_times AS (
+ SELECT d.rid,d.head,d.actor,d.at_us,
+   CASE WHEN count(e.rid)=1 THEN min(e.changed_us) ELSE d.at_us END AS applied_us
+ FROM rule_dates d LEFT JOIN rule_edits e ON d.family<>'BOARD'
+   AND e.rid=d.direct_id AND e.actor=d.actor AND e.source_revision=d.revision::text
+   AND e.changed_us>0 AND e.changed_us>=d.prior_us AND e.changed_us<=d.at_us
+ GROUP BY d.rid,d.head,d.actor,d.at_us
+), stop_actions AS NOT MATERIALIZED (
+ -- The current position's control number is the write fence, not the last
+ -- stop transition. Historic controls may lack a shortcut or be incomplete.
+ SELECT a.instrument,a.id,a.actor,a.at_us,a.reason='STOP_RESTORED' AS restored,
+   CASE WHEN a.reason='STOP_RESTORED' AND NOT (a.detail ? 'stop') THEN false
+        WHEN a.reason<>'STOP_RESTORED' AND jsonb_typeof(a.detail->'stop')='boolean'
+         THEN (a.detail->>'stop')::boolean END AS latched,
+   CASE WHEN jsonb_typeof(a.detail->'prior_control')='number'
+         AND pg_input_is_valid(a.detail->>'prior_control','bigint')
+         THEN (a.detail->>'prior_control')::bigint END AS prior_id,
+   a.detail ? 'stop_origin' AS marked,
+   coalesce(a.detail->'stop_origin'='"SELF"'::jsonb,false) AS self_marked,
+   CASE WHEN jsonb_typeof(a.detail->'stop_origin')='number'
+         AND pg_input_is_valid(a.detail->>'stop_origin','bigint')
+         THEN (a.detail->>'stop_origin')::bigint END AS origin_id
+ FROM risk_actions a WHERE a.entity_id=$1 AND a.id>0 AND $2::boolean
+), stop_walk AS (
+ -- Every step is a primary key lookup. New rows link directly to the
+ -- originating transition. Legacy chains have a strict 64-action ceiling.
+ SELECT a.instrument, a.id, a.actor, a.at_us, a.restored, a.latched, a.prior_id, a.marked, a.self_marked, a.origin_id,1 AS depth
+ FROM positions p CROSS JOIN LATERAL (
+   SELECT x.instrument, x.id, x.actor, x.at_us, x.restored, x.latched, x.prior_id, x.marked, x.self_marked, x.origin_id FROM stop_actions x
+   WHERE x.id=p.control_id AND x.instrument=p.instrument AND x.latched=p.stopped
+    AND x.at_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint OFFSET 0
+ ) a WHERE p.entity_id=$1 AND p.control_id>0 AND $2::boolean
+ UNION ALL
+ SELECT a.instrument, a.id, a.actor, a.at_us, a.restored, a.latched, a.prior_id, a.marked, a.self_marked, a.origin_id,w.depth+1 FROM stop_walk w CROSS JOIN LATERAL (
+   SELECT x.instrument, x.id, x.actor, x.at_us, x.restored, x.latched, x.prior_id, x.marked, x.self_marked, x.origin_id FROM stop_actions x
+   WHERE x.id=CASE WHEN w.marked THEN w.origin_id ELSE w.prior_id END
+    AND x.instrument=w.instrument AND x.latched=w.latched AND x.id<w.id AND x.at_us<=w.at_us
+    AND (NOT w.marked OR (x.self_marked AND x.id<=w.prior_id AND EXISTS(
+       SELECT FROM stop_actions b WHERE b.id=w.prior_id AND b.instrument=w.instrument
+        AND b.id<w.id AND b.at_us<=w.at_us AND b.latched=w.latched
+        AND (b.id=x.id OR b.origin_id=x.id)
+    ))) OFFSET 0
+ ) a WHERE w.depth<64 AND NOT w.self_marked AND NOT w.restored
+), stop_origins AS (
+ -- A hint cannot prove a change. Verify the actual predecessor, including
+ -- its exact identity, ordering and opposite state. Initial state is false.
+ SELECT w.instrument,w.actor,w.at_us FROM stop_walk w
+ LEFT JOIN LATERAL (
+   SELECT x.latched FROM stop_actions x
+   WHERE x.id=w.prior_id AND x.instrument=w.instrument AND x.id<w.id AND x.at_us<=w.at_us OFFSET 0
+ ) prior ON true
+ WHERE (w.latched OR w.restored) AND (NOT w.marked OR w.self_marked)
+   AND ((w.prior_id=0 AND w.latched) OR prior.latched<>w.latched)
 )
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
  jsonb_build_object('Entity',$1::text,
@@ -235,28 +470,41 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
   JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(b.entity_id,b.account_key,b.currency)
   WHERE b.entity_id=$1 AND e.kind='BANK' AND b.role='BANK' AND a.category='BANK'
    AND c.active AND v.active AND e.active AND a.registry_active),
- 'Profile',(SELECT ops_policy FROM risk_books WHERE entity_id=$1),
+ -- The rules projection uses independently checked origin rows. Do not
+ -- decode a stale or malformed historical Changes hint into the live DTO.
+ 'Profile',(SELECT CASE WHEN $2::boolean THEN ops_policy-'Changes' ELSE ops_policy END
+              FROM risk_books WHERE entity_id=$1),
  'MaxRevision',(SELECT max(config_revision) FROM positions WHERE entity_id=$1),
  'Running',(SELECT NOT halted FROM execution_controls WHERE entity_id=$1 ORDER BY revision DESC LIMIT 1),
  'ControlActor',(SELECT actor FROM execution_controls WHERE entity_id=$1 ORDER BY revision DESC LIMIT 1),
  'ControlUS',(SELECT changed_us FROM execution_controls WHERE entity_id=$1 ORDER BY revision DESC LIMIT 1),
  'Control',(SELECT max(revision) FROM execution_controls WHERE entity_id=$1),
- 'Resources',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.resource_id) FROM resources r),
+ 'Resources',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.resource_id) FROM resource_rows r),
+ 'RuleStamps',CASE WHEN $2::boolean THEN (
+   SELECT jsonb_object_agg(rid,jsonb_build_object('Head',head,'Actor',actor,'AtUS',applied_us))
+   FROM rule_times WHERE at_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
+ ) END,
  'Fiat',(SELECT jsonb_agg(to_jsonb(f) ORDER BY f.currency) FROM fiat f),
  'Providers',(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM providers p),
  'Quotes',(SELECT jsonb_agg(jsonb_build_object('Party',q.institution_id,'Subject',q.subject_id,'Pair',q.pair,
   'Policy',q.policy_revision,'Product',q.product_revision,'Fiat',q.fiat_revision,'Revision',q.snapshot->'BoardRevision'))
   FROM order_quotes q JOIN quote_usage u USING(quote_id) WHERE q.entity_id=$1 AND q.channel='CUSTOMER'
   AND NOT u.closed AND u.used<q.maximum AND q.expires_us>(extract(epoch FROM statement_timestamp())*1000000)::bigint),
- 'Current',(SELECT payload FROM ops_check_settings WHERE entity_id=$1),
- 'Stops',(SELECT jsonb_agg(jsonb_build_object('Instrument',p.instrument,'Stopped',p.stopped,
+ 'Current',CASE WHEN $3::boolean THEN (SELECT payload FROM pair_settings) END,
+ 'RouteBooks',CASE WHEN $3::boolean THEN (SELECT route_books FROM pair_settings) END,
+ 'Stops',CASE WHEN $2::boolean THEN (SELECT jsonb_agg(jsonb_build_object('Instrument',p.instrument,'Stopped',p.stopped,
     'Revision',p.revision,'Control',p.control_id,'Actor',a.actor,'Changed',a.at_us) ORDER BY p.instrument)
-    FROM positions p LEFT JOIN risk_actions a ON a.id=p.control_id AND a.entity_id=p.entity_id
-    WHERE p.entity_id=$1))::jsonb AS snapshot
+    FROM positions p LEFT JOIN stop_origins a ON a.instrument=p.instrument
+    WHERE p.entity_id=$1)
+    ELSE (SELECT jsonb_agg(jsonb_build_object('Instrument',p.instrument,'Stopped',p.stopped,
+      'Revision',p.revision,'Control',p.control_id) ORDER BY p.instrument)
+      FROM positions p WHERE p.entity_id=$1) END)::jsonb AS snapshot
 `
 
 type PolicyBoardFrameParams struct {
 	Entity        string
+	RuleStamps    bool
+	PairDepth     bool
 	VenueActivity bool
 }
 
@@ -266,7 +514,12 @@ type PolicyBoardFrameRow struct {
 }
 
 func (q *Queries) PolicyBoardFrame(ctx context.Context, arg PolicyBoardFrameParams) (PolicyBoardFrameRow, error) {
-	row := q.db.QueryRow(ctx, policyBoardFrame, arg.Entity, arg.VenueActivity)
+	row := q.db.QueryRow(ctx, policyBoardFrame,
+		arg.Entity,
+		arg.RuleStamps,
+		arg.PairDepth,
+		arg.VenueActivity,
+	)
 	var i PolicyBoardFrameRow
 	err := row.Scan(&i.AtUs, &i.Snapshot)
 	return i, err
