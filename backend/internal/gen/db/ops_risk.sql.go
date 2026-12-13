@@ -88,6 +88,33 @@ WITH
      CASE WHEN unknown OR stopped OR route_blocked OR (detail->>'alarm')::boolean THEN reason END AS "Warning",
      control_id AS "ControlID",evaluated IS DISTINCT FROM revision AS "Stale"
    FROM current_risk
+ ), latest_policies AS (
+   -- Only the operations view needs alarm thresholds. Fetch the keys of
+   -- current revisions in reverse primary-key order, without sorting past
+   -- policy payloads or loading clients' rules for a dealer's snapshot.
+   SELECT DISTINCT ON (institution_id,subject_id,pair)
+     institution_id,subject_id,pair,revision
+   FROM trading_policies
+   WHERE $2::boolean AND entity_id=$1
+   ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision DESC
+ ), dollar_limits AS (
+   -- Same policy scope and enablement as a fiat quote. Look up the latest
+   -- version before testing its flag, so a disabled product cannot reappear.
+   -- Only the distinct limit pairs are needed, never the customer identity.
+   SELECT DISTINCT p.definition->>'LongUSD' AS "LongUSD",p.definition->>'ShortUSD' AS "ShortUSD"
+   FROM latest_policies k
+   JOIN trading_policies p ON p.entity_id=$1
+     AND (p.institution_id,p.subject_id,p.pair,p.revision)=(k.institution_id,k.subject_id,k.pair,k.revision)
+   JOIN LATERAL (
+     SELECT v.enabled FROM fiat_versions v
+     WHERE v.entity_id=$1 AND v.currency=split_part(p.pair,'/',2)
+     ORDER BY v.revision DESC LIMIT 1
+   ) f ON f.enabled
+   JOIN LATERAL (
+     SELECT i.definition FROM instrument_versions i
+     WHERE i.entity_id=$1 AND i.institution_id=p.institution_id AND i.pair=p.pair
+     ORDER BY i.revision DESC LIMIT 1
+   ) i ON i.definition->>'Enabled'='true'
  ), posted AS (
    -- Same signed scope as currency_exposures.net. Group once so an absent
    -- source stays NULL and the display-only margin sign cannot affect net.
@@ -110,12 +137,18 @@ WITH
  )
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,
  jsonb_build_object('Asset','USD',
+   'USDLimits',coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM dollar_limits l),'[]'::jsonb),
    'Exposure',(SELECT CASE WHEN count(rate)=count(*) THEN trim_scale(round(sum(abs(net)*rate),18))::text END FROM current_risk),
    'Limit',(SELECT CASE WHEN count(gross_limit)=count(*) THEN trim_scale(min(gross_limit))::text END FROM current_risk))::jsonb AS summary,
  coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY pair) FROM projection p),'[]'::jsonb)::jsonb AS instruments,
  coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances
 FROM moment m CROSS JOIN active c
 `
+
+type RiskFrameParams struct {
+	Entity          string
+	IncludeWarnings bool
+}
 
 type RiskFrameRow struct {
 	CapturedUs  int64
@@ -126,8 +159,8 @@ type RiskFrameRow struct {
 	Balances    []byte
 }
 
-func (q *Queries) RiskFrame(ctx context.Context, entity string) (RiskFrameRow, error) {
-	row := q.db.QueryRow(ctx, riskFrame, entity)
+func (q *Queries) RiskFrame(ctx context.Context, arg RiskFrameParams) (RiskFrameRow, error) {
+	row := q.db.QueryRow(ctx, riskFrame, arg.Entity, arg.IncludeWarnings)
 	var i RiskFrameRow
 	err := row.Scan(
 		&i.CapturedUs,

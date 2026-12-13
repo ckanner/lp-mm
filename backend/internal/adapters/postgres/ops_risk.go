@@ -7,7 +7,10 @@ import (
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
 const opsViewTTL = 3 * time.Second
@@ -26,7 +29,7 @@ func (f *Facts) TraderRisk(ctx context.Context, s ops.Operator) (ops.Risk, error
 	if s.Role != "dealer" || !catalog.ValidSubject(s.Entity) || !catalog.ValidSubject(s.Actor) || s.Revision <= 0 || !s.Has("RISK_READ") {
 		return ops.Risk{}, &ops.Failure{Code: "FORBIDDEN"}
 	}
-	r, e := f.readRiskFrame(ctx, s.Entity)
+	r, e := f.readRiskFrame(ctx, s.Entity, false)
 	return r.Platform(), e
 }
 
@@ -37,18 +40,78 @@ type framePosition struct {
 	Warning                                      string
 }
 
-func (f *Facts) readRiskFrame(ctx context.Context, entity string) (ops.Risk, error) {
-	row, e := f.q.RiskFrame(ctx, entity)
+type frameLimits struct {
+	LongUSD, ShortUSD string
+}
+
+type frameSummary struct {
+	ops.Aggregate
+	USDLimits []frameLimits
+}
+
+// Use the posted net in the same statement snapshot as the limits. Do not
+// conflate gross portfolio value or the display-only sign of margin with USD
+// exposure. One warning per side keeps the frame independent of client count.
+func dollarWarnings(r *ops.Risk, limits []frameLimits) {
+	if len(limits) == 0 {
+		return
+	}
+	warn := func(code, text string) {
+		r.Alerts = append(r.Alerts, ops.Alert{ID: "USD-" + code, Source: "美元净敞口", Text: text, Since: r.AsOf, ObservedOnly: true, Reference: "USD_" + code})
+	}
+	var net amount.Decimal // No posted USD accounts has the same meaning as CurrentUSD.
+	for _, b := range r.Balances {
+		if b.Asset == "USD" {
+			if b.Net == nil {
+				warn("NET", "美元净额超出可表示范围。请核对逐币账本，暂停依赖此读数。")
+				return
+			}
+			var err error
+			net, err = amount.ParseSigned(*b.Net, amount.MaxScale)
+			if err != nil {
+				warn("NET", "美元净额不可用。请核对逐币账本，暂停依赖此读数。")
+				return
+			}
+		}
+	}
+	var hit, invalid bool
+	for _, p := range limits {
+		long, longErr := amount.ParsePositive(p.LongUSD, amount.MaxScale)
+		short, shortErr := amount.ParsePositive(p.ShortUSD, amount.MaxScale)
+		_, alarm, err := risk.USDGate(net, amount.Decimal{}, long, short)
+		if longErr != nil || shortErr != nil || err != nil {
+			invalid = true
+			continue
+		}
+		hit = hit || alarm
+	}
+	if invalid {
+		warn("RULES", "有法币报价规则缺少有效的美元上限。请核对多头和空头配置。")
+	}
+	if hit {
+		if net.Sign() > 0 {
+			warn("LONG", "美元净多头 "+net.String()+" USD 已达到至少一条法币报价规则的上限。相应规则暂停增加多头，减仓仍须通过其余检查。")
+		} else {
+			warn("SHORT", "美元净空头 "+net.Abs().String()+" USD 已达到至少一条法币报价规则的上限。相应规则暂停增加空头，减仓仍须通过其余检查。")
+		}
+	}
+}
+
+func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarnings bool) (ops.Risk, error) {
+	row, e := f.q.RiskFrame(ctx, db.RiskFrameParams{Entity: entity, IncludeWarnings: includeWarnings})
 	if e != nil {
 		return ops.Risk{}, e
 	}
 	r := ops.Risk{Revision: opNumber(row.CapturedUs), ServerTime: opStamp(row.ServerUs), AsOf: opStamp(row.CapturedUs), Halted: row.Halted,
 		Source: "LEDGER", Positions: []ops.Position{}, Alerts: []ops.Alert{}, Differences: []ops.Difference{}}
 	var instruments []framePosition
-	if json.Unmarshal(row.Summary, &r.Aggregate) != nil || json.Unmarshal(row.Instruments, &instruments) != nil || instruments == nil ||
+	var summary frameSummary
+	if json.Unmarshal(row.Summary, &summary) != nil || json.Unmarshal(row.Instruments, &instruments) != nil || instruments == nil ||
 		json.Unmarshal(row.Balances, &r.Balances) != nil || r.Balances == nil || row.CapturedUs <= 0 || row.ServerUs < row.CapturedUs {
 		return ops.Risk{}, ErrInvalid
 	}
+	r.Aggregate = summary.Aggregate
+	dollarWarnings(&r, summary.USDLimits)
 	// The timestamp of collection cannot renew an old valuation. An
 	// unpriced or stale position makes this view non-actionable.
 	expiry := row.CapturedUs + opsViewTTL.Microseconds()

@@ -346,6 +346,10 @@
           "id": {
             "type": "string"
           },
+          "observedOnly": {
+            "description": "为 true 时 since 必须等于本次风险快照 asOf，仅记录观察时点，不能推断告警起点或通知送达。",
+            "type": "boolean"
+          },
           "reference": {
             "type": "string"
           },

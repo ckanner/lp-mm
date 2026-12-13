@@ -307,6 +307,15 @@ def trace_paging():
            "traceSnapshot(s, q.ID, t)", "TestTraceScope")
 
 
+def dollar_warnings():
+    detect('internal/adapters/postgres', 'ops_risk.go', 'b.Asset == "USD"', 'b.Asset == "USDT"', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'hit = hit || alarm', 'hit = alarm', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'if invalid {', 'if invalid && !hit {', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'net.Abs().String()', 'net.String()', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'ObservedOnly: true', 'ObservedOnly: false', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'warn("NET", "美元净额超出可表示范围。请核对逐币账本，暂停依赖此读数。")', '', 'TestDollarWarnings')
+
+
 def deposit_details():
     detect('internal/adapters/postgres', 'ops_settlement.go', 'string(row.Lots)', '""', 'TestOpsDepositPages')
     pg = "internal/adapters/postgres"
@@ -326,6 +335,7 @@ def deposit_opening():
 
 
 if __name__ == "__main__":
+    dollar_warnings()
     deposit_details()
     deposit_opening()
     trace_reference()

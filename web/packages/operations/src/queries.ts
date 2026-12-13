@@ -8,6 +8,7 @@ export type Alert = Readonly<{
   source: string;
   text: string;
   since: string;
+  observedOnly?: boolean | undefined;
   reference: string;
 }>;
 export type RiskReport = RiskSnapshot &
@@ -121,8 +122,14 @@ export class NoReadAccess extends Error {}
 export class Ambiguous extends Error {}
 export class TraceChanged extends Error {}
 
+// Poll after the previous read finishes. A stale valuation can have
+// zero remaining lifetime, which is never a request to retry immediately.
+const refreshMs = 2_000;
+const maxBackoffMs = 30_000;
+
 export function useSnapshot<T extends Timestamped>(
   read: (signal: AbortSignal) => Promise<T | undefined>,
+  autoRefresh = false,
 ) {
   const [data, show] = useState<{ snapshot: T; clock: Clock }>();
   const [issue, report] = useState("");
@@ -131,50 +138,84 @@ export function useSnapshot<T extends Timestamped>(
   const version = useRef(0n);
   const asOf = useRef("");
   const seconds = useCountdown(data?.clock);
-  const refresh = useCallback(async () => {
+  const timer = useRef<number | undefined>(undefined);
+  const delay = useRef(refreshMs);
+  const denied = useRef(false);
+  const cancel = useCallback(() => {
+    window.clearTimeout(timer.current);
     active.current?.abort();
-    const request = new AbortController();
-    active.current = request;
-    const sent = clockStart();
-    setLoading(true);
-    try {
-      const snapshot = await read(request.signal);
-      if (request.signal.aborted) return;
-      if (!snapshot) {
-        show(undefined);
-        report("未找到匹配的授权记录，请核对编号。");
-      } else if (
-        BigInt(snapshot.revision) <= version.current ||
-        snapshot.asOf < asOf.current ||
-        snapshot.asOf > snapshot.serverTime
-      ) {
-        report("返回版本未更新，已保留最后可信记录。");
-      } else {
-        version.current = BigInt(snapshot.revision);
-        asOf.current = snapshot.asOf;
-        show({ snapshot, clock: calibrate(sent, snapshot) });
-        report("");
+  }, []);
+  const refresh = useCallback(
+    async function run(background = false) {
+      if (autoRefresh && document.hidden) return;
+      cancel();
+      const request = new AbortController();
+      active.current = request;
+      const sent = clockStart();
+      if (!background) setLoading(true);
+      let accepted = false;
+      try {
+        const snapshot = await read(request.signal);
+        if (request.signal.aborted) return;
+        if (!snapshot) {
+          show(undefined);
+          report("未找到匹配的授权记录，请核对编号。");
+        } else if (
+          BigInt(snapshot.revision) <= version.current ||
+          snapshot.asOf < asOf.current ||
+          snapshot.asOf > snapshot.serverTime
+        ) {
+          report("返回版本未更新，已保留最后可信记录。");
+        } else {
+          version.current = BigInt(snapshot.revision);
+          asOf.current = snapshot.asOf;
+          show({ snapshot, clock: calibrate(sent, snapshot) });
+          accepted = true;
+          denied.current = false;
+          report("");
+        }
+      } catch (error) {
+        if (request.signal.aborted) return;
+        if (error instanceof NoReadAccess) {
+          denied.current = true;
+          show(undefined);
+          report("查阅权限已失效，已清除上次记录。");
+        } else if (error instanceof Ambiguous) {
+          show(undefined);
+          report("此编号关联多笔订单，请改用完整订单号。");
+        } else if (error instanceof TraceChanged) {
+          show(undefined);
+          report("追溯资料已变化，请按原编号刷新链路。");
+        } else {
+          report("读取失败，请稍后刷新。");
+        }
       }
-    } catch (error) {
-      if (request.signal.aborted) return;
-      if (error instanceof NoReadAccess) {
-        show(undefined);
-        report("查阅权限已失效，已清除上次记录。");
-      } else if (error instanceof Ambiguous) {
-        show(undefined);
-        report("此编号关联多笔订单，请改用完整订单号。");
-      } else if (error instanceof TraceChanged) {
-        show(undefined);
-        report("追溯资料已变化，请按原编号刷新链路。");
-      } else {
-        report("读取失败，请稍后刷新。");
+      active.current = null;
+      setLoading(false);
+      if (autoRefresh && !denied.current) {
+        delay.current = accepted ? refreshMs : Math.min(delay.current * 2, maxBackoffMs);
+        timer.current = window.setTimeout(() => run(true), delay.current);
       }
-    }
-    setLoading(false);
-  }, [read]);
+    },
+    [autoRefresh, cancel, read],
+  );
   useEffect(() => {
+    function visibility() {
+      if (document.hidden) cancel();
+      else if (!denied.current) refresh();
+    }
+    if (autoRefresh) document.addEventListener("visibilitychange", visibility);
     refresh();
-    return () => active.current?.abort();
-  }, [refresh]);
-  return { refresh, snapshot: data?.snapshot, issue, loading, stale: !!issue || !isLive(seconds) };
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      cancel();
+    };
+  }, [autoRefresh, cancel, refresh]);
+  return {
+    refresh: () => refresh(),
+    snapshot: data?.snapshot,
+    issue,
+    loading,
+    stale: !!issue || !isLive(seconds) || (autoRefresh && loading),
+  };
 }

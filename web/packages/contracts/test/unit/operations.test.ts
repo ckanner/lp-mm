@@ -117,3 +117,31 @@ test("运营按币种净头寸保留负值、显式零和未知，缺少字段�
   }
   expect(() => read([valid, { ...valid, net: "0" }])).toThrow();
 });
+
+test("告警可省略观察标记，明确仅观察时必须与本次风险快照同一时点", () => {
+  const risk = examples.risk;
+  const alert = {
+    id: "USD-LONG",
+    source: "美元净敞口",
+    text: "美元净多头 100 USD 已达上限",
+    since: risk.asOf,
+    reference: "USD_LONG",
+    observedOnly: true,
+  };
+  const decode = (row: object) => wire.risk({ ...risk, alerts: [...risk.alerts, row] }).alerts;
+  const legacy = {
+    id: "AL-1",
+    source: "EUR/USD",
+    text: "待核实",
+    since: "2026-12-12T12:59:00.000Z",
+    reference: "H-7016",
+  };
+  expect(decode(legacy)).toEqual([...risk.alerts, legacy]);
+  expect(decode({ ...legacy, observedOnly: false }).at(-1)?.observedOnly).toBe(false);
+  expect(decode(alert).at(-1)).toEqual(alert);
+  for (const observedOnly of ["false", "true", 0, 1, null, [], {}])
+    expect(() => decode({ ...alert, observedOnly })).toThrow();
+  for (const since of [undefined, null, "not-a-time", legacy.since, risk.expiresAt])
+    expect(() => decode({ ...alert, since })).toThrow();
+  expect(() => decode({ ...alert, policyId: "R-8" })).toThrow();
+});

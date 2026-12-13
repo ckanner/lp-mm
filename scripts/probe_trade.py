@@ -12,6 +12,19 @@ from threading import Event
 
 
 CASES = [
+    # L07 风险快照、后台轮询与独立停发
+    ('packages/contracts/src/operations.ts', 'observedOnly: optional(boolean)', 'observedOnly: boolean', 'packages/contracts/test/unit/operations.test.ts', '告警可省略观察标记'),
+    ('packages/contracts/src/operations.ts', 'row.since === report.asOf', 'true', 'packages/contracts/test/unit/operations.test.ts', '告警可省略观察标记'),
+    ('packages/operations/src/Supervision.tsx', 'alert.observedOnly ? "本次快照" : "始于"', '"始于"', 'apps/ops/test/unit/positionTrace.test.tsx', '美元告警只标本次快照'),
+    ('packages/operations/src/Supervision.tsx', '!alert.observedOnly &&', 'true &&', 'apps/ops/test/unit/positionTrace.test.tsx', '美元告警只标本次快照'),
+    ('apps/ops/src/live/Workbench.tsx', '          autoRefresh\n', '', 'apps/ops/test/unit/riskPolling.test.tsx', '风险轮询从上次完成后计时'),
+    ('packages/operations/src/queries.ts', 'window.clearTimeout(timer.current);', '', 'apps/ops/test/unit/riskPolling.test.tsx', '手动刷新取消原定的轮询'),
+    ('packages/operations/src/queries.ts', 'Math.min(delay.current * 2, maxBackoffMs)', 'delay.current * 2', 'apps/ops/test/unit/riskPolling.test.tsx', '风险轮询在失败和倒退后有界退避'),
+    ('packages/operations/src/queries.ts', 'if (autoRefresh && !denied.current) {', 'if (autoRefresh) {', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
+    ('packages/operations/src/queries.ts', 'if (document.hidden) cancel();', 'if (document.hidden) return;', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
+    ('apps/platform/src/live/dealerApi.ts', 'const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'await access.request("/trader/halt", { body });\n    const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (!document.hidden) read();', '', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
     # BG09 本金、抵付、历史来源与多笔保证金
     ('packages/contracts/src/operations.ts', '(row.withdrawal === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
     ('packages/contracts/src/operations.ts', '(row.offset === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),

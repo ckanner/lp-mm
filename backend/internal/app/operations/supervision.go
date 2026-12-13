@@ -48,11 +48,12 @@ type Balance struct {
 	Margin *string `json:"margin"`
 }
 type Alert struct {
-	ID        string `json:"id"`
-	Source    string `json:"source"`
-	Text      string `json:"text"`
-	Since     string `json:"since"`
-	Reference string `json:"reference"`
+	ObservedOnly bool   `json:"observedOnly,omitempty"`
+	ID           string `json:"id"`
+	Source       string `json:"source"`
+	Text         string `json:"text"`
+	Since        string `json:"since"`
+	Reference    string `json:"reference"`
 }
 type Difference struct {
 	Asset      string  `json:"asset"`

@@ -61,6 +61,7 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
     case "watch":
       return (
         <Supervision
+          autoRefresh
           gateway={gateway}
           visit={(_section, target) => desk.open("trace", target)}
           canTraceExternal={

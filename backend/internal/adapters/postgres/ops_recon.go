@@ -137,7 +137,7 @@ func (f *Facts) opFollow(ctx context.Context, s ops.Operator, x ops.Followup) (o
 	return opResult{global: true, Receipt: ops.Receipt{Finding: &line, Audit: &a}}, nil
 }
 func (f *Facts) opRisk(ctx context.Context, s ops.Operator) (ops.Risk, error) {
-	r, e := f.readRiskFrame(ctx, s.Entity)
+	r, e := f.readRiskFrame(ctx, s.Entity, true)
 	if e != nil || !s.Has("RECON_READ") {
 		return r, e
 	}
