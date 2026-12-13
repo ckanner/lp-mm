@@ -19,6 +19,7 @@ import {
   type View,
 } from "./navigation";
 import { PendingWrite } from "./Remote";
+import { Archive } from "./ReviewDetails";
 import { Workbench } from "./Workbench";
 import "@lpmm/operations/cash.css";
 import { type Command, canInspect, type Outcome, transactions } from "./transactions";
@@ -70,7 +71,8 @@ export default function Operations({ access }: { access: Access }) {
   );
 }
 function Workspace({ access }: { access: Access }) {
-  const service = useMemo(() => transactions(access), [access]);
+  const [loading, progress] = useState("");
+  const service = useMemo(() => transactions(access, "operations", "0", progress), [access]);
   const routes = useMemo(() => menu(access), [access]);
   const { calendar, reload } = useCalendar(access, !!routes.length);
   const [selection, select] = useState<View>();
@@ -96,10 +98,11 @@ function Workspace({ access }: { access: Access }) {
     const opened = document.hidden ? -1 : privacy.current;
     const controller = new AbortController();
     request.current = controller;
+    progress("");
     report(true);
     try {
       const outcome = await (command
-        ? service.submit(command, operationId)
+        ? service.submit(command, operationId, controller.signal)
         : service.inspect(controller.signal));
       if (controller.signal.aborted) return;
       if (outcome.kind === "saved" && outcome.disclosure && privacy.current !== opened) {
@@ -124,14 +127,31 @@ function Workspace({ access }: { access: Access }) {
     } catch {
       update("damaged");
     } finally {
-      request.current = null;
-      report(false);
+      if (request.current === controller) {
+        request.current = null;
+        report(false);
+      }
     }
   }
   if (busy)
     return (
       <main className="ops-width ops-main">
-        <p role="status">正在核查操作回执…</p>
+        <p role="status">正在核查操作回执…{loading}</p>
+        {loading && (
+          <button
+            className="ops-secondary"
+            type="button"
+            onClick={() => {
+              request.current?.abort();
+              request.current = null;
+              update(restore(service));
+              select(undefined);
+              report(false);
+            }}
+          >
+            停止续读，保留原号
+          </button>
+        )}
       </main>
     );
   if (result === "damaged")
@@ -242,6 +262,7 @@ function Workspace({ access }: { access: Access }) {
         ) : (
           active && (
             <BusinessTime value={calendar.clock}>
+              {result && !pending && result.review && <Archive receipt={result.review} />}
               <PendingWrite value={pending}>
                 <Page
                   access={access}

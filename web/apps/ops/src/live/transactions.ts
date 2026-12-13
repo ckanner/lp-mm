@@ -39,6 +39,13 @@ import {
   registration,
   verifyRegistration,
 } from "./registry";
+import {
+  checkDelivery,
+  type Progress,
+  ReviewReadIssue,
+  type ReviewReceipt,
+  reviewReader,
+} from "./reviewPages";
 
 type Input<T extends wire.Decoder<unknown>> = Omit<ReturnType<T>, "operationId">;
 export type StaffMember = ReturnType<typeof wire.staffMember>;
@@ -77,6 +84,7 @@ export type Outcome =
       resource?: string;
       pin?: Pin;
       download?: Download;
+      review?: ReviewReceipt;
     };
 
 export function authorized(access: Access, grant: string) {
@@ -368,7 +376,7 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
             result.current.preview === null &&
             BigInt(result.current.revision) > BigInt(command.input.expectedVersion),
         );
-      return result;
+      return { ...result, archive: result };
     }
     case "settlement":
       return verifiedAllocation(body, command?.kind === "allocate" ? command : undefined);
@@ -447,14 +455,18 @@ export function transactions(
   access: Access,
   scope: "controls" | "operations" = "operations",
   minimum = "0",
+  progress?: Progress,
 ) {
   const record = pending(access.profile, scope);
   async function attempt(
     pointer: Pointer,
     request: () => Promise<Reply>,
-    command?: Command,
+    command: Command | undefined,
+    signal: AbortSignal,
   ): Promise<Outcome> {
     try {
+      const reviews =
+        pointer.page === "review" ? reviewReader(access, signal, progress) : undefined;
       const reply = await request();
       let result: Outcome;
       if (reply.status === 200) {
@@ -469,6 +481,10 @@ export function transactions(
           receipt.status === "EXECUTION_MISMATCH"
             ? { kind: "rejected", pointer, message: "已记录核查冲突，保留占用。请继续核实原外单。" }
             : { kind: "saved", pointer, message: `已核实操作回执。版本 ${receipt.revision}` };
+        if ("archive" in receipt) {
+          wire.requireShape(reviews !== undefined);
+          result.review = await reviews.archive(receipt.archive);
+        }
         if ("settlementNote" in receipt) {
           result.resource = receipt.audit.resourceId;
           if (receipt.settlementNote) result.message += `。${receipt.settlementNote}`;
@@ -526,6 +542,17 @@ export function transactions(
           result.payment = approved(command.payment, result.disclosure);
       } else {
         const issue = wire.read(wire.issue, reply.body);
+        if (reviews) checkDelivery(reply.status, issue.code, !command);
+        if (
+          pointer.page === "review" &&
+          reply.status === 409 &&
+          issue.code === "EXECUTION_MISMATCH"
+        )
+          return {
+            kind: "unknown",
+            pointer,
+            note: "外单回报冲突，保留原占用。请查询原操作核对隔离回执。",
+          };
         if (reply.status === 422 && issue.code === "MOVEMENT_REQUIRED")
           return {
             kind: "unknown",
@@ -550,9 +577,12 @@ export function transactions(
           return { kind: "unknown", pointer };
         result = { kind: "rejected", pointer, message };
       }
+      if (reviews) signal.throwIfAborted();
       record.release(pointer.operationId);
       return result;
-    } catch {
+    } catch (issue) {
+      if (issue instanceof ReviewReadIssue)
+        return { kind: "unknown", pointer, note: issue.message };
       // A failed response, a missing record, or a wrong identity never proves
       // that a write failed. Preserve the original lookup key across reloads.
       return { kind: "unknown", pointer };
@@ -560,7 +590,11 @@ export function transactions(
   }
   return {
     current: record.read,
-    submit(command: Command, operationId: string = crypto.randomUUID()) {
+    submit(
+      command: Command,
+      operationId: string = crypto.randomUUID(),
+      signal = new AbortController().signal,
+    ) {
       const { path, body, page, read, grant } = prepare(operationId, command, access);
       if (
         !writable(access, read, grant) ||
@@ -574,14 +608,17 @@ export function transactions(
       )
         throw new Error("缺少操作授权");
       record.reserve(operationId, page);
-      return attempt({ operationId, page }, () => access.request(path, { body }), command);
+      return attempt({ operationId, page }, () => access.request(path, { body }), command, signal);
     },
     inspect(signal: AbortSignal) {
       const pointer = record.read();
       if (!pointer) throw new Error("待查记录不存在");
       if (!canInspect(access, pointer)) throw new Error("原操作授权已失效");
-      return attempt(pointer, () =>
-        access.request(`/operations/${pointer.operationId}`, { signal }),
+      return attempt(
+        pointer,
+        () => access.request(`/operations/${pointer.operationId}`, { signal }),
+        undefined,
+        signal,
       );
     },
   };

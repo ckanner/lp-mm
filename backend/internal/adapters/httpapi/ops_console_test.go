@@ -185,6 +185,18 @@ func TestOpsListener(t *testing.T) {
 	if in.Query.ReferenceType != "CLIENT_ORDER" || in.Query.Reference != "X" || in.Query.Party != "alpha" || in.Query.LedgerKey != "a" || in.Query.Limit != 200 {
 		t.Fatal(in)
 	}
+	for _, x := range []struct{ path, resource, prefix string }{
+		{"/ops/v1/external-orders/H-11/review", "review", "L."},
+		{"/ops/v1/operations/op", "operations", "R."},
+	} {
+		cursor := x.prefix + "F1.50." + strings.Repeat("a", 64)
+		call("GET", x.path+"?cursor="+cursor, "", 200)
+		if in.Query.Resource != x.resource || in.Query.Cursor != cursor {
+			t.Fatal("review cursor was not passed to the selected route")
+		}
+		call("GET", x.path+"?cursor=x&cursor=y", "", 400)
+		call("GET", x.path+"?limit=2", "", 400)
+	}
 	linkToken := "L.50." + strings.Repeat("a", 64)
 	call("GET", "/ops/v1/journals/J-CASH-2?cursor="+linkToken, "", 200)
 	if in.Query.Resource != "journal" || in.Query.ID != "J-CASH-2" || in.Query.Cursor != linkToken {

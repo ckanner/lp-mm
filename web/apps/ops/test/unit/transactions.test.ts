@@ -271,7 +271,12 @@ test("本次外单回执须关联场所原号、递增外单版及同版状态�
     [
       {
         ...sample.reviewed.current,
-        preview: sample.reviewCase.preview,
+        // Valid cumulative evidence with both trades already posted still
+        // cannot appear as a pending proof on a fresh write receipt.
+        preview: {
+          ...sample.reviewCase.preview,
+          fills: sample.reviewCase.preview.fills.map((f) => ({ ...f, comparison: "SAME" })),
+        },
         proof: "P",
         checkedAt: sample.reviewCase.checkedAt,
       },
