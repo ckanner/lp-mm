@@ -48,12 +48,21 @@ test("价格与交收页面按各自编号打开正确订单。锚定段没有�
   await user.click(button("价格梯"));
   await user.click(button("查看关联订单 O-2088"));
   present("客户订单 O-2088");
+  expect(screen.getByRole("searchbox", { name: /订单、交易腿/ })).not.toHaveAccessibleDescription(
+    /仅按外单号/,
+  );
   present("H-7016");
   present("E-418");
   present("J-8204");
   await user.click(button("返回敞口"));
   present("-2.80 USDT");
   present("外单 H-7016");
+  await user.click(button("查看外单 H-7016"));
+  present("关联编号 H-7016");
+  expect(screen.getByRole("searchbox", { name: /订单、交易腿/ })).toHaveAccessibleDescription(
+    /仅按外单号/,
+  );
+  await user.click(button("返回敞口"));
   await user.click(button("穿透 H-7016"));
   present("关联编号 H-7016");
   present("客户订单 O-2088");

@@ -8,17 +8,27 @@ import "./queries.css";
 export function Supervision({
   gateway,
   visit,
+  canTraceExternal = false,
   showDifferences = true,
   openBatch,
 }: {
   gateway: QueryGateway;
   visit: PanelContext["visit"];
+  canTraceExternal?: boolean;
   showDifferences?: boolean;
   openBatch?: (id: string) => void;
 }) {
   const { at } = useBusinessTime();
   const { refresh, snapshot, issue, loading, stale } = useSnapshot(gateway.risk);
   const summary = snapshot?.differenceSummary;
+  function traceLink(id: string, label: string) {
+    if (!canTraceExternal || !/^H-[1-9]\d{0,18}$/.test(id)) return null;
+    return (
+      <button type="button" className="ops-secondary" onClick={() => visit("positions", id)}>
+        {label} {id}
+      </button>
+    );
+  }
   // Several independent checks can have identical projections. Use the
   // occurrence within the same result, never just the asset and venue.
   const duplicates = new Map<string, number>();
@@ -55,18 +65,17 @@ export function Supervision({
                 {/^R-[0-9]+$/.test(alert.reference) ? (
                   <p>请核对风险规则 {alert.reference} 和当前持仓</p>
                 ) : (
-                  <button
-                    type="button"
-                    className="ops-secondary"
-                    onClick={() => visit("positions", alert.reference)}
-                  >
-                    穿透 {alert.reference}
-                  </button>
+                  (traceLink(alert.reference, "穿透") ?? <p>关联编号 {alert.reference}</p>)
                 )}
               </div>
             ))}
           </section>
-          <Exposure snapshot={snapshot} stale={stale} blocked={snapshot.halted} />
+          <Exposure
+            snapshot={snapshot}
+            stale={stale}
+            blocked={snapshot.halted}
+            orderLink={(id) => traceLink(id, "查看外单")}
+          />
           {showDifferences && (
             <section className="ops-differences">
               <h2>对账差异</h2>

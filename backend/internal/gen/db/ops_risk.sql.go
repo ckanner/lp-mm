@@ -14,20 +14,47 @@ WITH
  moment AS (SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS now_us),
  active AS (SELECT coalesce((SELECT c.halted FROM execution_controls c WHERE c.entity_id=$1::text
     ORDER BY c.revision DESC LIMIT 1),true) AS halted),
- open_orders AS (
-   SELECT h.instrument,
-     sum(h.pending) AS held, min(h.side) AS direction,count(DISTINCT h.side) AS sides,
-     min(coalesce((extract(epoch FROM o.sending_at)*1000000)::bigint,p.planned_us)) AS since_us,
-     min(o.id) AS order_id,bool_or(coalesce(o.state='SENDING',false) OR coalesce(last_report.review,false)) AS unknown
+ -- The pending view represents all orders without a spot plan with plan_id=0.
+ -- Preserve the primary key on that branch instead of matching an order
+ -- by symbol or adding its in-flight amount a second time.
+ reservations AS (
+   SELECT h.instrument,h.pending,h.side,
+     coalesce((extract(epoch FROM o.sending_at)*1000000)::bigint,p.planned_us) AS since_us,
+     o.id AS order_id,coalesce(o.state='SENDING',false) OR coalesce(last_report.review,false) AS unknown,
+     NULL::bigint AS fx_alert_us
    FROM pending_hedges h
    LEFT JOIN hedge_plans p ON p.entity_id=h.entity_id AND p.id=h.plan_id
    LEFT JOIN venue_orders o ON o.entity_id=h.entity_id AND o.plan_id=h.plan_id
    LEFT JOIN LATERAL (SELECT r.review FROM hedge_reports r WHERE r.entity_id=h.entity_id AND r.order_id=o.id ORDER BY r.id DESC LIMIT 1) last_report ON true
-   WHERE h.entity_id=$1 GROUP BY h.instrument
+   WHERE h.entity_id=$1 AND h.plan_id<>0
+   UNION ALL
+   SELECT o.pair,o.in_flight,o.side,(extract(epoch FROM o.sending_at)*1000000)::bigint,
+     d.order_id,false,
+     -- The current cause has its own clock. A sequence gap can open
+     -- after an acknowledged order has already traded for some time.
+     CASE WHEN o.fx_reference IS NULL THEN NULL
+       WHEN f.review THEN (SELECT (extract(epoch FROM r.recorded_at)*1000000)::bigint
+         FROM fx_trade_received r WHERE r.head_id=f.id AND r.outcome='CONFLICT' ORDER BY r.id LIMIT 1)
+       WHEN f.logon_seq=0 THEN (SELECT s.sent_us FROM fx_trade_sent s
+         WHERE s.head_id=f.id AND s.generation=f.generation AND s.kind='A' ORDER BY s.seq DESC LIMIT 1)
+       WHEN f.next_in<=f.logon_seq THEN (SELECT (extract(epoch FROM r.recorded_at)*1000000)::bigint
+         FROM fx_trade_received r WHERE r.head_id=f.id AND r.generation=f.generation AND r.outcome='LOGON' AND r.seq=f.logon_seq)
+       WHEN NOT EXISTS (SELECT FROM fx_trade_received r WHERE r.head_id=d.head_id AND r.order_id=o.id AND r.outcome IN ('APPLIED','STATUS'))
+         THEN (extract(epoch FROM o.sending_at)*1000000)::bigint
+     END
+   FROM venue_orders o
+   LEFT JOIN fx_dispatches d ON d.entity_id=o.entity_id AND d.order_id=o.id
+   LEFT JOIN fx_trade_heads f ON f.entity_id=d.entity_id AND f.id=d.head_id
+   WHERE o.entity_id=$1 AND o.plan_id IS NULL AND o.in_flight>0
+ ), open_orders AS (
+   SELECT instrument,sum(pending) AS held,min(side) AS direction,count(DISTINCT side) AS sides,
+     min(since_us) AS since_us,CASE WHEN count(*)=1 THEN min(order_id) END AS order_id,
+     bool_or(unknown) AS unknown,min(fx_alert_us) AS fx_alert_us
+   FROM reservations GROUP BY instrument
  ), current_risk AS (
   SELECT p.instrument,p.revision,p.net,p.average,p.open_cost,p.realized,p.stopped,p.route_blocked,p.control_id,
     p.reason,a.at_us,a.detail,a.revision AS evaluated,
-    coalesce(o.held,0) AS held,o.direction,o.order_id,coalesce(o.unknown OR o.sides>1,false) AS unknown,
+    coalesce(o.held,0) AS held,o.direction,o.order_id,o.fx_alert_us,coalesce(o.unknown OR o.sides>1,false) AS unknown,
     coalesce(o.since_us,lot_clock.first_opened,a.at_us) AS since_us,
     lot_clock.lot_due,
     CASE WHEN p.net<0 THEN a.detail->>'short_band' ELSE a.detail->>'long_band' END AS band,
@@ -57,6 +84,7 @@ WITH
           WHEN net=0 THEN 'SETTLED' WHEN lot_due<=now_us OR detail->>'mode' IN ('EXPIRED','FORCED','STOP') THEN 'DUE'
           WHEN abs(net)>band::numeric THEN 'OVER_BAND' ELSE 'WAITING' END AS reason,
      since_us AS "SinceUS",lot_due AS "DueUS",at_us AS "MarkUS",
+     fx_alert_us AS "FXAlertUS",
      CASE WHEN unknown OR stopped OR route_blocked OR (detail->>'alarm')::boolean THEN reason END AS "Warning",
      control_id AS "ControlID",evaluated IS DISTINCT FROM revision AS "Stale"
    FROM current_risk

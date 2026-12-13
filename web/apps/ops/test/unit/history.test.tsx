@@ -419,7 +419,8 @@ test("风险页拒绝无权明细、无权摘要、混载与错误对象", async
   }
   client.request.mockResolvedValueOnce(reply({ ...sample.risk, differences: [] }));
   render(<Operations access={client} />);
-  await screen.findByRole("button", { name: "穿透 H-7016" });
+  await screen.findByText("外单 H-7016");
+  expect(screen.queryByRole("button", { name: /穿透 H-7016|查看外单 H-7016/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "对账差异" })).toBeNull();
   expect(screen.queryByText(/暂无差异记录/)).toBeNull();
   const allowed = operator();

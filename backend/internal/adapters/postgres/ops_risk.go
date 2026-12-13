@@ -32,9 +32,9 @@ func (f *Facts) TraderRisk(ctx context.Context, s ops.Operator) (ops.Risk, error
 
 type framePosition struct {
 	ops.Position
-	Stale                             bool
-	SinceUS, DueUS, MarkUS, ControlID int64
-	Warning                           string
+	Stale                                        bool
+	SinceUS, DueUS, MarkUS, FXAlertUS, ControlID int64
+	Warning                                      string
 }
 
 func (f *Facts) readRiskFrame(ctx context.Context, entity string) (ops.Risk, error) {
@@ -59,12 +59,17 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string) (ops.Risk, err
 		} else {
 			expiry = min(expiry, x.MarkUS+opsViewTTL.Microseconds())
 		}
+		ref := x.ExternalOrderID
+		if ref == "" {
+			ref = "R-" + opNumber(x.ControlID)
+		}
 		if x.Warning != "" {
-			ref := x.ExternalOrderID
-			if ref == "" {
-				ref = "R-" + opNumber(x.ControlID)
-			}
 			r.Alerts = append(r.Alerts, ops.Alert{ID: "AL-" + opNumber(x.ControlID), Source: x.Pair, Text: x.Warning, Since: opStamp(x.MarkUS), Reference: ref})
+		}
+		// Keep execution and position warnings independent. A gap does not
+		// supersede a pending conflict or refresh a stale valuation.
+		if x.FXAlertUS > 0 {
+			r.Alerts = append(r.Alerts, ops.Alert{ID: "FX-" + opNumber(x.ControlID), Source: x.Pair, Text: "外汇回报待核实，保留在途", Since: opStamp(x.FXAlertUS), Reference: ref})
 		}
 		r.Positions = append(r.Positions, x.Position)
 	}

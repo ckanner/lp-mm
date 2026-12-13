@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AmountText, grouped } from "./Amount";
 import { useBusinessTime } from "./BusinessTime";
 import { Facts } from "./Desk";
@@ -44,21 +45,24 @@ const balanceColumns = [
   ["margin", "保证金"],
 ] as const;
 const reason = {
-  UNVERIFIED: "回报中断 · 只查原单",
+  UNVERIFIED: "状态待核实 · 只查原单，不重发",
   WAITING: "带内等待",
   DUE: "到期待处理",
   OVER_BAND: "超过持仓带",
   SETTLED: "已对冲",
 };
 const fact = (value: string | null) => (value === null ? "未知" : grouped(value));
+type OrderLink = (id: string) => ReactNode;
 export function Exposure({
   snapshot,
   stale,
   blocked,
+  orderLink,
 }: {
   snapshot: RiskSnapshot;
   stale: boolean;
   blocked: boolean;
+  orderLink?: OrderLink;
 }) {
   const { at } = useBusinessTime();
   return (
@@ -84,7 +88,13 @@ export function Exposure({
       {snapshot.positions.length === 0 && <p>暂无持仓快照</p>}
       <div className="exposure-list">
         {snapshot.positions.map((item) => (
-          <PositionCard key={item.pair} item={item} stale={stale} blocked={blocked} />
+          <PositionCard
+            key={item.pair}
+            item={item}
+            stale={stale}
+            blocked={blocked}
+            orderLink={orderLink}
+          />
         ))}
       </div>
       <section className="balance-table">
@@ -127,10 +137,12 @@ function PositionCard({
   item,
   stale,
   blocked,
+  orderLink,
 }: {
   item: Position;
   stale: boolean;
   blocked: boolean;
+  orderLink: OrderLink | undefined;
 }) {
   const { at } = useBusinessTime();
   const [base, counter] = item.pair.split("/") as [string, string];
@@ -171,7 +183,11 @@ function PositionCard({
         </div>
       </div>
       <div className="snapshot-line">
-        <span>{item.externalOrderId ? `外单 ${item.externalOrderId}` : `持仓带 ${band}`}</span>
+        {item.externalOrderId ? (
+          (orderLink?.(item.externalOrderId) ?? <span>外单 {item.externalOrderId}</span>)
+        ) : (
+          <span>持仓带 {band}</span>
+        )}
         <span>{item.dueAt ? `原到期 ${at(item.dueAt)}` : `状态始于 ${at(item.since)}`}</span>
       </div>
       <details>

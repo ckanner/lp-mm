@@ -94,7 +94,9 @@ export default function OperationsSample({ writable }: { writable: boolean }) {
       gateway={service.gateway}
       identity={identity}
       panels={{
-        risk: ({ visit }) => <Supervision gateway={monitor.gateway} visit={visit} />,
+        risk: ({ visit }) => (
+          <Supervision gateway={monitor.gateway} visit={visit} canTraceExternal />
+        ),
         positions: (context) => (
           <Positions
             key={context.target}

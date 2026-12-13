@@ -58,7 +58,12 @@ export function Positions({ context, queries, cash, tools, review, reviewTools }
         ))}
       </nav>
       {tab === "trace" ? (
-        <Trace gateway={queries} initial={context.target ?? "O-2088"} visit={context.visit} />
+        <Trace
+          gateway={queries}
+          initial={context.target ?? "O-2088"}
+          visit={context.visit}
+          externalOnly={!!context.fromRisk}
+        />
       ) : tab === "review" ? (
         <>
           {reviewTools}
