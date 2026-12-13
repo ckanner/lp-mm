@@ -37,7 +37,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHasOpenProbes TestHedgeProbeLeaseAndRollback \
     TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
     TestHedgeCommitToWire TestOrderDecisionAtClose \
-    TestReconSchema TestReconAcknowledgedBeforeFill TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
+    TestReconSchema TestReconAcknowledgedBeforeFill TestReconFXAcknowledgedBeforeFill TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
     TestStatementLateTradeIndependentSource TestStatementVenueIsolation TestStatementSnapshotCut TestStatementJointBoard \
     TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \
     TestBitstampContract TestBitstampPairScope TestBitstampOriginalOrder TestDirectDecline \

@@ -22,7 +22,6 @@ import (
 func boardSchema(t *testing.T) (*database, string) {
 	t.Helper()
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	extendSchema(t, d, "00027_registry")
 	up, down := extendSchema(t, d, "00031_ops_recon")
 	requireOK(t, d.migrate(t.Context(), down))
@@ -97,7 +96,6 @@ func TestReconBoardOriginalChecksAndBlankScope(t *testing.T) {
 	d, _ := opsSchema(t)
 	s := boardOperator()
 	old := boardCapture(t, d, "legacy")
-	extendSchema(t, d, "00025_fix_execution")
 	extendSchema(t, d, "00027_registry")
 	extendSchema(t, d, "00031_ops_recon")
 	if p := boardGet(t, d, s, old, ""); p.BankScope != "NO_SNAPSHOT" || p.State != board.Unknown {
@@ -452,7 +450,6 @@ func TestReconBoardLegacyReceiptUpgrade(t *testing.T) {
 	d, _ := opsSchema(t)
 	ctx := t.Context()
 	s := boardOperator()
-	extendSchema(t, d, "00025_fix_execution")
 	extendSchema(t, d, "00027_registry")
 	boardBind(t, d)
 	apply(ctx, d.a, limitsFor("", 0, dailyRule("5000"))).check(t, nil, false)

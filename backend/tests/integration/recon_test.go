@@ -25,6 +25,8 @@ func reconSchema(t *testing.T) (*database, string) {
 	up, down := extendSchema(t, d, "00016_recon")
 	requireOK(t, d.migrate(t.Context(), down))
 	requireOK(t, d.migrate(t.Context(), up))
+	// CaptureRecon projects both spot and FIX confirmations in one statement.
+	extendSchema(t, d, "00025_fix_execution")
 	return d, down
 }
 func TestReconSchema(t *testing.T) {
@@ -33,6 +35,12 @@ func TestReconSchema(t *testing.T) {
 }
 
 func TestReconAcknowledgedBeforeFill(t *testing.T) {
+	for _, remote := range []string{"remote-8", "UNKNOWN"} {
+		t.Run(remote, func(t *testing.T) { reconSpotAcknowledged(t, remote) })
+	}
+}
+
+func reconSpotAcknowledged(t *testing.T, remote string) {
 	d, _ := reconSchema(t)
 	s, _ := configureOrders(t, d)
 	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
@@ -41,6 +49,7 @@ func TestReconAcknowledgedBeforeFill(t *testing.T) {
 	req := hedgeContract(t, btcRisk, s.Live[key])
 	apply(t.Context(), d.a, reserveHedge(req, &postgres.HedgeResult{})).check(t, nil, false)
 	fill := hedgeReport(t, d, req)
+	fill.Evidence.OrderID, fill.Fills[0].OrderID = remote, remote
 	ack := fill
 	ack.Evidence.State, ack.Evidence.Filled, ack.Fills = venue.Accepted, riskUnits(t, "0"), nil
 	first := capture(t, d, reconCapture("sent"))
@@ -57,7 +66,7 @@ func TestReconAcknowledgedBeforeFill(t *testing.T) {
 	id := ack.Evidence.Order.Key.ClientID
 	for _, c := range []recon.Cut{first, second, third} {
 		ext := sheet(c, "alpha", "demo", "order-page",
-			datum("ORDER", key.Pair, id, "STATE", "ACCEPTED"), datum("ORDER", key.Pair, id, "REMOTE_ID", "remote-8"),
+			datum("ORDER", key.Pair, id, "STATE", "ACCEPTED"), datum("ORDER", key.Pair, id, "REMOTE_ID", remote),
 			datum("ORDER", key.Pair, id, "SIDE", "BUY"), datum("ORDER", key.Pair, id, "QUANTITY", "0.2"),
 			datum("ORDER", key.Pair, id, "FILLED", "0"))
 		r := compare(t, d, recon.Request{Entity: c.Entity, Reference: "ack-" + strconv.FormatInt(c.ID, 10), Actor: "operator", Owner: "finance", CutID: c.ID, Sheets: []recon.Sheet{ext}}, nil)

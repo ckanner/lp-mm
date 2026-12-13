@@ -18,7 +18,7 @@ import (
 func bookSchema(t *testing.T) (*database, ops.Operator, string, string) {
 	t.Helper()
 	d, _ := opsSchema(t)
-	for _, name := range []string{"00025_fix_execution", "00027_registry", "00028_recipients", "00029_ops_movements"} {
+	for _, name := range []string{"00027_registry", "00028_recipients", "00029_ops_movements"} {
 		extendSchema(t, d, name)
 	}
 	up, down := extendSchema(t, d, "00032_ops_ledger")

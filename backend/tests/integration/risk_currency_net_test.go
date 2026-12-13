@@ -70,7 +70,6 @@ func checkSettlementNet(t *testing.T, d *database, btcVenue, usdtVenue string) {
 
 func TestRiskCurrencyNet(t *testing.T) {
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	if len(riskCurrencies(t, d, "issuer")) != 0 {
 		t.Fatal("empty ledger supplied balances")
 	}

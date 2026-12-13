@@ -13,7 +13,6 @@ import (
 
 func TestOpsBatchHistory(t *testing.T) {
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	x := reconcileFixture(t, d)
 	x.Sheets[0].Rows[8].Value = "0.018"
 	report := compare(t, d, x, nil)
@@ -102,7 +101,6 @@ func TestOpsBatchHistory(t *testing.T) {
 
 func TestOpsRiskManyFindings(t *testing.T) {
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	x := reconcileFixture(t, d)
 	s := opsAdmin()
 	for i := range 110 {

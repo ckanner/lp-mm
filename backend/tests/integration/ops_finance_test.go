@@ -125,7 +125,6 @@ func TestOpsFunding(t *testing.T) {
 }
 func TestOpsAllocation(t *testing.T) {
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	opsTrade(t, d)
 	opsCashAccounts(t, d)
 	ctx := t.Context()
