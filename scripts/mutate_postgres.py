@@ -74,6 +74,7 @@ def board_book_checks():
 
 
 if __name__ == "__main__":
+    probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
     board_book_checks()
     board_depth()
     item_stamps()
@@ -327,6 +328,7 @@ if __name__ == "__main__":
         ("ops_resume_hash(x.facts,$6::bigint)=$8::text", "true", "TestBoardResumeEvidence"),
         ("x.verified_after<=$6::bigint", "true", "TestBoardResumeEvidence"),
         ("$7::bigint<=(extract(epoch FROM clock_timestamp())*1000000)::bigint", "true", "TestBoardResumeEvidence"),
+        ("p.proof=$3", "$3::text<>''", "TestBoardStopAndIndependentResume"),
         ("p.verifier<>$4::text", "$4::text<>''", "TestBoardStopAndIndependentResume"),
         ("ops_resume_hash(x.facts,p.captured_us)=p.fingerprint", "true", "TestBoardResumeLateAcknowledgement"),
         ("pg_advisory_xact_lock(hashtextextended", "pg_advisory_xact_lock_shared(hashtextextended", "TestBoardResumePositionRace"),

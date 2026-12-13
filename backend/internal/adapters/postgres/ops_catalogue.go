@@ -95,7 +95,10 @@ func (f *Facts) opCatalogue(ctx context.Context, s ops.Operator, q ops.Query, c 
 		}
 		resource := item.view(s)
 		if item.Managed && namedChoice(item.Kind) {
-			// The legacy command has no field to bind the reviewed option.
+			// The legacy form cannot bind a reviewed option or compute the
+			// intersection of approvals. Publish only the effective value.
+			// A read-only form must not expose the unfiltered names either.
+			resource.Options = []string{}
 			resource.Editable, resource.Reason = false, "READ_ONLY"
 		}
 		page.Items = append(page.Items, resource)

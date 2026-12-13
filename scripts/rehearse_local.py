@@ -55,14 +55,16 @@ def command(proc, line):
 
 
 @contextmanager
-def issuer(root, *, rollback=False):
+def issuer(root, *, rollback=False, purpose="settlement"):
     # The key travels only over the anonymous peer channel, never through
     # the launcher, argv, the application UI, a log or a configuration file.
     with ExitStack() as stack:
         service, source = socket.socketpair()
         stack.enter_context(service)
         stack.enter_context(source)
-        program = Path(__file__).with_name("local_statement.py").resolve()
+        programs = {"settlement": "local_statement.py", "policy": "local_approval.py"}
+        require(purpose in programs and (not rollback or purpose == "settlement"), "未知的受信来源")
+        program = Path(__file__).with_name(programs[purpose]).resolve()
         proc = subprocess.Popen([sys.executable, "-I", "-B", "-S", str(program), str(source.fileno())],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 cwd=root, env=app.environment(root), start_new_session=True,
@@ -102,7 +104,7 @@ def trade(root, records):
     return result
 
 
-def fixture(root, records, receipt):
+def fixture(root, records, receipt=None):
     require(set(records) == ROLES, "一次性账户范围异常")
     users = {}
     for role, row in records.items():
@@ -113,13 +115,18 @@ def fixture(root, records, receipt):
                            secret=base64.b64encode(seed).decode("ascii"))
     path = root / "users"
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
-        json.dump(dict(users=users, trade=receipt, party="client", internalAccount="internal",
-                       pair="BTC/USDT", quantity="0.05"), out, separators=(",", ":"))
+        data = dict(users=users, party="client", internalAccount="internal", pair="BTC/USDT", quantity="0.05")
+        if receipt is not None:
+            data["trade"] = receipt
+        json.dump(data, out, separators=(",", ":"))
     return path
 
 
-def browser(root, inputs, phase):
-    require(phase in {"before", "after"}, "客户单核验阶段无效")
+TITLES = {"before": "独立原件与同笔客户成交", "after": "独立原件与同笔客户成交", "policy": "审批同名替换与模板生效"}
+
+
+def browser(root, inputs, phase, *, coordinate=None):
+    require(phase in TITLES and (phase == "policy") == callable(coordinate), "网页核验阶段无效")
     node = shutil.which("node")
     require(node and all((app.WEB / f"apps/{app_name}/dist/index.html").is_file()
                          for app_name in ("platform", "ops")), "请先完成两站构建")
@@ -130,11 +137,19 @@ def browser(root, inputs, phase):
     env.update(LPMM_MATERIALS_PHASE=phase, LPMM_PLATFORM_API="https://127.0.0.1:8080", LPMM_OPS_API="https://127.0.0.1:8081",
                LPMM_CONNECTED_FIXTURE=str(inputs), LPMM_LOCAL_CERT=str(root / "crt"),
                LPMM_LOCAL_KEY=str(root / "key"), LPMM_LOCAL_CA=str(root / "ca"))
+    name = "materials.spec.ts"
+    if phase == "policy":
+        name = "policy.spec.ts"
+        sync = root / "policy-sync"
+        sync.mkdir(mode=0o700)
+        env["LPMM_POLICY_SYNC"] = str(sync)
     args = [node, "node_modules/@playwright/test/cli.js", "test",
-            "--config", "playwright.connected.ts", "materials.spec.ts"]
+            "--config", "playwright.connected.ts", name]
     proc = subprocess.Popen(args, cwd=app.WEB, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
+        if coordinate:
+            coordinate(proc, sync)
         raw, _ = proc.communicate(timeout=160)
     finally:
         if proc.poll() is None:
@@ -147,11 +162,11 @@ def check_browser(code, raw, phase):
     # Only the exact, complete phase sequence counts. An early return can
     # otherwise leave Playwright green without exercising a required step.
     result = raw.decode("utf-8", "replace").splitlines()
-    if (phase not in {"before", "after"} or code != 0 or len(result) != 3 or
+    if (phase not in TITLES or code != 0 or len(result) != 3 or
             result[1:] != [f"LPMM_MATERIALS_{phase.upper()}_OK", "联调 passed"] or not re.fullmatch(
-                r"passed · 独立原件与同笔客户成交 · 注销、清理与跨站检查 · [0-9]+ ms", result[0])):
-        positions = re.findall(r"\b(?:materials[.]spec|operations|browser|fixture)[.]ts:[0-9]{1,5}:[0-9]{1,4}\b", "\n".join(result))
-        raise LocalError("经办与内部只读页面复验未通过 " + " ".join(positions[:4]))
+                rf"passed · {TITLES[phase]} · 注销、清理与跨站检查 · [0-9]+ ms", result[0])):
+        positions = re.findall(r"\b(?:materials[.]spec|policy[.]spec|operations|browser|fixture)[.]ts:[0-9]{1,5}:[0-9]{1,4}\b", "\n".join(result))
+        raise LocalError("业务页面复验未通过 " + " ".join(positions[:4]))
 
 
 def next_login(last):
@@ -190,12 +205,13 @@ def exercise(root, tools, accounts, service, source, *, api_only, rollback):
     app.healthy([source, service])
 
 
-def launch(root, api_only, *, rollback=False):
+@contextmanager
+def sites(root, *, rollback=False, purpose="settlement"):
     require(not any(k.upper().startswith("PG") or k.upper().endswith(("_DSN", "DATABASE_URL"))
                     for k in os.environ), "请移除现有数据库环境变量")
     tools = Path(os.environ.get("LPMM_TEST_PG_BIN", ""))
     body = app.migrations(app.BACKEND / "db" / "migrations")
-    with issuer(root, rollback=rollback) as (source, port, run):
+    with issuer(root, rollback=rollback, purpose=purpose) as (source, port, run):
         descriptor = port.fileno()
         app.build(root, body, materials=f"{descriptor}:{run}")
         app.certificate(root)
@@ -208,18 +224,30 @@ def launch(root, api_only, *, rollback=False):
             require(not app.STOP and (root / "users.json").stat().st_mode & 0o777 == 0o600,
                     "一次性环境未启动或隔离异常")
             accounts = json.loads((root / "users.json").read_bytes())
-            exercise(root, tools, accounts, service, source, api_only=api_only, rollback=rollback)
+            yield tools, accounts, service, source
             require(not app.STOP, "执行中断")
 
 
-def run_case(api_only, *, rollback):
+def launch(root, api_only, *, rollback=False):
+    with sites(root, rollback=rollback) as trial:
+        exercise(root, *trial, api_only=api_only, rollback=rollback)
+
+
+@contextmanager
+def temporary():
     root = Path(tempfile.mkdtemp(prefix="lpmm-demo-", dir="/tmp")).resolve()
     try:
-        launch(root, api_only, rollback=rollback)
+        yield root
     finally:
         require(not (root / "data/postmaster.pid").exists(), "数据库仍在运行")
         shutil.rmtree(root)
     require(not app.STOP, "执行中断")
+
+
+def run_case(api_only, *, rollback):
+    with temporary() as root:
+        launch(root, api_only, rollback=rollback)
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)

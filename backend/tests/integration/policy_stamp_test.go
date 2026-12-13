@@ -93,7 +93,14 @@ func TestBoardTemplateStamps(t *testing.T) {
 	next[1].Through = "0.12"
 	x := postgres.PolicyChoices{Entity: "issuer", Party: "client", Subject: "client", Pair: btcRisk.Instrument, Expected: 1, Actor: "curator", Proof: "template-one", Templates: map[string][]orders.Tier{"next": next, "initial": old.Tiers}}
 	apply(ctx, d.a, approveOptions(x)).check(t, nil, false)
-	d.stamp(t, "QUOTE_TEMPLATE", "curator")
+	// A name for the live ladder is visible as current even if not selectable.
+	// A read-only legacy directory never lists the other candidates.
+	current := d.stamp(t, "QUOTE_TEMPLATE", "curator")
+	legacy := opsChoice(t, d.database, d.op, "prices", "QUOTE_TEMPLATE")
+	if current.Value != "initial" || len(current.Options) != 1 || current.Options[0] != "next" ||
+		legacy.Value != "initial" || legacy.Editable || len(legacy.Options) != 0 {
+		t.Fatal("current template and approved candidates must be distinct")
+	}
 	d.unchangedStamp(t, first, last, bps)
 	d.edit(t, "QUOTE_TEMPLATE", "next", true)
 	installed := d.stamp(t, "QUOTE_TEMPLATE", "console")
