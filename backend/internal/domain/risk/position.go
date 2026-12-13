@@ -123,17 +123,30 @@ func share(cost, closed, total amount.Decimal) amount.Decimal {
 	v, _ := a.Div(total, amount.MaxScale, amount.HalfEven)
 	return v
 }
+
+// A late execution can be older than the first booked lot. Keep the stored
+// order intact and use booking order as the tie-breaker for equal instants.
+// In the normal, chronological case no separate index is needed.
 func reduce(lots []Lot, q amount.Decimal) []Lot {
-	for q.Sign() > 0 {
-		l := &lots[0]
+	var order []int
+	if !slices.IsSortedFunc(lots, func(a, b Lot) int { return a.OpenedAt.Compare(b.OpenedAt) }) {
+		order = make([]int, len(lots))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(i, j int) int { return lots[i].OpenedAt.Compare(lots[j].OpenedAt) })
+	}
+	for i := 0; q.Sign() > 0; i++ {
+		j := i
+		if order != nil {
+			j = order[i]
+		}
+		l := &lots[j]
 		delta := q.Min(l.Quantity)
 		l.Quantity, _ = l.Quantity.Sub(delta)
 		q, _ = q.Sub(delta)
-		if l.Quantity.Sign() == 0 {
-			lots = lots[1:]
-		}
 	}
-	return lots
+	return slices.DeleteFunc(lots, func(l Lot) bool { return l.Quantity.Sign() == 0 })
 }
 
 // Apply uses weighted-average cost (B9 proposal). FIFO is only for aging,

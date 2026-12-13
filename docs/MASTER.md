@@ -424,8 +424,8 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T11 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [日切和并争](./delivery/T11-T59.md)含锁后跨日，法人币种已统一。通过 [PR #10](https://github.com/ckanner/lp-mm/pull/10) |
 | T12 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [PR 16](https://github.com/ckanner/lp-mm/pull/16) 同事务原号受理。已修复收市边界，库存或保证金到期后不再使用原深度。A5 仍待确认 |
 | T13 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [成交拆腿](./delivery/T09-T13-T35.md)按本笔现金逐币闭合，T60 联测待补 |
-| T14 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [净仓与损益](./delivery/T14-T16.md)含抵消、翻向、成交键。见 [PR #12](https://github.com/ckanner/lp-mm/pull/12)，B9 待签 |
-| T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [风控](./delivery/T14-T16.md)修复解除止损后版本回退，旧策略在读取和提交均拦截 |
+| T14 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-lots.md | [净仓与损益](./delivery/T14-T16.md)含翻向和重建。[迟到成交](./delivery/T61-lots.md)按原开仓时间抵消，旧库需先核批次。B9 待签 |
+| T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-lots.md | [风控](./delivery/T14-T16.md)核对解除止损后的版本。[乱序后减仓](./delivery/T61-lots.md)复验不提前新增预占。待 B12 |
 | T16 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-band.md | [超带与跨档](./delivery/T61-band.md)先补 0.05，原期限到后跨两档补 0.10。保留[反向抵消](./delivery/T43-auto.md)与[选路](./delivery/T14-T16.md)。外汇待 C2 |
 | T17 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [八类账户与逐币试算](./delivery/T07-T17.md)并争与差错相抵通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。实际科目 B6 待核 |
 | T18 | 已复核 | 待评审 | Codex 后端 | docs/delivery/BG15-contention.md | [资金并发](./delivery/BG15-contention.md) 核验名单停用先后、同链同哈希争用及双人冲正。原件只保留一个有效后继，银行口径待 B6。 |
@@ -463,7 +463,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [交收释放](./delivery/T10-T25.md)分笔收齐仍需交付，冲回恢复原占用、日用量不退 |
-| T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-band.md | [原期限补足](./delivery/T61-band.md)跨档和反向交易核写出时点、余量、持仓及日累计。[重启保期限](./delivery/T14-T16.md)单验。待 B12、D3 |
+| T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-lots.md | [迟到后抵消](./delivery/T61-lots.md)复核原到期前后与存量筛查。[跨档](./delivery/T61-band.md)及[重启](./delivery/T14-T16.md)单验。待 B12、D3 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
 | T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [收付联验](./delivery/T43-materials.md) 第二件失败双侧回滚，核销后七笔流水按原号重放不变。分次精度见 BG15，仍待 B4、B6 和 ORDER-14。 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [预检回放](./delivery/T34-T64.md) 合成账户 3 查、买卖各 1 次委托校验，撮合 0 笔。核对批次、签名窗口、实时余量和并发复用。C1、B14 仍待提供。 |
