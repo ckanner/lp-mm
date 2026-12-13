@@ -197,7 +197,13 @@ test("外部账户关联合同要求法人、归属、币种、别名、状态�
     { currency: "BTC" },
     { category: "VENUE", role: "VENUE" },
   ]) {
-    expectFailure(() => validate([{ ...bank, accounts: [{ ...ledger, ...patch }] }]));
+    // Keep the bank label consistent with the patched fields. Decode
+    // outside expectFailure so a wire-format rejection cannot satisfy
+    // an ownership, alias, status or currency assertion.
+    const row = { ...ledger, ...patch };
+    const name = [row.role, row.owner, row.subaccount, row.currency].join(" / ");
+    const page = w.externals({ ...ext, items: [{ ...bank, accounts: [{ ...row, name }] }] });
+    expectFailure(() => checkExternals(page, entity, {}));
   }
   const position = {
     ...ledger,
