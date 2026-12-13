@@ -124,6 +124,8 @@ def exchange_ledgers(probe):
 
 
 def bank_privacy(probe):
+    probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
+    probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "registry_read.go", "redact(&items[i])", "", "TestRegistryHistoricalPrivacy")
     probe("internal/adapters/postgres", "ops_system.go", "OldValue: x.publicValue(x.OldValue)", "OldValue: x.OldValue", "TestRegistryHistoricalPrivacy")
     probe("internal/adapters/postgres", "registry.go", "registry.PublicName(changed.Previous)", "changed.Previous", "TestRegistryHistoricalPrivacy")
