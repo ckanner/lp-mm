@@ -145,7 +145,18 @@ def currency_net_checks():
         probe("internal/gen/db", "ops_risk.sql.go", before, after, test)
 
 
+def open_probes():
+    for predicate in [
+        "$1::text<>'' AND NOT q.closed",
+        "q.entity_id=$1",
+        "q.entity_id=$1 AND NOT q.closed AND NOT q.manual",
+        "q.entity_id=$1 AND NOT q.closed AND q.due_us<=extract(epoch FROM clock_timestamp())*1000000",
+    ]:
+        probe("internal/gen/db", "recovery.sql.go", "q.entity_id=$1 AND NOT q.closed", predicate, "TestHasOpenProbes")
+
+
 if __name__ == "__main__":
+    open_probes()
     currency_net_checks()
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
     trader_risk_times()

@@ -1,3 +1,9 @@
+-- name: HasOpenProbes :one
+SELECT EXISTS (
+  SELECT 1 FROM hedge_recovery_queue q
+  WHERE q.entity_id=$1 AND NOT q.closed
+);
+
 -- name: UnsentHedges :many
 SELECT p.id,p.instrument,p.trigger_ref FROM hedge_plans p
 WHERE p.entity_id=sqlc.arg(entity) AND p.id>sqlc.arg(after_id)

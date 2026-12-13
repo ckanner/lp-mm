@@ -415,7 +415,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T02 | 已复核 | 已验收 | Codex 工程组 | docs/delivery/T02.md | [PR #3 技术验收](./delivery/T02.md)通过。独立复核代理于 2026-12-12 在干净副本复跑 cea7e5d |
 | T03 | 已复核 | 待评审 | Codex 工程组 | docs/delivery/T03.md | [消息与金额](./delivery/T03.md)已通过 [PR #4](https://github.com/ckanner/lp-mm/pull/4) 独立复核、77 条跨端样例及 CI。正式范围随 T01 复核 |
 | T04 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [双连接争额、冲正与 WAL 恢复](./delivery/T04-T06.md)通过 [PR #6](https://github.com/ckanner/lp-mm/pull/6) |
-| T05 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [模拟场所](./delivery/T04-T06.md)修复极小量及暂停期插队，独立重放确认，场所权限待 C1 |
+| T05 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T05-clock.md | [连续模拟](./delivery/T05-clock.md)按步长分笔并核对余额、微秒时序与原始回放。场所权限与参数待 C1～C3 |
 | T06 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [三段回放](./delivery/T04-T06.md)含杀发送进程及两种终态，原号仅写出一次。单腿、固定授信、零费率 |
 | T07 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [品种准入](./delivery/T07-T17.md)九法币及新资产反例通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。B5 待签 |
 | T08 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [主库行情和慢写](./delivery/T08-T33.md)通过 [PR #9](https://github.com/ckanner/lp-mm/pull/9)。真实延迟和流量待 C1 |
@@ -433,7 +433,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T20 | 开发中 | 开发中 | Codex 后端 | docs/delivery/T19-T20.md | [样例账页](./delivery/T19-T20.md)三家与经纪商各自维护游标。缺手续费、跨日成交、修订已测。真实样本与财务核准待 B6、C1、C2 |
 | T21 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [PR 13](https://github.com/ckanner/lp-mm/pull/13) 排队后再次验证写出期限。发送后失联只查原号 |
 | T22 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-T22.md | [余额竞争](./delivery/T21-T22.md) 余额先到也只入账一次。无法判定是否包含本次扣减时冻结到重新观察 |
-| T23 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [未知单](./delivery/T10-T25.md)三个进程断点，查空不释放。按原号核查和补报，不重发 |
+| T23 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T05-clock.md | [未决查单](./delivery/T05-clock.md)含退避、租约与人工，查询失败禁放行。[三个进程断点](./delivery/T10-T25.md)查空不释放，不重发 |
 | T24 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [停发与恢复](./delivery/T10-T25.md)普通和强制走相同写前检查。停发不阻断查单，旧发送者失效 |
 | T25 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T10-T25.md | [固定种子双轮](./delivery/T10-T25.md)17 组本地断言通过。FIX 交易补报和约定负载仍待 T37、D3 |
 | T26 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [PR 15](https://github.com/ckanner/lp-mm/pull/15) 复核双因素、HTTPS、登录限额及过期后拒绝 |

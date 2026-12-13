@@ -150,6 +150,58 @@ func rWithClock(r postgres.HedgeRequest) spot.Route {
 	return a
 }
 
+func TestHasOpenProbes(t *testing.T) {
+	ctx := t.Context()
+	d, _ := recoverySchema(t)
+	stockFixture(t, d, "100")
+	hedgePosition(t, d, btcRisk, 1, "-0.3")
+	r := hedgeRequest(t, d, btcRisk)
+	var plan postgres.HedgeResult
+	apply(ctx, d.a, reserveHedge(r, &plan)).check(t, nil, false)
+	writer, observer := postgres.New(d.a), postgres.New(d.b)
+	// The observer must work on a read-only connection without taking a lease.
+	execute(t, d.b, "SET default_transaction_read_only=on")
+	check := func(phase string, want bool) {
+		t.Helper()
+		for entity, expected := range map[string]bool{r.Intent.Entity: want, "other": false} {
+			if open, err := observer.HasOpenProbes(ctx, entity); err != nil || open != expected {
+				t.Fatalf("%s entity=%s open=%v want=%v err=%v", phase, entity, open, expected, err)
+			}
+		}
+	}
+	check("reserved", false)
+	sim := hedgeSimulator(t, simvenue.Match)
+	done, err := dispatchFixture(d.a, r, sim).Dispatch(ctx, r.Intent)
+	requireOK(t, err)
+	check("dispatched", true)
+	for index, phase := range []string{"backoff", "manual", "terminal"} {
+		attempt := int64(index + 1)
+		execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
+		p, err := writer.ClaimProbe(ctx, r.Intent.Entity, "owner", time.Minute)
+		requireOK(t, err)
+		if p.Attempt != attempt {
+			t.Fatal(p)
+		}
+		check("leased", true)
+		o := hedge.Observation{Reason: hedge.Empty, Evidence: venue.Evidence{Order: p.Order}, Delay: time.Minute, Escalated: attempt == 2}
+		if attempt == 3 {
+			o.Reason, o.Evidence = hedge.Received, done
+			o.Fills, err = sim.Fills(ctx, done.Order.Key)
+			requireOK(t, err)
+		}
+		result, err := writer.FinishProbe(ctx, p, o)
+		requireOK(t, err)
+		if result.Manual != (attempt == 2) {
+			t.Fatal(result)
+		}
+		if other, err := writer.ClaimProbe(ctx, r.Intent.Entity, "other", time.Second); err != nil || other.ID != 0 {
+			t.Fatal(other, err)
+		}
+		check(phase, attempt != 3)
+	}
+	expect(t, d.b, "(SELECT closed AND NOT manual AND attempt=3 FROM hedge_recovery_queue) AND (SELECT count(*)=3 FROM hedge_probes)")
+}
+
 func TestHedgeProbeLeaseAndRollback(t *testing.T) {
 	ctx := t.Context()
 	d, _ := recoverySchema(t)

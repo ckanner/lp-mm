@@ -13,6 +13,28 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
+func TestHasOpenProbes(t *testing.T) {
+	ctx := t.Context()
+	if open, err := New(mockHedge(t)).HasOpenProbes(ctx, ""); open || !errors.Is(err, ErrInvalid) {
+		t.Fatal(open, err)
+	}
+	for _, tc := range []struct {
+		open                      bool
+		queryErr, commitErr, want error
+	}{
+		{true, nil, nil, nil}, {false, nil, nil, nil},
+		{true, io.EOF, nil, io.EOF}, {true, nil, io.EOF, ErrCommitUnknown},
+	} {
+		tx := mockHedge(t, "HasOpenProbes")
+		tx.steps[0].err, tx.commitErr = tc.queryErr, tc.commitErr
+		tx.values["HasOpenProbes"] = []any{tc.open}
+		open, err := New(tx).HasOpenProbes(ctx, "entity")
+		if !errors.Is(err, tc.want) || open != (tc.open && tc.want == nil) || len(tx.steps) != 0 {
+			t.Fatal(tc, open, err, tx.steps)
+		}
+	}
+}
+
 func TestRecoveryClaims(t *testing.T) {
 	ctx := t.Context()
 	i := requestFixture(t).Intent
