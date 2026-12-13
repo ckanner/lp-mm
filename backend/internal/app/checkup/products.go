@@ -33,6 +33,8 @@ func (c *inspection) products() {
 		if p.Settlement == "" || base != p.Settlement && p.Spot != base+"/"+p.Settlement ||
 			base == p.Settlement && p.Spot != "" || !fxMatches(quote, p.Settlement, p.FX) {
 			c.add("NO_ROUTE", "产品缺少必要腿或存在无法匹配的币种", at)
+		} else if !orders.SettlementSupported(p.Pair, p.Settlement) {
+			c.add("NO_ROUTE", "标的或结算币种缺少收付精度或支持的网络，暂停新报价和成交", at)
 		}
 		if quote != p.Settlement {
 			c.anchor(at, p, quote)

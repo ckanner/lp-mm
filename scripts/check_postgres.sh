@@ -38,6 +38,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestHedgeTerminalBeforeDetails TestHedgeBookingRollback TestHedgeLateVenueFacts TestHedgeConcurrentReceipts TestHedgeTradeScope TestHedgeStockSnapshotOverlapsReport \
     TestIdentityLifecycle TestIdentityOneFactorAndLock TestIdentityMeterAndExpiry TestIdentityConcurrentBudget TestIdentityTransactionBoundary TestBrowserSessionTLS \
     TestOrderPricingReplayAndScopes TestOrderExpiryAndClosedQuote TestOrderRollbackAndCapacity TestOrderTraderAdjustments \
+    TestStableAdmission TestStableAdmission/USDC TestStableAdmission/RLUSD TestStableDollarSettlement \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \

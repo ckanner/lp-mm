@@ -30,7 +30,7 @@ func (f *Facts) deskPairs(ctx context.Context, s orders.Scope) ([]desk.Pair, err
 		if json.Unmarshal(row.Definition, &p) != nil || p.Validate(key) != nil {
 			return nil, ErrInvalid
 		}
-		if !p.Enabled || p.Settlement.PermitAnchor && !row.FiatEnabled {
+		if !p.Enabled || p.Settlement.PermitAnchor && !row.FiatEnabled || !orders.SettlementSupported(row.Pair, p.Settlement.Asset) {
 			continue
 		}
 		base, counter, _ := strings.Cut(row.Pair, "/")

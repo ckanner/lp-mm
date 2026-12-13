@@ -202,7 +202,8 @@ func (b boardFrame) pair(o boardOriginal) (board.Pair, error) {
 	if len(a.Legs) > 0 {
 		bases = a.Legs[0].Venues
 	}
-	a.Blocked = a.Blocked || !slices.ContainsFunc(bases, prices.CanPrice) || !b.Running || !b.active() || !b.ladder(policy, o.Symbol, "") || !spec.Hours.Open(time.UnixMicro(b.at))
+	a.Blocked = a.Blocked || !orders.SettlementSupported(o.Symbol, spec.Settlement.Asset) ||
+		!slices.ContainsFunc(bases, prices.CanPrice) || !b.Running || !b.active() || !b.ladder(policy, o.Symbol, "") || !spec.Hours.Open(time.UnixMicro(b.at))
 	// Preserve an outstanding promise even when its hedge route goes red.
 	a.Quoting = slices.Contains(b.Quotes, boardQuote{o.Party, o.Subject, o.Symbol, o.Version, p.Version, fiat, b.Profile.Revision})
 	return a, nil

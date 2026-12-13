@@ -14,6 +14,12 @@ func Supported(asset, chain string) bool {
 	return asset == "BTC" && chain == "BITCOIN" || (asset == "ETH" || asset == "USDT") && chain == "ETHEREUM"
 }
 
+// HasProfile reports whether any implemented address format accepts the asset.
+// It does not select a network for a payment or replace recipient validation.
+func HasProfile(asset string) bool {
+	return Supported(asset, "BITCOIN") || Supported(asset, "ETHEREUM")
+}
+
 func Valid(asset, chain, address, tag string) bool {
 	if tag != "" || !Supported(asset, chain) {
 		return false

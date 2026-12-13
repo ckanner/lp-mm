@@ -33,3 +33,16 @@ func TestAddresses(t *testing.T) {
 		t.Fatal("unapproved chain or tag")
 	}
 }
+
+func TestHasProfile(t *testing.T) {
+	for _, asset := range []string{"BTC", "ETH", "USDT"} {
+		if !HasProfile(asset) {
+			t.Fatal("missing address support", asset)
+		}
+	}
+	for _, asset := range []string{"", "USD", "USDC", "RLUSD", "eth"} {
+		if HasProfile(asset) {
+			t.Fatal("no implicit network", asset)
+		}
+	}
+}
