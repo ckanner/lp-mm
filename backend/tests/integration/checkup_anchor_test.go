@@ -37,6 +37,13 @@ func anchorDefinition() (catalog.Key, catalog.Product) {
 // Their fiat and anchor prerequisites are intentionally different.
 func anchorBench(t *testing.T, bank bool) *boardBench {
 	t.Helper()
+	d := prepareAnchor(t, bank)
+	requireOK(t, d.importPolicy(t, d.approval))
+	return d
+}
+
+func prepareAnchor(t *testing.T, bank bool) *boardBench {
+	t.Helper()
 	d := boardSetup(t)
 	ctx := t.Context()
 	if bank {
@@ -67,7 +74,6 @@ func anchorBench(t *testing.T, bank bool) *boardBench {
 		d.approval.Choices[id] = r.values
 		d.op.Grants = append(d.op.Grants, id)
 	}
-	requireOK(t, d.importPolicy(t, d.approval))
 	return d
 }
 

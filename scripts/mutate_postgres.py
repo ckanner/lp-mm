@@ -9,6 +9,23 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def dollar_warnings(probe):
+    probe('internal/adapters/postgres', 'policy_apply.go', 'p.LongUSD = value', 'p.ShortUSD = value', 'TestNetUSDBoard')
+    probe('internal/adapters/postgres', 'policy_apply.go', 'p.ShortUSD = value', 'p.LongUSD = value', 'TestNetUSDBoard')
+    probe('internal/domain/orders', 'routes.go', 'next.Cmp(long) > 0 && next.Cmp(g.NetUSD) > 0', 'false', 'TestNetUSDBoard')
+    probe('internal/domain/orders', 'routes.go', 'next.Cmp(short.Neg()) < 0 && next.Cmp(g.NetUSD) < 0', 'false', 'TestNetUSDBoard')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $2::boolean AND entity_id=$1', 'WHERE ($2::boolean OR true) AND entity_id=$1', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $2::boolean AND entity_id=$1', 'WHERE $2::boolean', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'JOIN trading_policies p ON p.entity_id=$1', 'JOIN trading_policies p ON true', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision DESC', 'ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision ASC', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'DISTINCT ON (institution_id,subject_id,pair)', 'DISTINCT ON (institution_id)', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'f ON f.enabled', 'f ON true', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', "i ON i.definition->>'Enabled'='true'", 'i ON true', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', "SELECT DISTINCT p.definition->>'LongUSD'", "SELECT p.definition->>'LongUSD'", 'TestNetUSDWarning')
+    probe('internal/adapters/postgres', 'ops_recon.go', 'f.readRiskFrame(ctx, s.Entity, true)', 'f.readRiskFrame(ctx, s.Entity, false)', 'TestNetUSDWarning')
+    probe('internal/adapters/postgres', 'ops_risk.go', 'dollarWarnings(&r, summary.USDLimits)', '', 'TestNetUSDWarning')
+
+
 def deposit_details(probe):
     probe('internal/adapters/postgres', 'ops_settlement.go', 'Purpose: v.Purpose', 'Purpose: "RECEIPT"', 'TestOpsDepositPages')
     probe('internal/adapters/postgres', 'ops_settlement.go', 's.Has("CASH_READ") && s.AllAccounts', 's.Has("CASH_READ")', 'TestOpsDepositPages')
@@ -382,6 +399,7 @@ def trace_fx(probe):
 
 
 def register(probe):
+    dollar_warnings(probe)
     deposit_details(probe)
     dual_venue(probe)
     anchor_settlement(probe)

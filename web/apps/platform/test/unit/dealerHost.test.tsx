@@ -183,32 +183,90 @@ test("停发可抢占首屏慢读，状态待查也只能按原指令核查，�
   expect(sessionStorage.length).toBe(0);
 });
 
-test("初读 503 时停发入口独立可用，前台复核发现已恢复时不沿用旧停发状态", async () => {
-  const client = access("dealer");
-  client.request
-    .mockResolvedValueOnce(unavailable)
-    .mockResolvedValueOnce(catalogue)
-    .mockResolvedValueOnce(reply(ladder()));
-  render(<PlatformDesk access={client} />);
-  await screen.findByText("暂停新报价与提交");
-  expect(button("重新查询控制状态")).toBeEnabled();
-  const stop = button("一键停止新对冲");
-  expect(stop).toBeEnabled();
-  let command = "";
-  client.request
-    .mockImplementationOnce(async (_, input) => {
-      command = JSON.parse(input?.body ?? "{}").commandId;
-      return reply(halt(command));
-    })
-    .mockImplementationOnce(async () => reply(halt(command)));
-  await act(async () => stop.click());
-  expect(button("已停发")).toBeDisabled();
-  client.request.mockResolvedValueOnce(reply({ ...running, revision: "10" }));
-  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  expect(await screen.findByText("对冲运行中")).toBeVisible();
-  expect(button("一键停止新对冲")).toBeEnabled();
-  expect(screen.queryByText("暂停新报价与提交")).toBeNull();
-});
+test.each([false, true])(
+  "初读 503 时停发入口独立可用，前台复核发现已恢复时不沿用旧停发状态 · 行情后发=%s",
+  async (lateMarket) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const client = access("dealer");
+    const command = "15f42d9e-8e02-44d0-b865-ab2d5d731318";
+    const issue = vi.spyOn(crypto, "randomUUID").mockReturnValue(command);
+    let choose: (r: Reply) => void = () => {};
+    let publish: (r: Reply) => void = () => {};
+    const pairs = new Promise<Reply>((resolve) => {
+      choose = resolve;
+    });
+    const market = new Promise<Reply>((resolve) => {
+      publish = resolve;
+    });
+    // The ladder and emergency write are independent. Neither may consume the
+    // other's reply, even if the first control read completes before /pairs.
+    const control = vi
+      .fn<() => Promise<Reply>>()
+      .mockResolvedValueOnce(reply({ code: "RESULT_UNKNOWN", requestId: "first-control" }, 503))
+      .mockResolvedValueOnce(reply(halt(command)))
+      .mockResolvedValueOnce(reply({ ...running, revision: "10" }));
+    client.request.mockImplementation(async (path) => {
+      switch (path) {
+        case "/trader/control":
+          return control();
+        case "/pairs":
+          return pairs;
+        case "/trader/ladder":
+          return market;
+        case "/trader/halt":
+          return reply(halt(command));
+        default:
+          throw Error(path);
+      }
+    });
+    const paths = () => client.request.mock.calls.map(([path]) => path);
+    await act(async () => {
+      render(<PlatformDesk access={client} />);
+    });
+    expect(button("重新查询控制状态")).toBeEnabled();
+    if (!lateMarket) {
+      await act(async () => choose(catalogue));
+      expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+    }
+    const first = ["/trader/control", "/pairs"];
+    if (!lateMarket) first.push("/trader/ladder");
+    expect(paths()).toEqual(first);
+    const stop = button("一键停止新对冲");
+    expect(stop).toBeEnabled();
+    await act(async () => stop.click());
+    expect(paths()).toEqual([...first, "/trader/halt", "/trader/control"]);
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(client.request.mock.calls[first.length]?.[1]).toEqual({
+      body: JSON.stringify({ commandId: command }),
+    });
+    expect(screen.getByText(`全部普通与强制新发 · 指令 ${command}`)).toBeInTheDocument();
+    expect(button("已停发")).toBeDisabled();
+    expect(sessionStorage.length).toBe(0);
+    if (lateMarket) await act(async () => choose(catalogue));
+    expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+    await act(async () => publish(reply(ladder())));
+    expect(button("已停发")).toBeDisabled();
+    expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+    expect(screen.queryByText("生成客户报价")).toBeNull();
+    expect(screen.queryByText("对冲运行中")).toBeNull();
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByText("对冲运行中")).toBeVisible();
+    expect(screen.getByText("版本 10")).toBeVisible();
+    expect(button("生成客户报价")).toBeDisabled();
+    fireEvent.click(button(/卖 1，填入买入/));
+    expect(button("生成客户报价")).toBeEnabled();
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(button("一键停止新对冲")).toBeEnabled();
+    expect(screen.queryByText("暂停新报价与提交")).toBeNull();
+    expect(paths()).toEqual([
+      ...first,
+      "/trader/halt",
+      "/trader/control",
+      ...(lateMarket ? ["/trader/ladder"] : []),
+      "/trader/control",
+    ]);
+  },
+);
 
 test("同一标签周期刷新、回前台刷新、离线即封锁，已核报价在恢复后不可直接提交", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

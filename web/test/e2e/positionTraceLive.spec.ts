@@ -108,3 +108,96 @@ for (const [width, role] of [
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [390, 1280]) {
+  test(`L07 · ${width} · 美元多空只提示本次快照，回落后轮询自动解除`, async ({ page }) => {
+    const frames = [
+      ["100", "LONG", "多头"],
+      ["99.99", "", ""],
+      ["-100", "SHORT", "空头"],
+      ["-99.99", "", ""],
+      ["-100", "SHORT", "空头"],
+    ] as const;
+    // Change the service state only after inspecting the previous snapshot.
+    // A slow screenshot or accessibility pass cannot consume the next case.
+    await page.clock.install();
+    let selected = 0;
+    let revision = 0;
+    const seen = new Set<number>();
+    let deniedReads = 0;
+    const { errors, button, checkpoint } = await openConsole(
+      page,
+      width,
+      [...wide, "RISK_READ"],
+      (request, url) => {
+        if (request.method() !== "GET" || url.pathname !== "/ops/v1/risk" || url.search) return;
+        if (selected === frames.length) {
+          deniedReads++;
+          return { status: 403, json: { code: "FORBIDDEN", requestId: "risk-denied" } };
+        }
+        const frame = frames[selected];
+        if (!frame) return;
+        const [net, code, side] = frame;
+        const asOf = `2026-12-12T13:00:0${selected}.000Z`;
+        seen.add(selected);
+        revision++;
+        return {
+          json: {
+            ...positionRisk(),
+            revision: String(revision),
+            asOf,
+            serverTime: asOf,
+            source: "LEDGER",
+            positions: [],
+            aggregate: { asset: "USD", exposure: "0", limit: null },
+            balances: [{ asset: "USD", net, bank: net, venue: null, broker: null, margin: null }],
+            alerts: code
+              ? [
+                  {
+                    id: `USD-${code}`,
+                    source: "美元净敞口",
+                    text: `美元净${side} 100 USD 已达到至少一条法币报价规则的上限。相应规则暂停增加${side}，减仓仍须通过其余检查。`,
+                    since: asOf,
+                    observedOnly: true,
+                    reference: `USD_${code}`,
+                  },
+                ]
+              : [],
+          },
+        };
+      },
+    );
+    const alerts = page.getByRole("region", { name: "风险告警" });
+    const recorded = page
+      .getByRole("table", { name: "各币种头寸与保证金" })
+      .getByRole("cell")
+      .first();
+    for (const [index, [net, code, side]] of frames.entries()) {
+      selected = index;
+      if (index === 2) await button("刷新风险").press("Enter");
+      else if (index) await page.clock.fastForward(2_000);
+      await expect(recorded).toHaveText(net);
+      if (code) {
+        await expect(alerts).toContainText(`美元净${side} 100 USD`);
+        await expect(alerts).toContainText(
+          `本次快照 2026-12-12 21:00:0${index}.000 Asia/Hong_Kong`,
+        );
+        await expect(alerts).not.toContainText(/始于|关联编号|风险规则 R-/);
+        await expect(alerts.getByRole("button")).toHaveCount(0);
+        if (index === 0) await checkpoint("L07-usd");
+      } else {
+        await expect(alerts).toHaveText("当前无告警记录");
+      }
+    }
+    expect([...seen]).toEqual([0, 1, 2, 3, 4]);
+    selected = frames.length;
+    await page.clock.fastForward(2_000);
+    await expect(page.getByText("会话或授权已失效，请重新登录。")).toBeVisible();
+    await expect(page.getByText(/美元净空头/)).toHaveCount(0);
+    await expect(alerts).toHaveCount(0);
+    await expect(recorded).toHaveCount(0);
+    await page.clock.fastForward(60_000);
+    expect(deniedReads).toBe(1);
+    expect(errors).toEqual([]);
+  });
+}

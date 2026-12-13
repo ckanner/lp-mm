@@ -314,6 +314,9 @@ def field_type(model, name, go):
         return {"oneOf": [ref("ArchivedReviewCase"), ref("LegacyReviewCase"), ref("ArchivedObligation"), ref("MovementCurrent")]}
     if go == "int" and model == "CheckupReport" and name in ("red", "yellow"):
         return {"type": "integer", "minimum": 0, "maximum": 2**31 - 1}
+    if model == "Alert" and name == "observedOnly":
+        require(go == "bool", "invalid alert observation marker")
+        return {"type": "boolean", "description": "为 true 时 since 必须等于本次风险快照 asOf，仅记录观察时点，不能推断告警起点或通知送达。"}
     if go in ("int", "bool"):
         return {"type": "boolean"} if go == "bool" else {"type": "integer", "minimum": 0, "maximum": 18}
     if go != "string":

@@ -218,3 +218,45 @@ test("未关联客户订单时原号只查一次，空态有返回入口且不�
     ["/risk", undefined],
   ]);
 });
+
+test("美元告警只标本次快照，不引向个别规则或外单，原告警仍保留起点", async () => {
+  const frame = positionRisk("", "H-7016");
+  const observed = {
+    id: "USD-SHORT",
+    source: "美元净敞口",
+    text: "美元净空头 100 USD 已达到至少一条法币报价规则的上限。",
+    since: frame.asOf,
+    observedOnly: true,
+    reference: "USD_SHORT",
+  };
+  const old = { ...frame.alerts[0], id: "AL-10", observedOnly: false, reference: "R-7" };
+  const access = operator({ role: "ops-reader", grants: rights });
+  access.request
+    .mockResolvedValueOnce(
+      reply({
+        ...frame,
+        alerts: [
+          ...frame.alerts,
+          old,
+          observed,
+          { ...observed, id: "USD-RULES", text: "请核对上限。", reference: "R-8" },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(reply({ ...frame, alerts: [], revision: "5" }));
+  const view = render(<Operations access={access} />);
+  const area = await screen.findByRole("region", { name: "风险告警" });
+  expect(area).toHaveTextContent("美元净空头 100 USD");
+  expect(screen.getAllByText("本次快照 2026-12-12 13:00:00.000 UTC")).toHaveLength(2);
+  expect(screen.getAllByText("始于 2026-12-12 12:59:03.000 UTC")).toHaveLength(2);
+  expect(area).not.toHaveTextContent(/R-8|USD_SHORT/);
+  expect(area).toHaveTextContent("请核对风险规则 R-7");
+  expect(button("穿透 H-7016")).toBeVisible();
+  fireEvent.click(button("刷新风险"));
+  await screen.findByText("当前无告警记录");
+  expect(view.container).not.toHaveTextContent(/本次快照|美元净空头|R-7/);
+  expect(paths(access)).toEqual([
+    ["/risk", undefined],
+    ["/risk", undefined],
+  ]);
+});

@@ -300,14 +300,21 @@ function riskBalances(value: unknown) {
   requireShape(new Set(rows.map((row) => row.asset)).size === rows.length);
   return rows;
 }
-const alert = object({ id, source: text, text, since: timestamp, reference: id });
+const alert = object({
+  id,
+  source: text,
+  text,
+  since: timestamp,
+  observedOnly: optional(boolean),
+  reference: id,
+});
 const difference = object({
   asset: reconSymbol,
   source: text,
   difference: nullable(signed),
   reason: text,
 });
-export const risk = object({
+const riskFrame = object({
   ...clock,
   aggregate,
   positions: list(legPosition),
@@ -318,6 +325,12 @@ export const risk = object({
   differences: list(difference),
   differenceSummary: optional(object({ batch: id, findingCount: count })),
 });
+export function risk(value: unknown) {
+  const report = riskFrame(value);
+  // A snapshot-only warning has no independently recorded onset.
+  requireShape(report.alerts.every((row) => !row.observedOnly || row.since === report.asOf));
+  return report;
+}
 const fill = object({
   fillId: ref,
   quantity: positive,

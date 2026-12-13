@@ -8,18 +8,20 @@ import "./queries.css";
 export function Supervision({
   gateway,
   visit,
+  autoRefresh = false,
   canTraceExternal = false,
   showDifferences = true,
   openBatch,
 }: {
   gateway: QueryGateway;
   visit: PanelContext["visit"];
+  autoRefresh?: boolean;
   canTraceExternal?: boolean;
   showDifferences?: boolean;
   openBatch?: (id: string) => void;
 }) {
   const { at } = useBusinessTime();
-  const { refresh, snapshot, issue, loading, stale } = useSnapshot(gateway.risk);
+  const { refresh, snapshot, issue, loading, stale } = useSnapshot(gateway.risk, autoRefresh);
   const summary = snapshot?.differenceSummary;
   function traceLink(id: string, label: string) {
     if (!canTraceExternal || !/^H-[1-9]\d{0,18}$/.test(id)) return null;
@@ -52,7 +54,15 @@ export function Supervision({
             数据源　{snapshot.source}　·　快照有效至 {at(snapshot.expiresAt)}
           </p>
           <section className="ops-alerts" aria-label="风险告警">
-            {snapshot.alerts.length === 0 && <p>当前无告警记录</p>}
+            {snapshot.alerts.length === 0 ? (
+              <p>{stale ? "上次快照无告警，当前状态待核实。" : "当前无告警记录"}</p>
+            ) : (
+              stale && (
+                <p className="ops-notice" data-warn="true">
+                  告警来自上次快照，当前状态待核实。
+                </p>
+              )
+            )}
             {snapshot.alerts.map((alert) => (
               <div key={alert.id}>
                 <div>
@@ -60,13 +70,16 @@ export function Supervision({
                     {alert.id}　·　{alert.source}
                   </h3>
                   <p>{alert.text}</p>
-                  <p>始于 {at(alert.since)}</p>
+                  <p>
+                    {alert.observedOnly ? "本次快照" : "始于"} {at(alert.since)}
+                  </p>
                 </div>
-                {/^R-[0-9]+$/.test(alert.reference) ? (
-                  <p>请核对风险规则 {alert.reference} 和当前持仓</p>
-                ) : (
-                  (traceLink(alert.reference, "穿透") ?? <p>关联编号 {alert.reference}</p>)
-                )}
+                {!alert.observedOnly &&
+                  (/^R-[0-9]+$/.test(alert.reference) ? (
+                    <p>请核对风险规则 {alert.reference} 和当前持仓</p>
+                  ) : (
+                    (traceLink(alert.reference, "穿透") ?? <p>关联编号 {alert.reference}</p>)
+                  ))}
               </div>
             ))}
           </section>
