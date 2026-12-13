@@ -11,7 +11,7 @@ type trialDiscount struct {
 	DiscountAsset, Discount             string
 }
 
-func (d trialDiscount) disabledRate() (amount.Decimal,bool) {
+func (d trialDiscount) disabledRate() (amount.Decimal, bool) {
 	rate, err := amount.Parse(d.Discount, amount.MaxScale)
 	return rate, d.EnabledForAccount != nil && d.EnabledForSymbol != nil && (!*d.EnabledForAccount || !*d.EnabledForSymbol) &&
 		d.DiscountAsset == "BNB" && err == nil && rate.Cmp(unitTrial) < 0
@@ -111,7 +111,7 @@ func (f trialCommission) estimate(in PreflightInput, s trialSymbol) (TrialEstima
 	buy, buyRate, ok1 := f.schedule(venue.Buy)
 	sell, sellRate, ok2 := f.schedule(venue.Sell)
 	r := in.Route
-	_, disabled:=f.Discount.disabledRate()
+	_, disabled := f.Discount.disabledRate()
 	if f.Symbol != "BTCUSDT" || !disabled || !ok1 || !ok2 || buyRate.Max(sellRate).Cmp(r.FeeRate) > 0 {
 		return out, false
 	}
