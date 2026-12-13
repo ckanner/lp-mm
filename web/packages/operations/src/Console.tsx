@@ -21,6 +21,7 @@ import "./operations.css";
 
 export type PanelContext = Readonly<{
   section: Section;
+  fromRisk?: boolean;
   target: string | undefined;
   visit: (section: Section, id?: string) => void;
   writable: boolean;
@@ -52,6 +53,7 @@ function Workspace({ identity, catalogue, gateway, tools, panels, afterDetail }:
   const [current, replace] = useState(catalogue);
   const [section, open] = useState<Section>("parties");
   const [selection, select] = useState<string>();
+  const [fromRisk, setFromRisk] = useState(false);
   const [edit, change] = useState<Edit>();
   const [denied, revoke] = useState(false);
   const [held, hold] = useState(false);
@@ -88,6 +90,7 @@ function Workspace({ identity, catalogue, gateway, tools, panels, afterDetail }:
     },
   );
   function navigate(next: Section, id?: string) {
+    setFromRisk(section === "risk" && next === "positions" && !!id);
     open(next);
     select(id);
     change(undefined);
@@ -95,6 +98,7 @@ function Workspace({ identity, catalogue, gateway, tools, panels, afterDetail }:
   }
   const context: PanelContext = {
     section,
+    fromRisk,
     target: selection,
     visit: navigate,
     writable,

@@ -269,6 +269,16 @@ def local_wheel():
            "r.ChangedUs > x.Observed.UnixMicro()", "TestConfirmStockPair")
 
 
+def risk_fx_warnings():
+    for before, after in [
+        ("if x.FXAlertUS > 0", "if false"),
+        ("opStamp(x.FXAlertUS)", "opStamp(x.MarkUS)"),
+        ('ID: "FX-" + opNumber(x.ControlID)', 'ID: "AL-" + opNumber(x.ControlID)'),
+        ('if x.Warning != ""', 'if x.Warning != "" && x.FXAlertUS == 0'),
+    ]:
+        detect("internal/adapters/postgres", "ops_risk.go", before, after, "TestRiskFramePolicy")
+
+
 def trace_reference():
     for before, after in [
         ('"reference! cursor", "", "Trace"', '"reference cursor", "", "Trace"'),
@@ -299,6 +309,7 @@ def trace_paging():
 
 if __name__ == "__main__":
     trace_reference()
+    risk_fx_warnings()
     trace_paging()
     local_wheel()
     venue_clock()

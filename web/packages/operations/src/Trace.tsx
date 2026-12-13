@@ -25,11 +25,13 @@ const result = { MATCHED: "相符", DIFFERENCE: "有差异", UNVERIFIED: "待核
 type Props = {
   gateway: QueryGateway;
   initial: string;
+  externalOnly?: boolean;
   visit: PanelContext["visit"];
   links?: (report: TraceReport) => ReactNode;
 };
-export function Trace({ gateway, initial, visit, ...options }: Props) {
+export function Trace({ gateway, initial, visit, externalOnly = false, ...options }: Props) {
   const help = useId();
+  const [byOrder, setByOrder] = useState(externalOnly);
   const [reference, setReference] = useState(initial);
   const [field, setField] = useState(initial);
   const invalid = !validTraceReference(field);
@@ -38,7 +40,10 @@ export function Trace({ gateway, initial, visit, ...options }: Props) {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!invalid) setReference(field);
+          if (!invalid) {
+            setByOrder(false);
+            setReference(field);
+          }
         }}
       >
         <label>
@@ -49,6 +54,7 @@ export function Trace({ gateway, initial, visit, ...options }: Props) {
             aria-describedby={help}
             value={field}
             onChange={(event) => {
+              setByOrder(false);
               setField(event.target.value);
               setReference("");
             }}
@@ -58,14 +64,16 @@ export function Trace({ gateway, initial, visit, ...options }: Props) {
           查询链路
         </button>
         <p id={help} className={field && invalid ? "ops-hint" : "ops-muted"}>
+          {byOrder && "当前仅按外单号核对。点击“查询链路”可按所有编号类型查找，包括同名成交。"}
           也可按分录编号查询。最多 128 个字符，首位须为英文字母或数字，其余还可用 _ . / :
           -，不含空格。
         </p>
       </form>
       {reference && !invalid ? (
         <Projection
-          key={reference}
+          key={JSON.stringify([reference, byOrder])}
           reference={reference}
+          externalOnly={byOrder}
           gateway={gateway}
           visit={visit}
           {...options}
@@ -79,15 +87,21 @@ export function Trace({ gateway, initial, visit, ...options }: Props) {
 function Projection({
   gateway,
   reference,
+  externalOnly,
   visit,
   links,
 }: Omit<Props, "initial"> & { reference: string }) {
   const read = useCallback(
     async (signal: AbortSignal) => {
       const report = await gateway.trace(reference, signal);
+      // A risk link names an order, never a same-key fill on another order.
+      if (externalOnly)
+        return report?.legs.some((leg) => leg.external.some((order) => order.id === reference))
+          ? report
+          : undefined;
       return report && contains(report, reference) ? report : undefined;
     },
-    [gateway, reference],
+    [gateway, reference, externalOnly],
   );
   const { refresh, snapshot, loading, issue, stale } = useSnapshot(read);
   return (
@@ -104,6 +118,11 @@ function Projection({
           {issue}
         </p>
       )}
+      {issue && !snapshot && (
+        <button type="button" className="ops-secondary" onClick={() => visit("risk")}>
+          返回敞口
+        </button>
+      )}
       {snapshot && (
         <>
           {stale && (
@@ -111,7 +130,12 @@ function Projection({
               仅供历史核对，操作前请刷新。
             </p>
           )}
-          <Order report={snapshot} visit={visit} reference={reference} />
+          <Order
+            report={snapshot}
+            visit={visit}
+            reference={reference}
+            externalOnly={!!externalOnly}
+          />
           {links?.(snapshot)}
         </>
       )}
@@ -122,7 +146,9 @@ function Order({
   report,
   visit,
   reference,
+  externalOnly,
 }: {
+  externalOnly: boolean;
   report: TraceReport;
   visit: PanelContext["visit"];
   reference: string;
@@ -130,9 +156,14 @@ function Order({
   const { at } = useBusinessTime();
   const [base, counter] = report.pair.split("/");
   const journey = useRef<HTMLDivElement>(null);
-  const match = useMemo(() => hasTraceDetail(report, reference), [report, reference]);
-  const identify = (id: string) =>
-    id === reference ? <mark className="ops-match">{id}</mark> : id;
+  const match = useMemo(
+    () => externalOnly || hasTraceDetail(report, reference),
+    [externalOnly, report, reference],
+  );
+  const identify = (id: string, external = false) => {
+    if (external !== externalOnly) return id;
+    return id === reference ? <mark className="ops-match">{id}</mark> : id;
+  };
   return (
     <>
       <p className="ops-source">
@@ -224,7 +255,13 @@ function Order({
     </>
   );
 }
-function LegView({ leg, identify }: { leg: Leg; identify: (id: string) => ReactNode }) {
+function LegView({
+  leg,
+  identify,
+}: {
+  leg: Leg;
+  identify: (id: string, external?: boolean) => ReactNode;
+}) {
   const { at } = useBusinessTime();
   const [base, counter] = leg.pair.split("/");
   return (
@@ -247,7 +284,7 @@ function LegView({ leg, identify }: { leg: Leg; identify: (id: string) => ReactN
           <div key={order.id} className="ops-external">
             <div className="ops-heading">
               <strong>
-                净仓外单　{order.id}　·　{order.venue}
+                净仓外单　{identify(order.id, true)}　·　{order.venue}
               </strong>
               <b>{status[order.state]}</b>
             </div>

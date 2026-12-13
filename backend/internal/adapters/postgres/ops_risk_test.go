@@ -28,8 +28,15 @@ func TestRiskFramePolicy(t *testing.T) {
 	}
 	x.Sendable = nil
 	x.ExternalOrderID = "H-1"
+	x.FXAlertUS = orderUS - 1000
+	inspect := func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk"); return e }
+	runSQL(t, step(asJSON([]framePosition{x})), inspect, nil)
+	if len(v.Alerts) != 2 || v.Alerts[0].ID == v.Alerts[1].ID || v.Alerts[0].Text != x.Warning ||
+		v.Alerts[0].Since != opStamp(x.MarkUS) || v.Alerts[1].Since != opStamp(x.FXAlertUS) || v.Alerts[1].Reference != "H-1" || v.Alerts[1].Text != "外汇回报待核实，保留在途" || *v.Positions[0].Since != opStamp(x.SinceUS) {
+		t.Fatal("missing independent exposure and execution warnings", v.Alerts)
+	}
 	runSQL(t, step(asJSON([]framePosition{x})), read, nil)
-	if v.ExpiresAt != v.AsOf {
+	if v.ExpiresAt != v.AsOf || v.Alerts != nil {
 		t.Fatal(v)
 	}
 }

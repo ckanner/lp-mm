@@ -180,7 +180,8 @@ function Workspace({ access }: { access: Access }) {
   const active = selection?.place ?? (pending ? undefined : routes[0]);
   function visit(place: Place, target = "", origin?: Origin) {
     if (!pending) update(undefined);
-    select({ place, target, origin });
+    const fromRisk = active?.tool === "watch" && place.tool === "trace" && !!target;
+    select({ place, target, origin, fromRisk });
   }
   return (
     <div className="ops-width ops-layout">
@@ -269,6 +270,7 @@ function Workspace({ access }: { access: Access }) {
                   active={active}
                   submit={run}
                   target={selection?.target ?? ""}
+                  fromRisk={!!selection?.fromRisk}
                   pin={selection?.pin}
                   origin={selection?.origin}
                   payment={selection?.payment}
@@ -289,6 +291,7 @@ function Page({
   active,
   submit,
   target,
+  fromRisk,
   pin,
   origin,
   payment,
@@ -299,6 +302,7 @@ function Page({
   active: Place;
   submit: (command: Command, id: string) => void;
   target: string;
+  fromRisk: boolean;
   pin: View["pin"];
   payment: Payment | undefined;
   routes: Place[];
@@ -333,11 +337,12 @@ function Page({
         </aside>
       )}
       <Workbench
-        key={JSON.stringify([id, target, pin, origin, payment?.request.operationId])}
+        key={JSON.stringify([id, target, fromRisk, pin, origin, payment?.request.operationId])}
         active={active}
         desk={{
           access,
           target,
+          fromRisk,
           pin,
           payment,
           submit,

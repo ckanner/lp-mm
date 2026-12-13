@@ -102,6 +102,7 @@ func TestOpsBatchHistory(t *testing.T) {
 
 func TestOpsRiskManyFindings(t *testing.T) {
 	d, _ := opsSchema(t)
+	extendSchema(t, d, "00025_fix_execution")
 	x := reconcileFixture(t, d)
 	s := opsAdmin()
 	for i := range 110 {

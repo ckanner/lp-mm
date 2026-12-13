@@ -63,6 +63,9 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
         <Supervision
           gateway={gateway}
           visit={(_section, target) => desk.open("trace", target)}
+          canTraceExternal={
+            authorized(desk.access, "RISK_READ") && authorized(desk.access, "EXTERNAL_READ")
+          }
           showDifferences={authorized(desk.access, "RECON_READ")}
           openBatch={(id) => desk.open("differences", id)}
         />
@@ -71,6 +74,7 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
       return (
         <Trace
           initial={desk.target}
+          externalOnly={!!desk.fromRisk}
           gateway={gateway}
           visit={() => desk.open("watch")}
           links={(report) => <Links desk={desk} report={report} />}

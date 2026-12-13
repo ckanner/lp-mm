@@ -83,6 +83,7 @@ export type Origin = {
   party?: string | undefined;
 };
 export type View = {
+  fromRisk?: boolean;
   pin?: Pin | undefined;
   payment?: Payment | undefined;
   place: Place;
@@ -90,7 +91,7 @@ export type View = {
   origin?: Origin | undefined;
 };
 export type Desk = Context &
-  Pick<View, "target" | "origin" | "payment" | "pin"> & {
+  Pick<View, "target" | "origin" | "payment" | "pin" | "fromRisk"> & {
     open: (page: PageId, target?: string, origin?: Origin) => void;
   };
 export function checkupAccess(access: Access) {

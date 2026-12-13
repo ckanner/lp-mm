@@ -54,6 +54,7 @@ for (const width of widths) {
     await reviewOperations(page, width, "anchor");
     await button("返回敞口").click();
     await expect(risk).toContainText("外单 H-7016");
+    await expect(button("查看外单 H-7016")).toBeVisible();
     await expect(button(/修改持仓|直接转账|补发外单|一键平账/)).toHaveCount(0);
     expect(errors).toEqual([]);
   });

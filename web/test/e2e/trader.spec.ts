@@ -63,6 +63,8 @@ for (const width of [360, 390, 768, 1024, 1280, 1440]) {
     await button("重新询价").click();
     await button("持仓与敞口").press("Enter");
     await expect(page.getByText("外单 H-7016")).toBeVisible();
+    await expect(page.getByText("状态待核实 · 只查原单，不重发")).toBeVisible();
+    await expect(page.getByRole("button", { name: /查看外单|穿透/ })).toHaveCount(0);
     await page.getByText("持仓、限额与损益").first().press("Enter");
     await expect(page.getByText("未实现损益").first()).toBeVisible();
     await review(page, width, "risk");

@@ -442,14 +442,14 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
 | T30 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 五角色联调、交易确认及原号查证通过，待 A5、B13 |
 | T31 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 修复历史精度收紧后的查证与翻页。确认单下载和越权拒绝通过，待 B7 |
-| T32 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T32-risk-time.md | [持仓起点与原到期](./delivery/T32-risk-time.md)已复验在途、迟到翻向与未决禁增发。补[逐币头寸](./delivery/T39-currency-net.md)，待同版负载和试用。 |
+| T32 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T32-FX-risk.md | [外汇在途](./delivery/T32-FX-risk.md)保留原号和发送起点，估值与异常另计。[迟到翻向](./delivery/T32-risk-time.md)与[逐币头寸](./delivery/T39-currency-net.md)已测，待同版负载和试用。 |
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安回环](./delivery/T34-T64.md) 交易规则、佣金与账户过滤已交叉校验，买卖分别验算可用资产。未接通 C1 测试网，未用真实资金。 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37-FX-trace.md | [经纪商回环](./delivery/T37.md)验证 12 项。[外汇追溯](./delivery/T37-FX-trace.md)复核缺序、跨账户重号、历史终态和隐藏详情时的说明文案。仍待 C2 和现场认证。 |
 | T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T38-contention.md | [双人同版竞争](./delivery/T38-contention.md) 两个有权会话仅一次生效，复核提交前不可见、败者重读、双方审计。另见[审批与恢复](./delivery/T43-materials.md)，待甲方角色回签。 |
-| T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T37-FX-trace.md | [外汇合单](./delivery/T37-FX-trace.md)区分客户腿和净仓。保留[128 位原号](./delivery/T39-references.md)与[560 笔分批追溯](./delivery/T39-trace-pages.md)，待科目与试用。 |
+| T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T32-FX-risk.md | [风险原号](./delivery/T32-FX-risk.md)区分外单与同名成交。保留[合单](./delivery/T37-FX-trace.md)、[128 位原号](./delivery/T39-references.md)与[560 笔分批](./delivery/T39-trace-pages.md)，待科目与试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T20-cut.md | [分层对账](./delivery/T20-cut.md) 已从运营只读会话核对四个来源游标与跨日修订，原批不变。[双人冲正](./delivery/BG15-contention.md)已核，待原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BNF-04.md | [外单确认](./delivery/BNF-04.md)按原号核对账户、方向、新增和分币费用。已复测多页冲突与只读查账。待真实场所记录、费率和权限。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-ci.md | [本机 G1](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。[CI 重跑](./delivery/T42-ci.md)保留原失败。缺同版复估、币安测试网 13 项及签署原件。 |

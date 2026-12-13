@@ -195,6 +195,23 @@ def trace_delivery():
         probe("internal/gen/db", "ops_trace.sql.go", before, after, "TestOpsTraceLarge")
 
 
+def risk_fx():
+    for before, after, test in [
+        ("h.plan_id<>0", "true", "TestOpsRiskFX"),
+        ("o.entity_id=$1 AND o.plan_id IS NULL", "o.plan_id IS NULL", "TestOpsRiskFXReview"),
+        ("o.plan_id IS NULL AND o.in_flight>0", "o.plan_id IS NULL", "TestOpsRiskFX"),
+        ("d.order_id,false,", "NULL::bigint,false,", "TestOpsRiskFX"),
+        ("r.head_id=d.head_id AND r.order_id=o.id", "r.head_id=d.head_id", "TestOpsRiskFX"),
+        ("WHEN f.review THEN", "WHEN false THEN", "TestOpsRiskFXReview"),
+        ("r.outcome='CONFLICT' ORDER BY r.id LIMIT 1", "r.outcome='CONFLICT' ORDER BY r.id DESC LIMIT 1", "TestOpsRiskFXReview"),
+        ("WHEN f.logon_seq=0", "WHEN false", "TestOpsRiskFX"),
+        ("WHEN f.next_in<=f.logon_seq", "WHEN false", "TestOpsRiskFX"),
+        ('fx_alert_us AS "FXAlertUS"', 'CASE WHEN fx_alert_us IS NOT NULL THEN since_us END AS "FXAlertUS"', "TestOpsRiskFX"),
+        ('THEN reason END AS "Warning"', 'THEN CASE WHEN fx_alert_us IS NULL THEN reason END END AS "Warning"', "TestOpsRiskFXWarnings"),
+    ]:
+        probe("internal/gen/db", "ops_risk.sql.go", before, after, test)
+
+
 def trace_fx():
     for before, after, test in [
         ("a.revision=l.revision", "true", "TestOpsTraceFXNetting"),
@@ -218,6 +235,7 @@ def trace_fx():
 if __name__ == "__main__":
     trace_delivery()
     trace_fx()
+    risk_fx()
     simultaneous_rules()
     funding_races()
     open_probes()
