@@ -179,6 +179,7 @@ test("外单与现金读取分别裁剪，隐藏时不暗示外单存在，越�
   expect(fx()).toHaveTextContent("尚无可见的关联外单");
   expect(view.container).toHaveTextContent("J-101");
   expect(view.container).not.toHaveTextContent(/净仓外单|本机回报索引|H-8002|J-102/);
+  expect(screen.queryByText(/交易腿对应的持仓版本/)).toBeNull();
   expect(screen.queryByRole("button", { name: /核查外单/ })).toBeNull();
   view.unmount();
 

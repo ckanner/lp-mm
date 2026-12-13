@@ -447,7 +447,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安回环](./delivery/T34-T64.md) 交易规则、佣金与账户过滤已交叉校验，买卖分别验算可用资产。未接通 C1 测试网，未用真实资金。 |
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
-| T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37-FX-trace.md | [经纪商回环](./delivery/T37.md)验证 12 项。[外汇追溯](./delivery/T37-FX-trace.md)复核缺序、跨账户重号、冲突及历史终态。仍待 C2 和现场认证。 |
+| T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37-FX-trace.md | [经纪商回环](./delivery/T37.md)验证 12 项。[外汇追溯](./delivery/T37-FX-trace.md)复核缺序、跨账户重号、历史终态和隐藏详情时的说明文案。仍待 C2 和现场认证。 |
 | T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T38-contention.md | [双人同版竞争](./delivery/T38-contention.md) 两个有权会话仅一次生效，复核提交前不可见、败者重读、双方审计。另见[审批与恢复](./delivery/T43-materials.md)，待甲方角色回签。 |
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T37-FX-trace.md | [外汇合单](./delivery/T37-FX-trace.md)区分客户腿和净仓。保留[128 位原号](./delivery/T39-references.md)与[560 笔分批追溯](./delivery/T39-trace-pages.md)，待科目与试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T20-cut.md | [分层对账](./delivery/T20-cut.md) 已从运营只读会话核对四个来源游标与跨日修订，原批不变。[双人冲正](./delivery/BG15-contention.md)已核，待原件。 |
