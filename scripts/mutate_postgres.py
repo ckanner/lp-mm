@@ -123,6 +123,19 @@ def exchange_ledgers(probe):
     probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestReconExchangeCommission")
 
 
+def risk_boundaries(probe):
+    probe("internal/domain/risk", "decision.go", 'd.Reason = "FLAT"', 'd.Reason = "IN_BAND"', "TestRiskCustomerFlatBeforePlanning")
+    probe("internal/domain/risk", "decision.go", 'd.Reason = "IN_BAND"', 'd.Reason = "FLAT"', "TestRiskBandBothSides")
+    probe("internal/domain/risk", "decision.go", "same, opposite = opposite, same", "same, opposite = d.Pending.Sell, d.Pending.Buy", "TestRiskMirrorPending/short")
+    probe("internal/domain/risk", "decision.go", "in.Bid.Cmp(d.LimitPrice) < 0", "in.Bid.Cmp(d.LimitPrice) <= 0", "TestRiskProtectedPrices/sell-at-limit")
+    probe("internal/domain/risk", "decision.go", "in.Ask.Cmp(d.LimitPrice) > 0", "in.Ask.Cmp(d.LimitPrice) > 1", "TestRiskProtectedPrices/buy-one-tick-high")
+    probe("internal/domain/risk", "decision.go", "excess.Cmp(c.Minimum) >= 0", "excess.Cmp(c.Minimum) > 0", "TestRiskMinimumCrossing")
+    probe("internal/domain/risk", "decision.go", "d.Mode = Forced", "d.Mode = Normal", "TestRiskForceAfterWait/98.99")
+    probe("internal/domain/risk", "decision.go", "value.Cmp(c.MaxLossUSD.Neg()) <= 0", "value.Cmp(c.MaxLossUSD.Neg()) < 0", "TestRiskStopAtLoss")
+    probe("internal/domain/risk", "decision.go", "usd.Cmp(l.MaxUSD) >= 0", "usd.Cmp(l.MaxUSD) > 0", "TestOrderNotionalRecovery/BUY")
+    probe("internal/domain/orders", "routes.go", "change.Cmp(headroom) > 0", "change.Cmp(headroom) > 1", "TestOrderPortfolioContention/projected")
+
+
 def bank_privacy(probe):
     probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
@@ -567,6 +580,7 @@ def register(probe):
     board_stock(probe)
     exchange_ledgers(probe)
     movement_fee_currency(probe)
+    risk_boundaries(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
