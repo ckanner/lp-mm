@@ -50,6 +50,7 @@ for (const width of widths) {
       "没有实际换汇委托",
     );
     await expect(detail).toContainText("FX-800");
+    await expect(detail).not.toContainText("本机回报索引");
     await reviewOperations(page, width, "anchor");
     await button("返回敞口").click();
     await expect(risk).toContainText("外单 H-7016");

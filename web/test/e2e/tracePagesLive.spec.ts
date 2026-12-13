@@ -37,6 +37,8 @@ for (const width of [390, 1280]) {
     await button("刷新链路").press("Enter");
     await expect(order).toBeVisible();
     await expect(button("核查外单 H-7016")).toHaveCount(1);
+    await expect(button("核查外单 H-7017")).toHaveCount(1);
+    await expect(button("核查外单 H-7018")).toHaveCount(0);
     await expect(page.locator(".ops-external")).toHaveCount(3);
     await expect(page.locator(".ops-fill strong")).toHaveText(["E-418", "E-419", "E-420"]);
     await expect(page.getByText(/J-CASH-83.*IN-882/)).toBeVisible();

@@ -15,9 +15,22 @@ WITH scope AS (
  SELECT trade_id,entity_id,(payload->>'AnchorAsset')||'/USD',0,trim_scale(abs((payload->>'AnchorQuantity')::numeric))::text,
    payload->>'AnchorRate','ANCHOR' FROM scope WHERE payload->>'AnchorAsset'<>''
 ), routed AS (
- SELECT l.trade_id,l.instrument,o.id AS oid,o.entity_id,o.venue,o.side,o.quantity,o.filled,o.in_flight,o.state
+ SELECT l.trade_id,l.instrument,o.id AS oid,o.entity_id,o.venue,o.side,o.quantity,o.filled,o.in_flight,o.state,NULL::bigint AS fx_head,false AS fx_blocked
  FROM legs l JOIN hedge_plans p ON p.entity_id=l.entity_id AND p.instrument=l.instrument AND p.position_revision=l.revision
  JOIN venue_orders o ON o.entity_id=p.entity_id AND o.plan_id=p.id WHERE sqlc.arg(external_read)::boolean
+ UNION ALL
+ -- The immutable action names one (entity, instrument, position revision).
+ -- Neither a matching currency pair nor a free-form trigger is attribution.
+ SELECT l.trade_id,l.instrument,o.id,o.entity_id,o.venue,o.side,o.quantity,o.filled,o.in_flight,o.state,d.head_id,
+   -- A blocked account, unconfirmed Logon or pending sequence gap makes
+   -- open work unverified. It is not an event on this or any older order.
+   o.in_flight>0 AND (h.review OR h.logon_seq=0 OR h.next_in<=h.logon_seq)
+ FROM legs l JOIN risk_actions a ON a.entity_id=l.entity_id AND a.instrument=l.instrument AND a.revision=l.revision
+ JOIN fx_dispatches d ON d.entity_id=a.entity_id AND d.action_id=a.id
+ JOIN fx_trade_heads h ON h.entity_id=d.entity_id AND h.id=d.head_id AND h.pair=l.instrument
+ JOIN venue_orders o ON o.entity_id=d.entity_id AND o.id=d.order_id AND o.fx_reference IS NOT NULL
+  AND o.venue=h.venue AND o.venue_account=h.venue_account AND o.pair=h.pair
+ WHERE sqlc.arg(external_read)::boolean AND l.kind='FX'
 -- Resolve the order-scoped proof once per fill before joining journals.
 -- With fresh statistics absent the planner can otherwise join every proof
 -- to every position in the entity before looking up the fill itself.
@@ -25,7 +38,14 @@ WITH scope AS (
  SELECT r.trade_id,r.entity_id,r.oid,f.id,f.trade_id AS fill,f.quantity,f.price,f.executed_at,src.evidence_ref,f.pair
  FROM routed r JOIN venue_fills f ON f.entity_id=r.entity_id AND f.order_id=r.oid
  JOIN external_fill_proofs src ON src.entity_id=f.entity_id AND src.order_id=f.order_id AND src.trade_id=f.trade_id
- WHERE src.entity_id=sqlc.arg(entity)::text
+ WHERE r.fx_head IS NULL AND src.entity_id=sqlc.arg(entity)::text
+ UNION ALL
+ -- FIX-<id> identifies a locally recorded inbound message, not a broker
+ -- certificate. Recovery can deliver it on a later session generation.
+ SELECT r.trade_id,r.entity_id,r.oid,f.id,f.trade_id,f.quantity,f.price,f.executed_at,'FIX-'||m.id,f.pair
+ FROM routed r JOIN venue_fills f ON f.entity_id=r.entity_id AND f.order_id=r.oid
+ JOIN fx_trade_received m ON m.head_id=r.fx_head AND m.order_id=r.oid AND m.execution_key=f.trade_id
+ WHERE m.outcome='APPLIED' AND m.event_type='F'
 ), performed AS MATERIALIZED (
  SELECT f.*,z.journal_id FROM proved f
  JOIN position_events z ON z.entity_id=f.entity_id AND z.venue_fill_id=f.id
@@ -68,16 +88,19 @@ WITH scope AS (
 ), wanted AS MATERIALIZED (SELECT DISTINCT trade_id FROM refs LIMIT 2),
  target AS MATERIALIZED (SELECT s.* FROM scope s JOIN wanted w USING(trade_id) LIMIT 1),
  booked AS (
- SELECT r.trade_id,r.instrument,'H-'||r.oid AS id,(coalesce(hr.id,0)+1)::text AS revision,r.venue,r.side,
+ SELECT r.trade_id,r.instrument,'H-'||r.oid AS id,(coalesce(hr.id,fr.id,0)+1)::text AS revision,r.venue,r.side,
   trim_scale(r.quantity)::text AS requested,trim_scale(r.filled)::text AS confirmed,trim_scale(r.in_flight)::text AS held,
-  CASE WHEN hr.review OR q.manual OR r.state='SENDING' THEN 'UNVERIFIED' WHEN r.state IN ('REJECTED','CANCELED') THEN 'CANCELLED'
+  CASE WHEN hr.review OR q.manual OR r.fx_blocked OR fr.review OR (r.state='SENDING' AND fr.id IS NULL) THEN 'UNVERIFIED' WHEN r.state IN ('REJECTED','CANCELED') THEN 'CANCELLED'
     WHEN r.state='FILLED' THEN 'FILLED' ELSE 'OPEN' END AS state,
-  to_char(hr.received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "lastEvent",
+  to_char(coalesce(hr.received_at,fr.recorded_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "lastEvent",
   coalesce((SELECT jsonb_agg(jsonb_build_object('fillId',f.fill,'quantity',trim_scale(f.quantity)::text,'price',trim_scale(f.price)::text,
        'at',to_char(f.executed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'proof',f.evidence_ref) ORDER BY f.id)
     FROM performed f WHERE f.oid=r.oid),'[]'::jsonb) AS fills
  FROM target t JOIN routed r ON r.trade_id=t.trade_id
- LEFT JOIN LATERAL(SELECT h.id,h.received_at,h.review FROM hedge_reports h WHERE h.entity_id=r.entity_id AND h.order_id=r.oid ORDER BY h.id DESC LIMIT 1) hr ON true
+ LEFT JOIN LATERAL(SELECT h.id,h.received_at,h.review FROM hedge_reports h WHERE r.fx_head IS NULL AND h.entity_id=r.entity_id AND h.order_id=r.oid ORDER BY h.id DESC LIMIT 1) hr ON true
+ LEFT JOIN LATERAL(SELECT m.id,m.recorded_at,m.outcome='CONFLICT' AS review FROM fx_trade_received m
+   WHERE m.head_id=r.fx_head AND m.order_id=r.oid AND m.outcome IN ('APPLIED','STATUS','CONFLICT')
+   ORDER BY m.id DESC LIMIT 1) fr ON true
  LEFT JOIN hedge_recovery_queue q ON q.entity_id=r.entity_id AND q.order_id=r.oid
 )
 SELECT (SELECT count(*) FROM wanted)::bigint AS matches,

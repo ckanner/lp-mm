@@ -154,7 +154,7 @@ test("记录切换时清理旧明细。返回错误目标、查无记录和过�
     visit = vi.fn();
   render(<Trace gateway={port} initial="O-1" visit={visit} />);
   await screen.findByText("尚无可见的入账分录");
-  present("尚无可见的外部凭据");
+  present("尚无可见的关联凭证");
   present("委托卖出");
   present("尚无可见的关联外单");
   await user.click(button("刷新链路"));

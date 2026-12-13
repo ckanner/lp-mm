@@ -17,9 +17,9 @@ import "./queries.css";
 const labels = { SPOT: "现货", FX: "外汇", ANCHOR: "锚定折算" };
 const status = {
   OPEN: "执行中",
-  UNVERIFIED: "回报中断 · 保留占用",
+  UNVERIFIED: "回报待核实",
   FILLED: "完整成交",
-  CANCELLED: "撤余确认",
+  CANCELLED: "已终止（拒绝或撤余）",
 };
 const result = { MATCHED: "相符", DIFFERENCE: "有差异", UNVERIFIED: "待核查" };
 type Props = {
@@ -138,6 +138,11 @@ function Order({
       <p className="ops-source">
         最后可信时点　{at(report.asOf)}　·　修订 {report.revision}
       </p>
+      {report.legs.some((leg) => leg.external.length > 0) && (
+        <p className="ops-notice">
+          外单按交易腿对应的持仓版本关联。多笔客户订单可能合并对冲，外单金额和分录按整笔对冲显示。未决部分继续保留占用。
+        </p>
+      )}
       {match && (
         <button
           type="button"
@@ -201,8 +206,8 @@ function Order({
               />
             </details>
           ))}
-          <h3>外部凭据</h3>
-          {report.evidence.length === 0 && <p>尚无可见的外部凭据</p>}
+          <h3>关联凭证索引</h3>
+          {report.evidence.length === 0 && <p>尚无可见的关联凭证</p>}
           {report.evidence.map((item) => (
             <p className="ops-evidence" key={item.id}>
               <span>
@@ -242,7 +247,7 @@ function LegView({ leg, identify }: { leg: Leg; identify: (id: string) => ReactN
           <div key={order.id} className="ops-external">
             <div className="ops-heading">
               <strong>
-                {order.id}　·　{order.venue}
+                净仓外单　{order.id}　·　{order.venue}
               </strong>
               <b>{status[order.state]}</b>
             </div>
@@ -253,7 +258,7 @@ function LegView({ leg, identify }: { leg: Leg; identify: (id: string) => ReactN
                   `${grouped(order.requested)} ${base}`,
                 ],
                 ["已确认", `${grouped(order.confirmed)} ${base}`],
-                ["仍占用", `${grouped(order.held)} ${base}`],
+                [leg.type === "FX" ? "未决占用" : "仍占用", `${grouped(order.held)} ${base}`],
                 ["最后事件", at(order.lastEvent)],
               ]}
             />
@@ -263,6 +268,12 @@ function LegView({ leg, identify }: { leg: Leg; identify: (id: string) => ReactN
                 {grouped(fill.price)} {counter}
                 <br />
                 {at(fill.at)}
+                {leg.type === "FX" && fill.proof && /^FIX-[0-9]+$/.test(fill.proof) && (
+                  <span className="ops-muted">
+                    <br />
+                    本机回报索引 {fill.proof}，不能代替经纪商原始凭证。
+                  </span>
+                )}
               </p>
             ))}
           </div>
