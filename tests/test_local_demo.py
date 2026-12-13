@@ -76,7 +76,7 @@ class DemoSafety(unittest.TestCase):
             with self.assertRaises(demo.LocalError):
                 run(items)
 
-    def board(self, batch, traded=False):
+    def board(self, batch, traded=False, *, ladder=False):
         idx = batch["id"][2:]
         names = ["TRADING", "ORDER", "EXTERNAL", "TRIAL", "TRADING", "TRADING", "TRADING", "EXTERNAL", "EXTERNAL"]
         checks = [("RECON-0"+str(i), layer) for i, layer in enumerate(names, 1)]
@@ -95,6 +95,11 @@ class DemoSafety(unittest.TestCase):
                               ("HOLD", "B2/H2/S2", "3503.5"), ("DAILY", "2026-12-01", "3503.5")],
             }
             counts.update({code: len(rows) for code, rows in facts.items()})
+        elif ladder:
+            counts.update({"RECON-01": 1, "RECON-05": 1, "RECON-06": 2})
+            facts = {"RECON-01": [("NET", "BTC/USDT", "0")],
+                     "RECON-05": [("TRADING", "BTC/USDT", "0")],
+                     "RECON-06": [("POSITION", "BTC/USDT", "0"), ("REVISION", "BTC/USDT", "0")]}
         items = []
         for code, layer in checks:
             for i in range(counts.get(code, 0)):
@@ -115,7 +120,7 @@ class DemoSafety(unittest.TestCase):
             return dict(layer=layer, code=code, count=str(count), missing=str(missing),
                         differences="0", unexplained="0", state=state)
 
-        layers = [("TRIAL", 18), ("TRADING", 0), ("EXTERNAL", 5), ("ORDER", 0), ("SETTLEMENT", 2)]
+        layers = [("TRIAL", 18), ("TRADING", 4 if ladder else 0), ("EXTERNAL", 5), ("ORDER", 0), ("SETTLEMENT", 2)]
         if traded:
             layers = [("TRIAL", 18), ("TRADING", 7), ("EXTERNAL", 5), ("ORDER", 0), ("SETTLEMENT", 6)]
         return dict(batch=batch["id"], entity="issuer", owner="finance", state="UNKNOWN", bankScope="UNCONFIRMED",
@@ -302,11 +307,69 @@ class DemoSafety(unittest.TestCase):
             item = next(row for row in latest["items"] if row["code"] == code and row["field"] == field)
             with patch.dict(item, edits), self.assertRaises(demo.LocalError):
                 verify()
-        with patch.dict(receipt, filledAt="2026-12-01T00:02:01.000Z"), self.assertRaises(demo.LocalError):
-            verify()
+        for at in ("2026-12-01T00:02:01.000Z", original["asOf"], "2026-12-01T00:00:59.999Z"):
+            with self.subTest(filled=at), patch.dict(receipt, filledAt=at), self.assertRaises(demo.LocalError):
+                verify()
         for changes in (dict(state="ONLINE"), dict(summary="已响应"), dict(lastHealthyAt="")):
             with patch.dict(sweep, changes), self.assertRaises(demo.LocalError):
                 verify()
+
+    def test_dealer_ladder_before_trade(self):
+        first = {"id": "B-1", "owner": "finance", "asOf": "2026-12-01T00:00:00.123Z"}
+        second = dict(first, id="B-2", asOf="2026-12-01T00:01:00.123Z")
+        third = dict(first, id="B-3", asOf="2026-12-01T00:02:00.123Z")
+        stamp = "2026-12-01T00:00:02.123Z"
+        opening, flat, traded = self.board(first), self.board(second, ladder=True), self.board(third, True)
+        self.assertEqual([len(b["items"]) for b in (opening, flat, traded)], [25, 29, 36])
+        first_url = "reconciliations/B-1/board?limit=100"
+        middle_url = "reconciliations/B-2/board?limit=100"
+        recent = "reconciliations?limit=2"
+        replies = {recent: {"items": [second, first]}, first_url: opening,
+                   middle_url: flat, "health": self.samples(second["asOf"])}
+
+        def warm(at=stamp):
+            return demo.observe_cycle(replies.__getitem__, first, opening, first["asOf"], ladder_at=at)
+
+        self.assertEqual(warm(), (second, flat, second["asOf"]))
+        for at in (None, first["asOf"], "2026-12-01T00:01:00.124Z"):
+            with self.subTest(ladder=at), self.assertRaises(demo.LocalError):
+                warm(at)
+        # Do not infer the mode from whatever rows the server returned.
+        for other in (self.board(second), dict(flat, items=flat["items"][:-1]), dict(flat, items=flat["items"]*2)):
+            with patch.dict(replies, {middle_url: other}), self.assertRaises(demo.LocalError):
+                warm()
+        for item in flat["items"]:
+            if item["layer"] != "TRADING":
+                continue
+            for edit in (dict(field="ROLLING"), dict(reference="E1"), dict(asset="ETH/USDT"),
+                         dict(expected="1", observed="1"), dict(expected="0", observed=""), dict(state="UNKNOWN")):
+                with self.subTest(code=item["code"], field=item["field"], edit=edit), \
+                        patch.dict(item, edit), self.assertRaises(demo.LocalError):
+                    warm()
+        revision = next(r for r in flat["items"] if r.get("field") == "REVISION")
+        with patch.dict(revision, field="POSITION"), self.assertRaises(demo.LocalError):
+            warm()
+        ordinary = next(r for r in flat["items"] if r["code"] == "RECON-04")
+        with patch.dict(ordinary, expected="1", observed="1"), self.assertRaises(demo.LocalError):
+            warm()
+
+        receipt = dict(orderId="O3", filledAt="2026-12-01T00:01:12.000Z", pair="BTC/USDT", quantity="0.05", amount="3503.5")
+        health = self.samples(third["asOf"])
+        sweep = next(s for s in health["items"] if s["id"] == "sweep")
+        sweep.update(state="UNKNOWN", lastHealthyAt=second["asOf"], summary="发现待处理事项，需人工核查")
+        sweep["diagnostics"][0]["value"] = "UNKNOWN"
+        replies.update({recent: {"items": [third, second]}, "health": health,
+                        "reconciliations/B-3/board?limit=100": traded})
+
+        def check():
+            return demo.observe_cycle(replies.__getitem__, second, flat, second["asOf"], receipt, ladder_at=stamp)
+
+        self.assertEqual(check(), (third, traded, third["asOf"]))
+        changed = deepcopy(flat)
+        changed["items"][-1]["reference"] = "changed"
+        for other in (changed, self.board(second)):
+            with patch.dict(replies, {middle_url: other}), self.assertRaises(demo.LocalError):
+                check()
 
     def test_observe_cycle(self):
         original = {"id": "B-1", "owner": "finance", "asOf": "2026-12-01T00:00:00.123Z"}
@@ -410,11 +473,16 @@ class DemoSafety(unittest.TestCase):
             accounts = {name: {"id": name} for name in [*roles, "operator", "customer"]}
             (root / "users.json").write_text(json.dumps(accounts), encoding="utf-8")
             with patch.object(demo, "login_body", side_effect=lambda account: account), patch.object(demo, "run") as call:
-                self.assertIsNone(demo.browser(root, stack, "node", True))
+                call.return_value = b"2026-12-01T00:00:02.123Z"
+                self.assertEqual(demo.browser(root, stack, "node", True), "2026-12-01T00:00:02.123Z")
             call.assert_called_once()
             self.assertEqual(call.call_args.args[0][-2:], ["open-hedge", "smoke"])
             self.assertEqual(json.loads(call.call_args.kwargs["payload"]), {name: accounts[name] for name in roles})
             self.assertNotIn("users.json", str(call.call_args.args[0]))
+            for bad in (b"", b"not-a-time", b"2026-12-01T00:00:02.123Z extra"):
+                with patch.object(demo, "login_body", side_effect=lambda account: account), \
+                        patch.object(demo, "run", return_value=bad), self.assertRaises(demo.LocalError):
+                    demo.browser(root, stack, "node", True)
 
     def test_smoke_scope(self):
         for switches, scope in ((["--api-only"], "双 API（未验网页）"),
