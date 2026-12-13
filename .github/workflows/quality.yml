@@ -63,9 +63,17 @@ jobs:
           path: backend/artifacts/unit/
           if-no-files-found: error
           retention-days: 14
-  postgres:
+  pg-tests:
+    name: postgres-${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [odd, even]
+    outputs:
+      odd: ${{ steps.verify.outputs.odd }}
+      even: ${{ steps.verify.outputs.even }}
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -89,17 +97,37 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: backend/go.sum
-      - name: Verify transactions, contention and isolated process recovery
+      - name: Verify transactions, contention and a partition of the mutations
+        id: verify
         env:
+          PART: ${{ matrix.part }}
           LPMM_TEST_DSN: postgres://lpmm_test:local-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
-        run: sh scripts/check_postgres.sh
+        run: sh scripts/check_postgres.sh "$PART"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: postgres-${{ github.sha }}
+          name: postgres-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
           path: backend/artifacts/integration/
           if-no-files-found: error
           retention-days: 14
+  postgres:
+    needs: pg-tests
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both database jobs to pass
+        env:
+          RESULT: ${{ needs.pg-tests.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Match both receipts to this revision and mutation list
+        env:
+          ODD: ${{ needs.pg-tests.outputs.odd }}
+          EVEN: ${{ needs.pg-tests.outputs.even }}
+        run: python3 -B scripts/pg_parts.py verify
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
