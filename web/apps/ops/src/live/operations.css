@@ -450,10 +450,24 @@
   }
 }
 
-.external-review > .facts {
+.external-review > .facts,
+.external-review > .ops-edit > .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr));
   column-gap: 32px;
+}
+.external-review > .ops-edit:has(> .facts) {
+  padding: 14px;
+  border: 1px solid #b0d9d0;
+  border-radius: 8px;
+  background: #f4faf9;
+}
+.external-review[data-review-conflict="true"] > .ops-edit:has(> .facts) {
+  border-color: #d49642;
+  background: #fff7e8;
+}
+.external-review > .ops-edit > .facts > div {
+  padding-block: 7px;
 }
 .review-columns {
   margin-block: 20px;
@@ -519,6 +533,9 @@
 }
 .review-columns .live-note .facts > div {
   padding-block: 6px;
+}
+.external-review > .ops-edit > .facts > div:last-child {
+  grid-column: 1 / -1;
 }
 .review-original {
   background: #fff6e5;

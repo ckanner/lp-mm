@@ -451,11 +451,11 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T38 | 待复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [审批](./delivery/T43-materials.md#第二阶段验收步骤) 已复验同名候选替换、旧摘要拒绝、逐档重审和客户询价。开户见 T43-local，真实授权待验。 |
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG06-anchor.md | [体检](./delivery/BG06-anchor.md) 已复验四类错误放行提示、双向拒价与恢复。[控制](./delivery/T43-materials.md) 已核两代应答与库存失效。待正式授权和试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/JRN-04.md | [流水追踪](./delivery/JRN-04.md) 核查申请只关联本次首次入账的成交，已反查原号并核对四条分录。[冲正](./delivery/T43-reversal.md)已复验，待 B6、双侧流水及真实原件。 |
-| T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T43-venue.md | [原号查证](./delivery/T43-venue.md) 财务办完退出，内部只读按申请号逐币复核和反查原凭证。待外单确认摘要、真实场所记录与权限。 |
+| T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BNF-04.md | [外单确认](./delivery/BNF-04.md)按原号核对账户、方向、新增和分币费用。已复测多页冲突与只读查账。待真实场所记录、费率和权限。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-materials.md | [隔离联验](./delivery/T43-materials.md) 六套临时库分别复测收付、回滚、审批停发、查原号、对账及独立冲正。待 T42、C3、客户环境与告警。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
-| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [验收对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已复验锚定体检与核查申请追账，待外单确认、正式试用及独立安全复测。 |
+| T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [验收对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已补锚定体检、查账及外单二次确认。待联验交易员在途持仓、逐币净额和正式试用、安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
 | T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |
