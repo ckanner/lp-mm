@@ -35,6 +35,7 @@ func (s localStore) change(ctx context.Context, fn func(context.Context, localFa
 }
 
 type localSites struct {
+	wheel *localWheel
 	*localScenario
 	trading, control, ops *postgres.Store
 	cert                  tls.Certificate
@@ -54,6 +55,10 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 	if err != nil {
 		return err
 	}
+	wheel, err := configureWheel(x, v.root, localHedge, localMaterials)
+	if err != nil {
+		return err
+	}
 	users := profiles()
 	if localMaterials != "" {
 		x.peer, err = openPeer(localMaterials)
@@ -69,7 +74,7 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 		return err
 	}
 	trading, control, opsStore := postgres.New(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
-	r := &localSites{localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, observe: opsStore.ObserveSystem, syncSource: control,
+	r := &localSites{wheel: wheel, localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, observe: opsStore.ObserveSystem, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour}}
 	return r.run(ctx, net.Listen)
 }
@@ -79,6 +84,9 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 func (r *localSites) snapshot(entity string) desk.Inputs {
 	if entity != issuer {
 		return desk.Inputs{}
+	}
+	if r.wheel != nil {
+		return r.wheel.snapshot()
 	}
 	if r.peer != nil && r.peer.venue != nil {
 		return r.peer.venue.stock.desk(r.inputs)
@@ -124,8 +132,8 @@ func observeLocal(ctx context.Context, f localFacts, rows []postgres.Stock, at t
 	return nil
 }
 
-// No remote transport in any mode. Only the private venue rehearsal can
-// change the synthetic balances. Book publication has its own sequence.
+// The default publisher and one-shot material rehearsals share this path.
+// Continuous hedging owns both the live simulator book and its inventory.
 func (r *localSites) publish(ctx context.Context, now time.Time) error {
 	at := now.UTC().Truncate(time.Microsecond)
 	var err error
@@ -208,6 +216,9 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 		v := r.peer.venue
 		v.gate, v.check, v.acquire = gate, r.control.CheckHedgeWrite, r.trading.AcquireHedge
 	}
+	if r.wheel != nil {
+		r.wheel.bind(gate, r.inputs, localStore{r.trading}, r.control.CheckHedgeWrite, r.observe)
+	}
 	jobs := r.jobs(heartbeat)
 	for _, job := range jobs {
 		if err = job.work(ctx, time.Now()); err != nil {
@@ -238,17 +249,26 @@ type localJob struct {
 }
 
 func (r *localSites) jobs(heartbeat func(context.Context, time.Time) error) []localJob {
+	reconcile := localJob{period: time.Minute, work: r.reconcile, monitor: true}
+	if w := r.wheel; w != nil {
+		return []localJob{
+			{period: 250 * time.Millisecond, work: func(ctx context.Context, at time.Time) error { return w.heartbeat(ctx, at, heartbeat) }, monitor: true},
+			{period: 250 * time.Millisecond, work: w.tick, monitor: true},
+			reconcile,
+		}
+	}
 	return []localJob{
 		{period: 250 * time.Millisecond, work: heartbeat},
 		{period: 5 * time.Second, work: r.publish},
 		{period: 5 * time.Second, work: r.sweep, monitor: true},
-		{period: time.Minute, work: r.reconcile, monitor: true},
+		reconcile,
 	}
 }
 
 // All jobs must succeed before opening the sites. Once up, an observation
 // failure is visible on the health page. Wait for the next scheduled cut,
-// never retry a failed transaction here. Heartbeat and prices stay fatal.
+// never retry a failed transaction here. The wheel can still query after
+// losing write authority. Other scenarios stop on heartbeat or feed errors.
 func (job localJob) periodic(ctx context.Context, ticks <-chan time.Time) error {
 	for {
 		select {

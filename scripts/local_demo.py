@@ -74,13 +74,19 @@ def migrations(folder):
     return body
 
 
-def build(root, body, *, materials=None):
+HEDGE_MODES = ("auto", "lost", "partial")
+
+
+def build(root, body, *, materials=None, hedge=None):
     go = shutil.which("go")
     require(go, "缺少 Go")
     env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
     env.update(GOTOOLCHAIN="go1.27.5", GOENV="off", GOWORK="off", GOPROXY="off",
                GOVCS="*:off", GOTELEMETRY="off")
     flags = f"-X {MODULE}.localRoot={root} -X {MODULE}.localDigest={hashlib.sha256(body).hexdigest()}"
+    if hedge is not None:
+        require(type(hedge) is str and hedge in HEDGE_MODES and materials is None, "自动模拟模式与材料通道不能混用")
+        flags += f" -X {MODULE}.localHedge={hedge}"
     if materials is not None:
         require(re.fullmatch(r"[1-9][0-9]{0,4}:[a-f0-9]{64}", materials), "独立材料通道无效")
         flags += f" -X {MODULE}.localMaterials={materials}"
@@ -541,7 +547,7 @@ def smoke(root, api_only, cycle=False):
 
 def launch(root, args):
     body = migrations(BACKEND / "db" / "migrations")
-    build(root, body)
+    build(root, body, hedge=args.hedge)
     certificate(root)
     tools = Path(os.environ.get("LPMM_TEST_PG_BIN", ""))
     node = shutil.which("node")
@@ -577,6 +583,8 @@ def launch(root, args):
         print(f"仅本地合成环境，{args.seconds} 秒后销毁。Ctrl-C 可提前退出。", flush=True)
         if not args.api_only:
             print("https://platform.localhost:5173/app   https://ops.localhost:5174/app", flush=True)
+        if args.hedge:
+            print(f"模拟自动对冲 {args.hedge} 已启用，仅本次临时库和模拟场所。停发后只查原单。", flush=True)
         print(f"一次性账户文件 {root / 'users.json'}", flush=True)
         until = time.monotonic() + args.seconds
         while not STOP and time.monotonic() < until:
@@ -592,10 +600,12 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--browser", action="store_true", help="在独立且只信任当次站点证书的 Chromium 中打开，搭配 --smoke 时自动验证")
     mode.add_argument("--api-only", action="store_true", help="只启动受限 TLS 双 API")
+    p.add_argument("--hedge", choices=HEDGE_MODES, help="显式开启本机模拟场所的自动对冲，默认只扫描。自动验收另用 rehearse_hedge.py")
     p.add_argument("--smoke", action="store_true", help="运行真实双站会话、健康和报价成交回环后退出")
     p.add_argument("--observe-cycle", action="store_true", help="与 --smoke 一起验证三次定时批次、成交后余额与旧截点")
     p.add_argument("--seconds", type=int, default=900, help="1 到 3300 秒，默认 900")
     args = p.parse_args()
+    require(not args.hedge or not args.smoke, "自动对冲请使用 rehearse_hedge.py 验收，常规冒烟只验证扫描")
     require(not args.observe_cycle or args.smoke, "验证相邻批次需要 --smoke")
     require(1 <= args.seconds <= 3300, "演示时长须在 1~3300 秒")
     os.umask(0o077)

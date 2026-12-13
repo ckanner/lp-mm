@@ -57,6 +57,7 @@ class TestConnectedSummary(unittest.TestCase):
         self.assertRegex(command, r'(?m)^LPMM_TEST_PG_BIN="[^"]+" python3 -B scripts/rehearse_venue[.]py$')
         self.assertRegex(command, r'(?m)^LPMM_TEST_PG_BIN="[^"]+" python3 -B scripts/rehearse_recon[.]py$')
         self.assertRegex(command, r'(?m)^LPMM_TEST_PG_BIN="[^"]+" python3 -B scripts/rehearse_reversal[.]py$')
+        self.assertRegex(command, r'(?m)^LPMM_TEST_PG_BIN="[^"]+" python3 -B scripts/rehearse_hedge[.]py$')
         self.assertNotIn("--api-only", command)
         self.assertEqual(re.findall(r"^ +path: (.+)$", job, re.M),
                          ["${{ runner.temp }}/connected-public.json"])

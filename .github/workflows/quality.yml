@@ -193,7 +193,7 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/connected-browser
           LPMM_TEST_DSN: postgres://lpmm_test:local-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
         run: sh scripts/check_connected.sh
-      - name: Rehearse settlement, rollback, policy, venue, reconciliation and reversal in isolated clusters
+      - name: Rehearse settlement, rollback, policy, venue, reconciliation, reversal and automatic simulation in isolated clusters
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/connected-browser
         run: sh scripts/ci_materials.sh

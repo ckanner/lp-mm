@@ -156,6 +156,77 @@ func (q *Queries) PendingHedges(ctx context.Context, arg PendingHedgesParams) (P
 	return i, err
 }
 
+const readStockPair = `-- name: ReadStockPair :many
+SELECT entity_id,venue,venue_account,ledger_key,asset,revision,
+       trim_scale(available)::text AS observed_amount,observed_us,expires_us,changed_us,refresh_required
+FROM hedge_inventory
+WHERE entity_id=$1 AND venue=$2 AND venue_account=$3
+  AND asset IN ($4,$5)
+ORDER BY (asset=$4) DESC
+`
+
+type ReadStockPairParams struct {
+	Entity      string
+	Venue       string
+	Account     string
+	FirstAsset  string
+	SecondAsset string
+}
+
+type ReadStockPairRow struct {
+	EntityID        string
+	Venue           string
+	VenueAccount    string
+	LedgerKey       string
+	Asset           string
+	Revision        int64
+	ObservedAmount  string
+	ObservedUs      int64
+	ExpiresUs       int64
+	ChangedUs       int64
+	RefreshRequired bool
+}
+
+// One primary statement for both legs of an uncertain observation.
+// Return stored amounts and change watermarks without subtracting holds.
+func (q *Queries) ReadStockPair(ctx context.Context, arg ReadStockPairParams) ([]ReadStockPairRow, error) {
+	rows, err := q.db.Query(ctx, readStockPair,
+		arg.Entity,
+		arg.Venue,
+		arg.Account,
+		arg.FirstAsset,
+		arg.SecondAsset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadStockPairRow
+	for rows.Next() {
+		var i ReadStockPairRow
+		if err := rows.Scan(
+			&i.EntityID,
+			&i.Venue,
+			&i.VenueAccount,
+			&i.LedgerKey,
+			&i.Asset,
+			&i.Revision,
+			&i.ObservedAmount,
+			&i.ObservedUs,
+			&i.ExpiresUs,
+			&i.ChangedUs,
+			&i.RefreshRequired,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reserveHedgeStock = `-- name: ReserveHedgeStock :one
 INSERT INTO hedge_holds(entity_id,plan_id,venue,venue_account,asset,stock_revision,original,held)
 SELECT i.entity_id,$1,i.venue,i.venue_account,i.asset,i.revision,$2::text::numeric,$2::text::numeric

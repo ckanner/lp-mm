@@ -182,3 +182,74 @@ func TestHedgeCandidateLocks(t *testing.T) {
 		return err
 	})
 }
+
+func TestConfirmStockPair(t *testing.T) {
+	ctx := t.Context()
+	at := sampleTime.UnixMicro()
+	until := at + 60000000
+	first := Stock{Entity: "issuer", Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "BTC", Available: decimalValue(t, "2"), Observed: sampleTime, Expires: sampleTime.Add(time.Minute)}
+	second := first
+	second.Asset, second.Available = "USDT", decimalValue(t, "200000")
+	pair := [2]Stock{first, second}
+	for _, change := range []func(*Stock){
+		func(x *Stock) { x.Entity = "other" }, func(x *Stock) { x.Venue = "other" },
+		func(x *Stock) { x.Account = "other" }, func(x *Stock) { x.LedgerKey = "other" },
+		func(x *Stock) { x.Asset = first.Asset }, func(x *Stock) { x.Asset = "" }, func(x *Stock) { x.Observed = x.Observed.Add(time.Microsecond) },
+		func(x *Stock) { x.Expires = x.Expires.Add(time.Microsecond) },
+	} {
+		bad := pair
+		change(&bad[1])
+		if ok, err := New(mockHedge(t)).ConfirmStockPair(ctx, bad, 1); ok || !errors.Is(err, ErrInvalid) {
+			t.Fatal("mixed stock input")
+		}
+	}
+	run := func(expected int64, rows [][]any, queryErr, commitErr error, want bool, wantErr error) {
+		t.Helper()
+		tx := mockHedge(t, "ReadStockPair")
+		tx.rows = rows
+		tx.steps[0].err, tx.commitErr = queryErr, commitErr
+		got, err := New(tx).ConfirmStockPair(ctx, pair, expected)
+		if got != want || !errors.Is(err, wantErr) || len(tx.steps) != 0 {
+			t.Fatal("stock decision", got, err)
+		}
+	}
+	rows := func() [][]any {
+		return [][]any{
+			{"issuer", "alpha", "demo", "inventory", "BTC", int64(2), "2", at, until, at, false},
+			{"issuer", "alpha", "demo", "inventory", "USDT", int64(2), "200000", at, until, at, false},
+		}
+	}
+	run(1, rows(), nil, nil, true, nil)
+	run(1, rows(), io.EOF, nil, false, io.EOF)
+	run(1, rows(), nil, io.ErrUnexpectedEOF, false, ErrCommitUnknown)
+	run(0, nil, nil, nil, false, nil)
+	run(1, nil, nil, nil, false, ErrConflict)
+	run(1, rows()[:1], nil, nil, false, ErrConflict)
+	run(1, append(rows(), rows()[0]), nil, nil, false, ErrConflict)
+	for _, i := range []int{0, 1} {
+		for col, value := range []any{"other", "other", "other", "other", "ETH", int64(3), "1", at + 1, until + 1, at + 1, true} {
+			bad := rows()
+			bad[i][col] = value
+			run(1, bad, nil, nil, false, ErrConflict)
+		}
+	}
+	for col, value := range map[int]any{5: int64(3), 7: at - 1, 8: until + 1} {
+		bad := rows()
+		bad[0][col], bad[1][col] = value, value
+		if col == 7 {
+			bad[0][9], bad[1][9] = value, value
+		}
+		run(1, bad, nil, nil, false, ErrConflict)
+	}
+	// Uncommitted: a legitimate debit can have reduced one old amount
+	// without advancing either observation version.
+	old := rows()
+	for _, r := range old {
+		r[5], r[7], r[8], r[9] = int64(1), at-100, until-100, at-100
+	}
+	old[1][6], old[1][9] = "180000", at-1
+	run(1, old, nil, nil, false, nil)
+	run(3, old, nil, nil, false, ErrConflict)
+	old[1][9] = at
+	run(1, old, nil, nil, false, ErrConflict)
+}

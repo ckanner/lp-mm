@@ -24,17 +24,62 @@ type Stock struct {
 	Observed, Expires                        time.Time
 }
 
+func (s Stock) valid(expected int64) bool {
+	_, err := amount.Parse(s.Available.String(), amount.MaxScale)
+	return validKeys(s.Entity, s.Venue, s.Account) && validRevision(expected, s.LedgerKey) &&
+		currency.MatchString(s.Asset) && err == nil && s.Observed.UnixMicro() > 0 && s.Expires.After(s.Observed) &&
+		s.Observed.Nanosecond()%1000 == 0 && s.Expires.Nanosecond()%1000 == 0
+}
+
 func (f *Facts) ObserveStock(ctx context.Context, s Stock, expected int64) (Result, error) {
 	return f.record(func() (Result, error) {
-		_, err := amount.Parse(s.Available.String(), amount.MaxScale)
-		if !validKeys(s.Entity, s.Venue, s.Account) || !validRevision(expected, s.LedgerKey) ||
-			!currency.MatchString(s.Asset) || err != nil || s.Observed.UnixMicro() <= 0 || !s.Expires.After(s.Observed) ||
-			s.Observed.Nanosecond()%1000 != 0 || s.Expires.Nanosecond()%1000 != 0 {
+		if !s.valid(expected) {
 			return Result{}, ErrInvalid
 		}
 		return changed(f.q.StockObservation(ctx, db.StockObservationParams{Entity: s.Entity, Venue: s.Venue, Account: s.Account,
 			LedgerKey: s.LedgerKey, Asset: s.Asset, Expected: expected, Free: s.Available.String(), Observed: s.Observed.UnixMicro(), Expires: s.Expires.UnixMicro()}))
 	})
+}
+
+// ConfirmStockPair resolves a lost commit acknowledgement at one primary cut.
+// True confirms the exact next CAS, false with nil means the original CAS can
+// still be attempted. Neither result makes the observed funds spendable.
+func (s *Store) ConfirmStockPair(ctx context.Context, pair [2]Stock, expected int64) (bool, error) {
+	a, b := pair[0], pair[1]
+	if !a.valid(expected) || !b.valid(expected) || a.Entity != b.Entity || a.Venue != b.Venue ||
+		a.Account != b.Account || a.LedgerKey != b.LedgerKey || a.Asset == b.Asset ||
+		!a.Observed.Equal(b.Observed) || !a.Expires.Equal(b.Expires) {
+		return false, ErrInvalid
+	}
+	applied := false
+	err := s.WithinFacts(ctx, func(f *Facts) error {
+		rows, err := f.q.ReadStockPair(ctx, db.ReadStockPairParams{Entity: a.Entity, Venue: a.Venue, Account: a.Account, FirstAsset: a.Asset, SecondAsset: b.Asset})
+		if err != nil || (expected == 0 && len(rows) == 0) {
+			return err
+		}
+		if len(rows) != len(pair) || rows[0].Revision != rows[1].Revision ||
+			rows[0].ObservedUs != rows[1].ObservedUs || rows[0].ExpiresUs != rows[1].ExpiresUs {
+			return ErrConflict
+		}
+		applied = rows[0].Revision == expected+1
+		for i, r := range rows {
+			x := pair[i]
+			if r.EntityID != x.Entity || r.Venue != x.Venue || r.VenueAccount != x.Account || r.LedgerKey != x.LedgerKey || r.Asset != x.Asset || r.RefreshRequired {
+				return ErrConflict
+			}
+			if applied {
+				if r.ObservedAmount != x.Available.String() || r.ObservedUs != x.Observed.UnixMicro() || r.ExpiresUs != x.Expires.UnixMicro() || r.ChangedUs != r.ObservedUs {
+					return ErrConflict
+				}
+			} else if r.Revision != expected || r.ChangedUs >= x.Observed.UnixMicro() {
+				// An intervening debit may have changed the prior free amount.
+				// Only a later fresh observation may replace that older cut.
+				return ErrConflict
+			}
+		}
+		return nil
+	})
+	return applied && err == nil, err
 }
 
 // PendingHedges must follow LockPosition in the same transaction. A reserved

@@ -80,3 +80,13 @@ RETURNING plan_id;
 
 -- name: SaveHedgeBlock :exec
 INSERT INTO hedge_blocks(action_id,entity_id,instrument,trigger_ref,reason) VALUES($1,$2,$3,$4,$5);
+
+-- name: ReadStockPair :many
+-- One primary statement for both legs of an uncertain observation.
+-- Return stored amounts and change watermarks without subtracting holds.
+SELECT entity_id,venue,venue_account,ledger_key,asset,revision,
+       trim_scale(available)::text AS observed_amount,observed_us,expires_us,changed_us,refresh_required
+FROM hedge_inventory
+WHERE entity_id=sqlc.arg(entity) AND venue=sqlc.arg(venue) AND venue_account=sqlc.arg(account)
+  AND asset IN (sqlc.arg(first_asset),sqlc.arg(second_asset))
+ORDER BY (asset=sqlc.arg(first_asset)) DESC;

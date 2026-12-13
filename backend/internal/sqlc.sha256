@@ -14,7 +14,7 @@ d77d703b77275d3ed7acad1684c987032269fab20678e2ac290880f1f1291da8  internal/gen/d
 28f7ae3d6082fd84a7a9af6eece1b3e2364a6a8bcdfe796387d217e7d6a03c5a  internal/gen/db/funding.sql.go
 89da6023b6bf16d1f410fac9e597fa3924a62de291c83826af1ab658d05ebc35  internal/gen/db/fx.sql.go
 39d96342b1b5d6c86452c81c18af46845cbdee55f2407800e90d00895ec671c9  internal/gen/db/hedge_reports.sql.go
-7a4e3c9bc1b28110762e5fa8e469abafba0f761153cc642efdca0faa8c142798  internal/gen/db/hedges.sql.go
+9bf9e018eaf5c9a799b084ea821cec17790b004290f6490d0a8c90ebf5b3382a  internal/gen/db/hedges.sql.go
 27180000f62bb5f6f3a8444e161f12ed53bc9daa59c180b45658efd649d5523a  internal/gen/db/identity.sql.go
 670a8670f4b229e192e1d7215af28c3f84cc414c575ac2257b1cf1aa467fe3c7  internal/gen/db/ledger.sql.go
 ec8e6882188d8f923d8e13f504749a3dbfbe82853304f167ad74235b010bdd57  internal/gen/db/market.sql.go

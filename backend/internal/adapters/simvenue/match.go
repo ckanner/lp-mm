@@ -69,8 +69,18 @@ func (s *Simulator) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence
 		return unknown, venue.ErrInvalid
 	}
 
+	// Recheck after validation, using exactly the time recorded on WRITE.
+	// A replay's scripted calendar is unrelated to the context's wall time.
+	at := s.nextTime()
+	if err := ctx.Err(); err != nil {
+		return unknown, err
+	}
+	if end, ok := ctx.Deadline(); ok && s.cfg.Now != nil && !at.Before(end) {
+		return unknown, context.DeadlineExceeded
+	}
 	s.stats.Writes++
-	s.emit(event("WRITE", unknown))
+	s.emitAt(event("WRITE", unknown), at)
+	s.lastWrite = s.events[len(s.events)-1]
 	r := &record{
 		evidence: venue.Evidence{Order: o, OrderID: fmt.Sprintf("sim-%d-%d", s.cfg.Seed, s.stats.Writes)},
 		hidden:   s.cfg.EmptyLookups,
