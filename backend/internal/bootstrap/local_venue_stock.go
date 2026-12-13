@@ -176,5 +176,9 @@ func (v *venuePeer) confirm(ctx context.Context, source localSource, issuedMS in
 	s.committed(rows)
 	s.reader, s.frozen = v.sim, false
 	v.next = ""
+	if v.recon != nil {
+		v.recon.started = true
+		v.next, v.afterMS = "RECON_CUT", time.Now().UnixMilli()
+	}
 	return "CHECKED", nil
 }

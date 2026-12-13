@@ -75,7 +75,10 @@ func (p *materialPeer) authenticate(ctx context.Context) error {
 		clear(key)
 		return errIsolation
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(key)) != p.run {
+	if reconCommitment(key) == p.run {
+		p.venue = newVenuePeer()
+		p.venue.recon = &venueReconciliation{}
+	} else if fmt.Sprintf("%x", sha256.Sum256(key)) != p.run {
 		if policyCommitment(key) != p.run {
 			if venueCommitment(key) != p.run {
 				clear(key)
@@ -184,7 +187,7 @@ func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) e
 		return x.policySetup(users)
 	}
 	if x.peer.venue != nil {
-		venueSetup(users)
+		venueSetup(users, x.peer.venue.recon != nil)
 		return nil
 	}
 	for i := range users {
