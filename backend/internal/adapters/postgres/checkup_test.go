@@ -90,3 +90,34 @@ func TestCheckupTimeSensitivePagination(t *testing.T) {
 		return e
 	}, "VERSION_CONFLICT")
 }
+
+func TestReadCheckupPreview(t *testing.T) {
+	s := registryOperator()
+	s.Grants = append(s.Grants, "OPS_CONTEXT", "CHECKS_READ")
+	q := ops.Query{Resource: "checkup", Limit: 1, Currency: "EUR"}
+	var report checkup.Report
+	read := func(f *Facts) error {
+		var err error
+		report, err = f.ReadCheckup(t.Context(), s, q)
+		return err
+	}
+	for _, invalid := range []string{"eur", "EUR ", "USDT", "CNY"} {
+		q.Currency = invalid
+		opFail(t, nil, read, "INVALID_CONFIG")
+	}
+	q.Currency = "EUR"
+	s.AllParties = false
+	opFail(t, nil, read, "FORBIDDEN")
+	s.AllParties = true
+	snap := checkup.Snapshot{Entity: s.Entity, Fiats: []checkup.Fiat{{Currency: "EUR", Revision: 1}, {Currency: "JPY", Revision: 2}}}
+	steps := func() []sqlStep { return []sqlStep{rowOf("InspectSettings", orderUS, asJSON(snap))} }
+	orderRun(t, steps(), read, nil)
+	if report.SimulatedCurrency != "EUR" || report.NextCursor == "" || report.Complete {
+		t.Fatal("missing preview", report)
+	}
+	q.Cursor = report.NextCursor
+	snap.Fiats[0].Enabled = true
+	opFail(t, steps(), read, "VERSION_CONFLICT")
+	q.Cursor = ""
+	opFail(t, steps(), read, "INVALID_CONFIG")
+}

@@ -55,6 +55,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestBandOverlapAtExpiry TestBandOverlapAtExpiry/normal TestBandOverlapAtExpiry/minimum TestBandOverlapAtExpiry/protection \
     TestBandOverlapAtExpiry/stop TestBandOverlapAtExpiry/halt TestBandOverlapAtExpiry/flip \
     TestPendingMovementsLifecycle TestPendingMovementsGroups TestPendingMovementsIncomplete TestPendingMovementsPaging TestPendingMovementsChain \
+    TestCheckupPreviewFiat TestCheckupPreviewCustomers TestCheckupPreviewBank TestCheckupPreviewRisk \
     TestCapacityDowngrade TestCapacityDowngrade/order TestCapacityDowngrade/rating TestLedgerIncome \
     TestTwoBookChoice TestTwoBookChoice/AB/BUY TestTwoBookChoice/AB/SELL TestTwoBookChoice/BA/BUY TestTwoBookChoice/BA/SELL \
     TestTwoBookChoice/B-first-in-lock-order/BUY TestTwoBookChoice/B-first-in-lock-order/SELL \

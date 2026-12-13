@@ -12,6 +12,16 @@ from threading import Event
 
 
 CASES = [
+    ('apps/ops/src/live/Checkup.tsx', 'previous: desk.origin,', 'previous: undefined,', 'apps/ops/test/unit/previewCheckup.test.tsx', '候选为空仍可重查现状'),
+    ('apps/ops/src/live/Checkup.tsx', 'id={needsProduct ? "FIAT" : row.resourceId}', 'id={row.resourceId}', 'apps/ops/test/unit/previewCheckup.test.tsx', '模拟跳转来源'),
+    ('apps/ops/src/live/inspection.ts', 'if (currency) query.set("currency", currency);', 'if (currency && !cursor) query.set("currency", currency);', 'apps/ops/test/unit/previewCheckup.test.tsx', '模拟每页只读'),
+    ('apps/ops/src/live/inspection.ts', 'page.simulatedCurrency === currency', 'true', 'apps/ops/test/unit/previewCheckup.test.tsx', '模拟每页只读'),
+    ('apps/ops/src/live/inspection.ts', 'page.candidates.join() === snapshot.candidates.join()', 'true', 'apps/ops/test/unit/previewCheckup.test.tsx', '模拟每页只读'),
+    ('apps/ops/src/live/inspection.ts', 'row.currency === page.simulatedCurrency', 'true', 'apps/ops/test/unit/previewCheckup.test.tsx', '仅模拟目标无关联产品'),
+    ('apps/ops/src/live/Checkup.tsx', 'mode === currency || version !== report.revision', 'true', 'apps/ops/test/unit/previewCheckup.test.tsx', '跨目标复用现状'),
+    ('apps/ops/src/live/Checkup.tsx', 'if (mode !== currency) returnTo("");', 'returnTo("");', 'apps/ops/test/unit/previewCheckup.test.tsx', '模拟跳转来源'),
+    ('packages/contracts/src/checkup.ts', 'currency > prior', 'currency >= prior', 'apps/ops/test/unit/checkup.test.tsx', 'Go 体检报告严格核对枚举'),
+    ('packages/contracts/src/checkup.ts', 'result.candidates.includes(result.simulatedCurrency)', 'true', 'apps/ops/test/unit/checkup.test.tsx', 'Go 体检报告严格核对枚举'),
     ("apps/ops/src/live/PendingMovements.tsx", "leg.occurredAt <= row.recordedAt", "leg.occurredAt <= page.asOf", "apps/ops/test/unit/pendingMovements.test.tsx", "发生晚于导入"),
     ("apps/ops/src/live/PendingMovements.tsx", "grants.includes(`LEDGER_${leg.ledgerKey}`)", "grants.includes(\"CASH_READ\")", "apps/ops/test/unit/pendingMovements.test.tsx", "本金户"),
     ("apps/ops/src/live/PendingMovements.tsx", "row.recordedAt < filter.until", "row.recordedAt <= filter.until", "apps/ops/test/unit/pendingMovements.test.tsx", "拒收超出 until"),
@@ -803,7 +813,7 @@ CASES = [
     ('apps/ops/src/live/Checkup.tsx', 'MISSING_SPREAD: { page: "rules", ruleSection: "prices" }', 'MISSING_SPREAD: { page: "prices" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
     ('apps/ops/src/live/Checkup.tsx', 'TIER_LIMIT: { page: "rules", ruleSection: "prices" }', 'TIER_LIMIT: { page: "prices" }', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
     ('apps/ops/src/live/Checkup.tsx', 'row.code === "NO_ROUTE" && row.instrument', 'false', 'apps/ops/test/unit/checkup.test.tsx', '场所尚未开户'),
-    ('apps/ops/src/live/Checkup.tsx', 'id={row.resourceId}', 'id=""', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
+    ('apps/ops/src/live/Checkup.tsx', 'id={needsProduct ? "FIAT" : row.resourceId}', 'id={needsProduct ? "FIAT" : ""}', 'apps/ops/test/unit/checkup.test.tsx', '体检定位'),
     ('apps/ops/src/live/Checkup.tsx', 'guide.id === "VENUE" && index === 2', 'false', 'apps/ops/test/unit/checkup.test.tsx', '受控跳转传递'),
     ('apps/ops/src/live/Checkup.tsx', 'returnTarget: `${filter}@${row.id}`', 'returnTarget: "ALL"', 'apps/ops/test/unit/checkup.test.tsx', '按体检项进入规则分区'),
     ('apps/ops/src/live/Checkup.tsx', 'returnTarget: guide.id', 'returnTarget: ""', 'apps/ops/test/unit/checkup.test.tsx', '受控跳转传递'),

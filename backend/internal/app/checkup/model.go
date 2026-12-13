@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-var ErrInvalid = errors.New("invalid configuration snapshot")
+var (
+	ErrInvalid      = errors.New("invalid configuration snapshot")
+	ErrNotCandidate = errors.New("not a configured, disabled fiat")
+)
 
 type Profile struct {
 	Ceilings   map[string]string `json:"ceilings"`
@@ -151,22 +154,25 @@ type Guide struct {
 	Steps []Step `json:"steps"`
 }
 type Report struct {
-	Revision         string    `json:"revision"`
-	SettingsRevision string    `json:"settingsRevision"`
-	AsOf             string    `json:"asOf"`
-	Complete         bool      `json:"complete"`
-	Red              int       `json:"red"`
-	Yellow           int       `json:"yellow"`
-	Items            []Finding `json:"items"`
-	NextCursor       string    `json:"nextCursor"`
-	Guides           []Guide   `json:"guides"`
+	SimulatedCurrency string    `json:"simulatedCurrency"`
+	Candidates        []string  `json:"candidates"`
+	Revision          string    `json:"revision"`
+	SettingsRevision  string    `json:"settingsRevision"`
+	AsOf              string    `json:"asOf"`
+	Complete          bool      `json:"complete"`
+	Red               int       `json:"red"`
+	Yellow            int       `json:"yellow"`
+	Items             []Finding `json:"items"`
+	NextCursor        string    `json:"nextCursor"`
+	Guides            []Guide   `json:"guides"`
 }
 
 // Input time is kept outside the versioned snapshot so a refresh that only
 // advances the clock retains the same configuration fingerprint.
 type Input struct {
 	Snapshot
-	AsOf time.Time
+	AsOf              time.Time
+	SimulatedCurrency string
 }
 
 func (s Snapshot) revision() string { return fingerprint(s) }

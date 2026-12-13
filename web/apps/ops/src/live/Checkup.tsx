@@ -10,15 +10,26 @@ type Props = { desk: Desk; page: "checkup" | "guides" };
 export function Checkup({ desk, page }: Props) {
   const { access } = desk;
   const [state, show] = useState<"loading" | "failed" | Report>("loading");
+  const [target, returnTo] = useState(desk.target);
+  const [currency, choose] = useState(target.split("@")[2] ?? "");
+  const [pendingOptions, keep] = useState<readonly string[]>([]);
+  const candidates =
+    state === "loading" ? pendingOptions : state === "failed" ? [] : state.candidates;
   const after = useRef("");
+  // The server fingerprints each simulation separately. Remember only the
+  // latest fingerprint for each mode, never a previous list of findings.
+  const versions = useRef(new Map<string, string>());
   const clock = useBusinessTime();
   useEffect(() => {
     if (state !== "loading") return;
     const active = new AbortController(),
       { signal } = active;
-    inspect(access, signal, after.current)
+    inspect(access, signal, after.current, currency)
       .then((report) => {
         signal.throwIfAborted();
+        for (const [mode, version] of versions.current)
+          requireShape(mode === currency || version !== report.revision);
+        versions.current.set(currency, report.revision);
         after.current = report.asOf;
         show(report);
       })
@@ -26,18 +37,64 @@ export function Checkup({ desk, page }: Props) {
         if (!signal.aborted) show("failed");
       });
     return () => active.abort();
-  }, [access, state]);
+  }, [access, state, currency]);
+  function load(mode: string) {
+    keep(candidates);
+    if (mode !== currency) returnTo("");
+    choose(mode);
+    show("loading");
+  }
   return (
     <>
-      <div className="ops-heading check-head">
+      {page === "checkup" && (
+        <div className="ops-heading check-mode">
+          {candidates.length > 0 ? (
+            <label>
+              体检范围
+              <select value={currency} onChange={(event) => load(event.currentTarget.value)}>
+                <option value="">现状体检</option>
+                {candidates.map((code) => (
+                  <option value={code} key={code}>
+                    {code} · 模拟启用
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            typeof state === "object" && <span>现状体检 · 暂无已配置且关闭的法币可模拟。</span>
+          )}
+          {currency && (
+            <button type="button" className="ops-secondary" onClick={() => load("")}>
+              返回现状
+            </button>
+          )}
+        </div>
+      )}
+      <div className="ops-heading check-head" data-preview={!!currency}>
+        {currency && (
+          <div className="check-preview">
+            <h2>模拟启用 {currency}</h2>
+            <p>仅检查本法人全部客户。未更改开关，体检结果不授予开通权限。</p>
+          </div>
+        )}
         {state === "loading" ? (
           <p role="status">正在核对全部配置和体检版本…</p>
         ) : state === "failed" ? (
-          <p role="alert">未取得完整的同版体检。请核实权限或连接后重新体检。</p>
+          <p role="alert">
+            未取得完整的同版体检。
+            {currency ? "请重新体检或返回现状核对可选法币。" : "请核实权限或连接后重新体检。"}
+          </p>
         ) : (
           <div role="status">
+            {page === "guides" && <span>现状体检</span>}
             <strong data-ready={state.complete}>
-              {state.complete ? "红项清零" : "当前配置未完成"}
+              {currency
+                ? state.complete
+                  ? "模拟结果无红项"
+                  : "模拟发现红项"
+                : state.complete
+                  ? "红项清零"
+                  : "当前配置未完成"}
             </strong>
             <span>
               红项 {state.red}　·　黄项 {state.yellow}
@@ -56,7 +113,7 @@ export function Checkup({ desk, page }: Props) {
           type="button"
           className="ops-primary"
           disabled={state === "loading"}
-          onClick={() => show("loading")}
+          onClick={() => load(currency)}
         >
           重新体检
         </button>
@@ -68,7 +125,7 @@ export function Checkup({ desk, page }: Props) {
             <code>{state.revision}</code>
           </details>
           {page === "checkup" ? (
-            <Results report={state} desk={desk} />
+            <Results report={state} desk={{ ...desk, target }} />
           ) : (
             <Guides report={state} desk={desk} />
           )}
@@ -81,7 +138,7 @@ type Guide = Report["guides"][number];
 type Step = Guide["steps"][number];
 type Destination =
   | { page: "rules"; ruleSection: keyof typeof ruleSections }
-  | { page: Step["section"] | "activePairs"; ruleSection?: never };
+  | { page: Step["section"] | "activePairs" | "guides"; ruleSection?: never };
 
 // The diagnostic section is a wire classification, not the name of a screen.
 // Both anchor terms and the per-currency switch live in settings. Preserve
@@ -147,6 +204,7 @@ type Detail = { report: Report; desk: Desk };
 const size = 25;
 function Results({ report, desk }: Detail) {
   const [level, returning] = desk.target.split("@");
+  const mode = report.simulatedCurrency;
   const [filter, choose] = useState(level || "ALL");
   const rows = report.items.filter((row) => filter === "ALL" || row.severity === filter);
   const [offset, move] = useState(
@@ -186,6 +244,18 @@ function Results({ report, desk }: Detail) {
         <ul className="check-results" aria-label="体检明细">
           {rows.slice(offset, offset + size).map((row) => {
             const where = locationOf(row);
+            const origin: Origin = {
+              via: "checkup",
+              label: `${row.description}　·　${where}`,
+              party: row.party,
+              returnTarget: `${filter}@${row.id}`,
+              scope: { ...row, asOf: report.asOf, settingsRevision: report.settingsRevision },
+            };
+            if (mode) {
+              origin.label = `模拟启用 ${mode}　·　${origin.label}`;
+              origin.returnTarget = `${origin.returnTarget}@${mode}`;
+            }
+            const needsProduct = row.code === "NO_ROUTE" && !!row.currency;
             return (
               <li key={row.id}>
                 <span data-tone={row.severity}>{filters[row.severity]}</span>
@@ -197,19 +267,15 @@ function Results({ report, desk }: Detail) {
                 <Jump
                   desk={desk}
                   destination={
-                    row.code === "NO_ROUTE" && row.instrument
-                      ? { page: "activePairs" }
-                      : destinations[row.code]
+                    needsProduct
+                      ? { page: "guides" }
+                      : row.code === "NO_ROUTE" && row.instrument
+                        ? { page: "activePairs" }
+                        : destinations[row.code]
                   }
-                  id={row.resourceId}
+                  id={needsProduct ? "FIAT" : row.resourceId}
                   focus={row.id === returning}
-                  origin={{
-                    via: "checkup",
-                    label: `${row.description}　·　${where}`,
-                    party: row.party,
-                    returnTarget: `${filter}@${row.id}`,
-                    scope: { ...row, asOf: report.asOf, settingsRevision: report.settingsRevision },
-                  }}
+                  origin={origin}
                 />
               </li>
             );
@@ -271,6 +337,7 @@ function Guides({ report, desk }: Detail) {
               id=""
               origin={{
                 via: "guides",
+                previous: desk.origin,
                 label: `${guide.title}　·　${index + 1}　${step.label}`,
                 returnTarget: guide.id,
               }}

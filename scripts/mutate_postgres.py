@@ -183,6 +183,15 @@ def pending_payments(probe):
     probe("internal/gen/db", "ops_movements.sql.go", "t.token COLLATE \"C\" DESC", "t.token COLLATE \"C\" ASC", "TestPendingMovementsPaging")
 
 
+def preview_fiat(probe):
+    probe("internal/app/checkup", "check.go", 'fingerprint([]string{"preview", out.Revision, in.SimulatedCurrency})', 'fingerprint([]string{"preview", out.Revision})', "TestCheckupPreviewFiat")
+    probe("internal/app/checkup", "products.go", 'if c.in.SimulatedCurrency != "" && !target {', 'if false && !target {', "TestCheckupPreviewFiat")
+    probe("internal/app/checkup", "products.go", "if policy.MissingAccounts {", 'if policy.MissingAccounts && c.in.SimulatedCurrency == "" {', "TestCheckupPreviewCustomers")
+    probe("internal/adapters/postgres", "checkup.go", 'if e == checkup.ErrNotCandidate {\n\t\tif c.Last != "" {', 'if e == checkup.ErrNotCandidate {\n\t\tif false {', "TestCheckupPreviewFiat")
+    probe("internal/app/checkup", "products.go", "c.banks[quote] && !slices.Contains(approved.BankCurrencies, quote)", 'c.in.SimulatedCurrency == "" && c.banks[quote] && !slices.Contains(approved.BankCurrencies, quote)', "TestCheckupPreviewBank")
+    probe("internal/app/checkup", "check.go", 'case "CUSTOMER_LIMIT", "NO_RECIPIENT", "POSITION_BAND",', 'case "POSITION_LIMIT", "CUSTOMER_LIMIT", "NO_RECIPIENT", "POSITION_BAND",', "TestCheckupPreviewRisk")
+
+
 def customer_to_ledger(probe):
     probe("internal/adapters/postgres", "ops_settlement.go", "Gap: state.Deficit.String()", 'Gap: "0"', "TestCapacityDowngrade/order")
     probe("internal/adapters/postgres", "orders_quote.go", "t.board != g.boardRevision || ", "", "TestCapacityDowngrade/rating")
@@ -645,6 +654,7 @@ def register(probe):
     credit_settlement(probe)
     expiry_matrix(probe)
     pending_payments(probe)
+    preview_fiat(probe)
     customer_to_ledger(probe)
     bank_privacy(probe)
     trade_audit(probe)
