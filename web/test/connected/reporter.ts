@@ -9,13 +9,24 @@ import type {
 
 // Keep this checklist independent of the spec. A green test that simply
 // returns early cannot stand in for either half of the materials rehearsal.
-const title = "独立原件与同笔客户成交";
+const payment = "独立原件与同笔客户成交";
+const title = { before: payment, after: payment, policy: "审批同名替换与模板生效" } as const;
 const login = "双因子登录与入口隔离";
 const logout = "注销、清理与跨站检查";
 const initial = "穿透本轮成交，核实原始占用与同日累计";
 const baseline = "核对登记、原始流水和两币待分配账户";
 const unchanged = "拒绝后重查原单、流水与两币待分配";
 const required = {
+  policy: [
+    login,
+    "核实唯一可写模板和授权范围",
+    "核对自定义三档与首次批准候选",
+    "等待独立签发方替换同名审批",
+    "旧摘要提交被拒，原号无回执",
+    "重读新档位并独立确认",
+    "核实版本二和原号审批快照",
+    logout,
+  ],
   before: [login, initial, baseline, "导入前合法预览缺件，原号无回执", unchanged, logout],
   after: [
     login,
@@ -63,14 +74,18 @@ export default class ConnectedReporter implements Reporter {
   }
   onTestEnd(task: TestCase, result: TestResult) {
     this.runs++;
-    if (this.phase !== undefined || basename(task.location.file) === "materials.spec.ts") {
+    if (
+      this.phase !== undefined ||
+      ["materials.spec.ts", "policy.spec.ts"].includes(basename(task.location.file))
+    ) {
       this.materials = true;
       const phase = this.phase;
       const steps = result.steps.filter((step) => step.category === "test.step");
       if (
-        (phase === "before" || phase === "after") &&
-        basename(task.location.file) === "materials.spec.ts" &&
-        task.title === title &&
+        (phase === "before" || phase === "after" || phase === "policy") &&
+        basename(task.location.file) ===
+          (phase === "policy" ? "policy.spec.ts" : "materials.spec.ts") &&
+        task.title === title[phase] &&
         task.expectedStatus === "passed" &&
         result.status === "passed" &&
         result.retry === 0 &&
@@ -88,7 +103,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure|materials)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:platform|browser|operations|fixture|review|exposure|materials|policy)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.
@@ -107,7 +122,7 @@ export default class ConnectedReporter implements Reporter {
     ].find(([prefix]) => prefix && message.includes(prefix))?.[1];
     const diagnosis = [status, phase, ...new Set(source)].filter(Boolean).join(" ");
     if (this.materials) {
-      process.stdout.write(`failed · ${title} · 业务步骤未完成 ${diagnosis}\n`);
+      process.stdout.write(`failed · 独立原件联验 · 业务步骤未完成 ${diagnosis}\n`);
       return;
     }
     process.stdout.write(
@@ -117,6 +132,7 @@ export default class ConnectedReporter implements Reporter {
   onEnd(result: FullResult) {
     if (this.materials || this.phase !== undefined) {
       if (
+        (this.phase !== "before" && this.phase !== "after" && this.phase !== "policy") ||
         this.failed ||
         this.runs !== 1 ||
         this.duration === undefined ||
@@ -125,9 +141,10 @@ export default class ConnectedReporter implements Reporter {
         process.stdout.write("联调 failed\n");
         return Promise.resolve({ status: "failed" as const });
       }
-      const marker =
-        this.phase === "before" ? "LPMM_MATERIALS_BEFORE_OK" : "LPMM_MATERIALS_AFTER_OK";
-      process.stdout.write(`passed · ${title} · ${logout} · ${this.duration} ms\n${marker}\n`);
+      const marker = `LPMM_MATERIALS_${this.phase.toUpperCase()}_OK`;
+      process.stdout.write(
+        `passed · ${title[this.phase]} · ${logout} · ${this.duration} ms\n${marker}\n`,
+      );
     }
     process.stdout.write(`联调 ${result.status}\n`);
     return;

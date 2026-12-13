@@ -184,6 +184,11 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 	gate := hedge.NewGate(issuer, worker, r.writer)
 	defer gate.Revoke()
 	heartbeat := func(ctx context.Context, _ time.Time) error { return gate.Sync(ctx, r.syncSource) }
+	if r.peer != nil && r.peer.policy != nil {
+		shift := newPolicyHandoff(r, gate)
+		defer shift.next.Revoke()
+		heartbeat = shift.sync
+	}
 	jobs := r.jobs(heartbeat)
 	for _, job := range jobs {
 		if err = job.work(ctx, time.Now()); err != nil {

@@ -72,6 +72,10 @@ func TestPolicySameNameReplacement(t *testing.T) {
 		Templates: map[string][]orders.Tier{"small": {{Through: "0.02", ExtraBPS: "1"}}, "private": {{Through: "0.06", ExtraBPS: "3"}}}}
 	apply(ctx, d.a, approveOptions(x)).check(t, nil, false)
 	requireOK(t, d.importPolicy(t, d.approval))
+	legacy := opsChoice(t, d.database, d.op, "prices", "QUOTE_TEMPLATE")
+	if legacy.Editable || legacy.Reason != "READ_ONLY" || legacy.Options == nil || len(legacy.Options) != 0 {
+		t.Fatal("managed template exposed unfiltered options through the legacy catalogue")
+	}
 	if d.rule(t, "QUOTE_TEMPLATE").Detail != nil {
 		t.Fatal("list exposed detail")
 	}
@@ -127,8 +131,8 @@ func TestPolicyRatingReplacement(t *testing.T) {
 		t.Fatal(v)
 	}
 	old := opsChoice(t, d.database, d.op, "parties", "RATING")
-	if old.Editable || old.Reason != "READ_ONLY" {
-		t.Fatal("legacy picker enabled")
+	if old.Editable || old.Reason != "READ_ONLY" || old.Options == nil || len(old.Options) != 0 {
+		t.Fatal("legacy picker enabled or exposing unfiltered rating options")
 	}
 	opsDo(t, d.database, d.op, pick(old, "legacy", "B"), "FORBIDDEN")
 	c := reviewedChange(v, "B")
@@ -202,6 +206,9 @@ func TestPolicyReceiptUpgrade(t *testing.T) {
 		Templates: map[string][]orders.Tier{"small": {{Through: "0.02", ExtraBPS: "1"}}, "large": {{Through: "0.1", ExtraBPS: "2"}}}}
 	apply(ctx, d.a, approveOptions(x)).check(t, nil, false)
 	before := opsChoice(t, d.database, d.op, "prices", "QUOTE_TEMPLATE")
+	if !before.Editable || !slices.Equal(before.Options, []string{"large", "small"}) {
+		t.Fatal("unmanaged legacy choice list changed")
+	}
 	// Before managed rules, the legacy form is bound to the source's
 	// own revision. A same-name replacement still fences the pending write.
 	x.Expected, x.Proof = 2, "revised"

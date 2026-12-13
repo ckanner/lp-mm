@@ -58,6 +58,9 @@ type localFacts interface {
 	PutTradingPolicy(context.Context, catalog.Key, string, orders.Policy, int64, string) (postgres.Result, error)
 	ApplyRegistry(context.Context, ops.Operator, registry.Prepared) (registry.Result, error)
 	ApprovePolicyBoard(context.Context, board.Approval) (postgres.Result, error)
+	ApprovePolicyChoices(context.Context, postgres.PolicyChoices) (postgres.Result, error)
+	CaptureBoardResume(context.Context, string, int64) (board.ResumeCut, error)
+	ApproveBoardResume(context.Context, board.ResumeProof) (postgres.Result, error)
 }
 
 type demoUser struct {

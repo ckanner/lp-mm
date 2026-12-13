@@ -156,8 +156,8 @@ func TestPolicyRatingReview(t *testing.T) {
 	steps := []sqlStep{rowOf("ListResources", orderUS, asJSON([]opResource{item}))}
 	opSuccess(t, steps, func(f *Facts) error {
 		page, err := f.opCatalogue(t.Context(), s, ops.Query{Resource: "catalogue", Section: "parties"}, opCursor{}, 1)
-		if err == nil && (page.Items[0].Editable || page.Items[0].Reason != "READ_ONLY") {
-			t.Fatal("legacy rating entry enabled")
+		if err == nil && (page.Items[0].Editable || page.Items[0].Reason != "READ_ONLY" || page.Items[0].Options == nil || len(page.Items[0].Options) != 0) {
+			t.Fatal("legacy rating entry editable or returning unfiltered options")
 		}
 		return err
 	})

@@ -28,8 +28,9 @@ var localMaterials string
 
 type materialPeer struct {
 	net.Conn
-	run string
-	key []byte
+	run    string
+	key    []byte
+	policy *policyPeer
 }
 
 func openPeer(binding string) (*materialPeer, error) {
@@ -69,17 +70,24 @@ func (p *materialPeer) authenticate(ctx context.Context) error {
 		return errIsolation
 	}
 	key := make([]byte, sha256.Size)
-	if _, err := io.ReadFull(p, key); err != nil || ctx.Err() != nil || fmt.Sprintf("%x", sha256.Sum256(key)) != p.run {
+	if _, err := io.ReadFull(p, key); err != nil || ctx.Err() != nil {
 		clear(key)
 		return errIsolation
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(key)) != p.run {
+		if policyCommitment(key) != p.run {
+			clear(key)
+			return errIsolation
+		}
+		p.policy = newPolicyPeer()
 	}
 	p.key = key
 	return nil
 }
 
 // Every envelope binds the purpose and session as well as the exact values.
-// Only a restricted synthetic statement source is enrolled. Its identity is
-// assigned here, never copied from a user's fields.
+// An authenticated source has a single rehearsal role. Its identity and
+// purposes are assigned here, never copied from a user's fields.
 type materialNote struct {
 	Run      string
 	Sequence int64
@@ -167,6 +175,9 @@ func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) e
 	if err := x.peer.authenticate(ctx); err != nil {
 		return err
 	}
+	if x.peer.policy != nil {
+		return x.policySetup(users)
+	}
 	for i := range users {
 		if users[i].Role == id.Operator {
 			users[i].Grants = append(users[i].Grants, "CASH_REGISTER", "SETTLEMENT_ALLOCATE")
@@ -217,6 +228,9 @@ func (x *localScenario) pairNotes(note materialNote) ([2]mv.Verification, bool) 
 	return proofs, true
 }
 func (r *localSites) acceptMaterial(ctx context.Context, note materialNote) (string, error) {
+	if r.peer != nil && r.peer.policy != nil {
+		return r.acceptPolicy(ctx, note, time.Now())
+	}
 	pair, ok := r.pairNotes(note)
 	if !ok {
 		return "DENIED", nil

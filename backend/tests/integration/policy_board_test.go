@@ -289,6 +289,11 @@ func TestBoardStopAndIndependentResume(t *testing.T) {
 	requireOK(t, store.AckHalt(ctx, state, "spot-1", "session-1"))
 	proof := d.resumeProof(t, resume.Proof)
 	requireOK(t, d.importResume(t, proof))
+	wrong := resume
+	wrong.OperationID, wrong.Proof = "other-resume", "other-proof"
+	if _, e = d.call(t, wrong); e == nil {
+		t.Fatal("unrelated proof accepted when a valid one exists")
+	}
 	actor := d.op.Actor
 	d.op.Actor = proof.Verifier
 	if _, e = d.call(t, resume); e == nil {
