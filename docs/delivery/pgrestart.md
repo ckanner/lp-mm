@@ -7,11 +7,18 @@
 | 检查 | 必须通过的用例 |
 | --- | --- |
 | [事务与事实重放](./T04-T06.md) | `TestPostgresCrashAndReplay`、`TestFaultsPrimaryCrash` |
+| [S07 在途与原到期](./S04-S07.md) | `TestBandCrashAndExpiry` 的 `remaining`、`flat` 两个分支 |
 | T43 备份拒绝、冷恢复与回滚 | `TestInfraBackupRejectsUnsafeInputs`、`TestInfraColdRestoreAndRollback`、`TestInfraManagedColdRestore` |
 | T44 历史和受管两条路径 | `TestPressureReplay`、`TestPressureManagedReplay` |
 | T44 迟到回报 | `TestPressureLateCompanion` 及其 6 个子例 |
 
-共 8 个顶层用例和 6 个迟到子例。两类冷恢复须分别核对历史投影回滚与受管 00033 的完整数据。具体范围见[本机压测与冷恢复](./T44-local.md)。
+共 9 个顶层用例、2 个到期分支和 6 个迟到分支。两类冷恢复须分别核对历史投影回滚与受管 00033 的完整数据。具体范围见[本机压测与冷恢复](./T44-local.md)。
+
+## 在途与原到期怎样验证
+
+[原有恢复测试](../../backend/tests/integration/restart_test.go)核对事务、持仓批次及原期限，决策输入另传 0.02 BTC 在途。[新增同单回归](../../backend/tests/integration/band_restart_test.go)从同一张已受理的外单恢复这 0.02，每个分支都在第 29 秒的决策已提交后强制关闭主库。新连接必须读到相同的数据库集群标识和更新的进程启动时刻，原来的两条连接都必须失效。
+
+重放前先验证原风控决策、查单队列和在途。按数据库内的行情版本重建请求，同一触发号必须找回原计划。原第 30 秒只允许补占 0.03 BTC，或者在完全抵消的分支里保留在途、阻止新增并告警。具体交易过程见 [S07](./S04-S07.md)。这里的 29 秒和 30 秒均为受控的业务时点。主库进程确实停止并重启，用例不测真实等待时长或第二次发单。
 
 ## 复现与证据边界
 
@@ -27,3 +34,7 @@ python3 -B scripts/ci_pgrestart.py
 容器异常退出、缺失或重复用例、跳过、失败、缺少整包通过事件、两条 T44 运行记录不符合 seed 44、1 轮、2 个 worker、1 次询价时均失败。成功后仅保留固定用例名、合成参数和范围标记，摘要保留 14 天。原始输出、数据库日志、备份和临时目录不上传。
 
 本回归只检查本机进程级恢复和小样。内存文件系统无法验证断电后的物理持久性、真实磁盘时延、跨机房容灾或生产恢复目标。容量、同轮故障、正式评审、实盘授权和发布分别取证。
+
+## 本机回归
+
+2026-12-13，使用 Go 1.27.5 编译并直接运行开启竞态检测的 PG19 进程用例。9 个顶层、8 个分支全部通过。用 [CI 解析器](../../scripts/ci_pgrestart.py)校验原始测试事件。分别跳过停启、只关闭会话、换错集群标识，两种抵消分支均能检出。另在 Python 验证中各删掉一个到期分支，确认拒收。容器版另由独立的 Linux 作业运行。

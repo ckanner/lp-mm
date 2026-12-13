@@ -435,7 +435,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T22 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-band.md | [跨档扣款](./delivery/T61-band.md)预占 7007.996，实际支出 7005.996 USDT，余 2 释放。另验[余额竞争](./delivery/T21-T22.md) |
 | T23 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T43-auto.md | [查单闭环](./delivery/T43-auto.md)首次空查后换任务实例，停发后继续查原号，保留在途。[租约退避](./delivery/T05-clock.md)与[三个进程断点](./delivery/T10-T25.md)另验 |
 | T24 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [停发与恢复](./delivery/T10-T25.md)普通和强制走相同写前检查。停发不阻断查单，旧发送者失效 |
-| T25 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T10-T25.md | [固定种子双轮](./delivery/T10-T25.md)17 组本地断言通过。[原号查回](./delivery/T13-T60.md)另查恢复任务与余量唤醒。待 C2、D3 与实际环境。 |
+| T25 | 已复核 | 开发中 | Codex 后端 | docs/delivery/pgrestart.md | [强制重启](./delivery/pgrestart.md)核原单与待核队列。另有[17 组双轮](./delivery/T10-T25.md)与[原号查回](./delivery/T13-T60.md)。待 C2、D3 和现场认证 |
 | T26 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [PR 15](https://github.com/ckanner/lp-mm/pull/15) 复核双因素、HTTPS、登录限额及过期后拒绝 |
 | T27 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [五角色与资源矩阵](./delivery/T26-T28.md)复核错站点、撤权、锁内到期。修复无交易账户运营用户被前端误拒 |
 | T28 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [限额和审计](./delivery/T26-T28.md)假凭据扫描、只追加和构建边界通过。真实告警和交接待 C3、D4 |
@@ -463,7 +463,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/BG03-deposit.md | [预存联验](./delivery/BG03-deposit.md)从首次配户到降级拒单，保留历史用量。[双模式](./delivery/T11-T59.md)另验冻结和冲正。与[授信交收](./delivery/T13-T60.md)分列。待 A3、B11。 |
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T13-T60.md | [双边核销](./delivery/T13-T60.md)后客户占用释放，原日累计不退，外单继续保留余量。[分笔与冲回](./delivery/T10-T25.md)另验。待 B4、B14。 |
-| T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S04-S07.md | [全部抵消](./delivery/S04-S07.md)保留原单并告警。另见[迟到与存量](./delivery/T61-lots.md)、[跨档](./delivery/T61-band.md)和[重启](./delivery/T14-T16.md)。待 B12、D3 |
+| T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/pgrestart.md | [停启主库](./delivery/pgrestart.md)后核对[原号、在途和期限](./delivery/S04-S07.md)。[旧批次](./delivery/T61-lots.md)、[跨档](./delivery/T61-band.md)和[风控](./delivery/T14-T16.md)另验。待 B12、D3 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
 | T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG03-deposit.md | [逐笔核对预存](./delivery/BG03-deposit.md)原币、折扣与缺口，原客户单及日占用不重复。[双向核销](./delivery/T43-materials.md)另验。待 B4、B6、B11 和 ORDER-14。 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [预检回放](./delivery/T34-T64.md) 合成账户 3 查、买卖各 1 次委托校验，撮合 0 笔。核对批次、签名窗口、实时余量和并发复用。C1、B14 仍待提供。 |
