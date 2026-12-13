@@ -358,6 +358,10 @@ func managedFacts(t *testing.T, d *database, a postgres.ClientAccounts) managedF
  AND (SELECT count(*)=2 FROM ops_movements)
  AND (SELECT count(*)=2 AND count(DISTINCT currency)=2 AND count(DISTINCT proof)=2 FROM ops_recon_movement_proofs)
  AND (SELECT count(*)=1 FROM recon_cuts) AND (SELECT count(*)=1 FROM recon_runs)
+ AND to_regprocedure('recon_spot_net_v33(text,jsonb)') IS NOT NULL
+ AND (SELECT count(*)=1 AND bool_and(m->>'value'='0.05' AND m->>'compare'='0.05' AND NOT (m ? 'exchangeTrading'))
+      FROM jsonb_array_elements(recon_spot_net('issuer',recon_material('issuer','[]'::jsonb))->'Metrics') AS m
+      WHERE m->>'Check'='RECON-05' AND m->>'asset'='BTC/USDT')
  AND (SELECT count(*)=4 AND bool_and(balance=0 AND registry_active)
       FROM ledger_accounts WHERE category='CLIENT' AND owner_key='client')
  AND (SELECT count(*)=4 AND count(*) FILTER(WHERE e.account_key=$1)=2 AND count(*) FILTER(WHERE e.account_key=$2)=2
@@ -365,6 +369,45 @@ func managedFacts(t *testing.T, d *database, a postgres.ClientAccounts) managedF
  AND NOT EXISTS (SELECT FROM entries GROUP BY entity_id,journal_id,currency
       HAVING sum(CASE side WHEN 'D' THEN amount ELSE -amount END)<>0)`, a.Settlement, a.Unallocated)
 	return managedDigest(t, d.a)
+}
+
+// Keep the managed settlement profile intact. A second schema in the
+// same cold copy holds an equal-total, wrong-desk exchange. Verify both
+// the retained report and a fresh comparison after each restart.
+func coldExchange(t *testing.T) func() {
+	t.Helper()
+	d := payments(t)
+	extendSchema(t, d.database, "00034_recon_exchange")
+	ctx := t.Context()
+	execute(t, d.a, `INSERT INTO risk_books(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING;
+ INSERT INTO positions(entity_id,instrument) VALUES('issuer','EUR/USD')`)
+	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "desk2", Category: "TRADING", Owner: "issuer", Subaccount: "desk2", Currency: "EUR"})).check(t, nil, false)
+	target, to := d.secondBank(t)
+	cmd, v := d.transfer(t, target, to, "EXCHANGE", "cold-fx")
+	apply(ctx, d.a, paymentTrust(v)).check(t, nil, false)
+	d.submit(t, d.confirmed(t, cmd), "")
+	exchangeShift(t, d.database, "EUR", "exchange", "desk2", "18")
+	r := exchangeMismatch(t, d.database, "cold-shift", "EUR/USD", "-18", "-18", deskDifference{"desk2", "0", "-18", "-18"}, deskDifference{"exchange", "-18", "0", "18"})
+	before := managedDigest(t, d.a)
+	items := boardGet(t, d.database, boardOperator(), r, "").Items
+	return func() {
+		t.Helper()
+		d.a = connect(t, d.cfg)
+		if before != managedDigest(t, d.a) || !reflect.DeepEqual(items, boardGet(t, d.database, boardOperator(), r, "").Items) {
+			t.Fatal("restored exchange facts or findings differ")
+		}
+		expect(t, d.a, `(WITH frames AS (
+ SELECT c.material AS saved, recon_spot_net('issuer',recon_material('issuer','[]')) AS replay
+ FROM recon_cuts c WHERE c.id=$1
+ ), checks AS (
+ SELECT name,jsonb_agg(m ORDER BY seq) AS entries
+ FROM frames CROSS JOIN LATERAL (VALUES ('saved',saved),('replay',replay)) AS f(name,frame)
+ CROSS JOIN LATERAL jsonb_array_elements(frame->'Metrics') WITH ORDINALITY AS l(m,seq)
+ WHERE m->>'Check'='RECON-05' AND m->>'asset'='EUR/USD'
+ GROUP BY name)
+ SELECT count(*)=2 AND count(DISTINCT entries)=1
+ AND bool_and(jsonb_array_length(entries)=2 AND entries#>>'{0,account}'='desk2' AND entries#>>'{1,account}'='exchange') FROM checks)`, r.Cut.ID)
+	}
 }
 
 func TestInfraManagedColdRestore(t *testing.T) {
@@ -377,7 +420,7 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	// and uses the actual managed order, movement and allocation paths.
 	paths, err := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, err)
-	if len(paths) != 33 {
+	if len(paths) != 34 {
 		t.Fatal("update managed restore profile for changed migration set")
 	}
 	var down string
@@ -405,12 +448,14 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	q := orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}
 	orderQuote(t, d, scope, q, orders.ErrUnavailable)
 	paymentBothSides(t, board, accounts.Unallocated)
+	extendSchema(t, d, "00034_recon_exchange")
 	board.stopAndAck(t)
 	// Capture a real local reconciliation cut. No third-party statement
 	// is supplied, so this proves retention, not independent agreement.
 	boardCapture(t, d, "managed-cold")
 	var original orders.Receipt
 	requireOK(t, d.a.QueryRow(ctx, "SELECT receipt FROM order_receipts").Scan(&original))
+	checkExchange := coldExchange(t)
 	before := managedFacts(t, d, accounts)
 	// Negative control: changing an otherwise unasserted fact changes the
 	// fingerprint even when order counts and accounting totals match.
@@ -421,12 +466,14 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	execute(t, d.a, "ROLLBACK")
 	restored := restoreReadOnly(t, d, data, ctl)
 	readOnly := managedFacts(t, d, accounts)
+	checkExchange()
 	if readOnly != before {
 		t.Fatal("managed read-only restore differs")
 	}
 	ms := time.Since(restored.start).Milliseconds()
 	reopenCold(t, d, ctl)
 	reopened := managedFacts(t, d, accounts)
+	checkExchange()
 	if reopened != before {
 		t.Fatal("managed read/write reopen differs")
 	}

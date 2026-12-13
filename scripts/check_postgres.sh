@@ -53,6 +53,10 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHasOpenProbes TestHedgeProbeLeaseAndRollback \
     TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
     TestHedgeCommitToWire TestOrderDecisionAtClose \
+    TestReconExchangeFX TestReconExchangeFX/open/clean TestReconExchangeFX/open/shift TestReconExchangeFX/offset/clean TestReconExchangeFX/offset/shift \
+    TestReconExchangeFX/stable-BUY TestReconExchangeFX/stable-SELL \
+    TestReconExchangeZeroNet TestReconExchangeZeroNet/exchange TestReconExchangeZeroNet/desk2 \
+    TestReconExchangeTrading TestReconExchangeUpgrade TestReconExchangeCommission TestReconExchangeSubaccounts TestReconExchangeLegacy TestReconExchangeCommission/shared TestReconExchangeCommission/split \
     TestReconSchema TestReconAcknowledgedBeforeFill TestReconFXAcknowledgedBeforeFill TestReconMatchingAndNotes TestReconAllDiscrepancies TestStatementPagesAndAmendments \
     TestStatementLateTradeIndependentSource TestStatementVenueIsolation TestStatementSnapshotCut TestStatementJointBoard \
     TestBinanceResetKeepsUnknown TestBinanceCommission TestBinanceNetReconciliation TestBinanceFeeStopsAccount TestExternalProofRace \

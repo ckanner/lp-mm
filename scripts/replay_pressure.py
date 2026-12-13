@@ -328,7 +328,7 @@ def check_managed(kinds, groups, count, managed, by_phase):
     if not managed:
         check(not any(kinds[k] for k in ("managed","inventory","resume","refresh")), "unexpected managed evidence")
         return
-    expected = dict(kind="managed",migration=33,policy=1,proofs=2*count,bindings=3,denials=2,account_reads=1)
+    expected = dict(kind="managed",migration=34,policy=1,proofs=2*count,bindings=3,denials=2,account_reads=1)
     check(kinds["managed"] == [expected], "missing or unexpected policy verification")
     check(len(kinds["resume"]) == 2*count and len(kinds["inventory"]) == 6*count, "incomplete managed proof")
     prior = by_phase["before"]["done_ns"]
@@ -472,7 +472,7 @@ def report(rows, params, managed=False):
 def summarize(events, code, params, managed=False):
     rows, invalid = collect(events, code, managed)
     result = {"schema": "lpmm.pressure.v1", "scope": "local_pg19_loopback_only", "params": params,
-              "profile":"managed_00033" if managed else "historical_replay",
+              "profile":"managed_00034" if managed else "historical_replay",
               "acceptance": {"C4":"UNSIGNED", "D3":"UNSIGNED", "T43":"NOT_MEASURED", "release":False},
               "clock":"same-process monotonic ns, UTC metadata only",
               "basis":{"F15":"authorized storage call to complete durable ACK proof",
@@ -508,7 +508,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for k,(default,lo,hi) in PARAMS.items():
         parser.add_argument("--"+k,type=int,default=default,metavar=f"{lo}..{hi}")
-    parser.add_argument("--managed",action="store_true",help="独立运行至 00033 的受管理回环夹具，历史重放仍为默认")
+    parser.add_argument("--managed",action="store_true",help="独立运行至 00034 的受管理回环夹具，历史重放仍为默认")
     parser.add_argument("--with-faults",action="store_true",help="另跑 F01～F17 两次，需由 with_pg19.sh 设置隔离测试库")
     parser.add_argument("--output",type=Path)
     args = parser.parse_args()

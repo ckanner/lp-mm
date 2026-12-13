@@ -109,6 +109,11 @@ def board_stock(probe):
     probe('internal/gen/db', 'policy_board.sql.go', 'AND h.held>0),0))::text END', 'AND h.held<0),0))::text END', 'TestBoardStockHold')
 
 
+def exchange_ledgers(probe):
+    probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_spot_net_v33($1,recon_material($1,$6))", "TestReconExchangeTrading")
+    probe("internal/gen/db", "recon.sql.go", "recon_spot_net($1,recon_material($1,$6))", "recon_material($1,$6)", "TestReconExchangeCommission")
+
+
 def bank_privacy(probe):
     probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
@@ -539,6 +544,7 @@ def register(probe):
     monitor_facts(probe)
     books_rebook(probe)
     board_stock(probe)
+    exchange_ledgers(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)

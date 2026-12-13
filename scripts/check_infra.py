@@ -13,7 +13,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ("TestInfraBackupRejectsUnsafeInputs", "TestInfraColdRestoreAndRollback", "TestInfraManagedColdRestore")
-RESTORE_PROFILES = ["historical_order_fixture", "managed_00033"]
+RESTORE_PROFILES = ["historical_order_fixture", "managed_00034"]
 ROLLBACK_SCOPE = "DRILL_PROJECTION_ONLY"
 HEX = r"([0-9a-f]{64})"
 
@@ -47,7 +47,7 @@ def recovery_summary(markers):
             "retained_trades=2 stopped=true external_sends=0", "missing projection rollback")
     old = re.fullmatch(rf"LOCAL_COLD_RESTORE sha256={HEX} elapsed_ms=([1-9][0-9]*) read_only=true", past[0])
     now = re.fullmatch(
-        rf"MANAGED_COLD_RESTORE migrations=33 sha256={HEX} elapsed_ms=([1-9][0-9]*) "
+        rf"MANAGED_COLD_RESTORE migrations=34 sha256={HEX} elapsed_ms=([1-9][0-9]*) "
         rf"before={HEX} read_only={HEX} reopened={HEX} rows_before={HEX} rows_after_replay={HEX} "
         r"policy=1 trades=1 movements=2 allocations=2 recon_runs=1 "
         r"read_only_verified=true halted=true unapproved_resume_denied=true replay=true external_sends=0", new[0])
@@ -55,7 +55,7 @@ def recovery_summary(markers):
     require(now[3] == now[4] == now[5] and now[6] == now[7] and
             len({old[1], now[1], now[3], now[6], "0"*64}) == 5,
             "inconsistent backup or business digests")
-    managed = dict(migrations=33, backupSha256=now[1], copyAndVerifyMs=int(now[2]),
+    managed = dict(migrations=34, backupSha256=now[1], copyAndVerifyMs=int(now[2]),
                    factsBefore=now[3], factsReadOnly=now[4], factsReopened=now[5],
                    rowsBefore=now[6], rowsAfterReplay=now[7], unapprovedResumeDenied=True,
                    policyRevision=1, trades=1, movements=2, allocations=2, reconRuns=1,

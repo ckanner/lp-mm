@@ -45,7 +45,7 @@ class TestIsolatedPostgres(unittest.TestCase):
         self.assertIn("TestBandCrashAndExpiry", report["passed"])
         self.assertEqual(report["expiryCases"], ["remaining", "flat"])
         self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
-        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00033"])
+        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00034"])
         self.assertNotIn("a"*64, json.dumps(report))
         self.assertNotIn("c"*64, json.dumps(report))
         self.assertEqual(len(report["lateCases"]), 6)

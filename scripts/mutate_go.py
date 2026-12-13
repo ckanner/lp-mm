@@ -358,6 +358,11 @@ def books_rebook():
     detect("internal/adapters/postgres", "books.go", '"journal-links-v2", ', '"journal-links-v1", ', "TestBookLinkCursor")
 
 
+def exchange_schema():
+    detect("internal/bootstrap", "local.go", "to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL", "true", "TestLocalDatabaseGate")
+    detect("internal/bootstrap", "local.go", "to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL", "true", "TestLocalDatabaseGate")
+
+
 def board_stock():
     detect('internal/adapters/postgres', 'policy_books.go', 'fiatErr == nil || c.hasDepth(b, base, false)', 'fiatErr == nil || true || c.hasDepth(b, base, false)', 'TestBoardBookValidity')
     detect('internal/adapters/postgres', 'policy_books.go', 'fiatErr == nil || c.hasDepth(b, base, false)', 'fiatErr == nil && c.hasDepth(b, base, false)', 'TestBoardBookValidity')
@@ -435,6 +440,7 @@ if __name__ == "__main__":
     trade_party()
     books_rebook()
     board_stock()
+    exchange_schema()
     bank_privacy()
     quote_rejections()
     dollar_warnings()

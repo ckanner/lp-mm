@@ -26,7 +26,7 @@ func managedSite(t *testing.T) (*boardBench, orders.Policy) {
 	// The second pressure pair adds ETH settlement in pressureRoutes.
 	// Its incoming funds also need an active UNALLOCATED account.
 	d := boardWithClearing(t, "BTC", "USDT", "USD", "EUR", "ETH")
-	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments"} {
+	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 		extendSchema(t, d.database, name)
 	}
 	var raw []byte
@@ -134,7 +134,7 @@ func (p *pressureRun) proveAuthority() {
         AND NOT EXISTS(SELECT FROM venue_orders WHERE venue_account<>'loopback:pressure:desk')
         AND (SELECT count(*)=3 FROM registry_bindings WHERE external_id='loop-spot' AND account_key='test-stock')`, p.rounds*2)
 	p.refreshReceipts()
-	p.emit("managed", pressureRow{"account_reads": 1, "migration": 33, "policy": 1, "proofs": p.rounds * 2, "bindings": 3, "denials": 2})
+	p.emit("managed", pressureRow{"account_reads": 1, "migration": 34, "policy": 1, "proofs": p.rounds * 2, "bindings": 3, "denials": 2})
 }
 
 // The independent venue wallet includes all settled receipts. An unobserved

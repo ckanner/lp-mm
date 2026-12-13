@@ -122,9 +122,23 @@ func binanceTradeNotice(t *testing.T, api *cex.Client, e venue.Evidence, f venue
 // RECON-01 compares net risk, while RECON-02 and the trading account
 // compare gross execution. The fee is a separate debit to expense.
 func TestBinanceNetReconciliation(t *testing.T) {
-	ctx := t.Context()
 	d, _ := reconSchema(t)
 	s, _ := configureOrders(t, d)
+	bookBinanceCommission(t, d, s)
+	c := capture(t, d, reconCapture("fee"))
+	report := compare(t, d, recon.Request{Entity: s.Entity, CutID: c.ID, Reference: "check-fee", Actor: "operator", Owner: "finance"}, nil)
+	for _, f := range report.Findings {
+		if f.Check == recon.Movement || f.Check == recon.Trading || f.Check == recon.Rolling || f.Check == recon.Trial {
+			t.Error(f)
+		}
+	}
+	expect(t, d.a, `(SELECT net=-0.00005 FROM positions) AND (SELECT quantity=0.05 FROM venue_fills)
+ AND (SELECT balance=0.00005 FROM ledger_accounts WHERE account_key='expense' AND currency='BTC')`)
+}
+
+func bookBinanceCommission(t *testing.T, d *database, s orders.Scope) {
+	t.Helper()
+	ctx := t.Context()
 	r, api, sim := faultRoute(t, d, s, func(b *fixtureBridge) { b.feeAsset, b.fee = "BTC", units(t, "0.00005") })
 	q := orderQuote(t, d, s, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
 	x := orders.Intent{ClientOrderID: "initial", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: "70070"}
@@ -142,15 +156,6 @@ func TestBinanceNetReconciliation(t *testing.T) {
 	if sim.Stats().Writes != 1 {
 		t.Fatal("duplicate order")
 	}
-	c := capture(t, d, reconCapture("fee"))
-	report := compare(t, d, recon.Request{Entity: s.Entity, CutID: c.ID, Reference: "check-fee", Actor: "operator", Owner: "finance"}, nil)
-	for _, f := range report.Findings {
-		if f.Check == recon.Movement || f.Check == recon.Trading || f.Check == recon.Rolling || f.Check == recon.Trial {
-			t.Error(f)
-		}
-	}
-	expect(t, d.a, `(SELECT net=-0.00005 FROM positions) AND (SELECT quantity=0.05 FROM venue_fills)
- AND (SELECT balance=0.00005 FROM ledger_accounts WHERE account_key='expense' AND currency='BTC')`)
 }
 
 // A fee contradiction on one order invalidates inventory for other symbols

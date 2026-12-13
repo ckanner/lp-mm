@@ -1,15 +1,17 @@
 import * as w from "@lpmm/contracts/reconboard";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import desks from "../../../../test/fixtures/exchange-desks.json";
 import missing from "../../../../test/fixtures/missing-obligation.json";
 import data from "../../../../test/fixtures/reconboard.json";
 import { grants } from "../../../../test/reconExamples";
 import { ReconRows } from "../../src/live/ReconRows";
-import { checkLine } from "../../src/live/reconChecks";
+import { checkBoard, checkLine } from "../../src/live/reconChecks";
+import { bankable, explainable } from "../../src/live/reconWrites";
 import { operator } from "../operator";
 
 const page = w.page(data.full);
-function view(raw: unknown) {
+function view(raw: unknown, source = page) {
   const row = w.line(raw);
   const desk = {
     access: operator({
@@ -28,7 +30,7 @@ function view(raw: unknown) {
     submit: vi.fn(),
     target: "",
   };
-  const shown = render(<ReconRows desk={desk} page={{ ...page, items: [row] }} />);
+  const shown = render(<ReconRows desk={desk} page={{ ...source, items: [row] }} />);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(row.code) }));
   return { ...desk, ...shown };
 }
@@ -151,4 +153,82 @@ test("占用核对只按真实履约号定位，试算只按明确币种定位�
     );
     proof.unmount();
   }
+});
+
+test("未映射的旧户按账本精度只读，不能冒充银行余额或补核", () => {
+  const frame = w.page(desks);
+  const btc = frame.items.find((x) => x.code === "RECON-09" && x.asset === "BTC");
+  if (!btc) throw Error("缺少未映射旧户");
+  expect(btc).toMatchObject({
+    field: "MAPPING",
+    reason: "UNMAPPED",
+    state: "UNKNOWN",
+    severity: "YELLOW",
+  });
+  checkLine(frame, btc);
+  checkLine(frame, w.line({ ...btc, expected: "-0.000000000000000001" }));
+  expect(bankable(btc)).toBe(false);
+  expect(explainable(btc)).toBe(false);
+  for (const patch of [
+    { asset: "" },
+    { asset: "BTC/USD" },
+    { expected: "-0" },
+    { expected: "" },
+    { expected: "1e-5" },
+    { expected: "0.0000000000000000001" },
+    { field: "BALANCE", reason: "MISSING_EXTERNAL" },
+  ])
+    expect(() => checkLine(frame, w.line({ ...btc, ...patch }))).toThrow();
+});
+test("交易错户按冻结的交易户和基础币分别查账，不能降为相同总额或报价币", () => {
+  const frame = w.page(desks);
+  checkBoard(frame, { entity: frame.entity, batch: frame.batch }, { view: "layer" });
+  const rows = frame.items.filter((x) => x.code === "RECON-05");
+  expect(rows.map((r) => [r.account, r.difference])).toEqual([
+    ["desk2", "-10"],
+    ["exchange", "10"],
+  ]);
+  for (const row of rows) {
+    const shown = view(row, frame);
+    expect(
+      screen.getByText(`本行只核对交易户 ${row.account} 的 EUR 余额。同币种的其他差异须分别核实。`),
+    ).toBeVisible();
+    fireEvent.click(button("查看相关流水"));
+    expect(shown.open).toHaveBeenCalledWith("journals", "", {
+      via: "reconboard",
+      label: row.id,
+      returnTarget: frame.batch,
+      ledger: { ledgerKey: row.account, currency: "EUR" },
+    });
+    shown.unmount();
+  }
+  for (const patch of [
+    { reference: "other" },
+    { field: "ENTRIES" },
+    { venue: "alpha" },
+    { asset: "EUR" },
+    { id: "M-7-1", reason: "", state: "MATCH", severity: "NONE", observed: "-18", difference: "0" },
+    { difference: null },
+  ])
+    expect(() => checkLine(frame, w.line({ ...rows[0], ...patch }))).toThrow();
+});
+test("旧交易总额和无归属的风险腿不得擅自跳到某个同币种交易户", () => {
+  const total = page.items.find((x) => x.code === "RECON-05");
+  if (!total) throw Error("缺少历史交易总额");
+  const old = view(total);
+  expect(screen.queryByText(/本行只核对交易户/)).toBeNull();
+  unavailable();
+  old.unmount();
+  const unknown = w.line({
+    ...total,
+    id: "D-1-22",
+    state: "DIFFERENCE",
+    severity: "RED",
+    observed: "UNMAPPED",
+    reason: "DIFFERENCE",
+  });
+  checkLine(page, unknown);
+  view(unknown);
+  expect(screen.getByText(/交易户或标的归属不清/)).toBeVisible();
+  unavailable();
 });

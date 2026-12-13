@@ -3,7 +3,7 @@ import book from "../fixtures/books.json" with { type: "json" };
 import pg from "../fixtures/journal-links.json" with { type: "json" };
 import missing from "../fixtures/missing-obligation.json" with { type: "json" };
 import recon from "../fixtures/reconboard.json" with { type: "json" };
-import { batches, brief, selected } from "../reconExamples";
+import { batches, brief, report, selected } from "../reconExamples";
 import { openConsole } from "./consoleJourney";
 import { widths } from "./opsJourney";
 
@@ -24,29 +24,7 @@ const summary = {
   checks: ["RECON-02", "SETTLE-04"].map((code) => ({ code, state: "ALERT", count: "1" })),
   findingCount: "2",
 };
-const batch = {
-  ...summary,
-  cursors: [],
-  findings: board.items
-    .filter((row) => row.severity === "RED")
-    .map((finding) => ({
-      id: finding.id,
-      batch: summary.id,
-      code: finding.code,
-      asset: finding.asset,
-      source: finding.venue,
-      reference: finding.reference,
-      expected: finding.expected,
-      observed: finding.observed,
-      difference: finding.difference,
-      reason: finding.reason,
-      version: finding.version,
-      proof: "",
-      owner: summary.owner,
-      state: "OPEN",
-      notes: [],
-    })),
-};
+const batch = report(summary, board);
 const journalPath = `/journals/${pg.first.id}`;
 const journals = { ...book.journals, asOf: pg.first.at };
 const first = { ...journals, items: [pg.first], nextCursor: "more-actions" };

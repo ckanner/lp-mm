@@ -67,3 +67,35 @@ export function selected(data: Data, query: URLSearchParams) {
     nextCursor: items.length > 50 && !cursor ? "cursor.50" : "",
   };
 }
+
+// Build the companion legacy report for a fully captured board.
+export function report(
+  summary: Omit<typeof brief, "checks"> & {
+    checks: { code: string; state: string; count: string }[];
+  },
+  board: Data,
+) {
+  return {
+    ...summary,
+    cursors: [],
+    findings: board.items
+      .filter((row) => row.severity === "RED")
+      .map((finding) => ({
+        id: finding.id,
+        batch: summary.id,
+        code: finding.code,
+        asset: finding.asset,
+        source: finding.venue,
+        reference: finding.reference,
+        expected: finding.expected,
+        observed: finding.observed,
+        difference: finding.difference,
+        reason: finding.reason,
+        version: finding.version,
+        proof: "",
+        owner: summary.owner,
+        state: "OPEN",
+        notes: [],
+      })),
+  };
+}

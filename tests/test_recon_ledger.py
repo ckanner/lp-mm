@@ -80,6 +80,9 @@ class ReconLedger(unittest.TestCase):
             self.assertIn(recon.venue._query(4).strip().removesuffix(";"), sql)
             for part in ("FROM public.ops_commands WHERE action='EXTERNAL_REVIEW'", "FROM ops_commands)",
                          "FROM ops_receipts)", "c.material-'BankSnapshot'=", "pg_visible_in_snapshot",
+                         "('RECON-05','BTC/USDT','BTC/USDT','TRADING','0.03')",
+                         "\"Check\"='RECON-05' AND field='TRADING'",
+                         "jsonb_build_object('clientRisk','-0.05','otherPrincipal','0.05')",
                          "s.xmin=c.tx", "b.tx<>c.tx", "'Value',CASE WHEN ord=12 THEN '2.03'",
                          "'AVAILABLE','2.02'", '"Difference":"0.01"', '"Notes":[]', "s.no_banks",
                          "p.verifier='local-recon'", "x.actor<>p.verifier", "x.journal_id IS NULL",

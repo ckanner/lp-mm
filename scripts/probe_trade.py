@@ -12,6 +12,18 @@ from threading import Event
 
 
 CASES = [
+    ("apps/ops/src/live/reconChecks.ts", "row.reference === row.account &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/reconChecks.ts", "row.asset.includes(\"/\") &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/reconChecks.ts", "row.reason === \"DIFFERENCE\" &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/reconChecks.ts", "row.field === \"TRADING\" &&", "true &&", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/reconChecks.ts", "!row.venue &&\n      row.reference", "true &&\n      row.reference", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/reconChecks.ts", "row.difference !== null,\n  );\n  return { ledgerKey", "true,\n  );\n  return { ledgerKey", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/reconChecks.ts", "row.asset.slice(0, row.asset.indexOf(\"/\"))", "row.asset.slice(row.asset.indexOf(\"/\") + 1)", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/ReconRows.tsx", "if (desk) return desk;", "if (desk) return;", "apps/ops/test/unit/reconTargets.test.tsx", "交易错户按冻结"),
+    ("apps/ops/src/live/ReconRows.tsx", "row.code === \"RECON-05\" && row.observed === \"UNMAPPED\"", "false", "apps/ops/test/unit/reconTargets.test.tsx", "旧交易总额"),
+    ("apps/ops/src/live/reconChecks.ts", "assetPattern.test(row.asset) && validBalance(row.expected, 18)", "validBalance(row.expected, 18)", "apps/ops/test/unit/reconTargets.test.tsx", "未映射的旧户"),
+    ("apps/ops/src/live/reconChecks.ts", "validBalance(row.expected, 18)", "true", "apps/ops/test/unit/reconTargets.test.tsx", "未映射的旧户"),
+    ("apps/ops/src/live/reconChecks.ts", "validBalance(row.expected, 18)", "validBank(row.expected, row.asset)", "apps/ops/test/unit/reconTargets.test.tsx", "未映射的旧户"),
     ("apps/ops/src/live/movements.ts", " && safeRegistryText(input.reason)", "", "apps/ops/test/unit/movements.test.tsx", "银行揭示与登记号"),
     ("apps/ops/src/live/MovementEditor.tsx", "!safeRegistryText(form.reason)", "false", "apps/ops/test/unit/movementViews.test.tsx", "银行付款在白名单"),
     ("packages/contracts/src/opsFields.ts", "._:/", ".:/", "apps/ops/test/unit/registry.test.ts", "历史登记的长数字"),

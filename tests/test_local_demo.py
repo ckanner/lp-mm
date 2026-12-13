@@ -23,13 +23,13 @@ class DemoSafety(unittest.TestCase):
             body = "-- +goose Up\nSELECT 1;\n-- +goose Down\nDROP TABLE fixture;"
             for i in range(1, 31):
                 (source / f"{i:05d}_demo.sql").write_text(body)
-            required = ("00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql")
+            required = ("00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql", "00034_recon_exchange.sql")
             for name in required:
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
                 (source / name).write_text(body)
             sql = demo.migrations(source)
-            self.assertEqual(sql.count(b"SELECT 1;"), 33)
+            self.assertEqual(sql.count(b"SELECT 1;"), 34)
             self.assertNotIn(b"DROP", sql)
             for name in required:
                 expected = source / name
@@ -38,8 +38,8 @@ class DemoSafety(unittest.TestCase):
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
                 wrong.rename(expected)
-            (source / "00034_future.sql").write_text(body)
-            self.assertEqual(demo.migrations(source).count(b"SELECT 1;"), 34)
+            (source / "00035_future.sql").write_text(body)
+            self.assertEqual(demo.migrations(source).count(b"SELECT 1;"), 35)
             path = source / "00002_demo.sql"
             for text in ("", body + body, body.replace("Down", "Other")):
                 path.write_text(text)

@@ -7,6 +7,32 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00034_recon_exchange", "split_part(coalesce(a.pair,f.pair),'/',2)", "h.asset", "TestReconExchangeLegacy", "unknown legacy desk was inferred from ledger balances"),
+    ("00034_recon_exchange", "sum(l.quantity) FILTER (WHERE b.id IS NOT NULL)", "0::numeric", "TestReconExchangeFX", "split-before-open USD/JPY trading mismatch"),
+    ("00034_recon_exchange", "THEN b.payable ELSE -b.receivable", "THEN b.payable ELSE b.receivable", "TestReconExchangeFX", "stable-before-BUY USD/JPY trading mismatch"),
+    ("00034_recon_exchange", "THEN b.payable ELSE -b.receivable", "THEN -b.payable ELSE -b.receivable", "TestReconExchangeFX", "stable-before-SELL USD/JPY trading mismatch"),
+    ("00034_recon_exchange", "THEN f.quantity*f.price ELSE", "THEN -f.quantity*f.price ELSE", "TestReconExchangeCommission", "quote-principal USDT/USD trading mismatch"),
+    ("00034_recon_exchange", "FROM targets t JOIN venue_fills f ON f.entity_id=org", "FROM targets t JOIN venue_fills f ON false", "TestReconExchangeCommission", "quote-principal USDT/USD trading mismatch"),
+    ("00034_recon_exchange", "'clientRisk',trim_scale(x.client_risk)::text", "'clientRisk','0'", "TestReconExchangeFX", "m->>'clientRisk'"),
+    ("00034_recon_exchange", "'otherPrincipal',trim_scale(x.principal)::text", "'otherPrincipal','0'", "TestReconExchangeCommission", "m->>'otherPrincipal'"),
+    ("00034_recon_exchange", "m.entity_id=org", "true", "TestReconExchangeTrading", "other EUR/USD conversion component"),
+    ("00034_recon_exchange", "m.kind='EXCHANGE'", "true", "TestReconExchangeUpgrade", "aggregate USD/JPY conversion component"),
+    ("00034_recon_exchange", "x.original_id=m.journal_id", "false", "TestReconExchangeUpgrade", "reversed EUR/USD conversion component"),
+    ("00034_recon_exchange", "ops_movement_reversals", "ops_movement_correction_proofs", "TestReconExchangeUpgrade", "authorized EUR/USD conversion component"),
+    ("00034_recon_exchange", "THEN -r.amount_text::numeric", "THEN r.amount_text::numeric", "TestReconExchangeTrading", "after EUR/USD conversion component"),
+    ("00034_recon_exchange", "sum(CASE", "max(CASE", "TestReconExchangeUpgrade", "aggregate EUR/USD conversion component"),
+    ("00034_recon_exchange", "split_part(item->>'asset','/',1)", "split_part(item->>'asset','/',2)", "TestReconExchangeTrading", "after EUR/USD conversion component"),
+    ("00034_recon_exchange", "ON x.instrument=item->>'asset'", "ON (x.instrument=item->>'asset' OR item->>'compare'='UNMAPPED')", "TestReconExchangeTrading", "m->>'compare'='UNMAPPED'"),
+    ("00034_recon_exchange", "AND p.leg->'Leg'->>'proof'=l.proof AND p.leg->'Leg'->>'currency'=r.currency", "", "TestReconExchangeTrading", "after EUR/USD conversion component"),
+    ("00034_recon_exchange", "x.actual<>x.wanted", "false", "TestReconExchangeSubaccounts", "unproven-total EUR/USD trading mismatch"),
+    ("00034_recon_exchange", "r.currency,p.leg->>'Counter' AS account_key", "r.currency,'exchange'::text AS account_key", "TestReconExchangeSubaccounts", "two-desks EUR/USD trading mismatch"),
+    ("00034_recon_exchange", "jsonb_array_elements(x.mismatches)", "jsonb_array_elements(jsonb_path_query_array(x.mismatches,'$[0]'))", "TestReconExchangeSubaccounts", "one-shift wrong account comparison"),
+    ("00034_recon_exchange", "ORDER BY account_key COLLATE \"C\"", "ORDER BY account_key COLLATE \"C\" DESC", "TestReconExchangeSubaccounts", "one-shift wrong account comparison"),
+    ("00034_recon_exchange", "'tradingExpected',trim_scale(x.wanted)::text,'tradingObserved',item->>'compare')", "'tradingExpected',trim_scale(x.wanted)::text,'tradingObserved','0')", "TestReconExchangeSubaccounts", "tradingExpected"),
+    ("00034_recon_exchange", "WHEN NOT x.mapped THEN", "WHEN false THEN", "TestReconExchangeSubaccounts", "m->>'compare'='UNMAPPED'"),
+    ("00034_recon_exchange", "q.policy_revision", "(SELECT max(newer.revision) FROM trading_policies newer WHERE newer.entity_id=q.entity_id AND newer.institution_id=q.institution_id AND newer.subject_id=q.subject_id AND newer.pair=q.pair)", "TestReconExchangeCommission", "hedged BTC/USDT trading mismatch"),
+    ("00034_recon_exchange", "WHEN o.side='BUY' THEN -f.quantity", "WHEN o.side='BUY' THEN -l.quantity", "TestReconExchangeCommission", "hedged BTC/USDT trading mismatch"),
+    ("00034_recon_exchange", "h.customer_trade_id IS NOT NULL", "false", "TestReconExchangeLegacy", "unknown legacy desk was inferred from ledger balances"),
     ("00015_recovery", "NEW.state IN ('FILLED','REJECTED','CANCELED')", "NEW.state IN ('FILLED','REJECTED')",
      "TestLifecycleFundsAndHedge", "wrong persisted recovery state: open=true"),
     ("00006_capacity", "PERFORM lock_collateral(NEW.entity_id,owner_id,TG_WHEN='AFTER');", "NULL;",
@@ -29,7 +55,11 @@ CASES = (
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
+        root = Path(folder) / "backend"
+        # Keep the Go-to-browser comparison within the disposable checkout.
+        sample = Path("web/test/fixtures/exchange-desks.json")
+        (root.parent / sample.parent).mkdir(parents=True)
+        shutil.copyfile(BACKEND.parent / sample, root.parent / sample)
         test_dir = root / "tests/integration"
         test_dir.mkdir(parents=True)
         exe = root / "budget.test"
