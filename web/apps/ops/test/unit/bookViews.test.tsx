@@ -86,7 +86,6 @@ test("流水筛选与早截页只在同一快照上运行，逐币核对触发�
     limit: "200",
     referenceType: "ORDER",
     reference: "O1",
-    party: "client",
   });
   click("清除条件");
   await screen.findByText("J-5");

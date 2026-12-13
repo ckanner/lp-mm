@@ -3,7 +3,7 @@ import { label } from "@lpmm/contracts/movements";
 import { requireShape } from "@lpmm/contracts/operations";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, useContext, useId, useRef, useState } from "react";
 import { eligible } from "./bookActions";
 import {
   balanceKey,
@@ -399,6 +399,7 @@ function JournalDetail({
         `${money(entry.amount, entry.currency)}　·　${categories[entry.category]}`,
       ] as const,
   );
+  const notice = useId();
   const related = [...current];
   const reverse = row.reverses || row.reversedBy;
   if (
@@ -414,10 +415,19 @@ function JournalDetail({
       <p className="book-net">
         逐币核对　{currencies.map((asset) => `${asset} 合计 0`).join("　·　")}
       </p>
+      {(!!reverse ||
+        current.some(
+          (item) => item.type === "TRIGGER" || Object.hasOwn(references, item.type),
+        )) && (
+        <p className="ops-muted" id={notice}>
+          按编号追溯会清除当前筛选。只有客户原始订单号会同时限定对应客户。
+        </p>
+      )}
       {!!row.linkCount && reverse && (
         <button
           type="button"
           className="ops-secondary"
+          aria-describedby={notice}
           onClick={() => visit({ referenceType: "JOURNAL", reference: reverse })}
         >
           {row.reverses ? "查看原凭证" : "查看冲正凭证"} {reverse}
@@ -432,14 +442,25 @@ function JournalDetail({
       >
         {related.map((link) => {
           const type = link.type === "TRIGGER" ? "ORDER" : link.type;
-          const title = `${links[link.type]}　${link.reference} ${link.party}`;
+          // A posted replacement points at its direct predecessor without a
+          // party. Allocations carry a party and reversals have their own peer.
+          const caption =
+            link.type === "JOURNAL" && !link.party && link.reference !== reverse
+              ? "更正前凭证"
+              : links[link.type];
+          const title = `${caption}　${link.reference} ${link.party}`;
           return Object.hasOwn(references, type) ? (
             <button
               key={title}
+              aria-describedby={notice}
               type="button"
               className="ops-secondary"
               onClick={() =>
-                visit({ referenceType: type, reference: link.reference, party: link.party })
+                visit({
+                  referenceType: type,
+                  reference: link.reference,
+                  party: type === "CLIENT_ORDER" ? link.party : "",
+                })
               }
             >
               {title}

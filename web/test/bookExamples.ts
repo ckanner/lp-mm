@@ -120,3 +120,42 @@ export function exported(tab: Tab, operationId: string, actor = "OP-1", input = 
   };
   return { receipt, download: { ...meta, sha256, data: Buffer.from(input).toString("base64") } };
 }
+
+// A customer was corrected during rebooking. The original and its reversal
+// belong to client. Only the new posting belongs to the corrected customer.
+export const initialDeposit = {
+  ...corrected,
+  links: [...corrected.links, { type: "OPERATION", reference: "reg-a", party: "client" }],
+};
+export const rebooked = {
+  ...cash,
+  id: "J-CASH-9",
+  at: "2026-12-12T18:44:43.110Z",
+  reversible: false,
+  blockedReason: "FORBIDDEN",
+  links: [
+    { type: "EVIDENCE", reference: "V-2", party: "new-client" },
+    { type: "JOURNAL", reference: cash.id, party: "" },
+    { type: "OPERATION", reference: "reg-other", party: "new-client" },
+  ],
+  entries: cash.entries.map((e) => ({
+    ...e,
+    ledgerKey: e.category === "MARGIN" ? "deposit-2" : e.ledgerKey,
+    amount: e.side === "D" ? "48" : "-48",
+  })),
+};
+export const voided = {
+  ...cash,
+  id: corrected.reversedBy,
+  at: "2026-12-12T18:44:43.062Z",
+  kind: "REVERSAL",
+  source: "CORRECTION",
+  reversible: false,
+  blockedReason: "REVERSAL",
+  reverses: cash.id,
+  entries: cash.entries.map((e) => ({
+    ...e,
+    side: e.side === "D" ? "C" : "D",
+    amount: e.side === "D" ? "-50" : "50",
+  })),
+};

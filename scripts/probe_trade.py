@@ -12,6 +12,14 @@ from threading import Event
 
 
 CASES = [
+    ("apps/ops/src/live/BooksPanel.tsx", 'type === "CLIENT_ORDER" ? link.party : ""', 'link.party', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
+    ("apps/ops/src/live/BooksPanel.tsx", 'type === "CLIENT_ORDER" ? link.party : ""', 'type === "ORDER" || type === "CLIENT_ORDER" ? link.party : ""', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
+    ("apps/ops/src/live/BooksPanel.tsx", 'type === "CLIENT_ORDER" ? link.party : ""', '""', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
+    # JRN-04 重登须沿原凭证号回查。同一机构内的核销和正反凭证保留原标签。
+    ("apps/ops/src/live/BooksPanel.tsx", 'link.type === "JOURNAL" && !link.party && link.reference !== reverse', 'false', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
+    ("apps/ops/src/live/BooksPanel.tsx", '&& !link.party && link.reference !== reverse', '&& link.reference !== reverse', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
+    ("apps/ops/src/live/BooksPanel.tsx", '&& link.reference !== reverse', '', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
+    ("apps/ops/src/live/BooksPanel.tsx", 'reference: link.reference,', 'reference: row.id,', "apps/ops/test/unit/journalLinks.test.tsx", "重登按更正前凭证"),
     # BG11 复核期间只许按原件补核销，展示和回执须能区分当前与历史
     ("packages/contracts/src/operations.ts", "(row.reviewReason !== undefined) ===", "true ||", "apps/ops/test/unit/fundingPages.test.tsx", "复核原因严格配对"),
     ("packages/contracts/src/operations.ts", "row.state === \"REVIEW\" && row.dueAt !== undefined", "row.state === \"REVIEW\"", "apps/ops/test/unit/fundingPages.test.tsx", "复核原因严格配对"),

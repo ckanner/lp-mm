@@ -116,7 +116,7 @@ const bookLinkLimit = 50
 var bookLinkToken = regexp.MustCompile(`^L\.([1-9][0-9]{0,9})\.[a-f0-9]{64}$`)
 
 func (b bookBatch) linkCursor(s ops.Operator, j books.Journal, total, offset int64) string {
-	return "L." + opNumber(offset) + "." + bookDigest(s, "journal-links-v1", j.ID, j.Version,
+	return "L." + opNumber(offset) + "." + bookDigest(s, "journal-links-v2", j.ID, j.Version,
 		j.Reversible, j.BlockedReason, b.Zone, b.Watermark, total, offset)
 }
 
@@ -138,9 +138,9 @@ func (b bookBatch) pageLinks(s ops.Operator, j *books.Journal, total, offset int
 
 func (b bookBatch) cursor(s ops.Operator, q books.JournalQuery, at, before, id int64) string {
 	q.Cursor = ""
-	// FX links widen party-filtered pages without changing the journal watermark.
-	// Reject pre-upgrade cursors so the caller cannot skip newly visible entries.
-	return strings.Join([]string{opNumber(at), opNumber(before), opNumber(id), bookDigest(s, "journals-fx-v2", q, b.Zone, b.Watermark, at, before, id)}, ".")
+	// A trace now includes the full chain of registered replacements even if
+	// the postings predate this reader and its watermark did not change.
+	return strings.Join([]string{opNumber(at), opNumber(before), opNumber(id), bookDigest(s, "journals-rebook-v3", q, b.Zone, b.Watermark, at, before, id)}, ".")
 }
 func (f *Facts) ReadJournals(ctx context.Context, s ops.Operator, q books.JournalQuery) (books.JournalPage, error) {
 	return f.readBookJournals(ctx, s, q, "")

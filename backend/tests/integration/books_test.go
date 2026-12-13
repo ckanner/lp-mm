@@ -263,8 +263,10 @@ func TestBooksRegisteredMovement(t *testing.T) {
    VALUES ('issuer','operator','movement',1,'CASH_REGISTER',repeat('f',64)) RETURNING id)
    INSERT INTO ops_receipts(command_id,entity_id,party,subject_id,account_key,global_access,receipt)
    SELECT id,'issuer','','','vault',true,'{"operationId":"movement","audit":{}}'::jsonb FROM auth;
+   -- This 00032 archive predates the authenticated predecessor column.
+   -- Names in the legacy JSON must not join it to the opening balance.
    INSERT INTO ops_movement_proofs(entity_id,proof,verifier,physical_key,occurred_us,body)
-    VALUES('issuer','internal-ref','verifier',repeat('d',64),1704067200000000,'{"sensitive":"opaque"}');
+    VALUES('issuer','internal-ref','verifier',repeat('d',64),1704067200000000,'{"sensitive":"opaque","Replaces":"J-CASH-1","prior_journal":1}');
    INSERT INTO registry_movements(entity_id,operation_id,leg_id,actor,direction,owner_kind,party,channel,network,ledger_key,currency,
     amount_text,external_id,external_revision,recipient_revision,target_ref,occurred_at)
     VALUES('issuer','movement','in','operator','INBOUND','OWN','','demo','demo','vault','USD','3','demo-bind',1,0,'','2024-01-01T00:00:00Z');

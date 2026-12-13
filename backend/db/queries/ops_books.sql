@@ -1,7 +1,7 @@
 -- name: BookJournals :one
 -- Every line, relationship and reversal on a page comes from the same MVCC
 -- snapshot. The source tables are append-only, including correction events.
-WITH param AS (
+WITH RECURSIVE param AS (
  SELECT sqlc.arg(org)::text AS org,sqlc.arg(journal)::bigint AS journal,sqlc.arg(cash_only)::boolean AS cash_only,
   sqlc.arg(kind)::text AS kind,sqlc.arg(currency)::text AS cur,sqlc.arg(party)::text AS party,sqlc.arg(account)::text AS account,
   sqlc.arg(from_us)::bigint AS from_us,sqlc.arg(until_us)::bigint AS until_us,sqlc.arg(before_us)::bigint AS before_us,
@@ -22,6 +22,36 @@ WITH param AS (
  -- The compatibility view recognizes cash aliases even in unrelated legacy
  -- receipts. An alias alone can never explain a venue booking.
  AND (l.kind<>'OPERATION' OR origin.kind<>'VENUE_FILL')
+), payment_legs AS NOT MATERIALIZED (
+ -- A posting is a node only after its actual leg and proof are committed.
+ -- 00032 lacks prior_journal and original_key. Never infer them from body.
+ SELECT m.entity_id,m.journal_id,(to_jsonb(v)->>'prior_journal')::bigint AS prior_id,
+   to_jsonb(v)->>'original_key' AS original_key
+ FROM ops_movements m JOIN ops_movement_legs l USING(entity_id,operation_id)
+ JOIN ops_movement_proofs v USING(entity_id,proof)
+ WHERE m.entity_id=sqlc.arg(org)::text
+), payment_steps AS NOT MATERIALIZED (
+ -- Walk from the current journal both to its parent and to a replacement.
+ -- The indexed physical key is the seek key used by Verification.Key. The
+ -- authoritative binding is still the exact predecessor on a booked leg.
+ SELECT a.entity_id,a.journal_id,a.prior_id AS adjacent FROM payment_legs a WHERE a.prior_id IS NOT NULL
+ UNION ALL
+ SELECT a.entity_id,a.journal_id,b.journal_id FROM payment_legs a JOIN ops_movement_proofs n
+   ON n.entity_id=a.entity_id AND n.physical_key=encode(sha256(convert_to(
+       a.original_key||'|J-CASH-'||a.journal_id,'UTF8')),'hex')
+   AND (to_jsonb(n)->>'prior_journal')::bigint=a.journal_id
+ JOIN ops_movement_legs c ON c.entity_id=n.entity_id AND c.proof=n.proof
+ JOIN ops_movements b ON b.entity_id=c.entity_id AND b.operation_id=c.operation_id
+), origins AS (
+ -- UNION visits each journal once, including both legs of a transfer.
+ SELECT d.entity_id,d.root_id FROM direct d
+ UNION
+ -- Keep each recursive step parameterized on the journal being visited.
+ -- Otherwise a hash join can decode every other payment at every depth.
+ SELECT k.entity_id,k.adjacent FROM origins o CROSS JOIN LATERAL (
+   SELECT e.entity_id,e.adjacent FROM payment_steps e
+   WHERE e.entity_id=o.entity_id AND e.journal_id=o.root_id OFFSET 0
+ ) k
 ), journal_links AS NOT MATERIALIZED (
  -- The old view covers tasks and plans. FIX orders use neither. Follow
  -- the same immutable customer leg and routed execution as OpsTrace.
@@ -48,18 +78,45 @@ WITH param AS (
    UNION ALL SELECT 'QUOTE',t.quote_id
  ) ids
  WHERE p.entity_id=sqlc.arg(org)::text AND split_part(l.instrument,'/',1)<>split_part(r.receipt->>'Pair','/',1)
-), lineage AS MATERIALIZED (
- SELECT d.entity_id,d.root_id AS journal_id FROM direct d
- UNION
- SELECT y.entity_id,y.journal_id FROM direct d JOIN journal_links x
+), related AS (
+ -- Expand exactly one normal relationship hop, as before. A payment which
+ -- also funds a second order does not make that order part of this query.
+ SELECT y.entity_id,y.journal_id FROM origins d JOIN journal_links x
    ON x.entity_id=d.entity_id AND x.journal_id=d.root_id
  JOIN journal_links y ON y.entity_id=x.entity_id AND y.ref=x.ref AND
    (x.kind=y.kind OR (x.kind IN ('ORDER','TRIGGER') AND y.kind IN ('ORDER','TRIGGER')))
- WHERE x.kind IN ('ORDER','TRIGGER','HEDGE','OBLIGATION')
+ -- Only the three direct filters supply origins. Keep ref_type as a
+ -- parameter so PostgreSQL can skip this join entirely for order searches.
+ WHERE sqlc.arg(ref_type)::text IN ('JOURNAL','OPERATION','HEDGE')
+   AND x.kind IN ('ORDER','TRIGGER','HEDGE','OBLIGATION')
+ UNION
+ -- Both the original and its reversal map to the same root. Seek each linked ID only once.
+ SELECT h.entity_id,h.root_id FROM param p JOIN journal_links l ON l.entity_id=p.org
+ JOIN ops_book_heads h ON h.entity_id=l.entity_id AND h.id=l.journal_id
+ WHERE p.ref_type IN ('ORDER','CLIENT_ORDER')
+   AND (l.kind=p.ref_type OR (p.ref_type='ORDER' AND l.kind='TRIGGER')) AND l.ref=p.ref
+   AND (p.party='' OR l.party=p.party)
+), lineage AS (
+ -- A trade or allocation can itself identify a corrected receipt.
+ SELECT r.entity_id,r.journal_id FROM related r
+ UNION
+ SELECT k.entity_id,k.adjacent FROM lineage o CROSS JOIN LATERAL (
+   SELECT e.entity_id,e.adjacent FROM payment_steps e
+   WHERE e.entity_id=o.entity_id AND e.journal_id=o.journal_id OFFSET 0
+ ) k
+), classified AS NOT MATERIALIZED (
+ -- G0 fills predate order receipts. The unique position posting binds the
+ -- customer trade, not the journal label. An explicit legacy filter keeps
+ -- the original kind/source pair for callers requesting raw event history.
+ SELECT h.*,CASE WHEN h.kind='CUSTOMER_FILL' AND sqlc.arg(kind)::text<>'CUSTOMER_FILL'
+   AND (SELECT e.customer_trade_id FROM position_events e
+        WHERE e.entity_id=h.entity_id AND e.journal_id=h.id) IS NOT NULL
+   THEN 'CLIENT_TRADE' ELSE h.kind END AS book_kind
+ FROM ops_book_heads h
 ), eligible AS NOT MATERIALIZED (
- SELECT h.* FROM ops_book_heads h JOIN param p ON p.org=h.entity_id
+ SELECT h.* FROM classified h JOIN param p ON p.org=h.entity_id
  WHERE (p.journal=0 OR h.id=p.journal) AND (p.journal=0 OR NOT p.cash_only OR h.cash)
- AND (p.kind='' OR h.kind=p.kind)
+ AND (p.kind='' OR h.book_kind=p.kind)
  AND (p.from_us=0 OR h.created_at>=timestamptz 'epoch'+p.from_us*interval '1 microsecond')
  AND (p.until_us=0 OR h.created_at<timestamptz 'epoch'+p.until_us*interval '1 microsecond')
  AND (p.before_us=0 OR (h.created_at,h.id)<(timestamptz 'epoch'+p.before_us*interval '1 microsecond',p.before_id))
@@ -76,10 +133,7 @@ WITH param AS (
  SELECT h.* FROM eligible h JOIN param p ON p.org=h.entity_id
  WHERE NOT EXISTS (SELECT FROM requested_review) AND (p.ref_type='' OR EXISTS (
     SELECT FROM lineage trail WHERE trail.entity_id=h.entity_id AND trail.journal_id=h.root_id)
-  OR (p.ref_type IN ('ORDER','CLIENT_ORDER') AND EXISTS (
-   SELECT FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)
-    AND (l.kind=p.ref_type OR (p.ref_type='ORDER' AND l.kind='TRIGGER')) AND l.ref=p.ref
-    AND (p.party='' OR l.party=p.party))))
+  OR EXISTS (SELECT FROM origins d WHERE d.entity_id=h.entity_id AND d.root_id=h.root_id))
  ORDER BY h.created_at DESC,h.id DESC LIMIT sqlc.arg(max_rows)::integer
 ), review_orders AS MATERIALIZED (
  -- Only inspect the orders on this page, or the one named by the requested
@@ -170,9 +224,18 @@ WITH param AS (
    SELECT entity_id,id AS journal_id FROM candidates
    UNION SELECT entity_id,root_id FROM candidates
  ) j ON j.entity_id=l.entity_id AND j.journal_id=l.journal_id
+ UNION ALL
+ -- Add only the direct predecessor, not its customer as a filter on the
+ -- corrected posting. The correction may have changed that very attribution.
+ SELECT p.entity_id,p.journal_id,'JOURNAL','J-CASH-'||p.prior_id,''
+ FROM (SELECT DISTINCT entity_id,root_id FROM candidates WHERE cash) h
+ CROSS JOIN LATERAL (
+   SELECT a.entity_id,a.journal_id,a.prior_id FROM payment_legs a
+   WHERE a.entity_id=h.entity_id AND a.journal_id=h.root_id OFFSET 0
+ ) p WHERE p.prior_id IS NOT NULL
 ), projection AS (
  SELECT h.created_at,h.id,jsonb_build_object(
-  'ID',h.id,'AtUS',(extract(epoch FROM h.created_at)*1000000)::bigint,'Kind',h.kind,'Cash',h.cash,
+  'ID',h.id,'AtUS',(extract(epoch FROM h.created_at)*1000000)::bigint,'Kind',h.book_kind,'Cash',h.cash,
   'LineCount',h.line_count,'Allocated',h.allocated,'Reserved',h.reserved,'Reverses',h.reverses,'ReversedBy',h.reversed_by,
   'Entries',(SELECT jsonb_agg(jsonb_build_object('ledgerKey',e.account_key,'currency',e.currency,'category',a.category,
        'side',e.side,'amount',trim_scale(CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END)::text) ORDER BY e.line_no)

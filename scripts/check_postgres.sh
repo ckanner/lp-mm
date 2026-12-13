@@ -43,6 +43,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestClientLedgerOffsetPayments TestClientLedgerOffsetPayments/posted TestClientLedgerOffsetPayments/posting \
     TestBooksObligationCut TestOpsObligationReview TestOpsObligationReview/EARLY_DELIVERY TestOpsObligationReview/OVERDUE TestOpsObligationReview/DISPUTED \
     TestMonitorFacts TestMonitorSnapshot TestMonitorDeposit TestMonitorOverflow \
+    TestBooksLegacyTrade TestBooksReplacementTrail TestBooksReplacementFX TestBooksReplacementAllocation TestBooksReplacementRace \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \
