@@ -111,6 +111,9 @@ const freshDB = `SELECT current_user='lpmm_test' AND current_database()='postgre
 const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT NULL
  AND to_regclass('public.ops_book_exports') IS NOT NULL
  AND to_regclass('public.ops_pending_payments') IS NOT NULL
+ -- 00034 preserves the earlier comparator and installs the desk-aware one.
+ AND to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL
+ AND to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL
  -- 00031 creates an empty placeholder. The final 00033 view binds actual
  -- posting legs, fee accounts and reversal proofs before we can proceed.
  AND (SELECT count(*)=7 FROM information_schema.view_table_usage

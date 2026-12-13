@@ -140,6 +140,8 @@ func (tx *testLocalTx) QueryRow(_ context.Context, sql string, args ...any) pgx.
 		}
 		for _, item := range []string{
 			"ops_recon_explanations", "ops_book_exports", "ops_pending_payments",
+			"to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL",
+			"to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL",
 			"information_schema.view_table_usage", "view_schema='public'", "table_schema='public'",
 			"view_name='ops_recon_movement_proofs'", "count(*)=7", "'ops_movements'", "'ops_movement_legs'",
 			"ops_movement_proofs", "registry_movements", "registry_bindings", "ops_movement_reversals", "ops_movement_correction_proofs",

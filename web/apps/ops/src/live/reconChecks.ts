@@ -1,5 +1,6 @@
 import { requireShape } from "@lpmm/contracts/operations";
 import * as w from "@lpmm/contracts/reconboard";
+import { assetPattern } from "@lpmm/contracts/registry";
 import type { Access } from "@lpmm/session/identity";
 import { units } from "@lpmm/ui/Amount";
 import { businessTime } from "@lpmm/ui/BusinessTime";
@@ -19,8 +20,10 @@ export function batchTime(zone: string, stamp: string) {
   return `${local.slice(0, 23)}${stamp.slice(23, 26)} ${zone}`;
 }
 export function validBank(value: string, asset: string) {
-  if (!fiat.has(asset)) return false;
-  const n = units(value.replace(/^-/, ""), asset === "JPY" ? 0 : 2);
+  return fiat.has(asset) && validBalance(value, asset === "JPY" ? 0 : 2);
+}
+function validBalance(value: string, scale: number) {
+  const n = units(value.replace(/^-/, ""), scale);
   return n !== undefined && !(value.startsWith("-") && n === 0n);
 }
 export function compact(value: string) {
@@ -79,7 +82,11 @@ function bankRow(page: w.Page, row: w.Line) {
         // A live external account can lack an active ledger. Its balance
         // is unknown and its currency may come from a prior binding.
         requireShape(!row.expected && !!row.venue && !!row.reference);
-      } else requireShape(validBank(row.expected, row.asset));
+      } else {
+        // A historical unbound ledger can hold a non-fiat asset. Its
+        // balance is evidence, never an editable bank observation.
+        requireShape(assetPattern.test(row.asset) && validBalance(row.expected, 18));
+      }
     } else {
       requireShape(row.field === "BALANCE" && row.reason !== "UNMAPPED");
       requireShape(validBank(row.expected, row.asset) && !!row.account);
@@ -108,7 +115,23 @@ export function acceptsPosting(row: w.Line) {
   );
 }
 const unknown = ["MISSING_EXTERNAL", "UNCONFIRMED", "NO_SNAPSHOT", "UNMAPPED"];
+// Earlier cuts compare the currency total and carry no desk. A new
+// per-desk row must agree on the ledger key and retain the instrument.
+export function tradingDesk(row: w.Line) {
+  if (row.code !== "RECON-05" || !row.account) return;
+  requireShape(
+    row.field === "TRADING" &&
+      !row.venue &&
+      row.reference === row.account &&
+      row.asset.includes("/") &&
+      row.reason === "DIFFERENCE" &&
+      row.difference !== null,
+  );
+  return { ledgerKey: row.account, currency: row.asset.slice(0, row.asset.indexOf("/")) };
+}
+
 export function checkLine(page: w.Page, row: w.Line) {
+  tradingDesk(row);
   requireShape(row.layer === w.checks[row.code] && !!row.field);
   const bank = row.code === "RECON-09",
     prefix = bank ? "K" : row.reason ? "D" : "M";

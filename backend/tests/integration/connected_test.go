@@ -431,7 +431,7 @@ func TestConnectedDesk(t *testing.T) {
 	// Exercise the exact combined migration set, not a subset per feature.
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
-	if len(paths) < 33 || filepath.Base(paths[0]) != "00001_facts.sql" {
+	if len(paths) < 34 || filepath.Base(paths[0]) != "00001_facts.sql" {
 		t.Fatal("migration set incomplete")
 	}
 	for _, p := range paths[1:] {

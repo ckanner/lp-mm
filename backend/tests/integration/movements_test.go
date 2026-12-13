@@ -237,7 +237,7 @@ func (d *paymentBench) secondBank(t *testing.T) (registry.RecipientChange, strin
 }
 func (d *paymentBench) outbound(t *testing.T, target registry.RecipientChange, kind, id, qty string) (mv.Command, mv.Verification) {
 	t.Helper()
-	leg := mv.Leg{LegID: "out", Proof: "proof-" + id, ExternalID: "b", ExternalVersion: "1", LedgerKey: d.bank, Channel: "wire", Currency: "USD", Amount: "-" + qty, Reference: "statement-" + id, RecipientID: target.ID, RecipientVersion: "1"}
+	leg := mv.Leg{LegID: "out", Proof: "proof-" + id, ExternalID: "b", ExternalVersion: "1", LedgerKey: d.bank, Channel: "wire", Currency: target.Currency, Amount: "-" + qty, Reference: "statement-" + id, RecipientID: target.ID, RecipientVersion: "1"}
 	proof, e := registry.TargetProof("issuer", d.key, target)
 	requireOK(t, e)
 	v := mv.Verification{Kind: kind, Party: target.Party, Entity: "issuer", Verifier: "auditor", Legs: []mv.Evidence{{Leg: leg, TargetRef: proof, OccurredAt: d.paymentAt(t)}}}
@@ -250,7 +250,7 @@ func (d *paymentBench) outbound(t *testing.T, target registry.RecipientChange, k
 		v.Legs[0].Counter = "exchange"
 	}
 	leg.RevealID = "shown-" + id
-	show := registry.Reveal{Edit: regClose(leg.RevealID), Target: "RECIPIENT", ID: target.ID, MovementID: id, LegID: "out", Currency: "USD", Amount: qty, LedgerKey: d.bank, ExternalID: "b", ExternalRevision: "1"}
+	show := registry.Reveal{Edit: regClose(leg.RevealID), Target: "RECIPIENT", ID: target.ID, MovementID: id, LegID: "out", Currency: target.Currency, Amount: qty, LedgerKey: d.bank, ExternalID: "b", ExternalRevision: "1"}
 	show.Action = "REVEAL"
 	if d.save(t, show).Disclosure == nil {
 		t.Fatal("missing one-time disclosure")

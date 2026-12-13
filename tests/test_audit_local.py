@@ -48,7 +48,7 @@ def local():
 def local_pg():
     return dict(scope="DISPOSABLE_PG19_ONLY", backupSha256="a"*64, copyAndVerifyMs=1, readOnlyVerified=True,
                 tradesAfterRollback=2, halted=True, rollbackScope="DRILL_PROJECTION_ONLY",
-                managed=dict(migrations=33, backupSha256="b"*64, copyAndVerifyMs=22, factsBefore="c"*64,
+                managed=dict(migrations=34, backupSha256="b"*64, copyAndVerifyMs=22, factsBefore="c"*64,
                              factsReadOnly="c"*64, factsReopened="c"*64, rowsBefore="d"*64, rowsAfterReplay="d"*64,
                              unapprovedResumeDenied=True, policyRevision=1, trades=1,
                              movements=2, allocations=2, reconRuns=1, readOnlyVerified=True, halted=True,
@@ -67,7 +67,7 @@ class LocalAudit(unittest.TestCase):
         i["postgres"]=local_pg()
         valid = gate.audit(p,i)
         self.assertEqual(valid["pgRestore"],"LOCAL_ONLY")
-        self.assertEqual(valid["restoreProfiles"], ["historical_order_fixture", "managed_00033"])
+        self.assertEqual(valid["restoreProfiles"], ["historical_order_fixture", "managed_00034"])
         self.assertEqual(valid["rollbackScope"], "DRILL_PROJECTION_ONLY")
         self.assertEqual(valid["restoreSha256"], gate.canonical(i["postgres"]))
         i["postgres"]["halted"]=False
@@ -78,7 +78,7 @@ class LocalAudit(unittest.TestCase):
         p,i=local()
         for update in (dict(factsBefore="f"*64), dict(factsReadOnly="e"*64), dict(factsReopened="d"*64),
                        dict(rowsBefore="e"*64), dict(rowsAfterReplay="e"*64), dict(unapprovedResumeDenied=False),
-                       dict(policyRevision=True), dict(migrations=32), dict(allocations=1), dict(trades=0),
+                       dict(policyRevision=True), dict(migrations=32), dict(migrations=33), dict(allocations=1), dict(trades=0),
                        dict(backupSha256="a"*64), dict(backupSha256="0"*64), dict(halted=False),
                        dict(reconRuns=0), dict(readOnlyVerified=1), dict(replayVerified=False), dict(externalSends=1),
                        dict(copyAndVerifyMs=False), dict(extra=True)):
@@ -155,7 +155,7 @@ class LocalAudit(unittest.TestCase):
                     gate.audit(p, i)
 
     def test_reject_relabelled_profile_or_changed_measurement(self):
-        for value in ("managed_00033", "production", "local"):
+        for value in ("managed_00034", "production", "local"):
             p, i = local()
             p["profile"] = value
             with self.assertRaises(ve.EvidenceError):

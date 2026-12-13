@@ -64,8 +64,8 @@ def run(args, root, stage, *, env=None, cwd=None, timeout=30, payload=None, fail
 def migrations(folder):
     chunks = []
     files = sorted(folder.glob("*.sql"))
-    required = {"00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql"}
-    require(required.issubset(p.name for p in files), "缺少对账、账本或资金登记迁移")
+    required = {"00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql", "00034_recon_exchange.sql"}
+    require(required.issubset(p.name for p in files), "缺少对账、账本、资金登记或换汇核对迁移")
     for number, path in enumerate(files, start=1):
         require(not path.is_symlink() and re.fullmatch(f"{number:05d}_[a-z0-9_]+[.]sql", path.name), "迁移文件次序异常")
         raw = path.read_bytes()

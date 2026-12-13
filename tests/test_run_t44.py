@@ -30,11 +30,11 @@ class Offline(unittest.TestCase):
         self.addCleanup(binding.stop)
         self.info = dict(sourceSha256="a" * 64)
         self.calls = []
-        self.pressure = dict(profile="managed_00033", params=run.PARAMS,
+        self.pressure = dict(profile="managed_00034", params=run.PARAMS,
                              summary=dict(timelines=dict(F15=[0]*6,F16=[0]*15)))
         self.infra = dict(postgres=cli.recovery_summary(synthetic_markers()))
         self.audit = dict(**run.NEVER, **run.restore_evidence(self.infra["postgres"]),
-                          status="LOCAL_ONLY",profile="managed_00033",
+                          status="LOCAL_ONLY",profile="managed_00034",
                           faultRows=17,maximumNs={"F15":1,"F16":2})
         self.fail_step = None
 
@@ -50,7 +50,7 @@ class Offline(unittest.TestCase):
 
     def invoke(self):
         with patch.object(run.subprocess, "run", self.synthetic), patch.object(run, "identity", return_value=self.info):
-            return run.execute(self.root, {}, self.folder, "managed_00033", self.info)
+            return run.execute(self.root, {}, self.folder, "managed_00034", self.info)
 
     def test_default_never_starts_work(self):
         with patch.object(run,"environment",return_value={}), patch.object(run,"precheck",return_value=self.info), \
@@ -77,7 +77,7 @@ class Offline(unittest.TestCase):
         self.assertIn("scripts/audit_local.py",self.calls[2])
         self.assertEqual(actual["sha256"]["pressure.json"],run.sha(self.folder/"pressure.json"))
         self.assertTrue(all(actual[k] is False for k in run.NEVER))
-        self.assertEqual(actual["restoreProfiles"], ["historical_order_fixture", "managed_00033"])
+        self.assertEqual(actual["restoreProfiles"], ["historical_order_fixture", "managed_00034"])
         self.assertEqual(actual["rollbackScope"], "DRILL_PROJECTION_ONLY")
         self.assertEqual(actual["restoreSha256"], self.audit["restoreSha256"])
         with self.assertRaises(FileExistsError):
@@ -104,7 +104,7 @@ class Offline(unittest.TestCase):
         self.assertEqual(result["steps"][-1]["code"],1)
 
     def source(self):
-        required = {31: "ops_recon", 32: "ops_ledger", 33: "ops_payments"}
+        required = {31: "ops_recon", 32: "ops_ledger", 33: "ops_payments", 34: "recon_exchange"}
         for name in ["go.mod", "go.sum"]:
             path = self.root / "backend" / name
             path.parent.mkdir(exist_ok=True)
@@ -117,7 +117,7 @@ class Offline(unittest.TestCase):
                 (directory / name).touch()
         directory = self.root / "backend/db/migrations"
         directory.mkdir(parents=True)
-        for i in range(1, 34):
+        for i in range(1, 35):
             name = f"{i:05d}_{required.get(i, 'demo')}.sql"
             (directory / name).write_text("-- +goose Up\nSELECT 1;\n-- +goose Down\n")
         return directory
@@ -142,14 +142,14 @@ class Offline(unittest.TestCase):
     def test_migration_baseline(self):
         directory = self.source()
         before = run.identity(self.root)
-        for name in ("00002_demo.sql", "00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql"):
+        for name in ("00002_demo.sql", "00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql", "00034_recon_exchange.sql"):
             path = directory / name
             original = path.read_text()
             path.unlink()
             with self.subTest(name=name), self.assertRaisesRegex(run.Blocked, "CHECK_MIGRATION_BASELINE"):
                 run.identity(self.root)
             path.write_text(original)
-        tail = directory / "00033_ops_payments.sql"
+        tail = directory / "00034_recon_exchange.sql"
         tail.write_text(tail.read_text().replace("SELECT 1;", "SELECT 2;"))
         self.assertNotEqual(run.identity(self.root), before)
         valid = tail.read_text()
@@ -157,7 +157,7 @@ class Offline(unittest.TestCase):
         with self.assertRaisesRegex(run.Blocked, "CHECK_MIGRATION_BASELINE"):
             run.identity(self.root)
         tail.write_text(valid)
-        (directory / "00034_future.sql").write_text(tail.read_text())
+        (directory / "00035_future.sql").write_text(tail.read_text())
         with self.assertRaisesRegex(run.Blocked, "CHECK_MIGRATION_BASELINE"):
             run.identity(self.root)
 
@@ -165,7 +165,7 @@ class Offline(unittest.TestCase):
         with patch.object(run.subprocess,"run",self.synthetic), \
                 patch.object(run,"identity",side_effect=[self.info,dict(sourceSha256="b"*64)]):
             with self.assertRaisesRegex(run.Blocked,"SOURCE_CHANGED"):
-                run.execute(self.root,{},self.folder,"managed_00033",self.info)
+                run.execute(self.root,{},self.folder,"managed_00034",self.info)
         self.assertEqual(len(self.calls),1)
 
     def test_pg_not_run(self):

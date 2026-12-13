@@ -8,7 +8,7 @@ import { bookAccess, bookReference, numbered } from "./books";
 import { validProof } from "./Items";
 import type { Desk, Origin } from "./navigation";
 import { Confirm } from "./Remote";
-import { acceptsPosting, batchTime, compact, validBank } from "./reconChecks";
+import { acceptsPosting, batchTime, compact, tradingDesk, validBank } from "./reconChecks";
 import { bankable, explainable } from "./reconWrites";
 import { authorized, writable } from "./transactions";
 
@@ -105,6 +105,7 @@ export function ReconRows({ desk, page }: Props) {
 }
 function LineDetail({ desk, page, row }: Current) {
   const v = row.verification;
+  const deskKey = tradingDesk(row);
   return (
     <section className="ops-detail policy-detail" aria-label="明细组成">
       <h3>
@@ -130,6 +131,17 @@ function LineDetail({ desk, page, row }: Current) {
           ["允许差额", row.tolerance || "不适用"],
         ]}
       />
+      {deskKey && (
+        <p className="ops-notice">
+          本行只核对交易户 {deskKey.ledgerKey} 的 {deskKey.currency}{" "}
+          余额。同币种的其他差异须分别核实。
+        </p>
+      )}
+      {row.code === "RECON-05" && row.observed === "UNMAPPED" && (
+        <p className="ops-notice">
+          交易户或标的归属不清。请核对历史策略、外单和换汇凭据，再判断差额。
+        </p>
+      )}
       {row.recordedBy && (
         <p className="ops-muted">
           银行观测　{row.recordedBy}　{batchTime(page.zone, row.recordedAt)}　凭据 {row.proof}
@@ -162,6 +174,8 @@ function obligation(row: Line) {
   return;
 }
 function journalTarget(row: Line, action: string | undefined): Origin["ledger"] {
+  const desk = tradingDesk(row);
+  if (desk) return desk;
   if (row.code === "RECON-02") {
     // Both local identifiers must be addressable. The order API reserves MaxInt64.
     const match = /^H([1-9]\d{0,18})(?:\/F([1-9]\d{0,18}))?$/.exec(row.reference);
