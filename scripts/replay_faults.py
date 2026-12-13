@@ -65,6 +65,30 @@ def dependencies(cases):
 SCALAR = re.compile(r"(?:^| )(original|writes|held|checks|net|remaining|reserved|available|customer_used|during_halt_verified|interrupted_writers|quotes)=([A-Za-z0-9_.-]+)")
 
 
+def timely(name, proof):
+    # Repetitions compare stable facts, not variable latencies. Check the
+    # actual bound independently in *each* run, including offline re-audits.
+    if name not in {"TestHedgeHaltUnderLoad", "TestHedgeCommitToWire"}:
+        return True
+    if len(proof) != 1 or not isinstance(proof[0], str):
+        return False
+    field = "elapsed=" if name == "TestHedgeHaltUnderLoad" else "upper_bound_us="
+    values = [s[len(field):] for s in proof[0].split() if s.startswith(field)]
+    if len(values) != 1:
+        return False
+    value = values[0]
+    if field == "upper_bound_us=":
+        return bool(re.fullmatch(r"[0-9]{1,7}", value)) and int(value) <= 1_000_000
+    # Go time.Duration.String uses one of these units up to and including
+    # one second. Preserve nanoseconds and reject sub-nanosecond precision.
+    match = re.fullmatch(r"([0-9]{1,10})(?:[.]([0-9]{1,9}))?(ns|µs|ms|s)", value)
+    if not match:
+        return False
+    whole, fraction, unit = match.groups("")
+    digits = {"ns": 0, "µs": 3, "ms": 6, "s": 9}[unit]
+    return len(fraction) <= digits and int(whole + fraction.ljust(digits, "0")) <= 1_000_000_000
+
+
 def summarize(events, cases, exit_code):
     expected = dependencies(cases)
     suites = {name.split("/")[0] for name in expected}
@@ -93,7 +117,8 @@ def summarize(events, cases, exit_code):
                 timeline[name]["proof"].append(message[1])
     for name in expected | suites:
         item = timeline.get(name, {})
-        if "end" not in item or any(not any(line.startswith(key) for line in item["proof"]) for key in PROOF.get(name, ())):
+        if ("end" not in item or not timely(name, item["proof"]) or
+                any(not any(line.startswith(key) for line in item["proof"]) for key in PROOF.get(name, ()))):
             invalid.add(name)
     cases_report = {}
     for code in cases:

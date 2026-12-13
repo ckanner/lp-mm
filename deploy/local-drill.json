@@ -1,0 +1,23 @@
+{
+  "stage": "LOCAL",
+  "transport": "in-process",
+  "productionEgress": false,
+  "submit": false,
+  "writers": 1,
+  "coldWriters": 0,
+  "routes": {
+    "READ_BOOK": "mock-feed",
+    "LOOKUP": "mock-status",
+    "ALERT": "mock-inbox"
+  },
+  "aliases": {
+    "READ_BOOK": "local-market-reader",
+    "LOOKUP": "local-order-reader",
+    "ALERT": "local-alert-sender"
+  },
+  "demoThresholds": {
+    "noPriceMs": 5000,
+    "earlyWarningMs": 30000,
+    "acknowledgeMs": 15000
+  }
+}
