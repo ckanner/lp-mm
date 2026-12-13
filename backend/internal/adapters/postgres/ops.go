@@ -180,6 +180,15 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	if json.Unmarshal(row.Receipt, &r) != nil || r.OperationID != id || r.Audit == nil {
 		return ops.Receipt{}, ErrInvalid
 	}
+	if row.Action == "EXTERNAL_REVIEW" && r.Current != nil {
+		// Do not reconstruct old receipts from a later, different proof.
+		current, ok := r.Current.(map[string]any)
+		_, client := current["clientId"]
+		_, preview := current["preview"]
+		if !ok || client != preview {
+			return ops.Receipt{}, ErrInvalid
+		}
+	}
 	if row.Action == "SETTLEMENT_ALLOCATE" {
 		if err := f.fitAllocationReceipt(ctx, s, row, &r); err != nil {
 			return ops.Receipt{}, err

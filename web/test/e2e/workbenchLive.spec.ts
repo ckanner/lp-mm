@@ -1,7 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import sample from "../fixtures/operations.json" with { type: "json" };
-import { allocatedBook, business, closedReview, reversed } from "../opsBusiness";
+import { allocatedBook, business, reversed } from "../opsBusiness";
 import { receipt } from "../opsReceipts";
 import { widths } from "./opsJourney";
 
@@ -59,7 +59,7 @@ for (const width of widths) {
           ],
           ["/risk", sample.risk],
           ["/traces/H-7016", sample.trace],
-          [review, operations.has(review) ? closedReview : sample.reviewCase],
+          [review, operations.has(review) ? sample.reviewed.current : sample.reviewCase],
           [cash, operations.has(reversal) ? reversed : sample.cashPage],
           ["/reconciliations", sample.batches],
           [
@@ -132,6 +132,13 @@ for (const width of widths) {
       await type("操作原因", reason);
       await enter(`复核${title}`);
       expect(operations.size).toBe(count);
+      if (title === "凭据核查") {
+        const confirm = page.locator(".ops-edit");
+        for (const text of ["H-demo-7016", "remote-7016", "部分成交", "0.06 BTC", "V-418"])
+          await expect(confirm).toContainText(text);
+        await expect(page.getByRole("region", { name: "待核查成交明细" })).toBeVisible();
+        await shot("review-confirm");
+      }
       if (title === "冲正") {
         await expect(page.getByText("冲正借方")).toBeVisible();
         await expect(page.getByText("冲正贷方")).toBeVisible();
@@ -155,10 +162,27 @@ for (const width of widths) {
     await shot("trace");
     await enter("核查外单 H-7016");
     await expect(page.getByText(/外单核查快照/)).toContainText("2026-12-12 13:00:00.000 UTC");
+    const pending = page.getByRole("region", { name: "待核查成交明细" });
+    const history = page.getByRole("region", { name: "已确认成交明细" });
+    await expect(pending.locator(".live-note")).toHaveCount(2);
+    for (const text of [
+      "E-418",
+      "E-419",
+      "69,999 USDT",
+      "0.00002 BTC",
+      "已入账同号",
+      "尚无同号入账",
+    ])
+      await expect(pending).toContainText(text);
+    await expect(history).toContainText("V-417");
+    await expect(history).not.toContainText("E-419");
     await type("场所凭据编号", "V-418");
     await shot("review");
     await submit("凭据核查");
-    await expect(page.getByText(/撤余已确认/)).toBeVisible();
+    await expect(page.getByText(/部分成交，余量仍在途/)).toBeVisible();
+    await expect(history).toContainText("V-417");
+    await expect(history).toContainText("V-418");
+    await expect(pending).toHaveCount(0);
     await enter("资金登记与冲正");
     await expect(button("复核登记")).toHaveCount(0);
     await page.getByText(/登记凭证.*J-CASH-83/).click();

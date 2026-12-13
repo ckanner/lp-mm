@@ -56,7 +56,7 @@ export type Command =
   | DisclosureRequest
   | { kind: "reverse"; sourceId: string; input: Input<typeof wire.reversal> }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
-  | { kind: "review"; externalId: string; input: Input<typeof wire.review> }
+  | { kind: "review"; externalId: string; clientId: string; input: Input<typeof wire.review> }
   | { kind: "allocate"; sourceAccount: string; input: Input<typeof wire.allocation> };
 type Dispatch = Readonly<{
   path: string;
@@ -355,10 +355,19 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
         result.audit.section === "external" &&
           result.audit.kind === "EXTERNAL_REVIEW" &&
           result.audit.resourceId === result.current.externalId &&
+          result.audit.version === result.current.revision &&
+          result.audit.newValue === result.current.state &&
           /^H-[1-9]\d{0,18}$/.test(result.current.externalId),
       );
       if (command?.kind === "review")
-        wire.requireShape(result.current.externalId === command.externalId);
+        wire.requireShape(
+          result.current.externalId === command.externalId &&
+            "clientId" in result.current &&
+            result.current.clientId === command.clientId &&
+            "preview" in result.current &&
+            result.current.preview === null &&
+            BigInt(result.current.revision) > BigInt(command.input.expectedVersion),
+        );
       return result;
     }
     case "settlement":

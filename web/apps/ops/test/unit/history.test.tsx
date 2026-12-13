@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import sample from "../../../../test/fixtures/operations.json";
 import pages from "../../../../test/fixtures/reconciliation-pages.json";
 import { business, closedReview, wide } from "../../../../test/opsBusiness";
-import { receipt } from "../../../../test/opsReceipts";
+import { receipt, reviewOutcome } from "../../../../test/opsReceipts";
 import { monitoring } from "../../src/live/monitoring";
 import { checked } from "../../src/live/movements";
 import Operations from "../../src/live/Operations";
@@ -32,7 +32,7 @@ test.each(["ACK", "VERIFY", "DUPLICATE", "EXECUTION_MISMATCH"])(
     const client = operator({ grants: review });
     pending(client.profile, "operations").reserve(sample.reviewed.operationId, "review");
     client.request
-      .mockResolvedValueOnce(reply({ ...sample.reviewed, status }))
+      .mockResolvedValueOnce(reply(reviewOutcome(status)))
       .mockResolvedValueOnce(reply(closedReview));
     render(<Operations access={client} />);
     await click("查询原操作");

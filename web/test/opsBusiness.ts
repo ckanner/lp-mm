@@ -35,14 +35,15 @@ export const reversed = {
   ],
 };
 export const closedReview = {
-  ...sample.reviewCase,
+  ...sample.reviewed.current,
   state: "CANCELLED",
+  revision: "5",
   held: "0",
-  released: "0.06",
-  checkedAt: sample.risk.asOf,
+  released: "0.04",
   sendable: "0",
-  lastEvent: null,
-  fills: sample.reviewCase.fills.map((item) => ({ ...item, proof: "" })),
+  lastEvent: "2026-12-12T13:00:05.000Z",
+  asOf: "2026-12-12T13:00:06.000Z",
+  reason: "场所已确认撤余",
 };
 export const allocatedBook = {
   ...sample.obligation,

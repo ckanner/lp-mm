@@ -327,7 +327,7 @@ export const trace = object({
   evidence: list(voucher),
   batch: nullable(traceBatch),
 });
-export const reviewCase = object({
+const reviewFields = {
   asOf: timestamp,
   ...execution,
   externalId: id,
@@ -338,7 +338,55 @@ export const reviewCase = object({
   checkedAt: nullable(timestamp),
   proof: blank(ref),
   reason: text,
+};
+
+// The proof importer serializes normalized decimals. An accepted order with
+// no fills is distinct from the absence of any independently checked proof.
+function normalized(input: unknown) {
+  const n = amount(input);
+  requireShape(!/\..*0$/.test(n));
+  return n;
+}
+function quantity(input: unknown) {
+  const value = normalized(input);
+  requireShape(value !== "0");
+  return value;
+}
+const observedFill = object({
+  comparison: choice("NEW", "SAME", "DIFFERENT"),
+  fillId: ref,
+  quantity,
+  price: quantity,
+  fee: normalized,
+  feeAsset: blank(asset),
+  at: timestamp,
 });
+const preview = object({
+  remoteId: ref,
+  status: choice("ACCEPTED", "PARTIAL", "FILLED", "CANCELED", "REJECTED"),
+  filled: normalized,
+  at: timestamp,
+  fills: list(observedFill),
+});
+const currentReview = object({ ...reviewFields, clientId: ref, preview: nullable(preview) });
+export function reviewCase(input: unknown) {
+  const row = currentReview(input);
+  const verified = row.proof !== "";
+  requireShape(verified === (row.preview !== null) && verified === (row.checkedAt !== null));
+  if (row.preview)
+    for (const entry of row.preview.fills)
+      requireShape((entry.fee === "0") === (entry.feeAsset === ""));
+  return row;
+}
+
+// An immutable old receipt can be looked up. It cannot populate a live review.
+const archivedReview = object(reviewFields);
+function receiptReview(input: unknown) {
+  requireShape(input !== null && typeof input === "object");
+  return Object.hasOwn(input, "clientId") || Object.hasOwn(input, "preview")
+    ? reviewCase(input)
+    : archivedReview(input);
+}
 
 const instruction = { operationId: id, reason };
 const versioned = { ...instruction, expectedVersion: version };
@@ -408,7 +456,7 @@ export const followed = object({ ...receipt, finding });
 export const reviewed = object({
   ...receipt,
   status: choice("APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"),
-  current: reviewCase,
+  current: receiptReview,
 });
 export const allocated = object({
   ...receipt,

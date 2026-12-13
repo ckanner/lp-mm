@@ -107,11 +107,11 @@ SELECT o.state, trim_scale(o.in_flight)::text AS pending,
  COALESCE(v.proof_ref,'')::text AS proof,
  COALESCE((extract(epoch FROM v.verified_at)*1000000)::bigint,0)::bigint AS verified_us,
  COALESCE(q.manual,false)::boolean AS manual,
- (extract(epoch FROM statement_timestamp())*1000000)::bigint AS as_of_us
+ (extract(epoch FROM statement_timestamp())*1000000)::bigint AS as_of_us, v.evidence
 FROM venue_orders o
  LEFT JOIN hedge_reports r ON r.entity_id=o.entity_id AND r.order_id=o.id AND r.id=$1
  LEFT JOIN hedge_recovery_queue q ON q.entity_id=o.entity_id AND q.order_id=o.id
- LEFT JOIN LATERAL(SELECT x.proof_ref,x.verified_at FROM external_proofs x
+ LEFT JOIN LATERAL(SELECT x.proof_ref,x.verified_at,x.evidence FROM external_proofs x
      WHERE x.entity_id=o.entity_id AND x.order_id=o.id AND x.observed_version=$1
      ORDER BY x.id DESC LIMIT 1) v ON TRUE
 WHERE o.entity_id=$2 AND o.id=$3
@@ -132,6 +132,7 @@ type ExternalSummaryRow struct {
 	VerifiedUs   int64
 	Manual       bool
 	AsOfUs       int64
+	Evidence     []byte
 }
 
 func (q *Queries) ExternalSummary(ctx context.Context, arg ExternalSummaryParams) (ExternalSummaryRow, error) {
@@ -146,6 +147,7 @@ func (q *Queries) ExternalSummary(ctx context.Context, arg ExternalSummaryParams
 		&i.VerifiedUs,
 		&i.Manual,
 		&i.AsOfUs,
+		&i.Evidence,
 	)
 	return i, err
 }

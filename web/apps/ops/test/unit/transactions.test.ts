@@ -2,7 +2,7 @@ import * as api from "@lpmm/contracts/operations";
 import { pending } from "@lpmm/session/pending";
 import { afterEach, expect, test } from "vitest";
 import sample from "../../../../test/fixtures/operations.json";
-import { receipt } from "../../../../test/opsReceipts";
+import { receipt, reviewOutcome } from "../../../../test/opsReceipts";
 import { type Command, transactions } from "../../src/live/transactions";
 import { all, operator, reply, supervisor } from "../operator";
 
@@ -26,6 +26,7 @@ const follow: Command = {
 const review: Command = {
   kind: "review",
   externalId: sample.reviewCase.externalId,
+  clientId: sample.reviewCase.clientId,
   input: remove(api.review(sample.review)),
 };
 const allocate: Command = {
@@ -199,10 +200,7 @@ test("外单核查冲突回执只确认已隔离，不提示成交成功", async
   const client = authorized(),
     gateway = transactions(client);
   client.request.mockImplementationOnce(async (_, input) =>
-    reply({
-      ...receipt("review", JSON.parse(input?.body ?? "{}").operationId),
-      status: "EXECUTION_MISMATCH",
-    }),
+    reply(reviewOutcome("EXECUTION_MISMATCH", JSON.parse(input?.body ?? "{}").operationId)),
   );
   expect(await gateway.submit(review)).toMatchObject({
     kind: "rejected",
@@ -260,4 +258,36 @@ test("旧冲正缺权时阻断提交及回查，身份变化保留原锁，旧�
   reader.request.mockResolvedValueOnce(reply(receipt("reverse", "previous")));
   expect((await transactions(reader).inspect(signal)).kind).toBe("unknown");
   expect(record.read()?.operationId).toBe("previous");
+});
+
+test("本次外单回执须关联场所原号、递增外单版及同版状态，不接受缺明细的历史件", async () => {
+  const { clientId, preview, ...old } = sample.reviewed.current;
+  for (const [patch, audit] of [
+    [old, {}],
+    [{ ...old, clientId: clientId + "-wrong", preview }, {}],
+    [sample.reviewCase, { newValue: sample.reviewCase.state, version: sample.reviewCase.revision }],
+    [{ ...sample.reviewed.current, revision: "3" }, { version: "3" }],
+    [{ ...sample.reviewed.current, revision: "2" }, { version: "2" }],
+    [
+      {
+        ...sample.reviewed.current,
+        preview: sample.reviewCase.preview,
+        proof: "P",
+        checkedAt: sample.reviewCase.checkedAt,
+      },
+      {},
+    ],
+    [sample.reviewed.current, { version: "3" }],
+    [sample.reviewed.current, { newValue: "FILLED" }],
+  ] as const) {
+    const client = authorized(),
+      gateway = transactions(client);
+    client.request.mockImplementationOnce(async (_path, input) => {
+      const original = receipt("review", JSON.parse(input?.body ?? "{}").operationId);
+      return reply({ ...original, current: patch, audit: { ...original.audit, ...audit } });
+    });
+    expect((await gateway.submit(review)).kind).toBe("unknown");
+    expect(gateway.current()).toBeDefined();
+    sessionStorage.clear();
+  }
 });

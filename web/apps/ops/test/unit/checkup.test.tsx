@@ -1,6 +1,6 @@
 import { checkup } from "@lpmm/contracts/checkup";
 import { read } from "@lpmm/contracts/operations";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import sample from "../../../../test/fixtures/checkup.json";
@@ -513,7 +513,7 @@ test("体检跨页往返按原诊断编号恢复，变更后重新定位不能�
   const next = render(<Checkup page="checkup" desk={{ ...ctx, target: key }} />);
   expect(await screen.findByText("编号 R-25")).toBeVisible();
   expect(button("红项")).toHaveAttribute("aria-pressed", "true");
-  expect(button(/前往外部账户/)).toHaveFocus();
+  await waitFor(() => expect(button(/前往外部账户/)).toHaveFocus());
   next.unmount();
   render(<Checkup page="checkup" desk={{ ...ctx, target: key }} />);
   expect(await screen.findByText("编号 R-0")).toBeVisible();

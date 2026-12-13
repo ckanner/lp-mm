@@ -655,7 +655,7 @@ CASES = [
     ('apps/ops/src/live/ReconRows.tsx', 'const external = row.code === "RECON-09" ? row.reference : "";', 'const external = "";', 'apps/ops/test/unit/reconViews.test.tsx', '缺少账本时'),
 # BG15-time 读取时点与批次原截点
     ('packages/contracts/src/operations.ts', 'export const users = object({\n  asOf: timestamp,', 'export const users = object({\n  asOf: optional(text),', 'apps/ops/test/unit/liveAdmin.test.tsx', '用户列表、外单核查'),
-    ('packages/contracts/src/operations.ts', 'export const reviewCase = object({\n  asOf: timestamp,', 'export const reviewCase = object({\n  asOf: optional(text),', 'apps/ops/test/unit/liveAdmin.test.tsx', '用户列表、外单核查'),
+    ('packages/contracts/src/operations.ts', 'const reviewFields = {\n  asOf: timestamp,', 'const reviewFields = {\n  asOf: optional(text),', 'apps/ops/test/unit/liveAdmin.test.tsx', '用户列表、外单核查'),
     ('apps/ops/src/live/Customers.tsx', '<ReadTime label="客户用户快照" asOf={data.asOf} />', 'null', 'apps/ops/test/unit/liveAdmin.test.tsx', '切机构清空待确认'),
     ('apps/ops/src/live/Review.tsx', 'asOf={item.asOf}', 'asOf={item.lastEvent}', 'apps/ops/test/unit/liveFlow.test.tsx', '告警到穿透再到外单'),
     ('apps/ops/src/live/Reconciliation.tsx', 'asOf={page.asOf}', 'asOf={page.items[0].asOf}', 'apps/ops/test/unit/liveFlow.test.tsx', '对账差异按批次编号'),
@@ -859,6 +859,15 @@ CASES = [
     ('apps/ops/src/live/auditQueries.ts', 'scope === "configuration"\n      ? data.items.map', 'true\n      ? data.items.map', 'apps/ops/test/unit/auditLog.test.tsx', '操作日志保留重复登录'),
     ('apps/ops/src/live/auditQueries.ts', '    ids,', '    ids: [],', 'apps/ops/test/unit/auditLog.test.tsx', '配置审计拒绝跨页'),
     ('apps/ops/src/live/History.tsx', '上方时间为申请时间', '上方时间为生效时间', 'apps/ops/test/unit/ruleHistory.test.tsx', '旧审批没有精确快照'),
+    ('apps/ops/src/live/Review.tsx', 'fill.comparison === "DIFFERENT" ||', 'false ||', 'apps/ops/test/unit/venuePreview.test.tsx', '同一毫秒内的差异'),
+    ('apps/ops/src/live/Review.tsx', 'verifyTotal(snapshot.fills, filled);', '', 'apps/ops/test/unit/venuePreview.test.tsx', '场所累计量按十进制'),
+    ('apps/ops/src/live/Review.tsx', '(item.state === "OPEN" && exact(item.held, 18) > 0n)', 'false', 'apps/ops/test/unit/venuePreview.test.tsx', '部分成交在途遇新凭据'),
+    ('apps/ops/src/live/Review.tsx', '["手续费", money(fill.fee, fill.feeAsset)]', '["手续费", "0"]', 'apps/ops/test/unit/venuePreview.test.tsx', '核查确认前完整对照'),
+    ('packages/contracts/src/operations.ts', '(entry.fee === "0") === (entry.feeAsset === "")', 'true', 'apps/ops/test/unit/venuePreview.test.tsx', '场所累计量按十进制'),
+    ('apps/ops/src/live/transactions.ts', 'result.current.clientId === command.clientId', 'true', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
+    ('apps/ops/src/live/transactions.ts', 'BigInt(result.current.revision) > BigInt(command.input.expectedVersion)', 'BigInt(result.current.revision) >= BigInt(command.input.expectedVersion)', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
+    ('apps/ops/src/live/transactions.ts', 'result.audit.newValue === result.current.state', 'true', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
+    ('apps/ops/src/live/transactions.ts', 'result.current.preview === null', 'true', 'apps/ops/test/unit/transactions.test.ts', '本次外单回执须关联场所原号'),
 ]
 
 

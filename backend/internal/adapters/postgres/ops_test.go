@@ -83,6 +83,14 @@ func TestOpsGuards(t *testing.T) {
 		return rowOf("ReadOperation", action, digest, int64(9), "client", "client", "bank", false, data, false)
 	}
 	payload := asJSON(ops.Receipt{OperationID: "op", Audit: &ops.Audit{Actor: s.Actor}})
+	for _, current := range []any{false, map[string]any{"clientId": "order"}, map[string]any{"preview": nil}} {
+		bad := asJSON(ops.Receipt{OperationID: "op", Audit: &ops.Audit{Actor: s.Actor}, Current: current})
+		orderRun(t, []sqlStep{row("EXTERNAL_REVIEW", "abc", bad)}, opRead(t, s, q), ErrInvalid)
+	}
+	for _, current := range []any{map[string]any{"externalId": "H-1"}, map[string]any{"clientId": "order", "preview": nil}} {
+		ok := asJSON(ops.Receipt{OperationID: "op", Audit: &ops.Audit{Actor: s.Actor}, Current: current})
+		opSuccess(t, []sqlStep{row("EXTERNAL_REVIEW", "abc", ok)}, opRead(t, s, q))
+	}
 	for _, action := range []string{"USER_ADMIN", "resource", "CASH_REGISTER", "RECON_FOLLOWUP", "EXTERNAL_REVIEW", "SETTLEMENT_ALLOCATE"} {
 		step := row(action, "abc", payload)
 		if action == "SETTLEMENT_ALLOCATE" {
