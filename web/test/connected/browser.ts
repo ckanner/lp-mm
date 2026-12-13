@@ -84,6 +84,9 @@ export async function forbidden(
       const row = await rejected.json();
       return (
         rejected.status === expected &&
+        typeof row.requestId === "string" &&
+        row.requestId.length > 0 &&
+        row.requestId === rejected.headers.get("x-request-id") &&
         rejected.headers.get("cache-control") === "no-store" &&
         row.code ===
           ({ 403: "FORBIDDEN", 404: "NOT_FOUND", 422: "LIMIT_EXCEEDED" } as const)[expected] &&
@@ -95,6 +98,45 @@ export async function forbidden(
     { base: prefixes[site], endpoint: path, payload: body, target: account, expected: status },
   );
   expect(result).toBe(true);
+}
+// Re-authenticate through the rendered login screen without navigating away
+// from the tab that owns an unresolved customer order reference.
+export async function signIn(page: Page, fixture: Fixture, role: Role) {
+  const space = role === "operator" || role === "ops-reader" ? "ops" : "platform";
+  const origin = origins[space],
+    base = prefixes[space];
+  const user = fixture.users[role];
+  try {
+    await page.getByLabel("账号", { exact: true }).fill(user.username);
+    await page.getByLabel("密码", { exact: true }).fill(user.password);
+    await page.getByLabel("六位动态口令", { exact: true }).fill(await nextCode(user, role));
+    const result = await response(page, `${base}/session/login`, "POST", () => press(page, "登录"));
+    const identity = await result.json();
+    expect(identity.role === role && identity.principal === user.username).toBe(true);
+  } catch (error) {
+    // Do not expose locator arguments or a partially filled login page.
+    await page.goto("about:blank");
+    throw new Error(
+      error instanceof Error && /^HTTP \d{3}$/.test(error.message)
+        ? error.message
+        : "测试身份验证失败",
+    );
+  }
+  await expect(page.locator(".access-header")).toContainText(labels[role]);
+  const cookies = await page.context().cookies(origin);
+  expect(
+    cookies.length === 1 &&
+      cookies.every(
+        (item) =>
+          item.name === `__Host-lpmm-${space}` &&
+          item.path === "/" &&
+          item.secure &&
+          item.httpOnly &&
+          item.sameSite === "Strict",
+      ),
+  ).toBe(true);
+  const other = space === "platform" ? "ops" : "platform";
+  expect((await page.context().cookies(origins[other])).length).toBe(0);
 }
 type Check = (count: (path: string) => number) => Promise<void>;
 export async function journey(page: Page, fixture: Fixture, role: Role, check: Check) {
@@ -116,40 +158,7 @@ export async function journey(page: Page, fixture: Fixture, role: Role, check: C
   const count = (path: string) => writes.get(`${base}${path}`) ?? 0;
   await test.step("双因子登录与入口隔离", async () => {
     await page.goto(`${origin}/app`);
-    const user = fixture.users[role];
-    try {
-      await page.getByLabel("账号", { exact: true }).fill(user.username);
-      await page.getByLabel("密码", { exact: true }).fill(user.password);
-      await page.getByLabel("六位动态口令", { exact: true }).fill(await nextCode(user, role));
-      const result = await response(page, `${base}/session/login`, "POST", () =>
-        press(page, "登录"),
-      );
-      const identity = await result.json();
-      expect(identity.role === role && identity.principal === user.username).toBe(true);
-    } catch (error) {
-      // Do not expose locator arguments or a partially filled login page.
-      await page.goto("about:blank");
-      throw new Error(
-        error instanceof Error && /^HTTP \d{3}$/.test(error.message)
-          ? error.message
-          : "测试身份验证失败",
-      );
-    }
-    await expect(page.locator(".access-header")).toContainText(labels[role]);
-    const cookies = await page.context().cookies(origin);
-    expect(
-      cookies.length === 1 &&
-        cookies.every(
-          (item) =>
-            item.name === `__Host-lpmm-${space}` &&
-            item.path === "/" &&
-            item.secure &&
-            item.httpOnly &&
-            item.sameSite === "Strict",
-        ),
-    ).toBe(true);
-    const other = space === "platform" ? "ops" : "platform";
-    expect((await page.context().cookies(origins[other])).length).toBe(0);
+    await signIn(page, fixture, role);
     expect(count("/session/login")).toBe(1);
   });
   await check(count);
