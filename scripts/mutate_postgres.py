@@ -160,6 +160,20 @@ def credit_settlement(probe):
           "if a.change.Action == settlement.Deliver && s.Delivered.Sign() == 0 {", case)
 
 
+def expiry_matrix(probe):
+    case = "TestBandPendingAtExpiry/remaining"
+    probe("internal/app/hedge", "plan.go", "if !eligible(p.Intent, d, minimum) {",
+          "if d.Mode == risk.Expired || !eligible(p.Intent, d, minimum) {", case)
+    probe("internal/app/hedge", "dispatch.go", "reply, err := d.Sender.SendOnce(bounded, o)",
+          "reply, err := d.Sender.SendOnce(bounded, o); if reply.State == venue.Filled { _, _ = d.Sender.SendOnce(bounded, o) }", case)
+    probe("internal/gen/db", "hedge_reports.sql.go", "WHERE h.entity_id=$1 AND h.plan_id=$2 AND h.asset=$3",
+          "WHERE h.entity_id=$1 AND (h.plan_id=$2 OR $5::text::numeric=0) AND h.asset=$3", case)
+    probe("internal/domain/risk", "decision.go", "d.Target = excess.Max(expired).Min(n)", "both, _ := excess.Add(expired); d.Target = both.Min(n)", "TestBandOverlapAtExpiry/normal")
+    probe("internal/domain/risk", "decision.go", "remaining, _ := d.Target.Abs().Sub(same)", "if d.StopLatched { same = amount.Decimal{} }; remaining, _ := d.Target.Abs().Sub(same)", "TestBandOverlapAtExpiry/stop")
+    probe("internal/adapters/postgres", "risk_control.go", "wake := optionalMicros(d.DueAt)", "wake := optionalMicros(d.DueAt); if d.Reason == \"BELOW_MINIMUM\" { wake = 0 }", "TestBandOverlapAtExpiry/minimum")
+    probe("internal/domain/risk", "decision.go", "if in.Halted {", "if in.Halted && !d.StopLatched {", "TestBandOverlapAtExpiry/halt")
+
+
 def bank_privacy(probe):
     probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
@@ -607,6 +621,7 @@ def register(probe):
     risk_boundaries(probe)
     fiat_legs(probe)
     credit_settlement(probe)
+    expiry_matrix(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)

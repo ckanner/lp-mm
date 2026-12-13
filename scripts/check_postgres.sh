@@ -52,6 +52,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestFiatLegsClosed TestFiatBooksAfterHours \
     TestCapacityWitness TestCapacityWitness/S01 TestCapacityWitness/S01-hard TestCapacityWitness/S02 \
     TestSettlementHKDMirror TestSettlementHKDMirror/BUY TestSettlementHKDMirror/SELL \
+    TestBandOverlapAtExpiry TestBandOverlapAtExpiry/normal TestBandOverlapAtExpiry/minimum TestBandOverlapAtExpiry/protection \
+    TestBandOverlapAtExpiry/stop TestBandOverlapAtExpiry/halt TestBandOverlapAtExpiry/flip \
     TestRegistryHistoricalPrivacy TestRegistryUpgradeReplay \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
