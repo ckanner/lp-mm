@@ -15,6 +15,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 test("控制端异常暂停新增，仍可查成交；重试后切自营或换币对清空原报价", async () => {
+  // Advance the control refresh explicitly. Otherwise a busy worker can fire
+  // the 5 s poll in the middle of the scripted account change.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const client = access("dealer"),
     user = userEvent.setup();
   client.request
@@ -54,6 +57,11 @@ test("控制端异常暂停新增，仍可查成交；重试后切自营或换�
   await user.click(button("成交记录"));
   await user.click(button("报价工作台"));
   expect(button("生成内部报价")).toBeDisabled();
+  client.request.mockResolvedValueOnce(unavailable);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(client.request.mock.calls.at(-1)?.[0]).toBe("/trader/control");
+  expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "生成内部报价" })).toBeNull();
 });
 test("停发后刷新页面拿不到新深度，仍显示停发原因并可查成交", async () => {
   const client = access("dealer");

@@ -18,9 +18,10 @@ func data() Input {
 			Limits:     []Limit{{"BTC/USDT", true, "0", "1", "1", "1"}, {"EUR/USD", true, "0", "0", "2", "3"}},
 			AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01",
 		},
-		Products:  []Product{{"client", "BTC/EUR", "BTC/USDT", "EUR/USD", "USDT", "1", 1, true, true}},
-		Policies:  []Policy{{nil, capacity.Valuation{}, "client", "customer", "BTC/EUR", "0", "", 1, map[string]string{}, []Route{{"spot", "BTC/USDT", "spotacct", "inventory", false}, {"fx", "EUR/USD", "fxacct", "position", false}}}},
-		Customers: []Customer{{"client", "100", 1, true}},
+		ApprovedAnchor: AnchorTerms{Rate: "1", Lower: "0.99", Upper: "1.01", BankCurrencies: []string{"EUR"}},
+		Products:       []Product{{Party: "client", Pair: "BTC/EUR", Spot: "BTC/USDT", FX: "EUR/USD", Settlement: "USDT", Rate: "1", Lower: "0.99", Upper: "1.01", Revision: 1, Enabled: true, PermitAnchor: true}},
+		Policies:       []Policy{{nil, capacity.Valuation{}, "client", "customer", "BTC/EUR", "0", "", 1, map[string]string{}, []Route{{"spot", "BTC/USDT", "spotacct", "inventory", false}, {"fx", "EUR/USD", "fxacct", "position", false}}}},
+		Customers:      []Customer{{"client", "100", 1, true}},
 		Externals: []External{
 			{"bank", "BANK", "wire", "bankacct", true, 1, []Binding{{"BANK", "BANK", "wire", "bankacct", "EUR", "bank", true, 1}}},
 			{"venue", "CEX", "spot", "spotacct", true, 1, []Binding{{"VENUE", "VENUE", "spot", "spotacct", "BTC", "inventory", true, 1}, {"VENUE", "VENUE", "spot", "spotacct", "USDT", "inventory", true, 1}}},

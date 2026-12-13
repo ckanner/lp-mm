@@ -93,6 +93,15 @@ export type Desk = Context &
   Pick<View, "target" | "origin" | "payment" | "pin"> & {
     open: (page: PageId, target?: string, origin?: Origin) => void;
   };
+export function checkupAccess(access: Access) {
+  return (
+    (access.profile.role === "operator" || access.profile.role === "ops-reader") &&
+    whole(access) &&
+    ["CHECKS_READ", "CONFIG_READ", "REGISTRY_READ", "BENEFICIARY_READ"].every((grant) =>
+      authorized(access, grant),
+    )
+  );
+}
 export function menu(access: Access) {
   const routes: Place[] = [];
   if (access.profile.role !== "operator" && access.profile.role !== "ops-reader") return routes;
@@ -120,13 +129,7 @@ export function menu(access: Access) {
   if (boardAccess(access)) routes.push({ tool: "reconboard" });
   if (authorized(access, "STAFF_READ")) routes.push({ tool: "staff" });
   if (authorized(access, "AUDIT_READ")) routes.push({ tool: "actions" }, { tool: "changes" });
-  if (
-    whole(access) &&
-    ["CHECKS_READ", "CONFIG_READ", "REGISTRY_READ", "BENEFICIARY_READ"].every((grant) =>
-      authorized(access, grant),
-    )
-  )
-    routes.push({ tool: "checkup" }, { tool: "guides" });
+  if (checkupAccess(access)) routes.push({ tool: "checkup" }, { tool: "guides" });
   if (bookAccess(access, "JOURNAL_READ")) routes.push({ tool: "journals" });
   if (bookAccess(access, "BALANCE_READ")) routes.push({ tool: "balances" });
   if (authorized(access, "HEALTH_READ")) routes.push({ tool: "health" });

@@ -116,6 +116,27 @@ def item_stamps():
         detect("internal/adapters/postgres", "policy_fields.go", before, after, "TestBoardStampPrivacy")
 
 
+def checkup_anchors():
+    for before, after, test in [
+        ("!p.PermitAnchor || rateErr", "rateErr", "TestInspectionAnchorTerms"),
+        ("rateErr != nil", "false && rateErr != nil", "TestInspectionAnchorTerms"),
+        ('p.Lower == ""', "false", "TestInspectionAnchorTerms"),
+        ('p.Upper == ""', "false", "TestInspectionAnchorTerms"),
+        ("p.Rate != approved.Rate", "p.Rate != c.in.Profile.AnchorRate", "TestInspectionAnchorTerms"),
+        ("p.Lower != approved.Lower", "false", "TestInspectionAnchorTerms"),
+        ("p.Upper != approved.Upper", "false", "TestInspectionAnchorTerms"),
+        ('c.in.SettingsRevision != "" && (p.Rate', "(p.Rate", "TestInspectionAnchorTerms"),
+        ("f.Currency == quote && f.Enabled", "f.Enabled", "TestInspectionAnchorFiat"),
+        ("f.Enabled && f.Revision", "f.Revision", "TestInspectionAnchorFiat"),
+        ("f.Revision > 0", "f.Revision >= 0", "TestInspectionAnchorFiat"),
+        ("at.Currency = quote", "", "TestInspectionAnchorFiat"),
+        ("if quote != p.Settlement {", "if true {", "TestInspectionAnchorBanks"),
+        ("c.banks[quote] &&", "", "TestInspectionAnchorBanks"),
+        ("!slices.Contains(approved.BankCurrencies, quote)", "false", "TestInspectionAnchorBanks"),
+    ]:
+        detect("internal/app/checkup", "products.go", before, after, test)
+
+
 def board_book_checks():
     for before, after in [
         ("r.Fence(s, b, us) && s.Charge(b)", "r.Fence(s, b, us)"),
@@ -136,6 +157,7 @@ def board_book_checks():
 
 if __name__ == "__main__":
     detect("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicyRatingReview")
+    checkup_anchors()
     board_book_checks()
     item_stamps()
     schedule_stamps()

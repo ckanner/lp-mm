@@ -2,7 +2,8 @@ import { checkup, type Finding, type Report } from "@lpmm/contracts/checkup";
 import { read, requireShape } from "@lpmm/contracts/operations";
 import type { Access } from "@lpmm/session/identity";
 import { distinct } from "./Items";
-import { validObjectId } from "./registry";
+import { checkupAccess } from "./navigation";
+import { fiat, validObjectId } from "./registry";
 
 // A severity, destination and business key form one diagnosis. An incorrect
 // destination must not turn a red item into a harmless-looking warning.
@@ -56,6 +57,23 @@ function verify(page: Report) {
           : !!row.venue
         : !row.resourceId,
     );
+    if (row.code === "ANCHOR_RATE" || row.code === "FIAT_BANK") {
+      requireShape(!row.subject && !row.venue && !row.instrument);
+      if (row.section === "pairs")
+        requireShape(
+          !!row.party &&
+            !!row.pair &&
+            (!row.currency || (fiat.has(row.currency) && row.pair.endsWith(`/${row.currency}`))),
+        );
+      else
+        requireShape(
+          !row.party &&
+            !row.pair &&
+            (row.code === "FIAT_BANK"
+              ? !!row.currency && fiat.has(row.currency)
+              : row.currency === "USDT"),
+        );
+    }
     if (row.code === "BOOK_INVALID")
       requireShape(
         !!row.party &&
@@ -69,6 +87,7 @@ function verify(page: Report) {
   }
 }
 export async function inspect(access: Access, signal: AbortSignal, after: string) {
+  requireShape(checkupAccess(access));
   let cursor = "",
     order = "",
     asOf = after;

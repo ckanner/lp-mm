@@ -123,7 +123,9 @@ test("七红五黄与告警定位逐项绑定，不接受伪完成、错版、�
       locationOf,
     ),
   ).toEqual(["法人全局"]);
-  await readOne(one({ ...anchor, section: "pairs", pair: "BTC/USD" }));
+  await readOne(
+    one({ ...anchor, section: "pairs", party: "client", pair: "BTC/USD", currency: undefined }),
+  );
   for (const bad of [
     { ...sample, complete: true },
     { ...green, complete: false },
@@ -345,6 +347,9 @@ test.each([
     section,
     resourceId: id,
     instrument: code === "NO_ROUTE" ? undefined : source?.instrument,
+    ...(code === "ANCHOR_RATE" && section === "pairs"
+      ? { party: "client", pair: "BTC/USD", currency: undefined }
+      : {}),
   };
   ctx.access.request.mockResolvedValueOnce(
     reply({ ...sample, complete: !red, red, yellow: 1 - red, items: [item] }),

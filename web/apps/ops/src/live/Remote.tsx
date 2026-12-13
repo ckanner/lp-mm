@@ -164,7 +164,7 @@ export function Queue<
   pagerLabel?: string;
   decode: Decoder<T>;
   check: (row: T) => void;
-  children: (data: T) => ReactNode;
+  children: (data: T, firstPage: boolean) => ReactNode;
 }) {
   const [history, record] = useState<Array<PageMark<Group> & { cursor: string }>>([]);
   const size = Math.min(limit, 200);
@@ -198,7 +198,7 @@ export function Queue<
     >
       {(data) => (
         <>
-          {children(data)}
+          {children(data, !cursor)}
           {(cursor || data.nextCursor) && (
             <div className="ops-actions">
               <button

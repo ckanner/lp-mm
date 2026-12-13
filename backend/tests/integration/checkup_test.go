@@ -32,7 +32,7 @@ func checkBench(t *testing.T) *registryBench {
  VALUES ('issuer','client','',1,'local','{"Mode":"CREDIT","CreditLine":"100","Currency":"USD"}'::jsonb);
  INSERT INTO fiat_versions(entity_id,currency,revision,enabled,actor) VALUES('issuer','USD',1,true,'local');
  INSERT INTO instrument_versions(entity_id,institution_id,pair,revision,actor,definition)
- VALUES('issuer','client','BTC/USD',1,'local','{"Enabled":true,"Spot":"BTC/USDT","Settlement":{"Asset":"USDT","Rate":"1","PermitAnchor":true}}'::jsonb);`)
+ VALUES('issuer','client','BTC/USD',1,'local','{"Enabled":true,"Spot":"BTC/USDT","Settlement":{"Asset":"USDT","Rate":"1","Lower":"0.99","Upper":"1.01","PermitAnchor":true}}'::jsonb);`)
 	d.save(t, regBank())
 	d.save(t, regTarget())
 	d.save(t, registry.DictionaryChange{Edit: regEdit("usdt"), Code: "USDT", Kind: "CURRENCY", Name: "USDT"})
@@ -63,7 +63,9 @@ func checkBench(t *testing.T) *registryBench {
 	src := board.Source{Venue: key.Venue, Instrument: key.Pair, ExternalID: spot.ID, Account: spot.AccountAlias, Inventory: accounts[0].LedgerKey,
 		SpecUS: orderClock(t, d.database).UnixMicro(), Revision: 1, Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000",
 		Schedule: "normal", Schedules: map[string]market.Policy{"normal": feed}}
-	approval, e := json.Marshal(board.Approval{UntilUS: src.SpecUS + time.Hour.Microseconds(), Sources: []board.Source{src}})
+	approval, e := json.Marshal(board.Runtime{BankCurrencies: []string{"USD"}, Approval: board.Approval{
+		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01",
+		UntilUS: src.SpecUS + time.Hour.Microseconds(), Sources: []board.Source{src}}})
 	requireOK(t, e)
 	execute(t, d.a, "INSERT INTO ops_policy_versions SELECT 'issuer',n,$1::jsonb FROM generate_series(1,3) n", approval)
 	apply(t.Context(), d.a, configureMarket(key, feed, 0)).check(t, nil, false)

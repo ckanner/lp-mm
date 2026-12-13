@@ -1,6 +1,7 @@
 import * as api from "@lpmm/contracts/policyboard";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { rules as anchorPage, eur, terms, usd } from "../../../../test/anchorExamples";
 import data from "../../../../test/fixtures/policyboard.json";
 import { grants, item } from "../../../../test/policyExamples";
 import { PolicyBoard } from "../../src/live/PolicyBoard";
@@ -81,6 +82,60 @@ test("结构化体检定位限定客户、主体、客户币对、每条腿及�
     ).toBe(false);
 });
 const target = { ...request("CHANNEL"), settingsRevision: "1" };
+const anchor = {
+  code: "ANCHOR_RATE",
+  section: "pairs",
+  party: "client",
+  pair: "BTC/USD",
+  asOf: anchorPage.asOf,
+  settingsRevision: "1",
+} as const;
+const fiat = { ...anchor, currency: "USD" };
+test("锚定只认全局三项与单币开关的准确来源、维度和业务键", () => {
+  const rows = anchorPage.items.map((row) => api.rule(row));
+  const selected = (target: Target) =>
+    rows.filter((row) => matchesRule(target, row)).map((row) => [row.kind, row.instrument]);
+  expect(selected(anchor)).toEqual([
+    ["ANCHOR_RATE", ""],
+    ["DEPEG_LOWER", ""],
+    ["DEPEG_UPPER", ""],
+  ]);
+  expect(selected(fiat)).toEqual([["FIAT_ENABLED", "USD"]]);
+  expect(selected({ ...fiat, pair: "BTC/EUR", currency: "EUR" })).toEqual([
+    ["FIAT_ENABLED", "EUR"],
+  ]);
+  expect(selected({ code: "ANCHOR_RATE", section: "settings", currency: "USDT", asOf })).toEqual([
+    ["ANCHOR_RATE", ""],
+  ]);
+  const row = api.rule(usd);
+  const rate = api.rule(item("ANCHOR_RATE"));
+  for (const key of ["party", "subject", "pair", "venue", "account"]) {
+    expect(matchesRule(fiat, { ...row, [key]: "other" })).toBe(false);
+    expect(matchesRule(anchor, { ...rate, [key]: "other" })).toBe(false);
+  }
+  expect(matchesRule(fiat, { ...row, source: "ops_policy_versions" })).toBe(false);
+  expect(matchesRule(fiat, { ...row, kind: "VENUE_ENABLED" })).toBe(false);
+  expect(matchesRule(anchor, { ...rate, source: "fiat_versions" })).toBe(false);
+  expect(matchesRule(anchor, { ...rate, instrument: "USD" })).toBe(false);
+  expect(matchesRule(anchor, { ...rate, kind: "HALT" })).toBe(false);
+});
+test("锚定目标重号异号重复、版本过期或时点倒退时拒绝整页", async () => {
+  for (const [target, row] of [
+    [anchor, terms[0]],
+    [fiat, usd],
+  ] as const) {
+    if (!row) throw Error();
+    for (const patch of [
+      { items: [row, { ...row, resourceId: `${row.kind}-${"4".repeat(24)}` }] },
+      { items: [eur, { ...row, version: "2" }] },
+      { items: [row], asOf: "2026-12-13T05:21:12.999999Z" },
+    ]) {
+      const access = client();
+      access.request.mockResolvedValueOnce(reply({ ...anchorPage, ...patch }));
+      await expect(locate(access, signal, target, section, "0")).rejects.toThrow();
+    }
+  }
+});
 const other = {
   ...channel,
   subject: "other",
