@@ -14,6 +14,7 @@ import {
   registryLocation,
   roles,
   titles,
+  validObjectId,
 } from "./registry";
 import { writable } from "./transactions";
 import "./registry.css";
@@ -33,6 +34,7 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
   });
   const [query, apply] = useState({ filters: draft, version: 0 });
   const [adding, show] = useState(false);
+  const [exact, match] = useState(false);
   const { label, component: List, options } = dirs[page];
   const active = directoryScope(desk.access, page);
   const mayWrite = writable(desk.access, "REGISTRY_READ", grants[page]) && active;
@@ -61,8 +63,11 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
       </section>
     );
   const { search } = draft;
-  const valid = !search || wire.safeName(search);
-  const filter = Object.fromEntries(Object.entries(draft).filter(([, value]) => !!value));
+  const valid = exact
+    ? validObjectId(search) && !wire.numberPattern.test(search.replace(/[_-]/g, ""))
+    : !search || wire.safeRegistryText(search);
+  const values = exact ? { ...draft, id: search, search: "" } : draft;
+  const filter = Object.fromEntries(Object.entries(values).filter(([, value]) => !!value));
   const create = (
     <CanEdit enabled={mayWrite}>
       <button type="button" className="ops-primary" onClick={() => show(true)}>
@@ -103,12 +108,25 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
           blank="全部状态"
         />
         {page === "externals" && (
-          <Text
-            label="编号或名称"
-            value={search}
-            edit={(value) => edit({ ...draft, search: value })}
-            max={120}
-          />
+          <>
+            {!draft.id && (
+              <Select
+                label="查找方式"
+                value={exact ? "id" : "search"}
+                options={{ search: "模糊查找", id: "精确编号" }}
+                edit={(mode) => {
+                  match(mode === "id");
+                  edit({ ...draft, search: "" });
+                }}
+              />
+            )}
+            <Text
+              label={exact ? "外部账户编号" : "编号或名称"}
+              value={search}
+              edit={(value) => edit({ ...draft, search: value })}
+              max={exact ? 64 : 120}
+            />
+          </>
         )}
         <button type="submit" className="ops-secondary" disabled={!valid}>
           查询目录
@@ -124,7 +142,11 @@ export function RegistryPanel({ desk, page }: { desk: Desk; page: Directory }) {
         />
       ) : (
         <p role="status">
-          {valid ? "条件已更改，请查询目录。" : "请核对编号或名称，不能含银行账号。"}
+          {valid
+            ? "条件已更改，请查询目录。"
+            : exact
+              ? "请填写公开业务编号。仅由数字和分隔符组成的长编号请从授权列表核对，或按编号短片段模糊查找。"
+              : "请核对编号或名称，不能含银行账号。带字母的长编号可按精确编号查找。"}
         </p>
       )}
     </>

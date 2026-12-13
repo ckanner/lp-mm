@@ -124,7 +124,12 @@ for (const width of widths) {
     await entry("付款流水号", "statement-delivery-demo");
     await entry("付款凭据编号", "proof-delivery-demo");
     await entry("查看依据编号", bank.reveal.proof);
-    await entry("操作原因", bank.delivery.reason);
+    await entry("操作原因", "复核 2026_1213");
+    await expect(button("核对收款账号")).toBeDisabled();
+    await expect(page.getByRole("alert")).toContainText("请修改操作原因");
+    await expect(field("付款金额")).toHaveValue("-8");
+    await page.getByRole("textbox", { name: "操作原因", exact: true }).fill(bank.delivery.reason);
+    await expect(page.getByText(/请修改操作原因/)).toHaveCount(0);
     await checkpoint("BG09-bank");
     await key("核对收款账号");
     await expect(page.getByRole("region", { name: "本次授权查看" })).toBeVisible();

@@ -45,6 +45,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestMonitorFacts TestMonitorSnapshot TestMonitorDeposit TestMonitorOverflow \
     TestBooksLegacyTrade TestBooksReplacementTrail TestBooksReplacementFX TestBooksReplacementAllocation TestBooksReplacementRace \
     TestBoardStockCut TestBoardStockSide TestBoardStockHold TestBoardStockReview TestBoardStockSnapshot TestBoardStockCut/expired TestBoardStockCut/future TestBoardStockCut/empty TestBoardStockCut/refresh TestBoardStockCut/dust TestBoardStockCut/ledger \
+    TestRegistryHistoricalPrivacy TestRegistryUpgradeReplay \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \

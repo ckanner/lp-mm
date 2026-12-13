@@ -1,7 +1,12 @@
 import * as w from "@lpmm/contracts/movements";
 import { requireShape } from "@lpmm/contracts/operations";
 import { cashPattern } from "@lpmm/contracts/reconboard";
-import type { Entry, External, Recipient } from "@lpmm/contracts/registry";
+import {
+  type Entry,
+  type External,
+  type Recipient,
+  safeRegistryText,
+} from "@lpmm/contracts/registry";
 import { precision } from "@lpmm/operations/settlement";
 import type { Access } from "@lpmm/session/identity";
 import { units } from "@lpmm/ui/Amount";
@@ -228,7 +233,8 @@ export function validate(access: Access, payment: Payment, phase: "reveal" | "pr
       bank = row;
     }
   }
-  if (phase === "reveal") requireShape(!!bank && !checked(legs[0]).revealId);
+  if (phase === "reveal")
+    requireShape(!!bank && !checked(legs[0]).revealId && safeRegistryText(input.reason));
   else if (bank)
     requireShape(!!checked(legs[0]).revealId && !!expiresAt && Date.parse(expiresAt) > Date.now());
   return bank;

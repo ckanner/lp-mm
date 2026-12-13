@@ -88,6 +88,7 @@ export function Externals({
                   !page.nextCursor &&
                   !filter.status &&
                   !filter.search &&
+                  !filter.id &&
                   !rows.some((row) => row.status === "ACTIVE") &&
                   missingBank}
               </>
@@ -300,8 +301,8 @@ export function NewExternal({ desk, codes }: { desk: Desk; codes: readonly wire.
   );
   const valid =
     validObjectId(id) &&
-    wire.safeName(name) &&
-    validAlias(alias) &&
+    wire.safeRegistryText(name) &&
+    validAlias(alias, banking) &&
     Object.hasOwn(providers, provider) &&
     assets.length > 0 &&
     assets.length <= 32 &&
@@ -366,6 +367,11 @@ export function NewExternal({ desk, codes }: { desk: Desk; codes: readonly wire.
         edit={choose}
       />
       <Text label="外部标识（非敏感别名）" value={alias} edit={set} />
+      {banking && (
+        <p className="ops-muted">
+          仅在银行账号栏填写账号。名称、银行标识和操作原因不可含连续或分隔的 8 位及以上数字。
+        </p>
+      )}
       <fieldset className="registry-assets">
         <legend>绑定币种（最多 32 种）</legend>
         {available.map(({ code }) => (

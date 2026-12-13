@@ -5,6 +5,7 @@ import {
   asset,
   blank,
   boolean,
+  checkRegistryAudit,
   choice,
   count,
   id,
@@ -14,6 +15,7 @@ import {
   optional,
   pair,
   positive,
+  privateNumber,
   reason,
   ref,
   requireShape,
@@ -671,6 +673,7 @@ function logEntry(value: unknown): ReturnType<typeof regularLog> | TradingLogEnt
   if (!value || typeof value !== "object" || !Object.hasOwn(value, "trade")) {
     const row = regularLog(value);
     requireShape(row.section !== "trading");
+    checkRegistryAudit(row);
     return row;
   }
   const row = tradeLog(value),
@@ -680,7 +683,7 @@ function logEntry(value: unknown): ReturnType<typeof regularLog> | TradingLogEnt
       row.trade.channel === "TRADER" && row.kind === "QUOTE_ADJUSTED" && row.result === "SUCCESS",
     );
     requireShape(quoteID(row.resourceId) !== change.parentId);
-    requireShape(!/\p{Nd}(?:[\p{Z}\p{Pd}.\p{Cf}]*\p{Nd}){7}/u.test(row.reason));
+    requireShape(!privateNumber.test(row.reason));
     const [base, counter] = change.pair.split("/");
     requireShape(base !== counter);
   } else {

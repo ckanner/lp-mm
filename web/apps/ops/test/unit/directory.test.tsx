@@ -81,7 +81,12 @@ test("字典项双确认，编码固定，改名与停用各自留证据，新�
   const client = desk.access;
   client.request.mockResolvedValue(reply(fixture.dictionaries));
   await panel("dictionaries", desk);
+  input("新显示名", "2026_1213");
+  fill();
+  expect(button("复核修改显示名")).toBeDisabled();
   input("新显示名", "日元");
+  input("操作原因", "复核 １２３４:５６７８");
+  expect(button("复核修改显示名")).toBeDisabled();
   fill();
   click("复核修改显示名");
   expect(screen.queryByText("停用影响")).toBeNull();
@@ -118,6 +123,9 @@ test("字典项双确认，编码固定，改名与停用各自留证据，新�
   input("字典类别", "CHANNEL");
   input("通道类型", "CHAIN");
   input("链编码", "ETHEREUM");
+  input("显示名", "记录 1234/5678");
+  fill();
+  expect(button("复核新增字典项")).toBeDisabled();
   input("显示名", "以太坊");
   confirm("新增字典项");
   expect(payload(desk)).toEqual({
@@ -212,6 +220,17 @@ test("外部户仅启用字典选项，切换账户类型清空银行原号，�
   input("银行名称", beneficiary.bankName);
   input(number, beneficiary.number);
   expect(screen.getByLabelText(number)).toHaveAttribute("type", "password");
+  fill();
+  for (const [field, original] of [
+    ["名称", "演练"],
+    ["外部标识（非敏感别名）", "branch"],
+    ["户名", beneficiary.holder],
+    ["银行名称", beneficiary.bankName],
+  ] as const) {
+    input(field, "ref-1234_5678");
+    expect(button("复核新增外部账户")).toBeDisabled();
+    input(field, original);
+  }
   confirm("新增外部账户");
   expect(screen.getByText("5001")).toBeVisible();
   expect(document.body.textContent).not.toContain(beneficiary.number);
@@ -581,4 +600,51 @@ test("揭示在途切离或隐藏后，不因重获焦点展示迟到的原号�
     expect(sessionStorage.length).toBe(0);
     view.unmount();
   }
+});
+
+test("精确编号与名称检索分开，分隔的长数字不进模糊条件，模式切换清空旧值", async () => {
+  const client = access();
+  const id = "BR-2026_1213";
+  const item = { ...bank, id, accounts: bank.accounts.map((row) => ({ ...row, externalId: id })) };
+  client.request
+    .mockResolvedValueOnce(reply(fixture.externals))
+    .mockResolvedValueOnce(reply({ ...fixture.externals, items: [item] }));
+  const desk = await panel("externals", makeDesk(client));
+  input("编号或名称", id);
+  expect(button("查询目录")).toBeDisabled();
+  fireEvent.submit(button("查询目录"));
+  expect(client.request).toHaveBeenCalledTimes(1);
+  input("查找方式", "id");
+  expect(screen.getByLabelText("外部账户编号")).toHaveValue("");
+  expect(button("查询目录")).toBeDisabled();
+  for (const invalid of ["1234-5678", "1234_5678", "12345678", "1234:5678"]) {
+    input("外部账户编号", invalid);
+    expect(button("查询目录")).toBeDisabled();
+  }
+  expect(screen.getByText(/按编号短片段模糊查找/)).toBeVisible();
+  input("外部账户编号", id);
+  click("查询目录");
+  await screen.findByText("•••• 5001");
+  expect(client.request.mock.calls[1]?.[1]?.query?.toString()).toBe("id=BR-2026_1213&limit=10");
+  confirm("查看完整银行账号");
+  expect(payload(desk)).toMatchObject({ action: "REVEAL", target: "EXTERNAL", id });
+  input("查找方式", "search");
+  expect(screen.getByLabelText("编号或名称")).toHaveValue("");
+  expect(screen.queryByText("•••• 5001")).toBeNull();
+});
+test("相同银行别名仍按外部账户和账本键区分，缺少历史绑定时保留账本键", async () => {
+  const client = access();
+  const name = "BANK / wire / BANK-HIDDEN / USD";
+  const items = [
+    { externalId: "first", ledgerKey: "A-1" },
+    { externalId: "second", ledgerKey: "A-2" },
+    { externalId: undefined, ledgerKey: "A-3" },
+  ].map((row) => ({ ...fixture.accounts.items[0], subaccount: "BANK-HIDDEN", name, ...row }));
+  client.request.mockResolvedValue(reply({ ...fixture.accounts, items }));
+  await panel("accounts", makeDesk(client));
+  expect(screen.getByText("外部账户 first · 账本键 A-1")).toBeVisible();
+  expect(screen.getByText("外部账户 无 · 账本键 A-3")).toBeVisible();
+  click(/外部账户 second · 账本键 A-2/);
+  expect(screen.getByText("A-2", { exact: true })).toBeVisible();
+  expect(screen.getByText("second", { exact: true })).toBeVisible();
 });

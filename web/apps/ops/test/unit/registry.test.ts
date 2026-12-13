@@ -1,5 +1,7 @@
+import { auditLog } from "@lpmm/contracts/operations";
 import * as w from "@lpmm/contracts/registry";
 import { afterEach, expect, test } from "vitest";
+import ops from "../../../../test/fixtures/operations-new.json";
 import fixture from "../../../../test/fixtures/registry.json";
 import { dimensions } from "../../src/live/Accounts";
 import { menu } from "../../src/live/navigation";
@@ -195,7 +197,13 @@ test("外部账户关联合同要求法人、归属、币种、别名、状态�
     { currency: "BTC" },
     { category: "VENUE", role: "VENUE" },
   ]) {
-    expectFailure(() => validate([{ ...bank, accounts: [{ ...ledger, ...patch }] }]));
+    // Keep the bank label consistent with the patched fields. Decode
+    // outside expectFailure so a wire-format rejection cannot satisfy
+    // an ownership, alias, status or currency assertion.
+    const row = { ...ledger, ...patch };
+    const name = [row.role, row.owner, row.subaccount, row.currency].join(" / ");
+    const page = w.externals({ ...ext, items: [{ ...bank, accounts: [{ ...row, name }] }] });
+    expectFailure(() => checkExternals(page, entity, {}));
   }
   const position = {
     ...ledger,
@@ -409,4 +417,80 @@ test("账本派生名称按完整维度解码，手工预览、外部绑定与�
   expect(() => w.preview({ ...full, name: " " })).toThrow();
   expect(() => w.preview({ ...full, name: "a\nb" })).toThrow();
   expect(() => w.external({ ...venue, name })).toThrow();
+});
+
+test("历史登记的长数字不能进入名称、银行标识或账本显示名，业务编号和原始凭据保留", () => {
+  for (const value of [
+    "1234_5678",
+    "1234:5678",
+    "1234/5678",
+    "１２３４.５６７８",
+    "١٢٣٤–٥٦٧٨",
+    "12 34 56 78",
+    "12\u200b345678",
+  ]) {
+    expect(w.safeRegistryText(value)).toBe(false);
+    expectFailure(() => w.external({ ...bank, name: value }));
+    expectFailure(() => w.bankView({ ...bank.bank, holder: value }));
+    expectFailure(() => w.dictionary({ ...data.items[0], name: value }));
+    expectFailure(() =>
+      registration(access(), "op", { ...create, input: { ...create.input, reason: value } }),
+    );
+  }
+  expect(w.safeRegistryText("记录 1234/567")).toBe(true);
+  expect(w.safeName("旧说明 1234/5678")).toBe(true);
+  expect(validBank(beneficiary)).toBe(true);
+  const alias = "BR-2026_1213";
+  expect(validAlias(alias, false)).toBe(true);
+  expect(validAlias(alias, true)).toBe(false);
+  expect(validObjectId(alias)).toBe(true);
+  expectFailure(() =>
+    checkExternals(
+      {
+        ...ext,
+        items: [
+          {
+            ...bank,
+            accountAlias: alias,
+            accounts: bank.accounts.map((row) => ({ ...row, subaccount: alias })),
+          },
+        ],
+      },
+      entity,
+      {},
+    ),
+  );
+  expectFailure(() =>
+    w.account({ ...ledger, subaccount: alias, name: `BANK / wire / ${alias} / USD` }),
+  );
+  expectFailure(() =>
+    w.account({ ...ledger, subaccount: "BANK-HIDDEN", name: `BANK / wire / ${alias} / USD` }),
+  );
+  expect(w.account({ ...ledger, owner: alias, name: `BANK / ${alias} / bank1 / USD` }).owner).toBe(
+    alias,
+  );
+});
+
+test("普通日志与历史回执分资源核对原因和字典值，金额、业务号及旧付款说明可读", () => {
+  const value = "批次 1234_5678";
+  const saved = receipt("dictionaries", "DICTIONARY_MANAGE", "VENUE:20261213");
+  const row = ops.auditLog.items[0];
+  const log = (patch: object) => auditLog({ ...ops.auditLog, items: [{ ...row, ...patch }] });
+  const received = (patch: object) => w.applied({ ...saved, audit: { ...saved.audit, ...patch } });
+  for (const section of ["accounts", "dictionaries", "recipients", "externals"]) {
+    expectFailure(() => log({ section, reason: value }));
+    expectFailure(() => received({ section, reason: value }));
+    expect(received({ section, reason: "原备注含长数字，已隐藏" }).audit.resourceId).toBe(
+      "VENUE:20261213",
+    );
+  }
+  for (const patch of [{ oldValue: value }, { newValue: value }]) {
+    expectFailure(() => log({ section: "dictionaries", ...patch }));
+    expectFailure(() => received(patch));
+  }
+  expect(
+    log({ section: "settings", oldValue: "12345678.123", newValue: "87654321" }).items[0]?.newValue,
+  ).toBe("87654321");
+  expect(received({ section: "movements", reason: value }).audit.reason).toBe(value);
+  expectFailure(() => received({ section: "movements", reason: "12345678" }));
 });

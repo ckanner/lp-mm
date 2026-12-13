@@ -4,6 +4,23 @@ export type Decoder<T> = (value: unknown) => T;
 export function requireShape(valid: boolean): asserts valid {
   if (!valid) throw new TypeError("运营数据格式无效");
 }
+// Apply only to public registry text and quote notes. A resource ID,
+// amount, address or a reason code can legitimately contain long numbers.
+export const privateNumber = /\p{Nd}(?:[\p{Z}\p{Pd}._:/\p{Cf}]*\p{Nd}){7}/u;
+export function checkRegistryAudit(row: {
+  section: string;
+  reason: string;
+  oldValue: string;
+  newValue: string;
+}) {
+  if (["dictionaries", "accounts", "externals", "recipients"].includes(row.section))
+    requireShape(!privateNumber.test(row.reason));
+  if (row.section === "dictionaries") {
+    requireShape(!privateNumber.test(row.oldValue));
+    requireShape(!privateNumber.test(row.newValue));
+  }
+}
+
 export function read<T>(decode: Decoder<T>, body: string): T {
   return readSized(decode, body, 65536);
 }

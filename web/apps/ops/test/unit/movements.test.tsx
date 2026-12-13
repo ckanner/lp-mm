@@ -504,6 +504,11 @@ test("换汇显示半偶舍入，偏离阈值按未舍入的交叉乘积严格�
 });
 test("银行揭示与登记号、腿、收款方和金额绑定，失效或未授权凭证不能提交", () => {
   const id = bank.reveal.operationId;
+  const reason = "复核 2026_1213";
+  expect(() =>
+    validate(actor, { ...target, request: { ...target.request, reason } }, "reveal"),
+  ).toThrow();
+  validate(actor, { ...receipt, request: { ...receipt.request, reason } }, "preview");
   expect(JSON.parse(prepareDisclosure(actor, id, disclosure).body)).toEqual(bank.reveal);
   expect(() => prepareDisclosure(actor, bank.delivery.operationId, disclosure)).toThrow();
   expect(() => prepareDisclosure(actor, id, { ...disclosure, proof: "8".repeat(8) })).toThrow();

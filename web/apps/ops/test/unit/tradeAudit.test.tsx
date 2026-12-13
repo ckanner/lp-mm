@@ -63,6 +63,7 @@ test("交易日志必须符合交易身份、同一原档和精确数量合同�
     { reason: "\u3000" },
     { reason: "请查 12345678" },
     { reason: "请查 １２３４-５６７８" },
+    { reason: "请查 1234:56_7/8" },
     { reason: 2 },
     { reason: "价".repeat(171) },
     { trade: { ...manual.trade, eventId: "T01" } },

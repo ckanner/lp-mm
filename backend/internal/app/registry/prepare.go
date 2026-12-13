@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"unicode/utf8"
 
@@ -51,7 +52,7 @@ type Sealed struct {
 // TargetProof uses only immutable dimensions from the independently verified
 // payment. It excludes local operation IDs, recipient IDs, status and reason.
 func TargetProof(entity string, key *Protector, x RecipientChange) (string, error) {
-	if !catalog.ValidSubject(entity) || !validTarget(x) {
+	if !catalog.ValidSubject(entity) || !validTarget(x, proofText) {
 		return "", ErrInvalid
 	}
 	var bank, holder string
@@ -127,7 +128,54 @@ func (p Prepared) Unseal(b Sealed) (string, error) {
 	return string(raw), nil
 }
 
+// A proof or operation ID can legitimately contain dates or long serials.
+// Only compare against this command's own number. JSON quotes keep fields
+// separate, including when the original ID uses punctuation between groups.
+var idSeparators = regexp.MustCompile(`[-_.:/]`)
+
+// Intent identifies a registry/v1 request for the shared receipt protocol.
+// Only Admit can yield a Prepared command to the registry writer.
+type Intent struct {
+	request    Prepared
+	replayOnly bool
+}
+
+func (i Intent) CommandID() string   { return i.request.CommandID() }
+func (i Intent) Action() string      { return i.request.Action() }
+func (i Intent) ReadGrant() string   { return i.request.ReadGrant() }
+func (i Intent) Reason() string      { return i.request.Reason() }
+func (i Intent) Fingerprint() string { return i.request.Fingerprint() }
+
+func (i Intent) Admit() (Prepared, error) {
+	if i.replayOnly || i.request.Fingerprint() == "" {
+		return Prepared{}, ErrInvalid
+	}
+	return i.request, nil
+}
+
+// Identify keeps pre-upgrade requests comparable without authorizing a
+// new registration, change or disclosure under the original text rules.
+func Identify(entity, session string, key *Protector, cmd Command) (Intent, error) {
+	p, err := Prepare(entity, session, key, cmd)
+	if err != ErrInvalid {
+		return Intent{request: p}, err
+	}
+	old, err := prepare(entity, session, key, cmd, true)
+	if err != nil {
+		return Intent{}, ErrInvalid
+	}
+	return Intent{request: old, replayOnly: true}, nil
+}
+
 func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, error) {
+	return prepare(entity, session, key, cmd, false)
+}
+
+func prepare(entity, session string, key *Protector, cmd Command, original bool) (Prepared, error) {
+	label := safeText
+	if original {
+		label = proofText
+	}
 	var p Prepared
 	if !catalog.ValidSubject(entity) {
 		return p, ErrInvalid
@@ -137,12 +185,12 @@ func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, err
 	var target, id string
 	switch x := cmd.(type) {
 	case DictionaryChange:
-		if !validDictionary(entity, x) {
+		if !validDictionary(entity, x, label) {
 			return Prepared{}, ErrInvalid
 		}
 		p.edit, p.payload, p.grant = x.Edit, x, "DICTIONARY_MANAGE"
 	case ExternalChange:
-		if !validExternal(x) {
+		if !validExternal(x, label, original) {
 			return Prepared{}, ErrInvalid
 		}
 		b, target, id = x.Bank, "EXTERNAL", x.ID
@@ -157,7 +205,7 @@ func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, err
 		}
 		p.edit, p.payload, p.grant = x.Edit, x, "ACCOUNT_MANAGE"
 	case RecipientChange:
-		if !validRecipient(x) {
+		if !validRecipient(x, label) {
 			return Prepared{}, ErrInvalid
 		}
 		if x.Action == "CREATE" {
@@ -184,7 +232,7 @@ func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, err
 	default:
 		return Prepared{}, ErrInvalid
 	}
-	if !validEdit(p.edit) {
+	if !validEdit(p.edit, label) {
 		return Prepared{}, ErrInvalid
 	}
 	if b != nil {
@@ -194,6 +242,9 @@ func Prepare(entity, session string, key *Protector, cmd Command) (Prepared, err
 		// A repeated bank number in an alias, free-text reference or edit ID
 		// must not escape to the ordinary receipt or audit trail.
 		sanitized, _ := json.Marshal(p.payload)
+		if !original {
+			sanitized = idSeparators.ReplaceAll(sanitized, nil)
+		}
 		if bytes.Contains(sanitized, []byte(b.Number)) {
 			return Prepared{}, ErrInvalid
 		}

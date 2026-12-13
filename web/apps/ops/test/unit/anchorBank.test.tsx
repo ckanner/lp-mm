@@ -67,10 +67,16 @@ test("批准版未覆盖已有银行户时按币种定位，筛选不引导重�
   press("查询目录");
   await screen.findByText(/暂无可见的外部账户/);
   expect(add()).toBeNull();
+  fireEvent.change(screen.getByLabelText("查找方式"), { target: { value: "id" } });
+  fireEvent.change(screen.getByLabelText("外部账户编号"), { target: { value: "ref-2026-1213" } });
+  press("查询目录");
+  await screen.findByText(/暂无可见的外部账户/);
+  expect(add()).toBeNull();
   expect(calls).toEqual([
     "/externals?kind=BANK&limit=10",
     "/externals?kind=BANK&status=DISABLED&limit=10",
     "/externals?kind=BANK&search=west&limit=10",
+    "/externals?id=ref-2026-1213&kind=BANK&limit=10",
   ]);
   press("返回体检结果");
   await waitFor(() => expect(button(launch)).toHaveFocus());

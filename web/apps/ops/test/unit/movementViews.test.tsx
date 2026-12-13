@@ -313,6 +313,13 @@ test("银行付款在白名单匹配后才可核验，一次响应仅展示一�
   fill("查看依据编号", "9".repeat(8));
   expect(button("核对收款账号")).toBeDisabled();
   fill("查看依据编号", bank.reveal.proof);
+  fill("操作原因", "复核 2026_1213");
+  expect(button("核对收款账号")).toBeDisabled();
+  expect(reveal).toBe("");
+  expect(screen.getByText(/请修改操作原因/)).toBeVisible();
+  expect(screen.getByLabelText("付款金额")).toHaveValue("-8");
+  fill("操作原因", bank.delivery.reason);
+  expect(screen.queryByText(/请修改操作原因/)).toBeNull();
   click("核对收款账号");
   await screen.findByText(/银行账号$/);
   expect(screen.getByText(/Customer.*Synthetic.*HK/)).toBeVisible();

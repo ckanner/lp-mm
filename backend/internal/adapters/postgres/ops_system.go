@@ -176,7 +176,8 @@ func (f *Facts) logPage(ctx context.Context, s ops.Operator, q ops.Query, c opCu
 		if x.Mark == "" || x.Address == "" || x.Section == "" || x.Kind == "" || x.Result == "" || x.Stamp <= 0 || !id.ValidID(x.RowID) || !x.validTrade(s.Entity, q) {
 			return ops.AuditLog{}, ErrInvalid
 		}
-		page.Items = append(page.Items, ops.LogEntry{Trade: x.Trade, OperationID: x.OperationID, Actor: x.Actor, Address: x.Address, Section: x.Section, Kind: x.Kind, ResourceID: x.ResourceID, OldValue: x.OldValue, NewValue: x.NewValue, At: opStamp(x.Stamp), Result: x.Result, Reason: x.publicReason()})
+		page.Items = append(page.Items, ops.LogEntry{Trade: x.Trade, OperationID: x.OperationID, Actor: x.Actor, Address: x.Address, Section: x.Section, Kind: x.Kind, ResourceID: x.ResourceID,
+			OldValue: x.publicValue(x.OldValue), NewValue: x.publicValue(x.NewValue), At: opStamp(x.Stamp), Result: x.Result, Reason: x.publicReason()})
 	}
 	n, ok := reportpage.Fit(page.Items)
 	if !ok {

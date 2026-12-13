@@ -2,12 +2,14 @@ import { resourceRef } from "./operations";
 import {
   asset,
   blank,
+  checkRegistryAudit,
   choice,
   count,
   id,
   list,
   object,
   optional,
+  privateNumber,
   ref,
   requireShape,
   signed,
@@ -30,9 +32,12 @@ export function safeName(value: string) {
     !/[\p{Cc}\p{Cf}]|\d{8}/u.test(value)
   );
 }
+export function safeRegistryText(value: string) {
+  return safeName(value) && !privateNumber.test(value);
+}
 function name(value: unknown) {
   const checked = text(value);
-  requireShape(safeName(checked));
+  requireShape(safeRegistryText(checked));
   return checked;
 }
 export function subject(value: unknown) {
@@ -84,12 +89,20 @@ const accountFields = {
     return label;
   },
 };
-export const account = object({
+const accountRow = object({
   ...state,
   ...accountFields,
   balance: signed,
   externalId: optional(id),
 });
+export function account(value: unknown) {
+  const row = accountRow(value);
+  if (row.role === "BANK") {
+    requireShape(!privateNumber.test(row.subaccount));
+    requireShape(row.name === [row.role, row.owner, row.subaccount, row.currency].join(" / "));
+  }
+  return row;
+}
 export const preview = object({
   ...accountFields,
   status: choice(""),
@@ -157,7 +170,7 @@ export const externalReveal = object({
   action: choice("REVEAL"),
   target: choice("EXTERNAL"),
 });
-export const applied = object({
+const savedReceipt = object({
   operationId: id,
   revision: version,
   status: choice("APPLIED"),
@@ -172,9 +185,16 @@ export const applied = object({
     version,
     actor: id,
     effectiveAt: timestamp,
-    reason: name,
+    reason: text,
   }),
 });
+export function applied(value: unknown) {
+  const row = savedReceipt(value);
+  // Non-registry receipts use the original reason format.
+  requireShape(safeName(row.audit.reason));
+  checkRegistryAudit(row.audit);
+  return row;
+}
 export const disclosure = object({ revealId: id, expiresAt: timestamp, number });
 export const revealed = object({ receipt: applied, disclosure: optional(disclosure) });
 export type Disclosure = ReturnType<typeof disclosure>;
