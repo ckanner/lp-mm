@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/jackc/pgx/v5"
 )
 
 func clientImport(party string) postgres.ClientOpening {
@@ -138,9 +140,155 @@ func TestClientOpeningRollback(t *testing.T) {
 	x.Policy = depositPolicy()
 	_, second := d.contend(t, importClient(x, nil), importClient(x, nil), true)
 	second.check(t, nil, false)
-	expect(t, d.b, `(SELECT count(*)=4 FROM ledger_accounts WHERE owner_key=$1)
+	expect(t, d.b, `(SELECT count(*)=5 AND count(*) FILTER(WHERE category='CLIENT')=4
+ AND count(*) FILTER(WHERE category='MARGIN' AND subaccount='DEPOSIT' AND currency='USD' AND registry_active AND balance=0)=1
+ FROM ledger_accounts WHERE owner_key=$1)
  AND (SELECT ceiling=0 AND used=0 FROM capacity_usage WHERE institution_id=$1)
  AND (SELECT count(*)=1 FROM registry_events WHERE action='OPEN_CLIENT')`, x.Party)
+}
+
+func TestClientDepositDimensions(t *testing.T) {
+	d := regBench(t)
+	ctx := t.Context()
+	x := clientImport("fresh")
+	x.Assets = []string{"EUR", "BTC", "USD"}
+	x.Policy = depositPolicy()
+	x.Policy.Conversions["EUR"] = capacity.Discount{Rate: "1.05", Factor: "0.9"}
+	var first, replay postgres.ClientAccounts
+	apply(ctx, d.a, importClient(x, &first)).check(t, nil, false)
+	check := func(active int) {
+		t.Helper()
+		expect(t, d.b, `(SELECT count(*)=6 FROM ledger_accounts WHERE owner_key=$1 AND category='CLIENT')
+ AND (SELECT count(*)=2 AND count(DISTINCT account_key)=1 AND bool_and(subaccount='DEPOSIT'
+ AND currency IN ('USD','EUR') AND balance=0 AND account_key NOT IN ($2,$3))
+ AND count(*) FILTER(WHERE registry_active)=$4 FROM ledger_accounts WHERE owner_key=$1 AND category='MARGIN')
+ AND NOT EXISTS(SELECT FROM journals)
+ AND (SELECT count(*)=1 FROM registry_events WHERE action='OPEN_CLIENT' AND resource_id=$1)`,
+			x.Party, first.Settlement, first.Unallocated, active)
+	}
+	check(2)
+	// A repeated import is not authorization to provision a replacement,
+	// unfreeze a disabled ledger or reinterpret the original policy.
+	execute(t, d.a, `UPDATE ledger_accounts SET registry_active=false,registry_revision=2
+ WHERE owner_key=$1 AND category='MARGIN' AND currency='EUR'`, x.Party)
+	slices.Reverse(x.Assets)
+	apply(ctx, d.a, importClient(x, &replay)).check(t, nil, true)
+	if first.Replay || !replay.Replay || replay.Settlement != first.Settlement || replay.Unallocated != first.Unallocated {
+		t.Fatal("a replay must identify the original client accounts")
+	}
+	check(1)
+	x.Policy.Conversions["BTC"] = capacity.Discount{Rate: "60000", Factor: "0.5"}
+	opsWant(t, apply(ctx, d.a, importClient(x, nil)).err, "VERSION_CONFLICT")
+	check(1)
+	apply(ctx, d.a, importClient(clientImport("ordinary"), nil)).check(t, nil, false)
+	expect(t, d.b, `(SELECT count(*)=4 AND bool_and(category='CLIENT') FROM ledger_accounts WHERE owner_key='ordinary')`)
+}
+
+func TestClientDepositLegacy(t *testing.T) {
+	d := regBench(t)
+	ctx := t.Context()
+	for _, party := range []string{"same", "disabled", "different", "ambiguous"} {
+		x := clientImport(party)
+		x.Policy = depositPolicy()
+		a := postgres.Account{Entity: x.Entity, Key: "held-" + party, Owner: party, Currency: "USD", Category: "MARGIN", Subaccount: "DEPOSIT"}
+		if party == "different" {
+			a.Subaccount = "other"
+		}
+		apply(ctx, d.a, openAccount(a)).check(t, nil, false)
+		want := 1
+		if party == "ambiguous" {
+			a.Subaccount, a.Key = "other", "held-extra"
+			apply(ctx, d.a, openAccount(a)).check(t, nil, false)
+			want++
+		}
+		if party == "disabled" {
+			execute(t, d.a, "UPDATE ledger_accounts SET registry_active=false,registry_revision=2 WHERE owner_key=$1", party)
+		}
+		r := apply(ctx, d.a, importClient(x, nil))
+		if party == "same" {
+			r.check(t, nil, false)
+			expect(t, d.b, `(SELECT count(*)=1 AND bool_and(account_key=$2 AND registry_active AND balance=0)
+ FROM ledger_accounts WHERE owner_key=$1 AND category='MARGIN')`, party, a.Key)
+			continue
+		}
+		opsWant(t, r.err, "VERSION_CONFLICT")
+		expect(t, d.b, `NOT EXISTS(SELECT FROM capacity_usage WHERE institution_id=$1)
+ AND NOT EXISTS(SELECT FROM budget_heads WHERE institution_id=$1)
+ AND (SELECT count(*)=$2 AND bool_and(category='MARGIN' AND balance=0 AND registry_active=($1<>'disabled'))
+ FROM ledger_accounts WHERE owner_key=$1)
+ AND NOT EXISTS(SELECT FROM registry_events WHERE action='OPEN_CLIENT' AND resource_id=$1)`, party, want)
+	}
+}
+
+func TestClientDepositInventory(t *testing.T) {
+	d := regBench(t)
+	ctx := t.Context()
+	audit, err := os.ReadFile("../../../scripts/audit_client_deposits.sql")
+	requireOK(t, err)
+	check := func(want ...string) {
+		t.Helper()
+		tx, err := d.b.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		requireOK(t, err)
+		defer func() { requireOK(t, tx.Rollback(ctx)) }()
+		rows, err := tx.Query(ctx, string(audit))
+		requireOK(t, err)
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var entity, party, asset, issue string
+			var revision int64
+			requireOK(t, rows.Scan(&entity, &party, &revision, &asset, &issue))
+			expectedRevision := int64(1)
+			if party == "credit" {
+				expectedRevision = 2
+			}
+			if entity != "issuer" || revision != expectedRevision {
+				t.Fatal("unexpected policy reference")
+			}
+			got = append(got, strings.Join([]string{party, asset, issue}, "/"))
+		}
+		requireOK(t, rows.Err())
+		if !slices.Equal(got, want) {
+			t.Fatalf("deposit candidates %v, expected %v", got, want)
+		}
+	}
+	x := clientImport("fresh")
+	x.Policy = depositPolicy()
+	apply(ctx, d.a, importClient(x, nil)).check(t, nil, false)
+	apply(ctx, d.a, importClient(clientImport("credit"), nil)).check(t, nil, false)
+	check()
+
+	// A retained credit opening cannot provision a new asset when the
+	// policy changes. Its old proof must not silently repair this gap.
+	apply(ctx, d.a, limitsFor("credit", 1, depositPolicy())).check(t, nil, false)
+	apply(ctx, d.b, importClient(clientImport("credit"), nil)).check(t, nil, true)
+	check("credit/USD/MISSING")
+	apply(ctx, d.a, limitsFor("credit", 2, credit("20"))).check(t, nil, false)
+	check()
+	for _, party := range []string{"ambiguous", "disabled", "missing", "other"} {
+		policy := depositPolicy()
+		if party == "missing" {
+			policy.Conversions["EUR"] = capacity.Discount{Rate: "1.05", Factor: "1"}
+		}
+		apply(ctx, d.a, limitsFor(party, 0, policy)).check(t, nil, false)
+		a := postgres.Account{Entity: "issuer", Key: "held-" + party, Owner: party, Currency: "USD", Category: "MARGIN", Subaccount: "DEPOSIT"}
+		if party == "other" {
+			a.Subaccount = "history"
+		}
+		apply(ctx, d.a, openAccount(a)).check(t, nil, false)
+		if party == "ambiguous" {
+			a.Subaccount, a.Key = "history", "second"
+			apply(ctx, d.a, openAccount(a)).check(t, nil, false)
+		}
+	}
+	execute(t, d.a, "UPDATE ledger_accounts SET registry_active=false,registry_revision=2 WHERE owner_key='disabled'")
+	// Deliberately model an incomplete legacy import at the persistence
+	// boundary. New applications reject this before writing the policy.
+	execute(t, d.a, `INSERT INTO budget_heads(entity_id,institution_id,asset,revision,actor,policy)
+ VALUES('issuer','incomplete','',1,'archived','{"Mode":"DEPOSIT","Currency":"USD","Conversions":null}')`)
+	check("ambiguous/USD/MULTIPLE", "disabled/USD/DISABLED", "incomplete//CHECK_TERMS", "missing/EUR/MISSING", "other/USD/CHECK_PURPOSE")
+	expect(t, d.b, `NOT EXISTS(SELECT FROM journals) AND NOT EXISTS(SELECT FROM ledger_accounts WHERE balance<>0)
+ AND NOT EXISTS(SELECT FROM ledger_accounts WHERE owner_key='credit' AND category='MARGIN')`)
 }
 
 func TestClientOpeningLegacy(t *testing.T) {

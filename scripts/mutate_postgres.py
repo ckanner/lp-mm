@@ -6,6 +6,22 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def deposit_opening():
+    pg = "internal/adapters/postgres"
+    probe(pg, "client_opening.go", "for _, asset := range deposits {", "for _, asset := range x.Assets {", "TestClientDepositDimensions")
+    probe(pg, "client_opening.go", "if !out.Replay {", "if true {", "TestClientDepositDimensions")
+    probe(pg, "client_opening.go", "s.Entity, account, true", "s.Entity, account, false", "TestClientDepositLegacy")
+    probe("internal/gen/db", "client_opening.sql.go", "HAVING count(a.id)<>1 OR NOT", "HAVING false AND NOT", "TestClientDepositLegacy")
+    order = "TestClientDepositOrder/fresh"
+    probe("internal/gen/db", "registry.sql.go", "AND r.resource=$2", "AND r.resource=$2 AND r.kind<>'MARGIN'", order)
+    probe("internal/app/movements", "plan.go", "Amount: value.String()", "Amount: value.Abs().String()", order)
+    probe("internal/domain/capacity", "policy.go", "factor, _ := parse(d.Factor)", "factor, _ := parse(d.Rate)", order)
+    probe(pg, "funding.go", "_, err = f.RevalueCapacity(ctx, p.Entity, p.Institution)", "", order)
+    probe(pg, "ops_settlement.go", '(v.Purpose != "DEPOSIT" || s.Has("DEPOSIT_ALLOCATE"))', "true", order)
+    probe(pg, "ops_policy.go", "p.Rating, p.Multiplier = value, choices[value]", "p.Rating, p.Multiplier = value, choices[p.Rating]", order)
+    probe(pg, "orders_quote.go", "t.board != g.boardRevision || ", "", order)
+
+
 def lifecycle_funds():
     case = "TestLifecycleFundsAndHedge"
     probe("internal/adapters/postgres", "ops_settlement.go", "Available: state.Available.String()", "Available: state.Ceiling.String()", case)
@@ -302,6 +318,7 @@ def trace_fx():
 
 
 if __name__ == "__main__":
+    deposit_opening()
     lifecycle_funds()
     trace_delivery()
     trace_fx()
@@ -550,7 +567,7 @@ if __name__ == "__main__":
         ("e.id=$19 AND e.revision=$20", "e.id=$19 AND $20::bigint>0", "TestRegistryOwnTransfer"),
     ]:
         probe("internal/gen/db", "recipients.sql.go", *case)
-    probe("internal/gen/db", "client_opening.sql.go", "AND (NOT registry_active OR NOT (", "AND false AND (NOT registry_active OR NOT (", "TestClientOpeningLegacy")
+    probe("internal/gen/db", "client_opening.sql.go", "AND (NOT c.registry_active OR NOT (", "AND false AND (NOT c.registry_active OR NOT (", "TestClientOpeningLegacy")
     probe("internal/adapters/postgres", "client_opening.go", "if prior == \"\" {", "if true {", "TestClientOpeningReplayAndAuthority")
     probe("internal/adapters/postgres", "client_opening.go", "Settlement: accounts[0].LedgerKey", "Settlement: accounts[1].LedgerKey", "TestClientOpeningTradeAndAllocation")
     probe("internal/adapters/postgres", "registry.go", 'r.AccountKey, r.ResourceID = key, key+', 'r.AccountKey, r.ResourceID = a.LedgerKey, key+', "TestRegistryLegacyManualClose")

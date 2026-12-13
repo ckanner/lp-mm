@@ -1,5 +1,18 @@
 import sample from "./fixtures/operations.json" with { type: "json" };
 export const wide = ["OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"];
+export const depositLedger = {
+  role: "MARGIN",
+  owner: "client",
+  subaccount: "DEPOSIT",
+  currency: "USDT",
+  ledgerKey: "A-3333333333333333333333333333333333333333",
+  category: "MARGIN",
+  name: "MARGIN / client / DEPOSIT / USDT",
+  balance: "0",
+  version: "1",
+  updatedAt: "2026-12-12T16:12:54.578470Z",
+  status: "ACTIVE",
+};
 export const business = [
   ...wide,
   "RISK_READ",

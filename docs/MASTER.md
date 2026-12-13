@@ -448,9 +448,9 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T35 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [本地 FIX 回放](./delivery/T09-T13-T35.md)含缺序、重连、旧代次及回滚。真实字典与经纪商待 C2 |
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37-FX-trace.md | [经纪商回环](./delivery/T37.md)验证 12 项。[外汇追溯](./delivery/T37-FX-trace.md)复核缺序、跨账户重号、历史终态和隐藏详情时的说明文案。仍待 C2 和现场认证。 |
-| T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T38-contention.md | [双人同版竞争](./delivery/T38-contention.md) 两个有权会话仅一次生效，复核提交前不可见、败者重读、双方审计。另见[审批与恢复](./delivery/T43-materials.md)，待甲方角色回签。 |
+| T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG03-deposit.md | [预存开户](./delivery/BG03-deposit.md)按折算币种配户，历史歧义整笔回滚。[同版竞争](./delivery/T38-contention.md)只一次生效、败者重读，另验[审批与恢复](./delivery/T43-materials.md)。待角色回签。 |
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇链路](./delivery/RCN-05.md)区分原对账批次和当前外单。[风险原号](./delivery/T32-FX-risk.md)、[合单](./delivery/T37-FX-trace.md)、[长号](./delivery/T39-references.md)与[分批](./delivery/T39-trace-pages.md)分验。待试用。 |
-| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [四批只读联验](./delivery/RCN-05.md)核对外汇原号、两张凭证与旧批次。[受理](./delivery/T20-ack.md)、[截点](./delivery/T20-cut.md)及[冲正](./delivery/BG15-contention.md)分验。待原件。 |
+| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG03-deposit.md | [登记预存](./delivery/BG03-deposit.md)核对实键、预览和原件，预存不抵收款。[四批对账](./delivery/RCN-05.md)与[冲正](./delivery/BG15-contention.md)分验。待 B6、B14 及真实账单。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [核查分流](./delivery/RCN-05.md)仅现货进入核查，外汇按原外单追溯。[确认](./delivery/BNF-04.md)区分累计和新增、分币费用。待独立场所凭证、费率与授权。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-ci.md | [本机 G1](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。[CI 重跑](./delivery/T42-ci.md)保留原失败。缺同版复估、币安测试网 13 项及签署原件。 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇对账](./delivery/RCN-05.md)实连本地双站，八条路径各自留证。[分窗](./delivery/T43-local.md)、[退出](./delivery/T43-cleanup.md)、[原件](./delivery/T43-materials.md)及[对冲](./delivery/T43-auto.md)另验。待 T42、C3 与客户环境。 |
@@ -461,11 +461,11 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |
 | T49 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [上线及复盘](./delivery/T42-T49.md) 模拟核对 D5、期初、暂停、回退、逐币日结。未部署或放量 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
-| T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T13-T60.md | [两种额度](./delivery/T11-T59.md)含降级、冻结和预存冲正并发。[授信联验](./delivery/T13-T60.md)区分 USD 风险额度与 USDT 收付。待 A3、B11。 |
+| T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/BG03-deposit.md | [预存联验](./delivery/BG03-deposit.md)从首次配户到降级拒单，保留历史用量。[双模式](./delivery/T11-T59.md)另验冻结和冲正。与[授信交收](./delivery/T13-T60.md)分列。待 A3、B11。 |
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T13-T60.md | [双边核销](./delivery/T13-T60.md)后客户占用释放，原日累计不退，外单继续保留余量。[分笔与冲回](./delivery/T10-T25.md)另验。待 B4、B14。 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T61-lots.md | [迟到后抵消](./delivery/T61-lots.md)复核原到期前后与存量筛查。[跨档](./delivery/T61-band.md)及[重启](./delivery/T14-T16.md)单验。待 B12、D3 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
-| T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [收付联验](./delivery/T43-materials.md) 第二件失败双侧回滚，核销后七笔流水按原号重放不变。分次精度见 BG15，仍待 B4、B6 和 ORDER-14。 |
+| T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG03-deposit.md | [逐笔核对预存](./delivery/BG03-deposit.md)原币、折扣与缺口，原客户单及日占用不重复。[双向核销](./delivery/T43-materials.md)另验。待 B4、B6、B11 和 ORDER-14。 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [预检回放](./delivery/T34-T64.md) 合成账户 3 查、买卖各 1 次委托校验，撮合 0 笔。核对批次、签名窗口、实时余量和并发复用。C1、B14 仍待提供。 |
 | T65 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Kraken 本地 V01～12，仍缺 C1、T43、T66 和独占账号 |
 | T66 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T42-T49.md | [第三家](./delivery/T42-T49.md) 核对分批前置、独立场所与账户、在压写出和停发。A2 批次与 D1～D5 待定 |

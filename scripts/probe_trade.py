@@ -377,6 +377,8 @@ CASES = [
     ('apps/ops/src/live/Health.tsx', '上次采样已过期', '最近一次采样正常', 'apps/ops/test/unit/health.test.tsx', '健康详情按最近采样'),
     ('apps/ops/src/live/Accounts.tsx', '导入开户请按原始开户凭据核查', '开户均查后台', 'apps/ops/test/unit/directory.test.tsx', '受限只读账户提示导入来源'),
 # BG03 字典、外部账户、账本和单次查号
+    ('apps/ops/src/live/registry.ts', 'MARGIN: "客户预存户"', 'MARGIN: "经纪商保证金户"', 'apps/ops/test/unit/directory.test.tsx', '客户预存户按实键查看'),
+    ('apps/ops/src/live/Accounts.tsx', 'const clients = { CLIENT: roles.CLIENT };', 'const clients = { CLIENT: roles.CLIENT, MARGIN: roles.MARGIN };', 'apps/ops/test/unit/directory.test.tsx', '客户预存户按实键查看'),
     ('apps/ops/src/live/registry.ts', 'data.entity === entity', 'true', 'apps/ops/test/unit/registry.test.ts', '字典项编码'),
     ('apps/ops/src/live/registry.ts', '!filter.currency || row.currency === filter.currency', 'true', 'apps/ops/test/unit/registry.test.ts', '同一账本键'),
     ('apps/ops/src/live/registry.ts', 'account.externalId === row.id', 'true', 'apps/ops/test/unit/registry.test.ts', '外部账户关联合同要求法人'),

@@ -9,9 +9,19 @@ SELECT coalesce((SELECT new_value FROM registry_events
 -- An old "trade" account cannot silently acquire a second settlement alias.
 -- name: ClientOpeningState :one
 SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
- (NOT EXISTS(SELECT FROM ledger_accounts
- WHERE entity_id=sqlc.arg(entity) AND category='CLIENT' AND owner_key=sqlc.arg(party)
- AND (NOT registry_active OR NOT (
-      (subaccount='SETTLEMENT' AND account_key=sqlc.arg(settlement)) OR
-      (subaccount='UNALLOCATED' AND account_key=sqlc.arg(unallocated))
- ))))::boolean AS compatible;
+ (NOT EXISTS(SELECT FROM ledger_accounts c
+ WHERE c.entity_id=sqlc.arg(entity) AND c.category='CLIENT' AND c.owner_key=sqlc.arg(party)
+ AND (NOT c.registry_active OR NOT (
+      (c.subaccount='SETTLEMENT' AND c.account_key=sqlc.arg(settlement)) OR
+      (c.subaccount='UNALLOCATED' AND c.account_key=sqlc.arg(unallocated))
+ )))
+ -- A new deposit customer needs exactly one unambiguous posting path
+ -- per approved funding currency. Never rename or co-opt a historical
+ -- margin bucket that was provisioned for a different purpose.
+ AND NOT EXISTS (
+   SELECT d.asset FROM unnest(sqlc.arg(deposits)::text[]) AS d(asset)
+   LEFT JOIN ledger_accounts a ON a.entity_id=sqlc.arg(entity)
+     AND a.category='MARGIN' AND a.owner_key=sqlc.arg(party) AND a.currency=d.asset
+   GROUP BY d.asset
+   HAVING count(a.id)<>1 OR NOT bool_and(a.registry_active AND a.subaccount='DEPOSIT')
+ ))::boolean AS compatible;

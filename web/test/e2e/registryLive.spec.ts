@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import sample from "../fixtures/registry.json" with { type: "json" };
-import { wide } from "../opsBusiness";
+import { depositLedger, wide } from "../opsBusiness";
 import { openConsole } from "./consoleJourney";
 import { widths } from "./opsJourney";
 
@@ -83,7 +83,7 @@ for (const width of widths) {
                     updatedAt: sample.accounts.items[0]?.updatedAt,
                   },
                 ]
-              : sample.accounts.items;
+              : [depositLedger, ...sample.accounts.items];
             return { json: { ...sample.accounts, items } };
           }
           if (
@@ -190,7 +190,14 @@ for (const width of widths) {
       await page.locator("body").evaluate((el, n) => (el.textContent ?? "").includes(n), internal),
     ).toBe(false);
     await button("账本账户").press("Enter");
+    await expect(page.getByText(/预存户按开户获准币种建立，本页只供查看/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: depositLedger.name })).toBeVisible();
+    await expect(page.getByText("客户预存户 · client", { exact: true })).toBeVisible();
+    await expect(page.getByText(depositLedger.ledgerKey, { exact: true })).toBeVisible();
+    await expect(button(/停用账本账户/)).toHaveCount(0);
+    await checkpoint("BG03-client-deposit");
     await button("新增账本账户").press("Enter");
+    await expect(page.getByLabel("账户类别").locator('option[value="MARGIN"]')).toHaveCount(0);
     await page.getByLabel("账户类别").selectOption("FEE");
     await page.getByLabel("子账户").fill("maker");
     await page.getByLabel("币种").selectOption("USD");

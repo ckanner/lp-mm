@@ -307,7 +307,15 @@ def trace_paging():
            "traceSnapshot(s, q.ID, t)", "TestTraceScope")
 
 
+def deposit_opening():
+    detect("internal/app/registry", "validation.go", 'Role: "MARGIN", Owner: party', 'Role: "CLIENT", Owner: party', "TestClientDeposit")
+    detect("internal/app/registry", "validation.go", 'case "TRADING", "FEE", "EQUITY":', 'case "MARGIN":\n\tcase "TRADING", "FEE", "EQUITY":', "TestClientDeposit")
+    detect("internal/app/registry", "validation.go", "entity, d.Role, d.Owner, d.Subaccount", "entity, d.Role, d.Subaccount", "TestClientDeposit")
+    detect("internal/adapters/postgres", "client_opening.go", "if !out.Replay {", "if true {", "TestClientOpening")
+
+
 if __name__ == "__main__":
+    deposit_opening()
     trace_reference()
     risk_fx_warnings()
     trace_paging()

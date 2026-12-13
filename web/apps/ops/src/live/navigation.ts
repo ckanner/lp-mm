@@ -215,7 +215,8 @@ export const pages: Record<PageId, Info> = {
   accounts: {
     group: "registry",
     label: tools.accounts,
-    guide: "场所、银行和经纪商账户按外部账户自动生成。客户开户自动建立往来户，此处可按需补建。",
+    guide:
+      "场所、银行和经纪商账本随外部账户建立。客户开户时创建往来户，可在此补建。预存户按开户获准币种建立，本页只供查看。",
   },
   health: {
     group: "system",

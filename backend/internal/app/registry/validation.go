@@ -181,8 +181,19 @@ func Preview(entity string, d Dimensions) (Account, error) {
 	default:
 		return Account{}, ErrInvalid
 	}
+	return ledgerAccount(entity, d, category), nil
+}
+
+// ClientDeposit derives the separate collateral ledger for an approved
+// client opening. The public Preview command must not offer this role.
+func ClientDeposit(entity, party, asset string) Account {
+	d := Dimensions{Role: "MARGIN", Owner: party, Subaccount: "DEPOSIT", Currency: asset}
+	return ledgerAccount(entity, d, d.Role)
+}
+
+func ledgerAccount(entity string, d Dimensions, category string) Account {
 	key := "A-" + digest([]string{entity, d.Role, d.Owner, d.Subaccount})[:40]
-	return Account{Dimensions: d, LedgerKey: key, Category: category, Name: DisplayName(d), Balance: "0"}, nil
+	return Account{Dimensions: d, LedgerKey: key, Category: category, Name: DisplayName(d), Balance: "0"}
 }
 
 func DisplayName(d Dimensions) string {
