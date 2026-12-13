@@ -59,6 +59,10 @@ func TestDeskAuthority(t *testing.T) {
 	if n != 3 {
 		t.Fatal(n)
 	}
+	poll.Task = desk.Quote
+	poll.Quote = orders.Request{Pair: "BTC/USDT", Side: "BUY"}
+	// Uncertainty wins even if a joined error also looks like a refusal.
+	runAccess(t, append(steps(), sqlError("LockQuoteGuard", errors.Join(ErrCommitUnknown, orders.ErrClosed))), run, ErrCommitUnknown, 1)
 	profile.Accounts = []id.Account{{ID: "ac", Name: "内部", Internal: true}}
 	profile.Role = id.Trader
 	profile.Account = ""

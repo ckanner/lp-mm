@@ -576,25 +576,108 @@ export function resourceRef(value: unknown) {
   requireShape(auditResource.test(key));
   return key;
 }
-export const auditLog = object({
-  asOf: timestamp,
-  nextCursor: text,
-  items: list(
-    object({
-      operationId: blank(id),
-      actor: blank(id),
-      at: timestamp,
-      address: reason,
-      section: id,
-      kind: id,
-      resourceId: blank(resourceRef),
-      result: choice("SUCCESS", "DENIED", "FAILED", "EXECUTION_MISMATCH", "VERIFY"),
-      reason: text,
-      oldValue: text,
-      newValue: text,
-    }),
-  ),
+export const tradeSubject = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+export const tradeAction = /^(?:QUOTE_ADJUSTED|REJECT_[A-Z][A-Z0-9_]{0,63})$/;
+function tradingSubject(value: unknown) {
+  const name = text(value);
+  requireShape(tradeSubject.test(name));
+  return name;
+}
+function tradingID(prefix: "T" | "Q") {
+  return (value: unknown) => {
+    const key = id(value);
+    requireShape(
+      key.startsWith(prefix) &&
+        /^[1-9][0-9]{0,18}$/.test(key.slice(1)) &&
+        BigInt(key.slice(1)) < 9223372036854775807n,
+    );
+    return key;
+  };
+}
+function quoteDecimal(value: unknown) {
+  const n = positive(value);
+  requireShape(!n.includes(".") || !n.endsWith("0"));
+  return n;
+}
+function tradingReason(value: unknown) {
+  // Historical platform overrides use a 512-byte limit. Preserve the exact
+  // recorded text including format controls, made visible in the audit view.
+  requireShape(
+    typeof value === "string" &&
+      /\P{White_Space}/u.test(value) &&
+      !/\p{Cc}/u.test(value) &&
+      new TextEncoder().encode(value).length <= 512,
+  );
+  return value;
+}
+const logFields = {
+  operationId: blank(id),
+  actor: blank(id),
+  at: timestamp,
+  address: reason,
+  section: id,
+  kind: id,
+  resourceId: blank(resourceRef),
+  result: choice("SUCCESS", "DENIED", "FAILED", "EXECUTION_MISMATCH", "VERIFY"),
+  reason: text,
+  oldValue: text,
+  newValue: text,
+};
+const regularLog = object(logFields);
+const quoteID = tradingID("Q");
+const tradeLog = object({
+  ...logFields,
+  section: choice("trading"),
+  actor: tradingSubject,
+  resourceId: id,
+  kind: text,
+  reason: tradingReason,
+  operationId: choice(""),
+  address: choice("UNKNOWN"),
+  oldValue: choice(""),
+  newValue: choice(""),
+  trade: object({
+    eventId: tradingID("T"),
+    party: tradingSubject,
+    subject: tradingSubject,
+    channel: choice("CUSTOMER", "TRADER"),
+    adjustment: optional(
+      object({
+        parentId: quoteID,
+        pair,
+        side: choice("BUY", "SELL"),
+        quantity: quoteDecimal,
+        priorPrice: quoteDecimal,
+        price: quoteDecimal,
+      }),
+    ),
+  }),
 });
+function logEntry(value: unknown): ReturnType<typeof regularLog> | TradingLogEntry {
+  if (!value || typeof value !== "object" || !Object.hasOwn(value, "trade")) {
+    const row = regularLog(value);
+    requireShape(row.section !== "trading");
+    return row;
+  }
+  const row = tradeLog(value),
+    change = row.trade.adjustment;
+  if (change) {
+    requireShape(
+      row.trade.channel === "TRADER" && row.kind === "QUOTE_ADJUSTED" && row.result === "SUCCESS",
+    );
+    requireShape(quoteID(row.resourceId) !== change.parentId);
+    requireShape(!/\p{Nd}(?:[\p{Z}\p{Pd}.\p{Cf}]*\p{Nd}){7}/u.test(row.reason));
+    const [base, counter] = change.pair.split("/");
+    requireShape(base !== counter);
+  } else {
+    requireShape(
+      row.result === "DENIED" && tradeAction.test(row.kind) && row.kind === `REJECT_${row.reason}`,
+    );
+  }
+  return row;
+}
+export type TradingLogEntry = ReturnType<typeof tradeLog>;
+export const auditLog = object({ asOf: timestamp, nextCursor: text, items: list(logEntry) });
 export const userChange = object({ ...versioned, ...customer, unlock: boolean });
 export const change = object({ ...versioned, resourceId: resourceKey, value: text });
 export const cashEvent = object({ ...cashFields, ...instruction, eventId: id });

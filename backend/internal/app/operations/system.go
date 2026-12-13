@@ -51,17 +51,36 @@ type AuditLog struct {
 	Items      []LogEntry `json:"items"`
 }
 type LogEntry struct {
-	OperationID string `json:"operationId"`
-	Actor       string `json:"actor"`
-	At          string `json:"at"`
-	Address     string `json:"address"`
-	Section     string `json:"section"`
-	Kind        string `json:"kind"`
-	ResourceID  string `json:"resourceId"`
-	Result      string `json:"result"`
-	Reason      string `json:"reason"`
-	OldValue    string `json:"oldValue"`
-	NewValue    string `json:"newValue"`
+	OperationID string      `json:"operationId"`
+	Actor       string      `json:"actor"`
+	At          string      `json:"at"`
+	Address     string      `json:"address"`
+	Section     string      `json:"section"`
+	Kind        string      `json:"kind"`
+	ResourceID  string      `json:"resourceId"`
+	Result      string      `json:"result"`
+	Reason      string      `json:"reason"`
+	OldValue    string      `json:"oldValue"`
+	NewValue    string      `json:"newValue"`
+	Trade       *TradeAudit `json:"trade,omitempty"`
+}
+
+// TradeAudit identifies the immutable attempt, not an order or a command.
+type TradeAudit struct {
+	EventID    string           `json:"eventId"`
+	Party      string           `json:"party"`
+	Subject    string           `json:"subject"`
+	Channel    string           `json:"channel"`
+	Adjustment *QuoteAdjustment `json:"adjustment,omitempty"`
+}
+
+type QuoteAdjustment struct {
+	ParentID   string `json:"parentId"`
+	Pair       string `json:"pair"`
+	Side       string `json:"side"`
+	Quantity   string `json:"quantity"`
+	PriorPrice string `json:"priorPrice"`
+	Price      string `json:"price"`
 }
 
 // A role change accepts neither arbitrary grants nor a new authentication

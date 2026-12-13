@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +48,16 @@ type orderGate struct {
 	marks           map[string]amount.Decimal
 }
 
+// WithinSingle on a managed board and the legacy capacity check both
+// require a live counter-to-risk conversion. Preserve their distinct errors.
+func (g orderGate) valuationError(err error) error {
+	v := g.Policy.Valuation
+	if g.At.UnixMicro() < v.FromUS || g.At.UnixMicro() >= v.UntilUS {
+		return quoteRefusal{err, quoteValuation}
+	}
+	return err
+}
+
 func (f *Facts) policyFor(ctx context.Context, k catalog.Key, subject string) (orderGate, catalog.Version, error) {
 	var g orderGate
 	product := catalog.Version{Key: k}
@@ -82,7 +93,7 @@ type liveRoute struct {
 	source                       market.Source
 	session                      int64
 	spending, account, inventory string
-	quote                        bool
+	quote, expired               bool
 }
 
 func (f *Facts) lockBooks(ctx context.Context, s orders.Scope, g orderGate, side string) ([]liveRoute, error) {
@@ -123,9 +134,13 @@ func (f *Facts) lockBooks(ctx context.Context, s orders.Scope, g orderGate, side
 }
 func (f *Facts) readBooks(ctx context.Context, s orders.Scope, routes []liveRoute, at time.Time) ([]market.Snapshot, error) {
 	var books []market.Snapshot
-	for _, r := range routes {
+	for i := range routes {
+		r := &routes[i]
+		r.expired = false
 		b, err := f.loadBook(ctx, r.source, r.session)
 		if errors.Is(err, market.ErrStale) || errors.Is(err, market.ErrUnavailable) {
+			// A generation without a first frame also returns ErrStale.
+			r.expired = errors.Is(err, market.ErrStale) && !b.ValidUntil.IsZero() && !at.Before(b.ValidUntil)
 			continue
 		}
 		if err != nil {
@@ -134,6 +149,7 @@ func (f *Facts) readBooks(ctx context.Context, s orders.Scope, routes []liveRout
 		if r.authority != nil {
 			src, ok := r.authority.Source(r.source.Venue, r.source.Pair, r.account, r.inventory)
 			if !ok || !prepareQuoteBook(r.authority, src, &b, at.UnixMicro()) {
+				r.expired = ok && !at.Before(b.ValidUntil)
 				continue
 			}
 		}
@@ -193,18 +209,44 @@ func (f *Facts) lockPositions(ctx context.Context, p catalog.Plan) (map[string]r
 	}
 	return controls, nil
 }
-func (f *Facts) prepareControls(ctx context.Context, g *orderGate) error {
+
+// Report expiry only if every locked candidate for the missing leg has a
+// confirmed expired frame. Mixed failures establish only lack of a route.
+func missingRoute(symbol string, routes []liveRoute) error {
+	code := quoteNoRoute
+	for _, r := range routes {
+		if r.source.Pair != symbol {
+			continue
+		}
+		if !r.expired {
+			return quoteRefusal{orders.ErrUnavailable, quoteNoRoute}
+		}
+		code = quoteBookStale
+	}
+	return quoteRefusal{orders.ErrUnavailable, code}
+}
+
+func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []liveRoute) error {
 	g.marks = map[string]amount.Decimal{}
 	for symbol, c := range g.controls {
 		if !c.At.IsZero() && !c.At.After(g.At) && g.At.Before(c.Until) {
 			g.marks[symbol] = c.USDPerBase
 		}
 	}
-	for symbol, in := range g.Controls {
+	// A stale second leg must not become the first leg's unpriced
+	// portfolio position. Check all required marks before any such read.
+	symbols := slices.Sorted(maps.Keys(g.Controls))
+	for _, symbol := range symbols {
 		c := g.controls[symbol]
-		if !c.Valid(in.Position.Key, g.At) {
+		if !c.Valid(g.Controls[symbol].Position.Key, g.At) {
+			if g.marks[symbol].Sign() <= 0 || c.USDPerQuote.Sign() <= 0 {
+				return quoteRefusal{orders.ErrUnavailable, quoteValuation}
+			}
 			return orders.ErrUnavailable
 		}
+	}
+	for _, symbol := range symbols {
+		in, c := g.Controls[symbol], g.controls[symbol]
 		gross, _, err := f.portfolio(ctx, in.Position.Key, g.marks)
 		if err != nil {
 			return err
@@ -219,7 +261,7 @@ func (f *Facts) prepareControls(ctx context.Context, g *orderGate) error {
 			}
 		}
 		if !in.VenueAvailable {
-			return orders.ErrUnavailable
+			return missingRoute(symbol, routes)
 		}
 		g.Controls[symbol] = in
 	}
@@ -299,13 +341,13 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 		}
 	}
 	if !f.guardQuote(&g, routes) {
-		return orderGate{}, orders.ErrUnavailable
+		return orderGate{}, g.valuationError(orders.ErrUnavailable)
 	}
 	g.Books, err = f.readBooks(ctx, s, routes, g.At)
 	if err != nil {
 		return orderGate{}, err
 	}
-	if err = f.prepareControls(ctx, &g); err != nil {
+	if err = f.prepareControls(ctx, &g, routes); err != nil {
 		return orderGate{}, err
 	}
 	return g, nil

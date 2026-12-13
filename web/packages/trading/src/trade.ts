@@ -26,7 +26,7 @@ type Open =
   | { kind: "draft" }
   | { kind: "loading" }
   | { kind: "offline" }
-  | { kind: "failed"; code: string }
+  | { kind: "failed"; code: string; requestId?: string | undefined }
   | { kind: "ready"; snapshot: Snapshot };
 export type Outcome =
   | { kind: "pending"; id: string; phase: "posting" | "checking" | "unknown" }
@@ -132,7 +132,15 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
           : gateway.quote(input, abort.signal));
       if (abort.signal.aborted) return;
       if ("code" in response) {
-        change({ kind: "failed", code: response.code });
+        // Only a fresh inquiry has a rejection keyed by its request ID.
+        // Re-reading a quote and overriding an existing price have other keys.
+        const requestId =
+          !previous &&
+          !derive &&
+          ["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE"].includes(response.code)
+            ? response.requestId
+            : undefined;
+        change({ kind: "failed", code: response.code, requestId });
         return;
       }
       const stale =

@@ -177,6 +177,12 @@ func (f *Facts) RequestQuote(ctx context.Context, s orders.Scope, req orders.Req
 		}
 		ladder, err := g.Build(g.rules, req)
 		if err != nil {
+			if (errors.Is(err, orders.ErrLimit) || errors.Is(err, orders.ErrUnavailable)) && g.DirectionLimited(g.rules, req) {
+				return Result{}, quoteRefusal{err, quoteDirection}
+			}
+			if errors.Is(err, orders.ErrLimit) {
+				return Result{}, g.valuationError(err)
+			}
 			return Result{}, err
 		}
 		q, err = f.saveQuote(ctx, s, g, req.Side, ladder.Levels, lockedTerms{}, "", "")

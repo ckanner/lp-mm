@@ -54,7 +54,7 @@ MODELS = {
     "dictionaries": "DictionaryPage", "accounts": "AccountPage", "externals": "ExternalPage",
     "recipients": "RecipientPage", "dictionaryChange": "DictionaryChange", "externalChange": "ExternalChange",
     "accountChange": "AccountChange", "recipientChange": "RecipientChange", "reveal": "Reveal",
-    "context": "DeskContext", "staff": "StaffPage", "staffChange": "StaffChange", "staffChanged": "Receipt", "auditLog": "AuditLog", "health": "HealthSnapshot",
+    "context": "DeskContext", "staff": "StaffPage", "staffChange": "StaffChange", "staffChanged": "Receipt", "auditLog": "AuditLog", "tradeAudit": "AuditLog", "health": "HealthSnapshot",
     "catalogue": "Catalogue", "audit": "Audit", "batches": "BatchPage", "batch": "Batch",
     "cashPage": "CashPage", "capacity": "PartyCapacity", "obligation": "Obligation",
     "risk": "Risk", "trace": "Trace", "reviewCase": "ReviewCase", "users": "CustomerPage",
@@ -87,7 +87,7 @@ READ = {
     "RecipientPage": ("查授权客户或自有收款白名单", BENEFICIARY),
     "DeskContext": ("读取业务时区和限额版本", "OPS_CONTEXT"),
     "StaffPage": ("读取员工及其可管理状态", "OPS_CONTEXT + STAFF_READ + 法人全范围"),
-    "AuditLog": ("查看操作或配置变更记录", "OPS_CONTEXT + AUDIT_READ + 法人全范围"),
+    "AuditLog": ("查看操作、配置变更或交易审计记录", "OPS_CONTEXT + AUDIT_READ + 法人全范围。trading 另需 RISK_READ"),
     "HealthSnapshot": ("只读服务健康快照", "OPS_CONTEXT + HEALTH_READ"),
     "Catalogue": ("查询授权配置与最近一次修改", "CONFIG_READ"),
     "Audit": ("按本人操作号查变更", "原操作当前授权"),
@@ -151,6 +151,8 @@ ENUMS = {
     "StaffChange.role": ["operator", "ops-reader", "dealer"],
     "HealthCard.state": ["ONLINE", "OFFLINE", "UNKNOWN", "TIMEOUT", "DISCONNECTED"],
     "LogEntry.result": ["SUCCESS", "DENIED", "FAILED", "EXECUTION_MISMATCH", "VERIFY"],
+    "TradeAudit.channel": ["TRADER", "CUSTOMER"],
+    "QuoteAdjustment.side": ["BUY", "SELL"],
     "Customer.role": ["customer", "platform-reader"],
     "UserChange.role": ["customer", "platform-reader"],
     "CashEvent.direction": ["IN", "OUT"], "CashEvent.purpose": ["RECEIPT", "DEPOSIT", "DELIVERY"],
@@ -334,6 +336,16 @@ def field_type(model, name, go):
         spec.update(pattern=r"^(?!0$)(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$"
                     if name in ("quantity", "price") else r"^(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$",
                     maxLength=39)
+    if model == "TradeAudit" and name == "eventId":
+        spec.update(pattern=r"^T[1-9][0-9]{0,18}$", description="独立审计事件号。同一人使用同一关联编号的多次拒绝分别留存。")
+    if model == "TradeAudit" and name in ("party", "subject"):
+        spec.update(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+    if model == "QuoteAdjustment" and name == "parentId":
+        spec.update(pattern=r"^Q[1-9][0-9]{0,18}$", description="派生报价的原报价号。原档价取自改价当时保存的 PriorPrice。")
+    if model == "QuoteAdjustment" and name == "pair":
+        spec.update(pattern=r"^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$")
+    if model == "QuoteAdjustment" and name in ("quantity", "priorPrice", "price"):
+        spec.update(pattern=r"^(?!0$)(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$", maxLength=39)
     if model == "Balance" and name == "net":
         spec.update(pattern=r"^(?!-0(?:\.0+)?$)-?(?=[0-9.]{1,39}$)(0|[1-9][0-9]{0,37})(\.[0-9]{1,18})?$",
                     maxLength=40, description="已记账净头寸，银行、经纪商、交易所、客户应收应付和保证金按账面符号各计一次。未知时返回 null。")
@@ -514,6 +526,11 @@ def schemas():
         if model == "DepositLot":
             fields["journal"].update(pattern="^J-[1-9][0-9]{0,18}$")
             fields["amount"].update(description="本笔原币入账额。paid 为已抵付，frozen 为冻结，三者均按原币显示。")
+        if model == "LogEntry":
+            fields["trade"]["description"] = ("仅在 trading 返回。QUOTE_ADJUSTED 使用 resourceId 表示派生报价号、reason 表示改价原因，"
+                "改价原因含疑似长数字时整条备注隐藏。SUCCESS 仅表示已生成报价。REJECT_* 按原事件展示，resourceId 可能是请求号、报价号或客户单号，不推断为成交。")
+            result[model].update({"if": {"properties": {"section": {"const": "trading"}}},
+                                  "then": {"required": ["trade"]}, "else": {"not": {"required": ["trade"]}}})
         if model in ("ActivePair", "BoardLeg"):
             fields["bookInvalid"].update(const=True, description="启用场所的盘口损坏，可能导致整笔报价失败。正常时省略。")
             result[model]["dependentSchemas"] = {
@@ -714,11 +731,20 @@ def routes():
             elif name in ("id", "subaccount"):
                 prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
             elif name == "scope":
-                prop = {"type": "string", "enum": ["operations", "configuration"]}
+                prop = {"type": "string", "enum": ["operations", "configuration", "trading"]}
+            elif kind == "audit-log" and name == "party":
+                prop["description"] = "仅 trading 支持。按目标机构编号精确匹配。"
+            elif kind == "audit-log" and name == "actor":
+                prop.update(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$", description="按操作者匹配。仅交易审计兼容含点号、冒号的历史操作者。")
+            elif kind == "audit-log" and name == "action":
+                prop.update(pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|REJECT_[A-Z][A-Z0-9_]{0,63})$",
+                            description="交易审计仅接受 QUOTE_ADJUSTED 或准确的 REJECT_* 事件码。")
             elif name in ("from", "until"):
                 prop = {"type": "string", "format": "date-time", "pattern": STAMP}
             elif name == "resourceId":
                 prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
+                if kind == "audit-log":
+                    prop["description"] = "trading 仅接受普通订单编号，最长 64 位。可按原报价号、派生报价号或拒绝关联号查询。"
             elif name == "section" and kind == "checkup":
                 prop = {"type": "string", "enum": ["RED", "YELLOW"]}
             elif name == "section" and kind == "rules":

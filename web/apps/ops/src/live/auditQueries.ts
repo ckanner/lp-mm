@@ -1,11 +1,18 @@
-import { type auditLog, auditResource, requireShape } from "@lpmm/contracts/operations";
+import {
+  type auditLog,
+  auditResource,
+  requireShape,
+  tradeAction,
+  tradeSubject,
+} from "@lpmm/contracts/operations";
 import { validID } from "@lpmm/contracts/session";
 import { type Clock, toUTC } from "./filterTime";
 import type { PageMark } from "./Remote";
 
-export type Scope = "operations" | "configuration";
+export type Scope = "operations" | "configuration" | "trading";
 export type Filters = {
   actor: string;
+  party?: string;
   action: string;
   resourceId: string;
   from: string;
@@ -29,10 +36,23 @@ const sections = new Set([
 ]);
 export function auditQuery(scope: Scope, form: Filters, clock: Clock) {
   const query: Record<string, string> = { scope };
-  for (const field of ["actor", "action", "resourceId"] as const) {
-    const value = form[field].trim();
+  for (const field of ["actor", "action", "resourceId", "party"] as const) {
+    const value = form[field]?.trim();
     if (!value) continue;
-    if (!(field === "resourceId" ? auditResource.test(value) : validID(value))) return;
+    if (scope === "trading") {
+      if (
+        field === "actor"
+          ? !tradeSubject.test(value)
+          : field === "action"
+            ? !tradeAction.test(value)
+            : !validID(value)
+      )
+        return;
+    } else if (
+      field === "party" ||
+      !(field === "resourceId" ? auditResource.test(value) : validID(value))
+    )
+      return;
     query[field] = value;
   }
   for (const field of ["from", "until"] as const) {
@@ -49,6 +69,8 @@ export function checkAudit(data: ReturnType<typeof auditLog>, query: Record<stri
   for (const row of data.items) {
     requireShape(row.at <= previous);
     previous = row.at;
+    requireShape("trade" in row === (query.scope === "trading"));
+    requireShape(!query.party || ("trade" in row && row.trade.party === query.party));
     if (query.scope === "configuration")
       requireShape(
         sections.has(row.section) &&
@@ -61,13 +83,17 @@ export function checkAudit(data: ReturnType<typeof auditLog>, query: Record<stri
       );
     requireShape(!query.actor || row.actor === query.actor);
     requireShape(!query.action || row.kind === query.action);
-    requireShape(!query.resourceId || row.resourceId === query.resourceId);
+    requireShape(
+      !query.resourceId ||
+        row.resourceId === query.resourceId ||
+        ("trade" in row && row.trade.adjustment?.parentId === query.resourceId),
+    );
     requireShape(!query.from || row.at >= query.from);
     requireShape(!query.until || row.at < query.until);
   }
 }
 // Time is a non-strict boundary. Several commands can have the same millisecond.
-// Only successful configuration commands have a stable public identity.
+// Trade attempts have distinct event IDs, even for identical refusals.
 // In the operations view repeated attempts (including anonymous ones) are distinct.
 export function auditMark(
   data: ReturnType<typeof auditLog>,
@@ -84,7 +110,7 @@ export function auditMark(
   const ids =
     scope === "configuration"
       ? data.items.map((row) => JSON.stringify([row.actor, row.operationId, row.resourceId]))
-      : [];
+      : data.items.flatMap((row) => ("trade" in row ? [row.trade.eventId] : []));
   requireShape(new Set(ids).size === ids.length);
   return {
     snapshot: data.asOf,

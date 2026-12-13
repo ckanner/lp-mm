@@ -424,6 +424,7 @@ func TestOrderFXQuoteAndLegs(t *testing.T) {
 	expect(t, d.a, `(SELECT count(*) FROM risk_legs)=2 AND (SELECT net FROM positions WHERE instrument='EUR/USD')=12512.5 AND
  (SELECT net FROM positions WHERE instrument='BTC/USDT')=-0.2 AND (SELECT used FROM capacity_usage)=14014
  AND (SELECT receivable=12512.5 AND payable=0.2 FROM obligations) AND (SELECT count(*) FROM journals WHERE event_kind='CLIENT_TRADE')=1`)
+	checkQuoteValuations(t, d, s, req)
 	requireOK(t, postgres.New(d.a).CloseFeed(ctx, fx, gen))
 	orderQuote(t, d, s, req, orders.ErrUnavailable)
 	orderQuote(t, d, s, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)

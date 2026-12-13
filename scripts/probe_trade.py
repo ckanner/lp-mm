@@ -12,6 +12,19 @@ from threading import Event
 
 
 CASES = [
+    # W08、W10 交易拒报与改价来源
+    ("apps/ops/src/live/AuditLog.tsx", 'authorized(desk.access, "RISK_READ")', "true", 'apps/ops/test/unit/tradeAudit.test.tsx', "撤去交易权限后"),
+    ("apps/ops/src/live/TradeAudit.tsx", "quoteRefusals.has(kind)", 'kind.startsWith("REJECT_QUOTE_")', 'apps/ops/test/unit/tradeAudit.test.tsx', "只有明确的五种"),
+    ("apps/ops/src/live/TradeAudit.tsx", '["原档价", change.priorPrice]', '["原档价", change.price]', 'apps/ops/test/unit/tradeAudit.test.tsx', "授权只读用户用键盘"),
+    ("apps/ops/src/live/auditQueries.ts", 'requireShape("trade" in row === (query.scope === "trading"));', "", 'apps/ops/test/unit/tradeAudit.test.tsx', "交易日志必须符合"),
+    ("apps/ops/src/live/auditQueries.ts", "[row.trade.eventId]", "[]", 'apps/ops/test/unit/tradeAudit.test.tsx', "同毫秒的拒绝可分页"),
+    ("packages/contracts/src/operations.ts", "quoteID(row.resourceId) !== change.parentId", "true", 'apps/ops/test/unit/tradeAudit.test.tsx', "交易日志必须符合"),
+    ('packages/contracts/src/operations.ts', '/\\P{White_Space}/u.test(value)', '!!value.trim()', 'apps/ops/test/unit/tradeAudit.test.tsx', '仅有格式符的历史'),
+    ('packages/contracts/src/operations.ts', '!/\\p{Nd}(?:[\\p{Z}\\p{Pd}.\\p{Cf}]*\\p{Nd}){7}/u.test(row.reason)', 'true', 'apps/ops/test/unit/tradeAudit.test.tsx', '交易日志必须符合'),
+    ('trade.ts', '!previous &&', '', 'trade.test.ts', '仅新询价的公开拒绝'),
+    ('trade.ts', '!derive &&', '', 'trade.test.ts', '仅新询价的公开拒绝'),
+    ('trade.ts', '["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE"].includes(response.code)', 'true', 'trade.test.ts', '仅新询价的公开拒绝'),
+    ('Common.tsx', 'stage.requestId && (', 'false && (', 'workbench.test.tsx', '受限、离线、无报价'),
     # L07 风险快照、后台轮询与独立停发
     ('packages/contracts/src/operations.ts', 'observedOnly: optional(boolean)', 'observedOnly: boolean', 'packages/contracts/test/unit/operations.test.ts', '告警可省略观察标记'),
     ('packages/contracts/src/operations.ts', 'row.since === report.asOf', 'true', 'packages/contracts/test/unit/operations.test.ts', '告警可省略观察标记'),
@@ -1220,8 +1233,11 @@ def execute(base, vitest, cases, jobs):
         raise RuntimeError("测试文件分组不符")
 
     def baseline(root, test):
-        if run(vitest, root, test) != (0, []):
-            raise RuntimeError("原始测试失败 " + test)
+        code, failed = run(vitest, root, test)
+        if code != 0 or failed:
+            # Only test names and exit status. Never log the raw API fixtures.
+            titles = json.dumps(failed, ensure_ascii=False)
+            raise RuntimeError(f"原始测试失败 {test} exit={code} failed={titles}")
         return test
 
     with ExitStack() as stack:
