@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """One isolated rule replacement, a quote, two real stop barriers and a controlled recovery."""
 import argparse
-from contextlib import contextmanager
 import hashlib
 import http.client
 import json
 import os
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -30,62 +28,13 @@ def signal_source(source, task):
 
 def replace(source, browser, sync):
     """Only the fixed, reviewed-screen event may trigger the preset second candidate."""
-    deadline = time.monotonic() + 60
-    while browser.poll() is None:
-        require(not app.STOP and time.monotonic() < deadline, "等待规则复核界面超时")
-        try:
-            fd = os.open(sync / "ready", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except FileNotFoundError:
-            time.sleep(0.05)
-            continue
-        with os.fdopen(fd, "rb") as raw:
-            info = os.fstat(raw.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
-                    and not info.st_mode & 0o077 and info.st_size <= 6, "审批同步目录异常")
-            if info.st_size < 6:
-                time.sleep(0.02)
-                continue
-            require(raw.read(7) == b"READY\n", "首次审批复核不完整")
-        signal_source(source, "REPLACE")
-        with (sync / "pending").open("xb") as out:
-            os.fchmod(out.fileno(), 0o600)
-            out.write(b"REPLACED\n")
-        os.replace(sync / "pending", sync / "done")
-        return
+    trial.rendezvous(browser, sync, lambda: signal_source(source, "REPLACE"), b"REPLACED\n")
 
 
 def browser_review(root, users, source):
     trial.browser(root, trial.fixture(root, users), "policy",
                   coordinate=lambda browser, sync: replace(source, browser, sync))
     trial.next_login(int(time.time()) // 30)
-
-
-@contextmanager
-def session(root, users, role):
-    port, host, prefix = (8081, trial.OPERATIONS, "/ops/v1") if role in {"operator", "ops-reader"} else (8080, trial.PLATFORM, "/v1")
-    record = users[role]
-    status, headers, raw = app.request(root, port, host, prefix + "/session/login", app.login_body(record))
-    cookie = headers.get("Set-Cookie", "")
-    require(status == 200 and cookie.startswith("__Host-lpmm-"), "审批联验登录被拒")
-    ticket = json.loads(raw)
-    require(ticket["role"] == role and ticket["principal"] == record["username"], "审批联验身份不符")
-    credentials = {"Cookie": cookie.split(";")[0], "X-CSRF-Token": ticket["csrf"]}
-
-    def send(path, body=None, *, account=None, want=200, error=None):
-        fields = dict(credentials)
-        if account is not None:
-            fields["X-Account-ID"] = account
-        code, _, data = app.request(root, port, host, prefix + path, body, fields)
-        require(code == want, f"审批复验 HTTP {code}，预期 {want}")
-        answer = json.loads(data)
-        require(isinstance(answer, dict) and (not error or answer.get("code") == error), "审批应答不符")
-        return answer
-
-    try:
-        yield send
-    finally:
-        require(app.request(root, port, host, prefix + "/session/logout", {}, credentials)[0] == 204,
-                "审批会话未关闭")
 
 
 def choice(send, revision):
@@ -216,12 +165,12 @@ def run_case(api_only):
         signal_source(source, "TEMPLATE")
         if not api_only:
             browser_review(root, users, source)
-        with session(root, users, "operator") as send, session(root, users, "ops-reader") as reader:
+        with trial.session(root, users, "operator") as send, trial.session(root, users, "ops-reader") as reader:
             if api_only:
                 template(send, source)
             else:
                 choice(send, 4)
-            with session(root, users, "customer") as buyer, session(root, users, "dealer") as dealer:
+            with trial.session(root, users, "customer") as buyer, trial.session(root, users, "dealer") as dealer:
                 recovery(send, reader, buyer, dealer, source, state)
 
 
