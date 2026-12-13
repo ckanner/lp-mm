@@ -1,12 +1,15 @@
 """Run against a disposable test database. Overlays never change checked-in queries."""
-from mutate_go import detect
+if __package__:
+    from .mutate_go import detect
+else:
+    from mutate_go import detect
 
 
 def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
-def pair_and_expiry():
+def pair_and_expiry(probe):
     paired = "TestDualPairDay/BTC-first"
     pg = "internal/adapters/postgres"
     db = "internal/gen/db"
@@ -31,7 +34,7 @@ def pair_and_expiry():
           "d.Net.Sign() != 0 && same.Cmp(d.Net.Abs()) > 0", "TestBandPendingAtExpiry/flat")
 
 
-def deposit_opening():
+def deposit_opening(probe):
     pg = "internal/adapters/postgres"
     probe(pg, "client_opening.go", "for _, asset := range deposits {", "for _, asset := range x.Assets {", "TestClientDepositDimensions")
     probe(pg, "client_opening.go", "if !out.Replay {", "if true {", "TestClientDepositDimensions")
@@ -47,7 +50,7 @@ def deposit_opening():
     probe(pg, "orders_quote.go", "t.board != g.boardRevision || ", "", order)
 
 
-def lifecycle_funds():
+def lifecycle_funds(probe):
     case = "TestLifecycleFundsAndHedge"
     probe("internal/adapters/postgres", "ops_settlement.go", "Available: state.Available.String()", "Available: state.Ceiling.String()", case)
     probe("internal/adapters/postgres", "ops_settlement.go", "Asset: p.Currency, Capacity: c", 'Asset: "USDT", Capacity: c', case)
@@ -68,7 +71,7 @@ def lifecycle_funds():
         probe("internal/gen/db", file, before, after, case)
 
 
-def trader_risk_times():
+def trader_risk_times(probe):
     for before, after in [
         ("lot_clock.first_opened", "(p.lots->0->>'Opened')::bigint"),
         ("min((l->>'Due')::bigint)", "max((l->>'Due')::bigint)"),
@@ -78,7 +81,7 @@ def trader_risk_times():
         probe("internal/gen/db", "ops_risk.sql.go", before, after, "TestTraderRiskLateLots")
 
 
-def item_stamps():
+def item_stamps(probe):
     probe("internal/adapters/postgres", "policy_frame.go", 'RuleStamps: resource == "rules"', "RuleStamps: true", "TestBoardStampReadScope")
     for before, after, test in [
         ("val IS DISTINCT FROM previous_value", "true", "TestBoardItemStamps"),
@@ -94,14 +97,14 @@ def item_stamps():
         probe("internal/gen/db", "policy_board.sql.go", before, after, test)
 
 
-def calendar_stamps():
+def calendar_stamps(probe):
     probe("internal/adapters/postgres", "policy_fields.go", "v == o.calendar.Schedule", "false",
           "TestRuleHistoryAtomicLimit")
     probe("internal/adapters/postgres", "policy_detail.go", "row, _ := json.Marshal(budget)", "row, _ := json.Marshal(f.Rule)",
           "TestBoardStampDetailBudget")
 
 
-def stop_stamps():
+def stop_stamps(probe):
     for before, after in [
         ("p.stopped<>$1::boolean", "p.stopped=$1::boolean"),
         ("jsonb_build_object('stop_origin',a.detail->'stop_origin')", "'{}'::jsonb"),
@@ -119,7 +122,7 @@ def stop_stamps():
         probe("internal/gen/db", "policy_board.sql.go", before, after, "TestBoardStampRiskHistory")
 
 
-def board_depth():
+def board_depth(probe):
     for file in ("checkup.sql.go", "policy_board.sql.go"):
         for before, after, test in [
             ("(cap.schedule->>'MaxLevels')::int", "1000", "TestBoardDepthSignal"),
@@ -132,7 +135,7 @@ def board_depth():
             probe("internal/gen/db", file, before, after, test)
 
 
-def checkup_anchors():
+def checkup_anchors(probe):
     for before, after, test in [
         ("p.definition #>> '{Settlement,Lower}'", "(SELECT approved_anchor->>'Lower' FROM config)", "TestCheckupAnchorBounds"),
         ("p.definition #>> '{Settlement,Upper}'", "(SELECT approved_anchor->>'Upper' FROM config)", "TestCheckupAnchorBounds"),
@@ -146,7 +149,7 @@ def checkup_anchors():
         probe("internal/gen/db", "checkup.sql.go", before, after, test)
 
 
-def book_review_operations():
+def book_review_operations(probe):
     for before, after, branch in [
         ("z.outcome='APPLIED'", "z.outcome='APPLIED' AND z.channel='MANUAL'", "original/by-operation"),
         ("f.cumulative>r.before_qty", "f.cumulative>=r.before_qty", "original/by-operation"),
@@ -177,7 +180,7 @@ def book_review_operations():
         probe("internal/gen/db", "ops_books.sql.go", before, after, "TestBooksReviewOperations/" + branch)
 
 
-def board_book_checks():
+def board_book_checks(probe):
     pg = "internal/adapters/postgres"
     probe(pg, "policy_books.go", "prepareQuoteBook(&authority, c.Source, &b, us)",
           "authority.Fence(c.Source, &b, us)", "TestBoardDepthCharge")
@@ -190,7 +193,7 @@ def board_book_checks():
     probe("internal/app/checkup", "products.go", 'c.add("BOOK_INVALID",', 'c.add("NO_ROUTE",', "TestBoardDepthMixed")
 
 
-def currency_net_checks():
+def currency_net_checks(probe):
     probe("internal/adapters/postgres", "ops_risk.go", 's.Role != "dealer" || ', "", "TestRiskCurrencyNet")
     # The same posted amounts serve both sites. Use real settlement and
     # ledger fixtures, including a currency with only a client account.
@@ -207,7 +210,7 @@ def currency_net_checks():
         probe("internal/gen/db", "ops_risk.sql.go", before, after, test)
 
 
-def open_probes():
+def open_probes(probe):
     for predicate in [
         "$1::text<>'' AND NOT q.closed",
         "q.entity_id=$1",
@@ -217,7 +220,7 @@ def open_probes():
         probe("internal/gen/db", "recovery.sql.go", "q.entity_id=$1 AND NOT q.closed", predicate, "TestHasOpenProbes")
 
 
-def simultaneous_rules():
+def simultaneous_rules(probe):
     # A stale preview must lose even if both changes were approved and use
     # unique operation IDs. Audit fields are verified from another session.
     for before, after in [
@@ -232,7 +235,7 @@ def simultaneous_rules():
               "TestOpsAcceptanceConcurrentConfig")
 
 
-def funding_races():
+def funding_races(probe):
     pg = "internal/adapters/postgres"
     db = "internal/gen/db"
     chain = "TestOpsAcceptanceConcurrentChainImport"
@@ -248,7 +251,7 @@ def funding_races():
     probe(pg, "movements_reverse.go", "case row.Reversed:", "case false:", reverse)
 
 
-def trace_delivery():
+def trace_delivery(probe):
     for before, after in [
         ("WHERE f.oid=r.oid", "WHERE f.oid=r.oid AND f.fill<>'T0000000000560'"),
         ("'V-'||id AS id,fill AS source", "'V-'||id AS id,'missing' AS source"),
@@ -257,7 +260,7 @@ def trace_delivery():
         probe("internal/gen/db", "ops_trace.sql.go", before, after, "TestOpsTraceLarge")
 
 
-def recon_fx_ack():
+def recon_fx_ack(probe):
     for before, after, branch in [
         ("s.m->>'value'='SENDING'", "s.m->>'value'='FILLED'", "literal"),
         ("WHERE o.entity_id=c.org AND o.state='SENDING'", "WHERE false", "literal"),
@@ -280,7 +283,7 @@ def recon_fx_ack():
         probe("internal/gen/db", "recon.sql.go", before, after, "TestReconFXAcknowledgedBeforeFill/" + branch)
 
 
-def books_fx():
+def books_fx(probe):
     for before, after in [
         ("l.revision=a.revision", "l.revision<=a.revision"),
         ("l.revision=a.revision",
@@ -305,7 +308,7 @@ def books_fx():
         probe("internal/gen/db", "ops_books.sql.go", before, after, "TestBooksFXNetting")
 
 
-def risk_fx():
+def risk_fx(probe):
     for before, after, test in [
         ("h.plan_id<>0", "true", "TestOpsRiskFX"),
         ("o.entity_id=$1 AND o.plan_id IS NULL", "o.plan_id IS NULL", "TestOpsRiskFXReview"),
@@ -322,7 +325,7 @@ def risk_fx():
         probe("internal/gen/db", "ops_risk.sql.go", before, after, test)
 
 
-def trace_fx():
+def trace_fx(probe):
     for before, after, test in [
         ("a.revision=l.revision", "true", "TestOpsTraceFXNetting"),
         ("WHERE $3::boolean AND l.kind='FX'", "WHERE l.kind='FX'", "TestOpsTraceFX"),
@@ -342,31 +345,31 @@ def trace_fx():
     probe("internal/adapters/postgres", "broker_reports.go", "!ok || h.Review ||", "!ok ||", "TestOpsTraceFXHold")
 
 
-if __name__ == "__main__":
-    pair_and_expiry()
-    deposit_opening()
-    lifecycle_funds()
-    trace_delivery()
-    trace_fx()
-    risk_fx()
-    books_fx()
-    recon_fx_ack()
+def register(probe):
+    pair_and_expiry(probe)
+    deposit_opening(probe)
+    lifecycle_funds(probe)
+    trace_delivery(probe)
+    trace_fx(probe)
+    risk_fx(probe)
+    books_fx(probe)
+    recon_fx_ack(probe)
     probe("internal/gen/db", "ops_recon_board.sql.go", "c.client_order_id,'FX'", "c.client_order_id,'SPOT'", "TestReconBoardOrderOrigin")
     probe("internal/gen/db", "ops_recon_board.sql.go", "WHERE f.id=ANY(", "WHERE false AND f.id=ANY(", "TestReconBoardOrderOrigin")
     probe("internal/gen/db", "operations.sql.go", "((n.finding_id-1)::integer)", "(n.finding_id::integer)", "TestReconBoardOrderOrigin/numeric-identifiers")
-    simultaneous_rules()
-    funding_races()
-    open_probes()
-    currency_net_checks()
+    simultaneous_rules(probe)
+    funding_races(probe)
+    open_probes(probe)
+    currency_net_checks(probe)
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
-    trader_risk_times()
-    checkup_anchors()
-    book_review_operations()
-    board_book_checks()
-    board_depth()
-    item_stamps()
-    stop_stamps()
-    calendar_stamps()
+    trader_risk_times(probe)
+    checkup_anchors(probe)
+    book_review_operations(probe)
+    board_book_checks(probe)
+    board_depth(probe)
+    item_stamps(probe)
+    stop_stamps(probe)
+    calendar_stamps(probe)
     db = "internal/gen/db"
     probe(db, "hedge_reports.sql.go", "i.revision<>c.stock_revision", "false", "TestHedgeStockSnapshotOverlapsReport")
     probe(db, "hedges.sql.go", "refresh_required=false", "refresh_required=true", "TestHedgeStockSnapshotOverlapsReport")
@@ -687,3 +690,7 @@ if __name__ == "__main__":
     probe("internal/gen/db", "ops_system.sql.go", "WHEN c.action='RULE_MANAGE'", "WHEN false", "TestRuleHistory")
     probe("internal/adapters/postgres", "ops_system.go", 'c.Mark != records[0].Mark', 'false', "TestRuleHistoryLateCommit")
     probe("internal/adapters/postgres", "ops_system.go", 'last := records[n-1]', 'last := records[n]', "TestRuleHistoryAuditPages")
+
+
+if __name__ == "__main__":
+    register(probe)

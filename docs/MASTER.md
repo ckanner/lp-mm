@@ -452,7 +452,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇链路](./delivery/RCN-05.md)区分原对账批次和当前外单。[风险原号](./delivery/T32-FX-risk.md)、[合单](./delivery/T37-FX-trace.md)、[长号](./delivery/T39-references.md)与[分批](./delivery/T39-trace-pages.md)分验。待试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG03-deposit.md | [登记预存](./delivery/BG03-deposit.md)核对实键、预览和原件，预存不抵收款。[四批对账](./delivery/RCN-05.md)与[冲正](./delivery/BG15-contention.md)分验。待 B6、B14 及真实账单。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [核查分流](./delivery/RCN-05.md)仅现货进入核查，外汇按原外单追溯。[确认](./delivery/BNF-04.md)区分累计和新增、分币费用。待独立场所凭证、费率与授权。 |
-| T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-ci.md | [本机 G1](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。[CI 重跑](./delivery/T42-ci.md)保留原失败。缺同版复估、币安测试网 13 项及签署原件。 |
+| T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-pg.md | [并行复验](./delivery/T42-pg.md)保留原失败、清单和独立恢复。[G1](./delivery/G1.md) 上游 40 项仅 T02 正式验收。待同版复估、币安测试网 13 项与签署原件。 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇对账](./delivery/RCN-05.md)实连本地双站，八条路径各自留证。[分窗](./delivery/T43-local.md)、[退出](./delivery/T43-cleanup.md)、[原件](./delivery/T43-materials.md)及[对冲](./delivery/T43-auto.md)另验。待 T42、C3 与客户环境。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
 | T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项核对](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。OB10 增[四批联验](./delivery/RCN-05.md)，OB12 核[双人同版](./delivery/T38-contention.md)。待试用与独立安全复测。 |
