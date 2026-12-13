@@ -1,0 +1,58 @@
+"""Check paged trace responses against the checked-in OpenAPI projection."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import operations as ops
+
+
+class TraceContract(unittest.TestCase):
+    def setUp(self):
+        self.spec = json.loads(ops.TARGET.read_text())
+        self.models = self.spec["components"]["schemas"]
+        data = json.loads(ops.FIXTURES.with_name("reconciliation-pages.json").read_text())
+        self.sample, self.detail = data["summary"], data["first"]
+        self.sample["page"] = dict(snapshot="a"*64, offset=0, take=3, total=3,
+                                   orderCount=1, fillCount=1, entryCount=1, evidenceCount=1, nextCursor="")
+
+    def validate(self, value):
+        ops.validate(self.models, value, ops.ref("Trace"), "response")
+
+    def test_null_or_summary(self):
+        self.validate(self.sample)
+        self.validate(dict(self.sample, batch=None))
+        for key in ("cursors", "findings"):
+            bad = deepcopy(self.sample)
+            self.assertTrue(self.detail[key])
+            bad["batch"][key] = self.detail[key]
+            with self.subTest(detail=key), self.assertRaises(ValueError):
+                self.validate(bad)
+        for key in ("summaryOnly", "entity", "checks", "findings", "cursors"):
+            bad = deepcopy(self.sample)
+            del bad["batch"][key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                self.validate(bad)
+        with self.assertRaises(ValueError):
+            self.validate(dict(self.sample, batch=dict(self.sample["batch"], summaryOnly=False)))
+
+    def test_window_shape(self):
+        page = self.sample["page"]
+        params = self.spec["paths"]["/ops/v1/traces/{id}"]["get"]["parameters"]
+        cursor = next(item["schema"] for item in params if item["name"] == "cursor")
+        token = "T.F1.3."+"a"*64
+        ops.validate(self.models, token, cursor, "cursor")
+        self.validate(dict(self.sample, page=dict(page, total=6, evidenceCount=4, nextCursor=token)))
+        for wrong in ("", "L"+token[1:], "R"+token[1:], "T.F1.03."+"b"*64, token[:-1], token+"x"):
+            with self.subTest(token=wrong), self.assertRaises(ValueError):
+                ops.validate(self.models, wrong, cursor, "cursor")
+        for changes in (dict(offset=-1), dict(take=0), dict(take=401), dict(total=2**31), dict(total=0),
+                        dict(nextCursor="R"+token[1:]), dict(snapshot="A"*64), dict(orderCount=True),
+                        dict(entryCount=-1), dict(fillCount="1"), dict(evidenceCount=None)):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.validate(dict(self.sample, page=dict(page, **changes)))
+        for key in page:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                self.validate(dict(self.sample, page={k: v for k, v in page.items() if k != key}))

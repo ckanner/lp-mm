@@ -517,10 +517,20 @@ def schemas():
                 "每页携带订单和各腿表头，跨页外单重复表头。offset 从零开始，take 为本页事实数，total 为整链事实数。"
                 "同一查询编号、操作者、授权版本和完整事实共用一个 snapshot。首页到末页收齐后才可展示。末页 nextCursor 为空。")
         if model == "Trace":
-            result[model]["dependentSchemas"] = {"page": {"properties": {"batch": {
-                "anyOf": [{"type": "null"}, {"type": "object", "required": ["summaryOnly"],
-                           "properties": {"summaryOnly": {"const": True}, "findings": {"maxItems": 0},
-                                          "cursors": {"maxItems": 0}}}]}}}}
+            # Refine the normal Batch schema, which already checks every
+            # other field. A page can carry only null or a compact summary.
+            summary = {
+                "required": ["summaryOnly", "findings", "cursors"],
+                "properties": {
+                    "summaryOnly": {"type": "boolean", "const": True},
+                    "findings": {"type": "array", "items": ref("Finding"), "maxItems": 0},
+                    "cursors": {"type": "array", "items": ref("Cursor"), "maxItems": 0},
+                },
+            }
+            result[model]["dependentSchemas"] = {"page": {
+                "required": ["batch"],
+                "properties": {"batch": {"anyOf": [{"type": "null"}, summary]}},
+            }}
         if model == "ReviewPage":
             result[model].update({
                 "description": "仅超长核查响应附带。按相同 offset、take 分别读取两侧数组。汇总值覆盖整单，全部加载并校验后才能确认。末页游标为空。",

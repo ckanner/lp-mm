@@ -6140,23 +6140,36 @@
                   {
                     "properties": {
                       "cursors": {
-                        "maxItems": 0
+                        "items": {
+                          "$ref": "#/components/schemas/Cursor"
+                        },
+                        "maxItems": 0,
+                        "type": "array"
                       },
                       "findings": {
-                        "maxItems": 0
+                        "items": {
+                          "$ref": "#/components/schemas/Finding"
+                        },
+                        "maxItems": 0,
+                        "type": "array"
                       },
                       "summaryOnly": {
-                        "const": true
+                        "const": true,
+                        "type": "boolean"
                       }
                     },
                     "required": [
-                      "summaryOnly"
-                    ],
-                    "type": "object"
+                      "summaryOnly",
+                      "findings",
+                      "cursors"
+                    ]
                   }
                 ]
               }
-            }
+            },
+            "required": [
+              "batch"
+            ]
           }
         },
         "properties": {
