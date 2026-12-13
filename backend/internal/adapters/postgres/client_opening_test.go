@@ -40,10 +40,13 @@ func TestClientOpening(t *testing.T) {
 	b := rowOf("RegistryLedger", "ledger-b", true, "0", int64(1), orderUS)
 	accounts := []sqlStep{edit, ready, a, b, a, b}
 	state := func(us int64, ok bool) sqlStep { return rowOf("ClientOpeningState", us, ok) }
-	before := slices.Concat(initial, accounts)
+	collateral := rowOf("RegistryLedger", "ledger-c", true, "0", int64(1), orderUS)
+	before := slices.Concat(initial, accounts, []sqlStep{collateral})
 	all := slices.Concat(before, []sqlStep{state(x.Policy.FromUS, true), countOf("SaveRegistryEvent", 1)})
 	runSQL(t, all, write, nil)
 	interruptSQL(t, all, write)
+	disabled := rowOf("RegistryLedger", "ledger-c", false, "0", int64(2), orderUS)
+	opFail(t, slices.Concat(initial, accounts, []sqlStep{disabled}), write, "VERSION_CONFLICT")
 	for _, us := range []int64{x.Policy.FromUS - 1, x.Policy.UntilUS} {
 		runSQL(t, append(slices.Clone(before), state(us, true)), write, ErrInvalid)
 	}

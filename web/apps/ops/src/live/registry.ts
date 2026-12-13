@@ -64,7 +64,7 @@ export const roles = {
   BANK: "银行户",
   BROKER_POSITION: "经纪商头寸户",
   BROKER_MARGIN: "经纪商保证金户",
-  MARGIN: "历史预存户",
+  MARGIN: "客户预存户",
   BROKER: "历史经纪商户",
 };
 export { fiat };

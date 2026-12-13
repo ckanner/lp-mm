@@ -3,6 +3,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import sample from "../../../../test/fixtures/operations-new.json";
 import fixture from "../../../../test/fixtures/registry.json";
+import { depositLedger } from "../../../../test/opsBusiness";
 import { BankResult } from "../../src/live/BankResult";
 import type { Desk } from "../../src/live/navigation";
 import Operations from "../../src/live/Operations";
@@ -268,6 +269,22 @@ test("停用时关联账本同行，非零余额禁止停用，无适用币种�
   await screen.findByText(/暂无适用币种/);
   expect(button("复核新增外部账户")).toBeDisabled();
 });
+test("客户预存户按实键查看，零余额也不能在通用开户页停用或新增", async () => {
+  const client = access();
+  client.request
+    .mockResolvedValueOnce(reply({ ...fixture.accounts, items: [depositLedger] }))
+    .mockResolvedValueOnce(reply(fixture.dictionaries));
+  const desk = await panel("accounts", makeDesk(client));
+  expect(screen.getByRole("heading", { name: depositLedger.name })).toBeVisible();
+  expect(screen.getByText("客户预存户 · client")).toBeVisible();
+  expect(screen.getByText(depositLedger.ledgerKey)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /停用账本账户/ })).toBeNull();
+  click("新增账本账户");
+  const select = await screen.findByLabelText("账户类别");
+  expect(select.querySelector('option[value="MARGIN"]')).toBeNull();
+  expect(desk.submit).not.toHaveBeenCalled();
+});
+
 test("账本账户名只能预览，维度变化销毁预览，旧名称或错归属不可提交", async () => {
   const client = access();
   client.request

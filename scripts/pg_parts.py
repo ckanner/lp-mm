@@ -23,7 +23,7 @@ def plan(part):
         raise ValueError("missing or duplicate PostgreSQL mutations")
     # Baseline before splitting. Both halves could otherwise agree on a
     # shorter list after an entire group was accidentally left unregistered.
-    if len(cases) < 403 or len(migrations) < 14:
+    if len(cases) < 414 or len(migrations) < 14:
         raise ValueError("PostgreSQL inventory shrank below the pre-split baseline")
     if part == "all":
         return tuple(cases), migrations

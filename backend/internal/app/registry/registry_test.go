@@ -197,6 +197,22 @@ func TestDirectory(t *testing.T) {
 	}
 }
 
+func TestClientDeposit(t *testing.T) {
+	a := ClientDeposit("org", "client", "USD")
+	if a.Owner != "client" || a.Category != "MARGIN" || a.Role != "MARGIN" || a.Subaccount != "DEPOSIT" ||
+		a.Currency != "USD" || a.Balance != "0" || a.Name != "MARGIN / client / DEPOSIT / USD" || !strings.HasPrefix(a.LedgerKey, "A-") {
+		t.Fatal("invalid client deposit account")
+	}
+	if _, err := Preview("org", a.Dimensions); !errors.Is(err, ErrInvalid) {
+		t.Fatal("ordinary account command may not provision collateral")
+	}
+	if a.LedgerKey != ClientDeposit("org", "client", "EUR").LedgerKey ||
+		a.LedgerKey == ClientDeposit("org", "other", "USD").LedgerKey ||
+		a.LedgerKey == ClientDeposit("issuer", "client", "USD").LedgerKey {
+		t.Fatal("ledger keys must be scoped to client and entity, with currency separate")
+	}
+}
+
 func TestMovements(t *testing.T) {
 	bank := Movement{OperationID: "op", LegID: "a", OwnerKind: "OWN", Currency: "USD", Direction: "OUTBOUND", Amount: "8", Channel: "wire", LedgerKey: "bank", ExternalID: "b", ExternalRevision: 1, RecipientID: "r", RecipientRevision: 1, RevealID: "rv", Session: "s", Proof: strings.Repeat("f", 64), At: time.Unix(123, 0).UTC()}
 	chain := bank

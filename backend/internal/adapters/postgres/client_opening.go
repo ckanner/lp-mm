@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
@@ -101,8 +102,21 @@ func (f *Facts) OpenClient(ctx context.Context, s ops.Operator, x ClientOpening)
 			return Result{}, e
 		}
 		out = ClientAccounts{Settlement: accounts[0].LedgerKey, Unallocated: accounts[1].LedgerKey, Replay: prior != ""}
+		// Conversions is non-empty only for a verified deposit policy.
+		// The registry guard covers creation and the final uniqueness check.
+		// Replays, including older receipts, may never grant a new account.
+		var deposits []string
+		if !out.Replay {
+			deposits = slices.Sorted(maps.Keys(x.Policy.Conversions))
+			for _, asset := range deposits {
+				account := registry.ClientDeposit(s.Entity, x.Party, asset)
+				if _, err := f.registryOpen(ctx, s.Entity, account, true); err != nil {
+					return Result{}, err
+				}
+			}
+		}
 		state, e := f.q.ClientOpeningState(ctx, db.ClientOpeningStateParams{Entity: s.Entity, Party: x.Party,
-			Settlement: out.Settlement, Unallocated: out.Unallocated})
+			Settlement: out.Settlement, Unallocated: out.Unallocated, Deposits: deposits})
 		if e != nil {
 			return Result{}, e
 		}

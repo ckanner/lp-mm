@@ -31,12 +31,22 @@ func (q *Queries) ClientOpeningDigest(ctx context.Context, arg ClientOpeningDige
 
 const clientOpeningState = `-- name: ClientOpeningState :one
 SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
- (NOT EXISTS(SELECT FROM ledger_accounts
- WHERE entity_id=$1 AND category='CLIENT' AND owner_key=$2
- AND (NOT registry_active OR NOT (
-      (subaccount='SETTLEMENT' AND account_key=$3) OR
-      (subaccount='UNALLOCATED' AND account_key=$4)
- ))))::boolean AS compatible
+ (NOT EXISTS(SELECT FROM ledger_accounts c
+ WHERE c.entity_id=$1 AND c.category='CLIENT' AND c.owner_key=$2
+ AND (NOT c.registry_active OR NOT (
+      (c.subaccount='SETTLEMENT' AND c.account_key=$3) OR
+      (c.subaccount='UNALLOCATED' AND c.account_key=$4)
+ )))
+ -- A new deposit customer needs exactly one unambiguous posting path
+ -- per approved funding currency. Never rename or co-opt a historical
+ -- margin bucket that was provisioned for a different purpose.
+ AND NOT EXISTS (
+   SELECT d.asset FROM unnest($5::text[]) AS d(asset)
+   LEFT JOIN ledger_accounts a ON a.entity_id=$1
+     AND a.category='MARGIN' AND a.owner_key=$2 AND a.currency=d.asset
+   GROUP BY d.asset
+   HAVING count(a.id)<>1 OR NOT bool_and(a.registry_active AND a.subaccount='DEPOSIT')
+ ))::boolean AS compatible
 `
 
 type ClientOpeningStateParams struct {
@@ -44,6 +54,7 @@ type ClientOpeningStateParams struct {
 	Party       string
 	Settlement  string
 	Unallocated string
+	Deposits    []string
 }
 
 type ClientOpeningStateRow struct {
@@ -59,6 +70,7 @@ func (q *Queries) ClientOpeningState(ctx context.Context, arg ClientOpeningState
 		arg.Party,
 		arg.Settlement,
 		arg.Unallocated,
+		arg.Deposits,
 	)
 	var i ClientOpeningStateRow
 	err := row.Scan(&i.NowUs, &i.Compatible)
