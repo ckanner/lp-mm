@@ -223,7 +223,8 @@ def login_body(row):
             "otp": otp(row["totpSha256Base32"], int(time.time()))}
 
 
-def browser(root, stack, node, check):
+def browser(root, stack, node, check, *, hedge=None):
+    require(hedge is None or (not check and hedge in HEDGE_MODES), "浏览器演示模式不兼容")
     cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
     browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", str(cache / "ms-playwright"))
     require(Path(browsers).is_absolute(), "浏览器缓存需使用绝对目录")
@@ -232,11 +233,13 @@ def browser(root, stack, node, check):
         env["LPMM_CHROME"] = "1"
     command = [node, PROJECT / "scripts" / "local_demo_browser.mjs"]
     if not check:
-        return stack.enter_context(child([*command, "open"], root, env))
+        return stack.enter_context(child([*command, "open-hedge" if hedge else "open"], root, env))
     accounts = json.loads((root / "users.json").read_bytes())
-    private = {role: login_body(accounts[role]) for role in ("platform-reader", "ops-reader")}
-    run([*command, "smoke"], root, "双站浏览器冒烟失败", env=env, timeout=60, payload=json.dumps(private).encode())
-    return None
+    private = {role: login_body(accounts[role]) for role in ("platform-reader", "dealer", "ops-reader")}
+    stamp = run([*command, "open-hedge", "smoke"], root, "双站浏览器冒烟失败", env=env, timeout=60,
+                payload=json.dumps(private).encode()).decode("ascii")
+    trading_time(stamp)
+    return stamp
 
 
 def client_accounts(root, port, host, security):
@@ -282,7 +285,7 @@ def signal_check(payload, *, pending=False):
     return signals["reconciliation"]["lastHealthyAt"]
 
 
-def observe_cycle(page, original, board, initial, receipt=None):
+def observe_cycle(page, original, board, initial, receipt=None, *, ladder_at=None):
     # Only read from the operations site. A refresh cannot start a new run.
     deadline = time.monotonic() + 80
     while not STOP and time.monotonic() < deadline:
@@ -292,9 +295,18 @@ def observe_cycle(page, original, board, initial, receipt=None):
             require(len(batches) == 2 and batches[1] == original and head["owner"] == "finance"
                     and re.fullmatch(r"B-[1-9][0-9]*", head["id"]) and head["asOf"] > original["asOf"],
                     "第二个定时批次与前次记录不连续")
-            latest = read_board(page, head, receipt)
-            previous = read_board(page, original)
+            # Only the middle cut can contain an indicative, revision-zero
+            # position. The browser must have actually observed the ladder.
+            ladder = ladder_at is not None
+            latest = read_board(page, head, receipt, flat=ladder and receipt is None)
+            previous = read_board(page, original, flat=ladder and receipt is not None)
             require(previous == board, "原截点被改写")
+            event = receipt["filledAt"] if receipt is not None else ladder_at
+            if event is not None:
+                require(trading_time(original["asOf"]) < trading_time(event) <= trading_time(head["asOf"]),
+                        "参考盘或成交时间不在相邻对账截点内")
+            if receipt is None:
+                require(opening_facts(previous) == opening_facts(latest), "成交前期初账务发生变化")
             # The commit and the in-process heartbeat are two different operations.
             # A reader can observe the commit just before the signal is published.
             observed = signal_check(page("health"), pending=receipt is not None)
@@ -315,10 +327,29 @@ LAYERS = {
 # Available and frozen for two assets, 16 accounts plus two trial totals,
 # one bank-scope warning and the two customer capacity checks.
 OPENING = {"RECON-03": 4, "RECON-04": 18, "RECON-09": 1, "SETTLE-04": 2}
-
+FLAT = {**OPENING, "RECON-01": 1, "RECON-05": 1, "RECON-06": 2}
 
 POST_TRADE = {**OPENING, "RECON-01": 1, "RECON-05": 1, "RECON-06": 3, "RECON-07": 2,
               "SETTLE-01": 1, "SETTLE-02": 1, "SETTLE-04": 4}
+
+
+def opening_facts(board):
+    # Line IDs include the batch number. All other opening facts, including
+    # missing observations and the bank warning, must survive unchanged.
+    return Counter(json.dumps({k: v for k, v in row.items() if k != "id"}, sort_keys=True)
+                   for row in board["items"] if row["code"] in OPENING)
+
+
+def check_flat_position(rows):
+    # Both prices on the indicative ladder go through the same position
+    # lock. Neither creates a fill, risk event, obligation or budget hold.
+    pair = "BTC/USDT"
+    expected = [("RECON-01", "NET"), ("RECON-05", "TRADING"),
+                ("RECON-06", "POSITION"), ("RECON-06", "REVISION")]
+    actual = [(r["code"], r.get("field"), r.get("asset"), r.get("reference"), r["expected"], r["observed"])
+              for r in rows if r["code"] not in OPENING]
+    require(Counter(actual) == Counter((code, field, pair, pair, "0", "0") for code, field in expected),
+            "参考盘初始化的零持仓或修订不符")
 
 
 def check_post_trade(lines, receipt, cutoff):
@@ -356,7 +387,7 @@ def check_post_trade(lines, receipt, cutoff):
     require(Counter(observed) == Counter(expected), "新批次未按原单完整核对头寸、价格、应收应付与占用")
 
 
-def check_board(board, batch, receipt=None):
+def check_board(board, batch, receipt=None, *, flat=False):
     def summary(layer, code, count):
         missing = count if layer == "EXTERNAL" else 0
         state = "UNKNOWN" if missing else "MATCH" if count else "EMPTY"
@@ -373,7 +404,7 @@ def check_board(board, batch, receipt=None):
     day = datetime.fromisoformat(cutoff[:-1]+"+00:00").astimezone(ZoneInfo("Asia/Hong_Kong")).date()
     require(board.get("day") == day.isoformat(), "对账营业日异常")
     rows = board["items"]
-    counts = POST_TRADE if receipt is not None else OPENING
+    counts = POST_TRADE if receipt is not None else FLAT if flat else OPENING
     require(isinstance(rows, list) and Counter(row.get("code") for row in rows) == counts, "对账明细不全")
     ids = set()
     for row in rows:
@@ -390,6 +421,8 @@ def check_board(board, batch, receipt=None):
         ids.add(ident)
     if receipt is not None:
         check_post_trade(rows, receipt, cutoff)
+    elif flat:
+        check_flat_position(rows)
     expected = {code: summary(layer, code, counts.get(code, 0)) for code, layer in LAYERS.items()}
     totals = Counter(row["layer"] for row in rows)
     groups = {layer: summary(layer, "", totals[layer]) for layer in set(LAYERS.values())}
@@ -399,8 +432,8 @@ def check_board(board, batch, receipt=None):
                 and {row.get(key): row for row in entries} == wanted, "对账汇总与明细不符")
 
 
-def read_board(page, batch, receipt=None):
-    limit = sum((POST_TRADE if receipt is not None else OPENING).values())
+def read_board(page, batch, receipt=None, *, flat=False):
+    limit = sum((POST_TRADE if receipt is not None else FLAT if flat else OPENING).values())
     url = "reconciliations/" + batch["id"] + "/board?limit=100"
     header, lines, seen, cursor = None, [], set(), ""
     while True:
@@ -409,17 +442,18 @@ def read_board(page, batch, receipt=None):
         require(header is None or header == scope, "对账分页截点或汇总改变")
         header = scope
         rows, cursor = result.get("items"), result.get("nextCursor")
-        require(isinstance(rows, list) and rows and len(lines) + len(rows) <= limit
+        require(isinstance(rows, list) and rows
                 and isinstance(cursor, str) and len(cursor) <= 128 and cursor not in seen, "对账分页不完整")
+        require(len(lines) + len(rows) <= limit, "对账明细超出当前阶段预期")
         lines.extend(rows)
         if not cursor:
             board = dict(scope, items=lines, nextCursor="")
-            check_board(board, batch, receipt)
+            check_board(board, batch, receipt, flat=flat)
             return board
         seen.add(cursor)
 
 
-def reporting(root, port, host, security, initial=None):
+def reporting(root, port, host, security, initial=None, *, ladder_at=None):
     def page(path):
         status, _, body = request(root, port, host, "/ops/v1/" + path, headers=security)
         require(status == 200, "运营报表查询失败")
@@ -435,7 +469,7 @@ def reporting(root, port, host, security, initial=None):
     batch = batches[0]
     board = read_board(page, batch)
     if initial is not None:
-        batch, board, initial = observe_cycle(page, batch, board, initial)
+        batch, board, initial = observe_cycle(page, batch, board, initial, ladder_at=ladder_at)
     journals = page("journals?limit=1")["items"]
     require(len(journals) == 1 and journals[0]["kind"] == "OPENING", "缺少演示期初分录")
     balances = page("balances?tab=balances&currency=USDT&limit=1")
@@ -453,7 +487,7 @@ def reporting(root, port, host, security, initial=None):
             and download["rows"] > 0 and data.count(b"\r\n") == download["rows"] + 1
             and b"'USDT" in data and b"'BTC" not in data, "合成报表内容或审计摘要异常")
     if initial is not None:
-        return lambda receipt: observe_cycle(page, batch, board, initial, receipt)
+        return lambda receipt: observe_cycle(page, batch, board, initial, receipt, ladder_at=ladder_at)
 
 
 def trading_time(value):
@@ -494,7 +528,7 @@ def synthetic_trade(root, port, host, security):
     return receipt
 
 
-def smoke(root, api_only, cycle=False):
+def smoke(root, api_only, cycle=False, *, ladder_at=None):
     accounts = json.loads((root / "users.json").read_bytes())
     customer, operator = "platform.localhost:5173", "ops.localhost:5174"
     platform, ops = (8080, 8081) if api_only else (5173, 5174)
@@ -534,7 +568,7 @@ def smoke(root, api_only, cycle=False):
         if host == operator:
             initial = signal_check(json.loads(body))
             client_accounts(root, port, host, security)
-            postcheck = reporting(root, port, host, security, initial if cycle else None)
+            postcheck = reporting(root, port, host, security, initial if cycle else None, ladder_at=ladder_at)
         else:
             receipt = synthetic_trade(root, port, host, security)
             if cycle:
@@ -575,15 +609,18 @@ def launch(root, args):
         require((root / "users.json").stat().st_mode & 0o777 == 0o600, "账户文件权限异常")
         if STOP:
             return
-        chrome = browser(root, stack, node, args.smoke) if args.browser else None
         if args.smoke:
-            smoke(root, args.api_only, args.observe_cycle)
+            stamp = browser(root, stack, node, True) if args.browser else None
+            smoke(root, args.api_only, args.observe_cycle, ladder_at=stamp)
             healthy(processes)
             return
+        chrome = browser(root, stack, node, False, hedge=args.hedge) if args.browser else None
         print(f"仅本地合成环境，{args.seconds} 秒后销毁。Ctrl-C 可提前退出。", flush=True)
         if not args.api_only:
             print("https://platform.localhost:5173/app   https://ops.localhost:5174/app", flush=True)
         if args.hedge:
+            if args.browser:
+                print("客户交易与内网运营在主窗口的两个标签页，交易员在独立窗口。先分别登录，再开始演示。", flush=True)
             print(f"模拟自动对冲 {args.hedge} 已启用，仅本次临时库和模拟场所。停发后只查原单。", flush=True)
         print(f"一次性账户文件 {root / 'users.json'}", flush=True)
         until = time.monotonic() + args.seconds
@@ -623,7 +660,7 @@ def main():
         if args.observe_cycle:
             print("三次定时对账完成，成交进入新批次，原批次与明细保留。外部凭据仍缺，扫描已提示未决。")
         scope = ("双 API（未验网页）" if args.api_only else
-                 "双站代理及浏览器只读登录" if args.browser else "双站代理（未验浏览器交互）")
+                 "双站代理及浏览器只读登录、交易员窗口隔离" if args.browser else "双站代理（未验浏览器交互）")
         print(f"本机合成环境 {scope}。TLS、2FA、CSRF、健康采样、双客户开户、运营报表与导出、合成成交、查原单和退出验证通过")
 
 
