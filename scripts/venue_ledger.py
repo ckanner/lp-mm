@@ -210,9 +210,7 @@ def _counts(step):
 
 def _query(step):
     # Recompute the first-stage fingerprints over the same dimensions.
-    original = ledger._digest("dimensions", "base_journals", "base_lines", "customer_trades", "order_receipts",
-                              "order_intents", "obligations", "capacity_holds", "daily_limits")
-    books = ledger._digest("ledger_accounts", "journals", "entries", "audit_events", "capacity_usage")
+    original, books = ledger.financial_digests()
     dispatch = ledger._digest("hedge_plans", "hedge_dispatches", "hedge_dispatch_cuts", "orders")
     booked = ledger._digest("positions", "venue_orders", "venue_fills", "hedge_holds", "hedge_reports",
                             "hedge_stock_debits", "ledger_accounts", "journals", "entries", "audit_events",

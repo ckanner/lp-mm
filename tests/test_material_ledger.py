@@ -9,6 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import material_ledger as ledger
+import recon_ledger
+import reversal_ledger
+import venue_ledger
 
 ROOT = Path("/tmp/lpmm-demo-synthetic")
 TOOLS = Path("/local/pg19/bin")
@@ -25,8 +28,13 @@ def evidence(phase, *, count=None, bad=None, value=False, cluster=CLUSTER, base=
         counts[list(ledger._COUNTS).index(count)] += 1
     if bad is not None:
         checks[bad] = value
-    return json.dumps([cluster, counts, checks, base * 64, (book or "bbc"[phase]) * 64,
-                       (docs or "dee"[phase]) * 64]).encode("ascii") + b"\n"
+    return json.dumps([cluster, counts, checks, base * 64, (book or "bbcf"[phase]) * 64,
+                       (docs or "deee"[phase]) * 64]).encode("ascii") + b"\n"
+
+
+def collected_controls():
+    return [evidence(2, bad=2), evidence(2, bad=2), evidence(2, bad=2), evidence(2, bad=0),
+            evidence(2, count="applied"), evidence(2, count="applied"), evidence(2, count="applied")]
 
 
 class LedgerEvidence(unittest.TestCase):
@@ -44,14 +52,26 @@ class LedgerEvidence(unittest.TestCase):
             fn(run)
         self.assertNotIn("private-data", str(exc.exception))
 
+    def test_trade_and_books_fingerprints_match_across_rehearsals(self):
+        original, books = ledger.financial_digests()
+        self.assertIn("FROM budget_decisions v", original)
+        for table in ("budget_heads", "capacity_usage", "settlement_actions", "ops_commands", "ops_receipts"):
+            self.assertIn("FROM " + table + " v", books)
+        for query in (ledger._query(0, False), ledger._query(3, False), venue_ledger._query(0),
+                      venue_ledger._query(4), reversal_ledger._query(), recon_ledger._query()):
+            self.assertEqual(query.count(original), 1)
+            self.assertEqual(query.count(books), 1)
+
     def test_normal_sequence_no_writes(self):
-        self.call.side_effect = [evidence(i) for i in (0, 0, 1, 2)]
+        self.call.side_effect = [evidence(i) for i in (0, 0, 1, 2)] + collected_controls() + [evidence(3), evidence(3)]
         before = self.start()
         ledger.unchanged(before)
         proof = ledger.recorded(before)
-        ledger.settled(proof)
+        collected = ledger.collected(proof)
+        final = ledger.settled(collected)
+        ledger.replayed(final)
         self.assertNotIn(CLUSTER, repr(proof))
-        self.assertEqual(self.call.call_count, 4)
+        self.assertEqual(self.call.call_count, 13)
         for i, invocation in enumerate(self.call.call_args_list):
             args, cwd, _ = invocation.args
             self.assertEqual(cwd, ROOT)
@@ -69,6 +89,13 @@ class LedgerEvidence(unittest.TestCase):
             self.assertIn("current_setting('listen_addresses')=''", sql)
             self.assertIn("pg_control_system()", sql)
             self.assertIn("r.quote_id=t.quote_id", sql)
+            for fact in ("b.asset='BTC' AND b.signed_quantity=0.05",
+                         "head.net_qty=CASE WHEN s.closed THEN 0 ELSE b.signed_quantity END",
+                         "AND x.net_qty<>0", "WHEN 'internal' THEN used=0",
+                         "alloc.snapshot->>'id'='S-'||o.id", "alloc.snapshot->>'usageId'='U-'||o.hold_id",
+                         "alloc.snapshot->>'state'=CASE WHEN p.step=1 THEN 'DELIVERY' ELSE 'CLOSED' END",
+                         "'journal','J-'||k.id", "alloc.snapshot->'allocationOnly'='true'::jsonb"):
+                self.assertIn(fact, sql)
             self.assertNotIn(str(ROOT), sql)
             self.assertNotIn(RECEIPT["quoteId"], sql)
             self.assertNotIn("CREATE TRIGGER", sql)
@@ -76,6 +103,36 @@ class LedgerEvidence(unittest.TestCase):
             self.assertIn("203503.5,1.95", sql)
             self.assertIn("expected_lines EXCEPT ALL SELECT * FROM actual_lines", sql)
             self.assertIn("actual_lines EXCEPT ALL SELECT * FROM expected_lines", sql)
+            self.assertIn(("true" if i >= 11 else "false") + " AS closed", sql)
+            if 4 <= i < 11:
+                table, predicate, change, _ = ledger._COLLECTED_CONTROLS[i - 4]
+                for token in ("jsonb_populate_record", f"FROM public.{table} t", predicate, change):
+                    self.assertIn(token, sql)
+            else:
+                self.assertNotIn("jsonb_populate_record", sql)
+            self.assertIn(("true" if i >= 3 else "false") + " AS collected", sql)
+            if i == 3:
+                for fact in ("a.label='pending' THEN 0.05", "a.label='settle' THEN -0.05",
+                             "o.released=s.closed", "WHEN s.collected THEN 1", "s.collected THEN o.receivable",
+                             "s.closed THEN o.payable ELSE 0", "h.currency='USD' AND h.amount=3503.5",
+                             "u.used=CASE WHEN s.closed THEN 0 ELSE h.amount", "d.consumed=h.amount",
+                             "s.collected AND p.step=1", "o.trade_id=:'trade'::bigint", "a.delta=p.amount",
+                             "a.action=p.allocation", "a.revision=p.step", "p.step=1 THEN 'HOLD'"):
+                    self.assertIn(fact, sql)
+
+    def test_collected_requires_each_named_assertion_not_an_unrelated_failure(self):
+        before = self.start()
+        self.call.return_value = evidence(1)
+        proofs = ledger.recorded(before)
+        self.assertEqual(len(ledger._COLLECTED_CONTROLS), 7)
+        self.assertEqual(len(set(ledger._COLLECTED_CONTROLS)), 7)
+        for i in range(7):
+            for row, message in ((evidence(2), "收款核销反例未检出"),
+                                 (evidence(2, bad=1), "借贷逐笔不符"),
+                                 (b"not a result", "独立账本核验失败")):
+                self.call.side_effect = [evidence(2)] + collected_controls()[:i] + [row]
+                with self.assertRaisesRegex(ledger.app.LocalError, message):
+                    ledger.collected(proofs)
 
     def test_rollback_requires_transaction_local_signal(self):
         self.call.side_effect = [evidence(0), evidence(0), b"INSTALLED\n", evidence(0)]
@@ -107,21 +164,44 @@ class LedgerEvidence(unittest.TestCase):
             self.reject(ledger.recorded, before, row)
         self.call.return_value = evidence(1)
         proofs = ledger.recorded(before)
-        for row in (evidence(1), evidence(2, base="f"), evidence(2, book="b"), evidence(2, docs="d")):
-            self.reject(ledger.settled, proofs, row)
+        for row in (evidence(1), evidence(3), evidence(2, base="f"), evidence(2, book="b"), evidence(2, docs="d"),
+                    evidence(2, cluster="7654321098765432101")):
+            self.reject(ledger.collected, proofs, row)
+        self.call.side_effect = [evidence(2)] + collected_controls()
+        collected = ledger.collected(proofs)
+        self.call.side_effect = None
+        for row in (evidence(1), evidence(2), evidence(3, base="f"), evidence(3, book="b"),
+                    evidence(3, book="c"), evidence(3, docs="d")):
+            self.reject(ledger.settled, collected, row)
+        self.call.return_value = evidence(3)
+        final = ledger.settled(collected)
+        for row in (evidence(2), evidence(3, book="0"), evidence(3, book="b"), evidence(3, base="1"),
+                    evidence(3, docs="d"), evidence(3, cluster="7654321098765432101")):
+            self.reject(ledger.replayed, final, row)
+        self.call.reset_mock()
+        for step, state in ((ledger.collected, before), (ledger.collected, collected), (ledger.settled, proofs),
+                            (ledger.replayed, proofs), (ledger.replayed, collected), (ledger.settled, final)):
+            with self.assertRaises(ledger.app.LocalError):
+                step(state)
         with self.assertRaises(ledger.app.LocalError):
             ledger.settled(before)
         with self.assertRaises(ledger.app.LocalError):
             ledger.install_failure(proofs)
-        self.assertEqual(ledger._COUNTS["journals"], (3, 3, 7))
-        self.assertEqual(ledger._COUNTS["entries"], (8, 8, 16))
-        self.assertEqual(ledger._COUNTS["ops_movement_proofs"], (0, 2, 2))
-        self.assertEqual(ledger._COUNTS["ops_pending_payments"], (0, 2, 0))
-        for table in ledger._COUNTS:
-            self.reject(ledger.settled, proofs, evidence(2, count=table))
-        for index in range(6):
-            for value in (False, None, 1, "t"):
-                self.reject(ledger.settled, proofs, evidence(2, bad=index, value=value))
+        self.call.assert_not_called()
+        self.assertEqual(ledger._COUNTS["journals"], (3, 3, 6, 7))
+        self.assertEqual(ledger._COUNTS["entries"], (8, 8, 14, 16))
+        self.assertEqual(ledger._COUNTS["ops_movement_proofs"], (0, 2, 2, 2))
+        self.assertEqual(ledger._COUNTS["ops_pending_payments"], (0, 2, 0, 0))
+        self.assertEqual(ledger._COUNTS["registered"], (0, 0, 2, 2))
+        self.assertEqual(ledger._COUNTS["applied"], (0, 0, 1, 2))
+        self.assertEqual(ledger._COUNTS["ops_receipts"], (0, 0, 3, 4))
+        for phase, step, state in ((2, ledger.collected, proofs), (3, ledger.settled, collected),
+                                   (3, ledger.replayed, final)):
+            for table in ledger._COUNTS:
+                self.reject(step, state, evidence(phase, count=table))
+            for index in range(6):
+                for value in (False, None, 1, "t"):
+                    self.reject(step, state, evidence(phase, bad=index, value=value))
 
     def test_wrong_run_and_malformed_output_fail_without_leaks(self):
         before = self.start()
