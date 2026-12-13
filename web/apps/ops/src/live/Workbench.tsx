@@ -90,7 +90,10 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
 }
 function Links({ desk, report }: { desk: Desk; report: TraceReport }) {
   const batch = report.batch;
-  const orders = new Set(report.legs.flatMap((leg) => leg.external.map((item) => item.id)));
+  // Broker orders are traceable but the review workflow only accepts spot orders.
+  const orders = new Set(
+    report.legs.flatMap((leg) => (leg.type === "SPOT" ? leg.external.map((item) => item.id) : [])),
+  );
   return (
     <div className="ops-actions">
       {batch && (

@@ -23,7 +23,14 @@ export type RiskReport = RiskSnapshot &
       reason: string;
     }[];
   }>;
-export type Fill = Readonly<{ fillId: string; quantity: string; price: string; at: string }>;
+export type Fill = Readonly<{
+  fillId: string;
+  quantity: string;
+  price: string;
+  at: string;
+  // Live wire requires this field. Older sample reports omit it.
+  proof?: string;
+}>;
 export type External = Readonly<{
   id: string;
   revision: string;

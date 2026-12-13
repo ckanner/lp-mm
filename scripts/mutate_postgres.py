@@ -195,8 +195,29 @@ def trace_delivery():
         probe("internal/gen/db", "ops_trace.sql.go", before, after, "TestOpsTraceLarge")
 
 
+def trace_fx():
+    for before, after, test in [
+        ("a.revision=l.revision", "true", "TestOpsTraceFXNetting"),
+        ("WHERE $3::boolean AND l.kind='FX'", "WHERE l.kind='FX'", "TestOpsTraceFX"),
+        ("m.head_id=r.fx_head AND m.order_id=r.oid AND m.execution_key=f.trade_id", "m.execution_key=f.trade_id", "TestOpsTraceFXNetting"),
+        ("m.outcome='APPLIED' AND m.event_type='F'", "m.event_type='F'", "TestOpsTraceFX"),
+        ("fr.review OR", "false OR", "TestOpsTraceFX"),
+        ("('APPLIED','STATUS','CONFLICT')", "('APPLIED','DUPLICATE','STATUS','CONFLICT')", "TestOpsTraceFX"),
+        ("'FIX-'||m.id", "'FIX-'||f.id", "TestOpsTraceFX"),
+        ("r.state='SENDING' AND fr.id IS NULL", "r.state='SENDING'", "TestOpsTraceFX"),
+        ("AND m.execution_key=f.trade_id", "AND m.execution_key=f.trade_id AND m.generation=1", "TestOpsTraceFX"),
+        ("h.review OR h.logon_seq=0", "h.logon_seq=0", "TestOpsTraceFXAccount"),
+        ("h.logon_seq=0 OR h.next_in<=h.logon_seq", "h.next_in<=h.logon_seq", "TestOpsTraceFXAccount"),
+        ("OR h.next_in<=h.logon_seq", "", "TestOpsTraceFXAccount"),
+        ("o.in_flight>0 AND (h.review", "(h.review", "TestOpsTraceFXTerminal"),
+    ]:
+        probe("internal/gen/db", "ops_trace.sql.go", before, after, test)
+    probe("internal/adapters/postgres", "broker_reports.go", "!ok || h.Review ||", "!ok ||", "TestOpsTraceFXHold")
+
+
 if __name__ == "__main__":
     trace_delivery()
+    trace_fx()
     simultaneous_rules()
     funding_races()
     open_probes()
