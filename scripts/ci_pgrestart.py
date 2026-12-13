@@ -16,12 +16,14 @@ IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe4
 BIN = "/usr/lib/postgresql/19/bin"
 TESTS = (
     "TestPostgresCrashAndReplay",
+    "TestBandCrashAndExpiry",
     "TestFaultsPrimaryCrash",
     *check_infra.NAMES,
     "TestPressureReplay",
     "TestPressureManagedReplay",
     "TestPressureLateCompanion",
 )
+EXPIRY = ("remaining", "flat")
 LATE = ("open", "partial", "canceled", "remainder-canceled", "full", "delayed-full")
 SAMPLE = {"seed": 44, "rounds": 1, "workers": 2, "quotes": 1}
 CHECK = """
@@ -80,6 +82,7 @@ def docker_args(directory):
 
 def validate(lines):
     expected = set(TESTS) | {f"TestPressureLateCompanion/{name}" for name in LATE}
+    expected.update(f"TestBandCrashAndExpiry/{name}" for name in EXPIRY)
     active, passed, samples = set(), set(), set()
     markers = []
     started = ended = False
@@ -124,7 +127,7 @@ def validate(lines):
     return {
         "restoreProfiles": check_infra.RESTORE_PROFILES, "rollbackScope": check_infra.ROLLBACK_SCOPE,
         "scope": "SYNTHETIC_PROCESS_SMOKE", "postgres": "19.0",
-        "passed": list(TESTS), "lateCases": list(LATE), "sample": SAMPLE,
+        "passed": list(TESTS), "lateCases": list(LATE), "expiryCases": list(EXPIRY), "sample": SAMPLE,
         "capacityAccepted": False, "releaseApproved": False,
     }
 

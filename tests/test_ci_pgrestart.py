@@ -16,15 +16,15 @@ else:
 
 def events():
     yield {"Action": "start"}
+    cases = {"TestPressureLateCompanion": ci.LATE, "TestBandCrashAndExpiry": ("remaining", "flat")}
     for name in ci.TESTS:
         yield {"Action": "run", "Test": name}
         for test, marker in synthetic_markers():
             if name == test:
                 yield {"Action": "output", "Test": name, "Output": "    infra_restart_test.go:1: T43 " + marker + "\n"}
-        if name == "TestPressureLateCompanion":
-            for case in ci.LATE:
-                for action in ("run", "pass"):
-                    yield {"Action": action, "Test": name + "/" + case}
+        for case in cases.get(name, ()):
+            for action in ("run", "pass"):
+                yield {"Action": action, "Test": name + "/" + case}
         if name in {"TestPressureReplay", "TestPressureManagedReplay"}:
             row = {"kind": "run", **ci.SAMPLE, "pg": 190000, "cpus": 2}
             yield {"Action": "output", "Test": name, "Output": " P44 " + json.dumps(row)}
@@ -41,7 +41,9 @@ class TestIsolatedPostgres(unittest.TestCase):
     def test_public_summary(self):
         report = verify(events())
         self.assertEqual(report["sample"], {"seed": 44, "rounds": 1, "workers": 2, "quotes": 1})
-        self.assertEqual(len(report["passed"]), 8)
+        self.assertEqual(len(report["passed"]), 9)
+        self.assertIn("TestBandCrashAndExpiry", report["passed"])
+        self.assertEqual(report["expiryCases"], ["remaining", "flat"])
         self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
         self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00033"])
         self.assertNotIn("a"*64, json.dumps(report))
@@ -64,6 +66,12 @@ class TestIsolatedPostgres(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 verify(damaged)
+
+    def test_expiry_requires_both_restart_cases(self):
+        rows = list(events())
+        for name in ("TestBandCrashAndExpiry/remaining", "TestBandCrashAndExpiry/flat"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                verify(row for row in rows if row.get("Test") != name)
 
     def test_process_pass_requires_both_authentic_test_markers(self):
         rows = list(events())

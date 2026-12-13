@@ -93,6 +93,9 @@ done
 if [ "$tags" = integration,pgrestart ]; then
   grep "PASS: TestPostgresCrashAndReplay " "$out/replay.log"
   grep "PASS: TestFaultsPrimaryCrash " "$out/replay.log"
+  for case in TestBandCrashAndExpiry TestBandCrashAndExpiry/remaining TestBandCrashAndExpiry/flat; do
+    grep -F "PASS: $case " "$out/replay.log"
+  done
   python3 -B - "$out/replay.log" <<'PYTHON'
 from pathlib import Path
 import sys

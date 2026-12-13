@@ -72,6 +72,14 @@ func (r *bandReceiver) SendOnce(ctx context.Context, order venue.Order) (venue.E
 }
 
 func TestBandPendingAtExpiry(t *testing.T) {
+	runBandPending(t, func(t *testing.T, d *database) *pgx.Conn {
+		requireOK(t, d.a.Close(t.Context()))
+		requireOK(t, d.b.Close(t.Context()))
+		return connect(t, d.cfg)
+	})
+}
+
+func runBandPending(t *testing.T, reconnect func(*testing.T, *database) *pgx.Conn) {
 	for _, tc := range []struct{ name, second, net string }{
 		{"remaining", "0.03", "0.05"},
 		{"flat", "0.08", "0"},
@@ -134,12 +142,14 @@ func TestBandPendingAtExpiry(t *testing.T) {
 				t.Fatal("premature reservation or missing ACK", before)
 			}
 
-			// Drop both sessions and rebuild the position and pending totals
-			// without passing any in-memory order status to the new worker.
-			requireOK(t, d.a.Close(ctx))
-			requireOK(t, d.b.Close(ctx))
-			c := connect(t, d.cfg)
+			// Recover the decision committed at T+29s on a new connection
+			// before replaying any requests or evaluating expiry.
+			c := reconnect(t, d)
 			store := postgres.New(c)
+			expect(t, c, `EXISTS (SELECT FROM positions p JOIN risk_actions a
+ ON (a.entity_id,a.instrument,a.id)=(p.entity_id,p.instrument,p.control_id)
+ WHERE a.id=$1 AND a.at_us=$2 AND a.reason=$3)`,
+				before.Decision.ControlID, due.Add(-time.Second).UnixMicro(), before.Decision.Reason)
 			open, err := store.HasOpenProbes(ctx, btcRisk.Entity)
 			requireOK(t, err)
 			if !open {
@@ -151,6 +161,14 @@ func TestBandPendingAtExpiry(t *testing.T) {
 				average = "0"
 			}
 			p := riskCheck(t, c, btcRisk, tc.net, average, "0")
+			var generation int64
+			requireOK(t, c.QueryRow(ctx, "SELECT generation FROM market_heads WHERE venue='alpha' AND pair=$1 AND active",
+				btcRisk.Instrument).Scan(&generation))
+			req = hedgeContract(t, btcRisk, generation)
+			var original postgres.HedgeResult
+			if apply(ctx, c, reserveHedge(req, &original)).check(t, nil, true) != first.ID {
+				t.Fatal("replay replaced the original dispatched plan")
+			}
 			wakes := func(through time.Time) []postgres.RiskWake {
 				t.Helper()
 				rows, err := store.DueRisk(ctx, btcRisk.Entity, through, postgres.RiskWake{}, 2)
