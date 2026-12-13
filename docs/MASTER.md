@@ -436,7 +436,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T23 | 已复核 | 待评审 | Codex 后端 | docs/delivery/L04-L08.md | [两边断线](./delivery/L04-L08.md)互换先后，待查保留占用，重复不重记。另见[自动恢复](./delivery/T43-auto.md)、[退避](./delivery/T05-clock.md)与[三个断点](./delivery/T10-T25.md) |
 | T24 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [停发与恢复](./delivery/T10-T25.md)普通和强制走相同写前检查。停发不阻断查单，旧发送者失效 |
 | T25 | 已复核 | 开发中 | Codex 后端 | docs/delivery/pgrestart.md | [强制重启](./delivery/pgrestart.md)核原单与待核队列。另有[17 组双轮](./delivery/T10-T25.md)与[原号查回](./delivery/T13-T60.md)。待 C2、D3 和现场认证 |
-| T26 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [PR 15](https://github.com/ckanner/lp-mm/pull/15) 复核双因素、HTTPS、登录限额及过期后拒绝 |
+| T26 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W07-monitor.md | [锁定告警](./delivery/W07-monitor.md)同一事件去重，轮询间已解锁也补记。[PR 15](https://github.com/ckanner/lp-mm/pull/15)复核双因素、HTTPS、登录限额及过期后拒绝。 |
 | T27 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T26-T28.md | [五角色与资源矩阵](./delivery/T26-T28.md)复核错站点、撤权、锁内到期。修复无交易账户运营用户被前端误拒 |
 | T28 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W08-W10.md | [拒绝与手工价](./delivery/W08-W10.md)按授权分页，长数字备注隐藏。[限额和审计](./delivery/T26-T28.md)另验只追加和构建边界。告警与交接待 C3、D4 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
@@ -449,11 +449,11 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/L04-L08.md | [外汇先后查回](./delivery/L04-L08.md)与现货共用同一客户单。另见[经纪商 12 项](./delivery/T37.md)、[合单与历史](./delivery/T37-FX-trace.md)。待 C2 与现场认证 |
 | T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG03-ledger.md | [停用与配置发布](./delivery/BG03-ledger.md)验证字典夹入仍互斥，三处提醒影响。[预存开户](./delivery/BG03-deposit.md)、[同版竞争](./delivery/T38-contention.md)、[审批恢复](./delivery/T43-materials.md)另验。待授权。 |
-| T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/L07.md | [美元告警](./delivery/L07.md)随净额与阈值刷新，撤权清屏。[原批](./delivery/RCN-05.md)、[原号](./delivery/T32-FX-risk.md)、[合单](./delivery/T37-FX-trace.md)、[长号](./delivery/T39-references.md)和[分页](./delivery/T39-trace-pages.md)分验。待试用 |
+| T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/W07-monitor.md | [告警来源](./delivery/W07-monitor.md)同一快照隔离授权。[美元告警](./delivery/L07.md)、[原批](./delivery/RCN-05.md)、[原号](./delivery/T32-FX-risk.md)、[合单](./delivery/T37-FX-trace.md)、[长号](./delivery/T39-references.md)和[分页](./delivery/T39-trace-pages.md)分验。待试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG09-deposit.md | [抵付与核实](./delivery/BG09-deposit.md)区分同额来款和预存，抵付不再入账。[登记](./delivery/BG03-deposit.md)、[对账](./delivery/RCN-05.md)与[冲正](./delivery/BG15-contention.md)分验。待 B6、B14 和真实账单。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/RCN-05.md | [核查分流](./delivery/RCN-05.md)仅现货进入核查，外汇按原外单追溯。[确认](./delivery/BNF-04.md)区分累计和新增、分币费用。待独立场所凭证、费率与授权。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-pg.md | [并行复验](./delivery/T42-pg.md)保留原失败、清单和独立恢复。[G1](./delivery/G1.md) 上游 40 项仅 T02 正式验收。待同版复估、币安测试网 13 项与签署原件。 |
-| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/RCN-05.md | [外汇对账](./delivery/RCN-05.md)实连本地双站，八条路径各自留证。[分窗](./delivery/T43-local.md)、[退出](./delivery/T43-cleanup.md)、[原件](./delivery/T43-materials.md)及[对冲](./delivery/T43-auto.md)另验。待 T42、C3 与客户环境。 |
+| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/W07-monitor.md | [七类告警](./delivery/W07-monitor.md)联验本地应答与升级。[外汇对账](./delivery/RCN-05.md)、[分窗](./delivery/T43-local.md)、[退出](./delivery/T43-cleanup.md)、[原件](./delivery/T43-materials.md)及[对冲](./delivery/T43-auto.md)另验。待 T42、C3、D4 与客户环境。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
 | T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/W08-W10.md | [拒报与改价](./delivery/W08-W10.md)在平台与运营双端复查。[后台清单](./delivery/BG15-T45.md)95 项有实现或回放、12 项待定。保留[OB10](./delivery/RCN-05.md)和[OB12](./delivery/T38-contention.md)。待试用与独立复测 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |

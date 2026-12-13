@@ -62,6 +62,17 @@ def obligation_review(probe):
     probe("internal/app/operations", "accounts.go", "`json:\"dueAt,omitempty\"`", "`json:\"dueAt\"`", "TestOpsAllocationArchive")
 
 
+def monitor_facts(probe):
+    probe("internal/gen/db", "monitor.sql.go", "due_us<=$3::bigint", "due_us<$3::bigint", "TestMonitorFacts")
+    probe("internal/gen/db", "monitor.sql.go", "receivable>received AS receive", "receivable>=received AS receive", "TestMonitorFacts")
+    probe("internal/gen/db", "monitor.sql.go", "u.entity_id=$1::text AND u.locked", "u.locked", "TestMonitorFacts")
+    probe("internal/gen/db", "monitor.sql.go", "FROM access_events WHERE entity_id=$1::text AND alert", "FROM access_events WHERE alert", "TestMonitorFacts")
+    probe("internal/gen/db", "monitor.sql.go", "ORDER BY e.id DESC LIMIT 1", "ORDER BY e.id ASC LIMIT 1", "TestMonitorFacts")
+    probe("internal/gen/db", "monitor.sql.go", "trim_scale(l.frozen)::text AS frozen", "'0'::text AS frozen", "TestMonitorDeposit")
+    probe("internal/adapters/postgres", "monitor.go", "pgx.RepeatableRead", "pgx.ReadCommitted", "TestMonitorSnapshot")
+    probe("internal/adapters/postgres", "monitor.go", "Batch: monitorLimit + 1", "Batch: monitorLimit", "TestMonitorOverflow")
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -482,6 +493,7 @@ def register(probe):
     stable_settlement(probe)
     client_ledger(probe)
     obligation_review(probe)
+    monitor_facts(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

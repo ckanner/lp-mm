@@ -19,6 +19,7 @@ d77d703b77275d3ed7acad1684c987032269fab20678e2ac290880f1f1291da8  internal/gen/d
 670a8670f4b229e192e1d7215af28c3f84cc414c575ac2257b1cf1aa467fe3c7  internal/gen/db/ledger.sql.go
 ec8e6882188d8f923d8e13f504749a3dbfbe82853304f167ad74235b010bdd57  internal/gen/db/market.sql.go
 a13159807330bb6daf87f7c6161264921c26b6b03cdf4437d818c68d13b1a99a  internal/gen/db/models.go
+c4a05a72092981cc1a5ebfcb4f403f35749ac30fc6232a21816467d90eb06a84  internal/gen/db/monitor.sql.go
 a119aadc12e66ea99c451f6668e284c97da4d8652a4867d5db2808df1a9a63f3  internal/gen/db/operations.sql.go
 27bc93680db2f860ef2339d44bcc422499003e171bed2da676bc1834f471b72c  internal/gen/db/ops_books.sql.go
 47c5f2b68e02a35c641df3efd62797991afb7933db64609a3fec700ced870802  internal/gen/db/ops_cash.sql.go

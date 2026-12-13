@@ -332,6 +332,22 @@ def obligation_review():
     detect("internal/adapters/postgres", "ops_settlement.go", "status, e := state.Project(time.UnixMicro(r.AtUs))", "status, e := state.Project(time.UnixMicro(r.AtUs - 1))", "TestOpsObligationTerms")
 
 
+def monitor_facts():
+    detect("internal/app/monitor", "changes.go", "f.AtUS < s.last.AtUS", "false", "TestMonitorReject")
+    detect("internal/app/monitor", "changes.go", "f.Entity != s.last.Entity", "false", "TestMonitorReject")
+    detect("internal/app/monitor", "changes.go", "next.open[k] = prior", "next.open[k] = a", "TestMonitorEpisodes")
+    detect("internal/app/monitor", "changes.go", "if !known {", "if true {", "TestMonitorLocks")
+    detect("internal/app/monitor", "changes.go", "maps.Copy(next.locks, s.locks)", "maps.Copy(next.locks, next.locks)", "TestMonitorLocks")
+    detect("internal/app/monitor", "changes.go", "entry.at != 0 && entry.at != lock.AtUS", "false && entry.at != lock.AtUS", "TestMonitorReject")
+    detect("internal/app/monitor", "changes.go", "known && lock.AtUS > entry.firstSeen", "false", "TestMonitorLocks")
+    detect("internal/app/monitor", "changes.go", "known && lock.AtUS > entry.firstSeen", "known && lock.AtUS >= entry.firstSeen", "TestMonitorLocks")
+    detect("internal/app/monitor", "changes.go", "slices.Clone(f.Active)", "f.Active", "TestMonitorEpisodes")
+    detect("internal/adapters/postgres", "monitor.go", 's.Has("STAFF_READ") &&', "", "TestReadMonitor")
+    detect("internal/adapters/postgres", "monitor.go", 'AccessMode: pgx.ReadOnly', 'AccessMode: pgx.ReadWrite', "TestReadMonitor")
+    detect("internal/adapters/postgres", "monitor.go", 'state.Used.Cmp(state.Ceiling.Min(state.Near)) >= 0', 'state.Used.Cmp(state.Ceiling.Min(state.Near)) > 0', "TestMonitorAmounts")
+    detect("internal/adapters/postgres", "monitor.go", 'len(*list) <= monitorLimit', 'len(*list) <= monitorLimit+1', "TestMonitorIncomplete")
+
+
 def trade_party():
     detect("internal/adapters/httpapi", "ops_console.go", 'values.Get("scope") == "trading"', 'values.Get("scope") == "orders"', "TestOpsListener")
     detect("internal/adapters/httpapi", "ops_console.go", 'route.resource == "audit-log" && k == "party" && values.Get("scope") == "trading"', 'k == "party"', "TestOpsListener")
@@ -384,6 +400,7 @@ if __name__ == "__main__":
     stable_settlement()
     client_ledger()
     obligation_review()
+    monitor_facts()
     trade_party()
     quote_rejections()
     dollar_warnings()
