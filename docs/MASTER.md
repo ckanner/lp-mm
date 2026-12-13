@@ -453,7 +453,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T20-cut.md | [分层对账](./delivery/T20-cut.md) 已从运营只读会话核对四个来源游标与跨日修订，原批不变。[双人冲正](./delivery/BG15-contention.md)已核，待原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BNF-04.md | [外单确认](./delivery/BNF-04.md)按原号核对账户、方向、新增和分币费用。已复测多页冲突与只读查账。待真实场所记录、费率和权限。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
-| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-auto.md | [六套独立原件库](./delivery/T43-materials.md)及[自动对冲](./delivery/T43-auto.md)四个场景分库核对。待 T42、C3 和客户隔离环境 |
+| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-local.md | [分窗实测](./delivery/T43-local.md)验证三身份隔离和缺数显示。另有[六个隔离库](./delivery/T43-materials.md)及[四类自动对冲](./delivery/T43-auto.md)。待 T42、C3 和甲方环境。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
 | T45 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [对照表](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定，OB10 增四方账页、OB12 增[双人同版](./delivery/T38-contention.md)。待甲方试用与独立安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |

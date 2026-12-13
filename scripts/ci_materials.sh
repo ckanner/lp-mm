@@ -25,6 +25,7 @@ trap 'rm -rf -- "$work"' EXIT
 )
 # The launcher makes an offline build from the current checkout. It refuses
 # connection settings, third-party inputs, and reuse of a running application.
+LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/local_demo.py --browser --smoke
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_local.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_policy.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_venue.py

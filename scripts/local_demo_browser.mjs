@@ -93,17 +93,20 @@ async function checkAccounts(page, submit) {
   verify(new Set(keys.values()).size === 4);
 }
 
-async function check(page, index, identity) {
-  const [role, label, login, name] = index === 0
-    ? ["platform-reader", "客户只读", "/v1/session/login", "platform"]
-    : ["ops-reader", "内部只读", "/ops/v1/session/login", "ops"];
+async function check(page, role, identity, whileActive) {
+  const index = role === "ops-reader" ? 1 : 0;
+  const label = { "platform-reader": "客户只读", "ops-reader": "内部只读", dealer: "交易员" }[role];
+  const [login, name] = index === 0
+    ? ["/v1/session/login", "platform"]
+    : ["/ops/v1/session/login", "ops"];
   const user = identity[role];
   await page.getByLabel("账号", { exact: true }).fill(user.username);
   await page.getByLabel("密码", { exact: true }).fill(user.password);
   await page.getByLabel("六位动态口令", { exact: true }).fill(user.otp);
   const submit = (text) => page.getByRole("button", { name: text, exact: true }).press("Enter");
-  const [response] = await Promise.all([
+  const [response, control] = await Promise.all([
     page.waitForResponse(origins[index] + login),
+    role === "dealer" ? page.waitForResponse(origins[0] + "/v1/trader/control") : null,
     submit("登录"),
   ]);
   verify(response.status() === 200 && (await response.json()).role === role);
@@ -112,6 +115,33 @@ async function check(page, index, identity) {
   verify(cookies.length === 1 && cookies.every((c) => c.name === "__Host-lpmm-" + name
       && c.secure && c.httpOnly && c.sameSite === "Strict" && c.path === "/"));
   verify((await page.context().cookies(origins[1 - index])).length === 0);
+  if (role === "dealer") {
+    verify(control.ok() && control.request().method() === "GET");
+    const state = await control.json();
+    verify(state.scope === "ALL" && state.revision === "1" && state.phase === "RUNNING");
+    const halt = page.getByRole("button", { name: "一键停止新对冲", exact: true });
+    await halt.waitFor();
+    verify(await halt.isEnabled());
+    let revision = 0n;
+    for (const action of ["持仓与敞口", "刷新快照"]) {
+      const [read] = await Promise.all([
+        page.waitForResponse(origins[0] + "/v1/trader/positions"),
+        submit(action),
+      ]);
+      verify(read.ok() && read.request().method() === "GET");
+      const risk = await read.json();
+      // This is a fresh, untraded ledger. A successful empty snapshot must
+      // be distinguishable from a failed read or an unchanged projection.
+      verify(Array.isArray(risk.positions) && risk.positions.length === 0);
+      verify(risk.aggregate.asset === "USD" && !("exposure" in risk.aggregate) && !("limit" in risk.aggregate));
+      verify(BigInt(risk.revision) > revision);
+      revision = BigInt(risk.revision);
+      await page.getByText("暂无持仓快照", { exact: true }).waitFor();
+      await page.getByText("修订 " + risk.revision, { exact: true }).waitFor();
+      await page.getByText(/合计风险占用\s*\/\s*限额\s+未知\s*\/\s*未知 USD/).waitFor();
+    }
+  }
+  if (whileActive) await whileActive();
   if (index === 1) {
     await checkHealth(page, submit);
     await checkAccounts(page, submit);
@@ -132,14 +162,20 @@ async function check(page, index, identity) {
     await page.getByText("核对口径", { exact: true }).nth(2).waitFor();
     verify((await read(() => submit("刷新批次"))) === cut);
   }
-  await submit("退出");
+  const [logout] = await Promise.all([
+    page.waitForResponse(origins[index] + login.replace("/login", "/logout")),
+    submit("退出"),
+  ]);
+  verify(logout.ok());
   await page.getByRole("button", { name: "登录", exact: true }).waitFor();
   verify((await page.context().cookies()).length === 0);
 }
 
 async function main() {
-  const smoke = process.argv[2] === "smoke";
-  verify(smoke || process.argv[2] === "open");
+  const [mode, action] = process.argv.slice(2);
+  const smoke = action === "smoke";
+  verify(process.argv.length === (smoke ? 4 : 3));
+  verify(mode === "open-hedge" || (mode === "open" && !smoke));
   const identity = smoke ? JSON.parse(readFileSync(0, "utf8")) : undefined;
   const cert = new X509Certificate(readFileSync(process.env.LPMM_LOCAL_CERT));
   const key = cert.publicKey.export({ type: "spki", format: "der" });
@@ -156,24 +192,55 @@ async function main() {
     ],
   });
   try {
-    const ctx = await browser.newContext({
-      serviceWorkers: "block", ignoreHTTPSErrors: false, locale: "zh-CN",
-    });
-    ctx.setDefaultTimeout(10000);
     let valid = true;
-    await ctx.route("**/*", (route) => {
-      if (origins.includes(new URL(route.request().url()).origin)) return route.continue();
-      valid = false;
-      return route.abort();
-    });
-    for (const [index, origin] of origins.entries()) {
+    async function isolated() {
+      const ctx = await browser.newContext({
+        serviceWorkers: "block", ignoreHTTPSErrors: false, locale: "zh-CN",
+      });
+      ctx.setDefaultTimeout(10000);
+      await ctx.route("**/*", (route) => {
+        if (origins.includes(new URL(route.request().url()).origin)) return route.continue();
+        valid = false;
+        return route.abort();
+      });
+      return ctx;
+    }
+    async function visit(ctx, origin, title) {
       const page = await ctx.newPage();
       page.on("pageerror", () => { valid = false; });
       verify((await page.goto(origin + "/app"))?.ok());
-      if (smoke) await check(page, index, identity);
+      if (title) await page.evaluate((text) => { document.title = text; }, title);
+      return page;
     }
-    if (smoke) verify(valid);
-    else await once(browser, "disconnected");
+    const main = await isolated();
+    const dual = mode === "open-hedge";
+    const customer = await visit(main, origins[0], dual && "客户交易 · LP-MM 本机演示");
+    const ops = await visit(main, origins[1]);
+    const dealer = dual ? await visit(await isolated(), origins[0], "交易员 · LP-MM 本机演示") : undefined;
+    if (smoke) {
+      // Logging out in one same-origin window must not displace the other.
+      await check(customer, "platform-reader", identity, async () => {
+        verify(dealer.context() !== main && (await dealer.context().cookies()).length === 0);
+        await check(dealer, "dealer", identity);
+        verify((await main.cookies(origins[0])).length === 1);
+        await customer.locator(".access-header").getByText("客户只读").first().waitFor();
+        const [orders] = await Promise.all([
+          customer.waitForResponse((reply) => {
+            const url = new URL(reply.url());
+            return url.origin === origins[0] && url.pathname === "/v1/orders";
+          }),
+          customer.getByRole("button", { name: "重置", exact: true }).press("Enter"),
+        ]);
+        verify(orders.ok() && orders.request().method() === "GET");
+        const rows = await orders.json();
+        verify(Array.isArray(rows.items) && rows.items.length === 0);
+        verify(await customer.getByRole("button", { name: "深度下单" }).count() === 0);
+      });
+      await check(ops, "ops-reader", identity);
+      verify(valid);
+    } else {
+      await once(browser, "disconnected");
+    }
   } finally {
     await browser.close();
   }

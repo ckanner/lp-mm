@@ -386,6 +386,36 @@ class DemoSafety(unittest.TestCase):
             with self.assertRaises(demo.LocalError):
                 demo.healthy([p])
 
+    def test_manual_hedge_window_has_independent_mode(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            root = Path(folder)
+            for mode in [None, *demo.HEDGE_MODES]:
+                with self.subTest(mode=mode), patch.object(demo, "child", return_value=contextlib.nullcontext("test")) as child:
+                    self.assertEqual(demo.browser(root, stack, "node", False, hedge=mode), "test")
+                    command, directory, env = child.call_args.args
+                    self.assertEqual(command, ["node", demo.PROJECT / "scripts" / "local_demo_browser.mjs",
+                                               "open-hedge" if mode else "open"])
+                    self.assertEqual(directory, root)
+                    self.assertEqual(env["LPMM_LOCAL_CERT"], str(root / "crt"))
+                    self.assertFalse(child.call_args.kwargs)
+            # No account file exists. The manual launcher must not load one.
+            for check, mode in [(False, "unrecognised"), (True, "partial"), (True, "auto")]:
+                with self.subTest(check=check, mode=mode), self.assertRaises(demo.LocalError):
+                    demo.browser(root, stack, "node", check, hedge=mode)
+
+    def test_browser_smoke_receives_only_required_synthetic_roles(self):
+        roles = ("platform-reader", "dealer", "ops-reader")
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            root = Path(folder)
+            accounts = {name: {"id": name} for name in [*roles, "operator", "customer"]}
+            (root / "users.json").write_text(json.dumps(accounts), encoding="utf-8")
+            with patch.object(demo, "login_body", side_effect=lambda account: account), patch.object(demo, "run") as call:
+                self.assertIsNone(demo.browser(root, stack, "node", True))
+            call.assert_called_once()
+            self.assertEqual(call.call_args.args[0][-2:], ["open-hedge", "smoke"])
+            self.assertEqual(json.loads(call.call_args.kwargs["payload"]), {name: accounts[name] for name in roles})
+            self.assertNotIn("users.json", str(call.call_args.args[0]))
+
     def test_smoke_scope(self):
         for switches, scope in ((["--api-only"], "双 API（未验网页）"),
                                 ([], "双站代理（未验浏览器交互）"),

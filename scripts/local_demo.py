@@ -223,7 +223,8 @@ def login_body(row):
             "otp": otp(row["totpSha256Base32"], int(time.time()))}
 
 
-def browser(root, stack, node, check):
+def browser(root, stack, node, check, *, hedge=None):
+    require(hedge is None or (not check and hedge in HEDGE_MODES), "浏览器演示模式不兼容")
     cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
     browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", str(cache / "ms-playwright"))
     require(Path(browsers).is_absolute(), "浏览器缓存需使用绝对目录")
@@ -232,10 +233,10 @@ def browser(root, stack, node, check):
         env["LPMM_CHROME"] = "1"
     command = [node, PROJECT / "scripts" / "local_demo_browser.mjs"]
     if not check:
-        return stack.enter_context(child([*command, "open"], root, env))
+        return stack.enter_context(child([*command, "open-hedge" if hedge else "open"], root, env))
     accounts = json.loads((root / "users.json").read_bytes())
-    private = {role: login_body(accounts[role]) for role in ("platform-reader", "ops-reader")}
-    run([*command, "smoke"], root, "双站浏览器冒烟失败", env=env, timeout=60, payload=json.dumps(private).encode())
+    private = {role: login_body(accounts[role]) for role in ("platform-reader", "dealer", "ops-reader")}
+    run([*command, "open-hedge", "smoke"], root, "双站浏览器冒烟失败", env=env, timeout=60, payload=json.dumps(private).encode())
     return None
 
 
@@ -575,7 +576,7 @@ def launch(root, args):
         require((root / "users.json").stat().st_mode & 0o777 == 0o600, "账户文件权限异常")
         if STOP:
             return
-        chrome = browser(root, stack, node, args.smoke) if args.browser else None
+        chrome = browser(root, stack, node, args.smoke, hedge=args.hedge) if args.browser else None
         if args.smoke:
             smoke(root, args.api_only, args.observe_cycle)
             healthy(processes)
@@ -584,6 +585,8 @@ def launch(root, args):
         if not args.api_only:
             print("https://platform.localhost:5173/app   https://ops.localhost:5174/app", flush=True)
         if args.hedge:
+            if args.browser:
+                print("客户交易与内网运营在主窗口的两个标签页，交易员在独立窗口。先分别登录，再开始演示。", flush=True)
             print(f"模拟自动对冲 {args.hedge} 已启用，仅本次临时库和模拟场所。停发后只查原单。", flush=True)
         print(f"一次性账户文件 {root / 'users.json'}", flush=True)
         until = time.monotonic() + args.seconds
@@ -623,7 +626,7 @@ def main():
         if args.observe_cycle:
             print("三次定时对账完成，成交进入新批次，原批次与明细保留。外部凭据仍缺，扫描已提示未决。")
         scope = ("双 API（未验网页）" if args.api_only else
-                 "双站代理及浏览器只读登录" if args.browser else "双站代理（未验浏览器交互）")
+                 "双站代理及浏览器只读登录、交易员窗口隔离" if args.browser else "双站代理（未验浏览器交互）")
         print(f"本机合成环境 {scope}。TLS、2FA、CSRF、健康采样、双客户开户、运营报表与导出、合成成交、查原单和退出验证通过")
 
 
