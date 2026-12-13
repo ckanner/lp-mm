@@ -14,7 +14,7 @@ test "$(go env GOVERSION)" = go1.27.5
 : "${LPMM_TEST_DSN:?run inside with_pg19.sh or a disposable CI job}"
 out=backend/artifacts/integration
 mkdir -p "$out"
-rm -f "$out/replay.log" "$out/mutations.log"
+rm -f "$out/replay.log" "$out/mutations.log" "$out/monitor.json"
 tags=integration
 if [ -n "${LPMM_TEST_PG_BIN:-}" ]; then tags=integration,pgrestart; fi
 if ! (cd backend && go test -v -shuffle=on -race -count=1 -timeout=16m -tags="$tags" ./tests/integration/...) >"$out/replay.log" 2>&1; then
@@ -42,6 +42,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestClientLedgerOpening TestClientLedgerRoute TestClientLedgerObligation TestClientLedgerPriorStop TestClientLedgerPartial TestClientLedgerFirstEdit TestClientLedgerFirstEdit/first-close TestClientLedgerFirstEdit/first-route TestClientLedgerFirstEdit/dictionary-between TestClientLedgerManaged TestClientLedgerImpact \
     TestClientLedgerOffsetPayments TestClientLedgerOffsetPayments/posted TestClientLedgerOffsetPayments/posting \
     TestBooksObligationCut TestOpsObligationReview TestOpsObligationReview/EARLY_DELIVERY TestOpsObligationReview/OVERDUE TestOpsObligationReview/DISPUTED \
+    TestMonitorFacts TestMonitorSnapshot TestMonitorDeposit TestMonitorOverflow \
     TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \
@@ -93,6 +94,13 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestBrokerRecurringAverage TestBrokerDisconnectReplay TestBrokerContract TestBrokerEvidenceAndRollback; do
   grep "PASS: $test " "$out/replay.log"
 done
+# The full suite never prints frames. Only the exact, disposable monitor
+# test may hand observations to the local inbox. Retain receipts only.
+if grep -q 'LOCAL_MONITOR ' "$out/replay.log"; then
+  echo 'unexpected monitor observations' >&2
+  exit 1
+fi
+python3 -B scripts/monitor_drill.py >"$out/monitor.json"
 for source in simulator loopback; do
   for test in V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12; do
     grep -F "PASS: TestSpotContract/$source/$test " "$out/replay.log"
