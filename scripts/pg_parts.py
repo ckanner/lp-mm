@@ -13,6 +13,8 @@ else:
     import probe_budget
 
 PARTS = ("odd", "even")
+# Update only after reviewing the change to the mutation inventory.
+EXPECTED = (441, 14)
 
 
 def plan(part):
@@ -21,10 +23,10 @@ def plan(part):
     migrations = probe_budget.CASES
     if len(cases) < 2 or not migrations or any(len(set(items)) != len(items) for items in (cases, migrations)):
         raise ValueError("missing or duplicate PostgreSQL mutations")
-    # Baseline before splitting. Both halves could otherwise agree on a
-    # shorter list after an entire group was accidentally left unregistered.
-    if len(cases) < 427 or len(migrations) < 14:
-        raise ValueError("PostgreSQL inventory shrank below the pre-split baseline")
+    # A fixed floor would let additions mask a missing group in a later PR.
+    actual = (len(cases), len(migrations))
+    if actual != EXPECTED:
+        raise ValueError(f"PostgreSQL inventory changed: expected {EXPECTED}, got {actual}")
     if part == "all":
         return tuple(cases), migrations
     # Use one-based numbering. Migration copies run together in a single harness.

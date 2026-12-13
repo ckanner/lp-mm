@@ -64,6 +64,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsAcceptanceVenueCorrection TestOpsAcceptancePartialFinance TestOpsAcceptanceCapitalOutReplay \
     TestOpsAcceptanceMissingPayee TestOpsAcceptanceChainHash TestOpsAcceptanceTransferReversal TestOpsAcceptanceConcurrentChainImport TestOpsAcceptanceConcurrentTransferReversal \
     TestLifecycleFundsAndHedge TestClientOpeningTradeAndAllocation TestClientOpeningReplayAndAuthority TestClientOpeningRollback TestClientOpeningLegacy \
+    TestDualVenue TestDualVenue/spot-reply-lost TestDualVenue/fx-link-lost TestAnchorSettlement \
     TestDualPairDay TestDualPairDay/BTC-first TestDualPairDay/ETH-first TestBandPendingAtExpiry TestBandPendingAtExpiry/remaining TestBandPendingAtExpiry/flat \
     TestClientDepositDimensions TestClientDepositLegacy TestClientDepositInventory TestClientDepositOrder TestClientDepositOrder/fresh TestClientDepositOrder/legacy \
     TestOpsAllocationArchiveMissingSource TestOpsBatchHistory TestOpsRiskManyFindings TestOpsIntentKey TestOpsCatalogue TestOpsTrace TestOpsTraceLarge TestOpsTraceReference \

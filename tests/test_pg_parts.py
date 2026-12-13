@@ -92,8 +92,11 @@ class TestPostgresParts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pg.plan("odd")
         with patch.object(pg.mutate_postgres, "pair_and_expiry", lambda emit: None):
-            with self.assertRaisesRegex(ValueError, "inventory shrank"):
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
                 pg.plan("all")
+        with patch.object(pg, "EXPECTED", (len(pg.plan("all")[0]) - 1, len(pg.probe_budget.CASES))):
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
+                pg.plan("odd")
         with patch.object(pg.probe_budget, "CASES", ()):
             with self.assertRaises(ValueError):
                 pg.plan("even")
