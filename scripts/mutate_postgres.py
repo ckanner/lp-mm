@@ -195,6 +195,31 @@ def trace_delivery():
         probe("internal/gen/db", "ops_trace.sql.go", before, after, "TestOpsTraceLarge")
 
 
+def books_fx():
+    for before, after in [
+        ("l.revision=a.revision", "l.revision<=a.revision"),
+        ("l.revision=a.revision",
+         "l.revision=(SELECT max(k.revision) FROM risk_legs k JOIN order_receipts w ON w.entity_id=k.entity_id AND w.fill_id=k.event_id WHERE k.entity_id=a.entity_id AND k.instrument=a.instrument AND k.revision<=a.revision)"),
+        ("r.fill_id=l.event_id",
+         "(r.fill_id=l.event_id OR r.trade_id IN (SELECT z.id FROM customer_trades z WHERE z.entity_id=r.entity_id AND z.client_order_id=o.fx_reference))"),
+        ("a.id=d.action_id", "true"),
+        ("m.outcome='APPLIED' AND m.event_type='F'", "m.outcome='DUPLICATE' AND m.event_type='F'"),
+        ("'TRIGGER'::text AS kind", "'ORDER'::text AS kind"),
+        ("'CLIENT_ORDER',t.client_order_id", "'CLIENT_ORDER',t.quote_id"),
+        ("'QUOTE',t.quote_id", "'QUOTE',t.client_order_id"),
+        ("JOIN journal_links x", "JOIN ops_book_links x"),
+        ("JOIN journal_links y", "JOIN ops_book_links y"),
+        ("FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id",
+         "FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id"),
+        ("FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN",
+         "FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN"),
+        ("FROM journal_links l JOIN (", "FROM ops_book_links l JOIN ("),
+        ("d.order_id=o.id\n JOIN fx_trade_heads h ON h.entity_id=d.entity_id AND h.id=d.head_id\n  AND h.venue=o.venue AND h.venue_account=o.venue_account AND h.pair=o.pair",
+         "true\n JOIN fx_trade_heads h ON h.entity_id=d.entity_id AND h.id=d.head_id AND h.pair=o.pair"),
+    ]:
+        probe("internal/gen/db", "ops_books.sql.go", before, after, "TestBooksFXNetting")
+
+
 def risk_fx():
     for before, after, test in [
         ("h.plan_id<>0", "true", "TestOpsRiskFX"),
@@ -236,6 +261,7 @@ if __name__ == "__main__":
     trace_delivery()
     trace_fx()
     risk_fx()
+    books_fx()
     simultaneous_rules()
     funding_races()
     open_probes()

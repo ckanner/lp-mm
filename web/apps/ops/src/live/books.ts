@@ -253,6 +253,9 @@ function customer(row: w.Balance, asOf: string, clock: Clock) {
     row.utilizationPct !== null && exact(row.utilizationPct, 2) === whole + (round ? 1n : 0n),
   );
 }
+export function balanceKey(row: w.Balance) {
+  return JSON.stringify([row.kind, row.ledgerKey, row.currency, row.party, row.venue, row.day]);
+}
 export function checkBalances(
   data: ReturnType<typeof w.balances>,
   query: Filters,
@@ -293,9 +296,7 @@ export function checkBalances(
         if (row.kind === "BROKER") requireShape(row.category === "BROKER");
       }
     }
-    keys.push(
-      JSON.stringify([row.kind, row.ledgerKey, row.currency, row.party, row.venue, row.day]),
-    );
+    keys.push(balanceKey(row));
   }
   distinct(keys);
 }

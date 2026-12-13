@@ -450,7 +450,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37-FX-trace.md | [经纪商回环](./delivery/T37.md)验证 12 项。[外汇追溯](./delivery/T37-FX-trace.md)复核缺序、跨账户重号、历史终态和隐藏详情时的说明文案。仍待 C2 和现场认证。 |
 | T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T38-contention.md | [双人同版竞争](./delivery/T38-contention.md) 两个有权会话仅一次生效，复核提交前不可见、败者重读、双方审计。另见[审批与恢复](./delivery/T43-materials.md)，待甲方角色回签。 |
 | T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T32-FX-risk.md | [风险原号](./delivery/T32-FX-risk.md)区分外单与同名成交。保留[合单](./delivery/T37-FX-trace.md)、[128 位原号](./delivery/T39-references.md)与[560 笔分批](./delivery/T39-trace-pages.md)，待科目与试用。 |
-| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T20-cut.md | [分层对账](./delivery/T20-cut.md) 已从运营只读会话核对四个来源游标与跨日修订，原批不变。[双人冲正](./delivery/BG15-contention.md)已核，待原件。 |
+| T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/JRN-04-FX.md | [外汇流水](./delivery/JRN-04-FX.md)核实触发单、独立净仓与跨版翻页。[分层对账](./delivery/T20-cut.md)和[双人冲正](./delivery/BG15-contention.md)已测，待原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BNF-04.md | [外单确认](./delivery/BNF-04.md)按原号核对账户、方向、新增和分币费用。已复测多页冲突与只读查账。待真实场所记录、费率和权限。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-ci.md | [本机 G1](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。[CI 重跑](./delivery/T42-ci.md)保留原失败。缺同版复估、币安测试网 13 项及签署原件。 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-cleanup.md | [分窗联调](./delivery/T43-local.md)核对三身份。[中断恢复](./delivery/T43-cleanup.md)复验退出和端口释放。另有[独立原件](./delivery/T43-materials.md)和[模拟对冲](./delivery/T43-auto.md)，待 T42、C3 与客户环境。 |

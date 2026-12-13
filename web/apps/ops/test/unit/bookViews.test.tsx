@@ -69,7 +69,8 @@ test("流水筛选与早截页只在同一快照上运行，逐币核对触发�
   await screen.findByText(/未取得可核实/);
   expect(search("/journals")).toEqual([{ limit: "200" }, { limit: "200", cursor: "tk:p1" }]);
   scope = "next";
-  click("重新查询");
+  click("重读首页");
+  await open("下一页");
   await screen.findByText(/暂无记账动作/);
   click("上一页");
   await open(/J-5/);
@@ -379,4 +380,79 @@ test("导出待证时不可发起新申请，原号查询只恢复页签，不�
       { kind: "export", filter: {}, snapshot: "", zone: "", asOf: "" },
     )?.target,
   ).toBe("");
+});
+
+test("旧版流水游标冲突后重读保留客户筛选，拒绝重叠的凭证，重新建立时点", async () => {
+  const { access, search, writes } = client(["CASH_READ"], true);
+  const recent = { ...first, asOf: "2026-12-13T00:00:00.000Z" };
+  let phase = 0;
+  access.request.mockImplementation(async (path, req) => {
+    if (path !== "/journals") return fallback(path);
+    if (!req?.query?.has("party")) return reply(first);
+    if (!req.query.has("cursor"))
+      return reply({ ...(phase ? recent : first), nextCursor: phase ? "fresh" : "legacy" });
+    if (++phase === 1) return reply({ code: "VERSION_CONFLICT", requestId: "r1" }, 409);
+    if (phase === 2) return reply(recent);
+    return reply({ ...recent, items: [] });
+  });
+  render(<Operations access={access} />);
+  await screen.findByText("J-5");
+  set("客户机构", "client");
+  click("查询首页");
+  await open("下一页");
+  await screen.findByText(/流水.*首页/);
+  expect(screen.queryByText("J-5")).toBeNull();
+  click("重读首页");
+  await open("下一页");
+  await screen.findByText(/未取得可核实/);
+  expect(screen.queryByText("J-5")).toBeNull();
+  click("重读首页");
+  await open("下一页");
+  await screen.findByText(/暂无记账动作/);
+  const page = { limit: "200", party: "client" };
+  expect(search("/journals").slice(1)).toEqual([
+    page,
+    { ...page, cursor: "legacy" },
+    page,
+    { ...page, cursor: "fresh" },
+    page,
+    { ...page, cursor: "fresh" },
+  ]);
+  expect(writes()).toEqual([]);
+});
+
+test("余额续页拒绝同一账户重复和快照替换，重读首页允许新快照", async () => {
+  const { access, search, writes } = client(["CASH_READ", "JOURNAL_READ"], true);
+  const [one, two] = data.balances.items;
+  const old = data.balances.snapshot;
+  const revised = old.slice(0, -1) + (old.endsWith("0") ? "1" : "0");
+  let phase = 0;
+  access.request.mockImplementation(async (path, req) => {
+    if (path !== "/balances") return fallback(path);
+    const body = { ...data.balances, snapshot: phase ? revised : old, items: [one] };
+    if (!req?.query?.has("cursor")) return reply({ ...body, nextCursor: "next" });
+    if (++phase === 1) return reply({ ...body, snapshot: revised, items: [two] });
+    if (phase === 2) return reply(body);
+    if (phase === 3) return reply({ ...body, asOf: "2026-12-13T00:00:00.000Z", items: [two] });
+    return reply({ ...body, items: [two] });
+  });
+  render(<Operations access={access} />);
+  for (let i = 0; i < 3; i++) {
+    await open("下一页");
+    await screen.findByText(/未取得可核实/);
+    click("重读首页");
+  }
+  await open("下一页");
+  await screen.findByText("第 2 页");
+  expect(search("/balances").map((row) => row.cursor)).toEqual([
+    undefined,
+    "next",
+    undefined,
+    "next",
+    undefined,
+    "next",
+    undefined,
+    "next",
+  ]);
+  expect(writes()).toEqual([]);
 });

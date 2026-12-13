@@ -22,12 +22,38 @@ WITH param AS (
  -- The compatibility view recognizes cash aliases even in unrelated legacy
  -- receipts. An alias alone can never explain a venue booking.
  AND (l.kind<>'OPERATION' OR origin.kind<>'VENUE_FILL')
+), journal_links AS NOT MATERIALIZED (
+ -- The old view covers tasks and plans. FIX orders use neither. Follow
+ -- the same immutable customer leg and routed execution as OpsTrace.
+ -- Keep this inlinable so page and journal restrictions reach the joins.
+ SELECT entity_id,journal_id,kind,ref,party FROM ops_book_links
+ UNION ALL
+ SELECT p.entity_id,p.journal_id,ids.kind,ids.ref,t.institution_id AS party
+ FROM position_events p
+ JOIN venue_fills f ON f.entity_id=p.entity_id AND f.id=p.venue_fill_id
+ JOIN venue_orders o ON o.entity_id=f.entity_id AND o.id=f.order_id AND o.fx_reference IS NOT NULL
+ JOIN fx_dispatches d ON d.entity_id=o.entity_id AND d.order_id=o.id
+ JOIN fx_trade_heads h ON h.entity_id=d.entity_id AND h.id=d.head_id
+  AND h.venue=o.venue AND h.venue_account=o.venue_account AND h.pair=o.pair
+ JOIN fx_trade_received m ON m.head_id=d.head_id AND m.order_id=d.order_id AND m.execution_key=f.trade_id
+  AND m.outcome='APPLIED' AND m.event_type='F'
+ JOIN risk_actions a ON a.entity_id=d.entity_id AND a.id=d.action_id AND a.instrument=h.pair
+ JOIN risk_legs l ON l.entity_id=a.entity_id AND l.instrument=a.instrument AND l.revision=a.revision
+ JOIN order_receipts r ON r.entity_id=l.entity_id AND r.fill_id=l.event_id
+ JOIN customer_trades t ON t.entity_id=r.entity_id AND t.id=r.trade_id
+  AND t.institution_id=r.institution_id AND t.quote_id=r.quote_id
+ CROSS JOIN LATERAL (
+   SELECT 'TRIGGER'::text AS kind,'O'||t.id AS ref
+   UNION ALL SELECT 'CLIENT_ORDER',t.client_order_id
+   UNION ALL SELECT 'QUOTE',t.quote_id
+ ) ids
+ WHERE p.entity_id=sqlc.arg(org)::text AND split_part(l.instrument,'/',1)<>split_part(r.receipt->>'Pair','/',1)
 ), lineage AS MATERIALIZED (
  SELECT d.entity_id,d.root_id AS journal_id FROM direct d
  UNION
- SELECT y.entity_id,y.journal_id FROM direct d JOIN ops_book_links x
+ SELECT y.entity_id,y.journal_id FROM direct d JOIN journal_links x
    ON x.entity_id=d.entity_id AND x.journal_id=d.root_id
- JOIN ops_book_links y ON y.entity_id=x.entity_id AND y.ref=x.ref AND
+ JOIN journal_links y ON y.entity_id=x.entity_id AND y.ref=x.ref AND
    (x.kind=y.kind OR (x.kind IN ('ORDER','TRIGGER') AND y.kind IN ('ORDER','TRIGGER')))
  WHERE x.kind IN ('ORDER','TRIGGER','HEDGE','OBLIGATION')
 ), eligible AS NOT MATERIALIZED (
@@ -43,7 +69,7 @@ WITH param AS (
  AND (p.party='' OR h.party=p.party OR EXISTS (
    SELECT FROM entries i JOIN ledger_accounts a USING(entity_id,account_key,currency)
     WHERE i.entity_id=h.entity_id AND i.journal_id=h.id AND a.category IN ('CLIENT','MARGIN') AND a.owner_key=p.party)
-   OR EXISTS (SELECT FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id AND l.party=p.party
+   OR EXISTS (SELECT FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id=h.root_id AND l.party=p.party
      AND (l.kind<>'OPERATION' OR (h.kind<>'VENUE_FILL' AND
        (SELECT c.action FROM ops_commands c WHERE c.entity_id=l.entity_id AND c.operation_id=l.ref)<>'EXTERNAL_REVIEW'))))
 ), ordinary AS MATERIALIZED (
@@ -51,7 +77,7 @@ WITH param AS (
  WHERE NOT EXISTS (SELECT FROM requested_review) AND (p.ref_type='' OR EXISTS (
     SELECT FROM lineage trail WHERE trail.entity_id=h.entity_id AND trail.journal_id=h.root_id)
   OR (p.ref_type IN ('ORDER','CLIENT_ORDER') AND EXISTS (
-   SELECT FROM ops_book_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)
+   SELECT FROM journal_links l WHERE l.entity_id=h.entity_id AND l.journal_id IN (h.id,h.root_id)
     AND (l.kind=p.ref_type OR (p.ref_type='ORDER' AND l.kind='TRIGGER')) AND l.ref=p.ref
     AND (p.party='' OR l.party=p.party))))
  ORDER BY h.created_at DESC,h.id DESC LIMIT sqlc.arg(max_rows)::integer
@@ -140,7 +166,7 @@ WITH param AS (
 ), page_links AS MATERIALIZED (
  -- Read the normal relationship graph for this page once. A batch of
  -- confirmed fills must not rescan the cash receipts for every row.
- SELECT l.* FROM ops_book_links l JOIN (
+ SELECT l.* FROM journal_links l JOIN (
    SELECT entity_id,id AS journal_id FROM candidates
    UNION SELECT entity_id,root_id FROM candidates
  ) j ON j.entity_id=l.entity_id AND j.journal_id=l.journal_id
