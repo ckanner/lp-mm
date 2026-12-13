@@ -42,7 +42,7 @@ export default defineConfig({
     ignoreHTTPSErrors: false,
   },
   webServer: ["platform", "ops"].map((site, index) => ({
-    command: `node scripts/loopback.mjs ${site}`,
+    command: `node scripts/loopback.mjs ${site} --playwright`,
     port: 5173 + index,
     reuseExistingServer: false,
     timeout: 15000,

@@ -10,6 +10,9 @@ const require = createRequire(new URL("../web/package.json", import.meta.url));
 const { chromium } = require("@playwright/test");
 const origins = ["https://platform.localhost:5173", "https://ops.localhost:5174"];
 
+// Matches SMOKE_STAGES. Never propagate error text, URLs, responses or credentials.
+let failureStage = 21;
+
 function verify(ok) {
   if (!ok) throw new Error("回环浏览器校验失败");
 }
@@ -99,6 +102,7 @@ async function check(page, role, identity, whileActive) {
   const [login, name] = index === 0
     ? ["/v1/session/login", "platform"]
     : ["/ops/v1/session/login", "ops"];
+  failureStage = { "platform-reader": 22, dealer: 23, "ops-reader": 27 }[role];
   const user = identity[role];
   await page.getByLabel("账号", { exact: true }).fill(user.username);
   await page.getByLabel("密码", { exact: true }).fill(user.password);
@@ -124,6 +128,7 @@ async function check(page, role, identity, whileActive) {
   verify((await page.context().cookies(origins[1 - index])).length === 0);
   let ladderAt;
   if (role === "dealer") {
+    failureStage = 24;
     verify(ladder.status() === 200 && ladder.request().method() === "GET"
       && await ladder.request().headerValue("x-account-id") === "client");
     const book = await ladder.json();
@@ -141,6 +146,7 @@ async function check(page, role, identity, whileActive) {
     const halt = page.getByRole("button", { name: "一键停止新对冲", exact: true });
     await halt.waitFor();
     verify(await halt.isEnabled());
+    failureStage = 25;
     let revision = 0n;
     for (const action of ["持仓与敞口", "刷新快照"]) {
       const [read] = await Promise.all([
@@ -162,8 +168,11 @@ async function check(page, role, identity, whileActive) {
   }
   if (whileActive) await whileActive();
   if (index === 1) {
+    failureStage = 28;
     await checkHealth(page, submit);
+    failureStage = 29;
     await checkAccounts(page, submit);
+    failureStage = 30;
     await submit("分层对账");
     const batch = page.getByRole("button", { name: /B-[1-9][0-9]*/ }).first();
     const id = (await batch.innerText()).match(/B-[1-9][0-9]*/)[0];
@@ -181,6 +190,7 @@ async function check(page, role, identity, whileActive) {
     await page.getByText("核对口径", { exact: true }).nth(2).waitFor();
     verify((await read(() => submit("刷新批次"))) === cut);
   }
+  failureStage = 31;
   const [logout] = await Promise.all([
     page.waitForResponse(origins[index] + login.replace("/login", "/logout")),
     submit("退出"),
@@ -243,6 +253,7 @@ async function main() {
       await check(customer, "platform-reader", identity, async () => {
         verify(dealer.context() !== main && (await dealer.context().cookies()).length === 0);
         ladderAt = await check(dealer, "dealer", identity);
+        failureStage = 26;
         verify((await main.cookies(origins[0])).length === 1);
         await customer.locator(".access-header").getByText("客户只读").first().waitFor();
         const [orders] = await Promise.all([
@@ -258,6 +269,7 @@ async function main() {
         verify(await customer.getByRole("button", { name: "深度下单" }).count() === 0);
       });
       await check(ops, "ops-reader", identity);
+      failureStage = 32;
       verify(valid);
       // The parent only needs this public time to locate the reference
       // read between the first two cuts. Never emit identities or bodies.
@@ -269,4 +281,4 @@ async function main() {
     await browser.close();
   }
 }
-main().catch(() => { process.exitCode = 1; });
+main().catch(() => { process.exitCode = failureStage; });

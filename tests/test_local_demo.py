@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -466,6 +467,19 @@ class DemoSafety(unittest.TestCase):
                 with self.subTest(check=check, mode=mode), self.assertRaises(demo.LocalError):
                     demo.browser(root, stack, "node", check, hedge=mode)
 
+    def test_browser_reports_only_known_stages_on_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for code, stage in [(25, "验证失败（持仓快照）"), (29, "验证失败（账本账户）"), (1, "验证失败")]:
+                error = subprocess.CalledProcessError(code, ["private"], b"body", b"stderr")
+                with patch.object(subprocess, "run", side_effect=error), self.assertRaises(demo.LocalError) as caught:
+                    demo.run(["node"], Path(folder), "验证失败", failure_stages=demo.SMOKE_STAGES)
+                self.assertEqual(str(caught.exception), stage)
+            for failure in [OSError("private"), subprocess.TimeoutExpired(["private"], 1),
+                            subprocess.CalledProcessError(25, ["private"])]:
+                with patch.object(subprocess, "run", side_effect=failure), self.assertRaises(demo.LocalError) as caught:
+                    demo.run(["node"], Path(folder), "验证失败")
+                self.assertEqual(str(caught.exception), "验证失败")
+
     def test_browser_smoke_receives_only_required_synthetic_roles(self):
         roles = ("platform-reader", "dealer", "ops-reader")
         with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
@@ -477,6 +491,7 @@ class DemoSafety(unittest.TestCase):
                 self.assertEqual(demo.browser(root, stack, "node", True), "2026-12-01T00:00:02.123Z")
             call.assert_called_once()
             self.assertEqual(call.call_args.args[0][-2:], ["open-hedge", "smoke"])
+            self.assertIs(call.call_args.kwargs["failure_stages"], demo.SMOKE_STAGES)
             self.assertEqual(json.loads(call.call_args.kwargs["payload"]), {name: accounts[name] for name in roles})
             self.assertNotIn("users.json", str(call.call_args.args[0]))
             for bad in (b"", b"not-a-time", b"2026-12-01T00:00:02.123Z extra"):
