@@ -1,0 +1,130 @@
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts import ci_pgrestart as ci
+
+if __package__:
+    from .test_infra import synthetic_markers
+else:
+    from test_infra import synthetic_markers
+
+
+def events():
+    yield {"Action": "start"}
+    for name in ci.TESTS:
+        yield {"Action": "run", "Test": name}
+        for test, marker in synthetic_markers():
+            if name == test:
+                yield {"Action": "output", "Test": name, "Output": "    infra_restart_test.go:1: T43 " + marker + "\n"}
+        if name == "TestPressureLateCompanion":
+            for case in ci.LATE:
+                for action in ("run", "pass"):
+                    yield {"Action": action, "Test": name + "/" + case}
+        if name in {"TestPressureReplay", "TestPressureManagedReplay"}:
+            row = {"kind": "run", **ci.SAMPLE, "pg": 190000, "cpus": 2}
+            yield {"Action": "output", "Test": name, "Output": " P44 " + json.dumps(row)}
+        yield {"Action": "output", "Test": name, "Output": "private test output"}
+        yield {"Action": "pass", "Test": name}
+    yield {"Action": "pass"}
+
+
+def verify(items):
+    return ci.validate(map(json.dumps, items))
+
+
+class TestIsolatedPostgres(unittest.TestCase):
+    def test_public_summary(self):
+        report = verify(events())
+        self.assertEqual(report["sample"], {"seed": 44, "rounds": 1, "workers": 2, "quotes": 1})
+        self.assertEqual(len(report["passed"]), 8)
+        self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
+        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00033"])
+        self.assertNotIn("a"*64, json.dumps(report))
+        self.assertNotIn("c"*64, json.dumps(report))
+        self.assertEqual(len(report["lateCases"]), 6)
+        self.assertFalse(report["capacityAccepted"] or report["releaseApproved"])
+        self.assertNotIn("private", json.dumps(report))
+
+    def test_skip_duplicate_missing_or_wrong_sample_fail(self):
+        rows = list(events())
+        missing = [row for row in rows if not row.get("Test", "").endswith("/partial")]
+        no_sample = [row for row in rows if " P44 " not in row.get("Output", "")]
+        wrong = [{**row, "Output": row.get("Output", "").replace('"seed": 44', '"seed": 45')}
+                 for row in rows]
+        for damaged in (
+            [], rows[1:], rows[:-1], rows[:1] + rows[-1:], rows + [rows[-1]],
+            rows[:2] + rows[1:], missing, no_sample, wrong,
+            [{**row, "Action": "skip"} if i == 3 else row for i, row in enumerate(rows)],
+            rows[:-1] + [{"Action": "fail"}],
+        ):
+            with self.assertRaises(ValueError):
+                verify(damaged)
+
+    def test_process_pass_requires_both_authentic_test_markers(self):
+        rows = list(events())
+        for row in rows:
+            if "T43 " not in row.get("Output", ""):
+                continue
+            i = rows.index(row)
+            for bad in (rows[:i] + rows[i+1:], rows[:i+1] + rows[i:],
+                        rows[:i] + [{**row, "Test": "TestPostgresCrashAndReplay"}] + rows[i+1:],
+                        rows[:-1] + [row] + rows[-1:]):
+                with self.assertRaises(ValueError):
+                    verify(bad)
+        with self.assertRaises(ValueError):
+            verify([{**r, "Output": r.get("Output", "").replace("reopened=cc", "reopened=bb")} for r in rows])
+
+    def test_payload_only_contains_the_binary_and_migrations(self):
+        def compile_test(command, **options):
+            self.assertTrue(options["check"])
+            self.assertIn("-race", command)
+            self.assertIn("-tags=integration,pgrestart,timetzdata", command)
+            Path(command[command.index("-o") + 1]).touch()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci.subprocess, "run", compile_test):
+            folder = Path(tmp) / "mount"
+            ci.payload(folder)
+            actual = {f.relative_to(folder) for f in folder.rglob("*") if f.is_file()}
+            source = (ci.ROOT / "backend/db/migrations").glob("*.sql")
+            expected = {f.relative_to(ci.ROOT) for f in source}
+            self.assertTrue(expected)
+            self.assertEqual(actual, expected | {Path("integration.test")})
+            self.assertTrue((folder / "backend/tests/integration").is_dir())
+
+    def test_only_pinned_nonroot_disposable_cluster(self):
+        workflows = ci.ROOT / ".github/workflows"
+        job = (workflows / "pgrestart.yml").read_text()
+        current = (workflows / "quality.yml").read_text()
+        self.assertEqual(set(re.findall(r"image: (postgres:\S+)", current)), {ci.IMAGE})
+        self.assertIn("docker pull " + ci.IMAGE, job)
+        self.assertNotIn("services:", job)
+        self.assertNotIn("always()", job)
+        self.assertEqual(re.findall(r"^ +path: (.+)$", job, re.M),
+                         ["${{ runner.temp }}/pgrestart-public.json"])
+        args = ci.docker_args(Path("/payload"))
+        self.assertEqual(args[args.index(ci.IMAGE) + 1], "-i")
+        for flag in ("--user=postgres", "--read-only", "--network=none", "--cap-drop=ALL",
+                     "--security-opt=no-new-privileges", "--pull=never", "--rm",
+                     "type=bind,src=/payload,dst=/work,readonly"):
+            self.assertIn(flag, args)
+        self.assertEqual(args.count("--mount"), 1)
+        for forbidden in ("LPMM_TEST_DSN", "PGDATA", "PASSWORD", "--privileged", "--publish"):
+            self.assertNotIn(forbidden, " ".join(args) + job)
+
+    def test_nonzero_exit_cannot_be_hidden_by_a_pass_record(self):
+        calls = []
+
+        def fail(command, **options):
+            calls.append(command[0])
+            self.assertTrue(options["check"])
+            raise subprocess.CalledProcessError(1, command, output=b"PASS\n")
+
+        with patch.object(ci, "payload"), patch.object(ci.subprocess, "run", fail):
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci.run()
+        self.assertEqual(calls, ["docker"])

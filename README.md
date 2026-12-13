@@ -2,13 +2,25 @@
 
 机构客户按数量询价、确认成交，交易员管理报价和敞口，运营核对外部收付和账务。系统要能说明客户究竟成交了多少、场所还有多少委托未决，以及交收后能释放多少额度。
 
-**当前进度**　[G0 复核](docs/delivery/G0.md)已有独立的主库回放与[平台演示](docs/delivery/T58.md)。[交易台和运营演示](docs/delivery/T32-T63.md)支持核价、停发、查账、收付与交收。订单、收付、交收和停发已做[主库双轮故障回放](docs/delivery/T10-T25.md)。两套演示和[身份验证入口](docs/delivery/T26-T28.md)分别构建。外部通道、实盘交易和生产发布尚未开放。仓库含业务资料，仅限获授权成员使用。
+**当前进度**　可在本机启动平台和运营双站，使用临时 PostgreSQL 19、真实登录与独立 HTTPS 入口演练。客户成交后可按原单查回，对账按固定截点生成批次。详见[后台逐项对照](docs/delivery/BG15-T45.md)和[工程验收](docs/delivery/G1.md)。数据均为合成，正式验收、实盘交易及生产发布均待授权。
 
 [文档导航](docs/README.md) · [技术方案](docs/02-系统技术方案.md) · [研发总计划](docs/MASTER.md) · [技术选型实测](docs/engineering/06-WebSocket与前端选型.md) · [协作规范](AGENTS.md)
 
 [运营后台新稿与差异](docs/engineering/07-运营后台实施方案.md)已拆为 [21 个子任务](docs/MASTER.md#41-运营后台子任务与验收顺序)。首发登记已发生的资金事项，审批随 G5，系统不代转账。当前六入口演示保留作对照，实施与验收以新七组导航为准。
 
-## 本地演示
+## 启动双站联调
+
+按 [T43 本地说明](docs/delivery/T43-local.md)准备固定版本、离线 Go 依赖和独立 PG19 可执行目录。先关闭占用 5173、5174、8080、8081 的演示进程。下列命令从仓库根目录执行。
+
+```sh
+export LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin
+(cd web && pnpm install --frozen-lockfile --strict-peer-dependencies && pnpm run build)
+python3 -B scripts/local_demo.py --browser --smoke --observe-cycle
+```
+
+上述命令用一次性库核对两个站点的只读用户、健康快照、双客户开户、报表、合成成交和连续三轮对账。交互演练改用 `python3 -B scripts/local_demo.py --browser --seconds 900`。只验证 API 可用 `--api-only --smoke`。脚本启动后只在本机显示临时账户文件的位置，不要把文件、凭据或现场日志上传到仓库。
+
+## 独立网页演示
 
 环境和完整检查见 [T02 工程记录](docs/delivery/T02.md)。以下命令从仓库根目录开始。三个进程分别使用独立终端，全部绑定回环地址。
 

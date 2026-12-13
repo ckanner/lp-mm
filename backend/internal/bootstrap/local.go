@@ -1,0 +1,177 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+)
+
+// Both values are deliberately empty in every ordinary build. The local
+// harness binds one temporary binary to one private directory and one set of
+// migrations. Neither a DSN nor an arbitrary SQL script is a runtime option.
+var localRoot, localDigest string
+var errIsolation = errors.New("本地演示未启动或隔离条件不满足，请用 scripts/local_demo.py 新建一次性环境")
+var demoRoot = regexp.MustCompile(`^(/private)?/tmp/lpmm-demo-[A-Za-z0-9_-]{8,32}$`)
+
+type localSetup struct {
+	root string
+	sql  string
+	cert tls.Certificate
+}
+
+func localBootstrap(ctx context.Context, cfg Config) error {
+	// Do not print connection diagnostics, private paths, payloads or SQL.
+	hlog.SetOutput(io.Discard)
+	setup, err := localInput(cfg, localRoot, localDigest, os.Environ(), os.Stdin)
+	return launch(ctx, setup, err, localPool, startSites)
+}
+func launch(ctx context.Context, setup localSetup, err error, open poolMaker, start func(context.Context, localSetup, localCluster) error) error {
+	if err != nil || runIsolated(ctx, setup, open, start) != nil {
+		return errIsolation
+	}
+	return nil
+}
+
+func localInput(cfg Config, root, digest string, env []string, in io.Reader) (localSetup, error) {
+	var v localSetup
+	if cfg != (Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081", LocalDemo: true}) || !demoRoot.MatchString(root) {
+		return v, errIsolation
+	}
+	for _, item := range env {
+		k, _, _ := strings.Cut(item, "=")
+		k = strings.ToUpper(k)
+		if strings.HasPrefix(k, "PG") || strings.HasPrefix(k, "LPMM_") || strings.HasSuffix(k, "_PROXY") {
+			return v, errIsolation
+		}
+	}
+	st, err := os.Lstat(root)
+	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 || os.Mkdir(filepath.Join(root, "claimed"), 0700) != nil {
+		return v, errIsolation
+	}
+	body, err := io.ReadAll(io.LimitReader(in, 8<<20))
+	if err != nil || len(body) == 0 || fmt.Sprintf("%x", sha256.Sum256(body)) != digest {
+		return v, errIsolation
+	}
+	cert, err := tls.LoadX509KeyPair(filepath.Join(root, "crt"), filepath.Join(root, "key"))
+	if err != nil {
+		return v, errIsolation
+	}
+	return localSetup{root: root, sql: string(body), cert: cert}, nil
+}
+
+type localDB interface {
+	postgres.Beginner
+	Close()
+}
+
+type localCluster struct {
+	trading, control, ops localDB
+}
+type poolMaker func(context.Context, *pgxpool.Config) (localDB, error)
+
+func localPool(ctx context.Context, config *pgxpool.Config) (localDB, error) {
+	return pgxpool.NewWithConfig(ctx, config)
+}
+
+// Refuse any pre-existing schema or server, even on localhost. Both the
+// effective data directory and the startup marker must match this process.
+const freshDB = `SELECT current_user='lpmm_test' AND current_database()='postgres'
+ AND inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
+ AND current_setting('server_version_num')='190000'
+ AND current_setting('data_directory')=$1||'/data'
+ AND current_setting('unix_socket_directories')=$1
+ AND current_setting('lpmm.demo',true)=$1
+ AND pg_postmaster_start_time() >= now()-interval '1 minute'
+ AND NOT EXISTS(SELECT FROM pg_database WHERE datname NOT IN ('postgres','template0','template1'))
+ AND NOT EXISTS(SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema'))
+ AND NOT EXISTS(SELECT FROM pg_class WHERE relnamespace='public'::regnamespace)
+ AND NOT EXISTS(SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace)
+ -- Empty public also excludes standalone types, domains and collations.
+ AND NOT EXISTS(SELECT FROM pg_depend
+                WHERE refclassid='pg_namespace'::regclass AND refobjid='public'::regnamespace)
+ AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname <> current_user AND (rolcanlogin OR rolname !~ '^pg_'))`
+
+// File names and a per-build digest alone cannot establish that a migration
+// reached its final statements. Check the reporting schema and the deferred
+// payment and correction guards before committing the disposable cluster.
+const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT NULL
+ AND to_regclass('public.ops_book_exports') IS NOT NULL
+ AND to_regclass('public.ops_pending_payments') IS NOT NULL
+ -- 00031 creates an empty placeholder. The final 00033 view binds actual
+ -- posting legs, fee accounts and reversal proofs before we can proceed.
+ AND (SELECT count(*)=7 FROM information_schema.view_table_usage
+      WHERE view_schema='public' AND view_name='ops_recon_movement_proofs' AND table_schema='public'
+        AND table_name IN ('ops_movements','ops_movement_legs','ops_movement_proofs','registry_movements',
+                           'registry_bindings','ops_movement_reversals','ops_movement_correction_proofs'))
+ AND (SELECT count(*)=3 FROM pg_trigger
+      WHERE tgenabled='O' AND tgdeferrable AND tginitdeferred AND (tgrelid, tgname::text) IN (
+        ('public.ops_movements'::regclass,'verify_registered_payment'),
+        ('public.cash_evidence'::regclass,'require_registered_payment'),
+        ('public.journals'::regclass,'require_registered_correction')))`
+
+func runIsolated(ctx context.Context, v localSetup, open poolMaker, start func(context.Context, localSetup, localCluster) error) error {
+	config, err := pgxpool.ParseConfig("host='" + v.root + "' port=59871 user=lpmm_test dbname=postgres sslmode=disable connect_timeout=5")
+	if err != nil {
+		return errIsolation
+	}
+	config.MaxConns = 5
+	config.ConnConfig.RuntimeParams = map[string]string{"statement_timeout": "10s", "lock_timeout": "5s"}
+	config.ConnConfig.Fallbacks = nil
+	socket := filepath.Join(v.root, ".s.PGSQL.59871")
+	config.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if network != "unix" || addr != socket {
+			return nil, errIsolation
+		}
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}
+
+	var dbs localCluster
+	for _, slot := range []*localDB{&dbs.trading, &dbs.control, &dbs.ops} {
+		db, err := open(ctx, config.Copy())
+		if err != nil {
+			return errIsolation
+		}
+		defer db.Close()
+		*slot = db
+	}
+	if err = migrateLocal(ctx, dbs.trading, v); err != nil {
+		return errIsolation
+	}
+	return start(ctx, v, dbs)
+}
+
+// Pin the empty-cluster proof and every migration to a single transaction.
+// Never retry if the bootstrap commit cannot be confirmed.
+func migrateLocal(ctx context.Context, db postgres.Beginner, v localSetup) error {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var fresh bool
+	if tx.QueryRow(ctx, freshDB, v.root).Scan(&fresh) != nil || !fresh {
+		return errIsolation
+	}
+	if _, err = tx.Exec(ctx, v.sql); err != nil {
+		return err
+	}
+	var ready bool
+	if tx.QueryRow(ctx, localSchema).Scan(&ready) != nil || !ready {
+		return errIsolation
+	}
+	return tx.Commit(ctx)
+}

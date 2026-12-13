@@ -208,6 +208,10 @@ for (const width of widths) {
     await button("外部账户").press("Enter");
     await expect(page.getByText("•••• 5001")).toBeVisible();
     await expect(button(/新增|复核/)).toHaveCount(0);
+    await button("账本账户").press("Enter");
+    await expect(page.getByRole("region", { name: "账本账户", exact: true })).toBeVisible();
+    await expect(page.getByText(/导入开户请按原始开户凭据核查/)).toBeVisible();
+    await expect(button(/新增|复核|查配置变更/)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }

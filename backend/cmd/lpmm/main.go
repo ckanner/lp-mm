@@ -26,6 +26,7 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.SetOutput(stderr)
 	fs.StringVar(&cfg.Platform, "platform", "127.0.0.1:8080", "平台回环地址和端口")
 	fs.StringVar(&cfg.Ops, "ops", "127.0.0.1:8081", "运营回环地址和端口")
+	fs.BoolVar(&cfg.LocalDemo, "local-demo", false, "仅供 scripts/local_demo.py 创建的一次性隔离演示")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

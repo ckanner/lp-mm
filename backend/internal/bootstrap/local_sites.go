@@ -1,0 +1,228 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/httpapi"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+)
+
+type localSource interface {
+	change(context.Context, func(context.Context, localFacts) error) error
+	OpenFeed(context.Context, market.Source) (int64, error)
+	PublishBook(context.Context, market.Snapshot) error
+	DueRisk(context.Context, string, time.Time, postgres.RiskWake, int32) ([]postgres.RiskWake, error)
+	UnsentHedges(context.Context, string, int64, int32) ([]hedge.Unsent, error)
+}
+type localStore struct{ *postgres.Store }
+
+func (s localStore) change(ctx context.Context, fn func(context.Context, localFacts) error) error {
+	return s.WithinFacts(ctx, func(f *postgres.Facts) error { return fn(ctx, f) })
+}
+
+type localSites struct {
+	*localScenario
+	trading, control, ops *postgres.Store
+	cert                  tls.Certificate
+	rules                 id.Rules
+	source                localSource
+	observe               func(string, string, ops.Signal) bool
+	syncSource            hedge.ControlStore
+	inputs                desk.Inputs
+	version               int64
+}
+
+func startSites(ctx context.Context, v localSetup, db localCluster) error {
+	return assemble(ctx, v, db, secret(), secret())
+}
+func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []byte) error {
+	x, err := newScenario(time.Now().UTC().Truncate(time.Microsecond), key, bank)
+	if err != nil {
+		return err
+	}
+	if err = x.enroll(v.root, profiles()); err != nil {
+		return err
+	}
+	trading, control, opsStore := postgres.New(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
+	r := &localSites{localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, observe: opsStore.ObserveSystem, syncSource: control,
+		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour}}
+	return r.run(ctx, net.Listen)
+}
+
+// Exactly two fixed origins match the existing HTTPS preview proxies. A
+// request token, Host or forwarded header cannot select another legal entity.
+func (r *localSites) snapshot(entity string) desk.Inputs {
+	if entity != issuer {
+		return desk.Inputs{}
+	}
+	return r.inputs
+}
+func (r *localSites) bind(platform, operations net.Listener) (*server.Hertz, *server.Hertz, error) {
+	secure := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{r.cert}}
+	p := httpapi.Platform(tls.NewListener(platform, secure))
+	o := httpapi.Operations(tls.NewListener(operations, secure))
+	customer := httpapi.Browser{Site: id.Platform, Organization: issuer, Origin: "https://platform.localhost:5173", Rules: r.rules}
+	operator := httpapi.Browser{Site: id.Operations, Organization: issuer, Origin: "https://ops.localhost:5174", Rules: r.rules}
+	sessions := func(b httpapi.Browser, s *postgres.Store) httpapi.Sessions {
+		auth := authn.Service{Repository: s, Verifier: r.auth, Rules: b.Rules}
+		return httpapi.Sessions{Browser: b, Login: auth.Login, Lookup: s.Session}
+	}
+	app := postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.snapshot}
+	err := errors.Join(sessions(customer, r.trading).Bind(p), sessions(operator, r.ops).Bind(o),
+		(httpapi.Trading{Browser: customer, Run: app.Run}).Bind(p), (httpapi.OpsConsole{Browser: operator, Run: r.ops.RunOperations}).Bind(o))
+	return p, o, err
+}
+
+func balances() []postgres.Stock {
+	return []postgres.Stock{
+		{Entity: issuer, Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "BTC", Available: fixed("2")},
+		{Entity: issuer, Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "USDT", Available: fixed("200000")},
+	}
+}
+
+// All prices and balances originate in this process. There is no Sender,
+// exchange transport, credential discovery or production fallback.
+func (r *localSites) publish(ctx context.Context, now time.Time) error {
+	at := now.UTC().Truncate(time.Microsecond)
+	err := r.source.change(ctx, func(ctx context.Context, f localFacts) error {
+		for _, s := range balances() {
+			s.Observed, s.Expires = at, at.Add(time.Minute)
+			if _, e := f.ObserveStock(ctx, s, r.version); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	r.version++
+	b := market.Snapshot{Source: feed(), Session: r.inputs.Live[feed()], Version: r.version, At: at,
+		Bids: []market.Level{{Price: fixed("69990"), Quantity: fixed("1")}},
+		Asks: []market.Level{{Price: fixed("70000"), Quantity: fixed("0.05")}, {Price: fixed("70039.96"), Quantity: fixed("0.05")}, {Price: fixed("70079.96"), Quantity: fixed("1")}}}
+	return r.source.PublishBook(ctx, b)
+}
+
+// The main process captures and compares one cut per minute, outside the
+// read-only desk. No statement is synthesized from the ledger. Missing
+// external observations stay visible even when the scheduler is online.
+func (r *localSites) reconcile(ctx context.Context, now time.Time) error {
+	at := now.UTC().Truncate(time.Minute)
+	key := "demo-" + at.Format("20060102T1504Z")
+	err := r.source.change(ctx, func(ctx context.Context, f localFacts) error {
+		meta := recon.Capture{Entity: issuer, Reference: key, Actor: "scheduler", Owner: "finance", Zone: "Asia/Hong_Kong"}
+		cut, err := f.CaptureRecon(ctx, meta)
+		if err != nil {
+			return err
+		}
+		_, err = f.RunRecon(ctx, recon.Request{Entity: meta.Entity, Reference: key, Actor: meta.Actor, Owner: meta.Owner, CutID: cut.ID})
+		return err
+	})
+	signal := ops.Signal{At: now.UTC(), Until: now.UTC().Add(90 * time.Second), State: "ONLINE"}
+	if err != nil {
+		signal.State = "DISCONNECTED"
+	}
+	r.observe(issuer, "reconciliation", signal)
+	return err
+}
+
+// This demo scans for outstanding work but cannot act on it. Mark the
+// scanner unknown if any item requires intervention. Leave real venues
+// and notification channels unreported.
+func (r *localSites) sweep(ctx context.Context, now time.Time) error {
+	signal, err := r.readSweep(ctx, now)
+	r.observe(issuer, "sweep", signal)
+	return err
+}
+func (r *localSites) readSweep(ctx context.Context, now time.Time) (ops.Signal, error) {
+	at := now.UTC().Truncate(time.Microsecond)
+	due, e1 := r.source.DueRisk(ctx, issuer, at, postgres.RiskWake{}, 1)
+	queued, e2 := r.source.UnsentHedges(ctx, issuer, 0, 1)
+	signal := ops.Signal{At: at, Until: at.Add(15 * time.Second), State: "ONLINE"}
+	if e1 != nil || e2 != nil {
+		signal.State = "DISCONNECTED"
+	} else if len(due)+len(queued) > 0 {
+		signal.State, signal.Pending = "UNKNOWN", true
+	}
+	return signal, errors.Join(e1, e2)
+}
+
+func (r *localSites) run(ctx context.Context, listen func(string, string) (net.Listener, error)) error {
+	if err := r.source.change(ctx, r.seed); err != nil {
+		return err
+	}
+	session, err := r.source.OpenFeed(ctx, feed())
+	if err != nil {
+		return err
+	}
+	r.inputs = r.localScenario.snapshot(session)
+	gate := hedge.NewGate(issuer, worker, r.writer)
+	defer gate.Revoke()
+	heartbeat := func(ctx context.Context, _ time.Time) error { return gate.Sync(ctx, r.syncSource) }
+	jobs := r.jobs(heartbeat)
+	for _, job := range jobs {
+		if err = job.work(ctx, time.Now()); err != nil {
+			return err
+		}
+	}
+	g, ctx := errgroup.WithContext(ctx)
+	for _, job := range jobs {
+		g.Go(func() error {
+			tick := time.NewTicker(job.period)
+			defer tick.Stop()
+			return job.periodic(ctx, tick.C)
+		})
+	}
+	g.Go(func() error {
+		return pair(ctx, Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081"}, listen, r.bind)
+	})
+	return g.Wait()
+}
+
+type localJob struct {
+	period  time.Duration
+	work    func(context.Context, time.Time) error
+	monitor bool
+}
+
+func (r *localSites) jobs(heartbeat func(context.Context, time.Time) error) []localJob {
+	return []localJob{
+		{period: 250 * time.Millisecond, work: heartbeat},
+		{period: 5 * time.Second, work: r.publish},
+		{period: 5 * time.Second, work: r.sweep, monitor: true},
+		{period: time.Minute, work: r.reconcile, monitor: true},
+	}
+}
+
+// All jobs must succeed before opening the sites. Once up, an observation
+// failure is visible on the health page. Wait for the next scheduled cut,
+// never retry a failed transaction here. Heartbeat and prices stay fatal.
+func (job localJob) periodic(ctx context.Context, ticks <-chan time.Time) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case at, ok := <-ticks:
+			if !ok || ctx.Err() != nil {
+				return nil
+			}
+			if err := job.work(ctx, at); err != nil && !job.monitor && ctx.Err() == nil {
+				return err
+			}
+		}
+	}
+}

@@ -454,7 +454,7 @@ test("字典和账本原号回查核实同种回执，不重发且保留动作�
     expect((await service.inspect(signal)).kind).toBe("saved");
   }
 });
-test("无全域账户或无客户归属时不可新增手工账户，授权内只读仍能打开变更历史", async () => {
+test("受限只读账户提示导入来源，不能手工新增或查看未授权的后台变更", async () => {
   const restricted = operator({
     organization: "issuer",
     role: "ops-reader",
@@ -464,6 +464,41 @@ test("无全域账户或无客户归属时不可新增手工账户，授权内�
   restricted.request.mockResolvedValue(reply(fixture.accounts));
   await panel("accounts", makeDesk(restricted));
   expect(screen.queryByRole("button", { name: "新增账本账户" })).toBeNull();
+  expect(screen.getByText(/后台变更记录仅包含后台提交的操作/)).toHaveTextContent(
+    "导入开户请按原始开户凭据核查",
+  );
+  expect(screen.queryByRole("button", { name: "查配置变更" })).toBeNull();
+});
+
+test("客户往来以账本键和币种精确查后台操作，保留导入开户核验提示", async () => {
+  const viewer = operator({
+    organization: "issuer",
+    role: "ops-reader",
+    grants: ["OPS_CONTEXT", "REGISTRY_READ", "AUDIT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS"],
+    accounts: [],
+  });
+  const items = fixture.accounts.items.map((row) => ({
+    ...row,
+    role: "CLIENT",
+    category: "CLIENT",
+    owner: "client",
+    subaccount: "SETTLEMENT",
+    name: `客户结算 - ${row.currency}`,
+    externalId: undefined,
+  }));
+  viewer.request.mockResolvedValueOnce(reply({ ...fixture.accounts, items }));
+  const desk = await panel("accounts", makeDesk(viewer));
+  expect(screen.getByText(/导入开户请按原始开户凭据核查/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /新增账本账户|停用账本账户/ })).toBeNull();
+  for (const [index, row] of items.entries()) {
+    click(new RegExp(row.name));
+    click("查配置变更");
+    expect(desk.open).toHaveBeenNthCalledWith(
+      index + 1,
+      "changes",
+      `${row.ledgerKey}:${row.currency}`,
+    );
+  }
 });
 
 function BlurOnMount({ close }: { close: () => void }) {
