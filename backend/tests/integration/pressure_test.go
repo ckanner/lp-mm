@@ -141,6 +141,7 @@ func runPressure(t *testing.T, managed bool) {
 		d, _ = orderSchema(t)
 		extendSchema(t, d, "00016_recon")
 		extendSchema(t, d, "00017_statements")
+		extendSchema(t, d, "00025_fix_execution")
 		s, policy = configureOrders(t, d)
 	}
 	seed := pressureValue(t, "SEED", 44, 1, 2147483647)

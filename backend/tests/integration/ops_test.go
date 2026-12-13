@@ -181,7 +181,6 @@ func TestOpsCatalogue(t *testing.T) {
 
 func TestOpsTrace(t *testing.T) {
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	x := reconcileFixture(t, d)
 	compare(t, d, x, nil)
 	s := opsAdmin()

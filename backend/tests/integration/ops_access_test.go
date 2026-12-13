@@ -141,7 +141,6 @@ func TestOpsAccessIsolation(t *testing.T) {
 
 func TestOpsConsoleTLS(t *testing.T) {
 	d, _ := opsSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	extendSchema(t, d, "00011_identity")
 	manager := consoleSubject(t, d, consoleAdmin(), true)
 	client := consoleSubject(t, d, consoleClient(), false)

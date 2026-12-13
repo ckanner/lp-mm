@@ -11,7 +11,6 @@ import (
 
 func TestTraderRiskFrame(t *testing.T) {
 	d, _ := reconSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
 	ctx := t.Context()
 	trader := ops.Operator{Entity: "issuer", Actor: "trader", Role: "dealer", Grants: []string{"RISK_READ"}, Revision: 1}
 	read := func() ops.Risk {

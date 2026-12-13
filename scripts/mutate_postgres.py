@@ -195,6 +195,29 @@ def trace_delivery():
         probe("internal/gen/db", "ops_trace.sql.go", before, after, "TestOpsTraceLarge")
 
 
+def recon_fx_ack():
+    for before, after, branch in [
+        ("s.m->>'value'='SENDING'", "s.m->>'value'='FILLED'", "literal"),
+        ("WHERE o.entity_id=c.org AND o.state='SENDING'", "WHERE false", "literal"),
+        ("r.outcome='APPLIED' AND r.event_type='0'", "r.outcome='DUPLICATE' AND r.event_type='0'", "direct"),
+        ("r.outcome='STATUS' AND r.event_type='I'", "false", "status"),
+        ("r.recorded_at<=statement_timestamp()", "r.recorded_at>statement_timestamp()", "direct"),
+        ("o.state='SENDING' AND r.state='ACCEPTED'", "r.state='ACCEPTED'", "status"),
+        ("r.head_id=d.head_id AND r.order_id=d.order_id", "r.head_id=d.head_id", "accounts"),
+        ("r.head_id=d.head_id AND r.order_id=d.order_id", "true", "accounts"),
+        ("r.order_id=d.order_id", "r.order_id=d.order_id AND r.generation=d.generation", "status"),
+        ("min(accepted)=max(accepted)", "count(accepted)=1", "status"),
+        ("r.outcome<>'CONFLICT'", "true", "untrusted"),
+        ("r.outcome='CONFLICT' OR (o.state=", "false OR (o.state=", "untrusted"),
+        ("bool_or(review)", "bool_and(review)", "accounts"),
+        ("FROM facts WHERE review", "FROM replies WHERE review", "accounts"),
+        ("m->>'field' IN ('STATE','REMOTE_ID')", "m->>'field'='STATE'", "direct"),
+        ("m->>'field' IN ('STATE','REMOTE_ID')", "m->>'field'='REMOTE_ID'", "direct"),
+        ("m->>'account'=a.venue_account", "m->>'account'=a.venue", "direct"),
+    ]:
+        probe("internal/gen/db", "recon.sql.go", before, after, "TestReconFXAcknowledgedBeforeFill/" + branch)
+
+
 def books_fx():
     for before, after in [
         ("l.revision=a.revision", "l.revision<=a.revision"),
@@ -262,6 +285,7 @@ if __name__ == "__main__":
     trace_fx()
     risk_fx()
     books_fx()
+    recon_fx_ack()
     simultaneous_rules()
     funding_races()
     open_probes()
