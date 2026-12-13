@@ -13,15 +13,16 @@ test -f web/node_modules/@playwright/test/cli.js
 out=backend/artifacts/connected
 mkdir -p "$out"
 log="$out/connected.log"
-if ! (cd backend && go test -count=1 -shuffle=on -race -v -tags=integration,connected -run '^TestConnected(Desk|Investigation)$' -timeout=5m ./tests/integration) >"$log" 2>&1; then
+if ! (cd backend && go test -count=1 -shuffle=on -race -v -tags=integration,connected -run '^TestConnected(Desk|Investigation|FXRecon)$' -timeout=5m ./tests/integration) >"$log" 2>&1; then
     cat "$log" >&2
     exit 1
 fi
 cat "$log"
-test "$(grep -c 'passed · ' "$log")" -eq 7
-for role in 客户交易 客户只读 交易员 运营操作 内部只读 触发对冲 外单核查; do
+test "$(grep -c 'passed · ' "$log")" -eq 8
+for role in 客户交易 客户只读 交易员 运营操作 内部只读 触发对冲 外单核查 外汇对账; do
     grep -qF "passed · $role · " "$log"
 done
 grep -q '^--- PASS: TestConnectedDesk ' "$log"
 grep -q '^--- PASS: TestConnectedInvestigation ' "$log"
+grep -q '^--- PASS: TestConnectedFXRecon ' "$log"
 if grep -q -- '--- SKIP:' "$log"; then exit 1; fi

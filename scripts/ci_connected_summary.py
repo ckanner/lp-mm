@@ -1,4 +1,4 @@
-"""Validate the two synthetic browser tests and export fixed counts only."""
+"""Validate all three synthetic browser tests and export fixed counts only."""
 import json
 from pathlib import Path
 import re
@@ -7,8 +7,14 @@ import sys
 EXPECTED = {
     "TestConnectedDesk": {"客户交易", "客户只读", "交易员", "运营操作", "内部只读"},
     "TestConnectedInvestigation": {"触发对冲", "外单核查"},
+    "TestConnectedFXRecon": {"外汇对账"},
 }
-ROLE = re.compile(r"\s+connected(?:_review)?_test\.go:\d+: passed · (.+?) · 注销、清理与跨站检查 · \d+ ms\s*")
+FILES = {
+    "TestConnectedDesk": "connected_test.go",
+    "TestConnectedInvestigation": "connected_review_test.go",
+    "TestConnectedFXRecon": "connected_fx_recon_test.go",
+}
+ROLE = re.compile(r"\s+(connected(?:_review|_fx_recon)?_test\.go):\d+: passed · (.+?) · 注销、清理与跨站检查 · \d+ ms\s*")
 PASS = re.compile(r"--- PASS: (\w+) \(\d+\.\d+s\)")
 OK = re.compile(r"ok\s+github\.com/ckanner/lp-mm/backend/tests/integration\s+\d+\.\d+s")
 
@@ -26,8 +32,8 @@ def summary(log):
                 raise ValueError("unexpected test")
             current = name
         elif match := ROLE.fullmatch(line):
-            role = match.group(1)
-            if not current or role not in EXPECTED[current] or role in roles:
+            file, role = match.groups()
+            if not current or file != FILES[current] or role not in EXPECTED[current] or role in roles:
                 raise ValueError("unexpected role")
             if role == "外单核查" and "触发对冲" not in roles:
                 raise ValueError("review before exposure")
@@ -43,7 +49,7 @@ def summary(log):
     if current or checked != set(EXPECTED):
         raise ValueError("incomplete run")
     return {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1, "investigation": 1,
-            "releaseApproved": False}
+            "fxReconciliation": 1, "releaseApproved": False}
 
 
 if __name__ == "__main__":

@@ -79,7 +79,9 @@ type fxTraceCase struct {
 	client  *obTLS
 }
 
-func newFXTrace(t *testing.T, providers ...string) fxTraceCase {
+// Prepare the authorized customer and broker without claiming the operations
+// identity. Each caller provisions its own console users on this same schema.
+func prepareFXTrace(t *testing.T, providers ...string) (fxTraceCase, postgres.Desk) {
 	t.Helper()
 	d := boardSetup(t)
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments"} {
@@ -154,10 +156,17 @@ func newFXTrace(t *testing.T, providers ...string) fxTraceCase {
 		}
 		return order
 	}
+	return fxTraceCase{brokers: brokers, place: place}, trading
+}
+
+func newFXTrace(t *testing.T, providers ...string) fxTraceCase {
+	t.Helper()
+	x, _ := prepareFXTrace(t, providers...)
+	b := x.brokers[0]
 	profile := consoleAdmin()
 	profile.Role, profile.TradingLead = id.OpsReader, false
 	profile.Grants = []string{"RISK_READ", "CASH_READ", "EXTERNAL_READ", "OPS_ALL_ACCOUNTS", "OPS_ALL_PARTIES", "REGISTRY_READ", "OPS_CONTEXT"}
-	client := obStart(t, consoleSubject(t, d.database, profile, true), b.db, obVectors(t))
+	client := obStart(t, consoleSubject(t, b.d, profile, true), b.db, obVectors(t))
 	trace := func(ref string) ops.Trace {
 		t.Helper()
 		path := "/ops/v1/traces/" + ref
@@ -170,7 +179,8 @@ func newFXTrace(t *testing.T, providers ...string) fxTraceCase {
 		return tr
 	}
 
-	return fxTraceCase{brokers, place, trace, client}
+	x.trace, x.client = trace, client
+	return x
 }
 
 func TestOpsTraceFX(t *testing.T) {

@@ -8,9 +8,10 @@ import type {
 } from "@playwright/test/reporter";
 
 // Keep this checklist independent of the spec. A green test that simply
-// returns early cannot stand in for either half of the materials rehearsal.
+// returns early cannot stand in for a completed financial journey.
 const payment = "独立原件与同笔客户成交";
 const title = {
+  fxBoard: "外汇对账",
   reversal: "未核销收款与独立冲正",
   recon: "固定批次对账差异与独立更正",
   before: payment,
@@ -24,6 +25,7 @@ const initial = "穿透本轮成交，核实原始占用与同日累计";
 const baseline = "核对登记、原始流水和两币待分配账户";
 const unchanged = "拒绝后重查原单、流水与两币待分配";
 const files = {
+  fxBoard: "fxBoard.spec.ts",
   reversal: "reversal.spec.ts",
   recon: "recon.spec.ts",
   before: "materials.spec.ts",
@@ -35,6 +37,14 @@ function materialPhase(value: string | undefined): value is keyof typeof files {
   return value !== undefined && Object.hasOwn(files, value);
 }
 const required = {
+  fxBoard: [
+    login,
+    "核对发送与确认批次的原号",
+    "从部分成交批次追溯当前外单",
+    "返回原批次核对手续费与流水",
+    "核对最新批次的回报复核",
+    logout,
+  ],
   reversal: [
     login,
     "核实原客户单占用与未分配账户",
@@ -115,7 +125,7 @@ function noSkip(step: TestStep): boolean {
 // Playwright's default diagnostics may include login values or DOM snapshots.
 // Allow only static steps, HTTP status and source positions in the report.
 export default class ConnectedReporter implements Reporter {
-  private readonly phase = process.env.LPMM_MATERIALS_PHASE;
+  private phase = process.env.LPMM_MATERIALS_PHASE;
   private runs = 0;
   private materials = false;
   private duration: number | undefined;
@@ -130,6 +140,13 @@ export default class ConnectedReporter implements Reporter {
   }
   onTestEnd(task: TestCase, result: TestResult) {
     this.runs++;
+    // The Go harness launches this read-only journey directly. It has no
+    // external materials phase, and must never emit a materials receipt.
+    if (
+      this.phase === undefined &&
+      (basename(task.location.file) === files.fxBoard || task.title === title.fxBoard)
+    )
+      this.phase = "fxBoard";
     if (
       this.phase !== undefined ||
       Object.values(files).some((file) => file === basename(task.location.file))
@@ -158,7 +175,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.
@@ -177,7 +194,8 @@ export default class ConnectedReporter implements Reporter {
     ].find(([prefix]) => prefix && message.includes(prefix))?.[1];
     const diagnosis = [status, phase, ...new Set(source)].filter(Boolean).join(" ");
     if (this.materials) {
-      process.stdout.write(`failed · 独立原件联验 · 业务步骤未完成 ${diagnosis}\n`);
+      const label = this.phase === "fxBoard" ? title.fxBoard : "独立原件联验";
+      process.stdout.write(`failed · ${label} · 业务步骤未完成 ${diagnosis}\n`);
       return;
     }
     process.stdout.write(
@@ -196,9 +214,10 @@ export default class ConnectedReporter implements Reporter {
         process.stdout.write("联调 failed\n");
         return Promise.resolve({ status: "failed" as const });
       }
-      const marker = `LPMM_MATERIALS_${this.phase.toUpperCase()}_OK`;
+      const marker =
+        this.phase === "fxBoard" ? "" : `LPMM_MATERIALS_${this.phase.toUpperCase()}_OK\n`;
       process.stdout.write(
-        `passed · ${title[this.phase]} · ${logout} · ${this.duration} ms\n${marker}\n`,
+        `passed · ${title[this.phase]} · ${logout} · ${this.duration} ms\n${marker}`,
       );
     }
     process.stdout.write(`联调 ${result.status}\n`);
