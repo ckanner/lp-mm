@@ -52,6 +52,26 @@ func TestTradeAuditGrants(t *testing.T) {
 	}
 }
 
+func TestTradePartyFilter(t *testing.T) {
+	for _, party := range []string{"client.1", "client:hk", "c" + strings.Repeat(".", 63)} {
+		q := ops.Query{Scope: "trading", ID: party}
+		x := tradeRow()
+		x.Trade.Party = party
+		if !validTradeFilter(q) || !x.validTrade("issuer", q) {
+			t.Fatal("historical party rejected", party)
+		}
+		q.ResourceID = party
+		if validTradeFilter(q) {
+			t.Fatal("order references use the strict grammar")
+		}
+	}
+	for _, party := range []string{".legacy", "a/b", "a:b " + strings.Repeat("x", 12), strings.Repeat("p", 65)} {
+		if validTradeFilter(ops.Query{Scope: "trading", ID: party}) {
+			t.Fatal("accepted invalid party", party)
+		}
+	}
+}
+
 func TestTradeAuditProjection(t *testing.T) {
 	q := ops.Query{Scope: "trading", Actor: "dealer.1", ResourceID: "Q100", ID: "client", Action: "QUOTE_ADJUSTED"}
 	for _, change := range []func(*auditEvent){

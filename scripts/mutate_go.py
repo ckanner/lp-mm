@@ -332,6 +332,13 @@ def obligation_review():
     detect("internal/adapters/postgres", "ops_settlement.go", "status, e := state.Project(time.UnixMicro(r.AtUs))", "status, e := state.Project(time.UnixMicro(r.AtUs - 1))", "TestOpsObligationTerms")
 
 
+def trade_party():
+    detect("internal/adapters/httpapi", "ops_console.go", 'values.Get("scope") == "trading"', 'values.Get("scope") == "orders"', "TestOpsListener")
+    detect("internal/adapters/httpapi", "ops_console.go", 'route.resource == "audit-log" && k == "party" && values.Get("scope") == "trading"', 'k == "party"', "TestOpsListener")
+    detect("internal/adapters/postgres", "ops_trade_audit.go", 'catalog.ValidSubject(q.ID)', 'orders.ValidID(q.ID)', "TestTradePartyFilter")
+    detect("internal/adapters/postgres", "ops_trade_audit.go", 'orders.ValidID(q.ResourceID)', 'catalog.ValidSubject(q.ResourceID)', "TestTradePartyFilter")
+
+
 def quote_rejections():
     pg = 'internal/adapters/postgres'
     detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
@@ -377,6 +384,7 @@ if __name__ == "__main__":
     stable_settlement()
     client_ledger()
     obligation_review()
+    trade_party()
     quote_rejections()
     dollar_warnings()
     deposit_details()
