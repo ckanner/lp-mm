@@ -79,6 +79,16 @@ class LocalAudit(unittest.TestCase):
             with self.assertRaises(ve.EvidenceError):
                 gate.audit(p,i)
 
+    def test_parent_encloses_each_subtest_and_single_run_budget(self):
+        for key, field, delta in (("TestHedgeProcessBoundaries/claimed", "start", -1),
+                                  ("TestHedgeProcessBoundaries/claimed", "end", 1),
+                                  ("TestHedgeProcessBoundaries", "end", 541)):
+            batch = simulate(30)
+            event = batch["timeline"][key]
+            event[field] = (datetime.fromisoformat(event[field]) + timedelta(seconds=delta)).isoformat()
+            with self.assertRaisesRegex(ve.EvidenceError, "FAULT_CLOCK"):
+                gate.fault_report(batch)
+
     def test_reaudit_timing_even_when_fingerprint_is_unchanged(self):
         for name, old, changed in (
             ("TestHedgeHaltUnderLoad", "elapsed=20.125ms", "elapsed=1.000000001s"),

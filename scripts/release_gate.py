@@ -18,6 +18,7 @@ from venue_evidence import (EvidenceError, aliases, fields, integer, require, ro
 PHASES = ("T42", "T48", "PRE_RELEASE", "T49", "T66")
 UTC = timezone.utc
 NEVER = {"canTrade": False, "canRelease": False, "canScale": False}
+TRIAL_CASES = sequence("W", 10) | {"S10", "S11", "S12", "S13", "X10", "X11"}
 CHECKS = ("SPOT", "FIX", "RISK", "SECURITY", "SETTLEMENT", "LIVE",
           "SHADOW", "DRILLS", "RECONCILIATION", "ON_CALL")
 AUTH = {"A"+str(n) for n in range(1, 6)} | {"B"+str(n) for n in range(1, 15)} | {"C1", "C2"}
@@ -252,8 +253,15 @@ class Review:
                 distinct(self.traces, digest(x["trace"]), "DUPLICATE_TRACE")
             if source in {"BINANCE_TESTNET", "CEX_AUTHORIZED_TEST"}:
                 self.before("C1", name)
-            if source in {"CLOUD_ACCEPTANCE", "CEX_AUTHORIZED_TEST", "FIX_CERTIFICATION"}:
+            if key == "S16":
+                self.before("CLOUD", name)
+                self.before(name, "T43")
+            elif source in {"CLOUD_ACCEPTANCE", "CEX_AUTHORIZED_TEST", "FIX_CERTIFICATION"}:
                 self.before("T43", name)
+            if not self.first and key in TRIAL_CASES:
+                self.before(name, "T45")
+            if key == "X09" and not self.first:
+                self.before(name, "T44")
             if key in VIRTUAL_ORDERS:
                 for prior in (*self.graph["T64"]["needs"], *FORMAL_INPUTS["T64"]):
                     self.before(prior, name)
@@ -294,7 +302,7 @@ class Review:
             phases = set()
         mapping(self.pack["venues"], phases, "VENUE_PHASES")
         mapping(self.trusted, phases, "VENUE_INDEX")
-        results, proof_map = {}, {}
+        results, proof_map, journals = {}, {}, set()
         self.live_accounts = set()
         self.live_assets = set()
         for name in sorted(phases):
@@ -314,7 +322,12 @@ class Review:
                 if item["kind"] == "D1":
                     for route in item["body"]["routes"]:
                         self.live_accounts.add(route["account"])
+                if item["kind"] == "BOOK":
+                    distinct(journals, item["body"]["journal"], "DUPLICATE_INTERNAL_JOURNAL")
+                if item["kind"] == "FLOW":
+                    self.live_accounts.add(item["body"]["party"])
                 if item["kind"] == "D3":
+                    self.live_accounts.update(b["party"] for b in item["body"]["buckets"])
                     # Split T66 only issues D1 for the third venue. D3 still
                     # names the accounts already in use, including the banks.
                     for group in ("external", "banks"):
@@ -413,7 +426,7 @@ class Review:
             for item in chunk["records"]:
                 if item["kind"] == "D1":
                     require(item["body"]["executor"] != designated, "SELF_APPROVAL")
-                if item["kind"] in {"CASE", "CONTROL"}:
+                if item["kind"] in {"CASE", "CONTROL", "SHADOW", "CLOSE", "EXPLANATION"}:
                     require(item["actor"] != designated, "SELF_APPROVAL")
 
     def cloud(self):
@@ -462,6 +475,10 @@ class Review:
         require(self.inventory["SECURITY"]["actor"] == d3["security"], "SECURITY_AUTHORITY")
         sec = self.one("SECURITY", "INDEPENDENT_SECURITY", "roles panel scan risks cleared trial scanAt retestAt")
         require(self.times["D3"] <= stamp(sec["scanAt"]), "SECURITY_TIMELINE")
+        # Early scans are useful. The final retest must include the work
+        # in this release, including BG15 when it is in the selected plan.
+        available = [self.times[key] for key in self.graph["T45"]["needs"] if key in self.times]
+        require(max(available) <= stamp(sec["retestAt"]), "SECURITY_TIMELINE")
         security(sec, d3["trial"], self.times["SECURITY"], self.traces)
         if not self.third:
             matrix = self.one("OB08", "DIRECT_HTTP", "writes")["writes"]
@@ -558,6 +575,15 @@ class Review:
         # Include zero balances. C4's isolated assets have no authority here.
         assets = {unit for balances in approved.values() for unit in balances}
         require(self.live_assets <= assets, "OPENING_ASSET_SCOPE")
+        require(all(x["asset"] in assets for x in d5["limits"].values()), "LIMIT_ASSET_SCOPE")
+        # Aliases are assigned across the packet. The test site roster is
+        # already checked against C1. S16 supplies digests, not real logins.
+        isolated = {r["account"] for r in self.inventory["CLOUD"]["body"]["series"]}
+        recovery = self.inventory["C4"]["body"]["recovery"]
+        for group, keys in (("customers", ("account", "ledger", "trading")),
+                            ("routes", ("account", "inventory", "trading", "expense"))):
+            isolated.update(canonical(r[k]) for r in recovery[group] for k in keys)
+        require(isolated.isdisjoint(canonical(v) for v in clients | set(approved)), "LIVE_ACCOUNT_REUSE")
         self.before("T48", "OPENING")
         if self.phase == "PRE_RELEASE":
             require(lo <= self.now < hi, "OUTSIDE_D5")
@@ -571,7 +597,7 @@ class Review:
                 and release["mode"] == "LIMITED" and release["issues"] == [], "UNAUTHORIZED_LAUNCH")
         for name, rule in (("SUSPEND", "pause"), ("BACKOUT", "rollback")):
             event = self.one(name, "PRODUCTION_DRILL", "rule start retained newOrders openIssues")
-            require(event["rule"] == d5[rule] and at <= stamp(event["start"]) <= self.times[name]
+            require(event["rule"] == d5[rule] and at <= stamp(event["start"]) <= self.times[name] < self.duty[1]
                     and integer(event["newOrders"]) == 0 and event["openIssues"] == []
                     and event["retained"] == "EXTERNAL_FACTS_PRESERVED", "POST_RELEASE_DRILL")
             self.before(name, "REVIEW")

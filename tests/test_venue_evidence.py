@@ -242,7 +242,7 @@ def days(pack, hour=0):
                                fromCursor=f"c-{i}", toCursor=f"c-{i+1}", balances=balances), z(end), actor="venue",
                                source="LIVE_FIX" if venue == "BROKER" else "LIVE_CEX"))
         record(pack, f"shadow-{i}", "SHADOW", dict(**span, loadIsolated=True, log=f"s-{i}", sources=feeds,
-               simulatedOrders=5, realOrders=0, productionSends=0, productionRoute="BLOCKED", gaps=0), z(end))
+               simulatedOrders=5, realOrders=0, productionSends=0, productionRoute="BLOCKED", gaps=0), z(end), actor="shadow-operator")
         runs = {}
         duration = int((ev.stamp(z(end)) - ev.stamp(z(start))) // timedelta(hours=1))
         hourly = [z(ev.stamp(z(start)) + timedelta(hours=h)) for h in range(1, duration + 1)]
@@ -327,6 +327,24 @@ class AuthorityChecks(Checks):
             bad = deepcopy(p)
             drop(bad, proof)
             self.assertRaises(ev.EvidenceError, check, bad, now=IN_WINDOW)
+
+    def test_preflight_direction_covers_entire_chain(self):
+        p = fixture("PREFLIGHT")
+        for rule in body(p, "D1")["routes"]:
+            rule["sides"] = ["BUY"]
+        self.assertRaisesRegex(ev.EvidenceError, "D1_LEG_DIRECTION", check, p, now=IN_WINDOW)
+        for rule in body(p, "D1")["routes"]:
+            if rule["pair"] == "EUR/USD":
+                rule["sides"] = ["SELL"]
+        self.assertEqual(check(p, now=IN_WINDOW)["status"], "STRUCTURE_VERIFIED")
+        for rule in body(p, "D1")["routes"]:
+            if rule["pair"] == "USD/JPY":
+                rule["sides"] = ["SELL"]
+        self.assertRaisesRegex(ev.EvidenceError, "D1_LEG_DIRECTION", check, p, now=IN_WINDOW)
+        for rule in body(p, "D1")["routes"]:
+            if rule["venue"] == "BITSTAMP":
+                rule["sides"] = ["SELL"]
+        self.assertEqual(check(p, now=IN_WINDOW)["status"], "STRUCTURE_VERIFIED")
 
     def test_preflight_requires_distinct_executor_and_reviewer(self):
         for batch in ("SPLIT", "SAME"):

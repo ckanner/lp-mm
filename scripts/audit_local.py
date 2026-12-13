@@ -22,22 +22,27 @@ def fault_report(run):
         x = reports[code]
         require(x == dict(event=event, tests=names, failed_or_missing=[], local_checks_passed=True,
                           pending=f.LIMITS.get(code, "")) and x["local_checks_passed"] is True, "FAULT_REPORT")
-    facts, starts, ends = {}, [], []
+    facts, spans = {}, {}
     for name, item in timeline.items():
         fields(item, "start end proof")
         begin, end = (datetime.fromisoformat(item[k]) for k in ("start", "end"))
         require(begin.utcoffset() is not None and end.utcoffset() is not None and begin <= end, "FAULT_CLOCK")
-        starts.append(begin)
-        ends.append(end)
+        spans[name] = begin, end
         evidence = rows(item["proof"], 0)
         require(f.timely(name, evidence), "FAULT_TIMING")
         for prefix in f.PROOF.get(name, ()):
             require(any(x.startswith(prefix) for x in evidence), "FAULT_TRACE")
         if evidence:
             facts[name] = [f.SCALAR.findall(message) for message in evidence]
+    first = min(x[0] for x in spans.values())
+    last = max(x[1] for x in spans.values())
+    require(last - first <= timedelta(seconds=600), "FAULT_CLOCK")
+    for name, (begin, end) in spans.items():
+        parent = spans[name.split("/", 1)[0]]
+        require(parent[0] <= begin <= end <= parent[1], "FAULT_CLOCK")
     key = hashlib.sha256(json.dumps([list(timeline), reports, facts], sort_keys=True).encode()).hexdigest()
     require(key == run["fingerprint"], "FAULT_DRIFT")
-    return key, min(starts), max(ends)
+    return key, first, last
 
 
 def review(pressure, infra):

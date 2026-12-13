@@ -304,6 +304,7 @@ def reconcile(pack, inventory, times, markets, live, traces):
                            timing["isolation"], profile, run["window"]])
         cut, end = stamp(before["cut"]), stamp(run["recovered"])
         require(stamp(run["window"]["until"]) <= cut <= end <= times["X09_RESTORED"], "X09_RECOVERY_TIME")
+        require(cut <= times["TRIGGERS"], "X09_ROSTER_CUTOFF")
         for name, witness in zip(INPUTS, (before, statement, after)):
             distinct(traces, digest(witness["trace"]), "DUPLICATE_TRACE")
             require(witness["run"] == batch, "X09_BATCH")

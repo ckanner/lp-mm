@@ -339,8 +339,82 @@ class OfflineGate(unittest.TestCase):
         refresh_checks(p)
         self.assertEqual(inspect(p)["launchChecks"], 10)
 
+    def test_retest_covers_the_final_work_and_drills_are_staffed(self):
+        p = fixture("T49")
+        too_early = "2026-10-21T22:00:00Z"
+        get(p,"D3")["at"] = too_early
+        sec = body(p,"SECURITY")
+        sec["scanAt"] = sec["retestAt"] = sec["cleared"]["issue"]["fixedAt"] = too_early
+        # A late signature cannot repair a pre-implementation retest.
+        refresh_checks(p)
+        self.blocked(p, "SECURITY_TIMELINE")
+        for key in ("SUSPEND", "BACKOUT"):
+            p = fixture("T49")
+            until = body(p, "D5")["until"]
+            body(p, "D4")["until"] = until
+            get(p, key)["at"] = until
+            refresh_checks(p)
+            self.blocked(p, "POST_RELEASE_DRILL")
+        # A separate post-launch drill is valid when D4 still covers it.
+        p = fixture("T49")
+        get(p,"BACKOUT")["at"] = body(p, "BACKOUT")["start"] = "2026-11-13T03:00:00Z"
+        refresh_checks(p)
+        self.assertEqual(inspect(p)["status"], "STRUCTURE_VERIFIED")
+
+    def test_internal_journal_cannot_pay_two_venues(self):
+        p = fixture("T48","SAME")
+        def first_book(task):
+            return next(item["body"] for item in p["venues"][task]["records"] if item["kind"] == "BOOK")
+        first_book("T66")["journal"] = first_book("T46")["journal"]
+        refresh_checks(p)
+        self.blocked(p, "DUPLICATE_INTERNAL_JOURNAL")
+
+    def test_assessment_scenarios_precede_signatures(self):
+        for scenario in ("W01", "W10", "S10", "S13", "X10", "X11", "X09", "S16"):
+            with self.subTest(scenario=scenario):
+                p = fixture()
+                get(p, "CASE."+scenario)["at"] = "2026-11-10T00:00:00Z"
+                refresh_checks(p)
+                self.blocked(p, "PREREQUISITE_ORDER")
+
+    def test_opening_and_customer_scope_isolated(self):
+        for source, name in (("clients", "test-customer"), ("clients", "authorized"),
+                             ("balances", "test-venue"), ("balances", "venue"), ("balances", "desk"),
+                             ("balances", "expense"), ("balances", "client"), ("balances", "local"),
+                             ("balances", "authorized"), ("balances", "cloud-account")):
+            with self.subTest(source=source, name=name):
+                p = fixture("T49")
+                if name == "cloud-account":
+                    series = body(p, "CLOUD")["series"]
+                    series[2]["account"] = sha(name)
+                    body(p, "CASE.S16")["runs"]["base"]["trace"] = sha(series)
+                if source == "clients":
+                    body(p, "D5")["clients"] = body(p, "DEPLOY")["clients"] = [name]
+                for k in ("D5", "OPENING"):
+                    values = body(p,k)["limits" if source == "clients" else "balances"]
+                    values[name] = values.pop("customer" if source == "clients" else "vault")
+                refresh_checks(p)
+                self.blocked(p, "LIVE_ACCOUNT_REUSE")
+        p = fixture("T49")
+        for k in ("D5", "OPENING"):
+            body(p,k)["limits"]["customer"]["asset"] = "ZZZ"
+        refresh_checks(p)
+        self.blocked(p, "LIMIT_ASSET_SCOPE")
+
+    def test_live_customers_cannot_supply_load(self):
+        for party in ("client", "retail"):
+            p = fixture()
+            body(p,"C4")["recovery"]["customers"][0]["account"] = party
+            for key in ("X09_REFERENCE", "X09_RESTORED"):
+                for profile in body(p,key)["profiles"].values():
+                    for row in profile["trades"].values():
+                        row["account"] = party
+            refresh_checks(p)
+            self.blocked(p, "X09_LIVE_ACCOUNT")
+
     def test_embedded_executors_and_trial_cannot_accept(self):
         for phase, batch, chunk, kind in (("T48", "SPLIT", "T46", "CASE"),
+                                           ("T48", "SPLIT", "T47", "SHADOW"),
                                            ("T48", "SAME", "T66", "CONTROL"),
                                            ("T66", "SPLIT", "T66", "CONTROL")):
             with self.subTest(phase=phase, batch=batch, kind=kind):

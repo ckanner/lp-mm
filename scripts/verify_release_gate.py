@@ -7,6 +7,35 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGES = (
+    ("release_gate", 'self.before(name, "T45")', 'pass', "test_assessment_scenarios_precede_signatures"),
+    ("release_gate", 'self.before(name, "T43")', 'pass', "test_assessment_scenarios_precede_signatures"),
+    ("release_gate", 'if key == "X09" and not self.first:', 'if False:',
+     "test_assessment_scenarios_precede_signatures"),
+    ("release_gate", 'max(available) <= stamp(sec["retestAt"])', 'True',
+     "test_retest_covers_the_final_work_and_drills_are_staffed"),
+    ("release_gate", 'self.times[name] < self.duty[1]', 'self.times[name] <= self.duty[1]',
+     "test_retest_covers_the_final_work_and_drills_are_staffed"),
+    ("release_gate", 'distinct(journals, item["body"]["journal"], "DUPLICATE_INTERNAL_JOURNAL")', 'pass',
+     "test_internal_journal_cannot_pay_two_venues"),
+    ("release_gate", '"CONTROL", "SHADOW", "CLOSE"', '"CONTROL", "CLOSE"',
+     "test_embedded_executors_and_trial_cannot_accept"),
+    ("release_gate", 'isolated.isdisjoint(canonical(v) for v in clients | set(approved))',
+     'isolated.isdisjoint(canonical(v) for v in clients)', "test_opening_and_customer_scope_isolated"),
+    ("release_gate", 'isolated.isdisjoint(canonical(v) for v in clients | set(approved))',
+     'isolated.isdisjoint(canonical(v) for v in approved)', "test_opening_and_customer_scope_isolated"),
+    ("release_gate", 'all(x["asset"] in assets for x in d5["limits"].values())', 'True',
+     "test_opening_and_customer_scope_isolated"),
+    ("release_gate", 'self.live_accounts.add(item["body"]["party"])', 'pass',
+     "test_live_customers_cannot_supply_load"),
+    ("release_gate", 'self.live_accounts.update(b["party"] for b in item["body"]["buckets"])', 'pass',
+     "test_live_customers_cannot_supply_load"),
+    ("venue_evidence", 'require(feasible, "D1_LEG_DIRECTION")', 'pass',
+     "test_preflight_direction_covers_entire_chain"),
+    ("load_recovery", 'cut <= times["TRIGGERS"]', 'True', "test_x09_roster_signed_at_or_after_cut"),
+    ("audit_local", 'last - first <= timedelta(seconds=600)', 'True',
+     "test_parent_encloses_each_subtest_and_single_run_budget"),
+    ("audit_local", 'parent[0] <= begin <= end <= parent[1]', 'begin <= end',
+     "test_parent_encloses_each_subtest_and_single_run_budget"),
     ("release_gate", '*self.graph["T64"]["needs"], *FORMAL_INPUTS["T64"]', '*FORMAL_INPUTS["T64"],',
      "test_virtual_orders_need_the_control_chain_and_signed_scope"),
     ("release_gate", '*self.graph["T64"]["needs"], *FORMAL_INPUTS["T64"]', '*self.graph["T64"]["needs"],',
@@ -175,7 +204,8 @@ X09_CHANGES = (
 def main():
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
-        paths = ["scripts/infra_probe.py", "deploy/local-drill.json",
+        paths = ["scripts/infra_probe.py", "deploy/local-drill.json", "scripts/replay_pressure.py",
+                 "scripts/replay_faults.py", "tests/test_replay_pressure.py", "tests/test_audit_local.py",
                  "tests/test_release_gate.py", "tests/test_venue_evidence.py", "tests/test_shadow_replay.py",
                  "tests/load_witness.py", "tests/test_load_recovery.py",
                  "contracts/operations.openapi.json", "docs/engineering/ui/plan.html"]
@@ -184,11 +214,13 @@ def main():
             shutil.copyfile(ROOT / name,base / name)
         for module, old, new, name in CHANGES + T43_T44_CHANGES + SHADOW_CHANGES + X09_CHANGES:
             suite = "test_shadow_replay.py" if name.startswith("test_local_shadow_") else "test_release_gate.py"
-            if name.startswith("test_bank_"):
+            if module == "audit_local":
+                suite = "test_audit_local.py"
+            if name.startswith(("test_bank_", "test_preflight_direction_")):
                 suite = "test_venue_evidence.py"
             if name.startswith("test_x09_"):
                 suite = "test_load_recovery.py"
-            for target in ("load_recovery.py", "release_gate.py", "release_checks.py", "venue_evidence.py", "shadow_replay.py"):
+            for target in ("audit_local.py", "load_recovery.py", "release_gate.py", "release_checks.py", "venue_evidence.py", "shadow_replay.py"):
                 shutil.copyfile(ROOT / "scripts" / target, base / "scripts" / target)
             filename = base / "scripts" / (module + ".py")
             original = filename.read_text(encoding="utf-8")

@@ -464,6 +464,14 @@ class LoadRecovery(unittest.TestCase):
             row["fills"].pop()
         self.denied(p, "X09_FILL_INVENTORY")
 
+    def test_x09_roster_signed_at_or_after_cut(self):
+        p = sample()
+        cut = batch(p)[1]["cut"]
+        get(p, "TRIGGERS")["at"] = cut
+        self.assertEqual(evaluate(p)["HOT"]["orders"], 2)
+        get(p, "TRIGGERS")["at"] = "2026-10-24T12:58:59.999999Z"
+        self.denied(p, "X09_ROSTER_CUTOFF")
+
     def test_x09_resolved_and_released_only(self):
         for status in ("UNKNOWN", "PARTIALLY_FILLED", "REJECTED", "FILLED"):
             p = sample()

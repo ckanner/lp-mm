@@ -289,6 +289,11 @@ def settlement_totals(items, buckets):
     require(covered == buckets, "SETTLEMENT_COVERAGE")
 
 
+def leg_buys(buy, product, currency, fx):
+    # For a reversed FX cross the customer direction is inverted.
+    return buy != (fx and product.startswith(currency + "/"))
+
+
 class Package:
     def __init__(self, raw, candidate, batch, phase, now, trusted):
         fields(raw, "candidate batch phase entity records")
@@ -428,6 +433,16 @@ class Package:
             spots = {p for site, _, p in self.routes if site != self.broker}
             require(approved == self.markets[self.broker] and
                     all(spot is None or spot in spots for spot, _ in self.fiat.values()), "D1_ROUTE_COVERAGE")
+            allowed = {}
+            for (site, _, product), (_, _, sides, _) in self.routes.items():
+                allowed.setdefault((site == self.broker, product), set()).update(sides)
+            for symbol, (spot, fx) in self.fiat.items():
+                counter = pair(symbol)[1]
+                feasible = any(all(("BUY" if leg_buys(buy, product, counter, is_fx) else "SELL")
+                                   in allowed[is_fx, product]
+                                   for is_fx, product in ((False, spot), (True, fx)) if product)
+                               for buy in (True, False))
+                require(feasible, "D1_LEG_DIRECTION")
         if self.phase == "PREFLIGHT":
             self.in_window(self.now)
 
@@ -531,7 +546,7 @@ class Package:
             require(ticket["pair"] == product and executed <= ticket["start"]
                     and (ticket["venue"] == self.broker) == (leg == "fx"), "LEG_SOURCE")
             opposite = leg == "fx" and product.startswith(counter + "/")
-            require((ticket["side"] == "BUY") == (buy != opposite), "LEG_DIRECTION")
+            require((ticket["side"] == "BUY") == leg_buys(buy, product, counter, leg == "fx"), "LEG_DIRECTION")
             expected = q if leg == "spot" else total if opposite else bridge
             require(ticket["qty"] == expected, "LEG_QUANTITY")
         return x["pair"]
