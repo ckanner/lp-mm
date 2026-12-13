@@ -7674,8 +7674,8 @@
             "name": "party",
             "required": false,
             "schema": {
-              "description": "仅 trading 支持。按目标机构编号精确匹配。",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "description": "仅 trading 支持。按目标机构编号精确匹配，兼容含点号、冒号的历史机构。",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
               "type": "string"
             }
           },

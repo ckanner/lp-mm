@@ -110,12 +110,20 @@ test("按改价人、机构、原报价与请求号精确过滤，不允许同�
   });
   for (const patch of [
     { actor: "a/b" },
-    { party: "x:y" },
+    { party: "client/1" },
+    { party: ".client" },
+    { party: "a".repeat(65) },
+    { resourceId: "x:y" },
     { resourceId: "x".repeat(65) },
     { action: "QUOTE" },
     { action: "REJECT_" },
   ])
     expect(auditQuery("trading", { ...form, ...patch }, clock)).toBeUndefined();
+  for (const party of ["client.1", "client.1:HK", `c${".".repeat(63)}`]) {
+    expect(auditQuery("trading", { ...form, party }, clock)?.party).toEqual(party);
+    for (const scope of ["operations", "configuration"] as const)
+      expect(auditQuery(scope, { ...form, actor: "dealer", party }, clock)).toBeUndefined();
+  }
   expect(auditQuery("operations", { ...form, actor: "dealer" }, clock)).toBeUndefined();
   const first = auditLog(page(manual));
   checkAudit(first, { ...trading, actor: "dealer", party: "client", resourceId: "Q100" });

@@ -163,6 +163,16 @@ func TestQuoteAuditJourney(t *testing.T) {
 	expect(t, d.b, `(SELECT count(*)=7 FROM trading_audit) AND (SELECT count(*)=2 FROM order_quotes)
  AND NOT EXISTS(SELECT FROM order_receipts) AND NOT EXISTS(SELECT FROM customer_trades)`)
 
+	// Older trading subjects are independent of current account IDs.
+	// The same request number may exist in two different institutions.
+	for _, party := range []string{"client.1:HK", "client.1:US"} {
+		legacy := scope
+		legacy.Institution, legacy.Actor = party, "dealer.2:US"
+		requireOK(t, app.Trading.WithinFacts(ctx, func(f *postgres.Facts) error {
+			return f.RecordTradeRejection(ctx, legacy, "legacy-ref", "NO_QUOTE")
+		}))
+	}
+
 	// Authorization logs, meter counters and session idle times legitimately
 	// advance on reads. Compare business facts from a second connection.
 	before := quoteAuditFacts(t, d)
@@ -190,6 +200,15 @@ func TestQuoteAuditJourney(t *testing.T) {
 		lookup(reader, filter+"&party=another", 0)
 	}
 	lookup(reader, "&actor=alice&party=client", 5)
+	const legacyFilter = "&actor=dealer.2%3AUS&resourceId=legacy-ref"
+	lookup(reader, legacyFilter, 2)
+	history := lookup(reader, legacyFilter+"&party=client.1%3AHK", 1)[0]
+	if history.Trade == nil || history.Trade.Party != "client.1:HK" || history.Actor != "dealer.2:US" {
+		t.Fatal("wrong historical trading institution")
+	}
+	lookup(reader, legacyFilter+"&party=client.1", 0)
+	lookup(foreign, legacyFilter+"&party=client.1%3AHK", 0)
+	noRisk(logPath+legacyFilter+"&party=client.1%3AHK", "", 403)
 	lookup(reader, "&actor=dealer&resourceId="+attempts[0].ref, 0)
 	lookup(reader, "&action=REJECT_QUOTE_DIRECTION_LIMIT&resourceId="+attempts[0].ref, 0)
 	row := lookup(reader, "&actor=dealer&resourceId="+base.QuoteID+"&action=QUOTE_ADJUSTED", 1)[0]
