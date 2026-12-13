@@ -70,10 +70,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [odd, even]
+        part: [first, second, third]
     outputs:
-      odd: ${{ steps.verify.outputs.odd }}
-      even: ${{ steps.verify.outputs.even }}
+      first: ${{ steps.verify.outputs.first }}
+      second: ${{ steps.verify.outputs.second }}
+      third: ${{ steps.verify.outputs.third }}
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -116,17 +117,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require both database jobs to pass
+      - name: Require all database jobs to pass
         env:
           RESULT: ${{ needs.pg-tests.result }}
         run: test "$RESULT" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Match both receipts to this revision and mutation list
+      - name: Match all receipts to this revision and mutation list
         env:
-          ODD: ${{ needs.pg-tests.outputs.odd }}
-          EVEN: ${{ needs.pg-tests.outputs.even }}
+          FIRST: ${{ needs.pg-tests.outputs.first }}
+          SECOND: ${{ needs.pg-tests.outputs.second }}
+          THIRD: ${{ needs.pg-tests.outputs.third }}
         run: python3 -B scripts/pg_parts.py verify
   web:
     runs-on: ubuntu-24.04

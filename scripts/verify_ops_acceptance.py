@@ -15,6 +15,8 @@ CONTROLS = (
      'req.Header.Set("X-CSRF-Token", s.csrf+"x")', "status 403, want 200"),
     ("wrong-audit-resource", PERMISSION, 'ev.Outcome = "DENIED"',
      'ev.Outcome = "DENIED";ev.Resource = "WRONG"', "no rows in result set"),
+    ("out-of-window-audit", TEST, "if !start.After(previousEnd) || !start.Before(end) || at.Before(start) || at.After(end) {",
+     'at = end.Add(time.Microsecond);if !start.After(previousEnd) || !start.Before(end) || at.Before(start) || at.After(end) {', "audit outside database request window"),
     ("unexpected-committed-change", TEST, "after := obSnapshot(t, d.database)",
      'execute(t,d.b,"CREATE TABLE ob_unexpected AS SELECT 1 AS changed");after := obSnapshot(t, d.database)',
      "business data changed after a denied write"),
