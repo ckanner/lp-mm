@@ -219,7 +219,7 @@ def stop_browser(proc, grace=5):
 
 
 def browser(root, inputs, phase, *, coordinate=None, external=None, batch=None, cut_at=None):
-    require(phase in TITLES and (phase in ("policy", "venue", "recon", "reversal")) == callable(coordinate), "网页核验阶段无效")
+    require(phase in TITLES and (coordinate is None if phase == "before" else callable(coordinate)), "网页核验阶段无效")
     if phase in ("venue", "recon"):
         require(type(external) is str and re.fullmatch(r"H-[1-9][0-9]{0,18}", external), "缺少本轮原外单")
     else:
@@ -241,9 +241,8 @@ def browser(root, inputs, phase, *, coordinate=None, external=None, batch=None, 
     env.update(LPMM_MATERIALS_PHASE=phase, LPMM_PLATFORM_API="https://127.0.0.1:8080", LPMM_OPS_API="https://127.0.0.1:8081",
                LPMM_CONNECTED_FIXTURE=str(inputs), LPMM_LOCAL_CERT=str(root / "crt"),
                LPMM_LOCAL_KEY=str(root / "key"), LPMM_LOCAL_CA=str(root / "ca"))
-    name = "materials.spec.ts"
+    name = "materials.spec.ts" if phase in ("before", "after") else phase + ".spec.ts"
     if coordinate:
-        name = phase + ".spec.ts"
         sync = root / (phase + "-sync")
         sync.mkdir(mode=0o700)
         env["LPMM_" + phase.upper() + "_SYNC"] = str(sync)
@@ -306,8 +305,30 @@ def exercise(root, tools, accounts, service, source, *, api_only, rollback):
     proofs = ledger.recorded(before)
     if not api_only:
         next_login(window)
-        browser(root, inputs, "after")
-        ledger.settled(proofs)
+        settled = None
+
+        def verify(proc, sync):
+            nonlocal settled
+            collected = None
+            final = sync / "settled"
+
+            def receipt():
+                nonlocal collected
+                collected = ledger.collected(proofs)
+                # The second signal cannot predate a verified first snapshot.
+                final.mkdir(mode=0o700)
+
+            def delivery():
+                nonlocal settled
+                settled = ledger.settled(collected)
+
+            rendezvous(proc, sync, receipt, b"VERIFIED\n")
+            require(collected is not None, "缺少收款核销截点")
+            rendezvous(proc, final, delivery, b"VERIFIED\n")
+
+        browser(root, inputs, "after", coordinate=verify)
+        require(settled is not None, "缺少交付核销截点")
+        ledger.replayed(settled)
     require(day == datetime.now(zone).date(), "演练跨业务日，须在同一业务日重新验收")
     app.healthy([source, service])
 
@@ -368,7 +389,7 @@ def main(argv=None):
     run_case(args.api_only, rollback=False)
 
     print("合成客户成交、独立双侧凭据导入、错件拒绝和原件重放通过。")
-    print("未执行浏览器登记与核销。" if args.api_only else "经办人登记、双侧核销、原号回放、内部只读查询通过。")
+    print("未执行浏览器登记与核销。" if args.api_only else "经办人登记、分段核销、收款截点反例、原号回放前后查账及内部只读查询通过。")
     return 0
 
 

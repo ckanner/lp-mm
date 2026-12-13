@@ -328,9 +328,7 @@ def _counts(step):
 
 
 def _query():
-    original = ledger._digest("dimensions", "base_journals", "base_lines", "customer_trades", "order_receipts",
-                              "order_intents", "obligations", "capacity_holds", "daily_limits")
-    books = ledger._digest("ledger_accounts", "journals", "entries", "audit_events", "capacity_usage")
+    original, books = ledger.financial_digests()
     stable = ledger._digest("access_revisions", "registry_bindings", "registry_codes", "initial_audits",
                             "capacity_usage", "budget_decisions", "order_quotes", "risk_events", "risk_legs",
                             "positions", "position_events", "hedge_tasks")

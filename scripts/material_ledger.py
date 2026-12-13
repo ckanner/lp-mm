@@ -32,6 +32,7 @@ class _Run:
     ledger: str = ""
     proofs: str = ""
     phase: str = "start"
+    opening: str = ""
 
 
 def _local(root):
@@ -160,7 +161,7 @@ _CLEAN = """to_regclass('public.local_delivery_attempt') IS NULL
 # The isolated fixture starts with eight dimensions in two currencies. Use
 # PostgreSQL numeric throughout; do not compare rounded display values. Check
 # both the expected shape and independent reconstruction from *all* entries.
-_BOOKS = r"""
+_SETTLEMENT_BOOKS = r"""
 dims(label,category,owner_key,subaccount,start_usdt,start_btc,end_usdt,end_btc) AS (VALUES
  ('inventory','VENUE','alpha','demo',200000,2,203503.5,1.95),
  ('desk','TRADING','issuer','main',-3503.5,0.05,-3503.5,0.05),
@@ -213,17 +214,24 @@ expected_lines(label,event_kind,purpose,actor,account,currency,side,amount) AS (
  ('DELIVERY','DELIVERY','verified','finance','pending','BTC','D',0.05),
  ('DELIVERY','DELIVERY','verified','finance','inventory','BTC','C',0.05),
  ('RECEIVE','ALLOCATION','RECEIVE','finance','pending','USDT','D',3503.5),
- ('RECEIVE','ALLOCATION','RECEIVE','finance','settle','USDT','C',3503.5),
+ ('RECEIVE','ALLOCATION','RECEIVE','finance','settle','USDT','C',3503.5)
+ ) registered_cash WHERE (SELECT collected FROM settlement_step)
+ UNION ALL SELECT * FROM (VALUES
  ('DELIVER','ALLOCATION','DELIVER','finance','settle','BTC','D',0.05),
  ('DELIVER','ALLOCATION','DELIVER','finance','pending','BTC','C',0.05)
- ) extra WHERE (SELECT closed FROM stage)
+ ) final_allocation WHERE (SELECT closed FROM settlement_step)
 ),
 book_checks AS (
  SELECT (SELECT count(*)=16 FROM ledger_accounts) AND (SELECT count(*)=16 FROM expected_accounts)
   AND (SELECT count(DISTINCT label)=8 AND count(DISTINCT account_key)=8 FROM expected_accounts)
   AND NOT EXISTS (SELECT FROM expected_accounts GROUP BY label HAVING count(DISTINCT account_key)<>1)
   AND NOT EXISTS (
-    SELECT FROM expected_accounts a WHERE a.balance<>CASE WHEN s.closed THEN a.end_balance ELSE a.start_balance END
+    SELECT FROM expected_accounts a WHERE a.balance<>CASE
+       WHEN NOT s.collected THEN a.start_balance
+       -- Delivery is already registered, but the BTC remains unallocated.
+       WHEN NOT s.closed AND a.currency='BTC' AND a.label='pending' THEN 0.05
+       WHEN NOT s.closed AND a.currency='BTC' AND a.label='settle' THEN -0.05
+       ELSE a.end_balance END
      OR a.balance<>coalesce((SELECT sum(CASE WHEN side='D' THEN amount ELSE -amount END)
              FROM entries e WHERE (e.entity_id,e.account_key,e.currency)=(a.entity_id,a.account_key,a.currency)),0)
   ) AS balances,
@@ -232,7 +240,7 @@ book_checks AS (
   AND (SELECT count(*) FROM actual_lines)=(SELECT count(*) FROM entries)
   AND NOT EXISTS(SELECT * FROM expected_lines EXCEPT ALL SELECT * FROM actual_lines)
   AND NOT EXISTS(SELECT * FROM actual_lines EXCEPT ALL SELECT * FROM expected_lines) AS lines
- FROM stage s
+ FROM settlement_step s
 ),
 trade_check AS (
  SELECT count(*)=1 AS bound
@@ -243,8 +251,9 @@ trade_check AS (
  JOIN capacity_holds h ON (h.entity_id,h.id)=(o.entity_id,o.hold_id)
  JOIN capacity_usage u ON (u.entity_id,u.institution_id)=(o.entity_id,o.institution_id)
  JOIN budget_decisions b ON (b.entity_id,b.id)=(o.entity_id,o.decision_id)
+ JOIN budget_heads head ON (head.entity_id,head.institution_id,head.asset)=(b.entity_id,b.institution_id,b.asset)
  JOIN daily_limits d ON (d.entity_id,d.business_day)=(b.entity_id,b.business_day)
- CROSS JOIN stage s
+ CROSS JOIN settlement_step s
  WHERE t.entity_id='issuer' AND t.id=:'trade'::bigint AND r.fill_id=:'fill'::bigint AND t.quote_id=:'quote'
   AND t.institution_id='client' AND t.client_order_id='demo-only' AND t.pair='BTC/USDT' AND t.side='BUY'
   AND t.quantity=0.05 AND t.price=70070 AND r.quote_id=t.quote_id AND r.pair=t.pair AND r.revision=2
@@ -253,13 +262,24 @@ trade_check AS (
   AND j.event_kind='CLIENT_TRADE' AND j.reference=t.id::text AND j.line_count=4
   AND o.receive_account=o.pay_account AND o.receive_account=(SELECT account_key FROM expected_accounts WHERE label='settle' AND currency='BTC')
   AND o.receive_currency='USDT' AND o.receivable=3503.5 AND o.pay_currency='BTC' AND o.payable=0.05
-  AND o.review='' AND o.released=s.closed AND o.revision=CASE WHEN s.closed THEN 2 ELSE 0 END
-  AND o.received=CASE WHEN s.closed THEN o.receivable ELSE 0 END
+  AND o.review='' AND o.released=s.closed AND o.revision=CASE WHEN s.closed THEN 2 WHEN s.collected THEN 1 ELSE 0 END
+  AND o.received=CASE WHEN s.collected THEN o.receivable ELSE 0 END
   AND o.delivered=CASE WHEN s.closed THEN o.payable ELSE 0 END
   AND h.institution_id='client' AND h.currency='USD' AND h.amount=3503.5 AND b.hold_id=h.id
+  AND u.currency=h.currency AND b.institution_id=h.institution_id
   AND b.notional=h.amount AND d.consumed=h.amount AND u.used=CASE WHEN s.closed THEN 0 ELSE h.amount END
+  AND b.asset='BTC' AND b.signed_quantity=0.05
+  AND head.net_qty=CASE WHEN s.closed THEN 0 ELSE b.signed_quantity END
+  AND NOT EXISTS(SELECT FROM budget_heads x WHERE (x.entity_id,x.institution_id,x.asset)<>('issuer','client','BTC')
+                 AND x.net_qty<>0)
+  AND (SELECT count(*)=2 AND bool_and(entity_id='issuer' AND currency='USD' AND
+       CASE institution_id WHEN 'client' THEN used=u.used WHEN 'internal' THEN used=0 ELSE false END) FROM capacity_usage)
 )
 """
+
+
+# Venue and reversal rehearsals use the original open-trade snapshot.
+_BOOKS = "settlement_step AS (SELECT closed,closed AS collected FROM stage)," + _SETTLEMENT_BOOKS
 
 
 # Verify each document against the independently fixed rehearsal manifest,
@@ -303,25 +323,23 @@ checked_proofs AS (
   AND extract(epoch FROM (evidence->>'OccurredAt')::timestamptz)*1000000=occurred_us
 ),
 accepted AS (
- SELECT c.entity_id,c.actor,c.operation_id,c.action,
+ SELECT c.entity_id,c.actor,c.operation_id,c.action,r.receipt->'current' AS snapshot,
   'ops:'||encode(sha256(convert_to(c.actor||'|'||c.operation_id,'UTF8')),'hex') AS cash_ref,
   'ops:'||left(encode(sha256(convert_to(c.actor,'UTF8')),'hex'),32)||'-'||c.operation_id AS allocation_ref
  FROM ops_commands c JOIN ops_receipts r ON (r.entity_id,r.command_id)=(c.entity_id,c.id)
  WHERE c.entity_id='issuer' AND c.actor='finance' AND c.action IN ('CASH_REGISTER','SETTLEMENT_ALLOCATE')
    AND r.receipt->>'operationId'=c.operation_id AND r.receipt->'audit'->>'kind'=c.action
 ),
-applied AS (
- SELECT p.proof,j.id AS registration,k.id AS allocation_id
+registered AS (
+ SELECT p.entity_id,p.proof,p.step,p.allocation,j.id AS registration,c.id AS evidence_id,c.amount,c.institution_id
  FROM checked_proofs p JOIN ops_movement_legs l ON (l.entity_id,l.proof,l.leg_id)=(p.entity_id,p.proof,p.leg)
  JOIN ops_movements m ON (m.entity_id,m.operation_id)=(l.entity_id,l.operation_id)
  JOIN registry_movements g ON (g.entity_id,g.operation_id,g.leg_id)=(l.entity_id,l.operation_id,l.leg_id)
- JOIN accepted op ON op.operation_id=l.operation_id AND op.action='CASH_REGISTER'
+ JOIN accepted op ON (op.entity_id,op.operation_id)=(l.entity_id,l.operation_id) AND op.action='CASH_REGISTER'
  JOIN cash_evidence c ON c.entity_id=p.entity_id AND c.journal_id=m.journal_id AND c.operation_id=op.cash_ref
  JOIN ops_cash_state z ON (z.entity_id,z.proof,z.evidence)=(p.entity_id,p.proof,c.id)
- JOIN settlement_actions a ON (a.entity_id,a.evidence_id)=(c.entity_id,c.id)
- JOIN accepted alloc ON alloc.allocation_ref=a.operation_id AND alloc.action='SETTLEMENT_ALLOCATE'
- JOIN posting j ON j.id=m.journal_id AND j.event_kind=m.kind
- JOIN posting k ON k.id=a.journal_id AND k.event_kind='ALLOCATION' AND k.purpose=a.action
+ JOIN posting j ON (j.entity_id,j.id)=(m.entity_id,m.journal_id) AND j.event_kind=m.kind
+ CROSS JOIN settlement_step s
  WHERE m.kind=p.kind AND m.party='client' AND m.party=g.party AND g.owner_kind='CUSTOMER'
   AND g.actor=op.actor AND g.direction=CASE WHEN p.leg='in' THEN 'INBOUND' ELSE 'OUTBOUND' END
   AND g.channel=p.network AND g.network=p.network AND g.currency=p.asset AND g.amount_text=p.amount
@@ -329,28 +347,41 @@ applied AS (
   AND coalesce(g.recipient_id,'')=p.recipient AND g.target_ref=p.evidence->>'TargetRef'
   AND c.kind=p.kind AND c.institution_id='client' AND c.actor=op.actor AND c.account_key=g.ledger_key
   AND c.counter_key=p.counter_key AND c.observed_us=p.occurred_us AND c.statement_id=p.statement_id AND c.detail_id=p.leg
-  AND c.amount=p.amount::numeric AND c.currency=p.asset AND z.original=j.id AND z.remaining='0' AND z.correction=0
-  AND a.actor=alloc.actor AND a.action=p.allocation AND a.revision=p.step AND a.delta=c.amount
-  AND a.institution_id=c.institution_id AND a.corrects_id IS NULL AND a.review=''
+  AND c.amount=p.amount::numeric AND c.currency=p.asset AND z.original=j.id AND z.correction=0
+  AND z.remaining=CASE WHEN s.closed OR (s.collected AND p.step=1) THEN '0' ELSE p.amount END
+),
+applied AS (
+ SELECT p.proof,p.registration,k.id AS allocation_id
+ FROM registered p JOIN settlement_actions a ON (a.entity_id,a.evidence_id)=(p.entity_id,p.evidence_id)
+ JOIN obligations o ON (o.entity_id,o.id,o.institution_id)=(a.entity_id,a.obligation_id,a.institution_id)
+ JOIN accepted alloc ON (alloc.entity_id,alloc.allocation_ref)=(a.entity_id,a.operation_id) AND alloc.action='SETTLEMENT_ALLOCATE'
+ JOIN posting k ON (k.entity_id,k.id)=(a.entity_id,a.journal_id) AND k.event_kind='ALLOCATION' AND k.purpose=a.action
+ WHERE o.trade_id=:'trade'::bigint AND a.actor=alloc.actor AND a.action=p.allocation AND a.revision=p.step AND a.delta=p.amount
+  AND a.institution_id=p.institution_id AND a.corrects_id IS NULL AND a.review=''
   AND a.released=(p.step=2) AND a.effect=CASE WHEN p.step=1 THEN 'HOLD' ELSE 'RELEASE' END
+  AND alloc.snapshot->>'id'='S-'||o.id AND alloc.snapshot->>'usageId'='U-'||o.hold_id
+  AND alloc.snapshot->>'party'=o.institution_id AND alloc.snapshot->>'version'=(a.revision+1)::text
+  AND alloc.snapshot->>'state'=CASE WHEN p.step=1 THEN 'DELIVERY' ELSE 'CLOSED' END
+  AND alloc.snapshot->'allocationOnly'='true'::jsonb
+  AND alloc.snapshot->'allocations'=jsonb_build_array(jsonb_build_object(
+    'operationId',alloc.operation_id,'source',p.proof,'journal','J-'||k.id,'amount',trim_scale(a.delta)::text))
 )
 """
 
 
-# Each tuple specifies the complete database cardinality after trade,
-# after evidence import/replay, and after settlement/replay respectively.
+# After trade, import/replay, receipt allocation, and full settlement/replay.
 _COUNTS = {
-    "journals": (3, 3, 7), "entries": (8, 8, 16), "audit_events": (4, 4, 8),
-    "customer_trades": (1, 1, 1), "order_receipts": (1, 1, 1), "order_intents": (1, 1, 1),
-    "obligations": (1, 1, 1), "capacity_holds": (1, 1, 1), "daily_limits": (1, 1, 1),
-    "ops_movement_proofs": (0, 2, 2), "checked_proofs": (0, 2, 2), "ops_cash_proofs": (0, 2, 2),
-    "ops_pending_payments": (0, 2, 0), "ops_payment_aliases": (0, 4, 4),
-    "ops_movement_proof_roles": (0, 2, 2), "ops_movements": (0, 0, 2),
-    "ops_movement_legs": (0, 0, 2), "registry_movements": (0, 0, 2), "cash_evidence": (0, 0, 2),
-    "settlement_actions": (0, 0, 2), "applied": (0, 0, 2), "accepted": (0, 0, 4),
-    "ops_commands": (0, 0, 4), "ops_receipts": (0, 0, 4),
-    "ops_movement_reversals": (0, 0, 0), "ops_movement_correction_proofs": (0, 0, 0),
-    "ops_correction_proofs": (0, 0, 0), "cash_corrections": (0, 0, 0), "deposit_lots": (0, 0, 0),
+    "journals": (3, 3, 6, 7), "entries": (8, 8, 14, 16), "audit_events": (4, 4, 7, 8),
+    "customer_trades": (1, 1, 1, 1), "order_receipts": (1, 1, 1, 1), "order_intents": (1, 1, 1, 1),
+    "obligations": (1, 1, 1, 1), "capacity_holds": (1, 1, 1, 1), "daily_limits": (1, 1, 1, 1),
+    "ops_movement_proofs": (0, 2, 2, 2), "checked_proofs": (0, 2, 2, 2), "ops_cash_proofs": (0, 2, 2, 2),
+    "ops_pending_payments": (0, 2, 0, 0), "ops_payment_aliases": (0, 4, 4, 4),
+    "ops_movement_proof_roles": (0, 2, 2, 2), "ops_movements": (0, 0, 2, 2),
+    "ops_movement_legs": (0, 0, 2, 2), "registry_movements": (0, 0, 2, 2), "cash_evidence": (0, 0, 2, 2),
+    "registered": (0, 0, 2, 2), "settlement_actions": (0, 0, 1, 2), "applied": (0, 0, 1, 2),
+    "accepted": (0, 0, 3, 4), "ops_commands": (0, 0, 3, 4), "ops_receipts": (0, 0, 3, 4),
+    "ops_movement_reversals": (0, 0, 0, 0), "ops_movement_correction_proofs": (0, 0, 0, 0),
+    "ops_correction_proofs": (0, 0, 0, 0), "cash_corrections": (0, 0, 0, 0), "deposit_lots": (0, 0, 0, 0),
 }
 
 
@@ -361,23 +392,33 @@ def _digest(*tables):
     return f"encode(sha256(convert_to(jsonb_build_array({rows})::text,'UTF8')),'hex')"
 
 
-def _query(closed, fault):
+def financial_digests():
+    """Compare the same original trade and mutable books in each rehearsal."""
+    original = _digest("dimensions", "base_journals", "base_lines", "customer_trades", "order_receipts",
+                       "order_intents", "obligations", "capacity_holds", "daily_limits", "budget_decisions")
+    ledger = _digest("ledger_accounts", "journals", "entries", "audit_events", "capacity_usage", "budget_heads",
+                     "ops_commands", "ops_receipts", "ops_movements", "ops_movement_legs", "registry_movements",
+                     "cash_evidence", "settlement_actions")
+    return original, ledger
+
+
+def _query(step, fault):
     # Exclude scheduler, market data and availability refresh tables: the
     # financial ledger and immutable business facts are the measurement.
     counts = ",".join(f"(SELECT count(*) FROM {table})" for table in _COUNTS)
-    original = _digest("dimensions", "base_journals", "base_lines", "customer_trades", "order_receipts",
-                       "order_intents", "obligations", "capacity_holds", "daily_limits")
-    ledger = _digest("ledger_accounts", "journals", "entries", "audit_events", "capacity_usage")
+    original, ledger = financial_digests()
     proofs = _digest("ops_movement_proofs", "ops_cash_proofs", "ops_payment_aliases", "ops_movement_proof_roles")
     return f"""
-WITH stage AS (SELECT {'true' if closed else 'false'} AS closed),
-{_BOOKS},
+WITH settlement_step AS (SELECT {'true' if step == 3 else 'false'} AS closed,
+                                {'true' if step >= 2 else 'false'} AS collected),
+{_SETTLEMENT_BOOKS},
 {_MATERIALS},
 dimensions AS (SELECT id,entity_id,label,account_key,currency FROM expected_accounts)
 SELECT json_build_array(
  (SELECT system_identifier::text FROM pg_control_system()),json_build_array({counts}),
  json_build_array(balances,lines,bound,
    (SELECT count(DISTINCT occurred_us)<=1 AND count(*)=count(DISTINCT proof) FROM checked_proofs),
+   (SELECT count(*)=count(DISTINCT proof) AND count(*)=count(DISTINCT registration) FROM registered) AND
    (SELECT count(*)=count(DISTINCT proof) AND count(*)=count(DISTINCT registration)
          AND count(*)=count(DISTINCT allocation_id) FROM applied),
    ({_SIGNAL if fault else _CLEAN})),
@@ -387,7 +428,10 @@ FROM book_checks CROSS JOIN trade_check;
 
 
 def _read(run, step, *, fault=False):
-    data = _psql(run, _query(step == 2, fault))
+    return _validate(run, step, _psql(run, _query(step, fault)), fault)
+
+
+def _validate(run, step, data, fault):
     try:
         row = json.loads(data)
     except (ValueError, TypeError, RecursionError):
@@ -406,10 +450,12 @@ def _read(run, step, *, fault=False):
     app.require(all(isinstance(value, str) and _HASH.fullmatch(value) for value in (original, ledger, proofs)), _READ)
     if run.phase != "start":
         app.require(original == run.original, "原成交或期初事实被改写")
-        app.require((ledger != run.ledger) == (step == 2), "导入或核销的账本差分不符")
+        new_posting = step >= 2 and run.phase != "settled"
+        app.require((ledger != run.ledger) == new_posting and (ledger != run.opening) == (step >= 2),
+                    "导入或核销的账本差分不符")
         app.require((proofs != run.proofs) == (step == 1), "原件被修改或未生效")
     return replace(run, cluster=cluster, original=original, ledger=ledger, proofs=proofs,
-                   phase=("before", "recorded", "settled")[step])
+                   opening=run.opening or ledger, phase=("before", "recorded", "collected", "settled")[step])
 
 
 def before(root, tools, receipt):
@@ -442,10 +488,64 @@ def recorded(run):
     return _read(run, 1)
 
 
+# Only these fixed sources may be projected into the otherwise unchanged
+# read-only query. No rows in the disposable cluster are edited. A parser
+# failure, stale SQL, or wrong assertion firing never counts as detection.
+_RECEIPT_FAILURE = "临时账本笔数不符 applied"
+_MISSING_HOLD = "原成交或履约不符"
+_COLLECTED_CONTROLS = (
+    ("capacity_usage", "t.institution_id='client'", "'used',0", _MISSING_HOLD),
+    ("capacity_usage", "t.institution_id='internal'", "'used',1", _MISSING_HOLD),
+    ("budget_heads", "t.institution_id='client' AND t.asset='BTC'", "'net_qty',0", _MISSING_HOLD),
+    ("ledger_accounts", "t.owner_key='client' AND t.subaccount='UNALLOCATED' AND t.currency='BTC'",
+     "'balance',0", "逐户余额不符"),
+    ("ops_receipts", "t.receipt->'current'->>'state'='DELIVERY'",
+     "'receipt',jsonb_set(t.receipt,'{current,usageId}',to_jsonb('U-999'::text))", _RECEIPT_FAILURE),
+    ("ops_receipts", "t.receipt->'current'->>'state'='DELIVERY'",
+     "'receipt',jsonb_set(t.receipt,'{current,state}',to_jsonb('CLOSED'::text))", _RECEIPT_FAILURE),
+    ("ops_receipts", "t.receipt->'current'->>'state'='DELIVERY'",
+     "'receipt',jsonb_set(t.receipt,'{current,allocations,0,journal}',to_jsonb('J-999'::text))", _RECEIPT_FAILURE),
+)
+
+
+def _check_collected_controls(run):
+    query = _query(2, False)
+    start = "WITH settlement_step AS"
+    app.require(query.count(start) == 1, _READ)
+    for table, predicate, change, target in _COLLECTED_CONTROLS:
+        altered = f"""WITH {table} AS (
+ SELECT (jsonb_populate_record(t,CASE WHEN {predicate}
+                    THEN jsonb_build_object({change}) ELSE '{{}}'::jsonb END)).*
+ FROM public.{table} t
+), settlement_step AS"""
+        data = _psql(run, query.replace(start, altered))
+        try:
+            _validate(run, 2, data, False)
+        except app.LocalError as error:
+            if str(error) == target:
+                continue
+            raise
+        raise app.LocalError("收款核销反例未检出 " + table)
+
+
+def collected(run):
+    """Both movements are registered, only the receipt has been allocated."""
+    _expect(run, "recorded")
+    snapshot = _read(run, 2)
+    _check_collected_controls(run)
+    return snapshot
+
+
 def settled(run):
     """Both cash movements and both allocations must be present exactly once."""
-    _expect(run, "recorded")
-    _read(run, 2)
+    _expect(run, "collected")
+    return _read(run, 3)
+
+
+def replayed(run):
+    """Verify unchanged committed facts and receipts across replay of all four operations."""
+    _expect(run, "settled")
+    _read(run, 3)
 
 
 def install_failure(run):

@@ -1,3 +1,6 @@
+import { constants } from "node:fs";
+import { lstat, open, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { journal, journals, movementReceipt } from "../../packages/contracts/src/books";
@@ -32,6 +35,45 @@ function checkpoint<T>(title: string, check: () => Promise<T>) {
     if (result === undefined) throw Error("业务步骤缺少完成证据");
     return result;
   });
+}
+
+// Only the Playwright worker sees this directory. No business data crosses
+// the barrier while the launcher checks the committed receipt in PostgreSQL.
+async function verifySettlement(stage: "collected" | "settled") {
+  const base = process.env.LPMM_AFTER_SYNC;
+  if (!base || !isAbsolute(base)) throw Error("缺少本轮核销同步目录");
+  const dir = stage === "collected" ? base : join(base, "settled");
+  const root = await lstat(dir);
+  if (!root.isDirectory() || root.uid !== process.getuid?.() || (root.mode & 0o077) !== 0)
+    throw Error("核销同步目录隔离异常");
+  const done = join(dir, "done");
+  async function verified() {
+    const file = await open(
+      done,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    ).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw Error("无法核实核销信号");
+    });
+    if (!file) return false;
+    try {
+      const state = await file.stat();
+      if (
+        !state.isFile() ||
+        state.nlink !== 1 ||
+        state.uid !== root.uid ||
+        (state.mode & 0o077) !== 0 ||
+        state.size !== 9 ||
+        (await file.readFile("utf8")) !== "VERIFIED\n"
+      )
+        throw Error("核销信号无效");
+      return true;
+    } finally {
+      await file.close();
+    }
+  }
+  if (await verified()) throw Error("核验不能早于本次核销");
+  await writeFile(join(dir, "ready"), "READY\n", { flag: "wx", mode: 0o600 });
+  await expect.poll(verified, { timeout: 25000, intervals: [50, 100, 200] }).toBe(true);
 }
 
 // Respect the local site's 30 requests/second budget, including session reads.
@@ -555,7 +597,41 @@ test("独立原件与同笔客户成交", async ({ page }) => {
           });
           exposure(position, source.direction === "IN" ? "DELIVERY" : "CLOSED");
           expect(position.row.usageId).toBe(prior.usageId);
+          // The POST contains this allocation only. Compare its business
+          // values with the independent history read, without trusting replay.
+          const saved = allocated(postings.at(-1)?.receipt).current;
+          const {
+            id,
+            usageId,
+            state,
+            version,
+            policyVersion,
+            cashVersion,
+            reserve,
+            incoming,
+            outgoing,
+            dueAt,
+          } = position.row;
+          expect(saved).toMatchObject({
+            allocationOnly: true,
+            id,
+            party,
+            usageId,
+            state,
+            version,
+            policyVersion,
+            cashVersion,
+            reserve,
+            incoming,
+            outgoing,
+            dueAt,
+          });
           expect(position.row.allocations).toHaveLength(row.allocations.length + 1);
+          expect(position.row.allocations).toContainEqual(saved.allocations[0]);
+          if (source.direction === "IN") {
+            expect(count("/allocations")).toBe(1);
+            await verifySettlement("collected");
+          }
         }
         expect(count("/allocations")).toBe(2);
         await expect(button(page, "复核核销")).toHaveCount(0);
@@ -569,6 +645,7 @@ test("独立原件与同笔客户成交", async ({ page }) => {
     });
     await checkpoint("已查实成功后逐笔原样回放，流水与履约、资金和策略版本均不变", async () => {
       await pace();
+      await verifySettlement("settled");
       await replay(page, postings);
       expect(count("/movements/preview")).toBe(previews + 2);
       expect(count("/movements")).toBe(4);
