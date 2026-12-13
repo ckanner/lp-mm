@@ -47,12 +47,16 @@ def environment(root):
     return {"PATH": "/usr/bin:/bin", "LANG": "C", "HOME": str(root), "TMPDIR": str(root)}
 
 
-def run(args, root, stage, *, env=None, cwd=None, timeout=30, payload=None):
+def run(args, root, stage, *, env=None, cwd=None, timeout=30, payload=None, failure_stages=None):
     try:
         return subprocess.run(args, cwd=cwd or root, env=env or environment(root), check=True,
                               stdin=subprocess.DEVNULL if payload is None else None, input=payload,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               timeout=timeout).stdout
+    except subprocess.CalledProcessError as exc:
+        # Only the launcher's static stage labels may reach local or CI logs.
+        label = (failure_stages or {}).get(exc.returncode)
+        raise LocalError(f"{stage}（{label}）" if label else stage) from None
     except (OSError, subprocess.SubprocessError):
         raise LocalError(stage) from None
 
@@ -223,6 +227,13 @@ def login_body(row):
             "otp": otp(row["totpSha256Base32"], int(time.time()))}
 
 
+SMOKE_STAGES = {
+    21: "打开双站窗口", 22: "客户只读会话", 23: "交易员会话", 24: "参考盘与停发状态",
+    25: "持仓快照", 26: "客户会话隔离", 27: "运营只读会话", 28: "健康检查",
+    29: "账本账户", 30: "对账批次", 31: "退出与会话清理", 32: "页面与来源检查",
+}
+
+
 def browser(root, stack, node, check, *, hedge=None):
     require(hedge is None or (not check and hedge in HEDGE_MODES), "浏览器演示模式不兼容")
     cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
@@ -237,7 +248,7 @@ def browser(root, stack, node, check, *, hedge=None):
     accounts = json.loads((root / "users.json").read_bytes())
     private = {role: login_body(accounts[role]) for role in ("platform-reader", "dealer", "ops-reader")}
     stamp = run([*command, "open-hedge", "smoke"], root, "双站浏览器冒烟失败", env=env, timeout=60,
-                payload=json.dumps(private).encode()).decode("ascii")
+                payload=json.dumps(private).encode(), failure_stages=SMOKE_STAGES).decode("ascii")
     trading_time(stamp)
     return stamp
 

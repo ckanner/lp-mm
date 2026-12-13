@@ -63,4 +63,14 @@ export async function serve(app, env) {
   console.log(`本地联调 https://${host}/app`);
   return server;
 }
-if (import.meta.main) await serve(process.argv[2], process.env);
+// Playwright's webServer gives each detached process its own stdin pipe.
+// EOF survives a hard runner exit, even when its shell is reparented.
+export function watchPlaywright() {
+  const stop = () => process.exit(1);
+  process.stdin.once("end", stop).once("close", stop).once("error", stop).resume();
+}
+
+if (import.meta.main) {
+  if (process.argv[3] === "--playwright") watchPlaywright();
+  await serve(process.argv[2], process.env);
+}

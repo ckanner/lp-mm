@@ -2,7 +2,7 @@
 """Run a disposable, non-trading T43/T63 settlement rehearsal. No external inputs."""
 import argparse
 import base64
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, suppress
 from datetime import datetime
 import http.client
 import json
@@ -181,6 +181,43 @@ def rendezvous(browser, sync, on_ready, marker):
         return
 
 
+def wait_browser(proc):
+    # The launcher catches signals itself. Keep the original 160-second
+    # deadline while also responding to a stop between output reads.
+    until = time.monotonic() + 160
+    while not app.STOP:
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired("playwright", 160)
+        try:
+            raw, _ = proc.communicate(timeout=min(0.25, remaining))
+        except subprocess.TimeoutExpired:
+            continue
+        if not app.STOP:
+            return raw
+    raise LocalError("网页联验中断")
+
+
+def stop_browser(proc, grace=5):
+    # Playwright owns its detached web servers. Let its teardown run first,
+    # draining any reporter output so a full pipe cannot stall shutdown.
+    try:
+        if proc.poll() is not None:
+            return
+        proc.send_signal(signal.SIGINT)
+        try:
+            proc.communicate(timeout=grace)
+        except subprocess.TimeoutExpired:
+            if proc.poll() is None:
+                # Only this launcher-created session, never a port owner.
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=2)
+    finally:
+        proc.stdout.close()
+
+
 def browser(root, inputs, phase, *, coordinate=None, external=None, batch=None, cut_at=None):
     require(phase in TITLES and (phase in ("policy", "venue", "recon", "reversal")) == callable(coordinate), "网页核验阶段无效")
     if phase in ("venue", "recon"):
@@ -222,11 +259,9 @@ def browser(root, inputs, phase, *, coordinate=None, external=None, batch=None, 
     try:
         if coordinate:
             coordinate(proc, sync)
-        raw, _ = proc.communicate(timeout=160)
+        raw = wait_browser(proc)
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+        stop_browser(proc)
     check_browser(proc.returncode, raw, phase)
 
 
