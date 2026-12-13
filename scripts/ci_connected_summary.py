@@ -1,20 +1,22 @@
-"""Validate all three synthetic browser tests and export fixed counts only."""
+"""Validate all four synthetic browser tests and export fixed counts only."""
 import json
 from pathlib import Path
 import re
 import sys
 
 EXPECTED = {
-    "TestConnectedDesk": {"客户交易", "客户只读", "交易员", "运营操作", "内部只读"},
-    "TestConnectedInvestigation": {"触发对冲", "外单核查"},
-    "TestConnectedFXRecon": {"外汇对账"},
+    "TestConnectedDealer": ("代客改价", "客户回看", "改价审计", "客户隔离"),
+    "TestConnectedDesk": ("客户交易", "客户只读", "运营操作", "内部只读", "交易员"),
+    "TestConnectedInvestigation": ("触发对冲", "外单核查"),
+    "TestConnectedFXRecon": ("外汇对账",),
 }
 FILES = {
+    "TestConnectedDealer": "connected_dealer_test.go",
     "TestConnectedDesk": "connected_test.go",
     "TestConnectedInvestigation": "connected_review_test.go",
     "TestConnectedFXRecon": "connected_fx_recon_test.go",
 }
-ROLE = re.compile(r"\s+(connected(?:_review|_fx_recon)?_test\.go):\d+: passed · (.+?) · 注销、清理与跨站检查 · \d+ ms\s*")
+ROLE = re.compile(r"\s+(connected(?:_review|_fx_recon|_dealer)?_test\.go):\d+: passed · (.+?) · 注销、清理与跨站检查 · \d+ ms\s*")
 PASS = re.compile(r"--- PASS: (\w+) \(\d+\.\d+s\)")
 OK = re.compile(r"ok\s+github\.com/ckanner/lp-mm/backend/tests/integration\s+\d+\.\d+s")
 
@@ -24,7 +26,7 @@ def summary(log):
     if len(lines) < 2 or lines[-2] != "PASS" or not OK.fullmatch(lines[-1]):
         raise ValueError("missing package success")
     current = None
-    checked, roles = set(), set()
+    checked, roles = set(), []
     for line in lines[:-2]:
         if line.startswith("=== RUN   "):
             name = line.removeprefix("=== RUN   ")
@@ -35,21 +37,20 @@ def summary(log):
             file, role = match.groups()
             if not current or file != FILES[current] or role not in EXPECTED[current] or role in roles:
                 raise ValueError("unexpected role")
-            if role == "外单核查" and "触发对冲" not in roles:
-                raise ValueError("review before exposure")
-            roles.add(role)
+            roles.append(role)
         elif match := PASS.fullmatch(line):
-            if current != match.group(1) or roles != EXPECTED[current]:
+            if current != match.group(1) or tuple(roles) != EXPECTED[current]:
                 raise ValueError("incomplete test")
             checked.add(current)
             roles.clear()
             current = None
-        elif line.startswith(("--- ", "=== ", "FAIL", "PASS")) or "passed · " in line:
+        elif line.startswith(("--- ", "=== ", "FAIL", "PASS")) or " · " in line:
             raise ValueError("invalid browser result")
     if current or checked != set(EXPECTED):
         raise ValueError("incomplete run")
     return {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1, "investigation": 1,
-            "fxReconciliation": 1, "releaseApproved": False}
+            "fxReconciliation": 1, "dealerOrder": 1, "customerReview": 1,
+            "priceAudit": 1, "partyIsolation": 1, "releaseApproved": False}
 
 
 if __name__ == "__main__":

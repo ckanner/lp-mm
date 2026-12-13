@@ -15,7 +15,7 @@ export type Fixture = {
 function check(condition: boolean): asserts condition {
   if (!condition) throw new Error("本次隔离联调的身份或样例无效");
 }
-export function loadFixture(): Fixture {
+export function loadFixture(account?: "second"): Fixture {
   const path = process.env.LPMM_CONNECTED_FIXTURE;
   check(!!path);
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -29,13 +29,23 @@ export function loadFixture(): Fixture {
         stat.size > 0 &&
         stat.size <= 65536,
     );
-    const parsed: Fixture = JSON.parse(readFileSync(fd, "utf8"));
+    const parsed: Fixture & { users: { second?: Login } } = JSON.parse(readFileSync(fd, "utf8"));
     check(
       parsed.party === "client" &&
         parsed.internalAccount === "internal" &&
         parsed.pair === "BTC/USDT" &&
         parsed.quantity === "0.05",
     );
+    if (account) {
+      // The second party has its own real customer role. Verify its
+      // one-use credentials through the same checks as the first one.
+      const other = parsed.users[account];
+      check(
+        other?.username === "buyer-second" && other.username !== parsed.users.customer.username,
+      );
+      parsed.users.customer = other;
+      parsed.party = account;
+    }
     for (const role of roles) {
       const { username, password, secret } = parsed.users[role];
       check(typeof username === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(username));
@@ -54,18 +64,19 @@ export function loadFixture(): Fixture {
     closeSync(fd);
   }
 }
-const spent = new Map<Role, number>();
+const spent = new Map<string, number>();
 // Same moving factor and HMAC as the local test issuer. Never retain the seed
 // or the six-digit value in a browser, fixture attachment or test title.
 export async function nextCode(user: Login, role: Role): Promise<string> {
   let step = Math.floor(Date.now() / 30000);
-  const last = spent.get(role) ?? 0;
+  const keyId = `${role}:${user.username}`;
+  const last = spent.get(keyId) ?? 0;
   if (step <= last) {
     await delay((last + 1) * 30000 - Date.now() + 100);
     step = Math.floor(Date.now() / 30000);
     check(step > last);
   }
-  spent.set(role, step);
+  spent.set(keyId, step);
   const key = Buffer.from(user.secret, "base64"),
     counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(step));

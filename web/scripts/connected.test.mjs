@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ConnectedReporter from "../test/connected/reporter.ts";
+
+// Derive the actual step labels from the specs, independently of the
+// reporter checklist. Each Go invocation starts with a fresh reporter.
+function read(file) {
+  return readFileSync(new URL(`../test/connected/` + file, import.meta.url), "utf8");
+}
+const groups = {
+  "journey.spec.ts": [
+    ["客户交易", "platform.ts", "customer"],
+    ["客户只读", "platform.ts", "reader"],
+    ["运营操作", "operations.ts", "operator"],
+    ["内部只读", "operations.ts", "observer"],
+    ["交易员", "platform.ts", "dealer"],
+  ],
+  "dealer.spec.ts": [["代客改价"], ["客户回看"], ["改价审计"], ["客户隔离"]],
+  "exposure.spec.ts": [["触发对冲"]],
+  "review.spec.ts": [["外单核查"]],
+};
+function suite(file) {
+  const spec = read(file);
+  const roles = groups[file];
+  assert.deepEqual(
+    Array.from(spec.matchAll(/^test\("([^"]+)"/gm), (m) => m[1]),
+    roles.map(([role]) => role),
+  );
+  return roles.map(([title, source, fn]) => {
+    const block = source
+      ? read(source)
+          .split("export async function " + fn + "(")[1]
+          .split("export async function ")[0]
+      : spec.split('test("' + title + '",')[1].split('\ntest("')[0];
+    const actions = Array.from(block.matchAll(/await test\.step\(\s*"([^"]+)"/g), (m) => m[1]);
+    assert.ok(actions.length);
+    const steps = ["双因子登录与入口隔离", ...actions, "注销、清理与跨站检查"].map((label) => ({
+      title: label,
+      category: "test.step",
+      annotations: [],
+      steps: [],
+    }));
+    return {
+      task: { title, location: { file }, expectedStatus: "passed" },
+      result: { steps, status: "passed", duration: 17, retry: 0, annotations: [], errors: [] },
+    };
+  });
+}
+
+function report(rows, status = "passed") {
+  const previous = process.env.LPMM_MATERIALS_PHASE;
+  const original = process.stdout.write;
+  let output = "";
+  try {
+    delete process.env.LPMM_MATERIALS_PHASE;
+    process.stdout.write = (value) => {
+      output += value;
+      return true;
+    };
+    const reporter = new ConnectedReporter();
+    for (const { task, result } of rows) reporter.onTestEnd(task, result);
+    const end = reporter.onEnd({ status });
+    return { end, output };
+  } finally {
+    process.stdout.write = original;
+    if (previous !== undefined) process.env.LPMM_MATERIALS_PHASE = previous;
+  }
+}
+
+async function rejects(rows, status) {
+  const { end, output } = report(rows, status);
+  assert.deepEqual(await end, { status: "failed" });
+  assert.match(output, /联调 failed/);
+  assert.doesNotMatch(output, /passed ·|隐私占位|LPMM_MATERIALS_/);
+}
+
+test("分库联验不采信顶层绿灯，逐条核对来源、顺序与每一步", async () => {
+  let cases = 0;
+  for (const [file, roles] of Object.entries(groups)) {
+    const rows = suite(file);
+    const { end, output } = report(rows);
+    assert.equal(await end, undefined);
+    assert.equal(
+      output,
+      roles.map(([role]) => "passed · " + role + " · 注销、清理与跨站检查 · 17 ms\n").join("") +
+        "联调 passed\n",
+    );
+    await rejects(rows, "interrupted");
+    if (rows.length > 1) await rejects(rows.toReversed());
+    for (const [i, { result }] of rows.entries()) {
+      await rejects(rows.toSpliced(i, 1));
+      await rejects(rows.toSpliced(i, 0, rows[i]));
+      const corrupt = async (change) => {
+        const altered = structuredClone(rows);
+        change(altered[i]);
+        await rejects(altered);
+      };
+      await corrupt(({ task }) => {
+        task.title = "隐私占位";
+      });
+      await corrupt(({ task }) => {
+        task.location.file = "隐私占位.spec.ts";
+      });
+      await corrupt(({ task }) => {
+        task.expectedStatus = "failed";
+      });
+      await corrupt(({ result }) => {
+        result.retry = 1;
+      });
+      await corrupt(({ result }) => {
+        result.status = "skipped";
+      });
+      await corrupt(({ result }) => {
+        result.annotations = [{ type: "fixme" }];
+      });
+      await corrupt(({ result }) => {
+        result.errors = [{ message: "隐私占位" }];
+      });
+      for (const j of result.steps.keys()) {
+        cases++;
+        await corrupt(({ result: { steps } }) => steps.splice(j, 1));
+        await corrupt(({ result: { steps } }) => steps.splice(j, 0, steps[j]));
+        await corrupt(({ result: { steps } }) => {
+          steps[j].title = "隐私占位";
+        });
+        await corrupt(({ result: { steps } }) => {
+          steps[j].error = {};
+        });
+        await corrupt(({ result: { steps } }) => {
+          steps[j].annotations = [{ type: "skip" }];
+        });
+        await corrupt(({ result: { steps } }) => {
+          steps[j].steps = [{ annotations: [{ type: "skip" }], steps: [] }];
+        });
+      }
+    }
+  }
+  assert.equal(cases, 57);
+});
