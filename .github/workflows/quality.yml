@@ -8,7 +8,7 @@ permissions:
 jobs:
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -20,6 +20,8 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: python3 tests/check_tracker.py
       - run: python3 -B -m unittest discover -s tests
+      - name: Verify offline approval and release evidence checks against mutations
+        run: python3 -B scripts/verify_release_gate.py
       - name: Scan the checkout for secrets
         run: |
           cd "$RUNNER_TEMP"

@@ -452,7 +452,12 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T39 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG05-07.md | [开关与体检](./delivery/BG05-07.md) 实际改前改后值随同一次提交归档，超限整笔回滚，已按生效时刻回查。待验证健康采样和运营试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [分录与对账](./delivery/BG15-T45.md) 1,202 条关联分页、旧件冲正、冻结和未履约差异已复核。待 B6、同链单笔双侧流水、容差和外部原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [PR #29](https://github.com/ckanner/lp-mm/pull/29) 同单 0.2 BTC、0.08 成交与 0.12 未决核对。回执与审计共同串单也拒绝。待场所独立凭证。 |
+| T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
 | T45 | 开发中 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [首发对照](./delivery/BG15-T45.md) 90 现有、5 待接、12 待定。已回放 SYS-03、SWT-06 原件。还需 T43 独立进程、试用和安全复测。 |
+| T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
+| T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
+| T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |
+| T49 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [上线及复盘](./delivery/T42-T49.md) 模拟核对 D5、期初、暂停、回退、逐币日结。未部署或放量 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T11-T59.md | [两种额度](./delivery/T11-T59.md)含降级、冻结及冲正。已修复预存冲正竞争。A3、B11 与 T60 仍待核 |
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [交收释放](./delivery/T10-T25.md)分笔收齐仍需交付，冲回恢复原占用、日用量不退 |
@@ -461,3 +466,4 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [精度与核销](./delivery/BG15-T45.md) 701 USDT 依次按原额分配 700.7007007 和 0.2992993，普通手填限 6 位。双侧结清才释放，B4、B6 与 ORDER-14 待确认。 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [预检回放](./delivery/T34-T64.md) 合成账户 3 查、买卖各 1 次委托校验，撮合 0 笔。核对批次、签名窗口、实时余量和并发复用。C1、B14 仍待提供。 |
 | T65 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Kraken 本地 V01～12，仍缺 C1、T43、T66 和独占账号 |
+| T66 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T42-T49.md | [第三家](./delivery/T42-T49.md) 核对分批前置、独立场所与账户、在压写出和停发。A2 批次与 D1～D5 待定 |
