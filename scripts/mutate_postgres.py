@@ -6,6 +6,27 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def lifecycle_funds():
+    case = "TestLifecycleFundsAndHedge"
+    probe("internal/adapters/postgres", "ops_settlement.go", "Available: state.Available.String()", "Available: state.Ceiling.String()", case)
+    probe("internal/adapters/postgres", "ops_settlement.go", "Asset: p.Currency, Capacity: c", 'Asset: "USDT", Capacity: c', case)
+    probe("internal/domain/settlement", "settlement.go", 's.Released = s.Review == "" && s.Received == s.Receivable && s.Delivered == s.Payable', 's.Released = s.Review == "" && s.Received == s.Receivable', case)
+    probe("internal/domain/risk", "decision.go", "remaining, _ := d.Target.Abs().Sub(same)", "remaining, _ := d.Target.Abs().Sub(amount.Decimal{})", case)
+    probe("internal/app/hedge", "report.go", "cap, _ := p.FeeCap.Sub(fee)", "cap := p.FeeCap", case)
+    probe("internal/adapters/postgres", "hedge_reports.go", 'fees = []Entry{{p.Expense, x.FeeAsset, "D", x.Fee.String()}, {p.Inventory, x.FeeAsset, "C", x.Fee.String()}}', "fees = nil", case)
+    probe("internal/gen/db", "hedges.sql.go", "SELECT trim_scale(LEAST(i.available,a.balance)-COALESCE", "SELECT trim_scale(i.available-COALESCE", case)
+    probe("internal/app/hedge", "report.go", 'a.Outcome, a.Reason = Duplicate, "UNCHANGED"', 'a.Outcome, a.Reason = Applied, "UNCHANGED"', case)
+    for file, before, after in [
+        ("hedge_reports.sql.go", "SET wake_us=LEAST(NULLIF(wake_us,0),(extract(epoch FROM clock_timestamp())*1000000)::bigint)", "SET wake_us=0"),
+        ("ops_trace.sql.go", "trim_scale(r.quantity)::text AS requested",
+         "trim_scale(CASE WHEN r.state='CANCELED' THEN r.filled ELSE r.quantity END)::text AS requested"),
+        ("ops_trace.sql.go", "journal_id,'J-CASH-'||original FROM settled", "journal_id,'J-CASH-'||journal_id FROM settled"),
+        ("ops_trace.sql.go", "'S-'||obligation,currency,trim_scale(amount)", "'S-'||(obligation+1),currency,trim_scale(amount)"),
+        ("ops_settlement.sql.go", "'journal','J-'||a.journal_id,'amount'", "'journal','J-'||p.original,'amount'"),
+    ]:
+        probe("internal/gen/db", file, before, after, case)
+
+
 def trader_risk_times():
     for before, after in [
         ("lot_clock.first_opened", "(p.lots->0->>'Opened')::bigint"),
@@ -281,6 +302,7 @@ def trace_fx():
 
 
 if __name__ == "__main__":
+    lifecycle_funds()
     trace_delivery()
     trace_fx()
     risk_fx()

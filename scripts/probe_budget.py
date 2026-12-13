@@ -17,6 +17,8 @@ def main():
         subprocess.run(["go", "test", "-c", "-tags=integration", "-o", str(exe), "./tests/integration"],
                        cwd=BACKEND, check=True, timeout=120)
         for migration, old, new, test, symptom in [
+            ("00015_recovery", "NEW.state IN ('FILLED','REJECTED','CANCELED')", "NEW.state IN ('FILLED','REJECTED')",
+             "TestLifecycleFundsAndHedge", "wrong persisted recovery state: open=true"),
             ("00006_capacity", "PERFORM lock_collateral(NEW.entity_id,owner_id,TG_WHEN='AFTER');", "NULL;",
              "TestBudgetReversalAndAdmission", "waiter finished before lock check"),
             ("00006_capacity", "IF NOT EXISTS (SELECT FROM budget_currencies", "IF false AND NOT EXISTS (SELECT FROM budget_currencies",
