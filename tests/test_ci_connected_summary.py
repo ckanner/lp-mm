@@ -43,7 +43,17 @@ class TestConnectedSummary(unittest.TestCase):
     def test_archive_one_file_only_after_success(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/quality.yml"
         job = workflow.read_text().split("\n  connected:\n", 1)[1].split("\n  contracts:\n", 1)[0]
-        self.assertLess(job.index("sh scripts/check_connected.sh"), job.index("ci_connected_summary.py"))
+        self.assertLess(job.index("sh scripts/check_connected.sh"), job.index("sh scripts/ci_materials.sh"))
+        self.assertLess(job.index("sh scripts/ci_materials.sh"), job.index("ci_connected_summary.py"))
+        isolated = job.split("run: sh scripts/check_connected.sh")[1].split("run: sh scripts/ci_materials.sh")[0]
+        self.assertIn("PLAYWRIGHT_BROWSERS_PATH", isolated)
+        self.assertNotIn("LPMM_TEST_DSN", isolated)
+        self.assertNotIn("continue-on-error", job)
+        command = (workflow.parents[2] / "scripts/ci_materials.sh").read_text()
+        self.assertLess(command.index("sha256sum --check"), command.index("tar -xjf"))
+        self.assertRegex(command, r" [0-9a-f]{64} ")
+        self.assertRegex(command, r'(?m)^LPMM_TEST_PG_BIN="[^"]+" python3 -B scripts/rehearse_local[.]py$')
+        self.assertNotIn("--api-only", command)
         self.assertEqual(re.findall(r"^ +path: (.+)$", job, re.M),
                          ["${{ runner.temp }}/connected-public.json"])
         self.assertNotIn("always()", job)

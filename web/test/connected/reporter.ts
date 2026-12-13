@@ -1,19 +1,94 @@
-import type { FullResult, Reporter, TestCase, TestResult } from "@playwright/test/reporter";
+import { basename } from "node:path";
+import type {
+  FullResult,
+  Reporter,
+  TestCase,
+  TestResult,
+  TestStep,
+} from "@playwright/test/reporter";
+
+// Keep this checklist independent of the spec. A green test that simply
+// returns early cannot stand in for either half of the materials rehearsal.
+const title = "独立原件与同笔客户成交";
+const login = "双因子登录与入口隔离";
+const logout = "注销、清理与跨站检查";
+const initial = "穿透本轮成交，核实原始占用与同日累计";
+const baseline = "核对登记、原始流水和两币待分配账户";
+const unchanged = "拒绝后重查原单、流水与两币待分配";
+const required = {
+  before: [login, initial, baseline, "导入前合法预览缺件，原号无回执", unchanged, logout],
+  after: [
+    login,
+    initial,
+    baseline,
+    "同凭据错币拒绝，原号无回执",
+    "同凭据错来源拒绝，原号无回执",
+    "同凭据错客户拒绝，原号无回执",
+    "同凭据错金额拒绝，原号无回执",
+    unchanged,
+    "按本轮客户开户及外部账户核对收款和交付分录",
+    "仅收款不释放，交付核销后原占用归零且当日累计不回退",
+    "以客户原单核对五笔关联流水和四个稳定操作号",
+    "已查实成功后逐笔原样回放，流水与履约、资金和策略版本均不变",
+    logout,
+    login,
+    "内部只读重查同笔履约和两张收付凭证",
+    "内部只读打开收款原始分录",
+    "内部只读打开交付原始分录",
+    logout,
+  ],
+} as const;
+
+// Skipped test.step calls can yield a passing TestResult. The annotation
+// also survives on nested steps even when the parent itself was not skipped.
+function noSkip(step: TestStep): boolean {
+  return !step.annotations.some((item) => item.type === "skip") && step.steps.every(noSkip);
+}
 
 // Playwright's default diagnostics may include login values or DOM snapshots.
 // Allow only static steps, HTTP status and source positions in the report.
 export default class ConnectedReporter implements Reporter {
+  private readonly phase = process.env.LPMM_MATERIALS_PHASE;
+  private runs = 0;
+  private materials = false;
+  private duration: number | undefined;
+  private failed = false;
+
   printsToStdio() {
     return true;
   }
   onError() {
+    this.failed = true;
     process.stderr.write("联调执行器错误，请核对本地代理和隔离测试环境。\n");
   }
   onTestEnd(task: TestCase, result: TestResult) {
+    this.runs++;
+    if (this.phase !== undefined || basename(task.location.file) === "materials.spec.ts") {
+      this.materials = true;
+      const phase = this.phase;
+      const steps = result.steps.filter((step) => step.category === "test.step");
+      if (
+        (phase === "before" || phase === "after") &&
+        basename(task.location.file) === "materials.spec.ts" &&
+        task.title === title &&
+        task.expectedStatus === "passed" &&
+        result.status === "passed" &&
+        result.retry === 0 &&
+        !result.errors.length &&
+        !result.annotations.some((item) => item.type === "skip" || item.type === "fixme") &&
+        result.steps.every(noSkip) &&
+        steps.length === required[phase].length &&
+        steps.every((step, index) => !step.error && step.title === required[phase][index])
+      ) {
+        this.duration = result.duration;
+        return;
+      }
+      this.failed = true;
+    }
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:platform|browser|operations|fixture|review|exposure|materials)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.
@@ -31,11 +106,30 @@ export default class ConnectedReporter implements Reporter {
       ["beforeAll", "初始化钩子"],
     ].find(([prefix]) => prefix && message.includes(prefix))?.[1];
     const diagnosis = [status, phase, ...new Set(source)].filter(Boolean).join(" ");
+    if (this.materials) {
+      process.stdout.write(`failed · ${title} · 业务步骤未完成 ${diagnosis}\n`);
+      return;
+    }
     process.stdout.write(
       `${result.status} · ${task.title} · ${stage?.title ?? "初始化"} · ${result.duration} ms ${diagnosis}\n`,
     );
   }
   onEnd(result: FullResult) {
+    if (this.materials || this.phase !== undefined) {
+      if (
+        this.failed ||
+        this.runs !== 1 ||
+        this.duration === undefined ||
+        result.status !== "passed"
+      ) {
+        process.stdout.write("联调 failed\n");
+        return Promise.resolve({ status: "failed" as const });
+      }
+      const marker =
+        this.phase === "before" ? "LPMM_MATERIALS_BEFORE_OK" : "LPMM_MATERIALS_AFTER_OK";
+      process.stdout.write(`passed · ${title} · ${logout} · ${this.duration} ms\n${marker}\n`);
+    }
     process.stdout.write(`联调 ${result.status}\n`);
+    return;
   }
 }

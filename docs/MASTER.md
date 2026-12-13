@@ -453,9 +453,9 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [分录与对账](./delivery/BG15-T45.md) 1,202 条关联分页、旧件冲正、冻结和未履约差异已复核。待 B6、同链单笔双侧流水、容差和外部原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [PR #29](https://github.com/ckanner/lp-mm/pull/29) 同单 0.2 BTC、0.08 成交与 0.12 未决核对。回执与审计共同串单也拒绝。待场所独立凭证。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
-| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-local.md | [双站](./delivery/T43-local.md) 已测独立进程、动态码、会话隔离、成交与定时对账。两套冷恢复仅限本机，缺 T42、C3 和真实告警。 |
+| T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-local.md | [双站](./delivery/T43-local.md) 已测动态码、成交、定时对账和独立收付凭据。冷恢复及双侧回滚仅限本机，缺 T42、C3 和真实告警。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
-| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已复验逐项参数和盘口误报，仍需五角色试用与独立安全复测。 |
+| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已验逐项参数、盘口和收付错件，仍需五角色试用与独立安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
 | T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |
@@ -465,7 +465,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [交收释放](./delivery/T10-T25.md)分笔收齐仍需交付，冲回恢复原占用、日用量不退 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T14-T16.md | [原期限重启](./delivery/T14-T16.md)与扣减在途已复核，B12、D3 待确认 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
-| T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [精度与核销](./delivery/BG15-T45.md) 701 USDT 依次按原额分配 700.7007007 和 0.2992993，普通手填限 6 位。双侧结清才释放，B4、B6 与 ORDER-14 待确认。 |
+| T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [收付联验](./delivery/T43-materials.md) 第二件失败双侧回滚，核销后七笔流水按原号重放不变。分次精度见 BG15，仍待 B4、B6 和 ORDER-14。 |
 | T64 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [预检回放](./delivery/T34-T64.md) 合成账户 3 查、买卖各 1 次委托校验，撮合 0 笔。核对批次、签名窗口、实时余量和并发复用。C1、B14 仍待提供。 |
 | T65 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Kraken 本地 V01～12，仍缺 C1、T43、T66 和独占账号 |
 | T66 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T42-T49.md | [第三家](./delivery/T42-T49.md) 核对分批前置、独立场所与账户、在压写出和停发。A2 批次与 D1～D5 待定 |

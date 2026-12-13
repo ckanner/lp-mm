@@ -14,6 +14,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
@@ -42,6 +43,7 @@ func fixed(literal string) amount.Decimal {
 }
 
 type localFacts interface {
+	VerifyMovement(context.Context, mv.Verification) (postgres.Result, error)
 	CaptureRecon(context.Context, recon.Capture) (recon.Cut, error)
 	RunRecon(context.Context, recon.Request) (recon.Report, error)
 	PutIdentity(context.Context, id.Request, string, postgres.IdentityChange) (postgres.Result, error)
@@ -64,6 +66,8 @@ type demoUser struct {
 	Secret   string `json:"totpSha256Base32"`
 }
 type localScenario struct {
+	peer       *materialPeer
+	client     postgres.ClientAccounts
 	auth       *password.Vault
 	protector  *registry.Protector
 	writer     string
@@ -221,6 +225,9 @@ func (x *localScenario) terms(ctx context.Context, f localFacts) error {
 		if err != nil {
 			return err
 		}
+		if party == "client" {
+			x.client = accounts
+		}
 		if _, err = f.PutBudget(ctx, edit, capacity.Direction{Asset: "BTC", Long: "3", Short: "2", Threshold: "1"}); err != nil {
 			return err
 		}
@@ -252,13 +259,25 @@ func (x *localScenario) seed(ctx context.Context, f localFacts) error {
 		return err
 	}
 	actor := ops.Operator{Entity: issuer, Actor: enrollment, Role: "operator", Revision: 1, AllParties: true, AllAccounts: true, Grants: []string{"REGISTRY_READ", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE"}}
+	// A customer recipient must bind to the party opened by terms in this transaction.
+	var recipients []registry.Prepared
 	for _, command := range x.directory {
+		if x.peer != nil && command.Action() == "RECIPIENT_MANAGE" {
+			recipients = append(recipients, command)
+			continue
+		}
 		if _, err := f.ApplyRegistry(ctx, actor, command); err != nil {
 			return err
 		}
 	}
 	if err := x.terms(ctx, f); err != nil {
 		return err
+	}
+	for _, command := range recipients {
+		actor.Grants = []string{"REGISTRY_READ", "BENEFICIARY_READ", "RECIPIENT_MANAGE"}
+		if _, err := f.ApplyRegistry(ctx, actor, command); err != nil {
+			return err
+		}
 	}
 	if _, err := f.ApprovePolicyBoard(ctx, x.approval); err != nil {
 		return err

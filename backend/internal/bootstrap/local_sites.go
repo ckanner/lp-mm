@@ -54,7 +54,18 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 	if err != nil {
 		return err
 	}
-	if err = x.enroll(v.root, profiles()); err != nil {
+	users := profiles()
+	if localMaterials != "" {
+		x.peer, err = openPeer(localMaterials)
+		if err != nil {
+			return err
+		}
+		defer x.peer.release()
+		if err = x.materialSetup(ctx, users); err != nil {
+			return err
+		}
+	}
+	if err = x.enroll(v.root, users); err != nil {
 		return err
 	}
 	trading, control, opsStore := postgres.New(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
@@ -180,6 +191,9 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 		}
 	}
 	g, ctx := errgroup.WithContext(ctx)
+	if r.peer != nil {
+		g.Go(func() error { return r.peer.serve(ctx, r.acceptMaterial, time.Now) })
+	}
 	for _, job := range jobs {
 		g.Go(func() error {
 			tick := time.NewTicker(job.period)
