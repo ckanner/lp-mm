@@ -658,6 +658,15 @@ async function dealerPosition(page: Page, target: Order, pending: "0.05" | "0.03
   expect(await reply.request().headerValue("x-account-id")).toBeNull();
   const frame = decodeRisk(await reply.text());
   expect(frame.positions).toHaveLength(1);
+  const totals = [
+    ["BTC", initial ? "1.95" : "1.97", initial ? "2" : "2.02"],
+    ["USDT", initial ? "203503.5" : "202103.5", initial ? "200000" : "198600"],
+  ];
+  expect(frame.balances.map(({ asset, net, venue }) => [asset, net, venue])).toEqual(totals);
+  const balances = page.getByRole("table", { name: "各币种头寸与保证金" });
+  await expect(balances.locator('td[data-label="已记账净头寸"]')).toHaveText(
+    initial ? ["1.95", "203,503.5"] : ["1.97", "202,103.5"],
+  );
   const [row] = frame.positions;
   if (!row?.since || !row.dueAt) throw Error("缺少原持仓到期或在途起点");
   expect(row).toMatchObject({

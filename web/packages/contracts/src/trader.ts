@@ -223,6 +223,7 @@ export function decodeRisk(body: string) {
   distinct(positions.map((row) => row.pair));
   const balances = value.balances.map((row) => ({
     asset: asset(row.asset),
+    net: balance(row.net),
     bank: balance(row.bank),
     venue: balance(row.venue),
     broker: balance(row.broker),

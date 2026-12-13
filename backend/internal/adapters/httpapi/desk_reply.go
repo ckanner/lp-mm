@@ -86,7 +86,7 @@ func riskWire(r operations.Risk) *pb.RiskSnapshot {
 		m.Positions = append(m.Positions, row)
 	}
 	for _, b := range r.Balances {
-		m.Balances = append(m.Balances, &pb.RiskBalance{Asset: b.Asset, Bank: b.Bank, Venue: b.Venue, Broker: b.Broker, Margin: b.Margin})
+		m.Balances = append(m.Balances, &pb.RiskBalance{Asset: b.Asset, Net: b.Net, Bank: b.Bank, Venue: b.Venue, Broker: b.Broker, Margin: b.Margin})
 	}
 	return m
 }

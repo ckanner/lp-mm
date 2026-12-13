@@ -63,7 +63,12 @@ test("全局控制和持仓不携带当前客户，未收齐回执不能解除�
     .mockResolvedValueOnce(reply(halt("K")))
     .mockResolvedValueOnce(reply(halt("K")));
   expect(await feed.read(signal)).toEqual(running);
-  expect((await feed.positions(signal)).balances[0]?.broker).toBeNull();
+  expect((await feed.positions(signal)).balances[0]).toMatchObject({
+    asset: "BTC",
+    net: "6.70",
+    venue: "8",
+    broker: null,
+  });
   expect(await feed.halt("K", signal)).toEqual(progress);
   expect(record.read()?.operationId).toBe("K");
   expect(await feed.read(signal)).toEqual(halt("K"));

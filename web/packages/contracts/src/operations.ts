@@ -259,11 +259,18 @@ const legPosition = object({
 const aggregate = object({ asset, exposure: nullable(amount), limit: nullable(amount) });
 const balance = object({
   asset,
+  net: nullable(signed),
   bank: nullable(signed),
   venue: nullable(signed),
   broker: nullable(signed),
   margin: nullable(signed),
 });
+const currencyRows = list(balance);
+function riskBalances(value: unknown) {
+  const rows = currencyRows(value);
+  requireShape(new Set(rows.map((row) => row.asset)).size === rows.length);
+  return rows;
+}
 const alert = object({ id, source: text, text, since: timestamp, reference: id });
 const difference = object({
   asset: reconSymbol,
@@ -275,7 +282,7 @@ export const risk = object({
   ...clock,
   aggregate,
   positions: list(legPosition),
-  balances: list(balance),
+  balances: riskBalances,
   source: text,
   halted: boolean,
   alerts: list(alert),

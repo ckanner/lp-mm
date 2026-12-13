@@ -254,6 +254,7 @@ test("仅敞口授权不能从穿透越权访问外单或履约，歧义编号�
     .mockResolvedValueOnce(reply({ ...sample.risk, differences: [] }));
   render(<Operations access={client} />);
   await screen.findByText(/风险规则 R-10/);
+  expect(screen.getByRole("table", { name: "各币种头寸与保证金" })).toHaveTextContent("4.84");
   expect(screen.queryByRole("button", { name: "穿透 R-10" })).toBeNull();
   await user.click(button("订单穿透"));
   expect(button("查询链路")).toBeDisabled();

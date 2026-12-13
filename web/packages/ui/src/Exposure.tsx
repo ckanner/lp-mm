@@ -21,6 +21,7 @@ export type Position = Readonly<{
 }>;
 export type Balance = Readonly<{
   asset: string;
+  net: string | null;
   bank: string | null;
   venue: string | null;
   broker: string | null;
@@ -35,6 +36,13 @@ export type RiskSnapshot = Readonly<{
   positions: readonly Position[];
   balances: readonly Balance[];
 }>;
+const balanceColumns = [
+  ["net", "已记账净头寸"],
+  ["bank", "银行"],
+  ["venue", "交易所"],
+  ["broker", "经纪商"],
+  ["margin", "保证金"],
+] as const;
 const reason = {
   UNVERIFIED: "回报中断 · 只查原单",
   WAITING: "带内等待",
@@ -81,24 +89,30 @@ export function Exposure({
       </div>
       <section className="balance-table">
         <h2>币种头寸</h2>
-        <p>按各账户所属资产列示。保证金单列，不能与可用余额相加。</p>
+        <p>
+          已记账净头寸按账面正负数汇总，包含客户应收应付和保证金，不等于可用余额。未接入或无法核对的余额显示为未知。
+        </p>
+        {snapshot.balances.length === 0 && <p>暂无已接入的账本科目，净头寸未知。</p>}
         <table>
           <caption className="visually-hidden">各币种头寸与保证金</caption>
           <thead>
             <tr>
               <th scope="col">币种</th>
-              <th scope="col">银行</th>
-              <th scope="col">交易所</th>
-              <th scope="col">经纪商</th>
-              <th scope="col">保证金</th>
+              {balanceColumns.map(([field, label]) => (
+                <th key={field} scope="col">
+                  {label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {snapshot.balances.map((row) => (
               <tr key={row.asset}>
                 <th scope="row">{row.asset}</th>
-                {(["bank", "venue", "broker", "margin"] as const).map((field) => (
-                  <td key={field}>{row[field] === null ? "未知" : grouped(row[field])}</td>
+                {balanceColumns.map(([field, label]) => (
+                  <td key={field} data-label={label}>
+                    {fact(row[field])}
+                  </td>
                 ))}
               </tr>
             ))}

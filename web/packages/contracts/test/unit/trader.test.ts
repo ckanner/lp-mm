@@ -232,3 +232,21 @@ test("在途数量、时间和原因必须一致，快照不能有未来起点�
   ])
     expect(() => read(change)).toThrow();
 });
+
+test("交易员按币种净头寸保留符号和精度，缺省不推零，不复用交易所余额", () => {
+  const valid = {
+    asset: "BTC",
+    net: "-9007199254740993.123456789123456789",
+    venue: "2",
+    margin: "1",
+  };
+  const decode = (balances: unknown[]) => decodeRisk(json({ ...snap, balances })).balances;
+  expect(decode([valid, { asset: "USD", net: "0" }, { asset: "EUR", venue: "3" }])).toEqual([
+    { ...valid, bank: null, broker: null },
+    { asset: "USD", net: "0", bank: null, venue: null, broker: null, margin: null },
+    { asset: "EUR", net: null, bank: null, venue: "3", broker: null, margin: null },
+  ]);
+  for (const net of [null, 0, "-0", "-0.00", "1e-2", "1.0000000000000000001", "9".repeat(39)]) {
+    expect(() => decode([{ ...valid, net }])).toThrow();
+  }
+});

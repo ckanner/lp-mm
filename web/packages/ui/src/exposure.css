@@ -99,6 +99,14 @@
   color: var(--text);
   font-weight: 500;
 }
+.balance-table td {
+  font-variant-numeric: tabular-nums;
+}
+.balance-table tr > :nth-child(2) {
+  color: var(--ink);
+  font-weight: 700;
+  background: #f1f6f8;
+}
 @media (max-width: 680px) {
   .position-card,
   .balance-table {
@@ -122,15 +130,31 @@
     display: block;
     text-align: left;
   }
-  .balance-table table {
-    font-size: 12px;
-    table-layout: auto;
+  .balance-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .balance-table th,
+  .balance-table tbody,
+  .balance-table tbody tr,
+  .balance-table tbody th {
+    display: block;
+  }
+  .balance-table tbody th {
+    padding-top: 16px;
+  }
   .balance-table td {
-    padding-inline: 3px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    padding-block: 8px;
+    font-size: 14px;
   }
-  .balance-table thead th {
-    font-size: 12px;
+  .balance-table td::before {
+    content: attr(data-label);
+    color: var(--text);
+    text-align: left;
   }
 }

@@ -41,6 +41,7 @@ type Position struct {
 }
 type Balance struct {
 	Asset  string  `json:"asset"`
+	Net    *string `json:"net"`
 	Bank   *string `json:"bank"`
 	Venue  *string `json:"venue"`
 	Broker *string `json:"broker"`

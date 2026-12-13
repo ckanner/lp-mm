@@ -10,6 +10,8 @@ for (const width of widths) {
     await expect(risk).toContainText("0.00 BTC");
     await expect(risk).toContainText("20.00 USDT");
     await expect(risk).toContainText("-2.80 USDT");
+    const balances = risk.getByRole("table", { name: "各币种头寸与保证金" });
+    await expect(balances.getByText("118,500.00", { exact: true })).toBeVisible();
     await reviewOperations(page, width, "risk");
     const mode = page.getByLabel("风险读取场景");
     await mode.selectOption("old");

@@ -997,6 +997,13 @@ CASES = [
     ('apps/ops/src/live/reviewAmounts.ts', 'quantity > exact(item.held, 18)', 'false', 'apps/ops/test/unit/reviewAmounts.test.tsx', '冲突、漏报旧号'),
     ('apps/ops/src/live/reviewAmounts.ts', 'quantity > exact(item.held, 18)', 'quantity >= exact(item.held, 18)', 'apps/ops/test/unit/reviewAmounts.test.tsx', '可新增委托为零'),
     ('apps/ops/src/live/reviewAmounts.ts', 'charges.join("、") || "0"', 'charges.join("、") || "未知"', 'apps/ops/test/unit/reviewAmounts.test.tsx', '场所回报全为同号'),
+    ('packages/contracts/src/operations.ts', 'net: nullable(signed),', 'net: optional(nullable(signed)),', 'packages/contracts/test/unit/operations.test.ts', '运营按币种净头寸'),
+    ('packages/contracts/src/operations.ts', 'net: nullable(signed),', 'net: nullable(text),', 'packages/contracts/test/unit/operations.test.ts', '运营按币种净头寸'),
+    ('packages/contracts/src/operations.ts', 'balances: riskBalances,', 'balances: currencyRows,', 'packages/contracts/test/unit/operations.test.ts', '运营按币种净头寸'),
+    ('packages/contracts/src/trader.ts', 'net: balance(row.net),', 'net: balance(row.net ?? row.venue),', 'packages/contracts/test/unit/trader.test.ts', '交易员按币种净头寸'),
+    ('packages/contracts/src/trader.ts', 'net: balance(row.net),', 'net: row.net ?? null,', 'packages/contracts/test/unit/trader.test.ts', '交易员按币种净头寸'),
+    ('packages/ui/src/Exposure.tsx', 'fact(row[field])', 'fact(field === "net" ? row.venue : row[field])', 'packages/ui/test/unit/exposure.test.tsx', '两站按币种显示'),
+    ('packages/ui/src/Exposure.tsx', 'fact(row[field])', 'fact(row[field] ?? "0")', 'packages/ui/test/unit/exposure.test.tsx', '两站按币种显示'),
 ]
 
 
