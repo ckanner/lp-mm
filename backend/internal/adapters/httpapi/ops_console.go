@@ -38,6 +38,7 @@ type opsRoute struct {
 
 var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/movements", "movements", "kind party currency from until limit cursor", "", "MovementPage"},
+	{"GET", "/ops/v1/movements/pending", "pending-movements", "kind party currency from until limit cursor", "", "MovementPendingPage"},
 	{"POST", "/ops/v1/movements/preview", "", "", "PreviewMovement", "MovementPreview"},
 	{"POST", "/ops/v1/movements", "", "", "RegisterMovement", "Receipt"},
 	{"GET", "/ops/v1/journals", "journals", "kind from until currency ledgerKey party referenceType reference limit cursor", "", "JournalPage"},
@@ -255,7 +256,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 		case "subaccount":
 			q.Subaccount = v
 		case "party", "operationId":
-			if route.resource == "recipients" || route.resource == "journals" || route.resource == "balances" || route.resource == "movements" {
+			if route.resource == "recipients" || route.resource == "journals" || route.resource == "balances" || route.resource == "movements" || route.resource == "pending-movements" {
 				q.Party = v
 				continue
 			}
@@ -287,7 +288,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 			q.Cursor = v
 		case "limit":
 			n, err := strconv.ParseInt(v, 10, 32)
-			if err != nil || n < 1 || n > 200 || n > 100 && route.resource != "journals" && route.resource != "balances" && route.resource != "movements" || strconv.FormatInt(n, 10) != v {
+			if err != nil || n < 1 || n > 200 || n > 100 && route.resource != "journals" && route.resource != "balances" && route.resource != "movements" && route.resource != "pending-movements" || strconv.FormatInt(n, 10) != v {
 				return ops.Request{}, id.ErrInvalid
 			}
 			q.Limit = int32(n)

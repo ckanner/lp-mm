@@ -73,11 +73,13 @@ export function validAmount(value: string, currency: string, side: string) {
   const n = units(value.replace(/^-/, ""), precision(currency));
   return n !== undefined && n > 0n && value.startsWith("-") === (side === "out");
 }
-function checkStructure(input: w.Item | w.Request, access: Access) {
-  const { kind, party, legs, fee } = input;
+// Pending imports and posted payments share the principal legs. A pending
+// response carries no beneficiary, fee account or proof fields.
+export function checkPrincipal(input: w.Item | w.Request | w.PendingItem, access: Access) {
+  const { kind, party, legs } = input;
   requireShape(customer(kind) ? !!party && partyAllowed(access, party) : !party && whole(access));
   if (kind === "BROKER_CLOSE") {
-    requireShape(!fee && !legs.length);
+    requireShape(!legs.length);
     return;
   }
   requireShape(legs.length === (dual(kind) ? 2 : 1));
@@ -91,14 +93,8 @@ function checkStructure(input: w.Item | w.Request, access: Access) {
         ? !leg.network
         : leg.network === leg.channel && networkAllowed(leg.currency, leg.network),
     );
-    requireShape(
-      leg.legId === "in" ? !!leg.source && !leg.recipientId : !leg.source && !!leg.recipientId,
-    );
   }
-  if (!dual(kind)) {
-    requireShape(!fee);
-    return;
-  }
+  if (!dual(kind)) return;
   const a = checked(legs[0]),
     b = checked(legs[1]);
   if (kind === "EXCHANGE") requireShape(a.currency !== b.currency);
@@ -106,7 +102,18 @@ function checkStructure(input: w.Item | w.Request, access: Access) {
     requireShape(
       a.currency === b.currency && a.amount === `-${b.amount}` && a.ledgerKey !== b.ledgerKey,
     );
-  if (kind === "TOP_UP") requireShape(!!b.network);
+}
+function checkStructure(input: w.Item | w.Request, access: Access) {
+  checkPrincipal(input, access);
+  const { kind, legs, fee } = input;
+  for (const leg of legs)
+    requireShape(
+      leg.legId === "in" ? !!leg.source && !leg.recipientId : !leg.source && !!leg.recipientId,
+    );
+  // The imported evidence can predate a failed eligibility check. The
+  // destination must be a venue for posting, not for viewing that evidence.
+  if (kind === "TOP_UP") requireShape(!!checked(legs[1]).network);
+  if (!dual(kind)) requireShape(!fee);
   if (fee) {
     requireShape(legs.some((l) => l.externalId === fee.externalId));
     exact(fee.amount, precision(fee.currency));

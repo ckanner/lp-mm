@@ -431,6 +431,94 @@ func (q *Queries) OriginalMovement(ctx context.Context, arg OriginalMovementPara
 	return i, err
 }
 
+const pendingMovementPage = `-- name: PendingMovementPage :one
+WITH pending AS (
+ SELECT p.body, (floor(extract(epoch FROM max(u.recorded_at))*1000)::bigint*1000)::bigint AS micros,
+  ('P-'||left(encode(sha256(convert_to('pending-movements-v1:'||p.entity_id||':'||
+    string_agg(p.physical_key,'' ORDER BY p.physical_key COLLATE "C"),'UTF8')),'hex'),32))::text AS token
+ FROM ops_pending_payments u JOIN ops_movement_proofs p USING(entity_id,proof)
+ CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(p.body->'Legs')='array'
+   THEN p.body->'Legs' ELSE '[]'::jsonb END) AS e(item)
+ WHERE p.entity_id=$1::text AND p.body->>'Entity'=p.entity_id AND p.body->>'Verifier'=p.verifier
+  AND e.item->'Leg'->>'proof'=p.proof AND e.item->'Leg'->>'reference'=p.source_hash
+  AND e.item->>'OccurredAt'=to_char((timestamptz 'epoch'+p.occurred_us*interval '1 microsecond') AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  AND p.body->>'Kind' IN ('RECEIPT','DELIVERY','DEPOSIT','CAPITAL_IN','CAPITAL_OUT','TRANSFER','TOP_UP','EXCHANGE')
+  AND ($2::boolean OR
+   (p.body->>'Party'<>'' AND ($3::boolean OR p.body->>'Party'=ANY($4::text[]))
+    AND ($5::boolean OR
+     array_remove(ARRAY[e.item->'Leg'->>'ledgerKey',e.item->>'Counter',
+                        coalesce(p.body->'Fee'->>'ledgerKey',''),p.body->>'Expense'],'')
+       <@ coalesce($6::text[],ARRAY[]::text[]))))
+ GROUP BY p.entity_id,p.body
+ HAVING count(DISTINCT p.proof)=jsonb_array_length(p.body->'Legs')
+  AND count(*)=jsonb_array_length(p.body->'Legs')
+), selected AS (
+ SELECT g.token,g.micros,g.body FROM pending g
+ WHERE ($7::text='' OR g.body->>'Party'=$7)
+   AND ($8::text='' OR g.body->>'Kind'=$8)
+   AND ($9::text='' OR EXISTS (SELECT FROM jsonb_array_elements(g.body->'Legs') AS a(item)
+        WHERE a.item->'Leg'->>'currency'=$9))
+   AND ($10::bigint=0 OR g.micros>=$10)
+   AND ($11::bigint=0 OR g.micros<$11)
+   AND ($12::bigint=0 OR (g.micros,g.token COLLATE "C")<($12,$13::text))
+ ORDER BY g.micros DESC,g.token COLLATE "C" DESC LIMIT $14::integer
+)
+SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
+ (SELECT encode(sha256(convert_to(coalesce(string_agg(g.token,'' ORDER BY g.token COLLATE "C"),''),'UTF8')),'hex') FROM pending g)::text AS mark,
+ coalesce((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.micros DESC,t.token COLLATE "C" DESC) FROM selected t),'[]'::jsonb)::jsonb AS items
+`
+
+type PendingMovementPageParams struct {
+	Entity      string
+	EntityWide  bool
+	AllParties  bool
+	Parties     []string
+	AllAccounts bool
+	Accounts    []string
+	Party       string
+	Kind        string
+	Currency    string
+	FromUs      int64
+	UntilUs     int64
+	BeforeUs    int64
+	BeforeID    string
+	MaxRows     int32
+}
+
+type PendingMovementPageRow struct {
+	AtUs  int64
+	Mark  string
+	Items []byte
+}
+
+// A verification is repeated on each of its immutable proof rows. Count
+// only matching, unposted legs. Losing one leg (including to an account
+// restriction) must remove the whole verification, even from pagination.
+// Hash the authorized set, not a global count. Replacing one entry with
+// another between pages is a new cut even when the queue size is unchanged.
+func (q *Queries) PendingMovementPage(ctx context.Context, arg PendingMovementPageParams) (PendingMovementPageRow, error) {
+	row := q.db.QueryRow(ctx, pendingMovementPage,
+		arg.Entity,
+		arg.EntityWide,
+		arg.AllParties,
+		arg.Parties,
+		arg.AllAccounts,
+		arg.Accounts,
+		arg.Party,
+		arg.Kind,
+		arg.Currency,
+		arg.FromUs,
+		arg.UntilUs,
+		arg.BeforeUs,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	var i PendingMovementPageRow
+	err := row.Scan(&i.AtUs, &i.Mark, &i.Items)
+	return i, err
+}
+
 const previewRegistryLeg = `-- name: PreviewRegistryLeg :one
 
 WITH allowed AS (

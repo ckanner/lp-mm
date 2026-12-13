@@ -90,6 +90,13 @@ PREFLIGHT = [
 ]
 
 
+def pending_payments():
+    detect("internal/adapters/postgres", "movements_pending.go", "r.Micros > asOf || ", "", "TestPendingMovementRead")
+    detect("internal/adapters/postgres", "movements_pending.go", "e.OccurredAt > item.RecordedAt", "false", "TestPendingMovementRead")
+    detect("internal/adapters/postgres", "movements_pending.go", "used > 52<<10", "false", "TestPendingMovementBytes")
+    detect("internal/adapters/httpapi", "ops_console.go", '&& route.resource != "pending-movements"', "", "TestOpsListener")
+
+
 def schedule_stamps():
     for file, before, after in [
         ("policy_detail.go", 'strings.Repeat("a", 64)', 'strings.Repeat("a", 63)'),
@@ -456,6 +463,7 @@ if __name__ == "__main__":
     checkup_anchors()
     board_book_checks()
     item_stamps()
+    pending_payments()
     schedule_stamps()
     for case in PREFLIGHT:
         detect("internal/adapters/cex", *case)

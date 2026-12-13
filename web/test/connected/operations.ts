@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import { pendingPage } from "../../packages/contracts/src/movements";
 import type * as api from "../../packages/contracts/src/operations";
 import { ruleHistory, rules } from "../../packages/contracts/src/policyboard";
 import movementCases from "../fixtures/movements.json" with { type: "json" };
@@ -209,6 +210,45 @@ function registration(id: (typeof facts)[number], party: string) {
     purpose: id.purpose,
     at: "2025-01-01T00:00:00.123Z",
   };
+}
+async function pendingReceipts(
+  page: Page,
+  party: string,
+  posted: number,
+  ids: Map<string, string>,
+) {
+  const reply = await response(page, base + "/movements/pending", "GET", () =>
+    press(page, "待核对"),
+  );
+  const result = pendingPage(await reply.json());
+  const expected = facts.slice(posted);
+  expect(result.nextCursor).toBe("");
+  expect(result.items).toHaveLength(expected.length);
+  const list = page.locator(".pay-pending article");
+  await expect(button(page, "新增登记")).toHaveCount(0);
+  if (expected.length === 0)
+    await expect(page.getByText("暂无符合条件的待核对收付。")).toBeVisible();
+  await expect(list).toHaveCount(expected.length);
+  for (const source of expected) {
+    const item = result.items.find((row) => row.kind === source.purpose);
+    if (!item) throw new Error("独立导入的收付缺失");
+    if (posted) expect(item.pendingId).toBe(ids.get(source.id));
+    else ids.set(source.id, item.pendingId);
+    expect(item.party).toBe(party);
+    expect(item.legs).toHaveLength(1);
+    const incoming = source.direction === "IN";
+    expect(item.legs[0]).toMatchObject({
+      externalId: "alpha-demo",
+      legId: incoming ? "in" : "out",
+      currency: source.asset,
+      network: incoming ? "ETHEREUM" : "BITCOIN",
+      amount: incoming ? source.amount : "-" + source.amount,
+    });
+    const shown = list.filter({ hasText: item.pendingId });
+    await expect(shown).toContainText(source.asset);
+    await expect(shown).toContainText(incoming ? "转入" : "转出");
+  }
+  await response(page, base + "/movements", "GET", () => press(page, "查看已登记"));
 }
 export async function record(
   page: Page,
@@ -568,9 +608,14 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
     await test.step("核对两笔预置凭据后登记，逐笔复核借贷方向", async () => {
       await catalogue(page, "持仓管理", "positions");
       await response(page, base + "/movements", "GET", () => press(page, "资金业务登记"));
-      for (const source of facts) {
+      const ids = new Map<string, string>();
+      await pendingReceipts(page, party, 0, ids);
+      for (const [index, source] of facts.entries()) {
         operation.set(source.id, (await record(page, party, source, "suspense")).id);
+        await pendingReceipts(page, party, index + 1, ids);
       }
+      expect(new Set(ids.values()).size).toBe(2);
+      expect(count("/movements/pending")).toBe(0);
       expect(count("/cash-events")).toBe(0);
       expect(count("/movements/preview")).toBe(2);
       expect(count("/movements")).toBe(2);

@@ -9,10 +9,11 @@ import { distinct, money, ReadTime } from "./Items";
 import { MovementEditor } from "./MovementEditor";
 import { canRegister, checkHistory, type Directory, titles } from "./movements";
 import type { Desk } from "./navigation";
+import { PendingMovements } from "./PendingMovements";
 import { ActiveCodes, Select, Text } from "./RegistryControls";
 import { PendingWrite, Queue } from "./Remote";
 import { checkRecipients } from "./recipient";
-import { checkExternals } from "./registry";
+import { checkExternals, partyAllowed } from "./registry";
 import "./movements.css";
 
 async function collect<T extends { id: string }>(
@@ -107,16 +108,21 @@ function Accounts({
     </>
   );
 }
-function History({ desk }: { desk: Desk }) {
+function History({ desk, pending }: { desk: Desk; pending: boolean }) {
+  const timeLabel = pending ? "导入" : "登记";
+  const action = pending ? "查询待核对" : "查询登记";
   const clock = useBusinessTime();
   const [draft, change] = useState({ kind: "", currency: "", party: "", from: "", until: "" });
   const [search, show] = useState({ form: draft, index: 0 });
-  const query = filters(draft, clock);
+  const options = filters(draft, clock);
+  const query =
+    pending && options?.party && !partyAllowed(desk.access, options.party) ? undefined : options;
   const update = (key: string) => (value: string) => change({ ...draft, [key]: value });
   return (
     <>
       <form
         className="book-filter"
+        data-pending={pending}
         onSubmit={(e) => {
           e.preventDefault();
           if (query) show({ form: draft, index: search.index + 1 });
@@ -125,14 +131,14 @@ function History({ desk }: { desk: Desk }) {
         <Select
           label="资金类型"
           options={Object.fromEntries(w.kinds.map((k) => [k, titles[k]]))}
-          blank="全部已登记"
+          blank={pending ? "全部待核对" : "全部已登记"}
           value={draft.kind}
           edit={update("kind")}
         />
         <Text label="客户编号" value={draft.party} edit={update("party")} />
         <Text label="资金币种" value={draft.currency} edit={update("currency")} max={12} />
         <label>
-          登记起时（含）
+          {timeLabel}起时（含）
           <input
             type="datetime-local"
             value={draft.from}
@@ -140,7 +146,7 @@ function History({ desk }: { desk: Desk }) {
           />
         </label>
         <label>
-          登记止时（不含）
+          {timeLabel}止时（不含）
           <input
             type="datetime-local"
             value={draft.until}
@@ -148,7 +154,7 @@ function History({ desk }: { desk: Desk }) {
           />
         </label>
         <button type="submit" className="ops-secondary" disabled={!query}>
-          查询登记
+          {action}
         </button>
       </form>
       {!query ? (
@@ -156,7 +162,9 @@ function History({ desk }: { desk: Desk }) {
           请核对客户、币种和业务时区内的起止时间。
         </p>
       ) : search.form !== draft ? (
-        <p role="status">筛选已更改，请查询登记。</p>
+        <p role="status">筛选已更改，请{action}。</p>
+      ) : pending ? (
+        <PendingMovements key={search.index} access={desk.access} filter={query} />
       ) : (
         <Queue
           key={search.index}
@@ -237,6 +245,7 @@ function History({ desk }: { desk: Desk }) {
 }
 
 export function Movements({ desk }: { desk: Desk }) {
+  const pending = desk.target === "#pending";
   const editing = desk.target === "#new" || !!desk.origin?.settlement || !!desk.payment;
   const write = !useContext(PendingWrite) && canRegister(desk.access);
   function cancel() {
@@ -263,18 +272,32 @@ export function Movements({ desk }: { desk: Desk }) {
   return (
     <>
       <div className="ops-heading">
-        <h2>已登记业务</h2>
-        {write && (
+        <h2>{pending ? "待核对收付" : "已登记业务"}</h2>
+        <div className="ops-actions">
           <button
             type="button"
-            className="ops-primary"
-            onClick={() => desk.open("movements", "#new")}
+            className="ops-secondary"
+            onClick={() => desk.open("movements", pending ? "" : "#pending")}
           >
-            新增登记
+            {pending ? "查看已登记" : "待核对"}
           </button>
-        )}
+          {write && !pending && (
+            <button
+              type="button"
+              className="ops-primary"
+              onClick={() => desk.open("movements", "#new")}
+            >
+              新增登记
+            </button>
+          )}
+        </div>
       </div>
-      <History desk={desk} />
+      {pending && (
+        <p className="ops-muted">
+          仅列出已导入、未登记的收付。请按核对号查验原件。待核对不代表登记被拒。此页只读，查询不会记账或转款。
+        </p>
+      )}
+      <History desk={desk} pending={pending} />
     </>
   );
 }

@@ -21,6 +21,7 @@ MODELS = {
     "movement.exchange": "PreviewMovement",
     "movement.exchangePreview": "MovementPreview",
     "movement.page": "MovementPage",
+    "movement.pending": "MovementPendingPage",
     "movement.receipt": "PreviewMovement",
     "movement.receiptPreview": "MovementPreview",
     "movement.receiptResponse": "Receipt",
@@ -70,6 +71,7 @@ LEAD = BOARD + " + 交易台负责人"
 FINANCE = "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + "
 PAYMENT = "OPS_CONTEXT + CASH_READ + REGISTRY_READ"
 READ = {
+    "MovementPendingPage": ("核对已独立导入、未经登记的收付组。按导入时间筛选，币种命中某一腿后返回整组。仅显示已授权组的代号，不含证明和流水原文", PAYMENT),
     "MovementPage": ("已登记资金动作，按操作、客户、日期和币种过滤", PAYMENT),
     "JournalPage": ("流水检索及关联单据", FINANCE + "JOURNAL_READ"),
     "BookJournal": ("查看凭证全部借贷分录与冲正关系", FINANCE + "JOURNAL_READ"),
@@ -354,6 +356,20 @@ def field_type(model, name, go):
     if model == "Balance" and name == "net":
         spec.update(pattern=r"^(?!-0(?:\.0+)?$)-?(?=[0-9.]{1,39}$)(0|[1-9][0-9]{0,37})(\.[0-9]{1,18})?$",
                     maxLength=40, description="已记账净头寸，银行、经纪商、交易所、客户应收应付和保证金按账面符号各计一次。未知时返回 null。")
+    if model == "MovementPendingItem":
+        if name == "pendingId":
+            spec.update(pattern="^P-[0-9a-f]{32}$", description="核对号。用于定位一组待登记原件，不作为凭据或付款依据。")
+        if name == "kind":
+            spec["enum"] = ["RECEIPT", "DELIVERY", "DEPOSIT", "CAPITAL_IN", "CAPITAL_OUT", "TRANSFER", "TOP_UP", "EXCHANGE"]
+        if name == "recordedAt":
+            spec.update(format="date-time", pattern=STAMP, description="组内最晚导入时间，UTC 毫秒")
+    if model == "MovementPendingLeg":
+        if name == "occurredAt":
+            spec.update(format="date-time", pattern=STAMP, description="该腿独立的发生时间，UTC 毫秒")
+        if name == "legId":
+            spec["enum"] = ["in", "out"]
+        if name == "amount":
+            spec.update(pattern=NUM.replace("^", "^-?"), description="转出为负，转入为正。金额为十进制文本。")
     if model == "Account" and name == "name":
         spec.update(minLength=1, maxLength=228)
     if model in ("RegisterMovement", "PreviewMovement", "MovementLeg", "MovementBroker") and name in ("proof", "source", "reason", "memo"):
@@ -406,7 +422,7 @@ def board_models():
 
 def movement_models():
     raw = structures("app/movements/model.go")
-    names = ("Leg", "Fee", "Broker", "View", "Current", "Preview", "Page", "Item")
+    names = ("Leg", "Fee", "Broker", "View", "Current", "Preview", "Page", "Item", "PendingLeg", "PendingItem", "PendingPage")
     def expand(body):
         for name in names:
             body = re.sub(r"(\s)(\*|\[\])?" + name + r"(?=\s+`json:)", r"\1\2Movement" + name, body)
@@ -710,7 +726,7 @@ def routes():
             name = arg.rstrip("!")
             prop = {"type": "string", "pattern": ID}
             if name == "limit":
-                prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements") else 100, "default": 50}
+                prop = {"type": "integer", "minimum": 1, "maximum": 200 if kind in ("balances", "journals", "movements", "pending-movements") else 100, "default": 50}
             elif name == "resourceId" and kind == "rule-history":
                 prop = {"type": "string", "pattern": PROFILE_KEY}
             elif name == "cursor" and kind in ("review", "operations"):

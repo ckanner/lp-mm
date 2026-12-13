@@ -1,4 +1,38 @@
 {
+  "pending": {
+    "asOf": "2026-12-12T19:31:00.000Z",
+    "nextCursor": "",
+    "items": [
+      {
+        "pendingId": "P-12345678abcdef001122334455667788",
+        "kind": "EXCHANGE",
+        "party": "",
+        "recordedAt": "2026-12-12T19:30:00.000Z",
+        "legs": [
+          {
+            "legId": "out",
+            "externalId": "b",
+            "ledgerKey": "A-1111111111111111111111111111111111111111",
+            "channel": "wire",
+            "network": "",
+            "currency": "USD",
+            "amount": "-20",
+            "occurredAt": "2026-12-12T19:05:00.000Z"
+          },
+          {
+            "legId": "in",
+            "externalId": "dest",
+            "ledgerKey": "A-2222222222222222222222222222222222222222",
+            "channel": "wire",
+            "network": "",
+            "currency": "EUR",
+            "amount": "18",
+            "occurredAt": "2026-12-12T19:18:00.000Z"
+          }
+        ]
+      }
+    ]
+  },
   "exchange": {
     "operationId": "fx-demo",
     "kind": "EXCHANGE",

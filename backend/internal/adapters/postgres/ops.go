@@ -341,9 +341,12 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 		return f.opReportPage(ctx, s, q)
 	}
 	switch q.Resource {
-	case "movements":
+	case "movements", "pending-movements":
 		if !s.Has("OPS_CONTEXT") {
 			return nil, opForbidden()
+		}
+		if q.Resource == "pending-movements" {
+			return f.ReadPendingMovements(ctx, s, q)
 		}
 		return f.ReadMovements(ctx, s, q)
 	case "journals", "journal", "balances", "recon-board":

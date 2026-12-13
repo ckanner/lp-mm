@@ -111,3 +111,24 @@
     font-size: 13px;
   }
 }
+.pay-stamp {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+@media (min-width: 1080px) {
+  .book-filter[data-pending="true"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 810px) {
+  .pay-pending .pay-record time {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 620px) {
+  .book-filter[data-pending="true"] :is(label:has(select), button) {
+    grid-column: 1 / -1;
+  }
+}

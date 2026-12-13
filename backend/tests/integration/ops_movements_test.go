@@ -60,6 +60,11 @@ func TestMovementConsole(t *testing.T) {
 	if x := run.get(t, ops.Query{Resource: "cash-events"}).(ops.CashPage); len(x.Sources) != 0 {
 		t.Fatal("unposted cash revealed")
 	}
+	pending := ops.Query{Resource: "pending-movements", Kind: "RECEIPT", Party: "client", Currency: "USD", Limit: 200}
+	if x := run.get(t, pending).(mv.PendingPage); len(x.Items) != 1 || x.NextCursor != "" || len(x.Items[0].Legs) != 1 ||
+		x.Items[0].Legs[0].LedgerKey != d.bank || x.Items[0].Legs[0].Amount != "7" {
+		t.Fatal("authorized operator missing unregistered receipt", x)
+	}
 	preview := run.write(t, c).(mv.Preview)
 	if !preview.CanSubmit || preview.Snapshot == "" || preview.OperationID != c.OperationID {
 		t.Fatal("not a preview")
@@ -67,6 +72,9 @@ func TestMovementConsole(t *testing.T) {
 	expect(t, d.a, `NOT EXISTS (SELECT FROM ops_commands WHERE operation_id IN ('receive-now','old-path')) AND NOT EXISTS(SELECT FROM journals)`)
 	c.Snapshot = preview.Snapshot
 	r := run.write(t, c).(ops.Receipt)
+	if x := run.get(t, pending).(mv.PendingPage); len(x.Items) != 0 || x.NextCursor != "" {
+		t.Fatal("already posted", x)
+	}
 	if r.Journal == nil || r.Audit.Kind != "CASH_REGISTER" || r.Status != "APPLIED" || r.Current.(mv.Current).JournalID != r.Journal.ID || r.Current.(mv.Current).Status != "POSTED" {
 		t.Fatal("wrong funds receipt")
 	}

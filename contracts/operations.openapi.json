@@ -4095,6 +4095,126 @@
         ],
         "type": "object"
       },
+      "MovementPendingItem": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "RECEIPT",
+              "DELIVERY",
+              "DEPOSIT",
+              "CAPITAL_IN",
+              "CAPITAL_OUT",
+              "TRANSFER",
+              "TOP_UP",
+              "EXCHANGE"
+            ],
+            "type": "string"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/MovementPendingLeg"
+            },
+            "type": "array"
+          },
+          "party": {
+            "type": "string"
+          },
+          "pendingId": {
+            "description": "核对号。用于定位一组待登记原件，不作为凭据或付款依据。",
+            "pattern": "^P-[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "recordedAt": {
+            "description": "组内最晚导入时间，UTC 毫秒",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pendingId",
+          "kind",
+          "party",
+          "recordedAt",
+          "legs"
+        ],
+        "type": "object"
+      },
+      "MovementPendingLeg": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "转出为负，转入为正。金额为十进制文本。",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "ledgerKey": {
+            "type": "string"
+          },
+          "legId": {
+            "enum": [
+              "in",
+              "out"
+            ],
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "该腿独立的发生时间，UTC 毫秒",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "legId",
+          "externalId",
+          "ledgerKey",
+          "channel",
+          "network",
+          "currency",
+          "amount",
+          "occurredAt"
+        ],
+        "type": "object"
+      },
+      "MovementPendingPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MovementPendingItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "nextCursor",
+          "items"
+        ],
+        "type": "object"
+      },
       "MovementPreview": {
         "additionalProperties": false,
         "properties": {
@@ -9668,6 +9788,119 @@
         },
         "summary": "按原预览提交完整动作。所有腿同成同败，登记不会发出转账",
         "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"
+      }
+    },
+    "/ops/v1/movements/pending": {
+      "get": {
+        "operationId": "readMovementPendingPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "party",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovementPendingPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "核对已独立导入、未经登记的收付组。按导入时间筛选，币种命中某一腿后返回整组。仅显示已授权组的代号，不含证明和流水原文",
+        "x-required-grant": "OPS_CONTEXT + CASH_READ + REGISTRY_READ"
       }
     },
     "/ops/v1/movements/preview": {

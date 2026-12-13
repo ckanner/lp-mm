@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -24,6 +25,9 @@ func TestOpsMovementCommands(t *testing.T) {
 	request := ops.Query{Resource: "movements", Limit: 1}
 	opFail(t, nil, opRead(t, movementActor(), request), "FORBIDDEN")
 	opSuccess(t, []sqlStep{rowOf("MovementPage", orderUS, int64(0), []byte("[]"))}, opRead(t, s, request))
+	pending := ops.Query{Resource: "pending-movements", Limit: 200}
+	opFail(t, nil, opRead(t, movementActor(), pending), "FORBIDDEN")
+	opSuccess(t, []sqlStep{rowOf("PendingMovementPage", orderUS, strings.Repeat("a", 64), []byte("[]"))}, opRead(t, s, pending))
 	var c mv.Command
 	command := func(f *Facts) error {
 		_, e := f.movementCommand(t.Context(), s, "session", c)
