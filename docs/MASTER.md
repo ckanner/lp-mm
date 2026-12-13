@@ -417,7 +417,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T04 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [双连接争额、冲正与 WAL 恢复](./delivery/T04-T06.md)通过 [PR #6](https://github.com/ckanner/lp-mm/pull/6) |
 | T05 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T05-clock.md | [连续模拟](./delivery/T05-clock.md)按步长分笔并核对余额、微秒时序与原始回放。场所权限与参数待 C1～C3 |
 | T06 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T04-T06.md | [三段回放](./delivery/T04-T06.md)含杀发送进程及两种终态，原号仅写出一次。单腿、固定授信、零费率 |
-| T07 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T07-T17.md | [品种准入](./delivery/T07-T17.md)九法币及新资产反例通过 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。B5 待签 |
+| T07 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S09.md | [结算准入](./delivery/S09.md)拦截无收付支持的 USDC、RLUSD，旧单可查。[原品种规则](./delivery/T07-T17.md)见 [PR #8](https://github.com/ckanner/lp-mm/pull/8)。待 B5、B6 |
 | T08 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [主库行情和慢写](./delivery/T08-T33.md)通过 [PR #9](https://github.com/ckanner/lp-mm/pull/9)。真实延迟和流量待 C1 |
 | T09 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T09-T13-T35.md | [分档定价](./delivery/T09-T13-T35.md)含选优反转、两侧预算穷举，通过 [PR #11](https://github.com/ckanner/lp-mm/pull/11)。B2、B13 待签 |
 | T10 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W08-W10.md | [双腿估值与改价](./delivery/W08-W10.md)先验必需腿，保留已用档后的当时原价。[报价和派生](./delivery/T10-T25.md)仍复核额度、偏离和来源。待 B3 |
@@ -462,7 +462,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T49 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [上线及复盘](./delivery/T42-T49.md) 模拟核对 D5、期初、暂停、回退、逐币日结。未部署或放量 |
 | T58 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [界面与金额](./delivery/T58.md)本地走查通过。[G0 复核](./delivery/G0.md)待 T01、参考图及 B13 金额和报价次数确认 |
 | T59 | 已复核 | 待评审 | Codex 后端 | docs/delivery/BG09-deposit.md | [两笔预存](./delivery/BG09-deposit.md)折算 700 USD，冻结抵付后剩 420。[开户](./delivery/BG03-deposit.md)、[双模式](./delivery/T11-T59.md)与[授信交收](./delivery/T13-T60.md)分验。待 A3、B11。 |
-| T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/L04-L08.md | [欧元分收与交付](./delivery/L04-L08.md)最后 0.03 USDT 核销才释放占用。[双边核销](./delivery/T13-T60.md)与[分笔冲回](./delivery/T10-T25.md)另验。待 B4、B14 |
+| T60 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S09.md | [无交易腿](./delivery/S09.md)收付齐后释放一次。[欧元分收](./delivery/L04-L08.md)、[双边核销](./delivery/T13-T60.md)与[分笔冲回](./delivery/T10-T25.md)另验。待 B4、B14 |
 | T61 | 已复核 | 待评审 | Codex 后端 | docs/delivery/pgrestart.md | [停启主库](./delivery/pgrestart.md)后核对[原号、在途和期限](./delivery/S04-S07.md)。[旧批次](./delivery/T61-lots.md)、[跨档](./delivery/T61-band.md)和[风控](./delivery/T14-T16.md)另验。待 B12、D3 |
 | T62 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/T30-T63.md | [PR #23](./delivery/T30-T63.md) 切主体清报价、按量重取参考盘并单独确认，待 B13 |
 | T63 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG09-deposit.md | [原币分笔与抵付](./delivery/BG09-deposit.md)翻页核对冻结、本金、账户和用途。保留[降级](./delivery/BG03-deposit.md)与[双向核销](./delivery/T43-materials.md)。待 B4、B6、B11 和 ORDER-14。 |

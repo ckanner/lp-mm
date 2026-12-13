@@ -280,6 +280,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if err != nil {
 		return orderGate{}, err
 	}
+	if !orders.SettlementSupported(pair, v.Product.Settlement.Asset) {
+		return orderGate{}, orders.ErrUnavailable
+	}
 	g.product = v
 	g.stable = s.Observations[v.Product.Settlement.Asset]
 	g.controls = s.Controls

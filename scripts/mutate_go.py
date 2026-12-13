@@ -307,6 +307,15 @@ def trace_paging():
            "traceSnapshot(s, q.ID, t)", "TestTraceScope")
 
 
+def stable_settlement():
+    detect("internal/domain/address", "network.go", 'return Supported(asset, "BITCOIN") || Supported(asset, "ETHEREUM")', "return true", "TestHasProfile")
+    detect("internal/domain/orders", "routes.go", "amount.CashScale(base) >= 0 && address.HasProfile(base)", 'base != ""', "TestSettlementSupported")
+    detect("internal/domain/orders", "routes.go", "amount.CashScale(stable) >= 0 && address.HasProfile(stable)", 'stable != ""', "TestSettlementSupported")
+    detect("internal/domain/orders", "routes.go", "(quote == stable || fiatErr == nil)", '(quote == stable || fiatErr == nil || quote != "")', "TestSettlementSupported")
+    detect("internal/app/checkup", "products.go", "!orders.SettlementSupported(p.Pair, p.Settlement)", "false", "TestCheckupSettlement")
+    detect("internal/adapters/postgres", "orders_gate.go", "!orders.SettlementSupported(pair, v.Product.Settlement.Asset) {\n\t\treturn orderGate{}, orders.ErrUnavailable", "!orders.SettlementSupported(pair, v.Product.Settlement.Asset) {\n\t\treturn orderGate{}, orders.ErrLimit", "TestUnsupportedSettlement")
+
+
 def quote_rejections():
     pg = 'internal/adapters/postgres'
     detect('internal/domain/orders','policy.go','return q.Quantity.Cmp(room) > 0','return q.Quantity.Cmp(room) >= 0','TestQuoteDirectionRoom')
@@ -349,6 +358,7 @@ def deposit_opening():
 
 
 if __name__ == "__main__":
+    stable_settlement()
     quote_rejections()
     dollar_warnings()
     deposit_details()

@@ -9,6 +9,15 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def stable_settlement(probe):
+    probe("internal/adapters/postgres", "orders_gate.go", "!orders.SettlementSupported(pair, v.Product.Settlement.Asset)", "false", "TestStableAdmission")
+    probe("internal/adapters/postgres", "desk_view.go", " || !orders.SettlementSupported(row.Pair, p.Settlement.Asset)", "", "TestStableAdmission")
+    probe("internal/adapters/postgres", "policy_frame.go", "!orders.SettlementSupported(o.Symbol, spec.Settlement.Asset) ||", "", "TestStableAdmission")
+    probe("internal/app/checkup", "products.go", "!orders.SettlementSupported(p.Pair, p.Settlement)", "false", "TestStableAdmission")
+    probe("internal/domain/orders", "routes.go", "VenueAvailable: len(a.Legs) > 0", "VenueAvailable: true", "TestStableDollarSettlement")
+    probe("internal/adapters/postgres", "risk.go", "AnchorResidual: a.Anchor.Residual.String()", 'AnchorResidual: "0"', "TestStableDollarSettlement")
+
+
 def trade_audit(probe):
     test = 'TestOpsTradeAudit'
     go = pg = 'internal/adapters/postgres'
@@ -426,6 +435,7 @@ def trace_fx(probe):
 
 
 def register(probe):
+    stable_settlement(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
     dollar_warnings(probe)

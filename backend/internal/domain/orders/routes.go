@@ -1,8 +1,10 @@
 package orders
 
 import (
+	"strings"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/domain/address"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
@@ -11,6 +13,18 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
+
+// SettlementSupported checks local payment capabilities for a new quote or
+// acceptance, including the bridge asset. It must not constrain old receipts
+// or apply the cash input scale to an instrument's exact trade quantities.
+// Account, product, source and payee approvals remain separate checks.
+func SettlementSupported(pair, stable string) bool {
+	base, quote, _ := strings.Cut(pair, "/")
+	_, fiatErr := amount.FiatScale(quote)
+	return amount.CashScale(base) >= 0 && address.HasProfile(base) &&
+		amount.CashScale(stable) >= 0 && address.HasProfile(stable) &&
+		(quote == stable || fiatErr == nil)
+}
 
 func (c Control) Valid(k risk.Key, now time.Time) bool {
 	return !c.At.IsZero() && !now.Before(c.At) && now.Before(c.Until) && !c.Halted && c.Config.Revision > 0 &&
