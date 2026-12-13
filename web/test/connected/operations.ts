@@ -14,7 +14,7 @@ type Credit = ReturnType<typeof api.catalogue>["items"][number];
 const base = "/ops/v1";
 const money = /^3503\.50*$/,
   zero = /^0(?:\.0+)?$/;
-const facts = [
+export const facts = [
   { id: "payment", asset: "USDT", amount: "3503.5", direction: "IN", purpose: "RECEIPT" },
   { id: "delivery", asset: "BTC", amount: "0.05", direction: "OUT", purpose: "DELIVERY" },
 ] as const;
@@ -23,7 +23,7 @@ function contains(list: readonly Credit[], party: string) {
   if (!credit) throw new Error("缺少授权机构授信配置");
   return credit;
 }
-async function submit(page: Page, path: string, title: string, reason: string) {
+export async function submit(page: Page, path: string, title: string, reason: string) {
   await text(page, "操作原因", reason);
   await press(page, `复核${title}`);
   const result = await response(page, base + path, "POST", () => press(page, `确认${title}`));
@@ -37,6 +37,10 @@ async function submit(page: Page, path: string, title: string, reason: string) {
   expect(receipt.audit.reason).toBe(reason);
   expect(receipt.status).toBe("APPLIED");
   await expect(page.getByText(/已核实操作回执/)).toBeVisible();
+  await verifyOriginal(page, id, receipt);
+  return { input, receipt, body: result.request().postData() };
+}
+export async function verifyOriginal(page: Page, id: string, receipt: unknown) {
   const stored = await page.evaluate(async (id) => {
     const session = await fetch("/ops/v1/session", {
       mode: "same-origin",
@@ -54,7 +58,6 @@ async function submit(page: Page, path: string, title: string, reason: string) {
     return result.ok ? result.json() : null;
   }, id);
   expect(stored).toEqual(receipt);
-  return { input, receipt };
 }
 const pauseReason = "核验场所暂停的审批快照";
 async function scheduleRecord(page: Page) {
@@ -115,7 +118,7 @@ async function catalogue(page: Page, name: string, section: string) {
   await expect(page.getByText(/目录版本/)).toBeVisible();
   return items.items;
 }
-async function linked(page: Page, id: string) {
+export async function linked(page: Page, id: string) {
   await press(page, "订单穿透");
   await page.getByRole("searchbox", { name: "订单、交易腿、外单、成交或凭证编号" }).fill(id);
   const reply = await response(page, `${base}/traces/${id}`, "GET", () => press(page, "查询链路"));
@@ -125,7 +128,12 @@ async function linked(page: Page, id: string) {
   await expect(page.getByRole("heading", { name: `客户订单 ${id}` })).toBeVisible();
   return linked;
 }
-function terms(page: Page, obligation: string, party: string, action: () => Promise<unknown>) {
+export function terms(
+  page: Page,
+  obligation: string,
+  party: string,
+  action: () => Promise<unknown>,
+) {
   return Promise.all([
     page.waitForResponse((r) => new URL(r.url()).pathname === `${base}/obligations/${obligation}`, {
       timeout: 12000,
@@ -165,7 +173,12 @@ function registration(id: (typeof facts)[number], party: string) {
     at: "2025-01-01T00:00:00.123Z",
   };
 }
-async function record(page: Page, party: string, source: (typeof facts)[number]) {
+export async function record(
+  page: Page,
+  party: string,
+  source: (typeof facts)[number],
+  counter: string,
+) {
   const pay = source.direction === "OUT",
     label = pay ? "付款" : "收款";
   await press(page, "新增登记");
@@ -199,7 +212,8 @@ async function record(page: Page, party: string, source: (typeof facts)[number])
     ...pre.request().postDataJSON(),
     snapshot: quote.snapshot,
   });
-  const { journal, operationId, current } = await result.json();
+  const receipt = await result.json();
+  const { journal, operationId, current } = receipt;
   expect(operationId).toBe(quote.operationId);
   expect(current).toMatchObject({ kind: source.purpose, status: "POSTED", journalId: journal.id });
   expect(journal).toMatchObject({
@@ -209,9 +223,13 @@ async function record(page: Page, party: string, source: (typeof facts)[number])
     asset: source.asset,
   });
   const key = quote.legs[0].ledgerKey;
-  expect([journal.debit, journal.credit]).toEqual(pay ? ["suspense", key] : [key, "suspense"]);
+  expect([journal.debit, journal.credit]).toEqual(pay ? [counter, key] : [key, counter]);
   await expect(page.getByText(new RegExp("凭证.*" + journal.id)).first()).toBeVisible();
-  return journal.id as string;
+  return {
+    id: journal.id as string,
+    receipt: receipt as unknown,
+    body: result.request().postData(),
+  };
 }
 async function books(page: Page, admin: boolean) {
   const journals = await response(page, base + "/journals", "GET", () => press(page, "流水与追踪"));
@@ -510,7 +528,7 @@ export async function operator(page: Page, fixture: Fixture, trade: Receipt) {
       await catalogue(page, "持仓管理", "positions");
       await response(page, base + "/movements", "GET", () => press(page, "资金业务登记"));
       for (const source of facts) {
-        operation.set(source.id, await record(page, party, source));
+        operation.set(source.id, (await record(page, party, source, "suspense")).id);
       }
       expect(count("/cash-events")).toBe(0);
       expect(count("/movements/preview")).toBe(2);

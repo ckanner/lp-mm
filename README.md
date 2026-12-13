@@ -20,6 +20,8 @@ python3 -B scripts/local_demo.py --browser --smoke --observe-cycle
 
 上述命令用一次性库核对两个站点的只读用户、健康快照、双客户开户、报表、合成成交和连续三轮对账。交互演练改用 `python3 -B scripts/local_demo.py --browser --seconds 900`。只验证 API 可用 `--api-only --smoke`。脚本启动后只在本机显示临时账户文件的位置，不要把文件、凭据或现场日志上传到仓库。
 
+完成构建并在同一工具目录准备 `psql` 后，可单独执行 `python3 -B scripts/rehearse_local.py`。[收付联验](docs/delivery/T43-materials.md)先验证第二张凭据失败时两侧回滚，再在新库按原单登记、核销和重放。全部使用合成数据，不连接客户账户。
+
 ## 独立网页演示
 
 环境和完整检查见 [T02 工程记录](docs/delivery/T02.md)。以下命令从仓库根目录开始。三个进程分别使用独立终端，全部绑定回环地址。

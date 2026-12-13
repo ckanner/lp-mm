@@ -74,13 +74,16 @@ def migrations(folder):
     return body
 
 
-def build(root, body):
+def build(root, body, *, materials=None):
     go = shutil.which("go")
     require(go, "缺少 Go")
     env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
     env.update(GOTOOLCHAIN="go1.27.5", GOENV="off", GOWORK="off", GOPROXY="off",
                GOVCS="*:off", GOTELEMETRY="off")
     flags = f"-X {MODULE}.localRoot={root} -X {MODULE}.localDigest={hashlib.sha256(body).hexdigest()}"
+    if materials is not None:
+        require(re.fullmatch(r"[1-9][0-9]{0,4}:[a-f0-9]{64}", materials), "独立材料通道无效")
+        flags += f" -X {MODULE}.localMaterials={materials}"
     run([go, "build", "-mod=readonly", "-buildvcs=false", "-ldflags", flags, "-o", root / "lpmm", "./cmd/lpmm"],
         root, "Go 1.27.5 离线构建失败，请先准备依赖缓存", env=env, cwd=BACKEND, timeout=180)
 
@@ -144,8 +147,8 @@ lpmm.demo = '{root}'
 
 
 @contextlib.contextmanager
-def child(args, cwd, env, *, body=None):
-    proc = subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True,
+def child(args, cwd, env, *, body=None, pass_fds=()):
+    proc = subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True, pass_fds=pass_fds,
                             stdin=subprocess.PIPE if body else subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
