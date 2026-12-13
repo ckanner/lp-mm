@@ -344,7 +344,13 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 	case "dictionaries", "accounts", "externals", "recipients", "account-preview":
 		return f.registryPage(ctx, s, q)
 	}
-	c, size, e := pageFor(s, q)
+	list := q
+	// Trace cursors are bound to complete, authorized facts. They must
+	// never be decoded as generic directory cursors.
+	if q.Resource == "traces" {
+		list.Cursor = ""
+	}
+	c, size, e := pageFor(s, list)
 	if e != nil {
 		return nil, e
 	}
@@ -378,7 +384,7 @@ func (f *Facts) ReadOperations(ctx context.Context, s ops.Operator, q ops.Query)
 		if q.Resource == "risk" {
 			data, e = f.opRisk(ctx, s)
 		} else {
-			data, e = f.opTrace(ctx, s, q.ID)
+			data, e = f.opTrace(ctx, s, q)
 		}
 	case "review":
 		if !s.Has("EXTERNAL_READ") || !s.EntityWide() {

@@ -10,29 +10,33 @@ import (
 )
 
 const opsTrace = `-- name: OpsTrace :one
-WITH scope AS NOT MATERIALIZED (
+WITH scope AS (
  SELECT r.trade_id,r.fill_id,r.entity_id,r.quote_id,r.receipt,r.filled_us,r.institution_id,
    b.id AS obligation,b.journal_id,e.payload
  FROM order_receipts r JOIN obligations b USING(entity_id,trade_id)
  JOIN risk_events e ON e.entity_id=r.entity_id AND e.id=r.fill_id
  WHERE r.entity_id=$2::text
-), legs AS NOT MATERIALIZED (
+), legs AS (
  SELECT s.trade_id,l.entity_id,l.instrument,l.revision,trim_scale(abs(l.quantity))::text AS qty,trim_scale(l.price)::text AS price,
    CASE WHEN split_part(l.instrument,'/',1)=split_part(s.receipt->>'Pair','/',1) THEN 'SPOT' ELSE 'FX' END AS kind
  FROM scope s JOIN risk_legs l ON l.entity_id=s.entity_id AND l.event_id=s.fill_id
  UNION ALL
  SELECT trade_id,entity_id,(payload->>'AnchorAsset')||'/USD',0,trim_scale(abs((payload->>'AnchorQuantity')::numeric))::text,
    payload->>'AnchorRate','ANCHOR' FROM scope WHERE payload->>'AnchorAsset'<>''
-), routed AS NOT MATERIALIZED (
+), routed AS (
  SELECT l.trade_id,l.instrument,o.id AS oid,o.entity_id,o.venue,o.side,o.quantity,o.filled,o.in_flight,o.state
  FROM legs l JOIN hedge_plans p ON p.entity_id=l.entity_id AND p.instrument=l.instrument AND p.position_revision=l.revision
  JOIN venue_orders o ON o.entity_id=p.entity_id AND o.plan_id=p.id WHERE $3::boolean
-), performed AS NOT MATERIALIZED (
- SELECT r.trade_id,r.entity_id,r.oid,f.id,f.trade_id AS fill,f.quantity,f.price,f.executed_at,z.journal_id,src.evidence_ref,f.pair
+), proved AS MATERIALIZED (
+ SELECT r.trade_id,r.entity_id,r.oid,f.id,f.trade_id AS fill,f.quantity,f.price,f.executed_at,src.evidence_ref,f.pair
  FROM routed r JOIN venue_fills f ON f.entity_id=r.entity_id AND f.order_id=r.oid
- JOIN position_events z ON z.entity_id=f.entity_id AND z.venue_fill_id=f.id
  JOIN external_fill_proofs src ON src.entity_id=f.entity_id AND src.order_id=f.order_id AND src.trade_id=f.trade_id
-), settled AS NOT MATERIALIZED (
+ WHERE src.entity_id=$2::text
+), performed AS MATERIALIZED (
+ SELECT f.trade_id, f.entity_id, f.oid, f.id, f.fill, f.quantity, f.price, f.executed_at, f.evidence_ref, f.pair,z.journal_id FROM proved f
+ JOIN position_events z ON z.entity_id=f.entity_id AND z.venue_fill_id=f.id
+ WHERE z.entity_id=$2::text
+), settled AS (
  SELECT s.trade_id,s.entity_id,a.journal_id,e.journal_id AS original,e.currency,e.amount,p.proof,s.obligation AS obligation,
    c.journal_id AS corrected
  FROM scope s JOIN settlement_actions a ON a.entity_id=s.entity_id AND a.obligation_id=s.obligation
@@ -40,22 +44,22 @@ WITH scope AS NOT MATERIALIZED (
  LEFT JOIN ops_cash_state p ON p.entity_id=e.entity_id AND p.evidence=e.id
  LEFT JOIN cash_corrections c ON c.entity_id=e.entity_id AND c.evidence_id=e.id
  WHERE $4::boolean
-), journals_for_trade AS NOT MATERIALIZED (
+), journals_for_trade AS MATERIALIZED (
  SELECT trade_id,entity_id,journal_id,'O'||trade_id AS origin FROM scope WHERE $4
  UNION SELECT trade_id,entity_id,journal_id,fill FROM performed WHERE $4
  UNION SELECT trade_id,entity_id,journal_id,'J-CASH-'||original FROM settled
  UNION SELECT trade_id,entity_id,original,'J-CASH-'||original FROM settled
  UNION SELECT trade_id,entity_id,corrected,'J-CASH-'||original FROM settled WHERE corrected IS NOT NULL
-), lines AS NOT MATERIALIZED (
+), lines AS (
  SELECT j.trade_id,'J-'||d.journal_id||CASE WHEN least(d.line_no,c.line_no)=1 THEN '' ELSE '-'||least(d.line_no,c.line_no) END AS id,
     d.currency AS asset,trim_scale(d.amount)::text AS amount,d.account_key AS debit,c.account_key AS credit,j.origin AS source
  FROM journals_for_trade j JOIN entries d ON d.entity_id=j.entity_id AND d.journal_id=j.journal_id AND d.side='D'
  JOIN entries c ON c.entity_id=d.entity_id AND c.journal_id=d.journal_id AND c.currency=d.currency AND c.side='C'
    AND c.amount=d.amount AND (c.line_no-1)/2=(d.line_no-1)/2
-), vouchers AS NOT MATERIALIZED (
+), vouchers AS (
  SELECT trade_id,'V-'||id AS id,fill AS source,split_part(pair,'/',1) AS asset,trim_scale(quantity)::text AS amount FROM performed
  UNION SELECT trade_id,'J-CASH-'||original,'S-'||obligation,currency,trim_scale(amount)::text FROM settled
-), batches AS NOT MATERIALIZED (
+), batches AS (
  SELECT s.trade_id,r.id,c.captured_us FROM scope s JOIN recon_cuts c ON c.entity_id=s.entity_id
    AND c.material->'Trades' @> jsonb_build_array(jsonb_build_object('id',s.trade_id))
  JOIN recon_runs r ON r.entity_id=c.entity_id AND r.cut_id=c.id WHERE $5::boolean
@@ -118,6 +122,9 @@ type OpsTraceRow struct {
 
 // Each child edge is pinned by stable keys. A matching symbol by itself
 // never attributes a portfolio hedge to a customer.
+// Resolve the order-scoped proof once per fill before joining journals.
+// With fresh statistics absent the planner can otherwise join every proof
+// to every position in the entity before looking up the fill itself.
 func (q *Queries) OpsTrace(ctx context.Context, arg OpsTraceParams) (OpsTraceRow, error) {
 	row := q.db.QueryRow(ctx, opsTrace,
 		arg.Reference,

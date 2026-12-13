@@ -88,23 +88,24 @@ export interface QueryGateway {
 export const utc = (value: string) => value.replace("T", " ").replace("Z", " UTC");
 export const validReference = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
 export function contains(report: TraceReport, reference: string) {
-  const ids = [
-    report.orderId,
-    report.quoteId,
-    report.obligationId,
-    report.batch?.id,
-    ...report.evidence.map((item) => item.id),
-    ...report.entries.map((row) => row.id),
-  ];
-  for (const leg of report.legs) {
-    ids.push(leg.id);
-    for (const order of leg.external) ids.push(order.id, ...order.fills.map((fill) => fill.fillId));
-  }
-  return ids.includes(reference);
+  return (
+    [report.orderId, report.quoteId, report.obligationId, report.batch?.id].includes(reference) ||
+    report.evidence.some((item) => item.id === reference) ||
+    report.entries.some((row) => row.id === reference) ||
+    report.legs.some(
+      (leg) =>
+        leg.id === reference ||
+        leg.external.some(
+          (order) =>
+            order.id === reference || order.fills.some((fill) => fill.fillId === reference),
+        ),
+    )
+  );
 }
 
 export class NoReadAccess extends Error {}
 export class Ambiguous extends Error {}
+export class TraceChanged extends Error {}
 
 export function useSnapshot<T extends Timestamped>(
   read: (signal: AbortSignal) => Promise<T | undefined>,
@@ -148,6 +149,9 @@ export function useSnapshot<T extends Timestamped>(
       } else if (error instanceof Ambiguous) {
         show(undefined);
         report("此编号关联多笔订单，请改用完整订单号。");
+      } else if (error instanceof TraceChanged) {
+        show(undefined);
+        report("追溯资料已变化，请按原编号刷新链路。");
       } else {
         report("读取失败，请稍后刷新。");
       }

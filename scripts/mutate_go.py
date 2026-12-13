@@ -269,7 +269,26 @@ def local_wheel():
            "r.ChangedUs > x.Observed.UnixMicro()", "TestConfirmStockPair")
 
 
+def trace_paging():
+    for before, after, test in [
+        ("s.Entity, s.Actor, s.Revision", "s.Entity, s.Actor, 0", "TestTraceScope"),
+        ("s.Revision, reference,", 's.Revision, "",', "TestTraceScope"),
+        ("s.Entity, s.Actor,", 's.Entity, "",', "TestTraceScope"),
+        ("full.Revision, full.ServerTime", "full.OrderID, full.ServerTime", "TestTraceContinuity"),
+        ("traceCursor(snapshot, int(pos)) != cursor", "false", "TestTraceScope"),
+        ("p.Total += max(1, len(order.Fills))", "p.Total += len(order.Fills)", "TestTraceContinuity"),
+        ("pos+len(t.Entries), p.Offset", "pos+len(t.Entries)+1, p.Offset", "TestTraceContinuity"),
+        ("len(raw) <= batchMaxBytes", "len(raw) <= 64<<10", "TestTraceContinuity"),
+        ("const traceTake = 400", "const traceTake = 401", "TestTraceBodyLimit"),
+        ("p.Total > math.MaxInt32", "p.Total > math.MaxInt32+1", "TestTraceBodyLimit"),
+    ]:
+        detect("internal/adapters/postgres", "ops_trace_page.go", before, after, test)
+    detect("internal/adapters/postgres", "ops_trace.go", "traceSnapshot(s, q.ID, original)",
+           "traceSnapshot(s, q.ID, t)", "TestTraceScope")
+
+
 if __name__ == "__main__":
+    trace_paging()
     local_wheel()
     venue_clock()
     detect("internal/adapters/httpapi", "desk_reply.go", "Net: b.Net,", "Net: b.Bank,", "TestRiskNetWire")

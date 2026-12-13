@@ -271,6 +271,14 @@ def review_origin(source):
 
 
 def field_type(model, name, go):
+    if model == "TracePage":
+        if go == "int":
+            return {"type": "integer", "minimum": 1 if name in ("take", "total") else 0,
+                    "maximum": 400 if name == "take" else 2**31 - 1}
+        if name == "snapshot":
+            return FINGERPRINT
+        if name == "nextCursor":
+            return review_cursor("T", True)
     if model == "ReviewPage":
         if go == "int":
             return {"type": "integer", "minimum": 1 if name == "take" else 0,
@@ -503,6 +511,26 @@ def schemas():
                     for k, v in (("RATING", "RatingDetail"), ("QUOTE_TEMPLATE", "TemplateDetail"), ("SCHEDULE", "ScheduleDetail"))
                 ]},
             }
+        if model == "TracePage":
+            result[model]["description"] = (
+                "超长成交链才有。按腿、外单及各单成交顺序，每笔成交占一行，无成交的外单占一行。随后按分录对、凭证各一行。"
+                "每页携带订单和各腿表头，跨页外单重复表头。offset 从零开始，take 为本页事实数，total 为整链事实数。"
+                "同一查询编号、操作者、授权版本和完整事实共用一个 snapshot。首页到末页收齐后才可展示。末页 nextCursor 为空。")
+        if model == "Trace":
+            # Refine the normal Batch schema, which already checks every
+            # other field. A page can carry only null or a compact summary.
+            summary = {
+                "required": ["summaryOnly", "findings", "cursors"],
+                "properties": {
+                    "summaryOnly": {"type": "boolean", "const": True},
+                    "findings": {"type": "array", "items": ref("Finding"), "maxItems": 0},
+                    "cursors": {"type": "array", "items": ref("Cursor"), "maxItems": 0},
+                },
+            }
+            result[model]["dependentSchemas"] = {"page": {
+                "required": ["batch"],
+                "properties": {"batch": {"anyOf": [{"type": "null"}, summary]}},
+            }}
         if model == "ReviewPage":
             result[model].update({
                 "description": "仅超长核查响应附带。按相同 offset、take 分别读取两侧数组。汇总值覆盖整单，全部加载并校验后才能确认。末页游标为空。",
@@ -577,6 +605,9 @@ def routes():
             elif name == "cursor" and kind in ("review", "operations"):
                 prop = review_cursor("L" if kind == "review" else "R")
                 prop["description"] = ("当前外单核查的后续页。" if kind == "review" else "仅用于原操作号的外单核查回执后续页。") + "使用前页原游标，变更后从首页重读。"
+            elif name == "cursor" and kind == "traces":
+                prop = review_cursor("T")
+                prop["description"] = "只接受同一成交链上一页的游标。续页冲突后按原编号从首页重读。"
             elif name == "cursor" and kind == "journal":
                 prop = LINK_CURSOR
             elif name == "cursor":

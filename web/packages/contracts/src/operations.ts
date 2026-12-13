@@ -317,7 +317,18 @@ const leg = object({
   external: list(external),
 });
 const voucher = object({ id: ref, source: ref, asset, amount: positive });
-export const trace = object({
+const tracePage = object({
+  snapshot: text,
+  offset: rowCount,
+  take: rowCount,
+  total: rowCount,
+  orderCount: rowCount,
+  fillCount: rowCount,
+  entryCount: rowCount,
+  evidenceCount: rowCount,
+  nextCursor: text,
+});
+const traceReport = object({
   ...clock,
   orderId: id,
   quoteId: id,
@@ -333,7 +344,51 @@ export const trace = object({
   entries: list(object(entryFields)),
   evidence: list(voucher),
   batch: nullable(traceBatch),
+  page: optional(tracePage),
 });
+export function trace(input: unknown) {
+  const row = traceReport(input);
+  if (!row.page) return row;
+  const {
+    snapshot,
+    offset,
+    take,
+    total,
+    orderCount,
+    fillCount,
+    entryCount,
+    evidenceCount,
+    nextCursor,
+  } = row.page;
+  const end = offset + take;
+  requireShape(/^[0-9a-f]{64}$/.test(snapshot));
+  requireShape(take >= 1 && take <= 400 && end <= total);
+  if (end === total) requireShape(nextCursor === "");
+  else {
+    const cursor = /^T\.F1\.([1-9]\d{0,9})\.[0-9a-f]{64}$/.exec(nextCursor);
+    requireShape(cursor !== null && cursor[1] === String(end));
+  }
+  requireShape(row.legs.length > 0 && row.asOf <= row.serverTime && row.expiresAt > row.asOf);
+  requireShape(
+    !row.batch ||
+      (row.batch.summaryOnly === true && !row.batch.findings.length && !row.batch.cursors.length),
+  );
+  // Order headers cost one slot only when they have no fills. A split
+  // order can repeat its header but never adds a second slot for it.
+  const ordersEnd = total - entryCount - evidenceCount;
+  const emptyOrders = ordersEnd - fillCount;
+  requireShape(emptyOrders >= 0 && orderCount <= ordersEnd);
+  requireShape(fillCount ? emptyOrders < orderCount : emptyOrders === orderCount);
+  const slots = (from: number, until: number) =>
+    Math.max(0, Math.min(end, until) - Math.max(offset, from));
+  let weight = 0;
+  for (const leg of row.legs)
+    for (const item of leg.external) weight += Math.max(1, item.fills.length);
+  requireShape(weight === slots(0, ordersEnd));
+  requireShape(row.entries.length === slots(ordersEnd, ordersEnd + entryCount));
+  requireShape(row.evidence.length === slots(ordersEnd + entryCount, total));
+  return row;
+}
 function rowCount(input: unknown) {
   requireShape(
     typeof input === "number" &&

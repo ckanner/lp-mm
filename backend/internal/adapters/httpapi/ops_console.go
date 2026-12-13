@@ -74,7 +74,7 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/audit", "audit", "operationId!", "", "Audit"},
 	{"GET", "/ops/v1/operations/:id", "operations", "cursor", "", "Receipt"},
 	{"GET", "/ops/v1/risk", "risk", "", "", "Risk"},
-	{"GET", "/ops/v1/traces/:id", "traces", "", "", "Trace"},
+	{"GET", "/ops/v1/traces/:id", "traces", "cursor", "", "Trace"},
 	{"GET", "/ops/v1/cash-events", "cash-events", "party limit cursor", "", "CashPage"},
 	{"GET", "/ops/v1/reconciliations", "reconciliations", "limit cursor", "", "BatchPage"},
 	{"GET", "/ops/v1/reconciliations/:id", "reconciliations", "findingId limit cursor", "", "Batch"},

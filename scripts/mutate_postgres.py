@@ -186,7 +186,17 @@ def funding_races():
     probe(pg, "movements_reverse.go", "case row.Reversed:", "case false:", reverse)
 
 
+def trace_delivery():
+    for before, after in [
+        ("WHERE f.oid=r.oid", "WHERE f.oid=r.oid AND f.fill<>'T0000000000560'"),
+        ("'V-'||id AS id,fill AS source", "'V-'||id AS id,'missing' AS source"),
+        ("UNION SELECT trade_id,entity_id,journal_id,fill FROM performed", "UNION SELECT trade_id,entity_id,journal_id,'unknown' FROM performed"),
+    ]:
+        probe("internal/gen/db", "ops_trace.sql.go", before, after, "TestOpsTraceLarge")
+
+
 if __name__ == "__main__":
+    trace_delivery()
     simultaneous_rules()
     funding_races()
     open_probes()
