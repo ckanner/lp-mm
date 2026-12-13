@@ -11,9 +11,9 @@ import check_ops_acceptance as audit
 CASES = {
     "OB01": ("TestOpsAcceptanceCapitalOutReplay", "TestOpsAcceptanceMovementPreview"),
     "OB02": ("TestOpsAcceptanceTwoSides",),
-    "OB03": ("TestOpsAcceptanceMissingPayee",),
-    "OB04": ("TestOpsAcceptanceChainHash",),
-    "OB05": ("TestOpsAcceptanceTransferReversal",),
+    "OB03": ("TestOpsAcceptanceMissingPayee", "TestRegistryPayments", "TestRegistryRejectLatePayments"),
+    "OB04": ("TestOpsAcceptanceChainHash", "TestOpsAcceptanceConcurrentChainImport"),
+    "OB05": ("TestOpsAcceptanceTransferReversal", "TestOpsAcceptanceConcurrentTransferReversal"),
     "OB06": ("TestOpsAcceptanceNoTradeReversals",),
     "OB07": ("TestRegistryLifecycle", "TestRegistryVenueRacesAndRollback"),
     "OB08": (audit.TEST, "TestOpsAcceptancePartialFinance"),

@@ -55,6 +55,15 @@ class OpsScenarios(unittest.TestCase):
         for number, name in [(1,"CapitalOutReplay"), (3,"MissingPayee"), (4,"ChainHash"), (5,"TransferReversal")]:
             self.assertIn("TestOpsAcceptance" + name, suite.CASES["OB%02d" % number])
 
+    def test_competing_writes_belong_to_their_business_cases(self):
+        for case, required in {
+            "OB03": {"TestRegistryPayments", "TestRegistryRejectLatePayments"},
+            "OB04": {"TestOpsAcceptanceConcurrentChainImport"},
+            "OB05": {"TestOpsAcceptanceConcurrentTransferReversal"},
+        }.items():
+            with self.subTest(case=case):
+                self.assertTrue(required.issubset(suite.CASES[case]))
+
     def test_missing_or_mixed_evidence(self):
         check = lambda records: suite.scenarios(lines(records), self.revision)
         self.assertRegex(check(self.events), r"^[a-f0-9]{64}$")

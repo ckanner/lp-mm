@@ -12,13 +12,16 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,7 +200,73 @@ func connectedProtected(t *testing.T, d *database, k *registry.Protector) *postg
 	return postgres.NewProtected(pool, k)
 }
 
-func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault *password.Vault, store *postgres.Store, app postgres.Desk) string {
+// OB13: the only venue endpoint is a disposable, read-only loopback probe.
+// Drop the second connection before sending headers. The monitor must observe
+// the resulting EOF, not a scripted HTTP error or a synthetic console reply.
+func connectedHealth(t *testing.T, store *postgres.Store) func() {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	requireOK(t, err)
+	var probes atomic.Int32
+	venue := &http.Server{ReadHeaderTimeout: 2 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/healthz" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if probes.Add(1) == 2 {
+			panic(http.ErrAbortHandler)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	done := make(chan error, 1)
+	go func() { done <- venue.Serve(ln) }()
+	t.Cleanup(func() {
+		if err := venue.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+		if probes.Load() != 3 {
+			t.Error("expected exactly three venue probes")
+		}
+	})
+	client := &http.Client{
+		Timeout:       2 * time.Second,
+		Transport:     &http.Transport{DisableKeepAlives: true}, // no proxy or retry on a reused connection
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/healthz", nil)
+	requireOK(t, err)
+	sample := func() {
+		if probes.Load() >= 3 {
+			return
+		}
+		resp, err := client.Do(req.Clone(t.Context()))
+		state := "ONLINE"
+		switch {
+		case errors.Is(err, io.EOF):
+			state = "DISCONNECTED"
+		case err != nil:
+			t.Error(err)
+			return
+		default:
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Error("unexpected venue probe status")
+				return
+			}
+		}
+		at := time.Now().UTC()
+		if !store.ObserveSystem("issuer", "binance-trade", ops.Signal{State: state, At: at, Until: at.Add(3 * time.Minute)}) {
+			t.Error("health observation rejected")
+		}
+	}
+	sample()
+	return sample
+}
+
+func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault *password.Vault, store *postgres.Store, app postgres.Desk, afterHealth ...func()) string {
 	t.Helper()
 	ln, e := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})
 	requireOK(t, e)
@@ -214,7 +283,18 @@ func connectedServer(t *testing.T, site id.Surface, cert tls.Certificate, vault 
 	if site == id.Platform {
 		requireOK(t, (httpapi.Trading{Browser: b, Run: app.Run}).Bind(h))
 	} else {
-		requireOK(t, (httpapi.OpsConsole{Browser: b, Run: store.RunOperations}).Bind(h))
+		run := func(ctx context.Context, r id.Request, rules id.Rules, ticket authn.Ticket, in ops.Request) (any, error) {
+			out, err := store.RunOperations(ctx, r, rules, ticket, in)
+			// Advance only after an authorized read has committed. The browser
+			// receives the untouched snapshot while the next signal is ready.
+			if err == nil && in.Query.Resource == "health" {
+				for _, sample := range afterHealth {
+					sample()
+				}
+			}
+			return out, err
+		}
+		requireOK(t, (httpapi.OpsConsole{Browser: b, Run: run}).Bind(h))
 	}
 	done := make(chan error, 1)
 	go func() { done <- h.Run() }()
@@ -373,7 +453,7 @@ func TestConnectedDesk(t *testing.T) {
 	hlog.SetOutput(io.Discard)
 	t.Cleanup(func() { hlog.SetOutput(os.Stderr) })
 	platformURL := connectedServer(t, id.Platform, cert, vault, trading, app)
-	opsURL := connectedServer(t, id.Operations, cert, vault, ops, postgres.Desk{})
+	opsURL := connectedServer(t, id.Operations, cert, vault, ops, postgres.Desk{}, connectedHealth(t, ops))
 	connectedJourney(t, dir, platformURL, opsURL, "journey.spec.ts", "", 5)
 	expect(t, d.a, `(SELECT count(*) FROM customer_trades)=1
  AND (SELECT count(*) FROM order_receipts)=1
@@ -388,6 +468,13 @@ func TestConnectedDesk(t *testing.T) {
  AND EXISTS(SELECT FROM registry_recipients WHERE id='sample-self' AND owner_kind='OWN' AND active)
  AND EXISTS(SELECT FROM ledger_accounts WHERE entity_id='issuer' AND category='FEE' AND subaccount='maker' AND currency='USD')
  AND NOT EXISTS(SELECT FROM venue_orders)
+ AND (SELECT count(*)=4 AND count(DISTINCT request_id)=4
+       AND count(*) FILTER (WHERE principal='finance')=3
+       AND count(*) FILTER (WHERE principal='observer')=1
+       AND bool_and(valid AND outcomes=ARRAY['ADMITTED','OK']::text[])
+      FROM (SELECT request_id,principal,bool_and(site='ops' AND entity_id='issuer' AND request_id<>'') AS valid,
+                   array_agg(outcome ORDER BY id) AS outcomes
+            FROM access_events WHERE resource='health' GROUP BY request_id,principal) visits)
  AND (SELECT count(*) FROM execution_controls WHERE halted)=1
  AND (SELECT enabled AND revision=2 FROM access_users WHERE principal='assistant1')
  AND (SELECT count(*)=1 FROM ops_commands WHERE action='STAFF_ADMIN')

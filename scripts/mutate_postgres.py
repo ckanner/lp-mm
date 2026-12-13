@@ -155,7 +155,24 @@ def open_probes():
         probe("internal/gen/db", "recovery.sql.go", "q.entity_id=$1 AND NOT q.closed", predicate, "TestHasOpenProbes")
 
 
+def funding_races():
+    pg = "internal/adapters/postgres"
+    db = "internal/gen/db"
+    chain = "TestOpsAcceptanceConcurrentChainImport"
+    reverse = "TestOpsAcceptanceConcurrentTransferReversal"
+    probe(db, "registry.sql.go", "SELECT entity_id FROM registry_guards WHERE entity_id=$1 FOR SHARE",
+          "SELECT entity_id FROM registry_guards WHERE entity_id=$1", "TestRegistryRejectLatePayments")
+    probe(db, "ops_movements.sql.go", "AND proof=$2 AND body=$3 AND physical_key=$4",
+          "AND length($2::text)>0 AND $3::jsonb IS NOT NULL AND physical_key=$4", chain)
+    probe(pg, "movements.go", "Replay: prior", "Replay: false", chain)
+    probe(pg, "movements.go", "if row.Used {", "if false {", chain)
+    probe(db, "ops_movements.sql.go", "SELECT party FROM ops_movements WHERE entity_id=$1 AND journal_id=$2 FOR UPDATE",
+          "SELECT party FROM ops_movements WHERE entity_id=$1 AND journal_id=$2", reverse)
+    probe(pg, "movements_reverse.go", "case row.Reversed:", "case false:", reverse)
+
+
 if __name__ == "__main__":
+    funding_races()
     open_probes()
     currency_net_checks()
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
