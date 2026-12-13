@@ -10404,8 +10404,77 @@
         "x-required-grant": "OPS_CONTEXT + STAFF_ADMIN + STAFF_READ + 法人全范围"
       }
     },
+    "/ops/v1/traces": {
+      "get": {
+        "description": "运营身份须有 RISK_READ、OPS_ALL_PARTIES 和 OPS_ALL_ACCOUNTS，范围限当前法人。外单、成交及其凭证需 EXTERNAL_READ。分录及收付款凭证需 CASH_READ，其中外单分录还需 EXTERNAL_READ。对账批次需 RECON_READ。反查与续页均按当前权限核验，未授权的明细不可用作检索依据。",
+        "operationId": "readTraceByReference",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "description": "完整业务编号。保留大小写和分隔符，作为单个查询参数传送。续页沿用同一编号。",
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "只接受同一成交链上一页的游标。续页冲突后按原编号从首页重读。",
+              "maxLength": 80,
+              "pattern": "^(T\\.F1\\.[1-9][0-9]{0,9}\\.[0-9a-f]{64})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trace"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "按完整关联编号查成交链",
+        "x-required-grant": "RISK_READ"
+      }
+    },
     "/ops/v1/traces/{id}": {
       "get": {
+        "description": "运营身份须有 RISK_READ、OPS_ALL_PARTIES 和 OPS_ALL_ACCOUNTS，范围限当前法人。外单、成交及其凭证需 EXTERNAL_READ。分录及收付款凭证需 CASH_READ，其中外单分录还需 EXTERNAL_READ。对账批次需 RECON_READ。反查与续页均按当前权限核验，未授权的明细不可用作检索依据。",
         "operationId": "readTrace",
         "parameters": [
           {

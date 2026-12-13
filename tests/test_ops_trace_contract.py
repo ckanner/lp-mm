@@ -56,3 +56,28 @@ class TraceContract(unittest.TestCase):
         for key in page:
             with self.subTest(missing=key), self.assertRaises(ValueError):
                 self.validate(dict(self.sample, page={k: v for k, v in page.items() if k != key}))
+
+    def test_trade_reference_is_one_required_parameter(self):
+        paths = self.spec["paths"]
+        old, new = (paths["/ops/v1/traces" + suffix]["get"] for suffix in ("/{id}", ""))
+        self.assertEqual(old["operationId"], "readTrace")
+        self.assertEqual(new["operationId"], "readTraceByReference")
+        self.assertEqual(new["x-required-grant"], "RISK_READ")
+        self.assertEqual(new["responses"], old["responses"])
+        self.assertEqual(new["description"], old["description"])
+        for grant in ("RISK_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS",
+                      "EXTERNAL_READ", "CASH_READ", "RECON_READ"):
+            self.assertIn(grant, new["description"])
+        self.assertEqual([p["name"] for p in old["parameters"]], ["id", "cursor"])
+        ref, cursor = new["parameters"]
+        self.assertEqual((ref["name"], ref["in"], ref["required"]), ("reference", "query", True))
+        self.assertEqual(cursor, old["parameters"][-1])
+        limit = "A." + "q"*122 + "/b:9"
+        self.assertEqual(len(limit), 128)
+        for good in ["Q1", "A.b:1/2", "a_--.", limit]:
+            ops.validate(self.models, good, ref["schema"], "reference")
+        for bad in ["", ":a", "a#b", "a?b", "a%2Fb", "a&ref=b", "A\n", "原单", limit+"0"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ops.validate(self.models, bad, ref["schema"], "reference")
+        with self.assertRaises(ValueError):
+            ops.validate(self.models, limit, old["parameters"][0]["schema"], "id")

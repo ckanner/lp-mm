@@ -104,7 +104,7 @@ func TestOpsListener(t *testing.T) {
 	for _, route := range consoleRoutes {
 		path := strings.ReplaceAll(route.path, ":id", "B-301")
 		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
-		for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"tab!", "tab=balances"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}} {
+		for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"tab!", "tab=balances"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}, {"reference!", "reference=trade.7%3Aside%2Fpart"}} {
 			if strings.Contains(route.parameters, pair[0]) {
 				path += "?" + pair[1]
 			}
@@ -169,6 +169,17 @@ func TestOpsListener(t *testing.T) {
 	for _, bad := range []string{"limit=1", "cursor=", "cursor=a&cursor=b", "cursor=x&scope=other"} {
 		call("GET", "/ops/v1/traces/O1?"+bad, "", 400)
 	}
+	const byReference = "/ops/v1/traces?reference="
+	value := "a.1%3Af%2FQ" + strings.Repeat("z", 121)
+	call("GET", byReference+value+"&cursor="+token, "", 200)
+	if in.Query != (ops.Query{Resource: "traces", ID: "a.1:f/Q" + strings.Repeat("z", 121), Cursor: token}) {
+		t.Fatal("extended reference was not forwarded verbatim")
+	}
+	for _, bad := range []string{"", value + "x", "%2Funknown", "hello+world", "two%26parts", "bad%252Fquoting", "a%00b", "%23tag", "X&reference=Y", "X&limit=1", "X&cursor=a&cursor=b", "X&entity=other"} {
+		call("GET", byReference+bad, "", 400)
+	}
+	call("GET", "/ops/v1/traces?cursor="+token, "", 400)
+	call("GET", "/ops/v1/traces/O1?reference=other", "", 400)
 	const historyPath = "/ops/v1/rule-history?"
 	call("GET", historyPath+"operationId=action&actor=lead&resourceId=field", "", 200)
 	if in.Query != (ops.Query{Resource: "rule-history", ID: "action", Actor: "lead", ResourceID: "field"}) || in.Command != nil {

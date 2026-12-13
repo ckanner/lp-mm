@@ -26,7 +26,7 @@ import (
 
 // Exercise a managed customer trade so the hedge links to the customer's
 // exact risk revision. A standalone hedge position cannot prove this join.
-func largeTraceFixture(t *testing.T) (*database, *obTLS, orders.Receipt, string) {
+func largeTraceFixture(t *testing.T, firstSuffix string) (*database, *obTLS, orders.Receipt, string) {
 	t.Helper()
 	b := boardSetup(t)
 	d, ctx := b.database, t.Context()
@@ -75,6 +75,9 @@ func largeTraceFixture(t *testing.T) (*database, *obTLS, orders.Receipt, string)
 	report.Fills = make([]venue.Fill, 560)
 	for i := range report.Fills {
 		fill.TradeID = fmt.Sprintf("T%013d", len(report.Fills)-i)
+		if i == len(report.Fills)-1 {
+			fill.TradeID += firstSuffix
+		}
 		report.Fills[i] = fill
 	}
 	external := externalID(t, d)
@@ -94,7 +97,7 @@ func largeTraceFixture(t *testing.T) (*database, *obTLS, orders.Receipt, string)
 	client.client.Timeout = 45 * time.Second
 	receipt := reviewHTTP(t, client, path, &command, "")
 	client.client.Timeout = ordinary
-	booked := reviewArchive(t, client, receipt, command.OperationID, false)
+	booked := reviewArchiveWithFirst(t, client, receipt, command.OperationID, false, "T0000000000001"+firstSuffix)
 	if booked.Confirmed != "0.0056" || booked.Held != "0.1944" || booked.Released != "0" {
 		t.Fatal("unexpected total or residual hold")
 	}
@@ -218,7 +221,7 @@ func traceCursorConflict(t *testing.T, d *database, client *obTLS, ref, cursor s
 }
 
 func TestOpsTraceLarge(t *testing.T) {
-	d, client, order, external := largeTraceFixture(t)
+	d, client, order, external := largeTraceFixture(t, "")
 	// No manual ANALYZE. The first read must work immediately after booking.
 	start := time.Now()
 	tr, peak := largeTracePage(t, client, order, order.OrderID, "", 0)

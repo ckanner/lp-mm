@@ -87,19 +87,26 @@ export interface QueryGateway {
 }
 export const utc = (value: string) => value.replace("T", " ").replace("Z", " UTC");
 export const validReference = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
+// Trace searches also accept an external fill key. Operation IDs and other
+// inputs keep their shorter grammar, even when a reference contains a slash.
+export const validTraceReference = (value: string) =>
+  /^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$/.test(value);
+export function hasTraceDetail(report: TraceReport, reference: string) {
+  return (
+    report.evidence.some((item) => item.id === reference) ||
+    report.entries.some((row) => row.id === reference) ||
+    report.legs.some((leg) =>
+      leg.external.some((order) => order.fills.some((fill) => fill.fillId === reference)),
+    )
+  );
+}
 export function contains(report: TraceReport, reference: string) {
   return (
     [report.orderId, report.quoteId, report.obligationId, report.batch?.id].includes(reference) ||
-    report.evidence.some((item) => item.id === reference) ||
-    report.entries.some((row) => row.id === reference) ||
     report.legs.some(
-      (leg) =>
-        leg.id === reference ||
-        leg.external.some(
-          (order) =>
-            order.id === reference || order.fills.some((fill) => fill.fillId === reference),
-        ),
-    )
+      (leg) => leg.id === reference || leg.external.some((order) => order.id === reference),
+    ) ||
+    hasTraceDetail(report, reference)
   );
 }
 

@@ -590,6 +590,9 @@ def routes():
         require((bool(body), bool(kind)) == (writing, not writing), "route has multiple targets")
         title, grant = WRITE[body] if writing else READ[response]
         op_id = ("submit" + body) if writing else ("read" + response)
+        if kind == "traces" and target == "/ops/v1/traces":
+            op_id = "readTraceByReference"
+            title = "按完整关联编号查成交链"
         known.add(op_id)
         parameters = []
         for name in re.findall(r":(\w+)", path):
@@ -614,6 +617,9 @@ def routes():
                 prop = {"type": "string", "minLength": 1, "maxLength": 512}
             elif name == "findingId":
                 prop = {"type": "string", "pattern": "^D-[1-9][0-9]*-[1-9][0-9]*$"}
+            elif name == "reference" and kind == "traces":
+                prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$", "maxLength": 128,
+                        "description": "完整业务编号。保留大小写和分隔符，作为单个查询参数传送。续页沿用同一编号。"}
             elif name in ("ledgerKey", "reference", "venue"):
                 prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
             elif name == "asset":
@@ -649,13 +655,20 @@ def routes():
         replies.update({status: {"$ref": "#/components/responses/Problem" + status} for status in ERRORS})
         op = {"operationId": op_id, "summary": title, "x-required-grant": grant,
               "parameters": parameters, "responses": replies}
+        if kind == "traces":
+            op["description"] = (
+                "运营身份须有 RISK_READ、OPS_ALL_PARTIES 和 OPS_ALL_ACCOUNTS，范围限当前法人。"
+                "外单、成交及其凭证需 EXTERNAL_READ。分录及收付款凭证需 CASH_READ，"
+                "其中外单分录还需 EXTERNAL_READ。对账批次需 RECON_READ。"
+                "反查与续页均按当前权限核验，未授权的明细不可用作检索依据。"
+            )
         if writing:
             parameters.append({"name": "Origin", "in": "header", "required": True, "schema": {"type": "string", "format": "uri"}})
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(body)}}}
         if body == "CashEvent":
             op["deprecated"] = True
         actions[method.lower()] = op
-    expected = {"read" + x for x in READ} | {"submit" + x for x in WRITE}
+    expected = {"read" + x for x in READ} | {"submit" + x for x in WRITE} | {"readTraceByReference"}
     require(known == expected and sum(map(len, paths.values())) == len(expected), "missing or duplicated operation")
     return paths
 
@@ -778,7 +791,8 @@ def main():
     if args.write:
         TARGET.write_text(raw)
     require(TARGET.read_text() == raw, "Regenerate with python3 scripts/operations.py --write")
-    print(f"Operations contract | {len(READ)+len(WRITE)} routes | {len(models)} schemas | {len(examples)} browser examples")
+    count = sum(map(len, spec["paths"].values()))
+    print(f"Operations contract | {count} routes | {len(models)} schemas | {len(examples)} browser examples")
 
 
 if __name__ == "__main__":

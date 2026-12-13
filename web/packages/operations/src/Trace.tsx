@@ -1,15 +1,16 @@
 import { grouped } from "@lpmm/ui/Amount";
 import { businessTime, useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useId, useMemo, useRef, useState } from "react";
 import type { PanelContext } from "./Console";
 import {
   contains,
+  hasTraceDetail,
   type Leg,
   type QueryGateway,
   type TraceReport,
   useSnapshot,
-  validReference,
+  validTraceReference,
 } from "./queries";
 import "./queries.css";
 
@@ -28,16 +29,16 @@ type Props = {
   links?: (report: TraceReport) => ReactNode;
 };
 export function Trace({ gateway, initial, visit, ...options }: Props) {
+  const help = useId();
   const [reference, setReference] = useState(initial);
   const [field, setField] = useState(initial);
-  const query = field.trim();
-  const invalid = !validReference(query);
+  const invalid = !validTraceReference(field);
   return (
     <section className="ops-trace" aria-label="订单穿透">
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!invalid) setReference(query);
+          if (!invalid) setReference(field);
         }}
       >
         <label>
@@ -45,6 +46,7 @@ export function Trace({ gateway, initial, visit, ...options }: Props) {
           <input
             type="search"
             aria-invalid={!!field && invalid}
+            aria-describedby={help}
             value={field}
             onChange={(event) => {
               setField(event.target.value);
@@ -55,13 +57,12 @@ export function Trace({ gateway, initial, visit, ...options }: Props) {
         <button className="ops-primary" type="submit" disabled={invalid}>
           查询链路
         </button>
-        {field && invalid && (
-          <p className="ops-hint" role="status">
-            请核对编号，最多 64 个字符。
-          </p>
-        )}
+        <p id={help} className={field && invalid ? "ops-hint" : "ops-muted"}>
+          也可按分录编号查询。最多 128 个字符，首位须为英文字母或数字，其余还可用 _ . / :
+          -，不含空格。
+        </p>
       </form>
-      {reference ? (
+      {reference && !invalid ? (
         <Projection
           key={reference}
           reference={reference}
@@ -110,22 +111,45 @@ function Projection({
               仅供历史核对，操作前请刷新。
             </p>
           )}
-          <Order report={snapshot} visit={visit} />
+          <Order report={snapshot} visit={visit} reference={reference} />
           {links?.(snapshot)}
         </>
       )}
     </>
   );
 }
-function Order({ report, visit }: { report: TraceReport; visit: PanelContext["visit"] }) {
+function Order({
+  report,
+  visit,
+  reference,
+}: {
+  report: TraceReport;
+  visit: PanelContext["visit"];
+  reference: string;
+}) {
   const { at } = useBusinessTime();
   const [base, counter] = report.pair.split("/");
+  const journey = useRef<HTMLDivElement>(null);
+  const match = useMemo(() => hasTraceDetail(report, reference), [report, reference]);
+  const identify = (id: string) =>
+    id === reference ? <mark className="ops-match">{id}</mark> : id;
   return (
     <>
       <p className="ops-source">
         最后可信时点　{at(report.asOf)}　·　修订 {report.revision}
       </p>
-      <div className="ops-journey">
+      {match && (
+        <button
+          type="button"
+          className="ops-secondary"
+          onClick={() =>
+            journey.current?.querySelector(".ops-match")?.scrollIntoView({ block: "center" })
+          }
+        >
+          定位首个匹配项
+        </button>
+      )}
+      <div className="ops-journey" ref={journey}>
         <div className="ops-detail">
           <div className="ops-heading">
             <h2>客户订单　{report.orderId}</h2>
@@ -149,7 +173,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
             ]}
           />
           {report.legs.map((leg) => (
-            <LegView key={leg.id} leg={leg} />
+            <LegView key={leg.id} leg={leg} identify={identify} />
           ))}
           <button type="button" className="ops-secondary" onClick={() => visit("risk")}>
             返回敞口
@@ -162,7 +186,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
             <details key={entry.id} className="ops-journal">
               <summary>
                 <span>
-                  {entry.id}　·　{entry.source}
+                  {identify(entry.id)}　·　{entry.source}
                 </span>
                 <strong>
                   {grouped(entry.amount)} {entry.asset}
@@ -182,7 +206,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
           {report.evidence.map((item) => (
             <p className="ops-evidence" key={item.id}>
               <span>
-                {item.id}　·　{item.source}
+                {identify(item.id)}　·　{item.source}
               </span>
               <b>
                 {grouped(item.amount)} {item.asset}
@@ -195,7 +219,7 @@ function Order({ report, visit }: { report: TraceReport; visit: PanelContext["vi
     </>
   );
 }
-function LegView({ leg }: { leg: Leg }) {
+function LegView({ leg, identify }: { leg: Leg; identify: (id: string) => ReactNode }) {
   const { at } = useBusinessTime();
   const [base, counter] = leg.pair.split("/");
   return (
@@ -235,7 +259,7 @@ function LegView({ leg }: { leg: Leg }) {
             />
             {order.fills.map((fill) => (
               <p key={fill.fillId} className="ops-fill">
-                <strong>{fill.fillId}</strong>　{grouped(fill.quantity)} {base}　×　
+                <strong>{identify(fill.fillId)}</strong>　{grouped(fill.quantity)} {base}　×　
                 {grouped(fill.price)} {counter}
                 <br />
                 {at(fill.at)}

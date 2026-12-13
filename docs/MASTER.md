@@ -449,7 +449,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T36 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T36-T65.md | [PR 20](https://github.com/ckanner/lp-mm/pull/20) 已核 Bitstamp 本地 V01～12，仍缺 C1、T43 隔离和真实认证 |
 | T37 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T37.md | [PR 22](https://github.com/ckanner/lp-mm/pull/22) 修复均价误拒，真实回环 12 项及重发复核。待客户 C2 和现场认证 |
 | T38 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T38-contention.md | [双人同版竞争](./delivery/T38-contention.md) 两个有权会话仅一次生效，复核提交前不可见、败者重读、双方审计。另见[审批与恢复](./delivery/T43-materials.md)，待甲方角色回签。 |
-| T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T39-trace-pages.md | [大单穿透](./delivery/T39-trace-pages.md)按原号核对 560 笔成交、1,122 对分录和 560 份凭证。[逐币净额](./delivery/T39-currency-net.md)已复算，待正式科目和试用。 |
+| T39 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T39-references.md | [整号查回](./delivery/T39-references.md)保留 128 位成交号和分隔符。[大单穿透](./delivery/T39-trace-pages.md)核对 560 笔成交、1,122 对分录和 560 份凭证，待正式科目和试用。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T20-cut.md | [分层对账](./delivery/T20-cut.md) 已从运营只读会话核对四个来源游标与跨日修订，原批不变。[双人冲正](./delivery/BG15-contention.md)已核，待原件。 |
 | T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BNF-04.md | [外单确认](./delivery/BNF-04.md)按原号核对账户、方向、新增和分币费用。已复测多页冲突与只读查账。待真实场所记录、费率和权限。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-ci.md | [本机 G1](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。[CI 重跑](./delivery/T42-ci.md)保留原失败。缺同版复估、币安测试网 13 项及签署原件。 |
