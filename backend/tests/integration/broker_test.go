@@ -165,6 +165,10 @@ func (b *brokerTrial) connect(seq int) {
 	requireOK(t, link.Read(t.Context()))
 }
 func (b *brokerTrial) expect(kind string, want map[string]string) {
+	b.t.Helper()
+	b.expectTerms(kind, want, "1000", "EUR")
+}
+func (b *brokerTrial) expectTerms(kind string, want map[string]string, quantity, currency string) {
 	t := b.t
 	t.Helper()
 	requireOK(t, b.peer.SetReadDeadline(time.Now().Add(time.Second)))
@@ -196,7 +200,7 @@ func (b *brokerTrial) expect(kind string, want map[string]string) {
 		want["1"], want["55"], want["460"], want["11"], want["54"] = b.a.Alias, b.a.Pair, "4", b.r.Intent.ClientID(), b.side
 	}
 	if kind == "D" {
-		want["38"], want["44"], want["15"], want["40"], want["59"] = "1000", b.price, "EUR", "2", "3"
+		want["38"], want["44"], want["15"], want["40"], want["59"] = quantity, b.price, currency, "2", "3"
 	}
 	fields := map[string]string{}
 	for _, field := range strings.Split(string(buf[:n-1]), "\x01") {
