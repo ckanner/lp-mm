@@ -218,6 +218,27 @@ const flows = new Map<string, readonly Flow[]>([
     ],
   ],
   [
+    "customer.spec.ts",
+    [
+      {
+        label: "客户连续成交与会话恢复",
+        steps: [
+          login,
+          "同档连击、回车与自定量交叉只发一个意图",
+          "同号并发只成交一次，旧价拒绝保留余量",
+          "主动再选同报价，第二笔按累计档重新定价",
+          "超量拒绝，耗尽后不可再成交",
+          "等锁到期拒单，成功原号过期后回放",
+          "成交已提交而会话过期，保留待查原号",
+          "换人后原单隔离，新单在授权前过期",
+          "原客户重新登录只按原号找回成交",
+          "前台恢复核实会话，过期报价禁提交",
+          logout,
+        ],
+      },
+    ],
+  ],
+  [
     "review.spec.ts",
     [{ label: "外单核查", steps: [login, "独立凭据核对外单，未成交部分仍在途", logout] }],
   ],
@@ -308,7 +329,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:dealer|platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:customer|dealer|platform|browser|operations|fixture|review|exposure|materials|policy|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.

@@ -81,6 +81,6 @@ sh scripts/with_pg19.sh sh scripts/check_connected.sh
 python3 -B scripts/ci_connected_summary.py
 ```
 
-当时的[联验检查](../../scripts/check_connected.sh)要求三个 Go 用例各自成功，五类身份、触发对冲、核查外单和外汇对账共八条路径均运行。后续[两客户联验](./W01-W05.md)另加一库四条，当前共四库十二条。浏览器[报告器](../../web/test/connected/reporter.ts)核对六步的顺序、文件、名称、失败及跳过。[公开摘要](../../scripts/ci_connected_summary.py)另查来源、顺序关系、角色唯一性和包级结果，只导出固定计数与 `releaseApproved=false`。遗漏外汇对账、挪用另一文件记录或未注销均失败。这个数字不能代替甲方签收或场所账单。
+当时的[联验检查](../../scripts/check_connected.sh)要求三个 Go 用例各自成功，五类身份、触发对冲、核查外单和外汇对账共八条路径均运行。后续[两客户联验](./W01-W05.md)另加一库四条，[客户连续成交](./W03-W09.md)再加一库一条，当前共五库十三条。浏览器[报告器](../../web/test/connected/reporter.ts)核对六步的顺序、文件、名称、失败及跳过。[公开摘要](../../scripts/ci_connected_summary.py)另查来源、顺序关系、角色唯一性和包级结果，只导出固定计数与 `releaseApproved=false`。遗漏外汇对账、挪用另一文件记录或未注销均失败。这个数字不能代替甲方签收或场所账单。
 
 本轮在本机先单跑外汇对账，再随机排序运行全部三项。八条均通过，整包用时 196.450 秒。另有 11 项 PG19 顶层竞态回归覆盖现货与外汇原号、同机构多账户、拼单、部分成交、回报复核、风险与流水。运行耗时仅用于排查联验超时，不能当成报价或交易时延。

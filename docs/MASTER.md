@@ -422,7 +422,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T09 | 已复核 | 待评审 | Codex 后端 | docs/delivery/L01-L06.md | [外币联验](./delivery/L01-L06.md)L01～03、L06 核对报价与结算金额。[分档定价](./delivery/T09-T13-T35.md)含选优反转、两侧预算穷举，通过 [PR #11](https://github.com/ckanner/lp-mm/pull/11)。B2、B13 待签 |
 | T10 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W08-W10.md | [双腿估值与改价](./delivery/W08-W10.md)先验必需腿，保留已用档后的当时原价。[报价和派生](./delivery/T10-T25.md)仍复核额度、偏离和来源。待 B3 |
 | T11 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S01-S05.md | [授信与交收](./delivery/S01-S05.md)临近线 79 加 1 通过，硬限独立拒绝。[双币争额](./delivery/S04-S07.md)仅一笔成交，切至预存并跨日仍占 15 USD。[锁后日切](./delivery/T11-T59.md)见 [PR #10](https://github.com/ckanner/lp-mm/pull/10) |
-| T12 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S04-S07.md | [两张独立报价](./delivery/S04-S07.md)核对原号重放与拒单无残留。[PR #16](https://github.com/ckanner/lp-mm/pull/16) 含[收市和库存边界](./delivery/T10-T25.md)。待 A5 |
+| T12 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W03-W09.md | [客户连续成交](./delivery/W03-W09.md)实际等锁至到期拒绝，成功原号过期仍可重放。[两张独立报价](./delivery/S04-S07.md)核对原号重放与拒单无残留。[PR #16](https://github.com/ckanner/lp-mm/pull/16) 含[收市和库存边界](./delivery/T10-T25.md)。待 A5 |
 | T13 | 已复核 | 待评审 | Codex 后端 | docs/delivery/L01-L06.md | [外币联验](./delivery/L01-L06.md)逐笔反查现货与外汇成交，独立余仓不挂原单。[迟到全成](./delivery/T20-late.md)逐笔核对额度与分录。[双腿与锚定尾差](./delivery/L04-L08.md)核对现金、均价与占用。[原规则](./delivery/T09-T13-T35.md)及[交收撤余](./delivery/T13-T60.md)保留。待正式原件 |
 | T14 | 已复核 | 待评审 | Codex 后端 | docs/delivery/P01-P09.md | [风险联验](./delivery/P01-P09.md)核对双向成交抵消与零写出。[净仓与损益](./delivery/T14-T16.md)含翻向和重建。[迟到成交](./delivery/T61-lots.md)按原开仓时间抵消，旧库需先核批次。B9 待签 |
 | T15 | 已复核 | 待评审 | Codex 后端 | docs/delivery/P01-P09.md | [风险联验](./delivery/P01-P09.md)单项 10 降至 5 复报，跨标的争额和重估拒绝旧单。[美元双向到线](./delivery/L07.md)复核增险旧报价和阈值变更。[止损](./delivery/T14-T16.md)与[乱序减仓](./delivery/T61-lots.md)另验。待 B12 |
@@ -440,8 +440,8 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T27 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W01-W05.md | [双客户联验](./delivery/W01-W05.md)两名客户独立询价，跨户查单、提交和下载均拒绝。[五角色与资源矩阵](./delivery/T26-T28.md)复核错站点、撤权、锁内到期。修复无交易账户运营用户被前端误拒 |
 | T28 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W08-W10.md | [拒绝与手工价](./delivery/W08-W10.md)按授权分页，长数字备注隐藏。[限额和审计](./delivery/T26-T28.md)另验只追加和构建边界。告警与交接待 C3、D4 |
 | T29 | 已复核 | 待评审 | Codex 前端 | docs/delivery/T58.md | [双入口](./delivery/T58.md)通过 [PR #7](https://github.com/ckanner/lp-mm/pull/7) 复核。键盘、六种宽度、金额、角色样例与分包检查通过 |
-| T30 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/W01-W05.md | [双客户联验](./delivery/W01-W05.md)实测代客成交后由本人查原单，改价不改下次普通报价。[询价请求号](./delivery/W08-W10.md)仅限新询价三类公开拒绝。保留[五角色联调和原号查证](./delivery/T30-T63.md)。待 A5、B7、B13 |
-| T31 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/W01-W05.md | [双客户联验](./delivery/W01-W05.md)本人按号回查，详情与十列确认单逐项一致。[PR #23](./delivery/T30-T63.md) 修复历史精度收紧后的查证与翻页。确认单下载和越权拒绝通过，待 B7 |
+| T30 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/W03-W09.md | [客户连续成交](./delivery/W03-W09.md)三次交叉点击只产生一次意图，同号并发和主动再选分验。[双客户联验](./delivery/W01-W05.md)实测代客成交后由本人查原单，改价不改下次普通报价。[询价请求号](./delivery/W08-W10.md)仅限新询价三类公开拒绝。保留[五角色联调和原号查证](./delivery/T30-T63.md)。待 A5、B7、B13 |
+| T31 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/W03-W09.md | [客户连续成交](./delivery/W03-W09.md)同一浏览器换人分清 403 与 404，原客户查回完整回执。[双客户联验](./delivery/W01-W05.md)本人按号回查，详情与十列确认单逐项一致。[PR #23](./delivery/T30-T63.md) 修复历史精度收紧后的查证与翻页。确认单下载和越权拒绝通过，待 B7 |
 | T32 | 已复核 | 待评审 | Codex 全栈 | docs/delivery/W01-W05.md | [双客户联验](./delivery/W01-W05.md)同笔代客改价成交、迟到回执、改价人和四行分录。[按改价人追原档](./delivery/W08-W10.md)保留早期分验。保留[停发](./delivery/L07.md)、[外汇在途](./delivery/T32-FX-risk.md)、[迟到翻向](./delivery/T32-risk-time.md)和[逐币](./delivery/T39-currency-net.md)。待试用 |
 | T33 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T08-T33.md | [现货十二项](./delivery/T08-T33.md)在进程内及本地 TCP 分别复核。已合入 [PR #9](https://github.com/ckanner/lp-mm/pull/9) |
 | T34 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T34-T64.md | [币安回环](./delivery/T34-T64.md) 交易规则、佣金与账户过滤已交叉校验，买卖分别验算可用资产。未接通 C1 测试网，未用真实资金。 |

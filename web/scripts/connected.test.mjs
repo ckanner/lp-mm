@@ -18,6 +18,7 @@ const groups = {
   ],
   "dealer.spec.ts": [["代客改价"], ["客户回看"], ["改价审计"], ["客户隔离"]],
   "exposure.spec.ts": [["触发对冲"]],
+  "customer.spec.ts": [["客户连续成交与会话恢复"]],
   "review.spec.ts": [["外单核查"]],
 };
 function suite(file) {
@@ -136,5 +137,5 @@ test("分库联验不采信顶层绿灯，逐条核对来源、顺序与每一�
       }
     }
   }
-  assert.equal(cases, 57);
+  assert.equal(cases, 68);
 });
