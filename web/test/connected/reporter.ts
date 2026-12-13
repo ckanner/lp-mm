@@ -65,6 +65,9 @@ const required = {
     "网页确认部分成交并保留未决余量",
     "原号重放不重复成交并核实审计",
     logout,
+    login,
+    "只读按核查申请查新增成交并反查原申请",
+    logout,
   ],
   policy: [
     login,
