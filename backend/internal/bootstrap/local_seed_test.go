@@ -28,6 +28,7 @@ var errStep = errors.New("injected local failure")
 
 type seedTrace struct {
 	venueFacts
+	localReconFacts
 	t         *testing.T
 	failAt    int
 	order     []string

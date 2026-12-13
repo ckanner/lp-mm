@@ -11,6 +11,7 @@ import type {
 // returns early cannot stand in for either half of the materials rehearsal.
 const payment = "独立原件与同笔客户成交";
 const title = {
+  recon: "固定批次对账差异与独立更正",
   before: payment,
   after: payment,
   policy: "审批同名替换与模板生效",
@@ -22,6 +23,7 @@ const initial = "穿透本轮成交，核实原始占用与同日累计";
 const baseline = "核对登记、原始流水和两币待分配账户";
 const unchanged = "拒绝后重查原单、流水与两币待分配";
 const files = {
+  recon: "recon.spec.ts",
   before: "materials.spec.ts",
   after: "materials.spec.ts",
   policy: "policy.spec.ts",
@@ -31,6 +33,16 @@ function materialPhase(value: string | undefined): value is keyof typeof files {
   return value !== undefined && Object.hasOwn(files, value);
 }
 const required = {
+  recon: [
+    login,
+    "核对权限与原外单未决余量",
+    "直查本批原始红差和未解释数",
+    "无独立更正拒绝核实且原号无回执",
+    "等待独立来源导入本批更正",
+    "拒绝错件后网页核实并保留原差",
+    "原号重放不增解释且审计唯一",
+    logout,
+  ],
   venue: [
     login,
     "核实外单范围与原号未决占用",
@@ -126,7 +138,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:platform|browser|operations|fixture|review|exposure|materials|policy|venue|recon)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.

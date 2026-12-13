@@ -41,11 +41,14 @@ func venueCommitment(key []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("lpmm/local/venue/v1\n"), key...)))
 }
 
-func venueSetup(users []id.Profile) {
+func venueSetup(users []id.Profile, reconciliation bool) {
 	for i := range users {
 		if users[i].Role == id.Operator {
 			users[i].TradingLead = false
 			users[i].Grants = []string{"OPS_CONTEXT", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS", "EXTERNAL_READ", "EXTERNAL_REVIEW", "AUDIT_READ"}
+			if reconciliation && users[i].Organization == issuer && users[i].Principal == "finance" {
+				users[i].Grants = append(users[i].Grants, "RECON_READ", "RECON_VERIFY")
+			}
 		}
 	}
 }
@@ -54,6 +57,7 @@ func venueSetup(users []id.Profile) {
 // This peer never obtains a remote transport or a generic order callback.
 type venuePeer struct {
 	stock          venueInventory
+	recon          *venueReconciliation
 	gate           *hedge.Gate
 	check          hedge.CheckWrite
 	acquire        func(context.Context, postgres.HedgeRequest) (hedge.Permit, error)
@@ -95,7 +99,13 @@ func (r *localSites) acceptVenue(ctx context.Context, n materialNote, now time.T
 	if n.Run != r.peer.run || n.Entity != issuer || r.approval.Entity != issuer ||
 		time.UnixMilli(n.IssuedMS).Before(time.UnixMicro(r.approval.FromUS)) || n.IssuedMS < v.afterMS ||
 		n.IssuedMS > now.UnixMilli() || now.UnixMicro() >= r.approval.UntilUS ||
-		n.Purpose != v.next || n.Document != v.document {
+		n.Purpose != v.next {
+		return "DENIED", nil
+	}
+	if v.recon != nil && v.recon.started {
+		return v.acceptRecon(ctx, r.source, n, now, r.approval.UntilUS)
+	}
+	if n.Document != v.document {
 		return "DENIED", nil
 	}
 	switch v.next {

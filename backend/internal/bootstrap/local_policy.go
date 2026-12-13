@@ -72,7 +72,7 @@ func (x *localScenario) writerHash() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(x.peer.policy.nextWriter)))
 }
 
-func policyDocument(document string, value any) bool {
+func materialDocument(document string, value any) bool {
 	if json.Unmarshal([]byte(document), value) != nil {
 		return false
 	}
@@ -109,7 +109,7 @@ func (r *localSites) acceptChoices(ctx context.Context, document string) (string
 	var v choiceNote
 	first := choiceNote{"client", "client", symbol, "QUOTE_TEMPLATE", 1, "choice-one", "small", "0.02", "1", "0.06", "3"}
 	second := choiceNote{"client", "client", symbol, "QUOTE_TEMPLATE", 2, "choice-two", "small", "0.03", "17", "0.06", "3"}
-	if !policyDocument(document, &v) || v != first && v != second ||
+	if !materialDocument(document, &v) || v != first && v != second ||
 		r.client.Settlement == "" || !slices.Equal(r.approval.Choices[policyResource()], []string{"small"}) {
 		return "DENIED", nil
 	}
@@ -187,7 +187,7 @@ func (v cutReply) witness() (policyWitness, bool) {
 
 func (r *localSites) capturePolicy(ctx context.Context, n materialNote) (string, error) {
 	var request struct{ Revision int64 }
-	if !policyDocument(n.Document, &request) || request.Revision != 2 && request.Revision != 4 {
+	if !materialDocument(n.Document, &request) || request.Revision != 2 && request.Revision != 4 {
 		return "DENIED", nil
 	}
 	state, err := r.syncSource.ExecutionState(ctx, issuer)
@@ -240,7 +240,7 @@ func (r *localSites) acceptProof(ctx context.Context, n materialNote, now time.T
 		alias = "stock-new"
 	}
 	var v proofNote
-	if !policyDocument(n.Document, &v) || state.finished.Load() || cut.stock <= state.oldStock ||
+	if !materialDocument(n.Document, &v) || state.finished.Load() || cut.stock <= state.oldStock ||
 		v.Revision != 2 || cut.command != "policy-stop-first" || v.CommandID != cut.command ||
 		v.WriterHash != r.writerHash() || !slices.Equal(v.Nodes, []string{worker}) || v.Proof != alias ||
 		v.CapturedUS != cut.capturedUS || v.Fingerprint != cut.fingerprint ||

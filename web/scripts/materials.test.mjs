@@ -19,10 +19,12 @@ function labelsFor(phase) {
   ];
 }
 const extra = {
+  recon: "固定批次对账差异与独立更正",
   policy: "审批同名替换与模板生效",
   venue: "原号外单查证与部分成交",
 };
 const steps = {
+  recon: labelsFor("recon"),
   venue: labelsFor("venue"),
   policy: labelsFor("policy"),
   before: [login, ...labels.slice(0, 3), labels[7], logout],
@@ -93,6 +95,7 @@ function report(
 
 test("收付、规则审批及外单须完成各自全部步骤，缺步、出错、错序或重跑均拒绝", async () => {
   assert.equal(labels.length, 15);
+  assert.equal(steps.recon.length, 8);
   assert.equal(steps.policy.length, 8);
   assert.equal(steps.venue.length, 8);
   assert.equal(steps.before.length, 6);
