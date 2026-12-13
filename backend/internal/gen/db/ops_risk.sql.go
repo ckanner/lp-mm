@@ -28,8 +28,8 @@ WITH
   SELECT p.instrument,p.revision,p.net,p.average,p.open_cost,p.realized,p.stopped,p.route_blocked,p.control_id,
     p.reason,a.at_us,a.detail,a.revision AS evaluated,
     coalesce(o.held,0) AS held,o.direction,o.order_id,coalesce(o.unknown OR o.sides>1,false) AS unknown,
-    coalesce(o.since_us,(p.lots->0->>'Opened')::bigint,a.at_us) AS since_us,
-    (SELECT min((l->>'Due')::bigint) FROM jsonb_array_elements(p.lots) l) AS lot_due,
+    coalesce(o.since_us,lot_clock.first_opened,a.at_us) AS since_us,
+    lot_clock.lot_due,
     CASE WHEN p.net<0 THEN a.detail->>'short_band' ELSE a.detail->>'long_band' END AS band,
     CASE WHEN p.net<0 THEN a.detail->>'short_max' ELSE a.detail->>'long_max' END AS side_limit,
     (a.detail->>'base_usd')::numeric AS rate,(a.detail->>'max_gross')::numeric AS gross_limit,
@@ -38,6 +38,11 @@ WITH
   FROM positions p CROSS JOIN moment m CROSS JOIN active c
   LEFT JOIN risk_actions a ON a.entity_id=p.entity_id AND a.id=p.control_id
   LEFT JOIN open_orders o ON o.instrument=p.instrument
+  -- Late fills are appended in booking order. Keep both clocks independent of FIFO order.
+  CROSS JOIN LATERAL (
+    SELECT min((l->>'Opened')::bigint) AS first_opened,min((l->>'Due')::bigint) AS lot_due
+    FROM jsonb_array_elements(p.lots) l
+  ) lot_clock
   WHERE p.entity_id=$1 AND (p.revision>0 OR o.held>0)
  ), projection AS (
    SELECT instrument AS pair,trim_scale(net)::text AS net,trim_scale(average)::text AS "averagePrice",

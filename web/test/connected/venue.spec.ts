@@ -12,6 +12,7 @@ import {
   reviewCase,
   reviewed,
 } from "../../packages/contracts/src/operations";
+import { decodeRisk } from "../../packages/contracts/src/trader";
 import { decodeReceipt } from "../../packages/contracts/src/trading";
 import {
   button,
@@ -568,8 +569,7 @@ async function traceBooking(reader: Page, external: string, operationId: string)
   return entry.id;
 }
 
-test("原号外单查证与部分成交", async ({ page }) => {
-  const target = order();
+async function financeReview(page: Page, target: Order) {
   const path = target.path;
   let operationId = "";
   const writes: string[] = [];
@@ -646,6 +646,80 @@ test("原号外单查证与部分成交", async ({ page }) => {
     api + path,
     `${api}/session/logout`,
   ]);
+  return operationId;
+}
+
+async function dealerPosition(page: Page, target: Order, pending: "0.05" | "0.03") {
+  const initial = pending === "0.05";
+  const reply = await response(page, "/v1/trader/positions", "GET", () =>
+    press(page, initial ? "持仓与敞口" : "刷新快照"),
+  );
+  expect(new URL(reply.url()).origin).toBe(origins.platform);
+  expect(await reply.request().headerValue("x-account-id")).toBeNull();
+  const frame = decodeRisk(await reply.text());
+  expect(frame.positions).toHaveLength(1);
+  const [row] = frame.positions;
+  if (!row?.since || !row.dueAt) throw Error("缺少原持仓到期或在途起点");
+  expect(row).toMatchObject({
+    pair: target.trade.pair,
+    externalOrderId: target.external,
+    side: "BUY",
+    net: `-${pending}`,
+    pending,
+    sendable: "0",
+    reason: "UNVERIFIED",
+    dueAt: target.trade.filledAt,
+  });
+  expect(row.dueAt < row.since && row.since <= frame.asOf).toBe(true);
+  const card = page.locator(".position-card");
+  await expect(card.getByRole("heading")).toHaveText(row.pair);
+  await expect(card).toContainText(`外单 ${target.external}`);
+  const utc = (stamp: string) => `${stamp.slice(0, -1).replace("T", " ")} UTC`;
+  await expect(card).toContainText(`原到期 ${utc(row.dueAt)}`);
+  if (initial) await card.locator("summary").press("Enter");
+  await expect(fact(card, "状态开始")).toBeVisible();
+  await expect(fact(card, "状态开始")).toHaveText(utc(row.since));
+  // A stale valuation can remain visible, but cannot authorize a new hedge.
+  if (!initial) {
+    expect(frame.expiresAt <= frame.asOf).toBe(true);
+    await expect(page.getByText(/数据已过期/)).toBeVisible();
+  }
+  await expect(card.locator(".position-stats strong")).toHaveText([
+    `-${pending} BTC`,
+    `${pending} BTC`,
+    frame.expiresAt <= frame.serverTime ? "待刷新" : /^(?:0\s*BTC|待刷新)$/,
+  ]);
+  await wrap(page, 390);
+  return { since: row.since, revision: BigInt(frame.revision) };
+}
+
+test("原号外单查证与部分成交", async ({ page, browser }) => {
+  const target = order();
+  // Keep the dealer signed in through the booking, without sharing any
+  // browser storage or authentication with either operations session.
+  const dealer = await browser.newPage({ serviceWorkers: "block" });
+  const dealerWrites: string[] = [];
+  dealer.on("request", (request) => {
+    if (request.method() === "POST") dealerWrites.push(new URL(request.url()).pathname);
+  });
+  let operationId = "";
+  try {
+    await journey(dealer, target.fixture, "dealer", async () => {
+      const before = await checkpoint("交易员核对原到期和全部在途", () =>
+        dealerPosition(dealer, target, "0.05"),
+      );
+      operationId = await financeReview(page, target);
+      await checkpoint("交易员重读同一外单的部分成交余量", async () => {
+        const after = await dealerPosition(dealer, target, "0.03");
+        expect(after.since).toBe(before.since);
+        expect(after.revision > before.revision).toBe(true);
+        return after;
+      });
+    });
+  } finally {
+    await dealer.close();
+  }
+  expect(dealerWrites).toEqual(["/v1/session/login", "/v1/session/logout"]);
   const reader = await page.context().newPage();
   const readerWrites: string[] = [];
   reader.on("request", (request) => {

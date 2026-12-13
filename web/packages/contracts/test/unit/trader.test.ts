@@ -106,7 +106,8 @@ test("持仓保留有符号金额，余额缺项即未知，外单待核实时�
   const snapshot = decodeRisk(json(snap));
   expect(snapshot.balances).toEqual([{ ...snap.balances[0], broker: null }]);
   expect(snapshot.positions).toEqual(snap.positions);
-  const { externalOrderId: _x, ...base } = position;
+  const { externalOrderId: _x, ...pending } = position;
+  const base = { ...pending, since: snap.asOf, pending: "0" };
   expect(
     decodeRisk(json({ ...snap, expiresAt: snap.asOf, positions: [base] })).positions[0]
       ?.externalOrderId,
@@ -122,7 +123,7 @@ test("持仓保留有符号金额，余额缺项即未知，外单待核实时�
     { balances: [...snap.balances, ...snap.balances] },
     { balances: [{ asset: "btc" }] },
     { balances: [{ asset: "BTC", broker: null }] },
-    { positions: [position, position] },
+    { positions: [snap.positions[0], snap.positions[0]] },
   ])
     expect(() => decodeRisk(json({ ...snap, ...changed }))).toThrow();
   for (const changed of [
@@ -132,12 +133,16 @@ test("持仓保留有符号金额，余额缺项即未知，外单待核实时�
     { band: "-0.001" },
     { reason: "UNVERIFIED", externalOrderId: "invalid/" },
     { sendable: "1" },
-    { reason: "WAITING" },
-    { reason: "WAITING", dueAt: later, sendable: "1" },
-    { dueAt: now, since: later },
+    { reason: "WAITING", pending: "0" },
+    { reason: "WAITING", pending: "0", dueAt: later, sendable: "1" },
+    { dueAt: now, since: later, pending: "0" },
     { side: "BOTH" },
   ])
-    expect(() => decodeRisk(json({ ...snap, positions: [{ ...position, ...changed }] }))).toThrow();
+    expect(() =>
+      decodeRisk(
+        json({ ...snap, asOf: now, serverTime: later, positions: [{ ...position, ...changed }] }),
+      ),
+    ).toThrow();
 });
 test("缺少风控事实保留未知，禁止推断为零，等待时间可独立存在", () => {
   const absent = {
@@ -151,11 +156,14 @@ test("缺少风控事实保留未知，禁止推断为零，等待时间可独�
   const snapshot = decodeRisk(
     json({
       ...snap,
+      asOf: now,
+      serverTime: later,
       aggregate: { asset: "USDT" },
       positions: [
         absent,
         {
           ...absent,
+          pending: "0",
           reason: "WAITING",
           pair: "ETH/USDT",
           dueAt: later,
@@ -174,4 +182,53 @@ test("缺少风控事实保留未知，禁止推断为零，等待时间可独�
   });
   expect(snapshot.positions[1]?.dueAt).toBe(later);
   expect(() => decodeRisk(json({ ...snap, positions: [{ ...absent, sendable: null }] }))).toThrow();
+});
+
+test("在途始于计划或派发，原持仓到期可更早，部分成交不延长时限", () => {
+  const since = "2026-12-12T13:00:01.000Z";
+  const asOf = "2026-12-12T13:00:02.000Z";
+  for (const [pending, externalOrderId] of [
+    ["0.05", undefined],
+    ["0.05", "H-1"],
+    ["0.03", "H-1"],
+  ] as const) {
+    const row = {
+      ...position,
+      pending,
+      net: `-${pending}`,
+      externalOrderId,
+      since,
+      dueAt: now,
+      sendable: "0",
+    };
+    const frame = { ...snap, asOf, serverTime: later, expiresAt: now, positions: [row] };
+    expect(decodeRisk(json(frame)).positions).toEqual([row]);
+  }
+});
+
+test("在途数量、时间和原因必须一致，快照不能有未来起点或待核增发", () => {
+  const row = { ...position, since: now, dueAt: now };
+  const read = (patch: Record<string, unknown>) =>
+    decodeRisk(json({ ...snap, asOf: now, serverTime: later, positions: [{ ...row, ...patch }] }));
+  expect(read({}).positions[0]).toEqual(row);
+  expect(read({ dueAt: later }).positions[0]?.dueAt).toBe(later);
+  expect(
+    read({ pending: "0.00", reason: "WAITING", externalOrderId: undefined }).positions[0]?.dueAt,
+  ).toBe(now);
+  const before = "2026-12-12T12:59:59.999Z";
+  for (const change of [
+    { since: later, dueAt: later },
+    { since: later, dueAt: undefined },
+    { since: later, pending: "0", reason: "DUE", dueAt: later },
+    { pending: "0.000000000000000001", reason: "DUE", sendable: "1" },
+    { since: "invalid" },
+    { dueAt: "invalid" },
+    { sendable: "0.001" },
+    { reason: "DUE", sendable: "0.001" },
+    { reason: "OVER_BAND" },
+    { reason: "WAITING", dueAt: later },
+    { pending: "0", reason: "WAITING", since: before, dueAt: before },
+    { pending: "0", reason: "DUE", dueAt: before },
+  ])
+    expect(() => read(change)).toThrow();
 });

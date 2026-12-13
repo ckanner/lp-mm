@@ -1,5 +1,5 @@
 import { allOrders, orderQuery } from "@lpmm/trading/archive";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { archiveSample } from "../../src/archiveSample";
 import { Review } from "../../src/Review";
@@ -8,6 +8,7 @@ test("本地成交记录独立载入，仅获取本机构数据", async () => {
   window.history.replaceState(null, "", "/?sample=orders");
   const network = vi.spyOn(globalThis, "fetch");
   render(<Review />);
+  await act(async () => vi.dynamicImportSettled());
   expect(await screen.findByText("O-3096")).toBeVisible();
   expect(screen.queryByText("澄海资本")).toBeNull();
   expect(network).not.toHaveBeenCalled();

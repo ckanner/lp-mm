@@ -6,6 +6,16 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def trader_risk_times():
+    for before, after in [
+        ("lot_clock.first_opened", "(p.lots->0->>'Opened')::bigint"),
+        ("min((l->>'Due')::bigint)", "max((l->>'Due')::bigint)"),
+        ("coalesce(o.since_us,lot_clock.first_opened,a.at_us)", "coalesce(lot_clock.first_opened,o.since_us,a.at_us)"),
+        ("::bigint,p.planned_us)", "::bigint,NULL)"),
+    ]:
+        probe("internal/gen/db", "ops_risk.sql.go", before, after, "TestTraderRiskLateLots")
+
+
 def item_stamps():
     probe("internal/adapters/postgres", "policy_frame.go", 'RuleStamps: resource == "rules"', "RuleStamps: true", "TestBoardStampReadScope")
     for before, after, test in [
@@ -120,6 +130,7 @@ def board_book_checks():
 
 if __name__ == "__main__":
     probe("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicySameNameReplacement")
+    trader_risk_times()
     checkup_anchors()
     book_review_operations()
     board_book_checks()
