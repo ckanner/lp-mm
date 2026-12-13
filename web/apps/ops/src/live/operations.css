@@ -449,3 +449,35 @@
     gap: 8px;
   }
 }
+
+.external-review > .facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr));
+  column-gap: 32px;
+}
+.review-columns {
+  margin-block: 20px;
+  overflow-wrap: anywhere;
+}
+.review-observed,
+.review-posted {
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 3px solid var(--line);
+}
+.review-posted:only-child {
+  grid-column: 1 / -1;
+}
+.review-observed {
+  border-color: #a76404;
+}
+.review-observed > .ops-muted {
+  margin-block: 8px 14px;
+}
+.review-match {
+  font-size: 14px;
+}
+.review-match[data-warn="true"] {
+  color: #913213;
+  font-weight: 700;
+}

@@ -120,25 +120,46 @@ type Voucher struct {
 	Asset  string `json:"asset"`
 	Amount string `json:"amount"`
 }
+
+// ReviewPreview is the latest independently verified full report for this
+// version. Its proposed fills may conflict with the separately booked facts.
+type ReviewPreview struct {
+	RemoteID string       `json:"remoteId"`
+	Status   string       `json:"status"`
+	Filled   string       `json:"filled"`
+	At       string       `json:"at"`
+	Fills    []ReviewFill `json:"fills"`
+}
+type ReviewFill struct {
+	Comparison string `json:"comparison"`
+	FillID     string `json:"fillId"`
+	Quantity   string `json:"quantity"`
+	Price      string `json:"price"`
+	Fee        string `json:"fee"`
+	FeeAsset   string `json:"feeAsset"`
+	At         string `json:"at"`
+}
 type ReviewCase struct {
-	AsOf       string  `json:"asOf"`
-	ExternalID string  `json:"externalId"`
-	Revision   string  `json:"revision"`
-	Venue      string  `json:"venue"`
-	Account    string  `json:"account"`
-	Pair       string  `json:"pair"`
-	Side       string  `json:"side"`
-	State      string  `json:"state"`
-	Requested  string  `json:"requested"`
-	Confirmed  string  `json:"confirmed"`
-	Held       string  `json:"held"`
-	Released   string  `json:"released"`
-	Sendable   *string `json:"sendable"`
-	CheckedAt  *string `json:"checkedAt"`
-	LastEvent  *string `json:"lastEvent"`
-	Fills      []Fill  `json:"fills"`
-	Proof      string  `json:"proof"`
-	Reason     string  `json:"reason"`
+	ClientID   string         `json:"clientId"`
+	Preview    *ReviewPreview `json:"preview"`
+	AsOf       string         `json:"asOf"`
+	ExternalID string         `json:"externalId"`
+	Revision   string         `json:"revision"`
+	Venue      string         `json:"venue"`
+	Account    string         `json:"account"`
+	Pair       string         `json:"pair"`
+	Side       string         `json:"side"`
+	State      string         `json:"state"`
+	Requested  string         `json:"requested"`
+	Confirmed  string         `json:"confirmed"`
+	Held       string         `json:"held"`
+	Released   string         `json:"released"`
+	Sendable   *string        `json:"sendable"`
+	CheckedAt  *string        `json:"checkedAt"`
+	LastEvent  *string        `json:"lastEvent"`
+	Fills      []Fill         `json:"fills"`
+	Proof      string         `json:"proof"`
+	Reason     string         `json:"reason"`
 }
 
 // The platform exposes no finance-only exception details.

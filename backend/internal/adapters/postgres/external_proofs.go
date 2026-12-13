@@ -19,7 +19,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Keep pending evidence private to the adapter. The browser receives only
+// explicitly selected fields, never the verifier or the stored document.
+type pendingReport struct {
+	evidence venue.Evidence
+	fills    []venue.Fill
+}
 type ExternalSnapshot struct {
+	preview                                                                                                          *pendingReport
 	OrderID, ClientID, Venue, Account, Instrument, Side, Quantity, LimitPrice, Filled, Pending, State, Reason, Proof string
 	Version                                                                                                          int64
 	Review                                                                                                           bool
@@ -88,7 +95,15 @@ func (f *Facts) ExternalReview(ctx context.Context, entity, orderID string) (Ext
 	if v.LastReportUs > 0 {
 		s.LastReportAt = time.UnixMicro(v.LastReportUs).UTC()
 	}
-	if v.VerifiedUs > 0 {
+	if (v.Proof == "") != (v.Evidence == nil) || (v.Proof == "") != (v.VerifiedUs == 0) {
+		return ExternalSnapshot{}, ErrInvalid
+	}
+	if v.Proof != "" {
+		e, fills, err := decodeProof(o, v.Evidence)
+		if err != nil || v.VerifiedUs < 0 {
+			return ExternalSnapshot{}, ErrInvalid
+		}
+		s.preview = &pendingReport{e, fills}
 		s.VerifiedAt = time.UnixMicro(v.VerifiedUs).UTC()
 	}
 	for _, src := range sources {
@@ -160,8 +175,16 @@ func decodeProof(order venue.Order, data []byte) (venue.Evidence, []venue.Fill, 
 		fills = append(fills, venue.Fill{Key: order.Key, OrderID: e.OrderID, TradeID: t.ID, Quantity: quantity, Price: price, Fee: fee,
 			FeeAsset: t.Asset, At: time.UnixMicro(t.AtUS).UTC()})
 	}
-	_, err = encodeProof(order, e, fills)
-	return e, fills, err
+	canonical, err := encodeProof(order, e, fills)
+	if err != nil {
+		return venue.Evidence{}, nil, err
+	}
+	// JSONB reorders object keys. Compare the exact stored projection so
+	// missing fields, duplicate trades and changed fee units cannot be repaired.
+	if !equalRecord(data, canonical) {
+		return venue.Evidence{}, nil, ErrInvalid
+	}
+	return e, fills, nil
 }
 
 // VerifyExternal is for an authenticated server-side proof importer only.

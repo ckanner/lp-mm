@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 	"github.com/jackc/pgx/v5"
@@ -39,7 +42,7 @@ func proofFixture(t *testing.T, names ...string) *proofTx {
 		t.Fatal(err)
 	}
 	tx.values["ExternalIntent"] = []any{r.Instrument, r.Trigger}
-	tx.values["ExternalSummary"] = []any{"SENDING", "0.9", "PENDING_CHECK", sampleTime.UnixMicro(), "proof", sampleTime.UnixMicro(), false, sampleTime.Add(time.Second).UnixMicro()}
+	tx.values["ExternalSummary"] = []any{"SENDING", "0.9", "PENDING_CHECK", sampleTime.UnixMicro(), "proof", sampleTime.UnixMicro(), false, sampleTime.Add(time.Second).UnixMicro(), data}
 	tx.values["LatestExternalProof"] = []any{"proof", "source", data}
 	return tx
 }
@@ -183,4 +186,122 @@ func TestExternalProofCodec(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestExternalReviewPreview(t *testing.T) {
+	r := receiptExample(t)
+	var c ops.ReviewCase
+	read := func(f *Facts) error {
+		s, err := f.ExternalReview(t.Context(), riskKey.Entity, "H-11")
+		c = opReviewCase(s)
+		return err
+	}
+	tx := proofFixture(t, externalRead...)
+	r.Evidence.At = sampleTime.Add(432123 * time.Microsecond)
+	doc, err := encodeProof(r.Evidence.Order, r.Evidence, r.Fills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.values["ExternalSummary"][8] = doc
+	tx.checkProof(t, nil, read)
+	if c.ClientID != r.Evidence.Order.Key.ClientID || c.Confirmed != "0" || len(c.Fills) != 0 ||
+		c.Proof != "proof" || c.CheckedAt == nil || *c.CheckedAt != opTime(sampleTime) || c.Preview == nil {
+		t.Fatal("booked and pending facts must remain independent")
+	}
+	p := c.Preview
+	want := ops.ReviewFill{Comparison: "NEW", FillID: "trade-1", Price: "100", Quantity: "0.4", Fee: "0.04", FeeAsset: "USDT", At: opTime(sampleTime)}
+	if p.RemoteID != "external-1" || p.Status != "CANCELED" || p.Filled != "0.4" || p.At != opTime(r.Evidence.At) ||
+		len(p.Fills) != 1 || p.Fills[0] != want {
+		t.Fatal("preview lost original identifiers, times or exact fee")
+	}
+
+	tx = proofFixture(t, externalRead...)
+	v := tx.values["ExternalSummary"]
+	v[4], v[5], v[8] = "", int64(0), []byte(nil)
+	tx.checkProof(t, nil, read)
+	if c.ClientID != r.Evidence.Order.Key.ClientID || c.Preview != nil || c.Proof != "" || c.CheckedAt != nil {
+		t.Fatal("missing proof must not synthesize an observation")
+	}
+	for _, change := range []func([]any){
+		func(v []any) { v[4] = "" },
+		func(v []any) { v[5] = int64(-1) },
+		func(v []any) { v[5] = int64(0) },
+		func(v []any) { v[8] = []byte(nil) },
+		func(v []any) { v[8] = []byte("bad") },
+	} {
+		tx = proofFixture(t, externalRead...)
+		change(tx.values["ExternalSummary"])
+		tx.checkProof(t, ErrInvalid, read)
+		if c.Preview != nil || c.ClientID != "" {
+			t.Fatal("partial return after proof error")
+		}
+	}
+}
+
+func TestExternalProofDocument(t *testing.T) {
+	r := receiptExample(t)
+	o := r.Evidence.Order
+	raw, err := encodeProof(o, r.Evidence, r.Fills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*proofDocument){
+		func(d *proofDocument) { d.Remote = "" },
+		func(d *proofDocument) { d.Filled = "0.40" },
+		func(d *proofDocument) { d.Trades[0].Fee = "0" },
+		func(d *proofDocument) { d.Trades = append(d.Trades, d.Trades[0]) },
+	} {
+		var d proofDocument
+		if json.Unmarshal(raw, &d) != nil {
+			t.Fatal("proof fixture")
+		}
+		change(&d)
+		if _, _, e := decodeProof(o, asJSON(d)); !errors.Is(e, ErrInvalid) {
+			t.Fatal("accepted a noncanonical proof", e)
+		}
+	}
+	for _, bad := range [][]byte{
+		append(slices.Clone(raw), raw...), append([]byte("{\"extra\":true,"), raw[1:]...),
+		bytes.Replace(raw, []byte("\"Reason\":\"\","), nil, 1),
+		bytes.Replace(raw, []byte("\"Status\""), []byte("\"status\""), 1),
+	} {
+		if _, _, e := decodeProof(o, bad); !errors.Is(e, ErrInvalid) {
+			t.Fatal("accepted unexpected proof content")
+		}
+	}
+}
+
+func TestExternalPreviewComparison(t *testing.T) {
+	f := receiptExample(t).Fills[0]
+	f.At = sampleTime.Truncate(time.Millisecond).Add(time.Microsecond)
+	caseWith := func(old, candidate venue.Fill, want string) {
+		t.Helper()
+		s := ExternalSnapshot{Fills: []venue.Fill{old}, preview: &pendingReport{fills: []venue.Fill{candidate}}}
+		result := opReviewCase(s)
+		if got := result.Preview.Fills[0].Comparison; got != want {
+			t.Fatalf("want %s, got %s", want, got)
+		}
+	}
+	caseWith(f, f, "SAME")
+	for _, change := range []func(*venue.Fill){
+		func(x *venue.Fill) { x.At = x.At.Add(time.Microsecond) },
+		func(x *venue.Fill) { x.OrderID += "-other" },
+		func(x *venue.Fill) { x.Key.Account += "-other" },
+		func(x *venue.Fill) { x.Fee = x.Quantity },
+		func(x *venue.Fill) { x.FeeAsset = "BTC" },
+		func(x *venue.Fill) { x.Price = x.Quantity },
+		func(x *venue.Fill) { x.Quantity = x.Price },
+	} {
+		other := f
+		change(&other)
+		if opTime(other.At) != opTime(f.At) {
+			t.Fatal("time difference must be invisible at millisecond precision")
+		}
+		caseWith(f, other, "DIFFERENT")
+	}
+	f.Fee = amount.Decimal{}
+	other := f
+	other.FeeAsset = "BTC"
+	other.At = other.At.In(time.FixedZone("offset", 8*3600))
+	caseWith(f, other, "SAME")
 }

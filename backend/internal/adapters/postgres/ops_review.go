@@ -7,12 +7,51 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
+// Match the exact data used by the execution service. Millisecond display
+// fields alone cannot distinguish executions inside the same millisecond.
+func compareExecution(known map[string]venue.Fill, fill venue.Fill) string {
+	old, found := known[fill.TradeID]
+	if !found {
+		return "NEW"
+	}
+	if old.Fee.Sign() == 0 {
+		old.FeeAsset = ""
+	}
+	if fill.Fee.Sign() == 0 {
+		fill.FeeAsset = ""
+	}
+	old.At, fill.At = old.At.UTC(), fill.At.UTC()
+	if old == fill {
+		return "SAME"
+	}
+	return "DIFFERENT"
+}
+
 func opReviewCase(x ExternalSnapshot) ops.ReviewCase {
-	c := ops.ReviewCase{AsOf: opTime(x.AsOf), ExternalID: x.OrderID, Revision: opNumber(x.Version), Venue: x.Venue, Account: x.Account, Pair: x.Instrument, Side: x.Side,
+	c := ops.ReviewCase{ClientID: x.ClientID, AsOf: opTime(x.AsOf), ExternalID: x.OrderID, Revision: opNumber(x.Version), Venue: x.Venue, Account: x.Account, Pair: x.Instrument, Side: x.Side,
 		State: "OPEN", Requested: x.Quantity, Confirmed: x.Filled, Held: x.Pending, Released: "0", Reason: x.Reason, Proof: x.Proof, Fills: []ops.Fill{},
 		CheckedAt: opOptionalTime(optionalMicros(x.VerifiedAt)), LastEvent: opOptionalTime(optionalMicros(x.LastReportAt))}
+	if pending := x.preview; pending != nil {
+		e := pending.evidence
+		c.Preview = &ops.ReviewPreview{
+			RemoteID: e.OrderID, Status: string(e.State), Filled: e.Filled.String(),
+			At: opTime(e.At), Fills: make([]ops.ReviewFill, 0, len(pending.fills)),
+		}
+		known := make(map[string]venue.Fill, len(x.Fills))
+		for _, f := range x.Fills {
+			known[f.TradeID] = f
+		}
+		for _, f := range pending.fills {
+			c.Preview.Fills = append(c.Preview.Fills, ops.ReviewFill{
+				Comparison: compareExecution(known, f),
+				FillID:     f.TradeID, Quantity: f.Quantity.String(), Price: f.Price.String(),
+				Fee: f.Fee.String(), FeeAsset: f.FeeAsset, At: opTime(f.At),
+			})
+		}
+	}
 	switch x.State {
 	case "FILLED":
 		c.State = "FILLED"

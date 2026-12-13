@@ -6,7 +6,6 @@ import sample from "../../../../test/fixtures/operations.json";
 import {
   allocatedBook,
   business,
-  closedReview,
   reversed,
   scopedTrace,
   unbooked,
@@ -176,7 +175,7 @@ test("告警到穿透再到外单，仅提交原外单号与原版本凭据，�
   for (const data of [sample.risk, sample.trace, sample.reviewCase])
     client.request.mockResolvedValueOnce(reply(data));
   booked(client, "review");
-  client.request.mockResolvedValueOnce(reply(closedReview));
+  client.request.mockResolvedValueOnce(reply(sample.reviewed.current));
   render(<Operations access={client} />);
   await user.click(button("风险监控"));
   await user.click(await screen.findByRole("button", { name: "穿透 H-7016" }));
@@ -190,7 +189,8 @@ test("告警到穿透再到外单，仅提交原外单号与原版本凭据，�
   type("场所凭据编号", "V-418");
   await user.click(button("复核凭据核查"));
   await user.click(button("确认凭据核查"));
-  await screen.findByText(/撤余已确认/);
+  await screen.findByText(/部分成交，余量仍在途/);
+  expect(screen.getByText("E-419")).toBeVisible();
   expect(screen.queryByLabelText("场所凭据编号")).toBeNull();
   expect(writes(client)).toEqual([
     [
@@ -210,11 +210,19 @@ test("只读外单与无证据订单不提供写入，改编号先清除旧记�
       grants: [...wide, "EXTERNAL_READ", "EXTERNAL_REVIEW"],
     }),
     user = userEvent.setup();
-  client.request
-    .mockResolvedValueOnce(reply(sample.reviewCase))
-    .mockResolvedValueOnce(
-      reply({ ...sample.reviewCase, externalId: "H-1", proof: "", side: "SELL", fills: [] }),
-    );
+  client.request.mockResolvedValueOnce(reply(sample.reviewCase)).mockResolvedValueOnce(
+    reply({
+      ...sample.reviewCase,
+      externalId: "H-1",
+      proof: "",
+      checkedAt: null,
+      preview: null,
+      side: "SELL",
+      fills: [],
+      confirmed: "0",
+      held: "0.10",
+    }),
+  );
   render(<Operations access={client} />);
   expect(button("查询外单号")).toBeDisabled();
   fireEvent.submit(button("查询外单号").closest("form") as HTMLFormElement);

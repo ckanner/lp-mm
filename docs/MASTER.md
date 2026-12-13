@@ -451,11 +451,11 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T38 | 待复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [审批](./delivery/T43-materials.md#第二阶段验收步骤) 已复验同名候选替换、旧摘要拒绝、逐档重审和客户询价。开户见 T43-local，真实授权待验。 |
 | T39 | 待复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [控制联验](./delivery/T43-materials.md#第二阶段验收步骤) 两次停发的请求与应答均核到毫秒，库存更新使旧证明失效。盘口见 BG05～07，场所原件待补。 |
 | T40 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/BG15-T45.md | [分录与对账](./delivery/BG15-T45.md) 1,202 条关联分页、旧件冲正、冻结和未履约差异已复核。待 B6、同链单笔双侧流水、容差和外部原件。 |
-| T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T43-materials.md | [代次交接](./delivery/T43-materials.md#第二阶段验收步骤) 原号重放不放行。原有同单部分成交见 BG15，独立场所证据与多节点待验。 |
+| T41 | 已复核 | 开发中 | Codex 全栈 | docs/delivery/T41-review.md | [外单核查](./delivery/T41-review.md) 复核前逐笔比较独立回报和原账，微秒及费用冲突留存原单。两代停发见 T43，仍待独立场所原件。 |
 | T42 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/G1.md | [G1 本机复核](./delivery/G1.md) 40 项上游均有本地记录，正式仅 T02。尚缺同版复估、币安测试网 13 项及签署原件 |
 | T43 | 待复核 | 受阻 | Codex 全栈 | docs/delivery/T43-materials.md | [隔离演练](./delivery/T43-materials.md) 已验收付回滚、同名模板和两代执行端。双站与冷恢复只在本机，缺 T42、C3 和真实告警。 |
 | T44 | 待复核 | 受阻 | Codex 后端 | docs/delivery/T44-local.md | [压测与恢复](./delivery/T44-local.md) 两种场景分开保留停发和写出上界。实际容量与 X09 仍需 C4、D3、隔离环境和场所凭据。 |
-| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [逐项对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。已核独立收付和恢复证明，仍需五角色试用、场所证据与独立安全复测。 |
+| T45 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/BG15-T45.md | [验收对照](./delivery/BG15-T45.md) 95 项有实现或回放、12 项待定。外单确认前可查逐笔，仍需大件、真实原件、五角色试用与独立安全复测。 |
 | T46 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [逐笔核对](./delivery/T46-T47.md) 按场所、汇率与账户排重，检查最小量及手续费。未获授权，真实交易 0 笔 |
 | T47 | 开发中 | 受阻 | Codex 后端 | docs/delivery/T46-T47.md | [影子与外部对账](./delivery/T46-T47.md) 合成跨日与重启回放，差异只认指定财务核实。真实观察 0 天 |
 | T48 | 开发中 | 受阻 | Codex 全栈 | docs/delivery/T42-T49.md | [放行材料检查](./delivery/T42-T49.md) 同批、分批、执行与验收人隔离。C3、C4、D3、D4 及前置签收未齐，不具备放行条件 |

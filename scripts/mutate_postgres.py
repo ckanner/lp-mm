@@ -285,6 +285,8 @@ if __name__ == "__main__":
         ("internal/gen/db", "ops_system.sql.go", "THEN r.receipt->>'status'", "THEN 'SUCCESS'", "TestOpsAuditOutcome"),
         ('internal/gen/db', 'ops_system.sql.go', 'OR e.actor=$6', 'OR true', 'TestOpsStaffAudit'),
         ('internal/gen/db', 'ops_system.sql.go', 'AND a.outcome<>\'ADMITTED\'', 'AND a.outcome=\'ADMITTED\'', 'TestOpsStaffAudit'),
+        ('internal/gen/db', 'external_proofs.sql.go', 'ORDER BY x.id DESC LIMIT 1) v ON TRUE', 'ORDER BY x.id LIMIT 1) v ON TRUE', 'TestOpsExternalPreview'),
+        ('internal/gen/db', 'external_proofs.sql.go', 'x.observed_version=$1', 'x.observed_version<=$1', 'TestOpsExternalPreview'),
         ('internal/adapters/postgres', 'ops_system.go', 's.Has("HEALTH_DETAIL")','true', 'TestOpsHealth'),
     ]:
         probe(*case)

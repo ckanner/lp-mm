@@ -3013,6 +3013,117 @@
         ],
         "type": "object"
       },
+      "LegacyReviewCase": {
+        "additionalProperties": false,
+        "description": "仅限未保存场所原号和待核快照的历史回执。两项同时缺省。",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "checkedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/Fill"
+            },
+            "type": "array"
+          },
+          "held": {
+            "type": "string"
+          },
+          "lastEvent": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pair": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "released": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "sendable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "side": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "externalId",
+          "revision",
+          "venue",
+          "account",
+          "pair",
+          "side",
+          "state",
+          "requested",
+          "confirmed",
+          "held",
+          "released",
+          "sendable",
+          "checkedAt",
+          "lastEvent",
+          "fills",
+          "proof",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Link": {
         "additionalProperties": false,
         "properties": {
@@ -3946,6 +4057,9 @@
                 "$ref": "#/components/schemas/ReviewCase"
               },
               {
+                "$ref": "#/components/schemas/LegacyReviewCase"
+              },
+              {
                 "$ref": "#/components/schemas/Obligation"
               },
               {
@@ -4745,6 +4859,24 @@
       },
       "ReviewCase": {
         "additionalProperties": false,
+        "description": "fills 为已入账成交。preview 为本版最新独立核查的完整场所回报，可能与已入账成交冲突。确认前须逐笔核对。",
+        "else": {
+          "properties": {
+            "checkedAt": {
+              "type": "string"
+            },
+            "preview": {
+              "$ref": "#/components/schemas/ReviewPreview"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "proof": {
+              "const": ""
+            }
+          }
+        },
         "properties": {
           "account": {
             "type": "string"
@@ -4765,6 +4897,10 @@
                 "type": "null"
               }
             ]
+          },
+          "clientId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$",
+            "type": "string"
           },
           "confirmed": {
             "type": "string"
@@ -4795,6 +4931,16 @@
           },
           "pair": {
             "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "proof": {
             "type": "string"
@@ -4832,6 +4978,8 @@
           }
         },
         "required": [
+          "clientId",
+          "preview",
           "asOf",
           "externalId",
           "revision",
@@ -4850,6 +4998,131 @@
           "fills",
           "proof",
           "reason"
+        ],
+        "then": {
+          "properties": {
+            "checkedAt": {
+              "type": "null"
+            },
+            "preview": {
+              "type": "null"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "ReviewFill": {
+        "additionalProperties": false,
+        "else": {
+          "properties": {
+            "feeAsset": {
+              "pattern": "^[A-Z][A-Z0-9]{1,11}$",
+              "type": "string"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "fee": {
+              "const": "0"
+            }
+          }
+        },
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "comparison": {
+            "enum": [
+              "NEW",
+              "SAME",
+              "DIFFERENT"
+            ],
+            "type": "string"
+          },
+          "fee": {
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          },
+          "feeAsset": {
+            "type": "string"
+          },
+          "fillId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$",
+            "type": "string"
+          },
+          "price": {
+            "maxLength": 39,
+            "pattern": "^(?!0$)(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          },
+          "quantity": {
+            "maxLength": 39,
+            "pattern": "^(?!0$)(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "comparison",
+          "fillId",
+          "quantity",
+          "price",
+          "fee",
+          "feeAsset",
+          "at"
+        ],
+        "then": {
+          "properties": {
+            "feeAsset": {
+              "const": ""
+            }
+          }
+        },
+        "type": "object"
+      },
+      "ReviewPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "filled": {
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]{0,37})(\\.[0-9]{0,17}[1-9])?$",
+            "type": "string"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFill"
+            },
+            "type": "array"
+          },
+          "remoteId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ACCEPTED",
+              "PARTIAL",
+              "FILLED",
+              "CANCELED",
+              "REJECTED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "remoteId",
+          "status",
+          "filled",
+          "at",
+          "fills"
         ],
         "type": "object"
       },

@@ -65,3 +65,24 @@ export function receipt(
       };
   }
 }
+
+export function reviewOutcome(status: string, operationId = sample.reviewed.operationId) {
+  const source = sample.reviewed;
+  const state = status === "ACK" || status === "DUPLICATE" ? "OPEN" : "UNVERIFIED";
+  // Only APPLIED adds a fill. A later read can already show a newer report.
+  const current = {
+    ...source.current,
+    state,
+    reason: status,
+    confirmed: status === "ACK" ? "0" : "0.04",
+    held: status === "ACK" ? "0.10" : "0.06",
+    fills: status === "ACK" ? [] : sample.reviewCase.fills,
+  };
+  return {
+    ...source,
+    status,
+    operationId,
+    current,
+    audit: { ...source.audit, operationId, newValue: state },
+  };
+}

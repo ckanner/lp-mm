@@ -361,7 +361,7 @@
                 "price": "70000.00",
                 "quantity": "0.04",
                 "at": "2026-12-12T12:59:00.000Z",
-                "proof": "V-418"
+                "proof": "V-417"
               }
             ]
           }
@@ -462,7 +462,7 @@
         "price": "70000.00",
         "quantity": "0.04",
         "at": "2026-12-12T12:59:00.000Z",
-        "proof": "V-418"
+        "proof": "V-417"
       }
     ],
     "externalId": "H-7016",
@@ -470,9 +470,36 @@
     "pair": "BTC/USDT",
     "released": "0.00",
     "sendable": null,
-    "checkedAt": null,
+    "checkedAt": "2026-12-12T12:59:45.000Z",
     "proof": "V-418",
-    "reason": "已核对原始凭证"
+    "reason": "等待核对场所回报",
+    "clientId": "H-demo-7016",
+    "preview": {
+      "remoteId": "remote-7016",
+      "status": "PARTIAL",
+      "filled": "0.06",
+      "at": "2026-12-12T12:59:40.000Z",
+      "fills": [
+        {
+          "fillId": "E-418",
+          "quantity": "0.04",
+          "price": "70000",
+          "fee": "0",
+          "feeAsset": "",
+          "at": "2026-12-12T12:59:00.000Z",
+          "comparison": "SAME"
+        },
+        {
+          "fillId": "E-419",
+          "quantity": "0.02",
+          "price": "69999",
+          "fee": "0.00002",
+          "feeAsset": "BTC",
+          "at": "2026-12-12T12:59:30.000Z",
+          "comparison": "NEW"
+        }
+      ]
+    }
   },
   "change": {
     "operationId": "set-01",
@@ -512,7 +539,7 @@
   },
   "review": {
     "operationId": "review-01",
-    "expectedVersion": "2",
+    "expectedVersion": "3",
     "proof": "V-418",
     "reason": "已核对原始凭证"
   },
@@ -625,20 +652,27 @@
     "operationId": "review-01",
     "revision": "3",
     "current": {
-      "revision": "3",
+      "revision": "4",
       "venue": "SPOT-A",
       "side": "BUY",
       "requested": "0.10",
-      "confirmed": "0.04",
-      "held": "0.06",
-      "state": "UNVERIFIED",
-      "lastEvent": "2026-12-12T12:59:00.000Z",
+      "confirmed": "0.06",
+      "held": "0.04",
+      "state": "OPEN",
+      "lastEvent": "2026-12-12T13:00:00.000Z",
       "fills": [
         {
           "fillId": "E-418",
           "price": "70000.00",
           "quantity": "0.04",
           "at": "2026-12-12T12:59:00.000Z",
+          "proof": "V-417"
+        },
+        {
+          "fillId": "E-419",
+          "price": "69999",
+          "quantity": "0.02",
+          "at": "2026-12-12T12:59:30.000Z",
           "proof": "V-418"
         }
       ],
@@ -649,8 +683,10 @@
       "released": "0.00",
       "sendable": null,
       "checkedAt": null,
-      "proof": "V-418",
-      "reason": "已核对原始凭证"
+      "proof": "",
+      "reason": "部分成交，余量仍在途",
+      "clientId": "H-demo-7016",
+      "preview": null
     },
     "audit": {
       "section": "external",
@@ -658,14 +694,14 @@
       "resourceId": "H-7016",
       "kind": "EXTERNAL_REVIEW",
       "oldValue": "UNVERIFIED",
-      "newValue": "UNVERIFIED",
+      "newValue": "OPEN",
       "currency": "",
-      "version": "3",
+      "version": "4",
       "actor": "OP-1",
       "effectiveAt": "2026-12-12T13:00:00.000Z",
       "reason": "已核对原始凭证"
     },
-    "status": "ACK"
+    "status": "APPLIED"
   },
   "allocated": {
     "operationId": "alloc-01",

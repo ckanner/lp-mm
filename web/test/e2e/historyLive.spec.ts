@@ -62,7 +62,6 @@ for (const width of widths) {
             return {
               json: {
                 ...sample.reviewed,
-                status: "VERIFY",
                 operationId: reviewId,
                 audit: { ...sample.reviewed.audit, actor, operationId: reviewId },
               },

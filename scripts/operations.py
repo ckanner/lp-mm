@@ -132,6 +132,8 @@ ERRORS = {
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
 ENUMS = {
+    "ReviewFill.comparison": ["NEW","SAME","DIFFERENT"],
+    "ReviewPreview.status": ["ACCEPTED", "PARTIAL", "FILLED", "CANCELED", "REJECTED"],
     "RuleHistory.status": ["RECORDED", "LEGACY_UNAVAILABLE"],
     "InspectionFinding.severity": ["RED", "YELLOW"],
     "DictionaryChange.action": ["CREATE", "RENAME", "DISABLE"],
@@ -280,7 +282,7 @@ def field_type(model, name, go):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
         require(model == "Receipt" and name == "current", "unexpected open model")
-        return {"oneOf": [ref("ReviewCase"), ref("Obligation"), ref("MovementCurrent")]}
+        return {"oneOf": [ref("ReviewCase"), ref("LegacyReviewCase"), ref("Obligation"), ref("MovementCurrent")]}
     if go == "int" and model == "CheckupReport" and name in ("red", "yellow"):
         return {"type": "integer", "minimum": 0, "maximum": 2**31 - 1}
     if go in ("int", "bool"):
@@ -293,6 +295,13 @@ def field_type(model, name, go):
     if name in ("asOf", "serverTime", "expiresAt", "filledAt", "at", "effectiveAt", "since", "dueAt", "checkedAt", "lastEvent"):
         micro = model in ("ReconPage", "Resolution", "BankEntry", "ActivePairPage", "VenuePage", "RulePage", "CheckupReport", "InspectionFinding")
         spec.update(format="date-time", pattern=STAMP.replace("{3}", "{6}") if micro else STAMP)
+    if model in ("ReviewCase", "ReviewPreview", "ReviewFill") and name in ("clientId", "remoteId", "fillId"):
+        spec.update(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
+    if model in ("ReviewPreview", "ReviewFill") and name in ("filled", "quantity", "price", "fee"):
+        # These new fields come from the normalized exact decimal, never from user input.
+        spec.update(pattern=r"^(?!0$)(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$"
+                    if name in ("quantity", "price") else r"^(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$",
+                    maxLength=39)
     if model == "Account" and name == "name":
         spec.update(minLength=1, maxLength=228)
     if model in ("RegisterMovement", "PreviewMovement", "MovementLeg", "MovementBroker") and name in ("proof", "source", "reason", "memo"):
@@ -472,6 +481,28 @@ def schemas():
                     for k, v in (("RATING", "RatingDetail"), ("QUOTE_TEMPLATE", "TemplateDetail"), ("SCHEDULE", "ScheduleDetail"))
                 ]},
             }
+        if model == "ReviewCase":
+            # Only immutable receipts issued before previews existed may omit both.
+            pair = {"clientId", "preview"}
+            require(pair <= set(required), "current review must identify the order and pending report")
+            result["LegacyReviewCase"] = {
+                "type": "object", "additionalProperties": False,
+                "description": "仅限未保存场所原号和待核快照的历史回执。两项同时缺省。",
+                "properties": {k: v for k, v in fields.items() if k not in pair},
+                "required": [k for k in required if k not in pair],
+            }
+            result[model].update({
+                "description": "fills 为已入账成交。preview 为本版最新独立核查的完整场所回报，可能与已入账成交冲突。确认前须逐笔核对。",
+                "if": {"properties": {"proof": {"const": ""}}},
+                "then": {"properties": {"preview": {"type": "null"}, "checkedAt": {"type": "null"}}},
+                "else": {"properties": {"preview": ref("ReviewPreview"), "checkedAt": {"type": "string"}}},
+            })
+        if model == "ReviewFill":
+            result[model].update({
+                "if": {"properties": {"fee": {"const": "0"}}},
+                "then": {"properties": {"feeAsset": {"const": ""}}},
+                "else": {"properties": {"feeAsset": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}},
+            })
         if model == "BookJournal":
             result[model]["dependentRequired"] = {"nextLinkCursor": ["linkCount"]}
         return result[model]
