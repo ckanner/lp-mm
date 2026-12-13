@@ -6,7 +6,79 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def item_stamps():
+    probe("internal/adapters/postgres", "policy_frame.go", 'RuleStamps: resource == "rules"', "RuleStamps: true", "TestBoardStampReadScope")
+    for before, after, test in [
+        ("val IS DISTINCT FROM previous_value", "true", "TestBoardItemStamps"),
+        ("c.revision<=s.revision", "true", "TestBoardTemplateStamps"),
+        ("jsonb_build_array(s.doc->'Rating',s.doc->'Multiplier')", "s.doc->'Rating'", "TestBoardBudgetStamps"),
+        ("cal.selected->'MaxLevels'", "null", "TestBoardProfileStamps"),
+        ("expected=to_jsonb(preceding_version)", "true", "TestBoardStampGap"),
+        ("WHEN imported THEN profile->'Expected'", "WHEN imported THEN to_jsonb(revision-1)", "TestBoardStampImportJump"),
+        ("e.source_revision=d.revision::text", "true", "TestBoardStampUnboundSource"),
+        ("e.changed_us>=d.prior_us", "true", "TestBoardStampUnboundSource"),
+        ("THEN 'QUOTE_TEMPLATE' ELSE kind", "THEN kind ELSE kind", "TestBoardStampLegacy"),
+    ]:
+        probe("internal/gen/db", "policy_board.sql.go", before, after, test)
+
+
+def calendar_stamps():
+    probe("internal/adapters/postgres", "policy_fields.go", "v == o.calendar.Schedule", "false",
+          "TestRuleHistoryAtomicLimit")
+    probe("internal/adapters/postgres", "policy_detail.go", "row, _ := json.Marshal(budget)", "row, _ := json.Marshal(f.Rule)",
+          "TestBoardStampDetailBudget")
+
+
+def stop_stamps():
+    for before, after in [
+        ("p.stopped<>$1::boolean", "p.stopped=$1::boolean"),
+        ("jsonb_build_object('stop_origin',a.detail->'stop_origin')", "'{}'::jsonb"),
+    ]:
+        probe("internal/gen/db", "risk.sql.go", before, after, "TestBoardStampRiskTransitions")
+    for before, after in [
+        ("a.entity_id=$1 AND a.id>0", "a.id>0"),
+        ("x.instrument=p.instrument AND x.latched=p.stopped", "x.latched=p.stopped"),
+        ("x.instrument=p.instrument AND x.latched=p.stopped", "x.instrument=p.instrument"),
+        ("w.depth<64", "w.depth<65"),
+        ("AND NOT w.restored", ""),
+        ("w.latched OR w.restored", "true"),
+        ("b.id=w.prior_id AND b.instrument=w.instrument", "b.id=x.id AND b.instrument=w.instrument"),
+    ]:
+        probe("internal/gen/db", "policy_board.sql.go", before, after, "TestBoardStampRiskHistory")
+
+
+def board_depth():
+    for file in ("checkup.sql.go", "policy_board.sql.go"):
+        for before, after, test in [
+            ("(cap.schedule->>'MaxLevels')::int", "1000", "TestBoardDepthSignal"),
+            ("jsonb_array_length(b.levels->'Bids')", "1", "TestBoardDepthSides"),
+            ("'Stock',EXISTS(", "'Stock',true OR EXISTS(", "TestBoardDepthStock"),
+            ("LEFT JOIN market_books b USING(venue,pair,generation,sequence_no)",
+             "LEFT JOIN market_books b USING(venue,pair)", "TestBoardDepthCut"),
+            ("(h.definition->>'MaxLevels')::int", "1000", "TestBoardDepthFeed"),
+        ]:
+            probe("internal/gen/db", file, before, after, test)
+
+
+def board_book_checks():
+    pg = "internal/adapters/postgres"
+    probe(pg, "policy_books.go", "prepareQuoteBook(&authority, c.Source, &b, us)",
+          "authority.Fence(c.Source, &b, us)", "TestBoardDepthCharge")
+    probe(pg, "policy_frame.go", "b.invalidBooks = checkRouteBooks(b.Current.Routes, b.RouteBooks, b.at)", "", "TestBoardDepthRestored")
+    probe(pg, "checkup.go", "cut.InvalidBooks = checkRouteBooks(cut.Profile.Routes, cut.RouteBooks, row.Captured)", "", "TestBoardDepthRestored")
+    probe(pg, "market.go", "reader.DisallowUnknownFields()", "", "TestBoardDepthRestored")
+    probe(pg, "policy_books.go", "errors.Is(err, market.ErrInvalid)", "errors.Is(err, market.ErrStale)", "TestBoardDepthMixed")
+    probe(pg, "policy_frame.go", "!slices.ContainsFunc(bases, prices.CanPrice)", "false && !slices.ContainsFunc(bases, prices.CanPrice)", "TestBoardDepthSpread")
+    probe(pg, "policy_frame.go", "a.BookInvalid = a.BookInvalid || leg.BookInvalid", "a.BookInvalid = false", "TestBoardDepthMixed")
+    probe("internal/app/checkup", "products.go", 'c.add("BOOK_INVALID",', 'c.add("NO_ROUTE",', "TestBoardDepthMixed")
+
+
 if __name__ == "__main__":
+    board_book_checks()
+    board_depth()
+    item_stamps()
+    stop_stamps()
+    calendar_stamps()
     db = "internal/gen/db"
     probe(db, "hedge_reports.sql.go", "i.revision<>c.stock_revision", "false", "TestHedgeStockSnapshotOverlapsReport")
     probe(db, "hedges.sql.go", "refresh_required=false", "refresh_required=true", "TestHedgeStockSnapshotOverlapsReport")

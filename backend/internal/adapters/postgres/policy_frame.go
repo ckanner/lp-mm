@@ -24,8 +24,6 @@ type boardProvider struct {
 }
 type boardBinding struct{ Key, Role, Currency string }
 type boardFiat struct {
-	Actor    string
-	Changed  int64
 	Currency string
 	Revision int64
 	Enabled  bool
@@ -40,14 +38,23 @@ type boardStop struct {
 type boardOriginal struct {
 	calendar *board.Source
 	opResource
-	Actor   string
-	Changed int64
+}
+
+// A rules-only result from the same cut as the actual values. Head belongs
+// to the individual source, not to the possibly unrelated board revision.
+type boardItemStamp struct {
+	Head  int64
+	Actor string
+	AtUS  int64
 }
 type boardQuote struct {
 	Party, Subject, Pair            string
 	Policy, Product, Fiat, Revision int64
 }
 type boardFrame struct {
+	invalidBooks         checkup.BookFailures
+	RouteBooks           []json.RawMessage
+	RuleStamps           map[string]boardItemStamp
 	BankCurrencies       []string
 	ControlActor         string
 	ControlUS            int64
@@ -77,12 +84,15 @@ func (f *Facts) lockBoardFrame(ctx context.Context, entity string) (boardFrame, 
 	if err := f.lockBook(ctx, entity); err != nil {
 		return boardFrame{}, err
 	}
-	return f.readBoardFrame(ctx, entity, false)
+	return f.readBoardFrame(ctx, entity, "")
 }
 
-// Exclude activity history from the path holding risk and account locks.
-func (f *Facts) readBoardFrame(ctx context.Context, entity string, activity bool) (boardFrame, error) {
-	row, e := f.q.PolicyBoardFrame(ctx, db.PolicyBoardFrameParams{Entity: entity, VenueActivity: activity})
+// Neither history query runs while holding the risk and account locks.
+func (f *Facts) readBoardFrame(ctx context.Context, entity, resource string) (boardFrame, error) {
+	row, e := f.q.PolicyBoardFrame(ctx, db.PolicyBoardFrameParams{
+		Entity: entity, VenueActivity: resource == "venue-status",
+		RuleStamps: resource == "rules", PairDepth: resource == "active-pairs",
+	})
 	if e != nil {
 		return boardFrame{}, e
 	}
@@ -91,6 +101,9 @@ func (f *Facts) readBoardFrame(ctx context.Context, entity string, activity bool
 		return boardFrame{}, ErrInvalid
 	}
 	b.at = row.AtUs
+	if resource == "active-pairs" {
+		b.invalidBooks = checkRouteBooks(b.Current.Routes, b.RouteBooks, b.at)
+	}
 	return b, nil
 }
 func (b boardFrame) bound(s board.Source) bool {
@@ -162,12 +175,18 @@ func (b boardFrame) pair(o boardOriginal) (board.Pair, error) {
 		}
 		leg := board.Leg{Instrument: symbol, Venues: []string{}}
 		for _, r := range policy.Routes {
-			if r.Pair == symbol && b.routeLive(r) {
+			if r.Disabled || r.Pair != symbol {
+				continue
+			}
+			if b.invalidBooks.Rejects(checkup.Route(r), symbol == spec.Spot) {
+				leg.BookInvalid = true
+			} else if b.routeLive(r) {
 				leg.Venues = append(leg.Venues, r.Venue)
 			}
 		}
 		slices.Sort(leg.Venues)
-		leg.Blocked = len(leg.Venues) == 0
+		leg.Blocked = leg.BookInvalid || len(leg.Venues) == 0
+		a.BookInvalid = a.BookInvalid || leg.BookInvalid
 		for _, stop := range b.Stops {
 			if stop.Instrument == symbol && stop.Stopped {
 				leg.Blocked = true
@@ -176,7 +195,14 @@ func (b boardFrame) pair(o boardOriginal) (board.Pair, error) {
 		a.Legs = append(a.Legs, leg)
 		a.Blocked = a.Blocked || leg.Blocked
 	}
-	a.Blocked = a.Blocked || !b.Running || !b.active() || !b.ladder(policy, o.Symbol, "") || !spec.Hours.Open(time.UnixMicro(b.at))
+	// The pricing engine takes the spread from the spot leg, or from
+	// the FX leg on FX-only paths. A direct anchor uses just the defaults.
+	prices := checkup.Policy{CustomerBPS: policy.CustomerBPS, PairBPS: policy.PairBPS, GlobalBPS: policy.GlobalBPS, Tiers: policy.Tiers}
+	bases := []string{""}
+	if len(a.Legs) > 0 {
+		bases = a.Legs[0].Venues
+	}
+	a.Blocked = a.Blocked || !slices.ContainsFunc(bases, prices.CanPrice) || !b.Running || !b.active() || !b.ladder(policy, o.Symbol, "") || !spec.Hours.Open(time.UnixMicro(b.at))
 	// Preserve an outstanding promise even when its hedge route goes red.
 	a.Quoting = slices.Contains(b.Quotes, boardQuote{o.Party, o.Subject, o.Symbol, o.Version, p.Version, fiat, b.Profile.Revision})
 	return a, nil
@@ -298,7 +324,7 @@ func (f *Facts) ReadPolicyBoard(ctx context.Context, s ops.Operator, q ops.Query
 	if e != nil {
 		return board.Page{}, e
 	}
-	b, e := f.readBoardFrame(ctx, s.Entity, q.Resource == "venue-status")
+	b, e := f.readBoardFrame(ctx, s.Entity, q.Resource)
 	if e != nil {
 		return board.Page{}, e
 	}

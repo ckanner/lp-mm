@@ -13,11 +13,13 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/checkup"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/jackc/pgx/v5"
 )
 
-// The fixture defines only BG05's read-side projection. The remaining inputs
+// The fixture defines BG05's read projection and versioned depth caps. Other inputs
 // are real account registrations, ledger dimensions and trading policy tables.
 // Running the BG05 view against its authoritative writer is a separate check.
 func checkBench(t *testing.T) *registryBench {
@@ -45,13 +47,33 @@ func checkBench(t *testing.T) *registryBench {
 	now := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
 	profile := checkup.Profile{
 		Venues:     []checkup.Venue{{Venue: "spot", Enabled: true, FeeRate: "0"}},
-		Routes:     []checkup.Source{{Venue: "spot", Instrument: "BTC/USDT", Enabled: true, Available: true, SpecAt: now}},
+		Routes:     []checkup.Source{{Venue: "spot", Instrument: "BTC/USDT", Enabled: true, Available: true, FeeRate: "0", SpecAt: now}},
 		Limits:     []checkup.Limit{{Instrument: "BTC/USDT", Enabled: true, LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2"}},
 		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01",
 	}
 	raw, e := json.Marshal(profile)
 	requireOK(t, e)
 	execute(t, d.a, "INSERT INTO ops_check_settings VALUES ('issuer','1',$1::jsonb),('neighbor','2','{}'::jsonb)", raw)
+	// The isolated BG06 schema predates the board writer. Seed the same
+	// revision and selected schedule that the live depth query consumes.
+	execute(t, d.a, `CREATE TABLE ops_policy_versions(entity_id text, revision bigint, profile jsonb,PRIMARY KEY(entity_id,revision))`)
+	key := market.Source{Venue: "spot", Pair: "BTC/USDT"}
+	feed := feedPolicy()
+	feed.TTL = time.Minute
+	src := board.Source{Venue: key.Venue, Instrument: key.Pair, ExternalID: spot.ID, Account: spot.AccountAlias, Inventory: accounts[0].LedgerKey,
+		SpecUS: orderClock(t, d.database).UnixMicro(), Revision: 1, Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000",
+		Schedule: "normal", Schedules: map[string]market.Policy{"normal": feed}}
+	approval, e := json.Marshal(board.Approval{UntilUS: src.SpecUS + time.Hour.Microseconds(), Sources: []board.Source{src}})
+	requireOK(t, e)
+	execute(t, d.a, "INSERT INTO ops_policy_versions SELECT 'issuer',n,$1::jsonb FROM generate_series(1,3) n", approval)
+	apply(t.Context(), d.a, configureMarket(key, feed, 0)).check(t, nil, false)
+	session, e := postgres.New(d.a).OpenFeed(t.Context(), key)
+	requireOK(t, e)
+	publishOrderBook(t, d.database, key, session, 1, "69990", [2]string{"70000", "1"})
+	stock := postgres.Stock{Entity: d.op.Entity, Venue: key.Venue, Account: src.Account, LedgerKey: src.Inventory,
+		Asset: "USDT", Observed: orderClock(t, d.database)}
+	stock.Expires = stock.Observed.Add(time.Minute)
+	apply(t.Context(), d.a, stockChange(stock, 0)).check(t, nil, false)
 	// Enforce read-only at the server. The application cannot silently insert a
 	// workflow, run, refresh or audit as a side effect of checking.
 	execute(t, d.a, "SET default_transaction_read_only=on")

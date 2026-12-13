@@ -90,7 +90,54 @@ PREFLIGHT = [
 ]
 
 
+def schedule_stamps():
+    for file, before, after in [
+        ("policy_detail.go", 'strings.Repeat("a", 64)', 'strings.Repeat("a", 63)'),
+        ("policy_detail.go", "boardTime(1)", "boardTime(0)"),
+        ("policy_fields.go", "v == o.calendar.Schedule", "false"),
+    ]:
+        detect("internal/adapters/postgres", file, before, after, "TestBoardStampDetailLimit")
+
+
+def item_stamps():
+    for before, after in [
+        ("stamp.Head == head", "true"),
+        ("stamp.AtUS <= b.at", "stamp.AtUS < b.at"),
+        ("stamp.AtUS <= b.at", "true"),
+        ("identifier.MatchString(stamp.Actor)", 'identifier.MatchString("lead")'),
+    ]:
+        detect("internal/adapters/postgres", "policy_fields.go", before, after, "TestBoardStampIntegrity")
+    for before, after in [
+        ("catalog.ValidSubject(stamp.Actor)", 'catalog.ValidSubject("lead")'),
+        ("privateStampDigits.MatchString(stamp.Actor)", "false"),
+        ("strings.ToUpper(stamp.Actor)", "stamp.Actor"),
+        ('ops.ResourceID(b.Entity, "ACTOR-REF", id, "", at)', 'ops.ResourceID(b.Entity, "ACTOR-REF", id, "", stamp.Actor)'),
+    ]:
+        detect("internal/adapters/postgres", "policy_fields.go", before, after, "TestBoardStampPrivacy")
+
+
+def board_book_checks():
+    for before, after in [
+        ("r.Fence(s, b, us) && s.Charge(b)", "r.Fence(s, b, us)"),
+        ("r.Fence(s, b, us) && s.Charge(b)", "s.Charge(b)"),
+        ("rate == r.FeeRate", "rate != r.FeeRate"),
+        ("fiatErr == nil || c.Stock", "fiatErr == nil || true"),
+        ("fiatErr == nil || c.Stock", "fiatErr == nil && c.Stock"),
+        ("r.Available && r.Enabled", "r.Enabled"),
+        ("r.Available && r.Enabled", "r.Available"),
+    ]:
+        detect("internal/adapters/postgres", "policy_books.go", before, after, "TestBoardBookValidity")
+    detect("internal/adapters/postgres", "policy_frame.go", "!slices.ContainsFunc(bases, prices.CanPrice)", "false && !slices.ContainsFunc(bases, prices.CanPrice)", "TestBoardSpreadSelection")
+    detect("internal/adapters/postgres", "policy_books.go", "if bad {", "if bad && false {", "TestBoardBookDiagnostics")
+    detect("internal/adapters/postgres", "policy_frame.go", "leg.Blocked = leg.BookInvalid ||", "leg.Blocked =", "TestBoardBookDiagnostics")
+    detect("internal/app/checkup", "model.go", "!spot || f.Stock", "!spot || true", "TestInspectionInvalidBooks")
+    detect("internal/app/checkup", "products.go", "if c.in.InvalidBooks.Rejects", "if false && c.in.InvalidBooks.Rejects", "TestInspectionInvalidBooks")
+
+
 if __name__ == "__main__":
+    board_book_checks()
+    item_stamps()
+    schedule_stamps()
     for case in PREFLIGHT:
         detect("internal/adapters/cex", *case)
     for case in AMOUNT:

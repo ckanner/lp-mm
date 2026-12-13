@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ func frameFixture(t *testing.T) (boardFrame, ops.Operator) {
 		Stops: []boardStop{{Instrument: pair, Revision: 1, Control: 5}}, Providers: []boardProvider{{ID: "id", Kind: "CEX", Provider: m.source.Venue, Alias: "demo", Enabled: true, Revision: 1, Bindings: []boardBinding{{"inventory", "VENUE", "BTC"}, {"inventory", "VENUE", "USDT"}}}},
 		Quotes: []boardQuote{{"client", "client", pair, 1, 1, 0, 1}}}
 	frame.Current.Routes[0].Available = true
+	frame.RouteBooks = []json.RawMessage{asJSON(validRouteBook(p.Sources[0]))}
 	field := func(kind, party, sub, symbol, value, unit string, policy any) opResource {
 		return opResource{Managed: true, Section: "prices", Kind: kind, ResourceID: ops.ResourceID(s.Entity, kind, party, sub, symbol), Party: party, Subject: sub, Symbol: symbol, Raw: value, Unit: unit, Policy: asJSON(policy), Enabled: true, Version: 1}
 	}
@@ -188,8 +190,8 @@ func TestBoardRouteEvidence(t *testing.T) {
 	}
 	v := lookupRule(t, b, s, "GLOBAL_BPS")
 	b.Profile.Changes = map[string]board.Stamp{v.ResourceID: {Actor: "someone", AtUS: orderUS}}
-	if lookupRule(t, b, s, "GLOBAL_BPS").Actor != "someone" {
-		t.Fatal("actor lost")
+	if got := lookupRule(t, b, s, "GLOBAL_BPS"); got.Actor != "" || got.UpdatedAt != "" {
+		t.Fatal("stale, unbound board change used for current attribution")
 	}
 }
 
@@ -227,8 +229,10 @@ func TestBoardEncodedPageSize(t *testing.T) {
 
 func TestBoardRecentFirst(t *testing.T) {
 	b, s := frameFixture(t)
-	b.Resources[0].Changed = orderUS + 10
-	b.Resources[2].Changed = orderUS + 50
+	b.RuleStamps = map[string]boardItemStamp{
+		b.Resources[0].ResourceID: {Head: 1, Actor: "dealer", AtUS: orderUS - 50},
+		b.Resources[2].ResourceID: {Head: 1, Actor: "manager", AtUS: orderUS - 10},
+	}
 	b.at = orderUS + 1
 	b.Providers = append(b.Providers, boardProvider{ID: "z", Latest: orderUS}, boardProvider{ID: "a", Latest: orderUS}, boardProvider{ID: "b", Latest: orderUS + 1})
 	v := b.venues("")
@@ -286,5 +290,74 @@ func TestBoardVenueTimes(t *testing.T) {
 		limited := s
 		limited.Grants = slices.DeleteFunc(slices.Clone(s.Grants), func(grant string) bool { return grant == drop })
 		opFail(t, nil, opRead(t, limited, q), "FORBIDDEN")
+	}
+}
+
+func TestBoardStampIntegrity(t *testing.T) {
+	b, s := frameFixture(t)
+	b.Profile.Revision = 5
+	b.Resources[1].Version = 7
+	b.RuleStamps = map[string]boardItemStamp{}
+	for _, tc := range []struct {
+		kind string
+		head int64
+	}{{"GLOBAL_BPS", 7}, {"LONG_BAND", 5}, {"FIAT_ENABLED", 1}} {
+		v := lookupRule(t, b, s, tc.kind)
+		for _, bad := range []boardItemStamp{
+			{Head: tc.head + 1, Actor: "other", AtUS: b.at},
+			{Head: tc.head, Actor: "future", AtUS: b.at + 1},
+			{Head: tc.head, Actor: "missing"},
+			{Head: tc.head, Actor: "invalid actor", AtUS: b.at},
+		} {
+			b.RuleStamps[v.ResourceID] = bad
+			got := lookupRule(t, b, s, tc.kind)
+			if got.Actor != "" || got.UpdatedAt != "" || got.Value != v.Value || got.Editable != v.Editable {
+				t.Fatal("untrusted origin changed field", tc.kind, bad, got)
+			}
+		}
+		b.RuleStamps[v.ResourceID] = boardItemStamp{Head: tc.head, Actor: "lead", AtUS: b.at}
+		if got := lookupRule(t, b, s, tc.kind); got.Actor != "lead" || got.UpdatedAt != boardTime(b.at) || got.Value != v.Value {
+			t.Fatal("same-cut source lost", tc.kind, got)
+		}
+	}
+}
+
+func TestBoardStampPrivacy(t *testing.T) {
+	b, s := frameFixture(t)
+	v := lookupRule(t, b, s, "GLOBAL_BPS")
+	for _, tc := range []struct {
+		actor           string
+		hidden, invalid bool
+	}{
+		{"lead", false, false}, {strings.Repeat("a", 64), false, false},
+		{"finance/import", true, false}, {strings.Repeat("b", 65), true, false}, {strings.Repeat("b", 128), true, false},
+		{"account12345678", true, false}, {"ACTOR-REF-pretend", true, false}, {"actor-ref-pretend", true, false},
+		{"actor ref", false, true}, {strings.Repeat("b", 129), false, true},
+	} {
+		b.RuleStamps = map[string]boardItemStamp{v.ResourceID: {Head: 1, Actor: tc.actor, AtUS: b.at}}
+		b.ControlActor, b.ControlUS = tc.actor, b.at
+		b.Stops[0].Actor, b.Stops[0].Changed = tc.actor, b.at
+		for _, kind := range []string{"GLOBAL_BPS", "HALT", "RESUME_RISK"} {
+			rule := lookupRule(t, b, s, kind)
+			want, at := tc.actor, boardTime(b.at)
+			if tc.invalid {
+				want, at = "", ""
+			} else if tc.hidden {
+				want = ops.ResourceID(b.Entity, "ACTOR-REF", rule.ResourceID, "", at)
+				if !catalog.ValidSubject(want) || rule.Actor == tc.actor {
+					t.Fatal("unsafe source identity in rules")
+				}
+			}
+			if rule.Actor != want || rule.UpdatedAt != at {
+				t.Fatal("inconsistent source references", kind)
+			}
+		}
+	}
+	b.ControlActor, b.ControlUS = "operator", b.at+1
+	b.Stops[0].Actor, b.Stops[0].Changed = "operator", b.at+1
+	for _, kind := range []string{"HALT", "RESUME_RISK"} {
+		if row := lookupRule(t, b, s, kind); row.Actor != "" || row.UpdatedAt != "" {
+			t.Fatal("future control leaked")
+		}
 	}
 }

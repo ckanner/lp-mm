@@ -257,3 +257,42 @@ func TestInspectionQuoteTerms(t *testing.T) {
 		t.Fatal("expired conversion", result)
 	}
 }
+
+func TestInspectionInvalidBooks(t *testing.T) {
+	in := data()
+	current := in.Policies[0].Routes[0]
+	in.Profile.Routes[0].Available = false
+	missing := evaluate(t, in)
+	in.InvalidBooks = BookFailures{{Route: current, Stock: true}}
+	damaged := evaluate(t, in)
+	if damaged.Revision == missing.Revision || damaged.Complete || damaged.Red != 2 || damaged.Items[0].Code != "BOOK_INVALID" || damaged.Items[1].Code != "NO_ROUTE" {
+		t.Fatal("unavailable and invalid must remain distinct", damaged)
+	}
+	loc := Location{Party: "client", Subject: "customer", Pair: "BTC/EUR", Instrument: current.Pair, Venue: current.Venue, Section: "pairs"}
+	if damaged.Items[0].Location != loc || damaged.Items[0].Severity != "RED" {
+		t.Fatal("wrong diagnostic", damaged.Items[0])
+	}
+	// Same public market with a different ledger or account may not reach
+	// the decoder. Never attribute its failure to this customer's route.
+	for _, f := range []func(*Route){
+		func(r *Route) { r.Account = "other" }, func(r *Route) { r.Inventory = "other" },
+		func(r *Route) { r.Pair = "ETH/USDT" }, func(r *Route) { r.Venue = "unused" },
+	} {
+		other := current
+		f(&other)
+		in.InvalidBooks = BookFailures{{Route: other, Stock: true}}
+		if report := evaluate(t, in); report.Red != 1 || report.Items[0].Code != "NO_ROUTE" {
+			t.Fatal("wrong route implicated", report)
+		}
+	}
+	in.InvalidBooks = BookFailures{{Route: current, Stock: true}}
+	in.InvalidBooks[0].Stock = false
+	if in.InvalidBooks.Rejects(current, true) || !in.InvalidBooks.Rejects(current, false) {
+		t.Fatal("only spot requires stock before decoding a feed")
+	}
+	in.InvalidBooks[0].Stock = true
+	in.Policies[0].Routes[0].Disabled = true
+	if report := evaluate(t, in); report.Red != 1 || report.Items[0].Code != "NO_ROUTE" {
+		t.Fatal("disabled customer route implicated", report)
+	}
+}

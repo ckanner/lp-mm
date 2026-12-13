@@ -202,6 +202,10 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		// of a board revision. Rebuild the projection inside the write lock.
 		// A replay of a committed operation returns before reaching this point.
 		if err := v.describe(b.Entity); err != nil {
+			var failure *ops.Failure
+			if errors.As(err, &failure) {
+				failure.OperationID = x.OperationID
+			}
 			return board.Result{}, err
 		}
 		if v.Detail != nil {
@@ -242,7 +246,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		if b.Profile.Changes == nil {
 			b.Profile.Changes = map[string]board.Stamp{}
 		}
-		b.Profile.Changes[x.ResourceID] = board.Stamp{Actor: s.Actor, AtUS: b.at}
+		b.Profile.Changes[x.ResourceID] = board.Stamp{Actor: s.Actor, AtUS: b.at, SourceAfter: sourceAfter}
 		if _, e = f.publishBoard(ctx, b, previous, false); e != nil {
 			return board.Result{}, e
 		}

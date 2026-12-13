@@ -92,6 +92,7 @@ const destinations: Record<Finding["code"], Destination> = {
   MISSING_SPREAD: { page: "rules", ruleSection: "prices" },
   TIER_LIMIT: { page: "rules", ruleSection: "prices" },
   NO_ROUTE: { page: "rules", ruleSection: "pairs" },
+  BOOK_INVALID: { page: "activePairs" },
   POSITION_LIMIT: { page: "rules", ruleSection: "risk" },
   VENUE_FEE: { page: "rules", ruleSection: "venues" },
   CUSTOMER_LIMIT: { page: "rules", ruleSection: "parties" },

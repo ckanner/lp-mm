@@ -125,3 +125,61 @@ for (const width of widths) {
     expect(errors).toEqual([]);
   });
 }
+
+const brokenBook = {
+  ...check,
+  code: "BOOK_INVALID",
+  party: "client",
+  subject: "client",
+  pair: "BTC/USDT",
+  instrument: "BTC/USDT",
+  venue: "alpha",
+  description: "当前启用场所的盘口无效，可能导致整笔报价被拒绝",
+};
+for (const width of widths) {
+  test(`BG06 · ${width} px · 坏档保留健康备路，核对原客户和币对后返回体检`, async ({ page }) => {
+    const { button, errors, checkpoint } = await openConsole(
+      page,
+      width,
+      [...grants, "CHECKS_READ", "BENEFICIARY_READ"],
+      (req, url) => {
+        if (req.method() !== "GET") return undefined;
+        if (url.pathname === "/ops/v1/catalogue")
+          return { json: { ...operations.catalogue, items: [] } };
+        if (url.pathname === "/ops/v1/checkup")
+          return { json: { ...report, red: 1, items: [brokenBook] } };
+        if (url.pathname === "/ops/v1/active-pairs")
+          return {
+            json: {
+              ...pair,
+              items: [
+                { ...pair.items[0], party: "another" },
+                {
+                  ...pair.items[0],
+                  blocked: true,
+                  bookInvalid: true,
+                  legs: [
+                    { instrument: "BTC/USDT", venues: ["beta"], blocked: true, bookInvalid: true },
+                  ],
+                },
+              ],
+            },
+          };
+        return undefined;
+      },
+    );
+    await button("体检结果").press("Enter");
+    await expect(page.getByText(brokenBook.description)).toBeVisible();
+    await button(/前往在用币对/).press("Enter");
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(page.getByText(/another/)).toHaveCount(0);
+    await expect(page.getByText("盘口异常，报价受阻")).toBeVisible();
+    await expect(page.getByText(/即使还有其他场所/)).toBeVisible();
+    await expect(page.getByRole("article")).toContainText("通过检查的场所　beta");
+    await expect(page.getByText(/该腿无可用场所|配置可用/)).toHaveCount(0);
+    await checkpoint("BG06-book-invalid");
+    await button("返回体检结果").press("Enter");
+    await expect(button(/前往在用币对/)).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}

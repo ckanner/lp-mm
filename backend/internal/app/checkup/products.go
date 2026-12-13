@@ -88,6 +88,14 @@ func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
 			if r.Disabled || r.Pair != pair {
 				continue
 			}
+			// A malformed selected feed fails the whole quote before the
+			// per-source fee and eligibility checks can skip that route.
+			if c.in.InvalidBooks.Rejects(r, pair == p.Spot) {
+				at := loc
+				at.Instrument, at.Venue = pair, r.Venue
+				c.add("BOOK_INVALID", "当前启用场所的盘口无效，可能导致整笔报价被拒绝", at)
+				continue
+			}
 			v := c.venues[r.Venue]
 			k := market.Source{Venue: r.Venue, Pair: pair}
 			source := c.sources[k]
@@ -104,7 +112,7 @@ func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
 			available = true
 			if pair == basis {
 				foundBasis = true
-				if spread(policy, r.Venue) {
+				if policy.CanPrice(r.Venue) {
 					priced = true
 				} else if _, set := policy.CustomerBPS[r.Venue]; set || policy.PairBPS != "" || policy.GlobalBPS != "" {
 					invalidBasis = true
@@ -121,14 +129,17 @@ func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
 		}
 	}
 	if !foundBasis {
-		priced = spread(policy, "")
+		priced = policy.CanPrice("")
 	}
 	if !priced && !invalidBasis {
 		loc.Section = "prices"
 		c.add("MISSING_SPREAD", "客户场所、币对和全局点差均无可用值", loc)
 	}
 }
-func spread(policy Policy, venue string) bool {
+
+// CanPrice checks the spread at the deepest tier using the same precedence
+// for the inspection and active-pair views. An explicit zero is a real rate.
+func (policy Policy) CanPrice(venue string) bool {
 	if b, ok := policy.CustomerBPS[venue]; venue != "" && ok {
 		return totalBelowLimit(b, policy.Tiers)
 	}

@@ -22,6 +22,15 @@ class ApprovedValues(unittest.TestCase):
     def row(self, kind):
         return deepcopy(self.pages[kind]["items"][0])
 
+    def test_invalid_book_only_marks_blocked_legs_and_pairs(self):
+        pair = json.loads(ops.FIXTURES.with_name("policyboard.json").read_text())["active-pairs"]["items"][0]
+        for model, example in (("ActivePair", pair), ("BoardLeg", pair["legs"][0])):
+            self.check(example, model)
+            self.check(dict(example, blocked=True, bookInvalid=True), model)
+            for blocked, marker in ((False, True), (True, False), (True, None), (True, "true"), (True, 1)):
+                with self.subTest(model=model, blocked=blocked, marker=marker), self.assertRaises(ValueError):
+                    self.check(dict(example, blocked=blocked, bookInvalid=marker), model)
+
     def test_selection_is_bound_only_on_writes_to_named_rules(self):
         self.check(self.base, "RuleChange")
         with self.assertRaises(ValueError):

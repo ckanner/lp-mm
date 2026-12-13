@@ -63,6 +63,12 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOpsPolicyChannel TestOpsPolicyTemplates TestOpsPolicyRatings \
     TestRegistryUpgrade TestRegistryLifecycle TestRegistryVenueRacesAndRollback TestRegistryPayments TestRegistryRejectLatePayments \
     TestRegistryOwnTransfer TestRegistryOutstandingAndRouteReferences TestRegistryNetZeroStillBlocks TestRegistryLegacyReceivingAccount TestRegistryConsole TestRegistryLegacyManualClose TestRegistryCurrencyScope TestRegistryHedgeCurrency \
+    TestBoardStampDetailBudget TestBoardItemStamps TestBoardTemplateStamps TestBoardProfileStamps \
+    TestBoardBudgetStamps TestBoardStampSequence TestBoardStampGap TestBoardStampLegacy \
+    TestBoardStampReadScope TestBoardStampUnboundSource TestBoardStampImportJump TestBoardStampAliases \
+    TestBoardStampRiskTransitions TestBoardStampRiskHistory TestBoardDepthSignal TestBoardDepthSides \
+    TestBoardDepthCut TestBoardDepthFeed TestBoardDepthCharge TestBoardDepthRestored \
+    TestBoardDepthStock TestBoardDepthMixed TestBoardDepthSpread \
     TestRuleHistory TestRuleHistoryAtomicLimit TestRuleHistoryAuditPages TestRuleHistoryLateCommit TestRuleHistoryCommitFailure \
     TestPolicySameNameReplacement TestPolicyRatingReplacement TestPolicyScheduleReview TestPolicyReceiptUpgrade \
     TestBoardVenueMarket TestBoardVenueSpot TestBoardVenueDeclined TestBoardVenueBroker TestBoardVenueBrokerDeclined TestBoardVenueBrokerWindow \

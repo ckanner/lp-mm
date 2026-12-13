@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
@@ -44,7 +45,14 @@ func (f *boardField) describe(entity string) error {
 	raw, _ := json.Marshal([]any{entity, f.ResourceID, f.Version, revision, selections})
 	sum := sha256.Sum256(raw)
 	f.Detail = &board.RuleDetail{Fingerprint: hex.EncodeToString(sum[:]), Current: selections[0], Options: selections[1:]}
-	row, _ := json.Marshal(f.Rule)
+	// A locked write deliberately omits historical attribution. Use the
+	// same conservative projection on both paths: a full public alias,
+	// the UTC timestamp, a bigint revision and the longer read-only flag.
+	// None of these placeholders is returned, stored or fingerprinted.
+	budget := f.Rule
+	budget.Actor, budget.UpdatedAt = strings.Repeat("a", 64), boardTime(1)
+	budget.Version, budget.Editable = "9223372036854775807", false
+	row, _ := json.Marshal(budget)
 	if len(row)+1 > boardByteLimit {
 		return opError("REPORT_TOO_LARGE")
 	}

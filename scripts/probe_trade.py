@@ -8,6 +8,14 @@ from pathlib import Path
 
 
 CASES = [
+    ("apps/ops/src/live/policy.ts", "!!row.actor === !!row.updatedAt", "true", "apps/ops/test/unit/policy.test.tsx", "真实规则快照"),
+    ("apps/ops/src/live/policy.ts", "!!row.bookInvalid === row.legs.some((leg) => !!leg.bookInvalid)", "true", "apps/ops/test/unit/policy.test.tsx", "在用币对分别"),
+    ("apps/ops/src/live/policy.ts", "!leg.bookInvalid || leg.blocked", "true", "apps/ops/test/unit/policy.test.tsx", "在用币对分别"),
+    ("apps/ops/src/live/inspection.ts", "if (row.code === \"BOOK_INVALID\")", "if (false)", "apps/ops/test/unit/checkup.test.tsx", "盘口异常精确"),
+    ("apps/ops/src/live/ruleTargets.ts", "target.code === \"BOOK_INVALID\"", "false", "apps/ops/test/unit/ruleTargets.test.tsx", "在用币对跨页"),
+    ("apps/ops/src/live/Checkup.tsx", "BOOK_INVALID: { page: \"activePairs\" }", "BOOK_INVALID: { page: \"settings\" }", "apps/ops/test/unit/checkup.test.tsx", "盘口异常精确"),
+    ("apps/ops/src/live/PolicyBoard.tsx", "leg.bookInvalid ? \"盘口异常，报价受阻\"", "false ? \"盘口异常，报价受阻\"", "apps/ops/test/unit/policyBoard.test.tsx", "有健康场所"),
+    ("apps/ops/src/live/PolicyBoard.tsx", "row.actor.startsWith(\"ACTOR-REF-\")", "false", "apps/ops/test/unit/policyBoard.test.tsx", "旧版来源引用"),
     ('apps/ops/src/live/transactions.ts', 'issue.code === "REPORT_TOO_LARGE"', 'false', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ('apps/ops/src/live/transactions.ts', 'issue.operationId === pointer.operationId', 'true', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ('apps/ops/src/live/transactions.ts', 'command.row.detail &&', 'true &&', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),

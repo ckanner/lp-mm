@@ -140,6 +140,12 @@ func (f *Facts) loadBook(ctx context.Context, k market.Source, id int64) (market
 	if err != nil {
 		return market.Snapshot{}, marketError(err)
 	}
+	return decodeMarketBook(k, r)
+}
+
+// Managed quotes and operational status must reject the same invalid or
+// expired levels. A caller supplies the market row and its database clock.
+func decodeMarketBook(k market.Source, r db.ReadMarketBookRow) (market.Snapshot, error) {
 	p, err := policy(r.Definition)
 	if err != nil {
 		return market.Snapshot{}, err

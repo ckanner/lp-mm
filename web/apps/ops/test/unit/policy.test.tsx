@@ -132,6 +132,8 @@ test("真实规则快照严格核对来源、规则编号、单位、选项、�
     { options: ["20", "20"] },
     { asOf: "" },
     { actor: "\n" },
+    { actor: "" },
+    { updatedAt: "" },
     { resourceId: "GLOBAL_BPS-x" },
     { resourceId: tier.resourceId },
     { updatedAt: "2027-12-12T15:00:00.000001Z" },
@@ -179,9 +181,16 @@ test("在用币对分别展示存量报价和阻断，空场所、重复腿、�
   const page = (patch: object) => w.activePairs({ ...pairs, items: [{ ...row, ...patch }] });
   checkPairs(w.activePairs(pairs));
   checkPairs(page({ legs: [leg], blocked: true, quoting: true }));
+  const badBook = { ...leg, venues: ["beta"], bookInvalid: true };
+  checkPairs(page({ legs: [badBook], blocked: true, bookInvalid: true }));
   for (const patch of [
     { enabled: false },
     { legs: [leg] },
+    { legs: [badBook], blocked: true },
+    { legs: [leg], blocked: true, bookInvalid: true },
+    { legs: [{ ...badBook, blocked: false }], blocked: true, bookInvalid: true },
+    { legs: [leg], blocked: true, bookInvalid: false },
+    { legs: [{ ...badBook, bookInvalid: false }], blocked: true },
     { legs: [{ ...leg, blocked: false }] },
     { legs: [leg, leg], blocked: true },
     { legs: [{ ...leg, venues: ["a", "a"] }] },

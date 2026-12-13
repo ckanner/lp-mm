@@ -116,7 +116,11 @@ export function rule(input: unknown) {
 }
 export type Rule = ReturnType<typeof rule>;
 export const rules = object({ ...shape, items: list(rule) });
-const leg = object({ instrument: pair, venues: list(subject), blocked: boolean });
+const bookInvalid = optional((value: unknown) => {
+  requireShape(value === true);
+  return value;
+});
+const leg = object({ instrument: pair, venues: list(subject), blocked: boolean, bookInvalid });
 export const activePairs = object({
   ...shape,
   items: list(
@@ -128,6 +132,7 @@ export const activePairs = object({
       enabled: boolean,
       quoting: boolean,
       blocked: boolean,
+      bookInvalid,
       legs: list(leg),
       section: choice("pairs"),
     }),

@@ -90,7 +90,7 @@ func TestPolicyReviewSchedule(t *testing.T) {
 	b, s := frameFixture(t)
 	source := &b.Profile.Sources[0]
 	id := lookupRule(t, b, s, "SCHEDULE").ResourceID
-	b.Profile.Choices[id] = []string{"unknown", "night"}
+	b.Profile.Choices[id] = []string{"unknown", source.Schedule, "night"}
 	night := market.Policy{Enabled: true, TTL: time.Second, MaxLevels: 3, Hours: catalog.Calendar{Sessions: []catalog.Window{{Start: 1, End: 1234567}}}, Pauses: []catalog.Window{{Start: 2, End: 3}}}
 	source.Schedules["night"] = night
 	source.Enabled = "false"
@@ -171,4 +171,35 @@ func TestPolicyRatingReview(t *testing.T) {
 	opFail(t, []sqlStep{frameStep(b)}, opRead(t, s, query), "INVALID_CONFIG")
 	stored.Raw = "another"
 	opFail(t, []sqlStep{frameStep(b)}, opRead(t, s, query), "INVALID_CONFIG")
+}
+
+func TestBoardStampDetailLimit(t *testing.T) {
+	b, s := frameFixture(t)
+	source := &b.Profile.Sources[0]
+	id := lookupRule(t, b, s, "SCHEDULE").ResourceID
+	b.Profile.Choices[id] = []string{source.Schedule}
+	item := lookupRule(t, b, s, "SCHEDULE")
+	if item.Editable || item.Options == nil || len(item.Options) != 0 {
+		t.Fatal("the only active calendar is not a writable choice")
+	}
+	f := boardField{Rule: item, original: boardOriginal{calendar: source}}
+	if err := f.describe(b.Entity); err != nil {
+		t.Fatal(err)
+	}
+	if f.Detail.Current.Value != source.Schedule || f.Detail.Options == nil || len(f.Detail.Options) != 0 {
+		t.Fatal("missing complete current schedule")
+	}
+	worst := f.Rule
+	worst.Actor, worst.UpdatedAt = strings.Repeat("u", 64), boardTime(1)
+	worst.Version, worst.Editable = "9223372036854775807", false
+	row, _ := json.Marshal(worst)
+	f.Name += strings.Repeat("b", boardByteLimit-len(row)-1)
+	f.Editable = true
+	if err := f.describe(b.Entity); err != nil {
+		t.Fatal("exact budget rejected", err)
+	}
+	f.Name += "b"
+	if err := f.describe(b.Entity); err == nil {
+		t.Fatal("unattributed write accepted oversized stamped rule")
+	}
 }

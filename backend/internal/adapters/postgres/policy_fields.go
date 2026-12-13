@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 )
 
@@ -19,6 +21,23 @@ type boardField struct {
 type boardAttribute struct {
 	kind, name, unit string
 	target           *string
+}
+
+var privateStampDigits = regexp.MustCompile(`[0-9]{8}`)
+
+// Import writers accept wider identifiers than the browser. Give these, as
+// well as account-like IDs, an opaque reference to the public change only.
+// Never hash a guessable private ID. The prefix is reserved even for ordinary
+// users; the reference is neither an identity nor an authorization input.
+func (b *boardFrame) ruleStamp(id string, head int64, stamp boardItemStamp) (string, string) {
+	if head > 0 && stamp.Head == head && stamp.AtUS > 0 && stamp.AtUS <= b.at && identifier.MatchString(stamp.Actor) {
+		at := boardTime(stamp.AtUS)
+		if !catalog.ValidSubject(stamp.Actor) || privateStampDigits.MatchString(stamp.Actor) || strings.HasPrefix(strings.ToUpper(stamp.Actor), "ACTOR-REF-") {
+			return ops.ResourceID(b.Entity, "ACTOR-REF", id, "", at), at
+		}
+		return stamp.Actor, at
+	}
+	return "", ""
 }
 
 func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
@@ -38,7 +57,10 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 		choices := []string{}
 		for _, v := range b.Profile.Choices[r.ResourceID] {
 			// A signed name alone cannot introduce an unapproved template.
-			if o.calendar != nil && !o.calendar.Schedules[v].Enabled {
+			// Only schedules resolve the current selection and its same-name
+			// candidate from exactly the same immutable map. Keep the full
+			// calendar once in Current, including for read-only operators.
+			if o.calendar != nil && (v == o.calendar.Schedule || !o.calendar.Schedules[v].Enabled) {
 				continue
 			}
 			if len(r.Options) == 0 && !namedChoice(r.Kind) || slices.Contains(r.Options, v) {
@@ -49,14 +71,14 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 		r.Editable = allowed && editable && s.CanWrite(r.ResourceID) && len(choices) > 0
 		r.Sensitive = true
 		r.Version = opNumber(b.Profile.Revision)
-		r.Actor, r.UpdatedAt = o.Actor, boardTime(o.Changed)
+		head := o.Version
 		if ptr != nil {
 			r.Value = *ptr
-			r.Actor, r.UpdatedAt = b.Profile.Verifier, boardTime(b.Profile.ImportedUS)
+			head = b.Profile.Revision
 		}
-		if a, ok := b.Profile.Changes[r.ResourceID]; ok {
-			r.Actor, r.UpdatedAt = a.Actor, boardTime(a.AtUS)
-		}
+		// Never attribute a field to the most recent whole-document editor.
+		// With no verifiable origin keep the value visible and the stamp blank.
+		r.Actor, r.UpdatedAt = b.ruleStamp(r.ResourceID, head, b.RuleStamps[r.ResourceID])
 		if r.Name == "" {
 			r.Name = r.Kind
 		}
@@ -103,7 +125,7 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 		}
 	}
 	for _, x := range b.Fiat {
-		add(boardOriginal{opResource: opResource{Version: x.Revision}, Actor: x.Actor, Changed: x.Changed}, board.Rule{Section: "settings", Kind: "FIAT_ENABLED", Name: "法币开关", Instrument: x.Currency, Value: strconv.FormatBool(x.Enabled), Options: []string{"true", "false"}, Source: "fiat_versions"}, nil, true)
+		add(boardOriginal{opResource: opResource{Version: x.Revision}}, board.Rule{Section: "settings", Kind: "FIAT_ENABLED", Name: "法币开关", Instrument: x.Currency, Value: strconv.FormatBool(x.Enabled), Options: []string{"true", "false"}, Source: "fiat_versions"}, nil, true)
 	}
 	group := func(section, symbol, venue, account string, fields ...boardAttribute) {
 		for _, a := range fields {
@@ -135,11 +157,14 @@ func (b *boardFrame) fields(s ops.Operator) ([]boardField, error) {
 			group("venues", x.Instrument, x.Venue, x.Account, boardAttribute{"FEE_RATE", "场所手续费率", "ratio", &x.FeeRate})
 		}
 	}
+	actor, at := b.ruleStamp("HALT", b.Control, boardItemStamp{Head: b.Control, Actor: b.ControlActor, AtUS: b.ControlUS})
 	out = append(out, boardField{Rule: board.Rule{Section: "settings", Kind: "HALT", Name: "紧急停发", Value: strconv.FormatBool(!b.Running), Source: "execution_controls", Sensitive: true,
-		ResourceID: "HALT", Version: opNumber(b.Control), Options: []string{}, Description: "停发与恢复发送分别授权，恢复须核对全部执行节点。", Actor: b.ControlActor, UpdatedAt: boardTime(b.ControlUS)}})
+		ResourceID: "HALT", Version: opNumber(b.Control), Options: []string{}, Description: "停发与恢复发送分别授权，恢复须核对全部执行节点。", Actor: actor, UpdatedAt: at}})
 	for _, v := range b.Stops {
+		id := ops.ResourceID(s.Entity, "RESUME_RISK", "", "", v.Instrument)
+		actor, at := b.ruleStamp(id, v.Control, boardItemStamp{Head: v.Control, Actor: v.Actor, AtUS: v.Changed})
 		out = append(out, boardField{Rule: board.Rule{Section: "risk", Kind: "RESUME_RISK", Name: "止损状态", Instrument: v.Instrument, Value: strconv.FormatBool(v.Stopped), Source: "positions", Sensitive: true,
-			Actor: v.Actor, UpdatedAt: boardTime(v.Changed), ResourceID: ops.ResourceID(s.Entity, "RESUME_RISK", "", "", v.Instrument), Version: opNumber(v.Control), PositionVersion: opNumber(v.Revision), Options: []string{}, Description: "恢复持仓带需要当前止损与仓位两个版本。"}})
+			Actor: actor, UpdatedAt: at, ResourceID: id, Version: opNumber(v.Control), PositionVersion: opNumber(v.Revision), Options: []string{}, Description: "恢复持仓带需要当前止损与仓位两个版本。"}})
 	}
 	slices.SortFunc(out, func(a, b boardField) int {
 		if a.UpdatedAt != b.UpdatedAt {

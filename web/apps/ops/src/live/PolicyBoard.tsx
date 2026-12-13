@@ -188,7 +188,9 @@ function RuleTable({ rows, desk, after }: Rows<Rule> & { after: string }) {
                 <span>版本 {row.version}</span>
               </span>
               <span>
-                {row.actor || "未记录"}
+                {row.actor.startsWith("ACTOR-REF-")
+                  ? `修改人已脱敏 · ${row.actor}`
+                  : row.actor || "未记录"}
                 <span>{instant(at, row.updatedAt)}</span>
               </span>
               <span>{current ? "收起" : "核对"}</span>
@@ -375,20 +377,27 @@ function ActivePairs({
               ["有效报价", row.quoting ? "仍有余量" : "暂无可用余量"],
             ]}
           />
+          {row.bookInvalid && (
+            <p className="ops-detail" data-warn="true">
+              有场所的盘口数据异常。即使还有其他场所，新询价也可能被拒绝。
+            </p>
+          )}
           {desk.origin?.scope && (
             <p className="ops-muted">
               先核对受阻腿的客户通道和场所源。币对开关会影响该客户的整个币对。
             </p>
           )}
           {row.legs.map((leg) => (
-            <p key={leg.instrument}>
+            <p key={leg.instrument} className="policy-leg">
               <b>{leg.instrument}</b>
-              {"　"}
-              {leg.venues.join("、") || (
+              <span data-warn={leg.blocked}>
+                {leg.bookInvalid ? "盘口异常，报价受阻" : leg.blocked ? "受阻" : "可用"}
+              </span>
+              {leg.venues.length ? (
+                <span>通过检查的场所　{leg.venues.join("、")}</span>
+              ) : (
                 <span data-warn="true">该腿无可用场所，币对敞口无法对冲</span>
               )}
-              {"　"}
-              <span data-warn={leg.blocked}>{leg.blocked ? "受阻" : "可用"}</span>
               {(!desk.origin?.scope || desk.origin.scope.instrument === leg.instrument) && (
                 <button
                   type="button"

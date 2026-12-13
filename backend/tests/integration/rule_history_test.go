@@ -15,6 +15,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -31,6 +32,12 @@ func historySession(t *testing.T, d *boardBench, p id.Profile) func(ops.Request,
 		r := user.request
 		r.RequestID = rand.Text()
 		value, e := store.RunOperations(t.Context(), r, user.Rules, ticket, req)
+		if want == "ACCESS_DENIED" {
+			if !errors.Is(e, id.ErrDenied) || value != nil {
+				t.Fatal("role was not denied before operations", e)
+			}
+			return nil
+		}
 		opsWant(t, e, want)
 		if want == "REPORT_TOO_LARGE" {
 			var issue *ops.Failure
@@ -214,6 +221,24 @@ func TestRuleHistoryAtomicLimit(t *testing.T) {
 	expect(t, d.a, "(SELECT count(*)=2 FROM ops_policy_versions) AND NOT EXISTS(SELECT FROM ops_commands WHERE action='RULE_MANAGE')")
 	cmd.Reason = "reviewed"
 	accepted := lead(ops.Request{Command: cmd}, "").(ops.Receipt)
+	after := d.detail(t, field)
+	if after.Editable || after.Options == nil || len(after.Options) != 0 || after.Detail.Options == nil ||
+		!reflect.DeepEqual(after.Detail.Current, before.Detail.Options[0]) {
+		t.Fatal("activated calendar not readable in full")
+	}
+	if row := d.rule(t, "SCHEDULE"); row.Editable || row.Value != after.Value || row.Options == nil || len(row.Options) != 0 {
+		t.Fatal("list differs from sole active option")
+	}
+	sameReceipt(t, accepted, lead(ops.Request{Command: cmd}, "").(ops.Receipt))
+	profile := consoleAdmin()
+	profile.Principal, profile.Role, profile.TradingLead = "auditor", id.OpsReader, false
+	profile.Grants = []string{"OPS_CONTEXT", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS", "CONFIG_READ"}
+	inspect := historySession(t, d, profile)
+	auditView := inspect(ops.Request{Query: ops.Query{Resource: "rules", ID: field}}, "").(board.Page)
+	if !reflect.DeepEqual(auditView.Items, []board.Rule{after}) {
+		t.Fatal("read-only operator lost full schedule")
+	}
+	inspect(ops.Request{Command: cmd}, "ACCESS_DENIED")
 	reader := d.op
 	reader.Grants = append(reader.Grants, "AUDIT_READ")
 	got := opsGet(t, d.database, reader, ops.Query{Resource: "rule-history", Actor: accepted.Audit.Actor, ID: cmd.OperationID, ResourceID: field}, "").(ops.RuleHistory)

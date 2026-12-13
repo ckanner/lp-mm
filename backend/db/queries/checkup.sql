@@ -1,13 +1,52 @@
 -- name: InspectSettings :one
 -- One read-only snapshot. Do not select raw bank, address or operator fields.
-WITH config AS (
- SELECT revision,payload FROM ops_check_settings WHERE entity_id=sqlc.arg(entity)::text
+WITH policies AS (
+ SELECT DISTINCT ON(institution_id,subject_id,pair) institution_id,subject_id,pair,revision,definition
+ FROM trading_policies WHERE entity_id=sqlc.arg(entity) ORDER BY institution_id,subject_id,pair,revision DESC
+), candidate_routes AS (
+ SELECT DISTINCT r.route FROM policies p
+ CROSS JOIN LATERAL jsonb_array_elements(
+   CASE WHEN jsonb_typeof(p.definition->'Routes')='array' THEN p.definition->'Routes' ELSE '[]'::jsonb END
+ ) r(route) WHERE NOT coalesce((r.route->>'Disabled')::boolean,false)
+), config AS (
+ -- Check the feed before applying the account schedule, as readBooks does.
+ -- A malformed live feed can abort all quotes. Over-limit or empty feed
+ -- sides need no raw levels: the shared decoder rejects an empty book.
+ SELECT v.revision,v.payload,(
+   SELECT jsonb_agg(CASE WHEN m.active AND m.sequence_no>0 AND b.levels IS NOT NULL THEN
+    jsonb_build_object('Route',r.route,'Source',s.src,'UntilUS',p.profile->'UntilUS',
+      'Revision',m.revision,'Generation',m.generation,'SequenceNo',m.sequence_no,
+      'OpenedUS',m.opened_us,'CapturedUS',m.captured_us,'Definition',h.definition,
+      'WithinDepth',size.bids BETWEEN 1 AND lim.maximum AND size.asks BETWEEN 1 AND lim.maximum,
+      'Levels',CASE WHEN size.bids BETWEEN 1 AND size.feed AND size.asks BETWEEN 1 AND size.feed THEN b.levels END,
+      -- For spot, lockBooks must be able to select at least one spending
+      -- side; available funds are checked later, after decoding the book.
+      'Stock',EXISTS(
+        SELECT FROM hedge_inventory i WHERE i.entity_id=v.entity_id AND i.venue=m.venue
+          AND i.venue_account=r.route->>'Account' AND i.ledger_key=r.route->>'Inventory'
+          AND i.asset IN (split_part(m.pair,'/',1),split_part(m.pair,'/',2)))
+    ) END ORDER BY r.route)
+   -- Customer routes select the feed before Source checks the approval.
+   -- A later withdrawal of a source does not retire its feed session.
+   FROM candidate_routes r
+   LEFT JOIN jsonb_array_elements(p.profile->'Sources') s(src)
+     ON s.src->>'Venue'=r.route->>'Venue' AND s.src->>'Instrument'=r.route->>'Pair'
+    AND s.src->>'Account'=r.route->>'Account' AND s.src->>'Inventory'=r.route->>'Inventory'
+   LEFT JOIN market_heads m ON m.venue=r.route->>'Venue' AND m.pair=r.route->>'Pair'
+   LEFT JOIN market_books b USING(venue,pair,generation,sequence_no)
+   LEFT JOIN market_source_versions h USING(venue,pair,revision)
+   CROSS JOIN LATERAL (SELECT s.src->'Schedules'->(s.src->>'Schedule') AS schedule) cap
+   CROSS JOIN LATERAL (SELECT least(1000,coalesce((h.definition->>'MaxLevels')::int,0)) AS feed,
+     CASE WHEN jsonb_typeof(b.levels->'Bids')='array' THEN jsonb_array_length(b.levels->'Bids') ELSE 0 END AS bids,
+     CASE WHEN jsonb_typeof(b.levels->'Asks')='array' THEN jsonb_array_length(b.levels->'Asks') ELSE 0 END AS asks) size
+   CROSS JOIN LATERAL (SELECT least(size.feed,coalesce((cap.schedule->>'MaxLevels')::int,0)) AS maximum) lim
+ ) AS route_books
+ FROM ops_check_settings v
+ JOIN ops_policy_versions p ON p.entity_id=v.entity_id AND p.revision=v.revision::bigint
+ WHERE v.entity_id=sqlc.arg(entity)::text
 ), products AS (
  SELECT DISTINCT ON(institution_id,pair) institution_id,pair,revision,definition
  FROM instrument_versions WHERE entity_id=sqlc.arg(entity) ORDER BY institution_id,pair,revision DESC
-), policies AS (
- SELECT DISTINCT ON(institution_id,subject_id,pair) institution_id,subject_id,pair,revision,definition
- FROM trading_policies WHERE entity_id=sqlc.arg(entity) ORDER BY institution_id,subject_id,pair,revision DESC
 ), fiat AS (
  SELECT DISTINCT ON(currency) currency,revision,enabled FROM fiat_versions
  WHERE entity_id=sqlc.arg(entity) ORDER BY currency,revision DESC
@@ -31,7 +70,7 @@ WITH config AS (
 )
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS captured,
  jsonb_build_object('Entity',sqlc.arg(entity)::text,'SettingsRevision',(SELECT revision FROM config),
- 'Profile',(SELECT payload FROM config),
+ 'Profile',(SELECT payload FROM config),'RouteBooks',(SELECT route_books FROM config),
  'Single',(SELECT policy->>'Single' FROM budget_heads WHERE entity_id=sqlc.arg(entity) AND institution_id='' AND asset=''),
  'Currency',(SELECT policy->>'Currency' FROM budget_heads WHERE entity_id=sqlc.arg(entity) AND institution_id='' AND asset=''),
  'RegistryRevision',(SELECT max(id) FROM registry_events WHERE entity_id=sqlc.arg(entity)),
