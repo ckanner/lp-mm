@@ -377,6 +377,21 @@ def check_managed(kinds, groups, count, managed, by_phase):
               and Decimal(r["available"])==received[r["asset"]], "unverified inventory credit")
 
 
+def worker_clocks(groups, rounds, params):
+    """Reconstruct each connection's call order, independent of event output order."""
+    for i in rounds:
+        for steps in ((1,), (2,), (3,), (4, 5)):
+            names = [f"r{i}-g{step}" for step in steps]
+            quotes = {q["id"]: q for name in names for q in groups[name]["quote"]}
+            for worker in range(params["workers"]):
+                previous = 0
+                for index in range(params["quotes"]):
+                    for name in names:
+                        current = quotes[f"{name}-w{worker}-{index}"]
+                        check(previous <= current["start_ns"], "overlapping worker quotes")
+                        previous = current["done_ns"]
+
+
 def sample_clocks(groups, by_phase, cuts, rounds):
     """Mirror burst, observe, settle and reconcile order in the Go fixture."""
     previous = by_phase["before"]["done_ns"]
@@ -385,6 +400,17 @@ def sample_clocks(groups, by_phase, cuts, rounds):
             name = f"r{i}-g{step}"
             g, sample = groups[name], by_phase[name]
             check(min(q["start_ns"] for q in g["quote"]) >= previous, "burst before prior cut")
+            # burst() joins all quote workers before observe(). Groups 4 and 5
+            # share that join, while the separate fault probes use other IDs.
+            cutoff = sample["start_ns"]
+            if step == 5:
+                # Sends are returned in group order. observe(5) follows settle(4).
+                first = f"r{i}-g4"
+                check(groups[first]["settle"][0]["done_ns"] <= sample["start_ns"],
+                      "group 5 sampled before group 4 settled")
+                cutoff = by_phase[first]["start_ns"]
+            check(all(q["done_ns"] <= cutoff for q in g["quote"] if q["id"].startswith(name + "-w")),
+                  "worker quote after burst")
             check(g["wire"][0]["done_ns"] <= sample["start_ns"]
                   and sample["done_ns"] <= g["settle"][0]["start_ns"], "sample outside dispatch")
             if step == 2:
@@ -451,6 +477,7 @@ def report(rows, params, managed=False):
     check(len(samples) == len(phases) and set(by_phase) == phases
           and samples[0]["phase"] == "before" and samples[-1]["phase"] == "after", "sampling gaps")
     sample_clocks(groups, by_phase, {c["cut"]: c["done_ns"] for c in kinds["recon"]}, rounds)
+    worker_clocks(groups, rounds, params)
     for s in samples:
         check(min(s["heap_bytes"], s["pg_bytes"], s["clients"]) > 0 and s["pg_utc_ns"] >= s["oldest_utc_ns"]
               and bool(s["pending"]) == bool(s["oldest_utc_ns"]), "invalid resource sample")

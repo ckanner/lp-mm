@@ -88,6 +88,18 @@ CHANGES = (
 
 
 T43_T44_CHANGES = (
+    ("replay_pressure", 'previous <= current["start_ns"]', 'True',
+     "test_worker_requests_are_serial_even_across_paired_groups"),
+    ("replay_pressure", 'previous <= current["start_ns"]', 'previous < current["start_ns"]',
+     "test_worker_requests_are_serial_even_across_paired_groups"),
+    ("replay_pressure", 'q["done_ns"] <= cutoff', 'q["done_ns"] < cutoff',
+     "test_worker_quotes_finish_before_the_first_sample_of_the_burst"),
+    ("replay_pressure", 'cutoff = by_phase[first]["start_ns"]', 'cutoff = sample["start_ns"]',
+     "test_worker_quotes_finish_before_the_first_sample_of_the_burst"),
+    ("replay_pressure", 'cutoff = by_phase[first]["start_ns"]', 'cutoff = by_phase[first]["done_ns"]',
+     "test_worker_quotes_finish_before_the_first_sample_of_the_burst"),
+    ("replay_pressure", 'groups[first]["settle"][0]["done_ns"] <= sample["start_ns"]', 'True',
+     "test_parallel_burst_samples_follow_settlement_order"),
     ("release_checks", 'ALERTS <= routes.keys()', 'True', "test_individual_alarm_scope_under_d4"),
     ("release_checks", 'event["receiver"] == text(assigned["receiver"])', 'True', "test_alarm_recipient_and_trace"),
     ("release_checks", 'event["escalatedTo"] == event["acknowledgedBy"]', 'event["escalatedTo"]',
@@ -127,6 +139,9 @@ SHADOW_CHANGES = (
     ("shadow_replay", '"actualObservationDays": 0', '"actualObservationDays": 5', "test_local_shadow_never_accepted"),
     ("shadow_replay", '"NOT_READY" if blockers else "LOCAL_COMPLETE"', '"LOCAL_COMPLETE"', "test_local_shadow_checkpoint"),
     ("shadow_replay", 'saved == identity', 'True', "test_local_shadow_calendar_and_batch"),
+    ("shadow_replay", 'db.execute("INSERT INTO ticks VALUES',
+     'db.commit()\n                db.execute("INSERT INTO ticks VALUES',
+     "test_local_shadow_final_tick_interrupted_before_commit"),
     ("shadow_replay", 'seq == len(samples) and seq < start', 'seq < start', "test_local_shadow_journal_binding"),
     ("shadow_replay", 'n == (0 if closed else len(samples))', 'n <= len(samples)', "test_local_shadow_faults"),
     ("venue_evidence", 'x["autoAdjusted"] is False', 'True', "test_local_shadow_shared_checks"),
@@ -208,7 +223,7 @@ X09_CHANGES = (
 def main():
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
-        paths = ["scripts/infra_probe.py", "deploy/local-drill.json", "scripts/replay_pressure.py",
+        paths = ["scripts/infra_probe.py", "deploy/local-drill.json",
                  "scripts/replay_faults.py", "tests/test_replay_pressure.py", "tests/test_audit_local.py",
                  "tests/test_release_gate.py", "tests/test_venue_evidence.py", "tests/test_shadow_replay.py",
                  "tests/load_witness.py", "tests/test_load_recovery.py",
@@ -220,11 +235,13 @@ def main():
             suite = "test_shadow_replay.py" if name.startswith("test_local_shadow_") else "test_release_gate.py"
             if module == "audit_local":
                 suite = "test_audit_local.py"
+            if module == "replay_pressure":
+                suite = "test_replay_pressure.py"
             if name.startswith(("test_bank_", "test_preflight_direction_")):
                 suite = "test_venue_evidence.py"
             if name.startswith("test_x09_"):
                 suite = "test_load_recovery.py"
-            for target in ("audit_local.py", "load_recovery.py", "release_gate.py", "release_checks.py", "venue_evidence.py", "shadow_replay.py"):
+            for target in ("audit_local.py", "load_recovery.py", "release_gate.py", "release_checks.py", "venue_evidence.py", "shadow_replay.py", "replay_pressure.py"):
                 shutil.copyfile(ROOT / "scripts" / target, base / "scripts" / target)
             filename = base / "scripts" / (module + ".py")
             original = filename.read_text(encoding="utf-8")

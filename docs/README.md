@@ -11,7 +11,7 @@
 - **排期**　目标三家现货交易所加一家外汇商。依 A2，首发先两家加外汇为 56 项，含后台增量和质量专项估计 61.9～74.2 人周。第三家同批为 58 项、63.7～76.8 人周。两人 26 周仍有缺口。后续另 9 项，合计 67 项。
 - **外单联调**　从[币安回环](./delivery/T34-T64.md)核对五步预演，再按[共享限额与发送复核](./delivery/T21-window.md)查同号防重、停发、预留查单额度和主库恢复。测试网使用独立的 [C1 交接单](./delivery/C1.md)。
 - **运行与诊断**　[告警演练](./delivery/W07-monitor.md)从本地 PG19 读取跨时点事件，核对关联、应答与升级。[一次性双站联调](./delivery/T43-local.md)可验证健康、建户及成交前后的定时对账。[收付联验](./delivery/T43-materials.md)复验独立凭据、双侧核销及第二件失败回滚。[审批联验](./delivery/T43-materials.md#第二阶段验收步骤)核对模板替换、停发应答和恢复时的库存。[自动对冲联验](./delivery/T43-auto.md)核对差额派发、按原号查回与停发后继续核查。[PG19 故障恢复](./delivery/pgrestart.md)和[压测与恢复](./delivery/T44-local.md)按独立环境取证。
-- **当前证据**　[T02 工程记录](./delivery/T02.md)保留早期工程基线。[G0 本地回放](./delivery/G0.md)、[G1 与 T42 待验事项](./delivery/G1.md)、[五角色联调](./delivery/T30-T63.md)和[后台验收](./delivery/BG15-T45.md)分别记录复测范围。正式进度见 [MASTER §7](./MASTER.md#7-当前执行记录)。外部通道、授权实盘与上线按[离线核验说明](./delivery/T42-T49.md)分别验收。
+- **当前证据**　[T02 工程记录](./delivery/T02.md)保留早期工程基线。[G0 本地回放](./delivery/G0.md)、[G1 与 T42 待验事项](./delivery/G1.md)、[81 项本机复测清单](./delivery/T42-local.md)、[五角色联调](./delivery/T30-T63.md)和[后台验收](./delivery/BG15-T45.md)分别记录复测范围。正式进度见 [MASTER §7](./MASTER.md#7-当前执行记录)。外部通道、授权实盘与上线按[离线核验说明](./delivery/T42-T49.md)分别验收。
 
 ### 对外沟通与总体设计
 

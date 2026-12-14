@@ -2,7 +2,7 @@
 
 机构客户按数量询价、确认成交，交易员管理报价和敞口，运营核对外部收付和账务。系统要能说明客户究竟成交了多少、场所还有多少委托未决，以及交收后能释放多少额度。
 
-**当前进度**　可在本机启动平台和运营双站，使用临时 PostgreSQL 19、真实登录与独立 HTTPS 入口演练。客户成交后可按原单查回，对账按固定截点生成批次。详见[后台逐项对照](docs/delivery/BG15-T45.md)和[工程验收](docs/delivery/G1.md)。数据均为合成，正式验收、实盘交易及生产发布均待授权。
+**当前进度**　可在本机启动平台和运营双站，使用临时 PostgreSQL 19、真实登录与独立 HTTPS 入口演练。客户成交后可按原单查回，对账按固定截点生成批次。按[81 项本机复测清单](docs/delivery/T42-local.md)查用例、预期结果和复跑命令。另见[后台逐项对照](docs/delivery/BG15-T45.md)、[工程验收](docs/delivery/G1.md)和[甲方待确认资料](docs/01-甲方资料与确认清单.md)。数据均为合成，正式验收、实盘交易及生产发布均待授权。
 
 [文档导航](docs/README.md) · [技术方案](docs/02-系统技术方案.md) · [研发总计划](docs/MASTER.md) · [技术选型实测](docs/engineering/06-WebSocket与前端选型.md) · [协作规范](AGENTS.md)
 
@@ -15,10 +15,11 @@
 ```sh
 export LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin
 (cd web && pnpm install --frozen-lockfile --strict-peer-dependencies && pnpm run build)
+(cd web && pnpm exec playwright install chromium)
 python3 -B scripts/local_demo.py --browser --smoke --observe-cycle
 ```
 
-上述命令用一次性库核对两个站点的只读用户、交易员窗口隔离、健康快照、双客户开户、报表、合成成交和连续三轮对账。交互演练改用 `python3 -B scripts/local_demo.py --browser --seconds 900`。只验证 API 可用 `--api-only --smoke`。脚本启动后只在本机显示临时账户文件的位置，不要把文件、凭据或现场日志上传到仓库。
+已安装 Google Chrome 时，可跳过 Chromium 下载，改在当前终端设置 `export LPMM_CHROME=1`。上述命令用一次性库核对两个站点的只读用户、交易员窗口隔离、健康快照、双客户开户、报表、合成成交和连续三轮对账。交互演练改用 `python3 -B scripts/local_demo.py --browser --seconds 900`。只验证 API 可用 `--api-only --smoke`。脚本启动后只在本机显示临时账户文件的位置，不要把文件、凭据或现场日志上传到仓库。
 
 完成构建并在同一工具目录准备 `psql` 后，可单独执行 `python3 -B scripts/rehearse_local.py`。[收付联验](docs/delivery/T43-materials.md)先验证第二张凭据失败时两侧回滚，再在新库按原单登记、核销和重放。用 `python3 -B scripts/rehearse_policy.py` [复验审批与停发](docs/delivery/T43-materials.md#第二阶段验收步骤)，对照同名模板、旧证明和两代执行端应答。另可依次运行 `python3 -B scripts/rehearse_venue.py` 和 `python3 -B scripts/rehearse_recon.py`，分别验证[断线查原号](docs/delivery/T43-venue.md)和[同批核实差异](docs/delivery/T43-recon.md)。`python3 -B scripts/rehearse_reversal.py` 另起新库验证[未核销收款冲正](docs/delivery/T43-reversal.md)。全部使用合成数据，不连接客户账户。
 

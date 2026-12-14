@@ -70,15 +70,9 @@ def restore_evidence(pg):
                 rollbackScope=pg["rollbackScope"], restoreSha256=canonical(pg))
 
 
-def review(pressure, infra):
-    import infra_probe
+def pressure_events(pressure):
+    """Recompute the load run only. Independent fault replay and recovery require review()."""
     import replay_pressure as p
-    baseline = infra_probe.local_report()
-    report = dict(infra)
-    pg = report.pop("postgres")
-    baseline.pop("postgres")
-    require(canonical(report) == canonical(baseline), "LOCAL_INFRA_DRIFT")
-    restore = restore_evidence(pg)
     fields(pressure, "schema scope params profile acceptance clock basis events invalid summary missing local_checks_passed faults")
     require(pressure["schema"] == "lpmm.pressure.v1" and pressure["scope"] == "local_pg19_loopback_only" and
             pressure["acceptance"] == dict(C4="UNSIGNED", D3="UNSIGNED", T43="NOT_MEASURED", release=False)
@@ -102,6 +96,19 @@ def review(pressure, infra):
     require(observed["within_local_bounds"] is True, "LOCAL_DEADLINE")
     require(canonical(observed) == canonical(pressure["summary"]) and pressure["local_checks_passed"] is True,
             "LOCAL_SUMMARY_DRIFT")
+    return observed
+
+
+def review(pressure, infra):
+    import infra_probe
+    baseline = infra_probe.local_report()
+    report = dict(infra)
+    pg = report.pop("postgres")
+    baseline.pop("postgres")
+    require(canonical(report) == canonical(baseline), "LOCAL_INFRA_DRIFT")
+    restore = restore_evidence(pg)
+    observed = pressure_events(pressure)
+    profile = pressure["profile"]
     f = fields(pressure["faults"], "status runs")
     require(len(rows(f["runs"],2)) == 2, "FAULT_REPEAT_COUNT")
     trials = [fault_report(run) for run in f["runs"]]

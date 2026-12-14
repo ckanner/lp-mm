@@ -45,17 +45,28 @@ class LocalShadow(unittest.TestCase):
         return report
 
     def test_local_shadow_checkpoint(self):
-        start = self.inspect("run", "--steps", "55")
+        for batch in ("SPLIT", "SAME"):
+            with self.subTest(batch=batch):
+                self.check_checkpoint(batch)
+
+    def check_checkpoint(self, batch):
+        def resume(*args, complete=False):
+            return self.inspect(batch, "--batch", batch, *args, complete=complete)
+
+        start = resume("--steps", "55")
         self.assertEqual(start["blockers"], ["INCOMPLETE_WINDOW"])
         self.assertEqual(start["observedTicks"], 55)
         self.assertEqual(sum(x["gaps"] for x in start["days"]), 242 - 55)
-        self.assertEqual(self.inspect("run", "--steps", "0"), start)
-        self.assertEqual(self.inspect("run", "--steps", "186")["observedTicks"], 241)
-        full = self.inspect("run", complete=True)
-        self.assertEqual(full, self.inspect("clean", complete=True))
-        self.assertEqual(full, self.inspect("run", "--steps", "0", complete=True))
+        self.assertEqual(resume("--steps", "0"), start)
+        near = resume("--steps", "186")
+        self.assertEqual(near["observedTicks"], 241)
+        self.assertEqual(near["blockers"], ["INCOMPLETE_WINDOW"])
+        full = resume(complete=True)
+        self.assertEqual(full, self.inspect("clean-" + batch, "--batch", batch, complete=True))
+        self.assertEqual(full, resume("--steps", "0", complete=True))
         self.assertEqual((full["expectedTicks"], full["observedTicks"]), (242, 242))
-        self.assertEqual(full["prerequisitesNotAttested"], ["T20", "T43", "T45"])
+        expected = ["T20", "T43", "T45"] + (["T65"] if batch == "SAME" else [])
+        self.assertEqual(full["prerequisitesNotAttested"], expected)
         self.assertEqual(len(full["days"]), 10)
         for stream in ("SHADOW", "CLOSE"):
             days = [row for row in full["days"] if row["stream"] == stream]
@@ -69,13 +80,14 @@ class LocalShadow(unittest.TestCase):
             self.assertEqual(day["productionRoute"], "BLOCKED")
             self.assertEqual(day["productionSends"], 0)
             self.assertEqual(day["realOrders"], 0)
+            self.assertEqual("KRAKEN" in day["samples"], batch == "SAME")
         self.assertEqual(full["days"][2]["samples"]["BROKER"]["USD/JPY"], 0)
         self.assertEqual(full["days"][2]["closedCalendar"], "sim-weekend")
         self.assertEqual(full["days"][7]["checks"]["RECON-05"], 25)
         self.assertEqual(full["days"][7]["checks"]["RECON-09"], 1)
-        self.assertEqual(full["days"][7]["observedBalances"], 9)
-        self.assertNotIn("KRAKEN", full["days"][0]["samples"])
-        self.assertEqual((self.folder / "run" / replay.FILE).stat().st_mode & 0o777, 0o600)
+        self.assertEqual(full["days"][7]["observedBalances"], 11 if batch == "SAME" else 9)
+        self.assertEqual(sum(x["simulatedOrders"] for x in full["days"][:5]), 121)
+        self.assertEqual((self.folder / batch / replay.FILE).stat().st_mode & 0o777, 0o600)
 
     def test_local_shadow_process_loss(self):
         initial = self.inspect("run", "--steps", "8")
@@ -92,6 +104,42 @@ os._exit(27)
         self.assertEqual(child.returncode, 27)
         self.assertEqual(self.inspect("run", "--steps", "0"), initial)
         self.assertEqual(self.inspect("run", complete=True), self.inspect("clean", complete=True))
+
+    def test_local_shadow_final_tick_interrupted_before_commit(self):
+        # Exercise collect's real checkpoint and payload writes in a separate process.
+        # Only a pre-existing file is opened, so the first two changes are for tick 242.
+        child = """
+from contextlib import contextmanager
+import os
+import shadow_replay as replay
+
+original = replay.local_store
+@contextmanager
+def interrupt(*args):
+    with original(*args) as db:
+        def before_commit(statement):
+            if statement == "COMMIT" and db.total_changes == 2:
+                os._exit(27)
+        db.set_trace_callback(before_commit)
+        yield db
+replay.local_store = interrupt
+raise SystemExit(replay.main())
+"""
+        for batch in ("SPLIT", "SAME"):
+            with self.subTest(batch=batch):
+                options = ("--batch", batch)
+                near = self.inspect(batch, *options, "--steps", "241")
+                self.assertEqual(near["observedTicks"], 241)
+                self.assertEqual(near["blockers"], ["INCOMPLETE_WINDOW"])
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", child, "--state", str(self.folder / batch), *options],
+                    cwd=ROOT / "scripts", text=True, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 27, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(self.inspect(batch, *options, "--steps", "0"), near)
+                finished = self.inspect(batch, *options, complete=True)
+                self.assertEqual(finished["observedTicks"], 242)
+                self.assertEqual(finished, self.inspect("clean-" + batch, *options, complete=True))
 
     def test_local_shadow_concurrent_writer(self):
         # Pause the first collector after it read its committed prefix.
@@ -135,14 +183,17 @@ os._exit(27)
         expected = {"missing-feed": "MISSING_PRODUCT_FEED", "isolation-unknown": "DAY_BOUNDARY_OR_LOAD",
                     "cursor-gap": "CURSOR_GAP", "missing-run": "RECON_FREQUENCY",
                     "unexplained": "UNEXPLAINED_DIFFERENCE"}
-        for name, reason in expected.items():
-            with self.subTest(name=name):
-                report = self.inspect(name, "--fault", name)
-                self.assertEqual(report["blockers"], [reason])
-                self.assertEqual(report["observedTicks"], report["expectedTicks"])
-                self.assertEqual(self.inspect(name, "--fault", name), report)
-                self.assertIn(reason, [row.get("reason") for row in report["days"]])
-        self.assertEqual(report["days"][7]["unexplained"], 1)
+        for batch in ("SPLIT", "SAME"):
+            for name, reason in expected.items():
+                with self.subTest(batch=batch, name=name):
+                    opts = (batch + "-" + name, "--batch", batch, "--fault", name)
+                    report = self.inspect(*opts)
+                    self.assertEqual(report["blockers"], [reason])
+                    self.assertEqual((report["observedTicks"], report["expectedTicks"]), (242, 242))
+                    self.assertEqual(self.inspect(*opts), report)
+                    self.assertIn(reason, [row.get("reason") for row in report["days"]])
+                    if name == "unexplained":
+                        self.assertEqual(report["days"][7]["unexplained"], 1)
 
     def test_local_shadow_journal_binding(self):
         for i, sql in enumerate(("DELETE FROM ticks WHERE seq=3", "DELETE FROM ticks WHERE seq=7",
