@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import select
 import shutil
+import socket
+import ssl
 import signal
 import stat
 import subprocess
@@ -213,6 +215,55 @@ def wait(procs):
         time.sleep(0.25)
 
 
+def check_sites(root, site=None):
+    sites = [site] if site else list(SITES)
+    require(all(k in SITES for k in sites), "未识别的本机站点")
+    expected = ssl.PEM_cert_to_DER_cert((root / "crt").read_text(encoding="ascii"))
+    tls_client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls_client.load_verify_locations(cafile=root / "ca")
+    tls_client.minimum_version = ssl.TLSVersion.TLSv1_3
+    links = []
+    for k in sites:
+        port = SITES[k][0]
+        host = k + ".localhost"
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as sock, \
+                    tls_client.wrap_socket(sock, server_hostname=host) as peer:
+                require(peer.getpeercert(binary_form=True) == expected, "站点与本机服务证书不符")
+        except OSError:
+            raise LocalError(f"{host} 不可用，请先启动对应本机站点并核对证书") from None
+        links.append(f"https://{host}:{port}/app")
+    return links
+
+
+def open_default(root, site):
+    for url in check_sites(root, site):
+        opener = ["/usr/bin/open"] if sys.platform == "darwin" else ["xdg-open"]
+        subprocess.run([*opener, url], check=True, timeout=15)
+        print(url)
+
+
+def running(root):
+    # A repeated dev invocation must not rebuild or terminate another terminal's services.
+    active = []
+    for name in ROLES:
+        try:
+            with lock(root, name):
+                pass
+        except LocalError:
+            active.append(name)
+    if not active:
+        return False
+    require(len(active) == len(ROLES), "部分服务已在独立运行，请分别启动其余进程。已运行 " + ", ".join(active))
+    links = check_sites(root)
+    for site, (port, api, health) in SITES.items():
+        status, _, _ = local.request(root, api, f"{site}.localhost:{port}", health)
+        require(status == 200, f"{site} API 尚未就绪")
+    print("本机服务已在运行，继续使用原终端和数据库。", *links, sep="\n")
+    print("打开站点用 mise run dev:browser，查看测试账号用 mise run dev:accounts")
+    return True
+
+
 def start(root, roles):
     with ExitStack() as stack:
         procs = {name: stack.enter_context(service(root, name)) for name in roles}
@@ -221,19 +272,15 @@ def start(root, roles):
                 print(f"https://{site}.localhost:{port}/app", flush=True)
         print("本机测试环境。Ctrl-C 停止本次启动的服务，保留数据。", flush=True)
         if len(roles) > 1:
-            print(f"另开终端执行 mise run dev:browser。测试账号文件 {root / 'users.json'}，请勿外传。", flush=True)
+            print("另开终端执行 mise run dev:browser，查看测试账号用 mise run dev:accounts。", flush=True)
         wait(procs)
 
 
 def execute(root, command, argument=None):
     if command == "browser":
-        with ExitStack() as stack:
-            if "LPMM_CHROME" not in os.environ and Path("/Applications/Google Chrome.app").is_dir():
-                os.environ["LPMM_CHROME"] = "1"
-            browser = local.browser(root, stack, shutil.which("node"), False, site=argument)
-            while not local.STOP and browser.poll() is None:
-                time.sleep(0.25)
-            require(local.STOP or browser.returncode == 0, "打开浏览器失败，请确认选定的网页已启动并已安装 Chromium")
+        open_default(root, argument)
+    elif command == "dev" and running(root):
+        return
     elif command == "onboard":
         merchant = argument
         with lock(root, "onboard"), database(root):

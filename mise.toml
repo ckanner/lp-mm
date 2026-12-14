@@ -48,7 +48,7 @@ description = "单独构建并运行运营网页"
 run = "python3 -B scripts/services.py web-ops"
 
 [tasks."dev:browser"]
-description = "从独立浏览器访问已运行的站点"
+description = "使用系统默认浏览器打开本机站点"
 run = "python3 -B scripts/services.py browser"
 
 [tasks."dev:check"]
@@ -58,3 +58,19 @@ run = "python3 -B scripts/check_services.py"
 [tasks."db:onboard"]
 description = "开通独立测试商户，例如 mise run db:onboard test-alpha"
 run = "python3 -B scripts/services.py onboard"
+
+[tasks."dev:accounts"]
+description = "列出本地测试角色与登录名，可选商户代号"
+run = "python3 -B scripts/dev_access.py accounts"
+
+[tasks."dev:otp"]
+description = "在本机终端显示测试角色当前动态口令，例如 customer"
+run = "python3 -B scripts/dev_access.py otp"
+
+[tasks."dev:password"]
+description = "在本机终端查看指定角色的测试密码"
+run = "python3 -B scripts/dev_access.py password"
+
+[tasks."dev:cert"]
+description = "本机 HTTPS 站点证书 status / init / trust / remove"
+run = "python3 -B scripts/dev_access.py cert"

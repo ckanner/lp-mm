@@ -14,19 +14,38 @@ mise install
 ```
 
 - 版本由 [mise.toml](../mise.toml) 固定。若 PostgreSQL 的 `initdb`、`postgres`、`pg_ctl` 没放在 `.local/pg19/bin`，在每个终端设置 `export LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin`。分机联验还需 PostgreSQL 支持 OpenSSL，`psql` 位于同目录或 PATH。
-- macOS 可使用标准安装位置的 Chrome。其余情况执行 `(cd web && mise exec -- pnpm exec playwright install chromium)`。本机专用浏览器只信任本次站点证书，不改系统信任库。
+- 日常访问使用系统默认浏览器。macOS 使用 `open`，Linux 需要 `xdg-open`。账号工具需要 `psql`。只有自动联验或独立演练需要 Chrome 或 `(cd web && mise exec -- pnpm exec playwright install chromium)`。
 - 默认数据在 `.local/services`，权限 0700。可在各终端统一设置 `LPMM_DEV_ROOT` 指向一个尚不存在的短绝对路径，最多 84 字节，不经过符号链接。首次自动创建。不要移动目录或复用现有库。更换测试场景时另选目录，保留旧库。
 
 ## 日常使用
 
-在一个终端执行 `mise run dev`，首次会构建、迁移、创建测试身份并启动下表全部进程。待两站就绪，在第二个终端执行 `mise run dev:browser`。浏览器和服务分别退出。没有演示计时器，登录过期需重新登录。Ctrl-C 停止本次启动的进程，数据保留。下次同一条命令即可恢复。一次性 `mise run demo` 和自动联验占用相同端口，请错开运行。
+在一个终端执行 `mise run dev`，首次会构建、迁移、创建测试身份并启动下表全部进程。待两站就绪，首次按下节核对证书，在第二个终端执行 `mise run dev:browser`。命令打开浏览器后即退出。再次执行 `mise run dev` 会检查已运行的服务并列出地址，原终端继续托管。部分进程单独运行时会提示冲突，避免重复初始化。没有演示计时器，登录过期需重新登录。Ctrl-C 停止本次启动的进程，数据保留。下次同一条命令即可恢复。一次性 `mise run demo` 和自动联验占用相同端口，请错开运行。
 
 | 页面 | 账号文件中的角色 | 用途 |
 |---|---|---|
 | `https://platform.localhost:5173/app` | `customer`、`platform-reader`、`dealer` | 客户询价成交、只读查询、交易员操作 |
 | `https://ops.localhost:5174/app` | `operator`、`ops-reader` | 运营写入、运营只读 |
 
-用本机编辑器私下查看运行目录中的 `users.json`。使用相应角色的 `username` 和 `password`，将 `totpSha256Base32` 导入支持 SHA-256 的离线验证器，选 6 位、30 秒。同一期动态码只用一次。不要分享文件、截图或验证码。不同角色用不同浏览器配置或先退出当前账号。
+## 本机证书和登录
+
+macOS 初次访问先执行 `mise run dev:cert` 核对站点证书指纹和信任状态。确认是自己的本机测试站点后执行 `mise run dev:cert trust`，在系统弹窗里自行授权。只运行单站时可用 `mise run dev:cert trust platform` 或 `mise run dev:cert trust ops`。两站共用一张叶子证书，命令核验所选站点与本机证书一致，只在当前用户范围信任该证书用于 SSL，不安装 CA。日常启动和打开浏览器都不会自动更改信任。
+
+需要提前生成文件时执行 `mise run dev:cert init`，正常启动会自动完成。停止使用或更换证书前用 `mise run dev:cert remove` 移除当前证书的用户信任。证书更新后需重新核对和授权。若已换证，请在系统钥匙串按原指纹移除旧项。Linux 或使用独立信任库的浏览器须在用户证书管理器中核对本机站点证书 `.local/services/crt`。浏览器仍报错时先检查域名解析和证书，切勿关闭 HTTPS 校验。
+
+```sh
+mise run dev:browser
+mise run dev:accounts
+mise run dev:password customer
+mise run dev:otp customer
+mise run dev:password operator
+mise run dev:otp operator
+```
+
+平台客户账号为 `buyer`，运营可写账号为 `finance`。按角色分别查询，准备登录时再取动态码。新商户可用 `mise run dev:accounts test-alpha`、`mise run dev:password customer test-alpha`、`mise run dev:otp customer test-alpha`。账号工具要求本机库正在运行，只接受本地初始化产生且与开户回执一致的私有文件。动态码为 SHA-256、6 位、30 秒，最后 5 秒自动等下一期。同一期有效码只能使用一次。不要共享终端、账号文件、截图或动态口令。不同角色使用独立浏览器配置或先退出。
+
+本机便利工具把两项材料放在同一设备，仅供合成测试账号。生产仍要求独立的第二因素。没有新增网页取码接口、固定口令或跳过登录校验的开关。部署机不分发账号文件或上述脚本。
+
+## 首笔交易与开户
 
 1. 按[首次成交和核销](../web/README.md#本地启动与实操)尝试客户买入 0.05 BTC、查回原单、核对两份凭据、双侧核销及调整授信。首次初始化预置的两份合成凭据只适用于默认商户的一笔匹配交易。后续成交不会自动生成新的外部凭据。
 2. 执行 `mise run db:onboard test-alpha` 新建另一家测试商户。服务运行中或停止后均可用。商户号为 `test-` 加 2～16 位小写字母或数字，首位字母，避免连续八位数字。专属客户及只读账号位于 `users-test-alpha.json`。同号重跑只复核原记录，不重复开户、不重发密码。
