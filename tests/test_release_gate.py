@@ -252,6 +252,11 @@ drop = venue.drop
 
 
 class OfflineGate(unittest.TestCase):
+    def assert_structure_only(self, summary):
+        self.assertEqual(summary["status"], "STRUCTURE_VERIFIED")
+        for action in ("canTrade", "canRelease", "canScale"):
+            self.assertIs(summary.get(action), False, action)
+
     def blocked(self,p,reason=None,**scope):
         with self.assertRaises(ev.EvidenceError) as raised:
             inspect(p,**scope)
@@ -486,9 +491,28 @@ class OfflineGate(unittest.TestCase):
                         self.assertEqual(len(summary["venuePhases"]),2+same)
                     if phase=="T49":
                         self.assertEqual(summary["postLaunchDays"],5)
-                    self.assertTrue(all(summary[k] is False for k in gate.NEVER))
-                    self.assertEqual(summary["status"],"STRUCTURE_VERIFIED")
-        self.assertEqual(inspect(fixture("T66"))["business"],12)
+                    self.assert_structure_only(summary)
+        third = fixture("T66")
+        summary = inspect(third)
+        self.assertEqual(summary["business"], 12)
+        self.assertEqual(summary["tasks"], 5)
+        self.assertEqual(summary["coverage"], 13)
+        self.assert_structure_only(summary)
+        self.assertEqual({r["id"] for r in third["records"] if r["source"] == "TASK_REVIEW"},
+                         {"T36", "T43", "T44", "T45", "T65"})
+
+    def test_each_phase_requires_original_evidence(self):
+        # Rebind the packet after deletion so only the missing record blocks it.
+        cases = [("T42", "CASE.BINANCE.V12", "MISSING_V12"), ("T48", "T45", "MISSING_T45"),
+                 ("PRE_RELEASE", "D5", "MISSING_D5"), ("T49", "D5", "MISSING_D5")]
+        for batch in ("SAME", "SPLIT"):
+            extra = [("T66", "T65", "MISSING_T65")] if batch == "SPLIT" else []
+            for phase, record_id, reason in cases + extra:
+                with self.subTest(batch=batch, phase=phase):
+                    packet = fixture(phase, batch)
+                    drop(packet, record_id)
+                    refresh_checks(packet)
+                    self.blocked(packet, reason, now=ev.stamp(DEPLOY) if phase == "PRE_RELEASE" else NOW)
 
     def test_scope_trust_clock_and_privacy(self):
         p=fixture("T42")
@@ -763,7 +787,7 @@ class OfflineGate(unittest.TestCase):
                     self.assertEqual(result["inLoadEvents"][mode], {k: rules.get(k, 0) for k in check.RULES})
                 self.assertEqual(result["worstUs"]["IMMEDIATE"], 1_000_000)
                 self.assertEqual(result["worstUs"]["STOP"], 1_000_000)
-                self.assertFalse(any(result[k] for k in gate.NEVER))
+                self.assert_structure_only(result)
 
     def test_profile_approval_and_minimum(self):
         for invalid, reason in (({}, "C4_COVERAGE"), ({"OTHER": 1}, "C4_COVERAGE"),

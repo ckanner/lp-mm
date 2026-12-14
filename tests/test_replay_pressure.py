@@ -279,12 +279,14 @@ class PressureEvidence(unittest.TestCase):
     def test_quote_queue_survives_counting_after_halt(self):
         rows = fixture()
         late = next(r for r in rows if r.get("id") == "r1-g4-w0-0")
+        last = next(r for r in rows if r.get("id") == "r1-g5-w0-0")
         stop = next(r for r in rows if r["kind"] == "halt")
         end = stop["done_ns"]
         late.update(outcome="HALTED_IN_LOAD", quote="", start_ns=end, done_ns=end+1)
+        last.update(outcome="HALTED_IN_LOAD", quote="", start_ns=end+1, done_ns=end+2)
         result = pressure.summarize(events(rows), 0, PARAMS)
         self.assertTrue(result["local_checks_passed"], result["invalid"])
-        self.assertEqual(result["summary"]["quote"]["outcomes"]["HALTED_IN_LOAD"], 1)
+        self.assertEqual(result["summary"]["quote"]["outcomes"]["HALTED_IN_LOAD"], 2)
         late.update(outcome="OK", quote="Q4999")
         self.assertFalse(pressure.summarize(events(rows), 0, PARAMS)["local_checks_passed"])
 
@@ -314,6 +316,74 @@ class PressureEvidence(unittest.TestCase):
             quote = next(r for r in rows if r.get("id") == group+"-w0-0")
             quote.update(start_ns=4500*MS, done_ns=4501*MS)
             self.assertFalse(pressure.summarize(events(rows), 0, PARAMS)["local_checks_passed"])
+
+    def test_parallel_burst_samples_follow_settlement_order(self):
+        for offset in (0, -1, -4 * MS):
+            with self.subTest(offset=offset):
+                rows = fixture()
+                fourth = next(r for r in rows if r.get("group") == "r1-g4" and r["kind"] == "settle")
+                fifth = next(r for r in rows if r.get("phase") == "r1-g5")
+                delta = fourth["done_ns"] + offset - fifth["start_ns"]
+                for name in ("start_ns", "done_ns", "pg_utc_ns", "oldest_utc_ns"):
+                    fifth[name] += delta
+                result = pressure.summarize(events(rows), 0, PARAMS)
+                if offset == 0:
+                    self.assertTrue(result["local_checks_passed"], result["invalid"])
+                else:
+                    self.assertFalse(result["local_checks_passed"])
+                    self.assertIn("group 5 sampled before group 4 settled", result["invalid"][0])
+
+    def test_worker_quotes_finish_before_the_first_sample_of_the_burst(self):
+        for step, first in ((1, 1), (2, 2), (3, 3), (4, 4), (5, 4)):
+            with self.subTest(group=step):
+                rows = fixture()
+                sample = next(r for r in rows if r.get("phase") == f"r1-g{first}")
+                worker = next(r for r in rows if r.get("id") == f"r1-g{step}-w1-0")
+                cutoff = sample["start_ns"]
+                if step >= 4:
+                    worker.update(outcome="HALTED_IN_LOAD", quote="")
+                if step == 4:
+                    last = next(r for r in rows if r.get("id") == "r1-g5-w1-0")
+                    last.update(outcome="HALTED_IN_LOAD", quote="", start_ns=cutoff-1, done_ns=cutoff)
+                worker.update(start_ns=cutoff - MS, done_ns=cutoff-1 if step == 4 else cutoff)
+                self.assertTrue(pressure.summarize(events(rows), 0, PARAMS)["local_checks_passed"])
+                too_late = [cutoff + 1]
+                if step == 5:
+                    later = next(r for r in rows if r.get("phase") == "r1-g5")
+                    too_late.append(sample["done_ns"] + 1)
+                    self.assertLess(too_late[-1], later["start_ns"])
+                for tick in too_late:
+                    worker["done_ns"] = tick
+                    rejected = pressure.summarize(events(rows), 0, PARAMS)
+                    self.assertFalse(rejected["local_checks_passed"])
+                    self.assertIn("worker quote after burst", rejected["invalid"][0])
+
+    def test_worker_requests_are_serial_even_across_paired_groups(self):
+        rows = fixture()
+        params = dict(PARAMS, quotes=2)
+        rows[0].update(params)
+        quotes = {r["id"]: r for r in rows if r["kind"] == "quote" and "-w" in r["id"]}
+        for key, first in quotes.items():
+            # For each worker the last burst alternates 4/0, 5/0, 4/1, 5/1.
+            start = first["done_ns"]
+            if first["group"] == "r1-g4":
+                start = quotes[key.replace("g4", "g5")]["done_ns"]
+            if first["group"] == "r1-g5":
+                start += MS
+            rows.append(dict(first, id=key[:-1]+"1", quote=first["quote"]+"0",
+                             start_ns=start, done_ns=start+MS))
+        baseline = pressure.summarize(events(rows), 0, params)
+        self.assertTrue(baseline["local_checks_passed"], baseline["invalid"])
+        for before, after in (("g1-w0-0", "g1-w0-1"), ("g4-w1-0", "g5-w1-0"),
+                              ("g5-w0-0", "g4-w0-1"), ("g4-w1-1", "g5-w1-1")):
+            with self.subTest(before=before, after=after):
+                changed = copy.deepcopy(rows)
+                end = next(r["done_ns"] for r in changed if r.get("id") == "r1-"+before)
+                following = next(r for r in changed if r.get("id") == "r1-"+after)
+                following.update(start_ns=end-1, done_ns=end-1+MS)
+                result = pressure.summarize(events(changed), 0, params)
+                self.assertFalse(result["local_checks_passed"])
+                self.assertIn("overlapping worker quotes", result["invalid"][0])
 
     def test_fault_replay_checks_each_duration_before_comparison(self):
         for case, name, prefix, key, good, bad in (

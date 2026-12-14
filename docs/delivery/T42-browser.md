@@ -66,6 +66,22 @@ PR #104 第一版的 [web](https://github.com/ckanner/lp-mm/actions/runs/4919329
 
 [WebKit 首次运行](https://github.com/ckanner/lp-mm/actions/runs/49206519915/job/151376068270)通过 287 项，4 项失败。390 和 1280 两个宽度的切户用例都收到 `Load request cancelled`，与 macOS 返回的 `cancelled` 不同。现在按平台核对完整错误文本，仍分别要求切户时的 `AbortError`、旧报价被丢弃和当前机构报价正确。另两项是回执中断与报价到期，均在等待初始确认按钮时失败，与上一节复现的首屏状态一致。
 
+同一首版提交的 [Linux Firefox](https://github.com/ckanner/lp-mm/actions/runs/49206519915/job/151376068397)通过全部 291 项。Firefox 的成功不能替代 WebKit 的失败，也不能代替修订版重新运行。
+
+### 三个引擎的同版复验
+
+[PR #105](https://github.com/ckanner/lp-mm/pull/105) 的修订版为 `bdc2ff34ac10fec59a1899297012fd8597a8bffc`。核对 [Ubuntu 作业](https://github.com/ckanner/lp-mm/actions/runs/49209839653) 的实际构建提交 `d3abb5fb509df66de1ad2461e6658486054c0776`，其末个父提交为本次修订，源码树相同。按每份 GitHub 归档的 SHA-256 验证下载文件，再核对报告。
+
+| 引擎与原始作业 | 通过 | 失败、跳过、重试 | 核对依据 |
+|---|---:|---|---|
+| [Chromium](https://github.com/ckanner/lp-mm/actions/runs/49209839653/job/151386717655) | 291 | 各 0 | 逐项读取完整报告，47 个文件，每项恰有 1 条成功结果 |
+| [Firefox](https://github.com/ckanner/lp-mm/actions/runs/49209839653/job/151386717575) | 291 | 各 0 | 单进程校验实际浏览器、完整用例清单和报告，归档统计与清单摘要 |
+| [WebKit](https://github.com/ckanner/lp-mm/actions/runs/49209839653/job/151386717669) | 291 | 各 0 | 同样校验后仅上传汇总，首轮失败的切户和首次确认路径均通过 |
+
+按相对文件名和用例名称排序，三份清单的 SHA-256 都是 `a7bc614e6de37e49f04f55b9db473a13131040b023b8be01e02c44c02c756611`。这是同一批 291 项。本机 macOS 修复后先用 Chrome 和 WebKit 各完整跑一次，再从 `bdc2ff3` 的干净目录各跑一次，4 份结果均为 291 项通过，零跳过、零重试。核对两轮 39 份构建产物内容一致。四份报告里的文件及用例名称集合与 Ubuntu Chromium 相同。macOS Firefox 仍缺实际运行记录。
+
+独立的[双站联调](https://github.com/ckanner/lp-mm/actions/runs/49209839653/job/151386717567)另验 7 组、16 条路径，归档汇总与本地记录一致。工作流只保留 14 天的测试归档，正式验收前还要在获批版本和环境中重新执行并留档。
+
 ### 怎样复跑
 
 每个引擎各用一个干净目录，准备方法见 [T02](./T02.md)。在仓库根执行下列命令。把 `engine` 改为 `webkit` 可运行另一套。默认 Chromium 和 [TLS 联调](../../scripts/check_connected.sh)不设 `LPMM_E2E_BROWSER`。各目录不能同时占用同一组预览端口。

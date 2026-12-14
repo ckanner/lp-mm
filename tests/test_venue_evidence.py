@@ -394,7 +394,11 @@ class AuthorityChecks(Checks):
 
 class Trades(Checks):
     def test_minimum_per_venue_and_rate(self):
-        p = fixture()
+        for batch in ("SPLIT", "SAME"):
+            with self.subTest(batch=batch):
+                self.check_minimum(fixture("T46", batch))
+
+    def check_minimum(self, p):
         report = check(p)
         self.assertEqual(report["counts"], {"BINANCE": 200, "BITSTAMP": 200, "BROKER:EUR/USD": 20,
                          "BROKER:USD/JPY": 20, "FIAT:BTC/EUR": 2, "FIAT:BTC/USD": 1,
@@ -639,6 +643,12 @@ class Observations(Checks):
                        ("empty","at","2026-11-07T00:00:00Z"),("empty","source","FINANCE")])
 
 class ThirdVenue(Checks):
+    def check_kraken_minimum(self, pack):
+        short = deepcopy(pack)
+        drop(short, "Bthird-0", "Ethird-0")
+        body(short, "third-REVIEW")["orders"].pop(0)
+        self.assertRaisesRegex(ev.EvidenceError, "^MINIMUM_COVERAGE$", check, short)
+
     def test_same_release_cross_check(self):
         packs = [fixture(phase, "SAME") for phase in ("T46", "T47", "T66")]
         trusted = {}
@@ -651,6 +661,7 @@ class ThirdVenue(Checks):
         self.assertNotIn("KRAKEN", first["counts"])
         self.assertIn("KRAKEN", observations["venues"])
         self.assertEqual(third["counts"], {"KRAKEN": 200})
+        self.check_kraken_minimum(packs[2])
         self.assertEqual(observations["shadowDays"], third["shadowDays"])
         self.assertEqual(observations["dayDigest"], third["dayDigest"])
         self.assertEqual(len(third["dayDigest"]), 64)
@@ -707,9 +718,7 @@ class ThirdVenue(Checks):
             ("ROLLBACK", "body.venue", "BITSTAMP"), ("third-D1", "body.target", "INITIAL"),
             ("Bthird-0", "body.execution.venue", "BINANCE"),
         ])
-        drop(p, "Bthird-0", "Ethird-0")
-        body(p, "third-REVIEW")["orders"].pop(0)
-        self.assertRaisesRegex(ev.EvidenceError, "MINIMUM_COVERAGE", check, p)
+        self.check_kraken_minimum(p)
 
 
 if __name__ == "__main__":

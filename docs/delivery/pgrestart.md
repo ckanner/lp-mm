@@ -39,3 +39,5 @@ python3 -B scripts/ci_pgrestart.py
 ## 本机回归
 
 2026-12-13，使用 Go 1.27.5 编译并直接运行开启竞态检测的 PG19 进程用例。9 个顶层、8 个分支全部通过。用 [CI 解析器](../../scripts/ci_pgrestart.py)校验原始测试事件。分别跳过停启、只关闭会话、换错集群标识，两种抵消分支均能检出。另在 Python 验证中各删掉一个到期分支，确认拒收。容器版另由独立的 Linux 作业运行。
+
+在 [bb3caba](https://github.com/ckanner/lp-mm/commit/bb3caba170ed9619e572f4655791dc4a4e856dc5) 的 00035 版本上重新建库，使用 macOS arm64、Go 1.27.5、PostgreSQL 19.0，单独执行开启竞态检测的 10 个顶层用例。与前次相比多了 [TestVenueWindowCrash](./T21-window.md)，另逐项核对原到期的 2 个分支和晚到成交的 6 个分支。全数通过。将 273 条原始 JSON 测试事件交给同一个 CI 解析器，复核了完整名单、两种压力路径的回放参数和整包结束事件。273 是事件行数。容量另见[独立三轮结果](./T44-local.md)。
