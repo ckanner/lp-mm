@@ -213,3 +213,27 @@ func TestWireErrors(t *testing.T) {
 		t.Fatal("duplicate")
 	}
 }
+
+func TestTrustedProxyAddress(t *testing.T) {
+	b := browserFor(id.Platform)
+	values := [][]byte{[]byte("192.0.2.7")}
+	if b.clientAddress("10.0.0.2", values) != "10.0.0.2" {
+		t.Fatal("direct client chose quota address")
+	}
+	b.TrustedProxy = "10.0.0.2"
+	for _, peer := range []string{"", "10.0.0.1", "10.0.0.3"} {
+		if b.clientAddress(peer, values) != "" {
+			t.Fatal("wrong peer", peer)
+		}
+	}
+	for _, v := range [][][]byte{nil, {values[0], values[0]}, {[]byte("192.0.2.7, 192.0.2.8")}, {[]byte("fe80::1%lo0")}, {[]byte("::")}, {[]byte("::ffff:0.0.0.0")}, {[]byte("224.1.2.3")}} {
+		if b.clientAddress(b.TrustedProxy, v) != "" {
+			t.Fatal("ambiguous address accepted")
+		}
+	}
+	for raw, want := range map[string]string{"192.0.2.7": "192.0.2.7", "::ffff:192.0.2.8": "192.0.2.8", "2001:db8:0:0::1": "2001:db8::1"} {
+		if b.clientAddress("::ffff:10.0.0.2", [][]byte{[]byte(raw)}) != want {
+			t.Fatal("client not attributed", raw)
+		}
+	}
+}

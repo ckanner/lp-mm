@@ -1,0 +1,319 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+)
+
+func persistentExample(t *testing.T) persistentConfig {
+	t.Helper()
+	return persistentConfig{Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
+}
+
+func (s *seedTrace) ClockUS(context.Context) (int64, error) {
+	return s.authority.FromUS + 70000123, s.step("clock")
+}
+
+func TestPersistentSeedIsExplicit(t *testing.T) {
+	ctx := t.Context()
+	if persistentSeed(ctx, persistentConfig{}, nil) == nil || persistentRun(ctx, persistentConfig{}, localCluster{}) == nil {
+		t.Fatal("missing persistent keys accepted")
+	}
+	cfg := persistentExample(t)
+	guarded := &fakeDatabase{start: errStep}
+	if err := persistentSeed(ctx, cfg, guarded); !errors.Is(err, errStep) {
+		t.Fatal("database error not propagated", err)
+	}
+	path := filepath.Join(cfg.Root, "users.json")
+	before, err := os.ReadFile(path)
+	checkLocal(t, err)
+	if err = persistentSeed(ctx, cfg, guarded); !errors.Is(err, os.ErrExist) {
+		t.Fatal("replaced existing users", err)
+	}
+	if err = persistentRun(ctx, persistentConfig{Action: "worker", AuthKey: cfg.AuthKey, BankKey: cfg.BankKey, SeedTime: cfg.SeedTime, Root: cfg.Root}, localCluster{trading: guarded}); !errors.Is(err, errStep) {
+		t.Fatal("worker ignored failed connection", err)
+	}
+	after, err := os.ReadFile(path)
+	checkLocal(t, err)
+	if !slices.Equal(before, after) {
+		t.Fatal("credentials regenerated on restart")
+	}
+	for _, user := range persistentProfiles() {
+		if !user.Valid() {
+			t.Fatal("invalid profile", user.Role)
+		}
+		for _, permission := range []string{"USER_ADMIN", "ACCOUNT_MANAGE", "CASH_REGISTER", "SETTLEMENT_ALLOCATE", ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", ""), ops.ResourceID(issuer, "GLOBAL_BPS", "client", "client", symbol)} {
+			if slices.Contains(user.Grants, permission) != (user.Role == id.Operator) {
+				t.Fatal("wrong scope", user.Role, permission)
+			}
+		}
+	}
+	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"), wallet())
+	checkLocal(t, err)
+	s := &materialSeed{&seedTrace{t: t}}
+	checkLocal(t, x.seedPersistent(ctx, s))
+	if len(s.stocks) != 2 || s.stocks[0].Observed.UnixMicro() != s.authority.FromUS+70000123 || !slices.Equal(s.order[len(s.order)-5:], []string{"clock", "RECEIPT", "DELIVERY", "stock", "stock"}) || !slices.Contains(s.order, "wallet") {
+		t.Fatal("missing account, statements or inventory", s.order)
+	}
+	if x.writer != cfg.Writer || s.authority.UntilUS != cfg.SeedTime.AddDate(10, 0, 0).UnixMicro() || !slices.Equal(s.authority.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")], []string{"100000", "150000", "200000"}) {
+		t.Fatal("incorrect persistent terms")
+	}
+	for _, at := range []int{1, len(s.order) - 4, len(s.order) - 2, len(s.order)} {
+		failure := &materialSeed{&seedTrace{t: t, failAt: at}}
+		if !errors.Is(x.seedPersistent(ctx, failure), errStep) || len(failure.order) != at {
+			t.Fatal("continued after seed failure", at)
+		}
+	}
+}
+
+func TestPersistentAPIIsolation(t *testing.T) {
+	cfg := persistentExample(t)
+	trace := &seedTrace{t: t}
+	r := persistentService{localSites: testSites(t, trace)}
+	for _, site := range []id.Surface{id.Platform, id.Operations} {
+		h, err := r.bindAPI(newListener(), site, "https://private.example")
+		checkLocal(t, err)
+		seen := make(map[string]bool)
+		for _, route := range h.Routes() {
+			if strings.HasPrefix(route.Path, "/ops/") != (site == id.Operations) {
+				t.Fatal("cross-site route", route.Path)
+			}
+			seen[route.Path] = true
+		}
+		if site == id.Platform && (!seen["/v1/quotes"] || !seen["/v1/orders"]) || site == id.Operations && (!seen["/ops/v1/session/login"] || !seen["/ops/v1/health"]) {
+			t.Fatal("missing routes", site)
+		}
+		cfg.Action = map[id.Surface]string{id.Platform: "platform", id.Operations: "ops"}[site]
+		ctx, cancel := context.WithCancel(t.Context())
+		ln := newListener()
+		ch := make(chan error, 1)
+		go func() {
+			ch <- r.start(ctx, cfg, func(network, addr string) (net.Listener, error) {
+				if network != "tcp" || site == id.Platform && addr != cfg.PlatformAddr || site == id.Operations && addr != cfg.OpsAddr {
+					return nil, errStep
+				}
+				return ln, nil
+			})
+		}()
+		select {
+		case <-ln.entered:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("API did not start")
+		}
+		cancel()
+		checkLocal(t, <-ch)
+		if !ln.closed.Load() {
+			t.Fatal("listener leaked")
+		}
+	}
+	if len(trace.order) != 0 {
+		t.Fatal("API started worker tasks", trace.order)
+	}
+	ctx := t.Context()
+	if !errors.Is(r.start(ctx, cfg, func(string, string) (net.Listener, error) { return nil, errStep }), errStep) {
+		t.Fatal("ignored bind error")
+	}
+	cfg.OpsOrigin = "http://ops.example"
+	l := newListener()
+	if !errors.Is(r.start(ctx, cfg, func(string, string) (net.Listener, error) { return l, nil }), id.ErrInvalid) || !l.closed.Load() {
+		t.Fatal("accepted insecure origin")
+	}
+}
+
+// This test fixture gives each transaction its own read and write assertions.
+// No invocation of the HTTP surface may mutate market heads or publish prices.
+type persistentDB struct {
+	pgx.Tx
+	revision       int64
+	btc, usdt      string
+	scanErr        error
+	last           string
+	reads, signals int
+	closed         bool
+}
+
+func (*persistentDB) Close()                                                   {}
+func (d *persistentDB) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) { return d, nil }
+func (d *persistentDB) Commit(context.Context) error                           { return nil }
+func (d *persistentDB) Rollback(context.Context) error                         { return nil }
+func (d *persistentDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	d.reads++
+	d.last = sql
+	return d
+}
+func (d *persistentDB) Scan(dest ...any) error {
+	if d.scanErr != nil {
+		return d.scanErr
+	}
+	switch {
+	case d.last == persistentInventory:
+		*dest[0].(*int64) = d.revision
+		*dest[1].(*string) = d.btc
+		*dest[2].(*string) = d.usdt
+		*dest[3].(*time.Time) = time.Unix(1000, 0).UTC()
+	case d.last == persistentMarket:
+		*dest[0].(*int64) = d.revision
+		*dest[1].(*string) = d.usdt
+		*dest[2].(*int64) = 1000
+		*dest[3].(*int64) = 2000
+	case strings.Contains(d.last, "FROM lpmm_runtime_signals"):
+		*dest[0].(*time.Time) = time.Now().UTC()
+		*dest[1].(*string) = "ONLINE"
+		*dest[2].(*bool) = false
+	default:
+		return errStep
+	}
+	return nil
+}
+func (d *persistentDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	switch {
+	case strings.Contains(sql, "INSERT INTO lpmm_runtime_signals"):
+		d.signals++
+	case strings.Contains(sql, "UPDATE market_heads SET active=false"):
+		d.closed = true
+	default:
+		return pgconn.CommandTag{}, errStep
+	}
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func TestPersistentRefresh(t *testing.T) {
+	ctx := t.Context()
+	db := &persistentDB{revision: 19, btc: "1.5", usdt: "100000"}
+	trace := &seedTrace{t: t}
+	r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}}
+	r.trading = postgres.New(db)
+	r.ops = postgres.New(db)
+	if v := r.marketInputs(ctx); v(issuer).Live[feed()] != db.revision || len(v("not-owner").Live) != 0 || v(issuer).Observations["USDT"].Inventory.String() != "100000" {
+		t.Fatal("incorrect feed generation")
+	}
+	db.usdt = "malformed"
+	if len(r.marketInputs(ctx)(issuer).Live) != 0 {
+		t.Fatal("bad inventory allowed a live handle")
+	}
+	db.usdt = "100000"
+	for _, missing := range []error{nil, pgx.ErrNoRows, errStep} {
+		db.scanErr = missing
+		if missing != nil && len(r.marketInputs(ctx)(issuer).Live) != 0 {
+			t.Fatal("missing generation accepted")
+		}
+		before := db.reads
+		if _, err := r.trade(ctx, id.Request{}, r.rules, authn.Ticket{}, desk.Input{Task: desk.Quote}); !errors.Is(err, id.ErrDenied) || db.reads != before {
+			t.Fatal("feed read bypassed auth")
+		}
+		before = db.reads
+		_, err := r.operate(ctx, id.Request{}, r.rules, authn.Ticket{}, ops.Request{Query: ops.Query{Resource: "health"}})
+		if missing == errStep {
+			if !errors.Is(err, errStep) {
+				t.Fatal("health read ignored storage failure")
+			}
+		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+2 {
+			t.Fatal("health read bypassed auth")
+		}
+	}
+	if !errors.Is(r.publishPersistent(ctx, time.Now()), errStep) {
+		t.Fatal("stock read error lost")
+	}
+	db.scanErr = nil
+	db.btc = "invalid"
+	if !errors.Is(r.publishPersistent(ctx, time.Now()), errIsolation) {
+		t.Fatal("accepted malformed stock")
+	}
+	db.btc = "1.5"
+	trace.failAt = 2
+	if !errors.Is(r.publishPersistent(ctx, time.Now()), errStep) || len(trace.books) != 0 {
+		t.Fatal("published partial stock")
+	}
+	trace = &seedTrace{t: t, failAt: 1}
+	r.source = trace
+	if !errors.Is(r.worker(ctx, nil), errStep) || db.closed {
+		t.Fatal("continued after missing feed")
+	}
+	trace = &seedTrace{t: t}
+	r.source = trace
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	checkLocal(t, r.start(canceled, persistentConfig{Action: "worker", Pin: func(context.Context, int64) error { return nil }}, nil))
+	if len(trace.books) != 1 || trace.books[0].Version != 20 || trace.books[0].Session != 42 || !trace.books[0].At.Equal(time.Unix(1000, 0)) || !slices.Equal(trace.expected, []int64{19, 19}) || trace.stocks[0].Available.String() != "1.5" || trace.stocks[1].Available.String() != "100000" || !db.closed || db.signals != 2 {
+		t.Fatal("worker did not preserve CAS or report signals", trace.order, db.signals, db.closed)
+	}
+}
+
+type workerReady struct {
+	cancel context.CancelFunc
+	strings.Builder
+}
+
+func (w *workerReady) WriteString(line string) (int, error) {
+	defer w.cancel()
+	return w.Builder.WriteString(line)
+}
+
+func TestPersistentWorkerReady(t *testing.T) {
+	for _, action := range []string{"worker", "serve"} {
+		for _, stage := range []string{"job", "pin", "ok"} {
+			failure := stage == "job"
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			out := &workerReady{cancel: cancel}
+			db := &persistentDB{revision: 19, btc: "1.5", usdt: "100000"}
+			trace := &seedTrace{t: t}
+			if failure {
+				trace.failAt = 8 // Last scheduled reconciliation step
+			}
+			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}, output: out}
+			r.trading = postgres.New(db)
+			cfg := persistentExample(t)
+			cfg.Action = action
+			var pinned int64
+			cfg.Pin = func(_ context.Context, generation int64) error {
+				pinned = generation
+				if stage == "pin" {
+					return errLeader
+				}
+				return nil
+			}
+			err := r.start(ctx, cfg, func(string, string) (net.Listener, error) { return nil, errConfig })
+			cancel()
+			if !db.closed || db.signals != 2 || len(trace.order) != 8 || !strings.HasPrefix(trace.order[7], "run/") {
+				t.Fatal("missing first worker cycle", trace.order, db.signals, db.closed)
+			}
+			switch {
+			case !failure && pinned != 42:
+				t.Fatal("wrong generation")
+			case stage == "pin":
+				if !errors.Is(err, errLeader) || out.Len() != 0 {
+					t.Fatal("advertised without a lease", err)
+				}
+			case failure:
+				if pinned != 0 || !errors.Is(err, errStep) || out.Len() != 0 {
+					t.Fatal("failed worker signaled readiness", err)
+				}
+			case action == "worker":
+				if err != nil || out.String() != "LPMM_WORKER_READY\n" {
+					t.Fatal("missing worker readiness", err)
+				}
+			default:
+				if !errors.Is(err, errConfig) || out.Len() != 0 {
+					t.Fatal("combined mode advertised standalone readiness", err)
+				}
+			}
+		}
+	}
+}

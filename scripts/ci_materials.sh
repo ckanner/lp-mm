@@ -19,12 +19,13 @@ trap 'rm -rf -- "$work"' EXIT
   printf '%s  %s\n' a89fd70efbad6a08c7dbed8d4872e3af30170d9e5ca9dc7906523be95b4e692d "$file" | sha256sum --check -
   tar -xjf "$file"
   cd postgresql-19.0
-  ./configure --quiet --prefix="$work/postgres" --without-icu --without-zlib --without-readline CFLAGS=-O1
+  ./configure --quiet --prefix="$work/postgres" --without-icu --without-zlib --without-readline --with-ssl=openssl CFLAGS=-O1
   make -s -j 2
   make -s install
 )
 # The launcher makes an offline build from the current checkout. It refuses
 # connection settings, third-party inputs, and reuse of a running application.
+LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/check_services.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/local_demo.py --browser --smoke --observe-cycle
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_local.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_policy.py

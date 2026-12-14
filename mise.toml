@@ -10,3 +10,51 @@ run = "sh scripts/demo.sh"
 [tasks.demo-check]
 description = "自动验证双站、模拟成交和三轮对账，完成后退出"
 run = "sh scripts/demo.sh --smoke --observe-cycle"
+
+[tasks."dev"]
+description = "常驻启动独立主库、任务、双 API 和双站，保留测试数据"
+run = "python3 -B scripts/services.py dev"
+
+[tasks."db:migrate"]
+description = "初始化或升级本机持久库"
+run = "python3 -B scripts/services.py migrate"
+
+[tasks."db:seed"]
+description = "仅首次写入测试账号、商户和模拟资产"
+run = "python3 -B scripts/services.py seed"
+
+[tasks."db:start"]
+description = "前台运行本机独立 PG19"
+run = "python3 -B scripts/services.py db"
+
+[tasks."api:platform"]
+description = "单独运行平台 API"
+run = "python3 -B scripts/services.py platform"
+
+[tasks."api:ops"]
+description = "单独运行运营 API"
+run = "python3 -B scripts/services.py ops"
+
+[tasks."worker"]
+description = "独立运行行情、风险扫描与对账"
+run = "python3 -B scripts/services.py worker"
+
+[tasks."web:platform"]
+description = "单独构建并运行平台网页"
+run = "python3 -B scripts/services.py web-platform"
+
+[tasks."web:ops"]
+description = "单独构建并运行运营网页"
+run = "python3 -B scripts/services.py web-ops"
+
+[tasks."dev:browser"]
+description = "从独立浏览器访问已运行的站点"
+run = "python3 -B scripts/services.py browser"
+
+[tasks."dev:check"]
+description = "在隔离临时目录验证常驻服务独立启停与数据恢复"
+run = "python3 -B scripts/check_services.py"
+
+[tasks."db:onboard"]
+description = "开通独立测试商户，例如 mise run db:onboard test-alpha"
+run = "python3 -B scripts/services.py onboard"

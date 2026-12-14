@@ -49,7 +49,14 @@ type Facts struct {
 	tx      pgx.Tx
 	q       *db.Queries
 	failure error
+	lease   *marketLease
 	profile string
+}
+
+// ClockUS reads the primary clock on this transaction's connection, after
+// previous writes. Transaction and client clocks may predate their effects.
+func (f *Facts) ClockUS(ctx context.Context) (int64, error) {
+	return f.q.HedgeClock(ctx)
 }
 
 // WithinFacts only returns nil after COMMIT, including deferred SQL checks.
@@ -76,6 +83,11 @@ func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err 
 	}
 	if facts.failure != nil {
 		return facts.failure
+	}
+	if facts.lease != nil {
+		if err = facts.checkMarketLease(ctx); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		var dbErr *pgconn.PgError

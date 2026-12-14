@@ -477,6 +477,12 @@ class DemoSafety(unittest.TestCase):
                     self.assertEqual(directory, root)
                     self.assertEqual(env["LPMM_LOCAL_CERT"], str(root / "crt"))
                     self.assertFalse(child.call_args.kwargs)
+            for site in ("platform", "ops"):
+                with patch.object(demo, "child", return_value=contextlib.nullcontext("test")) as child:
+                    self.assertEqual(demo.browser(root, stack, "node", False, site=site), "test")
+                    self.assertEqual(child.call_args.args[0][-1], "open-" + site)
+            with self.assertRaises(demo.LocalError):
+                demo.browser(root, stack, "node", False, site="unknown")
             # No account file exists. The manual launcher must not load one.
             for check, mode in [(False, "unrecognised"), (True, "partial"), (True, "auto")]:
                 with self.subTest(check=check, mode=mode), self.assertRaises(demo.LocalError):

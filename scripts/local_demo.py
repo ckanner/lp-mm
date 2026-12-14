@@ -100,7 +100,7 @@ def build(root, body, *, materials=None, hedge=None):
         root, "Go 1.27.5 离线构建失败，请先准备依赖缓存", env=env, cwd=BACKEND, timeout=180)
 
 
-def certificate(root):
+def certificate(root, *, days=1):
     openssl = shutil.which("openssl")
     require(openssl, "缺少 openssl")
     (root / "tls.conf").write_text("""[req]
@@ -118,12 +118,12 @@ extendedKeyUsage=serverAuth
 subjectAltName=DNS:platform.localhost,DNS:ops.localhost,IP:127.0.0.1
 """, encoding="ascii")
     req = [openssl, "req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256", "-config", "tls.conf"]
-    run([*req, "-x509", "-extensions", "root", "-days", "1", "-keyout", "ca.key", "-out", "ca"], root, "生成临时根证书")
+    run([*req, "-x509", "-extensions", "root", "-days", str(days), "-keyout", "ca.key", "-out", "ca"], root, "生成临时根证书")
     config = root / "tls.conf"
     config.write_text(config.read_text(encoding="ascii").replace("LP-MM temporary simulation", "platform.localhost"), encoding="ascii")
     run([*req, "-keyout", "key", "-out", "leaf.csr"], root, "生成临时站点密钥")
     run([openssl, "x509", "-req", "-in", "leaf.csr", "-CA", "ca", "-CAkey", "ca.key", "-set_serial", "2",
-         "-days", "1", "-sha256", "-extfile", "tls.conf", "-extensions", "leaf", "-out", "crt"], root, "签发临时站点证书")
+         "-days", str(days), "-sha256", "-extfile", "tls.conf", "-extensions", "leaf", "-out", "crt"], root, "签发临时站点证书")
     (root / "ca.key").unlink()
     require((root / "key").stat().st_mode & 0o777 == 0o600, "密钥权限异常")
 
@@ -236,7 +236,8 @@ SMOKE_STAGES = {
 }
 
 
-def browser(root, stack, node, check, *, hedge=None):
+def browser(root, stack, node, check, *, hedge=None, site=None):
+    require(site is None or (not check and hedge is None and site in ("platform", "ops")), "浏览器站点选择无效")
     require(hedge is None or (not check and hedge in HEDGE_MODES), "浏览器演示模式不兼容")
     cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
     browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", str(cache / "ms-playwright"))
@@ -246,7 +247,8 @@ def browser(root, stack, node, check, *, hedge=None):
         env["LPMM_CHROME"] = "1"
     command = [node, PROJECT / "scripts" / "local_demo_browser.mjs"]
     if not check:
-        return stack.enter_context(child([*command, "open-hedge" if hedge else "open"], root, env))
+        mode = f"open-{site}" if site else "open-hedge" if hedge else "open"
+        return stack.enter_context(child([*command, mode], root, env))
     accounts = json.loads((root / "users.json").read_bytes())
     private = {role: login_body(accounts[role]) for role in ("platform-reader", "dealer", "ops-reader")}
     stamp = run([*command, "open-hedge", "smoke"], root, "双站浏览器冒烟失败", env=env, timeout=60,

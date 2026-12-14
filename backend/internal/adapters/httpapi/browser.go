@@ -7,6 +7,7 @@ import (
 	"errors"
 	"mime"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -25,6 +26,7 @@ import (
 type Browser struct {
 	Site                 id.Surface
 	Origin, Organization string
+	TrustedProxy         string
 	Rules                id.Rules
 }
 
@@ -41,12 +43,30 @@ func exactHeader(c *app.RequestContext, key, expected string, optional bool) boo
 	return len(h) == 0 && optional || len(h) == 1 && string(h[0]) == expected
 }
 
+// Direct mode never accepts a browser-supplied forwarding address. In
+// proxy mode require one configured TCP peer and a single socket address
+// inserted by that peer. Login quotas and audit share this canonical IP.
+func (b Browser) clientAddress(peer string, values [][]byte) string {
+	if b.TrustedProxy == "" {
+		return peer
+	}
+	addr, err := netip.ParseAddr(peer)
+	if err != nil || addr.Unmap().String() != b.TrustedProxy || len(values) != 1 {
+		return ""
+	}
+	client, err := netip.ParseAddr(string(values[0]))
+	if err != nil || client.Zone() != "" || client.Unmap().IsUnspecified() || client.Unmap().IsMulticast() {
+		return ""
+	}
+	return client.Unmap().String()
+}
+
 func (b Browser) begin(c *app.RequestContext) (id.Request, error) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cross-Origin-Resource-Policy", "same-origin")
 	host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
-	r := id.Request{Surface: b.Site, Organization: b.Organization, Address: host, RequestID: rand.Text()}
+	r := id.Request{Surface: b.Site, Organization: b.Organization, Address: b.clientAddress(host, c.Request.Header.PeekAll("X-Lpmm-Client-IP")), RequestID: rand.Text()}
 	c.Header("X-Request-ID", r.RequestID)
 	write := c.IsPost()
 	if !r.Valid() || "https://"+string(c.Request.Header.Host()) != b.Origin ||

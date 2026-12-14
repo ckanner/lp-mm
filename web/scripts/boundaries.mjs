@@ -108,8 +108,11 @@ function dependencies(file, unit, source, production, generated) {
   return edges;
 }
 
-export function inventory() {
-  const files = [...walk("apps"), ...walk("packages")].sort();
+export function inventory(entry) {
+  const required = entry
+    ? [entry, ...allowed[entry].map((name) => `packages/${name}`)]
+    : ["apps/platform", "apps/ops", "packages/ui"];
+  const files = (entry ? required : ["apps", "packages"]).flatMap((dir) => [...walk(dir)]).sort();
   const generated = generatedFiles(files);
   const sources = new Map();
   const tests = files.filter((f) => units.test(f));
@@ -124,7 +127,7 @@ export function inventory() {
     assert(/\.tsx?$/.test(file), `生产源码使用 TypeScript ${file}`);
     sources.set(resolve(file), unit);
   }
-  for (const app of ["apps/platform", "apps/ops", "packages/ui"]) {
+  for (const app of required) {
     assert([...sources.values()].includes(app), `缺少生产包 ${app}`);
   }
   for (const unit of new Set(sources.values())) {

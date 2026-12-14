@@ -1,0 +1,142 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import services as svc  # noqa: E402
+
+
+class TestServices(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = svc.home(self.base / "persistent home", True)
+
+    def test_tasks_run_separate_processes(self):
+        tasks = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]
+        for name, action in {
+            "db:migrate": "migrate", "db:seed": "seed", "db:start": "db", "db:onboard": "onboard",
+            "api:platform": "platform", "api:ops": "ops", "worker": "worker",
+            "web:platform": "web-platform", "web:ops": "web-ops", "dev": "dev", "dev:browser": "browser",
+        }.items():
+            self.assertEqual(tasks[name]["run"], "python3 -B scripts/services.py " + action)
+        self.assertEqual(tasks["dev:check"]["run"], "python3 -B scripts/check_services.py")
+        self.assertIn("scripts/check_services.py", (ROOT / "scripts/ci_materials.sh").read_text())
+
+    def test_no_adoption_or_reset(self):
+        self.assertEqual(svc.home(self.root, True), self.root)
+        link = self.base / "foreign"
+        link.symlink_to(self.root)
+        for path in (self.base, Path("relative"), link, self.base / "bad,name", self.base / ("x" * 100)):
+            with self.subTest(path=path), self.assertRaises(svc.LocalError):
+                svc.home(path, True)
+        self.root.chmod(0o755)
+        with self.assertRaises(svc.LocalError):
+            svc.home(self.root)
+        self.root.chmod(0o700)
+        (self.root / ".lpmm-local").write_text("different cluster")
+        with self.assertRaises(svc.LocalError):
+            svc.home(self.root, True)
+
+    def test_locks_release_after_failure(self):
+        with svc.lock(self.root, "worker"), svc.lock(self.root, "ops"):
+            with self.assertRaises(svc.LocalError):
+                with svc.lock(self.root, "worker"):
+                    self.fail("second owner")
+        with svc.lock(self.root, "worker"):
+            pass
+
+    def test_external_config_not_forwarded(self):
+        with patch.dict(os.environ, {"PGHOST": "foreign", "LPMM_SITE_API": "http://foreign.invalid"}):
+            for name, (web, api, _) in svc.SITES.items():
+                args, env = svc.web_command(self.root, name)
+                self.assertEqual(args[-1], name)
+                self.assertEqual(args[-2].parent.name, name)
+                self.assertNotIn("PGHOST", env)
+                self.assertEqual(env["LPMM_SITE_ORIGIN"], f"https://{name}.localhost:{web}")
+                self.assertEqual(env["LPMM_SITE_API"], f"https://127.0.0.1:{api}")
+                self.assertNotIn("PGHOST", svc.environment(self.root))
+        with patch.dict(os.environ, {"LPMM_TEST_PG_BIN": ""}), self.assertRaises(svc.LocalError):
+            svc.pg_tools()
+
+    def test_does_not_stop_an_independent_database(self):
+        data = self.root / "data"
+        data.mkdir()
+        (data / "PG_VERSION").write_text("19")
+        with patch.object(svc, "pg_tools", return_value=self.base), \
+                patch.object(svc, "run", return_value=b"postgres (PostgreSQL) 19.0") as run, \
+                patch.object(subprocess, "run", return_value=Mock(returncode=0)) as status:
+            with svc.database(self.root):
+                pass
+            with self.assertRaises(svc.LocalError):
+                with svc.database(self.root, dedicated=True):
+                    self.fail("second instance")
+            self.assertEqual(run.call_count, 2)  # only version checks
+            status.return_value.returncode = 3
+            with self.assertRaisesRegex(ValueError, "mock"):
+                with svc.database(self.root):
+                    raise ValueError("mock")
+            self.assertEqual([c.args[0][-1] for c in run.call_args_list[-2:]], ["start", "stop"])
+            self.assertTrue((data / "PG_VERSION").exists())
+
+            with svc.database(self.root):
+                with self.assertRaises(svc.LocalError), svc.database(self.root, share=True):
+                    self.fail("borrowed a short-lived maintenance process")
+            with svc.database(self.root, share=True):
+                status.return_value.returncode = 0
+                with svc.database(self.root):
+                    pass
+
+    def test_shell_launcher_for_independent_builds(self):
+        launcher = self.base / "pnpm"
+        launcher.write_text('echo "$@" >> commands\n')
+        launcher.chmod(0o700)
+        with patch.object(svc, "WEB", self.root), patch.dict(os.environ, {"PATH": str(self.base) + ":" + os.environ["PATH"]}):
+            svc.build_web("ops")
+            svc.build_web("platform")
+            svc.build_web()
+        self.assertEqual((self.root / "commands").read_text().splitlines(),
+                         [line for role in ("build:ops", "build:platform", "build")
+                          for line in ("exec node scripts/runtime.mjs", "run " + role)])
+
+    def test_worker_readiness_requires_a_live_leader(self):
+        for ready, line, status in (([], b"", None), ([1], b"", 1), ([1], b"LPMM_WORKER_READY\n", 1)):
+            proc = Mock()
+            proc.poll.return_value = status
+            proc.stdout.readline.return_value = line
+            with patch.object(subprocess, "Popen", return_value=proc), \
+                    patch.object(svc.select, "select", return_value=(ready, [], [])), \
+                    self.assertRaisesRegex(svc.LocalError, "未就绪"), svc.service(self.root, "worker"):
+                self.fail("worker reported ready")
+            proc.stdout.close.assert_called_once()
+            if status is None:
+                proc.terminate.assert_called_once()
+
+    def test_standalone_website_does_not_start_a_backend(self):
+        with patch.object(svc, "build_web") as build, patch.object(svc, "backend") as backend, \
+                patch.object(svc, "start") as start, patch.object(svc, "database") as database:
+            svc.execute(self.root, "web-ops")
+            build.assert_called_once_with("ops")
+            start.assert_called_once_with(self.root, ["web-ops"])
+            database.assert_not_called()
+            backend.assert_not_called()
+            svc.execute(self.root, "worker")
+            database.assert_not_called()
+            backend.assert_called_once_with(self.root)
+            start.assert_called_with(self.root, ["worker"])
+
+    def test_failed_upgrade_stops_bootstrap(self):
+        with patch.object(svc, "build_web"), patch.object(svc, "backend"), patch.object(svc, "tls"), \
+                patch.object(svc, "database"), patch.object(svc, "start") as start, \
+                patch.object(svc, "maintenance", side_effect=svc.LocalError("migration")) as migrate:
+            with self.assertRaisesRegex(svc.LocalError, "migration"):
+                svc.execute(self.root, "dev")
+            migrate.assert_called_once_with(self.root, "migrate")
+            start.assert_not_called()

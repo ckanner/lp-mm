@@ -562,3 +562,27 @@ func TestMaterialShutdown(t *testing.T) {
 		t.Fatal("lost startup error during shutdown")
 	}
 }
+
+func TestPreloadStatements(t *testing.T) {
+	_, n, at := exampleNote(t)
+	x := statementScenario(at)
+	want, ok := x.pairNotes(n)
+	preload := func(ctx context.Context, f localFacts) error {
+		return x.preloadStatements(ctx, f, at.Add(-time.Microsecond))
+	}
+	s := &materialStore{seedTrace: &seedTrace{t: t, failAt: 2}, rows: map[string]mv.Verification{}}
+	if err := s.change(t.Context(), preload); !errors.Is(err, errStep) || len(s.rows) != 0 {
+		t.Fatal("a partial external observation was committed")
+	}
+	checkLocal(t, s.change(t.Context(), preload))
+	if !ok || len(s.rows) != 2 || !reflect.DeepEqual(s.rows["RECEIPT"], want[0]) || !reflect.DeepEqual(s.rows["DELIVERY"], want[1]) {
+		t.Fatal("external observations differ from the supplied independent sample")
+	}
+	if !errors.Is(s.change(t.Context(), preload), errIsolation) {
+		t.Fatal("replay during initial seed")
+	}
+	x.client.Unallocated = ""
+	if !errors.Is(s.change(t.Context(), preload), errIsolation) {
+		t.Fatal("missing client account")
+	}
+}

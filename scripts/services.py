@@ -1,0 +1,292 @@
+"""Foreground service supervisor for the persistent, local-only T43 installation."""
+import argparse
+from contextlib import contextmanager, ExitStack
+import fcntl
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+import local_demo as local
+from local_demo import PROJECT, WEB, BACKEND, LocalError, require, environment, run
+
+SITES = {"platform": (5173, 8080, "/healthz"), "ops": (5174, 8081, "/ops/healthz")}
+ROLES = ("worker", "platform", "ops", "web-platform", "web-ops")
+MARKER = "LP-MM persistent local test environment v1\n"
+
+
+def home(location, create=False):
+    # The default is Git-ignored. Never initialize the root of an unrelated tree.
+    require(location.is_absolute() and len(os.fsencode(location)) <= 84
+            and not any(c in str(location) for c in "'\\,\n\r\t")
+            and location == location.resolve(), "运行目录须为真实绝对路径，最多 84 字节，不能包含引号、反斜杠、逗号或控制字符")
+    marker = location / ".lpmm-local"
+    if create and not location.exists():
+        location.mkdir(parents=True, mode=0o700)
+        with marker.open("x", encoding="utf8") as out:
+            out.write(MARKER + str(location))
+    require(location.is_dir() and location.stat().st_uid == os.getuid()
+            and stat.S_IMODE(location.stat().st_mode) == 0o700
+            and not marker.is_symlink() and marker.is_file()
+            and marker.read_text() == MARKER + str(location),
+            "运行目录未初始化、已移动或权限异常。请先运行 mise run db:migrate")
+    return location
+
+
+@contextmanager
+def lock(root, name, *, block=False):
+    fd = os.open(root / (name + ".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LocalError(f"{name} 已在运行") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def tls(root):
+    files = ("ca", "crt", "key")
+    # Issue a new leaf at startup only when needed. No system trust changes.
+    if any((root / name).exists() for name in files):
+        require(all((root / name).is_file() and not (root / name).is_symlink() for name in files),
+                "本机 TLS 文件不完整")
+        openssl = shutil.which("openssl")
+        require(openssl, "需要 openssl")
+        if subprocess.run([openssl, "x509", "-checkend", "86400", "-in", root / "crt", "-noout"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        local.certificate(Path(tmp), days=365)
+        for name in files:
+            (Path(tmp) / name).replace(root / name)
+
+
+def pg_tools():
+    tools = Path(os.environ.get("LPMM_TEST_PG_BIN", PROJECT / ".local/pg19/bin"))
+    require(tools.is_absolute() and all(os.access(tools / exe, os.X_OK) for exe in ("initdb", "pg_ctl", "postgres")),
+            "请指定 PostgreSQL 19.0 工具目录 LPMM_TEST_PG_BIN")
+    return tools
+
+
+def initdb(root, tools):
+    data = root / "data"
+    if data.exists() or data.is_symlink():
+        require(not data.is_symlink() and (data / "PG_VERSION").read_text().strip() == "19",
+                "拒绝沿用异常数据库目录")
+        return
+    # A failed initdb never replaces an existing cluster.
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        fresh = Path(work) / "data"
+        run([tools / "initdb", "-D", fresh, "--encoding=UTF8", "--locale=C", "-U", "lpmm_test",
+             "--auth-local=trust", "--auth-host=reject"], root, "初始化独立 PG19 失败")
+        with (fresh / "postgresql.conf").open("a", encoding="utf8") as conf:
+            conf.write(f"""
+listen_addresses = ''
+unix_socket_directories = '{root}'
+unix_socket_permissions = 0700
+port = 59871
+shared_buffers = '32MB'
+lpmm.runtime = '{root}'
+""")
+        fresh.rename(data)
+
+
+@contextmanager
+def database(root, dedicated=False, create=False, *, share=False):
+    tools = pg_tools()
+    require(run([tools / "postgres", "--version"], root, "检查 PG 失败").strip().endswith(b"(PostgreSQL) 19.0"),
+            "只支持 PostgreSQL 19.0")
+    data = root / "data"
+    ctl = [tools / "pg_ctl", "-w", "-t", "20", "-D", data]
+    # Keep the mutex through short maintenance actions. A short-lived
+    # owner must never lend its temporary process to a long-lived server.
+    with ExitStack() as control:
+        control.enter_context(lock(root, "pg-control"))
+        if create:
+            initdb(root, tools)
+        require(not data.is_symlink() and (data / "PG_VERSION").is_file(), "请先执行 mise run db:migrate")
+        status = subprocess.run([*ctl, "status"], cwd=root, env=environment(root),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        require(status in (0, 3), "检查本机 PG 失败")
+        owned = status == 3
+        require(owned or not dedicated, "数据库已在运行")
+        if owned:
+            run([*ctl, "-l", root / "postgres.log", "start"], root, "本机 PG 启动失败，检查私有目录中的 postgres.log")
+        if dedicated or share:
+            control.close()
+        try:
+            yield
+        finally:
+            if owned:
+                if dedicated or share:
+                    control.enter_context(lock(root, "pg-control", block=True))
+                run([*ctl, "-m", "fast", "stop"], root, "本机 PG 未正常停止，数据已保留")
+
+
+def backend(root):
+    binary = root / "lpmm"
+    env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
+    env.update(GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOVCS="*:off", GOTELEMETRY="off")
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        dest = Path(tmp) / "lpmm"
+        subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", dest, "./cmd/lpmm"],
+                       cwd=BACKEND, env=env, check=True)
+        dest.replace(binary)
+    return binary
+
+
+def build_web(site=None):
+    target = "build" + (":" + site if site else "")
+    # Some Linux pnpm launchers rely on the shell's exec format fallback.
+    # Keep the script static and pass the build target as a positional arg.
+    subprocess.run(["sh", "-ec", 'pnpm exec node scripts/runtime.mjs && pnpm run "$1"', "build", target],
+                   cwd=WEB, check=True)
+
+
+def go_command(root, action):
+    return [root / "lpmm", "--runtime", root, "--action", action]
+
+
+def maintenance(root, action, merchant=None):
+    args = go_command(root, action)
+    if merchant is not None:
+        args += ["--merchant", merchant]
+    subprocess.run(args, cwd=root, env=environment(root), check=True, stdin=subprocess.DEVNULL)
+    print(f"本机 {action} 完成", flush=True)
+
+
+def web_command(root, site):
+    port, api, _ = SITES[site]
+    env = dict(environment(root), LPMM_SITE_CERT=str(root / "crt"), LPMM_SITE_KEY=str(root / "key"),
+               LPMM_SITE_CA=str(root / "ca"), LPMM_SITE_LISTEN="127.0.0.1", LPMM_SITE_PORT=str(port),
+               LPMM_SITE_API=f"https://127.0.0.1:{api}", LPMM_SITE_ORIGIN=f"https://{site}.localhost:{port}")
+    return [shutil.which("node"), WEB / "artifacts/sites" / site / "site.mjs", site], env
+
+
+@contextmanager
+def service(root, role, *, database_file=None):
+    with lock(root, role):
+        web = role.startswith("web-")
+        args, env = web_command(root, role[4:]) if web else (go_command(root, role), environment(root))
+        if database_file is not None:
+            require(role == "worker", "仅用于验证独立任务进程")
+            args.extend(("--database-file", database_file))
+        proc = subprocess.Popen(args, env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if role == "worker" else subprocess.DEVNULL, start_new_session=True)
+        try:
+            if role == "worker":
+                require(select.select([proc.stdout], [], [], 20)[0] and
+                        proc.stdout.readline(128) == b"LPMM_WORKER_READY\n" and proc.poll() is None,
+                        "后台任务未就绪，检查主库和单实例锁")
+            else:
+                site = role.removeprefix("web-")
+                port, api, health = SITES[site]
+                local.wait_for(root, [proc], port if web else api, f"{site}.localhost:{port}", "/app" if web else health)
+            print(f"已启动 {role}  PID {proc.pid}", flush=True)
+            yield proc
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=18)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise LocalError(f"{role} 未在时限内关闭") from None
+
+
+def wait(procs):
+    while not local.STOP:
+        for name, proc in procs.items():
+            if proc.poll() is not None:
+                raise LocalError(f"{name} 意外退出")
+        time.sleep(0.25)
+
+
+def start(root, roles):
+    with ExitStack() as stack:
+        procs = {name: stack.enter_context(service(root, name)) for name in roles}
+        for site, (port, _, _) in SITES.items():
+            if "web-" + site in roles:
+                print(f"https://{site}.localhost:{port}/app", flush=True)
+        print("本机测试环境。Ctrl-C 停止本次启动的服务，保留数据。", flush=True)
+        if len(roles) > 1:
+            print(f"另开终端执行 mise run dev:browser。测试账号文件 {root / 'users.json'}，请勿外传。", flush=True)
+        wait(procs)
+
+
+def execute(root, command, argument=None):
+    if command == "browser":
+        with ExitStack() as stack:
+            if "LPMM_CHROME" not in os.environ and Path("/Applications/Google Chrome.app").is_dir():
+                os.environ["LPMM_CHROME"] = "1"
+            browser = local.browser(root, stack, shutil.which("node"), False, site=argument)
+            while not local.STOP and browser.poll() is None:
+                time.sleep(0.25)
+            require(local.STOP or browser.returncode == 0, "打开浏览器失败，请确认选定的网页已启动并已安装 Chromium")
+    elif command == "onboard":
+        merchant = argument
+        with lock(root, "onboard"), database(root):
+            backend(root)
+            maintenance(root, "onboard", merchant)
+            print(f"测试商户账号文件 {root / ('users-' + merchant + '.json')}，请勿外传。")
+    elif command == "db":
+        with database(root, dedicated=True):
+            print("本机 PG19 已启动。Ctrl-C 关闭数据库，数据保留。", flush=True)
+            wait({})
+    elif command in ROLES:
+        if command.startswith("web-"):
+            build_web(command[4:])
+        else:
+            backend(root)
+        start(root, [command])
+    else:
+        with lock(root, "maintenance"):
+            if command == "dev":
+                build_web()
+            backend(root)
+            with database(root, create=command in ("migrate", "dev"), share=command == "dev"):
+                if command in ("migrate", "dev"):
+                    tls(root)
+                    maintenance(root, "migrate")
+                if command in ("seed", "dev"):
+                    maintenance(root, "seed")
+                if command == "dev":
+                    start(root, ROLES)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=(*ROLES, "dev", "db", "browser", "migrate", "seed", "onboard"))
+    parser.add_argument("argument", nargs="?")
+    args = parser.parse_args()
+    if args.command == "browser":
+        if args.argument is not None and args.argument not in SITES:
+            parser.error("browser 后可指定 platform 或 ops")
+    elif (args.command == "onboard") != (args.argument is not None):
+        parser.error("仅 onboard 需要一个商户代号，例如 test-alpha")
+    os.umask(0o077)
+    for sig in signal.SIGTERM, signal.SIGINT:
+        signal.signal(sig, local.stop)
+    try:
+        location = Path(os.environ.get("LPMM_DEV_ROOT", PROJECT / ".local/services"))
+        root = home(location, args.command in ("migrate", "dev"))
+        execute(root, args.command, args.argument)
+        return 0
+    except (LocalError, OSError, subprocess.SubprocessError) as exc:
+        print(str(exc) if isinstance(exc, LocalError) else f"{args.command} 失败，请检查依赖、数据库及服务配置", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

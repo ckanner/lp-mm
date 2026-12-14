@@ -205,7 +205,7 @@ async function main() {
   const [mode, action] = process.argv.slice(2);
   const smoke = action === "smoke";
   verify(process.argv.length === (smoke ? 4 : 3));
-  verify(mode === "open-hedge" || (mode === "open" && !smoke));
+  verify(mode === "open-hedge" || (!smoke && ["open", "open-platform", "open-ops"].includes(mode)));
   const identity = smoke ? JSON.parse(readFileSync(0, "utf8")) : undefined;
   const cert = new X509Certificate(readFileSync(process.env.LPMM_LOCAL_CERT));
   const key = cert.publicKey.export({ type: "spki", format: "der" });
@@ -244,8 +244,8 @@ async function main() {
     }
     const main = await isolated();
     const dual = mode === "open-hedge";
-    const customer = await visit(main, origins[0], dual && "客户交易 · LP-MM 本机演示");
-    const ops = await visit(main, origins[1]);
+    const customer = mode === "open-ops" ? undefined : await visit(main, origins[0], dual && "客户交易 · LP-MM 本机演示");
+    const ops = mode === "open-platform" ? undefined : await visit(main, origins[1]);
     const dealer = dual ? await visit(await isolated(), origins[0], "交易员 · LP-MM 本机演示") : undefined;
     if (smoke) {
       // Logging out in one same-origin window must not displace the other.
