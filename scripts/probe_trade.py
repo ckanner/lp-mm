@@ -12,6 +12,12 @@ from threading import Event
 
 
 CASES = [
+    ("apps/ops/src/live/PendingMovements.tsx", "leg.occurredAt <= row.recordedAt", "leg.occurredAt <= page.asOf", "apps/ops/test/unit/pendingMovements.test.tsx", "发生晚于导入"),
+    ("apps/ops/src/live/PendingMovements.tsx", "grants.includes(`LEDGER_${leg.ledgerKey}`)", "grants.includes(\"CASH_READ\")", "apps/ops/test/unit/pendingMovements.test.tsx", "本金户"),
+    ("apps/ops/src/live/PendingMovements.tsx", "row.recordedAt < filter.until", "row.recordedAt <= filter.until", "apps/ops/test/unit/pendingMovements.test.tsx", "拒收超出 until"),
+    ("apps/ops/src/live/PendingMovements.tsx", "history.at(-1)?.groups?.get(\"last\") ?? \"\"", "\"\"", "apps/ops/test/unit/pendingMovements.test.tsx", "导入时刻相同但核对号返前"),
+    ("apps/ops/src/live/PendingMovements.tsx", "snapshot: page.asOf, ids", "snapshot: \"fixed\", ids", "apps/ops/test/unit/pendingMovements.test.tsx", "次页拒绝快照变化"),
+    ("apps/ops/src/live/PendingMovements.tsx", "requireShape(allowed());", "requireShape(movementAccess(access));", "apps/ops/test/unit/pendingMovements.test.tsx", "同一次读取的授权已变更时拒绝迟到响应"),
     ("apps/ops/src/live/movementDraft.ts", "ext?.accounts.find((a) => a.currency === row.currency)", "ext?.accounts.find((a) => a.currency === (row.currency === \"BTC\" ? \"USDT\" : row.currency))", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
     ("apps/ops/src/live/MovementEditor.tsx", "{checked(plan.legs[1]).currency}（不含手续费）", "{checked(plan.legs[0]).currency}（不含手续费）", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
     ("apps/ops/src/live/MovementEditor.tsx", "${plan.thresholdBps} bp", "${plan.marketRate} bp", "apps/ops/test/unit/movementViews.test.tsx", "手续费只按扣费账户"),
@@ -709,7 +715,7 @@ CASES = [
     ('apps/ops/src/live/movements.ts', 'a.currency !== b.currency', 'true', 'apps/ops/test/unit/movements.test.tsx', '划转及换汇'),
     ('apps/ops/src/live/movements.ts', 'a.proof !== b.proof', 'true', 'apps/ops/test/unit/movements.test.tsx', '划转及换汇'),
     ('apps/ops/src/live/movements.ts', 'normalize(a.reference) !== normalize(b.reference)', 'true', 'apps/ops/test/unit/movements.test.tsx', '划转及换汇'),
-    ('apps/ops/src/live/movements.ts', 'requireShape(!!b.network);', '', 'apps/ops/test/unit/movements.test.tsx', '划转及换汇'),
+    ('apps/ops/src/live/movements.ts', 'if (kind === "TOP_UP") requireShape(!!checked(legs[1]).network);', '', 'apps/ops/test/unit/movements.test.tsx', '划转及换汇'),
     ('apps/ops/src/live/movements.ts', 'phase === "preview"', 'true', 'apps/ops/test/unit/movements.test.tsx', '经纪商凭据'),
     ('apps/ops/src/live/movements.ts', 'Date.parse(expiresAt) > Date.now()', 'true', 'apps/ops/test/unit/movements.test.tsx', '银行揭示与登记号'),
     ('apps/ops/src/live/movementPlan.ts', 'q % 2n !== 0n', 'true', 'apps/ops/test/unit/movements.test.tsx', '换汇显示'),

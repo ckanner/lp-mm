@@ -141,6 +141,15 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(in)
 	}
 	call("GET", register+"?limit=201", "", 400)
+	const pending = register + "/pending"
+	call("GET", pending+"?kind=DELIVERY&party=alpha&currency=USDT&limit=200&cursor=next&from=2026-12-01T00:00:00.000Z&until=2026-12-02T00:00:00.000Z", "", 200)
+	if q := in.Query; q.Resource != "pending-movements" || q.Party != "alpha" || q.Currency != "USDT" || q.Limit != 200 || q.Kind != "DELIVERY" ||
+		q.Cursor != "next" || q.From != "2026-12-01T00:00:00.000Z" || q.Until != "2026-12-02T00:00:00.000Z" {
+		t.Fatal(in)
+	}
+	for _, bad := range []string{"limit=201", "limit=0", "limit=02", "kind=DEPOSIT&kind=RECEIPT", "proof=plain", "party="} {
+		call("GET", pending+"?"+bad, "", 400)
+	}
 	call("POST", register, string(examples["previewMovement"]), 400)
 	call("POST", preview, string(examples["registerMovement"]), 400)
 	call("POST", preview, "[]", 400)

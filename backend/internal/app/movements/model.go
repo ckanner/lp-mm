@@ -113,3 +113,28 @@ type Item struct {
 	Legs        []View `json:"legs"`
 	Fee         *Fee   `json:"fee,omitempty"`
 }
+
+type PendingPage struct {
+	AsOf       string        `json:"asOf"`
+	NextCursor string        `json:"nextCursor"`
+	Items      []PendingItem `json:"items"`
+}
+
+type PendingItem struct {
+	PendingID  string       `json:"pendingId"`
+	Kind       string       `json:"kind"`
+	Party      string       `json:"party"`
+	RecordedAt string       `json:"recordedAt"`
+	Legs       []PendingLeg `json:"legs"`
+}
+
+type PendingLeg struct {
+	LegID      string `json:"legId"`
+	ExternalID string `json:"externalId"`
+	LedgerKey  string `json:"ledgerKey"`
+	Channel    string `json:"channel"`
+	Network    string `json:"network"`
+	Currency   string `json:"currency"`
+	Amount     string `json:"amount"`
+	OccurredAt string `json:"occurredAt"`
+}

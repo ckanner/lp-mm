@@ -15,7 +15,7 @@ import (
 func TestPaymentBrowserContract(t *testing.T) {
 	models := map[string]map[string]any{
 		"movements": {
-			"exchange": &Command{}, "exchangePreview": &Preview{}, "page": &Page{},
+			"exchange": &Command{}, "exchangePreview": &Preview{}, "page": &Page{}, "pending": &PendingPage{},
 			"receipt": &Command{}, "receiptPreview": &Preview{}, "receiptResponse": &ops.Receipt{Current: &Current{}},
 			"reversal": &ops.Reversal{}, "reversalResponse": &ops.Receipt{Current: &Current{}},
 		},

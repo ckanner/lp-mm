@@ -155,3 +155,29 @@ export type Preview = ReturnType<typeof preview>;
 export type Item = ReturnType<typeof item>;
 export type Warning = ReturnType<typeof warning>;
 export type View = ReturnType<typeof view>;
+
+function pendingID(value: unknown) {
+  const key = id(value);
+  requireShape(/^P-[a-f0-9]{32}$/.test(key));
+  return key;
+}
+const pendingLeg = object({
+  legId: choice("in", "out"),
+  externalId: id,
+  ...accountLine,
+  channel: subject,
+  network: blank(id),
+  amount: signed,
+  occurredAt: timestamp,
+});
+const pendingItem = object({
+  pendingId: pendingID,
+  kind: choice(...kinds),
+  party: blank(subject),
+  recordedAt: timestamp,
+  legs: list(pendingLeg),
+});
+export const pendingPage = object({ asOf: timestamp, nextCursor: text, items: list(pendingItem) });
+export type PendingPage = ReturnType<typeof pendingPage>;
+export type PendingLeg = ReturnType<typeof pendingLeg>;
+export type PendingItem = ReturnType<typeof pendingItem>;

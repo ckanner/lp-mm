@@ -174,6 +174,15 @@ def expiry_matrix(probe):
     probe("internal/domain/risk", "decision.go", "if in.Halted {", "if in.Halted && !d.StopLatched {", "TestBandOverlapAtExpiry/halt")
 
 
+def pending_payments(probe):
+    probe("internal/gen/db", "ops_movements.sql.go", "FROM ops_pending_payments u JOIN", "FROM ops_movement_proofs u JOIN", "TestPendingMovementsLifecycle")
+    probe("internal/gen/db", "ops_movements.sql.go", "max(u.recorded_at)", "min(u.recorded_at)", "TestPendingMovementsGroups")
+    probe("internal/gen/db", "ops_movements.sql.go", "HAVING count(DISTINCT p.proof)=", "HAVING count(*)>0 OR count(DISTINCT p.proof)=", "TestPendingMovementsIncomplete")
+    probe("internal/gen/db", "ops_movements.sql.go", "e.item->>'Counter',", "''::text,", "TestPendingMovementsPaging")
+    probe("internal/gen/db", "ops_movements.sql.go", """string_agg(g.token,'' ORDER BY g.token COLLATE "C")""", "count(*)::text", "TestPendingMovementsPaging")
+    probe("internal/gen/db", "ops_movements.sql.go", "t.token COLLATE \"C\" DESC", "t.token COLLATE \"C\" ASC", "TestPendingMovementsPaging")
+
+
 def customer_to_ledger(probe):
     probe("internal/adapters/postgres", "ops_settlement.go", "Gap: state.Deficit.String()", 'Gap: "0"', "TestCapacityDowngrade/order")
     probe("internal/adapters/postgres", "orders_quote.go", "t.board != g.boardRevision || ", "", "TestCapacityDowngrade/rating")
@@ -635,6 +644,7 @@ def register(probe):
     fiat_legs(probe)
     credit_settlement(probe)
     expiry_matrix(probe)
+    pending_payments(probe)
     customer_to_ledger(probe)
     bank_privacy(probe)
     trade_audit(probe)
