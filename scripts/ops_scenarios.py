@@ -10,13 +10,17 @@ import check_ops_acceptance as audit
 
 CASES = {
     "OB01": ("TestOpsAcceptanceCapitalOutReplay", "TestOpsAcceptanceMovementPreview"),
-    "OB02": ("TestOpsAcceptanceTwoSides",),
-    "OB03": ("TestOpsAcceptanceMissingPayee", "TestRegistryPayments", "TestRegistryRejectLatePayments"),
-    "OB04": ("TestOpsAcceptanceChainHash", "TestOpsAcceptanceConcurrentChainImport"),
-    "OB05": ("TestOpsAcceptanceTransferReversal", "TestOpsAcceptanceConcurrentTransferReversal"),
+    "OB02": ("TestOpsAcceptanceTwoSides", "TestPaymentBothSidesRequired",
+             "TestClientOpeningTradeAndAllocation", "TestMovementConsoleUpgrade"),
+    "OB03": ("TestOpsAcceptanceMissingPayee", "TestRegistryPayments", "TestRegistryRejectLatePayments",
+             "TestRegistryOwnTransfer"),
+    "OB04": ("TestOpsAcceptanceChainHash", "TestOpsAcceptanceConcurrentChainImport",
+             "TestCashIdentityAndCorrections"),
+    "OB05": ("TestOpsAcceptanceTransferReversal", "TestOpsAcceptanceConcurrentTransferReversal",
+             "TestBooksFeeCorrection", "TestPaymentBankToVenueWithFeeAsset"),
     "OB06": ("TestOpsAcceptanceNoTradeReversals",),
     "OB07": ("TestRegistryLifecycle", "TestRegistryVenueRacesAndRollback"),
-    "OB08": (audit.TEST, "TestOpsAcceptancePartialFinance"),
+    "OB08": (audit.TEST, "TestOpsAcceptancePartialFinance", "TestFinanceConsoleExport"),
     "OB09": ("TestOpsAcceptanceThreeChecks", "TestOpsAcceptanceBoardRecheck"),
     "OB10": ("TestOpsAcceptanceVenueCorrection", "TestFinanceConsoleReversedVerification",
              "TestStatementSnapshotCut", "TestStatementJointBoard"),
@@ -95,12 +99,22 @@ def scenarios(lines, revision):
     return digest.hexdigest()
 
 
-def review(root, writes, log):
-    scope = audit.planned(*[(root / path).read_text() for path in (audit.PRD, "docs/MASTER.md", audit.DOC)])
-    mapping = {row[0]: row[1] for row in audit.rows((root / audit.DOC).read_text()) if row[0] in CASES}
+def plan(root):
+    document = (root / audit.DOC).read_text()
+    scope = audit.planned((root / audit.PRD).read_text(), (root / "docs/MASTER.md").read_text(), document)
+    # A test may support multiple scenarios. Within a row require one exact
+    # occurrence of each registered test, with no extra claims in the guide.
+    # Second column: "BG04、09，TestName、TestOther". Compare whole names.
+    mapping = {row[0]: [name.strip() for name in row[1].partition("，")[2].split("、")]
+               for row in audit.rows(document) if row[0] in CASES}
     audit.require(len(CASES) == scope["scenarios"] and set(CASES) == set(mapping) and
-                  all(set(tests) <= set(re.findall(r"Test\w+", mapping[key], re.ASCII))
+                  all(len(tests) == len(set(tests)) and sorted(tests) == sorted(mapping[key])
                       for key, tests in CASES.items()), "SCENARIO_MAP")
+    return scope
+
+
+def review(root, writes, log):
+    scope = plan(root)
     vectors, missing = audit.inventory(root)
     audit.require(len(vectors) >= 22 and not missing, "INCOMPLETE_ROUTES")
     with writes.open("rb") as source:
@@ -127,6 +141,7 @@ def main(argv=None, root=audit.ROOT):
     try:
         if args.pattern:
             audit.require(not (args.writes or args.log or args.require_signoff), "PATTERN_ONLY")
+            plan(root)
             print(pattern())
             return 0
         audit.require(args.writes and args.log, "MISSING_LOGS")

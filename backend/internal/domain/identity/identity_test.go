@@ -118,6 +118,18 @@ func TestReadGrants(t *testing.T) {
 			t.Fatal(g)
 		}
 	}
+	p.Grants = []string{"OPS_CONTEXT", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS", "BALANCE_READ"}
+	if !p.Valid() {
+		t.Fatal("reader can inspect balances across all accounts")
+	}
+	p.Grants = append(p.Grants, "BALANCE_EXPORT")
+	if p.Valid() {
+		t.Fatal("balance export cannot be assigned to a read-only profile")
+	}
+	p.Role = id.Operator
+	if !p.Valid() {
+		t.Fatal("operator can be granted balance export")
+	}
 	p = profile(id.Trader)
 	p.Grants = []string{"RISK_READ"}
 	if !p.Valid() {
