@@ -145,11 +145,11 @@ func TestGateSyncFailure(t *testing.T) {
 
 type queuedSender struct {
 	senderFunc
-	deliver func(context.Context, WriteApproval) (venue.Evidence, error)
+	deliver func(context.Context, WriteApproval, func()) (venue.Evidence, error)
 }
 
-func (s queuedSender) SendChecked(ctx context.Context, a WriteApproval) (venue.Evidence, error) {
-	return s.deliver(ctx, a)
+func (s queuedSender) SendChecked(ctx context.Context, a WriteApproval, endWrite func()) (venue.Evidence, error) {
+	return s.deliver(ctx, a, endWrite)
 }
 
 func TestGateAfterQuota(t *testing.T) {
@@ -169,7 +169,7 @@ func TestGateAfterQuota(t *testing.T) {
 		t.Fatal("bypassed final check")
 		return venue.Evidence{}, nil
 	},
-		deliver: func(ctx context.Context, a WriteApproval) (venue.Evidence, error) {
+		deliver: func(ctx context.Context, a WriteApproval, _ func()) (venue.Evidence, error) {
 			checks++
 			if _, ok := ctx.Deadline(); !ok || a.Permit != p || a.Node != "node" || a.Control != source.state {
 				t.Fatal("wrong approval")
@@ -184,5 +184,93 @@ func TestGateAfterQuota(t *testing.T) {
 	got, err := d.Dispatch(t.Context(), intent)
 	if checks != 1 || !errors.Is(err, venue.ErrUnknown) || got.State != venue.Unknown || got.Order != p.Order {
 		t.Fatal(checks, got, err)
+	}
+}
+
+func TestGateTransportEnd(t *testing.T) {
+	at := time.Now().UTC()
+	ctx := t.Context()
+	source := &gateSource{state: Control{Entity: intent.Entity, ID: "running", Writer: "session", Revision: 1, ChangedAt: at}}
+	gate := NewGate(intent.Entity, "node", "session")
+	syncGate := func(want int) {
+		t.Helper()
+		if err := gate.Sync(ctx, source); err != nil || source.confirmed != want {
+			t.Fatalf("ack count=%d, want %d, err=%v", source.confirmed, want, err)
+		}
+	}
+	syncGate(0)
+	plan, err := Pick(intent, decision("0.2", "101"), n("0.01"), []Offer{fixture("demo")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Permit{Intent: intent, Order: plan.Order, OrderID: 9, ControlID: 1, RouteRevision: 8, Claimed: at, Deadline: at.Add(time.Second)}
+	releases := 0
+	var dispatcher Dispatcher
+	sender := queuedSender{deliver: func(write context.Context, _ WriteApproval, endWrite func()) (venue.Evidence, error) {
+		if write.Err() != nil || releases != 0 {
+			t.Fatal("released before transport")
+		}
+		source.state.Halted = true
+		source.state.ID, source.state.Revision = "stop", 2
+		// Cancellation alone is not a completed transport.
+		syncGate(0)
+		if write.Err() == nil || releases != 0 || endWrite == nil {
+			t.Fatal("lost active writer")
+		}
+		endWrite()
+		endWrite()
+		// The transport is closed, even though the sender is still
+		// accounting for a response and has not returned a result.
+		syncGate(1)
+		if releases != 1 {
+			t.Fatal("wrong release count", releases)
+		}
+		if _, err := dispatcher.Dispatch(ctx, intent); !errors.Is(err, venue.ErrUnavailable) {
+			t.Fatal("dispatch after halt", err)
+		}
+		return venue.Evidence{}, venue.ErrUnknown
+	}}
+	dispatcher = gate.Bind(func(context.Context, Control, string, Permit) error { return nil }, func(context.Context, Intent) (Permit, error) { return p, nil }, sender, func() time.Time { return at })
+	enter := dispatcher.Enter
+	dispatcher.Enter = func(c context.Context, v Permit) (context.Context, func(), error) {
+		w, release, err := enter(c, v)
+		return w, func() { releases++; release() }, err
+	}
+	got, err := dispatcher.Dispatch(ctx, intent)
+	if !errors.Is(err, venue.ErrUnknown) || got.Order != p.Order || got.State != venue.Unknown || releases != 1 {
+		t.Fatal(releases, got, err)
+	}
+	syncGate(1)
+}
+
+func TestGateClosedRefusal(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	source := &gateSource{state: Control{Entity: intent.Entity, ID: "start", Writer: "session", Revision: 1, ChangedAt: at}}
+	gate := NewGate(intent.Entity, "node", "session")
+	if err := gate.Sync(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Pick(intent, decision("0.2", "101"), n("0.01"), []Offer{fixture("demo")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Permit{Intent: intent, Order: plan.Order, OrderID: 9, ControlID: 1, RouteRevision: plan.RouteRevision, Claimed: at, Deadline: at.Add(time.Second)}
+	returned := false
+	sender := queuedSender{deliver: func(ctx context.Context, _ WriteApproval, endWrite func()) (venue.Evidence, error) {
+		if ctx.Err() != nil {
+			t.Fatal("write already expired")
+		}
+		endWrite()
+		returned = true
+		return venue.DirectRefusal(p.Order, "MIN_NOTIONAL", at, [32]byte{1}), nil
+	}}
+	d := gate.Bind(func(context.Context, Control, string, Permit) error { return nil }, func(context.Context, Intent) (Permit, error) { return p, nil }, sender, func() time.Time { return at })
+	d.Decline = func(context.Context, Permit, venue.Evidence) error {
+		t.Fatal("refusal after transport completion must not release a hold")
+		return nil
+	}
+	got, err := d.Dispatch(t.Context(), intent)
+	if !returned || !errors.Is(err, venue.ErrUnknown) || got.State != venue.Unknown || got.Order != p.Order {
+		t.Fatal(returned, got, err)
 	}
 }

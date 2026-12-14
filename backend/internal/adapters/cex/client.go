@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -98,13 +97,22 @@ func (c *Client) request(ctx context.Context, method, path string, args url.Valu
 	return c.requestChecked(ctx, method, path, args, dst, nil)
 }
 
-func (c *Client) requestChecked(ctx context.Context, method, path string, args url.Values, dst any, approval *hedge.WriteApproval) error {
+func (c *Client) requestChecked(ctx context.Context, method, path string, args url.Values, dst any, approval *checkedWrite) error {
 	r, err := c.claim(ctx, restUse(method, path, args))
 	if err != nil {
 		return err
 	}
-	r.approval = approval
-	return r.finish(ctx, r.requestDuring(ctx, method, path, args, dst, nil))
+	if approval != nil {
+		r.approval = &approval.WriteApproval
+	}
+	err = r.requestDuring(ctx, method, path, args, dst, nil)
+	// A shared writer can never reach the transport again. Drain before
+	// waiting for the egress lock. The independent completion still owns
+	// its ticket and must persist any 418/429, even during a halt.
+	if approval != nil && c.window != nil {
+		approval.endWrite()
+	}
+	return r.finish(ctx, err)
 }
 
 // A time-limited rehearsal must still be valid at the signing timestamp

@@ -129,12 +129,21 @@ func incomeDispatch(t *testing.T, mode string) {
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange", "00035_venue_windows"} {
 		extendSchema(t, d, name)
 	}
-	var window cex.WindowStore = postgres.New(connect(t, d.cfg))
+	windowDB := connect(t, d.cfg)
+	var window cex.WindowStore = postgres.New(windowDB)
 	stopper := &haltAtWindow{WindowStore: window, other: postgres.New(connect(t, d.cfg)), mode: mode, t: t, d: d}
-	if mode != "" {
+	var drain *venueWindowDrain
+	if mode == "drain" {
+		drain = newVenueWindowDrain(window, int32(windowDB.PgConn().PID()))
+		window = drain
+	} else if mode != "" {
 		window = stopper
 	}
 	r, api, sim := incomeVenue(t, b, window, mode)
+	session := "session-1"
+	if drain != nil {
+		session = drain.start(t, b)
+	}
 	buyer := lifecycleBuyer(t, d, s)
 	src := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	publishOrderBook(t, d, src, s.Live[src], 2, "69990", [2]string{"70000", "1"})
@@ -162,7 +171,7 @@ func incomeDispatch(t *testing.T, mode string) {
 	}
 	expect(t, d.b, "NOT EXISTS(SELECT FROM hedge_holds) AND NOT EXISTS(SELECT FROM hedge_plans)")
 	store := postgres.New(d.b)
-	gate := hedge.NewGate(s.Entity, "spot-1", "session-1")
+	gate := hedge.NewGate(s.Entity, "spot-1", session)
 	requireOK(t, gate.Sync(ctx, store))
 	var plan postgres.HedgeResult
 	apply(ctx, d.a, reserveHedge(r, &plan)).check(t, nil, false)
@@ -177,8 +186,14 @@ func incomeDispatch(t *testing.T, mode string) {
       =(p.venue,p.instrument,p.venue_account,p.inventory_account)
  WHERE p.id=$1)`, plan.ID)
 	writer := gate.Bind(store.CheckHedgeWrite, dispatchFixture(d.a, r, api).Claim, api, time.Now)
-	sent, err := writer.Dispatch(ctx, r.Intent)
-	if mode != "" {
+	var sent venue.Evidence
+	var err error
+	if drain != nil {
+		sent, err = drain.dispatch(t, d, gate, writer, r.Intent, sim)
+	} else {
+		sent, err = writer.Dispatch(ctx, r.Intent)
+	}
+	if mode != "" && drain == nil {
 		if stopper.fired != (mode != "foreign") || !errors.Is(err, venue.ErrUnknown) || sent.State != venue.Unknown || sim.Stats().Sends != 0 || sim.Stats().Writes != 0 {
 			t.Fatalf("halt after quota: halted=%t writes=%d state=%v err=%v", stopper.fired, sim.Stats().Writes, sent.State, err)
 		}

@@ -21,6 +21,8 @@ def pg_window_uses(probe):
     probe(sql, file, " UPDATE venue_windows x SET observed_us=greatest(x.observed_us,s.at_us)", " UPDATE venue_windows x SET observed_us=s.at_us", "TestVenueWindowClockDenial/contended")
     probe(sql, file, "w.observed_us<w.until_us", "false", "TestVenueWindowClockDenial/inbound")
     probe(sql, file, "a.entity_id=$7", "a.entity_id<>'' AND $7::text<>''", "TestVenueWindowWire")
+    probe(sql, file, "s.at_us>=w.blocked_until_us", "s.at_us>w.blocked_until_us", "TestVenueWindowBurst")
+    probe("internal/adapters/cex", "client.go", "approval.endWrite()", "_ = approval", "TestVenueWindowDrain")
     probe(sql, file, "s.at_us<x.until_us", "s.at_us<=x.until_us", "TestVenueWindowHalt/late")
     pg, store = "internal/adapters/postgres", "venue_window_store.go"
     probe(pg, store, "w.ObservedUs + delayMS*1000", "w.AtUs + delayMS*1000", "TestVenueWindowClock")

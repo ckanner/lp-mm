@@ -3,6 +3,7 @@ package hedge
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,8 +36,12 @@ type WriteApproval struct {
 	Node    string
 	Permit  Permit
 }
+
+// A checked sender may release the writer after the only possible
+// transport has returned and its body is closed. Completing quota
+// accounting may still block. The callback cancels the write context.
 type checkedSender interface {
-	SendChecked(context.Context, WriteApproval) (venue.Evidence, error)
+	SendChecked(context.Context, WriteApproval, func()) (venue.Evidence, error)
 }
 
 // Enter pins a cancellable writer. Checked senders must retain this context
@@ -72,6 +77,9 @@ func (d Dispatcher) Dispatch(ctx context.Context, i Intent) (venue.Evidence, err
 	if err != nil || write == nil || leave == nil {
 		return unknown, errors.Join(venue.ErrUnknown, err)
 	}
+	// Fall back to release on every return, including rejection before
+	// transport. Early completion must never release a second writer.
+	leave = sync.OnceFunc(leave)
 	defer leave()
 	now := d.Now()
 	if write.Err() != nil || ctx.Err() != nil || now.Before(p.Claimed) || !now.Before(p.Deadline) {
@@ -85,7 +93,7 @@ func (d Dispatcher) Dispatch(ctx context.Context, i Intent) (venue.Evidence, err
 	if staged, ok := d.Sender.(checkedSender); ok && d.approval != nil {
 		a := *d.approval
 		a.Permit = p
-		reply, err = staged.SendChecked(bounded, a)
+		reply, err = staged.SendChecked(bounded, a, leave)
 	} else {
 		reply, err = d.Sender.SendOnce(bounded, o)
 	}

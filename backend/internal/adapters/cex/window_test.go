@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"testing"
@@ -303,7 +304,7 @@ func TestWindowWriteCheck(t *testing.T) {
 				} else {
 					a.Control.Entity = "other"
 				}
-				if _, err = c.SendChecked(ctx, a); err != venue.ErrUnavailable || sent != 0 || len(f.uses) > 0 {
+				if _, err = c.SendChecked(ctx, a, func() {}); err != venue.ErrUnavailable || sent != 0 || len(f.uses) > 0 {
 					t.Fatal("foreign order charged")
 				}
 				return
@@ -328,11 +329,89 @@ func TestWindowWriteCheck(t *testing.T) {
 				}
 				return nil
 			}
-			got, err := c.SendChecked(ctx, a)
+			got, err := c.SendChecked(ctx, a, func() {})
 			if checks != 1 || got.Order != o || len(f.finished) != 1 || f.uses[0] != (spot.WindowUse{Kind: "NEW", Reference: "H-1"}) ||
 				name == "allow" && (sent != 1 || err != nil || got.State != venue.Filled) ||
 				name != "allow" && (sent != 0 || err != venue.ErrUnavailable || got.State != venue.Unknown) {
 				t.Fatal(sent, checks, got, err, f.uses, f.finished)
+			}
+		})
+	}
+}
+
+type watchClose struct {
+	io.ReadCloser
+	observe func()
+}
+
+func (b watchClose) Close() error {
+	err := b.ReadCloser.Close()
+	b.observe()
+	return err
+}
+
+type observeTransport struct {
+	round  http.RoundTripper
+	closed func()
+}
+
+func (o observeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := o.round.RoundTrip(req)
+	if err == nil {
+		res.Body = watchClose{res.Body, o.closed}
+	}
+	return res, err
+}
+
+func TestWindowTransportEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		delay  int64
+		want   error
+	}{
+		{"ok", 200, 0, nil},
+		{"cooldown", 429, 3000, venue.ErrUnavailable},
+		{"ambiguous", 418, -1, venue.ErrUnavailable},
+		{"commit", 200, 0, venue.ErrUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, store := sharedWindow()
+			c, err := w.Client("http://127.0.0.1:7", rules(), func() time.Time { return now })
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			o := venue.Order{Key: c.Key("H-1"), Side: venue.Buy, Quantity: value("0.1"), Limit: value("70000")}
+			a := hedge.WriteApproval{Control: hedge.Control{Entity: w.Scope.Entity}, Node: "node", Permit: hedge.Permit{Order: o, OrderID: 1, Claimed: now, Deadline: now.Add(time.Second)}}
+			a.Permit.Entity = w.Scope.Entity
+			if _, err = c.SendChecked(ctx, a, nil); err != venue.ErrInvalid || len(store.uses) != 0 {
+				t.Fatal("missing end callback", err)
+			}
+			store.verify = func(context.Context, hedge.WriteApproval) error { return nil }
+			if tc.name == "commit" {
+				store.finishErr = io.EOF
+			}
+			var phases []string
+			c.transport = observeTransport{round: recorded(func(rw http.ResponseWriter, _ *http.Request) {
+				phases = append(phases, "send")
+				if tc.status == 429 {
+					rw.Header().Set("Retry-After", "3")
+				}
+				rw.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(rw, receipt)
+			}), closed: func() { phases = append(phases, "close") }}
+			got, err := c.SendChecked(ctx, a, func() {
+				if len(store.finished) != 0 || ctx.Err() != nil {
+					t.Error("end must precede quota completion")
+				}
+				phases = append(phases, "end")
+				cancel()
+			})
+			if fmt.Sprint(phases) != "[send close end]" || len(store.finished) != 1 || store.finished[0] != tc.delay ||
+				err != tc.want || got.Order != o || tc.want == nil && got.State != venue.Filled || tc.want != nil && got.State != venue.Unknown {
+				t.Fatal(phases, store.finished, got, err)
 			}
 		})
 	}

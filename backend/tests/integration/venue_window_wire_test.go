@@ -90,7 +90,7 @@ func TestVenueWindowWire(t *testing.T) {
 	if _, err := first.SendOnce(ctx, o); !errors.Is(err, venue.ErrUnavailable) || posts.Load() != 0 {
 		t.Fatal("managed call without gate")
 	}
-	if e, err := first.SendChecked(ctx, admit(o, 0)); !errors.Is(err, venue.ErrUnavailable) || e.State != venue.Unknown || e.Order != o {
+	if e, err := first.SendChecked(ctx, admit(o, 0), func() {}); !errors.Is(err, venue.ErrUnavailable) || e.State != venue.Unknown || e.Order != o {
 		t.Fatal("ambiguous 429", err)
 	}
 	retry, _ := windowClient(t, srv.URL, two, a, 0, "BTC/USDT")
@@ -130,7 +130,7 @@ func TestVenueWindowWire(t *testing.T) {
 		if v.c == other {
 			n = 1
 		}
-		_, err = v.c.SendChecked(ctx, admit(v.o, n))
+		_, err = v.c.SendChecked(ctx, admit(v.o, n), func() {})
 		windowWant(t, err, venue.ErrUnavailable)
 	}
 	_, err = other.Lookup(ctx, q.Key)

@@ -26,11 +26,21 @@ func (c *Client) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence, e
 	return c.send(ctx, o, nil)
 }
 
-func (c *Client) SendChecked(ctx context.Context, a hedge.WriteApproval) (venue.Evidence, error) {
-	return c.send(ctx, a.Permit.Order, &a)
+// Keep the transport callback local. The primary checks the approval
+// without obtaining the ability to release a live writer.
+type checkedWrite struct {
+	hedge.WriteApproval
+	endWrite func()
 }
 
-func (c *Client) send(ctx context.Context, o venue.Order, approval *hedge.WriteApproval) (venue.Evidence, error) {
+func (c *Client) SendChecked(ctx context.Context, a hedge.WriteApproval, endWrite func()) (venue.Evidence, error) {
+	if endWrite == nil {
+		return venue.Evidence{Order: a.Permit.Order}, venue.ErrInvalid
+	}
+	return c.send(ctx, a.Permit.Order, &checkedWrite{a, endWrite})
+}
+
+func (c *Client) send(ctx context.Context, o venue.Order, approval *checkedWrite) (venue.Evidence, error) {
 	unknown := venue.Evidence{Order: o}
 	// Managed sending must arrive through a gate that can repeat the
 	// primary stop check after quota contention. Isolated replays do not wait.
@@ -61,7 +71,7 @@ func (c *Client) Cancel(ctx context.Context, key venue.Key) (venue.Evidence, err
 	return c.order(ctx, http.MethodDelete, key, url.Values{"symbol": {c.symbol}, "origClientOrderId": {key.ClientID}}, nil)
 }
 
-func (c *Client) order(ctx context.Context, method string, key venue.Key, q url.Values, approval *hedge.WriteApproval) (venue.Evidence, error) {
+func (c *Client) order(ctx context.Context, method string, key venue.Key, q url.Values, approval *checkedWrite) (venue.Evidence, error) {
 	unknown := venue.Evidence{Order: venue.Order{Key: key}}
 	if !c.owns(key) {
 		return unknown, venue.ErrInvalid

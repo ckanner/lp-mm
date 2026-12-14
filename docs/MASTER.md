@@ -433,10 +433,10 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | T18 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T13-T60.md | [收付与核销](./delivery/T13-T60.md)绑定同一履约，已分配款不能直接冲正。[资金并发](./delivery/BG15-contention.md)分别核对白名单、哈希与冲正。待 B6。 |
 | T19 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T20-ack.md | [确认与原号](./delivery/T20-ack.md)复核现货、外汇及单笔冲突。[四方截点](./delivery/T20-cut.md)逐行核对，12 项匹配与差异见[原回放](./delivery/T19-T20.md)。 |
 | T20 | 已复核 | 开发中 | Codex 后端 | docs/delivery/T20-late.md | [迟到全成](./delivery/T20-late.md)四个截点独立复核。[旧件复核](./delivery/T20-ack.md)分两种订单疑点，保留历史报告。[四方账页](./delivery/T20-cut.md)首批 6 条差异，修订后余 3 条。B6、C1、C2 与财务待验。 |
-| T21 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-window.md | [共享限额](./delivery/T21-window.md)同一出口跨连接扣额，停发、退役、到期与法人错误均零写出。[迟到全成](./delivery/T20-late.md)只查原号不再写出。[模拟写出](./delivery/T43-auto.md)绑定许可时段、订单摘要和场所明细。临界到期和取消零写出，派发已提交只查原号 |
+| T21 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-window.md | [出口并发与停发](./delivery/T21-window.md)16 条数据库连接、两个出口、96 次申请，逐 UID 核对扣减并保留查询额。同一出口跨连接扣额，停发、退役、到期与法人错误均零写出。[迟到全成](./delivery/T20-late.md)只查原号不再写出。[模拟写出](./delivery/T43-auto.md)绑定许可时段、订单摘要和场所明细。临界到期和取消零写出，派发已提交只查原号 |
 | T22 | 已复核 | 待评审 | Codex 后端 | docs/delivery/S07-S08.md | [到期派发](./delivery/S07-S08.md)原单未决时保留两项冻结，新单独立查回后只核销本单。[跨档扣款](./delivery/T61-band.md)预占 7007.996，实际支出 7005.996 USDT，余 2 释放。另验[余额竞争](./delivery/T21-T22.md) |
 | T23 | 已复核 | 待评审 | Codex 后端 | docs/delivery/L04-L08.md | [两边断线](./delivery/L04-L08.md)互换先后，待查保留占用，重复不重记。另见[自动恢复](./delivery/T43-auto.md)、[退避](./delivery/T05-clock.md)与[三个断点](./delivery/T10-T25.md) |
-| T24 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T10-T25.md | [停发与恢复](./delivery/T10-T25.md)普通和强制走相同写前检查。停发不阻断查单，旧发送者失效 |
+| T24 | 已复核 | 待评审 | Codex 后端 | docs/delivery/T21-window.md | [出口并发与停发](./delivery/T21-window.md)HTTP 结束后限额收尾等锁，双端仍能确认停发。原占用不释放，解锁后只查原号。[停发与恢复](./delivery/T10-T25.md)普通和强制走相同写前检查。停发不阻断查单，旧发送者失效 |
 | T25 | 已复核 | 开发中 | Codex 后端 | docs/delivery/pgrestart.md | [强制重启](./delivery/pgrestart.md)核原单与待核队列。另有[17 组双轮](./delivery/T10-T25.md)与[原号查回](./delivery/T13-T60.md)。待 C2、D3 和现场认证 |
 | T26 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W07-monitor.md | [锁定告警](./delivery/W07-monitor.md)同一事件去重，轮询间已解锁也补记。[PR 15](https://github.com/ckanner/lp-mm/pull/15)复核双因素、HTTPS、登录限额及过期后拒绝。 |
 | T27 | 已复核 | 待评审 | Codex 后端 | docs/delivery/W01-W05.md | [双客户联验](./delivery/W01-W05.md)两名客户独立询价，跨户查单、提交和下载均拒绝。[五角色与资源矩阵](./delivery/T26-T28.md)复核错站点、撤权、锁内到期。修复无交易账户运营用户被前端误拒 |

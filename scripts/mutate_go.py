@@ -188,6 +188,12 @@ def window_uses():
     detect("internal/app/hedge", "dispatch.go", "a.Permit = p", "a.Permit = Permit{}", "TestGateAfterQuota")
     cex = "internal/adapters/cex"
     detect(cex, "binance_preflight.go", "c.window != nil && !c.currentTrial(in)", "false", "TestWindowTrial")
+    detect("internal/app/hedge", "dispatch.go", " || bounded.Err() != nil", "", "TestGateClosedRefusal")
+    detect("internal/app/hedge", "dispatch.go", "leave = sync.OnceFunc(leave)", "_ = sync.OnceFunc(leave)", "TestGateTransportEnd")
+    detect("internal/app/hedge", "dispatch.go", "staged.SendChecked(bounded, a, leave)", "staged.SendChecked(bounded, a, func() {})", "TestGateTransportEnd")
+    detect(cex, "client.go", "defer func() { _ = res.Body.Close() }()", "_ = res.Body", "TestWindowTransportEnd/ok")
+    detect(cex, "client.go", "return r.finish(ctx, err)", "return err", "TestWindowTransportEnd/cooldown")
+    detect(cex, "client.go", "approval.endWrite()", "_ = approval", "TestWindowTransportEnd/ambiguous")
     detect(cex, "client.go", "len(values) == 1", "len(values) > 0", "TestWindowREST/duplicate-retry")
     detect(cex, "client.go", "!dispatch.Before(r.approval.Permit.Deadline)", "dispatch.After(r.approval.Permit.Deadline)", "TestWindowWriteCheck/expired")
     detect(cex, "client.go", "w.Store.ConfirmVenueWrite(ctx, w.Scope, r.ticket, *r.approval) != nil", "false", "TestWindowWriteCheck/deny")

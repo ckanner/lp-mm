@@ -28,6 +28,7 @@ fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
+    TestVenueWindowBurst TestVenueWindowDrain \
     TestVenueWindowHalt TestVenueWindowHalt/halt TestVenueWindowHalt/retire TestVenueWindowHalt/expire TestVenueWindowHalt/late TestVenueWindowHalt/foreign \
     TestVenueWindowClockDenial TestVenueWindowClockDenial/contended TestVenueWindowClockDenial/inbound TestVenueWindowClockDenial/duplicate \
     TestVenueWindowMigration TestVenueWindowTrial TestVenueWindowSharedReserve TestVenueWindowIndependentLimits TestVenueWindowRenewal TestVenueWindowRetirement \
