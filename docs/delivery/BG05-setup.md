@@ -44,7 +44,7 @@ JPY 金额必须为整数。新行情返回新的报价号，先前报价的快�
 - [接口样例](../../web/test/fixtures/pair-setup.json)由两端共同核对。收窄批准编号，保留客户与主体原编号范围。补齐读取权限、原值、别名和历史快照的 [OpenAPI 反例](../../tests/test_ops_approval_contract.py)。首次移除逐主体路线完整性检查时，单主体用例失败而指定的组合用例仍通过。补充客户双腿完整、交易员分别缺一腿，详情和历史都须拒绝。
 - [浏览器](../../web/test/e2e/pairSetupLive.spec.ts)检查同名换版、未知结果与原号。另用[真实本地服务](../../backend/tests/integration/connected_pair_setup_test.go)和[两端页面](../../web/test/connected/pairSetup.spec.ts)核对同一组事实。审批只提交一次，核对历史后预演，再返回现状。BTC/USDT 可询价，BTC/EUR 在列表中不可选，客户直询买卖均返回 `422 NO_QUOTE`，各留一条拒绝审计。没有创建客户成交或改变已有资金和风险事实。
 
-联验初次未完整读取浏览器拒绝响应，现先读完再核状态、错误码和请求号。第二次资金摘要变化，逐表比对 25 张表后定位到 BTC/USDT 首次询价创建空仓。夹具先断言原来无仓，再走正常锁仓入口并核零仓位，随后固定 25 张表的完整基线。没有删除持仓检查。六组共 15 条路径，按[步骤](../../web/scripts/connected.test.mjs)核对 78 步，外汇另核 6 步。[汇总反例](../../tests/test_ci_connected_summary.py)遍历 720 种组间执行顺序。验收限合成数据，`releaseApproved=false`。
+联验初次未完整读取浏览器拒绝响应，现先读完再核状态、错误码和请求号。第二次资金摘要变化，逐表比对 25 张表后定位到 BTC/USDT 首次询价创建空仓。夹具先断言原来无仓，再走正常锁仓入口并核零仓位，随后固定 25 张表的完整基线。没有删除持仓检查。当时六组共 15 条路径，按[步骤](../../web/scripts/connected.test.mjs)核对 78 步，外汇另核 6 步。[汇总反例](../../tests/test_ci_connected_summary.py)遍历 720 种组间执行顺序。[客户限额联验](./S12-X06.md)增加一组后共 16 条路径、93 步，遍历 5,040 种顺序。验收限合成数据，`releaseApproved=false`。
 
 ### 复验入口
 

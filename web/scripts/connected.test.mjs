@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { expectedDaily } from "../test/connected/limitDay.ts";
 import ConnectedReporter from "../test/connected/reporter.ts";
+
+test("核销占用与每日累计分别校验，香港跨日才清零", () => {
+  const at = "2026-12-13T15:59:59.999999Z";
+  assert.equal(expectedDaily(at, "2026-12-13T23:59:59.999+08:00"), "3503.5");
+  assert.equal(expectedDaily(at, "2026-12-13T16:00:00.000Z"), "0");
+  assert.equal(expectedDaily("2026-12-13T23:59:59.999Z", "2026-12-14T00:00:00.000Z"), "3503.5");
+  assert.throws(() => expectedDaily(at, "2026-12-13T15:59:59.998Z"));
+  assert.throws(() => expectedDaily(at, "unknown"));
+});
 
 // Derive the actual step labels from the specs, independently of the
 // reporter checklist. Each Go invocation starts with a fresh reporter.
@@ -19,6 +29,7 @@ const groups = {
   ],
   "dealer.spec.ts": [["代客改价"], ["客户回看"], ["改价审计"], ["客户隔离"]],
   "exposure.spec.ts": [["触发对冲"]],
+  "limit.spec.ts": [["客户限额拒绝与原号重试"]],
   "customer.spec.ts": [["客户连续成交与会话恢复"]],
   "review.spec.ts": [["外单核查"]],
 };
@@ -37,6 +48,14 @@ function suite(file) {
       : spec.split('test("' + title + '",')[1].split('\ntest("')[0];
     const actions = Array.from(block.matchAll(/await test\.step\(\s*"([^"]+)"/g), (m) => m[1]);
     assert.ok(actions.length);
+    // The original customer stays signed in while finance settles the old
+    // trade in a second browser context, with its own login and logout.
+    if (file === "limit.spec.ts") {
+      assert.match(block, /await journey\(finance, fixture, "operator"/);
+      assert.equal(actions.length, 5);
+      actions.splice(3, 0, "注销、清理与跨站检查");
+      actions.splice(2, 0, "双因子登录与入口隔离");
+    }
     const steps = ["双因子登录与入口隔离", ...actions, "注销、清理与跨站检查"].map((label) => ({
       title: label,
       category: "test.step",
@@ -138,5 +157,5 @@ test("分库联验不采信顶层绿灯，逐条核对来源、顺序与每一�
       }
     }
   }
-  assert.equal(cases, 78);
+  assert.equal(cases, 87);
 });

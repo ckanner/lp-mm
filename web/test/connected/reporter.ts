@@ -243,6 +243,25 @@ const flows = new Map<string, readonly Flow[]>([
     ],
   ],
   [
+    "limit.spec.ts",
+    [
+      {
+        label: "客户限额拒绝与原号重试",
+        steps: [
+          login,
+          "同一客户两张有效报价，另一标签页先占用",
+          "按档一次收到限额拒绝，不泄露内部额度或遗留待查",
+          login,
+          "独立运营核销旧单，仅双边结清释放占用",
+          logout,
+          "客户手动换报价，明确再确认时复用拒绝号成交",
+          "成功后改回旧报价重放，仍返回新报价的唯一回执",
+          logout,
+        ],
+      },
+    ],
+  ],
+  [
     "customer.spec.ts",
     [
       {
@@ -354,7 +373,7 @@ export default class ConnectedReporter implements Reporter {
     const stage = result.steps.filter((step) => step.category === "test.step").at(-1);
     const status = result.error?.message?.match(/^Error: HTTP \d{3}$|net::ERR_[A-Z_]+/)?.[0];
     const source = result.error?.stack?.match(
-      /(?:customer|dealer|platform|browser|operations|fixture|review|exposure|materials|policy|pairSetup|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
+      /(?:customer|limit|dealer|platform|browser|operations|fixture|review|exposure|materials|policy|pairSetup|venue|reversal|recon|fxBoard)(?:\.spec)?\.ts:\d+:\d+/g,
     );
     const message = result.error?.message ?? "";
     // Never pass through launch arguments, local file names or error details.
