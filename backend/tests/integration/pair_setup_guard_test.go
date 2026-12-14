@@ -304,3 +304,44 @@ func TestPairSetupOtherRules(t *testing.T) {
         AND (SELECT count(*)=1 FROM instrument_versions WHERE pair='BTC/USD')
         AND (SELECT count(*)=2 FROM trading_policies WHERE pair='BTC/USD')`)
 }
+
+// The import must cover the entire PAIR_SETUP resource. Each calendar is
+// valid in isolation, but all choices must fit one review and one command.
+func TestPairSetupDetailBudget(t *testing.T) {
+	d := setupInputs(t, "USD", false)
+	sessions := make([]catalog.Window, 128)
+	start := orderClock(t, d.database).UnixMicro()
+	for i := range sessions {
+		sessions[i] = catalog.Window{Start: start, End: start + 60_000_000}
+		start += 120_000_000
+	}
+	d.seed.Product.Hours = catalog.Calendar{Sessions: sessions}
+	requireOK(t, d.importPolicy(t, d.approval))
+	previous := d.detail(t, d.resource)
+	if !previous.Editable || len(previous.Detail.Options) != 1 || len(previous.Detail.Options[0].Setup.Sessions) != 128 {
+		t.Fatal("valid full calendar lost")
+	}
+	a := d.approval
+	a.Expected, a.Proof = 1, "oversized"
+	a.Choices = make(map[string][]string)
+	for k, values := range d.approval.Choices {
+		a.Choices[k] = slices.Clone(values)
+	}
+	for i := 1; i < 16; i++ {
+		x := *d.seed
+		x.ID = fmt.Sprintf("other-%d", i)
+		a.PairSetups = append(a.PairSetups, x)
+		a.Choices[d.resource] = append(a.Choices[d.resource], x.ID)
+	}
+	if err := d.importPolicy(t, a); !errors.Is(err, postgres.ErrInvalid) {
+		t.Errorf("oversized setup approval accepted: %v", err)
+	}
+	if current := d.detail(t, d.resource); !reflect.DeepEqual(current, previous) {
+		t.Fatal("rejected replacement displaced the original review")
+	}
+	d.absent(t)
+	expect(t, d.b, "(SELECT count(*)=1 AND max(revision)=1 FROM ops_policy_versions)")
+	_, err := d.call(t, reviewedChange(previous, d.seed.ID))
+	requireOK(t, err)
+	expect(t, d.b, "(SELECT count(*)=1 AND bool_and(revision=1) FROM instrument_versions WHERE pair='BTC/USD')")
+}

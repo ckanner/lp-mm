@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 
@@ -75,6 +76,7 @@ func (b boardFrame) validSetupImport() bool {
 		return false
 	}
 	seen := map[[3]string]bool{}
+	groups := map[string]*setupGroup{}
 	for _, x := range templates {
 		// The same alias can belong to different customer-pair scopes.
 		// Reserve the six required console grants under identity.Profile's limit.
@@ -83,6 +85,21 @@ func (b boardFrame) validSetupImport() bool {
 			return false
 		}
 		seen[key] = true
+		id := ops.ResourceID(b.Entity, setupKind, x.Party, "", x.Pair)
+		if groups[id] == nil {
+			groups[id] = &setupGroup{Fiat: math.MaxInt64}
+		}
+		groups[id].Offers = append(groups[id].Offers, setupOffer{Template: x, Until: b.Profile.UntilUS})
+	}
+	// Each customer-pair is reviewed in a single row. Reuse the public
+	// projection with every option, the longer unavailable description and
+	// a full-width fiat revision. A later permission or readiness change
+	// can only shorten this row. Never truncate a signed selection.
+	for id, g := range groups {
+		f := b.setupField(id, g)
+		if f.describe(b.Entity) != nil {
+			return false
+		}
 	}
 	return true
 }
@@ -93,7 +110,7 @@ func (b boardFrame) setupFields(s ops.Operator) []boardField {
 	if !b.active() || !s.Has("REGISTRY_READ") {
 		return nil
 	}
-	var out []boardField
+	var ids []string
 	groups := map[string]*setupGroup{}
 	for _, c := range b.Candidates {
 		x := c.Template
@@ -123,10 +140,7 @@ func (b boardFrame) setupFields(s ops.Operator) []boardField {
 			g = &setupGroup{Actor: s.Actor, Auth: s.Revision, Imported: b.Profile.ImportedUS, Fiat: fiat.Revision,
 				Customer: customer.Version, Direction: b.one("LONG_LIMIT", x.Party, base).Version, Global: b.one("SINGLE_LIMIT", "", "").Version}
 			groups[id] = g
-			out = append(out, boardField{original: boardOriginal{setup: g}, Rule: board.Rule{
-				ResourceID: id, Version: opNumber(b.Profile.Revision), Kind: setupKind, Section: "pairs", Name: "法币币对首配", Source: "ops_policy_versions",
-				Unit: "模板", Party: x.Party, Pair: x.Pair, Value: setupInitial, Sensitive: true,
-				Description: "将建立客户币对和全部主体策略，法人法币开关仍关闭。开通须另行授权。"}})
+			ids = append(ids, id)
 		}
 		v := setupOffer{Template: x, Until: b.Profile.UntilUS, Allowed: s.Actor != b.Profile.Verifier && setupGranted(s, PairSetupGrants(b.Entity, x, g.Fiat == 0)),
 			Ready: usable && c.Accounts && customer.Enabled && g.Customer > 0 && g.Direction > 0 && g.Global > 0}
@@ -143,20 +157,29 @@ func (b boardFrame) setupFields(s ops.Operator) []boardField {
 		}
 		g.Offers = append(g.Offers, v)
 	}
-	for i := range out {
-		f := &out[i]
-		g := f.original.setup
-		f.Editable = slices.ContainsFunc(g.Offers, func(v setupOffer) bool { return v.Ready && v.Allowed })
-		if f.Editable {
-			g.Offers = slices.DeleteFunc(g.Offers, func(v setupOffer) bool { return !v.Ready || !v.Allowed })
-		} else if !slices.ContainsFunc(g.Offers, func(v setupOffer) bool { return v.Ready }) {
-			f.Description = "请先核对双币结算、待分配户、交易户、场所绑定、客户及方向额度与单笔上限。法币仍关闭。"
-		}
-		for _, v := range g.Offers {
-			f.Options = append(f.Options, v.Template.ID)
-		}
+	var out []boardField
+	for _, id := range ids {
+		out = append(out, b.setupField(id, groups[id]))
 	}
 	return out
+}
+
+func (b boardFrame) setupField(id string, g *setupGroup) boardField {
+	x := g.Offers[0].Template
+	f := boardField{original: boardOriginal{setup: g}, Rule: board.Rule{
+		ResourceID: id, Version: opNumber(b.Profile.Revision), Kind: setupKind, Section: "pairs", Name: "法币币对首配", Source: "ops_policy_versions",
+		Unit: "模板", Party: x.Party, Pair: x.Pair, Value: setupInitial, Sensitive: true,
+		Description: "将建立客户币对和全部主体策略，法人法币开关仍关闭。开通须另行授权。"}}
+	f.Editable = slices.ContainsFunc(g.Offers, func(v setupOffer) bool { return v.Ready && v.Allowed })
+	if f.Editable {
+		g.Offers = slices.DeleteFunc(g.Offers, func(v setupOffer) bool { return !v.Ready || !v.Allowed })
+	} else if !slices.ContainsFunc(g.Offers, func(v setupOffer) bool { return v.Ready }) {
+		f.Description = "请先核对双币结算、待分配户、交易户、场所绑定、客户及方向额度与单笔上限。法币仍关闭。"
+	}
+	for _, v := range g.Offers {
+		f.Options = append(f.Options, v.Template.ID)
+	}
+	return f
 }
 
 func (v setupOffer) detail(fiat int64) board.Selection {
