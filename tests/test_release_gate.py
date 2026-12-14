@@ -285,6 +285,33 @@ class OfflineGate(unittest.TestCase):
                 refresh_checks(p)
                 self.blocked(p, "SELF_APPROVAL")
 
+    def test_sandbox_evidence_precedes_t64_review(self):
+        late = "2026-10-22T00:00:00.000001Z"
+        for phase in ("T42", "T48", "PRE_RELEASE", "T49"):
+            for batch in ("SPLIT", "SAME"):
+                with self.subTest(phase=phase, batch=batch):
+                    p = fixture(phase, batch)
+                    now = ev.stamp(DEPLOY) if phase == "PRE_RELEASE" else NOW
+                    # Keep every downstream review valid. Only S15 is later
+                    # than the T64 sign-off, by exactly one microsecond.
+                    self.assertEqual(get(p, "T64")["at"], T1)
+                    for key in ("CASE.S15", "T34", "REESTIMATE"):
+                        get(p, key)["at"] = late
+                    if phase != "T42":
+                        get(p, "T42")["at"] = late
+                    refresh_checks(p)
+                    self.blocked(p, "PREREQUISITE_ORDER", now=now)
+                    # Equality is allowed. A later S15 must not invalidate
+                    # a report once the dependent review has also advanced.
+                    get(p, "T64")["at"] = late
+                    refresh_checks(p)
+                    self.assertGreaterEqual(inspect(p, now=now)["tasks"], 40)
+                    # T34 inherits the same evidence through the dependency
+                    # graph. Changing T34 alone must invalidate the review.
+                    get(p, "T34")["at"] = T1
+                    refresh_checks(p)
+                    self.blocked(p, "PREREQUISITE_ORDER", now=now)
+
     def test_virtual_orders_need_the_control_chain_and_signed_scope(self):
         early = "2026-10-21T23:59:59.999999Z"
         for blocker in ("T24", "B14"):

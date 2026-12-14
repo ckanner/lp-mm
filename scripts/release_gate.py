@@ -281,7 +281,8 @@ class Review:
             if key in sequence("F", 17):
                 self.before(name, "T25")
             if key == "S15":
-                self.before(name, "T34")
+                # T64 attests the sandbox exchange itself. T34 depends on T64.
+                self.before(name, "T64")
             if self.first:
                 self.before(name, "REESTIMATE")
         engineering = len(set(required) & sequence("X", 12))

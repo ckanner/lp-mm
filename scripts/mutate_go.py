@@ -678,6 +678,8 @@ if __name__ == "__main__":
         ("internal/domain/identity", "identity.go", "p.Role == Trader || p.Role == Customer", "p.Role != Operator", "TestFiveRoles"),
         ("internal/domain/identity", "identity.go", "!slices.ContainsFunc(p.Accounts", "false && !slices.ContainsFunc(p.Accounts", "TestFiveRoles"),
         ("internal/domain/identity", "identity.go", "p.Role == OpsReader && !readGrant(g)", "false", "TestReadGrants"),
+        ("internal/domain/identity", "identity.go", '"BALANCE_READ", "CHECKS_READ"',
+         '"BALANCE_READ", "BALANCE_EXPORT", "CHECKS_READ"', "TestReadGrants"),
         ("internal/app/authn", "authn.go", "base64.RawURLEncoding.Strict()", "base64.RawURLEncoding", "TestTokenIsolation"),
         ("internal/adapters/password", "password.go", "subtle.ConstantTimeCompare(hash, c.Hash) != 1", "false && subtle.ConstantTimeCompare(hash, c.Hash) != 1", "TestPasswordAndFactor"),
         ("internal/adapters/password", "password.go", "previous|current == 0", "false && previous|current == 0", "TestPasswordAndFactor"),

@@ -57,14 +57,45 @@ class OpsScenarios(unittest.TestCase):
 
     def test_required_operations_cases(self):
         for case, required in {
-            "OB03": {"TestRegistryPayments", "TestRegistryRejectLatePayments"},
-            "OB04": {"TestOpsAcceptanceConcurrentChainImport"},
-            "OB05": {"TestOpsAcceptanceConcurrentTransferReversal"},
+            "OB02": {"TestOpsAcceptanceTwoSides", "TestPaymentBothSidesRequired",
+                     "TestClientOpeningTradeAndAllocation", "TestMovementConsoleUpgrade"},
+            "OB03": {"TestRegistryPayments", "TestRegistryRejectLatePayments", "TestRegistryOwnTransfer"},
+            "OB04": {"TestOpsAcceptanceConcurrentChainImport", "TestCashIdentityAndCorrections"},
+            "OB05": {"TestOpsAcceptanceConcurrentTransferReversal", "TestBooksFeeCorrection",
+                     "TestPaymentBankToVenueWithFeeAsset"},
+            "OB08": {"TestOpsReadOnlyWrites", "TestFinanceConsoleExport"},
             "OB10": {"TestStatementSnapshotCut", "TestStatementJointBoard"},
             "OB12": {"TestOpsAcceptanceConcurrentConfig"},
         }.items():
             with self.subTest(case=case):
                 self.assertTrue(required.issubset(suite.CASES[case]))
+
+    def test_pattern_requires_exact_case_map(self):
+        # The filter and the final report both read the same delivery map.
+        # A repeated test within a row must not mask a missing test elsewhere.
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            for name in (audit.PRD, "docs/MASTER.md", audit.DOC):
+                out = root / name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text((audit.ROOT / name).read_text())
+            doc = root / audit.DOC
+            source = doc.read_text()
+            with redirect_stdout(StringIO()):
+                self.assertEqual(suite.main(["--pattern"], root), 0)
+            key = "TestOpsAcceptanceCapitalOutReplay"
+            row = next(line for line in source.splitlines() if line.startswith("| OB01 |"))
+            self.assertIn(key, row)
+            for change in ("", key + "、" + key, key + "、TestExtra", "TestOpsAcceptanceChainHash",
+                           "Wrong" + key, key + "/Unsupported"):
+                with self.subTest(change=change):
+                    doc.write_text(source.replace(row, row.replace(key, change)))
+                    out = StringIO()
+                    with redirect_stdout(out):
+                        self.assertEqual(suite.main(["--pattern"], root), 1)
+                    self.assertEqual(json.loads(out.getvalue())["reason"], "SCENARIO_MAP")
+                    with self.assertRaisesRegex(audit.Blocked, "^SCENARIO_MAP$"):
+                        suite.review(root, root / "unused-write-log", root / "unused-scenario-log")
 
     def test_missing_or_mixed_evidence(self):
         check = lambda records: suite.scenarios(lines(records), self.revision)
