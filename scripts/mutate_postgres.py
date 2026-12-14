@@ -174,6 +174,19 @@ def expiry_matrix(probe):
     probe("internal/domain/risk", "decision.go", "if in.Halted {", "if in.Halted && !d.StopLatched {", "TestBandOverlapAtExpiry/halt")
 
 
+def customer_to_ledger(probe):
+    probe("internal/adapters/postgres", "ops_settlement.go", "Gap: state.Deficit.String()", 'Gap: "0"', "TestCapacityDowngrade/order")
+    probe("internal/adapters/postgres", "orders_quote.go", "t.board != g.boardRevision || ", "", "TestCapacityDowngrade/rating")
+    probe("internal/adapters/postgres", "capacity.go", "Rating: p.Rating, Multiplier: p.Multiplier", 'Rating: "A", Multiplier: "4"', "TestCapacityDowngrade/rating")
+    probe("internal/domain/pricing", "exact.go", "cmp := price.Cmp(chosen.price)", "a, _ := new(big.Rat).SetString(string(level.UnitCost)); b, _ := new(big.Rat).SetString(string(chosen.level.UnitCost)); cmp := a.Cmp(b)", "TestTwoBookChoice/AB/BUY")
+    probe("internal/domain/pricing", "exact.go", "ticks(cost.Mul(cost, factor), e.plan.PriceScale, e.side == Buy)", "ticks(cost.Mul(cost, factor), e.plan.PriceScale, false)", "TestTwoBookChoice/BA/BUY")
+    probe("internal/adapters/postgres", "orders_quote.go", "l.ExtraBPS.String(), l.SpreadSource, l.Spot", "l.ExtraBPS.String(), pricing.PairDefault, l.Spot", "TestTwoBookChoice/B-first-in-lock-order/SELL")
+    probe("internal/adapters/postgres", "hedge_reports.go", 'p.Expense, x.FeeAsset, "D", x.Fee.String()', 'p.Trading, x.FeeAsset, "D", x.Fee.String()', "TestLedgerIncome")
+    probe("internal/app/hedge", "report.go", "spent, _ = spent.Add(cost)", "spent = cost", "TestLedgerIncome")
+    probe("internal/adapters/postgres", "hedge_reports.go", ", Fee: x.Fee, FeeCurrency: x.FeeAsset}", "}", "TestLedgerIncome")
+    probe("internal/adapters/postgres", "policy_runtime.go", "src.FeeRate != x.FeeRate.String() || ", "", "TestLedgerIncome")
+
+
 def bank_privacy(probe):
     probe("internal/app/registry", "prepare.go", "replayOnly: true", "replayOnly: false", "TestRegistryUpgradeReplay")
     probe("internal/adapters/postgres", "ops.go", 'digest != "" && row.Fingerprint != digest', 'false && row.Fingerprint != digest', "TestRegistryUpgradeReplay")
@@ -622,6 +635,7 @@ def register(probe):
     fiat_legs(probe)
     credit_settlement(probe)
     expiry_matrix(probe)
+    customer_to_ledger(probe)
     bank_privacy(probe)
     trade_audit(probe)
     quote_audit_journey(probe)
