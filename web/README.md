@@ -13,10 +13,10 @@
 3. 在运营站 `https://ops.localhost:5174/app` 用可写角色 `operator` 登录。进「订单穿透」，用第一步的**订单号**「查询链路」。核对成交金额，记下「查看履约」后的履约单号。
 4. 在「资金业务登记」分别点「新增登记」，按下表分两次填写。若切换登记类型后登记号为空，点「生成」。客户机构均选 `client`，账户选 `alpha-demo`。填写操作原因，点「预览登记」，核对金额、净额、凭据和警告，无误再「确认登记」，核对凭证编号。
 
-| 登记类型 | 币种 / 网络 | 登记金额 | 来源编号或收款方 | 流水号 | 凭据编号 |
-| --- | --- | --- | --- | --- | --- |
-| 客户收款 · 结算 | USDT / ETHEREUM | `3503.5` | 来源编号 `user-credit` | `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` | `payment` |
-| 客户付款 · 结算 | BTC / BITCOIN | `-0.05` | 收款方 `wallet` | `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb` | `delivery` |
+| 登记类型        | 币种 / 网络     | 登记金额 | 来源编号或收款方       | 流水号                                                             | 凭据编号   |
+| --------------- | --------------- | -------- | ---------------------- | ------------------------------------------------------------------ | ---------- |
+| 客户收款 · 结算 | USDT / ETHEREUM | `3503.5` | 来源编号 `user-credit` | `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` | `payment`  |
+| 客户付款 · 结算 | BTC / BITCOIN   | `-0.05`  | 收款方 `wallet`        | `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb` | `delivery` |
 
 5. 在「履约核销」输入履约单号，点「查询履约单号」。先选 `payment`，核销 `3503.5 USDT`。再选 `delivery`，核销 **正数** `0.05 BTC`。分别填操作原因，点「复核核销」「确认核销」。仅收款时仍占用 `3503.5`，双边齐全后该单占用归零，当日累计仍为 `3503.5`。
 6. 若需验证配置写入，进「对手方管理」，点 `client` 的「授信额度」，将测试授信从 `200000` 调至 `150000`。填写操作原因，点「复核变更」「确认变更」，核对回执。这会影响后续订单。
@@ -25,20 +25,20 @@
 
 构建机在 `web/` 使用 Node.js 26.15.0 和 pnpm 12.29.0，先执行 `pnpm install --frozen-lockfile --strict-peer-dependencies`。只构建需要的站点。部署时原样复制对应目录即可，运行机只需要相同版本的 Node.js、本站证书和上游 CA。两个站点必须使用不同主机名，运营站仅对内网开放。
 
-| 站点 | 独立构建 | 复制目录 | 在复制后的目录内启动 | 代理路径 |
-| --- | --- | --- | --- | --- |
-| 平台 | `pnpm run build:platform` | `artifacts/sites/platform/` | `node site.mjs platform` | `/v1/` |
-| 运营 | `pnpm run build:ops` | `artifacts/sites/ops/` | `node site.mjs ops` | `/ops/v1/` |
+| 站点 | 独立构建                  | 复制目录                    | 在复制后的目录内启动     | 代理路径   |
+| ---- | ------------------------- | --------------------------- | ------------------------ | ---------- |
+| 平台 | `pnpm run build:platform` | `artifacts/sites/platform/` | `node site.mjs platform` | `/v1/`     |
+| 运营 | `pnpm run build:ops`      | `artifacts/sites/ops/`      | `node site.mjs ops`      | `/ops/v1/` |
 
 为每个进程分别配置以下环境变量。在源码目录 `web/` 中也可用 `pnpm run start:platform` 或 `pnpm run start:ops` 启动已构建的对应包。
 
-| 变量 | 含义与本机默认值 |
-| --- | --- |
-| `LPMM_SITE_CERT`、`LPMM_SITE_KEY` | 必填，本站 PEM 证书链与私钥文件路径。证书 SAN 包含浏览器使用的本站域名 |
-| `LPMM_SITE_CA` | 必填，签发本站 API 证书的 CA 文件路径。API 证书 SAN 须覆盖上游域名或 IP |
-| `LPMM_SITE_LISTEN`、`LPMM_SITE_PORT` | 本机监听 IP 和端口。默认 `127.0.0.1`，平台 `5173`，运营 `5174` |
-| `LPMM_SITE_ORIGIN` | 浏览器访问本站的 HTTPS 源。默认 `https://platform.localhost:5173` 或 `https://ops.localhost:5174`，随监听端口调整 |
-| `LPMM_SITE_API` | 对应 Go API 的 HTTPS 源。默认 `https://127.0.0.1:8080` 或 `https://127.0.0.1:8081` |
+| 变量                                 | 含义与本机默认值                                                                                                  |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `LPMM_SITE_CERT`、`LPMM_SITE_KEY`    | 必填，本站 PEM 证书链与私钥文件路径。证书 SAN 包含浏览器使用的本站域名                                            |
+| `LPMM_SITE_CA`                       | 必填，签发本站 API 证书的 CA 文件路径。API 证书 SAN 须覆盖上游域名或 IP                                           |
+| `LPMM_SITE_LISTEN`、`LPMM_SITE_PORT` | 本机监听 IP 和端口。默认 `127.0.0.1`，平台 `5173`，运营 `5174`                                                    |
+| `LPMM_SITE_ORIGIN`                   | 浏览器访问本站的 HTTPS 源。默认 `https://platform.localhost:5173` 或 `https://ops.localhost:5174`，随监听端口调整 |
+| `LPMM_SITE_API`                      | 对应 Go API 的 HTTPS 源。默认 `https://127.0.0.1:8080` 或 `https://127.0.0.1:8081`                                |
 
 分机运行时同时显式设置 `LPMM_SITE_ORIGIN` 和 `LPMM_SITE_API`，均不含路径、尾斜杠或凭据。Go API 配置的浏览器来源须等于本站 `LPMM_SITE_ORIGIN`。HTTPS 使用 TLS 1.3，浏览器需信任本站证书。服务启动校验包内站点标识和静态资源摘要。API 不可达或证书验证失败时，`/app` 仍可加载，但接口返回 502，代理不会自动重发或跟随重定向。证书或资源更新后重启对应站点。
 

@@ -94,6 +94,18 @@ class TestServices(unittest.TestCase):
                 with svc.database(self.root):
                     pass
 
+    def test_shell_launcher_for_independent_builds(self):
+        launcher = self.base / "pnpm"
+        launcher.write_text('echo "$@" >> commands\n')
+        launcher.chmod(0o700)
+        with patch.object(svc, "WEB", self.root), patch.dict(os.environ, {"PATH": str(self.base) + ":" + os.environ["PATH"]}):
+            svc.build_web("ops")
+            svc.build_web("platform")
+            svc.build_web()
+        self.assertEqual((self.root / "commands").read_text().splitlines(),
+                         [line for role in ("build:ops", "build:platform", "build")
+                          for line in ("exec node scripts/runtime.mjs", "run " + role)])
+
     def test_worker_readiness_requires_a_live_leader(self):
         for ready, line, status in (([], b"", None), ([1], b"", 1), ([1], b"LPMM_WORKER_READY\n", 1)):
             proc = Mock()

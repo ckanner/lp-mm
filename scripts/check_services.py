@@ -78,6 +78,7 @@ def quote(root, customer, *, live):
                               {"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"}, customer)
     if live:
         require(status == 200 and json.loads(body).get("quoteId"), "首帧就绪后未恢复报价")
+        return json.loads(body)["quoteId"]
     else:
         require(status == 422 and json.loads(body).get("code") == "NO_QUOTE",
                 f"任务中断后的报价状态异常 HTTP {status}")
@@ -112,7 +113,7 @@ def check_local(root):
             require(other_order["orderId"] != order["orderId"], "跨商户回执混淆")
             after = ledger(root, ops, 5174)
             local.healthy(procs)
-            quote(root, customer, live=True)
+            seen = quote(root, customer, live=True)
             # Abruptly drop our own worker, skipping CloseFeed. The persisted
             # book is still fresh. Its lost lease must block new quotes.
             procs[0].kill()
@@ -120,6 +121,14 @@ def check_local(root):
             original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
             require(original == order, "任务中断后查证失败")
             quote(root, customer, live=False)
+            intent = {"clientOrderId": "after-crash", "quoteId": seen, "quantity": "0.05", "seenPrice": "70070"}
+            status, _, body = request(root, 5173, "platform.localhost:5173", "/v1/orders", intent, customer)
+            require(status == 422 and json.loads(body).get("code") == "NO_QUOTE",
+                    f"任务中断后持旧报价下单的拒绝结果异常 HTTP {status}")
+            intent.update(clientOrderId=order["clientOrderId"], quoteId=order["quoteId"])
+            status, _, body = request(root, 5173, "platform.localhost:5173", "/v1/orders", intent, customer)
+            require(status in (200, 201) and json.loads(body) == order, "任务中断后原意图未返回原回执")
+            require(ledger(root, ops, 5174) == after, "任务中断后拒单或重放改变账务")
         print("双站、独立开户、同号隔离、成交与运营穿透通过", flush=True)
     with svc.database(root):
         svc.maintenance(root, "migrate")

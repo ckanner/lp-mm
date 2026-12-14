@@ -145,8 +145,10 @@ def backend(root):
 
 def build_web(site=None):
     target = "build" + (":" + site if site else "")
-    subprocess.run(["pnpm", "exec", "node", "scripts/runtime.mjs"], cwd=WEB, check=True)
-    subprocess.run(["pnpm", "run", target], cwd=WEB, check=True)
+    # Some Linux pnpm launchers rely on the shell's exec format fallback.
+    # Keep the script static and pass the build target as a positional arg.
+    subprocess.run(["sh", "-ec", 'pnpm exec node scripts/runtime.mjs && pnpm run "$1"', "build", target],
+                   cwd=WEB, check=True)
 
 
 def go_command(root, action):
