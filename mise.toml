@@ -1,0 +1,12 @@
+[tools]
+go = "1.27.5"
+node = "26.15.0"
+pnpm = "12.29.0"
+
+[tasks.demo]
+description = "打开本机双站，使用临时账号和独立 PostgreSQL 19.0"
+run = "sh scripts/demo.sh"
+
+[tasks.demo-check]
+description = "自动验证双站、模拟成交和三轮对账，完成后退出"
+run = "sh scripts/demo.sh --smoke --observe-cycle"
