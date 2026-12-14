@@ -63,8 +63,9 @@ class ChromiumInstall(TestCase):
                 # newline-separated) in the pinned Playwright core bundle.
                 self.assertEqual(hashlib.sha256("\n".join(ci.PACKAGES).encode()).hexdigest(),
                                  "c9f1643f6cbbb7a96dbcc29b839af2069632dcef980fc4d08b4ab5dbf17dea0d")
-                self.assertEqual(verify, ["pnpm", "exec", "playwright", "install-deps", "--dry-run", "chromium"])
-                self.assertEqual(download, ["pnpm", "exec", "playwright", "install", mode, "chromium"])
+                cli = ["node", "node_modules/@playwright/test/cli.js"]
+                self.assertEqual(verify, [*cli, "install-deps", "--dry-run", "chromium"])
+                self.assertEqual(download, [*cli, "install", mode, "chromium"])
                 self.assertEqual(calls[-1].kwargs["cwd"], ci.WEB)
                 self.assertEqual(calls[-2].kwargs["cwd"], ci.WEB)
 

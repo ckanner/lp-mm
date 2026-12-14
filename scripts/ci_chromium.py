@@ -35,7 +35,9 @@ def install(args):
     subprocess.run([*apt, "update", "--error-on=any", "--no-list-cleanup"], check=True)
     subprocess.run([*apt, "install", "-y", "--no-install-recommends", "--no-remove", *PACKAGES],
                    check=True)
-    cli = ["pnpm", "exec", "playwright"]
+    # Python execve cannot rely on a shell fallback for the runner's pnpm
+    # launcher. Invoke the project-local CLI with the workflow's pinned Node.
+    cli = ["node", "node_modules/@playwright/test/cli.js"]
     subprocess.run([*cli, "install-deps", "--dry-run", "chromium"], cwd=WEB, check=True)
     subprocess.run([*cli, "install", *args, "chromium"], cwd=WEB, check=True)
 
