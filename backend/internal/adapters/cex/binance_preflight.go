@@ -138,7 +138,8 @@ type TrialOwner struct {
 
 // Rehearsal can consume one synthetic quota snapshot, even when copied. Only
 // the test endpoint is exposed. A new instance requires a new budget review
-// by the caller. This object cannot reserve a shared or external quota.
+// by the caller. Only Window.Rehearsal claims shared fixture quota. Neither
+// constructor reserves external quota.
 type Rehearsal struct {
 	client *Client
 	owner  TrialOwner
@@ -169,9 +170,26 @@ func (p *Rehearsal) Run(ctx context.Context, in PreflightInput) (TrialEstimate, 
 	if !c.currentTrial(in) || !info.read(in) {
 		return none, venue.ErrUnavailable
 	}
+	r, err := c.claim(ctx, spot.WindowUse{Kind: "TRIAL", Reference: p.owner.Trial})
+	if err != nil {
+		return none, err
+	}
+	estimate, err := r.runTrial(ctx, in, info)
+	if e := r.finish(ctx, err); e != nil {
+		return none, e
+	}
+	if c.window != nil && !c.currentTrial(in) {
+		return none, venue.ErrUnavailable
+	}
+	return estimate, nil
+}
+
+func (r *windowCall) runTrial(ctx context.Context, in PreflightInput, info trialExchange) (TrialEstimate, error) {
+	var none TrialEstimate
+	c := r.client
 	s := info.Symbols[0]
 	var account trialAccount
-	if err := c.requestDuring(ctx, http.MethodGet, "/api/v3/account", url.Values{}, &account, in.validAt); err != nil {
+	if err := r.requestDuring(ctx, http.MethodGet, "/api/v3/account", url.Values{}, &account, in.validAt); err != nil {
 		return none, err
 	}
 	balances, position, ok := account.funds(in, s.PermissionSets)
@@ -179,7 +197,7 @@ func (p *Rehearsal) Run(ctx context.Context, in PreflightInput) (TrialEstimate, 
 		return none, venue.ErrUnavailable
 	}
 	var filters trialLimits
-	if err := c.requestDuring(ctx, http.MethodGet, "/api/v3/myFilters", url.Values{"symbol": {c.symbol}}, &filters, in.validAt); err != nil {
+	if err := r.requestDuring(ctx, http.MethodGet, "/api/v3/myFilters", url.Values{"symbol": {c.symbol}}, &filters, in.validAt); err != nil {
 		return none, err
 	}
 	// If the latest fixture includes a fresh quota snapshot, only one
@@ -188,7 +206,7 @@ func (p *Rehearsal) Run(ctx context.Context, in PreflightInput) (TrialEstimate, 
 		return none, venue.ErrUnavailable
 	}
 	var fees trialCommission
-	if err := c.requestDuring(ctx, http.MethodGet, "/api/v3/account/commission", url.Values{"symbol": {c.symbol}}, &fees, in.validAt); err != nil {
+	if err := r.requestDuring(ctx, http.MethodGet, "/api/v3/account/commission", url.Values{"symbol": {c.symbol}}, &fees, in.validAt); err != nil {
 		return none, err
 	}
 	estimate, ok := fees.estimate(in, s)
@@ -212,7 +230,7 @@ func (p *Rehearsal) Run(ctx context.Context, in PreflightInput) (TrialEstimate, 
 			"newClientOrderId": {o.Key.ClientID}, "price": {o.Limit.String()}, "quantity": {o.Quantity.String()}, "computeCommissionRates": {"true"}}
 		var raw json.RawMessage
 		var reply trialReply
-		if err := c.requestDuring(ctx, http.MethodPost, "/api/v3/order/test", args, &raw, in.validAt); err != nil {
+		if err := r.requestDuring(ctx, http.MethodPost, "/api/v3/order/test", args, &raw, in.validAt); err != nil {
 			return none, err
 		}
 		if !c.currentTrial(in) || !decode(raw, &reply, true) || !fees.matches(reply, o.Side) {

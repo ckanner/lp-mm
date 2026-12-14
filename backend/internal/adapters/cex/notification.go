@@ -2,6 +2,7 @@ package cex
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -38,9 +39,9 @@ func (f fields) number(key string) int64 {
 
 // Reports use distinct one-letter fields such as s/S and t/T. Decode exact
 // names instead of case folding the fields of a Go struct.
-func (c *Client) ExecutionReport(data []byte, subscription int64, order venue.Order) (Notice, error) {
+func (c *Client) ExecutionReport(ctx context.Context, data []byte, subscription int64, order venue.Order) (Notice, error) {
 	var envelope, evt fields
-	if c.retired.Load() || !c.owns(order.Key) || subscription < 0 || len(data) > 64<<10 || !utf8.Valid(data) ||
+	if !c.owns(order.Key) || subscription < 0 || len(data) > 64<<10 || !utf8.Valid(data) || !c.inbound(ctx) ||
 		json.Unmarshal(data, &envelope) != nil || envelope.number("subscriptionId") != subscription ||
 		json.Unmarshal(envelope["event"], &evt) != nil {
 		return Notice{}, venue.ErrInvalid

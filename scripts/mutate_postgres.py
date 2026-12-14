@@ -9,6 +9,25 @@ def probe(package, file, before, after, test):
     detect(package, file, before, after, test, suite="tests/integration")
 
 
+def pg_window_uses(probe):
+    sql, file = "internal/gen/db", "venue_window_store.sql.go"
+    probe(sql, file, "t.account=p.account AND t.uid=p.uid", "true", "TestVenueWindowSharedReserve")
+    probe(sql, file, "w.live_ticket=0 AND w.until_us", "w.until_us", "TestVenueWindowRetirement")
+    probe(sql, file, "coalesce(w.blocked_until_us,0)", "0", "TestVenueWindowRetirement")
+    probe(sql, file, "greatest(c.next_us,c.claimed_us+p.gap_us)", "c.claimed_us+p.gap_us", "TestVenueWindowRenewal")
+    probe(sql, file, "venue_aliases.batch<>excluded.batch OR venue_aliases.uid=excluded.uid", "true", "TestVenueWindowRenewal")
+    probe(sql, file, "orders_left=a.orders_left-t.orders_cost", "orders_left=a.orders_left", "TestVenueWindowSharedReserve")
+    probe(sql, file, "s.at_us=w.observed_us", "true", "TestVenueWindowClock")
+    probe(sql, file, " UPDATE venue_windows x SET observed_us=greatest(x.observed_us,s.at_us)", " UPDATE venue_windows x SET observed_us=s.at_us", "TestVenueWindowClockDenial/contended")
+    probe(sql, file, "w.observed_us<w.until_us", "false", "TestVenueWindowClockDenial/inbound")
+    probe(sql, file, "a.entity_id=$7", "a.entity_id<>'' AND $7::text<>''", "TestVenueWindowWire")
+    probe(sql, file, "s.at_us<x.until_us", "s.at_us<=x.until_us", "TestVenueWindowHalt/late")
+    pg, store = "internal/adapters/postgres", "venue_window_store.go"
+    probe(pg, store, "w.ObservedUs + delayMS*1000", "w.AtUs + delayMS*1000", "TestVenueWindowClock")
+    probe(pg, store, "if err := checkHedgeWrite(ctx, q, a.Control, a.Node, v); err != nil", "if err := error(nil); err != nil", "TestVenueWindowHalt/halt")
+    probe("internal/adapters/cex", "client.go", "w.Store.ConfirmVenueWrite(ctx, w.Scope, r.ticket, *r.approval) != nil", "false", "TestVenueWindowHalt/retire")
+
+
 def stable_settlement(probe):
     probe("internal/adapters/postgres", "orders_gate.go", "!orders.SettlementSupported(pair, v.Product.Settlement.Asset)", "false", "TestStableAdmission")
     probe("internal/adapters/postgres", "desk_view.go", " || !orders.SettlementSupported(row.Pair, p.Settlement.Asset)", "", "TestStableAdmission")
@@ -179,8 +198,8 @@ def expiry_matrix(probe):
     case = "TestBandPendingAtExpiry/remaining"
     probe("internal/app/hedge", "plan.go", "if !eligible(p.Intent, d, minimum) {",
           "if d.Mode == risk.Expired || !eligible(p.Intent, d, minimum) {", case)
-    probe("internal/app/hedge", "dispatch.go", "reply, err := d.Sender.SendOnce(bounded, o)",
-          "reply, err := d.Sender.SendOnce(bounded, o); if reply.State == venue.Filled { _, _ = d.Sender.SendOnce(bounded, o) }", case)
+    probe("internal/app/hedge", "dispatch.go", "reply, err = d.Sender.SendOnce(bounded, o)",
+          "reply, err = d.Sender.SendOnce(bounded, o); if reply.State == venue.Filled { _, _ = d.Sender.SendOnce(bounded, o) }", case)
     probe("internal/gen/db", "hedge_reports.sql.go", "WHERE h.entity_id=$1 AND h.plan_id=$2 AND h.asset=$3",
           "WHERE h.entity_id=$1 AND (h.plan_id=$2 OR $5::text::numeric=0) AND h.asset=$3", case)
     probe("internal/domain/risk", "decision.go", "d.Target = excess.Max(expired).Min(n)", "both, _ := excess.Add(expired); d.Target = both.Min(n)", "TestBandOverlapAtExpiry/normal")
@@ -665,6 +684,7 @@ def trace_fx(probe):
 
 
 def register(probe):
+    pg_window_uses(probe)
     stable_settlement(probe)
     client_ledger(probe)
     trading_ledger(probe)

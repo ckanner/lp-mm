@@ -98,6 +98,7 @@ func (g *Gate) Bind(check CheckWrite, claim func(context.Context, Intent) (Permi
 	g.mu.Unlock()
 	return Dispatcher{
 		Sender: sender, Now: now,
+		approval: &WriteApproval{Control: c, Node: g.node},
 		Claim: func(ctx context.Context, i Intent) (Permit, error) {
 			if i.Entity != g.entity || !g.matches(c) {
 				return Permit{}, venue.ErrUnavailable

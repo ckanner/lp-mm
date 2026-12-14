@@ -27,7 +27,12 @@ def events():
                 yield {"Action": action, "Test": name + "/" + case}
         if name in {"TestPressureReplay", "TestPressureManagedReplay"}:
             row = {"kind": "run", **ci.SAMPLE, "pg": 190000, "cpus": 2}
-            yield {"Action": "output", "Test": name, "Output": " P44 " + json.dumps(row)}
+            prefix = "    pressure_test.go:57: P44 "
+            yield {"Action": "output", "Test": name, "Output": prefix + json.dumps(row)}
+            if name == "TestPressureManagedReplay":
+                row = dict(kind="managed", migration=35, venue_tables=7, policy=1,
+                           proofs=2, bindings=3, denials=2, account_reads=1)
+                yield {"Action": "output", "Test": name, "Output": prefix + json.dumps(row)}
         yield {"Action": "output", "Test": name, "Output": "private test output"}
         yield {"Action": "pass", "Test": name}
     yield {"Action": "pass"}
@@ -41,11 +46,12 @@ class TestIsolatedPostgres(unittest.TestCase):
     def test_public_summary(self):
         report = verify(events())
         self.assertEqual(report["sample"], {"seed": 44, "rounds": 1, "workers": 2, "quotes": 1})
-        self.assertEqual(len(report["passed"]), 9)
+        self.assertEqual(len(report["passed"]), 10)
+        self.assertIn("TestVenueWindowCrash", report["passed"])
         self.assertIn("TestBandCrashAndExpiry", report["passed"])
         self.assertEqual(report["expiryCases"], ["remaining", "flat"])
         self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
-        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00034"])
+        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00035"])
         self.assertNotIn("a"*64, json.dumps(report))
         self.assertNotIn("c"*64, json.dumps(report))
         self.assertEqual(len(report["lateCases"]), 6)
@@ -64,6 +70,36 @@ class TestIsolatedPostgres(unittest.TestCase):
             [{**row, "Action": "skip"} if i == 3 else row for i, row in enumerate(rows)],
             rows[:-1] + [{"Action": "fail"}],
         ):
+            with self.assertRaises(ValueError):
+                verify(damaged)
+
+    def test_managed_evidence_is_unique_scoped_and_post_run(self):
+        rows = list(events())
+        i = next(i for i, row in enumerate(rows) if '"kind": "managed"' in row.get("Output", ""))
+        proof = rows[i]
+        historical = next(i for i, row in enumerate(rows) if row.get("Test") == "TestPressureReplay"
+                          and " P44 " in row.get("Output", ""))
+        for bad in (rows[:i] + rows[i+1:], rows[:i+1] + rows[i:],
+                    rows[:i-1] + [proof, rows[i-1]] + rows[i+1:],
+                    rows[:-1] + [proof] + rows[-1:],
+                    rows[:historical+1] + [{**proof, "Test": "TestPressureReplay"}] + rows[historical+1:]):
+            with self.assertRaises(ValueError):
+                verify(bad)
+        for old, new in (('"migration": 35', '"migration": 34'),
+                         ('"venue_tables": 7', '"venue_tables": 6'),
+                         ('"venue_tables": 7', '"venue_tables": 7.0'),
+                         ('"venue_tables": 7', '"venue_tables": 6, "venue_tables": 7'),
+                         ('"proofs": 2', '"proofs": 6'), ("pressure_test.go", "another_test.go")):
+            fake = {**proof, "Output": proof["Output"].replace(old, new)}
+            with self.assertRaises(ValueError):
+                verify(rows[:i] + [fake] + rows[i+1:])
+
+    def test_shared_window_crash_must_run_once(self):
+        rows = list(events())
+        name = "TestVenueWindowCrash"
+        proof = [row for row in rows if row.get("Test") == name]
+        self.assertTrue(proof)
+        for damaged in ([row for row in rows if row.get("Test") != name], rows + proof):
             with self.assertRaises(ValueError):
                 verify(damaged)
 
@@ -100,8 +136,11 @@ class TestIsolatedPostgres(unittest.TestCase):
             actual = {f.relative_to(folder) for f in folder.rglob("*") if f.is_file()}
             source = (ci.ROOT / "backend/db/migrations").glob("*.sql")
             expected = {f.relative_to(ci.ROOT) for f in source}
-            self.assertTrue(expected)
+            self.assertEqual(len(expected), 35)
             self.assertEqual(actual, expected | {Path("integration.test")})
+            for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql"):
+                path = Path("backend/db/migrations") / name
+                self.assertEqual((folder / path).read_bytes(), (ci.ROOT / path).read_bytes())
             self.assertTrue((folder / "backend/tests/integration").is_dir())
 
     def test_only_pinned_nonroot_disposable_cluster(self):

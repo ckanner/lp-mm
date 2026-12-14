@@ -28,6 +28,10 @@ fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
+    TestVenueWindowHalt TestVenueWindowHalt/halt TestVenueWindowHalt/retire TestVenueWindowHalt/expire TestVenueWindowHalt/late TestVenueWindowHalt/foreign \
+    TestVenueWindowClockDenial TestVenueWindowClockDenial/contended TestVenueWindowClockDenial/inbound TestVenueWindowClockDenial/duplicate \
+    TestVenueWindowMigration TestVenueWindowTrial TestVenueWindowSharedReserve TestVenueWindowIndependentLimits TestVenueWindowRenewal TestVenueWindowRetirement \
+    TestVenueWindowUnknownCommit TestVenueWindowConcurrent TestVenueWindowClock TestVenueWindowWire TestVenueWindowLateReply TestVenueWindowLateReply/200 TestVenueWindowLateReply/429 \
     TestMarketSessionAndFences TestMarketDepthExpiryAndWriteFailure TestMarketLoopbackPersistence TestMarketReconnectAndOldWriterContend TestMarketOutageRequiresNewSession \
     TestIndependentCustomersCompete TestSharedPolicy TestBudgetCrossDay TestBudgetRecheckAfterWait TestBudgetDenomination \
     TestBudgetReversalAndAdmission TestBudgetCollateralIdentity TestBudgetDepositRace \
@@ -145,6 +149,7 @@ for venue in Bitstamp Kraken Broker; do
   done
 done
 if [ "$tags" = integration,pgrestart ]; then
+  grep "PASS: TestVenueWindowCrash " "$out/replay.log"
   grep "PASS: TestPostgresCrashAndReplay " "$out/replay.log"
   grep "PASS: TestFaultsPrimaryCrash " "$out/replay.log"
   for case in TestBandCrashAndExpiry TestBandCrashAndExpiry/remaining TestBandCrashAndExpiry/flat; do

@@ -7,12 +7,13 @@
 | 检查 | 必须通过的用例 |
 | --- | --- |
 | [事务与事实重放](./T04-T06.md) | `TestPostgresCrashAndReplay`、`TestFaultsPrimaryCrash` |
+| [场所共享限额](./T21-window.md) | `TestVenueWindowCrash` 保留同号记录、未完成票据和退避时钟 |
 | [S07 在途与原到期](./S04-S07.md) | `TestBandCrashAndExpiry` 的 `remaining`、`flat` 两个分支 |
 | T43 备份拒绝、冷恢复与回滚 | `TestInfraBackupRejectsUnsafeInputs`、`TestInfraColdRestoreAndRollback`、`TestInfraManagedColdRestore` |
 | T44 历史和受管两条路径 | `TestPressureReplay`、`TestPressureManagedReplay` |
 | T44 迟到回报 | `TestPressureLateCompanion` 及其 6 个子例 |
 
-共 9 个顶层用例、2 个到期分支和 6 个迟到分支。两类冷恢复须分别核对历史投影回滚与受管 00034 的完整数据及[交易户错账重算](./BG12-exchange.md)。具体范围见[本机压测与冷恢复](./T44-local.md)。
+共 10 个顶层用例、2 个到期分支和 6 个迟到分支。两类冷恢复须分别核对历史投影回滚与受管 00035 的完整数据及[交易户错账重算](./BG12-exchange.md)。具体范围见[本机压测与冷恢复](./T44-local.md)。
 
 ## 在途与原到期怎样验证
 

@@ -187,7 +187,9 @@ func TestPreflightDenials(t *testing.T) {
 		t.Fatal("wrong response UID")
 	}
 	d := rehearsal(t)
-	d.client.RetireBatch()
+	if err := d.client.RetireBatch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	d.reject(t)
 	if d.calls != 0 {
 		t.Fatal("retired batch")
@@ -444,7 +446,7 @@ func TestPreflightSignerClock(t *testing.T) {
 			if !d.in.validAt(now.Add(delta)) {
 				t.Fatal("invalid fixture")
 			}
-			err := d.client.requestDuring(t.Context(), http.MethodGet, "/api/v3/account", url.Values{}, &trialAccount{}, d.in.validAt)
+			err := (&windowCall{client: d.client}).requestDuring(t.Context(), http.MethodGet, "/api/v3/account", url.Values{}, &trialAccount{}, d.in.validAt)
 			if delta < 0 || delta > 5*time.Second {
 				if !errors.Is(err, venue.ErrUnavailable) || d.calls != 0 {
 					t.Fatal("request with expired signature escaped", err, d.calls)
@@ -572,7 +574,7 @@ func TestPreflightTimestampPrecision(t *testing.T) {
 			d.client.now = func() time.Time { return now.Add(tc.read) }
 			d.client.transport = recorded(func(w http.ResponseWriter, r *http.Request) { d.calls++; _, _ = fmt.Fprint(w, accountTrial) })
 			args := url.Values{}
-			err := d.client.requestDuring(t.Context(), http.MethodGet, "/api/v3/account", args, &trialAccount{}, d.in.validAt)
+			err := (&windowCall{client: d.client}).requestDuring(t.Context(), http.MethodGet, "/api/v3/account", args, &trialAccount{}, d.in.validAt)
 			if tc.allowed {
 				if err != nil || d.calls != 1 || args.Get("timestamp") != "1797094800124" {
 					t.Fatal("first allowed millisecond refused", err, d.calls)
@@ -604,7 +606,7 @@ func TestPreflightSigningAndHandoff(t *testing.T) {
 				return now
 			}
 			args := url.Values{}
-			err := d.client.requestDuring(t.Context(), http.MethodGet, "/api/v3/account", args, &trialAccount{}, d.in.validAt)
+			err := (&windowCall{client: d.client}).requestDuring(t.Context(), http.MethodGet, "/api/v3/account", args, &trialAccount{}, d.in.validAt)
 			if !errors.Is(err, venue.ErrUnavailable) || d.calls != 0 || (failure == "signing") != (args.Get("timestamp") == "") {
 				t.Fatal("late rejection or dispatch of an unavailable request")
 			}

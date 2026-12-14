@@ -23,13 +23,14 @@ class DemoSafety(unittest.TestCase):
             body = "-- +goose Up\nSELECT 1;\n-- +goose Down\nDROP TABLE fixture;"
             for i in range(1, 31):
                 (source / f"{i:05d}_demo.sql").write_text(body)
-            required = ("00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql", "00034_recon_exchange.sql")
+            required = ("00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql",
+                        "00034_recon_exchange.sql", "00035_venue_windows.sql")
             for name in required:
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
                 (source / name).write_text(body)
             sql = demo.migrations(source)
-            self.assertEqual(sql.count(b"SELECT 1;"), 34)
+            self.assertEqual(sql.count(b"SELECT 1;"), 35)
             self.assertNotIn(b"DROP", sql)
             for name in required:
                 expected = source / name
@@ -38,8 +39,22 @@ class DemoSafety(unittest.TestCase):
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
                 wrong.rename(expected)
-            (source / "00035_future.sql").write_text(body)
-            self.assertEqual(demo.migrations(source).count(b"SELECT 1;"), 35)
+            tail = source / "00035_venue_windows.sql"
+            tail.write_text(body.replace("SELECT 1;", ""))
+            with self.assertRaises(demo.LocalError):
+                demo.migrations(source)
+            tail.write_text(body.replace("SELECT 1;", "SELECT 35;"))
+            duplicate = source / "00035_other.sql"
+            duplicate.write_text(body)
+            with self.assertRaises(demo.LocalError):
+                demo.migrations(source)
+            duplicate.unlink()
+            # A subsequent ordered migration is also applied by the demo.
+            (source / "00036_future.sql").write_text(body.replace("SELECT 1;", "SELECT 36;"))
+            sql = demo.migrations(source)
+            self.assertEqual(sql.count(b"SELECT "), 36)
+            self.assertLess(sql.rindex(b"SELECT 1;"), sql.index(b"SELECT 35;"))
+            self.assertLess(sql.index(b"SELECT 35;"), sql.index(b"SELECT 36;"))
             path = source / "00002_demo.sql"
             for text in ("", body + body, body.replace("Down", "Other")):
                 path.write_text(text)

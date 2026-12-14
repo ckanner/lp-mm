@@ -7,6 +7,12 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00035_venue_windows", "venue_rest_calls(venue,uid,reference)", "venue_rest_calls(venue,uid,revision,reference)",
+     "TestVenueWindowRenewal", "want 23505, got <nil>"),
+    ("00035_venue_windows", "CREATE UNIQUE INDEX venue_active_batch", "CREATE INDEX venue_active_batch",
+     "TestVenueWindowRenewal", "window error=<nil>, want conflicting fact or reversal"),
+    ("00035_venue_windows", "IF EXISTS(SELECT FROM venue_egresses) OR EXISTS(SELECT FROM venue_uids)", "IF false",
+     "TestVenueWindowMigration", "want LP007, got <nil>"),
     ("00014_settlement", "SET net_qty=trim_scale(net_qty+direction*original.signed_quantity)", "SET net_qty=0",
      "TestCapacityWitness", "unexpected remaining USDT direction: got 0, want 1"),
     ("00014_settlement", "SET used=trim_scale(used+direction*original.notional)", "SET used=0",
