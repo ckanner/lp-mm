@@ -7,15 +7,16 @@ import sys
 import tempfile
 
 if __package__:
-    from . import check_infra
+    from . import check_infra, replay_pressure
 else:
-    import check_infra
+    import check_infra, replay_pressure
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 BIN = "/usr/lib/postgresql/19/bin"
 TESTS = (
     "TestPostgresCrashAndReplay",
+    "TestVenueWindowCrash",
     "TestBandCrashAndExpiry",
     "TestFaultsPrimaryCrash",
     *check_infra.NAMES,
@@ -84,10 +85,10 @@ def validate(lines):
     expected = set(TESTS) | {f"TestPressureLateCompanion/{name}" for name in LATE}
     expected.update(f"TestBandCrashAndExpiry/{name}" for name in EXPIRY)
     active, passed, samples = set(), set(), set()
-    markers = []
+    markers, proofs = [], []
     started = ended = False
     for line in lines:
-        event = json.loads(line)
+        event = json.loads(line, object_pairs_hook=replay_pressure.unique_fields)
         action, test = event["Action"], event.get("Test")
         if ended:
             raise ValueError("trailing event")
@@ -107,23 +108,28 @@ def validate(lines):
                 if test not in active or test not in check_infra.NAMES:
                     raise ValueError("unexpected recovery evidence")
                 markers.append((test, event["Output"].partition("T43 ")[2].rstrip("\r\n")))
-            if test in {"TestPressureReplay", "TestPressureManagedReplay"}:
-                _, marker, row = event["Output"].partition(" P44 ")
-                if marker:
-                    values = json.loads(row)
-                    if values["kind"] == "run":
-                        required = {**SAMPLE, "pg": 190000, "cpus": 2}
-                        if test not in active or test in samples or any(
-                            type(values[key]) is not int or values[key] != value
-                            for key, value in required.items()
-                        ):
-                            raise ValueError("unexpected sample")
-                        samples.add(test)
+            if "P44 " in event["Output"]:
+                if test not in active:
+                    raise ValueError("unexpected pressure evidence")
+                values = replay_pressure.decode_marker(event["Output"])
+                if values["kind"] == "run":
+                    required = {**SAMPLE, "pg": 190000, "cpus": 2}
+                    if test not in (replay_pressure.TEST, replay_pressure.MANAGED_TEST) or test in samples or any(
+                        type(values[key]) is not int or values[key] != value
+                        for key, value in required.items()
+                    ):
+                        raise ValueError("unexpected sample")
+                    samples.add(test)
+                elif values["kind"] == "managed":
+                    if test != replay_pressure.MANAGED_TEST or test not in samples:
+                        raise ValueError("unexpected managed evidence")
+                    proofs.append(values)
         else:
             raise ValueError("failed, skipped, duplicate or unexpected test")
     if not ended or len(samples) != 2:
         raise ValueError("incomplete process checks")
     check_infra.recovery_summary(markers)
+    replay_pressure.check_profile_proof(proofs, SAMPLE["rounds"], managed=True)
     return {
         "restoreProfiles": check_infra.RESTORE_PROFILES, "rollbackScope": check_infra.ROLLBACK_SCOPE,
         "scope": "SYNTHETIC_PROCESS_SMOKE", "postgres": "19.0",

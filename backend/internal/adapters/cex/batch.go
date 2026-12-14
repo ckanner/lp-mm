@@ -10,9 +10,13 @@ import (
 // RetireBatch permanently fences this client's synthetic account. After
 // maintenance or a reset, even an empty result from a fresh batch says
 // nothing about an earlier submission. Retain the old reservation for review.
-func (c *Client) RetireBatch() {
+func (c *Client) RetireBatch(ctx context.Context) error {
 	c.retired.Store(true)
 	c.session.Add(1)
+	if w := c.window; w != nil {
+		return w.Store.RetireVenueBatch(ctx, w.Scope)
+	}
+	return nil
 }
 
 type AccountSnapshot struct {

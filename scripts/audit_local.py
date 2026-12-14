@@ -54,7 +54,7 @@ def restore_evidence(pg):
     require(pg["scope"] == "DISPOSABLE_PG19_ONLY" and pg["readOnlyVerified"] is True and
             integer(pg["tradesAfterRollback"]) == 2 and pg["halted"] is True and
             pg["rollbackScope"] == "DRILL_PROJECTION_ONLY", "LOCAL_RESTORE")
-    managed = fields(pg["managed"], "migrations backupSha256 copyAndVerifyMs factsBefore factsReadOnly factsReopened "
+    managed = fields(pg["managed"], "migrations venueTables backupSha256 copyAndVerifyMs factsBefore factsReadOnly factsReopened "
                      "rowsBefore rowsAfterReplay unapprovedResumeDenied policyRevision trades movements "
                      "allocations reconRuns readOnlyVerified halted replayVerified externalSends")
     backup = digest(managed["backupSha256"])
@@ -63,10 +63,10 @@ def restore_evidence(pg):
     prior = digest(managed["rowsBefore"])
     require(before == managed["factsReadOnly"] == managed["factsReopened"] and
             prior == managed["rowsAfterReplay"] and len({before, prior, history, backup, "0"*64}) == 5, "LOCAL_RESTORE_DIGEST")
-    counts = dict(migrations=34, policyRevision=1, trades=1, movements=2, allocations=2, reconRuns=1, externalSends=0)
+    counts = dict(migrations=35, venueTables=7, policyRevision=1, trades=1, movements=2, allocations=2, reconRuns=1, externalSends=0)
     require(all(integer(managed[k]) == v for k, v in counts.items()) and
             all(managed[k] is True for k in ("readOnlyVerified", "halted", "unapprovedResumeDenied", "replayVerified")), "LOCAL_MANAGED_RESTORE")
-    return dict(pgRestore="LOCAL_ONLY", restoreProfiles=["historical_order_fixture", "managed_00034"],
+    return dict(pgRestore="LOCAL_ONLY", restoreProfiles=["historical_order_fixture", "managed_00035"],
                 rollbackScope=pg["rollbackScope"], restoreSha256=canonical(pg))
 
 
@@ -84,7 +84,7 @@ def review(pressure, infra):
             pressure["acceptance"] == dict(C4="UNSIGNED", D3="UNSIGNED", T43="NOT_MEASURED", release=False)
             and pressure["acceptance"]["release"] is False, "LOCAL_ONLY_REQUIRED")
     profile = pressure["profile"]
-    require(profile in ("historical_replay", "managed_00034"), "LOCAL_PROFILE")
+    require(profile in ("historical_replay", "managed_00035"), "LOCAL_PROFILE")
     basis = dict(F15="authorized storage call to complete durable ACK proof",
                  F16="earliest surviving customer COMMIT bounds to HTTP WroteRequest",
                  stages="additive F16 upper bound, customer SQL durations overlap it and are separate",
@@ -98,7 +98,7 @@ def review(pressure, infra):
     params = mapping(pressure["params"], set(p.PARAMS), "LOCAL_PROFILE")
     for k, (_, lo, hi) in p.PARAMS.items():
         require(lo <= integer(params[k]) <= hi, "LOCAL_PROFILE")
-    observed = p.report(rows(pressure["events"]), params, managed=profile == "managed_00034")
+    observed = p.report(rows(pressure["events"]), params, managed=profile == "managed_00035")
     require(observed["within_local_bounds"] is True, "LOCAL_DEADLINE")
     require(canonical(observed) == canonical(pressure["summary"]) and pressure["local_checks_passed"] is True,
             "LOCAL_SUMMARY_DRIFT")

@@ -114,6 +114,32 @@ const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT 
  -- 00034 preserves the earlier comparator and installs the desk-aware one.
  AND to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL
  AND to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL
+ -- All seven persistent 00035 tables must be owned by the migration
+ -- principal. Partial schema or missing fences cannot authorize a run.
+ AND (WITH required(name, needed) AS (VALUES
+      ('venue_egresses','venue egress revision'),
+      ('venue_batches','venue batch egress retired'),
+      ('venue_windows','venue egress revision batch from_us until_us raw_total weight_total raw_left weight_left reserve_raw reserve_weight observed_us blocked_until_us live_ticket'),
+      ('venue_uids','venue uid account'),
+      ('venue_aliases','venue account egress batch uid entity_id'),
+      ('venue_window_accounts','venue egress revision account uid orders_left orders_total gap_us'),
+      ('venue_rest_calls','ticket venue egress revision batch account uid kind reference raw_cost weight_cost orders_cost claimed_us next_us'))
+      SELECT count(*)=7 FROM required r JOIN pg_class c ON r.name=c.relname::text
+      WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND c.relpersistence='p'
+        AND c.relowner=current_user::regrole AND string_to_array(r.needed,' ') <@ ARRAY(
+          SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped))
+ AND pg_get_serial_sequence('public.venue_rest_calls','ticket')::regclass=to_regclass('public.venue_rest_calls_ticket_seq')
+ AND to_regprocedure('public.venue_window_now()') IS NOT NULL
+ AND EXISTS(SELECT FROM pg_constraint WHERE conrelid='public.venue_egresses'::regclass
+      AND conname='venue_current_window' AND confrelid='public.venue_windows'::regclass
+      AND contype='f' AND convalidated AND condeferrable AND condeferred)
+ AND (SELECT count(*)=2 FROM pg_index WHERE indisunique AND indisvalid AND indisready
+      AND (indrelid,indexrelid) IN (
+        ('public.venue_batches'::regclass,to_regclass('public.venue_active_batch')),
+        ('public.venue_rest_calls'::regclass,to_regclass('public.venue_once_per_uid'))))
+ AND (SELECT count(*)=2 FROM pg_trigger WHERE tgenabled='O' AND (tgrelid,tgname::text) IN (
+        ('public.venue_uids'::regclass,'venue_uid_immutable'),
+        ('public.venue_rest_calls'::regclass,'venue_call_immutable')))
  -- 00031 creates an empty placeholder. The final 00033 view binds actual
  -- posting legs, fee accounts and reversal proofs before we can proceed.
  AND (SELECT count(*)=7 FROM information_schema.view_table_usage

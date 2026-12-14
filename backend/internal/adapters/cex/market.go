@@ -118,12 +118,12 @@ func (s Stream) Read(ctx context.Context, pair string, generation uint64, consum
 }
 
 func (c *Client) Snapshots(ctx context.Context, pair string, consume func(venue.Book) error) error {
-	if c.retired.Load() || pair != c.rules.Pair || consume == nil {
+	if pair != c.rules.Pair || consume == nil || !c.active(ctx, 0) {
 		return venue.ErrInvalid
 	}
 	generation := c.session.Add(1)
 	return c.stream.Read(ctx, pair, generation, func(b venue.Book) error {
-		if c.retired.Load() || generation != c.session.Load() {
+		if !c.inbound(ctx) || generation != c.session.Load() {
 			return venue.ErrUnknown
 		}
 		return consume(b)

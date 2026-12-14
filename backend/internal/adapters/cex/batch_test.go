@@ -26,7 +26,9 @@ func TestBatchWaterlineAndRetirement(t *testing.T) {
 		len(snap.Balances) != 1 || snap.Balances[0].Available != value("0.04") || snap.Balances[0].Frozen != value("0.06") {
 		t.Fatal(snap, err)
 	}
-	c.RetireBatch()
+	if err := c.RetireBatch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	for _, read := range []func() error{
 		func() error { _, e := c.ObserveAccount(ctx); return e },
 		func() error { _, e := c.Lookup(ctx, o.Key); return e },
@@ -42,7 +44,9 @@ func TestBatchWaterlineAndRetirement(t *testing.T) {
 		other.now = func() time.Time { return clock }
 		other.transport = recorded(func(w http.ResponseWriter, _ *http.Request) {
 			if retire {
-				other.RetireBatch()
+				if err := other.RetireBatch(ctx); err != nil {
+					t.Error(err)
+				}
 			} else {
 				clock = clock.Add(-time.Second)
 			}
@@ -59,7 +63,7 @@ const notice = `{"subscriptionId":0,"event":{"e":"executionReport","E":179709480
 func TestExecutionNotification(t *testing.T) {
 	c, o := fixture(t, nil)
 	read := func(changes ...string) (Notice, error) {
-		return c.ExecutionReport([]byte(strings.NewReplacer(changes...).Replace(notice)), 0, o)
+		return c.ExecutionReport(t.Context(), []byte(strings.NewReplacer(changes...).Replace(notice)), 0, o)
 	}
 	ok, err := read()
 	if err != nil || ok.ExecutionID != 902 || ok.Summary.OrderID != "9007199254740993" || ok.Summary.At != now ||
@@ -100,7 +104,9 @@ func TestExecutionNotification(t *testing.T) {
 			t.Fatal(change, got, err)
 		}
 	}
-	c.RetireBatch()
+	if err := c.RetireBatch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := read(); !errors.Is(err, venue.ErrInvalid) {
 		t.Fatal(err)
 	}

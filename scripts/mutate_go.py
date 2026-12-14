@@ -176,6 +176,34 @@ def board_book_checks():
     detect("internal/app/checkup", "products.go", "if c.in.InvalidBooks.Rejects", "if false && c.in.InvalidBooks.Rejects", "TestInspectionInvalidBooks")
 
 
+def window_uses():
+    pg, file = "internal/adapters/postgres", "venue_window_store.go"
+    detect(pg, file, "w.RawLeft-c.Raw < w.ReserveRaw", "w.RawLeft-c.Raw <= w.ReserveRaw", "TestVenueWindowTransactions/trial")
+    detect(pg, file, "w.WeightLeft-c.Weight < w.ReserveWeight", "w.WeightLeft-c.Weight <= w.ReserveWeight", "TestVenueWindowTransactions/trial")
+    detect(pg, file, "return 0, err\n\t}\n\treturn ticket, rejection", "return ticket, err\n\t}\n\treturn ticket, rejection", "TestVenueWindowTransactions/trial")
+    detect(pg, file, "return live && err == nil, err", "return live, err", "TestVenueWindowTransactions/finish")
+    detect(pg, file, " || w.NewReference != k.ClientID", "", "TestVenueWindowTransactions")
+    detect(pg, file, "err == nil && !fresh", "err != nil && !fresh", "TestVenueWindowTransactions/authorized")
+    detect("internal/app/spot", "windows.go", "Raw: 5, Weight: 120, Orders: 2", "Raw: 4, Weight: 120, Orders: 2", "TestWindowCosts")
+    detect("internal/app/hedge", "dispatch.go", "a.Permit = p", "a.Permit = Permit{}", "TestGateAfterQuota")
+    cex = "internal/adapters/cex"
+    detect(cex, "binance_preflight.go", "c.window != nil && !c.currentTrial(in)", "false", "TestWindowTrial")
+    detect("internal/app/hedge", "dispatch.go", " || bounded.Err() != nil", "", "TestGateClosedRefusal")
+    detect("internal/app/hedge", "dispatch.go", "leave = sync.OnceFunc(leave)", "_ = sync.OnceFunc(leave)", "TestGateTransportEnd")
+    detect("internal/app/hedge", "dispatch.go", "staged.SendChecked(bounded, a, leave)", "staged.SendChecked(bounded, a, func() {})", "TestGateTransportEnd")
+    detect(cex, "client.go", "defer func() { _ = res.Body.Close() }()", "_ = res.Body", "TestWindowTransportEnd/ok")
+    detect(cex, "client.go", "return r.finish(ctx, err)", "return err", "TestWindowTransportEnd/cooldown")
+    detect(cex, "client.go", "approval.endWrite()", "_ = approval", "TestWindowTransportEnd/ambiguous")
+    detect(cex, "client.go", "len(values) == 1", "len(values) > 0", "TestWindowREST/duplicate-retry")
+    detect(cex, "client.go", "!dispatch.Before(r.approval.Permit.Deadline)", "dispatch.After(r.approval.Permit.Deadline)", "TestWindowWriteCheck/expired")
+    detect(cex, "client.go", "w.Store.ConfirmVenueWrite(ctx, w.Scope, r.ticket, *r.approval) != nil", "false", "TestWindowWriteCheck/deny")
+    detect(cex, "trading.go", "approval.Permit.Entity != w.Scope.Entity || ", "", "TestWindowWriteCheck/foreign")
+    detect(cex, "trading.go", " || approval.Control.Entity != w.Scope.Entity", "", "TestWindowWriteCheck/mismatch")
+    detect(cex, "trading.go", "w != nil && (approval == nil || ", "w != nil && approval != nil && (", "TestWindowWriteCheck/unguarded")
+    detect("internal/bootstrap", "local.go", "to_regprocedure('public.venue_window_now()') IS NOT NULL", "true", "TestLocalDatabaseGate")
+    detect("internal/bootstrap", "local.go", "indisunique AND indisvalid AND indisready", "indisvalid AND indisready", "TestLocalDatabaseGate")
+
+
 def venue_clock():
     sim = "internal/adapters/simvenue"
     detect(sim, "match.go", "target.Div(step, 0, amount.Floor)", "target.Div(step, 0, amount.Ceiling)", "TestPartialWholeLots")
@@ -476,6 +504,7 @@ if __name__ == "__main__":
     trace_paging()
     local_wheel()
     venue_clock()
+    window_uses()
     detect("internal/adapters/httpapi", "desk_reply.go", "Net: b.Net,", "Net: b.Bank,", "TestRiskNetWire")
     detect("internal/adapters/postgres", "ops_catalogue.go", "resource.Options = []string{}", "", "TestPolicyRatingReview")
     checkup_anchors()

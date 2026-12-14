@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+	"errors"
 	"net/http/httptest"
 	"reflect"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/settlement"
@@ -22,13 +25,25 @@ import (
 
 // Keep alpha's customer pricing source separate from the execution account.
 // The latter needs a registry binding and its own approved fee agreement.
-func incomeVenue(t *testing.T, b *boardBench) (postgres.HedgeRequest, *cex.Client, *simvenue.Simulator) {
+func incomeVenue(t *testing.T, b *boardBench, window cex.WindowStore, mode string) (postgres.HedgeRequest, *cex.Client, *simvenue.Simulator) {
 	t.Helper()
 	bridge := &fixtureBridge{feeAsset: "USDT", fee: units(t, "2.80")}
 	srv := httptest.NewUnstartedServer(bridge)
 	t.Cleanup(srv.Close)
 	rules := startTrial(t, false, simvenue.Match, "desk", 0).r.Rules
-	api, err := cex.NewManagedLoopback("http://"+srv.Listener.Addr().String(), "income", "desk", rules, time.Now)
+	a := venueApproval()
+	a.Batch = "income"
+	at := orderClock(t, b.database)
+	a.FromUS, a.UntilUS = at.Add(-time.Minute).UnixMicro(), at.Add(time.Hour).UnixMicro()
+	a.Accounts = []spot.WindowAccount{{Account: "desk", Entity: b.scope.Entity, UID: 101, Orders: 1, GapUS: 1}}
+	// Recover reads status and Fills resolves the original ID afresh. Both
+	// lookups, the fill list and the account read have protected capacity.
+	if mode == "foreign" {
+		a.Accounts[0].Entity = "another"
+	}
+	a.Raw, a.Weight, a.ReserveRaw, a.ReserveWeight = 5, 49, 4, 48
+	requireOK(t, postgres.New(b.a).ApproveVenueWindow(t.Context(), a))
+	api, err := (cex.Window{Store: window, Scope: windowScope(a, 0)}).Client("http://"+srv.Listener.Addr().String(), rules, time.Now)
 	requireOK(t, err)
 	intent := hedge.Intent{Key: btcRisk, Trigger: "income-buy"}
 	key := api.Key(intent.ClientID())
@@ -57,14 +72,78 @@ func incomeVenue(t *testing.T, b *boardBench) (postgres.HedgeRequest, *cex.Clien
 
 // X07, §6.1. Use the sample quote-currency fee agreement on a local
 // counterparty. Flattening the trading position does not settle the client.
-func TestLedgerIncome(t *testing.T) {
+func TestLedgerIncome(t *testing.T) { incomeDispatch(t, "") }
+
+// Model a committed primary halt while quota was being acquired. The local
+// cancellation fan-out has not run yet, so only a fresh primary read can see it.
+type haltAtWindow struct {
+	cex.WindowStore
+	other *postgres.Store
+	mode  string
+	t     *testing.T
+	d     *database
+	fired bool
+}
+
+func (h *haltAtWindow) CheckVenueWindow(ctx context.Context, p spot.WindowScope, id int64) error {
+	if err := h.WindowStore.CheckVenueWindow(ctx, p, id); err != nil {
+		return err
+	}
+	h.fired = true
+	switch h.mode {
+	case "retire":
+		return h.other.RetireVenueBatch(ctx, p)
+	case "expire":
+		execute(h.t, h.d.b, "CREATE OR REPLACE FUNCTION venue_window_now() RETURNS bigint LANGUAGE sql VOLATILE AS $$ SELECT until_us FROM venue_windows $$")
+		return nil
+	case "late":
+		// The initial observation in ConfirmVenueWrite succeeds. Advance the
+		// database clock at that statement's end, before the primary gate
+		// returns. No sleep or real lock wait competes with the 500ms lease.
+		execute(h.t, h.d.b, `CREATE TABLE final_clock AS SELECT observed_us AS at_us FROM venue_windows;
+		 CREATE OR REPLACE FUNCTION venue_window_now() RETURNS bigint LANGUAGE sql VOLATILE AS $$ SELECT at_us FROM final_clock $$;
+		 CREATE FUNCTION cross_deadline() RETURNS trigger LANGUAGE plpgsql AS $$
+		 BEGIN UPDATE final_clock SET at_us=NEW.until_us; RETURN NEW; END $$;
+		 CREATE TRIGGER across_gate AFTER UPDATE OF observed_us ON venue_windows FOR EACH ROW EXECUTE FUNCTION cross_deadline()`)
+		return nil
+	case "halt":
+		c, err := h.other.ChangeExecution(ctx, stopExecution())
+		h.fired = c.Halted
+		return err
+	default:
+		return nil
+	}
+}
+
+func TestVenueWindowHalt(t *testing.T) {
+	for _, mode := range []string{"halt", "retire", "expire", "late", "foreign"} {
+		t.Run(mode, func(t *testing.T) { incomeDispatch(t, mode) })
+	}
+}
+
+func incomeDispatch(t *testing.T, mode string) {
+	t.Helper()
 	ctx := t.Context()
 	b := boardSetup(t)
 	d, s := b.database, b.scope
-	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
+	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange", "00035_venue_windows"} {
 		extendSchema(t, d, name)
 	}
-	r, api, sim := incomeVenue(t, b)
+	windowDB := connect(t, d.cfg)
+	var window cex.WindowStore = postgres.New(windowDB)
+	stopper := &haltAtWindow{WindowStore: window, other: postgres.New(connect(t, d.cfg)), mode: mode, t: t, d: d}
+	var drain *venueWindowDrain
+	if mode == "drain" {
+		drain = newVenueWindowDrain(window, int32(windowDB.PgConn().PID()))
+		window = drain
+	} else if mode != "" {
+		window = stopper
+	}
+	r, api, sim := incomeVenue(t, b, window, mode)
+	session := "session-1"
+	if drain != nil {
+		session = drain.start(t, b)
+	}
 	buyer := lifecycleBuyer(t, d, s)
 	src := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	publishOrderBook(t, d, src, s.Live[src], 2, "69990", [2]string{"70000", "1"})
@@ -92,7 +171,7 @@ func TestLedgerIncome(t *testing.T) {
 	}
 	expect(t, d.b, "NOT EXISTS(SELECT FROM hedge_holds) AND NOT EXISTS(SELECT FROM hedge_plans)")
 	store := postgres.New(d.b)
-	gate := hedge.NewGate(s.Entity, "spot-1", "session-1")
+	gate := hedge.NewGate(s.Entity, "spot-1", session)
 	requireOK(t, gate.Sync(ctx, store))
 	var plan postgres.HedgeResult
 	apply(ctx, d.a, reserveHedge(r, &plan)).check(t, nil, false)
@@ -107,7 +186,34 @@ func TestLedgerIncome(t *testing.T) {
       =(p.venue,p.instrument,p.venue_account,p.inventory_account)
  WHERE p.id=$1)`, plan.ID)
 	writer := gate.Bind(store.CheckHedgeWrite, dispatchFixture(d.a, r, api).Claim, api, time.Now)
-	sent, err := writer.Dispatch(ctx, r.Intent)
+	var sent venue.Evidence
+	var err error
+	if drain != nil {
+		sent, err = drain.dispatch(t, d, gate, writer, r.Intent, sim)
+	} else {
+		sent, err = writer.Dispatch(ctx, r.Intent)
+	}
+	if mode != "" && drain == nil {
+		if stopper.fired != (mode != "foreign") || !errors.Is(err, venue.ErrUnknown) || sent.State != venue.Unknown || sim.Stats().Sends != 0 || sim.Stats().Writes != 0 {
+			t.Fatalf("halt after quota: halted=%t writes=%d state=%v err=%v", stopper.fired, sim.Stats().Writes, sent.State, err)
+		}
+		expect(t, d.b, `(SELECT count(*)=1 AND bool_and(original=held AND held=14002.8 AND spent=0) FROM hedge_holds)
+		 AND (SELECT count(*)=1 AND bool_and(state='SENDING') FROM venue_orders)
+		  AND NOT EXISTS(SELECT FROM venue_fills)`)
+		if mode == "foreign" {
+			expect(t, d.b, `NOT EXISTS(SELECT FROM venue_rest_calls)
+		    AND (SELECT orders_left=1 FROM venue_window_accounts) AND (SELECT raw_left=5 AND weight_left=49 FROM venue_windows)`)
+			return
+		}
+		expect(t, d.b, `(SELECT count(*)=1 AND bool_and(reference=$1 AND kind='NEW') FROM venue_rest_calls)
+		 AND (SELECT live_ticket=0 AND raw_left=4 AND weight_left=48 FROM venue_windows)
+		 AND (SELECT orders_left=0 FROM venue_window_accounts) AND NOT EXISTS(SELECT FROM venue_fills)`, r.Intent.ClientID())
+		if mode == "late" || mode == "expire" {
+			expect(t, d.b, "(SELECT observed_us=until_us FROM venue_windows)")
+		}
+		requireOK(t, gate.Sync(ctx, store))
+		return
+	}
 	requireOK(t, err)
 	verified, fills, err := rWithClock(r).Recover(ctx, api, sent.Order)
 	requireOK(t, err)
@@ -136,7 +242,11 @@ func TestLedgerIncome(t *testing.T) {
 	// both balances to the booked venue subledger after redelivery.
 	wallet, err := api.ObserveAccount(ctx)
 	requireOK(t, err)
-	if wallet.Account != "loopback:income:desk" || wallet.Venue != verified.Order.Key.Venue || len(wallet.Balances) != 2 {
+	expect(t, d.b, `(SELECT array_agg(kind ORDER BY ticket)=ARRAY['NEW','LOOKUP','LOOKUP','FILLS','BALANCE'] AND
+	  count(*) FILTER(WHERE reference=$1 AND kind='NEW')=1 FROM venue_rest_calls)
+	  AND (SELECT live_ticket=0 AND raw_left=0 AND weight_left=0 FROM venue_windows)
+	  AND (SELECT orders_left=0 FROM venue_window_accounts)`, r.Intent.ClientID())
+	if wallet.Account != "windowed:income:desk" || wallet.Venue != verified.Order.Key.Venue || len(wallet.Balances) != 2 {
 		t.Fatal(wallet)
 	}
 	for i, want := range []struct{ asset, balance string }{{"BTC", "10.2"}, {"USDT", "985997.2"}} {

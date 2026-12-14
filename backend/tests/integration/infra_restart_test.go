@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/jackc/pgx/v5"
@@ -332,8 +334,68 @@ func managedDigest(t *testing.T, c *pgx.Conn) managedFingerprint {
 	return managedFingerprint{fmt.Sprintf("%x", h.Sum(nil)), fmt.Sprintf("%x", facts.Sum(nil))}
 }
 
+const managedMigrationCount = 35
+
+// Both managed profiles apply the same ordered tail. The historical fixtures
+// keep their own schema and must never stand in for this profile.
+func managedMigrations(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob("../../db/migrations/*.sql")
+	requireOK(t, err)
+	if len(paths) != managedMigrationCount {
+		t.Fatal("update managed profiles for changed migration set")
+	}
+	names := make([]string, len(paths))
+	for i, path := range paths {
+		file, err := os.Lstat(path)
+		requireOK(t, err)
+		names[i] = strings.TrimSuffix(filepath.Base(path), ".sql")
+		if !file.Mode().IsRegular() || !strings.HasPrefix(names[i], fmt.Sprintf("%05d_", i+1)) {
+			t.Fatalf("invalid managed migration %q", names[i])
+		}
+	}
+	if names[0] != "00001_facts" || !slices.Equal(names[29:], []string{
+		"00030_policy_board", "00031_ops_recon", "00032_ops_ledger", "00033_ops_payments",
+		"00034_recon_exchange", "00035_venue_windows",
+	}) {
+		t.Fatal("unexpected managed migration names")
+	}
+	return names
+}
+
+// A file count alone cannot prove the migrations ran. Require both generations
+// of the exchange comparator and the durable venue tables in this private schema.
+func managedVenueTables(t *testing.T, c *pgx.Conn) int {
+	t.Helper()
+	var tables int
+	requireOK(t, c.QueryRow(t.Context(), `WITH required(name, needed) AS (VALUES
+		('venue_egresses','venue egress revision'),
+		('venue_uids','venue uid account'),
+		('venue_aliases','venue account egress batch uid entity_id'),
+		('venue_windows','venue egress revision batch from_us until_us raw_total weight_total raw_left weight_left reserve_raw reserve_weight observed_us blocked_until_us live_ticket'),
+		('venue_window_accounts','venue egress revision account uid orders_left orders_total gap_us'),
+		('venue_batches','venue batch egress retired'),
+		('venue_rest_calls','ticket venue egress revision batch account uid kind reference raw_cost weight_cost orders_cost claimed_us next_us')
+	)
+	SELECT count(*) FROM required r JOIN pg_class c ON c.relname::text=r.name
+	WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' AND c.relpersistence='p'
+	  AND string_to_array(r.needed,' ') <@ ARRAY(
+		SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped)
+	  AND EXISTS (SELECT 1 FROM pg_class s WHERE s.relnamespace=current_schema()::regnamespace
+		  AND s.relkind='S' AND s.relpersistence='p' AND s.relname='venue_rest_calls_ticket_seq'
+		  AND s.oid=pg_get_serial_sequence('venue_rest_calls','ticket')::regclass)
+	  AND to_regprocedure('venue_window_now()') IS NOT NULL
+	  AND to_regprocedure('recon_spot_net_v33(text,jsonb)') IS NOT NULL
+	  AND to_regprocedure('recon_spot_net(text,jsonb)') IS NOT NULL`).Scan(&tables))
+	if tables != 7 {
+		t.Fatalf("missing managed migration facts, got %d venue tables", tables)
+	}
+	return tables
+}
+
 func managedFacts(t *testing.T, d *database, a postgres.ClientAccounts) managedFingerprint {
 	t.Helper()
+	managedVenueTables(t, d.a)
 	ctx := t.Context()
 	s := postgres.New(d.a)
 	state, err := s.ExecutionState(ctx, "issuer")
@@ -410,6 +472,69 @@ func coldExchange(t *testing.T) func() {
 	}
 }
 
+// Commit two synthetic admissions before the cut. The first receives a
+// simulated 429 with a 25 ms delay, the second has no known outcome. Only
+// the venue clock in this disposable schema is frozen across reconnects.
+func coldVenueWindows(t *testing.T, d *database) func(readOnly bool) {
+	t.Helper()
+	ctx := t.Context()
+	execute(t, d.a, `CREATE OR REPLACE FUNCTION venue_window_now() RETURNS bigint LANGUAGE sql VOLATILE AS
+ $$ SELECT 1000000::bigint $$`)
+	banned, pending := venueApproval(), venueApproval()
+	banned.Accounts[0].GapUS, pending.Accounts[0].GapUS = 1000, 1000
+	pending.Egress, pending.Batch = "second", "batch-b"
+	pending.Accounts[0].Account, pending.Accounts[0].UID = "three", 303
+	pending.Accounts[1].Account, pending.Accounts[1].UID = "four", 404
+	s := postgres.New(d.a)
+	requireOK(t, s.ApproveVenueWindow(ctx, banned))
+	requireOK(t, s.ApproveVenueWindow(ctx, pending))
+	p, q := windowScope(banned, 0), windowScope(pending, 0)
+	done := windowClaim(t, s, p, "NEW", "cold-429", nil)
+	windowFinish(t, s, p, done, 25, true, nil)
+	open := windowClaim(t, s, q, "NEW", "cold-pending", nil)
+	expect(t, d.b, `(SELECT count(*)=2 AND bool_and(w.revision=1 AND raw_total=20 AND raw_left=19
+      AND weight_total=400 AND weight_left=399 AND reserve_raw=2 AND reserve_weight=5
+      AND observed_us=1000000 AND claimed_us=observed_us AND next_us=1001000
+      AND kind='NEW' AND raw_cost=1 AND weight_cost=1 AND orders_cost=1)
+ AND count(*) FILTER(WHERE w.egress='shared' AND w.batch='batch-a' AND uid=101 AND reference='cold-429'
+      AND ticket=$1 AND live_ticket=0 AND blocked_until_us=1025000)=1
+ AND count(*) FILTER(WHERE w.egress='second' AND w.batch='batch-b' AND uid=303 AND reference='cold-pending'
+      AND ticket=$2 AND live_ticket=$2 AND blocked_until_us=0)=1
+ FROM venue_windows w JOIN venue_rest_calls USING(venue,egress,revision,batch))
+ AND (SELECT count(*)=4 AND bool_and(orders_total=5 AND orders_left=CASE WHEN uid IN (101,303) THEN 4 ELSE 5 END)
+      FROM venue_window_accounts)
+ AND (SELECT is_called AND last_value=$2 FROM venue_rest_calls_ticket_seq)`, done, open)
+	return func(readOnly bool) {
+		t.Helper()
+		store := postgres.New(d.b)
+		expect(t, d.b, "venue_window_now()=1000000")
+		for _, a := range []spot.WindowApproval{banned, pending} {
+			// A sibling has its own unused order quota and no per-UID gap.
+			peer := windowScope(a, 1)
+			requireOK(t, store.CheckVenueInbound(ctx, peer))
+			if readOnly {
+				ticket, err := store.ClaimVenueWindow(ctx, peer, spot.WindowUse{Kind: "NEW", Reference: "cold-peer"})
+				code(t, err, "25006")
+				if ticket != 0 {
+					t.Fatal("read-only recovery issued a ticket")
+				}
+				continue
+			}
+			windowClaim(t, store, peer, "NEW", "cold-peer", postgres.ErrCapacity)
+			windowClaim(t, store, peer, "LOOKUP", "", postgres.ErrCapacity)
+		}
+		if readOnly {
+			return
+		}
+		// Advance only after comparing all cut and replay digests. At the
+		// cooldown boundary the original reference alone prevents reissue.
+		execute(t, d.a, `CREATE OR REPLACE FUNCTION venue_window_now() RETURNS bigint LANGUAGE sql VOLATILE AS
+ $$ SELECT 1025000::bigint $$`)
+		windowClaim(t, store, p, "NEW", "cold-429", postgres.ErrConflict)
+		windowClaim(t, store, q, "NEW", "cold-pending", postgres.ErrCapacity)
+	}
+}
+
 func TestInfraManagedColdRestore(t *testing.T) {
 	dsn, ctl := crashCluster(t)
 	t.Setenv("LPMM_TEST_DSN", dsn)
@@ -418,23 +543,13 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	ctx := t.Context()
 	// 00001 is applied by openDatabase. paymentBothSides applies 31..33
 	// and uses the actual managed order, movement and allocation paths.
-	paths, err := filepath.Glob("../../db/migrations/*.sql")
-	requireOK(t, err)
-	if len(paths) != 34 {
-		t.Fatal("update managed restore profile for changed migration set")
-	}
+	names := managedMigrations(t)
 	var down string
-	for i, path := range paths {
-		name := strings.TrimSuffix(filepath.Base(path), ".sql")
-		if !strings.HasPrefix(name, fmt.Sprintf("%05d_", i+1)) {
-			t.Fatal("non-contiguous managed migrations")
-		}
-		if i > 0 && i < 30 {
-			_, down = extendSchema(t, d, name)
-		}
+	for _, name := range names[1:30] {
+		_, down = extendSchema(t, d, name)
 	}
 	var material [32]byte
-	_, err = rand.Read(material[:])
+	_, err := rand.Read(material[:])
 	requireOK(t, err)
 	key, err := registry.NewProtector("local", material[:])
 	requireOK(t, err)
@@ -448,7 +563,10 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	q := orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}
 	orderQuote(t, d, scope, q, orders.ErrUnavailable)
 	paymentBothSides(t, board, accounts.Unallocated)
-	extendSchema(t, d, "00034_recon_exchange")
+	for _, name := range names[33:] {
+		extendSchema(t, d, name)
+	}
+	checkWindows := coldVenueWindows(t, d)
 	board.stopAndAck(t)
 	// Capture a real local reconciliation cut. No third-party statement
 	// is supplied, so this proves retention, not independent agreement.
@@ -465,6 +583,7 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	}
 	execute(t, d.a, "ROLLBACK")
 	restored := restoreReadOnly(t, d, data, ctl)
+	checkWindows(true)
 	readOnly := managedFacts(t, d, accounts)
 	checkExchange()
 	if readOnly != before {
@@ -498,9 +617,21 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	if afterReplay.rows != before.rows {
 		t.Fatal("managed retry changed business facts")
 	}
+	// Compute the expected full digest in a rolled-back fixture transaction.
+	// Only the two observed timestamps may move, never a ticket or a debit.
+	execute(t, d.a, "BEGIN; UPDATE venue_windows SET observed_us=1025000")
+	expected := managedDigest(t, d.a)
+	execute(t, d.a, "ROLLBACK")
+	if managedDigest(t, d.a) != afterReplay {
+		t.Fatal("clock expectation was not rolled back")
+	}
+	checkWindows(false)
+	if managedDigest(t, d.a) != expected {
+		t.Fatal("blocked venue retry changed facts beyond the clock observations")
+	}
 	requireOK(t, verifyCold(restored.path, restored.digest))
-	t.Logf("T43 MANAGED_COLD_RESTORE migrations=%d sha256=%s elapsed_ms=%d before=%s read_only=%s reopened=%s "+
+	t.Logf("T43 MANAGED_COLD_RESTORE migrations=%d venue_tables=%d sha256=%s elapsed_ms=%d before=%s read_only=%s reopened=%s "+
 		"rows_before=%s rows_after_replay=%s policy=1 trades=1 movements=2 allocations=2 recon_runs=1 "+
 		"read_only_verified=true halted=true unapproved_resume_denied=true replay=true external_sends=0",
-		len(paths), restored.digest, ms, before.all, readOnly.all, reopened.all, before.rows, afterReplay.rows)
+		len(names), managedVenueTables(t, d.a), restored.digest, ms, before.all, readOnly.all, reopened.all, before.rows, afterReplay.rows)
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -22,14 +23,37 @@ type orderReply struct {
 }
 
 func (c *Client) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence, error) {
+	return c.send(ctx, o, nil)
+}
+
+// Keep the transport callback local. The primary checks the approval
+// without obtaining the ability to release a live writer.
+type checkedWrite struct {
+	hedge.WriteApproval
+	endWrite func()
+}
+
+func (c *Client) SendChecked(ctx context.Context, a hedge.WriteApproval, endWrite func()) (venue.Evidence, error) {
+	if endWrite == nil {
+		return venue.Evidence{Order: a.Permit.Order}, venue.ErrInvalid
+	}
+	return c.send(ctx, a.Permit.Order, &checkedWrite{a, endWrite})
+}
+
+func (c *Client) send(ctx context.Context, o venue.Order, approval *checkedWrite) (venue.Evidence, error) {
 	unknown := venue.Evidence{Order: o}
+	// Managed sending must arrive through a gate that can repeat the
+	// primary stop check after quota contention. Isolated replays do not wait.
+	if w := c.window; w != nil && (approval == nil || approval.Permit.Entity != w.Scope.Entity || approval.Control.Entity != w.Scope.Entity) {
+		return unknown, venue.ErrUnavailable
+	}
 	if !c.owns(o.Key) || !c.rules.Accepts(o) {
 		return unknown, venue.ErrInvalid
 	}
 	q := url.Values{"symbol": {c.symbol}, "newClientOrderId": {o.Key.ClientID}, "type": {"LIMIT"},
 		"timeInForce": {"IOC"}, "newOrderRespType": {"RESULT"}, "quantity": {o.Quantity.String()},
 		"price": {o.Limit.String()}, "side": {string(o.Side)}}
-	e, err := c.order(ctx, http.MethodPost, o.Key, q)
+	e, err := c.order(ctx, http.MethodPost, o.Key, q, approval)
 	if err != nil {
 		return unknown, err
 	}
@@ -40,20 +64,20 @@ func (c *Client) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence, e
 }
 
 func (c *Client) Lookup(ctx context.Context, key venue.Key) (venue.Evidence, error) {
-	return c.order(ctx, http.MethodGet, key, url.Values{"symbol": {c.symbol}, "origClientOrderId": {key.ClientID}})
+	return c.order(ctx, http.MethodGet, key, url.Values{"symbol": {c.symbol}, "origClientOrderId": {key.ClientID}}, nil)
 }
 
 func (c *Client) Cancel(ctx context.Context, key venue.Key) (venue.Evidence, error) {
-	return c.order(ctx, http.MethodDelete, key, url.Values{"symbol": {c.symbol}, "origClientOrderId": {key.ClientID}})
+	return c.order(ctx, http.MethodDelete, key, url.Values{"symbol": {c.symbol}, "origClientOrderId": {key.ClientID}}, nil)
 }
 
-func (c *Client) order(ctx context.Context, method string, key venue.Key, q url.Values) (venue.Evidence, error) {
+func (c *Client) order(ctx context.Context, method string, key venue.Key, q url.Values, approval *checkedWrite) (venue.Evidence, error) {
 	unknown := venue.Evidence{Order: venue.Order{Key: key}}
 	if !c.owns(key) {
 		return unknown, venue.ErrInvalid
 	}
 	var raw orderReply
-	if err := c.request(ctx, method, orderPath, q, &raw); err != nil {
+	if err := c.requestChecked(ctx, method, orderPath, q, &raw, approval); err != nil {
 		return unknown, err
 	}
 	id, at := raw.ClientOrderID, raw.TransactTime

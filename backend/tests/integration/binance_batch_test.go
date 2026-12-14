@@ -23,7 +23,7 @@ func TestBinanceResetKeepsUnknown(t *testing.T) {
 	old := x.api.(*cex.Client)
 	x.permit(t, d, "batch-reset")
 	x.send(t, venue.Unknown)
-	old.RetireBatch()
+	requireOK(t, old.RetireBatch(t.Context()))
 	x.s.Reconnect()
 	if _, err := old.Lookup(ctx, x.o.Key); err == nil {
 		t.Fatal("retired batch read")

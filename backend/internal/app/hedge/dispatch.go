@@ -3,6 +3,7 @@ package hedge
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,15 +28,31 @@ type refusalAttempt struct {
 	open  atomic.Bool
 }
 
-// Enter is the last stop check for both normal and forced orders. It must
-// reject a revoked writer or changed control and return a cancellable write
-// context and release callback. It cannot call the transport itself.
+// WriteApproval binds a normal or forced permit to the observed control
+// epoch. An adapter that waits for a second quota must verify both against
+// the primary together. The approval itself is not permission to write.
+type WriteApproval struct {
+	Control Control
+	Node    string
+	Permit  Permit
+}
+
+// A checked sender may release the writer after the only possible
+// transport has returned and its body is closed. Completing quota
+// accounting may still block. The callback cancels the write context.
+type checkedSender interface {
+	SendChecked(context.Context, WriteApproval, func()) (venue.Evidence, error)
+}
+
+// Enter pins a cancellable writer. Checked senders must retain this context
+// while waiting for admission and until the transport has returned.
 type Dispatcher struct {
-	Decline func(context.Context, Permit, venue.Evidence) error
-	Claim   func(context.Context, Intent) (Permit, error)
-	Enter   func(context.Context, Permit) (context.Context, func(), error)
-	Sender  venue.Sender
-	Now     func() time.Time
+	approval *WriteApproval
+	Decline  func(context.Context, Permit, venue.Evidence) error
+	Claim    func(context.Context, Intent) (Permit, error)
+	Enter    func(context.Context, Permit) (context.Context, func(), error)
+	Sender   venue.Sender
+	Now      func() time.Time
 }
 
 // Dispatch tries one write only. From the committed claim onwards, every
@@ -60,6 +77,9 @@ func (d Dispatcher) Dispatch(ctx context.Context, i Intent) (venue.Evidence, err
 	if err != nil || write == nil || leave == nil {
 		return unknown, errors.Join(venue.ErrUnknown, err)
 	}
+	// Fall back to release on every return, including rejection before
+	// transport. Early completion must never release a second writer.
+	leave = sync.OnceFunc(leave)
 	defer leave()
 	now := d.Now()
 	if write.Err() != nil || ctx.Err() != nil || now.Before(p.Claimed) || !now.Before(p.Deadline) {
@@ -69,7 +89,14 @@ func (d Dispatcher) Dispatch(ctx context.Context, i Intent) (venue.Evidence, err
 	// independent stop gate supplied only a cancellation signal.
 	bounded, cancel := context.WithDeadline(write, p.Deadline)
 	defer cancel()
-	reply, err := d.Sender.SendOnce(bounded, o)
+	var reply venue.Evidence
+	if staged, ok := d.Sender.(checkedSender); ok && d.approval != nil {
+		a := *d.approval
+		a.Permit = p
+		reply, err = staged.SendChecked(bounded, a, leave)
+	} else {
+		reply, err = d.Sender.SendOnce(bounded, o)
+	}
 	if err != nil || reply.Order != o || !spot.ValidStatus(reply) {
 		return unknown, errors.Join(venue.ErrUnknown, err)
 	}

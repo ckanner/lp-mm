@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PARAMS = {"seed": (44, 1, 2**31 - 1), "rounds": (1, 1, 3), "workers": (3, 2, 5), "quotes": (5, 1, 20)}
 ATTEMPTS = {1: ["NO_EXECUTABLE_ROUTE"], 2: ["SUBMIT_LIMIT", "QUERY_LIMIT"], 3: ["PARTIAL"], 4: ["HALTED"], 5: ["HALTED"]}
 FIELDS = {
-    "managed": "migration policy proofs bindings denials account_reads",
+    "managed": "migration venue_tables policy proofs bindings denials account_reads",
     "refresh": "start_ns done_ns started_utc_ns completed_utc_ns prior available frozen asset denials revision",
     "resume": "revision active required captured_utc_ns verified_utc_ns until_utc_ns start_ns done_ns",
     "inventory": "round cut asset ledger available statement observed_utc_ns expires_utc_ns at_utc_ns start_ns done_ns",
@@ -77,6 +77,12 @@ def validate(r):
         check(r["start_ns"] <= r["done_ns"], "negative interval")
 
 
+def decode_marker(output):
+    match = re.fullmatch(r"\s*pressure_test\.go:\d+: P44 (.{1,900})", output.rstrip())
+    check(match, "invalid pressure marker")
+    return json.loads(match[1], object_pairs_hook=unique_fields)
+
+
 def collect(events, code, managed=False):
     target = MANAGED_TEST if managed else TEST
     rows, status, problems = [], [], []
@@ -89,10 +95,9 @@ def collect(events, code, managed=False):
         if name == target and action in {"run", "pass"} or not name and action == "pass":
             status.append((name, action))
         if name == target and action == "output" and "P44 " in e.get("Output", ""):
-            m = re.fullmatch(r"\s*pressure_test\.go:\d+: P44 (.{1,900})", e["Output"].rstrip())
             try:
-                check(m and status == [(target, "run")], "unscoped row")
-                r = json.loads(m[1], object_pairs_hook=unique_fields)
+                check(status == [(target, "run")], "unscoped row")
+                r = decode_marker(e["Output"])
                 validate(r)
                 rows.append(r)
             except (ValueError, KeyError, TypeError):
@@ -324,12 +329,21 @@ def clock_evidence(rows, origin, groups, by_phase):
             inside(row["until_utc_ns"] - INITIAL_RETRY_NS, row["start_ns"], pending["start_ns"])
 
 
-def check_managed(kinds, groups, count, managed, by_phase):
+def check_profile_proof(records, count, managed):
     if not managed:
-        check(not any(kinds[k] for k in ("managed","inventory","resume","refresh")), "unexpected managed evidence")
+        check(not records, "unexpected managed evidence")
         return
-    expected = dict(kind="managed",migration=34,policy=1,proofs=2*count,bindings=3,denials=2,account_reads=1)
-    check(kinds["managed"] == [expected], "missing or unexpected policy verification")
+    expected = dict(kind="managed", migration=35, venue_tables=7, policy=1,
+                    proofs=2*count, bindings=3, denials=2, account_reads=1)
+    check(records == [expected], "missing or unexpected policy verification")
+    validate(records[0])  # Reject bool/float values equal to integers under Python equality.
+
+
+def check_managed(kinds, groups, count, managed, by_phase):
+    check_profile_proof(kinds["managed"], count, managed)
+    if not managed:
+        check(not any(kinds[k] for k in ("inventory","resume","refresh")), "unexpected managed evidence")
+        return
     check(len(kinds["resume"]) == 2*count and len(kinds["inventory"]) == 6*count, "incomplete managed proof")
     prior = by_phase["before"]["done_ns"]
     for sequence in range(1, 2*count+1):
@@ -472,7 +486,7 @@ def report(rows, params, managed=False):
 def summarize(events, code, params, managed=False):
     rows, invalid = collect(events, code, managed)
     result = {"schema": "lpmm.pressure.v1", "scope": "local_pg19_loopback_only", "params": params,
-              "profile":"managed_00034" if managed else "historical_replay",
+              "profile":"managed_00035" if managed else "historical_replay",
               "acceptance": {"C4":"UNSIGNED", "D3":"UNSIGNED", "T43":"NOT_MEASURED", "release":False},
               "clock":"same-process monotonic ns, UTC metadata only",
               "basis":{"F15":"authorized storage call to complete durable ACK proof",
@@ -508,7 +522,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for k,(default,lo,hi) in PARAMS.items():
         parser.add_argument("--"+k,type=int,default=default,metavar=f"{lo}..{hi}")
-    parser.add_argument("--managed",action="store_true",help="独立运行至 00034 的受管理回环夹具，历史重放仍为默认")
+    parser.add_argument("--managed",action="store_true",help="独立运行至 00035 的受管理回环夹具，历史重放仍为默认")
     parser.add_argument("--with-faults",action="store_true",help="另跑 F01～F17 两次，需由 with_pg19.sh 设置隔离测试库")
     parser.add_argument("--output",type=Path)
     args = parser.parse_args()

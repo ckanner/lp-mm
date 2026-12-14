@@ -36,6 +36,7 @@ var (
 )
 
 type Client struct {
+	window                *Window
 	base, account, symbol string
 	rules                 spot.Rules
 	now                   func() time.Time
@@ -75,27 +76,49 @@ func (c *Client) owns(k venue.Key) bool {
 // A venue-wide limit blocks every REST request until the stated deadline.
 // Missing/invalid Retry-After requires explicit operator recovery. A later
 // response cannot shorten an already observed ban.
-func (c *Client) throttle(raw string) {
+func (c *Client) throttle(raw string) int64 {
+	delay := int64(-1)
 	deadline := int64(math.MaxInt64)
 	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil && seconds > 0 {
-		deadline = c.now().UnixMilli() + int64(seconds)*1000
+		delay = int64(seconds) * 1000
+		deadline = c.now().UnixMilli() + delay
 	}
 	for old := c.blockedUntil.Load(); old < deadline; old = c.blockedUntil.Load() {
 		if c.blockedUntil.CompareAndSwap(old, deadline) {
-			return
+			break
 		}
 	}
+	return delay
 }
 
 // Only synthetic key material exists here. Never log a request, response body,
 // signed query, remote diagnostic or transport error containing a URL.
 func (c *Client) request(ctx context.Context, method, path string, args url.Values, dst any) error {
-	return c.requestDuring(ctx, method, path, args, dst, nil)
+	return c.requestChecked(ctx, method, path, args, dst, nil)
+}
+
+func (c *Client) requestChecked(ctx context.Context, method, path string, args url.Values, dst any, approval *checkedWrite) error {
+	r, err := c.claim(ctx, restUse(method, path, args))
+	if err != nil {
+		return err
+	}
+	if approval != nil {
+		r.approval = &approval.WriteApproval
+	}
+	err = r.requestDuring(ctx, method, path, args, dst, nil)
+	// A shared writer can never reach the transport again. Drain before
+	// waiting for the egress lock. The independent completion still owns
+	// its ticket and must persist any 418/429, even during a halt.
+	if approval != nil && c.window != nil {
+		approval.endWrite()
+	}
+	return r.finish(ctx, err)
 }
 
 // A time-limited rehearsal must still be valid at the signing timestamp
 // and when the request is handed to the in-memory or loopback transport.
-func (c *Client) requestDuring(ctx context.Context, method, path string, args url.Values, dst any, valid func(time.Time) bool) error {
+func (r *windowCall) requestDuring(ctx context.Context, method, path string, args url.Values, dst any, valid func(time.Time) bool) error {
+	c := r.client
 	at := c.now()
 	now := at.UnixMilli()
 	signedAt := time.UnixMilli(now)
@@ -125,9 +148,18 @@ func (c *Client) requestDuring(ctx context.Context, method, path string, args ur
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	if valid != nil {
+	if !c.active(ctx, r.ticket) || ctx.Err() != nil {
+		return venue.ErrUnavailable
+	}
+	if w := c.window; w != nil && r.approval != nil && (w.Store.ConfirmVenueWrite(ctx, w.Scope, r.ticket, *r.approval) != nil || ctx.Err() != nil) {
+		return venue.ErrUnavailable
+	}
+	if valid != nil || c.window != nil {
 		dispatch := c.now()
-		if !valid(dispatch) || c.retired.Load() || dispatch.UnixMilli() < c.blockedUntil.Load() ||
+		if r.approval != nil && c.window != nil && (dispatch.Before(r.approval.Permit.Claimed) || !dispatch.Before(r.approval.Permit.Deadline)) {
+			return venue.ErrUnavailable
+		}
+		if valid != nil && !valid(dispatch) || c.retired.Load() || dispatch.UnixMilli() < c.blockedUntil.Load() ||
 			dispatch.UTC().Before(at.UTC()) || dispatch.After(signedAt.Add(signedWindow)) {
 			return venue.ErrUnavailable
 		}
@@ -139,7 +171,11 @@ func (c *Client) requestDuring(ctx context.Context, method, path string, args ur
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusTeapot {
-		c.throttle(res.Header.Get("Retry-After"))
+		var retry string
+		if values := res.Header.Values("Retry-After"); len(values) == 1 {
+			retry = values[0]
+		}
+		r.retryMS = c.throttle(retry)
 		return venue.ErrUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))

@@ -112,7 +112,7 @@ func binanceTradeNotice(t *testing.T, api *cex.Client, e venue.Evidence, f venue
  "x":"TRADE","X":"FILLED","r":"NONE","i":%s,"l":%q,"z":%q,"L":%q,"n":%q,"N":%q,"T":%d,"t":%s,"I":421}}`,
 		e.At.UnixMilli(), e.Order.Key.ClientID, e.Order.Side, e.Order.Quantity.String(), e.Order.Limit.String(), e.OrderID,
 		f.Quantity.String(), e.Filled.String(), f.Price.String(), f.Fee.String(), f.FeeAsset, f.At.UnixMilli(), f.TradeID)
-	n, err := api.ExecutionReport([]byte(raw), 5, e.Order)
+	n, err := api.ExecutionReport(t.Context(), []byte(raw), 5, e.Order)
 	if err != nil || n.Last == nil || *n.Last != f || n.Summary.OrderID != e.OrderID {
 		t.Fatal(n, err)
 	}
