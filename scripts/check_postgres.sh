@@ -40,6 +40,8 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOrderPricingReplayAndScopes TestOrderExpiryAndClosedQuote TestOrderRollbackAndCapacity TestOrderTraderAdjustments \
     TestStableAdmission TestStableAdmission/USDC TestStableAdmission/RLUSD TestStableDollarSettlement \
     TestClientLedgerOpening TestClientLedgerRoute TestClientLedgerObligation TestClientLedgerPriorStop TestClientLedgerPartial TestClientLedgerFirstEdit TestClientLedgerFirstEdit/first-close TestClientLedgerFirstEdit/first-route TestClientLedgerFirstEdit/dictionary-between TestClientLedgerManaged TestClientLedgerImpact \
+    TestTradingLedgerFirstEdit TestTradingLedgerFirstEdit/first-route TestTradingLedgerFirstEdit/first-close \
+    TestTradingLedgerPublish TestTradingLedgerManaged TestTradingLedgerPriorStop \
     TestClientLedgerOffsetPayments TestClientLedgerOffsetPayments/posted TestClientLedgerOffsetPayments/posting \
     TestBooksObligationCut TestOpsObligationReview TestOpsObligationReview/EARLY_DELIVERY TestOpsObligationReview/OVERDUE TestOpsObligationReview/DISPUTED \
     TestMonitorFacts TestMonitorSnapshot TestMonitorDeposit TestMonitorOverflow \

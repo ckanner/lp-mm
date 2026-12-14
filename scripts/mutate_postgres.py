@@ -35,7 +35,7 @@ def client_ledger(probe):
     probe(sql, query, "a.account_key=o.receive_account", "false", "TestClientLedgerObligation")
     probe(sql, query, "a.account_key=o.pay_account", "false", "TestClientLedgerObligation")
     probe(sql, "orders.sql.go", "WHERE active='false'", "WHERE false", "TestClientLedgerPriorStop")
-    probe(sql, "orders.sql.go", "AND a.currency=ANY(string_to_array(p.pair,'/'))", "", "TestClientLedgerPriorStop")
+    probe(sql, "orders.sql.go", "AND a.owner_key=p.institution_id AND a.currency=ANY(string_to_array(p.pair,'/'))", "AND a.owner_key=p.institution_id", "TestClientLedgerPriorStop")
     probe("internal/adapters/postgres", "orders_gate.go", "if err == nil && n == 1 {", "if false {", "TestClientLedgerRoute")
     probe(sql, "orders.sql.go", "(SELECT count(*) FROM slots)=4", "(SELECT count(*) FROM slots)>=3", "TestClientLedgerPartial")
     probe("internal/adapters/postgres", "registry.go", "if _, e := f.q.LockBoardQuote(ctx, s.Entity); e != nil {", "if e := error(nil); e != nil {", "TestClientLedgerFirstEdit/first-close")
@@ -49,6 +49,21 @@ def client_ledger(probe):
     probe(sql, "policy_board.sql.go", "4<>(SELECT count(*) FROM ledger_accounts", "3>(SELECT count(*) FROM ledger_accounts", "TestClientLedgerManaged")
     probe("internal/adapters/postgres", "policy_frame.go", "|| o.MissingAccounts", "", "TestClientLedgerManaged")
     probe("internal/app/checkup", "products.go", "if policy.MissingAccounts {", "if false {", "TestClientLedgerManaged")
+
+
+def trading_ledger(probe):
+    sql = "internal/gen/db"
+    for case in ("first-route", "first-close"):
+        probe("internal/adapters/postgres", "registry.go", ' || x.Role == "TRADING"', "", "TestTradingLedgerFirstEdit/" + case)
+    for file in ("orders.sql.go", "desk.sql.go", "checkup.sql.go", "policy_board.sql.go"):
+        probe(sql, file, "AND a.category='TRADING'", "", "TestTradingLedgerManaged")
+    probe(sql, "orders.sql.go", "WHERE rb.entity_id=p.entity_id AND to_jsonb(rb)->'ops_policy' IS NOT NULL", "WHERE false", "TestTradingLedgerPublish")
+    probe(sql, "orders.sql.go", "OR (SELECT count(*) FROM slots WHERE subaccount<>'UNALLOCATED' AND active='true')=2", "OR true", "TestTradingLedgerPublish")
+    probe(sql, "orders.sql.go", "WHERE a.entity_id=p.entity_id AND a.category='TRADING'", "WHERE a.category='TRADING'", "TestTradingLedgerPublish")
+    probe(sql, "orders.sql.go", "AND a.owner_key=p.entity_id", "", "TestTradingLedgerManaged")
+    probe(sql, "orders.sql.go", "a.account_key=p.definition->>'TradingAccount'", "a.account_key='desk'", "TestTradingLedgerManaged")
+    probe(sql, "orders.sql.go", "AND 2=(SELECT count(*) FROM ledger_accounts", "AND 1<=(SELECT count(*) FROM ledger_accounts", "TestTradingLedgerManaged")
+    probe(sql, "orders.sql.go", "AND to_jsonb(a)->>'registry_active'='true'", "", "TestTradingLedgerPriorStop")
 
 
 def obligation_review(probe):
@@ -652,6 +667,7 @@ def trace_fx(probe):
 def register(probe):
     stable_settlement(probe)
     client_ledger(probe)
+    trading_ledger(probe)
     obligation_review(probe)
     monitor_facts(probe)
     books_rebook(probe)

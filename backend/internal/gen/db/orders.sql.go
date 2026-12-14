@@ -451,6 +451,12 @@ WHERE NOT EXISTS(SELECT FROM slots WHERE active='false')
 AND ((SELECT count(*) FROM slots)=4 OR (
  NOT $1::boolean AND NOT EXISTS(
  SELECT FROM slots WHERE subaccount='SETTLEMENT' AND active IS NOT NULL)))
+AND (NOT $1::boolean AND NOT EXISTS(
+ SELECT FROM risk_books rb WHERE rb.entity_id=p.entity_id AND to_jsonb(rb)->'ops_policy' IS NOT NULL)
+ OR (SELECT count(*) FROM slots WHERE subaccount<>'UNALLOCATED' AND active='true')=2
+ AND 2=(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=p.entity_id AND a.category='TRADING'
+   AND a.owner_key=p.entity_id AND a.account_key=p.definition->>'TradingAccount'
+   AND to_jsonb(a)->>'registry_active'='true' AND a.currency=ANY(string_to_array(p.pair,'/'))))
 `
 
 type TradingPolicyParams struct {
@@ -472,6 +478,9 @@ type TradingPolicyRow struct {
 // (category,owner,subaccount,currency) are unique within an entity.
 // Old settlement keys may be named trade/main. Allow staging those
 // before the registry cut, never trading on an incomplete managed path.
+// Managed imports may stage legacy settlement keys before clearing accounts
+// are opened. The two keys named in the policy must already be usable on
+// both currencies, even during staging. A clearing key cannot settle a trade.
 func (q *Queries) TradingPolicy(ctx context.Context, arg TradingPolicyParams) (TradingPolicyRow, error) {
 	row := q.db.QueryRow(ctx, tradingPolicy,
 		arg.RequireClearing,

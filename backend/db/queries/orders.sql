@@ -32,7 +32,16 @@ WHERE NOT EXISTS(SELECT FROM slots WHERE active='false')
 -- before the registry cut, never trading on an incomplete managed path.
 AND ((SELECT count(*) FROM slots)=4 OR (
  NOT sqlc.arg(require_clearing)::boolean AND NOT EXISTS(
- SELECT FROM slots WHERE subaccount='SETTLEMENT' AND active IS NOT NULL)));
+ SELECT FROM slots WHERE subaccount='SETTLEMENT' AND active IS NOT NULL)))
+-- Managed imports may stage legacy settlement keys before clearing accounts
+-- are opened. The two keys named in the policy must already be usable on
+-- both currencies, even during staging. A clearing key cannot settle a trade.
+AND (NOT sqlc.arg(require_clearing)::boolean AND NOT EXISTS(
+ SELECT FROM risk_books rb WHERE rb.entity_id=p.entity_id AND to_jsonb(rb)->'ops_policy' IS NOT NULL)
+ OR (SELECT count(*) FROM slots WHERE subaccount<>'UNALLOCATED' AND active='true')=2
+ AND 2=(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=p.entity_id AND a.category='TRADING'
+   AND a.owner_key=p.entity_id AND a.account_key=p.definition->>'TradingAccount'
+   AND to_jsonb(a)->>'registry_active'='true' AND a.currency=ANY(string_to_array(p.pair,'/'))));
 
 -- name: LockTradingStock :one
 SELECT revision FROM hedge_inventory WHERE entity_id=$1 AND venue=$2 AND venue_account=$3 AND asset=$4 AND ledger_key=$5 FOR SHARE;

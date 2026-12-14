@@ -19,7 +19,7 @@ func (f *Facts) ApplyRegistry(ctx context.Context, s ops.Operator, p registry.Pr
 		if !s.CanWrite(p.Action()) || !s.Has(p.ReadGrant()) || p.Entity() != s.Entity {
 			return Result{}, opForbidden()
 		}
-		if x, ok := p.Payload().(registry.AccountChange); ok && x.Role == "CLIENT" && x.Action == "DISABLE" {
+		if x, ok := p.Payload().(registry.AccountChange); ok && (x.Role == "CLIENT" || x.Role == "TRADING") && x.Action == "DISABLE" {
 			// A first publish may be uncommitted while a dictionary edit
 			// creates the registry guard. Always serialize on the quote row
 			// first, in the same order as publish_trading and lockBoardFrame.
