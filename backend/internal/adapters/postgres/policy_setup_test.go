@@ -1,7 +1,10 @@
 package postgres
 
 import (
+	"fmt"
+	"math"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -260,5 +263,79 @@ func TestSetupOptionAuthority(t *testing.T) {
 	b.Profile.PairSetups = []board.PairSetup{x, second}
 	if !b.validSetupImport() {
 		t.Fatal("independent alias rejected")
+	}
+}
+
+// Reuse the same signed IDs across interleaved customers. No account is
+// ready yet, so a reviewer sees every choice and the longer explanation.
+func setupBudgetFrame(t *testing.T, parties, periods int) (boardFrame, ops.Operator) {
+	t.Helper()
+	b, s, x := setupFrame(t)
+	b.Fiat = []boardFiat{{Currency: x.Currency, Revision: math.MaxInt64}}
+	b.Candidates = nil
+	sessions := make([]catalog.Window, 128)
+	for i := range sessions {
+		at := int64(i*2 + 1)
+		sessions[i] = catalog.Window{Start: at, End: at + 1}
+	}
+	for i := range 16 {
+		v := x
+		count := periods / 16
+		if i < periods%16 {
+			count++
+		}
+		v.Product.Hours = catalog.Calendar{Sessions: sessions[:count]}
+		v.ID, v.Party = fmt.Sprintf("a%063d", i/parties), fmt.Sprintf("client-%d", i%parties)
+		v.Policies = slices.Clone(x.Policies)
+		v.Policies[0].Subject = v.Party
+		id := ops.ResourceID(b.Entity, setupKind, v.Party, "", v.Pair)
+		b.Profile.Choices[id] = append(b.Profile.Choices[id], v.ID)
+		b.Profile.PairSetups = append(b.Profile.PairSetups, v)
+		b.Candidates = append(b.Candidates, setupCandidate{Template: v, Approved: true})
+	}
+	return b, s
+}
+
+func TestSetupDetailBudget(t *testing.T) {
+	b, s := setupBudgetFrame(t, 4, 16*128)
+	rows := b.setupFields(s)
+	if !b.validSetupImport() || len(rows) != 4 {
+		t.Fatal("separate reviews must not share a byte budget")
+	}
+	total := 0
+	for i, f := range rows {
+		if f.Party != fmt.Sprintf("client-%d", i) || f.Editable || f.describe(b.Entity) != nil ||
+			len(f.Options) != 4 || len(f.Detail.Options) != 4 || len(f.Detail.Options[3].Setup.Sessions) != 128 {
+			t.Fatal("lost candidates or changed review order")
+		}
+		total += len(asJSON(f.Rule))
+	}
+	if total <= boardByteLimit {
+		t.Fatal("fixture did not exceed a single page")
+	}
+
+	// Increase the combined calendar one interval at a time. At the
+	// crossing, the options alone and even a shorter fiat revision fit.
+	// Tomorrow's closed switch can grow to a full bigint without reimport.
+	crossing := sort.Search(16*127+1, func(extra int) bool {
+		b, s := setupBudgetFrame(t, 1, 16+extra)
+		f := b.setupFields(s)[0]
+		return f.describe(b.Entity) != nil
+	})
+	if crossing == 0 || crossing > 16*127 {
+		t.Fatal("missing detail budget boundary")
+	}
+	for _, extra := range []int{0, crossing - 1, crossing} {
+		b, s := setupBudgetFrame(t, 1, 16+extra)
+		f := b.setupFields(s)[0]
+		want := extra < crossing
+		if len(f.Options) != 16 || (f.describe(b.Entity) == nil) != want || len(f.Detail.Options) != 16 || b.validSetupImport() != want {
+			t.Fatalf("import and full review disagree at %d periods", 16+extra)
+		}
+		b.Fiat[0].Revision = 0
+		short := b.setupFields(s)[0]
+		if short.describe(b.Entity) != nil || len(asJSON(f.Detail.Options)) >= boardByteLimit {
+			t.Fatal("fixture did not isolate the full row limit")
+		}
 	}
 }
