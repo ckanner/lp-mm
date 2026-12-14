@@ -6,14 +6,18 @@
 
 ## 正常启动与使用
 
-装好[依赖](deploy/README.md#首次准备)后，在仓库根目录执行。两个命令分别留在两个终端。
+装好[依赖](deploy/README.md#首次准备)后，在仓库根目录执行。在第一个终端运行第一条命令并保持运行，其余命令在第二个终端按需执行。
 
 ```sh
 mise run dev           # 启动常驻服务，首次自动建库、迁移、初始化测试商户
-mise run dev:browser   # 另开终端，打开客户平台和运营后台
+mise run dev:cert trust  # macOS 首次使用，明确同意后信任本机站点证书
+mise run dev:browser     # 用系统默认浏览器打开两站
+mise run dev:accounts    # 只列登录名和角色
+mise run dev:password customer
+mise run dev:otp customer
 ```
 
-账号保存在 `.local/services/users.json`，登录使用密码和六位动态口令。操作会写入持久库。关闭浏览器不会停服，Ctrl-C 停服后再执行 `mise run dev` 可继续查原单。用 `mise run db:onboard test-alpha` 开通另一个隔离测试商户。使用合成行情和测试资产，不会向交易所发单或转账。
+登录时将 `customer` 换成对应角色，运营写入用 `operator`。密码和六位动态口令仅在私有交互终端查看，每 30 秒换码，同期不可复用。详见[本机证书和登录](deploy/README.md#本机证书和登录)。操作会写入持久库。关闭浏览器不会停服，Ctrl-C 停服后再执行 `mise run dev` 可继续查原单。用 `mise run db:onboard test-alpha` 开通另一个隔离测试商户。使用合成行情和测试资产，不会向交易所发单或转账。
 
 [按页面成交、收付与核销](web/README.md#本地启动与实操) · [六个进程独立启动与分机部署](deploy/README.md) · [重启与分机验收](docs/delivery/T43-services.md) · [后台逐项对照](docs/delivery/BG15-T45.md) · [工程验收](docs/delivery/G1.md) · [甲方待确认资料](docs/01-甲方资料与确认清单.md)
 
