@@ -19,6 +19,12 @@
 | 锁和提交 | [数据读取](../../backend/db/queries/policy_board.sql)和[提交](../../backend/internal/adapters/postgres/policy_apply.go)按当前法人和对象重新核对开关、历史、额度、账户、银行绑定与有效期。在一个事务内写首版产品、各主体策略、必要时新建关闭的法币开关、总表改版、回执和审计。取最早截止时间，保存时再次校验。普通风险参数的独立修改也会令旧确认失效。 |
 | 事后核对 | 原始授权和来源归服务端保存。[历史](../../backend/internal/adapters/postgres/rule_history.go)展示产品版本 `0 → 1` 和独立的总表前后版本，只核对原时点生效的选择。首配没有 `LEGACY_UNAVAILABLE` 旧件。客户和主体沿用原编号规则，批准编号沿用 `ValidID`。含 `.` 或 `:` 的主体编号不等同可登录的平台账户。 |
 
+### 首配详情的容量检查
+
+同一法人、客户和币对的所有候选组合共用一份详情。单个模板最多 128 个营业窗口，仍须在[受信导入](../../backend/internal/adapters/postgres/policy_setup.go)时按资源分组，复用[详情序列化与容量检查](../../backend/internal/adapters/postgres/policy_detail.go)。计算包含全部公开选项、说明、指纹及版本，按较长的不可用提示和最大版本位数预留空间。任一组超过 56 KiB 就整批拒绝，保留原审批和已核对的内容。不同资源分开计算，同一组不能截断或省略部分选择。如旧环境已导入超限组合，须精简后按新版本重新审批与导入。没有自动删减或改写旧审批。
+
+[隔离库回归](../../backend/tests/integration/pair_setup_guard_test.go)以 16 个组合各含 128 段营业时间重现旧版导入成功、打开详情却返回 `REPORT_TOO_LARGE` 的问题。修复后导入返回 `ErrInvalid`，原版本仍可读取和提交。[单测](../../backend/internal/adapters/postgres/policy_setup_test.go)另验 4 个客户交错使用同名组合，以及选项本身放得下、完整详情超限的边界。
+
 ## 本地结果
 
 [三种计价](../../backend/tests/integration/pair_setup_test.go)独立导入模拟开通批准后才请求新币对报价。买卖均为客户视角，成交和交收另据[已有联验](./W01-W05.md)。以下不是充值量或真实市场报价。

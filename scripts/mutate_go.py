@@ -103,6 +103,8 @@ def preview_fiat():
 
 
 def approved_pair():
+    detect("internal/adapters/postgres", "policy_setup.go", "Fiat: math.MaxInt64", "Fiat: math.MaxInt32", "TestSetupDetailBudget")
+    detect("internal/adapters/postgres", "policy_setup.go", "if groups[id] == nil {", "id = x.Pair; if groups[id] == nil {", "TestSetupDetailBudget")
     detect("internal/app/policyboard", "setup.go", "!orders.ValidID(x.ID)", "!catalog.ValidSubject(x.ID)", "TestApprovedSetupBoundaries")
     detect("internal/app/policyboard", "setup.go", "len(p.Tiers) > 4", "len(p.Tiers) > 5", "TestApprovedSetupBoundaries")
     detect("internal/adapters/postgres", "policy_detail.go", "parts = append(parts, f.original.setup)", "parts = append(parts, nil)", "TestSetupReviewFences")

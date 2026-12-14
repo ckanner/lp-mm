@@ -208,6 +208,7 @@ def preview_fiat(probe):
 
 
 def approved_pair(probe):
+    probe("internal/adapters/postgres", "policy_setup.go", "if f.describe(b.Entity) != nil {", "if f.describe(b.Entity) != nil && false {", "TestPairSetupDetailBudget")
     probe("internal/adapters/postgres", "policy_setup.go", "f.SetFiat(ctx, s.Entity, x.Currency, false, 0, s.Actor)", "f.SetFiat(ctx, s.Entity, x.Currency, true, 0, s.Actor)", "TestPairSetup/USD")
     probe("internal/gen/db", "policy_board.sql.go", "AND t.institution_id=x.v->>'Party' AND t.pair=x.v->>'Pair'", "AND t.institution_id=x.v->>'Party' AND t.subject_id=x.v->>'Party' AND t.pair=x.v->>'Pair'", "TestPairSetupPriorFacts/orphan")
     probe("internal/adapters/postgres", "ops.go", "err != nil || !setupGranted(s, stored.setupGrants)", "err != nil && !setupGranted(s, stored.setupGrants)", "TestPairSetupAuthority")

@@ -59,7 +59,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestPendingMovementsLifecycle TestPendingMovementsGroups TestPendingMovementsIncomplete TestPendingMovementsPaging TestPendingMovementsChain \
     TestCheckupPreviewFiat TestCheckupPreviewCustomers TestCheckupPreviewBank TestCheckupPreviewRisk \
     TestPairSetup TestPairSetup/EUR TestPairSetup/JPY TestPairSetup/USD \
-    TestPairSetupApproval TestPairSetupApproval/already-authorized TestPairSetupApproval/five-tiers TestPairSetupApproval/mismatched-anchor \
+    TestPairSetupDetailBudget TestPairSetupApproval TestPairSetupApproval/already-authorized TestPairSetupApproval/five-tiers TestPairSetupApproval/mismatched-anchor \
     TestPairSetupApproval/missing-client TestPairSetupApproval/missing-leg TestPairSetupApproval/missing-limit TestPairSetupApproval/other-bank \
     TestPairSetupApproval/other-currency TestPairSetupApproval/repeated-subject TestPairSetupApproval/same-alias TestPairSetupApproval/unverified-account \
     TestPairSetupApproval/withdrawn TestPairSetupApproval/wrong-fx TestPairSetupAuthority TestPairSetupConcurrent \
