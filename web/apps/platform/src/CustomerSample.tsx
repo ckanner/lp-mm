@@ -1,5 +1,5 @@
 import { Customer } from "@lpmm/trading/Customer";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { customerAccount, orders } from "./sampleAccount";
 import { btc, type Demo, hkd, localVenue } from "./venue";
 
@@ -48,7 +48,17 @@ function sample(single: boolean) {
 }
 
 export default function CustomerSample({ single }: { single: boolean }) {
-  const [{ demo, markets, initial }] = useState(() => sample(single));
+  // Opening a demo allocates IDs and records a fill in the shared archive.
+  // Only a committed mount may do that, once per keyed review view.
+  const opened = useRef(false);
+  const [state, setState] = useState<ReturnType<typeof sample>>();
+  useLayoutEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    setState(sample(single));
+  }, [single]);
+  if (!state) return null;
+  const { demo, markets, initial } = state;
   return <Customer markets={markets} {...initial} controls={<Scenarios demo={demo} />} />;
 }
 function Scenarios({ demo }: { demo: Demo }) {

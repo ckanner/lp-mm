@@ -1,4 +1,4 @@
-"""The CI installer must retain both browser routes and fail before tests on missing dependencies."""
+"""Check all four CI install paths without running apt or downloading browsers."""
 import hashlib
 import json
 import os
@@ -7,6 +7,16 @@ import subprocess
 from unittest import TestCase, mock
 
 from scripts import ci_chromium as ci
+
+# SHA-256 of first occurrences in tools + engine, newline-separated,
+# from the Playwright 1.66.0 ubuntu24.04-x64 native dependency lists.
+PACKAGES = {
+    "chromium": (33, "c9f1643f6cbbb7a96dbcc29b839af2069632dcef980fc4d08b4ab5dbf17dea0d"),
+    "firefox": (35, "147028bd3b12e372e37e45eb4f816fbed409cc6a4aee21a445a1711216f43d50"),
+    "webkit": (61, "e5103438fc0b5d7a9d74fa769e83a224961fa777795cd8eda7d72b582d1338d7"),
+}
+VARIANTS = {"--only-shell": "chromium", "--no-shell": "chromium",
+            "firefox": "firefox", "webkit": "webkit"}
 
 
 class ChromiumInstall(TestCase):
@@ -40,8 +50,31 @@ class ChromiumInstall(TestCase):
         self.assertEqual(json.loads((ci.WEB / "package.json").read_text())
                          ["devDependencies"]["@playwright/test"], "1.66.0")
 
+    def test_isolated_engine_jobs_upload_only_verified_summary(self):
+        workflow = (ci.WEB.parent / ".github/workflows/quality.yml").read_text()
+        job = workflow.split("\n  web-engines:\n", 1)[1].split("\n  connected:", 1)[0]
+        for setting in ("name: web-${{ matrix.engine }}", "runs-on: ubuntu-24.04",
+                        "timeout-minutes: 45", "fail-fast: false", "engine: [firefox, webkit]",
+                        "working-directory: web", "LPMM_E2E_BROWSER: ${{ matrix.engine }}",
+                        "node-version: '26.15.0'", "if-no-files-found: error",
+                        "name: web-${{ matrix.engine }}-${{ github.sha }}-${{ github.run_attempt }}"):
+            self.assertIn(setting + "\n", job)
+        self.assertEqual([line.strip() for line in job.splitlines() if "run: " in line], [
+            "- run: npm install --global --ignore-scripts pnpm@12.29.0",
+            "- run: pnpm install --frozen-lockfile --strict-peer-dependencies",
+            "- run: pnpm run build",
+            "- run: pnpm run build:demo",
+            '- run: python3 -B ../scripts/ci_chromium.py "$LPMM_E2E_BROWSER"',
+            "- run: pnpm run e2e --workers=1 --retries=0",
+            'run: python3 -B ../scripts/ci_browser_results.py > "$RUNNER_TEMP/results.json"',
+        ])
+        self.assertEqual([line.strip() for line in job.splitlines() if "path:" in line],
+                         ["path: ${{ runner.temp }}/results.json"])
+        self.assertNotIn("always()", job)
+        self.assertNotIn("continue-on-error", job)
+
     def test_ubuntu_and_browser_checks(self):
-        for mode in ("--only-shell", "--no-shell"):
+        for mode, engine in VARIANTS.items():
             with self.subTest(mode=mode), mock.patch.object(Path, "is_file", return_value=True):
                 self.run_command.reset_mock()
                 ci.install([mode])
@@ -57,30 +90,31 @@ class ChromiumInstall(TestCase):
                 self.assertIn("--error-on=any", update)
                 self.assertIn("install", install)
                 self.assertIn("--no-remove", install)
-                self.assertEqual(install[-len(ci.PACKAGES):], ci.PACKAGES)
-                self.assertEqual(len(set(ci.PACKAGES)), 33)
-                # SHA-256 of the native tools + chromium lists (in order,
-                # newline-separated) in the pinned Playwright core bundle.
-                self.assertEqual(hashlib.sha256("\n".join(ci.PACKAGES).encode()).hexdigest(),
-                                 "c9f1643f6cbbb7a96dbcc29b839af2069632dcef980fc4d08b4ab5dbf17dea0d")
+                packages = install[install.index("--no-remove") + 1:]
+                count, digest = PACKAGES[engine]
+                self.assertEqual(len(set(packages)), count)
+                self.assertEqual(hashlib.sha256("\n".join(packages).encode()).hexdigest(), digest)
                 cli = ["node", "node_modules/@playwright/test/cli.js"]
-                self.assertEqual(verify, [*cli, "install-deps", "--dry-run", "chromium"])
-                self.assertEqual(download, [*cli, "install", mode, "chromium"])
+                self.assertEqual(verify, [*cli, "install-deps", "--dry-run", engine])
+                args = [mode, engine] if engine == "chromium" else [engine]
+                self.assertEqual(download, [*cli, "install", *args])
                 self.assertEqual(calls[-1].kwargs["cwd"], ci.WEB)
                 self.assertEqual(calls[-2].kwargs["cwd"], ci.WEB)
 
     def test_no_browser_on_apt_or_validation_failure(self):
         with mock.patch.object(Path, "is_file", return_value=True):
-            for step in range(4):
-                with self.subTest(step=step):
-                    self.run_command.reset_mock()
-                    self.run_command.side_effect = [None] * step + [subprocess.CalledProcessError(1, "step")]
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        ci.install(["--no-shell"])
-                    self.assertEqual(self.run_command.call_count, step + 1)
+            for mode in VARIANTS:
+                for step in range(4):
+                    with self.subTest(mode=mode, step=step):
+                        self.run_command.reset_mock()
+                        self.run_command.side_effect = [None] * step + [subprocess.CalledProcessError(1, "step")]
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            ci.install([mode])
+                        self.assertEqual(self.run_command.call_count, step + 1)
 
     def test_requires_runner_and_explicit_variant(self):
-        for args in ([], ["chromium"], ["--no-shell", "--only-shell"]):
+        for args in ([], ["chromium"], ["--no-shell", "--only-shell"], ["firefox", "webkit"],
+                     ["webkit", "--only-shell"], ["safari"]):
             with self.assertRaises(ValueError):
                 ci.install(args)
         for flag in tuple(os.environ):

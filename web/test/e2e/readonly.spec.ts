@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { buttonTab } from "./buttonTab";
 
 const entrances = [
   {
@@ -25,7 +26,15 @@ const entrances = [
 
 for (const spec of entrances) {
   for (const width of [360, 390, 768, 1024, 1280, 1440]) {
-    test(`${spec.entry} · ${width} px · 入口隔离、键盘与筛选`, async ({ page }, info) => {
+    test(`${spec.entry} · ${width} px · 入口隔离、键盘与筛选`, async ({
+      browser,
+      browserName,
+      page,
+    }, info) => {
+      const engine = process.env.LPMM_E2E_BROWSER ?? "chromium";
+      expect(info.project.name || "chromium").toBe(engine);
+      expect(browserName).toBe(engine);
+      expect(browser.browserType().name()).toBe(engine);
       const origin = `http://127.0.0.1:${spec.port}`;
       const errors: string[] = [];
       const gzip = new Map<string, Promise<number>>();
@@ -81,8 +90,10 @@ for (const spec of entrances) {
       await page.keyboard.press("Tab");
       const search = page.getByRole("searchbox");
       await expect(search).toBeFocused();
-      await page.keyboard.press("Tab");
-      await page.keyboard.press("Tab");
+      for (const name of [spec.first, spec.second]) {
+        await page.keyboard.press(buttonTab(browserName));
+        await expect(page.getByRole("button", { name })).toBeFocused();
+      }
       await page.keyboard.press("Enter");
       await expect(page.getByRole("heading", { name: spec.second })).toBeVisible();
       await expect(page.getByText(spec.amount)).toBeVisible();

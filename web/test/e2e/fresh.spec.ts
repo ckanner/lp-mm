@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { halt, ladder, running } from "../dealerSample";
 import sample from "../fixtures/operations.json" with { type: "json" };
@@ -75,35 +77,63 @@ for (const mechanism of ["direct", "foreground"] as const) {
       csrf: "E".repeat(43),
     };
     const failed: string[] = [];
-    await page.route("**/*", async (route) => {
-      const req = route.request(),
-        url = new URL(req.url());
-      if (url.origin !== ops) return route.abort();
-      if (!["xhr", "fetch"].includes(req.resourceType())) return route.continue();
-      const headers = await req.allHeaders();
-      const newer = headers.cookie?.includes("identity=second");
-      const path = url.pathname;
-      if (path === "/ops/v1/session")
-        return route.fulfill({ json: newer ? replacement : original });
-      if (newer && headers["x-csrf-token"] === original.csrf) {
+    // WebKit attaches cookies after Playwright's route handler. Let a fixture
+    // on an ephemeral loopback port decide which synthetic user is active.
+    const changed: string[] = [];
+    const server = createServer((request, response) => {
+      const reply = (payload: unknown, status = 200) => {
+        response.writeHead(status, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
+        response.end(JSON.stringify(payload));
+      };
+      const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+      if (request.method !== "GET") return reply({}, 405);
+      const newer = request.headers.cookie?.split(/;\s*/).includes("identity=second");
+      if (newer) changed.push(path);
+      if (path === "/ops/v1/session") return reply(newer ? replacement : original);
+      if (newer && request.headers["x-csrf-token"] === original.csrf) {
         failed.push(path);
-        return route.fulfill({ status: 403, json: { code: "FORBIDDEN", requestId: "stale" } });
+        return reply({ code: "FORBIDDEN", requestId: "stale" }, 403);
       }
       if (path === "/ops/v1/catalogue") {
-        const items = newer ? [] : sample.catalogue.items;
-        return route.fulfill({ json: { ...sample.catalogue, items } });
+        return reply({ ...sample.catalogue, items: newer ? [] : sample.catalogue.items });
       }
-      return route.abort();
+      return reply({}, 404);
     });
-    await page.goto(`${ops}/app`);
-    await expect(page.getByText("远岸贸易").first()).toBeVisible();
-    await context.addCookies([{ name: "identity", value: "second", url: ops, httpOnly: true }]);
-    if (mechanism === "direct") await page.getByRole("button", { name: "各项配置" }).press("Enter");
-    else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await expect(page.getByText(/授权已失效/)).toBeVisible();
-    expect(failed).toEqual(mechanism === "direct" ? ["/ops/v1/catalogue"] : []);
-    await expect(page.getByText(/OP-1|OP-2|远岸贸易|ORG1|ORG2/)).toHaveCount(0);
-    await expect(page.getByLabel("账号")).toHaveValue("");
+    server.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("缺少本机测试端口");
+      const origin = `http://127.0.0.1:${address.port}`;
+      await page.route("**/*", async (route) => {
+        const req = route.request(),
+          url = new URL(req.url());
+        if (url.origin !== origin) return route.abort();
+        if (["xhr", "fetch"].includes(req.resourceType())) return route.continue();
+        const response = await route.fetch({ url: ops + url.pathname, maxRedirects: 0 });
+        return route.fulfill({ response });
+      });
+      await page.goto(`${origin}/app`);
+      await expect(page.getByText("远岸贸易").first()).toBeVisible();
+      expect(changed).toEqual([]);
+      await context.addCookies([
+        { name: "identity", value: "second", url: origin, httpOnly: true },
+      ]);
+      if (mechanism === "direct")
+        await page.getByRole("button", { name: "各项配置" }).press("Enter");
+      else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByText(/授权已失效/)).toBeVisible();
+      expect(changed[0]).toBe(mechanism === "direct" ? "/ops/v1/catalogue" : "/ops/v1/session");
+      expect(failed).toEqual(mechanism === "direct" ? ["/ops/v1/catalogue"] : []);
+      await expect(page.getByText(/OP-1|OP-2|远岸贸易|ORG1|ORG2/)).toHaveCount(0);
+      await expect(page.getByLabel("账号")).toHaveValue("");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 }
 

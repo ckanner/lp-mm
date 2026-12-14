@@ -4,6 +4,7 @@ import pg from "../fixtures/journal-links.json" with { type: "json" };
 import missing from "../fixtures/missing-obligation.json" with { type: "json" };
 import recon from "../fixtures/reconboard.json" with { type: "json" };
 import { batches, brief, report, selected } from "../reconExamples";
+import { buttonTab } from "./buttonTab";
 import { openConsole } from "./consoleJourney";
 import { widths } from "./opsJourney";
 
@@ -134,7 +135,7 @@ for (const width of widths) {
     expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
   });
 }
-test("JRN-04 · 390 · 只读关联也能按键滚动并取完 1202 个编号", async ({ page }) => {
+test("JRN-04 · 390 · 只读关联也能按键滚动并取完 1202 个编号", async ({ browserName, page }) => {
   test.setTimeout(65000);
   const all = Array.from({ length: 1202 }, (_, n) => ({
     type: "QUOTE",
@@ -184,9 +185,10 @@ test("JRN-04 · 390 · 只读关联也能按键滚动并取完 1202 个编号", 
           ),
         )
         .toBe(true);
+      await expect(list).toBeFocused();
       await checkpoint("JRN-quotes");
       await list.focus();
-      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press(buttonTab(browserName, true));
     }
     if (i + 50 < all.length) {
       await expect(next, `当前起始编号 ${i + 1}`).toBeFocused();

@@ -50,36 +50,49 @@ function quote(quoteId: string, quantity: string, price: string, pair = btc) {
 // Exercise a transport that completes despite cancellation. Keep the default
 // browser cancellation test too. Only the next quotation may opt into this
 // behavior. A stream marker proves the real HTTP reader consumed the old body.
-async function deliverDespiteAbort(page: Page) {
-  await page.evaluate((path) => {
-    const send = window.fetch;
-    window.fetch = async (url, options) => {
-      if (url !== path || options?.method !== "POST") return send(url, options);
-      window.fetch = send;
-      const status = document.documentElement.dataset;
-      status.oldQuote = "intercepted";
-      const signal = options.signal;
-      const response = await send(url, { ...options, signal: null });
-      if (
-        !signal?.aborted ||
-        signal.reason?.name !== "AbortError" ||
-        !response.body ||
-        !response.ok
-      ) {
-        status.oldQuote = "unexpected";
-        throw new Error("未验证旧报价请求撤销后成功返回");
-      }
-      status.oldQuote = "delivered";
-      const body = response.body.pipeThrough(
-        new TransformStream({
-          flush() {
-            status.oldQuote = "consumed";
+async function observeOldQuote(page: Page, delayed: boolean) {
+  await page.evaluate(
+    ({ path, delayed }) => {
+      const send = window.fetch;
+      window.fetch = async (url, options) => {
+        if (url !== path || options?.method !== "POST") return send(url, options);
+        window.fetch = send;
+        const status = document.documentElement.dataset;
+        const signal = options.signal;
+        if (!signal || signal.aborted) throw new Error("缺少有效的旧报价取消信号");
+        status.oldQuoteSignal = "pending";
+        signal.addEventListener(
+          "abort",
+          () => {
+            status.oldQuoteSignal = signal.reason?.name;
           },
-        }),
-      );
-      return new Response(body, { headers: response.headers, status: response.status });
-    };
-  }, quotes);
+          { once: true },
+        );
+        if (!delayed) return send(url, options);
+        status.oldQuote = "intercepted";
+        const response = await send(url, { ...options, signal: null });
+        if (
+          !signal?.aborted ||
+          signal.reason?.name !== "AbortError" ||
+          !response.body ||
+          !response.ok
+        ) {
+          status.oldQuote = "unexpected";
+          throw new Error("未验证旧报价请求撤销后成功返回");
+        }
+        status.oldQuote = "delivered";
+        const body = response.body.pipeThrough(
+          new TransformStream({
+            flush() {
+              status.oldQuote = "consumed";
+            },
+          }),
+        );
+        return new Response(body, { headers: response.headers, status: response.status });
+      };
+    },
+    { path: quotes, delayed },
+  );
 }
 
 async function scenario(page: Page, delayed: boolean) {
@@ -170,12 +183,17 @@ async function scenario(page: Page, delayed: boolean) {
     errors,
     writes,
     requests,
-    release: async () => {
+    release: async (engine: "chromium" | "firefox" | "webkit") => {
       if (!late) throw new Error("未捕获待处理的旧机构报价");
       const { route, response } = late;
       await route.fulfill({ json: response });
       if (!delayed) {
-        await expect.poll(() => route.request().failure()?.errorText).toBe("net::ERR_ABORTED");
+        const failure = {
+          chromium: "net::ERR_ABORTED",
+          firefox: "NS_BINDING_ABORTED",
+          webkit: process.platform === "linux" ? "Load request cancelled" : "cancelled",
+        };
+        await expect.poll(() => route.request().failure()?.errorText).toBe(failure[engine]);
         return;
       }
       await expect(page.locator("html")).toHaveAttribute("data-old-quote", "consumed");
@@ -197,6 +215,7 @@ for (const [width, delayed] of [
   [1280, true],
 ] as const) {
   test(`S10 / S11 · ${width} px · 代客核价与跨机构跨币对切换 · ${delayed ? "旧报价迟到" : "旧请求中止"}`, async ({
+    browserName,
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -318,12 +337,14 @@ for (const [width, delayed] of [
     await expect(confirm).toHaveCount(0);
     await expect(button("手工改价")).toHaveCount(0);
 
-    if (delayed) await deliverDespiteAbort(page);
+    await observeOldQuote(page, delayed);
     await button("重新核价").press("Enter");
     await expect(button("正在核价")).toBeDisabled();
     await expect.poll(() => writes.length).toBe(5);
+    await expect(page.locator("html")).toHaveAttribute("data-old-quote-signal", "pending");
     await institution.selectOption(other);
     await expect(ticket.locator(".ticket-owner")).toContainText("南湾资产 · B-BTC");
+    await expect(page.locator("html")).toHaveAttribute("data-old-quote-signal", "AbortError");
     await draft();
     await expect(buy).toHaveValue("");
     await page.getByLabel("参考数量 BTC").fill("0.07");
@@ -345,7 +366,7 @@ for (const [width, delayed] of [
     await button("生成客户报价").press("Enter");
     await expect(button("确认卖出 USDT")).toBeEnabled();
     await expect(ticket.locator(".quote-line")).toContainText("B-current");
-    await release();
+    await release(browserName);
     await expect(institution).toHaveValue(other);
     await expect(instrument).toHaveValue(hkd);
     await expect(ticket.locator(".ticket-owner")).toContainText("南湾资产 · B-HKD");
