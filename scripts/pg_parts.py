@@ -1,4 +1,4 @@
-"""Run all PostgreSQL mutations locally or verify two complete CI parts."""
+"""Run all PostgreSQL mutations locally or verify three complete CI parts."""
 import hashlib
 import json
 import os
@@ -12,7 +12,7 @@ else:
     import mutate_postgres
     import probe_budget
 
-PARTS = ("odd", "even")
+PARTS = ("first", "second", "third")
 # Update only after reviewing the change to the mutation inventory.
 EXPECTED = (621, 44)
 
@@ -29,9 +29,9 @@ def plan(part):
         raise ValueError(f"PostgreSQL inventory changed: expected {EXPECTED}, got {actual}")
     if part == "all":
         return tuple(cases), migrations
-    # Use one-based numbering. Migration copies run together in a single harness.
+    # Round robin in registration order. The first job runs all migration copies.
     start = PARTS.index(part)
-    return tuple(cases[start::2]), migrations if part == "odd" else ()
+    return tuple(cases[start::len(PARTS)]), migrations if start == 0 else ()
 
 
 def digest(sha, part, overlays, migrations):

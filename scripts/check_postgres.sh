@@ -1,11 +1,11 @@
 #!/bin/sh
 # Never use a pre-existing service or user's default PostgreSQL settings.
 set -eu
-# Full run by default. CI uses two explicit parts and checks both receipts.
+# Full run by default. CI uses three explicit parts and checks every receipt.
 if [ "$#" -eq 0 ]; then
   set -- all
-elif [ "$#" -ne 1 ] || { [ "$1" != odd ] && [ "$1" != even ]; }; then
-  echo 'expected no arguments, odd or even' >&2
+elif [ "$#" -ne 1 ] || { [ "$1" != first ] && [ "$1" != second ] && [ "$1" != third ]; }; then
+  echo 'expected no arguments, first, second or third' >&2
   exit 1
 fi
 cd "$(dirname "$0")/.."

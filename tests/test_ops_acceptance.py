@@ -14,6 +14,15 @@ import check_ops_acceptance as audit
 del sys.path[0]
 
 
+def binding(row):
+    fields = (row["operationId"], row["requestId"], row["callStart"], row["at"], row["callEnd"], row["audit"])
+    return hashlib.sha256("\n".join(fields).encode()).hexdigest()
+
+
+def stamp(micros):
+    return f"2026-10-01T00:00:00.{micros:06d}Z"
+
+
 def synthetic(vectors):
     feed = []
 
@@ -27,19 +36,27 @@ def synthetic(vectors):
     emit("start")
     emit("run",audit.TEST)
     for i, (name,v) in enumerate(vectors.items()):
+        base = 10000*i
         test = audit.TEST+"/"+name
         emit("run",test)
+        feed[-1]["Time"] = stamp(base)
         identifier = "example-%d" % i
         request = "\n".join((v["method"],v["path"],identifier,v["payload"]))
-        sample = dict(source=v["source"],operation=name,operationId=v["operationId"],at="2026-10-01T00:00:00Z",
+        sample = dict(source=v["source"],operation=name,operationId=v["operationId"],at=stamp(base+2000),
+                      callStart=stamp(base+1000),callEnd=stamp(base+3000),
                       requestId=identifier,action=v["action"],resource=v["resource"],target=v["target"],
                       route=v["method"]+" "+v["route"],role="ops-reader",status=403,
                       request=hashlib.sha256(request.encode()).hexdigest(),
                       audit=hashlib.sha256(test.encode()).hexdigest(),before="a"*64,after="a"*64)
+        sample["binding"] = binding(sample)
         emit("output",test,"    ops_acceptance_test.go:10: BG15_OB08 "+json.dumps(sample)+"\n")
+        feed[-1]["Time"] = stamp(base+5000)
         emit("pass",test)
+        feed[-1]["Time"] = stamp(base+6000)
     emit("pass",audit.TEST)
+    feed[-1]["Time"] = stamp(base+7000)
     emit("pass")
+    feed[-1]["Time"] = stamp(base+8000)
     return feed
 
 
@@ -114,6 +131,71 @@ class OpsReview(unittest.TestCase):
                 audit.confirmation(raw, req, item)
         with self.assertRaisesRegex(audit.Blocked, "UNBOUND_PREVIEW"):
             audit.confirmation(raw, dict(req, snapshot=preview["snapshot"]), preview)
+
+    def test_database_clock_bounds_audit_despite_delayed_test_output(self):
+        # Delay only the JSON start record until 2.923 ms after the real
+        # database audit. The HTTP call itself remains strictly bounded.
+        stream = deepcopy(self.feed)
+        stream[2]["Time"] = stamp(4923)
+        self.assertEqual(len(audit.evidence(lines(stream), self.vectors)["writes"]), len(self.vectors))
+
+        def change(index, **values):
+            head, content = stream[index]["Output"].split("OB08 ")
+            altered = deepcopy(stream)
+            event = {**json.loads(content), **values}
+            event["binding"] = binding(event)
+            altered[index]["Output"] = head+"OB08 "+json.dumps(event)
+            return lines(altered)
+
+        # Recompute the check value to exercise the independent clock checks.
+        for wrong in (dict(at=stamp(999)), dict(at=stamp(3001)), dict(callEnd=stamp(5001)),
+                      dict(callStart=stamp(2000), callEnd=stamp(2000)),
+                      dict(callStart=stamp(3000), callEnd=stamp(1000))):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(audit.Blocked, "MISPLACED_AUDIT"):
+                audit.evidence(change(3, **wrong), self.vectors)
+        for invalid in ("2026-10-01T00:00:00.003000001Z", "2026-10-01T01:00:00.002+01:00"):
+            with self.assertRaisesRegex(audit.Blocked, "DATABASE_CLOCK"):
+                audit.evidence(change(3, at=invalid), self.vectors)
+        for start in (1000, 2999, 3000):
+            with self.subTest(start=start), self.assertRaisesRegex(audit.Blocked, "MISPLACED_AUDIT"):
+                audit.evidence(change(6, callStart=stamp(start)), self.vectors)
+        for name in ("callStart", "callEnd", "binding"):
+            altered = deepcopy(stream)
+            head, content = altered[3]["Output"].split("OB08 ")
+            event = json.loads(content)
+            del event[name]
+            altered[3]["Output"] = head+"OB08 "+json.dumps(event)
+            with self.subTest(missing=name), self.assertRaisesRegex(audit.Blocked, "AUDIT_TARGET"):
+                audit.evidence(lines(altered), self.vectors)
+
+    def test_go_clock_retains_nanoseconds(self):
+        stream = deepcopy(self.feed)
+        stream[4]["Time"] = "2026-10-01T01:00:00.010000000+01:00"
+        self.assertEqual(len(audit.evidence(lines(stream), self.vectors)["writes"]), len(self.vectors))
+        stream[4]["Time"] = "2026-10-01T01:00:00.010000001+01:00"
+        with self.assertRaisesRegex(audit.Blocked, "MISPLACED_AUDIT"):
+            audit.evidence(lines(stream), self.vectors)
+        for extra in ("2026-10-01T00:00:00.0100000001Z", "2026-10-01T00:00:00.01"):
+            stream[4]["Time"] = extra
+            with self.subTest(invalid=extra), self.assertRaisesRegex(audit.Blocked, "CLOCK_ZONE"):
+                audit.evidence(lines(stream), self.vectors)
+
+    def test_reject_interleaved_audits_and_swapped_digests(self):
+        stream = deepcopy(self.feed)
+        stream[4], stream[5] = stream[5], stream[4]
+        with self.assertRaisesRegex(audit.Blocked, "OVERLAPPING_TESTS"):
+            audit.evidence(lines(stream), self.vectors)
+        stream = deepcopy(self.feed)
+        stream[4]["Time"] = stamp(16000)
+        with self.assertRaisesRegex(audit.Blocked, "MISPLACED_AUDIT"):
+            audit.evidence(lines(stream), self.vectors)
+        stream = deepcopy(self.feed)
+        rows = [json.loads(stream[i]["Output"].split("OB08 ")[1]) for i in (3, 6)]
+        rows[0]["audit"], rows[1]["audit"] = rows[1]["audit"], rows[0]["audit"]
+        for i, row in zip((3, 6), rows):
+            stream[i]["Output"] = stream[i]["Output"].split("OB08 ")[0]+"OB08 "+json.dumps(row)
+        with self.assertRaisesRegex(audit.Blocked, "AUDIT_BINDING"):
+            audit.evidence(lines(stream), self.vectors)
 
     def test_go_stream_must_be_one_complete_execution(self):
         result = audit.evidence(lines(self.feed),self.vectors)

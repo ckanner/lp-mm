@@ -264,6 +264,15 @@ func obSource(t *testing.T) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+// Read both bounds on the same PostgreSQL clock as access_events.occurred_at.
+// The go test JSON encoder may consume a subtest start after the request.
+func obClock(t *testing.T, d *database) time.Time {
+	t.Helper()
+	var at time.Time
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT clock_timestamp()").Scan(&at))
+	return at.UTC()
+}
+
 func TestOpsReadOnlyWrites(t *testing.T) {
 	source := obSource(t)
 	d := regBench(t)
@@ -288,13 +297,17 @@ AND to_regclass('ops_recon_banks') IS NOT NULL AND to_regclass('ops_policy_versi
 	client.call(t, "GET", "/ops/v1/balances?tab=balances&limit=1", nil, 200)
 	client.call(t, "GET", "/ops/v1/journals?limit=1", nil, 200)
 	client.call(t, "GET", "/ops/v1/movements?limit=1", nil, 200)
+	client.call(t, "GET", "/ops/v1/movements/pending?limit=1", nil, 200)
 	seen := make(map[string]bool)
+	var previousEnd time.Time
 	for _, name := range slices.Sorted(maps.Keys(items)) {
 		t.Run(name, func(t *testing.T) {
 			v := items[name]
 			raw, op := v.payload(t)
 			before := obSnapshot(t, d.database)
+			start := obClock(t, d.database)
 			_, request := client.call(t, v.Method, v.Path, raw, 403)
+			end := obClock(t, d.database)
 			if seen[request] || seen[op] {
 				t.Fatal("duplicate evidence")
 			}
@@ -310,9 +323,16 @@ AND to_regclass('ops_recon_banks') IS NOT NULL AND to_regclass('ops_policy_versi
 			if before != after {
 				t.Fatal("business data changed after a denied write")
 			}
+			if !start.After(previousEnd) || !start.Before(end) || at.Before(start) || at.After(end) {
+				t.Fatal("audit outside database request window")
+			}
+			previousEnd = end
+			from, captured, until := start.Format(time.RFC3339Nano), at.UTC().Format(time.RFC3339Nano), end.Format(time.RFC3339Nano)
+			binding := strings.Join([]string{op, request, from, captured, until, audit}, "\n")
 			payload := fmt.Sprintf("%s\n%s\n%s\n%s", v.Method, v.Path, request, raw)
 			event, err := json.Marshal(map[string]any{
-				"source": source, "operation": name, "operationId": op, "at": at.UTC().Format(time.RFC3339Nano), "requestId": request,
+				"callStart": from, "callEnd": until, "binding": fmt.Sprintf("%x", sha256.Sum256([]byte(binding))),
+				"source": source, "operation": name, "operationId": op, "at": captured, "requestId": request,
 				"action": v.Action, "resource": v.Resource, "target": v.Target, "route": v.Method + " " + v.Route, "role": user.user.Role,
 				"status": 403, "request": fmt.Sprintf("%x", sha256.Sum256([]byte(payload))), "audit": audit, "before": before, "after": after,
 			})

@@ -180,14 +180,24 @@ def inventory(root):
 
 
 def clock(raw):
-    instant = datetime.fromisoformat(raw)
-    require(instant.utcoffset() is not None, "CLOCK_ZONE")
-    return instant
+    match = re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)", raw)
+    require(match, "CLOCK_ZONE")
+    # datetime normalizes the offset but only stores microseconds. Keep the
+    # final three digits separately to compare Go's RFC3339Nano events.
+    fraction = (match[1] or "").ljust(9, "0")
+    return datetime.fromisoformat(raw), int(fraction[6:])
+
+
+def db_clock(raw):
+    # PostgreSQL emits microseconds. Reject finer precision before Python
+    # truncates it, including a nominally late event one nanosecond past end.
+    require(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", raw), "DATABASE_CLOCK")
+    return clock(raw)
 
 
 def proof(event, name, vector, traces):
     keep = "route role status request audit before after".split()
-    fields = set(keep) | set("source operation operationId at requestId action resource target".split())
+    fields = set(keep) | set("source operation operationId at callStart callEnd binding requestId action resource target".split())
     require(set(event) == fields and event["operation"] == name and
             all(event[k] == vector[k] for k in ("operationId","action","resource","target")) and
             event["route"] == vector["method"]+" "+vector["route"], "AUDIT_TARGET")
@@ -201,6 +211,8 @@ def proof(event, name, vector, traces):
         traces.add(value)
     message = "\n".join((vector["method"],vector["path"],event["requestId"],vector["payload"]))
     require(hashlib.sha256(message.encode()).hexdigest() == event["request"], "REQUEST_DRIFT")
+    binding = "\n".join(event[k] for k in ("operationId","requestId","callStart","at","callEnd","audit"))
+    require(hashlib.sha256(binding.encode()).hexdigest() == event["binding"], "AUDIT_BINDING")
     return {k:event[k] for k in keep}
 
 
@@ -208,7 +220,7 @@ def evidence(lines, vectors):
     started, finished, traces = {}, {}, set()
     expected = {TEST+"/"+k for k in vectors} | {TEST}
     evidence_at, writes = {}, {}
-    package_start = package_end = None
+    package_start = package_end = current = None
     fingerprint = hashlib.sha256()
     for raw in lines:
         require(0 < len(raw) <= 65536 and package_end is None, "UNEXPECTED_RECORD")
@@ -226,28 +238,39 @@ def evidence(lines, vectors):
         if action == "run":
             require(name in expected and name not in started and
                     (name == TEST or TEST in started and TEST not in finished), "UNKNOWN_TEST")
+            require(current is None, "OVERLAPPING_TESTS")
             started[name] = at
+            if name != TEST:
+                current = name
         elif action == "pass":
             if name is None:
                 require(TEST in finished and finished[TEST] <= at, "UNFINISHED_TEST")
                 package_end = at
             else:
                 require(name in started and name not in finished and started[name] <= at, "UNPROVEN_PASS")
+                require(current == (None if name == TEST else name), "OVERLAPPING_TESTS")
+                current = None
                 finished[name] = at
         elif "BG15_OB08" in e["Output"]:
             match = re.fullmatch(r"\s*ops_acceptance_test\.go:\d+: BG15_OB08 (\{.+\})\s*",e["Output"])
-            require(match and name in started and name != TEST and name not in finished, "UNSCOPED_PROOF")
+            require(match and name == current and name in started and name != TEST and name not in finished, "UNSCOPED_PROOF")
             key = name.split("/",1)[1]
             require(key not in writes, "DUPLICATE_ROUTE")
             item = decode(match[1])
             writes[key] = proof(item, key, vectors[key], traces)
-            evidence_at[key] = (clock(item["at"]), at)
+            evidence_at[key] = (db_clock(item["callStart"]), db_clock(item["at"]), db_clock(item["callEnd"]), at)
     require(package_end is not None and set(finished) == expected == set(started)
             and set(writes) == set(vectors), "MISSING_ROUTE")
-    for key, (captured, logged) in evidence_at.items():
+    # test2json timestamps consumption, not the start of the HTTP request.
+    # Keep its per-test order and independently bracket the event with the
+    # database clock. No slack, overlap or reuse between sequential requests.
+    previous_end, previous_pass = None, started[TEST]
+    for key, (start, captured, end, logged) in evidence_at.items():
         name = TEST+"/"+key
-        require(started[TEST] <= started[name] <= captured <= logged <= finished[name] <= finished[TEST],
-                "MISPLACED_AUDIT")
+        require(previous_pass <= started[name] <= logged <= finished[name] <= finished[TEST] and
+                started[TEST] <= start <= captured <= end <= logged and start < end and
+                (previous_end is None or previous_end < start), "MISPLACED_AUDIT")
+        previous_end, previous_pass = end, finished[name]
     require(len({record["before"] for record in writes.values()}) == 1, "MIXED_FACTS")
     return dict(writes=writes, sourceSha256=next(iter(vectors.values()))["source"], logSha256=fingerprint.hexdigest())
 
