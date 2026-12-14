@@ -62,7 +62,7 @@ function send(port, authority, path, options = {}) {
   return new Promise((accept, reject) => {
     const req = request(
       {
-        hostname: "127.0.0.1",
+        hostname: options.hostname ?? "127.0.0.1",
         port,
         ca: site.cert,
         servername: authority.split(":")[0],
@@ -88,8 +88,8 @@ function send(port, authority, path, options = {}) {
     req.end(options.body);
   });
 }
-async function port() {
-  const socket = createServer().listen(0, "127.0.0.1");
+async function port(address = "127.0.0.1") {
+  const socket = createServer().listen(0, address);
   await once(socket, "listening");
   const value = socket.address().port;
   socket.close();
@@ -97,11 +97,16 @@ async function port() {
   return value;
 }
 async function start(t, name, extra) {
-  const listen = await port();
-  const server = launch([name], { ...env, ...extra, LPMM_SITE_PORT: String(listen) }, sites);
+  const listen = await port(extra.LPMM_SITE_LISTEN);
+  const host = `${name}.localhost:${listen}`;
+  const server = launch(
+    [name],
+    { ...env, ...extra, LPMM_SITE_ORIGIN: `https://${host}`, LPMM_SITE_PORT: String(listen) },
+    sites,
+  );
   await once(server, "listening");
   t.onTestFinished(() => server.close());
-  return { listen, host: `${name}.localhost:${listen}` };
+  return { listen, host };
 }
 async function backend(t, identity = api) {
   const requests = [];
@@ -246,7 +251,10 @@ test("独立平台仅访问已打包资源，真实 HTTPS 转发只保留本站�
       "x-csrf-token": "local",
       "x-account-id": "client",
       "sec-fetch-site": "same-origin",
-      "x-forwarded-for": "untrusted",
+      "X-Lpmm-Client-IP": ["192.0.2.1", "192.0.2.2"],
+      "x-forwarded-for": "192.0.2.3",
+      "x-real-ip": "192.0.2.4",
+      forwarded: "for=192.0.2.5",
       cookie: "__Host-lpmm-ops=ignored; __Host-lpmm-platform=local",
     },
     body: "{}",
@@ -266,7 +274,10 @@ test("独立平台仅访问已打包资源，真实 HTTPS 转发只保留本站�
   assert.equal(first.headers.cookie, "__Host-lpmm-platform=local");
   assert.equal(first.headers["x-csrf-token"], "local");
   assert.equal(first.headers["x-account-id"], "client");
+  assert.equal(first.headers["x-lpmm-client-ip"], "127.0.0.1");
   assert.equal(first.headers["x-forwarded-for"], undefined);
+  assert.equal(first.headers["x-real-ip"], undefined);
+  assert.equal(first.headers.forwarded, undefined);
   assert.equal((await get("/v1/orders?limit=1&party=a%2Fb")).status, 200);
   assert.equal(back.requests[1].url, "/v1/orders?limit=1&party=a%2Fb");
   assert.equal(
@@ -276,6 +287,28 @@ test("独立平台仅访问已打包资源，真实 HTTPS 转发只保留本站�
   assert.equal((await get("/v1/other")).status, 502);
   await assert.rejects(get("/v1/partial"));
   assert.equal(back.requests.length, 5);
+});
+
+test("运营站仅将入站 HTTPS 对端 IPv6 写给 IPv4 上游，忽略浏览器提供的地址", async (t) => {
+  const back = await backend(t);
+  const { listen, host } = await start(t, "ops", {
+    LPMM_SITE_LISTEN: "::1",
+    LPMM_SITE_API: back.url,
+  });
+  const result = await send(listen, host, "/ops/v1/session/login", {
+    hostname: "::1",
+    method: "POST",
+    headers: {
+      origin: `https://${host}`,
+      "x-lpmm-client-ip": "2001:db8::1",
+      "x-forwarded-for": "2001:db8::2",
+    },
+    body: "{}",
+  });
+  assert.equal(result.status, 200);
+  assert.equal(back.requests.length, 1);
+  assert.equal(back.requests[0].headers["x-lpmm-client-ip"], "::1");
+  assert.equal(back.requests[0].headers["x-forwarded-for"], undefined);
 });
 
 test("上游证书未受信或名称不匹配时不发送业务请求，停服时网页仍然可访问", async (t) => {
@@ -317,6 +350,7 @@ test("仅复制运营交付包，独立进程可在不同域名启动，不能�
   assert.equal((await send(listen, host, "/ops/v1/session")).status, 200);
   assert.equal(back.requests.length, 1);
   assert.equal(back.requests[0].headers.host, host);
+  assert.equal(back.requests[0].headers["x-lpmm-client-ip"], "127.0.0.1");
 });
 
 test("仓库入口只启动指定站点，不依赖当前工作路径", async (t) => {

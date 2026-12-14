@@ -86,9 +86,10 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 
 type persistentService struct {
 	*localSites
-	db     localCluster
-	output io.Writer
-	pin    pinGeneration
+	db      localCluster
+	output  io.Writer
+	proxies map[id.Surface]string
+	pin     pinGeneration
 }
 
 func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) error {
@@ -101,7 +102,7 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
-	}, db: db, output: os.Stdout}
+	}, db: db, output: os.Stdout, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy}}
 	return r.start(ctx, cfg, net.Listen)
 }
 
@@ -147,7 +148,7 @@ func (r persistentService) listen(ctx context.Context, listen func(string, strin
 
 func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin string) (*server.Hertz, error) {
 	secure := tls.NewListener(ln, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{r.cert}})
-	b := httpapi.Browser{Site: site, Organization: issuer, Origin: origin, Rules: r.rules}
+	b := httpapi.Browser{Site: site, Organization: issuer, Origin: origin, Rules: r.rules, TrustedProxy: r.proxies[site]}
 	if site == id.Platform {
 		h := httpapi.Platform(secure)
 		return h, errors.Join(r.sessions(b, r.trading).Bind(h), (httpapi.Trading{Browser: b, Run: r.trade}).Bind(h))
@@ -161,23 +162,16 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 // The order transaction then locks the precise generation and rechecks book
 // age and spending limits. Missing data may still yield a committed receipt.
 func (r persistentService) trade(ctx context.Context, req id.Request, rules id.Rules, ticket authn.Ticket, in desk.Input) (desk.Output, error) {
-	app := postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.marketInputs(ctx)}
+	source := feed()
+	app := postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.marketInputs(ctx), LeasedFeed: &source}
 	return app.Run(ctx, req, rules, ticket, in)
 }
 
 const persistentMarket = `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us
- FROM market_heads h JOIN hedge_inventory i ON i.venue=h.venue
- WHERE h.venue=$1 AND h.pair=$2 AND h.active AND h.sequence_no>0
+ FROM (` + postgres.LeasedMarketHeads + `) h JOIN hedge_inventory i ON i.venue=h.venue
+ WHERE h.venue=$1 AND h.pair=$2
  AND i.entity_id=$3 AND i.venue_account='demo' AND i.ledger_key='inventory'
- AND i.asset='USDT' AND NOT i.refresh_required
- AND EXISTS (
-  SELECT 1 FROM pg_catalog.pg_locks p JOIN pg_catalog.pg_locks leader
-    ON leader.pid=p.pid AND leader.database=p.database
-  WHERE p.locktype='advisory' AND p.mode='ExclusiveLock' AND p.granted AND p.objsubid=1
-   AND p.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
-   AND ((p.classid::bigint<<32)|p.objid::bigint) = -h.generation
-   AND leader.locktype='advisory' AND leader.mode='ExclusiveLock' AND leader.granted
-   AND leader.objsubid=1 AND leader.classid=0 AND leader.objid=7101072)`
+ AND i.asset='USDT' AND NOT i.refresh_required`
 
 func (r persistentService) marketInputs(ctx context.Context) func(string) desk.Inputs {
 	return func(entity string) desk.Inputs {

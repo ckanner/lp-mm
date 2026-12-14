@@ -80,9 +80,11 @@ postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=
 
 ```sh
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action worker
-lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test
-lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0.22:8081 --ops-origin https://ops.example.test
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test --platform-proxy 10.20.0.31
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0.22:8081 --ops-origin https://ops.example.test --ops-proxy 10.20.0.32
 ```
+
+绑定非回环地址时必须配置对应站点的代理源 IP，以 API 实际看到的 TCP 对端为准。单个 API 仅信任一个指定内网地址，网络策略也要限制为该站点专用。站点覆盖浏览器提交的来源头，用 HTTPS 连接的直连 IP 填入 `X-Lpmm-Client-IP`。API 核验来源与单值地址后用于登录限流和审计。若站点前再接其他负载均衡，记录的是该层地址，需重新设计并验证可信链。回环直连默认忽略转发头。
 
 `--action serve` 可将两个 API 和任务放入一个进程，不能与现有任务实例并用。裸运行 `lpmm` 只开探针。
 

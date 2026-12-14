@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/operations"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
@@ -23,6 +24,8 @@ import (
 type Desk struct {
 	Trading, Control *Store
 	Snapshot         func(entity string) desk.Inputs
+	// The persistent simulator pins its single source to a live worker.
+	LeasedFeed *market.Source
 }
 
 // quoteRefusal carries only a server-defined audit code. The error text and
@@ -74,10 +77,14 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 	var scope orders.Scope
 	err = store.WithAccess(ctx, req, rules, ticket, access, func(f *Facts, g Grant) error {
 		var x desk.Inputs
+		var lease *marketLease
 		switch in.Task {
 		case desk.Quote, desk.Override, desk.LadderView, desk.Place:
 			if d.Snapshot != nil {
 				x = d.Snapshot(g.Organization)
+			}
+			if d.LeasedFeed != nil {
+				lease = &marketLease{source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed]}
 			}
 		}
 		scope = x.Scope(g.Session, g.Target)
@@ -86,6 +93,11 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 		}
 		var e error
 		out, e = f.runDesk(ctx, g, scope, in)
+		// A replay returns an already committed receipt even when no feed
+		// is available. Only new decisions depend on live market authority.
+		if e == nil && !out.Receipt.Replay {
+			f.lease = lease
+		}
 		return e
 	})
 	if err == nil {

@@ -49,6 +49,7 @@ type Facts struct {
 	tx      pgx.Tx
 	q       *db.Queries
 	failure error
+	lease   *marketLease
 	profile string
 }
 
@@ -82,6 +83,11 @@ func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err 
 	}
 	if facts.failure != nil {
 		return facts.failure
+	}
+	if facts.lease != nil {
+		if err = facts.checkMarketLease(ctx); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		var dbErr *pgconn.PgError

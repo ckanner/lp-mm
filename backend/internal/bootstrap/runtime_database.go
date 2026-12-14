@@ -100,7 +100,7 @@ func checkRuntimeSchema(ctx context.Context, tx pgx.Tx, migrate bool, scripts []
 // A separate SQL transaction per maintenance command preserves the previous
 // complete schema and seed in case of any pre-commit failure.
 func (r Runtime) prepare(ctx context.Context, store postgres.Beginner, deps runtimeDeps) (persistentConfig, error) {
-	cfg := persistentConfig{Action: r.Action, Root: r.Root, Merchant: r.Merchant, PlatformAddr: r.PlatformAddr, OpsAddr: r.OpsAddr, PlatformOrigin: r.PlatformOrigin, OpsOrigin: r.OpsOrigin}
+	cfg := persistentConfig{Action: r.Action, Root: r.Root, Merchant: r.Merchant, PlatformAddr: r.PlatformAddr, OpsAddr: r.OpsAddr, PlatformOrigin: r.PlatformOrigin, OpsOrigin: r.OpsOrigin, PlatformProxy: r.PlatformProxy, OpsProxy: r.OpsProxy}
 	tx, err := store.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return cfg, err

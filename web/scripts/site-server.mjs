@@ -102,8 +102,12 @@ const allowed = [
   "x-account-id",
 ];
 function upstream(config, req) {
-  // Stop a misconfigured upstream alias from forwarding back through a site.
-  const headers = { host: config.site.host, "x-lpmm-site-proxy": config.app };
+  // Browser-supplied address headers never enter the allowlist.
+  const headers = {
+    host: config.site.host,
+    "x-lpmm-client-ip": req.socket.remoteAddress,
+    "x-lpmm-site-proxy": config.app,
+  };
   for (const name of allowed) {
     if (req.headers[name] !== undefined) headers[name] = req.headers[name];
   }

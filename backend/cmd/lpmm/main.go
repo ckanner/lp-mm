@@ -32,6 +32,8 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / worker")
 	fs.StringVar(&server.Merchant, "merchant", "", "隔离环境内测试商户代号，仅限 onboard")
 	fs.StringVar(&server.DatabaseFile, "database-file", "", "分机测试环境的 PostgreSQL TLS 连接配置文件")
+	fs.StringVar(&server.PlatformProxy, "platform-proxy", "", "平台站点反代的独立内网 IP")
+	fs.StringVar(&server.OpsProxy, "ops-proxy", "", "运营站点反代的独立内网 IP")
 	fs.StringVar(&server.PlatformOrigin, "platform-origin", "", "平台 HTTPS 网页来源")
 	fs.StringVar(&server.OpsOrigin, "ops-origin", "", "运营 HTTPS 网页来源")
 	if err := fs.Parse(args); err != nil {

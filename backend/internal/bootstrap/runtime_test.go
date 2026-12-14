@@ -35,6 +35,16 @@ func TestRuntimeOptions(t *testing.T) {
 	}
 	r.Action = "platform"
 	r.PlatformAddr = "10.20.30.40:54321"
+	for _, ip := range []string{"", "invalid", "10.20.30.41/24", "127.0.0.1", "0.0.0.0", "203.0.113.4", "::ffff:10.20.30.41", "fd00::1%en0"} {
+		r.PlatformProxy = ip
+		if r.valid(nil) {
+			t.Error("untrusted proxy", ip)
+		}
+	}
+	if !validProxy("127.0.0.1:8080", "127.0.0.1") || !validProxy("[fd00::2]:8080", "fd00::1") {
+		t.Fatal("valid proxy disabled")
+	}
+	r.PlatformProxy = "10.20.30.41"
 	if !r.valid(nil) {
 		t.Fatal("private address should work in remote mode")
 	}

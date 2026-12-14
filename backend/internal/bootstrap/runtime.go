@@ -31,6 +31,7 @@ type Runtime struct {
 	Root, Action, DatabaseFile, Merchant string
 	PlatformAddr, OpsAddr                string
 	PlatformOrigin, OpsOrigin            string
+	PlatformProxy, OpsProxy              string
 }
 
 type persistentConfig struct {
@@ -41,6 +42,7 @@ type persistentConfig struct {
 	SeedTime                                         time.Time
 	Cert                                             tls.Certificate
 	PlatformAddr, OpsAddr, PlatformOrigin, OpsOrigin string
+	PlatformProxy, OpsProxy                          string
 }
 
 type runtimeImport func(context.Context, persistentConfig, postgres.Beginner) error
@@ -130,9 +132,18 @@ func (r Runtime) valid(env []string) bool {
 	if r.Action != "serve" && r.Action != "platform" && r.Action != "ops" {
 		return false
 	}
-	return (r.Action == "ops" || validSite(r.PlatformAddr, r.PlatformOrigin, r.DatabaseFile != "")) &&
-		(r.Action == "platform" || validSite(r.OpsAddr, r.OpsOrigin, r.DatabaseFile != "")) &&
+	return (r.Action == "ops" || validSite(r.PlatformAddr, r.PlatformOrigin, r.DatabaseFile != "") && validProxy(r.PlatformAddr, r.PlatformProxy)) &&
+		(r.Action == "platform" || validSite(r.OpsAddr, r.OpsOrigin, r.DatabaseFile != "") && validProxy(r.OpsAddr, r.OpsProxy)) &&
 		(r.Action != "serve" || r.PlatformAddr != r.OpsAddr && r.PlatformOrigin != r.OpsOrigin)
+}
+
+func validProxy(addr, peer string) bool {
+	host, _ := netip.ParseAddrPort(addr)
+	if peer == "" {
+		return host.Addr().IsLoopback()
+	}
+	p, err := netip.ParseAddr(peer)
+	return err == nil && p.Zone() == "" && p.Unmap().String() == peer && (p.IsPrivate() || p.IsLoopback() && host.Addr().IsLoopback())
 }
 
 func validSite(addr, origin string, remote bool) bool {

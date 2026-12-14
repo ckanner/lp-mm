@@ -1,13 +1,16 @@
 """T43 integration check. Start only fresh clusters created by this process."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
+import select
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlencode
 
 import local_demo as local
@@ -48,15 +51,19 @@ def refused(root, command):
     require(outcome.returncode == 1, "应被拒绝的进程未失败关闭")
 
 
-def check_registry(root):
+def sql_command(root, user):
     # Exercise the application role on this test's own isolated cluster.
     # Never grant UPDATE(balance) just to allow an account to be closed.
     psql = svc.pg_tools() / "psql"
     if not psql.exists():
         psql = shutil.which("psql")
     require(psql, "常驻服务联验需要 psql")
-    args = [psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", root, "-p", "59871",
-            "-d", "postgres", "-U", "lpmm_app"]
+    return [psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", root, "-p", "59871",
+            "-d", "postgres", "-U", user]
+
+
+def check_registry(root):
+    args = sql_command(root, "lpmm_app")
     sql = b"""
 BEGIN;
 SELECT NOT has_column_privilege('ledger_accounts','balance','UPDATE')
@@ -82,6 +89,46 @@ def quote(root, customer, *, live):
     else:
         require(status == 422 and json.loads(body).get("code") == "NO_QUOTE",
                 f"任务中断后的报价状态异常 HTTP {status}")
+
+
+def lose_lease_while_blocked(root, worker, customer, seen=None):
+    # Never use a timing guess to claim the snapshot was already taken.
+    # While the test connection owns the row, wait for pg_blocking_pids
+    # to identify the application's LockQuoteGuard as our actual waiter.
+    args = sql_command(root, "lpmm_test")
+    path = "/v1/orders" if seen else "/v1/quotes"
+    data = ({"clientOrderId": "during-crash", "quoteId": seen, "quantity": "0.05", "seenPrice": "70070"}
+            if seen else {"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
+
+    def wait_for(sql):
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            if run(args, root, "锁状态查询失败", payload=sql).strip() == b"t":
+                return
+            time.sleep(0.02)
+        raise LocalError(f"{path} 未观察到预期的数据库锁状态")
+
+    with ThreadPoolExecutor(max_workers=1) as pool, subprocess.Popen(
+            args, cwd=root, env=environment(root), stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guard:
+        try:
+            guard.stdin.write(b"BEGIN; SELECT pg_backend_pid() FROM quote_guards WHERE entity_id='issuer' FOR UPDATE;\n")
+            guard.stdin.flush()
+            require(select.select([guard.stdout], [], [], 5)[0], "交易锁等待测试未取得专用锁")
+            pid = int(guard.stdout.readline())
+            pending = pool.submit(request, root, 5173, "platform.localhost:5173", path, data, customer)
+            wait_for(f"""SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='lpmm_app'
+             AND query LIKE '%LockQuoteGuard%' AND {pid}=ANY(pg_blocking_pids(pid)))""".encode())
+            worker.kill()
+            worker.wait(timeout=5)
+            wait_for(b"""SELECT NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+             AND classid=0 AND objid=7101072 AND granted) AND EXISTS(SELECT FROM market_heads WHERE active)""")
+        finally:
+            guard.communicate(b"ROLLBACK;\n", timeout=5)
+        status, _, body = pending.result()
+        require(status == 422 and json.loads(body).get("code") == "NO_QUOTE",
+                f"等待交易锁时失去发布租约，{path} 返回 HTTP {status}")
+        print(f"{path} 等待交易锁时失去任务租约，已拒绝并回滚", flush=True)
 
 
 def check_local(root):
@@ -116,8 +163,7 @@ def check_local(root):
             seen = quote(root, customer, live=True)
             # Abruptly drop our own worker, skipping CloseFeed. The persisted
             # book is still fresh. Its lost lease must block new quotes.
-            procs[0].kill()
-            procs[0].wait(timeout=5)
+            lose_lease_while_blocked(root, procs[0], customer, seen)
             original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
             require(original == order, "任务中断后查证失败")
             quote(root, customer, live=False)
@@ -141,8 +187,9 @@ def check_local(root):
             original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
             require(original == order, "整库重启后原单回执变化")
             quote(root, customer, live=False)
-            with svc.service(root, "worker"):
+            with svc.service(root, "worker") as publisher:
                 quote(root, customer, live=True)
+                lose_lease_while_blocked(root, publisher, customer)
         with svc.service(root, "ops"), svc.service(root, "web-ops"):
             require(ledger(root, ops, 5174) == after, "重启后账务变化")
         with svc.service(root, "worker") as worker:
@@ -210,9 +257,12 @@ def check_split(root, order, after):
             api += 10000
             site_port += 10000
             host = f"{role}.localhost:{site_port}"
-            args += [f"--{role}", f"127.0.0.1:{api}", f"--{role}-origin", f"https://{host}"]
+            args += [f"--{role}", f"127.0.0.1:{api}", f"--{role}-origin", f"https://{host}",
+                     f"--{role}-proxy", "127.0.0.1"]
             api_process = stack.enter_context(local.child(args, node, environment(node)))
             local.wait_for(root, [worker, api_process], api, host, health)
+            route = "/v1/session" if role == "platform" else "/ops/v1/session"
+            require(request(root, api, host, route)[0] == 403, "缺失代理归属信息仍允许访问")
             web = root / ("web-" + role)
             shutil.copytree(svc.WEB / "artifacts/sites" / role, web)
             for name in ("ca", "crt", "key"):
