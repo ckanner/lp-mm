@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page, type Request, test } from "@playwright/test";
 import type { Order, Quote, Receipt } from "../../packages/contracts/src/trading";
 import { button, forbidden, journey, press, response, select, signIn, text } from "./browser";
+import { pending, post, receipt } from "./customer";
 import { type Fixture, loadFixture } from "./fixture";
 
 const confirm = "确认买入 BTC";
@@ -25,52 +26,10 @@ async function quotation(page: Page, fixture: Fixture): Promise<Quote> {
   return result;
 }
 
-// An independent, authenticated request for explicit replay and bad-price
-// checks. Neither the session nor the CSRF material leaves the browser.
-async function post(page: Page, order: Order, status: number) {
-  const result = await page.evaluate(async (order) => {
-    const active = await fetch("/v1/session", {
-      mode: "same-origin",
-      redirect: "error",
-      cache: "no-store",
-    });
-    if (!active.ok) throw new Error("会话复核失败");
-    const { csrf } = await active.json();
-    const reply = await fetch("/v1/orders", {
-      method: "POST",
-      mode: "same-origin",
-      redirect: "error",
-      cache: "no-store",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-Account-ID": "client",
-        "X-CSRF-Token": csrf,
-      },
-      body: JSON.stringify(order),
-    });
-    return {
-      code: reply.status,
-      cache: reply.headers.get("cache-control"),
-      row: await reply.json(),
-    };
-  }, order);
-  expect(result.code).toBe(status);
-  expect(result.cache).toBe("no-store");
-  return result.row;
-}
-
 function request(page: Page) {
   return page.waitForRequest(
     (r) => new URL(r.url()).pathname === "/v1/orders" && r.method() === "POST",
   );
-}
-
-async function receipt(page: Page, row: Receipt) {
-  await expect(page.getByRole("heading", { name: "成交回执" })).toBeVisible();
-  for (const id of [row.orderId, row.fillId, row.clientOrderId, row.quoteId])
-    await expect(page.getByText(id, { exact: true })).toBeVisible();
-  await expect(button(page, confirm)).toHaveCount(0);
 }
 
 async function repeat(page: Page, quote: Quote, prior: Receipt) {
@@ -88,13 +47,6 @@ async function repeat(page: Page, quote: Quote, prior: Receipt) {
   await expect(button(page, confirm)).toBeDisabled();
   await expect(page.getByRole("textbox", { name: "本次买入数量" })).toHaveValue("");
   await expect(page.getByRole("region", { name: "上笔成交" })).toContainText(prior.orderId);
-}
-
-async function pending(page: Page, id: string | null) {
-  const stored = await page.evaluate(() =>
-    sessionStorage.getItem('lpmm:pending:["issuer","buyer","client"]'),
-  );
-  expect(stored).toBe(id);
 }
 
 test("客户连续成交与会话恢复", async ({ page }) => {

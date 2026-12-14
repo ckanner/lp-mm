@@ -13,6 +13,7 @@ def sample(order):
         rows.append(f"=== RUN   {test}")
         source = {
             "TestConnectedPairSetup": "connected_pair_setup_test.go",
+            "TestConnectedCustomerLimit": "connected_limit_test.go",
             "TestConnectedCustomer": "connected_customer_test.go",
             "TestConnectedDealer": "connected_dealer_test.go",
             "TestConnectedDesk": "connected_test.go",
@@ -21,6 +22,7 @@ def sample(order):
         }[test]
         roles = {
             "TestConnectedPairSetup": ["首配复核", "法币禁报"],
+            "TestConnectedCustomerLimit": ["客户限额拒绝与原号重试"],
             "TestConnectedCustomer": ["客户连续成交与会话恢复"],
             "TestConnectedDealer": ["代客改价", "客户回看", "改价审计", "客户隔离"],
             "TestConnectedDesk": ["客户交易", "客户只读", "运营操作", "内部只读", "交易员"],
@@ -41,7 +43,7 @@ class TestConnectedSummary(unittest.TestCase):
             self.assertEqual(report, {"scope": "SYNTHETIC_CONNECTED", "deskRoles": 5, "hedgeTrigger": 1,
                                       "investigation": 1, "fxReconciliation": 1, "dealerOrder": 1,
                                       "customerReview": 1, "priceAudit": 1, "partyIsolation": 1, "customerRecovery": 1,
-                                      "pairSetup": 1, "fiatClosed": 1, "releaseApproved": False})
+                                      "customerLimit": 1, "pairSetup": 1, "fiatClosed": 1, "releaseApproved": False})
             self.assertNotIn("private", json.dumps(report))
 
     def test_reject_partial_duplicate_skipped_or_failed(self):
@@ -59,14 +61,14 @@ class TestConnectedSummary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summary(damaged)
 
-    def test_extras_cannot_be_hidden_behind_fifteen_successes(self):
+    def test_extras_cannot_be_hidden_behind_sixteen_successes(self):
         valid = sample(list(EXPECTED))
         marker = "=== RUN   TestConnectedDealer\n"
         for state in ("skipped", "failed", "interrupted", "timedOut", "passed"):
             row = f"    connected_dealer_test.go:84: {state} · 代客改价 · 初始化 · 0 ms\n"
             for damaged in (row + valid, valid.replace(marker, marker + row),
                             valid.replace("\nPASS\n", f"\n{row}PASS\n")):
-                self.assertEqual(damaged.count("注销、清理与跨站检查"), 15)
+                self.assertEqual(damaged.count("注销、清理与跨站检查"), 16)
                 with self.assertRaises(ValueError):
                     summary(damaged)
         swapped = valid.replace("运营操作", "占位").replace("内部只读", "运营操作").replace("占位", "内部只读")
@@ -95,7 +97,7 @@ class TestConnectedSummary(unittest.TestCase):
 
     def test_must_prove_one_distinct_fx_journey(self):
         valid = sample(list(EXPECTED))
-        self.assertEqual(valid.count("passed · "), 15)
+        self.assertEqual(valid.count("passed · "), 16)
         self.assertEqual(valid.count("passed · 外汇对账 · "), 1)
         for damaged in (
             sample([test for test in EXPECTED if test != "TestConnectedFXRecon"]),
@@ -135,6 +137,23 @@ class TestConnectedSummary(unittest.TestCase):
             valid.replace("connected_customer_test.go", "connected_dealer_test.go"),
             re.sub(rf".*{role}.*\n", "", valid),
             valid.replace(role, "客户交易"),
+            valid.replace(f"{role} · 注销、清理与跨站检查", f"{role} · 初始化"),
+            valid.replace(f"passed · {role}", f"skipped · {role}"),
+            valid.replace(f"passed · {role}", f"failed · {role}"),
+        ):
+            with self.assertRaises(ValueError):
+                summary(damaged)
+
+    def test_limit_path_cannot_be_substituted_by_customer_recovery(self):
+        valid = sample(list(EXPECTED))
+        test = "TestConnectedCustomerLimit"
+        role = "客户限额拒绝与原号重试"
+        self.assertEqual(valid.count(f"passed · {role} · "), 1)
+        for damaged in (
+            sample([name for name in EXPECTED if name != test]), sample([*EXPECTED, test]),
+            valid.replace("connected_limit_test.go", "connected_customer_test.go"),
+            valid.replace("connected_customer_test.go", "connected_limit_test.go"),
+            re.sub(rf".*{role}.*\n", "", valid), valid.replace(role, "客户连续成交与会话恢复"),
             valid.replace(f"{role} · 注销、清理与跨站检查", f"{role} · 初始化"),
             valid.replace(f"passed · {role}", f"skipped · {role}"),
             valid.replace(f"passed · {role}", f"failed · {role}"),
