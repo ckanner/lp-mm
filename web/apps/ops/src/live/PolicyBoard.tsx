@@ -411,9 +411,14 @@ function ActivePairs({
             values={[
               ["客户 / 主体", `${row.party} / ${row.subject}`],
               ["策略版本", row.version],
-              ["有效报价", row.quoting ? "仍有余量" : "暂无可用余量"],
+              ["未到期报价", row.quoting ? "仍有余量" : "暂无可用余量"],
             ]}
           />
+          {row.blocked && row.quoting && (
+            <p className="ops-detail" data-warn="true">
+              报价虽有余量，当前配置受阻。请先核对体检结果，成交前系统会重新检查交易条件。
+            </p>
+          )}
           {row.bookInvalid && (
             <p className="ops-detail" data-warn="true">
               有场所的盘口数据异常。即使还有其他场所，新询价也可能被拒绝。

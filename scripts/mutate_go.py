@@ -340,7 +340,9 @@ def stable_settlement():
 def client_ledger():
     pg = "internal/adapters/postgres"
     detect(pg, "orders_gate.go", "if err == nil && n == 1 {", "if false {", "TestOrderUnitGate")
-    detect(pg, "registry.go", 'x.Role == "CLIENT" && x.Action == "DISABLE"', 'x.Role == "CLIENT" && x.Action == "CREATE"', "TestRegistryDirectoryWrites")
+    detect(pg, "registry.go", '(x.Role == "CLIENT" || x.Role == "TRADING") && x.Action == "DISABLE"', '(x.Role == "CLIENT" || x.Role == "TRADING") && x.Action == "CREATE"', "TestRegistryDirectoryWrites")
+    detect(pg, "registry.go", ' || x.Role == "TRADING"', '', "TestRegistryDirectoryWrites")
+    detect(pg, "registry.go", 'x.Role == "CLIENT" || x.Role == "TRADING"', 'x.Role == "CLIENT" || x.Role != ""', "TestRegistryDirectoryWrites")
     detect(pg, "registry.go", 'if x.Role == "CLIENT" {\n\t\t_, err := f.q.RegistryLedger', 'if false {\n\t\t_, err := f.q.RegistryLedger', "TestRegistryDirectoryWrites")
     detect("internal/app/checkup", "products.go", "if policy.MissingAccounts {", "if false {", "TestCheckupSettlement")
 

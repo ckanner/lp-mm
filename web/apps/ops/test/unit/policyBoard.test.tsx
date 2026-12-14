@@ -194,6 +194,8 @@ test("在用币对保留受阻前的有效报价，交易所和经纪商缺证�
   expect(screen.getByText("当前受阻")).toBeVisible();
   expect(screen.getByText("仍有余量")).toBeVisible();
   expect(screen.getByText("暂无可用余量")).toBeVisible();
+  expect(screen.getAllByText("未到期报价")).toHaveLength(2);
+  expect(screen.queryByText(/报价虽有余量/)).toBeNull();
   expect(screen.getByText("该腿无可用场所，币对敞口无法对冲")).toHaveAttribute("data-warn", "true");
   expect(screen.getAllByText(/敞口无法对冲/)).toHaveLength(1);
   const first = screen.getAllByRole("button", { name: "核对币对开关" })[0];
@@ -373,6 +375,7 @@ test("有健康场所仍显示另一来源盘口异常造成的阻断", async ()
   );
   await enter(access, "在用币对");
   expect(await screen.findByText("盘口异常，报价受阻")).toHaveAttribute("data-warn", "true");
+  expect(screen.getByText(/报价虽有余量/)).toHaveAttribute("data-warn", "true");
   expect(screen.getByText(/即使还有其他场所/)).toBeVisible();
   expect(screen.getByText(/至少一侧有可用深度/)).toHaveTextContent(
     "具体方向、数量和会话状态在询价时复核",

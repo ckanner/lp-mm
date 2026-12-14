@@ -274,6 +274,9 @@ WITH RECURSIVE fiat AS (
    4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='CLIENT'
       AND a.owner_key=o.party AND a.currency=ANY(string_to_array(o.symbol,'/')) AND a.registry_active
       AND (a.subaccount='UNALLOCATED' OR a.account_key=o.policy->>'ClientAccount'))
+   OR 2<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='TRADING'
+      AND a.owner_key=o.entity_id AND a.account_key=o.policy->>'TradingAccount'
+      AND a.registry_active AND a.currency=ANY(string_to_array(o.symbol,'/')))
    ELSE false END AS "MissingAccounts"
  FROM ops_resources o WHERE o.entity_id=$1 AND o.kind<>'POSITION'
 ), candidate_routes AS (

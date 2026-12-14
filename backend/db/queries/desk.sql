@@ -12,7 +12,10 @@ WITH current_product AS (
    WHERE NOT EXISTS(SELECT FROM risk_books rb WHERE rb.entity_id=i.entity_id AND to_jsonb(rb)->'ops_policy' IS NOT NULL)
    OR 4=(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=i.entity_id AND a.category='CLIENT'
       AND a.owner_key=i.institution_id AND a.currency=ANY(string_to_array(i.pair,'/')) AND to_jsonb(a)->>'registry_active'='true'
-      AND (a.subaccount='UNALLOCATED' OR a.account_key=latest.definition->>'ClientAccount')))
+      AND (a.subaccount='UNALLOCATED' OR a.account_key=latest.definition->>'ClientAccount'))
+   AND 2=(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=i.entity_id AND a.category='TRADING'
+      AND a.owner_key=i.entity_id AND a.account_key=latest.definition->>'TradingAccount'
+      AND to_jsonb(a)->>'registry_active'='true' AND a.currency=ANY(string_to_array(i.pair,'/'))))
  ORDER BY i.pair, i.revision DESC
 )
 SELECT c.pair,c.definition,COALESCE((

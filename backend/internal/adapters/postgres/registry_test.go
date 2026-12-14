@@ -107,6 +107,12 @@ func TestRegistryDirectoryWrites(t *testing.T) {
 	opFail(t, []sqlStep{first, edit, missing}, stop, "VERSION_CONFLICT")
 	opSuccess(t, []sqlStep{first, edit, empty, rowOf("CloseRegistryLedger", "actual"), audit}, stop)
 	opFail(t, []sqlStep{first, edit, empty, sqlError("CloseRegistryLedger", pgx.ErrNoRows)}, stop, "VERSION_CONFLICT")
+	manual.Dimensions = registry.Dimensions{Role: "TRADING", Owner: s.Entity, Subaccount: "main", Currency: "USD"}
+	retire := registryWrite(t, s, manual)
+	opSuccess(t, []sqlStep{first, edit, rowOf("CloseRegistryLedger", "trading"), audit}, retire)
+	opFail(t, []sqlStep{first, edit, sqlError("CloseRegistryLedger", pgx.ErrNoRows)}, retire, "VERSION_CONFLICT")
+	manual.Role = "FEE"
+	opSuccess(t, []sqlStep{edit, rowOf("CloseRegistryLedger", "expense"), audit}, registryWrite(t, s, manual))
 	client := func(s ops.Operator, party string) transactionCase {
 		return func(f *Facts) error {
 			a, e := f.OpenClientAccounts(t.Context(), s, party, []string{"USD"})
