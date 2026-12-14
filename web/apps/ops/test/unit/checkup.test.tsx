@@ -55,6 +55,10 @@ test("体检和向导要求同一法人的双全域和联合读权，重新解�
 
 test("Go 体检报告严格核对枚举和六位时点，拒绝缺失、重复键与超长字节", () => {
   const dto = checkup(sample);
+  expect(dto.candidates).toEqual(["EUR", "JPY"]);
+  expect(dto.simulatedCurrency).toBe("");
+  expect(checkup({ ...sample, simulatedCurrency: "JPY" }).simulatedCurrency).toBe("JPY");
+  expect(checkup({ ...sample, candidates: [] }).candidates).toEqual([]);
   expect(dto.items).toHaveLength(12);
   expect(dto.guides).toHaveLength(5);
   const raw = JSON.stringify(sample);
@@ -63,6 +67,16 @@ test("Go 体检报告严格核对枚举和六位时点，拒绝缺失、重复�
   expect(() => read(checkup, `${padded} `)).toThrow();
   expect(() => read(checkup, raw.replace('"red":', '"r\\u0065d":0,"red":'))).toThrow();
   for (const patch of [
+    { simulatedCurrency: undefined },
+    { simulatedCurrency: "EUR", candidates: [] },
+    { simulatedCurrency: "USD" },
+    { simulatedCurrency: "GBP", candidates: ["USD"] },
+    { candidates: ["EUR", "EUR"] },
+    { candidates: ["JPY", "EUR"] },
+    { candidates: ["BTC"] },
+    { candidates: ["eur"] },
+    { candidates: [""] },
+    { candidates: undefined },
     { red: "7" },
     { red: -1 },
     { yellow: 1.5 },

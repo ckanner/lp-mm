@@ -31,13 +31,45 @@ func fingerprint(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// InspectSettings supplies one current revision per fiat. Always derive the
+// choices and fingerprint from the real cut, including the disabled switch.
+// A preview changes only a private copy of that switch, never a product.
+func (in *Input) prepareFiats(out *Report) error {
+	out.Candidates = []string{}
+	target := -1
+	for i, f := range in.Fiats {
+		if _, err := amount.FiatScale(f.Currency); err != nil || f.Enabled || f.Revision <= 0 {
+			continue
+		}
+		out.Candidates = append(out.Candidates, f.Currency)
+		if f.Currency == in.SimulatedCurrency {
+			target = i
+		}
+	}
+	slices.Sort(out.Candidates)
+	if in.SimulatedCurrency == "" {
+		return nil
+	}
+	if target < 0 {
+		return ErrNotCandidate
+	}
+	out.SimulatedCurrency = in.SimulatedCurrency
+	out.Revision = fingerprint([]string{"preview", out.Revision, in.SimulatedCurrency})
+	in.Fiats = slices.Clone(in.Fiats)
+	in.Fiats[target].Enabled = true
+	return nil
+}
+
 func Evaluate(in Input) (Report, error) {
 	if !catalog.ValidSubject(in.Entity) || in.AsOf.UnixMicro() <= 0 || in.AsOf.Location() != time.UTC || in.AsOf.Nanosecond()%1000 != 0 {
 		return Report{}, ErrInvalid
 	}
-	c := inspection{in: in, venues: map[string]Venue{}, sources: map[market.Source]Source{}, limits: map[string]Limit{}, checked: map[string]bool{},
-		accounts: map[string]External{}, banks: map[string]bool{}, findings: map[string]bool{},
-		out: Report{Revision: in.revision(), SettingsRevision: in.SettingsRevision, AsOf: in.AsOf.Format("2006-01-02T15:04:05.000000Z"), Items: []Finding{}, Guides: guides()}}
+	report := Report{Revision: in.revision(), SettingsRevision: in.SettingsRevision, AsOf: in.AsOf.Format("2006-01-02T15:04:05.000000Z"), Items: []Finding{}, Guides: guides()}
+	if err := in.prepareFiats(&report); err != nil {
+		return Report{}, err
+	}
+	c := inspection{in: in, out: report, venues: map[string]Venue{}, sources: map[market.Source]Source{}, limits: map[string]Limit{}, checked: map[string]bool{},
+		accounts: map[string]External{}, banks: map[string]bool{}, findings: map[string]bool{}}
 	if !c.index() {
 		return Report{}, ErrInvalid
 	}

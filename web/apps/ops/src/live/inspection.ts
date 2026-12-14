@@ -74,6 +74,17 @@ function verify(page: Report) {
               : row.currency === "USDT"),
         );
     }
+    // A missing product for a simulated fiat points to the currency alone,
+    // never to an arbitrary customer, leg or a different switch.
+    if (row.code === "NO_ROUTE" && row.currency)
+      requireShape(
+        row.currency === page.simulatedCurrency &&
+          !row.party &&
+          !row.subject &&
+          !row.pair &&
+          !row.instrument &&
+          !row.venue,
+      );
     if (row.code === "BOOK_INVALID")
       requireShape(
         !!row.party &&
@@ -86,8 +97,9 @@ function verify(page: Report) {
     if (row.section === "recipients" || row.section === "parties") requireShape(!!row.party);
   }
 }
-export async function inspect(access: Access, signal: AbortSignal, after: string) {
+export async function inspect(access: Access, signal: AbortSignal, after: string, currency = "") {
   requireShape(checkupAccess(access));
+  requireShape(!currency || fiat.has(currency));
   let cursor = "",
     order = "",
     asOf = after;
@@ -97,17 +109,19 @@ export async function inspect(access: Access, signal: AbortSignal, after: string
   let redCount = 0;
   do {
     const query = new URLSearchParams({ limit: "50" });
+    if (currency) query.set("currency", currency);
     if (cursor) query.set("cursor", cursor);
     const result = await access.request("/checkup", { signal, query });
     signal.throwIfAborted();
     requireShape(result.status === 200);
     const page = read(checkup, result.body);
     verify(page);
-    requireShape(page.asOf >= asOf);
+    requireShape(page.simulatedCurrency === currency && page.asOf >= asOf);
     if (snapshot)
       requireShape(
         page.revision === snapshot.revision &&
           page.settingsRevision === snapshot.settingsRevision &&
+          page.candidates.join() === snapshot.candidates.join() &&
           page.red === snapshot.red &&
           page.yellow === snapshot.yellow,
       );

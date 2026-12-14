@@ -189,6 +189,14 @@ func TestOpsListener(t *testing.T) {
 	}
 	call("GET", "/ops/v1/traces?cursor="+token, "", 400)
 	call("GET", "/ops/v1/traces/O1?reference=other", "", 400)
+	call("GET", "/ops/v1/checkup?currency=EUR&section=RED&limit=8&cursor="+token, "", 200)
+	if in.Query != (ops.Query{Resource: "checkup", Currency: "EUR", Section: "RED", Limit: 8, Cursor: token}) || in.Command != nil {
+		t.Fatal("preview target lost", in)
+	}
+	call("GET", "/ops/v1/checkup", "", 200)
+	if in.Query != (ops.Query{Resource: "checkup"}) {
+		t.Fatal("preview changed current checkup", in)
+	}
 	const historyPath = "/ops/v1/rule-history?"
 	call("GET", historyPath+"operationId=action&actor=lead&resourceId=field", "", 200)
 	if in.Query != (ops.Query{Resource: "rule-history", ID: "action", Actor: "lead", ResourceID: "field"}) || in.Command != nil {
@@ -289,7 +297,7 @@ func TestOpsListener(t *testing.T) {
 			t.Fatalf("read without the current tab's proof returned %d", out.Code)
 		}
 	}
-	for _, bad := range []string{"catalogue", "catalogue?section=risk&section%21=users", "audit?operationId=.", "customer-users?party=a&party=b", "risk?actor=a", "risk?bad;%20=x", "cash-events?limit=0", "cash-events?limit=101", "cash-events?limit=01", "obligations/wrong.key", "risk?x=" + strings.Repeat("x", 1536)} {
+	for _, bad := range []string{"catalogue", "catalogue?section=risk&section%21=users", "audit?operationId=.", "customer-users?party=a&party=b", "checkup?currency=", "checkup?currency=EUR&currency=USD", "checkup?currency=EUR&entity=y", "risk?actor=a", "risk?bad;%20=x", "cash-events?limit=0", "cash-events?limit=101", "cash-events?limit=01", "obligations/wrong.key", "risk?x=" + strings.Repeat("x", 1536)} {
 		call("GET", "/ops/v1/"+bad, "", 400)
 	}
 	call("GET", "/ops/v1/risk", "", 401, "Cookie", "-")

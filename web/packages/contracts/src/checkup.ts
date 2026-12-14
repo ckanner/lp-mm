@@ -72,7 +72,10 @@ const guide = object({
   title: reason,
   steps: list(step),
 });
-export const checkup = object({
+const fiat = choice("AUD", "CAD", "CHF", "EUR", "GBP", "HKD", "JPY", "SGD", "USD");
+const report = object({
+  simulatedCurrency: blank(fiat),
+  candidates: list(fiat),
   revision,
   settingsRevision: blank(subject),
   asOf: updated,
@@ -83,5 +86,15 @@ export const checkup = object({
   nextCursor: text,
   guides: list(guide),
 });
+export function checkup(value: unknown) {
+  const result = report(value);
+  let prior = "";
+  for (const currency of result.candidates) {
+    requireShape(currency > prior);
+    prior = currency;
+  }
+  requireShape(!result.simulatedCurrency || result.candidates.includes(result.simulatedCurrency));
+  return result;
+}
 export type Report = ReturnType<typeof checkup>;
 export type Finding = ReturnType<typeof finding>;

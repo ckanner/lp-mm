@@ -8,6 +8,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/checkup"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 )
 
 // ReadCheckup must use a single database statement. A partially authorized
@@ -17,6 +18,9 @@ func (f *Facts) ReadCheckup(ctx context.Context, s ops.Operator, q ops.Query) (c
 		return checkup.Report{}, opForbidden()
 	}
 	if q.Resource != "checkup" || q.ID != "" || q.Section != "" && q.Section != "RED" && q.Section != "YELLOW" {
+		return checkup.Report{}, opInvalid()
+	}
+	if _, err := amount.FiatScale(q.Currency); q.Currency != "" && err != nil {
 		return checkup.Report{}, opInvalid()
 	}
 	c, size, e := pageFor(s, q)
@@ -35,7 +39,13 @@ func (f *Facts) ReadCheckup(ctx context.Context, s ops.Operator, q ops.Query) (c
 		return checkup.Report{}, ErrInvalid
 	}
 	cut.InvalidBooks = checkRouteBooks(cut.Profile.Routes, cut.RouteBooks, row.Captured)
-	report, e := checkup.Evaluate(checkup.Input{Snapshot: cut.Snapshot, AsOf: time.UnixMicro(row.Captured).UTC()})
+	report, e := checkup.Evaluate(checkup.Input{Snapshot: cut.Snapshot, AsOf: time.UnixMicro(row.Captured).UTC(), SimulatedCurrency: q.Currency})
+	if e == checkup.ErrNotCandidate {
+		if c.Last != "" {
+			return checkup.Report{}, opError("VERSION_CONFLICT")
+		}
+		return checkup.Report{}, opInvalid()
+	}
 	if e != nil {
 		return checkup.Report{}, ErrInvalid
 	}

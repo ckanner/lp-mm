@@ -1,4 +1,6 @@
 {
+  "simulatedCurrency": "",
+  "candidates": ["EUR", "JPY"],
   "revision": "88f42ae237c46f56654678b2b57d8cb36fd60daf0d46594010dbc00351817023",
   "settingsRevision": "12",
   "asOf": "2026-12-12T15:00:00.000001Z",

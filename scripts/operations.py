@@ -77,7 +77,7 @@ READ = {
     "BookJournal": ("查看凭证全部借贷分录与冲正关系", FINANCE + "JOURNAL_READ"),
     "BalancePage": ("账户余额、待结算和手续费，同一截点分页", FINANCE + "BALANCE_READ"),
     "ReconPage": ("对账批次分层、按币种或异常清单，未核实数单列", FINANCE + "RECON_READ"),
-    "CheckupReport": ("检查当前配置并定位缺项，不修改配置", BOARD + " + REGISTRY_READ + BENEFICIARY_READ + CHECKS_READ"),
+    "CheckupReport": ("检查现状或模拟开启一种已配置且关闭的法币。只定位缺项，不改变交易资格", BOARD + " + REGISTRY_READ + BENEFICIARY_READ + CHECKS_READ"),
     "ActivePairPage": ("按客户与主体查看在用币对和依赖", BOARD + " + REGISTRY_READ"),
     "VenuePage": ("场所账户与行情状态", BOARD + " + REGISTRY_READ"),
     "RulePage": ("查看全量参数、在用值和授权选项", BOARD),
@@ -134,6 +134,7 @@ ERRORS = {
     "422": "配置、证据或核销数量不符合约束", "429": "请求超过限制",
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
+FIAT_CODES = ["AUD", "CAD", "CHF", "EUR", "GBP", "HKD", "JPY", "SGD", "USD"]
 ENUMS = {
     "ReviewPage.source": ["LIVE", "RECEIPT"],
     "ReviewFill.comparison": ["NEW", "SAME", "DIFFERENT"],
@@ -313,6 +314,13 @@ def field_type(model, name, go):
         return {"type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 11184812}
     if go == "int" and model == "Download" and name == "rows":
         return {"type": "integer", "minimum": 0, "maximum": 2**31-1}
+    if model == "CheckupReport" and name == "simulatedCurrency":
+        require(go == "string", "invalid fiat preview target")
+        return {"type": "string", "enum": ["", *FIAT_CODES], "description": "现状为空串。预演必须与查询币种一致且在候选中。"}
+    if model == "CheckupReport" and name == "candidates":
+        require(go == "[]string", "invalid fiat preview list")
+        return {"type": "array", "items": {"type": "string", "enum": FIAT_CODES}, "uniqueItems": True,
+                "maxItems": len(FIAT_CODES), "description": "当前法人已配置且关闭的法币，按代码严格升序，允许为空。"}
     if go.startswith("[]"):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
@@ -776,6 +784,9 @@ def routes():
                 prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
                 if kind == "audit-log":
                     prop["description"] = "trading 仅接受普通订单编号，最长 64 位。可按原报价号、派生报价号或拒绝关联号查询。"
+            elif name == "currency" and kind == "checkup":
+                prop = {"type": "string", "enum": FIAT_CODES,
+                        "description": "省略时检查现状。预演仅接受一个候选值，续页必须同币种。换版后从首页重新核对。"}
             elif name == "section" and kind == "checkup":
                 prop = {"type": "string", "enum": ["RED", "YELLOW"]}
             elif name == "section" and kind == "rules":

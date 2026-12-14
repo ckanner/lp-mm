@@ -48,7 +48,7 @@ var consoleRoutes = []opsRoute{
 	{"POST", "/ops/v1/balances/export", "", "", "BalanceExport", "ExportReceipt"},
 	{"POST", "/ops/v1/reconciliations/:id/banks", "", "", "BankEntry", "Receipt"},
 	{"POST", "/ops/v1/reconciliations/:id/verifications", "", "", "Verification", "Receipt"},
-	{"GET", "/ops/v1/checkup", "checkup", "section limit cursor", "", "CheckupReport"},
+	{"GET", "/ops/v1/checkup", "checkup", "section currency limit cursor", "", "CheckupReport"},
 	{"GET", "/ops/v1/rules", "rules", "id section limit cursor", "", "RulePage"},
 	{"GET", "/ops/v1/active-pairs", "active-pairs", "id limit cursor", "", "ActivePairPage"},
 	{"GET", "/ops/v1/venue-status", "venue-status", "id limit cursor", "", "VenuePage"},

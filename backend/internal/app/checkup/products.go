@@ -18,7 +18,7 @@ func (c *inspection) products() {
 		k := productKey{p.Party, p.Pair}
 		policies[k] = append(policies[k], p)
 	}
-	active := false
+	active, target := false, false
 	for _, p := range c.in.Products {
 		if !p.Enabled {
 			continue
@@ -29,6 +29,9 @@ func (c *inspection) products() {
 			list = []Policy{{}}
 		}
 		base, quote, _ := strings.Cut(p.Pair, "/")
+		if quote == c.in.SimulatedCurrency && quote != p.Settlement && p.PermitAnchor {
+			target = true
+		}
 		at := Location{Party: p.Party, Pair: p.Pair, Section: "pairs"}
 		if p.Settlement == "" || base != p.Settlement && p.Spot != base+"/"+p.Settlement ||
 			base == p.Settlement && p.Spot != "" || !fxMatches(quote, p.Settlement, p.FX) {
@@ -43,6 +46,9 @@ func (c *inspection) products() {
 			at.Subject = policy.Subject
 			c.checkPolicy(at, p, policy)
 		}
+	}
+	if c.in.SimulatedCurrency != "" && !target {
+		c.add("NO_ROUTE", "该法币没有可检查的启用产品", Location{Section: "pairs", Currency: c.in.SimulatedCurrency})
 	}
 	if !active {
 		c.add("NO_ROUTE", "当前没有可检查的启用产品", Location{Section: "pairs"})
