@@ -43,7 +43,7 @@ PR #104 第一版的 [web](https://github.com/ckanner/lp-mm/actions/runs/4919329
 
 | 用例 | 首次失败 | 如何复核 |
 |---|---:|---|
-| [S10、S11](./S10-S11.md) | 2 | Chrome 报 `net::ERR_ABORTED`，WebKit 报 `cancelled`。按引擎精确核对传输错误。切换机构前确认信号仍在等待，切换后、切换币对前须为 `AbortError`。另验成功迟到回包确实被读完，乙的票据保持不变，订单请求仍为零 |
+| [S10、S11](./S10-S11.md) | 2 | Chrome 报 `net::ERR_ABORTED`，macOS WebKit 报 `cancelled`。按引擎和平台精确核对传输错误。切换机构前确认信号仍在等待，切换后、切换币对前须为 `AbortError`。另验成功迟到回包确实被读完，乙的票据保持不变，订单请求仍为零 |
 | [W06](../../web/test/e2e/fresh.spec.ts) | 2 | 在空白页附加无业务含义的合成标记，WebKit 拦截层两次均未读到，回环服务第二次已收到。改成由独立端口的测试服务判断当前模拟主体，验证第一条读取、撤权、客户信息清除和重新登录入口。首改误将查询参数当路径，目录请求返回 404。改为按路径匹配，保留全部业务断言，3 个 W06 用例连跑两轮 6/6 通过 |
 | [JRN-04](../../web/test/e2e/journalLinksLive.spec.ts) | 1 | 关联区按 End 触底并确认焦点仍在，反向导航回按钮。逐页按 Enter，核对全部 1,202 个编号和末页焦点 |
 | [两站只读入口](../../web/test/e2e/readonly.spec.ts) | 12 | 两站各 6 种宽度。由搜索框分别移至第一、第二条原生按钮，每步检查焦点，按 Enter 核对第二条详情及金额 |
@@ -51,6 +51,20 @@ PR #104 第一版的 [web](https://github.com/ckanner/lp-mm/actions/runs/4919329
 在只有两个输入框、一个按钮和一个可聚焦区的页面上复验，macOS WebKit 用 Shift+Tab 会越过按钮，Option+Shift+Tab 可回到该按钮。仅在这个平台与引擎组合下，用 [Option+Tab](https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac) 及反向组合导航到原生按钮，其余引擎仍按 Tab 或 Shift+Tab。[按键选择](../../web/test/e2e/buttonTab.ts)不替页面移动焦点。
 
 本机 Firefox 162.0 初次启动报 `Could not find profile folder.`，首例未进入业务流程，另外 290 例未运行。改用独立临时配置目录复现，保留首次错误。参照[上游 macOS 27 问题](https://github.com/microsoft/playwright/issues/42768)，本机没有修改系统隐私配置或访问用户的浏览器资料。Linux Firefox 的执行结果另列。
+
+### 回执中断用例的第二次失败
+
+修正首轮 17 项后，macOS 的 Chrome 291 项通过，WebKit 290 项通过、1 项失败，两次均无跳过或重试。[从深度页进入记录](../../web/test/e2e/orders.spec.ts)在首屏找不到“确认买入 BTC”。跟踪记录显示，导航约 405 毫秒后、选择“回执中断”前就只显示“获取报价”。9 个同源资源请求均成功。该例等待按钮 30 秒后超时，已保留这次失败的首屏快照和跟踪。
+
+[客户演示页](../../web/apps/platform/src/CustomerSample.tsx)曾在渲染期间创建初始报价，并把示例成交写入共享记录。React 放弃这一轮渲染后，下一轮读到记录非空，会按用户已经离开再进入处理。[定向单测](../../web/apps/platform/test/unit/review.test.tsx)在首屏提交前挂起并重建，复现了界面尚未显示就存在一笔订单、重绘后缺少确认按钮的问题。跟踪记录只证明当次页面状态，未记录 React 内部调度。
+
+现在等界面提交后再初始化，同次挂载只处理一次。核对未提交时记录为空、上笔金额 3,503.50 USDT、本次金额 3,504.50 USDT，切去档案再回来不恢复用过的报价。模拟下单仍先记成交再返回 `503`。[两处反例](../../scripts/probe_trade.py)分别恢复提前初始化、撤去重复执行保护，均触发该用例。原浏览器断言、超时和重试数保持不变。
+
+在两个独立构建目录按相对路径和 SHA-256 比对修复前后产物。平台与运营的正式版各 8 份文件、运营演示版 8 份全部相同。平台演示版 15 份中 8 份更新。新版本的单测为 95 个文件、833 项。WebKit 在新进程中逐次打开客户演示页，连续 12 次均能在回执中断后从记录页按原号查回。单项重跑不代替整套 291 项。
+
+### Ubuntu 首次验证
+
+[WebKit 首次运行](https://github.com/ckanner/lp-mm/actions/runs/49206519915/job/151376068270)通过 287 项，4 项失败。390 和 1280 两个宽度的切户用例都收到 `Load request cancelled`，与 macOS 返回的 `cancelled` 不同。现在按平台核对完整错误文本，仍分别要求切户时的 `AbortError`、旧报价被丢弃和当前机构报价正确。另两项是回执中断与报价到期，均在等待初始确认按钮时失败，与上一节复现的首屏状态一致。
 
 ### 怎样复跑
 

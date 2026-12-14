@@ -12,6 +12,10 @@ from threading import Event
 
 
 CASES = [
+    ('apps/platform/src/CustomerSample.tsx', 'useState<ReturnType<typeof sample>>()',
+     'useState(() => sample(single))', 'apps/platform/test/unit/review.test.tsx', '首屏被放弃时'),
+    ('apps/platform/src/CustomerSample.tsx', 'if (opened.current) return;',
+     '', 'apps/platform/test/unit/review.test.tsx', '首屏被放弃时'),
     ('apps/ops/src/live/ruleTargets.ts', 'row.kind === "PAIR_SETUP" && row.pair.endsWith(`/${target.currency}`)', 'row.kind === "PAIR_SETUP"', 'apps/ops/test/unit/pairSetup.test.tsx', '模拟缺少产品时跨页'),
     ('apps/ops/src/live/Checkup.tsx', 'guide.id === "FIAT" && step.section === "pairs"', 'false', 'apps/ops/test/unit/pairSetup.test.tsx', '法币向导首配仅列'),
     ('apps/ops/src/live/PolicyBoard.tsx', 'const installed = desk.pin?.id.startsWith("PAIR_SETUP-");', 'const installed = false;', 'apps/ops/test/unit/pairSetup.test.tsx', '创建后按客户币对重读'),

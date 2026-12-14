@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode, Suspense } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Review } from "../../src/Review";
 import { orders } from "../../src/sampleAccount";
@@ -12,6 +13,36 @@ afterEach(() => {
   sessionStorage.clear();
   orders.clear();
   window.history.replaceState(null, "", "/");
+});
+
+const wait = new Promise<never>(() => undefined);
+function Suspend(): never {
+  throw wait;
+}
+
+test("首屏被放弃时不登记历史成交，重新渲染仍有可确认的初始报价", async () => {
+  const { default: Customer } = await import("../../src/CustomerSample");
+  const { rerender } = render(
+    <Suspense fallback="等待样例">
+      <Customer single={false} />
+      <Suspend />
+    </Suspense>,
+  );
+  expect(screen.getByText("等待样例")).toBeVisible();
+  expect.soft(orders.size).toBe(0);
+  rerender(
+    <StrictMode>
+      <Customer single={false} />
+    </StrictMode>,
+  );
+  expect(await screen.findByRole("button", { name: "确认买入 BTC" })).toBeEnabled();
+  expect([...orders.keys()]).toEqual(["DEMO-HISTORY"]);
+  const previous = orders.get("DEMO-HISTORY");
+  if (!previous) throw new Error("缺少首次提交的样例成交");
+  const history = screen.getByRole("region", { name: "上笔成交" });
+  expect(history).toHaveTextContent(previous.orderId);
+  expect(history).toHaveTextContent("3,503.50 USDT");
+  present("3,504.50 USDT");
 });
 
 test("重进账户保留原始记录，不凭空新增一笔成交或恢复已用报价", async () => {

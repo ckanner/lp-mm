@@ -191,7 +191,7 @@ async function scenario(page: Page, delayed: boolean) {
         const failure = {
           chromium: "net::ERR_ABORTED",
           firefox: "NS_BINDING_ABORTED",
-          webkit: "cancelled",
+          webkit: process.platform === "linux" ? "Load request cancelled" : "cancelled",
         };
         await expect.poll(() => route.request().failure()?.errorText).toBe(failure[engine]);
         return;
