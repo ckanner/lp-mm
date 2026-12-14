@@ -1,6 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
+const engine = process.env.LPMM_E2E_BROWSER;
+if (engine !== undefined && engine !== "firefox" && engine !== "webkit") {
+  throw new Error("LPMM_E2E_BROWSER must be firefox or webkit, or unset for Chromium");
+}
+
 export default defineConfig({
+  ...(engine ? { projects: [{ name: engine, use: { browserName: engine } }] } : {}),
   testDir: "test/e2e",
   retries: 0,
   forbidOnly: true,
@@ -9,7 +15,7 @@ export default defineConfig({
   reporter: [["list"], ["json", { outputFile: "artifacts/browser/results.json" }]],
   use: {
     // The macOS headless shell can stall on frame callbacks. Use the matching full Chromium.
-    ...(process.platform === "darwin"
+    ...(!engine && process.platform === "darwin"
       ? { channel: process.env.LPMM_CHROME === "1" ? "chrome" : "chromium" }
       : {}),
     trace: "retain-on-failure",

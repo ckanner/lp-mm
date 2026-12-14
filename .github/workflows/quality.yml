@@ -184,6 +184,41 @@ jobs:
           path: web/artifacts/unit/trade-probes.json
           if-no-files-found: error
           retention-days: 14
+  web-engines:
+    name: web-${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    defaults:
+      run:
+        working-directory: web
+    env:
+      LPMM_E2E_BROWSER: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts pnpm@12.29.0
+      - run: pnpm install --frozen-lockfile --strict-peer-dependencies
+      - run: pnpm run build
+      - run: pnpm run build:demo
+      - run: python3 -B ../scripts/ci_chromium.py "$LPMM_E2E_BROWSER"
+      - run: pnpm run e2e --workers=1 --retries=0
+      - name: Check every browser case and publish only the verified counts
+        run: python3 -B ../scripts/ci_browser_results.py > "$RUNNER_TEMP/results.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-${{ matrix.engine }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results.json
+          if-no-files-found: error
+          retention-days: 14
   connected:
     runs-on: ubuntu-24.04
     timeout-minutes: 28
