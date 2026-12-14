@@ -11,6 +11,7 @@ ROUTER = SRC / "adapters/httpapi/ops_console.go"
 TARGET = ROOT / "contracts/operations.openapi.json"
 FIXTURES = ROOT / "web/test/fixtures/operations.json"
 MODELS = {
+    "setup.page": "RulePage", "setup.change": "RuleChange", "setup.receipt": "Receipt", "setup.history": "RuleHistory",
     **{f"record.{kind}": "RuleHistory" for kind in ("QUOTE_TEMPLATE", "SCHEDULE", "RATING", "LEGACY_UNAVAILABLE")},
     **{f"approved.{kind}": "RulePage" for kind in ("QUOTE_TEMPLATE", "SCHEDULE", "RATING")},
     "history.cash": "CashPage", "history.receipt": "Receipt",
@@ -80,8 +81,8 @@ READ = {
     "CheckupReport": ("检查现状或模拟开启一种已配置且关闭的法币。只定位缺项，不改变交易资格", BOARD + " + REGISTRY_READ + BENEFICIARY_READ + CHECKS_READ"),
     "ActivePairPage": ("按客户与主体查看在用币对和依赖", BOARD + " + REGISTRY_READ"),
     "VenuePage": ("场所账户与行情状态", BOARD + " + REGISTRY_READ"),
-    "RulePage": ("查看全量参数、在用值和授权选项", BOARD),
-    "RuleHistory": ("按原经办人、申请号和资源号查看一次已生效的配置，旧件无完整快照时不填明细", BOARD + " + AUDIT_READ"),
+    "RulePage": ("查看全量参数、在用值和授权选项", BOARD + "。首配需另有 REGISTRY_READ，缺少时列表和单查均隐藏首配项"),
+    "RuleHistory": ("按原经办人、申请号和资源号查看一次已生效的配置，旧件无完整快照时不填明细", BOARD + " + AUDIT_READ。首配需另有 REGISTRY_READ，缺少时返回 FORBIDDEN"),
     "DictionaryPage": ("查法人、场所、币种与收付通道", REGISTRY),
     "AccountPage": ("查授权范围内的账本账户", REGISTRY),
     "Account": ("按维度预览账本账户，不写库", REGISTRY + " + ACCOUNT_MANAGE"),
@@ -110,7 +111,7 @@ WRITE = {
     "BalanceExport": ("导出本次筛选的完整快照，首次响应携带文件，重查只返回回执", FINANCE + "BALANCE_READ + BALANCE_EXPORT"),
     "BankEntry": ("按批次截点补录或修正外部银行观测，不写账", FINANCE + "RECON_READ + RECON_BANK"),
     "Verification": ("录入一笔有独立证据的差异核实，不消除原差异", FINANCE + "RECON_READ + RECON_VERIFY"),
-    "RuleChange": ("按原值和版本变更授权参数", LEAD + " + RULE_MANAGE + resourceId"),
+    "RuleChange": ("按原值和版本变更授权参数，首配保持法币关闭", LEAD + " + RULE_MANAGE + resourceId。首配还需 REGISTRY_READ、法人与全部关联资源权限及独立核验"),
     "Halt": ("紧急停发新增对冲", LEAD + " + HALT"),
     "Resume": ("核验全部发送节点和独立证据后恢复", LEAD + " + RESUME_SENDING"),
     "Restore": ("核对止损和持仓版本后恢复风险带", LEAD + " + RESUME_RISK + resourceId"),
@@ -185,15 +186,27 @@ def ref(name):
 LINK_CURSOR = {"type": "string", "maxLength": 77, "pattern": r"^L\.[1-9][0-9]{0,9}\.[a-f0-9]{64}$"}
 
 
-PROFILE_KEY = r"^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$"
+PROFILE_KEY = r"^(?:SCHEDULE|RATING|QUOTE_TEMPLATE|PAIR_SETUP)-[0-9a-f]{24}$"
+SETUP_KEY = {"type": "string", "pattern": r"^PAIR_SETUP-[0-9a-f]{24}$"}
+OTHER_PROFILE = {"type": "string", "pattern": r"^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$"}
+SETUP_ALIAS = {"type": "string", "pattern": r"^(?!UNCONFIGURED$)" + ID[1:]}
 FINGERPRINT = {"type": "string", "pattern": r"^[0-9a-f]{64}$"}
+
+
+def projection(**properties):
+    """Additional constraints for selected fields of a complete schema."""
+    return {"required": list(properties), "properties": properties}
 
 
 def approved_models():
     """Map the Go tagged union explicitly. Never make the payload an open object."""
     raw = structures("app/policyboard/detail.go")
+    raw.update(structures("app/policyboard/setup.go"))
     expected = {
-        "RuleDetail": "fingerprint current options", "Selection": "multiplier value tiers",
+        "RuleDetail": "fingerprint current options", "Selection": "setup multiplier value tiers",
+        "SetupDetail": "currency fiatVersion spot fx fxOp quantityScale priceScale amountScale always sessions anchorAsset anchorRate depegLower depegUpper holdingLimit until subjects",
+        "SetupSubject": "subject pairBps globalBps manualBps longUsd shortUsd ttlMs settleWithinUs singleUse tiers routes",
+        "SetupRoute": "instrument venue account customerBps",
         "Tier": "through extraBps", "Schedule": "zone always sessions pauses maxLevels", "Window": "start end",
     }
     for name, fields in expected.items():
@@ -223,6 +236,39 @@ def approved_models():
     levels = ref("PolicyTier")
     windows = array(ref("PolicyWindow"))
 
+    instrument = {"type": "string", "pattern": r"^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$"}
+    account_name = {"type": "string", "pattern": TRADE_SUBJECT}
+    empty_text = {"const": ""}
+    maybe_pair = {"oneOf": [empty_text, instrument]}
+    basis = {"oneOf": [empty_text, {**decimal, "pattern": r"^(?![0-9]{5})" + decimal["pattern"][1:]}]}
+    digits = {"type": "integer", "minimum": 0, "maximum": 18}
+    duration = {"type": "string", "pattern": r"^[1-9][0-9]{0,17}$"}
+    setup_models = {
+        "SetupRoute": fields(instrument=instrument, venue={"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
+                             account=account_name, customerBps=basis),
+        "SetupSubject": fields(subject=account_name, pairBps=basis, globalBps=basis, manualBps=basis,
+                               longUsd=positive, shortUsd=positive, ttlMs=duration, settleWithinUs=duration,
+                               singleUse={"type": "boolean"}, tiers=array(levels, 1, 4), routes=array(ref("SetupRoute"), 0, 16)),
+        "SetupDetail": {
+            **fields(currency={"type": "string", "enum": FIAT_CODES},
+                     fiatVersion={"type": "string", "pattern": r"^(?:0|[1-9][0-9]{0,17})$"},
+                     spot=maybe_pair, fx=maybe_pair, fxOp={"type": "string", "enum": ["NONE", "MULTIPLY", "DIVIDE"]},
+                     quantityScale=digits, priceScale=digits, amountScale={"type": "integer", "minimum": 0, "maximum": 2},
+                     always={"type": "boolean"}, sessions=array(ref("PolicyWindow"), 0, 128),
+                     anchorAsset={"type": "string", "enum": ["BTC", "ETH", "USDT"]},
+                     anchorRate=positive, depegLower=positive, depegUpper=positive, holdingLimit=positive,
+                     until=instant, subjects=array(ref("SetupSubject"), 1, 8)),
+            "if": {"properties": {"always": {"const": True}}},
+            "then": {"properties": {"sessions": array(ref("PolicyWindow"), 0, 0), "fx": empty_text}},
+            "else": {"properties": {"sessions": array(ref("PolicyWindow"), 1, 128)}},
+            "description": "报价法币须与币对一致。JPY 金额零位，其他法币两位。USD 无兑换腿，EUR、GBP、AUD 除以对美元汇率，其余乘以美元对该币汇率。每个主体须覆盖完整路线，主体唯一且包含客户。主表、估值与客户策略取最早有效截止，不含该时点。法币仍关闭。",
+        },
+        "UnconfiguredPair": fields(value={"const": "UNCONFIGURED"}),
+        "ApprovedPair": fields(value=SETUP_ALIAS, setup=ref("SetupDetail")),
+        "PairSetupDetail": fields(fingerprint=FINGERPRINT, current=ref("UnconfiguredPair"),
+                                  options=array(ref("ApprovedPair"), 1, 16)),
+    }
+
     def history(kind, before, after):
         # History has *one* applied option and no editable alternatives.
         rev = {"type": "string", "pattern": r"^[1-9][0-9]{0,18}$"}
@@ -231,16 +277,20 @@ def approved_models():
         empty = {"const": ""}
         venue = kind == "SCHEDULE"
         policy = kind == "QUOTE_TEMPLATE"
+        setup = kind == "PAIR_SETUP"
         return fields(
             kind={"const": kind}, resourceId={"type": "string", "pattern": "^" + kind + r"-[0-9a-f]{24}$"},
-            party=empty if venue else account, subject=account if policy else empty, pair=pair if policy else empty,
+            party=empty if venue else account, subject=account if policy else empty, pair=pair if policy or setup else empty,
             venue=account if venue else empty, instrument=pair if venue else empty, account=account if venue else empty,
-            boardBefore=rev, boardAfter=rev, sourceBefore=empty if venue else rev, sourceAfter=empty if venue else rev,
+            boardBefore=rev, boardAfter=rev, sourceBefore={"const": "0"} if setup else empty if venue else rev,
+            sourceAfter={"const": "1"} if setup else empty if venue else rev,
             detailFingerprint=FINGERPRINT, current=ref(before), selected=ref(after),
         )
     return {
+        **setup_models,
         "AppliedRule": {
-            "oneOf": [history("QUOTE_TEMPLATE", "CurrentTemplate", "ApprovedTemplate"),
+            "oneOf": [history("PAIR_SETUP", "UnconfiguredPair", "ApprovedPair"),
+                      history("QUOTE_TEMPLATE", "CurrentTemplate", "ApprovedTemplate"),
                       history("RATING", "CurrentRating", "ApprovedRating"),
                       history("SCHEDULE", "PolicySchedule", "PolicySchedule")],
             "description": "本次总表和独立来源的相邻版本。场所时段只使用总版。只能返回当时的原值和实际选择。",
@@ -263,7 +313,7 @@ def approved_models():
         "RatingDetail": choice("CurrentRating", "ApprovedRating", 32),
         "ScheduleDetail": choice("PolicySchedule", "PolicySchedule", 128),
         "RuleDetail": {
-            "oneOf": [ref("TemplateDetail"), ref("RatingDetail"), ref("ScheduleDetail")],
+            "oneOf": [ref("TemplateDetail"), ref("RatingDetail"), ref("ScheduleDetail"), ref("PairSetupDetail")],
             "description": "仅按资源编号单查时提供。当前值和候选顺序逐一对应规则。数量严格递增，附加点差不递减且小于 10000 基点。营业和暂停窗口以 UTC 记录，各自按时间顺序、左闭右开且不重叠。全天营业时 sessions 为空，仍要核对暂停时段。",
         },
     }
@@ -301,7 +351,7 @@ def field_type(model, name, go):
         return ref("AppliedRule")
     if model == "RuleChange" and name == "detailFingerprint":
         require(go == "string", "invalid detail fingerprint")
-        return {**FINGERPRINT, "description": "模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。"}
+        return {**FINGERPRINT, "description": "法币首配、报价模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。"}
     if model == "Rule" and name == "detail":
         require(go == "RuleDetail", "invalid rule detail")
         return ref(go)
@@ -612,19 +662,40 @@ def schemas():
             result[model].update({
                 "if": {"properties": {"status": {"const": "RECORDED"}}},
                 "then": {"required": ["detail"]},
-                "else": {"not": {"required": ["detail"]}},
+                # PAIR_SETUP never existed before detailed snapshots.
+                "else": {"not": {"required": ["detail"]},
+                         "properties": {"audit": projection(resourceId=OTHER_PROFILE)}},
+                "dependentSchemas": {"detail": {"oneOf": [
+                    projection(audit=projection(resourceId=SETUP_KEY, section={"const": "pairs"},
+                                                kind={"const": "RULE_MANAGE"}, currency={"const": "模板"},
+                                                oldValue={"const": "UNCONFIGURED"}, newValue=SETUP_ALIAS),
+                               detail=projection(kind={"const": "PAIR_SETUP"})),
+                    *(projection(audit=projection(resourceId={"type": "string", "pattern": "^" + k + r"-[0-9a-f]{24}$"}),
+                                 detail=projection(kind={"const": k})) for k in ("RATING", "QUOTE_TEMPLATE", "SCHEDULE")),
+                ]}},
             })
         if model == "RuleChange":
             result[model].update({
                 "if": {"properties": {"resourceId": {"type": "string", "pattern": PROFILE_KEY}}},
                 "then": {"required": ["detailFingerprint"]},
                 "else": {"not": {"required": ["detailFingerprint"]}},
+                "dependentSchemas": {"detailFingerprint": {"oneOf": [
+                    projection(resourceId=OTHER_PROFILE),
+                    projection(resourceId=SETUP_KEY, oldValue={"const": "UNCONFIGURED"}, value=SETUP_ALIAS),
+                ]}},
             })
         if model == "Rule":
+            result[model].update({
+                "if": {"properties": {"kind": {"const": "PAIR_SETUP"}}},
+                "then": projection(resourceId=SETUP_KEY, value={"const": "UNCONFIGURED"}, section={"const": "pairs"},
+                                   options={"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": True, "items": SETUP_ALIAS}),
+                "else": {"properties": {"resourceId": {"type": "string", "pattern": r"^(?!PAIR_SETUP-).*$"}}},
+            })
             result[model]["dependentSchemas"] = {
                 "detail": {"oneOf": [
                     {"required": ["kind", "detail"], "properties": {"kind": {"const": k}, "detail": ref(v)}}
-                    for k, v in (("RATING", "RatingDetail"), ("QUOTE_TEMPLATE", "TemplateDetail"), ("SCHEDULE", "ScheduleDetail"))
+                    for k, v in (("RATING", "RatingDetail"), ("QUOTE_TEMPLATE", "TemplateDetail"), ("SCHEDULE", "ScheduleDetail"),
+                                 ("PAIR_SETUP", "PairSetupDetail"))
                 ]},
             }
         if model == "TracePage":
@@ -911,7 +982,7 @@ def main():
     examples.update({"history." + name: body for name, body in history.items()})
     for prefix, fixture in (("literal", "recon-literal"), ("movement", "movements"), ("outbound", "payment-registry"),
                             ("batch", "reconciliation-pages"), ("approved", "rule-details"),
-                            ("record", "rule-history")):
+                            ("record", "rule-history"), ("setup", "pair-setup")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
         examples.update({prefix + "." + k: v for k, v in data.items()})
     examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])

@@ -1,0 +1,312 @@
+{
+  "change": {
+    "operationId": "reviewed-PAIR_SETUP",
+    "resourceId": "PAIR_SETUP-007dc45d2451deedc8dc32c3",
+    "expectedVersion": "1",
+    "oldValue": "UNCONFIGURED",
+    "value": "local-set",
+    "reason": "reviewed approved terms",
+    "detailFingerprint": "544d9294f222d29f8cba8e0238089df41b1cd170c83808247ddf66ce2ffb2917"
+  },
+  "history": {
+    "audit": {
+      "section": "pairs",
+      "operationId": "reviewed-PAIR_SETUP",
+      "resourceId": "PAIR_SETUP-007dc45d2451deedc8dc32c3",
+      "kind": "RULE_MANAGE",
+      "oldValue": "UNCONFIGURED",
+      "newValue": "local-set",
+      "currency": "模板",
+      "version": "2",
+      "actor": "installer",
+      "effectiveAt": "2026-12-13T22:43:55.139Z",
+      "reason": "reviewed approved terms"
+    },
+    "status": "RECORDED",
+    "detail": {
+      "kind": "PAIR_SETUP",
+      "resourceId": "PAIR_SETUP-007dc45d2451deedc8dc32c3",
+      "party": "client",
+      "subject": "",
+      "pair": "BTC/EUR",
+      "venue": "",
+      "instrument": "",
+      "account": "",
+      "boardBefore": "1",
+      "boardAfter": "2",
+      "sourceBefore": "0",
+      "sourceAfter": "1",
+      "detailFingerprint": "544d9294f222d29f8cba8e0238089df41b1cd170c83808247ddf66ce2ffb2917",
+      "current": {
+        "value": "UNCONFIGURED"
+      },
+      "selected": {
+        "setup": {
+          "currency": "EUR",
+          "fiatVersion": "1",
+          "spot": "BTC/USDT",
+          "fx": "EUR/USD",
+          "fxOp": "DIVIDE",
+          "quantityScale": 8,
+          "priceScale": 2,
+          "amountScale": 2,
+          "always": false,
+          "sessions": [
+            {
+              "start": "2026-12-13T22:43:54.153472Z",
+              "end": "2026-12-13T23:43:54.153472Z"
+            }
+          ],
+          "anchorAsset": "USDT",
+          "anchorRate": "1",
+          "depegLower": "0.99",
+          "depegUpper": "1.01",
+          "holdingLimit": "300000",
+          "until": "2026-12-13T23:43:53.994243Z",
+          "subjects": [
+            {
+              "subject": "client",
+              "pairBps": "11",
+              "globalBps": "12",
+              "manualBps": "30",
+              "longUsd": "200000",
+              "shortUsd": "200000",
+              "ttlMs": "30000",
+              "settleWithinUs": "86400000000",
+              "singleUse": false,
+              "tiers": [
+                {
+                  "through": "0.05",
+                  "extraBps": "0"
+                },
+                {
+                  "through": "0.1",
+                  "extraBps": "0"
+                },
+                {
+                  "through": "0.2",
+                  "extraBps": "0"
+                }
+              ],
+              "routes": [
+                {
+                  "instrument": "BTC/USDT",
+                  "venue": "binance-fixture",
+                  "account": "loopback:legs:desk",
+                  "customerBps": "10"
+                },
+                {
+                  "instrument": "EUR/USD",
+                  "venue": "fx-EUR",
+                  "account": "paper-fx-EUR",
+                  "customerBps": ""
+                }
+              ]
+            },
+            {
+              "subject": "dealer",
+              "pairBps": "14",
+              "globalBps": "12",
+              "manualBps": "30",
+              "longUsd": "200000",
+              "shortUsd": "200000",
+              "ttlMs": "30000",
+              "settleWithinUs": "86400000000",
+              "singleUse": true,
+              "tiers": [
+                {
+                  "through": "0.05",
+                  "extraBps": "0"
+                },
+                {
+                  "through": "0.1",
+                  "extraBps": "0"
+                },
+                {
+                  "through": "0.2",
+                  "extraBps": "0"
+                }
+              ],
+              "routes": [
+                {
+                  "instrument": "BTC/USDT",
+                  "venue": "binance-fixture",
+                  "account": "loopback:legs:desk",
+                  "customerBps": ""
+                },
+                {
+                  "instrument": "EUR/USD",
+                  "venue": "fx-EUR",
+                  "account": "paper-fx-EUR",
+                  "customerBps": ""
+                }
+              ]
+            }
+          ]
+        },
+        "value": "local-set"
+      }
+    }
+  },
+  "page": {
+    "revision": "258658ab17b4384e71a9ddbe1af087f027147ec190d3d6567b2a609cdb2b0daa",
+    "asOf": "2026-12-13T22:43:55.108858Z",
+    "items": [
+      {
+        "detail": {
+          "fingerprint": "544d9294f222d29f8cba8e0238089df41b1cd170c83808247ddf66ce2ffb2917",
+          "current": {
+            "value": "UNCONFIGURED"
+          },
+          "options": [
+            {
+              "setup": {
+                "currency": "EUR",
+                "fiatVersion": "1",
+                "spot": "BTC/USDT",
+                "fx": "EUR/USD",
+                "fxOp": "DIVIDE",
+                "quantityScale": 8,
+                "priceScale": 2,
+                "amountScale": 2,
+                "always": false,
+                "sessions": [
+                  {
+                    "start": "2026-12-13T22:43:54.153472Z",
+                    "end": "2026-12-13T23:43:54.153472Z"
+                  }
+                ],
+                "anchorAsset": "USDT",
+                "anchorRate": "1",
+                "depegLower": "0.99",
+                "depegUpper": "1.01",
+                "holdingLimit": "300000",
+                "until": "2026-12-13T23:43:53.994243Z",
+                "subjects": [
+                  {
+                    "subject": "client",
+                    "pairBps": "11",
+                    "globalBps": "12",
+                    "manualBps": "30",
+                    "longUsd": "200000",
+                    "shortUsd": "200000",
+                    "ttlMs": "30000",
+                    "settleWithinUs": "86400000000",
+                    "singleUse": false,
+                    "tiers": [
+                      {
+                        "through": "0.05",
+                        "extraBps": "0"
+                      },
+                      {
+                        "through": "0.1",
+                        "extraBps": "0"
+                      },
+                      {
+                        "through": "0.2",
+                        "extraBps": "0"
+                      }
+                    ],
+                    "routes": [
+                      {
+                        "instrument": "BTC/USDT",
+                        "venue": "binance-fixture",
+                        "account": "loopback:legs:desk",
+                        "customerBps": "10"
+                      },
+                      {
+                        "instrument": "EUR/USD",
+                        "venue": "fx-EUR",
+                        "account": "paper-fx-EUR",
+                        "customerBps": ""
+                      }
+                    ]
+                  },
+                  {
+                    "subject": "dealer",
+                    "pairBps": "14",
+                    "globalBps": "12",
+                    "manualBps": "30",
+                    "longUsd": "200000",
+                    "shortUsd": "200000",
+                    "ttlMs": "30000",
+                    "settleWithinUs": "86400000000",
+                    "singleUse": true,
+                    "tiers": [
+                      {
+                        "through": "0.05",
+                        "extraBps": "0"
+                      },
+                      {
+                        "through": "0.1",
+                        "extraBps": "0"
+                      },
+                      {
+                        "through": "0.2",
+                        "extraBps": "0"
+                      }
+                    ],
+                    "routes": [
+                      {
+                        "instrument": "BTC/USDT",
+                        "venue": "binance-fixture",
+                        "account": "loopback:legs:desk",
+                        "customerBps": ""
+                      },
+                      {
+                        "instrument": "EUR/USD",
+                        "venue": "fx-EUR",
+                        "account": "paper-fx-EUR",
+                        "customerBps": ""
+                      }
+                    ]
+                  }
+                ]
+              },
+              "value": "local-set"
+            }
+          ]
+        },
+        "resourceId": "PAIR_SETUP-007dc45d2451deedc8dc32c3",
+        "section": "pairs",
+        "kind": "PAIR_SETUP",
+        "name": "法币币对首配",
+        "value": "UNCONFIGURED",
+        "unit": "模板",
+        "source": "ops_policy_versions",
+        "description": "将建立客户币对和全部主体策略，法人法币开关仍关闭。开通须另行授权。",
+        "version": "1",
+        "actor": "",
+        "updatedAt": "",
+        "sensitive": true,
+        "editable": true,
+        "options": ["local-set"],
+        "party": "client",
+        "subject": "",
+        "pair": "BTC/EUR",
+        "venue": "",
+        "instrument": "",
+        "account": ""
+      }
+    ],
+    "nextCursor": ""
+  },
+  "receipt": {
+    "operationId": "reviewed-PAIR_SETUP",
+    "revision": "1",
+    "status": "APPLIED",
+    "audit": {
+      "section": "pairs",
+      "operationId": "reviewed-PAIR_SETUP",
+      "resourceId": "PAIR_SETUP-007dc45d2451deedc8dc32c3",
+      "kind": "RULE_MANAGE",
+      "oldValue": "UNCONFIGURED",
+      "newValue": "local-set",
+      "currency": "模板",
+      "version": "2",
+      "actor": "installer",
+      "effectiveAt": "2026-12-13T22:43:55.139Z",
+      "reason": "reviewed approved terms"
+    }
+  }
+}

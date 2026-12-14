@@ -30,7 +30,14 @@ import {
   verifyDisclosure,
   verifyMovement,
 } from "./movementWrites";
-import { lead, type PolicyCommand, preparePolicy, rulePermission, verifyPolicy } from "./policy";
+import {
+  lead,
+  type PolicyCommand,
+  preparePolicy,
+  rulePermission,
+  setupAccess,
+  verifyPolicy,
+} from "./policy";
 import { type RecipientCommand, recipientDispatch, verifyRecipient } from "./recipient";
 import { type ReconAction, reconAction, verifyRecon } from "./reconWrites";
 import {
@@ -192,6 +199,7 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
         body: JSON.stringify(wire.userChange(payload)),
       };
     case "change":
+      wire.requireShape(!command.input.resourceId.startsWith("PAIR_SETUP-"));
       wire.requireShape(!/^(?:RATING|QUOTE_TEMPLATE|SCHEDULE)-/.test(command.input.resourceId));
       return {
         page: command.section,
@@ -525,11 +533,11 @@ export function canInspect(access: Access, pointer: Pointer) {
       return true;
   }
 }
-// A component can remount while a correction or allocation is outstanding. Keep the
+// A correction, allocation or first setup may outlive the original form. Keep the
 // expected original in memory for this access only. The stored lookup
 // pointer remains just the operation ID and page. Never replay the POST.
 type ExpectedPosting = Pointer & {
-  command: Extract<Command, { kind: "reverse" | "correct" | "allocate" }>;
+  command: Extract<Command, { kind: "reverse" | "correct" | "allocate" | "rule" }>;
 };
 const expectations = new WeakMap<Access, ExpectedPosting>();
 
@@ -604,6 +612,10 @@ export function transactions(
         }
         if (pointer.page === "rules") {
           const { kind, resourceId } = receipt.audit;
+          if (resourceId.startsWith("PAIR_SETUP-")) {
+            wire.requireShape(setupAccess(access));
+            result.message = `已核实首配回执。配置版本 ${receipt.audit.version}，首配时法人法币仍关闭。开通须另行授权。`;
+          }
           result.pin = { id: resourceId, version: receipt.audit.version };
           wire.requireShape(
             lead(access, kind) &&
@@ -702,8 +714,10 @@ export function transactions(
             !managed(access).some((row) => row.id === command.input.party)))
       )
         throw new Error("缺少操作授权");
+      const posting =
+        command.kind === "reverse" || command.kind === "correct" || command.kind === "allocate";
       const snapshot =
-        command.kind === "reverse" || command.kind === "correct" || command.kind === "allocate"
+        posting || (command.kind === "rule" && command.row.kind === "PAIR_SETUP")
           ? structuredClone(command)
           : undefined;
       record.reserve(operationId, page);

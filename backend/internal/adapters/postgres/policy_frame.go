@@ -36,6 +36,7 @@ type boardStop struct {
 	Stopped           bool
 }
 type boardOriginal struct {
+	setup           *setupGroup
 	MissingAccounts bool
 	calendar        *board.Source
 	opResource
@@ -53,6 +54,9 @@ type boardQuote struct {
 	Policy, Product, Fiat, Revision int64
 }
 type boardFrame struct {
+	Banks                []setupBank
+	Candidates           []setupCandidate
+	setupUntil           int64
 	invalidBooks         checkup.BookFailures
 	RouteBooks           []json.RawMessage
 	RuleStamps           map[string]boardItemStamp
@@ -72,7 +76,7 @@ type boardFrame struct {
 	at                   int64
 }
 
-func (f *Facts) lockBoardFrame(ctx context.Context, entity string) (boardFrame, error) {
+func (f *Facts) lockBoardFrame(ctx context.Context, entity, setup string) (boardFrame, error) {
 	// Match the trigger order of publishing and the client close path.
 	if _, err := f.q.LockBoardQuote(ctx, entity); err != nil {
 		return boardFrame{}, err
@@ -80,19 +84,28 @@ func (f *Facts) lockBoardFrame(ctx context.Context, entity string) (boardFrame, 
 	if _, err := f.q.LockPolicyRegistry(ctx, entity); err != nil {
 		return boardFrame{}, err
 	}
+	resource := ""
+	if setup != "" {
+		resource = "setup"
+		if setup != "import" {
+			if err := f.q.LockSetupBudgets(ctx, db.LockSetupBudgetsParams{Entity: entity, Resource: setup}); err != nil {
+				return boardFrame{}, err
+			}
+		}
+	}
 	if err := f.q.FreezeBoardLimits(ctx, entity); err != nil {
 		return boardFrame{}, err
 	}
 	if err := f.lockBook(ctx, entity); err != nil {
 		return boardFrame{}, err
 	}
-	return f.readBoardFrame(ctx, entity, "")
+	return f.readBoardFrame(ctx, entity, resource)
 }
 
 // Neither history query runs while holding the risk and account locks.
 func (f *Facts) readBoardFrame(ctx context.Context, entity, resource string) (boardFrame, error) {
 	row, e := f.q.PolicyBoardFrame(ctx, db.PolicyBoardFrameParams{
-		Entity: entity, VenueActivity: resource == "venue-status",
+		Entity: entity, PairSetups: resource == "setup" || resource == "rules", VenueActivity: resource == "venue-status",
 		RuleStamps: resource == "rules", PairDepth: resource == "active-pairs",
 	})
 	if e != nil {

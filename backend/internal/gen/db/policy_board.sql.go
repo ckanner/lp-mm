@@ -165,6 +165,32 @@ func (q *Queries) LockResumeFacts(ctx context.Context, entity string) error {
 	return err
 }
 
+const lockSetupBudgets = `-- name: LockSetupBudgets :exec
+SELECT h.revision FROM budget_heads h
+WHERE h.entity_id=$1 AND EXISTS (
+ SELECT FROM risk_books b JOIN ops_policy_versions p ON p.entity_id=b.entity_id
+  AND p.imported AND p.proof=b.ops_policy->>'Proof'
+ CROSS JOIN LATERAL jsonb_array_elements(p.profile->'PairSetups') x(v)
+ WHERE b.entity_id=h.entity_id AND h.institution_id=x.v->>'Party'
+  AND h.asset IN ('',split_part(x.v->>'Pair','/',1))
+  AND $2::text='PAIR_SETUP-'||left(encode(sha256(convert_to(
+   concat_ws('|',h.entity_id,'PAIR_SETUP',h.institution_id,'',x.v->>'Pair'),'UTF8')),'hex'),24)
+)
+ORDER BY h.institution_id,h.asset<>'' FOR UPDATE OF h
+`
+
+type LockSetupBudgetsParams struct {
+	Entity   string
+	Resource string
+}
+
+// Quote and registry guards are already held. Lock the customer's root
+// before its direction and the entity's global limit, as in the order gate.
+func (q *Queries) LockSetupBudgets(ctx context.Context, arg LockSetupBudgetsParams) error {
+	_, err := q.db.Exec(ctx, lockSetupBudgets, arg.Entity, arg.Resource)
+	return err
+}
+
 const policyBoardFrame = `-- name: PolicyBoardFrame :one
 WITH RECURSIVE fiat AS (
  SELECT DISTINCT ON(currency) currency,revision,enabled FROM fiat_versions
@@ -173,7 +199,7 @@ WITH RECURSIVE fiat AS (
  SELECT e.id,e.provider,e.account_alias,e.kind,e.revision,e.active AND c.active AS enabled,
  -- Public quotes are retained per provider and pair, never per account.
  -- Only report a complete retained book inside this registration's lifetime.
- CASE WHEN $4::boolean THEN (
+ CASE WHEN $5::boolean THEN (
    SELECT max(m.captured_us) FROM market_heads m JOIN market_books b USING(venue,pair,generation,sequence_no)
    WHERE m.venue=e.provider AND m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint
     AND (e.disabled_at IS NULL OR m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint)
@@ -182,7 +208,7 @@ WITH RECURSIVE fiat AS (
  -- A server-accepted machine response is historical evidence of communication,
  -- not a promise of current availability. Never advance it on a manual review,
  -- unresolved FIX gap, resend duplicate, rejection or order conflict.
- CASE WHEN $4::boolean THEN (
+ CASE WHEN $5::boolean THEN (
    SELECT (extract(epoch FROM max(a.observed))*1000000)::bigint FROM (
     SELECT r.received_at AS observed
     FROM venue_orders o JOIN hedge_reports r ON (r.entity_id,r.order_id)=(o.entity_id,o.id)
@@ -212,15 +238,46 @@ WITH RECURSIVE fiat AS (
   WHERE b.entity_id=e.entity_id AND b.external_id=e.id AND a.registry_active) AS bindings
  FROM registry_externals e LEFT JOIN registry_codes c ON c.entity_id=e.entity_id AND c.kind='VENUE' AND c.code=e.provider
  WHERE e.entity_id=$1 AND e.kind<>'BANK'
+), setup_banks AS (
+ SELECT b.external_id AS id,b.account_key AS key,b.currency
+ FROM registry_bindings b JOIN registry_externals e ON e.id=b.external_id AND e.entity_id=b.entity_id
+ JOIN registry_codes c ON c.entity_id=b.entity_id AND c.kind='CHANNEL' AND c.channel_type='BANK' AND c.code=e.provider
+ JOIN registry_codes v ON v.entity_id=b.entity_id AND v.kind='CURRENCY' AND v.code=b.currency
+ JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(b.entity_id,b.account_key,b.currency)
+ WHERE b.entity_id=$1 AND e.kind='BANK' AND b.role='BANK' AND a.category='BANK'
+  AND c.active AND v.active AND e.active AND a.registry_active
+), setup_candidates AS (
+ -- Pin the exact imported authority. A later edit of another rule can
+ -- refresh BankCurrencies but must never approve an additional binding.
+ SELECT x.n,x.v AS template,p.profile->'BankCurrencies' @> jsonb_build_array(x.v->>'Currency') AS approved,
+   NOT EXISTS (
+    SELECT FROM jsonb_array_elements(x.v->'Policies') y(pol)
+    CROSS JOIN LATERAL unnest(string_to_array(x.v->>'Pair','/')) u(ccy)
+    WHERE NOT EXISTS(SELECT FROM registry_codes c WHERE c.entity_id=b.entity_id
+      AND c.kind='CURRENCY' AND c.code=u.ccy AND c.active)
+    OR 3<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=b.entity_id
+      AND a.registry_active AND a.currency=u.ccy AND (
+        a.category='CLIENT' AND a.owner_key=x.v->>'Party'
+         AND (a.subaccount='UNALLOCATED' OR a.account_key=y.pol#>>'{Policy,ClientAccount}')
+        OR a.category='TRADING' AND a.owner_key=b.entity_id AND a.account_key=y.pol#>>'{Policy,TradingAccount}'))
+   ) AS accounts
+ FROM risk_books b JOIN ops_policy_versions p ON p.entity_id=b.entity_id AND p.imported
+   AND p.proof=b.ops_policy->>'Proof' AND p.changed_us::text=b.ops_policy->>'ImportedUS'
+ CROSS JOIN LATERAL jsonb_array_elements(p.profile->'PairSetups') WITH ORDINALITY x(v,n)
+ WHERE $2::boolean AND b.entity_id=$1
+   AND NOT EXISTS (SELECT FROM instrument_versions i WHERE i.entity_id=b.entity_id
+     AND i.institution_id=x.v->>'Party' AND i.pair=x.v->>'Pair')
+   AND NOT EXISTS (SELECT FROM trading_policies t WHERE t.entity_id=b.entity_id
+     AND t.institution_id=x.v->>'Party' AND t.pair=x.v->>'Pair')
 ), resource_rows AS (
- SELECT o.entity_id, o.party, o.subject, o.section, o.kind, o.symbol, o.version, o.raw, o.unit, o.mode, o.used, o.policy, o.enabled, o.resource_id, o.choices, o.route, o.account,CASE WHEN $3::boolean AND o.kind='PAIR_BPS' THEN
+ SELECT o.entity_id, o.party, o.subject, o.section, o.kind, o.symbol, o.version, o.raw, o.unit, o.mode, o.used, o.policy, o.enabled, o.resource_id, o.choices, o.route, o.account,CASE WHEN $4::boolean AND o.kind='PAIR_BPS' THEN
    4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='CLIENT'
       AND a.owner_key=o.party AND a.currency=ANY(string_to_array(o.symbol,'/')) AND a.registry_active
       AND (a.subaccount='UNALLOCATED' OR a.account_key=o.policy->>'ClientAccount'))
    ELSE false END AS "MissingAccounts"
  FROM ops_resources o WHERE o.entity_id=$1 AND o.kind<>'POSITION'
 ), candidate_routes AS (
- SELECT DISTINCT route FROM resource_rows WHERE kind='VENUE_ENABLED' AND enabled AND $3::boolean
+ SELECT DISTINCT route FROM resource_rows WHERE kind='VENUE_ENABLED' AND enabled AND $4::boolean
 ), pair_settings AS (
  -- Check the feed before applying the account schedule, as readBooks does.
  -- A malformed live feed can abort all quotes. Over-limit or empty feed
@@ -267,7 +324,7 @@ WITH RECURSIVE fiat AS (
  ) AS route_books
  FROM ops_check_settings v
  JOIN ops_policy_versions p ON p.entity_id=v.entity_id AND p.revision=v.revision::bigint
- WHERE v.entity_id=$1::text AND $3::boolean
+ WHERE v.entity_id=$1::text AND $4::boolean
 ), rule_series(family,party,subject,symbol,revision,actor,at_us,expected,doc,preceding_version,prior_us,head) AS (
  -- Only the rules read asks for history. Keep this and all following CTEs
  -- behind that flag and the final CASE, including on generic query plans.
@@ -293,7 +350,7 @@ WITH RECURSIVE fiat AS (
     UNION ALL SELECT 'BOARD','','','',revision,actor,changed_us,
       CASE WHEN imported THEN profile->'Expected' ELSE to_jsonb(revision-1) END,profile
     FROM ops_policy_versions WHERE entity_id=$1
- ) s WHERE $2::boolean
+ ) s WHERE $3::boolean
  WINDOW seq AS (PARTITION BY family,party,subject,symbol ORDER BY revision)
 ), rule_items AS (
  -- Compare the actual selected values, never the board approval, the set of
@@ -420,7 +477,7 @@ WITH RECURSIVE fiat AS (
  ) END AS source_revision
  FROM ops_policy_versions p CROSS JOIN LATERAL
    jsonb_each(CASE WHEN jsonb_typeof(p.profile->'Changes')='object' THEN p.profile->'Changes' END) k(key,value)
- WHERE $2::boolean AND p.entity_id=$1 AND NOT p.imported
+ WHERE $3::boolean AND p.entity_id=$1 AND NOT p.imported
    AND k.value->>'Actor'=p.actor AND k.value->'AtUS'=to_jsonb(p.changed_us)
 ), rule_times AS (
  SELECT d.rid,d.head,d.actor,d.at_us,
@@ -444,7 +501,7 @@ WITH RECURSIVE fiat AS (
    CASE WHEN jsonb_typeof(a.detail->'stop_origin')='number'
          AND pg_input_is_valid(a.detail->>'stop_origin','bigint')
          THEN (a.detail->>'stop_origin')::bigint END AS origin_id
- FROM risk_actions a WHERE a.entity_id=$1 AND a.id>0 AND $2::boolean
+ FROM risk_actions a WHERE a.entity_id=$1 AND a.id>0 AND $3::boolean
 ), stop_walk AS (
  -- Every step is a primary key lookup. New rows link directly to the
  -- originating transition. Legacy chains have a strict 64-action ceiling.
@@ -453,7 +510,7 @@ WITH RECURSIVE fiat AS (
    SELECT x.instrument, x.id, x.actor, x.at_us, x.restored, x.latched, x.prior_id, x.marked, x.self_marked, x.origin_id FROM stop_actions x
    WHERE x.id=p.control_id AND x.instrument=p.instrument AND x.latched=p.stopped
     AND x.at_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint OFFSET 0
- ) a WHERE p.entity_id=$1 AND p.control_id>0 AND $2::boolean
+ ) a WHERE p.entity_id=$1 AND p.control_id>0 AND $3::boolean
  UNION ALL
  SELECT a.instrument, a.id, a.actor, a.at_us, a.restored, a.latched, a.prior_id, a.marked, a.self_marked, a.origin_id,w.depth+1 FROM stop_walk w CROSS JOIN LATERAL (
    SELECT x.instrument, x.id, x.actor, x.at_us, x.restored, x.latched, x.prior_id, x.marked, x.self_marked, x.origin_id FROM stop_actions x
@@ -479,16 +536,13 @@ WITH RECURSIVE fiat AS (
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
  jsonb_build_object('Entity',$1::text,
  'Registered',EXISTS(SELECT FROM registry_codes WHERE entity_id=$1 AND kind='ENTITY' AND active),
- 'BankCurrencies',(SELECT jsonb_agg(DISTINCT b.currency ORDER BY b.currency)
-  FROM registry_bindings b JOIN registry_externals e ON e.id=b.external_id AND e.entity_id=b.entity_id
-  JOIN registry_codes c ON c.entity_id=b.entity_id AND c.kind='CHANNEL' AND c.channel_type='BANK' AND c.code=e.provider
-  JOIN registry_codes v ON v.entity_id=b.entity_id AND v.kind='CURRENCY' AND v.code=b.currency
-  JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(b.entity_id,b.account_key,b.currency)
-  WHERE b.entity_id=$1 AND e.kind='BANK' AND b.role='BANK' AND a.category='BANK'
-   AND c.active AND v.active AND e.active AND a.registry_active),
+ 'BankCurrencies',(SELECT jsonb_agg(DISTINCT currency ORDER BY currency) FROM setup_banks),
+ 'Banks',CASE WHEN $2::boolean THEN (SELECT jsonb_agg(to_jsonb(s)) FROM setup_banks s) END,
+ 'Candidates',CASE WHEN $2::boolean THEN
+   (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.n) FROM setup_candidates s) END,
  -- The rules projection uses independently checked origin rows. Do not
  -- decode a stale or malformed historical Changes hint into the live DTO.
- 'Profile',(SELECT CASE WHEN $2::boolean THEN ops_policy-'Changes' ELSE ops_policy END
+ 'Profile',(SELECT CASE WHEN $3::boolean THEN ops_policy-'Changes' ELSE ops_policy END
               FROM risk_books WHERE entity_id=$1),
  'MaxRevision',(SELECT max(config_revision) FROM positions WHERE entity_id=$1),
  'Running',(SELECT NOT halted FROM execution_controls WHERE entity_id=$1 ORDER BY revision DESC LIMIT 1),
@@ -496,7 +550,7 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
  'ControlUS',(SELECT changed_us FROM execution_controls WHERE entity_id=$1 ORDER BY revision DESC LIMIT 1),
  'Control',(SELECT max(revision) FROM execution_controls WHERE entity_id=$1),
  'Resources',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.resource_id) FROM resource_rows r),
- 'RuleStamps',CASE WHEN $2::boolean THEN (
+ 'RuleStamps',CASE WHEN $3::boolean THEN (
    SELECT jsonb_object_agg(rid,jsonb_build_object('Head',head,'Actor',actor,'AtUS',applied_us))
    FROM rule_times WHERE at_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
  ) END,
@@ -506,9 +560,9 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
   'Policy',q.policy_revision,'Product',q.product_revision,'Fiat',q.fiat_revision,'Revision',q.snapshot->'BoardRevision'))
   FROM order_quotes q JOIN quote_usage u USING(quote_id) WHERE q.entity_id=$1 AND q.channel='CUSTOMER'
   AND NOT u.closed AND u.used<q.maximum AND q.expires_us>(extract(epoch FROM statement_timestamp())*1000000)::bigint),
- 'Current',CASE WHEN $3::boolean THEN (SELECT payload FROM pair_settings) END,
- 'RouteBooks',CASE WHEN $3::boolean THEN (SELECT route_books FROM pair_settings) END,
- 'Stops',CASE WHEN $2::boolean THEN (SELECT jsonb_agg(jsonb_build_object('Instrument',p.instrument,'Stopped',p.stopped,
+ 'Current',CASE WHEN $4::boolean THEN (SELECT payload FROM pair_settings) END,
+ 'RouteBooks',CASE WHEN $4::boolean THEN (SELECT route_books FROM pair_settings) END,
+ 'Stops',CASE WHEN $3::boolean THEN (SELECT jsonb_agg(jsonb_build_object('Instrument',p.instrument,'Stopped',p.stopped,
     'Revision',p.revision,'Control',p.control_id,'Actor',a.actor,'Changed',a.at_us) ORDER BY p.instrument)
     FROM positions p LEFT JOIN stop_origins a ON a.instrument=p.instrument
     WHERE p.entity_id=$1)
@@ -519,6 +573,7 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
 
 type PolicyBoardFrameParams struct {
 	Entity        string
+	PairSetups    bool
 	RuleStamps    bool
 	PairDepth     bool
 	VenueActivity bool
@@ -532,6 +587,7 @@ type PolicyBoardFrameRow struct {
 func (q *Queries) PolicyBoardFrame(ctx context.Context, arg PolicyBoardFrameParams) (PolicyBoardFrameRow, error) {
 	row := q.db.QueryRow(ctx, policyBoardFrame,
 		arg.Entity,
+		arg.PairSetups,
 		arg.RuleStamps,
 		arg.PairDepth,
 		arg.VenueActivity,
@@ -563,7 +619,7 @@ WITH saved AS (
  SELECT b.entity_id,$1::bigint,$2,$3,$4,
         $5::jsonb,$6,$7::bigint FROM risk_books b
  WHERE b.entity_id=$8 AND coalesce((b.ops_policy->>'Revision')::bigint,0)=$9::bigint
- AND ($5::jsonb->>'UntilUS')::bigint>(extract(epoch FROM clock_timestamp())*1000000)::bigint
+ AND least(($5::jsonb->>'UntilUS')::bigint,nullif($10::bigint,0))>(extract(epoch FROM clock_timestamp())*1000000)::bigint
  RETURNING entity_id,revision,profile,changed_us
 ), reconsider AS (
  -- The caller already owns this entity's risk book. Limits, route status
@@ -574,21 +630,24 @@ WITH saved AS (
  WHERE p.entity_id=s.entity_id AND p.net<>0
    AND (p.wake_us=0 OR p.wake_us>s.changed_us)
 )
-UPDATE risk_books b SET ops_policy=s.profile FROM saved s WHERE b.entity_id=s.entity_id RETURNING s.revision
+UPDATE risk_books b SET ops_policy=s.profile-'PairSetups' FROM saved s WHERE b.entity_id=s.entity_id RETURNING s.revision
 `
 
 type SaveBoardPolicyParams struct {
-	Revision  int64
-	Actor     string
-	Proof     string
-	Imported  bool
-	Profile   []byte
-	Payload   []byte
-	ChangedUs int64
-	Entity    string
-	Expected  int64
+	Revision   int64
+	Actor      string
+	Proof      string
+	Imported   bool
+	Profile    []byte
+	Payload    []byte
+	ChangedUs  int64
+	Entity     string
+	Expected   int64
+	SetupUntil int64
 }
 
+// Keep independent templates only in the immutable import. Quote and
+// hedge readers never deserialize candidate accounts or execution policies.
 func (q *Queries) SaveBoardPolicy(ctx context.Context, arg SaveBoardPolicyParams) (int64, error) {
 	row := q.db.QueryRow(ctx, saveBoardPolicy,
 		arg.Revision,
@@ -600,6 +659,7 @@ func (q *Queries) SaveBoardPolicy(ctx context.Context, arg SaveBoardPolicyParams
 		arg.ChangedUs,
 		arg.Entity,
 		arg.Expected,
+		arg.SetupUntil,
 	)
 	var revision int64
 	err := row.Scan(&revision)

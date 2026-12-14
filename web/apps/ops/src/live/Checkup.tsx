@@ -138,7 +138,7 @@ type Guide = Report["guides"][number];
 type Step = Guide["steps"][number];
 type Destination =
   | { page: "rules"; ruleSection: keyof typeof ruleSections }
-  | { page: Step["section"] | "activePairs" | "guides"; ruleSection?: never };
+  | { page: Step["section"] | "activePairs"; ruleSection?: never };
 
 // The diagnostic section is a wire classification, not the name of a screen.
 // Both anchor terms and the per-currency switch live in settings. Preserve
@@ -255,7 +255,6 @@ function Results({ report, desk }: Detail) {
               origin.label = `模拟启用 ${mode}　·　${origin.label}`;
               origin.returnTarget = `${origin.returnTarget}@${mode}`;
             }
-            const needsProduct = row.code === "NO_ROUTE" && !!row.currency;
             return (
               <li key={row.id}>
                 <span data-tone={row.severity}>{filters[row.severity]}</span>
@@ -267,13 +266,11 @@ function Results({ report, desk }: Detail) {
                 <Jump
                   desk={desk}
                   destination={
-                    needsProduct
-                      ? { page: "guides" }
-                      : row.code === "NO_ROUTE" && row.instrument
-                        ? { page: "activePairs" }
-                        : destinations[row.code]
+                    row.code === "NO_ROUTE" && row.instrument
+                      ? { page: "activePairs" }
+                      : destinations[row.code]
                   }
-                  id={needsProduct ? "FIAT" : row.resourceId}
+                  id={row.resourceId}
                   focus={row.id === returning}
                   origin={origin}
                 />
@@ -330,7 +327,25 @@ function Guides({ report, desk }: Detail) {
         {guide.steps.map((step, index) => (
           <li key={step.label + step.section}>
             <span>{String(index + 1).padStart(2, "0")}</span>
-            <strong>{step.label}</strong>
+            <div>
+              <strong>{step.label}</strong>
+              {guide.id === "FIAT" && step.section === "pairs" && (
+                <button
+                  type="button"
+                  className="ops-secondary check-setup"
+                  onClick={() =>
+                    desk.open("rules", "", {
+                      via: "guides",
+                      label: "新开法币　·　核对获批首配",
+                      returnTarget: "FIAT",
+                      ruleSection: "pairs",
+                    })
+                  }
+                >
+                  核对获批首配
+                </button>
+              )}
+            </div>
             <Jump
               desk={desk}
               destination={stepTarget(guide, step, index)}

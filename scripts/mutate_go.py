@@ -102,6 +102,17 @@ def preview_fiat():
     detect("internal/adapters/httpapi", "ops_console.go", '"checkup", "section currency limit cursor"', '"checkup", "section limit cursor"', "TestOpsListener")
 
 
+def approved_pair():
+    detect("internal/adapters/postgres", "policy_setup.go", "Fiat: math.MaxInt64", "Fiat: math.MaxInt32", "TestSetupDetailBudget")
+    detect("internal/adapters/postgres", "policy_setup.go", "if groups[id] == nil {", "id = x.Pair; if groups[id] == nil {", "TestSetupDetailBudget")
+    detect("internal/app/policyboard", "setup.go", "!orders.ValidID(x.ID)", "!catalog.ValidSubject(x.ID)", "TestApprovedSetupBoundaries")
+    detect("internal/app/policyboard", "setup.go", "len(p.Tiers) > 4", "len(p.Tiers) > 5", "TestApprovedSetupBoundaries")
+    detect("internal/adapters/postgres", "policy_detail.go", "parts = append(parts, f.original.setup)", "parts = append(parts, nil)", "TestSetupReviewFences")
+    detect("internal/adapters/postgres", "policy_setup.go", "s.Actor != b.Profile.Verifier && ", "", "TestSetupReviewFences")
+    detect("internal/adapters/postgres", "ops.go", "err != nil || !setupGranted(s, stored.setupGrants)", "err != nil || len(stored.setupGrants) == 0", "TestSetupHistoryAndPrivateReplay")
+    detect("internal/adapters/postgres", "rule_history.go", "until.UnixMicro() <= effective", "until.UnixMicro() < effective", "TestSetupHistoryAndPrivateReplay")
+
+
 def schedule_stamps():
     for file, before, after in [
         ("policy_detail.go", 'strings.Repeat("a", 64)', 'strings.Repeat("a", 63)'),
@@ -470,6 +481,7 @@ if __name__ == "__main__":
     item_stamps()
     pending_payments()
     preview_fiat()
+    approved_pair()
     schedule_stamps()
     for case in PREFLIGHT:
         detect("internal/adapters/cex", *case)

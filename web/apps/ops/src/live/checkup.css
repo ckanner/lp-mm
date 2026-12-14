@@ -135,3 +135,7 @@
     padding-inline: 12px;
   }
 }
+.check-setup {
+  display: block;
+  margin-top: 8px;
+}

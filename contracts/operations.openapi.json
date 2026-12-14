@@ -445,6 +445,80 @@
                 "type": "string"
               },
               "current": {
+                "$ref": "#/components/schemas/UnconfiguredPair"
+              },
+              "detailFingerprint": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "instrument": {
+                "const": ""
+              },
+              "kind": {
+                "const": "PAIR_SETUP"
+              },
+              "pair": {
+                "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+                "type": "string"
+              },
+              "party": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string"
+              },
+              "resourceId": {
+                "pattern": "^PAIR_SETUP-[0-9a-f]{24}$",
+                "type": "string"
+              },
+              "selected": {
+                "$ref": "#/components/schemas/ApprovedPair"
+              },
+              "sourceAfter": {
+                "const": "1"
+              },
+              "sourceBefore": {
+                "const": "0"
+              },
+              "subject": {
+                "const": ""
+              },
+              "venue": {
+                "const": ""
+              }
+            },
+            "required": [
+              "kind",
+              "resourceId",
+              "party",
+              "subject",
+              "pair",
+              "venue",
+              "instrument",
+              "account",
+              "boardBefore",
+              "boardAfter",
+              "sourceBefore",
+              "sourceAfter",
+              "detailFingerprint",
+              "current",
+              "selected"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "const": ""
+              },
+              "boardAfter": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "boardBefore": {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              "current": {
                 "$ref": "#/components/schemas/CurrentTemplate"
               },
               "detailFingerprint": {
@@ -658,6 +732,23 @@
             "type": "object"
           }
         ]
+      },
+      "ApprovedPair": {
+        "additionalProperties": false,
+        "properties": {
+          "setup": {
+            "$ref": "#/components/schemas/SetupDetail"
+          },
+          "value": {
+            "pattern": "^(?!UNCONFIGURED$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "setup"
+        ],
+        "type": "object"
       },
       "ApprovedRating": {
         "additionalProperties": false,
@@ -4525,6 +4616,32 @@
         },
         "type": "object"
       },
+      "PairSetupDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/UnconfiguredPair"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovedPair"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "current",
+          "options"
+        ],
+        "type": "object"
+      },
       "PartyCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -6329,8 +6446,37 @@
                   "kind",
                   "detail"
                 ]
+              },
+              {
+                "properties": {
+                  "detail": {
+                    "$ref": "#/components/schemas/PairSetupDetail"
+                  },
+                  "kind": {
+                    "const": "PAIR_SETUP"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "detail"
+                ]
               }
             ]
+          }
+        },
+        "else": {
+          "properties": {
+            "resourceId": {
+              "pattern": "^(?!PAIR_SETUP-).*$",
+              "type": "string"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "PAIR_SETUP"
+            }
           }
         },
         "properties": {
@@ -6426,10 +6572,77 @@
           "instrument",
           "account"
         ],
+        "then": {
+          "properties": {
+            "options": {
+              "items": {
+                "pattern": "^(?!UNCONFIGURED$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 16,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "resourceId": {
+              "pattern": "^PAIR_SETUP-[0-9a-f]{24}$",
+              "type": "string"
+            },
+            "section": {
+              "const": "pairs"
+            },
+            "value": {
+              "const": "UNCONFIGURED"
+            }
+          },
+          "required": [
+            "resourceId",
+            "value",
+            "section",
+            "options"
+          ]
+        },
         "type": "object"
       },
       "RuleChange": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "detailFingerprint": {
+            "oneOf": [
+              {
+                "properties": {
+                  "resourceId": {
+                    "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "resourceId"
+                ]
+              },
+              {
+                "properties": {
+                  "oldValue": {
+                    "const": "UNCONFIGURED"
+                  },
+                  "resourceId": {
+                    "pattern": "^PAIR_SETUP-[0-9a-f]{24}$",
+                    "type": "string"
+                  },
+                  "value": {
+                    "pattern": "^(?!UNCONFIGURED$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "resourceId",
+                  "oldValue",
+                  "value"
+                ]
+              }
+            ]
+          }
+        },
         "else": {
           "not": {
             "required": [
@@ -6440,14 +6653,14 @@
         "if": {
           "properties": {
             "resourceId": {
-              "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$",
+              "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE|PAIR_SETUP)-[0-9a-f]{24}$",
               "type": "string"
             }
           }
         },
         "properties": {
           "detailFingerprint": {
-            "description": "模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。",
+            "description": "法币首配、报价模板、场所时段与机构评级变更必须回传本次单查原摘要。其他参数禁止携带。",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
@@ -6501,16 +6714,175 @@
           },
           {
             "$ref": "#/components/schemas/ScheduleDetail"
+          },
+          {
+            "$ref": "#/components/schemas/PairSetupDetail"
           }
         ]
       },
       "RuleHistory": {
         "additionalProperties": false,
+        "dependentSchemas": {
+          "detail": {
+            "oneOf": [
+              {
+                "properties": {
+                  "audit": {
+                    "properties": {
+                      "currency": {
+                        "const": "模板"
+                      },
+                      "kind": {
+                        "const": "RULE_MANAGE"
+                      },
+                      "newValue": {
+                        "pattern": "^(?!UNCONFIGURED$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                        "type": "string"
+                      },
+                      "oldValue": {
+                        "const": "UNCONFIGURED"
+                      },
+                      "resourceId": {
+                        "pattern": "^PAIR_SETUP-[0-9a-f]{24}$",
+                        "type": "string"
+                      },
+                      "section": {
+                        "const": "pairs"
+                      }
+                    },
+                    "required": [
+                      "resourceId",
+                      "section",
+                      "kind",
+                      "currency",
+                      "oldValue",
+                      "newValue"
+                    ]
+                  },
+                  "detail": {
+                    "properties": {
+                      "kind": {
+                        "const": "PAIR_SETUP"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                },
+                "required": [
+                  "audit",
+                  "detail"
+                ]
+              },
+              {
+                "properties": {
+                  "audit": {
+                    "properties": {
+                      "resourceId": {
+                        "pattern": "^RATING-[0-9a-f]{24}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "resourceId"
+                    ]
+                  },
+                  "detail": {
+                    "properties": {
+                      "kind": {
+                        "const": "RATING"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                },
+                "required": [
+                  "audit",
+                  "detail"
+                ]
+              },
+              {
+                "properties": {
+                  "audit": {
+                    "properties": {
+                      "resourceId": {
+                        "pattern": "^QUOTE_TEMPLATE-[0-9a-f]{24}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "resourceId"
+                    ]
+                  },
+                  "detail": {
+                    "properties": {
+                      "kind": {
+                        "const": "QUOTE_TEMPLATE"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                },
+                "required": [
+                  "audit",
+                  "detail"
+                ]
+              },
+              {
+                "properties": {
+                  "audit": {
+                    "properties": {
+                      "resourceId": {
+                        "pattern": "^SCHEDULE-[0-9a-f]{24}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "resourceId"
+                    ]
+                  },
+                  "detail": {
+                    "properties": {
+                      "kind": {
+                        "const": "SCHEDULE"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                },
+                "required": [
+                  "audit",
+                  "detail"
+                ]
+              }
+            ]
+          }
+        },
         "else": {
           "not": {
             "required": [
               "detail"
             ]
+          },
+          "properties": {
+            "audit": {
+              "properties": {
+                "resourceId": {
+                  "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "resourceId"
+              ]
+            }
           }
         },
         "if": {
@@ -6598,6 +6970,303 @@
           "fingerprint",
           "current",
           "options"
+        ],
+        "type": "object"
+      },
+      "SetupDetail": {
+        "additionalProperties": false,
+        "description": "报价法币须与币对一致。JPY 金额零位，其他法币两位。USD 无兑换腿，EUR、GBP、AUD 除以对美元汇率，其余乘以美元对该币汇率。每个主体须覆盖完整路线，主体唯一且包含客户。主表、估值与客户策略取最早有效截止，不含该时点。法币仍关闭。",
+        "else": {
+          "properties": {
+            "sessions": {
+              "items": {
+                "$ref": "#/components/schemas/PolicyWindow"
+              },
+              "maxItems": 128,
+              "minItems": 1,
+              "type": "array"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "always": {
+              "const": true
+            }
+          }
+        },
+        "properties": {
+          "always": {
+            "type": "boolean"
+          },
+          "amountScale": {
+            "maximum": 2,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "anchorAsset": {
+            "enum": [
+              "BTC",
+              "ETH",
+              "USDT"
+            ],
+            "type": "string"
+          },
+          "anchorRate": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "currency": {
+            "enum": [
+              "AUD",
+              "CAD",
+              "CHF",
+              "EUR",
+              "GBP",
+              "HKD",
+              "JPY",
+              "SGD",
+              "USD"
+            ],
+            "type": "string"
+          },
+          "depegLower": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "depegUpper": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "fiatVersion": {
+            "pattern": "^(?:0|[1-9][0-9]{0,17})$",
+            "type": "string"
+          },
+          "fx": {
+            "oneOf": [
+              {
+                "const": ""
+              },
+              {
+                "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+                "type": "string"
+              }
+            ]
+          },
+          "fxOp": {
+            "enum": [
+              "NONE",
+              "MULTIPLY",
+              "DIVIDE"
+            ],
+            "type": "string"
+          },
+          "holdingLimit": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "priceScale": {
+            "maximum": 18,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quantityScale": {
+            "maximum": 18,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyWindow"
+            },
+            "maxItems": 128,
+            "minItems": 0,
+            "type": "array"
+          },
+          "spot": {
+            "oneOf": [
+              {
+                "const": ""
+              },
+              {
+                "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+                "type": "string"
+              }
+            ]
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSubject"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          },
+          "until": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "fiatVersion",
+          "spot",
+          "fx",
+          "fxOp",
+          "quantityScale",
+          "priceScale",
+          "amountScale",
+          "always",
+          "sessions",
+          "anchorAsset",
+          "anchorRate",
+          "depegLower",
+          "depegUpper",
+          "holdingLimit",
+          "until",
+          "subjects"
+        ],
+        "then": {
+          "properties": {
+            "fx": {
+              "const": ""
+            },
+            "sessions": {
+              "items": {
+                "$ref": "#/components/schemas/PolicyWindow"
+              },
+              "maxItems": 0,
+              "minItems": 0,
+              "type": "array"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "SetupRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "customerBps": {
+            "oneOf": [
+              {
+                "const": ""
+              },
+              {
+                "pattern": "^(?![0-9]{5})(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+                "type": "string"
+              }
+            ]
+          },
+          "instrument": {
+            "pattern": "^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$",
+            "type": "string"
+          },
+          "venue": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument",
+          "venue",
+          "account",
+          "customerBps"
+        ],
+        "type": "object"
+      },
+      "SetupSubject": {
+        "additionalProperties": false,
+        "properties": {
+          "globalBps": {
+            "oneOf": [
+              {
+                "const": ""
+              },
+              {
+                "pattern": "^(?![0-9]{5})(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+                "type": "string"
+              }
+            ]
+          },
+          "longUsd": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "manualBps": {
+            "oneOf": [
+              {
+                "const": ""
+              },
+              {
+                "pattern": "^(?![0-9]{5})(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+                "type": "string"
+              }
+            ]
+          },
+          "pairBps": {
+            "oneOf": [
+              {
+                "const": ""
+              },
+              {
+                "pattern": "^(?![0-9]{5})(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+                "type": "string"
+              }
+            ]
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/SetupRoute"
+            },
+            "maxItems": 16,
+            "minItems": 0,
+            "type": "array"
+          },
+          "settleWithinUs": {
+            "pattern": "^[1-9][0-9]{0,17}$",
+            "type": "string"
+          },
+          "shortUsd": {
+            "pattern": "^(?=.*[1-9])(?!(?:[.]?[0-9]){39})(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "singleUse": {
+            "type": "boolean"
+          },
+          "subject": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyTier"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          },
+          "ttlMs": {
+            "pattern": "^[1-9][0-9]{0,17}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "pairBps",
+          "globalBps",
+          "manualBps",
+          "longUsd",
+          "shortUsd",
+          "ttlMs",
+          "settleWithinUs",
+          "singleUse",
+          "tiers",
+          "routes"
         ],
         "type": "object"
       },
@@ -7195,6 +7864,18 @@
           "party",
           "subject",
           "channel"
+        ],
+        "type": "object"
+      },
+      "UnconfiguredPair": {
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "const": "UNCONFIGURED"
+          }
+        },
+        "required": [
+          "value"
         ],
         "type": "object"
       },
@@ -11106,7 +11787,7 @@
             "name": "resourceId",
             "required": true,
             "schema": {
-              "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE)-[0-9a-f]{24}$",
+              "pattern": "^(?:SCHEDULE|RATING|QUOTE_TEMPLATE|PAIR_SETUP)-[0-9a-f]{24}$",
               "type": "string"
             }
           }
@@ -11148,7 +11829,7 @@
           }
         },
         "summary": "按原经办人、申请号和资源号查看一次已生效的配置，旧件无完整快照时不填明细",
-        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + AUDIT_READ"
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + AUDIT_READ。首配需另有 REGISTRY_READ，缺少时返回 FORBIDDEN"
       }
     },
     "/ops/v1/rules": {
@@ -11239,7 +11920,7 @@
           }
         },
         "summary": "查看全量参数、在用值和授权选项",
-        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围"
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围。首配需另有 REGISTRY_READ，缺少时列表和单查均隐藏首配项"
       },
       "post": {
         "operationId": "submitRuleChange",
@@ -11300,8 +11981,8 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "按原值和版本变更授权参数",
-        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + 交易台负责人 + RULE_MANAGE + resourceId"
+        "summary": "按原值和版本变更授权参数，首配保持法币关闭",
+        "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + 交易台负责人 + RULE_MANAGE + resourceId。首配还需 REGISTRY_READ、法人与全部关联资源权限及独立核验"
       }
     },
     "/ops/v1/staff": {

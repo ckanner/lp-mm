@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
@@ -26,7 +27,11 @@ func (f *Facts) ApprovePolicyBoard(ctx context.Context, v board.Approval) (Resul
 		if !catalog.ValidSubject(v.Entity) || v.Expected < 0 {
 			return Result{}, ErrInvalid
 		}
-		b, err := f.lockBoardFrame(ctx, v.Entity)
+		target := ""
+		if len(v.PairSetups) != 0 {
+			target = "import"
+		}
+		b, err := f.lockBoardFrame(ctx, v.Entity, target)
 		if err != nil {
 			return Result{}, err
 		}
@@ -41,7 +46,7 @@ func (f *Facts) ApprovePolicyBoard(ctx context.Context, v board.Approval) (Resul
 func (f *Facts) publishBoard(ctx context.Context, b boardFrame, expected int64, imported bool) (Result, error) {
 	r := b.Profile
 	r.BankCurrencies = b.BankCurrencies
-	if !b.active() || !r.Valid(b.at) || r.Revision <= b.MaxRevision {
+	if !b.active() || !r.Valid(b.at) || r.Revision <= b.MaxRevision || !b.validSetupImport() {
 		return Result{}, ErrInvalid
 	}
 	for _, s := range r.Sources {
@@ -52,7 +57,7 @@ func (f *Facts) publishBoard(ctx context.Context, b boardFrame, expected int64, 
 	raw, _ := json.Marshal(r)
 	projection, _ := json.Marshal(r.Snapshot())
 	return changed(f.q.SaveBoardPolicy(ctx, db.SaveBoardPolicyParams{Revision: r.Revision, Actor: r.Actor, Proof: r.Proof,
-		Imported: imported, Profile: raw, Payload: projection, ChangedUs: b.at, Entity: b.Entity, Expected: expected}))
+		Imported: imported, SetupUntil: b.setupUntil, Profile: raw, Payload: projection, ChangedUs: b.at, Entity: b.Entity, Expected: expected}))
 }
 
 // CaptureBoardResume is available only to the trusted reconciliation worker.
@@ -175,7 +180,14 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 	if !s.CanWrite(x.ResourceID) {
 		return board.Result{}, opForbidden()
 	}
-	b, e := f.lockBoardFrame(ctx, s.Entity)
+	target := ""
+	if strings.HasPrefix(x.ResourceID, setupKind+"-") {
+		if legacy || !s.Has("REGISTRY_READ") {
+			return board.Result{}, opForbidden()
+		}
+		target = x.ResourceID
+	}
+	b, e := f.lockBoardFrame(ctx, s.Entity, target)
 	if e != nil {
 		return board.Result{}, e
 	}
@@ -186,6 +198,23 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 	for _, v := range fields {
 		if v.ResourceID != x.ResourceID {
 			continue
+		}
+		var selected setupOffer
+		if g := v.original.setup; g != nil {
+			i := slices.Index(v.Options, x.Value)
+			if i < 0 {
+				if b.Profile.Revision != p.Expected() {
+					return board.Result{}, opVersion(b.Profile.Revision)
+				}
+				return board.Result{}, opInvalid()
+			}
+			selected = g.Offers[i]
+			if !selected.Allowed {
+				return board.Result{}, opForbidden()
+			}
+			if !selected.Ready {
+				return board.Result{}, opVersion(b.Profile.Revision)
+			}
 		}
 		if !v.Editable || legacy && (v.Source != "ops_resources" || namedChoice(v.Kind)) {
 			return board.Result{}, opForbidden()
@@ -219,6 +248,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 			return board.Result{}, opInvalid()
 		}
 		var sourceAfter int64
+		var grants []string
 		updated := b.Profile.Revision + 1
 		if v.target != nil {
 			*v.target = x.Value
@@ -232,7 +262,13 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 			}
 		} else {
 			var result Result
-			result, e = f.changeBoardSource(ctx, s, b, v, x.Value)
+			if g := v.original.setup; g != nil {
+				b.setupUntil = selected.Until
+				grants = PairSetupGrants(s.Entity, selected.Template, g.Fiat == 0)
+				result, e = f.installSetup(ctx, s, selected.Template, g.Fiat == 0)
+			} else {
+				result, e = f.changeBoardSource(ctx, s, b, v, x.Value)
+			}
 			if e != nil {
 				return board.Result{}, e
 			}
@@ -251,8 +287,11 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 			return board.Result{}, e
 		}
 		return board.Result{Section: v.Section, ResourceID: v.ResourceID, Party: v.Party, Subject: v.Subject, AccountKey: v.Account, Global: v.Party == "",
-			ChangedUS: b.at, History: v.appliedRule(x.Value, updated, sourceAfter),
+			ChangedUS: b.at, SetupGrants: grants, History: v.appliedRule(x.Value, updated, sourceAfter),
 			OldValue: v.Value, NewValue: x.Value, Currency: v.Unit, Version: opNumber(updated)}, nil
+	}
+	if target != "" {
+		return board.Result{}, opVersion(b.Profile.Revision)
 	}
 	return board.Result{}, opMissing()
 }

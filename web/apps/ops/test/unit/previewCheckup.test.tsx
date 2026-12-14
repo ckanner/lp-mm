@@ -222,16 +222,16 @@ test("模拟跳转来源保留目标、实际定位及筛选，返回重读同�
   await user.selectOptions(choice(), "EUR");
   await screen.findByText("模拟发现红项");
   await user.click(button("红项"));
-  const jump = /前往配置向导，模拟启用 EUR.*没有可检查的启用产品.*币种 EUR/;
+  const jump = /前往客户币对，模拟启用 EUR.*没有可检查的启用产品.*币种 EUR/;
   await user.click(button(jump));
   const target = `RED@${noRoute.id}@EUR`;
   expect(ctx.open).toHaveBeenCalledExactlyOnceWith(
-    "guides",
-    "FIAT",
+    "rules",
+    "",
     expect.objectContaining({
       via: "checkup",
       returnTarget: target,
-      ruleSection: undefined,
+      ruleSection: "pairs",
       scope: { ...noRoute, settingsRevision: sample.settingsRevision },
     }),
   );

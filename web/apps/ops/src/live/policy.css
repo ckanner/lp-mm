@@ -142,3 +142,29 @@
     grid-row: 2 / 4;
   }
 }
+.policy-setup label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.policy-setup select {
+  min-width: 0;
+}
+.policy-setup .facts > div {
+  display: grid;
+  grid-template-columns: minmax(138px, auto) minmax(0, 1fr);
+  font-size: 14px;
+}
+.policy-setup .facts dd {
+  min-width: 0;
+}
+@media (max-width: 790px) {
+  .policy-setup .facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .policy-setup .facts dd {
+    margin-left: 0;
+    text-align: left;
+  }
+}

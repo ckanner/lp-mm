@@ -18,6 +18,7 @@ import (
 // editable resource to the complete allow-list under this authority.
 // No public command can supply a rate, source or proof on behalf of the signer.
 type Approval struct {
+	PairSetups                         []PairSetup `json:",omitempty"`
 	Entity, Verifier, Proof            string
 	Expected, FromUS, UntilUS          int64
 	AnchorRate, DepegLower, DepegUpper string

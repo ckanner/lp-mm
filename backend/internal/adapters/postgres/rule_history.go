@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
@@ -33,7 +34,7 @@ func (v boardField) appliedRule(value string, boardAfter, sourceAfter int64) *bo
 		DetailFingerprint: v.Detail.Fingerprint, Current: v.Detail.Current,
 		Selected: v.Detail.Options[slices.Index(v.Options, value)],
 	}
-	if namedChoice(v.Kind) {
+	if namedChoice(v.Kind) || v.Kind == setupKind {
 		d.SourceBefore, d.SourceAfter = opNumber(v.original.Version), opNumber(sourceAfter)
 	}
 	return d
@@ -42,6 +43,7 @@ func (v boardField) appliedRule(value string, boardAfter, sourceAfter int64) *bo
 // Only ops_receipts contains these private fields. Both POST and ordinary
 // lookup/replay return ops.Receipt, which has no way to serialize them.
 type ruleRecord struct {
+	SetupGrants []string `json:"_setupGrants,omitempty"`
 	ops.Receipt
 	History json.RawMessage `json:"_ruleHistory,omitempty"`
 	Digest  json.RawMessage `json:"_ruleDigest,omitempty"`
@@ -49,7 +51,7 @@ type ruleRecord struct {
 
 func ruleKind(resource string) string {
 	kind, suffix, _ := strings.Cut(resource, "-")
-	if (namedChoice(kind) || kind == "SCHEDULE") && len(suffix) == 24 && strings.Trim(suffix, "0123456789abcdef") == "" {
+	if (namedChoice(kind) || kind == "SCHEDULE" || kind == setupKind) && len(suffix) == 24 && strings.Trim(suffix, "0123456789abcdef") == "" {
 		return kind
 	}
 	return ""
@@ -71,7 +73,25 @@ func (r opResult) matchesRule(entity string, m opCommand) bool {
 		return false
 	}
 	key := d.Pair
-	if namedChoice(d.Kind) {
+	if d.Current.Setup != nil || d.Kind != setupKind && (d.Selected.Setup != nil || len(r.setupGrants) != 0) {
+		return false
+	}
+	if d.Kind == setupKind {
+		x := d.Selected.Setup
+		_, currency, _ := strings.Cut(d.Pair, "/")
+		if a.Section != "pairs" || a.Currency != "模板" || d.SourceBefore != "0" || d.SourceAfter != "1" ||
+			d.Current.Value != setupInitial || d.Subject != "" || d.Account != "" || d.Venue != "" || d.Instrument != "" ||
+			!(catalog.Key{Entity: entity, Institution: d.Party, Pair: d.Pair}).Valid() || x == nil || x.Currency != currency ||
+			!slices.Contains(r.setupGrants, d.ResourceID) || !slices.ContainsFunc(x.Subjects, func(v board.SetupSubject) bool { return v.Subject == d.Party }) {
+			return false
+		}
+		// Check the original effective time, not today's authorization window.
+		until, err := time.Parse(time.RFC3339Nano, x.Until)
+		effective := auditBoundary(a.EffectiveAt, 0)
+		if err != nil || boardTime(until.UnixMicro()) != x.Until || effective <= 0 || until.UnixMicro() <= effective {
+			return false
+		}
+	} else if namedChoice(d.Kind) {
 		if !ruleAdvanced(d.SourceBefore, d.SourceAfter) || d.Venue != "" || d.Instrument != "" || d.Account != "" || a.Currency != "" ||
 			!catalog.ValidSubject(d.Party) {
 			return false
@@ -127,11 +147,15 @@ func (r opResult) archiveRule(entity string, m opCommand) ([]byte, error) {
 	// The immutable command binds the reviewed options via its fingerprint.
 	// This separate checksum covers the exact projection and audit fields,
 	// including old values that may no longer be in today's approval list.
-	data, _ := json.Marshal([]any{"rule-history/v1", entity, m.digest, r.Receipt, r.history})
+	parts := []any{"rule-history/v1", entity, m.digest, r.Receipt, r.history}
+	if len(r.setupGrants) != 0 {
+		parts = append(parts, r.setupGrants)
+	}
+	data, _ := json.Marshal(parts)
 	sum := sha256.Sum256(data)
 	detail, _ := json.Marshal(r.history)
 	fingerprint, _ := json.Marshal(hex.EncodeToString(sum[:]))
-	return json.Marshal(ruleRecord{Receipt: r.Receipt, History: detail, Digest: fingerprint})
+	return json.Marshal(ruleRecord{SetupGrants: r.setupGrants, Receipt: r.Receipt, History: detail, Digest: fingerprint})
 }
 
 // JSONB changes member order. Compare the full structure, including explicit
@@ -155,6 +179,9 @@ func (f *Facts) ruleHistory(ctx context.Context, s ops.Operator, q ops.Query) (o
 		return ops.RuleHistory{}, opInvalid()
 	}
 	kind := ruleKind(q.ResourceID)
+	if kind == setupKind && !s.Has("REGISTRY_READ") {
+		return ops.RuleHistory{}, opForbidden()
+	}
 	if kind == "" {
 		return ops.RuleHistory{}, opMissing()
 	}
@@ -174,18 +201,29 @@ func (f *Facts) ruleHistory(ctx context.Context, s ops.Operator, q ops.Query) (o
 	if (!managed && !legacy) || v.Status != "APPLIED" || opID(v.Revision, "") == 0 || opID(v.Audit.Version, "") == 0 || auditBoundary(v.Audit.EffectiveAt, 0) <= 0 || !opReason(v.Audit.Reason) {
 		return ops.RuleHistory{}, ErrInvalid
 	}
-	if len(v.History) == 0 && len(v.Digest) == 0 {
+	if kind != setupKind && len(v.History) == 0 && len(v.Digest) == 0 {
 		// Originals predating snapshots cannot be reconstructed from current IDs.
 		return ops.RuleHistory{Audit: *v.Audit, Status: "LEGACY_UNAVAILABLE"}, nil
 	}
+	record, e := restoreRule(s.Entity, row)
+	if e != nil {
+		return ops.RuleHistory{}, e
+	}
+	return ops.RuleHistory{Audit: *v.Audit, Status: "RECORDED", Detail: record.history}, nil
+}
+
+// Check the original immutable scope and projection, even when the import
+// has since been replaced or withdrawn. Never replay from the current group.
+func restoreRule(entity string, row db.ReadOperationRow) (opResult, error) {
+	var v ruleRecord
 	var d board.AppliedRule
-	if json.Unmarshal(v.History, &d) != nil {
-		return ops.RuleHistory{}, ErrInvalid
+	if json.Unmarshal(row.Receipt, &v) != nil || json.Unmarshal(v.History, &d) != nil {
+		return opResult{}, ErrInvalid
 	}
-	result := opResult{Receipt: v.Receipt, party: row.Party, subject: row.SubjectID, account: row.AccountKey, global: row.GlobalAccess, history: &d}
-	raw, err := result.archiveRule(s.Entity, opCommand{action: row.Action, digest: row.Fingerprint})
+	result := opResult{Receipt: v.Receipt, party: row.Party, subject: row.SubjectID, account: row.AccountKey, global: row.GlobalAccess, history: &d, setupGrants: v.SetupGrants}
+	raw, err := result.archiveRule(entity, opCommand{action: row.Action, digest: row.Fingerprint})
 	if err != nil || !equalRecord(raw, row.Receipt) {
-		return ops.RuleHistory{}, ErrInvalid
+		return opResult{}, ErrInvalid
 	}
-	return ops.RuleHistory{Audit: *v.Audit, Status: "RECORDED", Detail: &d}, nil
+	return result, nil
 }

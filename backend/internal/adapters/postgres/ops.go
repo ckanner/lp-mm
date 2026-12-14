@@ -124,6 +124,7 @@ func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
 }
 
 type opResult struct {
+	setupGrants []string
 	ops.Receipt
 	changedUS               int64
 	history                 *board.AppliedRule
@@ -217,6 +218,12 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	}
 	if read == "CONFIG_READ" && !canReplayBoard(s, row.Action, row.AuthRevision, r.Audit.ResourceID) {
 		return ops.Receipt{}, opForbidden()
+	}
+	if ruleKind(r.Audit.ResourceID) == setupKind {
+		stored, err := restoreRule(s.Entity, row)
+		if err != nil || !setupGranted(s, stored.setupGrants) {
+			return ops.Receipt{}, opForbidden()
+		}
 	}
 	return r, nil
 }

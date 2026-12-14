@@ -48,7 +48,7 @@ func TestResourceKeys(t *testing.T) {
 }
 
 func TestRiskParametersRequireBothLeadAndObject(t *testing.T) {
-	for _, kind := range []string{"CREDIT_LIMIT", "DEPOSIT_LIMIT", "NEAR_LIMIT", "SINGLE_LIMIT", "DAILY_LIMIT", "LONG_LIMIT", "SHORT_LIMIT", "QUANTITY_THRESHOLD", "RATING", "PAIR_BPS", "QUOTE_TEMPLATE", "PAIR_ENABLED", "VENUE_ENABLED"} {
+	for _, kind := range []string{"CREDIT_LIMIT", "DEPOSIT_LIMIT", "NEAR_LIMIT", "SINGLE_LIMIT", "DAILY_LIMIT", "LONG_LIMIT", "SHORT_LIMIT", "QUANTITY_THRESHOLD", "RATING", "PAIR_BPS", "QUOTE_TEMPLATE", "PAIR_ENABLED", "VENUE_ENABLED", "PAIR_SETUP"} {
 		field := ResourceID("issuer", kind, "client", "", "")
 		s := Operator{Entity: "issuer", Actor: "u", Role: "operator", Revision: 1, Grants: []string{field}}
 		if s.CanWrite(field) {

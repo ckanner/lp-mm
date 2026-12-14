@@ -9,6 +9,7 @@ function read(file) {
   return readFileSync(new URL(`../test/connected/` + file, import.meta.url), "utf8");
 }
 const groups = {
+  "pairSetup.spec.ts": [["首配复核"], ["法币禁报"]],
   "journey.spec.ts": [
     ["客户交易", "platform.ts", "customer"],
     ["客户只读", "platform.ts", "reader"],
@@ -137,5 +138,5 @@ test("分库联验不采信顶层绿灯，逐条核对来源、顺序与每一�
       }
     }
   }
-  assert.equal(cases, 68);
+  assert.equal(cases, 78);
 });
