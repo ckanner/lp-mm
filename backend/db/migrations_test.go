@@ -1,0 +1,32 @@
+package db
+
+import (
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+func TestMigrations(t *testing.T) {
+	scripts, err := Migrations()
+	if err != nil || len(scripts) < 35 || scripts[34].Name != "00035_venue_windows.sql" {
+		t.Fatal("embedded history incomplete", err)
+	}
+	for _, s := range scripts {
+		if strings.Contains(s.Up, "-- +goose Down") || len(s.Digest) != 64 {
+			t.Fatal(s.Name)
+		}
+	}
+	base := "migrations/00001_first.sql"
+	ok := []byte("-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 2;")
+	for _, bad := range []fstest.MapFS{
+		{},
+		{"migrations/00002_next.sql": {Data: ok}},
+		{base + "/nested": {Data: ok}},
+		{base: {Data: []byte("-- +goose Down\n-- +goose Up")}},
+		{base: {Data: []byte("-- +goose Up\n-- +goose Down")}},
+	} {
+		if _, err = read(bad); err == nil {
+			t.Fatalf("bad migration accepted %v", bad)
+		}
+	}
+}

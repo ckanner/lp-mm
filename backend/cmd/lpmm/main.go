@@ -22,25 +22,46 @@ func main() {
 
 func command(args []string, stderr io.Writer, start func(context.Context, bootstrap.Config) error) int {
 	var cfg bootstrap.Config
+	var server bootstrap.Runtime
 	fs := flag.NewFlagSet("lpmm", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&cfg.Platform, "platform", "127.0.0.1:8080", "平台回环地址和端口")
-	fs.StringVar(&cfg.Ops, "ops", "127.0.0.1:8081", "运营回环地址和端口")
+	fs.StringVar(&cfg.Platform, "platform", "127.0.0.1:8080", "平台监听地址和端口")
+	fs.StringVar(&cfg.Ops, "ops", "127.0.0.1:8081", "运营监听地址和端口")
 	fs.BoolVar(&cfg.LocalDemo, "local-demo", false, "仅供 scripts/local_demo.py 创建的一次性隔离演示")
+	fs.StringVar(&server.Root, "runtime", "", "常驻测试服务私有目录（绝对路径）")
+	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / worker")
+	fs.StringVar(&server.Merchant, "merchant", "", "隔离环境内测试商户代号，仅限 onboard")
+	fs.StringVar(&server.DatabaseFile, "database-file", "", "分机测试环境的 PostgreSQL TLS 连接配置文件")
+	fs.StringVar(&server.PlatformOrigin, "platform-origin", "", "平台 HTTPS 网页来源")
+	fs.StringVar(&server.OpsOrigin, "ops-origin", "", "运营 HTTPS 网页来源")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if fs.NArg() != 0 {
+	runtimeMode := server != (bootstrap.Runtime{})
+	if fs.NArg() != 0 || runtimeMode && (cfg.LocalDemo || server.Root == "" || server.Action == "") {
 		fs.Usage()
 		return 2
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := start(ctx, cfg); err != nil {
+	var err error
+	if runtimeMode {
+		server.PlatformAddr, server.OpsAddr = cfg.Platform, cfg.Ops
+		if server.PlatformOrigin == "" {
+			server.PlatformOrigin = "https://platform.localhost:5173"
+		}
+		if server.OpsOrigin == "" {
+			server.OpsOrigin = "https://ops.localhost:5174"
+		}
+		err = server.Start(ctx)
+	} else {
+		err = start(ctx, cfg)
+	}
+	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "lpmm:", err)
 		return 1
 	}

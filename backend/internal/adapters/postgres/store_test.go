@@ -13,6 +13,23 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func TestFactClock(t *testing.T) {
+	ctx := t.Context()
+	for _, failure := range []error{nil, io.EOF} {
+		tx := &fakeTx{t: t, steps: []step{{name: "HedgeClock", id: 123456789, err: failure}}}
+		err := New(tx).WithinFacts(ctx, func(f *Facts) error {
+			at, e := f.ClockUS(ctx)
+			if e == nil && at != 123456789 {
+				t.Fatal("did not use primary clock")
+			}
+			return e
+		})
+		if !errors.Is(err, failure) || len(tx.steps) != 0 {
+			t.Fatal("clock error ignored", err)
+		}
+	}
+}
+
 type fakeTx struct {
 	pgx.Tx
 	t                                *testing.T

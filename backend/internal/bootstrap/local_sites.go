@@ -93,18 +93,19 @@ func (r *localSites) snapshot(entity string) desk.Inputs {
 	}
 	return r.inputs
 }
+func (r *localSites) sessions(b httpapi.Browser, s *postgres.Store) httpapi.Sessions {
+	auth := authn.Service{Repository: s, Verifier: r.auth, Rules: b.Rules}
+	return httpapi.Sessions{Browser: b, Login: auth.Login, Lookup: s.Session}
+}
+
 func (r *localSites) bind(platform, operations net.Listener) (*server.Hertz, *server.Hertz, error) {
 	secure := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{r.cert}}
 	p := httpapi.Platform(tls.NewListener(platform, secure))
 	o := httpapi.Operations(tls.NewListener(operations, secure))
 	customer := httpapi.Browser{Site: id.Platform, Organization: issuer, Origin: "https://platform.localhost:5173", Rules: r.rules}
 	operator := httpapi.Browser{Site: id.Operations, Organization: issuer, Origin: "https://ops.localhost:5174", Rules: r.rules}
-	sessions := func(b httpapi.Browser, s *postgres.Store) httpapi.Sessions {
-		auth := authn.Service{Repository: s, Verifier: r.auth, Rules: b.Rules}
-		return httpapi.Sessions{Browser: b, Login: auth.Login, Lookup: s.Session}
-	}
 	app := postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.snapshot}
-	err := errors.Join(sessions(customer, r.trading).Bind(p), sessions(operator, r.ops).Bind(o),
+	err := errors.Join(r.sessions(customer, r.trading).Bind(p), r.sessions(operator, r.ops).Bind(o),
 		(httpapi.Trading{Browser: customer, Run: app.Run}).Bind(p), (httpapi.OpsConsole{Browser: operator, Run: r.ops.RunOperations}).Bind(o))
 	return p, o, err
 }
@@ -155,6 +156,12 @@ func (r *localSites) publish(ctx context.Context, now time.Time) error {
 // read-only desk. No statement is synthesized from the ledger. Missing
 // external observations stay visible even when the scheduler is online.
 func (r *localSites) reconcile(ctx context.Context, now time.Time) error {
+	signal, err := r.readReconciliation(ctx, now)
+	r.observe(issuer, "reconciliation", signal)
+	return err
+}
+
+func (r *localSites) readReconciliation(ctx context.Context, now time.Time) (ops.Signal, error) {
 	at := now.UTC().Truncate(time.Minute)
 	key := "demo-" + at.Format("20060102T1504Z")
 	err := r.source.change(ctx, func(ctx context.Context, f localFacts) error {
@@ -170,8 +177,7 @@ func (r *localSites) reconcile(ctx context.Context, now time.Time) error {
 	if err != nil {
 		signal.State = "DISCONNECTED"
 	}
-	r.observe(issuer, "reconciliation", signal)
-	return err
+	return signal, err
 }
 
 // This demo scans for outstanding work but cannot act on it. Mark the
@@ -219,9 +225,14 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 	if r.wheel != nil {
 		r.wheel.bind(gate, r.inputs, localStore{r.trading}, r.control.CheckHedgeWrite, r.observe)
 	}
-	jobs := r.jobs(heartbeat)
+	return r.schedule(ctx, r.jobs(heartbeat), func(ctx context.Context) error {
+		return pair(ctx, Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081"}, listen, r.bind)
+	})
+}
+
+func (r *localSites) schedule(ctx context.Context, jobs []localJob, sites func(context.Context) error) error {
 	for _, job := range jobs {
-		if err = job.work(ctx, time.Now()); err != nil {
+		if err := job.work(ctx, time.Now()); err != nil {
 			return err
 		}
 	}
@@ -236,9 +247,9 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 			return job.periodic(ctx, tick.C)
 		})
 	}
-	g.Go(func() error {
-		return pair(ctx, Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081"}, listen, r.bind)
-	})
+	if sites != nil {
+		g.Go(func() error { return sites(ctx) })
+	}
 	return g.Wait()
 }
 

@@ -1,6 +1,114 @@
-# T43 本机隔离检查与值班演练
+# LP-MM 运行手册
 
-本目录供隔离演练。脚本没有云端地址、场所发单接口或发布命令。表中的时限、账户别名、响应人均为模拟值。T42、C3、D4 及 S16 的测试网和云端证据仍需单独核实。完成此演练不能签收 T43、替代 D1、D2 或 D5，也不能证明符合 C4 或通过 G5 冷备切换。
+## 首次准备
+
+这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。当前只提供测试身份、合成行情和模拟资产。没有真实场所委托、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
+
+在 macOS 或 Linux 上使用普通用户，安装 mise、Python 3.11 以上版本、OpenSSL 和 PostgreSQL **19.0**。在项目根目录执行一次。
+
+```sh
+mise trust ./mise.toml
+mise install
+(cd backend && mise exec -- go mod download)
+(cd web && mise exec -- pnpm install --frozen-lockfile --strict-peer-dependencies)
+```
+
+- 版本由 [mise.toml](../mise.toml) 固定。若 PostgreSQL 的 `initdb`、`postgres`、`pg_ctl` 没放在 `.local/pg19/bin`，在每个终端设置 `export LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin`。分机联验还需 PostgreSQL 支持 OpenSSL，`psql` 位于同目录或 PATH。
+- macOS 可使用标准安装位置的 Chrome。其余情况执行 `(cd web && mise exec -- pnpm exec playwright install chromium)`。本机专用浏览器只信任本次站点证书，不改系统信任库。
+- 默认数据在 `.local/services`，权限 0700。可在各终端统一设置 `LPMM_DEV_ROOT` 指向一个尚不存在的短绝对路径，最多 84 字节，不经过符号链接。首次自动创建。不要移动目录或复用现有库。更换测试场景时另选目录，保留旧库。
+
+## 日常使用
+
+在一个终端执行 `mise run dev`，首次会构建、迁移、创建测试身份并启动下表全部进程。待两站就绪，在第二个终端执行 `mise run dev:browser`。浏览器和服务分别退出。没有演示计时器，登录过期需重新登录。Ctrl-C 停止本次启动的进程，数据保留。下次同一条命令即可恢复。一次性 `mise run demo` 和自动联验占用相同端口，请错开运行。
+
+| 页面 | 账号文件中的角色 | 用途 |
+|---|---|---|
+| `https://platform.localhost:5173/app` | `customer`、`platform-reader`、`dealer` | 客户询价成交、只读查询、交易员操作 |
+| `https://ops.localhost:5174/app` | `operator`、`ops-reader` | 运营写入、运营只读 |
+
+用本机编辑器私下查看运行目录中的 `users.json`。使用相应角色的 `username` 和 `password`，将 `totpSha256Base32` 导入支持 SHA-256 的离线验证器，选 6 位、30 秒。同一期动态码只用一次。不要分享文件、截图或验证码。不同角色用不同浏览器配置或先退出当前账号。
+
+1. 按[首次成交和核销](../web/README.md#本地启动与实操)尝试客户买入 0.05 BTC、查回原单、核对两份凭据、双侧核销及调整授信。首次初始化预置的两份合成凭据只适用于默认商户的一笔匹配交易。后续成交不会自动生成新的外部凭据。
+2. 执行 `mise run db:onboard test-alpha` 新建另一家测试商户。服务运行中或停止后均可用。商户号为 `test-` 加 2～16 位小写字母或数字，首位字母，避免连续八位数字。专属客户及只读账号位于 `users-test-alpha.json`。同号重跑只复核原记录，不重复开户、不重发密码。
+3. 中断或超时后用原客户订单号查证。**停发指令会持久化**，重启不会解除。常驻入口还未接入独立恢复审批材料。停发恢复演练请另用隔离环境和[审批演练](../docs/delivery/T43-materials.md#第二阶段验收步骤)，不要在日常库中试停发或直接改表。
+
+## 六个进程分别启动
+
+首次先依次执行 `mise run db:migrate` 和 `mise run db:seed`。两者完成后会关闭自己启动的数据库。已有环境升级前先备份，关闭业务进程并重跑迁移，重复初始化仅复核既有记录。以下各行分别占用一个终端，与 `mise run dev` 二选一。
+
+| 进程 | 单独启动 | 依赖和检查 |
+|---|---|---|
+| 主库 | `mise run db:start` | 本机专属 Unix 套接字，端口号 59871，无 TCP 监听 |
+| 任务 | `mise run worker` | 主库，合成行情、风险扫描与对账。首次任务成功后才就绪，只允许一个实例 |
+| 平台 API | `mise run api:platform` | 主库，HTTPS 8080，`/healthz` |
+| 运营 API | `mise run api:ops` | 主库，HTTPS 8081，`/ops/healthz` |
+| 平台站点 | `mise run web:platform` | 只构建本站，HTTPS 5173，业务请求需要平台 API |
+| 运营站点 | `mise run web:ops` | 只构建本站，HTTPS 5174，业务请求需要运营 API |
+
+主库就绪后两个 API 和任务可并行启动。网页可先起，上游不可用时接口返回 502。单站访问用 `mise run dev:browser platform` 或 `mise run dev:browser ops`。仅查单可只开主库、平台 API 和平台站点。询价还要任务进程。停机先关网页、API 和任务，最后关主库。若复用了已独立启动的数据库，由它自己的终端负责关闭。
+
+## 分机部署到隔离测试网
+
+用进程管理器分别托管前台命令，每台只复制所需制品。下面是示例内网拓扑，域名、地址、证书均须按环境配置。两个站点使用不同主机名。只允许各站点访问对应 API，只让 API 与任务连接主库。运营站限制为运营内网访问。
+
+### 主库和制品
+
+```sh
+(cd backend && mise exec -- go build -trimpath -o bin/lpmm ./cmd/lpmm)
+(cd web && mise exec -- pnpm run build:platform)
+(cd web && mise exec -- pnpm run build:ops)
+```
+
+按目标系统构建 `backend/bin/lpmm`，迁移随二进制分发。数据库机可用上面的 `db:migrate` 和 `db:seed` 完成初装。仅使用二进制时，在新建的 0700 私有目录初始化专用 PostgreSQL 19.0，数据子目录名为 `data`，初始用户 `lpmm_test`，库 `postgres`，UTF8、C locale。设置 `lpmm.runtime` 和 `unix_socket_directories` 为该目录真实绝对路径，`unix_socket_permissions=0700`，`port=59871`，`listen_addresses=''`。本机仅允许该私有套接字上的受控维护。启动主库后执行下列命令。
+
+```sh
+lpmm --runtime /srv/lpmm --action migrate
+lpmm --runtime /srv/lpmm --action seed
+```
+
+维护完成后，配置 PostgreSQL 的私网监听、服务端证书和客户端 CA，限制 `pg_hba.conf` 为各后端地址的 `hostssl postgres lpmm_app <单机地址/32> cert`，移除宽泛规则，禁止网络 trust。数据库证书 SAN 包含数据库 IP，客户端证书 CN 为 `lpmm_app`。重启主库。之后如需迁移、初始化或运行 `lpmm --runtime /srv/lpmm --action onboard --merchant test-alpha`，须停业务进程，恢复本机专用套接字模式再维护。
+
+### API 和任务
+
+各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
+
+```text
+postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=/srv/lpmm/ca&sslcert=/srv/lpmm/client.crt&sslkey=/srv/lpmm/client.key
+```
+
+每行可在各自主机独立执行。API 的 origin 必须与其浏览器入口完全一致。
+
+```sh
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action worker
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0.22:8081 --ops-origin https://ops.example.test
+```
+
+`--action serve` 可将两个 API 和任务放入一个进程，不能与现有任务实例并用。裸运行 `lpmm` 只开探针。
+
+### 两套网页
+
+分别复制 `web/artifacts/sites/platform/` 和 `web/artifacts/sites/ops/` 到各自机器。只需锁定版本的 Node.js、本站证书和上游 CA。以下命令在平台包目录执行。
+
+```sh
+export LPMM_SITE_CERT=/srv/web/crt LPMM_SITE_KEY=/srv/web/key LPMM_SITE_CA=/srv/web/api-ca
+export LPMM_SITE_ORIGIN=https://platform.example.test LPMM_SITE_API=https://10.20.0.21:8080
+export LPMM_SITE_LISTEN=10.20.0.31 LPMM_SITE_PORT=443
+node site.mjs platform
+```
+
+运营机换用独立证书、`https://ops.example.test`、`https://10.20.0.22:8081`、`10.20.0.32` 和 `node site.mjs ops`。如运行用户不能绑定低端口，可改用 8443，并在网页源和 Go origin 都写上 `:8443`。参见[站点配置](../web/README.md#分机独立构建与启动)。
+
+## 验收和故障恢复
+
+- 停止占用上述端口的本地服务，执行 `mise run dev:check`。它使用独立临时库，验证重启、进程中断、双向 TLS、分站制品和浏览器实操。不会清空日常库。该检查在同一台主机完成，跨主机网络、备份恢复、生产高可用另验。
+- 主库释放任务租约后，旧行情即使尚在有效期内也不能用于新报价。查单仍可用。先确认旧进程退出，再重启任务并等待首轮完成。连接中断的发现受数据库和网络超时影响。
+- 首次初始化或开户中断，文件可能早于数据库提交。保留现场，核对 `lpmm_runtime_seed` 或 `lpmm_runtime_merchants` 的提交记录和文件摘要。回执不明、缺文件或摘要不符时停用并从同一批备份恢复。不要覆盖凭据、清库或换号重试。备份需同时保护数据库和私有文件，恢复后先查原单、核余额和停发状态。
+- 启动失败先核对端口、依赖、文件权限和私有目录下 `postgres.log`。禁止上传未脱敏日志。
+
+## T43 本机隔离检查与值班演练
+
+以下内容供隔离演练。脚本没有云端地址、场所发单接口或发布命令。表中的时限、账户别名、响应人均为模拟值。T42、C3、D4 及 S16 的测试网和云端证据仍需单独核实。完成此演练不能签收 T43、替代 D1、D2 或 D5，也不能证明符合 C4 或通过 G5 冷备切换。
 
 ## 在仓库根目录复核
 

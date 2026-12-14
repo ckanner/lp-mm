@@ -1,0 +1,260 @@
+"""T43 integration check. Start only fresh clusters created by this process."""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlencode
+
+import local_demo as local
+from local_demo import LocalError, require, environment, request, run
+import services as svc
+
+
+def sign_in(root, role, port, accounts="users.json"):
+    site, prefix = ("ops", "/ops/v1") if role in ("ops-reader", "operator") else ("platform", "/v1")
+    host = f"{site}.localhost:{port}"
+    user = json.loads((root / accounts).read_bytes())[role]
+    code, headers, payload = request(root, port, host, prefix + "/session/login", local.login_body(user))
+    require(code == 200 and headers.get("Set-Cookie", "").startswith("__Host-lpmm-"), f"{role} 登录失败")
+    ticket = json.loads(payload)
+    require(ticket["role"] == role and ticket["principal"] == user["username"], "身份错误")
+    auth = {"Cookie": headers["Set-Cookie"].split(";")[0], "X-CSRF-Token": ticket["csrf"]}
+    if site == "platform":
+        auth["X-Account-ID"] = ticket["account"]
+    return auth
+
+
+def query(root, auth, site, port, path, expected=200):
+    code, _, data = request(root, port, f"{site}.localhost:{port}", path, headers=auth)
+    require(code == expected, f"{site} {path.split('?')[0]} HTTP {code}，预期 {expected}")
+    return json.loads(data) if code == 200 else None
+
+
+def ledger(root, auth, port):
+    result = query(root, auth, "ops", port, "/ops/v1/balances?tab=balances&limit=50")
+    fields = ("party", "ledgerKey", "currency", "amount", "openIn", "openOut", "used", "limit")
+    require(result["items"], "余额表为空")
+    return sorted(tuple(str(item[k]) for k in fields) for item in result["items"])
+
+
+def refused(root, command):
+    outcome = subprocess.run(command, env=environment(root), cwd=root, timeout=10, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require(outcome.returncode == 1, "应被拒绝的进程未失败关闭")
+
+
+def check_registry(root):
+    # Exercise the application role on this test's own isolated cluster.
+    # Never grant UPDATE(balance) just to allow an account to be closed.
+    psql = svc.pg_tools() / "psql"
+    if not psql.exists():
+        psql = shutil.which("psql")
+    require(psql, "常驻服务联验需要 psql")
+    args = [psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", root, "-p", "59871",
+            "-d", "postgres", "-U", "lpmm_app"]
+    sql = b"""
+BEGIN;
+SELECT NOT has_column_privilege('ledger_accounts','balance','UPDATE')
+   AND NOT has_column_privilege('ledger_accounts','balance','INSERT')
+   AND NOT has_column_privilege('ledger_accounts','id','UPDATE');
+INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency)
+VALUES ('issuer','service-check','FEE','issuer','service-check','USDT');
+UPDATE ledger_accounts SET registry_active=false,registry_revision=registry_revision+1,
+ registry_updated_at=clock_timestamp() WHERE account_key='service-check' AND registry_active AND balance=0
+ RETURNING NOT registry_active AND registry_revision=2;
+ROLLBACK;
+"""
+    require(run(args, root, "账户新增与停用失败", payload=sql).splitlines() == [b"t", b"t"],
+            "账户停用权限或金额列保护不符")
+
+
+def quote(root, customer, *, live):
+    status, _, body = request(root, 5173, "platform.localhost:5173", "/v1/quotes",
+                              {"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"}, customer)
+    if live:
+        require(status == 200 and json.loads(body).get("quoteId"), "首帧就绪后未恢复报价")
+    else:
+        require(status == 422 and json.loads(body).get("code") == "NO_QUOTE",
+                f"任务中断后的报价状态异常 HTTP {status}")
+
+
+def check_local(root):
+    with svc.database(root, create=True):
+        svc.tls(root)
+        for action in ("migrate", "seed"):
+            svc.maintenance(root, action)
+        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json")]
+        svc.maintenance(root, "onboard", "test-alpha")
+        other = (root / "users-test-alpha.json").read_bytes()
+        svc.maintenance(root, "onboard", "test-alpha")
+        require(other == (root / "users-test-alpha.json").read_bytes(), "开户重放改变登录信息")
+        with ExitStack() as stack:
+            procs = [stack.enter_context(svc.service(root, r)) for r in svc.ROLES]
+            local.healthy(procs)
+            refused(root, svc.go_command(root, "worker"))
+            ops = sign_in(root, "operator", 5174)
+            customer = sign_in(root, "customer", 5173)
+            before = ledger(root, ops, 5174)
+            order = local.synthetic_trade(root, 5173, "platform.localhost:5173", customer)
+            after = ledger(root, ops, 5174)
+            require(before != after, "成交前后账务没有变化")
+            query(root, ops, "ops", 5174, "/ops/v1/traces/" + order["orderId"])
+            merchant = sign_in(root, "customer", 5173, "users-test-alpha.json")
+            require(merchant["X-Account-ID"] == "test-alpha" and
+                    not query(root, merchant, "platform", 5173, "/v1/orders")["items"], "测试商户订单未隔离")
+            # Same client id in another merchant must create a distinct order.
+            other_order = local.synthetic_trade(root, 5173, "platform.localhost:5173", merchant)
+            require(other_order["orderId"] != order["orderId"], "跨商户回执混淆")
+            after = ledger(root, ops, 5174)
+            local.healthy(procs)
+            quote(root, customer, live=True)
+            # Abruptly drop our own worker, skipping CloseFeed. The persisted
+            # book is still fresh. Its lost lease must block new quotes.
+            procs[0].kill()
+            procs[0].wait(timeout=5)
+            original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
+            require(original == order, "任务中断后查证失败")
+            quote(root, customer, live=False)
+        print("双站、独立开户、同号隔离、成交与运营穿透通过", flush=True)
+    with svc.database(root):
+        svc.maintenance(root, "migrate")
+        svc.maintenance(root, "seed")
+        check_registry(root)
+        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
+                "重启或初始化重放改变了凭证")
+        # Neither API depends on its sibling or the worker to read the primary.
+        with svc.service(root, "web-platform"), svc.service(root, "platform"):
+            original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
+            require(original == order, "整库重启后原单回执变化")
+            quote(root, customer, live=False)
+            with svc.service(root, "worker"):
+                quote(root, customer, live=True)
+        with svc.service(root, "ops"), svc.service(root, "web-ops"):
+            require(ledger(root, ops, 5174) == after, "重启后账务变化")
+        with svc.service(root, "worker") as worker:
+            refused(root, svc.go_command(root, "worker"))
+            local.healthy([worker])
+        print("单一任务进程、重启恢复、原单、余额、两站独立启动通过", flush=True)
+    return order, after
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def tcp_cluster(root):
+    # This cluster is private to the test. No password, existing service,
+    # persistent trust rule or system certificate store is involved.
+    openssl = shutil.which("openssl")
+    require(openssl, "缺少 openssl")
+    run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "1",
+         "-subj", "/CN=lpmm_app", "-keyout", "client.key", "-out", "client.crt"],
+        root, "生成测试客户端证书")
+    port = free_port()
+    (root / "data/pg_hba.conf").write_text("hostssl postgres lpmm_app 127.0.0.1/32 cert\n")
+    with (root / "data/postgresql.conf").open("a") as cfg:
+        cfg.write(f"""
+listen_addresses = '127.0.0.1'
+port = {port}
+ssl = on
+ssl_cert_file = '{root}/crt'
+ssl_key_file = '{root}/key'
+ssl_ca_file = '{root}/client.crt'
+ssl_min_protocol_version = 'TLSv1.3'
+""")
+    return port
+
+
+def deploy_copy(root, role, port):
+    node = root / role
+    node.mkdir(mode=0o700)
+    for name in ("lpmm", "keys.json", "ca", "client.crt", "client.key"):
+        shutil.copy(root / name, node)
+    if role != "worker":
+        for name in ("key", "crt"):
+            shutil.copy(root / name, node)
+    options = urlencode({"sslmode": "verify-full", "sslrootcert": str(node / "ca"),
+                         "sslcert": str(node / "client.crt"), "sslkey": str(node / "client.key")})
+    dsn = node / "db"
+    dsn.write_text(f"postgresql://lpmm_app@127.0.0.1:{port}/postgres?{options}")
+    return node, [*svc.go_command(node, role), "--database-file", dsn]
+
+
+def check_split(root, order, after):
+    port = tcp_cluster(root)
+    with svc.database(root), ExitStack() as stack:
+        for role in ("worker", "platform", "ops"):
+            node, args = deploy_copy(root, role, port)
+            if role == "worker":
+                worker = stack.enter_context(svc.service(node, "worker", database_file=node / "db"))
+                continue
+            site_port, api, health = svc.SITES[role]
+            # Non-default HTTPS origins and API ports, a standalone website
+            # directory with no sibling, no user files and no Go source tree.
+            api += 10000
+            site_port += 10000
+            host = f"{role}.localhost:{site_port}"
+            args += [f"--{role}", f"127.0.0.1:{api}", f"--{role}-origin", f"https://{host}"]
+            api_process = stack.enter_context(local.child(args, node, environment(node)))
+            local.wait_for(root, [worker, api_process], api, host, health)
+            web = root / ("web-" + role)
+            shutil.copytree(svc.WEB / "artifacts/sites" / role, web)
+            for name in ("ca", "crt", "key"):
+                shutil.copy(root / name, web)
+            _, env = svc.web_command(web, role)
+            env.update(LPMM_SITE_PORT=str(site_port), LPMM_SITE_API=f"https://127.0.0.1:{api}",
+                       LPMM_SITE_ORIGIN=f"https://{host}")
+            with local.child([shutil.which("node"), web / "site.mjs", role], web, env) as website:
+                local.wait_for(root, [api_process, website], site_port, host, "/app")
+                if role == "platform":
+                    auth = sign_in(root, "platform-reader", site_port)
+                    original = query(root, auth, role, site_port, "/v1/orders/by-client-id/demo-only")
+                    require(original == order, "独立平台原单不符")
+                else:
+                    auth = sign_in(root, "ops-reader", site_port)
+                    require(ledger(root, auth, site_port) == after, "独立运营余额不符")
+        local.healthy([worker])
+    print("独立应用目录、单站部署包、非默认来源、双向 TLS 数据库与重启查证通过", flush=True)
+
+
+def main():
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="lpmm-services-", dir="/tmp") as workspace:
+        base = Path(workspace).resolve()
+        root = svc.home(base / "host", True)
+        svc.backend(root)
+        svc.build_web()
+        order, after = check_local(root)
+        check_split(root, order, after)
+        # Browser writes belong to a separate, fresh installation.
+        fresh = svc.home(base / "browser", True)
+        shutil.copy(root / "lpmm", fresh / "lpmm")
+        with svc.database(fresh, create=True), ExitStack() as stack:
+            svc.tls(fresh)
+            svc.maintenance(fresh, "migrate")
+            svc.maintenance(fresh, "seed")
+            procs = [stack.enter_context(svc.service(fresh, r)) for r in svc.ROLES]
+            local.healthy(procs)
+            session = dict(environment(fresh), LPMM_LOCAL_CERT=str(fresh / "crt"),
+                           PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH",
+                               str(Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "ms-playwright")))
+            if os.environ.get("LPMM_CHROME") == "1" or ("LPMM_CHROME" not in os.environ and Path("/Applications/Google Chrome.app").is_dir()):
+                session["LPMM_CHROME"] = "1"
+            subprocess.run([shutil.which("node"), svc.WEB / "test/service-browser.mjs"], cwd=fresh,
+                           env=session, input=(fresh / "users.json").read_bytes(), timeout=150, check=True)
+            local.healthy(procs)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (LocalError, OSError, subprocess.SubprocessError) as exc:
+        print(str(exc) if isinstance(exc, LocalError) else "常驻服务联验失败", file=sys.stderr)
+        sys.exit(1)

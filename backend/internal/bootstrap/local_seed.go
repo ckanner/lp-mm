@@ -43,6 +43,7 @@ func fixed(literal string) amount.Decimal {
 }
 
 type localFacts interface {
+	ClockUS(context.Context) (int64, error)
 	venueFacts
 	localReconFacts
 	localReversalFacts
@@ -103,7 +104,7 @@ func profiles() []id.Profile {
 	}
 }
 
-func newScenario(at time.Time, authKey, bankKey []byte) (*localScenario, error) {
+func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Command) (*localScenario, error) {
 	defer clear(authKey)
 	defer clear(bankKey)
 	auth, err := password.New(authKey, 4)
@@ -115,7 +116,7 @@ func newScenario(at time.Time, authKey, bankKey []byte) (*localScenario, error) 
 		return nil, err
 	}
 	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at)}
-	return x, x.prepare(localDirectory())
+	return x, x.prepare(append(localDirectory(), extra...))
 }
 
 // Argon2 and enrollment run before a database transaction is acquired.
@@ -219,35 +220,55 @@ func (x *localScenario) terms(ctx context.Context, f localFacts) error {
 		return err
 	}
 	for _, party := range []string{"client", "internal"} {
-		edit.Institution = party
-		credit := capacity.Policy{Mode: capacity.Credit, Currency: "USD", CreditLine: "200000", Absolute: "200000", Near: "200000", FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}
-		// This ephemeral importer is not enrolled as a login. Give it only
-		// this customer's initial rule and account provisioning grants.
-		importer := ops.Operator{Entity: issuer, Actor: "local-opening", Revision: 1, Role: "operator", TradingLead: true,
-			AllParties: true, AllAccounts: true, Grants: []string{"OPS_CONTEXT", "CONFIG_READ", "RULE_MANAGE",
-				"REGISTRY_READ", "ACCOUNT_MANAGE", ops.ResourceID(issuer, "CREDIT_LIMIT", party, "", "")}}
-		accounts, err := f.OpenClient(ctx, importer, postgres.ClientOpening{Entity: issuer, Party: party,
-			Proof: "demo-opening-" + party, Verifier: enrollment, Assets: []string{"BTC", "USDT"}, Policy: credit})
-		if err != nil {
+		if err := x.openParty(ctx, f, party); err != nil {
 			return err
 		}
-		if party == "client" {
-			x.client = accounts
-		}
-		if _, err = f.PutBudget(ctx, edit, capacity.Direction{Asset: "BTC", Long: "3", Short: "2", Threshold: "1"}); err != nil {
-			return err
-		}
-		product := catalog.Product{Enabled: true, PrecisionSet: true, Spot: symbol, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true},
-			Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
-		k := catalog.Key{Entity: issuer, Institution: party, Pair: symbol}
-		if _, err := f.PutInstrument(ctx, k, product, 0, enrollment); err != nil {
-			return err
-		}
-		policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
-			Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
-			Routes:    []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}},
-			Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 1, Rate: x.approval.AnchorRate, FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}}
-		if _, err := f.PutTradingPolicy(ctx, k, k.Institution, policy, 0, enrollment); err != nil {
+	}
+	return nil
+}
+
+// Provision exactly one test party without reinitializing shared market,
+// funding, rules, send permissions or existing customer accounts.
+func (x *localScenario) openParty(ctx context.Context, f localFacts, party string) error {
+	edit := postgres.BudgetEdit{Entity: issuer, Actor: enrollment, Institution: party}
+	credit := capacity.Policy{Mode: capacity.Credit, Currency: "USD", CreditLine: "200000", Absolute: "200000", Near: "200000", FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}
+	// This ephemeral importer is not enrolled as a login. Give it only
+	// this customer's initial rule and account provisioning grants.
+	importer := ops.Operator{Entity: issuer, Actor: "local-opening", Revision: 1, Role: "operator", TradingLead: true,
+		AllParties: true, AllAccounts: true, Grants: []string{"OPS_CONTEXT", "CONFIG_READ", "RULE_MANAGE",
+			"REGISTRY_READ", "ACCOUNT_MANAGE", ops.ResourceID(issuer, "CREDIT_LIMIT", party, "", "")}}
+	accounts, err := f.OpenClient(ctx, importer, postgres.ClientOpening{Entity: issuer, Party: party,
+		Proof: "demo-opening-" + party, Verifier: enrollment, Assets: []string{"BTC", "USDT"}, Policy: credit})
+	if err != nil {
+		return err
+	}
+	if party == "client" {
+		x.client = accounts
+	}
+	if _, err = f.PutBudget(ctx, edit, capacity.Direction{Asset: "BTC", Long: "3", Short: "2", Threshold: "1"}); err != nil {
+		return err
+	}
+	product := catalog.Product{Enabled: true, PrecisionSet: true, Spot: symbol, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true},
+		Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
+	k := catalog.Key{Entity: issuer, Institution: party, Pair: symbol}
+	if _, err := f.PutInstrument(ctx, k, product, 0, enrollment); err != nil {
+		return err
+	}
+	policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
+		Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
+		Routes:    []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}},
+		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 1, Rate: x.approval.AnchorRate, FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}}
+	if _, err := f.PutTradingPolicy(ctx, k, k.Institution, policy, 0, enrollment); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (x *localScenario) putIdentities(ctx context.Context, f localFacts) error {
+	for _, change := range x.identities {
+		req := id.Request{Surface: id.Operations, Organization: issuer, RequestID: rand.Text(), Address: "127.0.0.1"}
+		if _, err := f.PutIdentity(ctx, req, enrollment, change); err != nil {
 			return err
 		}
 	}
@@ -255,11 +276,8 @@ func (x *localScenario) terms(ctx context.Context, f localFacts) error {
 }
 
 func (x *localScenario) seed(ctx context.Context, f localFacts) error {
-	for _, change := range x.identities {
-		req := id.Request{Surface: id.Operations, Organization: issuer, RequestID: rand.Text(), Address: "127.0.0.1"}
-		if _, err := f.PutIdentity(ctx, req, enrollment, change); err != nil {
-			return err
-		}
+	if err := x.putIdentities(ctx, f); err != nil {
+		return err
 	}
 	if err := initialHoldings(ctx, f); err != nil {
 		return err
@@ -268,7 +286,7 @@ func (x *localScenario) seed(ctx context.Context, f localFacts) error {
 	// A customer recipient must bind to the party opened by terms in this transaction.
 	var recipients []registry.Prepared
 	for _, command := range x.directory {
-		if x.peer != nil && command.Action() == "RECIPIENT_MANAGE" {
+		if command.Action() == "RECIPIENT_MANAGE" {
 			recipients = append(recipients, command)
 			continue
 		}

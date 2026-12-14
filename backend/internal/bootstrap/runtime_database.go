@@ -1,0 +1,315 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ckanner/lp-mm/backend/db"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+)
+
+var embeddedMigrations = sync.OnceValues(db.Migrations)
+
+const runtimeIdentity = `SELECT current_database()='postgres' AND current_setting('server_version_num')='190000'
+ AND current_setting('lpmm.runtime',true) LIKE '/%'
+ AND CASE WHEN $2::bool THEN current_setting('data_directory')=current_setting('lpmm.runtime',true)||'/data' ELSE true END
+ AND current_user = CASE WHEN $2::bool THEN 'lpmm_test' ELSE 'lpmm_app' END
+ AND CASE WHEN $3::bool THEN inet_server_addr() IS NOT NULL AND EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
+ ELSE inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
+  AND current_setting('lpmm.runtime',true)=$1 AND CASE WHEN $2::bool THEN current_setting('unix_socket_directories')=$1 ELSE true END END,
+ to_regclass('public.lpmm_runtime_versions') IS NOT NULL`
+
+const emptyRuntimeDB = `SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname NOT IN ('postgres','template0','template1'))
+ AND NOT EXISTS(SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema'))
+ AND NOT EXISTS(SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass AND refobjid='public'::regnamespace)
+ AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname<>current_user AND (rolcanlogin OR rolname !~ '^pg_'))`
+
+const runtimeInstall = `
+ CREATE ROLE lpmm_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ CREATE TABLE lpmm_runtime_versions(version integer PRIMARY KEY, name text NOT NULL, digest text NOT NULL);
+ CREATE TABLE lpmm_runtime_seed(singleton boolean PRIMARY KEY CHECK(singleton), keys_hash text NOT NULL, users_hash text NOT NULL);
+ CREATE TABLE lpmm_runtime_signals(name text PRIMARY KEY,observed timestamptz NOT NULL,state text NOT NULL,pending boolean NOT NULL);`
+
+// The service role cannot run DDL, rewrite the migration history or
+// directly update account balances. Only the audited posting trigger can
+// apply ledger deltas. Row locking needs UPDATE on at least one column.
+const runtimeGrant = `
+ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+ GRANT USAGE ON SCHEMA public TO lpmm_app;
+ GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO lpmm_app;
+ GRANT DELETE ON access_sessions TO lpmm_app;
+ GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO lpmm_app;
+ REVOKE INSERT,UPDATE ON lpmm_runtime_versions,lpmm_runtime_seed FROM lpmm_app;
+ REVOKE UPDATE ON ledger_accounts FROM lpmm_app;
+ ALTER FUNCTION check_and_post_journal() SET search_path = pg_catalog,public,pg_temp;
+ ALTER FUNCTION check_and_post_journal() SECURITY DEFINER;
+ REVOKE EXECUTE ON FUNCTION check_and_post_journal() FROM PUBLIC;
+ CREATE OR REPLACE FUNCTION public.lpmm_check_schema() RETURNS boolean LANGUAGE sql STABLE
+ SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $schema$ ` + localSchema + ` AND current_setting('data_directory')=current_setting('lpmm.runtime',true)||'/data' AND CASE WHEN inet_server_addr() IS NULL THEN current_setting('unix_socket_directories')=current_setting('lpmm.runtime',true) ELSE true END $schema$;
+ REVOKE EXECUTE ON FUNCTION public.lpmm_check_schema() FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION public.lpmm_check_schema() TO lpmm_app;`
+
+const runtimeHistory = `SELECT coalesce(array_agg(version::text||':'||name||':'||digest ORDER BY version),'{}') FROM public.lpmm_runtime_versions`
+
+func checkRuntimeSchema(ctx context.Context, tx pgx.Tx, migrate bool, scripts []db.Migration) error {
+	var history []string
+	if err := tx.QueryRow(ctx, runtimeHistory).Scan(&history); err != nil {
+		return err
+	}
+	if len(history) > len(scripts) || !migrate && len(history) != len(scripts) {
+		return errRuntime
+	}
+	for i, m := range scripts {
+		if i < len(history) {
+			if history[i] != fmt.Sprintf("%d:%s:%s", i+1, m.Name, m.Digest) {
+				return errRuntime
+			}
+			continue
+		}
+		if _, err := tx.Exec(ctx, m.Up); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO public.lpmm_runtime_versions(version,name,digest) VALUES($1,$2,$3)", i+1, m.Name, m.Digest); err != nil {
+			return err
+		}
+	}
+	if len(history) < len(scripts) {
+		if _, err := tx.Exec(ctx, runtimeGrant); err != nil {
+			return err
+		}
+	}
+	var ready bool
+	checks := "SELECT public.lpmm_check_schema()"
+	if tx.QueryRow(ctx, checks).Scan(&ready) != nil || !ready {
+		return errRuntime
+	}
+	return nil
+}
+
+// A separate SQL transaction per maintenance command preserves the previous
+// complete schema and seed in case of any pre-commit failure.
+func (r Runtime) prepare(ctx context.Context, store postgres.Beginner, deps runtimeDeps) (persistentConfig, error) {
+	cfg := persistentConfig{Action: r.Action, Root: r.Root, Merchant: r.Merchant, PlatformAddr: r.PlatformAddr, OpsAddr: r.OpsAddr, PlatformOrigin: r.PlatformOrigin, OpsOrigin: r.OpsOrigin}
+	tx, err := store.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return cfg, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var valid, installed bool
+	if tx.QueryRow(ctx, runtimeIdentity, r.Root, r.admin(), r.DatabaseFile != "").Scan(&valid, &installed) != nil || !valid {
+		return cfg, errRuntime
+	}
+	if r.admin() {
+		if tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(7101071)").Scan(&valid) != nil || !valid {
+			return cfg, errRuntime
+		}
+	}
+	migrate := r.Action == "migrate"
+	if !installed {
+		if !migrate || tx.QueryRow(ctx, emptyRuntimeDB).Scan(&valid) != nil || !valid {
+			return cfg, errRuntime
+		}
+		if _, err = tx.Exec(ctx, runtimeInstall); err != nil {
+			return cfg, err
+		}
+	}
+	scripts, err := embeddedMigrations()
+	if err != nil || checkRuntimeSchema(ctx, tx, migrate, scripts) != nil {
+		return cfg, errRuntime
+	}
+	if migrate {
+		if _, err = tx.Exec(ctx, runtimeMaintenance); err != nil {
+			return cfg, err
+		}
+	} else {
+		if err = r.prepareIdentity(ctx, tx, &cfg, deps.seed); err != nil {
+			return cfg, err
+		}
+	}
+	if r.Action == "onboard" {
+		if err = importMerchant(ctx, tx, cfg, deps.onboard); err != nil {
+			return cfg, err
+		}
+	}
+	if !r.admin() && r.Action != "worker" {
+		key := filepath.Join(r.Root, "key")
+		if !privateFile(key) {
+			return cfg, errConfig
+		}
+		cfg.Cert, err = tls.LoadX509KeyPair(filepath.Join(r.Root, "crt"), key)
+		if err != nil {
+			return cfg, err
+		}
+	}
+	return cfg, tx.Commit(ctx)
+}
+
+type diskKeys struct {
+	Auth, Bank []byte
+	Writer     string
+	SeedTime   time.Time
+}
+
+func keyDigest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+func readPrivate(path string) ([]byte, error) {
+	if !privateFile(path) {
+		return nil, errConfig
+	}
+	return os.ReadFile(path)
+}
+
+// Use a savepoint so the credential receipts and all business facts commit
+// once, at the outer transaction boundary.
+type runtimeSeedTx struct{ pgx.Tx }
+
+func (t runtimeSeedTx) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) {
+	return t.Begin(ctx)
+}
+
+func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, seed runtimeImport) error {
+	var keyHash, userHash string
+	err := tx.QueryRow(ctx, "SELECT keys_hash,users_hash FROM public.lpmm_runtime_seed WHERE singleton").Scan(&keyHash, &userHash)
+	keyPath, userPath := filepath.Join(r.Root, "keys.json"), filepath.Join(r.Root, "users.json")
+	if errors.Is(err, pgx.ErrNoRows) && r.Action == "seed" {
+		return createRuntimeSeed(ctx, tx, cfg, keyPath, userPath, seed)
+	}
+	data, readErr := readPrivate(keyPath)
+	var keys diskKeys
+	if err != nil || readErr != nil || keyDigest(data) != keyHash || json.Unmarshal(data, &keys) != nil ||
+		len(keys.Auth) != 32 || len(keys.Bank) != 32 || keys.Writer == "" || keys.SeedTime.IsZero() {
+		return errRuntime
+	}
+	if r.DatabaseFile == "" {
+		users, e := readPrivate(userPath)
+		if e != nil || keyDigest(users) != userHash {
+			return errRuntime
+		}
+	}
+	cfg.AuthKey, cfg.BankKey, cfg.Writer, cfg.SeedTime = keys.Auth, keys.Bank, keys.Writer, keys.SeedTime
+	return nil
+}
+
+// Stage files privately until the business callback has completed. Never
+// replace either final file, including after a crash or an ambiguous COMMIT.
+func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, keyPath, userPath string, seed runtimeImport) error {
+	dir, err := os.MkdirTemp(cfg.Root, ".seed-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	k := diskKeys{Auth: secret(), Bank: secret(), Writer: rand.Text(), SeedTime: time.Now().UTC().Truncate(time.Microsecond)}
+	body, _ := json.Marshal(k)
+	tmp := *cfg
+	tmp.Root, tmp.AuthKey, tmp.BankKey, tmp.Writer, tmp.SeedTime = dir, k.Auth, k.Bank, k.Writer, k.SeedTime
+	if err = seed(ctx, tmp, runtimeSeedTx{tx}); err != nil {
+		return err
+	}
+	source := filepath.Join(dir, "users.json")
+	users, err := readPrivate(source)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO public.lpmm_runtime_seed(singleton,keys_hash,users_hash) VALUES(true,$1,$2)", keyDigest(body), keyDigest(users)); err != nil {
+		return err
+	}
+	return publishSeed(dir, body, keyPath, source, userPath)
+}
+
+func publishSeed(dir string, body []byte, keyPath, source, userPath string) error {
+	prepared := filepath.Join(dir, "keys.json")
+	if err := os.WriteFile(prepared, body, 0600); err != nil {
+		return err
+	}
+	if err := os.Link(prepared, keyPath); err != nil {
+		return err
+	}
+	if err := os.Link(source, userPath); err != nil {
+		return errors.Join(err, os.Remove(keyPath))
+	}
+	return nil
+}
+
+// Refresh the narrow account registry grant even on an up-to-date schema.
+// Only the migration owner sees the onboarding receipt register.
+const runtimeMaintenance = `CREATE TABLE IF NOT EXISTS public.lpmm_runtime_merchants(
+ merchant text PRIMARY KEY, users_hash text NOT NULL);
+ REVOKE ALL PRIVILEGES ON public.lpmm_runtime_merchants FROM lpmm_app;
+ REVOKE INSERT,UPDATE ON ledger_accounts FROM lpmm_app;
+ REVOKE UPDATE(id) ON ledger_accounts FROM lpmm_app;
+ GRANT INSERT(entity_id,account_key,category,owner_key,subaccount,currency) ON ledger_accounts TO lpmm_app;
+ GRANT UPDATE(registry_active,registry_revision,registry_updated_at) ON ledger_accounts TO lpmm_app;`
+
+func importMerchant(ctx context.Context, tx pgx.Tx, cfg persistentConfig, onboard runtimeImport) error {
+	dest := filepath.Join(cfg.Root, "users-"+cfg.Merchant+".json")
+	var digest string
+	err := tx.QueryRow(ctx, "SELECT users_hash FROM public.lpmm_runtime_merchants WHERE merchant=$1", cfg.Merchant).Scan(&digest)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		existing, e := readPrivate(dest)
+		if err != nil || e != nil || keyDigest(existing) != digest {
+			return errRuntime
+		}
+		return nil
+	}
+	dir, err := os.MkdirTemp(cfg.Root, ".merchant-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	cfg.Root = dir
+	if err = onboard(ctx, cfg, runtimeSeedTx{tx}); err != nil {
+		return err
+	}
+	source := filepath.Join(dir, "users.json")
+	data, err := readPrivate(source)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO public.lpmm_runtime_merchants(merchant,users_hash) VALUES($1,$2)", cfg.Merchant, keyDigest(data)); err != nil {
+		return err
+	}
+	return os.Link(source, dest)
+}
+
+// Re-check the selected test database on each physical connection, including
+// when a pool reconnects after a database restart. Only the original seed
+// and migration history may be used by an already running service.
+type runtimeQuery interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (r Runtime) verifyTarget(ctx context.Context, q runtimeQuery, fingerprint string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var valid, installed bool
+	if q.QueryRow(ctx, runtimeIdentity, r.Root, false, r.DatabaseFile != "").Scan(&valid, &installed) != nil || !valid || !installed {
+		return errRuntime
+	}
+	var bound bool
+	if q.QueryRow(ctx, "SELECT keys_hash=$1 AND public.lpmm_check_schema() FROM public.lpmm_runtime_seed WHERE singleton", fingerprint).Scan(&bound) != nil || !bound {
+		return errRuntime
+	}
+	var history []string
+	scripts, err := embeddedMigrations()
+	if err != nil || q.QueryRow(ctx, runtimeHistory).Scan(&history) != nil || len(scripts) != len(history) {
+		return errRuntime
+	}
+	for i, m := range scripts {
+		if history[i] != fmt.Sprintf("%d:%s:%s", i+1, m.Name, m.Digest) {
+			return errRuntime
+		}
+	}
+	return nil
+}

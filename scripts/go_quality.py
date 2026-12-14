@@ -16,7 +16,8 @@ LAYERS = {
     "ports": {"domain", "ports"},
     "app": {"domain", "app", "ports"},
     "adapters": {"domain", "app", "ports", "adapters", "gen"},
-    "bootstrap": {"domain", "app", "ports", "adapters", "bootstrap", "gen"},
+    "db": set(),
+    "bootstrap": {"db", "domain", "app", "ports", "adapters", "bootstrap", "gen"},
     "cmd": {"bootstrap"},
     "gen": {"gen"},
 }

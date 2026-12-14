@@ -52,6 +52,12 @@ type Facts struct {
 	profile string
 }
 
+// ClockUS reads the primary clock on this transaction's connection, after
+// previous writes. Transaction and client clocks may predate their effects.
+func (f *Facts) ClockUS(ctx context.Context) (int64, error) {
+	return f.q.HedgeClock(ctx)
+}
+
 // WithinFacts only returns nil after COMMIT, including deferred SQL checks.
 // Discard ALL provisional results on error. Never retry an unknown commit
 // blindly: read the primary under the original identity first.

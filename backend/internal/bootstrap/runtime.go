@@ -1,0 +1,202 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+)
+
+var (
+	errRuntime = errors.New("常驻服务未启动，请核对独立数据库、版本、初始化文件及运行权限")
+	errConfig  = errors.New("常驻配置无效，请核对操作、私有目录、服务地址或数据库配置")
+	errLeader  = errors.New("当前已有任务进程，或数据库租约中断")
+)
+
+// Runtime describes one process. No implicit database address, sample account
+// or credential fallback is available to a service that cannot reach its DB.
+type Runtime struct {
+	Root, Action, DatabaseFile, Merchant string
+	PlatformAddr, OpsAddr                string
+	PlatformOrigin, OpsOrigin            string
+}
+
+type persistentConfig struct {
+	Pin                                              pinGeneration
+	Action, Root, Merchant                           string
+	AuthKey, BankKey                                 []byte
+	Writer                                           string
+	SeedTime                                         time.Time
+	Cert                                             tls.Certificate
+	PlatformAddr, OpsAddr, PlatformOrigin, OpsOrigin string
+}
+
+type runtimeImport func(context.Context, persistentConfig, postgres.Beginner) error
+
+type runtimeDeps struct {
+	pool          poolMaker
+	seed, onboard runtimeImport
+	serve         func(context.Context, persistentConfig, localCluster) error
+}
+
+func (r Runtime) Start(ctx context.Context) error {
+	hlog.SetOutput(io.Discard)
+	return r.start(ctx, runtimeDeps{pool: localPool, seed: persistentSeed, onboard: persistentOnboard, serve: persistentRun}, os.Environ())
+}
+
+func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) error {
+	if !r.valid(env) {
+		return errConfig
+	}
+	cfg, err := r.connection()
+	if err != nil {
+		return errConfig
+	}
+	if !r.admin() {
+		body, e := readPrivate(filepath.Join(r.Root, "keys.json"))
+		if e != nil {
+			return errConfig
+		}
+		fingerprint := keyDigest(body)
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			return r.verifyTarget(ctx, conn, fingerprint)
+		}
+	}
+	var cluster localCluster
+	for _, slot := range []*localDB{&cluster.trading, &cluster.control, &cluster.ops} {
+		p, err := deps.pool(ctx, cfg.Copy())
+		if err != nil {
+			return errRuntime
+		}
+		defer p.Close()
+		*slot = p
+	}
+	run, err := r.prepare(ctx, cluster.trading, deps)
+	if err != nil {
+		return errRuntime
+	}
+	if r.admin() {
+		return nil
+	}
+	start := func(ctx context.Context, pin pinGeneration) error {
+		run.Pin = pin
+		return deps.serve(ctx, run, cluster)
+	}
+	if r.Action == "serve" || r.Action == "worker" {
+		return singleton(ctx, cluster.control, start)
+	}
+	return start(ctx, nil)
+}
+
+func (r Runtime) admin() bool {
+	return r.Action == "migrate" || r.Action == "seed" || r.Action == "onboard"
+}
+
+func (r Runtime) valid(env []string) bool {
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "PG") {
+			return false
+		}
+	}
+	dir, err := os.Lstat(r.Root)
+	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 || !filepath.IsAbs(r.Root) || filepath.Clean(r.Root) != r.Root || strings.ContainsAny(r.Root, "'\\\r\n") {
+		return false
+	}
+	if r.Action == "onboard" {
+		return r.DatabaseFile == "" && validMerchant(r.Merchant)
+	}
+	if r.Merchant != "" {
+		return false
+	}
+	if r.admin() {
+		return r.DatabaseFile == ""
+	}
+	if r.Action == "worker" {
+		return true
+	}
+	if r.Action != "serve" && r.Action != "platform" && r.Action != "ops" {
+		return false
+	}
+	return (r.Action == "ops" || validSite(r.PlatformAddr, r.PlatformOrigin, r.DatabaseFile != "")) &&
+		(r.Action == "platform" || validSite(r.OpsAddr, r.OpsOrigin, r.DatabaseFile != "")) &&
+		(r.Action != "serve" || r.PlatformAddr != r.OpsAddr && r.PlatformOrigin != r.OpsOrigin)
+}
+
+func validSite(addr, origin string, remote bool) bool {
+	host, err := netip.ParseAddrPort(addr)
+	u, e := url.Parse(origin)
+	return err == nil && host.Port() != 0 && host.Addr().Zone() == "" && (host.Addr().IsLoopback() || remote && host.Addr().IsPrivate()) &&
+		e == nil && u.Scheme == "https" && u.Hostname() != "" && origin == "https://"+u.Host
+}
+
+func privateFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && filepath.IsAbs(path) && info.Mode().IsRegular() && info.Mode().Perm() == 0600 && info.Size() > 0 && info.Size() <= 1<<20
+}
+
+func remoteDSN(path string) (string, error) {
+	if !privateFile(path) {
+		return "", errConfig
+	}
+	data, err := os.ReadFile(path)
+	value := strings.TrimSpace(string(data))
+	u, e := url.Parse(value)
+	if err != nil || e != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.User.Username() != "lpmm_app" || u.Path != "/postgres" || u.Fragment != "" {
+		return "", errConfig
+	}
+	host, herr := netip.ParseAddr(u.Hostname())
+	q, qerr := url.ParseQuery(u.RawQuery)
+	if herr != nil || host.Zone() != "" || !host.IsPrivate() && !host.IsLoopback() || qerr != nil || q.Get("sslmode") != "verify-full" || !filepath.IsAbs(q.Get("sslrootcert")) {
+		return "", errConfig
+	}
+	for k, v := range q {
+		if len(v) != 1 || (k != "sslmode" && k != "sslrootcert" && k != "sslcert" && k != "sslkey") {
+			return "", errConfig
+		}
+	}
+	if (q.Has("sslkey") || q.Has("sslcert")) && (!privateFile(q.Get("sslkey")) || !filepath.IsAbs(q.Get("sslcert"))) {
+		return "", errConfig
+	}
+	return value, nil
+}
+
+func (r Runtime) connection() (*pgxpool.Config, error) {
+	login := "lpmm_app"
+	if r.admin() {
+		login = "lpmm_test"
+	}
+	dsn := "host='" + r.Root + "' port=59871 user=" + login + " dbname=postgres sslmode=disable"
+	if r.DatabaseFile != "" {
+		value, err := remoteDSN(r.DatabaseFile)
+		if err != nil {
+			return nil, err
+		}
+		dsn = value
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxConns = 5
+	c := cfg.ConnConfig
+	c.ConnectTimeout = 5 * time.Second
+	c.RuntimeParams = map[string]string{"statement_timeout": "15s", "lock_timeout": "5s", "search_path": "public"}
+	c.Fallbacks = nil
+	if r.DatabaseFile != "" {
+		c.TLSConfig.MinVersion = tls.VersionTLS13
+	}
+	return cfg, nil
+}

@@ -217,6 +217,33 @@ type movementPair struct {
 	AtMS                                                                                                         int64
 }
 
+func trainingPair(ms int64) movementPair {
+	return movementPair{"client", "alpha-demo", "1", "user-credit", "wallet", "1", "3503.5", "-0.05", strings.Repeat("a", 64), strings.Repeat("b", 64), ms}
+}
+
+// Seed two fixed external observations before any user can sign in. These
+// are neither journal entries nor a way to confirm an operator's submission.
+func (x *localScenario) preloadStatements(ctx context.Context, f localFacts, observed time.Time) error {
+	// The registry uses microseconds and the synthetic statement only carries
+	// milliseconds. Truncation could place it before the wallet existed.
+	ms := observed.Add(time.Millisecond - time.Nanosecond).UnixMilli()
+	raw, _ := json.Marshal(trainingPair(ms))
+	proofs, ok := x.pairNotes(materialNote{Entity: issuer, Purpose: statementPurpose, IssuedMS: ms, Document: string(raw)})
+	if !ok {
+		return errIsolation
+	}
+	for _, proof := range proofs {
+		got, err := f.VerifyMovement(ctx, proof)
+		if err != nil {
+			return err
+		}
+		if got.Replay {
+			return errIsolation
+		}
+	}
+	return nil
+}
+
 // An exact model of this rehearsal's two independently observed statements.
 // Never infer a receipt from the customer's order or use a submitted amount
 // to create the proof. Local account keys are bound at provisioning time.
@@ -227,7 +254,7 @@ func (x *localScenario) pairNotes(note materialNote) ([2]mv.Verification, bool) 
 		return proofs, false
 	}
 	raw, _ := json.Marshal(v)
-	want := movementPair{"client", "alpha-demo", "1", "user-credit", "wallet", "1", "3503.5", "-0.05", strings.Repeat("a", 64), strings.Repeat("b", 64), v.AtMS}
+	want := trainingPair(v.AtMS)
 	target, err := registry.TargetProof(issuer, nil, wallet())
 	if !bytes.Equal(raw, []byte(note.Document)) || v != want || v.AtMS <= 0 || v.AtMS > note.IssuedMS ||
 		time.UnixMilli(v.AtMS).Before(time.UnixMicro(x.approval.FromUS)) || !time.UnixMilli(note.IssuedMS).Before(time.UnixMicro(x.approval.UntilUS)) ||
