@@ -110,13 +110,15 @@ def certificate(root, action, site=None):
             run(["openssl", "verify", "-CAfile", root / "ca", leaf], root, "站点证书与本机签发记录不同")
             with svc.lock(root, "certificate"):
                 require((root / "crt").read_text(encoding="ascii") == pem, "站点证书已变化，请重试")
-                subprocess.run(["/usr/bin/security", "add-trusted-cert", "-r", "trustAsRoot", "-p", "ssl", leaf],
-                               check=True)
+                keychain = Path.home() / "Library/Keychains/login.keychain-db"
+                require(keychain.is_file() and not keychain.is_symlink(), "未找到当前用户的登录钥匙串，请手动核对站点证书")
+                subprocess.run(["/usr/bin/security", "add-trusted-cert", "-r", "trustAsRoot", "-p", "ssl",
+                                "-k", keychain, leaf], check=True)
         for host in sorted(SITE_NAMES):
             check = subprocess.run(["/usr/bin/security", "verify-cert", "-p", "ssl", "-s", host, "-c", leaf, "-L", "-q"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             require(check.returncode == 0, "当前用户尚未信任本站，请在本机双站运行时执行 mise run dev:cert trust")
-        print("当前用户已信任平台和运营站点证书")
+        print("macOS 当前用户的双站 SSL 检查通过，浏览器信任状态以实际页面为准")
 
 
 def main():

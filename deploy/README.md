@@ -28,9 +28,9 @@ mise install
 
 ## 本机证书和登录
 
-macOS 初次访问先执行 `mise run dev:cert` 核对站点证书指纹和信任状态。确认是自己的本机测试站点后执行 `mise run dev:cert trust`，在系统弹窗里自行授权。只运行单站时可用 `mise run dev:cert trust platform` 或 `mise run dev:cert trust ops`。两站共用一张叶子证书，命令核验所选站点与本机证书一致，只在当前用户范围信任该证书用于 SSL，不安装 CA。日常启动和打开浏览器都不会自动更改信任。
+macOS 初次访问先执行 `mise run dev:cert` 核对站点证书指纹和信任状态。确认是自己的本机测试站点后执行 `mise run dev:cert trust`，在系统弹窗里自行授权。只运行单站时可用 `mise run dev:cert trust platform` 或 `mise run dev:cert trust ops`。两站共用一张叶子证书，命令核验所选站点与本机证书一致，将该公钥证书加入当前用户的登录钥匙串，限定为 SSL 信任，不安装 CA。日常启动和打开浏览器都不会自动更改信任。
 
-需要提前生成文件时执行 `mise run dev:cert init`，正常启动会自动完成。停止使用或更换证书前用 `mise run dev:cert remove` 移除当前证书的用户信任。证书更新后需重新核对和授权。若已换证，请在系统钥匙串按原指纹移除旧项。Linux 或使用独立信任库的浏览器须在用户证书管理器中核对本机站点证书 `.local/services/crt`。浏览器仍报错时先检查域名解析和证书，切勿关闭 HTTPS 校验。
+需要提前生成文件时执行 `mise run dev:cert init`，正常启动会自动完成。停止使用或更换证书前用 `mise run dev:cert remove` 移除当前证书的用户信任，钥匙串可以保留公钥证书。证书更新后需重新核对和授权。若已换证，请在系统钥匙串按原指纹移除旧项。Linux 或使用独立信任库的浏览器须在用户证书管理器中核对本机站点证书 `.local/services/crt`。`status` 只反映 macOS 的 SSL 检查。Dia 可能仍提示 `NET::ERR_CERT_AUTHORITY_INVALID`。重新打开浏览器后如有警告，请核对站点域名和完整 SHA-256，存在不符时停止登录。切勿关闭 HTTPS 校验。
 
 ```sh
 mise run dev:browser

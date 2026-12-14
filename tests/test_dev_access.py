@@ -142,12 +142,21 @@ class TestDevAccess(unittest.TestCase):
                 patch.object(svc, "check_sites") as active, patch.object(subprocess, "run") as security, \
                 patch("sys.stdout", self.out):
             security.return_value.returncode = 0
-            ui.certificate(self.root, "trust")
+            keychain = self.root / "Library/Keychains/login.keychain-db"
+            with patch.object(Path, "home", return_value=self.root), self.assertRaises(svc.LocalError):
+                ui.certificate(self.root, "trust")
+            security.assert_not_called()
+            active.reset_mock()
+            keychain.parent.mkdir(parents=True)
+            keychain.touch()
+            with patch.object(Path, "home", return_value=self.root):
+                ui.certificate(self.root, "trust")
             active.assert_called_once_with(self.root, None)
             self.assertEqual(security.call_args_list[0].args[0][:-1],
-                             ["/usr/bin/security", "add-trusted-cert", "-r", "trustAsRoot", "-p", "ssl"])
+                             ["/usr/bin/security", "add-trusted-cert", "-r", "trustAsRoot", "-p", "ssl", "-k", keychain])
             self.assertEqual(len(security.call_args_list), 3)
-            ui.certificate(self.root, "trust", "ops")
+            with patch.object(Path, "home", return_value=self.root):
+                ui.certificate(self.root, "trust", "ops")
             active.assert_called_with(self.root, "ops")
             ui.certificate(self.root, "remove")
             self.assertEqual(security.call_args.args[0][1], "remove-trusted-cert")
