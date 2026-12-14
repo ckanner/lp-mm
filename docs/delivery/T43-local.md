@@ -10,6 +10,8 @@
 
 ## 启动和停止
 
+使用 mise 时先看[首次准备和三角色演示](../04-交付状态与本地演示.md)。在根目录运行 `mise run demo-check` 可构建双站并自动核验三轮对账，`mise run demo` 打开交互窗口。下方保留分步命令和仅验 API 的入口。
+
 [联验中断与恢复](./T43-cleanup.md)记录同步失败、Playwright 中断和启动器退出的复验方式。普通演示与自动联验分别管理网页预览。
 
 从仓库根目录执行。先按 [工程基线](./T02.md) 准备 Go 1.27.5、已缓存且与 go.sum 匹配的后端依赖、独立 PostgreSQL 19.0 的 postgres、initdb、pg_ctl 可执行文件，另需 Python 3、OpenSSL 和可写的本机 /tmp。服务使用类 Unix 系统的私有套接字。脚本仅使用本地依赖缓存。已安装 PostgreSQL 实例的地址、账号和数据库名均不接受。
