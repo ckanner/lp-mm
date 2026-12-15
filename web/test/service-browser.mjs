@@ -1,10 +1,11 @@
-// Disposable local acceptance only. No network fixtures, stored profiles or recordings.
+// Disposable local acceptance only. No network fixtures, stored profiles or real accounts.
 import assert from "node:assert/strict";
 import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import { nextCode, roles } from "./connected/fixture.ts";
+import * as film from "./service-film.mjs";
 
 // Fixed acceptance origins match check_services.PORTS. Never use an ambient dev session.
 const platform = "https://platform.localhost:5573";
@@ -26,7 +27,7 @@ function code(user, role) {
 }
 
 function press(page, name) {
-  return page.getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
+  return film.click(page.getByRole("button", { name, exact: typeof name === "string" }));
 }
 function text(page, name, value) {
   return page.getByRole("textbox", { name, exact: true }).fill(value);
@@ -52,6 +53,7 @@ async function login(browser, role, user, origin) {
   const url = origin === platform ? "/v1" : base;
   const context = await browser.newContext({
     locale: "zh-CN",
+    viewport: film.filming ? { width: 1440, height: 900 } : undefined,
     serviceWorkers: "block",
     ignoreHTTPSErrors: false,
   });
@@ -91,12 +93,14 @@ async function customer(page) {
   await text(page, "询价数量（选填）", "0.05");
   const quote = await action(page, "/v1/quotes", "POST", () => press(page, "获取报价"));
   assert.equal(quote.levels[0].price, "70070");
+  await film.scene(2);
   stage = "客户成交";
   const row = await action(page, "/v1/orders", "POST", () => press(page, "确认买入 BTC"));
   assert.equal(row.quoteId, quote.quoteId);
   assert.equal(row.quantity, "0.05");
   assert.equal(row.amount, "3503.5");
   await page.getByText(row.orderId, { exact: true }).waitFor();
+  await film.scene(3);
   stage = "客户查询原单";
   await press(page, "成交记录");
   await page.getByRole("button", { name: row.orderId, exact: true }).waitFor();
@@ -176,12 +180,15 @@ async function settle(page, trade) {
     { source: "payment", amount: trade.amount, asset: "USDT", out: false },
     { source: "delivery", amount: trade.quantity, asset: "BTC", out: true },
   ];
+  await film.scene(5);
   stage = "进入资金业务登记";
   await press(page, "资金业务登记");
   for (const item of facts) {
     await delay(1050);
+    if (item.out) await film.scene(6);
     item.journal = await record(page, item);
   }
+  await film.scene(7);
   stage = "进入履约核销";
   await press(page, "履约核销");
   await text(page, "履约单号", obligation);
@@ -199,6 +206,7 @@ async function settle(page, trade) {
   let current = await status(() => press(page, "查询履约单号"), "RECEIVABLE");
   for (const item of facts) {
     await delay(1050);
+    if (item.out) await film.scene(8);
     stage = item.out ? "交付核销、占用释放" : "收款核销、保留占用";
     const source = current.sources.find((r) => r.id === item.source);
     assert.equal(source.journal, item.journal);
@@ -212,6 +220,7 @@ async function settle(page, trade) {
 }
 
 async function credit(page) {
+  await film.scene(9);
   stage = "对手方管理与授信";
   await action(page, base + "/catalogue", "GET", () => press(page, "对手方管理"));
   stage = "授信行选择";
@@ -249,15 +258,20 @@ async function main() {
   try {
     stage = "客户登录";
     const buyer = await login(browser, "customer", users.customer, platform);
+    await film.begin(buyer.page, 1);
     const trade = await customer(buyer.page);
+    await film.finish();
     await buyer.logout();
     stage = "运营登录";
     const operator = await login(browser, "operator", users.operator, ops);
+    await film.begin(operator.page, 4);
     await settle(operator.page, trade);
     await delay(1050);
     await credit(operator.page);
     stage = "运营退出";
+    await film.finish();
     await operator.logout();
+    await film.captions(browser);
     console.log("客户询价成交、原号查回、运营穿透、两笔收付、双边核销与授信变更通过");
   } finally {
     await browser.close();
