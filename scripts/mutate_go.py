@@ -225,6 +225,19 @@ def venue_clock():
            "return open, err", "TestHasOpenProbes")
 
 
+def persistent_observations():
+    detect("internal/bootstrap", "market_signals.go", "300*time.Millisecond", "time.Second", "TestMarketSignalBudget")
+    detect("internal/bootstrap", "local_sites.go", "open || len(due)+len(queued) > 0",
+           "open && false || len(due)+len(queued) > 0", "TestSweepObservations")
+    detect("internal/bootstrap", "local_sites.go", "errors.Join(e1, e2, e3)",
+           "errors.Join(e1, e2); _ = e3", "TestSweepObservations")
+    detect("internal/bootstrap", "market_signals.go", "m.observe(mode, b.At,", "m.observe(mode, b.At.Add(-time.Second),", "TestSignalWatch")
+    detect("internal/bootstrap", "market_signals.go", "s.LastOnline = at", "s.LastOnline = time.Time{}", "TestSignalWatch")
+    detect("internal/bootstrap", "market_signals.go", 'state != "DISCONNECTED"', 'state == "DISCONNECTED"', "TestObservationOrder")
+    detect("internal/app/operations", "system.go", "x.LastOnline.After(old.last)", "false", "TestSignalRestore")
+    detect("internal/app/operations", "system.go", 'x.At.Equal(old.At)', 'false', "TestSignalRestore")
+
+
 def public_routing():
     detect("internal/adapters/cex", "public_depth.go", "book.At = start.UTC()", "book.At = at", "TestPublicDepthTransit")
     detect("internal/adapters/cex", "public_depth.go", "book.Version <= f.last", "book.Version < f.last", "TestPublicDepthTransit")
@@ -533,6 +546,7 @@ if __name__ == "__main__":
     trace_paging()
     testnet_wake()
     public_routing()
+    persistent_observations()
     local_wheel()
     venue_clock()
     window_uses()

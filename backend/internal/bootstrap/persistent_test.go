@@ -178,6 +178,7 @@ func (d *persistentDB) Scan(dest ...any) error {
 		*dest[0].(*time.Time) = time.Now().UTC()
 		*dest[1].(*string) = "ONLINE"
 		*dest[2].(*bool) = false
+		*dest[3].(**time.Time) = dest[0].(*time.Time)
 	default:
 		return errStep
 	}
@@ -226,7 +227,7 @@ func TestPersistentRefresh(t *testing.T) {
 			if !errors.Is(err, errStep) {
 				t.Fatal("health read ignored storage failure")
 			}
-		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+2 {
+		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+5 {
 			t.Fatal("health read bypassed auth")
 		}
 	}

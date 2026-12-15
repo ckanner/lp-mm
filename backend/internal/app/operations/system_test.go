@@ -125,3 +125,32 @@ func TestPendingSweepSummary(t *testing.T) {
 		t.Fatal("unknown status incorrectly claims backlog")
 	}
 }
+
+func TestSignalRestore(t *testing.T) {
+	var health Signals
+	at := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	signal := Signal{At: at, Until: at.Add(4 * time.Second), State: "DISCONNECTED", LastOnline: at.Add(-time.Second)}
+	observe := func() bool { return health.Observe("desk", "kraken-market", signal) }
+	read := func() HealthCard { return health.Snapshot("desk", signal.At, "1", true).Items[6] }
+	if !observe() || read().LastHealthyAt != "2026-12-11T23:59:59.000Z" || read().State != "DISCONNECTED" {
+		t.Fatal(read())
+	}
+	signal.At = at.Add(time.Second)
+	signal.LastOnline = signal.At.Add(time.Microsecond)
+	if observe() {
+		t.Fatal("accepted future last response")
+	}
+	signal.State = "ONLINE"
+	signal.LastOnline = time.Time{}
+	if !observe() {
+		t.Fatal("ignored recovery")
+	}
+	signal.State = "DISCONNECTED"
+	if !observe() || read().LastHealthyAt != "2026-12-12T00:00:01.000Z" || read().State != "DISCONNECTED" {
+		t.Fatal(read())
+	}
+	signal.State = "ONLINE"
+	if observe() {
+		t.Fatal("same timestamp revived disconnected market")
+	}
+}

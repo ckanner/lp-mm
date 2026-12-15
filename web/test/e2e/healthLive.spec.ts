@@ -29,22 +29,41 @@ for (const width of widths) {
         );
         if (state === "TIMEOUT") row.diagnostics.push({ label: "lagMs", value: "230" });
         row.diagnostics.push({ label: "latencyMs", value: "72" });
-        observe(snapshot, "kraken-market", "DISCONNECTED", "行情连接已中断");
+        observe(snapshot, "bitstamp-market", "ONLINE", "已响应");
+        if (state === "OFFLINE")
+          observe(snapshot, "sweep", "UNKNOWN", "发现待处理事项，需人工核查");
+        if (state === "TIMEOUT") {
+          const stale = observe(snapshot, "kraken-market", "TIMEOUT", "检测超时", "DISCONNECTED");
+          stale.diagnostics.push({ label: "lagMs", value: "1000" });
+        } else {
+          observe(snapshot, "kraken-market", "DISCONNECTED", "连接已断开");
+        }
         if (fault === "missing") snapshot.items.pop();
         return { json: detail ? snapshot : withoutDetails(snapshot) };
       },
     );
     const target = page.getByRole("article", { name: "币安交易接口" });
+    const kraken = page.getByRole("article", { name: "Kraken 行情" });
+    const scan = page.getByRole("note");
     const recheck = button("重新检测");
     await expect(target.getByText("在线", { exact: true })).toBeVisible();
     state = "OFFLINE";
     await expect(target.getByText("在线", { exact: true })).toBeVisible();
     await expect(page.getByRole("article")).toHaveCount(12);
-    await expect(page.getByText("暂无正常记录")).toHaveCount(6);
+    await expect(page.getByText("暂无正常记录")).toHaveCount(5);
+    await expect(page.getByText(/行情和交易接口分别检测/)).toBeVisible();
+    await expect(page.getByRole("article", { name: "币安行情" })).toContainText("未知");
+    await expect(page.getByRole("article", { name: "Bitstamp 行情" })).toContainText("在线");
+    await expect(page.getByRole("article", { name: "Bitstamp 交易接口" })).toContainText("未知");
+    await expect(kraken.getByText("已断开", { exact: true })).toBeVisible();
+    await expect(kraken.locator("time")).toHaveAttribute("datetime", "2026-12-12T12:30:00.000Z");
+    await expect(scan).toHaveCount(0);
     await expect(page.getByText("查看诊断明细")).toHaveCount(12);
     expect(readings).toEqual(["ONLINE"]);
     await recheck.press("Enter");
     await expect(target.getByText("离线", { exact: true })).toBeVisible();
+    await expect(scan).toContainText("兜底扫描状态需核实");
+    await expect(scan).toContainText("发现待处理事项，需人工核查");
     await expect(target.getByText("无法提交或查询币安委托")).toBeVisible();
     await target.locator("summary").press("Enter");
     await expect(target.getByText("OFFLINE", { exact: true })).toBeVisible();
@@ -55,6 +74,7 @@ for (const width of widths) {
     await recheck.press("Enter");
     await expect(target.getByText("在线", { exact: true })).toBeVisible();
     await expect(target.getByText("2026-12-12 20:30:03.000 Asia/Hong_Kong")).toBeVisible();
+    await expect(scan).toHaveCount(0);
     for (const issue of ["replay", "missing"] as const) {
       fault = issue;
       await recheck.press("Enter");
@@ -80,6 +100,8 @@ for (const width of widths) {
     profile.role = "ops-reader";
     await page.reload();
     await expect(target.getByText("超时", { exact: true })).toBeVisible();
+    await expect(kraken.getByText("超时", { exact: true })).toBeVisible();
+    await expect(kraken.locator("time")).toHaveAttribute("datetime", "2026-12-12T12:30:00.000Z");
     await expect(page.getByText("查看诊断明细")).toHaveCount(0);
     await expect(page.getByRole("article")).toHaveCount(12);
     expect(readings).toEqual([
