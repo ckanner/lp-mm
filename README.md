@@ -21,6 +21,8 @@ mise run dev:otp customer
 
 **看实时盘口**　先停止原服务，将首条命令换成 `mise run dev:binance`、`mise run dev:bitstamp`、`mise run dev:kraken` 或 [`mise run dev:multi` 三家择一](docs/delivery/T36-T65-live.md)。沿用本机数据库，无需交易所账户。用 `dealer` 登录平台，展开「BTC/USDT 订单簿」。客户按实时盘口询价，成交留在本机。独立测试网的启动、授权和复核见[三阶段操作说明](docs/delivery/T34-live.md)和[单笔虚拟成交与对账记录](docs/delivery/T64-trial.md)。
 
+**验收收款**　运行 `mise run dev:receipt-check`，在临时库验证独立签名、撤权、按摘要查回和浏览器登记。操作常驻库前请先读[本机收款导入](docs/delivery/BG09-import.md)。
+
 [按页面成交、收付与核销](web/README.md#本地启动与实操) · [六个进程独立启动与分机部署](deploy/README.md) · [重启与分机验收](docs/delivery/T43-services.md) · [后台逐项对照](docs/delivery/BG15-T45.md) · [工程验收](docs/delivery/G1.md) · [甲方待确认资料](docs/01-甲方资料与确认清单.md)
 
 [文档导航](docs/README.md) · [技术方案](docs/02-系统技术方案.md) · [研发总计划](docs/MASTER.md) · [技术选型实测](docs/engineering/06-WebSocket与前端选型.md) · [协作规范](AGENTS.md)

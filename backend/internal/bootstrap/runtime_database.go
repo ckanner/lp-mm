@@ -267,7 +267,7 @@ const runtimeMaintenance = `CREATE TABLE IF NOT EXISTS public.lpmm_runtime_merch
  REVOKE INSERT,UPDATE ON ledger_accounts FROM lpmm_app;
  REVOKE UPDATE(id) ON ledger_accounts FROM lpmm_app;
  GRANT INSERT(entity_id,account_key,category,owner_key,subaccount,currency) ON ledger_accounts TO lpmm_app;
- GRANT UPDATE(registry_active,registry_revision,registry_updated_at) ON ledger_accounts TO lpmm_app;`
+ GRANT UPDATE(registry_active,registry_revision,registry_updated_at) ON ledger_accounts TO lpmm_app;` + receiptMaintenance
 
 func importMerchant(ctx context.Context, tx pgx.Tx, cfg persistentConfig, onboard runtimeImport) error {
 	dest := filepath.Join(cfg.Root, "users-"+cfg.Merchant+".json")

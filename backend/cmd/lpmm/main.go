@@ -29,7 +29,7 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&cfg.Ops, "ops", "127.0.0.1:8081", "运营监听地址和端口")
 	fs.BoolVar(&cfg.LocalDemo, "local-demo", false, "仅供 scripts/local_demo.py 创建的一次性隔离演示")
 	fs.StringVar(&server.Root, "runtime", "", "常驻测试服务私有目录（绝对路径）")
-	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / worker")
+	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / worker / receipt-scope / receipt-authorize / receipt-disable / receipt-import / receipt-lookup")
 	fs.StringVar(&server.Merchant, "merchant", "", "隔离环境内测试商户代号，仅限 onboard")
 	fs.StringVar(&server.Market, "market", "", "worker 行情源 binance、bitstamp、kraken、multi 或 testnet（测试网建库也必须显式指定）")
 	fs.StringVar(&server.TestnetFile, "testnet-file", "", "专用币安现货测试网授权文件，限 testnet seed 或 worker")
