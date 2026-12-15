@@ -51,6 +51,40 @@ test("展开才拉取交易员只读原始档位，隐去掉线盘口，自动�
   expect(client.request).toHaveBeenCalledTimes(5);
 });
 
+test("切换行情来源时整簿替换，来源不明则隐藏，恢复后重新标注来源", async () => {
+  const client = access("dealer");
+  client.request
+    .mockResolvedValueOnce(reply(depth("bitstamp")))
+    .mockResolvedValueOnce(
+      reply({
+        ...depth("kraken"),
+        bids: [{ price: "69995.00", quantity: "0.045" }],
+        asks: [{ price: "70003.00", quantity: "0.02" }],
+      }),
+    )
+    .mockResolvedValueOnce(reply(depth("multi")))
+    .mockImplementationOnce(async () => reply(depth("bitstamp")));
+  render(<MarketDepth access={client} />);
+  toggle();
+  await advance(0);
+  expect(screen.getByText("行情来源")).toHaveTextContent("Bitstamp 公开行情");
+  expect(within(buy()).getByText("69,999.99")).toBeVisible();
+  await advance(1000);
+  expect(screen.getByText("行情来源")).toHaveTextContent("Kraken 公开行情");
+  expect(screen.queryByText("Bitstamp 公开行情")).toBeNull();
+  expect(screen.queryByText("69,999.99")).toBeNull();
+  expect(screen.queryByText("70,001.01")).toBeNull();
+  expect(within(buy()).getByText("69,995.00")).toBeVisible();
+  expect(within(screen.getByRole("table", { name: "卖盘" })).getByText("70,003.00")).toBeVisible();
+  await advance(1000);
+  expect(screen.getByRole("status")).toHaveTextContent("行情暂不可用");
+  expect(screen.queryByText("行情来源")).toBeNull();
+  expect(screen.queryByRole("table")).toBeNull();
+  await advance(3000);
+  expect(screen.getByText("行情来源")).toHaveTextContent("Bitstamp 公开行情");
+  expect(within(buy()).getByText("69,999.99")).toBeVisible();
+});
+
 test("挂起的读取不重叠，显示期限扣除网络延迟，切到后台取消旧请求并丢弃迟到快照", async () => {
   const client = access("dealer");
   function held() {

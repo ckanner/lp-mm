@@ -147,6 +147,7 @@ type persistentDB struct {
 	last           string
 	reads, signals int
 	closed         bool
+	closedAt       time.Time
 }
 
 func (*persistentDB) Close()                                                   {}
@@ -188,6 +189,7 @@ func (d *persistentDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.Com
 		d.signals++
 	case strings.Contains(sql, "UPDATE market_heads SET active=false"):
 		d.closed = true
+		d.closedAt = time.Now()
 	default:
 		return pgconn.CommandTag{}, errStep
 	}

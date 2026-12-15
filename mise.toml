@@ -19,6 +19,18 @@ run = "python3 -B scripts/services.py dev"
 description = "币安公开 BTC/USDT 实时盘口，本机成交，不向外发单"
 run = "python3 -B scripts/services.py dev binance"
 
+[tasks."dev:bitstamp"]
+description = "Bitstamp BTC/USDT 公开参考盘口，本机成交，不向外发单"
+run = "python3 -B scripts/services.py dev bitstamp"
+
+[tasks."dev:kraken"]
+description = "Kraken BTC/USDT 公开参考盘口，本机成交，不向外发单"
+run = "python3 -B scripts/services.py dev kraken"
+
+[tasks."dev:multi"]
+description = "三家择一 BTC/USDT 公开参考盘口，本机成交，不向外发单"
+run = "python3 -B scripts/services.py dev multi"
+
 [tasks."dev:testnet"]
 description = "独立币安现货测试网，需要专库和显式授权文件"
 run = "python3 -B scripts/services.py dev testnet"

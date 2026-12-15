@@ -38,6 +38,7 @@ for (const width of widths) {
       levels: [{ quantity: "0.10", price: "70090.00" }],
       revision: "1",
     };
+    let depthSource = "binance";
     let commandId = "",
       posts = 0,
       queries = 0,
@@ -61,7 +62,12 @@ for (const width of widths) {
       if (path === "/v1/session" && !isPost) return route.fulfill({ json: profile });
       if (path === "/v1/trader/depth" && req.method() === "GET") {
         if (headers["x-account-id"] || url.search) errors.push("场所行情混入主体或查询条件");
-        return route.fulfill({ json: depth() });
+        if (!depthSource) return route.fulfill({ status: 422, json: { code: "NO_QUOTE" } });
+        const book = depth(depthSource);
+        if (depthSource === "bitstamp") {
+          book.bids = [{ price: "69995.00", quantity: "0.012345678912345678" }];
+        }
+        return route.fulfill({ json: book });
       }
       if (
         ["/v1/trader/halt", "/v1/trader/control", "/v1/trader/positions"].some(
@@ -182,7 +188,25 @@ for (const width of widths) {
     await expect(page.getByRole("table", { name: "买盘" })).toContainText("69,999.99");
     await expect(page.getByRole("table", { name: "卖盘" })).toContainText("70,001.01");
     await expect(page.getByText("币安公开行情")).toBeVisible();
+    depthSource = "bitstamp";
+    await expect(page.getByText("Bitstamp 公开行情")).toBeVisible();
+    await expect(page.getByText(/来源切换后请重新核对报价/)).toBeVisible();
+    const quantity = page.getByText("0.012345678912345678");
+    await expect(quantity).toBeVisible();
+    expect(await quantity.evaluate((cell) => cell.scrollWidth <= cell.clientWidth)).toBe(true);
     await picture("depth");
+    depthSource = "kraken";
+    await expect(page.getByText("Kraken 公开行情")).toBeVisible();
+    await expect(quantity).toHaveCount(0);
+    if (width === 390) {
+      depthSource = "";
+      await expect(page.getByText(/行情暂不可用/)).toBeVisible();
+      await expect(page.getByText("Kraken 公开行情")).toHaveCount(0);
+      await expect(page.getByRole("table", { name: "买盘" })).toHaveCount(0);
+      depthSource = "binance";
+      await expect(page.getByText("币安公开行情")).toBeVisible();
+    }
+    await expect(page.getByLabel(/买入数量/)).toHaveValue("0.10");
     await toggle.press("Enter");
     await expect(page.getByRole("table", { name: "买盘" })).toHaveCount(0);
     expect(orders).toBe(0);

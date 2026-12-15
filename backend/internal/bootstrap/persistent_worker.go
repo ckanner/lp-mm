@@ -3,11 +3,11 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -22,7 +22,7 @@ func (r persistentService) worker(ctx context.Context, ready func(context.Contex
 		r.wake, stop = r.notices.start(ctx)
 		defer stop()
 	}
-	return r.runFeed(ctx, ready, cex.BinanceDepth)
+	return r.runFeed(ctx, ready, liveDepth)
 }
 
 func (r persistentService) runFeed(ctx context.Context, ready func(context.Context) error, read depthReader) error {
@@ -35,6 +35,10 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if err != nil {
 		return err
 	}
+	// Invalidate the published head before waiting for any unfinished
+	// HTTP/WebSocket handshake from a secondary reader.
+	var readers sync.WaitGroup
+	defer readers.Wait()
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -66,7 +70,7 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if r.mode == "" {
 		return start(ctx)
 	}
-	return r.streamBooks(ctx, generation, start, read)
+	return r.streamBooks(ctx, generation, start, read, &readers)
 }
 
 func (r persistentService) inventoryTask(gate *hedge.Gate) localJob {

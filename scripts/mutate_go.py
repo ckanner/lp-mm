@@ -225,6 +225,23 @@ def venue_clock():
            "return open, err", "TestHasOpenProbes")
 
 
+def public_routing():
+    detect("internal/adapters/cex", "public_depth.go", "book.At = start.UTC()", "book.At = at", "TestPublicDepthTransit")
+    detect("internal/adapters/cex", "public_depth.go", "book.Version <= f.last", "book.Version < f.last", "TestPublicDepthTransit")
+    detect("internal/adapters/postgres", "market.go", "OriginSince: b.OriginSince", "OriginSince: 0", "TestPublishBookAtomically")
+    detect("internal/adapters/postgres", "desk_view.go", "cmp.Or(ref.Origin, ref.Venue)", "cmp.Or(ref.Venue, ref.Origin)", "TestDealerPublicSource")
+    detect("internal/domain/pricing", "reference.go", "now.Sub(b.At) >= ttl", "now.Sub(b.At) > ttl", "TestReferenceSpread")
+    detect("internal/domain/pricing", "reference.go", "gap.Cmp(spread) < 0", "gap.Cmp(spread) > 0", "TestReferenceSpread")
+    detect("internal/bootstrap", "public.go", "best.Version = s.head.Version + 1",
+           "best.Version = s.head.Version + 2", "TestPublicSelection")
+    detect("internal/bootstrap", "public.go", "b.Version <= previous.Version", "b.Version < previous.Version", "TestPublicSelection")
+    detect("internal/adapters/cex", "public_depth.go", "len(reply.Error) != 0", "false", "TestPublicDepthWire")
+    detect("internal/bootstrap", "public.go", "v.At.Before(s.head.At)", "v.At.After(now)", "TestPublicNoRollback")
+    detect("internal/adapters/postgres", "orders_quote.go", "level.Spot.Version < book.OriginSince", "false", "TestQuoteSourceSwitch")
+    detect("internal/adapters/postgres", "orders_quote.go", "book.Session != level.Spot.Session", "false", "TestQuoteSourceSwitch")
+    detect("internal/adapters/postgres", "orders_quote.go", "book.Origin != level.Spot.Origin", "false", "TestQuoteSourceSwitch")
+
+
 def testnet_wake():
     detect("internal/adapters/postgres", "orders_place.go", 'leg.Source.Origin == "testnet"',
            'leg.Source.Origin == "binance"', "TestTestnetTradeWake")
@@ -515,6 +532,7 @@ if __name__ == "__main__":
     risk_fx_warnings()
     trace_paging()
     testnet_wake()
+    public_routing()
     local_wheel()
     venue_clock()
     window_uses()

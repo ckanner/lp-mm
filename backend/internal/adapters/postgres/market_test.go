@@ -63,6 +63,7 @@ func TestFeedLifecycle(t *testing.T) {
 
 func TestPublishBookAtomically(t *testing.T) {
 	b, _, p := marketExample()
+	b.Origin, b.OriginSince = "kraken", 23
 	clock := b.At.UnixMicro()
 	for _, tc := range []struct {
 		cfg                  []byte
@@ -75,6 +76,12 @@ func TestPublishBookAtomically(t *testing.T) {
 		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "AdvanceMarket", err: tc.advance}, {name: "WriteMarketBook", err: tc.write}}},
 			values: []any{clock, tc.cfg, clock + tc.elapsed}}
 		err := New(tx).PublishBook(t.Context(), b)
+		if err == nil {
+			var got storedLevels
+			if json.Unmarshal(tx.lastWrite[4].([]byte), &got) != nil || got.Origin != b.Origin || got.OriginSince != b.OriginSince {
+				t.Fatal("lost reference continuity", got)
+			}
+		}
 		if !errors.Is(err, tc.want) || err != nil && tx.rollback != 1 || err == nil && (tx.commit != 1 || len(tx.steps) != 0) {
 			t.Fatal(err, tx)
 		}

@@ -167,6 +167,24 @@ func TestDealerPreview(t *testing.T) {
 	}
 }
 
+func TestDealerPublicSource(t *testing.T) {
+	m := orderFixture(t)
+	m.scope.Channel = orders.Trader
+	steps := slices.Concat(m.gates(), m.gates())
+	for _, step := range steps {
+		if step.name == "ReadMarketBook" {
+			step.values[6] = asJSON(storedLevels{Origin: "bitstamp", OriginSince: 12, Bids: []priceLevel{{"99", "3"}}, Asks: []priceLevel{{"100", "3"}}})
+		}
+	}
+	orderRun(t, steps, func(f *Facts) error {
+		o, e := f.runDesk(t.Context(), Grant{}, m.scope, desk.Input{Task: desk.LadderView, Quote: m.req})
+		if o.Ladder.Source != "bitstamp" {
+			t.Fatal("internal alias on dealer ladder", o.Ladder.Source, e)
+		}
+		return e
+	}, nil)
+}
+
 func TestDealerSource(t *testing.T) {
 	if dealerSource(nil) != "结算基准" || dealerSource([]string{"b", "a", "b"}) != "a / b" ||
 		dealerSource([]string{strings.Repeat("a", 64), strings.Repeat("b", 64)}) != "多来源合成" {
@@ -179,15 +197,23 @@ func TestDealerLiveDepth(t *testing.T) {
 	p.TTL = time.Minute
 	key := b.Source
 	book := func(origin string) sqlStep {
+		since := int64(0)
+		if origin == "bad epoch" {
+			origin = "bitstamp"
+			since = 31
+		}
+		if origin == "kraken" {
+			since = 23
+		}
 		row := orderBook()
 		row.values[5] = asJSON(p)
-		row.values[6] = asJSON(storedLevels{Origin: origin, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
+		row.values[6] = asJSON(storedLevels{OriginSince: since, Origin: origin, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
 		return row
 	}
 	head := rowOf("CurrentDealerBook", int64(7))
 	for _, steps := range [][]sqlStep{
 		{sqlError("CurrentDealerBook", pgx.ErrNoRows)},
-		{head, book("invalid")}, {head, sqlError("ReadMarketBook", io.EOF)},
+		{head, book("invalid")}, {head, book("multi")}, {head, book("bad epoch")}, {head, sqlError("ReadMarketBook", io.EOF)},
 		{head, book("testnet"), rowOf("HedgeClock", orderUS+5000000)},
 		{head, book("binance"), sqlError("HedgeClock", io.EOF)},
 	} {
@@ -196,18 +222,20 @@ func TestDealerLiveDepth(t *testing.T) {
 			return err
 		}, orders.ErrUnavailable)
 	}
-	run := func(s *Store) error {
-		d := Desk{Trading: s, LeasedFeed: &key}
-		out, err := d.Run(t.Context(), authReq, authPolicy, authn.Issue(), desk.Input{Task: desk.Depth})
-		if err == nil && (out.Depth.Origin != "binance" || out.Depth.ValidUntil.Sub(out.ServerTime) != 5*time.Second || out.Depth.Version != 30) {
-			t.Fatal(out.Depth)
+	for _, origin := range []string{"binance", "bitstamp", "kraken"} {
+		run := func(s *Store) error {
+			d := Desk{Trading: s, LeasedFeed: &key}
+			out, err := d.Run(t.Context(), authReq, authPolicy, authn.Issue(), desk.Input{Task: desk.Depth})
+			if err == nil && (out.Depth.Origin != origin || (origin == "kraken" && out.Depth.OriginSince != 23) || out.Depth.ValidUntil.Sub(out.ServerTime) != 5*time.Second || out.Depth.Version != 30) {
+				t.Fatal(out.Depth)
+			}
+			return err
 		}
-		return err
+		profile := accessProfile
+		profile.Role, profile.Account = id.Trader, ""
+		steps := []sqlStep{sessionSQL("LockSession", profile, 320000), clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL,
+			sessionSQL("ReadSession", profile, 320000), clockSQL, head, book(origin), rowOf("HedgeClock", orderUS), clockSQL, auditSQL, rowOf("CheckMarketLease", true)}
+		runAccess(t, steps, run, nil, 2)
 	}
-	profile := accessProfile
-	profile.Role, profile.Account = id.Trader, ""
-	steps := []sqlStep{sessionSQL("LockSession", profile, 320000), clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL,
-		sessionSQL("ReadSession", profile, 320000), clockSQL, head, book("binance"), rowOf("HedgeClock", orderUS), clockSQL, auditSQL, rowOf("CheckMarketLease", true)}
-	runAccess(t, steps, run, nil, 2)
 	orderRun(t, nil, func(f *Facts) error { _, err := f.depth(t.Context(), nil); return err }, orders.ErrUnavailable)
 }

@@ -8,7 +8,13 @@ import "./market-depth.css";
 
 type Book = ReturnType<typeof decodeMarketDepth>;
 type Reading = { book: Book; clock: ReturnType<typeof calibrate> };
-const sources = { local: "本地模拟", binance: "币安公开行情", testnet: "币安现货测试网" };
+const sources = {
+  local: "本地模拟",
+  binance: "币安公开行情",
+  bitstamp: "Bitstamp 公开行情",
+  kraken: "Kraken 公开行情",
+  testnet: "币安现货测试网",
+} satisfies Record<Book["source"], string>;
 
 export function MarketDepth({ access }: { access: Access }) {
   const [open, toggle] = useState(false);
@@ -77,11 +83,13 @@ function Stream({ access }: { access: Access }) {
   return (
     <>
       <div className="depth-info">
-        <strong>{sources[source]}</strong>
+        <span aria-live="polite" aria-atomic="true">
+          行情来源 <strong>{sources[source]}</strong>
+        </span>
         <time dateTime={observedAt}>
           {observedAt.slice(0, 10)} {observedAt.slice(11, 23)} UTC
         </time>
-        <span>单档数量，仅供参考。更新时不会改动报价草稿。</span>
+        <span>单档价量仅供参考，行情与对冲场所可能不同。来源切换后请重新核对报价。</span>
       </div>
       <div className="depth-sides">
         <Levels rows={bids} max={max} side="买" />
