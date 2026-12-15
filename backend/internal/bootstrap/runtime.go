@@ -39,6 +39,7 @@ type persistentConfig struct {
 	Market                                           string
 	Sandbox                                          testnetVenue
 	Pin                                              pinGeneration
+	ready                                            func() error
 	Action, Root, Merchant                           string
 	AuthKey, BankKey                                 []byte
 	Writer                                           string
@@ -95,6 +96,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	if r.admin() {
 		return nil
 	}
+	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
 		return deps.serve(ctx, run, cluster)

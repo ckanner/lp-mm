@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -102,7 +101,6 @@ type persistentService struct {
 	sandbox testnetVenue
 	*localSites
 	db      localCluster
-	output  io.Writer
 	proxies map[id.Surface]string
 	pin     pinGeneration
 }
@@ -117,8 +115,17 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
-	}, sandbox: cfg.Sandbox, db: db, output: os.Stdout, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy}}
+	}, sandbox: cfg.Sandbox, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy}}
 	return r.start(ctx, cfg, net.Listen)
+}
+
+// The supervisor consumes one line per process, not per feed generation.
+// A reconnect must never block the worker on an undrained readiness pipe.
+func workerSignal(out io.Writer) func() error {
+	return sync.OnceValue(func() error {
+		_, err := io.WriteString(out, "LPMM_WORKER_READY\n")
+		return err
+	})
 }
 
 func (r persistentService) start(ctx context.Context, cfg persistentConfig, listen func(string, string) (net.Listener, error)) error {
@@ -129,8 +136,7 @@ func (r persistentService) start(ctx context.Context, cfg persistentConfig, list
 			if ctx.Err() != nil {
 				return nil
 			}
-			_, err := io.WriteString(r.output, "LPMM_WORKER_READY\n")
-			return err
+			return cfg.ready()
 		})
 	}
 	sites := func(ctx context.Context) error {
