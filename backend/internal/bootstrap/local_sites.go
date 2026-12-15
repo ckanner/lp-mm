@@ -27,6 +27,7 @@ type localSource interface {
 	PublishBook(context.Context, market.Snapshot) error
 	DueRisk(context.Context, string, time.Time, postgres.RiskWake, int32) ([]postgres.RiskWake, error)
 	UnsentHedges(context.Context, string, int64, int32) ([]hedge.Unsent, error)
+	HasOpenProbes(context.Context, string) (bool, error)
 }
 type localStore struct{ *postgres.Store }
 
@@ -192,13 +193,18 @@ func (r *localSites) readSweep(ctx context.Context, now time.Time) (ops.Signal, 
 	at := now.UTC().Truncate(time.Microsecond)
 	due, e1 := r.source.DueRisk(ctx, issuer, at, postgres.RiskWake{}, 1)
 	queued, e2 := r.source.UnsentHedges(ctx, issuer, 0, 1)
+	// Dispatch removes a plan from the unsent list and enqueues its probe
+	// atomically. Check the queue last, including leased, deferred and manual
+	// probes. Observing it must never claim a lease or advance recovery.
+	open, e3 := r.source.HasOpenProbes(ctx, issuer)
+	err := errors.Join(e1, e2, e3)
 	signal := ops.Signal{At: at, Until: at.Add(15 * time.Second), State: "ONLINE"}
-	if e1 != nil || e2 != nil {
+	if err != nil {
 		signal.State = "DISCONNECTED"
-	} else if len(due)+len(queued) > 0 {
+	} else if open || len(due)+len(queued) > 0 {
 		signal.State, signal.Pending = "UNKNOWN", true
 	}
-	return signal, errors.Join(e1, e2)
+	return signal, err
 }
 
 func (r *localSites) run(ctx context.Context, listen func(string, string) (net.Listener, error)) error {

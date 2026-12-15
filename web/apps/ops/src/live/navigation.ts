@@ -222,7 +222,8 @@ export const pages: Record<PageId, Info> = {
   health: {
     group: "system",
     label: tools.health,
-    guide: "手动检测各项服务。快照不会自动刷新，状态未知时请核实连接。",
+    guide:
+      "点击「重新检测」更新快照。行情和交易接口分别检测。定时对账在线仅表示任务已运行，账实是否相符请查看对账结果。",
   },
   staff: {
     group: "system",

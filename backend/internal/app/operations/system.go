@@ -120,9 +120,11 @@ type Diagnostic struct {
 // Signal comes from a trusted process monitor. There is deliberately no
 // arbitrary error, URL, account, header or response text in this structure.
 type Signal struct {
-	At    time.Time
-	Until time.Time
-	State string
+	// A durable monitor can restore the previous response after a restart.
+	LastOnline time.Time
+	At         time.Time
+	Until      time.Time
+	State      string
 	// Pending distinguishes a completed scan with unresolved work from a missing observation.
 	Pending bool
 }
@@ -154,7 +156,7 @@ var states = map[string]string{"ONLINE": "已响应", "OFFLINE": "服务离线",
 // Observe is internal only. A late or duplicate callback cannot replace the
 // result of a newer observation, including a disconnect.
 func (r *Signals) Observe(entity, key string, x Signal) bool {
-	if x.Pending && (key != "sweep" || x.State != "UNKNOWN") || !id.ValidID(entity) || states[x.State] == "" || x.At.IsZero() || !x.Until.After(x.At) || x.Until.Sub(x.At) > 24*time.Hour {
+	if x.LastOnline.After(x.At) || x.Pending && (key != "sweep" || x.State != "UNKNOWN") || !id.ValidID(entity) || states[x.State] == "" || x.At.IsZero() || !x.Until.After(x.At) || x.Until.Sub(x.At) > 24*time.Hour {
 		return false
 	}
 	for _, def := range sensors[2:] {
@@ -168,8 +170,13 @@ func (r *Signals) Observe(entity, key string, x Signal) bool {
 			r.samples = make(map[string]sample)
 		}
 		old := r.samples[index]
-		if !x.At.After(old.At) {
+		// At database microsecond precision a disconnect wins a tie.
+		winsTie := x.At.Equal(old.At) && x.State == "DISCONNECTED" && old.State == "ONLINE"
+		if !x.At.After(old.At) && !winsTie {
 			return false
+		}
+		if x.LastOnline.After(old.last) {
+			old.last = x.LastOnline
 		}
 		if x.State == "ONLINE" {
 			old.last = x.At

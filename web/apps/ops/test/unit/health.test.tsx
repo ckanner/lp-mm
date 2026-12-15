@@ -168,6 +168,9 @@ test("手动快照先撤下旧绿灯，失败重试与版本倒退不恢复旧�
   render(<Operations access={client} />);
   await screen.findByText("主系统");
   const live = within(screen.getByRole("article", { name: "主系统" }));
+  expect(screen.getByText(/行情和交易接口分别检测/)).toHaveTextContent(
+    "账实是否相符请查看对账结果",
+  );
   expect(live.getByText("在线")).toBeVisible();
   expect(screen.getAllByRole("article")).toHaveLength(12);
   expect(screen.getAllByText("暂无正常记录")).toHaveLength(8);
@@ -254,6 +257,35 @@ test("健康详情按最近采样解释超时，未接入卡显示未知，扫�
   expect(time.getByText("42")).toBeVisible();
   expect(time.getByText(/上次采样已过期/)).toBeVisible();
   expect(time.queryByText("在线")).toBeNull();
-  expect(screen.getByText(/有待处理事项/)).toBeVisible();
+  expect(screen.getByRole("note")).toHaveTextContent("兜底扫描状态需核实");
+  expect(screen.getByRole("note")).toHaveTextContent("有待处理事项，请核查队列");
+  const sweep = within(screen.getByRole("article", { name: "兜底扫描" }));
+  expect(sweep.getByText(/有待处理事项/)).toBeVisible();
   expect(screen.getAllByText("未知")).toHaveLength(8);
+});
+
+test("缺少扫描采样时只提示核实，断开和过期保留同一场所的最近正常时间，恢复时撤下提示", async () => {
+  const client = access(false);
+  const missing = reading(1000);
+  const scan = observe(missing, "sweep", "UNKNOWN", "未接入或未取到数据");
+  scan.lastHealthyAt = "";
+  observe(missing, "kraken-market", "DISCONNECTED", "连接已断开");
+  const restored = reading(6000);
+  observe(restored, "kraken-market", "TIMEOUT", "检测超时");
+  client.request
+    .mockResolvedValueOnce(reply(withoutDetails(missing)))
+    .mockResolvedValueOnce(reply(withoutDetails(restored)));
+  render(<Health access={client} />);
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("未接入或未取到数据");
+  expect(note).not.toHaveTextContent("待处理事项");
+  const market = () => within(screen.getByRole("article", { name: "Kraken 行情" }));
+  const last = "2026-12-12 12:30:00.000 UTC";
+  expect(market().getByText("已断开")).toBeVisible();
+  expect(market().getByText(last)).toHaveAttribute("datetime", base.asOf);
+  await userEvent.setup().click(detect());
+  expect(market().getByText("超时")).toBeVisible();
+  expect(market().getByText(last)).toHaveAttribute("datetime", base.asOf);
+  expect(screen.queryByRole("note")).toBeNull();
+  expect(screen.queryByText("查看诊断明细")).toBeNull();
 });

@@ -122,6 +122,9 @@ export function Health({ access }: { access: Access }) {
     return () => controller.abort();
   }, [access, report]);
   const pending = report === "loading";
+  const sweep =
+    typeof report === "object" &&
+    report.items.find((item) => item.kind === "SWEEP" && item.state === "UNKNOWN");
   return (
     <>
       <div className="ops-heading health-head">
@@ -147,6 +150,12 @@ export function Health({ access }: { access: Access }) {
           重新检测
         </button>
       </div>
+      {sweep && (
+        <div className="health-review" role="note">
+          <strong>兜底扫描状态需核实</strong>
+          <span>{sweep.summary}</span>
+        </div>
+      )}
       {typeof report === "object" && (
         <section aria-label="系统健康检查" className="health-cards">
           {report.items.map((row) => (

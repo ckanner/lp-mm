@@ -17,6 +17,10 @@ mkdir -p "$out"
 rm -f "$out/replay.log" "$out/mutations.log" "$out/monitor.json"
 tags=integration
 if [ -n "${LPMM_TEST_PG_BIN:-}" ]; then tags=integration,pgrestart; fi
+if [ "$1" = first ] || [ "$1" = all ]; then
+  (cd backend && go test -count=1 -race -tags=integration -run '^TestSignalStorage$' -v ./internal/bootstrap) > "$out/signal-storage.log"
+  grep -q '^--- PASS: TestSignalStorage ' "$out/signal-storage.log"
+fi
 if ! (cd backend && go test -v -shuffle=on -race -count=1 -timeout=16m -tags="$tags" ./tests/integration/...) >"$out/replay.log" 2>&1; then
   cat "$out/replay.log" >&2
   exit 1

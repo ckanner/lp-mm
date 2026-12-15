@@ -35,8 +35,11 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if err != nil {
 		return err
 	}
-	// Invalidate the published head before waiting for any unfinished
-	// HTTP/WebSocket handshake from a secondary reader.
+	// Close the book before draining readers. Flush their final disconnects
+	// only while the database still identifies this generation as the owner.
+	store := func(c context.Context, name string, s ops.Signal) error { return r.storeSignal(c, generation, name, s) }
+	read, stopMonitoring := watchPublic(ctx, r.mode, read, store)
+	defer stopMonitoring()
 	var readers sync.WaitGroup
 	defer readers.Wait()
 	defer func() {
@@ -52,11 +55,11 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 		r.inventoryTask(gate),
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
-			return errors.Join(err, r.storeSignal(c, "sweep", s))
+			return errors.Join(err, store(c, "sweep", s))
 		}, monitor: true},
 		{period: time.Minute, work: func(c context.Context, at time.Time) error {
 			s, err := r.readReconciliation(c, at)
-			return errors.Join(err, r.storeSignal(c, "reconciliation", s))
+			return errors.Join(err, store(c, "reconciliation", s))
 		}, monitor: true},
 	}
 	start := func(ctx context.Context) error {
@@ -121,25 +124,56 @@ func (r persistentService) publishPersistent(ctx context.Context, _ time.Time) e
 	return r.source.PublishBook(ctx, localBook(r.inputs.Live[feed()], revision+1, at))
 }
 
-func (r persistentService) storeSignal(ctx context.Context, name string, s ops.Signal) error {
+// Persist a bounded pair of records per sensor without changing the
+// installation schema. A stale writer cannot advance either record.
+const writeObservation = `WITH owner AS (
+    SELECT generation FROM market_heads WHERE venue=$6 AND pair=$7 AND generation=$8 FOR SHARE
+), accepted AS (
+    INSERT INTO lpmm_runtime_signals(name,observed,state,pending) SELECT $1,$2,$3,$4 FROM owner
+    ON CONFLICT (name) DO UPDATE SET observed=excluded.observed,state=excluded.state,pending=excluded.pending
+    WHERE lpmm_runtime_signals.observed<excluded.observed
+       OR (lpmm_runtime_signals.observed=excluded.observed
+           AND lpmm_runtime_signals.state='ONLINE' AND excluded.state='DISCONNECTED')
+    RETURNING name,observed,state
+)
+INSERT INTO lpmm_runtime_signals(name,observed,state,pending)
+SELECT a.name||'-last-online',v.last_at,'ONLINE',false FROM accepted a
+CROSS JOIN LATERAL (SELECT greatest(CASE WHEN a.state='ONLINE' THEN a.observed END,
+    $5::timestamptz,(SELECT observed FROM lpmm_runtime_signals WHERE name=a.name AND state='ONLINE'))) v(last_at)
+WHERE v.last_at<=a.observed
+ON CONFLICT (name) DO UPDATE SET observed=excluded.observed
+WHERE lpmm_runtime_signals.observed<excluded.observed`
+
+const readObservation = `SELECT s.observed,s.state,s.pending,h.observed FROM lpmm_runtime_signals s
+LEFT JOIN lpmm_runtime_signals h ON h.name=s.name||'-last-online' AND h.state='ONLINE' AND h.observed<=s.observed
+WHERE s.name=$1`
+
+func (r persistentService) storeSignal(ctx context.Context, generation int64, name string, s ops.Signal) error {
+	var last *time.Time
+	if !s.LastOnline.IsZero() {
+		last = &s.LastOnline
+	}
 	return pgx.BeginTxFunc(ctx, r.db.ops, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO lpmm_runtime_signals(name,observed,state,pending) VALUES ($1,$2,$3,$4)
-            ON CONFLICT (name) DO UPDATE SET observed=excluded.observed,state=excluded.state,pending=excluded.pending
-            WHERE lpmm_runtime_signals.observed<excluded.observed`, name, s.At, s.State, s.Pending)
+		_, err := tx.Exec(ctx, writeObservation, name, s.At, s.State, s.Pending, last, feed().Venue, symbol, generation)
 		return err
 	})
 }
 
-// The two monitors use the same expiration rules as the in-process ones.
+// The monitors use the same expiration rules as the in-process ones.
 // An operations API never makes an old observation fresh by re-reading it.
 func (r persistentService) loadSignals(ctx context.Context) error {
 	return pgx.BeginTxFunc(ctx, r.db.ops, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		for _, sensor := range []struct {
 			name string
 			ttl  time.Duration
-		}{{"sweep", 15 * time.Second}, {"reconciliation", 90 * time.Second}} {
+		}{{"sweep", 15 * time.Second}, {"reconciliation", 90 * time.Second},
+			{"binance-market", marketSignalTTL}, {"bitstamp-market", marketSignalTTL}, {"kraken-market", marketSignalTTL}} {
 			var s ops.Signal
-			err := tx.QueryRow(ctx, `SELECT observed,state,pending FROM lpmm_runtime_signals WHERE name=$1`, sensor.name).Scan(&s.At, &s.State, &s.Pending)
+			var last *time.Time
+			err := tx.QueryRow(ctx, readObservation, sensor.name).Scan(&s.At, &s.State, &s.Pending, &last)
+			if last != nil {
+				s.LastOnline = *last
+			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}

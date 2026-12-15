@@ -46,6 +46,13 @@ func (s *seedTrace) UnsentHedges(_ context.Context, entity string, after int64, 
 	return nil, s.step("unsent")
 }
 
+func (s *seedTrace) HasOpenProbes(_ context.Context, entity string) (bool, error) {
+	if entity != issuer {
+		s.t.Fatal("invalid probe scope")
+	}
+	return false, nil
+}
+
 func (s *seedTrace) CaptureRecon(_ context.Context, x recon.Capture) (recon.Cut, error) {
 	if !x.Valid() || x.Entity != issuer || x.Actor != "scheduler" || x.Owner != "finance" || x.Zone != "Asia/Hong_Kong" || len(x.Brokers) != 0 {
 		s.t.Fatal("invalid scheduled reconciliation scope")
