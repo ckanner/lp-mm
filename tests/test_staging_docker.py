@@ -1,0 +1,157 @@
+"""T43 Docker build boundaries. No daemon, credentials or downloads needed."""
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy/docker"))
+import images  # noqa: E402
+import smoke  # noqa: E402
+
+release = images.release
+
+
+class DockerReleaseTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.commit = "4" * 40
+        self.tools = tomllib.loads((release.ROOT / "mise.toml").read_text())["tools"]
+        self.meta = {"commit": self.commit, "arch": "arm64", "tools": self.tools}
+        self.binary = b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00"
+        self.pack("lpmm-linux-arm64", {"lpmm": self.binary})
+        for role in release.SITES:
+            self.pack(role, self.site(role))
+        self.digest = self.seal()
+
+    def site(self, role):
+        assets = {"index.html": role.encode(), "assets/live.js": b"live"}
+        files = {key: release.digest(data) for key, data in assets.items()}
+        manifest = json.dumps({"entry": role, "files": files}).encode()
+        return {**assets, "site.mjs": b"server", "site.json": manifest}
+
+    def pack(self, name, files):
+        path = self.root / (name + ".tar")
+        path.unlink(missing_ok=True)
+        release.pack(path, files, [])
+
+    def seal(self):
+        (self.root / "release.json").write_text(json.dumps(self.meta))
+        sums = release.checksums(self.root)
+        (self.root / "SHA256SUMS").write_bytes(sums)
+        return release.digest(sums)
+
+    def build(self, **kwargs):
+        args = dict(directory=self.root, digest=self.digest, commit=self.commit, arch="arm64", prefix="local")
+        return images.build(**{**args, **kwargs})
+
+    def reject(self, reason, **kwargs):
+        with patch.object(images.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, reason):
+                self.build(**kwargs)
+            run.assert_not_called()
+
+    def test_isolated_build_inputs(self):
+        def inspect(cmd, check):
+            context = cmd[-1]
+            role = context.name
+            actual = {str(p.relative_to(context)): p.read_bytes()
+                      for p in context.rglob("*") if p.is_file()}
+            self.assertTrue(check)
+            self.assertIn("--network=none", cmd)
+            self.assertIn("--load", cmd)
+            self.assertNotIn("--push", cmd)
+            self.assertIn("linux/arm64", cmd)
+            self.assertIn(f"org.opencontainers.image.revision={self.commit}", cmd)
+            self.assertIn(f"org.lpmm.release.sha256={self.digest}", cmd)
+            recipe = cmd[cmd.index("-f") + 1].read_text()
+            self.assertRegex(recipe, r"^FROM [^ ]+@sha256:[0-9a-f]{64}(?: |\n)")
+            self.assertIn("USER 65532:65532", recipe)
+            if role == "backend":
+                self.assertEqual(actual, {"lpmm": self.binary})
+                self.assertIn('"/srv/lpmm/db"', recipe)
+            else:
+                self.assertEqual(actual, self.site(role))
+                self.assertEqual(cmd[cmd.index("--target") + 1], role)
+                self.assertEqual((context / "assets").stat().st_mode & 0o777, 0o755)
+                self.assertIn(f'"/app/site.mjs", "{role}"', recipe)
+                self.assertIn("FROM scratch", recipe)
+        with patch.object(images.subprocess, "run", side_effect=inspect) as run:
+            tags = self.build()
+            self.assertEqual(tags, {r: f"local-{r}:{self.commit}-arm64" for r in ("backend", "platform", "ops")})
+            self.assertEqual(run.call_count, 3)
+            self.assertTrue(all(not call.args[0][-1].exists() for call in run.call_args_list))
+
+    def test_release_identity_and_trust(self):
+        self.reject("前缀", prefix="registry.example/test")
+        self.reject("清单与指定摘要", digest="a" * 64)
+        self.reject("目标提交", commit="f" * 40)
+        self.reject("目标架构", arch="amd64")
+        self.meta["tools"]["node"] = "0.0.1"
+        self.digest = self.seal()
+        self.reject("工具版本")
+        (self.root / "ops.tar").write_bytes(b"changed")
+        self.reject("内容已变化")
+        (self.root / "users.json").touch()
+        self.reject("制品列表")
+
+    def test_wrong_arch_binary(self):
+        self.pack("lpmm-linux-arm64", {"lpmm": self.binary[:18] + b"\x3e\x00"})
+        self.reject("Linux 架构", digest=self.seal())
+
+    def test_last_site_invalid_prevents_all_builds(self):
+        for files, reason in [
+            (self.site("platform"), "站点不匹配"),
+            ({**self.site("ops"), "assets/live.js": b"changed"}, "构建清单"),
+            ({**self.site("ops"), "assets/extra.css": b"other"}, "未列入清单"),
+            ({**self.site("ops"), "../db": b"local"}, "制品路径"),
+            ({**self.site("ops"), "users.json": b"sample"}, "制品路径"),
+        ]:
+            with self.subTest(reason=reason):
+                self.pack("ops", files)
+                self.reject(reason, digest=self.seal())
+
+    def test_nonregular_duplicate_and_key(self):
+        for kind, data, reason in [
+            (tarfile.SYMTYPE, b"", "制品路径"),
+            (tarfile.REGTYPE, b"duplicate", "制品路径"),
+            (tarfile.REGTYPE, b"-----BEGIN PRIVATE KEY-----", "含私钥"),
+        ]:
+            with self.subTest(reason=reason):
+                with tarfile.open(self.root / "ops.tar", "w") as archive:
+                    info = tarfile.TarInfo("site.mjs")
+                    info.type, info.size = kind, len(data)
+                    for _ in range(2):
+                        archive.addfile(info, io.BytesIO(data))
+                self.reject(reason, digest=self.seal())
+
+    @patch("builtins.print")
+    def test_smoke_checks_loaded_image_before_use(self, output):
+        labels = {"org.lpmm.release.sha256": self.digest, "org.opencontainers.image.revision": self.commit}
+        config = {"User": "65532:65532", "Labels": labels}
+        image = {"Os": "linux", "Architecture": "arm64", "Config": config, "Id": "sha256:local"}
+        with patch.object(smoke.subprocess, "check_output") as inspect, patch.object(smoke, "site") as site:
+            def run():
+                inspect.return_value = json.dumps([image])
+                smoke.check({"ops": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
+            labels["org.lpmm.release.sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "制品摘要"):
+                run()
+            labels["org.lpmm.release.sha256"] = self.digest
+            config["User"] = "root"
+            with self.assertRaisesRegex(ValueError, "镜像用户"):
+                run()
+            site.assert_not_called()
+            config["User"] = "65532:65532"
+            run()
+            output.assert_called_once_with("ops isolated smoke OK")
+            args = site.call_args.args
+            self.assertEqual(args[0], image["Id"])
+            for flag in ("--read-only", "--network=none", "--pull=never", "--cap-drop=ALL", "linux/arm64"):
+                self.assertIn(flag, args[-1])
