@@ -273,6 +273,9 @@ async function registerClient(page, row) {
   const pre = await action(page, "预览登记", "POST", "/movements/preview");
   assert(pre.canSubmit);
   assert.equal(pre.netAfter, "0");
+  const summary = page.getByRole("region", { name: "登记复核" });
+  await expect(summary).toContainText(out ? "我方已付 -0.05 BTC" : "我方已收 3,503.5 USDT");
+  await expect(summary).toContainText("我方账户 alpha-demo · 账本 inventory");
   if (pre.warnings.length) await page.getByLabel("已核对全部警告").press("Space");
   const posted = await action(page, "确认登记", "POST", "/movements");
   assert.equal(posted.operationId, pre.operationId);
@@ -405,6 +408,12 @@ async function verify([user, order, digests]) {
       const matches = other.filter((r) => r.pendingId === id);
       assert.equal(matches.length, 1);
       assert.equal(matches[0].legs[0].amount, item.amount);
+      await text(page, "在本页查核对号", id);
+      const matched = page.locator(".pay-pending article");
+      await expect(matched).toHaveCount(1);
+      await expect(matched).toContainText(id);
+      await expect(matched).toContainText(item === credit ? "转入 3,503.5 USDT" : "转出 -0.05 BTC");
+      await press(page, "显示本页全部");
     }
     await register(page);
     assert.deepEqual(await pending(page, false), other);

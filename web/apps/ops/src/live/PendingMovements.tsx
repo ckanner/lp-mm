@@ -47,7 +47,6 @@ function progress(page: PendingPage, history: readonly PageMark<string>[]): Page
 }
 
 export function PendingMovements({ access, filter }: { access: Access; filter: Filters }) {
-  const clock = useBusinessTime();
   const [scope] = useState(() => JSON.stringify(access.profile));
   const [expired, expire] = useState(false);
   const expires = Date.parse(access.profile.expiresAt);
@@ -72,44 +71,85 @@ export function PendingMovements({ access, filter }: { access: Access; filter: F
       mark={progress}
       conflict="待核对记录已变化，请从首页重新查询。"
     >
-      {(page) => (
-        <>
-          <p className="ops-muted live-stamp pay-stamp">
-            <time dateTime={page.asOf}>截至 {clock.at(page.asOf)}</time>
-            <span>本页 {page.items.length} 组</span>
-          </p>
-          {!page.items.length && <p className="ops-detail">暂无符合条件的待核对收付。</p>}
-          <div className="pay-history pay-pending">
-            {page.items.map((row) => (
-              <article className="book-row" key={row.pendingId}>
-                <div className="ops-heading">
-                  <h3>
-                    {titles[row.kind]}　·　{row.party || "自有"}
-                  </h3>
-                  <span>
-                    导入于 <time dateTime={row.recordedAt}>{clock.at(row.recordedAt)}</time>
-                  </span>
-                </div>
-                <p className="ops-muted">核对号　{row.pendingId}</p>
-                {row.legs.map((leg) => (
-                  <div key={leg.legId} className="pay-record">
-                    <b>
-                      {leg.legId === "in" ? "转入" : "转出"}　{money(leg.amount, leg.currency)}
-                    </b>
-                    <span>
-                      {leg.network ? "链上" : "银行"}　·　{leg.channel}
-                    </span>
-                    <span>
-                      我方账户 {leg.externalId}　·　账本 {leg.ledgerKey}
-                    </span>
-                    <time dateTime={leg.occurredAt}>发生于 {clock.at(leg.occurredAt)}</time>
-                  </div>
-                ))}
-              </article>
-            ))}
-          </div>
-        </>
-      )}
+      {(page) => <PendingRows page={page} />}
     </Queue>
+  );
+}
+
+// Compare only after validating the entire authorized page. The query never
+// goes to the API and leaves the component when the page or scope changes.
+function PendingRows({ page }: { page: PendingPage }) {
+  const clock = useBusinessTime();
+  const [token, setToken] = useState("");
+  const rows = token ? page.items.filter((row) => row.pendingId === token) : page.items;
+  return (
+    <>
+      <p className="ops-muted live-stamp pay-stamp">
+        <time dateTime={page.asOf}>截至 {clock.at(page.asOf)}</time>
+        <span>本页 {page.items.length} 组</span>
+      </p>
+      {!page.items.length && <p className="ops-detail">暂无符合条件的待核对收付。</p>}
+      {page.items.length > 0 && (
+        <div className="pay-locate">
+          <label>
+            在本页查核对号
+            <input
+              value={token}
+              maxLength={35}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="P- 开头的完整核对号"
+              onChange={(e) => setToken(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="ops-secondary"
+            disabled={!token}
+            onClick={() => setToken("")}
+          >
+            显示本页全部
+          </button>
+          <p className="ops-muted" role="status">
+            {!token
+              ? "只在本页核对。翻页或重新查询后清空。"
+              : !/^P-[0-9a-f]{32}$/.test(token)
+                ? "请输入完整核对号，P- 后接 32 位小写十六进制字符。"
+                : rows.length
+                  ? "本页匹配 1 组。请再核实原件、账户、金额和方向。"
+                  : "本页没有匹配项，请核对筛选条件和其他页面。"}
+          </p>
+        </div>
+      )}
+      <div className="pay-history pay-pending">
+        {rows.map((row) => (
+          <article className="book-row" key={row.pendingId}>
+            <div className="ops-heading">
+              <h3>
+                {titles[row.kind]}　·　{row.party || "自有"}
+              </h3>
+              <span>
+                导入于 <time dateTime={row.recordedAt}>{clock.at(row.recordedAt)}</time>
+              </span>
+            </div>
+            <p className="ops-muted">核对号　{row.pendingId}</p>
+            {row.legs.map((leg) => (
+              <div key={leg.legId} className="pay-record">
+                <b>
+                  {leg.legId === "in" ? "转入" : "转出"}　{money(leg.amount, leg.currency)}
+                </b>
+                <span>
+                  {leg.network ? "链上" : "银行"}　·　{leg.channel}
+                </span>
+                <span>
+                  我方账户 {leg.externalId}　·　账本 {leg.ledgerKey}
+                </span>
+                <time dateTime={leg.occurredAt}>发生于 {clock.at(leg.occurredAt)}</time>
+              </div>
+            ))}
+          </article>
+        ))}
+      </div>
+    </>
   );
 }

@@ -102,7 +102,20 @@ for (const width of [390, 1280]) {
     await expect(article).toContainText("发生于 2021-01-03 07:59:57.001 Asia/Hong_Kong");
     await expect(article).toContainText("发生于 2021-01-03 07:59:59.002 Asia/Hong_Kong");
     await expect(button("新增登记")).toHaveCount(0);
+    const find = "在本页查核对号";
+    await fill(find, exchange.pendingId.slice(0, -1));
+    await expect(article).toHaveCount(0);
+    await expect(page.getByText(/请输入完整核对号/)).toBeVisible();
+    await fill(find, receipt.pendingId);
+    await expect(article).toHaveCount(0);
+    await expect(page.getByText(/本页没有匹配项/)).toBeVisible();
+    await fill(find, exchange.pendingId);
+    await expect(page.getByText(/本页匹配 1 组/)).toBeVisible();
+    await expect(article).toContainText("转出 -54,670.2 HKD");
+    await expect(article).toContainText("转入 7,009 USD");
     await checkpoint("pending-payments");
+    await enter("显示本页全部");
+    await expect(page.getByLabel(find)).toHaveValue("");
 
     await enter("下一页");
     await expect(page.getByRole("alert")).toContainText("待核对记录已变化");
@@ -113,8 +126,10 @@ for (const width of [390, 1280]) {
     await expect(article).toHaveCount(0);
     await enter("重新查询");
     await expect(article).toContainText(exchange.pendingId);
+    await fill(find, exchange.pendingId);
     await enter("下一页");
     await expect(article).toContainText(receipt.pendingId);
+    await expect(page.getByLabel(find)).toHaveValue("");
     await expect(button("下一页")).toBeDisabled();
     await expect(page.getByText(/本页 1 组/)).toBeVisible();
     await fill("客户编号", party);

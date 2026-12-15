@@ -348,3 +348,39 @@ test.each([
   await screen.findByRole("alert");
   expect(screen.queryByRole("article")).toBeNull();
 });
+
+test("只在本页精确核对完整编号，同额同户也不混选，翻页清空且不外发编号", async () => {
+  const access = operator({ grants, accounts });
+  const twin = { ...deposit, pendingId: id("a") };
+  access.request
+    .mockResolvedValueOnce(reply(page([deposit, twin], "next")))
+    .mockResolvedValueOnce(reply(page([{ ...deposit, pendingId: id("0") }])));
+  render(<PendingMovements access={access} filter={{}} />);
+  const find = "在本页查核对号";
+  const clear = "显示本页全部";
+  await screen.findByLabelText(find);
+  expect(button(clear)).toBeDisabled();
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  for (const value of [id("b").slice(0, -1), `${id("b")}0`, id("B")]) {
+    fill(find, value);
+    expect(screen.getByRole("status")).toHaveTextContent("请输入完整核对号");
+    expect(screen.queryByRole("article")).toBeNull();
+  }
+  fill(find, id("0"));
+  expect(screen.getByRole("status")).toHaveTextContent("本页没有匹配项");
+  expect(screen.queryByRole("article")).toBeNull();
+  fill(find, id("a"));
+  expect(screen.getByRole("article")).toHaveTextContent(id("a"));
+  expect(screen.getByRole("status")).toHaveTextContent("本页匹配 1 组");
+  expect(note("b")).toBeNull();
+  click(clear);
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  fill(find, id("b"));
+  expect(screen.getByRole("article")).toHaveTextContent(id("b"));
+  expect(access.request).toHaveBeenCalledTimes(1);
+  click("下一页");
+  expect(await screen.findByLabelText(find)).toHaveValue("");
+  expect(screen.getByRole("article")).toHaveTextContent(id("0"));
+  expect(access.request).toHaveBeenCalledTimes(2);
+  expect(access.request.mock.calls[1]?.[1]?.query?.toString()).toBe("limit=50&cursor=next");
+});

@@ -153,6 +153,11 @@ for (const width of widths) {
     await expect(page.getByRole("alert")).toContainText("未能核对预览");
     await key("预览登记");
     await expect(button("确认登记")).toBeDisabled();
+    const reviewed = page.getByRole("region", { name: "登记复核" });
+    await expect(reviewed).toContainText("我方已付 -8 USD");
+    await expect(reviewed).toContainText(`我方账户 b · 账本 ${bank.delivery.legs[0]?.ledgerKey}`);
+    await expect(reviewed).toContainText("收款方 payee");
+    await expect(reviewed).not.toContainText(shown(recipient).disclosure.number);
     await checkpoint("BG09-preview");
     await field("已核对全部警告").press("Space");
     await key("确认登记");
@@ -311,6 +316,12 @@ for (const width of widths) {
       "借 0.00001 BTC",
     ]);
     await expect(button("确认登记")).toBeDisabled();
+    const reviewed = page.getByRole("region", { name: "登记复核" });
+    await expect(reviewed).toContainText("我方已付 -20 USD");
+    await expect(reviewed).toContainText("我方已收 19.98 USDT");
+    await expect(reviewed).toContainText(
+      `手续费扣款 0.00001 BTC · 我方账户 ${venueFee.externalId} · 账本 ${venueFee.ledgerKey}`,
+    );
     await checkpoint("TRF-02-deducted");
     await key("取消登记");
     expect(requests).toEqual(["/bank-reveals", "/movements/preview"]);

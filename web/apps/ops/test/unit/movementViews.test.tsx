@@ -258,6 +258,11 @@ test("新增收款先预览，修改回退清除警告确认，确认同号快�
   await screen.findByText(/未能核对预览/);
   click("预览登记");
   await screen.findByText(/本笔超过当前/);
+  const reviewed = screen.getByRole("region", { name: "登记复核" });
+  expect(reviewed).toHaveTextContent("我方已收 1 USD");
+  expect(reviewed).toHaveTextContent(
+    `我方账户 ${data.receipt.legs[0]?.externalId} · 账本 ${data.receipt.legs[0]?.ledgerKey}`,
+  );
   expect(button("确认登记")).toBeDisabled();
   fireEvent.click(screen.getByLabelText("已核对全部警告"));
   click("返回核对");
@@ -336,6 +341,10 @@ test("银行付款在白名单匹配后才可核验，一次响应仅展示一�
   expect(screen.getByText(/原号已隐藏/)).toBeVisible();
   click("预览登记");
   await screen.findByText(/余额将为负/);
+  const reviewed = screen.getByRole("region", { name: "登记复核" });
+  expect(reviewed).toHaveTextContent("我方已付 -8 USD");
+  expect(reviewed).toHaveTextContent(`我方账户 b · 账本 ${outside.ledgerKey}`);
+  expect(reviewed).not.toHaveTextContent(original);
   fireEvent.click(screen.getByLabelText("已核对全部警告"));
   click("确认登记");
   await screen.findByText(/凭证.*J-CASH-1/);
@@ -455,6 +464,12 @@ test("换汇双腿和手续费均需明确，提交前按参考价与净额校�
   expect(actual).toHaveTextContent("1 USD = 0.9 EUR（不含手续费）");
   expect(actual).toHaveTextContent("市场参考与偏差阈值未知");
   expect(actual).not.toHaveTextContent("bp");
+  const summary = screen.getByRole("region", { name: "登记复核" });
+  expect(summary).toHaveTextContent("我方已付");
+  expect(summary).toHaveTextContent("我方已收");
+  expect(summary).toHaveTextContent(
+    `手续费扣款 1 USD · 我方账户 ${data.exchange.fee.externalId} · 账本 ${data.exchange.fee.ledgerKey}`,
+  );
   expect(screen.getByText(/缺有效市场参考价/)).toBeVisible();
   expect(screen.getByText(/手续费.*1 USD/)).toBeVisible();
 });
