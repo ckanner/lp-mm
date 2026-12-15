@@ -1,0 +1,24 @@
+# TYPE lpmm_database_up gauge
+lpmm_database_up 1
+# TYPE lpmm_manual_probes gauge
+lpmm_manual_probes 1
+# TYPE lpmm_open_probes gauge
+lpmm_open_probes 2
+# TYPE lpmm_sending_halted gauge
+lpmm_sending_halted 0
+# TYPE lpmm_reconciliation_differences gauge
+lpmm_reconciliation_differences -1
+# TYPE lpmm_unallocated_accounts gauge
+lpmm_unallocated_accounts 0
+# TYPE lpmm_customer_trades gauge
+lpmm_customer_trades 3
+# TYPE lpmm_venue_fills gauge
+lpmm_venue_fills 4
+# TYPE lpmm_market_up gauge
+lpmm_market_up{venue="binance"} 1
+lpmm_market_up{venue="bitstamp"} 0
+lpmm_market_up{venue="kraken"} 0
+# TYPE lpmm_market_age_seconds gauge
+lpmm_market_age_seconds{venue="binance"} 0.25
+lpmm_market_age_seconds{venue="bitstamp"} -1
+lpmm_market_age_seconds{venue="kraken"} -1

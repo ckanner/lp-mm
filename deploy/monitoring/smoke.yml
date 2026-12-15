@@ -1,0 +1,14 @@
+services:
+  collector:
+    networks: !override [backend]
+    environment:
+      LPMM_METRICS: fixture:9464
+  fixture:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    entrypoint: ["/bin/busybox", "httpd", "-f", "-p", "9464", "-h", "/www"]
+    volumes:
+      - ./fixtures:/www:ro
+    networks: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

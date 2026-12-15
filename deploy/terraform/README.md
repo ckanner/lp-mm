@@ -1,10 +1,10 @@
 # T43 · AWS 隔离测试网络
 
-本目录只描述新建的测试 VPC。先按[分机运行手册](../README.md)核对各进程职责。这里不部署应用、数据库或入口，不配置交易所凭据。网络计划通过后仍需完成 [T43](../../docs/MASTER.md#7-当前执行记录) 的云端验收。
+默认只描述新建的测试 VPC。传入可选的 `staging` 后可分阶段准备[隔离应用与发布审批](../../docs/delivery/T43-cloud.md)。先按[分机运行手册](../README.md)核对各进程职责。各阶段均不配置交易所凭据。网络计划通过后仍需完成 [T43](../../docs/MASTER.md#7-当前执行记录) 的云端验收。
 
 ## 本地复核
 
-使用 [Terraform 1.17.3](https://releases.hashicorp.com/terraform/1.17.3/) 和 [AWS provider 6.75.0](https://releases.hashicorp.com/terraform-provider-aws/6.75.0/)。在仓库根目录执行以下命令。初始化需要下载锁定的 provider。七项测试均为 [mock plan](https://developer.hashicorp.com/terraform/language/tests/mocking)，不读取个人 AWS 配置或创建云资源。
+使用 [Terraform 1.17.3](https://releases.hashicorp.com/terraform/1.17.3/) 和 [AWS provider 6.75.0](https://releases.hashicorp.com/terraform-provider-aws/6.75.0/)。在仓库根目录执行以下命令。初始化需要下载锁定的 provider。七项网络和八项隔离环境测试均为 [mock plan](https://developer.hashicorp.com/terraform/language/tests/mocking)，不读取个人 AWS 配置或创建云资源。
 
 ```sh
 (
@@ -17,7 +17,7 @@
       terraform fmt -recursive -check
       terraform init -input=false -backend=false -lockfile=readonly
       terraform validate
-      terraform test -filter=tests/network.tftest.hcl
+      terraform test
     '
 )
 ```

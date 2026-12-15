@@ -1,6 +1,6 @@
 # LP-MM 运行手册
 
-云端联调准备见 [Linux 分机发布包](release.md)、[两种架构的运行镜像](docker/README.md)、[AWS 隔离测试网络](terraform/README.md)和[本轮验收范围](../docs/delivery/T43-T64-ready.md)。
+云端联调准备见 [Linux 分机发布包](release.md)、[两种架构的运行镜像](docker/README.md)、[AWS 隔离测试网络](terraform/README.md)、[分机实例与受控发布](../docs/delivery/T43-cloud.md)和[本轮验收范围](../docs/delivery/T43-T64-ready.md)。
 
 ## 首次准备
 
@@ -182,3 +182,20 @@ D4 须明确两名轮值人员、轮换时间、应答时限、超时升级人�
 - T42、S16 须对齐同一候选版，依次保留本地、指定沙盒、隔离云端各自的时间、独立账号别名、凭据引用、出口、目的与结果。禁止复用生产密钥或以模拟结果代替场所证明。
 - C3 需确认环境归属、运维责任、网络与固定出口白名单、域名证书、内网访问、密钥托管与轮换、独立数据库、备份保留和监控平台。由指定人员验证禁止访问生产、密钥跨环境拒绝、只读与恢复权限隔离。外部账号或云厂商尚未确定时保持关闭。
 - D4、X12 需确认值班制度和角色，见证并记录告警、熔断、重启、FIX 重连、休市、停发、备份恢复和回退。真实证据缺项则保留待验，不自动升至下一阶段。
+
+## 本机运行看板
+
+先按上文启动本地服务。在两个终端分别运行以下两条命令。采集器适用于 Docker Desktop 能通过 `host.docker.internal` 访问宿主回环的环境。请保持采集脚本只监听 `127.0.0.1:9464`。如切换了本地目录，在首个终端使用相同的 `LPMM_DEV_ROOT`。
+
+```sh
+mise exec -- python3 -B scripts/metrics.py
+docker compose -p lpmm-monitoring -f deploy/monitoring/compose.yml up -d
+```
+
+打开 [Grafana](http://127.0.0.1:13000/d/lpmm)、[Prometheus 告警](http://127.0.0.1:19090/alerts) 或 [Alertmanager](http://127.0.0.1:19093/)。三个入口仅供本机自查，同一电脑的其他用户也能访问。面板为匿名只读，本地 Alertmanager 不发送外部通知。停用时在首个终端按 Ctrl+C，另执行以下命令，保留本地监控卷。
+
+```sh
+docker compose -p lpmm-monitoring -f deploy/monitoring/compose.yml down
+```
+
+[采集和 AWS 验收](../docs/delivery/T43-cloud.md)说明各状态的含义。Linux 没有 Docker Desktop 回环桥接时，可先用独立的 `python3 -B deploy/monitoring/smoke.py` 验证采集链路，合成样本不会连接业务库。

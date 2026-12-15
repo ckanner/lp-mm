@@ -1,0 +1,48 @@
+groups:
+  - name: lpmm
+    rules:
+      - alert: LPCollectorMissing
+        expr: max(up{job="collector"}) == 0 or absent(lpmm_database_up)
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: 采集链路中断，状态未知}
+      - alert: LPDatabaseDown
+        expr: lpmm_database_up == 0
+        for: 15s
+        labels: {severity: critical}
+        annotations: {summary: 无法核对本地数据库}
+      - alert: LPMarketUnavailable
+        expr: max(lpmm_market_up) == 0 or min(lpmm_market_age_seconds >= 0) >= 4
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: 没有有效行情，检查选源与最近在线时间}
+      - alert: LPHalted
+        expr: lpmm_sending_halted == 1
+        for: 10s
+        labels: {severity: warning}
+        annotations: {summary: 已停发，保持当前状态并核对原因}
+      - alert: LPProbeBacklog
+        expr: lpmm_open_probes > 0
+        for: 60s
+        labels: {severity: warning}
+        annotations: {summary: 待查积压，仅按原号查单}
+      - alert: LPManualRequired
+        expr: lpmm_manual_probes > 0
+        for: 10s
+        labels: {severity: critical}
+        annotations: {summary: 有待人工处理的探查任务}
+      - alert: LPReconciliationMissing
+        expr: lpmm_reconciliation_differences < 0
+        for: 15s
+        labels: {severity: warning}
+        annotations: {summary: 最近 90 秒无有效对账截点}
+      - alert: LPReconciliationMismatch
+        expr: lpmm_reconciliation_differences > 0
+        for: 10s
+        labels: {severity: critical}
+        annotations: {summary: 对账有差异，保留原始证据并复核}
+      - alert: LPUnallocated
+        expr: lpmm_unallocated_accounts > 0
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: 存在待归属余额}
