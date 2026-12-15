@@ -240,8 +240,8 @@ def trusted_receipts():
     detect("internal/adapters/postgres", "receipt_import.go", "verifier != receiptVerifier", "false", "TestLookupReceipt")
     detect("internal/bootstrap", "receipt.go", "after.Before(now)", "false", "TestReceiptCommand")
     detect("internal/bootstrap", "receipt.go", "receipts.Check(raw, instance, after) != nil", "false", "TestReceiptCommand")
-    detect("internal/bootstrap", "receipt.go", "after < us", "false", "TestReceiptAtomic")
-    detect("internal/bootstrap", "receipt.go", "result.Replay", "false && result.Replay", "TestReceiptAtomic")
+    detect("internal/bootstrap", "receipt_database.go", "after < us", "false", "TestReceiptAtomic")
+    detect("internal/bootstrap", "receipt_database.go", "result.Replay", "false && result.Replay", "TestReceiptAtomic")
     detect("internal/bootstrap", "receipt.go", 'job.status == "REJECTED"', 'false', "TestReceiptCommand")
 
 

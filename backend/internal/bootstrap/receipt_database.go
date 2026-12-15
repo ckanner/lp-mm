@@ -1,5 +1,17 @@
 package bootstrap
 
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
+	"github.com/ckanner/lp-mm/backend/internal/app/receipts"
+)
+
 // Local-only importer. No API or worker uses this role. Never grant
 // lpmm_app permission to mint a trusted observation or change its policy.
 // The Unix socket belongs to one developer: this is process separation,
@@ -59,3 +71,99 @@ const receiptWriter = "LOCK TABLE public.lpmm_receipt_policy IN SHARE ROW EXCLUS
 const receiptSerial = "SELECT pg_advisory_xact_lock(hashtextextended($1, 936407))"
 const receiptGuard = "SAVEPOINT lpmm_import"
 const receiptUndo = "ROLLBACK TO SAVEPOINT lpmm_import"
+
+type receiptFacts interface {
+	ClockUS(context.Context) (int64, error)
+	ImportReceipt(context.Context, mv.Verification) (postgres.Result, error)
+	LookupReceipt(context.Context, string, string, string) (bool, error)
+}
+
+// The inner savepoint holds the checked evidence and its immutable receipt.
+// A definite refusal rolls both back before recording a redacted rejection.
+func (j *receiptJob) process(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, receiptSerial, j.digest); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, receiptGuard); err != nil {
+		return err
+	}
+	store := postgres.New(runtimeSeedTx{tx})
+	err := store.WithinFacts(ctx, func(f *postgres.Facts) error {
+		if j.action == "receipt-lookup" {
+			return j.lookup(ctx, tx, f)
+		}
+		return j.apply(ctx, tx, f)
+	})
+	if err == nil || j.action == "receipt-lookup" || errors.Is(err, postgres.ErrCommitUnknown) {
+		return err
+	}
+	// Do not rely on an implicit rollback or commit a rejection alongside
+	// partially written evidence, even if inner savepoint cleanup failed.
+	if _, err = tx.Exec(ctx, receiptUndo); err != nil {
+		return err
+	}
+	j.status = "REJECTED"
+	_, err = tx.Exec(ctx, receiptTrace, j.digest, j.status)
+	return err
+}
+
+func (j *receiptJob) lookup(ctx context.Context, tx pgx.Tx, f receiptFacts) error {
+	var proof string
+	err := tx.QueryRow(ctx, receiptFind, j.digest).Scan(&proof)
+	if errors.Is(err, pgx.ErrNoRows) {
+		j.status = "NOT_FOUND"
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ok, e := f.LookupReceipt(ctx, issuer, "receipt-source", proof)
+	if e != nil || !ok {
+		return errReceipt
+	}
+	j.status = "RECORDED"
+	return nil
+}
+
+func (j *receiptJob) apply(ctx context.Context, tx pgx.Tx, f receiptFacts) error {
+	var policy []byte
+	var instance string
+	if err := tx.QueryRow(ctx, receiptPolicy).Scan(&instance, &policy); err != nil {
+		return err
+	}
+	us, err := f.ClockUS(ctx)
+	if err != nil {
+		return err
+	}
+	v, err := receipts.Verify(policy, j.raw, instance, time.UnixMicro(us))
+	if err != nil || v.Entity != issuer {
+		return errReceipt
+	}
+	proof := v.Legs[0].Leg.Proof
+	tag, err := tx.Exec(ctx, receiptRecord, j.digest, proof, keyDigest(policy))
+	if err != nil {
+		return err
+	}
+	state := "IMPORTED"
+	if tag.RowsAffected() == 0 {
+		if j.lookup(ctx, tx, f) != nil || j.status != "RECORDED" {
+			return errReceipt
+		}
+		state = "REPLAY"
+	}
+	if _, err = tx.Exec(ctx, receiptTrace, j.digest, state); err != nil {
+		return err
+	}
+	if state == "IMPORTED" {
+		result, err := f.ImportReceipt(ctx, v)
+		if err != nil || result.Replay {
+			return errReceipt
+		}
+	}
+	after, err := f.ClockUS(ctx)
+	if err != nil || after < us || receipts.Check(policy, instance, time.UnixMicro(after)) != nil {
+		return errReceipt
+	}
+	j.status = state
+	return nil
+}
