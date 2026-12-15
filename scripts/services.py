@@ -178,8 +178,8 @@ def maintenance(root, action, merchant=None, *, flags=()):
     print(f"本机 {action} 完成", flush=True)
 
 
-def web_command(root, site):
-    port, api, _ = SITES[site]
+def web_command(root, site, *, ports=None):
+    port, api = SITES[site][:2] if ports is None else ports
     env = dict(environment(root), LPMM_SITE_CERT=str(root / "crt"), LPMM_SITE_KEY=str(root / "key"),
                LPMM_SITE_CA=str(root / "ca"), LPMM_SITE_LISTEN="127.0.0.1", LPMM_SITE_PORT=str(port),
                LPMM_SITE_API=f"https://127.0.0.1:{api}", LPMM_SITE_ORIGIN=f"https://{site}.localhost:{port}")
@@ -187,12 +187,18 @@ def web_command(root, site):
 
 
 @contextmanager
-def service(root, role, *, database_file=None, flags=()):
+def service(root, role, *, database_file=None, flags=(), ports=None):
     with lock(root, role):
         web = role.startswith("web-")
-        args, env = web_command(root, role[4:]) if web else (go_command(root, role), environment(root))
+        site = role.removeprefix("web-")
+        args, env = web_command(root, site, ports=ports) if web else (go_command(root, role), environment(root))
         if role == "worker":
             args.extend(flags)
+        else:
+            port, api = SITES[site][:2] if ports is None else ports
+            host = f"{site}.localhost:{port}"
+            if ports is not None and not web:
+                args.extend((f"--{site}", f"127.0.0.1:{api}", f"--{site}-origin", f"https://{host}"))
         if database_file is not None:
             require(role == "worker", "仅用于验证独立任务进程")
             args.extend(("--database-file", database_file))
@@ -204,9 +210,7 @@ def service(root, role, *, database_file=None, flags=()):
                         proc.stdout.readline(128) == b"LPMM_WORKER_READY\n" and proc.poll() is None,
                         "后台任务未就绪，检查主库和单实例锁")
             else:
-                site = role.removeprefix("web-")
-                port, api, health = SITES[site]
-                local.wait_for(root, [proc], port if web else api, f"{site}.localhost:{port}", "/app" if web else health)
+                local.wait_for(root, [proc], port if web else api, host, "/app" if web else SITES[site][2])
             print(f"已启动 {role}  PID {proc.pid}", flush=True)
             yield proc
         finally:

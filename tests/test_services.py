@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import check_services as checks  # noqa: E402
 import services as svc  # noqa: E402
 
 
@@ -29,6 +30,39 @@ class TestServices(unittest.TestCase):
             self.assertEqual(tasks[name]["run"], "python3 -B scripts/services.py " + action)
         self.assertEqual(tasks["dev:check"]["run"], "python3 -B scripts/check_services.py")
         self.assertIn("scripts/check_services.py", (ROOT / "scripts/ci_materials.sh").read_text())
+
+    def test_check_ports_are_isolated_end_to_end(self):
+        browser = (ROOT / "web/test/service-browser.mjs").read_text()
+        self.assertEqual(set(checks.PORTS), set(svc.SITES))
+        used = {port for site in svc.SITES.values() for port in site[:2]}
+        used.update(port + 10000 for port in tuple(used))  # split deployment rehearsal
+        for site, (port, api) in checks.PORTS.items():
+            self.assertTrue(used.isdisjoint({port, api}))
+            self.assertNotEqual(port, api)
+            used.update((port, api))
+            host = f"{site}.localhost:{port}"
+            self.assertIn(f'"https://{host}"', browser)
+            with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for") as wait, \
+                    patch("builtins.print"):
+                proc = launch.return_value
+                proc.stdout = None
+                with checks.check_service(self.root, site):
+                    args = launch.call_args.args[0]
+                    self.assertEqual(args[args.index(f"--{site}") + 1], f"127.0.0.1:{api}")
+                    self.assertEqual(args[args.index(f"--{site}-origin") + 1], f"https://{host}")
+                    wait.assert_called_once_with(self.root, [proc], api, host, svc.SITES[site][2])
+                wait.reset_mock()
+                with checks.check_service(self.root, "web-" + site):
+                    env = launch.call_args.kwargs["env"]
+                    self.assertEqual(env["LPMM_SITE_PORT"], str(port))
+                    self.assertEqual(env["LPMM_SITE_ORIGIN"], f"https://{host}")
+                    self.assertEqual(env["LPMM_SITE_API"], f"https://127.0.0.1:{api}")
+                    wait.assert_called_once_with(self.root, [proc], port, host, "/app")
+                # No override can survive in the ordinary launcher.
+                with svc.service(self.root, site):
+                    self.assertEqual(launch.call_args.args[0], svc.go_command(self.root, site))
+                _, default = svc.web_command(self.root, site)
+                self.assertEqual(default["LPMM_SITE_PORT"], str(svc.SITES[site][0]))
 
     def test_no_adoption_or_reset(self):
         self.assertEqual(svc.home(self.root, True), self.root)
