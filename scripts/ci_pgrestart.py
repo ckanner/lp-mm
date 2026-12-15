@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 BIN = "/usr/lib/postgresql/19/bin"
 TESTNET = "TestSpotTestnetPostgres"
+TRIALS = ("buy", "sell", "partial_cancel", "reject")
 TESTS = (
     "TestPostgresCrashAndReplay",
     "TestVenueWindowCrash",
@@ -152,7 +153,11 @@ def require_testnet(lines):
     # An empty -run selection produces a successful process exit as well.
     events = [json.loads(line, object_pairs_hook=replay_pressure.unique_fields) for line in lines]
     observed = [(row["Action"], row.get("Test")) for row in events if row["Action"] != "output"]
-    if observed != [("start", None), ("run", TESTNET), ("pass", TESTNET), ("pass", None)]:
+    expected = [("start", None), ("run", TESTNET)]
+    for case in TRIALS:
+        expected.extend((action, f"{TESTNET}/{case}") for action in ("run", "pass"))
+    expected.extend([("pass", TESTNET), ("pass", None)])
+    if observed != expected:
         raise ValueError("missing isolated testnet workflow")
 
 

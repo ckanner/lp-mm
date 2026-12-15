@@ -54,12 +54,57 @@ func trialCluster(t *testing.T) string {
 }
 
 func TestSpotTestnetPostgres(t *testing.T) {
-	for _, side := range []venue.Side{venue.Buy, venue.Sell} {
-		trialDirection(t, side)
+	for _, trial := range []struct {
+		name     string
+		side     venue.Side
+		terminal venue.State
+	}{
+		{"buy", venue.Buy, venue.Filled},
+		{"sell", venue.Sell, venue.Filled},
+		{"partial_cancel", venue.Buy, venue.Canceled},
+		{"reject", venue.Sell, venue.Rejected},
+	} {
+		t.Run(trial.name, func(t *testing.T) { trialDirection(t, trial.side, trial.terminal) })
 	}
 }
 
-func trialDirection(t *testing.T, side venue.Side) {
+// These are exact replies to original-ID read requests. No exchange client,
+// external network or additional send permission is involved.
+type trialEvidence struct {
+	*testnetFixture
+	state venue.State
+	fills []venue.Fill
+}
+
+func (v *trialEvidence) Lookup(ctx context.Context, key venue.Key) (venue.Evidence, error) {
+	e, err := v.testnetFixture.Lookup(ctx, key)
+	if err != nil || v.state == venue.Unknown {
+		return e, err
+	}
+	e.State = v.state
+	switch v.state {
+	case venue.Partial:
+		e.Filled = fixed("0.02")
+	case venue.Canceled:
+		e.Filled = fixed("0.03")
+	case venue.Rejected:
+		e.Filled = fixed("0")
+		e.Reason = "VENUE_REJECTED"
+	}
+	return e, nil
+}
+
+func (v *trialEvidence) Fills(ctx context.Context, key venue.Key) ([]venue.Fill, error) {
+	if v.state == venue.Unknown {
+		return v.testnetFixture.Fills(ctx, key)
+	}
+	if v.trade.Key != key {
+		return nil, venue.ErrConflict
+	}
+	return v.fills, nil
+}
+
+func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 	root := trialCluster(t)
 	ctx := t.Context()
 	rt := Runtime{Root: root, Action: "migrate"}
@@ -70,7 +115,7 @@ func trialDirection(t *testing.T, side venue.Side) {
 	defer owner.Close()
 	_, err = rt.prepare(ctx, owner, runtimeDeps{})
 	checkLocal(t, err)
-	v := newFixture()
+	v := &trialEvidence{testnetFixture: newFixture()}
 	v.wallets[0].Available = fixed("1.5")
 	v.wallets[1].Available = fixed("10000")
 	cfg := persistentExample(t)
@@ -209,6 +254,10 @@ func trialDirection(t *testing.T, side venue.Side) {
 	if open, err := db.HasOpenProbes(ctx, issuer); err != nil || !open {
 		t.Fatal("lost reply released dispatch", err)
 	}
+	if terminal != venue.Filled {
+		terminalRecovery(t, pool, v, terminal, func() { checkLocal(t, singleton(ctx, pool, start)) })
+		return
+	}
 	v.trade.Fee, v.trade.FeeAsset = fixed("0.00005"), "BTC"
 	v.wallets[0].Available = fixed("1.54995")
 	v.wallets[1].Available = fixed("6500")
@@ -262,4 +311,83 @@ func trialCustomer(ctx context.Context, r persistentService, side venue.Side) (f
 		}, nil
 	}
 	return nil, fmt.Errorf("missing quantity: %+v", q.Levels)
+}
+
+// Wait for the actual primary's probe deadline. Never shift the due time or
+// edit a pending order just to make recovery run.
+func waitProbe(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for {
+		var due bool
+		checkLocal(t, pool.QueryRow(ctx, `SELECT due_us <= (extract(epoch FROM clock_timestamp())*1000000)::bigint
+    FROM hedge_recovery_queue WHERE NOT closed AND NOT manual`).Scan(&due))
+		if due {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func terminalRecovery(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, terminal venue.State, restart func()) {
+	t.Helper()
+	ctx := t.Context()
+	v.readonly = true
+	net, filled, spent := "0.05", "0", "0"
+	attempts, trades := 1, 0
+	waitProbe(t, pool)
+	if terminal == venue.Canceled {
+		first := v.trade
+		first.Quantity, first.Fee, first.FeeAsset = fixed("0.02"), fixed("0.00002"), "BTC"
+		v.fills = []venue.Fill{first, first}
+		// The second lookup claims a terminal cumulative 0.03 BTC but
+		// returns only 0.02 BTC in distinct fills. Keep the previous
+		// position and reservation until the missing trade is confirmed.
+		for i, state := range []venue.State{venue.Partial, venue.Canceled} {
+			v.state = state
+			restart()
+			var ok bool
+			checkLocal(t, pool.QueryRow(ctx, `SELECT
+   (SELECT count(*)=1 AND bool_and(state='PARTIAL' AND filled=0.02) FROM venue_orders)
+   AND (SELECT count(*)=1 FROM venue_fills)
+   AND (SELECT count(*)=1 AND bool_and(NOT closed AND NOT manual) FROM hedge_recovery_queue)
+   AND (SELECT count(*)=1 AND bool_and(net=-0.03002) FROM positions)
+   AND (SELECT count(*)=1 AND bool_and(spent=1400 AND held=2100) FROM hedge_holds WHERE asset='USDT')
+   AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`).Scan(&ok))
+			if !ok || v.lookups != i+1 || len(v.sent) != 1 {
+				t.Fatal("partial fill lost hold, incorrect position or repeated dispatch")
+			}
+			waitProbe(t, pool)
+		}
+		second := first
+		second.TradeID, second.Quantity, second.Fee = "655", fixed("0.01"), fixed("0.00001")
+		v.fills = []venue.Fill{second, first, second}
+		v.wallets[0].Available, v.wallets[1].Available = fixed("1.52997"), fixed("7900")
+		net, filled, spent = "-0.02003", "0.03", "2100"
+		attempts, trades = 3, 2
+	}
+	v.state = terminal
+	restart()
+	// Even a replacement worker configured with the original simulated
+	// permissions must not reopen quotes or hedge the outstanding remainder.
+	v.readonly = false
+	restart()
+	if len(v.sent) != 1 || len(v.validated) != 1 || v.lookups != attempts {
+		t.Fatal("repeated dispatch or missing lookup", len(v.sent), len(v.validated), v.lookups)
+	}
+	var ok bool
+	checkLocal(t, pool.QueryRow(ctx, `SELECT
+   (SELECT count(*)=1 AND bool_and(state=$1 AND filled=$2::text::numeric) FROM venue_orders)
+   AND (SELECT count(*)=$3 FROM venue_fills)
+   AND (SELECT count(*)=$3 FROM journals WHERE event_kind='VENUE_FILL')
+   AND (SELECT count(*)=1 AND bool_and(closed) FROM hedge_recovery_queue)
+   AND (SELECT count(*)=1 AND bool_and(net=$4::text::numeric) FROM positions)
+   AND (SELECT count(*)=2 AND bool_and(NOT refresh_required AND available=CASE WHEN asset='BTC' THEN $5::text::numeric ELSE $6::text::numeric END) FROM hedge_inventory)
+   AND (SELECT count(*)=1 AND bool_and(held=0 AND spent=$7::text::numeric) FROM hedge_holds)
+   AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades)`,
+		string(terminal), filled, trades, net, v.wallets[0].Available.String(), v.wallets[1].Available.String(), spent).Scan(&ok))
+	if !ok {
+		t.Fatal("terminal fill, fee, position, holds or balances do not reconcile")
+	}
 }
