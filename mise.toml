@@ -94,3 +94,7 @@ run = "python3 -B scripts/dev_access.py password"
 [tasks."dev:cert"]
 description = "本机 HTTPS 站点证书 status / init / trust / remove"
 run = "python3 -B scripts/dev_access.py cert"
+
+[tasks."dev:receipt-check"]
+description = "在临时 PG19 验收收款导入、并发撤权和运营登记"
+run = ["python3 -B scripts/check_receipt_races.py", "python3 -B scripts/check_receipts.py"]

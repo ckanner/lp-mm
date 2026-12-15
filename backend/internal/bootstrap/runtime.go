@@ -60,6 +60,9 @@ type runtimeDeps struct {
 
 func (r Runtime) Start(ctx context.Context) error {
 	hlog.SetOutput(io.Discard)
+	if strings.HasPrefix(r.Action, "receipt-") {
+		return r.receipt(ctx, os.Environ(), os.Stdin, os.Stdout, localPool)
+	}
 	return r.start(ctx, runtimeDeps{pool: localPool, seed: persistentSeed, onboard: persistentOnboard, serve: persistentRun}, os.Environ())
 }
 

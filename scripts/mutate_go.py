@@ -225,6 +225,26 @@ def venue_clock():
            "return open, err", "TestHasOpenProbes")
 
 
+def trusted_receipts():
+    for old, new, test in [
+        ('a.Entity != "issuer" || ', '', 'TestLocalIssuer'),
+        ('if !ed25519.Verify(', 'if false && !ed25519.Verify(', 'TestBindingAndSignature'),
+        ('if r.Policy != hex.', 'if false && r.Policy != hex.', 'TestBindingAndSignature'),
+        ('at.Before(stamp(a.ValidFrom)) || ', '', 'TestSignedButOutsideContract'),
+        ('return bytes.Equal(raw, b)', 'return bytes.Equal(raw, b) || true', 'TestEnvelopeLimits'),
+        (' || !signerEncoding(key)', '', 'TestSigningKeyEncoding'),
+        ('a.Verifier != "receipt-source" || ', '', 'TestAuthority'),
+    ]:
+        detect("internal/app/receipts", "verify.go", old, new, test)
+    detect("internal/adapters/postgres", "receipt_import.go", 'l.Source != "user-credit"', "false", "TestImportReceipt")
+    detect("internal/adapters/postgres", "receipt_import.go", "verifier != receiptVerifier", "false", "TestLookupReceipt")
+    detect("internal/bootstrap", "receipt.go", "after.Before(now)", "false", "TestReceiptCommand")
+    detect("internal/bootstrap", "receipt.go", "receipts.Check(raw, instance, after) != nil", "false", "TestReceiptCommand")
+    detect("internal/bootstrap", "receipt.go", "after < us", "false", "TestReceiptAtomic")
+    detect("internal/bootstrap", "receipt.go", "result.Replay", "false && result.Replay", "TestReceiptAtomic")
+    detect("internal/bootstrap", "receipt.go", 'job.status == "REJECTED"', 'false', "TestReceiptCommand")
+
+
 def persistent_observations():
     detect("internal/bootstrap", "market_signals.go", "300*time.Millisecond", "time.Second", "TestMarketSignalBudget")
     detect("internal/bootstrap", "local_sites.go", "open || len(due)+len(queued) > 0",
@@ -547,6 +567,7 @@ if __name__ == "__main__":
     testnet_wake()
     public_routing()
     persistent_observations()
+    trusted_receipts()
     local_wheel()
     venue_clock()
     window_uses()

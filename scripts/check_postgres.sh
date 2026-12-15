@@ -85,7 +85,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \
     TestCashManualFXAndVenue TestSettlementHKDTwoReceiptsAndReturn TestSettlementReverseSideAndEarlyDelivery TestSettlementConcurrency \
-    TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHasOpenProbes TestHedgeProbeLeaseAndRollback \
+    TestSettlementDepositNotCashTwice TestHedgeControlEpoch TestHedgeRecoveryAfterKill TestHasOpenProbes TestReceiptImport TestHedgeProbeLeaseAndRollback \
     TestHedgeHaltUnderLoad TestHedgeResumeRejectsOldQueue TestHedgeGateRejectsUnverifiedBalance TestHedgeReportDisconnect \
     TestHedgeCommitToWire TestOrderDecisionAtClose \
     TestReconExchangeFX TestReconExchangeFX/open/clean TestReconExchangeFX/open/shift TestReconExchangeFX/offset/clean TestReconExchangeFX/offset/shift \
