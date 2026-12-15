@@ -17,6 +17,17 @@ import local_demo as local
 from local_demo import LocalError, require, environment, request, run
 import services as svc
 
+# Separate from both a running developer installation and check_split below.
+PORTS = {"platform": (5573, 8580), "ops": (5574, 8581)}
+PLATFORM_PORT = PORTS["platform"][0]
+OPS_PORT = PORTS["ops"][0]
+PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
+
+
+def check_service(root, role):
+    ports = None if role == "worker" else PORTS[role.removeprefix("web-")]
+    return svc.service(root, role, ports=ports)
+
 
 def sign_in(root, role, port, accounts="users.json"):
     site, prefix = ("ops", "/ops/v1") if role in ("ops-reader", "operator") else ("platform", "/v1")
@@ -81,7 +92,7 @@ ROLLBACK;
 
 
 def quote(root, customer, *, live):
-    status, _, body = request(root, 5173, "platform.localhost:5173", "/v1/quotes",
+    status, _, body = request(root, PLATFORM_PORT, PLATFORM_HOST, "/v1/quotes",
                               {"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"}, customer)
     if live:
         require(status == 200 and json.loads(body).get("quoteId"), "首帧就绪后未恢复报价")
@@ -116,7 +127,7 @@ def lose_lease_while_blocked(root, worker, customer, seen=None):
             guard.stdin.flush()
             require(select.select([guard.stdout], [], [], 5)[0], "交易锁等待测试未取得专用锁")
             pid = int(guard.stdout.readline())
-            pending = pool.submit(request, root, 5173, "platform.localhost:5173", path, data, customer)
+            pending = pool.submit(request, root, PLATFORM_PORT, PLATFORM_HOST, path, data, customer)
             wait_for(f"""SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='lpmm_app'
              AND query LIKE '%LockQuoteGuard%' AND {pid}=ANY(pg_blocking_pids(pid)))""".encode())
             worker.kill()
@@ -142,39 +153,39 @@ def check_local(root):
         svc.maintenance(root, "onboard", "test-alpha")
         require(other == (root / "users-test-alpha.json").read_bytes(), "开户重放改变登录信息")
         with ExitStack() as stack:
-            procs = [stack.enter_context(svc.service(root, r)) for r in svc.ROLES]
+            procs = [stack.enter_context(check_service(root, r)) for r in svc.ROLES]
             local.healthy(procs)
             refused(root, svc.go_command(root, "worker"))
-            ops = sign_in(root, "operator", 5174)
-            customer = sign_in(root, "customer", 5173)
-            before = ledger(root, ops, 5174)
-            order = local.synthetic_trade(root, 5173, "platform.localhost:5173", customer)
-            after = ledger(root, ops, 5174)
+            ops = sign_in(root, "operator", OPS_PORT)
+            customer = sign_in(root, "customer", PLATFORM_PORT)
+            before = ledger(root, ops, OPS_PORT)
+            order = local.synthetic_trade(root, PLATFORM_PORT, PLATFORM_HOST, customer)
+            after = ledger(root, ops, OPS_PORT)
             require(before != after, "成交前后账务没有变化")
-            query(root, ops, "ops", 5174, "/ops/v1/traces/" + order["orderId"])
-            merchant = sign_in(root, "customer", 5173, "users-test-alpha.json")
+            query(root, ops, "ops", OPS_PORT, "/ops/v1/traces/" + order["orderId"])
+            merchant = sign_in(root, "customer", PLATFORM_PORT, "users-test-alpha.json")
             require(merchant["X-Account-ID"] == "test-alpha" and
-                    not query(root, merchant, "platform", 5173, "/v1/orders")["items"], "测试商户订单未隔离")
+                    not query(root, merchant, "platform", PLATFORM_PORT, "/v1/orders")["items"], "测试商户订单未隔离")
             # Same client id in another merchant must create a distinct order.
-            other_order = local.synthetic_trade(root, 5173, "platform.localhost:5173", merchant)
+            other_order = local.synthetic_trade(root, PLATFORM_PORT, PLATFORM_HOST, merchant)
             require(other_order["orderId"] != order["orderId"], "跨商户回执混淆")
-            after = ledger(root, ops, 5174)
+            after = ledger(root, ops, OPS_PORT)
             local.healthy(procs)
             seen = quote(root, customer, live=True)
             # Abruptly drop our own worker, skipping CloseFeed. The persisted
             # book is still fresh. Its lost lease must block new quotes.
             lose_lease_while_blocked(root, procs[0], customer, seen)
-            original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
+            original = query(root, customer, "platform", PLATFORM_PORT, "/v1/orders/by-client-id/demo-only")
             require(original == order, "任务中断后查证失败")
             quote(root, customer, live=False)
             intent = {"clientOrderId": "after-crash", "quoteId": seen, "quantity": "0.05", "seenPrice": "70070"}
-            status, _, body = request(root, 5173, "platform.localhost:5173", "/v1/orders", intent, customer)
+            status, _, body = request(root, PLATFORM_PORT, PLATFORM_HOST, "/v1/orders", intent, customer)
             require(status == 422 and json.loads(body).get("code") == "NO_QUOTE",
                     f"任务中断后持旧报价下单的拒绝结果异常 HTTP {status}")
             intent.update(clientOrderId=order["clientOrderId"], quoteId=order["quoteId"])
-            status, _, body = request(root, 5173, "platform.localhost:5173", "/v1/orders", intent, customer)
+            status, _, body = request(root, PLATFORM_PORT, PLATFORM_HOST, "/v1/orders", intent, customer)
             require(status in (200, 201) and json.loads(body) == order, "任务中断后原意图未返回原回执")
-            require(ledger(root, ops, 5174) == after, "任务中断后拒单或重放改变账务")
+            require(ledger(root, ops, OPS_PORT) == after, "任务中断后拒单或重放改变账务")
         print("双站、独立开户、同号隔离、成交与运营穿透通过", flush=True)
     with svc.database(root):
         svc.maintenance(root, "migrate")
@@ -183,15 +194,15 @@ def check_local(root):
         require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
                 "重启或初始化重放改变了凭证")
         # Neither API depends on its sibling or the worker to read the primary.
-        with svc.service(root, "web-platform"), svc.service(root, "platform"):
-            original = query(root, customer, "platform", 5173, "/v1/orders/by-client-id/demo-only")
+        with check_service(root, "web-platform"), check_service(root, "platform"):
+            original = query(root, customer, "platform", PLATFORM_PORT, "/v1/orders/by-client-id/demo-only")
             require(original == order, "整库重启后原单回执变化")
             quote(root, customer, live=False)
             with svc.service(root, "worker") as publisher:
                 quote(root, customer, live=True)
                 lose_lease_while_blocked(root, publisher, customer)
-        with svc.service(root, "ops"), svc.service(root, "web-ops"):
-            require(ledger(root, ops, 5174) == after, "重启后账务变化")
+        with check_service(root, "ops"), check_service(root, "web-ops"):
+            require(ledger(root, ops, OPS_PORT) == after, "重启后账务变化")
         with svc.service(root, "worker") as worker:
             refused(root, svc.go_command(root, "worker"))
             local.healthy([worker])
@@ -299,7 +310,7 @@ def main():
             svc.tls(fresh)
             svc.maintenance(fresh, "migrate")
             svc.maintenance(fresh, "seed")
-            procs = [stack.enter_context(svc.service(fresh, r)) for r in svc.ROLES]
+            procs = [stack.enter_context(check_service(fresh, r)) for r in svc.ROLES]
             local.healthy(procs)
             session = dict(environment(fresh), LPMM_LOCAL_CERT=str(fresh / "crt"),
                            PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH",

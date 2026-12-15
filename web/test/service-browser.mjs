@@ -6,8 +6,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import { nextCode, roles } from "./connected/fixture.ts";
 
-const platform = "https://platform.localhost:5173";
-const ops = "https://ops.localhost:5174";
+// Fixed acceptance origins match check_services.PORTS. Never use an ambient dev session.
+const platform = "https://platform.localhost:5573";
+const ops = "https://ops.localhost:5574";
 const base = "/ops/v1";
 let stage = "检查一次性测试身份";
 

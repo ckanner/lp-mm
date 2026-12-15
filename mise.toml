@@ -98,3 +98,7 @@ run = "python3 -B scripts/dev_access.py cert"
 [tasks."dev:receipt-check"]
 description = "在临时 PG19 验收收款导入、并发撤权和运营登记"
 run = ["python3 -B scripts/check_receipt_races.py", "python3 -B scripts/check_receipts.py"]
+
+[tasks."dev:recovery-check"]
+description = "在临时 PG19 验证冷备、缺段拒绝与登记前后两个只读恢复点"
+run = "python3 -B scripts/check_recovery_point.py"
