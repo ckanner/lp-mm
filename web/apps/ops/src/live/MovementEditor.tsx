@@ -285,7 +285,7 @@ function Draft({ desk, form, directory, change }: Patch & { desk: Desk }) {
 function Summary({ payment }: { payment: Payment }) {
   const { request, directory } = payment;
   return (
-    <section className="book-row">
+    <section className="book-row" aria-label="登记复核">
       <h3>
         {titles[request.kind]}　·　{request.party || "自有"}
       </h3>
@@ -294,9 +294,11 @@ function Summary({ payment }: { payment: Payment }) {
         const recipient = directory.recipients.find((x) => x.id === leg.recipientId);
         return (
           <div key={leg.legId} className="pay-record">
-            <b>{money(leg.amount, leg.currency)}</b>
+            <b>
+              {leg.legId === "in" ? "我方已收" : "我方已付"}　{money(leg.amount, leg.currency)}
+            </b>
             <span>
-              {leg.externalId}　·　{leg.channel}
+              我方账户 {leg.externalId}　·　账本 {leg.ledgerKey}　·　{leg.channel}
             </span>
             <span>
               {recipient
@@ -321,7 +323,8 @@ function Summary({ payment }: { payment: Payment }) {
       )}
       {request.fee && (
         <p>
-          手续费　{request.fee.externalId}　·　{money(request.fee.amount, request.fee.currency)}
+          手续费扣款　{money(request.fee.amount, request.fee.currency)}　·　我方账户{" "}
+          {request.fee.externalId}　·　账本 {request.fee.ledgerKey}
         </p>
       )}
       {payment.expiresAt && <p>银行收款账号已核对，原号已隐藏。本次授权仅限当前申请。</p>}

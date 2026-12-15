@@ -81,7 +81,7 @@ func (x *localExchange) stamp(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
-		balances, err := x.sim.Balances(ctx)
+		balances, err := x.charged(ctx)
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
@@ -122,7 +122,7 @@ func (x *localExchange) stamp(w http.ResponseWriter, r *http.Request) {
 		parts := make([]map[string]any, 0, len(trades))
 		for i, f := range trades {
 			cash, _ := f.Quantity.Mul(f.Price)
-			parts = append(parts, map[string]any{"tid": exchangeOrderID + int64(i), "type": json.Number(side(e.Order.Side)), "price": f.Price.String(), "fee": f.Fee.String(), "datetime": f.At.Format(timeLayout), base: f.Quantity.String(), quote: cash.String()})
+			parts = append(parts, map[string]any{"tid": exchangeOrderID + int64(i), "type": json.Number(side(e.Order.Side)), "price": f.Price.String(), "fee": x.commission(i).String(), "datetime": f.At.Format(timeLayout), base: f.Quantity.String(), quote: cash.String()})
 		}
 		left, _ := e.Order.Quantity.Sub(e.Filled)
 		status := map[venue.State]string{venue.Filled: "Finished", venue.Canceled: "Canceled", venue.Partial: "Open", venue.Accepted: "Open"}

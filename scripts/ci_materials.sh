@@ -36,3 +36,7 @@ LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/rehearse_hedge.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/check_receipt_races.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/check_receipts.py
 LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/check_recovery_point.py
+
+LPMM_TEST_PG_BIN="$work/postgres/bin" python3 -B scripts/check_review.py
+LPMM_TEST_PG_BIN="$work/postgres/bin" sh scripts/check_routing.sh
+LPMM_TEST_PG_BIN="$work/postgres/bin" sh scripts/check_stream.sh

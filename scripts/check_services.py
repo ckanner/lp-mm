@@ -13,9 +13,11 @@ import tempfile
 import time
 from urllib.parse import urlencode
 
+import film
 import local_demo as local
 from local_demo import LocalError, require, environment, request, run
 import services as svc
+from services import sql_command
 
 # Separate from both a running developer installation and check_split below.
 PORTS = {"platform": (5573, 8580), "ops": (5574, 8581)}
@@ -60,17 +62,6 @@ def refused(root, command):
     outcome = subprocess.run(command, env=environment(root), cwd=root, timeout=10, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(outcome.returncode == 1, "应被拒绝的进程未失败关闭")
-
-
-def sql_command(root, user):
-    # Exercise the application role on this test's own isolated cluster.
-    # Never grant UPDATE(balance) just to allow an account to be closed.
-    psql = svc.pg_tools() / "psql"
-    if not psql.exists():
-        psql = shutil.which("psql")
-    require(psql, "常驻服务联验需要 psql")
-    return [psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", root, "-p", "59871",
-            "-d", "postgres", "-U", user]
 
 
 def check_registry(root):
@@ -303,23 +294,32 @@ def main():
         svc.build_web()
         order, after = check_local(root)
         check_split(root, order, after)
-        # Browser writes belong to a separate, fresh installation.
-        fresh = svc.home(base / "browser", True)
-        shutil.copy(root / "lpmm", fresh / "lpmm")
-        with svc.database(fresh, create=True), ExitStack() as stack:
-            svc.tls(fresh)
-            svc.maintenance(fresh, "migrate")
-            svc.maintenance(fresh, "seed")
-            procs = [stack.enter_context(check_service(fresh, r)) for r in svc.ROLES]
-            local.healthy(procs)
-            session = dict(environment(fresh), LPMM_LOCAL_CERT=str(fresh / "crt"),
-                           PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH",
-                               str(Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "ms-playwright")))
-            if os.environ.get("LPMM_CHROME") == "1" or ("LPMM_CHROME" not in os.environ and Path("/Applications/Google Chrome.app").is_dir()):
-                session["LPMM_CHROME"] = "1"
-            subprocess.run([shutil.which("node"), svc.WEB / "test/service-browser.mjs"], cwd=fresh,
-                           env=session, input=(fresh / "users.json").read_bytes(), timeout=150, check=True)
-            local.healthy(procs)
+        check_browser(root, base)
+
+
+def check_browser(root, base):
+    # Browser writes belong to a separate, fresh installation.
+    fresh = svc.home(base / "browser", True)
+    shutil.copy(root / "lpmm", fresh / "lpmm")
+    with svc.database(fresh, create=True), ExitStack() as stack:
+        svc.tls(fresh)
+        svc.maintenance(fresh, "migrate")
+        svc.maintenance(fresh, "seed")
+        procs = [stack.enter_context(check_service(fresh, r)) for r in svc.ROLES]
+        local.healthy(procs)
+        session = dict(environment(fresh), LPMM_LOCAL_CERT=str(fresh / "crt"),
+                       PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH",
+                           str(Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "ms-playwright")))
+        if os.environ.get("LPMM_CHROME") == "1" or ("LPMM_CHROME" not in os.environ and Path("/Applications/Google Chrome.app").is_dir()):
+            session["LPMM_CHROME"] = "1"
+        destination = os.environ.get("LPMM_FILM_OUTPUT")
+        if destination:
+            session["LPMM_FILM"] = "1"
+        subprocess.run([shutil.which("node"), svc.WEB / "test/service-browser.mjs"], cwd=fresh,
+                       env=session, input=(fresh / "users.json").read_bytes(), timeout=150, check=True)
+        local.healthy(procs)
+    if destination:
+        film.render(fresh, destination)
 
 
 if __name__ == "__main__":

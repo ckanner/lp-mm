@@ -264,6 +264,7 @@ func publishSeed(dir string, body []byte, keyPath, source, userPath string) erro
 const runtimeMaintenance = `CREATE TABLE IF NOT EXISTS public.lpmm_runtime_merchants(
  merchant text PRIMARY KEY, users_hash text NOT NULL);
  REVOKE ALL PRIVILEGES ON public.lpmm_runtime_merchants FROM lpmm_app;
+ REVOKE INSERT,UPDATE ON public.ops_resume_proofs FROM lpmm_app;
  REVOKE INSERT,UPDATE ON ledger_accounts FROM lpmm_app;
  REVOKE UPDATE(id) ON ledger_accounts FROM lpmm_app;
  GRANT INSERT(entity_id,account_key,category,owner_key,subaccount,currency) ON ledger_accounts TO lpmm_app;

@@ -39,6 +39,10 @@ func (d *receiptTrial) QueryRow(ctx context.Context, q string, args ...any) pgx.
 		if q == d.queryFail {
 			return errStep
 		}
+		if strings.HasPrefix(q, "-- name: LookupReceipt ") {
+			*dest[0].(*bool) = true
+			return nil
+		}
 		switch q {
 		case receiptTarget:
 			*dest[0].(*bool) = !d.invalid
@@ -48,6 +52,11 @@ func (d *receiptTrial) QueryRow(ctx context.Context, q string, args ...any) pgx.
 		case receiptPolicy:
 			*dest[0].(*string) = d.instance
 			*dest[1].(*[]byte) = d.policy
+		case receiptRecheck:
+			*dest[0].(*string) = "PARTIAL"
+			*dest[1].(*string) = "0.04"
+			*dest[2].(*string) = "S-1"
+			*dest[3].(*string) = "P-" + strings.Repeat("b", 32)
 		case receiptFind:
 			if d.missing {
 				return pgx.ErrNoRows
@@ -124,7 +133,7 @@ func TestReceiptCommand(t *testing.T) {
 	}
 	var out bytes.Buffer
 	pool := func(_ context.Context, cfg *pgxpool.Config) (localDB, error) {
-		importer := r.Action == "receipt-lookup" || r.Action == "receipt-import"
+		importer := r.Action == "receipt-reconcile" || r.Action == "receipt-lookup" || r.Action == "receipt-import"
 		if (cfg.ConnConfig.User == "lpmm_receipt") != importer || cfg.ConnConfig.Host != r.Root || cfg.MaxConns != 1 {
 			t.Fatal("wrong role or cluster")
 		}
@@ -187,6 +196,24 @@ func TestReceiptCommand(t *testing.T) {
 	if !strings.HasPrefix(out.String(), "NOT_FOUND ") {
 		t.Fatal(out.String())
 	}
+	exec("receipt-reconcile", "bad", errConfig)
+	digest := strings.Repeat("a", 64)
+	exec("receipt-reconcile", digest, nil)
+	if out.String() != "NOT_FOUND "+digest+"\n" {
+		t.Fatal(out.String())
+	}
+	d.missing = false
+	exec("receipt-reconcile", digest, nil)
+	if out.String() != "PARTIAL "+digest+" 0.04 S-1 P-"+strings.Repeat("b", 32)+"\n" {
+		t.Fatal(out.String())
+	}
+	d.queryFail = receiptRecheck
+	d.audit = ""
+	exec("receipt-reconcile", digest, errReceipt)
+	if d.audit != "" {
+		t.Fatal("reconciliation failure misreported as import refusal")
+	}
+	d.queryFail = ""
 	d.failWrite = receiptDeactivate
 	exec("receipt-disable", "", errReceipt)
 	d.failWrite = ""
@@ -256,6 +283,17 @@ func TestReceiptAtomic(t *testing.T) {
 	check(importedSample{at: at, missing: true}, errReceipt, "", 0)
 	d.missing = true
 	check(ok, errReceipt, "NOT_FOUND", 0)
+	job.action = "receipt-reconcile"
+	d.missing = false
+	d.queryFail = receiptRecheck
+	if err := job.lookup(t.Context(), d, &ok); err != errStep {
+		t.Fatal(err)
+	}
+	d.queryFail = ""
+	if err := job.lookup(t.Context(), d, &ok); err != nil || job.status != "PARTIAL" || job.remaining != "0.04" || job.candidate != "S-1" {
+		t.Fatal(err, job.status)
+	}
+	job.action = "receipt-import"
 	var bad map[string]any
 	checkLocal(t, json.Unmarshal(raw, &bad))
 	bad["Signature"] = strings.Repeat("0", 128)

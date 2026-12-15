@@ -54,3 +54,30 @@ func TestManagedLoopbackNamespace(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestManagedPrivateAliases(t *testing.T) {
+	seq := NewKrakenSequence(0)
+	cfg := accountConfig()
+	for _, makeClient := range []func(ReplayAccount) (interface{ Key(string) venue.Key }, error){
+		func(c ReplayAccount) (interface{ Key(string) venue.Key }, error) { return NewManagedBitstamp(c) },
+		func(c ReplayAccount) (interface{ Key(string) venue.Key }, error) { return NewManagedKraken(c, seq) },
+	} {
+		for _, mutate := range []func(*ReplayAccount){
+			func(c *ReplayAccount) { c.Origin = "https://example.invalid" },
+			func(c *ReplayAccount) { c.Batch = "z:a" },
+			func(c *ReplayAccount) { c.Alias = "x/z" },
+			func(c *ReplayAccount) { c.Batch = strings.Repeat("x", 32); c.Alias = strings.Repeat("y", 23) },
+			func(c *ReplayAccount) { c.Original = nil },
+		} {
+			bad := cfg
+			mutate(&bad)
+			if _, err := makeClient(bad); !errors.Is(err, venue.ErrInvalid) {
+				t.Fatal("unexpected managed binding", err)
+			}
+		}
+		api, err := makeClient(cfg)
+		if err != nil || api.Key("H-1").Account != "loopback:A:desk" {
+			t.Fatal("invalid canonical alias", err)
+		}
+	}
+}

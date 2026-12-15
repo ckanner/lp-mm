@@ -183,3 +183,60 @@ func TestEnvelopeLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizedRoutes(t *testing.T) {
+	f := example(t)
+	target := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		kind, currency, network, quantity string
+	}{
+		{"RECEIPT", "BTC", "BITCOIN", "0.00000001"},
+		{"RECEIPT", "ETH", "ETHEREUM", "1"},
+		{"DELIVERY", "USDT", "ETHEREUM", "-1.123456"},
+		{"DELIVERY", "BTC", "BITCOIN", "-0.05"},
+		{"DELIVERY", "ETH", "ETHEREUM", "-0.1"},
+	} {
+		outbound := tc.kind == "DELIVERY"
+		var recipient, version, proof string
+		policy := strings.TrimSuffix(f.policy, "}")
+		if outbound {
+			policy = strings.Replace(policy, "user-credit", "", 1)
+			recipient, version, proof = "wallet", "1", target
+		}
+		policy += fmt.Sprintf(`,"Route":{"Kind":"%s","Currency":"%s","Network":"%s","RecipientID":"%s","RecipientVersion":"%s","TargetRef":"%s"}}`, tc.kind, tc.currency, tc.network, recipient, version, proof)
+		body := strings.NewReplacer(fmt.Sprintf("%x", sha256.Sum256([]byte(f.policy))), fmt.Sprintf("%x", sha256.Sum256([]byte(policy))), "RECEIPT", tc.kind, "USDT", tc.currency, "ETHEREUM", tc.network, "1.000001", tc.quantity).Replace(f.body)
+		sign := func(message string) string {
+			signature := ed25519.Sign(f.sign, []byte("lpmm/receipt/v2\n"+message))
+			return fmt.Sprintf(`{"Receipt":%s,"Signature":"%x"}`, message, signature)
+		}
+		v, err := Verify([]byte(policy), []byte(sign(body)), f.instance, f.now)
+		if err != nil || v.Kind != tc.kind || len(v.Legs) != 1 {
+			t.Fatal(tc, err)
+		}
+		e := v.Legs[0]
+		if e.TargetRef != proof || e.Leg.RecipientID != recipient || e.Leg.RecipientVersion != version || e.Leg.Network != tc.network || e.Leg.Currency != tc.currency || e.Leg.Amount != tc.quantity || (e.Leg.LegID == "out") != outbound {
+			t.Fatal(tc, e)
+		}
+		f.deny(t, policy, f.signed(body))
+		f.deny(t, f.policy, sign(f.body))
+		for _, pair := range [][2]string{{tc.kind, "DEPOSIT"}, {tc.network, "OTHER"}, {tc.currency, "USD"}, {tc.quantity, "0"}} {
+			f.deny(t, policy, sign(strings.Replace(body, pair[0], pair[1], 1)))
+		}
+		bad := [][2]string{{tc.network, "OTHER"}, {tc.kind, "DEPOSIT"}, {`"Source":"`, `"Source":"invalid`}}
+		if outbound {
+			bad = append(bad, [2]string{"wallet", "bad.id"}, [2]string{`"RecipientVersion":"1"`, `"RecipientVersion":"01"`}, [2]string{target, strings.Repeat("A", 64)})
+			changed := strings.Replace(policy, target, strings.Repeat("c", 64), 1)
+			if Check([]byte(changed), f.instance, f.now) != nil {
+				t.Fatal("bad test target")
+			}
+			f.deny(t, changed, sign(body))
+		} else {
+			bad = append(bad, [2]string{`"TargetRef":""`, `"TargetRef":"x"`}, [2]string{`"RecipientID":""`, `"RecipientID":"wallet"`})
+		}
+		for _, pair := range bad {
+			if Check([]byte(strings.Replace(policy, pair[0], pair[1], 1)), f.instance, f.now) != ErrInvalid {
+				t.Fatal("unchecked route", pair)
+			}
+		}
+	}
+}

@@ -102,3 +102,19 @@ run = ["python3 -B scripts/check_receipt_races.py", "python3 -B scripts/check_re
 [tasks."dev:recovery-check"]
 description = "在临时 PG19 验证冷备、缺段拒绝与登记前后两个只读恢复点"
 run = "python3 -B scripts/check_recovery_point.py"
+
+[tasks."dev:metrics"]
+description = "读取当前本地安装的聚合指标，仅监听 127.0.0.1:9464"
+run = "python3 -B scripts/metrics.py"
+
+[tasks."dev:review-check"]
+description = "在新建 PG19 上验证独立签名恢复、权限与监控，不读取日常库"
+run = "python3 -B scripts/check_review.py"
+
+[tasks."dev:routing-check"]
+description = "在新建 PG19 和三个回环场所回放对冲、断线与对账"
+run = "LPMM_TEST_PG_BIN=${LPMM_TEST_PG_BIN:-$PWD/.local/pg19/bin} sh scripts/check_routing.sh"
+
+[tasks."dev:stream-check"]
+description = "实测本机隔离交易 API、订单簿采集和对冲并发"
+run = "LPMM_TEST_PG_BIN=${LPMM_TEST_PG_BIN:-$PWD/.local/pg19/bin} sh scripts/check_stream.sh"

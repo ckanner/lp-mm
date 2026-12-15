@@ -1,4 +1,4 @@
-// Package receipts verifies one independently signed inbound USDT observation.
+// Package receipts verifies an independently signed receipt or delivery.
 // It never registers cash, opens accounts or changes settlement state.
 package receipts
 
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
+	"github.com/ckanner/lp-mm/backend/internal/domain/address"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
@@ -30,6 +31,37 @@ var ErrInvalid = errors.New("invalid receipt or authority")
 type authority struct {
 	Instance, Entity, Verifier, Party, ExternalID, ExternalVersion string
 	LedgerKey, Counter, Source, PublicKey, ValidFrom, ValidUntil   string
+	Route                                                          *route `json:",omitempty"`
+}
+
+// A missing Route preserves the exact v1 policy and signature domain.
+// A v2 policy authorizes one direction, asset, network and (for delivery)
+// immutable target. The signature covers their canonical policy digest.
+type route struct {
+	Kind, Currency, Network, RecipientID, RecipientVersion, TargetRef string
+}
+
+func validVersion(text string) bool {
+	revision, err := strconv.ParseInt(text, 10, 64)
+	return err == nil && revision > 0 && revision < math.MaxInt64 && strconv.FormatInt(revision, 10) == text
+}
+
+func (a authority) lane() (route, string) {
+	if a.Route == nil {
+		return route{Kind: "RECEIPT", Currency: "USDT", Network: "ETHEREUM"}, "lpmm/receipt/v1\n"
+	}
+	return *a.Route, "lpmm/receipt/v2\n"
+}
+
+func (a authority) validLane() bool {
+	r, _ := a.lane()
+	if !address.Supported(r.Currency, r.Network) {
+		return false
+	}
+	if r.Kind == "RECEIPT" {
+		return a.Source == "user-credit" && r.RecipientID == "" && r.RecipientVersion == "" && r.TargetRef == ""
+	}
+	return r.Kind == "DELIVERY" && a.Source == "" && orders.ValidID(r.RecipientID) && validVersion(r.RecipientVersion) && lowerHex(r.TargetRef, sha256.Size) != nil
 }
 
 type receipt struct {
@@ -92,15 +124,14 @@ func stamp(s string) time.Time {
 func parsePolicy(raw []byte, instance string, now time.Time) (authority, ed25519.PublicKey, error) {
 	var a authority
 	if !canonical(raw, &a) || lowerHex(instance, sha256.Size) == nil || a.Instance != instance ||
-		a.Entity != "issuer" || a.Verifier != "receipt-source" || a.Source != "user-credit" ||
+		a.Entity != "issuer" || a.Verifier != "receipt-source" || !a.validLane() ||
 		!catalog.ValidSubject(a.Party) || !orders.ValidID(a.ExternalID) ||
 		!recon.ValidRef(a.LedgerKey) || !recon.ValidRef(a.Counter) || a.LedgerKey == a.Counter {
 		return authority{}, nil, ErrInvalid
 	}
-	revision, err := strconv.ParseInt(a.ExternalVersion, 10, 64)
 	key := lowerHex(a.PublicKey, ed25519.PublicKeySize)
 	from, until := stamp(a.ValidFrom), stamp(a.ValidUntil)
-	if err != nil || revision <= 0 || revision == math.MaxInt64 || strconv.FormatInt(revision, 10) != a.ExternalVersion ||
+	if !validVersion(a.ExternalVersion) ||
 		from.IsZero() || now.Before(from) || !now.Before(until) || !signerEncoding(key) {
 		return authority{}, nil, ErrInvalid
 	}
@@ -126,14 +157,15 @@ func Verify(policy, envelope []byte, instance string, now time.Time) (mv.Verific
 	r := signed.Receipt
 	at, issued := stamp(r.OccurredAt), stamp(r.IssuedAt)
 	scope := sha256.Sum256(policy)
-	if r.Policy != hex.EncodeToString(scope[:]) || r.Kind != "RECEIPT" || r.Currency != "USDT" ||
-		r.Network != "ETHEREUM" || lowerHex(r.Reference, sha256.Size) == nil ||
+	lane, domain := a.lane()
+	if r.Policy != hex.EncodeToString(scope[:]) || r.Kind != lane.Kind || r.Currency != lane.Currency ||
+		r.Network != lane.Network || lowerHex(r.Reference, sha256.Size) == nil ||
 		at.Before(stamp(a.ValidFrom)) || issued.Before(at) || now.Before(issued) {
 		return mv.Verification{}, ErrInvalid
 	}
 	sig := lowerHex(signed.Signature, ed25519.SignatureSize)
 	body, _ := json.Marshal(r)
-	if !ed25519.Verify(key, append([]byte("lpmm/receipt/v1\n"), body...), sig) {
+	if !ed25519.Verify(key, append([]byte(domain), body...), sig) {
 		return mv.Verification{}, ErrInvalid
 	}
 	leg := mv.Leg{
@@ -141,9 +173,12 @@ func Verify(policy, envelope []byte, instance string, now time.Time) (mv.Verific
 		LedgerKey: a.LedgerKey, Source: a.Source, Channel: r.Network, Network: r.Network,
 		Currency: r.Currency, Amount: r.Amount, Reference: r.Reference, Proof: r.Proof,
 	}
+	if r.Kind == "DELIVERY" {
+		leg.LegID, leg.RecipientID, leg.RecipientVersion = "out", lane.RecipientID, lane.RecipientVersion
+	}
 	v := mv.Verification{
 		Entity: a.Entity, Verifier: a.Verifier, Party: a.Party, Kind: r.Kind,
-		Legs: []mv.Evidence{{Leg: leg, Counter: a.Counter, OccurredAt: r.OccurredAt}},
+		Legs: []mv.Evidence{{Leg: leg, Counter: a.Counter, OccurredAt: r.OccurredAt, TargetRef: lane.TargetRef}},
 	}
 	// Validate using the same identifiers, scales and direction rules as the
 	// journal. Discard the sealed copy so VerifyMovement receives the original.

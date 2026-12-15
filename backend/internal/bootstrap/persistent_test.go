@@ -54,7 +54,7 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 	if !slices.Equal(before, after) {
 		t.Fatal("credentials regenerated on restart")
 	}
-	for _, user := range persistentProfiles() {
+	for _, user := range persistentProfiles(false) {
 		if !user.Valid() {
 			t.Fatal("invalid profile", user.Role)
 		}
@@ -146,7 +146,7 @@ type persistentDB struct {
 	scanErr        error
 	last           string
 	reads, signals int
-	closed         bool
+	closed, paused bool
 	closedAt       time.Time
 }
 
@@ -164,7 +164,10 @@ func (d *persistentDB) Scan(dest ...any) error {
 		return d.scanErr
 	}
 	switch {
+	case d.last == simulatorWriter:
+		*dest[0].(*string) = d.btc
 	case d.last == persistentInventory:
+		*dest[4].(*bool) = d.paused
 		*dest[0].(*int64) = d.revision
 		*dest[1].(*string) = d.btc
 		*dest[2].(*string) = d.usdt
@@ -319,5 +322,34 @@ func TestPersistentWorkerReady(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSimulationHalt(t *testing.T) {
+	for _, sim := range []bool{false, true} {
+		for _, user := range persistentProfiles(sim) {
+			for _, grant := range []string{"HALT", "RESUME_SENDING"} {
+				if !user.Valid() || slices.Contains(user.Grants, grant) != (sim && user.Role == id.Operator && user.TradingLead) {
+					t.Fatal("wrong simulation scope", user.Role, grant)
+				}
+			}
+		}
+	}
+	ctx := t.Context()
+	db := &persistentDB{paused: true, btc: "second"}
+	r := persistentService{db: localCluster{trading: db}}
+	checkLocal(t, r.publishPersistent(ctx, time.Time{}))
+	src := &handoffSource{}
+	s := simulationControl{src, db}
+	src.c.Halted = true
+	src.c.Revision = 2
+	src.c.ID = "stop"
+	checkLocal(t, s.AckHalt(ctx, src.c, worker, "first"))
+	src.c.Revision = 4
+	src.c.ID = "again"
+	checkLocal(t, s.AckHalt(ctx, src.c, worker, "first"))
+	db.scanErr = errStep
+	if !errors.Is(s.AckHalt(ctx, src.c, worker, "first"), errStep) || !slices.Equal(src.acks, []string{"2/stop/first", "4/again/second"}) {
+		t.Fatal("wrong epoch", src.acks)
 	}
 }

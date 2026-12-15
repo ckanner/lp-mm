@@ -78,6 +78,17 @@ def pg_tools():
     return tools
 
 
+def sql_command(root, user):
+    # Only use the private installation socket. Ignore client startup files.
+    # Never grant UPDATE(balance) just to allow an account to be closed.
+    psql = pg_tools() / "psql"
+    if not psql.exists():
+        psql = shutil.which("psql")
+    require(psql, "常驻服务联验需要 psql")
+    return [psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", root, "-p", "59871",
+            "-d", "postgres", "-U", user]
+
+
 def initdb(root, tools):
     data = root / "data"
     if data.exists() or data.is_symlink():

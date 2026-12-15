@@ -1,0 +1,74 @@
+rule_files: [rules.yml]
+evaluation_interval: 5s
+tests:
+  - name: offline
+    interval: 5s
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: LPCollectorMissing
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 采集链路中断，状态未知}
+  - name: unknown-is-not-clear
+    interval: 5s
+    input_series:
+      - {series: lpmm_database_up, values: "0+0x12"}
+      - {series: lpmm_reconciliation_differences, values: "-1+0x12"}
+      - {series: lpmm_market_up, values: "0+0x12"}
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: LPDatabaseDown
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 无法核对本地数据库}
+      - eval_time: 15s
+        alertname: LPMarketUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 没有有效行情，检查选源与最近在线时间}
+      - eval_time: 15s
+        alertname: LPReconciliationMissing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 最近 90 秒无有效对账截点}
+      - {eval_time: 15s, alertname: LPReconciliationMismatch, exp_alerts: []}
+  - name: incidents
+    interval: 5s
+    input_series:
+      - {series: lpmm_database_up, values: "1+0x12"}
+      - {series: lpmm_manual_probes, values: "1+0x12"}
+      - {series: lpmm_open_probes, values: "2+0x12"}
+      - {series: lpmm_sending_halted, values: "1+0x12"}
+      - {series: lpmm_reconciliation_differences, values: "3+0x12"}
+      - {series: lpmm_unallocated_accounts, values: "4+0x12"}
+      - {series: 'lpmm_market_up{venue="binance"}', values: "1+0x12"}
+      - {series: 'lpmm_market_up{venue="kraken"}', values: "0+0x12"}
+    alert_rule_test:
+      - {eval_time: 60s, alertname: LPMarketUnavailable, exp_alerts: []}
+      - {eval_time: 55s, alertname: LPProbeBacklog, exp_alerts: []}
+      - {eval_time: 60s, alertname: LPCollectorMissing, exp_alerts: []}
+      - eval_time: 60s
+        alertname: LPProbeBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 待查积压，仅按原号查单}
+      - eval_time: 10s
+        alertname: LPManualRequired
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 有待人工处理的探查任务}
+      - eval_time: 10s
+        alertname: LPHalted
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 已停发，保持当前状态并核对原因}
+      - eval_time: 10s
+        alertname: LPReconciliationMismatch
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 对账有差异，保留原始证据并复核}
+      - eval_time: 30s
+        alertname: LPUnallocated
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 存在待归属余额}

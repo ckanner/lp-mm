@@ -1,0 +1,28 @@
+[Unit]
+Description=LP-MM isolated staging process
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/srv/lpmm
+StartLimitIntervalSec=0
+
+[Service]
+User=lpmm
+Group=lpmm
+UMask=0077
+RuntimeDirectory=lpmm
+RuntimeDirectoryMode=0700
+LoadCredential=manifest:/etc/lpmm.json
+ExecStart=/usr/bin/python3 -IB /opt/lpmm/launch.py
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=90
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/lpmm
+LimitCORE=0
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

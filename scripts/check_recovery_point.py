@@ -34,7 +34,7 @@ def tables(root):
     names = sql(root, """SELECT relname FROM pg_class
        WHERE relnamespace='public'::regnamespace AND relkind='r'
        AND relpersistence='p' ORDER BY relname""").splitlines()
-    required = {"lpmm_receipt_imports", "lpmm_receipt_policy", "lpmm_receipt_events",
+    required = {"lpmm_receipt_checks", "lpmm_receipt_imports", "lpmm_receipt_policy", "lpmm_receipt_events",
                 "ops_movement_proofs", "ops_cash_proofs", "ops_movement_legs",
                 "ledger_accounts", "lpmm_runtime_versions", "lpmm_runtime_seed"}
     require(required.issubset(names) and all(re.fullmatch("[a-z_][a-z0-9_]*", n) for n in names),
@@ -166,7 +166,7 @@ archive_command = 'cp "%p" {archive}/%f.part && mv {archive}/%f.part {archive}/%
         initial, counter, _, later = exercise(source)
         before = mark(source, "before_registration")
         require(initial == before.ledger, "待核对阶段余额变化")
-        browser(source)
+        browser(source, None, None, registration_only=True)
         after = mark(source, "after_registration")
         expected = initial.copy()
         expected["issuer", "inventory", "USDT"] += Decimal("1.25")

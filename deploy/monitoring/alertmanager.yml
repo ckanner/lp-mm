@@ -1,0 +1,14 @@
+route:
+  group_by: [severity, alertname]
+  group_wait: 5s
+  group_interval: 1m
+  repeat_interval: 1h
+  receiver: local-view
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: local-critical
+      repeat_interval: 5m
+# Local alerts are visible via the API only. No external notification.
+receivers:
+  - name: local-view
+  - name: local-critical
