@@ -29,8 +29,8 @@ func TestImportReceipt(t *testing.T) {
 		func(v *mv.Verification) { v.Legs[0].Counter = "" },
 		func(v *mv.Verification) { v.Legs[0].Leg.Source = "other" },
 		func(v *mv.Verification) {
-			v.Legs[0].Leg.Currency = "BTC"
-			v.Legs[0].Leg.Network = "BITCOIN"
+			v.Legs[0].Leg.Currency = "USD"
+			v.Legs[0].Leg.Network = ""
 			v.Legs[0].Leg.Channel = "BITCOIN"
 		},
 		func(v *mv.Verification) { v.Legs[0].Leg.Reference = "bad" },

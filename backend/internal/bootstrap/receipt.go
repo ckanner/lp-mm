@@ -15,12 +15,13 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/receipts"
 )
 
-var errReceipt = errors.New("收款凭据未确认，请核对授权和原件，按原文摘要查询提交结果")
+var errReceipt = errors.New("收付凭据未确认，请核对授权和原件，按原文摘要查询提交结果")
 var receiptDigest = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type receiptJob struct {
-	action, root, digest, status string
-	raw                          []byte
+	action, root, digest, status  string
+	remaining, candidate, pending string
+	raw                           []byte
 }
 
 func (r Runtime) receipt(ctx context.Context, env []string, in io.Reader, out io.Writer, pool poolMaker) error {
@@ -28,7 +29,7 @@ func (r Runtime) receipt(ctx context.Context, env []string, in io.Reader, out io
 	user := "lpmm_test"
 	switch r.Action {
 	case "receipt-scope", "receipt-authorize", "receipt-disable":
-	case "receipt-import", "receipt-lookup":
+	case "receipt-import", "receipt-lookup", "receipt-reconcile":
 		user = "lpmm_receipt"
 	default:
 		return errConfig
@@ -45,7 +46,7 @@ func (r Runtime) receipt(ctx context.Context, env []string, in io.Reader, out io
 			return errConfig
 		}
 		job.raw, job.digest = raw, keyDigest(raw)
-		if job.action == "receipt-lookup" {
+		if job.action != "receipt-import" {
 			job.digest = strings.TrimSuffix(string(raw), "\n")
 			if !receiptDigest.MatchString(job.digest) {
 				return errConfig
@@ -80,7 +81,11 @@ func (r Runtime) receipt(ctx context.Context, env []string, in io.Reader, out io
 	if err != nil || job.status == "REJECTED" {
 		return errReceipt
 	}
-	if _, err = fmt.Fprintln(out, job.status, job.digest); err != nil {
+	line := job.status + " " + job.digest
+	if job.remaining != "" {
+		line += " " + job.remaining + " " + job.candidate + " " + job.pending
+	}
+	if _, err = fmt.Fprintln(out, line); err != nil {
 		return errReceipt
 	}
 	return nil

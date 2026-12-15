@@ -46,10 +46,11 @@ const receiptMaintenance = `
  GRANT SELECT(entity_id,external_id,account_key,currency,role) ON registry_bindings TO lpmm_receipt;
  GRANT SELECT(entity_id,kind,code,channel_type,active) ON registry_codes TO lpmm_receipt;
  GRANT SELECT(entity_id,account_key,category,owner_key,subaccount,currency,registry_active) ON ledger_accounts TO lpmm_receipt;
+ GRANT SELECT(entity_id,id,owner_kind,party,currency,network,channel,target_ref,active,revision,created_at) ON registry_recipients TO lpmm_receipt;
  GRANT SELECT(entity_id,principal) ON access_users TO lpmm_receipt;
  GRANT SELECT(entity_id,institution_id,asset,policy) ON budget_heads TO lpmm_receipt;
  GRANT SELECT,UPDATE(entity_id) ON registry_guards TO lpmm_receipt;
-`
+` + receiptReconciliation
 
 const receiptTarget = `SELECT current_database()='postgres' AND current_setting('server_version_num')='190000'
  AND inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
@@ -89,12 +90,12 @@ func (j *receiptJob) process(ctx context.Context, tx pgx.Tx) error {
 	}
 	store := postgres.New(runtimeSeedTx{tx})
 	err := store.WithinFacts(ctx, func(f *postgres.Facts) error {
-		if j.action == "receipt-lookup" {
+		if j.action != "receipt-import" {
 			return j.lookup(ctx, tx, f)
 		}
 		return j.apply(ctx, tx, f)
 	})
-	if err == nil || j.action == "receipt-lookup" || errors.Is(err, postgres.ErrCommitUnknown) {
+	if err == nil || j.action != "receipt-import" || errors.Is(err, postgres.ErrCommitUnknown) {
 		return err
 	}
 	// Do not rely on an implicit rollback or commit a rejection alongside
@@ -120,6 +121,9 @@ func (j *receiptJob) lookup(ctx context.Context, tx pgx.Tx, f receiptFacts) erro
 	ok, e := f.LookupReceipt(ctx, issuer, "receipt-source", proof)
 	if e != nil || !ok {
 		return errReceipt
+	}
+	if j.action == "receipt-reconcile" {
+		return j.reconcile(ctx, tx)
 	}
 	j.status = "RECORDED"
 	return nil
