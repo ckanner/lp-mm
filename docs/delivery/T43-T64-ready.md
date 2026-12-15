@@ -39,6 +39,8 @@ go test -count=3 -race -tags=integration,pgrestart -run '^TestSpotTestnetPostgre
 - [Terraform 网络](../../deploy/terraform/README.md)显式指定测试账号、区域和两个可用区。默认没有公网入口和 NAT，预留固定出口也不会自动允许外部交易。使用模拟提供商通过七项计划校验，包括错账号、网络边界和路由归属。
 - [持续集成](../../.github/workflows/staging.yml)仅做验证。测试锁版 Terraform 模拟计划、Linux 双次构建字节比对和程序启动帮助。没有部署步骤或 AWS 写入权限。
 
+首次 Linux CI 的发布包检查通过，网络校验因锁文件缺少 Linux 平台解包摘要失败。按[多平台锁定步骤](../../deploy/terraform/README.md#锁文件维护)补全摘要，保留只读初始化和模拟计划检查。
+
 ## 正式验收前仍需完成
 
 按 [C1～C4](../01-甲方资料与确认清单.md) 落实交易主体、许可范围、账号归属、出口与数据驻留、域名和网络、监控与恢复指标。商业项目继续使用外部测试网前先确认适用条款及书面许可，参见[币安测试网条款第 17 条](https://www.binance.com/en/about-legal/terms-testnets)。

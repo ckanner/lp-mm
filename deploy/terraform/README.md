@@ -22,6 +22,15 @@
 )
 ```
 
+## 锁文件维护
+
+首次 Linux CI 中，安装包校验通过，但只读初始化无法补写缺少的 Linux 解包摘要，随后校验失败。维护版本时用下列命令从发布方获取签名校验信息，同时生成 Linux 和 macOS 的两种架构摘要。审查锁文件差异后再按上面的只读方式复验。
+
+```sh
+cd deploy/terraform
+terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=darwin_amd64
+```
+
 ## 联调前确认
 
 | 变量 | 取值与边界 |
