@@ -2,7 +2,7 @@
 
 [执行记录](../MASTER.md#7-当前执行记录) · [回环基线](T34-T64.md) · [测试网授权](C1.md) · [共享限额](T21-window.md)
 
-本轮只接 BTC/USDT。公开行情已在本机联网验证。测试网预检和对冲通过本地协议模拟与 PostgreSQL 联验，外部签收仍待 C1、B14 和可用网络。三个阶段均无需真实资金。
+本轮只接 BTC/USDT。公开行情已在本机联网验证。已完成[测试网单笔联调](T64-trial.md)，正式签收仍待 C1、B14 和独立取证。三个阶段均无需真实资金。
 
 | 启动命令 | 行情来源 | 点确认后的结果 |
 |---|---|---|
@@ -63,7 +63,7 @@ mise run dev:testnet
 
 独立进程部署沿用[启动参数](../../deploy/README.md)。公开行情只给 `worker` 增加 `--market binance`。测试网仅给 `seed` 和 `worker` 增加 `--market testnet --testnet-file "$LPMM_TESTNET_FILE"`，API 和前端不配置密钥。首次以账户余额建期初，绑定 UID 与批次，后续按账核验，不用场所快照覆盖账本。禁止复用日常库。测试网重置后停发、保留旧库待核查，换新批次与新目录。
 
-测试网固定使用 `stream.testnet.binance.vision` 和 `https://testnet.binance.vision`。核对服务器时钟、账户、币对规则、费率与余额，只支持收款币扣费且费率上限为 0.1%。按步长及最低名义金额检查双向 [`/api/v3/order/test`](https://developers.binance.com/en/docs/products/spot/testnet/rest-api)，没有撮合。权限、时钟或余额不符时先排查，勿换生产地址。
+测试网固定使用 `stream.testnet.binance.vision` 和 `https://testnet.binance.vision`。核对服务器时钟、账户、币对规则、费率与余额，支持收款币扣费且费率上限为 0.1%，也支持经双重校验的测试网零费率账户。按步长及最低名义金额检查双向 [`/api/v3/order/test`](https://developers.binance.com/en/docs/products/spot/testnet/rest-api)，没有撮合。权限、时钟或余额不符时先排查，勿换生产地址。
 
 ## 3　验证成交、对冲、恢复与对账
 
@@ -79,6 +79,6 @@ mise run dev:testnet
 
 2026-12-14（纽约）在 Dia 通过交易员页面观察到买一/卖一从 45021.26/45021.27 更新为 45013.94/45013.95。客户买入 0.01 BTC，报价 44948.13，金额 449.49 USDT。按原单查回 Q2、O2、F2 一致。这些编号和价格只用于本轮核对，不作为固定预期。
 
-隔离 PostgreSQL 19 的 `TestSpotTestnetPostgres` 使用模拟场所回报，核对客户成交、对冲发送超时、重建执行端、原号查回、手续费及两币余额。复跑方法见[恢复测试](pgrestart.md)。本机访问测试网公开接口返回 HTTP 451，未使用账户凭据，外部虚拟委托与实盘均为 0 笔。保留 T34、T64 待外部验收。
+隔离 PostgreSQL 19 的 `TestSpotTestnetPostgres` 使用模拟场所回报，核对客户成交、对冲发送超时、重建执行端、原号查回、手续费及两币余额。复跑方法见[恢复测试](pgrestart.md)。首次联网时公开接口返回 HTTP 451，当时未发单。网络恢复后的虚拟成交与余额核对见[单笔联调记录](T64-trial.md)。
 
 第四阶段仅评估。[T36、T65](T36-T65.md) 目前只验证回环。Bitstamp 需按[官方 API](https://www.bitstamp.net/api/)独立接行情、签名及订单历史。Kraken 需按[盘口规范](https://docs.kraken.com/api/docs/websocket-v2/book/)实现快照、增量和[校验和](https://docs.kraken.com/api/docs/guides/spot-ws-book-v2/)，另核私有请求序号持久化。可复用盘口展示与持久化，三家独立维护币对、费率、批次和限频。先取得 A2 批次和各自 C1，再按 V01～V12 分别签收。

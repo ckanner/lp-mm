@@ -1,6 +1,8 @@
 package cex
 
 import (
+	"encoding/json"
+
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -8,13 +10,14 @@ import (
 
 type trialDiscount struct {
 	EnabledForAccount, EnabledForSymbol *bool
-	DiscountAsset, Discount             string
+	DiscountAsset                       json.RawMessage
+	Discount                            string
 }
 
 func (d trialDiscount) disabledRate() (amount.Decimal, bool) {
 	rate, err := amount.Parse(d.Discount, amount.MaxScale)
 	return rate, d.EnabledForAccount != nil && d.EnabledForSymbol != nil && (!*d.EnabledForAccount || !*d.EnabledForSymbol) &&
-		d.DiscountAsset == "BNB" && err == nil && rate.Cmp(unitTrial) < 0
+		string(d.DiscountAsset) == `"BNB"` && err == nil && rate.Cmp(unitTrial) < 0
 }
 
 type trialRate struct{ Maker, Taker string }

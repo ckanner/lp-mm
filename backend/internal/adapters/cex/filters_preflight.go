@@ -9,7 +9,7 @@ import (
 
 type trialFilter struct {
 	symbolFilter
-	Asset, Limit, MaxPosition          string
+	MaxPosition                        string
 	MultiplierUp, MultiplierDown       string
 	BidMultiplierUp, BidMultiplierDown string
 	AskMultiplierUp, AskMultiplierDown string
@@ -22,8 +22,9 @@ type trialWeight struct {
 	Count                   *int64
 }
 type trialLimits struct {
-	ExchangeFilters, SymbolFilters, AssetFilters []trialFilter
-	RateLimits                                   json.RawMessage
+	ExchangeFilters, SymbolFilters []trialFilter
+	AssetFilters                   []struct{ FilterType, Asset, Limit string }
+	RateLimits                     json.RawMessage
 }
 type trialSymbol struct {
 	Symbol, Status, BaseAsset, QuoteAsset             string

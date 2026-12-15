@@ -430,3 +430,92 @@ func TestGrantDeadline(t *testing.T) {
 		t.Fatal("read-only grant admitted trading")
 	}
 }
+
+func TestTestnetZeroCommission(t *testing.T) {
+	const discount = `"discount":{"enabledForAccount":true,"enabledForSymbol":true,"discountAsset":null,"discount":"0.00000000"}`
+	const rate = `{"maker":"0.00000000","taker":"0.00000000"}`
+	const schedule = `{"maker":"0","taker":"0","buyer":"0","seller":"0"}`
+	const fees = `{"symbol":"BTCUSDT","standardCommission":` + schedule + `,"specialCommission":` + schedule + `,"taxCommission":` + schedule + `,` + discount + `}`
+	const test = `{"standardCommissionForOrder":` + rate + `,"specialCommissionForOrder":` + rate + `,"taxCommissionForOrder":` + rate + `,` + discount + `}`
+	newClient := func() *spotFixture {
+		b := testnetFixture(t)
+		b.replies["/account/commission"], b.replies["/order/test"] = fees, test
+		return b
+	}
+	for _, side := range []venue.Side{venue.Buy, venue.Sell} {
+		b := newClient()
+		b.o.Side = side
+		b.approved()
+	}
+	for _, change := range [][2]string{
+		{`"discountAsset":null,`, ""}, {`"discountAsset":null`, `"discountAsset":""`},
+		{`"discountAsset":null`, `"discountAsset":"BNB"`},
+		{`"enabledForAccount":true`, `"enabledForAccount":false`},
+		{`"enabledForSymbol":true,`, ""}, {`"discount":"0.00000000"`, `"discount":"0.1"`},
+		{`"discount":"0.00000000"`, `"discount":""`},
+		{`"maker":"0`, `"maker":"0.00001`}, {`"taker":"0`, `"taker":"0.00001`},
+		{`"buyer":"0"`, `"buyer":"0.00001"`}, {`"seller":"0"`, `"seller":"0.00001"`},
+		{`"taxCommission":` + schedule + ",", ""}, {`"specialCommissionForOrder":` + rate + ",", ""},
+	} {
+		b := newClient()
+		if bad := strings.Replace(fees, change[0], change[1], 1); bad != fees {
+			b.replies["/account/commission"] = bad
+			if _, _, err := b.c.Snapshot(t.Context()); err == nil {
+				t.Fatal("accepted account mismatch", change[0])
+			}
+		}
+		if bad := strings.Replace(test, change[0], change[1], 1); bad != test {
+			b := newClient()
+			b.approved()
+			b.replies["/order/test"] = bad
+			if err := b.c.Validate(t.Context(), b.o); err == nil {
+				t.Fatal("accepted order mismatch", change[0])
+			}
+			if _, err := b.c.SendOnce(t.Context(), b.o); err == nil {
+				t.Fatal("reused stale approval")
+			}
+		}
+	}
+}
+
+func TestTestnetSigningClock(t *testing.T) {
+	t.Run("midpoint", func(t *testing.T) {
+		b := testnetFixture(t)
+		b.replies["/time"] = `{"serverTime":1797094799923}`
+		b.c.state.transport = recorded(func(w http.ResponseWriter, req *http.Request) {
+			b.handle(w, req)
+			if req.URL.Path == "/api/v3/time" {
+				b.at = b.at.Add(400 * time.Millisecond)
+			}
+		})
+		b.approved()
+	})
+	// The fixture independently checks timestamp and recvWindow on every
+	// signed request. A server correction never changes local deadlines.
+	for _, skew := range []time.Duration{-5 * time.Second, -3600 * time.Millisecond, 5 * time.Second} {
+		b := testnetFixture(t)
+		b.at = b.at.Add(skew)
+		b.approved()
+		b.c.state.grant.ExpiresAt = b.at
+		if _, err := b.c.SendOnce(t.Context(), b.o); err != venue.ErrUnavailable || len(b.calls) != 5 {
+			t.Fatal("adjusted grant expiration", skew)
+		}
+	}
+	for _, skew := range []time.Duration{-5001 * time.Millisecond, 5001 * time.Millisecond} {
+		b := testnetFixture(t)
+		b.at = b.at.Add(skew)
+		if _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(b.calls) != 1 {
+			t.Fatal("unbounded clock correction", skew)
+		}
+	}
+	for _, elapsed := range []time.Duration{-time.Millisecond, time.Second + time.Millisecond} {
+		b := testnetFixture(t)
+		b.c.state.transport = recorded(func(w http.ResponseWriter, req *http.Request) {
+			b.handle(w, req)
+			b.at = b.at.Add(elapsed)
+		})
+		if _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(b.calls) != 1 {
+			t.Fatal("unreliable time sample", elapsed)
+		}
+	}
+}
