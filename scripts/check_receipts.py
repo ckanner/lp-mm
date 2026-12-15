@@ -159,7 +159,9 @@ def closed_trade(root, digests, expected):
     print("两次收款核销、两次交付核销、末次单次释放及重启后逐户对账通过", flush=True)
 
 
-def browser(root, order, digests):
+def browser(root, order, digests, *, registration_only=False):
+    require((order is None and digests is None) if registration_only else bool(order and digests),
+            "浏览器场景与订单、核销材料不一致")
     args = [*svc.go_command(root, "ops"), "--ops", f"127.0.0.1:{API}",
             "--ops-origin", f"https://{HOST}", "--ops-proxy", "127.0.0.1"]
     site, env = svc.web_command(root, "ops")
@@ -174,7 +176,7 @@ def browser(root, order, digests):
         if os.environ.get("LPMM_CHROME", "1" if Path("/Applications/Google Chrome.app").is_dir() else "0") == "1":
             session["LPMM_CHROME"] = "1"
         user = json.loads((root / "users.json").read_bytes())["operator"]
-        subprocess.run([shutil.which("node"), TEST, "verify"], cwd=root, env=session,
+        subprocess.run([shutil.which("node"), TEST, "registration" if registration_only else "verify"], cwd=root, env=session,
                        input=json.dumps([local.login_body(user), order, digests]).encode(), check=True, timeout=90)
         local.healthy([api, web])
 

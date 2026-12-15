@@ -351,7 +351,9 @@ async function settle(page, order, digests) {
   check(digests, debit, "SETTLED", "0");
 }
 
-async function verify([user, order, digests]) {
+async function verify([user, order, digests], registration) {
+  if (registration) assert(order === null && digests === null);
+  else assert(order && digests);
   assert.equal(user.username, "finance");
   const cert = new X509Certificate(readFileSync(process.env.LPMM_LOCAL_CERT));
   const pin = createHash("sha256")
@@ -403,7 +405,7 @@ async function verify([user, order, digests]) {
     assert.equal(identity.role, "operator");
     await press(page, "资金业务登记");
     const other = await pending(page, true);
-    for (const item of [credit, debit]) {
+    for (const item of registration ? [] : [credit, debit]) {
       const id = check(digests, item, "PENDING", item.amount.replace("-", ""));
       const matches = other.filter((r) => r.pendingId === id);
       assert.equal(matches.length, 1);
@@ -418,8 +420,10 @@ async function verify([user, order, digests]) {
     await register(page);
     assert.deepEqual(await pending(page, false), other);
     assert.equal(posts, 1);
-    await settle(page, order, digests);
-    assert.equal(posts, 3);
+    if (!registration) {
+      await settle(page, order, digests);
+      assert.equal(posts, 3);
+    }
     stage = "安全退出";
     await action(page, "退出", "POST", "/session/logout");
     await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible();
@@ -438,8 +442,8 @@ try {
   else if (process.argv[2] === "settlement")
     process.stdout.write(JSON.stringify(settlement(input)));
   else {
-    assert.equal(process.argv[2], "verify");
-    await verify(input);
+    assert(["registration", "verify"].includes(process.argv[2]));
+    await verify(input, process.argv[2] === "registration");
   }
 } catch {
   console.error(`收款凭据浏览器验收失败 · ${stage}`);
