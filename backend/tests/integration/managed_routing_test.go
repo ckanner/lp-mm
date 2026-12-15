@@ -130,9 +130,8 @@ func (x *routingCase) add(t *testing.T, name, reason string, side venue.Side, lo
 	x.revs[key.Venue] = 0
 }
 
-func routingSetup(t *testing.T, side venue.Side, reasons [3]string, lost bool) *routingCase {
+func routingFixture(t *testing.T, side venue.Side, reasons [3]string, lost bool) *routingCase {
 	t.Helper()
-	ctx := t.Context()
 	d := boardSetup(t)
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 		extendSchema(t, d.database, name)
@@ -149,6 +148,14 @@ func routingSetup(t *testing.T, side venue.Side, reasons [3]string, lost bool) *
 		x.add(t, name, reasons[i], side, lost)
 	}
 	requireOK(t, d.importPolicy(t, d.approval))
+	return x
+}
+
+func routingSetup(t *testing.T, side venue.Side, reasons [3]string, lost bool) *routingCase {
+	t.Helper()
+	ctx := t.Context()
+	x := routingFixture(t, side, reasons, lost)
+	d, req := x.d, x.req
 	q := orderQuote(t, d.database, d.scope, orders.Request{Pair: btcRisk.Instrument, Side: string(side), Quantity: "0.05"}, nil)
 	var receipt orders.Receipt
 	apply(ctx, d.a, executeOrder(d.scope, orders.Intent{ClientOrderID: req.Intent.Trigger, QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}, &receipt)).check(t, nil, false)
@@ -188,7 +195,7 @@ func routedProbe(t *testing.T, r *bootstrap.ManagedRouting, worker string) hedge
 	}
 }
 
-func (x *routingCase) reconcile(t *testing.T, r *bootstrap.ManagedRouting, winner, fee string) {
+func (x *routingCase) reconcile(t *testing.T, r *bootstrap.ManagedRouting, winner, fee string, trades int) {
 	t.Helper()
 	d := x.d
 	// All writers are quiescent. Read statements over the three independent
@@ -254,11 +261,11 @@ func (x *routingCase) reconcile(t *testing.T, r *bootstrap.ManagedRouting, winne
 		}
 	}
 	bad := compare(t, d.database, req, nil)
-	if len(bad.Findings) != 1 || bad.Findings[0].Source.Venue != winner || bad.Findings[0].Field != "FEE" ||
+	if len(bad.Findings) != 1 || bad.Findings[0].Venue != winner || bad.Findings[0].Field != "FEE" ||
 		bad.Findings[0].Observed != "0.3" || bad.Findings[0].Expected != fee {
 		t.Fatal("fee discrepancy at wrong venue", bad.Findings)
 	}
-	expect(t, d.b, `(SELECT count(*)=1 FROM customer_trades) AND (SELECT count(*)=1 FROM hedge_plans)
+	expect(t, d.b, `(SELECT count(*)=$3 FROM customer_trades) AND (SELECT count(*)=1 FROM hedge_plans)
  AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM venue_orders)
  AND (SELECT venue=$1 AND state='FILLED' AND filled=0.05 AND in_flight=0 FROM venue_orders)
  AND (SELECT count(*)=1 FROM venue_fills)
@@ -266,7 +273,7 @@ func (x *routingCase) reconcile(t *testing.T, r *bootstrap.ManagedRouting, winne
  AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')
  AND (SELECT balance=$2::numeric FROM ledger_accounts WHERE account_key='expense' AND currency='USDT')
  AND (SELECT bool_and(held=0) FROM hedge_holds) AND (SELECT closed AND NOT manual FROM hedge_recovery_queue)
- AND (SELECT net=0 FROM positions) AND (SELECT NOT released FROM settlement_status)`, winner, fee)
+ AND (SELECT net=0 FROM positions) AND (SELECT bool_and(NOT released) FROM settlement_status)`, winner, fee, trades)
 }
 
 func TestManagedRouting(t *testing.T) {
@@ -328,7 +335,7 @@ func TestManagedRouting(t *testing.T) {
 			if result.Reason != hedge.Received || result.Assessment.State != venue.Filled || result.Order != o || result.Manual {
 				t.Fatal("original unresolved", result)
 			}
-			x.reconcile(t, fresh, winner, fee)
+			x.reconcile(t, fresh, winner, fee, 1)
 			t.Logf("customer=%s side=%s winner=%s qty=0.05 price=%s fee=%s USDT writes=1 lost=%t reconciled=3", x.req.Intent.Trigger, tc.side, tc.who, price, fee, tc.lost)
 		})
 	}
