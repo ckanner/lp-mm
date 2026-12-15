@@ -45,10 +45,13 @@ func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*local
 	return x, nil
 }
 
-func persistentProfiles() []id.Profile {
+func persistentProfiles(simulated bool) []id.Profile {
 	users := profiles()
 	for i, p := range users {
 		if p.Role == id.Operator {
+			if simulated {
+				p.Grants = append(p.Grants, "HALT", "RESUME_SENDING")
+			}
 			users[i].Grants = append(p.Grants,
 				"STAFF_ADMIN", "USER_ADMIN", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "RECIPIENT_MANAGE",
 				"CASH_REGISTER", "CASH_REVERSE", "SETTLEMENT_ALLOCATE", "RECON_FOLLOWUP", "RECON_BANK", "RECON_VERIFY",
@@ -70,7 +73,7 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 			return err
 		}
 	}
-	if err = x.enroll(cfg.Root, persistentProfiles()); err != nil {
+	if err = x.enroll(cfg.Root, persistentProfiles(cfg.Market != "testnet" && cfg.Sandbox == nil)); err != nil {
 		return err
 	}
 	return (localStore{postgres.New(db)}).change(ctx, x.seedPersistent)

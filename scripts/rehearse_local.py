@@ -92,8 +92,12 @@ def issuer(root, *, rollback=False, purpose="settlement"):
             proc.stdout.close()
 
 @contextmanager
-def session(root, users, role):
+def session(root, users, role, *, ports=None):
     port, host, prefix = (8081, OPERATIONS, "/ops/v1") if role in {"operator", "ops-reader"} else (8080, PLATFORM, "/v1")
+    if ports:
+        site = "ops" if prefix == "/ops/v1" else "platform"
+        web, port = ports[site]
+        host = f"{site}.localhost:{web}"
     record = users[role]
     status, headers, raw = app.request(root, port, host, prefix + "/session/login", app.login_body(record))
     cookie = headers.get("Set-Cookie", "")

@@ -50,8 +50,12 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	r.inputs = r.localScenario.snapshot(generation)
 	gate := hedge.NewGate(issuer, worker, r.writer)
 	defer gate.Revoke()
+	control := r.syncSource
+	if r.sandbox == nil {
+		control = simulationControl{control, r.db.control}
+	}
 	jobs := []localJob{
-		{period: 250 * time.Millisecond, work: func(c context.Context, _ time.Time) error { return gate.Sync(c, r.syncSource) }},
+		{period: 250 * time.Millisecond, work: func(c context.Context, _ time.Time) error { return gate.Sync(c, control) }},
 		r.inventoryTask(gate),
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
@@ -91,7 +95,8 @@ func (r persistentService) inventoryTask(gate *hedge.Gate) localJob {
 // A persistent simulator renews the last observed amounts, never the original
 // funding. A mismatched pair, stale CAS or required external refresh fails
 // closed. Spending remains subject to locked balances and outstanding holds.
-const persistentInventory = `SELECT b.revision,trim_scale(b.available)::text,trim_scale(q.available)::text,clock_timestamp()
+const persistentInventory = `SELECT b.revision,trim_scale(b.available)::text,trim_scale(q.available)::text,clock_timestamp(),
+ (SELECT halted FROM execution_controls WHERE entity_id=b.entity_id ORDER BY revision DESC LIMIT 1)
  FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
  WHERE b.entity_id=$1 AND b.venue=$2 AND b.venue_account=$3 AND b.ledger_key=$4
  AND b.asset=$5 AND q.asset=$6 AND NOT b.refresh_required AND NOT q.refresh_required`
@@ -100,12 +105,15 @@ func (r persistentService) publishPersistent(ctx context.Context, _ time.Time) e
 	var now time.Time
 	pair := balances()
 	var revision int64
+	var halted bool
 	var amounts [2]string
 	err := pgx.BeginTxFunc(ctx, r.db.trading, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		b := pair[0]
-		return tx.QueryRow(ctx, persistentInventory, b.Entity, b.Venue, b.Account, b.LedgerKey, b.Asset, pair[1].Asset).Scan(&revision, &amounts[0], &amounts[1], &now)
+		return tx.QueryRow(ctx, persistentInventory, b.Entity, b.Venue, b.Account, b.LedgerKey, b.Asset, pair[1].Asset).Scan(&revision, &amounts[0], &amounts[1], &now, &halted)
 	})
-	if err != nil {
+	// A simulated refresh would otherwise invalidate a signed approval
+	// every five seconds. Never freeze real venue observations.
+	if err != nil || halted {
 		return err
 	}
 	for i, v := range amounts {
@@ -185,4 +193,29 @@ func (r persistentService) loadSignals(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// Only a lease-owning simulator without any sender can acknowledge on
+// behalf of its previous simulated epoch. A testnet gate must always
+// demonstrate its own writer identity. AckHalt performs the final CAS
+// against the exact command, node and last running writer under DB control.
+type simulationControl struct {
+	hedge.ControlStore
+	db localDB
+}
+
+const simulatorWriter = `SELECT writer FROM execution_controls
+ WHERE entity_id=$1 AND NOT halted AND revision<$2 ORDER BY revision DESC LIMIT 1`
+
+func (s simulationControl) AckHalt(ctx context.Context, c hedge.Control, node, original string) error {
+	writer := original
+	if c.Revision > 2 {
+		err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, simulatorWriter, c.Entity, c.Revision).Scan(&writer)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return s.ControlStore.AckHalt(ctx, c, node, writer)
 }

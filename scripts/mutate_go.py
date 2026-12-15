@@ -226,6 +226,9 @@ def venue_clock():
 
 
 def trusted_receipts():
+    detect("internal/bootstrap", "persistent.go", "if simulated {", "if true {", "TestSimulationHalt")
+    detect("internal/bootstrap", "persistent_worker.go", "err != nil || halted", "err != nil || (halted && false)", "TestSimulationHalt")
+    detect("internal/app/receipts", "verify.go", " && lowerHex(r.TargetRef, sha256.Size) != nil", "", "TestAuthorizedRoutes")
     for old, new, test in [
         ('a.Entity != "issuer" || ', '', 'TestLocalIssuer'),
         ('if !ed25519.Verify(', 'if false && !ed25519.Verify(', 'TestBindingAndSignature'),
