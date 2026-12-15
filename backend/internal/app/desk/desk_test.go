@@ -7,7 +7,7 @@ import (
 )
 
 func TestDeskPrivileges(t *testing.T) {
-	for task, want := range map[Task]id.Action{Pairs: id.Read, Quote: id.Quote, Revisit: id.Read, Place: id.Trade, Lookup: id.Read, History: id.Read, Order: id.Read, Confirmation: id.Export, LadderView: id.Manual, Override: id.Manual, Positions: id.Desk, Control: id.Desk, Halt: id.Halt, Inspect: id.Desk} {
+	for task, want := range map[Task]id.Action{Pairs: id.Read, Quote: id.Quote, Revisit: id.Read, Place: id.Trade, Lookup: id.Read, History: id.Read, Order: id.Read, Confirmation: id.Export, LadderView: id.Manual, Override: id.Manual, Positions: id.Desk, Control: id.Desk, Halt: id.Halt, Inspect: id.Desk, Depth: id.Desk} {
 		for _, target := range []string{"", "party", "invalid!"} {
 			x, err := (Input{Task: task, Target: target}).Access()
 			global := want == id.Halt || want == id.Desk

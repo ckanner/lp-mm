@@ -14,6 +14,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 BIN = "/usr/lib/postgresql/19/bin"
+TESTNET = "TestSpotTestnetPostgres"
 TESTS = (
     "TestPostgresCrashAndReplay",
     "TestVenueWindowCrash",
@@ -34,7 +35,7 @@ case "$(postgres --version)" in
     "postgres (PostgreSQL) 19.0"|"postgres (PostgreSQL) 19.0 (Debian "*) ;;
     *) exit 1 ;;
 esac
-exec /work/integration.test "$@"
+exec "$@"
 """
 
 
@@ -53,16 +54,16 @@ def payload(directory):
     for path in [directory, *directory.rglob("*")]:
         if path.is_dir():
             path.chmod(0o755)
-    binary = directory / "integration.test"
     subprocess.run([
         "go", "test", "-race", "-c", "-trimpath", "-buildvcs=false", "-mod=readonly",
-        "-tags=integration,pgrestart,timetzdata", "-o", binary, "./tests/integration",
+        "-tags=integration,pgrestart,timetzdata", "-o", directory, "./tests/integration", "./internal/bootstrap",
     ], cwd=ROOT / "backend", check=True, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, timeout=900)
-    binary.chmod(0o555)
+    for binary in ("integration.test", "bootstrap.test"):
+        (directory / binary).chmod(0o555)
 
 
-def docker_args(directory):
+def docker_args(directory, *, testnet=False):
     # Replace the image's declared volume too. All clusters use private /tmp sockets.
     return [
         "docker", "run", "--rm", "--init", "--pull=never", "--log-driver=none",
@@ -76,8 +77,9 @@ def docker_args(directory):
         f"LPMM_TEST_PG_BIN={BIN}", "GOMAXPROCS=2",
         *(f"LPMM_PRESSURE_{key.upper()}={value}" for key, value in SAMPLE.items()),
         "/bin/sh", "-ec", CHECK, "pgrestart",
+        "/work/bootstrap.test" if testnet else "/work/integration.test",
         "-test.count=1", "-test.parallel=1", "-test.timeout=5m", "-test.v=test2json",
-        "-test.run=^(" + "|".join(TESTS) + ")$",
+        f"-test.run=^{TESTNET}$" if testnet else "-test.run=^(" + "|".join(TESTS) + ")$",
     ]
 
 
@@ -138,14 +140,30 @@ def validate(lines):
     }
 
 
+def run_suite(directory, *, testnet=False):
+    result = subprocess.run(docker_args(directory, testnet=testnet), check=True,
+                            capture_output=True, timeout=90 if testnet else 360)
+    events = subprocess.run(["go", "tool", "test2json"], input=result.stdout,
+                            check=True, capture_output=True, timeout=30)
+    return events.stdout.splitlines()
+
+
+def require_testnet(lines):
+    # An empty -run selection produces a successful process exit as well.
+    events = [json.loads(line, object_pairs_hook=replay_pressure.unique_fields) for line in lines]
+    observed = [(row["Action"], row.get("Test")) for row in events if row["Action"] != "output"]
+    if observed != [("start", None), ("run", TESTNET), ("pass", TESTNET), ("pass", None)]:
+        raise ValueError("missing isolated testnet workflow")
+
+
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp) / "payload"
         payload(directory)
-        result = subprocess.run(docker_args(directory), check=True, capture_output=True, timeout=360)
-    events = subprocess.run(["go", "tool", "test2json"], input=result.stdout,
-                            check=True, capture_output=True, timeout=30)
-    return validate(events.stdout.splitlines())
+        report = validate(run_suite(directory))
+        require_testnet(run_suite(directory, testnet=True))
+        report["passed"].append(TESTNET)
+        return report
 
 
 if __name__ == "__main__":

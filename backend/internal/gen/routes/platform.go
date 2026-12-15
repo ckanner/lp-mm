@@ -38,6 +38,8 @@ const (
 	QuotePricePath       = "/v1/quotes"
 	ReadControlMethod    = "GET"
 	ReadControlPath      = "/v1/trader/control"
+	ReadDepthMethod      = "GET"
+	ReadDepthPath        = "/v1/trader/depth"
 	ReadLadderMethod     = "GET"
 	ReadLadderPath       = "/v1/trader/ladder"
 	ReadPositionsMethod  = "GET"

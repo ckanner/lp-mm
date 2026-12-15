@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ckanner/lp-mm/backend/db"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 )
 
@@ -159,6 +160,7 @@ type diskKeys struct {
 	Auth, Bank []byte
 	Writer     string
 	SeedTime   time.Time
+	SandboxID  string `json:",omitempty"`
 }
 
 func keyDigest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -179,6 +181,14 @@ func (t runtimeSeedTx) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, er
 }
 
 func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, seed runtimeImport) error {
+	cfg.Market = r.Market
+	if r.TestnetFile != "" {
+		client, e := cex.NewSpotTestnet(r.TestnetFile)
+		if e != nil {
+			return errConfig
+		}
+		cfg.Sandbox = client
+	}
 	var keyHash, userHash string
 	err := tx.QueryRow(ctx, "SELECT keys_hash,users_hash FROM public.lpmm_runtime_seed WHERE singleton").Scan(&keyHash, &userHash)
 	keyPath, userPath := filepath.Join(r.Root, "keys.json"), filepath.Join(r.Root, "users.json")
@@ -197,6 +207,14 @@ func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistent
 			return errRuntime
 		}
 	}
+	// A seeded database can never change its testnet batch, even when
+	// restarting a worker with a different file. API hosts get no credential.
+	if cfg.Sandbox != nil && keys.SandboxID != sandboxID(cfg.Sandbox) || keys.SandboxID != "" && (r.Action == "serve" || (r.Action == "seed" || r.Action == "worker") && cfg.Sandbox == nil) {
+		return errConfig
+	}
+	if keys.SandboxID != "" {
+		cfg.Market = "testnet"
+	}
 	cfg.AuthKey, cfg.BankKey, cfg.Writer, cfg.SeedTime = keys.Auth, keys.Bank, keys.Writer, keys.SeedTime
 	return nil
 }
@@ -209,7 +227,7 @@ func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, ke
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	k := diskKeys{Auth: secret(), Bank: secret(), Writer: rand.Text(), SeedTime: time.Now().UTC().Truncate(time.Microsecond)}
+	k := diskKeys{SandboxID: sandboxID(cfg.Sandbox), Auth: secret(), Bank: secret(), Writer: rand.Text(), SeedTime: time.Now().UTC().Truncate(time.Microsecond)}
 	body, _ := json.Marshal(k)
 	tmp := *cfg
 	tmp.Root, tmp.AuthKey, tmp.BankKey, tmp.Writer, tmp.SeedTime = dir, k.Auth, k.Bank, k.Writer, k.SeedTime

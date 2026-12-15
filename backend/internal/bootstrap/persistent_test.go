@@ -277,10 +277,11 @@ func TestPersistentWorkerReady(t *testing.T) {
 			if failure {
 				trace.failAt = 8 // Last scheduled reconciliation step
 			}
-			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}, output: out}
+			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}}
 			r.trading = postgres.New(db)
 			cfg := persistentExample(t)
 			cfg.Action = action
+			cfg.ready = workerSignal(out)
 			var pinned int64
 			cfg.Pin = func(_ context.Context, generation int64) error {
 				pinned = generation
@@ -306,7 +307,7 @@ func TestPersistentWorkerReady(t *testing.T) {
 					t.Fatal("failed worker signaled readiness", err)
 				}
 			case action == "worker":
-				if err != nil || out.String() != "LPMM_WORKER_READY\n" {
+				if err != nil || cfg.ready() != nil || out.String() != "LPMM_WORKER_READY\n" {
 					t.Fatal("missing worker readiness", err)
 				}
 			default:

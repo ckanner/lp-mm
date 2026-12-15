@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -16,6 +17,15 @@ import (
 // old books even after a crash. Execution state and stop acknowledgements
 // are read from the primary, never reset on process startup.
 func (r persistentService) worker(ctx context.Context, ready func(context.Context) error) error {
+	return r.runFeed(ctx, ready, cex.BinanceDepth)
+}
+
+func (r persistentService) runFeed(ctx context.Context, ready func(context.Context) error, read depthReader) error {
+	if r.sandbox != nil {
+		if err := r.recoverPending(ctx); err != nil {
+			return err
+		}
+	}
 	generation, err := r.source.OpenFeed(ctx, feed())
 	if err != nil {
 		return err
@@ -28,9 +38,10 @@ func (r persistentService) worker(ctx context.Context, ready func(context.Contex
 	r.inputs = r.localScenario.snapshot(generation)
 	gate := hedge.NewGate(issuer, worker, r.writer)
 	defer gate.Revoke()
-	return r.schedule(ctx, []localJob{
+	refresh := r.inventoryTask(gate)
+	jobs := []localJob{
 		{period: 250 * time.Millisecond, work: func(c context.Context, _ time.Time) error { return gate.Sync(c, r.syncSource) }},
-		{period: 5 * time.Second, work: r.publishPersistent},
+		{period: 5 * time.Second, work: refresh},
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
 			return errors.Join(err, r.storeSignal(c, "sweep", s))
@@ -39,12 +50,31 @@ func (r persistentService) worker(ctx context.Context, ready func(context.Contex
 			s, err := r.readReconciliation(c, at)
 			return errors.Join(err, r.storeSignal(c, "reconciliation", s))
 		}, monitor: true},
-	}, func(ctx context.Context) error {
-		if err := r.pin(ctx, generation); err != nil {
-			return err
-		}
-		return ready(ctx)
-	})
+	}
+	start := func(ctx context.Context) error {
+		return r.schedule(ctx, jobs, func(ctx context.Context) error {
+			if err := r.pin(ctx, generation); err != nil {
+				return err
+			}
+			return ready(ctx)
+		})
+	}
+	if r.mode == "" {
+		return start(ctx)
+	}
+	return r.streamBooks(ctx, generation, start, read)
+}
+
+func (r persistentService) inventoryTask(gate *hedge.Gate) func(context.Context, time.Time) error {
+	if r.sandbox == nil {
+		return r.publishPersistent
+	}
+	initial := true
+	return func(ctx context.Context, now time.Time) error {
+		err := r.testnetTick(ctx, gate, now, initial)
+		initial = false
+		return err
+	}
 }
 
 // A persistent simulator renews the last observed amounts, never the original
@@ -76,6 +106,9 @@ func (r persistentService) publishPersistent(ctx context.Context, _ time.Time) e
 	at := now.UTC().Truncate(time.Microsecond)
 	if err = r.source.change(ctx, func(c context.Context, f localFacts) error { return observeLocal(c, f, pair, at, revision) }); err != nil {
 		return err
+	}
+	if r.mode != "" {
+		return nil
 	}
 	return r.source.PublishBook(ctx, localBook(r.inputs.Live[feed()], revision+1, at))
 }

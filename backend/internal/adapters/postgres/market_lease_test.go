@@ -81,7 +81,7 @@ func TestDeskMarketLease(t *testing.T) {
 					steps = append(steps, countOf("OrderAudit", 1))
 				}
 			}
-			tx := &leaseTx{&orderTx{&scriptTx{fakeTx: &fakeTx{t: t}, script: steps}}, []any{m.source.Venue, m.source.Pair, int64(7)}}
+			tx := &leaseTx{&orderTx{&scriptTx{fakeTx: &fakeTx{t: t}, script: steps}}, []any{m.source.Venue, m.source.Pair, int64(7), m.scope.Entity}}
 			for _, s := range steps {
 				tx.steps = append(tx.steps, s.step)
 			}

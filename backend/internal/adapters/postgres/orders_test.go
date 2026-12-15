@@ -148,3 +148,26 @@ func TestOrderUnitAtomic(t *testing.T) {
 	}
 	orderInterrupt(t, m.steps(), place)
 }
+
+func TestQuoteSourceSwitch(t *testing.T) {
+	b, _, _ := marketExample()
+	terms := lockedTerms{Terms: orders.Terms{ExpiresAt: b.At.Add(time.Minute), Levels: []pricing.Level{{Spot: pricing.Reference{Source: b.Source}}}}}
+	g := orderGate{}
+	g.At = b.At
+	g.Books = []market.Snapshot{b}
+	if err := terms.matches(g); err != nil {
+		t.Fatal(err)
+	}
+	g.Books[0].Origin = "binance"
+	if terms.matches(g) != orders.ErrUnavailable {
+		t.Fatal("old synthetic quote still executable")
+	}
+	terms.Levels[0].Spot.Origin = "binance"
+	if err := terms.matches(g); err != nil {
+		t.Fatal(err)
+	}
+	g.Books[0].Origin = ""
+	if terms.matches(g) != orders.ErrUnavailable {
+		t.Fatal("public quote crossed into simulator")
+	}
+}

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trading.proto.
  */
 export const file_trading: GenFile = /*@__PURE__*/
-  fileDesc("Cg10cmFkaW5nLnByb3RvEgdscG1tLnYxIigKBUxldmVsEhAKCHF1YW50aXR5GAEgASgJEg0KBXByaWNlGAIgASgJImIKDFF1b3RlUmVxdWVzdBIMCgRwYWlyGAEgASgJEgwKBHNpZGUYAiABKAkSEgoIcXVhbnRpdHkYAyABKAlIABIQCgZhbW91bnQYBCABKAlIAEIQCg5yZXF1ZXN0ZWRfc2l6ZSLZAQoFUXVvdGUSEAoIcXVvdGVfaWQYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCRITCgtzZXJ2ZXJfdGltZRgDIAEoCRIeCgZsZXZlbHMYBCADKAsyDi5scG1tLnYxLkxldmVsEhUKDXVzZWRfcXVhbnRpdHkYBSABKAkSFAoMbWF4X3F1YW50aXR5GAYgASgJEhAKCHJldmlzaW9uGAcgASgJEgwKBHBhaXIYCCABKAkSDAoEc2lkZRgJIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYCiABKAkiXwoMT3JkZXJSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCRIQCghxdWFudGl0eRgDIAEoCRISCgpzZWVuX3ByaWNlGAQgASgJIqsCCgxPcmRlclJlY2VpcHQSFwoPY2xpZW50X29yZGVyX2lkGAEgASgJEhAKCG9yZGVyX2lkGAIgASgJEg8KB2ZpbGxfaWQYAyABKAkSEAoIcXVvdGVfaWQYBCABKAkSDAoEcGFpchgFIAEoCRIMCgRzaWRlGAYgASgJEhAKCHF1YW50aXR5GAcgASgJEg0KBXByaWNlGAggASgJEg4KBmFtb3VudBgJIAEoCRIRCglmaWxsZWRfYXQYCiABKAkSFQoNdXNlZF9xdWFudGl0eRgLIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYDCABKAkSKAoQcmVtYWluaW5nX2xldmVscxgNIAMoCzIOLmxwbW0udjEuTGV2ZWwSEAoIcmV2aXNpb24YDiABKAkiUgoHUHJvYmxlbRIMCgRjb2RlGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSJQoNY3VycmVudF9xdW90ZRgDIAEoCzIOLmxwbW0udjEuUXVvdGUiJgoLTG9va3VwT3JkZXISFwoPY2xpZW50X29yZGVyX2lkGAEgASgJIh8KC0xvb2t1cFF1b3RlEhAKCHF1b3RlX2lkGAEgASgJIgcKBUVtcHR5Ij8KDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCRILCgNvdHAYAyABKAkiOwoNQWNjb3VudEFjY2VzcxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGludGVybmFsGAMgASgIIuIBCgdTZXNzaW9uEhQKDG9yZ2FuaXphdGlvbhgBIAEoCRIRCglwcmluY2lwYWwYAiABKAkSDwoHYWNjb3VudBgDIAEoCRIMCgRyb2xlGAQgASgJEh0KFWF1dGhvcml6YXRpb25fdmVyc2lvbhgFIAEoCRIMCgRjc3JmGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSKAoIYWNjb3VudHMYCCADKAsyFi5scG1tLnYxLkFjY291bnRBY2Nlc3MSDgoGZ3JhbnRzGAkgAygJEhQKDHRyYWRpbmdfbGVhZBgKIAEoCCJACg1QYWlyUHJlY2lzaW9uEhAKCHF1YW50aXR5GAEgASgNEg0KBXByaWNlGAIgASgNEg4KBmFtb3VudBgDIAEoDSJWCgpQYWlyQWNjZXNzEgwKBGJhc2UYASABKAkSDwoHY291bnRlchgCIAEoCRIpCglwcmVjaXNpb24YAyABKAsyFi5scG1tLnYxLlBhaXJQcmVjaXNpb24iMwoNUGFpckRpcmVjdG9yeRIiCgVpdGVtcxgBIAMoCzITLmxwbW0udjEuUGFpckFjY2VzcyJGCglPcmRlclBhZ2USJAoFaXRlbXMYASADKAsyFS5scG1tLnYxLk9yZGVyUmVjZWlwdBITCgtuZXh0X2N1cnNvchgCIAEoCSKbAQoLT3JkZXJGaWx0ZXISEQoEcGFpchgBIAEoCUgAiAEBEhEKBGZyb20YAiABKAlIAYgBARIPCgJ0bxgDIAEoCUgCiAEBEhMKBmN1cnNvchgEIAEoCUgDiAEBEhIKBWxpbWl0GAUgASgNSASIAQFCBwoFX3BhaXJCBwoFX2Zyb21CBQoDX3RvQgkKB19jdXJzb3JCCAoGX2xpbWl0Ih8KC09yZGVyRGV0YWlsEhAKCG9yZGVyX2lkGAEgASgJIkEKDUxhZGRlclJlcXVlc3QSDAoEcGFpchgBIAEoCRIVCghxdWFudGl0eRgCIAEoCUgAiAEBQgsKCV9xdWFudGl0eSJCCgtMYWRkZXJMZXZlbBIQCghxdWFudGl0eRgBIAEoCRINCgVwcmljZRgCIAEoCRISCgppbmRpY2F0aXZlGAMgASgJItkBCgZMYWRkZXISDAoEcGFpchgBIAEoCRIOCgZzb3VyY2UYAiABKAkSDgoGc2VyaWFsGAMgASgJEhMKC3NlcnZlcl90aW1lGAQgASgJEhIKCmV4cGlyZXNfYXQYBSABKAkSIQoDYnV5GAYgAygLMhQubHBtbS52MS5MYWRkZXJMZXZlbBIiCgRzZWxsGAcgAygLMhQubHBtbS52MS5MYWRkZXJMZXZlbBIWCg5tYW51YWxfYWxsb3dlZBgIIAEoCBIZChFtYXhfZGV2aWF0aW9uX2JwcxgJIAEoCSJjCgtNYW51YWxRdW90ZRIRCgl0YXJnZXRfaWQYASABKAkSEAoIcXVvdGVfaWQYAiABKAkSEAoIcXVhbnRpdHkYAyABKAkSDQoFcHJpY2UYBCABKAkSDgoGcmVhc29uGAUgASgJIiEKC0hhbHRDb21tYW5kEhIKCmNvbW1hbmRfaWQYASABKAkiMQoISGFsdE5vZGUSCgoCaWQYASABKAkSDQoFc3RhdGUYAiABKAkSCgoCYXQYAyABKAkinAEKDENvbnRyb2xTdGF0ZRISCgpjb21tYW5kX2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEhQKDHJlcXVlc3RlZF9hdBgDIAEoCRINCgVzY29wZRgEIAEoCRINCgVwaGFzZRgFIAEoCRIgCgVub2RlcxgGIAMoCzIRLmxwbW0udjEuSGFsdE5vZGUSEAoIcmVxdWlyZWQYByADKAkiXAoJUmlza1RvdGFsEg0KBWFzc2V0GAEgASgJEhUKCGV4cG9zdXJlGAIgASgJSACIAQESEgoFbGltaXQYAyABKAlIAYgBAUILCglfZXhwb3N1cmVCCAoGX2xpbWl0IvsCCgxSaXNrUG9zaXRpb24SDAoEcGFpchgBIAEoCRILCgNuZXQYAiABKAkSEQoEYmFuZBgDIAEoCUgAiAEBEg8KB3BlbmRpbmcYBCABKAkSDAoEc2lkZRgFIAEoCRIVCghzZW5kYWJsZRgGIAEoCUgBiAEBEhUKDWF2ZXJhZ2VfcHJpY2UYByABKAkSEAoIcmVhbGl6ZWQYCCABKAkSFwoKdW5yZWFsaXplZBgJIAEoCUgCiAEBEhIKBWxpbWl0GAogASgJSAOIAQESDgoGcmVhc29uGAsgASgJEh4KEWV4dGVybmFsX29yZGVyX2lkGAwgASgJSASIAQESEgoFc2luY2UYDSABKAlIBYgBARITCgZkdWVfYXQYDiABKAlIBogBAUIHCgVfYmFuZEILCglfc2VuZGFibGVCDQoLX3VucmVhbGl6ZWRCCAoGX2xpbWl0QhQKEl9leHRlcm5hbF9vcmRlcl9pZEIICgZfc2luY2VCCQoHX2R1ZV9hdCKwAQoLUmlza0JhbGFuY2USDQoFYXNzZXQYASABKAkSEQoEYmFuaxgCIAEoCUgAiAEBEhIKBXZlbnVlGAMgASgJSAGIAQESEwoGYnJva2VyGAQgASgJSAKIAQESEwoGbWFyZ2luGAUgASgJSAOIAQESEAoDbmV0GAYgASgJSASIAQFCBwoFX2JhbmtCCAoGX3ZlbnVlQgkKB19icm9rZXJCCQoHX21hcmdpbkIGCgRfbmV0ItEBCgxSaXNrU25hcHNob3QSEAoIcmV2aXNpb24YASABKAkSEwoLc2VydmVyX3RpbWUYAiABKAkSDQoFYXNfb2YYAyABKAkSJQoJYWdncmVnYXRlGAQgASgLMhIubHBtbS52MS5SaXNrVG90YWwSEgoKZXhwaXJlc19hdBgFIAEoCRIoCglwb3NpdGlvbnMYBiADKAsyFS5scG1tLnYxLlJpc2tQb3NpdGlvbhImCghiYWxhbmNlcxgHIAMoCzIULmxwbW0udjEuUmlza0JhbGFuY2VCP1o9Z2l0aHViLmNvbS9ja2FubmVyL2xwLW1tL2JhY2tlbmQvaW50ZXJuYWwvZ2VuL3RyYWRpbmc7dHJhZGluZ2IGcHJvdG8z");
+  fileDesc("Cg10cmFkaW5nLnByb3RvEgdscG1tLnYxIigKBUxldmVsEhAKCHF1YW50aXR5GAEgASgJEg0KBXByaWNlGAIgASgJIqUBCgtNYXJrZXREZXB0aBIMCgRwYWlyGAEgASgJEg4KBnNvdXJjZRgCIAEoCRITCgtvYnNlcnZlZF9hdBgDIAEoCRITCgtzZXJ2ZXJfdGltZRgEIAEoCRISCgpleHBpcmVzX2F0GAUgASgJEhwKBGJpZHMYBiADKAsyDi5scG1tLnYxLkxldmVsEhwKBGFza3MYByADKAsyDi5scG1tLnYxLkxldmVsImIKDFF1b3RlUmVxdWVzdBIMCgRwYWlyGAEgASgJEgwKBHNpZGUYAiABKAkSEgoIcXVhbnRpdHkYAyABKAlIABIQCgZhbW91bnQYBCABKAlIAEIQCg5yZXF1ZXN0ZWRfc2l6ZSLZAQoFUXVvdGUSEAoIcXVvdGVfaWQYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCRITCgtzZXJ2ZXJfdGltZRgDIAEoCRIeCgZsZXZlbHMYBCADKAsyDi5scG1tLnYxLkxldmVsEhUKDXVzZWRfcXVhbnRpdHkYBSABKAkSFAoMbWF4X3F1YW50aXR5GAYgASgJEhAKCHJldmlzaW9uGAcgASgJEgwKBHBhaXIYCCABKAkSDAoEc2lkZRgJIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYCiABKAkiXwoMT3JkZXJSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCRIQCghxdWFudGl0eRgDIAEoCRISCgpzZWVuX3ByaWNlGAQgASgJIqsCCgxPcmRlclJlY2VpcHQSFwoPY2xpZW50X29yZGVyX2lkGAEgASgJEhAKCG9yZGVyX2lkGAIgASgJEg8KB2ZpbGxfaWQYAyABKAkSEAoIcXVvdGVfaWQYBCABKAkSDAoEcGFpchgFIAEoCRIMCgRzaWRlGAYgASgJEhAKCHF1YW50aXR5GAcgASgJEg0KBXByaWNlGAggASgJEg4KBmFtb3VudBgJIAEoCRIRCglmaWxsZWRfYXQYCiABKAkSFQoNdXNlZF9xdWFudGl0eRgLIAEoCRIaChJyZW1haW5pbmdfcXVhbnRpdHkYDCABKAkSKAoQcmVtYWluaW5nX2xldmVscxgNIAMoCzIOLmxwbW0udjEuTGV2ZWwSEAoIcmV2aXNpb24YDiABKAkiUgoHUHJvYmxlbRIMCgRjb2RlGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSJQoNY3VycmVudF9xdW90ZRgDIAEoCzIOLmxwbW0udjEuUXVvdGUiJgoLTG9va3VwT3JkZXISFwoPY2xpZW50X29yZGVyX2lkGAEgASgJIh8KC0xvb2t1cFF1b3RlEhAKCHF1b3RlX2lkGAEgASgJIgcKBUVtcHR5Ij8KDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCRILCgNvdHAYAyABKAkiOwoNQWNjb3VudEFjY2VzcxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGludGVybmFsGAMgASgIIuIBCgdTZXNzaW9uEhQKDG9yZ2FuaXphdGlvbhgBIAEoCRIRCglwcmluY2lwYWwYAiABKAkSDwoHYWNjb3VudBgDIAEoCRIMCgRyb2xlGAQgASgJEh0KFWF1dGhvcml6YXRpb25fdmVyc2lvbhgFIAEoCRIMCgRjc3JmGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSKAoIYWNjb3VudHMYCCADKAsyFi5scG1tLnYxLkFjY291bnRBY2Nlc3MSDgoGZ3JhbnRzGAkgAygJEhQKDHRyYWRpbmdfbGVhZBgKIAEoCCJACg1QYWlyUHJlY2lzaW9uEhAKCHF1YW50aXR5GAEgASgNEg0KBXByaWNlGAIgASgNEg4KBmFtb3VudBgDIAEoDSJWCgpQYWlyQWNjZXNzEgwKBGJhc2UYASABKAkSDwoHY291bnRlchgCIAEoCRIpCglwcmVjaXNpb24YAyABKAsyFi5scG1tLnYxLlBhaXJQcmVjaXNpb24iMwoNUGFpckRpcmVjdG9yeRIiCgVpdGVtcxgBIAMoCzITLmxwbW0udjEuUGFpckFjY2VzcyJGCglPcmRlclBhZ2USJAoFaXRlbXMYASADKAsyFS5scG1tLnYxLk9yZGVyUmVjZWlwdBITCgtuZXh0X2N1cnNvchgCIAEoCSKbAQoLT3JkZXJGaWx0ZXISEQoEcGFpchgBIAEoCUgAiAEBEhEKBGZyb20YAiABKAlIAYgBARIPCgJ0bxgDIAEoCUgCiAEBEhMKBmN1cnNvchgEIAEoCUgDiAEBEhIKBWxpbWl0GAUgASgNSASIAQFCBwoFX3BhaXJCBwoFX2Zyb21CBQoDX3RvQgkKB19jdXJzb3JCCAoGX2xpbWl0Ih8KC09yZGVyRGV0YWlsEhAKCG9yZGVyX2lkGAEgASgJIkEKDUxhZGRlclJlcXVlc3QSDAoEcGFpchgBIAEoCRIVCghxdWFudGl0eRgCIAEoCUgAiAEBQgsKCV9xdWFudGl0eSJCCgtMYWRkZXJMZXZlbBIQCghxdWFudGl0eRgBIAEoCRINCgVwcmljZRgCIAEoCRISCgppbmRpY2F0aXZlGAMgASgJItkBCgZMYWRkZXISDAoEcGFpchgBIAEoCRIOCgZzb3VyY2UYAiABKAkSDgoGc2VyaWFsGAMgASgJEhMKC3NlcnZlcl90aW1lGAQgASgJEhIKCmV4cGlyZXNfYXQYBSABKAkSIQoDYnV5GAYgAygLMhQubHBtbS52MS5MYWRkZXJMZXZlbBIiCgRzZWxsGAcgAygLMhQubHBtbS52MS5MYWRkZXJMZXZlbBIWCg5tYW51YWxfYWxsb3dlZBgIIAEoCBIZChFtYXhfZGV2aWF0aW9uX2JwcxgJIAEoCSJjCgtNYW51YWxRdW90ZRIRCgl0YXJnZXRfaWQYASABKAkSEAoIcXVvdGVfaWQYAiABKAkSEAoIcXVhbnRpdHkYAyABKAkSDQoFcHJpY2UYBCABKAkSDgoGcmVhc29uGAUgASgJIiEKC0hhbHRDb21tYW5kEhIKCmNvbW1hbmRfaWQYASABKAkiMQoISGFsdE5vZGUSCgoCaWQYASABKAkSDQoFc3RhdGUYAiABKAkSCgoCYXQYAyABKAkinAEKDENvbnRyb2xTdGF0ZRISCgpjb21tYW5kX2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEhQKDHJlcXVlc3RlZF9hdBgDIAEoCRINCgVzY29wZRgEIAEoCRINCgVwaGFzZRgFIAEoCRIgCgVub2RlcxgGIAMoCzIRLmxwbW0udjEuSGFsdE5vZGUSEAoIcmVxdWlyZWQYByADKAkiXAoJUmlza1RvdGFsEg0KBWFzc2V0GAEgASgJEhUKCGV4cG9zdXJlGAIgASgJSACIAQESEgoFbGltaXQYAyABKAlIAYgBAUILCglfZXhwb3N1cmVCCAoGX2xpbWl0IvsCCgxSaXNrUG9zaXRpb24SDAoEcGFpchgBIAEoCRILCgNuZXQYAiABKAkSEQoEYmFuZBgDIAEoCUgAiAEBEg8KB3BlbmRpbmcYBCABKAkSDAoEc2lkZRgFIAEoCRIVCghzZW5kYWJsZRgGIAEoCUgBiAEBEhUKDWF2ZXJhZ2VfcHJpY2UYByABKAkSEAoIcmVhbGl6ZWQYCCABKAkSFwoKdW5yZWFsaXplZBgJIAEoCUgCiAEBEhIKBWxpbWl0GAogASgJSAOIAQESDgoGcmVhc29uGAsgASgJEh4KEWV4dGVybmFsX29yZGVyX2lkGAwgASgJSASIAQESEgoFc2luY2UYDSABKAlIBYgBARITCgZkdWVfYXQYDiABKAlIBogBAUIHCgVfYmFuZEILCglfc2VuZGFibGVCDQoLX3VucmVhbGl6ZWRCCAoGX2xpbWl0QhQKEl9leHRlcm5hbF9vcmRlcl9pZEIICgZfc2luY2VCCQoHX2R1ZV9hdCKwAQoLUmlza0JhbGFuY2USDQoFYXNzZXQYASABKAkSEQoEYmFuaxgCIAEoCUgAiAEBEhIKBXZlbnVlGAMgASgJSAGIAQESEwoGYnJva2VyGAQgASgJSAKIAQESEwoGbWFyZ2luGAUgASgJSAOIAQESEAoDbmV0GAYgASgJSASIAQFCBwoFX2JhbmtCCAoGX3ZlbnVlQgkKB19icm9rZXJCCQoHX21hcmdpbkIGCgRfbmV0ItEBCgxSaXNrU25hcHNob3QSEAoIcmV2aXNpb24YASABKAkSEwoLc2VydmVyX3RpbWUYAiABKAkSDQoFYXNfb2YYAyABKAkSJQoJYWdncmVnYXRlGAQgASgLMhIubHBtbS52MS5SaXNrVG90YWwSEgoKZXhwaXJlc19hdBgFIAEoCRIoCglwb3NpdGlvbnMYBiADKAsyFS5scG1tLnYxLlJpc2tQb3NpdGlvbhImCghiYWxhbmNlcxgHIAMoCzIULmxwbW0udjEuUmlza0JhbGFuY2VCP1o9Z2l0aHViLmNvbS9ja2FubmVyL2xwLW1tL2JhY2tlbmQvaW50ZXJuYWwvZ2VuL3RyYWRpbmc7dHJhZGluZ2IGcHJvdG8z");
 
 /**
  * Wire numbers are decimal strings. Their scale comes from the locked instrument.
@@ -35,6 +35,55 @@ export type Level = Message<"lpmm.v1.Level"> & {
  */
 export const LevelSchema: GenMessage<Level> = /*@__PURE__*/
   messageDesc(file_trading, 0);
+
+/**
+ * Dealer-only raw depth. Never attach venue terms to a customer quote.
+ *
+ * @generated from message lpmm.v1.MarketDepth
+ */
+export type MarketDepth = Message<"lpmm.v1.MarketDepth"> & {
+  /**
+   * @generated from field: string pair = 1;
+   */
+  pair: string;
+
+  /**
+   * @generated from field: string source = 2;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string observed_at = 3;
+   */
+  observedAt: string;
+
+  /**
+   * @generated from field: string server_time = 4;
+   */
+  serverTime: string;
+
+  /**
+   * @generated from field: string expires_at = 5;
+   */
+  expiresAt: string;
+
+  /**
+   * @generated from field: repeated lpmm.v1.Level bids = 6;
+   */
+  bids: Level[];
+
+  /**
+   * @generated from field: repeated lpmm.v1.Level asks = 7;
+   */
+  asks: Level[];
+};
+
+/**
+ * Describes the message lpmm.v1.MarketDepth.
+ * Use `create(MarketDepthSchema)` to create a new message.
+ */
+export const MarketDepthSchema: GenMessage<MarketDepth> = /*@__PURE__*/
+  messageDesc(file_trading, 1);
 
 /**
  * @generated from message lpmm.v1.QuoteRequest
@@ -73,7 +122,7 @@ export type QuoteRequest = Message<"lpmm.v1.QuoteRequest"> & {
  * Use `create(QuoteRequestSchema)` to create a new message.
  */
 export const QuoteRequestSchema: GenMessage<QuoteRequest> = /*@__PURE__*/
-  messageDesc(file_trading, 1);
+  messageDesc(file_trading, 2);
 
 /**
  * @generated from message lpmm.v1.Quote
@@ -135,7 +184,7 @@ export type Quote = Message<"lpmm.v1.Quote"> & {
  * Use `create(QuoteSchema)` to create a new message.
  */
 export const QuoteSchema: GenMessage<Quote> = /*@__PURE__*/
-  messageDesc(file_trading, 2);
+  messageDesc(file_trading, 3);
 
 /**
  * @generated from message lpmm.v1.OrderRequest
@@ -167,7 +216,7 @@ export type OrderRequest = Message<"lpmm.v1.OrderRequest"> & {
  * Use `create(OrderRequestSchema)` to create a new message.
  */
 export const OrderRequestSchema: GenMessage<OrderRequest> = /*@__PURE__*/
-  messageDesc(file_trading, 3);
+  messageDesc(file_trading, 4);
 
 /**
  * Never add private costs, counterparty ratings or venue trade IDs to this projection.
@@ -251,7 +300,7 @@ export type OrderReceipt = Message<"lpmm.v1.OrderReceipt"> & {
  * Use `create(OrderReceiptSchema)` to create a new message.
  */
 export const OrderReceiptSchema: GenMessage<OrderReceipt> = /*@__PURE__*/
-  messageDesc(file_trading, 4);
+  messageDesc(file_trading, 5);
 
 /**
  * @generated from message lpmm.v1.Problem
@@ -281,7 +330,7 @@ export type Problem = Message<"lpmm.v1.Problem"> & {
  * Use `create(ProblemSchema)` to create a new message.
  */
 export const ProblemSchema: GenMessage<Problem> = /*@__PURE__*/
-  messageDesc(file_trading, 5);
+  messageDesc(file_trading, 6);
 
 /**
  * @generated from message lpmm.v1.LookupOrder
@@ -298,7 +347,7 @@ export type LookupOrder = Message<"lpmm.v1.LookupOrder"> & {
  * Use `create(LookupOrderSchema)` to create a new message.
  */
 export const LookupOrderSchema: GenMessage<LookupOrder> = /*@__PURE__*/
-  messageDesc(file_trading, 6);
+  messageDesc(file_trading, 7);
 
 /**
  * @generated from message lpmm.v1.LookupQuote
@@ -315,7 +364,7 @@ export type LookupQuote = Message<"lpmm.v1.LookupQuote"> & {
  * Use `create(LookupQuoteSchema)` to create a new message.
  */
 export const LookupQuoteSchema: GenMessage<LookupQuote> = /*@__PURE__*/
-  messageDesc(file_trading, 7);
+  messageDesc(file_trading, 8);
 
 /**
  * A browser session uses an HttpOnly cookie. Never include the bearer secret,
@@ -331,7 +380,7 @@ export type Empty = Message<"lpmm.v1.Empty"> & {
  * Use `create(EmptySchema)` to create a new message.
  */
 export const EmptySchema: GenMessage<Empty> = /*@__PURE__*/
-  messageDesc(file_trading, 8);
+  messageDesc(file_trading, 9);
 
 /**
  * @generated from message lpmm.v1.LoginRequest
@@ -358,7 +407,7 @@ export type LoginRequest = Message<"lpmm.v1.LoginRequest"> & {
  * Use `create(LoginRequestSchema)` to create a new message.
  */
 export const LoginRequestSchema: GenMessage<LoginRequest> = /*@__PURE__*/
-  messageDesc(file_trading, 9);
+  messageDesc(file_trading, 10);
 
 /**
  * @generated from message lpmm.v1.AccountAccess
@@ -385,7 +434,7 @@ export type AccountAccess = Message<"lpmm.v1.AccountAccess"> & {
  * Use `create(AccountAccessSchema)` to create a new message.
  */
 export const AccountAccessSchema: GenMessage<AccountAccess> = /*@__PURE__*/
-  messageDesc(file_trading, 10);
+  messageDesc(file_trading, 11);
 
 /**
  * @generated from message lpmm.v1.Session
@@ -447,7 +496,7 @@ export type Session = Message<"lpmm.v1.Session"> & {
  * Use `create(SessionSchema)` to create a new message.
  */
 export const SessionSchema: GenMessage<Session> = /*@__PURE__*/
-  messageDesc(file_trading, 11);
+  messageDesc(file_trading, 12);
 
 /**
  * @generated from message lpmm.v1.PairPrecision
@@ -474,7 +523,7 @@ export type PairPrecision = Message<"lpmm.v1.PairPrecision"> & {
  * Use `create(PairPrecisionSchema)` to create a new message.
  */
 export const PairPrecisionSchema: GenMessage<PairPrecision> = /*@__PURE__*/
-  messageDesc(file_trading, 12);
+  messageDesc(file_trading, 13);
 
 /**
  * @generated from message lpmm.v1.PairAccess
@@ -501,7 +550,7 @@ export type PairAccess = Message<"lpmm.v1.PairAccess"> & {
  * Use `create(PairAccessSchema)` to create a new message.
  */
 export const PairAccessSchema: GenMessage<PairAccess> = /*@__PURE__*/
-  messageDesc(file_trading, 13);
+  messageDesc(file_trading, 14);
 
 /**
  * @generated from message lpmm.v1.PairDirectory
@@ -518,7 +567,7 @@ export type PairDirectory = Message<"lpmm.v1.PairDirectory"> & {
  * Use `create(PairDirectorySchema)` to create a new message.
  */
 export const PairDirectorySchema: GenMessage<PairDirectory> = /*@__PURE__*/
-  messageDesc(file_trading, 14);
+  messageDesc(file_trading, 15);
 
 /**
  * @generated from message lpmm.v1.OrderPage
@@ -540,7 +589,7 @@ export type OrderPage = Message<"lpmm.v1.OrderPage"> & {
  * Use `create(OrderPageSchema)` to create a new message.
  */
 export const OrderPageSchema: GenMessage<OrderPage> = /*@__PURE__*/
-  messageDesc(file_trading, 15);
+  messageDesc(file_trading, 16);
 
 /**
  * @generated from message lpmm.v1.OrderFilter
@@ -577,7 +626,7 @@ export type OrderFilter = Message<"lpmm.v1.OrderFilter"> & {
  * Use `create(OrderFilterSchema)` to create a new message.
  */
 export const OrderFilterSchema: GenMessage<OrderFilter> = /*@__PURE__*/
-  messageDesc(file_trading, 16);
+  messageDesc(file_trading, 17);
 
 /**
  * @generated from message lpmm.v1.OrderDetail
@@ -594,7 +643,7 @@ export type OrderDetail = Message<"lpmm.v1.OrderDetail"> & {
  * Use `create(OrderDetailSchema)` to create a new message.
  */
 export const OrderDetailSchema: GenMessage<OrderDetail> = /*@__PURE__*/
-  messageDesc(file_trading, 17);
+  messageDesc(file_trading, 18);
 
 /**
  * @generated from message lpmm.v1.LadderRequest
@@ -616,7 +665,7 @@ export type LadderRequest = Message<"lpmm.v1.LadderRequest"> & {
  * Use `create(LadderRequestSchema)` to create a new message.
  */
 export const LadderRequestSchema: GenMessage<LadderRequest> = /*@__PURE__*/
-  messageDesc(file_trading, 18);
+  messageDesc(file_trading, 19);
 
 /**
  * @generated from message lpmm.v1.LadderLevel
@@ -643,7 +692,7 @@ export type LadderLevel = Message<"lpmm.v1.LadderLevel"> & {
  * Use `create(LadderLevelSchema)` to create a new message.
  */
 export const LadderLevelSchema: GenMessage<LadderLevel> = /*@__PURE__*/
-  messageDesc(file_trading, 19);
+  messageDesc(file_trading, 20);
 
 /**
  * @generated from message lpmm.v1.Ladder
@@ -700,7 +749,7 @@ export type Ladder = Message<"lpmm.v1.Ladder"> & {
  * Use `create(LadderSchema)` to create a new message.
  */
 export const LadderSchema: GenMessage<Ladder> = /*@__PURE__*/
-  messageDesc(file_trading, 20);
+  messageDesc(file_trading, 21);
 
 /**
  * @generated from message lpmm.v1.ManualQuote
@@ -737,7 +786,7 @@ export type ManualQuote = Message<"lpmm.v1.ManualQuote"> & {
  * Use `create(ManualQuoteSchema)` to create a new message.
  */
 export const ManualQuoteSchema: GenMessage<ManualQuote> = /*@__PURE__*/
-  messageDesc(file_trading, 21);
+  messageDesc(file_trading, 22);
 
 /**
  * @generated from message lpmm.v1.HaltCommand
@@ -754,7 +803,7 @@ export type HaltCommand = Message<"lpmm.v1.HaltCommand"> & {
  * Use `create(HaltCommandSchema)` to create a new message.
  */
 export const HaltCommandSchema: GenMessage<HaltCommand> = /*@__PURE__*/
-  messageDesc(file_trading, 22);
+  messageDesc(file_trading, 23);
 
 /**
  * @generated from message lpmm.v1.HaltNode
@@ -781,7 +830,7 @@ export type HaltNode = Message<"lpmm.v1.HaltNode"> & {
  * Use `create(HaltNodeSchema)` to create a new message.
  */
 export const HaltNodeSchema: GenMessage<HaltNode> = /*@__PURE__*/
-  messageDesc(file_trading, 23);
+  messageDesc(file_trading, 24);
 
 /**
  * @generated from message lpmm.v1.ControlState
@@ -828,7 +877,7 @@ export type ControlState = Message<"lpmm.v1.ControlState"> & {
  * Use `create(ControlStateSchema)` to create a new message.
  */
 export const ControlStateSchema: GenMessage<ControlState> = /*@__PURE__*/
-  messageDesc(file_trading, 24);
+  messageDesc(file_trading, 25);
 
 /**
  * @generated from message lpmm.v1.RiskTotal
@@ -855,7 +904,7 @@ export type RiskTotal = Message<"lpmm.v1.RiskTotal"> & {
  * Use `create(RiskTotalSchema)` to create a new message.
  */
 export const RiskTotalSchema: GenMessage<RiskTotal> = /*@__PURE__*/
-  messageDesc(file_trading, 25);
+  messageDesc(file_trading, 26);
 
 /**
  * @generated from message lpmm.v1.RiskPosition
@@ -937,7 +986,7 @@ export type RiskPosition = Message<"lpmm.v1.RiskPosition"> & {
  * Use `create(RiskPositionSchema)` to create a new message.
  */
 export const RiskPositionSchema: GenMessage<RiskPosition> = /*@__PURE__*/
-  messageDesc(file_trading, 26);
+  messageDesc(file_trading, 27);
 
 /**
  * Absent means no verified balance, never an implicit zero.
@@ -984,7 +1033,7 @@ export type RiskBalance = Message<"lpmm.v1.RiskBalance"> & {
  * Use `create(RiskBalanceSchema)` to create a new message.
  */
 export const RiskBalanceSchema: GenMessage<RiskBalance> = /*@__PURE__*/
-  messageDesc(file_trading, 27);
+  messageDesc(file_trading, 28);
 
 /**
  * @generated from message lpmm.v1.RiskSnapshot
@@ -1031,4 +1080,4 @@ export type RiskSnapshot = Message<"lpmm.v1.RiskSnapshot"> & {
  * Use `create(RiskSnapshotSchema)` to create a new message.
  */
 export const RiskSnapshotSchema: GenMessage<RiskSnapshot> = /*@__PURE__*/
-  messageDesc(file_trading, 28);
+  messageDesc(file_trading, 29);

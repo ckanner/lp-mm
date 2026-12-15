@@ -2,7 +2,7 @@
 
 ## 首次准备
 
-这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。当前只提供测试身份、合成行情和模拟资产。没有真实场所委托、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
+这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。默认提供测试身份、合成行情和模拟资产。`mise run dev:binance` 只读币安公开行情。`mise run dev:testnet` 必须使用独立库与专用授权文件，显式允许后才可能发出虚拟委托。参见[三阶段操作说明](../docs/delivery/T34-live.md)。不支持实盘、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
 
 在 macOS 或 Linux 上使用普通用户，安装 mise、Python 3.11 以上版本、OpenSSL 和 PostgreSQL **19.0**。在项目根目录执行一次。
 

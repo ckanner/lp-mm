@@ -118,6 +118,8 @@ type HedgeRequest struct {
 	Routes []hedge.Route
 }
 type HedgeResult struct {
+	// Only fresh reservations expose the exact immutable order for venue preflight.
+	Order venue.Order
 	Result
 	Decision risk.Decision
 	Reason   string
@@ -279,6 +281,7 @@ func (f *Facts) ReserveHedge(ctx context.Context, r HedgeRequest) (HedgeResult, 
 		if d.Sendable.Sign() == 0 {
 			return Result{}, nil
 		}
+		out.Order = plan.Order
 		return f.saveHedge(ctx, plan, d.ControlID)
 	})
 	if err != nil {

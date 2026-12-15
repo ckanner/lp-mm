@@ -52,6 +52,7 @@ type Request struct {
 type Ratio string
 type Reference struct {
 	market.Source
+	Origin                           string `json:",omitempty"`
 	Session, Version, PolicyRevision int64
 	At, ValidUntil                   time.Time
 	Rate                             Ratio

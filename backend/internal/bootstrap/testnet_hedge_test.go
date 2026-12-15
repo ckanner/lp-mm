@@ -1,0 +1,292 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+)
+
+type testnetFixture struct {
+	batch           string
+	readonly        bool
+	wallets         []venue.Balance
+	rules           spot.Rules
+	validated, sent []venue.Order
+	failure         string
+	lookups         int
+	trade           venue.Fill
+}
+
+func newFixture() *testnetFixture {
+	return &testnetFixture{
+		batch:   "batch-a",
+		wallets: []venue.Balance{{Asset: "BTC", Available: fixed("2")}, {Asset: "USDT", Available: fixed("200000")}},
+		rules:   spot.Rules{Pair: symbol, Quantity: spot.Grid{Min: fixed("0.00001"), Max: fixed("10"), Step: fixed("0.00001")}, Price: spot.Grid{Min: fixed("0.01"), Max: fixed("200000"), Step: fixed("0.01")}, MinNotional: fixed("5")},
+	}
+}
+func (s *testnetFixture) UID() int64 { return 101 }
+func (s *testnetFixture) OrderExpiryUS() int64 {
+	if s.readonly {
+		return 0
+	}
+	return time.Now().Add(time.Hour).UnixMicro()
+}
+func (s *testnetFixture) Batch() string       { return s.batch }
+func (s *testnetFixture) OrdersEnabled() bool { return !s.readonly }
+func (s *testnetFixture) PreflightOnly() bool { return s.readonly }
+func (s *testnetFixture) Snapshot(context.Context) (spot.Rules, []venue.Balance, error) {
+	if s.failure == "snapshot" {
+		return spot.Rules{}, nil, errStep
+	}
+	return s.rules, s.wallets, nil
+}
+func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
+	s.validated = append(s.validated, o)
+	if s.failure == "validate" {
+		return errStep
+	}
+	return nil
+}
+func (s *testnetFixture) SendOnce(_ context.Context, o venue.Order) (venue.Evidence, error) {
+	s.sent = append(s.sent, o)
+	if s.readonly || len(s.validated) != 1 || s.validated[0] != o {
+		return venue.Evidence{}, venue.ErrInvalid
+	}
+	s.trade = venue.Fill{Key: o.Key, OrderID: "567", TradeID: "654", Quantity: o.Quantity, Price: o.Limit, At: time.Now().UTC().Truncate(time.Microsecond)}
+	return venue.Evidence{Order: o}, venue.ErrUnknown
+}
+func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence, error) {
+	s.lookups++
+	if s.failure == "empty" {
+		return venue.Evidence{Order: venue.Order{Key: k}}, nil
+	}
+	if len(s.sent) != 1 || s.sent[0].Key != k {
+		return venue.Evidence{}, venue.ErrConflict
+	}
+	return venue.Evidence{Order: s.sent[0], OrderID: "567", State: venue.Filled, Filled: s.trade.Quantity, At: s.trade.At}, nil
+}
+func (s *testnetFixture) Fills(_ context.Context, k venue.Key) ([]venue.Fill, error) {
+	if s.trade.Key != k {
+		return nil, venue.ErrConflict
+	}
+	return []venue.Fill{s.trade}, nil
+}
+
+type trialStore struct {
+	*wheelDB
+	cut      testnetCut
+	cuts     int
+	snapshot postgres.HedgeRequest
+}
+
+func (d *trialStore) state(context.Context) (testnetCut, error) {
+	d.cuts++
+	if d.fail == "cut" || d.fail == "latecut" && d.cuts > 1 {
+		return testnetCut{}, errStep
+	}
+	if d.fail == "lost" && d.cuts >= 3 {
+		d.cut.leader = false
+	}
+	return d.cut, nil
+}
+func (d *trialStore) LoadBook(_ context.Context, k market.Source, id int64) (market.Snapshot, error) {
+	if k != feed() || id != d.nextGeneration {
+		d.t.Fatal("wrong market")
+	}
+	b := localBook(id, 4, d.cut.at)
+	b.Origin = "testnet"
+	if d.fail == "origin" || d.fail == "late-origin" && d.snapshot.Intent.Valid() {
+		b.Origin = "binance"
+	}
+	return b, d.stage("book", false)
+}
+func (d *trialStore) ReserveHedge(_ context.Context, r postgres.HedgeRequest) (postgres.HedgeResult, error) {
+	d.snapshot = r
+	d.intent = r.Intent
+	if d.result.ID > 0 && !d.result.Replay {
+		d.queue = []hedge.Unsent{{ID: d.result.ID, Intent: r.Intent}}
+		d.result.Order = venue.Order{Key: venue.Key{Venue: feed().Venue, Account: "demo", Pair: symbol, ClientID: r.Intent.ClientID()}, Side: venue.Buy, Quantity: fixed("0.05"), Limit: r.Risk.Ask}
+	}
+	return d.result, d.stage("reserve", true)
+}
+func (d *trialStore) decide(ctx context.Context, fn func(wheelFacts) error) error {
+	return d.wheelDB.decide(ctx, func(wheelFacts) error { return fn(d) })
+}
+func (d *trialStore) ClaimProbe(ctx context.Context, entity, id string, lease time.Duration) (hedge.Probe, error) {
+	if lease != 40*time.Second {
+		d.t.Fatal("query lease")
+	}
+	return d.wheelDB.ClaimProbe(ctx, entity, id, 3*time.Second)
+}
+func (d *trialStore) RecordDecline(context.Context, hedge.Permit, venue.Evidence) error {
+	d.t.Fatal("unproved refusal")
+	return errStep
+}
+
+func trialTest(t *testing.T) (testnetWorker, *trialStore, *testnetFixture) {
+	t.Helper()
+	r, db := wheelTest(t, "auto")
+	db.due()
+	d := &trialStore{wheelDB: db, cut: testnetCut{revision: 17, at: time.Now().UTC().Truncate(time.Microsecond), leader: true}}
+	v := newFixture()
+	return testnetWorker{db: d, client: v, gate: r.wheel.gate, check: d.check, inputs: r.inputs, cut: d.state}, d, v
+}
+
+func TestTestnetInitialWallet(t *testing.T) {
+	ctx := t.Context()
+	cfg := persistentExample(t)
+	cfg.Market = "testnet"
+	if !errors.Is(persistentSeed(ctx, cfg, nil), errIsolation) {
+		t.Fatal("no isolated client")
+	}
+	v := newFixture()
+	cfg.Sandbox = v
+	x, err := persistentScenario(cfg)
+	checkLocal(t, err)
+	a := x.approval.Sources[0]
+	if a.FeeBasis != "RECEIVED" || a.FeeRate != "0.001" || a.Market().TTL != 5*time.Second {
+		t.Fatal("incorrect testnet policy")
+	}
+	v.failure = "snapshot"
+	if !errors.Is(x.testnetOpening(ctx, v), errStep) {
+		t.Fatal("wallet failure")
+	}
+	v.failure = ""
+	v.wallets[1].Frozen = fixed("1")
+	if !errors.Is(x.testnetOpening(ctx, v), errIsolation) {
+		t.Fatal("frozen balance")
+	}
+	v.wallets[1].Frozen = amount.Decimal{}
+	v.wallets[0].Available = fixed("1.234")
+	v.wallets[1].Available = fixed("8123")
+	checkLocal(t, x.testnetOpening(ctx, v))
+	s := &seedTrace{t: t}
+	checkLocal(t, initialHoldings(ctx, s, x.opening))
+	if s.posted["BTC"] != "1.234" || s.posted["USDT"] != "8123" {
+		t.Fatal("synthetic inventory")
+	}
+	guarded := &fakeDatabase{start: errStep}
+	if !errors.Is(persistentSeed(ctx, cfg, guarded), errStep) {
+		t.Fatal("wrong seed connection")
+	}
+	db := &persistentDB{}
+	r := persistentService{localSites: testSites(t, s), db: localCluster{control: db}}
+	if err = r.testnetTick(ctx, nil, time.Now(), true); !errors.Is(err, errIsolation) {
+		t.Fatal("missing testnet")
+	}
+	r.trading = postgres.New(guarded)
+	r.sandbox = v
+	r.mode = "testnet"
+	if err = r.recoverPending(ctx); !errors.Is(err, errStep) {
+		t.Fatal("pre-feed probe omitted", err)
+	}
+	if err = r.testnetTick(ctx, hedge.NewGate(issuer, worker, r.writer), time.Now(), true); !errors.Is(err, errStep) {
+		t.Fatal("missing DB guard", err)
+	}
+	if _, err = r.testnetState(ctx); !errors.Is(err, errStep) || db.last != testnetInventory {
+		t.Fatal("wrong DB cut", err)
+	}
+}
+
+func TestTestnetWorker(t *testing.T) {
+	ctx := t.Context()
+	w, d, v := trialTest(t)
+	checkLocal(t, w.step(ctx, time.Now(), true))
+	if len(v.sent) != 0 {
+		t.Fatal("premature send")
+	}
+	checkLocal(t, w.step(ctx, time.Now(), false))
+	if !d.open || len(v.sent) != 1 || len(v.validated) != 1 || v.validated[0] != d.permit.Order || d.cuts != 4 || d.snapshot.Routes[0].FeeBasis != hedge.ReceiptFee || d.snapshot.Routes[0].FeeRate != fixed("0.001") || d.snapshot.Risk.Ask != fixed("70000") || d.snapshot.Risk.Bid != fixed("69990") || len(d.stocks) != 4 || d.expected[0] != 17 {
+		t.Fatal("dispatch cut", d.history)
+	}
+	v.failure = "empty"
+	checkLocal(t, w.step(ctx, time.Now(), false))
+	if !d.open || len(v.sent) != 1 || len(d.stocks) != 4 || v.lookups != 1 {
+		t.Fatal("uncertain order was released or resent")
+	}
+	v.failure = ""
+	v.readonly = true
+	checkLocal(t, w.step(ctx, time.Now(), false))
+	if d.open || len(v.sent) != 1 || v.lookups != 2 || len(d.stocks) != 6 || len(d.observed) != 2 || d.observed[1].Reason != hedge.Received {
+		t.Fatal("missing recovery")
+	}
+	old := d.intent.ClientID()
+	w, d, v = trialTest(t)
+	v.batch = "batch-b"
+	checkLocal(t, w.step(ctx, time.Now(), false))
+	if old == d.intent.ClientID() {
+		t.Fatal("cross-reset duplicate")
+	}
+}
+
+func TestTestnetReadOnly(t *testing.T) {
+	ctx := t.Context()
+	for _, fail := range []string{"", "book", "origin", "validate", "rules"} {
+		w, d, v := trialTest(t)
+		v.readonly = true
+		d.fail, v.failure = fail, fail
+		if fail == "rules" {
+			v.rules.Quantity.Max = fixed("0.00001")
+		}
+		err := w.step(ctx, time.Now(), true)
+		if fail == "" {
+			checkLocal(t, err)
+			checkLocal(t, w.step(ctx, time.Now(), false))
+			if len(v.validated) != 2 || v.validated[0].Side != venue.Buy || v.validated[1].Side != venue.Sell || v.validated[0].Limit != fixed("70000") || v.validated[1].Limit != fixed("69990") || v.validated[0].Quantity != fixed("0.00008") || v.validated[0].Key == v.validated[1].Key {
+				t.Fatal("wrong preflight", v.validated)
+			}
+		} else if err == nil {
+			t.Fatal("accepted", fail)
+		}
+		if len(v.sent) != 0 || d.open || len(d.queue) != 0 {
+			t.Fatal("preflight dispatched")
+		}
+	}
+}
+
+func TestTestnetFailClosed(t *testing.T) {
+	ctx := t.Context()
+	for _, fail := range []string{"lease", "pending", "unsent", "cut", "latecut", "snapshot", "wallet", "ledger", "mismatch", "due", "wrong-pair", "origin", "book", "lock", "control", "reserve", "commit", "validate", "late-origin", "claim-commit", "lost", "stop", "denied", "replay", "stale", "excess"} {
+		t.Run(fail, func(t *testing.T) {
+			w, d, v := trialTest(t)
+			d.fail, v.failure = fail, fail
+			var silent bool
+			switch fail {
+			case "wallet":
+				v.wallets = nil
+			case "mismatch":
+				v.wallets[0].Available = fixed("9")
+			case "wrong-pair":
+				d.dueList[0].Instrument = "X/Y"
+			case "stop":
+				d.control.Halted = true
+				silent = true
+			case "lost":
+				silent = true
+			case "denied":
+				d.result.ID = 0
+				silent = true
+			case "replay":
+				d.result.Replay = true
+				silent = true
+			case "stale":
+				d.queue = []hedge.Unsent{{ID: 1, Intent: hedge.Intent{Key: wheelKey(), Trigger: "old"}}}
+				silent = true
+			case "excess":
+				d.queue = []hedge.Unsent{{}, {}}
+			}
+			err := w.step(ctx, time.Now(), false)
+			if (err == nil) != silent || len(v.sent) > 0 || fail == "stale" && len(d.queue) > 0 || fail == "lost" && !d.open {
+				t.Fatal("unexpected write or status", err, d.history)
+			}
+		})
+	}
+}

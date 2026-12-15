@@ -80,6 +80,11 @@ func (c *Client) order(ctx context.Context, method string, key venue.Key, q url.
 	if err := c.requestChecked(ctx, method, orderPath, q, &raw, approval); err != nil {
 		return unknown, err
 	}
+	return raw.evidence(method, key, c.symbol)
+}
+
+func (raw orderReply) evidence(method string, key venue.Key, symbol string) (venue.Evidence, error) {
+	unknown := venue.Evidence{Order: venue.Order{Key: key}}
 	id, at := raw.ClientOrderID, raw.TransactTime
 	if method == http.MethodDelete {
 		id = raw.OrigClientOrderID
@@ -91,7 +96,7 @@ func (c *Client) order(ctx context.Context, method string, key venue.Key, q url.
 	qty, err2 := amount.ParsePositive(raw.OrigQty, amount.MaxScale)
 	filled, err3 := amount.Parse(raw.ExecutedQty, amount.MaxScale)
 	if err1 != nil || err2 != nil || err3 != nil || id != key.ClientID || raw.OrderID == nil || *raw.OrderID < 0 ||
-		raw.Symbol != c.symbol || raw.Type != "LIMIT" || raw.TimeInForce != "IOC" || at <= 0 {
+		raw.Symbol != symbol || raw.Type != "LIMIT" || raw.TimeInForce != "IOC" || at <= 0 {
 		return unknown, venue.ErrConflict
 	}
 	e := venue.Evidence{Order: venue.Order{Key: key, Side: raw.Side, Limit: price, Quantity: qty},
@@ -134,6 +139,11 @@ func (c *Client) Fills(ctx context.Context, key venue.Key) ([]venue.Fill, error)
 	if err := c.request(ctx, http.MethodGet, "/api/v3/myTrades", q, &raw); err != nil {
 		return nil, err
 	}
+	return reconcileTrades(e, c.symbol, raw)
+}
+
+func reconcileTrades(e venue.Evidence, symbol string, raw []tradeReply) ([]venue.Fill, error) {
+	key := e.Order.Key
 	// A full page is inconclusive. This bounded fixture cannot certify a
 	// longer history, so it must not offer a release on truncated data.
 	if raw == nil || len(raw) >= 1000 {
@@ -144,7 +154,7 @@ func (c *Client) Fills(ctx context.Context, key venue.Key) ([]venue.Fill, error)
 		price, err1 := amount.ParsePositive(f.Price, amount.MaxScale)
 		qty, err2 := amount.ParsePositive(f.Qty, amount.MaxScale)
 		fee, err3 := amount.Parse(f.Commission, amount.MaxScale)
-		if err1 != nil || err2 != nil || err3 != nil || f.Time <= 0 || f.Symbol != c.symbol ||
+		if err1 != nil || err2 != nil || err3 != nil || f.Time <= 0 || f.Symbol != symbol ||
 			f.OrderID == nil || strconv.FormatInt(*f.OrderID, 10) != e.OrderID || f.ID == nil || *f.ID < 0 ||
 			f.IsBuyer == nil || *f.IsBuyer != (e.Order.Side == venue.Buy) || !asset.MatchString(f.CommissionAsset) {
 			return nil, venue.ErrConflict

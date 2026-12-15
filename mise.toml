@@ -15,6 +15,14 @@ run = "sh scripts/demo.sh --smoke --observe-cycle"
 description = "常驻启动独立主库、任务、双 API 和双站，保留测试数据"
 run = "python3 -B scripts/services.py dev"
 
+[tasks."dev:binance"]
+description = "币安公开 BTC/USDT 实时盘口，本机成交，不向外发单"
+run = "python3 -B scripts/services.py dev binance"
+
+[tasks."dev:testnet"]
+description = "独立币安现货测试网，需要专库和显式授权文件"
+run = "python3 -B scripts/services.py dev testnet"
+
 [tasks."db:migrate"]
 description = "初始化或升级本机持久库"
 run = "python3 -B scripts/services.py migrate"

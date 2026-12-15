@@ -22,6 +22,12 @@ type symbolFilter struct {
 // and exchange-wide filters need fresh, approved independent inputs; without
 // them the symbol is unavailable. An unbounded tick or lot is also refused.
 func SymbolRules(raw []byte, pair string) (spot.Rules, error) {
+	return symbolRules(raw, pair, false)
+}
+
+// Testnet-only dynamic filters must be checked with /order/test for the
+// exact IOC before dispatch. Standalone SymbolRules still rejects them.
+func symbolRules(raw []byte, pair string, requiresTrial bool) (spot.Rules, error) {
 	var reply struct {
 		ExchangeFilters []json.RawMessage
 		Symbols         []struct {
@@ -66,6 +72,10 @@ func SymbolRules(raw []byte, pair string) (spot.Rules, error) {
 				if rules.MaxNotional.Cmp(rules.MinNotional) < 0 {
 					return none, venue.ErrInvalid
 				}
+			}
+		case "PERCENT_PRICE", "PERCENT_PRICE_BY_SIDE", "MAX_POSITION", "MAX_NUM_ORDERS":
+			if !requiresTrial {
+				return none, venue.ErrUnavailable
 			}
 		case "MARKET_LOT_SIZE", "ICEBERG_PARTS", "MAX_NUM_ALGO_ORDERS", "MAX_NUM_ICEBERG_ORDERS", "TRAILING_DELTA", "MAX_NUM_ORDER_LISTS", "MAX_NUM_ORDER_AMENDS":
 			// None apply to a plain, non-amendable LIMIT IOC request.

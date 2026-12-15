@@ -1,0 +1,278 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+)
+
+const testnetFee = "0.001"
+
+// This dedicated batch requires an unused testnet wallet with both assets.
+// Establish the same opening balances for the journals and the stock CAS.
+// Never top up the local ledger from later snapshots.
+func (x *localScenario) testnetOpening(ctx context.Context, client testnetVenue) error {
+	if client == nil {
+		return errIsolation
+	}
+	_, wallet, err := client.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := wheelWallet(wallet)
+	if err != nil || rows[0].Available.Sign() <= 0 || rows[1].Available.Sign() <= 0 {
+		return errIsolation
+	}
+	x.opening = rows
+	return nil
+}
+
+type testnetStore interface {
+	hedge.ProbeStore
+	HasOpenProbes(context.Context, string) (bool, error)
+	UnsentHedges(context.Context, string, int64, int32) ([]hedge.Unsent, error)
+	DueRisk(context.Context, string, time.Time, postgres.RiskWake, int32) ([]postgres.RiskWake, error)
+	LoadBook(context.Context, market.Source, int64) (market.Snapshot, error)
+	AcquireHedge(context.Context, postgres.HedgeRequest) (hedge.Permit, error)
+	RecordDecline(context.Context, hedge.Permit, venue.Evidence) error
+	change(context.Context, func(context.Context, localFacts) error) error
+	decide(context.Context, func(wheelFacts) error) error
+}
+
+type testnetWorker struct {
+	client testnetVenue
+	db     testnetStore
+	gate   *hedge.Gate
+	check  hedge.CheckWrite
+	inputs desk.Inputs
+	cut    func(context.Context) (testnetCut, error)
+}
+
+type testnetCut struct {
+	revision        int64
+	at              time.Time
+	leader, stopped bool
+}
+
+// The singleton generation is pinned only after all first observations.
+// A canceled IOC (including a partial) or a refusal needs operator review.
+// Never manufacture a replacement order after a process restart.
+const testnetInventory = `SELECT b.revision,clock_timestamp(),
+ EXISTS(SELECT 1 FROM (` + postgres.LeasedMarketHeads + `) h WHERE h.venue=b.venue AND h.pair=$2 AND h.generation=$3
+ AND h.origin='testnet' AND h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint),
+ (EXISTS(SELECT 1 FROM venue_orders o WHERE o.entity_id=b.entity_id AND o.state IN ('CANCELED','REJECTED'))
+  OR EXISTS(SELECT 1 FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id))
+ FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
+ WHERE b.entity_id=$1 AND b.venue=$4 AND b.venue_account='demo' AND b.ledger_key='inventory'
+ AND b.asset='BTC' AND q.asset='USDT'`
+
+func (r persistentService) testnetState(ctx context.Context) (testnetCut, error) {
+	var cut testnetCut
+	err := pgx.BeginTxFunc(ctx, r.db.control, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, testnetInventory, issuer, symbol, r.inputs.Live[feed()], feed().Venue).Scan(&cut.revision, &cut.at, &cut.leader, &cut.stopped)
+	})
+	return cut, err
+}
+
+func (r persistentService) testnetTick(ctx context.Context, gate *hedge.Gate, now time.Time, initial bool) error {
+	if r.mode != "testnet" || r.sandbox == nil || gate == nil {
+		return errIsolation
+	}
+	w := testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState}
+	return w.step(ctx, now, initial)
+}
+
+// A trusted /order acknowledgement never closes the dispatch. Use only
+// original-ID REST evidence and reconciled trades to post to the ledger.
+// Until that transaction has closed the probe, do not refresh free funds.
+func (r persistentService) recoverPending(ctx context.Context) error {
+	return recoverTestnet(ctx, r.trading, r.sandbox)
+}
+
+func recoverTestnet(ctx context.Context, db hedge.ProbeStore, reader venue.OrderLookup) error {
+	read := hedge.Recovery{Store: db, Policy: hedge.ProbePolicy{
+		Lease: 40 * time.Second, Initial: 5 * time.Second, Maximum: time.Minute,
+		EscalateAfter: 2 * time.Minute, EscalateAttempts: 5,
+	}, Resolve: func(venue.Key) (spot.Route, venue.OrderLookup, error) {
+		route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: spot.Rules{Pair: symbol}, Now: time.Now, AuthoritativeHistory: true}
+		return route, probeReader{reader}, nil
+	}}
+	_, err := read.RunOne(ctx, issuer, worker)
+	return err
+}
+
+func (w testnetWorker) step(ctx context.Context, now time.Time, initial bool) error {
+	if err := recoverTestnet(ctx, w.db, w.client); err != nil {
+		return err
+	}
+	if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {
+		return err
+	}
+	// Only a never-dispatched reservation can have survived to the next pass.
+	// Withdraw under the plan lock. Never recycle it into a fresh send.
+	pending, err := w.db.UnsentHedges(ctx, issuer, 0, 2)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 1 || len(pending) == 1 && pending[0].Key != wheelKey() {
+		return errIsolation
+	}
+	if len(pending) == 1 {
+		return w.db.decide(ctx, func(f wheelFacts) error {
+			_, err := f.WithdrawHedge(ctx, pending[0].Intent, worker, "STALE_PLAN")
+			return err
+		})
+	}
+	cut, err := w.cut(ctx)
+	if err != nil {
+		return err
+	}
+	rules, wallet, err := w.client.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := wheelWallet(wallet)
+	if err != nil {
+		return err
+	}
+	err = w.db.change(ctx, func(ctx context.Context, f localFacts) error {
+		if err := checkVenueLedger(ctx, f, rows); err != nil {
+			return err
+		}
+		return observeLocal(ctx, f, rows, cut.at, cut.revision)
+	})
+	if err == nil && initial && w.client.PreflightOnly() && !cut.stopped {
+		return w.preflight(ctx, rules)
+	}
+	if err != nil || initial || !cut.leader || cut.stopped || !w.client.OrdersEnabled() {
+		return err
+	}
+	due, err := w.db.DueRisk(ctx, issuer, now, postgres.RiskWake{}, 2)
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	if len(due) != 1 || due[0].Key != wheelKey() || due[0].At.After(now) {
+		return errIsolation
+	}
+	book, err := w.book(ctx)
+	if err != nil {
+		return err
+	}
+	return w.reserve(ctx, rules, book)
+}
+
+func (w testnetWorker) book(ctx context.Context) (market.Snapshot, error) {
+	book, err := w.db.LoadBook(ctx, feed(), w.inputs.Live[feed()])
+	if err == nil && book.Origin != "testnet" {
+		return market.Snapshot{}, errIsolation
+	}
+	return book, err
+}
+
+func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book market.Snapshot) error {
+	c := w.inputs.Controls[symbol]
+	route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
+	req := postgres.HedgeRequest{
+		Marks: map[string]amount.Decimal{symbol: book.Asks[0].Price},
+		Risk:  risk.Input{Config: c.Config, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: book.Asks[0].Price, USDPerQuote: c.USDPerQuote, VenueAvailable: true},
+		Routes: []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
+			FeeBasis: hedge.ReceiptFee, FeeRate: fixed(testnetFee), SendInterval: time.Second}},
+	}
+	var result postgres.HedgeResult
+	err := w.db.decide(ctx, func(f wheelFacts) error {
+		p, err := f.LockPosition(ctx, wheelKey())
+		if err != nil {
+			return err
+		}
+		c, err := f.ExecutionState(ctx, issuer)
+		if err != nil || c.Halted {
+			return err
+		}
+		// The same exposure in the same isolated reset batch always has the
+		// same ID. Never use changing policy, time, feed or worker as an ID.
+		scope := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", w.client.UID(), w.client.Batch())))
+		req.Intent = hedge.Intent{Key: p.Key, Trigger: fmt.Sprintf("testnet-%x-%d", scope[:16], p.Revision)}
+		result, err = f.ReserveHedge(ctx, req)
+		return err
+	})
+	if err != nil || result.Replay || result.ID == 0 {
+		return err
+	}
+	// Test the exact reserved order outside the transaction. AcquireHedge
+	// rechecks risk, book and wallet under lock before the sole write permit.
+	if err = w.client.Validate(ctx, result.Order); err != nil {
+		return err
+	}
+	claim := func(ctx context.Context, _ hedge.Intent) (hedge.Permit, error) {
+		// Validation can span several book updates. Refresh the reference
+		// prices for the new risk decision, never the reserved IOC limit.
+		current, err := w.book(ctx)
+		if err != nil {
+			return hedge.Permit{}, err
+		}
+		req.Risk.Bid, req.Risk.Ask = current.Bids[0].Price, current.Asks[0].Price
+		req.Risk.USDPerBase = req.Risk.Ask
+		req.Marks = map[string]amount.Decimal{symbol: req.Risk.Ask}
+		return w.db.AcquireHedge(ctx, req)
+	}
+	d := w.gate.Bind(w.authorize, claim, w.client, time.Now)
+	d.Decline = w.db.RecordDecline
+	_, err = d.Dispatch(ctx, req.Intent)
+	if errors.Is(err, venue.ErrUnknown) || errors.Is(err, venue.ErrUnavailable) {
+		return nil
+	}
+	return err
+}
+
+func (w testnetWorker) authorize(ctx context.Context, c hedge.Control, node string, p hedge.Permit) error {
+	cut, err := w.cut(ctx)
+	if err != nil {
+		return err
+	}
+	if !cut.leader || cut.stopped || !w.client.OrdersEnabled() {
+		return venue.ErrUnavailable
+	}
+	return w.check(ctx, c, node, p)
+}
+
+// Validate both minimal IOC orders on a dedicated /order/test session. No
+// reservation or position change and no dispatcher for these identifiers.
+func (w testnetWorker) preflight(ctx context.Context, rules spot.Rules) error {
+	book, err := w.book(ctx)
+	if err != nil {
+		return err
+	}
+	for _, side := range []venue.Side{venue.Buy, venue.Sell} {
+		price := book.Asks[0].Price
+		if side == venue.Sell {
+			price = book.Bids[0].Price
+		}
+		step := rules.Quantity.Step
+		value, _ := step.Mul(price)
+		minCost, _ := rules.MinNotional.Div(value, 0, amount.Ceiling)
+		minLot, _ := rules.Quantity.Min.Div(step, 0, amount.Ceiling)
+		quantity, _ := minCost.Max(minLot).Mul(step)
+		i := hedge.Intent{Key: wheelKey(), Trigger: "preflight-" + w.client.Batch() + "-" + string(side)}
+		o := venue.Order{Key: venue.Key{Venue: feed().Venue, Account: "demo", Pair: symbol, ClientID: i.ClientID()}, Side: side, Quantity: quantity, Limit: price}
+		if !rules.Accepts(o) {
+			return venue.ErrInvalid
+		}
+		if err := w.client.Validate(ctx, o); err != nil {
+			return err
+		}
+	}
+	return nil
+}

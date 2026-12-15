@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ type seedTrace struct {
 	localReconFacts
 	localReversalFacts
 	t         *testing.T
+	orderMu   sync.Mutex
 	failAt    int
 	order     []string
 	posted    map[string]string
@@ -42,6 +44,9 @@ type seedTrace struct {
 }
 
 func (s *seedTrace) step(name string) error {
+	// Live market and inventory callbacks append to the trace concurrently.
+	s.orderMu.Lock()
+	defer s.orderMu.Unlock()
 	s.order = append(s.order, name)
 	if s.failAt == len(s.order) {
 		return errStep

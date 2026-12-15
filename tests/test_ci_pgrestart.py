@@ -123,12 +123,15 @@ class TestIsolatedPostgres(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify([{**r, "Output": r.get("Output", "").replace("reopened=cc", "reopened=bb")} for r in rows])
 
-    def test_payload_only_contains_the_binary_and_migrations(self):
+    def test_payload_only_contains_the_binaries_and_migrations(self):
         def compile_test(command, **options):
             self.assertTrue(options["check"])
             self.assertIn("-race", command)
             self.assertIn("-tags=integration,pgrestart,timetzdata", command)
-            Path(command[command.index("-o") + 1]).touch()
+            folder = Path(command[command.index("-o") + 1])
+            self.assertEqual(command[-2:], ["./tests/integration", "./internal/bootstrap"])
+            for package in command[-2:]:
+                (folder / (Path(package).name + ".test")).touch()
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(ci.subprocess, "run", compile_test):
             folder = Path(tmp) / "mount"
@@ -137,11 +140,30 @@ class TestIsolatedPostgres(unittest.TestCase):
             source = (ci.ROOT / "backend/db/migrations").glob("*.sql")
             expected = {f.relative_to(ci.ROOT) for f in source}
             self.assertEqual(len(expected), 35)
-            self.assertEqual(actual, expected | {Path("integration.test")})
+            self.assertEqual(actual, expected | {Path("integration.test"), Path("bootstrap.test")})
             for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql"):
                 path = Path("backend/db/migrations") / name
                 self.assertEqual((folder / path).read_bytes(), (ci.ROOT / path).read_bytes())
             self.assertTrue((folder / "backend/tests/integration").is_dir())
+
+    def test_bootstrap_only_runs_in_a_second_isolated_container(self):
+        normal = ci.docker_args(Path("/payload"))
+        trial = ci.docker_args(Path("/payload"), testnet=True)
+        self.assertEqual(trial[:-6], normal[:-6])
+        self.assertEqual(trial[-6], "/work/bootstrap.test")
+        self.assertEqual(trial[-1], "-test.run=^TestSpotTestnetPostgres$")
+        check = [{"Action": "start"}, {"Action": "run", "Test": ci.TESTNET},
+                 {"Action": "output", "Test": ci.TESTNET, "Output": "private"},
+                 {"Action": "pass", "Test": ci.TESTNET}, {"Action": "pass"}]
+        for bad in ([], check[:1] + check[-1:], check + check, check[1:], check[:-1],
+                    check[:3] + [{"Action": "skip", "Test": ci.TESTNET}] + check[-1:]):
+            with self.assertRaises(ValueError):
+                ci.require_testnet(map(json.dumps, bad))
+        with patch.object(ci, "payload"), patch.object(ci, "run_suite",
+                side_effect=[map(json.dumps, events()), map(json.dumps, check)]):
+            result = ci.run()
+        self.assertEqual(result["passed"], [*ci.TESTS, ci.TESTNET])
+        self.assertNotIn("private", json.dumps(result))
 
     def test_only_pinned_nonroot_disposable_cluster(self):
         workflows = ci.ROOT / ".github/workflows"

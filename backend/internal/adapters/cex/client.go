@@ -1,5 +1,5 @@
-// Package cex exercises the Binance Spot Testnet wire contract on loopback.
-// It has no production URL, credential input or environment fallback.
+// Package cex isolates exchange adapters. NewLoopback is fixture-only.
+// NewSpotTestnet has a distinct fixed origin and no production fallback.
 package cex
 
 import (
@@ -77,14 +77,18 @@ func (c *Client) owns(k venue.Key) bool {
 // Missing/invalid Retry-After requires explicit operator recovery. A later
 // response cannot shorten an already observed ban.
 func (c *Client) throttle(raw string) int64 {
+	return applyCooldown(raw, c.now(), &c.blockedUntil)
+}
+
+func applyCooldown(raw string, now time.Time, blockedUntil *atomic.Int64) int64 {
 	delay := int64(-1)
 	deadline := int64(math.MaxInt64)
 	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil && seconds > 0 {
 		delay = int64(seconds) * 1000
-		deadline = c.now().UnixMilli() + delay
+		deadline = now.UnixMilli() + delay
 	}
-	for old := c.blockedUntil.Load(); old < deadline; old = c.blockedUntil.Load() {
-		if c.blockedUntil.CompareAndSwap(old, deadline) {
+	for old := blockedUntil.Load(); old < deadline; old = blockedUntil.Load() {
+		if blockedUntil.CompareAndSwap(old, deadline) {
 			break
 		}
 	}

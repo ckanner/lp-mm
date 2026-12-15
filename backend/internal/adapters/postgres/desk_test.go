@@ -173,3 +173,41 @@ func TestDealerSource(t *testing.T) {
 		t.Fatal("source attribution")
 	}
 }
+
+func TestDealerLiveDepth(t *testing.T) {
+	b, p, _ := marketExample()
+	p.TTL = time.Minute
+	key := b.Source
+	book := func(origin string) sqlStep {
+		row := orderBook()
+		row.values[5] = asJSON(p)
+		row.values[6] = asJSON(storedLevels{Origin: origin, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
+		return row
+	}
+	head := rowOf("CurrentDealerBook", int64(7))
+	for _, steps := range [][]sqlStep{
+		{sqlError("CurrentDealerBook", pgx.ErrNoRows)},
+		{head, book("invalid")}, {head, sqlError("ReadMarketBook", io.EOF)},
+		{head, book("testnet"), rowOf("HedgeClock", orderUS+5000000)},
+		{head, book("binance"), sqlError("HedgeClock", io.EOF)},
+	} {
+		orderRun(t, steps, func(f *Facts) error {
+			_, err := f.depth(t.Context(), &key)
+			return err
+		}, orders.ErrUnavailable)
+	}
+	run := func(s *Store) error {
+		d := Desk{Trading: s, LeasedFeed: &key}
+		out, err := d.Run(t.Context(), authReq, authPolicy, authn.Issue(), desk.Input{Task: desk.Depth})
+		if err == nil && (out.Depth.Origin != "binance" || out.Depth.ValidUntil.Sub(out.ServerTime) != 5*time.Second || out.Depth.Version != 30) {
+			t.Fatal(out.Depth)
+		}
+		return err
+	}
+	profile := accessProfile
+	profile.Role, profile.Account = id.Trader, ""
+	steps := []sqlStep{sessionSQL("LockSession", profile, 320000), clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL,
+		sessionSQL("ReadSession", profile, 320000), clockSQL, head, book("binance"), rowOf("HedgeClock", orderUS), clockSQL, auditSQL, rowOf("CheckMarketLease", true)}
+	runAccess(t, steps, run, nil, 2)
+	orderRun(t, nil, func(f *Facts) error { _, err := f.depth(t.Context(), nil); return err }, orders.ErrUnavailable)
+}

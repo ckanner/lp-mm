@@ -138,3 +138,28 @@ func TestReportEvidenceBoundaries(t *testing.T) {
 	r.Evidence.Reason = "do not log free text"
 	check(Applied, "VENUE_REJECTED")
 }
+
+func TestReceiptSellPriceImprovement(t *testing.T) {
+	offer := fixture("alpha")
+	offer.FeeBasis = ReceiptFee
+	d := decision("-0.08", "98")
+	p, err := Pick(intent, d, n("0.01"), []Offer{offer})
+	if err != nil || p.Order.Side != venue.Sell || p.FeeCap != n("0.007992") || !Recheck(p, d, n("0.01"), offer) {
+		t.Fatal(p, err)
+	}
+	offer.Book.Bids[0].Price = n("100")
+	if Recheck(p, d, n("0.01"), offer) {
+		t.Fatal("a new bid cannot increase the authorized commission")
+	}
+	_, r := reportExample(t, "-0.08", "98")
+	r.Evidence.Order, r.Evidence.State = p.Order, venue.Filled
+	r.Channel = Query
+	a := Assess(p, Prior{}, r)
+	if a.Outcome != Alert || !a.Review || a.Reason != "FEE_LIMIT" || len(a.Fresh) != 0 || len(a.Usage) != 0 {
+		t.Fatal("fee within rate but above the authorized cap", a)
+	}
+	r.Fills[0].Fee = p.FeeCap
+	if a = Assess(p, Prior{}, r); a.Outcome != Applied || len(a.Fresh) != 1 {
+		t.Fatal("exact cap", a)
+	}
+}

@@ -29,6 +29,7 @@ const (
 	Control
 	Halt
 	Inspect
+	Depth
 )
 
 type Input struct {
@@ -54,7 +55,7 @@ func (i Input) Access() (id.Access, error) {
 		action = id.Trade
 	case LadderView, Override:
 		action = id.Manual
-	case Positions, Control, Inspect:
+	case Positions, Control, Inspect, Depth:
 		action = id.Desk
 	case Halt:
 		action = id.Halt
@@ -105,11 +106,13 @@ type Ladder struct {
 	ManualAllowed                         bool
 }
 type Output struct {
-	Pairs    []Pair
-	Quote    orders.Quote
-	Receipt  orders.Receipt
-	Page     orders.Page
-	Ladder   Ladder
-	Risk     operations.Risk
-	Progress hedge.ProgressSnapshot
+	Depth      market.Snapshot
+	ServerTime time.Time
+	Pairs      []Pair
+	Quote      orders.Quote
+	Receipt    orders.Receipt
+	Page       orders.Page
+	Ladder     Ladder
+	Risk       operations.Risk
+	Progress   hedge.ProgressSnapshot
 }

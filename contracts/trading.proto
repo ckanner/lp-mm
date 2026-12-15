@@ -9,6 +9,17 @@ message Level {
   string price = 2;
 }
 
+// Dealer-only raw depth. Never attach venue terms to a customer quote.
+message MarketDepth {
+  string pair = 1;
+  string source = 2;
+  string observed_at = 3;
+  string server_time = 4;
+  string expires_at = 5;
+  repeated Level bids = 6;
+  repeated Level asks = 7;
+}
+
 message QuoteRequest {
   string pair = 1;
   string side = 2;

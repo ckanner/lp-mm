@@ -8,6 +8,7 @@ import type { Account } from "@lpmm/trading/trade";
 import { units } from "@lpmm/ui/Amount";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { control, inquiry } from "./dealerApi";
+import { MarketDepth } from "./MarketDepth";
 
 type RequestKind = "background" | "refresh" | "halt" | "inspect";
 type Flight = { controller: AbortController; urgent: boolean };
@@ -163,6 +164,7 @@ export function LiveTicket({ access, internal, blocked, markets, account }: Prop
           )}
         </div>
       </div>
+      {pair(market) === "BTC/USDT" && <MarketDepth access={access} />}
       <Current
         quantity={quantity}
         key={`${pair(market)}-${revision}`}

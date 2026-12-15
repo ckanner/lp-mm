@@ -157,8 +157,18 @@ def go_command(root, action):
     return [root / "lpmm", "--runtime", root, "--action", action]
 
 
-def maintenance(root, action, merchant=None):
-    args = go_command(root, action)
+def market_flags(root, mode):
+    if mode == "binance":
+        return ["--market", mode]
+    require(mode == "testnet" and root != (PROJECT / ".local/services").resolve(),
+            "测试网必须设置 LPMM_DEV_ROOT 指向独立新目录")
+    grant = Path(os.environ.get("LPMM_TESTNET_FILE", ""))
+    require(grant.is_absolute() and grant.is_file(), "请通过 LPMM_TESTNET_FILE 指定测试网授权文件绝对路径")
+    return ["--market", mode, "--testnet-file", grant]
+
+
+def maintenance(root, action, merchant=None, *, flags=()):
+    args = go_command(root, action) + list(flags)
     if merchant is not None:
         args += ["--merchant", merchant]
     subprocess.run(args, cwd=root, env=environment(root), check=True, stdin=subprocess.DEVNULL)
@@ -174,10 +184,12 @@ def web_command(root, site):
 
 
 @contextmanager
-def service(root, role, *, database_file=None):
+def service(root, role, *, database_file=None, flags=()):
     with lock(root, role):
         web = role.startswith("web-")
         args, env = web_command(root, role[4:]) if web else (go_command(root, role), environment(root))
+        if role == "worker":
+            args.extend(flags)
         if database_file is not None:
             require(role == "worker", "仅用于验证独立任务进程")
             args.extend(("--database-file", database_file))
@@ -185,7 +197,7 @@ def service(root, role, *, database_file=None):
                                 stdout=subprocess.PIPE if role == "worker" else subprocess.DEVNULL, start_new_session=True)
         try:
             if role == "worker":
-                require(select.select([proc.stdout], [], [], 20)[0] and
+                require(select.select([proc.stdout], [], [], 60 if flags else 20)[0] and
                         proc.stdout.readline(128) == b"LPMM_WORKER_READY\n" and proc.poll() is None,
                         "后台任务未就绪，检查主库和单实例锁")
             else:
@@ -264,9 +276,9 @@ def running(root):
     return True
 
 
-def start(root, roles):
+def start(root, roles, *, flags=()):
     with ExitStack() as stack:
-        procs = {name: stack.enter_context(service(root, name)) for name in roles}
+        procs = {name: stack.enter_context(service(root, name, flags=flags)) for name in roles}
         for site, (port, _, _) in SITES.items():
             if "web-" + site in roles:
                 print(f"https://{site}.localhost:{port}/app", flush=True)
@@ -280,6 +292,7 @@ def execute(root, command, argument=None):
     if command == "browser":
         open_default(root, argument)
     elif command == "dev" and running(root):
+        require(not argument, "切换行情前请先停止原服务，当前模式没有更改")
         return
     elif command == "onboard":
         merchant = argument
@@ -298,6 +311,7 @@ def execute(root, command, argument=None):
             backend(root)
         start(root, [command])
     else:
+        flags = market_flags(root, argument) if command == "dev" and argument else ()
         with lock(root, "maintenance"):
             if command == "dev":
                 build_web()
@@ -307,9 +321,10 @@ def execute(root, command, argument=None):
                     tls(root)
                     maintenance(root, "migrate")
                 if command in ("seed", "dev"):
-                    maintenance(root, "seed")
+                    maintenance(root, "seed", flags=flags if argument == "testnet" else ())
                 if command == "dev":
-                    start(root, ROLES)
+                    print("行情模式", argument or "local", flush=True)
+                    start(root, ROLES, flags=flags)
 
 
 def main():
@@ -320,6 +335,9 @@ def main():
     if args.command == "browser":
         if args.argument is not None and args.argument not in SITES:
             parser.error("browser 后可指定 platform 或 ops")
+    elif args.command == "dev":
+        if args.argument not in (None, "binance", "testnet"):
+            parser.error("dev 仅支持 binance 公开行情或 testnet 独立测试网")
     elif (args.command == "onboard") != (args.argument is not None):
         parser.error("仅 onboard 需要一个商户代号，例如 test-alpha")
     os.umask(0o077)
