@@ -91,7 +91,7 @@ func (s *krakenServer) serve(x *localExchange, w http.ResponseWriter, r *http.Re
 	}
 	switch r.URL.Path {
 	case "/0/private/BalanceEx":
-		balances, err := x.sim.Balances(ctx)
+		balances, err := x.charged(ctx)
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
@@ -150,7 +150,7 @@ func (s *krakenServer) serve(x *localExchange, w http.ResponseWriter, r *http.Re
 		}
 		status := map[venue.State]string{venue.Filled: "closed", venue.Partial: "open", venue.Canceled: "canceled", venue.Accepted: "open"}
 		entry := map[string]any{"status": status[e.State], "cl_ord_id": client, "opentm": krakenEpoch(e.At.Add(-time.Second)), "vol": e.Order.Quantity.String(), "vol_exec": e.Filled.String(),
-			"cost": total.String(), "fee": "0", "oflags": "fciq", "trades": ids,
+			"cost": total.String(), "fee": x.quoteFee.String(), "oflags": "fciq", "trades": ids,
 			"descr": map[string]any{"pair": symbol, "type": strings.ToLower(string(e.Order.Side)), "ordertype": "limit", "price": e.Order.Limit.String(), "leverage": "none"}}
 		if !live {
 			entry["closetm"] = krakenEpoch(e.At)
@@ -177,7 +177,7 @@ func (s *krakenServer) serve(x *localExchange, w http.ResponseWriter, r *http.Re
 			}
 			cost, _ := f.Quantity.Mul(f.Price)
 			out[id] = map[string]any{"ordertxid": remoteKrakenOrder, "pair": symbol, "type": strings.ToLower(string(s.cuts[x].Order.Side)),
-				"ordertype": "limit", "time": krakenEpoch(f.At), "vol": f.Quantity.String(), "price": f.Price.String(), "cost": cost.String(), "fee": "0", "margin": "0", "trade_id": exchangeOrderID + int64(i)}
+				"ordertype": "limit", "time": krakenEpoch(f.At), "vol": f.Quantity.String(), "price": f.Price.String(), "cost": cost.String(), "fee": x.commission(i).String(), "margin": "0", "trade_id": exchangeOrderID + int64(i)}
 		}
 		result(out)
 	case "/0/private/CancelOrder":

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,35 @@ type localExchange struct {
 	mu       sync.Mutex
 	observed venue.Order
 	nonces   map[string]bool
+	quoteFee amount.Decimal
+}
+
+// The deterministic matcher has zero fees. A wire fixture may impose a
+// fixed commission on the first fill, reflected in its independent wallet.
+func (x *localExchange) charged(ctx context.Context) ([]venue.Balance, error) {
+	balances, err := x.sim.Balances(ctx)
+	if err != nil || x.quoteFee.Sign() == 0 {
+		return balances, err
+	}
+	_, quote, _ := strings.Cut(x.key.Pair, "/")
+	for _, e := range x.sim.Trace() {
+		if e.Kind != "FILL" || e.Key != x.key {
+			continue
+		}
+		for i, b := range balances {
+			if b.Asset == quote {
+				balances[i].Available, err = b.Available.Sub(x.quoteFee)
+			}
+		}
+		break
+	}
+	return balances, err
+}
+func (x *localExchange) commission(i int) amount.Decimal {
+	if i == 0 {
+		return x.quoteFee
+	}
+	return amount.Decimal{}
 }
 
 func (x *localExchange) original(_ context.Context, k venue.Key) (venue.Order, error) {

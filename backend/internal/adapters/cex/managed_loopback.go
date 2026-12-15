@@ -26,3 +26,26 @@ func NewManagedLoopback(origin, batch, alias string, rules spot.Rules, now func(
 	c.account = account
 	return c, nil
 }
+
+// The registry binds each managed account to one provider and one inventory.
+// The synthetic signer reads the normalized alias before the first request.
+func NewManagedBitstamp(cfg ReplayAccount) (*Bitstamp, error) {
+	c, err := NewBitstampLoopback(cfg)
+	account := "loopback:" + cfg.Batch + ":" + cfg.Alias
+	if err != nil || !catalog.ValidSubject(account) {
+		return nil, venue.ErrInvalid
+	}
+	c.account = account
+	return c, nil
+}
+
+// Preserve the per-account nonce sequence when replacing a managed worker.
+func NewManagedKraken(cfg ReplayAccount, seq *KrakenSequence) (*Kraken, error) {
+	c, err := NewKrakenLoopback(cfg, seq)
+	account := "loopback:" + cfg.Batch + ":" + cfg.Alias
+	if err != nil || !catalog.ValidSubject(account) {
+		return nil, venue.ErrInvalid
+	}
+	c.account = account
+	return c, nil
+}
