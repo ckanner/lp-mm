@@ -28,6 +28,7 @@ var (
 // Runtime describes one process. No implicit database address, sample account
 // or credential fallback is available to a service that cannot reach its DB.
 type Runtime struct {
+	Market, TestnetFile                  string
 	Root, Action, DatabaseFile, Merchant string
 	PlatformAddr, OpsAddr                string
 	PlatformOrigin, OpsOrigin            string
@@ -35,6 +36,8 @@ type Runtime struct {
 }
 
 type persistentConfig struct {
+	Market                                           string
+	Sandbox                                          testnetVenue
 	Pin                                              pinGeneration
 	Action, Root, Merchant                           string
 	AuthKey, BankKey                                 []byte
@@ -97,7 +100,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return deps.serve(ctx, run, cluster)
 	}
 	if r.Action == "serve" || r.Action == "worker" {
-		return singleton(ctx, cluster.control, start)
+		return reconnectMarket(ctx, time.Second, func() error { return singleton(ctx, cluster.control, start) })
 	}
 	return start(ctx, nil)
 }
@@ -107,6 +110,22 @@ func (r Runtime) admin() bool {
 }
 
 func (r Runtime) valid(env []string) bool {
+	switch r.Market {
+	case "":
+		if r.TestnetFile != "" {
+			return false
+		}
+	case "binance":
+		if r.Action != "worker" || r.TestnetFile != "" {
+			return false
+		}
+	case "testnet":
+		if (r.Action != "worker" && r.Action != "seed") || !filepath.IsAbs(r.TestnetFile) {
+			return false
+		}
+	default:
+		return false
+	}
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(strings.ToUpper(key), "PG") {

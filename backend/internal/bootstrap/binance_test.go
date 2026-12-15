@@ -1,0 +1,167 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+)
+
+func TestLiveMarketConfig(t *testing.T) {
+	ctx := t.Context()
+	r := runtimeFixture(t)
+	d := &runtimeTrial{}
+	run := func() error { return r.start(ctx, d.dependencies(), nil) }
+	checkLocal(t, run())
+	r.Market = "binance"
+	if r.valid(nil) {
+		t.Fatal("binance migration")
+	}
+	r.Action = "worker"
+	if !r.valid(nil) {
+		t.Fatal("public depth worker")
+	}
+	r.Market = "production"
+	if r.valid(nil) {
+		t.Fatal("invalid origin")
+	}
+	path := filepath.Join(r.Root, "testnet.json")
+	r.TestnetFile = path
+	r.Market = ""
+	if r.valid(nil) {
+		t.Fatal("credential fallback")
+	}
+	r.Market = "testnet"
+	r.Action = "platform"
+	if r.valid(nil) {
+		t.Fatal("platform must not read testnet grant")
+	}
+	r.Action = "seed"
+	if run() == nil {
+		t.Fatal("missing authorization")
+	}
+	write := func(batch string) {
+		data := `{"environment":"BINANCE_SPOT_TESTNET","apiKey":"` + strings.Repeat("X", 40) + `","apiSecret":"` + strings.Repeat("Y", 40) + `","batch":"` + batch + `","uid":1,"maxUSDT":"20","expiresAt":"2030-01-01T00:00:00Z"}`
+		checkLocal(t, os.WriteFile(path, []byte(data), 0600))
+	}
+	write("a")
+	checkLocal(t, run())
+	r.Action = "worker"
+	checkLocal(t, run())
+	write("b")
+	if run() == nil {
+		t.Fatal("accepted a testnet reset on stale database")
+	}
+	r.Market, r.TestnetFile = "", ""
+	if run() == nil {
+		t.Fatal("simulated feed on testnet")
+	}
+	ephemeralCert(t, r.Root)
+	r.Action = "platform"
+	checkLocal(t, run())
+	r.Action = "serve"
+	if run() == nil {
+		t.Fatal("combined worker on testnet")
+	}
+}
+
+func TestDepthReconnect(t *testing.T) {
+	calls := 0
+	token := func() error {
+		calls++
+		if calls < 3 {
+			return errDepthDisconnected
+		}
+		return errLeader
+	}
+	if err := reconnectMarket(t.Context(), time.Nanosecond, token); err != errLeader || calls != 3 {
+		t.Fatal(calls, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := reconnectMarket(ctx, time.Hour, func() error { return errDepthDisconnected }); err != context.Canceled {
+		t.Fatal(err)
+	}
+}
+
+func TestLiveWorker(t *testing.T) {
+	for _, stage := range []string{"no frame", "write failed", "published", "sandbox"} {
+		trace := &seedTrace{t: t}
+		db := &persistentDB{revision: 19, btc: "1", usdt: "5000"}
+		r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}, mode: "binance"}
+		r.trading = postgres.New(db)
+		if stage == "write failed" {
+			trace.failAt = 2
+		}
+		if stage == "sandbox" {
+			r.trading = postgres.New(&fakeDatabase{start: errStep})
+			r.mode = "testnet"
+			r.sandbox = newFixture()
+			if !errors.Is(r.inventoryTask(hedge.NewGate(issuer, worker, r.writer))(t.Context(), time.Now()), errStep) {
+				t.Fatal("testnet used synthetic inventory")
+			}
+		}
+		r.pin = func(_ context.Context, id int64) error {
+			if id != 42 {
+				t.Fatal(id)
+			}
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		ready := false
+		read := func(ctx context.Context, mode string, id uint64, send func(venue.Book) error) error {
+			if mode != "binance" || id != 42 {
+				return errConfig
+			}
+			if stage == "no frame" {
+				return venue.ErrUnavailable
+			}
+			for seq := uint64(90); seq < 92; seq++ {
+				if err := send(venue.Book{Version: seq, At: time.Now().UTC(), Bids: []venue.Level{{Price: fixed("88"), Quantity: fixed("1")}}, Asks: []venue.Level{{Price: fixed("99"), Quantity: fixed("2")}}}); err != nil {
+					return err
+				}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		err := r.runFeed(ctx, func(context.Context) error { ready = true; return errConfig }, read)
+		cancel()
+		switch stage {
+		case "no frame":
+			if !errors.Is(err, errDepthDisconnected) || ready {
+				t.Fatal(err)
+			}
+		case "write failed", "sandbox":
+			if !errors.Is(err, errStep) || ready {
+				t.Fatal(err)
+			}
+		default:
+			if !errors.Is(err, errConfig) || !ready || len(trace.books) != 2 || trace.books[1].Origin != "binance" || trace.books[1].Version != 91 || trace.books[1].Asks[0].Price.String() != "99" {
+				t.Fatal(err, trace.books)
+			}
+		}
+	}
+}
+
+func TestTestnetBookAuthorization(t *testing.T) {
+	trace := &seedTrace{t: t}
+	r := persistentService{localSites: testSites(t, trace), mode: "testnet", sandbox: newFixture()}
+	read := func(c context.Context, _ string, _ uint64, send func(venue.Book) error) error {
+		if err := send(venue.Book{Version: 8}); err != nil {
+			return err
+		}
+		<-c.Done()
+		return c.Err()
+	}
+	err := r.streamBooks(t.Context(), 1, func(context.Context) error { return errConfig }, read)
+	if !errors.Is(err, errConfig) || len(trace.books) != 1 || trace.books[0].SandboxUntil <= time.Now().UnixMicro() {
+		t.Fatal(err, trace.books)
+	}
+}

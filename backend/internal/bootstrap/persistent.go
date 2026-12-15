@@ -33,6 +33,14 @@ func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*local
 		return nil, err
 	}
 	x.writer = cfg.Writer
+	if cfg.Market == "testnet" {
+		s := &x.approval.Sources[0]
+		s.FeeBasis, s.FeeRate, s.TTLMS = "RECEIVED", testnetFee, "5000"
+		schedule := s.Schedules[s.Schedule]
+		schedule.TTL = 5 * time.Second
+		s.Schedules[s.Schedule] = schedule
+		x.approval.Marks[0].Ceiling = "200000"
+	}
 	x.approval.UntilUS = cfg.SeedTime.AddDate(10, 0, 0).UnixMicro()
 	x.approval.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")] = []string{"100000", "150000", "200000"}
 	return x, nil
@@ -58,6 +66,11 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 	if err != nil {
 		return err
 	}
+	if cfg.Market == "testnet" {
+		if err = x.testnetOpening(ctx, cfg.Sandbox); err != nil {
+			return err
+		}
+	}
 	if err = x.enroll(cfg.Root, persistentProfiles()); err != nil {
 		return err
 	}
@@ -81,10 +94,12 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 	if err := x.preloadStatements(ctx, f, at); err != nil {
 		return err
 	}
-	return observeLocal(ctx, f, balances(), at, 0)
+	return observeLocal(ctx, f, x.opening, at, 0)
 }
 
 type persistentService struct {
+	mode    string
+	sandbox testnetVenue
 	*localSites
 	db      localCluster
 	output  io.Writer
@@ -102,11 +117,12 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
-	}, db: db, output: os.Stdout, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy}}
+	}, sandbox: cfg.Sandbox, db: db, output: os.Stdout, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy}}
 	return r.start(ctx, cfg, net.Listen)
 }
 
 func (r persistentService) start(ctx context.Context, cfg persistentConfig, listen func(string, string) (net.Listener, error)) error {
+	r.mode = cfg.Market
 	r.pin = cfg.Pin
 	if cfg.Action == "worker" {
 		return r.worker(ctx, func(ctx context.Context) error {
@@ -169,9 +185,10 @@ func (r persistentService) trade(ctx context.Context, req id.Request, rules id.R
 
 const persistentMarket = `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us
  FROM (` + postgres.LeasedMarketHeads + `) h JOIN hedge_inventory i ON i.venue=h.venue
- WHERE h.venue=$1 AND h.pair=$2
- AND i.entity_id=$3 AND i.venue_account='demo' AND i.ledger_key='inventory'
- AND i.asset='USDT' AND NOT i.refresh_required`
+ WHERE h.venue=$1 AND h.pair=$2 AND i.asset=$3
+ AND i.entity_id=$4 AND i.venue_account='demo' AND i.ledger_key='inventory'
+ AND NOT i.refresh_required
+ AND ` + postgres.TestnetTradeAllowed
 
 func (r persistentService) marketInputs(ctx context.Context) func(string) desk.Inputs {
 	return func(entity string) desk.Inputs {
@@ -181,7 +198,7 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		var generation, observed, expires int64
 		var inventory string
 		err := pgx.BeginTxFunc(ctx, r.db.ops, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, persistentMarket, feed().Venue, symbol, entity).Scan(&generation, &inventory, &observed, &expires)
+			return tx.QueryRow(ctx, persistentMarket, feed().Venue, symbol, "USDT", entity).Scan(&generation, &inventory, &observed, &expires)
 		})
 		if err != nil {
 			return desk.Inputs{}

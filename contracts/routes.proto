@@ -17,6 +17,7 @@ service Platform {
   rpc OrderByID(OrderDetail) returns (OrderReceipt) { option (api.get) = "/v1/orders/:orderId"; }
   // Download as a CSV projection of the authorized receipt.
   rpc Confirmation(OrderDetail) returns (OrderReceipt) { option (api.get) = "/v1/orders/:orderId/confirmation"; }
+  rpc ReadDepth(Empty) returns (MarketDepth) { option (api.get) = "/v1/trader/depth"; }
   rpc ReadLadder(LadderRequest) returns (Ladder) { option (api.get) = "/v1/trader/ladder"; }
   rpc OverridePrice(ManualQuote) returns (Quote) { option (api.post) = "/v1/trader/quotes/manual"; }
   rpc ReadPositions(Empty) returns (RiskSnapshot) { option (api.get) = "/v1/trader/positions"; }

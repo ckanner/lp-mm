@@ -67,7 +67,9 @@ async function start(
       throw new Error("会话路径仅允许身份管理器调用");
     if (view === "readonly" && options.body !== undefined) throw new Error("当前账户只读");
     if (area === "platform") {
-      const globalControl = /^\/trader\/(?:control|positions|halt|resume)(?:\/|$)/.test(path);
+      const globalControl =
+        path === "/trader/depth" ||
+        /^\/trader\/(?:control|positions|halt|resume)(?:\/|$)/.test(path);
       if (path.startsWith("/trader/") && view !== "dealer")
         throw new Error("当前账户没有交易员权限");
       if (!globalControl && !options.account) throw new Error("需明确选择交易账户");

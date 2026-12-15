@@ -10,9 +10,11 @@ import (
 // LeasedMarketHeads is shared by the persistent simulator's initial snapshot
 // and its final transaction check. The same backend must still own both the
 // singleton lock and the pin for this exact generation, in this database.
-const LeasedMarketHeads = `SELECT h.venue, h.pair, h.generation
- FROM market_heads h
+const LeasedMarketHeads = `SELECT h.venue, h.pair, h.generation, coalesce(b.levels->>'Origin','local') AS origin,
+ coalesce((b.levels->>'SandboxUntil')::bigint,0) AS sandbox_until
+ FROM market_heads h JOIN market_books b USING(venue,pair,generation,sequence_no)
  WHERE h.active AND h.sequence_no>0
+ AND (NOT (b.levels ? 'Origin') OR h.captured_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint-5000000)
  AND EXISTS (
   SELECT 1 FROM pg_catalog.pg_locks p JOIN pg_catalog.pg_locks leader
     ON leader.pid=p.pid AND leader.database=p.database
@@ -22,7 +24,16 @@ const LeasedMarketHeads = `SELECT h.venue, h.pair, h.generation
    AND leader.locktype='advisory' AND leader.mode='ExclusiveLock' AND leader.granted
    AND leader.objsubid=1 AND leader.classid=0 AND leader.objid=7101072)`
 
+// Trade admission and the final lease check both re-read unresolved orders
+// and the virtual account authorization. Raw depth never grants permission.
+const TestnetTradeAllowed = `(h.origin<>'testnet' OR (
+ h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint
+ AND NOT EXISTS(SELECT FROM hedge_recovery_queue q WHERE q.entity_id=$4 AND NOT q.closed)
+ AND NOT EXISTS(SELECT FROM hedge_withdrawals w WHERE w.entity_id=$4)
+ AND NOT EXISTS(SELECT FROM venue_orders o WHERE o.entity_id=$4 AND o.state IN ('CANCELED','REJECTED'))))`
+
 type marketLease struct {
+	entity     string
 	source     market.Source
 	generation int64
 }
@@ -33,10 +44,10 @@ type marketLease struct {
 func (f *Facts) checkMarketLease(ctx context.Context) error {
 	const check = `-- name: CheckMarketLease :one
  SELECT EXISTS (SELECT 1 FROM (` + LeasedMarketHeads + `) h
- WHERE h.venue=$1 AND h.pair=$2 AND h.generation=$3)`
+ WHERE h.venue=$1 AND h.pair=$2 AND h.generation=$3 AND ($4::text='' OR ` + TestnetTradeAllowed + `))`
 	lease := f.lease
 	var alive bool
-	if err := f.tx.QueryRow(ctx, check, lease.source.Venue, lease.source.Pair, lease.generation).Scan(&alive); err != nil {
+	if err := f.tx.QueryRow(ctx, check, lease.source.Venue, lease.source.Pair, lease.generation, lease.entity).Scan(&alive); err != nil {
 		return err
 	}
 	if !alive {

@@ -76,7 +76,11 @@ func (s *Store) CloseFeed(ctx context.Context, key market.Source, id int64) erro
 }
 
 type priceLevel struct{ Price, Quantity string }
-type storedLevels struct{ Bids, Asks []priceLevel }
+type storedLevels struct {
+	SandboxUntil int64  `json:",omitempty"`
+	Origin       string `json:",omitempty"`
+	Bids, Asks   []priceLevel
+}
 
 func asLevels(rows []market.Level) []priceLevel {
 	levels := make([]priceLevel, len(rows))
@@ -116,7 +120,7 @@ func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) error {
 	if err = b.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime)); err != nil {
 		return err
 	}
-	data, _ := json.Marshal(storedLevels{Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
+	data, _ := json.Marshal(storedLevels{Origin: b.Origin, SandboxUntil: b.SandboxUntil, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
 	return f.q.WriteMarketBook(ctx, db.WriteMarketBookParams{Venue: b.Venue, Pair: b.Pair, Generation: b.Session, SequenceNo: b.Version, Levels: data})
 }
 
@@ -161,7 +165,13 @@ func decodeMarketBook(k market.Source, r db.ReadMarketBookRow) (market.Snapshot,
 	if e1 != nil || e2 != nil {
 		return market.Snapshot{}, market.ErrInvalid
 	}
-	book := market.Snapshot{Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
+	if levels.Origin != "" {
+		if levels.Origin != "binance" && levels.Origin != "testnet" {
+			return market.Snapshot{}, market.ErrInvalid
+		}
+		p.TTL = min(p.TTL, 5*time.Second)
+	}
+	book := market.Snapshot{Origin: levels.Origin, SandboxUntil: levels.SandboxUntil, Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
 	book.ValidUntil = p.Deadline(book.At)
 	return book, book.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime))
 }

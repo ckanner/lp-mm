@@ -43,6 +43,7 @@ func (a Trading) Bind(h *server.Hertz) error {
 	h.GET(routes.ListOrdersPath, a.visit(desk.History))
 	h.GET(routes.OrderByIDPath, a.visit(desk.Order))
 	h.GET(routes.ConfirmationPath, a.visit(desk.Confirmation))
+	h.GET(routes.ReadDepthPath, a.visit(desk.Depth))
 	h.GET(routes.ReadLadderPath, a.visit(desk.LadderView))
 	h.POST(routes.OverridePricePath, a.visit(desk.Override))
 	h.GET(routes.ReadPositionsPath, a.visit(desk.Positions))

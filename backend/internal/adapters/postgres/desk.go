@@ -76,6 +76,11 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 	var out desk.Output
 	var scope orders.Scope
 	err = store.WithAccess(ctx, req, rules, ticket, access, func(f *Facts, g Grant) error {
+		if in.Task == desk.Depth {
+			var e error
+			out, e = f.depth(ctx, d.LeasedFeed)
+			return e
+		}
 		var x desk.Inputs
 		var lease *marketLease
 		switch in.Task {
@@ -84,7 +89,7 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 				x = d.Snapshot(g.Organization)
 			}
 			if d.LeasedFeed != nil {
-				lease = &marketLease{source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed]}
+				lease = &marketLease{entity: g.Organization, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed]}
 			}
 		}
 		scope = x.Scope(g.Session, g.Target)
@@ -193,4 +198,26 @@ func (f *Facts) deskControl(ctx context.Context, g Grant, i desk.Input) (hedge.P
 		out.Acks = append(out.Acks, hedge.NodeAck{ID: node, At: time.UnixMicro(x.Times[index]).UTC()})
 	}
 	return out, nil
+}
+
+func (f *Facts) depth(ctx context.Context, source *market.Source) (desk.Output, error) {
+	if source == nil {
+		return desk.Output{}, orders.ErrUnavailable
+	}
+	const current = `-- name: CurrentDealerBook :one
+    SELECT generation FROM (` + LeasedMarketHeads + `) h WHERE h.venue=$1 AND h.pair=$2`
+	var gen int64
+	if err := f.tx.QueryRow(ctx, current, source.Venue, source.Pair).Scan(&gen); err != nil {
+		return desk.Output{}, orders.ErrUnavailable
+	}
+	b, err := f.loadBook(ctx, *source, gen)
+	if err != nil {
+		return desk.Output{}, orders.ErrUnavailable
+	}
+	us, err := f.ClockUS(ctx)
+	if err != nil || us >= b.ValidUntil.UnixMicro() {
+		return desk.Output{}, orders.ErrUnavailable
+	}
+	f.lease = &marketLease{source: *source, generation: gen}
+	return desk.Output{Depth: b, ServerTime: time.UnixMicro(us).UTC()}, nil
 }

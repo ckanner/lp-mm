@@ -86,7 +86,7 @@ type Gate struct {
 // customer price and the original leg rates are never replaced.
 func (g Gate) covered(l legs.Leg) bool {
 	for _, b := range g.Books {
-		if b.Source != l.Source.Source || !g.At.Before(b.ValidUntil) {
+		if b.Source != l.Source.Source || b.Origin != l.Source.Origin || !g.At.Before(b.ValidUntil) {
 			continue
 		}
 		levels := b.Bids

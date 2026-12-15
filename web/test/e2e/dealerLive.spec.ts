@@ -1,6 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { halt, ladder, risk, running, stamp } from "../dealerSample";
+import { depth } from "../marketSample";
 import { widths } from "./opsJourney";
 
 const origin = "http://127.0.0.1:4175";
@@ -58,6 +59,10 @@ for (const width of widths) {
       const path = url.pathname;
       if (path !== "/v1/session" && headers["x-csrf-token"] !== token) errors.push("CSRF 缺失");
       if (path === "/v1/session" && !isPost) return route.fulfill({ json: profile });
+      if (path === "/v1/trader/depth" && req.method() === "GET") {
+        if (headers["x-account-id"] || url.search) errors.push("场所行情混入主体或查询条件");
+        return route.fulfill({ json: depth() });
+      }
       if (
         ["/v1/trader/halt", "/v1/trader/control", "/v1/trader/positions"].some(
           (item) => path === item || path.startsWith(`${item}/`),
@@ -172,6 +177,14 @@ for (const width of widths) {
     };
     await page.goto(`${origin}/app?sample=operator`);
     await button(/卖 1，填入买入/).press("Enter");
+    const toggle = button("BTC/USDT 订单簿");
+    await toggle.press("Enter");
+    await expect(page.getByRole("table", { name: "买盘" })).toContainText("69,999.99");
+    await expect(page.getByRole("table", { name: "卖盘" })).toContainText("70,001.01");
+    await expect(page.getByText("币安公开行情")).toBeVisible();
+    await picture("depth");
+    await toggle.press("Enter");
+    await expect(page.getByRole("table", { name: "买盘" })).toHaveCount(0);
     expect(orders).toBe(0);
     await button("生成客户报价").press("Enter");
     await button("手工改价").press("Enter");

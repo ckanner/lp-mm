@@ -287,3 +287,17 @@ func TestExpiredBeforeConsume(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBinanceReadOnlyDepth(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, mode := range []string{"testnet", "binance", "mainnet", "http://localhost"} {
+		err := BinanceDepth(ctx, mode, 1, func(venue.Book) error { t.Fatal("canceled subscription"); return nil })
+		if (mode == "binance" || mode == "testnet") != errors.Is(err, venue.ErrUnavailable) {
+			t.Fatal(mode, err)
+		}
+	}
+	if _, err := decodeBook([]byte(strings.ReplaceAll(frame, "@100ms", "")), "BTC/USDT", "btcusdt@depth5", 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}

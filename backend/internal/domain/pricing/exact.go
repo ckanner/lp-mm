@@ -62,7 +62,7 @@ func consume(levels []market.Level, need *big.Rat, byQuote bool) (*big.Rat, bool
 }
 
 func ref(b *market.Snapshot, rate *big.Rat) Reference {
-	return Reference{Source: b.Source, Session: b.Session, Version: b.Version, PolicyRevision: b.PolicyRevision,
+	return Reference{Origin: b.Origin, Source: b.Source, Session: b.Session, Version: b.Version, PolicyRevision: b.PolicyRevision,
 		At: b.At, ValidUntil: b.ValidUntil, Rate: Ratio(rate.RatString())}
 }
 

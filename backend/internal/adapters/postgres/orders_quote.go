@@ -195,6 +195,15 @@ func (t lockedTerms) matches(g orderGate) error {
 	if !g.At.Before(t.ExpiresAt) {
 		return orders.ErrExpired
 	}
+	// The local environment may switch between a simulator and the
+	// read-only public book without changing its internal route alias.
+	for _, level := range t.Levels {
+		for _, book := range g.Books {
+			if book.Source == level.Spot.Source && book.Origin != level.Spot.Origin {
+				return orders.ErrUnavailable
+			}
+		}
+	}
 	if t.board != g.boardRevision || t.product != g.Plan.Revision || t.fiat != g.Plan.FiatRevision || t.policy != g.rules.Revision {
 		return orders.ErrUnavailable
 	}

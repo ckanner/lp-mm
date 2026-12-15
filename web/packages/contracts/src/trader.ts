@@ -11,6 +11,7 @@ import {
   HaltCommandSchema,
   LadderSchema,
   ManualQuoteSchema,
+  MarketDepthSchema,
   RiskSnapshotSchema,
 } from "../gen/trading_pb";
 import { type Pair, validID } from "./session";
@@ -72,6 +73,35 @@ function distinct(ids: readonly string[]) {
 function asset(text: string) {
   requireWire(/^[A-Z][A-Z0-9]{1,11}$/.test(text));
   return text;
+}
+// Raw venue sizes are per price level, never cumulative customer limits.
+export function decodeMarketDepth(body: string) {
+  const raw = strictMessage(MarketDepthSchema, body);
+  const { pair, observedAt, serverTime, expiresAt } = raw;
+  requireWire(pair === "BTC/USDT");
+  const source = member(raw.source, ["local", "binance", "testnet"]);
+  requireWire(time(observedAt) <= time(serverTime) && serverTime < time(expiresAt));
+  requireWire(
+    Date.parse(expiresAt) - Date.parse(observedAt) <= (source === "local" ? 60000 : 5000),
+  );
+  function levels(rows: typeof raw.bids, buy: boolean) {
+    requireWire(rows.length > 0 && rows.length <= 5);
+    let previous = 0n;
+    let best = 0n;
+    const items = rows.map(({ price, quantity }) => {
+      const rate = decimal(price);
+      requireWire(rate > 0n && decimal(quantity) > 0n);
+      if (previous) requireWire(buy ? rate < previous : rate > previous);
+      else best = rate;
+      previous = rate;
+      return { price, quantity };
+    });
+    return { items, best };
+  }
+  const bids = levels(raw.bids, true),
+    asks = levels(raw.asks, false);
+  requireWire(bids.best < asks.best);
+  return { pair, source, observedAt, serverTime, expiresAt, bids: bids.items, asks: asks.items };
 }
 export function decodeLadder(body: string, market: Pair) {
   const raw = strictMessage(LadderSchema, body);

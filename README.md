@@ -17,7 +17,9 @@ mise run dev:password customer
 mise run dev:otp customer
 ```
 
-登录时将 `customer` 换成对应角色，运营写入用 `operator`。密码和六位动态口令仅在私有交互终端查看，每 30 秒换码，同期不可复用。详见[本机证书和登录](deploy/README.md#本机证书和登录)。操作会写入持久库。关闭浏览器不会停服，Ctrl-C 停服后再执行 `mise run dev` 可继续查原单。用 `mise run db:onboard test-alpha` 开通另一个隔离测试商户。使用合成行情和测试资产，不会向交易所发单或转账。
+登录时将 `customer` 换成对应角色，运营写入用 `operator`。密码和六位动态口令仅在私有交互终端查看，每 30 秒换码，同期不可复用。详见[本机证书和登录](deploy/README.md#本机证书和登录)。操作会写入持久库。关闭浏览器不会停服，Ctrl-C 停服后再执行 `mise run dev` 可继续查原单。用 `mise run db:onboard test-alpha` 开通另一个隔离测试商户。默认使用合成行情和测试资产，不会向交易所发单或转账。
+
+**看币安实时盘口**　先停止原服务，将首条命令换成 `mise run dev:binance`。沿用本机数据库，无需交易所账户。用 `dealer` 登录平台，展开「BTC/USDT 订单簿」。客户按实时盘口询价，成交留在本机。独立测试网的启动、授权和复核见[三阶段操作说明](docs/delivery/T34-live.md)。
 
 [按页面成交、收付与核销](web/README.md#本地启动与实操) · [六个进程独立启动与分机部署](deploy/README.md) · [重启与分机验收](docs/delivery/T43-services.md) · [后台逐项对照](docs/delivery/BG15-T45.md) · [工程验收](docs/delivery/G1.md) · [甲方待确认资料](docs/01-甲方资料与确认清单.md)
 

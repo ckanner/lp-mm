@@ -73,6 +73,7 @@ type demoUser struct {
 	Secret   string `json:"totpSha256Base32"`
 }
 type localScenario struct {
+	opening    []postgres.Stock
 	peer       *materialPeer
 	client     postgres.ClientAccounts
 	auth       *password.Vault
@@ -115,7 +116,7 @@ func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Comman
 	if err != nil {
 		return nil, err
 	}
-	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at)}
+	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at), opening: balances()}
 	return x, x.prepare(append(localDirectory(), extra...))
 }
 
@@ -189,11 +190,11 @@ func (x *localScenario) snapshot(session int64) desk.Inputs {
 	}
 }
 
-func initialHoldings(ctx context.Context, f localFacts) error {
+func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) error {
 	ledgers := [][4]string{
 		{"inventory", "VENUE", "alpha", "demo"}, {"desk", "TRADING", issuer, "main"}, {"expense", "FEE", issuer, "main"}, {"capital", "EQUITY", issuer, "main"},
 	}
-	for _, asset := range balances() {
+	for _, asset := range rows {
 		for _, row := range ledgers {
 			a := postgres.Account{Entity: issuer, Key: row[0], Category: row[1], Owner: row[2], Subaccount: row[3], Currency: asset.Asset}
 			if _, err := f.OpenAccount(ctx, a); err != nil {
@@ -279,7 +280,7 @@ func (x *localScenario) seed(ctx context.Context, f localFacts) error {
 	if err := x.putIdentities(ctx, f); err != nil {
 		return err
 	}
-	if err := initialHoldings(ctx, f); err != nil {
+	if err := initialHoldings(ctx, f, x.opening); err != nil {
 		return err
 	}
 	actor := ops.Operator{Entity: issuer, Actor: enrollment, Role: "operator", Revision: 1, AllParties: true, AllAccounts: true, Grants: []string{"REGISTRY_READ", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE"}}

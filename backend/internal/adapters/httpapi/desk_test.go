@@ -8,6 +8,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/operations"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/cloudwego/hertz/pkg/app"
 	"strings"
@@ -78,6 +79,14 @@ func TestTradingListener(t *testing.T) {
 		}
 		return text
 	}
+	o.Depth = market.Snapshot{Pair: "BTC/USDT", Bids: []market.Level{{}}, Asks: []market.Level{{}}, At: now, ValidUntil: now.Add(time.Second)}
+	request(200, "", "trader/depth", "", "local")
+	o.Depth.Origin = "binance"
+	request(200, "", "trader/depth", "", "binance")
+	request(400, "ac", "trader/depth", "", "INVALID_REQUEST")
+	o.Depth.Origin = "testnet"
+	request(200, "", "trader/depth", "", "testnet")
+	request(400, "", "trader/depth?pair=BTCUSDT", "", "INVALID_REQUEST")
 	for _, tc := range []struct {
 		task                       desk.Task
 		target, path, body, needle string

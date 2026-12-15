@@ -50,11 +50,24 @@ test("只发送同源凭据并禁止重定向，写操作绑定 CSRF 与授权�
   api.mockResolvedValueOnce(response({}));
   await lease.access.request("/trader/positions");
   expect(api.mock.calls[4]?.[1]?.headers).not.toHaveProperty("X-Account-ID");
+  api.mockResolvedValueOnce(response({}));
+  await lease.access.request("/trader/depth");
+  expect(api.mock.calls[5]).toMatchObject([
+    "/v1/trader/depth",
+    { method: "GET", headers: { "X-CSRF-Token": user.csrf } },
+  ]);
+  expect(api.mock.calls[5]?.[1]?.headers).not.toHaveProperty("X-Account-ID");
   for (const target of [undefined, "", "AC-08"])
     await expect(
       lease.access.request("/quotes", target === undefined ? {} : { account: target }),
     ).rejects.toThrow();
-  expect(api).toHaveBeenCalledTimes(5);
+  expect(api).toHaveBeenCalledTimes(6);
+});
+test("客户不能读取场所订单簿", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(session()));
+  const { access } = await authenticate(auth());
+  await expect(access.request("/trader/depth")).rejects.toThrow("交易员权限");
+  expect(api).toHaveBeenCalledTimes(1);
 });
 test("禁止异常路径、无会话写入、越权交易员与只读操作，两个入口角色互斥", async () => {
   const api = vi
