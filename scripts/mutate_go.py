@@ -550,7 +550,7 @@ def deposit_opening():
     detect("internal/adapters/postgres", "client_opening.go", "if !out.Replay {", "if true {", "TestClientOpening")
 
 
-if __name__ == "__main__":
+def main():
     stable_settlement()
     client_ledger()
     obligation_review()
@@ -1236,9 +1236,9 @@ if __name__ == "__main__":
         ('internal/app/hedge', 'coalesce.go', 'return WakeBatch{}, ctx.Err()', 'return group, nil', 'TestCoalesceErrors'),
         ('internal/app/hedge', 'coalesce.go', 'return WakeBatch{}, err', 'return group, nil', 'TestCoalesceErrors'),
         ('internal/app/hedge', 'coalesce.go', 'if delay <= 0 || group.Count >= limit', 'if delay <= 0 || group.Count >= 1', 'TestCoalesceBound'),
-        ('internal/adapters/cex', 'managed_loopback.go', '!catalog.ValidSubject(account)', '!catalog.ValidSubject(account) && false', 'TestManagedLoopbackNamespace'),
+        ('internal/adapters/cex', 'managed_loopback.go', 'if !catalog.ValidSubject(account)', 'if !catalog.ValidSubject(account) && false', 'TestManagedLoopbackNamespace'),
         ('internal/adapters/cex', 'managed_loopback.go', '"loopback:" + batch + ":" + alias', '"loopback." + batch + ":" + alias', 'TestManagedLoopbackNamespace'),
-        ('internal/adapters/cex', 'managed_loopback.go', 'c.account = account', 'c.account += account', 'TestManagedLoopbackNamespace'),
+        ('internal/adapters/cex', 'managed_loopback.go', 'if !catalog.ValidSubject(account) {\n\t\treturn nil, venue.ErrInvalid\n\t}\n\tc.account = account', 'if !catalog.ValidSubject(account) {\n\t\treturn nil, venue.ErrInvalid\n\t}\n\tc.account += account', 'TestManagedLoopbackNamespace'),
         ('internal/adapters/cex', 'managed_loopback.go', 'return nil, err', 'return nil, venue.ErrConflict', 'TestManagedLoopbackNamespace'),
     ]:
         detect(*case)
@@ -1529,3 +1529,7 @@ if __name__ == "__main__":
         ('internal/bootstrap', 'local_sites.go', 'r.observe(issuer, "reconciliation", signal)', 'r.observe(issuer, "sweep", signal)', 'TestDemoMonitorRecovery'),
     ]:
         detect(*case)
+
+
+if __name__ == "__main__":
+    main()

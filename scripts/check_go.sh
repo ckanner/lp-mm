@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 export GOWORK=off GOFLAGS= GOPRIVATE=github.com/ckanner/lp-mm
 test "$(go env GOVERSION)" = go1.27.5
 golangci-lint version | grep -E 'version (v)?2\.16\.0([[:space:]]|$)'
+python3 -B tests/test_go_targets.py
 python3 -B scripts/sqlc_check.py
 (
   cd backend
