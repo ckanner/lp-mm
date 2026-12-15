@@ -13,7 +13,8 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-// Reject an unhealthy local clock rather than extending the signed window.
+// Only the outgoing signature uses the bounded midpoint correction. Local
+// leases, grant expiry, order deadlines and the signed window are unchanged.
 // Recovery reads verify account identity even when trading permissions,
 // instruments, fees or available balances have changed.
 func (t *testnetState) account(ctx context.Context) (trialAccount, error) {
@@ -25,11 +26,12 @@ func (t *testnetState) account(ctx context.Context) (trialAccount, error) {
 		return account, err
 	}
 	finish := t.now()
-	server := time.UnixMilli(clock.ServerTime)
-	if finish.Before(start) || finish.Sub(start) > time.Second || server.Before(finish.Add(-900*time.Millisecond)) ||
-		server.After(finish.Add(500*time.Millisecond)) {
+	elapsed := finish.Sub(start)
+	offset := time.UnixMilli(clock.ServerTime).Sub(start.Add(elapsed / 2))
+	if elapsed < 0 || elapsed > time.Second || offset.Abs() > signedWindow {
 		return account, venue.ErrUnavailable
 	}
+	t.signOffset = offset
 	if err := t.request(ctx, http.MethodGet, "/api/v3/account", url.Values{}, &account); err != nil {
 		return account, err
 	}
@@ -41,6 +43,44 @@ func (t *testnetState) account(ctx context.Context) (trialAccount, error) {
 }
 
 var testnetMaxRate, _ = amount.ParsePositive("0.001", amount.MaxScale)
+
+// Testnet's "None" setting still advertises both discount flags. Accept
+// only an explicit null asset and a fully specified zero schedule. The
+// order probe must independently confirm the same no-fee mode.
+func testnetZeroRates(d trialDiscount, rates ...string) bool {
+	if string(d.DiscountAsset) != "null" || d.EnabledForAccount == nil || !*d.EnabledForAccount ||
+		d.EnabledForSymbol == nil || !*d.EnabledForSymbol {
+		return false
+	}
+	for _, raw := range append(rates, d.Discount) {
+		rate, err := amount.Parse(raw, amount.MaxScale)
+		if err != nil || rate.Sign() != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (f trialCommission) testnetFree() bool {
+	for _, s := range []trialSchedule{f.StandardCommission, f.SpecialCommission, f.TaxCommission} {
+		if !testnetZeroRates(f.Discount, s.Maker, s.Taker, s.Buyer, s.Seller) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f trialCommission) testnetMatches(reply trialReply, side venue.Side) bool {
+	if !f.testnetFree() {
+		return f.matches(reply, side)
+	}
+	for _, r := range []trialRate{reply.StandardCommissionForOrder, reply.SpecialCommissionForOrder, reply.TaxCommissionForOrder} {
+		if !testnetZeroRates(reply.Discount, r.Maker, r.Taker) {
+			return false
+		}
+	}
+	return true
+}
 
 func (t *testnetState) snapshot(ctx context.Context) error {
 	t.observed = time.Time{}
@@ -78,7 +118,7 @@ func (t *testnetState) snapshot(ctx context.Context) error {
 	_, buy, okBuy := fees.schedule(venue.Buy)
 	_, sell, okSell := fees.schedule(venue.Sell)
 	_, discountOff := fees.Discount.disabledRate()
-	if fees.Symbol != testnetSymbol || !okBuy || !okSell || !discountOff || buy.Max(sell).Cmp(testnetMaxRate) > 0 {
+	if fees.Symbol != testnetSymbol || !okBuy || !okSell || (!discountOff && !fees.testnetFree()) || buy.Max(sell).Cmp(testnetMaxRate) > 0 {
 		return venue.ErrUnavailable
 	}
 	t.observed, t.fees, t.rules, t.funds = t.checked, fees, rules, [2]venue.Balance(funds)
@@ -134,7 +174,7 @@ func (s *SpotTestnet) Validate(ctx context.Context, o venue.Order) error {
 	if err := t.request(ctx, http.MethodPost, orderPath+"/test", args, &reply); err != nil {
 		return err
 	}
-	if !t.fees.matches(reply, o.Side) || !t.accepts(o, t.now()) {
+	if !t.fees.testnetMatches(reply, o.Side) || !t.accepts(o, t.now()) {
 		return venue.ErrConflict
 	}
 	t.approved, t.approvedAt = o, start

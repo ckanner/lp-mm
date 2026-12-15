@@ -50,6 +50,7 @@ type testnetState struct {
 	blockedUntil atomic.Int64
 
 	mu         sync.Mutex
+	signOffset time.Duration
 	checked    time.Time
 	observed   time.Time
 	rules      spot.Rules
@@ -118,7 +119,7 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 	}
 	signed := path != "/api/v3/exchangeInfo" && path != "/api/v3/time"
 	if signed {
-		args.Set("timestamp", strconv.FormatInt(at.UnixMilli(), 10))
+		args.Set("timestamp", strconv.FormatInt(at.Add(t.signOffset).UnixMilli(), 10))
 		args.Set("recvWindow", strconv.FormatInt(signedWindow.Milliseconds(), 10))
 	}
 	payload := args.Encode()
