@@ -199,7 +199,8 @@ func (t lockedTerms) matches(g orderGate) error {
 	// read-only public book without changing its internal route alias.
 	for _, level := range t.Levels {
 		for _, book := range g.Books {
-			if book.Source == level.Spot.Source && book.Origin != level.Spot.Origin {
+			if book.Source == level.Spot.Source && (book.Origin != level.Spot.Origin ||
+				book.Origin != "" && (book.Session != level.Spot.Session || level.Spot.Version < book.OriginSince || level.Spot.Version > book.Version)) {
 				return orders.ErrUnavailable
 			}
 		}

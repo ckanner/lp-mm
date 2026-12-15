@@ -162,13 +162,30 @@ func TestQuoteSourceSwitch(t *testing.T) {
 	if terms.matches(g) != orders.ErrUnavailable {
 		t.Fatal("old synthetic quote still executable")
 	}
-	terms.Levels[0].Spot.Origin = "binance"
+	terms.Levels[0].Spot = pricing.Reference{Source: b.Source, Origin: "binance", Session: b.Session, Version: b.Version}
+	g.Books[0].Session++
+	if terms.matches(g) != orders.ErrUnavailable {
+		t.Fatal("old quote survived reconnect")
+	}
+	g.Books[0].Session--
+	g.Books[0].Version += 2
+	g.Books[0].OriginSince = b.Version + 2
+	if terms.matches(g) != orders.ErrUnavailable {
+		t.Fatal("old quote survived A-B-A")
+	}
+	g.Books[0].OriginSince = b.Version
 	if err := terms.matches(g); err != nil {
 		t.Fatal(err)
 	}
-	g.Books[0].Origin = ""
-	if terms.matches(g) != orders.ErrUnavailable {
-		t.Fatal("public quote crossed into simulator")
+	for _, next := range []string{"bitstamp", "kraken", ""} {
+		g.Books[0].Origin = next
+		if terms.matches(g) != orders.ErrUnavailable {
+			t.Fatal("old quote survived source change", next)
+		}
+		terms.Levels[0].Spot.Origin = next
+		if err := terms.matches(g); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

@@ -36,6 +36,7 @@ type fakeTx struct {
 	beginErr, commitErr, rollbackErr error
 	begin, commit, rollback          int
 	steps                            []step
+	lastWrite                        []any
 }
 type step struct {
 	name string
@@ -84,6 +85,7 @@ func (tx *fakeTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 }
 func (tx *fakeTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	s := tx.take(sql, args)
+	tx.lastWrite = args
 	return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", s.id)), s.err
 }
 

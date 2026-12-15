@@ -91,7 +91,9 @@ func (p Policy) Deadline(at time.Time) time.Time {
 type Level struct{ Price, Quantity amount.Decimal }
 type Snapshot struct {
 	// Origin travels with the actual levels. The empty value identifies
-	// pre-existing internal feeds without a live Binance connection.
+	// pre-existing internal feeds without a live connection.
+	// OriginSince is the first version in this uninterrupted route (zero for single-source).
+	OriginSince  int64
 	Origin       string
 	SandboxUntil int64
 	Source

@@ -79,7 +79,7 @@ export function decodeMarketDepth(body: string) {
   const raw = strictMessage(MarketDepthSchema, body);
   const { pair, observedAt, serverTime, expiresAt } = raw;
   requireWire(pair === "BTC/USDT");
-  const source = member(raw.source, ["local", "binance", "testnet"]);
+  const source = member(raw.source, ["local", "binance", "bitstamp", "kraken", "testnet"]);
   requireWire(time(observedAt) <= time(serverTime) && serverTime < time(expiresAt));
   requireWire(
     Date.parse(expiresAt) - Date.parse(observedAt) <= (source === "local" ? 60000 : 5000),

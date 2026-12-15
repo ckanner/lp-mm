@@ -67,6 +67,7 @@
 .depth-sides th,
 .depth-sides td {
   padding: 5px;
+  overflow-wrap: anywhere;
 }
 .depth-sides thead th {
   font-size: 13px;
@@ -80,8 +81,11 @@
   font-weight: 600;
 }
 .depth-sides th:first-child {
-  width: 18%;
+  width: 14%;
   text-align: left;
+}
+.depth-sides thead th:nth-child(2) {
+  width: 32%;
 }
 .depth-sides tbody td:last-child {
   position: relative;

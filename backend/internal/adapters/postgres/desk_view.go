@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -78,7 +79,7 @@ func (v *dealerView) merge(g orderGate, ladder pricing.Ladder, adjust bool) erro
 	for _, b := range depth {
 		for _, ref := range []pricing.Reference{b.End.Spot, b.End.FX} {
 			if ref.Venue != "" {
-				v.sources = append(v.sources, ref.Venue)
+				v.sources = append(v.sources, cmp.Or(ref.Origin, ref.Venue))
 				v.constrain(ref.ValidUntil)
 			}
 		}

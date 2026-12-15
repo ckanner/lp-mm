@@ -157,8 +157,11 @@ def go_command(root, action):
     return [root / "lpmm", "--runtime", root, "--action", action]
 
 
+PUBLIC_MARKETS = ("binance", "bitstamp", "kraken", "multi")
+
+
 def market_flags(root, mode):
-    if mode == "binance":
+    if mode in PUBLIC_MARKETS:
         return ["--market", mode]
     require(mode == "testnet" and root != (PROJECT / ".local/services").resolve(),
             "测试网必须设置 LPMM_DEV_ROOT 指向独立新目录")
@@ -336,8 +339,8 @@ def main():
         if args.argument is not None and args.argument not in SITES:
             parser.error("browser 后可指定 platform 或 ops")
     elif args.command == "dev":
-        if args.argument not in (None, "binance", "testnet"):
-            parser.error("dev 仅支持 binance 公开行情或 testnet 独立测试网")
+        if args.argument not in (None, *PUBLIC_MARKETS, "testnet"):
+            parser.error("dev 仅支持 binance、bitstamp、kraken、multi 公开行情或 testnet 独立测试网")
     elif (args.command == "onboard") != (args.argument is not None):
         parser.error("仅 onboard 需要一个商户代号，例如 test-alpha")
     os.umask(0o077)

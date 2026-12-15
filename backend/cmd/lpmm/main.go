@@ -31,7 +31,7 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&server.Root, "runtime", "", "常驻测试服务私有目录（绝对路径）")
 	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / worker")
 	fs.StringVar(&server.Merchant, "merchant", "", "隔离环境内测试商户代号，仅限 onboard")
-	fs.StringVar(&server.Market, "market", "", "worker 行情源 binance 或 testnet（测试网建库也必须显式指定）")
+	fs.StringVar(&server.Market, "market", "", "worker 行情源 binance、bitstamp、kraken、multi 或 testnet（测试网建库也必须显式指定）")
 	fs.StringVar(&server.TestnetFile, "testnet-file", "", "专用币安现货测试网授权文件，限 testnet seed 或 worker")
 	fs.StringVar(&server.DatabaseFile, "database-file", "", "分机测试环境的 PostgreSQL TLS 连接配置文件")
 	fs.StringVar(&server.PlatformProxy, "platform-proxy", "", "平台站点反代的独立内网 IP")

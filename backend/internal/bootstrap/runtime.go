@@ -120,7 +120,7 @@ func (r Runtime) valid(env []string) bool {
 		if r.TestnetFile != "" {
 			return false
 		}
-	case "binance":
+	case "binance", "bitstamp", "kraken", "multi":
 		if r.Action != "worker" || r.TestnetFile != "" {
 			return false
 		}

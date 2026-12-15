@@ -25,8 +25,16 @@ func TestLiveMarketConfig(t *testing.T) {
 		t.Fatal("binance migration")
 	}
 	r.Action = "worker"
-	if !r.valid(nil) {
-		t.Fatal("public depth worker")
+	for _, mode := range []string{"binance", "bitstamp", "kraken", "multi"} {
+		r.Market = mode
+		if !r.valid(nil) {
+			t.Fatal(mode)
+		}
+		r.TestnetFile = "/testnet.json"
+		if r.valid(nil) {
+			t.Fatal("public worker accepted private grant", mode)
+		}
+		r.TestnetFile = ""
 	}
 	r.Market = "production"
 	if r.valid(nil) {
@@ -92,7 +100,7 @@ func TestDepthReconnect(t *testing.T) {
 }
 
 func TestLiveWorker(t *testing.T) {
-	for _, stage := range []string{"no frame", "write failed", "published", "sandbox"} {
+	for _, stage := range []string{"no frame", "wrong pair", "wrong session", "write failed", "published", "sandbox"} {
 		trace := &seedTrace{t: t}
 		db := &persistentDB{revision: 19, btc: "1", usdt: "5000"}
 		r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}, mode: "binance"}
@@ -123,8 +131,14 @@ func TestLiveWorker(t *testing.T) {
 			if stage == "no frame" {
 				return venue.ErrUnavailable
 			}
+			if stage == "wrong pair" {
+				return send(venue.Book{Session: id, Pair: "BTC/USD"})
+			}
+			if stage == "wrong session" {
+				return send(venue.Book{Session: id + 1, Pair: symbol})
+			}
 			for seq := uint64(90); seq < 92; seq++ {
-				if err := send(venue.Book{Version: seq, At: time.Now().UTC(), Bids: []venue.Level{{Price: fixed("88"), Quantity: fixed("1")}}, Asks: []venue.Level{{Price: fixed("99"), Quantity: fixed("2")}}}); err != nil {
+				if err := send(venue.Book{Pair: symbol, Session: id, Version: seq, At: time.Now().UTC(), Bids: []venue.Level{{Price: fixed("88"), Quantity: fixed("1")}}, Asks: []venue.Level{{Price: fixed("99"), Quantity: fixed("2")}}}); err != nil {
 					return err
 				}
 			}
@@ -134,7 +148,7 @@ func TestLiveWorker(t *testing.T) {
 		err := r.runFeed(ctx, func(context.Context) error { ready = true; return errConfig }, read)
 		cancel()
 		switch stage {
-		case "no frame":
+		case "no frame", "wrong pair", "wrong session":
 			if !errors.Is(err, errDepthDisconnected) || ready {
 				t.Fatal(err)
 			}
@@ -154,13 +168,13 @@ func TestTestnetBookAuthorization(t *testing.T) {
 	trace := &seedTrace{t: t}
 	r := persistentService{localSites: testSites(t, trace), mode: "testnet", sandbox: newFixture()}
 	read := func(c context.Context, _ string, _ uint64, send func(venue.Book) error) error {
-		if err := send(venue.Book{Version: 8}); err != nil {
+		if err := send(venue.Book{Pair: symbol, Session: 1, Version: 8}); err != nil {
 			return err
 		}
 		<-c.Done()
 		return c.Err()
 	}
-	err := r.streamBooks(t.Context(), 1, func(context.Context) error { return errConfig }, read)
+	err := r.streamBooks(t.Context(), 1, func(context.Context) error { return errConfig }, read, nil)
 	if !errors.Is(err, errConfig) || len(trace.books) != 1 || trace.books[0].SandboxUntil <= time.Now().UnixMicro() {
 		t.Fatal(err, trace.books)
 	}
