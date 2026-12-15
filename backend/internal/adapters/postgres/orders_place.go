@@ -69,6 +69,15 @@ func (f *Facts) PlaceOrder(ctx context.Context, s orders.Scope, x orders.Intent)
 			return Result{}, err
 		}
 		receipt, err = f.bookOrder(ctx, s, orderPlan{id, x.ClientOrderID, q, g, a, next})
+		// NOTIFY is delivered only on commit. Replays return above, and
+		// rollback (including a failed lease check) discards the hint.
+		if err == nil {
+			for _, leg := range a.Legs {
+				if leg.Source.Origin == "testnet" {
+					return Result{}, f.q.NotifyTestnetRisk(ctx)
+				}
+			}
+		}
 		return Result{}, err
 	})
 	if err != nil {

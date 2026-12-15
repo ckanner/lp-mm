@@ -17,6 +17,11 @@ import (
 // old books even after a crash. Execution state and stop acknowledgements
 // are read from the primary, never reset on process startup.
 func (r persistentService) worker(ctx context.Context, ready func(context.Context) error) error {
+	if r.sandbox != nil && r.sandbox.OrdersEnabled() {
+		var stop func()
+		r.wake, stop = r.notices.start(ctx)
+		defer stop()
+	}
 	return r.runFeed(ctx, ready, cex.BinanceDepth)
 }
 
@@ -38,10 +43,9 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	r.inputs = r.localScenario.snapshot(generation)
 	gate := hedge.NewGate(issuer, worker, r.writer)
 	defer gate.Revoke()
-	refresh := r.inventoryTask(gate)
 	jobs := []localJob{
 		{period: 250 * time.Millisecond, work: func(c context.Context, _ time.Time) error { return gate.Sync(c, r.syncSource) }},
-		{period: 5 * time.Second, work: refresh},
+		r.inventoryTask(gate),
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
 			return errors.Join(err, r.storeSignal(c, "sweep", s))
@@ -65,16 +69,16 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	return r.streamBooks(ctx, generation, start, read)
 }
 
-func (r persistentService) inventoryTask(gate *hedge.Gate) func(context.Context, time.Time) error {
+func (r persistentService) inventoryTask(gate *hedge.Gate) localJob {
 	if r.sandbox == nil {
-		return r.publishPersistent
+		return localJob{period: 5 * time.Second, work: r.publishPersistent}
 	}
-	initial := true
-	return func(ctx context.Context, now time.Time) error {
-		err := r.testnetTick(ctx, gate, now, initial)
-		initial = false
-		return err
+	w := r.testnetWorker(gate)
+	period := 5 * time.Second
+	if r.wake != nil {
+		period = 250 * time.Millisecond
 	}
+	return localJob{period: period, work: w.cycle, wake: r.wake}
 }
 
 // A persistent simulator renews the last observed amounts, never the original

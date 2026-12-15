@@ -53,12 +53,15 @@ type testnetStore interface {
 }
 
 type testnetWorker struct {
-	client testnetVenue
-	db     testnetStore
-	gate   *hedge.Gate
-	check  hedge.CheckWrite
-	inputs desk.Inputs
-	cut    func(context.Context) (testnetCut, error)
+	next         time.Time
+	warmRevision int64
+	rules        spot.Rules
+	client       testnetVenue
+	db           testnetStore
+	gate         *hedge.Gate
+	check        hedge.CheckWrite
+	inputs       desk.Inputs
+	cut          func(context.Context) (testnetCut, error)
 }
 
 type testnetCut struct {
@@ -87,11 +90,27 @@ func (r persistentService) testnetState(ctx context.Context) (testnetCut, error)
 	return cut, err
 }
 
-func (r persistentService) testnetTick(ctx context.Context, gate *hedge.Gate, now time.Time, initial bool) error {
+func (r persistentService) testnetWorker(gate *hedge.Gate) *testnetWorker {
 	if r.mode != "testnet" || r.sandbox == nil || gate == nil {
+		return nil
+	}
+	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState}
+}
+
+// A single goroutine consumes both hints and ticks. A hint is never
+// permission to dispatch, nor a reason to query the venue while idle.
+func (w *testnetWorker) cycle(ctx context.Context, now time.Time) error {
+	if w == nil {
 		return errIsolation
 	}
-	w := testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState}
+	if now.Before(w.next) {
+		if w.warmRevision == 0 || !w.client.OrdersEnabled() {
+			return nil
+		}
+		return w.due(ctx, now, true)
+	}
+	initial := w.next.IsZero()
+	w.next = now.Add(5 * time.Second)
 	return w.step(ctx, now, initial)
 }
 
@@ -114,7 +133,8 @@ func recoverTestnet(ctx context.Context, db hedge.ProbeStore, reader venue.Order
 	return err
 }
 
-func (w testnetWorker) step(ctx context.Context, now time.Time, initial bool) error {
+func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) error {
+	w.warmRevision = 0
 	if err := recoverTestnet(ctx, w.db, w.client); err != nil {
 		return err
 	}
@@ -154,12 +174,20 @@ func (w testnetWorker) step(ctx context.Context, now time.Time, initial bool) er
 		}
 		return observeLocal(ctx, f, rows, cut.at, cut.revision)
 	})
-	if err == nil && initial && w.client.PreflightOnly() && !cut.stopped {
-		return w.preflight(ctx, rules)
-	}
-	if err != nil || initial || !cut.leader || cut.stopped || !w.client.OrdersEnabled() {
+	if err != nil {
 		return err
 	}
+	w.warmRevision, w.rules = cut.revision+1, rules
+	if initial && w.client.PreflightOnly() && !cut.stopped {
+		return w.preflight(ctx, rules)
+	}
+	if initial || !cut.leader || cut.stopped || !w.client.OrdersEnabled() {
+		return nil
+	}
+	return w.due(ctx, now, false)
+}
+
+func (w *testnetWorker) due(ctx context.Context, now time.Time, fast bool) error {
 	due, err := w.db.DueRisk(ctx, issuer, now, postgres.RiskWake{}, 2)
 	if err != nil || len(due) == 0 {
 		return err
@@ -167,11 +195,26 @@ func (w testnetWorker) step(ctx context.Context, now time.Time, initial bool) er
 	if len(due) != 1 || due[0].Key != wheelKey() || due[0].At.After(now) {
 		return errIsolation
 	}
+	if fast {
+		cut, err := w.cut(ctx)
+		if err != nil || !cut.leader || cut.stopped || cut.revision != w.warmRevision || !cut.at.Before(w.next) {
+			return err
+		}
+		if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {
+			return err
+		}
+		if held, err := w.db.UnsentHedges(ctx, issuer, 0, 2); err != nil || len(held) != 0 {
+			return err
+		}
+	}
+	// Invalidate before attempting any reservation, including unknown commits.
+	// A new attempt requires a reconciled snapshot and original-order recovery.
+	w.warmRevision = 0
 	book, err := w.book(ctx)
 	if err != nil {
 		return err
 	}
-	return w.reserve(ctx, rules, book)
+	return w.reserve(ctx, w.rules, book)
 }
 
 func (w testnetWorker) book(ctx context.Context) (market.Snapshot, error) {

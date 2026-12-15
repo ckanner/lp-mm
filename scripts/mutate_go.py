@@ -225,6 +225,18 @@ def venue_clock():
            "return open, err", "TestHasOpenProbes")
 
 
+def testnet_wake():
+    detect("internal/adapters/postgres", "orders_place.go", 'leg.Source.Origin == "testnet"',
+           'leg.Source.Origin == "binance"', "TestTestnetTradeWake")
+    detect("internal/bootstrap", "persistent_worker.go", "period = 250 * time.Millisecond",
+           "period = 5 * time.Second", "TestRiskWakeJob")
+    for predicate in ("cut.revision != w.warmRevision", "!cut.at.Before(w.next)", "cut.stopped || cut.revision != w.warmRevision"):
+        replacement = "cut.revision != w.warmRevision" if predicate.startswith("cut.stopped") else "false"
+        detect("internal/bootstrap", "testnet_hedge.go", predicate, replacement, "TestRiskFastCycle")
+    detect("internal/bootstrap", "testnet_hedge.go", "w.warmRevision = 0\n\tbook, err :=",
+           "book, err :=", "TestRiskFastCycle")
+
+
 def local_wheel():
     simulator = "internal/adapters/simvenue"
     for before, after in [
@@ -502,6 +514,7 @@ if __name__ == "__main__":
     trace_reference()
     risk_fx_warnings()
     trace_paging()
+    testnet_wake()
     local_wheel()
     venue_clock()
     window_uses()
