@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Validate isolated network with a mock provider
+      - name: Validate isolated network and optional staging plans with a mock provider
         working-directory: deploy/terraform
         run: |
           tools=$(mktemp -d)
@@ -25,8 +25,10 @@ jobs:
               terraform fmt -check -recursive
               terraform init -input=false -backend=false -lockfile=readonly
               terraform validate
-              terraform test -filter=tests/network.tftest.hcl
+              terraform test
             '
+      - name: Verify monitoring with isolated synthetic metrics and alert receivers
+        run: python3 -B deploy/monitoring/smoke.py
   staging-release:
     runs-on: ubuntu-24.04
     timeout-minutes: 18

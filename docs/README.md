@@ -1,5 +1,7 @@
 # LP-MM 做市报价系统文档
 
+[四阶段本机验收与 AWS 准备](./delivery/Operational.md)汇总三家回放、分次交收、独立恢复、监控、压测及浏览器录屏。
+
 **运行系统**　[常驻启动、独立进程和分机配置](../deploy/README.md) · [按界面操作](../web/README.md#本地启动与实操) · [三家公开盘口与镜像验收](./delivery/T36-T65-live.md) · [本机收款导入](./delivery/BG09-import.md) · [外单扫描与行情健康](./delivery/BG14-public.md) · [登记前后定点恢复](./delivery/T43-pitr.md) · [T43 工程验收](./delivery/T43-services.md)
 
 [交付缺口与本机演示](./04-交付状态与本地演示.md) · [研发与验收表（Excel）](./outputs/01a2688b-6331-7e63-8fe9-043769bb8e58/LP-MM-研发与验收.xlsx) · [81 项本机复测](./delivery/T42-local.md)
