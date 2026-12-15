@@ -110,3 +110,6 @@ WHERE entity_id=$1 AND institution_id=$2 AND subject_id=$3
  AND filled_us>=sqlc.arg(since_us)::bigint AND filled_us<sqlc.arg(until_us)::bigint
  AND (filled_us,intent_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::bigint)
 ORDER BY filled_us DESC,intent_id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: NotifyTestnetRisk :exec
+NOTIFY lpmm_testnet_risk;

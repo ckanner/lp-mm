@@ -171,3 +171,17 @@ func TestQuoteSourceSwitch(t *testing.T) {
 		t.Fatal("public quote crossed into simulator")
 	}
 }
+
+func TestTestnetTradeWake(t *testing.T) {
+	m := orderFixture(t)
+	m.level.Spot.Origin = "testnet"
+	place := func(f *Facts) error { _, err := f.PlaceOrder(t.Context(), m.scope, m.intent); return err }
+	steps := m.steps()
+	for i := range steps {
+		if steps[i].name == "ReadMarketBook" {
+			steps[i].values[6] = asJSON(storedLevels{Origin: "testnet", SandboxUntil: orderUS + 5000000, Bids: []priceLevel{{"99", "3"}}, Asks: []priceLevel{{"100", "3"}}})
+		}
+	}
+	orderRun(t, append(steps, countOf("NotifyTestnetRisk", 1)), place, nil)
+	orderRun(t, append(steps, sqlError("NotifyTestnetRisk", ErrInvalid)), place, ErrInvalid)
+}

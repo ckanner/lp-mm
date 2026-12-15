@@ -97,6 +97,8 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 }
 
 type persistentService struct {
+	notices riskListener
+	wake    <-chan struct{}
 	mode    string
 	sandbox testnetVenue
 	*localSites
@@ -131,6 +133,7 @@ func workerSignal(out io.Writer) func() error {
 func (r persistentService) start(ctx context.Context, cfg persistentConfig, listen func(string, string) (net.Listener, error)) error {
 	r.mode = cfg.Market
 	r.pin = cfg.Pin
+	r.notices = cfg.notices
 	if cfg.Action == "worker" {
 		return r.worker(ctx, func(ctx context.Context) error {
 			if ctx.Err() != nil {

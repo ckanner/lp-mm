@@ -179,7 +179,7 @@ func TestTestnetInitialWallet(t *testing.T) {
 	}
 	db := &persistentDB{}
 	r := persistentService{localSites: testSites(t, s), db: localCluster{control: db}}
-	if err = r.testnetTick(ctx, nil, time.Now(), true); !errors.Is(err, errIsolation) {
+	if err = r.testnetWorker(nil).cycle(ctx, time.Now()); !errors.Is(err, errIsolation) {
 		t.Fatal("missing testnet")
 	}
 	r.trading = postgres.New(guarded)
@@ -188,7 +188,7 @@ func TestTestnetInitialWallet(t *testing.T) {
 	if err = r.recoverPending(ctx); !errors.Is(err, errStep) {
 		t.Fatal("pre-feed probe omitted", err)
 	}
-	if err = r.testnetTick(ctx, hedge.NewGate(issuer, worker, r.writer), time.Now(), true); !errors.Is(err, errStep) {
+	if err = r.testnetWorker(hedge.NewGate(issuer, worker, r.writer)).cycle(ctx, time.Now()); !errors.Is(err, errStep) {
 		t.Fatal("missing DB guard", err)
 	}
 	if _, err = r.testnetState(ctx); !errors.Is(err, errStep) || db.last != testnetInventory {

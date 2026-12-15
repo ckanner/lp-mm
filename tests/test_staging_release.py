@@ -1,0 +1,179 @@
+"""T43 package boundaries. The plan job needs no compiler, cloud or runtime keys."""
+import json
+import os
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+import release  # noqa: E402
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.site = self.base / "platform"
+        (self.site / "assets").mkdir(parents=True)
+        self.assets = {"index.html": b"live", "assets/app-a.js": b"app"}
+        for key, data in self.assets.items():
+            (self.site / key).write_bytes(data)
+        (self.site / "site.mjs").write_bytes(b"launch")
+        self.write_site()
+
+    def write_site(self):
+        files = {key: release.digest(data) for key, data in self.assets.items()}
+        (self.site / "site.json").write_text(json.dumps({"entry": "platform", "files": files}))
+
+    def test_site_boundary(self):
+        (self.site / "users.json").write_bytes(b"local")
+        (self.site / "assets/test.map").write_bytes(b"sample")
+        files = release.site_files(self.site, "platform")
+        self.assertEqual(set(files), {"site.json", "site.mjs", *self.assets})
+        with self.assertRaises(ValueError):
+            release.site_files(self.site, "ops")
+        for key in ("../outside", "assets/key.pem", "assets/other/app.js", "/etc/test"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "资源路径"):
+                self.assets[key] = b"other"
+                self.write_site()
+                release.site_files(self.site, "platform")
+            del self.assets[key]
+
+    def test_tampered_and_linked_asset(self):
+        target = self.site / "index.html"
+        target.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "构建清单"):
+            release.site_files(self.site, "platform")
+        original = self.base / "original"
+        original.write_bytes(b"live")
+        target.unlink()
+        target.symlink_to(original)
+        with self.assertRaisesRegex(ValueError, "普通文件"):
+            release.site_files(self.site, "platform")
+
+    def test_reproducible_tar_and_private_path_guard(self):
+        first, second = self.base / "one", self.base / "two"
+        contents = {"lpmm": b"ELF", "assets/x.css": b"css"}
+        release.pack(first, contents, [])
+        release.pack(second, dict(reversed(contents.items())), [])
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with tarfile.open(first) as tar:
+            self.assertEqual([(m.name, m.mode, m.uid, m.gid, m.mtime) for m in tar],
+                             [("assets/x.css", 0o644, 0, 0, 0), ("lpmm", 0o755, 0, 0, 0)])
+        with self.assertRaisesRegex(ValueError, "本机路径"):
+            release.pack(self.base / "bad", {"lpmm": b"/home/build/source"}, [b"/home/build"])
+
+    def test_private_key_headers(self):
+        for n, kind in enumerate((b"", b"RSA ", b"EC ", b"OPENSSH ", b"ENCRYPTED ", b"ec ")):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "私钥"):
+                marker = b"-----BEGIN " + kind + b"PRIVATE KEY-----"
+                release.pack(self.base / f"bad-{n}", {"lpmm": b"ELF" + marker}, [])
+
+    def test_lock_mismatch(self):
+        store = self.base / "installed/node_modules/.pnpm"
+        store.mkdir(parents=True)
+        (self.site / "pnpm-lock.yaml").write_bytes(b"tools\n---\nworkspace")
+        lock = store / "lock.yaml"
+        lock.write_bytes(b"old")
+        with self.assertRaisesRegex(ValueError, "锁文件"):
+            release.dependencies(self.site, self.base / "installed")
+        lock.write_bytes(b"workspace")
+        release.dependencies(self.site, self.base / "installed")
+        self.assertEqual((self.site / "node_modules/.pnpm/lock.yaml").read_bytes(), b"workspace")
+
+    def test_dependency_links_stay_in_snapshot(self):
+        installed = self.base / "installed"
+        store = installed / "node_modules/.pnpm"
+        store.mkdir(parents=True)
+        (store / "lock.yaml").write_bytes(b"workspace")
+        (installed / "node_modules/app").symlink_to("../packages/app")
+        (self.base / "outside").mkdir()
+        for index, target in enumerate((None, "../../outside", "missing", "loop")):
+            with self.subTest(target=target):
+                web = self.base / f"snapshot-{index}"
+                (web / "packages/app").mkdir(parents=True)
+                (web / "pnpm-lock.yaml").write_bytes(b"workspace")
+                link = installed / "node_modules/loop"
+                # Even an absolute link into this copy would tie it to one host.
+                link.symlink_to(target or web / "packages/app")
+                with self.assertRaisesRegex(ValueError, "依赖链接"):
+                    release.dependencies(web, installed)
+                link.unlink()
+        (self.site / "packages/app").mkdir(parents=True)
+        (self.site / "pnpm-lock.yaml").write_bytes(b"workspace")
+        release.dependencies(self.site, installed)
+        self.assertTrue((self.site / "node_modules/app").samefile(self.site / "packages/app"))
+
+    def test_linked_installation_root(self):
+        installed = self.base / "installed"
+        (installed / "node_modules").mkdir(parents=True)
+        store = self.base / "store"
+        store.mkdir()
+        (store / "lock.yaml").write_bytes(b"workspace")
+        (self.site / "pnpm-lock.yaml").write_bytes(b"workspace")
+        (installed / "node_modules/.pnpm").symlink_to(store)
+        with self.assertRaisesRegex(ValueError, "依赖根目录"):
+            release.dependencies(self.site, installed)
+        (installed / "node_modules/.pnpm").unlink()
+        store.rename(installed / "node_modules/.pnpm")
+        (self.site / "apps/ops").mkdir(parents=True)
+        (installed / "apps/ops").mkdir(parents=True)
+        (installed / "apps/ops/node_modules").symlink_to(installed / "node_modules")
+        with self.assertRaisesRegex(ValueError, "工作区目录"):
+            release.dependencies(self.site, installed)
+
+    @staticmethod
+    def compile(_, out, arch):
+        (out / "release.json").write_text(json.dumps({"arch": arch, "commit": "a" * 40}))
+        for name in (f"lpmm-linux-{arch}", "ops", "platform"):
+            (out / (name + ".tar")).write_text(name)
+
+    def test_publish_and_verify(self):
+        destination = self.base / "bundle"
+        with patch.object(release, "compile_packages", side_effect=self.compile):
+            meta, expected = release.build(destination, "arm64")
+        self.assertEqual(release.verify(destination, expected), meta)
+        with self.assertRaisesRegex(ValueError, "输出目录"):
+            release.build(destination, "arm64")
+        extra = destination / "extra"
+        extra.write_text("ignore?")
+        with self.assertRaisesRegex(ValueError, "列表"):
+            release.verify(destination, expected)
+        extra.unlink()
+        (destination / "ops.tar").write_bytes((destination / "platform.tar").read_bytes())
+        with self.assertRaisesRegex(ValueError, "内容"):
+            release.verify(destination, expected)
+        (destination / "SHA256SUMS").write_bytes(release.checksums(destination))
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            release.verify(destination, expected)
+
+    def test_failed_build_is_not_published(self):
+        destination = self.base / "incomplete"
+        with patch.object(release, "compile_packages", side_effect=ValueError), self.assertRaises(ValueError):
+            release.build(destination, "amd64")
+        self.assertFalse(destination.exists())
+
+    def test_toolchain_environment(self):
+        (self.base / "mise.toml").write_text('[tools]\ngo="1.2.3"\nnode="4.5.6"\npnpm="7.8.9"')
+        versions = ["cache\nmodules", "go1.2.3", "v4.5.6", "7.8.9"]
+        injected = dict(VITE_VALUE="fixture", LPMM_TESTNET_FILE="fixture", NODE_OPTIONS="fixture",
+                        GOFLAGS="fixture", AWS_PROFILE="fixture")
+        with patch.dict(os.environ, injected), patch.object(release, "snapshot"), \
+                patch.object(release, "dependencies"), \
+                patch.object(release.subprocess, "check_output", side_effect=versions), \
+                patch.object(release.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "普通文件"):
+            # No binary will be produced by the mocked compiler.
+            release.compile_packages(self.base, self.base, "arm64")
+        self.assertEqual(len(run.call_args_list), 3)
+        for call in run.call_args_list:
+            env = call.kwargs["env"]
+            self.assertTrue(injected.keys().isdisjoint(env))
+            self.assertEqual(env["HOME"], str(self.base / "home"))
+            self.assertEqual((env["GOOS"], env["GOARCH"], env["CGO_ENABLED"]), ("linux", "arm64", "0"))
+            self.assertEqual(env["GOPROXY"], "off")
+        self.assertIn("-trimpath", run.call_args.args[0])
+        self.assertIn("-mod=readonly", run.call_args.args[0])

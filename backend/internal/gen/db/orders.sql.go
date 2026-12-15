@@ -344,6 +344,15 @@ func (q *Queries) LockTradingStock(ctx context.Context, arg LockTradingStockPara
 	return revision, err
 }
 
+const notifyTestnetRisk = `-- name: NotifyTestnetRisk :exec
+NOTIFY lpmm_testnet_risk
+`
+
+func (q *Queries) NotifyTestnetRisk(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, notifyTestnetRisk)
+	return err
+}
+
 const orderAudit = `-- name: OrderAudit :exec
 INSERT INTO trading_audit(entity_id,institution_id,subject_id,actor,channel,auth_revision,reference,event)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8)

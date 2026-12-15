@@ -104,7 +104,7 @@ func TestLiveWorker(t *testing.T) {
 			r.trading = postgres.New(&fakeDatabase{start: errStep})
 			r.mode = "testnet"
 			r.sandbox = newFixture()
-			if !errors.Is(r.inventoryTask(hedge.NewGate(issuer, worker, r.writer))(t.Context(), time.Now()), errStep) {
+			if !errors.Is(r.inventoryTask(hedge.NewGate(issuer, worker, r.writer)).work(t.Context(), time.Now()), errStep) {
 				t.Fatal("testnet used synthetic inventory")
 			}
 		}

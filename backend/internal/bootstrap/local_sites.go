@@ -254,6 +254,7 @@ func (r *localSites) schedule(ctx context.Context, jobs []localJob, sites func(c
 }
 
 type localJob struct {
+	wake    <-chan struct{}
 	period  time.Duration
 	work    func(context.Context, time.Time) error
 	monitor bool
@@ -282,16 +283,20 @@ func (r *localSites) jobs(heartbeat func(context.Context, time.Time) error) []lo
 // losing write authority. Other scenarios stop on heartbeat or feed errors.
 func (job localJob) periodic(ctx context.Context, ticks <-chan time.Time) error {
 	for {
+		var at time.Time
+		var ok bool
 		select {
 		case <-ctx.Done():
 			return nil
-		case at, ok := <-ticks:
-			if !ok || ctx.Err() != nil {
-				return nil
-			}
-			if err := job.work(ctx, at); err != nil && !job.monitor && ctx.Err() == nil {
-				return err
-			}
+		case _, ok = <-job.wake:
+			at = time.Now()
+		case at, ok = <-ticks:
+		}
+		if !ok || ctx.Err() != nil {
+			return nil
+		}
+		if err := job.work(ctx, at); err != nil && !job.monitor && ctx.Err() == nil {
+			return err
 		}
 	}
 }

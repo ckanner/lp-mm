@@ -36,6 +36,7 @@ type Runtime struct {
 }
 
 type persistentConfig struct {
+	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
 	Pin                                              pinGeneration
@@ -70,12 +71,13 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	if err != nil {
 		return errConfig
 	}
+	var fingerprint string
 	if !r.admin() {
 		body, e := readPrivate(filepath.Join(r.Root, "keys.json"))
 		if e != nil {
 			return errConfig
 		}
-		fingerprint := keyDigest(body)
+		fingerprint = keyDigest(body)
 		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 			return r.verifyTarget(ctx, conn, fingerprint)
 		}
@@ -96,6 +98,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	if r.admin() {
 		return nil
 	}
+	run.notices = riskListener{config: cfg.ConnConfig, runtime: r, fingerprint: fingerprint}
 	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
