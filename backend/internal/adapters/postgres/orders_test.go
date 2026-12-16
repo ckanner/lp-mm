@@ -12,6 +12,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
@@ -126,7 +127,7 @@ func (m orderMock) steps() []sqlStep {
 		[]sqlStep{rowOf("ClaimCustomerTrade", int64(3)), rowOf("BeginBudget", int64(2))}, orderBudget()[4:],
 		[]sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(4)), countOf("AuditHold", 1), rowOf("RecordLimit", int64(2)),
 			rowOf("DecisionHold", int64(4), orderUS), rowOf("ConsumeQuote", int64(2))},
-		pos[:2], []sqlStep{rowOf("AddRiskEvent", int64(5))}, pos[2:], []sqlStep{rowOf("SaveRiskLeg", int64(1))}, pos[3:],
+		[]sqlStep{rowOf("AddRiskEvent", int64(5)), rowOf("SaveRiskLeg", int64(1))}, pos[3:],
 		[]sqlStep{rowOf("OtherRiskPositions"), rowOf("RecordRiskAction", int64(6)), rowOf("ClaimJournal", int64(7)),
 			countOf("WriteEntries", 4), countOf("AuditJournal", 1),
 			countOf("PositionAndTask", 1), rowOf("OpenObligation", int64(8)), stateStep(1, false), countOf("WriteReceipt", 1), countOf("OrderAudit", 1)})
@@ -257,4 +258,60 @@ func TestOrderFreshDecision(t *testing.T) {
 	policy.UntilUS = orderUS + 1
 	start[j].values[1] = asJSON(policy)
 	orderRun(t, start, place, orders.ErrLimit)
+}
+
+func TestOrderPositionIsolation(t *testing.T) {
+	m := orderFixture(t)
+	ctx := t.Context()
+	for _, mode := range []string{"issuer", "owner", "pair", "transaction", "instrument"} {
+		t.Run(mode, func(t *testing.T) {
+			steps := m.gates()
+			if mode == "instrument" {
+				steps = append(steps, rowOf("AddRiskEvent", int64(1)))
+			}
+			orderRun(t, steps, func(f *Facts) error {
+				g, err := f.tradingGate(ctx, m.scope, m.req.Pair, m.req.Side)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a, err := legs.Split(g.Plan, m.req.Side, m.level, m.level.Quantity)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch mode {
+				case "issuer":
+					g.Plan.Entity = "other"
+				case "owner":
+					g.Plan.Institution = "other"
+				case "pair":
+					g.Plan.Pair = "ETH/USDT"
+				case "transaction":
+					g.lockedBy = &Facts{}
+				case "instrument":
+					delete(g.Controls, g.Plan.Spot)
+				}
+				_, _ = f.applyRisk(ctx, "1", a, g.At, nil, &g)
+				return nil // An ignored error must still roll back.
+			}, ErrInvalid)
+		})
+	}
+	steps := untilStep(m.steps(), "SaveRiskLeg")
+	orderRun(t, append(steps, sqlError("SaveRiskLeg", pgx.ErrNoRows)), func(f *Facts) error {
+		r, e := f.PlaceOrder(ctx, m.scope, m.intent)
+		if r.OrderID != "" {
+			t.Fatal("receipt for stale position", r)
+		}
+		return e
+	}, ErrConflict)
+}
+
+func TestAnchorOrderRetainsBookLock(t *testing.T) {
+	// No spot or FX leg means tradingGate has not locked the portfolio.
+	runSQL(t, []sqlStep{countOf(riskEnsure, 0), countOf(riskLock, 1), rowOf("AddRiskEvent", int64(5))}, func(f *Facts) error {
+		g := orderGate{lockedBy: f}
+		g.Plan.Key = catalog.Key{Entity: "desk", Institution: "client", Pair: "USDT/USD"}
+		b := bookedRisk{Institution: "client", Pair: "USDT/USD"}
+		_, err := f.book(t.Context(), "desk", "CLIENT", "1", sampleTime, b, &g)
+		return err
+	}, nil)
 }

@@ -552,6 +552,9 @@ def deposit_opening():
 
 def order_contention():
     pg = "internal/adapters/postgres"
+    detect(pg, "risk.go", "locked == nil || len(b.Legs) == 0", "locked == nil", "TestAnchorOrderRetainsBookLock")
+    detect(pg, "risk.go", "locked.lockedBy != f || ", "", "TestOrderPositionIsolation/transaction")
+    detect(pg, "risk.go", "locked.Plan.Institution != b.Institution || ", "", "TestOrderPositionIsolation/owner")
     detect(pg, "capacity.go", "g.lockedBy != f || ", "", "TestOrderCreditIsolation")
     detect(pg, "capacity.go", "g.Plan.Institution != owner || ", "", "TestOrderCreditIsolation")
     detect(pg, "capacity.go", "b.State.Used.String(), nil)", '"1000", nil)', "TestOrderUnitAtomic")

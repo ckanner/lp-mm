@@ -127,18 +127,13 @@ func (b bookedLeg) movement(at time.Time) risk.Movement {
 	return risk.Movement{Quantity: q, Value: v, At: at, Window: b.Window}
 }
 
-func (f *Facts) saveLeg(ctx context.Context, entity string, eventID int64, at time.Time, leg bookedLeg) error {
-	k := risk.Key{Entity: entity, Instrument: leg.Instrument}
-	prev, err := f.lockInstrument(ctx, k)
-	if err != nil {
-		return err
-	}
+func (f *Facts) saveLeg(ctx context.Context, prev risk.Position, eventID int64, at time.Time, leg bookedLeg) error {
 	p, err := prev.Apply(eventID, leg.movement(at))
 	if err != nil {
 		return err
 	}
 	_, err = changed(f.q.SaveRiskLeg(ctx, db.SaveRiskLegParams{
-		Entity: entity, Instrument: leg.Instrument, Revision: p.Revision, EventID: eventID, Qty: leg.Quantity, Price: leg.Price,
+		Entity: prev.Entity, Instrument: leg.Instrument, Revision: p.Revision, EventID: eventID, Qty: leg.Quantity, Price: leg.Price,
 		CounterValue: leg.Value, Fee: leg.Fee, FeeCurrency: leg.FeeCurrency, WindowRevision: leg.Window.Revision,
 		LongUs: leg.Window.LongWait.Microseconds(), ShortUs: leg.Window.ShortWait.Microseconds(),
 		Net: p.Net.String(), Average: p.Average.String(), Cost: p.OpenCost.String(), Realized: p.Realized.String(),
@@ -147,13 +142,20 @@ func (f *Facts) saveLeg(ctx context.Context, entity string, eventID int64, at ti
 	return err
 }
 
-func (f *Facts) book(ctx context.Context, entity, kind, ref string, at time.Time, b bookedRisk) (Result, error) {
+func (f *Facts) book(ctx context.Context, entity, kind, ref string, at time.Time, b bookedRisk, locked *orderGate) (Result, error) {
 	data, err := json.Marshal(b)
 	if err != nil || !identifier.MatchString(ref) || at.UnixMicro() <= 0 || at.Year() > 9999 || at.Nanosecond()%1000 != 0 {
 		return Result{}, ErrInvalid
 	}
-	if err = f.lockBook(ctx, entity); err != nil {
-		return Result{}, err
+	// tradingGate locked every instrument in order, before inventory.
+	// No position write occurs between that read and this order's legs.
+	// An anchor-only order still needs the entity lock for its event.
+	if locked == nil || len(b.Legs) == 0 {
+		if err = f.lockBook(ctx, entity); err != nil {
+			return Result{}, err
+		}
+	} else if locked.lockedBy != f || locked.Plan.Entity != entity || locked.Plan.Institution != b.Institution || locked.Plan.Pair != b.Pair {
+		return Result{}, ErrInvalid
 	}
 	a := db.AddRiskEventParams{EntityID: entity, Kind: kind, Reference: ref, ConfirmedUs: at.UnixMicro(), Payload: data}
 	id, err := f.q.AddRiskEvent(ctx, a)
@@ -164,7 +166,22 @@ func (f *Facts) book(ctx context.Context, entity, kind, ref string, at time.Time
 		return Result{}, err
 	}
 	for _, l := range b.Legs {
-		if err = f.saveLeg(ctx, entity, id, at, l); err != nil {
+		key := risk.Key{Entity: entity, Instrument: l.Instrument}
+		var prev risk.Position
+		if locked == nil {
+			prev, err = f.lockInstrument(ctx, key)
+			if err != nil {
+				return Result{}, err
+			}
+		} else {
+			prev = locked.Controls[l.Instrument].Position
+			if prev.Key != key {
+				return Result{}, ErrInvalid
+			}
+		}
+		// SaveRiskLeg requires the exact previous revision. A missed
+		// update aborts all legs, including any already inserted event.
+		if err = f.saveLeg(ctx, prev, id, at, l); err != nil {
 			return Result{}, err
 		}
 	}
@@ -184,7 +201,7 @@ func (f *Facts) ApplyExecution(ctx context.Context, x risk.Fill) (Result, error)
 		residual, _ := raw.Add(value)
 		l := bookedLeg{Instrument: x.Instrument, Quantity: x.NetBase().String(), Value: value.String(), Price: x.Price.String(),
 			Residual: residual.String(), Fee: x.Fee.String(), FeeCurrency: x.FeeCurrency, Window: x.Window}
-		return f.book(ctx, x.Entity, "VENUE", strconv.FormatInt(x.ID, 10), x.At, bookedRisk{Legs: []bookedLeg{l}})
+		return f.book(ctx, x.Entity, "VENUE", strconv.FormatInt(x.ID, 10), x.At, bookedRisk{Legs: []bookedLeg{l}}, nil)
 	})
 }
 
@@ -227,11 +244,15 @@ func customerBooking(a legs.Allocation, windows []risk.Window) (bookedRisk, erro
 // ApplyRisk receives a stable internal trade key unique inside this entity.
 // Even an anchor-only allocation keeps an event, with no fictional venue leg.
 func (f *Facts) ApplyRisk(ctx context.Context, reference string, a legs.Allocation, at time.Time, windows ...risk.Window) (Result, error) {
+	return f.applyRisk(ctx, reference, a, at, windows, nil)
+}
+
+func (f *Facts) applyRisk(ctx context.Context, reference string, a legs.Allocation, at time.Time, windows []risk.Window, locked *orderGate) (Result, error) {
 	return f.record(func() (Result, error) {
 		b, err := customerBooking(a, windows)
 		if err != nil {
 			return Result{}, err
 		}
-		return f.book(ctx, a.Plan.Entity, "CLIENT", reference, at, b)
+		return f.book(ctx, a.Plan.Entity, "CLIENT", reference, at, b, locked)
 	})
 }

@@ -164,7 +164,7 @@ func (f *Facts) postOrderRisk(ctx context.Context, o orderPlan, id int64, at tim
 			windows = append(windows, c.Window)
 		}
 	}
-	event, err := f.ApplyRisk(ctx, strconv.FormatInt(id, 10), o.a, at, windows...)
+	event, err := f.applyRisk(ctx, strconv.FormatInt(id, 10), o.a, at, windows, &g)
 	if err != nil {
 		return 0, err
 	}
@@ -175,7 +175,7 @@ func (f *Facts) postOrderRisk(ctx context.Context, o orderPlan, id int64, at tim
 	// portfolio including both sides of an FX allocation.
 	for _, l := range o.a.Legs {
 		in := g.Controls[l.Instrument]
-		// ApplyRisk already holds the book and instrument locks. Re-read
+		// tradingGate already holds the book and instrument locks. Re-read
 		// the stored revision and lots exactly once after all legs.
 		in.Position, err = f.readLockedPosition(ctx, in.Position.Key)
 		if err != nil {
