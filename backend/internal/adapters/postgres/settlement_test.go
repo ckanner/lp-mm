@@ -48,7 +48,7 @@ func TestSettlementAssignments(t *testing.T) {
 	x := settlement.Allocation{Command: settleCmd, EvidenceID: 7, Quantity: decimalValue(t, "10"), DepositApproved: true}
 	apply := func(f *Facts) error { _, err := f.Allocate(ctx, x); return err }
 	principal := settledSteps(sourceLock(), "10", "0")
-	post := []sqlStep{rowOf("ClaimJournal", int64(12)), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1), rowOf("RecordAllocation", int64(99))}
+	post := []sqlStep{rowOf("ClaimJournal", int64(12)), countOf("WriteEntries", 2), countOf("AuditJournal", 1), rowOf("RecordAllocation", int64(99))}
 	avail := []sqlStep{rowOf("AvailablePayment", "12")}
 	full := slices.Concat(principal, avail, []sqlStep{rowOf("UseDeposit", int64(120))}, fundingValuation(), post)
 	proofScript(t, full, apply)

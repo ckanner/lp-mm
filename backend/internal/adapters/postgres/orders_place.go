@@ -120,7 +120,7 @@ func (f *Facts) admitOrder(ctx context.Context, s orders.Scope, o orderPlan) (in
 	if err != nil {
 		return 0, 0, time.Time{}, err
 	}
-	b, err := f.Admit(ctx, Admission{Entity: s.Entity, Institution: s.Institution, Actor: s.Actor, ClientOrderID: o.clientID, ExpiresAt: o.quote.ExpiresAt, Demand: o.gate.Demand(a)})
+	b, err := f.admit(ctx, Admission{Entity: s.Entity, Institution: s.Institution, Actor: s.Actor, ClientOrderID: o.clientID, ExpiresAt: o.quote.ExpiresAt, Demand: o.gate.Demand(a)}, &o.gate)
 	if err != nil {
 		return 0, 0, time.Time{}, orderError(err)
 	}
@@ -164,7 +164,7 @@ func (f *Facts) postOrderRisk(ctx context.Context, o orderPlan, id int64, at tim
 			windows = append(windows, c.Window)
 		}
 	}
-	event, err := f.ApplyRisk(ctx, strconv.FormatInt(id, 10), o.a, at, windows...)
+	event, err := f.applyRisk(ctx, strconv.FormatInt(id, 10), o.a, at, windows, &g)
 	if err != nil {
 		return 0, err
 	}
@@ -175,12 +175,14 @@ func (f *Facts) postOrderRisk(ctx context.Context, o orderPlan, id int64, at tim
 	// portfolio including both sides of an FX allocation.
 	for _, l := range o.a.Legs {
 		in := g.Controls[l.Instrument]
-		in.Position, err = f.LockPosition(ctx, in.Position.Key)
+		// tradingGate already holds the book and instrument locks. Re-read
+		// the stored revision and lots exactly once after all legs.
+		in.Position, err = f.readLockedPosition(ctx, in.Position.Key)
 		if err != nil {
 			return 0, err
 		}
 		in.At = at
-		if _, err = f.EvaluateRisk(ctx, in, g.marks); err != nil {
+		if _, err = f.evaluateLocked(ctx, in, in.Position, g.marks, nil); err != nil {
 			return 0, err
 		}
 	}

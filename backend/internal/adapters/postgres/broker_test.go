@@ -201,7 +201,7 @@ func TestBrokerReplayRollback(t *testing.T) {
 	read := slices.Concat(positionRead, []string{"LockBroker", "BrokerOrder", "BrokerPrevious"})
 	end := []string{"BrokerSkipLogons", "RecordBrokerInput"}
 	book := slices.Concat(read, []string{"ClaimVenueFill", riskEnsure, riskLock, "AddRiskEvent", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg", "PostHedgeCost",
-		"ClaimJournal", "WriteEntry", "WriteEntry", "WriteEntry", "WriteEntry", "WriteEntry", "WriteEntry", "AuditJournal", "PositionAndTask", "ConfirmVenueOrder"}, end)
+		"ClaimJournal", "WriteEntries", "AuditJournal", "PositionAndTask", "ConfirmVenueOrder"}, end)
 	run(brokerTx(t, book...), e, "", nil)
 	for i := range book {
 		tx = brokerTx(t, book...)

@@ -138,12 +138,9 @@ func TestBoardAnchorOnlyNeedsCurrentBank(t *testing.T) {
 	steps[0].values[0] = raw
 	steps[2].values[2] = int64(1)
 	steps[2].values[3] = true
-	nextBudget := orderBudget()
-	for _, rule := range [][]sqlStep{steps[3:], nextBudget} {
-		rule[2].values[1] = bytes.ReplaceAll(rule[2].values[1].([]byte), []byte("BTC"), []byte("USDT"))
-	}
+	steps[5].values[1] = bytes.ReplaceAll(steps[5].values[1].([]byte), []byte("BTC"), []byte("USDT"))
 	quote := func(f *Facts) error { _, e := f.RequestQuote(t.Context(), m.scope, m.req); return e }
 	orderRun(t, append(slices.Clone(steps), sqlError("AnchorOnlyPolicy", risk.ErrInvalid)), quote, risk.ErrInvalid)
 	tail := []sqlStep{stateStep(1, false), rowOf("SettlementHeld", int64(0)), rowOf("CurrentUSD", "0")}
-	orderRun(t, slices.Concat(steps, []sqlStep{rowOf("AnchorOnlyPolicy", raw)}, nextBudget, tail), quote, orders.ErrUnavailable)
+	orderRun(t, slices.Concat(steps, []sqlStep{rowOf("AnchorOnlyPolicy", raw)}, orderBudget()[4:], tail), quote, orders.ErrUnavailable)
 }

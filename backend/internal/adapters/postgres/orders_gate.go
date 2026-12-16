@@ -52,6 +52,7 @@ type orderGate struct {
 	boardUntil      time.Time
 	rules           pricing.Rules
 	budget          BudgetSnapshot
+	lockedBy        *Facts
 	controls        map[string]orders.Control
 	stable          catalog.Observation
 	marks           map[string]amount.Decimal
@@ -322,7 +323,8 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if err != nil {
 		return orderGate{}, err
 	}
-	g.budget, err = f.QuoteBudget(ctx, s.Entity, s.Institution, base)
+	g.budget, g.lockedBy = b, f
+	g.budget, err = f.recheckBudget(ctx, s.Entity, s.Institution, base, &g)
 	if err != nil {
 		return orderGate{}, err
 	}

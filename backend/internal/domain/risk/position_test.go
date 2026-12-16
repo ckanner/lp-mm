@@ -114,6 +114,51 @@ func TestPositionInvalid(t *testing.T) {
 	}
 }
 
+func TestLotRemainders(t *testing.T) {
+	// The first subtraction leaves more than 38 digits even though every
+	// input fits and the lots sum exactly to the net position.
+	p := open(t, "1000000000000000000000", "-1000000000000000000000")
+	small := n("0.000000000000000001")
+	p.Lots = []risk.Lot{
+		{EventID: 1, Quantity: small, OpenedAt: at, DueAt: at},
+		{EventID: 2, Quantity: n("999999999999999999999"), OpenedAt: at, DueAt: at},
+		{EventID: 3, Quantity: n("0.999999999999999999"), OpenedAt: at, DueAt: at},
+	}
+	if !p.Valid() {
+		t.Fatal("rejected exact sum")
+	}
+	for _, last := range []string{"0.999999999999999998", "1"} {
+		p.Lots[2].Quantity = n(last)
+		if p.Valid() {
+			t.Fatal("accepted a difference of one unit at scale 18", last)
+		}
+	}
+	p = open(t, "1", "-1")
+	first, _ := small.Mul(n("0.1"))
+	last, _ := n("1").Sub(first)
+	p.Lots[0].Quantity = first
+	p.Lots = append(p.Lots, risk.Lot{EventID: 2, Quantity: last, OpenedAt: at, DueAt: at})
+	if p.Valid() {
+		t.Fatal("balanced lots exceeding scale 18")
+	}
+	if _, err := p.Mark(n("99"), n("101")); !errors.Is(err, risk.ErrInvalid) {
+		t.Fatal("marked invalid position", err)
+	}
+	if _, err := risk.Resolve(fixture(p), nil); !errors.Is(err, risk.ErrInvalid) {
+		t.Fatal("resolved invalid position", err)
+	}
+	p = open(t, "1", "-1")
+	if _, err := p.Mark(first, n("101")); !errors.Is(err, risk.ErrInvalid) {
+		t.Fatal("marked with price exceeding scale 18", err)
+	}
+	in := fixture(p)
+	in.Bid, in.Ask = n("101"), n("99")
+	d, err := risk.Resolve(in, nil)
+	if err != nil || !d.BlockBuy || !d.BlockSell || !d.Alarm || d.Sendable.Sign() != 0 {
+		t.Fatal("crossed market allowed", d, err)
+	}
+}
+
 func TestFeeTakenFromAcquiredBase(t *testing.T) {
 	f := risk.Fill{Key: key, ID: 1, At: at, Quantity: n("0.1"), Price: n("70000"), Fee: n("0.0001"), FeeCurrency: "BTC"}
 	if !f.Valid() || f.NetBase() != n("0.0999") {

@@ -57,7 +57,7 @@ func TestOpsCashJournal(t *testing.T) {
 	write := func(f *Facts) error { _, e := f.WriteOperations(t.Context(), s, x); return e }
 	check := []sqlStep{rowOf("CheckCashAccount", int64(1)), rowOf("CheckCashAccount", int64(2))}
 	steps := slices.Concat(opSourceSteps(v), check, []sqlStep{
-		rowOf("ClaimJournal", int64(12)), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1), rowOf("AddCashEvidence", int64(2)),
+		rowOf("ClaimJournal", int64(12)), countOf("WriteEntries", 2), countOf("AuditJournal", 1), rowOf("AddCashEvidence", int64(2)),
 		rowOf("OpsJournal", int64(12), int64(0), orderUS), opSave()})
 	opSuccess(t, steps, write)
 	opFail(t, slices.Concat(opSourceSteps(v), check, []sqlStep{sqlError("ClaimJournal", pgx.ErrNoRows), rowOf("MatchJournal", int64(12)), rowOf("ReplayCashEvidence", int64(2))}), write, "DUPLICATE_CASH_EVENT")

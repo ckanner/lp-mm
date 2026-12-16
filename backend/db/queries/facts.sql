@@ -22,9 +22,12 @@ RETURNING id;
 SELECT id FROM journals
 WHERE entity_id = $1 AND event_kind = $2 AND reference = $3 AND purpose = $4 AND content_hash = $5;
 
--- name: WriteEntry :exec
+-- name: WriteEntries :execrows
 INSERT INTO entries (entity_id, journal_id, line_count, line_no, account_key, currency, side, amount)
-VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg(amount_text)::text::numeric);
+SELECT sqlc.arg(entity_id)::text, sqlc.arg(journal_id)::bigint, sqlc.arg(line_count)::int, n::int,
+       line->>'Account', line->>'Currency', line->>'Side', (line->>'Amount')::numeric
+FROM jsonb_array_elements(sqlc.arg(lines)::jsonb) WITH ORDINALITY AS batch(line,n)
+ORDER BY n;
 
 -- name: ClaimReversal :one
 INSERT INTO journals (entity_id, event_kind, reference, purpose, content_hash, line_count, reverses_journal_id)

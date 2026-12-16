@@ -256,7 +256,7 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 		l = c.Short
 	}
 	d.guard(in, l)
-	pnl, markErr := p.Mark(in.Bid, in.Ask)
+	pnl, markErr := p.markValidated(in.Bid, in.Ask)
 	if markErr == nil {
 		value, _ := pnl.Mul(in.USDPerQuote)
 		d.StopLatched = d.StopLatched || value.Cmp(c.MaxLossUSD.Neg()) <= 0

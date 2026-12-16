@@ -21,10 +21,11 @@ CUSTOMERS = ("client", "test-acc1", "test-acc2", "test-acc3", "test-acc4")
 ROUNDS = 3
 
 
-def login(root, role, account="client"):
+def login(root, role, account="client", *, ports=PORTS):
     path = "users.json" if account == "client" else f"users-{account}.json"
     test_user = json.loads((root / path).read_bytes())[role]
-    status, headers, payload = local.request(root, PORTS[1], HOST, "/v1/session/login", local.login_body(test_user))
+    status, headers, payload = local.request(
+        root, ports[1], f"platform.localhost:{ports[0]}", "/v1/session/login", local.login_body(test_user))
     require(status == 200 and headers.get("Set-Cookie", "").startswith("__Host-lpmm-"), "隔离账户登录失败")
     info = json.loads(payload)
     require(info["role"] == role and info["principal"] == test_user["username"], "登录角色错误")

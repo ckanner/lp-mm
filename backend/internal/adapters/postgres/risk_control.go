@@ -61,12 +61,17 @@ func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[strin
 }
 
 func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[string]amount.Decimal, executable func(risk.Decision) bool) (risk.Decision, error) {
+	p, err := f.LockPosition(ctx, in.Position.Key)
+	if err != nil {
+		return risk.Decision{}, err
+	}
+	return f.evaluateLocked(ctx, in, p, marks, executable)
+}
+
+// p must be the just-read database position, never a request projection.
+func (f *Facts) evaluateLocked(ctx context.Context, in risk.Input, p risk.Position, marks map[string]amount.Decimal, executable func(risk.Decision) bool) (risk.Decision, error) {
 	var d risk.Decision
 	result, err := f.record(func() (Result, error) {
-		p, err := f.LockPosition(ctx, in.Position.Key)
-		if err != nil {
-			return Result{}, err
-		}
 		if f.profile != "" {
 			var managed board.Runtime
 			if json.Unmarshal([]byte(f.profile), &managed) != nil || !managed.Active(p.Entity, in.At.UnixMicro()) {
