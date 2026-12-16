@@ -70,7 +70,7 @@ type Movement struct {
 
 func bounded(xs ...amount.Decimal) bool {
 	for _, x := range xs {
-		if _, e := amount.ParseSigned(x.String(), amount.MaxScale); e != nil {
+		if !x.WithinInputBounds() {
 			return false
 		}
 	}
@@ -108,10 +108,16 @@ func (p Position) Valid() bool {
 	avg, _ := p.OpenCost.Div(p.Net.Abs(), amount.MaxScale, amount.HalfEven)
 	rem := p.Net.Abs()
 	for _, l := range p.Lots {
-		if l.EventID <= 0 || l.Quantity.Sign() <= 0 || l.Quantity.Cmp(rem) > 0 || !bounded(l.Quantity) || !instant(l.OpenedAt) || !instant(l.DueAt) || l.DueAt.Before(l.OpenedAt) {
+		if l.EventID <= 0 || l.Quantity.Sign() <= 0 || !bounded(l.Quantity) || !instant(l.OpenedAt) || !instant(l.DueAt) || l.DueAt.Before(l.OpenedAt) {
 			return false
 		}
-		rem, _ = rem.Sub(l.Quantity)
+		// Subtract exactly once. A negative remainder means this lot
+		// exceeds the position still to be explained.
+		var err error
+		rem, err = rem.Sub(l.Quantity)
+		if err != nil || rem.Sign() < 0 {
+			return false
+		}
 	}
 	return rem.Sign() == 0 && avg == p.Average
 }
@@ -200,7 +206,15 @@ func (p Position) Apply(eventID int64, m Movement) (Position, error) {
 // Mark uses the executable close side. Missing or crossed prices cannot
 // be interpreted as a zero loss. The result is exact in quote currency.
 func (p Position) Mark(bid, ask amount.Decimal) (amount.Decimal, error) {
-	if !p.Valid() || bid.Sign() <= 0 || bid.Cmp(ask) > 0 || !bounded(bid, ask) {
+	if !p.Valid() || !bounded(bid, ask) {
+		return amount.Decimal{}, ErrInvalid
+	}
+	return p.markValidated(bid, ask)
+}
+
+// Mark and Resolve both validate the position and price precision first.
+func (p Position) markValidated(bid, ask amount.Decimal) (amount.Decimal, error) {
+	if bid.Sign() <= 0 || bid.Cmp(ask) > 0 {
 		return amount.Decimal{}, ErrInvalid
 	}
 	if p.Net.Sign() < 0 {

@@ -135,6 +135,16 @@ func (d Decimal) number() *apd.Decimal {
 // validated request text separately when the wire format must preserve zeros.
 func (d Decimal) String() string { return d.number().Text('f') }
 
+// WithinInputBounds checks whether the canonical value fits ParseSigned at
+// MaxScale. Intermediate results can exceed either bound. Count the leading
+// zero for values below one, and integer zeros implied by positive exponents.
+func (d Decimal) WithinInputBounds() bool {
+	exp := int64(d.exponent)
+	whole := max(1, d.number().NumDigits()+exp)
+	fraction := max(0, -exp)
+	return fraction <= MaxScale && whole+fraction <= MaxDigits
+}
+
 // Fixed pads to the requested scale without rounding. Call Round explicitly
 // before formatting if the business rule requires a loss of precision.
 func (d Decimal) Fixed(scale int) (string, error) {

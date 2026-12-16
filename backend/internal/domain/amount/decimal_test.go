@@ -104,6 +104,31 @@ func TestComparableAndFixed(t *testing.T) {
 	}
 }
 
+func TestWithinInputBounds(t *testing.T) {
+	// Arithmetic may generate more digits or decimal places than the wire
+	// format allows. Use the original canonical text parser as the oracle.
+	values := []string{
+		"0", "1", "0.1", "10", "0.000000000000000001", "0.000000001", "1.20",
+		"12345678901234567890.123456789012345678",
+		strings.Repeat("9", 19), strings.Repeat("9", 20), strings.Repeat("9", 38),
+		"1" + strings.Repeat("0", 37),
+	}
+	for _, x := range values {
+		for _, y := range values {
+			product, err := dec(t, x).Mul(dec(t, y))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range []amount.Decimal{product, product.Neg()} {
+				_, err := amount.ParseSigned(d.String(), amount.MaxScale)
+				if d.WithinInputBounds() != (err == nil) {
+					t.Fatalf("bounds differ for %s, parser returned %v", d, err)
+				}
+			}
+		}
+	}
+}
+
 func TestFiatUnits(t *testing.T) {
 	for _, code := range []string{"USD", "EUR", "GBP", "CAD", "CHF", "AUD", "HKD", "SGD", "JPY"} {
 		scale, err := amount.FiatScale(code)
