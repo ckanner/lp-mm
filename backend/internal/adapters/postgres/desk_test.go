@@ -41,10 +41,10 @@ func TestDeskAuthority(t *testing.T) {
 	steps := func() []sqlStep {
 		a := sessionSQL("LockSession", profile, 320000)
 		b := sessionSQL("ReadSession", profile, 320000)
-		return []sqlStep{a, clockSQL, limitSQL, limitSQL, countOf("SlideSession", 1), auditSQL, b, clockSQL}
+		return []sqlStep{a, meterSQL, auditSQL, b}
 	}
 	poll = desk.Input{Task: desk.Lookup, Target: "ac", Reference: "C1"}
-	runAccess(t, append(steps(), rowOf("FindReceipt", sampleReceipt()), clockSQL, auditSQL), run, nil, 2)
+	runAccess(t, append(steps(), rowOf("FindReceipt", sampleReceipt()), activeSQL), run, nil, 2)
 	if n != 0 {
 		t.Fatal("read touched feed")
 	}
@@ -56,7 +56,7 @@ func TestDeskAuthority(t *testing.T) {
 	runAccess(t, append(slices.Clone(miss), sqlError("OrderAudit", io.EOF)), run, io.EOF, 2)
 	fail := append(steps(), sqlError("ClaimOrderIntent", ErrCommitUnknown))
 	runAccess(t, fail, run, ErrCommitUnknown, 1)
-	if n != 3 {
+	if n != 2 {
 		t.Fatal(n)
 	}
 	poll.Task = desk.Quote
@@ -233,8 +233,8 @@ func TestDealerLiveDepth(t *testing.T) {
 		}
 		profile := accessProfile
 		profile.Role, profile.Account = id.Trader, ""
-		steps := []sqlStep{sessionSQL("LockSession", profile, 320000), clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL,
-			sessionSQL("ReadSession", profile, 320000), clockSQL, head, book(origin), rowOf("HedgeClock", orderUS), clockSQL, auditSQL, rowOf("CheckMarketLease", true)}
+		steps := []sqlStep{sessionSQL("LockSession", profile, 320000), meterSQL, auditSQL,
+			sessionSQL("ReadSession", profile, 320000), head, book(origin), rowOf("HedgeClock", orderUS), activeSQL, rowOf("CheckMarketLease", true)}
 		runAccess(t, steps, run, nil, 2)
 	}
 	orderRun(t, nil, func(f *Facts) error { _, err := f.depth(t.Context(), nil); return err }, orders.ErrUnavailable)

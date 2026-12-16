@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/sync/semaphore"
 )
 
 var (
@@ -30,6 +31,8 @@ type Beginner interface {
 
 type Store struct {
 	source    Beginner
+	decisions *semaphore.Weighted
+	sessions  sessionSlots
 	signals   ops.Signals
 	protector *registry.Protector
 }

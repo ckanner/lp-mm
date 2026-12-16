@@ -58,13 +58,15 @@ func (q *Queries) EnsureRiskBook(ctx context.Context, entityID string) error {
 	return err
 }
 
-const lockRiskBook = `-- name: LockRiskBook :exec
-SELECT entity_id FROM risk_books WHERE entity_id=$1 FOR UPDATE
+const lockRiskBook = `-- name: LockRiskBook :one
+SELECT 1::bigint AS locked FROM risk_books WHERE entity_id=$1 FOR UPDATE
 `
 
-func (q *Queries) LockRiskBook(ctx context.Context, entityID string) error {
-	_, err := q.db.Exec(ctx, lockRiskBook, entityID)
-	return err
+func (q *Queries) LockRiskBook(ctx context.Context, entityID string) (int64, error) {
+	row := q.db.QueryRow(ctx, lockRiskBook, entityID)
+	var locked int64
+	err := row.Scan(&locked)
+	return locked, err
 }
 
 const lockRiskPosition = `-- name: LockRiskPosition :one

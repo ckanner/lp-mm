@@ -68,10 +68,10 @@ func TestDeskMarketLease(t *testing.T) {
 			if tc.task == desk.Override || tc.task == desk.LadderView {
 				p.Role, p.Account = id.Trader, ""
 			}
-			steps := []sqlStep{sessionSQL("LockSession", p, 320000), clockSQL, limitSQL, limitSQL, countOf("SlideSession", 1), auditSQL,
-				sessionSQL("ReadSession", p, 320000), clockSQL}
+			steps := []sqlStep{sessionSQL("LockSession", p, 320000), meterSQL, auditSQL,
+				sessionSQL("ReadSession", p, 320000)}
 			steps = append(steps, tc.work...)
-			steps = append(steps, clockSQL, auditSQL)
+			steps = append(steps, activeSQL)
 			if tc.check.name != "" {
 				steps = append(steps, tc.check)
 			}
@@ -85,14 +85,19 @@ func TestDeskMarketLease(t *testing.T) {
 			for _, s := range steps {
 				tx.steps = append(tx.steps, s.step)
 			}
+			reads := 0
 			d := Desk{Trading: New(tx), LeasedFeed: &m.source, Snapshot: func(string) desk.Inputs {
-				if tc.check.name == "" {
-					return desk.Inputs{}
+				reads++
+				if tc.check.name == "" || reads > 1 {
+					t.Fatal("unnecessary market read", tc.name)
 				}
 				return desk.Inputs{Live: m.scope.Live, Observations: m.scope.Observations, Controls: m.scope.Controls}
 			}}
 			in.Task = tc.task
 			out, err := d.Run(t.Context(), req, authPolicy, authn.Issue(), in)
+			if tc.check.name != "" && reads != 1 {
+				t.Fatal("missing market authority")
+			}
 			if !errors.Is(err, tc.want) || len(tx.steps) != 0 || tx.commit+tx.rollback != tx.begin {
 				t.Fatalf("want %v got %v, remaining %d", tc.want, err, len(tx.steps))
 			}

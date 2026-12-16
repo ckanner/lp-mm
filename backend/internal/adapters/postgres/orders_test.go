@@ -91,14 +91,17 @@ func orderFixture(t *testing.T) orderMock {
 func orderBudget() []sqlStep {
 	cfg := capacity.Policy{Mode: capacity.Credit, Currency: "USD", CreditLine: "1000", Absolute: "1000", Near: "900", FromUS: 1, UntilUS: nextHour}
 	return []sqlStep{
-		rowOf("LockBudget", int64(1), asJSON(cfg), "0"), rowOf("LockCapacity", "0", "USD"),
+		rowOf("LockBudget", int64(1), asJSON(cfg), "0"), rowOf("LockCapacity", "0", "USD", "0"),
 		rowOf("LockBudget", int64(2), asJSON(capacity.Direction{Asset: "BTC", Long: "3", Short: "3", Threshold: "1"}), "0"),
 		rowOf("LockBudget", int64(3), asJSON(capacity.Global{Currency: "USD", Zone: "UTC", Single: "500", Day: "1000"}), "0"),
 		rowOf("ReadBusinessDay", orderUS, "2026-12-12", "0"),
 	}
 }
+func orderDecision(at int64) sqlStep {
+	return rowOf("RecordLimit", int64(2), "desk", "client", int64(4), at)
+}
 func orderPosition() []sqlStep {
-	return []sqlStep{countOf(riskEnsure, 1), countOf(riskLock, 1), countOf("EnsurePosition", 1), rowOf("LockRiskPosition", mockRiskForOrder()...)}
+	return []sqlStep{rowOf(riskLock, int64(1)), rowOf("LockRiskPosition", mockRiskForOrder()...)}
 }
 func mockRiskForOrder() []any {
 	return []any{int64(0), "0", "0", "0", "0", []byte("[]"), false, int64(0), int64(0), int64(0), false, ""}
@@ -125,12 +128,11 @@ func (m orderMock) steps() []sqlStep {
 	pos := orderPosition()
 	return slices.Concat([]sqlStep{rowOf("ClaimOrderIntent", int64(1))}, m.terms(), m.gates(),
 		[]sqlStep{rowOf("ClaimCustomerTrade", int64(3)), rowOf("BeginBudget", int64(2))}, orderBudget()[4:],
-		[]sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(4)), countOf("AuditHold", 1), rowOf("RecordLimit", int64(2)),
-			rowOf("DecisionHold", int64(4), orderUS), rowOf("ConsumeQuote", int64(2))},
-		[]sqlStep{rowOf("AddRiskEvent", int64(5)), rowOf("SaveRiskLeg", int64(1))}, pos[3:],
+		[]sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(4)), countOf("AuditHold", 1), orderDecision(orderUS), rowOf("ConsumeQuote", int64(2))},
+		[]sqlStep{rowOf("AddRiskEvent", int64(5)), rowOf("SaveRiskLeg", int64(1))}, pos[len(pos)-1:],
 		[]sqlStep{rowOf("OtherRiskPositions"), rowOf("RecordRiskAction", int64(6)), rowOf("ClaimJournal", int64(7)),
 			countOf("WriteEntries", 4), countOf("AuditJournal", 1),
-			countOf("PositionAndTask", 1), rowOf("OpenObligation", int64(8)), stateStep(1, false), countOf("WriteReceipt", 1), countOf("OrderAudit", 1)})
+			countOf("PositionAndTask", 1), rowOf("OpenObligation", int64(8)), stateStep(1, false), countOf("WriteReceipt", 1)})
 }
 func TestOrderUnitAtomic(t *testing.T) {
 	m := orderFixture(t)
@@ -149,6 +151,27 @@ func TestOrderUnitAtomic(t *testing.T) {
 		t.Fatal(r)
 	}
 	orderInterrupt(t, m.steps(), place)
+}
+
+func TestOrderStoredFacts(t *testing.T) {
+	m := orderFixture(t)
+	place := func(f *Facts) error { _, e := f.PlaceOrder(t.Context(), m.scope, m.intent); return e }
+	steps := m.steps()
+	// The canonical ceiling is unchanged. The hold, risk, ledger, receipt
+	// and audit writes still happen and any failure poisons the order.
+	capacityIndex := len(untilStep(steps, "LockCapacity"))
+	steps[capacityIndex].values[2] = "1000"
+	update := len(untilStep(steps, "UpdateCeiling"))
+	steps = slices.Delete(steps, update, update+1)
+	orderRun(t, steps, place, nil)
+	for i, other := range []any{int64(20), "other", "another", int64(41)} {
+		bad := orderDecision(orderUS)
+		bad.values[i] = other
+		orderRun(t, append(untilStep(steps, "RecordLimit"), bad), place, ErrConflict)
+	}
+	orderRun(t, append(untilStep(steps, "WriteReceipt"), countOf("WriteReceipt", 0)), place, ErrConflict)
+	orderRun(t, append(untilStep(steps, "SaveRiskLeg"), rowOf("SaveRiskLeg", int64(1)),
+		sqlError("LockRiskPosition", pgx.ErrNoRows)), place, pgx.ErrNoRows)
 }
 
 func TestQuoteSourceSwitch(t *testing.T) {
@@ -307,7 +330,7 @@ func TestOrderPositionIsolation(t *testing.T) {
 
 func TestAnchorOrderRetainsBookLock(t *testing.T) {
 	// No spot or FX leg means tradingGate has not locked the portfolio.
-	runSQL(t, []sqlStep{countOf(riskEnsure, 0), countOf(riskLock, 1), rowOf("AddRiskEvent", int64(5))}, func(f *Facts) error {
+	runSQL(t, []sqlStep{rowOf(riskLock, int64(1)), rowOf("AddRiskEvent", int64(5))}, func(f *Facts) error {
 		g := orderGate{lockedBy: f}
 		g.Plan.Key = catalog.Key{Entity: "desk", Institution: "client", Pair: "USDT/USD"}
 		b := bookedRisk{Institution: "client", Pair: "USDT/USD"}

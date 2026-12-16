@@ -82,26 +82,29 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 			return e
 		}
 		var x desk.Inputs
-		var lease *marketLease
-		switch in.Task {
-		case desk.Quote, desk.Override, desk.LadderView, desk.Place:
+		observe := func() desk.Inputs {
 			if d.Snapshot != nil {
 				x = d.Snapshot(g.Organization)
 			}
-			if d.LeasedFeed != nil {
-				lease = &marketLease{entity: g.Organization, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed]}
-			}
+			return x
+		}
+		quote := in.Task == desk.Quote || in.Task == desk.Override || in.Task == desk.LadderView
+		if quote {
+			observe()
 		}
 		scope = x.Scope(g.Session, g.Target)
 		if slices.ContainsFunc(g.Accounts, func(a id.Account) bool { return a.ID == g.Target && a.Internal }) {
 			scope.CanAdjust = false
 		}
 		var e error
-		out, e = f.runDesk(ctx, g, scope, in)
-		// A replay returns an already committed receipt even when no feed
-		// is available. Only new decisions depend on live market authority.
-		if e == nil && !out.Receipt.Replay {
-			f.lease = lease
+		if in.Task == desk.Place {
+			out.Receipt, e = f.placeOrder(ctx, scope, in.Intent, observe)
+		} else {
+			out, e = f.runDesk(ctx, g, scope, in)
+		}
+		// Committed receipts require neither a fresh feed nor a lease.
+		if e == nil && !out.Receipt.Replay && (quote || in.Task == desk.Place) && d.LeasedFeed != nil {
+			f.lease = &marketLease{entity: g.Organization, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed]}
 		}
 		return e
 	})
@@ -141,8 +144,6 @@ func (f *Facts) runDesk(ctx context.Context, g Grant, s orders.Scope, i desk.Inp
 		out.Quote, err = f.RequestQuote(ctx, s, i.Quote)
 	case desk.Revisit:
 		out.Quote, err = f.LookupQuote(ctx, s, i.Reference)
-	case desk.Place:
-		out.Receipt, err = f.PlaceOrder(ctx, s, i.Intent)
 	case desk.Lookup:
 		out.Receipt, err = f.LookupOrder(ctx, s, i.Reference)
 	case desk.Order:

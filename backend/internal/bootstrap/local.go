@@ -157,7 +157,7 @@ func runIsolated(ctx context.Context, v localSetup, open poolMaker, start func(c
 	if err != nil {
 		return errIsolation
 	}
-	config.MaxConns = 5
+	config.MaxConns = postgres.TradingConnections
 	config.ConnConfig.RuntimeParams = map[string]string{"statement_timeout": "10s", "lock_timeout": "5s"}
 	config.ConnConfig.Fallbacks = nil
 	socket := filepath.Join(v.root, ".s.PGSQL.59871")

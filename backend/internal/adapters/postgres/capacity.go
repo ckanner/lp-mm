@@ -71,6 +71,7 @@ type BudgetSnapshot struct {
 	At                                                time.Time
 	Day                                               string
 	PolicyRevision, DirectionRevision, GlobalRevision int64
+	storedCeiling                                     string
 }
 
 func (f *Facts) lockRule(ctx context.Context, entity, owner, symbol string, dst any) (db.LockBudgetRow, error) {
@@ -106,6 +107,7 @@ func (f *Facts) budget(ctx context.Context, entity, owner, symbol string) (Budge
 	if u.Currency != b.Policy.Currency {
 		return b, ErrInvalid
 	}
+	b.storedCeiling = u.CeilingText
 	var lots []capacity.Lot
 	if b.Policy.Mode == capacity.Deposit {
 		data, err := f.q.ReadEligible(ctx, db.ReadEligibleParams{Entity: entity, Institution: owner})
@@ -221,7 +223,8 @@ var ErrExpired = errors.New("expired after acquiring locks")
 // Admit charges one authorized business key. The enclosing fill transaction
 // writes the actual order, accounting, risk and receipt or rolls all of it back.
 func (f *Facts) Admit(ctx context.Context, a Admission) (Result, error) {
-	return f.admit(ctx, a, nil)
+	result, _, err := f.admit(ctx, a, nil)
+	return result, err
 }
 
 // Only the private path from tradingGate to the first reservation may reuse
@@ -239,8 +242,9 @@ func (f *Facts) recheckBudget(ctx context.Context, entity, owner, base string, g
 	return f.assessBudget(ctx, entity, b, b.State.Used.String(), nil)
 }
 
-func (f *Facts) admit(ctx context.Context, a Admission, g *orderGate) (Result, error) {
-	return f.record(func() (Result, error) {
+func (f *Facts) admit(ctx context.Context, a Admission, g *orderGate) (Result, db.RecordLimitRow, error) {
+	var row db.RecordLimitRow
+	result, err := f.record(func() (Result, error) {
 		if !validKeys(a.Entity, a.ClientOrderID, a.Actor) || !catalog.ValidSubject(a.Institution) {
 			return Result{}, ErrInvalid
 		}
@@ -268,8 +272,13 @@ func (f *Facts) admit(ctx context.Context, a Admission, g *orderGate) (Result, e
 		if err = b.State.Claim(decision.Notional); err != nil {
 			return Result{}, err
 		}
-		if err = f.setCeiling(ctx, a.Entity, a.Institution, b, false); err != nil {
-			return Result{}, err
+		// This usage row is still locked FOR UPDATE. Skip a redundant
+		// credit write only when the freshly computed ceiling is identical.
+		// The hold trigger always checks the actual used amount and ceiling.
+		if b.Policy.Mode != capacity.Credit || b.storedCeiling != b.State.Ceiling.String() {
+			if err = f.setCeiling(ctx, a.Entity, a.Institution, b, false); err != nil {
+				return Result{}, err
+			}
 		}
 		ref := "admission:" + strconv.FormatInt(id, 10)
 		hold, err := f.Reserve(ctx, Hold{Entity: a.Entity, Institution: a.Institution, Reference: ref, Currency: b.Policy.Currency, Amount: decision.Notional.String(), Actor: a.Actor})
@@ -283,9 +292,16 @@ func (f *Facts) admit(ctx context.Context, a Admission, g *orderGate) (Result, e
 		if d.Side == capacity.Sell {
 			signed = signed.Neg()
 		}
-		return changed(f.q.RecordLimit(ctx, db.RecordLimitParams{
+		// Use the actual stored timestamp and hold from INSERT RETURNING.
+		// Do not reconstruct the booking time from an application clock.
+		row, err = f.q.RecordLimit(ctx, db.RecordLimitParams{
 			ClaimID: id, HoldID: hold.ID, Symbol: base, Micros: b.At.UnixMicro(), DayKey: b.Day, Obligation: decision.Notional.String(),
 			Qty: signed.String(), ExpectedQty: b.Limits.Net, ExpectedDay: b.Limits.Daily, NextDay: decision.DayAfter.String(), Proof: b.proof(d),
-		}))
+		})
+		if err == nil && (row.ID != id || row.EntityID != a.Entity || row.InstitutionID != a.Institution || row.HoldID != hold.ID) {
+			return Result{}, ErrConflict
+		}
+		return changed(row.ID, err)
 	})
+	return result, row, err
 }

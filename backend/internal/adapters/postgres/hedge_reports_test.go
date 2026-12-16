@@ -14,7 +14,7 @@ import (
 )
 
 var receiptRead = slices.Concat([]string{"LockHedgePlan", "LockDispatch", "BookedTrades"}, positionRead, []string{"LockHedgeStock", "LockHedgeStock"})
-var receiptPost = slices.Concat(receiptRead, []string{"OtherTradeOwner", "ClaimVenueFill", riskEnsure, riskLock, "AddRiskEvent", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg",
+var receiptPost = slices.Concat(receiptRead, []string{"OtherTradeOwner", "ClaimVenueFill", riskLock, "AddRiskEvent", "LockRiskPosition", "SaveRiskLeg",
 	"PostHedgeCost", "ClaimJournal", "WriteEntries", "AuditJournal", "PositionAndTask",
 	"ConfirmVenueOrder", "DebitHedgeStock", "DebitHedgeStock", "RecomputeResidual", "WakeHedgePosition", "RecordHedgeReport"})
 
@@ -51,7 +51,7 @@ func TestReceiptRollbackAtEveryStep(t *testing.T) {
 	tx := mockReceipt(t, receiptPost...)
 	tx.commitErr = io.ErrUnexpectedEOF
 	run(tx, ErrCommitUnknown)
-	tx = mockReceipt(t, slices.Concat(receiptRead, []string{"OtherTradeOwner", "ClaimVenueFill", riskEnsure, riskLock, "AddRiskEvent", "ReplayRiskEvent"})...)
+	tx = mockReceipt(t, slices.Concat(receiptRead, []string{"OtherTradeOwner", "ClaimVenueFill", riskLock, "AddRiskEvent", "ReplayRiskEvent"})...)
 	tx.steps[len(tx.steps)-2].err = pgx.ErrNoRows
 	run(tx, ErrConflict)
 	tx = mockReceipt(t, receiptRead[:2]...)

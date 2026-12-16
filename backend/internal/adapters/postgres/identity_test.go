@@ -19,6 +19,9 @@ var authPolicy = identity.Rules{Failures: 4, LoginPerMinute: 30, UserPerSecond: 
 var accessProfile = identity.Profile{Organization: "issuer", Principal: "alice", Role: identity.Customer, Account: "ac", Accounts: []identity.Account{{ID: "ac", Name: "示例"}}}
 var auditSQL = countOf("AuditAccess", 1)
 var clockSQL = rowOf("IdentityTime", int64(300000))
+var meterSQL = rowOf("MeterSession", true, true)
+var activeSQL = countOf("AuditActiveAccess", 1)
+var expiredSQL = countOf("AuditActiveAccess", 0)
 var limitSQL = rowOf("TryBudget", int32(1))
 
 func TestEnrollAndRevoke(t *testing.T) {
@@ -119,7 +122,7 @@ func TestLockedIdentityProof(t *testing.T) {
 }
 
 func sessionSQL(name string, p identity.Profile, until int64) sqlStep {
-	return rowOf(name, p.Principal, int64(1), asJSON(p), until, int64(330000))
+	return rowOf(name, p.Principal, int64(1), asJSON(p), until, int64(330000), int64(300000))
 }
 func TestSessionAdmissionLimits(t *testing.T) {
 	tk := authn.Issue()
@@ -141,22 +144,24 @@ func TestSessionAdmissionLimits(t *testing.T) {
 		return err
 	}
 	lock := sessionSQL("LockSession", accessProfile, 320000)
-	common := []sqlStep{lock, clockSQL, limitSQL, limitSQL}
-	cases := []sqlStep{countOf("SlideSession", 1), auditSQL}
+	common := []sqlStep{lock, meterSQL}
+	cases := []sqlStep{auditSQL}
 	runAccess(t, slices.Concat(common, cases), invoke, nil, 1)
 	breakAccess(t, slices.Concat(common, cases), invoke)
 	runAccess(t, []sqlStep{sqlError("LockSession", pgx.ErrNoRows), auditSQL}, invoke, identity.ErrLogin, 1)
-	runAccess(t, []sqlStep{sessionSQL("LockSession", accessProfile, 300000), clockSQL, auditSQL}, invoke, identity.ErrLogin, 1)
-	runAccess(t, []sqlStep{sessionSQL("LockSession", identity.Profile{}, 320000), clockSQL}, invoke, identity.ErrInvalid, 0)
-	for _, i := range []int{2, 3} {
-		runAccess(t, append(slices.Clone(common[:i]), sqlError("TryBudget", pgx.ErrNoRows), auditSQL), invoke, identity.ErrLimited, 1)
+	runAccess(t, []sqlStep{sessionSQL("LockSession", accessProfile, 300000), auditSQL}, invoke, identity.ErrLogin, 1)
+	runAccess(t, []sqlStep{sessionSQL("LockSession", identity.Profile{}, 320000)}, invoke, identity.ErrInvalid, 0)
+	runAccess(t, []sqlStep{lock, rowOf("MeterSession", false, false), auditSQL}, invoke, identity.ErrLimited, 1)
+	for _, bad := range []sqlStep{rowOf("MeterSession", true, false), rowOf("MeterSession", false, true)} {
+		runAccess(t, []sqlStep{lock, bad}, invoke, ErrInvalid, 0)
 	}
 	action = identity.Renew
-	path := slices.Concat(common, []sqlStep{countOf("DropSession", 1), countOf("CreateSession", 1), auditSQL})
+	runAccess(t, []sqlStep{lock, meterSQL}, invoke, ErrInvalid, 0)
+	path := []sqlStep{lock, rowOf("MeterSession", true, false), countOf("DropSession", 1), countOf("CreateSession", 1), auditSQL}
 	runAccess(t, path, invoke, nil, 1)
 	breakAccess(t, path, invoke)
 	action = identity.Logout
-	runAccess(t, []sqlStep{lock, clockSQL, countOf("DropSession", 1), auditSQL}, invoke, nil, 1)
+	runAccess(t, []sqlStep{lock, countOf("DropSession", 1), auditSQL}, invoke, nil, 1)
 	q.RequestID = ""
 	runAccess(t, nil, invoke, identity.ErrInvalid, 0)
 	action = identity.Read
@@ -181,8 +186,8 @@ func TestBusinessScopeAndRevocation(t *testing.T) {
 	}
 	a := sessionSQL("LockSession", accessProfile, 320000)
 	b := sessionSQL("ReadSession", accessProfile, 320000)
-	check := []sqlStep{a, clockSQL, limitSQL, limitSQL, countOf("SlideSession", 1), auditSQL}
-	use := []sqlStep{b, clockSQL, clockSQL, auditSQL}
+	check := []sqlStep{a, meterSQL, auditSQL}
+	use := []sqlStep{b, activeSQL}
 	runAccess(t, slices.Concat(check, use), run, nil, 2)
 	if called != 1 {
 		t.Fatal("did not call")
@@ -194,16 +199,16 @@ func TestBusinessScopeAndRevocation(t *testing.T) {
 	if called != 0 {
 		t.Fatal("revoked session used")
 	}
-	runAccess(t, slices.Concat(check, []sqlStep{b, clockSQL, rowOf("IdentityTime", int64(320000)), auditSQL}), run, identity.ErrLogin, 2)
+	runAccess(t, slices.Concat(check, []sqlStep{b, expiredSQL, auditSQL}), run, identity.ErrLogin, 2)
 	fail = ErrInvalid
-	runAccess(t, slices.Concat(check, []sqlStep{b, clockSQL, auditSQL}), run, ErrInvalid, 2)
-	runAccess(t, slices.Concat(check, []sqlStep{b, clockSQL, sqlError("AuditAccess", io.EOF)}), run, io.EOF, 1)
+	runAccess(t, slices.Concat(check, []sqlStep{b, auditSQL}), run, ErrInvalid, 2)
+	runAccess(t, slices.Concat(check, []sqlStep{b, sqlError("AuditAccess", io.EOF)}), run, io.EOF, 1)
 	if called != 1 {
 		t.Fatal("wrong work count")
 	}
 	fail = nil
 	x.Account = "other"
-	runAccess(t, []sqlStep{a, clockSQL, auditSQL}, run, identity.ErrDenied, 1)
+	runAccess(t, []sqlStep{a, auditSQL}, run, identity.ErrDenied, 1)
 	if called != 0 {
 		t.Fatal("unauthorized action")
 	}
@@ -212,7 +217,7 @@ func TestBusinessScopeAndRevocation(t *testing.T) {
 	dealer.Account = ""
 	dealer.Role = identity.Trader
 	rd := sessionSQL("ReadSession", dealer, 320000)
-	runAccess(t, []sqlStep{rd, clockSQL, auditSQL, rd, clockSQL, clockSQL, auditSQL}, run, nil, 2)
+	runAccess(t, []sqlStep{rd, auditSQL, rd, activeSQL}, run, nil, 2)
 	x.Action = identity.Renew
 	runAccess(t, nil, run, identity.ErrDenied, 0)
 }

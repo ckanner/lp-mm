@@ -134,7 +134,7 @@ func TestBoardAnchorOnlyNeedsCurrentBank(t *testing.T) {
 	m.policy.Valuation.From = "USD"
 	b.Profile.Marks[0].Pair = m.req.Pair
 	raw := string(asJSON(b.Profile))
-	steps := untilStep(m.gates(), riskEnsure)
+	steps := untilStep(m.gates(), riskLock)
 	steps[0].values[0] = raw
 	steps[2].values[2] = int64(1)
 	steps[2].values[3] = true

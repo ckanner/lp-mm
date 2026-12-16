@@ -56,7 +56,7 @@ func frameFixture(t *testing.T) (boardFrame, ops.Operator) {
 }
 func frameStep(b boardFrame) sqlStep { return rowOf("PolicyBoardFrame", orderUS, asJSON(b)) }
 func frameSteps(b boardFrame) []sqlStep {
-	return []sqlStep{rowOf("LockBoardQuote", "desk"), rowOf("LockPolicyRegistry", "desk"), countOf("FreezeBoardLimits", 1), countOf(riskEnsure, 1), countOf(riskLock, 1), frameStep(b)}
+	return []sqlStep{rowOf("LockBoardQuote", "desk"), rowOf("LockPolicyRegistry", "desk"), countOf("FreezeBoardLimits", 1), rowOf(riskLock, int64(1)), frameStep(b)}
 }
 func lookupRule(t *testing.T, b boardFrame, s ops.Operator, kind string) board.Rule {
 	t.Helper()

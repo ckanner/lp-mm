@@ -31,7 +31,13 @@ func optionalMicros(at time.Time) int64 {
 func saveLots(lots []risk.Lot) []byte {
 	rows := make([]storedLot, len(lots))
 	for i, l := range lots {
-		rows[i] = storedLot{l.EventID, l.OpenedAt.UnixMicro(), l.DueAt.UnixMicro(), l.Quantity.String()}
+		var quantity string
+		if i > 0 && l.Quantity == lots[i-1].Quantity {
+			quantity = rows[i-1].Quantity
+		} else {
+			quantity = l.Quantity.String()
+		}
+		rows[i] = storedLot{l.EventID, l.OpenedAt.UnixMicro(), l.DueAt.UnixMicro(), quantity}
 	}
 	data, _ := json.Marshal(rows)
 	return data
@@ -57,12 +63,18 @@ func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error)
 	if err = json.Unmarshal(row.Lots, &lots); err != nil || lots == nil {
 		return risk.Position{}, ErrInvalid
 	}
-	for _, l := range lots {
-		q, err := amount.ParsePositive(l.Quantity, amount.MaxScale)
-		if err != nil {
-			return risk.Position{}, ErrInvalid
+	if len(lots) > 0 {
+		p.Lots = make([]risk.Lot, len(lots))
+	}
+	var q amount.Decimal
+	for i, l := range lots {
+		if i == 0 || l.Quantity != lots[i-1].Quantity {
+			q, err = amount.ParsePositive(l.Quantity, amount.MaxScale)
+			if err != nil {
+				return risk.Position{}, ErrInvalid
+			}
 		}
-		p.Lots = append(p.Lots, risk.Lot{EventID: l.ID, OpenedAt: time.UnixMicro(l.Opened).UTC(), DueAt: time.UnixMicro(l.Due).UTC(), Quantity: q})
+		p.Lots[i] = risk.Lot{EventID: l.ID, OpenedAt: time.UnixMicro(l.Opened).UTC(), DueAt: time.UnixMicro(l.Due).UTC(), Quantity: q}
 	}
 	if !p.Valid() {
 		return risk.Position{}, ErrInvalid
@@ -70,12 +82,21 @@ func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error)
 	return p, nil
 }
 func (f *Facts) lockBook(ctx context.Context, entity string) error {
+	// The common case already has both rows. Only initialize a missing
+	// key, and always take the lock on a fresh snapshot after a conflict.
+	if _, err := f.q.LockRiskBook(ctx, entity); !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	if err := f.q.EnsureRiskBook(ctx, entity); err != nil {
 		return err
 	}
-	return f.q.LockRiskBook(ctx, entity)
+	_, err := f.q.LockRiskBook(ctx, entity)
+	return err
 }
 func (f *Facts) lockInstrument(ctx context.Context, k risk.Key) (risk.Position, error) {
+	if p, err := f.readLockedPosition(ctx, k); !errors.Is(err, pgx.ErrNoRows) {
+		return p, err
+	}
 	key := db.EnsurePositionParams{EntityID: k.Entity, Instrument: k.Instrument}
 	if err := f.q.EnsurePosition(ctx, key); err != nil {
 		return risk.Position{}, err

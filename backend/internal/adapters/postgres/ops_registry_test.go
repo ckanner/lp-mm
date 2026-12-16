@@ -32,7 +32,7 @@ func TestRegistryConsoleAccess(t *testing.T) {
 	}
 	a := sessionSQL("LockSession", profile, 320000)
 	b := sessionSQL("ReadSession", profile, 320000)
-	steps := []sqlStep{a, clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL, b, clockSQL, opClaim(), countOf("EditRegistry", 1), rowOf("RegistryDependencies", true), countOf("CreateRegistryCode", 1), countOf("SaveRegistryEvent", 1), opSave(), clockSQL, auditSQL}
+	steps := []sqlStep{a, meterSQL, auditSQL, b, opClaim(), countOf("EditRegistry", 1), rowOf("RegistryDependencies", true), countOf("CreateRegistryCode", 1), countOf("SaveRegistryEvent", 1), opSave(), activeSQL}
 	runAccess(t, steps, call, nil, 2)
 }
 

@@ -1,8 +1,8 @@
 -- name: EnsureRiskBook :exec
 INSERT INTO risk_books(entity_id) VALUES($1) ON CONFLICT DO NOTHING;
 
--- name: LockRiskBook :exec
-SELECT entity_id FROM risk_books WHERE entity_id=$1 FOR UPDATE;
+-- name: LockRiskBook :one
+SELECT 1::bigint AS locked FROM risk_books WHERE entity_id=$1 FOR UPDATE;
 
 -- name: EnsurePosition :exec
 INSERT INTO positions(entity_id,instrument) VALUES($1,$2) ON CONFLICT DO NOTHING;

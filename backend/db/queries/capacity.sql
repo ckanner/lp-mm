@@ -24,7 +24,7 @@ SELECT revision,policy,trim_scale(net_qty)::text AS net
 FROM budget_heads WHERE entity_id=$1 AND institution_id=$2 AND asset=$3 FOR UPDATE;
 
 -- name: LockCapacity :one
-SELECT trim_scale(used)::text AS used_text,currency
+SELECT trim_scale(used)::text AS used_text,currency,trim_scale(ceiling)::text AS ceiling_text
 FROM capacity_usage WHERE entity_id=$1 AND institution_id=$2 FOR UPDATE;
 
 -- name: ReadEligible :one
@@ -88,4 +88,4 @@ SELECT a.id,a.entity_id,a.institution_id,a.hold_id,a.asset,b.business_day,
     sqlc.arg(qty)::text::numeric,a.n,sqlc.arg(proof)::jsonb
 FROM applied a JOIN booked b USING(entity_id)
 WHERE b.consumed=sqlc.arg(next_day)::text::numeric
-RETURNING id;
+RETURNING id,entity_id,institution_id,hold_id,(extract(epoch FROM valued_at)*1000000)::bigint AS filled_us;

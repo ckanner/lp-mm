@@ -687,6 +687,9 @@ def trace_fx(probe):
 
 
 def register(probe):
+    probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
+    probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
+    probe("internal/gen/db", "orders.sql.go", "'FILLED' FROM saved", "'QUOTED' FROM saved", "TestOrderReceiptAuditRollback")
     pg_window_uses(probe)
     stable_settlement(probe)
     client_ledger(probe)
@@ -836,9 +839,12 @@ def register(probe):
     for case in [
         (pg, "identity.go", "x.Step <= row.LastStep", "x.Step < row.LastStep", "TestIdentityOneFactorAndLock"),
         (pg, "identity.go", "|| x.Revision != row.Revision", "|| false", "TestIdentityOneFactorAndLock"),
-        (pg, "permission.go", '"CLIENT", ev.Target, second', '"USER", ev.Target, second', "TestIdentityMeterAndExpiry"),
+        (db, "identity.sql.go", "'CLIENT',$5::text", "'USER',$5::text", "TestIdentityMeterAndExpiry"),
         (db, "identity.sql.go", "FOR SHARE OF a,s", "FOR SHARE OF s", "TestIdentityTransactionBoundary"),
-        (db, "identity.sql.go", "access_limits.used<", "access_limits.used<=", "TestIdentityConcurrentBudget"),
+        (db, "identity.sql.go", "access_limits.used<$5", "access_limits.used<=$5", "TestIdentityConcurrentBudget"),
+        (db, "identity.sql.go", "access_limits.used<$4", "access_limits.used<=$4", "TestIdentityConcurrentBudget"),
+        (db, "identity.sql.go", "access_limits.used<$6", "access_limits.used<=$6", "TestIdentityConcurrentBudget"),
+        (db, "identity.sql.go", "::bigint < $10::bigint", "::bigint < $10::bigint + 10000", "TestIdentityTransactionBoundary"),
         (db, "identity.sql.go", "last_step=$3,failures=0", "last_step=$3-1,failures=0", "TestIdentityOneFactorAndLock"),
     ]:
         probe(*case)

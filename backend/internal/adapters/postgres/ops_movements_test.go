@@ -103,6 +103,6 @@ func TestOpsMovementAuthorization(t *testing.T) {
 	}
 	a := sessionSQL("LockSession", profile, 320000)
 	b := sessionSQL("ReadSession", profile, 320000)
-	steps := []sqlStep{a, clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL, b, clockSQL, rowOf("MovementBroker", orderUS), clockSQL, auditSQL}
+	steps := []sqlStep{a, meterSQL, auditSQL, b, rowOf("MovementBroker", orderUS), activeSQL}
 	runAccess(t, steps, call, nil, 2)
 }

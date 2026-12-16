@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 : "${LPMM_TEST_PG_BIN:?point to PostgreSQL 19.0 bin directory}"
 python3 -B scripts/stream_probe.py
+python3 -B scripts/decision_probe.py
 exec sh scripts/with_pg19.sh sh -ec '
     cd backend
     log="$PGHOST/stream.log"

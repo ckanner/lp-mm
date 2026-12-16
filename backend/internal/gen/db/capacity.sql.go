@@ -90,7 +90,7 @@ func (q *Queries) LockBudget(ctx context.Context, arg LockBudgetParams) (LockBud
 }
 
 const lockCapacity = `-- name: LockCapacity :one
-SELECT trim_scale(used)::text AS used_text,currency
+SELECT trim_scale(used)::text AS used_text,currency,trim_scale(ceiling)::text AS ceiling_text
 FROM capacity_usage WHERE entity_id=$1 AND institution_id=$2 FOR UPDATE
 `
 
@@ -100,14 +100,15 @@ type LockCapacityParams struct {
 }
 
 type LockCapacityRow struct {
-	UsedText string
-	Currency string
+	UsedText    string
+	Currency    string
+	CeilingText string
 }
 
 func (q *Queries) LockCapacity(ctx context.Context, arg LockCapacityParams) (LockCapacityRow, error) {
 	row := q.db.QueryRow(ctx, lockCapacity, arg.EntityID, arg.InstitutionID)
 	var i LockCapacityRow
-	err := row.Scan(&i.UsedText, &i.Currency)
+	err := row.Scan(&i.UsedText, &i.Currency, &i.CeilingText)
 	return i, err
 }
 
@@ -192,7 +193,7 @@ SELECT a.id,a.entity_id,a.institution_id,a.hold_id,a.asset,b.business_day,
     $2::text::numeric,a.n,$3::jsonb
 FROM applied a JOIN booked b USING(entity_id)
 WHERE b.consumed=$4::text::numeric
-RETURNING id
+RETURNING id,entity_id,institution_id,hold_id,(extract(epoch FROM valued_at)*1000000)::bigint AS filled_us
 `
 
 type RecordLimitParams struct {
@@ -209,7 +210,15 @@ type RecordLimitParams struct {
 	ExpectedDay string
 }
 
-func (q *Queries) RecordLimit(ctx context.Context, arg RecordLimitParams) (int64, error) {
+type RecordLimitRow struct {
+	ID            int64
+	EntityID      string
+	InstitutionID string
+	HoldID        int64
+	FilledUs      int64
+}
+
+func (q *Queries) RecordLimit(ctx context.Context, arg RecordLimitParams) (RecordLimitRow, error) {
 	row := q.db.QueryRow(ctx, recordLimit,
 		arg.Micros,
 		arg.Qty,
@@ -223,9 +232,15 @@ func (q *Queries) RecordLimit(ctx context.Context, arg RecordLimitParams) (int64
 		arg.DayKey,
 		arg.ExpectedDay,
 	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
+	var i RecordLimitRow
+	err := row.Scan(
+		&i.ID,
+		&i.EntityID,
+		&i.InstitutionID,
+		&i.HoldID,
+		&i.FilledUs,
+	)
+	return i, err
 }
 
 const setBudget = `-- name: SetBudget :execrows

@@ -38,23 +38,62 @@ SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms;
 INSERT INTO access_sessions(digest,entity_id,principal,revision,site,idle_until,deadline)
 VALUES ($1,$2,$3,$4,$5,$6,$7);
 
+-- Read the primary clock only after the inner row locks have been taken.
 -- name: ReadSession :one
-SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
-FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
-WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
-FOR SHARE OF a,s;
+WITH locked_session AS MATERIALIZED (
+    SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
+    FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
+    WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
+    FOR SHARE OF a,s
+)
+SELECT principal,revision,profile,idle_until,deadline,
+       floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
+FROM locked_session;
 
 -- name: LockSession :one
-SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
-FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
-WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
-FOR SHARE OF a FOR UPDATE OF s;
+WITH locked_session AS MATERIALIZED (
+    SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
+    FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
+    WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
+    FOR SHARE OF a FOR UPDATE OF s
+)
+SELECT principal,revision,profile,idle_until,deadline,
+       floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
+FROM locked_session;
 
 -- name: DropSession :exec
 DELETE FROM access_sessions WHERE digest=$1;
 
--- name: SlideSession :exec
-UPDATE access_sessions SET idle_until=$2 WHERE digest=$1;
+-- Charge USER before CLIENT. A denied CLIENT still consumes its USER slot.
+-- Only an admitted session slides, and RENEW replaces the session instead.
+-- name: MeterSession :one
+WITH charged_user AS (
+    INSERT INTO access_limits(entity_id,bucket,subject,window_no,used)
+    VALUES (sqlc.arg(entity)::text,'USER',sqlc.arg(principal)::text,sqlc.arg(window_no)::bigint,1)
+    ON CONFLICT (entity_id,bucket,subject) DO UPDATE
+    SET window_no=excluded.window_no,
+        used=CASE WHEN excluded.window_no>access_limits.window_no THEN 1 ELSE access_limits.used+1 END
+    WHERE excluded.window_no>access_limits.window_no OR
+      (excluded.window_no=access_limits.window_no AND access_limits.used<sqlc.arg(user_limit)::integer)
+    RETURNING used
+), charged_client AS (
+    INSERT INTO access_limits(entity_id,bucket,subject,window_no,used)
+    SELECT sqlc.arg(entity)::text,'CLIENT',sqlc.arg(target)::text,sqlc.arg(window_no)::bigint,1
+    FROM charged_user WHERE sqlc.arg(target)::text<>''
+    ON CONFLICT (entity_id,bucket,subject) DO UPDATE
+    SET window_no=excluded.window_no,
+        used=CASE WHEN excluded.window_no>access_limits.window_no THEN 1 ELSE access_limits.used+1 END
+    WHERE excluded.window_no>access_limits.window_no OR
+      (excluded.window_no=access_limits.window_no AND access_limits.used<sqlc.arg(client_limit)::integer)
+    RETURNING used
+), admitted AS (
+    SELECT used FROM charged_user WHERE sqlc.arg(target)::text='' OR EXISTS(SELECT FROM charged_client)
+), slid AS (
+    UPDATE access_sessions SET idle_until=sqlc.arg(idle_until)::bigint
+    WHERE digest=sqlc.arg(digest)::bytea AND sqlc.arg(slide)::boolean AND EXISTS(SELECT FROM admitted)
+    RETURNING idle_until
+)
+SELECT EXISTS(SELECT FROM admitted) AS admitted, EXISTS(SELECT FROM slid) AS slid;
 
 -- name: DropPrincipalSessions :exec
 DELETE FROM access_sessions WHERE entity_id=$1 AND principal=$2;
@@ -72,3 +111,11 @@ RETURNING used;
 -- name: AuditAccess :exec
 INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
+
+-- A business success is provisional until this post-work expiry check and COMMIT.
+-- name: AuditActiveAccess :execrows
+INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome)
+SELECT sqlc.arg(entity_id)::text,sqlc.arg(request_id)::text,sqlc.arg(site)::text,sqlc.arg(peer)::text,
+       sqlc.arg(principal)::text,sqlc.arg(revision)::bigint,sqlc.arg(action)::text,
+       sqlc.arg(target)::text,sqlc.arg(resource)::text,'OK'
+WHERE floor(extract(epoch FROM clock_timestamp())*1000)::bigint < sqlc.arg(expires_at)::bigint;

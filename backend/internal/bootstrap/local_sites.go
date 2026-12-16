@@ -74,7 +74,7 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 	if err = x.enroll(v.root, users); err != nil {
 		return err
 	}
-	trading, control, opsStore := postgres.New(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
+	trading, control, opsStore := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
 	r := &localSites{wheel: wheel, localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, observe: opsStore.ObserveSystem, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour}}
 	return r.run(ctx, net.Listen)
