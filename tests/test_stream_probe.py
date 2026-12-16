@@ -12,16 +12,44 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import compare_orders  # noqa: E402
+import decision_probe  # noqa: E402
 import stream_probe as probe  # noqa: E402
 import stream_staircase as stairs  # noqa: E402
 
 
 class StreamEvidence(unittest.TestCase):
+    def test_lookup_must_finish_inside_lock_window(self):
+        ok = [3, 3, True, 3000, {"orderId": "O7"}, [{"orderId": "O7"}]]
+        decision_probe.check(*ok)
+        for index, value in [(0, 1), (1, 0), (1, 5), (2, False), (3, 0), (3, 1_000_000),
+                             (5, []), (5, [{"orderId": "O8"}])]:
+            with self.subTest(index=index, value=value), self.assertRaises(stairs.LocalError):
+                decision_probe.check(*ok[:index], value, *ok[index+1:])
+
     def test_levels(self):
         self.assertEqual(stairs.levels("10,30,50"), (10, 30, 50))
         for raw in ("0", "1", "30,10", "10,10", "61", "40,50,60", "2,"):
             with self.subTest(raw=raw), self.assertRaises((ValueError, argparse.ArgumentTypeError)):
                 stairs.levels(raw)
+
+    def test_read_pairs_keep_the_receipt_and_check_both_ledgers(self):
+        receipt = [dict(clientOrderId="stairs-0", quoteId="Q1", quantity="0.01", price="70070")]
+        args = ("AB", [("a", (1, 2)), ("b", (3, 4))], [(None, [{}])]*2, ["client"], 1)
+        with patch.object(stairs, "trade", return_value=receipt), patch.object(
+                stairs, "burst", return_value=receipt) as burst, patch.object(
+                stairs, "verify_books") as verify, patch.object(stairs.local, "run", return_value=b"{}"), patch.object(
+                stairs.svc, "sql_command", return_value=[]), patch.object(compare_orders.time, "sleep"), redirect_stdout(io.StringIO()):
+            compare_orders.compare_reads(*args)
+            self.assertEqual(verify.call_count, 2)
+            self.assertEqual(burst.call_count, 40)
+            calls = [(call.args[1], call.args[2]) for call in burst.call_args_list]
+            self.assertEqual(calls[::2], [(root, "replay" if n % 4 < 2 else "lookup")
+                                          for n in range(10) for root in ("ab" if n % 2 == 0 else "ba")])
+            self.assertEqual(burst.call_args_list[0].args[5][0]["seenPrice"], "70070")
+            burst.return_value = [dict(receipt[0], quoteId="Q2")]
+            with self.assertRaisesRegex(probe.LocalError, "回执"):
+                compare_orders.compare_reads(*args)
+            self.assertEqual(verify.call_count, 2)
 
     def test_paired_order_and_failure(self):
         out = io.StringIO()
@@ -71,6 +99,9 @@ class StreamEvidence(unittest.TestCase):
         samples = [(i*1000, i*1000+1500, 200, {}) for i in range(50)]
         with self.assertRaisesRegex(probe.LocalError, "成交峰值"):
             stairs.report("order", 50, samples)
+        for group in ("quote", "replay", "lookup"):
+            with self.subTest(group=group), self.assertRaisesRegex(probe.LocalError, "峰值"):
+                stairs.report(group, 50, samples)
 
     def test_overload_requires_expected_cause(self):
         class Results:

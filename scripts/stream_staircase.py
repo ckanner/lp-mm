@@ -36,8 +36,8 @@ def report(label, size, samples):
     elapsed = max(s[1] for s in samples) - min(s[0] for s in samples)
     status = Counter(s[2] for s in samples)
     require(len(values) == size and current == 0 and min(values) > 0 and (peak >= 2 or size == 1), "未形成同步负载")
-    if label == "order":
-        require(peak == size, "成交峰值未达到指定并发数")
+    if label == "order" or (size == 50 and label in {"quote", "lookup", "replay"}):
+        require(peak == size, "成交峰值未达到指定并发数" if label == "order" else f"{label} 峰值未达到指定并发数")
     data = dict(group=label, size=size, peak=peak, duration_us=(elapsed+999)//1000,
                 requests_per_sec_x1000=size*10**12//elapsed, status=dict(status))
     for q in (50, 95, 99, 100):
@@ -46,7 +46,7 @@ def report(label, size, samples):
     return status
 
 
-def burst(pool, root, group, accounts, path, bodies=None, *, ports=PORTS):
+def burst(pool, root, group, accounts, path, bodies=None, *, ports=PORTS, latency=None):
     host = f"platform.localhost:{ports[0]}"
     count = len(accounts)
     barrier = Barrier(count, timeout=30)
@@ -86,6 +86,8 @@ def burst(pool, root, group, accounts, path, bodies=None, *, ports=PORTS):
                 "未确认交易员只读行情限流")
     elif set(status) - allowed:
         raise LocalError(f"{group} 出现异常响应，保留本轮失败")
+    if latency is not None:
+        latency[group].extend((end-start+999)//1000 for start, end, _, _ in samples)
     return [r for _, _, _, r in samples]
 
 
@@ -106,12 +108,12 @@ def lock_samples(root, stop):
             return samples
 
 
-def sample_orders(root, pool, auth, orders, ports):
+def sample_orders(root, pool, auth, orders, ports, latency=None):
     stop = Event()
     with ThreadPoolExecutor(max_workers=1) as observer:
         watch = observer.submit(lock_samples, root, stop)
         try:
-            result = burst(pool, root, "order", auth, "orders", orders, ports=ports)
+            result = burst(pool, root, "order", auth, "orders", orders, ports=ports, latency=latency)
         finally:
             stop.set()
             snapshots = watch.result()
@@ -123,30 +125,35 @@ def sample_orders(root, pool, auth, orders, ports):
     return result
 
 
-def trade(root, pool, auth, wave, ports):
+# Fixed synthetic sizes and exact counter amounts. Do not accept caller SQL.
+NOTIONAL = {"0.01": "700.7", "0.001": "70.07"}
+
+
+def trade(root, pool, auth, wave, ports, *, quantity="0.01", latency=None):
+    amount = NOTIONAL[quantity]
     n = len(auth)
-    query = {"pair": "BTC/USDT", "side": "BUY", "quantity": "0.01"}
-    quotes = burst(pool, root, "quote", auth, "quotes", [query]*n, ports=ports)
+    query = {"pair": "BTC/USDT", "side": "BUY", "quantity": quantity}
+    quotes = burst(pool, root, "quote", auth, "quotes", [query]*n, ports=ports, latency=latency)
     require(len({q["quoteId"] for q in quotes}) == n and all(q["levels"][0]["price"] == "70070"
             and q["pair"] == query["pair"] and q["side"] == "BUY" for q in quotes), "报价不符")
     reference = f"stairs-{wave}"
-    orders = [dict(clientOrderId=reference, quoteId=q["quoteId"], quantity="0.01", seenPrice="70070") for q in quotes]
-    receipts = sample_orders(root, pool, auth, orders, ports)
+    orders = [dict(clientOrderId=reference, quoteId=q["quoteId"], quantity=quantity, seenPrice="70070") for q in quotes]
+    receipts = sample_orders(root, pool, auth, orders, ports, latency)
     for q, item in zip(quotes, receipts):
         require(item["clientOrderId"] == reference and item["quoteId"] == q["quoteId"]
-                and item["amount"] == "700.7" and item["price"] == "70070"
+                and item["amount"] == amount and item["price"] == "70070"
                 and all(item[k] == v for k, v in query.items())
                 and local.trading_time(q["serverTime"]) <= local.trading_time(item["filledAt"])
                 <= local.trading_time(q["expiresAt"]), "跨商户回执或时效不符")
-    replay = burst(pool, root, "replay", auth, "orders", orders, ports=ports)
-    original = burst(pool, root, "lookup", auth, "orders/by-client-id/" + reference, ports=ports)
+    replay = burst(pool, root, "replay", auth, "orders", orders, ports=ports, latency=latency)
+    original = burst(pool, root, "lookup", auth, "orders/by-client-id/" + reference, ports=ports, latency=latency)
     require(receipts == replay == original, "重放或原号回执变化")
     return receipts
 
 
 # One primary snapshot after the timed bursts. The database is freshly seeded
 # with two opening journals. No settlement or external order is expected.
-BOOKS = b"""
+_BOOKS = b"""
 WITH booked AS MATERIALIZED (
     SELECT t.institution_id, t.client_order_id, t.quote_id, t.id, r.fill_id, o.journal_id,
            o.receive_account AS client, b.business_day
@@ -162,15 +169,15 @@ WITH booked AS MATERIALIZED (
     JOIN journals j ON j.id=o.journal_id AND j.reference=t.id::text
     JOIN risk_events f ON f.id=r.fill_id AND f.reference=t.id::text AND f.confirmed_us=r.filled_us
     JOIN risk_legs l ON l.event_id=f.id
-    WHERE t.entity_id='issuer' AND t.pair='BTC/USDT' AND t.side='BUY' AND t.quantity=0.01 AND t.price=70070
+    WHERE t.entity_id='issuer' AND t.pair='BTC/USDT' AND t.side='BUY' AND t.quantity=%(quantity)s AND t.price=70070
       AND i.subject_id=t.institution_id AND i.channel='CUSTOMER' AND r.pair=t.pair AND q.revision=2
-      AND o.receive_account=o.pay_account AND o.receive_currency='USDT' AND o.receivable=700.7
-      AND o.pay_currency='BTC' AND o.payable=0.01 AND p.asset='BTC' AND p.delta=-0.01
-      AND b.asset='BTC' AND b.signed_quantity=0.01 AND b.notional=700.7
+      AND o.receive_account=o.pay_account AND o.receive_currency='USDT' AND o.receivable=%(amount)s
+      AND o.pay_currency='BTC' AND o.payable=%(quantity)s AND p.asset='BTC' AND p.delta=-%(quantity)s
+      AND b.asset='BTC' AND b.signed_quantity=%(quantity)s AND b.notional=%(amount)s
       AND b.business_day=(b.valued_at AT TIME ZONE 'Asia/Hong_Kong')::date
-      AND h.currency='USD' AND h.amount=700.7 AND h.reference='admission:'||c.id::text
+      AND h.currency='USD' AND h.amount=%(amount)s AND h.reference='admission:'||c.id::text
       AND j.event_kind='CLIENT_TRADE' AND j.purpose='exchange' AND j.line_count=4
-      AND f.kind='CLIENT' AND l.instrument=t.pair AND l.quantity=-0.01 AND l.price=t.price AND l.counter_value=700.7
+      AND f.kind='CLIENT' AND l.instrument=t.pair AND l.quantity=-%(quantity)s AND l.price=t.price AND l.counter_value=%(amount)s
 )
 SELECT json_build_object(
     'orders', (SELECT json_agg(json_build_array(institution_id,client_order_id,quote_id,'O'||id,'F'||fill_id)) FROM booked),
@@ -182,9 +189,9 @@ SELECT json_build_object(
     'lines', (SELECT count(*) FROM booked b JOIN entries e USING(journal_id)
         JOIN ledger_accounts a USING(entity_id,account_key,currency)
         WHERE (e.account_key=b.client AND a.category='CLIENT' AND a.owner_key=b.institution_id AND a.subaccount='SETTLEMENT'
-            AND (e.line_no,e.side,e.currency,e.amount) IN ((1,'D','USDT',700.7),(4,'C','BTC',0.01)))
+            AND (e.line_no,e.side,e.currency,e.amount) IN ((1,'D','USDT',%(amount)s),(4,'C','BTC',%(quantity)s)))
            OR (e.account_key='desk' AND a.category='TRADING' AND a.owner_key='issuer'
-            AND (e.line_no,e.side,e.currency,e.amount) IN ((2,'C','USDT',700.7),(3,'D','BTC',0.01)))),
+            AND (e.line_no,e.side,e.currency,e.amount) IN ((2,'C','USDT',%(amount)s),(3,'D','BTC',%(quantity)s)))),
     'balances', (SELECT count(*) FROM ledger_accounts a LEFT JOIN (
         SELECT entity_id,account_key,currency,sum(CASE side WHEN 'D' THEN amount ELSE -amount END) AS expected
         FROM entries GROUP BY entity_id,account_key,currency
@@ -193,15 +200,29 @@ SELECT json_build_object(
         FROM capacity_usage u JOIN budget_heads d USING(entity_id,institution_id)
         WHERE d.asset='BTC' AND (u.used<>0 OR d.net_qty<>0)),
     'days', (SELECT count(*) FROM daily_limits d FULL JOIN
-        (SELECT business_day, count(*)*700.7 AS expected FROM booked GROUP BY business_day) b USING(business_day)
+        (SELECT business_day, count(*)*%(amount)s AS expected FROM booked GROUP BY business_day) b USING(business_day)
         WHERE d.entity_id IS DISTINCT FROM 'issuer' OR d.consumed IS DISTINCT FROM b.expected),
     'net', (SELECT trim_scale(net)::text FROM positions WHERE instrument='BTC/USDT'));
 """
 
 
+def book_query(quantity):
+    amount = NOTIONAL[quantity]
+    return _BOOKS % {b"quantity": quantity.encode("ascii"), b"amount": amount.encode("ascii")}
+
+
+BOOKS = book_query("0.01")
+
+
 def verify_books(names, steps, receipts, books):
-    keys = [(name, f"stairs-{wave}") for wave, size in enumerate(steps) for name in names[:size]]
-    count = sum(steps)
+    require(all(0 < size <= len(names) for size in steps), "梯度超过商户数")
+    verify_batches([names[:size] for size in steps], receipts, books, "0.01")
+
+
+def verify_batches(batches, receipts, books, quantity):
+    keys = [(name, f"stairs-{wave}") for wave, group in enumerate(batches) for name in group]
+    count = len(keys)
+    require(count > 0 and len(receipts) == count and len(set(keys)) == count, "波次或回执数量错误")
     expected = [[name, ref, r["quoteId"], r["orderId"], r["fillId"]]
                 for (name, ref), r in zip(keys, receipts, strict=True)]
     require(sorted(books["orders"] or []) == sorted(expected), "商户、原号、回执或关联事实不符")
@@ -210,9 +231,9 @@ def verify_books(names, steps, receipts, books):
     require(books["settled"] == books["sent"] == 0, "出现意外交收或外部委托")
     require(books["lines"] == count*4 and books["balances"] == 0, "逐笔借贷账户、币种、金额或余额不符")
     trades = Counter(name for name, _ in keys)
-    usage = [[name, "USD", Decimal("700.7")*n, Decimal("0.01")*n] for name, n in trades.items()]
+    usage = [[name, "USD", Decimal(NOTIONAL[quantity])*n, Decimal(quantity)*n] for name, n in trades.items()]
     require(sorted(books["usage"] or []) == sorted(usage) and books["days"] == 0, "商户占用、方向或全局日限不符")
-    require(books["net"] is not None and Decimal(books["net"]) == Decimal("-0.01")*count, "主库头寸错误")
+    require(books["net"] is not None and Decimal(books["net"]) == -Decimal(quantity)*count, "主库头寸错误")
 
 
 def sign_in(sites, names):
