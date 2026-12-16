@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -112,7 +113,7 @@ func orderBook() sqlStep {
 func (m orderMock) gates() []sqlStep {
 	return slices.Concat([]sqlStep{rowOf("LockQuoteGuard", ""), rowOf("TradingPolicy", int64(1), asJSON(m.policy)),
 		rowOf("CurrentInstrument", int64(1), asJSON(m.product), int64(0), false, orderUS)}, orderBudget(), orderPosition(),
-		[]sqlStep{rowOf("PendingHedges", "0", "0"), rowOf("LockHedgeSource", int64(7)), rowOf("LockTradingStock", int64(1))}, orderBudget(),
+		[]sqlStep{rowOf("PendingHedges", "0", "0"), rowOf("LockHedgeSource", int64(7)), rowOf("LockTradingStock", int64(1))}, orderBudget()[4:],
 		[]sqlStep{stateStep(1, false), rowOf("SettlementHeld", int64(0)), orderBook(), rowOf("HedgeFreeStock", "10000", nextHour), rowOf("OtherRiskPositions")})
 }
 func (m orderMock) terms() []sqlStep {
@@ -122,12 +123,12 @@ func (m orderMock) terms() []sqlStep {
 func (m orderMock) steps() []sqlStep {
 	pos := orderPosition()
 	return slices.Concat([]sqlStep{rowOf("ClaimOrderIntent", int64(1))}, m.terms(), m.gates(),
-		[]sqlStep{rowOf("ClaimCustomerTrade", int64(3)), rowOf("BeginBudget", int64(2))}, orderBudget(),
+		[]sqlStep{rowOf("ClaimCustomerTrade", int64(3)), rowOf("BeginBudget", int64(2))}, orderBudget()[4:],
 		[]sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(4)), countOf("AuditHold", 1), rowOf("RecordLimit", int64(2)),
 			rowOf("DecisionHold", int64(4), orderUS), rowOf("ConsumeQuote", int64(2))},
-		pos[:2], []sqlStep{rowOf("AddRiskEvent", int64(5))}, pos[2:], []sqlStep{rowOf("SaveRiskLeg", int64(1))}, pos, pos,
+		pos[:2], []sqlStep{rowOf("AddRiskEvent", int64(5))}, pos[2:], []sqlStep{rowOf("SaveRiskLeg", int64(1))}, pos[3:],
 		[]sqlStep{rowOf("OtherRiskPositions"), rowOf("RecordRiskAction", int64(6)), rowOf("ClaimJournal", int64(7)),
-			countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1),
+			countOf("WriteEntries", 4), countOf("AuditJournal", 1),
 			countOf("PositionAndTask", 1), rowOf("OpenObligation", int64(8)), stateStep(1, false), countOf("WriteReceipt", 1), countOf("OrderAudit", 1)})
 }
 func TestOrderUnitAtomic(t *testing.T) {
@@ -201,4 +202,59 @@ func TestTestnetTradeWake(t *testing.T) {
 	}
 	orderRun(t, append(steps, countOf("NotifyTestnetRisk", 1)), place, nil)
 	orderRun(t, append(steps, sqlError("NotifyTestnetRisk", ErrInvalid)), place, ErrInvalid)
+}
+
+func TestOrderCreditIsolation(t *testing.T) {
+	m := orderFixture(t)
+	var prior orderGate
+	ctx := t.Context()
+	orderRun(t, m.gates(), func(f *Facts) error {
+		var err error
+		prior, err = f.tradingGate(ctx, m.scope, m.req.Pair, m.req.Side)
+		if err != nil {
+			return err
+		}
+		for _, bad := range [][3]string{{"other", "client", "BTC"}, {"desk", "other", "BTC"}, {"desk", "client", "ETH"}} {
+			if _, e := f.recheckBudget(ctx, bad[0], bad[1], bad[2], &prior); !errors.Is(e, ErrInvalid) {
+				t.Fatal(bad, e)
+			}
+		}
+		return nil
+	}, nil)
+	runSQL(t, nil, func(f *Facts) error {
+		_, e := f.recheckBudget(ctx, "desk", "client", "BTC", &prior)
+		return e
+	}, ErrInvalid)
+	// Collateral is live data, not a locked credit line.
+	prior.budget.Policy = policySample()
+	runSQL(t, budgets(), func(f *Facts) error {
+		b, e := f.recheckBudget(ctx, "issuer", "client", "BTC", &prior)
+		if b.State.Used.String() != "79" || b.State.Eligible.String() != "25" {
+			t.Fatal(b)
+		}
+		return e
+	}, nil)
+}
+
+func TestOrderFreshDecision(t *testing.T) {
+	m := orderFixture(t)
+	place := func(f *Facts) error { _, err := f.PlaceOrder(t.Context(), m.scope, m.intent); return err }
+	start := untilStep(m.steps(), "UpdateCeiling")
+	i := len(start) - 1
+	if start[i].name != "ReadBusinessDay" {
+		t.Fatal(start[i])
+	}
+	// The first two reads are unchanged. Final admission must use the
+	// new day's consumption and reject even though the old day was empty.
+	start[i] = rowOf("ReadBusinessDay", orderUS+1, "2026-12-13", "999")
+	orderRun(t, start, place, orders.ErrLimit)
+	start[i] = rowOf("ReadBusinessDay", orderUS+1, "2026-12-13", "0")
+	j := slices.IndexFunc(start, func(s sqlStep) bool { return s.name == "LockBudget" })
+	var policy capacity.Policy
+	if err := json.Unmarshal(start[j].values[1].([]byte), &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.UntilUS = orderUS + 1
+	start[j].values[1] = asJSON(policy)
+	orderRun(t, start, place, orders.ErrLimit)
 }

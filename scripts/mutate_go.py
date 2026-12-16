@@ -550,7 +550,19 @@ def deposit_opening():
     detect("internal/adapters/postgres", "client_opening.go", "if !out.Replay {", "if true {", "TestClientOpening")
 
 
+def order_contention():
+    pg = "internal/adapters/postgres"
+    detect(pg, "capacity.go", "g.lockedBy != f || ", "", "TestOrderCreditIsolation")
+    detect(pg, "capacity.go", "g.Plan.Institution != owner || ", "", "TestOrderCreditIsolation")
+    detect(pg, "capacity.go", "b.State.Used.String(), nil)", '"1000", nil)', "TestOrderUnitAtomic")
+    detect(pg, "facts.go", "n != int64(count)", "n > int64(count)", "TestFinancialFacts/short_insert")
+    detect("internal/domain/amount", "decimal.go", "fraction <= MaxScale", "fraction <= MaxScale+1", "TestWithinInputBounds")
+    detect("internal/domain/amount", "decimal.go", "whole+fraction <= MaxDigits", "whole+fraction <= MaxDigits+1", "TestWithinInputBounds")
+    detect("internal/domain/risk", "position.go", "!bounded(l.Quantity) || ", "", "TestLotRemainders")
+
+
 def main():
+    order_contention()
     stable_settlement()
     client_ledger()
     obligation_review()

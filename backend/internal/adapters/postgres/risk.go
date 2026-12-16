@@ -80,7 +80,11 @@ func (f *Facts) lockInstrument(ctx context.Context, k risk.Key) (risk.Position, 
 	if err := f.q.EnsurePosition(ctx, key); err != nil {
 		return risk.Position{}, err
 	}
-	row, err := f.q.LockRiskPosition(ctx, db.LockRiskPositionParams(key))
+	return f.readLockedPosition(ctx, k)
+}
+
+func (f *Facts) readLockedPosition(ctx context.Context, k risk.Key) (risk.Position, error) {
+	row, err := f.q.LockRiskPosition(ctx, db.LockRiskPositionParams{EntityID: k.Entity, Instrument: k.Instrument})
 	if err != nil {
 		return risk.Position{}, err
 	}

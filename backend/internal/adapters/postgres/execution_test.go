@@ -91,7 +91,7 @@ func TestExecutionTransactions(t *testing.T) {
 	miss := func(name string) step { return step{name, 0, pgx.ErrNoRows} }
 	success := Result{ID: 42}
 	replayed := Result{ID: 42, Replay: true}
-	posting := []step{ok("ClaimJournal"), ok("WriteEntry"), ok("WriteEntry"), ok("WriteEntry"), ok("WriteEntry"), ok("AuditJournal"), ok("PositionAndTask")}
+	posting := []step{ok("ClaimJournal"), {"WriteEntries", 4, nil}, ok("AuditJournal"), ok("PositionAndTask")}
 	holding := []step{ok("ClaimCustomerTrade"), ok("ClaimHold"), ok("AuditHold")}
 	lock := ok("LockVenueOrder")
 	cancel := r

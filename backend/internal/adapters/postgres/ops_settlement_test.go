@@ -85,7 +85,7 @@ func TestOpsApply(t *testing.T) {
 	start := slices.Concat(opSourceSteps(v), []sqlStep{opPayLock()}, budgets()[:2])
 	locked := append(slices.Clone(start), opDueStep("50", []opCashState{v}))
 	full := slices.Concat(locked, settledSteps(opPayLock(), "0", "0"), []sqlStep{
-		rowOf("AvailablePayment", "10"), rowOf("ClaimJournal", int64(3)), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1), rowOf("RecordAllocation", int64(7)), opDueStep("50", []opCashState{v}), opSave()})
+		rowOf("AvailablePayment", "10"), rowOf("ClaimJournal", int64(3)), countOf("WriteEntries", 2), countOf("AuditJournal", 1), rowOf("RecordAllocation", int64(7)), opDueStep("50", []opCashState{v}), opSave()})
 	opSuccess(t, full, write)
 	unexpected := append(slices.Clone(full[:len(full)-2]), opDueStep("50", nil))
 	orderRun(t, unexpected, write, ErrInvalid)

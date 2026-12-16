@@ -632,3 +632,28 @@ func TestOrderDecisionAtClose(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+// Suppress the third row of a batch without returning a PostgreSQL error.
+// A short insert must stop the order before any audit or receipt is accepted.
+func TestOrderShortJournal(t *testing.T) {
+	d, _ := orderSchema(t)
+	s, _ := configureOrders(t, d)
+	ctx := t.Context()
+	q := orderQuote(t, d, s, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
+	x := orders.Intent{ClientOrderID: "short", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}
+	execute(t, d.a, `CREATE FUNCTION skip_line() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.line_no=3 THEN RETURN NULL; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER skip_third BEFORE INSERT ON entries FOR EACH ROW EXECUTE FUNCTION skip_line();`)
+	var r orders.Receipt
+	apply(ctx, d.a, executeOrder(s, x, &r)).check(t, postgres.ErrUnbalanced, false)
+	expect(t, d.b, `(SELECT used FROM quote_usage)=0 AND (SELECT used FROM capacity_usage)=0
+ AND NOT EXISTS(SELECT FROM customer_trades) AND NOT EXISTS(SELECT FROM order_intents)
+ AND NOT EXISTS(SELECT FROM daily_limits) AND NOT EXISTS(SELECT FROM capacity_holds)
+ AND NOT EXISTS(SELECT FROM risk_events) AND NOT EXISTS(SELECT FROM obligations)
+ AND NOT EXISTS(SELECT FROM order_receipts) AND NOT EXISTS(SELECT FROM journals WHERE event_kind='CLIENT_TRADE')`)
+	execute(t, d.a, "DROP TRIGGER skip_third ON entries")
+	apply(ctx, d.a, executeOrder(s, x, &r)).check(t, nil, false)
+	apply(ctx, d.a, executeOrder(s, x, &r)).check(t, nil, true)
+	expect(t, d.b, `(SELECT count(*) FROM entries e JOIN journals j ON j.id=e.journal_id WHERE j.event_kind='CLIENT_TRADE')=4
+ AND (SELECT count(*) FROM obligations)=1 AND (SELECT used FROM capacity_usage)=3503.5`)
+}

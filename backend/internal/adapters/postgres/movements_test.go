@@ -134,9 +134,7 @@ func paymentSteps(t *testing.T, kind string) (mv.Prepared, []sqlStep) {
 		steps = append(steps, rowOf("CheckCashAccount", int64(1)), rowOf("CheckCashAccount", int64(2)))
 	}
 	steps = append(steps, rowOf("ClaimJournal", int64(12)))
-	for range preview.Entries {
-		steps = append(steps, countOf("WriteEntry", 1))
-	}
+	steps = append(steps, countOf("WriteEntries", int64(len(preview.Entries))))
 	steps = append(steps, countOf("AuditJournal", 1))
 	if c.Party != "" {
 		steps = append(steps, rowOf("AddCashEvidence", int64(2)), rowOf("OpsJournal", int64(12), int64(0), orderUS))

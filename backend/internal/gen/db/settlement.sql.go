@@ -189,31 +189,36 @@ func (q *Queries) MatchObligation(ctx context.Context, arg MatchObligationParams
 }
 
 const openObligation = `-- name: OpenObligation :one
-INSERT INTO obligations(entity_id,institution_id,client_order_id,actor,trade_id,decision_id,journal_id,hold_id,
- receive_account,receive_currency,receivable,pay_account,pay_currency,payable,due_us)
-SELECT t.entity_id,t.institution_id,t.client_order_id,$1::text,t.id,b.id,p.journal_id,b.hold_id,
- er.account_key,er.currency,er.amount,ep.account_key,ep.currency,ep.amount,$2::bigint
+WITH booked AS MATERIALIZED (
+ SELECT t.entity_id,t.institution_id,t.client_order_id,t.id AS trade_id,t.side,t.pair,t.quantity,
+        b.id AS decision_id,b.hold_id,b.evidence,p.journal_id
 FROM customer_trades t
 JOIN budget_claims c USING(entity_id,institution_id,client_order_id)
 JOIN budget_decisions b ON b.entity_id=t.entity_id AND b.id=c.id AND b.institution_id=t.institution_id
 JOIN position_events p ON p.entity_id=t.entity_id AND p.customer_trade_id=t.id AND p.hold_id=b.hold_id
-JOIN entries er ON er.entity_id=t.entity_id AND er.journal_id=p.journal_id AND er.side='D'
- AND er.account_key=$3::text AND er.currency=$4::text AND er.amount=$5::text::numeric
-JOIN entries ep ON ep.entity_id=t.entity_id AND ep.journal_id=p.journal_id AND ep.side='C'
- AND ep.account_key=$6::text AND ep.currency=$7::text AND ep.amount=$8::text::numeric
-JOIN ledger_accounts ar ON ar.entity_id=t.entity_id AND ar.account_key=er.account_key AND ar.currency=er.currency
-JOIN ledger_accounts ap ON ap.entity_id=t.entity_id AND ap.account_key=ep.account_key AND ap.currency=ep.currency
 WHERE t.entity_id=$9::text AND t.institution_id=$10::text AND t.client_order_id=$11::text
- AND ar.category='CLIENT' AND ar.owner_key=t.institution_id AND ar.subaccount<>'UNALLOCATED'
- AND ap.category='CLIENT' AND ap.owner_key=t.institution_id AND ap.subaccount<>'UNALLOCATED'
  AND ($12::bigint=0 OR p.journal_id=$12)
  AND b.evidence->>'Pair'=t.pair AND b.evidence->>'Side'=t.side AND abs(b.signed_quantity)=t.quantity
  AND $2>(extract(epoch FROM b.valued_at)*1000000)::bigint
  AND NOT EXISTS(SELECT FROM journals j WHERE j.entity_id=t.entity_id AND j.reverses_journal_id=p.journal_id)
+)
+INSERT INTO obligations(entity_id,institution_id,client_order_id,actor,trade_id,decision_id,journal_id,hold_id,
+ receive_account,receive_currency,receivable,pay_account,pay_currency,payable,due_us)
+SELECT t.entity_id,t.institution_id,t.client_order_id,$1::text,t.trade_id,t.decision_id,t.journal_id,t.hold_id,
+ er.account_key,er.currency,er.amount,ep.account_key,ep.currency,ep.amount,$2::bigint
+FROM booked t
+JOIN entries er ON er.entity_id=t.entity_id AND er.journal_id=t.journal_id AND er.side='D'
+ AND er.account_key=$3::text AND er.currency=$4::text AND er.amount=$5::text::numeric
+JOIN entries ep ON ep.entity_id=t.entity_id AND ep.journal_id=t.journal_id AND ep.side='C'
+ AND ep.account_key=$6::text AND ep.currency=$7::text AND ep.amount=$8::text::numeric
+JOIN ledger_accounts ar ON ar.entity_id=t.entity_id AND ar.account_key=er.account_key AND ar.currency=er.currency
+JOIN ledger_accounts ap ON ap.entity_id=t.entity_id AND ap.account_key=ep.account_key AND ap.currency=ep.currency
+WHERE ar.category='CLIENT' AND ar.owner_key=t.institution_id AND ar.subaccount<>'UNALLOCATED'
+ AND ap.category='CLIENT' AND ap.owner_key=t.institution_id AND ap.subaccount<>'UNALLOCATED'
  AND CASE WHEN t.side='BUY' THEN
-    t.pair=ep.currency||'/'||er.currency AND ep.amount=t.quantity AND er.amount=(b.evidence->>'Cash')::numeric
+    t.pair=ep.currency||'/'||er.currency AND ep.amount=t.quantity AND er.amount=(t.evidence->>'Cash')::numeric
  ELSE
-    t.pair=er.currency||'/'||ep.currency AND er.amount=t.quantity AND ep.amount=(b.evidence->>'Cash')::numeric
+    t.pair=er.currency||'/'||ep.currency AND er.amount=t.quantity AND ep.amount=(t.evidence->>'Cash')::numeric
  END
 ON CONFLICT DO NOTHING RETURNING id
 `
@@ -233,6 +238,8 @@ type OpenObligationParams struct {
 	JournalID       int64
 }
 
+// Pin the unique order and its linked journal before matching the two
+// accounting sides. Bound join planning without a session-wide planner change.
 func (q *Queries) OpenObligation(ctx context.Context, arg OpenObligationParams) (int64, error) {
 	row := q.db.QueryRow(ctx, openObligation,
 		arg.Actor,

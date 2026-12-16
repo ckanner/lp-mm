@@ -87,7 +87,7 @@ func TestOrderUnitGate(t *testing.T) {
 		j := slices.IndexFunc(steps, func(x sqlStep) bool { return x.name == "ReadMarketBook" })
 		var tail []sqlStep
 		if i < j {
-			tail = steps[j-7 : j]
+			tail = steps[j-3 : j]
 		}
 		run := slices.Concat(steps[:i], []sqlStep{sqlError(missing, pgx.ErrNoRows)}, tail, steps[len(steps)-1:])
 		orderRun(t, run, quote, orders.ErrUnavailable)

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
@@ -125,14 +126,17 @@ func (f *Facts) Post(ctx context.Context, j Journal) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		for i, line := range j.Lines {
-			err = f.q.WriteEntry(ctx, db.WriteEntryParams{
-				EntityID: j.Entity, JournalID: id, LineCount: count, LineNo: int32(i + 1),
-				AccountKey: line.Account, Currency: line.Currency, Side: line.Side, AmountText: line.Amount,
-			})
-			if err != nil {
-				return Result{}, err
-			}
+		// Validated ASCII strings only. WITH ORDINALITY uses the same
+		// order as digest. Even a short insert must poison this transaction.
+		lines, _ := json.Marshal(j.Lines)
+		n, err := f.q.WriteEntries(ctx, db.WriteEntriesParams{
+			EntityID: j.Entity, JournalID: id, LineCount: count, Lines: lines,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		if n != int64(count) {
+			return Result{}, ErrUnbalanced
 		}
 		return Result{ID: id}, f.q.AuditJournal(ctx, db.AuditJournalParams{EntityID: j.Entity, Actor: j.Actor, JournalID: id})
 	})

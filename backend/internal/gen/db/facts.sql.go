@@ -202,32 +202,30 @@ func (q *Queries) ReverseEntries(ctx context.Context, arg ReverseEntriesParams) 
 	return result.RowsAffected(), nil
 }
 
-const writeEntry = `-- name: WriteEntry :exec
+const writeEntries = `-- name: WriteEntries :execrows
 INSERT INTO entries (entity_id, journal_id, line_count, line_no, account_key, currency, side, amount)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::numeric)
+SELECT $1::text, $2::bigint, $3::int, n::int,
+       line->>'Account', line->>'Currency', line->>'Side', (line->>'Amount')::numeric
+FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS batch(line,n)
+ORDER BY n
 `
 
-type WriteEntryParams struct {
-	EntityID   string
-	JournalID  int64
-	LineCount  int32
-	LineNo     int32
-	AccountKey string
-	Currency   string
-	Side       string
-	AmountText string
+type WriteEntriesParams struct {
+	EntityID  string
+	JournalID int64
+	LineCount int32
+	Lines     []byte
 }
 
-func (q *Queries) WriteEntry(ctx context.Context, arg WriteEntryParams) error {
-	_, err := q.db.Exec(ctx, writeEntry,
+func (q *Queries) WriteEntries(ctx context.Context, arg WriteEntriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, writeEntries,
 		arg.EntityID,
 		arg.JournalID,
 		arg.LineCount,
-		arg.LineNo,
-		arg.AccountKey,
-		arg.Currency,
-		arg.Side,
-		arg.AmountText,
+		arg.Lines,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

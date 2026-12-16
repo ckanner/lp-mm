@@ -116,7 +116,6 @@ func (f *Facts) budget(ctx context.Context, entity, owner, symbol string) (Budge
 			return b, ErrInvalid
 		}
 	}
-	zone := "UTC"
 	if symbol != "" {
 		r, err = f.lockRule(ctx, entity, owner, symbol, &b.Limits.Direction)
 		if err != nil {
@@ -131,6 +130,13 @@ func (f *Facts) budget(ctx context.Context, entity, owner, symbol string) (Budge
 		if !b.Limits.Global.Valid() || !b.Limits.Direction.Valid() || b.Limits.Asset != symbol || b.Limits.Currency != u.Currency {
 			return b, ErrInvalid
 		}
+	}
+	return f.assessBudget(ctx, entity, b, u.UsedText, lots)
+}
+
+func (f *Facts) assessBudget(ctx context.Context, entity string, b BudgetSnapshot, used string, lots []capacity.Lot) (BudgetSnapshot, error) {
+	zone := "UTC"
+	if b.Limits.Asset != "" {
 		zone = b.Limits.Zone
 	}
 	// Every writer for an entity takes the global lock before choosing a
@@ -140,7 +146,7 @@ func (f *Facts) budget(ctx context.Context, entity, owner, symbol string) (Budge
 		return b, err
 	}
 	b.At, b.Day, b.Limits.Daily = time.UnixMicro(day.AtUs).UTC(), day.Today, day.DailyUsed
-	b.State, err = b.Policy.Assess(u.UsedText, lots, b.At)
+	b.State, err = b.Policy.Assess(used, lots, b.At)
 	return b, err
 }
 
@@ -215,6 +221,25 @@ var ErrExpired = errors.New("expired after acquiring locks")
 // Admit charges one authorized business key. The enclosing fill transaction
 // writes the actual order, accounting, risk and receipt or rolls all of it back.
 func (f *Facts) Admit(ctx context.Context, a Admission) (Result, error) {
+	return f.admit(ctx, a, nil)
+}
+
+// Only the private path from tradingGate to the first reservation may reuse
+// CREDIT rows. All four rows are still locked FOR UPDATE, and neither the
+// trade nor the claim inserts change them. Never reuse a day, time, decision
+// or deposit valuation. Independent admissions always acquire fresh locks.
+func (f *Facts) recheckBudget(ctx context.Context, entity, owner, base string, g *orderGate) (BudgetSnapshot, error) {
+	if g == nil || g.budget.Policy.Mode != capacity.Credit {
+		return f.QuoteBudget(ctx, entity, owner, base)
+	}
+	b := g.budget
+	if g.lockedBy != f || g.Plan.Entity != entity || g.Plan.Institution != owner || b.Limits.Asset != base {
+		return BudgetSnapshot{}, ErrInvalid
+	}
+	return f.assessBudget(ctx, entity, b, b.State.Used.String(), nil)
+}
+
+func (f *Facts) admit(ctx context.Context, a Admission, g *orderGate) (Result, error) {
 	return f.record(func() (Result, error) {
 		if !validKeys(a.Entity, a.ClientOrderID, a.Actor) || !catalog.ValidSubject(a.Institution) {
 			return Result{}, ErrInvalid
@@ -229,7 +254,7 @@ func (f *Facts) Admit(ctx context.Context, a Admission) (Result, error) {
 		}
 		d := a.Demand
 		base, _, _ := strings.Cut(d.Pair, "/")
-		b, err := f.QuoteBudget(ctx, a.Entity, a.Institution, base)
+		b, err := f.recheckBudget(ctx, a.Entity, a.Institution, base, g)
 		if err != nil {
 			return Result{}, err
 		}

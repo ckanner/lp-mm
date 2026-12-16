@@ -24,7 +24,7 @@ func TestCashClaims(t *testing.T) {
 	ctx := t.Context()
 	post := func(f *Facts) error { _, err := f.RecordCash(ctx, p); return err }
 	claim := []sqlStep{rowOf("CheckCashAccount", int64(1)), rowOf("CheckCashAccount", int64(2))}
-	full := slices.Concat(claim, []sqlStep{rowOf("ClaimJournal", int64(120)), countOf("WriteEntry", 1), countOf("WriteEntry", 1), countOf("AuditJournal", 1),
+	full := slices.Concat(claim, []sqlStep{rowOf("ClaimJournal", int64(120)), countOf("WriteEntries", 2), countOf("AuditJournal", 1),
 		rowOf("AddCashEvidence", int64(31)), countOf("BookDepositLot", 1)}, fundingValuation())
 	proofScript(t, full, post)
 	proofScript(t, slices.Concat(claim, []sqlStep{sqlError("ClaimJournal", pgx.ErrNoRows), rowOf("MatchJournal", int64(120)), rowOf("ReplayCashEvidence", int64(31))}), post)

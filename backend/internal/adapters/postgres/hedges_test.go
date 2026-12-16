@@ -51,6 +51,9 @@ func mockHedge(t *testing.T, names ...string) *hedgeTx {
 	us := sampleTime.UnixMicro()
 	raw := []byte(`{"Bids":[{"Price":"99.9","Quantity":"2"}],"Asks":[{"Price":"100.1","Quantity":"1"}]}`)
 	for i, s := range tx.steps {
+		if s.name == "WriteEntries" {
+			tx.steps[i].id = 6
+		}
 		if s.name == "ExistingHedge" {
 			tx.steps[i].err = pgx.ErrNoRows
 		}
