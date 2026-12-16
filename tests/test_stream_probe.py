@@ -2,13 +2,16 @@
 import argparse
 import io
 import json
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
+from decimal import Decimal
+from http.client import IncompleteRead
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import compare_orders  # noqa: E402
 import stream_probe as probe  # noqa: E402
 import stream_staircase as stairs  # noqa: E402
 
@@ -19,6 +22,33 @@ class StreamEvidence(unittest.TestCase):
         for raw in ("0", "1", "30,10", "10,10", "61", "40,50,60", "2,"):
             with self.subTest(raw=raw), self.assertRaises((ValueError, argparse.ArgumentTypeError)):
                 stairs.levels(raw)
+
+    def test_paired_order_and_failure(self):
+        out = io.StringIO()
+        calls = []
+        def install(names, ports, binary):
+            self.assertEqual(len(names), 50)
+            return nullcontext((binary, ports))
+
+        def run(site, session, names, steps, readers):
+            self.assertEqual((site[0], steps, readers), (session, (10, 30, 50), 96))
+            calls.append(site)
+
+        with patch.object(stairs, "installation", install), patch.object(
+                stairs, "sign_in", lambda sites, names: [s[0] for s in sites]), patch.object(
+                stairs, "exercise", run), redirect_stdout(out):
+            compare_orders.compare({"A": "old", "B": "new"}, 2)
+        left, right = compare_orders.PORT_PAIRS
+        self.assertEqual(calls, [("old", left), ("new", right), ("new", left), ("old", right)])
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), dict(completed=2, canScale=False))
+        failed = io.StringIO()
+        with patch.object(stairs, "installation", install), patch.object(
+                stairs, "sign_in", return_value=[1, 2]), patch.object(
+                stairs, "exercise", side_effect=probe.LocalError("no receipt")) as exercise, redirect_stdout(failed):
+            with self.assertRaises(probe.LocalError):
+                compare_orders.compare({"A": "old", "B": "new"}, 2)
+        exercise.assert_called_once()
+        self.assertNotIn("completed", failed.getvalue())
 
     def test_closed_loop_burst(self):
         samples = [(0, 1000*i, 200, {"fake": "discard"}) for i in range(1, 21)]
@@ -36,6 +66,11 @@ class StreamEvidence(unittest.TestCase):
             stairs.report("missing", 21, samples)
         with self.assertRaises(probe.LocalError):
             stairs.report("serial", 2, [(0, 10, 200, {}), (10, 20, 200, {})])
+
+    def test_partial_overlap_is_not_a_full_order_burst(self):
+        samples = [(i*1000, i*1000+1500, 200, {}) for i in range(50)]
+        with self.assertRaisesRegex(probe.LocalError, "成交峰值"):
+            stairs.report("order", 50, samples)
 
     def test_overload_requires_expected_cause(self):
         class Results:
@@ -55,6 +90,21 @@ class StreamEvidence(unittest.TestCase):
                              [{"clientOrderId": "first"}, {"clientOrderId": "second"}])
             lookup.assert_called_once_with(None, probe.PORTS[1], probe.HOST, "/v1/orders/by-client-id/second", headers=auth)
 
+    def test_unknowns_checked_before_peak_failure(self):
+        class Results:
+            def map(self, send, indexes):
+                return [(0, 100, 0, {}), (101, 200, 502, {})]
+        auth = [{"id": "first"}, {"id": "second"}]
+        out = io.StringIO()
+        with redirect_stdout(out), patch.object(probe.local, "request", side_effect=[
+                IncompleteRead(b""), (200, {}, b"")]) as lookup, self.assertRaises(probe.LocalError):
+            stairs.burst(Results(), None, "order", auth, "orders",
+                         [{"clientOrderId": "x"}, {"clientOrderId": "y"}])
+        self.assertEqual([c.args[3] for c in lookup.call_args_list],
+                         ["/v1/orders/by-client-id/x", "/v1/orders/by-client-id/y"])
+        self.assertEqual([c.kwargs["headers"] for c in lookup.call_args_list], auth)
+        self.assertEqual(json.loads(out.getvalue()), dict(unknown_orders=2, unknown_orders_found=1))
+
     def test_incomplete_measurement(self):
         rows = [(None, {"quote": (1000, 2001)}) for _ in range(15)]
         self.assertEqual(probe.summarize(rows, "quote"), {"count": 15, "p95_us": 2, "max_us": 2})
@@ -62,6 +112,31 @@ class StreamEvidence(unittest.TestCase):
             probe.summarize(rows[:-1], "quote")
         with self.assertRaises(probe.LocalError):
             probe.summarize(rows, "depth")
+
+    def test_staircase_reconciles_each_customer_and_trade(self):
+        receipts = [dict(quoteId=f"Q{i}", orderId=f"O{i}", fillId=f"F{i}") for i in range(5)]
+        orders = [["a", "stairs-0", "Q0", "O0", "F0"], ["b", "stairs-0", "Q1", "O1", "F1"],
+                  ["a", "stairs-1", "Q2", "O2", "F2"], ["b", "stairs-1", "Q3", "O3", "F3"],
+                  ["c", "stairs-1", "Q4", "O4", "F4"]]
+        usage = [["c", "USD", Decimal("700.7"), Decimal("0.01")],
+                 ["a", "USD", Decimal("1401.4"), Decimal("0.02")],
+                 ["b", "USD", Decimal("1401.4"), Decimal("0.02")]]
+        books = dict(orders=orders[::-1], counts=[5]*7, journals=7, entries=24, settled=0, sent=0,
+                     lines=20, balances=0, usage=usage, days=0, net="-0.05")
+
+        def verify(**overrides):
+            stairs.verify_books(["a", "b", "c"], (2, 3), receipts, books | overrides)
+
+        verify()
+        # The totals still match when two merchant keys or amounts are swapped.
+        swapped = [["b", *orders[0][1:]], ["a", *orders[1][1:]], *orders[2:]]
+        mixed = [["a", *usage[0][1:]], ["c", *usage[1][1:]], usage[2]]
+        for field, bad in (("orders", swapped), ("orders", None), ("counts", [5]*6+[6]),
+                           ("journals", 8), ("entries", 25), ("settled", 1), ("sent", 1),
+                           ("lines", 19), ("balances", 1), ("usage", mixed), ("usage", None),
+                           ("days", 1), ("net", "-0.050000000000000001"), ("net", None)):
+            with self.subTest(field=field), self.assertRaises(probe.LocalError):
+                verify(**{field: bad})
 
 
 if __name__ == "__main__":
