@@ -77,7 +77,7 @@ func TestOrderUnitGate(t *testing.T) {
 	orderRun(t, expired[:i+2], quote, orders.ErrUnavailable)
 	obs.At = obs.Until
 	m.scope.Observations["USDT"] = obs
-	orderRun(t, untilStep(steps, riskEnsure), quote, orders.ErrUnavailable)
+	orderRun(t, untilStep(steps, riskLock), quote, orders.ErrUnavailable)
 	m = orderFixture(t)
 	m.scope.Controls = nil
 	orderRun(t, steps[:len(steps)-1], quote, orders.ErrUnavailable)
@@ -202,13 +202,13 @@ func TestOrderUnitCommitGuards(t *testing.T) {
 	for _, pair := range [][2]string{{"BeginBudget", "ExistingBudget"}, {"AddRiskEvent", "ReplayRiskEvent"}, {"ClaimJournal", "MatchJournal"}} {
 		orderRun(t, append(untilStep(steps, pair[0]), sqlError(pair[0], pgx.ErrNoRows), rowOf(pair[1], int64(1))), place, ErrConflict)
 	}
-	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS-1)), place, orders.ErrUnavailable)
-	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1000000)), place, orders.ErrUnavailable)
+	orderRun(t, append(untilStep(steps, "RecordLimit"), orderDecision(orderUS-1)), place, orders.ErrUnavailable)
+	orderRun(t, append(untilStep(steps, "RecordLimit"), orderDecision(orderUS+1000000)), place, orders.ErrUnavailable)
 	orderRun(t, append(untilStep(steps, "ConsumeQuote"), sqlError("ConsumeQuote", pgx.ErrNoRows)), place, orders.ErrExpired)
-	orderRun(t, append(steps[:len(steps)-3:len(steps)-3], stateStep(3, false)), place, orders.ErrUnavailable)
+	orderRun(t, append(steps[:len(steps)-2:len(steps)-2], stateStep(3, false)), place, orders.ErrUnavailable)
 	old.Until = sampleTime.Add(time.Microsecond)
 	m.scope.Controls[m.req.Pair] = old
-	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1), rowOf("ConsumeQuote", int64(2))), place, orders.ErrUnavailable)
+	orderRun(t, append(untilStep(steps, "RecordLimit"), orderDecision(orderUS+1), rowOf("ConsumeQuote", int64(2))), place, orders.ErrUnavailable)
 }
 
 func TestOrderDecisionClock(t *testing.T) {
@@ -216,12 +216,12 @@ func TestOrderDecisionClock(t *testing.T) {
 	place := func(f *Facts) error { _, e := f.PlaceOrder(t.Context(), m.scope, m.intent); return e }
 	m.product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: orderUS, End: orderUS + 1}}}
 	steps := m.steps()
-	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1)), place, orders.ErrClosed)
+	orderRun(t, append(untilStep(steps, "RecordLimit"), orderDecision(orderUS+1)), place, orders.ErrClosed)
 	orderRun(t, m.steps(), place, nil)
 	m = orderFixture(t)
 	steps = m.steps()
 	steps[slices.IndexFunc(steps, func(s sqlStep) bool { return s.name == "HedgeFreeStock" })].values[1] = orderUS + 1
-	orderRun(t, append(untilStep(steps, "DecisionHold"), rowOf("DecisionHold", int64(4), orderUS+1)), place, orders.ErrUnavailable)
+	orderRun(t, append(untilStep(steps, "RecordLimit"), orderDecision(orderUS+1)), place, orders.ErrUnavailable)
 }
 
 func TestOrderBrokerDepthExpiry(t *testing.T) {

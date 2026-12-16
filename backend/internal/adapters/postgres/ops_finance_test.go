@@ -30,8 +30,8 @@ func TestFinanceAPI(t *testing.T) {
 		}
 		return e
 	}
-	steps := []sqlStep{sessionSQL("LockSession", profile, 320000), clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL, sessionSQL("ReadSession", profile, 320000), clockSQL, opClaim(),
-		rowOf("LockReconBoard", int64(4)), rowOf("ReadReconBoard", asJSON(frame)), rowOf("SaveBankObservation", int64(2)), opSave(), clockSQL, auditSQL}
+	steps := []sqlStep{sessionSQL("LockSession", profile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", profile, 320000), opClaim(),
+		rowOf("LockReconBoard", int64(4)), rowOf("ReadReconBoard", asJSON(frame)), rowOf("SaveBankObservation", int64(2)), opSave(), activeSQL}
 	runAccess(t, steps, call, nil, 2)
 }
 

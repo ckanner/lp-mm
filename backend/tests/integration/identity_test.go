@@ -203,6 +203,9 @@ func TestIdentityMeterAndExpiry(t *testing.T) {
 	}
 	expect(t, f.b, `(SELECT count(*)=1 FROM access_events WHERE action='TRADE' AND outcome='REJECTED') AND
  (SELECT count(*)=0 FROM access_events WHERE action='TRADE' AND outcome='OK')`)
+	// Blocked admissions must never extend a session. Disable normal sliding
+	// by setting the current idle deadline far beyond the configured minute.
+	execute(t, f.a, "UPDATE access_sessions SET idle_until=deadline")
 	for _, bucket := range []string{"USER", "CLIENT", "LOGIN"} {
 		execute(t, f.b, "UPDATE access_limits SET window_no=window_no+1000000 WHERE bucket=$1", bucket)
 		var err error
@@ -216,6 +219,7 @@ func TestIdentityMeterAndExpiry(t *testing.T) {
 		}
 		execute(t, f.b, "DELETE FROM access_limits WHERE bucket=$1", bucket)
 	}
+	expect(t, f.a, "(SELECT idle_until=deadline FROM access_sessions)")
 	execute(t, f.a, "UPDATE access_sessions SET idle_until=1")
 	for _, op := range []identity.Action{identity.Renew, identity.Current, identity.Logout} {
 		if _, err := s.Session(ctx, f.request, f.Rules, t0, op); !errors.Is(err, identity.ErrLogin) {
@@ -252,12 +256,97 @@ func TestIdentityConcurrentBudget(t *testing.T) {
 		}
 	}
 	expect(t, f.a, "(SELECT count(*)=3 AND max(used)=1 FROM access_limits)")
+	// Exercise the combined statement too. Only one CLIENT slot remains.
+	// Both USER charges must persist, even when the second CLIENT is denied.
+	m := db.MeterSessionParams{Entity: "issuer", Principal: "alice", WindowNo: 701, UserLimit: 3, Target: "AC1", ClientLimit: 2}
+	type result struct {
+		row db.MeterSessionRow
+		err error
+	}
+	results := make(chan result, 2)
+	for _, conn := range []*pgx.Conn{f.a, f.b} {
+		go func() {
+			row, err := db.New(conn).MeterSession(ctx, m)
+			results <- result{row, err}
+		}()
+	}
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || a.row.Slid || b.row.Slid || a.row.Admitted == b.row.Admitted {
+		t.Fatal("one client slot", a, b)
+	}
+	expect(t, f.a, `(SELECT used=3 FROM access_limits WHERE bucket='USER' AND subject='alice')
+ AND (SELECT used=2 FROM access_limits WHERE bucket='CLIENT' AND subject='AC1')`)
+	m.Target = "AC2"
+	row, err := db.New(f.a).MeterSession(ctx, m)
+	if err != nil || row.Admitted || row.Slid {
+		t.Fatal("USER denial", err, row)
+	}
+	m.WindowNo++
+	m.Target = ""
+	row, err = db.New(f.a).MeterSession(ctx, m)
+	if err != nil || !row.Admitted || row.Slid {
+		t.Fatal("role-only renewal", err, row)
+	}
+	expect(t, f.b, `(SELECT count(*)=1 FROM access_limits WHERE bucket='CLIENT')
+ AND (SELECT window_no=702 AND used=1 FROM access_limits WHERE bucket='USER')`)
+}
+
+// Confirm both lock modes sample time after a conflicting update has
+// committed. A clock projected inside SELECT ... FOR UPDATE can be stale.
+func checkSessionClock(t *testing.T, f authFixture, session authn.Ticket, exclusive bool) {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := f.a.Begin(ctx)
+	requireOK(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT FROM access_sessions FOR UPDATE")
+	requireOK(t, err)
+	pid := int32(f.b.PgConn().PID())
+	wait := make(chan error, 1)
+	var row db.ReadSessionRow
+	go func() {
+		q := db.New(f.b)
+		input := db.ReadSessionParams{Digest: session.Digest(), EntityID: "issuer", Site: "platform"}
+		if exclusive {
+			r, e := q.LockSession(ctx, db.LockSessionParams(input))
+			row = db.ReadSessionRow(r)
+			wait <- e
+		} else {
+			var e error
+			row, e = q.ReadSession(ctx, input)
+			wait <- e
+		}
+	}()
+	for {
+		var blocked bool
+		requireOK(t, tx.QueryRow(ctx, "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1::int))", pid).Scan(&blocked))
+		if blocked {
+			break
+		}
+		select {
+		case e := <-wait:
+			t.Fatalf("session read did not wait: %v", e)
+		default:
+		}
+	}
+	_, err = tx.Exec(ctx, "SELECT pg_sleep(0.005)")
+	requireOK(t, err)
+	var bound int64
+	requireOK(t, tx.QueryRow(ctx, `UPDATE access_sessions
+ SET idle_until=floor(extract(epoch FROM clock_timestamp())*1000)::bigint RETURNING idle_until`).Scan(&bound))
+	requireOK(t, tx.Commit(ctx))
+	requireOK(t, <-wait)
+	if row.IdleUntil != bound || row.AtMs < bound {
+		t.Fatalf("stale grant after contention, exclusive=%t", exclusive)
+	}
 }
 
 func TestIdentityTransactionBoundary(t *testing.T) {
 	f := createAuthFixture(t)
 	ctx := t.Context()
 	session := f.login(t)
+	checkSessionClock(t, f, session, true)
+	checkSessionClock(t, f, session, false)
 	s := postgres.New(f.a)
 	calls := 0
 	run := func() error {

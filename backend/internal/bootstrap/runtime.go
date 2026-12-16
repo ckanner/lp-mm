@@ -228,7 +228,7 @@ func (r Runtime) connection() (*pgxpool.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.MaxConns = 5
+	cfg.MaxConns = postgres.TradingConnections
 	c := cfg.ConnConfig
 	c.ConnectTimeout = 5 * time.Second
 	c.RuntimeParams = map[string]string{"statement_timeout": "15s", "lock_timeout": "5s", "search_path": "public"}

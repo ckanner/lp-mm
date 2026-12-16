@@ -55,10 +55,7 @@ func (f *Facts) readGrant(ctx context.Context, a admission, exclusive bool) (Gra
 	if err != nil {
 		return Grant{}, 0, 0, err
 	}
-	now, err := f.q.IdentityTime(ctx)
-	if err != nil {
-		return Grant{}, 0, 0, err
-	}
+	now := row.AtMs
 	if now >= row.IdleUntil || now >= row.Deadline {
 		return Grant{}, 0, 0, identity.ErrLogin
 	}
@@ -70,23 +67,40 @@ func (f *Facts) readGrant(ctx context.Context, a admission, exclusive bool) (Gra
 	return Grant{Session: identity.Session{Profile: p, Revision: row.Revision, ExpiresAt: time.UnixMilli(row.IdleUntil).UTC()}, Target: target}, now, row.Deadline, err
 }
 
-func (f *Facts) meter(ctx context.Context, a admission, ev *db.AuditAccessParams, second int64) error {
+func (f *Facts) meter(ctx context.Context, a admission, ev *db.AuditAccessParams, second, until int64) error {
 	// Control and session termination do not queue behind trading quotas.
 	if a.access.Action == identity.Halt || a.access.Action == identity.Logout {
 		return nil
 	}
-	if err := f.quota(ctx, ev, "USER", ev.Principal, second, a.rules.UserPerSecond); err != nil || ev.Outcome != "OK" || ev.Target == "" {
+	slide := a.access.Action != identity.Renew
+	row, err := f.q.MeterSession(ctx, db.MeterSessionParams{
+		Entity: ev.EntityID, Principal: ev.Principal, Target: ev.Target, WindowNo: second,
+		UserLimit: int32(a.rules.UserPerSecond), ClientLimit: int32(a.rules.ClientPerSecond),
+		Digest: a.ticket.Digest(), Slide: slide, IdleUntil: until,
+	})
+	if err != nil {
 		return err
 	}
-	return f.quota(ctx, ev, "CLIENT", ev.Target, second, a.rules.ClientPerSecond)
+	if row.Slid != (row.Admitted && slide) {
+		return ErrInvalid
+	}
+	if !row.Admitted {
+		ev.Outcome = "LIMITED"
+	}
+	return nil
 }
 
 func (s *Store) admit(ctx context.Context, a admission) (authn.Ticket, error) {
 	if !a.valid() {
 		return authn.Ticket{}, identity.ErrInvalid
 	}
+	release, err := s.sessions.acquire(ctx, a.ticket)
+	if err != nil {
+		return authn.Ticket{}, err
+	}
+	defer release()
 	out := a.ticket
-	err := s.accessDecision(ctx, a.event(), func(f *Facts, ev *db.AuditAccessParams) error {
+	err = s.accessDecision(ctx, a.event(), func(f *Facts, ev *db.AuditAccessParams) error {
 		g, now, end, err := f.readGrant(ctx, a, a.access.Action != identity.Halt)
 		ev.Principal, ev.Revision = g.Principal, g.Revision
 		if errors.Is(err, identity.ErrLogin) {
@@ -101,7 +115,8 @@ func (s *Store) admit(ctx context.Context, a admission) (authn.Ticket, error) {
 			return err
 		}
 		ev.Target = g.Target
-		if err = f.meter(ctx, a, ev, now/1000); err != nil || ev.Outcome != "OK" {
+		until := min(now+a.rules.Idle.Milliseconds(), end)
+		if err = f.meter(ctx, a, ev, now/1000, until); err != nil || ev.Outcome != "OK" {
 			return err
 		}
 		if !sessionAction(a.access.Action) {
@@ -111,7 +126,6 @@ func (s *Store) admit(ctx context.Context, a admission) (authn.Ticket, error) {
 			out.Session = g.Session
 			return nil
 		}
-		until := min(now+a.rules.Idle.Milliseconds(), end)
 		if a.access.Action == identity.Renew || a.access.Action == identity.Logout {
 			if err = f.q.DropSession(ctx, a.ticket.Digest()); err != nil {
 				return err
@@ -125,8 +139,6 @@ func (s *Store) admit(ctx context.Context, a admission) (authn.Ticket, error) {
 				Site: string(a.request.Surface), IdleUntil: until, Deadline: end}); err != nil {
 				return err
 			}
-		} else if err = f.q.SlideSession(ctx, db.SlideSessionParams{Digest: a.ticket.Digest(), IdleUntil: until}); err != nil {
-			return err
 		}
 		out.Session = g.Session
 		out.ExpiresAt = time.UnixMilli(until).UTC()
@@ -163,7 +175,7 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 	}
 	ev := a.event()
 	ev.Principal, ev.Revision = admitted.Principal, admitted.Revision
-	err = s.WithinFacts(ctx, func(f *Facts) error {
+	err = s.withDecisionSlot(ctx, x.Action, t, func(f *Facts) error {
 		g, _, _, err := f.readGrant(ctx, a, false)
 		if err != nil {
 			return err
@@ -172,14 +184,18 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 		if err = apply(f, g); err != nil {
 			return err
 		}
-		at, err := f.q.IdentityTime(ctx)
+		written, err := f.q.AuditActiveAccess(ctx, db.AuditActiveAccessParams{
+			EntityID: ev.EntityID, RequestID: ev.RequestID, Site: ev.Site, Peer: ev.Peer,
+			Principal: ev.Principal, Revision: ev.Revision, Action: ev.Action, Target: ev.Target,
+			Resource: ev.Resource, ExpiresAt: g.ExpiresAt.UnixMilli(),
+		})
 		if err != nil {
 			return err
 		}
-		if at >= g.ExpiresAt.UnixMilli() {
+		if written != 1 {
 			return identity.ErrLogin
 		}
-		return f.q.AuditAccess(ctx, ev)
+		return nil
 	})
 	if err == nil || errors.Is(err, ErrCommitUnknown) {
 		return err

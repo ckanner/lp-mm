@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/pricing"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -82,7 +85,63 @@ const (
 	riskLock   = "LockRiskBook"
 )
 
-var positionRead = []string{riskEnsure, riskLock, "EnsurePosition", "LockRiskPosition"}
+var positionRead = []string{riskLock, "LockRiskPosition"}
+
+func TestStoredLotQuantities(t *testing.T) {
+	lots := []storedLot{{1, 100, 102, "0.1"}, {2, 103, 200, "0.1"}, {3, 109, 110, "0.2"}, {4, 110, 110, "0.2"}}
+	row := db.LockRiskPositionRow{Net: "-0.6", Average: "100", OpenCost: "60", Revision: 4, Realized: "0", Lots: asJSON(lots)}
+	p, err := loadPosition(riskKey, row)
+	if err != nil || !bytes.Equal(saveLots(p.Lots), row.Lots) {
+		t.Fatal("stored lot sequence changed", err)
+	}
+	lots[2].Quantity = "0.2000000000000000000"
+	row.Lots = asJSON(lots)
+	if _, err = loadPosition(riskKey, row); !errors.Is(err, ErrInvalid) {
+		t.Fatal("accepted excess scale after equal quantities")
+	}
+}
+
+func BenchmarkLoadLots(b *testing.B) {
+	for _, count := range []int{90, 1000} {
+		lots := make([]storedLot, count)
+		for i := range lots {
+			lots[i] = storedLot{ID: int64(i + 1), Opened: 2000, Due: 3000, Quantity: "0.01"}
+		}
+		row := db.LockRiskPositionRow{Net: map[int]string{90: "0.9", 1000: "10"}[count], Average: "100", OpenCost: strconv.Itoa(count), Revision: int64(count), Realized: "0", Lots: asJSON(lots)}
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			for b.Loop() {
+				p, err := loadPosition(riskKey, row)
+				if err != nil {
+					b.Fatal(err)
+				}
+				_ = saveLots(p.Lots)
+			}
+		})
+	}
+}
+
+func TestPositionFirstUse(t *testing.T) {
+	read := func(f *Facts) error { _, err := f.LockPosition(t.Context(), riskKey); return err }
+	// An insert may have lost ON CONFLICT to another transaction. Only
+	// the subsequent locking read supplies a usable snapshot.
+	create := func() *riskTx {
+		tx := mockRisk(t, riskLock, riskEnsure, riskLock, "LockRiskPosition", "EnsurePosition", "LockRiskPosition")
+		tx.steps[0].err, tx.steps[3].err = pgx.ErrNoRows, pgx.ErrNoRows
+		tx.steps[1].id, tx.steps[4].id = 0, 0
+		return tx
+	}
+	create().check(t, nil, read)
+	for _, i := range []int{1, 2, 4, 5} {
+		tx := create()
+		tx.failed(i, io.EOF)
+		tx.check(t, io.EOF, read)
+	}
+	for _, i := range []int{2, 5} {
+		tx := create()
+		tx.failed(i, pgx.ErrNoRows)
+		tx.check(t, pgx.ErrNoRows, read)
+	}
+}
 
 func TestPositionReader(t *testing.T) {
 	for _, tc := range []struct {
@@ -106,15 +165,15 @@ func TestExecutionRiskWrites(t *testing.T) {
 	ctx := t.Context()
 	x := risk.Fill{Key: riskKey, ID: 2, Quantity: decimalValue(t, "1"), Price: decimalValue(t, "99"), At: sampleTime}
 	write := func(f *Facts) error { _, e := f.ApplyExecution(ctx, x); return e }
-	names := []string{riskEnsure, riskLock, "AddRiskEvent", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg"}
+	names := []string{riskLock, "AddRiskEvent", "LockRiskPosition", "SaveRiskLeg"}
 	for i := range names {
 		tx := mockRisk(t, names...)
 		tx.failed(i, io.EOF)
 		tx.check(t, io.EOF, write)
 	}
 	mockRisk(t, names...).check(t, nil, write)
-	tx := mockRisk(t, riskEnsure, riskLock, "AddRiskEvent", "ReplayRiskEvent")
-	tx.steps[2].err = pgx.ErrNoRows
+	tx := mockRisk(t, riskLock, "AddRiskEvent", "ReplayRiskEvent")
+	tx.steps[1].err = pgx.ErrNoRows
 	tx.check(t, nil, func(f *Facts) error {
 		r, e := f.ApplyExecution(ctx, x)
 		if !r.Replay || r.ID != 17 {
@@ -123,7 +182,7 @@ func TestExecutionRiskWrites(t *testing.T) {
 		return e
 	})
 	x.Quantity, x.Price = decimalValue(t, "0.000000000000000001"), decimalValue(t, "0.01")
-	mockRisk(t, names[:5]...).check(t, risk.ErrInvalid, write)
+	mockRisk(t, names[:len(names)-1]...).check(t, risk.ErrInvalid, write)
 	x.Price = amount.Decimal{}
 	mockRisk(t).check(t, ErrInvalid, write)
 }
@@ -141,7 +200,7 @@ func TestClientRiskWrites(t *testing.T) {
 	}
 	window := risk.Window{Key: riskKey, Revision: 2, LongWait: 5 * time.Second}
 	write := func(f *Facts) error { _, err := f.ApplyRisk(t.Context(), "ref", a, at, window); return err }
-	mockRisk(t, riskEnsure, riskLock, "AddRiskEvent", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg", "EnsurePosition", "LockRiskPosition", "SaveRiskLeg").check(t, nil, write)
+	mockRisk(t, riskLock, "AddRiskEvent", "LockRiskPosition", "SaveRiskLeg", "LockRiskPosition", "SaveRiskLeg").check(t, nil, write)
 	if _, err = customerBooking(a, []risk.Window{window, window}); !errors.Is(err, ErrInvalid) {
 		t.Fatal("duplicate policy", err)
 	}
@@ -179,7 +238,7 @@ func TestEvaluateTransaction(t *testing.T) {
 	if d.ControlID != 17 || !d.BlockBuy || d.BlockSell || d.Sendable.String() != "-0.9" || d.DueAt != sampleTime.Add(time.Second) {
 		t.Fatal(d)
 	}
-	for _, i := range []int{1, 4, 5} {
+	for _, i := range []int{1, len(positionRead), len(positionRead) + 1} {
 		tx := runner()
 		tx.failed(i, io.EOF)
 		tx.check(t, io.EOF, eval)
@@ -190,11 +249,11 @@ func TestEvaluateTransaction(t *testing.T) {
 	mockRisk(t, positionRead...).check(t, ErrConflict, eval)
 	tx := runner()
 	tx.rows = [][]any{{"DOGE/USDT", "0.1"}}
-	tx.steps = tx.steps[:5]
+	tx.steps = tx.steps[:len(positionRead)+1]
 	tx.check(t, risk.ErrInvalid, eval)
 	in.Config.Revision = 0
 	tx = runner()
-	tx.steps = tx.steps[:5]
+	tx.steps = tx.steps[:len(positionRead)+1]
 	tx.check(t, risk.ErrPolicy, eval)
 }
 func TestRiskRestore(t *testing.T) {
@@ -212,7 +271,7 @@ func TestRiskRestore(t *testing.T) {
 	tx.seed(t)
 	tx.check(t, ErrConflict, restore)
 	tx = mockRisk(t, positionRead...)
-	tx.failed(3, io.EOF)
+	tx.failed(len(positionRead)-1, io.EOF)
 	tx.check(t, io.EOF, restore)
 	authorized = false
 	mockRisk(t).check(t, ErrInvalid, restore)
@@ -239,7 +298,7 @@ func TestRiskWakeAndReplay(t *testing.T) {
 		qty   string
 		want  error
 	}{
-		{-1, "1", nil}, {3, "1", io.EOF}, {4, "1", io.EOF}, {-1, "NaN", ErrInvalid}, {-1, "-1", risk.ErrInvalid},
+		{-1, "1", nil}, {len(positionRead) - 1, "1", io.EOF}, {len(positionRead), "1", io.EOF}, {-1, "NaN", ErrInvalid}, {-1, "-1", risk.ErrInvalid},
 	} {
 		tx := mockRisk(t, slices.Concat(positionRead, []string{"RiskMovements"})...)
 		tx.seed(t)

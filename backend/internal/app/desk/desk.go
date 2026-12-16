@@ -85,12 +85,17 @@ func (x Inputs) Scope(p id.Session, target string) orders.Scope {
 	}
 	s := orders.Scope{Entity: p.Organization, Institution: target, Subject: target, Actor: p.Principal,
 		AuthorizationRevision: p.Revision, Channel: orders.Customer,
-		CanRead: true, CanExport: true, CanTrade: p.Role != id.CustomerReader, CanQuote: p.Role != id.CustomerReader,
-		Live: x.Live, Observations: x.Observations, Controls: x.Controls, BrokerLimits: x.BrokerLimits}
+		CanRead: true, CanExport: true, CanTrade: p.Role != id.CustomerReader, CanQuote: p.Role != id.CustomerReader}
 	if p.Role == id.Trader {
 		s.Channel = orders.Trader
 		s.CanAdjust = true
 	}
+	return x.WithMarket(s)
+}
+
+// WithMarket attaches observations without changing any identity or permission.
+func (x Inputs) WithMarket(s orders.Scope) orders.Scope {
+	s.Live, s.Observations, s.Controls, s.BrokerLimits = x.Live, x.Observations, x.Controls, x.BrokerLimits
 	return s
 }
 

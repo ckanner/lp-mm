@@ -251,8 +251,8 @@ func TestReviewDeliverySession(t *testing.T) {
 	in := ops.Request{Query: ops.Query{Resource: "operations", ID: "review-1"}}
 	body := asJSON(ops.Receipt{OperationID: in.Query.ID, Audit: &ops.Audit{Kind: "EXTERNAL_REVIEW"}, Current: reviewExample(210, 0)})
 	for _, start := range []int{0, 50} {
-		steps := []sqlStep{sessionSQL("LockSession", profile, 320000), clockSQL, limitSQL, countOf("SlideSession", 1), auditSQL,
-			sessionSQL("ReadSession", profile, 320000), clockSQL, rowOf("ReadOperation", "EXTERNAL_REVIEW", "a", int64(1), "", "", "", true, body, false), clockSQL, auditSQL}
+		steps := []sqlStep{sessionSQL("LockSession", profile, 320000), meterSQL, auditSQL,
+			sessionSQL("ReadSession", profile, 320000), rowOf("ReadOperation", "EXTERNAL_REVIEW", "a", int64(1), "", "", "", true, body, false), activeSQL}
 		runAccess(t, steps, func(store *Store) error {
 			result, e := store.RunOperations(t.Context(), r, authPolicy, ticket, in)
 			if e != nil {

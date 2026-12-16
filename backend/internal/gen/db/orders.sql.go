@@ -173,28 +173,6 @@ func (q *Queries) CurrentUSD(ctx context.Context, entityID string) (string, erro
 	return net_usd, err
 }
 
-const decisionHold = `-- name: DecisionHold :one
-SELECT hold_id,(extract(epoch FROM valued_at)*1000000)::bigint AS filled_us FROM budget_decisions WHERE entity_id=$1 AND institution_id=$2 AND id=$3
-`
-
-type DecisionHoldParams struct {
-	EntityID      string
-	InstitutionID string
-	ID            int64
-}
-
-type DecisionHoldRow struct {
-	HoldID   int64
-	FilledUs int64
-}
-
-func (q *Queries) DecisionHold(ctx context.Context, arg DecisionHoldParams) (DecisionHoldRow, error) {
-	row := q.db.QueryRow(ctx, decisionHold, arg.EntityID, arg.InstitutionID, arg.ID)
-	var i DecisionHoldRow
-	err := row.Scan(&i.HoldID, &i.FilledUs)
-	return i, err
-}
-
 const findReceipt = `-- name: FindReceipt :one
 SELECT r.receipt FROM order_intents i JOIN order_receipts r ON r.intent_id=i.id
 WHERE r.entity_id=$1 AND r.institution_id=$2 AND r.subject_id=$3
@@ -503,9 +481,15 @@ func (q *Queries) TradingPolicy(ctx context.Context, arg TradingPolicyParams) (T
 	return i, err
 }
 
-const writeReceipt = `-- name: WriteReceipt :exec
-INSERT INTO order_receipts(intent_id,entity_id,institution_id,subject_id,quote_id,trade_id,fill_id,filled_us,revision,pair,receipt)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+const writeReceipt = `-- name: WriteReceipt :execrows
+WITH saved AS (
+ INSERT INTO order_receipts(intent_id,entity_id,institution_id,subject_id,quote_id,trade_id,fill_id,filled_us,revision,pair,receipt)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ RETURNING entity_id,institution_id,subject_id
+)
+INSERT INTO trading_audit(entity_id,institution_id,subject_id,actor,channel,auth_revision,reference,event)
+SELECT entity_id,institution_id,subject_id,$12::text,$13::text,
+ $14::bigint,$15::text,'FILLED' FROM saved
 `
 
 type WriteReceiptParams struct {
@@ -520,10 +504,14 @@ type WriteReceiptParams struct {
 	Revision      int64
 	Pair          string
 	Receipt       []byte
+	Actor         string
+	Channel       string
+	AuthRevision  int64
+	Reference     string
 }
 
-func (q *Queries) WriteReceipt(ctx context.Context, arg WriteReceiptParams) error {
-	_, err := q.db.Exec(ctx, writeReceipt,
+func (q *Queries) WriteReceipt(ctx context.Context, arg WriteReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, writeReceipt,
 		arg.IntentID,
 		arg.EntityID,
 		arg.InstitutionID,
@@ -535,6 +523,13 @@ func (q *Queries) WriteReceipt(ctx context.Context, arg WriteReceiptParams) erro
 		arg.Revision,
 		arg.Pair,
 		arg.Receipt,
+		arg.Actor,
+		arg.Channel,
+		arg.AuthRevision,
+		arg.Reference,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -159,6 +159,41 @@ func TestLotRemainders(t *testing.T) {
 	}
 }
 
+func TestEqualLotRemainders(t *testing.T) {
+	p := open(t, "1", "-1")
+	p.Lots = nil
+	tiny := n("0.000000000000000001")
+	for i, q := range []amount.Decimal{tiny, tiny, n("0.2"), n("0.2"), n("0.2"), n("0.399999999999999996"), tiny, tiny} {
+		p.Lots = append(p.Lots, risk.Lot{EventID: int64(i + 1), Quantity: q, OpenedAt: at, DueAt: at.Add(time.Second)})
+	}
+	before := slices.Clone(p.Lots)
+	if !p.Valid() || !slices.Equal(before, p.Lots) {
+		t.Fatal("multiple equal-quantity runs lost a lot")
+	}
+	for _, change := range []func(*risk.Lot){
+		func(l *risk.Lot) { l.EventID = 0 },
+		func(l *risk.Lot) { l.DueAt = l.OpenedAt.Add(-time.Microsecond) },
+		func(l *risk.Lot) { l.Quantity = n("0.199999999999999999") },
+		func(l *risk.Lot) { l.Quantity = n("0.200000000000000001") },
+	} {
+		copy(p.Lots, before)
+		change(&p.Lots[3])
+		if p.Valid() {
+			t.Fatal("invalid interior lot or a difference of one unit at scale 18")
+		}
+	}
+	p = open(t, "80000000000000000000000000000000000000", "-80000000000000000000000000000000000000")
+	p.Lots[0].Quantity = n("40000000000000000000000000000000000000")
+	p.Lots = append(p.Lots, risk.Lot{EventID: 2, Quantity: p.Lots[0].Quantity, OpenedAt: at, DueAt: at})
+	if !p.Valid() {
+		t.Fatal("large exact sum rejected")
+	}
+	p.Lots = append(p.Lots, risk.Lot{EventID: 3, Quantity: p.Lots[0].Quantity, OpenedAt: at, DueAt: at})
+	if p.Valid() {
+		t.Fatal("39-digit quantity accepted")
+	}
+}
+
 func TestFeeTakenFromAcquiredBase(t *testing.T) {
 	f := risk.Fill{Key: key, ID: 1, At: at, Quantity: n("0.1"), Price: n("70000"), Fee: n("0.0001"), FeeCurrency: "BTC"}
 	if !f.Valid() || f.NetBase() != n("0.0999") {

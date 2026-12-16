@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,14 +108,26 @@ func (p Position) Valid() bool {
 	}
 	avg, _ := p.OpenCost.Div(p.Net.Abs(), amount.MaxScale, amount.HalfEven)
 	rem := p.Net.Abs()
-	for _, l := range p.Lots {
+	first := 0
+	for i, l := range p.Lots {
 		if l.EventID <= 0 || l.Quantity.Sign() <= 0 || !bounded(l.Quantity) || !instant(l.OpenedAt) || !instant(l.DueAt) || l.DueAt.Before(l.OpenedAt) {
 			return false
 		}
-		// Subtract exactly once. A negative remainder means this lot
-		// exceeds the position still to be explained.
+		// Each lot keeps its own event ID, opening and due time. Only
+		// arithmetic is shared across consecutive equal quantities.
+		if i+1 < len(p.Lots) && l.Quantity == p.Lots[i+1].Quantity {
+			continue
+		}
+		qty := l.Quantity
+		if i > first {
+			// A positive slice length has at most 19 digits. The exact
+			// product uses at most 38+19 digits and scale 18.
+			count, _ := amount.ParsePositive(strconv.Itoa(i-first+1), 0)
+			qty, _ = qty.Mul(count)
+		}
+		first = i + 1
 		var err error
-		rem, err = rem.Sub(l.Quantity)
+		rem, err = rem.Sub(qty)
 		if err != nil || rem.Sign() < 0 {
 			return false
 		}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -37,6 +38,10 @@ func (f *Facts) replayOrder(ctx context.Context, s orders.Scope, x orders.Intent
 // PlaceOrder is called only within the authenticated transaction. A receipt
 // remains provisional until the outer WithinFacts reports successful COMMIT.
 func (f *Facts) PlaceOrder(ctx context.Context, s orders.Scope, x orders.Intent) (orders.Receipt, error) {
+	return f.placeOrder(ctx, s, x, nil)
+}
+
+func (f *Facts) placeOrder(ctx context.Context, s orders.Scope, x orders.Intent, observe func() desk.Inputs) (orders.Receipt, error) {
 	var receipt orders.Receipt
 	_, err := f.record(func() (Result, error) {
 		if !s.Valid() || !s.CanTrade {
@@ -53,6 +58,11 @@ func (f *Facts) PlaceOrder(ctx context.Context, s orders.Scope, x orders.Intent)
 		}
 		if err != nil {
 			return Result{}, err
+		}
+		// Only the winner of the unique intent claim needs market authority.
+		// Conflict/replay still uses the original subject and mismatch audit.
+		if observe != nil {
+			s = observe().WithMarket(s)
 		}
 		q, g, err := f.liveTerms(ctx, s, x.QuoteID)
 		if err != nil {
@@ -120,16 +130,12 @@ func (f *Facts) admitOrder(ctx context.Context, s orders.Scope, o orderPlan) (in
 	if err != nil {
 		return 0, 0, time.Time{}, err
 	}
-	b, err := f.admit(ctx, Admission{Entity: s.Entity, Institution: s.Institution, Actor: s.Actor, ClientOrderID: o.clientID, ExpiresAt: o.quote.ExpiresAt, Demand: o.gate.Demand(a)}, &o.gate)
+	b, row, err := f.admit(ctx, Admission{Entity: s.Entity, Institution: s.Institution, Actor: s.Actor, ClientOrderID: o.clientID, ExpiresAt: o.quote.ExpiresAt, Demand: o.gate.Demand(a)}, &o.gate)
 	if err != nil {
 		return 0, 0, time.Time{}, orderError(err)
 	}
 	if b.Replay {
 		return 0, 0, time.Time{}, ErrConflict
-	}
-	row, err := f.q.DecisionHold(ctx, db.DecisionHoldParams{EntityID: s.Entity, InstitutionID: s.Institution, ID: b.ID})
-	if err != nil {
-		return 0, 0, time.Time{}, err
 	}
 	at := time.UnixMicro(row.FilledUs).UTC()
 	if at.Before(o.gate.At) {
@@ -231,10 +237,14 @@ func (f *Facts) bookOrder(ctx context.Context, s orders.Scope, o orderPlan) (ord
 	}
 	r := o.receipt(trade, event, at)
 	data, _ := json.Marshal(r)
-	err = f.q.WriteReceipt(ctx, db.WriteReceiptParams{IntentID: o.intent, EntityID: s.Entity, InstitutionID: s.Institution, SubjectID: s.Subject,
-		QuoteID: r.QuoteID, TradeID: trade, FillID: event, FilledUs: at.UnixMicro(), Revision: r.Revision, Pair: r.Pair, Receipt: data})
+	n, err := f.q.WriteReceipt(ctx, db.WriteReceiptParams{IntentID: o.intent, EntityID: s.Entity, InstitutionID: s.Institution, SubjectID: s.Subject,
+		QuoteID: r.QuoteID, TradeID: trade, FillID: event, FilledUs: at.UnixMicro(), Revision: r.Revision, Pair: r.Pair, Receipt: data,
+		Actor: s.Actor, Channel: s.Channel, AuthRevision: s.AuthorizationRevision, Reference: r.OrderID})
+	// The final INSERT consumes only the saved receipt's RETURNING row.
+	// Suppressing either insert must abort the entire transaction.
+	_, err = appended(0, n, err)
 	if err != nil {
 		return orders.Receipt{}, err
 	}
-	return r, f.auditOrder(ctx, s, r.OrderID, "FILLED")
+	return r, nil
 }

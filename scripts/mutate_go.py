@@ -518,6 +518,12 @@ def quote_rejections():
     detect(pg,'orders_gate.go','if !r.expired {','if false && !r.expired {','TestQuoteRejectionCodes')
     detect(pg,'orders_gate.go','r.expired = ok && !at.Before(b.ValidUntil)','r.expired = ok && at.After(b.ValidUntil)','TestQuoteRejectionFacts')
     detect(pg,'orders_gate.go','g.At.UnixMicro() >= v.UntilUS','g.At.UnixMicro() > v.UntilUS','TestQuoteRejectionFacts')
+    detect(pg, "decision_slots.go", "turn: semaphore.NewWeighted(1)", "turn: semaphore.NewWeighted(2)", "TestSessionSlots")
+    detect(pg, "decision_slots.go", "if slot.users == 0", "if slot.users <= 1", "TestSessionSlots")
+    detect(pg, "decision_slots.go", "TradingConnections - 2", "TradingConnections - 1", "TestDecisionSlots")
+    detect(pg, "decision_slots.go", "action == identity.Trade || ", "", "TestDecisionSlots")
+    detect(pg, "decision_slots.go", "action == identity.Quote || ", "", "TestDecisionSlots")
+    detect(pg, "decision_slots.go", "action == identity.Manual", "action == identity.Read", "TestDecisionSlots")
     detect(pg,'orders_gate.go','!c.Valid(g.Controls[symbol].Position.Key, g.At)','!c.Valid(g.Controls[symbol].Position.Key, g.At) && g.marks[symbol].Sign() > 0','TestAllLegControlsBeforePortfolio')
     detect(pg,'ops_trade_audit.go','x.Kind == "REJECT_"+x.Reason','true','TestTradeAuditProjection')
     detect(pg,'ops_trade_audit.go','m.ParentID == x.ResourceID','false','TestTradeAuditProjection')
@@ -558,10 +564,15 @@ def order_contention():
     detect(pg, "capacity.go", "g.lockedBy != f || ", "", "TestOrderCreditIsolation")
     detect(pg, "capacity.go", "g.Plan.Institution != owner || ", "", "TestOrderCreditIsolation")
     detect(pg, "capacity.go", "b.State.Used.String(), nil)", '"1000", nil)', "TestOrderUnitAtomic")
+    detect(pg, "capacity.go", "row.HoldID != hold.ID", "false", "TestOrderStoredFacts")
+    detect(pg, "capacity.go", "b.storedCeiling != b.State.Ceiling.String()", "false", "TestOrderUnitAtomic")
+    detect(pg, "orders_place.go", "appended(0, n, err)", "appended(0, max(n, 1), err)", "TestOrderStoredFacts")
     detect(pg, "facts.go", "n != int64(count)", "n > int64(count)", "TestFinancialFacts/short_insert")
     detect("internal/domain/amount", "decimal.go", "fraction <= MaxScale", "fraction <= MaxScale+1", "TestWithinInputBounds")
     detect("internal/domain/amount", "decimal.go", "whole+fraction <= MaxDigits", "whole+fraction <= MaxDigits+1", "TestWithinInputBounds")
     detect("internal/domain/risk", "position.go", "!bounded(l.Quantity) || ", "", "TestLotRemainders")
+    detect("internal/domain/risk", "position.go", "strconv.Itoa(i-first+1)", "strconv.Itoa(i-first)", "TestEqualLotRemainders")
+    detect(pg, "risk.go", "l.Quantity != lots[i-1].Quantity", "false", "TestStoredLotQuantities")
 
 
 def main():
@@ -773,7 +784,9 @@ def main():
         ("internal/adapters/httpapi", "browser.go", '!exactHeader(c, "Origin", b.Origin, !write)', "false", "TestBrowserGuard"),
         ("internal/adapters/httpapi", "browser.go", 'desc.ByJSONName(k)', 'desc.ByName(protoreflect.Name(k))', "TestWireErrors"),
         ("internal/adapters/httpapi", "session.go", "Secure; HttpOnly; SameSite=Strict", "Secure; SameSite=Lax", "TestSessionIsolation"),
-        ("internal/adapters/postgres","permission.go","if at >= g.ExpiresAt.UnixMilli()", "if false && at >= g.ExpiresAt.UnixMilli()", "TestBusinessScopeAndRevocation"),
+        ("internal/adapters/postgres","permission.go","if written != 1", "if false && written != 1", "TestBusinessScopeAndRevocation"),
+        ("internal/adapters/postgres","permission.go","row.Slid != (row.Admitted && slide)", "false && row.Slid != (row.Admitted && slide)", "TestSessionAdmissionLimits"),
+        ("internal/adapters/postgres","desk.go","if quote {", "if quote || in.Task == desk.Place {", "TestDeskMarketLease"),
     ]:
         detect(*case)
 

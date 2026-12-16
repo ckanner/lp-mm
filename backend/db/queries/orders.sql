@@ -86,12 +86,15 @@ FROM order_quotes q WHERE u.quote_id=q.quote_id AND u.quote_id=sqlc.arg(quote_id
  AND q.expires_us>(extract(epoch FROM budget_now())*1000000)::bigint
 RETURNING u.revision;
 
--- name: DecisionHold :one
-SELECT hold_id,(extract(epoch FROM valued_at)*1000000)::bigint AS filled_us FROM budget_decisions WHERE entity_id=$1 AND institution_id=$2 AND id=$3;
-
--- name: WriteReceipt :exec
-INSERT INTO order_receipts(intent_id,entity_id,institution_id,subject_id,quote_id,trade_id,fill_id,filled_us,revision,pair,receipt)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11);
+-- name: WriteReceipt :execrows
+WITH saved AS (
+ INSERT INTO order_receipts(intent_id,entity_id,institution_id,subject_id,quote_id,trade_id,fill_id,filled_us,revision,pair,receipt)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ RETURNING entity_id,institution_id,subject_id
+)
+INSERT INTO trading_audit(entity_id,institution_id,subject_id,actor,channel,auth_revision,reference,event)
+SELECT entity_id,institution_id,subject_id,sqlc.arg(actor)::text,sqlc.arg(channel)::text,
+ sqlc.arg(auth_revision)::bigint,sqlc.arg(reference)::text,'FILLED' FROM saved;
 
 -- name: OrderAudit :exec
 INSERT INTO trading_audit(entity_id,institution_id,subject_id,actor,channel,auth_revision,reference,event)

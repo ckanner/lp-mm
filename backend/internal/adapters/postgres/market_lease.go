@@ -10,19 +10,21 @@ import (
 // LeasedMarketHeads is shared by the persistent simulator's initial snapshot
 // and its final transaction check. The same backend must still own both the
 // singleton lock and the pin for this exact generation, in this database.
-const LeasedMarketHeads = `SELECT h.venue, h.pair, h.generation, coalesce(b.levels->>'Origin','local') AS origin,
+// Inspect pg_locks once per statement. Never reuse a previous lease read.
+const LeasedMarketHeads = `WITH pins AS MATERIALIZED (
+ SELECT pid,classid,objid FROM pg_catalog.pg_locks
+ WHERE locktype='advisory' AND mode='ExclusiveLock' AND granted AND objsubid=1
+ AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+)
+ SELECT h.venue, h.pair, h.generation, coalesce(b.levels->>'Origin','local') AS origin,
  coalesce((b.levels->>'SandboxUntil')::bigint,0) AS sandbox_until
  FROM market_heads h JOIN market_books b USING(venue,pair,generation,sequence_no)
  WHERE h.active AND h.sequence_no>0
  AND (NOT (b.levels ? 'Origin') OR h.captured_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint-5000000)
  AND EXISTS (
-  SELECT 1 FROM pg_catalog.pg_locks p JOIN pg_catalog.pg_locks leader
-    ON leader.pid=p.pid AND leader.database=p.database
-  WHERE p.locktype='advisory' AND p.mode='ExclusiveLock' AND p.granted AND p.objsubid=1
-   AND p.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
-   AND ((p.classid::bigint<<32)|p.objid::bigint) = -h.generation
-   AND leader.locktype='advisory' AND leader.mode='ExclusiveLock' AND leader.granted
-   AND leader.objsubid=1 AND leader.classid=0 AND leader.objid=7101072)`
+  SELECT 1 FROM pins p JOIN pins leader ON leader.pid=p.pid
+  WHERE ((p.classid::bigint<<32)|p.objid::bigint) = -h.generation
+   AND leader.classid=0 AND leader.objid=7101072)`
 
 // Trade admission and the final lease check both re-read unresolved orders
 // and the virtual account authorization. Raw depth never grants permission.

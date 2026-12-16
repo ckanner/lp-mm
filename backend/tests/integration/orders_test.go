@@ -657,3 +657,57 @@ func TestOrderShortJournal(t *testing.T) {
 	expect(t, d.b, `(SELECT count(*) FROM entries e JOIN journals j ON j.id=e.journal_id WHERE j.event_kind='CLIENT_TRADE')=4
  AND (SELECT count(*) FROM obligations)=1 AND (SELECT used FROM capacity_usage)=3503.5`)
 }
+
+func TestOrderReceiptAuditRollback(t *testing.T) {
+	d, _ := orderSchema(t)
+	s, _ := configureOrders(t, d)
+	ctx := t.Context()
+	q := orderQuote(t, d, s, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
+	x := orders.Intent{ClientOrderID: "audit", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}
+	// This credit line already has the correct ceiling. Any UPDATE OF
+	// ceiling would rewrite the row twice, even though only used changes.
+	execute(t, d.a, `CREATE FUNCTION fail_rewrite() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'redundant ceiling update'; END $$;
+ CREATE TRIGGER redundant BEFORE UPDATE OF ceiling ON capacity_usage FOR EACH ROW EXECUTE FUNCTION fail_rewrite();
+ CREATE FUNCTION suppress_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;`)
+	var r orders.Receipt
+	for _, table := range []string{"order_receipts", "trading_audit"} {
+		execute(t, d.a, "CREATE TRIGGER suppress BEFORE INSERT ON "+table+" FOR EACH ROW EXECUTE FUNCTION suppress_row()")
+		apply(ctx, d.a, executeOrder(s, x, &r)).check(t, postgres.ErrConflict, false)
+		if r.OrderID != "" {
+			t.Fatal("returned a receipt for a rolled-back intent")
+		}
+		expect(t, d.b, `(SELECT used FROM quote_usage)=0 AND (SELECT used FROM capacity_usage)=0
+ AND NOT EXISTS(SELECT FROM customer_trades) AND NOT EXISTS(SELECT FROM order_intents)
+ AND NOT EXISTS(SELECT FROM daily_limits) AND NOT EXISTS(SELECT FROM capacity_holds)
+ AND NOT EXISTS(SELECT FROM risk_events) AND NOT EXISTS(SELECT FROM obligations)
+ AND NOT EXISTS(SELECT FROM order_receipts) AND NOT EXISTS(SELECT FROM journals WHERE event_kind='CLIENT_TRADE')
+ AND NOT EXISTS(SELECT FROM trading_audit WHERE event='FILLED')`)
+		execute(t, d.a, "DROP TRIGGER suppress ON "+table)
+	}
+	apply(ctx, d.a, executeOrder(s, x, &r)).check(t, nil, false)
+	apply(ctx, d.a, executeOrder(s, x, &r)).check(t, nil, true)
+	expect(t, d.b, `(SELECT count(*) FROM trading_audit WHERE event='FILLED')=1
+ AND EXISTS(SELECT FROM trading_audit WHERE event='FILLED' AND reference=$1 AND actor=$2
+ AND channel=$3 AND auth_revision=$4 AND entity_id=$5 AND institution_id=$6 AND subject_id=$7)
+ AND (SELECT count(*) FROM order_receipts)=1 AND (SELECT used FROM capacity_usage)=3503.5`,
+		r.OrderID, s.Actor, s.Channel, s.AuthorizationRevision, s.Entity, s.Institution, s.Subject)
+}
+
+func TestOrderLeaseOwnership(t *testing.T) {
+	d, _ := orderSchema(t)
+	s, _ := configureOrders(t, d)
+	generation := s.Live[market.Source{Venue: "alpha", Pair: btcRisk.Instrument}]
+	const visible = "EXISTS(SELECT FROM (" + postgres.LeasedMarketHeads + ") h WHERE h.venue='alpha' AND h.generation=$1)"
+	execute(t, d.a, "BEGIN; SELECT pg_advisory_xact_lock(7101072)")
+	execute(t, d.b, "BEGIN")
+	execute(t, d.b, "SELECT pg_advisory_xact_lock($1::bigint)", -generation)
+	expect(t, d.b, "NOT "+visible, generation) // same database, separate owners
+	execute(t, d.b, "ROLLBACK")
+	execute(t, d.a, "SELECT pg_advisory_xact_lock($1::bigint)", -generation-1)
+	expect(t, d.b, "NOT "+visible, generation) // wrong generation
+	execute(t, d.a, "SELECT pg_advisory_xact_lock($1::bigint)", -generation)
+	expect(t, d.b, visible, generation)
+	execute(t, d.a, "COMMIT")
+	expect(t, d.b, "NOT "+visible, generation) // previous read cannot authorize another
+}

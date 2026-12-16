@@ -25,8 +25,8 @@ func TestBoardConsoleAccess(t *testing.T) {
 		}
 		return e
 	}
-	steps := []sqlStep{sessionSQL("ReadSession", profile, 320000), clockSQL, auditSQL, sessionSQL("ReadSession", profile, 320000), clockSQL, opClaim(),
-		countOf("EnsureExecutionLock", 1), rowOf("LockExecution", r.Organization), sqlError("ExecutionCommand", pgx.ErrNoRows), rowOf("AppendExecution", int64(2), orderUS), rowOf("PriorBoardSwitch", true), opSave(), clockSQL, auditSQL}
+	steps := []sqlStep{sessionSQL("ReadSession", profile, 320000), auditSQL, sessionSQL("ReadSession", profile, 320000), opClaim(),
+		countOf("EnsureExecutionLock", 1), rowOf("LockExecution", r.Organization), sqlError("ExecutionCommand", pgx.ErrNoRows), rowOf("AppendExecution", int64(2), orderUS), rowOf("PriorBoardSwitch", true), opSave(), activeSQL}
 	runAccess(t, steps, call, nil, 2)
 	b, s := frameFixture(t)
 	write := func(c ops.Command) transactionCase {

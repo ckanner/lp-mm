@@ -43,6 +43,47 @@ func (q *Queries) AuditAccess(ctx context.Context, arg AuditAccessParams) error 
 	return err
 }
 
+const auditActiveAccess = `-- name: AuditActiveAccess :execrows
+INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome)
+SELECT $1::text,$2::text,$3::text,$4::text,
+       $5::text,$6::bigint,$7::text,
+       $8::text,$9::text,'OK'
+WHERE floor(extract(epoch FROM clock_timestamp())*1000)::bigint < $10::bigint
+`
+
+type AuditActiveAccessParams struct {
+	EntityID  string
+	RequestID string
+	Site      string
+	Peer      string
+	Principal string
+	Revision  int64
+	Action    string
+	Target    string
+	Resource  string
+	ExpiresAt int64
+}
+
+// A business success is provisional until this post-work expiry check and COMMIT.
+func (q *Queries) AuditActiveAccess(ctx context.Context, arg AuditActiveAccessParams) (int64, error) {
+	result, err := q.db.Exec(ctx, auditActiveAccess,
+		arg.EntityID,
+		arg.RequestID,
+		arg.Site,
+		arg.Peer,
+		arg.Principal,
+		arg.Revision,
+		arg.Action,
+		arg.Target,
+		arg.Resource,
+		arg.ExpiresAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const changeIdentity = `-- name: ChangeIdentity :one
 UPDATE access_users
 SET profile=$3,enabled=$4,revision=revision+1,
@@ -215,10 +256,15 @@ func (q *Queries) LockIdentity(ctx context.Context, arg LockIdentityParams) (Loc
 }
 
 const lockSession = `-- name: LockSession :one
-SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
-FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
-WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
-FOR SHARE OF a FOR UPDATE OF s
+WITH locked_session AS MATERIALIZED (
+    SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
+    FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
+    WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
+    FOR SHARE OF a FOR UPDATE OF s
+)
+SELECT principal,revision,profile,idle_until,deadline,
+       floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
+FROM locked_session
 `
 
 type LockSessionParams struct {
@@ -233,6 +279,7 @@ type LockSessionRow struct {
 	Profile   []byte
 	IdleUntil int64
 	Deadline  int64
+	AtMs      int64
 }
 
 func (q *Queries) LockSession(ctx context.Context, arg LockSessionParams) (LockSessionRow, error) {
@@ -244,6 +291,7 @@ func (q *Queries) LockSession(ctx context.Context, arg LockSessionParams) (LockS
 		&i.Profile,
 		&i.IdleUntil,
 		&i.Deadline,
+		&i.AtMs,
 	)
 	return i, err
 }
@@ -298,11 +346,82 @@ func (q *Queries) LoginSecret(ctx context.Context, arg LoginSecretParams) (Login
 	return i, err
 }
 
+const meterSession = `-- name: MeterSession :one
+WITH charged_user AS (
+    INSERT INTO access_limits(entity_id,bucket,subject,window_no,used)
+    VALUES ($1::text,'USER',$2::text,$3::bigint,1)
+    ON CONFLICT (entity_id,bucket,subject) DO UPDATE
+    SET window_no=excluded.window_no,
+        used=CASE WHEN excluded.window_no>access_limits.window_no THEN 1 ELSE access_limits.used+1 END
+    WHERE excluded.window_no>access_limits.window_no OR
+      (excluded.window_no=access_limits.window_no AND access_limits.used<$4::integer)
+    RETURNING used
+), charged_client AS (
+    INSERT INTO access_limits(entity_id,bucket,subject,window_no,used)
+    SELECT $1::text,'CLIENT',$5::text,$3::bigint,1
+    FROM charged_user WHERE $5::text<>''
+    ON CONFLICT (entity_id,bucket,subject) DO UPDATE
+    SET window_no=excluded.window_no,
+        used=CASE WHEN excluded.window_no>access_limits.window_no THEN 1 ELSE access_limits.used+1 END
+    WHERE excluded.window_no>access_limits.window_no OR
+      (excluded.window_no=access_limits.window_no AND access_limits.used<$6::integer)
+    RETURNING used
+), admitted AS (
+    SELECT used FROM charged_user WHERE $5::text='' OR EXISTS(SELECT FROM charged_client)
+), slid AS (
+    UPDATE access_sessions SET idle_until=$7::bigint
+    WHERE digest=$8::bytea AND $9::boolean AND EXISTS(SELECT FROM admitted)
+    RETURNING idle_until
+)
+SELECT EXISTS(SELECT FROM admitted) AS admitted, EXISTS(SELECT FROM slid) AS slid
+`
+
+type MeterSessionParams struct {
+	Entity      string
+	Principal   string
+	WindowNo    int64
+	UserLimit   int32
+	Target      string
+	ClientLimit int32
+	IdleUntil   int64
+	Digest      []byte
+	Slide       bool
+}
+
+type MeterSessionRow struct {
+	Admitted bool
+	Slid     bool
+}
+
+// Charge USER before CLIENT. A denied CLIENT still consumes its USER slot.
+// Only an admitted session slides, and RENEW replaces the session instead.
+func (q *Queries) MeterSession(ctx context.Context, arg MeterSessionParams) (MeterSessionRow, error) {
+	row := q.db.QueryRow(ctx, meterSession,
+		arg.Entity,
+		arg.Principal,
+		arg.WindowNo,
+		arg.UserLimit,
+		arg.Target,
+		arg.ClientLimit,
+		arg.IdleUntil,
+		arg.Digest,
+		arg.Slide,
+	)
+	var i MeterSessionRow
+	err := row.Scan(&i.Admitted, &i.Slid)
+	return i, err
+}
+
 const readSession = `-- name: ReadSession :one
-SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
-FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
-WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
-FOR SHARE OF a,s
+WITH locked_session AS MATERIALIZED (
+    SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline
+    FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
+    WHERE s.digest=$1 AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
+    FOR SHARE OF a,s
+)
+SELECT principal,revision,profile,idle_until,deadline,
+       floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
+FROM locked_session
 `
 
 type ReadSessionParams struct {
@@ -317,8 +436,10 @@ type ReadSessionRow struct {
 	Profile   []byte
 	IdleUntil int64
 	Deadline  int64
+	AtMs      int64
 }
 
+// Read the primary clock only after the inner row locks have been taken.
 func (q *Queries) ReadSession(ctx context.Context, arg ReadSessionParams) (ReadSessionRow, error) {
 	row := q.db.QueryRow(ctx, readSession, arg.Digest, arg.EntityID, arg.Site)
 	var i ReadSessionRow
@@ -328,6 +449,7 @@ func (q *Queries) ReadSession(ctx context.Context, arg ReadSessionParams) (ReadS
 		&i.Profile,
 		&i.IdleUntil,
 		&i.Deadline,
+		&i.AtMs,
 	)
 	return i, err
 }
@@ -355,20 +477,6 @@ func (q *Queries) SaveIdentityHistory(ctx context.Context, arg SaveIdentityHisto
 		arg.Enabled,
 		arg.Actor,
 	)
-	return err
-}
-
-const slideSession = `-- name: SlideSession :exec
-UPDATE access_sessions SET idle_until=$2 WHERE digest=$1
-`
-
-type SlideSessionParams struct {
-	Digest    []byte
-	IdleUntil int64
-}
-
-func (q *Queries) SlideSession(ctx context.Context, arg SlideSessionParams) error {
-	_, err := q.db.Exec(ctx, slideSession, arg.Digest, arg.IdleUntil)
 	return err
 }
 

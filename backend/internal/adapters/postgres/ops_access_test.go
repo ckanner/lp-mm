@@ -33,10 +33,10 @@ func TestOpsSessionBoundary(t *testing.T) {
 	in.Command = nil
 	a := sessionSQL("LockSession", profile, 320000)
 	b := sessionSQL("ReadSession", profile, 320000)
-	check := []sqlStep{a, clockSQL, limitSQL, limitSQL, countOf("SlideSession", 1), auditSQL}
+	check := []sqlStep{a, meterSQL, auditSQL}
 	page := rowOf("OpsCustomers", asJSON([]ops.Customer{{Principal: "one"}, {Principal: "two"}}), int64(1700000000123456), int64(1700000000000000))
-	runAccess(t, append(check, b, clockSQL, page, clockSQL, auditSQL), call, nil, 2)
-	runAccess(t, append(check, b, clockSQL, page, rowOf("IdentityTime", int64(320000)), auditSQL), call, id.ErrLogin, 2)
+	runAccess(t, append(check, b, page, activeSQL), call, nil, 2)
+	runAccess(t, append(check, b, page, expiredSQL, auditSQL), call, id.ErrLogin, 2)
 	s := ops.Scope(id.Session{Profile: profile, Revision: 1})
 	invoke := func(f *Facts) error { _, e := f.operations(t.Context(), r, s, in); return e }
 	opSuccess(t, []sqlStep{page}, invoke)

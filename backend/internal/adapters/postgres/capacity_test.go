@@ -16,7 +16,7 @@ func policySample() capacity.Policy {
 func budgets() []sqlStep {
 	return []sqlStep{
 		rowOf("LockBudget", int64(2), asJSON(policySample()), "0"),
-		rowOf("LockCapacity", "79", "USD"),
+		rowOf("LockCapacity", "79", "USD", "100"),
 		rowOf("ReadEligible", asJSON([]capacity.Lot{{Reference: "33", Currency: "USD", Paid: "0", Frozen: "0", Principal: "25", Verified: true}})),
 		rowOf("LockBudget", int64(3), asJSON(capacity.Direction{Asset: "BTC", Short: "3", Long: "3", Threshold: "1"}), "-1"),
 		rowOf("LockBudget", int64(4), asJSON(capacity.Global{Currency: "USD", Zone: "UTC", Single: "10", Day: "100"}), "0"),
@@ -66,7 +66,7 @@ func TestBudgetMissingFacts(t *testing.T) {
 		k     sqlStep
 	}{
 		{0, rowOf("LockBudget", int64(1), []byte("{"), "0")},
-		{1, rowOf("LockCapacity", "79", "JPY")}, {2, rowOf("ReadEligible", []byte("{}"))},
+		{1, rowOf("LockCapacity", "79", "JPY", "100")}, {2, rowOf("ReadEligible", []byte("{}"))},
 		{4, rowOf("LockBudget", int64(1), asJSON(capacity.Global{}), "0")},
 	} {
 		runSQL(t, append(budgets()[:tc.index], tc.k), q, ErrInvalid)
@@ -87,7 +87,7 @@ func TestAdmitAtomic(t *testing.T) {
 	attempt := func(f *Facts) error { _, err := f.Admit(ctx, a); return err }
 	first := []sqlStep{rowOf("BeginBudget", int64(2))}
 	ready := slices.Concat(first, budgets())
-	full := slices.Concat(ready, []sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(5)), countOf("AuditHold", 1), rowOf("RecordLimit", int64(2))})
+	full := slices.Concat(ready, []sqlStep{countOf("UpdateCeiling", 1), rowOf("ClaimHold", int64(5)), countOf("AuditHold", 1), rowOf("RecordLimit", int64(2), "issuer", "client", int64(5), int64(100))})
 	runSQL(t, full, attempt, nil)
 	interruptSQL(t, full, attempt)
 	runSQL(t, []sqlStep{sqlError("BeginBudget", pgx.ErrNoRows), rowOf("ExistingBudget", int64(33))}, attempt, nil)

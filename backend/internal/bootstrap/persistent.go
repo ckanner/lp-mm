@@ -115,7 +115,7 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 	if err != nil {
 		return err
 	}
-	trading, control, console := postgres.New(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
+	trading, control, console := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
 	r := persistentService{localSites: &localSites{
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
