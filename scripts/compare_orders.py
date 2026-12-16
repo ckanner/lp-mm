@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 
+import soak_orders as soak
 import stream_staircase as stairs
 from local_demo import LocalError, PROJECT, require
 
@@ -71,7 +72,60 @@ def compare_reads(order, sites, sessions, names, pair):
         print(json.dumps(dict(verified=key, pair=pair, read_pairs=len(names)*10)), flush=True)
 
 
-def compare(binaries, pairs, reads=False):
+LOT_CHECK = b"""
+WITH position AS (
+    SELECT entity_id, instrument, revision, lots FROM positions
+    WHERE entity_id='issuer' AND instrument='BTC/USDT'
+)
+SELECT json_build_array((SELECT revision FROM position), count(*), count(e.id))
+FROM position p
+CROSS JOIN LATERAL jsonb_array_elements(p.lots) WITH ORDINALITY v(lot, ord)
+LEFT JOIN risk_legs l ON l.entity_id=p.entity_id AND l.instrument=p.instrument
+    AND l.revision=v.ord AND l.quantity<0
+LEFT JOIN risk_events e ON e.entity_id=l.entity_id AND e.id=l.event_id AND e.kind='CLIENT'
+    AND v.lot=jsonb_build_object('ID', e.id, 'Quantity', trim_scale(-l.quantity)::text,
+        'Opened', e.confirmed_us, 'Due', e.confirmed_us+l.short_us);
+"""
+
+
+def check_lots(root, expected):
+    # This experiment only buys BTC, without hedges or reductions. The
+    # portfolio must preserve one distinct short lot per booked risk leg.
+    raw = stairs.local.run(stairs.svc.sql_command(root, "lpmm_test"), root,
+                           "隔离主库持仓复核失败", payload=LOT_CHECK)
+    require(json.loads(raw) == [expected]*3, "持仓版本、批次数、顺序或逐笔事实不符")
+
+
+def compare_growth(order, sites, sessions, names, pair):
+    """Hold the same outstanding lots on both sides at the start of each wave.
+
+    This compresses only the gaps. It cannot replace the timed soak, which
+    also reauthenticates and checks historical receipts between waves.
+    """
+    arms = {key: (site, auth, []) for key, site, (_, auth) in zip(order, sites, sessions, strict=True)}
+    batches = []
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        for phase, seconds, interval, size in soak.LONG:
+            for _ in range(0, seconds, interval):
+                wave = len(batches)
+                first = wave * size % len(names)
+                batches.append(names[first:first+size])
+                for key in order if wave % 2 == 0 else order[::-1]:
+                    (root, ports), auth, receipts = arms[key]
+                    time.sleep(1)
+                    print(json.dumps(dict(pair=pair, arm=key, phase=phase, wave=wave,
+                                          outstanding=len(receipts))), flush=True)
+                    got = stairs.trade(root, pool, auth[first:first+size], wave, ports, quantity=soak.QUANTITY)
+                    require(len(got) == size, "累积对照波次不完整")
+                    receipts.extend(got)
+                    check_lots(root, len(receipts))
+            for key, ((root, _), _, receipts) in arms.items():
+                books = soak.snapshot(root, batches, receipts)
+                print(json.dumps(dict(pair=pair, verified=key, phase=phase, **books)), flush=True)
+    require(len(batches) == 36 and sum(map(len, batches)) == 1725, "累积对照缺少波次或成交")
+
+
+def compare(binaries, pairs, reads=False, growth=False):
     names = ["client"] + [f"test-acc{i}" for i in range(1, max(STEPS))]
     for n in range(pairs):
         order = ("A", "B") if n % 2 == 0 else ("B", "A")
@@ -79,6 +133,9 @@ def compare(binaries, pairs, reads=False):
             sites = [stack.enter_context(stairs.installation(names, ports, binaries[key]))
                      for key, ports in zip(order, PORT_PAIRS, strict=True)]
             sessions = stairs.sign_in(sites, names)
+            if growth:
+                compare_growth(order, sites, sessions, names, n+1)
+                continue
             if reads:
                 compare_reads(order, sites, sessions, names, n+1)
                 continue
@@ -93,13 +150,15 @@ def main():
     args.add_argument("base", help="trusted local git revision")
     args.add_argument("--candidate", help="trusted git revision, defaults to working tree")
     args.add_argument("--pairs", type=int, default=4)
-    args.add_argument("--reads", action="store_true", help="各先成交 50 笔，每组再交替重放、查单 10 轮")
+    mode = args.add_mutually_exclusive_group()
+    mode.add_argument("--reads", action="store_true", help="各先成交 50 笔，每组再交替重放、查单 10 轮")
+    mode.add_argument("--growth", action="store_true", help="按长测波次每库累积 1,725 笔，压缩间隔，只测持仓增长")
     options = args.parse_args()
     require(1 <= options.pairs <= 10, "对照轮数限定为 1 至 10")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="lpmm-ab-") as tmp:
         compare({"A": build(Path(tmp)/"A", options.base), "B": build(Path(tmp)/"B", options.candidate)},
-                options.pairs, options.reads)
+                options.pairs, options.reads, options.growth)
 
 
 if __name__ == "__main__":

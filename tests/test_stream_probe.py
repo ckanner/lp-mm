@@ -32,6 +32,45 @@ class StreamEvidence(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises((ValueError, argparse.ArgumentTypeError)):
                 stairs.levels(raw)
 
+    def test_depth_requires_position_revision_count_and_matching_legs(self):
+        with patch.object(stairs.svc, "sql_command", return_value=[]), patch.object(stairs.local, "run") as run:
+            run.return_value = b"[25,25,25]"
+            compare_orders.check_lots(None, 25)
+            for bad in ([], [None, 0, 0], [24, 25, 25], [25, 24, 24], [25, 26, 25], [25, 25, 24]):
+                run.return_value = json.dumps(bad)
+                with self.subTest(bad=bad), self.assertRaisesRegex(stairs.LocalError, "批次"):
+                    compare_orders.check_lots(None, 25)
+
+    def test_growth_alternates_at_equal_depth_and_checks_each_book(self):
+        names = list(range(50))
+        args = ("BA", [("new", (1, 2)), ("old", (3, 4))], [(None, names)]*2, names, 2)
+        cuts, calls = [], []
+
+        def trade(root, pool, group, wave, ports, *, quantity):
+            self.assertEqual(quantity, "0.001")
+            calls.append((wave, root, group))
+            return [(root, wave, user) for user in group]
+
+        def verify(root, batches, receipts):
+            self.assertEqual(receipts, [(root, wave, user) for wave, group in enumerate(batches) for user in group])
+            cuts.append((root, len(receipts)))
+            return {"orders": len(receipts)}
+
+        with patch.object(stairs, "trade", trade), patch.object(compare_orders, "check_lots") as check, \
+                patch.object(compare_orders.soak, "snapshot", verify), \
+                patch.object(compare_orders.time, "sleep"), redirect_stdout(io.StringIO()):
+            compare_orders.compare_growth(*args)
+            self.assertEqual([call.args for call in check.call_args_list],
+                             [(arm, 25*min(w+1, 3) + 50*max(w-2, 0)) for w, arm, _ in calls])
+            self.assertEqual(cuts, [(arm, n) for n in (75, 225, 525, 1725) for arm in ("new", "old")])
+            self.assertEqual(calls, [(wave, arm, group)
+                                     for wave, group in enumerate([names[:25], names[25:], names[:25]] + [names]*33)
+                                     for arm in (("new", "old") if wave % 2 == 0 else ("old", "new"))])
+            with patch.object(stairs, "trade", return_value=[]), self.assertRaisesRegex(stairs.LocalError, "不完整"):
+                compare_orders.compare_growth(*args)
+            with patch.object(compare_orders.soak, "LONG", ()), self.assertRaisesRegex(stairs.LocalError, "缺少"):
+                compare_orders.compare_growth(*args)
+
     def test_read_pairs_keep_the_receipt_and_check_both_ledgers(self):
         receipt = [dict(clientOrderId="stairs-0", quoteId="Q1", quantity="0.01", price="70070")]
         args = ("AB", [("a", (1, 2)), ("b", (3, 4))], [(None, [{}])]*2, ["client"], 1)
