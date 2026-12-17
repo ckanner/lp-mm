@@ -112,6 +112,9 @@ func (d *Decision) target(p Position, c Config, band amount.Decimal) {
 	n := p.Net.Abs()
 	excess, _ := n.Sub(n.Min(band))
 	var expired amount.Decimal
+	if p.summary != nil {
+		d.DueAt, expired = p.summary.due(d.At, band)
+	}
 	for _, lot := range p.Lots {
 		// Without a band, every unit is already targeted. No artificial second
 		// escalation timer for instruments that never requested a holding period.
@@ -239,6 +242,9 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 	p := in.Position
 	if !p.Valid() || !instant(in.At) || in.At.Before(p.ExcessSince) || !bounded(in.Bid, in.Ask, in.USDPerQuote, in.Quantity, in.Threshold, in.Pending.Buy, in.Pending.Sell) ||
 		in.USDPerQuote.Sign() <= 0 || in.OtherUSD.Sign() < 0 || in.Quantity.Sign() < 0 || in.Pending.Buy.Sign() < 0 || in.Pending.Sell.Sign() < 0 {
+		return Decision{}, ErrInvalid
+	}
+	if p.summary != nil && in.At.Before(p.summary.LastOpened) {
 		return Decision{}, ErrInvalid
 	}
 	for _, lot := range p.Lots {

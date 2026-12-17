@@ -44,7 +44,7 @@ func (tx *riskTx) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, erro
 }
 func (tx *riskTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	s := tx.take(sql, args)
-	if s.err == nil && s.name == "LockRiskPosition" {
+	if s.err == nil && (s.name == "LockRiskPosition" || s.name == "LockDecisionPosition") {
 		return typedRow{tx.position}
 	}
 	return s

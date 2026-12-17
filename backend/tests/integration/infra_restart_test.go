@@ -334,7 +334,7 @@ func managedDigest(t *testing.T, c *pgx.Conn) managedFingerprint {
 	return managedFingerprint{fmt.Sprintf("%x", h.Sum(nil)), fmt.Sprintf("%x", facts.Sum(nil))}
 }
 
-const managedMigrationCount = 35
+const managedMigrationCount = 36
 
 // Both managed profiles apply the same ordered tail. The historical fixtures
 // keep their own schema and must never stand in for this profile.
@@ -356,7 +356,7 @@ func managedMigrations(t *testing.T) []string {
 	}
 	if names[0] != "00001_facts" || !slices.Equal(names[29:], []string{
 		"00030_policy_board", "00031_ops_recon", "00032_ops_ledger", "00033_ops_payments",
-		"00034_recon_exchange", "00035_venue_windows",
+		"00034_recon_exchange", "00035_venue_windows", "00036_position_lots",
 	}) {
 		t.Fatal("unexpected managed migration names")
 	}
@@ -393,9 +393,34 @@ func managedVenueTables(t *testing.T, c *pgx.Conn) int {
 	return tables
 }
 
+// Reconcile the durable FIFO rows with their heads after the run, outside
+// the timed workload. The compatibility view alone could mask an old schema.
+func managedPositionTables(t *testing.T, c *pgx.Conn) int {
+	t.Helper()
+	var tables int
+	requireOK(t, c.QueryRow(t.Context(), `SELECT count(*) FROM pg_class
+		WHERE relnamespace=current_schema()::regnamespace AND relkind='r' AND relpersistence='p'
+		AND relname IN ('position_heads','position_lots')
+		AND EXISTS (SELECT FROM pg_class WHERE relnamespace=current_schema()::regnamespace
+			AND relkind='v' AND relname='positions')`).Scan(&tables))
+	if tables != 2 {
+		t.Fatalf("missing durable position tables or compatibility view, got %d tables", tables)
+	}
+	expect(t, c, `NOT EXISTS (
+		SELECT FROM position_heads h FULL JOIN (
+			SELECT entity_id,instrument,count(*) AS n,sum(quantity) AS total
+			FROM position_lots GROUP BY entity_id,instrument
+		) l USING (entity_id,instrument)
+		WHERE h.lot_count IS DISTINCT FROM coalesce(l.n,0)
+		   OR h.lot_total IS DISTINCT FROM coalesce(l.total,0)
+		   OR abs(h.net) IS DISTINCT FROM h.lot_total)`)
+	return tables
+}
+
 func managedFacts(t *testing.T, d *database, a postgres.ClientAccounts) managedFingerprint {
 	t.Helper()
 	managedVenueTables(t, d.a)
+	managedPositionTables(t, d.a)
 	ctx := t.Context()
 	s := postgres.New(d.a)
 	state, err := s.ExecutionState(ctx, "issuer")
@@ -409,7 +434,12 @@ func managedFacts(t *testing.T, d *database, a postgres.ClientAccounts) managedF
  AND (SELECT count(*)=1 AND bool_and(snapshot->>'BoardRevision'='1') FROM order_quotes)
  AND (SELECT count(*)=1 FROM order_receipts)
  AND (SELECT count(*)=1 FROM customer_trades)
- AND (SELECT count(*)=1 FROM positions WHERE instrument='BTC/USDT' AND net=-0.05 AND config_revision=1)
+ AND (SELECT count(*)=1 FROM positions WHERE instrument='BTC/USDT' AND net=-0.05 AND config_revision=1
+      AND jsonb_array_length(lots)=1)
+ AND (SELECT count(*)=1 FROM position_lots l JOIN risk_legs r USING(entity_id,instrument,revision,event_id)
+      JOIN risk_events e ON e.entity_id=l.entity_id AND e.id=l.event_id
+      WHERE l.entity_id='issuer' AND l.instrument='BTC/USDT' AND l.revision=1 AND l.quantity=0.05
+        AND r.quantity=-0.05 AND l.opened_us=e.confirmed_us AND l.due_us=e.confirmed_us+r.short_us)
  AND (SELECT count(*)=1 FROM hedge_tasks)
  AND NOT EXISTS (SELECT FROM venue_orders)
  AND (SELECT count(*)=1 FROM obligations WHERE client_order_id='both-sides'
@@ -630,8 +660,9 @@ func TestInfraManagedColdRestore(t *testing.T) {
 		t.Fatal("blocked venue retry changed facts beyond the clock observations")
 	}
 	requireOK(t, verifyCold(restored.path, restored.digest))
-	t.Logf("T43 MANAGED_COLD_RESTORE migrations=%d venue_tables=%d sha256=%s elapsed_ms=%d before=%s read_only=%s reopened=%s "+
+	t.Logf("T43 MANAGED_COLD_RESTORE migrations=%d venue_tables=%d position_tables=%d sha256=%s elapsed_ms=%d before=%s read_only=%s reopened=%s "+
 		"rows_before=%s rows_after_replay=%s policy=1 trades=1 movements=2 allocations=2 recon_runs=1 "+
 		"read_only_verified=true halted=true unapproved_resume_denied=true replay=true external_sends=0",
-		len(names), managedVenueTables(t, d.a), restored.digest, ms, before.all, readOnly.all, reopened.all, before.rows, afterReplay.rows)
+		len(names), managedVenueTables(t, d.a), managedPositionTables(t, d.a), restored.digest, ms,
+		before.all, readOnly.all, reopened.all, before.rows, afterReplay.rows)
 }

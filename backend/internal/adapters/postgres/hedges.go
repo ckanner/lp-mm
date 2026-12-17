@@ -257,7 +257,7 @@ func (f *Facts) ReserveHedge(ctx context.Context, r HedgeRequest) (HedgeResult, 
 		if !i.Valid() {
 			return Result{}, ErrInvalid
 		}
-		p, err := f.LockPosition(ctx, i.Key)
+		p, err := f.lockPosition(ctx, i.Key, true)
 		if err != nil {
 			return Result{}, err
 		}

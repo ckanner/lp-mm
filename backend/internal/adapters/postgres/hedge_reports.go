@@ -175,7 +175,7 @@ func (f *Facts) saveHedgeReport(ctx context.Context, r hedge.Report, out *hedge.
 	if r.Channel == hedge.Manual && r.ExpectedVersion != prior.Version {
 		return ErrConflict
 	}
-	if _, err = f.LockPosition(ctx, p.Key); err != nil {
+	if _, err = f.lockPosition(ctx, p.Key, true); err != nil {
 		return err
 	}
 	if err = f.lockHedgeInventory(ctx, p); err != nil {

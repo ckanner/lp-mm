@@ -575,7 +575,21 @@ def order_contention():
     detect(pg, "risk.go", "l.Quantity != lots[i-1].Quantity", "false", "TestStoredLotQuantities")
 
 
+def position_engine():
+    pg = "internal/adapters/postgres"
+    detect(pg, "position_lots.go", "result.ID != p.Revision", "result.ID < p.Revision", "TestIncrementalPosition")
+    detect(pg, "position_lots.go", "row.FirstImmediate != 0 || ", "", "TestDecisionPositionFields")
+    detect(pg, "position_lots.go", "FirstDelayed: lotTime(row.FirstDelayed)", "FirstDelayed: lotTime(row.LastOpened)", "TestDecisionPositionFields")
+    path = "internal/domain/risk"
+    detect(path, "lot_summary.go", "s.Total != p.Net.Abs() || ", "", "TestLotSummaryEvidence")
+    detect(path, "lot_summary.go", "s.Pending = slices.Clone(s.Pending)", "_ = slices.Clone(s.Pending)", "TestLotSummaryDeadlines")
+    detect(path, "lot_summary.go", "if at.Before(l.DueAt)", "if !at.After(l.DueAt)", "TestLotSummaryDeadlines")
+    detect(path, "lot_summary.go", "due = earlier(due, s.FirstImmediate)", "due = s.FirstImmediate", "TestLotSummaryDeadlines")
+    detect(path, "lot_summary.go", "if !due.IsZero() && !at.Before(due)", "if !due.IsZero() && at.After(due)", "TestLotSummaryDeadlines")
+
+
 def main():
+    position_engine()
     order_contention()
     stable_settlement()
     client_ledger()

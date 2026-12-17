@@ -61,8 +61,14 @@ def check_history(site, auth, receipt, samples):
     for group, path, body in (("historical_lookup", "orders/by-client-id/"+key, None),
                               ("historical_replay", "orders", intent)):
         start = time.monotonic_ns()
-        status, _, data = stairs.local.request(root, ports[1], f"platform.localhost:{ports[0]}",
-                                              "/v1/"+path, body, auth)
+        try:
+            status, _, data = stairs.local.request(root, ports[1], f"platform.localhost:{ports[0]}",
+                                                  "/v1/"+path, body, auth)
+        except (HTTPException, OSError) as exc:
+            # No URL, order key, headers or exception text. A transport
+            # failure is never retried or counted as a successful sample.
+            elapsed = (time.monotonic_ns()-start+999)//1000
+            raise LocalError(f"{group} {type(exc).__name__} elapsed_us={elapsed}") from None
         cost = (time.monotonic_ns()-start+999)//1000
         require((status == 200 or (body and status == 201)) and json.loads(data) == receipt,
                 f"{group} HTTP {status} 或原单回执有误")
@@ -100,7 +106,12 @@ def exercise(site, names, auth, smoke):
                     emit(renewed=logins, scheduled_s=at)
                 if elapsed % interval:
                     index = polls % len(oldest)
-                    check_history(site, auth[index], oldest[index], samples)
+                    try:
+                        check_history(site, auth[index], oldest[index], samples)
+                    except LocalError:
+                        emit(failed_phase=phase, failed_tick_s=at, completed_waves=len(batches),
+                             completed_history_pairs=polls, **NEVER)
+                        raise
                     polls += 1
                     continue
                 wave = len(batches)

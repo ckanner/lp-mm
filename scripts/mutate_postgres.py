@@ -686,7 +686,18 @@ def trace_fx(probe):
     probe("internal/adapters/postgres", "broker_reports.go", "!ok || h.Review ||", "!ok ||", "TestOpsTraceFXHold")
 
 
+def position_lots(probe):
+    sql, file = "internal/gen/db", "position_lots.sql.go"
+    case = "TestPositionLotsBoundedDecision"
+    probe(sql, file, "l.due_us>t.last_opened", "l.due_us>=t.last_opened", case)
+    probe(sql, file, "ORDER BY x.opened_us DESC", "ORDER BY x.opened_us ASC", case)
+    probe(sql, file, "ORDER BY l.due_us,l.revision LIMIT 1", "ORDER BY l.due_us DESC,l.revision LIMIT 1", case)
+    probe(sql, file, "ORDER BY l.opened_us,l.revision LIMIT 1", "ORDER BY l.opened_us DESC,l.revision LIMIT 1", case)
+    probe(sql, file, "p.revision=l.revision-1", "p.revision=l.revision", "TestPositionLotsMigration")
+
+
 def register(probe):
+    position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
     probe("internal/gen/db", "orders.sql.go", "'FILLED' FROM saved", "'QUOTED' FROM saved", "TestOrderReceiptAuditRollback")

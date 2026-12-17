@@ -8,7 +8,7 @@ import (
 
 func TestMigrations(t *testing.T) {
 	scripts, err := Migrations()
-	if err != nil || len(scripts) < 35 || scripts[34].Name != "00035_venue_windows.sql" {
+	if err != nil || len(scripts) < 36 || scripts[35].Name != "00036_position_lots.sql" || scripts[34].Name != "00035_venue_windows.sql" {
 		t.Fatal("embedded history incomplete", err)
 	}
 	for _, s := range scripts {

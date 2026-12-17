@@ -54,7 +54,17 @@ type Position struct {
 	Lots                             []Lot
 	Stopped                          bool
 	ExcessSince                      time.Time
+	summary                          *boundLots
 }
+
+// Projection is the accounting result only. It cannot authorize a hedge
+// until the matching FIFO remainders have been updated and validated.
+type Projection struct {
+	Revision                         int64
+	Net, Average, OpenCost, Realized amount.Decimal
+	ExcessSince                      time.Time
+}
+
 type Fill struct {
 	Key
 	ID                   int64
@@ -96,17 +106,35 @@ func (f Fill) Valid() bool {
 		(asset.MatchString(f.FeeCurrency) || f.Fee.Sign() == 0 && f.FeeCurrency == "") && instant(f.At) && f.Window.ValidFor(f.Key)
 }
 
-func (p Position) Valid() bool {
-	if !p.Key.Valid() || p.Revision < 0 || p.ControlID < 0 || !bounded(p.Net, p.Average, p.OpenCost, p.Realized) || (!p.ExcessSince.IsZero() && !instant(p.ExcessSince)) {
+func (p Position) balances() Projection {
+	return Projection{p.Revision, p.Net, p.Average, p.OpenCost, p.Realized, p.ExcessSince}
+}
+
+func (p Projection) validBalances() bool {
+	if p.Revision < 0 || !bounded(p.Net, p.Average, p.OpenCost, p.Realized) || (!p.ExcessSince.IsZero() && !instant(p.ExcessSince)) {
 		return false
 	}
 	if p.Net.Sign() == 0 {
-		return p.OpenCost.Sign() == 0 && p.Average.Sign() == 0 && len(p.Lots) == 0 && p.ExcessSince.IsZero()
+		return p.OpenCost.Sign() == 0 && p.Average.Sign() == 0 && p.ExcessSince.IsZero()
 	}
-	if p.Revision == 0 || p.Average.Sign() <= 0 || p.OpenCost.Sign() <= 0 {
+	return p.Revision > 0 && p.Average.Sign() > 0 && p.OpenCost.Sign() > 0
+}
+
+func (p Position) Valid() bool {
+	if !p.Key.Valid() || p.ControlID < 0 || !p.balances().validBalances() {
 		return false
 	}
+	if p.Net.Sign() == 0 {
+		return len(p.Lots) == 0 && p.summary == nil
+	}
 	avg, _ := p.OpenCost.Div(p.Net.Abs(), amount.MaxScale, amount.HalfEven)
+	if s := p.summary; s != nil {
+		return avg == p.Average && len(p.Lots) == 0 && s.key == p.Key && s.revision == p.Revision && s.net == p.Net
+	}
+	return avg == p.Average && p.validLots()
+}
+
+func (p Position) validLots() bool {
 	rem := p.Net.Abs()
 	first := 0
 	for i, l := range p.Lots {
@@ -132,7 +160,7 @@ func (p Position) Valid() bool {
 			return false
 		}
 	}
-	return rem.Sign() == 0 && avg == p.Average
+	return rem.Sign() == 0
 }
 
 // Each input has been bounded to 38/18. Apportion the closed cost once,
@@ -168,17 +196,27 @@ func reduce(lots []Lot, q amount.Decimal) []Lot {
 	return slices.DeleteFunc(lots, func(l Lot) bool { return l.Quantity.Sign() == 0 })
 }
 
-// Apply uses weighted-average cost (B9 proposal). FIFO is only for aging,
+// Project uses weighted-average cost (B9 proposal). FIFO is only for aging,
 // never for cost attribution. Gross realized P&L remains in quote currency.
-// Execution fees are immutable per-currency facts, never silently FX-converted.
-func (p Position) Apply(eventID int64, m Movement) (Position, error) {
+// The caller must apply and validate the lot changes in the same transaction.
+func (p Position) Project(eventID int64, m Movement) (Projection, error) {
+	next, err := p.project(eventID, m)
+	return next.Projection, err
+}
+
+type movementProjection struct {
+	Projection
+	closed amount.Decimal
+	opened Lot
+}
+
+func (p Position) project(eventID int64, m Movement) (movementProjection, error) {
 	if !p.Valid() || p.Revision == math.MaxInt64 || eventID <= 0 || !m.Window.ValidFor(p.Key) || !instant(m.At) || m.Quantity.Sign()*m.Value.Sign() != -1 || !bounded(m.Quantity, m.Value) {
-		return Position{}, ErrInvalid
+		return movementProjection{}, ErrInvalid
 	}
-	next := p
+	next := movementProjection{Projection: p.balances()}
 	next.Revision++
 	next.Net, _ = p.Net.Add(m.Quantity)
-	next.Lots = slices.Clone(p.Lots)
 	opened, cost := m.Quantity.Abs(), m.Value.Abs()
 	if p.Net.Sign()*m.Quantity.Sign() < 0 {
 		closed := opened.Min(p.Net.Abs())
@@ -192,25 +230,59 @@ func (p Position) Apply(eventID int64, m Movement) (Position, error) {
 		next.OpenCost, _ = p.OpenCost.Sub(oldCost)
 		opened, _ = opened.Sub(closed)
 		cost, _ = cost.Sub(newCost)
-		next.Lots = reduce(next.Lots, closed)
+		next.closed = closed
 	}
 	if next.Net.Sign() != p.Net.Sign() {
 		next.ExcessSince = time.Time{}
-		next.RouteBlocked = false
 	}
 	if opened.Sign() != 0 {
 		wait := m.Window.LongWait
 		if next.Net.Sign() < 0 {
 			wait = m.Window.ShortWait
 		}
-		next.Lots = append(next.Lots, Lot{eventID, opened, m.At, m.At.Add(wait)})
+		due := m.At.Add(wait)
+		if !instant(due) || due.Before(m.At) {
+			return movementProjection{}, ErrInvalid
+		}
+		next.opened = Lot{eventID, opened, m.At, due}
 		next.OpenCost, _ = next.OpenCost.Add(cost)
 	}
 	next.Average = amount.Decimal{}
 	if next.Net.Sign() != 0 {
 		next.Average, _ = next.OpenCost.Div(next.Net.Abs(), amount.MaxScale, amount.HalfEven)
 	}
-	if !next.Valid() {
+	if !next.validBalances() {
+		return movementProjection{}, ErrInvalid
+	}
+	return next, nil
+}
+
+// Apply projects balances and retains every surviving event and deadline.
+// Only a full position can reproduce chronological FIFO in memory.
+func (p Position) Apply(eventID int64, m Movement) (Position, error) {
+	if p.summary != nil {
+		return Position{}, ErrInvalid
+	}
+	change, err := p.project(eventID, m)
+	if err != nil {
+		return Position{}, err
+	}
+	next := p
+	next.Revision, next.Net, next.ExcessSince = change.Revision, change.Net, change.ExcessSince
+	next.Average, next.OpenCost, next.Realized = change.Average, change.OpenCost, change.Realized
+	if next.Net.Sign() != p.Net.Sign() {
+		next.RouteBlocked = false
+	}
+	next.Lots = slices.Clone(p.Lots)
+	if change.closed.Sign() != 0 {
+		next.Lots = reduce(next.Lots, change.closed)
+	}
+	if change.opened.Quantity.Sign() != 0 {
+		next.Lots = append(next.Lots, change.opened)
+	}
+	// Even when the new net fits, a partially closed lot can exceed the
+	// storage precision after subtracting earlier fractional quantities.
+	if !next.validLots() {
 		return Position{}, ErrInvalid
 	}
 	return next, nil

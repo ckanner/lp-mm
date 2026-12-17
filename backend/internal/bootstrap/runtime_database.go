@@ -43,8 +43,8 @@ const runtimeInstall = `
  CREATE TABLE lpmm_runtime_signals(name text PRIMARY KEY,observed timestamptz NOT NULL,state text NOT NULL,pending boolean NOT NULL);`
 
 // The service role cannot run DDL, rewrite the migration history or
-// directly update account balances. Only the audited posting trigger can
-// apply ledger deltas. Row locking needs UPDATE on at least one column.
+// directly update account balances or FIFO rows. The corresponding triggers
+// apply those deltas. Row locking needs UPDATE on at least one column.
 const runtimeGrant = `
  REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT USAGE ON SCHEMA public TO lpmm_app;
@@ -52,12 +52,21 @@ const runtimeGrant = `
  GRANT DELETE ON access_sessions TO lpmm_app;
  GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO lpmm_app;
  REVOKE INSERT,UPDATE ON lpmm_runtime_versions,lpmm_runtime_seed FROM lpmm_app;
+ REVOKE INSERT,UPDATE ON public.position_lots FROM lpmm_app;
  REVOKE UPDATE ON ledger_accounts FROM lpmm_app;
  ALTER FUNCTION check_and_post_journal() SET search_path = pg_catalog,public,pg_temp;
  ALTER FUNCTION check_and_post_journal() SECURITY DEFINER;
  REVOKE EXECUTE ON FUNCTION check_and_post_journal() FROM PUBLIC;
  CREATE OR REPLACE FUNCTION public.lpmm_check_schema() RETURNS boolean LANGUAGE sql STABLE
- SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $schema$ ` + localSchema + ` AND current_setting('data_directory')=current_setting('lpmm.runtime',true)||'/data' AND CASE WHEN inet_server_addr() IS NULL THEN current_setting('unix_socket_directories')=current_setting('lpmm.runtime',true) ELSE true END $schema$;
+ SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $schema$ ` + localSchema + `
+ AND has_table_privilege('lpmm_app','public.position_lots','SELECT')
+ AND NOT has_any_column_privilege('lpmm_app','public.position_lots','INSERT,UPDATE')
+ AND NOT has_table_privilege('lpmm_app','public.position_lots','DELETE,TRUNCATE')
+ AND NOT has_function_privilege('lpmm_app','public.project_position_lots()','EXECUTE')
+ AND NOT has_function_privilege('lpmm_app','public.replay_position_lots()','EXECUTE')
+ AND NOT has_function_privilege('lpmm_app','public.advance_position_lots(public.risk_legs,bigint,numeric,bigint,numeric)','EXECUTE')
+ AND current_setting('data_directory')=current_setting('lpmm.runtime',true)||'/data'
+ AND CASE WHEN inet_server_addr() IS NULL THEN current_setting('unix_socket_directories')=current_setting('lpmm.runtime',true) ELSE true END $schema$;
  REVOKE EXECUTE ON FUNCTION public.lpmm_check_schema() FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION public.lpmm_check_schema() TO lpmm_app;`
 

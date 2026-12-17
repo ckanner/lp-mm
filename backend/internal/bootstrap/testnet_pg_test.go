@@ -54,6 +54,7 @@ func trialCluster(t *testing.T) string {
 }
 
 func TestSpotTestnetPostgres(t *testing.T) {
+	t.Run("upgrade_00036", testPositionUpgrade)
 	for _, trial := range []struct {
 		name     string
 		side     venue.Side
