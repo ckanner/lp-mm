@@ -42,7 +42,7 @@ func saveLots(lots []risk.Lot) []byte {
 	data, _ := json.Marshal(rows)
 	return data
 }
-func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error) {
+func decodePosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error) {
 	p := risk.Position{Key: k, Revision: row.Revision, ControlID: row.ControlID, Stopped: row.Stopped,
 		ConfigRevision: row.ConfigRevision, RouteBlocked: row.RouteBlocked}
 	if row.ExcessUs != 0 {
@@ -76,7 +76,12 @@ func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error)
 		}
 		p.Lots[i] = risk.Lot{EventID: l.ID, OpenedAt: time.UnixMicro(l.Opened).UTC(), DueAt: time.UnixMicro(l.Due).UTC(), Quantity: q}
 	}
-	if !p.Valid() {
+	return p, nil
+}
+
+func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error) {
+	p, err := decodePosition(k, row)
+	if err != nil || !p.Valid() {
 		return risk.Position{}, ErrInvalid
 	}
 	return p, nil
@@ -84,27 +89,36 @@ func loadPosition(k risk.Key, row db.LockRiskPositionRow) (risk.Position, error)
 func (f *Facts) lockBook(ctx context.Context, entity string) error {
 	// The common case already has both rows. Only initialize a missing
 	// key, and always take the lock on a fresh snapshot after a conflict.
-	if _, err := f.q.LockRiskBook(ctx, entity); !errors.Is(err, pgx.ErrNoRows) {
-		return err
+	version, err := f.q.LockRiskBook(ctx, entity)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err = f.q.EnsureRiskBook(ctx, entity); err != nil {
+			return err
+		}
+		version, err = f.q.LockRiskBook(ctx, entity)
 	}
-	if err := f.q.EnsureRiskBook(ctx, entity); err != nil {
-		return err
-	}
-	_, err := f.q.LockRiskBook(ctx, entity)
+	f.normalizedLots = version == 2
 	return err
 }
-func (f *Facts) lockInstrument(ctx context.Context, k risk.Key) (risk.Position, error) {
-	if p, err := f.readLockedPosition(ctx, k); !errors.Is(err, pgx.ErrNoRows) {
+func (f *Facts) lockInstrument(ctx context.Context, k risk.Key, decision bool) (risk.Position, error) {
+	if p, err := f.readPosition(ctx, k, decision); !errors.Is(err, pgx.ErrNoRows) {
 		return p, err
 	}
 	key := db.EnsurePositionParams{EntityID: k.Entity, Instrument: k.Instrument}
 	if err := f.q.EnsurePosition(ctx, key); err != nil {
 		return risk.Position{}, err
 	}
-	return f.readLockedPosition(ctx, k)
+	return f.readPosition(ctx, k, decision)
 }
 
-func (f *Facts) readLockedPosition(ctx context.Context, k risk.Key) (risk.Position, error) {
+func (f *Facts) readPosition(ctx context.Context, k risk.Key, decision bool) (risk.Position, error) {
+	if decision && f.normalizedLots {
+		row, err := f.q.LockDecisionPosition(ctx, db.LockDecisionPositionParams{EntityID: k.Entity, Instrument: k.Instrument})
+		if err != nil {
+			return risk.Position{}, err
+		}
+		f.profile = row.Profile
+		return loadDecisionPosition(k, row)
+	}
 	row, err := f.q.LockRiskPosition(ctx, db.LockRiskPositionParams{EntityID: k.Entity, Instrument: k.Instrument})
 	if err != nil {
 		return risk.Position{}, err
@@ -115,7 +129,10 @@ func (f *Facts) readLockedPosition(ctx context.Context, k risk.Key) (risk.Positi
 
 // LockPosition includes the portfolio lock. Acquire before shared inventory,
 // never across a network call. The position is a private value snapshot.
-func (f *Facts) LockPosition(ctx context.Context, k risk.Key) (p risk.Position, err error) {
+func (f *Facts) LockPosition(ctx context.Context, k risk.Key) (risk.Position, error) {
+	return f.lockPosition(ctx, k, false)
+}
+func (f *Facts) lockPosition(ctx context.Context, k risk.Key, decision bool) (p risk.Position, err error) {
 	_, err = f.record(func() (Result, error) {
 		if !k.Valid() {
 			return Result{}, ErrInvalid
@@ -123,7 +140,7 @@ func (f *Facts) LockPosition(ctx context.Context, k risk.Key) (p risk.Position, 
 		if e := f.lockBook(ctx, k.Entity); e != nil {
 			return Result{}, e
 		}
-		p, err = f.lockInstrument(ctx, k)
+		p, err = f.lockInstrument(ctx, k, decision)
 		return Result{}, err
 	})
 	return p, err
@@ -149,6 +166,9 @@ func (b bookedLeg) movement(at time.Time) risk.Movement {
 }
 
 func (f *Facts) saveLeg(ctx context.Context, prev risk.Position, eventID int64, at time.Time, leg bookedLeg) error {
+	if f.normalizedLots {
+		return f.savePositionLeg(ctx, prev, eventID, at, leg)
+	}
 	p, err := prev.Apply(eventID, leg.movement(at))
 	if err != nil {
 		return err
@@ -190,7 +210,7 @@ func (f *Facts) book(ctx context.Context, entity, kind, ref string, at time.Time
 		key := risk.Key{Entity: entity, Instrument: l.Instrument}
 		var prev risk.Position
 		if locked == nil {
-			prev, err = f.lockInstrument(ctx, key)
+			prev, err = f.lockInstrument(ctx, key, true)
 			if err != nil {
 				return Result{}, err
 			}

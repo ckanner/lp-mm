@@ -59,9 +59,13 @@ func (q *Queries) EnsureRiskBook(ctx context.Context, entityID string) error {
 }
 
 const lockRiskBook = `-- name: LockRiskBook :one
-SELECT 1::bigint AS locked FROM risk_books WHERE entity_id=$1 FOR UPDATE
+SELECT CASE WHEN EXISTS (SELECT FROM pg_catalog.pg_class
+ WHERE oid=to_regclass('positions') AND relkind='v') THEN 2 ELSE 1 END::bigint AS locked
+FROM risk_books WHERE entity_id=$1 FOR UPDATE
 `
 
+// Detect the representation on the locked connection, including historical
+// replay schemas. Never retry a failed incremental write via the old path.
 func (q *Queries) LockRiskBook(ctx context.Context, entityID string) (int64, error) {
 	row := q.db.QueryRow(ctx, lockRiskBook, entityID)
 	var locked int64
@@ -70,7 +74,7 @@ func (q *Queries) LockRiskBook(ctx context.Context, entityID string) (int64, err
 }
 
 const lockRiskPosition = `-- name: LockRiskPosition :one
-SELECT revision,net::text,average::text,open_cost::text,realized::text,lots,stopped,control_id,excess_us,config_revision,route_blocked,
+SELECT revision,net::text,average::text,open_cost::text,realized::text,lots::jsonb AS lots,stopped,control_id,excess_us,config_revision,route_blocked,
  coalesce((SELECT to_jsonb(b)->>'ops_policy' FROM risk_books b WHERE b.entity_id=p.entity_id),'')::text AS profile
 FROM positions p WHERE p.entity_id=$1 AND p.instrument=$2 FOR UPDATE OF p
 `
@@ -355,7 +359,7 @@ WITH next_leg AS (
 )
 UPDATE positions p SET revision=l.revision,net=l.net,average=l.average,open_cost=l.open_cost,realized=l.realized,
     route_blocked=(p.route_blocked AND sign(p.net)=sign(l.net)),
-    lots=$1,excess_us=$2,wake_us=$3,reason='RECALCULATE'
+    lots=$1::jsonb,excess_us=$2,wake_us=$3,reason='RECALCULATE'
 FROM next_leg l
 WHERE p.entity_id=l.entity_id AND p.instrument=l.instrument AND p.revision=l.revision-1
 RETURNING p.revision

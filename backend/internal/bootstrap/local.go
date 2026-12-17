@@ -114,8 +114,8 @@ const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT 
  -- 00034 preserves the earlier comparator and installs the desk-aware one.
  AND to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL
  AND to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL
- -- All seven persistent 00035 tables must be owned by the migration
- -- principal. Partial schema or missing fences cannot authorize a run.
+ -- The migration principal owns seven venue and two position tables.
+ -- Partial schema or missing fences cannot authorize a run.
  AND (WITH required(name, needed) AS (VALUES
       ('venue_egresses','venue egress revision'),
       ('venue_batches','venue batch egress retired'),
@@ -123,11 +123,35 @@ const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT 
       ('venue_uids','venue uid account'),
       ('venue_aliases','venue account egress batch uid entity_id'),
       ('venue_window_accounts','venue egress revision account uid orders_left orders_total gap_us'),
-      ('venue_rest_calls','ticket venue egress revision batch account uid kind reference raw_cost weight_cost orders_cost claimed_us next_us'))
-      SELECT count(*)=7 FROM required r JOIN pg_class c ON r.name=c.relname::text
+      ('venue_rest_calls','ticket venue egress revision batch account uid kind reference raw_cost weight_cost orders_cost claimed_us next_us'),
+      ('position_heads','entity_id instrument revision net average open_cost realized stopped route_blocked config_revision control_id excess_us wake_us reason lot_count lot_total'),
+      ('position_lots','entity_id instrument revision event_id quantity opened_us due_us'))
+      SELECT count(*)=9 FROM required r JOIN pg_class c ON r.name=c.relname::text
       WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND c.relpersistence='p'
         AND c.relowner=current_user::regrole AND string_to_array(r.needed,' ') <@ ARRAY(
           SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped))
+ -- The old shape is a view. Only a fixed-path owner trigger may project the FIFO rows.
+ AND EXISTS (SELECT FROM pg_class c WHERE c.oid=to_regclass('public.positions')
+      AND c.relkind='v' AND c.relowner=current_user::regrole AND ARRAY(
+        SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped ORDER BY attnum)
+      = string_to_array('entity_id instrument revision net average open_cost realized lots stopped route_blocked config_revision control_id excess_us wake_us reason',' '))
+ AND EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+      WHERE t.tgrelid='public.position_heads'::regclass AND t.tgname='position_lots_guard'
+        AND t.tgenabled='O' AND t.tgtype=23 -- BEFORE INSERT OR UPDATE FOR EACH ROW
+        AND p.oid=to_regprocedure('public.project_position_lots()')
+        AND p.prosecdef AND p.proowner=current_user::regrole
+        AND 'search_path=pg_catalog, public, pg_temp'=ANY(p.proconfig))
+ AND EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure(
+        'public.advance_position_lots(public.risk_legs,bigint,numeric,bigint,numeric)')
+      AND NOT prosecdef AND proowner=current_user::regrole
+      AND 'search_path=pg_catalog, public, pg_temp'=ANY(proconfig))
+ AND EXISTS (SELECT FROM pg_constraint WHERE conrelid='public.position_heads'::regclass
+      AND conname='position_lots_balance' AND contype='c' AND convalidated AND conenforced)
+ AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.position_heads'::regclass
+      AND tgname='resume_position' AND tgenabled='O')
+ AND (SELECT count(*)=3 FROM pg_index WHERE indisvalid AND indisready AND indrelid='public.position_lots'::regclass
+      AND indexrelid IN (to_regclass('public.position_lots_fifo'),to_regclass('public.position_lots_deferred'),
+                       to_regclass('public.position_lots_immediate')))
  AND pg_get_serial_sequence('public.venue_rest_calls','ticket')::regclass=to_regclass('public.venue_rest_calls_ticket_seq')
  AND to_regprocedure('public.venue_window_now()') IS NOT NULL
  AND EXISTS(SELECT FROM pg_constraint WHERE conrelid='public.venue_egresses'::regclass

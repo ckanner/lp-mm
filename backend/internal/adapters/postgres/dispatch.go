@@ -65,7 +65,7 @@ func (f *Facts) WithdrawHedge(ctx context.Context, i hedge.Intent, actor, reason
 		if err != nil {
 			return Result{}, err
 		}
-		if _, err = f.LockPosition(ctx, i.Key); err != nil {
+		if _, err = f.lockPosition(ctx, i.Key, true); err != nil {
 			return Result{}, err
 		}
 		if err = f.lockHedgeInventory(ctx, p); err != nil {
@@ -104,7 +104,7 @@ func (s *Store) AcquireHedge(ctx context.Context, r HedgeRequest) (hedge.Permit,
 		if _, err = changed(f.q.CheckUnsent(ctx, db.CheckUnsentParams{EntityID: p.Entity, ID: id})); err != nil {
 			return err
 		}
-		position, err := f.LockPosition(ctx, p.Key)
+		position, err := f.lockPosition(ctx, p.Key, true)
 		if err != nil {
 			return err
 		}

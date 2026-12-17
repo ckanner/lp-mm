@@ -38,3 +38,46 @@ func BenchmarkPositionLots(b *testing.B) {
 		})
 	}
 }
+
+// Include binding the summary for each new locked snapshot. Both paths
+// cover one execution and one decision on the same immediate exposure.
+func BenchmarkPositionEngine(b *testing.B) {
+	for _, count := range []int{50, 1000, 10000} {
+		q := n("0.01")
+		cost := n(strconv.Itoa(count))
+		net, _ := cost.Mul(q)
+		p := risk.Position{Key: key, Revision: int64(count), Net: net.Neg(), Average: n("100"), OpenCost: cost}
+		s := risk.LotSummary{Count: p.Revision, Total: net, FirstImmediate: at, LastOpened: at}
+		full := p
+		for i := range count {
+			full.Lots = append(full.Lots, risk.Lot{EventID: int64(i + 1), Quantity: q, OpenedAt: at, DueAt: at})
+		}
+		m := risk.Movement{At: at, Quantity: q.Neg(), Value: n("1")}
+		in := fixture(full)
+		b.Run("Full/"+strconv.Itoa(count), func(b *testing.B) {
+			for b.Loop() {
+				if _, err := risk.Resolve(in, nil); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := full.Apply(p.Revision+1, m); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run("Summary/"+strconv.Itoa(count), func(b *testing.B) {
+			for b.Loop() {
+				bound, err := p.WithLotSummary(s)
+				if err != nil {
+					b.Fatal(err)
+				}
+				in.Position = bound
+				if _, err := risk.Resolve(in, nil); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := bound.Project(p.Revision+1, m); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

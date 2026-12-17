@@ -25,7 +25,7 @@ func (s *Store) ReceiveBroker(ctx context.Context, e broker.Inbound) (broker.Out
 	var conflict bool
 	err := s.WithinFacts(ctx, func(f *Facts) error {
 		if e.Kind == broker.Exec {
-			if _, err := f.LockPosition(ctx, risk.Key{Entity: e.Entity, Instrument: e.Pair}); err != nil {
+			if _, err := f.lockPosition(ctx, risk.Key{Entity: e.Entity, Instrument: e.Pair}, true); err != nil {
 				return err
 			}
 		}

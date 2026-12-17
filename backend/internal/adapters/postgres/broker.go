@@ -168,7 +168,7 @@ func (s *Store) AcquireBroker(ctx context.Context, x broker.Session, r broker.Re
 	var permit hedge.Permit
 	var out broker.Outbound
 	err := s.WithinFacts(ctx, func(f *Facts) error {
-		p, err := f.LockPosition(ctx, r.Intent.Key)
+		p, err := f.lockPosition(ctx, r.Intent.Key, true)
 		if err != nil {
 			return err
 		}

@@ -61,7 +61,7 @@ func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[strin
 }
 
 func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[string]amount.Decimal, executable func(risk.Decision) bool) (risk.Decision, error) {
-	p, err := f.LockPosition(ctx, in.Position.Key)
+	p, err := f.lockPosition(ctx, in.Position.Key, true)
 	if err != nil {
 		return risk.Decision{}, err
 	}
@@ -119,7 +119,7 @@ func (f *Facts) RestoreRisk(ctx context.Context, expected risk.Position, actor s
 		if !authorized || !identifier.MatchString(actor) || expected.ControlID <= 0 || at.UnixMicro() <= 0 || at.Nanosecond()%1000 != 0 {
 			return Result{}, ErrInvalid
 		}
-		p, err := f.LockPosition(ctx, expected.Key)
+		p, err := f.lockPosition(ctx, expected.Key, true)
 		if err != nil {
 			return Result{}, err
 		}

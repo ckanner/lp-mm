@@ -135,7 +135,8 @@ func (p *pressureRun) proveAuthority() {
         AND (SELECT count(*)=3 FROM registry_bindings WHERE external_id='loop-spot' AND account_key='test-stock')`, p.rounds*2)
 	p.refreshReceipts()
 	p.emit("managed", pressureRow{"account_reads": 1, "migration": managedMigrationCount,
-		"venue_tables": managedVenueTables(p.t, p.d.a), "policy": 1, "proofs": p.rounds * 2, "bindings": 3, "denials": 2})
+		"venue_tables": managedVenueTables(p.t, p.d.a), "position_tables": managedPositionTables(p.t, p.d.a),
+		"policy": 1, "proofs": p.rounds * 2, "bindings": 3, "denials": 2})
 }
 
 // The independent venue wallet includes all settled receipts. An unobserved

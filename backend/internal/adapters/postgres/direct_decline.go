@@ -28,7 +28,7 @@ func (s *Store) RecordDecline(ctx context.Context, c hedge.Permit, e venue.Evide
 		if c.OrderID != order || prior.Version != 0 || prior.Filled.Sign() != 0 {
 			return ErrConflict
 		}
-		if _, err = f.LockPosition(ctx, p.Key); err != nil {
+		if _, err = f.lockPosition(ctx, p.Key, true); err != nil {
 			return err
 		}
 		if err = f.lockHedgeInventory(ctx, p); err != nil {

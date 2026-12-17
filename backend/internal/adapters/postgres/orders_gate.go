@@ -210,7 +210,7 @@ func (f *Facts) lockPositions(ctx context.Context, p catalog.Plan) (map[string]r
 			continue
 		}
 		k := risk.Key{Entity: p.Entity, Instrument: pair}
-		position, err := f.LockPosition(ctx, k)
+		position, err := f.lockPosition(ctx, k, true)
 		if err != nil {
 			return nil, err
 		}

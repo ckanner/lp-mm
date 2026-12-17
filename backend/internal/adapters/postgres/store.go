@@ -48,12 +48,13 @@ func New(source Beginner) *Store { return &Store{source: source} }
 // Facts is private to one callback, on one goroutine. Use-case adapters may
 // add their own typed statements here without exposing pgx.Tx outside storage.
 type Facts struct {
-	signals *ops.Signals
-	tx      pgx.Tx
-	q       *db.Queries
-	failure error
-	lease   *marketLease
-	profile string
+	signals        *ops.Signals
+	tx             pgx.Tx
+	q              *db.Queries
+	failure        error
+	lease          *marketLease
+	profile        string
+	normalizedLots bool
 }
 
 // ClockUS reads the primary clock on this transaction's connection, after

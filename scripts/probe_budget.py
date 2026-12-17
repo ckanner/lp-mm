@@ -7,6 +7,15 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00036_position_lots", "h.lots::text IS DISTINCT FROM", "false AND h.lots::text IS DISTINCT FROM",
+     "TestPositionLotsRefuseDrift", "want LP005, got <nil>"),
+    ("00036_position_lots", "ORDER BY opened_us,revision LIMIT 1", "ORDER BY opened_us,revision DESC LIMIT 1",
+     "TestPositionLotsMigration", "position lots disagree with risk history"),
+    ("00036_position_lots", "IF n<>0 OR total<>0 THEN", "n:=0;total:=0;IF false THEN",
+     "TestPositionLotsAtomicWrites", "fault acknowledged as a fill"),
+    ("00036_position_lots", "IF written IS DISTINCT FROM lot THEN\n            RAISE EXCEPTION 'incorrect position close'",
+     "IF false THEN\n            RAISE EXCEPTION 'incorrect position close'",
+     "TestPositionLotsAtomicWrites", "fault acknowledged as a fill"),
     ("00035_venue_windows", "venue_rest_calls(venue,uid,reference)", "venue_rest_calls(venue,uid,revision,reference)",
      "TestVenueWindowRenewal", "want 23505, got <nil>"),
     ("00035_venue_windows", "CREATE UNIQUE INDEX venue_active_batch", "CREATE INDEX venue_active_batch",

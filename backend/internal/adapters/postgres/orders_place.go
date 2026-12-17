@@ -182,8 +182,8 @@ func (f *Facts) postOrderRisk(ctx context.Context, o orderPlan, id int64, at tim
 	for _, l := range o.a.Legs {
 		in := g.Controls[l.Instrument]
 		// tradingGate already holds the book and instrument locks. Re-read
-		// the stored revision and lots exactly once after all legs.
-		in.Position, err = f.readLockedPosition(ctx, in.Position.Key)
+		// the stored revision and deadlines exactly once after all legs.
+		in.Position, err = f.readPosition(ctx, in.Position.Key, true)
 		if err != nil {
 			return 0, err
 		}
