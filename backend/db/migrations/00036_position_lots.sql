@@ -89,18 +89,32 @@ BEGIN
         closing := 0;
     END IF;
     IF closing>0 THEN
-        -- Stream the indexed FIFO prefix only through the first surviving
-        -- row. The ordered prefix has a unique endpoint under the
-        -- head lock, so one range DELETE suffices. At an exact boundary
-        -- no update of the first surviving lot is necessary.
-        SELECT * INTO STRICT boundary FROM (
-            SELECT l AS survivor,opened_us,revision,
-                   count(*) OVER fifo AS ordinal,sum(quantity) OVER fifo AS running
-              FROM position_lots l WHERE entity_id=leg.entity_id AND instrument=leg.instrument
-            WINDOW fifo AS (ORDER BY opened_us,revision ROWS UNBOUNDED PRECEDING)
-        ) ranked WHERE running>closing ORDER BY opened_us,revision LIMIT 1;
-        lot := boundary.survivor;
-        IF boundary.ordinal>1 THEN
+        -- A small fill usually touches only the first lot. Keep it to a
+        -- single indexed read and a point write, without a window query.
+        SELECT * INTO STRICT lot FROM position_lots
+         WHERE entity_id=leg.entity_id AND instrument=leg.instrument
+         ORDER BY opened_us,revision LIMIT 1;
+        IF closing=lot.quantity THEN
+            DELETE FROM position_lots
+             WHERE entity_id=leg.entity_id AND instrument=leg.instrument AND revision=lot.revision
+             RETURNING * INTO STRICT written;
+            IF written IS DISTINCT FROM lot THEN
+                RAISE EXCEPTION 'incorrect position removal' USING ERRCODE='LP005';
+            END IF;
+            n := n-1;
+            total := total-closing;
+            closing := 0;
+        ELSIF closing>lot.quantity THEN
+            -- Stream the ordered prefix through its first survivor. Under
+            -- the head lock one range DELETE consumes all preceding rows.
+            -- At an exact boundary the first survivor stays untouched.
+            SELECT * INTO STRICT boundary FROM (
+                SELECT l AS survivor,opened_us,revision,
+                       count(*) OVER fifo AS ordinal,sum(quantity) OVER fifo AS running
+                  FROM position_lots l WHERE entity_id=leg.entity_id AND instrument=leg.instrument
+                WINDOW fifo AS (ORDER BY opened_us,revision ROWS UNBOUNDED PRECEDING)
+            ) ranked WHERE running>closing ORDER BY opened_us,revision LIMIT 1;
+            lot := boundary.survivor;
             WITH removed AS (
                 DELETE FROM position_lots
                  WHERE entity_id=leg.entity_id AND instrument=leg.instrument

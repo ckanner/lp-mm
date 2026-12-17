@@ -246,11 +246,16 @@ func TestPositionLotsBulkClose(t *testing.T) {
         AND (SELECT revision=1030 AND lot_count=1028 AND lot_total=1033 FROM position_heads)`)
 	execute(t, d.a, "DROP TRIGGER skip_lot ON position_lots")
 	apply(ctx, d.a, closePrefix).check(t, nil, false)
-	expect(t, d.b, `(SELECT count(*)=2 AND bool_and((op,rows_changed) IN (('DELETE',1025),('UPDATE',1))) FROM lot_writes)
+	expect(t, d.b, `(SELECT count(*)=2 AND count(DISTINCT op)=2 AND bool_and((op,rows_changed) IN (('DELETE',1025),('UPDATE',1))) FROM lot_writes)
         AND (SELECT array_agg(revision ORDER BY revision)=ARRAY[1,1027,1029]::bigint[]
              AND array_agg(quantity ORDER BY revision)=ARRAY[5,1.75,1] FROM position_lots)
         AND (SELECT revision=1031 AND lot_count=3 AND lot_total=7.75 FROM position_heads)`)
 	riskCheck(t, d.b, btcRisk, "7.75", "1", "0")
+	execute(t, d.a, "TRUNCATE lot_writes")
+	apply(ctx, d.a, riskPost(riskFill(t, btcRisk, 1032, "-2.75", "1", 2))).check(t, nil, false)
+	expect(t, d.b, `(SELECT count(*)=1 AND bool_and(op='DELETE' AND rows_changed=2) FROM lot_writes)
+        AND (SELECT revision=1 AND quantity=5 FROM position_lots)
+        AND (SELECT revision=1032 AND lot_count=1 AND lot_total=5 FROM position_heads)`)
 }
 
 // Delayed lots remain visible to the decision path only if still pending
