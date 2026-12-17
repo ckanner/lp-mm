@@ -101,6 +101,31 @@ class SoakEvidence(unittest.TestCase):
             with self.assertRaises(soak.LocalError):
                 soak.statistics(samples | {"lookup": bad}, 20, 20)
 
+    def test_history_timeout_records_operation_without_retry_or_identifiers(self):
+        receipt = dict(clientOrderId="private-order", quoteId="private-quote")
+        ok = (200, {}, json.dumps(receipt))
+        failure = TimeoutError("private detail")
+        for group, replies in (("historical_lookup", [failure]), ("historical_replay", [ok, failure])):
+            samples = {"historical_lookup": [], "historical_replay": []}
+            with patch.object(stairs.local, "request", side_effect=replies) as send, \
+                    patch.object(soak.time, "monotonic_ns", side_effect=[0, 4_000_000_001]*2):
+                with self.assertRaisesRegex(soak.LocalError, f"^{group} TimeoutError elapsed_us=4000001$"):
+                    soak.check_history((None, soak.PORTS), {}, receipt, samples)
+            self.assertEqual(send.call_count, len(replies))
+            self.assertEqual(samples[group], [])
+
+    def test_history_failure_preserves_tick_and_fails_run(self):
+        out = io.StringIO()
+        with patch.object(stairs, "trade", return_value=[{}, {}]), \
+                patch.object(soak, "wait_until", return_value=1), redirect_stdout(out), \
+                patch.object(soak, "check_history", side_effect=soak.LocalError("history failure")) as read:
+            with self.assertRaisesRegex(soak.LocalError, "history failure"):
+                soak.exercise((None, soak.PORTS), ["a", "b"], [{}, {}], True)
+        read.assert_called_once()
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {
+            "failed_phase": "half", "failed_tick_s": 1, "completed_waves": 1,
+            "completed_history_pairs": 0, **soak.NEVER})
+
     def test_history_requires_unchanged_original(self):
         r = dict(clientOrderId="stairs-0", quoteId="quote", orderId="committed")
         exact = (200, {}, json.dumps(r))
