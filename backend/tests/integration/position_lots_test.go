@@ -114,6 +114,9 @@ func TestPositionLotsRefuseDrift(t *testing.T) {
 	for _, change := range []string{
 		"UPDATE position_lots SET due_us=due_us+1",
 		"UPDATE position_lots SET quantity=quantity+0.01",
+		// Both per-leg ceilings and the total still match, but the older lot
+		// incorrectly survived the close at the newer lot's expense.
+		"UPDATE position_lots SET quantity=CASE WHEN revision=1 THEN 1 ELSE 1.5 END",
 	} {
 		code(t, d.migrate(ctx, change+";\n"+down), "LP005")
 	}
@@ -184,6 +187,70 @@ func TestPositionLotsAtomicWrites(t *testing.T) {
 	}
 	apply(ctx, d.a, riskPost(riskFill(t, btcRisk, 2, "-1", "100", 1))).check(t, nil, false)
 	riskCheck(t, d.b, btcRisk, "-0.5", "100", "0")
+}
+
+// Cross page boundaries in one FIFO range. The first booked lot opens
+// latest, the penultimate lot opens earliest and the rest share an instant.
+func TestPositionLotsBulkClose(t *testing.T) {
+	ctx := t.Context()
+	d := beforePositionLots(t)
+	extendSchema(t, d, "00036_position_lots")
+	execute(t, d.a, `
+        INSERT INTO risk_books(entity_id) VALUES ('issuer');
+        INSERT INTO positions(entity_id,instrument) VALUES ('issuer','BTC/USDT');
+        DO $$
+        DECLARE
+            event bigint;
+            qty numeric;
+            running numeric := 0;
+        BEGIN
+            FOR i IN 1..1029 LOOP
+                qty := CASE i WHEN 1 THEN 5 WHEN 1027 THEN 2 WHEN 1028 THEN 3 ELSE 1 END;
+                running := running+qty;
+                INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload)
+                 VALUES ('issuer','VENUE',i::text,CASE i WHEN 1 THEN 20 WHEN 1028 THEN 2 ELSE 10 END,'{}')
+                 RETURNING id INTO event;
+                INSERT INTO risk_legs VALUES ('issuer','BTC/USDT',i,event,qty,1,-qty,0,'',0,0,0,running,1,running,0);
+                UPDATE position_heads SET revision=i,net=running,average=1,open_cost=running;
+            END LOOP;
+        END $$;
+        CREATE TABLE lot_writes(op text, rows_changed bigint);
+        CREATE FUNCTION count_lot_writes() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN INSERT INTO lot_writes SELECT TG_OP,count(*) FROM touched; RETURN NULL; END $$;
+        CREATE TRIGGER count_removed AFTER DELETE ON position_lots REFERENCING OLD TABLE AS touched
+            FOR EACH STATEMENT EXECUTE FUNCTION count_lot_writes();
+        CREATE TRIGGER count_updated AFTER UPDATE ON position_lots REFERENCING OLD TABLE AS touched
+            FOR EACH STATEMENT EXECUTE FUNCTION count_lot_writes();`)
+
+	// An exact boundary removes only the late lot and leaves the next lot untouched.
+	apply(ctx, d.a, riskPost(riskFill(t, btcRisk, 1030, "-3", "1", 0))).check(t, nil, false)
+	expect(t, d.b, `NOT EXISTS(SELECT FROM position_lots WHERE revision=1028)
+        AND (SELECT count(*)=1 AND bool_and(op='DELETE' AND rows_changed=1) FROM lot_writes)
+        AND (SELECT lot_count=1028 AND lot_total=1033 FROM position_heads)`)
+
+	// Losing one whole row could be masked by consuming an extra unit of
+	// the two-unit boundary lot, even though the ending net still balances.
+	execute(t, d.a, `TRUNCATE lot_writes;
+        CREATE SEQUENCE suppressed;
+        CREATE FUNCTION skip_lot() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM nextval('suppressed'); RETURN NULL; END $$;
+        CREATE TRIGGER skip_lot BEFORE DELETE ON position_lots
+            FOR EACH ROW WHEN (OLD.revision=513) EXECUTE FUNCTION skip_lot()`)
+	closePrefix := riskPost(riskFill(t, btcRisk, 1031, "-1025.25", "1", 1))
+	if got := apply(ctx, d.a, closePrefix); got.err == nil || got.result.ID != 0 {
+		t.Fatal("suppressed FIFO deletion was acknowledged")
+	}
+	expect(t, d.b, `(SELECT is_called FROM suppressed) AND NOT EXISTS(SELECT FROM lot_writes)
+        AND (SELECT count(*)=1028 AND sum(quantity)=1033 FROM position_lots)
+        AND (SELECT count(*)=1030 FROM risk_events) AND (SELECT count(*)=1030 FROM risk_legs)
+        AND (SELECT revision=1030 AND lot_count=1028 AND lot_total=1033 FROM position_heads)`)
+	execute(t, d.a, "DROP TRIGGER skip_lot ON position_lots")
+	apply(ctx, d.a, closePrefix).check(t, nil, false)
+	expect(t, d.b, `(SELECT count(*)=2 AND bool_and((op,rows_changed) IN (('DELETE',1025),('UPDATE',1))) FROM lot_writes)
+        AND (SELECT array_agg(revision ORDER BY revision)=ARRAY[1,1027,1029]::bigint[]
+             AND array_agg(quantity ORDER BY revision)=ARRAY[5,1.75,1] FROM position_lots)
+        AND (SELECT revision=1031 AND lot_count=3 AND lot_total=7.75 FROM position_heads)`)
+	riskCheck(t, d.b, btcRisk, "7.75", "1", "0")
 }
 
 // Delayed lots remain visible to the decision path only if still pending

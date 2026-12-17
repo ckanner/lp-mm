@@ -79,6 +79,7 @@ func testPositionUpgrade(t *testing.T) {
 	}
 	for _, change := range []string{
 		"GRANT UPDATE(quantity) ON position_lots TO lpmm_app",
+		"GRANT EXECUTE ON FUNCTION replay_position_lots() TO lpmm_app",
 		"ALTER TABLE position_heads DISABLE TRIGGER position_lots_guard",
 		"ALTER FUNCTION project_position_lots() RESET search_path",
 		"ALTER TABLE position_heads DROP CONSTRAINT position_lots_balance",

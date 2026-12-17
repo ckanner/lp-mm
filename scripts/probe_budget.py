@@ -7,10 +7,12 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00036_position_lots", "SELECT replay_position_lots();", "SELECT true;",
+     "TestPositionLotsRefuseDrift", "want LP005, got <nil>"),
     ("00036_position_lots", "h.lots::text IS DISTINCT FROM", "false AND h.lots::text IS DISTINCT FROM",
      "TestPositionLotsRefuseDrift", "want LP005, got <nil>"),
-    ("00036_position_lots", "ORDER BY opened_us,revision LIMIT 1", "ORDER BY opened_us,revision DESC LIMIT 1",
-     "TestPositionLotsMigration", "position lots disagree with risk history"),
+    ("00036_position_lots", "ORDER BY opened_us,revision ROWS", "ORDER BY opened_us,revision DESC ROWS",
+     "TestPositionLotsMigration", "incomplete position prefix"),
     ("00036_position_lots", "IF n<>0 OR total<>0 THEN", "n:=0;total:=0;IF false THEN",
      "TestPositionLotsAtomicWrites", "fault acknowledged as a fill"),
     ("00036_position_lots", "IF written IS DISTINCT FROM lot THEN\n            RAISE EXCEPTION 'incorrect position close'",

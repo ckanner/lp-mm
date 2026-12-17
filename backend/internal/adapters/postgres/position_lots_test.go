@@ -73,3 +73,34 @@ func TestDecisionPositionFields(t *testing.T) {
 		t.Fatal("flat with open lots", err)
 	}
 }
+
+// A current customer order must use summaries on both locked reads. The
+// second read must reflect the committed-to-be open leg, even if no old lots
+// survived. A failed or inconsistent read cannot grant a receipt.
+func TestOrderDecisionReads(t *testing.T) {
+	m := orderFixture(t)
+	place := func(f *Facts) error { _, err := f.PlaceOrder(t.Context(), m.scope, m.intent); return err }
+	steps := m.steps()
+	second := -1
+	for i, step := range steps {
+		switch step.name {
+		case riskLock:
+			steps[i] = rowOf(riskLock, int64(2))
+		case "SaveRiskLeg":
+			steps[i] = rowOf("SavePositionLeg", int64(1))
+			second = i + 1
+		case "LockRiskPosition":
+			if i != second {
+				steps[i] = rowOf("LockDecisionPosition", int64(0), "0", "0", "0", "0", false,
+					int64(0), int64(0), int64(0), false, "", int64(0), "0", int64(0), int64(0), int64(0), []byte("[]"))
+			} else {
+				steps[i] = rowOf("LockDecisionPosition", int64(1), "-1", "100.1", "100.1", "0", false,
+					int64(0), int64(0), int64(0), false, "", int64(1), "1", orderUS, orderUS, int64(0), []byte("[]"))
+			}
+		}
+	}
+	orderRun(t, steps, place, nil)
+	orderInterrupt(t, steps, place)
+	steps[second].values[12] = "0.9"
+	orderRun(t, steps[:second+1], place, ErrInvalid)
+}

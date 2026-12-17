@@ -49,8 +49,7 @@ END $$;
 -- +goose StatementEnd
 
 -- Replay and future writes share the same rule. The caller holds the head
--- lock. On a close, seek only the next affected lot and never revisit keys
--- already consumed by this movement.
+-- lock throughout projection, including the FIFO read and range deletion.
 -- +goose StatementBegin
 CREATE FUNCTION advance_position_lots(
     leg risk_legs, confirmed bigint, prior_net numeric,
@@ -60,8 +59,8 @@ DECLARE
     closing numeric := 0;
     opening numeric := abs(leg.quantity);
     moved numeric;
-    cursor_us bigint := 0;
-    cursor_rev bigint := 0;
+    removed_count bigint;
+    boundary record;
     lot position_lots%ROWTYPE;
     written position_lots%ROWTYPE;
 BEGIN
@@ -89,31 +88,44 @@ BEGIN
         END IF;
         closing := 0;
     END IF;
-    WHILE closing>0 LOOP
-        SELECT * INTO STRICT lot FROM position_lots
-         WHERE entity_id=leg.entity_id AND instrument=leg.instrument
-           AND (opened_us,revision)>(cursor_us,cursor_rev)
-         ORDER BY opened_us,revision LIMIT 1;
-        cursor_us := lot.opened_us;
-        cursor_rev := lot.revision;
-        moved := least(closing,lot.quantity);
-        IF moved=lot.quantity THEN
-            DELETE FROM position_lots
-             WHERE entity_id=leg.entity_id AND instrument=leg.instrument AND revision=lot.revision
-             RETURNING * INTO STRICT written;
-            n := n-1;
-        ELSE
-            lot.quantity := trim_scale(lot.quantity-moved);
-            UPDATE position_lots SET quantity=lot.quantity
-             WHERE entity_id=leg.entity_id AND instrument=leg.instrument AND revision=lot.revision
-             RETURNING * INTO STRICT written;
+    IF closing>0 THEN
+        -- Stream the indexed FIFO prefix only through the first surviving
+        -- row. The ordered prefix has a unique endpoint under the
+        -- head lock, so one range DELETE suffices. At an exact boundary
+        -- no update of the first surviving lot is necessary.
+        SELECT * INTO STRICT boundary FROM (
+            SELECT l AS survivor,opened_us,revision,
+                   count(*) OVER fifo AS ordinal,sum(quantity) OVER fifo AS running
+              FROM position_lots l WHERE entity_id=leg.entity_id AND instrument=leg.instrument
+            WINDOW fifo AS (ORDER BY opened_us,revision ROWS UNBOUNDED PRECEDING)
+        ) ranked WHERE running>closing ORDER BY opened_us,revision LIMIT 1;
+        lot := boundary.survivor;
+        IF boundary.ordinal>1 THEN
+            WITH removed AS (
+                DELETE FROM position_lots
+                 WHERE entity_id=leg.entity_id AND instrument=leg.instrument
+                   AND (opened_us,revision)<(lot.opened_us,lot.revision)
+                RETURNING quantity
+            )
+            SELECT count(*),coalesce(sum(quantity),0) INTO removed_count,moved FROM removed;
+            IF removed_count<>boundary.ordinal-1 OR moved<>boundary.running-lot.quantity THEN
+                RAISE EXCEPTION 'incomplete position prefix' USING ERRCODE='LP005';
+            END IF;
+            n := n-removed_count;
+            total := total-moved;
+            closing := closing-moved;
         END IF;
+    END IF;
+    IF closing>0 THEN
+        lot.quantity := trim_scale(lot.quantity-closing);
+        UPDATE position_lots SET quantity=lot.quantity
+         WHERE entity_id=leg.entity_id AND instrument=leg.instrument AND revision=lot.revision
+         RETURNING * INTO STRICT written;
         IF written IS DISTINCT FROM lot THEN
             RAISE EXCEPTION 'incorrect position close' USING ERRCODE='LP005';
         END IF;
-        total := total-moved;
-        closing := closing-moved;
-    END LOOP;
+        total := total-closing;
+    END IF;
     IF opening>0 THEN
         lot := ROW(leg.entity_id,leg.instrument,leg.revision,leg.event_id,trim_scale(opening),
             confirmed,confirmed+CASE WHEN leg.net>0 THEN leg.long_us ELSE leg.short_us END);
@@ -132,8 +144,11 @@ END $$;
 -- +goose StatementEnd
 REVOKE EXECUTE ON FUNCTION advance_position_lots(risk_legs,bigint,numeric,bigint,numeric) FROM PUBLIC;
 
+-- During Up and Down the original JSON is available in position_heads.
+-- Rebuild from the immutable legs and check each event, not just the sum.
 -- +goose StatementBegin
-DO $$
+CREATE FUNCTION replay_position_lots() RETURNS void
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE
     h record;
     step record;
@@ -142,8 +157,6 @@ DECLARE
     n bigint;
     total numeric;
 BEGIN
-    EXECUTE format('ALTER FUNCTION %I.advance_position_lots(%I.risk_legs,bigint,numeric,bigint,numeric)
-        SET search_path TO pg_catalog,%I,pg_temp',current_schema(),current_schema(),current_schema());
     FOR h IN SELECT * FROM position_heads LOOP
         rev := 0;
         prior_net := 0;
@@ -169,6 +182,18 @@ BEGIN
             RAISE EXCEPTION 'position lots disagree with risk history' USING ERRCODE='LP005';
         END IF;
     END LOOP;
+END $$;
+-- +goose StatementEnd
+
+REVOKE EXECUTE ON FUNCTION replay_position_lots() FROM PUBLIC;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE format('ALTER FUNCTION %I.advance_position_lots(%I.risk_legs,bigint,numeric,bigint,numeric)
+        SET search_path TO pg_catalog,%I,pg_temp',current_schema(),current_schema(),current_schema());
+    EXECUTE format('ALTER FUNCTION %I.replay_position_lots()
+        SET search_path TO pg_catalog,%I,pg_temp',current_schema(),current_schema());
+    PERFORM replay_position_lots();
 END $$;
 -- +goose StatementEnd
 
@@ -251,7 +276,7 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 DROP TRIGGER position_lots_guard ON position_heads;
-DROP FUNCTION project_position_lots(),advance_position_lots(risk_legs,bigint,numeric,bigint,numeric);
+DROP FUNCTION project_position_lots();
 ALTER TABLE position_heads
     DROP CONSTRAINT position_lots_balance,
     DROP COLUMN lot_total,
@@ -260,6 +285,11 @@ ALTER TABLE position_heads RENAME COLUMN lot_count TO lots;
 ALTER TABLE position_heads ALTER COLUMN lots TYPE jsonb USING '[]'::jsonb;
 UPDATE position_heads h SET lots=p.lots FROM positions p
  WHERE h.entity_id=p.entity_id AND h.instrument=p.instrument AND h.net<>0;
+-- The original rows are now captured in lots under the same exclusive lock.
+-- Any mismatch rolls the whole Down transaction back, including this reset.
+TRUNCATE position_lots;
+SELECT replay_position_lots();
+DROP FUNCTION replay_position_lots(),advance_position_lots(risk_legs,bigint,numeric,bigint,numeric);
 ALTER TABLE position_heads
     ALTER COLUMN lots SET DEFAULT '[]',
     ADD CONSTRAINT positions_lots_check CHECK (jsonb_typeof(lots)='array'),

@@ -63,6 +63,7 @@ const runtimeGrant = `
  AND NOT has_any_column_privilege('lpmm_app','public.position_lots','INSERT,UPDATE')
  AND NOT has_table_privilege('lpmm_app','public.position_lots','DELETE,TRUNCATE')
  AND NOT has_function_privilege('lpmm_app','public.project_position_lots()','EXECUTE')
+ AND NOT has_function_privilege('lpmm_app','public.replay_position_lots()','EXECUTE')
  AND NOT has_function_privilege('lpmm_app','public.advance_position_lots(public.risk_legs,bigint,numeric,bigint,numeric)','EXECUTE')
  AND current_setting('data_directory')=current_setting('lpmm.runtime',true)||'/data'
  AND CASE WHEN inet_server_addr() IS NULL THEN current_setting('unix_socket_directories')=current_setting('lpmm.runtime',true) ELSE true END $schema$;

@@ -145,6 +145,9 @@ const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT 
         'public.advance_position_lots(public.risk_legs,bigint,numeric,bigint,numeric)')
       AND NOT prosecdef AND proowner=current_user::regrole
       AND 'search_path=pg_catalog, public, pg_temp'=ANY(proconfig))
+ AND EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure('public.replay_position_lots()')
+      AND NOT prosecdef AND proowner=current_user::regrole
+      AND 'search_path=pg_catalog, public, pg_temp'=ANY(proconfig))
  AND EXISTS (SELECT FROM pg_constraint WHERE conrelid='public.position_heads'::regclass
       AND conname='position_lots_balance' AND contype='c' AND convalidated AND conenforced)
  AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.position_heads'::regclass
