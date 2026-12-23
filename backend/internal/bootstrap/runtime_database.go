@@ -53,7 +53,7 @@ const runtimeGrant = `
  GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO lpmm_app;
  REVOKE INSERT,UPDATE ON lpmm_runtime_versions,lpmm_runtime_seed FROM lpmm_app;
  REVOKE INSERT,UPDATE ON public.position_lots FROM lpmm_app;
- REVOKE UPDATE ON ledger_accounts FROM lpmm_app;
+ REVOKE UPDATE ON ledger_accounts FROM lpmm_app;` + walletGrant + `
  ALTER FUNCTION check_and_post_journal() SET search_path = pg_catalog,public,pg_temp;
  ALTER FUNCTION check_and_post_journal() SECURITY DEFINER;
  REVOKE EXECUTE ON FUNCTION check_and_post_journal() FROM PUBLIC;
@@ -64,7 +64,7 @@ const runtimeGrant = `
  AND NOT has_table_privilege('lpmm_app','public.position_lots','DELETE,TRUNCATE')
  AND NOT has_function_privilege('lpmm_app','public.project_position_lots()','EXECUTE')
  AND NOT has_function_privilege('lpmm_app','public.replay_position_lots()','EXECUTE')
- AND NOT has_function_privilege('lpmm_app','public.advance_position_lots(public.risk_legs,bigint,numeric,bigint,numeric)','EXECUTE')
+ AND NOT has_function_privilege('lpmm_app','public.advance_position_lots(public.risk_legs,bigint,numeric,bigint,numeric)','EXECUTE')` + walletPrivileges + `
  AND current_setting('data_directory')=current_setting('lpmm.runtime',true)||'/data'
  AND CASE WHEN inet_server_addr() IS NULL THEN current_setting('unix_socket_directories')=current_setting('lpmm.runtime',true) ELSE true END $schema$;
  REVOKE EXECUTE ON FUNCTION public.lpmm_check_schema() FROM PUBLIC;

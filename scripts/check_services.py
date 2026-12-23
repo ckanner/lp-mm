@@ -86,6 +86,29 @@ ROLLBACK;
             "账户停用权限或金额列保护不符")
 
 
+def check_wallet_roles(root):
+    # Ask as the role itself. The grant list alone does not show who is refused.
+    tables = run(sql_command(root, "lpmm_test"), root, "钱包表清单读取失败", payload=b"""
+SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
+ AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
+""").decode().split()
+    require(len(tables) == 38, "钱包业务表数量不符")
+    attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
+    attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
+    attempts += [("lpmm_app", sql) for sql in (
+        "UPDATE wallet_users SET uid=uid WHERE false", "UPDATE wallet_withdrawals SET requested=requested WHERE false",
+        "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET amount=amount WHERE false",
+        "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false")]
+    for role in ("lpmm_app", "lpmm_receipt"):
+        asked = [sql for user, sql in attempts if user == role]
+        body = "\n".join(f"""DO $$ BEGIN {sql if not sql.startswith("SELECT") else "PERFORM" + sql[6:]};
+ RAISE EXCEPTION 'permitted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;""" for sql in asked)
+        run(sql_command(root, role), root, f"{role} 的钱包表权限过宽", payload=body.encode())
+    readable = "\n".join(f"SELECT count(*)>=0 FROM {name};" for name in tables)
+    require(set(run(sql_command(root, "lpmm_app"), root, "钱包表读取失败", payload=readable.encode()).split()) == {b"t"},
+            "钱包表读取权限不符")
+
+
 def quote(root, customer, *, live):
     status, _, body = request(root, PLATFORM_PORT, PLATFORM_HOST, "/v1/quotes",
                               {"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"}, customer)
@@ -186,6 +209,7 @@ def check_local(root):
         svc.maintenance(root, "migrate")
         svc.maintenance(root, "seed")
         check_registry(root)
+        check_wallet_roles(root)
         require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
                 "重启或初始化重放改变了凭证")
         # Neither API depends on its sibling or the worker to read the primary.
