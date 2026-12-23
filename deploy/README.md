@@ -128,7 +128,7 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 10.20.0.24:8082 --wallet-origin https://wallet.example.test --wallet-proxy 10.20.0.34
 ```
 
-### 两套网页
+### 网页
 
 分别复制 `web/artifacts/sites/platform/` 和 `web/artifacts/sites/ops/` 到各自机器。只需锁定版本的 Node.js、本站证书和上游 CA。以下命令在平台包目录执行。
 
@@ -138,6 +138,8 @@ export LPMM_SITE_ORIGIN=https://platform.example.test LPMM_SITE_API=https://10.2
 export LPMM_SITE_LISTEN=10.20.0.31 LPMM_SITE_PORT=443
 node site.mjs platform
 ```
+
+钱包包为 `web/artifacts/sites/wallet/`，用 `node site.mjs wallet` 启动，上游指向钱包 API，源地址示例 `https://wallet.example.test`。当前发布脚本不打包钱包，业务接口开放前不要对外发布。
 
 运营机换用独立证书、`https://ops.example.test`、`https://10.20.0.22:8081`、`10.20.0.32` 和 `node site.mjs ops`。如运行用户不能绑定低端口，可改用 8443，并在网页源和 Go origin 都写上 `:8443`。参见[站点配置](../web/README.md#分机独立构建与启动)。
 
