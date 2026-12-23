@@ -99,6 +99,8 @@ test("运营按币种净头寸保留负值、显式零和未知，缺少字段�
     venue: "2",
     broker: null,
     margin: "1",
+    custody: "100",
+    client: "-100",
     net: "-9007199254740993.123456789123456789",
   };
   const read = (balances: unknown[]) => wire.risk({ ...examples.risk, balances }).balances;

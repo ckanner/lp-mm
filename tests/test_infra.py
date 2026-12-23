@@ -20,7 +20,7 @@ def synthetic_markers():
     _, history, managed = cli.NAMES
     return [(history, "LOCAL_COLD_RESTORE sha256=" + "a"*64 + " elapsed_ms=27 read_only=true"),
             (history, "LOCAL_ROLLBACK scope=DRILL_PROJECTION_ONLY retained_trades=2 stopped=true external_sends=0"),
-            (managed, "MANAGED_COLD_RESTORE migrations=36 venue_tables=7 position_tables=2 sha256=" + "b"*64 + " elapsed_ms=23 before=" + "c"*64 +
+            (managed, "MANAGED_COLD_RESTORE migrations=37 venue_tables=7 position_tables=2 sha256=" + "b"*64 + " elapsed_ms=23 before=" + "c"*64 +
              " read_only=" + "c"*64 + " reopened=" + "c"*64 +
              " rows_before=" + "d"*64 + " rows_after_replay=" + "d"*64 +
              " policy=1 trades=1 movements=2 allocations=2 recon_runs=1 "
@@ -194,7 +194,7 @@ class Evidence(unittest.TestCase):
         report = cli.pg_evidence(full)
         self.assertEqual(report["tradesAfterRollback"], 2)
         self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
-        self.assertEqual(report["managed"]["migrations"], 36)
+        self.assertEqual(report["managed"]["migrations"], 37)
         self.assertEqual(report["managed"]["venueTables"], 7)
         self.assertEqual(report["managed"]["positionTables"], 2)
         self.assertEqual(report["managed"]["factsReopened"], "c"*64)
@@ -206,11 +206,12 @@ class Evidence(unittest.TestCase):
         for bad in (full + "1", full + "\n--- SKIP:", full + "\n--- FAIL:", full + full,
                     full.replace("read_only=true", "read_only=false"),
                     full.replace("external_sends=0", "external_sends=1"),
-                    full.replace("migrations=36", "migrations=32"),
-                    full.replace("migrations=36", "migrations=33"),
-                    full.replace("migrations=36", "migrations=34"),
-                    full.replace("migrations=36", "migrations=35"),
-                    full.replace("migrations=36", "migrations=37"),
+                    full.replace("migrations=37", "migrations=32"),
+                    full.replace("migrations=37", "migrations=33"),
+                    full.replace("migrations=37", "migrations=34"),
+                    full.replace("migrations=37", "migrations=35"),
+                    full.replace("migrations=37", "migrations=36"),
+                    full.replace("migrations=37", "migrations=38"),
                     full.replace(" position_tables=2", ""),
                     full.replace("position_tables=2", "position_tables=1"),
                     full.replace(" venue_tables=7", ""),

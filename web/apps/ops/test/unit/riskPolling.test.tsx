@@ -21,6 +21,8 @@ const frame = (revision: number, alarm = false, expired = false) => {
         bank: null,
         broker: null,
         margin: null,
+        custody: null,
+        client: null,
         venue: null,
       },
     ],

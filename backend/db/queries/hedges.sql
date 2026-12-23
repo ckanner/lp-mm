@@ -34,9 +34,11 @@ SELECT i.revision FROM hedge_inventory i
 WHERE i.entity_id=sqlc.arg(entity_id) AND i.venue=sqlc.arg(venue)
  AND i.venue_account=sqlc.arg(venue_account) AND i.asset=sqlc.arg(asset)
  AND EXISTS (SELECT FROM ledger_accounts t WHERE t.entity_id=i.entity_id AND t.currency=i.asset
-             AND t.category='TRADING' AND t.account_key=sqlc.arg(trading))
+             AND t.category='TRADING' AND t.account_key=sqlc.arg(trading)
+             AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
  AND EXISTS (SELECT FROM ledger_accounts t WHERE t.entity_id=i.entity_id AND t.currency=i.asset
-             AND t.category='FEE' AND t.account_key=sqlc.arg(expense))
+             AND t.category='FEE' AND t.account_key=sqlc.arg(expense)
+             AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
 FOR UPDATE OF i;
 
 -- name: HedgeClock :one

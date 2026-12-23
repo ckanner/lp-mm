@@ -184,7 +184,8 @@ func TestDirectory(t *testing.T) {
 	if _, e := fx.Accounts(""); e == nil {
 		t.Fatal("bad entity")
 	}
-	for _, d := range []Dimensions{{"UNKNOWN", "org", "main", "USD"}, {"CLIENT", "org", "main", "USD"}, {"TRADING", "other", "main", "USD"}, {"BROKER_MARGIN", "fx", "main.position", "EUR"}, {"VENUE", "v", "12345678", "BTC"}} {
+	for _, d := range []Dimensions{{"UNKNOWN", "org", "main", "USD"}, {"CLIENT", "org", "main", "USD"}, {"TRADING", "other", "main", "USD"}, {"BROKER_MARGIN", "fx", "main.position", "EUR"}, {"VENUE", "v", "12345678", "BTC"},
+		{"CUSTODY", "org", "hot_vault", "USDT"}, {"CLIENT", "party", "wallet_available", "USD"}, {"TRADING", "org", "wallet_inventory", "USD"}, {"FEE", "org", "wallet_fee", "USD"}} {
 		if _, e := Preview("org", d); e == nil {
 			t.Fatal("bad dimensions")
 		}

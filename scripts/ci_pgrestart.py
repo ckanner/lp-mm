@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 BIN = "/usr/lib/postgresql/19/bin"
 TESTNET = "TestSpotTestnetPostgres"
-TRIALS = ("upgrade_00036", "buy", "sell", "partial_cancel", "reject")
+TRIALS = ("upgrade_00036", "upgrade_00037", "buy", "sell", "partial_cancel", "reject")
 TESTS = (
     "TestPostgresCrashAndReplay",
     "TestVenueWindowCrash",

@@ -10,8 +10,9 @@ import (
 )
 
 const findLedgerAccount = `-- name: FindLedgerAccount :one
-SELECT id FROM ledger_accounts WHERE entity_id=$1 AND account_key=$2 AND category=$3
+SELECT id FROM ledger_accounts a WHERE entity_id=$1 AND account_key=$2 AND category=$3
  AND owner_key=$4 AND subaccount=$5 AND currency=$6
+ AND coalesce(to_jsonb(a)->>'business_scope','OTC')=$7::text
 `
 
 type FindLedgerAccountParams struct {
@@ -21,6 +22,7 @@ type FindLedgerAccountParams struct {
 	OwnerKey   string
 	Subaccount string
 	Currency   string
+	Scope      string
 }
 
 func (q *Queries) FindLedgerAccount(ctx context.Context, arg FindLedgerAccountParams) (int64, error) {
@@ -31,6 +33,7 @@ func (q *Queries) FindLedgerAccount(ctx context.Context, arg FindLedgerAccountPa
 		arg.OwnerKey,
 		arg.Subaccount,
 		arg.Currency,
+		arg.Scope,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -66,6 +69,37 @@ func (q *Queries) OpenLedgerAccount(ctx context.Context, arg OpenLedgerAccountPa
 	return id, err
 }
 
+const openWalletAccount = `-- name: OpenWalletAccount :one
+INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
+VALUES ($1,$2,$3,$4,$5,$6,'WALLET')
+ON CONFLICT DO NOTHING RETURNING id
+`
+
+type OpenWalletAccountParams struct {
+	EntityID   string
+	AccountKey string
+	Category   string
+	OwnerKey   string
+	Subaccount string
+	Currency   string
+}
+
+// Only this statement names the scope, so an institutional account can still
+// be opened on every historical schema and always takes the column default.
+func (q *Queries) OpenWalletAccount(ctx context.Context, arg OpenWalletAccountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, openWalletAccount,
+		arg.EntityID,
+		arg.AccountKey,
+		arg.Category,
+		arg.OwnerKey,
+		arg.Subaccount,
+		arg.Currency,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const rebuildLedger = `-- name: RebuildLedger :many
 WITH movements AS (
   SELECT e.entity_id, e.account_key, e.currency,
@@ -76,12 +110,13 @@ WITH movements AS (
   GROUP BY e.entity_id, e.account_key, e.currency
 ), balances AS (
   SELECT a.entity_id,a.account_key,a.category,a.owner_key,a.subaccount,a.currency,
+         coalesce(to_jsonb(a)->>'business_scope','OTC')::text AS scope,
          a.balance,coalesce(m.debits,0) AS debits,coalesce(m.credits,0) AS credits
   FROM ledger_accounts a
   LEFT JOIN movements m USING (entity_id,account_key,currency)
   WHERE a.entity_id=$1::text
 )
-SELECT b.entity_id,b.account_key,b.category,b.owner_key,b.subaccount,b.currency,
+SELECT b.entity_id,b.account_key,b.category,b.owner_key,b.subaccount,b.currency,b.scope,
        trim_scale(b.debits)::text AS debits_text,
        trim_scale(b.credits)::text AS credits_text,
        trim_scale(b.debits-b.credits)::text AS rebuilt_text,
@@ -98,6 +133,7 @@ type RebuildLedgerRow struct {
 	OwnerKey       string
 	Subaccount     string
 	Currency       string
+	Scope          string
 	DebitsText     string
 	CreditsText    string
 	RebuiltText    string
@@ -125,6 +161,7 @@ func (q *Queries) RebuildLedger(ctx context.Context, entityID string) ([]Rebuild
 			&i.OwnerKey,
 			&i.Subaccount,
 			&i.Currency,
+			&i.Scope,
 			&i.DebitsText,
 			&i.CreditsText,
 			&i.RebuiltText,

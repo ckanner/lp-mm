@@ -184,6 +184,8 @@ export function localMonitoring(readCash?: () => CashSnapshot, readReview?: () =
             venue: decimal(5000000n - (confirmed - 4n) * 70000n, 2),
             broker: null,
             margin: null,
+            custody: null,
+            client: null,
           },
           {
             asset: "HKD",
@@ -192,6 +194,8 @@ export function localMonitoring(readCash?: () => CashSnapshot, readReview?: () =
             venue: null,
             broker: "90000.00",
             margin: "1500.00",
+            custody: null,
+            client: null,
           },
           {
             asset: "USD",
@@ -200,6 +204,8 @@ export function localMonitoring(readCash?: () => CashSnapshot, readReview?: () =
             venue: null,
             broker: "25000.00",
             margin: "1200.00",
+            custody: null,
+            client: null,
           },
         ],
       };

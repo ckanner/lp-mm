@@ -262,7 +262,10 @@ WITH RECURSIVE param AS (
  ) refs
 )
 SELECT jsonb_build_object('AtUS',(extract(epoch FROM budget_now())*1000000)::bigint,'Zone',g.policy->>'Zone',
- 'Watermark',(SELECT count(*) FROM journals j WHERE j.entity_id=g.entity_id)
+ -- Wallet postings are absent from this list and must not expire its cursor.
+ 'Watermark',(SELECT count(*) FROM journals j WHERE j.entity_id=g.entity_id AND left(j.event_kind,7)<>'WALLET_'
+     AND (j.reverses_journal_id IS NULL OR NOT EXISTS(SELECT FROM journals r
+       WHERE r.entity_id=j.entity_id AND r.id=j.reverses_journal_id AND left(r.event_kind,7)='WALLET_')))
    +(SELECT count(*) FROM settlement_actions a WHERE a.entity_id=g.entity_id)
    +(SELECT count(*) FROM deposit_freezes d WHERE d.entity_id=g.entity_id)
    +(SELECT count(*) FROM ops_movements m WHERE m.entity_id=g.entity_id)
@@ -286,7 +289,8 @@ WITH filter AS (
   'venue',CASE WHEN a.category IN ('BANK','BROKER','VENUE') THEN a.owner_key ELSE '' END,
   'currency',a.currency,'amount',trim_scale(a.balance)::text) AS item
  FROM ledger_accounts a JOIN param p ON a.entity_id=p.org
- WHERE p.tab='balances' AND (p.cur='' OR p.cur=a.currency) AND (p.category='' OR p.category=a.category)
+ WHERE p.tab='balances' AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
+ AND (p.cur='' OR p.cur=a.currency) AND (p.category='' OR p.category=a.category)
 ), brokers AS (
  SELECT a.account_key,a.currency,jsonb_build_object('kind','BROKER','ledgerKey',a.account_key,
   'category','BROKER','venue',a.owner_key,'currency',a.currency,'amount',trim_scale(a.balance)::text) AS item

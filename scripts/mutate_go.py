@@ -479,6 +479,9 @@ def books_rebook():
 def exchange_schema():
     detect("internal/bootstrap", "local.go", "to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL", "true", "TestLocalDatabaseGate")
     detect("internal/bootstrap", "local.go", "to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL", "true", "TestLocalDatabaseGate")
+    detect("internal/bootstrap", "local.go", "tgname='trading_policy_scope'", "tgname='trading_policy_other'", "TestLocalDatabaseGate")
+    detect("internal/app/registry", "validation.go", 'strings.HasPrefix(d.Subaccount, "wallet_")', "false", "TestDirectory")
+    detect("internal/adapters/postgres", "ledger.go", "strings.HasPrefix(a.Key, walletKey) != (a.Scope == ScopeWallet)", "false", "TestAccountClaim")
 
 
 def board_stock():

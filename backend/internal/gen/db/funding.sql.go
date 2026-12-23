@@ -150,7 +150,8 @@ func (q *Queries) BookDepositLot(ctx context.Context, arg BookDepositLotParams) 
 }
 
 const checkCashAccount = `-- name: CheckCashAccount :one
-SELECT id FROM ledger_accounts WHERE entity_id=$1 AND account_key=$2 AND currency=$3 AND category=$4
+SELECT id FROM ledger_accounts a WHERE entity_id=$1 AND account_key=$2 AND currency=$3 AND category=$4
+  AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
   AND ($5::text='' OR owner_key=$5)
   AND ($6::text='' OR subaccount=$6)
 `

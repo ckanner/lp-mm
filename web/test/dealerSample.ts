@@ -77,6 +77,17 @@ export const risk = () => {
         externalOrderId: undefined,
       },
     ],
-    balances: [{ asset: "BTC", net: "6.70", bank: "0", venue: "8", margin: "1.24" }],
+    // 0 + 8 + 0 - 0.06 - 1.24 = 6.70. The broker is deliberately not connected.
+    balances: [
+      {
+        asset: "BTC",
+        net: "6.70",
+        bank: "0",
+        venue: "8",
+        margin: "1.24",
+        custody: "0",
+        client: "-0.06",
+      },
+    ],
   };
 };

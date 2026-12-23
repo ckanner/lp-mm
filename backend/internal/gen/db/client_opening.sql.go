@@ -33,6 +33,7 @@ const clientOpeningState = `-- name: ClientOpeningState :one
 SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
  (NOT EXISTS(SELECT FROM ledger_accounts c
  WHERE c.entity_id=$1 AND c.category='CLIENT' AND c.owner_key=$2
+ AND coalesce(to_jsonb(c)->>'business_scope','OTC')='OTC'
  AND (NOT c.registry_active OR NOT (
       (c.subaccount='SETTLEMENT' AND c.account_key=$3) OR
       (c.subaccount='UNALLOCATED' AND c.account_key=$4)
@@ -44,6 +45,7 @@ SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
    SELECT d.asset FROM unnest($5::text[]) AS d(asset)
    LEFT JOIN ledger_accounts a ON a.entity_id=$1
      AND a.category='MARGIN' AND a.owner_key=$2 AND a.currency=d.asset
+     AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
    GROUP BY d.asset
    HAVING count(a.id)<>1 OR NOT bool_and(a.registry_active AND a.subaccount='DEPOSIT')
  ))::boolean AS compatible

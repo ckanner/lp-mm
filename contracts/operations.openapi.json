@@ -1218,6 +1218,28 @@
               }
             ]
           },
+          "client": {
+            "anyOf": [
+              {
+                "description": "客户往来，含机构客户与钱包客户，按账面符号。银行、交易所、经纪商、托管资产与客户往来之和减去保证金等于净头寸。",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custody": {
+            "anyOf": [
+              {
+                "description": "钱包托管资产。未知时返回 null。",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "margin": {
             "anyOf": [
               {
@@ -1231,7 +1253,7 @@
           "net": {
             "anyOf": [
               {
-                "description": "已记账净头寸，银行、经纪商、交易所、客户应收应付和保证金按账面符号各计一次。未知时返回 null。",
+                "description": "已记账净头寸，银行、经纪商、交易所、托管资产、客户往来和保证金按账面符号各计一次。未知时返回 null。",
                 "maxLength": 40,
                 "pattern": "^(?!-0(?:\\.0+)?$)-?(?=[0-9.]{1,39}$)(0|[1-9][0-9]{0,37})(\\.[0-9]{1,18})?$",
                 "type": "string"
@@ -1258,7 +1280,9 @@
           "bank",
           "venue",
           "broker",
-          "margin"
+          "margin",
+          "custody",
+          "client"
         ],
         "type": "object"
       },

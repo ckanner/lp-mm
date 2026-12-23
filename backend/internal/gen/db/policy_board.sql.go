@@ -246,6 +246,7 @@ WITH RECURSIVE fiat AS (
  JOIN ledger_accounts a ON (a.entity_id,a.account_key,a.currency)=(b.entity_id,b.account_key,b.currency)
  WHERE b.entity_id=$1 AND e.kind='BANK' AND b.role='BANK' AND a.category='BANK'
   AND c.active AND v.active AND e.active AND a.registry_active
+  AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
 ), setup_candidates AS (
  -- Pin the exact imported authority. A later edit of another rule can
  -- refresh BankCurrencies but must never approve an additional binding.
@@ -256,7 +257,7 @@ WITH RECURSIVE fiat AS (
     WHERE NOT EXISTS(SELECT FROM registry_codes c WHERE c.entity_id=b.entity_id
       AND c.kind='CURRENCY' AND c.code=u.ccy AND c.active)
     OR 3<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=b.entity_id
-      AND a.registry_active AND a.currency=u.ccy AND (
+      AND a.registry_active AND a.currency=u.ccy AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC' AND (
         a.category='CLIENT' AND a.owner_key=x.v->>'Party'
          AND (a.subaccount='UNALLOCATED' OR a.account_key=y.pol#>>'{Policy,ClientAccount}')
         OR a.category='TRADING' AND a.owner_key=b.entity_id AND a.account_key=y.pol#>>'{Policy,TradingAccount}'))
@@ -273,9 +274,11 @@ WITH RECURSIVE fiat AS (
  SELECT o.entity_id, o.party, o.subject, o.section, o.kind, o.symbol, o.version, o.raw, o.unit, o.mode, o.used, o.policy, o.enabled, o.resource_id, o.choices, o.route, o.account,CASE WHEN $4::boolean AND o.kind='PAIR_BPS' THEN
    4<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='CLIENT'
       AND a.owner_key=o.party AND a.currency=ANY(string_to_array(o.symbol,'/')) AND a.registry_active
+      AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
       AND (a.subaccount='UNALLOCATED' OR a.account_key=o.policy->>'ClientAccount'))
    OR 2<>(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=o.entity_id AND a.category='TRADING'
       AND a.owner_key=o.entity_id AND a.account_key=o.policy->>'TradingAccount'
+      AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
       AND a.registry_active AND a.currency=ANY(string_to_array(o.symbol,'/')))
    ELSE false END AS "MissingAccounts"
  FROM ops_resources o WHERE o.entity_id=$1 AND o.kind<>'POSITION'

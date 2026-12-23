@@ -2068,7 +2068,12 @@ type RiskBalance struct {
 	Margin *string                `protobuf:"bytes,5,opt,name=margin,proto3,oneof" json:"margin,omitempty"`
 	// Signed posted net, including client claims and margin exactly once.
 	// A missing field (including older frames) means unknown, never zero.
-	Net           *string `protobuf:"bytes,6,opt,name=net,proto3,oneof" json:"net,omitempty"`
+	Net *string `protobuf:"bytes,6,opt,name=net,proto3,oneof" json:"net,omitempty"`
+	// Assets held in custody vaults for wallet customers.
+	Custody *string `protobuf:"bytes,7,opt,name=custody,proto3,oneof" json:"custody,omitempty"`
+	// Signed client claims of both books. bank + venue + broker + custody +
+	// client - margin equals net whenever every part is known.
+	Client        *string `protobuf:"bytes,8,opt,name=client,proto3,oneof" json:"client,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2141,6 +2146,20 @@ func (x *RiskBalance) GetMargin() string {
 func (x *RiskBalance) GetNet() string {
 	if x != nil && x.Net != nil {
 		return *x.Net
+	}
+	return ""
+}
+
+func (x *RiskBalance) GetCustody() string {
+	if x != nil && x.Custody != nil {
+		return *x.Custody
+	}
+	return ""
+}
+
+func (x *RiskBalance) GetClient() string {
+	if x != nil && x.Client != nil {
+		return *x.Client
 	}
 	return ""
 }
@@ -2431,19 +2450,24 @@ const file_trading_proto_rawDesc = "" +
 	"\x06_limitB\x14\n" +
 	"\x12_external_order_idB\b\n" +
 	"\x06_sinceB\t\n" +
-	"\a_due_at\"\xd9\x01\n" +
+	"\a_due_at\"\xac\x02\n" +
 	"\vRiskBalance\x12\x14\n" +
 	"\x05asset\x18\x01 \x01(\tR\x05asset\x12\x17\n" +
 	"\x04bank\x18\x02 \x01(\tH\x00R\x04bank\x88\x01\x01\x12\x19\n" +
 	"\x05venue\x18\x03 \x01(\tH\x01R\x05venue\x88\x01\x01\x12\x1b\n" +
 	"\x06broker\x18\x04 \x01(\tH\x02R\x06broker\x88\x01\x01\x12\x1b\n" +
 	"\x06margin\x18\x05 \x01(\tH\x03R\x06margin\x88\x01\x01\x12\x15\n" +
-	"\x03net\x18\x06 \x01(\tH\x04R\x03net\x88\x01\x01B\a\n" +
+	"\x03net\x18\x06 \x01(\tH\x04R\x03net\x88\x01\x01\x12\x1d\n" +
+	"\acustody\x18\a \x01(\tH\x05R\acustody\x88\x01\x01\x12\x1b\n" +
+	"\x06client\x18\b \x01(\tH\x06R\x06client\x88\x01\x01B\a\n" +
 	"\x05_bankB\b\n" +
 	"\x06_venueB\t\n" +
 	"\a_brokerB\t\n" +
 	"\a_marginB\x06\n" +
-	"\x04_net\"\x98\x02\n" +
+	"\x04_netB\n" +
+	"\n" +
+	"\b_custodyB\t\n" +
+	"\a_client\"\x98\x02\n" +
 	"\fRiskSnapshot\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\tR\brevision\x12\x1f\n" +
 	"\vserver_time\x18\x02 \x01(\tR\n" +

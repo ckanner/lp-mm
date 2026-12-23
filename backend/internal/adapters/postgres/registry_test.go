@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -106,11 +107,14 @@ func TestRegistryDirectoryWrites(t *testing.T) {
 	empty := rowOf("RegistryLedger", "actual", true, "0", int64(1), orderUS)
 	opFail(t, []sqlStep{first, edit, missing}, stop, "VERSION_CONFLICT")
 	opSuccess(t, []sqlStep{first, edit, empty, rowOf("CloseRegistryLedger", "actual"), audit}, stop)
-	opFail(t, []sqlStep{first, edit, empty, sqlError("CloseRegistryLedger", pgx.ErrNoRows)}, stop, "VERSION_CONFLICT")
+	refused, institutional := sqlError("CloseRegistryLedger", pgx.ErrNoRows), rowOf("ReservedLedger", false)
+	opFail(t, []sqlStep{first, edit, empty, refused, institutional}, stop, "VERSION_CONFLICT")
 	manual.Dimensions = registry.Dimensions{Role: "TRADING", Owner: s.Entity, Subaccount: "main", Currency: "USD"}
 	retire := registryWrite(t, s, manual)
 	opSuccess(t, []sqlStep{first, edit, rowOf("CloseRegistryLedger", "trading"), audit}, retire)
-	opFail(t, []sqlStep{first, edit, sqlError("CloseRegistryLedger", pgx.ErrNoRows)}, retire, "VERSION_CONFLICT")
+	opFail(t, []sqlStep{first, edit, refused, institutional}, retire, "VERSION_CONFLICT")
+	opFail(t, []sqlStep{first, edit, refused, rowOf("ReservedLedger", true)}, retire, "FORBIDDEN")
+	orderRun(t, []sqlStep{first, edit, refused, sqlError("ReservedLedger", io.EOF)}, retire, io.EOF)
 	manual.Role = "FEE"
 	opSuccess(t, []sqlStep{edit, rowOf("CloseRegistryLedger", "expense"), audit}, registryWrite(t, s, manual))
 	client := func(s ops.Operator, party string) transactionCase {
