@@ -401,6 +401,15 @@ def lifecycle_funds(probe):
         probe("internal/gen/db", file, before, after, case)
 
 
+def lifecycle_credit(probe):
+    # OC16. The switch stops new credit, and nothing that was accepted before.
+    case, pg = "TestLifecycleCreditSwitchedOff/trader", "internal/adapters/postgres"
+    probe(pg, "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "false && b.Policy.Mode == capacity.Credit", case)
+    probe(pg, "desk_view.go", "	var v dealerView\n	v.Pair,", "	var v dealerView\n	s.DepositOnly = false\n	v.Pair,", case)
+    probe(pg, "orders_place.go", "s = observe().WithMarket(s)", "s = observe().WithMarket(s)\n			s.DepositOnly = false", case)
+    probe(pg, "write_gate.go", "		return venue.ErrUnavailable", "		return map[bool]error{true: venue.ErrUnavailable}[p.OrderID < 0]", case)
+
+
 def lifecycle_late(probe):
     case = "TestLifecycleLateFillAndRecon"
     probe("internal/app/hedge", "report.go", "a.Terminal = e.State", "a.Terminal = prev.Terminal", case)
@@ -729,6 +738,7 @@ def register(probe):
     pair_and_expiry(probe)
     deposit_opening(probe)
     lifecycle_funds(probe)
+    lifecycle_credit(probe)
     lifecycle_late(probe)
     trace_delivery(probe)
     trace_fx(probe)
