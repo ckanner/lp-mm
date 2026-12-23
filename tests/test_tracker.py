@@ -121,7 +121,8 @@ class TrackerTest(unittest.TestCase):
         with patch.object(TrackerTest, "live", return_value=(book, keys, source)):
             for name in ("sheet_follows_the_plan_and_progress", "progress_columns_cannot_contradict",
                          "acceptance_needs_independent_signoff_and_prerequisites",
-                         "case_conclusions_bind_slices", "release_order_has_no_deadlock"):
+                         "case_conclusions_bind_slices", "release_order_has_no_deadlock",
+                         "rework_cannot_reuse_an_old_signature", "pending_case_keeps_no_signature"):
                 getattr(self, "test_octoport_" + name)()
 
     def test_octoport_sheet_follows_the_plan_and_progress(self):
@@ -137,8 +138,8 @@ class TrackerTest(unittest.TestCase):
             ({"F" + a: sheet["F" + a] + 0.5}, "OC02.1 人日"), ({"G" + a: sheet["G" + a] + 0.5}, "OC02.1 人日"),
             ({"H" + a: "X"}, "OC02.1 前置"), ({"I" + a: "开发中"}, "OC02.1 状态"), ({"J" + a: "Alice"}, "OC02.1 状态"),
             ({"K" + b: "PR"}, "OC01 状态"), ({"C" + w: "OC99"}, "OW01 归属任务"), ({"D" + w: "其他"}, "OW01 归属任务"),
-            ({"I" + w: "完成"}, "OW01 结论"), ({"L" + a: "Bob"}, "OC02.1 待实施不得填"),
-            ({"M" + a: 46380.0}, "OC02.1 待实施不得填"), ({"N99": tracker.Formula("A1")}, "公式单元格"),
+            ({"I" + w: "完成"}, "OW01 结论"), ({"L" + a: "Bob"}, "OC02.1 未验收状态不得保留"),
+            ({"M" + a: 46380.0}, "OC02.1 未验收状态不得保留"), ({"N99": tracker.Formula("A1")}, "公式单元格"),
         ):
             with self.subTest(cells=cells):
                 self.reject_octoport(book, keys, source, reason, cells)
@@ -153,6 +154,10 @@ class TrackerTest(unittest.TestCase):
             (source.replace("### 7.1 Octoport", "### 7.2 Octoport"), "唯一的 OC 进度表"),
             (source + "\n  " + row + "\n", "格式异常的 OC 行"),
             (source + "\n  | **OC25** | M5 |\n", "格式异常的 OC 行"),
+            (source + "\nOC25 | M5 | 开发中 |\n", "格式异常的 OC 行"),
+            (source + "\n  **`OC24`** | M5 |\n", "格式异常的 OC 行"),
+            (source + "\n[OC25](x.md) | M5 |\n", "格式异常的 OC 行"),
+            (source + "\n> OC25 | M5 |\n", "格式异常的 OC 行"),
             (source + "\n#### 补充\n\n" + row.replace("OC24", "OC25") + "\n", "编号缺失或多余"),
             ("| OC01 | 游离行 |\n" + source, "格式异常的 OC 行"),
         ):
@@ -193,12 +198,22 @@ class TrackerTest(unittest.TestCase):
         for signed_on in (46357.0, today + 0.99):
             book["Octoport融合"]["M" + row] = signed_on
             self.verify_state(book, keys, text)
-        for signer in ("", " ALICE   wong ", "Bob、Alice Wong", "Bob，alice", "Bob, Alice", "Bob+Wong", "Bob＋Wong",
-                       "Bob/Alice", "Bob&Alice", "Bob Alice", "—", "-", "待定", "TBD", "无", "N/A", "n / a",
-                       "Bob、待定", tracker.Formula("Bob")):
+        for signer in ("", " ALICE   wong ", "Bob、Alice Wong", "Bob、ａｌｉｃｅ　ｗｏｎｇ", "—", "-", "待定", "待复核人", "同上",
+                       "TBD", "无", "N/A", "Bob、待定", "Bob、同上", "Bob、", tracker.Formula("Bob")):
             with self.subTest(signer=signer):
                 reason = "公式单元格" if isinstance(signer, tracker.Formula) else "OC01 缺独立验收人"
                 self.reject_octoport(book, keys, text, reason, {"L" + row: signer, "M" + row: today})
+        for signer in ("Bob，Carol", "Bob, Carol", "Bob+Carol", "Bob＋Carol", "Bob/Carol", "Bob&Carol", "Bob;Carol",
+                       "Bob；Carol", "Bob·Carol", "Bob•Carol", "Bob|Carol", "Bob（代）", "Bob(代)", "Bob\nCarol",
+                       "Bob\tCarol", "n / a", "Bob and Carol", "Bob 和 Carol", "Bob 与 Carol", "Bob和Carol",
+                       "王五与Carol", "张伟和李娜"):
+            with self.subTest(signer=signer):
+                self.reject_octoport(book, keys, text, "姓名格式错误", {"L" + row: signer, "M" + row: today})
+        # Full names are compared, never their space separated parts.
+        for signer in ("Bob Wong", "Alice", "王和平", "欧阳和平", "李与", "Bob、Carol"):
+            book["Octoport融合"].update({"L" + row: signer, "M" + row: today})
+            with self.subTest(signer=signer):
+                self.verify_state(book, keys, text)
         for signed_on in ("", "2026-12-23", 46356.0, 46356.99, today + 1, 0.0):
             with self.subTest(signed_on=signed_on):
                 self.reject_octoport(book, keys, text, "OC01 缺独立验收人", {"M" + row: signed_on})
@@ -238,7 +253,7 @@ class TrackerTest(unittest.TestCase):
         self.verify_state(book, keys, source)
         row = self.rows(book)["OW01"]
         for cells in ({"J" + row: ""}, {"J" + row: "待定"}, {"J" + row: tracker.Formula("report")},
-                      {"L" + row: ""}, {"L" + row: " alice "}, {"L" + row: "Carol、Wong"}, {"L" + row: "N/A"},
+                      {"L" + row: ""}, {"L" + row: " alice  wong "}, {"L" + row: "Carol、Alice Wong"}, {"L" + row: "N/A"},
                       {"M" + row: ""}, {"M" + row: 46356.0}, {"M" + row: float(tracker.today_serial() + 1)}):
             with self.subTest(cells=cells):
                 reason = "公式单元格" if any(isinstance(v, tracker.Formula) for v in cells.values()) else "OW01 缺凭据"
@@ -251,6 +266,37 @@ class TrackerTest(unittest.TestCase):
             self.conclude(book, "OW01", result=result)
             with self.subTest(result=result):
                 self.reject_octoport(book, keys, source, "OC04 归属的 OW01 失败或受阻")
+
+    def test_octoport_rework_cannot_reuse_an_old_signature(self):
+        book, keys, source = self.octoport()
+        row, today = self.rows(book)["OC01"], float(tracker.today_serial())
+        sheet = book["Octoport融合"]
+        source = self.accept(book, source, "OC01")  # implemented by Alice Wong, signed by Bob
+        self.verify_state(book, keys, source)
+        # Back to development under Dave while Bob's signature stays in place.
+        for state in ("开发中", "待评审", "待验收"):
+            local, review = ("开发中", "未开始") if state == "开发中" else ("已完成", "已通过")
+            reworked = self.advance(book, source, "OC01", state, local, review, owner="Dave",
+                                    signer="Bob", signed_on=today)
+            with self.subTest(state=state):
+                self.reject_octoport(book, keys, reworked, "OC01 未验收状态不得保留")
+        for cells in ({"M" + row: ""}, {"L" + row: ""}):
+            with self.subTest(cells=cells):
+                self.reject_octoport(book, keys, reworked, "OC01 未验收状态不得保留", cells)
+        # Clearing by hand is what lets the rework, and later a fresh signature, pass.
+        sheet.update({"L" + row: "", "M" + row: ""})
+        self.verify_state(book, keys, reworked)
+        again = self.advance(book, reworked, "OC01", "已验收", "已完成", "已通过", "已合并", owner="Dave")
+        self.reject_octoport(book, keys, again, "OC01 缺独立验收人")
+        sheet.update({"L" + row: "Bob", "M" + row: today})
+        self.verify_state(book, keys, again)
+
+    def test_octoport_pending_case_keeps_no_signature(self):
+        book, keys, source = self.octoport()
+        row = self.rows(book)["OW01"]
+        for cells in ({"L" + row: "Bob"}, {"M" + row: float(tracker.today_serial())}):
+            with self.subTest(cells=cells):
+                self.reject_octoport(book, keys, source, "OW01 结论待验收时不得保留", cells)
 
     def test_octoport_release_order_has_no_deadlock(self):
         """Develop and review everything, conclude OW, then accept up to OC22 while OC24 stays untouched."""
@@ -271,7 +317,7 @@ class TrackerTest(unittest.TestCase):
                     cells = dict(pending)
                     if key == "OC21":
                         partial = self.record(source, "OC22", 实施状态="待评审")
-                        cells["I" + rows["OC22"]] = "待评审"
+                        cells.update({"I" + rows["OC22"]: "待评审", "L" + rows["OC22"]: "", "M" + rows["OC22"]: ""})
                     reason = f"{key} 验收前 22 组" if key == "OC21" else "验收前 22 组"
                     self.reject_octoport(book, keys, partial, reason, cells)
 
@@ -295,10 +341,13 @@ class TrackerTest(unittest.TestCase):
         with patch.object(tracker.Path, "read_text", return_value=source):
             with self.assertRaisesRegex(ValueError, "独立验收人"):
                 tracker.verify_progress(rows, keys, tasks, "分批")
-            for signer in ("Bob、Alice", "待定", "—", "N/A", tracker.Formula("Bob")):
+            for signer in ("Bob、Alice Wong", "待定", "待签", "同上", "—", "N/A", tracker.Formula("Bob")):
                 rows["L9"] = signer
                 with self.subTest(signer=signer), self.assertRaisesRegex(ValueError, "独立验收人"):
                     tracker.verify_progress(rows, keys, tasks, "分批")
+            rows["L9"] = "Bob, Carol"
+            with self.assertRaisesRegex(ValueError, "姓名格式错误"):
+                tracker.verify_progress(rows, keys, tasks, "分批")
             rows["L9"] = "Bob"
             with self.assertRaisesRegex(ValueError, "前置 T01"):
                 tracker.verify_progress(rows, keys, tasks, "同批")

@@ -30,6 +30,9 @@ def drift(path, progress):
              if re.fullmatch(r"B\d+", ref) and re.match(r"OC\d", str(value).strip())]
     rows = dict(found)
     tracker.check(len(found) == len(rows) and set(rows) == set(progress), "执行表与 MASTER 的 OC 编号不一致")
+    stale = [key for key, record in progress.items() if stale_signature(sheet, rows[key], record)]
+    tracker.check(not stale, "、".join(stale) + " 的验收人或日期已不对应当前状态和实施人，"
+                  "请先在执行表中人工清除，工具不会自动清除")
     changes = []
     for key, record in progress.items():
         for column, name in COLUMNS:
@@ -39,6 +42,13 @@ def drift(path, progress):
             if stored != wanted or isinstance(stored, tracker.Formula):
                 changes.append((ref, stored, wanted))
     return changes
+
+
+def stale_signature(sheet, row, record):
+    """A signature only belongs to a slice that is 已验收, on both sides, with the same implementer."""
+    if sheet.get("L" + row, "") == "" and sheet.get("M" + row, "") == "":
+        return False
+    return not (sheet.get("I" + row) == record["实施状态"] == "已验收" and sheet.get("J" + row) == record["实施人"])
 
 
 def sheet_part(archive):
@@ -97,6 +107,7 @@ def main(argv=None):
         path = args.book
         if path is None:
             path, = tracker.ROOT.glob("outputs/*/LP-MM-研发与验收.xlsx")
+        path = path.resolve()  # rewrite the target of a symlink, never the link itself
         changes = drift(path, tracker.octoport_progress())
         for ref, stored, wanted in changes:
             print(f"{ref}: 执行表 {str(stored)!r} → MASTER {wanted!r}")
@@ -109,8 +120,8 @@ def main(argv=None):
         else:
             print("执行表与 MASTER §7.1 一致。")
         return 0
-    except ValueError as error:
-        print(error, file=sys.stderr)
+    except Exception as error:  # exit 1 means drift only; every failure is 2
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
         return 2
 
 

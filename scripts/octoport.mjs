@@ -154,7 +154,9 @@ export function parseOctoport(text) {
   const acceptance = table(text.slice(text.indexOf("\n## 5.")), ["编号", "归属任务", "核心验收路径与必补高危反例"])
     .map(([id, owners, description]) => ({ id: plain(id), owners: references(owners), description: plain(description) }));
   // Indented, emphasised or detached rows end a Markdown table early or escape it; count them all.
-  const listed = (part) => part.split("\n").filter((line) => /^\s*\|[\s*`_~]*O[CW]\d/.test(line)).length;
+  // The leading pipe is optional in GFM, so a row without it is counted as well.
+  const planRow = /^[\s>]*(?:\|[\s*`_~[]*O[CW]\d|[*`_~[]*O[CW]\d+(?:\.\d+)?(?:\]\([^)]*\))?[\s*`_~\]]*\|)/;
+  const listed = (part) => part.split("\n").filter((line) => planRow.test(line)).length;
   assert.equal(listed(work), tasks.length, "Task row outside the parsed tables");
   assert.equal(listed(text.slice(text.indexOf("\n## 5."))), acceptance.length, "OW row outside the parsed table");
   return { preamble: plain(preamble), milestones, mermaid: parseMermaid(graphText), headings, tasks, summary, acceptance };

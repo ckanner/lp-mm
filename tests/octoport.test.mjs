@@ -122,6 +122,17 @@ test("Indented, emphasised or detached rows cannot hide outside the parsed table
   }
 });
 
+test("Rows without the optional leading pipe are still table rows and are rejected", () => {
+  for (const extra of ["`OC25` | x |", "\n  **OC25** | x |", "\n> OC19 | x |", "\n[OC25](x.md) | x |"]) {
+    rejects(/Task row outside the parsed tables/, [row("OC19"), row("OC19") + "\n" + extra]);
+  }
+  for (const extra of ["`OW23` | `OC04` | x", "\nOW22 | x |"]) {
+    rejects(/OW row outside the parsed table/, [row("OW22"), row("OW22") + "\n" + extra]);
+  }
+  // Removing only the leading pipe of a real row ends the parsed table there.
+  rejects(/Task row outside|Expected 28 slices|fields/, [row("OC19"), row("OC19").slice(2)]);
+});
+
 test("Each remaining structural guard rejects its own mutation", () => {
   const node = '        OC07["OC07 Ops KYC初审页"]\n';
   rejects(/Mermaid milestone differs for OC07/, [node, ""], ['        OC01["OC01', node + '        OC01["OC01']);

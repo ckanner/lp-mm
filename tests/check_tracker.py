@@ -201,7 +201,12 @@ def verify_operations(book, tasks, parents):
             check(all(ops["E"+r] == "已复核" for r in expected), parent + " 后台子项未核齐")
 
 
-PLACEHOLDERS = {"待定", "未定", "待补", "待填", "暂无", "无", "tbd", "todo", "na", "n/a", "none", "null"}
+PLACEHOLDERS = {"未定", "暂无", "无", "同上", "tbd", "todo", "na", "n/a", "none", "null"}  # plus anything starting 待
+NOT_ONE_NAME = re.compile(r"[()+/&,;·・•|\\\t\r\n]|\band\b", re.IGNORECASE)
+# 和 and 与 also occur inside names (王和平), so only an evident conjunction is reported.
+CONJOINED = re.compile(r"\s[和与]|[和与]\s|[A-Za-z][和与]|[和与][A-Za-z]|^[^和与]{2,}[和与][^和与]{2,}$")
+# A table row led by an OC or OW number, with or without the optional leading pipe.
+PLAN_ROW = re.compile(r"[\s>]*(?:\|[\s*`_~\[]*OC\d|[*`_~\[]*OC\d+(?:\.\d+)?(?:\]\([^)]*\))?[\s*`_~\]]*\|)")
 FIRST_SIGNOFF = date(2026, 12, 1)
 EXCEL_EPOCH = date(1899, 12, 30)
 
@@ -215,14 +220,20 @@ def normalized(value):
 def filled(value):
     """Real text: not a formula, a placeholder or bare punctuation such as a dash."""
     text = normalized(value)
-    return text not in PLACEHOLDERS and any(char.isalnum() for char in text)
+    return text not in PLACEHOLDERS and not text.startswith("待") and any(char.isalnum() for char in text)
 
 
 def identity(name):
-    """The individual name parts of a signature cell; empty when any part is a placeholder."""
-    text = re.sub(r"\bn ?/ ?a\b", "na", normalized(name))
-    parts = [part for part in re.split(r"[\s、,+/&;]+", text) if part]
-    return frozenset(parts) if parts and all(map(filled, parts)) else frozenset()
+    """Whole names of a signature cell, several joined only by 「、」; empty when any is missing."""
+    if not filled(name):
+        return frozenset()
+    names = [part.strip() for part in unicodedata.normalize("NFKC", name).strip().split("、")]
+    if not all(map(filled, names)):
+        return frozenset()
+    for part in names:
+        check(not NOT_ONE_NAME.search(part) and not CONJOINED.search(part),
+              f"姓名格式错误 {name!r}：每个姓名单独填写，多人只用「、」分隔")
+    return frozenset(" ".join(part.split()).casefold() for part in names)
 
 
 def independent(reviewer, author):
@@ -261,7 +272,7 @@ def octoport_progress():
         check(len(fields) == len(header) and all(fields) and fields[0] not in rows, "OC 进度记录不完整或重复")
         rows[fields[0]] = dict(zip(header, fields))
     # Indented, emphasised or detached rows must not slip past the table parser.
-    listed = [line for line in source.splitlines() if re.match(r"\s*\|[\s*`_~]*OC\d", line)]
+    listed = [line for line in source.splitlines() if PLAN_ROW.match(line)]
     check(len(listed) == len(rows), "OC 进度表之外或格式异常的 OC 行")
     return rows
 
@@ -313,7 +324,6 @@ def verify_octoport(book, parents):
         if state == "待实施":
             check([record[c] for c in ("本地开发", "独立评审", "合并", "首尔部署")] ==
                   ["未开始", "未开始", "未合并", "未部署"], key + " 已有进度却仍记待实施")
-            check(signer == "" and signed_on == "", key + " 待实施不得填验收人或日期")
         else:
             check(identity(owner) and filled(evidence), key + " 缺实施人或证据索引")
         if record["独立评审"] == "已通过":
@@ -332,7 +342,10 @@ def verify_octoport(book, parents):
                 # P, C and D conditions have no signed state readable here, so acceptance stays blocked.
                 check(parent in parents, f"{key} 的外部条件 {parent} 尚无可核验的签收登记")
                 check(main.get("I" + parents[parent]) == "已验收", f"{key} 的前置 {parent} 未验收")
-        if state == "已验收":
+        if state != "已验收":
+            # A signature left over from an earlier acceptance would otherwise cover the rework.
+            check(signer == "" and signed_on == "", key + " 未验收状态不得保留验收人或日期，请人工清除")
+        else:
             check(record["合并"] == "已合并", key + " 尚未合并不得验收")
             check(independent(signer, owner) and signoff_date(signed_on), key + " 缺独立验收人与日期")
             for item in plan["acceptance"]:
@@ -349,6 +362,9 @@ def verify_octoport(book, parents):
               key + " 归属任务或验收说明与融合任务拆解不一致")
         result = results[key]
         check(result in ("待验收", "通过", "受阻", "失败"), key + " 结论取值无效")
+        if result == "待验收":
+            check(sheet.get("L" + row) == "" and sheet.get("M" + row) == "",
+                  key + " 结论待验收时不得保留复核人或日期，请人工清除")
         if result == "通过":
             # M5 owners (OC24 on OW22) follow later and do not hold back the M0～M4 conclusion.
             local = [owner for owner in item["owners"] if milestones[owner] != "M5"]

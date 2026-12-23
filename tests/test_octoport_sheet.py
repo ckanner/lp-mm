@@ -80,11 +80,63 @@ class OctoportSheetTest(unittest.TestCase):
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
     def test_signoff_cells_are_never_written(self):
-        # Fill signer, date and conclusion cells by hand, then let the tool sync everything else.
-        tool.write_changes(self.path, [("L6", "", "人工"), ("I37", "", "通过"), ("L37", "", "人工")])
-        self.assertEqual(self.run_tool(self.advanced(实施状态="已验收", 实施人="甲", 证据索引="PR"), "--update")[0], 0)
+        # Sign an accepted slice and a conclusion by hand, then let the tool sync everything else.
+        accepted = self.advanced(实施状态="已验收", 实施人="甲", 证据索引="PR")
+        self.assertEqual(self.run_tool(accepted, "--update")[0], 0)
+        tool.write_changes(self.path, [("L7", "", "人工"), ("I37", "", "通过"), ("L37", "", "人工")])
+        later = self.advanced(实施状态="已验收", 实施人="甲", 证据索引="PR-2")
+        self.assertEqual(self.run_tool(later, "--update")[0], 0)
         sheet = tracker.read_book(self.path)[tool.SHEET]
-        self.assertEqual([sheet[ref] for ref in ("L6", "I37", "L37", "L7", "M7")], ["人工", "通过", "人工", "", ""])
+        self.assertEqual([sheet[ref] for ref in ("K7", "L7", "I37", "L37", "M7")], ["PR-2", "人工", "通过", "人工", ""])
+
+    def test_stale_signature_stops_the_tool_until_cleared_by_hand(self):
+        alice = self.advanced(实施状态="已验收", 实施人="Alice", 证据索引="PR")
+        self.assertEqual(self.run_tool(alice, "--update")[0], 0)
+        tool.write_changes(self.path, [("L7", "", "Bob"), ("M7", "", "2026-12-20")])
+        self.assertEqual(self.run_tool(alice)[0], 0)
+        signed = self.path.read_bytes()
+        # Rework under Dave, then 已验收 again, and a silent change of implementer: all refused.
+        for progress in (self.advanced(实施状态="开发中", 实施人="Dave", 证据索引="PR"),
+                         self.advanced(实施状态="已验收", 实施人="Dave", 证据索引="PR")):
+            for options in ((), ("--update",)):
+                with self.subTest(progress=progress["OC02.1"]["实施状态"], options=options):
+                    code, text = self.run_tool(progress, *options)
+                    self.assertEqual(code, 2)
+                    self.assertIn("OC02.1", text)
+                    self.assertIn("人工清除", text)
+                    self.assertEqual(self.path.read_bytes(), signed)
+        # A hand edited state does not make the old signature current either.
+        tool.write_changes(self.path, [("I7", "", "开发中")])
+        self.assertEqual(self.run_tool(alice, "--update")[0], 2)
+        tool.write_changes(self.path, [("L7", "", ""), ("M7", "", "")])
+        self.assertEqual(self.run_tool(self.advanced(实施状态="开发中", 实施人="Dave", 证据索引="PR"), "--update")[0], 0)
+
+    def test_every_failure_exits_2_and_never_1(self):
+        missing = self.path.with_name("missing.xlsx")
+        broken = self.path.with_name("broken.xlsx")
+        broken.write_bytes(b"not a zip")
+        partless, unreadable = self.path.with_name("partless.xlsx"), self.path.with_name("unreadable.xlsx")
+        with ZipFile(partless, "w") as archive:
+            archive.writestr("x.txt", "x")
+        with ZipFile(unreadable, "w") as archive:
+            archive.writestr("xl/_rels/workbook.xml.rels", "<broken")
+        for path, name in ((missing, "FileNotFoundError"), (broken, "BadZipFile"),
+                           (partless, "KeyError"), (unreadable, "ParseError")):
+            self.path = path
+            with self.subTest(name=name):
+                code, text = self.run_tool(self.blank)
+                self.assertEqual(code, 2)
+                self.assertIn(name, text)
+
+    def test_symlink_stays_a_link_and_its_target_is_updated(self):
+        target, link = self.path, self.path.with_name("link.xlsx")
+        link.symlink_to(target.name)
+        progress = self.advanced(实施状态="开发中", 实施人="甲", 证据索引="PR")
+        self.path = link
+        self.assertEqual(self.run_tool(progress, "--update")[0], 0)
+        self.assertTrue(link.is_symlink())
+        self.path = target
+        self.assertEqual(self.cell("J", "OC02.1"), "甲")
 
     def test_formula_or_mismatched_rows_are_not_accepted_silently(self):
         progress = dict(self.blank)
