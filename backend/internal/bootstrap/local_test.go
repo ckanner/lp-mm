@@ -144,6 +144,7 @@ func (tx *testLocalTx) QueryRow(_ context.Context, sql string, args ...any) pgx.
 			"ops_recon_explanations", "ops_book_exports", "ops_pending_payments",
 			"to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL",
 			"to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL",
+			"tgname='trading_policy_scope' AND tgenabled='O'",
 			"venue_egresses", "venue_batches", "venue_uids", "venue_aliases", "venue_window_accounts", "venue_rest_calls",
 			"observed_us blocked_until_us live_ticket", "c.relowner=current_user::regrole", "c.relpersistence='p'",
 			"pg_get_serial_sequence('public.venue_rest_calls','ticket')", "venue_rest_calls_ticket_seq",

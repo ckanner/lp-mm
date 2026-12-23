@@ -120,6 +120,8 @@ const localSchema = `SELECT to_regclass('public.ops_recon_explanations') IS NOT 
  -- 00034 preserves the earlier comparator and installs the desk-aware one.
  AND to_regprocedure('public.recon_spot_net_v33(text,jsonb)') IS NOT NULL
  AND to_regprocedure('public.recon_spot_net(text,jsonb)') IS NOT NULL
+ -- 00037 keeps customer wallets out of every trading route.
+ AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.trading_policies'::regclass AND tgname='trading_policy_scope' AND tgenabled='O')
  -- The migration principal owns seven venue and two position tables.
  -- Partial schema or missing fences cannot authorize a run.
  AND (WITH required(name, needed) AS (VALUES

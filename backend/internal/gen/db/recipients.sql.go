@@ -163,6 +163,7 @@ WITH allowed AS (
    AND d.currency=a.currency AND d.amount_text=$15 AND d.expires_at>clock_timestamp()
  WHERE b.entity_id=$16 AND b.account_key=$17 AND b.currency=$18
    AND e.id=$19 AND e.revision=$20
+   AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
    AND e.active AND a.registry_active AND e.created_at<=$3::text::timestamptz
    AND $3::text::timestamptz<=clock_timestamp()
    AND ((c.channel_type='BANK' AND e.kind='BANK' AND e.provider=c.code AND $7='')

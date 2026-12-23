@@ -14,7 +14,7 @@
 | T44 迟到回报 | `TestPressureLateCompanion` 及其 6 个子例 |
 | [T64 测试网对冲](./T34-live.md) | [TestSpotTestnetPostgres](../../backend/internal/bootstrap/testnet_pg_test.go) 验证客户成交、模拟外单丢回执、换只读 worker 查原单与入账。另验[部分成交、明细不足、撤余和拒绝](./T64-terminal.md) |
 
-共 11 个顶层用例、2 个到期分支和 6 个迟到分支。两个容器分别运行 `integration.test` 的 10 个进程用例和 `bootstrap.test` 的 1 个对冲用例及其 5 个必验子例。新增 [upgrade_00036](../../backend/internal/bootstrap/position_upgrade_pg_test.go) 验证原站原角色升级、重复启动与持仓写入约束。两类冷恢复须分别核对历史投影回滚与受管 00036 的完整数据及[交易户错账重算](./BG12-exchange.md)。具体范围见[本机压测与冷恢复](./T44-local.md)。
+共 11 个顶层用例、2 个到期分支和 6 个迟到分支。两个容器分别运行 `integration.test` 的 10 个进程用例和 `bootstrap.test` 的 1 个对冲用例及其 6 个必验子例。新增 [upgrade_00036](../../backend/internal/bootstrap/position_upgrade_pg_test.go) 验证原站原角色升级、重复启动与持仓写入约束。[upgrade_00037](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以非空机构账本升级，核对余额、授权与钱包记账约束。两类冷恢复须分别核对历史投影回滚与受管 00037 的完整数据及[交易户错账重算](./BG12-exchange.md)。具体范围见[本机压测与冷恢复](./T44-local.md)。
 
 T64 使用隔离的 PostgreSQL 19 实例和应用数据库角色，场所余额、行情、校验及回报用本地替身。客户买入 0.05 BTC 后，按 70,000 USDT 单价发送一次模拟买入。丢失回执时保留占用、禁止新报价。更换只读 worker 后，通过原单查回成交，扣除 0.00005 BTC 手续费，核对 BTC 库存从 1.5 增至 1.54995，USDT 从 10,000 减至 6,500。验证只有一笔成交、持仓剩余 −0.00005 BTC、恢复队列关闭且占用释放。整个过程不访问币安，不计入外部测试网验收。
 

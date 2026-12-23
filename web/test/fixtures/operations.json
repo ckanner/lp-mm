@@ -306,7 +306,9 @@
         "bank": null,
         "venue": "5.00",
         "broker": null,
-        "margin": "0.1"
+        "margin": "0.1",
+        "custody": null,
+        "client": "-0.06"
       }
     ],
     "source": "场所 A",

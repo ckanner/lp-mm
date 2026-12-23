@@ -211,6 +211,11 @@ message RiskBalance {
   // Signed posted net, including client claims and margin exactly once.
   // A missing field (including older frames) means unknown, never zero.
   optional string net = 6;
+  // Assets held in custody vaults for wallet customers.
+  optional string custody = 7;
+  // Signed client claims of both books. bank + venue + broker + custody +
+  // client - margin equals net whenever every part is known.
+  optional string client = 8;
 }
 message RiskSnapshot {
   string revision = 1;

@@ -413,7 +413,11 @@ def field_type(model, name, go):
         spec.update(pattern=r"^(?!0$)(0|[1-9][0-9]{0,37})(\.[0-9]{0,17}[1-9])?$", maxLength=39)
     if model == "Balance" and name == "net":
         spec.update(pattern=r"^(?!-0(?:\.0+)?$)-?(?=[0-9.]{1,39}$)(0|[1-9][0-9]{0,37})(\.[0-9]{1,18})?$",
-                    maxLength=40, description="已记账净头寸，银行、经纪商、交易所、客户应收应付和保证金按账面符号各计一次。未知时返回 null。")
+                    maxLength=40, description="已记账净头寸，银行、经纪商、交易所、托管资产、客户往来和保证金按账面符号各计一次。未知时返回 null。")
+    if model == "Balance" and name == "custody":
+        spec.update(description="钱包托管资产。未知时返回 null。")
+    if model == "Balance" and name == "client":
+        spec.update(description="客户往来，含机构客户与钱包客户，按账面符号。银行、交易所、经纪商、托管资产与客户往来之和减去保证金等于净头寸。")
     if model == "MovementPendingItem":
         if name == "pendingId":
             spec.update(pattern="^P-[0-9a-f]{32}$", description="核对号。用于定位一组待登记原件，不作为凭据或付款依据。")

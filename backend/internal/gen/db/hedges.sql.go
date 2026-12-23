@@ -101,9 +101,11 @@ SELECT i.revision FROM hedge_inventory i
 WHERE i.entity_id=$1 AND i.venue=$2
  AND i.venue_account=$3 AND i.asset=$4
  AND EXISTS (SELECT FROM ledger_accounts t WHERE t.entity_id=i.entity_id AND t.currency=i.asset
-             AND t.category='TRADING' AND t.account_key=$5)
+             AND t.category='TRADING' AND t.account_key=$5
+             AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
  AND EXISTS (SELECT FROM ledger_accounts t WHERE t.entity_id=i.entity_id AND t.currency=i.asset
-             AND t.category='FEE' AND t.account_key=$6)
+             AND t.category='FEE' AND t.account_key=$6
+             AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
 FOR UPDATE OF i
 `
 

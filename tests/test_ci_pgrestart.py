@@ -30,7 +30,7 @@ def events():
             prefix = "    pressure_test.go:57: P44 "
             yield {"Action": "output", "Test": name, "Output": prefix + json.dumps(row)}
             if name == "TestPressureManagedReplay":
-                row = dict(kind="managed", migration=36, venue_tables=7, position_tables=2, policy=1,
+                row = dict(kind="managed", migration=37, venue_tables=7, position_tables=2, policy=1,
                            proofs=2, bindings=3, denials=2, account_reads=1)
                 yield {"Action": "output", "Test": name, "Output": prefix + json.dumps(row)}
         yield {"Action": "output", "Test": name, "Output": "private test output"}
@@ -51,7 +51,7 @@ class TestIsolatedPostgres(unittest.TestCase):
         self.assertIn("TestBandCrashAndExpiry", report["passed"])
         self.assertEqual(report["expiryCases"], ["remaining", "flat"])
         self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
-        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00036"])
+        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00037"])
         self.assertNotIn("a"*64, json.dumps(report))
         self.assertNotIn("c"*64, json.dumps(report))
         self.assertEqual(len(report["lateCases"]), 6)
@@ -85,7 +85,7 @@ class TestIsolatedPostgres(unittest.TestCase):
                     rows[:historical+1] + [{**proof, "Test": "TestPressureReplay"}] + rows[historical+1:]):
             with self.assertRaises(ValueError):
                 verify(bad)
-        for old, new in (('"migration": 36', '"migration": 35'),
+        for old, new in (('"migration": 37', '"migration": 36'),
                          ('"position_tables": 2', '"position_tables": 1'),
                          ('"position_tables": 2', '"position_tables": 2.0'),
                          ('"venue_tables": 7', '"venue_tables": 6'),
@@ -141,9 +141,9 @@ class TestIsolatedPostgres(unittest.TestCase):
             actual = {f.relative_to(folder) for f in folder.rglob("*") if f.is_file()}
             source = (ci.ROOT / "backend/db/migrations").glob("*.sql")
             expected = {f.relative_to(ci.ROOT) for f in source}
-            self.assertEqual(len(expected), 36)
+            self.assertEqual(len(expected), 37)
             self.assertEqual(actual, expected | {Path("integration.test"), Path("bootstrap.test")})
-            for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql"):
+            for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql", "00037_wallet_ledger.sql"):
                 path = Path("backend/db/migrations") / name
                 self.assertEqual((folder / path).read_bytes(), (ci.ROOT / path).read_bytes())
             self.assertTrue((folder / "backend/tests/integration").is_dir())
@@ -158,9 +158,9 @@ class TestIsolatedPostgres(unittest.TestCase):
                  {"Action": "output", "Test": ci.TESTNET, "Output": "private"},
                  {"Action": "pass", "Test": ci.TESTNET}, {"Action": "pass"}]
         original = check.copy()
-        for name in ("upgrade_00036", "buy", "sell", "partial_cancel", "reject"):
+        for name in ("upgrade_00036", "upgrade_00037", "buy", "sell", "partial_cancel", "reject"):
             check[-2:-2] = [{"Action": action, "Test": f"{ci.TESTNET}/{name}"} for action in ("run", "pass")]
-        for start in range(3, 13, 2):
+        for start in range(3, 15, 2):
             with self.subTest(omitted=check[start]["Test"]), self.assertRaises(ValueError):
                 ci.require_testnet(map(json.dumps, check[:start] + check[start+2:]))
         for bad in ([], original, check[:1] + check[-1:], check + check, check[1:], check[:-1],

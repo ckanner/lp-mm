@@ -1,5 +1,6 @@
 -- name: CheckCashAccount :one
-SELECT id FROM ledger_accounts WHERE entity_id=$1 AND account_key=$2 AND currency=$3 AND category=$4
+SELECT id FROM ledger_accounts a WHERE entity_id=$1 AND account_key=$2 AND currency=$3 AND category=$4
+  AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
   AND (sqlc.arg(owner)::text='' OR owner_key=sqlc.arg(owner))
   AND (sqlc.arg(sub)::text='' OR subaccount=sqlc.arg(sub));
 

@@ -39,13 +39,18 @@ type Position struct {
 	DueAt           *string `json:"dueAt"`
 	ExternalOrderID string  `json:"externalOrderId"`
 }
+
+// Bank, Venue, Broker, Custody and Client less Margin add up to Net. Both
+// books are included, so a wallet deposit moves two parts and never the net.
 type Balance struct {
-	Asset  string  `json:"asset"`
-	Net    *string `json:"net"`
-	Bank   *string `json:"bank"`
-	Venue  *string `json:"venue"`
-	Broker *string `json:"broker"`
-	Margin *string `json:"margin"`
+	Asset   string  `json:"asset"`
+	Net     *string `json:"net"`
+	Bank    *string `json:"bank"`
+	Venue   *string `json:"venue"`
+	Broker  *string `json:"broker"`
+	Margin  *string `json:"margin"`
+	Custody *string `json:"custody"`
+	Client  *string `json:"client"`
 }
 type Alert struct {
 	ObservedOnly bool   `json:"observedOnly,omitempty"`

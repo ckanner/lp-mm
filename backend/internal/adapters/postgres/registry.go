@@ -202,6 +202,15 @@ func (f *Facts) registryAccount(ctx context.Context, s ops.Operator, x registry.
 	}
 	key, e := f.q.CloseRegistryLedger(ctx, db.CloseRegistryLedgerParams{Entity: s.Entity, Currency: a.Currency, Category: a.Category, OwnerKey: a.Owner, Sub: a.Subaccount, Expected: opID(x.ExpectedVersion, "")})
 	if errors.Is(e, pgx.ErrNoRows) {
+		// Refreshing the page cannot help with an account that belongs to the
+		// wallet book. Refuse it by name instead of reporting a stale version.
+		reserved, err := f.q.ReservedLedger(ctx, db.ReservedLedgerParams{EntityID: s.Entity, Category: a.Category, OwnerKey: a.Owner, Subaccount: a.Subaccount, Currency: a.Currency})
+		if err != nil {
+			return r, err
+		}
+		if reserved {
+			return r, opForbidden()
+		}
 		return r, ErrConflict
 	}
 	if e != nil {

@@ -36,7 +36,18 @@ export function positionRisk(order = "H-8002", alert = "") {
         since: "2026-12-12T12:59:01.000Z",
       },
     ],
-    balances: [{ asset: "EUR", net: "600", bank: null, venue: null, broker: "-400", margin: null }],
+    balances: [
+      {
+        asset: "EUR",
+        net: "600",
+        bank: null,
+        venue: null,
+        broker: "-400",
+        margin: null,
+        custody: null,
+        client: "1000",
+      },
+    ],
   };
 }
 export const positionTrace = { ...fxTrace(true), entries: [] };
