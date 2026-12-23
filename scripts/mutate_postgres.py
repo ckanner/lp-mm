@@ -743,7 +743,7 @@ def wallet_tables(probe):
     probe("internal/gen/db", "ledger.sql.go", "ORDER BY a.account_key,a.currency FOR NO KEY UPDATE OF a",
           "ORDER BY a.account_key DESC,a.currency DESC FOR NO KEY UPDATE OF a", case)
     probe("internal/gen/db", "ledger.sql.go", " FOR NO KEY UPDATE OF a", "", case)
-    probe("internal/domain/identity", "identity.go", "strings.ToLower(email)", "email", "TestWalletEmailCase")
+    probe("internal/app/authn", "email.go", "strings.ToLower(email)", "email", "TestWalletEmailCase")
 
 
 def register(probe):

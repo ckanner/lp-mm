@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -483,7 +483,7 @@ func TestWalletAuthTables(t *testing.T) {
 func TestWalletEmailCase(t *testing.T) {
 	d := openTables(t, "00038_wallet_auth")
 	register := func(uid, email string) error {
-		digest, err := identity.EmailDigest(bytes.Repeat([]byte{7}, 32), email)
+		digest, err := authn.EmailDigest(bytes.Repeat([]byte{7}, 32), email)
 		requireOK(t, err)
 		return pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(t.Context(), walletSQL("INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,locale,login_revision) VALUES('issuer',$1,~x~,1,$2,'en-US',1)"), uid, digest); err != nil {
