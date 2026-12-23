@@ -27,6 +27,10 @@ DOMAIN_STD = {"bytes", "cmp", "encoding/hex", "errors", "fmt", "hash", "hash/fnv
 DECIMAL = "github.com/cockroachdb/apd/v3"
 # ERC-55 requires original Keccak-256, not the FIPS SHA3-256 padding.
 KECCAK = "golang.org/x/crypto/sha3"
+# Local counterparties of the wallet channels. No assembly package exists yet, so
+# nothing that ships may import one. simvenue is older and has its own local mode.
+SIMULATOR = re.compile(r"(adapters/sim(?!venue(/|$))|(adapters/localdocstore|ports/simkit)(/|$))")
+TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest)(/|$)")
 
 
 def require(ok, msg):
@@ -45,15 +49,19 @@ def local_path(pkg):
 
 def check_layer(pkg, imports):
     path = local_path(pkg)
-    local = path.removeprefix("internal/").split("/")
+    source = path.removeprefix("internal/")
+    local = source.split("/")
     layer = local[0]
     require(layer in LAYERS, "unknown layer " + path)
     for edge in imports:
         if edge.startswith(MODULE + "/"):
-            dest = local_path(edge).removeprefix("internal/").split("/")
+            target = local_path(edge).removeprefix("internal/")
+            dest = target.split("/")
             allowed = dest[0] in LAYERS[layer]
             if layer == dest[0] == "adapters":
                 allowed = local[1:2] == dest[1:2]
+            for restricted in (SIMULATOR, TEST_KIT):
+                allowed = allowed and (not restricted.match(target) or bool(restricted.match(source)))
         elif layer == "domain":
             allowed = (edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
                        or (edge == KECCAK and path == "internal/domain/address"))

@@ -10,6 +10,7 @@ from go_quality import MODULE, check_layer  # noqa: E402
 
 INTERNAL = ROOT / "backend/internal"
 PORTS = ["ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore", "ports/simkit", "ports/porttest"]
+INBOX = ["app/inbox", "app/inbox/inboxtest"]
 SIMULATORS = ["adapters/simkyc", "adapters/simva", "adapters/simcobo", "adapters/simmail", "adapters/localdocstore"]
 
 
@@ -29,7 +30,7 @@ def networked(edges):
 
 class ChannelPorts(unittest.TestCase):
     def test_layer_gate_covers_every_port(self):
-        for package in [*PORTS, "app/inbox"]:
+        for package in [*PORTS, *INBOX]:
             files = sources(package)
             self.assertTrue(files, package)
             for file in files:
@@ -47,10 +48,18 @@ class ChannelPorts(unittest.TestCase):
         self.assertEqual(networked(imports('import (\n\t"net/http"\n\t"os"\n)\n')), ["net/http"])
         self.assertEqual(networked(imports('import "crypto/tls"\n')), ["crypto/tls"])
 
+    def test_nothing_that_ships_imports_a_simulator(self):
+        for package in ("app/inbox", "app/payout", "bootstrap", "bootstrap/localwallet", "cmd/lpmm", "ports", "ports/custody", "adapters/cobo", "adapters/httpapi"):
+            for simulator in ["ports/simkit", "ports/porttest", "app/inbox/inboxtest", "adapters/simnew", *SIMULATORS]:
+                with self.subTest(package=package, simulator=simulator), self.assertRaisesRegex(ValueError, "forbidden dependency"):
+                    check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{simulator}"])
+        for package, edge in (("adapters/simcobo", "ports/simkit"), ("bootstrap", "adapters/simvenue"), ("app/inbox/inboxtest", "app/inbox")):
+            check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{edge}"])
+
     def test_amounts_are_exact(self):
         pattern = re.compile(r"\bfloat(32|64)\b|\bParseFloat\b")
         self.assertTrue(pattern.search("var amount float64"))
-        for package in [*PORTS, "app/inbox", *SIMULATORS]:
+        for package in [*PORTS, *INBOX, *SIMULATORS]:
             for file in sources(package):
                 self.assertIsNone(pattern.search(file.read_text()), file)
 
