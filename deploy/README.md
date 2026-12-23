@@ -2,6 +2,8 @@
 
 云端联调准备见 [Linux 分机发布包](release.md)、[两种架构的运行镜像](docker/README.md)、[AWS 隔离测试网络](terraform/README.md)、[分机实例与受控发布](../docs/delivery/T43-cloud.md)和[本轮验收范围](../docs/delivery/T43-T64-ready.md)。
 
+同账号的[首尔单机 Nomad 测试环境](seoul/README.md)独立管理免费网络和收费主机，交易平台和运营后台各有独立 HTTPS 域名，按角色使用测试密码登录。
+
 ## 首次准备
 
 这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。默认提供测试身份、合成行情和模拟资产。[`mise run dev:multi`](../docs/delivery/T36-T65-live.md) 从三家公开行情选取一份参考盘。也可用 `dev:binance`、`dev:bitstamp`、`dev:kraken` 固定来源。`mise run dev:testnet` 必须使用独立库与专用授权文件，显式允许后才可能发出虚拟委托。参见[三阶段操作说明](../docs/delivery/T34-live.md)。不支持实盘、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。

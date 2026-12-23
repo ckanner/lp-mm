@@ -1,0 +1,27 @@
+[Unit]
+Description=Octoport test Nomad server and client
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+RequiresMountsFor=/srv/lpmm
+ConditionPathIsMountPoint=/srv/lpmm
+ConditionPathExists=/etc/nomad.d/tls/server-key.pem
+
+[Service]
+Type=simple
+UMask=0077
+StateDirectory=nomad
+StateDirectoryMode=0700
+ExecStartPre=/usr/local/bin/nomad config validate /etc/nomad.d/agent.hcl
+ExecStart=/usr/local/bin/nomad agent -config=/etc/nomad.d/agent.hcl
+Restart=on-failure
+RestartSec=15
+KillMode=process
+KillSignal=SIGINT
+TimeoutStopSec=120
+LimitNOFILE=65536
+TasksMax=infinity
+Delegate=yes
+
+[Install]
+WantedBy=multi-user.target
