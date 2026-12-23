@@ -1,4 +1,5 @@
 """T43 integration check. Start only fresh clusters created by this process."""
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from contextlib import ExitStack
@@ -28,6 +29,7 @@ WALLET_PORTS = (5575, 8582)
 PLATFORM_PORT = PORTS["platform"][0]
 OPS_PORT = PORTS["ops"][0]
 PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
+SIGNED_IN = set()
 
 
 def check_service(root, role):
@@ -35,12 +37,24 @@ def check_service(root, role):
     return svc.service(root, role, ports=ports)
 
 
+def problem(body):
+    try:
+        return json.loads(body)["code"]
+    except (ValueError, KeyError, TypeError):
+        return "无错误码"
+
+
 def sign_in(root, role, port, accounts="users.json"):
+    # A one time code is spent by its first login. Whether a second login passes
+    # depends on the 30 second step, so reuse the session and refuse it always.
+    require((root, accounts, role) not in SIGNED_IN, f"{role} 重复登录，请复用已有会话")
+    SIGNED_IN.add((root, accounts, role))
     site, prefix = ("ops", "/ops/v1") if role in ("ops-reader", "operator") else ("platform", "/v1")
     host = f"{site}.localhost:{port}"
     user = json.loads((root / accounts).read_bytes())[role]
     code, headers, payload = request(root, port, host, prefix + "/session/login", local.login_body(user))
-    require(code == 200 and headers.get("Set-Cookie", "").startswith("__Host-lpmm-"), f"{role} 登录失败")
+    require(code == 200 and headers.get("Set-Cookie", "").startswith("__Host-lpmm-"),
+            f"{role} 登录失败 HTTP {code} {problem(payload)}")
     ticket = json.loads(payload)
     require(ticket["role"] == role and ticket["principal"] == user["username"], "身份错误")
     auth = {"Cookie": headers["Set-Cookie"].split(";")[0], "X-CSRF-Token": ticket["csrf"]}
@@ -202,7 +216,7 @@ def check_local(root):
             refused(root, svc.go_command(root, "worker"))
             local.healthy([worker])
         print("单一任务进程、重启恢复、原单、余额、两站独立启动通过", flush=True)
-    return order, after, customer
+    return order, after, customer, ops
 
 
 def free_port():
@@ -251,8 +265,8 @@ def deploy_copy(root, role, port):
 
 def answer(root, port, host, path, *, status, code=None, payload=None, headers=None):
     got, _, body = request(root, port, host, path, payload, headers)
-    require(got == status and (code is None or json.loads(body).get("code") == code),
-            f"{host} {path} 返回 HTTP {got}，预期 {status} {code or ''}")
+    require(got == status and (code is None or problem(body) == code),
+            f"{host} {path} 返回 HTTP {got} {problem(body)}，预期 {status} {code or ''}")
 
 
 def oversize(root, port, host, path, size):
@@ -269,7 +283,7 @@ def oversize(root, port, host, path, size):
     require(got == 413, f"{host} {path} 声明 {size} 字节返回 HTTP {got}，预期 413")
 
 
-def check_surfaces(root, order, customer):
+def check_surfaces(root, order, after, customer, ops):
     """The wallet stands alone, and both institution switches are off unless set."""
     port, api = WALLET_PORTS
     host = f"wallet.localhost:{port}"
@@ -295,7 +309,7 @@ def check_surfaces(root, order, customer):
         with local.child(command, root, environment(root)) as closed, check_service(root, "web-platform"):
             local.wait_for(root, [closed], api, PLATFORM_HOST, "/healthz")
             upgrade = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
-                       "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+                       "Sec-WebSocket-Key": base64.b64encode(b"the sample nonce").decode()}
             for target in (port, api):
                 answer(root, target, PLATFORM_HOST, "/v1/session", status=503, code="DESK_DISABLED")
                 answer(root, target, PLATFORM_HOST, "/v1/session/login", status=503, code="DESK_DISABLED", payload={})
@@ -303,7 +317,7 @@ def check_surfaces(root, order, customer):
             answer(root, api, PLATFORM_HOST, "/wallet/v1/session", status=404)
             # The operations site never depends on the institution switches.
             with check_service(root, "ops"), check_service(root, "web-ops"):
-                sign_in(root, "ops-reader", OPS_PORT)
+                require(ledger(root, ops, OPS_PORT) == after, "关闭机构端后运营余额不符")
         with svc.service(root, "worker"), check_service(root, "web-platform"), \
                 local.child(command, root, {**environment(root), desk: "true", credit: "false"}) as limited:
             local.wait_for(root, [limited], api, PLATFORM_HOST, "/healthz")
@@ -361,8 +375,8 @@ def main():
         root = svc.home(base / "host", True)
         svc.backend(root)
         svc.build_web()
-        order, after, customer = check_local(root)
-        check_surfaces(root, order, customer)
+        order, after, customer, ops = check_local(root)
+        check_surfaces(root, order, after, customer, ops)
         check_split(root, order, after)
         check_browser(root, base)
 

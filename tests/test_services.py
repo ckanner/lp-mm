@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -31,6 +32,18 @@ class TestServices(unittest.TestCase):
             self.assertEqual(tasks[name]["run"], "python3 -B scripts/services.py " + action)
         self.assertEqual(tasks["dev:check"]["run"], "python3 -B scripts/check_services.py")
         self.assertIn("scripts/check_services.py", (ROOT / "scripts/ci_materials.sh").read_text())
+
+    def test_one_time_code_is_spent_once(self):
+        (self.root / "users.json").write_text(json.dumps({"ops-reader": {"username": "reader"}}))
+        denied = (401, {}, b'{"code":"UNAUTHENTICATED"}')
+        with patch.object(checks, "SIGNED_IN", set()), patch.object(checks.local, "login_body", return_value={}), \
+                patch.object(checks, "request", return_value=denied) as sent:
+            with self.assertRaisesRegex(checks.LocalError, "ops-reader 登录失败 HTTP 401 UNAUTHENTICATED"):
+                checks.sign_in(self.root, "ops-reader", 5574)
+            with self.assertRaisesRegex(checks.LocalError, "重复登录"):
+                checks.sign_in(self.root, "ops-reader", 5574)
+            sent.assert_called_once()
+        self.assertEqual([checks.problem(body) for body in (b"", b"[]", b"{}")], ["无错误码"] * 3)
 
     def test_check_ports_are_isolated_end_to_end(self):
         browser = (ROOT / "web/test/service-browser.mjs").read_text()

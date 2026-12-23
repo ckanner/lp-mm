@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strings"
@@ -42,13 +43,17 @@ func TestFeatureSwitches(t *testing.T) {
 
 // Both entry points refuse a malformed switch before any other check.
 func TestFeatureStartup(t *testing.T) {
+	// Already stopped: a start that ignores the refusal returns at once instead
+	// of binding a port or serving until the test times out.
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
 	for _, key := range featureSwitches {
 		t.Setenv(key, "enabled")
-		if err := Run(t.Context(), valid); err != errFeature {
+		if err := Run(ctx, valid); err != errFeature {
 			t.Error("bare", err)
 		}
 		for _, action := range []string{"platform", "wallet", "migrate", "receipt-scope", ""} {
-			if err := (Runtime{Action: action}).Start(t.Context()); err != errFeature {
+			if err := (Runtime{Action: action}).Start(ctx); err != errFeature {
 				t.Error(action, err)
 			}
 		}

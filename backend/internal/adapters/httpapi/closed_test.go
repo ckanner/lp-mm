@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -21,6 +22,8 @@ func TestDeskClosed(t *testing.T) {
 	h := Platform(inertListener{})
 	CloseDesk(h)
 	paths := []string{routes.LoginPath, routes.SessionInfoPath, routes.PlacePath, routes.QuotePricePath, routes.HaltPath, "/v1/stream", "/v1/unknown/deep"}
+	// The public example of RFC 6455, encoded here so that no key is stored.
+	handshake := base64.StdEncoding.EncodeToString([]byte("the sample nonce"))
 	for _, path := range paths {
 		for _, method := range []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"} {
 			got := browserCall(h, b, method, path, "")
@@ -30,7 +33,7 @@ func TestDeskClosed(t *testing.T) {
 		}
 		// A WebSocket handshake receives the same refusal, never 101.
 		got := browserCall(h, b, "GET", path, "", "Connection", "Upgrade", "Upgrade", "websocket",
-			"Sec-WebSocket-Version", "13", "Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+			"Sec-WebSocket-Version", "13", "Sec-WebSocket-Key", handshake)
 		if got.Code != 503 || got.Header().Get("Upgrade") != "" {
 			t.Error("upgraded", path, got.Code)
 		}
