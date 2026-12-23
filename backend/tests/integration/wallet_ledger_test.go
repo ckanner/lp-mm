@@ -574,9 +574,20 @@ func TestWalletMigration(t *testing.T) {
 	if ledger() != facts || read(walletCatalog) != objects {
 		t.Fatal("the downgrade is not an exact restore")
 	}
+	// Neither the event prefix nor the key prefix may already mean something.
+	refused := func(reason string) {
+		t.Helper()
+		err := d.migrate(ctx, up)
+		code(t, err, "LP005")
+		if !strings.Contains(err.Error(), reason) {
+			t.Fatal("want LP005, got another refusal", err)
+		}
+	}
+	execute(t, d.a, "INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency) VALUES ('issuer','wallet:legacy','FEE','issuer','legacy','USD')")
+	refused("reserved wallet key")
 	reserved := walletEntry("WALLET_OLD", "early", "USD", "1", "cash", "equity")
 	id := apply(ctx, d.a, post(reserved)).check(t, nil, false)
-	code(t, d.migrate(ctx, up), "LP005")
+	refused("reserved wallet event")
 	expect(t, d.b, "(SELECT event_kind='WALLET_OLD' FROM journals WHERE id=$1) AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND column_name='business_scope')", id)
 
 	d = walletBoard(t, "00036_position_lots").database

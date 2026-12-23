@@ -263,7 +263,9 @@ for (const width of widths) {
     await assertWidth();
     expect(checks).toBeGreaterThanOrEqual(3);
     // Reading the original command may repeat. Sending it may not.
+    // A page left open reads every five seconds, never in a tight loop.
     expect(queries).toBeGreaterThanOrEqual(2);
+    expect(queries).toBeLessThan(15);
     expect({ posts, orders, errors }).toEqual({ posts: 1, orders: 1, errors: [] });
   });
 }

@@ -10,6 +10,9 @@ BEGIN
     IF EXISTS (SELECT FROM journals WHERE left(event_kind,7)='WALLET_') THEN
         RAISE EXCEPTION 'reserved wallet event kind already posted' USING ERRCODE = 'LP005';
     END IF;
+    IF EXISTS (SELECT FROM ledger_accounts WHERE left(account_key,7)='wallet:') THEN
+        RAISE EXCEPTION 'reserved wallet key already in use' USING ERRCODE = 'LP005';
+    END IF;
 END;
 $$;
 -- +goose StatementEnd
