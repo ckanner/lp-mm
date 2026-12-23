@@ -46,17 +46,17 @@ func TestWalletClientOpening(t *testing.T) {
 	var before, after, fresh postgres.ClientAccounts
 	apply(ctx, d.a, importClient(clientImport("client"), &before)).check(t, nil, false)
 	openWallet(t, d, "USD", "BTC")
-	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USD", "100", "w-bank", "w-client"))).check(t, nil, false)
+	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USD", "100", "wallet:bank", "wallet:client"))).check(t, nil, false)
 	apply(ctx, d.a, importClient(clientImport("client"), &after)).check(t, nil, true)
 	if before.Settlement == "" || before.Settlement != after.Settlement || before.Unallocated != after.Unallocated {
 		t.Fatal("a wallet changed the customer's institutional accounts", before, after)
 	}
 	// The wallet may also come first.
 	for _, sub := range []string{"wallet_available", "wallet_withdraw_frozen"} {
-		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "w-fresh-" + sub, Category: "CLIENT", Owner: "fresh", Subaccount: sub, Currency: "USD", Scope: postgres.ScopeWallet})).check(t, nil, false)
+		apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "wallet:fresh-" + sub, Category: "CLIENT", Owner: "fresh", Subaccount: sub, Currency: "USD", Scope: postgres.ScopeWallet})).check(t, nil, false)
 	}
 	apply(ctx, d.a, importClient(clientImport("fresh"), &fresh)).check(t, nil, false)
-	if fresh.Settlement == "" || strings.HasPrefix(fresh.Settlement, "w-") {
+	if fresh.Settlement == "" || strings.HasPrefix(fresh.Settlement, "wallet:") {
 		t.Fatal(fresh)
 	}
 }
@@ -80,8 +80,8 @@ func TestWalletRouteFilters(t *testing.T) {
 	good := b.storedTradingPolicy(t)
 	execute(t, d.a, "ALTER TABLE trading_policies DISABLE TRIGGER trading_policy_scope")
 	for i, change := range []func(*orders.Policy){
-		func(p *orders.Policy) { p.TradingAccount = "w-trading" },
-		func(p *orders.Policy) { p.ClientAccount = "w-client" },
+		func(p *orders.Policy) { p.TradingAccount = "wallet:trading" },
+		func(p *orders.Policy) { p.ClientAccount = "wallet:client" },
 	} {
 		p := good
 		change(&p)
@@ -97,11 +97,11 @@ func TestWalletRouteFilters(t *testing.T) {
 func TestWalletPairTemplate(t *testing.T) {
 	d := setupInputs(t, "USD", false)
 	original := d.seed.Policies[1].Policy.TradingAccount
-	walletRows(t, d.database, "w-trading", "TRADING", "issuer", "wallet", "BTC", "USD")
-	walletRows(t, d.database, "w-bank", "BANK", "wire", "wallet", "EUR", "USD")
+	walletRows(t, d.database, "wallet:trading", "TRADING", "issuer", "wallet", "BTC", "USD")
+	walletRows(t, d.database, "wallet:bank", "BANK", "wire", "wallet", "EUR", "USD")
 	execute(t, d.a, "INSERT INTO registry_externals(entity_id,id,kind,provider,account_alias,display_name,bank_holder,bank_name,region,bank_last4,bank_index,key_id,protected_number) VALUES ('issuer','w','BANK','wire','wallet','wallet','h','n','HK','0001',repeat('2',64),'k',decode(repeat('0',72),'hex'))")
-	execute(t, d.a, "INSERT INTO registry_bindings SELECT 'issuer','w','w-bank',c,'BANK' FROM unnest(ARRAY['EUR','USD']) c")
-	d.seed.Policies[1].Policy.TradingAccount = "w-trading"
+	execute(t, d.a, "INSERT INTO registry_bindings SELECT 'issuer','w','wallet:bank',c,'BANK' FROM unnest(ARRAY['EUR','USD']) c")
+	d.seed.Policies[1].Policy.TradingAccount = "wallet:trading"
 	requireOK(t, d.importPolicy(t, d.approval))
 	rule := d.detail(t, d.resource)
 	if rule.Editable {
@@ -112,7 +112,7 @@ func TestWalletPairTemplate(t *testing.T) {
 	d.absent(t)
 	frame, err := db.New(d.b).PolicyBoardFrame(t.Context(), db.PolicyBoardFrameParams{Entity: "issuer", PairSetups: true})
 	requireOK(t, err)
-	if raw := string(frame.Snapshot); !strings.Contains(raw, d.seed.BankKey) || strings.Contains(raw, "w-bank") {
+	if raw := string(frame.Snapshot); !strings.Contains(raw, d.seed.BankKey) || strings.Contains(raw, "wallet:bank") {
 		t.Fatal("a wallet bank supports institutional settlement")
 	}
 	d.seed.Policies[1].Policy.TradingAccount = original
@@ -129,9 +129,9 @@ func TestWalletCashAccounts(t *testing.T) {
 	apply(ctx, d.a, limitsFor("", 0, dailyRule("100"))).check(t, nil, false)
 	apply(ctx, d.a, limitsFor("client", 0, credit("20"))).check(t, nil, false)
 	cashAccounts(t, d, "client", "USD")
-	walletRows(t, d, "w-bank", "BANK", "bank", "wallet", "USD")
+	walletRows(t, d, "wallet:bank", "BANK", "bank", "wallet", "USD")
 	p := receiptProof(t, "wallet", "USD", "3")
-	p.Account = "w-bank"
+	p.Account = "wallet:bank"
 	apply(ctx, d.a, registerCash(p)).check(t, postgres.ErrInvalid, false)
 	expect(t, d.b, "NOT EXISTS (SELECT FROM journals) AND NOT EXISTS (SELECT FROM cash_evidence) AND NOT EXISTS (SELECT FROM audit_events)")
 	apply(ctx, d.a, registerCash(receiptProof(t, "valid", "USD", "3"))).check(t, nil, false)
@@ -146,11 +146,11 @@ func TestWalletHedgeAccounts(t *testing.T) {
 		return err
 	}
 	requireOK(t, stock("desk", "expense"))
-	walletRows(t, d, "w-trading", "TRADING", "issuer", "wallet", "USDT")
-	walletRows(t, d, "w-fee", "FEE", "issuer", "wallet", "USDT")
+	walletRows(t, d, "wallet:trading", "TRADING", "issuer", "wallet", "USDT")
+	walletRows(t, d, "wallet:fee", "FEE", "issuer", "wallet", "USDT")
 	requireOK(t, stock("desk", "expense"))
-	walletMissing(t, stock("w-trading", "expense"))
-	walletMissing(t, stock("desk", "w-fee"))
+	walletMissing(t, stock("wallet:trading", "expense"))
+	walletMissing(t, stock("desk", "wallet:fee"))
 
 	fx := newBroker(t, "1")
 	var head int64
@@ -160,13 +160,13 @@ func TestWalletHedgeAccounts(t *testing.T) {
 		return err
 	}
 	requireOK(t, funds())
-	walletRows(t, fx.d, "w-base", "TRADING", "issuer", "wallet-a", "EUR")
-	walletRows(t, fx.d, "w-counter", "TRADING", "issuer", "wallet-b", "USD")
-	walletRows(t, fx.d, "w-fee", "FEE", "issuer", "wallet", "USD")
+	walletRows(t, fx.d, "wallet:base", "TRADING", "issuer", "wallet-a", "EUR")
+	walletRows(t, fx.d, "wallet:counter", "TRADING", "issuer", "wallet-b", "USD")
+	walletRows(t, fx.d, "wallet:fee", "FEE", "issuer", "wallet", "USD")
 	execute(t, fx.d.a, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency)
- VALUES ('issuer','w-base','TRADING','issuer','half-a','USD'),('issuer','w-counter','TRADING','issuer','half-b','EUR')`)
+ VALUES ('issuer','wallet:base','TRADING','issuer','half-a','USD'),('issuer','wallet:counter','TRADING','issuer','half-b','EUR')`)
 	execute(t, fx.d.a, "ALTER TABLE fx_trade_heads DISABLE TRIGGER fx_trade_binding")
-	for _, x := range [][2]string{{"trading_key", "w-base"}, {"trading_key", "w-counter"}, {"expense_key", "w-fee"}} {
+	for _, x := range [][2]string{{"trading_key", "wallet:base"}, {"trading_key", "wallet:counter"}, {"expense_key", "wallet:fee"}} {
 		var old string
 		requireOK(t, fx.d.b.QueryRow(ctx, "SELECT "+x[0]+" FROM fx_trade_heads").Scan(&old))
 		execute(t, fx.d.a, "UPDATE fx_trade_heads SET "+x[0]+"=$1", x[1])
@@ -189,7 +189,7 @@ func TestWalletRegistryBinding(t *testing.T) {
 	bank.Edit, bank.ID, bank.AccountAlias, bank.Assets = regEdit("other-bank"), "w", "wallet1", []string{"EUR"}
 	bank.Bank.Number = "192837465002"
 	d.save(t, bank)
-	execute(t, d.a, "INSERT INTO registry_bindings VALUES ('issuer','w','w-bank','USD','BANK')")
+	execute(t, d.a, "INSERT INTO registry_bindings VALUES ('issuer','w','wallet:bank','USD','BANK')")
 	lock := func(m registry.Movement) error {
 		return postgres.New(d.a).WithinFacts(ctx, func(f *postgres.Facts) error { _, err := f.LockRegistry(ctx, d.op, m); return err })
 	}
@@ -206,14 +206,14 @@ func TestWalletRegistryBinding(t *testing.T) {
 		t.Fatal("institutional account refused")
 	}
 	bad := m
-	bad.OperationID, bad.LedgerKey, bad.ExternalID = "wallet-leg", "w-bank", "w"
+	bad.OperationID, bad.LedgerKey, bad.ExternalID = "wallet-leg", "wallet:bank", "w"
 	if preview(bad) {
 		t.Fatal("wallet bank previewed as an institutional leg")
 	}
 	opsWant(t, lock(bad), "NOT_FOUND")
 	expect(t, d.b, "NOT EXISTS (SELECT FROM registry_movements)")
 	d.reject(t, registry.ExternalChange{Edit: regClose("close-w"), ID: "w"})
-	expect(t, d.b, "(SELECT bool_and(registry_active) FROM ledger_accounts WHERE account_key='w-bank') AND (SELECT active FROM registry_externals WHERE id='w')")
+	expect(t, d.b, "(SELECT bool_and(registry_active) FROM ledger_accounts WHERE account_key='wallet:bank') AND (SELECT active FROM registry_externals WHERE id='w')")
 	// The same lock names the institutional account. Leave before commit, as a
 	// later migration also demands the registered payment.
 	undo := errors.New("rollback")

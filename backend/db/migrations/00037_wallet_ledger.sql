@@ -1,7 +1,8 @@
 -- +goose Up
--- One ledger, two books. Existing accounts stay institutional (OTC). SHARED is
--- reserved and has no writer yet. A wallet balance is a claim on the company,
--- so its customer accounts may be credited or empty, never overdrawn.
+-- One ledger, two books. Existing accounts stay institutional (OTC). A wallet
+-- balance is a claim on the company, so its customer accounts may be credited
+-- or empty, never overdrawn. A company account may briefly go below zero when
+-- the bank confirms a payment before its funding; reconciliation reports it.
 LOCK TABLE ledger_accounts, journals IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
@@ -17,7 +18,9 @@ ALTER TABLE ledger_accounts
     ADD COLUMN business_scope text NOT NULL DEFAULT 'OTC',
     ADD CONSTRAINT ledger_accounts_category_check CHECK (category IN (
         'VENUE', 'CLIENT', 'TRADING', 'FEE', 'EQUITY', 'BANK', 'BROKER', 'MARGIN', 'CUSTODY')),
-    ADD CONSTRAINT ledger_accounts_scope_check CHECK (business_scope IN ('OTC', 'WALLET', 'SHARED')),
+    ADD CONSTRAINT ledger_accounts_scope_check CHECK (business_scope IN ('OTC', 'WALLET')),
+    -- Policies name a key without its currency, so one key serves one book.
+    ADD CONSTRAINT ledger_wallet_keys CHECK ((business_scope = 'WALLET') = (left(account_key, 7) = 'wallet:')),
     ADD CONSTRAINT ledger_custody_scope CHECK (category <> 'CUSTODY' OR business_scope = 'WALLET'),
     ADD CONSTRAINT ledger_wallet_subaccounts CHECK (left(subaccount, 7) <> 'wallet_' OR business_scope = 'WALLET'),
     -- Venues, brokers and margin are institutional facts read by hedging,
@@ -114,9 +117,9 @@ $$;
 CREATE FUNCTION reject_wallet_route() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (
-        SELECT FROM ledger_accounts a WHERE a.entity_id = NEW.entity_id AND a.business_scope <> 'OTC'
-          AND a.account_key = ANY (ARRAY[NEW.definition->>'ClientAccount', NEW.definition->>'TradingAccount']
-            || ARRAY(SELECT r->>'Inventory' FROM jsonb_array_elements(NULLIF(NEW.definition->'Routes', 'null'::jsonb)) r))
+        SELECT FROM unnest(ARRAY[NEW.definition->>'ClientAccount', NEW.definition->>'TradingAccount']
+            || ARRAY(SELECT r->>'Inventory' FROM jsonb_array_elements(NULLIF(NEW.definition->'Routes', 'null'::jsonb)) r)) AS key
+        WHERE left(key, 7) = 'wallet:'
     ) THEN
         RAISE EXCEPTION 'trading policy names a wallet account' USING ERRCODE = 'LP012';
     END IF;
@@ -504,6 +507,9 @@ CREATE OR REPLACE VIEW currency_exposures AS
  FROM ledger_accounts GROUP BY entity_id,currency;
 DROP TRIGGER trading_policy_scope ON trading_policies;
 DROP FUNCTION reject_wallet_route();
+-- Replacing a function resets who it runs as. The service role cannot post
+-- without the owner's rights, so keep them if this database had granted them.
+SELECT set_config('lpmm.posting_definer', prosecdef::text, true) FROM pg_proc WHERE oid = 'check_and_post_journal()'::regprocedure;
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION check_and_post_journal() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -551,6 +557,15 @@ END;
 $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
+DO $$
+BEGIN
+    IF current_setting('lpmm.posting_definer')::boolean THEN
+        ALTER FUNCTION check_and_post_journal() SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp;
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION guard_account_balances() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF (TG_OP = 'INSERT' AND NEW.balance <> 0) OR
@@ -571,6 +586,7 @@ ALTER TABLE ledger_accounts
     DROP CONSTRAINT ledger_wallet_subaccounts,
     DROP CONSTRAINT ledger_custody_scope,
     DROP CONSTRAINT ledger_accounts_scope_check,
+    DROP CONSTRAINT ledger_wallet_keys,
     DROP CONSTRAINT ledger_accounts_category_check,
     DROP COLUMN business_scope,
     ADD CONSTRAINT ledger_accounts_category_check CHECK (category IN (

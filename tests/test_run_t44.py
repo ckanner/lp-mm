@@ -92,7 +92,7 @@ class Offline(unittest.TestCase):
         self.assertIn("--with-faults",second)
 
     def test_stale_profile_is_not_historical(self):
-        for stale in ("managed_00034", "managed_00035"):
+        for stale in ("managed_00034", "managed_00035", "managed_00036"):
             with self.assertRaisesRegex(run.Blocked, "UNKNOWN_PROFILE"):
                 run.commands(self.folder, stale)
 
@@ -101,6 +101,7 @@ class Offline(unittest.TestCase):
         path = self.folder / "pressure.json"
         proof, = self.pressure["events"]
         for rows in ([], [proof, proof], [dict(proof, migration=34)], [dict(proof, migration=35)],
+                     [dict(proof, migration=36)],
                      [dict(proof, venue_tables=6)], [dict(proof, position_tables=1)],
                      [dict(proof, proofs=2)], [dict(proof, policy=True)]):
             path.write_text(json.dumps(dict(self.pressure, events=rows)))

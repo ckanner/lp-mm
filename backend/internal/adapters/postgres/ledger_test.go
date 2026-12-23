@@ -26,8 +26,15 @@ func TestAccountClaim(t *testing.T) {
 	} {
 		v := a
 		v.Category, v.Subaccount, v.Scope = tc.category, tc.subaccount, tc.scope
+		other := "wallet:acct"
+		if tc.scope == ScopeWallet {
+			v.Key, other = other, v.Key
+		}
 		if v.valid() != tc.want {
 			t.Errorf("%+v", tc)
+		}
+		if v.Key = other; v.valid() {
+			t.Errorf("a key served both books: %+v", tc)
 		}
 	}
 	for _, cat := range []string{"VENUE", "CLIENT", "TRADING", "FEE", "EQUITY", "BANK", "BROKER", "MARGIN"} {
@@ -51,7 +58,10 @@ func TestAccountClaim(t *testing.T) {
 		{"", "EQUITY", []step{{"OpenLedgerAccount", 0, pgx.ErrNoRows}, {"FindLedgerAccount", 1, nil}}, true, nil},
 		{"", "EQUITY", []step{{"OpenLedgerAccount", 0, pgx.ErrNoRows}, {"FindLedgerAccount", 0, pgx.ErrNoRows}}, false, ErrConflict},
 	} {
-		a.Category, a.Scope = tc.category, tc.scope
+		a.Category, a.Scope, a.Key = tc.category, tc.scope, "acct"
+		if tc.scope == ScopeWallet {
+			a.Key = "wallet:acct"
+		}
 		tx := &fakeTx{t: t, steps: tc.steps}
 		var result Result
 		err := New(tx).WithinFacts(t.Context(), func(f *Facts) error {
@@ -109,6 +119,8 @@ func TestTrialSnapshot(t *testing.T) {
 		{"desk", 1, 0, "other", nil, nil, ErrInvalid, false},
 		{"desk", 1, 2, "OTHER", nil, nil, ErrInvalid, false},
 		{"desk", 1, 6, "WALLET", nil, nil, nil, true},
+		{"desk", 1, 6, "WALLET", nil, nil, ErrInvalid, false}, // Still keyed "bank".
+		{"desk", 1, 1, "wallet:bank", nil, nil, ErrInvalid, false},
 		{"desk", 1, 6, "OTHER", nil, nil, ErrInvalid, false},
 		{"desk", 1, 12, "0", nil, io.EOF, ErrCommitUnknown, false},
 		{"desk", 1, 11, "0.01", nil, nil, nil, false},
@@ -119,6 +131,9 @@ func TestTrialSnapshot(t *testing.T) {
 		if tc.lines > 0 {
 			r := append([]string{}, row...)
 			r[tc.index] = tc.value
+			if tc.ok && tc.value == ScopeWallet {
+				r[1] = "wallet:bank"
+			}
 			rows.data = [][]string{r}
 		}
 		tx := &trialTx{&fakeTx{t: t, steps: []step{{"RebuildLedger", 0, tc.read}}, commitErr: tc.commit}, rows}

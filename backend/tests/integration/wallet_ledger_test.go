@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -20,21 +21,22 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	dbq "github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const walletMigration = "00037_wallet_ledger"
 
-// Synthetic wallet accounts. Every key starts with w- so a leak into an
+// Synthetic wallet accounts. Every key starts with wallet: so a leak into an
 // institutional page can be found by text as well as by amount.
 var walletAccounts = []postgres.Account{
-	{Key: "w-vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main"},
-	{Key: "w-bank", Category: "BANK", Owner: "bank", Subaccount: "client-money"},
-	{Key: "w-client", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available"},
-	{Key: "w-frozen", Category: "CLIENT", Owner: "client", Subaccount: "wallet_withdraw_frozen"},
-	{Key: "w-hold", Category: "CLIENT", Owner: "client", Subaccount: "wallet_compliance_hold"},
-	{Key: "w-trading", Category: "TRADING", Owner: "issuer", Subaccount: "wallet"},
-	{Key: "w-fee", Category: "FEE", Owner: "issuer", Subaccount: "wallet"},
-	{Key: "w-equity", Category: "EQUITY", Owner: "issuer", Subaccount: "wallet"},
+	{Key: "wallet:vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main"},
+	{Key: "wallet:bank", Category: "BANK", Owner: "bank", Subaccount: "client-money"},
+	{Key: "wallet:client", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available"},
+	{Key: "wallet:frozen", Category: "CLIENT", Owner: "client", Subaccount: "wallet_withdraw_frozen"},
+	{Key: "wallet:hold", Category: "CLIENT", Owner: "client", Subaccount: "wallet_compliance_hold"},
+	{Key: "wallet:trading", Category: "TRADING", Owner: "issuer", Subaccount: "wallet"},
+	{Key: "wallet:fee", Category: "FEE", Owner: "issuer", Subaccount: "wallet"},
+	{Key: "wallet:equity", Category: "EQUITY", Owner: "issuer", Subaccount: "wallet"},
 }
 
 func openWallet(t *testing.T, d *database, currencies ...string) {
@@ -129,7 +131,7 @@ func (d *boardBench) institutional(t *testing.T, ref string) institutionalView {
 	for _, tab := range []string{"settlement", "balances", "fees"} {
 		page := bookBalances(t, d.database, d.op, bk.BalanceQuery{Tab: tab, Limit: 100}, "")
 		v.Balances[tab] = page.Items
-		if file := bookExport(t, d.database, d.op, bk.BalanceQuery{Tab: tab, Snapshot: page.Snapshot}, ""); file.Rows != len(v.Balances[tab]) || strings.Contains(string(file.Data), "w-") {
+		if file := bookExport(t, d.database, d.op, bk.BalanceQuery{Tab: tab, Snapshot: page.Snapshot}, ""); file.Rows != len(v.Balances[tab]) || strings.Contains(string(file.Data), "wallet:") {
 			t.Fatal("export differs from its page", tab, file.Rows)
 		}
 	}
@@ -146,7 +148,7 @@ func (d *boardBench) institutional(t *testing.T, ref string) institutionalView {
 	}
 	raw, err := json.Marshal(v)
 	requireOK(t, err)
-	if strings.Contains(string(raw), `"w-`) || strings.Contains(string(raw), "WALLET_") || strings.Contains(string(raw), "wallet_") {
+	if strings.Contains(string(raw), `"wallet:`) || strings.Contains(string(raw), "WALLET_") || strings.Contains(string(raw), "wallet_") {
 		t.Fatal("wallet facts reached an institutional view", string(raw))
 	}
 	return v
@@ -164,15 +166,15 @@ func TestWalletDeposit(t *testing.T) {
 	}
 	opened := bookList(t, d, b.op, bk.JournalQuery{Limit: 2}, "")
 	openWallet(t, d, "USD", "USDT", "BTC")
-	deposit := walletEntry("WALLET_DEPOSIT", "chain-1", "USDT", "100", "w-vault", "w-client")
+	deposit := walletEntry("WALLET_DEPOSIT", "chain-1", "USDT", "100", "wallet:vault", "wallet:client")
 	id := apply(ctx, d.a, post(deposit)).check(t, nil, false)
 	if again := apply(ctx, d.b, post(deposit)).check(t, nil, true); again != id {
 		t.Fatal("deposit posted twice", id, again)
 	}
-	changed := walletEntry("WALLET_DEPOSIT", "chain-1", "USDT", "101", "w-vault", "w-client")
+	changed := walletEntry("WALLET_DEPOSIT", "chain-1", "USDT", "101", "wallet:vault", "wallet:client")
 	apply(ctx, d.b, post(changed)).check(t, postgres.ErrConflict, false)
-	walletBalance(t, d, "w-vault", "USDT", "100")
-	walletBalance(t, d, "w-client", "USDT", "-100")
+	walletBalance(t, d, "wallet:vault", "USDT", "100")
+	walletBalance(t, d, "wallet:client", "USDT", "-100")
 	expect(t, d.b, `(SELECT count(*)=1 AND min(j.line_count)=2 FROM journals j WHERE left(j.event_kind,7)='WALLET_')
  AND (SELECT count(*)=2 AND sum(CASE side WHEN 'D' THEN amount ELSE -amount END)=0 FROM entries WHERE journal_id=$1)
  AND (SELECT count(*)=1 FROM audit_events WHERE journal_id=$1 AND actor='operator')`, id)
@@ -190,13 +192,13 @@ func TestWalletDeposit(t *testing.T) {
 	}
 	// Also move every other category the filters name: bank, trading and fee.
 	for _, j := range []postgres.Journal{
-		walletEntry("WALLET_DEPOSIT", "wire-1", "USD", "300", "w-bank", "w-client"),
-		walletEntry("WALLET_EXCHANGE", "swap-1", "USD", "7", "w-client", "w-trading"),
+		walletEntry("WALLET_DEPOSIT", "wire-1", "USD", "300", "wallet:bank", "wallet:client"),
+		walletEntry("WALLET_EXCHANGE", "swap-1", "USD", "7", "wallet:client", "wallet:trading"),
 		// BTC is the base that RECON-05 compares with the trade.
-		walletEntry("WALLET_DEPOSIT", "chain-2", "BTC", "1", "w-vault", "w-client"),
-		walletEntry("WALLET_EXCHANGE", "swap-2", "BTC", "0.3", "w-client", "w-trading"),
-		walletEntry("WALLET_FEE", "gas-1", "USDT", "2.5", "w-fee", "w-vault"),
-		walletEntry("WALLET_FREEZE", "out-1", "USDT", "30", "w-client", "w-frozen"),
+		walletEntry("WALLET_DEPOSIT", "chain-2", "BTC", "1", "wallet:vault", "wallet:client"),
+		walletEntry("WALLET_EXCHANGE", "swap-2", "BTC", "0.3", "wallet:client", "wallet:trading"),
+		walletEntry("WALLET_FEE", "gas-1", "USDT", "2.5", "wallet:fee", "wallet:vault"),
+		walletEntry("WALLET_FREEZE", "out-1", "USDT", "30", "wallet:client", "wallet:frozen"),
 	} {
 		id = apply(ctx, d.a, post(j)).check(t, nil, false)
 	}
@@ -246,10 +248,10 @@ func TestWalletBooksStaySeparate(t *testing.T) {
 	}
 	customer("100")
 	openWallet(t, d, "USD", "EUR")
-	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "wire", "USD", "100", "w-bank", "w-client"))).check(t, nil, false)
+	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "wire", "USD", "100", "wallet:bank", "wallet:client"))).check(t, nil, false)
 	customer("100")
 	walletBalance(t, d, "settle", "USD", "100")
-	walletBalance(t, d, "w-client", "USD", "-100")
+	walletBalance(t, d, "wallet:client", "USD", "-100")
 	expect(t, d.b, "(SELECT net='100' AND open_in='0' FROM ops_book_customers WHERE party='client' AND currency='USD')")
 	// Opening compares the company's institutional accounts only, and the
 	// wallet accounts neither satisfy nor block it.
@@ -258,20 +260,20 @@ func TestWalletBooksStaySeparate(t *testing.T) {
 		got, err = f.OpenClientAccounts(ctx, b.op, "client", []string{"USD"})
 		return err
 	}))
-	if len(got) != 2 || slices.ContainsFunc(got, func(a registry.Account) bool { return strings.HasPrefix(a.LedgerKey, "w-") }) {
+	if len(got) != 2 || slices.ContainsFunc(got, func(a registry.Account) bool { return strings.HasPrefix(a.LedgerKey, "wallet:") }) {
 		t.Fatal("client opening saw the wallet book", got)
 	}
 	// An order still finds the same receivable and payable accounts.
 	q := orderQuote(t, d, b.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, nil)
 	apply(ctx, d.a, executeOrder(b.scope, orders.Intent{ClientOrderID: "after", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}, &orders.Receipt{})).check(t, nil, false)
-	expect(t, d.b, "NOT EXISTS (SELECT FROM entries e JOIN journals j ON j.id=e.journal_id WHERE left(e.account_key,2)='w-' AND left(j.event_kind,7)<>'WALLET_')")
+	expect(t, d.b, "NOT EXISTS (SELECT FROM entries e JOIN journals j ON j.id=e.journal_id WHERE left(e.account_key,7)='wallet:' AND left(j.event_kind,7)<>'WALLET_')")
 }
 
 func TestWalletPostingGuards(t *testing.T) {
 	b := walletBoard(t, walletMigration)
 	d, ctx := b.database, t.Context()
 	openWallet(t, d, "USDT")
-	first := apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USDT", "100", "w-vault", "w-client"))).check(t, nil, false)
+	first := apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USDT", "100", "wallet:vault", "wallet:client"))).check(t, nil, false)
 	base := walletFacts(t, d)
 	unchanged := func(what string) {
 		t.Helper()
@@ -280,11 +282,11 @@ func TestWalletPostingGuards(t *testing.T) {
 		}
 	}
 	for _, change := range []string{"balance=-101", "balance=0", "balance=1"} {
-		_, err := d.a.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='w-client'")
+		_, err := d.a.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='wallet:client'")
 		code(t, err, "LP003")
 	}
 	for _, change := range []string{"business_scope='OTC'", "business_scope='SHARED'", "category='BANK'"} {
-		_, err := d.a.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='w-client'")
+		_, err := d.a.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='wallet:client'")
 		code(t, err, "LP003")
 	}
 	unchanged("direct update")
@@ -294,13 +296,13 @@ func TestWalletPostingGuards(t *testing.T) {
 		want error
 		code string
 	}{
-		{"overdraft", walletEntry("WALLET_WITHDRAW", "out", "USDT", "100.000001", "w-client", "w-vault"), postgres.ErrOverdraft, "LP011"},
-		{"empty freeze", walletEntry("WALLET_RELEASE", "out", "USDT", "1", "w-frozen", "w-client"), postgres.ErrOverdraft, "LP011"},
-		{"mixed credit", walletEntry("WALLET_DEPOSIT", "mix-a", "USDT", "1", "cash", "w-client"), postgres.ErrConflict, "LP012"},
-		{"mixed debit", walletEntry("DEPOSIT", "mix-b", "USDT", "1", "w-vault", "suspense"), postgres.ErrConflict, "LP012"},
-		{"institutional event", walletEntry("DEPOSIT", "event", "USDT", "1", "w-vault", "w-client"), postgres.ErrConflict, "LP012"},
+		{"overdraft", walletEntry("WALLET_WITHDRAW", "out", "USDT", "100.000001", "wallet:client", "wallet:vault"), postgres.ErrOverdraft, "LP011"},
+		{"empty freeze", walletEntry("WALLET_RELEASE", "out", "USDT", "1", "wallet:frozen", "wallet:client"), postgres.ErrOverdraft, "LP011"},
+		{"mixed credit", walletEntry("WALLET_DEPOSIT", "mix-a", "USDT", "1", "cash", "wallet:client"), postgres.ErrConflict, "LP012"},
+		{"mixed debit", walletEntry("DEPOSIT", "mix-b", "USDT", "1", "wallet:vault", "suspense"), postgres.ErrConflict, "LP012"},
+		{"institutional event", walletEntry("DEPOSIT", "event", "USDT", "1", "wallet:vault", "wallet:client"), postgres.ErrConflict, "LP012"},
 		{"wallet event on OTC", walletEntry("WALLET_DEPOSIT", "event", "USDT", "1", "cash", "suspense"), postgres.ErrConflict, "LP012"},
-		{"lookalike event", walletEntry("WALLETS", "event", "USDT", "1", "w-vault", "w-client"), postgres.ErrConflict, "LP012"},
+		{"lookalike event", walletEntry("WALLETS", "event", "USDT", "1", "wallet:vault", "wallet:client"), postgres.ErrConflict, "LP012"},
 	} {
 		apply(ctx, d.a, post(x.j)).check(t, x.want, false)
 		unchanged(x.name)
@@ -315,19 +317,26 @@ func TestWalletPostingGuards(t *testing.T) {
 		code(t, err, x.code)
 		unchanged(x.name)
 	}
-	for _, x := range [][3]string{
-		{"CUSTODY", "main", "OTC"}, {"CUSTODY", "main", "SHARED"}, {"CLIENT", "wallet_available", "OTC"}, {"BANK", "wallet_available", "OTC"},
-		{"CLIENT", "trade", "WALLET"}, {"CLIENT", "wallet_other", "WALLET"}, {"VENUE", "spot", "WALLET"}, {"BROKER", "desk.margin", "WALLET"},
-		{"MARGIN", "main", "WALLET"}, {"CLIENT", "main", "OTHER"},
+	for _, x := range [][5]string{
+		{"bad", "CUSTODY", "main", "OTC", "ledger_custody_scope"}, {"bad", "CLIENT", "wallet_available", "OTC", "ledger_wallet_subaccounts"},
+		{"bad", "BANK", "wallet_available", "OTC", "ledger_wallet_subaccounts"}, {"wallet:bad", "CLIENT", "trade", "WALLET", "ledger_wallet_clients"},
+		{"wallet:bad", "CLIENT", "wallet_other", "WALLET", "ledger_wallet_clients"}, {"wallet:bad", "VENUE", "spot", "WALLET", "ledger_wallet_categories"},
+		{"wallet:bad", "BROKER", "desk.margin", "WALLET", "ledger_wallet_categories"}, {"wallet:bad", "MARGIN", "main", "WALLET", "ledger_wallet_categories"},
+		{"bad", "CLIENT", "main", "SHARED", "ledger_accounts_scope_check"}, {"bad", "CLIENT", "main", "OTHER", "ledger_accounts_scope_check"},
+		// A key already routed by an institutional policy, and the reverse.
+		{"desk", "TRADING", "wallet", "WALLET", "ledger_wallet_keys"}, {"wallet:trading", "TRADING", "main", "OTC", "ledger_wallet_keys"},
 	} {
-		_, err := d.a.Exec(ctx, "INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES ('issuer','bad',$1,'nobody',$2,'USDT',$3)", x[0], x[1], x[2])
-		code(t, err, "23514")
+		_, err := d.a.Exec(ctx, "INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES ('issuer',$1,$2,'nobody',$3,'SOL',$4)", x[0], x[1], x[2], x[3])
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) || refused.Code != "23514" || refused.ConstraintName != x[4] {
+			t.Fatalf("%v: want 23514, got %v", x, err)
+		}
 	}
 	// Two withdrawals of 60 from 100: the second waits for the first, reads
 	// what it left, and exactly one is paid.
 	for _, rollback := range []bool{true, false} {
 		pay := func(ref string) operation {
-			return post(walletEntry("WALLET_WITHDRAW", ref, "USDT", "60", "w-client", "w-vault"))
+			return post(walletEntry("WALLET_WITHDRAW", ref, "USDT", "60", "wallet:client", "wallet:vault"))
 		}
 		a, b := "a", "b"
 		if rollback {
@@ -346,24 +355,24 @@ func TestWalletPostingGuards(t *testing.T) {
 		if rollback {
 			id := out.check(t, nil, false)
 			apply(ctx, d.a, reverse("issuer", "refund-"+b, id)).check(t, nil, false)
-			walletBalance(t, d, "w-client", "USDT", "-100")
+			walletBalance(t, d, "wallet:client", "USDT", "-100")
 			continue
 		}
 		out.check(t, postgres.ErrOverdraft, false)
-		walletBalance(t, d, "w-client", "USDT", "-40")
-		walletBalance(t, d, "w-vault", "USDT", "40")
+		walletBalance(t, d, "wallet:client", "USDT", "-40")
+		walletBalance(t, d, "wallet:vault", "USDT", "40")
 		expect(t, d.b, "NOT EXISTS (SELECT FROM journals WHERE reference='b') AND (SELECT count(*)=1 FROM journals WHERE reference='a')")
 	}
 	// A reversal is refused while it would overdraw the customer.
 	apply(ctx, d.a, reverse("issuer", "undo", first)).check(t, postgres.ErrOverdraft, false)
-	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "more", "USDT", "60", "w-vault", "w-client"))).check(t, nil, false)
+	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "more", "USDT", "60", "wallet:vault", "wallet:client"))).check(t, nil, false)
 	undo := apply(ctx, d.a, reverse("issuer", "undo", first)).check(t, nil, false)
 	if again := apply(ctx, d.b, reverse("issuer", "undo", first)).check(t, nil, true); again != undo {
 		t.Fatal("reversal replayed as another journal")
 	}
 	apply(ctx, d.b, reverse("issuer", "undo-again", first)).check(t, postgres.ErrConflict, false)
-	walletBalance(t, d, "w-client", "USDT", "0")
-	walletBalance(t, d, "w-vault", "USDT", "0")
+	walletBalance(t, d, "wallet:client", "USDT", "0")
+	walletBalance(t, d, "wallet:vault", "USDT", "0")
 }
 
 // The operator console sends account keys. A wallet key is refused before
@@ -373,18 +382,18 @@ func TestWalletMovementRefused(t *testing.T) {
 	laterMigrations(t, d.database, "00033_ops_payments", walletMigration)
 	openWallet(t, d.database, "USD")
 	ctx := t.Context()
-	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USD", "50", "w-bank", "w-client"))).check(t, nil, false)
+	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USD", "50", "wallet:bank", "wallet:client"))).check(t, nil, false)
 	base := walletFacts(t, d.database)
 	for _, x := range []struct{ kind, key string }{
-		{"RECEIPT", "w-client"}, {"RECEIPT", "w-hold"}, {"DEPOSIT", "w-client"}, {"CAPITAL_IN", "w-equity"}, {"CAPITAL_IN", "w-client"},
+		{"RECEIPT", "wallet:client"}, {"RECEIPT", "wallet:hold"}, {"DEPOSIT", "wallet:client"}, {"CAPITAL_IN", "wallet:equity"}, {"CAPITAL_IN", "wallet:client"},
 	} {
 		for _, own := range []bool{false, true} {
-			name := strings.ToLower(x.kind + x.key)
+			name := strings.ToLower(x.kind + "-" + strings.TrimPrefix(x.key, "wallet:"))
 			c, v := d.inbound(t, x.kind, name, "9")
 			if own { // The other side of the same transfer.
 				name += "-own"
 				c, v = d.inbound(t, x.kind, name, "9")
-				c.Legs[0].LedgerKey, v.Legs[0].Leg.LedgerKey = "w-bank", "w-bank"
+				c.Legs[0].LedgerKey, v.Legs[0].Leg.LedgerKey = "wallet:bank", "wallet:bank"
 			} else {
 				v.Legs[0].Counter = x.key
 			}
@@ -407,12 +416,12 @@ func TestWalletMovementRefused(t *testing.T) {
 			}
 		}
 	}
-	walletBalance(t, d.database, "w-client", "USD", "-50")
+	walletBalance(t, d.database, "wallet:client", "USD", "-50")
 	// The same request through institutional accounts succeeds and replays.
 	c, v := d.inbound(t, "RECEIPT", "valid", "9")
 	apply(ctx, d.a, paymentTrust(v)).check(t, nil, false)
 	// The lock takes institutional rows only, by key and by customer.
-	n, err := dbq.New(d.b).LockMovementAccounts(ctx, dbq.LockMovementAccountsParams{Entity: "issuer", Accounts: []string{d.bank, "w-equity"}, Party: "client", Currency: "USD"})
+	n, err := dbq.New(d.b).LockMovementAccounts(ctx, dbq.LockMovementAccountsParams{Entity: "issuer", Accounts: []string{d.bank, "wallet:equity"}, Party: "client", Currency: "USD"})
 	requireOK(t, err)
 	expect(t, d.a, "(SELECT count(*)=$1 AND count(*)>2 FROM ledger_accounts WHERE business_scope='OTC' AND (account_key=$2 OR category='CLIENT' AND owner_key='client' AND currency='USD'))", n, d.bank)
 	if view := d.preview(t, c, ""); view.NetBefore != "0" || view.NetAfter != "-9" {
@@ -433,13 +442,13 @@ func TestWalletResumeFence(t *testing.T) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('lpmm/resume/issuer',0))"); err != nil {
 			return err
 		}
-		apply(ctx, d.b, post(walletEntry("WALLET_DEPOSIT", "during", "USD", "5", "w-bank", "w-client"))).check(t, nil, false)
+		apply(ctx, d.b, post(walletEntry("WALLET_DEPOSIT", "during", "USD", "5", "wallet:bank", "wallet:client"))).check(t, nil, false)
 		blocked := apply(ctx, d.b, post(walletEntry("OPENING", "during", "USD", "5", "cash", "equity")))
 		code(t, blocked.err, "55P03")
 		return nil
 	}))
 	retire := "UPDATE ledger_accounts SET registry_active=false,registry_revision=registry_revision+1,registry_updated_at=clock_timestamp() WHERE balance=0 AND currency=$2 AND account_key=$1"
-	execute(t, d.a, retire, "w-bank", "EUR")
+	execute(t, d.a, retire, "wallet:bank", "EUR")
 	expect(t, d.b, "(SELECT ops_policy->>'Blocked'='false' FROM risk_books WHERE entity_id='issuer')")
 	execute(t, d.a, retire, "suspense", "EUR")
 	expect(t, d.b, "(SELECT ops_policy->>'Blocked'='true' FROM risk_books WHERE entity_id='issuer')")
@@ -451,7 +460,7 @@ func TestWalletRegistry(t *testing.T) {
 	openWallet(t, d, "USDT")
 	base := walletFacts(t, d)
 	for _, a := range walletAccounts {
-		change := registry.AccountChange{Edit: regClose("stop-" + a.Key), Dimensions: registry.Dimensions{Role: a.Category, Owner: a.Owner, Subaccount: a.Subaccount, Currency: "USDT"}}
+		change := registry.AccountChange{Edit: regClose("stop-" + a.Category + a.Subaccount), Dimensions: registry.Dimensions{Role: a.Category, Owner: a.Owner, Subaccount: a.Subaccount, Currency: "USDT"}}
 		p, err := registry.Prepare("issuer", "session-A", b.key, change)
 		if err != nil { // CUSTODY is not an operator role and wallet_ is reserved.
 			if a.Category != "CUSTODY" && a.Category != "CLIENT" && a.Category != "BANK" {
@@ -469,6 +478,8 @@ func TestWalletRegistry(t *testing.T) {
 	// An institutional account with the same dimensions is a conflict, not a replay.
 	twin := walletAccounts[5]
 	twin.Entity, twin.Currency = "issuer", "USDT"
+	apply(ctx, d.a, openAccount(twin)).check(t, postgres.ErrInvalid, false)
+	twin.Key = "twin"
 	apply(ctx, d.a, openAccount(twin)).check(t, postgres.ErrConflict, false)
 	if walletFacts(t, d) != base {
 		t.Fatal("institutional twin")
@@ -484,11 +495,11 @@ func TestWalletPolicyRefused(t *testing.T) {
 	good := b.storedTradingPolicy(t)
 	base := walletFacts(t, d)
 	for i, change := range []func(*orders.Policy){
-		func(p *orders.Policy) { p.TradingAccount = "w-trading" },
-		func(p *orders.Policy) { p.ClientAccount = "w-client" },
+		func(p *orders.Policy) { p.TradingAccount = "wallet:trading" },
+		func(p *orders.Policy) { p.ClientAccount = "wallet:client" },
 		func(p *orders.Policy) {
 			p.Routes = slices.Clone(p.Routes)
-			p.Routes[0].Inventory = "w-vault"
+			p.Routes[0].Inventory = "wallet:vault"
 		},
 	} {
 		p := good
@@ -505,7 +516,7 @@ func TestWalletPolicyRefused(t *testing.T) {
 	}
 	// The same rows without the trigger: the route is still never read back.
 	raw := good
-	raw.TradingAccount = "w-trading"
+	raw.TradingAccount = "wallet:trading"
 	body, err := json.Marshal(raw)
 	requireOK(t, err)
 	execute(t, d.a, "ALTER TABLE trading_policies DISABLE TRIGGER trading_policy_scope")
@@ -550,6 +561,14 @@ func TestWalletMigration(t *testing.T) {
 	if read(walletCatalog) == objects {
 		t.Fatal("the comparison ignores the migration")
 	}
+	// The real database lets the service role post with the owner's rights. A
+	// downgrade must not take that away.
+	owned := "ALTER FUNCTION check_and_post_journal() SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
+	execute(t, d.a, owned)
+	requireOK(t, d.migrate(ctx, down))
+	expect(t, d.b, "(SELECT prosecdef AND proconfig=ARRAY['search_path=pg_catalog, public, pg_temp'] FROM pg_proc WHERE oid='check_and_post_journal()'::regprocedure)")
+	requireOK(t, d.migrate(ctx, up))
+	execute(t, d.a, "ALTER FUNCTION check_and_post_journal() SECURITY INVOKER RESET search_path")
 	// An institutional ledger may step back and forward without loss.
 	requireOK(t, d.migrate(ctx, down))
 	if ledger() != facts || read(walletCatalog) != objects {
@@ -569,18 +588,18 @@ func TestWalletMigration(t *testing.T) {
 		t.Fatal("the second upgrade differs")
 	}
 	// An account alone, still at zero, already refuses the older schema.
-	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "w-vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main", Currency: "USDT", Scope: postgres.ScopeWallet})).check(t, nil, false)
+	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "wallet:vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main", Currency: "USDT", Scope: postgres.ScopeWallet})).check(t, nil, false)
 	facts = walletFacts(t, d)
 	code(t, d.migrate(ctx, down), "LP007")
 	if walletFacts(t, d) != facts {
 		t.Fatal("a refused downgrade lost data")
 	}
-	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "w-client", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available", Currency: "USDT", Scope: postgres.ScopeWallet})).check(t, nil, false)
-	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USDT", "100", "w-vault", "w-client"))).check(t, nil, false)
+	apply(ctx, d.a, openAccount(postgres.Account{Entity: "issuer", Key: "wallet:client", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available", Currency: "USDT", Scope: postgres.ScopeWallet})).check(t, nil, false)
+	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "in", "USDT", "100", "wallet:vault", "wallet:client"))).check(t, nil, false)
 	facts, objects = walletFacts(t, d), read(walletCatalog)
 	code(t, d.migrate(ctx, down), "LP007")
 	if walletFacts(t, d) != facts || read(walletCatalog) != objects {
 		t.Fatal("a refused downgrade lost data")
 	}
-	walletBalance(t, d, "w-client", "USDT", "-100")
+	walletBalance(t, d, "wallet:client", "USDT", "-100")
 }

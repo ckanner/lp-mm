@@ -54,26 +54,26 @@ func testWalletUpgrade(t *testing.T) {
 				{Account: debit, Currency: "USDT", Side: "D", Amount: amount}, {Account: credit, Currency: "USDT", Side: "C", Amount: amount}}})
 		})
 	}
-	checkLocal(t, open(postgres.Account{Entity: "issuer", Key: "vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main", Currency: "USDT", Scope: postgres.ScopeWallet}))
-	checkLocal(t, open(postgres.Account{Entity: "issuer", Key: "wallet", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available", Currency: "USDT", Scope: postgres.ScopeWallet}))
+	checkLocal(t, open(postgres.Account{Entity: "issuer", Key: "wallet:vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main", Currency: "USDT", Scope: postgres.ScopeWallet}))
+	checkLocal(t, open(postgres.Account{Entity: "issuer", Key: "wallet:client", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available", Currency: "USDT", Scope: postgres.ScopeWallet}))
 	checkLocal(t, post("DEPOSIT", "after", "bank", "client", "0.5"))
-	checkLocal(t, post("WALLET_DEPOSIT", "after", "vault", "wallet", "100"))
-	if err := post("WALLET_WITHDRAW", "after", "wallet", "vault", "100.5"); !errors.Is(err, postgres.ErrOverdraft) {
+	checkLocal(t, post("WALLET_DEPOSIT", "after", "wallet:vault", "wallet:client", "100"))
+	if err := post("WALLET_WITHDRAW", "after", "wallet:client", "wallet:vault", "100.5"); !errors.Is(err, postgres.ErrOverdraft) {
 		t.Fatal("overdraft accepted by the worker", err)
 	}
-	if err := post("WALLET_DEPOSIT", "mixed", "bank", "wallet", "1"); !errors.Is(err, postgres.ErrConflict) {
+	if err := post("WALLET_DEPOSIT", "mixed", "bank", "wallet:client", "1"); !errors.Is(err, postgres.ErrConflict) {
 		t.Fatal("mixed posting accepted by the worker", err)
 	}
 	check(`(SELECT count(*)=3 FROM journals) AND (SELECT count(*)=6 FROM entries)
 		AND (SELECT balance=251 FROM ledger_accounts WHERE account_key='bank') AND (SELECT balance=-251 FROM ledger_accounts WHERE account_key='client')
-		AND (SELECT balance=100 FROM ledger_accounts WHERE account_key='vault') AND (SELECT balance=-100 FROM ledger_accounts WHERE account_key='wallet')`)
+		AND (SELECT balance=100 FROM ledger_accounts WHERE account_key='wallet:vault') AND (SELECT balance=-100 FROM ledger_accounts WHERE account_key='wallet:client')`)
 	for _, change := range []string{"business_scope='OTC'", "balance=0"} {
-		_, err := worker.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='wallet'")
+		_, err := worker.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='wallet:client'")
 		var denied *pgconn.PgError
 		if !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Fatalf("expected permission denial, got %v", err)
 		}
-		_, err = owner.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='wallet'")
+		_, err = owner.Exec(ctx, "UPDATE ledger_accounts SET "+change+" WHERE account_key='wallet:client'")
 		if !errors.As(err, &denied) || denied.Code != "LP003" {
 			t.Fatalf("expected an immutable dimension, got %v", err)
 		}

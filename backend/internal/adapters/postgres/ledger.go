@@ -22,10 +22,16 @@ const (
 	// ScopeWallet marks the custody wallet book. It shares the journal
 	// machinery with the institutional book and never a single posting.
 	ScopeWallet = "WALLET"
+	// Policies name an account key without its currency, so a key belongs to
+	// one book. The prefix decides which, here and in the database.
+	walletKey = "wallet:"
 )
 
 func (a Account) scoped() bool {
 	reserved := strings.HasPrefix(a.Subaccount, "wallet_")
+	if strings.HasPrefix(a.Key, walletKey) != (a.Scope == ScopeWallet) {
+		return false
+	}
 	switch a.Scope {
 	case "", scopeOTC:
 		return a.Category != "CUSTODY" && !reserved
