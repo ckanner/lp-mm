@@ -5,7 +5,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { caseIds, caseReferences, document, parseOctoport, references, taskIds, validate } from "../scripts/octoport.mjs";
 
-const source = readFileSync(document, "utf8");
+// Probes mutate a frozen snapshot, so re-estimating the live plan cannot break them.
+const source = readFileSync(new URL("fixtures/octoport-plan.md", import.meta.url), "utf8");
+const live = readFileSync(document, "utf8");
 const run = (text) => validate(parseOctoport(text));
 
 // Every mutation must really change the document, otherwise the probe proves nothing.
@@ -25,7 +27,7 @@ const inRow = (id, from, to) => {
 };
 
 test("The published Octoport plan has 28 slices, 22 OW groups and reconciled totals", () => {
-  const plan = run(source);
+  const plan = run(live);
   assert.deepEqual(plan.tasks.map((t) => t.id).sort(), [...taskIds].sort());
   assert.equal(taskIds.length, 28);
   assert.deepEqual(plan.acceptance.map((c) => c.id), caseIds);
@@ -97,4 +99,55 @@ test("OW groups stay complete, unique and owned by existing slices", () => {
   rejects(/OW without owner or description OW01/, inRow("OW01", "`OC04`、`OC17`", "—"));
   rejects(/Unknown OW OW23 in OC04/, inRow("OC04", "`OW02`", "`OW23`"));
   rejects(/Invalid OW reference/, inRow("OC17", "`OW01`～`OW05`", "`OW05`～`OW01`"));
+});
+
+test("Every ownership in §5 is referenced by that slice, while extra references are allowed", () => {
+  // OC22 references OW20 without owning it.
+  assert.ok(run(source).tasks.find((t) => t.id === "OC22").cases.includes("OW20"));
+  rejects(/OW owner OC18 does not reference OW01/, inRow("OW01", "`OC17`", "`OC18`"));
+  rejects(/OW owner OC21 does not reference OW15/, inRow("OC21", "`OW15`、", ""));
+  rejects(/OW owner OC15\.1 does not reference OW21/, inRow("OC15.1", "、`OW21`", ""));
+  rejects(/OW owner OC24 does not reference OW22/, inRow("OC24", "`OW22`；", ""));
+  rejects(/Duplicate OW owner OW01/, inRow("OW01", "`OC17`", "`OC04`"));
+});
+
+test("Indented, emphasised or detached rows cannot hide outside the parsed tables", () => {
+  for (const extra of [
+    "  " + row("OC19"), "\n" + row("OC19"), "\n| **`OC25`** | x |", "\n |  OC25 | x |",
+  ]) {
+    rejects(/Task row outside the parsed tables/, [row("OC19"), row("OC19") + "\n" + extra]);
+  }
+  for (const extra of ["  " + row("OW22"), "\n" + row("OW22"), "\n**x**\n\n| **OW23** | x |"]) {
+    rejects(/OW row outside the parsed table/, [row("OW22"), row("OW22") + "\n" + extra]);
+  }
+});
+
+test("Each remaining structural guard rejects its own mutation", () => {
+  const node = '        OC07["OC07 Ops KYC初审页"]\n';
+  rejects(/Mermaid milestone differs for OC07/, [node, ""], ['        OC01["OC01', node + '        OC01["OC01']);
+  rejects(/Mermaid nodes differ/, [node, node + '        OC099["OC99 x"]\n']);
+  rejects(/Invalid mermaid node/, [node, node + node]);
+  rejects(/Summary M5 scope/, ["+ `OC24`", "+ `OC22`"]);
+  rejects(/Summary M0～M4 scope/, ["`OC01`～`OC22`（24", "`OC01`～`OC21`（24"]);
+  rejects(/Summary M0～M4 count/, ["（24 个切片）", "（23 个切片）"]);
+  rejects(/Summary rows/, ["| **M5 真实厂商与放行** |", "| **M5 放行** |"]);
+  rejects(/Milestone table rows/, ["| **M5** |", "| **M6** |"]);
+  rejects(/Milestone headings/, ["\n## 4.", "\n### 3.7 M5 · 空节（`1～1` 人日）\n\n| 编号 | 任务名 | 主责 · 人日 | 前置 | 交付内容 | 验收与必备反例 |\n|---|---|---|---|---|---|\n\n## 4."]);
+  rejects(/Invalid milestone heading/, ["### 3.6 M5 ·", "### 3.6 末 ·"]);
+  rejects(/Unexpected columns/, ["| 编号 | 归属任务 |", "| 编号 | 任务 |"]);
+  rejects(/Expected 6 fields/, inRow("OC04", "| `OC04` |", "| `OC04` | x |"));
+  rejects(/Missing task field OC04/, inRow("OC04", "钱包独立认证、资金密码、TOTP 与冷静期", ""));
+  rejects(/Invalid owner OC04/, inRow("OC04", "A · ", "A+A · "));
+  rejects(/Invalid person-day range/, inRow("OC04", "4～5", "0～5"));
+  rejects(/OW without owner or description OW01/,
+    [row("OW01"), "| `OW01` | `OC04`、`OC17` | |"]);
+  rejects(/Missing section ### 1\.2/, ["\n## 2.", "\n## II."]);
+  rejects(/Missing table 维度/, ["| 维度 |", "| 范围 |"]);
+  rejects(/Invalid person-day range/, inRow("OC04", "4～5", "4-5"));
+  rejects(/Missing mermaid graph/, ["```mermaid", "```text"]);
+  assert.throws(() => references("OC22～OC01"), /Invalid task range/);
+  assert.throws(() => references("P6～P4"), /Invalid range/);
+  assert.throws(() => references("P1～D2"), /Invalid range/);
+  assert.throws(() => references("OC01、～OC03"), /Invalid reference/);
+  assert.throws(() => caseReferences("OW001"), /Invalid OW reference/);
 });

@@ -8,7 +8,9 @@ import posixpath
 import re
 import subprocess
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -26,6 +28,10 @@ ROLES = {
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+class Formula(str):
+    """Stored formula text. It is never a name, a date or a piece of evidence."""
 
 
 def dependency_check(ref):
@@ -55,7 +61,7 @@ def read_book(path):
                 formula = cell.find(NS + "f")
                 check(kind != "e", f"{part} {ref} 存在计算错误")
                 if formula is not None:
-                    value = (formula.text or "").replace("$", "").replace("'", "")
+                    value = Formula((formula.text or "").replace("$", "").replace("'", ""))
                 elif kind == "s":
                     value = shared[int(value)]
                 elif kind == "inlineStr":
@@ -165,9 +171,8 @@ def verify_operations(book, tasks, parents):
         check(all(part in formula for part in required), code + " 后台复核人或凭据校验缺失")
         if ops.get("E"+row) == state:
             author, reviewer, date = (ops.get(c+row) for c in "MOP")
-            check(identity(author) and identity(reviewer) and identity(author) != identity(reviewer)
-                  and isinstance(date, float) and date > 0 and identity(ops.get("N"+row)),
-                  code + " 缺独立验收记录")
+            check(independent(reviewer, author) and isinstance(date, float) and date > 0
+                  and filled(ops.get("N"+row)), code + " 缺独立验收记录")
         return formula
 
     for n, (code, host, proof) in enumerate(cases, 33):
@@ -196,8 +201,43 @@ def verify_operations(book, tasks, parents):
             check(all(ops["E"+r] == "已复核" for r in expected), parent + " 后台子项未核齐")
 
 
+PLACEHOLDERS = {"待定", "未定", "待补", "待填", "暂无", "无", "tbd", "todo", "na", "n/a", "none", "null"}
+FIRST_SIGNOFF = date(2026, 12, 1)
+EXCEL_EPOCH = date(1899, 12, 30)
+
+
+def normalized(value):
+    if not isinstance(value, str) or isinstance(value, Formula):
+        return ""
+    return " ".join(unicodedata.normalize("NFKC", value).split()).casefold()
+
+
+def filled(value):
+    """Real text: not a formula, a placeholder or bare punctuation such as a dash."""
+    text = normalized(value)
+    return text not in PLACEHOLDERS and any(char.isalnum() for char in text)
+
+
 def identity(name):
-    return " ".join(name.split()).casefold() if isinstance(name, str) else ""
+    """The individual name parts of a signature cell; empty when any part is a placeholder."""
+    text = re.sub(r"\bn ?/ ?a\b", "na", normalized(name))
+    parts = [part for part in re.split(r"[\s、,+/&;]+", text) if part]
+    return frozenset(parts) if parts and all(map(filled, parts)) else frozenset()
+
+
+def independent(reviewer, author):
+    first, second = identity(reviewer), identity(author)
+    return bool(first and second and not first & second)
+
+
+def today_serial():
+    # UTC+9 so that a sign-off dated today in Seoul or China is not treated as a future date.
+    return (datetime.now(timezone(timedelta(hours=9))).date() - EXCEL_EPOCH).days
+
+
+def signoff_date(value):
+    """An Excel date serial from 2026-12-01 up to the end of today; a time of day is allowed."""
+    return isinstance(value, float) and (FIRST_SIGNOFF - EXCEL_EPOCH).days <= value < today_serial() + 1
 
 
 def octoport_plan():
@@ -212,7 +252,7 @@ def octoport_progress():
     source = (ROOT / "MASTER.md").read_text(encoding="utf-8")
     parts = source.split("### 7.1 Octoport 融合切片进度")
     check(len(parts) == 2, "MASTER 缺少唯一的 OC 进度表")
-    lines = [line for line in re.split(r"\n##+ ", parts[1])[0].splitlines() if line.startswith("|")]
+    lines = [line for line in re.split(r"\n#{1,3} ", parts[1])[0].splitlines() if line.startswith("|")]
     table = [[cell.strip() for cell in line.split("|")[1:-1]] for line in lines]
     header = ["编号", "里程碑", "本地开发", "独立评审", "合并", "首尔部署", "实施状态", "实施人", "证据索引", "说明"]
     check(table and table[0] == header, "OC 进度表表头不一致")
@@ -220,17 +260,21 @@ def octoport_progress():
     for fields in table[2:]:
         check(len(fields) == len(header) and all(fields) and fields[0] not in rows, "OC 进度记录不完整或重复")
         rows[fields[0]] = dict(zip(header, fields))
+    # Indented, emphasised or detached rows must not slip past the table parser.
+    listed = [line for line in source.splitlines() if re.match(r"\s*\|[\s*`_~]*OC\d", line)]
+    check(len(listed) == len(rows), "OC 进度表之外或格式异常的 OC 行")
     return rows
 
 
 def verify_octoport(book, parents):
     check("Octoport融合" in book, "执行表缺少 Octoport融合 工作表")
     sheet, main = book["Octoport融合"], book["研发任务"]
+    check(not any(isinstance(value, Formula) for value in sheet.values()), "Octoport融合 页不接受公式单元格")
     plan, progress = octoport_plan(), octoport_progress()
 
     def index(prefix, items):
         found = [(value, ref[1:]) for ref, value in sheet.items()
-                 if re.fullmatch(r"B\d+", ref) and re.match(prefix + r"\d", str(value))]
+                 if re.fullmatch(r"B\d+", ref) and re.match(prefix + r"\d", str(value).strip())]
         rows = dict(found)
         check(len(found) == len(rows) == len(items) and set(rows) == {item["id"] for item in items},
               prefix + " 编号缺失、多余或重复")
@@ -241,6 +285,8 @@ def verify_octoport(book, parents):
     check([sheet.get(c + "36") for c in "BCDIJLM"] ==
           ["编号", "归属任务", "验收说明", "结论", "凭据", "复核人", "日期"], "OW 工作表列错位")
     slices = index("OC", plan["tasks"])
+    cases = index("OW", plan["acceptance"])
+    results = {key: sheet.get("I" + row) for key, row in cases.items()}
     check(set(progress) == set(slices), "MASTER OC 进度表编号缺失或多余")
     choices = {
         "本地开发": ("未开始", "开发中", "已完成"), "独立评审": ("未开始", "评审中", "已通过"),
@@ -263,10 +309,19 @@ def verify_octoport(book, parents):
         check([sheet.get(c + row) for c in "IJK"] == [state, owner, evidence],
               key + " 状态、实施人或证据索引与 MASTER 不符")
         implementers[key] = identity(owner)
+        signer, signed_on = sheet.get("L" + row), sheet.get("M" + row)
         if state == "待实施":
-            check(record["本地开发"] == record["独立评审"] == "未开始", key + " 已有进度却仍记待实施")
+            check([record[c] for c in ("本地开发", "独立评审", "合并", "首尔部署")] ==
+                  ["未开始", "未开始", "未合并", "未部署"], key + " 已有进度却仍记待实施")
+            check(signer == "" and signed_on == "", key + " 待实施不得填验收人或日期")
         else:
-            check(identity(owner) and identity(evidence), key + " 缺实施人或证据索引")
+            check(identity(owner) and filled(evidence), key + " 缺实施人或证据索引")
+        if record["独立评审"] == "已通过":
+            check(record["本地开发"] == "已完成", key + " 评审通过但本地开发未完成")
+        if record["合并"] == "已合并":
+            check(record["独立评审"] == "已通过", key + " 未通过评审不得记已合并")
+        if record["首尔部署"] == "已部署":
+            check(record["合并"] == "已合并", key + " 未合并不得记已部署")
         if state in ("待评审", "待验收", "已验收"):
             check(record["本地开发"] == "已完成", key + " 本地开发未完成")
         if state in ("待验收", "已验收"):
@@ -278,23 +333,32 @@ def verify_octoport(book, parents):
                 check(parent in parents, f"{key} 的外部条件 {parent} 尚无可核验的签收登记")
                 check(main.get("I" + parents[parent]) == "已验收", f"{key} 的前置 {parent} 未验收")
         if state == "已验收":
-            signer, date = sheet.get("L" + row), sheet.get("M" + row)
-            check(identity(signer) and identity(signer) != identity(owner) and isinstance(date, float) and date > 0,
-                  key + " 缺独立验收人与日期")
+            check(record["合并"] == "已合并", key + " 尚未合并不得验收")
+            check(independent(signer, owner) and signoff_date(signed_on), key + " 缺独立验收人与日期")
+            for item in plan["acceptance"]:
+                if key in item["owners"]:
+                    check(results[item["id"]] not in ("失败", "受阻"), f"{key} 归属的 {item['id']} 失败或受阻")
+            if key in ("OC21", "OC22"):
+                check(all(result == "通过" for result in results.values()), key + " 验收前 22 组 OW 须全部通过")
 
-    cases = index("OW", plan["acceptance"])
+    milestones = {task["id"]: task["milestone"] for task in plan["tasks"]}
     for item in plan["acceptance"]:
         key = item["id"]
         row = cases[key]
         check([sheet.get("C" + row), sheet.get("D" + row)] == ["、".join(item["owners"]), item["description"]],
               key + " 归属任务或验收说明与融合任务拆解不一致")
-        result = sheet.get("I" + row)
+        result = results[key]
         check(result in ("待验收", "通过", "受阻", "失败"), key + " 结论取值无效")
         if result == "通过":
-            reviewer, date = identity(sheet.get("L" + row)), sheet.get("M" + row)
-            authors = {implementers[owner] for owner in item["owners"]}
-            check(identity(sheet.get("J" + row)) and reviewer and "" not in authors and reviewer not in authors
-                  and isinstance(date, float) and date > 0, key + " 缺凭据、独立复核人或日期")
+            # M5 owners (OC24 on OW22) follow later and do not hold back the M0～M4 conclusion.
+            local = [owner for owner in item["owners"] if milestones[owner] != "M5"]
+            for owner in local:
+                check([progress[owner][c] for c in ("本地开发", "独立评审")] == ["已完成", "已通过"],
+                      f"{key} 通过前 {owner} 须完成本地开发和独立评审")
+            reviewer = identity(sheet.get("L" + row))
+            authors = frozenset().union(*(implementers[owner] for owner in item["owners"]))
+            check(filled(sheet.get("J" + row)) and reviewer and not reviewer & authors
+                  and signoff_date(sheet.get("M" + row)), key + " 缺凭据、独立复核人或日期")
 
 
 def verify_progress(rows, keys, tasks, batch):
@@ -320,7 +384,7 @@ def verify_progress(rows, keys, tasks, batch):
                 check(rows["I" + keys[parent]] == "已验收", f"{key} 的前置 {parent} 未验收")
         if state == "已验收":
             signer, date = rows.get("L" + row), rows.get("M" + row)
-            check(identity(signer) and identity(signer) != identity(owner) and isinstance(date, float) and date > 0,
+            check(independent(signer, rows.get("J" + row)) and isinstance(date, float) and date > 0,
                   key + " 缺独立验收人与日期")
     for key in keys.keys() - found:
         check(rows.get("I" + keys[key]) == "待实施", key + " 实际进度未登记到 MASTER")

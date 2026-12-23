@@ -131,8 +131,6 @@ export function parseOctoport(text) {
     const [, milestone, days] = heading;
     headings.push({ id: milestone, days: range(days) });
     const rows = table(part, ["编号", "任务名", "主责 · 人日", "前置", "交付内容", "验收与必备反例"]);
-    const listed = part.split("\n").filter((line) => /^\|\s*`?OC/.test(line));
-    assert.equal(listed.length, rows.length, "Task row outside the table of " + milestone);
     for (const [id, name, owner, required, deliverable, evidence] of rows) {
       const key = plain(id);
       const match = plain(owner).match(/^([ABF](?:\+[ABF])*) · (.+)$/);
@@ -155,6 +153,10 @@ export function parseOctoport(text) {
     }));
   const acceptance = table(text.slice(text.indexOf("\n## 5.")), ["编号", "归属任务", "核心验收路径与必补高危反例"])
     .map(([id, owners, description]) => ({ id: plain(id), owners: references(owners), description: plain(description) }));
+  // Indented, emphasised or detached rows end a Markdown table early or escape it; count them all.
+  const listed = (part) => part.split("\n").filter((line) => /^\s*\|[\s*`_~]*O[CW]\d/.test(line)).length;
+  assert.equal(listed(work), tasks.length, "Task row outside the parsed tables");
+  assert.equal(listed(text.slice(text.indexOf("\n## 5."))), acceptance.length, "OW row outside the parsed table");
   return { preamble: plain(preamble), milestones, mermaid: parseMermaid(graphText), headings, tasks, summary, acceptance };
 }
 
@@ -261,6 +263,12 @@ export function validate(plan) {
   }
   for (const task of tasks) {
     for (const id of task.cases) assert.ok(caseIds.includes(id), "Unknown OW " + id + " in " + task.id);
+  }
+  // §5 decides ownership; extra references in §3 only mean related acceptance.
+  for (const item of acceptance) {
+    for (const id of item.owners) {
+      assert.ok(nodes.get(id).cases.includes(item.id), "OW owner " + id + " does not reference " + item.id);
+    }
   }
   return plan;
 }

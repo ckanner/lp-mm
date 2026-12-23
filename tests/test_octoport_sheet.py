@@ -1,0 +1,108 @@
+"""The sync tool is exercised on temporary copies; the committed workbook is never written."""
+import contextlib
+import io
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import check_tracker as tracker
+
+sys.path.insert(0, str(tracker.ROOT.parent / "scripts"))
+import octoport_sheet as tool  # noqa: E402
+
+PART = "xl/worksheets/sheet8.xml"
+
+
+def parts(path):
+    with ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+class OctoportSheetTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        original, = tracker.ROOT.glob("outputs/*/LP-MM-研发与验收.xlsx")
+        self.path = Path(folder.name) / "copy.xlsx"
+        shutil.copy(original, self.path)
+        live = tracker.octoport_progress()
+        self.blank = {key: dict(row, 实施状态="待实施", 实施人="—", 证据索引="—") for key, row in live.items()}
+        self.run_tool(self.blank, "--update")
+        # Live signatures and conclusions must not leak into the probes either.
+        rows = {value: ref[1:] for ref, value in tracker.read_book(self.path)[tool.SHEET].items()
+                if ref.startswith("B")}
+        tool.write_changes(self.path, [
+            (column + row, "", "待验收" if key.startswith("OW") and column == "I" else "")
+            for key, row in rows.items() if re.match(r"O[CW]\d", key)
+            for column in ("IJLM" if key.startswith("OW") else "LM")])
+
+    def run_tool(self, progress, *options):
+        output = io.StringIO()
+        with patch.object(tracker, "octoport_progress", return_value=progress), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = tool.main([str(self.path), *options])
+        return code, output.getvalue()
+
+    def cell(self, column, key):
+        sheet = tracker.read_book(self.path)[tool.SHEET]
+        row, = [ref[1:] for ref, value in sheet.items() if ref.startswith("B") and value == key]
+        return sheet[column + row]
+
+    def advanced(self, **values):
+        return {**self.blank, "OC02.1": dict(self.blank["OC02.1"], **values)}
+
+    def test_check_reports_drift_without_writing(self):
+        before = self.path.read_bytes()
+        self.assertEqual(self.run_tool(self.blank)[0], 0)
+        code, text = self.run_tool(self.advanced(实施状态="开发中", 实施人="甲", 证据索引="PR"))
+        self.assertEqual(code, 1)
+        self.assertIn("甲", text)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_update_changes_only_the_three_cells_and_keeps_other_parts(self):
+        before, book = parts(self.path), tracker.read_book(self.path)
+        progress = self.advanced(实施状态="开发中", 实施人="A & <B>", 证据索引="docs/x.md \\1")
+        self.assertEqual(self.run_tool(progress, "--update")[0], 0)
+        after, updated = parts(self.path), tracker.read_book(self.path)
+        self.assertEqual(list(after), list(before))
+        self.assertEqual([name for name in before if before[name] != after[name]], [PART])
+        changed = {ref for ref, value in updated[tool.SHEET].items() if book[tool.SHEET].get(ref) != value}
+        self.assertEqual(changed, {"I7", "J7", "K7"})
+        self.assertEqual([self.cell(c, "OC02.1") for c in "IJK"], ["开发中", "A & <B>", "docs/x.md \\1"])
+        self.assertEqual(self.run_tool(progress)[0], 0)
+        self.assertEqual(self.run_tool(self.blank, "--update")[0], 0)
+        self.assertEqual(parts(self.path), before)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_signoff_cells_are_never_written(self):
+        # Fill signer, date and conclusion cells by hand, then let the tool sync everything else.
+        tool.write_changes(self.path, [("L6", "", "人工"), ("I37", "", "通过"), ("L37", "", "人工")])
+        self.assertEqual(self.run_tool(self.advanced(实施状态="已验收", 实施人="甲", 证据索引="PR"), "--update")[0], 0)
+        sheet = tracker.read_book(self.path)[tool.SHEET]
+        self.assertEqual([sheet[ref] for ref in ("L6", "I37", "L37", "L7", "M7")], ["人工", "通过", "人工", "", ""])
+
+    def test_formula_or_mismatched_rows_are_not_accepted_silently(self):
+        progress = dict(self.blank)
+        del progress["OC24"]
+        code, text = self.run_tool(progress, "--update")
+        self.assertEqual(code, 2)
+        self.assertIn("编号不一致", text)
+        with ZipFile(self.path) as archive:
+            xml = archive.read(PART).decode("utf-8")
+        with patch.object(tracker, "read_book", return_value={}), self.assertRaisesRegex(ValueError, "缺少 Octoport融合"):
+            tool.drift(self.path, self.blank)
+        with self.assertRaisesRegex(ValueError, "唯一的单元格"):
+            tool.replace_cell(xml, "Z99", "x")
+        stored = tracker.read_book(self.path)
+        stored[tool.SHEET]["J7"] = tracker.Formula("")
+        with patch.object(tracker, "read_book", return_value=stored):
+            self.assertEqual([ref for ref, _, _ in tool.drift(self.path, self.blank)], ["J7"])
+
+
+if __name__ == "__main__":
+    unittest.main()
