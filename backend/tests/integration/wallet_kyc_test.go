@@ -85,11 +85,11 @@ func TestWalletKYCTables(t *testing.T) {
 		{"approval skips the vendor", "LP013 cannot move", "UPDATE kyc_applications SET status='ACTIVE' WHERE application_id='app1'"},
 		{"late answer to an old version", "LP013 cannot move from REJECTED_INTERNAL", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o1',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','b1'); UPDATE kyc_applications SET status='APPROVED_INTERNAL' WHERE application_id='app2' AND version=1"},
 		{"submission starts approved", "LP013 cannot start", strings.Replace(kycSubmit, "attachment_count)", "attachment_count,status)", 1) + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1,'APPROVED_INTERNAL')"},
-		{"submission without its documents", "LP003 incomplete", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,2);" + kycBind + "'app1',2,'u1','a1')"},
-		{"submission without any document", "LP003 incomplete", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1)"},
-		{"submission without its owners", "LP003 incomplete", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycBind + "'app2',2,'u2','b1')"},
-		{"document added after submission", "LP003 already closed", kycAttachment + "'a9','u1','passport',NULL,'image/png',1,#a9#,'kyc/a9',1);" + kycClean + "'a9';" + kycBind + "'app1',1,'u1','a9')"},
-		{"owner added after submission", "LP003 already closed", kycOwner + "'app2',1,'o2',~o2~,1,false,30,false)"},
+		{"submission without its documents", "LP016 incomplete", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,2);" + kycBind + "'app1',2,'u1','a1')"},
+		{"submission without any document", "LP016 incomplete", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1)"},
+		{"submission without its owners", "LP016 incomplete", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycBind + "'app2',2,'u2','b1')"},
+		{"document added after submission", "LP016 already closed", kycAttachment + "'a9','u1','passport',NULL,'image/png',1,#a9#,'kyc/a9',1);" + kycClean + "'a9';" + kycBind + "'app1',1,'u1','a9')"},
+		{"owner added after submission", "LP016 already closed", kycOwner + "'app2',1,'o2',~o2~,1,false,30,false)"},
 		{"document of another user", "23503 kyc_binding_attachment", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o1',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','a1')"},
 		{"document into another user's version", "23503 kyc_binding_application", kycBind + "'app1',1,'u2','b1')"},
 		{"document not scanned", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','raw1')"},
@@ -131,7 +131,7 @@ func TestWalletKYCTables(t *testing.T) {
 		{"step claimed without a lease", "23514 wallet_step_lease", "UPDATE wallet_provisioning_steps SET status='FAILED' WHERE step='ADDRESS:ERC20'"},
 		{"step without an address chain", "23514 wallet_provisioning_steps_step_check", kycStep + "'app1',1,'ADDRESS:BTC','q9')"},
 	})
-	d.malformed(t, "draft_revision lease_owner size_bytes attachment_count", tables...)
+	d.malformed(t, "draft_revision", tables...)
 	d.keeps(t, "00039_wallet_kyc", tables...)
 
 	// The permitted path, up to a second version and a retried step.

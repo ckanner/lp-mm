@@ -195,7 +195,7 @@ BEGIN
           AND a.attachment_count = (SELECT count(*) FROM kyc_application_attachments b
               WHERE b.entity_id = a.entity_id AND b.application_id = a.application_id AND b.version = a.version)
     ) THEN
-        RAISE EXCEPTION 'the submitted version is incomplete or already closed' USING ERRCODE = 'LP003';
+        RAISE EXCEPTION 'the submitted version is incomplete or already closed' USING ERRCODE = 'LP016';
     END IF;
     RETURN NULL;
 END;

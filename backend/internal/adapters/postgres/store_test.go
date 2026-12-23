@@ -106,6 +106,7 @@ func TestWithinFacts(t *testing.T) {
 		{"inconclusive", nil, nil, &pgconn.PgError{Code: "40003"}, nil, ErrCommitUnknown, [3]int{1, 1, 1}},
 		{"rejected commit", nil, nil, pgx.ErrTxCommitRollback, nil, pgx.ErrTxCommitRollback, [3]int{1, 1, 1}},
 		{"unbalanced", nil, nil, &pgconn.PgError{Code: "LP002"}, nil, ErrUnbalanced, [3]int{1, 1, 1}},
+		{"order without its event", nil, nil, &pgconn.PgError{Code: "LP016"}, nil, ErrUnbalanced, [3]int{1, 1, 1}},
 		{"invalid reversal", nil, nil, &pgconn.PgError{Code: "LP005"}, nil, ErrConflict, [3]int{1, 1, 1}},
 		{"wallet overdraft", nil, nil, &pgconn.PgError{Code: "LP011"}, nil, ErrOverdraft, [3]int{1, 1, 1}},
 		{"mixed books", nil, nil, &pgconn.PgError{Code: "LP012"}, nil, ErrConflict, [3]int{1, 1, 1}},

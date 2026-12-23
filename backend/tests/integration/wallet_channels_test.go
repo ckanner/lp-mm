@@ -96,7 +96,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"conflict of nothing", "23503", webhookConflict + "'e9',#e9#,~e9~,1)"},
 		{"conflict erased", "LP003", "DELETE FROM channel_webhook_conflicts"},
 	})
-	d.malformed(t, "network", tables...)
+	d.malformed(t, "", tables...)
 	d.keeps(t, "00040_wallet_channels", tables...)
 	d.run(t, "UPDATE channel_webhook_events SET state='PROCESSED',attempts=2,disposition='APPLIED',processed_at=now() WHERE delivery_event_id='e1'",
 		"UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b3'")

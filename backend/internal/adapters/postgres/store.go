@@ -129,7 +129,8 @@ func classify(err error) error {
 		switch pgErr.Code {
 		case "LP001":
 			return errors.Join(ErrCapacity, err)
-		case "LP002":
+		// LP016 is an order that disagrees with its own events or actions.
+		case "LP002", "LP016":
 			return errors.Join(ErrUnbalanced, err)
 		case "LP011":
 			return errors.Join(ErrOverdraft, err)

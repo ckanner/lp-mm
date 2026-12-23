@@ -118,9 +118,24 @@ func (d *walletTables) malformed(t *testing.T, free string, tables ...string) {
 	requireOK(t, err)
 	columns, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (out [3]string, err error) { return out, r.Scan(&out[0], &out[1], &out[2]) })
 	requireOK(t, err)
+	d.clocks(t, func(table, column string) {
+		if slices.Contains(tables, table) {
+			expect(t, d.b, "(SELECT bool_and("+column+">now()-interval '10 minutes') FROM "+table+")")
+		}
+	})
 	exempt := strings.Fields(free)
+	// Rules over several columns could refuse the value first and hide a missing
+	// one. They are named after the record, not the table.
+	drops := map[string]string{}
+	for _, table := range tables {
+		var drop string
+		requireOK(t, d.a.QueryRow(t.Context(), `SELECT coalesce(string_agg(format('ALTER TABLE %I DROP CONSTRAINT %I;',c.relname,k.conname),''),'')
+ FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid WHERE c.oid=$1::regclass AND k.contype='c' AND k.conname::text NOT LIKE c.relname::text||'%'`, table).Scan(&drop))
+		drops[table] = drop
+	}
 	for _, c := range columns {
 		table, column := c[0], c[1]
+		drop := drops[table]
 		if slices.Contains(exempt, column) || slices.Contains(exempt, table+"."+column) {
 			continue
 		}
@@ -129,7 +144,7 @@ func (d *walletTables) malformed(t *testing.T, free string, tables ...string) {
 			bad = "-1"
 		}
 		err := pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(t.Context(), "SET LOCAL session_replication_role=replica; UPDATE "+table+" SET "+column+"="+bad+" WHERE ctid=(SELECT ctid FROM "+table+" ORDER BY "+column+" IS NULL,ctid LIMIT 1)")
+			tag, err := tx.Exec(t.Context(), "SET LOCAL session_replication_role=replica;"+drop+"UPDATE "+table+" SET "+column+"="+bad+" WHERE ctid=(SELECT ctid FROM "+table+" ORDER BY "+column+" IS NULL,ctid LIMIT 1)")
 			if err == nil && tag.RowsAffected() != 1 {
 				err = errors.New("no row to test")
 			}
@@ -209,6 +224,28 @@ func (d *walletTables) reversible(t *testing.T, name string) {
 	requireOK(t, d.migrate(t.Context(), up))
 	if read() != after {
 		t.Fatal("the second upgrade differs")
+	}
+	// From here every row that names no time claims to be old.
+	d.clocks(t, func(table, column string) {
+		_, err := d.a.Exec(t.Context(), "ALTER TABLE "+table+" ALTER "+column+" SET DEFAULT '2001-01-01'")
+		requireOK(t, err)
+	})
+}
+
+// Every column of the wallet tables that the database fills with its own time.
+// Only a mail may be scheduled by its sender.
+func (d *walletTables) clocks(t *testing.T, visit func(table, column string)) {
+	t.Helper()
+	rows, err := d.a.Query(t.Context(), `SELECT table_name,column_name FROM information_schema.columns
+ WHERE table_schema=current_schema() AND table_name ~ '^(wallet|kyc|channel|withdraw)_' AND data_type='timestamp with time zone' AND column_default ~ 'clock_timestamp|2001' AND column_name<>'due_at'`)
+	requireOK(t, err)
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (x [2]string, err error) { return x, row.Scan(&x[0], &x[1]) })
+	requireOK(t, err)
+	if len(found) == 0 {
+		t.Fatal("no clock to test")
+	}
+	for _, x := range found {
+		visit(x[0], x[1])
 	}
 }
 
@@ -402,6 +439,7 @@ func TestWalletAuthTables(t *testing.T) {
 		{"recovery moved to another user", "LP003", "UPDATE wallet_recoveries SET uid='u2'"},
 		{"recovery starts approved", "LP013 cannot start", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,fund_revision,identity_revision,status,reviewed_by,reviewed_at,decided_by,decided_at) VALUES('issuer','r9','u1','LOST_FUND_PASSWORD',2,2,'APPROVED','first',now(),'second',now())"},
 		{"recovery reopened", "LP013 cannot move", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; UPDATE wallet_recoveries SET status='PENDING_REVIEW'"},
+		{"recovery decided by someone else", "LP013 was already decided", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; UPDATE wallet_recoveries SET decided_by='other'"},
 		{"recovery after a new password", "LP013 identity has changed", "UPDATE wallet_users SET identity_revision=3 WHERE uid='u1'; UPDATE wallet_recoveries SET status='APPROVED',decided_by='second',decided_at=now()"},
 		{"recovery for an old identity", "LP013 identity has changed", recovery + "'u2','LOST_TOTP','a1',NULL,9)"},
 		{"recovery of nobody", "23503 wallet_recoveries_entity_id_uid_fkey", recovery + "'u9','LOST_TOTP','a1',NULL,1)"},
@@ -422,7 +460,7 @@ func TestWalletAuthTables(t *testing.T) {
 		{"mail claimed without a lease", "23514 wallet_mail_lease", "UPDATE wallet_mail_outbox SET status='FAILED' WHERE mail_id='m1'"},
 		{"mail sent again", "LP013 cannot move", "UPDATE wallet_mail_outbox SET status='PENDING' WHERE mail_id='m3'"},
 	})
-	d.malformed(t, "identity_revision login_revision fund_revision attachment_id lease_owner attempts max_attempts", d.names[len(d.names)-12:]...)
+	d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-12:]...)
 	d.keeps(t, "00038_wallet_auth", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
 		"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 
