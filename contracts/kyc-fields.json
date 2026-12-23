@@ -2,7 +2,7 @@
   "version": 2,
   "notes": {
     "conditionalFields": "带条件的字段与附件：条件不满足时必须缺省，提交了即拒绝，不按选填处理",
-    "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段"
+    "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段。ownership 为 true 时 percent 不低于 ownershipThreshold 且不超过 100，为 false 时缺省；间接持股可重复计算，不限制各人合计"
   },
   "ownershipThreshold": "25.00",
   "restrictedCountries": [
@@ -698,6 +698,23 @@
             "field": "principal",
             "in": [
               "true"
+            ]
+          }
+        },
+        {
+          "id": "ownershipPercent",
+          "each": {
+            "any": [
+              {
+                "field": "ownership",
+                "in": [
+                  "false"
+                ]
+              },
+              {
+                "field": "percent",
+                "atLeast": "ownershipThreshold"
+              }
             ]
           }
         },

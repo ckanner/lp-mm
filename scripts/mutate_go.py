@@ -596,8 +596,12 @@ def wallet_codec():
     # One witness per operator of the shared rule table and per new boundary.
     for old, new, case in (
         ("return known && value == status", "return known || value == status", "R1_提现展示与明细不一致"),
-        ("number.Cmp(bound) <= 0", "number.Cmp(bound) <= 1", "R2_已付超过申请额"),
-        ("(number.Sign() > 0) == c.Positive", "(number.Sign() > 0) == c.Positive || !c.Positive", "R2_FAILED_REFUNDED_不得已付"),
+        ("total.Cmp(bound) <= 0", "total.Cmp(bound) <= 1", "R2_已付超过净额"),
+        ("total.Cmp(bound) <= 0", "total.Cmp(bound) < 0", "R2_状态_COMPLETED"),
+        ("total.Cmp(bound) == 0", "total.Cmp(bound) <= 0", "R2_部分退回三项之和不足"),
+        ("range terms {", "range terms[:1] {", "R2_部分到账余额退回"),
+        ("len(items) > b.pageSize", "len(items) > 4*b.pageSize", "分页_交易超过上限"),
+        ("(number.Sign() > 0) == c.Positive", "(number.Sign() > 0) == c.Positive || !c.Positive", "R2_PENDING_REVIEW_不得已付"),
         ("return holds(c.Iff[0]) == holds(c.Iff[1])", "return holds(c.Iff[0]) == holds(c.Iff[1]) || true", "R10_试算缺费用承担"),
         ("return fails(*c.If) || holds(*c.Then)", "return fails(*c.If) || holds(*c.Then) || true", "R6_缺新侧确认不得完成"),
         ("return !b.holds(rule, keys, descriptor)", "return !b.holds(rule, keys, descriptor) && false", "R5_保存缺名称"),

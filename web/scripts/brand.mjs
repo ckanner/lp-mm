@@ -9,12 +9,15 @@ const retired = [
   new RegExp(["honest", "coin"].join(""), "i"),
   new RegExp(`(?<![A-Za-z0-9])${["H", "NC"].join("")}(?![A-Za-z0-9])`),
 ];
-export const built = [
-  "apps/platform/dist",
-  "apps/ops/dist",
-  "artifacts/demo-platform",
-  "artifacts/demo-ops",
-];
+// Every app must have produced both of its bundles; a missing one fails the scan.
+export function built(root) {
+  return readdirSync(join(root, "apps"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap(({ name }) => [
+      join(root, "apps", name, "dist"),
+      join(root, "artifacts", `demo-${name}`),
+    ]);
+}
 
 export function verifyBrand(directories) {
   assert(directories.length > 0);
@@ -31,4 +34,5 @@ export function verifyBrand(directories) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) verifyBrand(built);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  verifyBrand(built("."));

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wallet.proto.
  */
 export const file_wallet: GenFile = /*@__PURE__*/
-  fileDesc("Cgx3YWxsZXQucHJvdG8SEm9jdG9wb3J0LndhbGxldC52MSIJCgdOb3RoaW5nImUKDVdhbGxldFByb2JsZW0SDAoEY29kZRgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJEg4KBmZpZWxkcxgDIAMoCRIVCghyZXRyeV9hdBgEIAEoCUgAiAEBQgsKCV9yZXRyeV9hdCJCCg9SZWdpc3RlclJlcXVlc3QSDQoFZW1haWwYASABKAkSEAoIcGFzc3dvcmQYAiABKAkSDgoGbG9jYWxlGAMgASgJIm4KDVNpZ25JblJlcXVlc3QSDQoFZW1haWwYASABKAkSEAoIcGFzc3dvcmQYAiABKAkSEAoDb3RwGAMgASgJSACIAQESFQoIcmVjb3ZlcnkYBCABKAhIAYgBAUIGCgRfb3RwQgsKCV9yZWNvdmVyeSKrAgoNV2FsbGV0U2Vzc2lvbhILCgN1aWQYASABKAkSDQoFZW1haWwYAiABKAkSFgoOZW1haWxfdmVyaWZpZWQYAyABKAgSDgoGbG9jYWxlGAQgASgJEgwKBGNzcmYYBSABKAkSEgoKZXhwaXJlc19hdBgGIAEoCRIZChFpZGVudGl0eV9yZXZpc2lvbhgHIAEoCRIZChFmdW5kX3Bhc3N3b3JkX3NldBgIIAEoCBIUCgx0b3RwX2VuYWJsZWQYCSABKAgSEgoKa3ljX3N0YXR1cxgKIAEoCRIVCg1yZWdpc3RlcmVkX2F0GAsgASgJEhsKDmNvb2xkb3duX3VudGlsGAwgASgJSACIAQESDQoFc2NvcGUYDSABKAlCEQoPX2Nvb2xkb3duX3VudGlsIiEKDE1haWxBY2NlcHRlZBIRCglyZXNlbmRfYXQYASABKAkiHAoLTWFpbFJlcXVlc3QSDQoFZW1haWwYASABKAkiHQoMVG9rZW5SZXF1ZXN0Eg0KBXRva2VuGAEgASgJIjsKFFJlc2V0UGFzc3dvcmRSZXF1ZXN0Eg0KBXRva2VuGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSJhChVDaGFuZ2VQYXNzd29yZFJlcXVlc3QSGAoQY3VycmVudF9wYXNzd29yZBgBIAEoCRIUCgxuZXdfcGFzc3dvcmQYAiABKAkSEAoDb3RwGAMgASgJSACIAQFCBgoEX290cCJTChJDaGFuZ2VFbWFpbFJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEhAKA290cBgDIAEoCUgAiAEBQgYKBF9vdHAioAEKE0Z1bmRQYXNzd29yZFJlcXVlc3QSFgoObG9naW5fcGFzc3dvcmQYASABKAkSIgoVY3VycmVudF9mdW5kX3Bhc3N3b3JkGAIgASgJSACIAQESGQoRbmV3X2Z1bmRfcGFzc3dvcmQYAyABKAkSEAoDb3RwGAQgASgJSAGIAQFCGAoWX2N1cnJlbnRfZnVuZF9wYXNzd29yZEIGCgRfb3RwIlUKEVRvdHBFbnJvbGxSZXF1ZXN0EhYKDmxvZ2luX3Bhc3N3b3JkGAEgASgJEhgKC2N1cnJlbnRfb3RwGAIgASgJSACIAQFCDgoMX2N1cnJlbnRfb3RwIq4BCgtFbWFpbENoYW5nZRIRCgljaGFuZ2VfaWQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEhQKDG9sZF9yZXF1aXJlZBgDIAEoCBIVCg1vbGRfY29uZmlybWVkGAQgASgIEhUKDW5ld19jb25maXJtZWQYBSABKAgSDgoGc3RhdHVzGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSEQoJcmVzZW5kX2F0GAggASgJImAKDlRvdHBFbnJvbGxtZW50EhUKDWVucm9sbG1lbnRfaWQYASABKAkSDgoGc2VjcmV0GAIgASgJEhMKC290cGF1dGhfdXJpGAMgASgJEhIKCmV4cGlyZXNfYXQYBCABKAkiOAoSVG90cENvbmZpcm1SZXF1ZXN0EhUKDWVucm9sbG1lbnRfaWQYASABKAkSCwoDb3RwGAIgASgJIq8BCg9SZWNvdmVyeVJlcXVlc3QSDAoEa2luZBgBIAEoCRIWCg5sb2dpbl9wYXNzd29yZBgCIAEoCRISCgptYWlsX3Rva2VuGAMgASgJEh4KEW5ld19mdW5kX3Bhc3N3b3JkGAQgASgJSACIAQESGgoNYXR0YWNobWVudF9pZBgFIAEoCUgBiAEBQhQKEl9uZXdfZnVuZF9wYXNzd29yZEIQCg5fYXR0YWNobWVudF9pZCKBAQoOUmVjb3ZlcnlTdGF0dXMSEwoLcmVjb3ZlcnlfaWQYASABKAkSDAoEa2luZBgCIAEoCRIOCgZzdGF0dXMYAyABKAkSFAoMc3VibWl0dGVkX2F0GAQgASgJEhcKCmRlY2lkZWRfYXQYBSABKAlIAIgBAUINCgtfZGVjaWRlZF9hdCIfCg1Mb2NhbGVSZXF1ZXN0Eg4KBmxvY2FsZRgBIAEoCSKFAQoIS3ljT3duZXISEAoIb3duZXJfaWQYASABKAkSOAoGZmllbGRzGAIgAygLMigub2N0b3BvcnQud2FsbGV0LnYxLkt5Y093bmVyLkZpZWxkc0VudHJ5Gi0KC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiogEKDUt5Y0F0dGFjaG1lbnQSFQoNYXR0YWNobWVudF9pZBgBIAEoCRIMCgRzbG90GAIgASgJEhAKCG93bmVyX2lkGAMgASgJEhIKCm1lZGlhX3R5cGUYBCABKAkSDAoEc2l6ZRgFIAEoDRIOCgZzaGEyNTYYBiABKAkSEwoLc2Nhbl9zdGF0dXMYByABKAkSEwoLdXBsb2FkZWRfYXQYCCABKAki9gEKD0t5Y0RyYWZ0UmVxdWVzdBIVCg1iYXNlX3JldmlzaW9uGAEgASgJEhYKDmFwcGxpY2FudF90eXBlGAIgASgJEhYKDnNjaGVtYV92ZXJzaW9uGAMgASgNEj8KBmZpZWxkcxgEIAMoCzIvLm9jdG9wb3J0LndhbGxldC52MS5LeWNEcmFmdFJlcXVlc3QuRmllbGRzRW50cnkSLAoGb3duZXJzGAUgAygLMhwub2N0b3BvcnQud2FsbGV0LnYxLkt5Y093bmVyGi0KC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEixQIKCEt5Y0RyYWZ0EhYKDmFwcGxpY2F0aW9uX2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEhYKDmFwcGxpY2FudF90eXBlGAMgASgJEhYKDnNjaGVtYV92ZXJzaW9uGAQgASgNEjgKBmZpZWxkcxgFIAMoCzIoLm9jdG9wb3J0LndhbGxldC52MS5LeWNEcmFmdC5GaWVsZHNFbnRyeRIsCgZvd25lcnMYBiADKAsyHC5vY3RvcG9ydC53YWxsZXQudjEuS3ljT3duZXISNgoLYXR0YWNobWVudHMYByADKAsyIS5vY3RvcG9ydC53YWxsZXQudjEuS3ljQXR0YWNobWVudBIQCghzYXZlZF9hdBgIIAEoCRotCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIloKEEt5Y1N1Ym1pdFJlcXVlc3QSHAoUY2xpZW50X3N1Ym1pc3Npb25faWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSEAoIcmV2aXNpb24YAyABKAkiUQoIS3ljU3RhZ2USDQoFc3RhZ2UYASABKAkSDgoGc3RhdHVzGAIgASgJEhcKCmRlY2lkZWRfYXQYAyABKAlIAIgBAUINCgtfZGVjaWRlZF9hdCLsAQoLS3ljUHJvZ3Jlc3MSFgoOYXBwbGljYXRpb25faWQYASABKAkSDwoHdmVyc2lvbhgCIAEoDRIWCg5hcHBsaWNhbnRfdHlwZRgDIAEoCRIOCgZzdGF0dXMYBCABKAkSLAoGc3RhZ2VzGAUgAygLMhwub2N0b3BvcnQud2FsbGV0LnYxLkt5Y1N0YWdlEh0KEHJlamVjdGlvbl9yZWFzb24YBiABKAlIAIgBARIZCgxzdWJtaXR0ZWRfYXQYByABKAlIAYgBAUITChFfcmVqZWN0aW9uX3JlYXNvbkIPCg1fc3VibWl0dGVkX2F0IlgKDVVwbG9hZFJlcXVlc3QSFQoNYXR0YWNobWVudF9pZBgBIAEoCRIMCgRzbG90GAIgASgJEhUKCG93bmVyX2lkGAMgASgJSACIAQFCCwoJX293bmVyX2lkIikKEEF0dGFjaG1lbnRMb29rdXASFQoNYXR0YWNobWVudF9pZBgBIAEoCSI8ChVSZWNvdmVyeVVwbG9hZFJlcXVlc3QSFQoNYXR0YWNobWVudF9pZBgBIAEoCRIMCgRzbG90GAIgASgJIlEKDEFzc2V0QmFsYW5jZRIQCghjdXJyZW5jeRgBIAEoCRIRCglhdmFpbGFibGUYAiABKAkSDgoGZnJvemVuGAMgASgJEgwKBGhlbGQYBCABKAkifQoNQXNzZXRPdmVydmlldxIvCgVpdGVtcxgBIAMoCzIgLm9jdG9wb3J0LndhbGxldC52MS5Bc3NldEJhbGFuY2USGgoNZXN0aW1hdGVkX3VzZBgCIAEoCUgAiAEBEg0KBWFzX29mGAMgASgJQhAKDl9lc3RpbWF0ZWRfdXNkIqcBChBXaXJlSW5zdHJ1Y3Rpb25zEhMKC2hvbGRlcl9uYW1lGAEgASgJEhEKCWJhbmtfbmFtZRgCIAEoCRIUCgxiYW5rX2FkZHJlc3MYAyABKAkSFgoOYWNjb3VudF9udW1iZXIYBCABKAkSFgoOcm91dGluZ19udW1iZXIYBSABKAkSEgoKc3dpZnRfY29kZRgGIAEoCRIRCglyZWZlcmVuY2UYByABKAkiXQoRQ2hhaW5JbnN0cnVjdGlvbnMSDwoHbmV0d29yaxgBIAEoCRIPCgdhZGRyZXNzGAIgASgJEg8KB21pbmltdW0YAyABKAkSFQoNY29uZmlybWF0aW9ucxgEIAEoDSKAAQoTRGVwb3NpdEluc3RydWN0aW9ucxIyCgR3aXJlGAEgASgLMiQub2N0b3BvcnQud2FsbGV0LnYxLldpcmVJbnN0cnVjdGlvbnMSNQoGY2hhaW5zGAIgAygLMiUub2N0b3BvcnQud2FsbGV0LnYxLkNoYWluSW5zdHJ1Y3Rpb25zIrIBCgpCYW5rVGFyZ2V0EgwKBHJhaWwYASABKAkSEwoLaG9sZGVyX25hbWUYAiABKAkSEQoJYmFua19uYW1lGAMgASgJEhYKDmFjY291bnRfbnVtYmVyGAQgASgJEhsKDnJvdXRpbmdfbnVtYmVyGAUgASgJSACIAQESFwoKc3dpZnRfY29kZRgGIAEoCUgBiAEBQhEKD19yb3V0aW5nX251bWJlckINCgtfc3dpZnRfY29kZSIvCgtDaGFpblRhcmdldBIPCgduZXR3b3JrGAEgASgJEg8KB2FkZHJlc3MYAiABKAki5gEKEkJlbmVmaWNpYXJ5UmVxdWVzdBIdChVjbGllbnRfYmVuZWZpY2lhcnlfaWQYASABKAkSDQoFbGFiZWwYAiABKAkSLgoEYmFuaxgDIAEoCzIeLm9jdG9wb3J0LndhbGxldC52MS5CYW5rVGFyZ2V0SAASMAoFY2hhaW4YBCABKAsyHy5vY3RvcG9ydC53YWxsZXQudjEuQ2hhaW5UYXJnZXRIABIVCg1mdW5kX3Bhc3N3b3JkGAUgASgJEgsKA290cBgGIAEoCRISCgptYWlsX3Rva2VuGAcgASgJQggKBnRhcmdldCK6AQoLQmVuZWZpY2lhcnkSFgoOYmVuZWZpY2lhcnlfaWQYASABKAkSDQoFbGFiZWwYAiABKAkSEAoIY3VycmVuY3kYAyABKAkSDAoEcmFpbBgEIAEoCRITCgtob2xkZXJfbmFtZRgFIAEoCRIRCgliYW5rX25hbWUYBiABKAkSFgoOZGlzcGxheV90YXJnZXQYByABKAkSEAoIdmVyaWZpZWQYCCABKAgSEgoKY3JlYXRlZF9hdBgJIAEoCSJBCg9CZW5lZmljaWFyeVBhZ2USLgoFaXRlbXMYASADKAsyHy5vY3RvcG9ydC53YWxsZXQudjEuQmVuZWZpY2lhcnkiKwoRQmVuZWZpY2lhcnlMb29rdXASFgoOYmVuZWZpY2lhcnlfaWQYASABKAkiZgoYV2l0aGRyYXdhbFByZXZpZXdSZXF1ZXN0EgwKBHJhaWwYASABKAkSDgoGYW1vdW50GAIgASgJEhoKDWNoYXJnZV9iZWFyZXIYAyABKAlIAIgBAUIQCg5fY2hhcmdlX2JlYXJlciLbAQoRV2l0aGRyYXdhbFByZXZpZXcSDAoEcmFpbBgBIAEoCRIQCghjdXJyZW5jeRgCIAEoCRIYChByZXF1ZXN0ZWRfYW1vdW50GAMgASgJEhIKCmZlZV9hbW91bnQYBCABKAkSEgoKbmV0X2Ftb3VudBgFIAEoCRIPCgdtaW5pbXVtGAYgASgJEg8KB21heGltdW0YByABKAkSFAoMZmVlX3JldmlzaW9uGAggASgJEhoKDWNoYXJnZV9iZWFyZXIYCSABKAlIAIgBAUIQCg5fY2hhcmdlX2JlYXJlciKrAwoRV2l0aGRyYXdhbFJlcXVlc3QSHAoUY2xpZW50X3dpdGhkcmF3YWxfaWQYASABKAkSDgoGYW1vdW50GAIgASgJEhQKDGZlZV9yZXZpc2lvbhgDIAEoCRIYCg5iZW5lZmljaWFyeV9pZBgEIAEoCUgAEi4KBGJhbmsYBSABKAsyHi5vY3RvcG9ydC53YWxsZXQudjEuQmFua1RhcmdldEgAEjAKBWNoYWluGAYgASgLMh8ub2N0b3BvcnQud2FsbGV0LnYxLkNoYWluVGFyZ2V0SAASGAoQc2F2ZV9iZW5lZmljaWFyeRgHIAEoCBIVCg1jb250YWN0X2VtYWlsGAggASgJEhUKDWZ1bmRfcGFzc3dvcmQYCSABKAkSCwoDb3RwGAogASgJEhIKBWxhYmVsGAsgASgJSAGIAQESFwoKbWFpbF90b2tlbhgMIAEoCUgCiAEBEhoKDWNoYXJnZV9iZWFyZXIYDSABKAlIA4gBAUINCgtkZXN0aW5hdGlvbkIICgZfbGFiZWxCDQoLX21haWxfdG9rZW5CEAoOX2NoYXJnZV9iZWFyZXIi3AMKCldpdGhkcmF3YWwSFQoNd2l0aGRyYXdhbF9pZBgBIAEoCRIcChRjbGllbnRfd2l0aGRyYXdhbF9pZBgCIAEoCRIQCghjdXJyZW5jeRgDIAEoCRIMCgRyYWlsGAQgASgJEhYKDmRpc3BsYXlfdGFyZ2V0GAUgASgJEhgKEHJlcXVlc3RlZF9hbW91bnQYBiABKAkSEgoKZmVlX2Ftb3VudBgHIAEoCRISCgpuZXRfYW1vdW50GAggASgJEhYKDnNldHRsZWRfYW1vdW50GAkgASgJEhYKDmRpc3BsYXlfc3RhdHVzGAogASgJEhUKDWRldGFpbF9zdGF0dXMYCyABKAkSEgoKY3JlYXRlZF9hdBgMIAEoCRIZCgxjb21wbGV0ZWRfYXQYDSABKAlIAIgBARIgChNmYWlsdXJlX3JlYXNvbl9jb2RlGA4gASgJSAGIAQESFwoPcmVmdW5kZWRfYW1vdW50GA8gASgJEhcKD3JldHVybmVkX2Ftb3VudBgQIAEoCRIaCg1jaGFyZ2VfYmVhcmVyGBEgASgJSAKIAQFCDwoNX2NvbXBsZXRlZF9hdEIWChRfZmFpbHVyZV9yZWFzb25fY29kZUIQCg5fY2hhcmdlX2JlYXJlciIpChBXaXRoZHJhd2FsTG9va3VwEhUKDXdpdGhkcmF3YWxfaWQYASABKAkiNgoWQ2xpZW50V2l0aGRyYXdhbExvb2t1cBIcChRjbGllbnRfd2l0aGRyYXdhbF9pZBgBIAEoCSJ1ChNDb252ZXJ0UXVvdGVSZXF1ZXN0EhUKDWZyb21fY3VycmVuY3kYASABKAkSEwoLdG9fY3VycmVuY3kYAiABKAkSFQoLZnJvbV9hbW91bnQYAyABKAlIABITCgl0b19hbW91bnQYBCABKAlIAEIGCgRzaXplItUBCgxDb252ZXJ0UXVvdGUSEAoIcXVvdGVfaWQYASABKAkSFQoNZnJvbV9jdXJyZW5jeRgCIAEoCRITCgt0b19jdXJyZW5jeRgDIAEoCRITCgtmcm9tX2Ftb3VudBgEIAEoCRIRCgl0b19hbW91bnQYBSABKAkSDAoEcmF0ZRgGIAEoCRISCgpmZWVfYW1vdW50GAcgASgJEhQKDGZlZV9jdXJyZW5jeRgIIAEoCRITCgtzZXJ2ZXJfdGltZRgJIAEoCRISCgpleHBpcmVzX2F0GAogASgJIjsKDkNvbnZlcnRSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCSLqAQoMQ29udmVydE9yZGVyEhAKCG9yZGVyX2lkGAEgASgJEhcKD2NsaWVudF9vcmRlcl9pZBgCIAEoCRIQCghxdW90ZV9pZBgDIAEoCRIVCg1mcm9tX2N1cnJlbmN5GAQgASgJEhMKC3RvX2N1cnJlbmN5GAUgASgJEhMKC2Zyb21fYW1vdW50GAYgASgJEhEKCXRvX2Ftb3VudBgHIAEoCRIMCgRyYXRlGAggASgJEhIKCmZlZV9hbW91bnQYCSABKAkSFAoMZmVlX2N1cnJlbmN5GAogASgJEhEKCWZpbGxlZF9hdBgLIAEoCSIsChFDbGllbnRPcmRlckxvb2t1cBIXCg9jbGllbnRfb3JkZXJfaWQYASABKAki5QEKEVRyYW5zYWN0aW9uRmlsdGVyEhEKBHR5cGUYASABKAlIAIgBARITCgZzdGF0dXMYAiABKAlIAYgBARIVCghjdXJyZW5jeRgDIAEoCUgCiAEBEhEKBGZyb20YBCABKAlIA4gBARIPCgJ0bxgFIAEoCUgEiAEBEhMKBmN1cnNvchgGIAEoCUgFiAEBEhIKBWxpbWl0GAcgASgNSAaIAQFCBwoFX3R5cGVCCQoHX3N0YXR1c0ILCglfY3VycmVuY3lCBwoFX2Zyb21CBQoDX3RvQgkKB19jdXJzb3JCCAoGX2xpbWl0IisKEVRyYW5zYWN0aW9uTG9va3VwEhYKDnRyYW5zYWN0aW9uX2lkGAEgASgJIrYDCgtUcmFuc2FjdGlvbhIWCg50cmFuc2FjdGlvbl9pZBgBIAEoCRIYChB0cmFuc2FjdGlvbl90eXBlGAIgASgJEhgKEHJlcXVlc3RlZF9hbW91bnQYAyABKAkSGgoScmVxdWVzdGVkX2N1cnJlbmN5GAQgASgJEhoKDWFjdHVhbF9hbW91bnQYBSABKAlIAIgBARIcCg9hY3R1YWxfY3VycmVuY3kYBiABKAlIAYgBARISCgpmZWVfYW1vdW50GAcgASgJEhQKDGZlZV9jdXJyZW5jeRgIIAEoCRISCgpjcmVhdGVkX2F0GAkgASgJEhkKDGNvbXBsZXRlZF9hdBgKIAEoCUgCiAEBEhYKDmRpc3BsYXlfc3RhdHVzGAsgASgJEhUKDWRldGFpbF9zdGF0dXMYDCABKAkSIAoTZmFpbHVyZV9yZWFzb25fY29kZRgNIAEoCUgDiAEBEgwKBHJhaWwYDiABKAlCEAoOX2FjdHVhbF9hbW91bnRCEgoQX2FjdHVhbF9jdXJyZW5jeUIPCg1fY29tcGxldGVkX2F0QhYKFF9mYWlsdXJlX3JlYXNvbl9jb2RlIlYKD1RyYW5zYWN0aW9uUGFnZRIuCgVpdGVtcxgBIAMoCzIfLm9jdG9wb3J0LndhbGxldC52MS5UcmFuc2FjdGlvbhITCgtuZXh0X2N1cnNvchgCIAEoCUI9WjtnaXRodWIuY29tL2NrYW5uZXIvbHAtbW0vYmFja2VuZC9pbnRlcm5hbC9nZW4vd2FsbGV0O3dhbGxldGIGcHJvdG8z");
+  fileDesc("Cgx3YWxsZXQucHJvdG8SEm9jdG9wb3J0LndhbGxldC52MSIJCgdOb3RoaW5nImUKDVdhbGxldFByb2JsZW0SDAoEY29kZRgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJEg4KBmZpZWxkcxgDIAMoCRIVCghyZXRyeV9hdBgEIAEoCUgAiAEBQgsKCV9yZXRyeV9hdCJCCg9SZWdpc3RlclJlcXVlc3QSDQoFZW1haWwYASABKAkSEAoIcGFzc3dvcmQYAiABKAkSDgoGbG9jYWxlGAMgASgJIm4KDVNpZ25JblJlcXVlc3QSDQoFZW1haWwYASABKAkSEAoIcGFzc3dvcmQYAiABKAkSEAoDb3RwGAMgASgJSACIAQESFQoIcmVjb3ZlcnkYBCABKAhIAYgBAUIGCgRfb3RwQgsKCV9yZWNvdmVyeSKrAgoNV2FsbGV0U2Vzc2lvbhILCgN1aWQYASABKAkSDQoFZW1haWwYAiABKAkSFgoOZW1haWxfdmVyaWZpZWQYAyABKAgSDgoGbG9jYWxlGAQgASgJEgwKBGNzcmYYBSABKAkSEgoKZXhwaXJlc19hdBgGIAEoCRIZChFpZGVudGl0eV9yZXZpc2lvbhgHIAEoCRIZChFmdW5kX3Bhc3N3b3JkX3NldBgIIAEoCBIUCgx0b3RwX2VuYWJsZWQYCSABKAgSEgoKa3ljX3N0YXR1cxgKIAEoCRIVCg1yZWdpc3RlcmVkX2F0GAsgASgJEhsKDmNvb2xkb3duX3VudGlsGAwgASgJSACIAQESDQoFc2NvcGUYDSABKAlCEQoPX2Nvb2xkb3duX3VudGlsIiEKDE1haWxBY2NlcHRlZBIRCglyZXNlbmRfYXQYASABKAkiHAoLTWFpbFJlcXVlc3QSDQoFZW1haWwYASABKAkiHQoMVG9rZW5SZXF1ZXN0Eg0KBXRva2VuGAEgASgJIjsKFFJlc2V0UGFzc3dvcmRSZXF1ZXN0Eg0KBXRva2VuGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSJhChVDaGFuZ2VQYXNzd29yZFJlcXVlc3QSGAoQY3VycmVudF9wYXNzd29yZBgBIAEoCRIUCgxuZXdfcGFzc3dvcmQYAiABKAkSEAoDb3RwGAMgASgJSACIAQFCBgoEX290cCJTChJDaGFuZ2VFbWFpbFJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEhAKA290cBgDIAEoCUgAiAEBQgYKBF9vdHAioAEKE0Z1bmRQYXNzd29yZFJlcXVlc3QSFgoObG9naW5fcGFzc3dvcmQYASABKAkSIgoVY3VycmVudF9mdW5kX3Bhc3N3b3JkGAIgASgJSACIAQESGQoRbmV3X2Z1bmRfcGFzc3dvcmQYAyABKAkSEAoDb3RwGAQgASgJSAGIAQFCGAoWX2N1cnJlbnRfZnVuZF9wYXNzd29yZEIGCgRfb3RwIlUKEVRvdHBFbnJvbGxSZXF1ZXN0EhYKDmxvZ2luX3Bhc3N3b3JkGAEgASgJEhgKC2N1cnJlbnRfb3RwGAIgASgJSACIAQFCDgoMX2N1cnJlbnRfb3RwIq4BCgtFbWFpbENoYW5nZRIRCgljaGFuZ2VfaWQYASABKAkSEQoJbmV3X2VtYWlsGAIgASgJEhQKDG9sZF9yZXF1aXJlZBgDIAEoCBIVCg1vbGRfY29uZmlybWVkGAQgASgIEhUKDW5ld19jb25maXJtZWQYBSABKAgSDgoGc3RhdHVzGAYgASgJEhIKCmV4cGlyZXNfYXQYByABKAkSEQoJcmVzZW5kX2F0GAggASgJImAKDlRvdHBFbnJvbGxtZW50EhUKDWVucm9sbG1lbnRfaWQYASABKAkSDgoGc2VjcmV0GAIgASgJEhMKC290cGF1dGhfdXJpGAMgASgJEhIKCmV4cGlyZXNfYXQYBCABKAkiOAoSVG90cENvbmZpcm1SZXF1ZXN0EhUKDWVucm9sbG1lbnRfaWQYASABKAkSCwoDb3RwGAIgASgJIq8BCg9SZWNvdmVyeVJlcXVlc3QSDAoEa2luZBgBIAEoCRIWCg5sb2dpbl9wYXNzd29yZBgCIAEoCRISCgptYWlsX3Rva2VuGAMgASgJEh4KEW5ld19mdW5kX3Bhc3N3b3JkGAQgASgJSACIAQESGgoNYXR0YWNobWVudF9pZBgFIAEoCUgBiAEBQhQKEl9uZXdfZnVuZF9wYXNzd29yZEIQCg5fYXR0YWNobWVudF9pZCKBAQoOUmVjb3ZlcnlTdGF0dXMSEwoLcmVjb3ZlcnlfaWQYASABKAkSDAoEa2luZBgCIAEoCRIOCgZzdGF0dXMYAyABKAkSFAoMc3VibWl0dGVkX2F0GAQgASgJEhcKCmRlY2lkZWRfYXQYBSABKAlIAIgBAUINCgtfZGVjaWRlZF9hdCIfCg1Mb2NhbGVSZXF1ZXN0Eg4KBmxvY2FsZRgBIAEoCSKFAQoIS3ljT3duZXISEAoIb3duZXJfaWQYASABKAkSOAoGZmllbGRzGAIgAygLMigub2N0b3BvcnQud2FsbGV0LnYxLkt5Y093bmVyLkZpZWxkc0VudHJ5Gi0KC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiogEKDUt5Y0F0dGFjaG1lbnQSFQoNYXR0YWNobWVudF9pZBgBIAEoCRIMCgRzbG90GAIgASgJEhAKCG93bmVyX2lkGAMgASgJEhIKCm1lZGlhX3R5cGUYBCABKAkSDAoEc2l6ZRgFIAEoDRIOCgZzaGEyNTYYBiABKAkSEwoLc2Nhbl9zdGF0dXMYByABKAkSEwoLdXBsb2FkZWRfYXQYCCABKAki9gEKD0t5Y0RyYWZ0UmVxdWVzdBIVCg1iYXNlX3JldmlzaW9uGAEgASgJEhYKDmFwcGxpY2FudF90eXBlGAIgASgJEhYKDnNjaGVtYV92ZXJzaW9uGAMgASgNEj8KBmZpZWxkcxgEIAMoCzIvLm9jdG9wb3J0LndhbGxldC52MS5LeWNEcmFmdFJlcXVlc3QuRmllbGRzRW50cnkSLAoGb3duZXJzGAUgAygLMhwub2N0b3BvcnQud2FsbGV0LnYxLkt5Y093bmVyGi0KC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEixQIKCEt5Y0RyYWZ0EhYKDmFwcGxpY2F0aW9uX2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEhYKDmFwcGxpY2FudF90eXBlGAMgASgJEhYKDnNjaGVtYV92ZXJzaW9uGAQgASgNEjgKBmZpZWxkcxgFIAMoCzIoLm9jdG9wb3J0LndhbGxldC52MS5LeWNEcmFmdC5GaWVsZHNFbnRyeRIsCgZvd25lcnMYBiADKAsyHC5vY3RvcG9ydC53YWxsZXQudjEuS3ljT3duZXISNgoLYXR0YWNobWVudHMYByADKAsyIS5vY3RvcG9ydC53YWxsZXQudjEuS3ljQXR0YWNobWVudBIQCghzYXZlZF9hdBgIIAEoCRotCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIloKEEt5Y1N1Ym1pdFJlcXVlc3QSHAoUY2xpZW50X3N1Ym1pc3Npb25faWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSEAoIcmV2aXNpb24YAyABKAkiUQoIS3ljU3RhZ2USDQoFc3RhZ2UYASABKAkSDgoGc3RhdHVzGAIgASgJEhcKCmRlY2lkZWRfYXQYAyABKAlIAIgBAUINCgtfZGVjaWRlZF9hdCLsAQoLS3ljUHJvZ3Jlc3MSFgoOYXBwbGljYXRpb25faWQYASABKAkSDwoHdmVyc2lvbhgCIAEoDRIWCg5hcHBsaWNhbnRfdHlwZRgDIAEoCRIOCgZzdGF0dXMYBCABKAkSLAoGc3RhZ2VzGAUgAygLMhwub2N0b3BvcnQud2FsbGV0LnYxLkt5Y1N0YWdlEh0KEHJlamVjdGlvbl9yZWFzb24YBiABKAlIAIgBARIZCgxzdWJtaXR0ZWRfYXQYByABKAlIAYgBAUITChFfcmVqZWN0aW9uX3JlYXNvbkIPCg1fc3VibWl0dGVkX2F0IlgKDVVwbG9hZFJlcXVlc3QSFQoNYXR0YWNobWVudF9pZBgBIAEoCRIMCgRzbG90GAIgASgJEhUKCG93bmVyX2lkGAMgASgJSACIAQFCCwoJX293bmVyX2lkIikKEEF0dGFjaG1lbnRMb29rdXASFQoNYXR0YWNobWVudF9pZBgBIAEoCSI8ChVSZWNvdmVyeVVwbG9hZFJlcXVlc3QSFQoNYXR0YWNobWVudF9pZBgBIAEoCRIMCgRzbG90GAIgASgJIlEKDEFzc2V0QmFsYW5jZRIQCghjdXJyZW5jeRgBIAEoCRIRCglhdmFpbGFibGUYAiABKAkSDgoGZnJvemVuGAMgASgJEgwKBGhlbGQYBCABKAkifQoNQXNzZXRPdmVydmlldxIvCgVpdGVtcxgBIAMoCzIgLm9jdG9wb3J0LndhbGxldC52MS5Bc3NldEJhbGFuY2USGgoNZXN0aW1hdGVkX3VzZBgCIAEoCUgAiAEBEg0KBWFzX29mGAMgASgJQhAKDl9lc3RpbWF0ZWRfdXNkIqcBChBXaXJlSW5zdHJ1Y3Rpb25zEhMKC2hvbGRlcl9uYW1lGAEgASgJEhEKCWJhbmtfbmFtZRgCIAEoCRIUCgxiYW5rX2FkZHJlc3MYAyABKAkSFgoOYWNjb3VudF9udW1iZXIYBCABKAkSFgoOcm91dGluZ19udW1iZXIYBSABKAkSEgoKc3dpZnRfY29kZRgGIAEoCRIRCglyZWZlcmVuY2UYByABKAkiXQoRQ2hhaW5JbnN0cnVjdGlvbnMSDwoHbmV0d29yaxgBIAEoCRIPCgdhZGRyZXNzGAIgASgJEg8KB21pbmltdW0YAyABKAkSFQoNY29uZmlybWF0aW9ucxgEIAEoDSKAAQoTRGVwb3NpdEluc3RydWN0aW9ucxIyCgR3aXJlGAEgASgLMiQub2N0b3BvcnQud2FsbGV0LnYxLldpcmVJbnN0cnVjdGlvbnMSNQoGY2hhaW5zGAIgAygLMiUub2N0b3BvcnQud2FsbGV0LnYxLkNoYWluSW5zdHJ1Y3Rpb25zIrIBCgpCYW5rVGFyZ2V0EgwKBHJhaWwYASABKAkSEwoLaG9sZGVyX25hbWUYAiABKAkSEQoJYmFua19uYW1lGAMgASgJEhYKDmFjY291bnRfbnVtYmVyGAQgASgJEhsKDnJvdXRpbmdfbnVtYmVyGAUgASgJSACIAQESFwoKc3dpZnRfY29kZRgGIAEoCUgBiAEBQhEKD19yb3V0aW5nX251bWJlckINCgtfc3dpZnRfY29kZSIvCgtDaGFpblRhcmdldBIPCgduZXR3b3JrGAEgASgJEg8KB2FkZHJlc3MYAiABKAki5gEKEkJlbmVmaWNpYXJ5UmVxdWVzdBIdChVjbGllbnRfYmVuZWZpY2lhcnlfaWQYASABKAkSDQoFbGFiZWwYAiABKAkSLgoEYmFuaxgDIAEoCzIeLm9jdG9wb3J0LndhbGxldC52MS5CYW5rVGFyZ2V0SAASMAoFY2hhaW4YBCABKAsyHy5vY3RvcG9ydC53YWxsZXQudjEuQ2hhaW5UYXJnZXRIABIVCg1mdW5kX3Bhc3N3b3JkGAUgASgJEgsKA290cBgGIAEoCRISCgptYWlsX3Rva2VuGAcgASgJQggKBnRhcmdldCK6AQoLQmVuZWZpY2lhcnkSFgoOYmVuZWZpY2lhcnlfaWQYASABKAkSDQoFbGFiZWwYAiABKAkSEAoIY3VycmVuY3kYAyABKAkSDAoEcmFpbBgEIAEoCRITCgtob2xkZXJfbmFtZRgFIAEoCRIRCgliYW5rX25hbWUYBiABKAkSFgoOZGlzcGxheV90YXJnZXQYByABKAkSEAoIdmVyaWZpZWQYCCABKAgSEgoKY3JlYXRlZF9hdBgJIAEoCSJRChFCZW5lZmljaWFyeUZpbHRlchITCgZjdXJzb3IYASABKAlIAIgBARISCgVsaW1pdBgCIAEoDUgBiAEBQgkKB19jdXJzb3JCCAoGX2xpbWl0IlYKD0JlbmVmaWNpYXJ5UGFnZRIuCgVpdGVtcxgBIAMoCzIfLm9jdG9wb3J0LndhbGxldC52MS5CZW5lZmljaWFyeRITCgtuZXh0X2N1cnNvchgCIAEoCSIrChFCZW5lZmljaWFyeUxvb2t1cBIWCg5iZW5lZmljaWFyeV9pZBgBIAEoCSJmChhXaXRoZHJhd2FsUHJldmlld1JlcXVlc3QSDAoEcmFpbBgBIAEoCRIOCgZhbW91bnQYAiABKAkSGgoNY2hhcmdlX2JlYXJlchgDIAEoCUgAiAEBQhAKDl9jaGFyZ2VfYmVhcmVyItsBChFXaXRoZHJhd2FsUHJldmlldxIMCgRyYWlsGAEgASgJEhAKCGN1cnJlbmN5GAIgASgJEhgKEHJlcXVlc3RlZF9hbW91bnQYAyABKAkSEgoKZmVlX2Ftb3VudBgEIAEoCRISCgpuZXRfYW1vdW50GAUgASgJEg8KB21pbmltdW0YBiABKAkSDwoHbWF4aW11bRgHIAEoCRIUCgxmZWVfcmV2aXNpb24YCCABKAkSGgoNY2hhcmdlX2JlYXJlchgJIAEoCUgAiAEBQhAKDl9jaGFyZ2VfYmVhcmVyIqsDChFXaXRoZHJhd2FsUmVxdWVzdBIcChRjbGllbnRfd2l0aGRyYXdhbF9pZBgBIAEoCRIOCgZhbW91bnQYAiABKAkSFAoMZmVlX3JldmlzaW9uGAMgASgJEhgKDmJlbmVmaWNpYXJ5X2lkGAQgASgJSAASLgoEYmFuaxgFIAEoCzIeLm9jdG9wb3J0LndhbGxldC52MS5CYW5rVGFyZ2V0SAASMAoFY2hhaW4YBiABKAsyHy5vY3RvcG9ydC53YWxsZXQudjEuQ2hhaW5UYXJnZXRIABIYChBzYXZlX2JlbmVmaWNpYXJ5GAcgASgIEhUKDWNvbnRhY3RfZW1haWwYCCABKAkSFQoNZnVuZF9wYXNzd29yZBgJIAEoCRILCgNvdHAYCiABKAkSEgoFbGFiZWwYCyABKAlIAYgBARIXCgptYWlsX3Rva2VuGAwgASgJSAKIAQESGgoNY2hhcmdlX2JlYXJlchgNIAEoCUgDiAEBQg0KC2Rlc3RpbmF0aW9uQggKBl9sYWJlbEINCgtfbWFpbF90b2tlbkIQCg5fY2hhcmdlX2JlYXJlciL4AwoKV2l0aGRyYXdhbBIVCg13aXRoZHJhd2FsX2lkGAEgASgJEhwKFGNsaWVudF93aXRoZHJhd2FsX2lkGAIgASgJEhAKCGN1cnJlbmN5GAMgASgJEgwKBHJhaWwYBCABKAkSFgoOZGlzcGxheV90YXJnZXQYBSABKAkSGAoQcmVxdWVzdGVkX2Ftb3VudBgGIAEoCRISCgpmZWVfYW1vdW50GAcgASgJEhIKCm5ldF9hbW91bnQYCCABKAkSFgoOc2V0dGxlZF9hbW91bnQYCSABKAkSFgoOZGlzcGxheV9zdGF0dXMYCiABKAkSFQoNZGV0YWlsX3N0YXR1cxgLIAEoCRISCgpjcmVhdGVkX2F0GAwgASgJEhkKDGNvbXBsZXRlZF9hdBgNIAEoCUgAiAEBEiAKE2ZhaWx1cmVfcmVhc29uX2NvZGUYDiABKAlIAYgBARIXCg9yZWZ1bmRlZF9hbW91bnQYDyABKAkSFwoPcmV0dXJuZWRfYW1vdW50GBAgASgJEhoKDWNoYXJnZV9iZWFyZXIYESABKAlIAogBARIaChJjaGFyZ2VkX2ZlZV9hbW91bnQYEiABKAlCDwoNX2NvbXBsZXRlZF9hdEIWChRfZmFpbHVyZV9yZWFzb25fY29kZUIQCg5fY2hhcmdlX2JlYXJlciIpChBXaXRoZHJhd2FsTG9va3VwEhUKDXdpdGhkcmF3YWxfaWQYASABKAkiNgoWQ2xpZW50V2l0aGRyYXdhbExvb2t1cBIcChRjbGllbnRfd2l0aGRyYXdhbF9pZBgBIAEoCSJ1ChNDb252ZXJ0UXVvdGVSZXF1ZXN0EhUKDWZyb21fY3VycmVuY3kYASABKAkSEwoLdG9fY3VycmVuY3kYAiABKAkSFQoLZnJvbV9hbW91bnQYAyABKAlIABITCgl0b19hbW91bnQYBCABKAlIAEIGCgRzaXplItUBCgxDb252ZXJ0UXVvdGUSEAoIcXVvdGVfaWQYASABKAkSFQoNZnJvbV9jdXJyZW5jeRgCIAEoCRITCgt0b19jdXJyZW5jeRgDIAEoCRITCgtmcm9tX2Ftb3VudBgEIAEoCRIRCgl0b19hbW91bnQYBSABKAkSDAoEcmF0ZRgGIAEoCRISCgpmZWVfYW1vdW50GAcgASgJEhQKDGZlZV9jdXJyZW5jeRgIIAEoCRITCgtzZXJ2ZXJfdGltZRgJIAEoCRISCgpleHBpcmVzX2F0GAogASgJIjsKDkNvbnZlcnRSZXF1ZXN0EhcKD2NsaWVudF9vcmRlcl9pZBgBIAEoCRIQCghxdW90ZV9pZBgCIAEoCSLqAQoMQ29udmVydE9yZGVyEhAKCG9yZGVyX2lkGAEgASgJEhcKD2NsaWVudF9vcmRlcl9pZBgCIAEoCRIQCghxdW90ZV9pZBgDIAEoCRIVCg1mcm9tX2N1cnJlbmN5GAQgASgJEhMKC3RvX2N1cnJlbmN5GAUgASgJEhMKC2Zyb21fYW1vdW50GAYgASgJEhEKCXRvX2Ftb3VudBgHIAEoCRIMCgRyYXRlGAggASgJEhIKCmZlZV9hbW91bnQYCSABKAkSFAoMZmVlX2N1cnJlbmN5GAogASgJEhEKCWZpbGxlZF9hdBgLIAEoCSIsChFDbGllbnRPcmRlckxvb2t1cBIXCg9jbGllbnRfb3JkZXJfaWQYASABKAki5QEKEVRyYW5zYWN0aW9uRmlsdGVyEhEKBHR5cGUYASABKAlIAIgBARITCgZzdGF0dXMYAiABKAlIAYgBARIVCghjdXJyZW5jeRgDIAEoCUgCiAEBEhEKBGZyb20YBCABKAlIA4gBARIPCgJ0bxgFIAEoCUgEiAEBEhMKBmN1cnNvchgGIAEoCUgFiAEBEhIKBWxpbWl0GAcgASgNSAaIAQFCBwoFX3R5cGVCCQoHX3N0YXR1c0ILCglfY3VycmVuY3lCBwoFX2Zyb21CBQoDX3RvQgkKB19jdXJzb3JCCAoGX2xpbWl0IisKEVRyYW5zYWN0aW9uTG9va3VwEhYKDnRyYW5zYWN0aW9uX2lkGAEgASgJIrYDCgtUcmFuc2FjdGlvbhIWCg50cmFuc2FjdGlvbl9pZBgBIAEoCRIYChB0cmFuc2FjdGlvbl90eXBlGAIgASgJEhgKEHJlcXVlc3RlZF9hbW91bnQYAyABKAkSGgoScmVxdWVzdGVkX2N1cnJlbmN5GAQgASgJEhoKDWFjdHVhbF9hbW91bnQYBSABKAlIAIgBARIcCg9hY3R1YWxfY3VycmVuY3kYBiABKAlIAYgBARISCgpmZWVfYW1vdW50GAcgASgJEhQKDGZlZV9jdXJyZW5jeRgIIAEoCRISCgpjcmVhdGVkX2F0GAkgASgJEhkKDGNvbXBsZXRlZF9hdBgKIAEoCUgCiAEBEhYKDmRpc3BsYXlfc3RhdHVzGAsgASgJEhUKDWRldGFpbF9zdGF0dXMYDCABKAkSIAoTZmFpbHVyZV9yZWFzb25fY29kZRgNIAEoCUgDiAEBEgwKBHJhaWwYDiABKAlCEAoOX2FjdHVhbF9hbW91bnRCEgoQX2FjdHVhbF9jdXJyZW5jeUIPCg1fY29tcGxldGVkX2F0QhYKFF9mYWlsdXJlX3JlYXNvbl9jb2RlIlYKD1RyYW5zYWN0aW9uUGFnZRIuCgVpdGVtcxgBIAMoCzIfLm9jdG9wb3J0LndhbGxldC52MS5UcmFuc2FjdGlvbhITCgtuZXh0X2N1cnNvchgCIAEoCUI9WjtnaXRodWIuY29tL2NrYW5uZXIvbHAtbW0vYmFja2VuZC9pbnRlcm5hbC9nZW4vd2FsbGV0O3dhbGxldGIGcHJvdG8z");
 
 /**
  * @generated from message octoport.wallet.v1.Nothing
@@ -519,6 +519,8 @@ export const TotpConfirmRequestSchema: GenMessage<TotpConfirmRequest> = /*@__PUR
 export type RecoveryRequest = Message<"octoport.wallet.v1.RecoveryRequest"> & {
   /**
    * LOST_TOTP or LOST_FUND_PASSWORD. LOST_TOTP does not apply without a bound authenticator.
+   * A RECOVERY session accepts LOST_TOTP only; LOST_FUND_PASSWORD needs a FULL session.
+   * The server enforces both.
    *
    * @generated from field: string kind = 1;
    */
@@ -1300,6 +1302,30 @@ export const BeneficiarySchema: GenMessage<Beneficiary> = /*@__PURE__*/
   messageDesc(file_wallet, 37);
 
 /**
+ * limit is capped by the server at pageSize (wallet-formats.json).
+ *
+ * @generated from message octoport.wallet.v1.BeneficiaryFilter
+ */
+export type BeneficiaryFilter = Message<"octoport.wallet.v1.BeneficiaryFilter"> & {
+  /**
+   * @generated from field: optional string cursor = 1;
+   */
+  cursor?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 2;
+   */
+  limit?: number | undefined;
+};
+
+/**
+ * Describes the message octoport.wallet.v1.BeneficiaryFilter.
+ * Use `create(BeneficiaryFilterSchema)` to create a new message.
+ */
+export const BeneficiaryFilterSchema: GenMessage<BeneficiaryFilter> = /*@__PURE__*/
+  messageDesc(file_wallet, 38);
+
+/**
  * @generated from message octoport.wallet.v1.BeneficiaryPage
  */
 export type BeneficiaryPage = Message<"octoport.wallet.v1.BeneficiaryPage"> & {
@@ -1307,6 +1333,13 @@ export type BeneficiaryPage = Message<"octoport.wallet.v1.BeneficiaryPage"> & {
    * @generated from field: repeated octoport.wallet.v1.Beneficiary items = 1;
    */
   items: Beneficiary[];
+
+  /**
+   * Empty on the last page.
+   *
+   * @generated from field: string next_cursor = 2;
+   */
+  nextCursor: string;
 };
 
 /**
@@ -1314,7 +1347,7 @@ export type BeneficiaryPage = Message<"octoport.wallet.v1.BeneficiaryPage"> & {
  * Use `create(BeneficiaryPageSchema)` to create a new message.
  */
 export const BeneficiaryPageSchema: GenMessage<BeneficiaryPage> = /*@__PURE__*/
-  messageDesc(file_wallet, 38);
+  messageDesc(file_wallet, 39);
 
 /**
  * @generated from message octoport.wallet.v1.BeneficiaryLookup
@@ -1331,7 +1364,7 @@ export type BeneficiaryLookup = Message<"octoport.wallet.v1.BeneficiaryLookup"> 
  * Use `create(BeneficiaryLookupSchema)` to create a new message.
  */
 export const BeneficiaryLookupSchema: GenMessage<BeneficiaryLookup> = /*@__PURE__*/
-  messageDesc(file_wallet, 39);
+  messageDesc(file_wallet, 40);
 
 /**
  * @generated from message octoport.wallet.v1.WithdrawalPreviewRequest
@@ -1360,9 +1393,11 @@ export type WithdrawalPreviewRequest = Message<"octoport.wallet.v1.WithdrawalPre
  * Use `create(WithdrawalPreviewRequestSchema)` to create a new message.
  */
 export const WithdrawalPreviewRequestSchema: GenMessage<WithdrawalPreviewRequest> = /*@__PURE__*/
-  messageDesc(file_wallet, 40);
+  messageDesc(file_wallet, 41);
 
 /**
+ * fee_amount + net_amount = requested_amount. Amounts as on Withdrawal.
+ *
  * @generated from message octoport.wallet.v1.WithdrawalPreview
  */
 export type WithdrawalPreview = Message<"octoport.wallet.v1.WithdrawalPreview"> & {
@@ -1421,7 +1456,7 @@ export type WithdrawalPreview = Message<"octoport.wallet.v1.WithdrawalPreview"> 
  * Use `create(WithdrawalPreviewSchema)` to create a new message.
  */
 export const WithdrawalPreviewSchema: GenMessage<WithdrawalPreview> = /*@__PURE__*/
-  messageDesc(file_wallet, 41);
+  messageDesc(file_wallet, 42);
 
 /**
  * @generated from message octoport.wallet.v1.WithdrawalRequest
@@ -1513,7 +1548,7 @@ export type WithdrawalRequest = Message<"octoport.wallet.v1.WithdrawalRequest"> 
  * Use `create(WithdrawalRequestSchema)` to create a new message.
  */
 export const WithdrawalRequestSchema: GenMessage<WithdrawalRequest> = /*@__PURE__*/
-  messageDesc(file_wallet, 42);
+  messageDesc(file_wallet, 43);
 
 /**
  * @generated from message octoport.wallet.v1.Withdrawal
@@ -1545,22 +1580,28 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
   displayTarget: string;
 
   /**
+   * The total the customer asked for, frozen from the balance.
+   *
    * @generated from field: string requested_amount = 6;
    */
   requestedAmount: string;
 
   /**
+   * The fee consented to at submission.
+   *
    * @generated from field: string fee_amount = 7;
    */
   feeAmount: string;
 
   /**
+   * requested_amount - fee_amount.
+   *
    * @generated from field: string net_amount = 8;
    */
   netAmount: string;
 
   /**
-   * Confirmed by the external channel so far.
+   * Confirmed as paid to the receiver, without any fee.
    *
    * @generated from field: string settled_amount = 9;
    */
@@ -1592,14 +1633,14 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
   failureReasonCode?: string | undefined;
 
   /**
-   * Returned to the balance because it was never paid out.
+   * Never paid out and returned to the balance.
    *
    * @generated from field: string refunded_amount = 15;
    */
   refundedAmount: string;
 
   /**
-   * Sent back by the receiving bank after the payout had completed.
+   * Credited back to the customer after a completed payout was sent back by the bank.
    *
    * @generated from field: string returned_amount = 16;
    */
@@ -1611,6 +1652,13 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
    * @generated from field: optional string charge_bearer = 17;
    */
   chargeBearer?: string | undefined;
+
+  /**
+   * The fee actually collected so far.
+   *
+   * @generated from field: string charged_fee_amount = 18;
+   */
+  chargedFeeAmount: string;
 };
 
 /**
@@ -1618,7 +1666,7 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
  * Use `create(WithdrawalSchema)` to create a new message.
  */
 export const WithdrawalSchema: GenMessage<Withdrawal> = /*@__PURE__*/
-  messageDesc(file_wallet, 43);
+  messageDesc(file_wallet, 44);
 
 /**
  * @generated from message octoport.wallet.v1.WithdrawalLookup
@@ -1635,7 +1683,7 @@ export type WithdrawalLookup = Message<"octoport.wallet.v1.WithdrawalLookup"> & 
  * Use `create(WithdrawalLookupSchema)` to create a new message.
  */
 export const WithdrawalLookupSchema: GenMessage<WithdrawalLookup> = /*@__PURE__*/
-  messageDesc(file_wallet, 44);
+  messageDesc(file_wallet, 45);
 
 /**
  * @generated from message octoport.wallet.v1.ClientWithdrawalLookup
@@ -1652,7 +1700,7 @@ export type ClientWithdrawalLookup = Message<"octoport.wallet.v1.ClientWithdrawa
  * Use `create(ClientWithdrawalLookupSchema)` to create a new message.
  */
 export const ClientWithdrawalLookupSchema: GenMessage<ClientWithdrawalLookup> = /*@__PURE__*/
-  messageDesc(file_wallet, 45);
+  messageDesc(file_wallet, 46);
 
 /**
  * @generated from message octoport.wallet.v1.ConvertQuoteRequest
@@ -1691,7 +1739,7 @@ export type ConvertQuoteRequest = Message<"octoport.wallet.v1.ConvertQuoteReques
  * Use `create(ConvertQuoteRequestSchema)` to create a new message.
  */
 export const ConvertQuoteRequestSchema: GenMessage<ConvertQuoteRequest> = /*@__PURE__*/
-  messageDesc(file_wallet, 46);
+  messageDesc(file_wallet, 47);
 
 /**
  * @generated from message octoport.wallet.v1.ConvertQuote
@@ -1759,7 +1807,7 @@ export type ConvertQuote = Message<"octoport.wallet.v1.ConvertQuote"> & {
  * Use `create(ConvertQuoteSchema)` to create a new message.
  */
 export const ConvertQuoteSchema: GenMessage<ConvertQuote> = /*@__PURE__*/
-  messageDesc(file_wallet, 47);
+  messageDesc(file_wallet, 48);
 
 /**
  * @generated from message octoport.wallet.v1.ConvertRequest
@@ -1781,7 +1829,7 @@ export type ConvertRequest = Message<"octoport.wallet.v1.ConvertRequest"> & {
  * Use `create(ConvertRequestSchema)` to create a new message.
  */
 export const ConvertRequestSchema: GenMessage<ConvertRequest> = /*@__PURE__*/
-  messageDesc(file_wallet, 48);
+  messageDesc(file_wallet, 49);
 
 /**
  * @generated from message octoport.wallet.v1.ConvertOrder
@@ -1848,7 +1896,7 @@ export type ConvertOrder = Message<"octoport.wallet.v1.ConvertOrder"> & {
  * Use `create(ConvertOrderSchema)` to create a new message.
  */
 export const ConvertOrderSchema: GenMessage<ConvertOrder> = /*@__PURE__*/
-  messageDesc(file_wallet, 49);
+  messageDesc(file_wallet, 50);
 
 /**
  * @generated from message octoport.wallet.v1.ClientOrderLookup
@@ -1865,7 +1913,7 @@ export type ClientOrderLookup = Message<"octoport.wallet.v1.ClientOrderLookup"> 
  * Use `create(ClientOrderLookupSchema)` to create a new message.
  */
 export const ClientOrderLookupSchema: GenMessage<ClientOrderLookup> = /*@__PURE__*/
-  messageDesc(file_wallet, 50);
+  messageDesc(file_wallet, 51);
 
 /**
  * @generated from message octoport.wallet.v1.TransactionFilter
@@ -1914,7 +1962,7 @@ export type TransactionFilter = Message<"octoport.wallet.v1.TransactionFilter"> 
  * Use `create(TransactionFilterSchema)` to create a new message.
  */
 export const TransactionFilterSchema: GenMessage<TransactionFilter> = /*@__PURE__*/
-  messageDesc(file_wallet, 51);
+  messageDesc(file_wallet, 52);
 
 /**
  * @generated from message octoport.wallet.v1.TransactionLookup
@@ -1931,7 +1979,7 @@ export type TransactionLookup = Message<"octoport.wallet.v1.TransactionLookup"> 
  * Use `create(TransactionLookupSchema)` to create a new message.
  */
 export const TransactionLookupSchema: GenMessage<TransactionLookup> = /*@__PURE__*/
-  messageDesc(file_wallet, 52);
+  messageDesc(file_wallet, 53);
 
 /**
  * @generated from message octoport.wallet.v1.Transaction
@@ -1960,7 +2008,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   requestedCurrency: string;
 
   /**
-   * Absent until the external or internal settlement is final.
+   * Withdrawal: equals settled_amount, present once something has been paid.
+   * Deposit: the net amount credited. Conversion: the net amount bought.
    *
    * @generated from field: optional string actual_amount = 5;
    */
@@ -1972,6 +2021,9 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   actualCurrency?: string | undefined;
 
   /**
+   * Withdrawal: the consented fee, not the collected one. Deposit and conversion:
+   * the fee taken from the amount.
+   *
    * @generated from field: string fee_amount = 7;
    */
   feeAmount: string;
@@ -2019,7 +2071,7 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
  * Use `create(TransactionSchema)` to create a new message.
  */
 export const TransactionSchema: GenMessage<Transaction> = /*@__PURE__*/
-  messageDesc(file_wallet, 53);
+  messageDesc(file_wallet, 54);
 
 /**
  * @generated from message octoport.wallet.v1.TransactionPage
@@ -2041,4 +2093,4 @@ export type TransactionPage = Message<"octoport.wallet.v1.TransactionPage"> & {
  * Use `create(TransactionPageSchema)` to create a new message.
  */
 export const TransactionPageSchema: GenMessage<TransactionPage> = /*@__PURE__*/
-  messageDesc(file_wallet, 54);
+  messageDesc(file_wallet, 55);

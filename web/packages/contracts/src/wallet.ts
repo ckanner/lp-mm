@@ -83,6 +83,9 @@ type Condition = Readonly<{
   positive?: boolean;
   zero?: boolean;
   atMost?: string;
+  equals?: string;
+  // Replaces field as the subject of atMost and equals.
+  sum?: readonly string[];
   statusOf?: string;
   table?: string;
   not?: Condition;
@@ -251,6 +254,16 @@ function sibling(raw: unknown, schema: DescMessage, path: string): unknown {
 
 const decimal = (value: unknown) => coefficient(value as string, 18, true);
 
+// A field or an exact decimal sum against another field, on integer coefficients.
+// A missing amount satisfies neither comparison.
+function compares(rule: Condition, raw: Json, schema: DescMessage): boolean {
+  const terms = (rule.sum ?? [rule.field as string]).map((path) => sibling(raw, schema, path));
+  if (terms.includes(undefined)) return false;
+  const total = terms.reduce<bigint>((sum, term) => sum + decimal(term), 0n);
+  if (rule.equals !== undefined) return total === decimal(sibling(raw, schema, rule.equals));
+  return total <= decimal(sibling(raw, schema, rule.atMost as string));
+}
+
 function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
   const check = (child: Condition) => holds(child, raw, schema);
   if (rule.not) return !check(rule.not);
@@ -258,6 +271,7 @@ function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
   if (rule.iff) return check(rule.iff[0] as Condition) === check(rule.iff[1] as Condition);
   if (rule.all) return rule.all.every(check);
   if (rule.any) return rule.any.some(check);
+  if (rule.atMost !== undefined || rule.equals !== undefined) return compares(rule, raw, schema);
   const value = sibling(raw, schema, rule.field as string);
   if (rule.present !== undefined) return (value !== undefined) === rule.present;
   if (rule.in) return rule.in.includes(value);
@@ -266,11 +280,8 @@ function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
     const from = sibling(raw, schema, rule.statusOf) as string;
     return Object.hasOwn(table, from) && value === table[from];
   }
-  if (value === undefined) return false;
-  if (rule.atMost !== undefined) {
-    return decimal(value) <= decimal(sibling(raw, schema, rule.atMost));
-  }
   // Positive or zero.
+  if (value === undefined) return false;
   return decimal(value) > 0n === (rule.positive === true);
 }
 
@@ -320,6 +331,9 @@ function check(raw: unknown, field: DescField, rule: Rule, parent: Json, schema:
   };
   if (field.fieldKind !== "list") return one(raw);
   requireField(Array.isArray(raw));
+  // A message with a cursor is one page of a longer list.
+  const page = schema.fields.some((other) => other.name === "next_cursor");
+  requireField(!page || raw.length <= walletFormats.pageSize);
   for (const item of raw) one(item);
 }
 

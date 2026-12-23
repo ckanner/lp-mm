@@ -28,5 +28,28 @@ test("构建产物中的旧品牌会被拦下", (t) => {
     assert.throws(() => verifyBrand([dist]), /旧品牌/, name);
     rmSync(file);
   }
-  assert.equal(built.length, 4);
+});
+
+test("扫描目录从 apps 推导，缺任何一个应用的产物即失败", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "brand-apps-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "apps"));
+  assert.throws(() => verifyBrand(built(root)));
+  writeFileSync(join(root, "apps", "README.md"), "");
+  const produce = (path) => {
+    mkdirSync(join(root, path), { recursive: true });
+    writeFileSync(join(root, path, "index.html"), "<title>Octoport</title>");
+  };
+  for (const app of ["first", "second"]) {
+    produce(join("apps", app, "dist"));
+    produce(join("artifacts", `demo-${app}`));
+  }
+  assert.equal(built(root).length, 4);
+  verifyBrand(built(root));
+  mkdirSync(join(root, "apps", "added"));
+  assert.throws(() => verifyBrand(built(root)), /ENOENT/);
+  produce(join("artifacts", "demo-added"));
+  assert.throws(() => verifyBrand(built(root)), /ENOENT/);
+  produce(join("apps", "added", "dist"));
+  verifyBrand(built(root));
 });

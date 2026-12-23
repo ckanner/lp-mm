@@ -57,6 +57,8 @@ def read_book(path):
             cells = sheets[item.get("name")] = {}
             for cell in xml(part).iter(NS + "c"):
                 ref, kind = cell.get("r"), cell.get("t")
+                # A repeated reference would silently hide one of the two values.
+                check(ref not in cells, f"{part} {ref} 单元格引用重复")
                 value = cell.findtext(NS + "v", "")
                 formula = cell.find(NS + "f")
                 check(kind != "e", f"{part} {ref} 存在计算错误")

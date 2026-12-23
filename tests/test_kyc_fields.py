@@ -95,6 +95,20 @@ def problems(kyc):
 
     owners = kyc["business"]["owners"]
     ownership_rules(owners)
+    # An owner by shares declares at least the threshold; anyone else declares no percentage.
+    share = {"id": "ownershipPercent", "each": {"any": [
+        {"field": "ownership", "in": ["false"]}, {"field": "percent", "atLeast": "ownershipThreshold"}]}}
+    percent = next((f for f in owners["fields"] if f["id"] == "percent"), {})
+    if share not in owners["rules"]:
+        found.append("持股比例下限规则缺失")
+    if percent.get("required") != {"field": "ownership", "in": ["true"]}:
+        found.append("持股比例须仅在持股时填写")
+    ceiling = kyc["types"]["percent"].get("pattern", "")
+    try:
+        if not re.fullmatch(ceiling, "100") or any(re.fullmatch(ceiling, v) for v in ("100.01", "101", "-1")):
+            found.append("持股比例上限无效")
+    except re.error:
+        pass  # Reported above as an uncompilable pattern.
     unique("恢复附件槽", [a["slot"] for a in kyc["recovery"]["attachments"]])
     opening = {a["slot"] for body in (kyc["individual"], kyc["business"], owners) for a in body["attachments"]}
     if opening & {a["slot"] for a in kyc["recovery"]["attachments"]}:
@@ -124,6 +138,7 @@ class KycFields(unittest.TestCase):
     def test_each_defect_is_reported(self):
         first = lambda k: k["individual"]["fields"][0]  # noqa: E731
         owners = lambda k: k["business"]["owners"]  # noqa: E731
+        rule = lambda k, name: next(r for r in owners(k)["rules"] if r["id"] == name)  # noqa: E731
         defects = {
             "引用不存在的字段": lambda k: first(k).update(required={"field": "ghost", "in": ["a"]}),
             "条件取值": lambda k: first(k).update(required={"field": "nationality", "in": ["XX"]}),
@@ -143,12 +158,17 @@ class KycFields(unittest.TestCase):
             "正则无法编译": lambda k: k["types"]["ssn"].update(pattern="("),
             "算法名未知": lambda k: k["types"]["cnId"].update(algorithm="mod10"),
             "缺少共享校验": lambda k: k["types"]["phone"].pop("pattern"),
+            "持股比例下限规则缺失": lambda k: owners(k)["rules"].pop(
+                [r["id"] for r in owners(k)["rules"]].index("ownershipPercent")),
+            "仅在持股时填写": lambda k: owners(k)["fields"][
+                [f["id"] for f in owners(k)["fields"]].index("percent")].update(required=True),
+            "持股比例上限无效": lambda k: k["types"]["percent"].update(pattern=r"[0-9]+(\.[0-9]+)?"),
             "受益人规则 重复": lambda k: owners(k)["rules"].append(owners(k)["rules"][0]),
             "结构无效": lambda k: owners(k)["rules"][0].update(none={"field": "control", "in": ["true"]}),
             "引用不存在的字段 role": lambda k: owners(k)["rules"][1]["atLeastOne"].update(field="role"),
-            "引用不存在的字段 ghost": lambda k: owners(k)["rules"][2]["when"].update(field="ghost"),
-            "条件取值不属于 boolean": lambda k: owners(k)["rules"][3]["when"].update({"in": ["yes"]}),
-            "阈值引用无效": lambda k: owners(k)["rules"][2]["atLeastOne"]["any"][0].update(atLeast="ghost"),
+            "引用不存在的字段 ghost": lambda k: rule(k, "thresholdDeclared")["when"].update(field="ghost"),
+            "条件取值不属于 boolean": lambda k: rule(k, "thresholdDenied")["when"].update({"in": ["yes"]}),
+            "阈值引用无效": lambda k: rule(k, "thresholdDeclared")["atLeastOne"]["any"][0].update(atLeast="ghost"),
             "恢复附件槽 重复": lambda k: k["recovery"]["attachments"].append(k["recovery"]["attachments"][0]),
             "混用": lambda k: k["recovery"]["attachments"].append({"slot": "passport", "required": True}),
         }

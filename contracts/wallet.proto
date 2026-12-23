@@ -117,6 +117,8 @@ message TotpConfirmRequest {
 }
 message RecoveryRequest {
   // LOST_TOTP or LOST_FUND_PASSWORD. LOST_TOTP does not apply without a bound authenticator.
+  // A RECOVERY session accepts LOST_TOTP only; LOST_FUND_PASSWORD needs a FULL session.
+  // The server enforces both.
   string kind = 1;
   string login_password = 2;
   string mail_token = 3;
@@ -282,8 +284,15 @@ message Beneficiary {
   bool verified = 8;
   string created_at = 9;
 }
+// limit is capped by the server at pageSize (wallet-formats.json).
+message BeneficiaryFilter {
+  optional string cursor = 1;
+  optional uint32 limit = 2;
+}
 message BeneficiaryPage {
   repeated Beneficiary items = 1;
+  // Empty on the last page.
+  string next_cursor = 2;
 }
 message BeneficiaryLookup {
   string beneficiary_id = 1;
@@ -294,6 +303,7 @@ message WithdrawalPreviewRequest {
   // SHA or OUR. Required for USD_SWIFT, absent for every other rail.
   optional string charge_bearer = 3;
 }
+// fee_amount + net_amount = requested_amount. Amounts as on Withdrawal.
 message WithdrawalPreview {
   string rail = 1;
   string currency = 2;
@@ -334,22 +344,27 @@ message Withdrawal {
   string currency = 3;
   string rail = 4;
   string display_target = 5;
+  // The total the customer asked for, frozen from the balance.
   string requested_amount = 6;
+  // The fee consented to at submission.
   string fee_amount = 7;
+  // requested_amount - fee_amount.
   string net_amount = 8;
-  // Confirmed by the external channel so far.
+  // Confirmed as paid to the receiver, without any fee.
   string settled_amount = 9;
   string display_status = 10;
   string detail_status = 11;
   string created_at = 12;
   optional string completed_at = 13;
   optional string failure_reason_code = 14;
-  // Returned to the balance because it was never paid out.
+  // Never paid out and returned to the balance.
   string refunded_amount = 15;
-  // Sent back by the receiving bank after the payout had completed.
+  // Credited back to the customer after a completed payout was sent back by the bank.
   string returned_amount = 16;
   // Present for USD_SWIFT only.
   optional string charge_bearer = 17;
+  // The fee actually collected so far.
+  string charged_fee_amount = 18;
 }
 message WithdrawalLookup {
   string withdrawal_id = 1;
@@ -425,9 +440,12 @@ message Transaction {
   string transaction_type = 2;
   string requested_amount = 3;
   string requested_currency = 4;
-  // Absent until the external or internal settlement is final.
+  // Withdrawal: equals settled_amount, present once something has been paid.
+  // Deposit: the net amount credited. Conversion: the net amount bought.
   optional string actual_amount = 5;
   optional string actual_currency = 6;
+  // Withdrawal: the consented fee, not the collected one. Deposit and conversion:
+  // the fee taken from the amount.
   string fee_amount = 7;
   string fee_currency = 8;
   string created_at = 9;

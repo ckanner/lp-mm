@@ -1058,6 +1058,8 @@ func (x *TotpConfirmRequest) GetOtp() string {
 type RecoveryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// LOST_TOTP or LOST_FUND_PASSWORD. LOST_TOTP does not apply without a bound authenticator.
+	// A RECOVERY session accepts LOST_TOTP only; LOST_FUND_PASSWORD needs a FULL session.
+	// The server enforces both.
 	Kind            string  `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	LoginPassword   string  `protobuf:"bytes,2,opt,name=login_password,json=loginPassword,proto3" json:"login_password,omitempty"`
 	MailToken       string  `protobuf:"bytes,3,opt,name=mail_token,json=mailToken,proto3" json:"mail_token,omitempty"`
@@ -2668,16 +2670,71 @@ func (x *Beneficiary) GetCreatedAt() string {
 	return ""
 }
 
-type BeneficiaryPage struct {
+// limit is capped by the server at pageSize (wallet-formats.json).
+type BeneficiaryFilter struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*Beneficiary         `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	Cursor        *string                `protobuf:"bytes,1,opt,name=cursor,proto3,oneof" json:"cursor,omitempty"`
+	Limit         *uint32                `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeneficiaryFilter) Reset() {
+	*x = BeneficiaryFilter{}
+	mi := &file_wallet_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeneficiaryFilter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeneficiaryFilter) ProtoMessage() {}
+
+func (x *BeneficiaryFilter) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeneficiaryFilter.ProtoReflect.Descriptor instead.
+func (*BeneficiaryFilter) Descriptor() ([]byte, []int) {
+	return file_wallet_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *BeneficiaryFilter) GetCursor() string {
+	if x != nil && x.Cursor != nil {
+		return *x.Cursor
+	}
+	return ""
+}
+
+func (x *BeneficiaryFilter) GetLimit() uint32 {
+	if x != nil && x.Limit != nil {
+		return *x.Limit
+	}
+	return 0
+}
+
+type BeneficiaryPage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Items []*Beneficiary         `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// Empty on the last page.
+	NextCursor    string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BeneficiaryPage) Reset() {
 	*x = BeneficiaryPage{}
-	mi := &file_wallet_proto_msgTypes[38]
+	mi := &file_wallet_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2689,7 +2746,7 @@ func (x *BeneficiaryPage) String() string {
 func (*BeneficiaryPage) ProtoMessage() {}
 
 func (x *BeneficiaryPage) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[38]
+	mi := &file_wallet_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2702,7 +2759,7 @@ func (x *BeneficiaryPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeneficiaryPage.ProtoReflect.Descriptor instead.
 func (*BeneficiaryPage) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{38}
+	return file_wallet_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *BeneficiaryPage) GetItems() []*Beneficiary {
@@ -2710,6 +2767,13 @@ func (x *BeneficiaryPage) GetItems() []*Beneficiary {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *BeneficiaryPage) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
 }
 
 type BeneficiaryLookup struct {
@@ -2721,7 +2785,7 @@ type BeneficiaryLookup struct {
 
 func (x *BeneficiaryLookup) Reset() {
 	*x = BeneficiaryLookup{}
-	mi := &file_wallet_proto_msgTypes[39]
+	mi := &file_wallet_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2733,7 +2797,7 @@ func (x *BeneficiaryLookup) String() string {
 func (*BeneficiaryLookup) ProtoMessage() {}
 
 func (x *BeneficiaryLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[39]
+	mi := &file_wallet_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2746,7 +2810,7 @@ func (x *BeneficiaryLookup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeneficiaryLookup.ProtoReflect.Descriptor instead.
 func (*BeneficiaryLookup) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{39}
+	return file_wallet_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *BeneficiaryLookup) GetBeneficiaryId() string {
@@ -2768,7 +2832,7 @@ type WithdrawalPreviewRequest struct {
 
 func (x *WithdrawalPreviewRequest) Reset() {
 	*x = WithdrawalPreviewRequest{}
-	mi := &file_wallet_proto_msgTypes[40]
+	mi := &file_wallet_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2780,7 +2844,7 @@ func (x *WithdrawalPreviewRequest) String() string {
 func (*WithdrawalPreviewRequest) ProtoMessage() {}
 
 func (x *WithdrawalPreviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[40]
+	mi := &file_wallet_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2793,7 +2857,7 @@ func (x *WithdrawalPreviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawalPreviewRequest.ProtoReflect.Descriptor instead.
 func (*WithdrawalPreviewRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{40}
+	return file_wallet_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *WithdrawalPreviewRequest) GetRail() string {
@@ -2817,6 +2881,7 @@ func (x *WithdrawalPreviewRequest) GetChargeBearer() string {
 	return ""
 }
 
+// fee_amount + net_amount = requested_amount. Amounts as on Withdrawal.
 type WithdrawalPreview struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Rail            string                 `protobuf:"bytes,1,opt,name=rail,proto3" json:"rail,omitempty"`
@@ -2836,7 +2901,7 @@ type WithdrawalPreview struct {
 
 func (x *WithdrawalPreview) Reset() {
 	*x = WithdrawalPreview{}
-	mi := &file_wallet_proto_msgTypes[41]
+	mi := &file_wallet_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2848,7 +2913,7 @@ func (x *WithdrawalPreview) String() string {
 func (*WithdrawalPreview) ProtoMessage() {}
 
 func (x *WithdrawalPreview) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[41]
+	mi := &file_wallet_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2861,7 +2926,7 @@ func (x *WithdrawalPreview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawalPreview.ProtoReflect.Descriptor instead.
 func (*WithdrawalPreview) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{41}
+	return file_wallet_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *WithdrawalPreview) GetRail() string {
@@ -2955,7 +3020,7 @@ type WithdrawalRequest struct {
 
 func (x *WithdrawalRequest) Reset() {
 	*x = WithdrawalRequest{}
-	mi := &file_wallet_proto_msgTypes[42]
+	mi := &file_wallet_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2967,7 +3032,7 @@ func (x *WithdrawalRequest) String() string {
 func (*WithdrawalRequest) ProtoMessage() {}
 
 func (x *WithdrawalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[42]
+	mi := &file_wallet_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2980,7 +3045,7 @@ func (x *WithdrawalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawalRequest.ProtoReflect.Descriptor instead.
 func (*WithdrawalRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{42}
+	return file_wallet_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *WithdrawalRequest) GetClientWithdrawalId() string {
@@ -3116,29 +3181,34 @@ type Withdrawal struct {
 	Currency           string                 `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
 	Rail               string                 `protobuf:"bytes,4,opt,name=rail,proto3" json:"rail,omitempty"`
 	DisplayTarget      string                 `protobuf:"bytes,5,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
-	RequestedAmount    string                 `protobuf:"bytes,6,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
-	FeeAmount          string                 `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
-	NetAmount          string                 `protobuf:"bytes,8,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
-	// Confirmed by the external channel so far.
+	// The total the customer asked for, frozen from the balance.
+	RequestedAmount string `protobuf:"bytes,6,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
+	// The fee consented to at submission.
+	FeeAmount string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
+	// requested_amount - fee_amount.
+	NetAmount string `protobuf:"bytes,8,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
+	// Confirmed as paid to the receiver, without any fee.
 	SettledAmount     string  `protobuf:"bytes,9,opt,name=settled_amount,json=settledAmount,proto3" json:"settled_amount,omitempty"`
 	DisplayStatus     string  `protobuf:"bytes,10,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
 	DetailStatus      string  `protobuf:"bytes,11,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
 	CreatedAt         string  `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	CompletedAt       *string `protobuf:"bytes,13,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
 	FailureReasonCode *string `protobuf:"bytes,14,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
-	// Returned to the balance because it was never paid out.
+	// Never paid out and returned to the balance.
 	RefundedAmount string `protobuf:"bytes,15,opt,name=refunded_amount,json=refundedAmount,proto3" json:"refunded_amount,omitempty"`
-	// Sent back by the receiving bank after the payout had completed.
+	// Credited back to the customer after a completed payout was sent back by the bank.
 	ReturnedAmount string `protobuf:"bytes,16,opt,name=returned_amount,json=returnedAmount,proto3" json:"returned_amount,omitempty"`
 	// Present for USD_SWIFT only.
-	ChargeBearer  *string `protobuf:"bytes,17,opt,name=charge_bearer,json=chargeBearer,proto3,oneof" json:"charge_bearer,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ChargeBearer *string `protobuf:"bytes,17,opt,name=charge_bearer,json=chargeBearer,proto3,oneof" json:"charge_bearer,omitempty"`
+	// The fee actually collected so far.
+	ChargedFeeAmount string `protobuf:"bytes,18,opt,name=charged_fee_amount,json=chargedFeeAmount,proto3" json:"charged_fee_amount,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Withdrawal) Reset() {
 	*x = Withdrawal{}
-	mi := &file_wallet_proto_msgTypes[43]
+	mi := &file_wallet_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3150,7 +3220,7 @@ func (x *Withdrawal) String() string {
 func (*Withdrawal) ProtoMessage() {}
 
 func (x *Withdrawal) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[43]
+	mi := &file_wallet_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3163,7 +3233,7 @@ func (x *Withdrawal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Withdrawal.ProtoReflect.Descriptor instead.
 func (*Withdrawal) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{43}
+	return file_wallet_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *Withdrawal) GetWithdrawalId() string {
@@ -3285,6 +3355,13 @@ func (x *Withdrawal) GetChargeBearer() string {
 	return ""
 }
 
+func (x *Withdrawal) GetChargedFeeAmount() string {
+	if x != nil {
+		return x.ChargedFeeAmount
+	}
+	return ""
+}
+
 type WithdrawalLookup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WithdrawalId  string                 `protobuf:"bytes,1,opt,name=withdrawal_id,json=withdrawalId,proto3" json:"withdrawal_id,omitempty"`
@@ -3294,7 +3371,7 @@ type WithdrawalLookup struct {
 
 func (x *WithdrawalLookup) Reset() {
 	*x = WithdrawalLookup{}
-	mi := &file_wallet_proto_msgTypes[44]
+	mi := &file_wallet_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3306,7 +3383,7 @@ func (x *WithdrawalLookup) String() string {
 func (*WithdrawalLookup) ProtoMessage() {}
 
 func (x *WithdrawalLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[44]
+	mi := &file_wallet_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3319,7 +3396,7 @@ func (x *WithdrawalLookup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawalLookup.ProtoReflect.Descriptor instead.
 func (*WithdrawalLookup) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{44}
+	return file_wallet_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *WithdrawalLookup) GetWithdrawalId() string {
@@ -3338,7 +3415,7 @@ type ClientWithdrawalLookup struct {
 
 func (x *ClientWithdrawalLookup) Reset() {
 	*x = ClientWithdrawalLookup{}
-	mi := &file_wallet_proto_msgTypes[45]
+	mi := &file_wallet_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3350,7 +3427,7 @@ func (x *ClientWithdrawalLookup) String() string {
 func (*ClientWithdrawalLookup) ProtoMessage() {}
 
 func (x *ClientWithdrawalLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[45]
+	mi := &file_wallet_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3363,7 +3440,7 @@ func (x *ClientWithdrawalLookup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientWithdrawalLookup.ProtoReflect.Descriptor instead.
 func (*ClientWithdrawalLookup) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{45}
+	return file_wallet_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ClientWithdrawalLookup) GetClientWithdrawalId() string {
@@ -3388,7 +3465,7 @@ type ConvertQuoteRequest struct {
 
 func (x *ConvertQuoteRequest) Reset() {
 	*x = ConvertQuoteRequest{}
-	mi := &file_wallet_proto_msgTypes[46]
+	mi := &file_wallet_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3400,7 +3477,7 @@ func (x *ConvertQuoteRequest) String() string {
 func (*ConvertQuoteRequest) ProtoMessage() {}
 
 func (x *ConvertQuoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[46]
+	mi := &file_wallet_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3413,7 +3490,7 @@ func (x *ConvertQuoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertQuoteRequest.ProtoReflect.Descriptor instead.
 func (*ConvertQuoteRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{46}
+	return file_wallet_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ConvertQuoteRequest) GetFromCurrency() string {
@@ -3492,7 +3569,7 @@ type ConvertQuote struct {
 
 func (x *ConvertQuote) Reset() {
 	*x = ConvertQuote{}
-	mi := &file_wallet_proto_msgTypes[47]
+	mi := &file_wallet_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3504,7 +3581,7 @@ func (x *ConvertQuote) String() string {
 func (*ConvertQuote) ProtoMessage() {}
 
 func (x *ConvertQuote) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[47]
+	mi := &file_wallet_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3517,7 +3594,7 @@ func (x *ConvertQuote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertQuote.ProtoReflect.Descriptor instead.
 func (*ConvertQuote) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{47}
+	return file_wallet_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ConvertQuote) GetQuoteId() string {
@@ -3600,7 +3677,7 @@ type ConvertRequest struct {
 
 func (x *ConvertRequest) Reset() {
 	*x = ConvertRequest{}
-	mi := &file_wallet_proto_msgTypes[48]
+	mi := &file_wallet_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3612,7 +3689,7 @@ func (x *ConvertRequest) String() string {
 func (*ConvertRequest) ProtoMessage() {}
 
 func (x *ConvertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[48]
+	mi := &file_wallet_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3625,7 +3702,7 @@ func (x *ConvertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertRequest.ProtoReflect.Descriptor instead.
 func (*ConvertRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{48}
+	return file_wallet_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ConvertRequest) GetClientOrderId() string {
@@ -3661,7 +3738,7 @@ type ConvertOrder struct {
 
 func (x *ConvertOrder) Reset() {
 	*x = ConvertOrder{}
-	mi := &file_wallet_proto_msgTypes[49]
+	mi := &file_wallet_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3673,7 +3750,7 @@ func (x *ConvertOrder) String() string {
 func (*ConvertOrder) ProtoMessage() {}
 
 func (x *ConvertOrder) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[49]
+	mi := &file_wallet_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3686,7 +3763,7 @@ func (x *ConvertOrder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertOrder.ProtoReflect.Descriptor instead.
 func (*ConvertOrder) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{49}
+	return file_wallet_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ConvertOrder) GetOrderId() string {
@@ -3775,7 +3852,7 @@ type ClientOrderLookup struct {
 
 func (x *ClientOrderLookup) Reset() {
 	*x = ClientOrderLookup{}
-	mi := &file_wallet_proto_msgTypes[50]
+	mi := &file_wallet_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3787,7 +3864,7 @@ func (x *ClientOrderLookup) String() string {
 func (*ClientOrderLookup) ProtoMessage() {}
 
 func (x *ClientOrderLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[50]
+	mi := &file_wallet_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3800,7 +3877,7 @@ func (x *ClientOrderLookup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientOrderLookup.ProtoReflect.Descriptor instead.
 func (*ClientOrderLookup) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{50}
+	return file_wallet_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ClientOrderLookup) GetClientOrderId() string {
@@ -3826,7 +3903,7 @@ type TransactionFilter struct {
 
 func (x *TransactionFilter) Reset() {
 	*x = TransactionFilter{}
-	mi := &file_wallet_proto_msgTypes[51]
+	mi := &file_wallet_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3838,7 +3915,7 @@ func (x *TransactionFilter) String() string {
 func (*TransactionFilter) ProtoMessage() {}
 
 func (x *TransactionFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[51]
+	mi := &file_wallet_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3851,7 +3928,7 @@ func (x *TransactionFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionFilter.ProtoReflect.Descriptor instead.
 func (*TransactionFilter) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{51}
+	return file_wallet_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *TransactionFilter) GetType() string {
@@ -3912,7 +3989,7 @@ type TransactionLookup struct {
 
 func (x *TransactionLookup) Reset() {
 	*x = TransactionLookup{}
-	mi := &file_wallet_proto_msgTypes[52]
+	mi := &file_wallet_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3924,7 +4001,7 @@ func (x *TransactionLookup) String() string {
 func (*TransactionLookup) ProtoMessage() {}
 
 func (x *TransactionLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[52]
+	mi := &file_wallet_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3937,7 +4014,7 @@ func (x *TransactionLookup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionLookup.ProtoReflect.Descriptor instead.
 func (*TransactionLookup) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{52}
+	return file_wallet_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *TransactionLookup) GetTransactionId() string {
@@ -3954,9 +4031,12 @@ type Transaction struct {
 	TransactionType   string `protobuf:"bytes,2,opt,name=transaction_type,json=transactionType,proto3" json:"transaction_type,omitempty"`
 	RequestedAmount   string `protobuf:"bytes,3,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
 	RequestedCurrency string `protobuf:"bytes,4,opt,name=requested_currency,json=requestedCurrency,proto3" json:"requested_currency,omitempty"`
-	// Absent until the external or internal settlement is final.
-	ActualAmount      *string `protobuf:"bytes,5,opt,name=actual_amount,json=actualAmount,proto3,oneof" json:"actual_amount,omitempty"`
-	ActualCurrency    *string `protobuf:"bytes,6,opt,name=actual_currency,json=actualCurrency,proto3,oneof" json:"actual_currency,omitempty"`
+	// Withdrawal: equals settled_amount, present once something has been paid.
+	// Deposit: the net amount credited. Conversion: the net amount bought.
+	ActualAmount   *string `protobuf:"bytes,5,opt,name=actual_amount,json=actualAmount,proto3,oneof" json:"actual_amount,omitempty"`
+	ActualCurrency *string `protobuf:"bytes,6,opt,name=actual_currency,json=actualCurrency,proto3,oneof" json:"actual_currency,omitempty"`
+	// Withdrawal: the consented fee, not the collected one. Deposit and conversion:
+	// the fee taken from the amount.
 	FeeAmount         string  `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	FeeCurrency       string  `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
 	CreatedAt         string  `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -3972,7 +4052,7 @@ type Transaction struct {
 
 func (x *Transaction) Reset() {
 	*x = Transaction{}
-	mi := &file_wallet_proto_msgTypes[53]
+	mi := &file_wallet_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3984,7 +4064,7 @@ func (x *Transaction) String() string {
 func (*Transaction) ProtoMessage() {}
 
 func (x *Transaction) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[53]
+	mi := &file_wallet_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3997,7 +4077,7 @@ func (x *Transaction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Transaction.ProtoReflect.Descriptor instead.
 func (*Transaction) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{53}
+	return file_wallet_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Transaction) GetTransactionId() string {
@@ -4108,7 +4188,7 @@ type TransactionPage struct {
 
 func (x *TransactionPage) Reset() {
 	*x = TransactionPage{}
-	mi := &file_wallet_proto_msgTypes[54]
+	mi := &file_wallet_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4120,7 +4200,7 @@ func (x *TransactionPage) String() string {
 func (*TransactionPage) ProtoMessage() {}
 
 func (x *TransactionPage) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_proto_msgTypes[54]
+	mi := &file_wallet_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4133,7 +4213,7 @@ func (x *TransactionPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionPage.ProtoReflect.Descriptor instead.
 func (*TransactionPage) Descriptor() ([]byte, []int) {
-	return file_wallet_proto_rawDescGZIP(), []int{54}
+	return file_wallet_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *TransactionPage) GetItems() []*Transaction {
@@ -4396,9 +4476,16 @@ const file_wallet_proto_rawDesc = "" +
 	"\x0edisplay_target\x18\a \x01(\tR\rdisplayTarget\x12\x1a\n" +
 	"\bverified\x18\b \x01(\bR\bverified\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\t \x01(\tR\tcreatedAt\"H\n" +
+	"created_at\x18\t \x01(\tR\tcreatedAt\"`\n" +
+	"\x11BeneficiaryFilter\x12\x1b\n" +
+	"\x06cursor\x18\x01 \x01(\tH\x00R\x06cursor\x88\x01\x01\x12\x19\n" +
+	"\x05limit\x18\x02 \x01(\rH\x01R\x05limit\x88\x01\x01B\t\n" +
+	"\a_cursorB\b\n" +
+	"\x06_limit\"i\n" +
 	"\x0fBeneficiaryPage\x125\n" +
-	"\x05items\x18\x01 \x03(\v2\x1f.octoport.wallet.v1.BeneficiaryR\x05items\":\n" +
+	"\x05items\x18\x01 \x03(\v2\x1f.octoport.wallet.v1.BeneficiaryR\x05items\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\":\n" +
 	"\x11BeneficiaryLookup\x12%\n" +
 	"\x0ebeneficiary_id\x18\x01 \x01(\tR\rbeneficiaryId\"\x82\x01\n" +
 	"\x18WithdrawalPreviewRequest\x12\x12\n" +
@@ -4438,7 +4525,7 @@ const file_wallet_proto_rawDesc = "" +
 	"\vdestinationB\b\n" +
 	"\x06_labelB\r\n" +
 	"\v_mail_tokenB\x10\n" +
-	"\x0e_charge_bearer\"\xc9\x05\n" +
+	"\x0e_charge_bearer\"\xf7\x05\n" +
 	"\n" +
 	"Withdrawal\x12#\n" +
 	"\rwithdrawal_id\x18\x01 \x01(\tR\fwithdrawalId\x120\n" +
@@ -4461,7 +4548,8 @@ const file_wallet_proto_rawDesc = "" +
 	"\x13failure_reason_code\x18\x0e \x01(\tH\x01R\x11failureReasonCode\x88\x01\x01\x12'\n" +
 	"\x0frefunded_amount\x18\x0f \x01(\tR\x0erefundedAmount\x12'\n" +
 	"\x0freturned_amount\x18\x10 \x01(\tR\x0ereturnedAmount\x12(\n" +
-	"\rcharge_bearer\x18\x11 \x01(\tH\x02R\fchargeBearer\x88\x01\x01B\x0f\n" +
+	"\rcharge_bearer\x18\x11 \x01(\tH\x02R\fchargeBearer\x88\x01\x01\x12,\n" +
+	"\x12charged_fee_amount\x18\x12 \x01(\tR\x10chargedFeeAmountB\x0f\n" +
 	"\r_completed_atB\x16\n" +
 	"\x14_failure_reason_codeB\x10\n" +
 	"\x0e_charge_bearer\"7\n" +
@@ -4571,7 +4659,7 @@ func file_wallet_proto_rawDescGZIP() []byte {
 	return file_wallet_proto_rawDescData
 }
 
-var file_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_wallet_proto_goTypes = []any{
 	(*Nothing)(nil),                  // 0: octoport.wallet.v1.Nothing
 	(*WalletProblem)(nil),            // 1: octoport.wallet.v1.WalletProblem
@@ -4611,32 +4699,33 @@ var file_wallet_proto_goTypes = []any{
 	(*ChainTarget)(nil),              // 35: octoport.wallet.v1.ChainTarget
 	(*BeneficiaryRequest)(nil),       // 36: octoport.wallet.v1.BeneficiaryRequest
 	(*Beneficiary)(nil),              // 37: octoport.wallet.v1.Beneficiary
-	(*BeneficiaryPage)(nil),          // 38: octoport.wallet.v1.BeneficiaryPage
-	(*BeneficiaryLookup)(nil),        // 39: octoport.wallet.v1.BeneficiaryLookup
-	(*WithdrawalPreviewRequest)(nil), // 40: octoport.wallet.v1.WithdrawalPreviewRequest
-	(*WithdrawalPreview)(nil),        // 41: octoport.wallet.v1.WithdrawalPreview
-	(*WithdrawalRequest)(nil),        // 42: octoport.wallet.v1.WithdrawalRequest
-	(*Withdrawal)(nil),               // 43: octoport.wallet.v1.Withdrawal
-	(*WithdrawalLookup)(nil),         // 44: octoport.wallet.v1.WithdrawalLookup
-	(*ClientWithdrawalLookup)(nil),   // 45: octoport.wallet.v1.ClientWithdrawalLookup
-	(*ConvertQuoteRequest)(nil),      // 46: octoport.wallet.v1.ConvertQuoteRequest
-	(*ConvertQuote)(nil),             // 47: octoport.wallet.v1.ConvertQuote
-	(*ConvertRequest)(nil),           // 48: octoport.wallet.v1.ConvertRequest
-	(*ConvertOrder)(nil),             // 49: octoport.wallet.v1.ConvertOrder
-	(*ClientOrderLookup)(nil),        // 50: octoport.wallet.v1.ClientOrderLookup
-	(*TransactionFilter)(nil),        // 51: octoport.wallet.v1.TransactionFilter
-	(*TransactionLookup)(nil),        // 52: octoport.wallet.v1.TransactionLookup
-	(*Transaction)(nil),              // 53: octoport.wallet.v1.Transaction
-	(*TransactionPage)(nil),          // 54: octoport.wallet.v1.TransactionPage
-	nil,                              // 55: octoport.wallet.v1.KycOwner.FieldsEntry
-	nil,                              // 56: octoport.wallet.v1.KycDraftRequest.FieldsEntry
-	nil,                              // 57: octoport.wallet.v1.KycDraft.FieldsEntry
+	(*BeneficiaryFilter)(nil),        // 38: octoport.wallet.v1.BeneficiaryFilter
+	(*BeneficiaryPage)(nil),          // 39: octoport.wallet.v1.BeneficiaryPage
+	(*BeneficiaryLookup)(nil),        // 40: octoport.wallet.v1.BeneficiaryLookup
+	(*WithdrawalPreviewRequest)(nil), // 41: octoport.wallet.v1.WithdrawalPreviewRequest
+	(*WithdrawalPreview)(nil),        // 42: octoport.wallet.v1.WithdrawalPreview
+	(*WithdrawalRequest)(nil),        // 43: octoport.wallet.v1.WithdrawalRequest
+	(*Withdrawal)(nil),               // 44: octoport.wallet.v1.Withdrawal
+	(*WithdrawalLookup)(nil),         // 45: octoport.wallet.v1.WithdrawalLookup
+	(*ClientWithdrawalLookup)(nil),   // 46: octoport.wallet.v1.ClientWithdrawalLookup
+	(*ConvertQuoteRequest)(nil),      // 47: octoport.wallet.v1.ConvertQuoteRequest
+	(*ConvertQuote)(nil),             // 48: octoport.wallet.v1.ConvertQuote
+	(*ConvertRequest)(nil),           // 49: octoport.wallet.v1.ConvertRequest
+	(*ConvertOrder)(nil),             // 50: octoport.wallet.v1.ConvertOrder
+	(*ClientOrderLookup)(nil),        // 51: octoport.wallet.v1.ClientOrderLookup
+	(*TransactionFilter)(nil),        // 52: octoport.wallet.v1.TransactionFilter
+	(*TransactionLookup)(nil),        // 53: octoport.wallet.v1.TransactionLookup
+	(*Transaction)(nil),              // 54: octoport.wallet.v1.Transaction
+	(*TransactionPage)(nil),          // 55: octoport.wallet.v1.TransactionPage
+	nil,                              // 56: octoport.wallet.v1.KycOwner.FieldsEntry
+	nil,                              // 57: octoport.wallet.v1.KycDraftRequest.FieldsEntry
+	nil,                              // 58: octoport.wallet.v1.KycDraft.FieldsEntry
 }
 var file_wallet_proto_depIdxs = []int32{
-	55, // 0: octoport.wallet.v1.KycOwner.fields:type_name -> octoport.wallet.v1.KycOwner.FieldsEntry
-	56, // 1: octoport.wallet.v1.KycDraftRequest.fields:type_name -> octoport.wallet.v1.KycDraftRequest.FieldsEntry
+	56, // 0: octoport.wallet.v1.KycOwner.fields:type_name -> octoport.wallet.v1.KycOwner.FieldsEntry
+	57, // 1: octoport.wallet.v1.KycDraftRequest.fields:type_name -> octoport.wallet.v1.KycDraftRequest.FieldsEntry
 	19, // 2: octoport.wallet.v1.KycDraftRequest.owners:type_name -> octoport.wallet.v1.KycOwner
-	57, // 3: octoport.wallet.v1.KycDraft.fields:type_name -> octoport.wallet.v1.KycDraft.FieldsEntry
+	58, // 3: octoport.wallet.v1.KycDraft.fields:type_name -> octoport.wallet.v1.KycDraft.FieldsEntry
 	19, // 4: octoport.wallet.v1.KycDraft.owners:type_name -> octoport.wallet.v1.KycOwner
 	20, // 5: octoport.wallet.v1.KycDraft.attachments:type_name -> octoport.wallet.v1.KycAttachment
 	24, // 6: octoport.wallet.v1.KycProgress.stages:type_name -> octoport.wallet.v1.KycStage
@@ -4648,7 +4737,7 @@ var file_wallet_proto_depIdxs = []int32{
 	37, // 12: octoport.wallet.v1.BeneficiaryPage.items:type_name -> octoport.wallet.v1.Beneficiary
 	34, // 13: octoport.wallet.v1.WithdrawalRequest.bank:type_name -> octoport.wallet.v1.BankTarget
 	35, // 14: octoport.wallet.v1.WithdrawalRequest.chain:type_name -> octoport.wallet.v1.ChainTarget
-	53, // 15: octoport.wallet.v1.TransactionPage.items:type_name -> octoport.wallet.v1.Transaction
+	54, // 15: octoport.wallet.v1.TransactionPage.items:type_name -> octoport.wallet.v1.Transaction
 	16, // [16:16] is the sub-list for method output_type
 	16, // [16:16] is the sub-list for method input_type
 	16, // [16:16] is the sub-list for extension type_name
@@ -4679,27 +4768,28 @@ func file_wallet_proto_init() {
 		(*BeneficiaryRequest_Bank)(nil),
 		(*BeneficiaryRequest_Chain)(nil),
 	}
-	file_wallet_proto_msgTypes[40].OneofWrappers = []any{}
+	file_wallet_proto_msgTypes[38].OneofWrappers = []any{}
 	file_wallet_proto_msgTypes[41].OneofWrappers = []any{}
-	file_wallet_proto_msgTypes[42].OneofWrappers = []any{
+	file_wallet_proto_msgTypes[42].OneofWrappers = []any{}
+	file_wallet_proto_msgTypes[43].OneofWrappers = []any{
 		(*WithdrawalRequest_BeneficiaryId)(nil),
 		(*WithdrawalRequest_Bank)(nil),
 		(*WithdrawalRequest_Chain)(nil),
 	}
-	file_wallet_proto_msgTypes[43].OneofWrappers = []any{}
-	file_wallet_proto_msgTypes[46].OneofWrappers = []any{
+	file_wallet_proto_msgTypes[44].OneofWrappers = []any{}
+	file_wallet_proto_msgTypes[47].OneofWrappers = []any{
 		(*ConvertQuoteRequest_FromAmount)(nil),
 		(*ConvertQuoteRequest_ToAmount)(nil),
 	}
-	file_wallet_proto_msgTypes[51].OneofWrappers = []any{}
-	file_wallet_proto_msgTypes[53].OneofWrappers = []any{}
+	file_wallet_proto_msgTypes[52].OneofWrappers = []any{}
+	file_wallet_proto_msgTypes[54].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wallet_proto_rawDesc), len(file_wallet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   58,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

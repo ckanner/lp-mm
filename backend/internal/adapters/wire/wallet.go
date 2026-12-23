@@ -76,12 +76,15 @@ type fieldRule struct {
 // is set; wallet.ts interprets the same table.
 type cond struct {
 	Field string
+	// Sum replaces Field as the subject of AtMost and Equals.
+	Sum []string
 	// Operators on the value at Field.
 	In       []any
 	Present  *bool
 	Positive bool
 	Zero     bool
 	AtMost   string
+	Equals   string
 	StatusOf string
 	Table    string
 	// Combinators. If requires Then.
@@ -109,6 +112,7 @@ type walletBook struct {
 	countries []string
 	rateScale int
 	mapValue  int
+	pageSize  int
 }
 
 type slot struct{ Slot string }
@@ -123,6 +127,7 @@ func slotNames(rows ...[]slot) (names []string) {
 func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 	var table struct {
 		RateScale    int
+		PageSize     int
 		EmailPattern string
 		Limits       map[string]int
 		Fields       map[string]fieldRule
@@ -152,14 +157,14 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 		return nil, err
 	}
 	email, err := regexp.Compile(table.EmailPattern)
-	if err != nil || table.EmailPattern == "" || table.Limits["default"] <= 0 {
-		return nil, errors.New("钱包格式表缺少邮箱规则或默认上限")
+	if err != nil || table.EmailPattern == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
+		return nil, errors.New("钱包格式表缺少邮箱规则、默认上限或单页上限")
 	}
 	b := &walletBook{fields: table.Fields, rules: table.Rules, limits: table.Limits, email: email,
 		enums: map[string][]string{}, tables: map[string]map[string]any{}, scales: map[string]int{},
 		rails: money.Rails, problems: money.Problems, media: forms.Upload.MediaTypes, countries: iso.Codes,
 		kycSlots: slotNames(forms.Individual.Attachments, forms.Business.Attachments, forms.Business.Owners.Attachments),
-		recovery: slotNames(forms.Recovery.Attachments), rateScale: table.RateScale, mapValue: forms.Types.LongText.Max}
+		recovery: slotNames(forms.Recovery.Attachments), rateScale: table.RateScale, mapValue: forms.Types.LongText.Max, pageSize: table.PageSize}
 	for name, raw := range shared {
 		var list []string
 		var keyed map[string]any
@@ -190,7 +195,8 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 
 func (b *walletBook) sound(rules ...cond) bool {
 	for _, c := range rules {
-		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.AtMost != "", c.StatusOf != ""}
+		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.AtMost != "", c.Equals != "", c.StatusOf != ""}
+		summed := c.Sum != nil
 		group := []bool{c.Not != nil, c.If != nil, c.Iff != nil, c.All != nil, c.Any != nil}
 		set := 0
 		for _, used := range slices.Concat(field, group) {
@@ -198,7 +204,10 @@ func (b *walletBook) sound(rules ...cond) bool {
 				set++
 			}
 		}
-		if set != 1 || slices.Contains(field, true) != (c.Field != "") || (c.If != nil) != (c.Then != nil) ||
+		// A field operator takes one subject; only comparisons accept a sum.
+		subject := c.Field != "" || summed
+		if set != 1 || slices.Contains(field, true) != subject || (c.If != nil) != (c.Then != nil) ||
+			summed && (len(c.Sum) < 2 || c.Field != "" || c.AtMost == "" && c.Equals == "") ||
 			c.Iff != nil && len(c.Iff) != 2 || c.StatusOf != "" && b.tables[c.Table] == nil {
 			return false
 		}
@@ -344,6 +353,9 @@ func (b *walletBook) holds(c cond, keys map[string]any, descriptor protoreflect.
 	case c.Any != nil:
 		return slices.ContainsFunc(c.Any, holds)
 	}
+	if c.AtMost != "" || c.Equals != "" {
+		return compares(c, keys, descriptor)
+	}
 	value, present := sibling(keys, descriptor, c.Field)
 	switch {
 	case c.Present != nil:
@@ -356,14 +368,32 @@ func (b *walletBook) holds(c cond, keys map[string]any, descriptor protoreflect.
 		status, known := b.tables[c.Table][name]
 		return known && value == status
 	}
-	number, ok := decimal(value)
-	if c.AtMost != "" {
-		other, _ := sibling(keys, descriptor, c.AtMost)
-		bound, bounded := decimal(other)
-		return ok && bounded && number.Cmp(bound) <= 0
-	}
 	// Positive or Zero.
+	number, ok := decimal(value)
 	return ok && (number.Sign() > 0) == c.Positive
+}
+
+// compares checks a field or an exact decimal sum against another field.
+// A missing amount satisfies neither comparison.
+func compares(c cond, keys map[string]any, descriptor protoreflect.MessageDescriptor) bool {
+	terms := c.Sum
+	if terms == nil {
+		terms = []string{c.Field}
+	}
+	var total amount.Decimal
+	ok := true
+	for _, path := range terms {
+		value, _ := sibling(keys, descriptor, path)
+		term, valid := decimal(value)
+		next, err := total.Add(term)
+		total, ok = next, ok && valid && err == nil
+	}
+	other, _ := sibling(keys, descriptor, c.AtMost+c.Equals)
+	bound, bounded := decimal(other)
+	if c.Equals != "" {
+		return ok && bounded && total.Cmp(bound) == 0
+	}
+	return ok && bounded && total.Cmp(bound) <= 0
 }
 
 func decimal(value any) (amount.Decimal, bool) {
@@ -402,6 +432,10 @@ func (b *walletBook) field(raw any, field protoreflect.FieldDescriptor, rule fie
 	}
 	if field.IsList() {
 		items, ok := raw.([]any)
+		// A message with a cursor is one page of a longer list.
+		if field.ContainingMessage().Fields().ByName("next_cursor") != nil && len(items) > b.pageSize {
+			return false
+		}
 		for _, item := range items {
 			if !b.value(item, field, rule, keys) {
 				return false

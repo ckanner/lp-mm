@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { countries, enUS, walletFormats, zhCN } from "../../gen/wallet_spec";
 import {
   amountUnits,
+  BeneficiaryPageSchema,
   brand,
   type Currency,
   compareAmounts,
@@ -19,6 +20,7 @@ import {
   MailRequestSchema,
   NothingSchema,
   problemStatus,
+  TransactionPageSchema,
   translate,
   WithdrawalPreviewRequestSchema,
   WithdrawalRequestSchema,
@@ -43,7 +45,7 @@ const schemas = new Map<string, DescMessage>(file_wallet.messages.map((row) => [
 const invalid = "钱包消息格式不合法";
 
 test("两端共用的样例覆盖每一种请求与响应消息", () => {
-  expect(samples.length).toBeGreaterThanOrEqual(280);
+  expect(samples.length).toBeGreaterThanOrEqual(370);
   expect(new Set(samples.map((row) => row.name)).size).toBe(samples.length);
   expect(new Set(samples.filter((row) => row.valid).map((row) => row.message))).toEqual(
     new Set(schemas.keys()),
@@ -297,8 +299,14 @@ test("缺省字段既不大于零也不等于零，与服务端一致", () => {
   const table = walletFormats.rules as unknown as Record<string, object[]>;
   const rules = table.WithdrawalPreviewRequest as object[];
   const body = '{"rail":"USD_ABA","amount":"1"}';
-  for (const operator of ["zero", "positive"]) {
-    rules.push({ not: { field: "charge_bearer", [operator]: true } });
+  const absent = [
+    { field: "charge_bearer", zero: true },
+    { field: "charge_bearer", positive: true },
+    { field: "charge_bearer", equals: "amount" },
+    { sum: ["amount", "charge_bearer"], atMost: "amount" },
+  ];
+  for (const condition of absent) {
+    rules.push({ not: condition });
     try {
       expect(() => decodeWallet(WithdrawalPreviewRequestSchema, body)).not.toThrow();
     } finally {
@@ -361,5 +369,49 @@ test("矩阵最大值草稿在两个方向都能往返", () => {
     const body = encodeWallet(schema, value as never);
     expect(new TextEncoder().encode(body).length).toBeGreaterThan(65536);
     expect(decodeWallet(schema, body)).toStrictEqual(value);
+  }
+});
+
+test("单页取满且字段最长时仍在该消息的上限内", () => {
+  const wide = (length: number) => "中".repeat(length);
+  const id = "a".repeat(64);
+  const createdAt = "2026-12-23T08:30:00.000Z";
+  const money = "999999999999999999.999999";
+  const full = <T>(row: T) => Array.from({ length: walletFormats.pageSize }, () => row);
+  const nextCursor = "c".repeat(256);
+  const transaction = {
+    transactionId: id,
+    transactionType: "WITHDRAWAL",
+    requestedAmount: money,
+    requestedCurrency: "USDT",
+    actualAmount: "999999999999999999.999998",
+    actualCurrency: "USDT",
+    feeAmount: money,
+    feeCurrency: "USDT",
+    createdAt,
+    completedAt: createdAt,
+    displayStatus: "COMPLETED",
+    detailStatus: "PARTIAL_REFUNDED",
+    failureReasonCode: "RETURNED_TO_SENDER",
+    rail: "INTERNAL",
+  };
+  const beneficiary = {
+    beneficiaryId: id,
+    label: wide(64),
+    currency: "USDT",
+    rail: "USD_SWIFT",
+    holderName: wide(200),
+    bankName: wide(200),
+    displayTarget: wide(128),
+    verified: false,
+    createdAt,
+  };
+  const pages: [DescMessage, object][] = [
+    [TransactionPageSchema, { items: full(transaction), nextCursor }],
+    [BeneficiaryPageSchema, { items: full(beneficiary), nextCursor }],
+  ];
+  for (const [schema, value] of pages) {
+    const body = encodeWallet(schema, value as never);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(walletFormats.limits.default);
   }
 });

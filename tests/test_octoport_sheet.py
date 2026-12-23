@@ -58,6 +58,21 @@ class OctoportSheetTest(unittest.TestCase):
     def advanced(self, **values):
         return {**self.blank, "OC02.1": dict(self.blank["OC02.1"], **values)}
 
+    def test_a_repeated_cell_reference_fails_the_reader(self):
+        with ZipFile(self.path) as archive:
+            items = [(info, archive.read(info.filename)) for info in archive.infolist()]
+        with ZipFile(self.path, "w") as archive:
+            for info, data in items:
+                if info.filename == PART:
+                    text, count = re.subn(r'(<(?:\w+:)?c r="B7"[^>]*?(?<!/)>.*?</(?:\w+:)?c>)', r"\1\1",
+                                          data.decode(), flags=re.DOTALL)
+                    self.assertEqual(count, 1)
+                    data = text.encode()
+                archive.writestr(info, data)
+        with self.assertRaisesRegex(ValueError, "B7 单元格引用重复"):
+            tracker.read_book(self.path)
+        self.assertEqual(self.run_tool(self.blank)[0], 2)
+
     def test_reset_survives_a_signed_live_workbook(self):
         # Later the committed workbook will hold real signatures. The probes must still start blank.
         signed = self.advanced(实施状态="已验收", 实施人="甲", 证据索引="PR")

@@ -190,7 +190,7 @@ export const kycFields = {
   "version": 2,
   "notes": {
     "conditionalFields": "带条件的字段与附件：条件不满足时必须缺省，提交了即拒绝，不按选填处理",
-    "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段"
+    "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段。ownership 为 true 时 percent 不低于 ownershipThreshold 且不超过 100，为 false 时缺省；间接持股可重复计算，不限制各人合计"
   },
   "ownershipThreshold": "25.00",
   "restrictedCountries": [
@@ -890,6 +890,23 @@ export const kycFields = {
           }
         },
         {
+          "id": "ownershipPercent",
+          "each": {
+            "any": [
+              {
+                "field": "ownership",
+                "in": [
+                  "false"
+                ]
+              },
+              {
+                "field": "percent",
+                "atLeast": "ownershipThreshold"
+              }
+            ]
+          }
+        },
+        {
           "id": "thresholdDeclared",
           "when": {
             "field": "ownersAboveThreshold",
@@ -950,6 +967,7 @@ export const kycFields = {
 export const walletFormats = {
   "version": 2,
   "rateScale": 12,
+  "pageSize": 20,
   "emailPattern": "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+([A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,57}[A-Za-z0-9])$",
   "limits": {
     "default": 65536,
@@ -1075,6 +1093,8 @@ export const walletFormats = {
     "Beneficiary.bank_name": {"format":"text","max":200,"allowEmpty":true},
     "Beneficiary.display_target": {"format":"text","max":128},
     "Beneficiary.created_at": {"format":"instant"},
+    "BeneficiaryFilter.cursor": {"format":"token","min":1},
+    "BeneficiaryPage.next_cursor": {"format":"token","min":1,"allowEmpty":true},
     "BeneficiaryLookup.beneficiary_id": {"format":"id"},
     "WithdrawalPreviewRequest.rail": {"format":"enum","values":"rails"},
     "WithdrawalPreviewRequest.amount": {"format":"money","byRail":"rail"},
@@ -1102,6 +1122,7 @@ export const walletFormats = {
     "Withdrawal.fee_amount": {"format":"money","by":"currency","allowZero":true},
     "Withdrawal.net_amount": {"format":"money","by":"currency"},
     "Withdrawal.settled_amount": {"format":"money","by":"currency","allowZero":true},
+    "Withdrawal.charged_fee_amount": {"format":"money","by":"currency","allowZero":true},
     "Withdrawal.display_status": {"format":"enum","values":"displayStatuses"},
     "Withdrawal.detail_status": {"format":"enum","values":"withdrawalStatuses"},
     "Withdrawal.created_at": {"format":"instant"},
@@ -1189,6 +1210,7 @@ export const walletFormats = {
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
     ],
     "WithdrawalPreview": [
+      {"sum":["fee_amount","net_amount"],"equals":"requested_amount"},
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
     ],
     "WithdrawalRequest": [
@@ -1201,20 +1223,27 @@ export const walletFormats = {
       {"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"},
       {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]},
-      {"if":{"field":"detail_status","in":["FAILED_REFUNDED","REJECTED_REFUNDED"]},"then":{"field":"settled_amount","zero":true}},
-      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED","PARTIAL_SETTLED"]},"then":{"field":"settled_amount","positive":true}},
-      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED"]},"then":{"field":"refunded_amount","positive":true}},
-      {"if":{"field":"detail_status","in":["COMPLETED"]},"then":{"field":"refunded_amount","zero":true}},
-      {"iff":[{"field":"returned_amount","positive":true},{"field":"detail_status","in":["BOUNCED_RECORDED"]}]},
-      {"field":"settled_amount","atMost":"requested_amount"},
-      {"field":"refunded_amount","atMost":"requested_amount"}
+      {"sum":["fee_amount","net_amount"],"equals":"requested_amount"},
+      {"all":[{"sum":["settled_amount","charged_fee_amount","refunded_amount"],"atMost":"requested_amount"},{"field":"charged_fee_amount","atMost":"fee_amount"},{"field":"settled_amount","atMost":"net_amount"},{"field":"returned_amount","atMost":"settled_amount"}]},
+      {"if":{"field":"detail_status","in":["FROZEN_EVALUATING","PENDING_REVIEW","PENDING_PAYOUT","DISPATCHING","SENT_PROCESSING"]},"then":{"all":[{"field":"settled_amount","zero":true},{"field":"charged_fee_amount","zero":true},{"field":"refunded_amount","zero":true}]}},
+      {"if":{"field":"detail_status","in":["UNKNOWN_RECONCILING"]},"then":{"field":"refunded_amount","zero":true}},
+      {"if":{"field":"detail_status","in":["PARTIAL_SETTLED"]},"then":{"all":[{"field":"settled_amount","positive":true},{"field":"refunded_amount","zero":true},{"sum":["settled_amount","charged_fee_amount"],"atMost":"requested_amount"},{"not":{"sum":["settled_amount","charged_fee_amount"],"equals":"requested_amount"}}]}},
+      {"if":{"field":"detail_status","in":["COMPLETED","BOUNCED_RECORDED"]},"then":{"all":[{"field":"settled_amount","equals":"net_amount"},{"field":"charged_fee_amount","equals":"fee_amount"},{"field":"refunded_amount","zero":true}]}},
+      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED"]},"then":{"all":[{"field":"settled_amount","positive":true},{"field":"refunded_amount","positive":true},{"sum":["settled_amount","charged_fee_amount","refunded_amount"],"equals":"requested_amount"}]}},
+      {"if":{"field":"detail_status","in":["FAILED_REFUNDED","REJECTED_REFUNDED"]},"then":{"all":[{"field":"settled_amount","zero":true},{"field":"charged_fee_amount","zero":true},{"field":"refunded_amount","equals":"requested_amount"}]}},
+      {"iff":[{"field":"returned_amount","positive":true},{"field":"detail_status","in":["BOUNCED_RECORDED"]}]}
     ],
     "Transaction": [
       {"iff":[{"field":"actual_amount","present":true},{"field":"actual_currency","present":true}]},
       {"if":{"field":"transaction_type","in":["DEPOSIT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"depositStatuses"}},
       {"if":{"field":"transaction_type","in":["WITHDRAWAL"]},"then":{"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"}},
       {"if":{"field":"transaction_type","in":["CONVERT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"convertStatuses"}},
-      {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}}
+      {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
+      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["FROZEN_EVALUATING","PENDING_REVIEW","PENDING_PAYOUT","DISPATCHING","SENT_PROCESSING","FAILED_REFUNDED","REJECTED_REFUNDED"]}]},"then":{"field":"actual_amount","present":false}},
+      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["COMPLETED","BOUNCED_RECORDED"]}]},"then":{"all":[{"field":"actual_amount","present":true},{"field":"actual_amount","positive":true}]}},
+      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["PARTIAL_REFUNDED","PARTIAL_SETTLED"]}]},"then":{"all":[{"field":"actual_amount","present":true},{"all":[{"field":"actual_amount","positive":true},{"field":"actual_amount","atMost":"requested_amount"},{"not":{"field":"actual_amount","equals":"requested_amount"}}]}]}},
+      {"if":{"all":[{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["UNKNOWN_RECONCILING"]}]},{"field":"actual_amount","present":true}]},"then":{"all":[{"field":"actual_amount","positive":true},{"field":"actual_amount","atMost":"requested_amount"},{"not":{"field":"actual_amount","equals":"requested_amount"}}]}},
+      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"actual_amount","present":true}]},"then":{"iff":[{"field":"requested_currency","in":["USD"]},{"field":"actual_currency","in":["USD"]}]}}
     ]
   }
 } as const;

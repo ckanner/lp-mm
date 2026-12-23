@@ -63,6 +63,7 @@ func walletMessage(t *testing.T, name string) proto.Message {
 		new(pb.ChainTarget),
 		new(pb.BeneficiaryRequest),
 		new(pb.Beneficiary),
+		new(pb.BeneficiaryFilter),
 		new(pb.BeneficiaryPage),
 		new(pb.BeneficiaryLookup),
 		new(pb.WithdrawalPreviewRequest),
@@ -115,7 +116,7 @@ func walletCases(t *testing.T) []walletCase {
 		t.Fatal(err)
 	}
 	var cases []walletCase
-	if err := json.Unmarshal(src, &cases); err != nil || len(cases) < 280 {
+	if err := json.Unmarshal(src, &cases); err != nil || len(cases) < 370 {
 		t.Fatal("fixture inventory", err)
 	}
 	return cases
@@ -225,7 +226,7 @@ func references(rule fieldRule) []string {
 
 func conditionPaths(rules ...cond) (paths []string) {
 	for _, c := range rules {
-		for _, path := range []string{c.Field, c.AtMost, c.StatusOf} {
+		for _, path := range append([]string{c.Field, c.AtMost, c.Equals, c.StatusOf}, c.Sum...) {
 			if path != "" {
 				paths = append(paths, path)
 			}
@@ -339,12 +340,12 @@ func TestWalletTableLoading(t *testing.T) {
 		_, err := loadWallet(`{`+head+`,"fields":{"A.b":`+field+`},"rules":{"A":[`+rule+`]}}`, good[1], good[2], good[3])
 		return err
 	}
-	head, field, rule := `"emailPattern":"a","limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
+	head, field, rule := `"emailPattern":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
 	if err := load(head, field, rule); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`"limits":{"default":1}`, `"emailPattern":"(","limits":{"default":1}`,
-		`"emailPattern":"a","limits":{}`} {
+	for _, bad := range []string{`"pageSize":1,"limits":{"default":1}`, `"emailPattern":"(","pageSize":1,"limits":{"default":1}`,
+		`"emailPattern":"a","pageSize":1,"limits":{}`, `"emailPattern":"a","limits":{"default":1}`} {
 		if load(bad, field, rule) == nil {
 			t.Error("accepted", bad)
 		}
@@ -358,7 +359,9 @@ func TestWalletTableLoading(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"present":true}`, `{"field":"a","zero":true,"positive":true}`,
 		`{"field":"a","not":{"field":"a","zero":true}}`, `{"if":{"field":"a","zero":true}}`,
 		`{"iff":[{"field":"a","zero":true}]}`, `{"field":"a","statusOf":"b","table":"nope"}`,
-		`{"all":[{}]}`, `{"not":{}}`} {
+		`{"all":[{}]}`, `{"not":{}}`,
+		`{"sum":["a","b"],"zero":true}`, `{"sum":["a"],"equals":"b"}`, `{"field":"a","sum":["a","b"],"atMost":"c"}`,
+		`{"equals":"b"}`, `{"sum":["a","b"],"not":{"field":"a","zero":true}}`} {
 		if load(head, field, bad) == nil {
 			t.Error("accepted", bad)
 		}
@@ -463,5 +466,30 @@ func TestWalletUnknownReferences(t *testing.T) {
 	}
 	if wallet.text(fieldRule{Format: "nope"}, "x", nil, descriptor) {
 		t.Error("unknown format")
+	}
+}
+
+// A full page at the widest field values stays inside its own message limit.
+func TestWalletFullPage(t *testing.T) {
+	wide := func(n int) string { return strings.Repeat("中", n) }
+	id, when := strings.Repeat("a", 64), "2026-12-23T08:30:00.000Z"
+	money, reason := "999999999999999999.999999", "RETURNED_TO_SENDER"
+	history := &pb.TransactionPage{NextCursor: strings.Repeat("c", 256)}
+	saved := &pb.BeneficiaryPage{NextCursor: strings.Repeat("c", 256)}
+	for range wallet.pageSize {
+		history.Items = append(history.Items, &pb.Transaction{TransactionId: id, TransactionType: "WITHDRAWAL",
+			RequestedAmount: money, RequestedCurrency: "USDT", ActualAmount: proto.String("999999999999999999.999998"),
+			ActualCurrency: proto.String("USDT"), FeeAmount: money, FeeCurrency: "USDT", CreatedAt: when,
+			CompletedAt: &when, DisplayStatus: "COMPLETED", DetailStatus: "PARTIAL_REFUNDED",
+			FailureReasonCode: &reason, Rail: "INTERNAL"})
+		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
+			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),
+			Verified: false, CreatedAt: when})
+	}
+	for _, page := range []proto.Message{history, saved} {
+		body, err := EncodeWallet(page)
+		if err != nil || len(body) > wallet.limit(page.ProtoReflect().Descriptor().Name()) {
+			t.Fatal(len(body), err)
+		}
 	}
 }
