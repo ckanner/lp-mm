@@ -588,7 +588,15 @@ def position_engine():
     detect(path, "lot_summary.go", "if !due.IsZero() && !at.Before(due)", "if !due.IsZero() && at.After(due)", "TestLotSummaryDeadlines")
 
 
+def wallet_codec():
+    wire = "internal/adapters/wire"
+    detect(wire, "wallet.go", "amount.Parse(s, b.scale(r, keys, descriptor))", "amount.Parse(s, amount.MaxScale+0*b.scale(r, keys, descriptor))", "TestWalletScale")
+    detect(wire, "wallet.go", "err == nil && wallet.object(keys, descriptor)", "(err == nil || true) && wallet.object(keys, descriptor)", "TestWalletDuplicates")
+    detect(wire, "wallet.go", "return ok && b.object(nested, field.Message())", "return ok || b.object(nested, field.Message())", "TestWalletNested")
+
+
 def main():
+    wallet_codec()
     position_engine()
     order_contention()
     stable_settlement()

@@ -13,7 +13,8 @@
     "./registry": "./src/registry.ts",
     "./operations": "./src/operations.ts",
     "./orders": "./src/orders.ts",
-    "./session": "./src/session.ts"
+    "./session": "./src/session.ts",
+    "./wallet": "./src/wallet.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0"

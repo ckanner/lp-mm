@@ -1233,6 +1233,10 @@ CASES = [
     ('apps/ops/src/live/Workbench.tsx', 'desk.origin?.traceKind ?? !!desk.fromRisk', '!!desk.fromRisk', 'apps/ops/test/unit/reconOrders.test.tsx', '对账直达与刷新只认同号外汇外单'),
     ('packages/operations/src/Trace.tsx', 'externalOnly !== "FX" || leg.type === "FX"', 'true', 'apps/ops/test/unit/reconOrders.test.tsx', '对账直达与刷新只认同号外汇外单'),
     ('packages/operations/src/Trace.tsx', 'externalOnly !== "FX" && links?.(snapshot)', 'links?.(snapshot)', 'apps/ops/test/unit/reconOrders.test.tsx', '对账直达与刷新只认同号外汇外单'),
+    # OC01: precision, duplicate keys and recursion are the wallet codec's gates.
+    ('packages/contracts/src/wallet.ts', 'requireField(fraction.length <= scale);', '', 'packages/contracts/test/unit/wallet.test.ts', 'USD 超过两位小数'),
+    ('packages/contracts/src/wallet.ts', 'requireField(!keys.has(key));', '', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · 重复键'),
+    ('packages/contracts/src/wallet.ts', 'if (field.message) object(item, field.message);', 'if (field.message) return;', 'packages/contracts/test/unit/wallet.test.ts', '嵌套缺字段'),
 ]
 
 
