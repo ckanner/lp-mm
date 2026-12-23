@@ -1,6 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
   "rateScale": 12,
+  "emailPattern": "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+([A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,57}[A-Za-z0-9])$",
+  "limits": {
+    "default": 65536,
+    "KycDraftRequest": 262144,
+    "KycDraft": 262144
+  },
   "fields": {
     "WalletProblem.code": {"format":"enum","values":"problems"},
     "WalletProblem.request_id": {"format":"id"},
@@ -56,7 +62,7 @@
     "LocaleRequest.locale": {"format":"enum","values":"locales"},
     "KycOwner.owner_id": {"format":"id"},
     "KycAttachment.attachment_id": {"format":"id"},
-    "KycAttachment.slot": {"format":"slot"},
+    "KycAttachment.slot": {"format":"anySlot"},
     "KycAttachment.owner_id": {"format":"id","allowEmpty":true},
     "KycAttachment.media_type": {"format":"mediaType"},
     "KycAttachment.sha256": {"format":"sha256"},
@@ -80,7 +86,7 @@
     "KycProgress.rejection_reason": {"format":"text","max":500},
     "KycProgress.submitted_at": {"format":"instant"},
     "UploadRequest.attachment_id": {"format":"id"},
-    "UploadRequest.slot": {"format":"slot"},
+    "UploadRequest.slot": {"format":"kycSlot"},
     "UploadRequest.owner_id": {"format":"id"},
     "AttachmentLookup.attachment_id": {"format":"id"},
     "AssetBalance.currency": {"format":"enum","values":"currencies"},
@@ -103,8 +109,8 @@
     "BankTarget.holder_name": {"format":"text","max":200},
     "BankTarget.bank_name": {"format":"text","max":200},
     "BankTarget.account_number": {"format":"account"},
-    "BankTarget.routing_number": {"format":"routing","presentWhen":{"rail":"USD_ABA"}},
-    "BankTarget.swift_code": {"format":"swift","presentWhen":{"rail":"USD_SWIFT"}},
+    "BankTarget.routing_number": {"format":"routing"},
+    "BankTarget.swift_code": {"format":"swift"},
     "ChainTarget.network": {"format":"enum","values":"networks"},
     "ChainTarget.address": {"format":"address"},
     "BeneficiaryRequest.client_beneficiary_id": {"format":"id"},
@@ -194,7 +200,7 @@
     "Transaction.requested_amount": {"format":"money","by":"requested_currency"},
     "Transaction.requested_currency": {"format":"enum","values":"currencies"},
     "Transaction.actual_amount": {"format":"money","by":"actual_currency","allowZero":true},
-    "Transaction.actual_currency": {"format":"enum","values":"currencies","presentWith":"actual_amount"},
+    "Transaction.actual_currency": {"format":"enum","values":"currencies"},
     "Transaction.fee_amount": {"format":"money","by":"fee_currency","allowZero":true},
     "Transaction.fee_currency": {"format":"enum","values":"currencies"},
     "Transaction.created_at": {"format":"instant"},
@@ -203,6 +209,63 @@
     "Transaction.detail_status": {"format":"enum","values":["depositStatuses","withdrawalStatuses","convertStatuses"]},
     "Transaction.failure_reason_code": {"format":"enum","values":"failureReasons"},
     "Transaction.rail": {"format":"enum","values":"rails","also":["INTERNAL"]},
-    "TransactionPage.next_cursor": {"format":"token","min":1,"allowEmpty":true}
+    "TransactionPage.next_cursor": {"format":"token","min":1,"allowEmpty":true},
+    "WalletSession.scope": {"format":"enum","values":"sessionScopes"},
+    "TotpEnrollRequest.current_otp": {"format":"otp"},
+    "EmailChange.change_id": {"format":"id"},
+    "EmailChange.new_email": {"format":"email"},
+    "EmailChange.status": {"format":"enum","values":"emailChangeStatuses"},
+    "EmailChange.expires_at": {"format":"instant"},
+    "EmailChange.resend_at": {"format":"instant"},
+    "RecoveryUploadRequest.attachment_id": {"format":"id"},
+    "RecoveryUploadRequest.slot": {"format":"recoverySlot"},
+    "WithdrawalPreviewRequest.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "WithdrawalPreview.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "WithdrawalRequest.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "Withdrawal.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "WithdrawalRequest.label": {"format":"text","max":64},
+    "WithdrawalRequest.mail_token": {"format":"token"},
+    "Withdrawal.refunded_amount": {"format":"money","by":"currency","allowZero":true},
+    "Withdrawal.returned_amount": {"format":"money","by":"currency","allowZero":true}
+  },
+  "rules": {
+    "BankTarget": [
+      {"iff":[{"field":"routing_number","present":true},{"field":"rail","in":["USD_ABA"]}]},
+      {"iff":[{"field":"swift_code","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
+    ],
+    "EmailChange": [
+      {"if":{"field":"status","in":["COMPLETED"]},"then":{"all":[{"field":"new_confirmed","in":[true]},{"any":[{"field":"old_required","in":[false]},{"field":"old_confirmed","in":[true]}]}]}}
+    ],
+    "WithdrawalPreviewRequest": [
+      {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
+    ],
+    "WithdrawalPreview": [
+      {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
+    ],
+    "WithdrawalRequest": [
+      {"if":{"field":"save_beneficiary","in":[true]},"then":{"all":[{"field":"label","present":true},{"field":"mail_token","present":true},{"field":"beneficiary_id","present":false}]}},
+      {"if":{"field":"save_beneficiary","in":[false]},"then":{"all":[{"field":"label","present":false},{"field":"mail_token","present":false}]}},
+      {"if":{"field":"bank.rail","in":["USD_SWIFT"]},"then":{"field":"charge_bearer","present":true}},
+      {"if":{"any":[{"field":"chain.network","present":true},{"all":[{"field":"bank.rail","present":true},{"not":{"field":"bank.rail","in":["USD_SWIFT"]}}]}]},"then":{"field":"charge_bearer","present":false}}
+    ],
+    "Withdrawal": [
+      {"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"},
+      {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
+      {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]},
+      {"if":{"field":"detail_status","in":["FAILED_REFUNDED","REJECTED_REFUNDED"]},"then":{"field":"settled_amount","zero":true}},
+      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED","PARTIAL_SETTLED"]},"then":{"field":"settled_amount","positive":true}},
+      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED"]},"then":{"field":"refunded_amount","positive":true}},
+      {"if":{"field":"detail_status","in":["COMPLETED"]},"then":{"field":"refunded_amount","zero":true}},
+      {"iff":[{"field":"returned_amount","positive":true},{"field":"detail_status","in":["BOUNCED_RECORDED"]}]},
+      {"field":"settled_amount","atMost":"requested_amount"},
+      {"field":"refunded_amount","atMost":"requested_amount"}
+    ],
+    "Transaction": [
+      {"iff":[{"field":"actual_amount","present":true},{"field":"actual_currency","present":true}]},
+      {"if":{"field":"transaction_type","in":["DEPOSIT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"depositStatuses"}},
+      {"if":{"field":"transaction_type","in":["WITHDRAWAL"]},"then":{"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"}},
+      {"if":{"field":"transaction_type","in":["CONVERT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"convertStatuses"}},
+      {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}}
+    ]
   }
 }

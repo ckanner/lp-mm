@@ -22,6 +22,10 @@ export const walletValues = {
     "TRC20": "USDT",
     "SOL": "USDT"
   },
+  "chargeBearers": [
+    "SHA",
+    "OUR"
+  ],
   "networks": [
     "ERC20",
     "TRC20",
@@ -61,6 +65,10 @@ export const walletValues = {
     "ACTIVE",
     "SUSPENDED"
   ],
+  "sessionScopes": [
+    "FULL",
+    "RECOVERY"
+  ],
   "kycStages": [
     "INTERNAL",
     "KYC_VENDOR",
@@ -86,6 +94,12 @@ export const walletValues = {
     "PENDING_REVIEW",
     "APPROVED",
     "REJECTED"
+  ],
+  "emailChangeStatuses": [
+    "PENDING",
+    "COMPLETED",
+    "EXPIRED",
+    "CANCELLED"
   ],
   "transactionTypes": [
     "DEPOSIT",
@@ -118,7 +132,8 @@ export const walletValues = {
     "COMPLETED": "COMPLETED",
     "BOUNCED_RECORDED": "COMPLETED",
     "REJECTED_REFUNDED": "FAILED",
-    "FAILED_REFUNDED": "FAILED"
+    "FAILED_REFUNDED": "FAILED",
+    "PARTIAL_REFUNDED": "COMPLETED"
   },
   "convertStatuses": {
     "FILLED": "COMPLETED"
@@ -131,47 +146,52 @@ export const walletValues = {
     "RETURNED_TO_SENDER",
     "DEPOSIT_REVERSED"
   ],
-  "problems": [
-    "INVALID_REQUEST",
-    "UNAUTHENTICATED",
-    "FORBIDDEN",
-    "NOT_FOUND",
-    "CONFLICT",
-    "RATE_LIMITED",
-    "UNAVAILABLE",
-    "INVALID_CREDENTIALS",
-    "ACCOUNT_LOCKED",
-    "EMAIL_TAKEN",
-    "EMAIL_UNVERIFIED",
-    "TOKEN_INVALID",
-    "PASSWORD_WEAK",
-    "PASSWORD_REUSED",
-    "OTP_REQUIRED",
-    "OTP_INVALID",
-    "FUND_PASSWORD_REQUIRED",
-    "FUND_PASSWORD_INVALID",
-    "TOTP_REQUIRED",
-    "SECURITY_COOLDOWN",
-    "KYC_REQUIRED",
-    "KYC_INCOMPLETE",
-    "KYC_STALE",
-    "ACCOUNT_SUSPENDED",
-    "ATTACHMENT_INVALID",
-    "ATTACHMENT_TOO_LARGE",
-    "TARGET_INVALID",
-    "AMOUNT_BELOW_MINIMUM",
-    "AMOUNT_ABOVE_MAXIMUM",
-    "FEE_CHANGED",
-    "INSUFFICIENT_BALANCE",
-    "WITHDRAWALS_HALTED",
-    "QUOTE_EXPIRED",
-    "QUOTE_INVALIDATED",
-    "CONVERT_UNAVAILABLE",
-    "CONVERT_LIMIT"
-  ]
+  "problems": {
+    "INVALID_REQUEST": 400,
+    "UNAUTHENTICATED": 401,
+    "FORBIDDEN": 403,
+    "NOT_FOUND": 404,
+    "CONFLICT": 409,
+    "RATE_LIMITED": 429,
+    "UNAVAILABLE": 503,
+    "RESULT_UNKNOWN": 503,
+    "INVALID_CREDENTIALS": 401,
+    "ACCOUNT_LOCKED": 423,
+    "EMAIL_TAKEN": 409,
+    "EMAIL_UNVERIFIED": 403,
+    "TOKEN_INVALID": 400,
+    "PASSWORD_WEAK": 422,
+    "PASSWORD_REUSED": 422,
+    "OTP_REQUIRED": 403,
+    "OTP_INVALID": 403,
+    "FUND_PASSWORD_REQUIRED": 403,
+    "FUND_PASSWORD_INVALID": 403,
+    "TOTP_REQUIRED": 403,
+    "SECURITY_COOLDOWN": 403,
+    "KYC_REQUIRED": 403,
+    "KYC_INCOMPLETE": 422,
+    "KYC_STALE": 409,
+    "ACCOUNT_SUSPENDED": 403,
+    "ATTACHMENT_INVALID": 422,
+    "ATTACHMENT_TOO_LARGE": 413,
+    "TARGET_INVALID": 422,
+    "AMOUNT_BELOW_MINIMUM": 422,
+    "AMOUNT_ABOVE_MAXIMUM": 422,
+    "FEE_CHANGED": 409,
+    "INSUFFICIENT_BALANCE": 422,
+    "WITHDRAWALS_HALTED": 422,
+    "QUOTE_EXPIRED": 410,
+    "QUOTE_INVALIDATED": 409,
+    "CONVERT_UNAVAILABLE": 422,
+    "CONVERT_LIMIT": 422
+  }
 } as const;
 export const kycFields = {
-  "version": 1,
+  "version": 2,
+  "notes": {
+    "conditionalFields": "带条件的字段与附件：条件不满足时必须缺省，提交了即拒绝，不按选填处理",
+    "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段"
+  },
   "ownershipThreshold": "25.00",
   "restrictedCountries": [
     "BY",
@@ -268,11 +288,19 @@ export const kycFields = {
       "max": 254
     },
     "phone": {
-      "max": 20
+      "max": 20,
+      "pattern": "^\\+[1-9][0-9]{6,14}$"
     },
-    "country": {},
-    "usState": {},
-    "date": {},
+    "country": {
+      "algorithm": "iso3166-1-alpha2"
+    },
+    "usState": {
+      "algorithm": "usStates"
+    },
+    "date": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "algorithm": "calendarDate"
+    },
     "boolean": {},
     "accepted": {},
     "gender": {
@@ -289,18 +317,18 @@ export const kycFields = {
         "DRIVER_LICENSE"
       ]
     },
-    "ownerRole": {
-      "values": [
-        "PRINCIPAL",
-        "OWNERSHIP",
-        "CONTROL"
-      ]
-    },
     "percent": {
-      "scale": 2
+      "scale": 2,
+      "pattern": "^(100(\\.0{1,2})?|[1-9]?[0-9](\\.[0-9]{1,2})?)$"
     },
-    "cnId": {},
-    "ssn": {},
+    "cnId": {
+      "pattern": "^[1-9][0-9]{16}[0-9X]$",
+      "algorithm": "gb11643Mod11_2"
+    },
+    "ssn": {
+      "pattern": "^[0-9]{3}-[0-9]{2}-[0-9]{4}$",
+      "algorithm": "ssnAssignedRange"
+    },
     "documentNumber": {
       "max": 64
     },
@@ -756,8 +784,20 @@ export const kycFields = {
           "tier": "PII"
         },
         {
-          "id": "role",
-          "type": "ownerRole",
+          "id": "principal",
+          "type": "boolean",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "ownership",
+          "type": "boolean",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "control",
+          "type": "boolean",
           "required": true,
           "tier": "BASIC"
         },
@@ -765,9 +805,9 @@ export const kycFields = {
           "id": "percent",
           "type": "percent",
           "required": {
-            "field": "role",
+            "field": "ownership",
             "in": [
-              "OWNERSHIP"
+              "true"
             ]
           },
           "tier": "BASIC"
@@ -776,9 +816,9 @@ export const kycFields = {
           "id": "controlDescription",
           "type": "text",
           "required": {
-            "field": "role",
+            "field": "control",
             "in": [
-              "CONTROL"
+              "true"
             ]
           },
           "tier": "BASIC"
@@ -813,13 +853,109 @@ export const kycFields = {
           "slot": "ownerId",
           "required": true
         }
+      ],
+      "rules": [
+        {
+          "id": "eachHasRole",
+          "each": {
+            "any": [
+              {
+                "field": "principal",
+                "in": [
+                  "true"
+                ]
+              },
+              {
+                "field": "ownership",
+                "in": [
+                  "true"
+                ]
+              },
+              {
+                "field": "control",
+                "in": [
+                  "true"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "principalPresent",
+          "atLeastOne": {
+            "field": "principal",
+            "in": [
+              "true"
+            ]
+          }
+        },
+        {
+          "id": "thresholdDeclared",
+          "when": {
+            "field": "ownersAboveThreshold",
+            "in": [
+              "true"
+            ]
+          },
+          "atLeastOne": {
+            "any": [
+              {
+                "field": "percent",
+                "atLeast": "ownershipThreshold"
+              },
+              {
+                "field": "control",
+                "in": [
+                  "true"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "thresholdDenied",
+          "when": {
+            "field": "ownersAboveThreshold",
+            "in": [
+              "false"
+            ]
+          },
+          "none": {
+            "any": [
+              {
+                "field": "percent",
+                "atLeast": "ownershipThreshold"
+              },
+              {
+                "field": "control",
+                "in": [
+                  "true"
+                ]
+              }
+            ]
+          }
+        }
       ]
     }
+  },
+  "recovery": {
+    "attachments": [
+      {
+        "slot": "recoveryIdentity",
+        "required": true
+      }
+    ]
   }
 } as const;
 export const walletFormats = {
-  "version": 1,
+  "version": 2,
   "rateScale": 12,
+  "emailPattern": "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+([A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,57}[A-Za-z0-9])$",
+  "limits": {
+    "default": 65536,
+    "KycDraftRequest": 262144,
+    "KycDraft": 262144
+  },
   "fields": {
     "WalletProblem.code": {"format":"enum","values":"problems"},
     "WalletProblem.request_id": {"format":"id"},
@@ -875,7 +1011,7 @@ export const walletFormats = {
     "LocaleRequest.locale": {"format":"enum","values":"locales"},
     "KycOwner.owner_id": {"format":"id"},
     "KycAttachment.attachment_id": {"format":"id"},
-    "KycAttachment.slot": {"format":"slot"},
+    "KycAttachment.slot": {"format":"anySlot"},
     "KycAttachment.owner_id": {"format":"id","allowEmpty":true},
     "KycAttachment.media_type": {"format":"mediaType"},
     "KycAttachment.sha256": {"format":"sha256"},
@@ -899,7 +1035,7 @@ export const walletFormats = {
     "KycProgress.rejection_reason": {"format":"text","max":500},
     "KycProgress.submitted_at": {"format":"instant"},
     "UploadRequest.attachment_id": {"format":"id"},
-    "UploadRequest.slot": {"format":"slot"},
+    "UploadRequest.slot": {"format":"kycSlot"},
     "UploadRequest.owner_id": {"format":"id"},
     "AttachmentLookup.attachment_id": {"format":"id"},
     "AssetBalance.currency": {"format":"enum","values":"currencies"},
@@ -922,8 +1058,8 @@ export const walletFormats = {
     "BankTarget.holder_name": {"format":"text","max":200},
     "BankTarget.bank_name": {"format":"text","max":200},
     "BankTarget.account_number": {"format":"account"},
-    "BankTarget.routing_number": {"format":"routing","presentWhen":{"rail":"USD_ABA"}},
-    "BankTarget.swift_code": {"format":"swift","presentWhen":{"rail":"USD_SWIFT"}},
+    "BankTarget.routing_number": {"format":"routing"},
+    "BankTarget.swift_code": {"format":"swift"},
     "ChainTarget.network": {"format":"enum","values":"networks"},
     "ChainTarget.address": {"format":"address"},
     "BeneficiaryRequest.client_beneficiary_id": {"format":"id"},
@@ -1013,7 +1149,7 @@ export const walletFormats = {
     "Transaction.requested_amount": {"format":"money","by":"requested_currency"},
     "Transaction.requested_currency": {"format":"enum","values":"currencies"},
     "Transaction.actual_amount": {"format":"money","by":"actual_currency","allowZero":true},
-    "Transaction.actual_currency": {"format":"enum","values":"currencies","presentWith":"actual_amount"},
+    "Transaction.actual_currency": {"format":"enum","values":"currencies"},
     "Transaction.fee_amount": {"format":"money","by":"fee_currency","allowZero":true},
     "Transaction.fee_currency": {"format":"enum","values":"currencies"},
     "Transaction.created_at": {"format":"instant"},
@@ -1022,7 +1158,64 @@ export const walletFormats = {
     "Transaction.detail_status": {"format":"enum","values":["depositStatuses","withdrawalStatuses","convertStatuses"]},
     "Transaction.failure_reason_code": {"format":"enum","values":"failureReasons"},
     "Transaction.rail": {"format":"enum","values":"rails","also":["INTERNAL"]},
-    "TransactionPage.next_cursor": {"format":"token","min":1,"allowEmpty":true}
+    "TransactionPage.next_cursor": {"format":"token","min":1,"allowEmpty":true},
+    "WalletSession.scope": {"format":"enum","values":"sessionScopes"},
+    "TotpEnrollRequest.current_otp": {"format":"otp"},
+    "EmailChange.change_id": {"format":"id"},
+    "EmailChange.new_email": {"format":"email"},
+    "EmailChange.status": {"format":"enum","values":"emailChangeStatuses"},
+    "EmailChange.expires_at": {"format":"instant"},
+    "EmailChange.resend_at": {"format":"instant"},
+    "RecoveryUploadRequest.attachment_id": {"format":"id"},
+    "RecoveryUploadRequest.slot": {"format":"recoverySlot"},
+    "WithdrawalPreviewRequest.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "WithdrawalPreview.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "WithdrawalRequest.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "Withdrawal.charge_bearer": {"format":"enum","values":"chargeBearers"},
+    "WithdrawalRequest.label": {"format":"text","max":64},
+    "WithdrawalRequest.mail_token": {"format":"token"},
+    "Withdrawal.refunded_amount": {"format":"money","by":"currency","allowZero":true},
+    "Withdrawal.returned_amount": {"format":"money","by":"currency","allowZero":true}
+  },
+  "rules": {
+    "BankTarget": [
+      {"iff":[{"field":"routing_number","present":true},{"field":"rail","in":["USD_ABA"]}]},
+      {"iff":[{"field":"swift_code","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
+    ],
+    "EmailChange": [
+      {"if":{"field":"status","in":["COMPLETED"]},"then":{"all":[{"field":"new_confirmed","in":[true]},{"any":[{"field":"old_required","in":[false]},{"field":"old_confirmed","in":[true]}]}]}}
+    ],
+    "WithdrawalPreviewRequest": [
+      {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
+    ],
+    "WithdrawalPreview": [
+      {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
+    ],
+    "WithdrawalRequest": [
+      {"if":{"field":"save_beneficiary","in":[true]},"then":{"all":[{"field":"label","present":true},{"field":"mail_token","present":true},{"field":"beneficiary_id","present":false}]}},
+      {"if":{"field":"save_beneficiary","in":[false]},"then":{"all":[{"field":"label","present":false},{"field":"mail_token","present":false}]}},
+      {"if":{"field":"bank.rail","in":["USD_SWIFT"]},"then":{"field":"charge_bearer","present":true}},
+      {"if":{"any":[{"field":"chain.network","present":true},{"all":[{"field":"bank.rail","present":true},{"not":{"field":"bank.rail","in":["USD_SWIFT"]}}]}]},"then":{"field":"charge_bearer","present":false}}
+    ],
+    "Withdrawal": [
+      {"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"},
+      {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
+      {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]},
+      {"if":{"field":"detail_status","in":["FAILED_REFUNDED","REJECTED_REFUNDED"]},"then":{"field":"settled_amount","zero":true}},
+      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED","PARTIAL_SETTLED"]},"then":{"field":"settled_amount","positive":true}},
+      {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED"]},"then":{"field":"refunded_amount","positive":true}},
+      {"if":{"field":"detail_status","in":["COMPLETED"]},"then":{"field":"refunded_amount","zero":true}},
+      {"iff":[{"field":"returned_amount","positive":true},{"field":"detail_status","in":["BOUNCED_RECORDED"]}]},
+      {"field":"settled_amount","atMost":"requested_amount"},
+      {"field":"refunded_amount","atMost":"requested_amount"}
+    ],
+    "Transaction": [
+      {"iff":[{"field":"actual_amount","present":true},{"field":"actual_currency","present":true}]},
+      {"if":{"field":"transaction_type","in":["DEPOSIT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"depositStatuses"}},
+      {"if":{"field":"transaction_type","in":["WITHDRAWAL"]},"then":{"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"}},
+      {"if":{"field":"transaction_type","in":["CONVERT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"convertStatuses"}},
+      {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}}
+    ]
   }
 } as const;
 export const countries = {"version":1,"standard":"ISO 3166-1 alpha-2, officially assigned codes",
@@ -1161,9 +1354,9 @@ export const zhCN = {
   "kyc.field.individual.profile": "个人简介与职业经历",
   "kyc.field.individual.profile.hint": "可附 LinkedIn 链接",
   "kyc.field.individual.wealthSource": "主要收入与财富来源",
-  "kyc.field.individual.politicallyExposed": "您是否为政治公众人物（PEP）或其关联人？",
-  "kyc.field.individual.restrictedCountryTies": "您是否与下列国家或地区存在居住、业务或资金往来：{countries}？",
-  "kyc.field.individual.declaration": "我承诺本人开户，所填信息真实、准确、完整",
+  "kyc.field.individual.politicallyExposed": "您本人、家庭成员或关系密切的人，是否为公众人物、政治家或使领馆工作人员？",
+  "kyc.field.individual.restrictedCountryTies": "您是否在下列国家或地区做过生意、较长时间停留或有重要关系：{countries}？",
+  "kyc.field.individual.declaration": "我声明以本人名义申请，并非任何第三方的受托人或代理人，所提供的资料真实、完整",
   "kyc.field.business.companyName": "公司全称",
   "kyc.field.business.companyName.hint": "含经营别名（DBA）",
   "kyc.field.business.nativeLanguageEnglish": "公司母语是否为英语？",
@@ -1189,12 +1382,11 @@ export const zhCN = {
   "kyc.field.business.customerProfile": "客户群体",
   "kyc.field.business.customerProfile.hint": "服务的司法辖区与客户类型",
   "kyc.field.business.regulatoryAction": "公司是否受过监管调查、传唤或处罚？",
-  "kyc.field.business.restrictedCountryTies": "公司是否与下列国家或地区存在业务或资金往来：{countries}？",
+  "kyc.field.business.restrictedCountryTies": "公司是否在下列国家或地区做过生意、较长时间停留或有重要关系：{countries}？",
   "kyc.field.business.declaration": "我声明已获授权代表公司提交，所填信息真实、准确、完整",
   "kyc.field.business.submitterName": "填表人姓名",
   "kyc.field.business.submitterTitle": "填表人职位",
   "kyc.field.owner.name": "姓名",
-  "kyc.field.owner.role": "身份",
   "kyc.field.owner.percent": "持股比例（%）",
   "kyc.field.owner.controlDescription": "控制关系说明",
   "kyc.field.owner.birthDate": "出生日期",
@@ -1222,15 +1414,10 @@ export const zhCN = {
   "kyc.option.idType.PASSPORT": "护照",
   "kyc.option.idType.NATIONAL_ID": "身份证",
   "kyc.option.idType.DRIVER_LICENSE": "驾驶证",
-  "kyc.option.ownerRole.PRINCIPAL": "直接负责人",
-  "kyc.option.ownerRole.OWNERSHIP": "持股受益人",
-  "kyc.option.ownerRole.CONTROL": "实际控制人",
   "mail.verifyEmail.subject": "验证您的 {brand} 邮箱",
   "mail.verifyEmail.body": "请在 {minutes} 分钟内打开以下链接完成邮箱验证：{link}。如非本人操作，请忽略本邮件。",
   "mail.resetPassword.subject": "重置您的 {brand} 登录密码",
   "mail.resetPassword.body": "请在 {minutes} 分钟内打开以下链接重置登录密码：{link}。如非本人操作，请忽略本邮件并联系 {supportEmail}。",
-  "mail.changeEmail.subject": "确认您的 {brand} 新邮箱",
-  "mail.changeEmail.body": "请在 {minutes} 分钟内打开以下链接确认更换邮箱：{link}。如非本人操作，请联系 {supportEmail}。",
   "mail.verifyBeneficiary.subject": "确认在 {brand} 添加收款方式",
   "mail.verifyBeneficiary.body": "请在 {minutes} 分钟内打开以下链接确认添加收款方式：{link}。如非本人操作，请立即修改密码并联系 {supportEmail}。",
   "mail.recovery.subject": "{brand} 账户安全恢复验证",
@@ -1301,7 +1488,26 @@ export const zhCN = {
   "country.CH": "瑞士",
   "country.IE": "爱尔兰",
   "country.BR": "巴西",
-  "country.MX": "墨西哥"
+  "country.MX": "墨西哥",
+  "problem.RESULT_UNKNOWN": "结果暂未确认，请查询原订单了解最新状态",
+  "detailStatus.PARTIAL_REFUNDED": "部分到账，其余已退回余额",
+  "sessionScope.FULL": "完整访问",
+  "sessionScope.RECOVERY": "仅限账户恢复",
+  "emailChangeStatus.PENDING": "等待邮箱确认",
+  "emailChangeStatus.COMPLETED": "邮箱已更换",
+  "emailChangeStatus.EXPIRED": "确认已过期",
+  "emailChangeStatus.CANCELLED": "已取消",
+  "chargeBearer.SHA": "费用分担（SHA）：您支付汇出行费用，中间行和收款行的费用可能从到账金额中扣除",
+  "chargeBearer.OUR": "汇款方承担（OUR）：银行转账费用全部由汇款方支付，收款方不从到账金额中扣费",
+  "kyc.slot.recoveryIdentity": "用于账户恢复的身份证明",
+  "kyc.field.owner.principal": "是否为直接负责人",
+  "kyc.field.owner.ownership": "是否持股达到 25% 及以上",
+  "kyc.field.owner.control": "是否对公司有实际控制权",
+  "kyc.field.business.website.hint": "没有网站请填写“暂无”",
+  "mail.changeEmailOld.subject": "确认更换您的 {brand} 账户邮箱",
+  "mail.changeEmailOld.body": "有人申请将您的账户邮箱从本邮箱更换为新邮箱。如确是您本人，请在 {minutes} 分钟内打开以下链接同意更换：{link}。如非本人操作，请不要打开链接，立即修改密码并联系 {supportEmail}。",
+  "mail.changeEmailNew.subject": "确认您的 {brand} 新邮箱",
+  "mail.changeEmailNew.body": "有账户申请将本邮箱设为新的登录邮箱。如确是您本人，请在 {minutes} 分钟内打开以下链接确认：{link}。如非本人操作，请忽略本邮件。"
 } as const;
 export const enUS = {
   "problem.INVALID_REQUEST": "The request is not valid. Please check it and try again.",
@@ -1437,9 +1643,9 @@ export const enUS = {
   "kyc.field.individual.profile": "Personal profile and work history",
   "kyc.field.individual.profile.hint": "You may include a LinkedIn link",
   "kyc.field.individual.wealthSource": "Main sources of income and wealth",
-  "kyc.field.individual.politicallyExposed": "Are you a politically exposed person (PEP) or closely associated with one?",
-  "kyc.field.individual.restrictedCountryTies": "Do you live in, do business with or have funds from any of these: {countries}?",
-  "kyc.field.individual.declaration": "I am opening this account for myself and confirm the information is true, accurate and complete",
+  "kyc.field.individual.politicallyExposed": "Are you, a family member or a close associate a public figure, a politician, or an embassy or consulate staff member?",
+  "kyc.field.individual.restrictedCountryTies": "Have you done business, stayed for an extended period or had significant ties in any of these: {countries}?",
+  "kyc.field.individual.declaration": "I declare that I am applying in my own name, not as a trustee or agent for any third party, and that the information provided is true and complete",
   "kyc.field.business.companyName": "Legal company name",
   "kyc.field.business.companyName.hint": "Include any trading name (DBA)",
   "kyc.field.business.nativeLanguageEnglish": "Is English the company's native language?",
@@ -1465,12 +1671,11 @@ export const enUS = {
   "kyc.field.business.customerProfile": "Customer base",
   "kyc.field.business.customerProfile.hint": "Jurisdictions served and types of customer",
   "kyc.field.business.regulatoryAction": "Has the company been investigated, subpoenaed or penalised by a regulator?",
-  "kyc.field.business.restrictedCountryTies": "Does the company do business with or receive funds from any of these: {countries}?",
+  "kyc.field.business.restrictedCountryTies": "Has the company done business, had an extended presence or had significant ties in any of these: {countries}?",
   "kyc.field.business.declaration": "I am authorised to submit for the company and confirm the information is true, accurate and complete",
   "kyc.field.business.submitterName": "Name of the person completing this form",
   "kyc.field.business.submitterTitle": "Job title of the person completing this form",
   "kyc.field.owner.name": "Full name",
-  "kyc.field.owner.role": "Role",
   "kyc.field.owner.percent": "Ownership (%)",
   "kyc.field.owner.controlDescription": "How control is exercised",
   "kyc.field.owner.birthDate": "Date of birth",
@@ -1498,15 +1703,10 @@ export const enUS = {
   "kyc.option.idType.PASSPORT": "Passport",
   "kyc.option.idType.NATIONAL_ID": "National ID card",
   "kyc.option.idType.DRIVER_LICENSE": "Driver's licence",
-  "kyc.option.ownerRole.PRINCIPAL": "Principal",
-  "kyc.option.ownerRole.OWNERSHIP": "Beneficial owner",
-  "kyc.option.ownerRole.CONTROL": "Controlling person",
   "mail.verifyEmail.subject": "Verify your {brand} email address",
   "mail.verifyEmail.body": "Open this link within {minutes} minutes to verify your email address: {link}. If this was not you, ignore this email.",
   "mail.resetPassword.subject": "Reset your {brand} password",
   "mail.resetPassword.body": "Open this link within {minutes} minutes to reset your password: {link}. If this was not you, ignore this email and contact {supportEmail}.",
-  "mail.changeEmail.subject": "Confirm your new {brand} email address",
-  "mail.changeEmail.body": "Open this link within {minutes} minutes to confirm the change of email address: {link}. If this was not you, contact {supportEmail}.",
   "mail.verifyBeneficiary.subject": "Confirm a new payout method on {brand}",
   "mail.verifyBeneficiary.body": "Open this link within {minutes} minutes to confirm the new payout method: {link}. If this was not you, change your password now and contact {supportEmail}.",
   "mail.recovery.subject": "{brand} account security recovery",
@@ -1577,5 +1777,24 @@ export const enUS = {
   "country.CH": "Switzerland",
   "country.IE": "Ireland",
   "country.BR": "Brazil",
-  "country.MX": "Mexico"
+  "country.MX": "Mexico",
+  "problem.RESULT_UNKNOWN": "The result is not yet confirmed. Check the original order for its latest status.",
+  "detailStatus.PARTIAL_REFUNDED": "Partly paid; the rest has been returned to your balance",
+  "sessionScope.FULL": "Full access",
+  "sessionScope.RECOVERY": "Account recovery only",
+  "emailChangeStatus.PENDING": "Waiting for email confirmation",
+  "emailChangeStatus.COMPLETED": "Email address changed",
+  "emailChangeStatus.EXPIRED": "Confirmation expired",
+  "emailChangeStatus.CANCELLED": "Cancelled",
+  "chargeBearer.SHA": "Shared (SHA): you pay the sending bank's fee; intermediary and receiving bank fees may be deducted from the amount received",
+  "chargeBearer.OUR": "Sender pays (OUR): the sender pays all bank transfer charges, so none are taken from the amount received",
+  "kyc.slot.recoveryIdentity": "Identity document for account recovery",
+  "kyc.field.owner.principal": "Is this person a principal?",
+  "kyc.field.owner.ownership": "Does this person own 25% or more?",
+  "kyc.field.owner.control": "Does this person control the company?",
+  "kyc.field.business.website.hint": "If you have no website, enter \"None\"",
+  "mail.changeEmailOld.subject": "Confirm the change of your {brand} account email",
+  "mail.changeEmailOld.body": "Someone asked to move your account from this email address to a new one. If it was you, open this link within {minutes} minutes to approve the change: {link}. If it was not you, do not open the link; change your password now and contact {supportEmail}.",
+  "mail.changeEmailNew.subject": "Confirm your new {brand} email address",
+  "mail.changeEmailNew.body": "An account asked to use this address as its new sign-in email. If it was you, open this link within {minutes} minutes to confirm: {link}. If it was not you, ignore this email."
 } as const;

@@ -9,6 +9,9 @@ option go_package = "github.com/ckanner/lp-mm/backend/internal/gen/wallet;wallet
 
 message Nothing {}
 
+// code is a key of wallet-values.json "problems", which also fixes its HTTP status.
+// UNAVAILABLE is only for requests certainly not accepted. When the outcome of
+// a submission is unknown the reply is RESULT_UNKNOWN: look the order up.
 message WalletProblem {
   string code = 1;
   string request_id = 2;
@@ -28,8 +31,11 @@ message RegisterRequest {
 message SignInRequest {
   string email = 1;
   string password = 2;
-  // Required only after the account has bound an authenticator.
+  // Binding an authenticator is optional; once bound, the code is mandatory.
   optional string otp = 3;
+  // With a correct password and a lost authenticator, asks for a RECOVERY scope
+  // session, which reaches the recovery, session read and sign out routes only.
+  optional bool recovery = 4;
 }
 // Never include a session secret, verifier or recovery token in this message.
 message WalletSession {
@@ -46,6 +52,8 @@ message WalletSession {
   string registered_at = 11;
   // Withdrawals stay blocked until this instant after a security change.
   optional string cooldown_until = 12;
+  // FULL or RECOVERY
+  string scope = 13;
 }
 // The same reply for a known and an unknown address.
 message MailAccepted {
@@ -80,6 +88,21 @@ message FundPasswordRequest {
 }
 message TotpEnrollRequest {
   string login_password = 1;
+  // Required to replace a bound authenticator. The server decides.
+  optional string current_otp = 2;
+}
+// The new address takes effect only after every required side has confirmed.
+message EmailChange {
+  string change_id = 1;
+  string new_email = 2;
+  // True when the old address was verified.
+  bool old_required = 3;
+  bool old_confirmed = 4;
+  bool new_confirmed = 5;
+  // PENDING, COMPLETED, EXPIRED or CANCELLED
+  string status = 6;
+  string expires_at = 7;
+  string resend_at = 8;
 }
 // Shown once. The secret cannot be read again after confirmation.
 message TotpEnrollment {
@@ -93,7 +116,7 @@ message TotpConfirmRequest {
   string otp = 2;
 }
 message RecoveryRequest {
-  // LOST_TOTP or LOST_FUND_PASSWORD
+  // LOST_TOTP or LOST_FUND_PASSWORD. LOST_TOTP does not apply without a bound authenticator.
   string kind = 1;
   string login_password = 2;
   string mail_token = 3;
@@ -177,6 +200,11 @@ message UploadRequest {
 }
 message AttachmentLookup {
   string attachment_id = 1;
+}
+// The identity document of an account recovery. Its slot is always recoveryIdentity.
+message RecoveryUploadRequest {
+  string attachment_id = 1;
+  string slot = 2;
 }
 
 // ---- Balances and deposits --------------------------------------------------
@@ -263,6 +291,8 @@ message BeneficiaryLookup {
 message WithdrawalPreviewRequest {
   string rail = 1;
   string amount = 2;
+  // SHA or OUR. Required for USD_SWIFT, absent for every other rail.
+  optional string charge_bearer = 3;
 }
 message WithdrawalPreview {
   string rail = 1;
@@ -274,6 +304,8 @@ message WithdrawalPreview {
   string maximum = 7;
   // The submission must repeat this revision. A changed fee needs a new consent.
   string fee_revision = 8;
+  // Present for USD_SWIFT only.
+  optional string charge_bearer = 9;
 }
 message WithdrawalRequest {
   string client_withdrawal_id = 1;
@@ -289,6 +321,12 @@ message WithdrawalRequest {
   string contact_email = 8;
   string fund_password = 9;
   string otp = 10;
+  // label and mail_token: both required when saving, both absent otherwise.
+  optional string label = 11;
+  optional string mail_token = 12;
+  // Required for a new USD_SWIFT bank target and absent for other new targets.
+  // With beneficiary_id the rail is unknown here: the server rechecks it.
+  optional string charge_bearer = 13;
 }
 message Withdrawal {
   string withdrawal_id = 1;
@@ -306,6 +344,12 @@ message Withdrawal {
   string created_at = 12;
   optional string completed_at = 13;
   optional string failure_reason_code = 14;
+  // Returned to the balance because it was never paid out.
+  string refunded_amount = 15;
+  // Sent back by the receiving bank after the payout had completed.
+  string returned_amount = 16;
+  // Present for USD_SWIFT only.
+  optional string charge_bearer = 17;
 }
 message WithdrawalLookup {
   string withdrawal_id = 1;
@@ -331,8 +375,10 @@ message ConvertQuote {
   string from_amount = 4;
   // Net of the fee.
   string to_amount = 5;
+  // Units of to_currency for one unit of from_currency, before the fee.
   string rate = 6;
   string fee_amount = 7;
+  // The currency of to_amount; the fee is already deducted from it.
   string fee_currency = 8;
   string server_time = 9;
   string expires_at = 10;
@@ -362,6 +408,7 @@ message ClientOrderLookup {
 
 message TransactionFilter {
   optional string type = 1;
+  // A display status: PROCESSING, COMPLETED or FAILED.
   optional string status = 2;
   optional string currency = 3;
   optional string from = 4;
@@ -373,6 +420,7 @@ message TransactionLookup {
   string transaction_id = 1;
 }
 message Transaction {
+  // The same identifier as deposit_id, withdrawal_id or order_id.
   string transaction_id = 1;
   string transaction_type = 2;
   string requested_amount = 3;

@@ -5,8 +5,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +27,8 @@ func walletMessage(t *testing.T, name string) proto.Message {
 	for _, candidate := range []proto.Message{
 		new(pb.Nothing),
 		new(pb.WalletProblem),
+		new(pb.EmailChange),
+		new(pb.RecoveryUploadRequest),
 		new(pb.RegisterRequest),
 		new(pb.SignInRequest),
 		new(pb.WalletSession),
@@ -84,32 +89,47 @@ func walletMessage(t *testing.T, name string) proto.Message {
 	return nil
 }
 
-func TestWalletSharedContract(t *testing.T) {
+type walletCase struct {
+	Name, Message, Body, Hex string
+	Valid                    bool
+	// Pad appends insignificant whitespace to reach a size limit.
+	Pad int
+}
+
+func (c walletCase) bytes(t *testing.T) []byte {
+	t.Helper()
+	if c.Hex == "" {
+		return append([]byte(c.Body), bytes.Repeat([]byte{' '}, c.Pad)...)
+	}
+	body, err := hex.DecodeString(c.Hex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func walletCases(t *testing.T) []walletCase {
+	t.Helper()
 	src, err := os.ReadFile("../../../../contracts/examples/wallet.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []struct {
-		Name, Message, Body, Hex string
-		Valid                    bool
-	}
-	if err := json.Unmarshal(src, &cases); err != nil || len(cases) < 150 {
+	var cases []walletCase
+	if err := json.Unmarshal(src, &cases); err != nil || len(cases) < 280 {
 		t.Fatal("fixture inventory", err)
 	}
+	return cases
+}
+
+func TestWalletSharedContract(t *testing.T) {
 	accepted, names := map[string]bool{}, map[string]bool{}
-	for _, tc := range cases {
+	for _, tc := range walletCases(t) {
 		if names[tc.Name] {
 			t.Fatal("repeated case", tc.Name)
 		}
 		names[tc.Name] = true
 		t.Run(tc.Name, func(t *testing.T) {
-			body := []byte(tc.Body)
-			if tc.Hex != "" {
-				var err error
-				if body, err = hex.DecodeString(tc.Hex); err != nil {
-					t.Fatal(err)
-				}
-			}
+			body := tc.bytes(t)
 			got := walletMessage(t, tc.Message)
 			problem := DecodeWallet(body, got)
 			if !tc.Valid {
@@ -136,6 +156,23 @@ func TestWalletSharedContract(t *testing.T) {
 	for i := range messages.Len() {
 		if name := string(messages.Get(i).Name()); !accepted[name] {
 			t.Error("no valid sample", name)
+		}
+	}
+}
+
+// Removing any one cross field rule must let a shared counterexample through.
+func TestWalletEveryRuleHasWitness(t *testing.T) {
+	cases, original := walletCases(t), wallet.rules
+	defer func() { wallet.rules = original }()
+	for message, rules := range original {
+		for i := range rules {
+			wallet.rules = maps.Clone(original)
+			wallet.rules[message] = slices.Concat(rules[:i], rules[i+1:])
+			if !slices.ContainsFunc(cases, func(c walletCase) bool {
+				return !c.Valid && c.Message == message && DecodeWallet(c.bytes(t), walletMessage(t, message)) == nil
+			}) {
+				t.Error("rule without counterexample", message, i)
+			}
 		}
 	}
 }
@@ -180,15 +217,47 @@ func TestWalletFormatCoverage(t *testing.T) {
 
 func references(rule fieldRule) []string {
 	paths := slices.Clone([]string(rule.ByRail))
-	for _, path := range []string{rule.By, rule.PresentWith} {
-		if path != "" {
-			paths = append(paths, path)
-		}
-	}
-	for path := range rule.PresentWhen {
-		paths = append(paths, path)
+	if rule.By != "" {
+		paths = append(paths, rule.By)
 	}
 	return paths
+}
+
+func conditionPaths(rules ...cond) (paths []string) {
+	for _, c := range rules {
+		for _, path := range []string{c.Field, c.AtMost, c.StatusOf} {
+			if path != "" {
+				paths = append(paths, path)
+			}
+		}
+		children := slices.Concat(c.Iff, c.All, c.Any)
+		for _, child := range []*cond{c.Not, c.If, c.Then} {
+			if child != nil {
+				children = append(children, *child)
+			}
+		}
+		paths = append(paths, conditionPaths(children...)...)
+	}
+	return paths
+}
+
+func TestWalletRuleReferences(t *testing.T) {
+	for name, rules := range wallet.rules {
+		message := pb.File_wallet_proto.Messages().ByName(protoreflect.Name(name))
+		if message == nil {
+			t.Fatal("unknown message", name)
+		}
+		for _, path := range conditionPaths(rules...) {
+			if !declared(message, path) {
+				t.Error("unknown field", name, path)
+			}
+		}
+	}
+	for name := range wallet.limits {
+		if name != "default" && pb.File_wallet_proto.Messages().ByName(protoreflect.Name(name)) == nil {
+			t.Error("limit for unknown message", name)
+		}
+	}
 }
 
 func declared(message protoreflect.MessageDescriptor, path string) bool {
@@ -266,10 +335,32 @@ func TestWalletTableLoading(t *testing.T) {
 			t.Error("broken document accepted", i)
 		}
 	}
-	for _, rule := range []string{`{"format":"unknown"}`, `{"format":"enum"}`, `{"format":"enum","values":["nope"]}`,
+	load := func(head, field, rule string) error {
+		_, err := loadWallet(`{`+head+`,"fields":{"A.b":`+field+`},"rules":{"A":[`+rule+`]}}`, good[1], good[2], good[3])
+		return err
+	}
+	head, field, rule := `"emailPattern":"a","limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
+	if err := load(head, field, rule); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`"limits":{"default":1}`, `"emailPattern":"(","limits":{"default":1}`,
+		`"emailPattern":"a","limits":{}`} {
+		if load(bad, field, rule) == nil {
+			t.Error("accepted", bad)
+		}
+	}
+	for _, bad := range []string{`{"format":"unknown"}`, `{"format":"enum"}`, `{"format":"enum","values":["nope"]}`,
 		`{"format":"money","currency":"BTC"}`, `{"format":"money","byRail":1}`} {
-		if _, err := loadWallet(`{"fields":{"A.b":`+rule+`}}`, good[1], good[2], good[3]); err == nil {
-			t.Error("accepted", rule)
+		if load(head, bad, rule) == nil {
+			t.Error("accepted", bad)
+		}
+	}
+	for _, bad := range []string{`{}`, `{"present":true}`, `{"field":"a","zero":true,"positive":true}`,
+		`{"field":"a","not":{"field":"a","zero":true}}`, `{"if":{"field":"a","zero":true}}`,
+		`{"iff":[{"field":"a","zero":true}]}`, `{"field":"a","statusOf":"b","table":"nope"}`,
+		`{"all":[{}]}`, `{"not":{}}`} {
+		if load(head, field, bad) == nil {
+			t.Error("accepted", bad)
 		}
 	}
 	defer func() {
@@ -280,9 +371,94 @@ func TestWalletTableLoading(t *testing.T) {
 	must(loadWallet("{", "", "", ""))
 }
 
+func TestWalletProblemStatus(t *testing.T) {
+	for code, status := range wallet.problems {
+		if ProblemStatus(code) != status || status < 400 || status > 599 {
+			t.Error("status", code, status)
+		}
+	}
+	if ProblemStatus("RESULT_UNKNOWN") != 503 || ProblemStatus("INVALID_CREDENTIALS") != 401 || ProblemStatus("TIMEOUT") != 0 {
+		t.Error("problem table")
+	}
+}
+
+// Go executes none of the KYC value rules yet; it only has to be able to.
+func TestWalletKycPatterns(t *testing.T) {
+	var forms struct {
+		Types map[string]struct{ Pattern string }
+	}
+	if err := json.Unmarshal([]byte(walletspec.KycFields), &forms); err != nil {
+		t.Fatal(err)
+	}
+	for name, kind := range forms.Types {
+		if _, err := regexp.Compile(kind.Pattern); err != nil {
+			t.Error(name, err)
+		}
+	}
+}
+
+// The largest draft the matrix allows, in Chinese, must survive both directions.
+func TestWalletMaximumDraft(t *testing.T) {
+	type field struct{ ID, Type string }
+	var forms struct {
+		Types    map[string]struct{ Max int }
+		Business struct {
+			Fields      []field
+			Attachments []slot
+			Owners      struct {
+				Max         int
+				Fields      []field
+				Attachments []slot
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(walletspec.KycFields), &forms); err != nil {
+		t.Fatal(err)
+	}
+	fill := func(fields []field) map[string]string {
+		values := map[string]string{}
+		for _, f := range fields {
+			values[f.ID] = strings.Repeat("中", max(forms.Types[f.Type].Max, 64))
+		}
+		return values
+	}
+	id := strings.Repeat("a", 64)
+	attachment := func(slot, owner string) *pb.KycAttachment {
+		return &pb.KycAttachment{AttachmentId: id, Slot: slot, OwnerId: owner, MediaType: "application/pdf",
+			Size: 5 << 20, Sha256: id, ScanStatus: "QUARANTINED", UploadedAt: "2026-12-23T08:30:00.000Z"}
+	}
+	draft := &pb.KycDraft{ApplicationId: id, Revision: "999999999999999999", ApplicantType: "BUSINESS",
+		SchemaVersion: 2, Fields: fill(forms.Business.Fields), SavedAt: "2026-12-23T08:30:00.000Z"}
+	for _, row := range forms.Business.Attachments {
+		draft.Attachments = append(draft.Attachments, attachment(row.Slot, ""))
+	}
+	for i := range forms.Business.Owners.Max {
+		owner := fmt.Sprintf("own-%d", i)
+		draft.Owners = append(draft.Owners, &pb.KycOwner{OwnerId: owner, Fields: fill(forms.Business.Owners.Fields)})
+		for _, row := range forms.Business.Owners.Attachments {
+			draft.Attachments = append(draft.Attachments, attachment(row.Slot, owner))
+		}
+	}
+	request := &pb.KycDraftRequest{BaseRevision: draft.Revision, ApplicantType: draft.ApplicantType,
+		SchemaVersion: 2, Fields: draft.Fields, Owners: draft.Owners}
+	if forms.Business.Owners.Max != 20 || len(draft.Attachments) != 26 {
+		t.Fatal("matrix shape")
+	}
+	for _, message := range []proto.Message{request, draft} {
+		body, err := EncodeWallet(message)
+		if err != nil || len(body) <= 64<<10 {
+			t.Fatal(len(body), err)
+		}
+		got := message.ProtoReflect().New().Interface()
+		if err := DecodeWallet(body, got); err != nil || !proto.Equal(got, message) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestWalletUnknownReferences(t *testing.T) {
 	descriptor := new(pb.BankTarget).ProtoReflect().Descriptor()
-	if value, ok := sibling(map[string]any{}, descriptor, "nope"); ok || value != "" {
+	if value, ok := sibling(map[string]any{}, descriptor, "nope"); ok || value != nil {
 		t.Error("unknown sibling")
 	}
 	if wallet.text(fieldRule{Format: "nope"}, "x", nil, descriptor) {

@@ -1237,6 +1237,15 @@ CASES = [
     ('packages/contracts/src/wallet.ts', 'requireField(fraction.length <= scale);', '', 'packages/contracts/test/unit/wallet.test.ts', 'USD 超过两位小数'),
     ('packages/contracts/src/wallet.ts', 'requireField(!keys.has(key));', '', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · 重复键'),
     ('packages/contracts/src/wallet.ts', 'if (field.message) object(item, field.message);', 'if (field.message) return;', 'packages/contracts/test/unit/wallet.test.ts', '嵌套缺字段'),
+    ('packages/contracts/src/wallet.ts', 'return Object.hasOwn(table, from) && value === table[from];', 'return Object.hasOwn(table, from);', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R1 提现展示与明细不一致'),
+    ('packages/contracts/src/wallet.ts', 'return decimal(value) <= decimal(sibling(raw, schema, rule.atMost));', 'return true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 已付超过申请额'),
+    ('packages/contracts/src/wallet.ts', 'return decimal(value) > 0n === (rule.positive === true);', 'return decimal(value) > 0n === (rule.positive === true) || rule.positive !== true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 FAILED_REFUNDED 不得已付'),
+    ('packages/contracts/src/wallet.ts', 'return check(rule.iff[0] as Condition) === check(rule.iff[1] as Condition);', 'return true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R10 试算缺费用承担'),
+    ('packages/contracts/src/wallet.ts', 'if (rule.if) return !check(rule.if) || check(rule.then as Condition);', 'if (rule.if) return true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R6 缺新侧确认不得完成'),
+    ('packages/contracts/src/wallet.ts', "requireField(token.startsWith('\"') || integer.test(token));", '', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R12 整数字面量 1.0'),
+    ('packages/contracts/src/wallet.ts', 'value.indexOf("@") <= 64', 'value.indexOf("@") <= 65', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R16 邮箱 本地部分 65'),
+    ('packages/contracts/src/wallet.ts', 'bytes.length <= limit &&', 'bytes.length <= 4 * limit &&', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R9 其他消息仍是默认上限'),
+    ('packages/contracts/src/wallet.ts', 'return requireField(recoverySlots.includes(value));', 'return;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R4 恢复端点用开户槽'),
 ]
 
 

@@ -11,6 +11,10 @@ ISO = set(json.loads((CONTRACTS / "countries.json").read_text(encoding="utf-8"))
 # 50 states, DC and the five inhabited territories.
 US = set("""AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH
 NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR GU VI AS MP""".split())
+# Checks a pattern cannot express; both ends must implement these names (OC05).
+ALGORITHMS = {"iso3166-1-alpha2", "usStates", "calendarDate", "gb11643Mod11_2", "ssnAssignedRange"}
+TYPED = ("date", "phone", "cnId", "ssn", "usState", "country", "percent")
+RULE_PARTS = {"each", "atLeastOne", "none"}
 
 
 def problems(kyc):
@@ -54,7 +58,47 @@ def problems(kyc):
             if not isinstance(row["required"], bool):
                 condition(f"{label}.{row['slot']}", row["required"], fields)
 
+    def predicate(label, rule, fields):
+        if "any" in rule:
+            for part in rule["any"]:
+                predicate(label, part, fields)
+        elif "atLeast" in rule:
+            if fields.get(rule["field"], {}).get("type") != "percent" or rule["atLeast"] not in kyc:
+                found.append(f"{label} 阈值引用无效 {rule}")
+        else:
+            condition(label, rule, fields)
+
+    def ownership_rules(owners):
+        fields = {f["id"]: f for f in owners["fields"]}
+        business = {f["id"]: f for f in kyc["business"]["fields"]}
+        unique("受益人规则", [rule["id"] for rule in owners["rules"]])
+        for rule in owners["rules"]:
+            label = f"owners.rules.{rule['id']}"
+            parts = RULE_PARTS & rule.keys()
+            if len(parts) != 1 or rule.keys() - parts - {"id", "when"}:
+                found.append(f"{label} 结构无效")
+                continue
+            if "when" in rule:
+                condition(label, rule["when"], business)
+            predicate(label, rule[parts.pop()], fields)
+
+    for name, kind in kyc["types"].items():
+        if "pattern" in kind:
+            try:
+                re.compile(kind["pattern"])
+            except re.error:
+                found.append(f"{name} 正则无法编译")
+        if "algorithm" in kind and kind["algorithm"] not in ALGORITHMS:
+            found.append(f"{name} 算法名未知")
+    found.extend(f"{name} 缺少共享校验" for name in TYPED
+                 if not {"pattern", "algorithm"} & kyc["types"][name].keys())
+
     owners = kyc["business"]["owners"]
+    ownership_rules(owners)
+    unique("恢复附件槽", [a["slot"] for a in kyc["recovery"]["attachments"]])
+    opening = {a["slot"] for body in (kyc["individual"], kyc["business"], owners) for a in body["attachments"]}
+    if opening & {a["slot"] for a in kyc["recovery"]["attachments"]}:
+        found.append("恢复附件槽与开户附件槽混用")
     section("individual", kyc["individual"])
     section("business", kyc["business"])
     section("owner", owners)
@@ -94,6 +138,19 @@ class KycFields(unittest.TestCase):
             "美国州清单": lambda k: k["usStates"].remove("NY"),
             "数量范围": lambda k: owners(k).update(min=21),
             "阈值格式": lambda k: k.update(ownershipThreshold="25"),
+            "control 类型不存在": lambda k: owners(k)["fields"][
+                [f["id"] for f in owners(k)["fields"]].index("control")].update(type="flag"),
+            "正则无法编译": lambda k: k["types"]["ssn"].update(pattern="("),
+            "算法名未知": lambda k: k["types"]["cnId"].update(algorithm="mod10"),
+            "缺少共享校验": lambda k: k["types"]["phone"].pop("pattern"),
+            "受益人规则 重复": lambda k: owners(k)["rules"].append(owners(k)["rules"][0]),
+            "结构无效": lambda k: owners(k)["rules"][0].update(none={"field": "control", "in": ["true"]}),
+            "引用不存在的字段 role": lambda k: owners(k)["rules"][1]["atLeastOne"].update(field="role"),
+            "引用不存在的字段 ghost": lambda k: owners(k)["rules"][2]["when"].update(field="ghost"),
+            "条件取值不属于 boolean": lambda k: owners(k)["rules"][3]["when"].update({"in": ["yes"]}),
+            "阈值引用无效": lambda k: owners(k)["rules"][2]["atLeastOne"]["any"][0].update(atLeast="ghost"),
+            "恢复附件槽 重复": lambda k: k["recovery"]["attachments"].append(k["recovery"]["attachments"][0]),
+            "混用": lambda k: k["recovery"]["attachments"].append({"slot": "passport", "required": True}),
         }
         for message, break_it in defects.items():
             with self.subTest(message):

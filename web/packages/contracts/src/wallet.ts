@@ -36,7 +36,10 @@ export type WithdrawalStatus = keyof Values["withdrawalStatuses"];
 export type ConvertStatus = keyof Values["convertStatuses"];
 export type DetailStatus = DepositStatus | WithdrawalStatus | ConvertStatus;
 export type FailureReason = Values["failureReasons"][number];
-export type ProblemCode = Values["problems"][number];
+export type ProblemCode = keyof Values["problems"];
+export type ChargeBearer = Values["chargeBearers"][number];
+export type SessionScope = Values["sessionScopes"][number];
+export type EmailChangeStatus = Values["emailChangeStatuses"][number];
 
 // The public shape is the wire shape: a oneof appears as its chosen member.
 type OneofKeys<T> = {
@@ -71,22 +74,41 @@ type Rule = Readonly<{
   max?: number;
   allowZero?: boolean;
   allowEmpty?: boolean;
-  presentWhen?: Readonly<Record<string, string>>;
-  presentWith?: string;
+}>;
+// One node of the declarative cross field rules. wallet.go reads the same table.
+type Condition = Readonly<{
+  field?: string;
+  in?: readonly unknown[];
+  present?: boolean;
+  positive?: boolean;
+  zero?: boolean;
+  atMost?: string;
+  statusOf?: string;
+  table?: string;
+  not?: Condition;
+  if?: Condition;
+  then?: Condition;
+  iff?: readonly Condition[];
+  all?: readonly Condition[];
+  any?: readonly Condition[];
 }>;
 
 const rules: Readonly<Record<string, Rule>> = walletFormats.fields;
+const crossRules: Readonly<Record<string, readonly Condition[]>> = walletFormats.rules;
+const limits: Readonly<Record<string, number>> = walletFormats.limits;
 const shared: Readonly<Record<string, unknown>> = walletValues;
 const scales = new Map<string, number>(
   Object.entries(walletValues.currencies).map(([name, row]) => [name, row.scale]),
 );
 const rails = new Map<string, string>(Object.entries(walletValues.rails));
 const media: readonly string[] = kycFields.upload.mediaTypes;
-const slots: readonly string[] = [
+const names = (rows: readonly { slot: string }[]): readonly string[] => rows.map((row) => row.slot);
+const kycSlots = names([
   ...kycFields.individual.attachments,
   ...kycFields.business.attachments,
   ...kycFields.business.owners.attachments,
-].map((row) => row.slot);
+]);
+const recoverySlots = names(kycFields.recovery.attachments);
 const assigned: ReadonlySet<string> = new Set(countries.codes);
 
 // Keep these patterns identical to backend/internal/adapters/wire/wallet.go.
@@ -94,8 +116,6 @@ const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const revision = /^[1-9][0-9]{0,17}$/;
 const patterns: Readonly<Record<string, RegExp>> = {
   id: identifier,
-  email:
-    /^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/,
   otp: /^[0-9]{6}$/,
   token: /^[A-Za-z0-9_-]+$/,
   base32: /^[A-Z2-7]{16,64}$/,
@@ -111,9 +131,11 @@ const patterns: Readonly<Record<string, RegExp>> = {
 const control = /\p{Cc}/u;
 const blank = /^\p{Zs}*$/u;
 const surrogate = /\p{Surrogate}/u;
+const email = new RegExp(walletFormats.emailPattern);
+// The server also refuses 1.0, 1e0 or -0: an integer has one spelling.
+const integer = /^(0|[1-9][0-9]*)$/;
 
 const invalid = "钱包消息格式不合法";
-const limit = 65536;
 
 function requireField(ok: boolean): asserts ok {
   if (!ok) throw new TypeError(invalid);
@@ -122,6 +144,11 @@ function requireField(ok: boolean): asserts ok {
 /** An officially assigned ISO 3166-1 alpha-2 code. */
 export function isCountry(code: string): boolean {
   return assigned.has(code);
+}
+
+/** The HTTP status that belongs to a problem code. */
+export function problemStatus(code: ProblemCode): number {
+  return walletValues.problems[code];
 }
 
 // Integer coefficients only. Binary floating point never decides an amount.
@@ -189,12 +216,13 @@ export function translate(
   });
 }
 
-// JSON.parse keeps the last duplicate silently. The body already parsed, so a
-// colon always follows a key of the innermost object.
-function uniqueKeys(text: string) {
+// JSON.parse keeps the last duplicate silently and forgets how a number was
+// spelled. The body already parsed, so a colon always follows a key of the
+// innermost object, and every number belongs to an integer field.
+function scan(text: string) {
   const scopes: Set<string>[] = [];
   let last = "";
-  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}:]/g)) {
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*|[{}:]/g)) {
     if (token === "{") scopes.push(new Set());
     else if (token === "}") scopes.pop();
     else if (token === ":") {
@@ -202,7 +230,10 @@ function uniqueKeys(text: string) {
       const key: string = JSON.parse(last);
       requireField(!keys.has(key));
       keys.add(key);
-    } else last = token;
+    } else {
+      requireField(token.startsWith('"') || integer.test(token));
+      last = token;
+    }
   }
 }
 
@@ -218,13 +249,29 @@ function sibling(raw: unknown, schema: DescMessage, path: string): unknown {
   return rest.length ? sibling(value, field.message as DescMessage, rest.join(".")) : value;
 }
 
-function paired(rule: Rule, raw: Json, schema: DescMessage, present: boolean) {
-  for (const [name, want] of Object.entries(rule.presentWhen ?? {})) {
-    requireField(present === (sibling(raw, schema, name) === want));
+const decimal = (value: unknown) => coefficient(value as string, 18, true);
+
+function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
+  const check = (child: Condition) => holds(child, raw, schema);
+  if (rule.not) return !check(rule.not);
+  if (rule.if) return !check(rule.if) || check(rule.then as Condition);
+  if (rule.iff) return check(rule.iff[0] as Condition) === check(rule.iff[1] as Condition);
+  if (rule.all) return rule.all.every(check);
+  if (rule.any) return rule.any.some(check);
+  const value = sibling(raw, schema, rule.field as string);
+  if (rule.present !== undefined) return (value !== undefined) === rule.present;
+  if (rule.in) return rule.in.includes(value);
+  if (rule.statusOf !== undefined) {
+    const table = shared[rule.table as string] as Json;
+    const from = sibling(raw, schema, rule.statusOf) as string;
+    return Object.hasOwn(table, from) && value === table[from];
   }
-  if (rule.presentWith !== undefined) {
-    requireField(present === (sibling(raw, schema, rule.presentWith) !== undefined));
+  if (value === undefined) return false;
+  if (rule.atMost !== undefined) {
+    return decimal(value) <= decimal(sibling(raw, schema, rule.atMost));
   }
+  // Positive or zero.
+  return decimal(value) > 0n === (rule.positive === true);
 }
 
 function object(raw: unknown, schema: DescMessage) {
@@ -232,9 +279,7 @@ function object(raw: unknown, schema: DescMessage) {
   let found = 0;
   for (const field of schema.fields) {
     const rule = rules[`${schema.name}.${field.name}`] ?? { format: "" };
-    const present = Object.hasOwn(raw, field.jsonName);
-    paired(rule, raw, schema, present);
-    if (!present) {
+    if (!Object.hasOwn(raw, field.jsonName)) {
       requireField(field.proto.proto3Optional || field.oneof !== undefined);
       continue;
     }
@@ -247,6 +292,8 @@ function object(raw: unknown, schema: DescMessage) {
   }
   // A leftover key is unknown or a snake_case alias.
   requireField(found === Object.keys(raw).length);
+  // Cross field rules see only valid values.
+  requireField((crossRules[schema.name] ?? []).every((rule) => holds(rule, raw, schema)));
 }
 
 function check(raw: unknown, field: DescField, rule: Rule, parent: Json, schema: DescMessage) {
@@ -268,12 +315,8 @@ function check(raw: unknown, field: DescField, rule: Rule, parent: Json, schema:
     if (field.message) object(item, field.message);
     else if (field.scalar === ScalarType.STRING) text(rule, item, parent, schema);
     else if (field.scalar === ScalarType.BOOL) requireField(typeof item === "boolean");
-    // The schema's only other kind is uint32.
-    else {
-      // The server's parser also refuses a negative zero.
-      const n = item as number;
-      requireField(Number.isInteger(n) && !Object.is(n, -0) && n >= 0 && n < 2 ** 32);
-    }
+    // The schema's only other kind is uint32. scan() has judged its spelling.
+    else requireField(typeof item === "number" && item < 2 ** 32);
   };
   if (field.fieldKind !== "list") return one(raw);
   requireField(Array.isArray(raw));
@@ -333,8 +376,12 @@ function text(rule: Rule, value: unknown, parent: Json, schema: DescMessage) {
       );
     case "mediaType":
       return requireField(media.includes(value));
-    case "slot":
-      return requireField(slots.includes(value));
+    case "kycSlot":
+      return requireField(kycSlots.includes(value));
+    case "recoverySlot":
+      return requireField(recoverySlots.includes(value));
+    case "anySlot":
+      return requireField(kycSlots.includes(value) || recoverySlots.includes(value));
     case "enum":
       return requireField(member(rule, value));
     case "money":
@@ -344,7 +391,8 @@ function text(rule: Rule, value: unknown, parent: Json, schema: DescMessage) {
       coefficient(value, walletFormats.rateScale, false);
       return;
     case "email":
-      return requireField(value.length <= 254 && matches("email"));
+      // RFC 5321 also bounds the local part to 64 octets.
+      return requireField(value.length <= 254 && email.test(value) && value.indexOf("@") <= 64);
     case "token":
       return requireField(
         value.length >= (rule.min ?? 16) && value.length <= 512 && matches("token"),
@@ -372,6 +420,7 @@ export function decodeWallet<D extends DescMessage>(
 ): Wire<MessageShape<D>> {
   try {
     const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+    const limit = limits[schema.name] ?? (limits.default as number);
     requireField(bytes.length <= limit && schema.typeName.startsWith("octoport.wallet.v1."));
     // Keep a byte order mark so JSON.parse rejects it, as the server does.
     const source =
@@ -379,7 +428,7 @@ export function decodeWallet<D extends DescMessage>(
         ? body
         : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
     const raw: unknown = JSON.parse(source);
-    uniqueKeys(source);
+    scan(source);
     object(raw, schema);
     return freeze(raw) as Wire<MessageShape<D>>;
   } catch {

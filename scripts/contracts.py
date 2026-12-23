@@ -22,8 +22,11 @@ GROUPS = (
 )
 VERBS = ("get", "post", "put", "delete")
 WALLET_PREFIXES = ("/wallet/v1/", "/webhooks/v1/")
-RPC = re.compile(r'rpc\s+(\w+)\s*\(\s*\w+\s*\)\s*returns\s*\(\s*\w+\s*\)\s*'
+RPC = re.compile(r'rpc\s+(\w+)\s*\(\s*(\w+)\s*\)\s*returns\s*\(\s*\w+\s*\)\s*'
                  r'\{\s*option\s*\(api\.(\w+)\)\s*=\s*"([^"]*)"\s*;\s*\}')
+# Comment above an rpc -> the generated route list it joins.
+ANNOTATIONS = {"@upload": "upload", "@csv": "csv", "@scope recovery": "recovery"}
+SCALARS = {"string", "bool", "uint32", "uint64", "int32", "int64"}
 ROUTE_PATH = re.compile(r"(?:/:?[A-Za-z0-9_-]+)+")
 SPECS = (
     ("Brand", "brand.json"),
@@ -53,25 +56,30 @@ def check_versions():
 
 
 def declared_routes(text, wallet):
-    """Return {rpc: (VERB, path)} and the names marked @upload, or fail closed."""
+    """Return {rpc: (VERB, path)}, {rpc: request} and the annotated names, or fail closed."""
     # A block comment could hide a declaration from this line based grammar.
     if "/*" in text:
         raise SystemExit("路由契约不接受块注释")
-    routes, uploads, taken, upload = {}, set(), set(), False
+    routes, requests, taken, pending = {}, {}, set(), []
+    marks = {name: set() for name in ANNOTATIONS.values()}
     for line in text.splitlines():
         code = line.strip()
         if code.startswith("//"):
-            upload = upload or re.match(r"//\s*@upload\b", code) is not None
+            note = re.match(r"//\s*(@\w+(?:\s+recovery\b)?)", code)
+            if note:
+                if note[1] not in ANNOTATIONS:
+                    raise SystemExit(f"未知的路由标注: {note[1]}")
+                pending.append(note[1])
             continue
         code = re.sub(r"\s//.*$", "", code)
         if not re.search(r"\brpc\b", code):
-            if upload and code:
-                raise SystemExit("@upload 必须紧邻它标注的 rpc")
+            if pending and code:
+                raise SystemExit(f"{pending[0]} 必须紧邻它标注的 rpc")
             continue
         row = RPC.fullmatch(code)
         if not row:
             raise SystemExit(f"rpc 须单行声明且带一个 HTTP 注解: {code}")
-        name, verb, path = row.groups()
+        name, request, verb, path = row.groups()
         if verb not in VERBS:
             raise SystemExit(f"未知的 HTTP 动词: {verb}")
         if not ROUTE_PATH.fullmatch(path):
@@ -84,16 +92,56 @@ def declared_routes(text, wallet):
         key = (verb, re.sub(r":[^/]+", ":", path))
         if name in routes or key in taken:
             raise SystemExit(f"重复的路由或方法名: {name} {verb.upper()} {path}")
-        if upload:
-            if verb != "put" or not path.startswith("/wallet/v1/"):
-                raise SystemExit(f"@upload 只允许 /wallet/v1/ 下的 PUT: {path}")
-            uploads.add(name)
-            upload = False
+        for note in pending:
+            allowed = {"@upload": verb == "put", "@csv": verb == "get"}.get(note, True)
+            if not allowed or not path.startswith("/wallet/v1/"):
+                raise SystemExit(f"{note} 只允许 /wallet/v1/ 下的对应动词 (@upload 为 PUT，@csv 为 GET): {path}")
+            marks[ANNOTATIONS[note]].add(name)
+        pending = []
         taken.add(key)
         routes[name] = (verb.upper(), path)
-    if upload or not routes:
-        raise SystemExit("路由契约为空或 @upload 没有对应的 rpc")
-    return routes, uploads
+        requests[name] = request
+    if pending or not routes:
+        raise SystemExit("路由契约为空或标注没有对应的 rpc")
+    return routes, requests, marks
+
+
+def proto_messages(text):
+    """Return {message: {jsonName: is_scalar}} for one IDL file, however it is wrapped."""
+    messages, scopes, pending = {}, [], ""
+    for token in re.split(r"([{};])", re.sub(r"//[^\n]*", "", text)):
+        if token == "{":
+            head = re.fullmatch(r"message\s+(\w+)", pending.strip())
+            if head:
+                scopes.append(messages.setdefault(head[1], {}))
+            else:
+                # A oneof belongs to its message; a service or rpc body to none.
+                scopes.append(scopes[-1] if scopes and pending.strip().startswith("oneof") else None)
+        elif token == "}":
+            scopes.pop()
+        elif token == ";" and scopes and scopes[-1] is not None:
+            field = re.fullmatch(r"(repeated\s+|optional\s+)?(map\s*<[^>]*>|[\w.]+)\s+(\w+)\s*=\s*\d+",
+                                 pending.strip())
+            if field:
+                label, kind, name = field.groups()
+                first, *rest = name.split("_")
+                json_name = first + "".join(part[:1].upper() + part[1:] for part in rest)
+                scopes[-1][json_name] = not (label or "").startswith("repeated") and kind in SCALARS
+        pending = "" if token in "{};" else token
+    return messages
+
+
+def check_params(routes, requests, messages):
+    for name, (verb, path) in routes.items():
+        fields = messages.get(requests[name])
+        if fields is None:
+            raise SystemExit(f"{name} 的请求消息未定义: {requests[name]}")
+        params = re.findall(r":([^/]+)", path)
+        if len(set(params)) != len(params) or not all(fields.get(p) for p in params):
+            raise SystemExit(f"{name} 的路径参数须是请求消息的标量 json 字段: {path}")
+        # Without a body, everything else has to travel as a query parameter.
+        if verb in ("GET", "DELETE") and not all(fields.values()):
+            raise SystemExit(f"{name} 的请求含无法放进查询串的字段: {requests[name]}")
 
 
 def router_routes(src):
@@ -115,7 +163,8 @@ def router_routes(src):
     return methods
 
 
-def route_source(package, router, declared, uploads=(), limit=None):
+def route_source(package, router, declared, wallet=None):
+    """wallet carries (requests, marks, limits) for the public face only."""
     if router != declared:
         raise SystemExit(f"Hertz router does not match the {package} contract")
     lines = ["// Code generated by scripts/contracts.py from hz v0.9.8. DO NOT EDIT.",
@@ -123,11 +172,23 @@ def route_source(package, router, declared, uploads=(), limit=None):
     for name, (verb, path) in sorted(router.items()):
         lines.extend([f'{name}Method = "{verb}"', f'{name}Path = "{path}"'])
     lines.append(")")
-    if limit is not None:
-        lines.extend(["", "// UploadLimit bounds one raw attachment. Shared JSON routes keep their own limit.",
-                      f"const UploadLimit = {int(limit)}", "",
-                      "// UploadPaths are the only routes that may read a raw file body.",
-                      "var UploadPaths = []string{" + ", ".join(f"{n}Path" for n in sorted(uploads)) + "}"])
+    if wallet:
+        requests, marks, limits = wallet
+        key = lambda name: f'{name}Method + " " + {name}Path'  # noqa: E731
+        lines.extend(["", "// BodyLimits bounds every request body, keyed by method and path.",
+                      "var BodyLimits = map[string]int{"])
+        for name in sorted(router):
+            size = (limits["upload"] if name in marks["upload"]
+                    else limits.get(requests[name], limits["default"]))
+            lines.append(f"{key(name)}: {int(size)},")
+        lines.append("}")
+        for symbol, mark, note in (
+                ("UploadRoutes", "upload", "read a raw file body"),
+                ("RecoveryRoutes", "recovery", "accept a RECOVERY scope session"),
+                ("CSVRoutes", "csv", "reply with text/csv")):
+            lines.extend(["", f"// {symbol} are the only routes that {note}.", f"var {symbol} = []string{{"])
+            lines.extend(key(name) + "," for name in sorted(marks[mark]))
+            lines.append("}")
     return "\n".join(lines) + "\n"
 
 
@@ -179,7 +240,8 @@ def generate(work):
         for name in (messages, service):
             copyfile(IDL / name, src / name)
     copyfile(api, src / "api.proto")
-    limit = json.loads((IDL / "kyc-fields.json").read_text())["upload"]["maxBytes"]
+    limits = {**json.loads((IDL / "wallet-formats.json").read_text(encoding="utf-8"))["limits"],
+              "upload": json.loads((IDL / "kyc-fields.json").read_text(encoding="utf-8"))["upload"]["maxBytes"]}
     go_files, ts_files, descriptors = {}, {}, {}
     for descriptor, messages, service, wallet in GROUPS:
         stem = messages.removesuffix(".proto")
@@ -188,14 +250,13 @@ def generate(work):
                src / messages)
         output("protoc", "-I", src, "--descriptor_set_out=" + str(work / descriptor),
                "--include_imports", src / service)
-        declared, uploads = declared_routes((IDL / service).read_text(), wallet)
+        declared, requests, marks = declared_routes((IDL / service).read_text(encoding="utf-8"), wallet)
+        check_params(declared, requests, proto_messages((IDL / messages).read_text(encoding="utf-8")))
         router = hertz_router(work, src, service)
         if wallet:
             path, package = "internal/gen/walletroutes/wallet.go", "walletroutes"
-            source = route_source(package, router, declared, uploads, limit)
+            source = route_source(package, router, declared, (requests, marks, limits))
         else:
-            if uploads:
-                raise SystemExit("机构路由没有上传端点")
             path, package = "internal/gen/routes/platform.go", "routes"
             source = route_source(package, router, declared)
         go_files[f"internal/gen/{stem}/{stem}.pb.go"] = (work / f"{stem}.pb.go").read_bytes()

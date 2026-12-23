@@ -13,22 +13,37 @@ import {
   formatAmount,
   formatUnits,
   isCountry,
+  KycDraftRequestSchema,
+  KycDraftSchema,
   kycFields,
   MailRequestSchema,
   NothingSchema,
+  problemStatus,
   translate,
   WithdrawalPreviewRequestSchema,
   WithdrawalRequestSchema,
   walletValues,
 } from "../../src/wallet";
 
-type Case = { name: string; message: string; valid: boolean; body?: string; hex?: string };
+// pad appends insignificant whitespace to reach a size limit.
+type Case = {
+  name: string;
+  message: string;
+  valid: boolean;
+  body?: string;
+  hex?: string;
+  pad?: number;
+};
+const sampleBody = (row: Case) =>
+  row.hex
+    ? Uint8Array.from(Buffer.from(row.hex, "hex"))
+    : (row.body as string) + " ".repeat(row.pad ?? 0);
 const samples: Case[] = JSON.parse(readFileSync("../contracts/examples/wallet.json", "utf8"));
 const schemas = new Map<string, DescMessage>(file_wallet.messages.map((row) => [row.name, row]));
 const invalid = "钱包消息格式不合法";
 
 test("两端共用的样例覆盖每一种请求与响应消息", () => {
-  expect(samples.length).toBeGreaterThanOrEqual(150);
+  expect(samples.length).toBeGreaterThanOrEqual(280);
   expect(new Set(samples.map((row) => row.name)).size).toBe(samples.length);
   expect(new Set(samples.filter((row) => row.valid).map((row) => row.message))).toEqual(
     new Set(schemas.keys()),
@@ -38,7 +53,7 @@ test("两端共用的样例覆盖每一种请求与响应消息", () => {
 for (const row of samples) {
   test(`钱包共享样例 · ${row.name}`, () => {
     const schema = schemas.get(row.message) as DescMessage;
-    const body = row.hex ? Uint8Array.from(Buffer.from(row.hex, "hex")) : (row.body as string);
+    const body = sampleBody(row);
     if (!row.valid) {
       expect(() => decodeWallet(schema, body)).toThrow(invalid);
       return;
@@ -48,7 +63,7 @@ for (const row of samples) {
     expect(Object.isFrozen(decoded)).toBe(true);
     expect(JSON.parse(encodeWallet(schema, decoded))).toStrictEqual(decoded);
     // Raw bytes from a response take the same path as text.
-    expect(decodeWallet(schema, new TextEncoder().encode(row.body))).toStrictEqual(decoded);
+    expect(decodeWallet(schema, new TextEncoder().encode(body as string))).toStrictEqual(decoded);
   });
 }
 
@@ -161,7 +176,7 @@ describe("中英双语文案", () => {
   test("每个枚举值、KYC 字段和附件槽都有文案", () => {
     const { individual, business } = kycFields;
     const wanted = [
-      ...walletValues.problems.map((v) => `problem.${v}`),
+      ...Object.keys(walletValues.problems).map((v) => `problem.${v}`),
       ...walletValues.kycStatuses.map((v) => `kycStatus.${v}`),
       ...walletValues.kycStages.map((v) => `stage.${v}`),
       ...walletValues.stageStatuses.map((v) => `stageStatus.${v}`),
@@ -176,21 +191,32 @@ describe("中英双语文案", () => {
         ...walletValues.withdrawalStatuses,
         ...walletValues.convertStatuses,
       }).map((v) => `detailStatus.${v}`),
+      ...walletValues.chargeBearers.map((v) => `chargeBearer.${v}`),
+      ...walletValues.sessionScopes.map((v) => `sessionScope.${v}`),
+      ...walletValues.emailChangeStatuses.map((v) => `emailChangeStatus.${v}`),
       ...walletValues.failureReasons.map((v) => `failureReason.${v}`),
       ...[...Object.keys(walletValues.rails), "INTERNAL"].map((v) => `rail.${v}`),
       ...Object.keys(walletValues.currencies).map((v) => `currency.${v}`),
       ...individual.fields.map((f) => `kyc.field.individual.${f.id}`),
       ...business.fields.map((f) => `kyc.field.business.${f.id}`),
       ...business.owners.fields.map((f) => `kyc.field.owner.${f.id}`),
-      ...[...individual.attachments, ...business.attachments, ...business.owners.attachments].map(
-        (a) => `kyc.slot.${a.slot}`,
-      ),
-      ...(["gender", "idType", "ownerRole"] as const).flatMap((type) =>
+      ...[
+        ...individual.attachments,
+        ...business.attachments,
+        ...business.owners.attachments,
+        ...kycFields.recovery.attachments,
+      ].map((a) => `kyc.slot.${a.slot}`),
+      ...(["gender", "idType"] as const).flatMap((type) =>
         kycFields.types[type].values.map((v) => `kyc.option.${type}.${v}`),
       ),
-      ...["verifyEmail", "resetPassword", "changeEmail", "verifyBeneficiary", "recovery"].flatMap(
-        (name) => [`mail.${name}.subject`, `mail.${name}.body`],
-      ),
+      ...[
+        "verifyEmail",
+        "resetPassword",
+        "changeEmailOld",
+        "changeEmailNew",
+        "verifyBeneficiary",
+        "recovery",
+      ].flatMap((name) => [`mail.${name}.subject`, `mail.${name}.body`]),
       ...kycFields.restrictedCountries.map((code) => `country.${code}`),
     ];
     expect(wanted.filter((key) => !keys.includes(key))).toEqual([]);
@@ -215,6 +241,19 @@ describe("中英双语文案", () => {
     expect(enUS["problem.INVALID_CREDENTIALS"]).toBe("Incorrect email or password");
   });
 
+  test("结果未知只引导查询原单，HTTP 状态随问题代码", () => {
+    expect(zhCN["problem.RESULT_UNKNOWN"]).toContain("查");
+    expect(zhCN["problem.RESULT_UNKNOWN"]).not.toMatch(/重新|重试|再次/);
+    expect(enUS["problem.RESULT_UNKNOWN"]).not.toMatch(/resubmit|retry|try again/i);
+    expect(problemStatus("RESULT_UNKNOWN")).toBe(503);
+    expect(problemStatus("INVALID_CREDENTIALS")).toBe(401);
+    for (const status of Object.values(walletValues.problems)) {
+      expect(status).toBeGreaterThanOrEqual(400);
+      expect(status).toBeLessThan(600);
+    }
+    expect(zhCN["detailStatus.PARTIAL_REFUNDED"]).toBe("部分到账，其余已退回余额");
+  });
+
   test("受限国家和品牌在渲染时填入，缺少参数即失败", () => {
     const zh = translate("zh-CN", "kyc.field.individual.restrictedCountryTies");
     const en = translate("en-US", "kyc.field.business.restrictedCountryTies");
@@ -228,4 +267,99 @@ describe("中英双语文案", () => {
     expect(translate("en-US", "mail.recovery.subject")).toContain(brand.name);
     expect(() => translate("zh-CN", "mail.verifyEmail.body")).toThrow(invalid);
   });
+});
+
+test("删掉任何一条跨字段规则都会放过某个共享反例", () => {
+  const table = walletFormats.rules as unknown as Record<string, unknown[]>;
+  for (const [message, rules] of Object.entries(table)) {
+    const schema = schemas.get(message) as DescMessage;
+    const negatives = samples.filter((row) => !row.valid && row.message === message);
+    for (const index of rules.keys()) {
+      const [rule] = rules.splice(index, 1);
+      try {
+        const passes = negatives.some((row) => {
+          try {
+            decodeWallet(schema, sampleBody(row));
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        expect(passes, `${message} 第 ${index} 条`).toBe(true);
+      } finally {
+        rules.splice(index, 0, rule);
+      }
+    }
+  }
+});
+
+test("缺省字段既不大于零也不等于零，与服务端一致", () => {
+  const table = walletFormats.rules as unknown as Record<string, object[]>;
+  const rules = table.WithdrawalPreviewRequest as object[];
+  const body = '{"rail":"USD_ABA","amount":"1"}';
+  for (const operator of ["zero", "positive"]) {
+    rules.push({ not: { field: "charge_bearer", [operator]: true } });
+    try {
+      expect(() => decodeWallet(WithdrawalPreviewRequestSchema, body)).not.toThrow();
+    } finally {
+      rules.pop();
+    }
+  }
+});
+
+test("矩阵最大值草稿在两个方向都能往返", () => {
+  const longest = (rows: readonly { id: string; type: string }[]) =>
+    Object.fromEntries(
+      rows.map((row) => {
+        const kind = kycFields.types[row.type as keyof typeof kycFields.types];
+        return [row.id, "中".repeat(Math.max("max" in kind ? kind.max : 0, 64))];
+      }),
+    );
+  const { business } = kycFields;
+  const id = "a".repeat(64);
+  const owners = Array.from({ length: business.owners.max }, (_, index) => ({
+    ownerId: `own-${index}`,
+    fields: longest(business.owners.fields),
+  }));
+  const attachment = (slot: string, ownerId: string) => ({
+    attachmentId: id,
+    slot,
+    ownerId,
+    mediaType: "application/pdf",
+    size: 5242880,
+    sha256: id,
+    scanStatus: "QUARANTINED",
+    uploadedAt: "2026-12-23T08:30:00.000Z",
+  });
+  const attachments = [
+    ...business.attachments.map((row) => attachment(row.slot, "")),
+    ...owners.flatMap((owner) =>
+      business.owners.attachments.map((row) => attachment(row.slot, owner.ownerId)),
+    ),
+  ];
+  expect([owners.length, attachments.length]).toEqual([20, 26]);
+  const shared = {
+    applicantType: "BUSINESS",
+    schemaVersion: 2,
+    fields: longest(business.fields),
+    owners,
+  };
+  const messages: [DescMessage, object][] = [
+    [KycDraftRequestSchema, { ...shared, baseRevision: "999999999999999999" }],
+    [
+      KycDraftSchema,
+      {
+        ...shared,
+        applicationId: id,
+        revision: "999999999999999999",
+        attachments,
+        savedAt: "2026-12-23T08:30:00.000Z",
+      },
+    ],
+  ];
+  for (const [schema, value] of messages) {
+    const body = encodeWallet(schema, value as never);
+    expect(new TextEncoder().encode(body).length).toBeGreaterThan(65536);
+    expect(decodeWallet(schema, body)).toStrictEqual(value);
+  }
 });

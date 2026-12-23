@@ -1,5 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
+  "notes": {
+    "conditionalFields": "带条件的字段与附件：条件不满足时必须缺省，提交了即拒绝，不按选填处理",
+    "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段"
+  },
   "ownershipThreshold": "25.00",
   "restrictedCountries": [
     "BY",
@@ -96,11 +100,19 @@
       "max": 254
     },
     "phone": {
-      "max": 20
+      "max": 20,
+      "pattern": "^\\+[1-9][0-9]{6,14}$"
     },
-    "country": {},
-    "usState": {},
-    "date": {},
+    "country": {
+      "algorithm": "iso3166-1-alpha2"
+    },
+    "usState": {
+      "algorithm": "usStates"
+    },
+    "date": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "algorithm": "calendarDate"
+    },
     "boolean": {},
     "accepted": {},
     "gender": {
@@ -117,18 +129,18 @@
         "DRIVER_LICENSE"
       ]
     },
-    "ownerRole": {
-      "values": [
-        "PRINCIPAL",
-        "OWNERSHIP",
-        "CONTROL"
-      ]
-    },
     "percent": {
-      "scale": 2
+      "scale": 2,
+      "pattern": "^(100(\\.0{1,2})?|[1-9]?[0-9](\\.[0-9]{1,2})?)$"
     },
-    "cnId": {},
-    "ssn": {},
+    "cnId": {
+      "pattern": "^[1-9][0-9]{16}[0-9X]$",
+      "algorithm": "gb11643Mod11_2"
+    },
+    "ssn": {
+      "pattern": "^[0-9]{3}-[0-9]{2}-[0-9]{4}$",
+      "algorithm": "ssnAssignedRange"
+    },
     "documentNumber": {
       "max": 64
     },
@@ -584,8 +596,20 @@
           "tier": "PII"
         },
         {
-          "id": "role",
-          "type": "ownerRole",
+          "id": "principal",
+          "type": "boolean",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "ownership",
+          "type": "boolean",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "control",
+          "type": "boolean",
           "required": true,
           "tier": "BASIC"
         },
@@ -593,9 +617,9 @@
           "id": "percent",
           "type": "percent",
           "required": {
-            "field": "role",
+            "field": "ownership",
             "in": [
-              "OWNERSHIP"
+              "true"
             ]
           },
           "tier": "BASIC"
@@ -604,9 +628,9 @@
           "id": "controlDescription",
           "type": "text",
           "required": {
-            "field": "role",
+            "field": "control",
             "in": [
-              "CONTROL"
+              "true"
             ]
           },
           "tier": "BASIC"
@@ -641,7 +665,97 @@
           "slot": "ownerId",
           "required": true
         }
+      ],
+      "rules": [
+        {
+          "id": "eachHasRole",
+          "each": {
+            "any": [
+              {
+                "field": "principal",
+                "in": [
+                  "true"
+                ]
+              },
+              {
+                "field": "ownership",
+                "in": [
+                  "true"
+                ]
+              },
+              {
+                "field": "control",
+                "in": [
+                  "true"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "principalPresent",
+          "atLeastOne": {
+            "field": "principal",
+            "in": [
+              "true"
+            ]
+          }
+        },
+        {
+          "id": "thresholdDeclared",
+          "when": {
+            "field": "ownersAboveThreshold",
+            "in": [
+              "true"
+            ]
+          },
+          "atLeastOne": {
+            "any": [
+              {
+                "field": "percent",
+                "atLeast": "ownershipThreshold"
+              },
+              {
+                "field": "control",
+                "in": [
+                  "true"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "thresholdDenied",
+          "when": {
+            "field": "ownersAboveThreshold",
+            "in": [
+              "false"
+            ]
+          },
+          "none": {
+            "any": [
+              {
+                "field": "percent",
+                "atLeast": "ownershipThreshold"
+              },
+              {
+                "field": "control",
+                "in": [
+                  "true"
+                ]
+              }
+            ]
+          }
+        }
       ]
     }
+  },
+  "recovery": {
+    "attachments": [
+      {
+        "slot": "recoveryIdentity",
+        "required": true
+      }
+    ]
   }
 }
