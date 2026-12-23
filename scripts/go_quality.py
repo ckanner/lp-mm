@@ -54,8 +54,9 @@ def local_path(pkg):
 
 
 def check_adapter(source):
-    name = source.removeprefix("adapters/")
-    require(name == source or name in PRODUCTION | LOCAL_VENUE | SIMULATED,
+    layer, _, name = source.partition("/")
+    # A package in the root of adapters has an empty name, which is never listed.
+    require(layer != "adapters" or name in PRODUCTION | LOCAL_VENUE | SIMULATED,
             "unregistered adapter " + source + ": list it as production or simulated in go_quality.py")
 
 

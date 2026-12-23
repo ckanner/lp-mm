@@ -61,11 +61,12 @@ class ChannelPorts(unittest.TestCase):
         self.assertEqual(present, PRODUCTION | LOCAL_VENUE | SIMULATED)
         self.assertEqual(len(present), len(PRODUCTION) + len(LOCAL_VENUE) + len(SIMULATED))
         self.assertEqual({"adapters/" + name for name in SIMULATED}, set(SIMULATORS))
-        for name in ("cobo", "simnew", "simvenue/fork", "simvenuefork", "simva/live", "wire/mock"):
+        for name in ("cobo", "simnew", "simvenue/fork", "simvenuefork", "simva/live", "wire/mock", ""):
+            name = f"adapters/{name}".rstrip("/")
             with self.subTest(source=name), self.assertRaisesRegex(ValueError, "unregistered adapter"):
-                check_layer(f"{MODULE}/internal/adapters/{name}", [])
+                check_layer(f"{MODULE}/internal/{name}", [])
             with self.subTest(target=name), self.assertRaisesRegex(ValueError, "unregistered adapter"):
-                check_layer(f"{MODULE}/internal/bootstrap", [f"{MODULE}/internal/adapters/{name}"])
+                check_layer(f"{MODULE}/internal/bootstrap", [f"{MODULE}/internal/{name}"])
 
     def test_amounts_are_exact(self):
         pattern = re.compile(r"\bfloat(32|64)\b|\bParseFloat\b")

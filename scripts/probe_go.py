@@ -78,10 +78,10 @@ def main():
                f"internal/{simulator}/sim_test.go": 'package sim\nimport "testing"\nfunc TestSim(t *testing.T) { Sim() }\n'},
               f"forbidden dependency internal/{name} -> {MODULE}/internal/{simulator}")
     # Nobody has decided yet whether these may ship.
-    for name in ("mystery", "simvenue/fork", "wire/mock"):
-        probe({f"internal/adapters/{name}/new.go": "package fresh\nfunc New() {}\n",
-               f"internal/adapters/{name}/new_test.go": 'package fresh\nimport "testing"\nfunc TestNew(t *testing.T) { New() }\n'},
-              "unregistered adapter adapters/" + name)
+    for name in ("adapters", "adapters/mystery", "adapters/simvenue/fork", "adapters/wire/mock"):
+        probe({f"internal/{name}/new.go": "package fresh\nfunc New() {}\n",
+               f"internal/{name}/new_test.go": 'package fresh\nimport "testing"\nfunc TestNew(t *testing.T) { New() }\n'},
+              "unregistered adapter " + name + ":")
     probe({SOURCE: BASE.replace("> 0", ">= 0")}, "unit suite failed")
     probe()
 
