@@ -1,0 +1,355 @@
+-- +goose Up
+-- KYC drafts, submitted versions and account opening. A submitted version never
+-- changes. A correction is a new version, so a late answer about an older one
+-- has nothing left to change. All personal details are sealed.
+CREATE TABLE kyc_drafts (
+    entity_id text NOT NULL,
+    application_id text NOT NULL CHECK (application_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    uid text NOT NULL,
+    applicant_type text NOT NULL CHECK (applicant_type IN ('INDIVIDUAL', 'BUSINESS')),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    payload_cipher bytea NOT NULL CHECK (octet_length(payload_cipher) BETWEEN 29 AND 327680),
+    payload_key_version integer NOT NULL CHECK (payload_key_version > 0),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, application_id),
+    CONSTRAINT kyc_one_draft UNIQUE (entity_id, uid),
+    UNIQUE (entity_id, uid, application_id),
+    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid)
+);
+CREATE TRIGGER kyc_drafts_clock BEFORE INSERT OR UPDATE ON kyc_drafts
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+updated_at');
+CREATE TRIGGER kyc_drafts_columns BEFORE UPDATE OR DELETE ON kyc_drafts
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('applicant_type', 'revision', 'payload_cipher', 'payload_key_version', 'updated_at');
+CREATE TRIGGER kyc_drafts_revision BEFORE UPDATE ON kyc_drafts
+    FOR EACH ROW EXECUTE FUNCTION wallet_next_revision('revision');
+
+CREATE TABLE kyc_applications (
+    entity_id text NOT NULL,
+    application_id text NOT NULL,
+    version bigint NOT NULL CHECK (version > 0),
+    uid text NOT NULL,
+    applicant_type text NOT NULL CHECK (applicant_type IN ('INDIVIDUAL', 'BUSINESS')),
+    client_submission_id text NOT NULL CHECK (client_submission_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- Keyed digest of the submitted content.
+    content_hmac bytea NOT NULL CHECK (octet_length(content_hmac) = 32),
+    draft_revision bigint NOT NULL,
+    payload_cipher bytea NOT NULL CHECK (octet_length(payload_cipher) BETWEEN 29 AND 327680),
+    payload_key_version integer NOT NULL CHECK (payload_key_version > 0),
+    -- Owners and documents arrive in the same transaction, exactly this many.
+    owner_count integer NOT NULL CHECK (owner_count BETWEEN 0 AND 100),
+    attachment_count integer NOT NULL CHECK (attachment_count BETWEEN 1 AND 500),
+    status text NOT NULL DEFAULT 'PENDING_INTERNAL' CHECK (status IN (
+        'PENDING_INTERNAL', 'APPROVED_INTERNAL', 'REJECTED_INTERNAL', 'PENDING_KYC_VENDOR', 'APPROVED_KYC_VENDOR',
+        'REJECTED_KYC_VENDOR', 'PENDING_VA_PROVIDER', 'REJECTED_VA_PROVIDER', 'VA_OPENED', 'ALLOCATING_ADDRESSES',
+        'PROVISIONING_REVIEW', 'ACTIVE', 'SUSPENDED')),
+    submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    status_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, application_id, version),
+    UNIQUE (entity_id, uid, application_id, version),
+    CONSTRAINT kyc_one_submission UNIQUE (entity_id, uid, client_submission_id),
+    FOREIGN KEY (entity_id, uid, application_id) REFERENCES kyc_drafts (entity_id, uid, application_id),
+    CONSTRAINT kyc_owners_for_business CHECK ((applicant_type = 'BUSINESS') = (owner_count > 0))
+);
+
+-- A user has one version under way. An open account also counts.
+CREATE UNIQUE INDEX kyc_one_in_flight ON kyc_applications (entity_id, uid)
+    WHERE status NOT IN ('REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR', 'REJECTED_VA_PROVIDER');
+-- Submit exactly the draft the customer last saw, from a verified address.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_submission() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM wallet_users u WHERE u.entity_id = NEW.entity_id AND u.uid = NEW.uid AND u.email_verified_at IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION 'the address is not verified' USING ERRCODE = 'LP013';
+    END IF;
+    PERFORM FROM kyc_drafts d WHERE d.entity_id = NEW.entity_id AND d.application_id = NEW.application_id
+        AND d.revision = NEW.draft_revision AND d.applicant_type = NEW.applicant_type FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'the draft has changed since' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER kyc_applications_clock BEFORE INSERT OR UPDATE ON kyc_applications
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('submitted_at', '+status_at');
+CREATE TRIGGER kyc_applications_columns BEFORE UPDATE OR DELETE ON kyc_applications
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'status_at');
+CREATE TRIGGER kyc_applications_version BEFORE INSERT ON kyc_applications
+    FOR EACH ROW EXECUTE FUNCTION wallet_append_version('version', 'entity_id', 'application_id');
+CREATE TRIGGER kyc_applications_draft BEFORE INSERT ON kyc_applications
+    FOR EACH ROW EXECUTE FUNCTION kyc_submission();
+CREATE TRIGGER kyc_applications_state BEFORE INSERT OR UPDATE ON kyc_applications
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PENDING_INTERNAL',
+        'PENDING_INTERNAL>APPROVED_INTERNAL', 'PENDING_INTERNAL>REJECTED_INTERNAL', 'APPROVED_INTERNAL>PENDING_KYC_VENDOR',
+        'PENDING_KYC_VENDOR>APPROVED_KYC_VENDOR', 'PENDING_KYC_VENDOR>REJECTED_KYC_VENDOR', 'APPROVED_KYC_VENDOR>PENDING_VA_PROVIDER', 'PENDING_VA_PROVIDER>VA_OPENED',
+        'PENDING_VA_PROVIDER>REJECTED_VA_PROVIDER', 'VA_OPENED>ALLOCATING_ADDRESSES', 'ALLOCATING_ADDRESSES>PROVISIONING_REVIEW', 'PROVISIONING_REVIEW>ALLOCATING_ADDRESSES',
+        'ALLOCATING_ADDRESSES>ACTIVE', 'ACTIVE>SUSPENDED', 'SUSPENDED>ACTIVE');
+
+CREATE TABLE kyc_beneficial_owners (
+    entity_id text NOT NULL,
+    application_id text NOT NULL,
+    version bigint NOT NULL,
+    owner_id text NOT NULL CHECK (owner_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    details_cipher bytea NOT NULL CHECK (octet_length(details_cipher) BETWEEN 29 AND 65536),
+    details_key_version integer NOT NULL CHECK (details_key_version > 0),
+    -- The person directly responsible for the business.
+    principal boolean NOT NULL,
+    ownership_percent numeric CHECK (ownership_percent BETWEEN 25 AND 100 AND scale(ownership_percent) <= 2),
+    controls boolean NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, application_id, version, owner_id),
+    FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
+    CONSTRAINT kyc_owner_reason CHECK (principal OR controls OR ownership_percent IS NOT NULL)
+);
+
+CREATE TABLE kyc_attachments (
+    entity_id text NOT NULL,
+    attachment_id text NOT NULL CHECK (attachment_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    uid text NOT NULL,
+    slot text NOT NULL CHECK (slot ~ '^[a-z][A-Za-z0-9]{0,63}$'),
+    -- The owner this document describes, or nothing for the applicant.
+    owner_id text CHECK (owner_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    media_type text NOT NULL CHECK (media_type IN ('image/jpeg', 'image/png', 'application/pdf')),
+    size_bytes integer NOT NULL CHECK (size_bytes BETWEEN 1 AND 5242880),
+    -- Of the file as the customer sent it. The store keeps its own digest of
+    -- the sealed object.
+    content_sha256 bytea NOT NULL CHECK (octet_length(content_sha256) = 32),
+    object_key text NOT NULL CHECK (object_key ~ '^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,255}$' AND object_key !~ '[.][.]'),
+    key_version integer NOT NULL CHECK (key_version > 0),
+    scan_status text NOT NULL DEFAULT 'QUARANTINED' CHECK (scan_status IN ('QUARANTINED', 'CLEAN', 'REJECTED')),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    scanned_at timestamptz,
+    deleted_at timestamptz,
+    PRIMARY KEY (entity_id, attachment_id),
+    UNIQUE (entity_id, uid, attachment_id),
+    CONSTRAINT kyc_one_object UNIQUE (object_key),
+    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid),
+    CONSTRAINT kyc_attachment_scanned CHECK ((scan_status = 'QUARANTINED') = (scanned_at IS NULL))
+);
+
+ALTER TABLE wallet_recoveries ADD CONSTRAINT wallet_recovery_document FOREIGN KEY (entity_id, uid, attachment_id)
+    REFERENCES kyc_attachments (entity_id, uid, attachment_id);
+CREATE TABLE kyc_application_attachments (
+    entity_id text NOT NULL,
+    application_id text NOT NULL,
+    version bigint NOT NULL,
+    uid text NOT NULL,
+    attachment_id text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, application_id, version, attachment_id),
+    -- Both references carry the user, so nobody can submit another
+    -- customer's document.
+    CONSTRAINT kyc_binding_application FOREIGN KEY (entity_id, uid, application_id, version)
+        REFERENCES kyc_applications (entity_id, uid, application_id, version),
+    CONSTRAINT kyc_binding_attachment FOREIGN KEY (entity_id, uid, attachment_id)
+        REFERENCES kyc_attachments (entity_id, uid, attachment_id)
+);
+
+-- Lock the document, so that it cannot be deleted while it is being submitted.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_bind_attachment() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    doc kyc_attachments;
+BEGIN
+    SELECT * INTO doc FROM kyc_attachments
+    WHERE entity_id = NEW.entity_id AND uid = NEW.uid AND attachment_id = NEW.attachment_id FOR SHARE;
+    IF doc.scan_status <> 'CLEAN' OR doc.deleted_at IS NOT NULL OR doc.slot = 'recoveryIdentity' THEN
+        RAISE EXCEPTION 'this document cannot be submitted' USING ERRCODE = 'LP013';
+    END IF;
+    IF doc.owner_id IS NOT NULL AND NOT EXISTS (
+        SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = NEW.entity_id AND o.application_id = NEW.application_id
+          AND o.version = NEW.version AND o.owner_id = doc.owner_id
+    ) THEN
+        RAISE EXCEPTION 'this document belongs to an unlisted owner' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION kyc_keep_attachment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM kyc_application_attachments b WHERE b.entity_id = NEW.entity_id AND b.attachment_id = NEW.attachment_id)
+       OR EXISTS (SELECT FROM wallet_recoveries r WHERE r.entity_id = NEW.entity_id AND r.attachment_id = NEW.attachment_id) THEN
+        RAISE EXCEPTION 'a submitted document must be kept' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- The parts are counted when the version is committed. One more part later
+-- would exceed the count.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_sealed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM kyc_applications a WHERE a.entity_id = NEW.entity_id AND a.application_id = NEW.application_id AND a.version = NEW.version
+          AND a.owner_count = (SELECT count(*) FROM kyc_beneficial_owners o
+              WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version)
+          AND a.attachment_count = (SELECT count(*) FROM kyc_application_attachments b
+              WHERE b.entity_id = a.entity_id AND b.application_id = a.application_id AND b.version = a.version)
+    ) THEN
+        RAISE EXCEPTION 'the submitted version is incomplete or already closed' USING ERRCODE = 'LP003';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE CONSTRAINT TRIGGER kyc_applications_sealed AFTER INSERT ON kyc_applications
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION kyc_sealed();
+CREATE CONSTRAINT TRIGGER kyc_beneficial_owners_sealed AFTER INSERT ON kyc_beneficial_owners
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION kyc_sealed();
+CREATE CONSTRAINT TRIGGER kyc_application_attachments_sealed AFTER INSERT ON kyc_application_attachments
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION kyc_sealed();
+CREATE TRIGGER kyc_beneficial_owners_clock BEFORE INSERT ON kyc_beneficial_owners
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER kyc_beneficial_owners_facts BEFORE UPDATE OR DELETE ON kyc_beneficial_owners
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+CREATE TRIGGER kyc_application_attachments_clock BEFORE INSERT ON kyc_application_attachments
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER kyc_application_attachments_bind BEFORE INSERT ON kyc_application_attachments
+    FOR EACH ROW EXECUTE FUNCTION kyc_bind_attachment();
+CREATE TRIGGER kyc_application_attachments_facts BEFORE UPDATE OR DELETE ON kyc_application_attachments
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+CREATE TRIGGER kyc_attachments_clock BEFORE INSERT OR UPDATE ON kyc_attachments
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'scanned_at', 'deleted_at');
+CREATE TRIGGER kyc_attachments_columns BEFORE UPDATE OR DELETE ON kyc_attachments
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('scan_status', 'scanned_at', 'deleted_at');
+CREATE TRIGGER kyc_attachments_state BEFORE INSERT OR UPDATE ON kyc_attachments
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('scan_status', 'QUARANTINED',
+        'QUARANTINED>CLEAN', 'QUARANTINED>REJECTED');
+CREATE TRIGGER kyc_attachments_once_deleted_at BEFORE UPDATE OF deleted_at ON kyc_attachments
+    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER kyc_attachments_keep BEFORE UPDATE OF deleted_at ON kyc_attachments
+    FOR EACH ROW EXECUTE FUNCTION kyc_keep_attachment();
+
+CREATE TABLE kyc_review_events (
+    event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id text NOT NULL,
+    application_id text NOT NULL,
+    version bigint NOT NULL,
+    actor text NOT NULL CHECK (actor ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    source text NOT NULL CHECK (source IN ('OPERATOR', 'KYC_VENDOR', 'VA_PROVIDER', 'SYSTEM')),
+    from_status text NOT NULL CHECK (from_status ~ '^[A-Z][A-Z_]{0,63}$'),
+    to_status text NOT NULL CHECK (to_status ~ '^[A-Z][A-Z_]{0,63}$'),
+    reason_code text NOT NULL DEFAULT '' CHECK (reason_code ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
+    -- What the customer reads. Personal remarks belong in the sealed note.
+    customer_reason text NOT NULL DEFAULT '' CHECK (length(customer_reason) <= 500),
+    note_cipher bytea CHECK (octet_length(note_cipher) BETWEEN 29 AND 8192),
+    note_key_version integer CHECK (note_key_version > 0),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
+    CONSTRAINT kyc_rejection_reason CHECK (left(to_status, 8) <> 'REJECTED' OR btrim(customer_reason) <> ''),
+    CONSTRAINT kyc_note_key CHECK ((note_cipher IS NULL) = (note_key_version IS NULL))
+);
+CREATE INDEX kyc_review_events_version ON kyc_review_events (entity_id, application_id, version, event_id);
+CREATE TRIGGER kyc_review_events_clock BEFORE INSERT ON kyc_review_events
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER kyc_review_events_facts BEFORE UPDATE OR DELETE ON kyc_review_events
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
+CREATE TABLE kyc_attachment_views (
+    view_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id text NOT NULL,
+    attachment_id text NOT NULL,
+    viewer text NOT NULL CHECK (viewer ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    purpose text NOT NULL CHECK (purpose ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    request_id text NOT NULL CHECK (request_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (entity_id, attachment_id) REFERENCES kyc_attachments (entity_id, attachment_id)
+);
+CREATE INDEX kyc_attachment_views_document ON kyc_attachment_views (entity_id, attachment_id, view_id DESC);
+CREATE TRIGGER kyc_attachment_views_clock BEFORE INSERT ON kyc_attachment_views
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER kyc_attachment_views_facts BEFORE UPDATE OR DELETE ON kyc_attachment_views
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
+-- The wallet account is its own business account. The legal party may also have
+-- an institutional account, but the two are never looked up through each other.
+CREATE TABLE wallet_accounts (
+    entity_id text NOT NULL,
+    wallet_account_id text NOT NULL CHECK (wallet_account_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    uid text NOT NULL,
+    legal_party_id text NOT NULL CHECK (legal_party_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    status text NOT NULL DEFAULT 'PROVISIONING' CHECK (status IN ('PROVISIONING', 'ACTIVE', 'SUSPENDED')),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    status_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, wallet_account_id),
+    CONSTRAINT wallet_one_account UNIQUE (entity_id, uid),
+    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid),
+    -- The ledger owner of money that nobody has claimed yet.
+    CONSTRAINT wallet_account_reserved CHECK (wallet_account_id <> 'unmatched')
+);
+CREATE TRIGGER wallet_accounts_clock BEFORE INSERT OR UPDATE ON wallet_accounts
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+status_at');
+CREATE TRIGGER wallet_accounts_columns BEFORE UPDATE OR DELETE ON wallet_accounts
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'status_at');
+CREATE TRIGGER wallet_accounts_state BEFORE INSERT OR UPDATE ON wallet_accounts
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PROVISIONING',
+        'PROVISIONING>ACTIVE', 'ACTIVE>SUSPENDED', 'SUSPENDED>ACTIVE');
+
+-- One external request per step. After a timeout the answer is unknown and can
+-- only be looked up. Going back to PENDING would open a second account. A
+-- refusal by the provider is final knowledge, so the same request may go again.
+CREATE TABLE wallet_provisioning_steps (
+    entity_id text NOT NULL,
+    application_id text NOT NULL,
+    version bigint NOT NULL,
+    step text NOT NULL CHECK (step IN ('KYC_SUBMIT', 'VA_OPEN', 'ADDRESS:ERC20', 'ADDRESS:TRC20', 'ADDRESS:SOL')),
+    request_id text NOT NULL CHECK (request_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENDING', 'UNKNOWN', 'DONE', 'FAILED')),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    lease_owner text CHECK (lease_owner ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    lease_until timestamptz,
+    external_reference text CHECK (external_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    error_code text NOT NULL DEFAULT '' CHECK (error_code ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    status_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, application_id, version, step),
+    CONSTRAINT wallet_step_request UNIQUE (entity_id, request_id),
+    FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
+    CONSTRAINT wallet_step_lease CHECK (num_nonnulls(lease_owner, lease_until) = CASE status WHEN 'SENDING' THEN 2 ELSE 0 END),
+    CONSTRAINT wallet_step_result CHECK (status <> 'DONE' OR external_reference IS NOT NULL)
+);
+CREATE INDEX wallet_steps_open ON wallet_provisioning_steps (status_at) WHERE status IN ('PENDING', 'SENDING', 'UNKNOWN');
+CREATE TRIGGER wallet_provisioning_steps_clock BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+status_at');
+CREATE TRIGGER wallet_provisioning_steps_columns BEFORE UPDATE OR DELETE ON wallet_provisioning_steps
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'attempts', 'lease_owner', 'lease_until', 'external_reference', 'error_code', 'status_at');
+CREATE TRIGGER wallet_provisioning_steps_once_external_reference BEFORE UPDATE OF external_reference ON wallet_provisioning_steps
+    FOR EACH ROW WHEN (OLD.external_reference IS NOT NULL) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_provisioning_steps_state BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PENDING',
+        'PENDING>SENDING', 'SENDING>UNKNOWN', 'SENDING>DONE', 'SENDING>FAILED', 'UNKNOWN>DONE', 'UNKNOWN>FAILED', 'FAILED>PENDING');
+CREATE TRIGGER wallet_provisioning_steps_lease BEFORE UPDATE ON wallet_provisioning_steps
+    FOR EACH ROW EXECUTE FUNCTION wallet_lease('once');
+
+-- +goose Down
+-- The older schema has no place for these facts.
+LOCK TABLE kyc_drafts, kyc_applications, kyc_beneficial_owners, kyc_attachments, kyc_application_attachments, kyc_review_events, kyc_attachment_views, wallet_accounts, wallet_provisioning_steps IN ACCESS EXCLUSIVE MODE;
+-- +goose StatementBegin
+DO $$
+DECLARE
+    kept text;
+    live boolean;
+BEGIN
+    FOREACH kept IN ARRAY ARRAY['kyc_drafts', 'kyc_applications', 'kyc_beneficial_owners', 'kyc_attachments', 'kyc_application_attachments', 'kyc_review_events', 'kyc_attachment_views', 'wallet_accounts', 'wallet_provisioning_steps'] LOOP
+        EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
+        IF live THEN
+            RAISE EXCEPTION 'refusing to drop live KYC facts in %', kept USING ERRCODE = 'LP007';
+        END IF;
+    END LOOP;
+END;
+$$;
+-- +goose StatementEnd
+ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document;
+DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_application_attachments,
+    kyc_attachments, kyc_beneficial_owners, kyc_applications, kyc_drafts;
+DROP FUNCTION kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed();
