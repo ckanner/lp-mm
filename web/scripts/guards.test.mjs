@@ -36,16 +36,18 @@ function workspace(t) {
       'import {test,expect} from "vitest";import {allow} from "../../src/index";test("allowed",()=>expect(allow(true)).toBe(true));',
     );
   }
-  function blocked(script, match) {
+  function run(script, status) {
     const result = spawnSync(process.execPath, [resolve("scripts", script)], {
       cwd: root,
       encoding: "utf8",
     });
     const output = result.stdout + result.stderr;
-    assert.equal(result.status, 1, output);
-    assert.match(output, match);
+    assert.equal(result.status, status, output);
+    return output;
   }
-  return { root, put, blocked };
+  const blocked = (script, match) => assert.match(run(script, 1), match);
+  const accepted = (script) => run(script, 0);
+  return { root, put, blocked, accepted };
 }
 
 test("未被导入的手写文件仍进入 Vitest 分母", (t) => {
@@ -113,10 +115,35 @@ test("钱包源码不得写死文案", (t) => {
     "export const label = `登录`;",
     "export const Label = () => <p>Sign in</p>;",
     'export const Label = () => <button aria-label="Close" />;',
+    // The same text inside braces, as a string, a template or a branch.
+    'export const Label = () => <p>{"Sign in"}</p>;',
+    "export const Label = () => <p>{`Sign in`}</p>;",
+    'export const Label = () => <button aria-label={"Close"} />;',
+    "export const Label = () => <img alt={`Chart`} />;",
+    'export const Label = () => <input placeholder={"Email"} />;',
+    'export const Label = (p) => <p title={p.open ? "Open" : p.name}>{p.name}</p>;',
+    'export const Label = (p) => <>{p.open && "Open"}</>;',
+    `export const Label = (p) => <p>{\`\${p.count} left\`}</p>;`,
+    'export const Label = (p) => <p>{"Hello " + p.name}</p>;',
+    'export const Label = (p) => <p>{p.names.map((n) => [n, "ready"].join(" "))}</p>;',
+    'export const Label = (p) => <p>{t("greeting", { name: "Guest" })}</p>;',
   ]) {
     probe.put("packages/wallet/src/index.tsx", source);
     probe.blocked("boundaries.mjs", /钱包文案须取自共享源/);
   }
+  // Keys, comparisons, class names and punctuation are not copy.
+  probe.put(
+    "packages/wallet/src/index.tsx",
+    `export const Label = (p) => (
+      <p className={"facts"} title={t("page.assets")} data-state={p.state === "open" ? "on" : "off"}>
+        {t(p.state === "open" ? "shell.open" : \`shell.\${p.state}\`)}
+        {p.state === "open" && <b lang={"en"}>{p["name"]}</b>}
+        {" · "}
+        {p.left + "/" + p.right}
+      </p>
+    );`,
+  );
+  probe.accepted("boundaries.mjs");
 });
 
 test("带生成文件头的手改逻辑仍须核对协议摘要", (t) => {
