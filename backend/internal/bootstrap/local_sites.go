@@ -36,7 +36,8 @@ func (s localStore) change(ctx context.Context, fn func(context.Context, localFa
 }
 
 type localSites struct {
-	wheel *localWheel
+	enabled features
+	wheel   *localWheel
 	*localScenario
 	trading, control, ops *postgres.Store
 	cert                  tls.Certificate
@@ -75,7 +76,7 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 		return err
 	}
 	trading, control, opsStore := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
-	r := &localSites{wheel: wheel, localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, observe: opsStore.ObserveSystem, syncSource: control,
+	r := &localSites{enabled: v.enabled, wheel: wheel, localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, observe: opsStore.ObserveSystem, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour}}
 	return r.run(ctx, net.Listen)
 }
@@ -105,10 +106,25 @@ func (r *localSites) bind(platform, operations net.Listener) (*server.Hertz, *se
 	o := httpapi.Operations(tls.NewListener(operations, secure))
 	customer := httpapi.Browser{Site: id.Platform, Organization: issuer, Origin: "https://platform.localhost:5173", Rules: r.rules}
 	operator := httpapi.Browser{Site: id.Operations, Organization: issuer, Origin: "https://ops.localhost:5174", Rules: r.rules}
-	app := postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.snapshot}
-	err := errors.Join(r.sessions(customer, r.trading).Bind(p), r.sessions(operator, r.ops).Bind(o),
-		(httpapi.Trading{Browser: customer, Run: app.Run}).Bind(p), (httpapi.OpsConsole{Browser: operator, Run: r.ops.RunOperations}).Bind(o))
+	err := errors.Join(r.institution(p, customer, r.desk().Run), r.sessions(operator, r.ops).Bind(o),
+		(httpapi.OpsConsole{Browser: operator, Run: r.ops.RunOperations}).Bind(o))
 	return p, o, err
+}
+
+func (r *localSites) desk() postgres.Desk {
+	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.snapshot)}
+}
+
+type deskRun func(context.Context, id.Request, id.Rules, authn.Ticket, desk.Input) (desk.Output, error)
+
+// The switch replaces the whole route table, including login. Operations keeps
+// serving its own listener and database either way.
+func (r *localSites) institution(h *server.Hertz, b httpapi.Browser, run deskRun) error {
+	if !r.enabled.desk {
+		httpapi.CloseDesk(h)
+		return nil
+	}
+	return errors.Join(r.sessions(b, r.trading).Bind(h), (httpapi.Trading{Browser: b, Run: run}).Bind(h))
 }
 
 func balances() []postgres.Stock {

@@ -29,6 +29,7 @@ type Action string
 const (
 	Platform       Surface = "platform"
 	Operations     Surface = "ops"
+	Wallet         Surface = "wallet"
 	Customer       Role    = "customer"
 	CustomerReader Role    = "platform-reader"
 	Trader         Role    = "dealer"
@@ -68,7 +69,9 @@ type Profile struct {
 	TradingLead                      bool
 }
 
-func (s Surface) Valid() bool { return s == Platform || s == Operations }
+// Wallet customers are not institution profiles. No Role maps to Wallet, so
+// no institution or staff session can ever authorize a request on it.
+func (s Surface) Valid() bool { return s == Platform || s == Operations || s == Wallet }
 func (p Profile) Surface() Surface {
 	switch p.Role {
 	case Customer, CustomerReader, Trader:

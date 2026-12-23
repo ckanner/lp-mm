@@ -16,12 +16,14 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/httpapi"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/wire"
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	walletpb "github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 )
 
 // Test market terms are anchored to the initial import. A restart never
@@ -117,10 +119,11 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 	}
 	trading, control, console := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
 	r := persistentService{localSites: &localSites{
+		enabled:       cfg.enabled,
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
-	}, sandbox: cfg.Sandbox, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy}}
+	}, sandbox: cfg.Sandbox, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy, id.Wallet: cfg.WalletProxy}}
 	return r.start(ctx, cfg, net.Listen)
 }
 
@@ -145,13 +148,14 @@ func (r persistentService) start(ctx context.Context, cfg persistentConfig, list
 			return cfg.ready()
 		})
 	}
+	surfaces, err := cfg.surfaces()
+	if err != nil {
+		return err
+	}
 	sites := func(ctx context.Context) error {
 		group, ctx := errgroup.WithContext(ctx)
-		if cfg.Action == "platform" || cfg.Action == "serve" {
-			group.Go(func() error { return r.listen(ctx, listen, id.Platform, cfg.PlatformAddr, cfg.PlatformOrigin) })
-		}
-		if cfg.Action == "ops" || cfg.Action == "serve" {
-			group.Go(func() error { return r.listen(ctx, listen, id.Operations, cfg.OpsAddr, cfg.OpsOrigin) })
+		for _, s := range surfaces {
+			group.Go(func() error { return r.listen(ctx, listen, s.site, s.addr, s.origin) })
 		}
 		return group.Wait()
 	}
@@ -159,6 +163,31 @@ func (r persistentService) start(ctx context.Context, cfg persistentConfig, list
 		return r.worker(ctx, sites)
 	}
 	return sites(ctx)
+}
+
+var errSurface = errors.New("未知的监听面，拒绝启动")
+
+type surface struct {
+	site         id.Surface
+	addr, origin string
+}
+
+// Every action names its listeners. The wallet runs only as its own process,
+// so neither its load nor its failure can reach the institution sites.
+func (cfg persistentConfig) surfaces() ([]surface, error) {
+	platform := surface{id.Platform, cfg.PlatformAddr, cfg.PlatformOrigin}
+	operations := surface{id.Operations, cfg.OpsAddr, cfg.OpsOrigin}
+	switch cfg.Action {
+	case "platform":
+		return []surface{platform}, nil
+	case "ops":
+		return []surface{operations}, nil
+	case "serve":
+		return []surface{platform, operations}, nil
+	case "wallet":
+		return []surface{{id.Wallet, cfg.WalletAddr, cfg.WalletOrigin}}, nil
+	}
+	return nil, errSurface
 }
 
 func (r persistentService) listen(ctx context.Context, listen func(string, string) (net.Listener, error), site id.Surface, addr, origin string) error {
@@ -177,12 +206,27 @@ func (r persistentService) listen(ctx context.Context, listen func(string, strin
 func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin string) (*server.Hertz, error) {
 	secure := tls.NewListener(ln, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{r.cert}})
 	b := httpapi.Browser{Site: site, Organization: issuer, Origin: origin, Rules: r.rules, TrustedProxy: r.proxies[site]}
-	if site == id.Platform {
+	switch site {
+	case id.Platform:
 		h := httpapi.Platform(secure)
-		return h, errors.Join(r.sessions(b, r.trading).Bind(h), (httpapi.Trading{Browser: b, Run: r.trade}).Bind(h))
+		return h, r.institution(h, b, r.trade)
+	case id.Operations:
+		h := httpapi.Operations(secure)
+		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.operate}).Bind(h))
+	case id.Wallet:
+		h := httpapi.CustomerWallet(secure)
+		return h, httpapi.Wallet{Browser: b, Problem: walletProblem}.Bind(h)
 	}
-	h := httpapi.Operations(secure)
-	return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.operate}).Bind(h))
+	return nil, errSurface
+}
+
+// Status and body come from the shared contract table, never from a literal.
+func walletProblem(code, requestID string) (int, []byte) {
+	body, err := wire.EncodeWallet(&walletpb.WalletProblem{Code: code, RequestId: requestID})
+	if err != nil {
+		panic("invalid wallet problem")
+	}
+	return wire.ProblemStatus(code), body
 }
 
 // Desk calls the snapshot function only after admitting an authenticated
@@ -190,9 +234,12 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 // The order transaction then locks the precise generation and rechecks book
 // age and spending limits. Missing data may still yield a committed receipt.
 func (r persistentService) trade(ctx context.Context, req id.Request, rules id.Rules, ticket authn.Ticket, in desk.Input) (desk.Output, error) {
+	return r.leasedDesk(ctx).Run(ctx, req, rules, ticket, in)
+}
+
+func (r persistentService) leasedDesk(ctx context.Context) postgres.Desk {
 	source := feed()
-	app := postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.marketInputs(ctx), LeasedFeed: &source}
-	return app.Run(ctx, req, rules, ticket, in)
+	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.marketInputs(ctx)), LeasedFeed: &source}
 }
 
 const persistentMarket = `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us

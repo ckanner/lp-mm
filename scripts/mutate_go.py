@@ -38,6 +38,31 @@ def detect(package, file, old, new, test, *, suite=None):
         print(f"detected {test}: {old!r} -> {new!r}")
 
 
+# OC16: closed by default surfaces, switches and wallet limits.
+SURFACES = [
+    ("internal/adapters/httpapi", "wallet.go", 'strings.Cut(route, " "); strings.HasPrefix(path, walletPrefix)', 'strings.Cut(route, " "); path != ""', "TestWalletRoutes"),
+    ("internal/adapters/httpapi", "wallet.go", "case size > limit:", "case size > limit && false:", "TestWalletRoutes"),
+    ("internal/adapters/httpapi", "wallet.go", "case size > limit && upload:", "case size > limit+1 && upload:", "TestWalletRoutes"),
+    ("internal/adapters/httpapi", "wallet.go", 'w.refuse(c, r, "UNAVAILABLE")', 'c.Data(200, "application/json", []byte("{}"))', "TestWalletRoutes"),
+    ("internal/adapters/httpapi", "wallet.go", "w.Site != id.Wallet", "false", "TestWalletBinding"),
+    ("internal/adapters/httpapi", "wallet.go", 'scope == "RECOVERY" && slices.Contains(routes.RecoveryRoutes, route)', 'scope == "RECOVERY"', "TestRecoveryScope"),
+    ("internal/adapters/httpapi", "session.go", "case id.Operations:", "case id.Operations, id.Wallet:", "TestWalletBinding"),
+    ("internal/adapters/httpapi", "closed.go", 'h.Any("/v1/*path", deskClosed)', 'h.GET("/v1/*path", deskClosed)', "TestDeskClosed"),
+    ("internal/bootstrap", "features.go", 'value != "true" && value != "false"', 'value == ""', "TestFeatureSwitches"),
+    ("internal/bootstrap", "features.go", "repeated || value", "repeated && false || value", "TestFeatureSwitches"),
+    ("internal/bootstrap", "features.go", "x.DepositOnly = !f.credit", "x.DepositOnly = false", "TestCreditMark"),
+    ("internal/bootstrap", "persistent.go", "Snapshot: r.enabled.limit(r.marketInputs(ctx))", "Snapshot: r.marketInputs(ctx)", "TestCreditMark"),
+    ("internal/bootstrap", "local_sites.go", "Snapshot: r.enabled.limit(r.snapshot)", "Snapshot: r.snapshot", "TestCreditMark"),
+    ("internal/bootstrap", "local_sites.go", "if !r.enabled.desk {", "if false {", "TestFeatureCombinations"),
+    ("internal/bootstrap", "persistent.go", "	case id.Operations:\n", "	default:\n", "TestUnknownSurface"),
+    ("internal/bootstrap", "persistent.go", "	return nil, errSurface\n}\n\nfunc", "	return []surface{platform}, nil\n}\n\nfunc", "TestUnknownSurface"),
+    ("internal/bootstrap", "run.go", "enabled, err := readFeatures(os.Environ())\n	if err != nil", "enabled, err := readFeatures(os.Environ())\n	if err != nil && false", "TestFeatureStartup"),
+    ("internal/bootstrap", "local.go", "slices.Contains(featureSwitches, k)", 'slices.Contains(featureSwitches, k) || strings.HasPrefix(k, "LPMM_ENABLE_")', "TestLocalInputOneUse"),
+    ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "false && b.Policy.Mode == capacity.Credit", "TestCreditSwitchedOff"),
+    ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "s.DepositOnly && b.Policy.Mode != \"\"", "TestCreditSwitchedOff"),
+]
+
+
 # T64 uses only the synthetic recorded transport. Failure must come from
 # the named assertion, including the boundary between signing and dispatch.
 PREFLIGHT = [
@@ -616,6 +641,8 @@ def wallet_codec():
 
 
 def main():
+    for case in SURFACES:
+        detect(*case)
     wallet_codec()
     position_engine()
     order_contention()
@@ -823,7 +850,7 @@ def main():
         ("internal/adapters/password", "password.go", ' + "|" + user)', ')', "TestPasswordAndFactor"),
         ("internal/adapters/httpapi", "browser.go", "count != 1", "count < 1", "TestBrowserGuard"),
         ("internal/adapters/httpapi", "browser.go", "!t.Matches(string(h[0]))", "false", "TestBrowserGuard"),
-        ("internal/adapters/httpapi", "browser.go", '!exactHeader(c, "Origin", b.Origin, !write)', "false", "TestBrowserGuard"),
+        ("internal/adapters/httpapi", "browser.go", '!exactHeader(c, "Origin", b.Origin, c.IsGet())', "false", "TestBrowserGuard"),
         ("internal/adapters/httpapi", "browser.go", 'desc.ByJSONName(k)', 'desc.ByName(protoreflect.Name(k))', "TestWireErrors"),
         ("internal/adapters/httpapi", "session.go", "Secure; HttpOnly; SameSite=Strict", "Secure; SameSite=Lax", "TestSessionIsolation"),
         ("internal/adapters/postgres","permission.go","if written != 1", "if false && written != 1", "TestBusinessScopeAndRevocation"),
