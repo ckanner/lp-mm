@@ -116,7 +116,7 @@ flowchart TB
    - SQL：`currency_exposures`（`00008_risk.sql` 视图升级）、`backend/db/queries/ops_risk.sql`（纳入 `CUSTODY` 资产，使客户充值 100 USDT 时 `CUSTODY +100` 与 `CLIENT -100` 抵消后**经济净敞口恒为 0**）；
    - TS：`web/packages/contracts/src/books.ts` 及运营账本展示与导出。
 2. **钱包与机构 OTC 账户业务归属物理隔离**：
-   - 在 `ledger_accounts`（或显式业务作用域约束与账户命名域）严格区分 `business_scope IN ('OTC', 'WALLET', 'SHARED')`（老数据迁移默认 `'OTC'` / `'SHARED'`，新增钱包客户账户归属 `'WALLET'`，并使同一企业同时拥有法律主体 ID `legal_party_id` 与相互独立的业务账户标识 `otc_institution_id`、`wallet_account_id`）；
+   - 在 `ledger_accounts`（或显式业务作用域约束与账户命名域）严格区分 `business_scope IN ('OTC', 'WALLET')`（老数据迁移全部为 `'OTC'`，钱包账户键一律以 `wallet:` 开头，新增钱包客户账户归属 `'WALLET'`，并使同一企业同时拥有法律主体 ID `legal_party_id` 与相互独立的业务账户标识 `otc_institution_id`、`wallet_account_id`）；
    - **全部既有机构查询**（`client_opening.sql` `ClientOpeningState`、`ops_movements.sql` `MovementAccounts`、`00032_ops_ledger.sql` `ops_book_customers`、`settlement.sql`、账龄与导出）显式限定 `business_scope = 'OTC'`，**彻底杜绝同一企业 OTC 应收 `+100 USD` 与钱包可用 `-100 USD` 被误净抵成 `0 USD` 或导致开户不兼容**；
    - 禁止通过机构资金登记/冲正入口操作钱包资金，也不允许隐式跨业务抵扣。
 3. **托管负债子账非透支守卫（`CHECK` + 统一预锁）**：
