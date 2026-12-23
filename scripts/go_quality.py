@@ -27,10 +27,16 @@ DOMAIN_STD = {"bytes", "cmp", "encoding/hex", "errors", "fmt", "hash", "hash/fnv
 DECIMAL = "github.com/cockroachdb/apd/v3"
 # ERC-55 requires original Keccak-256, not the FIPS SHA3-256 padding.
 KECCAK = "golang.org/x/crypto/sha3"
+# Every adapter package, by its complete path below adapters/. A new one, also
+# one below a listed package, fails until somebody has decided which it is.
+PRODUCTION = {"cex", "fx", "httpapi", "password", "postgres", "statement", "wire"}
+# Older than this gate and wired into the local mode of the trading system.
+LOCAL_VENUE = {"simvenue"}
 # Local counterparties of the wallet channels. No assembly package exists yet, so
-# nothing that ships may import one. simvenue is older and has its own local mode.
-SIMULATOR = re.compile(r"(adapters/sim(?!venue(/|$))|(adapters/localdocstore|ports/simkit)(/|$))")
-TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest)(/|$)")
+# nothing that ships may import one.
+SIMULATED = {"localdocstore", "simcobo", "simkyc", "simmail", "simva"}
+SIMULATOR = re.compile(r"(adapters/(" + "|".join(sorted(SIMULATED)) + r")|ports/simkit)(/|$)")
+TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest|app/inbox/inboxmem)(/|$)")
 
 
 def require(ok, msg):
@@ -47,15 +53,23 @@ def local_path(pkg):
     return pkg[len(MODULE) + 1:]
 
 
+def check_adapter(source):
+    name = source.removeprefix("adapters/")
+    require(name == source or name in PRODUCTION | LOCAL_VENUE | SIMULATED,
+            "unregistered adapter " + source + ": list it as production or simulated in go_quality.py")
+
+
 def check_layer(pkg, imports):
     path = local_path(pkg)
     source = path.removeprefix("internal/")
     local = source.split("/")
     layer = local[0]
     require(layer in LAYERS, "unknown layer " + path)
+    check_adapter(source)
     for edge in imports:
         if edge.startswith(MODULE + "/"):
             target = local_path(edge).removeprefix("internal/")
+            check_adapter(target)
             dest = target.split("/")
             allowed = dest[0] in LAYERS[layer]
             if layer == dest[0] == "adapters":

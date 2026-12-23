@@ -6,11 +6,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from go_quality import MODULE, check_layer  # noqa: E402
+from go_quality import LOCAL_VENUE, MODULE, PRODUCTION, SIMULATED, check_layer  # noqa: E402
 
 INTERNAL = ROOT / "backend/internal"
 PORTS = ["ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore", "ports/simkit", "ports/porttest"]
-INBOX = ["app/inbox", "app/inbox/inboxtest"]
+INBOX = ["app/inbox", "app/inbox/inboxtest", "app/inbox/inboxmem"]
 SIMULATORS = ["adapters/simkyc", "adapters/simva", "adapters/simcobo", "adapters/simmail", "adapters/localdocstore"]
 
 
@@ -49,12 +49,23 @@ class ChannelPorts(unittest.TestCase):
         self.assertEqual(networked(imports('import "crypto/tls"\n')), ["crypto/tls"])
 
     def test_nothing_that_ships_imports_a_simulator(self):
-        for package in ("app/inbox", "app/payout", "bootstrap", "bootstrap/localwallet", "cmd/lpmm", "ports", "ports/custody", "adapters/cobo", "adapters/httpapi"):
-            for simulator in ["ports/simkit", "ports/porttest", "app/inbox/inboxtest", "adapters/simnew", *SIMULATORS]:
+        for package in ("app/inbox", "app/payout", "bootstrap", "bootstrap/localwallet", "cmd/lpmm", "ports", "ports/custody", "adapters/cex", "adapters/httpapi", "adapters/simvenue"):
+            for simulator in ["ports/simkit", "ports/porttest", "app/inbox/inboxtest", "app/inbox/inboxmem", *SIMULATORS]:
                 with self.subTest(package=package, simulator=simulator), self.assertRaisesRegex(ValueError, "forbidden dependency"):
                     check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{simulator}"])
         for package, edge in (("adapters/simcobo", "ports/simkit"), ("bootstrap", "adapters/simvenue"), ("app/inbox/inboxtest", "app/inbox")):
             check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{edge}"])
+
+    def test_every_adapter_is_production_or_simulated(self):
+        present = {path.parent.relative_to(INTERNAL / "adapters").as_posix() for path in (INTERNAL / "adapters").rglob("*.go")}
+        self.assertEqual(present, PRODUCTION | LOCAL_VENUE | SIMULATED)
+        self.assertEqual(len(present), len(PRODUCTION) + len(LOCAL_VENUE) + len(SIMULATED))
+        self.assertEqual({"adapters/" + name for name in SIMULATED}, set(SIMULATORS))
+        for name in ("cobo", "simnew", "simvenue/fork", "simvenuefork", "simva/live", "wire/mock"):
+            with self.subTest(source=name), self.assertRaisesRegex(ValueError, "unregistered adapter"):
+                check_layer(f"{MODULE}/internal/adapters/{name}", [])
+            with self.subTest(target=name), self.assertRaisesRegex(ValueError, "unregistered adapter"):
+                check_layer(f"{MODULE}/internal/bootstrap", [f"{MODULE}/internal/adapters/{name}"])
 
     def test_amounts_are_exact(self):
         pattern = re.compile(r"\bfloat(32|64)\b|\bParseFloat\b")
