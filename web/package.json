@@ -8,7 +8,7 @@
     "pnpm": "12.29.0"
   },
   "scripts": {
-    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build && pnpm run test:site && pnpm run build:demo",
+    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build && pnpm run test:site && pnpm run build:demo && pnpm run test:brand",
     "lint": "biome check --error-on-warnings . && node scripts/boundaries.mjs",
     "format": "biome check --write .",
     "typecheck": "tsc --project tsconfig.json && node scripts/declarations.mjs",
@@ -19,6 +19,7 @@
     "build:ops": "node scripts/build.mjs ops",
     "start:platform": "node scripts/site.mjs platform",
     "start:ops": "node scripts/site.mjs ops",
+    "test:brand": "node scripts/brand.mjs",
     "test:site": "vitest run --config vitest.site.config.mjs --coverage",
     "dev:platform": "vite apps/platform --config vite.config.ts --host 127.0.0.1 --strictPort --port 5173",
     "dev:ops": "vite apps/ops --config vite.config.ts --host 127.0.0.1 --strictPort --port 5174",
