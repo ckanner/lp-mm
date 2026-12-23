@@ -1,0 +1,120 @@
+//go:build integration
+
+package integration
+
+import (
+	"strings"
+	"testing"
+)
+
+const (
+	walletAccountRows = "INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w1','u1','party1'),('issuer','w2','u2','party2'); UPDATE wallet_accounts SET status='ACTIVE'"
+	virtualAccount    = "INSERT INTO wallet_virtual_accounts(entity_id,virtual_account_id,wallet_account_id,currency,provider,provider_reference,details_cipher,details_key_version,account_hmac,account_last4) VALUES('issuer',"
+	cryptoAddress     = "INSERT INTO wallet_crypto_addresses(entity_id,wallet_account_id,network,address,provider,provider_reference) VALUES('issuer',"
+	beneficiary       = "INSERT INTO wallet_beneficiaries(entity_id,beneficiary_id,wallet_account_id,client_beneficiary_id,intent_hmac,currency,rail,target_cipher,target_key_version,target_hmac,display_target) VALUES('issuer',"
+	webhookEvent      = "INSERT INTO channel_webhook_events(provider,delivery_event_id,entity_id,kind,content_hmac,raw_cipher,raw_key_version,detail) VALUES('cobo',"
+	webhookConflict   = "INSERT INTO channel_webhook_conflicts(provider,delivery_event_id,content_hmac,raw_cipher,raw_key_version) VALUES('cobo',"
+	transferDetail    = `{"env":"SIMULATED","provider_account":"pool","asset":"USDT","network":"TRC20","external_tx_id":"tx1","line_index":"0","kind":"DEPOSIT","status":"BOOKED","amount":"100.000001"}`
+	ethAddress        = "0xAbCdEf0123456789aBcDeF0123456789abcdef01"
+	tronAddress       = "TXyz123456789ABCDEFGHJKLMNPQRSTUVW"
+	solAddress        = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
+)
+
+func TestWalletChannelTables(t *testing.T) {
+	d := openTables(t, "00039_wallet_kyc")
+	d.reversible(t, "00040_wallet_channels")
+	tables := []string{"wallet_virtual_accounts", "wallet_crypto_addresses", "wallet_beneficiaries", "channel_webhook_events", "channel_webhook_conflicts"}
+	d.names = append(d.names, tables...)
+	d.users(t)
+	d.run(t, walletAccountRows,
+		virtualAccount+"'va1','w1','USD','bank','acct1',~va1~,1,#va1#,'6789')", virtualAccount+"'va0','w2','USD','bank','acct0',~va0~,1,#va0#,'0001')",
+		"UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va0'", virtualAccount+"'va2','w2','USD','bank','acct2',~va2~,1,#va2#,'0002')",
+		cryptoAddress+"'w1','ERC20','"+ethAddress+"','cobo','x1'),('issuer','w1','TRC20','"+tronAddress+"','cobo','x2'),('issuer','w1','SOL','"+solAddress+"','cobo','x3')",
+		cryptoAddress+"'w2','SOL','SIMSOL"+strings.Repeat("ab", 20)+"','cobo','x4')",
+		beneficiary+"'b1','w1','c1',#i1#,'USD','USD_ABA',~t1~,1,#t1#,'****6789')", beneficiary+"'b2','w1','c2',#i2#,'USDT','TRC20',~t2~,1,#t2#,'"+tronAddress+"')",
+		beneficiary+"'b0','w1','c0',#i0#,'USDT','SOL',~t0~,1,#t0#,'"+solAddress+"')",
+		"UPDATE wallet_beneficiaries SET verified_at='2001-01-01',verified_by='reviewer' WHERE beneficiary_id IN ('b0','b1')",
+		"UPDATE wallet_beneficiaries SET deleted_at='2001-01-01' WHERE beneficiary_id='b0'",
+		// The same target again, without the earlier verification.
+		beneficiary+"'b3','w1','c3',#i3#,'USDT','SOL',~t0~,1,#t0#,'"+solAddress+"')",
+		webhookEvent+"'e1','issuer','TRANSFER',#e1#,~e1~,1,'"+transferDetail+"'),('cobo','e2','issuer','PAYOUT',#e2#,~e2~,1,'{}'),('cobo','e3','issuer','ACCOUNT',#e3#,~e3~,1,'{}')",
+		strings.Replace(webhookEvent, ",detail)", ",detail,counterparty_cipher,counterparty_key_version)", 1)+"'e4','issuer','TRANSFER',#e4#,~e4~,1,'"+transferDetail+"',~name~,1)",
+		"UPDATE channel_webhook_events SET attempts=1,last_error='HANDLER_FAILED' WHERE delivery_event_id='e1'",
+		"UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',reference='payout1',processed_at='2001-01-01' WHERE delivery_event_id='e2'",
+		webhookConflict+"'e1',#e1-other#,~other~,1)",
+	)
+	expect(t, d.b, "(SELECT bool_and(verified_at>=created_at) AND NOT bool_or(deleted_at<verified_at) FROM wallet_beneficiaries WHERE verified_at IS NOT NULL) AND (SELECT verified_at IS NULL FROM wallet_beneficiaries WHERE beneficiary_id='b3')")
+	expect(t, d.b, "(SELECT processed_at>=received_at FROM channel_webhook_events WHERE delivery_event_id='e2') AND (SELECT status_at>created_at FROM wallet_virtual_accounts WHERE virtual_account_id='va0')")
+
+	d.refuse(t, []refusal{
+		{"second bank account", "23505 wallet_va_one_active", virtualAccount + "'va9','w1','USD','bank','acct9',~va9~,1,#va9#,'0009')"},
+		{"bank account shared", "23505 wallet_va_number", "UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va1';" + virtualAccount + "'va9','w1','USD','bank','acct9',~va9~,1,#va2#,'0009')"},
+		{"provider number shared", "23505 wallet_va_reference", "UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va1';" + virtualAccount + "'va9','w1','USD','bank','acct2',~va9~,1,#va9#,'0009')"},
+		{"bank account moved", "LP003", "UPDATE wallet_virtual_accounts SET wallet_account_id='w2' WHERE virtual_account_id='va1'"},
+		{"bank account reopened", "LP013 cannot move", "UPDATE wallet_virtual_accounts SET status='ACTIVE' WHERE virtual_account_id='va0'"},
+		{"bank account of nobody", "23503", virtualAccount + "'va9','w9','USD','bank','acct9',~va9~,1,#va9#,'0009')"},
+		{"address for two customers", "23505 wallet_address_once", cryptoAddress + "'w2','ERC20','" + ethAddress + "','cobo','x9')"},
+		{"address in another case", "23505 wallet_address_once", cryptoAddress + "'w2','ERC20','" + strings.ToLower(ethAddress) + "','cobo','x9')"},
+		{"tron address for two customers", "23505 wallet_address_once", cryptoAddress + "'w2','TRC20','" + tronAddress + "','cobo','x9')"},
+		{"second address on a network", "23505 wallet_crypto_addresses_pkey", cryptoAddress + "'w1','ERC20','0x" + strings.Repeat("1", 40) + "','cobo','x9')"},
+		{"address of another chain", "23514 wallet_address_shape", cryptoAddress + "'w2','ERC20','" + tronAddress + "','cobo','x9')"},
+		{"simulated address of another chain", "23514 wallet_address_shape", cryptoAddress + "'w2','ERC20','SIMTRC20" + strings.Repeat("ab", 20) + "','cobo','x9')"},
+		{"address of an unsupported chain", "23514 wallet_crypto_addresses_network_check", cryptoAddress + "'w2','BTC','" + solAddress + "','cobo','x9')"},
+		{"address replaced", "LP003", "UPDATE wallet_crypto_addresses SET address='" + solAddress + "' WHERE network='SOL' AND wallet_account_id='w2'"},
+		{"address released", "LP003", "DELETE FROM wallet_crypto_addresses"},
+		{"address of nobody", "23503", cryptoAddress + "'w9','ERC20','0x" + strings.Repeat("1", 40) + "','cobo','x9')"},
+		{"target edited", "LP003", "UPDATE wallet_beneficiaries SET target_cipher=~evil~,target_hmac=#evil# WHERE beneficiary_id='b1'"},
+		{"target text edited", "LP003", "UPDATE wallet_beneficiaries SET display_target='****0000' WHERE beneficiary_id='b1'"},
+		{"target moved to another customer", "LP003", "UPDATE wallet_beneficiaries SET wallet_account_id='w2' WHERE beneficiary_id='b2'"},
+		{"target erased", "LP003", "DELETE FROM wallet_beneficiaries"},
+		{"target added twice", "23505 wallet_beneficiary_target", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t1~,1,#t1#,'****6789')"},
+		{"target request repeated", "23505 wallet_beneficiary_request", beneficiary + "'b9','w1','c1',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789')"},
+		{"target of nobody", "23503", beneficiary + "'b9','w9','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789')"},
+		{"target added as verified", "LP013", strings.Replace(beneficiary, "display_target)", "display_target,verified_at,verified_by)", 1) + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789',now(),'reviewer')"},
+		{"target verified again", "LP013", "UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='other' WHERE beneficiary_id='b1'"},
+		{"target verification withdrawn", "LP013", "UPDATE wallet_beneficiaries SET verified_at=NULL,verified_by=NULL WHERE beneficiary_id='b1'"},
+		{"target verified by nobody", "23514 wallet_beneficiary_reviewer", "UPDATE wallet_beneficiaries SET verified_at=now() WHERE beneficiary_id='b2'"},
+		{"deleted target restored", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=NULL WHERE beneficiary_id='b0'"},
+		{"deleted target verified", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='b2'; UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b2'"},
+		{"target rail of another currency", "23514 wallet_beneficiary_rail", beneficiary + "'b9','w1','c9',#i9#,'USDT','USD_ABA',~t9~,1,#t9#,'****6789')"},
+		{"target account number in clear", "23514 wallet_beneficiary_masked", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'123456789')"},
+		{"event number with other content", "23505 channel_webhook_events_pkey", webhookEvent + "'e1','issuer','TRANSFER',#e1-other#,~e1~,1,'" + transferDetail + "')"},
+		{"event overwritten", "LP003", "UPDATE channel_webhook_events SET content_hmac=#e1-other#,raw_cipher=~other~ WHERE delivery_event_id='e1'"},
+		{"event processed again", "LP013", "UPDATE channel_webhook_events SET attempts=9 WHERE delivery_event_id='e2'"},
+		{"event reopened", "LP013", "UPDATE channel_webhook_events SET state='RECEIVED',disposition=NULL,processed_at=NULL WHERE delivery_event_id='e2'"},
+		{"event attempts forgotten", "LP013", "UPDATE channel_webhook_events SET attempts=0 WHERE delivery_event_id='e1'"},
+		{"event processed without a result", "23514 channel_event_result", "UPDATE channel_webhook_events SET state='PROCESSED',processed_at=now() WHERE delivery_event_id='e1'"},
+		{"event arrives processed", "LP013 cannot start", strings.Replace(webhookEvent, ",detail)", ",detail,state,disposition,processed_at)", 1) + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{}','PROCESSED','APPLIED',now())"},
+		{"event amount as a number", "23514 channel_event_text", webhookEvent + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{\"amount\":0.1}')"},
+		{"event without its identity", "23514 channel_event_transfer", webhookEvent + "'e9','issuer','TRANSFER',#e9#,~e9~,1,'" + strings.Replace(transferDetail, "external_tx_id", "other", 1) + "')"},
+		{"event amount malformed", "23514 channel_event_transfer", webhookEvent + "'e9','issuer','TRANSFER',#e9#,~e9~,1,'" + strings.Replace(transferDetail, "100.000001", "1e2", 1) + "')"},
+		{"event line malformed", "23514 channel_event_transfer", webhookEvent + "'e9','issuer','TRANSFER',#e9#,~e9~,1,'" + strings.Replace(transferDetail, `"line_index":"0"`, `"line_index":"-1"`, 1) + "')"},
+		{"event detail not an object", "23514 channel_webhook_events_detail_check", webhookEvent + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'[]')"},
+		{"event name without its key", "23514 channel_event_counterparty", strings.Replace(webhookEvent, ",detail)", ",detail,counterparty_cipher)", 1) + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{}',~name~)"},
+		{"repeat filed as a conflict", "LP014 repeat", webhookConflict + "'e1',#e1#,~e1~,1)"},
+		{"conflict filed twice", "23505 channel_conflict_once", webhookConflict + "'e1',#e1-other#,~other~,1)"},
+		{"conflict of nothing", "23503", webhookConflict + "'e9',#e9#,~e9~,1)"},
+		{"conflict erased", "LP003", "DELETE FROM channel_webhook_conflicts"},
+	})
+	d.malformed(t, "network", tables...)
+	d.keeps(t, "00040_wallet_channels", tables...)
+	d.run(t, "UPDATE channel_webhook_events SET state='PROCESSED',attempts=2,disposition='APPLIED',processed_at=now() WHERE delivery_event_id='e1'",
+		"UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b3'")
+}
+
+func TestWalletChannelRaces(t *testing.T) {
+	d := openTables(t, "00040_wallet_channels")
+	d.users(t)
+	d.run(t, walletAccountRows)
+	// One delivery stored by two receivers, and one address given out twice.
+	first := webhookEvent + "'e1','issuer','PAYOUT',#e1#,~e1~,1,'{}')"
+	d.onlyOne(t, first, first+" ON CONFLICT DO NOTHING", "")
+	d.onlyOne(t, cryptoAddress+"'w1','ERC20','"+ethAddress+"','cobo','x1')", cryptoAddress+"'w2','ERC20','"+strings.ToLower(ethAddress)+"','cobo','x2')", "23505 wallet_address_once")
+	done := "UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',processed_at=now() WHERE delivery_event_id='e1'"
+	d.onlyOne(t, done, done, "LP013")
+	// Two reviewers verify one target.
+	d.run(t, beneficiary+"'b1','w1','c1',#i1#,'USD','USD_ABA',~t1~,1,#t1#,'****6789')")
+	verify := "UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='REVIEWER' WHERE beneficiary_id='b1'"
+	d.onlyOne(t, strings.Replace(verify, "REVIEWER", "first", 1), strings.Replace(verify, "REVIEWER", "second", 1), "LP013")
+	expect(t, d.b, "(SELECT count(*)=1 FROM channel_webhook_events) AND (SELECT count(*)=1 FROM wallet_crypto_addresses) AND (SELECT verified_by='first' FROM wallet_beneficiaries)")
+}
