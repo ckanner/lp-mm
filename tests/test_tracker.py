@@ -298,6 +298,16 @@ class TrackerTest(unittest.TestCase):
             with self.subTest(cells=cells):
                 self.reject_octoport(book, keys, source, "OW01 结论待验收时不得保留", cells)
 
+    def test_octoport_blank_cells_omitted_on_save_count_as_empty(self):
+        book, keys, source = self.octoport()
+        sheet, rows = book["Octoport融合"], self.rows(book)
+        for ref in [c + rows["OC02.1"] for c in "JKLM"] + [c + rows["OW01"] for c in "LM"]:
+            self.assertEqual(sheet.pop(ref), "", ref)
+        self.verify_state(book, keys, source)
+        started = source.replace("| OC02.1 | M0 | 未开始 |", "| OC02.1 | M0 | 开发中 |")
+        self.assertNotEqual(started, source)
+        self.reject_octoport(book, keys, started, "OC02.1 已有进度却仍记待实施")
+
     def test_octoport_release_order_has_no_deadlock(self):
         """Develop and review everything, conclude OW, then accept up to OC22 while OC24 stays untouched."""
         book, keys, source = self.octoport()

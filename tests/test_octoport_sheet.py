@@ -32,14 +32,16 @@ class OctoportSheetTest(unittest.TestCase):
         shutil.copy(original, self.path)
         live = tracker.octoport_progress()
         self.blank = {key: dict(row, 实施状态="待实施", 实施人="—", 证据索引="—") for key, row in live.items()}
-        self.run_tool(self.blank, "--update")
-        # Live signatures and conclusions must not leak into the probes either.
+        # Live signatures and conclusions must not leak into the probes, and a real
+        # signature would stop the reset below. Clear them on the copy first.
         rows = {value: ref[1:] for ref, value in tracker.read_book(self.path)[tool.SHEET].items()
                 if ref.startswith("B")}
         tool.write_changes(self.path, [
             (column + row, "", "待验收" if key.startswith("OW") and column == "I" else "")
             for key, row in rows.items() if re.match(r"O[CW]\d", key)
             for column in ("IJLM" if key.startswith("OW") else "LM")])
+        code, text = self.run_tool(self.blank, "--update")
+        self.assertEqual(code, 0, text)
 
     def run_tool(self, progress, *options):
         output = io.StringIO()
@@ -55,6 +57,53 @@ class OctoportSheetTest(unittest.TestCase):
 
     def advanced(self, **values):
         return {**self.blank, "OC02.1": dict(self.blank["OC02.1"], **values)}
+
+    def test_a_repeated_cell_reference_fails_the_reader(self):
+        with ZipFile(self.path) as archive:
+            items = [(info, archive.read(info.filename)) for info in archive.infolist()]
+        with ZipFile(self.path, "w") as archive:
+            for info, data in items:
+                if info.filename == PART:
+                    text, count = re.subn(r'(<(?:\w+:)?c r="B7"[^>]*?(?<!/)>.*?</(?:\w+:)?c>)', r"\1\1",
+                                          data.decode(), flags=re.DOTALL)
+                    self.assertEqual(count, 1)
+                    data = text.encode()
+                archive.writestr(info, data)
+        with self.assertRaisesRegex(ValueError, "B7 单元格引用重复"):
+            tracker.read_book(self.path)
+        self.assertEqual(self.run_tool(self.blank)[0], 2)
+
+    def test_reset_survives_a_signed_live_workbook(self):
+        # Later the committed workbook will hold real signatures. The probes must still start blank.
+        signed = self.advanced(实施状态="已验收", 实施人="甲", 证据索引="PR")
+        self.assertEqual(self.run_tool(signed, "--update")[0], 0)
+        tool.write_changes(self.path, [("L7", "", "乙"), ("M7", "", "46380")])
+        original = self.path.with_name("signed.xlsx")
+        shutil.copy(self.path, original)
+        with patch.object(type(tracker.ROOT), "glob", return_value=iter([original])):
+            self.setUp()
+        self.assertEqual(self.run_tool(self.blank)[0], 0)
+        self.assertEqual([self.cell(c, "OC02.1") for c in "LM"], ["", ""])
+
+    def test_blank_cells_dropped_on_save_are_read_and_rebuilt_in_order(self):
+        with ZipFile(self.path) as archive:
+            items = [(info, archive.read(info.filename)) for info in archive.infolist()]
+        with ZipFile(self.path, "w") as archive:
+            for info, data in items:
+                if info.filename == PART:
+                    text = data.decode()
+                    for ref in ("J7", "K7", "L7", "M7"):
+                        text, count = re.subn(rf'<(\w+:)?c r="{ref}"[^>]*?(?:/>|>.*?</(\w+:)?c>)', "", text, flags=re.DOTALL)
+                        self.assertEqual(count, 1, ref)
+                    data = text.encode()
+                archive.writestr(info, data)
+        self.assertEqual(self.run_tool(self.blank), (0, "执行表与 MASTER §7.1 一致。\n"))
+        progress = self.advanced(实施状态="开发中", 实施人="甲 & 乙", 证据索引="PR")
+        self.assertEqual(self.run_tool(progress, "--update")[0], 0)
+        self.assertEqual([self.cell(c, "OC02.1") for c in "IJK"], ["开发中", "甲 & 乙", "PR"])
+        order = re.findall(r'<(?:\w+:)?c r="([A-Z]+)7"', parts(self.path)[PART].decode())
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(self.run_tool(progress)[0], 0)
 
     def test_check_reports_drift_without_writing(self):
         before = self.path.read_bytes()

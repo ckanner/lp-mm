@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package octoport.wallet.v1;
+option go_package = "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes;walletroutes";
+
+import "api.proto";
+import "wallet.proto";
+
+// Bind only on the wallet listener. Identity never comes from a request field.
+service Wallet {
+  rpc Register(RegisterRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/registration"; }
+  rpc SignIn(SignInRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/session/login"; }
+  // @scope recovery
+  rpc ReadSession(Nothing) returns (WalletSession) { option (api.get) = "/wallet/v1/session"; }
+  rpc RenewSession(Nothing) returns (WalletSession) { option (api.post) = "/wallet/v1/session/renew"; }
+  // @scope recovery
+  rpc SignOut(Nothing) returns (Nothing) { option (api.post) = "/wallet/v1/session/logout"; }
+  rpc SendVerification(Nothing) returns (MailAccepted) { option (api.post) = "/wallet/v1/email/verification"; }
+  rpc VerifyEmail(TokenRequest) returns (Nothing) { option (api.post) = "/wallet/v1/email/verify"; }
+  rpc ForgotPassword(MailRequest) returns (MailAccepted) { option (api.post) = "/wallet/v1/password/forgot"; }
+  rpc ResetPassword(ResetPasswordRequest) returns (Nothing) { option (api.post) = "/wallet/v1/password/reset"; }
+  rpc ChangePassword(ChangePasswordRequest) returns (Nothing) { option (api.put) = "/wallet/v1/password"; }
+  rpc ChangeEmail(ChangeEmailRequest) returns (EmailChange) { option (api.post) = "/wallet/v1/email/change"; }
+  rpc ReadEmailChange(Nothing) returns (EmailChange) { option (api.get) = "/wallet/v1/email/change"; }
+  rpc CancelEmailChange(Nothing) returns (EmailChange) { option (api.delete) = "/wallet/v1/email/change"; }
+  rpc ConfirmEmailChange(TokenRequest) returns (EmailChange) { option (api.post) = "/wallet/v1/email/change/confirm"; }
+  rpc SetFundPassword(FundPasswordRequest) returns (WalletSession) { option (api.put) = "/wallet/v1/fund-password"; }
+  rpc EnrollTotp(TotpEnrollRequest) returns (TotpEnrollment) { option (api.post) = "/wallet/v1/totp/enrollment"; }
+  rpc ConfirmTotp(TotpConfirmRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/totp/confirm"; }
+  // @scope recovery
+  rpc SendRecoveryMail(Nothing) returns (MailAccepted) { option (api.post) = "/wallet/v1/recovery/mail"; }
+  // @scope recovery
+  rpc StartRecovery(RecoveryRequest) returns (RecoveryStatus) { option (api.post) = "/wallet/v1/recovery"; }
+  // @scope recovery
+  rpc ReadRecovery(Nothing) returns (RecoveryStatus) { option (api.get) = "/wallet/v1/recovery"; }
+  // @upload raw file, own byte limit, never the shared JSON limit.
+  // @scope recovery
+  rpc UploadRecoveryAttachment(RecoveryUploadRequest) returns (KycAttachment) { option (api.put) = "/wallet/v1/recovery/attachments/:attachmentId"; }
+  rpc SetLocale(LocaleRequest) returns (WalletSession) { option (api.put) = "/wallet/v1/locale"; }
+
+  rpc ReadKyc(Nothing) returns (KycProgress) { option (api.get) = "/wallet/v1/kyc"; }
+  rpc ReadKycDraft(Nothing) returns (KycDraft) { option (api.get) = "/wallet/v1/kyc/draft"; }
+  rpc SaveKycDraft(KycDraftRequest) returns (KycDraft) { option (api.put) = "/wallet/v1/kyc/draft"; }
+  rpc SubmitKyc(KycSubmitRequest) returns (KycProgress) { option (api.post) = "/wallet/v1/kyc/submissions"; }
+  // @upload raw file, own byte limit, never the shared JSON limit.
+  rpc UploadAttachment(UploadRequest) returns (KycAttachment) { option (api.put) = "/wallet/v1/kyc/attachments/:attachmentId"; }
+  rpc DeleteAttachment(AttachmentLookup) returns (Nothing) { option (api.delete) = "/wallet/v1/kyc/attachments/:attachmentId"; }
+
+  rpc ReadAssets(Nothing) returns (AssetOverview) { option (api.get) = "/wallet/v1/assets"; }
+  rpc ReadDepositInstructions(Nothing) returns (DepositInstructions) { option (api.get) = "/wallet/v1/deposits/instructions"; }
+
+  rpc ListBeneficiaries(BeneficiaryFilter) returns (BeneficiaryPage) { option (api.get) = "/wallet/v1/beneficiaries"; }
+  rpc SendBeneficiaryMail(Nothing) returns (MailAccepted) { option (api.post) = "/wallet/v1/beneficiaries/mail"; }
+  rpc AddBeneficiary(BeneficiaryRequest) returns (Beneficiary) { option (api.post) = "/wallet/v1/beneficiaries"; }
+  rpc DeleteBeneficiary(BeneficiaryLookup) returns (Nothing) { option (api.delete) = "/wallet/v1/beneficiaries/:beneficiaryId"; }
+
+  rpc PreviewWithdrawal(WithdrawalPreviewRequest) returns (WithdrawalPreview) { option (api.post) = "/wallet/v1/withdrawals/preview"; }
+  rpc SubmitWithdrawal(WithdrawalRequest) returns (Withdrawal) { option (api.post) = "/wallet/v1/withdrawals"; }
+  rpc ReadWithdrawal(WithdrawalLookup) returns (Withdrawal) { option (api.get) = "/wallet/v1/withdrawals/:withdrawalId"; }
+  rpc LookupWithdrawal(ClientWithdrawalLookup) returns (Withdrawal) { option (api.get) = "/wallet/v1/withdrawals/by-client-id/:clientWithdrawalId"; }
+
+  rpc QuoteConversion(ConvertQuoteRequest) returns (ConvertQuote) { option (api.post) = "/wallet/v1/convert/quotes"; }
+  rpc SubmitConversion(ConvertRequest) returns (ConvertOrder) { option (api.post) = "/wallet/v1/convert/orders"; }
+  rpc LookupConversion(ClientOrderLookup) returns (ConvertOrder) { option (api.get) = "/wallet/v1/convert/orders/by-client-id/:clientOrderId"; }
+
+  rpc ListTransactions(TransactionFilter) returns (TransactionPage) { option (api.get) = "/wallet/v1/transactions"; }
+  // CSV projection of the same authorized rows.
+  // @csv
+  rpc ExportTransactions(TransactionFilter) returns (TransactionPage) { option (api.get) = "/wallet/v1/transactions/export"; }
+  rpc ReadTransaction(TransactionLookup) returns (Transaction) { option (api.get) = "/wallet/v1/transactions/:transactionId"; }
+}
+
+// Signed provider callbacks. The raw body is verified before any decoding.
+service Webhooks {
+  rpc KycWebhook(Nothing) returns (Nothing) { option (api.post) = "/webhooks/v1/kyc"; }
+  rpc VaWebhook(Nothing) returns (Nothing) { option (api.post) = "/webhooks/v1/va"; }
+  rpc CoboWebhook(Nothing) returns (Nothing) { option (api.post) = "/webhooks/v1/cobo"; }
+}

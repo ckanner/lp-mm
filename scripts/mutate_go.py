@@ -588,7 +588,35 @@ def position_engine():
     detect(path, "lot_summary.go", "if !due.IsZero() && !at.Before(due)", "if !due.IsZero() && at.After(due)", "TestLotSummaryDeadlines")
 
 
+def wallet_codec():
+    wire = "internal/adapters/wire"
+    detect(wire, "wallet.go", "amount.Parse(s, b.scale(r, keys, descriptor))", "amount.Parse(s, amount.MaxScale+0*b.scale(r, keys, descriptor))", "TestWalletScale")
+    detect(wire, "wallet.go", "err == nil && wallet.object(keys, descriptor)", "(err == nil || true) && wallet.object(keys, descriptor)", "TestWalletDuplicates")
+    detect(wire, "wallet.go", "return ok && b.object(nested, field.Message())", "return ok || b.object(nested, field.Message())", "TestWalletNested")
+    # One witness per operator of the shared rule table and per new boundary.
+    for old, new, case in (
+        ("return known && value == status", "return known || value == status", "R1_提现展示与明细不一致"),
+        ("total.Cmp(bound) <= 0", "total.Cmp(bound) <= 1", "R2_已付超过净额"),
+        ("total.Cmp(bound) <= 0", "total.Cmp(bound) < 0", "R2_状态_COMPLETED"),
+        ("total.Cmp(bound) == 0", "total.Cmp(bound) <= 0", "R2_部分退回三项之和不足"),
+        ("present && found && value == other", "present && found && (value == other || true)", "R2_交易费用币种不符"),
+        ("range terms {", "range terms[:1] {", "R2_部分到账余额退回"),
+        ("len(items) > b.pageSize", "len(items) > 4*b.pageSize", "分页_交易超过上限"),
+        ("(number.Sign() > 0) == c.Positive", "(number.Sign() > 0) == c.Positive || !c.Positive", "R2_PENDING_REVIEW_不得已付"),
+        ("return holds(c.Iff[0]) == holds(c.Iff[1])", "return holds(c.Iff[0]) == holds(c.Iff[1]) || true", "R10_试算缺费用承担"),
+        ("return fails(*c.If) || holds(*c.Then)", "return fails(*c.If) || holds(*c.Then) || true", "R6_缺新侧确认不得完成"),
+        ("return !b.holds(rule, keys, descriptor)", "return !b.holds(rule, keys, descriptor) && false", "R5_保存缺名称"),
+        ("integer.MatchString(n.String())", "(integer.MatchString(n.String()) || true)", "R12_整数字面量_1.0"),
+        ("strings.IndexByte(s, '@') <= 64", "strings.IndexByte(s, '@') <= 65", "R16_邮箱_本地部分_65"),
+        ("len(body) <= wallet.limit(descriptor.Name())", "len(body) <= 4*wallet.limit(descriptor.Name())", "R9_其他消息仍是默认上限"),
+        ("return slices.Contains(b.recovery, s)\n", "return slices.Contains(b.recovery, s) || slices.Contains(b.kycSlots, s)\n", "R4_恢复端点用开户槽"),
+    ):
+        detect(wire, "wallet.go", old, new, "TestWalletSharedContract/" + case)
+    detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
+
+
 def main():
+    wallet_codec()
     position_engine()
     order_contention()
     stable_settlement()

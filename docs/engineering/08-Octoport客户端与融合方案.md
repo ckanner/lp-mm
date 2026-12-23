@@ -149,7 +149,7 @@ flowchart TB
 | **4a** | **提现提交冻结**（例：提现 1,000 USDT，内扣费 2，预计到账 998） | `WALLET_WITHDRAW_FREEZE` | `CLIENT:<wid>:wallet_available` 1,000 USDT | `CLIENT:<wid>:wallet_withdraw_frozen` 1,000 USDT | 仅冻结，不动外部资产池；受 `balance <= 0` 约束保护 |
 | **4b-1** | **提现出款成功核销（同币通道成本）**（例：USD 电汇或同币扣费，实付 998，通道成本 0.8） | `WALLET_WITHDRAW_SETTLE` | ① `CLIENT:wallet_withdraw_frozen` 1,000<br>② `FEE:channel_cost_*` 0.8 | ① `BANK/CUSTODY` 998.8<br>② `FEE:withdraw_fee_revenue` 2.0 | 客户本金、费收、通道成本三科目独立核算 |
 | **4b-2** | **提现出款成功核销（异币种链上 Gas）**（例：提 1,000 USDT，费 2 USDT，链上实耗 0.0004 ETH） | `WALLET_WITHDRAW_SETTLE` | ① `CLIENT:wallet_withdraw_frozen` 1,000 USDT<br>② `FEE:channel_cost_gas` 0.0004 ETH | ① `CUSTODY:hot_vault:ERC20` 998 USDT<br>② `FEE:withdraw_fee_revenue` 2 USDT<br>③ `CUSTODY:hot_vault:ERC20` 0.0004 ETH | **USDT 与 ETH 各自独立配平**；绝不将 ETH Gas 折算成 USDT 而漏记真实 ETH 资产减少；TRC20（TRX）/ SOL 同理 |
-| **4b-3** | **提现部分出款成功**（例：冻结 1,000，外部仅确认已付 600） | `WALLET_WITHDRAW_PARTIAL` | 仅核销已确认的 600 及对应比例/分摊费用 | 对应 `BANK/CUSTODY` 与 `FEE` | 维护守恒 `original_frozen = settled + released + remaining_frozen`；剩余 400 保持冻结待查证 |
+| **4b-3** | **提现部分出款成功**（例：冻结 1,000，外部仅确认已付 600） | `WALLET_WITHDRAW_PARTIAL` | 仅核销已确认的 600 及对应比例/分摊费用 | 对应 `BANK/CUSTODY` 与 `FEE` | 维护守恒 `original_frozen = settled + charged_fee + released + remaining_frozen`（`settled` 为付给收款方的金额、不含费用，`charged_fee` 为实收费用）；例中 600 之外未核销的部分保持冻结待查证 |
 | **4c** | **提现拒绝或外部权威终态失败（确认未扣款）** | `WALLET_WITHDRAW_RELEASE` | `CLIENT:<wid>:wallet_withdraw_frozen`（剩余冻结额） | `CLIENT:<wid>:wallet_available`（剩余冻结额） | 超时/未知态禁止触发；迟到费用另行独立记账 |
 | **4d** | **已成功出款后的银行退汇**（`COMPLETED` 后收到退汇通知，例：原付 998，退回 980，退汇扣费 18） | `WALLET_PAYOUT_BOUNCE` | ① `BANK:<va>:va_pool` 980 USD<br>② `FEE:channel_cost_wire` 18 USD（或按承担方拆分） | `CLIENT:<wid>:wallet_compliance_hold`（或经审核进 `wallet_available`）998 USD | **只追加新凭证，保留原 `COMPLETED` 事实，严禁把 `COMPLETED` 改写成 `FAILED_REFUNDED`** |
 
@@ -174,6 +174,7 @@ flowchart TB
 
 - **统一数据命名**：零售钱包认证独立建表 `wallet_users`、`wallet_email_tokens`（分 `VERIFY_EMAIL` / `RESET_PASSWORD` / `CHANGE_EMAIL` / `VERIFY_BENEFICIARY` 用途、一次性消费与失效策略）、`wallet_login_credentials`、`wallet_fund_passwords`、`wallet_totp_factors`（记录 `last_step` 严格防同一 30s 窗口重复消费）、`wallet_sessions`（带 `identity_revision`、独立 Cookie 域与 CSRF 防护）、`wallet_security_cooldowns`、`wallet_security_events`（只追加不可篡改）。
 - **登录与错误口径**：对外统一返回「邮箱或密码错误」（防止邮箱枚举攻击，解决原 Octo 文档正文与原型图冲突），内部 `wallet_security_events` 精确记录失败原因、IP 与连续失败次数；触发阈值锁定并告警。
+- **两处 PRD 冲突的处理**：注册按 PRD 明确提示邮箱已被占用（`EMAIL_TAKEN`），并以限流约束批量探测；登录与忘记密码不采用 PRD 的分别报错和「校验邮箱是否已注册」，一律统一答复以防枚举（登录为「邮箱或密码错误」，忘记密码无论邮箱是否存在都返回同一 `MailAccepted`）。
 - **敏感操作与丢失恢复闭环**：
 
 | 客户操作 | 登录态 | 登录密码 | 资金密码 | TOTP 2FA | 邮箱确认 | 附加风控与冷静期 |
@@ -286,6 +287,8 @@ stateDiagram-v2
 
     COMPLETED --> BOUNCED_RECORDED: 事后银行退汇→追加 WALLET_PAYOUT_BOUNCE 凭证(不改原终态)
 ```
+
+对客投影：内部 `PARTIAL_SETTLED → FAILED_REFUNDED` 且已付大于 0 时，对客状态为 `PARTIAL_REFUNDED`（展示 `COMPLETED`，文案「部分到账，其余已退回余额」）。部分退回时按已付比例收费，已付、实收费用与退回三项之和等于申请额；按比例是对客口径，具体分摊算法由 `OC11` 实现时按分录验证。部分退回后已付部分又被银行退汇时，状态仍为 `PARTIAL_REFUNDED`，另记大于 0 且不超过已付额的 `returned_amount`。
 
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
   1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → withdrawal → ledger_accounts(按主键升序)`；

@@ -1,0 +1,465 @@
+syntax = "proto3";
+
+package octoport.wallet.v1;
+option go_package = "github.com/ckanner/lp-mm/backend/internal/gen/wallet;wallet";
+
+// Every amount is a decimal string. Scale comes from contracts/wallet-values.json.
+// Instants are UTC with millisecond precision. Allowed values of the string
+// enumerations live in the same file and are checked at both ends.
+
+message Nothing {}
+
+// code is a key of wallet-values.json "problems", which also fixes its HTTP status.
+// UNAVAILABLE is only for requests certainly not accepted. When the outcome of
+// a submission is unknown the reply is RESULT_UNKNOWN: look the order up.
+message WalletProblem {
+  string code = 1;
+  string request_id = 2;
+  // Field identifiers that need correction. Never echoes a submitted value.
+  repeated string fields = 3;
+  // Present only when a later retry of the same action may succeed.
+  optional string retry_at = 4;
+}
+
+// ---- Identity ---------------------------------------------------------------
+
+message RegisterRequest {
+  string email = 1;
+  string password = 2;
+  string locale = 3;
+}
+message SignInRequest {
+  string email = 1;
+  string password = 2;
+  // Binding an authenticator is optional; once bound, the code is mandatory.
+  optional string otp = 3;
+  // With a correct password and a lost authenticator, asks for a RECOVERY scope
+  // session, which reaches the recovery, session read and sign out routes only.
+  optional bool recovery = 4;
+}
+// Never include a session secret, verifier or recovery token in this message.
+message WalletSession {
+  string uid = 1;
+  string email = 2;
+  bool email_verified = 3;
+  string locale = 4;
+  string csrf = 5;
+  string expires_at = 6;
+  string identity_revision = 7;
+  bool fund_password_set = 8;
+  bool totp_enabled = 9;
+  string kyc_status = 10;
+  string registered_at = 11;
+  // Withdrawals stay blocked until this instant after a security change.
+  optional string cooldown_until = 12;
+  // FULL or RECOVERY
+  string scope = 13;
+}
+// The same reply for a known and an unknown address.
+message MailAccepted {
+  string resend_at = 1;
+}
+message MailRequest {
+  string email = 1;
+}
+message TokenRequest {
+  string token = 1;
+}
+message ResetPasswordRequest {
+  string token = 1;
+  string new_password = 2;
+}
+message ChangePasswordRequest {
+  string current_password = 1;
+  string new_password = 2;
+  optional string otp = 3;
+}
+message ChangeEmailRequest {
+  string password = 1;
+  string new_email = 2;
+  optional string otp = 3;
+}
+message FundPasswordRequest {
+  string login_password = 1;
+  // Required when a fund password already exists.
+  optional string current_fund_password = 2;
+  string new_fund_password = 3;
+  optional string otp = 4;
+}
+message TotpEnrollRequest {
+  string login_password = 1;
+  // Required to replace a bound authenticator. The server decides.
+  optional string current_otp = 2;
+}
+// The new address takes effect only after every required side has confirmed.
+message EmailChange {
+  string change_id = 1;
+  string new_email = 2;
+  // True when the old address was verified.
+  bool old_required = 3;
+  bool old_confirmed = 4;
+  bool new_confirmed = 5;
+  // PENDING, COMPLETED, EXPIRED or CANCELLED
+  string status = 6;
+  string expires_at = 7;
+  string resend_at = 8;
+}
+// Shown once. The secret cannot be read again after confirmation.
+message TotpEnrollment {
+  string enrollment_id = 1;
+  string secret = 2;
+  string otpauth_uri = 3;
+  string expires_at = 4;
+}
+message TotpConfirmRequest {
+  string enrollment_id = 1;
+  string otp = 2;
+}
+message RecoveryRequest {
+  // LOST_TOTP or LOST_FUND_PASSWORD. LOST_TOTP does not apply without a bound authenticator.
+  // A RECOVERY session accepts LOST_TOTP only; LOST_FUND_PASSWORD needs a FULL session.
+  // The server enforces both.
+  string kind = 1;
+  string login_password = 2;
+  string mail_token = 3;
+  optional string new_fund_password = 4;
+  // A quarantined identity document. Required for LOST_TOTP.
+  optional string attachment_id = 5;
+}
+message RecoveryStatus {
+  string recovery_id = 1;
+  string kind = 2;
+  string status = 3;
+  string submitted_at = 4;
+  optional string decided_at = 5;
+}
+message LocaleRequest {
+  string locale = 1;
+}
+
+// ---- KYC and KYB ------------------------------------------------------------
+
+message KycOwner {
+  string owner_id = 1;
+  map<string, string> fields = 2;
+}
+message KycAttachment {
+  string attachment_id = 1;
+  string slot = 2;
+  // Empty for a document of the applicant itself.
+  string owner_id = 3;
+  string media_type = 4;
+  uint32 size = 5;
+  string sha256 = 6;
+  string scan_status = 7;
+  string uploaded_at = 8;
+}
+message KycDraftRequest {
+  // Optimistic lock. "0" creates the first draft.
+  string base_revision = 1;
+  string applicant_type = 2;
+  uint32 schema_version = 3;
+  map<string, string> fields = 4;
+  repeated KycOwner owners = 5;
+}
+message KycDraft {
+  string application_id = 1;
+  string revision = 2;
+  string applicant_type = 3;
+  uint32 schema_version = 4;
+  map<string, string> fields = 5;
+  repeated KycOwner owners = 6;
+  repeated KycAttachment attachments = 7;
+  string saved_at = 8;
+}
+message KycSubmitRequest {
+  string client_submission_id = 1;
+  string application_id = 2;
+  string revision = 3;
+}
+message KycStage {
+  // INTERNAL, KYC_VENDOR, VA_PROVIDER or PROVISIONING
+  string stage = 1;
+  string status = 2;
+  optional string decided_at = 3;
+}
+message KycProgress {
+  string application_id = 1;
+  // 0 until the first submission.
+  uint32 version = 2;
+  string applicant_type = 3;
+  string status = 4;
+  repeated KycStage stages = 5;
+  // Text approved for the customer. Provider diagnostics stay internal.
+  optional string rejection_reason = 6;
+  optional string submitted_at = 7;
+}
+// The body of the upload is the raw file. It is not part of any JSON message.
+message UploadRequest {
+  string attachment_id = 1;
+  string slot = 2;
+  optional string owner_id = 3;
+}
+message AttachmentLookup {
+  string attachment_id = 1;
+}
+// The identity document of an account recovery. Its slot is always recoveryIdentity.
+message RecoveryUploadRequest {
+  string attachment_id = 1;
+  string slot = 2;
+}
+
+// ---- Balances and deposits --------------------------------------------------
+
+message AssetBalance {
+  string currency = 1;
+  string available = 2;
+  string frozen = 3;
+  // Quarantined by compliance. Not spendable.
+  string held = 4;
+}
+message AssetOverview {
+  repeated AssetBalance items = 1;
+  // Absent when no fresh reference price exists. Never an implicit zero.
+  optional string estimated_usd = 2;
+  string as_of = 3;
+}
+message WireInstructions {
+  string holder_name = 1;
+  string bank_name = 2;
+  string bank_address = 3;
+  string account_number = 4;
+  string routing_number = 5;
+  string swift_code = 6;
+  string reference = 7;
+}
+message ChainInstructions {
+  string network = 1;
+  string address = 2;
+  string minimum = 3;
+  uint32 confirmations = 4;
+}
+message DepositInstructions {
+  WireInstructions wire = 1;
+  repeated ChainInstructions chains = 2;
+}
+
+// ---- Beneficiaries and withdrawals ------------------------------------------
+
+message BankTarget {
+  // USD_ABA or USD_SWIFT
+  string rail = 1;
+  string holder_name = 2;
+  string bank_name = 3;
+  string account_number = 4;
+  // Exactly one of the two, according to the rail.
+  optional string routing_number = 5;
+  optional string swift_code = 6;
+}
+message ChainTarget {
+  string network = 1;
+  string address = 2;
+}
+message BeneficiaryRequest {
+  string client_beneficiary_id = 1;
+  string label = 2;
+  oneof target {
+    BankTarget bank = 3;
+    ChainTarget chain = 4;
+  }
+  string fund_password = 5;
+  string otp = 6;
+  string mail_token = 7;
+}
+message Beneficiary {
+  string beneficiary_id = 1;
+  string label = 2;
+  string currency = 3;
+  // USD_ABA, USD_SWIFT, ERC20, TRC20 or SOL
+  string rail = 4;
+  string holder_name = 5;
+  string bank_name = 6;
+  // Bank accounts show the last four characters only.
+  string display_target = 7;
+  bool verified = 8;
+  string created_at = 9;
+}
+// limit is capped by the server at pageSize (wallet-formats.json).
+message BeneficiaryFilter {
+  optional string cursor = 1;
+  optional uint32 limit = 2;
+}
+message BeneficiaryPage {
+  repeated Beneficiary items = 1;
+  // Empty on the last page.
+  string next_cursor = 2;
+}
+message BeneficiaryLookup {
+  string beneficiary_id = 1;
+}
+message WithdrawalPreviewRequest {
+  string rail = 1;
+  string amount = 2;
+  // SHA or OUR. Required for USD_SWIFT, absent for every other rail.
+  optional string charge_bearer = 3;
+}
+// fee_amount + net_amount = requested_amount. Amounts as on Withdrawal.
+message WithdrawalPreview {
+  string rail = 1;
+  string currency = 2;
+  string requested_amount = 3;
+  string fee_amount = 4;
+  string net_amount = 5;
+  string minimum = 6;
+  string maximum = 7;
+  // The submission must repeat this revision. A changed fee needs a new consent.
+  string fee_revision = 8;
+  // Present for USD_SWIFT only.
+  optional string charge_bearer = 9;
+}
+message WithdrawalRequest {
+  string client_withdrawal_id = 1;
+  string amount = 2;
+  string fee_revision = 3;
+  oneof destination {
+    string beneficiary_id = 4;
+    BankTarget bank = 5;
+    ChainTarget chain = 6;
+  }
+  // Applies only to a new destination.
+  bool save_beneficiary = 7;
+  string contact_email = 8;
+  string fund_password = 9;
+  string otp = 10;
+  // label and mail_token: both required when saving, both absent otherwise.
+  optional string label = 11;
+  optional string mail_token = 12;
+  // Required for a new USD_SWIFT bank target and absent for other new targets.
+  // With beneficiary_id the rail is unknown here: the server rechecks it.
+  optional string charge_bearer = 13;
+}
+message Withdrawal {
+  string withdrawal_id = 1;
+  string client_withdrawal_id = 2;
+  string currency = 3;
+  string rail = 4;
+  string display_target = 5;
+  // The total the customer asked for, frozen from the balance.
+  string requested_amount = 6;
+  // The fee consented to at submission.
+  string fee_amount = 7;
+  // requested_amount - fee_amount.
+  string net_amount = 8;
+  // Confirmed as paid to the receiver, without any fee.
+  string settled_amount = 9;
+  string display_status = 10;
+  string detail_status = 11;
+  string created_at = 12;
+  optional string completed_at = 13;
+  optional string failure_reason_code = 14;
+  // Never paid out and returned to the balance.
+  string refunded_amount = 15;
+  // Paid out and later sent back by the bank, credited to the customer again.
+  // Only BOUNCED_RECORDED (required) and PARTIAL_REFUNDED (optional) carry it.
+  string returned_amount = 16;
+  // Present for USD_SWIFT only.
+  optional string charge_bearer = 17;
+  // The fee actually collected so far.
+  string charged_fee_amount = 18;
+}
+message WithdrawalLookup {
+  string withdrawal_id = 1;
+}
+message ClientWithdrawalLookup {
+  string client_withdrawal_id = 1;
+}
+
+// ---- Conversion -------------------------------------------------------------
+
+message ConvertQuoteRequest {
+  string from_currency = 1;
+  string to_currency = 2;
+  oneof size {
+    string from_amount = 3;
+    string to_amount = 4;
+  }
+}
+message ConvertQuote {
+  string quote_id = 1;
+  string from_currency = 2;
+  string to_currency = 3;
+  string from_amount = 4;
+  // Net of the fee.
+  string to_amount = 5;
+  // Units of to_currency for one unit of from_currency, before the fee.
+  string rate = 6;
+  string fee_amount = 7;
+  // The currency of to_amount; the fee is already deducted from it.
+  string fee_currency = 8;
+  string server_time = 9;
+  string expires_at = 10;
+}
+message ConvertRequest {
+  string client_order_id = 1;
+  string quote_id = 2;
+}
+message ConvertOrder {
+  string order_id = 1;
+  string client_order_id = 2;
+  string quote_id = 3;
+  string from_currency = 4;
+  string to_currency = 5;
+  string from_amount = 6;
+  string to_amount = 7;
+  string rate = 8;
+  string fee_amount = 9;
+  string fee_currency = 10;
+  string filled_at = 11;
+}
+message ClientOrderLookup {
+  string client_order_id = 1;
+}
+
+// ---- Transaction history ----------------------------------------------------
+
+message TransactionFilter {
+  optional string type = 1;
+  // A display status: PROCESSING, COMPLETED or FAILED.
+  optional string status = 2;
+  optional string currency = 3;
+  optional string from = 4;
+  optional string to = 5;
+  optional string cursor = 6;
+  optional uint32 limit = 7;
+}
+message TransactionLookup {
+  string transaction_id = 1;
+}
+message Transaction {
+  // The same identifier as deposit_id, withdrawal_id or order_id.
+  string transaction_id = 1;
+  string transaction_type = 2;
+  string requested_amount = 3;
+  string requested_currency = 4;
+  // Withdrawal: equals settled_amount, present once something has been paid, in
+  // requested_currency; fee_currency is the same. fee_amount + actual_amount is
+  // requested_amount once completed and never exceeds it before that.
+  // Deposit: the net amount credited. Conversion: the net amount bought.
+  optional string actual_amount = 5;
+  optional string actual_currency = 6;
+  // Withdrawal: the consented fee, not the collected one. Deposit and conversion:
+  // the fee taken from the amount.
+  string fee_amount = 7;
+  string fee_currency = 8;
+  string created_at = 9;
+  optional string completed_at = 10;
+  string display_status = 11;
+  string detail_status = 12;
+  optional string failure_reason_code = 13;
+  // USD_ABA, USD_SWIFT, ERC20, TRC20, SOL or INTERNAL
+  string rail = 14;
+}
+message TransactionPage {
+  repeated Transaction items = 1;
+  string next_cursor = 2;
+}
