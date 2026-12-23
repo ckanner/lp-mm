@@ -64,6 +64,7 @@ function changes(area: Area, invalidate: () => void) {
   }
 }
 export function AccessGate({ area, children }: Props) {
+  const managed = document.querySelector('meta[name="lpmm-test-access"]') !== null;
   const [state, show] = useState<GateState>({ kind: "busy", message: progress.check });
   const active = useRef<Lease | null>(null);
   const peers = useRef<BroadcastChannel | undefined>(undefined);
@@ -180,6 +181,14 @@ export function AccessGate({ area, children }: Props) {
               <span>
                 {profile.principal}　·　{roles[profile.role]}
               </span>
+              {managed &&
+                area === "ops" &&
+                profile.principal === "finance" &&
+                profile.grants.includes("USER_ADMIN") && (
+                  <a className="access-link" href="/access/users">
+                    测试用户管理
+                  </a>
+                )}
               <button type="button" onClick={() => run("renew", lease.renew)}>
                 续期
               </button>
@@ -227,7 +236,8 @@ export function AccessGate({ area, children }: Props) {
             {state.kind === "login" ? "登录" : state.kind === "busy" ? "身份验证" : "连接待确认"}
           </h1>
           {state.message && <p role="status">{state.message}</p>}
-          {state.kind === "login" && (
+          {state.kind === "login" && managed && <a href="/access">重新登录</a>}
+          {state.kind === "login" && !managed && (
             <Login
               submit={(credentials) =>
                 run("login", (signal) => authenticate({ area, signal, revoked }, credentials))

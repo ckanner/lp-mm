@@ -260,3 +260,39 @@ test("前台静止直到自然过期时清屏，无须操作下一条接口", as
   present("会话或授权已失效");
   expect(screen.queryByText("授权账户")).toBeNull();
 });
+
+test("测试部署使用本站登录入口，管理入口只对有权限的指定运营账户显示", async () => {
+  const meta = document.createElement("meta");
+  meta.name = "lpmm-test-access";
+  document.head.append(meta);
+  const api = vi.spyOn(globalThis, "fetch");
+  try {
+    api.mockResolvedValueOnce(response({}, 401));
+    const gate = render(<AccessGate area="platform" />);
+    expect(await screen.findByText("重新登录")).toHaveAttribute("href", "/access");
+    expect(screen.queryByLabelText("六位动态口令")).toBeNull();
+    gate.unmount();
+    for (const [area, principal, grants, admin] of [
+      ["platform", "buyer", [], false],
+      ["ops", "observer", [], false],
+      ["ops", "finance", [], false],
+      ["ops", "finance", ["USER_ADMIN"], true],
+    ] as const) {
+      api.mockResolvedValueOnce(
+        response(
+          session(area === "platform" ? "customer" : "operator", {
+            principal,
+            grants: [...grants],
+          }),
+        ),
+      );
+      const view = render(<AccessGate area={area} />);
+      await screen.findByText("退出");
+      expect(screen.queryByText("验证器设置")).toBeNull();
+      expect(Boolean(screen.queryByText("测试用户管理"))).toBe(admin);
+      view.unmount();
+    }
+  } finally {
+    meta.remove();
+  }
+});

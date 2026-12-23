@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if eq .Mode "users"}}测试用户管理{{else}}登录{{end}} · Octoport</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f8;color:#102b3e;font:16px/1.6 system-ui,sans-serif}
+header{background:#102b3e;color:white;display:flex;gap:18px;align-items:center;padding:18px 5vw;font-size:14px}
+header b{letter-spacing:2px;font-size:18px} header i{display:inline-block;width:13px;height:13px;background:#4cdbc3;transform:rotate(45deg);margin-right:12px}
+main{max-width:456px;margin:clamp(28px,9vh,100px) auto;padding:0 16px 36px}
+section{background:white;border:1px solid #d4dfe5;border-radius:14px;padding:clamp(20px,5vw,36px);box-shadow:0 8px 32px #16364d09}
+h1{font-size:26px;margin:8px 0 16px;line-height:1.35}p,small{color:#4a6271;font-size:14px}
+label{display:block;margin:16px 0;font-weight:600}
+input,select,button{font:inherit;border:1px solid #8096a8;border-radius:6px;padding:10px 12px;min-width:0;width:100%;background:white;color:inherit;margin-top:6px}
+button{background:#046659;color:white;border-color:#046659;cursor:pointer;font-weight:600}
+button:hover{background:#034c43}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #399bf2;outline-offset:3px}
+input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:#046659;margin:0 7px 2px 0}
+.check{font-size:14px;font-weight:400}a{color:#00665b;text-underline-offset:3px}img{display:block;width:min(100%,256px);margin:auto}
+[role=alert]{color:#982f20;background:#fff2ee;padding:10px;border-radius:6px}
+.admin{max-width:1060px;margin-top:28px}.admin section{margin:18px 0}.line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.line>*{width:auto;max-width:100%}.card{border-top:1px solid #dbe5ea;margin-top:18px;padding:16px 0 2px;overflow-wrap:anywhere}
+.card button{font-size:14px;padding:9px 12px}.card button.danger{color:#a13423;background:white;border-color:#cd958b}
+code{overflow-wrap:anywhere;font-size:17px}summary{cursor:pointer;color:#08665b;margin-top:12px}
+</style>
+</head>
+<body>
+<header><b><i></i>OCTOPORT</b><span>{{if .Ops}}运营后台{{else}}交易平台{{end}} · 模拟环境</span></header>
+<main {{if eq .Mode "users"}}class="admin"{{end}}>
+{{if eq .Mode "users"}}
+<a href="/app">← 返回运营中心</a>
+<section>
+<h1>测试用户管理</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<p>每人使用独立账号。所有测试客户共用演示机构的余额和订单，请勿录入真实客户资料。交易员具备交易和停发权限，运营只读账号使用运营后台登录。</p>
+<form method="post" action="/access/users" class="line">
+<input type="hidden" name="csrf" value="{{.Token}}">
+<input name="username" aria-label="新用户名" placeholder="新用户名" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,63}" required maxlength="64">
+<select name="role" aria-label="分配角色">
+<option value="platform-reader">只读客户</option><option value="customer">模拟客户</option>
+<option value="dealer">交易员</option><option value="ops-reader">运营只读</option>
+</select>
+<button name="action" value="CREATE">创建用户</button>
+</form>
+{{if .Pass}}<div class="card" role="status"><b>{{.Name}} 的临时密码</b><br><code>{{.Pass}}</code>
+<p>仅本次显示，24 小时内有效，首次登录需改密。请通过安全渠道单独交付。刷新不会再次显示此密码。</p><a href="/access/users">我已保存，隐藏密码</a></div>{{end}}
+</section>
+<section>
+<b>账号与访问权限</b>
+<p>停用和重置立即撤销会话。请先核实使用者身份。{{if not .PasswordOnly}}重置密码保留已绑定的验证器。重置 MFA 会同时更换密码并要求重新扫码。{{end}}</p>
+{{range .Users}}
+<div class="card"><b>{{.Name}}</b>　{{.Role}}　{{if .Enabled}}启用{{else}}已停用{{end}}{{if .Locked}} · 已锁定{{end}}　
+<small>{{if $.PasswordOnly}}密码登录{{else if eq .Mode "optional"}}验证器可选{{else if eq .Mode "required"}}待扫码{{else}}已绑定{{end}}{{if .Temporary}}{{if .Expired}} · 临时密码已过期{{else}} · 待改密{{end}}{{end}}</small>
+<details><summary>管理 {{.Name}}</summary>
+<form class="line" method="post" action="/access/users">
+<input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="username" value="{{.Name}}"><input type="hidden" name="version" value="{{.Revision}}">
+<button name="action" value="STATUS">{{if .Enabled}}停用{{else}}启用{{end}}</button>
+<button name="action" value="PASSWORD_RESET">重置密码并解锁</button>
+{{if not $.PasswordOnly}}<button class="danger" name="action" value="MFA_RESET">重置 MFA 和密码</button>{{end}}
+{{if or (eq .Role "customer") (eq .Role "platform-reader")}}
+<input type="hidden" name="role" value="{{if eq .Role "customer"}}platform-reader{{else}}customer{{end}}">
+<button name="action" value="ROLE">切换为{{if eq .Role "customer"}}只读客户{{else}}模拟客户{{end}}并重置密码</button>{{end}}
+</form></details></div>
+{{end}}
+</section>
+{{else}}
+<section>
+<small>{{if .Ops}}仅授权运营人员使用{{else}}测试站 · 仅限受邀用户{{end}}</small>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/access">
+{{if eq .Mode "login"}}
+<h1>{{if .Ops}}运营后台登录{{else}}交易平台登录{{end}}</h1>
+{{if .Ops}}<p>适用于运营管理员和运营只读账号。<a href="https://octo-test.example.test/app">前往交易平台</a></p>{{else}}<p>适用于客户、只读客户和交易员。<a href="https://octo-ops.example.test/app">前往运营后台</a></p>{{end}}
+<label>账号<input required name="username" maxlength="64" autocomplete="username" placeholder="输入测试账号"></label>
+<label>密码<input required name="password" type="password" maxlength="256" autocomplete="current-password" placeholder="输入密码"></label>
+{{if not .PasswordOnly}}<label class="check"><input type="checkbox" name="bind">绑定或更换 Google Authenticator</label>{{end}}
+<button type="submit">登录</button>
+{{else}}
+<input type="hidden" name="nonce" value="{{.Nonce}}">
+<p>{{.Name}}</p>
+{{if eq .Mode "verify"}}<h1>验证身份</h1><p>请输入当前验证器的六位动态口令。每个口令只能使用一次。</p>
+{{else}}<h1>{{if .Change}}设置新密码{{else}}绑定验证器{{end}}</h1>
+{{if .Change}}<p>请设置至少 12 个字符的新密码，不可沿用临时密码。</p>
+<label>新密码<input type="password" required name="newpassword" minlength="12" maxlength="256" autocomplete="new-password"></label>
+<label>确认新密码<input type="password" required name="repeat" minlength="12" maxlength="256" autocomplete="new-password"></label>{{end}}
+{{if .QR}}<p>在 Google Authenticator 点「＋」→「扫描二维码」，然后输入新生成的动态口令。请勿转发或截图。</p><img alt="本次绑定专用二维码" src="{{.QR}}">{{end}}
+{{end}}
+{{if or .QR (eq .Mode "verify")}}<label>六位动态口令<input name="otp" required pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>{{end}}
+<button type="submit">确认并继续</button>
+<p>请在 5 分钟内完成。<a href="/access">重新登录</a></p>
+{{end}}
+</form></section>
+{{end}}
+</main>
+</body></html>

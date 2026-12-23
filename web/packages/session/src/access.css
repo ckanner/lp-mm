@@ -144,3 +144,9 @@
     flex-basis: 100%;
   }
 }
+
+.access-header .access-link {
+  color: inherit;
+  text-underline-offset: 4px;
+  padding: 12px 6px;
+}

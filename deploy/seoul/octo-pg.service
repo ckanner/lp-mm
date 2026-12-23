@@ -1,0 +1,25 @@
+[Unit]
+Description=Octoport PostgreSQL 19.0
+Requires=docker.service
+After=docker.service
+Before=octoport-nomad.service
+RequiresMountsFor=/srv/lpmm
+ConditionPathIsMountPoint=/srv/lpmm
+[Service]
+Type=simple
+User=lpmm
+Group=lpmm
+WorkingDirectory=/srv/lpmm
+ExecStart=/usr/bin/postgres -D /srv/lpmm/data
+ExecStartPost=/bin/bash -c 'for n in {1..50}; do /usr/bin/pg_isready -h /srv/lpmm -p 59871 -U lpmm_test -d postgres >/dev/null && exit 0; sleep 1; done; exit 1'
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGINT
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/lpmm
+[Install]
+WantedBy=multi-user.target

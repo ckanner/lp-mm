@@ -1,0 +1,25 @@
+[Unit]
+Description=Octoport simulation metrics
+After=docker.service octo-pg.service
+Requires=docker.service octo-pg.service
+RequiresMountsFor=/srv/lpmm
+ConditionPathIsMountPoint=/srv/lpmm
+[Service]
+User=lpmm
+Group=lpmm
+WorkingDirectory=/opt/octo-monitor
+ExecStart=/usr/bin/python3 -B /opt/octo-monitor/exporter.py
+Restart=on-failure
+RestartSec=10
+MemoryMax=96M
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=/srv/lpmm/data /srv/lpmm/backup /srv/lpmm/keys.json /srv/lpmm/users.json /srv/lpmm/postgres.key
+IPAddressDeny=any
+IPAddressAllow=172.28.23.10
+UMask=0077
+[Install]
+WantedBy=multi-user.target
