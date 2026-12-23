@@ -6,6 +6,7 @@ formulas nor inspects credentials, real evidence or approval contents.
 import json
 import posixpath
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -135,7 +136,9 @@ def verify(path):
         check(all(f"IF(项目总览!{x}," in rows["N" + keys[key]] for x in parts), key + " 缺少验收条件")
     verify_progress(rows, keys, tasks, summary["C43"])
     verify_operations(book, tasks, keys)
+    verify_octoport(book, keys)
     print("通过　67 个主任务、21 个后台子项、16 例后台验收、两种批次及签收公式与计划一致。")
+    print("通过　Octoport 融合 28 个切片、22 组 OW 验收与融合任务拆解、MASTER §7.1 一致。")
 
 
 def verify_operations(book, tasks, parents):
@@ -195,6 +198,103 @@ def verify_operations(book, tasks, parents):
 
 def identity(name):
     return " ".join(name.split()).casefold() if isinstance(name, str) else ""
+
+
+def octoport_plan():
+    """scripts/octoport.mjs parses and validates docs/engineering/09 before exporting it."""
+    script = ROOT.parent / "scripts/octoport.mjs"
+    result = subprocess.run(["node", str(script), "--json"], capture_output=True, encoding="utf-8")
+    check(result.returncode == 0, "融合任务拆解校验失败\n" + result.stderr)
+    return json.loads(result.stdout)
+
+
+def octoport_progress():
+    source = (ROOT / "MASTER.md").read_text(encoding="utf-8")
+    parts = source.split("### 7.1 Octoport 融合切片进度")
+    check(len(parts) == 2, "MASTER 缺少唯一的 OC 进度表")
+    lines = [line for line in re.split(r"\n##+ ", parts[1])[0].splitlines() if line.startswith("|")]
+    table = [[cell.strip() for cell in line.split("|")[1:-1]] for line in lines]
+    header = ["编号", "里程碑", "本地开发", "独立评审", "合并", "首尔部署", "实施状态", "实施人", "证据索引", "说明"]
+    check(table and table[0] == header, "OC 进度表表头不一致")
+    rows = {}
+    for fields in table[2:]:
+        check(len(fields) == len(header) and all(fields) and fields[0] not in rows, "OC 进度记录不完整或重复")
+        rows[fields[0]] = dict(zip(header, fields))
+    return rows
+
+
+def verify_octoport(book, parents):
+    check("Octoport融合" in book, "执行表缺少 Octoport融合 工作表")
+    sheet, main = book["Octoport融合"], book["研发任务"]
+    plan, progress = octoport_plan(), octoport_progress()
+
+    def index(prefix, items):
+        found = [(value, ref[1:]) for ref, value in sheet.items()
+                 if re.fullmatch(r"B\d+", ref) and re.match(prefix + r"\d", str(value))]
+        rows = dict(found)
+        check(len(found) == len(rows) == len(items) and set(rows) == {item["id"] for item in items},
+              prefix + " 编号缺失、多余或重复")
+        return rows
+
+    check([sheet.get(c + "5") for c in "BCDEFGHIJKLM"] == ["编号", "里程碑", "任务名", "主责", "人日下限",
+          "人日上限", "前置", "状态", "实施人", "证据索引", "独立验收人", "验收日期"], "OC 工作表列错位")
+    check([sheet.get(c + "36") for c in "BCDIJLM"] ==
+          ["编号", "归属任务", "验收说明", "结论", "凭据", "复核人", "日期"], "OW 工作表列错位")
+    slices = index("OC", plan["tasks"])
+    check(set(progress) == set(slices), "MASTER OC 进度表编号缺失或多余")
+    choices = {
+        "本地开发": ("未开始", "开发中", "已完成"), "独立评审": ("未开始", "评审中", "已通过"),
+        "合并": ("未合并", "已合并"), "首尔部署": ("未部署", "已部署"),
+        "实施状态": ("待实施", "开发中", "待评审", "待验收", "已验收", "受阻"),
+    }
+    implementers = {}
+    for task in plan["tasks"]:
+        key = task["id"]
+        row, record = slices[key], progress[key]
+        check([sheet.get(c + row) for c in "CDE"] == [task["milestone"], task["name"], task["lead"]],
+              key + " 里程碑、名称或主责与融合任务拆解不一致")
+        check([sheet.get("F" + row), sheet.get("G" + row)] == task["days"], key + " 人日与融合任务拆解不一致")
+        check(sheet.get("H" + row) == task["prerequisiteText"], key + " 前置与融合任务拆解不一致")
+        check(record["里程碑"] == task["milestone"], key + " MASTER 里程碑不一致")
+        for column, allowed in choices.items():
+            check(record[column] in allowed, f"{key} 的{column}取值无效")
+        state = record["实施状态"]
+        owner, evidence = ("" if record[c] == "—" else record[c] for c in ("实施人", "证据索引"))
+        check([sheet.get(c + row) for c in "IJK"] == [state, owner, evidence],
+              key + " 状态、实施人或证据索引与 MASTER 不符")
+        implementers[key] = identity(owner)
+        if state == "待实施":
+            check(record["本地开发"] == record["独立评审"] == "未开始", key + " 已有进度却仍记待实施")
+        else:
+            check(identity(owner) and identity(evidence), key + " 缺实施人或证据索引")
+        if state in ("待评审", "待验收", "已验收"):
+            check(record["本地开发"] == "已完成", key + " 本地开发未完成")
+        if state in ("待验收", "已验收"):
+            check(record["独立评审"] == "已通过", key + " 尚未通过独立评审")
+            for parent in task["needs"]:
+                check(progress.get(parent, {}).get("实施状态") == "已验收", f"{key} 的前置 {parent} 未验收")
+            for parent in task["external"]:
+                # P, C and D conditions have no signed state readable here, so acceptance stays blocked.
+                check(parent in parents, f"{key} 的外部条件 {parent} 尚无可核验的签收登记")
+                check(main.get("I" + parents[parent]) == "已验收", f"{key} 的前置 {parent} 未验收")
+        if state == "已验收":
+            signer, date = sheet.get("L" + row), sheet.get("M" + row)
+            check(identity(signer) and identity(signer) != identity(owner) and isinstance(date, float) and date > 0,
+                  key + " 缺独立验收人与日期")
+
+    cases = index("OW", plan["acceptance"])
+    for item in plan["acceptance"]:
+        key = item["id"]
+        row = cases[key]
+        check([sheet.get("C" + row), sheet.get("D" + row)] == ["、".join(item["owners"]), item["description"]],
+              key + " 归属任务或验收说明与融合任务拆解不一致")
+        result = sheet.get("I" + row)
+        check(result in ("待验收", "通过", "受阻", "失败"), key + " 结论取值无效")
+        if result == "通过":
+            reviewer, date = identity(sheet.get("L" + row)), sheet.get("M" + row)
+            authors = {implementers[owner] for owner in item["owners"]}
+            check(identity(sheet.get("J" + row)) and reviewer and "" not in authors and reviewer not in authors
+                  and isinstance(date, float) and date > 0, key + " 缺凭据、独立复核人或日期")
 
 
 def verify_progress(rows, keys, tasks, batch):
