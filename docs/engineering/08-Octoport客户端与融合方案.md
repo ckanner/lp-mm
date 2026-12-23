@@ -174,6 +174,7 @@ flowchart TB
 
 - **统一数据命名**：零售钱包认证独立建表 `wallet_users`、`wallet_email_tokens`（分 `VERIFY_EMAIL` / `RESET_PASSWORD` / `CHANGE_EMAIL` / `VERIFY_BENEFICIARY` 用途、一次性消费与失效策略）、`wallet_login_credentials`、`wallet_fund_passwords`、`wallet_totp_factors`（记录 `last_step` 严格防同一 30s 窗口重复消费）、`wallet_sessions`（带 `identity_revision`、独立 Cookie 域与 CSRF 防护）、`wallet_security_cooldowns`、`wallet_security_events`（只追加不可篡改）。
 - **登录与错误口径**：对外统一返回「邮箱或密码错误」（防止邮箱枚举攻击，解决原 Octo 文档正文与原型图冲突），内部 `wallet_security_events` 精确记录失败原因、IP 与连续失败次数；触发阈值锁定并告警。
+- **两处 PRD 冲突的处理**：注册按 PRD 明确提示邮箱已被占用（`EMAIL_TAKEN`），并以限流约束批量探测；登录与忘记密码不采用 PRD 的分别报错和「校验邮箱是否已注册」，一律统一答复以防枚举（登录为「邮箱或密码错误」，忘记密码无论邮箱是否存在都返回同一 `MailAccepted`）。
 - **敏感操作与丢失恢复闭环**：
 
 | 客户操作 | 登录态 | 登录密码 | 资金密码 | TOTP 2FA | 邮箱确认 | 附加风控与冷静期 |
