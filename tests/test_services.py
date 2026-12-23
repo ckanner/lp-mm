@@ -26,6 +26,7 @@ class TestServices(unittest.TestCase):
             "db:migrate": "migrate", "db:seed": "seed", "db:start": "db", "db:onboard": "onboard",
             "api:platform": "platform", "api:ops": "ops", "worker": "worker",
             "web:platform": "web-platform", "web:ops": "web-ops", "dev": "dev", "dev:browser": "browser",
+            "api:wallet": "wallet", "web:wallet": "web-wallet",
         }.items():
             self.assertEqual(tasks[name]["run"], "python3 -B scripts/services.py " + action)
         self.assertEqual(tasks["dev:check"]["run"], "python3 -B scripts/check_services.py")
@@ -165,6 +166,60 @@ class TestServices(unittest.TestCase):
             database.assert_not_called()
             backend.assert_called_once_with(self.root)
             start.assert_called_with(self.root, ["worker"])
+
+    def test_wallet_starts_only_on_its_own(self):
+        self.assertTrue(set(svc.WALLET).isdisjoint(svc.ROLES))
+        ports = [port for site in svc.KNOWN.values() for port in site[:2]]
+        self.assertEqual(sorted(ports), [5173, 5174, 5175, 8080, 8081, 8082])
+        shifted = {port + 10000 for port in ports}
+        taken = {port for pair in checks.PORTS.values() for port in pair}
+        self.assertTrue(taken.union(ports, shifted).isdisjoint(checks.WALLET_PORTS))
+        with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for") as wait, \
+                patch("builtins.print"):
+            proc = launch.return_value
+            proc.stdout = None
+            with svc.service(self.root, "wallet"):
+                self.assertEqual(launch.call_args.args[0], svc.go_command(self.root, "wallet"))
+                wait.assert_called_once_with(self.root, [proc], 8082, "wallet.localhost:5175", "/wallet/healthz")
+            with svc.service(self.root, "web-wallet"):
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual(env["LPMM_SITE_API"], "https://127.0.0.1:8082")
+                self.assertNotIn("LPMM_ENABLE_OTC_DESK", env)
+        with patch.object(svc, "build_web") as build, patch.object(svc, "backend") as backend, \
+                patch.object(svc, "start") as start, patch.object(svc, "run", return_value=b"DNS:ops.localhost") as info:
+            for command in svc.WALLET:
+                with self.assertRaisesRegex(svc.LocalError, "dev:cert init"):
+                    svc.execute(self.root, command)
+            (self.root / "crt").touch()
+            for command in svc.WALLET:
+                with self.assertRaisesRegex(svc.LocalError, "早于钱包站点"):
+                    svc.execute(self.root, command)
+            build.assert_not_called()
+            start.assert_not_called()
+            info.return_value = b"DNS:ops.localhost, DNS:wallet.localhost"
+            svc.execute(self.root, "web-wallet")
+            build.assert_called_once_with("wallet")
+            svc.execute(self.root, "wallet")
+            backend.assert_called_once_with(self.root)
+
+    def test_every_launcher_names_both_switches(self):
+        self.assertEqual(svc.local.SWITCHES, {"LPMM_ENABLE_OTC_DESK": "true", "LPMM_ENABLE_INSTITUTION_CREDIT": "true"})
+        with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for"), patch("builtins.print"):
+            launch.return_value.stdout = None
+            with svc.service(self.root, "platform"):
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual({k: env[k] for k in svc.local.SWITCHES}, svc.local.SWITCHES)
+        starts = 0
+        for path in (ROOT / "scripts").glob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            for call in source.split('"--local-demo"], root,')[1:]:
+                starts += 1
+                self.assertRegex(call, r"^\s*(app\.)?api_environment\(root\)", path.name)
+        self.assertEqual(starts, 3)
+        for path in ("deploy/README.md", "deploy/docker/README.md", "deploy/seoul/nomad/lpmm.nomad.hcl", "deploy/staging/launch.py"):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            for name in svc.local.SWITCHES:
+                self.assertIn(name, text, path)
 
     def test_failed_upgrade_stops_bootstrap(self):
         with patch.object(svc, "build_web"), patch.object(svc, "backend"), patch.object(svc, "tls"), \

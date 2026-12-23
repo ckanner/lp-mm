@@ -72,7 +72,7 @@ def sites(root, mode):
     app.certificate(root)
     require(not app.STOP, "演练已中断")
     with app.database(root, tools), app.child([root / "lpmm", "--local-demo"], root,
-                                              app.environment(root), body=body) as service:
+                                              app.api_environment(root), body=body) as service:
         for api, host, path in ((8080, trial.PLATFORM, "/healthz"), (8081, trial.OPERATIONS, "/ops/healthz")):
             app.wait_for(root, [service], api, host, path)
         require(not app.STOP, "演练已中断")

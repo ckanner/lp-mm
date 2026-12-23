@@ -21,6 +21,7 @@ from services import sql_command
 
 # Separate from both a running developer installation and check_split below.
 PORTS = {"platform": (5573, 8580), "ops": (5574, 8581)}
+WALLET_PORTS = (5575, 8582)
 PLATFORM_PORT = PORTS["platform"][0]
 OPS_PORT = PORTS["ops"][0]
 PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
@@ -58,8 +59,8 @@ def ledger(root, auth, port):
     return sorted(tuple(str(item[k]) for k in fields) for item in result["items"])
 
 
-def refused(root, command):
-    outcome = subprocess.run(command, env=environment(root), cwd=root, timeout=10, stdin=subprocess.DEVNULL,
+def refused(root, command, extra=None):
+    outcome = subprocess.run(command, env={**environment(root), **(extra or {})}, cwd=root, timeout=10, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(outcome.returncode == 1, "应被拒绝的进程未失败关闭")
 
@@ -245,6 +246,58 @@ def deploy_copy(root, role, port):
     return node, [*svc.go_command(node, role), "--database-file", dsn]
 
 
+def answer(root, port, host, path, *, status, code=None, payload=None, headers=None):
+    got, _, body = request(root, port, host, path, payload, headers)
+    require(got == status and (code is None or json.loads(body).get("code") == code),
+            f"{host} {path} 返回 HTTP {got}，预期 {status} {code or ''}")
+
+
+def check_surfaces(root, order):
+    """The wallet stands alone, and both institution switches are off unless set."""
+    port, api = WALLET_PORTS
+    host = f"wallet.localhost:{port}"
+    oversized = {"value": "a" * (64 << 10)}
+    with svc.database(root), svc.service(root, "wallet", ports=WALLET_PORTS), \
+            svc.service(root, "web-wallet", ports=WALLET_PORTS):
+        for target in (port, api):
+            answer(root, target, host, "/wallet/v1/session", status=503, code="UNAVAILABLE")
+            answer(root, target, host, "/wallet/v1/session/login", status=503, code="UNAVAILABLE", payload={})
+            answer(root, target, host, "/wallet/v1/session/login", status=413, payload=oversized)
+            for path in ("/v1/session", "/ops/v1/session", "/ops/healthz", "/healthz", "/webhooks/v1/kyc"):
+                answer(root, target, host, path, status=404)
+        # Hertz stops reading at the largest declared body of any route.
+        answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (5 << 20)})
+        answer(root, port, host, "/wallet/healthz", status=404)
+    port, api = PORTS["platform"]
+    command = [*svc.go_command(root, "platform"), "--platform", f"127.0.0.1:{api}",
+               "--platform-origin", f"https://{PLATFORM_HOST}"]
+    desk, credit = local.SWITCHES
+    with svc.database(root):
+        for name in local.SWITCHES:
+            refused(root, command, {name: "yes"})
+        with local.child(command, root, environment(root)) as closed, check_service(root, "web-platform"):
+            local.wait_for(root, [closed], api, PLATFORM_HOST, "/healthz")
+            upgrade = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
+                       "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+            for target in (port, api):
+                answer(root, target, PLATFORM_HOST, "/v1/session", status=503, code="DESK_DISABLED")
+                answer(root, target, PLATFORM_HOST, "/v1/session/login", status=503, code="DESK_DISABLED", payload={})
+            answer(root, api, PLATFORM_HOST, "/v1/stream", status=503, code="DESK_DISABLED", headers=upgrade)
+            answer(root, api, PLATFORM_HOST, "/wallet/v1/session", status=404)
+            # The operations site never depends on the institution switches.
+            with check_service(root, "ops"), check_service(root, "web-ops"):
+                sign_in(root, "ops-reader", OPS_PORT)
+        with svc.service(root, "worker"), check_service(root, "web-platform"), \
+                local.child(command, root, {**environment(root), desk: "true", credit: "false"}) as limited:
+            local.wait_for(root, [limited], api, PLATFORM_HOST, "/healthz")
+            customer = sign_in(root, "customer", port)
+            answer(root, port, PLATFORM_HOST, "/v1/quotes", status=422, code="LIMIT_EXCEEDED", headers=customer,
+                   payload={"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
+            require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
+                    "关闭机构信用后原单查证失败")
+    print("三面隔离、非法开关拒启、机构端关闭与机构信用关闭通过", flush=True)
+
+
 def check_split(root, order, after):
     port = tcp_cluster(root)
     with svc.database(root), ExitStack() as stack:
@@ -261,7 +314,7 @@ def check_split(root, order, after):
             host = f"{role}.localhost:{site_port}"
             args += [f"--{role}", f"127.0.0.1:{api}", f"--{role}-origin", f"https://{host}",
                      f"--{role}-proxy", "127.0.0.1"]
-            api_process = stack.enter_context(local.child(args, node, environment(node)))
+            api_process = stack.enter_context(local.child(args, node, local.api_environment(node)))
             local.wait_for(root, [worker, api_process], api, host, health)
             route = "/v1/session" if role == "platform" else "/ops/v1/session"
             require(request(root, api, host, route)[0] == 403, "缺失代理归属信息仍允许访问")
@@ -293,6 +346,7 @@ def main():
         svc.backend(root)
         svc.build_web()
         order, after = check_local(root)
+        check_surfaces(root, order)
         check_split(root, order, after)
         check_browser(root, base)
 

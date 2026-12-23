@@ -15,6 +15,8 @@ RUN = Path("/run/lpmm")
 DATA = Path("/srv/lpmm")
 PORT = {"platform": 8080, "ops": 8081}
 TLS = {"ca", "crt", "key"}
+# Off by default in the binary. This environment hosts the institution desk.
+SWITCHES = {"LPMM_ENABLE_OTC_DESK": "true", "LPMM_ENABLE_INSTITUTION_CREDIT": "true"}
 CLIENT = {"ca", "client.crt", "client.key", "keys.json"}
 
 
@@ -49,6 +51,7 @@ def prepare(manifest, secret, digest):
         return files, args, {}
 
     require(re.fullmatch("[a-f0-9]{64}", digest) and db != address)
+    env = {}
     if role != "worker":
         name, kind = role.split("-")
         require(name in PORT and kind in ("api", "web"))
@@ -65,13 +68,15 @@ def prepare(manifest, secret, digest):
         require(address == api)
         files = decode(secret, CLIENT | TLS)
         flags = [name, f"--{name}", site["api"], f"--{name}-proxy", web, f"--{name}-origin", origin]
+        if name == "platform":
+            env = dict(SWITCHES)
     else:
         require(site is None)
         files = decode(secret, CLIENT)
         flags = ["worker"]
     files["db"] = (f"postgresql://lpmm_app@{db}:59871/postgres?sslmode=verify-full&sslrootcert={RUN}/ca"
                    f"&sslcert={RUN}/client.crt&sslkey={RUN}/client.key").encode()
-    return files, [str(APP / "lpmm"), "--runtime", str(RUN), "--database-file", str(RUN / "db"), "--action", *flags], {}
+    return files, [str(APP / "lpmm"), "--runtime", str(RUN), "--database-file", str(RUN / "db"), "--action", *flags], env
 
 
 def decode(secret, allowed):

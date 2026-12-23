@@ -67,6 +67,14 @@ run = "python3 -B scripts/services.py web-platform"
 description = "单独构建并运行运营网页"
 run = "python3 -B scripts/services.py web-ops"
 
+[tasks."api:wallet"]
+description = "单独运行钱包 API（8082），业务接口尚未开放"
+run = "python3 -B scripts/services.py wallet"
+
+[tasks."web:wallet"]
+description = "单独构建并运行钱包网页（5175）"
+run = "python3 -B scripts/services.py web-wallet"
+
 [tasks."dev:browser"]
 description = "使用系统默认浏览器打开本机站点"
 run = "python3 -B scripts/services.py browser"
