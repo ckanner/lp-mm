@@ -132,7 +132,7 @@ func (d *double[R]) drop(kind ports.TransferKind) {
 }
 
 func unpaid(id string, wanted ports.Money) observation {
-	return observation{PayoutID: id, Outcome: ports.FailedUnpaid, Target: ports.Fingerprint("x"), Requested: wanted, Failed: wanted.Value, At: clock()}
+	return observation{PayoutID: id, Outcome: ports.FailedUnpaid, Requested: wanted, Failed: wanted.Value, At: clock()}
 }
 
 type rail struct {
@@ -180,6 +180,41 @@ func payTwice(r *rail) {
 		}
 		return o, err
 	}
+}
+
+// accept overwrites a changed part with the one that was sent first, so that the
+// change goes unnoticed.
+func accept(restore func(in, first *fiatrail.WirePayoutRequest)) func(*rail) {
+	return func(r *rail) {
+		first := payout()
+		r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
+			if in.Valid() {
+				restore(&in, &first)
+			}
+			return r.Simulator.InitiateWirePayout(ctx, in)
+		}
+	}
+}
+
+func (r *rail) onEvent(change func(*fiatrail.WebhookEvent)) {
+	r.verify = func(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
+		e, err := r.Simulator.VerifyWebhook(p)
+		if err == nil {
+			change(&e)
+		}
+		return e, err
+	}
+}
+
+func payout() fiatrail.WirePayoutRequest {
+	return fiatrail.WirePayoutRequest{PayoutID: "P1", Rail: "USD_SWIFT", Amount: must(ports.ParseMoney("USD", "998")), HolderName: ports.NewSecret("Ada"),
+		BankName: "B", AccountNumber: ports.NewSecret("1"), SwiftCode: "ZZZZUS00", ChargeBearer: "OUR"}
+}
+
+func domestic() fiatrail.WirePayoutRequest {
+	in := payout()
+	in.Rail, in.SwiftCode, in.ChargeBearer, in.RoutingNumber = "USD_ABA", "", "", "999999992"
+	return in
 }
 
 // Each defect is one an adapter could plausibly ship with. The rule is the one
@@ -321,13 +356,33 @@ func TestRailDefects(t *testing.T) {
 				return r.Simulator.InitiateWirePayout(ctx, in)
 			}
 		}},
-		"other account accepted": {"another receiver conflicts", func(r *rail) {
-			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
-				if in.AccountNumber == ports.NewSecret("10") {
-					in.AccountNumber = ports.NewSecret("1")
+		"other account accepted":           {"another account conflicts", accept(func(in, first *fiatrail.WirePayoutRequest) { in.AccountNumber = first.AccountNumber })},
+		"other holder accepted":            {"another holder conflicts", accept(func(in, first *fiatrail.WirePayoutRequest) { in.HolderName = first.HolderName })},
+		"other bank accepted":              {"another bank conflicts", accept(func(in, first *fiatrail.WirePayoutRequest) { in.BankName = first.BankName })},
+		"sound domestic wire":              {"", func(*rail) {}},
+		"domestic routing number accepted": {"another routing number conflicts", accept(func(in, _ *fiatrail.WirePayoutRequest) { in.RoutingNumber = domestic().RoutingNumber })},
+		"other SWIFT accepted":             {"another SWIFT code conflicts", accept(func(in, first *fiatrail.WirePayoutRequest) { in.SwiftCode = first.SwiftCode })},
+		"webhook read as failure": {"a webhook reports what the query reports", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) {
+				if e.Kind == ports.EventPayout {
+					e.Payout.Outcome, e.Payout.Settled, e.Payout.Failed = ports.FailedUnpaid, amount.Decimal{}, e.Payout.Requested.Value
 				}
-				return r.Simulator.InitiateWirePayout(ctx, in)
-			}
+			})
+		}},
+		"webhook names another receiver": {"a webhook reports what the query reports", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Payout.Target = ports.NewSecret("other") })
+		}},
+		"webhook without a receiver": {"", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Payout.Target = ports.Secret{} })
+		}},
+		"account event read as rejection": {"a webhook reports the account a query reports", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Account.State = fiatrail.AccountRejected })
+		}},
+		"movement misread": {"a movement is announced as it is listed", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Transfer.Amount = dec("1") })
+		}},
+		"movements not announced": {"a movement is announced", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Kind = ports.EventPayout })
 		}},
 		"other content overwrites": {"other content conflicts", func(r *rail) {
 			r.open = func(ctx context.Context, in fiatrail.AccountRequest) (fiatrail.VirtualAccount, error) {
@@ -418,6 +473,10 @@ func TestRailDefects(t *testing.T) {
 			s := must(simva.New(simva.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2, Opening: dec("9000")}))
 			r := &rail{s, double[fiatrail.WirePayoutRequest]{s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.OpenVirtualAccount, s.FindAccount, s.VerifyWebhook}
 			c.spoil(r)
+			sent, other := payout(), "YYYYUS00"
+			if strings.Contains(name, "domestic") {
+				sent, other = domestic(), "999999993"
+			}
 			expect(t, porttest.Rail{
 				Webhooks: deliveries(s), Provider: r, Fail: lose(s.FailNext), Approve: s.Approve,
 				Script: script(s, "USD", func(ref string) error {
@@ -425,8 +484,7 @@ func TestRailDefects(t *testing.T) {
 					return err
 				}),
 				Account: fiatrail.AccountRequest{RequestID: "R1", CustomerRef: "W1", ApplicantType: "BUSINESS", HolderName: ports.NewSecret("Ada"), Currency: "USD", KYCRef: "K1"},
-				Payout: fiatrail.WirePayoutRequest{PayoutID: "P1", Rail: "USD_SWIFT", Amount: must(ports.ParseMoney("USD", "998")), HolderName: ports.NewSecret("Ada"),
-					BankName: "B", AccountNumber: ports.NewSecret("1"), SwiftCode: "ZZZZUS00", ChargeBearer: "OUR"},
+				Payout:  sent, OtherBank: other,
 			}.Run, c.rule)
 		})
 	}
@@ -477,7 +535,7 @@ func TestCustodyDefects(t *testing.T) {
 				return a, err
 			}
 		}},
-		"other address accepted": {"another receiver conflicts", func(v *vault) {
+		"other address accepted": {"another address conflicts", func(v *vault) {
 			v.initiate = func(ctx context.Context, in custody.CryptoPayoutRequest) (observation, error) {
 				if in.Address == another {
 					in.Address = receiver
@@ -523,6 +581,16 @@ func TestCustodyDefects(t *testing.T) {
 type reviewer struct {
 	*simkyc.Simulator
 	hasty error
+	// severe reads every decision event as a rejection.
+	severe bool
+}
+
+func (r reviewer) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error) {
+	e, err := r.Simulator.VerifyWebhook(p)
+	if r.severe && err == nil {
+		e.Decision.State = kyc.Rejected
+	}
+	return e, err
 }
 
 func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, error) {
@@ -534,10 +602,14 @@ func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, er
 }
 
 func TestKYCDefects(t *testing.T) {
-	for hasty, rule := range map[error]string{nil: "", ports.ErrNotFound: "an empty query is unknown", context.Canceled: "a canceled query is unknown", ports.ErrTimeout: "a lost query is unknown"} {
+	for spoil, rule := range map[reviewer]string{
+		{}: "", {hasty: ports.ErrNotFound}: "an empty query is unknown", {hasty: context.Canceled}: "a canceled query is unknown", {hasty: ports.ErrTimeout}: "a lost query is unknown",
+		{severe: true}: "a webhook reports the decision a query reports",
+	} {
 		s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}}))
+		spoil.Simulator = s
 		expect(t, porttest.KYC{
-			Webhooks: deliveries(s), Provider: reviewer{s, hasty}, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
+			Webhooks: deliveries(s), Provider: spoil, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
 			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")}},
 		}.Run, rule)
 	}

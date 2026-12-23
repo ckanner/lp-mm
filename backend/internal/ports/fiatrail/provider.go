@@ -107,8 +107,9 @@ func (r WirePayoutRequest) Valid() bool {
 }
 
 // Target identifies the receiving account in every observation of this payout.
-func (r WirePayoutRequest) Target() ports.Digest {
-	return ports.Fingerprint(r.Rail, r.HolderName.Reveal(), r.BankName, r.AccountNumber.Reveal(), r.RoutingNumber, r.SwiftCode)
+// Names are compared without letter case and extra blanks.
+func (r WirePayoutRequest) Target() ports.Secret {
+	return ports.Canonical(r.Rail, ports.PlainName(r.HolderName.Reveal()), ports.PlainName(r.BankName), r.AccountNumber.Reveal(), r.RoutingNumber, r.SwiftCode)
 }
 
 // WebhookEvent fills the one field that Kind names. TRANSFER covers deposits

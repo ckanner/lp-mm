@@ -3,6 +3,7 @@ package inbox_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simkyc"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simva"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox/inboxmem"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/ckanner/lp-mm/backend/internal/ports/custody"
@@ -37,19 +39,19 @@ func must[T any](v T, err error) T {
 func dec(text string) amount.Decimal { return must(amount.Parse(text, amount.MaxScale)) }
 
 type desk struct {
-	*inbox.Memory
-	service *inbox.Service[*inbox.MemoryTx]
+	*inboxmem.Store
+	service *inbox.Service[memTx]
 }
 
 func newDesk() desk {
-	m := inbox.NewMemory()
-	return desk{m, inbox.New(m, book)}
+	m := inboxmem.New()
+	return desk{m, service(m, book)}
 }
 
-func book(_ context.Context, tx *inbox.MemoryTx, c inbox.Change) (string, error) {
-	name, _, _ := strings.Cut(c.After().Subject, ":")
-	tx.Post(fmt.Sprintf("%s %s %s %s", c.Disposition, name, c.After().Outcome, c.Detail["amount"]+c.Detail["settled"]))
-	return c.After().Source.Reference, nil
+func book(_ context.Context, tx memTx, c inbox.Change) (string, error) {
+	name, _, _ := strings.Cut(c.After.Subject, ":")
+	tx.Post(fmt.Sprintf("%s %s %s %s", c.Disposition, name, c.After.Outcome, c.Detail["amount"]+c.Detail["settled"]))
+	return c.Source.Reference, nil
 }
 
 // intake is what the webhook handler will do: verify the raw bytes, then hand
@@ -225,14 +227,14 @@ func TestEmptyObservationSaysNothing(t *testing.T) {
 		inbox.Decision("sim", kyc.Decision{}), inbox.Account("sim", fiatrail.VirtualAccount{}), inbox.Payout("sim", ports.UnknownPayout("P1")),
 		inbox.Screening("sim", ports.Transfer{}), inbox.Transfer("sim", ports.Transfer{}),
 	} {
-		if e.Fact.Stage != inbox.None || inbox.Merge(inbox.Fact{}, e.Fact) != inbox.Stale {
+		if got := must(sealer("k1").Merge(inbox.Fact{}, e)); e.Fact.Stage != inbox.None || got.Disposition != inbox.Stale || !got.After.Equal(inbox.Fact{}) {
 			t.Error("an empty observation became a fact", e.Fact)
 		}
 	}
 }
 
 func observed(outcome ports.Outcome, requested, settled, failed, ref string) ports.PayoutObservation {
-	return ports.PayoutObservation{PayoutID: "P1", Outcome: outcome, Network: "TRC20", Target: ports.Fingerprint("receiver"), Requested: ports.Money{Asset: "USDT", Value: dec(requested)},
+	return ports.PayoutObservation{PayoutID: "P1", Outcome: outcome, Network: "TRC20", Target: ports.NewSecret("receiver"), Requested: ports.Money{Asset: "USDT", Value: dec(requested)},
 		Settled: dec(settled), Failed: dec(failed), Cost: ports.Money{Asset: "TRX", Value: dec("1")}, ExternalRef: ref, At: clock()}
 }
 
@@ -277,9 +279,9 @@ func TestChangedContentIsDivergent(t *testing.T) {
 		// The remaining parts of the content.
 		"deducted":        {moved(none), moved(func(x *ports.Transfer) { x.Deducted = dec("1") })},
 		"payer":           {moved(none), moved(func(x *ports.Transfer) { x.Counterparty = ports.NewSecret("other") })},
-		"returned payout": {moved(none), moved(func(x *ports.Transfer) { x.PayoutID = "P2" })},
+		"returned payout": {moved(func(x *ports.Transfer) { x.PayoutID = "P1" }), moved(func(x *ports.Transfer) { x.PayoutID = "P2" })},
 		"unbooked amount": {moved(func(x *ports.Transfer) { x.Status = ports.Confirming }), moved(func(x *ports.Transfer) { x.Amount = dec("1000") })},
-		"receiver":        {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Target = ports.Fingerprint("other") })},
+		"receiver":        {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Target = ports.NewSecret("other") })},
 		"payout asset":    {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Requested.Asset = "USD" })},
 		"account number":  {inbox.Account("sim", account), inbox.Account("sim", number)},
 		"account holder":  {inbox.Account("sim", account), inbox.Account("sim", holder)},
@@ -293,38 +295,27 @@ func TestChangedContentIsDivergent(t *testing.T) {
 			if reverse {
 				slices.Reverse(pair[:])
 			}
-			m := inbox.NewMemory()
-			var changes []inbox.Change
-			for i, e := range pair {
-				err := m.Within(t.Context(), func(ctx context.Context, tx *inbox.MemoryTx) error {
-					_, err := inbox.Apply(ctx, tx, inbox.Source{Channel: inbox.Query, Reference: fmt.Sprint(i)}, e, func(_ context.Context, _ *inbox.MemoryTx, c inbox.Change) (string, error) {
-						changes = append(changes, c)
-						return "", nil
-					})
-					return err
-				})
-				if err != nil {
-					t.Fatal(name, err)
-				}
-			}
-			if pair[0].Fact.Subject != pair[1].Fact.Subject || len(changes) != 2 || changes[1].Disposition != inbox.Divergent {
-				t.Error("silent contradiction", name, reverse, len(changes))
+			r := record(t)
+			r.apply(pair[0])
+			first := r.known(pair[0].Fact.Subject)
+			if out := r.apply(pair[1]); pair[0].Fact.Subject != pair[1].Fact.Subject || out.Disposition != inbox.Divergent || len(r.changes) != 2 {
+				t.Error("silent contradiction", name, reverse, out.Disposition)
 				continue
 			}
-			first, second := changes[0], changes[1]
-			if first.Disposition != inbox.Applied || second.Before != first.After() || second.After().Content != pair[1].Fact.Content || second.After().Proof != pair[1].Fact.Proof || second.After().Source.Reference != "1" {
-				t.Error("the handler needs both facts", name, reverse)
+			change := r.changes[1]
+			if !change.Before.Equal(first) || change.After.Equal(first) || len(change.Differs) != 1 || change.Content == nil {
+				t.Error("the handler needs both facts and the difference", name, reverse, change.Differs)
 			}
-			if got := known(t, m, pair[0].Fact.Subject); got != first.After() {
+			if !r.known(pair[0].Fact.Subject).Equal(first) {
 				t.Error("the contradiction replaced the known fact", name, reverse)
 			}
 		}
 	}
 }
 
-func known(t *testing.T, m *inbox.Memory, subject string) (out inbox.Fact) {
+func known(t *testing.T, m *inboxmem.Store, subject string) (out inbox.Fact) {
 	t.Helper()
-	if err := m.Within(t.Context(), func(ctx context.Context, tx *inbox.MemoryTx) (err error) {
+	if err := m.Within(t.Context(), func(ctx context.Context, tx memTx) (err error) {
 		out, err = tx.Fact(ctx, subject)
 		return err
 	}); err != nil {
@@ -333,64 +324,135 @@ func known(t *testing.T, m *inbox.Memory, subject string) (out inbox.Fact) {
 	return out
 }
 
-// 600 arrives first and 1000 is the new total. Booking differences gives 1000 in
-// every order. Booking totals would give 1600.
-func TestHandlerBooksTheDifference(t *testing.T) {
-	reports := []ports.PayoutObservation{observed(ports.Accepted, "1000", "0", "0", ""), observed(ports.Partial, "1000", "600", "0", "tx1"), observed(ports.Succeeded, "1000", "1000", "0", "tx2")}
-	reports[2].Cost.Value = dec("1.5")
-	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}, {1, 1, 2, 2}} {
-		m := inbox.NewMemory()
-		var total, gas amount.Decimal
-		for _, i := range order {
-			err := m.Within(t.Context(), func(ctx context.Context, tx *inbox.MemoryTx) error {
-				_, err := inbox.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, inbox.Payout("sim", reports[i]), func(_ context.Context, _ *inbox.MemoryTx, c inbox.Change) (string, error) {
-					total = must(total.Add(must(c.After().Progress.Sub(c.Before.Progress))))
-					gas = must(gas.Add(must(c.After().Cost.Value.Sub(c.Before.Cost.Value))))
-					return "", nil
-				})
-				return err
-			})
-			if err != nil {
-				t.Fatal(err)
+// Fields that one report leaves out are filled in by the other. Banks also
+// change letter case and blanks in names. Neither is a contradiction.
+func TestMissingIsNotDifferent(t *testing.T) {
+	full := observed(ports.Succeeded, "1000", "1000", "0", "txA")
+	account := fiatrail.VirtualAccount{VendorRef: "V1", CustomerRef: "W1", Currency: "USD", State: fiatrail.AccountOpen, HolderName: ports.NewSecret("Ada Lovelace"), BankName: "First Bank",
+		AccountNumber: ports.NewSecret("1"), RoutingNumber: "999999992", Reference: "ref", At: clock()}
+	pending, renamed := account, account
+	pending.State, pending.HolderName, pending.BankName, pending.AccountNumber, pending.RoutingNumber, pending.Reference = fiatrail.AccountPending, ports.Secret{}, "", ports.Secret{}, "", ""
+	renamed.HolderName, renamed.BankName = ports.NewSecret(" ADA  lovelace"), "FIRST BANK"
+	wire := func(payer string) inbox.Evidence {
+		return moved(func(x *ports.Transfer) {
+			x.ID.Asset, x.ID.Network, x.Contract, x.Counterparty = "USD", "USD_ABA", "", ports.NewSecret(payer)
+		})
+	}
+	chain := func(from string) inbox.Evidence {
+		return moved(func(x *ports.Transfer) { x.ID.Network, x.Counterparty = "ERC20", ports.NewSecret(from) })
+	}
+	for name, c := range map[string]struct {
+		poor, rich inbox.Evidence
+		want       inbox.Disposition
+	}{
+		"returned payout":    {moved(func(*ports.Transfer) {}), moved(func(x *ports.Transfer) { x.PayoutID = "P1" }), inbox.Completed},
+		"payer":              {wire(""), wire("Ada"), inbox.Completed},
+		"destination":        {moved(func(x *ports.Transfer) { x.Destination = "" }), moved(func(*ports.Transfer) {}), inbox.Completed},
+		"transaction number": {paid(full, func(o *ports.PayoutObservation) { o.ExternalRef = "" }), paid(full, func(*ports.PayoutObservation) {}), inbox.Completed},
+		"bank details":       {inbox.Account("sim", pending), inbox.Account("sim", account), inbox.Applied},
+		"payer spelling":     {wire("Ada Lovelace"), wire("ADA  LOVELACE "), inbox.Unchanged},
+		"account spelling":   {inbox.Account("sim", account), inbox.Account("sim", renamed), inbox.Unchanged},
+		"address checksum":   {chain("0xAbC"), chain("0xabc"), inbox.Unchanged},
+	} {
+		r := record(t)
+		r.apply(c.poor)
+		if out := r.apply(c.rich); out.Disposition != c.want {
+			t.Error("poor first", name, out.Disposition, r.changes[len(r.changes)-1].Differs)
+		}
+		// The poorer report comes again. It neither removes anything nor alarms.
+		told, before := len(r.changes), r.known(c.rich.Fact.Subject)
+		if out := r.apply(c.poor); out.Disposition == inbox.Divergent || len(r.changes) != told || !r.known(c.rich.Fact.Subject).Equal(before) {
+			t.Error("poor again", name, out.Disposition)
+		}
+		for part, value := range c.rich.Content {
+			if _, kept := before.Content[part]; !kept && value != (ports.Secret{}) {
+				t.Error("not filled in", name, part)
 			}
 		}
-		if total != dec("1000") || gas != dec("1.5") {
-			t.Error("wrong total", order, total, gas)
-		}
+	}
+	// An empty value is as good as none.
+	blank := wire("")
+	blank.Content["payout_id"] = ports.Secret{}
+	if got := must(sealer("k1").Merge(inbox.Fact{}, blank)); len(got.After.Content) != len(blank.Content)-1 {
+		t.Fatal(got.After.Content)
+	}
+	// Once filled in, the value is as firm as any other.
+	r := record(t)
+	r.apply(wire(""))
+	r.apply(wire("Ada"))
+	if out := r.apply(wire("Bob")); out.Disposition != inbox.Divergent || !slices.Equal(r.changes[len(r.changes)-1].Differs, []string{"counterparty"}) {
+		t.Fatal(out)
+	}
+	// Outside ERC20 letter case belongs to the address.
+	upper := moved(func(x *ports.Transfer) { x.Counterparty = ports.NewSecret("FROM") })
+	r.apply(moved(func(*ports.Transfer) {}))
+	if out := r.apply(upper); out.Disposition != inbox.Divergent {
+		t.Fatal(out)
 	}
 }
 
-// Only the network fee was corrected. The payout itself stays as it is.
-func TestCostAdjustment(t *testing.T) {
-	m := inbox.NewMemory()
-	var seen []inbox.Change
-	report := func(cost string, at time.Duration) inbox.Result {
-		t.Helper()
-		o := observed(ports.Succeeded, "1000", "1000", "0", "tx1")
-		o.Cost.Value, o.At = dec(cost), clock().Add(at)
-		var out inbox.Result
-		if err := m.Within(t.Context(), func(ctx context.Context, tx *inbox.MemoryTx) (err error) {
-			out, err = inbox.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, inbox.Payout("sim", o), func(_ context.Context, _ *inbox.MemoryTx, c inbox.Change) (string, error) {
-				seen = append(seen, c)
-				return "J", nil
-			})
-			return err
-		}); err != nil {
-			t.Fatal(err)
+// A webhook without the receiver is booked and marked. Only a report that names
+// the registered receiver removes the mark.
+func TestUnverifiedReceiver(t *testing.T) {
+	full := observed(ports.Succeeded, "1000", "1000", "0", "txA")
+	named := paid(full, func(*ports.PayoutObservation) {})
+	silent := paid(full, func(o *ports.PayoutObservation) { o.Target = ports.Secret{} })
+	other := paid(full, func(o *ports.PayoutObservation) { o.Target = ports.NewSecret("other") })
+	intent := inbox.Intent("sim", "P1", full.Network, full.Requested, full.Target, clock())
+	registered := func() *recorder {
+		r := record(t)
+		if out, err := r.try(inbox.Request, intent); err != nil || out != (inbox.Result{Disposition: inbox.Applied, Reference: "J"}) {
+			t.Fatal(out, err)
 		}
-		return out
+		return r
 	}
-	report("1", 0)
-	if r := report("1.25", time.Second); r != (inbox.Result{Disposition: inbox.CostAdjusted, Reference: "J"}) || len(seen) != 2 {
-		t.Fatal(r)
+	const subject = "payout:sim:P1"
+
+	r := registered()
+	if out := r.apply(silent); out.Disposition != inbox.Applied || !out.Unverified || !r.changes[1].After.Unverified || r.known(subject).Progress != dec("1000") {
+		t.Fatal("not booked, or booked as checked", out)
 	}
-	last := seen[1]
-	if last.Before.Cost.Value != dec("1") || last.After().Cost != (ports.Money{Asset: "TRX", Value: dec("1.25")}) || last.Before.Progress != last.After().Progress {
-		t.Fatal(last.Before.Cost, last.After().Cost)
+	if out := r.apply(silent); out.Disposition != inbox.Unchanged || !out.Unverified {
+		t.Fatal("repetition is no check", out)
 	}
-	// The first report arrives again. It must not take the correction back.
-	if r := report("1", 0); r.Disposition != inbox.Stale || len(seen) != 2 || known(t, m, "payout:sim:P1").Cost.Value != dec("1.25") {
-		t.Fatal(r)
+	if out := r.apply(named); out.Disposition != inbox.Completed || out.Unverified || r.known(subject).Unverified || !r.changes[2].Before.Unverified || r.changes[2].After.Progress != dec("1000") {
+		t.Fatal("the query did not check", out)
+	}
+	if out := r.apply(silent); out.Disposition != inbox.Unchanged || out.Unverified || len(r.changes) != 3 {
+		t.Fatal("a silent report undid the check", out)
+	}
+
+	r = registered()
+	r.apply(silent)
+	if out := r.apply(other); out.Disposition != inbox.Divergent || !out.Unverified || r.changes[2].Differs[0] != "target" || !r.known(subject).Unverified {
+		t.Fatal("another receiver passed", out)
+	}
+	r = registered()
+	if out := r.apply(named); out.Disposition != inbox.Applied || out.Unverified {
+		t.Fatal(out)
+	}
+	// The next state needs a check of its own.
+	r = registered()
+	r.apply(paid(observed(ports.Accepted, "1000", "0", "0", ""), func(*ports.PayoutObservation) {}))
+	if out := r.apply(silent); out.Disposition != inbox.Applied || !out.Unverified {
+		t.Fatal(out)
+	}
+	// Nothing was registered, so what the provider names proves nothing.
+	r = record(t)
+	r.apply(silent)
+	if out := r.apply(named); out.Disposition != inbox.Completed || !out.Unverified {
+		t.Fatal("checked against nothing", out)
+	}
+	if out := r.apply(intent); out.Disposition != inbox.Completed || !out.Unverified || !r.known(subject).Registered || r.known(subject).Outcome != "SUCCEEDED" {
+		t.Fatal(out)
+	}
+	if out := r.apply(named); out.Disposition != inbox.Completed || out.Unverified {
+		t.Fatal(out)
+	}
+	// The first report already contradicts what the platform asked for.
+	r = registered()
+	if out := r.apply(paid(full, func(o *ports.PayoutObservation) { o.Requested.Value, o.Settled = dec("900"), dec("900") })); out.Disposition != inbox.Divergent || r.known(subject).Stage != inbox.Planned {
+		t.Fatal(out)
 	}
 }
 
@@ -399,10 +461,10 @@ func TestCostAdjustment(t *testing.T) {
 func TestThreeWaysToOneFact(t *testing.T) {
 	s := newVault()
 	d := newDesk()
-	merge := func(channel inbox.Channel, o ports.PayoutObservation) (out inbox.Result) {
+	merge := func(channel inbox.Channel, e inbox.Evidence) (out inbox.Result) {
 		t.Helper()
-		if err := d.Within(t.Context(), func(ctx context.Context, tx *inbox.MemoryTx) (err error) {
-			out, err = inbox.Apply(ctx, tx, inbox.Source{Channel: channel}, inbox.Payout(simcobo.Provider, o), book)
+		if err := d.Within(t.Context(), func(ctx context.Context, tx memTx) (err error) {
+			out, err = d.service.Apply(ctx, tx, inbox.Source{Channel: channel}, e)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -410,20 +472,23 @@ func TestThreeWaysToOneFact(t *testing.T) {
 		return out
 	}
 	in := custody.CryptoPayoutRequest{PayoutID: "P1", Network: "TRC20", Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Amount: ports.Money{Asset: "USDT", Value: dec("1000")}}
-	if r := merge(inbox.Response, must(s.InitiateCryptoPayout(t.Context(), in))); r.Disposition != inbox.Applied {
+	if r := merge(inbox.Request, inbox.Intent(simcobo.Provider, in.PayoutID, in.Network, in.Amount, in.Target(), clock())); r.Disposition != inbox.Applied {
+		t.Fatal(r)
+	}
+	if r := merge(inbox.Response, inbox.Payout(simcobo.Provider, must(s.InitiateCryptoPayout(t.Context(), in)))); r.Disposition != inbox.Applied || r.Unverified {
 		t.Fatal(r)
 	}
 	if err := s.Settle("P1", dec("0.5")); err != nil {
 		t.Fatal(err)
 	}
-	if r := merge(inbox.Query, must(s.QueryPayout(t.Context(), "P1"))); r.Disposition != inbox.Applied {
+	if r := merge(inbox.Query, inbox.Payout(simcobo.Provider, must(s.QueryPayout(t.Context(), "P1")))); r.Disposition != inbox.Applied || r.Unverified {
 		t.Fatal(r)
 	}
 	if got := intake(t, d, s.Drain(), s.VerifyWebhook, inbox.FromCustody); got != nil {
 		t.Fatal(got)
 	}
-	equal(t, d.Effects(), "APPLIED payout ACCEPTED 0", "APPLIED payout SUCCEEDED 1000")
-	if f := known(t, d.Memory, "payout:simcobo:P1"); f.Source != (inbox.Source{Channel: inbox.Query}) || f.Progress != dec("1000") {
+	equal(t, d.Effects(), "APPLIED payout REQUESTED ", "APPLIED payout ACCEPTED 0", "APPLIED payout SUCCEEDED 1000")
+	if f := known(t, d.Store, "payout:simcobo:P1"); f.Source != (inbox.Source{Channel: inbox.Query}) || f.Progress != dec("1000") {
 		t.Fatal(f)
 	}
 }
@@ -476,15 +541,36 @@ func TestUnreadableEvent(t *testing.T) {
 		t.Fatal(got)
 	}
 	equal(t, d.Effects(), "UNREADABLE unreadable  ")
-	// The readable original has the same number and other bytes.
-	if got := intake(t, d, s.Resend(), s.VerifyWebhook, inbox.FromRail); len(got) != 1 || !errors.Is(got[0], inbox.ErrConflict) {
-		t.Fatal(got)
+	// The provider sends the complete body under the same number. It is booked,
+	// and the damaged bytes stay on file.
+	resent := s.Resend()
+	original := must(inbox.FromRail(resent[0], must(s.VerifyWebhook(resent[0])), nil))
+	if original.Key.EventID != e.Detail["event_id"] || original.Key == e.Key {
+		t.Fatal(original.Key, e.Detail["event_id"])
+	}
+	for _, want := range []bool{false, true} {
+		if r, err := d.service.Accept(t.Context(), original); err != nil || r.Replay != want || r.Result.Disposition != inbox.Applied || !bytes.Equal(r.Event.Raw, resent[0].RawBody) {
+			t.Fatal(r.Result, err)
+		}
+	}
+	equal(t, d.Effects(), "UNREADABLE unreadable  ", "APPLIED transfer BOOKED 250")
+	if r, err := d.service.Accept(t.Context(), e); err != nil || !r.Replay || !bytes.Equal(r.Event.Raw, list[0].RawBody) {
+		t.Fatal("the damaged evidence is gone", err)
+	}
+	// Other damage under the same number is evidence of its own.
+	cut := bytes.Clone(list[0].RawBody)
+	cut[len(cut)-1]++
+	again := seen.Delivery
+	again.Digest = sha256.Sum256(cut)
+	second := must(inbox.FromRail(ports.SignedPayload{RawBody: cut}, fiatrail.WebhookEvent{Delivery: again}, ports.ErrMalformed))
+	if r, err := d.service.Accept(t.Context(), second); err != nil || r.Replay || r.Result.Disposition != inbox.Unreadable {
+		t.Fatal(r.Result, err)
 	}
 	// If the review cannot be written, the event stays pending.
-	m := inbox.NewMemory()
+	m := inboxmem.New()
 	down := errors.New("database down")
-	service := inbox.New(m, func(context.Context, *inbox.MemoryTx, inbox.Change) (string, error) { return "", down })
-	if r, err := service.Accept(t.Context(), e); !errors.Is(err, down) || r.State != inbox.Received {
+	stuck := service(m, func(context.Context, memTx, inbox.Change) (string, error) { return "", down })
+	if r, err := stuck.Accept(t.Context(), e); !errors.Is(err, down) || r.State != inbox.Received {
 		t.Fatal(r.State, err)
 	}
 	if keys := must(m.Pending(t.Context(), 1)); len(keys) != 1 {

@@ -61,7 +61,7 @@ func (r CryptoPayoutRequest) Valid() bool {
 }
 
 // Target identifies the receiving address in every observation of this payout.
-func (r CryptoPayoutRequest) Target() ports.Digest { return ports.Fingerprint(r.Network, r.Address) }
+func (r CryptoPayoutRequest) Target() ports.Secret { return ports.Canonical(r.Network, r.Address) }
 
 // WebhookEvent fills Payout for PAYOUT, and Transfer for TRANSFER and
 // SCREENING. A screening result may arrive before the transfer itself.

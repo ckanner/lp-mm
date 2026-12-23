@@ -76,6 +76,7 @@ func TestWireTarget(t *testing.T) {
 	good := WirePayoutRequest{PayoutID: "P1", Rail: "USD_ABA", HolderName: ports.NewSecret("Ada"), BankName: "B", AccountNumber: ports.NewSecret("1"), RoutingNumber: "2", Reference: "a"}
 	same := good
 	same.PayoutID, same.Reference, same.ChargeBearer = "P2", "b", "SHA"
+	same.HolderName, same.BankName = ports.NewSecret(" ADA "), "b" // As a bank might return them.
 	if same.Target() != good.Target() {
 		t.Fatal("only the receiver identifies the target")
 	}

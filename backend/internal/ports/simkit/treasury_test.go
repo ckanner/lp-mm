@@ -18,7 +18,7 @@ func pool(t *testing.T, x *Treasury, p Pool) ports.Balance {
 }
 
 func usdt(t *testing.T, id, value string) Intent {
-	return Intent{PayoutID: id, Network: "ERC20", Counterparty: ports.NewSecret("0x1"), Target: ports.Fingerprint("0x1"), Pool: token, Cost: gas, Amount: dec(t, value), Content: id}
+	return Intent{PayoutID: id, Network: "ERC20", Counterparty: ports.NewSecret("0x1"), Target: ports.NewSecret("0x1"), Pool: token, Cost: gas, Amount: dec(t, value), Content: id}
 }
 
 func TestTreasuryConfiguration(t *testing.T) {
@@ -192,7 +192,7 @@ func TestBrokenScripts(t *testing.T) {
 // 998 was paid and completed. The bank returns 980 and keeps 18.
 func TestBankReturn(t *testing.T) {
 	x := newTreasury(t)
-	in := Intent{PayoutID: "P1", Network: "USD_ABA", Counterparty: ports.NewSecret("Ada"), Target: ports.Fingerprint("Ada"), Pool: cash, Cost: cash, Amount: dec(t, "998")}
+	in := Intent{PayoutID: "P1", Network: "USD_ABA", Counterparty: ports.NewSecret("Ada"), Target: ports.NewSecret("Ada"), Pool: cash, Cost: cash, Amount: dec(t, "998")}
 	if _, err := x.Initiate(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}

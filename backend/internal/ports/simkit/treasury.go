@@ -32,7 +32,7 @@ type Opening struct {
 type Intent struct {
 	PayoutID, Network string
 	Counterparty      ports.Secret
-	Target            ports.Digest
+	Target            ports.Secret
 	Pool, Cost        Pool
 	Amount            amount.Decimal
 	Content           any  // The comparable port request.

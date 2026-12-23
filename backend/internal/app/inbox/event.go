@@ -3,6 +3,8 @@ package inbox
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/ckanner/lp-mm/backend/internal/ports/custody"
@@ -31,6 +33,18 @@ func stage(known, final bool) Stage {
 	return None
 }
 
+// content takes names and values in turn. An empty value was not reported, and
+// Merge treats it as missing, not as different.
+func content(pairs ...string) map[string]ports.Secret {
+	out := make(map[string]ports.Secret)
+	for i := 0; i < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			out[pairs[i]] = ports.NewSecret(pairs[i+1])
+		}
+	}
+	return out
+}
+
 // Decision binds a review to one application version. A late reply about an
 // older version has another subject and cannot touch the newer one.
 func Decision(provider string, d kyc.Decision) Evidence {
@@ -39,33 +53,56 @@ func Decision(provider string, d kyc.Decision) Evidence {
 		id = fmt.Sprintf("%s:%d", d.ApplicationID, d.Version)
 	}
 	return Evidence{
-		Fact: Fact{Subject: subject("kyc", provider, id), Stage: stage(d.State != kyc.Unknown, d.State.Final()), Outcome: string(d.State),
-			Content: ports.Fingerprint(d.VendorRef), At: d.At},
-		Detail: map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": d.Reason},
+		Fact:    Fact{Subject: subject("kyc", provider, id), Stage: stage(d.State != kyc.Unknown, d.State.Final()), Outcome: string(d.State), At: d.At},
+		Content: content("vendor_ref", d.VendorRef),
+		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": d.Reason},
 	}
 }
 
-// Account treats the customer and the holder as fixed, and the bank details as
-// fixed once the account is open.
+// Account treats the customer, the holder and every bank detail as fixed. The
+// details are missing until the account is open.
 func Account(provider string, a fiatrail.VirtualAccount) Evidence {
-	f := Fact{Subject: subject("account", provider, a.VendorRef), Stage: stage(a.State != fiatrail.AccountUnknown, a.State.Final()), Outcome: string(a.State),
-		Content: ports.Fingerprint(a.CustomerRef, a.Currency, a.HolderName.Reveal()), At: a.At}
-	if f.Stage == Final {
-		f.Proof = ports.Fingerprint(a.BankName, a.AccountNumber.Reveal(), a.RoutingNumber, a.SwiftCode, a.Reference)
+	return Evidence{
+		Fact: Fact{Subject: subject("account", provider, a.VendorRef), Stage: stage(a.State != fiatrail.AccountUnknown, a.State.Final()), Outcome: string(a.State), At: a.At},
+		Content: content("customer_ref", a.CustomerRef, "currency", a.Currency, "holder", ports.PlainName(a.HolderName.Reveal()), "bank", ports.PlainName(a.BankName),
+			"account_number", a.AccountNumber.Reveal(), "routing_number", a.RoutingNumber, "swift_code", a.SwiftCode, "reference", a.Reference),
+		Detail: map[string]string{"vendor_ref": a.VendorRef, "customer_ref": a.CustomerRef, "currency": a.Currency, "reason": a.Reason},
 	}
-	return Evidence{Fact: f, Detail: map[string]string{"vendor_ref": a.VendorRef, "customer_ref": a.CustomerRef, "currency": a.Currency, "reason": a.Reason}}
 }
 
-func Payout(provider string, o ports.PayoutObservation) Evidence {
-	f := Fact{Subject: subject("payout", provider, o.PayoutID), Stage: stage(o.Outcome != ports.Unknown, o.Final()), Outcome: string(o.Outcome),
-		Content:  ports.Fingerprint(o.Requested.Asset, o.Network, o.Requested.Value.String(), o.Target.String()),
-		Progress: o.Settled, Cost: o.Cost, At: o.At}
-	if f.Stage == Final {
-		f.Proof = ports.Fingerprint(o.ExternalRef)
+// Intent registers what the platform is about to request. Apply it with the
+// REQUEST channel in the transaction that creates the payout, before anything is
+// sent. Every later report is then compared with the platform's own receiver
+// and amount instead of with whatever the provider said first.
+func Intent(provider, payoutID, network string, requested ports.Money, target ports.Secret, at time.Time) Evidence {
+	return Evidence{
+		Fact:    Fact{Subject: subject("payout", provider, payoutID), Stage: Planned, Outcome: "REQUESTED", Registered: true, At: at},
+		Content: terms(network, requested, target),
+		Detail:  map[string]string{"payout_id": payoutID, "network": network, "asset": requested.Asset, "requested": requested.Value.String()},
 	}
-	return Evidence{Fact: f, Detail: map[string]string{"payout_id": o.PayoutID, "outcome": string(o.Outcome), "network": o.Network, "asset": o.Requested.Asset,
-		"requested": o.Requested.Value.String(), "settled": o.Settled.String(), "failed": o.Failed.String(),
-		"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": o.Reason}}
+}
+
+func terms(network string, requested ports.Money, target ports.Secret) map[string]ports.Secret {
+	return content("asset", requested.Asset, "network", network, "requested", requested.Value.String(), "target", target.Reveal())
+}
+
+// Payout reports a receiver, or none, and by itself verifies nothing. Merge does
+// that by comparing it with the registered one. The transaction number counts once the payout is final, because each part of a
+// partial payout has its own.
+func Payout(provider string, o ports.PayoutObservation) Evidence {
+	known := o.Outcome != ports.Unknown
+	e := Evidence{
+		Fact: Fact{Subject: subject("payout", provider, o.PayoutID), Stage: stage(known, o.Final()), Outcome: string(o.Outcome),
+			Progress: o.Settled, Cost: o.Cost, Unverified: known, At: o.At},
+		Content: terms(o.Network, o.Requested, o.Target),
+		Detail: map[string]string{"payout_id": o.PayoutID, "outcome": string(o.Outcome), "network": o.Network, "asset": o.Requested.Asset,
+			"requested": o.Requested.Value.String(), "settled": o.Settled.String(), "failed": o.Failed.String(),
+			"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": o.Reason},
+	}
+	if e.Fact.Stage == Final && o.ExternalRef != "" {
+		e.Content["external_ref"] = ports.NewSecret(o.ExternalRef)
+	}
+	return e
 }
 
 // Transfer describes one external movement. A bank return is a transfer with its
@@ -80,10 +117,17 @@ func Screening(provider string, t ports.Transfer) Evidence {
 }
 
 func movement(kind, provider string, t ports.Transfer, at Stage, outcome string) Evidence {
+	from, to, token := t.Counterparty.Reveal(), t.Destination, t.Contract
+	switch {
+	case t.ID.Asset == "USD":
+		from = ports.PlainName(from) // A name. Chain addresses keep their case.
+	case t.ID.Network == "ERC20": // Here letter case is only a checksum.
+		from, to, token = strings.ToLower(from), strings.ToLower(to), strings.ToLower(token)
+	}
 	return Evidence{
-		Fact: Fact{Subject: subject(kind, provider, t.ID.Key()), Stage: at, Outcome: outcome, At: t.At,
-			Content: ports.Fingerprint(string(t.Kind), t.ID.Asset, t.ID.Network, t.Amount.String(), t.Deducted.String(), t.Contract,
-				t.Counterparty.Reveal(), t.Destination, t.PayoutID)},
+		Fact: Fact{Subject: subject(kind, provider, t.ID.Key()), Stage: at, Outcome: outcome, At: t.At},
+		Content: content("kind", string(t.Kind), "asset", t.ID.Asset, "network", t.ID.Network, "amount", t.Amount.String(), "deducted", t.Deducted.String(),
+			"contract", token, "counterparty", from, "destination", to, "payout_id", t.PayoutID),
 		Counterparty: t.Counterparty,
 		Detail: map[string]string{"env": t.ID.Env, "provider_account": t.ID.ProviderAccount, "asset": t.ID.Asset, "network": t.ID.Network,
 			"external_tx_id": t.ID.ExternalTxID, "line_index": fmt.Sprint(t.ID.LineIndex), "kind": string(t.Kind), "status": string(t.Status),
@@ -101,8 +145,11 @@ func received(p ports.SignedPayload, d ports.Delivery, kind ports.EventKind, fai
 	}
 	e := Event{Key: Key{d.Provider, d.EventID}, Digest: d.Digest, Kind: kind, OccurredAt: d.OccurredAt, Raw: p.RawBody}
 	if failure != nil {
+		// The provider may send the complete body under the same number later, so
+		// this one gets a number of its own. The same bytes keep the same number.
 		e.Kind = ports.EventUnreadable
-		e.Evidence = Evidence{Fact: Fact{Subject: subject("unreadable", d.Provider, d.EventID), At: d.OccurredAt}, Detail: map[string]string{"error": failure.Error()}}
+		e.Key.EventID = "unreadable:" + d.EventID + ":" + d.Digest.String()
+		e.Evidence = Evidence{Fact: Fact{Subject: subject("unreadable", d.Provider, d.EventID+":"+d.Digest.String()), At: d.OccurredAt}, Detail: map[string]string{"event_id": d.EventID, "error": failure.Error()}}
 		return e, nil
 	}
 	e.Evidence = read()

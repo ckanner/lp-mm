@@ -176,11 +176,11 @@ func TestSignedButMalformed(t *testing.T) {
 	if err := (Frame{data: []byte(`[]`)}).Into(&struct{}{}); !errors.Is(err, ports.ErrMalformed) {
 		t.Fatal(err)
 	}
-	payout := `{"payout_id":"P1","outcome":"ACCEPTED","network":"ERC20","target":"abababababababababababababababababababababababababababababababab","asset":"USDT","requested":"1000","settled":"0","failed":"0","at":"2026-12-23T01:00:00Z"`
-	if o, err := (Frame{data: []byte(payout + "}")}).Payout(); err != nil || o.Outcome != ports.Accepted {
+	payout := `{"payout_id":"P1","outcome":"ACCEPTED","network":"ERC20","target":"receiver","asset":"USDT","requested":"1000","settled":"0","failed":"0","at":"2026-12-23T01:00:00Z"`
+	if o, err := (Frame{data: []byte(payout + "}")}).Payout(); err != nil || o.Outcome != ports.Accepted || o.Target.Reveal() != "receiver" {
 		t.Fatal(o, err)
 	}
-	for _, tail := range []string{``, `,"outcome":""}`, `,"outcome":"SETTLED"}`, `,"target":""}`, `,"target":"abab"}`, `,"target":"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}`, `,"requested":1000}`, `,"requested":"1e3"}`, `,"settled":"-1"}`, `,"failed":"0.0000001"}`,
+	for _, tail := range []string{``, `,"outcome":""}`, `,"outcome":"SETTLED"}`, `,"requested":1000}`, `,"requested":"1e3"}`, `,"settled":"-1"}`, `,"failed":"0.0000001"}`,
 		`,"outcome":"FAILED_UNPAID"}`, `,"cost_asset":"ETH","cost":"x"}`} {
 		if o, err := (Frame{data: []byte(payout + tail)}).Payout(); !errors.Is(err, ports.ErrMalformed) || o != (ports.PayoutObservation{}) {
 			t.Error(tail, err)

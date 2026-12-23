@@ -2,7 +2,6 @@ package simkit
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"time"
@@ -170,7 +169,7 @@ type payoutFrame struct {
 	PayoutID  string        `json:"payout_id"`
 	Outcome   ports.Outcome `json:"outcome"`
 	Network   string        `json:"network"`
-	Target    string        `json:"target"`
+	Target    string        `json:"target,omitempty"`
 	Asset     string        `json:"asset"`
 	Requested string        `json:"requested"`
 	Settled   string        `json:"settled"`
@@ -183,7 +182,7 @@ type payoutFrame struct {
 }
 
 func framePayout(o ports.PayoutObservation) payoutFrame {
-	f := payoutFrame{PayoutID: o.PayoutID, Outcome: o.Outcome, Network: o.Network, Target: o.Target.String(), Asset: o.Requested.Asset,
+	f := payoutFrame{PayoutID: o.PayoutID, Outcome: o.Outcome, Network: o.Network, Target: o.Target.Reveal(), Asset: o.Requested.Asset,
 		Requested: o.Requested.Value.String(), Settled: o.Settled.String(), Failed: o.Failed.String(),
 		Reference: o.ExternalRef, Reason: o.Reason, At: o.At}
 	if o.Cost.Asset != "" {
@@ -226,18 +225,14 @@ func (f Frame) Payout() (ports.PayoutObservation, error) {
 	var w payoutFrame
 	var n numbers
 	err := f.Into(&w)
-	target, unread := hex.DecodeString(w.Target)
-	if len(target) != sha256.Size {
-		target = make([]byte, sha256.Size) // Valid refuses it below.
-	}
-	o := ports.PayoutObservation{PayoutID: w.PayoutID, Outcome: w.Outcome, Network: w.Network, Target: ports.Digest(target),
+	o := ports.PayoutObservation{PayoutID: w.PayoutID, Outcome: w.Outcome, Network: w.Network, Target: ports.NewSecret(w.Target),
 		Requested: ports.Money{Asset: w.Asset, Value: n.read(w.Asset, w.Requested)},
 		Settled:   n.read(w.Asset, w.Settled), Failed: n.read(w.Asset, w.Failed),
 		ExternalRef: w.Reference, Reason: w.Reason, At: w.At}
 	if w.CostAsset != "" {
 		o.Cost = ports.Money{Asset: w.CostAsset, Value: n.read(w.CostAsset, w.Cost)}
 	}
-	if err != nil || unread != nil || n.bad || o.Outcome == ports.Unknown || !o.Valid() {
+	if err != nil || n.bad || o.Outcome == ports.Unknown || !o.Valid() {
 		return ports.PayoutObservation{}, ports.ErrMalformed
 	}
 	return o, nil

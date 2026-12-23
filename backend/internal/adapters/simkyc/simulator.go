@@ -26,7 +26,7 @@ type Config struct {
 }
 
 type review struct {
-	digest   ports.Digest
+	content  ports.Secret
 	receipt  kyc.VendorReceipt
 	decision kyc.Decision
 }
@@ -60,11 +60,11 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 	if !in.Valid() {
 		return kyc.VendorReceipt{}, ports.ErrInvalid
 	}
-	digest := in.Fingerprint()
+	content := in.Canonical()
 	var out kyc.VendorReceipt
 	err := s.Call(ctx, OpSubmit, func() error {
 		if old := s.requests[in.RequestID]; old != nil {
-			if old.digest != digest {
+			if old.content != content {
 				return ports.ErrConflict
 			}
 			out = old.receipt
@@ -75,7 +75,7 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 			return ports.ErrConflict
 		}
 		s.versions[v] = true
-		r := &review{digest: digest, receipt: kyc.VendorReceipt{RequestID: in.RequestID, VendorRef: s.NextID("kyc"), At: s.Now()}}
+		r := &review{content: content, receipt: kyc.VendorReceipt{RequestID: in.RequestID, VendorRef: s.NextID("kyc"), At: s.Now()}}
 		r.decision = kyc.Decision{VendorRef: r.receipt.VendorRef, ApplicationID: in.ApplicationID, Version: in.Version, State: kyc.Pending, At: r.receipt.At}
 		s.requests[in.RequestID], s.reviews[r.receipt.VendorRef] = r, r
 		s.Emit(ports.EventDecision, r.decision)

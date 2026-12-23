@@ -20,8 +20,9 @@ var (
 const MaxWebhookBody = 64 << 10
 
 // SignedPayload is extracted by the HTTP adapter before anything is parsed.
-// RawBody holds the exact bytes received.
+// RawBody holds the exact bytes received, which may contain personal data.
 type SignedPayload struct {
+	Redacted
 	Provider   string
 	KeyVersion string
 	Timestamp  int64
@@ -108,8 +109,7 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 	v := &Verifier{cfg: cfg, keys: make(map[string]WebhookKey)}
 	v.cfg.Headers = slices.Clone(cfg.Headers)
 	for _, k := range cfg.Keys {
-		text := k.Secret.Reveal()
-		if _, used := v.keys[k.Version]; used || k.Version == "" || len(text) < sha256.Size || strings.Trim(text, "\x00") == "" ||
+		if _, used := v.keys[k.Version]; used || k.Version == "" || !k.Secret.UsableKey() ||
 			!k.NotAfter.IsZero() && !k.NotAfter.After(k.NotBefore) {
 			return nil, ErrInvalid
 		}

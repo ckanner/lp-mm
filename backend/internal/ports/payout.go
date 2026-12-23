@@ -25,13 +25,17 @@ type PayoutObservation struct {
 	PayoutID string
 	Outcome  Outcome
 	Network  string
-	// Target is the fingerprint of the receiver, equal to Target() of the request.
-	Target Digest
+	// Target is the receiver in the form of Target() of the request. A webhook may
+	// leave it empty, which means unchecked and never checked: query the
+	// payout_id. The answer to a request or a query always has it.
+	Target Secret
 	// Requested is the amount for the receiver, without any fee.
 	Requested Money
 	Settled   amount.Decimal
 	Failed    amount.Decimal
-	// Cost is charged to the platform by the channel, possibly in another asset.
+	// Cost is the total the channel has charged the platform so far, possibly in
+	// another asset. The zero Money was not reported. A free payout has an asset
+	// and the value zero.
 	Cost        Money
 	ExternalRef string
 	Reason      string
@@ -61,7 +65,7 @@ func (o PayoutObservation) Valid() bool {
 	}
 	settled, failed := Money{o.Requested.Asset, o.Settled}, Money{o.Requested.Asset, o.Failed}
 	rest, err := o.open()
-	if err != nil || o.PayoutID == "" || o.Target == (Digest{}) || o.At.IsZero() || !o.Requested.Valid() || o.Requested.Value.Sign() == 0 ||
+	if err != nil || o.PayoutID == "" || o.At.IsZero() || !o.Requested.Valid() || o.Requested.Value.Sign() == 0 ||
 		!settled.Valid() || !failed.Valid() || o.Cost != (Money{}) && !o.Cost.Valid() {
 		return false
 	}

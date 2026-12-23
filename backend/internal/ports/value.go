@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"unique"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -67,22 +68,31 @@ func (s Secret) Reveal() string {
 	return s.text.Value()
 }
 
-// Digest identifies content by equality. It is plain SHA-256: a digest of
-// guessable data such as a bank account can be tried out, so store and log it
-// with the same care as the data.
+// UsableKey reports whether the text can serve as an HMAC-SHA256 key.
+func (s Secret) UsableKey() bool {
+	text := s.Reveal()
+	return len(text) >= sha256.Size && strings.Trim(text, "\x00") != ""
+}
+
+// Canonical joins the parts for comparison. They are length-prefixed, so moving
+// a character from one part to its neighbour gives another text. The result is
+// as sensitive as its parts and stays hidden like them.
+func Canonical(parts ...string) Secret {
+	var out strings.Builder
+	for _, part := range parts {
+		_, _ = fmt.Fprintf(&out, "%d:%s", len(part), part)
+	}
+	return NewSecret(out.String())
+}
+
+// PlainName folds what banks change on the way: letter case and blanks.
+func PlainName(name string) string { return strings.ToUpper(strings.Join(strings.Fields(name), " ")) }
+
+// Digest is the plain SHA-256 of a raw webhook body. Never apply it to single
+// values: a digest of a bank account can be tried out. Facts use keyed seals.
 type Digest [sha256.Size]byte
 
 func (d Digest) String() string { return hex.EncodeToString(d[:]) }
-
-// Fingerprint covers the parts in order. They are length-prefixed, so moving a
-// character from one part to its neighbour gives another digest.
-func Fingerprint(parts ...string) Digest {
-	h := sha256.New()
-	for _, part := range parts {
-		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
-	}
-	return Digest(h.Sum(nil))
-}
 
 // Money is an unsigned amount in one asset. An asset never converts into
 // another, so a gas cost keeps its own currency.

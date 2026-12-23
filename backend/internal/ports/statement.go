@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"time"
@@ -22,7 +23,7 @@ func (id TransferID) Valid() bool {
 
 // Key is a fixed-length form.
 func (id TransferID) Key() string {
-	return Fingerprint(id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID, fmt.Sprint(id.LineIndex)).String()
+	return Digest(sha256.Sum256([]byte(Canonical(id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID, fmt.Sprint(id.LineIndex)).Reveal()))).String()
 }
 
 type TransferKind string

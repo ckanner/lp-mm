@@ -80,14 +80,38 @@ func TestSecretsStayHidden(t *testing.T) {
 	}
 }
 
-func TestFingerprint(t *testing.T) {
-	seen := map[Digest]bool{}
-	for _, parts := range [][]string{nil, {""}, {"", ""}, {"ab", "c"}, {"a", "bc"}, {"abc"}, {"1:a"}, {"a", "1:b"}, {"a1:b"}} {
-		d := Fingerprint(parts...)
-		if seen[d] || d != Fingerprint(parts...) || len(d.String()) != 64 {
+func TestCanonicalText(t *testing.T) {
+	seen := map[Secret]bool{}
+	for _, parts := range [][]string{{""}, {"", ""}, {"ab", "c"}, {"a", "bc"}, {"abc"}, {"1:a"}, {"a", "1:b"}, {"a1:b"}} {
+		text := Canonical(parts...)
+		if seen[text] || text != Canonical(parts...) {
 			t.Error("ambiguous parts", parts)
 		}
-		seen[d] = true
+		seen[text] = true
+	}
+	for in, want := range map[string]string{"Ada Lovelace": "ADA LOVELACE", " ada\t LOVELACE\n": "ADA LOVELACE", "AdaLovelace": "ADALOVELACE", " ": ""} {
+		if got := PlainName(in); got != want {
+			t.Errorf("%q became %q", in, got)
+		}
+	}
+}
+
+// Webhook bytes contain names and account numbers, and the signature could be
+// sent again.
+func TestPayloadStaysHidden(t *testing.T) {
+	p := SignedPayload{Provider: "canary", Signature: "canary", Headers: map[string]string{"x-id": "canary"}, RawBody: []byte("canary")}
+	var out bytes.Buffer
+	for _, value := range []any{p, &p, []SignedPayload{p}, struct{ P SignedPayload }{p}} {
+		slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "value", value)
+		slog.New(slog.NewTextHandler(&out, nil)).Info("x", "value", value)
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fmt.Fprintf(&out, "%s %v %+v %#v %s %x", raw, value, value, value, value, value)
+	}
+	if text := out.String(); strings.Contains(text, "canary") || strings.Contains(text, "99 97 110") || strings.Contains(text, "63616e") || strings.Contains(text, "Y2FuYXJ5") {
+		t.Fatal(text)
 	}
 }
 
@@ -148,15 +172,20 @@ func TestPayoutObservationAmounts(t *testing.T) {
 		{Partial, "1000", "600", "-1", false, false},
 		{Succeeded, huge, huge, "0", true, true},
 	} {
-		o := PayoutObservation{PayoutID: "P1", Outcome: c.outcome, Target: Fingerprint("x"), Requested: Money{"USDT", dec(t, c.requested)},
+		o := PayoutObservation{PayoutID: "P1", Outcome: c.outcome, Target: NewSecret("canary-receiver"), Requested: Money{"USDT", dec(t, c.requested)},
 			Settled: dec(t, c.settled), Failed: dec(t, c.failed), At: time.Unix(1, 0)}
 		if o.Valid() != c.valid || o.Final() != c.final {
 			t.Error("wrong classification", c, o.Valid(), o.Final())
 		}
 	}
-	good := PayoutObservation{PayoutID: "P1", Outcome: Accepted, Target: Fingerprint("x"), Requested: Money{"USDT", dec(t, "1")}, Cost: Money{"ETH", dec(t, "0.0004")}, At: time.Unix(1, 0)}
-	if !good.Valid() {
-		t.Fatal("gas in another asset")
+	good := PayoutObservation{PayoutID: "P1", Outcome: Accepted, Target: NewSecret("canary-receiver"), Requested: Money{"USDT", dec(t, "1")}, Cost: Money{"ETH", dec(t, "0.0004")}, At: time.Unix(1, 0)}
+	unnamed, free := good, good
+	unnamed.Target, free.Cost.Value = Secret{}, amount.Decimal{}
+	if !good.Valid() || !unnamed.Valid() || !free.Valid() || free.Cost == (Money{}) {
+		t.Fatal("gas in another asset, a webhook without a receiver, and a cost of zero that is not a missing one")
+	}
+	if out := fmt.Sprintf("%v %+v %#v", good, good, good); strings.Contains(out, "canary") {
+		t.Fatal(out)
 	}
 	beyond := dec(t, "1")
 	for range 6 {
@@ -167,8 +196,7 @@ func TestPayoutObservationAmounts(t *testing.T) {
 	tiny, _ = tiny.Mul(tiny)
 	for name, change := range map[string]func(*PayoutObservation){
 		"number": func(o *PayoutObservation) { o.PayoutID = "" }, "time": func(o *PayoutObservation) { o.At = time.Time{} },
-		"receiver": func(o *PayoutObservation) { o.Target = Digest{} },
-		"cost":     func(o *PayoutObservation) { o.Cost.Value = dec(t, "-1") }, "cost asset": func(o *PayoutObservation) { o.Cost.Asset = "" },
+		"cost": func(o *PayoutObservation) { o.Cost.Value = dec(t, "-1") }, "cost asset": func(o *PayoutObservation) { o.Cost.Asset = "" },
 		"overflow":              func(o *PayoutObservation) { o.Requested.Value, o.Settled = beyond, tiny },
 		"unknown with a result": func(o *PayoutObservation) { o.Outcome = Unknown },
 	} {

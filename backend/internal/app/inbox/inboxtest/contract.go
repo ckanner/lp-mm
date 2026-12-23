@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,20 +47,15 @@ func sample(id string) inbox.Event {
 	return inbox.Event{
 		Key: inbox.Key{Provider: "sim", EventID: id}, Digest: sha256.Sum256(raw), Raw: raw, Kind: ports.EventPayout, OccurredAt: at,
 		Evidence: inbox.Evidence{Detail: map[string]string{"k": "v"}, Counterparty: ports.NewSecret("Ada"),
-			Fact: inbox.Fact{Subject: "payout:sim:" + id, Stage: inbox.Final, Outcome: "PARTIAL", Content: ports.Fingerprint("c", id), Proof: ports.Fingerprint("p", id),
-				Progress: paid, Cost: gas, At: at}},
+			Content: map[string]ports.Secret{"amount": ports.NewSecret("1000"), "counterparty": ports.NewSecret("ADA")},
+			Fact:    inbox.Fact{Subject: "payout:sim:" + id, Stage: inbox.Final, Outcome: "PARTIAL", Progress: paid, Unverified: true, Cost: gas, At: at}},
 	}
-}
-
-func equal(a, b inbox.Fact) bool {
-	same := a.At.Equal(b.At)
-	a.At, b.At = time.Time{}, time.Time{}
-	return same && a == b
 }
 
 type suite[T inbox.Facts] struct {
 	Reporter
 	Store[T]
+	merger *inbox.Merger[T]
 }
 
 func (s suite[T]) rule(ok bool, text string, seen ...any) {
@@ -86,15 +82,16 @@ func (s suite[T]) known(ctx context.Context, subject string) (out inbox.Fact) {
 
 // apply records the fact and one effect named after the subject.
 func (s suite[T]) apply(ctx context.Context, tx T, e inbox.Event) (inbox.Result, error) {
-	return inbox.Apply(ctx, tx, inbox.Source{Channel: inbox.Webhook, Reference: e.Key.EventID}, e.Evidence,
-		func(ctx context.Context, tx T, c inbox.Change) (string, error) {
-			return "ref-" + e.Key.EventID, s.Post(ctx, tx, c.After().Subject)
-		})
+	return s.merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Webhook, Reference: e.Key.EventID}, e.Evidence)
 }
 
 func (h Store[T]) Run(ctx context.Context, r Reporter) {
 	r.Helper()
-	s := suite[T]{r, h}
+	// A fixed key that protects nothing. A real one comes from the caller.
+	sealer, _ := inbox.NewSealer(inbox.SealKey{Version: "test", Secret: ports.NewSecret(strings.Repeat("inboxtest-", 4))})
+	s := suite[T]{r, h, inbox.NewMerger(sealer, func(ctx context.Context, tx T, c inbox.Change) (string, error) {
+		return "ref-" + c.Source.Reference, h.Post(ctx, tx, c.After.Subject)
+	})}
 	s.replay(ctx)
 	s.failure(ctx)
 	s.simultaneous(ctx)
@@ -114,11 +111,14 @@ func (s suite[T]) replay(ctx context.Context) {
 		return s.apply(ctx, tx, e)
 	})
 	s.rule(seen.Key == e.Key && seen.Digest == e.Digest && string(seen.Raw) == string(e.Raw) && seen.Kind == e.Kind && seen.OccurredAt.Equal(e.OccurredAt) &&
-		maps.Equal(seen.Detail, e.Detail) && seen.Counterparty == e.Counterparty && equal(seen.Fact, e.Fact), "an event comes back complete", seen.Key)
-	want := inbox.Result{Disposition: inbox.Applied, Reference: "ref-replay"}
+		maps.Equal(seen.Detail, e.Detail) && seen.Counterparty == e.Counterparty && maps.Equal(seen.Content, e.Content) && seen.Fact.Equal(e.Fact), "an event comes back complete", seen.Key)
+	want := inbox.Result{Disposition: inbox.Applied, Reference: "ref-replay", Unverified: true}
 	s.rule(err == nil && first.State == inbox.Processed && !first.Replay && first.Attempts == 1 && first.Result == want, "an event is processed", first.Result, err)
-	e.Fact.Source = inbox.Source{Channel: inbox.Webhook, Reference: "replay"}
-	s.rule(equal(s.known(ctx, e.Fact.Subject), e.Fact), "a fact comes back complete")
+	fact := e.Fact
+	fact.Source, fact.CostAt, fact.Registered = inbox.Source{Channel: inbox.Webhook, Reference: "replay"}, at, true
+	fact.Content = map[string]inbox.Seal{"amount": {Version: "test", Sum: ports.NewSecret("1")}, "counterparty": {Version: "old", Sum: ports.NewSecret("2")}}
+	err = s.Within(ctx, func(ctx context.Context, tx T) error { return tx.SetFact(ctx, fact) })
+	s.rule(err == nil && s.known(ctx, e.Fact.Subject).Equal(fact), "a fact comes back complete", err)
 
 	again, err := s.Receive(ctx, e)
 	s.rule(err == nil && again.State == inbox.Processed && again.Result == want, "an equal delivery returns the stored record", again.State, err)
@@ -188,9 +188,7 @@ func (s suite[T]) firstFacts(ctx context.Context) {
 	read, looked := make(chan struct{}), make(chan struct{})
 	opened, seen := sync.OnceFunc(func() { close(read) }), sync.OnceFunc(func() { close(looked) })
 	merge := func(ctx context.Context, tx T, from inbox.Channel) error {
-		_, err := inbox.Apply(ctx, tx, inbox.Source{Channel: from}, e.Evidence, func(ctx context.Context, tx T, c inbox.Change) (string, error) {
-			return "", s.Post(ctx, tx, c.After().Subject)
-		})
+		_, err := s.merger.Apply(ctx, tx, inbox.Source{Channel: from}, e.Evidence)
 		return err
 	}
 	var failures [2]error

@@ -3,6 +3,8 @@
 package inbox
 
 import (
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -13,7 +15,8 @@ import (
 type Stage uint8
 
 const (
-	None Stage = iota
+	None    Stage = iota
+	Planned       // The platform has registered what it is about to request.
 	Open
 	Final
 )
@@ -22,6 +25,7 @@ const (
 type Channel string
 
 const (
+	Request   Channel = "REQUEST"  // The platform's own intent, before it is sent.
 	Response  Channel = "RESPONSE" // The synchronous answer to a request.
 	Webhook   Channel = "WEBHOOK"
 	Query     Channel = "QUERY"
@@ -37,7 +41,7 @@ type Source struct {
 
 func (s Source) valid() bool {
 	switch s.Channel {
-	case Response, Query, Statement:
+	case Request, Response, Query, Statement:
 		return true
 	case Webhook:
 		return s.Reference != ""
@@ -50,36 +54,46 @@ type Fact struct {
 	Subject string
 	Stage   Stage
 	Outcome string
-	// Content covers what can never change about the subject. For a payout that
-	// is the asset, network, requested amount and receiver.
-	Content ports.Digest
-	// Proof covers what only a final fact has: the external transaction number,
-	// or the bank details of an opened account.
-	Proof ports.Digest
 	// Progress is the amount already paid, which can only grow.
 	Progress amount.Decimal
-	// Cost is what the channel charges the platform. It alone may be corrected.
-	Cost ports.Money
+	// Registered means that the platform's own Intent is part of Content.
+	Registered bool
+	// Unverified means that the receiver behind this state has not been compared
+	// with the registered one, because the report did not name it or nothing was
+	// registered. It is no contradiction, and it is not a successful check
+	// either: query the payout by its number.
+	Unverified bool
+	At         time.Time // When this state was observed.
 
-	// Source and At describe the observation and are not compared.
-	Source Source
-	At     time.Time
+	// Content seals what can never change about the subject, by name. A name that
+	// is missing has not been reported yet.
+	Content map[string]Seal
+
+	// Cost is what the channel charges the platform in total. The zero Money has
+	// not been reported. It alone may be corrected, by the later observation.
+	Cost   ports.Money
+	CostAt time.Time
+
+	Source Source // The last observation that changed anything.
 }
 
-// essence drops what may differ between two reports of the same fact.
-func (f Fact) essence() Fact {
-	f.Source, f.At = Source{}, time.Time{}
-	return f
+// Equal compares every field.
+func (f Fact) Equal(o Fact) bool {
+	return f.Subject == o.Subject && f.Stage == o.Stage && f.Outcome == o.Outcome && f.Progress == o.Progress && f.Registered == o.Registered && f.Unverified == o.Unverified && f.At.Equal(o.At) &&
+		maps.Equal(f.Content, o.Content) && f.Cost == o.Cost && f.CostAt.Equal(o.CostAt) && f.Source == o.Source
 }
 
 type Disposition string
 
 const (
-	Applied   Disposition = "APPLIED"
+	Applied   Disposition = "APPLIED"   // The state moved on.
 	Unchanged Disposition = "UNCHANGED" // Another observation already reported the same fact.
 	Stale     Disposition = "STALE"     // Late or empty. Recorded and otherwise ignored.
-	// CostAdjusted changes the channel cost and nothing else.
+	// CostAdjusted changes the channel cost and leaves the state alone.
 	CostAdjusted Disposition = "COST_ADJUSTED"
+	// Completed adds content that was missing, registers the intent, or confirms the receiver of an
+	// unverified state. The state and the cost stay.
+	Completed Disposition = "COMPLETED"
 	// Divergent contradicts what is known, for example a failure after a proven
 	// payment, or another amount for the same transfer. The known fact stays and
 	// a person has to look.
@@ -89,27 +103,90 @@ const (
 	Unreadable Disposition = "UNREADABLE"
 )
 
+// Merged is the result of one comparison. After is the fact to store. Only for
+// DIVERGENT it is the contradicting report, and Differs names what it contradicts.
+type Merged struct {
+	Disposition Disposition
+	After       Fact
+	Differs     []string
+}
+
 // Merge decides what an observation may change, whatever order observations
-// arrive in. Changed content is divergent even if the observation is late.
-func Merge(known, next Fact) Disposition {
-	known, next, older := known.essence(), next.essence(), next.At.Before(known.At)
-	grown := next.Progress.Cmp(known.Progress)
-	charged := known
-	charged.Cost = next.Cost
+// arrive in. State, content and cost are judged one by one: a late state may
+// still bring the first cost, and a new state may bring an outdated one.
+func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
+	next := e.Fact
+	if next.Stage == None {
+		return Merged{Disposition: Stale, After: known}, nil
+	}
+	var differs []string
+	next.Content = make(map[string]Seal)
+	content, added, incomparable := make(map[string]Seal), false, false
+	maps.Copy(content, known.Content)
+	for _, name := range slices.Sorted(maps.Keys(e.Content)) {
+		value := e.Content[name]
+		if value == (ports.Secret{}) {
+			continue // Missing is not different.
+		}
+		next.Content[name], _ = s.seal(s.current, next.Subject, name, value)
+		if old, reported := known.Content[name]; reported {
+			again, ok := s.seal(old.Version, next.Subject, name, value)
+			incomparable = incomparable || !ok
+			if ok && again != old {
+				differs = append(differs, name)
+			}
+		} else {
+			added = true
+		}
+		content[name] = next.Content[name]
+	}
+	d := advance(known, next)
+	if d == Divergent {
+		differs = append(differs, "state")
+	}
+	cost, at, contradiction := charge(known, next)
+	if contradiction {
+		differs = append(differs, "cost")
+	}
+	if len(differs) > 0 {
+		return Merged{Divergent, next, differs}, nil
+	}
+	if incomparable {
+		return Merged{}, ErrIncomparable
+	}
+	if _, named := next.Content["target"]; named && known.Registered {
+		next.Unverified = false // It was compared above.
+	}
+	added = added || next.Registered && !known.Registered
+	after := known
+	confirmed := d == Unchanged && known.Unverified && !next.Unverified
 	switch {
-	case next.Stage == None:
-		return Stale
+	case d == Applied:
+		after = next
+	case cost != known.Cost:
+		d = CostAdjusted
+	case added || confirmed:
+		d = Completed
+	}
+	if confirmed {
+		after.Unverified = false
+	}
+	if d != Unchanged && d != Stale {
+		after.Source = next.Source
+	}
+	after.Content, after.Cost, after.CostAt = content, cost, at
+	after.Registered = known.Registered || next.Registered
+	return Merged{Disposition: d, After: after}, nil
+}
+
+// advance judges the state alone.
+func advance(known, next Fact) Disposition {
+	grown := next.Progress.Cmp(known.Progress)
+	switch {
 	case known.Stage == None:
 		return Applied
-	case next.Content != known.Content:
-		return Divergent
-	case next == known:
+	case next.Stage == known.Stage && next.Outcome == known.Outcome && grown == 0:
 		return Unchanged
-	case next == charged:
-		if older {
-			return Stale // The corrected cost is known already.
-		}
-		return CostAdjusted
 	case known.Stage == Final:
 		if next.Stage == Final || grown > 0 {
 			return Divergent
@@ -120,8 +197,26 @@ func Merge(known, next Fact) Disposition {
 			return Divergent
 		}
 		return Applied
-	case grown > 0:
+	case known.Stage < next.Stage || grown > 0:
 		return Applied
 	}
 	return Stale
+}
+
+// charge keeps the cost with the latest observation time, independent of the
+// state it came with. The first reported cost counts whatever its time is.
+func charge(known, next Fact) (cost ports.Money, at time.Time, contradiction bool) {
+	none := ports.Money{}
+	newer := next.At.After(known.CostAt)
+	switch {
+	case next.Cost == none:
+		return known.Cost, known.CostAt, false
+	case known.Cost == none:
+		return next.Cost, next.At, false
+	case next.Cost.Asset != known.Cost.Asset, next.Cost != known.Cost && next.At.Equal(known.CostAt):
+		return known.Cost, known.CostAt, true
+	case newer:
+		return next.Cost, next.At, false
+	}
+	return known.Cost, known.CostAt, false
 }

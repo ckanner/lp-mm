@@ -59,9 +59,18 @@ func deliveries(resend func(...simkit.Fault) []ports.SignedPayload) porttest.Web
 }
 
 func TestContract(t *testing.T) {
+	domestic := wire(t)
+	foreign := domestic
+	foreign.Rail, foreign.RoutingNumber, foreign.SwiftCode, foreign.ChargeBearer = "USD_SWIFT", "", "ZZZZUS00", "SHA"
+	for other, in := range map[string]fiatrail.WirePayoutRequest{"999999993": domestic, "YYYYUS00": foreign} {
+		t.Run(in.Rail, func(t *testing.T) { contract(t, in, other) })
+	}
+}
+
+func contract(t *testing.T, in fiatrail.WirePayoutRequest, other string) {
 	s := start(t)
 	porttest.Rail{
-		Webhooks: deliveries(s.Resend), Provider: s, Account: request(), Payout: wire(t),
+		Webhooks: deliveries(s.Resend), Provider: s, Account: request(), Payout: in, OtherBank: other,
 		Fail: func(call string, executed bool) {
 			s.FailNext(call, map[bool]simkit.Reply{true: simkit.UpstreamExecuted, false: simkit.TimeoutLost}[executed])
 		},

@@ -38,14 +38,14 @@ func TestSubmissionShape(t *testing.T) {
 	}
 }
 
-func TestSubmissionFingerprint(t *testing.T) {
+func TestSubmissionCanonical(t *testing.T) {
 	make := func() Submission {
 		return Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "BUSINESS", Fields: fields("a", "1", "b", "2"),
 			Owners: []Owner{{OwnerID: "O1", Fields: fields("c", "3")}}, Documents: []Document{{"D1", "slot", "O1", "hash"}}}
 	}
-	good := make().Fingerprint()
+	good := make().Canonical()
 	for range 20 { // Map order must not matter.
-		if make().Fingerprint() != good {
+		if make().Canonical() != good {
 			t.Fatal("unstable")
 		}
 	}
@@ -58,8 +58,8 @@ func TestSubmissionFingerprint(t *testing.T) {
 	} {
 		other := make()
 		change(&other)
-		if other.Fingerprint() == good {
-			t.Error("same fingerprint with another", name)
+		if other.Canonical() == good {
+			t.Error("same content with another", name)
 		}
 	}
 }

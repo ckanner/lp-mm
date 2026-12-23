@@ -46,7 +46,7 @@ type Fail func(call string, executed bool)
 // Webhooks returns deliveries that the provider itself has signed. A harness
 // for a real adapter replays recorded ones under a fixed clock.
 type Webhooks struct {
-	Event   func() ports.SignedPayload // Any readable event.
+	Event   func() ports.SignedPayload // The newest event the provider has raised.
 	Expired func() ports.SignedPayload // Older than the accepted window.
 	Garbled func() ports.SignedPayload // The body cannot be read.
 }
@@ -138,24 +138,20 @@ func webhooks[E comparable](s suite, h Webhooks, verify func(ports.SignedPayload
 		"a genuine event that cannot be read keeps its delivery and nothing else", got, err)
 }
 
-type variant uint8
-
-const (
-	original variant = iota
-	otherAmount
-	otherReceiver
-	malformed
-)
-
 type channel struct {
 	Script
 	id, network, account string
 	requested            ports.Money
-	target               ports.Digest
+	target               ports.Secret
 	fail                 Fail
-	send                 func(ctx context.Context, id string, v variant) (ports.PayoutObservation, error)
-	query                func(ctx context.Context, id string) (ports.PayoutObservation, error)
-	list                 func(context.Context, ports.Cursor) (ports.StatementPage, error)
+	send                 func(ctx context.Context, id string) (ports.PayoutObservation, error)
+	malformed            func(context.Context) (ports.PayoutObservation, error)
+	// altered repeats the number with one thing changed, by the name of it.
+	altered map[string]func(context.Context) (ports.PayoutObservation, error)
+	query   func(ctx context.Context, id string) (ports.PayoutObservation, error)
+	list    func(context.Context, ports.Cursor) (ports.StatementPage, error)
+	// newest reads the newest webhook.
+	newest func() (ports.EventKind, ports.PayoutObservation, ports.Transfer, error)
 }
 
 // payouts checks the rules that protect real money: an open question is never a
@@ -173,44 +169,66 @@ func (s suite) payouts(ctx context.Context, c channel) {
 
 	seen, err := c.query(ctx, c.id)
 	s.rule(unknown(seen, err), "an empty query is unknown", seen, err)
-	seen, err = c.send(canceled(ctx), c.id, original)
+	seen, err = c.send(canceled(ctx), c.id)
 	s.rule(unknown(seen, err), "a canceled payout is unknown", seen, err)
 	seen, err = c.query(canceled(ctx), c.id)
 	s.rule(unknown(seen, err), "a canceled query is unknown", seen, err)
 	c.fail(Payout, false)
-	seen, err = c.send(ctx, c.id, original)
+	seen, err = c.send(ctx, c.id)
 	s.rule(unknown(seen, err), "a lost request is unknown", seen, err)
 	seen, err = c.query(ctx, c.id)
 	s.rule(unknown(seen, err), "a lost request stays unknown when queried", seen, err)
 	c.fail(Payout, true)
-	seen, err = c.send(ctx, c.id, original)
+	seen, err = c.send(ctx, c.id)
 	s.rule(unknown(seen, err), "a lost answer is unknown", seen, err)
 	// The first call did arrive, so this error must not read as "nothing sent".
-	seen, err = c.send(ctx, c.id, malformed)
+	seen, err = c.malformed(ctx)
 	s.rule((errors.Is(err, ports.ErrConflict) || errors.Is(err, ports.ErrInvalid)) && seen == ports.UnknownPayout(c.id), "a malformed retry has no outcome", seen, err)
 	c.fail(Query, true)
 	seen, err = c.query(ctx, c.id)
 	s.rule(unknown(seen, err), "a lost query is unknown", seen, err)
 	seen, err = c.query(ctx, c.id)
 	s.rule(err == nil && same(seen, c.id) && seen.Outcome != ports.FailedUnpaid, "a query finds the payout behind a lost answer", seen, err)
-	seen, err = c.send(ctx, c.id, original)
+	seen, err = c.send(ctx, c.id)
 	s.rule(err == nil && same(seen, c.id), "a repeated payout returns the original", seen, err)
-	for v, name := range map[variant]string{otherAmount: "amount", otherReceiver: "receiver"} {
-		seen, err = c.send(ctx, c.id, v)
+	for name, send := range c.altered {
+		seen, err = send(ctx)
 		s.rule(errors.Is(err, ports.ErrConflict) && seen == ports.UnknownPayout(c.id), "a payout with another "+name+" conflicts", seen, err)
 	}
 
-	// step sends if asked, runs one script step and reads the result.
-	step := func(id string, send bool, script func() error) ports.PayoutObservation {
-		if send {
-			o, err := c.send(ctx, id, original)
-			s.rule(err == nil && same(o, id), "a payout is accepted", o, err)
-		}
+	// read runs one script step and queries the payout.
+	read := func(id string, script func() error) ports.PayoutObservation {
 		err := script()
 		s.rule(err == nil, "the harness plays its script", id, err)
 		o, err := c.query(ctx, id)
 		s.rule(err == nil && same(o, id), "a query describes the payout that was sent", o, err)
 		return o
+	}
+	// told requires the webhook to say what the query says. It may leave the
+	// receiver out, but it may not name another one.
+	told := func(want ports.PayoutObservation) {
+		kind, got, _, err := c.newest()
+		if got.Target == (ports.Secret{}) {
+			want.Target = got.Target
+		}
+		s.rule(err == nil && kind == ports.EventPayout && got == want, "a webhook reports what the query reports", kind, got, want, err)
+	}
+	// step sends if asked, runs one script step and reads the result twice.
+	step := func(id string, send bool, script func() error) ports.PayoutObservation {
+		if send {
+			o, err := c.send(ctx, id)
+			s.rule(err == nil && same(o, id), "a payout is accepted", o, err)
+			told(o)
+		}
+		o := read(id, script)
+		told(o)
+		return o
+	}
+	var announced []ports.Transfer
+	hear := func() {
+		kind, _, line, err := c.newest()
+		s.rule(err == nil && kind == ports.EventTransfer, "a movement is announced", kind, err)
+		announced = append(announced, line)
 	}
 	costs := make(map[string]amount.Decimal)
 	cost := func(o ports.PayoutObservation) {
@@ -220,7 +238,7 @@ func (s suite) payouts(ctx context.Context, c channel) {
 	done := step(c.id, false, func() error { return c.Settle(c.id) })
 	s.rule(done.Outcome == ports.Succeeded && done.Final(), "a query reports the final success", done)
 	cost(done)
-	seen, err = c.send(ctx, c.id, original)
+	seen, err = c.send(ctx, c.id)
 	s.rule(err == nil && seen == done, "a repeated payout reports the final success", seen, err)
 
 	scale, _ := ports.Scale(c.requested.Asset)
@@ -240,7 +258,7 @@ func (s suite) payouts(ctx context.Context, c channel) {
 	var wait sync.WaitGroup
 	results, failures := make([]ports.PayoutObservation, Racers), make([]error, Racers)
 	for i := range Racers {
-		wait.Go(func() { results[i], failures[i] = c.send(ctx, race, original) })
+		wait.Go(func() { results[i], failures[i] = c.send(ctx, race) })
 	}
 	wait.Wait()
 	for i, o := range results {
@@ -248,10 +266,12 @@ func (s suite) payouts(ctx context.Context, c channel) {
 	}
 	cost(step(race, false, func() error { return c.Settle(race) }))
 
-	seen = step(c.id, false, func() error { return c.Return(c.id) })
+	seen = read(c.id, func() error { return c.Return(c.id) })
+	hear()
 	s.rule(seen == done, "a return does not rewrite the payout", seen)
 	err = c.Deposit(c.account)
 	s.rule(err == nil, "the harness credits a deposit", err)
+	hear()
 
 	lines, end := s.statement(ctx, c.list, start.Next)
 	paid, charged, kinds := make(map[string]amount.Decimal), make(map[string]amount.Decimal), make(map[ports.TransferKind]int)
@@ -275,6 +295,12 @@ func (s suite) payouts(ctx context.Context, c channel) {
 	s.rule(maps.Equal(charged, costs), "the statement shows every channel cost", charged, costs)
 	s.rule(kinds[ports.PayoutReturn] == 1, "the statement shows the return", kinds)
 	s.rule(kinds[ports.Deposit] == 1, "the statement shows the deposit", kinds)
+	for _, line := range announced {
+		s.rule(slices.ContainsFunc(lines, func(listed ports.Transfer) bool {
+			listed.Risk = line.Risk // Screening has an event of its own.
+			return listed == line
+		}), "a movement is announced as it is listed", line)
+	}
 	for asset, opening := range posted(start) {
 		want, _ := opening.Add(moved[asset])
 		got := posted(end)[asset]
@@ -352,6 +378,8 @@ func (h KYC) Run(ctx context.Context, r Reporter) {
 	s.rule(err == nil, "the harness decides the review", err)
 	d, err = h.Provider.QueryStatus(ctx, receipt.VendorRef)
 	s.rule(err == nil && d.State == kyc.Approved, "an approval is reported", d, err)
+	e, err := h.Provider.VerifyWebhook(h.Event())
+	s.rule(err == nil && e.Kind == ports.EventDecision && e.Decision == d, "a webhook reports the decision a query reports", e, err)
 	webhooks(s, h.Webhooks, h.Provider.VerifyWebhook, func(e *kyc.WebhookEvent) *ports.Delivery { return &e.Delivery })
 }
 
@@ -361,8 +389,10 @@ type Rail struct {
 	Provider fiatrail.Provider
 	Account  fiatrail.AccountRequest
 	Payout   fiatrail.WirePayoutRequest
-	Fail     Fail
-	Approve  func(vendorRef string) error
+	// OtherBank is a second routing number or SWIFT code, whichever Payout uses.
+	OtherBank string
+	Fail      Fail
+	Approve   func(vendorRef string) error
 }
 
 func double(m ports.Money) ports.Money {
@@ -402,6 +432,8 @@ func (h Rail) Run(ctx context.Context, r Reporter) {
 	s.rule(err == nil, "the harness approves the account", err)
 	a, err = h.Provider.QueryAccount(ctx, account.VendorRef)
 	s.rule(err == nil && a.State == fiatrail.AccountOpen && a.HolderName == h.Account.HolderName && a.AccountNumber != (ports.Secret{}), "an open account has bank details", a.State, err)
+	e, err := h.Provider.VerifyWebhook(h.Event())
+	s.rule(err == nil && e.Kind == ports.EventAccount && e.Account == a, "a webhook reports the account a query reports", e.Kind, e.Account.State, err)
 	again := h.Account
 	again.RequestID += "-again"
 	b, err := h.Provider.OpenVirtualAccount(ctx, again)
@@ -411,22 +443,44 @@ func (h Rail) Run(ctx context.Context, r Reporter) {
 	bad.Amount = ports.Money{}
 	seen, err := h.Provider.InitiateWirePayout(ctx, bad)
 	s.rule(errors.Is(err, ports.ErrInvalid) && seen.Outcome == ports.Unknown, "a payout without an amount is invalid", seen, err)
+	type change = func(*fiatrail.WirePayoutRequest)
+	send := func(edit change) func(context.Context) (ports.PayoutObservation, error) {
+		in := h.Payout
+		edit(&in)
+		return func(ctx context.Context) (ports.PayoutObservation, error) {
+			return h.Provider.InitiateWirePayout(ctx, in)
+		}
+	}
+	changes := map[string]change{
+		"amount": func(in *fiatrail.WirePayoutRequest) { in.Amount = double(in.Amount) },
+		"holder": func(in *fiatrail.WirePayoutRequest) {
+			in.HolderName = ports.NewSecret(in.HolderName.Reveal() + " Other")
+		},
+		"bank": func(in *fiatrail.WirePayoutRequest) { in.BankName += " Other" },
+		"account": func(in *fiatrail.WirePayoutRequest) {
+			in.AccountNumber = ports.NewSecret(in.AccountNumber.Reveal() + "0")
+		},
+	}
+	if h.Payout.Rail == "USD_ABA" {
+		changes["routing number"] = func(in *fiatrail.WirePayoutRequest) { in.RoutingNumber = h.OtherBank }
+	} else {
+		changes["SWIFT code"] = func(in *fiatrail.WirePayoutRequest) { in.SwiftCode = h.OtherBank }
+	}
+	altered := make(map[string]func(context.Context) (ports.PayoutObservation, error))
+	for name, edit := range changes {
+		altered[name] = send(edit)
+	}
 	s.payouts(ctx, channel{
 		Script: h.Script, id: h.Payout.PayoutID, network: h.Payout.Rail, account: account.VendorRef, requested: h.Payout.Amount, target: h.Payout.Target(), fail: h.Fail,
-		send: func(ctx context.Context, id string, v variant) (ports.PayoutObservation, error) {
-			in := h.Payout
-			in.PayoutID = id
-			switch v {
-			case otherAmount:
-				in.Amount = double(in.Amount)
-			case otherReceiver:
-				in.AccountNumber = ports.NewSecret(in.AccountNumber.Reveal() + "0")
-			case malformed:
-				in.AccountNumber = ports.Secret{}
-			}
-			return h.Provider.InitiateWirePayout(ctx, in)
+		send: func(ctx context.Context, id string) (ports.PayoutObservation, error) {
+			return send(func(in *fiatrail.WirePayoutRequest) { in.PayoutID = id })(ctx)
 		},
+		malformed: send(func(in *fiatrail.WirePayoutRequest) { in.AccountNumber = ports.Secret{} }), altered: altered,
 		query: h.Provider.QueryPayout, list: h.Provider.ListBalancesAndTransfers,
+		newest: func() (ports.EventKind, ports.PayoutObservation, ports.Transfer, error) {
+			e, err := h.Provider.VerifyWebhook(h.Event())
+			return e.Kind, e.Payout, e.Transfer, err
+		},
 	})
 	webhooks(s, h.Webhooks, h.Provider.VerifyWebhook, func(e *fiatrail.WebhookEvent) *ports.Delivery { return &e.Delivery })
 }
@@ -469,22 +523,28 @@ func (h Custody) Run(ctx context.Context, r Reporter) {
 	bad.Address = " " + bad.Address // A changed letter could still be a valid Solana address.
 	seen, err := h.Provider.InitiateCryptoPayout(ctx, bad)
 	s.rule(errors.Is(err, ports.ErrInvalid) && seen.Outcome == ports.Unknown, "a payout to a malformed address is invalid", seen, err)
+	send := func(edit func(*custody.CryptoPayoutRequest)) func(context.Context) (ports.PayoutObservation, error) {
+		in := h.Payout
+		edit(&in)
+		return func(ctx context.Context) (ports.PayoutObservation, error) {
+			return h.Provider.InitiateCryptoPayout(ctx, in)
+		}
+	}
 	s.payouts(ctx, channel{
 		Script: h.Script, id: h.Payout.PayoutID, network: h.Payout.Network, account: first.Address, requested: h.Payout.Amount, target: h.Payout.Target(), fail: h.Fail,
-		send: func(ctx context.Context, id string, v variant) (ports.PayoutObservation, error) {
-			in := h.Payout
-			in.PayoutID = id
-			switch v {
-			case otherAmount:
-				in.Amount = double(in.Amount)
-			case otherReceiver:
-				in.Address = h.Other
-			case malformed:
-				in.Address = bad.Address
-			}
-			return h.Provider.InitiateCryptoPayout(ctx, in)
+		send: func(ctx context.Context, id string) (ports.PayoutObservation, error) {
+			return send(func(in *custody.CryptoPayoutRequest) { in.PayoutID = id })(ctx)
+		},
+		malformed: send(func(in *custody.CryptoPayoutRequest) { in.Address = bad.Address }),
+		altered: map[string]func(context.Context) (ports.PayoutObservation, error){
+			"amount":  send(func(in *custody.CryptoPayoutRequest) { in.Amount = double(in.Amount) }),
+			"address": send(func(in *custody.CryptoPayoutRequest) { in.Address = h.Other }),
 		},
 		query: h.Provider.QueryPayout, list: h.Provider.ListBalancesAndTransfers,
+		newest: func() (ports.EventKind, ports.PayoutObservation, ports.Transfer, error) {
+			e, err := h.Provider.VerifyWebhook(h.Event())
+			return e.Kind, e.Payout, e.Transfer, err
+		},
 	})
 	webhooks(s, h.Webhooks, h.Provider.VerifyWebhook, func(e *custody.WebhookEvent) *ports.Delivery { return &e.Delivery })
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox/inboxmem"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox/inboxtest"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
@@ -186,13 +188,14 @@ func TestPlaceholderBeforeLock(t *testing.T) {
 	}
 }
 
-type apply = func(context.Context, *inbox.MemoryTx, inbox.Event) (inbox.Result, error)
+type apply = func(context.Context, *inboxmem.Tx, inbox.Event) (inbox.Result, error)
 
 type spoiled struct {
-	*inbox.Memory
+	*inboxmem.Store
 	receive func(context.Context, inbox.Event) (inbox.Record, error)
 	consume func(context.Context, inbox.Key, apply) (inbox.Record, error)
 	pending func(context.Context, int) ([]inbox.Key, error)
+	within  func(context.Context, func(context.Context, *inboxmem.Tx) error) error
 }
 
 func (s *spoiled) Receive(ctx context.Context, e inbox.Event) (inbox.Record, error) {
@@ -205,6 +208,22 @@ func (s *spoiled) Pending(ctx context.Context, limit int) ([]inbox.Key, error) {
 	return s.pending(ctx, limit)
 }
 
+// stored changes the fact that every transaction without an event leaves behind.
+func stored(change func(*inbox.Fact)) func(*spoiled) {
+	return func(s *spoiled) {
+		s.within = func(ctx context.Context, do func(context.Context, *inboxmem.Tx) error) error {
+			return s.Within(ctx, func(ctx context.Context, tx *inboxmem.Tx) error {
+				if err := do(ctx, tx); err != nil {
+					return err
+				}
+				f, err := tx.Fact(ctx, "payout:sim:replay")
+				change(&f)
+				return errors.Join(err, tx.SetFact(ctx, f))
+			})
+		}
+	}
+}
+
 func TestStoreDefects(t *testing.T) {
 	for name, c := range map[string]struct {
 		rule  string
@@ -214,37 +233,43 @@ func TestStoreDefects(t *testing.T) {
 		"encoded secret": {"an event comes back complete", func(s *spoiled) {
 			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
 				e.Counterparty = ports.NewSecret(e.Counterparty.String()) // What a JSON column would hold.
-				return s.Memory.Receive(ctx, e)
+				return s.Store.Receive(ctx, e)
 			}
 		}},
 		"reformatted evidence": {"an event comes back complete", func(s *spoiled) {
 			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
 				e.Raw = []byte(strings.TrimSpace(string(e.Raw)))
-				return s.Memory.Receive(ctx, e)
+				return s.Store.Receive(ctx, e)
 			}
 		}},
-		"rounded time": {"a fact comes back complete", func(s *spoiled) {
-			s.consume = func(ctx context.Context, key inbox.Key, do apply) (inbox.Record, error) {
-				return s.Memory.Consume(ctx, key, func(ctx context.Context, tx *inbox.MemoryTx, e inbox.Event) (inbox.Result, error) {
-					out, err := do(ctx, tx, e)
-					f, _ := tx.Fact(ctx, e.Fact.Subject)
-					f.At = f.At.Truncate(time.Second)
-					return out, errors.Join(err, tx.SetFact(ctx, f))
-				})
+		"encoded seals": {"a fact comes back complete", stored(func(f *inbox.Fact) {
+			f.Content = maps.Clone(f.Content)
+			for name, seal := range f.Content {
+				seal.Sum = ports.NewSecret(seal.Sum.String())
+				f.Content[name] = seal
+			}
+		})},
+		"rounded time":        {"a fact comes back complete", stored(func(f *inbox.Fact) { f.At = f.At.Truncate(time.Second) })},
+		"forgotten cost time": {"a fact comes back complete", stored(func(f *inbox.Fact) { f.CostAt = time.Time{} })},
+		"forgotten mark":      {"a fact comes back complete", stored(func(f *inbox.Fact) { f.Unverified, f.Registered = false, false })},
+		"forgotten content": {"an event comes back complete", func(s *spoiled) {
+			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
+				e.Content = nil
+				return s.Store.Receive(ctx, e)
 			}
 		}},
 		"replay runs the handler": {"a replay has no effect", func(s *spoiled) {
 			s.consume = func(ctx context.Context, key inbox.Key, do apply) (inbox.Record, error) {
-				r, err := s.Memory.Consume(ctx, key, do)
+				r, err := s.Store.Consume(ctx, key, do)
 				if r.Replay {
-					err = s.Within(ctx, func(_ context.Context, tx *inbox.MemoryTx) error { tx.Post(r.Event.Fact.Subject); return nil })
+					err = s.Within(ctx, func(_ context.Context, tx *inboxmem.Tx) error { tx.Post(r.Event.Fact.Subject); return nil })
 				}
 				return r, err
 			}
 		}},
 		"conflict accepted": {"recorded as a conflict", func(s *spoiled) {
 			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
-				r, err := s.Memory.Receive(ctx, e)
+				r, err := s.Store.Receive(ctx, e)
 				if errors.Is(err, inbox.ErrConflict) {
 					err = nil
 				}
@@ -253,28 +278,28 @@ func TestStoreDefects(t *testing.T) {
 		}},
 		"failure commits": {"a failed attempt leaves nothing behind", func(s *spoiled) {
 			s.consume = func(ctx context.Context, key inbox.Key, do apply) (inbox.Record, error) {
-				r, err := s.Memory.Consume(ctx, key, do)
+				r, err := s.Store.Consume(ctx, key, do)
 				if err != nil && r.State == inbox.Received {
-					_ = s.Within(ctx, func(ctx context.Context, tx *inbox.MemoryTx) error { _, _ = do(ctx, tx, r.Event); return nil })
+					_ = s.Within(ctx, func(ctx context.Context, tx *inboxmem.Tx) error { _, _ = do(ctx, tx, r.Event); return nil })
 				}
 				return r, err
 			}
 		}},
 		"attempts ignored": {"the least tried event comes first", func(s *spoiled) {
 			s.pending = func(ctx context.Context, _ int) ([]inbox.Key, error) {
-				keys, err := s.Memory.Pending(ctx, 10)
+				keys, err := s.Store.Pending(ctx, 10)
 				slices.Reverse(keys)
 				return keys, err
 			}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := inbox.NewMemory()
-			s := &spoiled{m, m.Receive, m.Consume, m.Pending}
+			m := inboxmem.New()
+			s := &spoiled{m, m.Receive, m.Consume, m.Pending, m.Within}
 			c.spoil(s)
-			expect(t, inboxtest.Store[*inbox.MemoryTx]{
-				Store: s, Within: m.Within, Grace: time.Millisecond,
-				Post:      func(_ context.Context, tx *inbox.MemoryTx, effect string) error { tx.Post(effect); return nil },
+			expect(t, inboxtest.Store[*inboxmem.Tx]{
+				Store: s, Within: s.within, Grace: time.Millisecond,
+				Post:      func(_ context.Context, tx *inboxmem.Tx, effect string) error { tx.Post(effect); return nil },
 				Effects:   func(context.Context) ([]string, error) { return m.Effects(), nil },
 				Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return m.Conflicts(key), nil },
 			}, c.rule)

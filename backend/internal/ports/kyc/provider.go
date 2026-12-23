@@ -50,9 +50,9 @@ func (s Submission) Valid() bool {
 		(s.ApplicantType == "INDIVIDUAL" || s.ApplicantType == "BUSINESS") && len(s.Fields) > 0
 }
 
-// Fingerprint covers the whole content, so that a repeated RequestID can be told
-// from a changed one.
-func (s Submission) Fingerprint() ports.Digest {
+// Canonical covers the whole content, so that a repeated RequestID can be told
+// from a changed one. It contains the applicant's data.
+func (s Submission) Canonical() ports.Secret {
 	parts := []string{s.RequestID, s.ApplicationID, fmt.Sprint(s.Version), s.ApplicantType}
 	fields := func(m map[string]ports.Secret) {
 		parts = append(parts, fmt.Sprint(len(m)))
@@ -69,7 +69,7 @@ func (s Submission) Fingerprint() ports.Digest {
 	for _, d := range s.Documents {
 		parts = append(parts, d.DocumentID, d.Slot, d.OwnerID, d.SHA256)
 	}
-	return ports.Fingerprint(parts...)
+	return ports.Canonical(parts...)
 }
 
 type VendorReceipt struct {
