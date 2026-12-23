@@ -109,6 +109,9 @@ func TestWithinFacts(t *testing.T) {
 		{"invalid reversal", nil, nil, &pgconn.PgError{Code: "LP005"}, nil, ErrConflict, [3]int{1, 1, 1}},
 		{"wallet overdraft", nil, nil, &pgconn.PgError{Code: "LP011"}, nil, ErrOverdraft, [3]int{1, 1, 1}},
 		{"mixed books", nil, nil, &pgconn.PgError{Code: "LP012"}, nil, ErrConflict, [3]int{1, 1, 1}},
+		{"already decided", nil, nil, &pgconn.PgError{Code: "LP013"}, nil, ErrConflict, [3]int{1, 1, 1}},
+		{"another subject", nil, nil, &pgconn.PgError{Code: "LP014"}, nil, ErrInvalid, [3]int{1, 1, 1}},
+		{"link expired", nil, nil, &pgconn.PgError{Code: "LP015"}, nil, ErrConflict, [3]int{1, 1, 1}},
 	}
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {

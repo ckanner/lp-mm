@@ -3,6 +3,8 @@
 package identity
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"regexp"
 	"slices"
@@ -21,6 +23,19 @@ var (
 )
 
 func ValidID(k string) bool { return key.MatchString(k) }
+
+// EmailDigest finds a wallet user without storing a readable address. Wallet
+// addresses are ASCII by contract, so letter case is the only variation that
+// reaches the same mailbox and must not register twice.
+func EmailDigest(secret []byte, email string) ([]byte, error) {
+	local, domain, ok := strings.Cut(email, "@")
+	if len(secret) != 32 || !ok || local == "" || domain == "" || strings.ContainsFunc(email, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
+		return nil, ErrInvalid
+	}
+	digest := hmac.New(sha256.New, secret)
+	digest.Write([]byte("lpmm/wallet/email/1|" + strings.ToLower(email)))
+	return digest.Sum(nil), nil
+}
 
 type Surface string
 type Role string

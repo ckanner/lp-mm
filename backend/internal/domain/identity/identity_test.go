@@ -1,6 +1,7 @@
 package identity_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,5 +156,30 @@ func TestSwitchGrantsIndependent(t *testing.T) {
 				t.Fatalf("grant %v, attempted action %v, error %v", allowed, a, e)
 			}
 		}
+	}
+}
+
+func TestEmailDigest(t *testing.T) {
+	secret := bytes.Repeat([]byte{7}, 32)
+	first, err := id.EmailDigest(secret, "Person@Example.test")
+	if err != nil || len(first) != 32 {
+		t.Fatal(first, err)
+	}
+	if same, err := id.EmailDigest(secret, "pERSON@example.TEST"); err != nil || !bytes.Equal(first, same) {
+		t.Fatal("letter case names another mailbox", err)
+	}
+	if other, err := id.EmailDigest(secret, "person2@example.test"); err != nil || bytes.Equal(first, other) {
+		t.Fatal("two mailboxes share a digest", err)
+	}
+	if other, err := id.EmailDigest(bytes.Repeat([]byte{8}, 32), "Person@Example.test"); err != nil || bytes.Equal(first, other) {
+		t.Fatal("the digest ignores its key", err)
+	}
+	for _, bad := range []string{"", "person", "@example.test", "person@", " person@example.test", "person@example.test\n", "pérson@example.test"} {
+		if _, err := id.EmailDigest(secret, bad); !errors.Is(err, id.ErrInvalid) {
+			t.Fatal("accepted", bad)
+		}
+	}
+	if _, err := id.EmailDigest(secret[:31], "person@example.test"); !errors.Is(err, id.ErrInvalid) {
+		t.Fatal("accepted a short key")
 	}
 }
