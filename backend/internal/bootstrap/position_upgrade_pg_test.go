@@ -4,34 +4,45 @@ package bootstrap
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ckanner/lp-mm/backend/db"
 )
 
 // The existing worker role already holds INSERT and UPDATE on the old
-// positions table. Exercise the real runtime upgrade, including its grants,
-// on a private 00035 cluster rather than resetting a developer installation.
-func testPositionUpgrade(t *testing.T) {
+// tables. Exercise the real runtime upgrade, including its grants, on a
+// private cluster rather than resetting a developer installation. The seed
+// stands for the facts recorded before the migration named next.
+func upgradeCluster(t *testing.T, next, seed string) (owner, worker *pgxpool.Pool) {
+	t.Helper()
 	ctx := t.Context()
 	rt := Runtime{Root: trialCluster(t), Action: "migrate"}
-	cfg, err := rt.connection()
-	checkLocal(t, err)
-	owner, err := pgxpool.NewWithConfig(ctx, cfg)
-	checkLocal(t, err)
-	defer owner.Close()
+	connect := func() *pgxpool.Pool {
+		t.Helper()
+		cfg, err := rt.connection()
+		checkLocal(t, err)
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		checkLocal(t, err)
+		t.Cleanup(pool.Close)
+		return pool
+	}
+	owner = connect()
 	scripts, err := embeddedMigrations()
 	checkLocal(t, err)
-	if len(scripts) < 36 || scripts[35].Name != "00036_position_lots.sql" {
-		t.Fatal("position migration missing")
+	older := slices.IndexFunc(scripts, func(m db.Migration) bool { return m.Name == next })
+	if older < 1 {
+		t.Fatal("migration missing", next)
 	}
 	tx, err := owner.Begin(ctx)
 	checkLocal(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
 	_, err = tx.Exec(ctx, runtimeInstall)
 	checkLocal(t, err)
-	for i, m := range scripts[:35] {
+	for i, m := range scripts[:older] {
 		_, err = tx.Exec(ctx, m.Up)
 		checkLocal(t, err)
 		_, err = tx.Exec(ctx, "INSERT INTO lpmm_runtime_versions VALUES ($1,$2,$3)", i+1, m.Name, m.Digest)
@@ -39,9 +50,7 @@ func testPositionUpgrade(t *testing.T) {
 	}
 	_, err = tx.Exec(ctx, `
 		GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO lpmm_app;
-		CREATE FUNCTION lpmm_check_schema() RETURNS boolean LANGUAGE sql AS 'SELECT true';
-		INSERT INTO risk_books VALUES ('issuer');
-		INSERT INTO positions(entity_id,instrument) VALUES ('issuer','BTC/USDT')`)
+		CREATE FUNCTION lpmm_check_schema() RETURNS boolean LANGUAGE sql AS 'SELECT true';`+seed)
 	checkLocal(t, err)
 	if !errors.Is(checkRuntimeSchema(ctx, tx, false, scripts), errRuntime) {
 		t.Fatal("worker accepted a legacy schema before maintenance")
@@ -52,11 +61,14 @@ func testPositionUpgrade(t *testing.T) {
 		checkLocal(t, err)
 	}
 	rt.Action = "worker"
-	cfg, err = rt.connection()
-	checkLocal(t, err)
-	worker, err := pgxpool.NewWithConfig(ctx, cfg)
-	checkLocal(t, err)
-	defer worker.Close()
+	return owner, connect()
+}
+
+func testPositionUpgrade(t *testing.T) {
+	ctx := t.Context()
+	owner, worker := upgradeCluster(t, "00036_position_lots.sql", `
+		INSERT INTO risk_books VALUES ('issuer');
+		INSERT INTO positions(entity_id,instrument) VALUES ('issuer','BTC/USDT')`)
 	var ok bool
 	checkLocal(t, worker.QueryRow(ctx, `SELECT lpmm_check_schema()
 		AND (SELECT count(*)=1 FROM positions WHERE instrument='BTC/USDT' AND lots='[]')
@@ -66,7 +78,7 @@ func testPositionUpgrade(t *testing.T) {
 	if !ok {
 		t.Fatal("position state or worker privileges changed on upgrade")
 	}
-	_, err = worker.Exec(ctx, "INSERT INTO positions(entity_id,instrument) VALUES ('issuer','ETH/USDT') ON CONFLICT DO NOTHING")
+	_, err := worker.Exec(ctx, "INSERT INTO positions(entity_id,instrument) VALUES ('issuer','ETH/USDT') ON CONFLICT DO NOTHING")
 	checkLocal(t, err)
 	checkLocal(t, worker.QueryRow(ctx, "UPDATE positions SET wake_us=1 WHERE instrument='ETH/USDT' RETURNING wake_us=1").Scan(&ok))
 	if !ok {

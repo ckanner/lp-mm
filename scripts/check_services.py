@@ -70,9 +70,13 @@ def check_registry(root):
 BEGIN;
 SELECT NOT has_column_privilege('ledger_accounts','balance','UPDATE')
    AND NOT has_column_privilege('ledger_accounts','balance','INSERT')
-   AND NOT has_column_privilege('ledger_accounts','id','UPDATE');
+   AND NOT has_column_privilege('ledger_accounts','id','UPDATE')
+   AND has_column_privilege('ledger_accounts','business_scope','INSERT')
+   AND NOT has_column_privilege('ledger_accounts','business_scope','UPDATE');
 INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency)
 VALUES ('issuer','service-check','FEE','issuer','service-check','USDT');
+INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
+VALUES ('issuer','service-wallet','CUSTODY','issuer','service-check','USDT','WALLET');
 UPDATE ledger_accounts SET registry_active=false,registry_revision=registry_revision+1,
  registry_updated_at=clock_timestamp() WHERE account_key='service-check' AND registry_active AND balance=0
  RETURNING NOT registry_active AND registry_revision=2;

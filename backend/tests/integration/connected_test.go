@@ -473,8 +473,9 @@ func connectedDatabase(t *testing.T) *database {
 	// Exercise the exact combined migration set, not a subset per feature.
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
-	if len(paths) < 36 || filepath.Base(paths[0]) != "00001_facts.sql" ||
-		filepath.Base(paths[34]) != "00035_venue_windows.sql" || filepath.Base(paths[35]) != "00036_position_lots.sql" {
+	if len(paths) < 37 || filepath.Base(paths[0]) != "00001_facts.sql" ||
+		filepath.Base(paths[34]) != "00035_venue_windows.sql" || filepath.Base(paths[35]) != "00036_position_lots.sql" ||
+		filepath.Base(paths[36]) != "00037_wallet_ledger.sql" {
 		t.Fatal("migration set incomplete")
 	}
 	for _, p := range paths[1:] {
