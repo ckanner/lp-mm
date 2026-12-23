@@ -38,7 +38,7 @@ type Rule struct {
 	Account         string      `json:"account"`
 }
 type Pair struct {
-	BookInvalid bool   `json:"bookInvalid,omitempty"`
+	BookInvalid bool   `json:"bookInvalid,omitzero"`
 	Party       string `json:"party"`
 	Subject     string `json:"subject"`
 	Pair        string `json:"pair"`
@@ -50,7 +50,7 @@ type Pair struct {
 	Section     string `json:"section"`
 }
 type Leg struct {
-	BookInvalid bool     `json:"bookInvalid,omitempty"`
+	BookInvalid bool     `json:"bookInvalid,omitzero"`
 	Instrument  string   `json:"instrument"`
 	Venues      []string `json:"venues"`
 	Blocked     bool     `json:"blocked"`
