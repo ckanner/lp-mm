@@ -30,6 +30,7 @@ if grep -q -- '--- SKIP:' "$out/replay.log"; then
   exit 1
 fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
+    TestWalletDeposit TestWalletBooksStaySeparate TestWalletPostingGuards TestWalletMovementRefused TestWalletRegistry TestWalletPolicyRefused TestWalletMigration \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
     TestVenueWindowBurst TestVenueWindowDrain \
