@@ -1,0 +1,647 @@
+{
+  "version": 1,
+  "ownershipThreshold": "25.00",
+  "restrictedCountries": [
+    "BY",
+    "BI",
+    "CF",
+    "CU",
+    "CD",
+    "IR",
+    "IQ",
+    "LY",
+    "KP",
+    "RU",
+    "SO",
+    "SY",
+    "SS",
+    "VE",
+    "YE",
+    "ZW"
+  ],
+  "usStates": [
+    "AL",
+    "AK",
+    "AZ",
+    "AR",
+    "CA",
+    "CO",
+    "CT",
+    "DE",
+    "FL",
+    "GA",
+    "HI",
+    "ID",
+    "IL",
+    "IN",
+    "IA",
+    "KS",
+    "KY",
+    "LA",
+    "ME",
+    "MD",
+    "MA",
+    "MI",
+    "MN",
+    "MS",
+    "MO",
+    "MT",
+    "NE",
+    "NV",
+    "NH",
+    "NJ",
+    "NM",
+    "NY",
+    "NC",
+    "ND",
+    "OH",
+    "OK",
+    "OR",
+    "PA",
+    "RI",
+    "SC",
+    "SD",
+    "TN",
+    "TX",
+    "UT",
+    "VT",
+    "VA",
+    "WA",
+    "WV",
+    "WI",
+    "WY",
+    "DC",
+    "PR",
+    "GU",
+    "VI",
+    "AS",
+    "MP"
+  ],
+  "upload": {
+    "maxBytes": 5242880,
+    "mediaTypes": [
+      "image/jpeg",
+      "image/png",
+      "application/pdf"
+    ]
+  },
+  "types": {
+    "text": {
+      "max": 200
+    },
+    "longText": {
+      "max": 4000
+    },
+    "email": {
+      "max": 254
+    },
+    "phone": {
+      "max": 20
+    },
+    "country": {},
+    "usState": {},
+    "date": {},
+    "boolean": {},
+    "accepted": {},
+    "gender": {
+      "values": [
+        "MALE",
+        "FEMALE",
+        "OTHER"
+      ]
+    },
+    "idType": {
+      "values": [
+        "PASSPORT",
+        "NATIONAL_ID",
+        "DRIVER_LICENSE"
+      ]
+    },
+    "ownerRole": {
+      "values": [
+        "PRINCIPAL",
+        "OWNERSHIP",
+        "CONTROL"
+      ]
+    },
+    "percent": {
+      "scale": 2
+    },
+    "cnId": {},
+    "ssn": {},
+    "documentNumber": {
+      "max": 64
+    },
+    "hanName": {
+      "max": 64
+    }
+  },
+  "individual": {
+    "fields": [
+      {
+        "id": "firstName",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "middleName",
+        "type": "text",
+        "required": false,
+        "tier": "PII"
+      },
+      {
+        "id": "lastName",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "nativeLanguageEnglish",
+        "type": "boolean",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "nativeName",
+        "type": "text",
+        "required": {
+          "any": [
+            {
+              "field": "nationality",
+              "in": [
+                "CN"
+              ]
+            },
+            {
+              "field": "nativeLanguageEnglish",
+              "in": [
+                "false"
+              ]
+            }
+          ]
+        },
+        "tier": "PII",
+        "typeWhen": [
+          {
+            "when": {
+              "field": "nationality",
+              "in": [
+                "CN"
+              ]
+            },
+            "type": "hanName"
+          }
+        ]
+      },
+      {
+        "id": "phone",
+        "type": "phone",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "email",
+        "type": "email",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "street",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "city",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "state",
+        "type": "text",
+        "required": true,
+        "tier": "PII",
+        "typeWhen": [
+          {
+            "when": {
+              "field": "residenceCountry",
+              "in": [
+                "US"
+              ]
+            },
+            "type": "usState"
+          }
+        ]
+      },
+      {
+        "id": "postalCode",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "residenceCountry",
+        "type": "country",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "nationality",
+        "type": "country",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "idIssuingCountry",
+        "type": "country",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "gender",
+        "type": "gender",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "birthDate",
+        "type": "date",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "passportNumber",
+        "type": "documentNumber",
+        "required": true,
+        "tier": "SENSITIVE"
+      },
+      {
+        "id": "chinaIdNumber",
+        "type": "cnId",
+        "required": {
+          "field": "nationality",
+          "in": [
+            "CN"
+          ]
+        },
+        "tier": "SENSITIVE"
+      },
+      {
+        "id": "ssn",
+        "type": "ssn",
+        "required": {
+          "field": "nationality",
+          "in": [
+            "US"
+          ]
+        },
+        "tier": "SENSITIVE"
+      },
+      {
+        "id": "profile",
+        "type": "longText",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "wealthSource",
+        "type": "longText",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "politicallyExposed",
+        "type": "boolean",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "restrictedCountryTies",
+        "type": "boolean",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "declaration",
+        "type": "accepted",
+        "required": true,
+        "tier": "BASIC"
+      }
+    ],
+    "attachments": [
+      {
+        "slot": "passport",
+        "required": true
+      },
+      {
+        "slot": "chinaIdFront",
+        "required": {
+          "field": "nationality",
+          "in": [
+            "CN"
+          ]
+        }
+      },
+      {
+        "slot": "chinaIdBack",
+        "required": {
+          "field": "nationality",
+          "in": [
+            "CN"
+          ]
+        }
+      },
+      {
+        "slot": "wealthProof",
+        "required": true
+      },
+      {
+        "slot": "addressProof",
+        "required": true
+      },
+      {
+        "slot": "selfieWithNote",
+        "required": true
+      }
+    ]
+  },
+  "business": {
+    "fields": [
+      {
+        "id": "companyName",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "nativeLanguageEnglish",
+        "type": "boolean",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "companyNativeName",
+        "type": "text",
+        "required": {
+          "field": "nativeLanguageEnglish",
+          "in": [
+            "false"
+          ]
+        },
+        "tier": "BASIC"
+      },
+      {
+        "id": "registrationCountry",
+        "type": "country",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "registrationState",
+        "type": "usState",
+        "required": {
+          "field": "registrationCountry",
+          "in": [
+            "US"
+          ]
+        },
+        "tier": "BASIC"
+      },
+      {
+        "id": "registrationDate",
+        "type": "date",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "registrationNumber",
+        "type": "documentNumber",
+        "required": true,
+        "tier": "SENSITIVE"
+      },
+      {
+        "id": "operatingCountry",
+        "type": "country",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "operatingStreet",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "operatingCity",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "operatingState",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC",
+        "typeWhen": [
+          {
+            "when": {
+              "field": "operatingCountry",
+              "in": [
+                "US"
+              ]
+            },
+            "type": "usState"
+          }
+        ]
+      },
+      {
+        "id": "website",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "principalName",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "principalTitle",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "principalPhone",
+        "type": "phone",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "principalEmail",
+        "type": "email",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "ownersAboveThreshold",
+        "type": "boolean",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "businessDescription",
+        "type": "longText",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "fundsSource",
+        "type": "longText",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "accountPurpose",
+        "type": "longText",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "customerProfile",
+        "type": "longText",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "regulatoryAction",
+        "type": "boolean",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "restrictedCountryTies",
+        "type": "boolean",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "declaration",
+        "type": "accepted",
+        "required": true,
+        "tier": "BASIC"
+      },
+      {
+        "id": "submitterName",
+        "type": "text",
+        "required": true,
+        "tier": "PII"
+      },
+      {
+        "id": "submitterTitle",
+        "type": "text",
+        "required": true,
+        "tier": "BASIC"
+      }
+    ],
+    "attachments": [
+      {
+        "slot": "incorporation",
+        "required": true
+      },
+      {
+        "slot": "governance",
+        "required": true
+      },
+      {
+        "slot": "operatingAddressProof",
+        "required": true
+      },
+      {
+        "slot": "companyWealthProof",
+        "required": true
+      },
+      {
+        "slot": "amlPolicy",
+        "required": false
+      },
+      {
+        "slot": "ownershipChart",
+        "required": true
+      }
+    ],
+    "owners": {
+      "min": 1,
+      "max": 20,
+      "fields": [
+        {
+          "id": "name",
+          "type": "text",
+          "required": true,
+          "tier": "PII"
+        },
+        {
+          "id": "role",
+          "type": "ownerRole",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "percent",
+          "type": "percent",
+          "required": {
+            "field": "role",
+            "in": [
+              "OWNERSHIP"
+            ]
+          },
+          "tier": "BASIC"
+        },
+        {
+          "id": "controlDescription",
+          "type": "text",
+          "required": {
+            "field": "role",
+            "in": [
+              "CONTROL"
+            ]
+          },
+          "tier": "BASIC"
+        },
+        {
+          "id": "birthDate",
+          "type": "date",
+          "required": true,
+          "tier": "PII"
+        },
+        {
+          "id": "nationality",
+          "type": "country",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "idType",
+          "type": "idType",
+          "required": true,
+          "tier": "BASIC"
+        },
+        {
+          "id": "idNumber",
+          "type": "documentNumber",
+          "required": true,
+          "tier": "SENSITIVE"
+        }
+      ],
+      "attachments": [
+        {
+          "slot": "ownerId",
+          "required": true
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "currencies": {
+    "USD": {
+      "scale": 2
+    },
+    "USDT": {
+      "scale": 6
+    }
+  },
+  "rails": {
+    "USD_ABA": "USD",
+    "USD_SWIFT": "USD",
+    "ERC20": "USDT",
+    "TRC20": "USDT",
+    "SOL": "USDT"
+  },
+  "networks": [
+    "ERC20",
+    "TRC20",
+    "SOL"
+  ],
+  "convertPairs": [
+    [
+      "USD",
+      "USDT"
+    ],
+    [
+      "USDT",
+      "USD"
+    ]
+  ],
+  "locales": [
+    "zh-CN",
+    "en-US"
+  ],
+  "applicantTypes": [
+    "INDIVIDUAL",
+    "BUSINESS"
+  ],
+  "kycStatuses": [
+    "UNSUBMITTED",
+    "PENDING_INTERNAL",
+    "APPROVED_INTERNAL",
+    "REJECTED_INTERNAL",
+    "PENDING_KYC_VENDOR",
+    "APPROVED_KYC_VENDOR",
+    "REJECTED_KYC_VENDOR",
+    "PENDING_VA_PROVIDER",
+    "REJECTED_VA_PROVIDER",
+    "VA_OPENED",
+    "ALLOCATING_ADDRESSES",
+    "PROVISIONING_REVIEW",
+    "ACTIVE",
+    "SUSPENDED"
+  ],
+  "kycStages": [
+    "INTERNAL",
+    "KYC_VENDOR",
+    "VA_PROVIDER",
+    "PROVISIONING"
+  ],
+  "stageStatuses": [
+    "WAITING",
+    "IN_PROGRESS",
+    "APPROVED",
+    "REJECTED"
+  ],
+  "scanStatuses": [
+    "QUARANTINED",
+    "CLEAN",
+    "REJECTED"
+  ],
+  "recoveryKinds": [
+    "LOST_TOTP",
+    "LOST_FUND_PASSWORD"
+  ],
+  "recoveryStatuses": [
+    "PENDING_REVIEW",
+    "APPROVED",
+    "REJECTED"
+  ],
+  "transactionTypes": [
+    "DEPOSIT",
+    "WITHDRAWAL",
+    "CONVERT"
+  ],
+  "displayStatuses": [
+    "PROCESSING",
+    "COMPLETED",
+    "FAILED"
+  ],
+  "depositStatuses": {
+    "OBSERVED": "PROCESSING",
+    "CONFIRMING": "PROCESSING",
+    "KYT_PENDING": "PROCESSING",
+    "COMPLIANCE_HOLD": "PROCESSING",
+    "RETURNING": "PROCESSING",
+    "AVAILABLE": "COMPLETED",
+    "RETURNED": "FAILED",
+    "REVERSED": "FAILED"
+  },
+  "withdrawalStatuses": {
+    "FROZEN_EVALUATING": "PROCESSING",
+    "PENDING_REVIEW": "PROCESSING",
+    "PENDING_PAYOUT": "PROCESSING",
+    "DISPATCHING": "PROCESSING",
+    "SENT_PROCESSING": "PROCESSING",
+    "PARTIAL_SETTLED": "PROCESSING",
+    "UNKNOWN_RECONCILING": "PROCESSING",
+    "COMPLETED": "COMPLETED",
+    "BOUNCED_RECORDED": "COMPLETED",
+    "REJECTED_REFUNDED": "FAILED",
+    "FAILED_REFUNDED": "FAILED"
+  },
+  "convertStatuses": {
+    "FILLED": "COMPLETED"
+  },
+  "failureReasons": [
+    "REVIEW_REJECTED",
+    "COMPLIANCE_REJECTED",
+    "BANK_REJECTED",
+    "NETWORK_REJECTED",
+    "RETURNED_TO_SENDER",
+    "DEPOSIT_REVERSED"
+  ],
+  "problems": [
+    "INVALID_REQUEST",
+    "UNAUTHENTICATED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "CONFLICT",
+    "RATE_LIMITED",
+    "UNAVAILABLE",
+    "INVALID_CREDENTIALS",
+    "ACCOUNT_LOCKED",
+    "EMAIL_TAKEN",
+    "EMAIL_UNVERIFIED",
+    "TOKEN_INVALID",
+    "PASSWORD_WEAK",
+    "PASSWORD_REUSED",
+    "OTP_REQUIRED",
+    "OTP_INVALID",
+    "FUND_PASSWORD_REQUIRED",
+    "FUND_PASSWORD_INVALID",
+    "TOTP_REQUIRED",
+    "SECURITY_COOLDOWN",
+    "KYC_REQUIRED",
+    "KYC_INCOMPLETE",
+    "KYC_STALE",
+    "ACCOUNT_SUSPENDED",
+    "ATTACHMENT_INVALID",
+    "ATTACHMENT_TOO_LARGE",
+    "TARGET_INVALID",
+    "AMOUNT_BELOW_MINIMUM",
+    "AMOUNT_ABOVE_MAXIMUM",
+    "FEE_CHANGED",
+    "INSUFFICIENT_BALANCE",
+    "WITHDRAWALS_HALTED",
+    "QUOTE_EXPIRED",
+    "QUOTE_INVALIDATED",
+    "CONVERT_UNAVAILABLE",
+    "CONVERT_LIMIT"
+  ]
+}
