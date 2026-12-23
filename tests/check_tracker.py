@@ -317,10 +317,11 @@ def verify_octoport(book, parents):
             check(record[column] in allowed, f"{key} 的{column}取值无效")
         state = record["实施状态"]
         owner, evidence = ("" if record[c] == "—" else record[c] for c in ("实施人", "证据索引"))
-        check([sheet.get(c + row) for c in "IJK"] == [state, owner, evidence],
+        # Office may omit blank cells on save. A missing cell is an empty one.
+        check([sheet.get(c + row, "") for c in "IJK"] == [state, owner, evidence],
               key + " 状态、实施人或证据索引与 MASTER 不符")
         implementers[key] = identity(owner)
-        signer, signed_on = sheet.get("L" + row), sheet.get("M" + row)
+        signer, signed_on = sheet.get("L" + row, ""), sheet.get("M" + row, "")
         if state == "待实施":
             check([record[c] for c in ("本地开发", "独立评审", "合并", "首尔部署")] ==
                   ["未开始", "未开始", "未合并", "未部署"], key + " 已有进度却仍记待实施")
@@ -363,7 +364,7 @@ def verify_octoport(book, parents):
         result = results[key]
         check(result in ("待验收", "通过", "受阻", "失败"), key + " 结论取值无效")
         if result == "待验收":
-            check(sheet.get("L" + row) == "" and sheet.get("M" + row) == "",
+            check(sheet.get("L" + row, "") == "" and sheet.get("M" + row, "") == "",
                   key + " 结论待验收时不得保留复核人或日期，请人工清除")
         if result == "通过":
             # M5 owners (OC24 on OW22) follow later and do not hold back the M0～M4 conclusion.

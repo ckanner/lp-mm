@@ -31,14 +31,14 @@ def drift(path, progress):
     rows = dict(found)
     tracker.check(len(found) == len(rows) and set(rows) == set(progress), "执行表与 MASTER 的 OC 编号不一致")
     stale = [key for key, record in progress.items() if stale_signature(sheet, rows[key], record)]
-    tracker.check(not stale, "、".join(stale) + " 的验收人或日期已不对应当前状态和实施人，"
-                  "请先在执行表中人工清除，工具不会自动清除")
+    tracker.check(not stale, "、".join(stale) + " 的验收人或日期与执行表中的状态、实施人不对应。"
+                  "若是返工前的旧签名，请人工清除；若是新签名，请先同步状态再签字。工具不会自动清除")
     changes = []
     for key, record in progress.items():
         for column, name in COLUMNS:
             wanted = "" if record[name] == "—" else record[name]
             ref = column + rows[key]
-            stored = sheet.get(ref)
+            stored = sheet.get(ref, "")  # a blank cell may be omitted when the workbook is saved
             if stored != wanted or isinstance(stored, tracker.Formula):
                 changes.append((ref, stored, wanted))
     return changes
@@ -71,8 +71,28 @@ def replace_cell(xml, ref, value):
         return f'{head} t="inlineStr"><{prefix}is><{prefix}t>{escape(value)}</{prefix}t></{prefix}is></{prefix}c>'
 
     result, count = pattern.subn(cell, xml)
+    if count == 0:
+        return insert_cell(xml, ref, value)
     tracker.check(count == 1, "工作表中找不到唯一的单元格 " + ref)
     return result
+
+
+def insert_cell(xml, ref, value):
+    """Office may drop an empty cell on save. Put it back in column order inside its own row."""
+    column, number = ref[0], ref[1:]
+    rows = list(re.finditer(rf'<(?P<p>(?:\w+:)?)row\b(?=[^>]*\sr="{number}")[^>]*(?<!/)>(?P<cells>.*?)</(?P=p)row>', xml, re.DOTALL))
+    tracker.check(len(rows) == 1, f"工作表中找不到唯一的单元格 {ref}，第 {number} 行缺失或重复")
+    row = rows[0]
+    prefix = row["p"]
+    # Another spelling of the same reference means an unsupported layout, never a second cell.
+    tracker.check(not re.search(rf'\br=["\']{ref}["\']', row["cells"]), "工作表中找不到唯一的单元格 " + ref)
+    if not value:
+        return xml
+    later = [cell.start() for cell in re.finditer(rf'<{prefix}c\b[^>]*?\sr="([A-Z]+)\d+"', row["cells"])
+             if (len(cell[1]), cell[1]) > (1, column)]
+    at = row.start("cells") + (later[0] if later else len(row["cells"]))
+    text = f'<{prefix}c r="{ref}" t="inlineStr"><{prefix}is><{prefix}t>{escape(value)}</{prefix}t></{prefix}is></{prefix}c>'
+    return xml[:at] + text + xml[at:]
 
 
 def write_changes(path, changes):
