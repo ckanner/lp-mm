@@ -14,8 +14,8 @@ import (
 
 var (
 	webhookNow = time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
-	oldKey     = WebhookKey{Version: "k1", Secret: bytes.Repeat([]byte{1}, 32), NotAfter: webhookNow.Add(time.Hour)}
-	newKey     = WebhookKey{Version: "k2", Secret: bytes.Repeat([]byte{2}, 32), NotBefore: webhookNow}
+	oldKey     = WebhookKey{Version: "k1", Secret: NewSecret(strings.Repeat("\x01", 32)), NotAfter: webhookNow.Add(time.Hour)}
+	newKey     = WebhookKey{Version: "k2", Secret: NewSecret(strings.Repeat("\x02", 32)), NotBefore: webhookNow}
 )
 
 func newVerifier(t *testing.T, now time.Time) *Verifier {
@@ -37,7 +37,7 @@ func signed(k WebhookKey, at time.Time) SignedPayload {
 // The expected text is spelled out here, so a change of the simulated protocol
 // cannot pass unnoticed.
 func TestWebhookCanonicalForm(t *testing.T) {
-	mac := hmac.New(sha256.New, newKey.Secret)
+	mac := hmac.New(sha256.New, []byte(newKey.Secret.Reveal()))
 	mac.Write([]byte("23:octoport-sim-webhook/v1\n3:sim\n2:k2\n10:1797987600\n4:x-id\n2:e1\n7:x-topic\n1:t\n7:{\"a\":1}\n"))
 	p := signed(newKey, webhookNow)
 	if want := hex.EncodeToString(mac.Sum(nil)); p.Signature != want {
@@ -139,12 +139,17 @@ func TestWebhookConfiguration(t *testing.T) {
 	if _, err := NewVerifier(good); err != nil {
 		t.Fatal(err)
 	}
-	short := oldKey
-	short.Secret = short.Secret[:31]
+	short, zero, backwards, instant := oldKey, oldKey, newKey, newKey
+	short.Secret = NewSecret(strings.Repeat("x", 31))
+	zero.Secret = NewSecret(strings.Repeat("\x00", 64))
+	backwards.NotAfter, instant.NotAfter = newKey.NotBefore.Add(-time.Second), newKey.NotBefore
 	for name, change := range map[string]func(*VerifierConfig){
 		"provider": func(c *VerifierConfig) { c.Provider = "" }, "keys": func(c *VerifierConfig) { c.Keys = nil },
 		"repeated version": func(c *VerifierConfig) { c.Keys = []WebhookKey{oldKey, oldKey} }, "short secret": func(c *VerifierConfig) { c.Keys = []WebhookKey{short} },
-		"no version": func(c *VerifierConfig) { c.Keys = []WebhookKey{{Secret: oldKey.Secret}} }, "header case": func(c *VerifierConfig) { c.Headers = []string{"X-Id"} },
+		"empty secret": func(c *VerifierConfig) { c.Keys = []WebhookKey{{Version: "k1"}} }, "zero secret": func(c *VerifierConfig) { c.Keys = []WebhookKey{zero} },
+		"inverted validity": func(c *VerifierConfig) { c.Keys = []WebhookKey{oldKey, backwards} }, "empty validity": func(c *VerifierConfig) { c.Keys = []WebhookKey{instant} },
+		"repeated header": func(c *VerifierConfig) { c.Headers = []string{"x-id", "x-topic", "x-id"} },
+		"no version":      func(c *VerifierConfig) { c.Keys = []WebhookKey{{Secret: oldKey.Secret}} }, "header case": func(c *VerifierConfig) { c.Headers = []string{"X-Id"} },
 		"empty header": func(c *VerifierConfig) { c.Headers = []string{""} }, "age": func(c *VerifierConfig) { c.MaxAge = 0 },
 		"skew": func(c *VerifierConfig) { c.MaxSkew = -1 }, "clock": func(c *VerifierConfig) { c.Now = nil },
 	} {
@@ -155,11 +160,9 @@ func TestWebhookConfiguration(t *testing.T) {
 		}
 	}
 	// The caller's slices no longer matter once the verifier exists.
-	secret, names := bytes.Clone(oldKey.Secret), []string{"x-id"}
-	k := oldKey
-	k.Secret = secret
-	v, _ := NewVerifier(VerifierConfig{Provider: "sim", Keys: []WebhookKey{k}, Headers: names, MaxAge: time.Minute, Now: func() time.Time { return webhookNow }})
-	secret[0], names[0] = 9, "x-other"
+	keys, names := []WebhookKey{oldKey}, []string{"x-id"}
+	v, _ := NewVerifier(VerifierConfig{Provider: "sim", Keys: keys, Headers: names, MaxAge: time.Minute, Now: func() time.Time { return webhookNow }})
+	keys[0], names[0] = newKey, "x-other"
 	p := SignedPayload{Provider: "sim", KeyVersion: "k1", Timestamp: webhookNow.Unix(), Headers: map[string]string{"x-id": "1"}}
 	p.Signature = oldKey.Sign(p)
 	if err := v.Verify(p); err != nil {

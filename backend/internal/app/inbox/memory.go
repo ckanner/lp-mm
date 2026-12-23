@@ -75,17 +75,36 @@ func (m *Memory) Consume(ctx context.Context, key Key, apply func(context.Contex
 		return out, nil
 	}
 	r.Attempts++
-	tx := &MemoryTx{facts: maps.Clone(m.facts), effects: slices.Clone(m.effects)}
-	result, err := apply(ctx, tx, r.Event)
-	if err == nil {
-		err = ctx.Err() // A canceled transaction does not commit.
-	}
+	var result Result
+	err := m.transact(ctx, func(ctx context.Context, tx *MemoryTx) (err error) {
+		result, err = apply(ctx, tx, r.Event)
+		return err
+	})
 	if err != nil {
 		return *r, err
 	}
-	m.facts, m.effects = tx.facts, tx.effects
 	r.State, r.Result = Processed, result
 	return *r, nil
+}
+
+// Within runs one transaction that belongs to no event, for example to Apply a
+// synchronous answer.
+func (m *Memory) Within(ctx context.Context, do func(context.Context, *MemoryTx) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.transact(ctx, do)
+}
+
+func (m *Memory) transact(ctx context.Context, do func(context.Context, *MemoryTx) error) error {
+	tx := &MemoryTx{facts: maps.Clone(m.facts), effects: slices.Clone(m.effects)}
+	if err := do(ctx, tx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err // A canceled transaction does not commit.
+	}
+	m.facts, m.effects = tx.facts, tx.effects
+	return nil
 }
 
 func (m *Memory) Pending(ctx context.Context, limit int) ([]Key, error) {

@@ -31,6 +31,17 @@ func TestChainRequests(t *testing.T) {
 	if !p.Valid() {
 		t.Fatal("valid payout")
 	}
+	other := p
+	other.PayoutID = "P2"
+	if other.Target() != p.Target() {
+		t.Fatal("only the receiver identifies the target")
+	}
+	for _, change := range []func(*CryptoPayoutRequest){func(p *CryptoPayoutRequest) { p.Address = "T" }, func(p *CryptoPayoutRequest) { p.Network = "ERC20" }} {
+		moved := p
+		if change(&moved); moved.Target() == p.Target() {
+			t.Error("same target", moved)
+		}
+	}
 	for name, change := range map[string]func(*CryptoPayoutRequest){
 		"number": func(p *CryptoPayoutRequest) { p.PayoutID = "" }, "other chain": func(p *CryptoPayoutRequest) { p.Network = "SOL" },
 		"zero": func(p *CryptoPayoutRequest) { p.Amount = ports.Money{Asset: "USDT"} }, "no asset": func(p *CryptoPayoutRequest) { p.Amount.Asset = "" },

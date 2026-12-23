@@ -1,9 +1,10 @@
 package simcobo_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 
 var (
 	now = time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
-	key = ports.WebhookKey{Version: "k1", Secret: bytes.Repeat([]byte{7}, 32)}
+	key = ports.WebhookKey{Version: "k1", Secret: ports.NewSecret(strings.Repeat("\x07", 32))}
 )
 
 func dec(t *testing.T, text string) amount.Decimal {
@@ -31,7 +32,7 @@ func dec(t *testing.T, text string) amount.Decimal {
 }
 
 func config(t *testing.T) simcobo.Config {
-	stock := simcobo.Stock{Token: dec(t, "5000"), Gas: dec(t, "1")}
+	stock := simcobo.Stock{Token: dec(t, "5000"), Gas: dec(t, "10")}
 	return simcobo.Config{Now: func() time.Time { return now }, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 1,
 		Opening: map[string]simcobo.Stock{"ERC20": stock, "TRC20": stock, "SOL": stock}}
 }
@@ -48,10 +49,24 @@ func start(t *testing.T) *simcobo.Simulator {
 func allocate(t *testing.T, s *simcobo.Simulator, customer, network string) custody.DepositAddress {
 	t.Helper()
 	a, err := s.AllocateDepositAddress(t.Context(), custody.AddressRequest{RequestID: customer + "-" + network, CustomerRef: customer, Asset: "USDT", Network: network})
-	if err != nil || !address.ValidWallet("USDT", network, a.Address) {
+	if err != nil || !simcobo.ValidAddress(network, a.Address) {
 		t.Fatal(a, err)
 	}
 	return a
+}
+
+func deliveries(resend func(...simkit.Fault) []ports.SignedPayload) porttest.Webhooks {
+	one := func(faults ...simkit.Fault) func() ports.SignedPayload {
+		return func() ports.SignedPayload { return resend(faults...)[0] }
+	}
+	return porttest.Webhooks{Event: one(), Expired: one(simkit.Expired), Garbled: one(simkit.Garbled)}
+}
+
+// Real published addresses. The simulator never sends anything to them.
+var receivers = map[string][2]string{
+	"ERC20": {"0xdAC17F958D2ee523a2206206994597C13D831ec7", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"},
+	"TRC20": {"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "TJRyWwFs9wTFGZg3JbrVriFbNfCug5tDeC"},
+	"SOL":   {"4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"},
 }
 
 // Gas is paid in the native asset of each network and in nothing else.
@@ -59,29 +74,39 @@ func TestContract(t *testing.T) {
 	for network, c := range map[string]struct{ gas, cost string }{"ERC20": {"ETH", "0.0004"}, "TRC20": {"TRX", "0.5"}, "SOL": {"SOL", "0.000005"}} {
 		t.Run(network, func(t *testing.T) {
 			s := start(t)
-			to := allocate(t, s, "payee", network)
 			porttest.Custody{
-				Provider: s, Address: custody.AddressRequest{RequestID: "R1", CustomerRef: "W1", Asset: "USDT", Network: network},
-				Payout: custody.CryptoPayoutRequest{PayoutID: "P1", Network: network, Address: to.Address, Amount: ports.Money{Asset: "USDT", Value: dec(t, "998")}},
+				Webhooks: deliveries(s.Resend), ValidAddress: simcobo.ValidAddress, Other: receivers[network][1], Provider: s, Address: custody.AddressRequest{RequestID: "R1", CustomerRef: "W1", Asset: "USDT", Network: network},
+				Payout: custody.CryptoPayoutRequest{PayoutID: "P1", Network: network, Address: receivers[network][0], Amount: ports.Money{Asset: "USDT", Value: dec(t, "998")}},
 				Fail: func(call string, executed bool) {
 					s.FailNext(call, map[bool]simkit.Reply{true: simkit.TimeoutExecuted, false: simkit.TimeoutLost}[executed])
 				},
-				Settle: func(id string) error { return s.Settle(id, dec(t, c.cost)) },
-				Event:  func() ports.SignedPayload { return s.Drain()[0] },
+				Script: porttest.Script{CostAsset: c.gas,
+					Settle: func(id string) error { return s.Settle(id, dec(t, c.cost)) },
+					Part:   func(id string, value amount.Decimal) error { return s.Pay(id, value, dec(t, c.cost)) },
+					Refuse: func(id string) error { return s.Fail(id, "NETWORK_REJECTED") },
+					Return: func(id string) error { _, err := s.Return(id, dec(t, "998"), dec(t, "0")); return err },
+					Deposit: func(to string) error {
+						_, err := s.Deliver(simcobo.Coin{Address: to, From: receivers[network][1], Amount: dec(t, "100")})
+						return err
+					},
+				},
 			}.Run(t.Context(), t)
 			o, err := s.QueryPayout(t.Context(), "P1")
 			if err != nil || o.Cost != (ports.Money{Asset: c.gas, Value: dec(t, c.cost)}) || o.Requested.Value != dec(t, "998") {
 				t.Fatal(o, err)
 			}
 			page, _ := s.ListBalancesAndTransfers(t.Context(), "")
-			left, _ := dec(t, "1").Sub(dec(t, c.cost))
+			left := dec(t, "10")
+			for range 3 { // The payout, the partial one and the simultaneous one.
+				left, _ = left.Sub(dec(t, c.cost))
+			}
 			for _, b := range page.Balances {
 				want := dec(t, "5000")
 				if b.Asset != "USDT" {
-					want = dec(t, "1")
+					want = dec(t, "10")
 				}
 				if b.Network == network && b.Asset == "USDT" {
-					want = dec(t, "4002")
+					want = dec(t, "3603") // 998 twice and 499 out, 998 and 100 in.
 				} else if b.Network == network {
 					want = left
 				}
@@ -111,6 +136,60 @@ func TestAddresses(t *testing.T) {
 	}
 	if len(seen) != 6 {
 		t.Fatal(seen)
+	}
+}
+
+// A customer who copies a simulated address into a real wallet must be stopped
+// by that wallet. The contract text still accepts it, so the pages work.
+func TestSimulatedAddressesAreNotReal(t *testing.T) {
+	s := start(t)
+	contract := regexp.MustCompile("^[A-Za-z0-9]{26,64}$") // The address pattern of the wallet contract.
+	for _, network := range custody.Networks() {
+		a := allocate(t, s, "W1", network).Address
+		for _, live := range custody.Networks() {
+			if address.ValidWallet("USDT", live, a) || live != network && simcobo.ValidAddress(live, a) {
+				t.Error("accepted elsewhere", live, a)
+			}
+		}
+		if !strings.HasPrefix(a, "SIM"+network) || !contract.MatchString(a) {
+			t.Error("no marker", a)
+		}
+		if o, err := s.InitiateCryptoPayout(t.Context(), custody.CryptoPayoutRequest{PayoutID: "P1", Network: network, Address: a, Amount: ports.Money{Asset: "USDT", Value: dec(t, "1")}}); !errors.Is(err, ports.ErrInvalid) || o != ports.UnknownPayout("P1") {
+			t.Error("a payout uses real formats only", o, err)
+		}
+		for _, bad := range []string{"", "SIM" + network, strings.ToUpper(a), a + "00", a[:len(a)-2], strings.TrimPrefix(a, "SIM"+network), receivers[network][0]} {
+			if simcobo.ValidAddress(network, bad) {
+				t.Error("accepted", bad)
+			}
+		}
+	}
+	if simcobo.ValidAddress("BTC", "SIMBTC"+strings.Repeat("00", 20)) {
+		t.Error("unknown network")
+	}
+}
+
+// The first transfer was accepted although the answer was lost. The retry has a
+// blank in front of the address.
+func TestMalformedRetry(t *testing.T) {
+	s := start(t)
+	in := custody.CryptoPayoutRequest{PayoutID: "P1", Network: "TRC20", Address: receivers["TRC20"][0], Amount: ports.Money{Asset: "USDT", Value: dec(t, "998")}}
+	s.FailNext(simcobo.OpPayout, simkit.TimeoutExecuted)
+	if _, err := s.InitiateCryptoPayout(t.Context(), in); !errors.Is(err, ports.ErrTimeout) {
+		t.Fatal(err)
+	}
+	bad := in
+	bad.Address = " " + bad.Address
+	if o, err := s.InitiateCryptoPayout(t.Context(), bad); !errors.Is(err, ports.ErrConflict) || errors.Is(err, ports.ErrInvalid) || o != ports.UnknownPayout("P1") {
+		t.Fatal(o, err)
+	}
+	if o, err := s.QueryPayout(t.Context(), "P1"); err != nil || o.Outcome != ports.Accepted || o.Target != in.Target() {
+		t.Fatal(o, err)
+	}
+	if err := s.Freeze("TRC20", dec(t, "4002.000001")); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatal(err)
+	}
+	if err := s.Freeze("TRC20", dec(t, "4002")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -175,7 +254,7 @@ func TestMalformedEvents(t *testing.T) {
 		"screening without a result": {ports.EventScreening, plain}, "transfer with a risk": {ports.EventTransfer, screened},
 	} {
 		s.Emit(c.kind, c.data)
-		if e, err := s.VerifyWebhook(s.Drain()[0]); !errors.Is(err, ports.ErrMalformed) || e != (custody.WebhookEvent{}) {
+		if e, err := s.VerifyWebhook(s.Drain()[0]); !errors.Is(err, ports.ErrMalformed) || e.Delivery.EventID == "" || e != (custody.WebhookEvent{Delivery: e.Delivery}) {
 			t.Error(name, err)
 		}
 	}

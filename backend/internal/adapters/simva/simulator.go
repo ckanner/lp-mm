@@ -20,6 +20,7 @@ const (
 // Operation names for FailNext and Calls.
 const (
 	OpOpen      = "open"
+	OpFind      = "find"
 	OpQuery     = simkit.OpQuery
 	OpPayout    = simkit.OpPayout
 	OpStatement = simkit.OpStatement
@@ -83,12 +84,30 @@ func (s *Simulator) OpenVirtualAccount(ctx context.Context, in fiatrail.AccountR
 			old = opened{in, &fiatrail.VirtualAccount{VendorRef: s.NextID("va"), CustomerRef: in.CustomerRef, Currency: in.Currency,
 				State: fiatrail.AccountPending, HolderName: in.HolderName, At: s.Now()}}
 			s.customers[who], s.accounts[old.account.VendorRef] = old, old.account
-			s.Emit(ports.EventAccount, *old.account)
+			s.Emit(ports.EventAccount, frame(*old.account))
 		}
 		if old.request != in {
 			return ports.ErrConflict
 		}
 		s.requests[in.RequestID] = old
+		out = *old.account
+		return nil
+	})
+	if err != nil {
+		return fiatrail.VirtualAccount{}, err
+	}
+	return out, nil
+}
+
+// FindAccount looks a request number up. It is the first step after a lost
+// reply, when the caller has no VendorRef yet.
+func (s *Simulator) FindAccount(ctx context.Context, requestID string) (fiatrail.VirtualAccount, error) {
+	var out fiatrail.VirtualAccount
+	err := s.Call(ctx, OpFind, func() error {
+		old, found := s.requests[requestID]
+		if !found {
+			return ports.ErrNotFound
+		}
 		out = *old.account
 		return nil
 	})
@@ -118,7 +137,7 @@ func (s *Simulator) QueryAccount(ctx context.Context, vendorRef string) (fiatrai
 // bank has the routing number, and 0 in the BIC location marks a test code.
 func (s *Simulator) Approve(vendorRef string) error {
 	return s.decide(vendorRef, func(a *fiatrail.VirtualAccount) {
-		a.State, a.BankName, a.AccountNumber = fiatrail.AccountOpen, "Simulated Bank", s.NextID("acct")
+		a.State, a.BankName, a.AccountNumber = fiatrail.AccountOpen, "Simulated Bank", ports.NewSecret(s.NextID("acct"))
 		a.RoutingNumber, a.SwiftCode, a.Reference = "999999992", "ZZZZUS00", a.VendorRef
 	})
 }
@@ -142,18 +161,18 @@ func (s *Simulator) decide(vendorRef string, change func(*fiatrail.VirtualAccoun
 		}
 		change(a)
 		a.At = s.Now()
-		s.Emit(ports.EventAccount, *a)
+		s.Emit(ports.EventAccount, frame(*a))
 		return nil
 	})
 }
 
 func (s *Simulator) InitiateWirePayout(ctx context.Context, in fiatrail.WirePayoutRequest) (fiatrail.PayoutObservation, error) {
-	if !in.Valid() {
-		return ports.UnknownPayout(in.PayoutID), ports.ErrInvalid
-	}
-	return s.Initiate(ctx, simkit.Intent{PayoutID: in.PayoutID, Network: in.Rail, Counterparty: in.HolderName,
-		Pool: dollars, Cost: dollars, Amount: in.Amount.Value, Content: in})
+	return s.Initiate(ctx, simkit.Intent{PayoutID: in.PayoutID, Network: in.Rail, Counterparty: in.HolderName, Target: in.Target(),
+		Pool: dollars, Cost: dollars, Amount: in.Amount.Value, Content: in, Malformed: !in.Valid()})
 }
+
+// Freeze sets the part of the pool the bank holds back.
+func (s *Simulator) Freeze(value amount.Decimal) error { return s.Treasury.Freeze(dollars, value) }
 
 // Wire is one incoming transfer. Originator is the name the sending bank
 // reports. Whether it matches the holder is for the caller to decide.
@@ -170,22 +189,52 @@ func (s *Simulator) Deliver(w Wire) (ports.TransferID, error) {
 		if a == nil || a.State != fiatrail.AccountOpen || w.Originator == "" {
 			return ports.ErrInvalid
 		}
-		out, err = s.Receive(simkit.Arrival{Pool: dollars, Network: w.Rail, TxID: w.TxID, Line: w.Line, Counterparty: w.Originator,
+		out, err = s.Receive(simkit.Arrival{Pool: dollars, Network: w.Rail, TxID: w.TxID, Line: w.Line, Counterparty: ports.NewSecret(w.Originator),
 			Destination: w.VendorRef, Amount: w.Amount})
 		return err
 	})
 	return out, err
 }
 
+// accountFrame names every field on purpose: a VirtualAccount encodes as
+// redacted text.
+type accountFrame struct {
+	VendorRef     string                `json:"vendor_ref"`
+	CustomerRef   string                `json:"customer_ref"`
+	Currency      string                `json:"currency"`
+	State         fiatrail.AccountState `json:"state"`
+	HolderName    string                `json:"holder_name"`
+	BankName      string                `json:"bank_name,omitempty"`
+	AccountNumber string                `json:"account_number,omitempty"`
+	RoutingNumber string                `json:"routing_number,omitempty"`
+	SwiftCode     string                `json:"swift_code,omitempty"`
+	Reference     string                `json:"reference,omitempty"`
+	Reason        string                `json:"reason,omitempty"`
+	At            time.Time             `json:"at"`
+}
+
+func frame(a fiatrail.VirtualAccount) accountFrame {
+	return accountFrame{a.VendorRef, a.CustomerRef, a.Currency, a.State, a.HolderName.Reveal(), a.BankName, a.AccountNumber.Reveal(),
+		a.RoutingNumber, a.SwiftCode, a.Reference, a.Reason, a.At}
+}
+
+func (w accountFrame) account() fiatrail.VirtualAccount {
+	return fiatrail.VirtualAccount{VendorRef: w.VendorRef, CustomerRef: w.CustomerRef, Currency: w.Currency, State: w.State,
+		HolderName: ports.NewSecret(w.HolderName), BankName: w.BankName, AccountNumber: ports.NewSecret(w.AccountNumber),
+		RoutingNumber: w.RoutingNumber, SwiftCode: w.SwiftCode, Reference: w.Reference, Reason: w.Reason, At: w.At}
+}
+
 func (s *Simulator) VerifyWebhook(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
 	f, err := s.Open(p)
 	if err != nil {
-		return fiatrail.WebhookEvent{}, err
+		return fiatrail.WebhookEvent{Delivery: f.Delivery}, err
 	}
 	out := fiatrail.WebhookEvent{Delivery: f.Delivery, Kind: f.Kind}
 	switch f.Kind {
 	case ports.EventAccount:
-		err = f.Into(&out.Account)
+		var w accountFrame
+		err = f.Into(&w)
+		out.Account = w.account()
 		if out.Account.VendorRef == "" || out.Account.State != fiatrail.AccountPending && !out.Account.State.Final() {
 			err = ports.ErrMalformed
 		}
@@ -197,7 +246,7 @@ func (s *Simulator) VerifyWebhook(p ports.SignedPayload) (fiatrail.WebhookEvent,
 		err = ports.ErrMalformed
 	}
 	if err != nil {
-		return fiatrail.WebhookEvent{}, err
+		return fiatrail.WebhookEvent{Delivery: f.Delivery}, err
 	}
 	return out, nil
 }

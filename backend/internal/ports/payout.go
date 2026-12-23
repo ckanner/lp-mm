@@ -25,6 +25,8 @@ type PayoutObservation struct {
 	PayoutID string
 	Outcome  Outcome
 	Network  string
+	// Target is the fingerprint of the receiver, equal to Target() of the request.
+	Target Digest
 	// Requested is the amount for the receiver, without any fee.
 	Requested Money
 	Settled   amount.Decimal
@@ -59,7 +61,7 @@ func (o PayoutObservation) Valid() bool {
 	}
 	settled, failed := Money{o.Requested.Asset, o.Settled}, Money{o.Requested.Asset, o.Failed}
 	rest, err := o.open()
-	if err != nil || o.PayoutID == "" || o.At.IsZero() || !o.Requested.Valid() || o.Requested.Value.Sign() == 0 ||
+	if err != nil || o.PayoutID == "" || o.Target == (Digest{}) || o.At.IsZero() || !o.Requested.Valid() || o.Requested.Value.Sign() == 0 ||
 		!settled.Valid() || !failed.Valid() || o.Cost != (Money{}) && !o.Cost.Valid() {
 		return false
 	}

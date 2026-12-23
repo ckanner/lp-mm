@@ -4,18 +4,24 @@
 package ports
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"unique"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 )
 
-// Only ErrInvalid proves that nothing was sent. ErrConflict says that another
-// request already owns the number. ErrUnknown, and every error a caller does
-// not recognize, leaves the outcome open: query the original number, keep the
-// funds reserved and never send again under a new one.
+// ErrInvalid proves only that this one call sent nothing. If an earlier call
+// with the same number ended unknown, that outcome is still open: query the
+// original before anything is released. ErrConflict says that the number already
+// belongs to different content, so the original has to be queried as well.
+// ErrUnknown, and every error a caller does not recognize, leaves the outcome
+// open: query the original number, keep the funds reserved and never send again
+// under a new one.
 var (
 	ErrInvalid  = errors.New("invalid channel request")
 	ErrConflict = errors.New("request number belongs to different content")
@@ -28,26 +34,54 @@ var (
 
 const hidden = "[redacted]"
 
-// Redacted keeps the struct that embeds it out of fmt and slog output.
+// Redacted keeps the struct that embeds it out of fmt, slog and JSON output.
+// An adapter that has to transmit or store the content names every field in a
+// wire type of its own.
 type Redacted struct{}
 
-func (Redacted) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, hidden) }
-func (Redacted) LogValue() slog.Value       { return slog.StringValue(hidden) }
+func (Redacted) Format(s fmt.State, _ rune)   { _, _ = io.WriteString(s, hidden) }
+func (Redacted) String() string               { return hidden }
+func (Redacted) GoString() string             { return hidden }
+func (Redacted) LogValue() slog.Value         { return slog.StringValue(hidden) }
+func (Redacted) MarshalJSON() ([]byte, error) { return []byte(`"` + hidden + `"`), nil }
 
-// Secret stays hidden even inside unexported fields and JSON, where fmt and
-// slog cannot call a method. Only Reveal returns the text.
+// Secret holds a token, a key or personal data. Only Reveal returns the text.
+// It stays hidden even inside unexported fields, where fmt cannot call a method
+// and prints a pointer instead. Equal texts compare equal.
 type Secret struct {
 	Redacted
-	text *string
+	text unique.Handle[string]
 }
 
-func NewSecret(text string) Secret { return Secret{text: &text} }
+func NewSecret(text string) Secret {
+	if text == "" {
+		return Secret{}
+	}
+	return Secret{text: unique.Make(text)}
+}
 
 func (s Secret) Reveal() string {
-	if s.text == nil {
+	if s == (Secret{}) {
 		return ""
 	}
-	return *s.text
+	return s.text.Value()
+}
+
+// Digest identifies content by equality. It is plain SHA-256: a digest of
+// guessable data such as a bank account can be tried out, so store and log it
+// with the same care as the data.
+type Digest [sha256.Size]byte
+
+func (d Digest) String() string { return hex.EncodeToString(d[:]) }
+
+// Fingerprint covers the parts in order. They are length-prefixed, so moving a
+// character from one part to its neighbour gives another digest.
+func Fingerprint(parts ...string) Digest {
+	h := sha256.New()
+	for _, part := range parts {
+		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
+	}
+	return Digest(h.Sum(nil))
 }
 
 // Money is an unsigned amount in one asset. An asset never converts into

@@ -1,9 +1,21 @@
 package kyc
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+)
+
+func fields(pairs ...string) map[string]ports.Secret {
+	out := map[string]ports.Secret{}
+	for i := 0; i < len(pairs); i += 2 {
+		out[pairs[i]] = ports.NewSecret(pairs[i+1])
+	}
+	return out
+}
 
 func TestSubmissionShape(t *testing.T) {
-	good := Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]string{"lastName": "x"}}
+	good := Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: fields("lastName", "x")}
 	company := good
 	company.ApplicantType = "BUSINESS"
 	if !good.Valid() || !company.Valid() {
@@ -22,6 +34,32 @@ func TestSubmissionShape(t *testing.T) {
 	for state, final := range map[State]bool{Unknown: false, Pending: false, Approved: true, Rejected: true, "OTHER": false} {
 		if state.Final() != final {
 			t.Error(state)
+		}
+	}
+}
+
+func TestSubmissionFingerprint(t *testing.T) {
+	make := func() Submission {
+		return Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "BUSINESS", Fields: fields("a", "1", "b", "2"),
+			Owners: []Owner{{OwnerID: "O1", Fields: fields("c", "3")}}, Documents: []Document{{"D1", "slot", "O1", "hash"}}}
+	}
+	good := make().Fingerprint()
+	for range 20 { // Map order must not matter.
+		if make().Fingerprint() != good {
+			t.Fatal("unstable")
+		}
+	}
+	for name, change := range map[string]func(*Submission){
+		"request": func(s *Submission) { s.RequestID = "R2" }, "application": func(s *Submission) { s.ApplicationID = "A2" }, "version": func(s *Submission) { s.Version = 2 },
+		"type": func(s *Submission) { s.ApplicantType = "INDIVIDUAL" }, "value": func(s *Submission) { s.Fields = fields("a", "9", "b", "2") },
+		"name": func(s *Submission) { s.Fields = fields("a", "1", "z", "2") }, "fewer": func(s *Submission) { s.Fields = fields("a", "1") },
+		"owner": func(s *Submission) { s.Owners[0].OwnerID = "O2" }, "owner value": func(s *Submission) { s.Owners[0].Fields = fields("c", "9") },
+		"owners": func(s *Submission) { s.Owners = nil }, "document": func(s *Submission) { s.Documents[0].SHA256 = "other" },
+	} {
+		other := make()
+		change(&other)
+		if other.Fingerprint() == good {
+			t.Error("same fingerprint with another", name)
 		}
 	}
 }

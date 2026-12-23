@@ -5,7 +5,8 @@ package simcobo
 import (
 	"context"
 	"crypto/sha256"
-	"math/big"
+	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -100,7 +101,8 @@ func (s *Simulator) AllocateDepositAddress(ctx context.Context, in custody.Addre
 		at := place{in.CustomerRef, in.Network}
 		got, found := s.addresses[at]
 		if !found {
-			got = custody.DepositAddress{CustomerRef: in.CustomerRef, Asset: in.Asset, Network: in.Network, Address: forge(in.Network, s.NextID("addr")), At: s.Now()}
+			label := sha256.Sum256([]byte(s.NextID("addr")))
+			got = custody.DepositAddress{CustomerRef: in.CustomerRef, Asset: in.Asset, Network: in.Network, Address: forge(in.Network, label[:20]), At: s.Now()}
 			s.addresses[at], s.networks[got.Address] = got, in.Network
 		}
 		got.RequestID = in.RequestID
@@ -113,43 +115,28 @@ func (s *Simulator) AllocateDepositAddress(ctx context.Context, in custody.Addre
 	return out, nil
 }
 
-// forge derives well-formed text from a label. Nobody holds a key for it.
-func forge(network, label string) string {
-	seed := sha256.Sum256([]byte(label))
-	switch network {
-	case "TRC20":
-		raw := append([]byte{0x41}, seed[:20]...)
-		first := sha256.Sum256(raw)
-		second := sha256.Sum256(first[:])
-		return base58(append(raw, second[:4]...))
-	case "SOL":
-		seed[0] |= 1 // Keep the length free of leading zero bytes.
-		return base58(seed[:])
-	}
-	// Digits alone satisfy the ERC-55 letter-case checksum.
-	out := []byte("0x")
-	for i := range 40 {
-		out = append(out, '0'+seed[i%32]%10)
-	}
-	return string(out)
+// marker starts every simulated address. The letter I is outside Base58 and an
+// Ethereum address starts with 0x, so no network accepts one, and nobody who
+// copies it into a real wallet can lose funds.
+const marker = "SIM"
+
+// ValidAddress recognizes an address this simulator hands out. It is the only
+// check that accepts one: address.ValidWallet and payouts keep to real formats.
+func ValidAddress(network, address string) bool {
+	raw, err := hex.DecodeString(strings.TrimPrefix(address, marker+network))
+	return chains[network] != (chain{}) && err == nil && len(raw) == 20 && address == forge(network, raw)
 }
 
-func base58(raw []byte) string {
-	n, digit, radix := new(big.Int).SetBytes(raw), new(big.Int), big.NewInt(58)
-	var out []byte
-	for n.Sign() > 0 {
-		n.DivMod(n, radix, digit)
-		out = append([]byte{"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[digit.Int64()]}, out...)
-	}
-	return string(out)
-}
+func forge(network string, raw []byte) string { return marker + network + hex.EncodeToString(raw) }
 
 func (s *Simulator) InitiateCryptoPayout(ctx context.Context, in custody.CryptoPayoutRequest) (custody.PayoutObservation, error) {
-	if !in.Valid() {
-		return ports.UnknownPayout(in.PayoutID), ports.ErrInvalid
-	}
-	return s.Initiate(ctx, simkit.Intent{PayoutID: in.PayoutID, Network: in.Network, Counterparty: in.Address,
-		Pool: token(in.Network), Cost: gas(in.Network), Amount: in.Amount.Value, Content: in})
+	return s.Initiate(ctx, simkit.Intent{PayoutID: in.PayoutID, Network: in.Network, Counterparty: ports.NewSecret(in.Address), Target: in.Target(),
+		Pool: token(in.Network), Cost: gas(in.Network), Amount: in.Amount.Value, Content: in, Malformed: !in.Valid()})
+}
+
+// Freeze sets the part of one token pool the custodian holds back.
+func (s *Simulator) Freeze(network string, value amount.Decimal) error {
+	return s.Treasury.Freeze(token(network), value)
 }
 
 // Coin is one incoming token transfer. An empty Contract means the published
@@ -169,7 +156,7 @@ func (s *Simulator) Deliver(c Coin) (ports.TransferID, error) {
 		if c.Contract == "" {
 			c.Contract = chains[network].contract
 		}
-		out, err = s.Receive(simkit.Arrival{Pool: token(network), Network: network, TxID: c.TxID, Line: c.Line, Counterparty: c.From,
+		out, err = s.Receive(simkit.Arrival{Pool: token(network), Network: network, TxID: c.TxID, Line: c.Line, Counterparty: ports.NewSecret(c.From),
 			Destination: c.Address, Contract: c.Contract, Amount: c.Amount, Risk: c.Risk, Confirming: c.Confirming})
 		return err
 	})
@@ -184,7 +171,7 @@ func (s *Simulator) Confirm(id ports.TransferID) error {
 func (s *Simulator) VerifyWebhook(p ports.SignedPayload) (custody.WebhookEvent, error) {
 	f, err := s.Open(p)
 	if err != nil {
-		return custody.WebhookEvent{}, err
+		return custody.WebhookEvent{Delivery: f.Delivery}, err
 	}
 	out := custody.WebhookEvent{Delivery: f.Delivery, Kind: f.Kind}
 	switch f.Kind {
@@ -199,7 +186,7 @@ func (s *Simulator) VerifyWebhook(p ports.SignedPayload) (custody.WebhookEvent, 
 		err = ports.ErrMalformed
 	}
 	if err != nil {
-		return custody.WebhookEvent{}, err
+		return custody.WebhookEvent{Delivery: f.Delivery}, err
 	}
 	return out, nil
 }

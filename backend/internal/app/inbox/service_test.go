@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -26,8 +27,14 @@ func dec(t *testing.T, text string) amount.Decimal {
 func TestMerge(t *testing.T) {
 	none := Fact{Subject: "payout:P1"}
 	fact := func(stage Stage, outcome, progress string) Fact {
-		return Fact{"payout:P1", stage, outcome, dec(t, progress)}
+		return Fact{Subject: "payout:P1", Stage: stage, Outcome: outcome, Progress: dec(t, progress), At: time.Unix(1, 0)}
 	}
+	change := func(f Fact, edit func(*Fact)) Fact { edit(&f); return f }
+	content := func(f *Fact) { f.Content = ports.Fingerprint("other") }
+	proof := func(f *Fact) { f.Proof = ports.Fingerprint("other") }
+	dearer := func(f *Fact) { f.Cost = ports.Money{Asset: "TRX", Value: dec(t, "3")} }
+	earlier := func(f *Fact) { dearer(f); f.At = time.Unix(0, 0) }
+	elsewhere := func(f *Fact) { f.Source, f.At = Source{Query, "q"}, time.Unix(0, 0) }
 	accepted, part, most := fact(Open, "ACCEPTED", "0"), fact(Open, "PARTIAL", "600"), fact(Open, "PARTIAL", "700")
 	paid, failed, partial := fact(Final, "SUCCEEDED", "1000"), fact(Final, "FAILED_UNPAID", "0"), fact(Final, "PARTIAL", "600")
 	for _, c := range []struct {
@@ -42,6 +49,15 @@ func TestMerge(t *testing.T) {
 		{paid, failed, Divergent}, {failed, paid, Divergent}, {partial, paid, Divergent},
 		{part, failed, Divergent}, {most, partial, Divergent}, // Money that was proven paid cannot become unpaid.
 		{failed, part, Divergent}, {partial, most, Divergent}, // Money moved after the case was closed.
+		// Changed content is never merely late or unchanged.
+		{accepted, change(accepted, content), Divergent}, {accepted, change(paid, content), Divergent}, {part, change(accepted, content), Divergent},
+		{paid, change(paid, content), Divergent}, {paid, change(accepted, content), Divergent}, {paid, change(paid, proof), Divergent},
+		{none, change(paid, content), Applied}, {part, change(none, content), Stale},
+		// Only the channel cost differs.
+		{paid, change(paid, dearer), CostAdjusted}, {part, change(part, dearer), CostAdjusted}, {change(paid, dearer), paid, CostAdjusted},
+		{paid, change(paid, earlier), Stale}, {paid, change(change(paid, dearer), proof), Divergent},
+		{part, change(most, dearer), Applied}, {paid, change(part, dearer), Stale},
+		{paid, change(paid, elsewhere), Unchanged}, // Where and when it was seen is no part of the fact.
 	} {
 		if got := Merge(c.known, c.next); got != c.want {
 			t.Errorf("%v then %v: %s, want %s", c.known, c.next, got, c.want)
@@ -52,12 +68,12 @@ func TestMerge(t *testing.T) {
 func event(t *testing.T, id, body string, stage Stage, outcome, progress string) Event {
 	t.Helper()
 	return Event{Key: Key{"simva", id}, Digest: sha256.Sum256([]byte(body)), Raw: []byte(body), Kind: ports.EventPayout,
-		Fact: Fact{"payout:P1", stage, outcome, dec(t, progress)}, Detail: map[string]string{"payout_id": "P1"}}
+		Evidence: Evidence{Fact: Fact{Subject: "payout:P1", Stage: stage, Outcome: outcome, Progress: dec(t, progress)}, Detail: map[string]string{"payout_id": "P1"}}}
 }
 
-func post(_ context.Context, tx *MemoryTx, e Event, d Disposition) (string, error) {
-	tx.Post(string(d) + ":" + e.Fact.Outcome)
-	return "J-" + e.Key.EventID, nil
+func post(_ context.Context, tx *MemoryTx, c Change) (string, error) {
+	tx.Post(string(c.Disposition) + ":" + c.After().Outcome)
+	return "J-" + c.After().Source.Reference, nil
 }
 
 func TestReplayAndConflict(t *testing.T) {
@@ -120,7 +136,7 @@ func TestAnyOrder(t *testing.T) {
 					settled++
 				}
 			}
-			if m.facts["payout:P1"] != events[2].Fact || settled != 1 {
+			if m.facts["payout:P1"].essence() != events[2].Fact || settled != 1 {
 				t.Fatal("a late event moved the final state", m.facts, m.Effects())
 			}
 			return
@@ -153,9 +169,9 @@ func TestFailureIsRetriedOnce(t *testing.T) {
 	m := NewMemory()
 	broken := errors.New("ledger unavailable")
 	failing := true
-	s := New(m, func(ctx context.Context, tx *MemoryTx, e Event, d Disposition) (string, error) {
-		reference, _ := post(ctx, tx, e, d)
-		if failing && e.Key.EventID != "e2" {
+	s := New(m, func(ctx context.Context, tx *MemoryTx, c Change) (string, error) {
+		reference, _ := post(ctx, tx, c)
+		if failing && c.After().Source.Reference != "e2" {
 			return "", broken // After the write, so that the rollback matters.
 		}
 		return reference, nil
@@ -202,9 +218,9 @@ func TestFailureIsRetriedOnce(t *testing.T) {
 func TestCanceledTransaction(t *testing.T) {
 	m := NewMemory()
 	ctx, cancel := context.WithCancel(t.Context())
-	s := New(m, func(ctx context.Context, tx *MemoryTx, e Event, d Disposition) (string, error) {
+	s := New(m, func(ctx context.Context, tx *MemoryTx, c Change) (string, error) {
 		cancel()
-		return post(ctx, tx, e, d)
+		return post(ctx, tx, c)
 	})
 	e := event(t, "e1", "1", Final, "SUCCEEDED", "1000")
 	if r, err := s.Accept(ctx, e); !errors.Is(err, context.Canceled) || r.State != Received || len(m.Effects()) != 0 {
@@ -229,7 +245,7 @@ func (b broken) SetFact(context.Context, Fact) error        { return b.write }
 
 func TestFactFailures(t *testing.T) {
 	down := errors.New("connection lost")
-	s := New[broken](nil, func(context.Context, broken, Event, Disposition) (string, error) {
+	s := New[broken](nil, func(context.Context, broken, Change) (string, error) {
 		t.Fatal("effect without a fact")
 		return "", nil
 	})
@@ -279,5 +295,34 @@ func TestConcurrentDeliveries(t *testing.T) {
 	}
 	if firsts != 1 || len(m.Effects()) != 1 {
 		t.Fatal(firsts, m.Effects())
+	}
+}
+
+// An observation needs a complete subject and a known origin. Only a webhook
+// has an event number, and nobody has to invent one.
+func TestApplyRefusesUnknownOrigin(t *testing.T) {
+	m := NewMemory()
+	apply := func(from Source, subject string) (out Result, err error) {
+		e := event(t, "", "1", Final, "SUCCEEDED", "1")
+		e.Fact.Subject = subject
+		err = m.Within(t.Context(), func(ctx context.Context, tx *MemoryTx) error {
+			out, err = Apply(ctx, tx, from, e.Evidence, post)
+			return err
+		})
+		return out, err
+	}
+	for _, from := range []Source{{}, {Channel: "GUESS", Reference: "1"}, {Channel: Webhook}} {
+		if r, err := apply(from, "payout:P1"); !errors.Is(err, ErrInvalid) || r != (Result{}) {
+			t.Error("accepted", from, err)
+		}
+	}
+	if _, err := apply(Source{Channel: Query}, ""); !errors.Is(err, ErrInvalid) || len(m.facts) != 0 || len(m.Effects()) != 0 {
+		t.Fatal(err, m.facts)
+	}
+	for i, from := range []Source{{Channel: Response}, {Channel: Query}, {Channel: Statement}, {Webhook, "e1"}} {
+		subject := fmt.Sprint("payout:P", i)
+		if r, err := apply(from, subject); err != nil || r.Disposition != Applied || m.facts[subject].Source != from {
+			t.Error("refused", from, err)
+		}
 	}
 }

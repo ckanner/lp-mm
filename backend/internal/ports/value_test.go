@@ -35,26 +35,59 @@ func TestOpenOutcomesAreUnknown(t *testing.T) {
 }
 
 func TestSecretsStayHidden(t *testing.T) {
-	type nested struct{ inner Secret }
-	key := WebhookKey{Version: "canary-version", Secret: []byte("canary-secret")}
-	secret := NewSecret("canary-token")
-	var log bytes.Buffer
-	for _, logger := range []*slog.Logger{slog.New(slog.NewJSONHandler(&log, nil)), slog.New(slog.NewTextHandler(&log, nil))} {
-		logger.Info("send", "secret", secret, "key", key, "nested", nested{secret})
+	type nested struct {
+		inner Secret
+		key   WebhookKey
 	}
-	raw, err := json.Marshal(struct{ Token Secret }{secret})
+	key := WebhookKey{Version: "k1", Secret: NewSecret("canary-secret")}
+	secret := NewSecret("canary-token")
+	// fmt cannot call a method on an unexported field.
+	verifier, err := NewVerifier(VerifierConfig{Provider: "sim", Keys: []WebhookKey{{Version: "k1", Secret: NewSecret(strings.Repeat("canary", 6))}}, MaxAge: 1, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := log.String() + string(raw)
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
-		out += fmt.Sprintf(verb+verb+verb, secret, key, nested{secret})
+	line := Transfer{Kind: Deposit, Counterparty: NewSecret("canary-payer")}
+	for name, value := range map[string]any{"secret": secret, "pointer": &secret, "key": key, "nested": nested{secret, key}, "verifier": verifier, "transfer": line, "list": []Transfer{line}} {
+		var log bytes.Buffer
+		slog.New(slog.NewJSONHandler(&log, nil)).Info("send", "value", value)
+		slog.New(slog.NewTextHandler(&log, nil)).Info("send", "value", value)
+		out := log.String()
+		if name != "verifier" { // Its clock has no JSON form.
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			out += string(raw)
+		}
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+			out += fmt.Sprintf(verb, value)
+		}
+		if strings.Contains(out, "canary") || strings.Contains(out, fmt.Sprintf("%x", "canary")) || strings.Contains(out, "99 97 110") {
+			t.Error(name, out)
+		}
 	}
-	if strings.Contains(out, "canary") || strings.Contains(out, fmt.Sprintf("%x", "canary")) || !strings.Contains(out, hidden) {
-		t.Fatal(out)
+	for _, out := range []string{fmt.Sprintf("%v", secret), fmt.Sprintf("%#v", key), secret.String(), secret.GoString(), key.String(), key.GoString(), secret.LogValue().String()} {
+		if out != hidden {
+			t.Error(out)
+		}
 	}
-	if secret.Reveal() != "canary-token" || (Secret{}).Reveal() != "" {
+	raw, err := json.Marshal(map[string]any{"a": secret, "b": key})
+	if want := `{"a":"[redacted]","b":"[redacted]"}`; err != nil || string(raw) != want {
+		t.Error(string(raw), err)
+	}
+	if secret.Reveal() != "canary-token" || (Secret{}).Reveal() != "" || NewSecret("") != (Secret{}) || NewSecret("canary-token") != secret || NewSecret("other") == secret {
 		t.Fatal("reveal")
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	seen := map[Digest]bool{}
+	for _, parts := range [][]string{nil, {""}, {"", ""}, {"ab", "c"}, {"a", "bc"}, {"abc"}, {"1:a"}, {"a", "1:b"}, {"a1:b"}} {
+		d := Fingerprint(parts...)
+		if seen[d] || d != Fingerprint(parts...) || len(d.String()) != 64 {
+			t.Error("ambiguous parts", parts)
+		}
+		seen[d] = true
 	}
 }
 
@@ -115,13 +148,13 @@ func TestPayoutObservationAmounts(t *testing.T) {
 		{Partial, "1000", "600", "-1", false, false},
 		{Succeeded, huge, huge, "0", true, true},
 	} {
-		o := PayoutObservation{PayoutID: "P1", Outcome: c.outcome, Requested: Money{"USDT", dec(t, c.requested)},
+		o := PayoutObservation{PayoutID: "P1", Outcome: c.outcome, Target: Fingerprint("x"), Requested: Money{"USDT", dec(t, c.requested)},
 			Settled: dec(t, c.settled), Failed: dec(t, c.failed), At: time.Unix(1, 0)}
 		if o.Valid() != c.valid || o.Final() != c.final {
 			t.Error("wrong classification", c, o.Valid(), o.Final())
 		}
 	}
-	good := PayoutObservation{PayoutID: "P1", Outcome: Accepted, Requested: Money{"USDT", dec(t, "1")}, Cost: Money{"ETH", dec(t, "0.0004")}, At: time.Unix(1, 0)}
+	good := PayoutObservation{PayoutID: "P1", Outcome: Accepted, Target: Fingerprint("x"), Requested: Money{"USDT", dec(t, "1")}, Cost: Money{"ETH", dec(t, "0.0004")}, At: time.Unix(1, 0)}
 	if !good.Valid() {
 		t.Fatal("gas in another asset")
 	}
@@ -134,7 +167,8 @@ func TestPayoutObservationAmounts(t *testing.T) {
 	tiny, _ = tiny.Mul(tiny)
 	for name, change := range map[string]func(*PayoutObservation){
 		"number": func(o *PayoutObservation) { o.PayoutID = "" }, "time": func(o *PayoutObservation) { o.At = time.Time{} },
-		"cost": func(o *PayoutObservation) { o.Cost.Value = dec(t, "-1") }, "cost asset": func(o *PayoutObservation) { o.Cost.Asset = "" },
+		"receiver": func(o *PayoutObservation) { o.Target = Digest{} },
+		"cost":     func(o *PayoutObservation) { o.Cost.Value = dec(t, "-1") }, "cost asset": func(o *PayoutObservation) { o.Cost.Asset = "" },
 		"overflow":              func(o *PayoutObservation) { o.Requested.Value, o.Settled = beyond, tiny },
 		"unknown with a result": func(o *PayoutObservation) { o.Outcome = Unknown },
 	} {

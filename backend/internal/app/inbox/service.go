@@ -13,25 +13,34 @@ import (
 var (
 	// ErrConflict means the event number returned with other content.
 	ErrConflict = errors.New("event number belongs to different content")
-	ErrInvalid  = errors.New("invalid inbox event")
+	ErrInvalid  = errors.New("invalid inbox event or observation")
 	ErrMissing  = errors.New("no such inbox event")
 )
 
 // Key is the unique constraint (provider, delivery_event_id).
 type Key struct{ Provider, EventID string }
 
-// Event is an authenticated event in its provider-neutral form. Detail holds
-// decimal and identifier text for the handler, without bank account numbers or
-// applicant data. Raw is the original evidence and may contain both, so a
-// persistent store has to protect it at rest.
+// Evidence is one observation in its provider-neutral form. Detail holds decimal
+// and identifier text for the handler, without names, bank account numbers or
+// applicant data.
+type Evidence struct {
+	ports.Redacted
+	Fact   Fact
+	Detail map[string]string
+	// Counterparty is the payer's name or address. Encoding it gives redacted
+	// text, so a store has to call Reveal and protect the value at rest.
+	Counterparty ports.Secret
+}
+
+// Event is an authenticated webhook. Raw is the original evidence and may
+// contain personal data, so a persistent store has to protect it at rest.
 type Event struct {
 	ports.Redacted
+	Evidence
 	Key        Key
-	Digest     [sha256.Size]byte
+	Digest     ports.Digest
 	Kind       ports.EventKind
 	OccurredAt time.Time
-	Fact       Fact
-	Detail     map[string]string
 	Raw        []byte
 }
 
@@ -61,8 +70,16 @@ type Record struct {
 // own transaction type with more methods, so that journals and facts commit
 // together.
 type Facts interface {
-	// Fact locks the subject and returns its latest fact, or one with stage None.
+	// Fact locks the subject until the transaction ends and returns its latest
+	// fact, or one with stage None. A row that does not exist cannot be locked,
+	// so two first observations would both find nothing and both take effect.
+	// Insert a placeholder with stage None first, ignoring a conflict, and then
+	// lock the row. In PostgreSQL that is INSERT … ON CONFLICT DO NOTHING
+	// followed by SELECT … FOR UPDATE as a second statement under READ COMMITTED.
+	//
+	// Package inboxtest checks this and every other rule of a store.
 	Fact(ctx context.Context, subject string) (Fact, error)
+	// SetFact stores every field, Source and At included.
 	SetFact(context.Context, Fact) error
 }
 
@@ -81,10 +98,48 @@ type Store[T Facts] interface {
 	Pending(ctx context.Context, limit int) ([]Key, error)
 }
 
-// Handler writes the business effect of an event inside the transaction and
-// returns its reference. It is called for APPLIED and DIVERGENT events only. For
-// DIVERGENT it must open a review and may not change the outcome.
-type Handler[T Facts] func(context.Context, T, Event, Disposition) (string, error)
+// Change is what a handler has to act on. Before is the fact as it was, and After
+// is the observation with its Source. A handler books the difference between the
+// two, never the total in After.
+type Change struct {
+	Evidence    // The observation. Its Fact is After.
+	Disposition Disposition
+	Before      Fact
+}
+
+func (c Change) After() Fact { return c.Fact }
+
+// Handler writes the business effect inside the transaction and returns its
+// reference. It is not called for UNCHANGED and STALE. COST_ADJUSTED changes the
+// channel cost only. For DIVERGENT and UNREADABLE it must open a review and may
+// not change the outcome: Before is still the stored fact.
+type Handler[T Facts] func(context.Context, T, Change) (string, error)
+
+// Apply merges one observation inside the caller's transaction. Synchronous
+// answers, queries and statement lines call it directly and name their Source.
+// Webhooks reach it through Service.
+func Apply[T Facts](ctx context.Context, tx T, from Source, e Evidence, handle Handler[T]) (Result, error) {
+	if e.Fact.Subject == "" || !from.valid() {
+		return Result{}, ErrInvalid
+	}
+	before, err := tx.Fact(ctx, e.Fact.Subject)
+	if err != nil {
+		return Result{}, err
+	}
+	e.Fact.Source = from
+	out := Result{Disposition: Merge(before, e.Fact)}
+	switch out.Disposition {
+	case Applied, CostAdjusted:
+		if err := tx.SetFact(ctx, e.Fact); err != nil {
+			return Result{}, err
+		}
+	case Divergent:
+	default:
+		return out, nil
+	}
+	out.Reference, err = handle(ctx, tx, Change{Evidence: e, Disposition: out.Disposition, Before: before})
+	return out, err
+}
 
 type Service[T Facts] struct {
 	store   Store[T]
@@ -125,20 +180,13 @@ func (s *Service[T]) Resume(ctx context.Context, limit int) (int, error) {
 }
 
 func (s *Service[T]) apply(ctx context.Context, tx T, e Event) (Result, error) {
-	known, err := tx.Fact(ctx, e.Fact.Subject)
-	if err != nil {
-		return Result{}, err
+	from := Source{Webhook, e.Key.EventID}
+	if e.Kind != ports.EventUnreadable {
+		return Apply(ctx, tx, from, e.Evidence, s.handler)
 	}
-	out := Result{Disposition: Merge(known, e.Fact)}
-	switch out.Disposition {
-	case Applied:
-		if err := tx.SetFact(ctx, e.Fact); err != nil {
-			return Result{}, err
-		}
-	case Divergent:
-	default:
-		return out, nil
-	}
-	out.Reference, err = s.handler(ctx, tx, e, out.Disposition)
-	return out, err
+	// Nothing to merge. Once the review exists the event counts as processed, so
+	// neither the provider nor Resume tries it again.
+	e.Fact.Source = from
+	reference, err := s.handler(ctx, tx, Change{Evidence: e.Evidence, Disposition: Unreadable, Before: Fact{Subject: e.Fact.Subject}})
+	return Result{Unreadable, reference}, err
 }

@@ -26,8 +26,11 @@ type SignedPayload struct {
 	KeyVersion string
 	Timestamp  int64
 	Signature  string
-	Headers    map[string]string // Lower-case names from the provider's whitelist.
-	RawBody    []byte
+	// Headers has lower-case names from the provider's whitelist. A map cannot
+	// show that a name arrived twice, so the HTTP adapter must reject a request
+	// that repeats a signed header instead of picking or joining the values.
+	Headers map[string]string
+	RawBody []byte
 }
 
 type EventKind string
@@ -38,13 +41,19 @@ const (
 	EventPayout    EventKind = "PAYOUT"
 	EventTransfer  EventKind = "TRANSFER"
 	EventScreening EventKind = "SCREENING"
+	// EventUnreadable is genuine, but its body cannot be interpreted.
+	EventUnreadable EventKind = "UNREADABLE"
 )
 
 // Delivery identifies one webhook. Digest covers the raw bytes, which decides
 // whether a repeated EventID is a replay or a conflict.
+//
+// VerifyWebhook returns ErrSignature or ErrWindow with an empty event. With
+// ErrMalformed the event has its Delivery and nothing else: the sender is
+// genuine, so the evidence must be kept for a person to read.
 type Delivery struct {
 	Provider, EventID string
-	Digest            [sha256.Size]byte
+	Digest            Digest
 	OccurredAt        time.Time
 }
 
@@ -53,7 +62,7 @@ type Delivery struct {
 type WebhookKey struct {
 	Redacted
 	Version             string
-	Secret              []byte
+	Secret              Secret // At least 32 bytes.
 	NotBefore, NotAfter time.Time
 }
 
@@ -61,7 +70,7 @@ type WebhookKey struct {
 // in lower-case hex over length-prefixed fields and the raw body. A real
 // provider brings its own scheme and adapter.
 func (k WebhookKey) Sign(p SignedPayload) string {
-	mac := hmac.New(sha256.New, k.Secret)
+	mac := hmac.New(sha256.New, []byte(k.Secret.Reveal()))
 	field := func(v string) { _, _ = fmt.Fprintf(mac, "%d:%s\n", len(v), v) }
 	field("octoport-sim-webhook/v1")
 	field(p.Provider)
@@ -99,14 +108,15 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 	v := &Verifier{cfg: cfg, keys: make(map[string]WebhookKey)}
 	v.cfg.Headers = slices.Clone(cfg.Headers)
 	for _, k := range cfg.Keys {
-		if _, used := v.keys[k.Version]; used || k.Version == "" || len(k.Secret) < sha256.Size {
+		text := k.Secret.Reveal()
+		if _, used := v.keys[k.Version]; used || k.Version == "" || len(text) < sha256.Size || strings.Trim(text, "\x00") == "" ||
+			!k.NotAfter.IsZero() && !k.NotAfter.After(k.NotBefore) {
 			return nil, ErrInvalid
 		}
-		k.Secret = slices.Clone(k.Secret)
 		v.keys[k.Version] = k
 	}
-	for _, name := range cfg.Headers {
-		if name == "" || name != strings.ToLower(name) {
+	for i, name := range cfg.Headers {
+		if name == "" || name != strings.ToLower(name) || slices.Contains(cfg.Headers[:i], name) {
 			return nil, ErrInvalid
 		}
 	}

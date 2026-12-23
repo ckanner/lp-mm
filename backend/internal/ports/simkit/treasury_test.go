@@ -18,7 +18,7 @@ func pool(t *testing.T, x *Treasury, p Pool) ports.Balance {
 }
 
 func usdt(t *testing.T, id, value string) Intent {
-	return Intent{PayoutID: id, Network: "ERC20", Counterparty: "0x1", Pool: token, Cost: gas, Amount: dec(t, value), Content: id}
+	return Intent{PayoutID: id, Network: "ERC20", Counterparty: ports.NewSecret("0x1"), Target: ports.Fingerprint("0x1"), Pool: token, Cost: gas, Amount: dec(t, value), Content: id}
 }
 
 func TestTreasuryConfiguration(t *testing.T) {
@@ -106,7 +106,7 @@ func TestPayoutOnce(t *testing.T) {
 		t.Fatal(last, err)
 	}
 	other := in
-	other.Counterparty = "0x2"
+	other.Counterparty = ports.NewSecret("0x2")
 	if o, err := x.Initiate(t.Context(), other); !errors.Is(err, ports.ErrConflict) || o != ports.UnknownPayout("P1") {
 		t.Fatal(o, err)
 	}
@@ -192,7 +192,7 @@ func TestBrokenScripts(t *testing.T) {
 // 998 was paid and completed. The bank returns 980 and keeps 18.
 func TestBankReturn(t *testing.T) {
 	x := newTreasury(t)
-	in := Intent{PayoutID: "P1", Network: "USD_ABA", Counterparty: "Ada", Pool: cash, Cost: cash, Amount: dec(t, "998")}
+	in := Intent{PayoutID: "P1", Network: "USD_ABA", Counterparty: ports.NewSecret("Ada"), Target: ports.Fingerprint("Ada"), Pool: cash, Cost: cash, Amount: dec(t, "998")}
 	if _, err := x.Initiate(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestArrivals(t *testing.T) {
 // A payment that arrives while pages are being read belongs to the next cut.
 func TestStatementCut(t *testing.T) {
 	x := newTreasury(t)
-	in := Arrival{Pool: cash, Network: "USD_ABA", Amount: dec(t, "10"), Counterparty: "Ada"}
+	in := Arrival{Pool: cash, Network: "USD_ABA", Amount: dec(t, "10"), Counterparty: ports.NewSecret("Ada")}
 	empty, err := x.ListBalancesAndTransfers(t.Context(), "")
 	if err != nil || empty.More || len(empty.Transfers) != 0 || len(empty.Balances) != 3 {
 		t.Fatal(empty, err)
@@ -329,5 +329,53 @@ func TestStatementCut(t *testing.T) {
 	x.FailNext(OpStatement, UpstreamLost)
 	if page, err := x.ListBalancesAndTransfers(t.Context(), ""); !errors.Is(err, ports.ErrUnknown) || page.Balances != nil {
 		t.Fatal("an unreadable statement must not look empty", page, err)
+	}
+}
+
+// The first call was executed and only its answer was lost. A malformed retry
+// must not be told that nothing was sent.
+func TestMalformedRetryConflicts(t *testing.T) {
+	x := newTreasury(t)
+	bad := usdt(t, "P1", "1000")
+	bad.Malformed = true
+	if o, err := x.Initiate(t.Context(), bad); !errors.Is(err, ports.ErrInvalid) || o != ports.UnknownPayout("P1") || x.Calls(OpPayout) != 0 {
+		t.Fatal("a new malformed request sends nothing", o, err)
+	}
+	x.FailNext(OpPayout, TimeoutExecuted)
+	if _, err := x.Initiate(t.Context(), usdt(t, "P1", "1000")); !errors.Is(err, ports.ErrTimeout) {
+		t.Fatal(err)
+	}
+	if o, err := x.Initiate(t.Context(), bad); !errors.Is(err, ports.ErrConflict) || errors.Is(err, ports.ErrInvalid) || o != ports.UnknownPayout("P1") {
+		t.Fatal(o, err)
+	}
+	if o, err := x.QueryPayout(t.Context(), "P1"); err != nil || o.Outcome != ports.Accepted {
+		t.Fatal(o, err)
+	}
+}
+
+func TestFrozenFunds(t *testing.T) {
+	x := newTreasury(t)
+	if err := x.Freeze(token, dec(t, "4000")); err != nil {
+		t.Fatal(err)
+	}
+	if b := pool(t, x, token); b.Frozen != dec(t, "4000") || b.Posted != dec(t, "5000") {
+		t.Fatal("frozen funds stay posted", b)
+	}
+	if o, err := x.Initiate(t.Context(), usdt(t, "P1", "1000.000001")); err != nil || o.Outcome != ports.FailedUnpaid {
+		t.Fatal("frozen funds were promised", o, err)
+	}
+	if o, err := x.Initiate(t.Context(), usdt(t, "P2", "1000")); err != nil || o.Outcome != ports.Accepted {
+		t.Fatal(o, err)
+	}
+	for name, value := range map[string]string{"in transit": "4000.000001", "negative": "-1", "precision": "0.0000001"} {
+		if err := x.Freeze(token, dec(t, value)); !errors.Is(err, ports.ErrInvalid) || pool(t, x, token).Frozen != dec(t, "4000") {
+			t.Error(name, err)
+		}
+	}
+	if err := x.Freeze(Pool{Asset: "USDT"}, dec(t, "1")); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := x.Freeze(token, amount.Decimal{}); err != nil || pool(t, x, token).Frozen.Sign() != 0 {
+		t.Fatal(err)
 	}
 }

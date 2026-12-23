@@ -1,12 +1,12 @@
 package porttest_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +26,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/simkit"
 )
 
-var key = ports.WebhookKey{Version: "k1", Secret: bytes.Repeat([]byte{7}, 32)}
+var key = ports.WebhookKey{Version: "k1", Secret: ports.NewSecret(strings.Repeat("\x07", 32))}
 
 func clock() time.Time { return time.Unix(1797987600, 0) }
 
@@ -60,32 +60,130 @@ func lose(f func(string, ...simkit.Reply)) porttest.Fail {
 	}
 }
 
-type rail struct {
-	*simva.Simulator
-	initiate func(context.Context, fiatrail.WirePayoutRequest) (fiatrail.PayoutObservation, error)
-	query    func(context.Context, string) (fiatrail.PayoutObservation, error)
-	list     func(context.Context, fiatrail.Cursor) (fiatrail.StatementPage, error)
-	open     func(context.Context, fiatrail.AccountRequest) (fiatrail.VirtualAccount, error)
-	verify   func(ports.SignedPayload) (fiatrail.WebhookEvent, error)
+type scripted interface {
+	Settle(string, amount.Decimal) error
+	Pay(string, amount.Decimal, amount.Decimal) error
+	Fail(string, string) error
+	Return(string, amount.Decimal, amount.Decimal) (ports.TransferID, error)
+	Resend(...simkit.Fault) []ports.SignedPayload
 }
 
-func (r *rail) InitiateWirePayout(ctx context.Context, in fiatrail.WirePayoutRequest) (fiatrail.PayoutObservation, error) {
+func dec(text string) amount.Decimal { return must(amount.Parse(text, amount.MaxScale)) }
+
+func script(s scripted, asset string, deposit func(string) error) porttest.Script {
+	cost := dec("0.01")
+	return porttest.Script{CostAsset: asset, Deposit: deposit,
+		Settle: func(id string) error { return s.Settle(id, cost) },
+		Part:   func(id string, value amount.Decimal) error { return s.Pay(id, value, cost) },
+		Refuse: func(id string) error { return s.Fail(id, "REFUSED") },
+		Return: func(id string) error { _, err := s.Return(id, dec("1"), dec("0.5")); return err },
+	}
+}
+
+func deliveries(s interface {
+	Resend(...simkit.Fault) []ports.SignedPayload
+}) porttest.Webhooks {
+	one := func(faults ...simkit.Fault) func() ports.SignedPayload {
+		return func() ports.SignedPayload { return s.Resend(faults...)[0] }
+	}
+	return porttest.Webhooks{Event: one(), Expired: one(simkit.Expired), Garbled: one(simkit.Garbled)}
+}
+
+type (
+	observation = ports.PayoutObservation
+	page        = ports.StatementPage
+)
+
+// double overrides what both payout ports share.
+type double[R any] struct {
+	initiate func(context.Context, R) (observation, error)
+	query    func(context.Context, string) (observation, error)
+	list     func(context.Context, ports.Cursor) (page, error)
+}
+
+func (d *double[R]) QueryPayout(ctx context.Context, id string) (observation, error) {
+	return d.query(ctx, id)
+}
+func (d *double[R]) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
+	return d.list(ctx, c)
+}
+
+func (d *double[R]) onQuery(change func(context.Context, string, observation, error) (observation, error)) {
+	sound := d.query
+	d.query = func(ctx context.Context, id string) (observation, error) {
+		o, err := sound(ctx, id)
+		return change(ctx, id, o, err)
+	}
+}
+
+func (d *double[R]) onList(change func(*page)) {
+	sound := d.list
+	d.list = func(ctx context.Context, c ports.Cursor) (page, error) {
+		p, err := sound(ctx, c)
+		change(&p)
+		return p, err
+	}
+}
+
+func (d *double[R]) drop(kind ports.TransferKind) {
+	d.onList(func(p *page) {
+		p.Transfers = slices.DeleteFunc(p.Transfers, func(line ports.Transfer) bool { return line.Kind == kind })
+	})
+}
+
+func unpaid(id string, wanted ports.Money) observation {
+	return observation{PayoutID: id, Outcome: ports.FailedUnpaid, Target: ports.Fingerprint("x"), Requested: wanted, Failed: wanted.Value, At: clock()}
+}
+
+type rail struct {
+	*simva.Simulator
+	double[fiatrail.WirePayoutRequest]
+	open   func(context.Context, fiatrail.AccountRequest) (fiatrail.VirtualAccount, error)
+	find   func(context.Context, string) (fiatrail.VirtualAccount, error)
+	verify func(ports.SignedPayload) (fiatrail.WebhookEvent, error)
+}
+
+func (r *rail) QueryPayout(ctx context.Context, id string) (observation, error) {
+	return r.double.QueryPayout(ctx, id)
+}
+func (r *rail) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
+	return r.double.ListBalancesAndTransfers(ctx, c)
+}
+func (r *rail) InitiateWirePayout(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
 	return r.initiate(ctx, in)
-}
-func (r *rail) QueryPayout(ctx context.Context, id string) (fiatrail.PayoutObservation, error) {
-	return r.query(ctx, id)
-}
-func (r *rail) ListBalancesAndTransfers(ctx context.Context, c fiatrail.Cursor) (fiatrail.StatementPage, error) {
-	return r.list(ctx, c)
 }
 func (r *rail) OpenVirtualAccount(ctx context.Context, in fiatrail.AccountRequest) (fiatrail.VirtualAccount, error) {
 	return r.open(ctx, in)
+}
+func (r *rail) FindAccount(ctx context.Context, id string) (fiatrail.VirtualAccount, error) {
+	return r.find(ctx, id)
 }
 func (r *rail) VerifyWebhook(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
 	return r.verify(p)
 }
 
-// Each defect is one an adapter could plausibly ship with.
+// again pays the same content under a number of its own.
+func (r *rail) again(ctx context.Context, in fiatrail.WirePayoutRequest, n int32) {
+	in.PayoutID = fmt.Sprint(in.PayoutID, "-copy-", n)
+	_ = must(r.Simulator.InitiateWirePayout(ctx, in))
+	if err := r.Settle(in.PayoutID, amount.Decimal{}); err != nil {
+		panic(err)
+	}
+}
+
+// payTwice sends a second wire when a completed payout is repeated.
+func payTwice(r *rail) {
+	r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
+		o, err := r.Simulator.InitiateWirePayout(ctx, in)
+		if o.Outcome == ports.Succeeded {
+			r.again(ctx, in, 1)
+		}
+		return o, err
+	}
+}
+
+// Each defect is one an adapter could plausibly ship with. The rule is the one
+// that has to name it.
 func TestRailDefects(t *testing.T) {
 	for name, c := range map[string]struct {
 		rule  string
@@ -93,83 +191,242 @@ func TestRailDefects(t *testing.T) {
 	}{
 		"sound": {"", func(*rail) {}},
 		"timeout read as failure": {"a lost answer is unknown", func(r *rail) {
-			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (fiatrail.PayoutObservation, error) {
+			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
 				o, err := r.Simulator.InitiateWirePayout(ctx, in)
-				if errors.Is(err, ports.ErrUnknown) {
-					return ports.PayoutObservation{PayoutID: in.PayoutID, Outcome: ports.FailedUnpaid, Requested: in.Amount, Failed: in.Amount.Value, At: clock()}, nil
+				if errors.Is(err, ports.ErrTimeout) {
+					return unpaid(in.PayoutID, in.Amount), nil
 				}
 				return o, err
 			}
+		}},
+		"canceled payout read as failure": {"a canceled payout is unknown", func(r *rail) {
+			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
+				o, err := r.Simulator.InitiateWirePayout(ctx, in)
+				if errors.Is(err, context.Canceled) {
+					return unpaid(in.PayoutID, in.Amount), nil
+				}
+				return o, err
+			}
+		}},
+		"canceled query read as failure": {"a canceled query is unknown", func(r *rail) {
+			r.onQuery(func(_ context.Context, id string, o observation, err error) (observation, error) {
+				if errors.Is(err, context.Canceled) {
+					return unpaid(id, must(ports.ParseMoney("USD", "998"))), nil
+				}
+				return o, err
+			})
 		}},
 		"empty query read as failure": {"an empty query is unknown", func(r *rail) {
-			r.query = func(ctx context.Context, id string) (fiatrail.PayoutObservation, error) {
-				o, err := r.Simulator.QueryPayout(ctx, id)
+			r.onQuery(func(_ context.Context, id string, o observation, err error) (observation, error) {
 				if errors.Is(err, ports.ErrNotFound) {
-					return ports.PayoutObservation{PayoutID: id, Outcome: ports.FailedUnpaid}, nil
+					return observation{PayoutID: id, Outcome: ports.FailedUnpaid}, nil
 				}
 				return o, err
+			})
+		}},
+		"empty query names a network": {"an empty query is unknown", func(r *rail) {
+			r.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if errors.Is(err, ports.ErrNotFound) {
+					o.Network = "USD_ABA"
+				}
+				return o, err
+			})
+		}},
+		"result on another network": {"a query finds the payout behind a lost answer", func(r *rail) {
+			r.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if err == nil {
+					o.Network = "USD_ABA"
+				}
+				return o, err
+			})
+		}},
+		"lost query read as failure": {"a lost query is unknown", func(r *rail) {
+			r.onQuery(func(_ context.Context, id string, o observation, err error) (observation, error) {
+				if errors.Is(err, ports.ErrTimeout) {
+					return unpaid(id, must(ports.ParseMoney("USD", "998"))), nil
+				}
+				return o, err
+			})
+		}},
+		"open payout read as failure": {"a query finds the payout behind a lost answer", func(r *rail) {
+			r.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if o.Outcome == ports.Accepted {
+					o.Outcome, o.Failed = ports.FailedUnpaid, o.Requested.Value
+				}
+				return o, err
+			})
+		}},
+		"partial read as success": {"a partial payment leaves the rest open", func(r *rail) {
+			r.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if o.Outcome == ports.Partial && !o.Final() {
+					o.Outcome, o.Settled = ports.Succeeded, o.Requested.Value
+				}
+				return o, err
+			})
+		}},
+		"refused rest read as success": {"a refused rest keeps the paid part", func(r *rail) {
+			r.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if o.Outcome == ports.Partial && o.Final() {
+					o.Outcome, o.Settled, o.Failed = ports.Succeeded, o.Requested.Value, amount.Decimal{}
+				}
+				return o, err
+			})
+		}},
+		"refusal read as success": {"an authoritative refusal is a failure", func(r *rail) {
+			r.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if o.Outcome == ports.FailedUnpaid {
+					o.Outcome, o.Settled, o.Failed = ports.Succeeded, o.Requested.Value, amount.Decimal{}
+				}
+				return o, err
+			})
+		}},
+		"return rewrites the payout": {"a return does not rewrite the payout", func(r *rail) {
+			// The suite reads the completed payout once before the return.
+			reads := 0
+			r.onQuery(func(_ context.Context, id string, o observation, err error) (observation, error) {
+				if id == "P1" && o.Outcome == ports.Succeeded {
+					reads++
+				}
+				if reads > 1 {
+					o.Outcome, o.Settled, o.Failed = ports.FailedUnpaid, amount.Decimal{}, o.Requested.Value
+				}
+				return o, err
+			})
+		}},
+		"every send pays": {"every payout exactly once", func(r *rail) {
+			payTwice(r)
+			r.onList(func(p *page) {
+				for i := range p.Transfers {
+					p.Transfers[i].PayoutID, _, _ = strings.Cut(p.Transfers[i].PayoutID, "-copy-")
+				}
+			})
+		}},
+		"another number pays too": {"exactly once and no other", payTwice},
+		"simultaneous sends all pay": {"exactly once and no other", func(r *rail) {
+			// Every caller has found no original before the first one writes.
+			var checked sync.WaitGroup
+			var mu sync.Mutex
+			var n int32
+			checked.Add(porttest.Racers)
+			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
+				if strings.HasSuffix(in.PayoutID, "-race") {
+					checked.Done()
+					checked.Wait()
+					mu.Lock()
+					defer mu.Unlock()
+					if n++; n == 2 {
+						r.again(ctx, in, n)
+					}
+				}
+				return r.Simulator.InitiateWirePayout(ctx, in)
 			}
 		}},
-		"every send pays": {"exactly once", func(r *rail) {
-			n := 0
-			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (fiatrail.PayoutObservation, error) {
-				o, err := r.Simulator.InitiateWirePayout(ctx, in)
-				if o.Outcome != ports.Succeeded {
-					return o, err
+		"other account accepted": {"another receiver conflicts", func(r *rail) {
+			r.initiate = func(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
+				if in.AccountNumber == ports.NewSecret("10") {
+					in.AccountNumber = ports.NewSecret("1")
 				}
-				n++
-				in.PayoutID = fmt.Sprint(in.PayoutID, "-", n)
-				_ = must(r.Simulator.InitiateWirePayout(ctx, in))
-				return o, r.Settle(in.PayoutID, amount.Decimal{})
-			}
-			r.list = func(ctx context.Context, cursor fiatrail.Cursor) (fiatrail.StatementPage, error) {
-				page, err := r.Simulator.ListBalancesAndTransfers(ctx, cursor)
-				for i := range page.Transfers {
-					page.Transfers[i].PayoutID = "P1"
-				}
-				return page, err
+				return r.Simulator.InitiateWirePayout(ctx, in)
 			}
 		}},
 		"other content overwrites": {"other content conflicts", func(r *rail) {
 			r.open = func(ctx context.Context, in fiatrail.AccountRequest) (fiatrail.VirtualAccount, error) {
-				in.HolderName = "Ada"
+				if in.Valid() {
+					in.HolderName = ports.NewSecret("Ada")
+				}
 				return r.Simulator.OpenVirtualAccount(ctx, in)
 			}
 		}},
-		"endless statement": {"the statement ends", func(r *rail) {
-			r.list = func(ctx context.Context, _ fiatrail.Cursor) (fiatrail.StatementPage, error) {
-				page, err := r.Simulator.ListBalancesAndTransfers(ctx, "")
-				page.More = true
-				return page, err
+		"unknown request read as rejection": {"an unknown request number is no rejection", func(r *rail) {
+			r.find = func(ctx context.Context, id string) (fiatrail.VirtualAccount, error) {
+				a, err := r.Simulator.FindAccount(ctx, id)
+				if errors.Is(err, ports.ErrNotFound) {
+					return fiatrail.VirtualAccount{State: fiatrail.AccountRejected}, nil
+				}
+				return a, err
 			}
+		}},
+		"request number not searchable": {"the request number finds the account", func(r *rail) {
+			r.find = func(context.Context, string) (fiatrail.VirtualAccount, error) {
+				return fiatrail.VirtualAccount{}, ports.ErrNotFound
+			}
+		}},
+		"endless statement": {"the statement ends", func(r *rail) {
+			r.list = func(ctx context.Context, _ ports.Cursor) (page, error) {
+				p, err := r.Simulator.ListBalancesAndTransfers(ctx, "")
+				p.More = true
+				return p, err
+			}
+		}},
+		"no cursor at the end": {"the last page says where to continue", func(r *rail) {
+			r.onList(func(p *page) {
+				if !p.More {
+					p.Next = ""
+				}
+			})
+		}},
+		"returns dropped":  {"the statement shows the return", func(r *rail) { r.drop(ports.PayoutReturn) }},
+		"deposits dropped": {"the statement shows the deposit", func(r *rail) { r.drop(ports.Deposit) }},
+		"costs dropped":    {"the statement shows every channel cost", func(r *rail) { r.drop(ports.ChannelCost) }},
+		"lines without a balance": {"balances move by the listed lines", func(r *rail) {
+			r.onList(func(p *page) { p.Balances[0].Posted = dec("9000") })
 		}},
 		"transit counted twice": {"posted funds include", func(r *rail) {
-			r.list = func(ctx context.Context, cursor fiatrail.Cursor) (fiatrail.StatementPage, error) {
-				page, err := r.Simulator.ListBalancesAndTransfers(ctx, cursor)
-				page.Balances[0].InTransit = must(amount.Parse("999999", 0))
-				return page, err
-			}
+			r.onList(func(p *page) { p.Balances[0].InTransit = dec("999999") })
 		}},
 		"unsigned body": {"a changed body is rejected", func(r *rail) {
-			event := r.Simulator.VerifyWebhook
 			var last fiatrail.WebhookEvent
 			r.verify = func(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
-				if e, err := event(p); err == nil {
+				if e, err := r.Simulator.VerifyWebhook(p); err == nil {
 					last = e
 				}
 				return last, nil
 			}
 		}},
+		"rejected content returned": {"a rejected event is empty", func(r *rail) {
+			var last fiatrail.WebhookEvent
+			r.verify = func(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
+				e, err := r.Simulator.VerifyWebhook(p)
+				if err == nil {
+					last = e
+				}
+				return last, err
+			}
+		}},
+		"no time window": {"outside the time window", func(r *rail) {
+			r.verify = func(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
+				e, err := r.Simulator.VerifyWebhook(p)
+				if errors.Is(err, ports.ErrWindow) {
+					p.Timestamp = clock().Unix()
+					p.Signature = key.Sign(p)
+					return r.Simulator.VerifyWebhook(p)
+				}
+				return e, err
+			}
+		}},
+		"unreadable event lost": {"cannot be read keeps its delivery", func(r *rail) {
+			r.verify = func(p ports.SignedPayload) (fiatrail.WebhookEvent, error) {
+				e, err := r.Simulator.VerifyWebhook(p)
+				if errors.Is(err, ports.ErrMalformed) {
+					return fiatrail.WebhookEvent{}, err
+				}
+				return e, err
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := must(simva.New(simva.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2, Opening: must(amount.Parse("9000", 0))}))
-			r := &rail{s, s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers, s.OpenVirtualAccount, s.VerifyWebhook}
+			s := must(simva.New(simva.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2, Opening: dec("9000")}))
+			r := &rail{s, double[fiatrail.WirePayoutRequest]{s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.OpenVirtualAccount, s.FindAccount, s.VerifyWebhook}
 			c.spoil(r)
 			expect(t, porttest.Rail{
-				Provider: r, Account: fiatrail.AccountRequest{RequestID: "R1", CustomerRef: "W1", ApplicantType: "BUSINESS", HolderName: "Ada", Currency: "USD", KYCRef: "K1"},
-				Payout: fiatrail.WirePayoutRequest{PayoutID: "P1", Rail: "USD_SWIFT", Amount: must(ports.ParseMoney("USD", "998")), HolderName: "Ada", BankName: "B", AccountNumber: "1", SwiftCode: "ZZZZUS00", ChargeBearer: "OUR"},
-				Fail:   lose(s.FailNext), Approve: s.Approve, Settle: func(id string) error { return s.Settle(id, amount.Decimal{}) },
-				Event: func() ports.SignedPayload { return s.Drain()[0] },
+				Webhooks: deliveries(s), Provider: r, Fail: lose(s.FailNext), Approve: s.Approve,
+				Script: script(s, "USD", func(ref string) error {
+					_, err := s.Deliver(simva.Wire{VendorRef: ref, Rail: "USD_ABA", Originator: "Ada", Amount: dec("5")})
+					return err
+				}),
+				Account: fiatrail.AccountRequest{RequestID: "R1", CustomerRef: "W1", ApplicantType: "BUSINESS", HolderName: ports.NewSecret("Ada"), Currency: "USD", KYCRef: "K1"},
+				Payout: fiatrail.WirePayoutRequest{PayoutID: "P1", Rail: "USD_SWIFT", Amount: must(ports.ParseMoney("USD", "998")), HolderName: ports.NewSecret("Ada"),
+					BankName: "B", AccountNumber: ports.NewSecret("1"), SwiftCode: "ZZZZUS00", ChargeBearer: "OUR"},
 			}.Run, c.rule)
 		})
 	}
@@ -177,49 +434,111 @@ func TestRailDefects(t *testing.T) {
 
 type vault struct {
 	*simcobo.Simulator
-	shared bool
+	double[custody.CryptoPayoutRequest]
+	allocate func(context.Context, custody.AddressRequest) (custody.DepositAddress, error)
 }
 
-func (v vault) AllocateDepositAddress(ctx context.Context, in custody.AddressRequest) (custody.DepositAddress, error) {
-	if v.shared {
-		in.CustomerRef = "everyone"
-	}
-	a, err := v.Simulator.AllocateDepositAddress(ctx, in)
-	return a, err
+func (v *vault) QueryPayout(ctx context.Context, id string) (observation, error) {
+	return v.double.QueryPayout(ctx, id)
 }
+func (v *vault) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
+	return v.double.ListBalancesAndTransfers(ctx, c)
+}
+func (v *vault) InitiateCryptoPayout(ctx context.Context, in custody.CryptoPayoutRequest) (observation, error) {
+	return v.initiate(ctx, in)
+}
+func (v *vault) AllocateDepositAddress(ctx context.Context, in custody.AddressRequest) (custody.DepositAddress, error) {
+	return v.allocate(ctx, in)
+}
+
+const (
+	receiver = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
+	another  = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+)
 
 func TestCustodyDefects(t *testing.T) {
-	for shared, rule := range map[bool]string{false: "", true: "address with other content conflicts"} {
-		s := must(simcobo.New(simcobo.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2,
-			Opening: map[string]simcobo.Stock{"SOL": {Token: must(amount.Parse("9000", 0))}}}))
-		expect(t, porttest.Custody{
-			Provider: vault{s, shared}, Address: custody.AddressRequest{RequestID: "R1", CustomerRef: "W1", Asset: "USDT", Network: "SOL"},
-			Payout: custody.CryptoPayoutRequest{PayoutID: "P1", Network: "SOL", Address: "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi", Amount: must(ports.ParseMoney("USDT", "1"))},
-			Fail:   lose(s.FailNext), Settle: func(id string) error { return s.Settle(id, amount.Decimal{}) }, Event: func() ports.SignedPayload { return s.Drain()[0] },
-		}.Run, rule)
+	for name, c := range map[string]struct {
+		rule  string
+		spoil func(*vault)
+	}{
+		"sound": {"", func(*vault) {}},
+		"one address for all": {"address with other content conflicts", func(v *vault) {
+			v.allocate = func(ctx context.Context, in custody.AddressRequest) (custody.DepositAddress, error) {
+				if in.Valid() {
+					in.CustomerRef = "everyone"
+				}
+				return v.Simulator.AllocateDepositAddress(ctx, in)
+			}
+		}},
+		"address of another network": {"valid on its network", func(v *vault) {
+			v.allocate = func(ctx context.Context, in custody.AddressRequest) (custody.DepositAddress, error) {
+				a, err := v.Simulator.AllocateDepositAddress(ctx, in)
+				a.Address = strings.Replace(a.Address, "SOL", "TRC20", 1)
+				return a, err
+			}
+		}},
+		"other address accepted": {"another receiver conflicts", func(v *vault) {
+			v.initiate = func(ctx context.Context, in custody.CryptoPayoutRequest) (observation, error) {
+				if in.Address == another {
+					in.Address = receiver
+				}
+				return v.Simulator.InitiateCryptoPayout(ctx, in)
+			}
+		}},
+		"gas reported in USDT": {"the channel cost keeps its own asset", func(v *vault) {
+			v.onQuery(func(_ context.Context, _ string, o observation, err error) (observation, error) {
+				if o.Cost.Asset != "" {
+					o.Cost.Asset = "USDT"
+				}
+				return o, err
+			})
+		}},
+		"gas booked in USDT": {"a cost line keeps its own asset", func(v *vault) {
+			v.onList(func(p *page) {
+				for i := range p.Transfers {
+					p.Transfers[i].ID.Asset = "USDT"
+				}
+			})
+		}},
+		"gas dropped": {"the statement shows every channel cost", func(v *vault) { v.drop(ports.ChannelCost) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := must(simcobo.New(simcobo.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2,
+				Opening: map[string]simcobo.Stock{"SOL": {Token: dec("9000"), Gas: dec("1")}}}))
+			v := &vault{s, double[custody.CryptoPayoutRequest]{s.InitiateCryptoPayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.AllocateDepositAddress}
+			c.spoil(v)
+			expect(t, porttest.Custody{
+				Webhooks: deliveries(s), Provider: v, Fail: lose(s.FailNext), ValidAddress: simcobo.ValidAddress, Other: another,
+				Script: script(s, "SOL", func(to string) error {
+					_, err := s.Deliver(simcobo.Coin{Address: to, From: another, Amount: dec("5")})
+					return err
+				}),
+				Address: custody.AddressRequest{RequestID: "R1", CustomerRef: "W1", Asset: "USDT", Network: "SOL"},
+				Payout:  custody.CryptoPayoutRequest{PayoutID: "P1", Network: "SOL", Address: receiver, Amount: must(ports.ParseMoney("USDT", "10"))},
+			}.Run, c.rule)
+		})
 	}
 }
 
 type reviewer struct {
 	*simkyc.Simulator
-	hasty bool
+	hasty error
 }
 
 func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, error) {
 	d, err := r.Simulator.QueryStatus(ctx, ref)
-	if r.hasty && err != nil {
+	if r.hasty != nil && errors.Is(err, r.hasty) {
 		d.State, err = kyc.Rejected, nil
 	}
 	return d, err
 }
 
 func TestKYCDefects(t *testing.T) {
-	for hasty, rule := range map[bool]string{false: "", true: "an empty query is unknown"} {
+	for hasty, rule := range map[error]string{nil: "", ports.ErrNotFound: "an empty query is unknown", context.Canceled: "a canceled query is unknown", ports.ErrTimeout: "a lost query is unknown"} {
 		s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}}))
 		expect(t, porttest.KYC{
-			Provider: reviewer{s, hasty}, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
-			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]string{"a": "b"}},
-			Event:      func() ports.SignedPayload { return s.Drain()[0] },
+			Webhooks: deliveries(s), Provider: reviewer{s, hasty}, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
+			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")}},
 		}.Run, rule)
 	}
 }
@@ -229,7 +548,7 @@ func TestMailDefects(t *testing.T) {
 		m := must(simmail.New(clock, simkit.Sequence(1)))
 		expect(t, porttest.Mail{
 			Sender: m, Fail: lose(m.FailNext), Delivered: func() int { return copies },
-			Message: mail.Message{MessageID: "M1", Template: "t", To: "a@example.test", Subject: "s", Body: ports.NewSecret("b")},
+			Message: mail.Message{MessageID: "M1", Template: "t", To: ports.NewSecret("a@example.test"), Subject: "s", Body: ports.NewSecret("b")},
 		}.Run, rule)
 	}
 }

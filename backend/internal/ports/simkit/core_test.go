@@ -1,9 +1,10 @@
 package simkit
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 
 var (
 	start = time.Date(2026, 12, 23, 1, 0, 0, 999, time.FixedZone("fixture", 3600))
-	key   = ports.WebhookKey{Version: "k1", Secret: bytes.Repeat([]byte{7}, 32)}
+	key   = ports.WebhookKey{Version: "k1", Secret: ports.NewSecret(strings.Repeat("\x07", 32))}
 	cash  = Pool{Asset: "USD"}
 	token = Pool{Asset: "USDT", Network: "ERC20", Vault: "HOT"}
 	gas   = Pool{Asset: "ETH", Network: "ERC20", Vault: "HOT"}
@@ -136,7 +137,10 @@ func TestDeliveryFaults(t *testing.T) {
 	if a.Delivery.EventID != b.Delivery.EventID || a.Delivery.Digest == b.Delivery.Digest {
 		t.Fatal("the altered copy must reuse the number with other content")
 	}
-	for fault, want := range map[Fault]error{Forged: ports.ErrSignature, Expired: ports.ErrWindow} {
+	if got := kinds(h.Resend(Repeated)); got != "BB" || len(h.Drain()) != 0 {
+		t.Fatal(got)
+	}
+	for fault, want := range map[Fault]error{Forged: ports.ErrSignature, Expired: ports.ErrWindow, Garbled: ports.ErrMalformed} {
 		list := send(fault)
 		if len(list) != 2 {
 			t.Fatal(fault, len(list))
@@ -152,6 +156,18 @@ func TestDeliveryFaults(t *testing.T) {
 // Even a genuine signature does not make a body acceptable.
 func TestSignedButMalformed(t *testing.T) {
 	h := newHooks(t)
+	// The delivery comes from signed parts, so the evidence can be filed.
+	garbled := h.sign(event{"e1", []byte("{")}, h.Now())
+	if f, err := h.Open(garbled); !errors.Is(err, ports.ErrMalformed) || f.Kind != "" || f.data != nil ||
+		f.Delivery != (ports.Delivery{Provider: "sim", EventID: "e1", Digest: sha256.Sum256([]byte("{")), OccurredAt: h.Now().Truncate(time.Second)}) {
+		t.Fatal(f, err)
+	}
+	nameless := h.sign(event{"", []byte(`{"event_id":"","occurred_at":"2026-12-23T01:00:00Z"}`)}, h.Now())
+	first, err := h.Open(nameless)
+	second, _ := h.Open(nameless)
+	if !errors.Is(err, ports.ErrMalformed) || !strings.HasPrefix(first.Delivery.EventID, "sha256:") || first.Delivery != second.Delivery {
+		t.Fatal(first, err)
+	}
 	for _, body := range []string{`{`, `{}`, `{"event_id":"","occurred_at":"2026-12-23T01:00:00Z"}`, `{"event_id":"e2","occurred_at":"2026-12-23T01:00:00Z"}`, `{"event_id":"e1"}`} {
 		if _, err := h.Open(h.sign(event{"e1", []byte(body)}, h.Now())); !errors.Is(err, ports.ErrMalformed) {
 			t.Error(body, err)
@@ -160,11 +176,11 @@ func TestSignedButMalformed(t *testing.T) {
 	if err := (Frame{data: []byte(`[]`)}).Into(&struct{}{}); !errors.Is(err, ports.ErrMalformed) {
 		t.Fatal(err)
 	}
-	payout := `{"payout_id":"P1","outcome":"ACCEPTED","network":"ERC20","asset":"USDT","requested":"1000","settled":"0","failed":"0","at":"2026-12-23T01:00:00Z"`
+	payout := `{"payout_id":"P1","outcome":"ACCEPTED","network":"ERC20","target":"abababababababababababababababababababababababababababababababab","asset":"USDT","requested":"1000","settled":"0","failed":"0","at":"2026-12-23T01:00:00Z"`
 	if o, err := (Frame{data: []byte(payout + "}")}).Payout(); err != nil || o.Outcome != ports.Accepted {
 		t.Fatal(o, err)
 	}
-	for _, tail := range []string{``, `,"outcome":""}`, `,"outcome":"SETTLED"}`, `,"requested":1000}`, `,"requested":"1e3"}`, `,"settled":"-1"}`, `,"failed":"0.0000001"}`,
+	for _, tail := range []string{``, `,"outcome":""}`, `,"outcome":"SETTLED"}`, `,"target":""}`, `,"target":"abab"}`, `,"target":"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}`, `,"requested":1000}`, `,"requested":"1e3"}`, `,"settled":"-1"}`, `,"failed":"0.0000001"}`,
 		`,"outcome":"FAILED_UNPAID"}`, `,"cost_asset":"ETH","cost":"x"}`} {
 		if o, err := (Frame{data: []byte(payout + tail)}).Payout(); !errors.Is(err, ports.ErrMalformed) || o != (ports.PayoutObservation{}) {
 			t.Error(tail, err)

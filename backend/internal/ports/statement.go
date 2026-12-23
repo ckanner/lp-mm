@@ -1,8 +1,6 @@
 package ports
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"time"
@@ -22,15 +20,9 @@ func (id TransferID) Valid() bool {
 	return !slices.Contains([]string{id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}, "")
 }
 
-// Key is a fixed-length form. The parts are length-prefixed, so moving a
-// character from one part to its neighbour gives another key.
+// Key is a fixed-length form.
 func (id TransferID) Key() string {
-	h := sha256.New()
-	for _, part := range []string{id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID} {
-		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
-	}
-	_, _ = fmt.Fprintf(h, "#%d", id.LineIndex)
-	return hex.EncodeToString(h.Sum(nil))
+	return Fingerprint(id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID, fmt.Sprint(id.LineIndex)).String()
 }
 
 type TransferKind string
@@ -69,7 +61,7 @@ type Transfer struct {
 	// PayoutID links a payout, its costs and its return.
 	PayoutID string
 	// Counterparty is the name on a wire or the sending address on a chain.
-	Counterparty string
+	Counterparty Secret
 	// Destination is the virtual account reference or the deposit address.
 	Destination string
 	// Contract identifies the token on a chain. The caller compares it with

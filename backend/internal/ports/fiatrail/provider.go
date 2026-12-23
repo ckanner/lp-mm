@@ -16,13 +16,20 @@ type (
 	Cursor            = ports.Cursor
 )
 
-// Provider calls may take effect although the reply is lost. After any error
-// other than ports.ErrInvalid, look the original number up.
+// Provider calls may take effect although the reply is lost. After any error,
+// look the original number up. ports.ErrInvalid proves only that this call sent
+// nothing.
+//
+// After an unknown OpenVirtualAccount, call FindAccount with the RequestID
+// first. If that is unknown too, repeat the request under the same number.
 //
 // InitiateWirePayout pays a payout_id at most once. A repeated call with equal
 // content returns the current observation of the original.
 type Provider interface {
 	OpenVirtualAccount(context.Context, AccountRequest) (VirtualAccount, error)
+	// FindAccount returns the result of one RequestID. Finding nothing is
+	// ports.ErrNotFound and no rejection.
+	FindAccount(ctx context.Context, requestID string) (VirtualAccount, error)
 	QueryAccount(ctx context.Context, vendorRef string) (VirtualAccount, error)
 	InitiateWirePayout(context.Context, WirePayoutRequest) (PayoutObservation, error)
 	QueryPayout(ctx context.Context, payoutID string) (PayoutObservation, error)
@@ -35,13 +42,13 @@ type AccountRequest struct {
 	RequestID     string
 	CustomerRef   string // The wallet account. One customer has one open account per currency.
 	ApplicantType string
-	HolderName    string
+	HolderName    ports.Secret
 	Currency      string
 	KYCRef        string // The approved review at the KYC provider.
 }
 
 func (r AccountRequest) Valid() bool {
-	return orders.ValidID(r.RequestID) && orders.ValidID(r.CustomerRef) && r.HolderName != "" && r.Currency == "USD" && r.KYCRef != "" &&
+	return orders.ValidID(r.RequestID) && orders.ValidID(r.CustomerRef) && r.HolderName != (ports.Secret{}) && r.Currency == "USD" && r.KYCRef != "" &&
 		(r.ApplicantType == "INDIVIDUAL" || r.ApplicantType == "BUSINESS")
 }
 
@@ -61,8 +68,8 @@ type VirtualAccount struct {
 	ports.Redacted
 	VendorRef, CustomerRef, Currency string
 	State                            AccountState
-	HolderName, BankName             string
-	AccountNumber                    string
+	HolderName, AccountNumber        ports.Secret
+	BankName                         string
 	RoutingNumber, SwiftCode         string
 	Reference                        string
 	Reason                           string
@@ -74,9 +81,9 @@ type WirePayoutRequest struct {
 	PayoutID      string
 	Rail          string // USD_ABA or USD_SWIFT
 	Amount        ports.Money
-	HolderName    string
+	HolderName    ports.Secret
 	BankName      string
-	AccountNumber string
+	AccountNumber ports.Secret
 	RoutingNumber string // USD_ABA only
 	SwiftCode     string // USD_SWIFT only
 	ChargeBearer  string // SHA or OUR, USD_SWIFT only
@@ -87,7 +94,7 @@ type WirePayoutRequest struct {
 // routing number and the policy limits.
 func (r WirePayoutRequest) Valid() bool {
 	if !orders.ValidID(r.PayoutID) || r.Amount.Asset != "USD" || !r.Amount.Valid() || r.Amount.Value.Sign() == 0 ||
-		r.HolderName == "" || r.BankName == "" || r.AccountNumber == "" {
+		r.HolderName == (ports.Secret{}) || r.BankName == "" || r.AccountNumber == (ports.Secret{}) {
 		return false
 	}
 	switch r.Rail {
@@ -97,6 +104,11 @@ func (r WirePayoutRequest) Valid() bool {
 		return r.RoutingNumber == "" && r.SwiftCode != "" && (r.ChargeBearer == "SHA" || r.ChargeBearer == "OUR")
 	}
 	return false
+}
+
+// Target identifies the receiving account in every observation of this payout.
+func (r WirePayoutRequest) Target() ports.Digest {
+	return ports.Fingerprint(r.Rail, r.HolderName.Reveal(), r.BankName, r.AccountNumber.Reveal(), r.RoutingNumber, r.SwiftCode)
 }
 
 // WebhookEvent fills the one field that Kind names. TRANSFER covers deposits

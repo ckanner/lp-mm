@@ -16,19 +16,20 @@ type Sender interface {
 	Send(context.Context, Message) (Receipt, error)
 }
 
-// Message is already rendered. Body contains the one-time link, so it is
-// readable through Body.Reveal only and never through a log.
+// Message is already rendered. Body contains the one-time link, so it and the
+// address are readable through Reveal only and never through a log.
 type Message struct {
 	ports.Redacted
 	MessageID string
 	Template  string // The i18n key, such as mail.verifyEmail.
-	To        string
+	To        ports.Secret
 	Subject   string
 	Body      ports.Secret
 }
 
 func (m Message) Valid() bool {
-	return orders.ValidID(m.MessageID) && m.Template != "" && strings.Contains(m.To, "@") && !strings.ContainsAny(m.To+m.Subject, "\r\n") &&
+	to := m.To.Reveal()
+	return orders.ValidID(m.MessageID) && m.Template != "" && strings.Contains(to, "@") && !strings.ContainsAny(to+m.Subject, "\r\n") &&
 		m.Subject != "" && m.Body.Reveal() != ""
 }
 

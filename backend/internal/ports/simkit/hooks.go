@@ -2,6 +2,7 @@ package simkit
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"time"
@@ -27,6 +28,7 @@ const (
 	Altered                    // Each event number returns later with other content and a genuine signature.
 	Forged                     // The signature does not match.
 	Expired                    // Signed exactly MaxAge ago.
+	Garbled                    // Cut off, with a genuine signature.
 )
 
 type event struct {
@@ -49,6 +51,7 @@ type Hooks struct {
 	key      ports.WebhookKey
 	verifier *ports.Verifier
 	queue    []event
+	last     event
 }
 
 // NewHooks signs with the last key and verifies with all of them.
@@ -63,12 +66,13 @@ func NewHooks(core *Core, provider string, keys ...ports.WebhookKey) (*Hooks, er
 }
 
 // Emit queues one event. Call it inside Call or Script. The data types are
-// plain records of this package and the ports, which always encode.
+// plain records with every field named, which always encode.
 func (h *Hooks) Emit(kind ports.EventKind, data any) {
 	raw, _ := json.Marshal(data)
 	e := envelope{EventID: h.next("evt"), Kind: kind, OccurredAt: h.Now(), Data: raw}
 	body, _ := json.Marshal(e)
-	h.queue = append(h.queue, event{e.EventID, body})
+	h.last = event{e.EventID, body}
+	h.queue = append(h.queue, h.last)
 }
 
 // Drain delivers the queue in order, signed now, and applies the faults one
@@ -76,11 +80,24 @@ func (h *Hooks) Emit(kind ports.EventKind, data any) {
 func (h *Hooks) Drain(faults ...Fault) []ports.SignedPayload {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := make([]ports.SignedPayload, 0, len(h.queue))
-	for _, e := range h.queue {
+	queue := h.queue
+	h.queue = nil
+	return h.deliver(queue, faults)
+}
+
+// Resend delivers the newest event once more, whether or not it has been
+// drained, as an operator does from a provider console.
+func (h *Hooks) Resend(faults ...Fault) []ports.SignedPayload {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.deliver([]event{h.last}, faults)
+}
+
+func (h *Hooks) deliver(queue []event, faults []Fault) []ports.SignedPayload {
+	out := make([]ports.SignedPayload, 0, len(queue))
+	for _, e := range queue {
 		out = append(out, h.sign(e, h.Now()))
 	}
-	h.queue = nil
 	for _, fault := range faults {
 		var next []ports.SignedPayload
 		for _, p := range out {
@@ -96,11 +113,12 @@ func (h *Hooks) Drain(faults ...Fault) []ports.SignedPayload {
 				body, _ := json.Marshal(e)
 				next = append(next, p, h.sign(event{e.EventID, body}, h.Now()))
 			case Forged:
-				digest := sha256.Sum256([]byte(p.Signature))
-				p.Signature = ports.WebhookKey{Secret: digest[:]}.Sign(p)
+				p.Signature = ports.WebhookKey{Secret: ports.NewSecret(p.Signature)}.Sign(p)
 				next = append(next, p)
 			case Expired:
 				next = append(next, h.sign(event{p.Headers[EventHeader], p.RawBody}, h.Now().Add(-MaxAge)))
+			case Garbled:
+				next = append(next, h.sign(event{p.Headers[EventHeader], p.RawBody[:len(p.RawBody)/2]}, h.Now()))
 			}
 		}
 		out = next
@@ -122,18 +140,22 @@ type Frame struct {
 	data     json.RawMessage
 }
 
-// Open verifies the raw bytes before it reads a single field.
+// Open verifies the raw bytes before it reads a single field. With
+// ports.ErrMalformed the frame still names the delivery, from signed parts only.
 func (h *Hooks) Open(p ports.SignedPayload) (Frame, error) {
 	if err := h.verifier.Verify(p); err != nil {
 		return Frame{}, err
 	}
-	var e envelope
-	if err := json.Unmarshal(p.RawBody, &e); err != nil || e.EventID == "" || e.EventID != p.Headers[EventHeader] || e.OccurredAt.IsZero() {
-		return Frame{}, ports.ErrMalformed
+	d := ports.Delivery{Provider: p.Provider, EventID: p.Headers[EventHeader], Digest: sha256.Sum256(p.RawBody), OccurredAt: time.Unix(p.Timestamp, 0).UTC()}
+	if d.EventID == "" {
+		d.EventID = "sha256:" + d.Digest.String() // The same evidence keeps one number.
 	}
-	return Frame{Kind: e.Kind, data: e.Data, Delivery: ports.Delivery{
-		Provider: p.Provider, EventID: e.EventID, Digest: sha256.Sum256(p.RawBody), OccurredAt: e.OccurredAt,
-	}}, nil
+	var e envelope
+	if err := json.Unmarshal(p.RawBody, &e); err != nil || e.EventID != d.EventID || e.OccurredAt.IsZero() {
+		return Frame{Delivery: d}, ports.ErrMalformed
+	}
+	d.OccurredAt = e.OccurredAt
+	return Frame{Kind: e.Kind, data: e.Data, Delivery: d}, nil
 }
 
 func (f Frame) Into(v any) error {
@@ -148,6 +170,7 @@ type payoutFrame struct {
 	PayoutID  string        `json:"payout_id"`
 	Outcome   ports.Outcome `json:"outcome"`
 	Network   string        `json:"network"`
+	Target    string        `json:"target"`
 	Asset     string        `json:"asset"`
 	Requested string        `json:"requested"`
 	Settled   string        `json:"settled"`
@@ -160,7 +183,7 @@ type payoutFrame struct {
 }
 
 func framePayout(o ports.PayoutObservation) payoutFrame {
-	f := payoutFrame{PayoutID: o.PayoutID, Outcome: o.Outcome, Network: o.Network, Asset: o.Requested.Asset,
+	f := payoutFrame{PayoutID: o.PayoutID, Outcome: o.Outcome, Network: o.Network, Target: o.Target.String(), Asset: o.Requested.Asset,
 		Requested: o.Requested.Value.String(), Settled: o.Settled.String(), Failed: o.Failed.String(),
 		Reference: o.ExternalRef, Reason: o.Reason, At: o.At}
 	if o.Cost.Asset != "" {
@@ -185,7 +208,7 @@ type transferFrame struct {
 
 func frameTransfer(t ports.Transfer) transferFrame {
 	return transferFrame{TransferID: t.ID, Kind: t.Kind, Status: t.Status, Amount: t.Amount.String(), Deducted: t.Deducted.String(),
-		PayoutID: t.PayoutID, Counterparty: t.Counterparty, Destination: t.Destination, Contract: t.Contract, Risk: t.Risk, At: t.At}
+		PayoutID: t.PayoutID, Counterparty: t.Counterparty.Reveal(), Destination: t.Destination, Contract: t.Contract, Risk: t.Risk, At: t.At}
 }
 
 type numbers struct{ bad bool }
@@ -203,14 +226,18 @@ func (f Frame) Payout() (ports.PayoutObservation, error) {
 	var w payoutFrame
 	var n numbers
 	err := f.Into(&w)
-	o := ports.PayoutObservation{PayoutID: w.PayoutID, Outcome: w.Outcome, Network: w.Network,
+	target, unread := hex.DecodeString(w.Target)
+	if len(target) != sha256.Size {
+		target = make([]byte, sha256.Size) // Valid refuses it below.
+	}
+	o := ports.PayoutObservation{PayoutID: w.PayoutID, Outcome: w.Outcome, Network: w.Network, Target: ports.Digest(target),
 		Requested: ports.Money{Asset: w.Asset, Value: n.read(w.Asset, w.Requested)},
 		Settled:   n.read(w.Asset, w.Settled), Failed: n.read(w.Asset, w.Failed),
 		ExternalRef: w.Reference, Reason: w.Reason, At: w.At}
 	if w.CostAsset != "" {
 		o.Cost = ports.Money{Asset: w.CostAsset, Value: n.read(w.CostAsset, w.Cost)}
 	}
-	if err != nil || n.bad || o.Outcome == ports.Unknown || !o.Valid() {
+	if err != nil || unread != nil || n.bad || o.Outcome == ports.Unknown || !o.Valid() {
 		return ports.PayoutObservation{}, ports.ErrMalformed
 	}
 	return o, nil
@@ -221,7 +248,7 @@ func (f Frame) Transfer() (ports.Transfer, error) {
 	var n numbers
 	err := f.Into(&w)
 	t := ports.Transfer{ID: w.TransferID, Kind: w.Kind, Status: w.Status, Amount: n.read(w.Asset, w.Amount), Deducted: n.read(w.Asset, w.Deducted),
-		PayoutID: w.PayoutID, Counterparty: w.Counterparty, Destination: w.Destination, Contract: w.Contract, Risk: w.Risk, At: w.At}
+		PayoutID: w.PayoutID, Counterparty: ports.NewSecret(w.Counterparty), Destination: w.Destination, Contract: w.Contract, Risk: w.Risk, At: w.At}
 	if err != nil || n.bad || !t.Valid() {
 		return ports.Transfer{}, ports.ErrMalformed
 	}

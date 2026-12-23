@@ -16,7 +16,6 @@ const OpSend = "send"
 
 type delivered struct {
 	message mail.Message
-	body    string
 	receipt mail.Receipt
 }
 
@@ -41,14 +40,12 @@ func (m *Mailbox) Send(ctx context.Context, in mail.Message) (mail.Receipt, erro
 	}
 	var out mail.Receipt
 	err := m.Call(ctx, OpSend, func() error {
-		body := in.Body.Reveal()
-		in.Body = ports.Secret{} // Compare the text, not the pointer that hides it.
 		old, found := m.messages[in.MessageID]
-		if found && (old.message != in || old.body != body) {
+		if found && old.message != in {
 			return ports.ErrConflict
 		}
 		if !found {
-			old = delivered{in, body, mail.Receipt{MessageID: in.MessageID, ProviderRef: m.NextID("mail"), At: m.Now()}}
+			old = delivered{in, mail.Receipt{MessageID: in.MessageID, ProviderRef: m.NextID("mail"), At: m.Now()}}
 			m.messages[in.MessageID] = old
 			m.order = append(m.order, in.MessageID)
 		}
@@ -67,8 +64,7 @@ func (m *Mailbox) Inbox(to string) []mail.Message {
 	var out []mail.Message
 	_ = m.Script(func() error {
 		for _, id := range m.order {
-			if d := m.messages[id]; d.message.To == to {
-				d.message.Body = ports.NewSecret(d.body)
+			if d := m.messages[id]; d.message.To.Reveal() == to {
 				out = append(out, d.message)
 			}
 		}

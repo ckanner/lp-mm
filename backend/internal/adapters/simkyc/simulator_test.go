@@ -1,9 +1,9 @@
 package simkyc_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +16,7 @@ import (
 
 var (
 	now = time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
-	key = ports.WebhookKey{Version: "k1", Secret: bytes.Repeat([]byte{7}, 32)}
+	key = ports.WebhookKey{Version: "k1", Secret: ports.NewSecret(strings.Repeat("\x07", 32))}
 )
 
 func start(t *testing.T) *simkyc.Simulator {
@@ -29,18 +29,24 @@ func start(t *testing.T) *simkyc.Simulator {
 }
 
 func submission() kyc.Submission {
-	return kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]string{"lastName": "Lovelace"}}
+	return kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("Lovelace")}}
+}
+
+func deliveries(resend func(...simkit.Fault) []ports.SignedPayload) porttest.Webhooks {
+	one := func(faults ...simkit.Fault) func() ports.SignedPayload {
+		return func() ports.SignedPayload { return resend(faults...)[0] }
+	}
+	return porttest.Webhooks{Event: one(), Expired: one(simkit.Expired), Garbled: one(simkit.Garbled)}
 }
 
 func TestContract(t *testing.T) {
 	s := start(t)
 	porttest.KYC{
-		Provider: s, Submission: submission(),
+		Webhooks: deliveries(s.Resend), Provider: s, Submission: submission(),
 		Fail: func(call string, executed bool) {
 			s.FailNext(call, map[bool]simkit.Reply{true: simkit.TimeoutExecuted, false: simkit.UpstreamLost}[executed])
 		},
 		Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
-		Event:  func() ports.SignedPayload { return s.Drain()[0] },
 	}.Run(t.Context(), t)
 	if s.Calls(simkyc.OpSubmit) != 5 {
 		t.Fatal(s.Calls(simkyc.OpSubmit))
@@ -54,7 +60,7 @@ func TestDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in.Fields["lastName"] = "changed by the caller"
+	in.Fields["lastName"] = ports.NewSecret("changed by the caller")
 	if _, err := s.SubmitApplication(t.Context(), in); !errors.Is(err, ports.ErrConflict) {
 		t.Fatal(err)
 	}
@@ -103,8 +109,8 @@ func TestMalformedDecision(t *testing.T) {
 	emit := func(kind ports.EventKind, data any) error {
 		s.Emit(kind, data)
 		e, err := s.VerifyWebhook(s.Drain()[0])
-		if err != nil && e != (kyc.WebhookEvent{}) {
-			t.Fatal("a rejected event has content")
+		if err != nil && (e.Delivery.EventID == "" || e != (kyc.WebhookEvent{Delivery: e.Delivery})) {
+			t.Fatal("an unreadable event keeps its delivery and nothing else", e)
 		}
 		return err
 	}

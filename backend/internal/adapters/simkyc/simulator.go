@@ -4,8 +4,6 @@ package simkyc
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -28,7 +26,7 @@ type Config struct {
 }
 
 type review struct {
-	digest   [sha256.Size]byte
+	digest   ports.Digest
 	receipt  kyc.VendorReceipt
 	decision kyc.Decision
 }
@@ -62,8 +60,7 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 	if !in.Valid() {
 		return kyc.VendorReceipt{}, ports.ErrInvalid
 	}
-	raw, _ := json.Marshal(in) // Text, numbers and maps with text keys always encode.
-	digest := sha256.Sum256(raw)
+	digest := in.Fingerprint()
 	var out kyc.VendorReceipt
 	err := s.Call(ctx, OpSubmit, func() error {
 		if old := s.requests[in.RequestID]; old != nil {
@@ -129,11 +126,11 @@ func (s *Simulator) Decide(vendorRef string, to kyc.State, reason string) error 
 func (s *Simulator) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error) {
 	f, err := s.Open(p)
 	if err != nil {
-		return kyc.WebhookEvent{}, err
+		return kyc.WebhookEvent{Delivery: f.Delivery}, err
 	}
 	out := kyc.WebhookEvent{Delivery: f.Delivery, Kind: f.Kind}
 	if f.Into(&out.Decision) != nil || f.Kind != ports.EventDecision || out.Decision.ApplicationID == "" || out.Decision.State != kyc.Pending && !out.Decision.State.Final() {
-		return kyc.WebhookEvent{}, ports.ErrMalformed
+		return kyc.WebhookEvent{Delivery: f.Delivery}, ports.ErrMalformed
 	}
 	return out, nil
 }

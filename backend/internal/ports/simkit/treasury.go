@@ -30,10 +30,13 @@ type Opening struct {
 // Intent is the complete content of a payout request. Two requests under one
 // payout_id are the same only if their intents are equal.
 type Intent struct {
-	PayoutID, Network, Counterparty string
-	Pool, Cost                      Pool
-	Amount                          amount.Decimal
-	Content                         any // The comparable port request.
+	PayoutID, Network string
+	Counterparty      ports.Secret
+	Target            ports.Digest
+	Pool, Cost        Pool
+	Amount            amount.Decimal
+	Content           any  // The comparable port request.
+	Malformed         bool // The request does not pass its own Valid.
 }
 
 type payout struct {
@@ -79,9 +82,19 @@ func NewTreasury(hooks *Hooks, account string, page int, opening ...Opening) (*T
 }
 
 // Initiate accepts a payout once. Repeating it returns the current state of the
-// original and moves nothing.
+// original and moves nothing. The number is looked up before the content is
+// judged: a malformed retry of a payout that exists is a conflict, because
+// ports.ErrInvalid would read as if nothing had been sent.
 func (t *Treasury) Initiate(ctx context.Context, in Intent) (ports.PayoutObservation, error) {
 	seen := ports.UnknownPayout(in.PayoutID)
+	if in.Malformed {
+		return seen, t.Script(func() error {
+			if t.payouts[in.PayoutID] != nil {
+				return ports.ErrConflict
+			}
+			return ports.ErrInvalid
+		})
+	}
 	err := t.Call(ctx, OpPayout, func() error {
 		if old := t.payouts[in.PayoutID]; old != nil {
 			if old.intent != in {
@@ -94,7 +107,7 @@ func (t *Treasury) Initiate(ctx context.Context, in Intent) (ports.PayoutObserva
 		if pool == nil || t.pools[in.Cost] == nil {
 			return ports.ErrInvalid
 		}
-		p := &payout{intent: in, seen: ports.PayoutObservation{PayoutID: in.PayoutID, Outcome: ports.Accepted, Network: in.Network,
+		p := &payout{intent: in, seen: ports.PayoutObservation{PayoutID: in.PayoutID, Outcome: ports.Accepted, Network: in.Network, Target: in.Target,
 			Requested: ports.Money{Asset: in.Pool.Asset, Value: in.Amount}, At: t.Now()}}
 		if free(pool).Cmp(in.Amount) < 0 {
 			p.seen.Outcome, p.seen.Failed, p.seen.Reason = ports.FailedUnpaid, in.Amount, "INSUFFICIENT_FUNDS"
@@ -110,6 +123,24 @@ func (t *Treasury) Initiate(ctx context.Context, in Intent) (ports.PayoutObserva
 		return ports.UnknownPayout(in.PayoutID), err
 	}
 	return seen, nil
+}
+
+// Freeze sets the part of a pool that the provider holds back, for example
+// during its own compliance review. Zero releases it.
+func (t *Treasury) Freeze(p Pool, value amount.Decimal) error {
+	return t.Script(func() error {
+		pool := t.pools[p]
+		if pool == nil {
+			return ports.ErrNotFound
+		}
+		next := *pool
+		next.Frozen = value
+		if !(ports.Money{Asset: p.Asset, Value: value}).Valid() || free(&next).Sign() < 0 {
+			return ports.ErrInvalid
+		}
+		*pool = next
+		return nil
+	})
 }
 
 func free(b *ports.Balance) amount.Decimal {
@@ -251,12 +282,13 @@ func (t *Treasury) announce(line ports.Transfer) {
 // Arrival is one incoming detail. TxID and Line may repeat a transaction with
 // several details. An empty TxID gets a new number.
 type Arrival struct {
-	Pool                                               Pool
-	Network, TxID, Counterparty, Destination, Contract string
-	Line                                               uint32
-	Amount                                             amount.Decimal
-	Risk                                               ports.Risk
-	Confirming                                         bool // Wait for Confirm before the funds count.
+	Pool                                 Pool
+	Network, TxID, Destination, Contract string
+	Counterparty                         ports.Secret
+	Line                                 uint32
+	Amount                               amount.Decimal
+	Risk                                 ports.Risk
+	Confirming                           bool // Wait for Confirm before the funds count.
 }
 
 // Receive must run inside Script. It announces the transfer unscreened and

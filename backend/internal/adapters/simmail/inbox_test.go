@@ -22,7 +22,7 @@ func start(t *testing.T) *simmail.Mailbox {
 }
 
 func message(id string) mail.Message {
-	return mail.Message{MessageID: id, Template: "mail.verifyEmail", To: "a@example.test", Subject: "Verify", Body: ports.NewSecret("https://example.test/?token=" + id)}
+	return mail.Message{MessageID: id, Template: "mail.verifyEmail", To: ports.NewSecret("a@example.test"), Subject: "Verify", Body: ports.NewSecret("https://example.test/?token=" + id)}
 }
 
 func TestContract(t *testing.T) {
@@ -41,7 +41,7 @@ func TestContract(t *testing.T) {
 func TestInbox(t *testing.T) {
 	m := start(t)
 	other := message("M2")
-	other.To = "b@example.test"
+	other.To = ports.NewSecret("b@example.test")
 	for _, x := range []mail.Message{message("M1"), other, message("M3")} {
 		if _, err := m.Send(t.Context(), x); err != nil {
 			t.Fatal(err)

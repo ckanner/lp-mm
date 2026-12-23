@@ -1,9 +1,9 @@
 package simva_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +17,7 @@ import (
 
 var (
 	now = time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
-	key = ports.WebhookKey{Version: "k1", Secret: bytes.Repeat([]byte{7}, 32)}
+	key = ports.WebhookKey{Version: "k1", Secret: ports.NewSecret(strings.Repeat("\x07", 32))}
 )
 
 func dec(t *testing.T, text string) amount.Decimal {
@@ -43,36 +43,51 @@ func start(t *testing.T) *simva.Simulator {
 }
 
 func request() fiatrail.AccountRequest {
-	return fiatrail.AccountRequest{RequestID: "R1", CustomerRef: "W1", ApplicantType: "INDIVIDUAL", HolderName: "Ada Lovelace", Currency: "USD", KYCRef: "K1"}
+	return fiatrail.AccountRequest{RequestID: "R1", CustomerRef: "W1", ApplicantType: "INDIVIDUAL", HolderName: ports.NewSecret("Ada Lovelace"), Currency: "USD", KYCRef: "K1"}
 }
 
 func wire(t *testing.T) fiatrail.WirePayoutRequest {
 	return fiatrail.WirePayoutRequest{PayoutID: "P1", Rail: "USD_ABA", Amount: ports.Money{Asset: "USD", Value: dec(t, "998")},
-		HolderName: "Ada Lovelace", BankName: "Test Bank", AccountNumber: "000123", RoutingNumber: "999999992"}
+		HolderName: ports.NewSecret("Ada Lovelace"), BankName: "Test Bank", AccountNumber: ports.NewSecret("000123"), RoutingNumber: "999999992"}
+}
+
+func deliveries(resend func(...simkit.Fault) []ports.SignedPayload) porttest.Webhooks {
+	one := func(faults ...simkit.Fault) func() ports.SignedPayload {
+		return func() ports.SignedPayload { return resend(faults...)[0] }
+	}
+	return porttest.Webhooks{Event: one(), Expired: one(simkit.Expired), Garbled: one(simkit.Garbled)}
 }
 
 func TestContract(t *testing.T) {
 	s := start(t)
 	porttest.Rail{
-		Provider: s, Account: request(), Payout: wire(t),
+		Webhooks: deliveries(s.Resend), Provider: s, Account: request(), Payout: wire(t),
 		Fail: func(call string, executed bool) {
 			s.FailNext(call, map[bool]simkit.Reply{true: simkit.UpstreamExecuted, false: simkit.TimeoutLost}[executed])
 		},
 		Approve: s.Approve,
-		Settle:  func(id string) error { return s.Settle(id, dec(t, "0.8")) },
-		Event:   func() ports.SignedPayload { return s.Drain()[0] },
+		Script: porttest.Script{CostAsset: "USD",
+			Settle: func(id string) error { return s.Settle(id, dec(t, "0.8")) },
+			Part:   func(id string, value amount.Decimal) error { return s.Pay(id, value, dec(t, "0.8")) },
+			Refuse: func(id string) error { return s.Fail(id, "BANK_REJECTED") },
+			Return: func(id string) error { _, err := s.Return(id, dec(t, "998"), dec(t, "18")); return err },
+			Deposit: func(ref string) error {
+				_, err := s.Deliver(simva.Wire{VendorRef: ref, Rail: "USD_ABA", Originator: "Ada Lovelace", Amount: dec(t, "250")})
+				return err
+			},
+		},
 	}.Run(t.Context(), t)
-	// Every attempt is counted, the refused ones included, and one was paid.
+	// 998 twice, 499 once and three costs went out. 980 and 250 came in.
 	page, err := s.ListBalancesAndTransfers(t.Context(), "")
-	if err != nil || s.Calls(simva.OpPayout) != 5 || page.Balances[0].Posted != dec(t, "4001.2") {
-		t.Fatal(s.Calls(simva.OpPayout), page, err)
+	if err != nil || page.Balances[0].Posted != dec(t, "3732.6") || page.Balances[0].InTransit.Sign() != 0 {
+		t.Fatal(page, err)
 	}
 }
 
 func TestAccountRejection(t *testing.T) {
 	s := start(t)
 	first, err := s.OpenVirtualAccount(t.Context(), request())
-	if err != nil || first.State != fiatrail.AccountPending || first.AccountNumber != "" {
+	if err != nil || first.State != fiatrail.AccountPending || first.AccountNumber != (ports.Secret{}) {
 		t.Fatal(first.State, err)
 	}
 	if err := s.Decline("none", ""); !errors.Is(err, ports.ErrNotFound) {
@@ -94,13 +109,23 @@ func TestAccountRejection(t *testing.T) {
 	if err != nil || second.VendorRef == first.VendorRef || second.State != fiatrail.AccountPending {
 		t.Fatal("a corrected application needs a new review", second.State, err)
 	}
-	retry.RequestID, retry.HolderName = "R3", "Another Name"
+	retry.RequestID, retry.HolderName = "R3", ports.NewSecret("Another Name")
 	if _, err := s.OpenVirtualAccount(t.Context(), retry); !errors.Is(err, ports.ErrConflict) {
 		t.Fatal("one customer, two holders", err)
 	}
 	s.FailNext(simva.OpQuery, simkit.TimeoutExecuted)
 	if a, err := s.QueryAccount(t.Context(), first.VendorRef); !errors.Is(err, ports.ErrUnknown) || a.State != fiatrail.AccountUnknown {
 		t.Fatal(a.State, err)
+	}
+	s.FailNext(simva.OpFind, simkit.UpstreamExecuted)
+	if a, err := s.FindAccount(t.Context(), "R1"); !errors.Is(err, ports.ErrUnknown) || a != (fiatrail.VirtualAccount{}) {
+		t.Fatal(a.State, err)
+	}
+	// Each request number keeps its own result.
+	for id, want := range map[string]string{"R1": first.VendorRef, "R2": second.VendorRef} {
+		if a, err := s.FindAccount(t.Context(), id); err != nil || a.VendorRef != want {
+			t.Fatal(id, a.VendorRef, err)
+		}
 	}
 	events := s.Drain()
 	e, err := s.VerifyWebhook(events[1])
@@ -130,7 +155,7 @@ func TestWires(t *testing.T) {
 	events := s.Drain()
 	e, err := s.VerifyWebhook(events[0])
 	// The provider reports the name. It neither compares nor hides it.
-	if err != nil || len(events) != 1 || e.Kind != ports.EventTransfer || e.Transfer.ID != id || e.Transfer.Counterparty != "Someone Else" ||
+	if err != nil || len(events) != 1 || e.Kind != ports.EventTransfer || e.Transfer.ID != id || e.Transfer.Counterparty.Reveal() != "Someone Else" ||
 		e.Transfer.Destination != account.VendorRef || e.Transfer.Amount != dec(t, "250.25") || e.Transfer.Risk != ports.Unscreened {
 		t.Fatal(e, err)
 	}
@@ -148,18 +173,58 @@ func TestWires(t *testing.T) {
 	}
 }
 
+// The webhook carries what a query returns, bank details included, although the
+// same value encodes as redacted text everywhere else.
+func TestAccountEventEqualsQuery(t *testing.T) {
+	s := start(t)
+	a, err := s.OpenVirtualAccount(t.Context(), request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(a.VendorRef); err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.VerifyWebhook(s.Drain()[1])
+	if a, _ = s.QueryAccount(t.Context(), a.VendorRef); err != nil || e.Account != a || a.AccountNumber == (ports.Secret{}) {
+		t.Fatal(err)
+	}
+}
+
+// The first wire was accepted although the answer was lost.
+func TestMalformedRetry(t *testing.T) {
+	s := start(t)
+	s.FailNext(simva.OpPayout, simkit.TimeoutExecuted)
+	if _, err := s.InitiateWirePayout(t.Context(), wire(t)); !errors.Is(err, ports.ErrTimeout) {
+		t.Fatal(err)
+	}
+	bad := wire(t)
+	bad.RoutingNumber = ""
+	if o, err := s.InitiateWirePayout(t.Context(), bad); !errors.Is(err, ports.ErrConflict) || o != ports.UnknownPayout("P1") {
+		t.Fatal(o, err)
+	}
+	if err := s.Freeze(dec(t, "4002.01")); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatal(err)
+	}
+	if err := s.Freeze(dec(t, "4002")); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := s.ListBalancesAndTransfers(t.Context(), ""); err != nil || page.Balances[0].Frozen != dec(t, "4002") {
+		t.Fatal(page, err)
+	}
+}
+
 func TestMalformedEvents(t *testing.T) {
 	s := start(t)
 	for name, c := range map[string]struct {
 		kind ports.EventKind
 		data any
 	}{
-		"kind": {"OTHER", nil}, "account": {ports.EventAccount, json.RawMessage("[]")}, "account number": {ports.EventAccount, fiatrail.VirtualAccount{State: fiatrail.AccountOpen}},
-		"account state": {ports.EventAccount, fiatrail.VirtualAccount{VendorRef: "V1", State: "CLOSED"}}, "payout": {ports.EventPayout, nil}, "transfer": {ports.EventTransfer, nil},
+		"kind": {"OTHER", nil}, "account": {ports.EventAccount, json.RawMessage("[]")}, "account number": {ports.EventAccount, map[string]string{"state": "OPEN"}},
+		"account state": {ports.EventAccount, map[string]string{"vendor_ref": "V1", "state": "CLOSED"}}, "payout": {ports.EventPayout, nil}, "transfer": {ports.EventTransfer, nil},
 		"screening": {ports.EventScreening, nil},
 	} {
 		s.Emit(c.kind, c.data)
-		if e, err := s.VerifyWebhook(s.Drain()[0]); !errors.Is(err, ports.ErrMalformed) || e != (fiatrail.WebhookEvent{}) {
+		if e, err := s.VerifyWebhook(s.Drain()[0]); !errors.Is(err, ports.ErrMalformed) || e.Delivery.EventID == "" || e != (fiatrail.WebhookEvent{Delivery: e.Delivery}) {
 			t.Error(name, err)
 		}
 	}

@@ -4,6 +4,9 @@ package kyc
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -18,14 +21,15 @@ type Provider interface {
 	VerifyWebhook(ports.SignedPayload) (WebhookEvent, error)
 }
 
-// Submission carries personal data. Keep it out of logs and traces.
+// Submission carries personal data. Its default output is redacted, and an
+// adapter reads each value with Reveal.
 type Submission struct {
 	ports.Redacted
 	RequestID     string
 	ApplicationID string
 	Version       int
 	ApplicantType string // INDIVIDUAL or BUSINESS
-	Fields        map[string]string
+	Fields        map[string]ports.Secret
 	Owners        []Owner
 	Documents     []Document
 }
@@ -33,7 +37,7 @@ type Submission struct {
 type Owner struct {
 	ports.Redacted
 	OwnerID string
-	Fields  map[string]string
+	Fields  map[string]ports.Secret
 }
 
 // Document refers to a file that has already passed the quarantine scan.
@@ -44,6 +48,28 @@ type Document struct {
 func (s Submission) Valid() bool {
 	return orders.ValidID(s.RequestID) && orders.ValidID(s.ApplicationID) && s.Version > 0 &&
 		(s.ApplicantType == "INDIVIDUAL" || s.ApplicantType == "BUSINESS") && len(s.Fields) > 0
+}
+
+// Fingerprint covers the whole content, so that a repeated RequestID can be told
+// from a changed one.
+func (s Submission) Fingerprint() ports.Digest {
+	parts := []string{s.RequestID, s.ApplicationID, fmt.Sprint(s.Version), s.ApplicantType}
+	fields := func(m map[string]ports.Secret) {
+		parts = append(parts, fmt.Sprint(len(m)))
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			parts = append(parts, name, m[name].Reveal())
+		}
+	}
+	fields(s.Fields)
+	parts = append(parts, fmt.Sprint(len(s.Owners)))
+	for _, o := range s.Owners {
+		parts = append(parts, o.OwnerID)
+		fields(o.Fields)
+	}
+	for _, d := range s.Documents {
+		parts = append(parts, d.DocumentID, d.Slot, d.OwnerID, d.SHA256)
+	}
+	return ports.Fingerprint(parts...)
 }
 
 type VendorReceipt struct {
