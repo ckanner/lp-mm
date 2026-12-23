@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_services as checks  # noqa: E402
 import services as svc  # noqa: E402
+
+
+def settings(text):
+    # In prose a switch stands in backticks. Every other mention sets it.
+    counts = {name: len(re.findall(rf"(?<![\w`]){name}(?![\w`])", text)) for name in svc.local.SWITCHES}
+    return {name: count for name, count in counts.items() if count}
 
 
 class TestServices(unittest.TestCase):
@@ -217,11 +224,17 @@ class TestServices(unittest.TestCase):
 
     def test_every_launcher_names_both_switches(self):
         self.assertEqual(svc.local.SWITCHES, {"LPMM_ENABLE_OTC_DESK": "true", "LPMM_ENABLE_INSTITUTION_CREDIT": "true"})
-        with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for"), patch("builtins.print"):
-            launch.return_value.stdout = None
-            with svc.service(self.root, "platform"):
-                env = launch.call_args.kwargs["env"]
-                self.assertEqual({k: env[k] for k in svc.local.SWITCHES}, svc.local.SWITCHES)
+        # As in the cluster, the other processes start without any switch.
+        ready = Mock(return_value=([1], [], []))
+        with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for"), \
+                patch.object(svc.select, "select", ready), patch("builtins.print"):
+            launch.return_value.stdout.readline.return_value = b"LPMM_WORKER_READY\n"
+            launch.return_value.poll.return_value = None
+            for role in (*svc.ROLES, *svc.WALLET):
+                with svc.service(self.root, role):
+                    env = launch.call_args.kwargs["env"]
+                    self.assertEqual({k: v for k, v in env.items() if k.startswith("LPMM_ENABLE_")},
+                                     svc.local.SWITCHES if role == "platform" else {}, role)
         starts = 0
         for path in (ROOT / "scripts").glob("*.py"):
             source = path.read_text(encoding="utf-8")
@@ -229,10 +242,34 @@ class TestServices(unittest.TestCase):
                 starts += 1
                 self.assertRegex(call, r"^\s*(app\.)?api_environment\(root\)", path.name)
         self.assertEqual(starts, 3)
-        for path in ("deploy/README.md", "deploy/docker/README.md", "deploy/seoul/nomad/lpmm.nomad.hcl", "deploy/staging/launch.py"):
+
+    def test_each_launcher_sets_a_switch_once(self):
+        # The Go runtime drops the second of two equal names before main, so the
+        # process cannot refuse a repeated switch. The launch files must not have one.
+        launchers = {"scripts/local_demo.py", "deploy/README.md", "deploy/docker/README.md",
+                     "deploy/seoul/nomad/lpmm.nomad.hcl", "deploy/staging/launch.py"}
+        found = {}
+        for folder in ("scripts", "deploy"):
+            for path in (ROOT / folder).rglob("*"):
+                name = path.relative_to(ROOT).as_posix()
+                if not path.is_file() or path.suffix not in (".py", ".md", ".hcl", ".tf", ".sh", ".yml", ".yaml", ".json", ".service", ".Dockerfile") \
+                        or name == "deploy/seoul/check_nomad.py":  # Asserts the rendered job.
+                    continue
+                if counts := settings(path.read_text(encoding="utf-8")):
+                    found[name] = counts
+        self.assertEqual(found, dict.fromkeys(launchers, dict.fromkeys(svc.local.SWITCHES, 1)))
+        # The guard notices a repeated or a missing one in every format in use.
+        for path in launchers:
             text = (ROOT / path).read_text(encoding="utf-8")
             for name in svc.local.SWITCHES:
-                self.assertIn(name, text, path)
+                start = re.search(rf'["\']?(?<!`){name}(?!`)["\']?', text)
+                again = start.group() + (", " if path.endswith(".hcl") else '=false ' if path.endswith(".md") else ': "false", ')
+                self.assertEqual(settings(text[:start.start()] + again + text[start.start():])[name], 2, path)
+                self.assertNotIn(name, settings(text[:start.start()] + text[start.end():]), path)
+        for line in ('LPMM_ENABLE_OTC_DESK = "true"', "LPMM_ENABLE_OTC_DESK: true", "Environment=LPMM_ENABLE_OTC_DESK=true",
+                     "export LPMM_ENABLE_OTC_DESK=true", "-e LPMM_ENABLE_OTC_DESK=true"):
+            self.assertEqual(settings(line + "\n" + line), {"LPMM_ENABLE_OTC_DESK": 2}, line)
+        self.assertEqual(settings("把 `LPMM_ENABLE_OTC_DESK` 设为 `true`"), {})
 
     def test_failed_upgrade_stops_bootstrap(self):
         with patch.object(svc, "build_web"), patch.object(svc, "backend"), patch.object(svc, "tls"), \

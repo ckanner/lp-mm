@@ -32,6 +32,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	if cfg.LocalDemo {
+		enabled.announce()
 		return localBootstrap(ctx, cfg, enabled)
 	}
 	return run(ctx, cfg, net.Listen)

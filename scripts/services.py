@@ -215,7 +215,9 @@ def service(root, role, *, database_file=None, flags=(), ports=None):
     with lock(root, role):
         web = role.startswith("web-")
         site = role.removeprefix("web-")
-        args, env = web_command(root, site, ports=ports) if web else (go_command(root, role), api_environment(root))
+        # As in the cluster, only the platform API is told about the switches.
+        args, env = web_command(root, site, ports=ports) if web else (
+            go_command(root, role), api_environment(root) if role == "platform" else environment(root))
         if role == "worker":
             args.extend(flags)
         else:

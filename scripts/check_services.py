@@ -283,6 +283,62 @@ def oversize(root, port, host, path, size):
     require(got == 413, f"{host} {path} 声明 {size} 字节返回 HTTP {got}，预期 413")
 
 
+def partial_body(root, port, host, method, path, size, sent, *, status, after, within):
+    # Announce a body, send only a part and wait. An answer that comes at once
+    # was decided without the rest. A silent one must end at the read deadline.
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cafile=root / "ca")
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    head = (f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\nSec-Fetch-Site: same-origin\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n").encode()
+    begun = time.monotonic()
+    with socket.create_connection(("127.0.0.1", port), timeout=within + 3) as raw, \
+            tls.wrap_socket(raw, server_hostname="127.0.0.1") as peer:
+        peer.sendall(head + b"a" * sent)
+        reply = b""
+        try:
+            while chunk := peer.recv(1 << 16):
+                reply += chunk
+        except ConnectionResetError:
+            pass  # The unread body is discarded together with the connection.
+        except TimeoutError:
+            raise LocalError(f"{method} {path} 连接超过 {within + 3} 秒仍未断开") from None
+    spent = time.monotonic() - begun
+    line = reply.split(b"\r\n")[0]
+    require(line.startswith(b"HTTP/1.1 %d " % status) and reply.count(b"HTTP/1.1 ") == 1 and after <= spent <= within,
+            f"{method} {path} 声明 {size} 字节、发送 {sent} 字节后 {spent:.1f} 秒返回 {line.decode('ascii', 'replace')}，预期 {status}")
+
+
+def check_wallet_bodies(root, port, host):
+    login, upload = "/wallet/v1/session/login", "/wallet/v1/recovery/attachments/item-1"
+    full, some = 5 << 20, 9000  # Hertz hands over a request after 8 KiB.
+    other = f"platform.localhost:{PORTS['platform'][0]}"
+    for target, method, path, size, status in (
+            (other, "PUT", upload, full, 403), (host, "POST", "/wallet/v1/unknown", full, 404),
+            (host, "POST", login, full, 413), (host, "PUT", upload, full + 1, 413)):
+        partial_body(root, port, target, method, path, size, some, status=status, after=0, within=2)
+    # Five seconds for a request, ten more for an admitted attachment.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        waiting = [pool.submit(partial_body, root, port, host, method, path, size, sent, status=408, after=after, within=within)
+                   for method, path, size, sent, after, within in (
+                       ("POST", login, 100, 0, 4.5, 7), ("POST", login, 20000, some, 4.5, 7), ("PUT", upload, full, some, 9.5, 13))]
+        for stalled in waiting:
+            stalled.result()
+    answer(root, port, host, login, status=503, code="UNAVAILABLE", payload={"value": "a" * (60 << 10)})
+
+
+def check_announced(root):
+    # The states come before any other check, so a missing directory suffices.
+    desk, credit = local.SWITCHES
+    for role, states in (("platform", f"{desk}=true {credit}=false"), ("ops", ""), ("worker", ""), ("wallet", "")):
+        outcome = subprocess.run([root / "lpmm", "--runtime", root / "absent", "--action", role], cwd=root, timeout=10,
+                                 env={**environment(root), desk: "true"}, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        notes = [line for line in outcome.stderr.decode().splitlines() if "LPMM_ENABLE_" in line]
+        require(outcome.returncode == 1 and outcome.stdout == b"" and len(notes) == bool(states)
+                and all(line.endswith(states) for line in notes), f"{role} 启动时的开关输出不符")
+
+
 def check_surfaces(root, order, after, customer, ops):
     """The wallet stands alone, and both institution switches are off unless set."""
     port, api = WALLET_PORTS
@@ -294,15 +350,16 @@ def check_surfaces(root, order, after, customer, ops):
             answer(root, target, host, "/wallet/v1/session/login", status=503, code="UNAVAILABLE", payload={})
             for path in ("/v1/session", "/ops/v1/session", "/ops/healthz", "/healthz", "/webhooks/v1/kyc"):
                 answer(root, target, host, path, status=404)
-        # The site refuses by route. The API reads up to its largest route first.
+        # Both the site and the API refuse by route before reading a body.
         oversize(root, port, host, "/wallet/v1/session/login", (64 << 10) + 1)
         answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (64 << 10)})
-        oversize(root, api, host, "/wallet/v1/session/login", (5 << 20) + 1)
+        check_wallet_bodies(root, api, host)
         answer(root, port, host, "/wallet/healthz", status=404)
     port, api = PORTS["platform"]
     command = [*svc.go_command(root, "platform"), "--platform", f"127.0.0.1:{api}",
                "--platform-origin", f"https://{PLATFORM_HOST}"]
     desk, credit = local.SWITCHES
+    check_announced(root)
     with svc.database(root):
         for name in local.SWITCHES:
             refused(root, command, {name: "yes"})
@@ -325,7 +382,7 @@ def check_surfaces(root, order, after, customer, ops):
                    payload={"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
             require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
                     "关闭机构信用后原单查证失败")
-    print("三面隔离、非法开关拒启、机构端关闭与机构信用关闭通过", flush=True)
+    print("三面隔离、钱包正文时限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
 
 
 def check_split(root, order, after):
@@ -344,7 +401,9 @@ def check_split(root, order, after):
             host = f"{role}.localhost:{site_port}"
             args += [f"--{role}", f"127.0.0.1:{api}", f"--{role}-origin", f"https://{host}",
                      f"--{role}-proxy", "127.0.0.1"]
-            api_process = stack.enter_context(local.child(args, node, local.api_environment(node)))
+            # The cluster sets both switches on the platform API alone.
+            api_process = stack.enter_context(local.child(
+                args, node, local.api_environment(node) if role == "platform" else environment(node)))
             local.wait_for(root, [worker, api_process], api, host, health)
             route = "/v1/session" if role == "platform" else "/ops/v1/session"
             require(request(root, api, host, route)[0] == 403, "缺失代理归属信息仍允许访问")

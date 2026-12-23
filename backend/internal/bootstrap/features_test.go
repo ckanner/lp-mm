@@ -1,8 +1,10 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
@@ -35,8 +37,76 @@ func TestFeatureSwitches(t *testing.T) {
 				t.Errorf("accepted %s=%q: %v", key, value, err)
 			}
 		}
-		if _, err := readFeatures([]string{key + "=true", key + "=true"}); err != errFeature {
-			t.Error("repeated switch", key)
+	}
+}
+
+// The operator must be able to tell a forgotten switch from an outage. Only
+// the processes with a platform surface report the two states.
+func TestFeatureAnnouncement(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	started := func(start func() error) string {
+		t.Helper()
+		var out bytes.Buffer
+		slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+		if start() == nil {
+			t.Error("the counterexample must stop after the switches")
+		}
+		return out.String()
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	for _, on := range []string{"true", "false"} {
+		t.Setenv(deskSwitch, "true")
+		t.Setenv(creditSwitch, on)
+		t.Setenv("DATABASE_PASSWORD", "canary")
+		want := deskSwitch + "=true " + creditSwitch + "=" + on + "\n"
+		for action, reported := range map[string]bool{"platform": true, "serve": true, "ops": false, "wallet": false, "worker": false, "migrate": false} {
+			got := started(func() error { return (Runtime{Action: action}).Start(ctx) })
+			if reported != strings.HasSuffix(got, want) || !reported && got != "" || strings.Contains(got, "canary") {
+				t.Errorf("%s %q", action, got)
+			}
+		}
+		if got := started(func() error { return Run(ctx, Config{LocalDemo: true}) }); !strings.HasSuffix(got, want) {
+			t.Errorf("local demo %q", got)
+		}
+	}
+}
+
+// The switches and the trusted proxies survive the way from the process
+// options to the listeners, each at its own site.
+func TestProcessOptionsReachTheSites(t *testing.T) {
+	d := &runtimeTrial{}
+	r := runtimeFixture(t)
+	r.WalletAddr, r.WalletOrigin = "127.0.0.1:8082", "https://wallet.localhost:5175"
+	r.PlatformProxy, r.OpsProxy, r.WalletProxy = "127.0.0.2", "127.0.0.3", "127.0.0.4"
+	deps := d.dependencies()
+	for _, action := range []string{"migrate", "seed"} {
+		r.Action = action
+		checkLocal(t, r.start(t.Context(), deps, nil))
+	}
+	ephemeralCert(t, r.Root)
+	r.Action = "platform"
+	for _, want := range []features{{}, {desk: true}, {credit: true}, {desk: true, credit: true}} {
+		served := false
+		deps.enabled = want
+		deps.serve = func(_ context.Context, cfg persistentConfig, db localCluster) error {
+			served = true
+			s, err := newPersistentService(cfg, db)
+			checkLocal(t, err)
+			if s.enabled != want {
+				t.Error("switches lost", want, s.enabled)
+			}
+			for site, proxy := range map[id.Surface]string{id.Platform: r.PlatformProxy, id.Operations: r.OpsProxy, id.Wallet: r.WalletProxy} {
+				if s.proxies[site] != proxy {
+					t.Error("trusted proxy lost", site, s.proxies[site])
+				}
+			}
+			return nil
+		}
+		checkLocal(t, r.start(t.Context(), deps, nil))
+		if !served {
+			t.Error("not started")
 		}
 	}
 }

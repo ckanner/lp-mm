@@ -113,18 +113,25 @@ type persistentService struct {
 }
 
 func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) error {
-	x, err := persistentScenario(cfg)
+	r, err := newPersistentService(cfg, db)
 	if err != nil {
 		return err
 	}
+	return r.start(ctx, cfg, net.Listen)
+}
+
+func newPersistentService(cfg persistentConfig, db localCluster) (persistentService, error) {
+	x, err := persistentScenario(cfg)
+	if err != nil {
+		return persistentService{}, err
+	}
 	trading, control, console := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
-	r := persistentService{localSites: &localSites{
+	return persistentService{localSites: &localSites{
 		enabled:       cfg.enabled,
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
-	}, sandbox: cfg.Sandbox, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy, id.Wallet: cfg.WalletProxy}}
-	return r.start(ctx, cfg, net.Listen)
+	}, sandbox: cfg.Sandbox, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy, id.Wallet: cfg.WalletProxy}}, nil
 }
 
 // The supervisor consumes one line per process, not per feed generation.

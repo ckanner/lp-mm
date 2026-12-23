@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,27 @@ func TestCreditSwitchedOff(t *testing.T) {
 	}
 	orderRun(t, refused, quote, orders.ErrLimit)
 	orderRun(t, slices.Concat([]sqlStep{rowOf("ClaimOrderIntent", int64(1))}, m.terms(), refused), place, orders.ErrLimit)
+	// The order takes a second look at the market after its intent is claimed.
+	// Both that look and the dealer's ladder must keep the mark.
+	open := m.scope
+	open.DepositOnly = false
+	again := func(marked bool) func(*Facts) error {
+		return func(f *Facts) error {
+			_, e := f.placeOrder(t.Context(), open, m.intent, func() desk.Inputs {
+				return desk.Inputs{Live: open.Live, Observations: open.Observations, Controls: open.Controls, BrokerLimits: open.BrokerLimits, DepositOnly: marked}
+			})
+			return e
+		}
+	}
+	claimed := slices.Concat([]sqlStep{rowOf("ClaimOrderIntent", int64(1))}, m.terms(), refused)
+	orderRun(t, claimed, again(true), orders.ErrLimit)
+	orderRun(t, append(claimed, sqlError(m.gates()[8].name, io.EOF)), again(false), io.EOF)
+	dealer := m.scope
+	dealer.Channel, dealer.CanAdjust = orders.Trader, true
+	orderRun(t, slices.Concat(refused, refused), func(f *Facts) error {
+		_, e := f.runDesk(t.Context(), Grant{}, dealer, desk.Input{Task: desk.LadderView, Quote: m.req})
+		return e
+	}, orders.ErrLimit)
 	// The original receipt is returned before any capacity rule is read.
 	orderRun(t, []sqlStep{sqlError("ClaimOrderIntent", pgx.ErrNoRows), rowOf("FindReceipt", sampleReceipt())}, place, nil)
 	deposit := policySample()

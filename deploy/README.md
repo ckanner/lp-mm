@@ -114,6 +114,10 @@ postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=
 
 机构端关闭时机构信用开关不起作用。两个开关只在启动时读取，修改后重启平台 API。
 
+- 平台 API（含 `--action serve` 与本地演示）启动时在标准错误输出一行「特性开关」，列出两个开关的实际取值。漏配时显示 `false`。运营、任务、钱包与维护进程不使用开关，也不输出。
+- 每个开关只设置一次。Go 运行时只保留同名环境变量的第一个，进程无法发现重复，`true` 之后再写 `false` 或非法值都会按 `true` 启动。仓库内的启动脚本、命令示例与 Nomad 模板由 `tests/test_services.py` 静态检查，自行编写的部署文件要另行核对。
+- 升级须先更新带开关的作业文件，再换镜像。发布后检查平台 `/v1/session` 不是 503 `DESK_DISABLED`，未登录时应为 401。
+
 ```sh
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action worker
 LPMM_ENABLE_OTC_DESK=true LPMM_ENABLE_INSTITUTION_CREDIT=true lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test --platform-proxy 10.20.0.31

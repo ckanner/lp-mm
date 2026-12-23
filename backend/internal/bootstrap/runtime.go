@@ -69,6 +69,9 @@ func (r Runtime) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if r.Action == "platform" || r.Action == "serve" {
+		enabled.announce()
+	}
 	if strings.HasPrefix(r.Action, "receipt-") {
 		return r.receipt(ctx, os.Environ(), os.Stdin, os.Stdout, localPool)
 	}
