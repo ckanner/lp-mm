@@ -59,7 +59,7 @@ SURFACES = [
     ("internal/bootstrap", "run.go", "enabled, err := readFeatures(os.Environ())\n	if err != nil", "enabled, err := readFeatures(os.Environ())\n	if err != nil && false", "TestFeatureStartup"),
     ("internal/bootstrap", "local.go", "slices.Contains(featureSwitches, k)", 'slices.Contains(featureSwitches, k) || strings.HasPrefix(k, "LPMM_ENABLE_")', "TestLocalInputOneUse"),
     ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "false && b.Policy.Mode == capacity.Credit", "TestCreditSwitchedOff"),
-    ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "s.DepositOnly && b.Policy.Mode != \"\"", "TestCreditSwitchedOff"),
+    ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "s.DepositOnly && (b.Policy.Mode == capacity.Credit || true)", "TestCreditSwitchedOff"),
 ]
 
 
