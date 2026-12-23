@@ -262,8 +262,11 @@ func TestChangedContentIsDivergent(t *testing.T) {
 	none := func(*ports.Transfer) {}
 	same := func(*ports.PayoutObservation) {}
 	full := observed(ports.Succeeded, "1000", "1000", "0", "txA")
-	account := fiatrail.VirtualAccount{VendorRef: "V1", CustomerRef: "W1", Currency: "USD", State: fiatrail.AccountOpen, HolderName: ports.NewSecret("Ada"), AccountNumber: ports.NewSecret("1"), At: clock()}
+	account := fiatrail.VirtualAccount{VendorRef: "V1", CustomerRef: "W1", Currency: "USD", State: fiatrail.AccountOpen, HolderName: ports.NewSecret("Ada"), AccountNumber: ports.NewSecret("1"),
+		BankName: "B", RoutingNumber: "999999992", SwiftCode: "ZZZZUS00", Reference: "ref", At: clock()}
 	number, holder, owner := account, account, account
+	bank, routing, swift, reference := account, account, account, account
+	bank.BankName, routing.RoutingNumber, swift.SwiftCode, reference.Reference = "C", "999999993", "YYYYUS00", "other"
 	number.AccountNumber, holder.HolderName, owner.CustomerRef = ports.NewSecret("2"), ports.NewSecret("Bob"), "W2"
 	for name, pair := range map[string][2]inbox.Evidence{
 		// The seven cases of the review.
@@ -277,16 +280,20 @@ func TestChangedContentIsDivergent(t *testing.T) {
 			paid(observed(ports.Partial, "601", "600", "1", "txA"), same)},
 		"requested while the rest is open": {paid(observed(ports.Partial, "1000", "600", "0", "txA"), same), paid(observed(ports.Succeeded, "600", "600", "0", "txA"), same)},
 		// The remaining parts of the content.
-		"deducted":        {moved(none), moved(func(x *ports.Transfer) { x.Deducted = dec("1") })},
-		"payer":           {moved(none), moved(func(x *ports.Transfer) { x.Counterparty = ports.NewSecret("other") })},
-		"returned payout": {moved(func(x *ports.Transfer) { x.PayoutID = "P1" }), moved(func(x *ports.Transfer) { x.PayoutID = "P2" })},
-		"unbooked amount": {moved(func(x *ports.Transfer) { x.Status = ports.Confirming }), moved(func(x *ports.Transfer) { x.Amount = dec("1000") })},
-		"receiver":        {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Target = ports.NewSecret("other") })},
-		"payout asset":    {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Requested.Asset = "USD" })},
-		"account number":  {inbox.Account("sim", account), inbox.Account("sim", number)},
-		"account holder":  {inbox.Account("sim", account), inbox.Account("sim", holder)},
-		"account owner":   {inbox.Account("sim", account), inbox.Account("sim", owner)},
-		"second review":   {inbox.Decision("sim", kyc.Decision{VendorRef: "V1", ApplicationID: "A1", State: kyc.Approved}), inbox.Decision("sim", kyc.Decision{VendorRef: "V2", ApplicationID: "A1", State: kyc.Approved})},
+		"deducted":          {moved(none), moved(func(x *ports.Transfer) { x.Deducted = dec("1") })},
+		"payer":             {moved(none), moved(func(x *ports.Transfer) { x.Counterparty = ports.NewSecret("other") })},
+		"returned payout":   {moved(func(x *ports.Transfer) { x.PayoutID = "P1" }), moved(func(x *ports.Transfer) { x.PayoutID = "P2" })},
+		"unbooked amount":   {moved(func(x *ports.Transfer) { x.Status = ports.Confirming }), moved(func(x *ports.Transfer) { x.Amount = dec("1000") })},
+		"receiver":          {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Target = ports.NewSecret("other") })},
+		"payout asset":      {paid(full, same), paid(full, func(o *ports.PayoutObservation) { o.Requested.Asset = "USD" })},
+		"account number":    {inbox.Account("sim", account), inbox.Account("sim", number)},
+		"account holder":    {inbox.Account("sim", account), inbox.Account("sim", holder)},
+		"account owner":     {inbox.Account("sim", account), inbox.Account("sim", owner)},
+		"account bank":      {inbox.Account("sim", account), inbox.Account("sim", bank)},
+		"account routing":   {inbox.Account("sim", account), inbox.Account("sim", routing)},
+		"account SWIFT":     {inbox.Account("sim", account), inbox.Account("sim", swift)},
+		"account reference": {inbox.Account("sim", account), inbox.Account("sim", reference)},
+		"second review":     {inbox.Decision("sim", kyc.Decision{VendorRef: "V1", ApplicationID: "A1", State: kyc.Approved}), inbox.Decision("sim", kyc.Decision{VendorRef: "V2", ApplicationID: "A1", State: kyc.Approved})},
 		"screened amount": {
 			inbox.Screening("sim", ports.Transfer{ID: ports.TransferID{Env: "e"}, Amount: dec("1"), Risk: ports.RiskClear}),
 			inbox.Screening("sim", ports.Transfer{ID: ports.TransferID{Env: "e"}, Amount: dec("2"), Risk: ports.RiskClear})},
@@ -398,7 +405,7 @@ func TestUnverifiedReceiver(t *testing.T) {
 	named := paid(full, func(*ports.PayoutObservation) {})
 	silent := paid(full, func(o *ports.PayoutObservation) { o.Target = ports.Secret{} })
 	other := paid(full, func(o *ports.PayoutObservation) { o.Target = ports.NewSecret("other") })
-	intent := inbox.Intent("sim", "P1", full.Network, full.Requested, full.Target, clock())
+	intent := must(inbox.Intent("sim", "P1", full.Network, full.Requested, full.Target, clock()))
 	registered := func() *recorder {
 		r := record(t)
 		if out, err := r.try(inbox.Request, intent); err != nil || out != (inbox.Result{Disposition: inbox.Applied, Reference: "J"}) {
@@ -409,17 +416,20 @@ func TestUnverifiedReceiver(t *testing.T) {
 	const subject = "payout:sim:P1"
 
 	r := registered()
-	if out := r.apply(silent); out.Disposition != inbox.Applied || !out.Unverified || !r.changes[1].After.Unverified || r.known(subject).Progress != dec("1000") {
+	if out := must(r.try(inbox.Response, silent)); out.Disposition != inbox.Applied || !out.Unverified || !r.changes[1].After.Unverified || r.known(subject).Progress != dec("1000") {
 		t.Fatal("not booked, or booked as checked", out)
 	}
-	if out := r.apply(silent); out.Disposition != inbox.Unchanged || !out.Unverified {
+	if out := must(r.try(inbox.Response, silent)); out.Disposition != inbox.Unchanged || !out.Unverified {
 		t.Fatal("repetition is no check", out)
 	}
-	if out := r.apply(named); out.Disposition != inbox.Completed || out.Unverified || r.known(subject).Unverified || !r.changes[2].Before.Unverified || r.changes[2].After.Progress != dec("1000") {
+	if out := r.apply(named); out.Disposition != inbox.Completed || out.Unverified || r.known(subject).Unverified || !r.changes[2].Before.Unverified || r.changes[2].After.Progress != dec("1000") || r.known(subject).Source.Channel != inbox.Query {
 		t.Fatal("the query did not check", out)
 	}
 	if out := r.apply(silent); out.Disposition != inbox.Unchanged || out.Unverified || len(r.changes) != 3 {
 		t.Fatal("a silent report undid the check", out)
+	}
+	if out := r.apply(paid(full, func(o *ports.PayoutObservation) { o.Network = "ERC20" })); out.Disposition != inbox.Divergent || out.Unverified || r.known(subject).Unverified {
+		t.Fatal("a contradiction undid the check", out)
 	}
 
 	r = registered()
@@ -456,6 +466,94 @@ func TestUnverifiedReceiver(t *testing.T) {
 	}
 }
 
+// An intent with a gap could not be compared later, so it is refused. A mark
+// without a sealed receiver vouches for nobody either.
+func TestIncompleteIntent(t *testing.T) {
+	full := observed(ports.Succeeded, "1000", "1000", "0", "txA")
+	money, now, zero := full.Requested, clock(), full.Requested
+	zero.Value = amount.Decimal{}
+	for name, build := range map[string]func() (inbox.Evidence, error){
+		"provider":  func() (inbox.Evidence, error) { return inbox.Intent("", "P1", "TRC20", money, full.Target, now) },
+		"payout_id": func() (inbox.Evidence, error) { return inbox.Intent("sim", "", "TRC20", money, full.Target, now) },
+		"network":   func() (inbox.Evidence, error) { return inbox.Intent("sim", "P1", "", money, full.Target, now) },
+		"amount": func() (inbox.Evidence, error) {
+			return inbox.Intent("sim", "P1", "TRC20", ports.Money{}, full.Target, now)
+		},
+		"zero":   func() (inbox.Evidence, error) { return inbox.Intent("sim", "P1", "TRC20", zero, full.Target, now) },
+		"target": func() (inbox.Evidence, error) { return inbox.Intent("sim", "P1", "TRC20", money, ports.Secret{}, now) },
+		"address": func() (inbox.Evidence, error) {
+			return inbox.Intent("sim", "P1", "TRC20", money, custody.CryptoPayoutRequest{Network: "TRC20"}.Target(), now)
+		},
+		"time": func() (inbox.Evidence, error) {
+			return inbox.Intent("sim", "P1", "TRC20", money, full.Target, time.Time{})
+		},
+	} {
+		if e, err := build(); !errors.Is(err, inbox.ErrInvalid) || e.Fact.Subject != "" || e.Content != nil {
+			t.Error("accepted without", name)
+		}
+	}
+	// Somebody builds the evidence by hand.
+	r := record(t)
+	bare := must(inbox.Intent("sim", "P1", "TRC20", money, full.Target, now))
+	bare.Content["target"] = ports.Secret{}
+	if out, err := r.try(inbox.Request, bare); !errors.Is(err, inbox.ErrInvalid) || out != (inbox.Result{}) || r.known("payout:sim:P1").Stage != inbox.None {
+		t.Fatal(out, err)
+	}
+	// A stored fact carries the mark, but no receiver. The provider names one.
+	marked := inbox.Fact{Subject: "payout:sim:P1", Stage: inbox.Planned, Outcome: "REQUESTED", Registered: true, At: now}
+	if err := r.Within(t.Context(), func(ctx context.Context, tx memTx) error { return tx.SetFact(ctx, marked) }); err != nil {
+		t.Fatal(err)
+	}
+	named := paid(full, func(*ports.PayoutObservation) {})
+	for range 2 {
+		if out := r.apply(named); !out.Unverified || r.known("payout:sim:P1").Registered {
+			t.Fatal("the provider vouched for itself", out)
+		}
+	}
+}
+
+// Two transfers of one payout are in the same block. The clock stands still, and
+// the three webhooks arrive in every order.
+func TestPartsInOneMoment(t *testing.T) {
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		s, m := newVault(), inboxmem.New()
+		in := custody.CryptoPayoutRequest{PayoutID: "P1", Network: "TRC20", Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Amount: ports.Money{Asset: "USDT", Value: dec("1000")}}
+		must(s.InitiateCryptoPayout(t.Context(), in))
+		if err := errors.Join(s.Pay("P1", dec("600"), dec("7")), s.Pay("P1", dec("400"), dec("6"))); err != nil {
+			t.Fatal(err)
+		}
+		var moved, booked amount.Decimal
+		sv := service(m, func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
+			if c.Disposition == inbox.Divergent || c.CostConflict != nil {
+				t.Error("invented a contradiction", order, c.Differs)
+			}
+			moved, booked = must(moved.Add(must(c.After.Progress.Sub(c.Before.Progress)))), must(booked.Add(must(c.After.Cost.Value.Sub(c.Before.Cost.Value))))
+			return "", nil
+		})
+		if err := m.Within(t.Context(), func(ctx context.Context, tx memTx) error {
+			_, err := sv.Apply(ctx, tx, inbox.Source{Channel: inbox.Request}, must(inbox.Intent(simcobo.Provider, "P1", in.Network, in.Amount, in.Target(), clock())))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		list := s.Drain()
+		if len(list) != 3 {
+			t.Fatal(len(list))
+		}
+		for _, i := range order {
+			e := must(inbox.FromCustody(list[i], must(s.VerifyWebhook(list[i])), nil))
+			if !e.Fact.At.Equal(clock()) {
+				t.Fatal("the clock moved")
+			}
+			must(sv.Accept(t.Context(), e))
+		}
+		f := known(t, m, "payout:simcobo:P1")
+		if f.Stage != inbox.Final || f.Outcome != "SUCCEEDED" || f.Progress != dec("1000") || f.Cost != (ports.Money{Asset: "TRX", Value: dec("13")}) || f.Unverified || moved != dec("1000") || booked != dec("13") {
+			t.Error(order, f.Outcome, f.Progress, f.Cost.Value, "booked", moved, booked)
+		}
+	}
+}
+
 // The answer to the request, the webhook and the query report the same payout.
 // All three merge under one subject and none needs an invented event number.
 func TestThreeWaysToOneFact(t *testing.T) {
@@ -472,7 +570,7 @@ func TestThreeWaysToOneFact(t *testing.T) {
 		return out
 	}
 	in := custody.CryptoPayoutRequest{PayoutID: "P1", Network: "TRC20", Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Amount: ports.Money{Asset: "USDT", Value: dec("1000")}}
-	if r := merge(inbox.Request, inbox.Intent(simcobo.Provider, in.PayoutID, in.Network, in.Amount, in.Target(), clock())); r.Disposition != inbox.Applied {
+	if r := merge(inbox.Request, must(inbox.Intent(simcobo.Provider, in.PayoutID, in.Network, in.Amount, in.Target(), clock()))); r.Disposition != inbox.Applied {
 		t.Fatal(r)
 	}
 	if r := merge(inbox.Response, inbox.Payout(simcobo.Provider, must(s.InitiateCryptoPayout(t.Context(), in)))); r.Disposition != inbox.Applied || r.Unverified {

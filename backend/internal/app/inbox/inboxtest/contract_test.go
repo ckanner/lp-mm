@@ -249,9 +249,12 @@ func TestStoreDefects(t *testing.T) {
 				f.Content[name] = seal
 			}
 		})},
-		"rounded time":        {"a fact comes back complete", stored(func(f *inbox.Fact) { f.At = f.At.Truncate(time.Second) })},
-		"forgotten cost time": {"a fact comes back complete", stored(func(f *inbox.Fact) { f.CostAt = time.Time{} })},
-		"forgotten mark":      {"a fact comes back complete", stored(func(f *inbox.Fact) { f.Unverified, f.Registered = false, false })},
+		"rounded time":          {"a fact comes back complete", stored(func(f *inbox.Fact) { f.At = f.At.Truncate(time.Second) })},
+		"forgotten cost time":   {"a fact comes back complete", stored(func(f *inbox.Fact) { f.CostAt = time.Time{} })},
+		"forgotten cost state":  {"a fact comes back complete", stored(func(f *inbox.Fact) { f.CostStage = inbox.None })},
+		"forgotten cost amount": {"a fact comes back complete", stored(func(f *inbox.Fact) { f.CostProgress = f.Progress })},
+		"forgotten conflicts":   {"a fact comes back complete", stored(func(f *inbox.Fact) { f.CostConflicts = nil })},
+		"forgotten mark":        {"a fact comes back complete", stored(func(f *inbox.Fact) { f.Unverified, f.Registered = false, false })},
 		"forgotten content": {"an event comes back complete", func(s *spoiled) {
 			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
 				e.Content = nil

@@ -107,9 +107,14 @@ func (r WirePayoutRequest) Valid() bool {
 }
 
 // Target identifies the receiving account in every observation of this payout.
-// Names are compared without letter case and extra blanks.
+// Names are compared without letter case and extra blanks. It is empty if a part
+// of it is missing.
 func (r WirePayoutRequest) Target() ports.Secret {
-	return ports.Canonical(r.Rail, ports.PlainName(r.HolderName.Reveal()), ports.PlainName(r.BankName), r.AccountNumber.Reveal(), r.RoutingNumber, r.SwiftCode)
+	holder, bank := ports.PlainName(r.HolderName.Reveal()), ports.PlainName(r.BankName)
+	if r.Rail == "" || holder == "" || bank == "" || r.AccountNumber == (ports.Secret{}) || r.RoutingNumber+r.SwiftCode == "" {
+		return ports.Secret{}
+	}
+	return ports.Canonical(r.Rail, holder, bank, r.AccountNumber.Reveal(), r.RoutingNumber, r.SwiftCode)
 }
 
 // WebhookEvent fills the one field that Kind names. TRANSFER covers deposits

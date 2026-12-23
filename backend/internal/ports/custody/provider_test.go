@@ -42,6 +42,11 @@ func TestChainRequests(t *testing.T) {
 			t.Error("same target", moved)
 		}
 	}
+	for _, r := range []CryptoPayoutRequest{{}, {Network: "TRC20"}, {Address: "T"}} {
+		if r.Target() != (ports.Secret{}) {
+			t.Error("a target with a part missing", r)
+		}
+	}
 	for name, change := range map[string]func(*CryptoPayoutRequest){
 		"number": func(p *CryptoPayoutRequest) { p.PayoutID = "" }, "other chain": func(p *CryptoPayoutRequest) { p.Network = "SOL" },
 		"zero": func(p *CryptoPayoutRequest) { p.Amount = ports.Money{Asset: "USDT"} }, "no asset": func(p *CryptoPayoutRequest) { p.Amount.Asset = "" },

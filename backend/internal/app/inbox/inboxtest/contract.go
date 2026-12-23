@@ -88,10 +88,12 @@ func (s suite[T]) apply(ctx context.Context, tx T, e inbox.Event) (inbox.Result,
 func (h Store[T]) Run(ctx context.Context, r Reporter) {
 	r.Helper()
 	// A fixed key that protects nothing. A real one comes from the caller.
-	sealer, _ := inbox.NewSealer(inbox.SealKey{Version: "test", Secret: ports.NewSecret(strings.Repeat("inboxtest-", 4))})
-	s := suite[T]{r, h, inbox.NewMerger(sealer, func(ctx context.Context, tx T, c inbox.Change) (string, error) {
+	sealer, invalid := inbox.NewSealer(inbox.SealKey{Version: "test", Secret: ports.NewSecret(strings.Repeat("inboxtest-", 4))})
+	merger, err := inbox.NewMerger(sealer, func(ctx context.Context, tx T, c inbox.Change) (string, error) {
 		return "ref-" + c.Source.Reference, h.Post(ctx, tx, c.After.Subject)
-	})}
+	})
+	s := suite[T]{r, h, merger}
+	s.rule(errors.Join(invalid, err) == nil, "the suite has a key", invalid, err)
 	s.replay(ctx)
 	s.failure(ctx)
 	s.simultaneous(ctx)
@@ -116,6 +118,7 @@ func (s suite[T]) replay(ctx context.Context) {
 	s.rule(err == nil && first.State == inbox.Processed && !first.Replay && first.Attempts == 1 && first.Result == want, "an event is processed", first.Result, err)
 	fact := e.Fact
 	fact.Source, fact.CostAt, fact.Registered = inbox.Source{Channel: inbox.Webhook, Reference: "replay"}, at, true
+	fact.CostStage, fact.CostProgress, fact.CostConflicts = inbox.Open, e.Fact.Cost.Value, []string{"b", "a"}
 	fact.Content = map[string]inbox.Seal{"amount": {Version: "test", Sum: ports.NewSecret("1")}, "counterparty": {Version: "old", Sum: ports.NewSecret("2")}}
 	err = s.Within(ctx, func(ctx context.Context, tx T) error { return tx.SetFact(ctx, fact) })
 	s.rule(err == nil && s.known(ctx, e.Fact.Subject).Equal(fact), "a fact comes back complete", err)

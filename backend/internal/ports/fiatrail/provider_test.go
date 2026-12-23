@@ -87,8 +87,18 @@ func TestWireTarget(t *testing.T) {
 	} {
 		other := good
 		change(&other)
-		if other.Target() == good.Target() {
+		if other.Target() == good.Target() || other.Target() == (ports.Secret{}) {
 			t.Error("same target with another", name)
+		}
+	}
+	for name, change := range map[string]func(*WirePayoutRequest){
+		"rail": func(r *WirePayoutRequest) { r.Rail = "" }, "holder": func(r *WirePayoutRequest) { r.HolderName = ports.NewSecret(" ") },
+		"bank": func(r *WirePayoutRequest) { r.BankName = "" }, "account": func(r *WirePayoutRequest) { r.AccountNumber = ports.Secret{} },
+		"routing": func(r *WirePayoutRequest) { r.RoutingNumber = "" },
+	} {
+		other := good
+		if change(&other); other.Target() != (ports.Secret{}) {
+			t.Error("a target without", name)
 		}
 	}
 }

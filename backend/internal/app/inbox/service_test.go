@@ -34,7 +34,7 @@ func sealer(current string, older ...string) *inbox.Sealer {
 type memTx = *inboxmem.Tx
 
 func service(m *inboxmem.Store, handle inbox.Handler[memTx]) *inbox.Service[memTx] {
-	return inbox.New(m, inbox.NewMerger(sealer("k1"), handle))
+	return must(inbox.New(m, must(inbox.NewMerger(sealer("k1"), handle))))
 }
 
 // recorder applies queries directly and keeps what the handler was told.
@@ -50,10 +50,10 @@ func record(t *testing.T) *recorder {
 }
 
 func (r *recorder) try(from inbox.Channel, e inbox.Evidence) (out inbox.Result, err error) {
-	merger := inbox.NewMerger(r.sealer, func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
+	merger := must(inbox.NewMerger(r.sealer, func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
 		r.changes = append(r.changes, c)
 		return "J", nil
-	})
+	}))
 	err = r.Within(r.Context(), func(ctx context.Context, tx memTx) error {
 		out, err = merger.Apply(ctx, tx, inbox.Source{Channel: from}, e)
 		return err
@@ -118,52 +118,138 @@ func charged(state ports.Outcome, asset, cost string, at int) inbox.Evidence {
 }
 
 func TestCostRules(t *testing.T) {
-	const full = ports.Succeeded
+	const open, full = ports.Partial, ports.Succeeded
 	trx := func(value string) ports.Money { return ports.Money{Asset: "TRX", Value: dec(value)} }
 	for name, c := range map[string]struct {
 		first, second inbox.Evidence
 		want          inbox.Disposition
 		cost          ports.Money
 		at            int
+		conflict      string // The end of its ID.
 	}{
-		// The five rows of the review.
-		"then unreported":          {charged(full, "TRX", "13.5", 1), charged(full, "", "", 2), inbox.Unchanged, trx("13.5"), 1},
-		"first report is older":    {charged(full, "", "", 2), charged(full, "TRX", "13.5", 1), inbox.CostAdjusted, trx("13.5"), 1},
-		"progress with older cost": {charged(ports.Partial, "TRX", "7", 5), charged(full, "TRX", "5", 4), inbox.Applied, trx("7"), 5},
-		"one moment, 13.5 first":   {charged(full, "TRX", "13.5", 1), charged(full, "TRX", "14", 1), inbox.Divergent, trx("13.5"), 1},
-		"one moment, 14 first":     {charged(full, "TRX", "14", 1), charged(full, "TRX", "13.5", 1), inbox.Divergent, trx("14"), 1},
-		"another asset":            {charged(full, "TRX", "5", 1), charged(full, "ETH", "5", 2), inbox.Divergent, trx("5"), 1},
-		// Their neighbours.
-		"another asset with progress": {charged(ports.Partial, "TRX", "5", 1), charged(full, "ETH", "5", 2), inbox.Divergent, trx("5"), 1},
-		"another asset, older":        {charged(full, "TRX", "5", 2), charged(full, "ETH", "5", 1), inbox.Divergent, trx("5"), 2},
-		"zero after unreported":       {charged(full, "", "", 1), charged(full, "TRX", "0", 2), inbox.CostAdjusted, trx("0"), 2},
-		"zero corrects":               {charged(full, "TRX", "5", 1), charged(full, "TRX", "0", 2), inbox.CostAdjusted, trx("0"), 2},
-		"unreported after zero":       {charged(full, "TRX", "0", 1), charged(full, "", "", 2), inbox.Unchanged, trx("0"), 1},
-		"progress without cost":       {charged(ports.Partial, "TRX", "7", 1), charged(full, "", "", 2), inbox.Applied, trx("7"), 1},
-		"progress with newer cost":    {charged(ports.Partial, "TRX", "7", 1), charged(full, "TRX", "9", 2), inbox.Applied, trx("9"), 2},
-		"correction":                  {charged(full, "TRX", "5", 1), charged(full, "TRX", "4", 2), inbox.CostAdjusted, trx("4"), 2},
-		"older value":                 {charged(full, "TRX", "5", 2), charged(full, "TRX", "4", 1), inbox.Unchanged, trx("5"), 2},
-		"confirmed later":             {charged(full, "TRX", "5", 1), charged(full, "TRX", "5", 3), inbox.Unchanged, trx("5"), 3},
-		"late state, first cost":      {charged(full, "", "", 3), charged(ports.Partial, "TRX", "4", 1), inbox.CostAdjusted, trx("4"), 1},
+		"then unreported":             {charged(full, "TRX", "13.5", 1), charged(full, "", "", 2), inbox.Unchanged, trx("13.5"), 1, ""},
+		"first report is older":       {charged(full, "", "", 2), charged(full, "TRX", "13.5", 1), inbox.CostAdjusted, trx("13.5"), 1, ""},
+		"zero after unreported":       {charged(full, "", "", 1), charged(full, "TRX", "0", 2), inbox.CostAdjusted, trx("0"), 2, ""},
+		"zero corrects":               {charged(full, "TRX", "5", 1), charged(full, "TRX", "0", 2), inbox.CostAdjusted, trx("0"), 2, ""},
+		"unreported after zero":       {charged(full, "TRX", "0", 1), charged(full, "", "", 2), inbox.Unchanged, trx("0"), 1, ""},
+		"correction":                  {charged(full, "TRX", "5", 1), charged(full, "TRX", "4", 2), inbox.CostAdjusted, trx("4"), 2, ""},
+		"older value":                 {charged(full, "TRX", "5", 2), charged(full, "TRX", "4", 1), inbox.Unchanged, trx("5"), 2, ""},
+		"confirmed later":             {charged(full, "TRX", "5", 1), charged(full, "TRX", "5", 3), inbox.Unchanged, trx("5"), 3, ""},
+		"late state, first cost":      {charged(full, "", "", 3), charged(open, "TRX", "4", 1), inbox.CostAdjusted, trx("4"), 1, ""},
+		"progress with older cost":    {charged(open, "TRX", "7", 5), charged(full, "TRX", "5", 4), inbox.Applied, trx("7"), 5, ""},
+		"progress without cost":       {charged(open, "TRX", "7", 1), charged(full, "", "", 2), inbox.Applied, trx("7"), 1, ""},
+		"progress with newer cost":    {charged(open, "TRX", "7", 1), charged(full, "TRX", "9", 2), inbox.Applied, trx("9"), 2, ""},
+		"progress in one moment":      {charged(open, "TRX", "7", 1), charged(full, "TRX", "13", 1), inbox.Applied, trx("13"), 1, ""},
+		"late state in one moment":    {charged(full, "TRX", "13", 1), charged(open, "TRX", "7", 1), inbox.Stale, trx("13"), 1, ""},
+		"late first cost, one moment": {charged(full, "", "", 1), charged(open, "TRX", "7", 1), inbox.CostAdjusted, trx("7"), 1, ""},
+		// Contradictions. The known cost stays and the state moves on.
+		"one moment, 13.5 first":      {charged(full, "TRX", "13.5", 1), charged(full, "TRX", "14", 1), inbox.CostDivergent, trx("13.5"), 1, "#cost:TRX:14@2026-12-23T01:00:01Z/3/1000"},
+		"one moment, 14 first":        {charged(full, "TRX", "14", 1), charged(full, "TRX", "13.5", 1), inbox.CostDivergent, trx("14"), 1, "#cost:TRX:13.5@2026-12-23T01:00:01Z/3/1000"},
+		"another asset":               {charged(full, "TRX", "5", 1), charged(full, "ETH", "5", 2), inbox.CostDivergent, trx("5"), 1, "#cost:ETH:5"},
+		"another asset, older":        {charged(full, "TRX", "5", 2), charged(full, "ETH", "5", 1), inbox.CostDivergent, trx("5"), 2, "#cost:ETH:5"},
+		"another asset with progress": {charged(open, "TRX", "5", 1), charged(full, "ETH", "9", 2), inbox.Applied, trx("5"), 1, "#cost:ETH:9"},
 	} {
 		r := record(t)
 		r.apply(c.first)
 		before := r.known("payout:sim:P1")
-		got := r.apply(c.second)
+		got := must(r.try(inbox.Statement, c.second))
 		f := r.known("payout:sim:P1")
 		if got.Disposition != c.want || f.Cost != c.cost || !f.CostAt.Equal(clock().Add(time.Duration(c.at)*time.Second)) {
 			t.Error(name, got.Disposition, f.Cost.Asset, f.Cost.Value, f.CostAt)
 		}
-		if told := len(r.changes) == 2; told != (c.want != inbox.Unchanged) {
+		if told := len(r.changes) == 2; told != (c.want != inbox.Unchanged && c.want != inbox.Stale) {
 			t.Error(name, "told the handler:", told)
 			continue
 		}
-		if c.want == inbox.Divergent && (!f.Equal(before) || !slices.Equal(r.changes[1].Differs, []string{"cost"}) || r.changes[1].After.Cost != c.second.Fact.Cost) {
-			t.Error(name, "a contradiction was not kept apart", r.changes[1].Differs)
+		if c.want == inbox.Applied && (f.Outcome != "SUCCEEDED" || f.Progress != dec("1000")) {
+			t.Error(name, "the cost held back the state")
 		}
-		if c.want == inbox.CostAdjusted && (f.Outcome != before.Outcome || f.Progress != before.Progress || !f.At.Equal(before.At) || !r.changes[1].Before.Equal(before) || !r.changes[1].After.Equal(f)) {
+		if c.want != inbox.Applied && (f.Outcome != before.Outcome || f.Progress != before.Progress || !f.At.Equal(before.At)) {
 			t.Error(name, "the cost moved the state")
 		}
+		if c.want == inbox.Unchanged || c.want == inbox.Stale {
+			continue
+		}
+		change := r.changes[1]
+		if !change.Before.Equal(before) || !change.After.Equal(f) || f.Source.Channel != inbox.Statement {
+			t.Error(name, "the handler saw other facts than the store")
+		}
+		conflict := change.CostConflict
+		if c.conflict == "" {
+			if conflict != nil || got.CostConflict != "" || f.CostConflicts != nil {
+				t.Error(name, "invented a contradiction", got.CostConflict)
+			}
+			continue
+		}
+		if conflict == nil || conflict.ID != "payout:sim:P1"+c.conflict || got.CostConflict != conflict.ID || conflict.Known != c.cost || conflict.Reported != c.second.Fact.Cost ||
+			!conflict.KnownAt.Equal(f.CostAt) || !conflict.ReportedAt.Equal(c.second.Fact.At) || !slices.Equal(f.CostConflicts, []string{conflict.ID}) {
+			t.Error(name, "the contradiction was not reported apart", got.CostConflict, f.CostConflicts)
+			continue
+		}
+		// Asking again, also at a later time, opens no second case.
+		repeat := []inbox.Evidence{c.second, c.first, c.second}
+		if c.second.Fact.Cost.Asset != "TRX" {
+			repeat = append(repeat, charged(full, "ETH", c.second.Fact.Cost.Value.String(), 9))
+		}
+		for _, e := range repeat {
+			r.apply(e)
+		}
+		if again := r.apply(c.second); len(r.changes) != 2 || again.CostConflict != conflict.ID || !r.known("payout:sim:P1").Equal(f) {
+			t.Error(name, "opened the same case again", len(r.changes))
+		}
+	}
+}
+
+// The cost of an older state arrives after the final state, both without and
+// with a cost of its own. All three carry the same second.
+func TestCostKeepsItsState(t *testing.T) {
+	r := record(t)
+	r.apply(charged(ports.Succeeded, "", "", 1))
+	r.apply(charged(ports.Partial, "TRX", "7", 1))
+	if out := r.apply(charged(ports.Partial, "TRX", "8", 1)); out.Disposition != inbox.CostDivergent {
+		t.Fatal("two values for one state", out)
+	}
+	if out := r.apply(charged(ports.Succeeded, "TRX", "13", 1)); out.Disposition != inbox.CostAdjusted || out.CostConflict != "" || r.known("payout:sim:P1").Cost.Value != dec("13") {
+		t.Fatal("the total of the final state counts", out)
+	}
+	// Another figure is another case.
+	r.apply(charged(ports.Succeeded, "TRX", "14", 1))
+	r.apply(charged(ports.Succeeded, "TRX", "15", 1))
+	if f := r.known("payout:sim:P1"); len(f.CostConflicts) != 3 || len(r.changes) != 6 {
+		t.Fatal(f.CostConflicts, len(r.changes))
+	}
+	// A contradiction and new content in one report.
+	silent := charged(ports.Succeeded, "TRX", "16", 1)
+	silent.Content["memo"] = ports.NewSecret("x")
+	if out := r.apply(silent); out.Disposition != inbox.Completed || out.CostConflict == "" || r.changes[6].CostConflict == nil {
+		t.Fatal(out)
+	}
+	// If the case cannot be written, the next report opens it.
+	m := inboxmem.New()
+	down, tries := errors.New("database down"), 0
+	merger := must(inbox.NewMerger(sealer("k1"), func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
+		if c.CostConflict == nil {
+			return "", nil
+		}
+		tries++
+		return "", down
+	}))
+	apply := func(e inbox.Evidence) error {
+		return m.Within(t.Context(), func(ctx context.Context, tx memTx) error {
+			_, err := merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, e)
+			return err
+		})
+	}
+	if err := apply(charged(ports.Partial, "TRX", "5", 1)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := apply(charged(ports.Succeeded, "ETH", "5", 1)); !errors.Is(err, down) || known(t, m, "payout:sim:P1").Outcome != "PARTIAL" {
+			t.Fatal(err)
+		}
+	}
+	if tries != 2 {
+		t.Fatal("the case was lost", tries)
 	}
 }
 
@@ -196,7 +282,7 @@ func TestCostInAnyOrder(t *testing.T) {
 			}
 			var booked, moved amount.Decimal
 			for _, c := range r.changes {
-				if c.Disposition == inbox.Divergent {
+				if c.Disposition == inbox.Divergent || c.CostConflict != nil {
 					t.Fatal("late is not contradictory", seed, c.Differs)
 				}
 				booked = must(booked.Add(must(c.After.Cost.Value.Sub(c.Before.Cost.Value))))
@@ -207,6 +293,147 @@ func TestCostInAnyOrder(t *testing.T) {
 				t.Fatal("seed", seed, "stored", f.Cost.Value, "booked", booked, "want", want.Value, f.Outcome, moved)
 			}
 		}
+	}
+}
+
+// history is one possible real payout: parts are paid one after another, costs
+// are running totals, and some reports leave out the cost or the receiver. The
+// provider's clock counts whole seconds, so several reports share a moment.
+func history(random *rand.Rand) (reports []inbox.Evidence, last inbox.Fact) {
+	at, settled, cost := clock(), amount.Decimal{}, amount.Decimal{}
+	report := func(outcome ports.Outcome, failed string, ref string) {
+		o := observed(outcome, "1000", settled.String(), failed, ref)
+		o.Cost, o.At = ports.Money{Asset: "TRX", Value: cost}, at.Truncate(time.Second)
+		if random.IntN(4) == 0 {
+			o.Cost = ports.Money{}
+		}
+		if random.IntN(4) == 0 {
+			o.Target = ports.Secret{}
+		}
+		e := paid(o, func(*ports.PayoutObservation) {})
+		reports = append(reports, e)
+		last.Stage, last.Outcome, last.Progress = e.Fact.Stage, e.Fact.Outcome, e.Fact.Progress
+		if o.Cost != (ports.Money{}) {
+			last.Cost, last.CostAt = o.Cost, o.At
+		}
+	}
+	report(ports.Accepted, "0", "")
+	parts := 1 + random.IntN(4)
+	for part := 1; part <= parts; part++ {
+		at = at.Add(time.Duration(random.IntN(1200)) * time.Millisecond)
+		settled, cost = must(settled.Add(dec("200"))), must(cost.Add(dec(fmt.Sprint(random.IntN(8)))))
+		report(ports.Partial, "0", fmt.Sprint("tx", part))
+	}
+	switch random.IntN(3) {
+	case 0: // The rest is paid.
+		settled, cost = dec("1000"), must(cost.Add(dec("6")))
+		report(ports.Succeeded, "0", "tx-last")
+	case 1: // The rest fails for good. The failed attempt may cost something too.
+		cost = must(cost.Add(dec(fmt.Sprint(random.IntN(3)))))
+		report(ports.Partial, must(dec("1000").Sub(settled)).String(), "tx-last")
+	}
+	if last.Stage == inbox.Final && random.IntN(2) == 0 { // The fee is corrected later.
+		at, cost = at.Add(2*time.Second), dec(fmt.Sprint(random.IntN(30)))
+		o := reports[len(reports)-1]
+		o.Fact.Cost, o.Fact.At = ports.Money{Asset: "TRX", Value: cost}, at.Truncate(time.Second)
+		reports, last.Cost, last.CostAt = append(reports, o), o.Fact.Cost, o.Fact.At
+	}
+	return reports, last
+}
+
+// A history without a real contradiction never reads as one. Whatever the
+// order, it ends in the most advanced state with the latest cost, and the
+// differences the handler has booked add up to what is stored.
+func TestHistoryInAnyOrder(t *testing.T) {
+	const subject = "payout:sim:P1"
+	shared := 0
+	for seed := range uint64(1000) {
+		random := rand.New(rand.NewPCG(seed, 2)) // Reproducible.
+		reports, want := history(random)
+		for i := 1; i < len(reports); i++ {
+			if reports[i].Fact.At.Equal(reports[i-1].Fact.At) {
+				shared++
+			}
+		}
+		intent := must(inbox.Intent("sim", "P1", "TRC20", ports.Money{Asset: "USDT", Value: dec("1000")}, ports.NewSecret("receiver"), clock()))
+		for range 4 {
+			order := append(slices.Clone(reports), reports[random.IntN(len(reports))], intent)
+			random.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+			r := record(t)
+			for _, e := range order {
+				if out := r.apply(e); out.Disposition == inbox.Divergent || out.CostConflict != "" {
+					t.Fatal("seed", seed, "invented a contradiction", out, r.changes[len(r.changes)-1].Differs)
+				}
+			}
+			var booked, moved amount.Decimal
+			for _, c := range r.changes {
+				booked = must(booked.Add(must(c.After.Cost.Value.Sub(c.Before.Cost.Value))))
+				moved = must(moved.Add(must(c.After.Progress.Sub(c.Before.Progress))))
+			}
+			f := r.known(subject)
+			if f.Stage != want.Stage || f.Outcome != want.Outcome || f.Progress != want.Progress || moved != want.Progress ||
+				f.Cost != want.Cost || !f.CostAt.Equal(want.CostAt) || booked != want.Cost.Value {
+				t.Fatal("seed", seed, f.Stage, f.Outcome, f.Progress, f.Cost.Value, "booked", booked, moved, "want", want.Stage, want.Outcome, want.Progress, want.Cost.Value)
+			}
+		}
+	}
+	if shared < 1000 {
+		t.Fatal("too few reports share a moment", shared)
+	}
+}
+
+func TestUnconfigured(t *testing.T) {
+	zero, handled := &inbox.Sealer{}, 0
+	handle := func(context.Context, memTx, inbox.Change) (string, error) { handled++; return "", nil }
+	for name, s := range map[string]*inbox.Sealer{"nil": nil, "zero": zero} {
+		if m, err := inbox.NewMerger(s, handle); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+			t.Error("a merger with a sealer that is", name)
+		}
+		for _, e := range []inbox.Evidence{{}, charged(ports.Accepted, "", "", 1)} {
+			if got, err := s.Merge(inbox.Fact{}, e); !errors.Is(err, inbox.ErrUnconfigured) || got.Disposition != "" {
+				t.Error("merged with a sealer that is", name)
+			}
+		}
+	}
+	if m, err := inbox.NewMerger[memTx](sealer("k1"), nil); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+		t.Error("a merger without a handler")
+	}
+	good := must(inbox.NewMerger(sealer("k1"), handle))
+	store := inboxmem.New()
+	if s, err := inbox.New(nil, good); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+		t.Error("a service without a store")
+	}
+	for name, m := range map[string]*inbox.Merger[memTx]{"nil": nil, "zero": {}} {
+		if s, err := inbox.New(store, m); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+			t.Error("a service with a merger that is", name)
+		}
+		err := store.Within(t.Context(), func(ctx context.Context, tx memTx) error {
+			out, err := m.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, charged(ports.Accepted, "", "", 1))
+			if !errors.Is(err, inbox.ErrUnconfigured) || out != (inbox.Result{}) {
+				t.Error("applied with a merger that is", name)
+			}
+			return nil // Even a caller that ignores the error has written nothing.
+		})
+		if err != nil || handled != 0 || known(t, store, "payout:sim:P1").Stage != inbox.None {
+			t.Error("something was written", name, err)
+		}
+	}
+}
+
+// The database keeps microseconds. Times that become equal there are one moment
+// from the start.
+func TestTimePrecision(t *testing.T) {
+	r := record(t)
+	first, second := charged(ports.Succeeded, "TRX", "5", 1), charged(ports.Succeeded, "TRX", "6", 1)
+	first.Fact.At = first.Fact.At.Add(1200 * time.Nanosecond).In(time.FixedZone("x", 3600))
+	second.Fact.At = second.Fact.At.Add(1900 * time.Nanosecond)
+	r.apply(first)
+	want := clock().Add(time.Second + time.Microsecond).UTC()
+	if f := r.known("payout:sim:P1"); f.At != want || f.CostAt != want {
+		t.Fatal(f.At, f.CostAt)
+	}
+	if out := r.apply(second); out.Disposition != inbox.CostDivergent {
+		t.Fatal(out)
 	}
 }
 
@@ -383,10 +610,10 @@ func (b broken) SetFact(context.Context, inbox.Fact) error        { return b.wri
 
 func TestFactFailures(t *testing.T) {
 	down := errors.New("connection lost")
-	m := inbox.NewMerger(sealer("k1"), func(context.Context, broken, inbox.Change) (string, error) {
+	m := must(inbox.NewMerger(sealer("k1"), func(context.Context, broken, inbox.Change) (string, error) {
 		t.Fatal("effect without a fact")
 		return "", nil
-	})
+	}))
 	for _, b := range []broken{{read: down}, {write: down}} {
 		if r, err := m.Apply(t.Context(), b, inbox.Source{Channel: inbox.Query}, event("e1", "1", inbox.Final, "SUCCEEDED", "1").Evidence); !errors.Is(err, down) || r != (inbox.Result{}) {
 			t.Fatal(r, err)
@@ -440,7 +667,7 @@ func TestConcurrentDeliveries(t *testing.T) {
 // has an event number, and nobody has to invent one.
 func TestApplyRefusesUnknownOrigin(t *testing.T) {
 	m := inboxmem.New()
-	merger := inbox.NewMerger(sealer("k1"), post)
+	merger := must(inbox.NewMerger(sealer("k1"), post))
 	apply := func(from inbox.Source, subject string) (out inbox.Result, err error) {
 		e := event("", "1", inbox.Final, "SUCCEEDED", "1")
 		e.Fact.Subject = subject

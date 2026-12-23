@@ -62,6 +62,9 @@ type Result struct {
 	Reference   string
 	// Unverified is copied from the fact: its receiver is still to be queried.
 	Unverified bool
+	// CostConflict is the ID of a contradicting cost, also when it is reported
+	// again and the handler was not told.
+	CostConflict string
 }
 
 type Record struct {
@@ -110,6 +113,9 @@ type Store[T Facts] interface {
 //
 // A handler books the difference between Before and After, never the total. That
 // holds for the progress and for the cost, which may both change at once.
+//
+// CostConflict may come with any disposition that reaches the handler. Before
+// and After then hold the known cost, and only CostConflict has the other one.
 type Change struct {
 	Evidence    // The observation as it arrived.
 	Disposition Disposition
@@ -117,13 +123,16 @@ type Change struct {
 	Before      Fact
 	After       Fact
 	Differs     []string
+	// CostConflict is nil when this contradiction has been reported before.
+	CostConflict *CostConflict
 }
 
 // Handler writes the business effect inside the transaction and returns its
 // reference. It is not called for UNCHANGED and STALE. If After.Unverified is
 // set, it has to schedule a query by payout number, and COMPLETED reports the
 // result. For DIVERGENT and UNREADABLE it must open a review and may not change
-// the outcome.
+// the outcome. If CostConflict is set, it opens a review under that ID, books
+// everything else as usual and does not touch the cost.
 type Handler[T Facts] func(context.Context, T, Change) (string, error)
 
 // Merger applies observations with one set of keys and one handler.
@@ -132,14 +141,23 @@ type Merger[T Facts] struct {
 	handler Handler[T]
 }
 
-func NewMerger[T Facts](sealer *Sealer, handler Handler[T]) *Merger[T] {
-	return &Merger[T]{sealer, handler}
+func NewMerger[T Facts](sealer *Sealer, handler Handler[T]) (*Merger[T], error) {
+	m := &Merger[T]{sealer, handler}
+	if !m.usable() {
+		return nil, ErrUnconfigured
+	}
+	return m, nil
 }
+
+func (m *Merger[T]) usable() bool { return m != nil && m.sealer.usable() && m.handler != nil }
 
 // Apply merges one observation inside the caller's transaction. Synchronous
 // answers, queries and statement lines call it directly and name their Source.
 // Webhooks reach it through Service.
 func (m *Merger[T]) Apply(ctx context.Context, tx T, from Source, e Evidence) (Result, error) {
+	if !m.usable() {
+		return Result{}, ErrUnconfigured
+	}
 	if e.Fact.Subject == "" || !from.valid() {
 		return Result{}, ErrInvalid
 	}
@@ -161,14 +179,14 @@ func (m *Merger[T]) Apply(ctx context.Context, tx T, from Source, e Evidence) (R
 			return Result{}, err
 		}
 	}
-	out := Result{Disposition: d, Unverified: merged.After.Unverified}
+	out := Result{Disposition: d, Unverified: merged.After.Unverified, CostConflict: merged.ConflictID}
 	if d == Divergent {
 		out.Unverified = before.Unverified // The known fact stays.
 	}
 	if d == Unchanged || d == Stale {
 		return out, nil
 	}
-	out.Reference, err = m.handler(ctx, tx, Change{Evidence: e, Disposition: d, Source: from, Before: before, After: merged.After, Differs: merged.Differs})
+	out.Reference, err = m.handler(ctx, tx, Change{Evidence: e, Disposition: d, Source: from, Before: before, After: merged.After, Differs: merged.Differs, CostConflict: merged.CostConflict})
 	return out, err
 }
 
@@ -177,7 +195,12 @@ type Service[T Facts] struct {
 	store Store[T]
 }
 
-func New[T Facts](store Store[T], merger *Merger[T]) *Service[T] { return &Service[T]{merger, store} }
+func New[T Facts](store Store[T], merger *Merger[T]) (*Service[T], error) {
+	if store == nil || !merger.usable() {
+		return nil, ErrUnconfigured
+	}
+	return &Service[T]{merger, store}, nil
+}
 
 // Accept stores an event before it tries to consume it. After an error other
 // than ErrConflict or ErrInvalid the event may be stored already: the provider

@@ -9,6 +9,10 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
+// ErrUnconfigured means that the sealer, the handler or the store is missing.
+// Nothing has been written.
+var ErrUnconfigured = errors.New("the inbox needs a sealer from NewSealer, a handler and a store")
+
 // ErrIncomparable means that a stored seal was made under a key version this
 // process does not have. It says nothing about the content: configure the old
 // key and try again. Nothing has been written.
@@ -46,14 +50,13 @@ func NewSealer(current SealKey, older ...SealKey) (*Sealer, error) {
 	return s, nil
 }
 
+// usable is false for nil and for the zero Sealer, which have no key.
+func (s *Sealer) usable() bool { return s != nil && s.keys[s.current] != (ports.Secret{}) }
+
 // seal binds the value to its subject and name. The same account number under
 // two subjects has two unrelated seals.
-func (s *Sealer) seal(version, subject, name string, value ports.Secret) (Seal, bool) {
-	key, ok := s.keys[version]
-	if !ok {
-		return Seal{}, false
-	}
+func seal(version string, key ports.Secret, subject, name string, value ports.Secret) Seal {
 	mac := hmac.New(sha256.New, []byte(key.Reveal()))
 	_, _ = mac.Write([]byte(ports.Canonical("octoport-fact/v1", subject, name, value.Reveal()).Reveal()))
-	return Seal{version, ports.NewSecret(hex.EncodeToString(mac.Sum(nil)))}, true
+	return Seal{version, ports.NewSecret(hex.EncodeToString(mac.Sum(nil)))}
 }

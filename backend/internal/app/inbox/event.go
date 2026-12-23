@@ -73,13 +73,17 @@ func Account(provider string, a fiatrail.VirtualAccount) Evidence {
 // Intent registers what the platform is about to request. Apply it with the
 // REQUEST channel in the transaction that creates the payout, before anything is
 // sent. Every later report is then compared with the platform's own receiver
-// and amount instead of with whatever the provider said first.
-func Intent(provider, payoutID, network string, requested ports.Money, target ports.Secret, at time.Time) Evidence {
+// and amount instead of with whatever the provider said first. Every part is
+// required: ErrInvalid means that the payout must not be sent.
+func Intent(provider, payoutID, network string, requested ports.Money, target ports.Secret, at time.Time) (Evidence, error) {
+	if provider == "" || payoutID == "" || network == "" || !requested.Valid() || requested.Value.Sign() == 0 || target == (ports.Secret{}) || at.IsZero() {
+		return Evidence{}, ErrInvalid
+	}
 	return Evidence{
 		Fact:    Fact{Subject: subject("payout", provider, payoutID), Stage: Planned, Outcome: "REQUESTED", Registered: true, At: at},
 		Content: terms(network, requested, target),
 		Detail:  map[string]string{"payout_id": payoutID, "network": network, "asset": requested.Asset, "requested": requested.Value.String()},
-	}
+	}, nil
 }
 
 func terms(network string, requested ports.Money, target ports.Secret) map[string]ports.Secret {
@@ -87,8 +91,8 @@ func terms(network string, requested ports.Money, target ports.Secret) map[strin
 }
 
 // Payout reports a receiver, or none, and by itself verifies nothing. Merge does
-// that by comparing it with the registered one. The transaction number counts once the payout is final, because each part of a
-// partial payout has its own.
+// that by comparing it with the registered one. The transaction number counts once
+// the payout is final, because each part of a partial payout has its own.
 func Payout(provider string, o ports.PayoutObservation) Evidence {
 	known := o.Outcome != ports.Unknown
 	e := Evidence{

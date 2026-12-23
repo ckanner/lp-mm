@@ -3,6 +3,8 @@
 package inbox
 
 import (
+	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -56,7 +58,7 @@ type Fact struct {
 	Outcome string
 	// Progress is the amount already paid, which can only grow.
 	Progress amount.Decimal
-	// Registered means that the platform's own Intent is part of Content.
+	// Registered means that Content has the receiver of the platform's own Intent.
 	Registered bool
 	// Unverified means that the receiver behind this state has not been compared
 	// with the registered one, because the report did not name it or nothing was
@@ -71,8 +73,14 @@ type Fact struct {
 
 	// Cost is what the channel charges the platform in total. The zero Money has
 	// not been reported. It alone may be corrected, by the later observation.
-	Cost   ports.Money
-	CostAt time.Time
+	// CostAt, CostStage and CostProgress say which observation it came with,
+	// which need not be the one behind the state.
+	Cost         ports.Money
+	CostAt       time.Time
+	CostStage    Stage
+	CostProgress amount.Decimal
+	// CostConflicts are the IDs that a handler has already been told about.
+	CostConflicts []string
 
 	Source Source // The last observation that changed anything.
 }
@@ -80,7 +88,8 @@ type Fact struct {
 // Equal compares every field.
 func (f Fact) Equal(o Fact) bool {
 	return f.Subject == o.Subject && f.Stage == o.Stage && f.Outcome == o.Outcome && f.Progress == o.Progress && f.Registered == o.Registered && f.Unverified == o.Unverified && f.At.Equal(o.At) &&
-		maps.Equal(f.Content, o.Content) && f.Cost == o.Cost && f.CostAt.Equal(o.CostAt) && f.Source == o.Source
+		maps.Equal(f.Content, o.Content) && f.Cost == o.Cost && f.CostAt.Equal(o.CostAt) && f.CostStage == o.CostStage && f.CostProgress == o.CostProgress &&
+		slices.Equal(f.CostConflicts, o.CostConflicts) && f.Source == o.Source
 }
 
 type Disposition string
@@ -91,8 +100,12 @@ const (
 	Stale     Disposition = "STALE"     // Late or empty. Recorded and otherwise ignored.
 	// CostAdjusted changes the channel cost and leaves the state alone.
 	CostAdjusted Disposition = "COST_ADJUSTED"
-	// Completed adds content that was missing, registers the intent, or confirms the receiver of an
-	// unverified state. The state and the cost stay.
+	// CostDivergent brings a cost that contradicts the known one, and nothing
+	// else. Together with progress the disposition is APPLIED. Either way
+	// Change.CostConflict is set.
+	CostDivergent Disposition = "COST_DIVERGENT"
+	// Completed adds content that was missing, registers the intent, or confirms
+	// the receiver of an unverified state. The state and the cost stay.
 	Completed Disposition = "COMPLETED"
 	// Divergent contradicts what is known, for example a failure after a proven
 	// payment, or another amount for the same transfer. The known fact stays and
@@ -103,19 +116,37 @@ const (
 	Unreadable Disposition = "UNREADABLE"
 )
 
+// CostConflict is a cost in another currency, or two values for the same state at
+// the same moment. The known cost stays until a person has decided. It never
+// holds back the state or the amount paid.
+type CostConflict struct {
+	ID                  string // The same for every repetition of this report.
+	Known, Reported     ports.Money
+	KnownAt, ReportedAt time.Time
+}
+
 // Merged is the result of one comparison. After is the fact to store. Only for
 // DIVERGENT it is the contradicting report, and Differs names what it contradicts.
 type Merged struct {
 	Disposition Disposition
 	After       Fact
 	Differs     []string
+	// CostConflict is set the first time. ConflictID is also set for repetitions.
+	CostConflict *CostConflict
+	ConflictID   string
 }
 
 // Merge decides what an observation may change, whatever order observations
 // arrive in. State, content and cost are judged one by one: a late state may
 // still bring the first cost, and a new state may bring an outdated one.
 func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
+	if !s.usable() {
+		return Merged{}, ErrUnconfigured
+	}
 	next := e.Fact
+	if next.Registered && e.Content["target"] == (ports.Secret{}) {
+		return Merged{}, ErrInvalid // An intent without a receiver would vouch for any.
+	}
 	if next.Stage == None {
 		return Merged{Disposition: Stale, After: known}, nil
 	}
@@ -128,15 +159,13 @@ func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
 		if value == (ports.Secret{}) {
 			continue // Missing is not different.
 		}
-		next.Content[name], _ = s.seal(s.current, next.Subject, name, value)
-		if old, reported := known.Content[name]; reported {
-			again, ok := s.seal(old.Version, next.Subject, name, value)
-			incomparable = incomparable || !ok
-			if ok && again != old {
-				differs = append(differs, name)
-			}
-		} else {
+		next.Content[name] = seal(s.current, s.keys[s.current], next.Subject, name, value)
+		if old, reported := known.Content[name]; !reported {
 			added = true
+		} else if key, ok := s.keys[old.Version]; !ok {
+			incomparable = true
+		} else if seal(old.Version, key, next.Subject, name, value) != old {
+			differs = append(differs, name)
 		}
 		content[name] = next.Content[name]
 	}
@@ -144,29 +173,38 @@ func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
 	if d == Divergent {
 		differs = append(differs, "state")
 	}
-	cost, at, contradiction := charge(known, next)
-	if contradiction {
-		differs = append(differs, "cost")
-	}
 	if len(differs) > 0 {
-		return Merged{Divergent, next, differs}, nil
+		return Merged{Disposition: Divergent, After: next, Differs: differs}, nil
 	}
 	if incomparable {
 		return Merged{}, ErrIncomparable
 	}
-	if _, named := next.Content["target"]; named && known.Registered {
+	// The mark alone proves nothing: the registered receiver has to be there too.
+	_, sealed := known.Content["target"]
+	registered := known.Registered && sealed
+	if _, named := next.Content["target"]; named && registered {
 		next.Unverified = false // It was compared above.
 	}
-	added = added || next.Registered && !known.Registered
-	after := known
+	added = added || next.Registered && !registered
 	confirmed := d == Unchanged && known.Unverified && !next.Unverified
+	after, conflict := charge(known, next)
+	out := Merged{}
+	if conflict != nil {
+		out.ConflictID = conflict.ID
+		if !slices.Contains(known.CostConflicts, conflict.ID) {
+			out.CostConflict = conflict
+			after.CostConflicts = append(slices.Clone(known.CostConflicts), conflict.ID)
+		}
+	}
 	switch {
 	case d == Applied:
-		after = next
-	case cost != known.Cost:
+		after.Stage, after.Outcome, after.Progress, after.Unverified, after.At = next.Stage, next.Outcome, next.Progress, next.Unverified, next.At
+	case after.Cost != known.Cost:
 		d = CostAdjusted
 	case added || confirmed:
 		d = Completed
+	case out.CostConflict != nil:
+		d = CostDivergent
 	}
 	if confirmed {
 		after.Unverified = false
@@ -174,9 +212,9 @@ func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
 	if d != Unchanged && d != Stale {
 		after.Source = next.Source
 	}
-	after.Content, after.Cost, after.CostAt = content, cost, at
-	after.Registered = known.Registered || next.Registered
-	return Merged{Disposition: d, After: after}, nil
+	after.Subject, after.Content, after.Registered = next.Subject, content, registered || next.Registered
+	out.Disposition, out.After = d, after
+	return out, nil
 }
 
 // advance judges the state alone.
@@ -203,20 +241,29 @@ func advance(known, next Fact) Disposition {
 	return Stale
 }
 
-// charge keeps the cost with the latest observation time, independent of the
-// state it came with. The first reported cost counts whatever its time is.
-func charge(known, next Fact) (cost ports.Money, at time.Time, contradiction bool) {
+// charge returns the known fact with the cost to keep. That is the one with the
+// latest observation time. Provider clocks often count whole seconds, so within
+// one moment the cost of the more advanced state counts, because costs are
+// totals. The first reported cost counts whatever its time is.
+func charge(known, next Fact) (Fact, *CostConflict) {
 	none := ports.Money{}
-	newer := next.At.After(known.CostAt)
-	switch {
-	case next.Cost == none:
-		return known.Cost, known.CostAt, false
-	case known.Cost == none:
-		return next.Cost, next.At, false
-	case next.Cost.Asset != known.Cost.Asset, next.Cost != known.Cost && next.At.Equal(known.CostAt):
-		return known.Cost, known.CostAt, true
-	case newer:
-		return next.Cost, next.At, false
+	if next.Cost == none {
+		return known, nil
 	}
-	return known.Cost, known.CostAt, false
+	order := cmp.Or(next.At.Compare(known.CostAt), cmp.Compare(next.Stage, known.CostStage), next.Progress.Cmp(known.CostProgress))
+	id := next.Subject + "#cost:" + next.Cost.Asset + ":" + next.Cost.Value.String()
+	conflict := &CostConflict{Known: known.Cost, Reported: next.Cost, KnownAt: known.CostAt, ReportedAt: next.At}
+	switch {
+	case known.Cost == none:
+	case next.Cost.Asset != known.Cost.Asset:
+		conflict.ID = id // Queries repeat it with a new time each.
+		return known, conflict
+	case order == 0 && next.Cost != known.Cost:
+		conflict.ID = fmt.Sprintf("%s@%s/%d/%s", id, next.At.UTC().Format(time.RFC3339Nano), next.Stage, next.Progress)
+		return known, conflict
+	case order < 0:
+		return known, nil
+	}
+	known.Cost, known.CostAt, known.CostStage, known.CostProgress = next.Cost, next.At, next.Stage, next.Progress
+	return known, nil
 }
