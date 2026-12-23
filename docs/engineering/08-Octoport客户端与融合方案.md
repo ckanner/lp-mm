@@ -288,7 +288,7 @@ stateDiagram-v2
     COMPLETED --> BOUNCED_RECORDED: 事后银行退汇→追加 WALLET_PAYOUT_BOUNCE 凭证(不改原终态)
 ```
 
-对客投影：内部 `PARTIAL_SETTLED → FAILED_REFUNDED` 且已付大于 0 时，对客状态为 `PARTIAL_REFUNDED`（展示 `COMPLETED`，文案「部分到账，其余已退回余额」）。
+对客投影：内部 `PARTIAL_SETTLED → FAILED_REFUNDED` 且已付大于 0 时，对客状态为 `PARTIAL_REFUNDED`（展示 `COMPLETED`，文案「部分到账，其余已退回余额」）。部分退回时按已付比例收费，已付、实收费用与退回三项之和等于申请额；按比例是对客口径，具体分摊算法由 `OC11` 实现时按分录验证。
 
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
   1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → withdrawal → ledger_accounts(按主键升序)`；
