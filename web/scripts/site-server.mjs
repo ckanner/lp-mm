@@ -16,12 +16,19 @@ function endpoint(value) {
   return url;
 }
 
+const sites = {
+  platform: { port: "5173", api: "8080", prefix: "/v1/", limit: 65536 },
+  ops: { port: "5174", api: "8081", prefix: "/ops/v1/", limit: 262144 },
+  // No single limit: site.json carries the generated one of every route.
+  wallet: { port: "5175", api: "8082", prefix: "/wallet/v1/" },
+};
+
 export function configuration(args, env) {
   const [app] = args;
-  assert(args.length === 1 && (app === "platform" || app === "ops"), "需指定 platform 或 ops");
-  const platform = app === "platform";
+  assert(args.length === 1 && Object.hasOwn(sites, app), "需指定 platform、ops 或 wallet");
+  const defaults = sites[app];
   const listen = env.LPMM_SITE_LISTEN ?? "127.0.0.1";
-  const port = env.LPMM_SITE_PORT ?? (platform ? "5173" : "5174");
+  const port = env.LPMM_SITE_PORT ?? defaults.port;
   assert(
     isIP(listen) && /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535,
     "监听地址或端口无效",
@@ -31,9 +38,7 @@ export function configuration(args, env) {
   if (listen !== "127.0.0.1" || site.origin !== local) {
     assert(env.LPMM_SITE_API && env.LPMM_SITE_ORIGIN, "非默认站点必须显式配置站点和上游地址");
   }
-  const api = endpoint(
-    env.LPMM_SITE_API ?? (platform ? "https://127.0.0.1:8080" : "https://127.0.0.1:8081"),
-  );
+  const api = endpoint(env.LPMM_SITE_API ?? `https://127.0.0.1:${defaults.api}`);
   assert(
     api.origin !== site.origin && api.origin !== `https://127.0.0.1:${port}`,
     "禁止转发回当前站点",
@@ -61,13 +66,13 @@ export function configuration(args, env) {
     tls,
     cert,
     key,
-    prefix: platform ? "/v1/" : "/ops/v1/",
-    limit: platform ? 65536 : 262144,
+    prefix: defaults.prefix,
+    limit: defaults.limit,
   };
 }
 
 function loadSite(root, app) {
-  const { entry, files } = JSON.parse(readFileSync(join(root, "site.json"), "utf8"));
+  const { entry, files, limits } = JSON.parse(readFileSync(join(root, "site.json"), "utf8"));
   assert.equal(entry, app, "部署包与站点不符");
   assert(
     Object.hasOwn(files, "index.html") && lstatSync(join(root, "assets")).isDirectory(),
@@ -84,7 +89,33 @@ function loadSite(root, app) {
     const type = html ? "text/html" : name.endsWith(".css") ? "text/css" : "text/javascript";
     result.set(html ? "/app" : "/" + name, { data, type });
   }
-  return result;
+  return { files: result, routes: entry === "wallet" ? routesOf(limits) : undefined };
+}
+
+// Only the routes of the shared contract exist here, each with its own limit.
+function routesOf(limits) {
+  const rows = Object.entries(limits ?? {});
+  assert(rows.length > 0, "缺少钱包路由上限");
+  return rows.map(([key, limit]) => {
+    assert(
+      /^(?:GET|POST|PUT|DELETE) \/wallet\/v1(?:\/:?[\w-]+)+$/.test(key) &&
+        Number.isSafeInteger(limit) &&
+        limit > 0,
+      "钱包路由上限无效",
+    );
+    const [method, path] = key.split(" ");
+    return { method, limit, path: new RegExp(`^${path.replace(/:\w+/g, "[\\w-]+")}$`) };
+  });
+}
+
+// The largest body the site forwards for this request, or undefined for 404.
+function limitOf(config, req) {
+  const { method, url } = req;
+  if (!/^(?:[\w-]+\/)*[\w-]+(?:\?[^#]*)?$/.test(url.slice(config.prefix.length))) return undefined;
+  if (!config.routes) return { GET: 0, POST: config.limit }[method];
+  const path = url.split("?")[0];
+  const route = config.routes.find((row) => row.method === method && row.path.test(path));
+  return route && (method === "GET" ? 0 : route.limit);
 }
 
 function end(res, status) {
@@ -115,7 +146,7 @@ function upstream(config, req) {
   const tokens = (req.headers.cookie ?? "").split(/;\s*/).filter((part) => part.startsWith(cookie));
   if (tokens.length) headers.cookie = tokens.join("; ");
   return new Promise((resolve, reject) => {
-    // A failed POST may already have committed. Never replay or redirect it.
+    // A failed write may already have committed. Never replay or redirect it.
     const out = request(
       config.api,
       {
@@ -134,13 +165,10 @@ function upstream(config, req) {
 }
 
 async function proxy(config, req, res) {
-  const write = req.method === "POST";
+  const limit = limitOf(config, req);
+  if (limit === undefined) return end(res, 404);
+  const write = req.method !== "GET";
   const h = req.headers;
-  if (
-    (!write && req.method !== "GET") ||
-    !/^(?:[\w-]+\/)*[\w-]+(?:\?[^#]*)?$/.test(req.url.slice(config.prefix.length))
-  )
-    return end(res, 404);
   if (
     h["x-lpmm-site-proxy"] !== undefined ||
     (write && !h.origin) ||
@@ -148,8 +176,7 @@ async function proxy(config, req, res) {
     allowed.some((key) => req.headersDistinct[key]?.length > 1)
   )
     return end(res, 403);
-  if (h["transfer-encoding"] || Number(h["content-length"] ?? 0) > (write ? config.limit : 0))
-    return end(res, 413);
+  if (h["transfer-encoding"] || Number(h["content-length"] ?? 0) > limit) return end(res, 413);
   try {
     const response = await upstream(config, req);
     if (response.statusCode >= 300 && response.statusCode < 400) {
@@ -172,8 +199,12 @@ async function proxy(config, req, res) {
 }
 
 export function launch(args, env, base) {
-  const config = configuration(args, env);
-  const files = loadSite(base ? join(base, config.app) : import.meta.dirname, config.app);
+  const settings = configuration(args, env);
+  const { files, routes } = loadSite(
+    base ? join(base, settings.app) : import.meta.dirname,
+    settings.app,
+  );
+  const config = { ...settings, routes };
   const { key, cert, site } = config;
   const server = createServer(
     { key, cert, minVersion: "TLSv1.3", requestTimeout: 15000 },

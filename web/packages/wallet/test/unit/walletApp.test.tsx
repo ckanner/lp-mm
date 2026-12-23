@@ -1,0 +1,230 @@
+import { brand, type Locale, translate, walletValues } from "@lpmm/contracts/wallet";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, test, vi } from "vitest";
+import { hrefOf, pages } from "../../src/route";
+import { type Gateway, type Session, WalletFailure } from "../../src/session";
+import { useText } from "../../src/text";
+import { WalletApp } from "../../src/WalletApp";
+import { account } from "../sample";
+
+const zh = (key: Parameters<typeof translate>[1], params = {}) => translate("zh-CN", key, params);
+let language = "zh-CN";
+beforeEach(() => {
+  language = "zh-CN";
+  localStorage.clear();
+  window.history.replaceState(null, "", "/app");
+  vi.spyOn(navigator, "language", "get").mockImplementation(() => language);
+});
+function open(session: Session | null, overrides: Partial<Gateway> = {}, sample = false) {
+  const gateway: Gateway = {
+    read: vi.fn(async () => session),
+    signOut: vi.fn(async () => {}),
+    ...overrides,
+  };
+  render(<WalletApp gateway={gateway} sample={sample} />);
+  return gateway;
+}
+const chinese = { ...account, locale: "zh-CN" };
+const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+function go(hash: string) {
+  act(() => {
+    window.history.replaceState(null, "", hash);
+    window.dispatchEvent(new Event("hashchange"));
+  });
+}
+
+test("未登录只见登录、注册和忘记密码，深链接回到登录并改正地址", async () => {
+  window.history.replaceState(null, "", "/app#/assets");
+  open(null);
+  expect(screen.getByRole("status")).toHaveTextContent(zh("shell.checking"));
+  await title(zh("page.signIn"));
+  expect(window.location.hash).toBe("#/sign-in");
+  expect(document.title).toBe(`${zh("page.signIn")} · ${brand.name}`);
+  const nav = within(screen.getByRole("navigation", { name: zh("shell.navigation") }));
+  expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual([
+    zh("page.signIn"),
+    zh("page.register"),
+    zh("page.forgotPassword"),
+  ]);
+  expect(screen.queryByRole("button", { name: zh("action.signOut") })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("受限会话各自落点说明原因，暂停页不说功能尚未开放", async () => {
+  for (const [change, page, params] of [
+    [{ emailVerified: false }, "verifyEmail", { email: account.email }],
+    [{ kycStatus: "PENDING_INTERNAL" }, "onboarding", {}],
+    [{ scope: "RECOVERY" }, "recovery", {}],
+    [{ kycStatus: "SUSPENDED" }, "suspended", {}],
+  ] as const) {
+    window.history.replaceState(null, "", "/app#/withdraw");
+    const { unmount } = render(
+      <WalletApp gateway={{ read: async () => ({ ...chinese, ...change }), signOut: vi.fn() }} />,
+    );
+    await title(zh(`page.${page}`));
+    expect(screen.getByText(zh(`page.${page}.hint`, params))).toBeVisible();
+    expect(screen.queryAllByText(zh("shell.notOpen"))).toHaveLength(page === "suspended" ? 0 : 1);
+    expect(window.location.hash).toBe(hrefOf(page));
+    unmount();
+  }
+});
+
+test("占位页写明尚未开放，不出现金额或地址", async () => {
+  open(chinese);
+  await title(zh("page.assets"));
+  for (const page of pages.slice(7)) {
+    go(hrefOf(page));
+    await title(zh(`page.${page}`));
+    expect(screen.getByRole("heading", { name: zh("shell.notOpen") })).toBeVisible();
+    expect(screen.getByRole("link", { current: "page" })).toHaveTextContent(zh(`page.${page}`));
+    if (page !== "account")
+      expect(screen.getByRole("main").textContent).not.toMatch(/\d|USD|0x|T[A-Za-z0-9]{33}/);
+  }
+});
+
+test("个人中心只显示会话返回的资料，冷静期结束后不再提示", async () => {
+  window.history.replaceState(null, "", "/app#/account");
+  const until = new Date(Date.now() + 3600000).toISOString();
+  open({ ...chinese, cooldownUntil: until });
+  await title(zh("page.account"));
+  for (const text of [account.email, account.uid, zh("kycStatus.ACTIVE")])
+    expect(screen.getByText(text)).toBeVisible();
+  expect(screen.getByText(/冷静期/)).toBeVisible();
+});
+
+test("已结束的冷静期不提示", async () => {
+  window.history.replaceState(null, "", "/app#/account");
+  open({ ...chinese, cooldownUntil: "2026-01-01T00:00:00.000Z" });
+  await title(zh("page.account"));
+  expect(screen.queryByText(/冷静期/)).toBeNull();
+});
+
+test("未知页面给出返回首页的空态", async () => {
+  window.history.replaceState(null, "", "/app#/unknown");
+  open(chinese);
+  await title(zh("page.missing"));
+  expect(window.location.hash).toBe("#/unknown");
+  const home = screen.getByRole("link", { name: zh("shell.home") });
+  expect(home).toHaveAttribute("href", "#/");
+  go("#/");
+  await title(zh("page.assets"));
+});
+
+test("换页后焦点落在标题，首次打开不抢焦点，跳过按钮进入正文", async () => {
+  open(chinese);
+  await title(zh("page.assets"));
+  expect(document.body).toHaveFocus();
+  go("#/convert");
+  expect(await title(zh("page.convert"))).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: zh("shell.skip") }));
+  expect(screen.getByRole("main")).toHaveFocus();
+});
+
+test("连接失败可重试，每次点击只查一次", async () => {
+  const read = vi
+    .fn<Gateway["read"]>()
+    .mockRejectedValueOnce(new WalletFailure("RATE_LIMITED"))
+    .mockResolvedValueOnce(chinese);
+  open(null, { read });
+  await title(zh("shell.unavailable"));
+  expect(screen.getByRole("alert")).toHaveTextContent(zh("problem.RATE_LIMITED"));
+  expect(screen.queryByRole("navigation")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: zh("shell.retry") }));
+  expect(await title(zh("page.assets"))).toHaveFocus();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("退出未确认时只提供核对，会话确已结束时说明重新登录", async () => {
+  const read = vi
+    .fn<Gateway["read"]>()
+    .mockResolvedValueOnce(chinese)
+    .mockResolvedValueOnce(chinese)
+    .mockResolvedValueOnce(null);
+  const signOut = vi.fn<Gateway["signOut"]>().mockRejectedValue(new TypeError("offline"));
+  open(null, { read, signOut });
+  await userEvent.click(await screen.findByRole("button", { name: zh("action.signOut") }));
+  await title(zh("shell.signOutUnknown"));
+  expect(screen.getByRole("alert")).toHaveTextContent(zh("shell.signOutUnknownHint"));
+  expect(screen.queryByText(account.email)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: zh("shell.checkSession") }));
+  await title(zh("page.assets"));
+  expect(signOut).toHaveBeenCalledOnce();
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await title(zh("page.signIn"));
+  expect(screen.getByRole("alert")).toHaveTextContent(zh("problem.UNAUTHENTICATED"));
+});
+
+test("重新核对期间遮住正文", async () => {
+  let reply = (_: Session | null) => {};
+  const read = vi
+    .fn<Gateway["read"]>()
+    .mockResolvedValueOnce(chinese)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+  open(null, { read });
+  await title(zh("page.assets"));
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  expect(screen.getByRole("status")).toBeVisible();
+  await act(async () => reply(chinese));
+  await title(zh("page.assets"));
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("中英切换立即生效并记住，优先级为本机选择、账户语言、浏览器", async () => {
+  open(account);
+  await title("Assets");
+  expect(document.documentElement.lang).toBe("en-US");
+  await userEvent.click(screen.getByRole("button", { name: "中文" }));
+  await title(zh("page.assets"));
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(localStorage.getItem("lpmm:locale:wallet")).toBe("zh-CN");
+  expect(screen.getByRole("button", { name: "中文" })).toHaveAttribute("aria-pressed", "true");
+  act(() => {
+    localStorage.setItem("lpmm:locale:wallet", "en-US");
+    window.dispatchEvent(new Event("storage"));
+  });
+  await title("Assets");
+});
+
+test("浏览器语言决定首次语言，存储被禁用时选择仍对本页有效", async () => {
+  language = "fr-FR";
+  const denied = () => {
+    throw new DOMException("denied");
+  };
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(denied);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(denied);
+  open(null, {}, true);
+  await title("Sign in");
+  expect(screen.getByText(translate("en-US", "shell.sample"))).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "中文" }));
+  await title(zh("page.signIn"));
+});
+
+test("每个页面和状态在两种语言都有文案，缺键即失败", () => {
+  const names = [...pages, "missing"] as const;
+  for (const locale of walletValues.locales as readonly Locale[]) {
+    for (const page of names) expect(translate(locale, `page.${page}`)).not.toBe("");
+    for (const status of walletValues.kycStatuses)
+      expect(translate(locale, `kycStatus.${status}`)).not.toBe("");
+    expect(() => translate(locale, "page.absent" as "page.assets")).toThrow();
+  }
+});
+
+function Orphan() {
+  return <p>{useText().locale}</p>;
+}
+
+test("文案组件脱离语言环境时直接报错", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await waitFor(() => expect(() => render(<Orphan />)).toThrow("TextProvider"));
+});

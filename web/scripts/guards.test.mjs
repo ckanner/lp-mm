@@ -28,7 +28,7 @@ function workspace(t) {
   put("package.json", '{"type":"module"}');
   put("test/setup.ts", "");
   copyFileSync("vitest.unit.config.ts", join(root, "vitest.unit.config.ts"));
-  for (const unit of ["apps/platform", "apps/ops", "packages/ui"]) {
+  for (const unit of ["apps/platform", "apps/ops", "apps/wallet", "packages/ui"]) {
     put(`${unit}/package.json`, '{"dependencies":{"@lpmm/operations":"workspace:*"}}');
     put(`${unit}/src/index.ts`, "export const allow = (active: boolean) => active;");
     put(
@@ -81,6 +81,42 @@ test("禁止反向导入、循环、绕过生成目录和测试覆盖豁免", (t
   probe.put(entry, "export const value=1;");
   probe.put("packages/ui/gen/extra.ts", "export const handwritten=true;");
   probe.blocked("boundaries.mjs", /生成物须独立校验/);
+});
+
+test("钱包不得依赖交易与运营，机构站点不得依赖钱包", (t) => {
+  const probe = workspace(t);
+  probe.put("packages/wallet/package.json", '{"dependencies":{"@lpmm/trading":"workspace:*"}}');
+  probe.put("packages/wallet/test/unit/sample.test.ts", "");
+  const source = "export const value = 1;";
+  probe.put("packages/wallet/src/index.ts", source);
+  for (const [unit, name] of [
+    ["apps/wallet", "trading"],
+    ["apps/wallet", "operations"],
+    ["packages/wallet", "trading"],
+    ["packages/wallet", "operations"],
+    ["apps/platform", "wallet"],
+    ["apps/ops", "wallet"],
+  ]) {
+    const file = `${unit}/src/index.ts`;
+    probe.put(file, `export { grant } from "@lpmm/${name}/any";`);
+    probe.blocked("boundaries.mjs", new RegExp(`${unit}.*禁止依赖 @lpmm/${name}`));
+    probe.put(file, source);
+  }
+});
+
+test("钱包源码不得写死文案", (t) => {
+  const probe = workspace(t);
+  probe.put("packages/wallet/package.json", '{"dependencies":{"react":"19.3.1"}}');
+  probe.put("packages/wallet/test/unit/sample.test.ts", "");
+  for (const source of [
+    'export const label = "登录";',
+    "export const label = `登录`;",
+    "export const Label = () => <p>Sign in</p>;",
+    'export const Label = () => <button aria-label="Close" />;',
+  ]) {
+    probe.put("packages/wallet/src/index.tsx", source);
+    probe.blocked("boundaries.mjs", /钱包文案须取自共享源/);
+  }
 });
 
 test("带生成文件头的手改逻辑仍须核对协议摘要", (t) => {

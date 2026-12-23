@@ -1,11 +1,16 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { brand } from "./packages/contracts/gen/wallet_spec.ts";
 
 export default defineConfig(({ mode }) => {
-  const demo = mode === "demo-platform" || mode === "demo-ops";
+  const demo = mode.startsWith("demo-");
   return {
     plugins: [
       react(),
+      {
+        name: "shared-brand",
+        transformIndexHtml: (html) => html.replaceAll("%BRAND%", brand.name),
+      },
       demo && {
         name: "isolated-review-entry",
         transformIndexHtml: {

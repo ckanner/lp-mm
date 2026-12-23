@@ -4,16 +4,18 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "vite";
+import { bodyLimits } from "../packages/contracts/gen/wallet_spec.ts";
 import { checkBundledModule, inventory } from "./boundaries.mjs";
 import { seedCanaries, verifyAssets } from "./credential-check.mjs";
+import { features, foreign } from "./product.mjs";
 import { verifyProfile } from "./profile.mjs";
 
 const selected = process.argv[2];
 const demo = selected === "--demo";
-const apps = ["platform", "ops"];
+const apps = Object.keys(features);
 assert(
   process.argv.length === 2 || (process.argv.length === 3 && (demo || apps.includes(selected))),
-  "参数仅支持 platform、ops 或 --demo",
+  "参数仅支持 platform、ops、wallet 或 --demo",
 );
 const single = apps.includes(selected);
 const plan = inventory(single ? `apps/${selected}` : undefined);
@@ -21,8 +23,6 @@ const markers = seedCanaries(process.env);
 mkdirSync("artifacts/build", { recursive: true });
 for (const entry of single ? [selected] : apps) {
   const root = `apps/${entry}`;
-  const sibling = entry === "ops" ? "platform" : "ops";
-  const forbidden = entry === "ops" ? "trading" : "operations";
   const name = demo ? `demo-${entry}` : entry;
   const target = demo ? `artifacts/${name}` : `${root}/dist`;
   const result = await build({
@@ -41,14 +41,11 @@ for (const entry of single ? [selected] : apps) {
     if (output.type !== "chunk") continue;
     for (const id of output.moduleIds) {
       const source = relative(".", id);
-      assert(
-        !source.startsWith(`apps/${sibling}/`) && !source.startsWith(`packages/${forbidden}/`),
-        `发布边界错误 ${source}`,
-      );
-      if (entry === "platform")
+      assert(!foreign(entry, source), `发布边界错误 ${source}`);
+      if (entry !== "ops")
         assert(
           !id.includes("/antd/es/table/") && !id.includes("/@rc-component/table/"),
-          "交易入口不加载运营表格",
+          "客户入口不加载运营表格",
         );
       if (source.startsWith("apps/") || source.startsWith("packages/")) {
         checkBundledModule(plan, root, source);
@@ -73,7 +70,10 @@ for (const entry of single ? [selected] : apps) {
       copyFileSync(join(target, file), join(directory, file));
       files[file] = sha256;
     }
-    writeFileSync(join(directory, "site.json"), JSON.stringify({ entry, files }));
+    writeFileSync(
+      join(directory, "site.json"),
+      JSON.stringify({ entry, files, ...(entry === "wallet" ? { limits: bodyLimits } : {}) }),
+    );
     const server = readFileSync("scripts/site-server.mjs", "utf8");
     writeFileSync(
       join(directory, "site.mjs"),

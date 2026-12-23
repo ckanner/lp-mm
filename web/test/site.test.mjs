@@ -49,7 +49,10 @@ basicConstraints=critical,CA:TRUE
   );
   return { key: readFileSync(key), cert: readFileSync(pem), pem };
 }
-const site = cert("site", "DNS:platform.localhost,DNS:ops.localhost,DNS:ops.internal");
+const site = cert(
+  "site",
+  "DNS:platform.localhost,DNS:ops.localhost,DNS:ops.internal,DNS:wallet.localhost",
+);
 const api = cert("api", "IP:127.0.0.1,DNS:localhost");
 const env = {
   LPMM_SITE_CERT: site.pem,
@@ -113,7 +116,16 @@ async function backend(t, identity = api) {
   const server = createServer(identity, async (req, res) => {
     const chunks = [];
     for await (const part of req) chunks.push(part);
-    requests.push({ headers: req.headers, body: Buffer.concat(chunks).toString(), url: req.url });
+    requests.push({
+      headers: req.headers,
+      body: Buffer.concat(chunks).toString(),
+      url: req.url,
+      method: req.method,
+    });
+    if (req.url.endsWith("/submissions")) {
+      req.socket.destroy();
+      return;
+    }
     if (req.url.endsWith("/other")) {
       res.writeHead(302, { location: "https://off.invalid" });
       res.end();
@@ -136,6 +148,7 @@ async function backend(t, identity = api) {
       "set-cookie": [
         "__Host-lpmm-platform=value; Path=/; Secure; HttpOnly; SameSite=Strict",
         "__Host-lpmm-ops=value; Path=/; Secure; HttpOnly; SameSite=Strict",
+        "__Host-lpmm-wallet=value; Path=/; Secure; HttpOnly; SameSite=Strict",
       ],
       "content-type": "application/json",
     });
@@ -151,6 +164,7 @@ test("按入口装载配置。外部部署须明确指定 HTTPS 站点和上游"
   for (const [app, listen, target] of [
     ["platform", 5173, 8080],
     ["ops", 5174, 8081],
+    ["wallet", 5175, 8082],
   ]) {
     const conf = configuration([app], env);
     assert.equal(conf.port, listen);
@@ -164,7 +178,7 @@ test("按入口装载配置。外部部署须明确指定 HTTPS 站点和上游"
   });
   assert.equal(remote.site.host, "ops.internal");
   assert.equal(remote.tls.servername, "api.internal");
-  for (const args of [[], ["demo"], ["platform", "ops"]])
+  for (const args of [[], ["demo"], ["toString"], ["platform", "ops"]])
     assert.throws(() => configuration(args, env));
   for (const extra of [
     { LPMM_SITE_LISTEN: "api.internal" },
@@ -198,6 +212,104 @@ test("校验站点标识、文件范围和实际构建摘要", () => {
   );
   assert.throws(() => launch(["ops"], env, copy), /名称/);
   assert.throws(() => launch(["ops"], env));
+});
+
+test("钱包站点缺少或改坏路由上限时拒绝启动", () => {
+  const copy = join(root, "limits");
+  cpSync(join(sites, "wallet"), join(copy, "wallet"), { recursive: true });
+  const path = join(copy, "wallet", "site.json");
+  const release = JSON.parse(readFileSync(path, "utf8"));
+  for (const limits of [
+    undefined,
+    {},
+    { "PATCH /wallet/v1/session": 1 },
+    { "GET /v1/session": 1 },
+    { "GET /wallet/v1/session": 0 },
+    { "GET /wallet/v1/session": "65536" },
+    { "POST /wallet/v1/.*": 65536 },
+  ]) {
+    writeFileSync(path, JSON.stringify({ ...release, limits }));
+    assert.throws(() => launch(["wallet"], env, copy), /路由上限/);
+  }
+});
+
+test("钱包站点只转发契约内的动词与路径，逐路由限制请求体，写请求不重放", async (t) => {
+  const back = await backend(t);
+  const { listen, host } = await start(t, "wallet", { LPMM_SITE_API: back.url });
+  const origin = `https://${host}`;
+  const call = (method, path, size, headers = {}) =>
+    send(listen, host, path, {
+      method,
+      headers: { origin, ...(size ? { "content-length": String(size) } : {}), ...headers },
+      ...(size === undefined ? {} : { body: "X".repeat(size) }),
+    });
+  assert.match((await call("GET", "/app")).body, /<title>Octoport<\/title>/);
+  for (const [method, path] of [
+    ["GET", "/v1/session"],
+    ["GET", "/ops/v1/session"],
+    ["POST", "/webhooks/v1/kyc"],
+    ["GET", "/wallet/healthz"],
+    ["GET", "/wallet/v1/unknown"],
+    ["PUT", "/wallet/v1/session"],
+    ["DELETE", "/wallet/v1/kyc/attachments"],
+    ["DELETE", "/wallet/v1/kyc/attachments/A1/more"],
+    ["PATCH", "/wallet/v1/password"],
+    ["HEAD", "/wallet/v1/session"],
+    ["GET", "/wallet/v1/transactions/%2e%2e"],
+  ])
+    assert.equal((await call(method, path)).status, 404, `${method} ${path}`);
+  const kib = 1024;
+  const limits = [
+    ["POST", "/wallet/v1/withdrawals", 64 * kib],
+    ["PUT", "/wallet/v1/password", 64 * kib],
+    ["PUT", "/wallet/v1/kyc/draft", 256 * kib],
+    ["PUT", "/wallet/v1/kyc/attachments/A1", 5 * kib * kib],
+    ["PUT", "/wallet/v1/recovery/attachments/A1", 5 * kib * kib],
+    ["DELETE", "/wallet/v1/kyc/attachments/A1", 64 * kib],
+  ];
+  for (const [method, path, limit] of limits)
+    assert.equal(
+      (await call(method, path, undefined, { "content-length": String(limit + 1) })).status,
+      413,
+      path,
+    );
+  assert.equal((await call("GET", "/wallet/v1/session", 1)).status, 413);
+  assert.equal(
+    (await call("PUT", "/wallet/v1/password", undefined, { "transfer-encoding": "chunked" }))
+      .status,
+    413,
+  );
+  for (const method of ["POST", "PUT", "DELETE"]) {
+    const [, path] = limits.find(([verb]) => verb === method);
+    assert.equal((await send(listen, host, path, { method })).status, 403, method);
+  }
+  assert.equal(
+    (await call("GET", "/wallet/v1/session", undefined, { origin: "https://ops.localhost" }))
+      .status,
+    403,
+  );
+  assert.equal(back.requests.length, 0);
+
+  for (const [method, path, limit] of limits)
+    assert.equal((await call(method, path, limit)).status, 200, path);
+  assert.deepEqual(
+    back.requests.map((row) => [row.method, row.url, row.body.length]),
+    limits,
+  );
+  const reply = await call("GET", "/wallet/v1/transactions?cursor=a", undefined, {
+    cookie: "__Host-lpmm-platform=a; __Host-lpmm-wallet=own; __Host-lpmm-ops=b; other=c",
+    "x-account-id": "AC1",
+  });
+  assert.deepEqual(reply.headers["set-cookie"], [
+    "__Host-lpmm-wallet=value; Path=/; Secure; HttpOnly; SameSite=Strict",
+  ]);
+  const last = back.requests.at(-1);
+  assert.equal(last.headers.cookie, "__Host-lpmm-wallet=own");
+  assert.equal(last.headers["x-lpmm-site-proxy"], "wallet");
+  assert.equal(last.url, "/wallet/v1/transactions?cursor=a");
+  const before = back.requests.length;
+  assert.equal((await call("POST", "/wallet/v1/kyc/submissions", 2)).status, 502);
+  assert.equal(back.requests.length, before + 1);
 });
 
 test("独立平台仅访问已打包资源，真实 HTTPS 转发只保留本站会话和请求头", async (t) => {
@@ -380,6 +492,7 @@ test("仓库入口只启动指定站点，不依赖当前工作路径", async (t
 for (const [app, feature] of [
   ["platform", "trading"],
   ["ops", "operations"],
+  ["wallet", "wallet"],
 ]) {
   test(`仅用${app}及其依赖源码构建，缺少另一站源码时仍能独立产出`, () => {
     const cwd = join(root, "only-" + app);
