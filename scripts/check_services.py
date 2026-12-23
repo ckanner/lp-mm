@@ -1,12 +1,15 @@
 """T43 integration check. Start only fresh clusters created by this process."""
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from contextlib import ExitStack
+import http.client
 import json
 import os
 import select
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -199,7 +202,7 @@ def check_local(root):
             refused(root, svc.go_command(root, "worker"))
             local.healthy([worker])
         print("单一任务进程、重启恢复、原单、余额、两站独立启动通过", flush=True)
-    return order, after
+    return order, after, customer
 
 
 def free_port():
@@ -252,21 +255,35 @@ def answer(root, port, host, path, *, status, code=None, payload=None, headers=N
             f"{host} {path} 返回 HTTP {got}，预期 {status} {code or ''}")
 
 
-def check_surfaces(root, order):
+def oversize(root, port, host, path, size):
+    # Announce the body without sending it. A refusal must not wait for it, and
+    # a half written body would turn the answer into a broken pipe.
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cafile=root / "ca")
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    with contextlib.closing(http.client.HTTPSConnection("127.0.0.1", port, timeout=4, context=tls)) as conn:
+        conn.request("POST", path, headers={
+            "Host": host, "Origin": f"https://{host}", "Sec-Fetch-Site": "same-origin",
+            "Content-Type": "application/json", "Content-Length": str(size)})
+        got = conn.getresponse().status
+    require(got == 413, f"{host} {path} 声明 {size} 字节返回 HTTP {got}，预期 413")
+
+
+def check_surfaces(root, order, customer):
     """The wallet stands alone, and both institution switches are off unless set."""
     port, api = WALLET_PORTS
     host = f"wallet.localhost:{port}"
-    oversized = {"value": "a" * (64 << 10)}
     with svc.database(root), svc.service(root, "wallet", ports=WALLET_PORTS), \
             svc.service(root, "web-wallet", ports=WALLET_PORTS):
         for target in (port, api):
             answer(root, target, host, "/wallet/v1/session", status=503, code="UNAVAILABLE")
             answer(root, target, host, "/wallet/v1/session/login", status=503, code="UNAVAILABLE", payload={})
-            answer(root, target, host, "/wallet/v1/session/login", status=413, payload=oversized)
             for path in ("/v1/session", "/ops/v1/session", "/ops/healthz", "/healthz", "/webhooks/v1/kyc"):
                 answer(root, target, host, path, status=404)
-        # Hertz stops reading at the largest declared body of any route.
-        answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (5 << 20)})
+        # The site refuses by route. The API reads up to its largest route first.
+        oversize(root, port, host, "/wallet/v1/session/login", (64 << 10) + 1)
+        answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (64 << 10)})
+        oversize(root, api, host, "/wallet/v1/session/login", (5 << 20) + 1)
         answer(root, port, host, "/wallet/healthz", status=404)
     port, api = PORTS["platform"]
     command = [*svc.go_command(root, "platform"), "--platform", f"127.0.0.1:{api}",
@@ -290,7 +307,6 @@ def check_surfaces(root, order):
         with svc.service(root, "worker"), check_service(root, "web-platform"), \
                 local.child(command, root, {**environment(root), desk: "true", credit: "false"}) as limited:
             local.wait_for(root, [limited], api, PLATFORM_HOST, "/healthz")
-            customer = sign_in(root, "customer", port)
             answer(root, port, PLATFORM_HOST, "/v1/quotes", status=422, code="LIMIT_EXCEEDED", headers=customer,
                    payload={"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
             require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
@@ -345,8 +361,8 @@ def main():
         root = svc.home(base / "host", True)
         svc.backend(root)
         svc.build_web()
-        order, after = check_local(root)
-        check_surfaces(root, order)
+        order, after, customer = check_local(root)
+        check_surfaces(root, order, customer)
         check_split(root, order, after)
         check_browser(root, base)
 
