@@ -43,8 +43,9 @@ def probe(change=None, expected=""):
 
 
 def main():
-    for layer in ("app/quote", "ports", "domain/amount", "domain/address"):
-        for edge in ("net", "net/http/httputil", "database/sql/driver", "os/exec", "golang.org/x/crypto/sha3", "golang.org/x/crypto/bcrypt"):
+    for layer in ("app/quote", "app/inbox", "ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore",
+                  "ports/simkit", "ports/porttest", "domain/amount", "domain/address"):
+        for edge in ("net", "net/http", "net/http/httputil", "database/sql", "database/sql/driver", "os", "os/exec", "golang.org/x/crypto/sha3", "golang.org/x/crypto/bcrypt"):
             if layer == "domain/address" and edge == "golang.org/x/crypto/sha3":
                 continue
             try:
@@ -66,6 +67,9 @@ def main():
     probe({SOURCE: BASE.replace("func Allows", f'import _ "{MODULE}/internal/adapters/bad"\nfunc Allows'),
            "internal/adapters/bad/file.go": "package bad\nfunc Bad() {}\n",
            "internal/adapters/bad/file_test.go": "package bad\n"}, "forbidden dependency")
+    probe({"internal/ports/kyc/provider.go": 'package kyc\nimport "net/http"\nfunc Status() int { return http.StatusOK }\n',
+           "internal/ports/kyc/provider_test.go": 'package kyc\nimport "testing"\nfunc TestStatus(t *testing.T) { Status() }\n'},
+          "forbidden dependency")
     probe({SOURCE: BASE.replace("> 0", ">= 0")}, "unit suite failed")
     probe()
 

@@ -615,8 +615,65 @@ def wallet_codec():
     detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 
+# OC03: channel ports, inbox and simulators. Each entry is one plausible way
+# to lose money or to trust an unauthenticated event.
+def wallet_channels():
+    for case in [
+        ("internal/ports", "webhook.go", "!hmac.Equal([]byte(key.Sign(p)), []byte(p.Signature))", "false", "TestWebhookSignature"),
+        ("internal/ports", "webhook.go", "field(string(p.RawBody))", "field(fmt.Sprint(len(p.RawBody)))", "TestWebhookSignature"),
+        ("internal/ports", "webhook.go", "len(p.Headers) != len(v.cfg.Headers)", "false", "TestWebhookSignature"),
+        ("internal/ports", "webhook.go", "len(p.RawBody) > MaxWebhookBody", "len(p.RawBody) >= MaxWebhookBody", "TestWebhookSignature"),
+        ("internal/ports", "webhook.go", "age >= v.cfg.MaxAge", "age > v.cfg.MaxAge", "TestWebhookWindow"),
+        ("internal/ports", "webhook.go", "age < -v.cfg.MaxSkew", "age <= -v.cfg.MaxSkew", "TestWebhookWindow"),
+        ("internal/ports", "webhook.go", "|| age < -v.cfg.MaxSkew", "", "TestWebhookWindow"),
+        ("internal/ports", "webhook.go", "!now.Before(key.NotAfter)", "now.After(key.NotAfter)", "TestWebhookKeyRotation"),
+        ("internal/ports", "webhook.go", "now.Before(key.NotBefore) ||", "", "TestWebhookKeyRotation"),
+        ("internal/ports", "value.go", 'fmt.Errorf("%w: no record found", ErrUnknown)', 'errors.New("no record found")', "TestOpenOutcomesAreUnknown"),
+        ("internal/ports", "value.go", 'fmt.Errorf("%w: provider error", ErrUnknown)', 'errors.New("provider error")', "TestOpenOutcomesAreUnknown"),
+        ("internal/ports", "payout.go", "return o.Settled.Sign() == 0 && o.Failed == o.Requested.Value", "return o.Failed.Sign() > 0", "TestPayoutObservationAmounts"),
+        ("internal/ports", "statement.go", '"%d:%s", len(part), part', '"%s", part', "TestTransferIdentity"),
+        ("internal/ports", "statement.go", '"#%d", id.LineIndex', '"#%d", 0', "TestTransferIdentity"),
+        ("internal/ports/simkit", "core.go", "if reply.lost() {", "if false {", "TestScriptedReplies"),
+        ("internal/ports/simkit", "treasury.go", "if old := t.payouts[in.PayoutID]; old != nil {", "if old := t.payouts[in.PayoutID]; old != nil && old.intent != in {", "TestPayoutOnce"),
+        ("internal/ports/simkit", "treasury.go", "return ports.UnknownPayout(in.PayoutID), err", "return ports.PayoutObservation{PayoutID: in.PayoutID, Outcome: ports.FailedUnpaid}, err", "TestPayoutOnce"),
+        ("internal/ports/simkit", "treasury.go", "return ports.UnknownPayout(id), err", "return ports.PayoutObservation{PayoutID: id, Outcome: ports.FailedUnpaid}, err", "TestEmptyQueryIsUnknown"),
+        ("internal/ports/simkit", "treasury.go", "pool.InTransit = exact(pool.InTransit.Add(in.Amount))", "", "TestAuthoritativeFailures"),
+        ("internal/ports/simkit", "treasury.go", "|| total.Cmp(p.seen.Settled) > 0", "", "TestBankReturn"),
+        ("internal/ports/simkit", "treasury.go", "p.returned = total", "p.returned, p.seen.Outcome = total, ports.FailedUnpaid", "TestBankReturn"),
+        ("internal/ports/simkit", "treasury.go", "if at < t.cuts[i].end {", "if at < 0 {", "TestStatementCut"),
+        ("internal/app/inbox", "memory.go", "old.Event.Digest != e.Digest", "false", "TestReplayAndConflict"),
+        ("internal/app/inbox", "memory.go", "m.conflicts[e.Key]++", "", "TestReplayAndConflict"),
+        ("internal/app/inbox", "memory.go", "if r.State == Processed {", "if false {", "TestReplayAndConflict"),
+        ("internal/app/inbox", "memory.go", "facts: maps.Clone(m.facts)", "facts: m.facts", "TestFailureIsRetriedOnce"),
+        ("internal/app/inbox", "fact.go", "case known.Stage == Final:", "case false:", "TestMerge"),
+        ("internal/app/inbox", "fact.go", "return Divergent\n\t\t}\n\t\treturn Stale", "return Divergent\n\t\t}\n\t\treturn Applied", "TestAnyOrder"),
+        ("internal/app/inbox", "fact.go", "\t}\n\treturn Stale\n}", "\t}\n\treturn Applied\n}", "TestMerge"),
+        ("internal/app/inbox", "fact.go", "next.Stage == Final || grown > 0", "grown > 0", "TestMerge"),
+        ("internal/app/inbox", "fact.go", "if grown < 0 {", "if false {", "TestMerge"),
+        ("internal/app/inbox", "service.go", " || e.Digest != sha256.Sum256(e.Raw)", "", "TestInvalidEvents"),
+        ("internal/app/inbox", "event.go", 'fmt.Sprintf("kyc:%s:%d", d.ApplicationID, d.Version)', 'fmt.Sprintf("kyc:%s", d.ApplicationID)', "TestDecisionsPerVersion"),
+        ("internal/domain/address", "wallet.go", "bytes.Equal(raw[21:], second[:4])", "len(second) > 0", "TestWalletTron"),
+        ("internal/domain/address", "wallet.go", "sha256.Sum256(first[:])", "first", "TestWalletTron"),
+        ("internal/domain/address", "wallet.go", "|| raw[0] != 0x41", "", "TestWalletTron"),
+        ("internal/domain/address", "wallet.go", "|| zero(raw[1:21])", "", "TestWalletTron"),
+        ("internal/domain/address", "wallet.go", "return ok && !zero(raw)", "return ok && raw != nil", "TestWalletSolana"),
+        ("internal/domain/address", "wallet.go", "len(raw) == size", "len(raw) >= size", "TestWalletSolana"),
+        ("internal/adapters/simkyc", "simulator.go", "if s.versions[v] {", "if false {", "TestDecisions"),
+        ("internal/adapters/simva", "simulator.go", "old, found = s.customers[who]", "_ = s.customers[who]", "TestContract"),
+        ("internal/adapters/simcobo", "simulator.go", "got, found := s.addresses[at]", "got, found := custody.DepositAddress{}, false", "TestContract"),
+        ("internal/adapters/simcobo", "simulator.go", "Cost: gas(in.Network)", "Cost: token(in.Network)", "TestContract"),
+        ("internal/adapters/simmail", "inbox.go", "old.body != body", "false", "TestContract"),
+        ("internal/adapters/localdocstore", "store.go", "err == nil && o.Status != docstore.Clean", "false", "TestContract"),
+        ("internal/adapters/localdocstore", "store.go", "len(in.Ciphertext) > s.limit", "len(in.Ciphertext) >= s.limit", "TestSizeLimit"),
+        ("internal/adapters/localdocstore", "store.go", "o.SHA256 != hash(body)", "false", "TestDamagedFile"),
+        ("internal/adapters/localdocstore", "store.go", "return hash([]byte(id))", "return id", "TestNamesStayInside"),
+    ]:
+        detect(*case)
+
+
 def main():
     wallet_codec()
+    wallet_channels()
     position_engine()
     order_contention()
     stable_settlement()

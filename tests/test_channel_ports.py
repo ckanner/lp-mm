@@ -1,0 +1,59 @@
+"""The channel ports, the inbox and the simulators stay free of network access and binary floats."""
+from pathlib import Path
+import re
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from go_quality import MODULE, check_layer  # noqa: E402
+
+INTERNAL = ROOT / "backend/internal"
+PORTS = ["ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore", "ports/simkit", "ports/porttest"]
+SIMULATORS = ["adapters/simkyc", "adapters/simva", "adapters/simcobo", "adapters/simmail", "adapters/localdocstore"]
+
+
+def sources(package):
+    return [path for path in sorted((INTERNAL / package).glob("*.go")) if not path.name.endswith("_test.go")]
+
+
+def imports(text):
+    block = re.search(r"^import \((.*?)^\)", text, re.M | re.S)
+    body = block.group(1) if block else "\n".join(re.findall(r"^import .*$", text, re.M))
+    return re.findall(r'"([^"]+)"', body)
+
+
+def networked(edges):
+    return [edge for edge in edges if edge.split("/")[0] == "net" or edge == "crypto/tls" or "websocket" in edge or "hertz" in edge]
+
+
+class ChannelPorts(unittest.TestCase):
+    def test_layer_gate_covers_every_port(self):
+        for package in [*PORTS, "app/inbox"]:
+            files = sources(package)
+            self.assertTrue(files, package)
+            for file in files:
+                check_layer(f"{MODULE}/internal/{package}", imports(file.read_text()))
+            for edge in ("net", "net/http", "os", "database/sql"):
+                with self.subTest(package=package, edge=edge), self.assertRaisesRegex(ValueError, "forbidden dependency"):
+                    check_layer(f"{MODULE}/internal/{package}", [edge])
+
+    def test_simulators_never_reach_a_network(self):
+        for package in SIMULATORS:
+            files = sources(package)
+            self.assertTrue(files, package)
+            for file in files:
+                self.assertEqual(networked(imports(file.read_text())), [], file)
+        self.assertEqual(networked(imports('import (\n\t"net/http"\n\t"os"\n)\n')), ["net/http"])
+        self.assertEqual(networked(imports('import "crypto/tls"\n')), ["crypto/tls"])
+
+    def test_amounts_are_exact(self):
+        pattern = re.compile(r"\bfloat(32|64)\b|\bParseFloat\b")
+        self.assertTrue(pattern.search("var amount float64"))
+        for package in [*PORTS, "app/inbox", *SIMULATORS]:
+            for file in sources(package):
+                self.assertIsNone(pattern.search(file.read_text()), file)
+
+
+if __name__ == "__main__":
+    unittest.main()
