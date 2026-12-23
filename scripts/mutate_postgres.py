@@ -44,7 +44,7 @@ def client_ledger(probe):
     query = "registry.sql.go"
     probe(sql, query, "ce.counter_key=a.account_key", "false", "TestClientLedgerOffsetPayments/posted")
     probe(sql, query, "cc.evidence_id=ce.id", "false", "TestClientLedgerOffsetPayments/posted")
-    probe(sql, query, "AND currency=$5 FOR UPDATE", "AND currency=$5", "TestClientLedgerOffsetPayments/posting")
+    probe(sql, query, "AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC' FOR UPDATE", "AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'", "TestClientLedgerOffsetPayments/posting")
     probe(sql, query, "sa.delta>0", "false", "TestClientLedgerObligation")
     probe(sql, query, "e.action='OPEN_CLIENT'", "e.action='NO_OPEN'", "TestClientLedgerOpening")
     probe(sql, query, "AND e.resource_id=a.owner_key", "", "TestClientLedgerOpening")
@@ -542,7 +542,7 @@ def currency_net_checks(probe):
         ("trim_scale(sum(balance)) AS net", "trim_scale(sum(balance) FILTER(WHERE category='VENUE')) AS net", "TestPaymentBothSidesRequired"),
         ("'VENUE','CLIENT','MARGIN'", "'VENUE','MARGIN'", "TestTraderRiskFrame"),
         ("FROM ledger_accounts WHERE entity_id=$1 AND category", "FROM ledger_accounts WHERE category", "TestRiskCurrencyNet"),
-        ("'CLIENT','MARGIN')", "'CLIENT','MARGIN','TRADING')", "TestRiskCurrencyNet"),
+        ("'CLIENT','MARGIN','CUSTODY')", "'CLIENT','MARGIN','CUSTODY','TRADING')", "TestRiskCurrencyNet"),
         ("THEN net::text END AS net", "THEN (net-coalesce(margin,0))::text END AS net", "TestRiskCurrencyNet"),
         ("THEN net::text END AS net", "THEN round(net,8)::text END AS net", "TestRiskCurrencyNet"),
         ("valid_magnitude(abs(net)) THEN net::text", "true THEN net::text", "TestRiskCurrencyNet"),
@@ -696,7 +696,48 @@ def position_lots(probe):
     probe(sql, file, "p.revision=l.revision-1", "p.revision=l.revision", "TestPositionLotsMigration")
 
 
+def wallet_ledger(probe):
+    """Remove each institutional filter alone. The ledger check stays as is."""
+    gen, store = "internal/gen/db", "internal/adapters/postgres"
+
+    def scope(file, alias, before, test, after=""):
+        rule = f"coalesce(to_jsonb({alias})->>'business_scope','OTC')='OTC'"
+        probe(gen, file, before + rule + after, before + "true" + after, test)
+
+    scope("ops_books.sql.go", "a", "WHERE p.tab='balances' AND ", "TestWalletDeposit")
+    scope("client_opening.sql.go", "c", "", "TestWalletClientOpening")
+    scope("funding.sql.go", "a", "", "TestWalletCashAccounts")
+    scope("registry.sql.go", "a", "", "TestWalletRegistryBinding", " AS institutional")
+    scope("registry.sql.go", "a", "AND a.subaccount=$5\n AND ", "TestWalletRegistry")
+    scope("registry.sql.go", "a", "AND NOT ", "TestWalletRegistry")
+    scope("ops_movements.sql.go", "a", "WHERE entity_id=$1 AND ", "TestWalletMovementRefused")
+    scope("ops_movements.sql.go", "t", "", "TestWalletMovementRefused")
+    scope("ops_movements.sql.go", "a", "a.account_key=ANY($4::text[])\n AND ", "TestWalletMovementRefused")
+    scope("ops_movements.sql.go", "a", "e.revision=$20\n   AND ", "TestWalletRegistryBinding")
+    scope("recipients.sql.go", "a", "", "TestWalletRegistryBinding")
+    for asset in ("AND t.currency=b.currency\n   AND ", "h.trading_key AND t.currency=q.currency\n   AND ", "h.expense_key AND t.currency=q.currency\n   AND "):
+        scope("broker.sql.go", "t", asset, "TestWalletHedgeAccounts")
+    for key in ("t.account_key=$5\n             AND ", "t.account_key=$6\n             AND "):
+        scope("hedges.sql.go", "t", key, "TestWalletHedgeAccounts")
+    for key in ("ANY(string_to_array(p.pair,'/'))\n AND ", "p.definition->>'TradingAccount'\n   AND "):
+        scope("orders.sql.go", "a", key, "TestWalletRouteFilters")
+    for key in ("->>'registry_active'='true'\n      AND ", "latest.definition->>'TradingAccount'\n      AND "):
+        scope("desk.sql.go", "a", key, "TestWalletRouteFilters")
+    for key in ("AND a.registry_active\n        AND ", "p.definition->>'TradingAccount'\n        AND "):
+        scope("checkup.sql.go", "a", key, "TestWalletRouteFilters")
+    for key in ("AND a.registry_active\n      AND ", "o.policy->>'TradingAccount'\n      AND "):
+        scope("policy_board.sql.go", "a", key, "TestWalletRouteFilters")
+    for key in ("AND a.registry_active\n  AND ", "a.currency=u.ccy AND "):
+        scope("policy_board.sql.go", "a", key, "TestWalletPairTemplate")
+    probe(gen, "ops_risk.sql.go", "'MARGIN','CUSTODY')", "'MARGIN')", "TestWalletDeposit")
+    probe(gen, "ops_books.sql.go", "AND left(j.event_kind,7)<>'WALLET_'", "AND true", "TestWalletDeposit")
+    probe(gen, "ops_books.sql.go", "AND left(r.event_kind,7)='WALLET_'", "AND false", "TestWalletDeposit")
+    probe(store, "store.go", 'case "LP011":', 'case "LP911":', "TestWalletPostingGuards")
+    probe(store, "ledger.go", "cmp.Or(a.Scope, scopeOTC)", "cmp.Or(scopeOTC, a.Scope)", "TestWalletPostingGuards")
+
+
 def register(probe):
+    wallet_ledger(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")

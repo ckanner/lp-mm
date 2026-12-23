@@ -309,6 +309,8 @@ const balance = object({
   venue: nullable(signed),
   broker: nullable(signed),
   margin: nullable(signed),
+  custody: nullable(signed),
+  client: nullable(signed),
 });
 const currencyRows = list(balance);
 function riskBalances(value: unknown) {

@@ -431,6 +431,7 @@ WITH latest AS (
  SELECT a.subaccount,to_jsonb(a)->>'registry_active' AS active
  FROM ledger_accounts a CROSS JOIN latest p
  WHERE a.entity_id=p.entity_id AND a.category='CLIENT' AND a.owner_key=p.institution_id AND a.currency=ANY(string_to_array(p.pair,'/'))
+ AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
  AND (a.subaccount='UNALLOCATED' OR a.account_key=p.definition->>'ClientAccount')
 )
 SELECT p.revision,p.definition FROM latest p
@@ -443,6 +444,7 @@ AND (NOT $1::boolean AND NOT EXISTS(
  OR (SELECT count(*) FROM slots WHERE subaccount<>'UNALLOCATED' AND active='true')=2
  AND 2=(SELECT count(*) FROM ledger_accounts a WHERE a.entity_id=p.entity_id AND a.category='TRADING'
    AND a.owner_key=p.entity_id AND a.account_key=p.definition->>'TradingAccount'
+   AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
    AND to_jsonb(a)->>'registry_active'='true' AND a.currency=ANY(string_to_array(p.pair,'/'))))
 `
 

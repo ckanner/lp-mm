@@ -58,9 +58,13 @@ const fields = {
   fees: ["currency", "venue", "from", "until"],
 } as const;
 type Field = keyof typeof labels;
+// Institutional pages never list the wallet book, the only holder of CUSTODY.
+const searchable = Object.fromEntries(
+  Object.entries(categories).filter(([category]) => category !== "CUSTODY"),
+);
 const select: Partial<Record<Field, Record<string, string>>> = {
   kind: events,
-  category: categories,
+  category: searchable,
   referenceType: references,
 };
 type Props = { desk: Desk };

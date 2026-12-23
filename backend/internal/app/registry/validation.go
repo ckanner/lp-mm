@@ -161,7 +161,10 @@ func digest(v any) string {
 // Ledger identity includes currency as a separate column, so generated keys
 // remain stable across a broker's base and quote accounts.
 func Preview(entity string, d Dimensions) (Account, error) {
-	if !catalog.ValidSubject(entity) || !catalog.ValidSubject(d.Owner) || !recon.ValidRef(d.Subaccount) || !currency.MatchString(d.Currency) {
+	// CUSTODY and every wallet_ subaccount belong to the wallet book, which has
+	// no operator form. Neither can be opened, previewed or disabled here.
+	if !catalog.ValidSubject(entity) || !catalog.ValidSubject(d.Owner) || !recon.ValidRef(d.Subaccount) || !currency.MatchString(d.Currency) ||
+		strings.HasPrefix(d.Subaccount, "wallet_") {
 		return Account{}, ErrInvalid
 	}
 	category := d.Role

@@ -21,8 +21,10 @@ GROUP BY p.body HAVING count(*)=cardinality(sqlc.arg(proofs)::text[]);
 
 -- name: LockMovementAccounts :one
 SELECT count(*) FROM (
- SELECT account_key FROM ledger_accounts
- WHERE entity_id=sqlc.arg(entity) AND (account_key=ANY(sqlc.arg(accounts)::text[])
+ -- A wallet key names no account here: neither locked, listed nor netted.
+ SELECT account_key FROM ledger_accounts a
+ WHERE entity_id=sqlc.arg(entity) AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
+ AND (account_key=ANY(sqlc.arg(accounts)::text[])
  OR (category='CLIENT' AND owner_key=sqlc.arg(party)::text AND currency=sqlc.arg(currency)::text))
  -- The immutable posting FK takes KEY SHARE, possibly in line order.
  -- Lock only mutable balances in the journal's ordered key sequence.
@@ -32,7 +34,8 @@ SELECT count(*) FROM (
 -- name: MovementAccounts :one
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us,
  coalesce((SELECT trim_scale(sum(t.balance))::text FROM ledger_accounts t WHERE t.entity_id=sqlc.arg(entity)
-   AND t.category='CLIENT' AND t.owner_key=sqlc.arg(party)::text AND t.currency=sqlc.arg(currency)::text),'0')::text AS net,
+   AND t.category='CLIENT' AND t.owner_key=sqlc.arg(party)::text AND t.currency=sqlc.arg(currency)::text
+   AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC'),'0')::text AS net,
  coalesce(jsonb_agg(jsonb_build_object(
     'LedgerKey',a.account_key,'Category',a.category,'Owner',a.owner_key,'Subaccount',a.subaccount,'Currency',a.currency,
     'Balance',trim_scale(a.balance)::text,'ExternalID',coalesce(e.id,''),'ExternalVersion',coalesce(e.revision::text,''),'Kind',coalesce(e.kind,''))
@@ -41,7 +44,8 @@ FROM ledger_accounts a
 LEFT JOIN registry_bindings b ON (b.entity_id,b.account_key,b.currency)=(a.entity_id,a.account_key,a.currency)
 LEFT JOIN registry_externals e ON e.entity_id=b.entity_id AND e.id=b.external_id AND e.active
 JOIN registry_codes u ON u.entity_id=a.entity_id AND u.kind='CURRENCY' AND u.code=a.currency AND u.active
-WHERE a.entity_id=sqlc.arg(entity) AND a.registry_active AND a.account_key=ANY(sqlc.arg(accounts)::text[]);
+WHERE a.entity_id=sqlc.arg(entity) AND a.registry_active AND a.account_key=ANY(sqlc.arg(accounts)::text[])
+ AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC';
 
 -- name: MovementBroker :one
 SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS at_us
@@ -140,6 +144,7 @@ WITH allowed AS (
    AND d.currency=a.currency AND d.amount_text=sqlc.arg(amount_text) AND d.expires_at>clock_timestamp()
  WHERE b.entity_id=sqlc.arg(entity) AND b.account_key=sqlc.arg(ledger_key) AND b.currency=sqlc.arg(currency)
    AND e.id=sqlc.arg(external_id) AND e.revision=sqlc.arg(external_revision)
+   AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
    AND e.active AND a.registry_active AND e.created_at<=sqlc.arg(occurred)::text::timestamptz
    AND sqlc.arg(occurred)::text::timestamptz<=clock_timestamp()
    AND ((c.channel_type='BANK' AND e.kind='BANK' AND e.provider=c.code AND sqlc.arg(network)='')

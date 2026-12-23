@@ -11,7 +11,7 @@ python3 -B scripts/run_t44.py --root "$PWD"
 python3 -B scripts/run_t44.py --root "$PWD" --mode warm
 mkdir -p .local
 folder=$(mktemp -d "$PWD/.local/t44.XXXXXXXX")
-python3 -B scripts/run_t44.py --root "$PWD" --mode run --profile managed_00036 --output "$folder/managed"
+python3 -B scripts/run_t44.py --root "$PWD" --mode run --profile managed_00037 --output "$folder/managed"
 python3 -B scripts/run_t44.py --root "$PWD" --mode run --profile historical_replay --output "$folder/history"
 python3 -B scripts/audit_local.py --infra "$folder/managed/infra.json" --pressure "$folder/managed/pressure.json"
 ```
@@ -22,9 +22,9 @@ python3 -B scripts/audit_local.py --infra "$folder/managed/infra.json" --pressur
 
 ## 这次测量覆盖什么
 
-[订单确认核对](./T20-ack.md)引入既有 FIX 表的读取。当前 `historical_replay` 和独立晚到场景补入 `00025`，仍为选择性建库。`managed_00036` 使用全部迁移。该受管压测的回环场所沿用独立配额，不能用吞吐结果推断[共享出口](./T21-window.md)的并发能力。旧结果对应原始代码摘要，不能沿用作新版数据。
+[订单确认核对](./T20-ack.md)引入既有 FIX 表的读取。当前 `historical_replay` 和独立晚到场景补入 `00025`，仍为选择性建库。`managed_00037` 使用全部迁移，[00037 钱包账本](./OC02.md)之前的记录标为 `managed_00036`。该受管压测的回环场所沿用独立配额，不能用吞吐结果推断[共享出口](./T21-window.md)的并发能力。旧结果对应原始代码摘要，不能沿用作新版数据。
 
-- 同一组参数使用种子 44、3 轮、5 个并行询价工作线程，每个线程每组 20 次询价。打开 Go 竞态检测。历史回放便于追踪回归。受管路径使用 00001～00036 的业务约束，另验授权、恢复和库存。两份结果分列。
+- 同一组参数使用种子 44、3 轮、5 个并行询价工作线程，每个线程每组 20 次询价。打开 Go 竞态检测。历史回放便于追踪回归。受管路径使用 00001～00037 的业务约束，另验授权、恢复和库存。两份结果分列。
 - **F15 停发。** 起点是授权后的停发存储调用。普通和强制各有一笔请求已经写出、仍在途。两节点主动同步，检查未获外部确认的请求进入未知。用两笔原意图复核旧写者被拒，直至取到全部持久应答。区间内不得再写出。此处排队的是原意图复查。另以 `TestHedgeHaltUnderLoad` 覆盖普通单在途、强制单首次写出前排队。[共享出口等锁](./T21-window.md)另验响应体关闭、票据仍在、两个节点均可停发应答。未测真实跨机传播和外部确认时延。
 - **F16 对冲。** 从本组存续成交最早可能提交的时间量到 HTTP 请求写出。每个品种独立唤醒，两个不同成交立即唤醒，收不齐时最迟等到首笔提交下界后 200 毫秒。重复回执不能延后截止。发出前仍要按持仓锁重算净额和在途。200 毫秒只用于本机样例，超时拆成两单也不能冒充合单成功。
 - **故障。** 同轮包含热点争用、限频、主库中断和重启，按原单取回结果，核对成交、分录和应有库存。另跑两次同种子 T25 各 17 场景，在时间窗、顺序和事实摘要上逐项比较。两次独立回放不会计入同轮吞吐。

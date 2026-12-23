@@ -20,9 +20,12 @@ SELECT x.id,x.until_us,trim_scale(x.credit)::text AS credit,trim_scale(x.deposit
  WHERE h.id=$1 AND x.matched AND x.cut_us>h.changed_us AND x.until_us>$2::bigint
  AND (x.base,x.counter,x.deposit)=(b.balance,q.balance,c.balance)
  AND NOT EXISTS(SELECT FROM fx_broker_holds v WHERE v.head_id=h.id)
- AND EXISTS(SELECT FROM ledger_accounts t WHERE t.entity_id=h.entity_id AND t.category='TRADING' AND t.account_key=h.trading_key AND t.currency=b.currency)
- AND EXISTS(SELECT FROM ledger_accounts t WHERE t.entity_id=h.entity_id AND t.category='TRADING' AND t.account_key=h.trading_key AND t.currency=q.currency)
- AND EXISTS(SELECT FROM ledger_accounts t WHERE t.entity_id=h.entity_id AND t.category='FEE' AND t.account_key=h.expense_key AND t.currency=q.currency)
+ AND EXISTS(SELECT FROM ledger_accounts t WHERE t.entity_id=h.entity_id AND t.category='TRADING' AND t.account_key=h.trading_key AND t.currency=b.currency
+   AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
+ AND EXISTS(SELECT FROM ledger_accounts t WHERE t.entity_id=h.entity_id AND t.category='TRADING' AND t.account_key=h.trading_key AND t.currency=q.currency
+   AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
+ AND EXISTS(SELECT FROM ledger_accounts t WHERE t.entity_id=h.entity_id AND t.category='FEE' AND t.account_key=h.expense_key AND t.currency=q.currency
+   AND coalesce(to_jsonb(t)->>'business_scope','OTC')='OTC')
  FOR SHARE OF b,q,c
 `
 

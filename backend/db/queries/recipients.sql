@@ -55,6 +55,7 @@ WITH allowed AS (
    AND d.currency=a.currency AND d.amount_text=sqlc.arg(amount_text) AND d.expires_at>clock_timestamp()
  WHERE b.entity_id=sqlc.arg(entity) AND b.account_key=sqlc.arg(ledger_key) AND b.currency=sqlc.arg(currency)
    AND e.id=sqlc.arg(external_id) AND e.revision=sqlc.arg(external_revision)
+   AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
    AND e.active AND a.registry_active AND e.created_at<=sqlc.arg(occurred)::text::timestamptz
    AND sqlc.arg(occurred)::text::timestamptz<=clock_timestamp()
    AND ((c.channel_type='BANK' AND e.kind='BANK' AND e.provider=c.code AND sqlc.arg(network)='')

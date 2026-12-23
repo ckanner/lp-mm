@@ -27,6 +27,8 @@ JOIN ledger_accounts ar ON ar.entity_id=t.entity_id AND ar.account_key=er.accoun
 JOIN ledger_accounts ap ON ap.entity_id=t.entity_id AND ap.account_key=ep.account_key AND ap.currency=ep.currency
 WHERE ar.category='CLIENT' AND ar.owner_key=t.institution_id AND ar.subaccount<>'UNALLOCATED'
  AND ap.category='CLIENT' AND ap.owner_key=t.institution_id AND ap.subaccount<>'UNALLOCATED'
+ AND coalesce(to_jsonb(ar)->>'business_scope','OTC')='OTC'
+ AND coalesce(to_jsonb(ap)->>'business_scope','OTC')='OTC'
  AND CASE WHEN t.side='BUY' THEN
     t.pair=ep.currency||'/'||er.currency AND ep.amount=t.quantity AND er.amount=(t.evidence->>'Cash')::numeric
  ELSE

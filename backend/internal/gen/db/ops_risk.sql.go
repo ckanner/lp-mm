@@ -122,8 +122,10 @@ WITH
      trim_scale(sum(balance) FILTER(WHERE category='BANK')) AS bank,
      trim_scale(sum(balance) FILTER(WHERE category='VENUE')) AS venue,
      trim_scale(sum(balance) FILTER(WHERE category='BROKER')) AS broker,
-     trim_scale(-sum(balance) FILTER(WHERE category='MARGIN')) AS margin
-   FROM ledger_accounts WHERE entity_id=$1 AND category IN ('BANK','BROKER','VENUE','CLIENT','MARGIN')
+     trim_scale(-sum(balance) FILTER(WHERE category='MARGIN')) AS margin,
+     trim_scale(sum(balance) FILTER(WHERE category='CUSTODY')) AS custody,
+     trim_scale(sum(balance) FILTER(WHERE category='CLIENT')) AS client
+   FROM ledger_accounts WHERE entity_id=$1 AND category IN ('BANK','BROKER','VENUE','CLIENT','MARGIN','CUSTODY')
    GROUP BY currency
  ), balances AS (
    -- Aggregates can exceed the decimal contract even with valid account rows.
@@ -132,7 +134,9 @@ WITH
      CASE WHEN valid_magnitude(abs(bank)) THEN bank::text END AS bank,
      CASE WHEN valid_magnitude(abs(venue)) THEN venue::text END AS venue,
      CASE WHEN valid_magnitude(abs(broker)) THEN broker::text END AS broker,
-     CASE WHEN valid_magnitude(abs(margin)) THEN margin::text END AS margin
+     CASE WHEN valid_magnitude(abs(margin)) THEN margin::text END AS margin,
+     CASE WHEN valid_magnitude(abs(custody)) THEN custody::text END AS custody,
+     CASE WHEN valid_magnitude(abs(client)) THEN client::text END AS client
    FROM posted
  )
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,

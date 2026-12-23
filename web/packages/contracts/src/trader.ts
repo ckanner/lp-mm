@@ -258,6 +258,8 @@ export function decodeRisk(body: string) {
     venue: balance(row.venue),
     broker: balance(row.broker),
     margin: balance(row.margin),
+    custody: balance(row.custody),
+    client: balance(row.client),
   }));
   distinct(balances.map((row) => row.asset));
   return {
