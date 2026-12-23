@@ -1640,7 +1640,8 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
   refundedAmount: string;
 
   /**
-   * Credited back to the customer after a completed payout was sent back by the bank.
+   * Paid out and later sent back by the bank, credited to the customer again.
+   * Only BOUNCED_RECORDED (required) and PARTIAL_REFUNDED (optional) carry it.
    *
    * @generated from field: string returned_amount = 16;
    */
@@ -2008,7 +2009,9 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   requestedCurrency: string;
 
   /**
-   * Withdrawal: equals settled_amount, present once something has been paid.
+   * Withdrawal: equals settled_amount, present once something has been paid, in
+   * requested_currency; fee_currency is the same. fee_amount + actual_amount is
+   * requested_amount once completed and never exceeds it before that.
    * Deposit: the net amount credited. Conversion: the net amount bought.
    *
    * @generated from field: optional string actual_amount = 5;

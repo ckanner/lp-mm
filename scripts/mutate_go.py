@@ -599,6 +599,7 @@ def wallet_codec():
         ("total.Cmp(bound) <= 0", "total.Cmp(bound) <= 1", "R2_已付超过净额"),
         ("total.Cmp(bound) <= 0", "total.Cmp(bound) < 0", "R2_状态_COMPLETED"),
         ("total.Cmp(bound) == 0", "total.Cmp(bound) <= 0", "R2_部分退回三项之和不足"),
+        ("present && found && value == other", "present && found && (value == other || true)", "R2_交易费用币种不符"),
         ("range terms {", "range terms[:1] {", "R2_部分到账余额退回"),
         ("len(items) > b.pageSize", "len(items) > 4*b.pageSize", "分页_交易超过上限"),
         ("(number.Sign() > 0) == c.Positive", "(number.Sign() > 0) == c.Positive || !c.Positive", "R2_PENDING_REVIEW_不得已付"),
@@ -611,6 +612,7 @@ def wallet_codec():
         ("return slices.Contains(b.recovery, s)\n", "return slices.Contains(b.recovery, s) || slices.Contains(b.kycSlots, s)\n", "R4_恢复端点用开户槽"),
     ):
         detect(wire, "wallet.go", old, new, "TestWalletSharedContract/" + case)
+    detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 
 def main():

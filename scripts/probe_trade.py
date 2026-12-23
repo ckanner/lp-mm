@@ -1238,9 +1238,9 @@ CASES = [
     ('packages/contracts/src/wallet.ts', 'requireField(!keys.has(key));', '', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · 重复键'),
     ('packages/contracts/src/wallet.ts', 'if (field.message) object(item, field.message);', 'if (field.message) return;', 'packages/contracts/test/unit/wallet.test.ts', '嵌套缺字段'),
     ('packages/contracts/src/wallet.ts', 'return Object.hasOwn(table, from) && value === table[from];', 'return Object.hasOwn(table, from);', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R1 提现展示与明细不一致'),
-    ('packages/contracts/src/wallet.ts', 'return total <= decimal(sibling(raw, schema, rule.atMost as string));', 'return true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 已付超过净额'),
-    ('packages/contracts/src/wallet.ts', 'return total <= decimal(sibling(raw, schema, rule.atMost as string));', 'return total < decimal(sibling(raw, schema, rule.atMost as string));', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 状态 COMPLETED'),
-    ('packages/contracts/src/wallet.ts', 'return total === decimal(sibling(raw, schema, rule.equals));', 'return total <= decimal(sibling(raw, schema, rule.equals));', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 部分退回三项之和不足'),
+    ('packages/contracts/src/wallet.ts', 'total <= decimal(bound) :', 'true :', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 已付超过净额'),
+    ('packages/contracts/src/wallet.ts', 'total <= decimal(bound) :', 'total < decimal(bound) :', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 状态 COMPLETED'),
+    ('packages/contracts/src/wallet.ts', 'total === decimal(bound);', 'total <= decimal(bound);', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 部分退回三项之和不足'),
     ('packages/contracts/src/wallet.ts', 'const terms = (rule.sum ?? [rule.field as string]).map(', 'const terms = (rule.sum?.slice(0, 1) ?? [rule.field as string]).map(', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 部分到账余额退回'),
     ('packages/contracts/src/wallet.ts', 'requireField(!page || raw.length <= walletFormats.pageSize);', 'requireField(!page || raw.length <= 4 * walletFormats.pageSize);', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · 分页 交易超过上限'),
     ('packages/contracts/src/wallet.ts', 'return decimal(value) > 0n === (rule.positive === true);', 'return decimal(value) > 0n === (rule.positive === true) || rule.positive !== true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 PENDING_REVIEW 不得已付'),
@@ -1250,6 +1250,8 @@ CASES = [
     ('packages/contracts/src/wallet.ts', 'value.indexOf("@") <= 64', 'value.indexOf("@") <= 65', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R16 邮箱 本地部分 65'),
     ('packages/contracts/src/wallet.ts', 'bytes.length <= limit &&', 'bytes.length <= 4 * limit &&', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R9 其他消息仍是默认上限'),
     ('packages/contracts/src/wallet.ts', 'return requireField(recoverySlots.includes(value));', 'return;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R4 恢复端点用开户槽'),
+    ('packages/contracts/src/wallet.ts', 'return value !== undefined && value === sibling(raw, schema, rule.same);', 'return true;', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · R2 交易费用币种不符'),
+    ('packages/contracts/src/wallet.ts', 'if (bound === undefined) return false;', '', 'packages/contracts/test/unit/wallet.test.ts', '缺省字段既不大于零也不等于零，与服务端一致'),
 ]
 
 

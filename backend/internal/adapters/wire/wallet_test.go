@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -226,7 +227,7 @@ func references(rule fieldRule) []string {
 
 func conditionPaths(rules ...cond) (paths []string) {
 	for _, c := range rules {
-		for _, path := range append([]string{c.Field, c.AtMost, c.Equals, c.StatusOf}, c.Sum...) {
+		for _, path := range append([]string{c.Field, c.AtMost, c.Equals, c.Same, c.StatusOf}, c.Sum...) {
 			if path != "" {
 				paths = append(paths, path)
 			}
@@ -474,12 +475,13 @@ func TestWalletFullPage(t *testing.T) {
 	wide := func(n int) string { return strings.Repeat("中", n) }
 	id, when := strings.Repeat("a", 64), "2026-12-23T08:30:00.000Z"
 	money, reason := "999999999999999999.999999", "RETURNED_TO_SENDER"
+	fee, actual := "499999999999999999.999999", "500000000000000000.000000"
 	history := &pb.TransactionPage{NextCursor: strings.Repeat("c", 256)}
 	saved := &pb.BeneficiaryPage{NextCursor: strings.Repeat("c", 256)}
 	for range wallet.pageSize {
 		history.Items = append(history.Items, &pb.Transaction{TransactionId: id, TransactionType: "WITHDRAWAL",
-			RequestedAmount: money, RequestedCurrency: "USDT", ActualAmount: proto.String("999999999999999999.999998"),
-			ActualCurrency: proto.String("USDT"), FeeAmount: money, FeeCurrency: "USDT", CreatedAt: when,
+			RequestedAmount: money, RequestedCurrency: "USDT", ActualAmount: &actual,
+			ActualCurrency: proto.String("USDT"), FeeAmount: fee, FeeCurrency: "USDT", CreatedAt: when,
 			CompletedAt: &when, DisplayStatus: "COMPLETED", DetailStatus: "PARTIAL_REFUNDED",
 			FailureReasonCode: &reason, Rail: "INTERNAL"})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
@@ -490,6 +492,78 @@ func TestWalletFullPage(t *testing.T) {
 		body, err := EncodeWallet(page)
 		if err != nil || len(body) > wallet.limit(page.ProtoReflect().Descriptor().Name()) {
 			t.Fatal(len(body), err)
+		}
+	}
+}
+
+// A comparison with a missing side never holds, so its negation does.
+func TestWalletAbsentOperand(t *testing.T) {
+	original := wallet.rules
+	defer func() { wallet.rules = original }()
+	for _, rule := range []cond{
+		{Field: "charge_bearer", Equals: "amount"},
+		{Field: "amount", Equals: "charge_bearer"},
+		{Field: "amount", AtMost: "charge_bearer"},
+		{Sum: []string{"amount", "amount"}, AtMost: "charge_bearer"},
+		{Field: "charge_bearer", Same: "rail"},
+		{Field: "rail", Same: "charge_bearer"},
+		{Field: "charge_bearer", Same: "charge_bearer"},
+	} {
+		wallet.rules = map[string][]cond{"WithdrawalPreviewRequest": {{Not: &rule}}}
+		body := []byte(`{"rail":"USD_ABA","amount":"1"}`)
+		if err := DecodeWallet(body, new(pb.WithdrawalPreviewRequest)); err != nil {
+			t.Error(rule, err)
+		}
+	}
+}
+
+// Every withdrawal this codec accepts projects to an acceptable history row, and
+// every acceptable history row comes from some withdrawal.
+func TestWalletWithdrawalProjection(t *testing.T) {
+	var values struct{ WithdrawalStatuses map[string]string }
+	if err := json.Unmarshal([]byte(walletspec.WalletValues), &values); err != nil {
+		t.Fatal(err)
+	}
+	const when, total = "2026-12-23T08:30:00.000Z", 10
+	grid, text := []int{0, 1, 2, 8, 9, 10}, strconv.Itoa
+	history := func(status string, fee, actual int) *pb.Transaction {
+		row := &pb.Transaction{TransactionId: "t-1", TransactionType: "WITHDRAWAL", RequestedAmount: text(total),
+			RequestedCurrency: "USD", FeeAmount: text(fee), FeeCurrency: "USD", CreatedAt: when,
+			DisplayStatus: values.WithdrawalStatuses[status], DetailStatus: status, Rail: "USD_ABA"}
+		if actual >= 0 {
+			row.ActualAmount, row.ActualCurrency = proto.String(text(actual)), proto.String("USD")
+		}
+		return row
+	}
+	for status, display := range values.WithdrawalStatuses {
+		for _, fee := range []int{0, 2} {
+			projected := map[int]bool{}
+			for n := range len(grid) * len(grid) * len(grid) * len(grid) {
+				settled, charged := grid[n%6], grid[n/6%6]
+				refunded, returned := grid[n/36%6], grid[n/216]
+				_, err := EncodeWallet(&pb.Withdrawal{WithdrawalId: "w-1", ClientWithdrawalId: "c-1", Currency: "USD",
+					Rail: "USD_ABA", DisplayTarget: "****1", RequestedAmount: text(total), FeeAmount: text(fee),
+					NetAmount: text(total - fee), SettledAmount: text(settled), ChargedFeeAmount: text(charged),
+					RefundedAmount: text(refunded), ReturnedAmount: text(returned), DisplayStatus: display,
+					DetailStatus: status, CreatedAt: when})
+				if err != nil {
+					continue
+				}
+				actual := settled
+				if settled == 0 {
+					actual = -1
+				}
+				projected[actual] = true
+				if _, err := EncodeWallet(history(status, fee, actual)); err != nil {
+					t.Fatal("unprojectable", status, fee, settled, charged, refunded, returned)
+				}
+			}
+			for _, actual := range append([]int{-1}, grid...) {
+				_, err := EncodeWallet(history(status, fee, actual))
+				if (err == nil) != projected[actual] {
+					t.Error("history differs", status, fee, actual, err)
+				}
+			}
 		}
 	}
 }

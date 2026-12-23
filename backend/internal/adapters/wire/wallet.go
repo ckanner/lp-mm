@@ -85,6 +85,8 @@ type cond struct {
 	Zero     bool
 	AtMost   string
 	Equals   string
+	// Same compares two strings verbatim; Equals compares decimals.
+	Same     string
 	StatusOf string
 	Table    string
 	// Combinators. If requires Then.
@@ -195,7 +197,7 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 
 func (b *walletBook) sound(rules ...cond) bool {
 	for _, c := range rules {
-		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.AtMost != "", c.Equals != "", c.StatusOf != ""}
+		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
 		summed := c.Sum != nil
 		group := []bool{c.Not != nil, c.If != nil, c.Iff != nil, c.All != nil, c.Any != nil}
 		set := 0
@@ -362,6 +364,9 @@ func (b *walletBook) holds(c cond, keys map[string]any, descriptor protoreflect.
 		return present == *c.Present
 	case c.In != nil:
 		return present && slices.Contains(c.In, value)
+	case c.Same != "":
+		other, found := sibling(keys, descriptor, c.Same)
+		return present && found && value == other
 	case c.StatusOf != "":
 		from, _ := sibling(keys, descriptor, c.StatusOf)
 		name, _ := from.(string)

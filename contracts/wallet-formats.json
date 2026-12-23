@@ -260,12 +260,13 @@
       {"sum":["fee_amount","net_amount"],"equals":"requested_amount"},
       {"all":[{"sum":["settled_amount","charged_fee_amount","refunded_amount"],"atMost":"requested_amount"},{"field":"charged_fee_amount","atMost":"fee_amount"},{"field":"settled_amount","atMost":"net_amount"},{"field":"returned_amount","atMost":"settled_amount"}]},
       {"if":{"field":"detail_status","in":["FROZEN_EVALUATING","PENDING_REVIEW","PENDING_PAYOUT","DISPATCHING","SENT_PROCESSING"]},"then":{"all":[{"field":"settled_amount","zero":true},{"field":"charged_fee_amount","zero":true},{"field":"refunded_amount","zero":true}]}},
-      {"if":{"field":"detail_status","in":["UNKNOWN_RECONCILING"]},"then":{"field":"refunded_amount","zero":true}},
+      {"if":{"field":"detail_status","in":["UNKNOWN_RECONCILING"]},"then":{"all":[{"field":"refunded_amount","zero":true},{"if":{"field":"charged_fee_amount","positive":true},"then":{"field":"settled_amount","positive":true}},{"sum":["settled_amount","charged_fee_amount"],"atMost":"requested_amount"},{"not":{"sum":["settled_amount","charged_fee_amount"],"equals":"requested_amount"}}]}},
       {"if":{"field":"detail_status","in":["PARTIAL_SETTLED"]},"then":{"all":[{"field":"settled_amount","positive":true},{"field":"refunded_amount","zero":true},{"sum":["settled_amount","charged_fee_amount"],"atMost":"requested_amount"},{"not":{"sum":["settled_amount","charged_fee_amount"],"equals":"requested_amount"}}]}},
       {"if":{"field":"detail_status","in":["COMPLETED","BOUNCED_RECORDED"]},"then":{"all":[{"field":"settled_amount","equals":"net_amount"},{"field":"charged_fee_amount","equals":"fee_amount"},{"field":"refunded_amount","zero":true}]}},
       {"if":{"field":"detail_status","in":["PARTIAL_REFUNDED"]},"then":{"all":[{"field":"settled_amount","positive":true},{"field":"refunded_amount","positive":true},{"sum":["settled_amount","charged_fee_amount","refunded_amount"],"equals":"requested_amount"}]}},
       {"if":{"field":"detail_status","in":["FAILED_REFUNDED","REJECTED_REFUNDED"]},"then":{"all":[{"field":"settled_amount","zero":true},{"field":"charged_fee_amount","zero":true},{"field":"refunded_amount","equals":"requested_amount"}]}},
-      {"iff":[{"field":"returned_amount","positive":true},{"field":"detail_status","in":["BOUNCED_RECORDED"]}]}
+      {"if":{"field":"returned_amount","positive":true},"then":{"field":"detail_status","in":["BOUNCED_RECORDED","PARTIAL_REFUNDED"]}},
+      {"if":{"field":"detail_status","in":["BOUNCED_RECORDED"]},"then":{"field":"returned_amount","positive":true}}
     ],
     "Transaction": [
       {"iff":[{"field":"actual_amount","present":true},{"field":"actual_currency","present":true}]},
@@ -274,10 +275,10 @@
       {"if":{"field":"transaction_type","in":["CONVERT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"convertStatuses"}},
       {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
       {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["FROZEN_EVALUATING","PENDING_REVIEW","PENDING_PAYOUT","DISPATCHING","SENT_PROCESSING","FAILED_REFUNDED","REJECTED_REFUNDED"]}]},"then":{"field":"actual_amount","present":false}},
-      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["COMPLETED","BOUNCED_RECORDED"]}]},"then":{"all":[{"field":"actual_amount","present":true},{"field":"actual_amount","positive":true}]}},
-      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["PARTIAL_REFUNDED","PARTIAL_SETTLED"]}]},"then":{"all":[{"field":"actual_amount","present":true},{"all":[{"field":"actual_amount","positive":true},{"field":"actual_amount","atMost":"requested_amount"},{"not":{"field":"actual_amount","equals":"requested_amount"}}]}]}},
-      {"if":{"all":[{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["UNKNOWN_RECONCILING"]}]},{"field":"actual_amount","present":true}]},"then":{"all":[{"field":"actual_amount","positive":true},{"field":"actual_amount","atMost":"requested_amount"},{"not":{"field":"actual_amount","equals":"requested_amount"}}]}},
-      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"actual_amount","present":true}]},"then":{"iff":[{"field":"requested_currency","in":["USD"]},{"field":"actual_currency","in":["USD"]}]}}
+      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["COMPLETED","BOUNCED_RECORDED"]}]},"then":{"all":[{"field":"actual_amount","present":true},{"field":"actual_amount","positive":true},{"sum":["fee_amount","actual_amount"],"equals":"requested_amount"}]}},
+      {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["PARTIAL_REFUNDED","PARTIAL_SETTLED"]}]},"then":{"all":[{"field":"actual_amount","present":true},{"all":[{"field":"actual_amount","positive":true},{"field":"actual_amount","atMost":"requested_amount"},{"not":{"field":"actual_amount","equals":"requested_amount"}},{"sum":["fee_amount","actual_amount"],"atMost":"requested_amount"}]}]}},
+      {"if":{"all":[{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"detail_status","in":["UNKNOWN_RECONCILING"]}]},{"field":"actual_amount","present":true}]},"then":{"all":[{"field":"actual_amount","positive":true},{"field":"actual_amount","atMost":"requested_amount"},{"not":{"field":"actual_amount","equals":"requested_amount"}},{"sum":["fee_amount","actual_amount"],"atMost":"requested_amount"}]}},
+      {"if":{"field":"transaction_type","in":["WITHDRAWAL"]},"then":{"all":[{"field":"fee_currency","same":"requested_currency"},{"any":[{"field":"actual_currency","present":false},{"field":"actual_currency","same":"requested_currency"}]}]}}
     ]
   }
 }

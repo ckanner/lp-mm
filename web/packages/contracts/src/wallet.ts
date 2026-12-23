@@ -84,6 +84,8 @@ type Condition = Readonly<{
   zero?: boolean;
   atMost?: string;
   equals?: string;
+  // Compares two strings verbatim; equals compares decimals.
+  same?: string;
   // Replaces field as the subject of atMost and equals.
   sum?: readonly string[];
   statusOf?: string;
@@ -260,8 +262,9 @@ function compares(rule: Condition, raw: Json, schema: DescMessage): boolean {
   const terms = (rule.sum ?? [rule.field as string]).map((path) => sibling(raw, schema, path));
   if (terms.includes(undefined)) return false;
   const total = terms.reduce<bigint>((sum, term) => sum + decimal(term), 0n);
-  if (rule.equals !== undefined) return total === decimal(sibling(raw, schema, rule.equals));
-  return total <= decimal(sibling(raw, schema, rule.atMost as string));
+  const bound = sibling(raw, schema, (rule.equals ?? rule.atMost) as string);
+  if (bound === undefined) return false;
+  return rule.equals === undefined ? total <= decimal(bound) : total === decimal(bound);
 }
 
 function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
@@ -275,6 +278,9 @@ function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
   const value = sibling(raw, schema, rule.field as string);
   if (rule.present !== undefined) return (value !== undefined) === rule.present;
   if (rule.in) return rule.in.includes(value);
+  if (rule.same !== undefined) {
+    return value !== undefined && value === sibling(raw, schema, rule.same);
+  }
   if (rule.statusOf !== undefined) {
     const table = shared[rule.table as string] as Json;
     const from = sibling(raw, schema, rule.statusOf) as string;

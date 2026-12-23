@@ -21,9 +21,11 @@ import {
   NothingSchema,
   problemStatus,
   TransactionPageSchema,
+  TransactionSchema,
   translate,
   WithdrawalPreviewRequestSchema,
   WithdrawalRequestSchema,
+  WithdrawalSchema,
   walletValues,
 } from "../../src/wallet";
 
@@ -304,6 +306,12 @@ test("缺省字段既不大于零也不等于零，与服务端一致", () => {
     { field: "charge_bearer", positive: true },
     { field: "charge_bearer", equals: "amount" },
     { sum: ["amount", "charge_bearer"], atMost: "amount" },
+    { field: "amount", equals: "charge_bearer" },
+    { field: "amount", atMost: "charge_bearer" },
+    { sum: ["amount", "amount"], atMost: "charge_bearer" },
+    { field: "charge_bearer", same: "rail" },
+    { field: "rail", same: "charge_bearer" },
+    { field: "charge_bearer", same: "charge_bearer" },
   ];
   for (const condition of absent) {
     rules.push({ not: condition });
@@ -384,9 +392,9 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     transactionType: "WITHDRAWAL",
     requestedAmount: money,
     requestedCurrency: "USDT",
-    actualAmount: "999999999999999999.999998",
+    actualAmount: "500000000000000000.000000",
     actualCurrency: "USDT",
-    feeAmount: money,
+    feeAmount: "499999999999999999.999999",
     feeCurrency: "USDT",
     createdAt,
     completedAt: createdAt,
@@ -415,3 +423,66 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(walletFormats.limits.default);
   }
 });
+
+test("合法提现单投影出的交易记录可编码，反之亦然", () => {
+  const createdAt = "2026-12-23T08:30:00.000Z";
+  const grid = [0, 1, 2, 8, 9, 10];
+  const accepts = (schema: DescMessage, value: object) => {
+    try {
+      encodeWallet(schema, value as never);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (const [detailStatus, displayStatus] of Object.entries(walletValues.withdrawalStatuses)) {
+    for (const fee of [0, 2]) {
+      const history = (actual: number | undefined) => ({
+        transactionId: "t-1",
+        transactionType: "WITHDRAWAL",
+        requestedAmount: "10",
+        requestedCurrency: "USD",
+        ...(actual === undefined ? {} : { actualAmount: `${actual}`, actualCurrency: "USD" }),
+        feeAmount: `${fee}`,
+        feeCurrency: "USD",
+        createdAt,
+        displayStatus,
+        detailStatus,
+        rail: "USD_ABA",
+      });
+      const projected = new Set<number | undefined>();
+      for (let n = 0; n < grid.length ** 4; n += 1) {
+        const [settled, charged, refunded, returned] = [1, 6, 36, 216].map(
+          (step) => grid[Math.floor(n / step) % grid.length] as number,
+        );
+        const withdrawal = {
+          withdrawalId: "w-1",
+          clientWithdrawalId: "c-1",
+          currency: "USD",
+          rail: "USD_ABA",
+          displayTarget: "****1",
+          requestedAmount: "10",
+          feeAmount: `${fee}`,
+          netAmount: `${10 - fee}`,
+          settledAmount: `${settled}`,
+          chargedFeeAmount: `${charged}`,
+          refundedAmount: `${refunded}`,
+          returnedAmount: `${returned}`,
+          displayStatus,
+          detailStatus,
+          createdAt,
+        };
+        if (!accepts(WithdrawalSchema, withdrawal)) continue;
+        const actual = settled === 0 ? undefined : settled;
+        projected.add(actual);
+        expect(accepts(TransactionSchema, history(actual)), JSON.stringify(withdrawal)).toBe(true);
+      }
+      for (const actual of [undefined, ...grid]) {
+        expect(
+          accepts(TransactionSchema, history(actual)),
+          `${detailStatus} ${fee} ${actual}`,
+        ).toBe(projected.has(actual));
+      }
+    }
+  }
+}, 120_000);

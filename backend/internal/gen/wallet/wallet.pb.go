@@ -3196,7 +3196,8 @@ type Withdrawal struct {
 	FailureReasonCode *string `protobuf:"bytes,14,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
 	// Never paid out and returned to the balance.
 	RefundedAmount string `protobuf:"bytes,15,opt,name=refunded_amount,json=refundedAmount,proto3" json:"refunded_amount,omitempty"`
-	// Credited back to the customer after a completed payout was sent back by the bank.
+	// Paid out and later sent back by the bank, credited to the customer again.
+	// Only BOUNCED_RECORDED (required) and PARTIAL_REFUNDED (optional) carry it.
 	ReturnedAmount string `protobuf:"bytes,16,opt,name=returned_amount,json=returnedAmount,proto3" json:"returned_amount,omitempty"`
 	// Present for USD_SWIFT only.
 	ChargeBearer *string `protobuf:"bytes,17,opt,name=charge_bearer,json=chargeBearer,proto3,oneof" json:"charge_bearer,omitempty"`
@@ -4031,7 +4032,9 @@ type Transaction struct {
 	TransactionType   string `protobuf:"bytes,2,opt,name=transaction_type,json=transactionType,proto3" json:"transaction_type,omitempty"`
 	RequestedAmount   string `protobuf:"bytes,3,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
 	RequestedCurrency string `protobuf:"bytes,4,opt,name=requested_currency,json=requestedCurrency,proto3" json:"requested_currency,omitempty"`
-	// Withdrawal: equals settled_amount, present once something has been paid.
+	// Withdrawal: equals settled_amount, present once something has been paid, in
+	// requested_currency; fee_currency is the same. fee_amount + actual_amount is
+	// requested_amount once completed and never exceeds it before that.
 	// Deposit: the net amount credited. Conversion: the net amount bought.
 	ActualAmount   *string `protobuf:"bytes,5,opt,name=actual_amount,json=actualAmount,proto3,oneof" json:"actual_amount,omitempty"`
 	ActualCurrency *string `protobuf:"bytes,6,opt,name=actual_currency,json=actualCurrency,proto3,oneof" json:"actual_currency,omitempty"`
