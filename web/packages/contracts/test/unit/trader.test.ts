@@ -104,8 +104,11 @@ test("控制指令与执行端集合一一对应，停发回执不可缺毫秒�
 });
 test("持仓保留有符号金额，余额缺项即未知，外单待核实时不可再次发送", () => {
   const snapshot = decodeRisk(json(snap));
-  expect(snapshot.balances).toEqual([
-    { ...snap.balances[0], broker: null, custody: null, client: null },
+  expect(snapshot.balances).toEqual([{ ...snap.balances[0], broker: null }]);
+  // A server from before the wallet books sends neither column. Unknown, never zero.
+  const { custody: _c, client: _d, ...earlier } = snap.balances[0] as Record<string, string>;
+  expect(decodeRisk(json({ ...snap, balances: [earlier] })).balances).toEqual([
+    { ...earlier, broker: null, custody: null, client: null },
   ]);
   expect(snapshot.positions).toEqual(snap.positions);
   const { externalOrderId: _x, ...pending } = position;

@@ -42,6 +42,7 @@ for (const width of widths) {
     let commandId = "",
       posts = 0,
       queries = 0,
+      drained = false,
       manual = 0,
       checks = 0,
       orders = 0,
@@ -77,7 +78,7 @@ for (const width of widths) {
         if (headers["x-account-id"]) errors.push("全局接口混入交易主体");
         if (path === "/v1/trader/control" && !isPost) {
           checks++;
-          return route.fulfill({ json: queries ? halt(commandId, queries > 1) : running });
+          return route.fulfill({ json: queries ? halt(commandId, drained) : running });
         }
         if (path === "/v1/trader/positions" && !isPost) return route.fulfill({ json: risk() });
         if (path === "/v1/trader/halt" && isPost) {
@@ -87,7 +88,7 @@ for (const width of widths) {
         }
         if (path === `/v1/trader/halt/${commandId}` && !isPost) {
           queries++;
-          return route.fulfill({ json: halt(commandId, queries > 1) });
+          return route.fulfill({ json: halt(commandId, drained) });
         }
       }
       if (headers["x-account-id"] !== target) errors.push(`账户不符 ${path}`);
@@ -233,7 +234,15 @@ for (const width of widths) {
     await button("持仓与敞口").click();
     const balances = page.getByRole("table", { name: "各币种头寸与保证金" });
     await expect(balances.getByText("6.70", { exact: true })).toBeVisible();
-    await expect(page.getByText("未知", { exact: true })).toBeVisible();
+    await expect(page.getByRole("table", { name: "各币种头寸与保证金" }).locator("td")).toHaveText([
+      "6.70",
+      "0",
+      "8",
+      "未知",
+      "0",
+      "-0.06",
+      "1.24",
+    ]);
     await picture("risk");
     await button("一键停止新对冲").press("Enter");
     await expect(page.getByText("停发状态待核实")).toBeVisible();
@@ -245,17 +254,16 @@ for (const width of widths) {
     await page.reload();
     await expect(page.getByText("各执行端停发中")).toBeVisible();
     await expect(page.getByText("暂停新报价与提交")).toBeVisible();
+    // The nodes finish here, not after some number of reads: a slow run polls more.
+    drained = true;
     await button("查询停发进度").press("Enter");
     await expect(page.getByText("全部执行端已停发")).toBeVisible();
     await expect(button("已停发")).toBeDisabled();
     expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
     await assertWidth();
     expect(checks).toBeGreaterThanOrEqual(3);
-    expect({ posts, queries, orders, errors }).toEqual({
-      posts: 1,
-      queries: 2,
-      orders: 1,
-      errors: [],
-    });
+    // Reading the original command may repeat. Sending it may not.
+    expect(queries).toBeGreaterThanOrEqual(2);
+    expect({ posts, orders, errors }).toEqual({ posts: 1, orders: 1, errors: [] });
   });
 }

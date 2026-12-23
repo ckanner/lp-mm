@@ -45,7 +45,7 @@ export function positionRisk(order = "H-8002", alert = "") {
         broker: "-400",
         margin: null,
         custody: null,
-        client: null,
+        client: "1000",
       },
     ],
   };

@@ -54,7 +54,15 @@ for (const [width, role] of [
       "600 EUR",
       "0 EUR",
     ]);
-    await expect(balances.locator("td")).toHaveText(["600", "未知", "未知", "-400", "未知"]);
+    await expect(balances.locator("td")).toHaveText([
+      "600",
+      "未知",
+      "未知",
+      "-400",
+      "未知",
+      "1,000",
+      "未知",
+    ]);
     await expect(button("穿透 H-8002")).toHaveCount(0);
     await checkpoint("T39-position");
     await link.press("Enter");
@@ -77,7 +85,15 @@ for (const [width, role] of [
     await button("返回敞口").press("Enter");
     await expect(link).toBeVisible();
     await expect(button("穿透 H-8002")).toBeVisible();
-    await expect(balances.locator("td")).toHaveText(["600", "未知", "未知", "-400", "未知"]);
+    await expect(balances.locator("td")).toHaveText([
+      "600",
+      "未知",
+      "未知",
+      "-400",
+      "未知",
+      "1,000",
+      "未知",
+    ]);
     await button("穿透 H-8002").press("Enter");
     await expect(page.getByText(/未找到匹配的授权记录/)).toBeVisible();
     await expect(page.getByText(/O-2088|H-7016|V-418/)).toHaveCount(0);
