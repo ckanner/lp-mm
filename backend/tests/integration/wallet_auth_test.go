@@ -217,14 +217,16 @@ func (d *walletTables) reversible(t *testing.T, name string) {
 	if before == after {
 		t.Fatal("the comparison ignores the migration")
 	}
-	requireOK(t, d.migrate(t.Context(), down))
-	if read() != before {
-		t.Fatal("the downgrade is not an exact restore")
-	}
-	requireOK(t, d.migrate(t.Context(), up))
-	if read() != after {
-		t.Fatal("the second upgrade differs")
-	}
+	t.Run("reversible", func(t *testing.T) {
+		requireOK(t, d.migrate(t.Context(), down))
+		if read() != before {
+			t.Fatal("the downgrade is not an exact restore")
+		}
+		requireOK(t, d.migrate(t.Context(), up))
+		if read() != after {
+			t.Fatal("the second upgrade differs")
+		}
+	})
 	// From here every row that names no time claims to be old.
 	d.clocks(t, func(table, column string) {
 		_, err := d.a.Exec(t.Context(), "ALTER TABLE "+table+" ALTER "+column+" SET DEFAULT '2001-01-01'")
@@ -460,9 +462,13 @@ func TestWalletAuthTables(t *testing.T) {
 		{"mail claimed without a lease", "23514 wallet_mail_lease", "UPDATE wallet_mail_outbox SET status='FAILED' WHERE mail_id='m1'"},
 		{"mail sent again", "LP013 cannot move", "UPDATE wallet_mail_outbox SET status='PENDING' WHERE mail_id='m3'"},
 	})
-	d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-12:]...)
-	d.keeps(t, "00038_wallet_auth", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-		"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+	t.Run("malformed", func(t *testing.T) {
+		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-12:]...)
+	})
+	t.Run("downgrade", func(t *testing.T) {
+		d.keeps(t, "00038_wallet_auth", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
+			"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+	})
 
 	// The permitted path still works after all those refusals.
 	d.run(t,

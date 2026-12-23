@@ -32,6 +32,8 @@ fi
 for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect TestG0LateOutcomes \
     TestWalletDeposit TestWalletBooksStaySeparate TestWalletPostingGuards TestWalletMovementRefused TestWalletRegistry TestWalletPolicyRefused TestWalletMigration \
     TestWalletResumeFence TestWalletClientOpening TestWalletRouteFilters TestWalletPairTemplate TestWalletCashAccounts TestWalletHedgeAccounts TestWalletRegistryBinding \
+    TestWalletAuthTables TestWalletEmailCase TestWalletAuthRaces TestWalletKYCTables TestWalletKYCRaces TestWalletChannelTables TestWalletChannelRaces \
+    TestWalletCashflowTables TestWalletCashflowRaces TestWalletJournalLocks \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
     TestVenueWindowBurst TestVenueWindowDrain \

@@ -193,8 +193,10 @@ func TestWalletCashflowTables(t *testing.T) {
 	expect(t, d.b, "(SELECT released_at>=reserved_at FROM withdraw_quota_reservations WHERE withdrawal_id='x3') AND (SELECT array_agg(halted ORDER BY version)=ARRAY[true,false] FROM wallet_control_events)")
 	expect(t, d.b, "(SELECT bool_and(status_at>created_at) FROM wallet_hold_actions WHERE status='COMPLETED') AND (SELECT status_at>created_at FROM wallet_deposits WHERE deposit_id='d1')")
 	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota)))
-	d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.changed_by wallet_control_events.reason cost_asset wallet_payouts.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
-	d.keeps(t, "00041_wallet_cashflows", tables...)
+	t.Run("malformed", func(t *testing.T) {
+		d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.changed_by wallet_control_events.reason cost_asset wallet_payouts.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
+	})
+	t.Run("downgrade", func(t *testing.T) { d.keeps(t, "00041_wallet_cashflows", tables...) })
 }
 
 func slicesOf(lists ...[]refusal) (all []refusal) {
