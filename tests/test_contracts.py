@@ -124,6 +124,10 @@ class Router(unittest.TestCase):
         self.assertIn('DropMethod + " " + DropPath: 256,', source)
         self.assertIn('var UploadRoutes = []string{\nChangePasswordMethod + " " + ChangePasswordPath,\n}', source)
         self.assertNotIn("BodyLimits", contracts.route_source("routes", routes, routes))
+        # The site reads the same rows. Provider callbacks never reach it.
+        table = contracts.limit_table({**routes, "Hook": ("POST", "/webhooks/v1/kyc")}, wallet)
+        self.assertEqual(json.loads(table.removeprefix("export const bodyLimits = ").removesuffix(" as const;\n")),
+                         {"PUT /wallet/v1/password": 5, "DELETE /wallet/v1/item/:id": 256})
 
     def test_upload_limit_never_reaches_delete(self):
         source = (ROOT / "backend/internal/gen/walletroutes/wallet.go").read_text()
@@ -132,6 +136,12 @@ class Router(unittest.TestCase):
                          {"SaveKycDraft": "262144", "UploadAttachment": "5242880",
                           "UploadRecoveryAttachment": "5242880"})
         self.assertEqual(rows["DeleteAttachment"], "65536")
+        paths = {name: f"{verb} {path}" for name, verb, path in re.findall(
+            r'(\w+)Method += "(\w+)"\n\t\w+Path += "([^"]+)"', source)}
+        site = (ROOT / "web/packages/contracts/gen/wallet_spec.ts").read_text(encoding="utf-8")
+        table = json.loads(site.split("export const bodyLimits = ", 1)[1].split(" as const;", 1)[0])
+        self.assertEqual(table, {paths[name]: int(size) for name, size in rows.items()
+                                 if " /wallet/v1/" in paths[name]})
 
     def test_mismatch_and_double_registration(self):
         routes = contracts.router_routes(self.SOURCE)

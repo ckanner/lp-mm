@@ -163,6 +163,10 @@ def router_routes(src):
     return methods
 
 
+def body_limit(name, requests, marks, limits):
+    return int(limits["upload"] if name in marks["upload"] else limits.get(requests[name], limits["default"]))
+
+
 def route_source(package, router, declared, wallet=None):
     """wallet carries (requests, marks, limits) for the public face only."""
     if router != declared:
@@ -178,9 +182,7 @@ def route_source(package, router, declared, wallet=None):
         lines.extend(["", "// BodyLimits bounds every request body, keyed by method and path.",
                       "var BodyLimits = map[string]int{"])
         for name in sorted(router):
-            size = (limits["upload"] if name in marks["upload"]
-                    else limits.get(requests[name], limits["default"]))
-            lines.append(f"{key(name)}: {int(size)},")
+            lines.append(f"{key(name)}: {body_limit(name, requests, marks, limits)},")
         lines.append("}")
         for symbol, mark, note in (
                 ("UploadRoutes", "upload", "read a raw file body"),
@@ -190,6 +192,14 @@ def route_source(package, router, declared, wallet=None):
             lines.extend(key(name) + "," for name in sorted(marks[mark]))
             lines.append("}")
     return "\n".join(lines) + "\n"
+
+
+def limit_table(routes, wallet):
+    """The same byte limits for the site, which is packaged without the Go module."""
+    requests, marks, limits = wallet
+    table = {f"{verb} {path}": body_limit(name, requests, marks, limits)
+             for name, (verb, path) in sorted(routes.items()) if path.startswith("/wallet/v1/")}
+    return f"export const bodyLimits = {json.dumps(table, indent=2)} as const;\n"
 
 
 def gofmt(source):
@@ -256,6 +266,7 @@ def generate(work):
         if wallet:
             path, package = "internal/gen/walletroutes/wallet.go", "walletroutes"
             source = route_source(package, router, declared, (requests, marks, limits))
+            table = limit_table(router, (requests, marks, limits))
         else:
             path, package = "internal/gen/routes/platform.go", "routes"
             source = route_source(package, router, declared)
@@ -266,7 +277,7 @@ def generate(work):
         descriptors[IDL / descriptor] = (work / descriptor).read_bytes()
     spec_go, spec_ts = spec_sources(IDL)
     go_files["internal/gen/walletspec/spec.go"] = gofmt(spec_go)
-    ts_files["gen/wallet_spec.ts"] = spec_ts.encode()
+    ts_files["gen/wallet_spec.ts"] = (spec_ts + table).encode()
     manifest = "".join(f"{sha256(data).hexdigest()}  {path}\n" for path, data in sorted(go_files.items()))
     hashes = {path: sha256(data).hexdigest() for path, data in sorted(ts_files.items())}
     return {
