@@ -121,6 +121,7 @@ flowchart TB
    - 禁止通过机构资金登记/冲正入口操作钱包资金，也不允许隐式跨业务抵扣。
 3. **托管负债子账非透支守卫（`CHECK` + 统一预锁）**：
    - 对 `category = 'CLIENT' AND subaccount IN ('wallet_available', 'wallet_withdraw_frozen', 'wallet_compliance_hold')` 直接施加数据库级表约束 `CHECK (balance <= 0)`（会计上贷方余额不可转正），保留原有 `LP002` / `LP003` / `LP004` / `LP005` / `LP007` 语义并区分「余额透支（新错误码 `LP011`）」与「直接改余额（`LP003`）」；
+   - 钱包与机构混记、非 `WALLET_` 事件触达钱包账户、交易策略引用钱包账户均报新错误码 `LP012`。冲正按原凭证的事件判断。编号登记见 [OC02 交付记录](../delivery/OC02.md#错误码)；
    - 同一事务内多张凭证按确定账户主键升序预锁 `ledger_accounts FOR UPDATE`，消除延迟凭证提交时的跨账户锁死锁；非空账本拒绝 `Down` 破坏性回退（`LP007`）。
 
 | category | business_scope | owner_key | subaccount | 正常方向 | 约束与用途 |
