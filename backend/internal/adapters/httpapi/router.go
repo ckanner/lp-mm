@@ -10,6 +10,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/middlewares/server/recovery"
 	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/common/config"
 	"github.com/cloudwego/hertz/pkg/network/standard"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 )
@@ -26,19 +27,32 @@ func Operations(ln net.Listener) *server.Hertz {
 	return h
 }
 
-func newServer(ln net.Listener, bodyLimit int) *server.Hertz {
+func newServer(ln net.Listener, bodyLimit int, extra ...config.Option) *server.Hertz {
 	// The startup barrier wraps the listener. Hertz's standard transport
 	// supports wrapped listeners without requiring a raw file descriptor.
-	h := server.New(
+	h := server.New(append([]config.Option{
 		server.WithListener(ln), server.WithTransport(standard.NewTransporter),
-		server.WithMaxRequestBodySize(bodyLimit), server.WithMaxHeaderBytes(16<<10),
-		server.WithReadTimeout(5*time.Second), server.WithWriteTimeout(5*time.Second),
-		server.WithIdleTimeout(5*time.Second), server.WithExitWaitTime(12*time.Second),
+		server.WithMaxRequestBodySize(bodyLimit), server.WithMaxHeaderBytes(16 << 10),
+		server.WithReadTimeout(5 * time.Second), server.WithWriteTimeout(5 * time.Second),
+		server.WithIdleTimeout(5 * time.Second), server.WithExitWaitTime(12 * time.Second),
 		server.WithRedirectTrailingSlash(false), server.WithHandleMethodNotAllowed(true),
 		server.WithDisablePreParseMultipartForm(true), server.WithDisablePrintRoute(true),
-	)
-	h.Use(recovery.Recovery(recovery.WithRecoveryHandler(recoverRequest)))
+	}, extra...)...)
+	// The recovery below replaces the answer, so this must run after it.
+	h.Use(abandonBody, recovery.Recovery(recovery.WithRecoveryHandler(recoverRequest)))
 	return h
+}
+
+// abandonBody answers without a body that nobody read. Hertz would otherwise
+// receive all of it to reuse the connection. The dropped stream leaves its
+// bytes on the wire, where they must never be taken for another request. Only
+// a server with streamed bodies has one to drop.
+func abandonBody(ctx context.Context, c *app.RequestContext) {
+	c.Next(ctx)
+	if c.Request.IsBodyStream() {
+		c.Request.ResetBody()
+		c.SetConnectionClose()
+	}
 }
 
 // Liveness only. A healthy listener does not authorize trading or indicate

@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"io"
 	"maps"
 	"net"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -15,12 +17,25 @@ import (
 	routes "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
 )
 
-const walletPrefix = "/wallet/v1/"
+const (
+	walletPrefix = "/wallet/v1/"
+	// Hertz sets no deadline before the second request of a connection. This
+	// one covers the handshake, the headers and a JSON body together.
+	walletRead = 5 * time.Second
+	// An admitted attachment starts its own deadline. The site in front stops
+	// waiting for an answer after 10 seconds, so more could never be used.
+	uploadRead = 10 * time.Second
+)
 
-// CustomerWallet is the listener of the customer wallet. Hertz reads at most
-// the largest declared body. Every route then applies its own lower limit.
+// CustomerWallet is the listener of the customer wallet. Hertz hands over a
+// request after at most 8 KiB of its body, so that the route, the Host and the
+// Origin are judged before the rest is read. Each route applies its own limit.
 func CustomerWallet(ln net.Listener) *server.Hertz {
-	h := newServer(ln, slices.Max(slices.Collect(maps.Values(routes.BodyLimits))))
+	h := newServer(ln, slices.Max(slices.Collect(maps.Values(routes.BodyLimits))),
+		server.WithStreamBody(true), server.WithOnAccept(func(conn net.Conn) context.Context {
+			_ = conn.SetReadDeadline(time.Now().Add(walletRead))
+			return context.Background()
+		}))
 	h.GET("/wallet/healthz", health)
 	return h
 }
@@ -62,10 +77,18 @@ func (w Wallet) pending(route string) app.HandlerFunc {
 	limit, upload := routes.BodyLimits[route], slices.Contains(routes.UploadRoutes, route)
 	return func(_ context.Context, c *app.RequestContext) {
 		r, err := w.admit(c)
-		size := len(c.Request.Body())
-		switch {
-		case err != nil:
+		if err != nil {
 			w.refuse(c, r, "FORBIDDEN")
+			return
+		}
+		size := c.Request.Header.ContentLength()
+		if size <= limit {
+			if size, err = receive(c, limit, upload); err != nil {
+				c.AbortWithStatus(consts.StatusRequestTimeout)
+				return
+			}
+		}
+		switch {
 		case size > limit && upload:
 			w.refuse(c, r, "ATTACHMENT_TOO_LARGE")
 		case size > limit:
@@ -77,6 +100,20 @@ func (w Wallet) pending(route string) app.HandlerFunc {
 			w.refuse(c, r, "UNAVAILABLE")
 		}
 	}
+}
+
+// receive reads the body of an admitted request and at most one byte beyond
+// the limit, since a chunked body does not announce its length. A body within
+// the limit replaces the stream, which keeps the connection usable.
+func receive(c *app.RequestContext, limit int, upload bool) (int, error) {
+	if conn := c.GetConn(); upload && conn != nil {
+		_ = conn.SetReadTimeout(uploadRead)
+	}
+	body, err := io.ReadAll(io.LimitReader(c.RequestBodyStream(), int64(limit)+1))
+	if err == nil && len(body) <= limit {
+		c.Request.SetBodyRaw(body)
+	}
+	return len(body), err
 }
 
 func (w Wallet) refuse(c *app.RequestContext, r id.Request, code string) {

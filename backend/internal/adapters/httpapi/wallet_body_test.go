@@ -1,0 +1,189 @@
+package httpapi
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/protocol"
+
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	wallet "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
+)
+
+// pipes accepts in-memory connections, whose deadlines follow the fake clock.
+type pipes struct {
+	inertListener
+	conns chan net.Conn
+	done  chan struct{}
+}
+
+func (p pipes) Accept() (net.Conn, error) {
+	select {
+	case c := <-p.conns:
+		return c, nil
+	case <-p.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (p pipes) Close() error { close(p.done); return nil }
+
+type caller struct{ net.Conn }
+
+func (caller) RemoteAddr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40000} }
+
+// walletServer runs the real transport of the wallet listener.
+func walletServer(t *testing.T, use func(t *testing.T, dial func() net.Conn)) {
+	t.Helper()
+	// Hertz starts its shared date clock with the first answer it encodes. It
+	// never ends, so it must not belong to a single test.
+	new(protocol.ResponseHeader).Header()
+	synctest.Test(t, func(t *testing.T) {
+		ln := pipes{conns: make(chan net.Conn), done: make(chan struct{})}
+		h := CustomerWallet(ln)
+		if err := walletFor(browserFor(id.Wallet)).Bind(h); err != nil {
+			t.Fatal(err)
+		}
+		h.POST("/wallet/failure", func(context.Context, *app.RequestContext) { panic("private") })
+		stopped := make(chan error, 1)
+		go func() { stopped <- h.Run() }()
+		defer func() {
+			if err := h.Shutdown(context.Background()); err != nil {
+				t.Error(err)
+			}
+			if err := <-stopped; err != nil {
+				t.Error(err)
+			}
+		}()
+		use(t, func() net.Conn {
+			near, far := net.Pipe()
+			ln.conns <- caller{far}
+			return near
+		})
+	})
+}
+
+func head(method, path, host string, headers ...string) string {
+	return method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nOrigin: https://wallet.localhost:4166\r\n" + strings.Join(headers, "\r\n") + "\r\n\r\n"
+}
+
+func TestWalletBodyAdmission(t *testing.T) {
+	const own, upload = "wallet.localhost:4166", "/wallet/v1/recovery/attachments/item-1"
+	const attachment = 5 << 20
+	if wallet.BodyLimits["PUT /wallet/v1/recovery/attachments/:attachmentId"] != attachment || wallet.BodyLimits["POST /wallet/v1/session/login"] != 64<<10 {
+		t.Fatal("the counterexamples need the contract limits")
+	}
+	login := wallet.SignInPath
+	announced := func(n int) string { return "Content-Length: " + strconv.Itoa(n) }
+	filler := strings.Repeat("a", attachment)
+	chunked := "Transfer-Encoding: chunked"
+	for _, tc := range []struct {
+		name, request string
+		body          string
+		status        int
+		after         time.Duration
+		accepted      int
+	}{
+		// Refused on the headers. The rest of the body is never received.
+		{"foreign host", head("PUT", upload, "platform.localhost:4166", announced(attachment)), filler, 403, 0, 32 << 10},
+		{"unknown path", head("POST", "/wallet/v1/unknown", own, announced(attachment)), filler, 404, 0, 32 << 10},
+		{"wrong method", head("DELETE", login, own, announced(attachment)), filler, 405, 0, 32 << 10},
+		{"json route", head("POST", login, own, announced(attachment)), filler, 413, 0, 32 << 10},
+		{"attachment route", head("PUT", upload, own, announced(attachment+1)), filler, 413, 0, 32 << 10},
+		{"panic", head("POST", "/wallet/failure", own, announced(attachment)), filler, 500, 0, 32 << 10},
+		// A chunked body has no announced length. Stop just past the limit.
+		{"chunked json", head("POST", login, own, chunked), "500000\r\n" + filler, 413, 0, 96 << 10},
+		// Read completely, so the connection waits for another request.
+		{"attachment", head("PUT", upload, own, announced(attachment)), filler, 503, 5 * time.Second, attachment + 1024},
+		// Stalled before and after the request reaches its route.
+		{"nothing", "", "", 0, walletRead, 0},
+		{"headers", head("POST", login, own, announced(100))[:40], "", 0, walletRead, 40},
+		{"no body", head("POST", login, own, announced(100)), "", 408, walletRead, 1024},
+		{"half json", head("POST", login, own, announced(20000)), filler[:9000], 408, walletRead, 16 << 10},
+		{"half attachment", head("PUT", upload, own, announced(attachment)), filler[:9000], 408, uploadRead, 16 << 10},
+		{"half foreign", head("PUT", upload, "platform.localhost:4166", announced(attachment)), filler[:9000], 403, 0, 16 << 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			walletServer(t, func(t *testing.T, dial func() net.Conn) {
+				conn, start := dial(), time.Now()
+				defer func() { _ = conn.Close() }()
+				sent := make(chan int64, 1)
+				go func() {
+					n, _ := io.Copy(conn, io.MultiReader(strings.NewReader(tc.request), strings.NewReader(tc.body)))
+					sent <- n
+				}()
+				// The connection always ends, with at most a single answer.
+				answer, err := io.ReadAll(conn)
+				elapsed := time.Since(start)
+				if err != nil || elapsed != tc.after || strings.Count(string(answer), "HTTP/1.1 ") > 1 {
+					t.Fatalf("%v after %s: %q", err, elapsed, answer)
+				}
+				if n := <-sent; n > int64(tc.accepted) {
+					t.Errorf("received %d bytes", n)
+				}
+				if tc.status == 0 {
+					return
+				}
+				res, err := http.ReadResponse(bufio.NewReader(strings.NewReader(string(answer))), nil)
+				if err != nil || res.StatusCode != tc.status || strings.Contains(string(answer), "private") {
+					t.Fatalf("%v %q", err, answer)
+				}
+				_ = res.Body.Close()
+			})
+		})
+	}
+}
+
+// The listener allows its largest route and nothing beyond. The institution
+// sites keep their own totals and never hand over a partial body.
+func TestWalletTotalLimit(t *testing.T) {
+	for _, tc := range []struct {
+		h        *server.Hertz
+		limit    int
+		streamed bool
+	}{
+		{CustomerWallet(inertListener{}), 5 << 20, true},
+		{Platform(inertListener{}), 64 << 10, false},
+		{Operations(inertListener{}), 256 << 10, false},
+	} {
+		if o := tc.h.GetOptions(); o.MaxRequestBodySize != tc.limit || o.StreamRequestBody != tc.streamed || (o.OnAccept != nil) != tc.streamed {
+			t.Error(o.MaxRequestBodySize, o.StreamRequestBody, tc.limit)
+		}
+	}
+}
+
+// A body that was read completely must not cost a new connection, and none of
+// its bytes may be taken for another request.
+func TestWalletConnectionReuse(t *testing.T) {
+	walletServer(t, func(t *testing.T, dial func() net.Conn) {
+		conn := dial()
+		defer func() { _ = conn.Close() }()
+		in := bufio.NewReader(conn)
+		body := strings.Repeat("GET /wallet/healthz HTTP/1.1\r\n\r\n", 600)
+		for _, status := range []int{503, 503, 200} {
+			request := head("POST", wallet.SignInPath, "wallet.localhost:4166", "Content-Length: "+strconv.Itoa(len(body))) + body
+			if status == 200 {
+				request = head("GET", "/wallet/healthz", "wallet.localhost:4166")
+			}
+			go func() { _, _ = io.WriteString(conn, request) }()
+			res, err := http.ReadResponse(in, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, res.Body)
+			if res.StatusCode != status || res.Close {
+				t.Fatal(res.StatusCode, res.Close)
+			}
+		}
+	})
+}
