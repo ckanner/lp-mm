@@ -150,7 +150,18 @@ for (const width of [390, 1280]) {
             source: "LEDGER",
             positions: [],
             aggregate: { asset: "USD", exposure: "0", limit: null },
-            balances: [{ asset: "USD", net, bank: net, venue: null, broker: null, margin: null }],
+            balances: [
+              {
+                asset: "USD",
+                net,
+                bank: net,
+                venue: null,
+                broker: null,
+                margin: null,
+                custody: null,
+                client: null,
+              },
+            ],
             alerts: code
               ? [
                   {

@@ -27,6 +27,8 @@ export type Balance = Readonly<{
   venue: string | null;
   broker: string | null;
   margin: string | null;
+  custody: string | null;
+  client: string | null;
 }>;
 export type RiskSnapshot = Readonly<{
   revision: string;
@@ -42,6 +44,8 @@ const balanceColumns = [
   ["bank", "银行"],
   ["venue", "交易所"],
   ["broker", "经纪商"],
+  ["custody", "托管资产"],
+  ["client", "客户往来"],
   ["margin", "保证金"],
 ] as const;
 const reason = {
@@ -100,7 +104,7 @@ export function Exposure({
       <section className="balance-table">
         <h2>币种头寸</h2>
         <p>
-          已记账净头寸按账面正负数汇总，包含客户应收应付和保证金，不等于可用余额。未接入或无法核对的余额显示为未知。
+          已记账净头寸按账面正负数汇总，包含客户应收应付和保证金。银行、交易所、经纪商、托管资产与客户往来之和减去保证金即为净头寸，不等于可用余额。未接入或无法核对的余额显示为未知。
         </p>
         {snapshot.balances.length === 0 && <p>暂无已接入的账本科目，净头寸未知。</p>}
         <table>

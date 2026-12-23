@@ -11,6 +11,7 @@ SELECT coalesce((SELECT new_value FROM registry_events
 SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
  (NOT EXISTS(SELECT FROM ledger_accounts c
  WHERE c.entity_id=sqlc.arg(entity) AND c.category='CLIENT' AND c.owner_key=sqlc.arg(party)
+ AND coalesce(to_jsonb(c)->>'business_scope','OTC')='OTC'
  AND (NOT c.registry_active OR NOT (
       (c.subaccount='SETTLEMENT' AND c.account_key=sqlc.arg(settlement)) OR
       (c.subaccount='UNALLOCATED' AND c.account_key=sqlc.arg(unallocated))
@@ -22,6 +23,7 @@ SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
    SELECT d.asset FROM unnest(sqlc.arg(deposits)::text[]) AS d(asset)
    LEFT JOIN ledger_accounts a ON a.entity_id=sqlc.arg(entity)
      AND a.category='MARGIN' AND a.owner_key=sqlc.arg(party) AND a.currency=d.asset
+     AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
    GROUP BY d.asset
    HAVING count(a.id)<>1 OR NOT bool_and(a.registry_active AND a.subaccount='DEPOSIT')
  ))::boolean AS compatible;

@@ -104,7 +104,9 @@ test("控制指令与执行端集合一一对应，停发回执不可缺毫秒�
 });
 test("持仓保留有符号金额，余额缺项即未知，外单待核实时不可再次发送", () => {
   const snapshot = decodeRisk(json(snap));
-  expect(snapshot.balances).toEqual([{ ...snap.balances[0], broker: null }]);
+  expect(snapshot.balances).toEqual([
+    { ...snap.balances[0], broker: null, custody: null, client: null },
+  ]);
   expect(snapshot.positions).toEqual(snap.positions);
   const { externalOrderId: _x, ...pending } = position;
   const base = { ...pending, since: snap.asOf, pending: "0" };
@@ -239,12 +241,32 @@ test("交易员按币种净头寸保留符号和精度，缺省不推零，不�
     net: "-9007199254740993.123456789123456789",
     venue: "2",
     margin: "1",
+    custody: "100",
+    client: "-100",
   };
   const decode = (balances: unknown[]) => decodeRisk(json({ ...snap, balances })).balances;
   expect(decode([valid, { asset: "USD", net: "0" }, { asset: "EUR", venue: "3" }])).toEqual([
     { ...valid, bank: null, broker: null },
-    { asset: "USD", net: "0", bank: null, venue: null, broker: null, margin: null },
-    { asset: "EUR", net: null, bank: null, venue: "3", broker: null, margin: null },
+    {
+      asset: "USD",
+      net: "0",
+      bank: null,
+      venue: null,
+      broker: null,
+      margin: null,
+      custody: null,
+      client: null,
+    },
+    {
+      asset: "EUR",
+      net: null,
+      bank: null,
+      venue: "3",
+      broker: null,
+      margin: null,
+      custody: null,
+      client: null,
+    },
   ]);
   for (const net of [null, 0, "-0", "-0.00", "1e-2", "1.0000000000000000001", "9".repeat(39)]) {
     expect(() => decode([{ ...valid, net }])).toThrow();

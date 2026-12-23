@@ -154,6 +154,8 @@ export const localRisk: RiskGateway = async (signal) => {
         venue: "50000.00",
         broker: "1000.00",
         margin: "0.00",
+        custody: null,
+        client: null,
       },
       {
         asset: "HKD",
@@ -162,6 +164,8 @@ export const localRisk: RiskGateway = async (signal) => {
         venue: null,
         broker: "10000.00",
         margin: "2000.00",
+        custody: null,
+        client: null,
       },
     ],
   };

@@ -21,6 +21,7 @@ var (
 	ErrConflict      = errors.New("conflicting fact or reversal")
 	ErrCapacity      = errors.New("capacity unavailable")
 	ErrUnbalanced    = errors.New("incomplete or unbalanced journal")
+	ErrOverdraft     = errors.New("insufficient wallet balance")
 	ErrCommitUnknown = errors.New("unknown commit result: look up original business key")
 )
 
@@ -130,7 +131,10 @@ func classify(err error) error {
 			return errors.Join(ErrCapacity, err)
 		case "LP002":
 			return errors.Join(ErrUnbalanced, err)
-		case "LP005", "23505":
+		case "LP011":
+			return errors.Join(ErrOverdraft, err)
+		// LP012 is an institutional key on a wallet account or the reverse.
+		case "LP005", "LP012", "23505":
 			return errors.Join(ErrConflict, err)
 		case "23514", "23503", "23502":
 			return errors.Join(ErrInvalid, err)

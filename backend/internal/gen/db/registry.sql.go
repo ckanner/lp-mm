@@ -50,7 +50,8 @@ func (q *Queries) ChangeRegistryCode(ctx context.Context, arg ChangeRegistryCode
 
 const closeRegistryExternal = `-- name: CloseRegistryExternal :one
 WITH bound AS MATERIALIZED (
- SELECT a.id,a.balance,a.account_key,a.currency,a.registry_active
+ SELECT a.id,a.balance,a.account_key,a.currency,a.registry_active,
+  coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC' AS institutional
  FROM ledger_accounts a JOIN registry_bindings b
   ON (b.entity_id,b.account_key,b.currency)=(a.entity_id,a.account_key,a.currency)
  WHERE b.entity_id=$1 AND b.external_id=$2
@@ -59,7 +60,7 @@ WITH bound AS MATERIALIZED (
  UPDATE registry_externals e SET active=false,revision=revision+1,disabled_at=clock_timestamp()
  WHERE e.entity_id=$1 AND e.id=$2 AND e.active AND e.revision=$3
  AND EXISTS(SELECT FROM bound)
- AND NOT EXISTS(SELECT FROM bound WHERE balance<>0 OR NOT registry_active)
+ AND NOT EXISTS(SELECT FROM bound WHERE balance<>0 OR NOT registry_active OR NOT institutional)
  AND NOT EXISTS(SELECT FROM registry_busy_accounts p JOIN bound b ON b.account_key=p.account_key AND b.currency=p.currency WHERE p.entity_id=e.entity_id)
  RETURNING e.revision
 ), closed AS (
@@ -88,6 +89,7 @@ const closeRegistryLedger = `-- name: CloseRegistryLedger :one
 UPDATE ledger_accounts a SET registry_active=false,registry_revision=registry_revision+1,registry_updated_at=clock_timestamp()
  WHERE a.entity_id=$1 AND a.currency=$2
  AND a.category=$3 AND a.owner_key=$4 AND a.subaccount=$5
+ AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
  AND a.registry_active AND a.registry_revision=$6 AND a.balance=0
  -- The opening digest covers the whole customer. Even on replay it must
  -- still have one active settlement key and one active clearing key.
@@ -447,8 +449,9 @@ func (q *Queries) RegistryDependencies(ctx context.Context, arg RegistryDependen
 
 const registryLedger = `-- name: RegistryLedger :one
 SELECT account_key,registry_active,trim_scale(balance)::text AS balance,registry_revision,
- (extract(epoch FROM registry_updated_at)*1000000)::bigint AS changed_us FROM ledger_accounts
- WHERE entity_id=$1 AND category=$2 AND owner_key=$3 AND subaccount=$4 AND currency=$5 FOR UPDATE
+ (extract(epoch FROM registry_updated_at)*1000000)::bigint AS changed_us FROM ledger_accounts a
+ WHERE entity_id=$1 AND category=$2 AND owner_key=$3 AND subaccount=$4 AND currency=$5
+ AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC' FOR UPDATE
 `
 
 type RegistryLedgerParams struct {
@@ -484,6 +487,34 @@ func (q *Queries) RegistryLedger(ctx context.Context, arg RegistryLedgerParams) 
 		&i.ChangedUs,
 	)
 	return i, err
+}
+
+const reservedLedger = `-- name: ReservedLedger :one
+SELECT EXISTS(SELECT FROM ledger_accounts a
+ WHERE entity_id=$1 AND category=$2 AND owner_key=$3 AND subaccount=$4 AND currency=$5
+ AND NOT coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC')::boolean AS reserved
+`
+
+type ReservedLedgerParams struct {
+	EntityID   string
+	Category   string
+	OwnerKey   string
+	Subaccount string
+	Currency   string
+}
+
+// Tell a wallet account apart from a missing or already changed one.
+func (q *Queries) ReservedLedger(ctx context.Context, arg ReservedLedgerParams) (bool, error) {
+	row := q.db.QueryRow(ctx, reservedLedger,
+		arg.EntityID,
+		arg.Category,
+		arg.OwnerKey,
+		arg.Subaccount,
+		arg.Currency,
+	)
+	var reserved bool
+	err := row.Scan(&reserved)
+	return reserved, err
 }
 
 const saveRegistryEvent = `-- name: SaveRegistryEvent :exec

@@ -107,6 +107,8 @@ func TestWithinFacts(t *testing.T) {
 		{"rejected commit", nil, nil, pgx.ErrTxCommitRollback, nil, pgx.ErrTxCommitRollback, [3]int{1, 1, 1}},
 		{"unbalanced", nil, nil, &pgconn.PgError{Code: "LP002"}, nil, ErrUnbalanced, [3]int{1, 1, 1}},
 		{"invalid reversal", nil, nil, &pgconn.PgError{Code: "LP005"}, nil, ErrConflict, [3]int{1, 1, 1}},
+		{"wallet overdraft", nil, nil, &pgconn.PgError{Code: "LP011"}, nil, ErrOverdraft, [3]int{1, 1, 1}},
+		{"mixed books", nil, nil, &pgconn.PgError{Code: "LP012"}, nil, ErrConflict, [3]int{1, 1, 1}},
 	}
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {

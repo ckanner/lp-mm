@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
@@ -10,14 +12,38 @@ import (
 
 // Account is an accounting dimension, not a bank or exchange credential.
 // Ownership is fixed at creation. Opening balances require a journal.
+// An empty Scope is the institutional book, as on every earlier schema.
 type Account struct {
-	Entity, Key, Category, Owner, Subaccount, Currency string
+	Entity, Key, Category, Owner, Subaccount, Currency, Scope string
+}
+
+const (
+	scopeOTC = "OTC"
+	// ScopeWallet marks the custody wallet book. It shares the journal
+	// machinery with the institutional book and never a single posting.
+	ScopeWallet = "WALLET"
+)
+
+func (a Account) scoped() bool {
+	reserved := strings.HasPrefix(a.Subaccount, "wallet_")
+	switch a.Scope {
+	case "", scopeOTC:
+		return a.Category != "CUSTODY" && !reserved
+	case ScopeWallet:
+		switch a.Category {
+		case "CLIENT":
+			return a.Subaccount == "wallet_available" || a.Subaccount == "wallet_withdraw_frozen" || a.Subaccount == "wallet_compliance_hold"
+		case "BANK", "CUSTODY", "TRADING", "FEE", "EQUITY":
+			return true
+		}
+	}
+	return false
 }
 
 func (a Account) valid() bool {
 	switch a.Category {
-	case "VENUE", "CLIENT", "TRADING", "FEE", "EQUITY", "BANK", "BROKER", "MARGIN":
-		return identifier.MatchString(a.Entity) && identifier.MatchString(a.Key) &&
+	case "VENUE", "CLIENT", "TRADING", "FEE", "EQUITY", "BANK", "BROKER", "MARGIN", "CUSTODY":
+		return a.scoped() && identifier.MatchString(a.Entity) && identifier.MatchString(a.Key) &&
 			identifier.MatchString(a.Owner) && identifier.MatchString(a.Subaccount) &&
 			currency.MatchString(a.Currency)
 	}
@@ -32,9 +58,18 @@ func (f *Facts) OpenAccount(ctx context.Context, a Account) (Result, error) {
 		args := db.OpenLedgerAccountParams{
 			EntityID: a.Entity, AccountKey: a.Key, Category: a.Category, OwnerKey: a.Owner, Subaccount: a.Subaccount, Currency: a.Currency,
 		}
-		id, err := f.q.OpenLedgerAccount(ctx, args)
+		var id int64
+		var err error
+		scope := cmp.Or(a.Scope, scopeOTC)
+		if scope == ScopeWallet {
+			id, err = f.q.OpenWalletAccount(ctx, db.OpenWalletAccountParams(args))
+		} else {
+			id, err = f.q.OpenLedgerAccount(ctx, args)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
-			return replay(f.q.FindLedgerAccount(ctx, db.FindLedgerAccountParams(args)))
+			return replay(f.q.FindLedgerAccount(ctx, db.FindLedgerAccountParams{
+				EntityID: a.Entity, AccountKey: a.Key, Category: a.Category, OwnerKey: a.Owner, Subaccount: a.Subaccount, Currency: a.Currency, Scope: scope,
+			}))
 		}
 		return Result{ID: id}, err
 	})
@@ -66,7 +101,7 @@ func (s *Store) TrialBalance(ctx context.Context, entity string) (Trial, error) 
 		}
 		trial.Balanced = len(rows) > 0
 		for _, r := range rows {
-			a := Account{Entity: r.EntityID, Key: r.AccountKey, Category: r.Category, Owner: r.OwnerKey, Subaccount: r.Subaccount, Currency: r.Currency}
+			a := Account{Entity: r.EntityID, Key: r.AccountKey, Category: r.Category, Owner: r.OwnerKey, Subaccount: r.Subaccount, Currency: r.Currency, Scope: r.Scope}
 			if r.EntityID != entity || !a.valid() {
 				return ErrInvalid
 			}

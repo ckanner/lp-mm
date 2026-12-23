@@ -16,6 +16,7 @@ export const categories = {
   BANK: "银行",
   BROKER: "经纪商",
   MARGIN: "预存",
+  CUSTODY: "托管",
   TRADING: "交易",
   FEE: "手续费",
   EQUITY: "权益",

@@ -22,7 +22,17 @@ import {
 } from "./opsFields";
 import { subject } from "./registry";
 
-const category = choice("BANK", "VENUE", "TRADING", "FEE", "EQUITY", "CLIENT", "BROKER", "MARGIN");
+const category = choice(
+  "BANK",
+  "VENUE",
+  "TRADING",
+  "FEE",
+  "EQUITY",
+  "CLIENT",
+  "BROKER",
+  "MARGIN",
+  "CUSTODY",
+);
 const base = { entity: id, asOf: timestamp, zone: text, nextCursor: text };
 export const journalCode = /^J-(?:CASH-)?[1-9]\d{0,18}$/;
 export const eventCode = /^[A-Z][A-Z0-9_]{0,63}$/;

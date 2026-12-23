@@ -92,7 +92,7 @@ type Export struct {
 
 func ValidCategory(v string) bool {
 	switch v {
-	case "VENUE", "CLIENT", "TRADING", "FEE", "EQUITY", "BANK", "BROKER", "MARGIN":
+	case "VENUE", "CLIENT", "TRADING", "FEE", "EQUITY", "BANK", "BROKER", "MARGIN", "CUSTODY":
 		return true
 	}
 	return false
