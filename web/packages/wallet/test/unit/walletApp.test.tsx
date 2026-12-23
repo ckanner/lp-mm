@@ -180,6 +180,39 @@ test("重新核对期间遮住正文", async () => {
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+test("后台页面的整个文档没有邮箱、编号和状态，语言保持账户设置", async () => {
+  let hidden = false;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const look = (next: boolean) =>
+    act(async () => {
+      hidden = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  const replies: ((session: Session) => void)[] = [];
+  const read = () => new Promise<Session>((resolve) => replies.push(resolve));
+  const text = () => `${document.title} ${document.documentElement.outerHTML}`;
+  const personal = [account.email, account.uid, translate("en-US", "kycStatus.ACTIVE")];
+  window.history.replaceState(null, "", "/app#/account");
+  open(null, { read });
+  // The first answer meets a page that is already in the background.
+  await look(true);
+  await act(async () => replies[0]?.(account));
+  for (const value of personal) expect(text()).not.toContain(value);
+  await look(false);
+  await act(async () => replies[1]?.(account));
+  await title("Account");
+  for (const value of personal) expect(text()).toContain(value);
+  await look(true);
+  for (const value of personal) expect(text()).not.toContain(value);
+  expect(document.documentElement.lang).toBe("en-US");
+  // Back for a moment, and away again before the server answers.
+  await look(false);
+  await look(true);
+  await act(async () => replies[2]?.(account));
+  for (const value of personal) expect(text()).not.toContain(value);
+  expect(screen.getByRole("status")).toHaveTextContent(translate("en-US", "shell.checking"));
+});
+
 test("中英切换立即生效并记住，优先级为本机选择、账户语言、浏览器", async () => {
   open(account);
   await title("Assets");

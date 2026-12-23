@@ -83,7 +83,6 @@ function Shell({
     if (view !== "checking" || shown.current) shown.current = view;
   }, [view]);
 
-  const stale = state.kind === "ready" && state.stale;
   return (
     <>
       <button type="button" className="wallet-skip" onClick={() => main.current?.focus()}>
@@ -106,8 +105,8 @@ function Shell({
       {settled && <Navigation open={allowed(session)} current={view} />}
       <main ref={main} tabIndex={-1} className="shell wallet-main">
         {sample && <p className="notice">{t("shell.sample")}</p>}
-        {(stale || state.kind === "checking") && <p role="status">{t("shell.checking")}</p>}
-        <section className="panel" hidden={stale || state.kind === "checking"}>
+        {state.kind === "checking" && <p role="status">{t("shell.checking")}</p>}
+        <section className="panel" hidden={state.kind === "checking"}>
           <h1 ref={heading} tabIndex={-1}>
             {title}
           </h1>
@@ -132,8 +131,14 @@ function Shell({
 export function WalletApp({ gateway, sample = false }: { gateway: Gateway; sample?: boolean }) {
   const [store] = useState(() => createSession(gateway));
   const state = useSyncExternalStore(store.subscribe, store.read);
+  const account =
+    state.kind === "ready"
+      ? state.session.locale
+      : state.kind === "checking"
+        ? state.locale
+        : undefined;
   return (
-    <TextProvider {...(state.kind === "ready" ? { account: state.session.locale } : {})}>
+    <TextProvider {...(account ? { account } : {})}>
       <Shell store={store} state={state} sample={sample} />
     </TextProvider>
   );

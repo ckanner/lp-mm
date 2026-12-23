@@ -149,6 +149,66 @@ const problem = (status: number, code: string) => ({
   json: { code, requestId: "R1", fields: [] },
 });
 
+test("正式钱包入口 · 后台页面不含邮箱，核对途中切走也不露出，回到前台确认后恢复", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { get: () => hidden });
+    Object.defineProperty(document, "visibilityState", {
+      get: () => (hidden ? "hidden" : "visible"),
+    });
+    window.addEventListener("test:look", (event) => {
+      hidden = (event as CustomEvent<boolean>).detail;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  });
+  const look = (hidden: boolean) =>
+    page.evaluate(
+      (detail) => window.dispatchEvent(new CustomEvent("test:look", { detail })),
+      hidden,
+    );
+  // Hold every session answer until the page is in the state under test.
+  const waiting: (() => Promise<void>)[] = [];
+  await page.route("**/wallet/v1/session", (route) => {
+    const expiresAt = new Date(Date.now() + 600000).toISOString();
+    // The page may already have given up on this request.
+    waiting.push(() => route.fulfill({ json: { ...session, expiresAt } }).catch(() => {}));
+  });
+  const answer = async (count: number) => {
+    await expect.poll(() => waiting.length).toBe(count);
+    await waiting[count - 1]?.();
+  };
+  const bare = async () => {
+    // Give a late answer the time to be rendered before reading the document.
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+    const content = `${await page.title()} ${await page.content()}`;
+    for (const value of [session.email, session.uid, "已开通"])
+      expect(content).not.toContain(value);
+  };
+  await page.goto(`${live}/app#/account`);
+  await expect.poll(() => waiting.length).toBe(1);
+  await look(true);
+  await answer(1);
+  await bare();
+  await look(false);
+  await answer(2);
+  await title(page, "个人中心");
+  await expect(page.getByText(session.email)).toBeVisible();
+  expect(await page.content()).toContain("已开通");
+  await look(true);
+  await bare();
+  await look(false);
+  await expect.poll(() => waiting.length).toBe(3);
+  await look(true);
+  await answer(3);
+  await bare();
+  await look(false);
+  await answer(4);
+  await expect(page.getByText(session.email)).toBeVisible();
+  await expect(page).toHaveURL(`${live}/app#/account`);
+});
+
 test("正式钱包入口 · 断线重试、退出未确认与其他标签页清空，写请求只发一次", async ({
   context,
   page,

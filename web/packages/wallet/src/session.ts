@@ -19,11 +19,11 @@ export type Gateway = Readonly<{
 }>;
 
 export type SessionState = Readonly<
-  | { kind: "checking" }
+  // A covered page keeps only its language. Nothing personal is rendered.
+  | { kind: "checking"; locale?: string }
   | { kind: "guest"; ended: boolean }
   | { kind: "failed"; during: "check" | "signOut"; code: ProblemCode }
-  // A stale session stays mounted but hidden until the server confirms it.
-  | { kind: "ready"; session: Session; stale: boolean }
+  | { kind: "ready"; session: Session }
 >;
 
 export type SessionStore = Readonly<{
@@ -47,7 +47,9 @@ function openChannel(changed: () => void) {
 /** One session shared by every tab of this browser. */
 export function createSession(gateway: Gateway): SessionStore {
   let state: SessionState = { kind: "checking" };
-  let pending: AbortController | undefined;
+  let pending: Readonly<{ during: "check" | "signOut"; abort: () => void }> | undefined;
+  // The last confirmed session of a covered page, for the check that follows.
+  let held: Session | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let peers: BroadcastChannel | undefined;
   const listeners = new Set<() => void>();
@@ -55,6 +57,7 @@ export function createSession(gateway: Gateway): SessionStore {
   function publish(next: SessionState) {
     state = next;
     clearTimeout(timer);
+    if (next.kind !== "checking") held = undefined;
     if (next.kind === "ready") expire(next.session);
     for (const listener of listeners) listener();
   }
@@ -67,9 +70,9 @@ export function createSession(gateway: Gateway): SessionStore {
     during: "check" | "signOut",
     task: (signal: AbortSignal) => Promise<SessionState>,
   ) {
-    pending?.abort();
+    cancel();
     const controller = new AbortController();
-    pending = controller;
+    pending = { during, abort: () => controller.abort() };
     let next: SessionState;
     try {
       next = await task(controller.signal);
@@ -80,52 +83,65 @@ export function createSession(gateway: Gateway): SessionStore {
         code: error instanceof WalletFailure ? error.code : "UNAVAILABLE",
       };
     }
-    if (!controller.signal.aborted) publish(next);
+    if (controller.signal.aborted) return;
+    pending = undefined;
+    // Nobody looks at this page. Drop the answer and ask again on return.
+    if (during === "check" && document.hidden) return;
+    publish(next);
   }
-  const verify = (current?: Session) =>
-    run("check", async (signal) => {
+  function cancel() {
+    pending?.abort();
+    pending = undefined;
+  }
+  function cover() {
+    if (state.kind === "ready") held = state.session;
+    publish({ kind: "checking", ...(held ? { locale: held.locale } : {}) });
+  }
+  async function check() {
+    // A sign-out reports its own outcome. Never cut it short.
+    if (pending?.during === "signOut") return;
+    cover();
+    cancel();
+    if (document.hidden) return;
+    const current = held;
+    await run("check", async (signal) => {
       const session = await gateway.read(signal, current);
-      return session
-        ? { kind: "ready", session, stale: false }
-        : { kind: "guest", ended: current !== undefined };
+      return session ? { kind: "ready", session } : { kind: "guest", ended: current !== undefined };
     });
-  function check() {
-    const current = state.kind === "ready" ? state.session : undefined;
-    publish({ kind: "checking" });
-    return verify(current);
   }
   async function signOut() {
     if (state.kind !== "ready") return;
     const { session } = state;
     // Clear this view before the request leaves.
-    publish({ kind: "checking" });
+    cover();
     await run("signOut", async (signal) => {
       await gateway.signOut(signal, session);
       peers?.postMessage("changed");
       return { kind: "guest", ended: false };
     });
   }
-  function conceal() {
-    if (state.kind !== "ready") return;
-    const { session } = state;
-    publish({ kind: "ready", session, stale: true });
-    if (!document.hidden) verify(session);
+  // In the background: cover the page and stop asking. In the foreground:
+  // ask again before showing anything.
+  function look() {
+    if (state.kind === "ready" || (state.kind === "checking" && (document.hidden || !pending)))
+      check();
   }
   function restore(event: PageTransitionEvent) {
-    if (event.persisted) conceal();
+    if (event.persisted) look();
   }
   function start() {
     peers = openChannel(check);
-    document.addEventListener("visibilitychange", conceal);
+    document.addEventListener("visibilitychange", look);
     window.addEventListener("pageshow", restore);
     check();
   }
   function stop() {
-    pending?.abort();
+    cancel();
     clearTimeout(timer);
     peers?.close();
-    document.removeEventListener("visibilitychange", conceal);
+    document.removeEventListener("visibilitychange", look);
     window.removeEventListener("pageshow", restore);
+    held = undefined;
     state = { kind: "checking" };
   }
   return {

@@ -54,7 +54,7 @@ test("启动时核对一次，多个订阅共用同一会话，全部退订后�
   await settle();
   expect(gateway.read).toHaveBeenCalledOnce();
   expect(second).toHaveBeenCalledOnce();
-  expect(store.read()).toEqual({ kind: "ready", session: account, stale: false });
+  expect(store.read()).toEqual({ kind: "ready", session: account });
   stop();
   expect(store.read().kind).toBe("ready");
   stops.pop()?.();
@@ -100,7 +100,7 @@ test("退出先清空本页，成功后其他标签页立即清空并重新核�
   const { store: other } = open({ read });
   await settle();
   const leaving = store.signOut();
-  expect(store.read()).toEqual({ kind: "checking" });
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
   await store.signOut();
   expect(other.read().kind).toBe("ready");
   done();
@@ -127,13 +127,15 @@ test("切到后台即遮住，回到前台确认后才显示，未登录时不�
   const { store } = open({ read });
   await settle();
   look("hidden");
-  expect(store.read()).toMatchObject({ kind: "ready", stale: true });
+  // Only the language survives. Nothing personal is left to render.
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
   await settle();
   expect(read).toHaveBeenCalledOnce();
   look("visible");
-  expect(store.read()).toMatchObject({ kind: "ready", stale: true });
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
   await settle();
-  expect(store.read()).toMatchObject({ kind: "ready", stale: false });
+  expect(read.mock.calls[1]?.[1]).toBe(account);
+  expect(store.read()).toEqual({ kind: "ready", session: account });
   read.mockResolvedValueOnce(null);
   look("visible");
   await settle();
@@ -142,15 +144,113 @@ test("切到后台即遮住，回到前台确认后才显示，未登录时不�
   expect(read).toHaveBeenCalledTimes(3);
 });
 
+// Every read is answered by hand, so a reply can meet a page in any state.
+function replying() {
+  const calls: { signal: AbortSignal; current?: Session; reply: (s: Session | null) => void }[] =
+    [];
+  const read: Gateway["read"] = (signal, current) =>
+    new Promise((reply) => calls.push({ signal, reply, ...(current ? { current } : {}) }));
+  return { calls, read };
+}
+
+test("首次核对期间切到后台，中止请求，迟到的响应不显示", async () => {
+  const { calls, read } = replying();
+  const { store } = open({ read });
+  look("hidden");
+  expect(calls[0]?.signal.aborted).toBe(true);
+  calls[0]?.reply(account);
+  await settle();
+  expect(store.read()).toEqual({ kind: "checking" });
+  expect(calls).toHaveLength(1);
+  look("visible");
+  look("visible");
+  expect(calls).toHaveLength(2);
+  calls[1]?.reply(account);
+  await settle();
+  expect(store.read()).toEqual({ kind: "ready", session: account });
+});
+
+test("回到前台核对时又切走，中止请求，响应到达时仍在后台则不显示", async () => {
+  const { calls, read } = replying();
+  const { store } = open({ read });
+  const covered = { kind: "checking", locale: account.locale };
+  calls[0]?.reply(account);
+  await settle();
+  look("hidden");
+  look("visible");
+  look("hidden");
+  expect(calls[1]?.signal.aborted).toBe(true);
+  calls[1]?.reply(account);
+  await settle();
+  expect(store.read()).toEqual(covered);
+  look("visible");
+  // The browser reports the change only after this answer.
+  hidden = true;
+  calls[2]?.reply(account);
+  await settle();
+  expect(calls[2]?.signal.aborted).toBe(false);
+  expect(store.read()).toEqual(covered);
+  look("visible");
+  expect(calls[3]?.current).toBe(account);
+  calls[3]?.reply(null);
+  await settle();
+  expect(store.read()).toEqual({ kind: "guest", ended: true });
+});
+
+test("后台打开或收到其他标签页通知时只清空，回到前台再核对", async () => {
+  hidden = true;
+  const { gateway, store } = open();
+  await settle();
+  expect(gateway.read).not.toHaveBeenCalled();
+  look("visible");
+  await settle();
+  expect(store.read().kind).toBe("ready");
+  // A notice clears the page at once, before the server has answered.
+  Channel.open[0]?.onmessage?.();
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
+  await settle();
+  expect(store.read().kind).toBe("ready");
+  expect(gateway.read).toHaveBeenCalledTimes(2);
+  hidden = true;
+  Channel.open[0]?.onmessage?.();
+  await settle();
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
+  expect(gateway.read).toHaveBeenCalledTimes(2);
+});
+
+test("退出途中切换前后台或收到通知，不中止也不重发退出", async () => {
+  let done = () => {};
+  let leaving: AbortSignal | undefined;
+  const signOut = vi.fn<Gateway["signOut"]>((signal) => {
+    leaving = signal;
+    return new Promise((resolve) => {
+      done = resolve;
+    });
+  });
+  const { gateway, store } = open({ signOut });
+  await settle();
+  const result = store.signOut();
+  look("hidden");
+  look("visible");
+  Channel.open[0]?.onmessage?.();
+  look("hidden");
+  expect(leaving?.aborted).toBe(false);
+  done();
+  await result;
+  expect(store.read()).toEqual({ kind: "guest", ended: false });
+  expect(signOut).toHaveBeenCalledOnce();
+  expect(gateway.read).toHaveBeenCalledOnce();
+});
+
 test("从浏览器缓存恢复的页面重新核对", async () => {
   const { gateway, store } = open();
   await settle();
   const event = new Event("pageshow") as PageTransitionEvent;
   window.dispatchEvent(event);
-  expect(store.read()).toMatchObject({ stale: false });
+  expect(store.read().kind).toBe("ready");
   Object.assign(event, { persisted: true });
   window.dispatchEvent(event);
-  expect(store.read()).toMatchObject({ stale: true });
+  expect(store.read().kind).toBe("checking");
   await settle();
   expect(gateway.read).toHaveBeenCalledTimes(2);
 });
