@@ -1,0 +1,144 @@
+{
+  admin off
+  auto_https disable_redirects
+  servers {
+    protocols h1 h2
+  }
+}
+(headers) {
+  header {
+    Cache-Control "no-store"
+    X-Content-Type-Options "nosniff"
+    X-Robots-Tag "noindex, nofollow"
+    -Server
+  }
+}
+https://octo-test.example.test {
+  tls {
+    issuer acme https://acme-v02.api.letsencrypt.org/directory {
+      disable_http_challenge
+    }
+  }
+  import headers
+  @login {
+    path / /app
+    not header Cookie *__Host-lpmm-platform=*
+  }
+  redir @login /access 302
+  handle /access {
+    reverse_proxy unix//run/octo-login/platform.sock {
+      header_up Host octo-test.example.test
+      header_up X-Octo-IP {remote_host}
+      header_up -Authorization
+    }
+  }
+  handle /v1/session/login {
+    respond 404
+  }
+  @platform path / /app /assets/* /v1/*
+  handle @platform {
+    reverse_proxy https://172.28.20.31:8443 {
+      header_up Host octo-test.example.test
+      header_up -Authorization
+      header_up -X-Lpmm-Client-IP
+      header_up -X-Lpmm-Site-Proxy
+      transport http {
+        tls_server_name octo-test.example.test
+        tls_trust_pool file /etc/octo-edge/upstream.crt
+      }
+    }
+  }
+  handle {
+    respond 404
+  }
+}
+https://ops.localhost:15174 {
+  bind 127.0.0.1
+  tls /etc/octo-edge/ops.crt /etc/octo-edge/ops.key
+  import headers
+  @login {
+    path / /app
+    not header Cookie *__Host-lpmm-ops=*
+  }
+  redir @login /access 302
+  @identity path /access /access/users
+  handle @identity {
+    reverse_proxy unix//run/octo-login/ops.sock {
+      header_up Host ops.localhost:15174
+      header_up X-Octo-IP {remote_host}
+      header_up -Authorization
+    }
+  }
+  handle /ops/v1/session/login {
+    respond 404
+  }
+  @ops path / /app /assets/* /ops/v1/*
+  handle @ops {
+    reverse_proxy https://172.28.21.32:8443 {
+      header_up Host ops.localhost:15174
+      header_up -Authorization
+      header_up -X-Lpmm-Client-IP
+      header_up -X-Lpmm-Site-Proxy
+      transport http {
+        tls_server_name ops.localhost
+        tls_trust_pool file /etc/octo-edge/upstream.crt
+      }
+    }
+  }
+  handle {
+    respond 404
+  }
+}
+
+# Dedicated test origin. The upstream site continues to use its private name.
+https://octo-ops.example.test {
+  tls {
+    issuer acme https://acme-v02.api.letsencrypt.org/directory {
+      disable_http_challenge
+    }
+  }
+  import headers
+  @login {
+    path / /app
+    not header Cookie *__Host-lpmm-ops=*
+  }
+  redir @login /access 302
+  @foreign {
+    header Origin *
+    not header Origin https://octo-ops.example.test
+  }
+  @missing {
+    method POST
+    not header Origin https://octo-ops.example.test
+  }
+  @identity path /access /access/users
+  @ops path / /app /assets/* /ops/v1/*
+  route {
+    respond @foreign 403
+    respond @missing 403
+    handle @identity {
+      reverse_proxy unix//run/octo-login/ops.sock {
+        header_up Host octo-ops.example.test
+        header_up X-Octo-IP {remote_host}
+        header_up -Authorization
+      }
+    }
+    handle /ops/v1/session/login {
+      respond 404
+    }
+    handle @ops {
+      reverse_proxy https://172.28.21.32:8443 {
+        header_up Host ops.localhost:15174
+        header_up Origin "^https://octo-ops[.]example[.]test$" https://ops.localhost:15174
+        header_up -Authorization
+        header_up -X-Lpmm-Client-IP
+        header_up -X-Lpmm-Site-Proxy
+        transport http {
+          tls_server_name ops.localhost
+          tls_trust_pool file /etc/octo-edge/upstream.crt
+        }
+      }
+    }
+    respond 404
+  }
+}
