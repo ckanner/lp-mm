@@ -9,35 +9,42 @@ CREATE FUNCTION valid_wallet_amount(asset text, n numeric) RETURNS boolean LANGU
 $$;
 -- +goose StatementEnd
 -- A record may only name the journal that was written for it: right event, right
--- record, right customer, right sub-account and exactly the same amount. The
+-- record, right customer, right sub-account. Each side of the customer's
+-- accounts moves exactly the total or nothing. The part of it that is our fee
+-- is credited to its own revenue account, so what is left was really paid. The
 -- posting trigger already guarantees that the lines balance.
 -- +goose StatementBegin
-CREATE FUNCTION wallet_check_journal(org text, journal bigint, kind text, record text, owners text[], asset text, total numeric)
+CREATE FUNCTION wallet_check_journal(org text, journal bigint, kind text, record text, owners text[], asset text, total numeric, fee numeric DEFAULT 0)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
-    debits text[];
-    credits text[];
+    rule record;
 BEGIN
-    SELECT r.debits, r.credits INTO STRICT debits, credits FROM (VALUES
-        ('WALLET_DEPOSIT', '{}'::text[], '{wallet_available}'::text[]),
-        ('WALLET_DEPOSIT_HOLD', '{}', '{wallet_compliance_hold}'),
-        ('WALLET_HOLD_RETURN', '{wallet_compliance_hold}', '{}'),
-        ('WALLET_HOLD_RELEASE', '{wallet_compliance_hold}', '{wallet_available}'),
-        ('WALLET_WITHDRAW_FREEZE', '{wallet_available}', '{wallet_withdraw_frozen}'),
-        ('WALLET_WITHDRAW_PARTIAL', '{wallet_withdraw_frozen}', '{}'),
-        ('WALLET_WITHDRAW_SETTLE', '{wallet_withdraw_frozen}', '{}'),
-        ('WALLET_WITHDRAW_RELEASE', '{wallet_withdraw_frozen}', '{wallet_available}'),
-        ('WALLET_PAYOUT_BOUNCE', '{}', '{wallet_compliance_hold,wallet_available}')
-    ) AS r(event, debits, credits) WHERE r.event = kind;
+    SELECT * INTO STRICT rule FROM (VALUES
+        ('WALLET_DEPOSIT', NULL, 'wallet_available', true, false, NULL),
+        ('WALLET_DEPOSIT_HOLD', NULL, 'wallet_compliance_hold', true, false, NULL),
+        ('WALLET_HOLD_RETURN', 'wallet_compliance_hold', NULL, true, true, 'return_fee_recovery'),
+        ('WALLET_HOLD_RELEASE', 'wallet_compliance_hold', 'wallet_available', false, false, NULL),
+        ('WALLET_WITHDRAW_FREEZE', 'wallet_available', 'wallet_withdraw_frozen', false, false, NULL),
+        ('WALLET_WITHDRAW_PARTIAL', 'wallet_withdraw_frozen', NULL, true, true, 'withdraw_fee_revenue'),
+        ('WALLET_WITHDRAW_SETTLE', 'wallet_withdraw_frozen', NULL, true, true, 'withdraw_fee_revenue'),
+        ('WALLET_WITHDRAW_RELEASE', 'wallet_withdraw_frozen', 'wallet_available', false, false, NULL),
+        ('WALLET_PAYOUT_BOUNCE', NULL, 'wallet_compliance_hold', true, true, NULL)
+    ) AS r(event, debit, credit, outside, costs, revenue) WHERE r.event = kind;
     PERFORM FROM journals j WHERE j.entity_id = org AND j.id = journal AND j.event_kind = kind AND j.reference = record;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'the journal belongs to another event or record' USING ERRCODE = 'LP014';
     END IF;
-    IF (SELECT coalesce(greatest(sum(e.amount) FILTER (WHERE e.side = 'D'), sum(e.amount) FILTER (WHERE e.side = 'C')), 0) <> total
-            OR NOT coalesce(bool_and(a.owner_key = ANY (owners) AND e.currency = asset
-                AND a.subaccount = ANY (CASE e.side WHEN 'D' THEN debits ELSE credits END)), false)
+    IF (SELECT coalesce(sum(e.amount) FILTER (WHERE a.category = 'CLIENT' AND e.side = 'D'), 0) <> CASE WHEN rule.debit IS NULL THEN 0 ELSE total END
+            OR coalesce(sum(e.amount) FILTER (WHERE a.category = 'CLIENT' AND e.side = 'C'), 0) <> CASE WHEN rule.credit IS NULL THEN 0 ELSE total END
+            OR coalesce(sum(e.amount) FILTER (WHERE a.category = 'FEE' AND e.side = 'C'), 0) <> fee
+            OR NOT bool_and(coalesce(CASE
+                WHEN a.category = 'CLIENT' THEN a.owner_key = ANY (owners) AND e.currency = asset
+                    AND a.subaccount = CASE e.side WHEN 'D' THEN rule.debit ELSE rule.credit END
+                WHEN a.category = 'FEE' AND e.side = 'C' THEN a.subaccount = rule.revenue AND e.currency = asset
+                WHEN a.category = 'FEE' THEN rule.costs AND a.subaccount IN ('channel_cost_wire', 'channel_cost_gas')
+                ELSE rule.outside AND a.category IN ('BANK', 'CUSTODY') AND (rule.costs OR e.currency = asset) END, false))
         FROM entries e JOIN ledger_accounts a USING (entity_id, account_key, currency)
-        WHERE e.entity_id = org AND e.journal_id = journal AND a.category = 'CLIENT') THEN
+        WHERE e.entity_id = org AND e.journal_id = journal) THEN
         RAISE EXCEPTION 'the journal moved another amount or another customer' USING ERRCODE = 'LP014';
     END IF;
 END;
@@ -621,7 +628,7 @@ BEGIN
     PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, CASE
             WHEN NEW.released > 0 THEN 'WALLET_WITHDRAW_RELEASE' WHEN NEW.returned > 0 THEN 'WALLET_PAYOUT_BOUNCE'
             WHEN NEW.to_status = 'COMPLETED' THEN 'WALLET_WITHDRAW_SETTLE' ELSE 'WALLET_WITHDRAW_PARTIAL' END,
-        NEW.withdrawal_id, ARRAY[head.wallet_account_id], head.currency, NEW.settled + NEW.charged_fee + NEW.released + NEW.returned);
+        NEW.withdrawal_id, ARRAY[head.wallet_account_id], head.currency, NEW.settled + NEW.charged_fee + NEW.released + NEW.returned, NEW.charged_fee);
     RETURN NEW;
 END;
 $$;
@@ -814,5 +821,5 @@ DROP TABLE wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wal
 DROP FUNCTION wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
     wallet_withdrawal_guard(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_control_log(), wallet_control_direct(),
-    wallet_check_journal(text, bigint, text, text, text[], text, numeric);
+    wallet_check_journal(text, bigint, text, text, text[], text, numeric, numeric);
 DROP FUNCTION valid_wallet_amount(text, numeric);
