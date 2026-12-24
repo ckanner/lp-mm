@@ -501,7 +501,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | OC02.2 | M0 | 已完成 | 已通过 | 已合并 | 未部署 | 待评审 | Claude Code | docs/delivery/OC02.md | `00042` 兑换与 `WALLET` 风险投影、`00043` 钱包对账已合入 [PR #136](https://github.com/ckanner/lp-mm/pull/136)，独立评审无 P0、P1，26 项 CI 全部通过。没有程序会创建兑换，开放前须先完成 `OC13`、`OC14`。不代表业务验收 |
 | OC03 | M0 | 已完成 | 已通过 | 已合并 | 未部署 | 待评审 | Claude Code | docs/delivery/OC03.md | 第一批[端口、收件箱归并与模拟器](./delivery/OC03.md)已合入 [PR #128](https://github.com/ckanner/lp-mm/pull/128)，第二批 PostgreSQL 持久化收件箱已合入 [PR #137](https://github.com/ckanner/lp-mm/pull/137)，均经独立评审，无 P0、P1。真实厂商接入与告警接监控由 `OC06` 起承接。不代表业务验收 |
 | OC16 | M0 | 已完成 | 已通过 | 已合并 | 未部署 | 待评审 | Claude Code | docs/delivery/OC16.md | [钱包框架、三面监听与机构端开关](./delivery/OC16.md)，业务页只写尚未开放。独立评审通过，已合入 [PR #127](https://github.com/ckanner/lp-mm/pull/127)，复评余下 3 项 P2 随 [M0 发布准备](./delivery/M0-seoul.md)修正。发布准备只含打包、镜像、作业模板与演练，没有部署。前置 `OC01` 尚未人工签收，本行按校验规则不能转为待验收。沿用机构端的环境升级前须显式开启两个开关。不代表业务验收 |
-| OC04 | M1 | 开发中 | 未开始 | 未合并 | 未部署 | 开发中 | Claude Code | docs/engineering/09-Octoport任务拆解与里程碑.md | 独立钱包认证、邮件验证码、资金密码与 TOTP 开发中 |
+| OC04 | M1 | 开发中 | 评审中 | 未合并 | 未部署 | 开发中 | Claude Code | docs/delivery/OC04.md | 第一批[注册、邮箱验证、登录、会话与限流](./delivery/OC04.md)见 [PR #139](https://github.com/ckanner/lp-mm/pull/139)。第二批资金密码、动态码、找回与改密、换邮箱、恢复申请、冷静期与换密钥命令已开发，经多轮独立评审修正，等待最终复核与 CI。证件上传待 `OC05`，恢复复核入口待 `OC07`，真实发信服务商与来源地址尚未接通 |
 | OC05 | M1 | 未开始 | 未开始 | 未合并 | 未部署 | 待实施 | — | — | — |
 | OC06 | M1 | 未开始 | 未开始 | 未合并 | 未部署 | 待实施 | — | — | — |
 | OC07 | M1 | 未开始 | 未开始 | 未合并 | 未部署 | 待实施 | — | — | — |
