@@ -31,6 +31,9 @@ class TestBlocks(unittest.TestCase):
                 # Upper case names come from outside and are checked, or are set here.
                 used = set(re.findall(r"\$\{?([A-Z][A-Z_]*)", text))
                 known = set(re.findall(r'^\s*([A-Z][A-Z_]*)=', text, re.M))
+                # The only one that may be left out. U2 reads it when Nomad knows no such job.
+                self.assertEqual("JOB_ABSENT" in known, name == "U2")
+                text = text.replace('JOB_ABSENT="${JOB_ABSENT:-}"\n', "")
                 self.assertEqual(used - known, set())
                 for given in re.findall(r'\b([A-Z][A-Z_]*)="\$\{\1', text):
                     self.assertRegex(text, rf'(?m)^{given}="\$\{{{given}:\?[^}}]+\}}"$')
@@ -55,9 +58,29 @@ class TestBlocks(unittest.TestCase):
 
     def test_stop_asks_nomad_and_nobody_else(self):
         text = check.blocks()["U2"][1]
-        order = [text.index(part) for part in ("systemctl stop", "nomad job stop -detach octoport-test", "docker ps", "runuser -u lpmm -- psql")]
+        order = [text.index(part) for part in ("systemctl stop", "nomad job stop -namespace=default -detach octoport-test", "docker ps", "runuser -u lpmm -- psql")]
         self.assertEqual(order, sorted(order))
         self.assertIn("for _ in $(seq 90)", text)
+
+    def test_nomad_never_follows_the_environment(self):
+        text = (ROOT / "deploy/seoul/README.md").read_text(encoding="utf-8")
+        calls = re.findall(r"\bnomad (?:job|node) [a-z]+(?: [^\s`]+)?", text)
+        self.assertGreater(len(calls), 9)
+        for call in calls:
+            with self.subTest(call=call):
+                self.assertRegex(call, r" -namespace=default$")
+
+    def test_database_reads_end(self):
+        limited = re.compile(r"PGCONNECT_TIMEOUT=5 (PGOPTIONS='-c statement_timeout=\d+s' )?timeout -k 5 \d+ (?:runuser -u lpmm -- )?(psql|pg_dump|pg_dumpall) ")
+        count = 0
+        for name, (_, text) in check.blocks().items():
+            for line in re.sub(r"\\\n\s*", "", text).splitlines():
+                if "-p 59871" in line:
+                    count += 1
+                    with self.subTest(name=name, line=line):
+                        found = limited.search(line)
+                        self.assertTrue(found and (found[1] or found[2] != "psql"))
+        self.assertEqual(count, 10)
 
     def test_copy_before_the_renames(self):
         text = check.blocks()["R2"][1]

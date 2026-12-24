@@ -56,12 +56,20 @@ done
 #   any of these stopped before                 as above      0
 #   never registered, or stopped and collected  1, "No job(s) with prefix or ID ... found"
 #   agent unreachable                           1, "Error querying job prefix ..."
+#   running, but NOMAD_NAMESPACE is another     1, "No job(s) ..." unless -namespace=default is given
 # Without -detach the command follows the deployment, which ends as "Cancelled because job is
 # stopped". With -detach it prints an evaluation and returns while allocations still run.
 # job allocs lists them as running, or as pending between two restarts of a crashing task.
 # U2 itself was also run against that agent in each of these states.
 NOMAD = r"""#!/bin/bash
 mode=$(cat /run/units/nomad-mode 2>/dev/null || echo healthy)
+namespace=${NOMAD_NAMESPACE:-default}
+words=()
+for word in "$@"; do
+  case "$word" in -namespace=*) namespace=${word#*=} ;; *) words+=("$word") ;; esac
+done
+set -- "${words[@]}"
+[ "$mode" = down ] || [ "$namespace" = default ] || mode=absent
 stop() {
   # The command returns before the allocations end.
   if [ "$mode" != stuck ]; then
@@ -76,7 +84,13 @@ absent*) echo 'No job(s) with prefix or ID "octoport-test" found'; exit 1 ;;
   stop
   [ "$mode" != healthy ] || { echo 'Status      = successful'; exit 0; }
   printf '%s\n' 'Status      = cancelled' 'Description = Cancelled because job is stopped'; exit 1 ;;
-*' job allocs -t '*' octoport-test') [ ! -e /run/units/alloc ] || printf ' 36aaae01-e0d7-9335-a190-47f2dfe7408b'; echo ;;
+*' job allocs -t '*' octoport-test')
+  # The template decides. It lists an allocation only when it asks for the state that one is in.
+  shape='^\{\{range \.\}\}\{\{if (or )?(\(?eq \.ClientStatus "[a-z]+"\)? ?)+\}\} \{\{\.ID\}\}\{\{end\}\}\{\{end\}\}$'
+  [[ $4 =~ $shape ]] || { echo "unexpected template: $4"; exit 1; }
+  state=$(cat /run/units/alloc 2>/dev/null || echo complete)
+  [[ $4 != *"eq .ClientStatus \"$state\""* ]] || printf ' 36aaae01-e0d7-9335-a190-47f2dfe7408b'
+  echo ;;
 *) echo "unexpected: $*"; exit 1 ;;
 esac
 """
@@ -132,12 +146,12 @@ def docker(*args, check=True, **options):
     return done
 
 
-def inside(user, text, *, path="", **variables):
-    # A block is a file of its own, as the README asks for.
+def inside(user, text, *, path="", limit=900, **variables):
+    # A block is a file of its own, as the README asks for. One that hangs ends with code 124.
     env = [part for k, v in variables.items() for part in ("-e", f"{k}={v}")]
-    return docker("exec", "-i", "-u", user, "-e", f"PATH={path}{TOOLS}", *env, HOST, "bash", "-c",
+    return docker("exec", "-i", "-u", user, "-e", f"PATH={path}{TOOLS}", "-e", f"LIMIT={limit}", *env, HOST, "bash", "-c",
                   # The image sets PG variables, which no node has and lpmm refuses.
-                  'unset PGDATA PG_MAJOR PG_VERSION PG_SHA256; f=$(mktemp); cat > "$f"; code=0; bash "$f" </dev/null || code=$?; rm "$f"; exit $code', input=text, check=False)
+                  'unset PGDATA PG_MAJOR PG_VERSION PG_SHA256; f=$(mktemp); cat > "$f"; code=0; timeout -k 5 ${LIMIT} bash "$f" </dev/null || code=$?; rm "$f"; exit $code', input=text, check=False)
 
 
 def must(user, text, **variables):
@@ -180,6 +194,7 @@ class Steps:
         user, text = self.blocks[name]
         done = inside(user, text, **variables)
         output = done.stdout + done.stderr
+        require(done.returncode not in (124, 137), f"{name} 在{label}时没有在限定时间内结束")
         require(done.returncode != 0, f"{name} 在{label}时没有失败")
         require(says in output, f"{name} 在{label}时没有说明原因与下一步 {output[-900:]}")
         print(f"{name} {verb}：{label}", flush=True)
@@ -273,8 +288,9 @@ def tool(name, text):
 
 
 def busy(mode, container=True):
-    must("root", f"echo {mode} > /run/units/nomad-mode; touch /run/units/alloc {'/run/units/run-worker' if container else ''}"
-                 "; systemctl start octo-edge octo-login octo-metrics")
+    # Between two restarts of a crashing task there is no container and the allocation is pending.
+    must("root", f"echo {mode} > /run/units/nomad-mode; echo {'pending' if mode == 'crashing' else 'running'} > /run/units/alloc"
+                 f"{'; touch /run/units/run-worker' if container else ''}; systemctl start octo-edge octo-login octo-metrics")
 
 
 def running():
@@ -296,17 +312,52 @@ def stopping(steps):
     # An old command would have stopped here with exit code 1.
     require(must("root", "nomad job stop octoport-test >/dev/null || echo $?; echo deploying > /run/units/nomad-mode; "
                          "nomad job stop octoport-test >/dev/null || echo $?") == "1", "Nomad 替身的退出码不符")
-    for mode, container in (("deploying", True), ("deploying", False), ("crashing", False), ("absent", False)):
+    # The variable of the operator points elsewhere. The job has to stop all the same.
+    for mode, container in (("deploying", True), ("deploying", False), ("crashing", False)):
         busy(mode, container)
-        if mode == "absent":
-            must("root", "rm /run/units/alloc")
-        require("业务连接为 0" in steps.run("U2"), "U2 没有核对连接")
+        require("业务连接为 0" in steps.run("U2", NOMAD_NAMESPACE="other"), "U2 没有核对连接")
         require(running() == [], f"Nomad 状态为 {mode} 时 U2 提前结束")
+    # No such job: the wrong node, a weak token, or really nothing there.
+    busy("absent", False)
+    must("root", "rm /run/units/alloc")
+    for given in ({}, {"JOB_ABSENT": ""}, {"JOB_ABSENT": "yes"}):
+        output = steps.fails("U2", f"Nomad 查无作业，{given or '没有确认'}", "再以 JOB_ABSENT=confirmed 重跑 U2", **given)
+        require("业务进程已全部停止" not in output and running() == [], "Nomad 查无作业时 U2 报告已停，或没有停下其余各项")
+    require("操作者已确认" in steps.run("U2", JOB_ABSENT="confirmed"), "U2 没有写明查无作业")
+    busy("absent")
+    steps.fails("U2", "已确认查无作业但仍有业务容器", "仍有业务容器", path=fast, JOB_ABSENT="confirmed")
+    must("root", "rm /run/units/alloc /run/units/run-worker")
+    busy("down", False)
+    steps.fails("U2", "Nomad 连不上，确认变量不起作用", "Nomad 没有接受停止命令", path=fast, JOB_ABSENT="confirmed")
+    must("root", "rm /run/units/alloc")
+    busy("deploying")
+    steps.run("U2")
     must("lpmm", f"nohup {SQL} -c 'SELECT pg_sleep(600)' >/dev/null 2>&1 & sleep 1")
     steps.fails("U2", "还有业务连接", "还有 1 个数据库连接", path=fast)
     steps.refuse("U3", "还有业务连接", "先执行 U2")
     must("lpmm", f"{SQL} -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()\"")
     steps.fails("U2", "主库在运行但读不到", "主库仍在运行但读不到", path=tool("psql", "exit 2"))
+    frozen(steps)
+
+
+def frozen(steps):
+    """The database takes connections and never answers. No block may wait for ever."""
+    must("root", "install -d -o lpmm -g lpmm -m 0700 /var/lib/octoport-compare")
+    before = must("root", STATE)
+    says = (("U2", "主库仍在运行但读不到", {}), ("U3", "读不到主库，或 15 秒内没有应答", {}), ("R1", "主库不可读时", {"PHASE": "upgraded"}),
+            ("W5", "读不到主库，或 15 秒内没有应答", {"WHO": "operator"}))
+    must("root", "kill -STOP $(head -n 1 /srv/lpmm/data/postmaster.pid)")
+    try:
+        for name, text, given in says:
+            steps.fails(name, "主库进程被挂起", text, limit=40, **given)
+    finally:
+        must("root", "kill -CONT $(head -n 1 /srv/lpmm/data/postmaster.pid)")
+    # The same when the connection is up and the answer never comes.
+    hang = tool("psql-hang", "exec /usr/bin/sleep 600")
+    for name, text, given in says:
+        steps.fails(name, "查询没有应答", text, limit=40, path=hang, **given)
+    require(must("root", STATE) == before, "主库没有应答时改动了数据")
+    must("root", "rmdir /var/lib/octoport-compare")
 
 
 def upgrade(steps, count, old):
