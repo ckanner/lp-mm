@@ -1,9 +1,25 @@
 #!/bin/sh
 # Usage: sh scripts/check_go.sh from a checkout with the pinned tools in PATH.
+# Full run by default. CI runs "checks" next to four explicit mutation parts and
+# matches every receipt.
 set -eu
+case "$#:${1-}" in
+  0:) set -- all ;;
+  1:checks|1:first|1:second|1:third|1:fourth) ;;
+  *)
+    echo 'expected no arguments, checks, first, second, third or fourth' >&2
+    exit 1
+    ;;
+esac
 cd "$(dirname "$0")/.."
 export GOWORK=off GOFLAGS= GOPRIVATE=github.com/ckanner/lp-mm
 test "$(go env GOVERSION)" = go1.27.5
+if [ "$1" != all ] && [ "$1" != checks ]; then
+  # A mutation has 60 seconds including compilation. Do not spend them on a
+  # cold build cache. The checks job proves that the unchanged tests pass.
+  (cd backend && go test -count=1 -run '^$' ./...)
+  exec python3 -B scripts/go_parts.py "$1"
+fi
 golangci-lint version | grep -E 'version (v)?2\.16\.0([[:space:]]|$)'
 python3 -B tests/test_go_targets.py
 python3 -B scripts/sqlc_check.py
@@ -21,7 +37,9 @@ python3 -B scripts/sqlc_check.py
 )
 python3 -B scripts/probe_go.py
 python3 -B scripts/go_quality.py
-python3 -B scripts/mutate_go.py
+if [ "$1" = all ]; then
+  python3 -B scripts/go_parts.py all
+fi
 cd backend
 go build -trimpath -o bin/lpmm ./cmd/lpmm
 go test -count=1 -race -shuffle=on ./...

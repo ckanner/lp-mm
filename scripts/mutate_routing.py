@@ -1,5 +1,8 @@
 """T36/T65: Go overlays only. No changes to the running checkout or a database."""
-from mutate_go import detect
+if __package__:
+    from .mutate_go import detect
+else:
+    from mutate_go import detect
 
 
 def main():
