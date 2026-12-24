@@ -4,6 +4,7 @@ Build it from the given commit, then use only a fresh PostgreSQL 19 cluster and
 processes created here. Nothing is deployed and no installation is touched.
 """
 import argparse
+from contextlib import contextmanager
 import io
 import json
 import os
@@ -20,8 +21,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import local_demo as local  # noqa: E402
 import metrics  # noqa: E402
 import services as svc  # noqa: E402
-from local_demo import environment, request, require  # noqa: E402
+from local_demo import environment, request, require, run  # noqa: E402
 
+# Both restored copies listen on a socket and a port of their own.
+RESTORED = 59872
 PORTS = {"platform": 8680, "ops": 8681}
 HOSTS = {site: f"{site}.localhost:{port}" for site, port in PORTS.items()}
 ROLES = ("worker", "platform", "ops")
@@ -51,11 +54,11 @@ def command(root, role):
     return args, local.api_environment(root) if role == "platform" else environment(root)
 
 
-def refuses(root, label, roles=("migrate", *ROLES)):
+def refuses(root, label, roles=("migrate", *ROLES), reason=REFUSED):
     for role in roles:
         args, env = command(root, role)
         done = subprocess.run(args, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-        require(done.returncode == 1 and REFUSED in done.stderr, f"{label} {role} 应拒绝启动")
+        require(done.returncode == 1 and reason in done.stderr, f"{label} {role} 应拒绝启动")
     print(f"{label} 拒绝启动 {'、'.join(roles)}", flush=True)
 
 
@@ -71,6 +74,58 @@ def facts(root):
     return sql(root, """SELECT (SELECT count(*) FROM customer_trades),(SELECT count(*) FROM journals),(SELECT count(*) FROM entries),
  (SELECT md5(string_agg(account_key||currency||balance,',' ORDER BY account_key,currency)) FROM ledger_accounts),
  (SELECT max(version) FROM lpmm_runtime_versions)""").split("|")
+
+
+def fingerprint(root, *, port=None):
+    """The comparison an operator runs on the original and on each restored copy."""
+    args = svc.sql_command(root, "lpmm_test")
+    if port:
+        args[args.index("-p") + 1] = str(port)
+    lines = run([*args, "-f", ROOT / "deploy/seoul/backup_check.sql"], root, "核对备份失败").decode().splitlines()
+    require("unbalanced 0" in lines and any(x.startswith("rows public.customer_trades ") for x in lines), "分录逐币不平或缺表")
+    return lines
+
+
+def client(name):
+    path = svc.pg_tools() / name
+    path = path if path.exists() else shutil.which(name)
+    # An older client refuses to dump a newer server.
+    require(path and b"(PostgreSQL) 19." in run([path, "--version"], ROOT, f"检查 {name} 失败"),
+            f"PATH 中需要 PostgreSQL 19 的 {name}")
+    return path
+
+
+def dump(root):
+    # Roles belong to the cluster, so the archive of the database lacks them.
+    connect = ["-h", root, "-p", "59871", "-U", "lpmm_test", "-w"]
+    run([client("pg_dump"), *connect, "-Fc", "-f", root / "lpmm.dump", "postgres"], root, "pg_dump 失败")
+    run([client("pg_dumpall"), *connect, "--globals-only", "-f", root / "globals.sql"], root, "角色导出失败")
+
+
+@contextmanager
+def restored(root, data):
+    """A backup under its own socket and port. The original keeps running or stays stopped."""
+    ctl = [svc.pg_tools() / "pg_ctl", "-w", "-t", "20", "-D", data]
+    options = f"-c listen_addresses='' -c unix_socket_directories={data.parent} -c port={RESTORED}"
+    run([*ctl, "-l", data.parent / "postgres.log", "-o", options, "start"], root, "恢复的数据库未启动")
+    try:
+        yield data.parent
+    finally:
+        run([*ctl, "-m", "fast", "stop"], root, "恢复的数据库未停止")
+
+
+def restore_dump(root, twin):
+    """Load the archive and the roles into a new, empty installation."""
+    svc.initdb(twin, svc.pg_tools())
+    with restored(twin, twin / "data"):
+        connect = ["-h", twin, "-p", str(RESTORED), "-U", "lpmm_test", "-w"]
+        roles = "".join(line for line in (root / "globals.sql").read_text(encoding="utf-8").splitlines(True)
+                        if " ROLE lpmm_test" not in line)
+        psql = [shutil.which("psql"), "-X", "-q", "-v", "ON_ERROR_STOP=1", *connect, "-d", "postgres"]
+        run(psql, twin, "角色恢复失败", payload=roles.encode())
+        run([client("pg_restore"), *connect, "--exit-on-error", "--single-transaction", "-d", "postgres", root / "lpmm.dump"],
+            twin, "pg_restore 失败")
+        return fingerprint(twin, port=RESTORED)
 
 
 class Services:
@@ -126,6 +181,12 @@ class Services:
         require(self.call("ops", "/ops/v1/balances?tab=balances&limit=50", auth=operator)[0] == 200, "运营余额失败")
 
 
+def quiet_writes(root):
+    # The reconciliation task needs neither a request nor a login.
+    count = "SELECT (SELECT count(*) FROM recon_cuts)||'|'||(SELECT count(*) FROM recon_runs)"
+    return tuple(map(int, sql(root, count).split("|")))
+
+
 def sign_in(root, site, role, prefix):
     user = json.loads((root / "users.json").read_bytes())[role]
     status, headers, body = request(root, PORTS[site], HOSTS[site], prefix + "/session/login", local.login_body(user))
@@ -135,7 +196,7 @@ def sign_in(root, site, role, prefix):
     return {**auth, "X-Account-ID": ticket["account"]} if site == "platform" else auth
 
 
-def rehearse(root, old, new):
+def rehearse(root, twin, old, new):
     install(root, old)
     with svc.database(root, create=True):
         svc.tls(root)
@@ -144,10 +205,29 @@ def rehearse(root, old, new):
         # The single node also carries the tables of its own login service.
         sql(root, (ROOT / "deploy/seoul/access/install.sql").read_text(encoding="utf-8"))
         with Services(root) as run:
+            sessions = "SELECT count(*) FROM access_sessions"
+            before = int(sql(root, sessions))
             customer, operator = sign_in(root, "platform", "customer", "/v1"), sign_in(root, "ops", "operator", "/ops/v1")
+            require(int(sql(root, sessions)) == before + 2, "登录未写入会话，须复核文档")
             run.works(customer, operator, "before")
-        original, check = facts(root), sql(root, "SELECT pg_get_functiondef('public.lpmm_check_schema()'::regprocedure)")
+        dump(root)
+        original, expected, check = facts(root), fingerprint(root), sql(root, "SELECT pg_get_functiondef('public.lpmm_check_schema()'::regprocedure)")
     shutil.copytree(root / "data", root / "backup", symlinks=True)
+    # Prove both backups on copies, before the migration makes them the only way back.
+    (root / "trial").mkdir(mode=0o700)
+    shutil.copytree(root / "backup", root / "trial/data", symlinks=True)
+    with restored(root, root / "trial/data") as trial:
+        require(fingerprint(trial, port=RESTORED) == expected, "冷备恢复后与原库不符")
+        # The comparison has to notice a single changed balance and a lost row.
+        for damage in ("UPDATE ledger_accounts SET balance=balance+1 WHERE id=(SELECT min(id) FROM ledger_accounts)",
+                       "DELETE FROM recon_runs WHERE id=(SELECT max(id) FROM recon_runs)"):
+            args = svc.sql_command(trial, "lpmm_test")
+            args[args.index("-p") + 1] = str(RESTORED)
+            seen = fingerprint(trial, port=RESTORED)
+            local.run([*args, "-c", "SET session_replication_role=replica; " + damage], trial, "改动副本失败")
+            require(fingerprint(trial, port=RESTORED) != seen, "核对没有发现被改动的副本")
+    require(restore_dump(root, twin) == expected, "pg_dump 恢复后与原库不符")
+    print("冷备与 pg_dump 各自恢复到独立套接字和端口，迁移指纹、逐币配平、余额与各表行数一致", flush=True)
 
     with svc.database(root):
         install(root, new)
@@ -167,7 +247,14 @@ def rehearse(root, old, new):
         install(root, old)
         refuses(root, "旧程序连接 00037 库")
         install(root, new)
+        before = quiet_writes(root)
         with Services(root) as run:
+            # One cut per minute, and the old worker may have taken this one.
+            until = time.monotonic() + 75
+            while not all(a > b for a, b in zip(quiet_writes(root), before)):
+                require(time.monotonic() < until, "新任务进程未写对账记录，须复核文档")
+                time.sleep(0.2)
+            print("新程序启动后未收到任何请求即写入 recon_cuts、recon_runs", flush=True)
             run.works(customer, operator, "after")
             require(b"lpmm_database_up 1\n" in metrics.collect(root), "采集失败")
         upgraded = facts(root)
@@ -204,7 +291,17 @@ def rehearse(root, old, new):
             status, _ = run.call("platform", "/v1/orders/by-client-id/after", auth=customer)
             require(status == 404, "升级后的成交不应存在于旧备份")
             run.works(customer, operator, "restored")
-    print("升级前冷备恢复后旧程序正常，升级后的写入全部丢失", flush=True)
+        print("升级前冷备恢复后旧程序正常，升级后的写入全部丢失", flush=True)
+        # The single worker lock lives in one database. It refuses a second
+        # worker there and cannot see the worker of any other copy.
+        with svc.service(root, "worker") as first:
+            refuses(root, "同一套库的第二个任务进程", ("worker",), "当前已有任务进程")
+            for name in ("keys.json", "users.json"):
+                shutil.copy(root / name, twin)
+            install(twin, old)
+            with svc.database(twin), svc.service(twin, "worker") as second:
+                local.healthy([first, second])
+    print("两套独立库同时在线时，两个任务进程都能启动，单实例锁互不可见", flush=True)
 
 
 def main():
@@ -218,7 +315,7 @@ def main():
         old = previous(commit, base / "old")
         root = svc.home(base / "host", True)
         new = svc.backend(root).rename(base / "new")
-        rehearse(root, old, new)
+        rehearse(root, svc.home(base / "twin", True), old, new)
 
 
 if __name__ == "__main__":

@@ -74,6 +74,8 @@ python3 -B deploy/seoul/check_nomad.py
 LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_rollback.py --previous <当前运行版本的提交>
 ```
 
+PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和任意版本的 `psql`。旧版 `pg_dump` 不能导出 19 的库。
+
 | 情形 | 实测结果 |
 | --- | --- |
 | 先换新程序、后迁移 | 新 worker 与两个 API 都拒绝启动 |
@@ -82,24 +84,95 @@ LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_rollba
 | 只执行 00037 的降级 SQL | 账务不变，但版本记录和库内检查函数仍是新版，**新旧程序都无法启动** |
 | 已有任何钱包账户时降级 | 数据库拒绝（LP007），余额为零也一样 |
 | 恢复升级前的冷备 | 旧程序完全可用，**升级后的写入全部丢失** |
+| 恢复升级前的 `pg_dump` 与角色导出 | 迁移指纹、逐币配平、余额与各表行数与原库一致，旧 worker 可以启动 |
+| 新 worker 启动后不发任何请求 | 每分钟仍写一条 `recon_cuts` 和 `recon_runs` |
+| 两套独立库同时在线 | **两个 worker 都能启动**。同一套库的第二个 worker 会被拒绝 |
 
 因此**单独换回旧镜像不是回滚**，三个后端角色必须同时换到新镜像。
 
 ### 升级顺序
 
-1. 预先核对四个新镜像的摘要、作业文件中 platform-api 的两个开关，并清空 `ops_backend`。预先记录成交、分录和各账户余额供升级后比对。
-2. **停全部写入**：先关公网入口，再停 Nomad 中的 API 和 worker，确认 worker 退出且锁已释放。然后停 `octo-login.service` 和 `octo-metrics.service`。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。
-3. **备份**：干净停库后为数据盘建立独立加密快照，另做 pg_dump。同一时点的 `keys.json`、证书和登录服务密钥一并保管。记录备份时间，它就是回滚能回到的时点。
-4. **迁移**：维护命令只接受本机套接字模式。临时设 `listen_addresses=''` 启动主库，以 lpmm 用户运行新程序 `lpmm --runtime /srv/lpmm --action migrate`，确认返回成功且 `lpmm_runtime_versions` 的最大版本为 37，再恢复网关监听并重启。不要重跑 seed。
-5. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业逐字段相同，只有镜像和开关按计划变化。先 validate、plan，再发布。
-6. **逐组确认**：worker 就绪后看 platform-api 的「特性开关」日志，再看 ops-api 与两个站点。重启登录和采集服务。用实际登录、查原单、余额和第 1 步的记录核对，不以健康检查代替。全部通过后恢复公网入口。
-7. 观察稳定后，另作一次变更开启钱包。
+**维护期间不要重启主机。** 主库、登录服务和公网入口都是开机自启，Nomad 也会恢复未停止的作业，重启等于在备份之后重新放开写入。意外重启后，先重新执行第 2 步，再从第 3 步重做备份，之前的备份作废。
 
-### 回滚边界
+1. 预先核对四个新镜像的摘要、作业文件中 platform-api 的两个开关，并清空 `ops_backend`。保留旧镜像、旧作业文件和旧变量文件。预先记录成交、分录和各账户余额供升级后比对。
+2. **停全部写入**：先关公网入口，再停 Nomad 中的 API 和 worker，确认 worker 退出且锁已释放。然后停 `octo-login.service` 和 `octo-metrics.service`。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。用下面的查询确认没有业务连接，应返回 0 行：
 
-- **尚未恢复写入**：在另一个隔离卷上恢复第 3 步的备份，核对版本为 36 和账务后换上旧镜像与旧作业文件。此时没有业务损失。
-- **已恢复写入**：同样只能恢复备份，**备份之后的成交、收付、用户与停用操作全部丢失**。须由负责人确认，并先导出这些记录，沿原编号核对外部事实。
+   ```sql
+   SELECT usename, client_addr, count(*) FROM pg_stat_activity
+   WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() GROUP BY 1, 2;
+   ```
+
+3. **备份**，顺序固定：先导出，再干净停库，最后冷备。冷备或快照必须在停库之后做。
+4. **恢复核对**：两种备份都在隔离目录中恢复，用不同的套接字目录和端口，核对通过才继续。
+5. **迁移**：维护命令只接受本机套接字模式。临时设 `listen_addresses=''` 启动主库，以 lpmm 用户运行新程序 `lpmm --runtime /srv/lpmm --action migrate`，确认返回成功且 `lpmm_runtime_versions` 的最大版本为 37，再恢复网关监听并重启。不要重跑 seed。重启后再次确认登录服务仍是停止的。
+6. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业逐字段相同，只有镜像和开关按计划变化。先 validate、plan，再发布。**发布新作业后，新 worker 立即开始写库**，见[回滚](#回滚)。
+7. **逐组确认**：worker 就绪后看 platform-api 的「特性开关」日志，再看 ops-api 与两个站点。重启登录和采集服务。用实际登录、查原单、余额和第 1 步的记录核对，不以健康检查代替。全部通过后恢复公网入口。
+8. 观察稳定后，另作一次变更开启钱包。
+
+第 3、4 步以 lpmm 用户执行，工具使用 PostgreSQL 19.0。`CHECK` 指向 [backup_check.sql](backup_check.sql)，须先随作业文件一起放到节点上。它只读，输出迁移指纹、逐币配平、余额摘要和每张表的行数。备份目录要有存放两份数据的空间。
+
+```sh
+set -eu
+umask 077
+B="/srv/lpmm/backup-$(date -u +%Y%m%dT%H%M%SZ)"
+CHECK=/opt/octoport/backup_check.sql
+mkdir "$B"
+date -u +%FT%TZ > "$B/taken-at"
+pg_dump -h /srv/lpmm -p 59871 -U lpmm_test -Fc -f "$B/lpmm.dump" postgres
+# 单库归档不含角色，缺了它归档无法恢复。
+pg_dumpall -h /srv/lpmm -p 59871 -U lpmm_test --globals-only -f "$B/globals.sql"
+psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$B/expected"
+grep -qx 'unbalanced 0' "$B/expected"
+(cd "$B" && sha256sum lpmm.dump globals.sql expected taken-at > SHA256SUMS && cat SHA256SUMS)
+```
+
+把摘要另存到主机以外。用管理员执行 `systemctl stop octo-pg.service`，`pg_controldata /srv/lpmm/data` 的状态须为 `shut down`。然后冷备并核对两份备份：
+
+```sh
+cp -a /srv/lpmm/data "$B/data"
+R="$B/restore"
+mkdir -p "$R/cold" "$R/dump"
+cp -a "$B/data" "$R/cold/data"
+initdb -D "$R/dump/data" --encoding=UTF8 --locale=C -U lpmm_test --auth-local=trust --auth-host=reject
+for kind in cold dump; do
+  D="$R/$kind"
+  pg_ctl -w -D "$D/data" -l "$D/log" \
+    -o "-c listen_addresses='' -c unix_socket_directories=$D -c unix_socket_permissions=0700 -c port=59872" start
+  if [ "$kind" = dump ]; then
+    grep -v ' ROLE lpmm_test' "$B/globals.sql" | psql -X -q -v ON_ERROR_STOP=1 -h "$D" -p 59872 -U lpmm_test -d postgres
+    pg_restore --exit-on-error --single-transaction -h "$D" -p 59872 -U lpmm_test -d postgres "$B/lpmm.dump"
+  fi
+  psql -X -qAt -h "$D" -p 59872 -U lpmm_test -d postgres -f "$CHECK" > "$D/actual"
+  pg_ctl -w -D "$D/data" -m fast stop
+  diff "$B/expected" "$D/actual"
+done
+```
+
+两次 `diff` 都没有输出才算通过。核对只在副本上进行，`$B/data` 保持原样。另为数据盘建立独立加密快照，它与冷备同一时点。同一时点的 `keys.json`、证书和登录服务密钥一并保管。`taken-at` 就是回滚能回到的时点。
+
+### 回滚
+
+**界线是「发布新作业之前」。**
+
+- **还没有发布新作业**：备份之后没有业务写入，恢复备份没有业务损失。
+- **已经发布新作业**：即使没有恢复公网入口、没有任何请求，也已有新写入。新 worker 启动后每分钟写 `recon_cuts` 和 `recon_runs`，验证时的实际登录也会写会话与审计。恢复备份会**丢失备份之后的全部写入**，包括成交、收付、用户与停用操作，须由负责人确认。
 - **已有钱包账户或分录**：只允许前滚修复，不得恢复到升级前。
+
+**任何时刻只能有一套库和一个 worker 在线。** worker 的单实例锁在数据库里，只能拒绝同一套库的第二个 worker，管不到另一套库。实测两套库各带一个 worker 会同时运行，可能对同一笔外部订单重复处理。以下顺序不能调换：
+
+1. **停新作业**：关公网入口，停 Nomad 作业，停登录和采集服务。
+2. **确认已停**：`docker ps` 中没有 worker 和 API 容器，上一节的连接查询返回 0 行。然后从新库导出全部外部单与客户成交，供第 5 步使用：
+
+   ```sql
+   \copy (SELECT id, venue, venue_account, client_order_id, external_id, state, quantity, filled, created_at, sending_at FROM venue_orders ORDER BY id) TO 'venue_orders.csv' CSV HEADER
+   \copy (SELECT id, institution_id, client_order_id, pair, side, quantity, price, created_at FROM customer_trades ORDER BY id) TO 'customer_trades.csv' CSV HEADER
+   ```
+
+3. **停主库并隔离原卷**：停 `octo-pg.service`，把 `/srv/lpmm/data` 改名为 `/srv/lpmm/isolated-<时间>`，或卸下原卷并换上由快照建立的新卷。原数据**保留，不删除**，也不再启动。
+4. **恢复到新目录并核对**：把 `$B/data` 复制为新的 `/srv/lpmm/data`，临时设 `listen_addresses=''` 启动，执行 `backup_check.sql` 并与 `$B/expected` 比较，版本须为 36。通过后恢复网关监听并重启。此时不启动任何业务进程。
+5. **按原订单号核对外部订单**：在恢复的库上做同样的导出，与第 2 步逐号比较。备份之后新增或状态变化的外部单，用原订单号到场所查询结果，登记成交与未决，不换号、不重发、不释放占用。备份里仍是 `PENDING_SEND` 或 `SENDING`、但场所已受理的单，旧 worker 会继续发送或查询，**须先由负责人确定处理办法，否则不得启动 worker**。当前合成行情没有外部场所，差异只会来自模拟单，仍须留下比较结果。
+6. **最后启动旧程序**：用旧镜像和旧作业文件，先启动 worker 并确认就绪，再启动其余角色和登录服务。核对登录、原单与余额后才恢复公网入口。
+
 - **原地降级目前不可用**。仓库没有受控的降级命令，降级 SQL 不会更新 `lpmm_runtime_versions`，也不会恢复旧版检查函数。禁止手工执行降级 SQL 或修改版本表。
 - 需要原地降级时，最小方案是给新程序增加一个维护动作：全部进程停止后取得维护锁，确认版本与程序完全一致，在同一事务内执行最后一个迁移的降级 SQL、删除对应版本行、恢复上一版检查函数并复核。演练已证明三项齐全后旧程序恢复，且成交保留。该命令需单独立项、评审并在 PG19 上测试。
 
@@ -116,7 +189,24 @@ LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_rollba
 5. 管理员用 SSM 的 AWS-StartPortForwardingSessionToRemoteHost，远端主机填 172.28.24.31、远端端口 8443、本机端口 15175，打开 https://wallet.localhost:15175/app 并核验私有签发链。TLS 由钱包站点终止，节点上不增加监听，不写入 Caddyfile，不加公网域名。本机端口必须是 15175，否则站点按错误来源返回 403。
 6. 预期结果：页面 200，`/wallet/v1/session` 503 `UNAVAILABLE`，`/v1/session` 404，错误 Host 403，公网入口访问不到钱包。
 
-**容量限制**：钱包站点 96 MiB、API 128 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `nomad node status -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。本机容器实测，10 个 5 MiB 附件并发可承受，20 个会使站点内存超限退出。请求在登录之前就会读入正文，所以对外开放前必须扩容或限制并发上传。
+**容量限制**：钱包站点 96 MiB、API 128 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `nomad node status -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
+
+附件在登录之前就会读入，所以站点和 API 各自最多同时处理 4 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收，去掉后峰值会超过限额。用真实进程复测：
+
+```sh
+LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory.py
+```
+
+每个客户端连续 6 秒反复上传 5 MiB，先发到只差一个字节再等 0.3 秒。峰值是 macOS arm64 上进程的最大驻留内存，单位 MiB，不是容器记账值：
+
+| 未登录并发 | 站点，限额 96 | API（经站点），限额 128 | API（直连），限额 128 | 去掉上限：站点 / API（经站点）/ API（直连） |
+| --- | --- | --- | --- | --- |
+| 0 | 69 | 29 | 28 | 69 / 29 / 28 |
+| 10 | 91 | 79 | 81 | 99 / 135 / 136 |
+| 20 | 93 | 78 | 86 | 109 / 247 / 237 |
+| 40 | 95 | 78 | 91 | 125 / 427 / 448 |
+
+站点在 40 并发时只剩 1 MiB 余量，**首次开启后须在节点容器内复测再决定是否加内存**。4 个名额由全部访客共用，占满时其他人的附件要等，最长约 10 秒。对外开放前还需要按来源限流，或先认证再收附件。
 
 ## 外部测试
 
