@@ -13,7 +13,7 @@ CREATE TABLE hedge_endings (
 CREATE INDEX hedge_endings_open ON hedge_endings(entity_id,order_id) WHERE command_id IS NULL;
 CREATE TRIGGER hedge_ending_identity BEFORE UPDATE OF entity_id,order_id OR DELETE ON hedge_endings
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
-LOCK TABLE venue_orders,hedge_reports,hedge_withdrawals IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE risk_books,venue_orders,hedge_reports,hedge_withdrawals IN SHARE ROW EXCLUSIVE MODE;
 INSERT INTO hedge_endings(entity_id,order_id)
  SELECT entity_id,id FROM venue_orders WHERE plan_id IS NOT NULL AND state IN ('CANCELED','REJECTED');
 
@@ -43,6 +43,23 @@ $$;
 CREATE TRIGGER hedge_ending_reopen AFTER INSERT ON hedge_reports
     FOR EACH ROW WHEN (NEW.outcome<>'DUPLICATE') EXECUTE FUNCTION reopen_hedge_ending();
 
+-- An answer that does not fit the known end, but that nobody disputes, asks for
+-- another look. The original number is read again until the venue repeats that
+-- end. The time and the attempt stay, or a lookup that is still on its way
+-- would lose its lease.
+-- +goose StatementBegin
+CREATE FUNCTION look_again() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE hedge_recovery_queue q SET closed=NEW.outcome='DUPLICATE',manual=q.manual AND NEW.outcome<>'DUPLICATE'
+     FROM hedge_endings e WHERE e.entity_id=NEW.entity_id AND e.order_id=NEW.order_id
+       AND q.entity_id=e.entity_id AND q.order_id=e.order_id AND q.closed<>(NEW.outcome='DUPLICATE');
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER hedge_ending_look AFTER INSERT ON hedge_reports
+    FOR EACH ROW WHEN (NEW.outcome='DUPLICATE' OR NEW.outcome='VERIFY' AND NOT NEW.review) EXECUTE FUNCTION look_again();
+
 -- Nobody can mark an end as confirmed without the immutable receipt that
 -- names this order and the report that is still its latest news.
 -- +goose StatementBegin
@@ -61,7 +78,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE CONSTRAINT TRIGGER hedge_ending_proof AFTER UPDATE ON hedge_endings
+CREATE CONSTRAINT TRIGGER hedge_ending_proof AFTER INSERT OR UPDATE ON hedge_endings
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.command_id IS NOT NULL)
     EXECUTE FUNCTION require_hedge_confirmation();
 
@@ -100,12 +117,24 @@ END;
 $$;
 -- +goose StatementEnd
 -- How often a hedge may be withdrawn unsent in a row, and for how long, before
--- new business stops. Without a row the first withdrawal stops it.
+-- new business stops. Every entity with a book has a row from here on, those of
+-- today and those to come. Without a row the first withdrawal stops business.
 CREATE TABLE hedge_stall_limits (
     entity_id text PRIMARY KEY CHECK(entity_id<>''),
-    withdrawals bigint NOT NULL CHECK(withdrawals>0),
-    wait_us bigint NOT NULL CHECK(wait_us>0)
+    withdrawals bigint NOT NULL DEFAULT 5 CHECK(withdrawals>0),
+    wait_us bigint NOT NULL DEFAULT 120000000 CHECK(wait_us>0)
 );
+-- +goose StatementBegin
+CREATE FUNCTION limit_hedge_stalls() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO hedge_stall_limits(entity_id) VALUES(NEW.entity_id) ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER hedge_stall_limit AFTER INSERT ON risk_books
+    FOR EACH ROW EXECUTE FUNCTION limit_hedge_stalls();
+INSERT INTO hedge_stall_limits(entity_id) SELECT entity_id FROM risk_books;
 CREATE TABLE hedge_stalls (
     entity_id text NOT NULL,
     instrument text NOT NULL,
@@ -176,12 +205,14 @@ $$;
 DROP TRIGGER hedge_stall_idle ON risk_actions;
 DROP TRIGGER hedge_stall_sent ON hedge_dispatches;
 DROP TRIGGER hedge_stall_count ON hedge_withdrawals;
+DROP TRIGGER hedge_stall_limit ON risk_books;
+DROP TRIGGER hedge_ending_look ON hedge_reports;
 DROP TRIGGER hedge_ending_reopen ON hedge_reports;
 DROP TRIGGER hedge_ending_open ON venue_orders;
 DROP VIEW hedge_stalled;
 DROP TABLE hedge_stalls,hedge_stall_limits,hedge_endings;
-DROP FUNCTION clear_idle_stall(),clear_sent_stall(),count_hedge_stall(),require_hedge_confirmation(),
- reopen_hedge_ending(),open_hedge_ending();
+DROP FUNCTION clear_idle_stall(),clear_sent_stall(),count_hedge_stall(),limit_hedge_stalls(),
+ require_hedge_confirmation(),look_again(),reopen_hedge_ending(),open_hedge_ending();
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION guard_venue_order() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

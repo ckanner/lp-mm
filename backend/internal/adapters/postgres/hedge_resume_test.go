@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -159,20 +158,18 @@ func TestHedgeResumeUnsettled(t *testing.T) {
 	}
 }
 
-func TestStallLimit(t *testing.T) {
-	good := StallLimit{Entity: "desk", Withdrawals: 5, Wait: time.Microsecond}
-	put := func(x StallLimit) func(*Facts) error {
-		return func(f *Facts) error { return f.PutStallLimit(t.Context(), x) }
+func TestRestoreHedgeEndings(t *testing.T) {
+	ctx := t.Context()
+	if missing, err := New(mockHedge(t)).RestoreHedgeEndings(ctx, ""); missing != nil || !errors.Is(err, ErrInvalid) {
+		t.Fatal(missing, err)
 	}
-	mockHedge(t, "PutStallLimit").verify(t, nil, put(good))
-	for _, change := range []func(*StallLimit){
-		func(x *StallLimit) { x.Entity = "" },
-		func(x *StallLimit) { x.Withdrawals = 0 },
-		func(x *StallLimit) { x.Wait = time.Microsecond - 1 },
-	} {
-		bad := good
-		change(&bad)
-		mockHedge(t).verify(t, ErrInvalid, put(bad))
+	for _, tc := range []struct{ query, commit, want error }{{}, {query: io.EOF, want: io.EOF}, {commit: io.EOF, want: ErrCommitUnknown}} {
+		tx := mockHedge(t, "RestoreHedgeEndings")
+		tx.rows, tx.steps[0].err, tx.commitErr = [][]any{{int64(11)}, {int64(12)}}, tc.query, tc.commit
+		missing, err := New(tx).RestoreHedgeEndings(ctx, "desk")
+		if !errors.Is(err, tc.want) || len(tx.steps) != 0 || tc.want == nil && !slices.Equal(missing, []int64{11, 12}) || tc.want != nil && missing != nil {
+			t.Fatal(tc, missing, err)
+		}
 	}
 }
 

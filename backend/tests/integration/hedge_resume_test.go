@@ -61,9 +61,14 @@ func quotes(t *testing.T, d *database, want bool) {
 
 func stallLimit(t *testing.T, d *database, withdrawals int64, wait time.Duration) {
 	t.Helper()
-	requireOK(t, postgres.New(d.a).WithinFacts(t.Context(), func(f *postgres.Facts) error {
-		return f.PutStallLimit(t.Context(), postgres.StallLimit{Entity: btcRisk.Entity, Withdrawals: withdrawals, Wait: wait})
-	}))
+	execute(t, d.a, fmt.Sprintf(`INSERT INTO hedge_stall_limits VALUES('issuer',%d,%d)
+ ON CONFLICT(entity_id) DO UPDATE SET withdrawals=excluded.withdrawals,wait_us=excluded.wait_us`, withdrawals, wait.Microseconds()))
+}
+
+// watched asks whether the system still reads the original order.
+func watched(t *testing.T, d *database, want bool) {
+	t.Helper()
+	expect(t, d.a, "$1=(SELECT NOT closed FROM hedge_recovery_queue)", want)
 }
 
 func TestHedgeResume(t *testing.T) {
@@ -201,6 +206,7 @@ func TestHedgeResumeOtherOrder(t *testing.T) {
 	r.Sequence, r.Reference, r.Evidence.Filled, r.Fills = 2, "smaller", units(t, "0.04"), nil
 	reported(t, d.b, r, hedge.Verify)
 	expect(t, d.a, "$1=(SELECT string_agg('H-'||order_id,',') FROM hedge_endings WHERE command_id IS NULL)", id)
+	expect(t, d.a, "$1=(SELECT string_agg('H-'||order_id,',') FROM hedge_recovery_queue WHERE NOT closed)", id)
 }
 
 // A plan withdrawn before any send record has nothing for the venue to end and
@@ -359,6 +365,7 @@ func TestHedgeResumeProbeInFlight(t *testing.T) {
 	if got.Assessment.Outcome != hedge.Verify || got.Assessment.Reason != "STATE_REGRESSION" || got.Assessment.State != venue.Canceled {
 		t.Fatal("an open order was taken for a repeat of its end", got.Assessment)
 	}
+	watched(t, d, true)
 	waits(t, d, true)
 	quotes(t, d, false)
 	c.OperationID, c.ExpectedVersion = "unsettled", "3"
@@ -370,13 +377,124 @@ func TestHedgeResumeProbeInFlight(t *testing.T) {
 	// The venue repeats the end. Whoever entered it by hand at any time is still
 	// not the second person, although the latest report is not theirs.
 	ended.Channel, ended.Sequence, ended.Reference = hedge.Query, 0, "looked-up"
+	execute(t, d.a, "UPDATE hedge_recovery_queue SET manual=true")
 	reported(t, d.b, ended, hedge.Duplicate)
+	watched(t, d, false)
+	expect(t, d.a, "(SELECT NOT manual FROM hedge_recovery_queue)")
 	c.OperationID, c.ExpectedVersion = "renewed", "4"
 	opsDo(t, d, lead, c, "SECOND_REVIEWER_REQUIRED")
 	waits(t, d, true)
 	opsDo(t, d, resumeLead("other"), c, "")
 	waits(t, d, false)
 	quotes(t, d, true)
+}
+
+// The venue once calls an ended order open again. The system goes on reading the
+// original number, finds the end by itself and stops reading. Until then nobody
+// can confirm, and business stays closed for that reason too.
+func TestHedgeResumeLooksAgain(t *testing.T) {
+	d, _, r, id := endedHedge(t)
+	ctx, store, lead := t.Context(), postgres.New(d.b), resumeLead("lead")
+	r.Channel, r.Sequence = hedge.Query, 0
+	open, ended := r, r
+	ended.Evidence.State = venue.Canceled
+	reported(t, d.b, ended, hedge.Applied)
+	watched(t, d, false)
+	c := ops.HedgeResume{OperationID: "confirm", ExternalID: id, ExpectedVersion: "2", Terminal: "CANCELED", Filled: "0.08", Reason: "compared with the venue"}
+	opsDo(t, d, lead, c, "")
+	quotes(t, d, true)
+	none, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+	if err != nil || none.ID != 0 {
+		t.Fatal("a confirmed end is still looked up", none, err)
+	}
+
+	open.Reference = "open-again"
+	if a := reported(t, d.b, open, hedge.Verify); a.Reason != "STATE_REGRESSION" {
+		t.Fatal(a)
+	}
+	look := func(e venue.Evidence, reason hedge.ProbeReason, fills []venue.Fill) hedge.ProbeResult {
+		t.Helper()
+		watched(t, d, true)
+		waits(t, d, true)
+		quotes(t, d, false)
+		execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
+		probe, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+		if err != nil || probe.ID == 0 {
+			t.Fatal("nobody looks at the order again", err)
+		}
+		got, err := store.FinishProbe(ctx, probe, hedge.Observation{Reason: reason, Delay: time.Second, Evidence: e, Fills: fills, Escalated: true})
+		requireOK(t, err)
+		return got
+	}
+	if x := look(open.Evidence, hedge.Received, open.Fills); x.Assessment.Reason != "STATE_REGRESSION" || !x.Manual {
+		t.Fatal(x)
+	}
+	if x := look(venue.Evidence{Order: r.Evidence.Order}, hedge.Unavailable, nil); x.Assessment.Outcome != hedge.Verify {
+		t.Fatal(x)
+	}
+	c.OperationID, c.ExpectedVersion = "unsettled", "5"
+	opsDo(t, d, lead, c, "TERMINAL_UNCONFIRMED")
+	if x := look(ended.Evidence, hedge.Received, ended.Fills); x.Assessment.Outcome != hedge.Duplicate || x.Manual {
+		t.Fatal(x)
+	}
+	watched(t, d, false)
+	waits(t, d, true)
+	expect(t, d.a, "(SELECT NOT manual FROM hedge_recovery_queue)")
+	c.OperationID, c.ExpectedVersion = "renewed", "6"
+	opsDo(t, d, lead, c, "")
+	waits(t, d, false)
+	quotes(t, d, true)
+}
+
+// The venue refused the send at once and gave no number. A lookup then finds
+// fills. The system may not book them, but no smaller total is accepted later.
+func TestHedgeRefusedThenFilled(t *testing.T) {
+	d, _ := opsSchema(t)
+	extendSchema(t, d, "00020_direct_declines")
+	stockFixture(t, d, "100")
+	hedgePosition(t, d, btcRisk, 1, "-0.3")
+	req := hedgeRequest(t, d, btcRisk)
+	ctx, store := t.Context(), postgres.New(d.a)
+	var plan postgres.HedgeResult
+	apply(ctx, d.a, reserveHedge(req, &plan)).check(t, nil, false)
+	permit, err := store.AcquireHedge(ctx, req)
+	requireOK(t, err)
+	_, err = hedge.Dispatcher{Claim: func(context.Context, hedge.Intent) (hedge.Permit, error) { return permit, nil },
+		Enter:   func(ctx context.Context, _ hedge.Permit) (context.Context, func(), error) { return ctx, func() {}, nil },
+		Sender:  declineResponse{venue.DirectRefusal(plan.Order, "INSUFFICIENT_FUNDS", time.Now().UTC().Truncate(time.Microsecond), [32]byte{3})},
+		Decline: store.RecordDecline, Now: time.Now}.Dispatch(ctx, req.Intent)
+	requireOK(t, err)
+	expect(t, d.a, "(SELECT state='REJECTED' AND external_id IS NULL FROM venue_orders)")
+	id := externalID(t, d)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	r := hedge.Report{Intent: req.Intent, Channel: hedge.Query, Actor: "receiver", Reference: "found",
+		Evidence: venue.Evidence{Order: plan.Order, OrderID: "remote-8", At: now, State: venue.Filled, Filled: units(t, "0.2")}}
+	for i, q := range []string{"0.08", "0.12"} {
+		x := venue.Fill{Key: plan.Order.Key, OrderID: "remote-8", TradeID: fmt.Sprintf("trade-%d", i), Quantity: units(t, q), Price: units(t, "100"), FeeAsset: "USDT", At: now}
+		x.Fee, _ = x.Quantity.Mul(units(t, "0.1"))
+		r.Fills = append(r.Fills, x)
+	}
+	if a := reported(t, d.b, r, hedge.Alert); a.Reason != "ORDER_CONFLICT" || a.Remote != "" || a.Announced != units(t, "0.2") {
+		t.Fatal("the larger total was not kept", a)
+	}
+	waits(t, d, true)
+	small := r
+	small.Evidence.State, small.Evidence.Filled, small.Fills = venue.Canceled, units(t, "0.08"), r.Fills[:1]
+	for _, step := range []struct {
+		version, proof, want string
+		evidence             hedge.Report
+	}{{"3", "part", "VERIFY", small}, {"4", "whole", "APPLIED", r}} {
+		apply(ctx, d.b, importExternal(id, "source", step.proof, step.evidence)).check(t, nil, false)
+		got := opsDo(t, d, resumeLead("lead"), ops.Review{OperationID: step.proof, ExternalID: id, ExpectedVersion: step.version, Proof: step.proof, Reason: "read on the venue page"}, "")
+		if got.Status != step.want {
+			t.Fatal("wrong outcome of the evidence", step.proof, got.Status)
+		}
+	}
+	expect(t, d.a, `(SELECT state='FILLED' AND filled=0.2 AND in_flight=0 AND external_id='remote-8' FROM venue_orders)
+ AND (SELECT sum(quantity)=0.2 AND count(*)=2 FROM venue_fills) AND (SELECT net=-0.1 FROM positions) AND (SELECT held=0 AND spent=20.02 FROM hedge_holds)`)
+	opsDo(t, d, resumeLead("other"), ops.HedgeResume{OperationID: "confirm", ExternalID: id, ExpectedVersion: "5", Terminal: "FILLED", Filled: "0.2", Reason: "compared with the venue"}, "")
+	waits(t, d, false)
 }
 
 // The venue reports more fills after the end was confirmed. They are booked on
@@ -419,6 +537,7 @@ func TestHedgeResumeLateFills(t *testing.T) {
 			if a := reported(t, d.b, late, hedge.Alert); a.Reason != "TERMINAL_CONFLICT" {
 				t.Fatal(a)
 			}
+			watched(t, d, false) // Only a person can settle this one.
 			waits(t, d, true)
 			quotes(t, d, false)
 			expect(t, d.a, "(SELECT state=$1 AND filled=$2::text::numeric FROM venue_orders) AND (SELECT count(*)=$3 FROM venue_fills)", string(tc.first), tc.before, len(r.Fills))
@@ -431,6 +550,7 @@ func TestHedgeResumeLateFills(t *testing.T) {
 				}
 			}
 			review("old-amount", "3", "old", r, "VERIFY")
+			watched(t, d, false)
 			confirm.OperationID, confirm.ExpectedVersion = "too-small", "4"
 			opsDo(t, d, other, confirm, "TERMINAL_UNCONFIRMED")
 			waits(t, d, true)
@@ -442,6 +562,7 @@ func TestHedgeResumeLateFills(t *testing.T) {
  AND (SELECT net=$4::text::numeric FROM positions) AND (SELECT held=0 AND spent=$5::text::numeric FROM hedge_holds)
  AND (SELECT count(*)=1 FROM hedge_tasks WHERE terminal_order_id IS NOT NULL)`, string(tc.last), tc.total, len(late.Fills), tc.net, tc.spent)
 			waits(t, d, true)
+			watched(t, d, false)
 			confirm.OperationID, confirm.ExpectedVersion = "with-late-fill", "5"
 			opsDo(t, d, other, confirm, "EVIDENCE_MISMATCH")
 			confirm.Terminal, confirm.Filled = string(tc.last), tc.total
@@ -493,9 +614,13 @@ func TestHedgeStall(t *testing.T) {
 			t.Fatal("the alert and the gate disagree", want)
 		}
 	}
+	// Opening the book of an entity has set its limit, without any import.
+	expect(t, d.a, "(SELECT count(*)=1 AND bool_and(entity_id='issuer' AND withdrawals=5 AND wait_us=120000000) FROM hedge_stall_limits)")
 	open(true)
 	withdraw()
-	open(false) // Nobody set a limit.
+	open(true)
+	execute(t, d.a, "DELETE FROM hedge_stall_limits")
+	open(false) // Somebody took the limit away.
 	stallLimit(t, d, 3, time.Hour)
 	open(true)
 	expect(t, d.a, "(SELECT s.since_us=(extract(epoch FROM w.withdrawn_at)*1000000)::bigint FROM hedge_stalls s,hedge_withdrawals w)")
@@ -554,6 +679,11 @@ func TestHedgeEndingGuards(t *testing.T) {
 	}
 	const attach = "UPDATE hedge_endings SET command_id=(SELECT id FROM ops_commands WHERE operation_id='%s') WHERE command_id IS NULL"
 	refuse("another action", "LP022", fmt.Sprintf(attach, "by-hand"))
+	refuse("confirmed from the start", "LP022", `ALTER TABLE hedge_endings DISABLE TRIGGER hedge_ending_identity; DELETE FROM hedge_endings;
+ INSERT INTO hedge_endings SELECT entity_id,(SELECT id FROM venue_orders),id FROM ops_commands WHERE operation_id='by-hand'`)
+	refuse("no withdrawals allowed", "23514", "UPDATE hedge_stall_limits SET withdrawals=0")
+	refuse("no time allowed", "23514", "UPDATE hedge_stall_limits SET wait_us=0")
+	expect(t, d.a, "(SELECT count(*)=1 FROM hedge_endings)")
 	refuse("deleted", "LP003", "DELETE FROM hedge_endings")
 	refuse("moved", "LP003", "UPDATE hedge_endings SET order_id=order_id+1")
 	refuse("grown without a report", "LP022", "UPDATE venue_orders SET filled=0.1")
@@ -589,6 +719,62 @@ func TestHedgeEndingGuards(t *testing.T) {
 	code(t, d.migrate(t.Context(), down), "LP007")
 }
 
+// Somebody removed the rows behind the triggers. The next start puts back one
+// for every order that did end short, and all of them wait for a confirmation.
+func TestHedgeEndingRestore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state venue.State
+		late  bool
+		want  int
+	}{{"open", venue.Partial, false, 0}, {"filled", venue.Filled, false, 0}, {"canceled", venue.Canceled, false, 1}, {"completed late", venue.Canceled, true, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, _, r, id := endedHedge(t)
+			rest := r.Fills[0]
+			rest.TradeID, rest.Quantity, rest.Fee = "trade-rest", units(t, "0.12"), units(t, "0.012")
+			full := r
+			full.Evidence.State, full.Evidence.Filled, full.Fills = venue.Filled, units(t, "0.2"), append(slices.Clone(r.Fills), rest)
+			if r.Evidence.State = tc.state; tc.state == venue.Filled {
+				r = full
+			}
+			reported(t, d.b, r, hedge.Applied)
+			if tc.late {
+				apply(t.Context(), d.b, importExternal(id, "source", "statement", full)).check(t, nil, false)
+				opsDo(t, d, resumeLead("lead"), ops.Review{OperationID: "by-hand", ExternalID: id, ExpectedVersion: "2", Proof: "statement", Reason: "read on the venue page"}, "")
+			}
+			execute(t, d.a, "ALTER TABLE hedge_endings DISABLE TRIGGER USER; DELETE FROM hedge_endings; ALTER TABLE hedge_endings ENABLE TRIGGER USER")
+			waits(t, d, false)
+			restore := func(entity string) []int64 {
+				t.Helper()
+				missing, err := postgres.New(d.a).RestoreHedgeEndings(t.Context(), entity)
+				requireOK(t, err)
+				return missing
+			}
+			if got := restore("neighbor"); len(got) != 0 {
+				t.Fatal("orders of another entity", got)
+			}
+			waits(t, d, false)
+			got := restore(btcRisk.Entity)
+			if len(got) != tc.want || tc.want == 1 && fmt.Sprintf("H-%d", got[0]) != id {
+				t.Fatal("wrong orders wait for a confirmation", got)
+			}
+			waits(t, d, tc.want == 1)
+			quotes(t, d, tc.state == venue.Filled)
+			if again := restore(btcRisk.Entity); len(again) != 0 {
+				t.Fatal("restored twice", again)
+			}
+			if tc.state == venue.Filled {
+				// Nothing was left of this one. An older answer changes nothing.
+				r.Channel, r.Sequence, r.Reference = hedge.Query, 0, "older"
+				r.Evidence.State, r.Evidence.Filled, r.Fills = venue.Partial, units(t, "0.08"), r.Fills[:1]
+				reported(t, d.b, r, hedge.Verify)
+				watched(t, d, false)
+				quotes(t, d, true)
+			}
+		})
+	}
+}
+
 // Orders that ended before the table existed wait for a confirmation too.
 func TestHedgeEndingUpgrade(t *testing.T) {
 	d, _, r, id := endedHedge(t)
@@ -602,6 +788,8 @@ func TestHedgeEndingUpgrade(t *testing.T) {
 	requireOK(t, d.migrate(t.Context(), up))
 	expect(t, d.a, "$1=(SELECT string_agg('H-'||order_id,',') FROM hedge_endings WHERE command_id IS NULL)", id)
 	waits(t, d, true)
+	// The entity opened its book before the limit existed.
+	expect(t, d.a, "(SELECT count(*)=1 AND bool_and(entity_id='issuer' AND withdrawals=5 AND wait_us=120000000) FROM hedge_stall_limits)")
 }
 
 func orderNumber(t *testing.T, d *database, remote string) (id int64) {

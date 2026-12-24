@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -26,19 +25,22 @@ func actionGrant(action string) string {
 	return action
 }
 
-// StallLimit bounds how often in a row a hedge may be withdrawn before it was
-// sent, and for how long, until new business stops. The hedger itself goes on.
-type StallLimit struct {
-	Entity      string
-	Withdrawals int64
-	Wait        time.Duration
-}
-
-func (f *Facts) PutStallLimit(ctx context.Context, x StallLimit) error {
-	if !identifier.MatchString(x.Entity) || x.Withdrawals <= 0 || x.Wait < time.Microsecond {
-		return ErrInvalid
+// RestoreHedgeEndings gives every hedge that ended short, but has no row that
+// says so, an unconfirmed one. It returns the orders that now stop business.
+func (s *Store) RestoreHedgeEndings(ctx context.Context, entity string) ([]int64, error) {
+	if !identifier.MatchString(entity) {
+		return nil, ErrInvalid
 	}
-	return f.q.PutStallLimit(ctx, db.PutStallLimitParams{EntityID: x.Entity, Withdrawals: x.Withdrawals, WaitUs: x.Wait.Microseconds()})
+	var missing []int64
+	err := s.WithinFacts(ctx, func(f *Facts) error {
+		var err error
+		missing, err = f.q.RestoreHedgeEndings(ctx, entity)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return missing, nil
 }
 
 type resumption struct {

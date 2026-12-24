@@ -233,10 +233,37 @@ func TestReportAfterTheEnd(t *testing.T) {
 	}
 	direct := ended(venue.Rejected, "0")
 	direct.Remote = ""
-	check(direct, report(Query, venue.Canceled, "0.08", first), Alert, "ORDER_CONFLICT", "REJECTED", "0", "0")
 	if a = check(direct, report(Manual, venue.Canceled, "0.08", first), Applied, "CONFIRMED", "CANCELED", "0.08", "0.08"); a.Remote != "external-1" {
 		t.Fatal("the venue number was not kept", a)
 	}
+	// The system may not book on such an order, but the total it read counts.
+	a = check(direct, report(Query, venue.Filled, "0.2", first, rest), Alert, "ORDER_CONFLICT", "REJECTED", "0", "0.2")
+	if direct.Progress = a.Progress; a.Remote != "" || !a.Review {
+		t.Fatal("a refused order took a number that nobody checked", a)
+	}
+	check(direct, report(Manual, venue.Canceled, "0.08", first), Verify, "QUANTITY_REGRESSION", "REJECTED", "0", "0.2")
+	check(direct, report(Manual, venue.Filled, "0.2", first, rest), Applied, "CONFIRMED", "FILLED", "0.2", "0.2")
+
+	// So does a total that arrives while people still look at an earlier one. The
+	// total of another order, or of one that cannot exist, does not.
+	short = ended(venue.Canceled, "0.08", first)
+	short.Review = true
+	check(short, report(Query, venue.Canceled, "0.12", first, second), Alert, "REVIEW_REQUIRED", "CANCELED", "0.08", "0.12")
+	other := report(Query, venue.Canceled, "0.12", first, second)
+	other.Evidence.OrderID = "external-2"
+	impossible := report(Query, venue.Filled, "0.12", first, second)
+	altered := report(Query, venue.Canceled, "0.12", first, second)
+	altered.Evidence.Order.Key.ClientID = "another"
+	unnamed := report(Query, venue.Canceled, "0.12", first, second)
+	unnamed.Evidence.OrderID = "not a number"
+	for _, x := range []Report{other, impossible, altered, unnamed} {
+		short.Review = true
+		check(short, x, Alert, "REVIEW_REQUIRED", "CANCELED", "0.08", "0.08")
+		short.Review = false
+		check(short, x, Alert, "ORDER_CONFLICT", "CANCELED", "0.08", "0.08")
+	}
+	short.Remote = ""
+	check(short, unnamed, Alert, "ORDER_CONFLICT", "CANCELED", "0.08", "0.08")
 
 	// A gap in the pushes hides nothing either.
 	open := Prior{Progress: Progress{Version: 7, Sequence: 1, Remote: "external-1", Announced: n("0.08")}, State: venue.Partial, Filled: n("0.08"), Fills: []venue.Fill{first}}

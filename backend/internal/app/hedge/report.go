@@ -125,6 +125,14 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	if !r.Valid() || r.Intent != p.Intent || r.Channel == Manual && r.ExpectedVersion != prev.Version {
 		return stop(prev, Alert, "STALE_AUTHORITY")
 	}
+	// The largest total ever named for this order stays on record, even if this
+	// report is refused below. No smaller one can settle the order after that.
+	// Another venue number is another order, and its total says nothing here.
+	same := e.Order == p.Order && spot.ValidStatus(e) && token.MatchString(e.OrderID) && (prev.Remote == "" || prev.Remote == e.OrderID)
+	seen := prev.Announced
+	if same {
+		prev.Announced = seen.Max(e.Filled)
+	}
 	if prev.Review && r.Channel != Manual {
 		return stop(prev, Alert, "REVIEW_REQUIRED")
 	}
@@ -135,18 +143,14 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	}
 	// Once an order has ended, a person with verified evidence can still add
 	// fills that the venue reported too late. No automatic channel can.
-	booked := prev.Announced
+	booked := seen
 	if prev.State.Terminal() {
 		booked = prev.Filled
 	}
 	late := r.Channel == Manual && e.State.Terminal() && e.Filled.Cmp(booked) > 0
-	if e.Order != p.Order || prev.Terminal == venue.Rejected && prev.Remote == "" && !late || !spot.ValidStatus(e) || !token.MatchString(e.OrderID) || prev.Remote != "" && prev.Remote != e.OrderID {
+	if !same || prev.Terminal == venue.Rejected && prev.Remote == "" && !late {
 		return stop(prev, Alert, "ORDER_CONFLICT")
 	}
-	// The largest total ever seen stays on record, even if this report is
-	// refused below. No smaller one can settle the order after that.
-	seen := prev.Announced
-	prev.Announced = seen.Max(e.Filled)
 	if r.Channel == Push && r.Sequence > prev.Sequence+1 {
 		return stop(prev, Verify, "SEQUENCE_GAP")
 	}

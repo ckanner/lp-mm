@@ -170,6 +170,11 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
       <p className="ops-notice" data-warn={pending}>
         {item.resume?.terminal === "REJECTED" ? "场所已拒绝" : phase[item.state]}。{item.reason}
       </p>
+      {pending && (
+        <p className="ops-muted">
+          系统按原单号查到一致的结果后会自动更新。仍有冲突或一直查不到时，请由核验人导入场所凭据，再由另一人在本页核查。
+        </p>
+      )}
       {item.resume && <Resume desk={desk} item={item} resume={item.resume} />}
       <ReviewDetails report={report} />
       {canCheck && item.preview && writable(desk.access, "EXTERNAL_READ", "EXTERNAL_REVIEW") && (

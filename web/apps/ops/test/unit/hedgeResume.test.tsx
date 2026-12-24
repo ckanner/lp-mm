@@ -1,6 +1,6 @@
 import * as api from "@lpmm/contracts/operations";
 import { pending } from "@lpmm/session/pending";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import sample from "../../../../test/fixtures/operations.json";
 import Operations from "../../src/live/Operations";
@@ -152,6 +152,14 @@ test("补记后全部成交的原单仍须确认，提示已无未成交，提�
   expect(() => checkCase(rest, rest.externalId)).toThrow();
 });
 
+test("未确认的外单说明系统会再查，也可以走人工凭据", async () => {
+  const guide = /按原单号查到一致的结果后会自动更新.*由核验人导入场所凭据，再由另一人在本页核查/;
+  await open({ ...order, state: "UNVERIFIED", reason: "STATE_REGRESSION", resume: undefined });
+  expect(screen.getByText(guide)).toBeVisible();
+  cleanup();
+  await open(order);
+  expect(screen.queryByText(guide)).toBeNull();
+});
 test("终态之后的凭据成交更多时可以补记", async () => {
   const late = { ...order, ...statement("CANCELED", "0.09", trade("E-420", "0.03", "NEW")) };
   await open(late, lead({ grants: [...scope, "EXTERNAL_REVIEW"] }));

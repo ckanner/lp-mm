@@ -63,7 +63,6 @@ type localFacts interface {
 	PutTradingPolicy(context.Context, catalog.Key, string, orders.Policy, int64, string) (postgres.Result, error)
 	ApplyRegistry(context.Context, ops.Operator, registry.Prepared) (registry.Result, error)
 	ApprovePolicyBoard(context.Context, board.Approval) (postgres.Result, error)
-	PutStallLimit(context.Context, postgres.StallLimit) error
 	ApprovePolicyChoices(context.Context, postgres.PolicyChoices) (postgres.Result, error)
 	CaptureBoardResume(context.Context, string, int64) (board.ResumeCut, error)
 	ApproveBoardResume(context.Context, board.ResumeProof) (postgres.Result, error)
@@ -193,10 +192,6 @@ func (x *localScenario) resize(s deskSizes) {
 // A quantity tier is valued this far above the observed ask before it meets the
 // single order limit. The signed approval carries it. 待甲方回签。
 const tierBuffer = "500"
-
-// Quotes and orders stop once a hedge was withdrawn unsent this often in a row,
-// or has been for this long. A probe is escalated at the same point. 待业务确认。
-var stallLimit = postgres.StallLimit{Entity: issuer, Withdrawals: 5, Wait: 2 * time.Minute}
 
 // The entire authority is ephemeral and deliberately has no remote venue or
 // reusable credential. BG05 validates the binding like any other import.
@@ -358,9 +353,6 @@ func (x *localScenario) seed(ctx context.Context, f localFacts) error {
 		}
 	}
 	if _, err := f.ApprovePolicyBoard(ctx, x.approval); err != nil {
-		return err
-	}
-	if err := f.PutStallLimit(ctx, stallLimit); err != nil {
 		return err
 	}
 	_, err := f.ChangeExecution(ctx, hedge.Command{Entity: issuer, ID: "initialize", Actor: enrollment, Writer: x.writer, CanResume: true, Reconciled: true, Required: []string{worker}})

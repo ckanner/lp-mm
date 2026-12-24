@@ -175,6 +175,16 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 	if err != nil {
 		return err
 	}
+	// The wallet neither quotes nor hedges.
+	if cfg.Action != "wallet" {
+		missing, err := r.trading.RestoreHedgeEndings(ctx, issuer)
+		if err != nil {
+			return err
+		}
+		if len(missing) > 0 {
+			slog.Error("终态外单缺少确认状态，已按未确认补上，报价与对冲停止，等待人工确认", "orders", missing)
+		}
+	}
 	return r.start(ctx, cfg, net.Listen)
 }
 

@@ -359,7 +359,7 @@ func TestMaterialSeed(t *testing.T) {
 		}
 	}
 	index := slices.Index(r.order, "wallet")
-	if index < 0 || !slices.Equal(r.order[index:], []string{"wallet", "authority", "stall-limit", "control"}) {
+	if index < 0 || !slices.Equal(r.order[index:], []string{"wallet", "authority", "control"}) {
 		t.Fatal("wallet order")
 	}
 	failed := &materialSeed{&seedTrace{t: t, failAt: index + 1}}

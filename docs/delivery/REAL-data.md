@@ -194,7 +194,10 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | 止损解除后，预留时的全量减仓单仍发出 | `TestRecheckNeedsSameMode`、`TestHedgeStopLiftedBeforeClaim`（多空两向，含解除与领取并发） |
 | 在途查单晚于人工终态返回，使单人即可确认，或同量非终态被当作重复 | `TestReportAfterTheEnd`、`TestHedgeResumeProbeInFlight`、`TestHedgeResumeSecondReviewer` |
 | 终态后的迟到成交漏记、重复记、单人放行，或改用较小数量恢复 | `TestReportAfterTheEnd`、`TestHedgeResumeLateFills`，前端「终态之后的凭据成交更多时可以补记」「补记数量不得超过原单未成交数量」 |
-| 反复撤回而不告警、不停止，或发出后、无需对冲后仍不恢复 | `TestStallLimit`、`TestEndedHedgeAlert`、`TestHedgeStall` |
+| 直接被拒的原单后来查到成交，丢掉较大数量后按较小数量入账 | `TestReportAfterTheEnd`、`TestHedgeRefusedThenFilled` |
+| 终态后又称未终结，系统不再查单，或查回终态后仍不关闭 | `TestHedgeResumeLooksAgain`、`TestHedgeResumeProbeInFlight`，前端「未确认的外单说明系统会再查」 |
+| 终态外单缺状态行而放行，新增时冒充已确认 | `TestHedgeEndingRestore`、`TestStartRestoresHedgeEndings`、`TestHedgeEndingGuards` |
+| 反复撤回而不告警、不停止，或发出后、无需对冲后仍不恢复，或新旧法人没有上限 | `TestEndedHedgeAlert`、`TestHedgeStall`、`TestHedgeEndingUpgrade` |
 | 直接改库冒充确认，用旧回执或别单回执确认 | `TestHedgeEndingGuards`、`TestHedgeResumeOtherOrder` |
 | 放行检查逐张读历史外单 | `TestHedgeResumeLongHistory` |
 | 真实兑换持仓不计入敞口，或被自动对冲 | `TestWalletConvertDesk` |
@@ -234,11 +237,11 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | 币安测试网重置余额 | 账本与钱包不符，任务停止，换新授权与新库 |
 | 风险计量币 | 只支持 USD |
 | 系统查得的终态 | 由一名负责人确认即可。有过人工回报的原单须另一人确认 |
-| 从未发送的撤回 | 不停止业务。同一币对连续 5 次，或从第一次起满 2 分钟，告警并停止报价和下单，发出或无需对冲后清零 |
+| 从未发送的撤回 | 不停止业务。同一币对连续 5 次，或从第一次起满 2 分钟，告警并停止报价和下单，发出或无需对冲后清零。上限由迁移写入，累计笔数另有只增不减的指标 |
 
 ### 已知限制
 
-1. **外单撤余、未成交或被拒后，报价与对冲停止，等运营人员确认。** 确认入口在运营台外单核查页，规则见[复核后恢复](./T64-terminal.md)。查无、超时或明细不齐时不能确认，要等查回终态。确定从未发送的撤回不需要确认，但连续撤回有上限。场所误报了更大的成交量时不能改小，须另走更正。外汇经纪商外单不在确认范围，列入 D5 前置条件。
+1. **外单撤余、未成交或被拒后，报价与对冲停止，等运营人员确认。** 确认入口在运营台外单核查页，规则见[复核后恢复](./T64-terminal.md)。查无、超时或明细不齐时不能确认，要等查回终态。确定从未发送的撤回不需要确认，但连续撤回有上限。场所误报了更大的成交量时不能改小，须另走更正。外汇经纪商外单不在确认范围，列入 D5 前置条件。**测试网与真实通道还没有核验凭据的导入入口**，只能靠系统查回终态。须人工了结的冲突会一直停止，不会误放行。该入口是开放真实通道的前置条件，列入 C1。
 2. 每次对冲在查回原单前暂停报价，通常约 5 秒。
 3. 常驻服务没有真实法币行情，法币币对不可用，等 D5。
 4. **钱包兑换的 `USDT/USD` 持仓计入组合敞口，又不自动对冲，积累后会占满机构客户共用的组合上限，机构报价随之停止。** 目前没有对外开放兑换，不会发生。由 `OC13`、`OC14` 承接，开放前必须具备其一：独立的兑换持仓额度，或明确的换汇处置流程。两种做法都要有接近上限的告警。
