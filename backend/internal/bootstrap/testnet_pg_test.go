@@ -18,6 +18,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -125,6 +126,13 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 	cfg := persistentExample(t)
 	cfg.Market, cfg.Sandbox = "testnet", v
 	checkLocal(t, persistentSeed(ctx, cfg, owner))
+	// A due stable coin position waits for the conversion workflow. The BTC
+	// hedge below still has to run beside it, valued with it.
+	checkLocal(t, postgres.New(owner).WithinFacts(ctx, func(f *postgres.Facts) error {
+		coin := risk.Key{Entity: issuer, Instrument: market.StableDollar}
+		_, err := f.ApplyExecution(ctx, risk.Fill{Key: coin, ID: 1 << 40, Quantity: fixed("7"), Price: fixed("1"), At: time.Unix(1000, 0).UTC(), Window: risk.Window{Key: coin, Revision: 1, LongWait: time.Second, ShortWait: time.Second}})
+		return err
+	}))
 	x, err := persistentScenario(cfg)
 	checkLocal(t, err)
 	rt.Action = "worker"
@@ -286,7 +294,7 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
  (SELECT count(*)=1 AND bool_and(state='FILLED' AND filled=0.05) FROM venue_orders)
  AND (SELECT count(*)=1 FROM venue_fills)
  AND (SELECT count(*)=1 AND bool_and(closed) FROM hedge_recovery_queue)
- AND (SELECT count(*)=1 AND bool_and(net=$1::text::numeric) FROM positions)
+ AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE $1::text::numeric END) FROM positions)
  AND (SELECT count(*)=2 AND bool_and(NOT refresh_required AND available=CASE WHEN asset='BTC' THEN $2::text::numeric ELSE $3::text::numeric END) FROM hedge_inventory)
  AND NOT EXISTS(SELECT FROM hedge_holds WHERE held>0) AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades) AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`, net, v.wallets[0].Available.String(), v.wallets[1].Available.String()).Scan(&ok))
 	if !ok {
@@ -357,7 +365,7 @@ func terminalRecovery(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, termin
    (SELECT count(*)=1 AND bool_and(state='PARTIAL' AND filled=0.02) FROM venue_orders)
    AND (SELECT count(*)=1 FROM venue_fills)
    AND (SELECT count(*)=1 AND bool_and(NOT closed AND NOT manual) FROM hedge_recovery_queue)
-   AND (SELECT count(*)=1 AND bool_and(net=-0.03002) FROM positions)
+   AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE -0.03002 END) FROM positions)
    AND (SELECT count(*)=1 AND bool_and(spent=1400 AND held=2100) FROM hedge_holds WHERE asset='USDT')
    AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`).Scan(&ok))
 			if !ok || v.lookups != i+1 || len(v.sent) != 1 {
@@ -387,7 +395,7 @@ func terminalRecovery(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, termin
    AND (SELECT count(*)=$3 FROM venue_fills)
    AND (SELECT count(*)=$3 FROM journals WHERE event_kind='VENUE_FILL')
    AND (SELECT count(*)=1 AND bool_and(closed) FROM hedge_recovery_queue)
-   AND (SELECT count(*)=1 AND bool_and(net=$4::text::numeric) FROM positions)
+   AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE $4::text::numeric END) FROM positions)
    AND (SELECT count(*)=2 AND bool_and(NOT refresh_required AND available=CASE WHEN asset='BTC' THEN $5::text::numeric ELSE $6::text::numeric END) FROM hedge_inventory)
    AND (SELECT count(*)=1 AND bool_and(held=0 AND spent=$7::text::numeric) FROM hedge_holds)
    AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades)`,

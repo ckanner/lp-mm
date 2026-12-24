@@ -147,7 +147,7 @@ WITH
    FROM market_heads h
    JOIN market_books b USING(venue,pair,generation,sequence_no)
    JOIN market_source_versions v USING(venue,pair,revision)
-   WHERE h.active AND pair IN (SELECT instrument FROM current_risk WHERE net<>0)
+   WHERE h.active AND pair IN (SELECT CASE WHEN r.instrument='USDT/USD' THEN h.pair ELSE r.instrument END FROM current_risk r WHERE r.net<>0)
  )
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,
  jsonb_build_object('Asset','USD',

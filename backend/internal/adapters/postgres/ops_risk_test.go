@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 )
 
 func TestRiskFramePolicy(t *testing.T) {
@@ -68,11 +69,17 @@ func TestFrameValuation(t *testing.T) {
 		{"no book", "2", "150", []json.RawMessage{}, "", ""},
 		{"no readable book", "2", "150", []json.RawMessage{json.RawMessage("[]"), book("rumour", "100", "110", orderUS+1)}, "", ""},
 		{"no dollar range", "2", "150", []json.RawMessage{late}, "-148", ""},
+		{"a coin takes the dollar range", "-10", "8", []json.RawMessage{near}, "-3", "11"},
+		{"a coin outlives its range", "-10", "8", []json.RawMessage{late}, "", ""},
 		{"other pair", "2", "150", []json.RawMessage{asJSON(ether)}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := "777" // An evaluation from an earlier market never fills a gap.
-			rows := []framePosition{{Position: ops.Position{Pair: "BTC/USDT", Net: tc.net, Unrealized: &old, Sendable: new("0")}, OpenCost: tc.cost, MarkUS: orderUS}}
+			pair := "BTC/USDT"
+			if strings.HasPrefix(tc.name, "a coin") {
+				pair = market.StableDollar
+			}
+			rows := []framePosition{{Position: ops.Position{Pair: pair, Net: tc.net, Unrealized: &old, Sendable: new("0")}, OpenCost: tc.cost, MarkUS: orderUS}}
 			var v ops.Risk
 			runSQL(t, []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(ops.Aggregate{Asset: "USD"}), asJSON(rows), []byte("[]"), asJSON(tc.books))},
 				func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk", true); return e }, nil)
@@ -86,6 +93,12 @@ func TestFrameValuation(t *testing.T) {
 			}
 			if (v.ExpiresAt == v.AsOf) != (tc.profit == "") {
 				t.Fatal("an unpriced position left the view actionable", v.ExpiresAt)
+			}
+			if pair != market.StableDollar {
+				return
+			}
+			if len(v.Alerts) != 1 || v.Alerts[0].Text != "该币对不自动对冲，待兑换功能处理" || v.Alerts[0].Since != v.AsOf || *v.Positions[0].Sendable != "0" {
+				t.Fatal("a position nobody hedges looks handled", v.Alerts)
 			}
 		})
 	}

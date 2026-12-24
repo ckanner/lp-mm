@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strconv"
@@ -9,6 +10,8 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
@@ -52,10 +55,16 @@ func (x framePosition) value(books []json.RawMessage, us int64) (profit, gross *
 	}
 	for _, raw := range books {
 		var c routeBook
-		if json.Unmarshal(raw, &c) != nil || c.Route.Pair != x.Pair {
+		if json.Unmarshal(raw, &c) != nil || x.Pair != market.StableDollar && c.Route.Pair != x.Pair {
 			continue
 		}
 		b, err := c.decode(us)
+		if x.Pair == market.StableDollar {
+			if !time.UnixMicro(us).Before(b.Peg.Until) {
+				continue
+			}
+			b = orders.DollarBook(b)
+		}
 		if err != nil || len(b.Bids) == 0 || len(b.Asks) == 0 {
 			continue
 		}
@@ -166,7 +175,16 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 		if priced = priced && gross != nil; priced {
 			total, _ = total.Add(*gross)
 		}
-		if x.Stale || x.MarkUS <= 0 || x.MarkUS > row.CapturedUs || x.Unrealized == nil || x.Sendable == nil {
+		if x.Pair == market.StableDollar {
+			// Nothing evaluates this position, so only its price can expire.
+			x.Sendable = new("0")
+			if x.Net != "0" {
+				r.Alerts = append(r.Alerts, ops.Alert{ID: "CONVERT-USDT", Source: x.Pair, Text: "该币对不自动对冲，待兑换功能处理", Since: *cmp.Or(x.Since, &r.AsOf), ObservedOnly: true, Reference: "CONVERT"})
+			}
+			if x.Unrealized == nil {
+				expiry = row.CapturedUs
+			}
+		} else if x.Stale || x.MarkUS <= 0 || x.MarkUS > row.CapturedUs || x.Unrealized == nil || x.Sendable == nil {
 			expiry = min(expiry, row.CapturedUs)
 		} else {
 			expiry = min(expiry, x.MarkUS+opsViewTTL.Microseconds())

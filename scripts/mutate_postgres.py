@@ -431,6 +431,9 @@ def trader_risk_times(probe):
     ]:
         probe("internal/gen/db", "ops_risk.sql.go", before, after, "TestTraderRiskLateLots")
     probe("internal/gen/db", "ops_risk.sql.go", "h.active AND pair IN", "pair IN", "TestTraderRiskFrame")
+    probe("internal/gen/db", "risk.sql.go", " AND instrument<>'USDT/USD'", "", "TestConversionPosition")
+    probe("internal/gen/db", "ops_risk.sql.go", "CASE WHEN r.instrument='USDT/USD' THEN h.pair ELSE r.instrument END", "r.instrument", "TestConversionPosition")
+    probe("internal/adapters/postgres", "orders_gate.go", "Short: o.High, Source: o.Origin", "Short: o.Price, Source: o.Origin", "TestConversionPosition")
 
 
 def item_stamps(probe):

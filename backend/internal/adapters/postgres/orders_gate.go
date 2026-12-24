@@ -57,6 +57,7 @@ type orderGate struct {
 	controls        map[string]orders.Control
 	stable          catalog.Observation
 	marks           map[string]risk.Mark
+	observations    map[string]catalog.Observation
 	authority       *board.Runtime
 }
 
@@ -248,6 +249,12 @@ func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []live
 			g.marks[symbol] = c.USDPerBase
 		}
 	}
+	// The same observation that settles a stable coin also prices a position in it.
+	for asset, o := range g.observations {
+		if !o.At.After(g.At) && g.At.Before(o.Until) {
+			g.marks[asset+"/USD"] = risk.Mark{Long: o.Price, Short: o.High, Source: o.Origin, Version: o.Version, At: o.At}
+		}
+	}
 	// A stale second leg must not become the first leg's unpriced
 	// portfolio position. Check all required marks before any such read.
 	symbols := slices.Sorted(maps.Keys(g.Controls))
@@ -263,6 +270,9 @@ func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []live
 	for _, symbol := range symbols {
 		in, c := g.Controls[symbol], g.controls[symbol]
 		gross, _, err := f.portfolio(ctx, in.Position.Key, g.marks)
+		if errors.Is(err, risk.ErrUnpriced) {
+			return quoteRefusal{orders.ErrUnavailable, quoteValuation}
+		}
 		if err != nil {
 			return err
 		}
@@ -299,7 +309,8 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 		return orderGate{}, orders.ErrUnavailable
 	}
 	g.product = v
-	g.stable = s.Observations[v.Product.Settlement.Asset]
+	g.observations = s.Observations
+	g.stable = g.observations[v.Product.Settlement.Asset]
 	g.controls = s.Controls
 	base, _, _ := strings.Cut(pair, "/")
 	b, err := f.QuoteBudget(ctx, s.Entity, s.Institution, base)

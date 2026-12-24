@@ -19,6 +19,11 @@ func TestBookMarkDirections(t *testing.T) {
 	if !ok || m.Long != n("0.299999999999999999") || m.Short != n("0.700000000000000001") || m.Source != "kraken+bitstamp" || m.Version != 9 || !m.At.Equal(b.Peg.At) {
 		t.Fatal(m, ok)
 	}
+	stable := DollarBook(b)
+	if m, ok = BookMark(stable); !ok || stable.Pair != market.StableDollar || stable.Venue != "A" || !stable.ValidUntil.Equal(b.Peg.Until) ||
+		m.Long != b.Peg.Bid || m.Short != b.Peg.Ask || m.Source != "bitstamp" || m.Version != 1 || !m.At.Equal(b.Peg.At) {
+		t.Fatal("wrong price of the coin itself", stable, m)
+	}
 	late := b
 	late.Peg.At = now.Add(time.Second)
 	if m, _ = BookMark(late); !m.At.Equal(now) {

@@ -592,7 +592,7 @@ def dollar_warnings():
     detect('internal/adapters/postgres', 'ops_risk.go', 'hit = hit || alarm', 'hit = alarm', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'if invalid {', 'if invalid && !hit {', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'net.Abs().String()', 'net.String()', 'TestDollarWarnings')
-    detect('internal/adapters/postgres', 'ops_risk.go', 'ObservedOnly: true', 'ObservedOnly: false', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'Since: r.AsOf, ObservedOnly: true', 'Since: r.AsOf, ObservedOnly: false', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'warn("NET", "美元净额超出可表示范围。请核对逐币账本，暂停依赖此读数。")', '', 'TestDollarWarnings')
 
 
@@ -1900,7 +1900,17 @@ def main():
         ('internal/adapters/postgres', 'ops_risk.go', 'v.Cmp(*gross) > 0', 'v.Cmp(*gross) < 0', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', 'if priced = priced && gross != nil; priced {', 'if gross != nil {', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', 'net.Mul(b.Asks[0].Price)', 'net.Mul(b.Bids[0].Price)', 'TestFrameValuation'),
-        ('internal/adapters/postgres', 'ops_risk.go', '|| c.Route.Pair != x.Pair', '', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', '&& c.Route.Pair != x.Pair', '&& false', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', '!time.UnixMicro(us).Before(b.Peg.Until)', 'false', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'x.Sendable = new("0")', 'x.Sendable = &x.Net', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if x.Net != "0" {', 'if false {', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'errors.Is(err, risk.ErrUnpriced)', 'false', 'TestQuoteRejectionFacts'),
+        ('internal/adapters/postgres', 'orders_gate.go', '!o.At.After(g.At) && ', '', 'TestAllLegControlsBeforePortfolio'),
+        ('internal/adapters/postgres', 'orders_gate.go', '&& g.At.Before(o.Until)', '', 'TestAllLegControlsBeforePortfolio'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'g.marks[asset+"/USD"]', 'g.marks[asset]', 'TestQuoteRejectionFacts'),
+        ('internal/adapters/postgres', 'risk_control.go', 'risk.ErrUnpriced', 'risk.ErrInvalid', 'TestEvaluateTransaction'),
+        ('internal/bootstrap', 'local_seed.go', 'market.StableDollar: stable', '"USDT": stable', 'TestLiveControlWindow'),
+        ('internal/domain/orders', 'routes.go', 'Price: b.Peg.Bid', 'Price: b.Peg.Ask', 'TestBookMarkDirections'),
     ]:
         detect(*case)
 

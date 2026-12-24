@@ -205,8 +205,9 @@ func hedgeInput(c risk.Config, book market.Snapshot) (risk.Input, map[string]ris
 	if !ok {
 		return risk.Input{}, nil, false
 	}
+	stable, _ := orders.BookMark(orders.DollarBook(book))
 	return risk.Input{Config: c, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: mark, USDPerQuote: book.Peg.Ask, VenueAvailable: true},
-		map[string]risk.Mark{symbol: mark}, true
+		map[string]risk.Mark{symbol: mark, market.StableDollar: stable}, true
 }
 
 func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) error {

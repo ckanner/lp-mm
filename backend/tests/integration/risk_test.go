@@ -197,7 +197,7 @@ func TestRiskPortfolioSerialization(t *testing.T) {
 		riskCheck(t, d.a, eth, "-0.7", "100", "0")
 		if !rollback {
 			in := riskCase(t, btcRisk, 2)
-			apply(t.Context(), d.a, riskRun(in, nil, &decision)).check(t, risk.ErrInvalid, false)
+			apply(t.Context(), d.a, riskRun(in, nil, &decision)).check(t, risk.ErrUnpriced, false)
 			apply(t.Context(), d.a, riskRun(in, map[string]risk.Mark{eth.Instrument: flat(t, "100")}, &decision)).check(t, nil, false)
 			if !decision.BlockBuy || decision.BlockSell || !decision.Alarm {
 				t.Fatal(decision)

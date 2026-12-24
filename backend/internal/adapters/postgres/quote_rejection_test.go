@@ -67,6 +67,19 @@ func TestQuoteRejectionFacts(t *testing.T) {
 	ctrl.Until = sampleTime
 	m.scope.Controls[m.source.Pair] = ctrl
 	check(untilStep(m.gates(), "OtherRiskPositions"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
+	// A stable coin position takes its price from the settlement observation.
+	m = orderFixture(t)
+	holding := func(pair string) []sqlStep {
+		steps := m.gates()
+		return append(steps[:len(steps)-1], rowOf("OtherRiskPositions", [][]any{{pair, "-0.01"}}))
+	}
+	orderRun(t, append(holding(market.StableDollar), rowOf("CreateQuote", "Q1"), countOf("OrderAudit", 1)), func(f *Facts) error {
+		_, err := f.RequestQuote(t.Context(), m.scope, m.req)
+		return err
+	}, nil)
+	// Its price ends with the observation. So does that of any other position
+	// without a market. Only the quote stops, with the reason in the audit.
+	check(holding("ETH/USDT"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
 	m = orderFixture(t)
 	m.req.Quantity = "4"
 	check(m.gates(), orders.ErrUnavailable, "QUOTE_DIRECTION_LIMIT")
@@ -170,6 +183,21 @@ func TestAllLegControlsBeforePortfolio(t *testing.T) {
 		}, orders.ErrUnavailable)
 	}
 	check("QUOTE_RISK_VALUATION")
+	// The coin's own observation has a clock too. At its end the position is
+	// unpriced, whatever the product itself settles in.
+	coin := orderGate{controls: m.scope.Controls, observations: m.scope.Observations, Gate: orders.Gate{At: sampleTime, Controls: map[string]risk.Input{m.source.Pair: first}}}
+	o := coin.observations["USDT"]
+	for _, x := range [][2]time.Time{{sampleTime.Add(-time.Second), sampleTime}, {sampleTime.Add(time.Microsecond), sampleTime.Add(time.Second)}} {
+		o.At, o.Until = x[0], x[1]
+		coin.observations["USDT"] = o
+		orderRun(t, []sqlStep{rowOf("OtherRiskPositions", [][]any{{market.StableDollar, "1"}})}, func(f *Facts) error {
+			err := f.prepareControls(t.Context(), &coin, nil)
+			if got := rejectionCode(desk.Quote, err); got != "QUOTE_RISK_VALUATION" {
+				t.Fatal(got)
+			}
+			return err
+		}, orders.ErrUnavailable)
+	}
 	halted := controls[m.source.Pair]
 	halted.Halted = true
 	controls[m.source.Pair] = halted

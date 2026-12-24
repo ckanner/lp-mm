@@ -26,6 +26,10 @@ func TestLiveControlWindow(t *testing.T) {
 	check("the range ends first", b, at.Add(time.Second), at.Add(2*time.Second))
 	local := localBook(1, 4, at)
 	check("the injected book is not aged", local, at, at.Add(time.Minute))
+	in, marks, ok := hedgeInput(all[symbol].Config, local)
+	if coin := marks[market.StableDollar]; !ok || len(marks) != 2 || marks[symbol] != in.USDPerBase || coin.Long != local.Peg.Bid || coin.Short != local.Peg.Ask || !coin.Valid() {
+		t.Fatal("a coin position would stop every hedge", marks)
+	}
 	for name, spoil := range map[string]func(*market.Snapshot){
 		"no range": func(b *market.Snapshot) { b.Peg = market.Peg{} },
 		"no price": func(b *market.Snapshot) { b.Asks = nil },

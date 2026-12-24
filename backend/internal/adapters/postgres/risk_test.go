@@ -267,6 +267,10 @@ func TestEvaluateTransaction(t *testing.T) {
 	tx := runner()
 	tx.rows = [][]any{{"DOGE/USDT", "0.1"}}
 	tx.steps = tx.steps[:len(positionRead)+1]
+	tx.check(t, risk.ErrUnpriced, eval)
+	tx = runner()
+	tx.rows = [][]any{{"ETH/USDT", "one"}}
+	tx.steps = tx.steps[:len(positionRead)+1]
 	tx.check(t, risk.ErrInvalid, eval)
 	in.Config.Revision = 0
 	tx = runner()

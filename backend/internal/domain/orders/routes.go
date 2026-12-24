@@ -62,6 +62,13 @@ func BookMark(b market.Snapshot) (risk.Mark, bool) {
 	return m, m.Valid()
 }
 
+// DollarBook is the observed USDT/USD range beside a book, as a market of its
+// own: the lowest bid, the highest ask, and the sources and clock of both.
+func DollarBook(b market.Snapshot) market.Snapshot {
+	return market.Snapshot{Origin: b.Peg.Sources, Source: market.Source{Venue: b.Venue, Pair: market.StableDollar}, Version: b.Peg.Version, At: b.Peg.At, ValidUntil: b.Peg.Until,
+		Bids: []market.Level{{Price: b.Peg.Bid}}, Asks: []market.Level{{Price: b.Peg.Ask}}}
+}
+
 // CounterRate is what one unit of the counter currency costs in US dollars, as
 // observed for this very decision, with its source, version and lifetime. Only
 // the dollar itself needs no market. Every other currency without a current

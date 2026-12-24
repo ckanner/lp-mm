@@ -24,8 +24,11 @@ func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]risk
 	for _, r := range rows {
 		q, err := amount.ParseSigned(r.Quantity, amount.MaxScale)
 		mark := marks[r.Instrument]
-		if err != nil || !mark.Valid() {
+		if err != nil {
 			return amount.Decimal{}, nil, risk.ErrInvalid
+		}
+		if !mark.Valid() {
+			return amount.Decimal{}, nil, risk.ErrUnpriced
 		}
 		m := mark.For(q)
 		v, _ := q.Abs().Mul(m)
@@ -144,6 +147,8 @@ type RiskWake struct {
 }
 
 // DueRisk is a keyset sweep over durable due points. A wake is only a hint.
+// A stable coin held against the dollar is absent. No hedge venue trades it,
+// and one that did would still need the separate conversion workflow.
 // Concurrent sweepers must lock again and re-evaluate before reserving.
 func (s *Store) DueRisk(ctx context.Context, entity string, through time.Time, after RiskWake, limit int32) ([]RiskWake, error) {
 	if !identifier.MatchString(entity) || through.UnixMicro() <= 0 || limit < 1 || limit > 1000 ||
