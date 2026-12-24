@@ -129,14 +129,18 @@ func classify(err error) error {
 		switch pgErr.Code {
 		case "LP001":
 			return errors.Join(ErrCapacity, err)
-		case "LP002":
+		// LP016 is an order that disagrees with its own events or actions.
+		case "LP002", "LP016":
 			return errors.Join(ErrUnbalanced, err)
 		case "LP011":
 			return errors.Join(ErrOverdraft, err)
-		// LP012 is an institutional key on a wallet account or the reverse.
-		case "LP005", "LP012", "23505":
+		// LP012 is an institutional key on a wallet account or the reverse. LP013
+		// is a state, version or one-time value already decided otherwise, and
+		// LP015 a link used after its time.
+		case "LP005", "LP012", "LP013", "LP015", "23505":
 			return errors.Join(ErrConflict, err)
-		case "23514", "23503", "23502":
+		// LP014 names a record of another subject or of the wrong kind.
+		case "LP014", "23514", "23503", "23502":
 			return errors.Join(ErrInvalid, err)
 		}
 	}

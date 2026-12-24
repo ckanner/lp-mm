@@ -142,6 +142,40 @@ func (f *Facts) Post(ctx context.Context, j Journal) (Result, error) {
 	})
 }
 
+// PostAll records several journals of one entity in this unit of work. Each
+// journal updates its balances in key order at commit, but two journals can
+// still name their accounts crosswise, so every account is locked once, in the
+// same order, before the first is written. The posting order stays the caller's.
+func (f *Facts) PostAll(ctx context.Context, journals []Journal) ([]Result, error) {
+	if _, err := f.record(func() (Result, error) { return Result{}, f.lockAccounts(ctx, journals) }); err != nil {
+		return nil, err
+	}
+	results := make([]Result, len(journals))
+	for i, j := range journals {
+		var err error
+		if results[i], err = f.Post(ctx, j); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+func (f *Facts) lockAccounts(ctx context.Context, journals []Journal) error {
+	if len(journals) == 0 {
+		return ErrInvalid
+	}
+	var lines []Entry
+	for _, j := range journals {
+		// One lock query covers one entity. Post validates everything else.
+		if _, err := digest(j.Lines); err != nil || j.Entity != journals[0].Entity || !identifier.MatchString(j.Entity) {
+			return ErrInvalid
+		}
+		lines = append(lines, j.Lines...)
+	}
+	keys, _ := json.Marshal(lines)
+	return f.q.LockLedgerAccounts(ctx, db.LockLedgerAccountsParams{EntityID: journals[0].Entity, Lines: keys})
+}
+
 // Reverse derives the opposite entries from the immutable original. The caller
 // cannot supply replacement amounts, reverse a reversal or change past holds.
 func (f *Facts) Reverse(ctx context.Context, r Reversal) (Result, error) {

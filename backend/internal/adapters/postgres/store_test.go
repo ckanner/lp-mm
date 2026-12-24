@@ -106,9 +106,13 @@ func TestWithinFacts(t *testing.T) {
 		{"inconclusive", nil, nil, &pgconn.PgError{Code: "40003"}, nil, ErrCommitUnknown, [3]int{1, 1, 1}},
 		{"rejected commit", nil, nil, pgx.ErrTxCommitRollback, nil, pgx.ErrTxCommitRollback, [3]int{1, 1, 1}},
 		{"unbalanced", nil, nil, &pgconn.PgError{Code: "LP002"}, nil, ErrUnbalanced, [3]int{1, 1, 1}},
+		{"order without its event", nil, nil, &pgconn.PgError{Code: "LP016"}, nil, ErrUnbalanced, [3]int{1, 1, 1}},
 		{"invalid reversal", nil, nil, &pgconn.PgError{Code: "LP005"}, nil, ErrConflict, [3]int{1, 1, 1}},
 		{"wallet overdraft", nil, nil, &pgconn.PgError{Code: "LP011"}, nil, ErrOverdraft, [3]int{1, 1, 1}},
 		{"mixed books", nil, nil, &pgconn.PgError{Code: "LP012"}, nil, ErrConflict, [3]int{1, 1, 1}},
+		{"already decided", nil, nil, &pgconn.PgError{Code: "LP013"}, nil, ErrConflict, [3]int{1, 1, 1}},
+		{"another subject", nil, nil, &pgconn.PgError{Code: "LP014"}, nil, ErrInvalid, [3]int{1, 1, 1}},
+		{"link expired", nil, nil, &pgconn.PgError{Code: "LP015"}, nil, ErrConflict, [3]int{1, 1, 1}},
 	}
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,6 +157,15 @@ func TestFinancialFacts(t *testing.T) {
 	post := func(j Journal) func(*Facts) (Result, error) {
 		return func(f *Facts) (Result, error) { return f.Post(t.Context(), j) }
 	}
+	all := func(want []Result, journals ...Journal) func(*Facts) (Result, error) {
+		return func(f *Facts) (Result, error) {
+			got, err := f.PostAll(t.Context(), journals)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+			return Result{}, err
+		}
+	}
 	reverse := func(r Reversal) func(*Facts) (Result, error) {
 		return func(f *Facts) (Result, error) { return f.Reverse(t.Context(), r) }
 	}
@@ -160,6 +173,8 @@ func TestFinancialFacts(t *testing.T) {
 	invalidJournal.Kind = "REVERSAL"
 	short := validJournal
 	short.Lines = short.Lines[:1]
+	other, unnamed := validJournal, validJournal
+	other.Entity, unnamed.Entity = "another", ""
 	bad := validJournal
 	bad.Lines = []Entry{{"bank", "USD", "D", "0"}, {"client", "USD", "C", "1"}}
 	ok := func(name string) step { return step{name, 42, nil} }
@@ -189,6 +204,15 @@ func TestFinancialFacts(t *testing.T) {
 		{"short insert", post(validJournal), []step{ok("ClaimJournal"), {"WriteEntries", 1, nil}}, Result{}, ErrUnbalanced},
 		{"entry rejection", post(validJournal), []step{ok("ClaimJournal"), {"WriteEntries", 0, &pgconn.PgError{Code: "23503"}}}, Result{}, ErrInvalid},
 		{"journal audit failure", post(validJournal), []step{ok("ClaimJournal"), {"WriteEntries", 2, nil}, fail("AuditJournal")}, Result{}, io.EOF},
+		{"no journals", all(nil), nil, Result{}, ErrInvalid},
+		{"journals of two entities", all(nil, validJournal, other), nil, Result{}, ErrInvalid},
+		{"journals of nobody", all(nil, unnamed), nil, Result{}, ErrInvalid},
+		{"journals with a missing leg", all(nil, validJournal, short), nil, Result{}, ErrInvalid},
+		{"journals not locked", all(nil, validJournal), []step{fail("LockLedgerAccounts")}, Result{}, io.EOF},
+		{"journals", all([]Result{{ID: 42}, {42, true}}, validJournal, validJournal), []step{ok("LockLedgerAccounts"), ok("ClaimJournal"), {"WriteEntries", 2, nil}, ok("AuditJournal"),
+			miss("ClaimJournal"), ok("MatchJournal")}, Result{}, nil},
+		{"second journal refused", all(nil, validJournal, validJournal), []step{ok("LockLedgerAccounts"), ok("ClaimJournal"), {"WriteEntries", 2, nil}, ok("AuditJournal"),
+			miss("ClaimJournal"), miss("MatchJournal")}, Result{}, ErrConflict},
 		{"reverse", reverse(validReverse), []step{ok("ClaimReversal"), ok("ReverseEntries"), ok("AuditJournal")}, Result{ID: 42}, nil},
 		{"reverse replay", reverse(validReverse), []step{miss("ClaimReversal"), ok("MatchJournal")}, Result{42, true}, nil},
 		{"reverse rejected", reverse(validReverse), []step{fail("ClaimReversal")}, Result{}, io.EOF},
