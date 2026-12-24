@@ -720,12 +720,22 @@ def orders(steps):
     must("root", f"mkdir {USED}")
     steps.refuse("N3", "批次登记不是文件", "不要删除，先查明原因", ORDERS="true")
     must("root", f"rmdir {USED}")
-    steps.fails("N3", "批次登记没有落盘", "没有允许下单", path=tool("sync", "exit 1"), ORDERS="true")
+    steps.fails("N3", "批次登记没有落盘", "授权文件没有改动", path=tool("sync", "exit 1"), ORDERS="true")
     require('"allowOrders": false' in must("root", "cat " + GRANT), "批次没有登记成功，却已允许下单")
     must("root", "rm " + USED)
     before = must("root", "cat " + GRANT)
     steps.run("N3", ORDERS="false")
     require(must("root", f"cat {GRANT}; ls {USED} 2>/dev/null || true") == before, "关闭下单时改动了其他内容，或登记了批次")
+    # Somebody has edited the file by hand. Orders may have gone out, so closing it records the batch as well.
+    must("root", f"sed -i 's/: false/: true/' {GRANT}; chown 65532 {GRANT}")
+    steps.run("N3", ORDERS="false")
+    listed = must("root", f"cat {GRANT} {USED}")
+    require(listed == before + "\n" + hashlib.sha256(b"7/steps").hexdigest(), "手工改成 true 的授权文件关闭时没有登记批次，或改动不符")
+    must("root", "rm " + USED)
+    must("root", "(flock 9; touch /run/held; while [ -e /run/held ]; do sleep 0.1; done) 9< /etc/octoport > /dev/null 2>&1 &\n"
+                 "for _ in $(seq 50); do [ ! -e /run/held ] || exit 0; sleep 0.1; done; exit 1")
+    steps.refuse("N3", "另一个 N3 正在执行", "等它结束后重跑", ORDERS="true")
+    must("root", "rm /run/held; flock -w 5 /etc/octoport true")
     for _ in range(2):
         output = steps.run("N3", ORDERS="true")
         after = must("root", "cat " + GRANT)

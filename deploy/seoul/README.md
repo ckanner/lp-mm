@@ -520,7 +520,7 @@ echo "主库已启动，密钥已分发"
 
 **N3 切换测试网下单**（root，须设 `ORDERS` 为 `true` 或 `false`）
 
-只改授权文件中的 `allowOrders`，不显示文件内容。改为 `true` 之前先把批次登记到 `/etc/octoport/used-batches`，登记没有落盘就不会允许下单。该批次从此不能再用来建库。worker 只在启动时读取，所以改完必须重启它。关闭后只停止发出新委托，已发出的仍按原订单号查询。
+只改授权文件中的 `allowOrders`，不显示文件内容。改为 `true` 之前，或现在已经是 `true` 时，先把批次登记到 `/etc/octoport/used-batches`，登记没有落盘就不改授权文件。该批次从此不能再用来建库。因登记失败而关不掉下单时，按 U2 停作业。不要手工改授权文件，也不要同时执行两个 N3。worker 只在启动时读取，所以改完必须重启它。关闭后只停止发出新委托，已发出的仍按原订单号查询。
 
 ```sh
 set -eu
@@ -532,10 +532,14 @@ USED=/etc/octoport/used-batches
 # 取授权文件中的一项，须恰好出现一次。
 one() { [ "$(grep -oiE "\"$1\"[[:space:]]*:" "$GRANT" | wc -l)" = 1 ] && sed -nE "s/.*\"$1\"[[:space:]]*:[[:space:]]*$2[[:space:]]*([,}].*)?\$/\1/p" "$GRANT" | grep .; }
 case "$ORDERS" in true | false) ;; *) fail "ORDERS 为 $ORDERS。填 true 或 false" ;; esac
+# 同时改写会把授权文件写坏，后到的一个停下。
+exec 9< /etc/octoport
+flock -n 9 || fail "另一个 N3 正在执行。等它结束后重跑"
 [ "$(LC_ALL=C stat -c '%u %a %h %F' "$GRANT" 2>/dev/null)" = "65532 600 1 regular file" ] ||
   fail "$GRANT 不符合要求。须是属主 65532、权限 0600、没有其他硬链接的普通文件"
 now=$(one allowOrders '(true|false)') || fail "$GRANT 中 allowOrders 不是恰好一处。重新生成授权文件"
-if [ "$ORDERS" = true ]; then
+# 现在就是 true 时，可能是手工改成的，已经下过单，所以关闭之前也要登记。
+if [ "$ORDERS" = true ] || [ "$now" = true ]; then
   # 订单号由账户与批次决定，这里只记二者的摘要。
   { uid=$(one uid '([0-9]{1,19})') && name=$(one batch '"([A-Za-z0-9_-]{1,32})"'); } || fail "$GRANT 中 uid 与 batch 不是各恰好一处。重新生成授权文件"
   batch=$(printf '%s/%s' "$uid" "$name" | sha256sum | cut -d ' ' -f 1)
@@ -544,10 +548,10 @@ if [ "$ORDERS" = true ]; then
     [ "$(LC_ALL=C stat -c '%u %a %h %F' "$USED")" = "0 600 1 regular file" ] || fail "$USED 不符合要求。须是属主 root、权限 0600 的普通文件，不要删除，先查明原因"
     used=$(grep -cxF "$batch" "$USED") || [ "$used" = 0 ] || fail "读不了 $USED。先查明原因"
   fi
-  # 先登记，再允许下单。重复执行不重复登记。
+  # 先登记，再改授权文件。重复执行不重复登记。
   if [ "$used" = 0 ]; then
-    { echo "$batch" >> "$USED" && sync "$USED" /etc/octoport; } || fail "批次没有登记成功，没有允许下单。查 /etc/octoport 所在磁盘后重跑 N3"
-    [ "$(grep -cxF "$batch" "$USED")" = 1 ] || fail "批次登记后读不回来，没有允许下单。查 $USED 后重跑 N3"
+    { echo "$batch" >> "$USED" && sync "$USED" /etc/octoport; } || fail "批次没有登记成功，授权文件没有改动。查 /etc/octoport 所在磁盘后重跑 N3"
+    [ "$(grep -cxF "$batch" "$USED")" = 1 ] || fail "批次登记后读不回来，授权文件没有改动。查 $USED 后重跑 N3"
   fi
 fi
 install -o 65532 -g 65532 -m 0600 /dev/null "$GRANT.new"

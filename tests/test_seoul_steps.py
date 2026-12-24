@@ -152,6 +152,10 @@ class TestBlocks(unittest.TestCase):
         self.assertLess(first.index("one allowOrders '(true|false)')\" = false"), first.index('as mkdir "$OLD"'))
         order = [switch.index(part) for part in ('echo "$batch" >> "$USED"', 'sync "$USED" /etc/octoport', '"$ORDERS/" "$GRANT"', 'mv -T "$GRANT.new" "$GRANT"')]
         self.assertEqual(order, sorted(order))
+        # Also when somebody has set it to true by hand. Two at once would leave an empty file.
+        self.assertIn('if [ "$ORDERS" = true ] || [ "$now" = true ]; then\n', switch)
+        order = [switch.index(part) for part in ("exec 9< /etc/octoport\nflock -n 9 || fail", 'stat -c \'%u %a %h %F\' "$GRANT"', "now=$(one", '>> "$USED"')]
+        self.assertEqual(order, sorted(order))
         # Both read the batch in the same way, and it is what the order number is made of.
         shared = [text.split("# 订单号由账户与批次决定")[1].split("  fi\n")[0] for text in (first, switch)]
         self.assertEqual(shared[0], shared[1])
