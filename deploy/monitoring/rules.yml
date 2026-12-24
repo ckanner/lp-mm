@@ -16,6 +16,16 @@ groups:
         for: 15s
         labels: {severity: warning}
         annotations: {summary: 没有有效行情，检查选源与最近在线时间}
+      - alert: LPEgressDown
+        expr: lpmm_egress_up == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "行情来源 {{ $labels.venue }} 连不上，核对出网服务、DNS 与来源状态"}
+      - alert: LPFirewallDown
+        expr: lpmm_firewall_up == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: 主机防火墙没有加载，容器可以访问主机端口，核对 octo-firewall}
       - alert: LPHalted
         expr: lpmm_sending_halted == 1
         for: 10s

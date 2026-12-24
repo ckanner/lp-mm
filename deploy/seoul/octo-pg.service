@@ -6,7 +6,9 @@ Before=octoport-nomad.service
 RequiresMountsFor=/srv/lpmm
 ConditionPathIsMountPoint=/srv/lpmm
 [Service]
-Type=simple
+# With "simple" ExecStartPost may run while the main process is still root. Then "kill -0" below is not
+# permitted, and a healthy start counts as failed. "exec" waits until postgres itself runs as lpmm.
+Type=exec
 User=lpmm
 Group=lpmm
 WorkingDirectory=/srv/lpmm
