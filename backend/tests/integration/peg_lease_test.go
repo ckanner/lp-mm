@@ -27,6 +27,8 @@ func TestPegLease(t *testing.T) {
 	buyer.Role = id.Customer
 	user := consoleSubject(t, d, buyer, true)
 	ticket := user.login(t)
+	dealer := consoleSubject(t, d, id.Profile{Organization: "issuer", Principal: "dealer", Role: id.Trader, Accounts: buyer.Accounts}, true)
+	dealerTicket := dealer.login(t)
 	src := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	generation := s.Live[src]
 	trading := postgres.Desk{Trading: postgres.New(d.a), LeasedFeed: &src, Snapshot: func(string) desk.Inputs {
@@ -51,11 +53,15 @@ func TestPegLease(t *testing.T) {
 	quote := desk.Input{Task: desk.Quote, Target: buyer.Account, Quote: orders.Request{Pair: src.Pair, Side: "BUY", Quantity: "0.05"}}
 	run := func(in desk.Input, want error) desk.Output {
 		t.Helper()
-		r := user.request
+		who, pass := user, ticket
+		if in.Task == desk.LadderView || in.Task == desk.Override {
+			who, pass = dealer, dealerTicket
+		}
+		r := who.request
 		r.RequestID = rand.Text()
-		out, err := trading.Run(ctx, r, user.Rules, ticket, in)
+		out, err := trading.Run(ctx, r, who.Rules, pass, in)
 		if !errors.Is(err, want) || want != nil && desk.Rejection(err) != "NO_QUOTE" {
-			t.Fatalf("want %v, got %v", want, err)
+			t.Fatalf("task %v: want %v, got %v", in.Task, want, err)
 		}
 		return out
 	}
@@ -63,6 +69,14 @@ func TestPegLease(t *testing.T) {
 	publish("0.9988", "0.9989", 0, minute)
 	q := run(quote, nil).Quote
 	place := desk.Input{Task: desk.Place, Target: buyer.Account, Reference: "peg-1", Intent: orders.Intent{ClientOrderID: "peg-1", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: "70070"}}
+	// The trader's ladder and a manual price depend on the same range.
+	ladder := desk.Input{Task: desk.LadderView, Target: buyer.Account, Quote: orders.Request{Pair: src.Pair, Quantity: "0.05"}}
+	manual := func(quote string) desk.Input {
+		return desk.Input{Task: desk.Override, Target: buyer.Account, Manual: orders.Override{QuoteID: quote, Quantity: "0.05", Price: "70050", Reason: "requested"}}
+	}
+	if v := run(ladder, nil).Ladder; len(v.Buy) == 0 || len(v.Sell) == 0 {
+		t.Fatal("no ladder while the range is usable", v)
+	}
 	for _, tc := range []struct {
 		name, bid, ask string
 		at, until      time.Duration
@@ -73,10 +87,18 @@ func TestPegLease(t *testing.T) {
 		publish(tc.bid, tc.ask, tc.at, tc.until)
 		t.Log(tc.name)
 		run(quote, orders.ErrUnavailable)
+		if v := run(ladder, orders.ErrUnavailable).Ladder; len(v.Buy) != 0 || len(v.Sell) != 0 {
+			t.Fatal("prices beside the refusal", v)
+		}
+		run(manual(q.QuoteID), orders.ErrUnavailable)
 		run(place, orders.ErrUnavailable)
 	}
 	expect(t, d.b, "(SELECT count(*) FROM order_quotes)=1 AND NOT EXISTS(SELECT FROM order_receipts) AND NOT EXISTS(SELECT FROM customer_trades)")
 	publish("0.995", "1.005", 0, minute)
+	run(ladder, nil)
+	if base := run(quote, nil).Quote; run(manual(base.QuoteID), nil).Quote.QuoteID == base.QuoteID {
+		t.Fatal("the manual price replaced its quote")
+	}
 	done := run(place, nil).Receipt
 	// A committed order is answered from its receipt whatever the rate does.
 	publish("", "", 0, 0)
