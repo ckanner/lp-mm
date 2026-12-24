@@ -118,7 +118,7 @@ func TestWalletSignIn(t *testing.T) {
 	answered(t, c.register(t, 1, "person@example.test"), "RATE_LIMITED")
 	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_users) AND (SELECT array_agg(template ORDER BY due_at)='{mail.verifyEmail,mail.accountExists}' FROM wallet_mail_outbox) AND (SELECT count(*)=1 FROM wallet_email_tokens) AND "+
 		"(SELECT count(*)=1 FROM wallet_security_events WHERE kind='REGISTER' AND reason_code='EMAIL_TAKEN' AND NOT succeeded)")
-	expect(t, d.b, "(SELECT position('person' in lower(encode(email_cipher,'escape')))=0 FROM wallet_users) AND (SELECT position('token' in encode(payload_cipher,'escape'))=0 FROM wallet_mail_outbox)")
+	expect(t, d.b, "(SELECT position('person' in lower(encode(email_cipher,'escape')))=0 FROM wallet_users) AND (SELECT bool_and(position('token' in encode(payload_cipher,'escape'))=0) FROM wallet_mail_outbox)")
 
 	for _, bad := range [][2]string{{"person@example.test", "wrong horse battery"}, {"nobody@example.test", customerPassword}} {
 		_, err := c.enter(t, 1, bad[0], bad[1])
@@ -380,7 +380,7 @@ func TestWalletSignInKeys(t *testing.T) {
 				// The numbers differ, so that only the address can refuse the second.
 				u := walletauth.NewUser{UID: fmt.Sprintf("u%d-%d", n, i), Locale: "en-US", Email: ports.NewSecret(email),
 					Credential: walletauth.Credential{Salt: make([]byte, 16), Hash: make([]byte, 32), MemoryKiB: 19456, Iterations: 2, Parallelism: 1},
-					Link:       walletauth.Link{Digest: []byte(fmt.Sprintf("%032d", n*2+i)), Letter: walletauth.Letter{Template: "mail.verifyEmail", To: ports.NewSecret(email), Subject: "s", Body: ports.NewSecret("b")}},
+					Link:       walletauth.Link{Digest: []byte(fmt.Sprintf("%032d", n*2+i)), Purpose: "VERIFY_EMAIL", Letter: walletauth.Letter{Template: "mail.verifyEmail", To: ports.NewSecret(email), Subject: "s", Body: ports.NewSecret("b")}},
 					Notice: func(to ports.Secret, _ string) walletauth.Link {
 						return walletauth.Link{Digest: []byte(fmt.Sprintf("notice%d", n)), Letter: walletauth.Letter{Template: "mail.accountExists", To: to}}
 					}}

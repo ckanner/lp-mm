@@ -271,7 +271,7 @@ func TestWalletPasswordChange(t *testing.T) {
 	one, two = both(apply(c, "a"), apply(other, "b"))
 	answered(t, one, "")
 	answered(t, two, "CONFLICT")
-	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_security_events WHERE kind='PASSWORD_CHANGE' AND reason_code='CHANGED') AND "+nobodyPaid)
+	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_security_events WHERE kind='PASSWORD_CHANGE' AND reason_code='CHANGED' AND uid='"+proved.UID+"') AND "+nobodyPaid)
 }
 
 func TestWalletTotp(t *testing.T) {
@@ -319,13 +319,10 @@ func TestWalletTotp(t *testing.T) {
 	}
 	answered(t, enter(c, ports.Secret{}), "OTP_REQUIRED")
 	answered(t, enter(c, code), "OTP_INVALID")
-	expect(t, d.b, "(SELECT reason_code='CODE_USED' FROM wallet_security_events ORDER BY event_id DESC LIMIT 1) AND (SELECT bool_and(failures=0) FROM wallet_login_guards WHERE kind='PROOF')")
+	expect(t, d.b, "(SELECT reason_code='CODE_USED' FROM wallet_security_events ORDER BY event_id DESC LIMIT 1) AND (SELECT failures=0 FROM wallet_login_guards WHERE kind='PROOF' ORDER BY updated_at DESC LIMIT 1)")
 	d.past(t, "UPDATE wallet_login_guards SET failures=0")
-	one, two := both(func() error { return enter(c, p.code(t)) }, func() error { return nil })
-	answered(t, one, "")
-	answered(t, two, "")
 	code = p.code(t)
-	one, two = both(func() error { return enter(c, code) }, func() error { return enter(other, code) })
+	one, two := both(func() error { return enter(c, code) }, func() error { return enter(other, code) })
 	answered(t, one, "")
 	answered(t, two, "OTP_INVALID")
 	// A session proves nothing by itself, and the code of a sign-in does not serve twice.

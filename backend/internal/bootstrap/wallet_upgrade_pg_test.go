@@ -4,9 +4,14 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1" //nolint:gosec // RFC 6238 as every authenticator implements it.
 	"crypto/sha256"
+	"encoding/base32"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +272,110 @@ func testWalletCustomer(t *testing.T, worker *pgxpool.Pool) {
 	}
 	checkLocal(t, service.SignOut(ctx, from, ticket))
 	checkLocal(t, store.Dismiss(ctx, from, email))
+	testWalletSecurity(t, worker, service, vault, in)
+}
+
+// The same customer sets, changes, loses and recovers everything there is. The
+// letters follow each other without the usual minute.
+func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.Service, vault *postgres.Vault, in walletauth.SignIn) {
+	t.Helper()
+	ctx, from := t.Context(), walletauth.Origin{Address: "192.0.2.1", RequestID: "R1"}
+	rules := walletauth.Standard()
+	rules.Resend = time.Microsecond
+	store, err := postgres.NewWalletAuth(postgres.New(worker), issuer, vault, rules)
+	checkLocal(t, err)
+	service.Store, service.Rules, service.Step = store, rules, time.Nanosecond
+	outbox := store.Outbox(time.Minute)
+	link := func(template string) ports.Secret {
+		t.Helper()
+		job, found, err := outbox.Claim(ctx)
+		_, token, _ := strings.Cut(job.Message.Body.Reveal(), "token=")
+		if err != nil || found != walletauth.Held || job.Message.Template != template || len(token) < 43 {
+			t.Fatal("wrong letter", job.Message.Template, found, err)
+		}
+		checkLocal(t, outbox.Settle(ctx, job, walletauth.Outcome{Status: "SENT"}))
+		return ports.NewSecret(token[:43])
+	}
+	// The browser is known, so the wide limits of the network do not matter here.
+	enter := func() walletauth.Pass {
+		t.Helper()
+		pass, err := service.SignIn(ctx, from, in)
+		checkLocal(t, err)
+		return pass
+	}
+	fund := ports.NewSecret(rand.Text())
+	pass, err := service.SetFundPassword(ctx, from, enter().Session, walletauth.FundPasswordChange{Login: in.Password, Next: fund})
+	checkLocal(t, err)
+	enrolled, err := service.EnrollTotp(ctx, from, pass.Session, in.Password, ports.Secret{})
+	checkLocal(t, err)
+	now := time.Now()
+	pass, err = service.ConfirmTotp(ctx, from, pass.Session, enrolled.ID, walletCode(t, enrolled.Secret, now))
+	checkLocal(t, err)
+	next := ports.NewSecret("next@example.test")
+	_, err = service.ChangeEmail(ctx, from, pass.Session, walletauth.EmailRequest{Password: in.Password, Email: next, Code: walletCode(t, enrolled.Secret, now.Add(30*time.Second))})
+	checkLocal(t, err)
+	for _, template := range []string{"mail.changeEmailOld", "mail.changeEmailNew"} {
+		_, _, err = service.ConfirmEmailChange(ctx, from, pass.Session, link(template))
+		checkLocal(t, err)
+	}
+
+	in.Email, in.Recovery = next, true
+	pass = enter()
+	_, err = service.SendRecoveryMail(ctx, from, pass.Session)
+	checkLocal(t, err)
+	_, err = worker.Exec(ctx, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,key_version) VALUES($1,'recovery-1',$2,'recoveryIdentity','image/png',10,sha256('a'),'recovery-1',1)", issuer, pass.Session.UID)
+	checkLocal(t, err)
+	_, err = service.StartRecovery(ctx, from, pass.Session, walletauth.RecoveryRequest{Kind: walletauth.LostTotp, Attachment: "recovery-1", Password: in.Password, Token: link("mail.recovery")})
+	checkLocal(t, err)
+	asked, err := service.ReadRecovery(ctx, pass.Session)
+	checkLocal(t, err)
+	for _, by := range []string{"ops-1", "ops-2"} {
+		_, err = service.ReviewRecovery(ctx, from, walletauth.Review{ID: asked.ID, By: by, Approve: true})
+		checkLocal(t, err)
+	}
+
+	in.Recovery = false
+	pass = enter()
+	if s := pass.Session; s.TwoFactor || !s.FundPassword || !s.Verified || s.CooldownUntil.IsZero() {
+		t.Fatal("wrong customer")
+	}
+	_, err = service.ChangeEmail(ctx, from, pass.Session, walletauth.EmailRequest{Password: in.Password, Email: ports.NewSecret("third@example.test")})
+	checkLocal(t, err)
+	_, err = service.CancelEmailChange(ctx, from, pass.Session)
+	checkLocal(t, err)
+	for range 2 {
+		if _, found, err := outbox.Claim(ctx); found != walletauth.Ended || err != nil {
+			t.Fatal("wrote about a change that is over", err)
+		}
+	}
+	session, err := service.SetLocale(ctx, pass.Ticket, pass.Session, "zh-CN")
+	if checkLocal(t, err); session.Locale != "zh-CN" {
+		t.Fatal("wrong language")
+	}
+	changed := ports.NewSecret(rand.Text())
+	_, err = service.ChangePassword(ctx, from, pass.Session, walletauth.PasswordChange{Current: in.Password, Next: changed})
+	checkLocal(t, err)
+	_, err = service.ForgotPassword(ctx, from, next)
+	checkLocal(t, err)
+	in.Password = ports.NewSecret(rand.Text())
+	_, err = service.ResetPassword(ctx, from, link("mail.resetPassword"), in.Password)
+	checkLocal(t, err)
+	_ = enter()
+	var ok bool
+	if checkLocal(t, worker.QueryRow(ctx, "SELECT count(*)=6 FROM wallet_security_cooldowns WHERE uid=$1", session.UID).Scan(&ok)); !ok {
+		t.Fatal("a change without a cooldown")
+	}
+}
+
+// walletCode is RFC 6238 written once more, against the seed that was shown.
+func walletCode(t *testing.T, seed ports.Secret, at time.Time) ports.Secret {
+	t.Helper()
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(seed.Reveal())
+	checkLocal(t, err)
+	mac := hmac.New(sha1.New, key)
+	checkLocal(t, binary.Write(mac, binary.BigEndian, at.Unix()/30))
+	sum := mac.Sum(nil)
+	return ports.NewSecret(fmt.Sprintf("%06d", binary.BigEndian.Uint32(sum[sum[19]&15:])&0x7fffffff%1000000))
 }
 
 // The change of a digest key as the delivery notes describe it, with the rights
