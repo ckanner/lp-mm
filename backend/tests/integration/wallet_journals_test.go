@@ -16,6 +16,7 @@ func TestWalletJournalAccounts(t *testing.T) {
 	d.hold(t, "d2", "w1", "USD", "USD_ABA", "100")
 	d.hold(t, "d5", "w2", "USDT", "TRC20", "70")
 	h := lateHold{d}
+	// The action on d2 has the number of a withdrawal. Their charges stay apart.
 	// A report with what the channel charged so far.
 	charged := func(payout, n, outcome, settled, asset, cost string) string {
 		return strings.NewReplacer("observed_at)", "observed_at,cost_asset,cost_amount)", "now())", "now(),'"+asset+"',"+cost+")").Replace(
@@ -30,16 +31,16 @@ func TestWalletJournalAccounts(t *testing.T) {
 		d.sent(t, id)
 	}
 	d.run(t, charged("p-x1", "1", "PARTIAL", "300", "TRX", "5"), walletFact("p-x2", "1", "998", "PARTIAL", "300", "0"),
-		walletAction("a2", "d2", "USD", "RETURN", "100")+walletStep("deposit", "d2", "RETURNING", ""),
-		strings.NewReplacer("'USDT','TRC20'", "'USD','USD_ABA'", ",100,", ",98,").Replace(h.payout("r2", "a2"))+";"+walletSend("r2"),
+		walletAction("x1", "d2", "USD", "RETURN", "100")+walletStep("deposit", "d2", "RETURNING", ""),
+		strings.NewReplacer("'USDT','TRC20'", "'USD','USD_ABA'", ",100,", ",98,").Replace(h.payout("r2", "x1"))+";"+walletSend("r2"),
 		charged("r2", "1", "SUCCEEDED", "98", "USD", "15")+";"+h.end("r2", "SUCCEEDED"),
 		walletTransfer("t9", "USDT", "TRC20", "tx9", "5", "DEPOSIT")+walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "5")+walletStep("deposit", "d9", "KYT_PENDING", "confirmations=3"))
 	credit := func(lines ...string) string {
 		return postWallet("WALLET_DEPOSIT", "d9", "credit", "USDT", lines...) + walletStep("deposit", "d9", "AVAILABLE", "kyt_result='PASSED',journal_id="+journalOf("WALLET_DEPOSIT", "d9", "credit"))
 	}
 	returned := func(lines ...string) string {
-		return postWallet("WALLET_HOLD_RETURN", "a2", "return", "USD", append([]string{"D wallet:w1:hold 100", "C wallet:recovery 2"}, lines...)...) +
-			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=98,charged_fee=2,journal_id=" + journalOf("WALLET_HOLD_RETURN", "a2", "return") + " WHERE action_id='a2';" + walletStep("deposit", "d2", "RETURNED", "returned=100,remaining=0")
+		return postWallet("WALLET_HOLD_RETURN", "x1", "return", "USD", append([]string{"D wallet:w1:hold 100", "C wallet:recovery 2"}, lines...)...) +
+			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=98,charged_fee=2,journal_id=" + journalOf("WALLET_HOLD_RETURN", "x1", "return") + " WHERE action_id='x1';" + walletStep("deposit", "d2", "RETURNED", "returned=100,remaining=0")
 	}
 	other, cost := "LP014 journal moved another amount", "LP014 nobody reported"
 	d.refuse(t, []refusal{

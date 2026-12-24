@@ -153,10 +153,37 @@ func TestWalletLateHoldPayments(t *testing.T) {
 
 	// Within one action both payments may have left as well.
 	d.run(t, h.giveBack("a2-h6", "h6"), h.payout("r2-h6", "a2-h6")+";"+walletSend("r2-h6"), h.report("r2-h6", "1", "FAILED_UNPAID")+";"+h.end("r2-h6", "FAILED_UNPAID"),
-		h.payout("r3-h6", "a2-h6")+";"+walletSend("r3-h6"), h.report("r3-h6", "1", "SUCCEEDED")+";"+h.end("r3-h6", "SUCCEEDED"), h.report("r2-h6", "2", "SUCCEEDED"),
-		h.decide("r2-h6", "SUCCEEDED", "NULL"), h.returned("a2-h6", "h6"), h.report("r2-h6", "3", "FAILED_UNPAID"), strings.Replace(h.decide("r2-h6", "FAILED_UNPAID", "3"), "case-1", "case-2", 1))
+		h.payout("r3-h6", "a2-h6")+";"+walletSend("r3-h6"), h.report("r2-h6", "2", "SUCCEEDED"), h.decide("r2-h6", "SUCCEEDED", "NULL"))
+	d.refuse(t, []refusal{
+		{"return ended by one payment while another is out", "LP013 has not ended", h.returned("a2-h6", "h6")},
+		{"return cancelled after one of its payments", "LP013 has not ended", h.cancel("a2-h6", "h6")},
+	})
+	d.run(t, h.report("r3-h6", "1", "SUCCEEDED")+";"+h.end("r3-h6", "SUCCEEDED"), h.returned("a2-h6", "h6"), h.report("r2-h6", "3", "FAILED_UNPAID"), strings.Replace(h.decide("r2-h6", "FAILED_UNPAID", "3"), "case-1", "case-2", 1))
 	h.is(t, "h6", "RETURNED", "FAILED_UNPAID")
 	owed("r1-h5 OWED 100,r2-h5 RETURNED 100,r2-h6 OWED 100,r2-h6 WITHDRAWN 100")
+
+	// A booked payment is reported as failed. Nothing is missing, and still the
+	// rest of the hold waits for the decision.
+	h.hold(t, "h9", "w2", "USDT", "TRC20", "100")
+	for _, id := range []string{"h8", "h9"} {
+		d.run(t, strings.Replace(h.giveBack("a2-"+id, id), "'RETURN',100", "'RETURN',40", 1), strings.Replace(h.payout("r2-"+id, "a2-"+id), "'pool',100", "'pool',40", 1)+";"+walletSend("r2-"+id),
+			walletFact("r2-"+id, "1", "40", "SUCCEEDED", "40", "0")+";"+h.end("r2-"+id, "SUCCEEDED"),
+			strings.NewReplacer(" 100", " 40", "=100", "=40", ",100,", ",40,", "'RETURNED'", "'COMPLIANCE_HOLD'", "remaining=0", "remaining=60").Replace(h.returned("a2-"+id, id)))
+	}
+	rest := strings.NewReplacer("'RETURN',100", "'RETURN',60", "'RELEASE',100", "'RELEASE',60", "'pool',100", "'pool',60", " 100", " 60", ",100,", ",60,", "=100", "=60")
+	d.run(t, rest.Replace(h.giveBack("a3-h8", "h8")), rest.Replace(h.payout("r3-h8", "a3-h8")), rest.Replace(walletAction("a3-h9", "h9", "USDT", "RELEASE", "100")),
+		walletFact("r2-h8", "2", "40", "FAILED_UNPAID", "0", "40"), walletFact("r2-h9", "2", "40", "FAILED_UNPAID", "0", "40"))
+	one9, two9 := h.released("a3-h9", "h9")
+	d.refuse(t, []refusal{
+		{"payment sent beside a disputed one", "LP013 under review", walletSend("r3-h8")},
+		{"payment replaced beside a disputed one", "LP013 under review", h.end("r3-h8", "CANCELLED") + ";" + rest.Replace(h.payout("r4-h8", "a3-h8"))},
+		{"action beside a disputed payment", "LP013 under review", h.end("r3-h8", "CANCELLED") + ";" + h.cancel("a3-h8", "h8") + ";" + rest.Replace(walletAction("a4-h8", "h8", "USDT", "RELEASE", "100"))},
+		{"release ended beside a disputed payment", "LP013 has not ended", rest.Replace(one9 + two9)},
+		{"reversal beside a disputed payment", "LP013 under review", "UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='a3-h9';" + strings.ReplaceAll(rest.Replace(taken), "h1", "h9")},
+		{"decided unpaid after it was booked", "LP013 already booked", h.decide("r2-h8", "FAILED_UNPAID", "2")},
+	})
+	d.run(t, h.decide("r2-h8", "SUCCEEDED", "NULL"), walletSend("r3-h8"), h.decide("r2-h9", "SUCCEEDED", "NULL"), rest.Replace(one9)+strings.NewReplacer("=100", "=60").Replace(two9))
+	expect(t, d.b, "(SELECT remaining=0 AND returned=40 AND released=60 FROM wallet_deposits WHERE deposit_id='h9')")
 
 	// The report comes between the release and the end of the hold. At commit
 	// the money is gone twice.
@@ -164,8 +191,10 @@ func TestWalletLateHoldPayments(t *testing.T) {
 	d.run(t, walletAction("a2-h7", "h7", "USDT", "RELEASE", "100")+one+late("h7")+";"+two)
 	h.is(t, "h7", "AVAILABLE", "MANUAL_REVIEW")
 	owed("r1-h5 OWED 100,r2-h5 RETURNED 100,r2-h6 OWED 100,r2-h6 WITHDRAWN 100,r1-h7 OWED 100")
-	walletBalance(t, d.database, "wallet:w2:hold", "USDT", "-100")
-	walletBalance(t, d.database, "wallet:w2", "USDT", "-100")
+	walletBalance(t, d.database, "wallet:w2:hold", "USDT", "-60")
+	walletBalance(t, d.database, "wallet:w2", "USDT", "-160")
+	d.refuse(t, []refusal{{"request of the customer who owes", "LP013 recovered first", strings.NewReplacer("'wallet:w1", "'wallet:w2", "'w1'", "'w2'", "'b1'", "'b2'", "1000", "100").Replace(walletRequest("x9", "client-x9"))}})
+	d.run(t, walletRequest("x1", "client-x1"))
 }
 
 // The report meets each step that would use the money again. The step loses, or
@@ -187,6 +216,18 @@ func TestWalletLateHoldPaymentRaces(t *testing.T) {
 		expect(t, d.b, "(SELECT status='MANUAL_REVIEW' FROM wallet_payouts WHERE payout_id='r1-"+id+"') AND (SELECT remaining=100 FROM wallet_deposits WHERE deposit_id='"+id+"')")
 	}
 	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_overpayments)")
+	// The same for money that came back after it was paid.
+	d.sent(t, "x1")
+	entry, posted := walletSettle("x1", "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
+	again := func(id string) string {
+		return strings.Replace(walletAction(id, "u1", "USDT", "RETURN", "100"), "deposit_id", "bounce_id", 1)
+	}
+	d.run(t, walletFact("p-x1", "1", "998", "SUCCEEDED", "998", "0")+";"+h.end("p-x1", "SUCCEEDED"),
+		entry+walletStep("withdrawal", "x1", "COMPLETED", "settled=998,charged_fee=2,remaining_frozen=0,completed_at=now()", "settled=998", "charged_fee=2", "journal_id="+posted),
+		walletBounce("u1", "p-x1", "'w1'", "wallet:w1:hold", "100", "0", "100")+walletStep("withdrawal", "x1", "COMPLETED", "returned=100,failure_reason='RETURNED_TO_SENDER'", "returned=100", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u1", "bounce")),
+		again("a1-u1"), h.payout("r1-u1", "a1-u1")+";"+walletSend("r1-u1"), h.report("r1-u1", "1", "FAILED_UNPAID")+";"+h.end("r1-u1", "FAILED_UNPAID"), "UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='a1-u1'")
+	d.onlyOne(t, late("u1"), strings.TrimSuffix(again("a2-u1"), ";"), "LP013 under review")
+
 	one, two = h.released("a2-h5", "h5")
 	for _, pair := range [][2]string{{one + two, late("h5")}, {walletSend("r2-h6"), late("h6")}} {
 		if _, err := d.queue(t, pair[0], pair[1]); err != nil {
@@ -271,6 +312,9 @@ func TestWalletOverpayments(t *testing.T) {
 		{"debt of one order covered by another", "LP014 does not cover", back("k1", "p-x3", "500", "500")},
 		{"debt covered for another customer", "LP014 does not cover", strings.Replace(back("k1", "p2-x2", "500", "500"), "'w1','USDT','RETURNED'", "'w2','USDT','RETURNED'", 1)},
 		{"debt covered by a deposit", "LP014 does not cover", strings.Replace(back("k1", "p2-x2", "10000", "998"), "998,'k1'", "998,'t1'", 1)},
+		{"debt covered by a deposit for the payment", "LP014 does not cover", strings.NewReplacer("'PAYOUT_RETURN'", "'DEPOSIT'", "nullif('','')", "'nobody'").Replace(back("k1", "p2-x2", "500", "500"))},
+		{"debt covered by what another payment returned", "LP014 does not cover", strings.Replace(back("k1", "p2-x2", "500", "500"), "'p2-x2','cobo'", "'p-x3','cobo'", 1)},
+		{"debt covered in another currency", "LP014 does not cover", strings.Replace(back("k1", "p2-x2", "500", "500"), "'w1','USDT','RETURNED'", "'w1','USD','RETURNED'", 1)},
 		{"debt covered on another network", "LP014 does not cover", strings.Replace(back("k1", "p2-x2", "500", "500"), "'TRC20'", "'ERC20'", 1)},
 		{"debt covered in another pool", "LP014 does not cover", strings.Replace(back("k1", "p2-x2", "500", "500"), "'pool'", "'pool-2'", 1)},
 		{"money that came back used past the debt", "LP013 covers the debt first", bounce + walletStep("withdrawal", "x2", "COMPLETED", "returned=500,failure_reason='RETURNED_TO_SENDER'", "returned=500", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u1", "bounce"))},
@@ -305,6 +349,19 @@ func TestWalletOverpayments(t *testing.T) {
 	d.run(t, report("p-x4", "3", "FAILED_UNPAID"), h.decide("p-x4", "FAILED_UNPAID", "3"), walletRequest("x9", "client-x9"))
 	expect(t, d.b, "(SELECT array_agg(kind||amount ORDER BY overpayment_id)=ARRAY['OWED998','WITHDRAWN998'] FROM wallet_overpayments WHERE payout_id='p-x4')")
 	d.refuse(t, []refusal{{"decided unpaid after it was settled", "LP013 already booked", report("p-x3", "3", "FAILED_UNPAID") + ";" + strings.Replace(h.decide("p-x3", "FAILED_UNPAID", "3"), "case-1", "case-2", 1)}})
+
+	// x1: part of the second payment had already come back when the first one
+	// turned out to be paid. That transfer is spent, and another covers the debt.
+	d.run(t, walletPayout("p2-x1", "x1")+";"+walletSend("p2-x1"), report("p2-x1", "1", "SUCCEEDED")+";"+h.end("p2-x1", "SUCCEEDED"), complete("x1"),
+		walletBounce("u3", "p2-x1", "'w1'", "wallet:w1:hold", "50", "0", "50")+walletStep("withdrawal", "x1", "COMPLETED", "returned=50,failure_reason='RETURNED_TO_SENDER'", "returned=50", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u3", "bounce")),
+		report("p-x1", "2", "SUCCEEDED"))
+	d.refuse(t, []refusal{{"transfer that is on hold covers a debt", "LP014 does not cover", strings.Replace(back("k9", "p2-x1", "50", "50"), "50,'k9'", "50,'t-u3'", 1)}})
+	d.run(t, strings.NewReplacer("amount,payout_reference", "amount,deducted,payout_reference", "500,'p-x1'", "500,5,'p-x1'").Replace(back("k4", "p-x1", "500", "500")), back("k6", "p2-x1", "498", "498"),
+		// The other payment is still under review, and this return is recorded.
+		walletBounce("u5", "p2-x1", "'w1'", "wallet:w1:hold", "10", "0", "10")+walletStep("withdrawal", "x1", "COMPLETED", "returned=60,failure_reason='RETURNED_TO_SENDER'", "returned=10", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u5", "bounce")),
+		h.decide("p-x1", "SUCCEEDED", "NULL"))
+	d.refuse(t, []refusal{{"charge of a transfer that is spent", "LP014 not from this payment", postWallet("WALLET_PAYOUT_BOUNCE", "u4", "bounce", "USDT", "D wallet:cost 5", "C wallet:w1:hold 5") +
+		"INSERT INTO wallet_payout_bounces(entity_id,bounce_id,payout_id,transfer_id,wallet_account_id,currency,amount,remaining,journal_id) VALUES('issuer','u4','p-x1','k4','w1','USDT',5,5," + journalOf("WALLET_PAYOUT_BOUNCE", "u4", "bounce") + ")"}})
 
 	// A returned payment is a source of its own.
 	late := walletFact("r2", "2", "100", "SUCCEEDED", "100", "0")

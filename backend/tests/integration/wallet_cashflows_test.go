@@ -228,7 +228,12 @@ func TestWalletCashflowTables(t *testing.T) {
 	expect(t, d.b, "(SELECT bool_and(status_at>created_at) FROM wallet_hold_actions WHERE status='COMPLETED') AND (SELECT status_at>created_at FROM wallet_deposits WHERE deposit_id='d1')")
 	// Every function of the wallet names its own schema first and pg_temp last.
 	expect(t, d.b, "(SELECT count(*)>20 AND bool_and(proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())] AND (prorettype<>'trigger'::regtype OR NOT has_function_privilege('public',oid,'EXECUTE'))) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname ~ '^(wallet|kyc|channel|withdraw)_')")
-	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota)))
+	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota), ruleRefusals()))
+	// Letter case matters on SOL. Claimed money reaches its customer from the hold.
+	d.run(t, strings.Replace(walletTransfer("t8", "USDT", "SOL", strings.Repeat("aB3", 29), "1", "DEPOSIT"), "'SIMULATED'", "'PRODUCTION'", 1),
+		walletStep("deposit", "d3", "COMPLIANCE_HOLD", "wallet_account_id='w2',claimed_by='lead',claim_reference='case',claimed_at=now()"),
+		walletAction("a3", "d3", "USDT", "RELEASE", "50")+postWallet("WALLET_HOLD_RELEASE", "a3", "release", "USDT", "D wallet:nobody 50", "C wallet:w2 50")+
+			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=50,journal_id="+journalOf("WALLET_HOLD_RELEASE", "a3", "release")+" WHERE action_id='a3';"+walletStep("deposit", "d3", "AVAILABLE", "released=50,remaining=0"))
 	d.rekey(t, "wallet_withdrawals")
 	t.Run("malformed", func(t *testing.T) {
 		d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.changed_by wallet_control_events.reason cost_asset wallet_payouts.currency wallet_payout_bounces.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
@@ -241,6 +246,45 @@ func slicesOf(lists ...[]refusal) (all []refusal) {
 		all = append(all, list...)
 	}
 	return all
+}
+
+// Every part of a rule over several columns, with the triggers off so that
+// nothing else can refuse the row first.
+func ruleRefusals() []refusal {
+	alone := func(name, rule, table, id, set string) refusal {
+		return refusal{name, "23514 " + rule, "SET LOCAL session_replication_role=replica;UPDATE wallet_" + table + "s SET " + set + " WHERE " + strings.TrimPrefix(table, "hold_") + "_id='" + id + "'"}
+	}
+	stage, hold, result := "wallet_withdrawal_stage", "wallet_deposit_hold", "wallet_hold_result"
+	policy := "INSERT INTO withdraw_auto_policies(entity_id,currency,version,target_cooldown_hours,requested_by,approved_by,single_limit,client_day_limit,global_hour_limit,global_day_limit) VALUES('issuer','USDT',2,24,'admin','lead',"
+	return []refusal{
+		alone("returned beside a release", hold, "deposit", "d2", "status='RETURNED'"),
+		alone("available with money on hold", hold, "deposit", "d2", "released=50,remaining=10"),
+		alone("available after a full return", hold, "deposit", "d2", "returned=100,released=0"),
+		alone("completed action that settled nothing", result, "hold_action", "a1", "settled=0"),
+		alone("completed action beyond its amount", result, "hold_action", "a1", "charged_fee=1"),
+		alone("completed release of a part", result, "hold_action", "a2", "settled=59"),
+		alone("open action with an amount", result, "hold_action", "a4", "settled=1"),
+		alone("open action with a fee", result, "hold_action", "a4", "charged_fee=1"),
+		alone("open action with a journal", result, "hold_action", "a4", "journal_id=(SELECT min(id) FROM journals)"),
+		alone("late payment with a fee", "wallet_hold_late", "hold_action", "a1", "late_payout_id='r1',amount=41,charged_fee=1"),
+		alone("unknown with a refund", stage, "withdrawal", "x6", "released=1,remaining_frozen=999"),
+		alone("unknown with nothing left", stage, "withdrawal", "x6", "settled=998,charged_fee=2,remaining_frozen=0"),
+		alone("unknown with only a fee", stage, "withdrawal", "x6", "charged_fee=1,remaining_frozen=999"),
+		alone("partly paid with a refund", stage, "withdrawal", "x6", "status='PARTIAL_SETTLED',settled=600,released=1,remaining_frozen=399"),
+		alone("partly paid with nothing left", stage, "withdrawal", "x6", "status='PARTIAL_SETTLED',settled=998,charged_fee=2,remaining_frozen=0"),
+		alone("partly paid with nothing paid", stage, "withdrawal", "x6", "status='PARTIAL_SETTLED'"),
+		alone("completed with a lower fee", stage, "withdrawal", "x1", "charged_fee=1,remaining_frozen=1"),
+		alone("partly refunded with no refund", stage, "withdrawal", "x2", "settled=998,charged_fee=2,released=0"),
+		alone("partly refunded with money left", stage, "withdrawal", "x2", "released=398,remaining_frozen=1"),
+		alone("money back before the order ended", "wallet_withdrawal_returned", "withdrawal", "x6", "settled=600,remaining_frozen=400,returned=100"),
+		alone("payment from two sources", "wallet_payout_source", "payout", "r1", "withdrawal_id='x1',source='WITHDRAWAL'"),
+		{"return of nothing", "23514 wallet_payout_bounce_split", "SET LOCAL session_replication_role=replica;UPDATE wallet_payout_bounces SET amount=0,remaining=0"},
+		{"policy with a client above everybody", "23514 withdraw_policy_order", policy + "1,5,3,4)"},
+		{"policy with one payment above the hour", "23514 withdraw_policy_order", policy + "3,3,2,4)"},
+		{"report of a part that is everything", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "PARTIAL", "998", "0")},
+		{"report accepted with a failure", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "ACCEPTED", "0", "1")},
+		{"report accepted with an amount", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "ACCEPTED", "1", "0")},
+	}
 }
 
 func depositRefusals(giveBack string) []refusal {
@@ -291,6 +335,11 @@ func depositRefusals(giveBack string) []refusal {
 		{"deposit for another customer", "LP014 somebody else", walletArrival("w2", "t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "1")},
 		{"deposit for the owner of another account", "LP014 somebody else", strings.Replace(walletTransfer("t9", "USD", "USD_ABA", "tx9", "1", "DEPOSIT"), "acct-w1", "acct-w2", 1) + walletDeposit("d9", "t9", "'w1'", "USD", "USD_ABA", "1")},
 		{"deposit of unidentified money", "LP014 somebody else", walletArrival("w2", "t9", "USDT", "SOL", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w2'", "USDT", "SOL", "1")},
+		{"deposit to the same address on another network", "LP014 somebody else", strings.NewReplacer("statement_reference,destination_missing", "statement_reference,destination", "NOT_REPORTED", tronAddress).Replace(walletTransfer("t9", "USDT", "SOL", "tx9", "1", "DEPOSIT")) + walletDeposit("d9", "t9", "'w1'", "USDT", "SOL", "1")},
+		{"deposit through another bank", "LP014 somebody else", strings.Replace(walletTransfer("t9", "USD", "USD_ABA", "tx9", "1", "DEPOSIT"), "'bank'", "'bank-2'", 1) + walletDeposit("d9", "t9", "'w1'", "USD", "USD_ABA", "1")},
+		{"deposit of another asset to a bank account", "LP014 somebody else", strings.NewReplacer("'cobo'", "'bank'", "statement_reference,destination_missing", "statement_reference,destination", "NOT_REPORTED", "acct-w1").Replace(walletTransfer("t9", "USDT", "SOL", "tx9", "1", "DEPOSIT")) + walletDeposit("d9", "t9", "'w1'", "USDT", "SOL", "1")},
+		{"release taken back", "LP013 cannot be taken back", walletStep("deposit", "d2", "AVAILABLE", "returned=50,released=50")},
+		{"return taken back", "LP013 cannot be taken back", walletStep("deposit", "d2", "AVAILABLE", "returned=30,released=70")},
 		{"deposit hides its receiver", "LP014 somebody else", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "NULL", "USDT", "TRC20", "1")},
 		{"claim of a known receiver's money", "LP014 somebody else", walletArrival("", "t9", "USDT", "ERC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "NULL", "USDT", "ERC20", "1") +
 			"ALTER TABLE channel_transfers DISABLE TRIGGER USER;UPDATE channel_transfers SET destination='" + strings.ToLower(ethAddress) + "',destination_missing=NULL WHERE transfer_id='t9';" + walletStep("deposit", "d9", "CONFIRMING", "wallet_account_id='w2',claimed_by='lead',claim_reference='case',claimed_at=now()")},
@@ -328,9 +377,10 @@ func depositRefusals(giveBack string) []refusal {
 		{"credit of another amount", "LP014 journal moved another amount", ready("USDT") + credit("WALLET_DEPOSIT", "d9", "USDT", "6", "wallet:w1") + open("kyt_result='PASSED'")},
 		{"credit to another customer", "LP014 another customer", ready("USDT") + credit("WALLET_DEPOSIT", "d9", "USDT", "5", "wallet:w2") + open("kyt_result='PASSED'")},
 		{"credit into the hold", "LP014 another customer", ready("USDT") + credit("WALLET_DEPOSIT", "d9", "USDT", "5", "wallet:w1:hold") + open("kyt_result='PASSED'")},
-		{"credit in another currency", "LP014 another customer", ready("USDT") + credit("WALLET_DEPOSIT", "d9", "USD", "5", "wallet:w1") + open("kyt_result='PASSED'")},
+		{"credit in another currency", "LP014 another customer", ready("USDT") + strings.Replace(credit("WALLET_DEPOSIT", "d9", "USD", "5", "wallet:w1"), "wallet:bank", "wallet:vault", 1) + open("kyt_result='PASSED'")},
+		{"credit with another deposit's journal beside its own", "LP014 another event", ready("USDT") + credit("WALLET_DEPOSIT", "d9", "USDT", "5", "wallet:w1") + credit("WALLET_DEPOSIT", "d8", "USDT", "5", "wallet:w1") + strings.Replace(open("kyt_result='PASSED'"), "reference='d9'", "reference='d8'", 1)},
 		{"credit paid by the customer", "LP014 journal moved another amount", ready("USDT") + postWallet("WALLET_DEPOSIT", "d9", "credit", "USDT", "D wallet:w1 1", "D wallet:vault 5", "C wallet:w1 5", "C wallet:bank 1") + open("kyt_result='PASSED'")},
-		{"credit with a cost", "LP014 journal moved another amount", ready("USDT") + postWallet("WALLET_DEPOSIT", "d9", "credit", "USDT", "D wallet:vault 4", "D wallet:cost 1", "C wallet:w1 5") + open("kyt_result='PASSED'")},
+		{"credit with a cost", "LP014 nobody reported", ready("USDT") + postWallet("WALLET_DEPOSIT", "d9", "credit", "USDT", "D wallet:vault 4", "D wallet:cost 1", "C wallet:w1 5") + open("kyt_result='PASSED'")},
 		{"credit with another currency beside it", "LP014 journal moved another amount", ready("USDT") + postWallet("WALLET_DEPOSIT", "d9", "credit", "USDT", "D wallet:vault 5", "C wallet:w1 5", "D wallet:bank 1 USD", "C wallet:vault 1 USD") + open("kyt_result='PASSED'")},
 		{"credit by another event", "LP014 another event", ready("USDT") + credit("WALLET_CONVERT", "d9", "USDT", "5", "wallet:w1") + strings.Replace(open("kyt_result='PASSED'"), "event_kind='WALLET_DEPOSIT'", "event_kind='WALLET_CONVERT'", 1)},
 		{"credit with another deposit's journal", "LP014 another event", ready("USDT") + credit("WALLET_DEPOSIT", "d8", "USDT", "5", "wallet:w1") + strings.Replace(open("kyt_result='PASSED'"), "reference='d9'", "reference='d8'", 1)},
@@ -473,6 +523,9 @@ func withdrawalRefusals(quota string) []refusal {
 		{"policy too precise", "23514 withdraw_auto_policies_client_day_limit_amount", policy + "2,1,1.0000001,2,3,24,'admin','lead')"},
 		{"switch version repeated", "LP013 changed by someone else", "UPDATE wallet_controls SET halted=true WHERE control='PAYOUT'"},
 		{"switch version goes back", "LP013 changed by someone else", "UPDATE wallet_controls SET halted=true,version=1 WHERE control='PAYOUT'"},
+		{"switch changed for no reason", "23514 wallet_controls_reason_check", "UPDATE wallet_controls SET version=version+1,reason=' ' WHERE control='PAYOUT'"},
+		{"change of a deposit without its event", "LP016 needs its event", "UPDATE wallet_deposits SET revision=revision+1 WHERE deposit_id='d3'"},
+		{"change of a withdrawal without its event", "LP016 needs its event", "UPDATE wallet_withdrawals SET revision=revision+1 WHERE withdrawal_id='x4'"},
 		{"switch removed", "LP003", "DELETE FROM wallet_controls"},
 		{"switch starts late", "LP013 was already decided", "INSERT INTO wallet_controls(entity_id,control,version,halted,changed_by,reason) VALUES('other','WITHDRAWAL',2,false,'admin','start')"},
 		{"request while stopped", "LP013 withdrawals are stopped", "UPDATE wallet_controls SET halted=true,version=2 WHERE control='WITHDRAWAL';" + walletRequest("x9", "client-x9")},
@@ -711,6 +764,12 @@ func TestWalletPaymentReports(t *testing.T) {
 	d.run(t, walletFact("p-x10", "1", "998", "PARTIAL", "600", "0"))
 	part, partID = walletSettle("x10", "part", "WALLET_WITHDRAW_PARTIAL", "600", "1", "601")
 	d.onlyOne(t, walletFact("p-x10", "2", "998", "PARTIAL", "700", "0"), part+walletStep("withdrawal", "x10", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID), "LP014 report another amount")
+	// More was reported while the rest was unknown. The order cannot go on with 600.
+	d.sent(t, "x11")
+	part, partID = walletSettle("x11", "part", "WALLET_WITHDRAW_PARTIAL", "600", "1", "601")
+	d.run(t, walletFact("p-x11", "1", "998", "PARTIAL", "600", "0"), part+walletStep("withdrawal", "x11", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID),
+		walletStep("withdrawal", "x11", "UNKNOWN_RECONCILING", ""), walletFact("p-x11", "2", "998", "PARTIAL", "700", "0"))
+	d.refuse(t, []refusal{{"partly paid by an older report", "LP014 report another amount", walletStep("withdrawal", "x11", "PARTIAL_SETTLED", "")}})
 	d.sent(t, "x9")
 	d.run(t, unpaid("x9", "1")+";"+end("p-x9", "FAILED_UNPAID"), walletPayout("p-9", "x9"))
 	d.onlyOne(t, paid("x9", "2"), walletSend("p-9"), "LP013 under review")
@@ -751,6 +810,8 @@ func TestWalletReversals(t *testing.T) {
 	d.hold(t, "d7", "w2", "USDT", "TRC20", "70")
 	d.run(t, walletAction("a7", "d7", "USDT", "RELEASE", "70")+postWallet("WALLET_HOLD_RELEASE", "a7", "release", "USDT", "D wallet:w2:hold 70", "C wallet:w2 70")+
 		"UPDATE wallet_hold_actions SET status='COMPLETED',settled=70,journal_id="+journalOf("WALLET_HOLD_RELEASE", "a7", "release")+" WHERE action_id='a7';"+walletStep("deposit", "d7", "AVAILABLE", "released=70,remaining=0"),
+		// The debt of another customer stops nobody else.
+		owe("d7", "70"),
 		walletRequest("x1", "client-x1"), walletRequest("x2", "client-x2"), walletStep("withdrawal", "x2", "PENDING_PAYOUT", ""), walletPayout("p-x2", "x2"), walletStep("withdrawal", "x2", "DISPATCHING", ""))
 
 	d.refuse(t, []refusal{
@@ -790,6 +851,7 @@ func TestWalletReversals(t *testing.T) {
 	// Refunds stay possible. With the whole amount back, the debt is settled.
 	d.run(t, walletStep("withdrawal", "x1", "PENDING_REVIEW", ""), back("x1"), "UPDATE wallet_payouts SET status='CANCELLED' WHERE payout_id='p-x2'",
 		strings.Replace(back("x2"), "REJECTED_REFUNDED", "FAILED_REFUNDED", 2), take("d1", "wallet:w1", "10000"))
+	d.refuse(t, []refusal{{"request after the debt was settled", "LP011", walletRequest("x9", "client-x9")}})
 	expect(t, d.b, "(SELECT status='REVERSED' AND recovery_due=10000 AND recovery_at>=created_at FROM wallet_deposits WHERE deposit_id='d1')")
 	walletBalance(t, d.database, "wallet:w1", "USDT", "0")
 	walletBalance(t, d.database, "wallet:vault", "USDT", "0")
@@ -846,6 +908,8 @@ func TestWalletPayoutBounces(t *testing.T) {
 		{"return booked larger than it arrived", "LP014 not from this payment", strings.Replace(back("u1", "480", "20", "500"), "'PAYOUT_RETURN',480", "'PAYOUT_RETURN',490", 1)},
 		{"return named after another payment", "LP014 not from this payment", strings.Replace(back("u1", "480", "0", "480"), "0,'p-x1','cobo'", "0,'p-x2','cobo'", 1)},
 		{"return from a deposit", "LP014 not from this payment", strings.Replace(back("u1", "480", "0", "480"), "'t-u1','w1'", "'t1','w1'", 1)},
+		{"return booked in another currency", "LP014 not from this payment", strings.NewReplacer("480,'USDT'", "480,'USD'", "'w1','USDT',480", "'w1','USD',480").Replace(back("u1", "480", "0", "480"))},
+		{"return that was a deposit", "LP014 not from this payment", strings.NewReplacer("'PAYOUT_RETURN'", "'DEPOSIT'", "nullif('','')", "'nobody'").Replace(back("u1", "480", "0", "480"))},
 		{"return in another currency", "LP014 not from this payment", strings.Replace(back("u1", "480", "0", "480"), "'w1','USDT',480", "'w1','USD',480", 1)},
 		{"return of an open payment", "LP013 has not ended", walletBounce("u1", "p-x3", "'w1'", "wallet:w1:hold", "480", "0", "480")},
 		{"return of a failed payment", "LP013 has not ended", walletFact("p-x3", "1", "998", "FAILED_UNPAID", "0", "998") + ";UPDATE wallet_payouts SET status='FAILED_UNPAID' WHERE payout_id='p-x3';" + walletBounce("u1", "p-x3", "'w1'", "wallet:w1:hold", "480", "0", "480")},
@@ -896,7 +960,10 @@ func TestWalletPayoutBounces(t *testing.T) {
 	d.refuse(t, []refusal{{"return before its action ends", "LP013 has not ended", again}})
 	d.run(t, postWallet("WALLET_HOLD_RETURN", "a6", "done", "USDT", "D wallet:nobody 50", "C wallet:vault 50")+done("a6", "RETURN", "50")+walletStep("deposit", "d6", "RETURNED", "returned=50,remaining=0"), again)
 	d.refuse(t, []refusal{{"release to nobody", "LP013 cannot be used", act("a7", "u6", "RELEASE", "50")}})
+	// It goes back once more, and another withdrawal has a return of its own.
+	d.run(t, act("a7", "u6", "RETURN", "20"), send("r7", "a7", "20"), postWallet("WALLET_HOLD_RETURN", "a7", "done", "USDT", "D wallet:nobody 20", "C wallet:vault 20")+done("a7", "RETURN", "20")+moved("u6", "returned=20,remaining=30"),
+		walletBounce("u7", "p-x2", "'w1'", "wallet:w1:hold", "10", "0", "10")+came("u7", "x2", "10", "10"))
 	expect(t, d.b, "(SELECT status='RETURNED' FROM wallet_deposits WHERE deposit_id='d6') AND (SELECT bool_and(created_at>='2002-01-01' AND changed_at>=created_at) FROM wallet_payout_bounces)")
-	walletBalance(t, d.database, "wallet:nobody", "USDT", "-50")
-	walletBalance(t, d.database, "wallet:w1:hold", "USDT", "-198")
+	walletBalance(t, d.database, "wallet:nobody", "USDT", "-30")
+	walletBalance(t, d.database, "wallet:w1:hold", "USDT", "-208")
 }

@@ -129,11 +129,11 @@ flowchart TB
 | `CLIENT` | `WALLET` | `<wallet_account_id>` | `wallet_available` | 贷方（`balance <= 0`） | 客户可用余额（对外显示 `-balance`），`CHECK (balance <= 0)` |
 | `CLIENT` | `WALLET` | `<wallet_account_id>` | `wallet_withdraw_frozen` | 贷方（`balance <= 0`） | 客户提现冻结余额，`CHECK (balance <= 0)` |
 | `CLIENT` | `WALLET` | `<wallet_account_id>` 或 `unmatched` | `wallet_compliance_hold` | 贷方（`balance <= 0`） | 非同名电汇 / KYT 高风险隔离挂账，`CHECK (balance <= 0)` |
-| `BANK` | `WALLET` | `<va_provider_id>` | `va_pool` | 借方（`balance >= 0`） | VA Provider 法币托管池（独立于机构手工银行户，不污染 `RECON-09`） |
-| `CUSTODY` | `WALLET` | `<cobo_account_id>` | `hot_vault:<chain>` / `cold_vault:<chain>` | 借方（`balance >= 0`） | Cobo 分链分库位链上托管资产（含 `ETH`/`TRX`/`SOL` Gas 池） |
+| `BANK` | `WALLET` | `<provider_account>`（与外部明细、付款所记的渠道账户一致） | `va_pool` | 借方（`balance >= 0`） | VA Provider 法币托管池（独立于机构手工银行户，不污染 `RECON-09`） |
+| `CUSTODY` | `WALLET` | `<provider_account>`（同上） | `hot_vault:<chain>` / `cold_vault:<chain>` | 借方（`balance >= 0`） | Cobo 分链分库位链上托管资产（含 `ETH`/`TRX`/`SOL` Gas 池）。充值与付款只走热库位，`<chain>` 须等于该笔的网络 |
 | `TRADING` | `WALLET` | `<entity_id>` | `wallet_inventory` | 双向（独立追踪可交付库存上限） | 钱包兑换库存户（与机构 `TRADING` 户分列，不污染原 `RECON-05`） |
 | `FEE` | `WALLET` | `<entity_id>` | `convert_fee_revenue` / `withdraw_fee_revenue` / `return_fee_recovery` | 贷方 | 兑换费、提现费与退汇收费收入 |
-| `FEE` | `WALLET` | `<entity_id>` | `channel_cost_wire` / `channel_cost_gas` | 借方 | 实际支付给银行/Cobo 的电汇费与链上 Gas 成本 |
+| `FEE` | `WALLET` | `<entity_id>` | `channel_cost_wire` / `channel_cost_gas` | 借方 | 实际支付给银行/Cobo 的电汇费与链上 Gas 成本。电汇只用前者，链上只用后者，累计不超过付款事实报告的成本 |
 
 ### 3.2 完整十类核心复式分录矩阵（修正 P0-05 并补齐全部边界分录）
 
@@ -262,6 +262,11 @@ stateDiagram-v2
 
 客户余额不足以冲正时不转 `REVERSED`，也不产生负余额：单据保留 `AVAILABLE`，记待追偿金额、案件号与时间，追回前该账户不得新建提现或发送提现付款。未识别收款方的钱只能先挂在 `unmatched`，认领后经处置单释放。
 
+退回、释放、付款与发送权按来源（一张充值单或一笔退汇）判定，不看单张处置单。先锁来源，再看它名下的全部付款：有在途、有争议，或已付而未入账时，不得新建处置单、释放、新建付款或领取发送权。取消处置单只看它自己的付款，不移动资金。处置单取消后才收到的已付回报，按以下两条之一处理：
+
+- 判定为已付：新建一张绑定原付款的退回处置单，只记账、不再付款，金额等于原付款尚未入账的部分。记账后剩余金额才可继续处理。
+- 判定为未付：须指明在已付回报之后取得的查询或对账单回报作为凭据。该付款已经入账或钱已退回时不能这样判定。
+
 ### 4.4 提现四级身份、四层统一锁序与崩溃恢复（解决 P0-06、P0-07）
 
 **四级业务身份**：
@@ -305,8 +310,10 @@ stateDiagram-v2
 
 终态以付款事实为准：结束时 `settled` 必须等于全部付款事实的已付合计，付款仍在途或有争议时不得结束或退款。同一付款先后收到矛盾的回报时，两条事实都保留，付款转 `MANUAL_REVIEW`，由人附案件号作结。
 
+同一提现的两笔付款都已付时，提现按应付金额完成，多付部分自动登记待追偿（来源付款、金额、币种）。提现已全额退款后又报已付，同样登记。待追偿未结清前，该账户不得新建提现，也不得发送提现付款，挂账退回不受限。之后退回的钱先冲抵待追偿，余下的才按退汇立账。
+
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
-  1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → withdrawal → ledger_accounts(按主键升序)`；
+  1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按主键升序)`；
   2. 同事务完成 4 层判断（单笔上限 ∧ 数据库权威时钟滑动 24h 单客累计 ∧ 全局 1h/24h 熔断池 ∧ 收款目标已首次人工核验且满冷却、无冷静期/告警）、额度预约占用、冻结凭证写入；`PENDING_PAYOUT`、`DISPATCHING`、`SENT_PROCESSING`、`UNKNOWN_RECONCILING` 均持续保留自动配额占用；
   3. **执行前二次复核与硬阻断区分**：在人工审批通过及执行器领取发送权（`PENDING_PAYOUT → DISPATCHING`）前，重新核验账户状态、合规禁付、安全冷静期、控制版本与收款快照；明确区分「升级人工审条件（如超额/新地址）」与「硬阻断条件（账户合规冻结/强制停发/收款目标被撤）」，硬阻断下即便人工审批亦不得放行出款；
   4. **事实归并器不变量**：同步 HTTP 响应、异步 Webhook 与定时查证共用同一带版本条件的事实归并器，已终态单据拒绝被迟到旧响应回退；发单前崩溃重启默认转 `UNKNOWN_RECONCILING` 走查证，保证**最多一次授权外部发送（0 或 1 次）**，绝不自动重发、绝不凭“查空”擅自退款。
