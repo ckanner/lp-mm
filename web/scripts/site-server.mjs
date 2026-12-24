@@ -108,6 +108,11 @@ function routesOf(limits) {
   });
 }
 
+// Only attachments are this large. They arrive before anybody has signed in and
+// the memory of the deployment is measured with a few of them at a time.
+const attachment = 1 << 20;
+const slots = 4;
+
 // The largest body the site forwards for this request, or undefined for 404.
 function limitOf(config, req) {
   const { method, url } = req;
@@ -132,7 +137,7 @@ const allowed = [
   "x-csrf-token",
   "x-account-id",
 ];
-function upstream(config, req) {
+function upstream(config, req, large) {
   // Browser-supplied address headers never enter the allowlist.
   const headers = {
     host: config.site.host,
@@ -160,6 +165,17 @@ function upstream(config, req) {
       resolve,
     );
     out.on("error", reject);
+    if (large) {
+      // The slot belongs to the upstream request, which closes exactly once: with
+      // its reply, an error, the deadline or the loss of the browser.
+      const lost = () => out.destroy(new Error("browser disconnected"));
+      config.uploads += 1;
+      req.socket.once("close", lost);
+      out.once("close", () => {
+        config.uploads -= 1;
+        req.socket.off("close", lost);
+      });
+    }
     req.pipe(out);
   });
 }
@@ -177,13 +193,32 @@ async function proxy(config, req, res) {
   )
     return end(res, 403);
   if (h["transfer-encoding"] || Number(h["content-length"] ?? 0) > limit) return end(res, 413);
+  const large = limit > attachment;
+  if (large && config.uploads >= slots) {
+    // Refused unread, so the connection cannot serve another request. No
+    // admitted attachment lasts longer than the deadline above.
+    res.setHeader("retry-after", "10");
+    res.setHeader("connection", "close");
+    return end(res, 503);
+  }
+  // The rest of an attachment that already has its answer is not worth receiving.
+  const settle = () => {
+    if (large && !req.complete) res.setHeader("connection", "close");
+  };
   try {
-    const response = await upstream(config, req);
+    const response = await upstream(config, req, large);
+    settle();
     if (response.statusCode >= 300 && response.statusCode < 400) {
       response.destroy();
       return end(res, 502);
     }
-    for (const key of ["content-type", "content-disposition", "x-request-id", "content-length"]) {
+    for (const key of [
+      "content-type",
+      "content-disposition",
+      "x-request-id",
+      "content-length",
+      "retry-after",
+    ]) {
       const value = response.headers[key];
       if (value !== undefined) res.setHeader(key, value);
     }
@@ -194,6 +229,7 @@ async function proxy(config, req, res) {
     response.on("error", () => res.destroy());
     response.pipe(res);
   } catch {
+    settle();
     end(res, 502);
   }
 }
@@ -204,7 +240,7 @@ export function launch(args, env, base) {
     base ? join(base, settings.app) : import.meta.dirname,
     settings.app,
   );
-  const config = { ...settings, routes };
+  const config = { ...settings, routes, uploads: 0 };
   const { key, cert, site } = config;
   const server = createServer(
     { key, cert, minVersion: "TLSv1.3", requestTimeout: 15000 },

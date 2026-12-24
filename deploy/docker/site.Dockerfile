@@ -15,3 +15,6 @@ ENTRYPOINT ["/usr/local/bin/node", "/app/site.mjs", "platform"]
 
 FROM site AS ops
 ENTRYPOINT ["/usr/local/bin/node", "/app/site.mjs", "ops"]
+
+FROM site AS wallet
+ENTRYPOINT ["/usr/local/bin/node", "/app/site.mjs", "wallet"]

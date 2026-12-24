@@ -3,14 +3,23 @@ variable "images" {
     backend  = string
     platform = string
     ops      = string
+    wallet   = string
   })
   validation {
-    condition     = length([for img in values(var.images) : img if regex_replace(img, "^[a-z0-9][a-z0-9./:_-]+@sha256:[a-f0-9]{64}$", "") != img]) == 3
-    error_message = "Supply all three reviewed images by digest."
+    condition     = length([for img in values(var.images) : img if regex_replace(img, "^[a-z0-9][a-z0-9./:_-]+@sha256:[a-f0-9]{64}$", "") != img]) == 4
+    error_message = "Supply all four reviewed images by digest."
   }
 }
 
-# Permit an ops-only patch without restarting the trading API or worker.
+# Closed by default. Replace the institution services first, then open the
+# wallet as a separate change that can be reverted without touching them.
+variable "wallet_enabled" {
+  type    = bool
+  default = false
+}
+
+# Permit an ops-only patch without restarting the trading API or worker. Every
+# backend checks the exact schema, so never keep it across a migration.
 variable "ops_backend" {
   type    = string
   default = ""
@@ -21,7 +30,19 @@ variable "ops_backend" {
 }
 
 locals {
-  sites = {
+  wallet = {
+    wallet = {
+      ip     = "172.28.24.31"
+      api    = "172.28.24.21:8082"
+      origin = "https://wallet.localhost:15175"
+      # Both processes admit four attachments of 5 MiB at a time. Measured by
+      # check_container.py, together with the option of Node below, which collects
+      # forwarded bytes early instead of keeping some 64 MiB of them.
+      memory = { site = 112, api = 112 }
+      node   = "--max-semi-space-size=1"
+    }
+  }
+  sites = merge({
     platform = {
       ip     = "172.28.20.31"
       api    = "172.28.20.21:8080"
@@ -32,14 +53,14 @@ locals {
       api    = "172.28.21.22:8081"
       origin = "https://ops.localhost:15174"
     }
-  }
+  }, { for k, s in local.wallet : k => s if var.wallet_enabled })
   roles = merge(
     { for k, s in local.sites : "${k}-site" => {
       image = var.images[k]
       ip    = s.ip
       net   = k
       args  = []
-      env = {
+      env = merge({
         LPMM_SITE_LISTEN = s.ip
         LPMM_SITE_PORT   = "8443"
         LPMM_SITE_ORIGIN = s.origin
@@ -47,17 +68,17 @@ locals {
         LPMM_SITE_CERT   = "/srv/lpmm/crt"
         LPMM_SITE_KEY    = "/srv/lpmm/key"
         LPMM_SITE_CA     = "/srv/lpmm/ca"
-      }
-      memory = 384
+      }, { for name in ["NODE_OPTIONS"] : name => s.node if k == "wallet" })
+      memory = try(s.memory.site, 384)
     } },
     { for k, s in local.sites : "${k}-api" => {
-      image  = k == "ops" && var.ops_backend != "" ? var.ops_backend : var.images.backend
-      ip     = split(":", s.api)[0]
-      net    = k
-      args   = ["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip]
+      image = k == "ops" && var.ops_backend != "" ? var.ops_backend : var.images.backend
+      ip    = split(":", s.api)[0]
+      net   = k
+      args  = ["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip]
       # The binary keeps both institution switches off unless set by name.
       env    = { for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" }
-      memory = 768
+      memory = try(s.memory.api, 768)
     } },
     {
       worker = {

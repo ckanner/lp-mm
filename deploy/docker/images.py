@@ -1,4 +1,4 @@
-"""Verify a release before building three local runtime images. Never push."""
+"""Verify a release before building four local runtime images. Never push."""
 import argparse
 from pathlib import Path
 import re
@@ -50,7 +50,7 @@ def unpack(archive, context, role, arch):
 def build(directory, digest, commit, arch, prefix):
     release.require(re.fullmatch(r"[a-z][a-z0-9-]{0,62}", prefix), "请使用本地镜像名前缀")
     release.require(arch in release.ARCHES and not directory.is_symlink(), "制品目录或目标架构无效")
-    packages = {"backend": f"lpmm-linux-{arch}.tar", "platform": "platform.tar", "ops": "ops.tar"}
+    packages = {"backend": f"lpmm-linux-{arch}.tar", **{site: f"{site}.tar" for site in release.SITES}}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         bundle = root / "release"

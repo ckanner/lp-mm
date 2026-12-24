@@ -2,10 +2,15 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -55,6 +60,14 @@ func walletServer(t *testing.T, use func(t *testing.T, dial func() net.Conn)) {
 			t.Fatal(err)
 		}
 		h.POST("/wallet/failure", func(context.Context, *app.RequestContext) { panic("private") })
+		// The body exactly as a wallet use case would receive it.
+		h.POST("/wallet/echo", func(_ context.Context, c *app.RequestContext) {
+			if _, err := receive(c, 64<<10, false); err != nil {
+				c.AbortWithStatus(http.StatusRequestTimeout)
+				return
+			}
+			c.Data(http.StatusOK, "application/octet-stream", c.Request.Body())
+		})
 		stopped := make(chan error, 1)
 		go func() { stopped <- h.Run() }()
 		defer func() {
@@ -141,6 +154,215 @@ func TestWalletBodyAdmission(t *testing.T) {
 				_ = res.Body.Close()
 			})
 		})
+	}
+}
+
+// exchange sends everything at once, the way a proxy pipelines, and returns
+// all answers until the server ends the connection.
+func exchange(t *testing.T, conn net.Conn, raw string) (statuses []int, bodies [][]byte) {
+	t.Helper()
+	go func() { _, _ = io.WriteString(conn, raw) }()
+	all, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in := bufio.NewReader(bytes.NewReader(all)); ; {
+		if _, err := in.Peek(1); err != nil {
+			return statuses, bodies
+		}
+		res, err := http.ReadResponse(in, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statuses, bodies = append(statuses, res.StatusCode), append(bodies, body)
+	}
+}
+
+// Hertz fills the buffer of its caller with whatever has arrived, including
+// the request behind an announced body.
+func TestWalletPipelinedRequest(t *testing.T) {
+	const own = "wallet.localhost:4166"
+	next := head("GET", "/wallet/healthz", own)
+	const alive = "{\"status\":\"ok\"}"
+	for _, size := range []int{0, 1, 8191, 8192, 8193, 20000, 65535, 65536} {
+		body := make([]byte, size)
+		for i := range body {
+			body[i] = byte(i>>8) ^ byte(i*7)
+		}
+		length := "Content-Length: " + strconv.Itoa(size)
+		chunked := strconv.FormatInt(int64(size), 16) + "\r\n" + string(body) + "\r\n0\r\n\r\n"
+		if size == 0 {
+			chunked = "0\r\n\r\n"
+		}
+		for name, tc := range map[string]struct {
+			request string
+			want    []int
+		}{
+			"announced": {head("POST", "/wallet/echo", own, length) + string(body), []int{200, 200}},
+			"chunked":   {head("POST", "/wallet/echo", own, "Transfer-Encoding: chunked") + chunked, []int{200, 200}},
+			"route":     {head("POST", wallet.SignInPath, own, length) + string(body), []int{503, 200}},
+		} {
+			t.Run(name+" "+strconv.Itoa(size), func(t *testing.T) {
+				walletServer(t, func(t *testing.T, dial func() net.Conn) {
+					statuses, bodies := exchange(t, dial(), tc.request+next)
+					if !slices.Equal(statuses, tc.want) || string(bodies[1]) != alive {
+						t.Fatal(statuses)
+					}
+					if tc.want[0] == http.StatusOK && !bytes.Equal(bodies[0], body) {
+						t.Fatalf("%d bytes changed, received %d", size, len(bodies[0]))
+					}
+				})
+			})
+		}
+	}
+}
+
+// A refused body may contain a whole request. It must never be answered.
+func TestWalletHiddenRequest(t *testing.T) {
+	const own = "wallet.localhost:4166"
+	hidden := head("GET", "/wallet/healthz", own)
+	over := strings.Repeat("a", 64<<10+1)
+	chunk := func(data string) string {
+		return strconv.FormatInt(int64(len(data)), 16) + "\r\n" + data + "\r\n0\r\n\r\n"
+	}
+	const chunked = "Transfer-Encoding: chunked"
+	for name, tc := range map[string]struct {
+		request string
+		status  int
+	}{
+		// Exactly the first byte beyond the limit is received.
+		"in a chunk": {head("POST", wallet.SignInPath, own, chunked) + chunk(over+hidden), 413},
+		// A reader that skips to the next chunk takes this for the last one.
+		"after a false end": {head("POST", wallet.SignInPath, own, chunked) + chunk(over+"0\r\n\r\n"+hidden), 413},
+		"announced":         {head("POST", wallet.SignInPath, own, "Content-Length: "+strconv.Itoa(len(over)+len(hidden))) + over + hidden, 413},
+		"length first":      {head("POST", wallet.SignInPath, own, "Content-Length: 5", chunked) + "0\r\n\r\n" + hidden, 400},
+		"chunked first":     {head("POST", wallet.SignInPath, own, chunked, "Content-Length: 5") + "0\r\n\r\n" + hidden, 400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			walletServer(t, func(t *testing.T, dial func() net.Conn) {
+				start := time.Now()
+				statuses, _ := exchange(t, dial(), tc.request)
+				if !slices.Equal(statuses, []int{tc.status}) || time.Since(start) != 0 {
+					t.Fatal(statuses, time.Since(start))
+				}
+			})
+		})
+	}
+}
+
+// Attachments share a few slots, taken before the body is read. Every way a
+// request can end gives its slot back, and nothing else waits for one.
+func TestWalletUploadSlots(t *testing.T) {
+	const own, some, attachment = "wallet.localhost:4166", 9000, 5 << 20
+	paths := []string{"/wallet/v1/recovery/attachments/item-1", "/wallet/v1/kyc/attachments/item-1"}
+	rest := strings.Repeat("a", attachment-some)
+	status := func(t *testing.T, in io.Reader) *http.Response {
+		t.Helper()
+		res, err := http.ReadResponse(bufio.NewReader(in), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for name, end := range map[string]func(t *testing.T, conn net.Conn){
+		"answered": func(t *testing.T, conn net.Conn) {
+			go func() { _, _ = io.WriteString(conn, rest) }()
+			if res := status(t, conn); res.StatusCode != 503 || res.Header.Get("Retry-After") != "" {
+				t.Fatal(res.StatusCode, res.Header)
+			}
+		},
+		"stalled": func(t *testing.T, conn net.Conn) {
+			if res := status(t, conn); res.StatusCode != 408 {
+				t.Fatal(res.StatusCode)
+			}
+		},
+		"disconnected": func(t *testing.T, conn net.Conn) { _ = conn.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			walletServer(t, func(t *testing.T, dial func() net.Conn) {
+				var opened []net.Conn
+				defer func() {
+					for _, conn := range opened {
+						_ = conn.Close()
+					}
+				}()
+				call := func(request string) net.Conn {
+					conn := dial()
+					opened = append(opened, conn)
+					go func() { _, _ = io.WriteString(conn, request) }()
+					return conn
+				}
+				upload := func(i int, size int) net.Conn {
+					request := head("PUT", paths[i%len(paths)], own, "Content-Length: "+strconv.Itoa(size))
+					return call(request + rest[:some])
+				}
+				var held []net.Conn
+				fill := func() {
+					held = nil
+					for i := range 4 {
+						conn := upload(i, attachment)
+						_ = conn.SetReadDeadline(time.Now().Add(time.Millisecond))
+						if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+							t.Fatalf("attachment %d was not admitted: %d %v", i, n, err)
+						}
+						_ = conn.SetReadDeadline(time.Time{})
+						held = append(held, conn)
+					}
+				}
+				fill()
+				for i := range paths {
+					start, conn := time.Now(), upload(i, attachment)
+					answer, err := io.ReadAll(conn)
+					if err != nil || time.Since(start) != 0 {
+						t.Fatal("refused attachment kept its connection", err, time.Since(start))
+					}
+					res := status(t, bytes.NewReader(answer))
+					body, _ := io.ReadAll(res.Body)
+					if res.StatusCode != 503 || res.Header.Get("Retry-After") != "10" || !res.Close || problemCode(t, body) != "UNAVAILABLE" {
+						t.Fatalf("%d %v %s", res.StatusCode, res.Header, body)
+					}
+				}
+				for _, tc := range []struct {
+					conn net.Conn
+					want int
+				}{
+					{call(head("GET", "/wallet/healthz", own)), 200},
+					{call(head("POST", wallet.SignInPath, own, "Content-Length: 20000") + rest[:20000]), 503},
+					{upload(0, attachment+1), 413},
+				} {
+					if res := status(t, tc.conn); res.StatusCode != tc.want || res.Header.Get("Retry-After") != "" {
+						t.Fatal("ordinary request", res.StatusCode, res.Header)
+					}
+				}
+				// One lost slot would refuse the last of the next four.
+				for range 2 {
+					for _, conn := range held {
+						end(t, conn)
+						_ = conn.Close()
+					}
+					synctest.Wait()
+					fill()
+				}
+			})
+		})
+	}
+}
+
+// Growing a buffer to 5 MiB would leave several times as much behind.
+func TestWalletAttachmentAllocation(t *testing.T) {
+	const size = 5 << 20
+	c := app.NewContext(0)
+	c.Request.SetBodyStream(strings.NewReader(strings.Repeat("a", size)), size)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	n, err := receive(c, size, true)
+	runtime.ReadMemStats(&after)
+	if spent := after.TotalAlloc - before.TotalAlloc; n != size || err != nil || len(c.Request.Body()) != size || spent > size+size/8 {
+		t.Fatal(n, err, spent)
 	}
 }
 

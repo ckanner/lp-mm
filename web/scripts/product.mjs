@@ -6,7 +6,12 @@ import { parse } from "@babel/parser";
 // Each site owns one feature package. Everything else that belongs to another
 // site stays out of its bundle, even when a shared package could reach it.
 export const features = { platform: "trading", ops: "operations", wallet: "wallet" };
-const wire = { platform: "/v1", ops: "/ops/v1", wallet: "/wallet/v1" };
+// A path may follow a host, so an absolute URL is no way around the scan.
+const wire = {
+  platform: /(?<!\/ops|\/wallet)\/v1(?![\w.-])/g,
+  ops: /\/ops\/v1(?![\w.-])/g,
+  wallet: /\/wallet\/v1(?![\w.-])/g,
+};
 
 /** Whether a bundled module belongs to another site. */
 export function foreign(entry, source) {
@@ -82,14 +87,15 @@ export function verifyProduct(directory, entry, found) {
     for (const mark of unique)
       assert(!text.includes(mark), `${directory} 混入 ${unit} 「${mark}」`);
   }
-  // The institution sites already share one session client that names both of
-  // their prefixes, so the prefix only separates the wallet from the two.
+  // The institution sites share one session client that names both prefixes as
+  // bare literals. Only that form is exempt, and never towards the wallet.
   for (const [app, prefix] of Object.entries(wire)) {
-    assert(
-      (app === "wallet") === (entry === "wallet") ||
-        !new RegExp(`["'\`\\s]${prefix}(?:["'\`/$])`).test(text),
-      `${directory} 含其他站点的接口 ${prefix}`,
-    );
+    if (app === entry) continue;
+    const shared = app !== "wallet" && entry !== "wallet";
+    for (const { 0: path, index } of text.matchAll(prefix)) {
+      const around = text[index - 1] + text[index + path.length];
+      assert(shared && /^(?:""|''|``)$/.test(around), `${directory} 含其他站点的接口 ${path}`);
+    }
   }
 }
 

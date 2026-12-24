@@ -115,7 +115,8 @@ postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=
 机构端关闭时机构信用开关不起作用。两个开关只在启动时读取，修改后重启平台 API。
 
 - 平台 API（含 `--action serve` 与本地演示）启动时在标准错误输出一行「特性开关」，列出两个开关的实际取值。漏配时显示 `false`。运营、任务、钱包与维护进程不使用开关，也不输出。
-- 每个开关只设置一次。Go 运行时只保留同名环境变量的第一个，进程无法发现重复，`true` 之后再写 `false` 或非法值都会按 `true` 启动。仓库内的启动脚本、命令示例与 Nomad 模板由 `tests/test_services.py` 静态检查，自行编写的部署文件要另行核对。
+- 每个开关只设置一次。Go 运行时只保留同名环境变量的第一个，进程无法发现重复，`true` 之后再写 `false` 或非法值都会按 `true` 启动。
+- `tests/test_services.py` 静态检查 `deploy/`、`scripts/` 下全部文本文件与 `docs/` 中 Markdown 的命令块，按文件或命令块核对每个开关只写一次。它只看单个文件的文字，**查不出以下情况，发布前须人工核对**：`docker run` 的 `--env-file` 与 `-e` 并用（同样适用于 systemd 的 `EnvironmentFile` 与 `Environment`）、运行时拼接的变量名，以及仓库外的部署文件。启动日志只显示最终取值，不能证明没有重复。
 - 升级须先更新带开关的作业文件，再换镜像。发布后检查平台 `/v1/session` 不是 503 `DESK_DISABLED`，未登录时应为 401。
 
 ```sh
@@ -143,7 +144,7 @@ export LPMM_SITE_LISTEN=10.20.0.31 LPMM_SITE_PORT=443
 node site.mjs platform
 ```
 
-钱包包为 `web/artifacts/sites/wallet/`，用 `node site.mjs wallet` 启动，上游指向钱包 API，源地址示例 `https://wallet.example.test`。当前发布脚本不打包钱包，业务接口开放前不要对外发布。
+钱包包为 `web/artifacts/sites/wallet/`，用 `node site.mjs wallet` 启动，上游指向钱包 API，源地址示例 `https://wallet.example.test`。发布包为 `wallet.tar`。业务接口开放前只作私有预览，不要对外发布。
 
 运营机换用独立证书、`https://ops.example.test`、`https://10.20.0.22:8081`、`10.20.0.32` 和 `node site.mjs ops`。如运行用户不能绑定低端口，可改用 8443，并在网页源和 Go origin 都写上 `:8443`。参见[站点配置](../web/README.md#分机独立构建与启动)。
 
@@ -152,6 +153,8 @@ node site.mjs platform
 - 执行 `mise run dev:check`。日常站点可保持运行，验收端口和分机端口见[隔离验收与定点恢复](../docs/delivery/T43-pitr.md)。它使用独立临时库，验证重启、进程中断、双向 TLS、分站制品和浏览器实操。不会清空日常库。随后可执行 `mise run dev:recovery-check`，从冷备回放归档到收款登记前后两个时点。两项在同一台主机完成，跨机网络与生产高可用另验。
 - 主库释放任务租约后，旧行情即使尚在有效期内也不能用于新报价。查单仍可用。先确认旧进程退出，再重启任务并等待首轮完成。连接中断的发现受数据库和网络超时影响。
 - 首次初始化或开户中断，文件可能早于数据库提交。保留现场，核对 `lpmm_runtime_seed` 或 `lpmm_runtime_merchants` 的提交记录和文件摘要。回执不明、缺文件或摘要不符时停用并从同一批备份恢复。不要覆盖凭据、清库或换号重试。备份需同时保护数据库和私有文件，恢复后先查原单、核余额和停发状态。
+- `/healthz`、`/ops/healthz` 和 `/wallet/healthz` 只说明进程在监听，不查数据库，不能当作就绪证明。升级后以实际登录、查原单和余额为准。
+- 程序只接受与自身迁移完全一致的库。升级先停全部写入再迁移，三个后端角色同时换到新版本。换回旧程序不是回滚，实测结果与步骤见[首尔升级与回滚](seoul/README.md#升级与回滚)。
 - 启动失败先核对端口、依赖、文件权限和私有目录下 `postgres.log`。禁止上传未脱敏日志。
 
 ## T43 本机隔离检查与值班演练

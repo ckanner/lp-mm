@@ -331,6 +331,40 @@ def check_wallet_bodies(root, port, host):
     answer(root, port, host, login, status=503, code="UNAVAILABLE", payload={"value": "a" * (60 << 10)})
 
 
+def check_wallet_slots(root, port, host):
+    # Four stalled attachments fill the process. Leaving them must free it, and
+    # through the site also the API behind it, long before their deadline.
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cafile=root / "ca")
+    path = "/wallet/v1/recovery/attachments/item-1"
+
+    def attach(size, sent):
+        raw = socket.create_connection(("127.0.0.1", port), timeout=4)
+        peer = tls.wrap_socket(raw, server_hostname="127.0.0.1")
+        peer.sendall((f"PUT {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\n"
+                      f"Content-Length: {size}\r\n\r\n").encode() + b"a" * sent)
+        return peer
+
+    def answered(peer):
+        with contextlib.closing(peer):
+            reply = peer.recv(1 << 16).lower()
+        require(reply.startswith(b"http/1.1 503 "), "附件应答状态不符")
+        return b"\r\nretry-after: 10\r\n" in reply
+
+    for _ in range(2):
+        with ExitStack() as stack:
+            for _ in range(4):
+                held = attach(5 << 20, 9000)
+                stack.callback(held.close)
+            time.sleep(0.5)
+            require(answered(attach(5 << 20, 0 if port == WALLET_PORTS[0] else 9000)), "第五个附件未立即拒绝")
+            answer(root, port, host, "/wallet/v1/session/login", status=503, code="UNAVAILABLE", payload={})
+        until = time.monotonic() + 3
+        while answered(attach(2, 2)):
+            require(time.monotonic() < until, "断开的附件没有归还名额")
+            time.sleep(0.05)
+
+
 def check_announced(root):
     # The states come before any other check, so a missing directory suffices.
     desk, credit = local.SWITCHES
@@ -358,6 +392,8 @@ def check_surfaces(root, order, after, customer, ops):
         oversize(root, port, host, "/wallet/v1/session/login", (64 << 10) + 1)
         answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (64 << 10)})
         check_wallet_bodies(root, api, host)
+        for target in (port, api):
+            check_wallet_slots(root, target, host)
         answer(root, port, host, "/wallet/healthz", status=404)
     port, api = PORTS["platform"]
     command = [*svc.go_command(root, "platform"), "--platform", f"127.0.0.1:{api}",
@@ -386,7 +422,7 @@ def check_surfaces(root, order, after, customer, ops):
                    payload={"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
             require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
                     "关闭机构信用后原单查证失败")
-    print("三面隔离、钱包正文时限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
+    print("三面隔离、钱包正文时限与附件并发上限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
 
 
 def check_split(root, order, after):
