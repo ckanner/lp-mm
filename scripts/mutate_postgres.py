@@ -1232,6 +1232,7 @@ def register(probe):
     probe('internal/adapters/postgres', 'hedge_resume.go', 'CASE WHEN r.channel=\'MANUAL\' THEN r.actor ELSE \'\' END', '\'\'::text', 'TestHedgeResumeSecondReviewer')
     probe('internal/adapters/postgres', 'hedge_resume.go', 'Instrument: x.Instrument}', 'Instrument: x.Side}', 'TestHedgeResume')
     probe('internal/adapters/postgres', 'market_lease.go', 'q.entity_id=$4 AND NOT q.closed', 'q.entity_id=$4 AND false', 'TestHedgeResumeOrigins')
+    probe('internal/app/hedge', 'plan.go', 'fixed.Mode != d.Mode || ', '', 'TestHedgeStopLiftedBeforeClaim')
     probe('internal/adapters/postgres', 'market_lease.go', 'HedgeUnconfirmed + `)))`', 'HedgeUnconfirmed + `) AND NOT EXISTS(SELECT FROM hedge_withdrawals)))`', 'TestHedgeResumeNeverSent')
     probe('internal/gen/db', 'dispatch.sql.go', 'o.plan_id=p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'o.plan_id=-p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'TestHedgeResumeNeverSent')
     probe('internal/adapters/postgres', 'market_lease.go', 'o.entity_id=$4 AND ` + HedgeUnconfirmed', 'o.entity_id=$4 AND false AND ` + HedgeUnconfirmed', 'TestHedgeResumeOrigins')

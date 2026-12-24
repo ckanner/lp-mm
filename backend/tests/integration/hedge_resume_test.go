@@ -4,14 +4,18 @@ package integration
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -212,6 +216,74 @@ func TestHedgeResumeNeverSent(t *testing.T) {
 	expect(t, d.a, `(SELECT count(*)=1 AND bool_and(plan_id=$1) FROM hedge_withdrawals)
  AND (SELECT count(*)=1 AND bool_and(plan_id=$2) FROM hedge_dispatches) AND (SELECT count(*)=1 FROM venue_orders)
  AND (SELECT bool_and(held=original) FROM hedge_holds WHERE plan_id=$2)`, first.ID, second.ID)
+}
+
+// A stop plans the whole position. When an operator lifts it first, the claim
+// refuses that order, even one that was already waiting for the same lock. It was
+// never sent, so nothing stops and the next round takes the smaller amount.
+func TestHedgeStopLiftedBeforeClaim(t *testing.T) {
+	for _, side := range []struct{ name, net, stop string }{{"long", "0.35", "97"}, {"short", "-0.35", "103"}} {
+		for _, race := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/race=%t", side.name, race), func(t *testing.T) {
+				d, _ := opsSchema(t)
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				stockFixture(t, d, "100")
+				hedgePosition(t, d, btcRisk, 1, side.net)
+				req := hedgeRequest(t, d, btcRisk)
+				bid, ask, mark := req.Risk.Bid, req.Risk.Ask, req.Risk.USDPerBase
+				req.Risk.Bid, req.Risk.Ask, req.Risk.USDPerBase = units(t, side.stop), units(t, side.stop), flat(t, side.stop)
+				req.Marks[btcRisk.Instrument] = req.Risk.USDPerBase
+				var stop, next postgres.HedgeResult
+				apply(ctx, d.a, reserveHedge(req, &stop)).check(t, nil, false)
+				if stop.Decision.Mode != risk.Stop || stop.Order.Quantity != units(t, "0.35") {
+					t.Fatal("the stop did not plan everything", stop.Decision, stop.Order)
+				}
+				req.Risk.Bid, req.Risk.Ask, req.Risk.USDPerBase = bid, ask, mark
+				req.Marks[btcRisk.Instrument] = mark
+
+				claimed := make(chan error, 1)
+				claim := func() { _, err := postgres.New(d.b).AcquireHedge(ctx, req); claimed <- err }
+				waiter := int32(d.b.PgConn().PID())
+				requireOK(t, postgres.New(d.a).WithinFacts(ctx, func(f *postgres.Facts) error {
+					p, err := f.LockPosition(ctx, btcRisk)
+					if err != nil {
+						return err
+					}
+					if _, err = f.RestoreRisk(ctx, p, "lead", true, time.Now().UTC().Truncate(time.Microsecond)); err != nil || !race {
+						return err
+					}
+					go claim()
+					for blocked := false; !blocked; {
+						if err = d.a.QueryRow(ctx, "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1::int))", waiter).Scan(&blocked); err != nil {
+							return err
+						}
+					}
+					return nil
+				}))
+				if !race {
+					claim()
+				}
+				if err := <-claimed; !errors.Is(err, venue.ErrUnavailable) {
+					t.Fatal("the order of a lifted stop was allowed out", err)
+				}
+				expect(t, d.a, "NOT EXISTS(SELECT FROM venue_orders) AND NOT EXISTS(SELECT FROM hedge_dispatches)")
+				apply(ctx, d.a, withdrawHedge(req)).check(t, nil, false)
+				waits(t, d, false)
+
+				req.Intent.Trigger = "next-round"
+				apply(ctx, d.a, reserveHedge(req, &next)).check(t, nil, false)
+				if next.Decision.Mode != risk.Normal || next.Order.Quantity != units(t, "0.25") || next.Order.Side != stop.Order.Side || next.Order.Key.ClientID == stop.Order.Key.ClientID {
+					t.Fatal("the next round did not start from the new target", next.Decision, next.Order)
+				}
+				permit, err := postgres.New(d.b).AcquireHedge(ctx, req)
+				requireOK(t, err)
+				if permit.Order != next.Order {
+					t.Fatal("another order went out", permit.Order)
+				}
+			})
+		}
+	}
 }
 
 // The testnet and a production venue follow one rule. Only the end of the

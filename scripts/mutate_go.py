@@ -2015,6 +2015,7 @@ def main():
         ('internal/adapters/postgres', 'policy_apply.go', 'l.Wider(approved[i], long)', 'true', 'TestBoardImportAgainstApproved'),
         ('internal/adapters/postgres', 'policy_apply.go', 'l.Wider(approved[i], long)', 'false', 'TestBoardImportAgainstApproved'),
         # A small move between reserve and claim keeps the reserved order.
+        ('internal/app/hedge', 'plan.go', 'fixed.Mode != d.Mode || ', '', 'TestRecheckNeedsSameMode'),
         ('internal/app/hedge', 'plan.go', 'Cmp(reducible(d)) > 0', 'Cmp(aligned) > 0', 'TestRecheckAfterSmallMove'),
         ('internal/app/hedge', 'plan.go', 'd.Net.Abs().Sub(other)', 'd.Net.Abs().Add(other)', 'TestRecheckAfterSmallMove'),
         ('internal/app/hedge', 'plan.go', 'other = d.Pending.Buy', 'other = d.Pending.Sell', 'TestRecheckAfterSmallMove'),
