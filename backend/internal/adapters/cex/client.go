@@ -87,12 +87,16 @@ func applyCooldown(raw string, now time.Time, blockedUntil *atomic.Int64) int64 
 		delay = int64(seconds) * 1000
 		deadline = now.UnixMilli() + delay
 	}
+	extend(blockedUntil, deadline)
+	return delay
+}
+
+func extend(blockedUntil *atomic.Int64, deadline int64) {
 	for old := blockedUntil.Load(); old < deadline; old = blockedUntil.Load() {
 		if blockedUntil.CompareAndSwap(old, deadline) {
 			break
 		}
 	}
-	return delay
 }
 
 // Only synthetic key material exists here. Never log a request, response body,

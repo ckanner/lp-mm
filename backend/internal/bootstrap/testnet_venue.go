@@ -22,6 +22,9 @@ type testnetVenue interface {
 	OrderExpiryUS() int64
 	ExpiresUS() int64
 	PreflightOnly() bool
+	// The exchange may refuse all requests until this time.
+	PausedUntil() time.Time
+	PauseUntil(time.Time)
 	Batch() string
 	// Snapshot also reports the taker rate the account really pays.
 	Snapshot(context.Context) (spot.Rules, []venue.Balance, amount.Decimal, error)

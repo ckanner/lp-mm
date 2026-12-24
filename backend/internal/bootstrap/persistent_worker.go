@@ -18,6 +18,11 @@ import (
 // old books even after a crash. Execution state and stop acknowledgements
 // are read from the primary, never reset on process startup.
 func (r persistentService) worker(ctx context.Context, ready func(context.Context) error) error {
+	if r.sandbox != nil {
+		if err := r.awaitVenue(ctx); err != nil {
+			return err
+		}
+	}
 	if r.sandbox != nil && r.sandbox.OrdersEnabled() {
 		var stop func()
 		r.wake, stop = r.notices.start(ctx)

@@ -2,10 +2,12 @@ package cex
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -420,6 +422,149 @@ func TestTestnetDepthAllowance(t *testing.T) {
 			t.Fatal("pause did not end")
 		}
 	})
+}
+
+// A new connection continues the last published number, whichever channel
+// answers first. Smaller numbers alone, for a minute, are a reset testnet.
+func TestTestnetDepthReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		image, push := testnetImage(30), ""
+		x := newExchange(t, func(conn *websocket.Conn) {
+			if push != "" {
+				send(conn, push)
+			}
+			quietUntilClosed(conn)
+		}, func(int) *http.Response { return reply(200, image) })
+		stop := errors.New("published")
+		var got venue.Book
+		publish := func(b venue.Book) error { got = b; return stop }
+		if err := x.follow(t.Context(), publish); err != stop || got.Version != 30 {
+			t.Fatal(err, got)
+		}
+		// A server that lags behind, and one that knows other levels.
+		for _, image = range []string{testnetImage(25), testnetImage(29), strings.Replace(testnetImage(30), "1.5", "1.6", 1)} {
+			for _, push = range []string{"", `{"stream":"btcusdt@depth5","data":` + image + "}"} {
+				at := time.Now()
+				if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable || x.ended.Sub(at) != testnetFresh {
+					t.Fatal("not refused within the usual four seconds", image, err, x.ended.Sub(at))
+				}
+			}
+		}
+		// It catches up, and the earlier doubt is forgotten.
+		image, push = testnetImage(30), ""
+		if err := x.follow(t.Context(), publish); err != stop || got.Version != 30 {
+			t.Fatal(err, got)
+		}
+		time.Sleep(testnetReset)
+
+		image = testnetImage(3)
+		var out bytes.Buffer
+		before := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+		defer slog.SetDefault(before)
+		opened := time.Now()
+		err := venue.ErrUnavailable
+		for tries := 0; err == venue.ErrUnavailable && tries < 10; tries++ {
+			if err = x.follow(t.Context(), publish); err == venue.ErrUnavailable {
+				time.Sleep(testnetReset / 4) // the longest pause of the worker
+			}
+		}
+		if took := x.ended.Sub(opened); err != stop || got.Version != 3 || took < testnetReset || took > testnetReset+20*time.Second {
+			t.Fatal("reset not recognised in time", err, got.Version, took)
+		}
+		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "published=30 received=3") {
+			t.Fatal(out.String())
+		}
+		// From here the new numbers count, and doubt starts over.
+		for _, image = range []string{testnetImage(2), strings.Replace(testnetImage(3), "1.5", "1.6", 1)} {
+			if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable {
+				t.Fatal("old doubt counted against the new numbers", image, err)
+			}
+		}
+		image = testnetImage(4)
+		if err := x.follow(t.Context(), publish); err != stop || got.Version != 4 {
+			t.Fatal(err, got)
+		}
+	})
+}
+
+func TestTestnetPastLimits(t *testing.T) {
+	type seen struct {
+		after  time.Duration // the sighting before
+		number uint64
+	}
+	every := func(gap time.Duration, times int, number uint64) (out []seen) {
+		for range times {
+			out = append(out, seen{gap, number})
+		}
+		return out
+	}
+	image := func(number uint64, price string) venue.Book {
+		return venue.Book{Version: number, Bids: []venue.Level{{Price: value(price), Quantity: value("1")}}}
+	}
+	for name, c := range map[string]struct {
+		steps []seen
+		want  bool // of the last one
+	}{
+		"newer":                   {[]seen{{0, 31}}, true},
+		"same":                    {[]seen{{0, 30}}, true},
+		"smaller":                 {[]seen{{0, 29}}, false},
+		"a minute":                {append([]seen{{0, 5}}, every(20*time.Second, 3, 5)...), true},
+		"less than a minute":      {append([]seen{{0, 5}}, every(20*time.Second-time.Millisecond, 3, 5)...), false},
+		"longest gap":             {append([]seen{{0, 5}}, every(testnetLapse, 2, 5)...), true},
+		"gap too long":            {append([]seen{{0, 5}}, every(testnetLapse+time.Millisecond, 2, 5)...), false},
+		"after one long gap":      {append([]seen{{0, 5}, {time.Hour, 5}}, every(20*time.Second, 2, 5)...), false},
+		"rising":                  {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {20 * time.Second, 7}}, true},
+		"falling at the end":      {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {20 * time.Second, 6}}, false},
+		"only behind the smaller": {[]seen{{0, 5}, {20 * time.Second, 4}, {20 * time.Second, 5}, {20 * time.Second, 5}}, false},
+		"caught up in between":    {[]seen{{0, 5}, {20 * time.Second, 5}, {time.Second, 30}, {20 * time.Second, 5}, {20 * time.Second, 5}}, false},
+		"clock set back":          {[]seen{{0, 5}, {30 * time.Second, 5}, {-10 * time.Second, 5}, {30 * time.Second, 5}, {15 * time.Second, 5}}, false},
+	} {
+		p := testnetPast{last: image(30, "100")}
+		at, got := now, false
+		for _, s := range c.steps {
+			at = at.Add(s.after)
+			got = p.admits(image(s.number, "100"), at)
+		}
+		if got != c.want {
+			t.Error(name, got)
+		}
+	}
+	p := testnetPast{last: image(30, "100")}
+	if p.admits(image(30, "101"), now) || !(&testnetPast{}).admits(image(1, "100"), now) {
+		t.Fatal("same number with other levels, or the very first book")
+	}
+}
+
+// The end of a pause can be handed to the next process. It never moves back.
+func TestTestnetPausedUntil(t *testing.T) {
+	b := testnetFixture(t)
+	if b.c.PausedUntil().After(b.at) || !b.c.OrdersEnabled() {
+		t.Fatal("paused without a reason")
+	}
+	b.status, b.retry = 429, []string{"30"}
+	if _, _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || !b.c.PausedUntil().Equal(b.at.Add(30*time.Second)) {
+		t.Fatal(err, b.c.PausedUntil())
+	}
+	next := testnetFixture(t)
+	next.c.PauseUntil(b.c.PausedUntil())
+	next.c.PauseUntil(b.at)
+	next.c.PauseUntil(time.Time{})
+	if !next.c.PausedUntil().Equal(b.at.Add(30*time.Second)) || next.c.OrdersEnabled() {
+		t.Fatal(next.c.PausedUntil())
+	}
+	if _, _, _, err := next.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(next.calls) != 0 {
+		t.Fatal("asked during the pause of an earlier process", err, next.calls)
+	}
+	next.at = next.at.Add(30 * time.Second)
+	if !next.c.OrdersEnabled() {
+		t.Fatal("pause did not end")
+	}
+	b.at = b.at.Add(time.Minute)
+	b.retry = nil
+	if _, _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || b.c.PausedUntil().Sub(b.at) < 1000*time.Hour {
+		t.Fatal("made up a time", err, b.c.PausedUntil())
+	}
 }
 
 func quietUntilClosed(conn *websocket.Conn) {

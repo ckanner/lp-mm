@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -35,6 +36,13 @@ const (
 	// The server pings every 20 seconds. Pings only keep the socket. They say
 	// nothing about the book and never renew it.
 	testnetSilence = 45 * time.Second
+
+	// The testnet is emptied about once a month and then counts from the start.
+	// A server that lags behind looks the same, but catches up in seconds. So
+	// smaller numbers are taken only after they alone have come for a minute.
+	// Between two connections there are up to twenty seconds without any.
+	testnetReset = time.Minute
+	testnetLapse = 30 * time.Second
 )
 
 type socketDial func(context.Context, string, string) (net.Conn, error)
@@ -69,6 +77,38 @@ func (h *testnetHead) accept(b venue.Book, pushed bool) (bool, error) {
 	}
 	h.Book = b
 	return true, nil
+}
+
+// testnetPast is the last published book, whichever connection brought it. The
+// first book of a new connection has to continue it.
+type testnetPast struct {
+	last        venue.Book
+	newest      uint64    // of the smaller numbers seen since
+	since, seen time.Time // of the smaller numbers
+}
+
+// admits reports whether a new connection may start with this image. The same
+// number with other levels is as doubtful as a smaller one: neither tells
+// which book is the later.
+func (p *testnetPast) admits(b venue.Book, now time.Time) bool {
+	if b.Version >= p.last.Version && !contradicts(p.last, b) {
+		p.since = time.Time{}
+		return true
+	}
+	if p.since.IsZero() || now.Before(p.seen) || now.Sub(p.seen) > testnetLapse {
+		slog.Warn("测试网盘口编号没有接上已发布的编号，暂不采用，此间没有新盘口", "published", p.last.Version, "received", b.Version)
+		p.since, p.newest = now, b.Version
+	}
+	if b.Version < p.newest {
+		return false // behind even the smaller ones
+	}
+	p.seen, p.newest = now, b.Version
+	if now.Sub(p.since) < testnetReset {
+		return false
+	}
+	slog.Warn("测试网盘口编号持续满一分钟没有接上，按测试网已重置处理，从新编号继续", "published", p.last.Version, "received", b.Version)
+	p.since = time.Time{}
+	return true
 }
 
 func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
@@ -134,11 +174,15 @@ func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.Roun
 				return readErr
 			}
 		}
+		if head.Version == 0 && !t.past.admits(book, t.now()) {
+			continue // not published, and so no new time either
+		}
 		publish, err := head.accept(book, pushed)
 		if err != nil {
 			return err
 		}
 		if publish {
+			t.past.last = head.Book
 			if err := consume(head.Book); err != nil {
 				return err
 			}

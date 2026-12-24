@@ -49,6 +49,7 @@ type testnetState struct {
 	transport    http.RoundTripper
 	blockedUntil atomic.Int64
 	polled       atomic.Int64 // start of the last depth request, in microseconds
+	past         testnetPast  // belongs to the one reader of the depth
 
 	mu         sync.Mutex
 	signOffset time.Duration
@@ -192,6 +193,15 @@ func (t *testnetState) throttled(res *http.Response) bool {
 	applyCooldown(retry, t.now(), &t.blockedUntil)
 	return true
 }
+
+// PausedUntil is the end of the longest pause the exchange has asked for, also
+// once it is over. A refusal that named no usable time gives a date nobody
+// will see. Only a new process ends that one.
+func (s *SpotTestnet) PausedUntil() time.Time { return time.UnixMilli(s.state.blockedUntil.Load()) }
+
+// PauseUntil takes over the pause an earlier process was given. It never
+// shortens the present one.
+func (s *SpotTestnet) PauseUntil(end time.Time) { extend(&s.state.blockedUntil, end.UnixMilli()) }
 
 // PreflightOnly distinguishes deliberate non-matching validation from an
 // expired or throttled order-capable grant.

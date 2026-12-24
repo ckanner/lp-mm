@@ -72,6 +72,7 @@ type testnetWorker struct {
 	check        hedge.CheckWrite
 	inputs       desk.Inputs
 	cut          func(context.Context) (testnetCut, error)
+	keep         func(context.Context, time.Time) error
 }
 
 type testnetCut struct {
@@ -109,15 +110,34 @@ func (r persistentService) testnetWorker(gate *hedge.Gate) *testnetWorker {
 	if r.mode != "testnet" || r.sandbox == nil || gate == nil {
 		return nil
 	}
-	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState, fee: fixed(r.approval.Sources[0].FeeRate)}
+	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState, keep: r.keepPause, fee: fixed(r.approval.Sources[0].FeeRate)}
 }
 
-// A single goroutine consumes both hints and ticks. A hint is never
-// permission to dispatch, nor a reason to query the venue while idle.
+// A pause the exchange asked for is no failure of the account, so it does not
+// end the process. But the last balances stay valid for up to a minute, and no
+// hedge can be sent. Close the feed at once, which stops quoting and trading.
+// The worker opens it again after the pause. A first round is not done either.
 func (w *testnetWorker) cycle(ctx context.Context, now time.Time) error {
 	if w == nil {
 		return errIsolation
 	}
+	var err error
+	if !w.client.PausedUntil().After(now) {
+		err = w.pass(ctx, now)
+	}
+	until := w.client.PausedUntil()
+	if !until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable) {
+		return err
+	}
+	if err := w.keep(ctx, until); err != nil {
+		return err
+	}
+	return errDepthDisconnected
+}
+
+// A single goroutine consumes both hints and ticks. A hint is never
+// permission to dispatch, nor a reason to query the venue while idle.
+func (w *testnetWorker) pass(ctx context.Context, now time.Time) error {
 	if now.Before(w.next) {
 		if w.warmRevision == 0 || !w.client.OrdersEnabled() {
 			return nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,10 @@ type testnetFixture struct {
 	past            []venue.Fill // of the orders before it
 	fee             amount.Decimal
 	until           time.Time
+	paused          time.Time
+	pause           time.Duration // asked for by a refusal
+	snapshots       int
+	refuseAt        int // the number of the account call that gets a 429
 }
 
 func newFixture() *testnetFixture {
@@ -48,17 +53,46 @@ func (s *testnetFixture) OrderExpiryUS() int64 {
 	}
 	return time.Now().Add(time.Hour).UnixMicro()
 }
-func (s *testnetFixture) Batch() string       { return s.batch }
-func (s *testnetFixture) OrdersEnabled() bool { return !s.readonly }
+func (s *testnetFixture) Batch() string          { return s.batch }
+func (s *testnetFixture) OrdersEnabled() bool    { return !s.readonly && !time.Now().Before(s.paused) }
+func (s *testnetFixture) PausedUntil() time.Time { return s.paused }
+func (s *testnetFixture) PauseUntil(end time.Time) {
+	if end.After(s.paused) {
+		s.paused = end
+	}
+}
+
+// refused is a 429 to the call of this name.
+func (s *testnetFixture) refused(call string) bool {
+	if s.failure != "throttled "+call {
+		return false
+	}
+	s.PauseUntil(time.Now().Add(s.pause))
+	return true
+}
 func (s *testnetFixture) PreflightOnly() bool { return s.readonly }
 func (s *testnetFixture) Snapshot(context.Context) (spot.Rules, []venue.Balance, amount.Decimal, error) {
-	if s.failure == "snapshot" {
+	s.snapshots++
+	if s.snapshots == s.refuseAt {
+		s.failure = "throttled snapshot"
+		defer func() { s.failure = "" }()
+	}
+	if s.refused("snapshot") {
+		return spot.Rules{}, nil, amount.Decimal{}, venue.ErrUnavailable
+	}
+	if s.failure == "paused snapshot" {
+		s.PauseUntil(time.Now().Add(s.pause)) // the public book was refused meanwhile
+	}
+	if strings.HasSuffix(s.failure, "snapshot") {
 		return spot.Rules{}, nil, amount.Decimal{}, errStep
 	}
 	return s.rules, s.wallets, s.fee, nil
 }
 func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
 	s.validated = append(s.validated, o)
+	if s.refused("validate") {
+		return venue.ErrUnavailable
+	}
 	if s.failure == "validate" {
 		return errStep
 	}
@@ -94,6 +128,9 @@ func (s *testnetFixture) Depth(_ context.Context, session uint64, send func(venu
 }
 func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence, error) {
 	s.lookups++
+	if s.refused("lookup") {
+		return venue.Evidence{Order: venue.Order{Key: k}}, venue.ErrUnavailable
+	}
 	if s.failure == "empty" {
 		return venue.Evidence{Order: venue.Order{Key: k}}, nil
 	}

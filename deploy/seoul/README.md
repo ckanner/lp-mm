@@ -751,14 +751,15 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 5. 停 `octo-edge.service`。**现有公网入口监听全部地址的 443，出网服务与它冲突，不能启动。** 换上新的 [Caddyfile](edge/Caddyfile) 与 [octo-edge.service](edge/octo-edge.service)，旧文件另存，执行 `systemctl daemon-reload`，再以同一个 `OCTO_EDGE_ADDRESS` 环境变量运行 `caddy validate --config /etc/octo-edge/Caddyfile --adapter caddyfile`。
 6. 执行 `systemctl enable --now octo-egress.service`。用 `ss -ltnp` 核对它只监听 172.28.22.1:443，`journalctl -u octo-egress` 没有报错。[主机防火墙](#主机防火墙)须已加载，它只放行 172.28.22.23 到 172.28.22.1:443。
 7. 更新 `/opt/octo-monitor/exporter.py` 与 [采集单元](monitor/octo-metrics.service)，后者要用 `haproxy` 用户组，**须先完成第 1 步**，否则采集服务不能启动。监控作业按[私网监控与恢复](#私网监控与恢复)重新渲染发布，以带上新的采集项与告警。
-8. 发布带 `market` 的新作业，worker 打印 `LPMM_WORKER_READY` 后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 全部为 1，平台能看到真实盘口与报价。
+8. 发布带 `market` 的新作业，worker 打印 `LPMM_WORKER_READY` 后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 全部为 1。`allowOrders` 为 `false` 时平台能看到真实盘口，询价返回 `NO_QUOTE`，打开下单权限后才有报价。
 
 ### 中断与恢复
 
 来源中断时 worker 收不到新盘口，已有盘口与汇率数秒内过期，随即停止报价和成交，不会改用别的数据。恢复分两种：
 
 - **只断行情连接**：worker 进程不退出，自动重连。
-- **查测试网账户、余额或原单失败**：worker 进程退出，首轮与运行中都一样。Nomad 在原分配内重新启动它，始终只有一个实例。每 10 分钟最多重启 3 次，用完后等这 10 分钟结束再继续，**不会永久停止**，所以来源恢复后最迟约 10 分钟自动恢复。其他各组仍是 3 次后停下等人处理。等待期间 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>` 返回 0 却不起作用，急需恢复时按 U2 停作业再重新发布。
+- **测试网限流（429 或 418）**：worker 进程不退出，停报停成，等到对方给出的时刻自动继续，日志有「测试网要求停顿」与截止时刻。重启后仍等到同一时刻，**重启不能缩短等待**。首轮遇到时不打印 `LPMM_WORKER_READY`。日志为「没有给出可用的停顿时长」时会一直等，核对原因后重启 worker。停顿期间没有盘口，`LPMarketUnavailable` 会告警，属正常。
+- **因其他原因查测试网账户、余额或原单失败**：worker 进程退出，首轮与运行中都一样。Nomad 在原分配内重新启动它，始终只有一个实例。每 10 分钟最多重启 3 次，用完后等这 10 分钟结束再继续，**不会永久停止**，所以来源恢复后最迟约 10 分钟自动恢复。其他各组仍是 3 次后停下等人处理。等待期间 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>` 返回 0 却不起作用，急需恢复时按 U2 停作业再重新发布。
 
 | 情形 | 表现 | 处理 |
 | --- | --- | --- |
