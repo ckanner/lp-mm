@@ -41,6 +41,30 @@ func (q *Queries) AddWalletCredential(ctx context.Context, arg AddWalletCredenti
 	return err
 }
 
+const addWalletDevice = `-- name: AddWalletDevice :exec
+INSERT INTO wallet_devices (device_hash, entity_id, uid, identity_revision, expires_at)
+VALUES ($1, $2, $3, $4, clock_timestamp() + $5::bigint * interval '1 microsecond')
+`
+
+type AddWalletDeviceParams struct {
+	DeviceHash       []byte
+	EntityID         string
+	Uid              string
+	IdentityRevision int64
+	LifeUs           int64
+}
+
+func (q *Queries) AddWalletDevice(ctx context.Context, arg AddWalletDeviceParams) error {
+	_, err := q.db.Exec(ctx, addWalletDevice,
+		arg.DeviceHash,
+		arg.EntityID,
+		arg.Uid,
+		arg.IdentityRevision,
+		arg.LifeUs,
+	)
+	return err
+}
+
 const addWalletEvent = `-- name: AddWalletEvent :exec
 INSERT INTO wallet_security_events (entity_id, uid, kind, succeeded, reason_code, email_hmac, email_hmac_key_version, ip_hmac, ip_hmac_key_version, request_id)
 VALUES ($1, nullif($2::text, ''), $3, $4::text = '', $4, $5, $6, $7, $8, $9)
@@ -196,7 +220,11 @@ WHERE m.entity_id = $3 AND m.mail_id = (
     SELECT d.mail_id FROM wallet_mail_outbox d WHERE d.entity_id = $3 AND d.attempts < d.max_attempts
         AND (d.status = 'PENDING' AND d.due_at <= clock_timestamp() OR d.status = 'SENDING' AND d.lease_until <= clock_timestamp())
     ORDER BY d.due_at, d.mail_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING m.mail_id, m.template, m.payload_cipher, m.payload_key_version, m.attempts
+RETURNING m.mail_id, m.template, m.payload_cipher, m.payload_key_version, m.attempts,
+    -- The letter is numbered by the digest of its token.
+    EXISTS (SELECT FROM wallet_email_tokens t JOIN wallet_users u ON u.entity_id = t.entity_id AND u.uid = t.uid
+        WHERE t.entity_id = m.entity_id AND t.uid = m.uid AND encode(t.token_hash, 'hex') = m.idempotency_key AND t.consumed_at IS NULL AND t.voided_at IS NULL
+            AND t.expires_at > clock_timestamp() AND t.identity_revision = u.identity_revision AND u.status = 'ACTIVE')::boolean AS usable
 `
 
 type ClaimWalletMailParams struct {
@@ -211,6 +239,7 @@ type ClaimWalletMailRow struct {
 	PayloadCipher     []byte
 	PayloadKeyVersion int32
 	Attempts          int32
+	Usable            bool
 }
 
 func (q *Queries) ClaimWalletMail(ctx context.Context, arg ClaimWalletMailParams) (ClaimWalletMailRow, error) {
@@ -222,6 +251,7 @@ func (q *Queries) ClaimWalletMail(ctx context.Context, arg ClaimWalletMailParams
 		&i.PayloadCipher,
 		&i.PayloadKeyVersion,
 		&i.Attempts,
+		&i.Usable,
 	)
 	return i, err
 }
@@ -284,18 +314,14 @@ func (q *Queries) DropWalletMail(ctx context.Context, entityID string) error {
 
 const findWalletUser = `-- name: FindWalletUser :one
 SELECT u.uid, u.status, u.identity_revision, u.login_revision, c.salt, c.password_hash, c.memory_kib, c.iterations, c.parallelism,
-    EXISTS (SELECT FROM wallet_totp_factors f WHERE f.entity_id = u.entity_id AND f.uid = u.uid AND f.status = 'ACTIVE')::boolean AS two_factor,
-    EXISTS (SELECT FROM wallet_security_events e WHERE e.entity_id = u.entity_id AND e.uid = u.uid AND e.succeeded AND e.kind IN ('SIGN_IN', 'EMAIL_VERIFY', 'PASSWORD_RESET')
-        AND e.ip_hmac = ANY($1::bytea[]) AND e.created_at > clock_timestamp() - $2::bigint * interval '1 microsecond')::boolean AS familiar
+    EXISTS (SELECT FROM wallet_totp_factors f WHERE f.entity_id = u.entity_id AND f.uid = u.uid AND f.status = 'ACTIVE')::boolean AS two_factor
 FROM wallet_users u JOIN wallet_login_credentials c ON c.entity_id = u.entity_id AND c.uid = u.uid AND c.revision = u.login_revision
-WHERE u.entity_id = $3 AND u.email_hmac = ANY($4::bytea[])
+WHERE u.entity_id = $1 AND u.email_hmac = ANY($2::bytea[])
 `
 
 type FindWalletUserParams struct {
-	Sources    [][]byte
-	FamiliarUs int64
-	EntityID   string
-	Digests    [][]byte
+	EntityID string
+	Digests  [][]byte
 }
 
 type FindWalletUserRow struct {
@@ -309,16 +335,10 @@ type FindWalletUserRow struct {
 	Iterations       int32
 	Parallelism      int32
 	TwoFactor        bool
-	Familiar         bool
 }
 
 func (q *Queries) FindWalletUser(ctx context.Context, arg FindWalletUserParams) (FindWalletUserRow, error) {
-	row := q.db.QueryRow(ctx, findWalletUser,
-		arg.Sources,
-		arg.FamiliarUs,
-		arg.EntityID,
-		arg.Digests,
-	)
+	row := q.db.QueryRow(ctx, findWalletUser, arg.EntityID, arg.Digests)
 	var i FindWalletUserRow
 	err := row.Scan(
 		&i.Uid,
@@ -331,18 +351,37 @@ func (q *Queries) FindWalletUser(ctx context.Context, arg FindWalletUserParams) 
 		&i.Iterations,
 		&i.Parallelism,
 		&i.TwoFactor,
-		&i.Familiar,
 	)
 	return i, err
 }
 
-const lockWalletAddress = `-- name: LockWalletAddress :exec
-SELECT pg_advisory_xact_lock(hashtextextended(encode(d, 'hex'), 0)) FROM (SELECT d FROM unnest($1::bytea[]) d ORDER BY d) sorted
+const knownWalletDevice = `-- name: KnownWalletDevice :one
+SELECT EXISTS (SELECT FROM wallet_devices d JOIN wallet_users u ON u.entity_id = d.entity_id AND u.uid = d.uid
+    WHERE d.device_hash = $1 AND d.entity_id = $2 AND d.identity_revision = u.identity_revision
+        AND d.expires_at > clock_timestamp() AND u.status = 'ACTIVE' AND u.email_hmac = ANY($3::bytea[]))::boolean AS known
 `
 
-// Two processes may write with different keys. They always share one digest.
-func (q *Queries) LockWalletAddress(ctx context.Context, digests [][]byte) error {
-	_, err := q.db.Exec(ctx, lockWalletAddress, digests)
+type KnownWalletDeviceParams struct {
+	DeviceHash []byte
+	EntityID   string
+	Digests    [][]byte
+}
+
+func (q *Queries) KnownWalletDevice(ctx context.Context, arg KnownWalletDeviceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, knownWalletDevice, arg.DeviceHash, arg.EntityID, arg.Digests)
+	var known bool
+	err := row.Scan(&known)
+	return known, err
+}
+
+const lockWalletAddresses = `-- name: LockWalletAddresses :exec
+SELECT pg_advisory_xact_lock(hashtextextended('wallet_users/' || $1::text, 0))
+`
+
+// One registration at a time. Processes may hold different keys, so there is no
+// digest that all of them would lock for one address.
+func (q *Queries) LockWalletAddresses(ctx context.Context, entityID string) error {
+	_, err := q.db.Exec(ctx, lockWalletAddresses, entityID)
 	return err
 }
 
@@ -373,6 +412,18 @@ func (q *Queries) LockWalletUser(ctx context.Context, arg LockWalletUserParams) 
 		&i.Verified,
 	)
 	return i, err
+}
+
+const nextWalletTurn = `-- name: NextWalletTurn :one
+SELECT (clock_timestamp() + $1::bigint * interval '1 microsecond')::timestamptz AS ends
+`
+
+// Never before the end of a turn that has begun by now.
+func (q *Queries) NextWalletTurn(ctx context.Context, gapUs int64) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, nextWalletTurn, gapUs)
+	var ends pgtype.Timestamptz
+	err := row.Scan(&ends)
+	return ends, err
 }
 
 const prepareWalletGuard = `-- name: PrepareWalletGuard :exec
@@ -469,20 +520,41 @@ func (q *Queries) ReadWalletSession(ctx context.Context, arg ReadWalletSessionPa
 }
 
 const returnWalletAttempt = `-- name: ReturnWalletAttempt :exec
-UPDATE wallet_login_guards SET failures = CASE kind WHEN 'PAIR' THEN 0 ELSE greatest(failures - 1, 0) END
-WHERE entity_id = $1 AND kind = $2 AND subject_hmac = ANY($3::bytea[])
+UPDATE wallet_login_guards SET failures = CASE WHEN $1::boolean THEN 0 ELSE greatest(failures - 1, 0) END
+WHERE entity_id = $2 AND kind = $3 AND subject_hmac = ANY($4::bytea[])
     AND (locked_until IS NULL OR locked_until <= clock_timestamp())
 `
 
 type ReturnWalletAttemptParams struct {
+	Clear    bool
 	EntityID string
 	Kind     string
 	Digests  [][]byte
 }
 
-// The right password clears its own pair and takes back one attempt elsewhere.
+// The right password clears its own pair. Everything else gives one attempt back.
 func (q *Queries) ReturnWalletAttempt(ctx context.Context, arg ReturnWalletAttemptParams) error {
-	_, err := q.db.Exec(ctx, returnWalletAttempt, arg.EntityID, arg.Kind, arg.Digests)
+	_, err := q.db.Exec(ctx, returnWalletAttempt,
+		arg.Clear,
+		arg.EntityID,
+		arg.Kind,
+		arg.Digests,
+	)
+	return err
+}
+
+const returnWalletTurn = `-- name: ReturnWalletTurn :exec
+UPDATE wallet_login_guards SET failures = 0 WHERE entity_id = $1 AND kind = $2 AND subject_hmac = ANY($3::bytea[])
+`
+
+type ReturnWalletTurnParams struct {
+	EntityID string
+	Kind     string
+	Digests  [][]byte
+}
+
+func (q *Queries) ReturnWalletTurn(ctx context.Context, arg ReturnWalletTurnParams) error {
+	_, err := q.db.Exec(ctx, returnWalletTurn, arg.EntityID, arg.Kind, arg.Digests)
 	return err
 }
 
@@ -572,6 +644,26 @@ UPDATE wallet_sessions SET seen_at = clock_timestamp() WHERE session_hash = $1 A
 func (q *Queries) TouchWalletSession(ctx context.Context, sessionHash []byte) error {
 	_, err := q.db.Exec(ctx, touchWalletSession, sessionHash)
 	return err
+}
+
+const unknownWalletKey = `-- name: UnknownWalletKey :one
+SELECT EXISTS (SELECT FROM (SELECT h.v AS held, lead(h.v, 1, 2147483648) OVER (ORDER BY h.v) AS following FROM unnest(array_append($1::bigint[], 0)) AS h(v)) k
+    CROSS JOIN LATERAL (SELECT u.uid FROM wallet_users u WHERE u.entity_id = $2 AND u.email_hmac_key_version > k.held AND u.email_hmac_key_version < k.following LIMIT 1) other)::boolean AS found
+`
+
+type UnknownWalletKeyParams struct {
+	Held     []int64
+	EntityID string
+}
+
+// An address under a key that this process cannot read might be the one it is
+// about to register again. One look at the index for each gap between the keys
+// that it has, and for what lies beyond the last one.
+func (q *Queries) UnknownWalletKey(ctx context.Context, arg UnknownWalletKeyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, unknownWalletKey, arg.Held, arg.EntityID)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
 }
 
 const useWalletToken = `-- name: UseWalletToken :execrows

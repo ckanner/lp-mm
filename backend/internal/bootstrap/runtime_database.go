@@ -83,7 +83,7 @@ const walletGrant = `
  REVOKE INSERT,UPDATE ON wallet_key_versions FROM lpmm_app;
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
-  wallet_sessions,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
+  wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
   kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_review_events,
   kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_facts,channel_fact_seals,channel_transfers,wallet_deposits,wallet_hold_actions,
@@ -127,7 +127,7 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=50 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=51 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

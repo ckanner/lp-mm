@@ -32,6 +32,8 @@ type desk struct {
 	link      Link
 	token     []byte
 	reason    string
+	device    []byte
+	left      bool // Giving back could still run after the request was gone.
 }
 
 func (d *desk) step(name string) error {
@@ -41,15 +43,25 @@ func (d *desk) step(name string) error {
 	}
 	return nil
 }
-func (d *desk) Admit(context.Context, Origin, ports.Secret) (time.Time, error) {
-	return moment.Add(time.Minute), d.step("admit")
+func (d *desk) Admit(context.Context, Origin, ports.Secret) error { return d.step("admit") }
+func (d *desk) Dismiss(ctx context.Context, _ Origin, _ ports.Secret) error {
+	d.left = ctx.Err() == nil
+	return d.step("dismiss")
 }
-func (d *desk) Register(_ context.Context, _ Origin, u NewUser) error {
+func (d *desk) Register(_ context.Context, _ Origin, u NewUser) (time.Time, error) {
 	d.user = u
-	return d.step("register")
+	if err := d.step("register"); err != nil {
+		return time.Time{}, err
+	}
+	return moment.Add(time.Minute), nil
 }
-func (d *desk) Challenge(context.Context, Origin, ports.Secret) (Challenge, error) {
+func (d *desk) Challenge(_ context.Context, _ Origin, _ ports.Secret, device []byte) (Challenge, error) {
+	d.device = device
 	return d.challenge, d.step("challenge")
+}
+func (d *desk) Waive(ctx context.Context, _ Origin, _ ports.Secret, _ Challenge) error {
+	d.left = ctx.Err() == nil
+	return d.step("waive")
 }
 func (d *desk) Reject(_ context.Context, _ Origin, _ ports.Secret, _, reason string) error {
 	d.reason = reason
@@ -71,8 +83,8 @@ func (d *desk) Close(_ context.Context, _ Origin, e Entry) error {
 	d.entries = append(d.entries, e)
 	return d.step("close")
 }
-func (d *desk) Verify(_ context.Context, _ Origin, token []byte) error {
-	d.token = token
+func (d *desk) Verify(_ context.Context, _ Origin, who Session, token []byte) error {
+	d.token, d.user.UID = token, who.UID
 	return d.step("verify")
 }
 func (d *desk) Invite(_ context.Context, _ Origin, _ Session, l Link) (time.Time, error) {
@@ -93,7 +105,7 @@ func (c checker) Hash(ctx context.Context, p ports.Secret) (Credential, error) {
 }
 
 func serviceFor(d *desk, waits *[]time.Duration) Service {
-	return Service{Store: d, Hasher: checker{d}, Letters: sample(), Rules: Standard(), Floor: time.Second,
+	return Service{Store: d, Hasher: checker{d}, Letters: sample(), Rules: Standard(), Step: time.Second,
 		Wait: func(_ context.Context, w time.Duration) { *waits = append(*waits, w) }, Now: func() time.Time { return moment }}
 }
 
@@ -115,9 +127,11 @@ func TestRegister(t *testing.T) {
 	if len(d.user.UID) != 16 || d.user.Locale != "en-US" || d.user.Email != mailbox || d.user.Credential.MemoryKiB != 1 || d.user.Link.Letter.To != mailbox {
 		t.Fatal("wrong user")
 	}
-	for i, step := range []string{"admit", "hash", "register"} {
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	for step, calls := range map[string]string{"admit": "admit", "hash": "admit hash dismiss", "register": "admit hash register"} {
 		d, waits = &desk{failAt: step}, nil
-		if _, err = serviceFor(d, &waits).Register(t.Context(), who, in); err != errStore || len(d.calls) != i+1 || len(waits) != 1 {
+		if _, err = serviceFor(d, &waits).Register(gone, who, in); err != errStore || strings.Join(d.calls, " ") != calls || len(waits) != 1 || d.left != (step == "hash") {
 			t.Error(step, err, d.calls, waits)
 		}
 	}
@@ -163,8 +177,9 @@ func TestSignIn(t *testing.T) {
 		"open fails":         {challenge: known, proved: true, failAt: "open", want: errStore, scope: "FULL"},
 	} {
 		d, waits := &desk{challenge: c.challenge, proved: c.proved, failAt: c.failAt}, []time.Duration{}
-		ticket, session, err := serviceFor(d, &waits).SignIn(t.Context(), who, SignIn{Email: mailbox, Password: secret, Recovery: c.recovery})
-		if err != c.want || d.reason != c.reason || len(waits) != 1 || (ticket.Cookie() != "") != (err == nil) || (session.UID != "") != (err == nil) {
+		pass, err := serviceFor(d, &waits).SignIn(t.Context(), who, SignIn{Email: mailbox, Password: secret, Recovery: c.recovery})
+		ticket := pass.Ticket
+		if err != c.want || d.reason != c.reason || len(waits) != 1 || (ticket.Cookie() != "") != (err == nil) || (pass.Session.UID != "") != (err == nil) {
 			t.Error(name, err, d.reason, waits)
 		}
 		if c.scope != "" && (len(d.entries) != 1 || d.entries[0].Scope != c.scope) || c.scope == "" && len(d.entries) != 0 {
@@ -173,6 +188,10 @@ func TestSignIn(t *testing.T) {
 		if err == nil && (!slices.Equal(d.entries[0].Digest, ticket.Digest()) || slices.Equal(d.entries[0].CSRF, d.entries[0].Digest) || len(d.entries[0].CSRF) != 32) {
 			t.Error(name, "wrong digests")
 		}
+		// Only a hash that never ran gives its attempt back.
+		if slices.Contains(d.calls, "waive") != (c.failAt == "check") {
+			t.Error(name, "gave back", d.calls)
+		}
 		// An unknown address costs the same work.
 		if c.failAt != "challenge" && !slices.Contains(d.calls, "check") {
 			t.Error(name, "no password check")
@@ -180,12 +199,36 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
-func TestFloor(t *testing.T) {
+// A browser gets its own secret once. A recovery proves too little for that.
+func TestDevices(t *testing.T) {
+	in := SignIn{Email: mailbox, Password: secret}
+	d := &desk{challenge: Challenge{UID: "U1"}, proved: true}
+	first, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, in)
+	if err != nil || d.device != nil || len(first.Device.Reveal()) != 43 || first.Keep != 90*24*time.Hour || !slices.Equal(d.entries[0].Device, deviceDigest(first.Device)) || len(d.entries[0].Device) != 32 {
+		t.Fatal("no device", err)
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v", first, first), first.Device.Reveal()) || slices.Equal(tokenDigest(first.Device.Reveal()), deviceDigest(first.Device)) {
+		t.Error("the device shows itself or passes for a link")
+	}
+	in.Device = first.Device
+	d.challenge.Device = deviceDigest(in.Device)
+	again, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, in)
+	if err != nil || !slices.Equal(d.device, deviceDigest(in.Device)) || again.Device != (ports.Secret{}) || again.Keep != 0 || d.entries[1].Device != nil {
+		t.Error("a known browser got another device", err)
+	}
+	in.Recovery, d.challenge.Device = true, nil
+	if rescue, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, in); err != nil || rescue.Device != (ports.Secret{}) || d.entries[2].Device != nil {
+		t.Error("a recovery made a browser known", err)
+	}
+}
+
+func TestSteps(t *testing.T) {
 	var waits []time.Duration
 	s := serviceFor(&desk{}, &waits)
-	s.even(t.Context(), moment.Add(-300*time.Millisecond))
-	s.even(t.Context(), moment.Add(-time.Second))
-	if !slices.Equal(waits, []time.Duration{700 * time.Millisecond}) {
+	for _, spent := range []time.Duration{0, 300 * time.Millisecond, time.Second, 1001 * time.Millisecond, 2500 * time.Millisecond} {
+		s.even(t.Context(), moment.Add(-spent))
+	}
+	if !slices.Equal(waits, []time.Duration{time.Second, 700 * time.Millisecond, time.Second, 999 * time.Millisecond, 500 * time.Millisecond}) {
 		t.Fatal(waits)
 	}
 	Pause(t.Context(), time.Nanosecond)
@@ -214,7 +257,7 @@ func TestSessions(t *testing.T) {
 	if next, _, err = s.Renew(t.Context(), who, ticket); err != errStore || next.Cookie() != "" {
 		t.Error("kept a session that was not stored", err)
 	}
-	if s.VerifyEmail(t.Context(), who, ports.NewSecret("token")) != nil || !slices.Equal(d.token, tokenDigest("token")) || slices.Equal(d.token, tokenDigest("other")) {
+	if s.VerifyEmail(t.Context(), who, Session{UID: "U1"}, ports.NewSecret("token")) != nil || d.user.UID != "U1" || !slices.Equal(d.token, tokenDigest("token")) || slices.Equal(d.token, tokenDigest("other")) {
 		t.Error("wrong token")
 	}
 }
@@ -266,8 +309,9 @@ func TestRules(t *testing.T) {
 		t.Fatal("standard rules refused")
 	}
 	for name, change := range map[string]func(*Rules){
-		"pair": func(r *Rules) { r.Pair = 0 }, "email": func(r *Rules) { r.Email = 0 }, "peer": func(r *Rules) { r.Peer = 0 },
-		"window": func(r *Rules) { r.Window = 0 }, "familiar": func(r *Rules) { r.Familiar = 0 }, "resend": func(r *Rules) { r.Resend = 0 },
+		"pair": func(r *Rules) { r.Pair = Tiers{} }, "email": func(r *Rules) { r.Email = 40 }, "peer": func(r *Rules) { r.Peer.Own = 0 },
+		"near below own": func(r *Rules) { r.Peer.Near = 29 }, "wide below near": func(r *Rules) { r.Peer.Wide = 59 },
+		"window": func(r *Rules) { r.Window = 0 }, "device": func(r *Rules) { r.Device = 0 }, "long device": func(r *Rules) { r.Device = 181 * 24 * time.Hour }, "resend": func(r *Rules) { r.Resend = 0 },
 		"link": func(r *Rules) { r.Link = 0 }, "full": func(r *Rules) { r.Full = 0 }, "idle": func(r *Rules) { r.Idle = 0 }, "rescue": func(r *Rules) { r.Rescue = 0 },
 		"long link": func(r *Rules) { r.Link = 25 * time.Hour }, "long session": func(r *Rules) { r.Full = 31 * 24 * time.Hour }, "long rescue": func(r *Rules) { r.Rescue = 31 * 24 * time.Hour },
 	} {

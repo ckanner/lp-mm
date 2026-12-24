@@ -37,27 +37,39 @@ var (
 func Limited(until time.Time) Refusal { return Refusal{Code: "RATE_LIMITED", RetryAt: until} }
 func Locked(until time.Time) Refusal  { return Refusal{Code: "ACCOUNT_LOCKED", RetryAt: until} }
 
+// Tiers bound one source, and what one person may have more of: a /64, a /56 and
+// a /48 of IPv6, or one IPv4 address and its /24, which has the last bound.
+type Tiers struct{ Own, Near, Wide int }
+
+func (t Tiers) valid() bool { return t.Own > 0 && t.Own <= t.Near && t.Near <= t.Wide }
+
 // Rules are the limits of the wallet. The counters run in one window and the
 // lock lasts as long as the window, so its end always starts a new count.
+//
+// A pair is one address tried from one source. Its wide bound is well below the
+// bound of the address, so no single network can use up the attempts that all
+// others have. A source may fail for several addresses, because many customers
+// can share it.
 type Rules struct {
 	Window             time.Duration
-	Pair, Email, Peer  int           // Attempts of one window.
-	Familiar           time.Duration // How long a source stays known to an account.
+	Pair, Peer         Tiers // Attempts of one window.
+	Email              int
+	Device             time.Duration // How long a browser stays known to an account.
 	Resend, Link       time.Duration
 	Full, Idle, Rescue time.Duration
 }
 
 func Standard() Rules {
 	return Rules{
-		Window: 15 * time.Minute, Pair: 5, Email: 50, Peer: 30, Familiar: 90 * 24 * time.Hour,
+		Window: 15 * time.Minute, Pair: Tiers{5, 10, 20}, Peer: Tiers{30, 60, 120}, Email: 50, Device: 90 * 24 * time.Hour,
 		Resend: time.Minute, Link: 30 * time.Minute,
 		Full: 12 * time.Hour, Idle: 30 * time.Minute, Rescue: 30 * time.Minute,
 	}
 }
 
 func (r Rules) Valid() bool {
-	return min(r.Pair, r.Email, r.Peer) > 0 && min(r.Window, r.Familiar, r.Resend, r.Link, r.Full, r.Idle, r.Rescue) > 0 &&
-		r.Link <= 24*time.Hour && max(r.Full, r.Rescue) <= 30*24*time.Hour
+	return r.Pair.valid() && r.Peer.valid() && 2*r.Pair.Wide < r.Email && min(r.Window, r.Device, r.Resend, r.Link, r.Full, r.Idle, r.Rescue) > 0 &&
+		r.Link <= 24*time.Hour && max(r.Full, r.Rescue) <= 30*24*time.Hour && r.Device <= 180*24*time.Hour
 }
 
 // The contract bounds the length above. A password that repeats the address is

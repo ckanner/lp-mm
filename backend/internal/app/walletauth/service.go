@@ -28,7 +28,19 @@ type Registration struct {
 type SignIn struct {
 	ports.Redacted
 	Email, Password ports.Secret
-	Recovery        bool
+	// Device is what this browser was given when its customer signed in before.
+	Device   ports.Secret
+	Recovery bool
+}
+
+// Pass is what a successful sign-in hands to the browser. Without a new Device
+// the browser keeps the one it has.
+type Pass struct {
+	ports.Redacted
+	Ticket  authn.Ticket
+	Device  ports.Secret
+	Keep    time.Duration // How long the browser keeps it.
+	Session Session
 }
 
 // Credential is an Argon2id result with the parameters it was made with.
@@ -39,7 +51,8 @@ type Credential struct {
 }
 
 // Hasher bounds how many hashes run at once, because each needs its own memory.
-// Verify spends the same time on a missing credential and refuses it.
+// Verify spends the same time on a missing credential and refuses it. After an
+// error nothing was computed.
 type Hasher interface {
 	Hash(context.Context, ports.Secret) (Credential, error)
 	Verify(context.Context, ports.Secret, Credential) (bool, error)
@@ -68,13 +81,16 @@ type Challenge struct {
 	Credential          Credential
 	Login, Identity     int64
 	Disabled, TwoFactor bool
+	// Device is the digest of a browser that this customer has signed in with.
+	Device []byte
 }
 
-// Entry is a new session by its digests.
+// Entry is a new session by its digests, and the browser it is the first of.
 type Entry struct {
 	ports.Redacted
 	Digest, CSRF []byte
 	Scope        string
+	Device       []byte
 }
 
 // Session is what the database says about a live session at this moment.
@@ -92,17 +108,23 @@ type Session struct {
 type Store interface {
 	// Admit counts a registration of the source and of the address. It cannot
 	// tell whether the address is taken, and neither can its answer.
-	Admit(context.Context, Origin, ports.Secret) (time.Time, error)
-	// Register does nothing for an address that is taken.
-	Register(context.Context, Origin, NewUser) error
+	Admit(context.Context, Origin, ports.Secret) error
+	// Dismiss gives back what Admit took for a registration that never ran.
+	Dismiss(context.Context, Origin, ports.Secret) error
+	// Register does nothing for an address that is taken. It returns when
+	// another letter may be asked for, in both cases.
+	Register(context.Context, Origin, NewUser) (time.Time, error)
 	// Challenge counts an attempt before it is judged. Open gives it back.
-	Challenge(context.Context, Origin, ports.Secret) (Challenge, error)
+	Challenge(ctx context.Context, from Origin, email ports.Secret, device []byte) (Challenge, error)
+	// Waive gives back an attempt that nobody has judged.
+	Waive(context.Context, Origin, ports.Secret, Challenge) error
 	Reject(ctx context.Context, from Origin, email ports.Secret, uid, reason string) error
 	Open(context.Context, Origin, ports.Secret, Challenge, Entry) (Session, error)
 	Read(context.Context, Entry) (Session, error)
 	Renew(ctx context.Context, from Origin, old, next Entry) (Session, error)
 	Close(context.Context, Origin, Entry) error
-	Verify(context.Context, Origin, []byte) error
+	// Verify leaves the token alone unless it belongs to this customer.
+	Verify(ctx context.Context, from Origin, who Session, token []byte) error
 	// Invite sends another link, unless one was sent just now.
 	Invite(context.Context, Origin, Session, Link) (time.Time, error)
 }
@@ -114,10 +136,11 @@ type Service struct {
 	Hasher  Hasher
 	Letters *Letters
 	Rules   Rules
-	// Answers that must look alike also take the same time: at least this long.
-	Floor time.Duration
-	Wait  func(context.Context, time.Duration)
-	Now   func() time.Time
+	// Answers that must look alike also take the same time: whole steps of this
+	// length. A busy machine takes more of them, and still shows nothing between.
+	Step time.Duration
+	Wait func(context.Context, time.Duration)
+	Now  func() time.Time
 }
 
 // Pause waits, or stops with the request.
@@ -131,9 +154,17 @@ func Pause(ctx context.Context, d time.Duration) {
 }
 
 func (s Service) even(ctx context.Context, from time.Time) {
-	if rest := s.Floor - s.Now().Sub(from); rest > 0 {
-		s.Wait(ctx, rest)
-	}
+	s.Wait(ctx, s.Step-s.Now().Sub(from)%s.Step)
+}
+
+// unjudged runs after a hash that found no room. It was not the customer who
+// failed, so the attempt does not count, even if the customer has left by now.
+func (s Service) unjudged(ctx context.Context, back func(context.Context) error, err error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// If this fails as well, the attempt stays counted. The store has logged it.
+	_ = back(ctx)
+	return err
 }
 
 // Register answers the same for a free and for a taken address, after the same
@@ -146,33 +177,29 @@ func (s Service) Register(ctx context.Context, from Origin, in Registration) (ti
 		return time.Time{}, ErrWeak
 	}
 	defer s.even(ctx, s.Now())
-	again, err := s.Store.Admit(ctx, from, in.Email)
-	if err != nil {
+	if err := s.Store.Admit(ctx, from, in.Email); err != nil {
 		return time.Time{}, err
 	}
 	credential, err := s.Hasher.Hash(ctx, in.Password)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Dismiss(ctx, from, in.Email) }, err)
 	}
 	link := s.Letters.link(in.Email, in.Locale, VerifyEmail, s.Rules.Link)
-	if err = s.Store.Register(ctx, from, NewUser{UID: rand.Text()[:16], Locale: in.Locale, Email: in.Email, Credential: credential, Link: link}); err != nil {
-		return time.Time{}, err
-	}
-	return again, nil
+	return s.Store.Register(ctx, from, NewUser{UID: rand.Text()[:16], Locale: in.Locale, Email: in.Email, Credential: credential, Link: link})
 }
 
 // SignIn has one answer for an unknown address, a wrong password and a disabled
 // account. A second factor cannot be checked yet, so it is never skipped.
-func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (authn.Ticket, Session, error) {
+func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, error) {
 	defer s.even(ctx, s.Now())
-	refuse := func(err error) (authn.Ticket, Session, error) { return authn.Ticket{}, Session{}, err }
-	c, err := s.Store.Challenge(ctx, from, in.Email)
+	refuse := func(err error) (Pass, error) { return Pass{}, err }
+	c, err := s.Store.Challenge(ctx, from, in.Email, deviceDigest(in.Device))
 	if err != nil {
 		return refuse(err)
 	}
 	proved, err := s.Hasher.Verify(ctx, in.Password, c.Credential)
 	if err != nil {
-		return refuse(err)
+		return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }, err))
 	}
 	reason := ""
 	switch {
@@ -195,12 +222,24 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (authn.Tick
 	} else if c.TwoFactor {
 		return refuse(ErrUnavailable)
 	}
-	ticket := authn.Issue()
-	session, err := s.Store.Open(ctx, from, in.Email, c, entry(ticket, scope))
-	if err != nil {
+	out := Pass{Ticket: authn.Issue()}
+	next := entry(out.Ticket, scope)
+	if c.Device == nil && scope == ScopeFull {
+		out.Device, out.Keep = ports.NewSecret(newToken()), s.Rules.Device
+		next.Device = deviceDigest(out.Device)
+	}
+	if out.Session, err = s.Store.Open(ctx, from, in.Email, c, next); err != nil {
 		return refuse(err)
 	}
-	return ticket, session, nil
+	return out, nil
+}
+
+func deviceDigest(device ports.Secret) []byte {
+	if device == (ports.Secret{}) {
+		return nil
+	}
+	h := sha256.Sum256([]byte("lpmm/wallet/device/1|" + device.Reveal()))
+	return h[:]
 }
 
 func entry(t authn.Ticket, scope string) Entry {
@@ -239,8 +278,10 @@ func (s Service) SendVerification(ctx context.Context, from Origin, who Session)
 	return s.Store.Invite(ctx, from, who, s.Letters.link(who.Email, who.Locale, VerifyEmail, s.Rules.Link))
 }
 
-func (s Service) VerifyEmail(ctx context.Context, from Origin, token ports.Secret) error {
-	return s.Store.Verify(ctx, from, tokenDigest(token.Reveal()))
+// VerifyEmail needs the session of the same customer. Otherwise whoever registers
+// the address of somebody else only has to wait until its owner opens the link.
+func (s Service) VerifyEmail(ctx context.Context, from Origin, who Session, token ports.Secret) error {
+	return s.Store.Verify(ctx, from, who, tokenDigest(token.Reveal()))
 }
 
 func newToken() string {

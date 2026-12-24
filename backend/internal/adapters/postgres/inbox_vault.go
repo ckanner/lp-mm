@@ -71,6 +71,13 @@ func keyed(key []byte, parts ...string) []byte {
 	return mac.Sum(nil)
 }
 
+func (v *Vault) versions() (out []int64) {
+	for version := range v.keys {
+		out = append(out, int64(version))
+	}
+	return out
+}
+
 func (v *Vault) usable() bool { return v != nil && v.keys[v.current].aead != nil }
 
 const eventsTable, conflictsTable = "channel_webhook_events", "channel_webhook_conflicts"

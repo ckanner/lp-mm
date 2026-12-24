@@ -3,6 +3,7 @@ package postgres
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -132,8 +133,9 @@ func TestWalletAuthSetup(t *testing.T) {
 }
 
 func TestWalletSubjects(t *testing.T) {
-	for in, want := range map[string]string{"192.0.2.1": "192.0.2.1", "::ffff:192.0.2.1": "::ffff:192.0.2.1", "2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64", "odd": "odd"} {
-		if got := source(in); got != want {
+	for in, want := range map[string][3]string{"192.0.2.1": {"192.0.2.1/32", "", "192.0.2.0/24"}, "::ffff:192.0.2.1": {"192.0.2.1/32", "", "192.0.2.0/24"},
+		"2001:db8:1:2345:3:4:5:6": {"2001:db8:1:2345::/64", "2001:db8:1:2300::/56", "2001:db8:1::/48"}, "2001:db8::%zone": {"2001:db8::/64", "2001:db8::/56", "2001:db8::/48"}, "odd": {"odd"}} {
+		if got := networks(in); got != want {
 			t.Error(in, got)
 		}
 	}
@@ -142,78 +144,134 @@ func TestWalletSubjects(t *testing.T) {
 		return s.about(walletauth.Origin{Address: address}, ports.NewSecret(email))
 	}
 	one := about("192.0.2.1", "Person@example.test")
-	if same := about("192.0.2.1", "person@EXAMPLE.test"); !slices.Equal(one.email.current, same.email.current) || !slices.Equal(one.pair.current, same.pair.current) {
+	if same := about("192.0.2.1", "person@EXAMPLE.test"); !slices.Equal(one.email.current, same.email.current) || !slices.Equal(one.pairs[0].current, same.pairs[0].current) {
 		t.Error("letter case makes another customer")
 	}
-	if other := about("192.0.2.2", "person@example.test"); slices.Equal(one.pair.current, other.pair.current) || slices.Equal(one.source.current, other.source.current) || !slices.Equal(one.email.current, other.email.current) {
-		t.Error("the source is not counted")
+	if other := about("192.0.2.2", "person@example.test"); slices.Equal(one.pairs[0].current, other.pairs[0].current) || slices.Equal(one.sources[0].current, other.sources[0].current) || !slices.Equal(one.email.current, other.email.current) ||
+		!slices.Equal(one.pairs[2].current, other.pairs[2].current) || !slices.Equal(one.sources[2].current, other.sources[2].current) {
+		t.Error("the source is not counted, or its network is not")
+	}
+	bounds := func(all []counter) (out []int) {
+		for _, c := range all {
+			out = append(out, c.allowed)
+		}
+		return out
+	}
+	six := about("2001:db8::1", "person@example.test")
+	if !slices.Equal(bounds(s.peers(one)), []int{30, 120}) || !slices.Equal(bounds(s.pairs(one, nil)), []int{5, 20}) || !slices.Equal(bounds(s.peers(six)), []int{30, 60, 120}) || !slices.Equal(bounds(s.pairs(six, nil)), []int{5, 10, 20}) {
+		t.Error("wrong bounds")
+	}
+	// A known browser has one pair of its own in every network.
+	if a, b := s.pairs(one, []byte("device")), s.pairs(six, []byte("device")); !slices.Equal(bounds(a), []int{5}) || !slices.Equal(a[0].current, b[0].current) || slices.Equal(a[0].current, s.pairs(one, []byte("other"))[0].current) {
+		t.Error("wrong pair of a device")
 	}
 	if len(one.email.all) != 2 || one.email.version != 1 || slices.Equal(one.email.all[0], one.email.all[1]) || !slices.ContainsFunc(one.email.all, func(d []byte) bool { return slices.Equal(d, one.email.current) }) {
 		t.Error("not every key is looked up")
 	}
-	if none := about("192.0.2.1", ""); none.email.current != nil || none.pair.current != nil || none.source.current == nil {
+	if none := about("192.0.2.1", ""); none.email.current != nil || none.pairs[0].current != nil || none.sources[0].current == nil {
 		t.Error("a request without an address has one")
 	}
 }
 
 func TestWalletAdmit(t *testing.T) {
-	admit := func(s *WalletAuth) error {
-		again, err := s.Admit(t.Context(), walletWho, walletEmail)
-		if err == nil && !again.Equal(walletAt) {
-			t.Error("wrong time", again, err)
-		}
-		return err
-	}
-	walletPath(t, "admitted", slices.Concat(counted(notLocked, false), turned(1)), nil, admit)
-	walletPath(t, "too soon", slices.Concat(counted(notLocked, false), turned(0)), walletauth.Limited(walletAt), admit)
+	admit := func(s *WalletAuth) error { return s.Admit(t.Context(), walletWho, walletEmail) }
+	free := counted(notLocked, false)
+	walletPath(t, "admitted", slices.Concat(free, free, turned(1)), nil, admit)
+	walletPath(t, "too soon", slices.Concat(free, free, turned(0)), walletauth.Limited(walletAt), admit)
+	walletPath(t, "network locked", slices.Concat(free, counted(stamp(walletAt), false)), walletauth.Limited(walletAt), admit)
+	walletPath(t, "dismissed", []sqlStep{countOf("ReturnWalletAttempt", 1), countOf("ReturnWalletAttempt", 1), countOf("ReturnWalletTurn", 1)}, nil, func(s *WalletAuth) error {
+		return s.Dismiss(t.Context(), walletWho, walletEmail)
+	})
 	walletPath(t, "source locked", counted(stamp(walletAt), false), walletauth.Limited(walletAt), admit)
 	walletPath(t, "lock begins", counted(stamp(walletAt), true), walletauth.Limited(walletAt), admit)
 }
 
 func TestWalletRegister(t *testing.T) {
 	register := func(s *WalletAuth) error {
-		return s.Register(t.Context(), walletWho, walletauth.NewUser{UID: "U1", Locale: "en-US", Email: walletEmail, Link: walletauth.Link{Digest: make([]byte, 32)}})
+		again, err := s.Register(t.Context(), walletWho, walletauth.NewUser{UID: "U1", Locale: "en-US", Email: walletEmail, Link: walletauth.Link{Digest: make([]byte, 32)}})
+		if err == nil && !again.Equal(walletAt.Add(time.Minute)) {
+			t.Error("wrong time", again)
+		}
+		return err
 	}
-	walletPath(t, "free", slices.Concat([]sqlStep{countOf("LockWalletAddress", 1), rowOf("WalletAddressTaken", ""), countOf("AddWalletUser", 1), countOf("AddWalletCredential", 1)},
-		turned(1), []sqlStep{countOf("AddWalletToken", 1), countOf("AddWalletMail", 1), countOf("AddWalletEvent", 1)}), nil, register)
-	walletPath(t, "taken", []sqlStep{countOf("LockWalletAddress", 1), rowOf("WalletAddressTaken", "U0"), countOf("AddWalletEvent", 1)}, nil, register)
+	lock, event := countOf("LockWalletAddresses", 1), countOf("AddWalletEvent", 1)
+	head, ends := []sqlStep{lock, rowOf("UnknownWalletKey", false)}, rowOf("NextWalletTurn", stamp(walletAt.Add(time.Minute)))
+	walletPath(t, "free", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "")}, turned(1), []sqlStep{ends, countOf("AddWalletUser", 1), countOf("AddWalletCredential", 1), countOf("AddWalletToken", 1), countOf("AddWalletMail", 1), event}), nil, register)
+	taken := slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U0"), ends, event})
+	walletPath(t, "taken", taken, nil, register)
+	walletPath(t, "a key that is not here", []sqlStep{lock, rowOf("UnknownWalletKey", true), event}, walletauth.ErrUnavailable, register)
 	// A deadlock is no answer. The transaction runs again.
-	again := []sqlStep{sqlError("LockWalletAddress", &pgconn.PgError{Code: "40P01"}), countOf("LockWalletAddress", 1), rowOf("WalletAddressTaken", "U0"), countOf("AddWalletEvent", 1)}
-	if err := walletRun(t, again, nil, register); err != nil {
+	if err := walletRun(t, slices.Concat([]sqlStep{sqlError("LockWalletAddresses", &pgconn.PgError{Code: "40P01"})}, taken), nil, register); err != nil {
 		t.Error(err)
+	}
+}
+
+// The log names the operation and the code. The text of an error may quote the
+// customer.
+func TestWalletFailuresAreLogged(t *testing.T) {
+	var out strings.Builder
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(before)
+	refused := &pgconn.PgError{Code: "23505", Message: "person@example.test", Detail: "person@example.test"}
+	for _, c := range []struct {
+		step   sqlStep
+		commit error
+		want   string
+	}{{sqlError("AddWalletEvent", refused), nil, "operation=reject code=23505 answer=UNAVAILABLE"}, {sqlError("AddWalletEvent", errors.New("person@example.test")), nil, "operation=reject code=NONE answer=UNAVAILABLE"},
+		{countOf("AddWalletEvent", 1), io.EOF, "operation=reject code=NONE answer=RESULT_UNKNOWN"}} {
+		out.Reset()
+		_ = walletRun(t, []sqlStep{c.step}, c.commit, func(s *WalletAuth) error { return s.Reject(t.Context(), walletWho, walletEmail, "", "NO_USER") })
+		if text := out.String(); !strings.Contains(text, c.want) || strings.Contains(text, "example") || strings.Contains(text, walletWho.Address) {
+			t.Error("wrong log", text)
+		}
+	}
+	out.Reset()
+	if walletRun(t, slices.Concat(counted(notLocked, false), counted(stamp(walletAt), false)), nil, func(s *WalletAuth) error { return s.Admit(t.Context(), walletWho, walletEmail) }) == nil || out.Len() != 0 {
+		t.Error("a refusal is no failure", out.String())
 	}
 }
 
 func TestWalletChallenge(t *testing.T) {
 	var got walletauth.Challenge
 	challenge := func(s *WalletAuth) (err error) {
-		got, err = s.Challenge(t.Context(), walletWho, walletEmail)
+		got, err = s.Challenge(t.Context(), walletWho, walletEmail, []byte("device"))
 		return err
 	}
-	found := func(status string, familiar bool) sqlStep {
-		return rowOf("FindWalletUser", "U1", status, int64(3), int64(2), []byte("salt"), []byte("hash"), int32(19456), int32(2), int32(1), true, familiar)
+	device := func(known bool) []sqlStep { return []sqlStep{rowOf("KnownWalletDevice", known)} }
+	found := func(status string) sqlStep {
+		return rowOf("FindWalletUser", "U1", status, int64(3), int64(2), []byte("salt"), []byte("hash"), int32(19456), int32(2), int32(1), true)
 	}
 	free := counted(notLocked, false)
-	walletPath(t, "known", slices.Concat(free, free, free, []sqlStep{found("ACTIVE", false)}), nil, challenge)
-	_ = walletRun(t, slices.Concat(free, free, free, []sqlStep{found("ACTIVE", false)}), nil, challenge)
-	if got.UID != "U1" || got.Identity != 3 || got.Login != 2 || got.Disabled || !got.TwoFactor || string(got.Credential.Salt) != "salt" || string(got.Credential.Hash) != "hash" ||
+	open := slices.Concat(device(false), free, free, free, free, free)
+	walletPath(t, "known", append(slices.Clone(open), found("ACTIVE")), nil, challenge)
+	_ = walletRun(t, append(slices.Clone(open), found("ACTIVE")), nil, challenge)
+	if got.Device != nil || got.UID != "U1" || got.Identity != 3 || got.Login != 2 || got.Disabled || !got.TwoFactor || string(got.Credential.Salt) != "salt" || string(got.Credential.Hash) != "hash" ||
 		got.Credential.MemoryKiB != 19456 || got.Credential.Iterations != 2 || got.Credential.Parallelism != 1 {
 		t.Error("wrong challenge")
 	}
-	if err := walletRun(t, slices.Concat(free, free, free, []sqlStep{found("DISABLED", false)}), nil, challenge); err != nil || !got.Disabled {
+	if err := walletRun(t, append(slices.Clone(open), found("DISABLED")), nil, challenge); err != nil || !got.Disabled {
 		t.Error("disabled", err)
 	}
-	if err := walletRun(t, slices.Concat(free, free, free, []sqlStep{sqlError("FindWalletUser", pgx.ErrNoRows)}), nil, challenge); err != nil || got.UID != "" {
+	if err := walletRun(t, append(slices.Clone(open), sqlError("FindWalletUser", pgx.ErrNoRows)), nil, challenge); err != nil || got.UID != "" {
 		t.Error("unknown", err)
 	}
 	locked := counted(stamp(walletAt), false)
-	walletPath(t, "source locked", locked, walletauth.Limited(walletAt), challenge)
-	walletPath(t, "pair locked", slices.Concat(free, locked), walletauth.Locked(walletAt), challenge)
-	walletPath(t, "address locked", slices.Concat(free, free, locked, []sqlStep{found("ACTIVE", false)}), walletauth.Locked(walletAt), challenge)
-	walletPath(t, "familiar source", slices.Concat(free, free, locked, []sqlStep{found("ACTIVE", true)}), nil, challenge)
-	if err := walletRun(t, slices.Concat(free, free, locked, []sqlStep{sqlError("FindWalletUser", pgx.ErrNoRows)}), nil, challenge); err != walletauth.Locked(walletAt) {
-		t.Error("an unknown address shows itself", err)
+	walletPath(t, "source locked", slices.Concat(device(false), locked), walletauth.Limited(walletAt), challenge)
+	walletPath(t, "network locked", slices.Concat(device(false), free, locked), walletauth.Limited(walletAt), challenge)
+	walletPath(t, "pair locked", slices.Concat(device(false), free, free, locked), walletauth.Locked(walletAt), challenge)
+	walletPath(t, "pair of the network locked", slices.Concat(device(false), free, free, free, locked), walletauth.Locked(walletAt), challenge)
+	walletPath(t, "address locked", slices.Concat(device(false), free, free, free, free, locked), walletauth.Locked(walletAt), challenge)
+	// A known browser has one pair, and the lock of the address is not for it.
+	walletPath(t, "known browser", slices.Concat(device(true), free, free, free, locked, []sqlStep{found("ACTIVE")}), nil, challenge)
+	if err := walletRun(t, slices.Concat(device(true), free, free, free, locked, []sqlStep{found("ACTIVE")}), nil, challenge); err != nil || string(got.Device) != "device" {
+		t.Error("lost the browser", err)
 	}
+	walletPath(t, "known browser locked", slices.Concat(device(true), free, free, locked), walletauth.Locked(walletAt), challenge)
+	back := countOf("ReturnWalletAttempt", 1)
+	walletPath(t, "waived", []sqlStep{back, back, back, back, back}, nil, func(s *WalletAuth) error {
+		return s.Waive(t.Context(), walletWho, walletEmail, walletauth.Challenge{})
+	})
 	walletPath(t, "rejected", []sqlStep{countOf("AddWalletEvent", 1)}, nil, func(s *WalletAuth) error {
 		return s.Reject(t.Context(), walletWho, walletEmail, "", "NO_USER")
 	})
@@ -222,14 +280,17 @@ func TestWalletChallenge(t *testing.T) {
 func TestWalletOpen(t *testing.T) {
 	var got walletauth.Session
 	scope := walletauth.ScopeFull
+	var device []byte
 	open := func(s *WalletAuth) (err error) {
-		got, err = s.Open(t.Context(), walletWho, walletEmail, walletauth.Challenge{UID: "U1", Login: 2, Identity: 3}, walletauth.Entry{Scope: scope})
+		got, err = s.Open(t.Context(), walletWho, walletEmail, walletauth.Challenge{UID: "U1", Login: 2, Identity: 3}, walletauth.Entry{Scope: scope, Device: device})
 		return err
 	}
-	back := []sqlStep{countOf("ReturnWalletAttempt", 1), countOf("ReturnWalletAttempt", 1), countOf("ReturnWalletAttempt", 1)}
+	back := slices.Repeat([]sqlStep{countOf("ReturnWalletAttempt", 1)}, 5)
 	steps := slices.Concat(back, []sqlStep{userRow("ACTIVE", 3, 2, true), countOf("AddWalletSession", 1), countOf("AddWalletEvent", 1), sessionRow(t, false)})
 	walletPath(t, "opened", steps, nil, open)
-	scope = walletauth.ScopeRecovery
+	device = []byte("device")
+	walletPath(t, "opened in a new browser", slices.Insert(slices.Clone(steps), 7, countOf("AddWalletDevice", 1)), nil, open)
+	scope, device = walletauth.ScopeRecovery, nil
 	if err := walletRun(t, steps, nil, open); err != nil {
 		t.Error(err)
 	}
@@ -275,10 +336,13 @@ func TestWalletSessions(t *testing.T) {
 }
 
 func TestWalletVerify(t *testing.T) {
-	verify := func(s *WalletAuth) error { return s.Verify(t.Context(), walletWho, []byte("token")) }
+	verify := func(s *WalletAuth) error {
+		return s.Verify(t.Context(), walletWho, walletauth.Session{UID: "U1"}, []byte("token"))
+	}
 	owner, event := rowOf("WalletTokenOwner", "U1"), countOf("AddWalletEvent", 1)
 	walletPath(t, "verified", []sqlStep{owner, userRow("ACTIVE", 3, 2, false), countOf("UseWalletToken", 1), countOf("VerifyWalletAddress", 1), countOf("VoidWalletTokens", 1), event}, nil, verify)
 	walletPath(t, "nobody's", []sqlStep{rowOf("WalletTokenOwner", "")}, walletauth.ErrToken, verify)
+	walletPath(t, "of another customer", []sqlStep{rowOf("WalletTokenOwner", "U2"), event}, walletauth.ErrUnauthenticated, verify)
 	walletPath(t, "used", []sqlStep{owner, userRow("ACTIVE", 3, 2, false), countOf("UseWalletToken", 0), event}, walletauth.ErrToken, verify)
 	walletPath(t, "verified before", []sqlStep{owner, userRow("ACTIVE", 3, 2, true), event}, walletauth.ErrToken, verify)
 	walletPath(t, "disabled", []sqlStep{owner, userRow("DISABLED", 3, 2, false), event}, walletauth.ErrToken, verify)
@@ -312,8 +376,9 @@ func TestWalletOutbox(t *testing.T) {
 		got, found, err = s.Outbox(time.Minute).Claim(t.Context())
 		return err
 	}
+	usable := true
 	claimed := func(id, template string, text []byte) []sqlStep {
-		return []sqlStep{countOf("DropWalletMail", 0), rowOf("ClaimWalletMail", id, template, text, int32(1), int32(2))}
+		return []sqlStep{countOf("DropWalletMail", 0), rowOf("ClaimWalletMail", id, template, text, int32(1), int32(2), usable)}
 	}
 	good := claimed(row.MailID, row.Template, row.PayloadCipher)
 	walletPath(t, "claimed", good, nil, claim)
@@ -332,6 +397,11 @@ func TestWalletOutbox(t *testing.T) {
 		if found {
 			t.Error("handed out", name)
 		}
+	}
+	usable = false
+	walletPath(t, "its link has ended", append(claimed(row.MailID, row.Template, row.PayloadCipher), countOf("SettleWalletMail", 1)), nil, claim)
+	if found {
+		t.Error("sent a link that opens nothing")
 	}
 	if err := walletRun(t, []sqlStep{countOf("DropWalletMail", 0), sqlError("ClaimWalletMail", pgx.ErrNoRows)}, nil, claim); err != nil || found {
 		t.Error("a letter out of nowhere", err)

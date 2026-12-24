@@ -265,6 +265,8 @@ CREATE TABLE wallet_users (
     PRIMARY KEY (entity_id, uid),
     CONSTRAINT wallet_users_email UNIQUE (entity_id, email_hmac)
 );
+-- Finds an address under a key that the asking process does not have.
+CREATE INDEX wallet_users_email_key ON wallet_users (entity_id, email_hmac_key_version);
 
 CREATE TABLE wallet_login_credentials (
     entity_id text NOT NULL,
@@ -581,6 +583,27 @@ CREATE TRIGGER wallet_sessions_once_revoked_at BEFORE UPDATE OF revoked_at ON wa
 CREATE TRIGGER wallet_sessions_open BEFORE INSERT ON wallet_sessions
     FOR EACH ROW EXECUTE FUNCTION wallet_current_identity();
 
+-- A browser in which this customer has signed in. Others can use up the guesses
+-- of an address everywhere else, but not in here.
+CREATE TABLE wallet_devices (
+    device_hash bytea PRIMARY KEY CHECK (octet_length(device_hash) = 32),
+    entity_id text NOT NULL,
+    uid text NOT NULL,
+    identity_revision bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid),
+    CONSTRAINT wallet_device_life CHECK (expires_at > created_at AND expires_at <= created_at + interval '180 days')
+);
+
+CREATE INDEX wallet_devices_user ON wallet_devices (entity_id, uid);
+CREATE TRIGGER wallet_devices_clock BEFORE INSERT ON wallet_devices
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER wallet_devices_facts BEFORE UPDATE OR DELETE ON wallet_devices
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+CREATE TRIGGER wallet_devices_open BEFORE INSERT ON wallet_devices
+    FOR EACH ROW EXECUTE FUNCTION wallet_current_identity();
+
 CREATE TABLE wallet_security_cooldowns (
     entity_id text NOT NULL,
     cooldown_id text NOT NULL CHECK (cooldown_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
@@ -763,14 +786,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_devices, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
+    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_devices', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live wallet identities in %', kept USING ERRCODE = 'LP007';
@@ -781,6 +804,6 @@ $$;
 -- +goose StatementEnd
 ALTER TABLE wallet_users DROP CONSTRAINT wallet_users_login, DROP CONSTRAINT wallet_users_fund;
 DROP TABLE wallet_mail_outbox, wallet_recoveries, wallet_login_guards, wallet_security_events, wallet_security_cooldowns,
-    wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
+    wallet_devices, wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
     wallet_login_credentials, wallet_users, wallet_rekeys, wallet_key_versions;
 DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_email_change_proof(), wallet_token_target(), wallet_user_security(), wallet_lock_held();

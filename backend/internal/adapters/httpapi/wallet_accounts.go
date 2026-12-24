@@ -21,12 +21,12 @@ import (
 // Accounts are the use cases of walletauth.Service.
 type Accounts interface {
 	Register(context.Context, auth.Origin, auth.Registration) (time.Time, error)
-	SignIn(context.Context, auth.Origin, auth.SignIn) (authn.Ticket, auth.Session, error)
+	SignIn(context.Context, auth.Origin, auth.SignIn) (auth.Pass, error)
 	Read(context.Context, authn.Ticket) (auth.Session, error)
 	Renew(context.Context, auth.Origin, authn.Ticket) (authn.Ticket, auth.Session, error)
 	SignOut(context.Context, auth.Origin, authn.Ticket) error
 	SendVerification(context.Context, auth.Origin, auth.Session) (time.Time, error)
-	VerifyEmail(context.Context, auth.Origin, ports.Secret) error
+	VerifyEmail(context.Context, auth.Origin, auth.Session, ports.Secret) error
 }
 
 const (
@@ -41,7 +41,7 @@ const (
 
 // openRoutes need no session. Every other one is refused without a live one,
 // also while it has no use case yet.
-var openRoutes = []string{registerRoute, signInRoute, verifyRoute,
+var openRoutes = []string{registerRoute, signInRoute,
 	routes.ForgotPasswordMethod + " " + routes.ForgotPasswordPath, routes.ResetPasswordMethod + " " + routes.ResetPasswordPath,
 	routes.ConfirmEmailChangeMethod + " " + routes.ConfirmEmailChangePath}
 
@@ -131,7 +131,25 @@ func (w Wallet) decode(c *app.RequestContext, in proto.Message) error {
 const walletCookie = "; Path=/; Secure; HttpOnly; SameSite=Strict"
 
 func (w Wallet) enter(c *app.RequestContext, t authn.Ticket) {
-	c.Header("Set-Cookie", w.cookie()+"="+t.Cookie()+walletCookie)
+	c.Response.Header.Add("Set-Cookie", w.cookie()+"="+t.Cookie()+walletCookie)
+}
+
+// The browser of a customer who has signed in before says so in a cookie of its
+// own. It outlives the session, opens nothing, and only keeps the guesses of
+// others from locking the customer out. The site in front relays both names.
+const deviceCookie = "-device"
+
+func (w Wallet) device(c *app.RequestContext) ports.Secret {
+	var found []string
+	c.VisitAllCookie(func(name, value []byte) {
+		if string(name) == w.cookie()+deviceCookie {
+			found = append(found, string(value))
+		}
+	})
+	if len(found) != 1 {
+		return ports.Secret{}
+	}
+	return ports.NewSecret(found[0])
 }
 
 func (w Wallet) register(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, _ auth.Session) (proto.Message, error) {
@@ -155,12 +173,15 @@ func (w Wallet) signIn(ctx context.Context, c *app.RequestContext, from auth.Ori
 	if err := w.decode(c, &in); err != nil {
 		return nil, err
 	}
-	t, s, err := w.Accounts.SignIn(ctx, from, auth.SignIn{Email: ports.NewSecret(in.Email), Password: ports.NewSecret(in.Password), Recovery: in.GetRecovery()})
+	p, err := w.Accounts.SignIn(ctx, from, auth.SignIn{Email: ports.NewSecret(in.Email), Password: ports.NewSecret(in.Password), Device: w.device(c), Recovery: in.GetRecovery()})
 	if err != nil {
 		return nil, err
 	}
-	w.enter(c, t)
-	return described(t, s), nil
+	w.enter(c, p.Ticket)
+	if p.Device != (ports.Secret{}) {
+		c.Response.Header.Add("Set-Cookie", w.cookie()+deviceCookie+"="+p.Device.Reveal()+"; Max-Age="+strconv.Itoa(int(p.Keep.Seconds()))+walletCookie)
+	}
+	return described(p.Ticket, p.Session), nil
 }
 
 func readSession(_ context.Context, _ *app.RequestContext, _ auth.Origin, t authn.Ticket, s auth.Session) (proto.Message, error) {
@@ -186,7 +207,7 @@ func (w Wallet) signOut(ctx context.Context, c *app.RequestContext, from auth.Or
 	if err := w.Accounts.SignOut(ctx, from, t); err != nil {
 		return nil, err
 	}
-	c.Header("Set-Cookie", w.cookie()+"=; Max-Age=0"+walletCookie)
+	c.Response.Header.Add("Set-Cookie", w.cookie()+"=; Max-Age=0"+walletCookie)
 	return nil, nil
 }
 
@@ -197,12 +218,12 @@ func (w Wallet) sendVerification(ctx context.Context, c *app.RequestContext, fro
 	return accepted(w.Accounts.SendVerification(ctx, from, who))
 }
 
-func (w Wallet) verifyEmail(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, _ auth.Session) (proto.Message, error) {
+func (w Wallet) verifyEmail(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, who auth.Session) (proto.Message, error) {
 	var in wallet.TokenRequest
 	if err := w.decode(c, &in); err != nil {
 		return nil, err
 	}
-	return nil, w.Accounts.VerifyEmail(ctx, from, ports.NewSecret(in.Token))
+	return nil, w.Accounts.VerifyEmail(ctx, from, who, ports.NewSecret(in.Token))
 }
 
 func described(t authn.Ticket, s auth.Session) *wallet.WalletSession {

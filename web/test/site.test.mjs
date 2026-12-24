@@ -113,6 +113,8 @@ async function backend(t, identity = api) {
         "__Host-lpmm-platform=value; Path=/; Secure; HttpOnly; SameSite=Strict",
         "__Host-lpmm-ops=value; Path=/; Secure; HttpOnly; SameSite=Strict",
         "__Host-lpmm-wallet=value; Path=/; Secure; HttpOnly; SameSite=Strict",
+        "__Host-lpmm-wallet-device=known; Max-Age=60; Path=/; Secure; HttpOnly; SameSite=Strict",
+        "__Host-lpmm-wallet-other=value; Path=/; Secure; HttpOnly; SameSite=Strict",
       ],
       "content-type": "application/json",
     });
@@ -261,14 +263,16 @@ test("钱包站点只转发契约内的动词与路径，逐路由限制请求�
     limits,
   );
   const reply = await call("GET", "/wallet/v1/transactions?cursor=a", undefined, {
-    cookie: "__Host-lpmm-platform=a; __Host-lpmm-wallet=own; __Host-lpmm-ops=b; other=c",
+    cookie:
+      "__Host-lpmm-platform=a; __Host-lpmm-wallet=own; __Host-lpmm-ops=b; __Host-lpmm-wallet-device=known; __Host-lpmm-wallet-other=d; other=c",
     "x-account-id": "AC1",
   });
   assert.deepEqual(reply.headers["set-cookie"], [
     "__Host-lpmm-wallet=value; Path=/; Secure; HttpOnly; SameSite=Strict",
+    "__Host-lpmm-wallet-device=known; Max-Age=60; Path=/; Secure; HttpOnly; SameSite=Strict",
   ]);
   const last = back.requests.at(-1);
-  assert.equal(last.headers.cookie, "__Host-lpmm-wallet=own");
+  assert.equal(last.headers.cookie, "__Host-lpmm-wallet=own; __Host-lpmm-wallet-device=known");
   assert.equal(last.headers["x-lpmm-site-proxy"], "wallet");
   assert.equal(last.url, "/wallet/v1/transactions?cursor=a");
   const before = back.requests.length;
