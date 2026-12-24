@@ -8,52 +8,16 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { afterAll, test, vi } from "vitest";
 import { configuration, launch } from "../scripts/site-server.mjs";
+import { cert } from "./siteCert.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "lpmm-site-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-function cert(name, alternatives) {
-  const key = join(root, name + ".key");
-  const pem = join(root, name + ".crt");
-  const config = join(root, name + ".conf");
-  writeFileSync(
-    config,
-    `[req]
-prompt=no
-distinguished_name=dn
-x509_extensions=extension
-[dn]
-CN=localhost
-[extension]
-subjectAltName=${alternatives}
-basicConstraints=critical,CA:TRUE
-`,
-  );
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-days",
-      "1",
-      "-keyout",
-      key,
-      "-out",
-      pem,
-      "-config",
-      config,
-    ],
-    { stdio: "ignore" },
-  );
-  return { key: readFileSync(key), cert: readFileSync(pem), pem };
-}
 const site = cert(
+  root,
   "site",
   "DNS:platform.localhost,DNS:ops.localhost,DNS:ops.internal,DNS:wallet.localhost",
 );
-const api = cert("api", "IP:127.0.0.1,DNS:localhost");
+const api = cert(root, "api", "IP:127.0.0.1,DNS:localhost");
 const env = {
   LPMM_SITE_CERT: site.pem,
   LPMM_SITE_KEY: join(root, "site.key"),
