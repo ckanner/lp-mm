@@ -71,6 +71,17 @@ func TestPegDisagreement(t *testing.T) {
 		if got := p.current(at); got.Valid() != tc.usable {
 			t.Fatal(tc, got)
 		}
+		// A slow source no longer sets the rate, but it can still contradict it.
+		slow := at.Add(3 * time.Second)
+		p.put("kraken-usdt", pegBook(slow, "0.9999", "1.0001"))
+		if got := p.current(slow); got.Valid() != tc.usable || tc.usable && got.Sources != "kraken" {
+			t.Fatal("slow", tc, got)
+		}
+		// After four seconds it is gone and contradicts nothing.
+		gone := at.Add(4 * time.Second)
+		if got := p.current(gone); !got.Valid() || got.Sources != "kraken" {
+			t.Fatal("gone", tc, got)
+		}
 	}
 }
 

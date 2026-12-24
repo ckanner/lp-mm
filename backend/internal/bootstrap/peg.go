@@ -37,8 +37,8 @@ func (p *pegBoard) put(source string, b venue.Book) {
 
 // current is the lowest bid and the highest ask of every source seen within
 // four seconds, dated by the oldest of them. An image older than three seconds
-// counts only when no source is more recent. Otherwise one slow source would
-// shorten the life of the whole rate. The caller compares both ends with the
+// sets the rate only when no source is more recent, so that one slow source does
+// not shorten its life. Such an image still takes part in the comparison. The caller compares both ends with the
 // approved band. The zero value stops quoting and trading. It never turns
 // into one dollar.
 func (p *pegBoard) current(now time.Time) market.Peg {
@@ -53,7 +53,7 @@ func (p *pegBoard) current(now time.Time) market.Peg {
 	var next market.Peg
 	var names []string
 	var failed error
-	low, high := fixed("1"), fixed("1")
+	low, high := fixed("0"), fixed("0")
 	limit := marketSignalTTL
 	for _, b := range p.latest {
 		if age := now.Sub(b.At); age >= 0 && age < pegRecent {
@@ -62,16 +62,24 @@ func (p *pegBoard) current(now time.Time) market.Peg {
 	}
 	for _, source := range pegSources {
 		b := p.latest[source]
-		if age := now.Sub(b.At); b.At.IsZero() || age < 0 || age >= limit {
+		age := now.Sub(b.At)
+		if b.At.IsZero() || age < 0 || age >= marketSignalTTL {
 			continue
 		}
 		bid, ask := b.Bids[0].Price, b.Asks[0].Price
 		sum, err := bid.Add(ask)
 		failed = errors.Join(failed, err)
-		if len(names) == 0 {
-			next.Bid, next.Ask, next.At, low, high = bid, ask, b.At, sum, sum
+		if low.Sign() == 0 {
+			low, high = sum, sum
 		}
-		next.Bid, next.Ask, low, high = next.Bid.Min(bid), next.Ask.Max(ask), low.Min(sum), high.Max(sum)
+		low, high = low.Min(sum), high.Max(sum)
+		if age >= limit {
+			continue
+		}
+		if len(names) == 0 {
+			next.Bid, next.Ask, next.At = bid, ask, b.At
+		}
+		next.Bid, next.Ask = next.Bid.Min(bid), next.Ask.Max(ask)
 		if b.At.Before(next.At) {
 			next.At = b.At
 		}

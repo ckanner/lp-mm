@@ -1796,6 +1796,8 @@ def main():
         ('internal/bootstrap', 'run.go', 'if !syntheticMode() {', 'if false {', 'TestSyntheticBook'),
         ('internal/bootstrap', 'synthetic.go', 'syntheticBook != "" && market.SyntheticOrigin != ""', 'syntheticBook != "" || market.SyntheticOrigin != ""', 'TestSyntheticBook'),
         ('internal/bootstrap', 'peg.go', 'age >= limit', 'age >= 9*limit', 'TestPegSelection'),
+        ('internal/bootstrap', 'peg.go', 'age >= marketSignalTTL', 'age >= 9*marketSignalTTL', 'TestPegDisagreement'),
+        ('internal/bootstrap', 'peg.go', 'age >= marketSignalTTL', 'age >= limit', 'TestPegDisagreement'),
         ('internal/bootstrap', 'peg.go', 'age >= 0 && age < pegRecent', 'age != age', 'TestPegSelection'),
         ('internal/bootstrap', 'peg.go', 'age >= 0 && age < pegRecent', 'age == age', 'TestPegSelection'),
         ('internal/bootstrap', 'peg.go', 'age < 0 ||', '', 'TestPegSelection'),
