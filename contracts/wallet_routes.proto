@@ -8,7 +8,8 @@ import "wallet.proto";
 
 // Bind only on the wallet listener. Identity never comes from a request field.
 service Wallet {
-  rpc Register(RegisterRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/registration"; }
+  // Never tells whether the address is taken, so it cannot sign anybody in.
+  rpc Register(RegisterRequest) returns (MailAccepted) { option (api.post) = "/wallet/v1/registration"; }
   rpc SignIn(SignInRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/session/login"; }
   // @scope recovery
   rpc ReadSession(Nothing) returns (WalletSession) { option (api.get) = "/wallet/v1/session"; }
