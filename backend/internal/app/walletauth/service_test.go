@@ -44,6 +44,8 @@ type desk struct {
 	left      bool // Giving back could still run after the request was gone.
 	looks     []Look
 	spared    []Look
+	next      []Look // What Examine and each Guess were told of the rest.
+	then      [][]Look
 	redeemed  *Challenge // What Redeem finds instead, and says.
 	refused   error
 	reviewed  Review
@@ -372,7 +374,7 @@ func TestRules(t *testing.T) {
 		"near below own": func(r *Rules) { r.Peer.Near = 29 }, "wide below near": func(r *Rules) { r.Peer.Wide = 59 },
 		"window": func(r *Rules) { r.Window = 0 }, "device": func(r *Rules) { r.Device = 0 }, "long device": func(r *Rules) { r.Device = 181 * 24 * time.Hour }, "resend": func(r *Rules) { r.Resend = 0 },
 		"link": func(r *Rules) { r.Link = 0 }, "full": func(r *Rules) { r.Full = 0 }, "idle": func(r *Rules) { r.Idle = 0 }, "rescue": func(r *Rules) { r.Rescue = 0 },
-		"proof": func(r *Rules) { r.Proof = 0 }, "looks": func(r *Rules) { r.Guess.Window = 0 }, "looks of a day": func(r *Rules) { r.Guess.Day = 4 }, "letters": func(r *Rules) { r.Letters = 0 },
+		"proof": func(r *Rules) { r.Proof = 0 }, "looks": func(r *Rules) { r.Guess.Window = 0 }, "looks of a day": func(r *Rules) { r.Guess.Day = 4 }, "letters": func(r *Rules) { r.Letters = 0 }, "fresh": func(r *Rules) { r.Fresh = 9 }, "too slow": func(r *Rules) { r.Slow += time.Second }, "slow": func(r *Rules) { r.Slow = time.Second },
 		"review": func(r *Rules) { r.Review = 0 }, "long review": func(r *Rules) { r.Review += time.Second }, "enrolment": func(r *Rules) { r.Enrol = 0 }, "short cooldown": func(r *Rules) { r.Cooldown = 23 * time.Hour },
 		"odd cooldown": func(r *Rules) { r.Cooldown += time.Minute }, "long cooldown": func(r *Rules) { r.Cooldown = 721 * time.Hour },
 		"long link": func(r *Rules) { r.Link = 25 * time.Hour }, "long session": func(r *Rules) { r.Full = 31 * 24 * time.Hour }, "long rescue": func(r *Rules) { r.Rescue = 31 * 24 * time.Hour },
@@ -380,6 +382,11 @@ func TestRules(t *testing.T) {
 		r := Standard()
 		if change(&r); r.Valid() {
 			t.Error("accepted", name)
+		}
+	}
+	for n, want := range map[int][2]time.Duration{1: {1, 1}, 10: {1, 1}, 11: {2, 1}, 12: {4, 1}, 13: {8, 1}, 14: {15, 1}, 40: {15, 1}, 41: {15, 15}, 1000: {15, 15}} {
+		if r := Standard(); r.Gap(n, false) != want[0]*time.Minute || r.Gap(n, true) != want[1]*time.Minute {
+			t.Error("wrong interval", n, r.Gap(n, false), r.Gap(n, true))
 		}
 	}
 	if (Refusal{Code: "RATE_LIMITED"}).Error() != "wallet request refused: RATE_LIMITED" || Limited(moment).RetryAt != moment || Locked(moment).Code != "ACCOUNT_LOCKED" || Cooling(moment) != (Refusal{Code: "SECURITY_COOLDOWN", RetryAt: moment}) {

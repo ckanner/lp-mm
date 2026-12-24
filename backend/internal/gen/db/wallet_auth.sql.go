@@ -531,17 +531,19 @@ WITH counted AS (
             THEN g.window_from ELSE clock_timestamp() END,
         locked_until = CASE WHEN g.locked_until > statement_timestamp() THEN g.locked_until
             WHEN g.window_from > statement_timestamp() - $2::bigint * interval '1 microsecond' AND g.failures >= $1::integer
-            THEN clock_timestamp() + $2::bigint * interval '1 microsecond' END
-    WHERE g.entity_id = $3 AND g.kind = $4 AND g.subject_hmac = ANY($5::bytea[])
-    RETURNING g.failures, g.locked_until
+            THEN CASE WHEN $3::boolean THEN g.window_from ELSE clock_timestamp() END + $2::bigint * interval '1 microsecond' END
+    WHERE g.entity_id = $4 AND g.kind = $5 AND g.subject_hmac = ANY($6::bytea[])
+    RETURNING g.failures, g.locked_until, g.window_from
 )
-SELECT coalesce(max(locked_until), 'epoch')::timestamptz AS locked_until, coalesce(bool_or(locked_until IS NOT NULL AND failures <= $1::integer + 1), false)::boolean AS began
+SELECT coalesce(max(locked_until), 'epoch')::timestamptz AS locked_until, coalesce(bool_or(locked_until IS NOT NULL AND failures <= $1::integer + 1), false)::boolean AS began,
+    coalesce(max(failures), 0)::integer AS failures, coalesce(max(window_from) + $2::bigint * interval '1 microsecond', 'epoch')::timestamptz AS ends
 FROM counted
 `
 
 type CountWalletAttemptParams struct {
 	Allowed  int32
 	WindowUs int64
+	Rest     bool
 	EntityID string
 	Kind     string
 	Digests  [][]byte
@@ -550,20 +552,29 @@ type CountWalletAttemptParams struct {
 type CountWalletAttemptRow struct {
 	LockedUntil pgtype.Timestamptz
 	Began       bool
+	Failures    int32
+	Ends        pgtype.Timestamptz
 }
 
 // A lock ends when it was going to end. One that is running counts one attempt
-// too many at its start and two afterwards, so its start is seen once.
+// too many at its start and two afterwards, so its start is seen once. The lock
+// of a day lasts for the rest of that day only.
 func (q *Queries) CountWalletAttempt(ctx context.Context, arg CountWalletAttemptParams) (CountWalletAttemptRow, error) {
 	row := q.db.QueryRow(ctx, countWalletAttempt,
 		arg.Allowed,
 		arg.WindowUs,
+		arg.Rest,
 		arg.EntityID,
 		arg.Kind,
 		arg.Digests,
 	)
 	var i CountWalletAttemptRow
-	err := row.Scan(&i.LockedUntil, &i.Began)
+	err := row.Scan(
+		&i.LockedUntil,
+		&i.Began,
+		&i.Failures,
+		&i.Ends,
+	)
 	return i, err
 }
 
@@ -1232,6 +1243,35 @@ func (q *Queries) WalletAddressTaken(ctx context.Context, arg WalletAddressTaken
 	var uid string
 	err := row.Scan(&uid)
 	return uid, err
+}
+
+const walletAttemptsEnd = `-- name: WalletAttemptsEnd :one
+SELECT coalesce(max(CASE WHEN g.locked_until > statement_timestamp() THEN g.locked_until
+    WHEN g.failures >= $1::integer AND g.window_from > statement_timestamp() - $2::bigint * interval '1 microsecond'
+    THEN g.window_from + $2::bigint * interval '1 microsecond' END), 'epoch')::timestamptz AS ends
+FROM wallet_login_guards g WHERE g.entity_id = $3 AND g.kind = $4 AND g.subject_hmac = ANY($5::bytea[])
+`
+
+type WalletAttemptsEndParams struct {
+	Allowed  int32
+	WindowUs int64
+	EntityID string
+	Kind     string
+	Digests  [][]byte
+}
+
+// Until when the next attempt would be refused. Nothing is counted.
+func (q *Queries) WalletAttemptsEnd(ctx context.Context, arg WalletAttemptsEndParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, walletAttemptsEnd,
+		arg.Allowed,
+		arg.WindowUs,
+		arg.EntityID,
+		arg.Kind,
+		arg.Digests,
+	)
+	var ends pgtype.Timestamptz
+	err := row.Scan(&ends)
+	return ends, err
 }
 
 const walletChangeOfLink = `-- name: WalletChangeOfLink :one

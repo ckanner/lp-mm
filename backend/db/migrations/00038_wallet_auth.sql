@@ -653,7 +653,7 @@ CREATE TABLE wallet_login_guards (
     -- PAIR is one address from one source. PROOF counts the guesses of whoever
     -- already has the password or a session. CODE and FUND count the looks at a
     -- second secret, whatever becomes of the identity. The rest counts mails.
-    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'CODE', 'CODE_DAY', 'FUND', 'FUND_DAY', 'SIGNUP', 'MAIL', 'FORGOT', 'FORGOT_DAY', 'NOTICE_DAY')),
+    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'CODE', 'CODE_DAY', 'FUND', 'FUND_DAY', 'SIGNUP', 'MAIL', 'FORGOT', 'FORGOT_DAY', 'FORGOT_PAIR', 'NOTICE_DAY')),
     subject_hmac bytea NOT NULL CHECK (octet_length(subject_hmac) = 32),
     subject_hmac_key_version integer NOT NULL CHECK (subject_hmac_key_version > 0),
     failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),

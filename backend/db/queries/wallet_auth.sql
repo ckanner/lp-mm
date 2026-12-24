@@ -7,7 +7,8 @@ ON CONFLICT DO NOTHING;
 
 -- name: CountWalletAttempt :one
 -- A lock ends when it was going to end. One that is running counts one attempt
--- too many at its start and two afterwards, so its start is seen once.
+-- too many at its start and two afterwards, so its start is seen once. The lock
+-- of a day lasts for the rest of that day only.
 WITH counted AS (
     UPDATE wallet_login_guards g SET
         failures = CASE WHEN g.locked_until > statement_timestamp() THEN sqlc.arg(allowed)::integer + 2
@@ -16,12 +17,20 @@ WITH counted AS (
             THEN g.window_from ELSE clock_timestamp() END,
         locked_until = CASE WHEN g.locked_until > statement_timestamp() THEN g.locked_until
             WHEN g.window_from > statement_timestamp() - sqlc.arg(window_us)::bigint * interval '1 microsecond' AND g.failures >= sqlc.arg(allowed)::integer
-            THEN clock_timestamp() + sqlc.arg(window_us)::bigint * interval '1 microsecond' END
+            THEN CASE WHEN sqlc.arg(rest)::boolean THEN g.window_from ELSE clock_timestamp() END + sqlc.arg(window_us)::bigint * interval '1 microsecond' END
     WHERE g.entity_id = sqlc.arg(entity_id) AND g.kind = sqlc.arg(kind) AND g.subject_hmac = ANY(sqlc.arg(digests)::bytea[])
-    RETURNING g.failures, g.locked_until
+    RETURNING g.failures, g.locked_until, g.window_from
 )
-SELECT coalesce(max(locked_until), 'epoch')::timestamptz AS locked_until, coalesce(bool_or(locked_until IS NOT NULL AND failures <= sqlc.arg(allowed)::integer + 1), false)::boolean AS began
+SELECT coalesce(max(locked_until), 'epoch')::timestamptz AS locked_until, coalesce(bool_or(locked_until IS NOT NULL AND failures <= sqlc.arg(allowed)::integer + 1), false)::boolean AS began,
+    coalesce(max(failures), 0)::integer AS failures, coalesce(max(window_from) + sqlc.arg(window_us)::bigint * interval '1 microsecond', 'epoch')::timestamptz AS ends
 FROM counted;
+
+-- name: WalletAttemptsEnd :one
+-- Until when the next attempt would be refused. Nothing is counted.
+SELECT coalesce(max(CASE WHEN g.locked_until > statement_timestamp() THEN g.locked_until
+    WHEN g.failures >= sqlc.arg(allowed)::integer AND g.window_from > statement_timestamp() - sqlc.arg(window_us)::bigint * interval '1 microsecond'
+    THEN g.window_from + sqlc.arg(window_us)::bigint * interval '1 microsecond' END), 'epoch')::timestamptz AS ends
+FROM wallet_login_guards g WHERE g.entity_id = sqlc.arg(entity_id) AND g.kind = sqlc.arg(kind) AND g.subject_hmac = ANY(sqlc.arg(digests)::bytea[]);
 
 -- name: ReturnWalletAttempt :exec
 -- The right password clears its own pair. Everything else gives one attempt back.

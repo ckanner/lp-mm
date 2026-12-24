@@ -814,7 +814,8 @@ func TestWalletFundGuesses(t *testing.T) {
 	expect(t, d.b, "(SELECT count(*)=5 FROM wallet_security_events WHERE kind='RECOVERY_REQUEST' AND reason_code='REUSED')")
 
 	// The change of the password asks the same question. A wrong guess changes it,
-	// ends the session and is still counted.
+	// ends the session and is still counted, but not among the looks of the fund
+	// password: an honest customer guesses wrong each time.
 	change := func(next string) error {
 		pass, err := c.ChangePassword(ctx, from(1), p.pass.Session, walletauth.PasswordChange{Current: ports.NewSecret(password), Next: ports.NewSecret(next)})
 		if err == nil {
@@ -836,12 +837,15 @@ func TestWalletFundGuesses(t *testing.T) {
 	expect(t, d.b, "(SELECT identity_revision=5 FROM wallet_users WHERE email_verified_at IS NOT NULL AND fund_revision=1)")
 	answered(t, change(fundPassword), "ACCOUNT_LOCKED")
 	answered(t, change("a guess with number 9"), "ACCOUNT_LOCKED")
-	// The old one is still asked for at its own change, out of the same looks.
 	set := walletauth.FundPasswordChange{Login: ports.NewSecret(password), Current: ports.NewSecret(fundPassword), Next: ports.NewSecret("another secret for the money")}
-	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
-	answered(t, err, "ACCOUNT_LOCKED")
+	pass, err := c.SetFundPassword(ctx, from(1), p.pass.Session, set)
+	answered(t, err, "")
+	p.pass, set.Current, set.Next = pass, set.Next, set.Current
+	pass, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
+	answered(t, err, "")
+	p.pass = pass
 
-	// A reset asks it too. Its looks are those of the letters, and three are left
+	// A reset asks it too. Its looks are those of the letters, and five are left
 	// after one window: ten in a day.
 	later("16 minutes")
 	reset := func(next string) error {
@@ -927,22 +931,38 @@ func TestWalletCodeGuesses(t *testing.T) {
 		_, err := c.SignIn(ctx, from(104), in)
 		answered(t, err, "OTP_INVALID")
 	}
-	// The right code is locked with the wrong ones, until the day is over.
-	later("16 minutes")
+	// Five of this window and ten of this day are used up at once. The answer
+	// names the end of the day that began with the first code, at every moment.
 	in = steal(105)
 	in.Code = p.code(t)
-	_, err := c.SignIn(ctx, from(105), in)
-	answered(t, err, "ACCOUNT_LOCKED")
 	var r walletauth.Refusal
-	if errors.As(err, &r); time.Until(r.RetryAt) < 23*time.Hour || time.Until(r.RetryAt) > 24*time.Hour {
-		t.Fatal("wrong end", r.RetryAt)
+	refused := func(want time.Duration) {
+		t.Helper()
+		_, err := c.SignIn(ctx, from(105), in)
+		answered(t, err, "ACCOUNT_LOCKED")
+		if errors.As(err, &r); time.Until(r.RetryAt) > want || time.Until(r.RetryAt) < want-2*time.Minute {
+			t.Fatal("wrong end", time.Until(r.RetryAt))
+		}
 	}
+	refused(24*time.Hour - 16*time.Minute)
+	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '16 minutes',locked_until=locked_until-interval '16 minutes'")
+	refused(24*time.Hour - 32*time.Minute)
+	// Whoever tries for the whole day does not make it longer.
+	for range 6 {
+		later("3 hours")
+		_, err := c.SignIn(ctx, from(105), in)
+		answered(t, err, "ACCOUNT_LOCKED")
+	}
+	later("5 hours 20 minutes")
+	refused(8 * time.Minute)
 	// Somebody who has lost the authenticator is not kept from asking for help.
 	in.Recovery = true
-	_, err = c.SignIn(ctx, from(105), in)
+	_, err := c.SignIn(ctx, from(105), in)
 	answered(t, err, "")
 	in.Recovery = false
-	later("24 hours")
+	// That moment is no earlier and no later.
+	in.Code = p.code(t)
+	later(fmt.Sprintf("%d milliseconds", time.Until(r.RetryAt).Milliseconds()+1))
 	in.Code = p.code(t)
 	pass, err := c.SignIn(ctx, from(105), in)
 	answered(t, err, "")
@@ -956,8 +976,8 @@ func TestWalletCodeGuesses(t *testing.T) {
 	expect(t, d.b, "(SELECT count(*)=2 AND max(failures)=0 FROM wallet_login_guards WHERE kind IN ('CODE','CODE_DAY')) AND "+nobodyPaid)
 }
 
-// Strangers can have ten letters a day sent to an address. A customer's own
-// browser is not held up by them.
+// Anybody may ask for a letter to any address. One network gets ten a day. All of
+// them together are slowed down, and never keep the customer out.
 func TestWalletLettersOfADay(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
@@ -966,26 +986,92 @@ func TestWalletLettersOfADay(t *testing.T) {
 		t.Helper()
 		expect(t, d.b, fmt.Sprintf("(SELECT count(*)=%d FROM wallet_mail_outbox WHERE template='%s')", n, template))
 	}
-	forgot := func(email string, device ports.Secret) error {
+	later := func(age time.Duration) {
+		t.Helper()
+		d.past(t, fmt.Sprintf("UPDATE wallet_login_guards SET window_from=window_from-%d*interval '1 millisecond',locked_until=locked_until-%[1]d*interval '1 millisecond'", age.Milliseconds()))
+	}
+	// Both addresses hear the same, and the time that is named is the right one.
+	forgot := func(n int, want string, wait time.Duration) {
+		t.Helper()
 		d.past(t, "UPDATE wallet_login_guards SET failures=0 WHERE kind='IP'")
-		_, err := c.ForgotPassword(ctx, from(9), ports.NewSecret(email), device)
-		return err
-	}
-	for _, email := range []string{p.email, "nobody@example.test"} {
-		for range 10 {
-			d.letters(t)
-			answered(t, forgot(email, ports.Secret{}), "")
+		for _, email := range []string{p.email, "nobody@example.test"} {
+			ends, err := c.ForgotPassword(ctx, from(n), ports.NewSecret(email), ports.Secret{})
+			answered(t, err, want)
+			var r walletauth.Refusal
+			if errors.As(err, &r) {
+				ends = r.RetryAt
+			}
+			if got := time.Until(ends); got > wait || got < wait-20*time.Second {
+				t.Fatal("wrong time", email, got, wait)
+			}
 		}
-		d.letters(t)
-		answered(t, forgot(email, ports.Secret{}), "RATE_LIMITED")
 	}
+	const day = 24 * time.Hour
+	spent := time.Duration(0)
+	for n := range 10 {
+		wait := time.Minute
+		if n == 9 {
+			wait = day - spent // This network has had all of its own.
+		}
+		forgot(9, "", wait)
+		if n < 9 {
+			forgot(9, "RATE_LIMITED", wait)
+			later(wait)
+			spent += wait
+		}
+	}
+	first := tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
 	sent("mail.resetPassword", 10)
-	// The refused request has left the turn to the customer.
-	answered(t, forgot(p.email, p.pass.Device), "")
-	answered(t, forgot("nobody@example.test", p.pass.Device), "RATE_LIMITED")
+	forgot(9, "RATE_LIMITED", day-spent)
+	later(time.Minute)
+	spent += time.Minute
+	forgot(9, "RATE_LIMITED", day-spent)
+
+	// The customer has another network and gets a letter at once. Only then the
+	// address is slower, for this network and for those that come back.
+	forgot(10, "", 4*time.Minute)
 	sent("mail.resetPassword", 11)
-	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '24 hours',locked_until=locked_until-interval '24 hours'")
-	answered(t, forgot(p.email, ports.Secret{}), "")
+	forgot(10, "RATE_LIMITED", 4*time.Minute)
+	later(2 * time.Minute)
+	forgot(10, "RATE_LIMITED", 2*time.Minute)
+	// A new network is not. Nor is the browser that the customer has used.
+	forgot(11, "", 8*time.Minute)
+	later(time.Minute)
+	_, err := c.ForgotPassword(ctx, from(9), ports.NewSecret(p.email), p.pass.Device)
+	answered(t, err, "")
+	sent("mail.resetPassword", 13)
+	later(8 * time.Minute)
+	forgot(10, "", 15*time.Minute)
+
+	// Forty networks are as slow as one, but nobody waits longer than half the life
+	// of the last letter.
+	later(time.Minute)
+	for n := range 27 {
+		_, err = c.ForgotPassword(ctx, from(20+n), ports.NewSecret(p.email), ports.Secret{})
+		answered(t, err, "")
+		later(time.Minute)
+	}
+	for n := range 14 {
+		_, err = c.ForgotPassword(ctx, from(50+n), ports.NewSecret(p.email), ports.Secret{})
+		answered(t, err, "RATE_LIMITED")
+		var r walletauth.Refusal
+		if errors.As(err, &r); time.Until(r.RetryAt) > time.Duration(14-n)*time.Minute || time.Until(r.RetryAt) < time.Duration(13-n)*time.Minute {
+			t.Fatal("wrong time", n, time.Until(r.RetryAt))
+		}
+		later(time.Minute)
+	}
+	sent("mail.resetPassword", 41)
+	_, err = c.ForgotPassword(ctx, from(50), ports.NewSecret(p.email), ports.Secret{})
+	answered(t, err, "")
+
+	// No letter has ended the one before. The first is as good as the last.
+	pass, err := c.ResetPassword(ctx, from(10), first, ports.NewSecret(nextPassword))
+	answered(t, err, "")
+	in := login(p.email, nextPassword)
+	in.Device = pass.Device
+	_, err = c.SignIn(ctx, from(10), in)
+	answered(t, err, "")
+
 	// The answer to a registration does not say that no letter went out.
 	for range 12 {
 		d.letters(t)
@@ -994,4 +1080,40 @@ func TestWalletLettersOfADay(t *testing.T) {
 	}
 	sent("mail.accountExists", 10)
 	expect(t, d.b, nobodyPaid)
+}
+
+// Strangers use up what they can, and lock the address as well. The customer
+// comes back from a network and a browser that nobody has seen before.
+func TestWalletResetUnderAttack(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	p := c.client(t, d, 1, "person@example.test")
+	for range 10 {
+		_, err := c.ForgotPassword(ctx, from(9), ports.NewSecret(p.email), ports.Secret{})
+		answered(t, err, "")
+		d.letters(t)
+	}
+	for n := range 10 {
+		for range 5 {
+			_, err := c.enter(t, 100+n, p.email, "a wrong password")
+			answered(t, err, "INVALID_CREDENTIALS")
+		}
+	}
+	_, err := c.enter(t, 50, p.email, customerPassword)
+	answered(t, err, "ACCOUNT_LOCKED")
+	_, err = c.ForgotPassword(ctx, from(9), ports.NewSecret(p.email), ports.Secret{})
+	answered(t, err, "RATE_LIMITED")
+	_, err = c.ForgotPassword(ctx, from(50), ports.NewSecret(p.email), ports.Secret{})
+	answered(t, err, "")
+	expect(t, d.b, "(SELECT count(*)=11 FROM wallet_mail_outbox WHERE template='mail.resetPassword')")
+	var link ports.Secret
+	for range 11 {
+		link = tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
+	}
+	pass, err := c.ResetPassword(ctx, from(50), link, ports.NewSecret(nextPassword))
+	answered(t, err, "")
+	in := login(p.email, nextPassword)
+	in.Device = pass.Device
+	_, err = c.SignIn(ctx, from(50), in)
+	answered(t, err, "")
 }

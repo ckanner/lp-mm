@@ -143,11 +143,11 @@ type Store interface {
 	// Invite sends another link, unless one was sent just now.
 	Invite(context.Context, Origin, Session, Link) (time.Time, error)
 	// Examine counts a proof of somebody who is known. Pardon gives it back.
-	Examine(ctx context.Context, from Origin, uid string) (Challenge, error)
+	Examine(ctx context.Context, from Origin, uid string, next ...Look) (Challenge, error)
 	Pardon(context.Context, Origin, Challenge) error
 	// Guess counts a look at a second secret, for the customer and not for the
 	// identity. Spare gives it back to whoever knew the secret, and to nobody else.
-	Guess(context.Context, Origin, Challenge, Look) error
+	Guess(ctx context.Context, from Origin, c Challenge, at Look, next ...Look) error
 	Spare(context.Context, Origin, Challenge, Look) error
 	// Forget writes to the customer of an address, if there is one. A browser that
 	// this customer uses has no daily limit, which strangers could use up.
@@ -271,7 +271,7 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 			// The password was right, so this was no failure.
 			return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }, ErrCodeMissing))
 		}
-		live, err := s.Store.Examine(ctx, from, c.UID)
+		live, err := s.Store.Examine(ctx, from, c.UID, AtCode)
 		if err != nil {
 			return refuse(err)
 		}
