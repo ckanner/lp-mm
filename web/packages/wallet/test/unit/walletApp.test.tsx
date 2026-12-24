@@ -2,11 +2,11 @@ import { brand, type Locale, translate, walletValues } from "@lpmm/contracts/wal
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { hrefOf, pages } from "../../src/route";
+import { hrefOf, menu, pages } from "../../src/route";
 import { type Gateway, type Session, WalletFailure } from "../../src/session";
 import { useText } from "../../src/text";
 import { WalletApp } from "../../src/WalletApp";
-import { account } from "../sample";
+import { account, gatewayOf, linksOf, token } from "../sample";
 
 const zh = (key: Parameters<typeof translate>[1], params = {}) => translate("zh-CN", key, params);
 let language = "zh-CN";
@@ -17,13 +17,8 @@ beforeEach(() => {
   vi.spyOn(navigator, "language", "get").mockImplementation(() => language);
 });
 function open(session: Session | null, overrides: Partial<Gateway> = {}, sample = false) {
-  const gateway: Gateway = {
-    read: vi.fn(async () => session),
-    signOut: vi.fn(async () => {}),
-    ...overrides,
-  };
-  render(<WalletApp gateway={gateway} sample={sample} />);
-  return gateway;
+  const gateway: Gateway = { ...gatewayOf(session), ...overrides };
+  return render(<WalletApp gateway={gateway} links={linksOf()} sample={sample} />);
 }
 const chinese = { ...account, locale: "zh-CN" };
 const title = (name: string) => screen.findByRole("heading", { level: 1, name });
@@ -51,7 +46,7 @@ test("未登录只见登录、注册和忘记密码，深链接回到登录并�
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("受限会话各自落点说明原因，暂停页不说功能尚未开放", async () => {
+test("受限会话各自落点说明原因，只有开户页写明尚未开放", async () => {
   for (const [change, page, params] of [
     [{ emailVerified: false }, "verifyEmail", { email: account.email }],
     [{ kycStatus: "PENDING_INTERNAL" }, "onboarding", {}],
@@ -59,12 +54,17 @@ test("受限会话各自落点说明原因，暂停页不说功能尚未开放",
     [{ kycStatus: "SUSPENDED" }, "suspended", {}],
   ] as const) {
     window.history.replaceState(null, "", "/app#/withdraw");
-    const { unmount } = render(
-      <WalletApp gateway={{ read: async () => ({ ...chinese, ...change }), signOut: vi.fn() }} />,
-    );
+    const { unmount } = open(null, {
+      ...gatewayOf(
+        { ...chinese, ...change },
+        { readRecovery: () => Promise.reject(new WalletFailure("NOT_FOUND")) },
+      ),
+    });
     await title(zh(`page.${page}`));
     expect(screen.getByText(zh(`page.${page}.hint`, params))).toBeVisible();
-    expect(screen.queryAllByText(zh("shell.notOpen"))).toHaveLength(page === "suspended" ? 0 : 1);
+    expect(screen.queryAllByRole("heading", { name: zh("shell.notOpen") })).toHaveLength(
+      page === "onboarding" ? 1 : 0,
+    );
     expect(window.location.hash).toBe(hrefOf(page));
     unmount();
   }
@@ -73,13 +73,12 @@ test("受限会话各自落点说明原因，暂停页不说功能尚未开放",
 test("占位页写明尚未开放，不出现金额或地址", async () => {
   open(chinese);
   await title(zh("page.assets"));
-  for (const page of pages.slice(7)) {
+  for (const page of menu(chinese).filter((name) => name !== "account")) {
     go(hrefOf(page));
     await title(zh(`page.${page}`));
     expect(screen.getByRole("heading", { name: zh("shell.notOpen") })).toBeVisible();
     expect(screen.getByRole("link", { current: "page" })).toHaveTextContent(zh(`page.${page}`));
-    if (page !== "account")
-      expect(screen.getByRole("main").textContent).not.toMatch(/\d|USD|0x|T[A-Za-z0-9]{33}/);
+    expect(screen.getByRole("main").textContent).not.toMatch(/\d|USD|0x|T[A-Za-z0-9]{33}/);
   }
 });
 
@@ -119,6 +118,23 @@ test("换页后焦点落在标题，首次打开不抢焦点，跳过按钮进�
   expect(await title(zh("page.convert"))).toHaveFocus();
   await userEvent.click(screen.getByRole("button", { name: zh("shell.skip") }));
   expect(screen.getByRole("main")).toHaveFocus();
+});
+
+test("链接刚打开、事件尚未到达时页面重绘，令牌仍被读入", async () => {
+  window.history.replaceState(null, "", "/app#/convert");
+  const links = linksOf();
+  render(<WalletApp gateway={gatewayOf(chinese)} links={links} />);
+  await title(zh("page.convert"));
+  window.history.replaceState(null, "", `#/verify-email?token=${token}`);
+  await userEvent.click(screen.getByRole("button", { name: "English" }));
+  await title("Assets");
+  expect(links.read()).toBeUndefined();
+  act(() => {
+    window.dispatchEvent(new Event("hashchange"));
+  });
+  expect(links.read()?.token).toBe(token);
+  await title(translate("en-US", "page.verifyEmail"));
+  expect(window.location.hash).toBe("#/verify-email");
 });
 
 test("连接失败可重试，每次点击只查一次", async () => {

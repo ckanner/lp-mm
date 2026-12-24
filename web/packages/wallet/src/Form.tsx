@@ -1,0 +1,332 @@
+import type { MessageKey } from "@lpmm/contracts/wallet";
+import { clockStart, useCountdown } from "@lpmm/ui/Clock";
+import {
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { Session } from "./api";
+import type { Desk, Issue, Task, Work } from "./desk";
+import { clean, type Field, flaw } from "./fields";
+import { formatLeft, formatTime } from "./format";
+import type { Link } from "./links";
+import { useText } from "./text";
+
+/** Everything a page works with. It is new for every page and customer. */
+export type Visit = Readonly<{
+  desk: Desk;
+  work: Work;
+  busy: boolean;
+  session?: Session | undefined;
+  /** The letter that opened this page. */
+  letter?: Link | undefined;
+}>;
+/** The name under which the desk keeps the field that had the focus. */
+export const focused = "focused";
+
+/** Whole seconds until an instant of the server. This device's clock is not asked. */
+export function useLeft(desk: Desk, until: number | undefined): number {
+  const clock = useMemo(
+    () => (until === undefined ? undefined : { ...clockStart(), lifetime: until - desk.now() }),
+    [desk, until],
+  );
+  return useCountdown(clock) ?? 0;
+}
+
+function waitOf({ work }: Visit, until?: string): number | undefined {
+  const refused = work.issue?.kind === "refused" ? work.issue.until : undefined;
+  const given = until && Date.parse(until);
+  return given ? Math.max(given, refused ?? 0) : refused;
+}
+
+function Wait({ left }: { left: number }) {
+  const { t } = useText();
+  return (
+    <p className="wallet-wait">
+      <span role="timer">{left > 0 && t("form.wait", { time: formatLeft(left) })}</span>
+      <span role="status">{left === 0 && t("form.waitOver")}</span>
+    </p>
+  );
+}
+
+const stale: readonly string[] = ["FORBIDDEN", "CONFLICT", "UNAUTHENTICATED"];
+
+function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKey): MessageKey {
+  if (issue.kind !== "refused") return issue.kind === "offline" ? "form.offline" : unknown;
+  if (issue.code === "INVALID_CREDENTIALS" && session) return "security.passwordWrong";
+  // It may last a day. Then "later" is not an answer, so name the time.
+  if (issue.until && issue.code === "ACCOUNT_LOCKED") return "form.locked";
+  if (issue.until && issue.code === "RATE_LIMITED") return "form.limited";
+  return `problem.${issue.code}`;
+}
+
+/** Seconds. Beyond this a countdown alone is no answer. */
+export const long = 120;
+
+/** The first full minute that is not too early. */
+export const minuteOf = (instant: number) =>
+  new Date(Math.ceil(instant / 60000) * 60000).toISOString();
+
+export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey | undefined }) {
+  const { locale, t } = useText();
+  const { desk, session } = visit;
+  const { issue } = visit.work;
+  if (!issue) return null;
+  const until = issue.kind === "refused" && issue.until;
+  const time = until ? formatTime(minuteOf(until), locale) : "";
+  const doubt = issue.kind === "unknown" && !unknown;
+  return (
+    <div className="wallet-problem">
+      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time })}</p>
+      {issue.kind === "refused" && issue.offline && <p role="alert">{t("form.offline")}</p>}
+      {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
+        <button type="button" className="wallet-plain" onClick={desk.check}>
+          {t(doubt ? "form.check" : "shell.checkSession")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// aria-disabled keeps the focus on the button that was pressed.
+function Press({ blocked, children, ...rest }: ComponentProps<"button"> & { blocked: boolean }) {
+  return (
+    <button {...rest} aria-disabled={blocked}>
+      {children}
+    </button>
+  );
+}
+
+type ActProps = Readonly<{
+  visit: Visit;
+  action: MessageKey;
+  run: Task;
+  /** The server accepts it again from this instant on. */
+  until?: string | undefined;
+  plain?: boolean;
+}>;
+
+/** One press, one request. */
+export function Act({ visit, action, run, until, plain = false }: ActProps) {
+  const { t } = useText();
+  const { desk, busy } = visit;
+  // A plain action is another way out. A wait for the main one does not bind it.
+  const wait = plain ? undefined : waitOf(visit, until);
+  const left = useLeft(desk, wait);
+  const blocked = busy || left > 0;
+  return (
+    <>
+      {wait !== undefined && <Wait left={left} />}
+      <Press
+        type="button"
+        className={plain ? "wallet-plain" : "wallet-action"}
+        blocked={blocked}
+        onClick={() => {
+          if (!blocked) desk.submit(run);
+        }}
+      >
+        {t(busy && !plain ? "form.sending" : action)}
+      </Press>
+    </>
+  );
+}
+
+export const isLimited = ({ issue }: Work) =>
+  issue?.kind === "refused" && issue.code === "RATE_LIMITED";
+
+/**
+ * A limit may belong to the network and not to the customer. Somebody who has
+ * switched need not wait for it. A short wait, the pause after a letter that was
+ * sent, and any other refusal offer no such way. Refused again, it takes a rest.
+ */
+export function Detour({ visit, press }: { visit: Visit; press: () => Promise<void> | void }) {
+  const { t } = useText();
+  const { desk, work, busy } = visit;
+  const [pressed, keep] = useState(false);
+  const left = useLeft(desk, isLimited(work) ? waitOf(visit) : undefined);
+  const rest = useLeft(desk, work.rest);
+  const blocked = busy || rest > 0;
+  // It stays while its own request is under way, and the focus with it.
+  if (left <= long && !(pressed && busy)) return null;
+  return (
+    <>
+      <p>{rest > 0 ? t("form.wait", { time: formatLeft(rest) }) : t("forgot.networkHint")}</p>
+      <Press
+        type="button"
+        className="wallet-plain"
+        blocked={blocked}
+        onClick={async () => {
+          if (blocked) return;
+          keep(true);
+          await press();
+          keep(false);
+        }}
+      >
+        {t("forgot.networkRetry")}
+      </Press>
+    </>
+  );
+}
+
+const isOpen = ({ kind }: Field) => kind === "email";
+const isHidden = ({ kind }: Field) => kind !== "email" && kind !== "code";
+
+function Entry({
+  visit,
+  field,
+  wrong,
+  shown,
+  changed,
+}: {
+  visit: Visit;
+  field: Field;
+  wrong: MessageKey | undefined;
+  shown: boolean;
+  changed: () => void;
+}) {
+  const { t } = useText();
+  const id = useId();
+  const { desk, work } = visit;
+  const { name, kind, hint } = field;
+  const secret = isHidden(field);
+  const described = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(" ");
+  return (
+    <div className="wallet-field">
+      <label htmlFor={id}>{t(field.label)}</label>
+      <input
+        id={id}
+        name={name}
+        type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
+        inputMode={kind === "code" ? "numeric" : undefined}
+        autoComplete={field.auto}
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-invalid={wrong !== undefined}
+        aria-describedby={described || undefined}
+        // A value prop would copy what is typed into the document. This page
+        // comes back after a look at another app, and so does what was typed.
+        ref={(input) => {
+          if (input && !input.value) input.value = desk.draft(work.view, name);
+        }}
+        onInput={(event) => {
+          desk.type(work.view, name, event.currentTarget.value, isOpen(field));
+          changed();
+        }}
+      />
+      {hint && <small id={`${id}-hint`}>{t(hint)}</small>}
+      {wrong && (
+        <small id={`${id}-wrong`} className="wallet-wrong">
+          {t(wrong)}
+        </small>
+      )}
+    </div>
+  );
+}
+
+type FormProps<N extends string> = Readonly<{
+  visit: Visit;
+  fields: readonly Field<N>[];
+  action: MessageKey;
+  send: (values: Readonly<Record<N, string>>, ...step: Parameters<Task>) => ReturnType<Task>;
+  onEdit?: (name: N) => void;
+  until?: string | undefined;
+  /** What to do when the outcome is open. Without it: check the session. */
+  unknown?: MessageKey;
+  /** Offers a way around a limit of the network. */
+  detour?: boolean;
+  children?: ReactNode;
+}>;
+
+export function Form<N extends string>(props: FormProps<N>) {
+  const { visit, action, send, until, unknown, onEdit, detour, children } = props;
+  const fields = props.fields.filter((field) => field.when !== false);
+  const { t } = useText();
+  const { desk, work, busy, session } = visit;
+  const form = useRef<HTMLFormElement>(null);
+  const [flaws, setFlaws] = useState<Partial<Record<N, MessageKey>>>({});
+  const [shown, show] = useState(false);
+  const wait = waitOf(visit, until);
+  const left = useLeft(desk, wait);
+  const blocked = busy || left > 0;
+  const input = (name: N) => form.current?.elements.namedItem(name) as HTMLInputElement;
+
+  const asked = useRef(work.otp);
+  useLayoutEffect(() => {
+    // The page was away while it was in the background. Go on in the same field.
+    const name = desk.draft(work.view, focused);
+    desk.type(work.view, focused, "");
+    if (name && !document.querySelector("a:focus, button:focus, input:focus"))
+      (form.current?.elements.namedItem(name) as HTMLInputElement | null)?.focus();
+  }, [desk, work.view]);
+  useEffect(() => {
+    if (work.otp && !asked.current)
+      form.current?.querySelector<HTMLInputElement>("[inputmode=numeric]")?.focus();
+    asked.current = work.otp;
+  }, [work.otp]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (blocked) return;
+    go();
+  }
+  function go(around = false) {
+    const values = {} as Record<N, string>;
+    for (const field of props.fields) values[field.name] = "";
+    for (const field of fields) {
+      // A password manager may have filled the form without any input event.
+      desk.type(work.view, field.name, input(field.name).value, isOpen(field));
+      values[field.name] = clean(field, input(field.name).value);
+    }
+    const found: Partial<Record<N, MessageKey>> = {};
+    for (const field of fields) {
+      const wrong = flaw(field, (name) => values[name as N] ?? "", session?.email);
+      if (wrong) found[field.name] = wrong;
+    }
+    setFlaws(found);
+    const first = fields.find((field) => found[field.name]);
+    if (first) return input(first.name).focus();
+    for (const field of fields)
+      if (field.kind === "code") {
+        // Good for one use, whatever the answer.
+        desk.type(work.view, field.name, "");
+        input(field.name).value = "";
+      }
+    return desk.submit((...step) => send(values, ...step), around);
+  }
+
+  return (
+    <form ref={form} className="wallet-form" onSubmit={submit} noValidate>
+      {fields.map((field) => (
+        <Entry
+          key={field.name}
+          visit={visit}
+          field={field}
+          wrong={flaws[field.name]}
+          shown={shown}
+          changed={() => {
+            if (flaws[field.name]) setFlaws((all) => ({ ...all, [field.name]: undefined }));
+            onEdit?.(field.name);
+          }}
+        />
+      ))}
+      {fields.some(isHidden) && (
+        <button type="button" className="wallet-plain" onClick={() => show(!shown)}>
+          {t(shown ? "form.hide" : "form.show")}
+        </button>
+      )}
+      <Problem visit={visit} unknown={unknown} />
+      {children}
+      {detour && <Detour visit={visit} press={() => go(true)} />}
+      {wait !== undefined && <Wait left={left} />}
+      <Press type="submit" className="wallet-action" blocked={blocked}>
+        {t(busy ? "form.sending" : action)}
+      </Press>
+    </form>
+  );
+}

@@ -10,9 +10,11 @@
     "./BusinessTime": "./src/BusinessTime.tsx",
     "./Clock": "./src/Clock.tsx",
     "./Access": "./src/Access.tsx",
-    "./Exposure": "./src/Exposure.tsx"
+    "./Exposure": "./src/Exposure.tsx",
+    "./Qr": "./src/Qr.tsx"
   },
   "dependencies": {
+    "@rc-component/qrcode": "2.0.0",
     "antd": "6.7.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

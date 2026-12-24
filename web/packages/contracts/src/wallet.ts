@@ -64,6 +64,10 @@ export type Wire<T> = T extends readonly (infer U)[]
       : Fields<T> & Member<T[OneofKeys<T>]>
     : T;
 
+/** The public shape of the message that a schema describes. */
+export type Body<D extends DescMessage> = Wire<MessageShape<D>>;
+export type { DescMessage };
+
 type Json = Readonly<Record<string, unknown>>;
 type Rule = Readonly<{
   format: string;
