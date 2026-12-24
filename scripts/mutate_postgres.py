@@ -893,6 +893,10 @@ def wallet_kyc(probe):
     probe(sql, "wallet_rekey.sql.go", "'kyc_attachments', count(*), 0", "'kyc_attachments', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_rekey.sql.go", "'kyc_review_events', count(*), 0", "'kyc_review_events', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
+    probe(sql, "wallet_kyc.sql.go", "FROM kyc_applications WHERE entity_id = $1 AND uid = $2", "FROM kyc_applications WHERE entity_id = $1 AND $2::text <> ''", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "'REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR'", "'REJECTED_INTERNAL'", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "slot <> 'recoveryIdentity'", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "detached_at IS NULL", "TestWalletDraft")
 
 
 def register(probe):

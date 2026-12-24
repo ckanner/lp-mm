@@ -28,8 +28,8 @@ type Form struct {
 }
 
 type Owner struct {
-	ID     string
-	Fields map[string]string
+	ID     string            `json:"id"`
+	Fields map[string]string `json:"fields"`
 }
 
 // Document serves one purpose, for the applicant or for one of the owners.

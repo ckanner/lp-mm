@@ -53,16 +53,17 @@ type Wallet struct {
 	Browser
 	// Problem encodes a code of the shared table with its HTTP status. The
 	// codec belongs to the wire adapter, which this package may not import.
-	Problem func(code, requestID, retryAt string) (int, []byte)
+	Problem func(code, requestID, retryAt string, fields []string) (int, []byte)
 	// Accounts is missing in a process without the keys of the customers. Then
-	// no route has a use case, and Decode and Encode are not needed.
-	Accounts Accounts
-	Decode   func([]byte, proto.Message) error
-	Encode   func(proto.Message) ([]byte, error)
+	// no route has a use case, and the rest is not needed.
+	Accounts     Accounts
+	Applications Applications
+	Decode       func([]byte, proto.Message) error
+	Encode       func(proto.Message) ([]byte, error)
 }
 
 func (w Wallet) Bind(h *server.Hertz) error {
-	if !w.valid() || w.Site != id.Wallet || w.Problem == nil || w.Accounts != nil && (w.Decode == nil || w.Encode == nil) {
+	if !w.valid() || w.Site != id.Wallet || w.Problem == nil || w.Accounts != nil && (w.Applications == nil || w.Decode == nil || w.Encode == nil) {
 		return id.ErrInvalid
 	}
 	found := false
@@ -152,11 +153,11 @@ func receive(c *app.RequestContext, limit int, upload bool) (int, error) {
 }
 
 func (w Wallet) refuse(c *app.RequestContext, r id.Request, code string) {
-	w.refuseUntil(c, r, code, time.Time{})
+	w.explain(c, r, code, time.Time{}, nil)
 }
 
-func (w Wallet) refuseUntil(c *app.RequestContext, r id.Request, code string, retry time.Time) {
-	status, body := w.Problem(code, r.RequestID, instant(retry))
+func (w Wallet) explain(c *app.RequestContext, r id.Request, code string, retry time.Time, fields []string) {
+	status, body := w.Problem(code, r.RequestID, instant(retry), fields)
 	c.Data(status, "application/json", body)
 }
 

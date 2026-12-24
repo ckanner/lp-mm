@@ -656,7 +656,7 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "if route != signOutRoute {", "if true {", "TestWalletSession")
     detect(http, "wallet_accounts.go", "; Secure; HttpOnly;", "; Secure;", "TestWalletEntry")
     detect(http, "wallet_accounts.go", "auth.Origin{Address: r.Address,", 'auth.Origin{Address: string(c.GetHeader("X-Lpmm-Client-IP")),', "TestWalletEntry")
-    detect(http, "wallet_accounts.go", "w.refuseUntil(c, r, refusal.Code, refusal.RetryAt)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
+    detect(http, "wallet_accounts.go", "w.explain(c, r, refusal.Code, refusal.RetryAt, nil)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "	case err != nil:\n		w.refuse(c, r, \"RESULT_UNKNOWN\")", "	case err != nil:\n		w.refuse(c, r, \"UNAVAILABLE\")", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "len(c.URI().QueryString()) != 0 || ", "", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", '!c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c)', "false", "TestWalletRefusals")
@@ -751,7 +751,20 @@ def wallet_security():
 
 def wallet_kyc():
     """OC05: which answers an application needs, and papers that do not open."""
-    store, engine = "internal/adapters/postgres", "internal/app/kyc"
+    store, engine, http = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi"
+    detect(engine, "draft.go", "\tcase !who.Verified:", "\tcase false:", "TestDraftRefusals")
+    detect(engine, "draft.go", "\tcase c.Schema != s.Matrix.Version:", "\tcase false:", "TestDraftRefusals")
+    detect(engine, "draft.go", "wrong != nil {", "false {", "TestDraftRefusals")
+    detect(engine, "draft.go", "if len(content) > mostContent {", "if false {", "TestDraftRefusals")
+    detect(engine, "draft.go", "s.Matrix.Current(Form{Type: r.Type, Fields: in.Fields, Owners: in.Owners})", "Form{Type: r.Type, Fields: in.Fields, Owners: in.Owners}", "TestDraft")
+    detect(http, "wallet_accounts.go", "time.Time{}, incomplete.Fields)", "time.Time{}, nil)", "TestWalletDraft")
+    detect(http, "wallet_kyc.go", "int32(min(in.SchemaVersion, 1<<31-1))", "int32(in.SchemaVersion)", "TestWalletDraft")
+    detect(store, "wallet_kyc.go", "user.Status != \"ACTIVE\" || ", "", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", " || user.IdentityRevision != who.Revision:", ":", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "\t\tcase !user.Verified:", "\t\tcase false:", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "if in.Revision != old.Revision+1 {", "if false {", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "\t\t\tin.ID = old.ApplicationID\n", "\t\t\t_ = old.ApplicationID\n", "TestWalletSaveDraft")
     detect(engine, "matrix.go", "return met, !met", "return met, false", "TestSharedSamples")
     detect(engine, "matrix.go", "case c.Any != nil:\n\t\treturn slices.ContainsFunc(", "case c.Any != nil:\n\t\treturn !slices.ContainsFunc(", "TestSharedSamples")
     detect(engine, "matrix.go", ">= m.hundredths(m.OwnershipThreshold)", "> m.hundredths(m.OwnershipThreshold)", "TestSharedSamples")

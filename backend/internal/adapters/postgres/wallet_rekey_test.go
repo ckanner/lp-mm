@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"io"
 	"slices"
@@ -11,23 +10,6 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 )
-
-// rekeyTx answers both for the owner and for the service.
-type rekeyTx struct{ *scriptTx }
-
-func (tx *rekeyTx) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
-	_, err := tx.fakeTx.BeginTx(ctx, opts)
-	return tx, err
-}
-
-func (tx *rekeyTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	k := tx.next(sql, args)
-	rows := &riskRows{}
-	for _, v := range k.values {
-		rows.data = append(rows.data, v.([]any))
-	}
-	return rows, k.err
-}
 
 func newKeyFor(t *testing.T, store *Store, entity string, versions ...int32) *WalletAuth {
 	t.Helper()
@@ -48,7 +30,7 @@ func newKeyFor(t *testing.T, store *Store, entity string, versions ...int32) *Wa
 
 func rekeyRun(t *testing.T, steps []sqlStep, commit error) ([]Rekeyed, error) {
 	t.Helper()
-	tx := &rekeyTx{&scriptTx{fakeTx: &fakeTx{t: t, commitErr: commit}, script: slices.Clone(steps)}}
+	tx := &scriptTx{fakeTx: &fakeTx{t: t, commitErr: commit}, script: slices.Clone(steps)}
 	for _, k := range steps {
 		tx.steps = append(tx.steps, k.step)
 	}
@@ -181,7 +163,7 @@ func TestWalletRekeyPapers(t *testing.T) {
 	sealed := func(place []byte, text string) []byte { return old.seal(place, []byte(text)) }
 	version := kycPlace("kyc_applications", "payload", "issuer", "U1", "A1", 1, "BUSINESS", 3)
 	digest := kycDigest(old.keys[1].digest, "issuer", "U1", "A1", 1, "d1")
-	tx := &rekeyTx{&scriptTx{fakeTx: &fakeTx{t: t}, script: []sqlStep{rowOf("NextWalletKycKey", "U1"),
+	tx := &scriptTx{fakeTx: &fakeTx{t: t}, script: []sqlStep{rowOf("NextWalletKycKey", "U1"),
 		rowOf("KycDraftKeys", []any{"A1", int64(3), "BUSINESS", int32(3), sealed(kycDraftPlace("issuer", "U1", "A1", 2, "BUSINESS", 3), "{}"), int32(1)}),
 		rowOf("KycApplicationKeys", []any{"A1", int64(1), "BUSINESS", int32(3), digest, int32(1), sealed(version, `{"digest":"d2"}`), int32(1)},
 			[]any{"A1", int64(1), "BUSINESS", int32(3), digest, int32(1), sealed(version, "no content"), int32(1)},
@@ -190,7 +172,7 @@ func TestWalletRekeyPapers(t *testing.T) {
 		rowOf("KycOwnerKeys", []any{"A1", int64(1), "O1", true, "30", false, sealed(kycPlace("kyc_beneficial_owners", "details", "issuer", "U1", "A1", 1, "O1", true, "25.5", false), "{}"), int32(1)}),
 		rowOf("KycNoteKeys", []any{int64(9), "A1", int64(1), "ops-1", "OPERATOR", "A", "B", "C", "D", []byte("sealed"), int32(1)}),
 		rowOf("KycDocumentKeys", []any{"D1", "ownerId", "O2", "image/png", int32(10), []byte{1, 2}, "x", sealed(kycPlace("kyc_attachments", "dek", "issuer", "U1", "D1", "ownerId", "O1", "image/png", 10, "0102", "x"), "key"), int32(1)}),
-	}}}
+	}}
 	for _, k := range tx.script {
 		tx.steps = append(tx.steps, k.step)
 	}

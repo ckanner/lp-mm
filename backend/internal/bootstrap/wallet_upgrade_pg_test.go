@@ -20,6 +20,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
@@ -283,6 +284,16 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if err != nil || !session.Verified {
 		t.Fatal("not verified", err)
 	}
+	sites := localCluster{trading: worker, control: worker, ops: worker}
+	papers, err := walletApplications(under(2), sites)
+	checkLocal(t, err)
+	me := kyc.Customer{UID: session.UID, Revision: session.Revision, Verified: session.Verified}
+	for base, name := range []string{"First Ltd", "Second Ltd"} {
+		draft, err := papers.SaveDraft(ctx, me, kyc.Change{Base: int64(base), Schema: papers.Matrix.Version, Form: kyc.Form{Type: kyc.Business, Fields: map[string]string{"companyName": name}}})
+		if err != nil || draft.Revision != int64(base+1) {
+			t.Fatal("no draft", err)
+		}
+	}
 	checkLocal(t, service.SignOut(ctx, from, ticket))
 	checkLocal(t, store.Dismiss(ctx, from, email))
 	in = testWalletSecurity(t, worker, service, vault, in)
@@ -308,6 +319,11 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	_, err = service.SignIn(ctx, from, in)
 	checkLocal(t, err)
+	papers, err = walletApplications(under(3), sites)
+	checkLocal(t, err)
+	if draft, err := papers.ReadDraft(ctx, me); err != nil || draft.Form.Fields["companyName"] != "Second Ltd" {
+		t.Fatal("the draft did not move to the next key", err)
+	}
 	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=15 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {

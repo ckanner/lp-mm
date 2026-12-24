@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
@@ -42,6 +43,9 @@ type clerk struct {
 	who    string
 	cool   time.Time
 	broken any // Panics with it.
+	draft  kyc.Draft
+	typed  kyc.Change
+	filler kyc.Customer
 }
 
 func newClerk() *clerk { return &clerk{live: authn.Issue(), next: authn.Issue(), scope: "FULL"} }
@@ -109,13 +113,13 @@ type counter struct {
 func counterFor(t *testing.T, b Browser, k *clerk) counter {
 	t.Helper()
 	w := walletFor(b)
-	w.Accounts, w.Decode, w.Encode = k, protojson.Unmarshal, func(m proto.Message) ([]byte, error) { return protojson.Marshal(m) }
-	w.Problem = func(code, _, retry string) (int, []byte) {
+	w.Accounts, w.Applications, w.Decode, w.Encode = k, k, protojson.Unmarshal, func(m proto.Message) ([]byte, error) { return protojson.Marshal(m) }
+	w.Problem = func(code, _, retry string, fields []string) (int, []byte) {
 		status := map[string]int{"UNAUTHENTICATED": 401, "FORBIDDEN": 403, "INVALID_REQUEST": 400, "RATE_LIMITED": 429}[code]
 		if status == 0 {
 			status = 503
 		}
-		return status, []byte(strings.TrimSpace(code + " " + retry))
+		return status, []byte(strings.TrimSpace(code + " " + retry + strings.Join(fields, ",")))
 	}
 	return counter{t, w, k}
 }
@@ -334,7 +338,7 @@ func TestWalletRefusals(t *testing.T) {
 			c.expect(route+" text", c.call(route, body, "Content-Type", "text/plain"), 400, "INVALID_REQUEST")
 		}
 		c.expect(route+" query", c.call(route+"?a=1", body), 400, "INVALID_REQUEST")
-		if !slices.Contains([]string{readChangeRoute, cancelChangeRoute, readRecoveryRoute}, route) {
+		if !slices.Contains([]string{readChangeRoute, cancelChangeRoute, readRecoveryRoute, readDraftRoute}, route) {
 			c.expect(route+" body", c.call(route, nil), 400, "INVALID_REQUEST")
 		}
 		c.expect(route+" origin", c.call(route, body, "Origin", "https://platform.localhost:4166"), 403, "FORBIDDEN")

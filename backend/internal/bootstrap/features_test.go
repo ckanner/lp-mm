@@ -3,9 +3,12 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,21 +215,32 @@ func TestUnknownSurface(t *testing.T) {
 }
 
 func TestWalletProblem(t *testing.T) {
-	status, body := walletProblem("UNAVAILABLE", "R1", "")
+	status, body := walletProblem("UNAVAILABLE", "R1", "", nil)
 	if status != 503 || string(body) != "{\"code\":\"UNAVAILABLE\",\"requestId\":\"R1\",\"fields\":[]}" {
 		t.Fatalf("%d %s", status, body)
 	}
-	if status, _ = walletProblem("ATTACHMENT_TOO_LARGE", "R1", ""); status != 413 {
+	if status, _ = walletProblem("ATTACHMENT_TOO_LARGE", "R1", "", nil); status != 413 {
 		t.Fatal(status)
 	}
 	const retry = "2026-01-02T03:04:05.678Z"
-	if status, body = walletProblem("RATE_LIMITED", "R1", retry); status != 429 || !strings.Contains(string(body), "\"retryAt\":\""+retry+"\"") {
+	if status, body = walletProblem("RATE_LIMITED", "R1", retry, nil); status != 429 || !strings.Contains(string(body), "\"retryAt\":\""+retry+"\"") {
 		t.Fatalf("%d %s", status, body)
+	}
+	// Every name that the matrix can answer has to fit the contract.
+	raw, err := os.ReadFile("../../../contracts/examples/kyc.json")
+	checkLocal(t, err)
+	var samples struct{ Cases []struct{ Want []string } }
+	checkLocal(t, json.Unmarshal(raw, &samples))
+	for _, c := range samples.Cases {
+		var seen struct{ Fields []string }
+		if status, body = walletProblem("KYC_INCOMPLETE", "R1", "", c.Want); status != 422 || json.Unmarshal(body, &seen) != nil || !slices.Equal(seen.Fields, c.Want) {
+			t.Fatalf("%d %s", status, body)
+		}
 	}
 	defer func() {
 		if recover() == nil {
 			t.Fatal("undeclared code sent")
 		}
 	}()
-	walletProblem("SECRET", "R1", "")
+	walletProblem("SECRET", "R1", "", nil)
 }

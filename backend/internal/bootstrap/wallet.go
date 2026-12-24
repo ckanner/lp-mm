@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/passhash"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/smtp"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/walletspec"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -125,6 +127,13 @@ func walletBrand() string {
 	var brand struct{ Name string }
 	_ = json.Unmarshal([]byte(walletspec.Brand), &brand) // Generated from a checked file.
 	return brand.Name
+}
+
+// walletApplications assembles the opening of an account over the same store.
+func walletApplications(in *walletSetup, db localCluster) (kyc.Service, error) {
+	store, missing := postgres.NewWalletAuth(postgres.New(db.trading), issuer, in.vault, walletauth.Standard())
+	matrix, unknown := kyc.Parse(walletspec.KycFields, walletspec.Countries)
+	return kyc.Service{Store: store, Matrix: matrix}, errors.Join(missing, unknown)
 }
 
 // walletAccounts assembles the use cases and, with a mail server, the courier.
