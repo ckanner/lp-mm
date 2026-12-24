@@ -1256,6 +1256,16 @@ CASES = [
     ('packages/wallet/src/WalletApp.tsx', 'onClick={store.check}', 'onClick={unknown ? store.signOut : store.check}', 'packages/wallet/test/unit/walletApp.test.tsx', '退出未确认时只提供核对'),
     ('packages/wallet/src/WalletApp.tsx', 'hidden={state.kind === "checking"}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
     ('packages/wallet/src/text.tsx', 'saved ?? chosen ?? known(account) ?? browser', 'known(account) ?? saved ?? chosen ?? browser', 'packages/wallet/test/unit/walletApp.test.tsx', '中英切换立即生效'),
+    # Attachments through the wallet site: at most four, each slot returned once.
+    ('scripts/site-server.mjs', 'config.uploads >= slots', 'false', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', 'const slots = 4;', 'const slots = 5;', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '        config.uploads -= 1;\n', '        if (out.res) config.uploads -= 1;\n', 'test/uploads.test.mjs', '上游断开后归还名额'),
+    ('scripts/site-server.mjs', '        config.uploads -= 1;\n', '        if (!out.res) config.uploads -= 1;\n', 'test/uploads.test.mjs', '成功后归还名额'),
+    ('scripts/site-server.mjs', 'const lost = () => out.destroy(new Error("browser disconnected"));', 'const lost = () => {};', 'test/uploads.test.mjs', '浏览器中途断开后归还名额'),
+    ('scripts/site-server.mjs', 'const large = limit > attachment;', 'const large = limit > 0;', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '    res.setHeader("connection", "close");\n    return end(res, 503);', '    return end(res, 503);', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', 'if (large && !req.complete) res.setHeader', 'if (false) res.setHeader', 'test/uploads.test.mjs', '上游未收完即拒绝后归还名额'),
+    ('scripts/site-server.mjs', '      "retry-after",\n', '', 'test/uploads.test.mjs', '上游未收完即拒绝后归还名额'),
     # OC01: precision, duplicate keys and recursion are the wallet codec's gates.
     ('packages/contracts/src/wallet.ts', 'requireField(fraction.length <= scale);', '', 'packages/contracts/test/unit/wallet.test.ts', 'USD 超过两位小数'),
     ('packages/contracts/src/wallet.ts', 'requireField(!keys.has(key));', '', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · 重复键'),
@@ -1281,8 +1291,11 @@ CASES = [
 def run(vitest, root, filename):
     report = root / "artifacts/unit/tests.json"
     report.unlink(missing_ok=True)
+    # The server of the sites is plain Node and has its own configuration.
+    config = (["vitest.site.config.mjs", "--reporter=json", "--outputFile=artifacts/unit/tests.json"]
+              if filename.startswith("test/") else ["vitest.unit.config.ts"])
     result = subprocess.run(
-        [str(vitest), "run", "--config", "vitest.unit.config.ts", filename if "/" in filename else "packages/trading/test/unit/" + filename],
+        [str(vitest), "run", "--config", *config, filename if "/" in filename else "packages/trading/test/unit/" + filename],
         capture_output=True, text=True, cwd=root, timeout=90, check=False,
     )
     if not report.is_file():
@@ -1297,9 +1310,9 @@ def run(vitest, root, filename):
 
 
 def copy_workspace(base, root):
-    for name in ("packages", "apps", "test"):
+    for name in ("packages", "apps", "test", "scripts"):
         shutil.copytree(base / name, root / name, ignore=shutil.ignore_patterns("dist", "node_modules"))
-    for name in ("package.json", "vitest.unit.config.ts", "tsconfig.json"):
+    for name in ("package.json", "vitest.unit.config.ts", "vitest.site.config.mjs", "tsconfig.json"):
         shutil.copy(base / name, root / name)
     for node in [base / "node_modules", *(base / "packages").glob("*/node_modules"),
                  *(base / "apps").glob("*/node_modules")]:

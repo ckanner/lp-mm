@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["test/site.test.mjs"],
+    include: ["test/site.test.mjs", "test/uploads.test.mjs"],
     allowOnly: false,
     passWithNoTests: false,
     testTimeout: 15000,

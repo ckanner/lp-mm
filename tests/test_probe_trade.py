@@ -27,9 +27,10 @@ class TestTradeProbes(unittest.TestCase):
         self.root = Path(temp.name)
         self.web = self.root / "web"
         for name in ("test", "apps/ops/node_modules/@lpmm", "packages/trading/src",
-                     "node_modules/.bin", "node_modules/.vite", "artifacts/unit"):
+                     "node_modules/.bin", "node_modules/.vite", "artifacts/unit", "scripts"):
             (self.web / name).mkdir(parents=True)
-        for name in ("package.json", "vitest.unit.config.ts", "tsconfig.json", "node_modules/.bin/vitest"):
+        for name in ("package.json", "vitest.unit.config.ts", "vitest.site.config.mjs", "tsconfig.json",
+                     "node_modules/.bin/vitest"):
             (self.web / name).touch()
         (self.web / MODULE).write_text(SOURCE)
         (self.web / "apps/ops/node_modules/@lpmm/trading").symlink_to(self.web / "packages/trading")

@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy/docker"))
 import images  # noqa: E402
@@ -33,8 +33,10 @@ class DockerReleaseTest(unittest.TestCase):
     def site(self, role):
         assets = {"index.html": role.encode(), "assets/live.js": b"live"}
         files = {key: release.digest(data) for key, data in assets.items()}
-        manifest = json.dumps({"entry": role, "files": files}).encode()
-        return {**assets, "site.mjs": b"server", "site.json": manifest}
+        manifest = {"entry": role, "files": files}
+        if role == "wallet":
+            manifest["limits"] = {"POST /wallet/v1/session/login": 65536}
+        return {**assets, "site.mjs": b"server", "site.json": json.dumps(manifest).encode()}
 
     def pack(self, name, files):
         path = self.root / (name + ".tar")
@@ -84,8 +86,8 @@ class DockerReleaseTest(unittest.TestCase):
                 self.assertIn("FROM scratch", recipe)
         with patch.object(images.subprocess, "run", side_effect=inspect) as run:
             tags = self.build()
-            self.assertEqual(tags, {r: f"local-{r}:{self.commit}-arm64" for r in ("backend", "platform", "ops")})
-            self.assertEqual(run.call_count, 3)
+            self.assertEqual(tags, {r: f"local-{r}:{self.commit}-arm64" for r in ("backend", "platform", "ops", "wallet")})
+            self.assertEqual(run.call_count, 4)
             self.assertTrue(all(not call.args[0][-1].exists() for call in run.call_args_list))
 
     def test_release_identity_and_trust(self):
@@ -108,14 +110,17 @@ class DockerReleaseTest(unittest.TestCase):
     def test_last_site_invalid_prevents_all_builds(self):
         for files, reason in [
             (self.site("platform"), "站点不匹配"),
-            ({**self.site("ops"), "assets/live.js": b"changed"}, "构建清单"),
-            ({**self.site("ops"), "assets/extra.css": b"other"}, "未列入清单"),
-            ({**self.site("ops"), "../db": b"local"}, "制品路径"),
-            ({**self.site("ops"), "users.json": b"sample"}, "制品路径"),
+            ({**self.site("wallet"), "assets/live.js": b"changed"}, "构建清单"),
+            ({**self.site("wallet"), "assets/extra.css": b"other"}, "未列入清单"),
+            ({**self.site("wallet"), "../db": b"local"}, "制品路径"),
+            ({**self.site("wallet"), "users.json": b"sample"}, "制品路径"),
+            ({**self.site("wallet"), "site.json": self.site("wallet")["site.json"].replace(b"65536", b"0")}, "上限无效"),
         ]:
             with self.subTest(reason=reason):
-                self.pack("ops", files)
+                self.pack("wallet", files)
                 self.reject(reason, digest=self.seal())
+        (self.root / "wallet.tar").unlink()
+        self.reject("制品列表", digest=self.seal())
 
     def test_nonregular_duplicate_and_key(self):
         for kind, data, reason in [
@@ -130,6 +135,25 @@ class DockerReleaseTest(unittest.TestCase):
                     for _ in range(2):
                         archive.addfile(info, io.BytesIO(data))
                 self.reject(reason, digest=self.seal())
+
+    @patch("builtins.print")
+    def test_smoke_starts_every_role_without_configuration(self, output):
+        image = {"Os": "linux", "Architecture": "arm64", "Id": "sha256:local", "Config": {
+            "User": "65532:65532", "Labels": {"org.lpmm.release.sha256": self.digest,
+                                              "org.opencontainers.image.revision": self.commit}}}
+        refusal = Mock(returncode=1, stderr="lpmm: 常驻配置无效")
+        with patch.object(smoke.subprocess, "check_output", return_value=json.dumps([image])), \
+                patch.object(smoke.subprocess, "run", return_value=refusal) as run:
+            smoke.check({"backend": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
+            started = [call.args[0][-1] for call in run.call_args_list if "--action" in call.args[0]]
+            self.assertEqual(started, ["worker", "platform", "ops", "wallet"])
+            for wrong in (Mock(returncode=0, stderr=refusal.stderr), Mock(returncode=1, stderr="other")):
+                run.return_value = wrong
+                with self.assertRaisesRegex(ValueError, "worker 缺少私有配置"):
+                    smoke.check({"backend": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
+                with self.assertRaisesRegex(ValueError, "local 缺少私有配置"):
+                    smoke.site("local", "wallet", self.tools["node"], ["docker", "run"])
+        output.assert_called_once_with("backend isolated smoke OK")
 
     @patch("builtins.print")
     def test_smoke_checks_loaded_image_before_use(self, output):

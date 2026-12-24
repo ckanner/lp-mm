@@ -94,6 +94,9 @@ test("钱包产物混入交易或运营的文字、接口即失败，缺产物�
     ['fetch("/v1/orders")', /其他站点的接口/],
     [["fetch(`/ops/v1$", "{path}`)"].join(""), /其他站点的接口/],
     ['p="/ops/v1"', /其他站点的接口/],
+    ['fetch("https://platform.example.test/v1/orders")', /其他站点的接口/],
+    ['x="//ops.example.test/ops/v1?a=1"', /其他站点的接口/],
+    ['x="/webhooks/v1/kyc"', /其他站点的接口/],
   ]) {
     put("dist/assets/extra.js", code);
     assert.throws(check, match, code);
@@ -108,9 +111,67 @@ test("机构产物不得含钱包接口", (t) => {
   put("dist/index.html", '<script type="module" src="/assets/app.js"></script>');
   put("dist/assets/app.js", 'a="/v1",b="/ops/v1"');
   for (const entry of ["platform", "ops"]) verifyProduct(dist, entry, marks(root, entry));
-  put("dist/assets/app.js", 'a="GET /wallet/v1/session"');
-  for (const entry of ["platform", "ops"])
-    assert.throws(() => verifyProduct(dist, entry, marks(root, entry)), /其他站点的接口/);
+  for (const code of [
+    'a="GET /wallet/v1/session"',
+    'a="/wallet/v1"',
+    'a="https://wallet.example.test/wallet/v1/session"',
+  ]) {
+    put("dist/assets/app.js", code);
+    for (const entry of ["platform", "ops"])
+      assert.throws(() => verifyProduct(dist, entry, marks(root, entry)), /其他站点的接口/, code);
+  }
+});
+
+test("机构两站只共用不带路径的接口前缀，出现对方的具体接口即失败", (t) => {
+  const { root, put } = workspace(t);
+  const dist = join(root, "dist");
+  put("dist/index.html", '<script type="module" src="/assets/app.js"></script>');
+  const own = { platform: "/v1", ops: "/ops/v1" };
+  const check = (entry, code) => {
+    put("dist/assets/app.js", code);
+    verifyProduct(dist, entry, marks(root, entry));
+  };
+  for (const [entry, other] of [
+    ["platform", own.ops],
+    ["ops", own.platform],
+  ]) {
+    // Its own calls in every form, the shared prefix, and names of messages.
+    check(
+      entry,
+      `a="${own[entry]}/orders";b="https://site.example.test${own[entry]}";c='${other}';d=\`${other}\`;e="octoport.v1.Order";f="${other}beta"`,
+    );
+    for (const code of [
+      `fetch("${other}/orders")`,
+      ["fetch(`", other, "$", "{path}`)"].join(""),
+      `x="GET ${other}/session"`,
+      `x="${other}?a=1"`,
+      `x="https://other.example.test${other}"`,
+      `x="https://other.example.test${other}/orders"`,
+      // Mismatched quotes are the edge of two literals, not one of them.
+      `x="${other}'"`,
+    ])
+      assert.throws(() => check(entry, code), /其他站点的接口/, `${entry} ${code}`);
+  }
+});
+
+// The text cannot show what only exists at run time. The list of bundled
+// modules refuses the packages such code would come from.
+test("拼接和转义写成的接口查不出，由模块来源兜底", (t) => {
+  const { root, put } = workspace(t);
+  const dist = join(root, "dist");
+  put("dist/index.html", '<script type="module" src="/assets/app.js"></script>');
+  const found = marks(root, "platform");
+  for (const code of [
+    'p="/ops/v1";fetch(p+"/orders")',
+    'fetch("/ops/"+"v1/orders")',
+    'fetch("/wallet"+"/v1/session")',
+    'fetch("/wallet/%761/session")',
+  ]) {
+    put("dist/assets/app.js", code);
+    verifyProduct(dist, "platform", found);
+  }
+  for (const source of ["packages/operations/src/policy.ts", "packages/wallet/src/gateway.ts"])
+    assert.equal(foreign("platform", source), true);
 });
 
 test("源码里没有可识别文字时拒绝给出空比对", (t) => {

@@ -43,6 +43,22 @@ class ReleaseTest(unittest.TestCase):
                 release.site_files(self.site, "platform")
             del self.assets[key]
 
+    def test_wallet_keeps_its_route_limits(self):
+        def manifest(entry, **extra):
+            files = {key: release.digest(data) for key, data in self.assets.items()}
+            (self.site / "site.json").write_text(json.dumps({"entry": entry, "files": files, **extra}))
+            return json.loads(release.site_files(self.site, entry)["site.json"])
+
+        limits = {"PUT /wallet/v1/recovery/attachments/:attachmentId": 5 << 20, "GET /wallet/v1/session": 65536}
+        self.assertEqual(manifest("wallet", limits=limits)["limits"], limits)
+        for entry, extra in (("wallet", {}), ("wallet", {"limits": None}), ("platform", {"limits": limits})):
+            with self.subTest(entry=entry, extra=extra), self.assertRaisesRegex(ValueError, "只有钱包站点"):
+                manifest(entry, **extra)
+        for bad in ({}, {"POST /v1/orders": 1}, {"PATCH /wallet/v1/session": 1}, {"GET /wallet/v1/../v1": 1},
+                    {"GET /wallet/v1/session": 0}, {"GET /wallet/v1/session": True}, {"GET /wallet/v1/session": "1"}):
+            with self.subTest(limits=bad), self.assertRaisesRegex(ValueError, "上限无效"):
+                manifest("wallet", limits=bad)
+
     def test_tampered_and_linked_asset(self):
         target = self.site / "index.html"
         target.write_bytes(b"changed")
@@ -129,7 +145,7 @@ class ReleaseTest(unittest.TestCase):
     @staticmethod
     def compile(_, out, arch):
         (out / "release.json").write_text(json.dumps({"arch": arch, "commit": "a" * 40}))
-        for name in (f"lpmm-linux-{arch}", "ops", "platform"):
+        for name in (f"lpmm-linux-{arch}", "ops", "platform", "wallet"):
             (out / (name + ".tar")).write_text(name)
 
     def test_publish_and_verify(self):
@@ -144,7 +160,7 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "列表"):
             release.verify(destination, expected)
         extra.unlink()
-        (destination / "ops.tar").write_bytes((destination / "platform.tar").read_bytes())
+        (destination / "wallet.tar").write_bytes((destination / "platform.tar").read_bytes())
         with self.assertRaisesRegex(ValueError, "内容"):
             release.verify(destination, expected)
         (destination / "SHA256SUMS").write_bytes(release.checksums(destination))
@@ -168,7 +184,9 @@ class ReleaseTest(unittest.TestCase):
                 patch.object(release.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "普通文件"):
             # No binary will be produced by the mocked compiler.
             release.compile_packages(self.base, self.base, "arm64")
-        self.assertEqual(len(run.call_args_list), 3)
+        self.assertEqual(len(run.call_args_list), 4)
+        # The product scan covers exactly the packed sites, before packing.
+        self.assertEqual(run.call_args_list[1].args[0][-4:], [release.SCAN, *release.SITES])
         for call in run.call_args_list:
             env = call.kwargs["env"]
             self.assertTrue(injected.keys().isdisjoint(env))

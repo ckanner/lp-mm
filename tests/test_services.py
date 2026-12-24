@@ -15,10 +15,38 @@ import check_services as checks  # noqa: E402
 import services as svc  # noqa: E402
 
 
-def settings(text):
-    # In prose a switch stands in backticks. Every other mention sets it.
-    counts = {name: len(re.findall(rf"(?<![\w`]){name}(?![\w`])", text)) for name in svc.local.SWITCHES}
+FENCE = re.compile(r"(?ms)^[ \t]*(```+|~~~+)([^\n`]*)\n(.*?)^[ \t]*\1[ \t]*$")
+
+
+def settings(text, markdown=False):
+    if markdown:
+        # In prose a switch stands alone in backticks. Every other mention sets it.
+        spans = rf"`(?:{'|'.join(svc.local.SWITCHES)})`"
+        text = "\n".join([re.sub(spans, "", FENCE.sub("", text)), *(body for _, _, body in FENCE.findall(text))])
+    counts = {name: len(re.findall(rf"(?<!\w){name}(?!\w)", text)) for name in svc.local.SWITCHES}
     return {name: count for name, count in counts.items() if count}
+
+
+def launch_settings(root):
+    """Count the switches of every text file under deploy and scripts, whatever
+    its name, and of every command block in the documents."""
+    found = {}
+    listed = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                                      "--", "deploy", "scripts", "docs"], cwd=root)
+    for name in sorted(set(filter(None, listed.decode().split("\0")))):
+        path = root / name
+        data = path.read_bytes() if path.is_file() else b""
+        if b"\0" in data or name.startswith("docs/") and path.suffix != ".md":
+            continue
+        text = data.decode()
+        if name.startswith("docs/"):
+            # A diagram names a switch without setting it.
+            parts = {f"{name}#{n}": settings(body) for n, (_, language, body) in enumerate(FENCE.findall(text), 1)
+                     if language.strip() != "mermaid"}
+        else:
+            parts = {name: settings(text, path.suffix == ".md")}
+        found.update({part: counts for part, counts in parts.items() if counts})
+    return found
 
 
 class TestServices(unittest.TestCase):
@@ -247,29 +275,49 @@ class TestServices(unittest.TestCase):
         # The Go runtime drops the second of two equal names before main, so the
         # process cannot refuse a repeated switch. The launch files must not have one.
         launchers = {"scripts/local_demo.py", "deploy/README.md", "deploy/docker/README.md",
-                     "deploy/seoul/nomad/lpmm.nomad.hcl", "deploy/staging/launch.py"}
-        found = {}
-        for folder in ("scripts", "deploy"):
-            for path in (ROOT / folder).rglob("*"):
-                name = path.relative_to(ROOT).as_posix()
-                if not path.is_file() or path.suffix not in (".py", ".md", ".hcl", ".tf", ".sh", ".yml", ".yaml", ".json", ".service", ".Dockerfile") \
-                        or name == "deploy/seoul/check_nomad.py":  # Asserts the rendered job.
-                    continue
-                if counts := settings(path.read_text(encoding="utf-8")):
-                    found[name] = counts
-        self.assertEqual(found, dict.fromkeys(launchers, dict.fromkeys(svc.local.SWITCHES, 1)))
+                     "deploy/seoul/nomad/lpmm.nomad.hcl", "deploy/staging/launch.py",
+                     "deploy/seoul/check_nomad.py"}  # Asserts the rendered job, so it names both as well.
+        once = dict.fromkeys(svc.local.SWITCHES, 1)
+        self.assertEqual(launch_settings(ROOT), dict.fromkeys(launchers, once))
         # The guard notices a repeated or a missing one in every format in use.
         for path in launchers:
-            text = (ROOT / path).read_text(encoding="utf-8")
+            text, markdown = (ROOT / path).read_text(encoding="utf-8"), path.endswith(".md")
             for name in svc.local.SWITCHES:
                 start = re.search(rf'["\']?(?<!`){name}(?!`)["\']?', text)
-                again = start.group() + (", " if path.endswith(".hcl") else '=false ' if path.endswith(".md") else ': "false", ')
-                self.assertEqual(settings(text[:start.start()] + again + text[start.start():])[name], 2, path)
-                self.assertNotIn(name, settings(text[:start.start()] + text[start.end():]), path)
+                again = start.group() + ("=false " if markdown else ", ")
+                self.assertEqual(settings(text[:start.start()] + again + text[start.start():], markdown)[name], 2, path)
+                self.assertNotIn(name, settings(text[:start.start()] + text[start.end():], markdown), path)
         for line in ('LPMM_ENABLE_OTC_DESK = "true"', "LPMM_ENABLE_OTC_DESK: true", "Environment=LPMM_ENABLE_OTC_DESK=true",
-                     "export LPMM_ENABLE_OTC_DESK=true", "-e LPMM_ENABLE_OTC_DESK=true"):
-            self.assertEqual(settings(line + "\n" + line), {"LPMM_ENABLE_OTC_DESK": 2}, line)
-        self.assertEqual(settings("把 `LPMM_ENABLE_OTC_DESK` 设为 `true`"), {})
+                     "export LPMM_ENABLE_OTC_DESK=true", "-e LPMM_ENABLE_OTC_DESK=true", "`LPMM_ENABLE_OTC_DESK=true lpmm`"):
+            for markdown in (False, True):
+                self.assertEqual(settings(line + "\n" + line, markdown), {"LPMM_ENABLE_OTC_DESK": 2}, line)
+        self.assertEqual(settings("把 `LPMM_ENABLE_OTC_DESK` 设为 `true`", True), {})
+
+    def test_switches_are_found_in_every_text_file_and_command_block(self):
+        twice = "LPMM_ENABLE_OTC_DESK=true\nLPMM_ENABLE_OTC_DESK=false\n"
+        fenced = "```{}\n" + twice + "```\n"
+        files = {
+            # No suffix, a template, an environment file and a script of another language.
+            "deploy/docker/run": twice, "deploy/seoul/job.tpl": twice, "deploy/lpmm.env": twice, "scripts/start.mjs": twice,
+            # Backticks mean a command in a shell, not prose.
+            "scripts/run.sh": "x=`LPMM_ENABLE_OTC_DESK`\ny=`LPMM_ENABLE_OTC_DESK`\n",
+            "deploy/note.md": "`LPMM_ENABLE_OTC_DESK` 缺省关闭\n" + fenced.format("sh"),
+            "docs/guide.md": "`LPMM_ENABLE_OTC_DESK` 缺省关闭\n" + fenced.format("sh") + "  " + fenced.format("").replace("\n`", "\n  `")
+            + "~~~\nLPMM_ENABLE_OTC_DESK=true\n~~~\n" + fenced.format("mermaid"),
+            "docs/page.html": twice, "web/run.sh": twice,
+        }
+        subprocess.run(["git", "init", "-q", self.base], check=True)
+        for name, text in files.items():
+            (self.base / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.base / name).write_text(text, encoding="utf-8")
+        (self.base / "deploy/image").write_bytes(b"\0" + twice.encode())
+        (self.base / ".gitignore").write_text("scripts/run.sh\n")
+        subprocess.run(["git", "add", "-f", "scripts/run.sh", "deploy/docker/run"], cwd=self.base, check=True)
+        two = {"LPMM_ENABLE_OTC_DESK": 2}
+        self.assertEqual(launch_settings(self.base), {
+            **dict.fromkeys(("deploy/docker/run", "deploy/seoul/job.tpl", "deploy/lpmm.env", "scripts/start.mjs",
+                             "scripts/run.sh", "deploy/note.md", "docs/guide.md#1", "docs/guide.md#2"), two),
+            "docs/guide.md#3": {"LPMM_ENABLE_OTC_DESK": 1}})
 
     def test_failed_upgrade_stops_bootstrap(self):
         with patch.object(svc, "build_web"), patch.object(svc, "backend"), patch.object(svc, "tls"), \

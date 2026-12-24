@@ -120,7 +120,7 @@ class ReviewTests(unittest.TestCase):
             tools = tomllib.loads((DEPLOY.parent / "mise.toml").read_text())["tools"]
             commit = "a" * 40
             (bundle / "release.json").write_text(json.dumps(dict(commit=commit, tools=tools, arch="amd64")))
-            for package in ["lpmm-linux-amd64.tar", "platform.tar", "ops.tar"]:
+            for package in ["lpmm-linux-amd64.tar", "platform.tar", "ops.tar", "wallet.tar"]:
                 (bundle / package).write_bytes(b"fixture")
             release = review.release
             sums = release.checksums(bundle)
