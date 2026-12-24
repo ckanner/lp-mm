@@ -129,6 +129,8 @@ flowchart LR
 | `OC03` | 无 `net` 依赖三通道端口、收件箱与模拟器 | `B · 5～6` | `OC01` | `ports/{kyc,fiatrail,custody,mail,docstore}`（纯领域 `SignedPayload`，过 `go_quality.py`）；持久化 `channel_webhook_events` 收件箱；`simkyc`/`simva`/`simcobo`/`simmail` 可控故障模拟器 | 端口导入 `net` 必触发架构门禁失败；验签错误/过窗/同号异内容拒绝；可控注入超时、非同名、KYT 高风险、部分成功与退汇 |
 | `OC16` | `web/apps/wallet` 独立应用、三面监听与开关 | `F+B · 4～5` | `OC01` | `persistent.go` 显式三面枚举（`Wallet`/`Platform`/`Operations`）+ `LPMM_ENABLE_OTC_DESK`/`INSTITUTION_CREDIT` 开关（生产默认关）；`site-server.mjs` 与 `boundaries.mjs` 扩展；`web/apps/wallet` 构建、路由守卫、双语与 375px 响应式框架 | `OW17`、`OW22`；未知面拒启；开关关闭时 `/v1/*` 机构接口不可达；`wallet` 构建产物零 `trading`/`operations` 代码 |
 
+`OC03` 分两批交付。第一批为端口、收件箱归并规则、内存存储与模拟器，`OC04` 可据此开发。第二批为 PostgreSQL 持久化收件箱，依赖 `OC02.1` 的 `00040`，须先于 `OC06` 合入。两批都合入后 `OC03` 才记为已完成。
+
 ### 3.2 M1 · 钱包认证、安全、三段分步 KYC 与运营初审（`23.5～30` 人日）
 
 | 编号 | 任务名 | 主责 · 人日 | 前置 | 交付内容 | 验收与必备反例 |
