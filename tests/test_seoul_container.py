@@ -1,8 +1,13 @@
 """The memory standard of the wallet and the CI step that enforces it. No Docker."""
+from contextlib import nullcontext, redirect_stdout
+import io
 from pathlib import Path
 import re
+import subprocess
 import sys
+import types
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy/seoul"))
@@ -122,6 +127,136 @@ class TestStandard(unittest.TestCase):
     def test_private_output_stays_out(self):
         self.assertFalse(check.DETAILS)
         self.assertEqual(check.detail("container log"), "")
+
+
+SOURCE = ROOT / "deploy/seoul/check_container.py"
+ROUNDS = [(limit, target, count) for limit, counts in ((112, (0, 10, 20, 40)), (84, (10, 20, 40)))
+          for target in ("site", "api") for count in counts]
+
+
+def load(text):
+    module = types.ModuleType("check_container_copy")
+    module.__file__ = str(SOURCE)
+    exec(compile(text, str(SOURCE), "exec"), module.__dict__)  # our own file, or one line of it changed
+    return module
+
+
+def drive(module, broken=None, spoil=None):
+    """Run main with a measurement we made up. Return the rounds and the output."""
+    seen = []
+
+    def measure(tasks, _volumes, _platform, target, count, _seconds):
+        limit = tasks["api"]["Resources"]["MemoryMB"]
+        assert tasks["site"]["Resources"]["MemoryMB"] == limit
+        seen.append((limit, target, count))
+        used = {"peak": limit * module.MIB, "limit": limit * module.MIB, "swap": 0, "max": 9, "oom": 0, "oom_kill": 0,
+                "fixed": 60 * module.MIB}
+        load = {"read": count, "refused": count, "closed": 0, "slowest": 1, "wrong": []}
+        final = {name: dict(used) for name in (("api", "site") if target == "site" else ("api",))}
+        if len(seen) - 1 == broken:
+            spoil(load, final)
+        return load, final, True
+
+    tasks = {name: {"Resources": {"MemoryMB": 112}, "Env": {}} for name in ("api", "site")}
+    out = io.StringIO()
+    with patch.multiple(module, measure=measure, job=lambda images: tasks, cluster=lambda *_: nullcontext({}),
+                        docker=lambda *_: "amd64"), \
+            patch.object(module.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+            patch.object(module.os, "umask"), \
+            patch.object(sys, "argv", ["check", "--native", "--backend", "b", "--wallet", "w"]), redirect_stdout(out):
+        error = None
+        try:
+            module.main()
+        except module.LocalError as raised:
+            error = raised
+    return seen, out.getvalue(), error
+
+
+def spoiled(module):
+    """Everything one round can do wrong, on any container that took part."""
+    def ended(_load, _final):
+        raise module.LocalError("已退出")
+
+    def change(name, key, value):
+        def apply(_load, final):
+            final[name][key] = value
+        return apply
+
+    def request(key, value):
+        def apply(load, _final):
+            load[key] = value
+        return apply
+
+    for index, (limit, target, count) in enumerate(ROUNDS):
+        yield index, ended
+        for name in ("api", "site") if target == "site" else ("api",):
+            yield index, change(name, "oom_kill", 1)
+            yield index, change(name, "limit", 256 * module.MIB)
+            yield index, change(name, "fixed", 0)
+            if limit == 112:
+                yield index, change(name, "fixed", 84 * module.MIB + 1)
+        if limit == 112:
+            yield index, request("wrong", [200])
+        if count:
+            yield index, request("read", 0)
+
+
+def complete(module):
+    """Raise unless main runs every round, judges each of them and stops at the first bad one."""
+    seen, text, error = drive(module)
+    if error or seen != ROUNDS or "通过" not in text:
+        raise AssertionError("轮次不全或正常结果未通过")
+    for index, spoil in spoiled(module):
+        seen, text, error = drive(module, index, spoil)
+        if error is None or "通过" in text or seen != ROUNDS[:index + 1]:
+            raise AssertionError(f"第 {index + 1} 轮失败未使检查失败")
+
+
+class TestMain(unittest.TestCase):
+    def test_every_round_counts(self):
+        complete(load(SOURCE.read_text(encoding="utf-8")))
+
+    def test_weaker_versions_are_noticed(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        judge = 'judge(name, c, limits[name]["Resources"]["MemoryMB"], whole)'
+        measure = "seen, final, cold = measure(limits, volumes, platform, target, count, args.seconds)"
+        loop = "for whole, limits in ((True, tasks), (False, reduced(tasks))):"
+        counts = "for count in (0, 10, 20, 40) if whole else (10, 20, 40):"
+        for old, new in (
+            # No judgement, for all or for some.
+            (judge, "pass"),
+            (judge, "whole and " + judge),
+            (judge, judge.replace("whole)", "False)")),
+            (judge, 'name == "api" and ' + judge),
+            # No second pass, or one with the full limits.
+            (loop, "for whole, limits in ((True, tasks),):"),
+            (loop, "for whole, limits in ((False, reduced(tasks)),):"),
+            (loop, loop.replace("reduced(tasks)", "tasks")),
+            # Fewer rounds.
+            (counts, "for count in (0, 10, 20) if whole else (10, 20, 40):"),
+            (counts, "for count in (0, 10, 20, 40) if whole else (10, 20):"),
+            (counts, "for count in (0, 10):"),
+            ('for target in ("site", "api"):', 'for target in ("site",):'),
+            # A failure that is swallowed, at once or until the next round.
+            (judge, "\n                            try: " + judge + "\n                            except LocalError: pass"),
+            (measure, "\n                        try: " + measure + "\n                        except LocalError: continue"),
+            (judge, "\n                            try: " + judge + "\n                            except LocalError as e: print(e); break"),
+            ('require(not whole or not seen["wrong"]', 'require(True or not seen["wrong"]'),
+            ('require(not count or seen["read"]', 'require(True or seen["read"]'),
+        ):
+            with self.subTest(new=new.strip()):
+                self.assertEqual(text.count(old), 1)
+                module = load(text.replace(old, new))
+                with self.assertRaises(AssertionError):
+                    complete(module)
+
+    def test_failure_reaches_the_exit_code(self):
+        # Without docker on the path nothing can be measured.
+        done = subprocess.run([sys.executable, "-B", SOURCE, "--backend", "b", "--wallet", "w"], env={"PATH": ""},
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("失败", done.stderr)
+        self.assertNotIn("通过", done.stdout)
 
 
 if __name__ == "__main__":
