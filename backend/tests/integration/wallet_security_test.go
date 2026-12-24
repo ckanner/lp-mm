@@ -1088,6 +1088,7 @@ func TestWalletLettersOfADay(t *testing.T) {
 func TestWalletResetInSharedNetwork(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	other := openCustomers(t, d.b, walletKey(1))
 	p := c.client(t, d, 1, "person@example.test")
 	later := func(minutes int) {
 		t.Helper()
@@ -1126,7 +1127,16 @@ func TestWalletResetInSharedNetwork(t *testing.T) {
 	later(1)
 	_, err := c.ResetPassword(ctx, from(9), link, ports.NewSecret(nextPassword))
 	answered(t, err, "TOKEN_INVALID")
-	forgot("", 30*time.Minute)
+	// Both ask two processes at one moment. One letter goes out, whoever is first.
+	ask := func(c *customers, address string) func() error {
+		return func() error {
+			_, err := c.ForgotPassword(ctx, at(address), ports.NewSecret(p.email), ports.Secret{})
+			return err
+		}
+	}
+	one, two := both(ask(c, "10.0.9.1"), ask(other, "10.0.9.2"))
+	answered(t, one, "")
+	answered(t, two, "RATE_LIMITED")
 	// The stranger is no faster. A refusal costs nobody anything.
 	forgot("RATE_LIMITED", 30*time.Minute)
 	expect(t, d.b, "(SELECT count(*)=11 FROM wallet_mail_outbox WHERE template='mail.resetPassword') AND (SELECT failures=11 FROM wallet_login_guards WHERE kind='FORGOT_DAY')")

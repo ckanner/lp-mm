@@ -147,32 +147,35 @@ func (s Service) known(ctx context.Context, from Origin, c Challenge, at Look) e
 // fresh hashes a new secret, unless one of the current ones is the same. The
 // password that signs in must never also move money. The answer may tell what a
 // current one is, so it costs a look for good, unless it was proved before. Of
-// two that were not, a link tells even without a fund password. The new hash is
-// made first, because it tells nothing and a busy hasher must not cost a look.
-// The fund password is compared next: when the hasher has no answer to that,
-// nothing was learned and the look comes back. Later it stays, or a busy hasher
-// would give free looks to somebody who waits for the one answer that differs.
+// two that were not, a link tells even without a fund password. The look comes
+// first: whoever has none left gets no work done. The fund password is compared
+// before the other one. Until that has an answer nothing was learned, so a busy
+// hasher gives the look back. Later it stays, or a busy hasher would give free
+// looks to somebody who waits for the one answer that differs.
 func (s Service) fresh(ctx context.Context, from Origin, next ports.Secret, c Challenge, kind string, at Look) (*Credential, error) {
 	counted := at == ByLink || at == AtChange && c.Fund.Hash != nil
-	out, err := s.Hasher.Hash(ctx, next)
-	if err != nil {
-		return nil, err
-	}
 	if counted {
-		if err = s.Store.Guess(ctx, from, c, at); err != nil {
+		if err := s.Store.Guess(ctx, from, c, at); err != nil {
 			return nil, err
 		}
+	}
+	busy := func(err error) error {
+		if counted {
+			return s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Spare(ctx, from, c, at) }, err)
+		}
+		return err
+	}
+	out, err := s.Hasher.Hash(ctx, next)
+	if err != nil {
+		return nil, busy(err)
 	}
 	for _, old := range []Credential{c.Fund, c.Credential} {
 		if old.Hash == nil {
 			continue
 		}
 		same, err := s.Hasher.Verify(ctx, next, old)
-		if err != nil && counted {
-			return nil, s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Spare(ctx, from, c, at) }, err)
-		}
 		if err != nil {
-			return nil, err
+			return nil, busy(err)
 		}
 		counted = false
 		if same {
