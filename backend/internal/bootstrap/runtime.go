@@ -34,9 +34,11 @@ type Runtime struct {
 	PlatformOrigin, OpsOrigin             string
 	PlatformProxy, OpsProxy               string
 	WalletAddr, WalletOrigin, WalletProxy string
+	WalletFile                            string
 }
 
 type persistentConfig struct {
+	customers                                        *walletSetup
 	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
@@ -87,6 +89,10 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	if err != nil {
 		return errConfig
 	}
+	customers, err := readWallet(r.WalletFile, r.WalletOrigin)
+	if err != nil {
+		return errConfig
+	}
 	var fingerprint string
 	if !r.admin() {
 		body, e := readPrivate(filepath.Join(r.Root, "keys.json"))
@@ -115,6 +121,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return nil
 	}
 	run.notices = riskListener{config: cfg.ConnConfig, runtime: r, fingerprint: fingerprint}
+	run.customers = customers
 	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
@@ -158,6 +165,10 @@ func (r Runtime) valid(env []string) bool {
 		if strings.HasPrefix(strings.ToUpper(key), "PG") {
 			return false
 		}
+	}
+	// Only the wallet process holds the keys of the customers.
+	if r.WalletFile != "" && r.Action != "wallet" {
+		return false
 	}
 	dir, err := os.Lstat(r.Root)
 	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 || !filepath.IsAbs(r.Root) || filepath.Clean(r.Root) != r.Root || strings.ContainsAny(r.Root, "'\\\r\n") {

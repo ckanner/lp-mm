@@ -44,4 +44,5 @@ db68864bf98f846e21cb94b807362de3ebe61a039c35b33c0859f5bc73adf977  internal/gen/d
 a7dcc992cd5646db319f7f86672e50dd108be12c4f7e093bd3373d6900f0d2f4  internal/gen/db/settlement.sql.go
 a3e770c9062cf22437e2e06bcb70ca515f5f5a5921eb4d0aa9c05db35a341ed1  internal/gen/db/statements.sql.go
 28c44babede7d78fd1869a2fac30e4d9c41925871bdc9bb5d608049c516dcbc6  internal/gen/db/venue_window_store.sql.go
+c3ae72b8202023687d2ed365b15968a0fd47628d0e6c53428318e1d458248cd9  internal/gen/db/wallet_auth.sql.go
 757be6f2ce62bea4108feb4f6344365b72cfec0e211eea0524dc003a6d53e8e4  internal/gen/db/write_gate.sql.go

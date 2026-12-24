@@ -307,17 +307,34 @@ const walletAuthUser = `INSERT INTO wallet_users(entity_id,uid,email_cipher,emai
 
 const walletToken = `INSERT INTO wallet_email_tokens(token_hash,entity_id,uid,purpose,subject_id,target_email_hmac_key_version,target_email_hmac,identity_revision,expires_at) VALUES`
 
+// The link went to the address that the user has now, and it was used. MARK
+// keeps the links of one user apart.
+const walletVerified = `INSERT INTO wallet_email_tokens(token_hash,entity_id,uid,purpose,target_email_hmac,target_email_hmac_key_version,identity_revision,expires_at)
+  SELECT #MARK@link#,entity_id,uid,'VERIFY_EMAIL',email_hmac,email_hmac_key_version,identity_revision,{600} FROM wallet_users WHERE uid='UID';
+ UPDATE wallet_email_tokens SET consumed_at=now() WHERE token_hash=#MARK@link#;
+ UPDATE wallet_users SET email_verified_at=now() WHERE uid='UID'`
+
+func verifiedUser(uid, mark string) string {
+	return strings.NewReplacer("UID", uid, "MARK", mark).Replace(walletVerified)
+}
+
+// changeLink is the used link that one address of an open change needs.
+func changeLink(uid, change, address, revision string) string {
+	mark := "#" + change + "-" + address + "@link#"
+	return walletToken + "(" + mark + ",'issuer','" + uid + "','CHANGE_EMAIL','" + change + "',1,#" + address + "@mail#," + revision + ",{600}); UPDATE wallet_email_tokens SET consumed_at=now() WHERE token_hash=" + mark
+}
+
 func (d *walletTables) users(t *testing.T) {
 	t.Helper()
 	d.run(t, strings.ReplaceAll(walletAuthUser, "UID", "u1"), strings.ReplaceAll(walletAuthUser, "UID", "u2"),
-		"UPDATE wallet_users SET email_verified_at=now()")
+		verifiedUser("u1", "u1"), verifiedUser("u2", "u2"))
 }
 
 func TestWalletAuthTables(t *testing.T) {
 	d := openTables(t, "00037_wallet_ledger")
 	d.reversible(t, "00038_wallet_auth")
 	d.names = append(d.names, "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-		"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+		"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	d.users(t)
 	fund := `INSERT INTO wallet_fund_passwords(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer',`
 	d.run(t,
@@ -337,7 +354,9 @@ func TestWalletAuthTables(t *testing.T) {
 		"UPDATE wallet_email_tokens SET voided_at=now() WHERE token_hash=#void#",
 		"INSERT INTO wallet_sessions(session_hash,entity_id,uid,csrf_hash,scope,identity_revision,expires_at) VALUES(#s1#,'issuer','u1',#c1#,'FULL',2,{600}),(#s2#,'issuer','u1',#c2#,'RECOVERY',2,{600})",
 		"UPDATE wallet_sessions SET revoked_at='2001-01-01' WHERE session_hash=#s2#",
+		"INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,created_at,expires_at) VALUES(#d1#,'issuer','u1',2,'2001-01-01',now()+interval '90 days')",
 		"INSERT INTO wallet_email_changes(entity_id,change_id,uid,old_email_hmac_key_version,new_email_hmac_key_version,old_email_hmac,new_email_cipher,new_email_key_version,new_email_hmac,old_required,identity_revision,expires_at) VALUES('issuer','e1','u1',1,1,#u1@mail#,~next~,1,#next@mail#,true,2,{600})",
+		changeLink("u1", "e1", "u1", "2"), changeLink("u1", "e1", "next", "2"),
 		"UPDATE wallet_email_changes SET old_confirmed_at=now() WHERE change_id='e1'",
 		"INSERT INTO wallet_email_changes(entity_id,change_id,uid,old_email_hmac_key_version,new_email_hmac_key_version,old_email_hmac,new_email_cipher,new_email_key_version,new_email_hmac,old_required,identity_revision,expires_at) VALUES('issuer','e2','u2',1,1,#u2@mail#,~next~,1,#next@mail#,true,1,{600})",
 		"UPDATE wallet_email_changes SET status='CANCELLED' WHERE change_id='e2'",
@@ -371,6 +390,9 @@ func TestWalletAuthTables(t *testing.T) {
 	recovery := "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,fund_revision,identity_revision) VALUES('issuer','r9',"
 	mail := "INSERT INTO wallet_mail_outbox(entity_id,mail_id,idempotency_key,template,payload_hmac_key_version,payload_hmac,payload_cipher,payload_key_version,max_attempts) VALUES('issuer',"
 	login := "INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer','u1',"
+	third := strings.ReplaceAll(walletAuthUser, "UID", "u3")
+	disabled := "UPDATE wallet_users SET status='DISABLED',identity_revision=2 WHERE uid='u2';"
+	renewed := "UPDATE wallet_email_changes SET status='EXPIRED' WHERE change_id='e3';" + change + "'u2',1,1,#u2@mail#,~next~,1,#next@mail#,true,1,{600});"
 	d.refuse(t, []refusal{
 		{"user without an entity", "23514 wallet_users_entity_id_check", "INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac_key_version,email_hmac,locale,login_revision,identity_revision) VALUES(' ','u3',~x~,1,1,#x@mail#,'en-US',1,1)"},
 		{"user without a number", "23514 wallet_users_uid_check", "INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac_key_version,email_hmac,locale,login_revision,identity_revision) VALUES('issuer',' ',~x~,1,1,#x@mail#,'en-US',1,1)"},
@@ -426,8 +448,24 @@ func TestWalletAuthTables(t *testing.T) {
 		{"link moved to another address", "LP003", "UPDATE wallet_email_tokens SET target_email_hmac=#u2@mail# WHERE token_hash=#open#"},
 		{"link lives too long", "23514 wallet_token_life", walletToken + "(#x#,'issuer','u1','RESET_PASSWORD',NULL,1,#u1@mail#,2,{90000})"},
 		{"link born expired", "23514 wallet_token_life", walletToken + "(#x#,'issuer','u1','RESET_PASSWORD',NULL,1,#u1@mail#,2,now())"},
-		{"link without its subject", "23514 wallet_token_subject", walletToken + "(#x#,'issuer','u1','CHANGE_EMAIL',NULL,1,#u1@mail#,2,{600})"},
+		{"link to the address of another user", "LP014 another address", walletToken + "(#x#,'issuer','u1','VERIFY_EMAIL',NULL,1,#u2@mail#,2,{600})"},
+		{"link under another digest key", "LP014 another address", walletToken + "(#x#,'issuer','u1','RESET_PASSWORD',NULL,2,#u1@mail#,2,{600})"},
+		{"link for a disabled user", "LP013 is disabled", disabled + walletToken + "(#x#,'issuer','u2','VERIFY_EMAIL',NULL,1,#u2@mail#,2,{600})"},
+		{"session for a disabled user", "LP013 is disabled", disabled + session + "(#s3#,'issuer','u2',#c3#,'FULL',2,{600})"},
+		{"user disabled with live sessions", "LP013 must end older sessions", "UPDATE wallet_users SET status='DISABLED' WHERE uid='u2'"},
+		{"user enabled in silence", "LP013 must end older sessions", disabled + "UPDATE wallet_users SET status='ACTIVE' WHERE uid='u2'"},
+		{"user born with a verified address", "LP013 nobody has verified", strings.Replace(strings.Replace(third, "locale,login_revision)", "locale,login_revision,email_verified_at)", 1), "'en-US',1)", "'en-US',1,now())", 1)},
+		{"address verified without a link", "LP013 nobody has verified", third + ";UPDATE wallet_users SET email_verified_at=now() WHERE uid='u3'"},
+		{"address verified with a link nobody opened", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "UPDATE wallet_email_tokens SET consumed_at", "UPDATE wallet_email_tokens SET voided_at", 1)},
+		{"address verified with a link for something else", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "VERIFY_EMAIL", "RESET_PASSWORD", 1)},
+		{"address verified with the link of an earlier identity", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "UPDATE wallet_users SET email_verified_at=now()", "UPDATE wallet_users SET identity_revision=2 WHERE uid='u3'; UPDATE wallet_users SET email_verified_at=now()", 1)},
+		{"link without its subject", "23514 wallet_token_subject", walletToken + "(#x#,'issuer','u1','VERIFY_BENEFICIARY',NULL,1,#u1@mail#,2,{600})"},
 		{"link in clear", "23514 wallet_email_tokens_token_hash_check", walletToken + "('clear-token','issuer','u1','RESET_PASSWORD',NULL,1,#u1@mail#,2,{600})"},
+		{"device in clear", "23514 wallet_devices_device_hash_check", "INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,expires_at) VALUES('clear','issuer','u1',2,{600})"},
+		{"device known for ever", "23514 wallet_device_life", "INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,expires_at) VALUES(#d2#,'issuer','u1',2,now()+interval '181 days')"},
+		{"device of an old identity", "LP013", "INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,expires_at) VALUES(#d2#,'issuer','u1',1,{600})"},
+		{"device kept longer", "LP003", "UPDATE wallet_devices SET expires_at=now()+interval '100 days'"},
+		{"device erased", "LP003", "DELETE FROM wallet_devices"},
 		{"session revived", "LP013 was already decided", "UPDATE wallet_sessions SET revoked_at=NULL WHERE session_hash=#s2#"},
 		{"session extended", "LP003", "UPDATE wallet_sessions SET expires_at={900} WHERE session_hash=#s1#"},
 		{"session promoted", "LP003", "UPDATE wallet_sessions SET scope='FULL' WHERE session_hash=#s2#"},
@@ -438,7 +476,16 @@ func TestWalletAuthTables(t *testing.T) {
 		{"session in clear", "23514 wallet_sessions_session_hash_check", session + "('clear','issuer','u1',#c3#,'FULL',2,{600})"},
 		{"csrf in clear", "23514 wallet_sessions_csrf_hash_check", session + "(#s3#,'issuer','u1','clear','FULL',2,{600})"},
 		{"address change one sided", "23514 wallet_email_change_confirmed", "UPDATE wallet_email_changes SET status='COMPLETED' WHERE change_id='e1'"},
-		{"address change without the old owner", "23514 wallet_email_change_confirmed", "UPDATE wallet_email_changes SET status='EXPIRED' WHERE change_id='e3';" + change + "'u2',1,1,#u2@mail#,~next~,1,#next@mail#,true,1,{600}); UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e9'"},
+		{"address change without the old owner", "23514 wallet_email_change_confirmed", renewed + changeLink("u2", "e9", "next", "1") + "; UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e9'"},
+		{"new address without its link", "LP014 no used link", renewed + "UPDATE wallet_email_changes SET new_confirmed_at=now() WHERE change_id='e9'"},
+		{"old address without its link", "LP014 no used link", renewed + "UPDATE wallet_email_changes SET old_confirmed_at=now() WHERE change_id='e9'"},
+		{"new address with the link of the old one", "LP014 no used link", renewed + changeLink("u2", "e9", "u2", "1") + "; UPDATE wallet_email_changes SET new_confirmed_at=now() WHERE change_id='e9'"},
+		{"old address with the link of the new one", "LP014 no used link", renewed + changeLink("u2", "e9", "next", "1") + "; UPDATE wallet_email_changes SET old_confirmed_at=now() WHERE change_id='e9'"},
+		{"new address with a link nobody opened", "LP014 no used link", renewed + walletToken + "(#x#,'issuer','u2','CHANGE_EMAIL','e9',1,#next@mail#,1,{600}); UPDATE wallet_email_changes SET new_confirmed_at=now() WHERE change_id='e9'"},
+		{"change link for a third address", "LP014 another address", renewed + walletToken + "(#x#,'issuer','u2','CHANGE_EMAIL','e9',1,#evil@mail#,1,{600})"},
+		{"change link under another digest key", "LP014 another address", renewed + walletToken + "(#x#,'issuer','u2','CHANGE_EMAIL','e9',2,#next@mail#,1,{600})"},
+		{"change link for a closed change", "LP014 another address", walletToken + "(#x#,'issuer','u2','CHANGE_EMAIL','e2',1,#next@mail#,1,{600})"},
+		{"change link for the change of another user", "LP014 another address", walletToken + "(#x#,'issuer','u2','CHANGE_EMAIL','e1',1,#next@mail#,1,{600})"},
 		{"address change confirmed again", "LP013 was already decided", "UPDATE wallet_email_changes SET old_confirmed_at=now() WHERE change_id='e1'"},
 		{"new address confirmed again", "LP013 was already decided", "UPDATE wallet_email_changes SET new_confirmed_at=now() WHERE change_id='e1'; UPDATE wallet_email_changes SET new_confirmed_at=NULL WHERE change_id='e1'"},
 		{"address change for an old identity", "LP013 identity has changed", "UPDATE wallet_email_changes SET status='EXPIRED' WHERE change_id='e3';" + change + "'u2',1,1,#u2@mail#,~next~,1,#next@mail#,true,9,{600})"},
@@ -511,11 +558,11 @@ func TestWalletAuthTables(t *testing.T) {
 	d.run(t, "UPDATE wallet_users SET email_hmac=#u2@key3#,email_hmac_key_version=email_hmac_key_version+1 WHERE uid='u2'")
 	expect(t, d.b, "(SELECT (old_versions,new_versions)=('{\"email_hmac_key_version\":2}','{\"email_hmac_key_version\":3}') FROM wallet_rekeys ORDER BY rekey_id DESC LIMIT 1)")
 	t.Run("malformed", func(t *testing.T) {
-		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-14:]...)
+		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-15:]...)
 	})
 	t.Run("downgrade", func(t *testing.T) {
 		d.keeps(t, "00038_wallet_auth", "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-			"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+			"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	})
 
 	// The permitted path still works after all those refusals, and an address
@@ -523,7 +570,7 @@ func TestWalletAuthTables(t *testing.T) {
 	d.run(t,
 		"UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET (email_hmac,email_hmac_key_version,email_cipher,email_key_version)=(SELECT new_email_hmac,new_email_hmac_key_version,new_email_cipher,new_email_key_version FROM wallet_email_changes WHERE change_id='e1'),email_verified_at=NULL,identity_revision=3 WHERE uid='u1'")
 	expect(t, d.b, "(SELECT email_verified_at IS NULL FROM wallet_users WHERE uid='u1')")
-	d.run(t, "UPDATE wallet_users SET email_verified_at=now() WHERE uid='u1'",
+	d.run(t, verifiedUser("u1", "u1-next"),
 		login+"2,'ARGON2ID',19456,2,1,#salt#,#login2#); UPDATE wallet_users SET login_revision=2,identity_revision=4 WHERE uid='u1'",
 		"UPDATE wallet_recoveries SET status='REJECTED',decided_by='first',decided_at=now(),reason='unreadable'",
 		recovery+"'u1','LOST_FUND_PASSWORD',NULL,2,4); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now() WHERE recovery_id='r9'",
@@ -535,7 +582,7 @@ func TestWalletAuthTables(t *testing.T) {
 		"UPDATE wallet_login_guards SET failures=0,locked_until=NULL WHERE locked_until<now()",
 		// An address that was never verified does not have to agree.
 		strings.ReplaceAll(walletAuthUser, "UID", "u3"),
-		change+"'u3',1,1,#u3@mail#,~other~,1,#other@mail#,false,1,{600}); UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e9'",
+		change+"'u3',1,1,#u3@mail#,~other~,1,#other@mail#,false,1,{600});"+changeLink("u3", "e9", "other", "1")+"; UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e9'",
 	)
 	d.refuse(t, []refusal{{"login password moves back", "LP013 older revision", "UPDATE wallet_users SET login_revision=1,identity_revision=5 WHERE uid='u1'"}})
 }
@@ -577,5 +624,5 @@ func TestWalletAuthRaces(t *testing.T) {
 	d.onlyOne(t, strings.Replace(use, "#one#", "#two#", 1), "UPDATE wallet_email_tokens SET voided_at=now() WHERE token_hash=#two#", "23514 wallet_token_end")
 	// A password change and an older link meet on the user row.
 	d.onlyOne(t, "UPDATE wallet_users SET identity_revision=2 WHERE uid='u1'", strings.Replace(use, "#one#", "#reset#", 1), "LP013 identity has changed")
-	expect(t, d.b, "(SELECT count(*)=2 FROM wallet_email_tokens WHERE consumed_at IS NOT NULL) AND (SELECT last_step=102 FROM wallet_totp_factors)")
+	expect(t, d.b, "(SELECT count(*)=2 FROM wallet_email_tokens WHERE consumed_at IS NOT NULL AND token_hash IN (sha256('one'),sha256('two'),sha256('reset'))) AND (SELECT last_step=102 FROM wallet_totp_factors)")
 }

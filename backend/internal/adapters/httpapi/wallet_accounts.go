@@ -1,0 +1,237 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
+	routes "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+)
+
+// Accounts are the use cases of walletauth.Service.
+type Accounts interface {
+	Register(context.Context, auth.Origin, auth.Registration) (time.Time, error)
+	SignIn(context.Context, auth.Origin, auth.SignIn) (auth.Pass, error)
+	Read(context.Context, authn.Ticket) (auth.Session, error)
+	Renew(context.Context, auth.Origin, authn.Ticket) (authn.Ticket, auth.Session, error)
+	SignOut(context.Context, auth.Origin, authn.Ticket) error
+	SendVerification(context.Context, auth.Origin, auth.Session) (time.Time, error)
+	VerifyEmail(context.Context, auth.Origin, auth.Session, ports.Secret) error
+}
+
+const (
+	registerRoute = routes.RegisterMethod + " " + routes.RegisterPath
+	signInRoute   = routes.SignInMethod + " " + routes.SignInPath
+	readRoute     = routes.ReadSessionMethod + " " + routes.ReadSessionPath
+	renewRoute    = routes.RenewSessionMethod + " " + routes.RenewSessionPath
+	signOutRoute  = routes.SignOutMethod + " " + routes.SignOutPath
+	sendRoute     = routes.SendVerificationMethod + " " + routes.SendVerificationPath
+	verifyRoute   = routes.VerifyEmailMethod + " " + routes.VerifyEmailPath
+)
+
+// openRoutes need no session. Every other one is refused without a live one,
+// also while it has no use case yet.
+var openRoutes = []string{registerRoute, signInRoute,
+	routes.ForgotPasswordMethod + " " + routes.ForgotPasswordPath, routes.ResetPasswordMethod + " " + routes.ResetPasswordPath,
+	routes.ConfirmEmailChangeMethod + " " + routes.ConfirmEmailChangePath}
+
+func instant(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+// serve runs the use case of a route. UNAVAILABLE promises that the request was
+// certainly not accepted. An error without a code leaves its outcome open. No
+// message, address or error text is ever logged here.
+func (w Wallet) serve(ctx context.Context, c *app.RequestContext, r id.Request, route string) {
+	if w.Accounts == nil {
+		w.refuse(c, r, "UNAVAILABLE")
+		return
+	}
+	out, err := w.answer(ctx, c, r, route)
+	var refusal auth.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		w.refuseUntil(c, r, refusal.Code, refusal.RetryAt)
+	case errors.Is(err, id.ErrLogin):
+		w.refuse(c, r, "UNAUTHENTICATED")
+	case errors.Is(err, id.ErrDenied):
+		w.refuse(c, r, "FORBIDDEN")
+	case err != nil:
+		w.refuse(c, r, "RESULT_UNKNOWN")
+	case out == nil:
+		c.Status(204)
+	default:
+		body, err := w.Encode(out)
+		if err != nil {
+			w.refuse(c, r, "RESULT_UNKNOWN")
+			return
+		}
+		c.Data(200, "application/json", body)
+	}
+}
+
+func (w Wallet) answer(ctx context.Context, c *app.RequestContext, r id.Request, route string) (proto.Message, error) {
+	from := auth.Origin{Address: r.Address, RequestID: r.RequestID}
+	var ticket authn.Ticket
+	var who auth.Session
+	if !slices.Contains(openRoutes, route) {
+		var err error
+		if ticket, err = w.ticket(c, route == readRoute); err != nil {
+			return nil, err
+		}
+		// Signing out succeeds also when the session has ended meanwhile.
+		if route != signOutRoute {
+			if who, err = w.Accounts.Read(ctx, ticket); err != nil {
+				return nil, err
+			}
+			if !ScopeAllows(who.Scope, route) {
+				return nil, id.ErrDenied
+			}
+		}
+	}
+	call := w.calls()[route]
+	if call == nil {
+		return nil, auth.ErrUnavailable
+	}
+	if len(c.URI().QueryString()) != 0 || !c.IsGet() && !sentJSON(c) {
+		return nil, auth.ErrInvalid
+	}
+	return call(ctx, c, from, ticket, who)
+}
+
+type walletCall func(context.Context, *app.RequestContext, auth.Origin, authn.Ticket, auth.Session) (proto.Message, error)
+
+func (w Wallet) calls() map[string]walletCall {
+	return map[string]walletCall{
+		registerRoute: w.register, signInRoute: w.signIn, readRoute: readSession, renewRoute: w.renew,
+		signOutRoute: w.signOut, sendRoute: w.sendVerification, verifyRoute: w.verifyEmail,
+	}
+}
+
+func (w Wallet) decode(c *app.RequestContext, in proto.Message) error {
+	if w.Decode(c.Request.Body(), in) != nil {
+		return auth.ErrInvalid
+	}
+	return nil
+}
+
+const walletCookie = "; Path=/; Secure; HttpOnly; SameSite=Strict"
+
+func (w Wallet) enter(c *app.RequestContext, t authn.Ticket) {
+	c.Response.Header.Add("Set-Cookie", w.cookie()+"="+t.Cookie()+walletCookie)
+}
+
+// The browser of a customer who has signed in before says so in a cookie of its
+// own. It outlives the session, opens nothing, and only keeps the guesses of
+// others from locking the customer out. The site in front relays both names.
+const deviceCookie = "-device"
+
+func (w Wallet) device(c *app.RequestContext) ports.Secret {
+	var found []string
+	c.VisitAllCookie(func(name, value []byte) {
+		if string(name) == w.cookie()+deviceCookie {
+			found = append(found, string(value))
+		}
+	})
+	if len(found) != 1 {
+		return ports.Secret{}
+	}
+	return ports.NewSecret(found[0])
+}
+
+func (w Wallet) register(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, _ auth.Session) (proto.Message, error) {
+	var in wallet.RegisterRequest
+	if err := w.decode(c, &in); err != nil {
+		return nil, err
+	}
+	again, err := w.Accounts.Register(ctx, from, auth.Registration{Email: ports.NewSecret(in.Email), Password: ports.NewSecret(in.Password), Locale: in.Locale})
+	return accepted(again, err)
+}
+
+func accepted(again time.Time, err error) (proto.Message, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &wallet.MailAccepted{ResendAt: instant(again)}, nil
+}
+
+func (w Wallet) signIn(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, _ auth.Session) (proto.Message, error) {
+	var in wallet.SignInRequest
+	if err := w.decode(c, &in); err != nil {
+		return nil, err
+	}
+	p, err := w.Accounts.SignIn(ctx, from, auth.SignIn{Email: ports.NewSecret(in.Email), Password: ports.NewSecret(in.Password), Device: w.device(c), Recovery: in.GetRecovery()})
+	if err != nil {
+		return nil, err
+	}
+	w.enter(c, p.Ticket)
+	if p.Device != (ports.Secret{}) {
+		c.Response.Header.Add("Set-Cookie", w.cookie()+deviceCookie+"="+p.Device.Reveal()+"; Max-Age="+strconv.Itoa(int(p.Keep.Seconds()))+walletCookie)
+	}
+	return described(p.Ticket, p.Session), nil
+}
+
+func readSession(_ context.Context, _ *app.RequestContext, _ auth.Origin, t authn.Ticket, s auth.Session) (proto.Message, error) {
+	return described(t, s), nil
+}
+
+func (w Wallet) renew(ctx context.Context, c *app.RequestContext, from auth.Origin, old authn.Ticket, _ auth.Session) (proto.Message, error) {
+	if err := w.decode(c, &wallet.Nothing{}); err != nil {
+		return nil, err
+	}
+	t, s, err := w.Accounts.Renew(ctx, from, old)
+	if err != nil {
+		return nil, err
+	}
+	w.enter(c, t)
+	return described(t, s), nil
+}
+
+func (w Wallet) signOut(ctx context.Context, c *app.RequestContext, from auth.Origin, t authn.Ticket, _ auth.Session) (proto.Message, error) {
+	if err := w.decode(c, &wallet.Nothing{}); err != nil {
+		return nil, err
+	}
+	if err := w.Accounts.SignOut(ctx, from, t); err != nil {
+		return nil, err
+	}
+	c.Response.Header.Add("Set-Cookie", w.cookie()+"=; Max-Age=0"+walletCookie)
+	return nil, nil
+}
+
+func (w Wallet) sendVerification(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, who auth.Session) (proto.Message, error) {
+	if err := w.decode(c, &wallet.Nothing{}); err != nil {
+		return nil, err
+	}
+	return accepted(w.Accounts.SendVerification(ctx, from, who))
+}
+
+func (w Wallet) verifyEmail(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, who auth.Session) (proto.Message, error) {
+	var in wallet.TokenRequest
+	if err := w.decode(c, &in); err != nil {
+		return nil, err
+	}
+	return nil, w.Accounts.VerifyEmail(ctx, from, who, ports.NewSecret(in.Token))
+}
+
+func described(t authn.Ticket, s auth.Session) *wallet.WalletSession {
+	out := &wallet.WalletSession{Uid: s.UID, Email: s.Email.Reveal(), EmailVerified: s.Verified, Locale: s.Locale, Csrf: t.CSRF(), ExpiresAt: instant(s.ExpiresAt),
+		IdentityRevision: strconv.FormatInt(s.Revision, 10), FundPasswordSet: s.FundPassword, TotpEnabled: s.TwoFactor, KycStatus: s.KYC,
+		RegisteredAt: instant(s.RegisteredAt), Scope: s.Scope}
+	if !s.CooldownUntil.IsZero() {
+		out.CooldownUntil = new(instant(s.CooldownUntil))
+	}
+	return out
+}

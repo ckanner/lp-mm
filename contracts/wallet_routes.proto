@@ -8,7 +8,8 @@ import "wallet.proto";
 
 // Bind only on the wallet listener. Identity never comes from a request field.
 service Wallet {
-  rpc Register(RegisterRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/registration"; }
+  // Never tells whether the address is taken, so it cannot sign anybody in.
+  rpc Register(RegisterRequest) returns (MailAccepted) { option (api.post) = "/wallet/v1/registration"; }
   rpc SignIn(SignInRequest) returns (WalletSession) { option (api.post) = "/wallet/v1/session/login"; }
   // @scope recovery
   rpc ReadSession(Nothing) returns (WalletSession) { option (api.get) = "/wallet/v1/session"; }
@@ -16,6 +17,8 @@ service Wallet {
   // @scope recovery
   rpc SignOut(Nothing) returns (Nothing) { option (api.post) = "/wallet/v1/session/logout"; }
   rpc SendVerification(Nothing) returns (MailAccepted) { option (api.post) = "/wallet/v1/email/verification"; }
+  // Needs a FULL session of the customer that the link was sent to. Without one the
+  // answer is UNAUTHENTICATED and the link stays usable after signing in.
   rpc VerifyEmail(TokenRequest) returns (Nothing) { option (api.post) = "/wallet/v1/email/verify"; }
   rpc ForgotPassword(MailRequest) returns (MailAccepted) { option (api.post) = "/wallet/v1/password/forgot"; }
   rpc ResetPassword(ResetPasswordRequest) returns (Nothing) { option (api.post) = "/wallet/v1/password/reset"; }

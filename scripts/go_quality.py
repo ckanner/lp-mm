@@ -29,13 +29,17 @@ DECIMAL = "github.com/cockroachdb/apd/v3"
 KECCAK = "golang.org/x/crypto/sha3"
 # Every adapter package, by its complete path below adapters/. A new one, also
 # one below a listed package, fails until somebody has decided which it is.
-PRODUCTION = {"cex", "fx", "httpapi", "password", "postgres", "statement", "wire"}
+PRODUCTION = {"cex", "fx", "httpapi", "passhash", "password", "postgres", "smtp", "statement", "wire"}
 # Older than this gate and wired into the local mode of the trading system.
 LOCAL_VENUE = {"simvenue"}
 # Local counterparties of the wallet channels. No assembly package exists yet, so
 # nothing that ships may import one.
 SIMULATED = {"localdocstore", "simcobo", "simkyc", "simmail", "simva"}
 SIMULATOR = re.compile(r"(adapters/(" + "|".join(sorted(SIMULATED)) + r")|ports/simkit)(/|$)")
+# The login of the institutions is built a second time by deploy/seoul/access, a
+# module of its own that pins only what these packages need.
+ACCESS = {"internal/adapters/password": {"internal/domain/identity"}, "internal/app/authn": {"internal/domain/identity"},
+          "internal/domain/identity": set()}
 TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest|app/inbox/inboxmem)(/|$)")
 
 
@@ -77,6 +81,7 @@ def check_layer(pkg, imports):
                 allowed = local[1:2] == dest[1:2]
             for restricted in (SIMULATOR, TEST_KIT):
                 allowed = allowed and (not restricted.match(target) or bool(restricted.match(source)))
+            allowed = allowed and ("internal/" + target in ACCESS.get(path, {"internal/" + target}))
         elif layer == "domain":
             allowed = (edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
                        or (edge == KECCAK and path == "internal/domain/address"))

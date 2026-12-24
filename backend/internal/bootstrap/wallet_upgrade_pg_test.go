@@ -7,11 +7,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -97,7 +99,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 50 {
+	if len(seen) != 51 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -125,6 +127,9 @@ func testWalletTablesUpgrade(t *testing.T) {
 		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'en-US',1);
 		 INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
 		 VALUES('issuer','u1',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'))`,
+		`INSERT INTO wallet_email_tokens(token_hash,entity_id,uid,purpose,target_email_hmac,target_email_hmac_key_version,identity_revision,expires_at)
+		 VALUES(sha256('link'),'issuer','u1','VERIFY_EMAIL',sha256('mail'),1,1,now()+interval '10 minutes')`,
+		"UPDATE wallet_email_tokens SET consumed_at=now()",
 		"UPDATE wallet_users SET email_verified_at=now() WHERE uid='u1'",
 		"INSERT INTO wallet_controls(entity_id,control,halted,changed_by,reason) VALUES('issuer','PAYOUT',true,'admin','start')",
 	} {
@@ -145,6 +150,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	}
 	testWalletRekey(t, owner, worker)
 	testWalletInbox(t, worker)
+	testWalletCustomer(t, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -214,6 +220,53 @@ func testWalletInbox(t *testing.T, worker *pgxpool.Pool) {
 	if b, err := store.Backlog(ctx); err != nil || b.Suspended != 0 {
 		t.Fatal(b, err)
 	}
+}
+
+// The rights of the service are enough for a customer from the first letter to
+// the last session. The other tests of these use cases run as the owner.
+func testWalletCustomer(t *testing.T, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	// The rows of the change of keys above are stored under both versions.
+	vault, err := postgres.NewWalletVault(postgres.VaultKey{Version: 2, Secret: ports.NewSecret(rand.Text() + rand.Text())}, postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	service, _, err := walletAccounts(&walletSetup{vault: vault, letters: &walletauth.Letters{Origin: walletSite, Brand: "Sample", Support: "help@example.test", Text: func(_, key string) string { return key + " {link}" }}}, localCluster{trading: worker, control: worker, ops: worker})
+	checkLocal(t, err)
+	var ok bool
+	store, isStore := service.Store.(*postgres.WalletAuth)
+	if checkLocal(t, worker.QueryRow(ctx, "SELECT current_user='lpmm_app'").Scan(&ok)); !ok || !isStore {
+		t.Fatal("not the role of the service")
+	}
+	from := walletauth.Origin{Address: "192.0.2.1", RequestID: "R1"}
+	email, password := ports.NewSecret("person@example.test"), ports.NewSecret(rand.Text())
+	_, err = service.Register(ctx, from, walletauth.Registration{Email: email, Password: password, Locale: "en-US"})
+	checkLocal(t, err)
+	outbox := store.Outbox(time.Minute)
+	job, found, err := outbox.Claim(ctx)
+	if err != nil || !found || job.Message.To != email {
+		t.Fatal("no letter", found, err)
+	}
+	checkLocal(t, outbox.Settle(ctx, job, walletauth.Outcome{Status: "SENT"}))
+	in := walletauth.SignIn{Email: email, Password: ports.NewSecret(rand.Text())}
+	if _, err = service.SignIn(ctx, from, in); !errors.Is(err, walletauth.ErrCredentials) {
+		t.Fatal(err)
+	}
+	in.Password = password
+	pass, err := service.SignIn(ctx, from, in)
+	checkLocal(t, err)
+	in.Device = pass.Device
+	again, err := service.SignIn(ctx, from, in)
+	if err != nil || pass.Device == (ports.Secret{}) || again.Device != (ports.Secret{}) {
+		t.Fatal("the browser is not known", err)
+	}
+	_, token, _ := strings.Cut(job.Message.Body.Reveal(), "token=")
+	checkLocal(t, service.VerifyEmail(ctx, from, pass.Session, ports.NewSecret(token[:43])))
+	ticket, session, err := service.Renew(ctx, from, pass.Ticket)
+	if err != nil || !session.Verified {
+		t.Fatal("not verified", err)
+	}
+	checkLocal(t, service.SignOut(ctx, from, ticket))
+	checkLocal(t, store.Dismiss(ctx, from, email))
 }
 
 // The change of a digest key as the delivery notes describe it, with the rights

@@ -82,14 +82,18 @@ func (b Browser) begin(c *app.RequestContext) (id.Request, error) {
 		return r, err
 	}
 	if c.IsPost() {
-		mt, params, err := mime.ParseMediaType(string(c.Request.Header.ContentType()))
-		if err != nil || mt != "application/json" || len(params) > 0 && (len(params) != 1 || !strings.EqualFold(params["charset"], "utf-8")) {
+		if !sentJSON(c) {
 			return r, id.ErrInvalid
 		}
 	} else if len(c.Request.Body()) > 0 {
 		return r, id.ErrInvalid
 	}
 	return r, nil
+}
+
+func sentJSON(c *app.RequestContext) bool {
+	mt, params, err := mime.ParseMediaType(string(c.Request.Header.ContentType()))
+	return err == nil && mt == "application/json" && (len(params) == 0 || len(params) == 1 && strings.EqualFold(params["charset"], "utf-8"))
 }
 
 // A different tab may replace the shared Cookie. Bind every protected read

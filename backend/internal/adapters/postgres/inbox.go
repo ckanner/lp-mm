@@ -68,8 +68,12 @@ func (s *Inbox) Within(ctx context.Context, do func(context.Context, *InboxTx) e
 // do starts from the locked event. That lock shows how an unknown commit ended,
 // so do may run again after one too.
 func (s *Inbox) transact(ctx context.Context, lookup bool, do func(*InboxTx) error) error {
+	return s.store.repeat(ctx, lookup, func(f *Facts) error { return do(&InboxTx{f, s.entity}) })
+}
+
+func (s *Store) repeat(ctx context.Context, lookup bool, do func(*Facts) error) error {
 	for try := 1; ; try++ {
-		err := s.store.WithinFacts(ctx, func(f *Facts) error { return do(&InboxTx{f, s.entity}) })
+		err := s.WithinFacts(ctx, do)
 		var refused *pgconn.PgError
 		again := errors.As(err, &refused) && (refused.Code == "40001" || refused.Code == "40P01") || lookup && errors.Is(err, ErrCommitUnknown)
 		if !again || try == inboxTries {

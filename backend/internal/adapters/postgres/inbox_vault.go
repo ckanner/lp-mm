@@ -14,7 +14,7 @@ import (
 var (
 	// ErrVaultKeys means that a key is missing, short, all zero or named twice.
 	// The process must not start without them.
-	ErrVaultKeys = errors.New("the inbox needs its encryption keys")
+	ErrVaultKeys = errors.New("stored customer data needs its encryption keys")
 	// errTampered does not say which part did not fit, and never quotes any.
 	errTampered = errors.New("stored evidence does not open under its own key")
 )
@@ -41,12 +41,23 @@ type vaultKey struct {
 }
 
 func NewVault(current VaultKey, older ...VaultKey) (*Vault, error) {
+	return newVault("octoport-inbox/v1", current, older...)
+}
+
+// NewWalletVault protects the addresses and letters of the wallet customers.
+// Its keys differ from those of the inbox even if both were given one secret.
+// While the keys change, the next key may be here before it is the current one.
+func NewWalletVault(current VaultKey, others ...VaultKey) (*Vault, error) {
+	return newVault("octoport-wallet/v1", current, others...)
+}
+
+func newVault(label string, current VaultKey, older ...VaultKey) (*Vault, error) {
 	v := &Vault{current: current.Version, keys: make(map[int32]vaultKey)}
 	for _, k := range append([]VaultKey{current}, older...) {
 		if _, used := v.keys[k.Version]; used || k.Version < 1 || !k.Secret.UsableKey() {
 			return nil, ErrVaultKeys
 		}
-		derive := func(use string) []byte { return keyed([]byte(k.Secret.Reveal()), "octoport-inbox/v1", use) }
+		derive := func(use string) []byte { return keyed([]byte(k.Secret.Reveal()), label, use) }
 		block, _ := aes.NewCipher(derive("encryption")) // 32 bytes always fit.
 		aead, _ := cipher.NewGCMWithRandomNonce(block)
 		v.keys[k.Version] = vaultKey{aead, derive("digest")}
@@ -58,6 +69,13 @@ func keyed(key []byte, parts ...string) []byte {
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte(ports.Canonical(parts...).Reveal()))
 	return mac.Sum(nil)
+}
+
+func (v *Vault) versions() (out []int64) {
+	for version := range v.keys {
+		out = append(out, int64(version))
+	}
+	return out
 }
 
 func (v *Vault) usable() bool { return v != nil && v.keys[v.current].aead != nil }
@@ -79,15 +97,24 @@ func (p place) column(name string) []byte {
 // close binds the text to its row and column, so that it cannot be moved and the
 // row cannot be made to speak about something else.
 func (v *Vault) close(at place, column string, text []byte) []byte {
-	return v.keys[v.current].aead.Seal(nil, nil, text, at.column(column))
+	return v.seal(at.column(column), text)
 }
 
 func (v *Vault) open(at place, column string, version int32, text []byte) ([]byte, error) {
+	return v.unseal(version, at.column(column), text)
+}
+
+// seal and unseal bind a text to the names in associated.
+func (v *Vault) seal(associated, text []byte) []byte {
+	return v.keys[v.current].aead.Seal(nil, nil, text, associated)
+}
+
+func (v *Vault) unseal(version int32, associated, text []byte) ([]byte, error) {
 	k, err := v.key(version)
 	if err != nil {
 		return nil, err
 	}
-	out, err := k.aead.Open(nil, nil, text, at.column(column))
+	out, err := k.aead.Open(nil, nil, text, associated)
 	if err != nil {
 		return nil, errTampered
 	}
