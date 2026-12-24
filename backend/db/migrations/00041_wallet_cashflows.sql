@@ -528,13 +528,15 @@ CREATE TABLE wallet_payout_facts (
     cost_amount numeric CONSTRAINT wallet_payout_facts_cost_amount_amount CHECK (valid_wallet_amount(cost_asset, cost_amount) OR cost_amount IS NULL),
     external_reference text CHECK (external_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     channel text NOT NULL CHECK (channel IN ('RESPONSE', 'WEBHOOK', 'QUERY', 'STATEMENT')),
-    source_reference text NOT NULL CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    source_reference text CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     observed_at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, payout_id, fact_no),
     CONSTRAINT wallet_payout_fact_once UNIQUE (entity_id, payout_id, channel, source_reference),
     CONSTRAINT wallet_payout_fact_amount FOREIGN KEY (entity_id, payout_id, currency, requested)
         REFERENCES wallet_payouts (entity_id, payout_id, currency, amount),
+    -- A message has its number. An answer, a query or a statement may have none.
+    CONSTRAINT wallet_payout_fact_source CHECK (channel <> 'WEBHOOK' OR source_reference IS NOT NULL),
     CONSTRAINT wallet_payout_fact_cost CHECK ((cost_asset IS NULL) = (cost_amount IS NULL)),
     CONSTRAINT wallet_payout_fact_split CHECK (settled + failed <= requested AND CASE outcome
         WHEN 'SUCCEEDED' THEN settled = requested WHEN 'FAILED_UNPAID' THEN failed = requested

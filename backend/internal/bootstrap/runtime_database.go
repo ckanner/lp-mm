@@ -86,7 +86,7 @@ const walletGrant = `
   wallet_sessions,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
   kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_review_events,
   kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
-  wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_transfers,wallet_deposits,wallet_hold_actions,
+  wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_facts,channel_fact_seals,channel_transfers,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,withdraw_auto_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations FROM lpmm_app;
  GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
@@ -105,8 +105,12 @@ const walletGrant = `
  GRANT UPDATE(status,attempts,lease_owner,lease_until,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
  GRANT UPDATE(status,status_at,account_hmac,account_hmac_key_version,details_cipher,details_key_version) ON wallet_virtual_accounts TO lpmm_app;
  GRANT UPDATE(verified_at,verified_by,deleted_at,intent_hmac,intent_hmac_key_version,target_cipher,target_key_version,target_hmac,target_hmac_key_version) ON wallet_beneficiaries TO lpmm_app;
- GRANT UPDATE(state,attempts,last_error,disposition,reference,processed_at,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,
-  counterparty_cipher,counterparty_key_version) ON channel_webhook_events TO lpmm_app;
+ GRANT UPDATE(state,attempts,lease_until,due_at,failures,last_error,suspended_at,released_by,release_reference,released_at,
+  disposition,reference,unverified,cost_conflict,processed_at,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,
+  evidence_cipher,evidence_key_version,counterparty_cipher,counterparty_key_version) ON channel_webhook_events TO lpmm_app;
+ GRANT UPDATE(stage,outcome,progress,registered,unverified,observed_at,cost_asset,cost_amount,cost_at,cost_stage,cost_progress,
+  cost_conflicts,source_channel,source_reference,changed_at) ON channel_facts TO lpmm_app;
+ GRANT UPDATE(seal_hmac,seal_hmac_key_version) ON channel_fact_seals TO lpmm_app;
  GRANT UPDATE(wallet_account_id,status,confirmations,kyt_result,name_result,journal_id,held,returned,released,remaining,reversal_journal_id,reversed,
   recovery_due,recovery_reference,recovery_at,claimed_by,claim_reference,claimed_at,revision,status_at) ON wallet_deposits TO lpmm_app;
  GRANT UPDATE(status,settled,charged_fee,journal_id,status_at) ON wallet_hold_actions TO lpmm_app;
@@ -118,7 +122,7 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=42 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=44 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

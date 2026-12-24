@@ -211,7 +211,7 @@ func TestWalletCashflowTables(t *testing.T) {
 	back2, back2ID := rest("x2", "399")
 	back3, back3ID := rest("x3", "1000")
 	back7, back7ID := rest("x7", "1000")
-	d.run(t, walletStep("withdrawal", "x2", "SENT_PROCESSING", ""), walletFact("p-x2", "1", "998", "PARTIAL", "600", "0"),
+	d.run(t, walletStep("withdrawal", "x2", "SENT_PROCESSING", ""), strings.Replace(walletFact("p-x2", "1", "998", "PARTIAL", "600", "0"), "'q1'", "NULL", 1),
 		part+walletStep("withdrawal", "x2", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID),
 		walletFact("p-x2", "2", "998", "PARTIAL", "600", "398")+";UPDATE wallet_payouts SET status='PARTIAL_PAID' WHERE payout_id='p-x2'",
 		back2+walletStep("withdrawal", "x2", "PARTIAL_REFUNDED", "released=399,remaining_frozen=0,failure_reason='NETWORK_REJECTED',completed_at=now()", "released=399", "journal_id="+back2ID),
@@ -582,6 +582,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"report on another amount", "23503 wallet_payout_fact_amount", walletFact("p-x6", "1", "999", "ACCEPTED", "0", "0")},
 		{"report does not add up", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "SUCCEEDED", "600", "0")},
 		{"report exceeds the payment", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "PARTIAL", "600", "399")},
+		{"message report without its number", "23514 wallet_payout_fact_source", strings.Replace(walletFact("p-x6", "1", "998", "ACCEPTED", "0", "0"), "'QUERY','q1'", "'WEBHOOK',NULL", 1)},
 		{"report of an unknown kind", "23514 wallet_payout_facts_outcome_check", walletFact("p-x6", "1", "998", "LOST", "0", "0")},
 		{"report cost without an asset", "23514 wallet_payout_fact_cost", strings.NewReplacer("observed_at)", "observed_at,cost_amount)", "now())", "now(),1)").Replace(fact)},
 		{"report cost too precise", "23514 wallet_payout_facts_cost_amount_amount", strings.NewReplacer("observed_at)", "observed_at,cost_asset,cost_amount)", "now())", "now(),'TRX',1.0000001)").Replace(fact)},

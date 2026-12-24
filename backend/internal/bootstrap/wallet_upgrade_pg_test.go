@@ -89,7 +89,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 42 {
+	if len(seen) != 44 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -182,7 +182,7 @@ func testWalletRekey(t *testing.T, owner, worker *pgxpool.Pool) {
 		}
 	}
 	guard := "INSERT INTO wallet_login_guards(entity_id,kind,subject_hmac,subject_hmac_key_version) VALUES('issuer','EMAIL',"
-	event := "INSERT INTO channel_webhook_events(provider,delivery_event_id,entity_id,kind,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,detail) VALUES('cobo','e1','issuer','PAYOUT',"
+	event := "INSERT INTO channel_webhook_events(subject,evidence_cipher,evidence_key_version,provider,delivery_event_id,entity_id,kind,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,detail) VALUES('payout:cobo:p1',decode(repeat('00',40),'hex'),1,'cobo','e1','issuer','PAYOUT',"
 	checkLocal(t, run(guard+"sha256('mail'),1)"))
 	checkLocal(t, run(event+"sha256('raw'),1,decode(repeat('00',40),'hex'),1,'{}')"))
 	// While both keys are in use a value is looked up under each of them.
@@ -199,14 +199,16 @@ func testWalletRekey(t *testing.T, owner, worker *pgxpool.Pool) {
 	moves := []string{
 		"UPDATE wallet_users SET email_hmac=sha256('mail-2'),email_hmac_key_version=2 WHERE uid='u1' AND email_hmac_key_version=1",
 		"UPDATE wallet_login_guards SET subject_hmac=sha256('mail-2'),subject_hmac_key_version=2 WHERE subject_hmac_key_version=1",
-		"UPDATE channel_webhook_events SET content_hmac=sha256('raw-2'),content_hmac_key_version=2,raw_cipher=decode(repeat('01',40),'hex'),raw_key_version=2 WHERE content_hmac_key_version=1",
+		`UPDATE channel_webhook_events SET content_hmac=sha256('raw-2'),content_hmac_key_version=2,raw_cipher=decode(repeat('01',40),'hex'),raw_key_version=2,
+		 evidence_cipher=decode(repeat('01',40),'hex'),evidence_key_version=2 WHERE content_hmac_key_version=1`,
 	}
 	for _, sql := range moves {
 		refused("LP013", sql)
 	}
 	_, err := owner.Exec(ctx, `INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES
 		('wallet_users','email_hmac_key_version',2,'owner','case-1'),('wallet_login_guards','subject_hmac_key_version',2,'owner','case-1'),
-		('channel_webhook_events','content_hmac_key_version',2,'owner','case-1'),('channel_webhook_events','raw_key_version',2,'owner','case-1')`)
+		('channel_webhook_events','content_hmac_key_version',2,'owner','case-1'),('channel_webhook_events','raw_key_version',2,'owner','case-1'),
+		('channel_webhook_events','evidence_key_version',2,'owner','case-1')`)
 	checkLocal(t, err)
 	for _, sql := range moves {
 		checkLocal(t, run(sql))
