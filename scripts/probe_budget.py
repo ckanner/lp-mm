@@ -61,6 +61,8 @@ CASES = (
      "TestWalletAuthTables/user_disabled_with_live_sessions", "want LP013 must end older sessions"),
     ("00038_wallet_auth", "IF NEW.email_verified_at IS NOT NULL THEN", "IF false THEN",
      "TestWalletAuthTables/user_born_with_a_verified_address", "want LP013 nobody has verified"),
+    ("00038_wallet_auth", " AND k.purpose IN ('VERIFY_EMAIL', 'RESET_PASSWORD')", "",
+     "TestWalletAuthTables/address_verified_with_a_link_for_something_else", "want LP013 nobody has verified"),
     ("00038_wallet_auth", "'RESET_PASSWORD')\n          AND k.consumed_at IS NOT NULL", "'RESET_PASSWORD')",
      "TestWalletAuthTables/address_verified_with_a_link_nobody_opened", "want LP013 nobody has verified"),
     ("00038_wallet_auth", " AND k.identity_revision = OLD.identity_revision AND k.target_email_hmac", " AND k.target_email_hmac",

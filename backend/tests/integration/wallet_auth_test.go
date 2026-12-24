@@ -457,7 +457,7 @@ func TestWalletAuthTables(t *testing.T) {
 		{"user born with a verified address", "LP013 nobody has verified", strings.Replace(strings.Replace(third, "locale,login_revision)", "locale,login_revision,email_verified_at)", 1), "'en-US',1)", "'en-US',1,now())", 1)},
 		{"address verified without a link", "LP013 nobody has verified", third + ";UPDATE wallet_users SET email_verified_at=now() WHERE uid='u3'"},
 		{"address verified with a link nobody opened", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "UPDATE wallet_email_tokens SET consumed_at", "UPDATE wallet_email_tokens SET voided_at", 1)},
-		{"address verified with a link for something else", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "VERIFY_EMAIL", "RESET_PASSWORD", 1)},
+		{"address verified with a link for something else", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "VERIFY_EMAIL", "RECOVERY", 1)},
 		{"address verified with the link of an earlier identity", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "UPDATE wallet_users SET email_verified_at=now()", "UPDATE wallet_users SET identity_revision=2 WHERE uid='u3'; UPDATE wallet_users SET email_verified_at=now()", 1)},
 		{"link without its subject", "23514 wallet_token_subject", walletToken + "(#x#,'issuer','u1','VERIFY_BENEFICIARY',NULL,1,#u1@mail#,2,{600})"},
 		{"link in clear", "23514 wallet_email_tokens_token_hash_check", walletToken + "('clear-token','issuer','u1','RESET_PASSWORD',NULL,1,#u1@mail#,2,{600})"},

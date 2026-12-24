@@ -523,15 +523,15 @@ class MailServer(threading.Thread):
             else:
                 say(b"250 ok")
 
-    def letter(self):
+    def letter(self, page="verify-email"):
         try:
             head, _, body = self.letters.get(timeout=10).partition(b"\r\n\r\n")
         except queue.Empty:
             raise LocalError("钱包邮件未送达测试发信服务器") from None
         text = base64.b64decode(body).decode()
         number = re.search(rb"^Message-ID: (\S+)", head, re.M)
-        link = re.search(r"/app#/verify-email\?token=([\w-]{43}) ", text)
-        require(number and link, "验证邮件缺少编号或链接")
+        link = re.search(rf"/app#/{page}\?token=([\w-]{{43}}) " if page else r"/app() ", text)
+        require(number and link, "钱包邮件缺少编号，或不是预期的那一封")
         return number[1], link[1]
 
 
@@ -555,12 +555,15 @@ def wallet_process(root, settings, output):
 
 
 def check_wallet_accounts(root, target):
-    """A customer registers, verifies, signs in and leaves in real processes."""
+    """A customer registers, verifies, binds both secrets, loses the password and
+    the authenticator, and asks for its recovery in real processes."""
     host = f"wallet.localhost:{WALLET_PORTS[0]}"
     email, password = "person@example.test", base64.urlsafe_b64encode(os.urandom(18)).decode()
     mail_password = base64.urlsafe_b64encode(os.urandom(18)).decode()
     settings, output = root / "wallet.json", root / "wallet.log"
-    browsers = []
+    # Every secret of this customer. None of them may show up in the log.
+    fund, later, stranger = (base64.urlsafe_b64encode(os.urandom(18)).decode() for _ in range(3))
+    browsers, secrets = [], [email, password, mail_password, fund, later]
 
     def sql(text):
         return run(sql_command(root, "lpmm_test"), root, "钱包认证核对失败", payload=text.encode()).strip()
@@ -570,18 +573,25 @@ def check_wallet_accounts(root, target):
         require(int(sql(f"SET session_replication_role=replica; WITH moved AS ({change} RETURNING 1) SELECT count(*) FROM moved;").split()[-1]) == 1,
                 "钱包认证核对的时间准备失败")
 
-    def call(path, payload=None, *, status=200, code=None, auth=None):
-        got, headers, body = request(root, target, host, "/wallet/v1" + path, payload, auth)
+    def call(path, payload=None, *, status=200, code=None, auth=None, method=None):
+        got, headers, body = request(root, target, host, "/wallet/v1" + path, payload, auth, method)
         require(got == status and (code is None or problem(body) == code), f"/wallet/v1{path} HTTP {got} {problem(body)}，预期 {status} {code or ''}")
         return headers, json.loads(body) if body else None
 
-    def enter(auth=None, path="/session/login", payload=None):
-        headers, session = call(path, {"email": email, "password": password} if payload is None else payload, auth=auth)
+    def enter(auth=None, path="/session/login", payload=None, method=None):
+        headers, session = call(path, {"email": email, "password": password} if payload is None else payload, auth=auth, method=method)
         cookie = headers.get("Set-Cookie", "")
         require(cookie.startswith("__Host-lpmm-wallet=") and all(flag in cookie for flag in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/")),
                 "钱包会话 Cookie 属性不符")
         browsers.extend(c for c in headers.get_all("Set-Cookie") if c.startswith("__Host-lpmm-wallet-device="))
+        secrets.append(cookie.split(";")[0].split("=")[1])
         return {"Cookie": cookie.split(";")[0], "X-CSRF-Token": session["csrf"]}, session
+
+    def unsent(count):
+        until = time.monotonic() + 5
+        while sql("SELECT count(*) FROM wallet_mail_outbox WHERE status<>'SENT';") != str(count).encode():
+            require(time.monotonic() < until, "邮件送达后未结案")
+            time.sleep(0.05)
 
     books = """SELECT md5(coalesce(string_agg(a::text, '|' ORDER BY a::text), '')) FROM ledger_accounts a;
  SELECT count(*) FROM journals; SELECT count(*) FROM entries;"""
@@ -596,10 +606,13 @@ def check_wallet_accounts(root, target):
             form = {"email": email, "password": password, "locale": "en-US"}
             _, accepted = call("/registration", form)
             call("/registration", form, status=429, code="RATE_LIMITED")
-            # The same answer for the address that is taken now, and no letter.
+            first = server.letter()
+            # The same answer for the address that is taken now. Only its owner
+            # learns from a letter that there is an account.
             past("UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='SIGNUP'")
             _, again = call("/registration", {**form, "email": email.upper()})
             require(accepted.keys() == again.keys() == {"resendAt"}, "注册答复透露了邮箱是否存在")
+            server.letter(None)
             call("/session/login", {"email": email, "password": password + "x"}, status=401, code="INVALID_CREDENTIALS")
             call("/session/login", {"email": "nobody@example.test", "password": password}, status=401, code="INVALID_CREDENTIALS")
             auth, session = enter()
@@ -608,8 +621,9 @@ def check_wallet_accounts(root, target):
             require(len(browsers) == 1 and all(flag in browsers[0] for flag in ("; Max-Age=7776000", "; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/")),
                     "熟悉设备的 Cookie 属性不符")
             enter({"Cookie": browsers[0].split(";")[0]}, payload={"email": email, "password": password})
-            require(len(browsers) == 1, "已熟悉的设备又领到一份凭证")
-            first = server.letter()
+            require(len(browsers) == 2 and browsers[0].split(";")[0] != browsers[1].split(";")[0], "再次登录没有更新设备凭证")
+            call("/fund-password", {"loginPassword": password, "newFundPassword": fund}, status=403, code="EMAIL_UNVERIFIED", auth=auth, method="PUT")
+            unsent(1)
         # The process has gone while nobody knows about the letter. The next one
         # sends the very same letter, and the session is still there.
         past("UPDATE wallet_mail_outbox SET due_at=clock_timestamp() WHERE status='PENDING'")
@@ -627,23 +641,67 @@ def check_wallet_accounts(root, target):
             call("/session", status=401, code="UNAUTHENTICATED", auth=auth)
             call("/session/logout", {}, status=204, auth=renewed)
             call("/session", status=401, code="UNAUTHENTICATED", auth=renewed)
-            # Recovery sessions exist, but what they are for is not ready yet.
-            rescue, session = enter(payload={"email": email, "password": password, "recovery": True})
+
+            # Both secrets of the customer. Each change replaces the session and
+            # starts the cooldown.
+            old, _ = enter()
+            auth, session = enter(old, "/fund-password", {"loginPassword": password, "newFundPassword": fund}, "PUT")
+            require(session["fundPasswordSet"] and session["cooldownUntil"], "资金密码或冷静期未生效")
+            call("/session", status=401, code="UNAUTHENTICATED", auth=old)
+            _, seed = call("/totp/enrollment", {"loginPassword": password}, auth=auth)
+            # Three codes are good at one moment, and each of them only once.
+            if (left := 30 - time.time() % 30) < 15:
+                time.sleep(left)
+            now = int(time.time())
+            before_now, this, after_now = (local.otp(seed["secret"], now + shift, "sha1") for shift in (-30, 0, 30))
+            secrets += [seed["secret"]]
+            auth, session = enter(auth, "/totp/confirm", {"enrollmentId": seed["enrollmentId"], "otp": before_now})
+            require(session["totpEnabled"], "动态码未绑定")
+            change = {"loginPassword": password, "currentFundPassword": fund, "newFundPassword": stranger}
+            call("/fund-password", change, status=403, code="OTP_REQUIRED", auth=auth, method="PUT")
+            call("/fund-password", {**change, "otp": before_now}, status=403, code="OTP_INVALID", auth=auth, method="PUT")
+            call("/session/login", {"email": email, "password": password}, status=403, code="OTP_REQUIRED")
+            other, _ = enter(payload={"email": email, "password": password, "otp": this})
+
+            # A forgotten password ends every session, whoever owns it.
+            call("/password/forgot", {"email": email}, status=200)
+            _, token = server.letter("reset-password")
+            secrets.append(token)
+            call("/password/reset", {"token": token, "newPassword": later}, status=204)
+            call("/password/reset", {"token": token, "newPassword": stranger}, status=400, code="TOKEN_INVALID")
+            for ended in (auth, other):
+                call("/session", status=401, code="UNAUTHENTICATED", auth=ended)
+            call("/session/login", {"email": email, "password": password, "otp": after_now}, status=401, code="INVALID_CREDENTIALS")
+            enter(payload={"email": email, "password": later, "otp": after_now})
+
+            # Without the authenticator there is only the recovery. It waits for two
+            # people, so nothing has changed yet. The file store comes with OC05.
+            rescue, session = enter(payload={"email": email, "password": later, "recovery": True})
             require(session["scope"] == "RECOVERY", "恢复会话范围不符")
             call("/email/verification", {}, status=403, code="FORBIDDEN", auth=rescue)
-            call("/password/forgot", {"email": email}, status=503, code="UNAVAILABLE")
-            until = time.monotonic() + 5
-            while sql("SELECT count(*) FROM wallet_mail_outbox WHERE status<>'SENT';") != b"0":
-                require(time.monotonic() < until, "邮件送达后未结案")
-                time.sleep(0.05)
-    require(server.seen == 2, "发出的邮件数量不符")
+            call("/fund-password", change, status=403, code="FORBIDDEN", auth=rescue, method="PUT")
+            call("/recovery/mail", {}, status=429, code="RATE_LIMITED", auth=rescue)
+            past("UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='MAIL'")
+            call("/recovery/mail", {}, auth=rescue)
+            _, token = server.letter("recovery")
+            secrets.append(token)
+            lost = {"kind": "LOST_TOTP", "loginPassword": later, "mailToken": token, "attachmentId": "check"}
+            call("/recovery", lost, status=422, code="ATTACHMENT_INVALID", auth=rescue)
+            sql("""INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,key_version)
+ SELECT entity_id,'check',uid,'recoveryIdentity','image/png',1,sha256('check'),'check',1 FROM wallet_users;""")
+            call("/recovery", lost, auth=rescue)
+            require(call("/recovery", auth=rescue)[1]["status"] == "PENDING_REVIEW", "恢复申请未进入复核")
+            call("/recovery", lost, status=409, code="CONFLICT", auth=rescue)
+            require(sql("SELECT status FROM wallet_totp_factors;") == b"ACTIVE", "复核前动态码已停用")
+            unsent(0)
+    require(server.seen == 5, "发出的邮件数量不符")
     require(sql(books) == before, "认证操作改变了资金账本")
     require(sql(f"SELECT count(*) FROM wallet_mail_outbox o, wallet_email_tokens t WHERE position(convert_to('{first[1]}','UTF8') in o.payload_cipher)>0") == b"0",
             "发件箱含明文令牌")
     said = output.read_text()
-    require(not any(secret in said for secret in (email, password, mail_password, first[1], browsers[0].split(";")[0].split("=")[1])), "钱包日志含客户信息")
+    require(not any(secret in said for secret in [*secrets, first[1], *(b.split(";")[0].split("=")[1] for b in browsers)]), "钱包日志含客户信息")
     settings.unlink()
-    print("钱包注册、同一封邮件重发、验证、登录、续期、退出与账本不变通过", flush=True)
+    print("钱包注册、同一封邮件重发、验证、登录、续期、退出、资金密码、动态码、找回密码、恢复申请与账本不变通过", flush=True)
 
 
 def check_split(root, order, after):
