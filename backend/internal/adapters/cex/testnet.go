@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,6 +27,15 @@ import (
 
 const testnetOrigin = "https://testnet.binance.vision"
 const testnetSymbol = "BTCUSDT"
+
+const (
+	// TestnetBan is the longest pause the exchange documents. Anything beyond
+	// is no statement about time.
+	TestnetBan = 72 * time.Hour
+	// A refusal without a usable time still is one. One question every ten
+	// minutes does no harm, and the pause ends by itself.
+	testnetCaution = 10 * time.Minute
+)
 
 type testnetGrant struct {
 	Environment, APIKey, APISecret, Batch, MaxUSDT string
@@ -186,17 +196,20 @@ func (t *testnetState) throttled(res *http.Response) bool {
 	if res.StatusCode != http.StatusTooManyRequests && res.StatusCode != http.StatusTeapot {
 		return false
 	}
-	var retry string
+	pause := time.Duration(0)
 	if values := res.Header.Values("Retry-After"); len(values) == 1 {
-		retry = values[0]
+		seconds, _ := strconv.ParseUint(values[0], 10, 32) // zero is as useless as none
+		pause = time.Duration(seconds) * time.Second
 	}
-	applyCooldown(retry, t.now(), &t.blockedUntil)
+	if pause == 0 || pause > TestnetBan {
+		slog.Warn("测试网拒绝请求但没有给出可用的停顿时长，按 10 分钟处理")
+		pause = testnetCaution
+	}
+	extend(&t.blockedUntil, t.now().Add(pause).UnixMilli())
 	return true
 }
 
-// PausedUntil is the end of the longest pause the exchange has asked for, also
-// once it is over. A refusal that named no usable time gives a date nobody
-// will see. Only a new process ends that one.
+// PausedUntil is the end of the longest pause so far, also once it is over.
 func (s *SpotTestnet) PausedUntil() time.Time { return time.UnixMilli(s.state.blockedUntil.Load()) }
 
 // PauseUntil takes over the pause an earlier process was given. It never

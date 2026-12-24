@@ -16,6 +16,12 @@ groups:
         for: 15s
         labels: {severity: warning}
         annotations: {summary: 没有有效行情，检查选源与最近在线时间}
+      # Explains LPMarketUnavailable, which fires as well.
+      - alert: LPTestnetPaused
+        expr: lpmm_testnet_paused_until > time()
+        for: 10s
+        labels: {severity: warning}
+        annotations: {summary: "测试网限流停顿至 {{ $value | humanizeTimestamp }}，停报停成，到时自动继续"}
       - alert: LPEgressDown
         expr: lpmm_egress_up == 0
         for: 30s

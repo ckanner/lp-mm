@@ -38,11 +38,14 @@ const (
 	testnetSilence = 45 * time.Second
 
 	// The testnet is emptied about once a month and then counts from the start.
-	// A server that lags behind looks the same, but catches up in seconds. So
-	// smaller numbers are taken only after they alone have come for a minute.
+	// A server that lags behind looks the same, but either catches up in seconds
+	// or stands still. So smaller numbers are taken only after they alone have
+	// come for a minute and have kept growing. Two servers that stand still at
+	// different numbers, one for each channel, look like a single step.
 	// Between two connections there are up to twenty seconds without any.
-	testnetReset = time.Minute
-	testnetLapse = 30 * time.Second
+	testnetReset  = time.Minute
+	testnetLapse  = 30 * time.Second
+	testnetGrowth = 3
 )
 
 type socketDial func(context.Context, string, string) (net.Conn, error)
@@ -84,6 +87,7 @@ func (h *testnetHead) accept(b venue.Book, pushed bool) (bool, error) {
 type testnetPast struct {
 	last        venue.Book
 	newest      uint64    // of the smaller numbers seen since
+	steps       int       // times that newest has grown since
 	since, seen time.Time // of the smaller numbers
 }
 
@@ -97,16 +101,19 @@ func (p *testnetPast) admits(b venue.Book, now time.Time) bool {
 	}
 	if p.since.IsZero() || now.Before(p.seen) || now.Sub(p.seen) > testnetLapse {
 		slog.Warn("测试网盘口编号没有接上已发布的编号，暂不采用，此间没有新盘口", "published", p.last.Version, "received", b.Version)
-		p.since, p.newest = now, b.Version
+		p.since, p.newest, p.steps = now, b.Version, 0
 	}
 	if b.Version < p.newest {
 		return false // behind even the smaller ones
 	}
+	if b.Version > p.newest {
+		p.steps++
+	}
 	p.seen, p.newest = now, b.Version
-	if now.Sub(p.since) < testnetReset {
+	if now.Sub(p.since) < testnetReset || p.steps < testnetGrowth {
 		return false
 	}
-	slog.Warn("测试网盘口编号持续满一分钟没有接上，按测试网已重置处理，从新编号继续", "published", p.last.Version, "received", b.Version)
+	slog.Warn("测试网盘口编号满一分钟没有接上且持续增长，按测试网已重置处理，从新编号继续", "published", p.last.Version, "received", b.Version)
 	p.since = time.Time{}
 	return true
 }

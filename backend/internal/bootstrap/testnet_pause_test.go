@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -21,7 +21,7 @@ import (
 // pauseDB holds the one row of the pause.
 type pauseDB struct {
 	pgx.Tx
-	until         time.Time
+	until, gone   time.Time // of the row, and when somebody deletes it
 	err, writeErr error
 	writes        int
 }
@@ -37,7 +37,7 @@ func (d *pauseDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 			return errStep
 		case d.err != nil:
 			return d.err
-		case d.until.IsZero():
+		case d.until.IsZero() || !d.gone.IsZero() && !time.Now().Before(d.gone):
 			return pgx.ErrNoRows
 		}
 		*dest[0].(*time.Time) = d.until
@@ -180,9 +180,9 @@ func TestTestnetPauseWait(t *testing.T) {
 			t.Fatal(d, err)
 		}
 		// An earlier process was refused, up to the longest documented ban.
-		db.until = time.Now().Add(longestPause)
-		if d, _, err := wait(pausedService(t, newFixture(), db)); err != nil || d != longestPause || db.writes != 2 {
-			t.Fatal(d, err)
+		db.until = time.Now().Add(cex.TestnetBan)
+		if d, out, err := wait(pausedService(t, newFixture(), db)); err != nil || d != cex.TestnetBan || db.writes != 2 || strings.Contains(out, "level=ERROR") {
+			t.Fatal(d, out, err)
 		}
 		// A stop order is confirmed meanwhile, and once.
 		v = newFixture()
@@ -193,17 +193,25 @@ func TestTestnetPauseWait(t *testing.T) {
 		if d, _, err := wait(r); err != nil || d != 10*time.Second || len(control.acks) != 1 || control.reads != 10 {
 			t.Fatal(d, err, control)
 		}
-		// Without a usable time only an operator ends the wait, so nothing is
-		// left for the next process.
+		// No exchange named the time in the row. It says once why and what to
+		// do, confirms a stop order, asks nothing and goes on by itself once
+		// the row is gone.
+		db = &pauseDB{until: time.Now().Add(1000 * time.Hour), gone: time.Now().Add(100 * time.Hour)}
 		v = newFixture()
-		v.PauseUntil(time.UnixMilli(math.MaxInt64))
-		db.writes = 0
-		ctx, cancel := context.WithTimeout(t.Context(), 73*time.Hour)
+		r = pausedService(t, v, db)
+		control.acks, control.c, control.at = nil, hedge.Control{Entity: issuer, Revision: 1, ID: "initialize", Writer: r.writer}, time.Now()
+		r.syncSource = control
+		if d, out, err := wait(r); err != nil || d != 100*time.Hour || db.writes != 0 || !v.paused.IsZero() || len(control.acks) != 1 || strings.Count(out, "level=ERROR") != 1 ||
+			!strings.Contains(out, "超过 72 小时") || !strings.Contains(out, "重启 worker 不能解除") || !strings.Contains(out, "删除 lpmm_runtime_signals 中 name 为 testnet-pause 的行") {
+			t.Fatal(d, out, err, db.writes, v.paused, control.acks)
+		}
+		// Just beyond the limit counts as well, and the wait can be ended.
+		db = &pauseDB{until: time.Now().Add(cex.TestnetBan + time.Second)}
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 		defer cancel()
 		out.Reset()
-		err := pausedService(t, v, db).awaitVenue(ctx)
-		if err != context.DeadlineExceeded || db.writes != 0 || strings.Count(out.String(), "level=ERROR") != 1 || !strings.Contains(out.String(), "人工核对") {
-			t.Fatal(err, db.writes, out)
+		if err := pausedService(t, newFixture(), db).awaitVenue(ctx); err != context.DeadlineExceeded || strings.Count(out.String(), "level=ERROR") != 1 {
+			t.Fatal(err, out)
 		}
 		v = newFixture()
 		v.PauseUntil(time.Now().Add(time.Minute))
@@ -262,19 +270,22 @@ func TestTestnetPauseReady(t *testing.T) {
 				<-ctx.Done()
 				return ctx.Err()
 			}
+			// A feed that never closes has to fail here and not to hang.
+			bound, cancel := context.WithTimeout(t.Context(), time.Hour)
+			defer cancel()
 			runs := 0
 			var told []time.Duration
-			err := reconnectTestnet(t.Context(), func() error {
+			err := reconnectTestnet(bound, func() error {
 				if runs++; runs == 2 && !db.closedAt.Equal(opened.Add(end-2*time.Minute)) {
 					t.Error("kept quoting without the account", db.closedAt.Sub(opened))
 				}
 				r := persistentService{localSites: testSites(t, &seedTrace{t: t}), db: localCluster{trading: db, control: db, ops: db}, mode: "testnet", sandbox: v}
 				r.trading = postgres.New(db)
 				r.pin = func(context.Context, int64) error { return nil }
-				if err := r.awaitVenue(t.Context()); err != nil {
+				if err := r.awaitVenue(bound); err != nil {
 					return err
 				}
-				return r.runFeed(t.Context(), func(ctx context.Context) error {
+				return r.runFeed(bound, func(ctx context.Context) error {
 					if told = append(told, time.Since(opened)); len(told) == len(ready) {
 						return errConfig
 					}

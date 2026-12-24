@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -428,13 +429,19 @@ func TestTestnetDepthAllowance(t *testing.T) {
 // answers first. Smaller numbers alone, for a minute, are a reset testnet.
 func TestTestnetDepthReset(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		image, push := testnetImage(30), ""
+		image, push, fresh := testnetImage(30), "", 0
 		x := newExchange(t, func(conn *websocket.Conn) {
 			if push != "" {
 				send(conn, push)
 			}
 			quietUntilClosed(conn)
-		}, func(int) *http.Response { return reply(200, image) })
+		}, func(int) *http.Response {
+			if image == "" {
+				fresh++
+				return reply(200, testnetImage(fresh))
+			}
+			return reply(200, image)
+		})
 		stop := errors.New("published")
 		var got venue.Book
 		publish := func(b venue.Book) error { got = b; return stop }
@@ -457,7 +464,17 @@ func TestTestnetDepthReset(t *testing.T) {
 		}
 		time.Sleep(testnetReset)
 
-		image = testnetImage(3)
+		// Another server stands still at a smaller number, for as long as it likes.
+		image = testnetImage(25)
+		for range 10 {
+			if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable {
+				t.Fatal("took a server that stands still for a reset", err, got)
+			}
+			time.Sleep(testnetReset / 4)
+		}
+		time.Sleep(testnetReset)
+
+		image, fresh = "", 2
 		var out bytes.Buffer
 		before := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
@@ -469,20 +486,21 @@ func TestTestnetDepthReset(t *testing.T) {
 				time.Sleep(testnetReset / 4) // the longest pause of the worker
 			}
 		}
-		if took := x.ended.Sub(opened); err != stop || got.Version != 3 || took < testnetReset || took > testnetReset+20*time.Second {
+		if took := x.ended.Sub(opened); err != stop || got.Version != uint64(fresh) || fresh > 29 || took < testnetReset || took > testnetReset+20*time.Second {
 			t.Fatal("reset not recognised in time", err, got.Version, took)
 		}
 		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "published=30 received=3") {
 			t.Fatal(out.String())
 		}
 		// From here the new numbers count, and doubt starts over.
-		for _, image = range []string{testnetImage(2), strings.Replace(testnetImage(3), "1.5", "1.6", 1)} {
+		last := fresh
+		for _, image = range []string{testnetImage(last - 1), strings.Replace(testnetImage(last), "1.5", "1.6", 1)} {
 			if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable {
 				t.Fatal("old doubt counted against the new numbers", image, err)
 			}
 		}
-		image = testnetImage(4)
-		if err := x.follow(t.Context(), publish); err != stop || got.Version != 4 {
+		image = testnetImage(last + 1)
+		if err := x.follow(t.Context(), publish); err != stop || got.Version != uint64(last+1) {
 			t.Fatal(err, got)
 		}
 	})
@@ -493,9 +511,11 @@ func TestTestnetPastLimits(t *testing.T) {
 		after  time.Duration // the sighting before
 		number uint64
 	}
-	every := func(gap time.Duration, times int, number uint64) (out []seen) {
-		for range times {
-			out = append(out, seen{gap, number})
+	// Numbers that keep growing from 5, which is what a reset looks like.
+	grow := func(gap time.Duration, times int) []seen {
+		out := []seen{{0, 5}}
+		for i := range times {
+			out = append(out, seen{gap, uint64(6 + i)})
 		}
 		return out
 	}
@@ -509,16 +529,22 @@ func TestTestnetPastLimits(t *testing.T) {
 		"newer":                   {[]seen{{0, 31}}, true},
 		"same":                    {[]seen{{0, 30}}, true},
 		"smaller":                 {[]seen{{0, 29}}, false},
-		"a minute":                {append([]seen{{0, 5}}, every(20*time.Second, 3, 5)...), true},
-		"less than a minute":      {append([]seen{{0, 5}}, every(20*time.Second-time.Millisecond, 3, 5)...), false},
-		"longest gap":             {append([]seen{{0, 5}}, every(testnetLapse, 2, 5)...), true},
-		"gap too long":            {append([]seen{{0, 5}}, every(testnetLapse+time.Millisecond, 2, 5)...), false},
-		"after one long gap":      {append([]seen{{0, 5}, {time.Hour, 5}}, every(20*time.Second, 2, 5)...), false},
-		"rising":                  {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {20 * time.Second, 7}}, true},
-		"falling at the end":      {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {20 * time.Second, 6}}, false},
-		"only behind the smaller": {[]seen{{0, 5}, {20 * time.Second, 4}, {20 * time.Second, 5}, {20 * time.Second, 5}}, false},
-		"caught up in between":    {[]seen{{0, 5}, {20 * time.Second, 5}, {time.Second, 30}, {20 * time.Second, 5}, {20 * time.Second, 5}}, false},
-		"clock set back":          {[]seen{{0, 5}, {30 * time.Second, 5}, {-10 * time.Second, 5}, {30 * time.Second, 5}, {15 * time.Second, 5}}, false},
+		"a minute":                {grow(20*time.Second, 3), true},
+		"less than a minute":      {grow(20*time.Second-time.Millisecond, 3), false},
+		"longest gap":             {grow(testnetLapse, 3), true},
+		"gap too long":            {grow(testnetLapse+time.Millisecond, 5), false},
+		"after one long gap":      {[]seen{{0, 2}, {20 * time.Second, 3}, {20 * time.Second, 4}, {time.Hour, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}}, false},
+		"grown before the gap":    {[]seen{{0, 2}, {time.Second, 3}, {time.Second, 4}, {time.Second, 5}, {time.Hour, 6}, {30 * time.Second, 6}, {30 * time.Second, 6}}, false},
+		"grown early, then quiet": {[]seen{{0, 5}, {time.Second, 6}, {time.Second, 7}, {time.Second, 8}, {30 * time.Second, 8}, {30 * time.Second, 8}}, true},
+		"standing still":          {slices.Repeat([]seen{{20 * time.Second, 5}}, 200), false},
+		"two that stand still":    {slices.Repeat([]seen{{10 * time.Second, 5}, {10 * time.Second, 7}}, 200), false},
+		"one push of another":     {append([]seen{{0, 5}, {time.Second, 7}}, slices.Repeat([]seen{{10 * time.Second, 5}}, 200)...), false},
+		"one push, then growing":  {append([]seen{{0, 20}}, grow(10*time.Second, 10)...), true},
+		"grown too little":        {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {20 * time.Second, 7}, {20 * time.Second, 7}}, false},
+		"falling at the end":      {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {time.Second, 8}, {20 * time.Second, 7}}, false},
+		"only behind the smaller": {[]seen{{0, 7}, {15 * time.Second, 4}, {15 * time.Second, 5}, {15 * time.Second, 6}, {15 * time.Second, 6}, {time.Second, 6}}, false},
+		"caught up in between":    {[]seen{{0, 5}, {20 * time.Second, 6}, {time.Second, 30}, {20 * time.Second, 7}, {20 * time.Second, 8}}, false},
+		"clock set back":          {[]seen{{0, 5}, {30 * time.Second, 6}, {-10 * time.Second, 7}, {30 * time.Second, 8}, {15 * time.Second, 9}}, false},
 	} {
 		p := testnetPast{last: image(30, "100")}
 		at, got := now, false
@@ -560,10 +586,19 @@ func TestTestnetPausedUntil(t *testing.T) {
 	if !next.c.OrdersEnabled() {
 		t.Fatal("pause did not end")
 	}
-	b.at = b.at.Add(time.Minute)
-	b.retry = nil
-	if _, _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || b.c.PausedUntil().Sub(b.at) < 1000*time.Hour {
-		t.Fatal("made up a time", err, b.c.PausedUntil())
+	// The longest documented ban counts. Without a usable time it is ten minutes.
+	for _, c := range []struct {
+		retry []string
+		want  time.Duration
+	}{
+		{[]string{"259200"}, 72 * time.Hour}, {[]string{"259201"}, 10 * time.Minute}, {nil, 10 * time.Minute}, {[]string{"0"}, 10 * time.Minute},
+		{[]string{"-5"}, 10 * time.Minute}, {[]string{"soon"}, 10 * time.Minute}, {[]string{"30", "30"}, 10 * time.Minute}, {[]string{"99999999999"}, 10 * time.Minute},
+	} {
+		b := testnetFixture(t)
+		b.status, b.retry = 418, c.retry
+		if _, _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || !b.c.PausedUntil().Equal(b.at.Add(c.want)) {
+			t.Fatal(c.retry, err, b.c.PausedUntil().Sub(b.at))
+		}
 	}
 }
 
