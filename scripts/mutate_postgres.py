@@ -780,9 +780,43 @@ def wallet_tables(probe):
     probe(store, "inbox.go", "conflict = true // The number belongs", "return err // The number belongs", "TestWalletInboxKeys")
 
 
+def wallet_signin(probe):
+    """OC04: counters, sessions, links and letters of the wallet."""
+    sql, store = "internal/gen/db", "internal/adapters/postgres"
+    probe(sql, "wallet_auth.sql.go", "WHERE NOT EXISTS (SELECT FROM wallet_login_guards g WHERE g.entity_id = $1 AND g.kind = $2 AND g.subject_hmac = ANY($5::bytea[]))", "WHERE $5::bytea[] IS NOT NULL", "TestWalletSignInKeys")
+    probe(sql, "wallet_auth.sql.go", "g.failures >= $1::integer", "g.failures > $1::integer", "TestWalletLocks")
+    probe(sql, "wallet_auth.sql.go", "statement_timestamp() THEN g.locked_until", "statement_timestamp() THEN clock_timestamp() + $2::bigint * interval '1 microsecond'", "TestWalletLocks")
+    probe(sql, "wallet_auth.sql.go", " AND failures <= $1::integer + 1", "", "TestWalletLocks")
+    probe(sql, "wallet_auth.sql.go", "CASE kind WHEN 'PAIR' THEN 0 ELSE greatest(failures - 1, 0) END", "failures", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", "AND (failures = 0 OR window_from <= statement_timestamp() - $4::bigint * interval '1 microsecond')", "AND $4::bigint > 0", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", "pg_advisory_xact_lock(hashtextextended(encode(d, 'hex'), 0))", "length(encode(d, 'hex'))", "TestWalletSignInKeys")
+    probe(sql, "wallet_auth.sql.go", "AND e.ip_hmac = ANY($1::bytea[])", "AND $1::bytea[] IS NOT NULL", "TestWalletLocks")
+    probe(sql, "wallet_auth.sql.go", "e.succeeded AND ", "", "TestWalletLocks")
+    probe(sql, "wallet_auth.sql.go", " AND s.revoked_at IS NULL", "", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", " AND s.expires_at > clock_timestamp()", "", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", "AND s.seen_at > clock_timestamp() - $4::bigint * interval '1 microsecond'", "AND $4::bigint > 0", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", " AND u.identity_revision = s.identity_revision", "", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", " AND revoked_at IS NULL RETURNING uid", " RETURNING uid", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", " AND expires_at > clock_timestamp()", "", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", "SET voided_at = clock_timestamp()", "SET voided_at = voided_at", "TestWalletSignIn")
+    probe(sql, "wallet_auth.sql.go", "AND uid = $2 FOR NO KEY UPDATE", "AND uid = $2", "TestWalletSignInRace")
+    probe(sql, "wallet_auth.sql.go", " AND attempts >= max_attempts\n`", "\n`", "TestWalletLetters")
+    probe(sql, "wallet_auth.sql.go", " AND d.lease_until <= clock_timestamp()", "", "TestWalletLetters")
+    probe(sql, "wallet_auth.sql.go", " AND d.due_at <= clock_timestamp()", "", "TestWalletLetters")
+    probe(sql, "wallet_auth.sql.go", "AND lease_owner = $6 AND attempts = $7", "AND $6::text <> '' AND $7::integer > 0", "TestWalletLetters")
+    probe(sql, "wallet_auth.sql.go", "AND attempts >= max_attempts THEN 'FAILED'", "AND false THEN 'FAILED'", "TestWalletLetters")
+    probe(store, "wallet_auth.go", "user.LoginRevision != c.Login || user.IdentityRevision != c.Identity", "false", "TestWalletSignInRace")
+    probe(store, "wallet_auth.go", "!locked.IsZero() && !row.Familiar", "!locked.IsZero()", "TestWalletLocks")
+    probe(store, "wallet_auth.go", "		d.all = append(d.all, sum)\n		if version == v.current {\n", "		if version == v.current {\n			d.all = append(d.all, sum)\n", "TestWalletSignInKeys")
+    probe(store, "wallet_auth.go", '		if taken != "" {', "		if false {", "TestWalletSignIn")
+    probe(store, "wallet_auth.go", "IdentityRevision: live.Revision, ExpiresAt: stamp(live.ExpiresAt)}", "IdentityRevision: live.Revision, LifeUs: micros(s.rules.Full)}", "TestWalletSignIn")
+    probe(store, "wallet_auth.go", "life = s.rules.Rescue", "life = s.rules.Full", "TestWalletSignIn")
+
+
 def register(probe):
     wallet_ledger(probe)
     wallet_tables(probe)
+    wallet_signin(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")

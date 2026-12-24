@@ -161,6 +161,10 @@ func TestWalletSignIn(t *testing.T) {
 	answered(t, err, "UNAUTHENTICATED")
 	_, _, err = c.Renew(ctx, from(1), ticket)
 	answered(t, err, "UNAUTHENTICATED")
+	d.past(t, "UPDATE wallet_sessions SET created_at=created_at-interval '12 hours',expires_at=expires_at-interval '12 hours'")
+	_, err = c.Read(ctx, next)
+	answered(t, err, "UNAUTHENTICATED")
+	d.past(t, "UPDATE wallet_sessions SET created_at=created_at+interval '12 hours',expires_at=expires_at+interval '12 hours'")
 	d.past(t, "UPDATE wallet_sessions SET seen_at=seen_at-interval '29 minutes'")
 	_, err = c.Read(ctx, next)
 	answered(t, err, "")
@@ -266,7 +270,11 @@ func TestWalletLocks(t *testing.T) {
 	try(1, email, customerPassword, "")
 	expect(t, d.b, "(SELECT count(*)=2 AND bool_and(reason_code='PAIR') FROM wallet_security_events WHERE kind='LOCK')")
 	expect(t, d.b, "(SELECT count(*)=2 AND bool_and(locked_until BETWEEN now()+interval '14 minutes' AND now()+interval '16 minutes') FROM wallet_login_guards WHERE locked_until IS NOT NULL)")
-	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '15 minutes',locked_until=locked_until-interval '15 minutes'")
+	// Whoever keeps trying does not make the lock longer.
+	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '10 minutes',locked_until=locked_until-interval '10 minutes'")
+	try(2, email, customerPassword, "ACCOUNT_LOCKED")
+	expect(t, d.b, "(SELECT max(locked_until)<now()+interval '6 minutes' FROM wallet_login_guards)")
+	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '5 minutes',locked_until=locked_until-interval '5 minutes'")
 	try(2, email, customerPassword, "")
 
 	// One source against many addresses, then many sources against one address.
@@ -276,6 +284,8 @@ func TestWalletLocks(t *testing.T) {
 	try(4, email, "wrong horse battery", "INVALID_CREDENTIALS")
 	d.past(t, "UPDATE wallet_login_guards SET failures=50 WHERE kind='EMAIL' AND subject_hmac=(SELECT email_hmac FROM wallet_security_events ORDER BY event_id DESC LIMIT 1)")
 	try(5, email, customerPassword, "ACCOUNT_LOCKED")
+	// Only a source that has succeeded before is known to the account.
+	try(4, email, customerPassword, "ACCOUNT_LOCKED")
 	try(1, email, customerPassword, "")
 	try(5, email, customerPassword, "ACCOUNT_LOCKED")
 	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_security_events WHERE kind='LOCK' AND reason_code='EMAIL')")
@@ -336,7 +346,7 @@ func TestWalletSignInKeys(t *testing.T) {
 		answered(t, err, "")
 		_, err = process.enter(t, 101, "kept@example.test", "wrong horse battery")
 		answered(t, err, "INVALID_CREDENTIALS")
-		expect(t, d.a, fmt.Sprintf("(SELECT max(failures)=%d FROM wallet_login_guards WHERE kind='PAIR')", i+1))
+		expect(t, d.a, fmt.Sprintf("(SELECT max(failures)=%d AND count(*)=2 FROM wallet_login_guards WHERE kind='PAIR')", i+1))
 	}
 	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='SIGNUP'")
 	answered(t, next.register(t, 100, "Kept@example.test"), "")

@@ -244,7 +244,7 @@ func TestLetters(t *testing.T) {
 	if !ok || head != "zh-CN mail.verifyEmail.body Sample 30 \n" || tail != ". help@example.test" || !slices.Equal(tokenDigest(token), link.Digest) || len(token) != 43 {
 		t.Fatal("wrong letter")
 	}
-	if l.Template != "mail.verifyEmail" || !strings.HasPrefix(l.Subject, "zh-CN mail.verifyEmail.subject Sample") || sample().link(mailbox, "zh-CN", VerifyEmail, time.Minute).Letter.Body == l.Body {
+	if l.To != mailbox || l.Template != "mail.verifyEmail" || !strings.HasPrefix(l.Subject, "zh-CN mail.verifyEmail.subject Sample") || sample().link(mailbox, "zh-CN", VerifyEmail, time.Minute).Letter.Body == l.Body {
 		t.Fatal("wrong subject or a repeated token")
 	}
 	if text := fmt.Sprintf("%v %+v %#v", link, l, Registration{Email: mailbox}); strings.Contains(text, "example") || strings.Contains(text, token) {

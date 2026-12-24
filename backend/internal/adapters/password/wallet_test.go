@@ -54,9 +54,10 @@ func TestHasherLimits(t *testing.T) {
 		t.Fatal("did not wait", err)
 	}
 	h.places <- struct{}{}
-	h.patience = time.Hour
-	if _, err := h.Verify(t.Context(), ports.NewSecret("p"), walletauth.Credential{}); err != walletauth.ErrUnavailable {
-		t.Fatal("a place too many", err)
+	h.patience = 5 * time.Second
+	started = time.Now()
+	if _, err := h.Verify(t.Context(), ports.NewSecret("p"), walletauth.Credential{}); err != walletauth.ErrUnavailable || time.Since(started) > 2*time.Second {
+		t.Fatal("a place too many", err, time.Since(started))
 	}
 	<-h.places
 	ctx, cancel := context.WithCancel(t.Context())

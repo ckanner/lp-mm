@@ -429,7 +429,7 @@ CASES = (
      "TestWalletAuthTables/email_with_the_digest_of_another_address", "want LP013 the new address is not confirmed"),
     ("00038_wallet_auth", "AND u.email_hmac = NEW.old_email_hmac ", "",
      "TestWalletAuthTables/address_change_from_another_address", "want LP014 the old address"),
-    ("00038_wallet_auth", "        OR NEW.fund_revision <> OLD.fund_revision) AND", "        ) AND",
+    ("00038_wallet_auth", "        OR NEW.fund_revision <> OLD.fund_revision OR NEW.status", "        OR NEW.status",
      "TestWalletAuthTables/new_fund_password_keeps_sessions", "want LP013 must end older sessions"),
     ("00038_wallet_auth", "(old_confirmed_at IS NOT NULL OR NOT old_required)", "true",
      "TestWalletAuthTables/address_change_without_the_old_owner", "want 23514 wallet_email_change_confirmed"),
