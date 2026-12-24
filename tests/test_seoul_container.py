@@ -96,15 +96,15 @@ class TestStandard(unittest.TestCase):
     def test_quarter_stays_free(self):
         # 84 of 112 MiB is exactly three quarters. One byte more is too much.
         check.judge("api", self.used(), 112)
-        for label, changes in {
-            "超过限额的 75%": {"fixed": 84 * check.MIB + 1},
-            "没有采样": {"fixed": 0},
-            "内存不足": {"oom": 1},
-            "内存不足　": {"oom_kill": 1},
-            "与作业不符": {"limit": 128 * check.MIB},
-            "与作业不符　": {"swap": 1},
-        }.items():
-            with self.subTest(changes=changes), self.assertRaisesRegex(check.LocalError, label.strip("　")):
+        for label, changes in (
+            ("超过限额的 75%", {"fixed": 84 * check.MIB + 1}),
+            ("没有采样", {"fixed": 0}),
+            ("内存不足", {"oom": 1}),
+            ("内存不足", {"oom_kill": 1}),
+            ("与作业不符", {"limit": 128 * check.MIB}),
+            ("与作业不符", {"swap": 1}),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(check.LocalError, label):
                 check.judge("api", self.used(**changes), 112)
 
     def test_private_output_stays_out(self):
