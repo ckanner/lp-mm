@@ -71,6 +71,26 @@ func TestPositionCrossAndWeightedCost(t *testing.T) {
 		t.Fatal("lost remainder", x)
 	}
 }
+func TestConversionInvalid(t *testing.T) {
+	good := risk.Conversion{Key: key, Order: "o1", Quantity: n("-199.6"), Value: n("200"), Price: n("1.002"), At: at}
+	if !good.Valid() {
+		t.Fatal(good)
+	}
+	for name, spoil := range map[string]func(*risk.Conversion){
+		"instrument": func(c *risk.Conversion) { c.Instrument = "USD" },
+		"direction":  func(c *risk.Conversion) { c.Value = c.Value.Neg() },
+		"no value":   func(c *risk.Conversion) { c.Value = n("0") },
+		"no price":   func(c *risk.Conversion) { c.Price = n("0") },
+		"size":       func(c *risk.Conversion) { c.Value, _ = c.Value.Mul(n("99999999999999999999999999999999999999")) },
+		"time":       func(c *risk.Conversion) { c.At = time.Time{} },
+		"window":     func(c *risk.Conversion) { c.Window = risk.Window{Revision: 1} },
+	} {
+		c := good
+		if spoil(&c); c.Valid() {
+			t.Error("accepted with a wrong", name, c)
+		}
+	}
+}
 func TestPositionInvalid(t *testing.T) {
 	f := risk.Fill{Key: key, ID: 42, Quantity: n("-1"), Price: n("1"), Fee: n("0.1"), At: at}
 	if f.Valid() {

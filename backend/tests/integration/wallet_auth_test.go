@@ -75,10 +75,10 @@ func (d *walletTables) facts(t *testing.T) string {
 	t.Helper()
 	fields := make([]string, len(d.names))
 	for i, name := range d.names {
-		fields[i] = "'" + name + "',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM " + name + " r)"
+		fields[i] = "jsonb_build_object('" + name + "',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM " + name + " r))"
 	}
 	var out string
-	requireOK(t, d.b.QueryRow(t.Context(), "SELECT jsonb_build_object("+strings.Join(fields, ",")+")::text").Scan(&out))
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT ("+strings.Join(fields, "||")+")::text").Scan(&out))
 	return out
 }
 
