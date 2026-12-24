@@ -16,7 +16,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 )
+
+// Every book in this package is fixed. A release has no such origin.
+func init() { market.SyntheticOrigin = "fixture" }
 
 // Never fall back to the user's PostgreSQL configuration. Only an explicit
 // disposable test endpoint is allowed. This package must not use t.Parallel.

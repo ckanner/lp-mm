@@ -11,7 +11,7 @@
 装好[依赖](deploy/README.md#首次准备)后，在仓库根目录执行。在第一个终端运行第一条命令并保持运行，其余命令在第二个终端按需执行。
 
 ```sh
-mise run dev           # 启动常驻服务，首次自动建库、迁移、初始化测试商户
+mise run dev           # 启动常驻服务，首次自动建库、迁移、初始化测试商户。行情取自公开盘口，需能出网
 mise run dev:cert trust  # macOS 首次使用，明确同意后信任本机站点证书
 mise run dev:browser     # 用系统默认浏览器打开两站
 mise run dev:accounts    # 只列登录名和角色

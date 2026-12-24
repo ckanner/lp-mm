@@ -153,7 +153,7 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="lpmm-revoke-", dir="/tmp") as tmp:
         root = svc.home(Path(tmp).resolve() / "host", True)
-        svc.backend(root)
+        svc.backend(root, fixture=True)
         with svc.database(root, create=True):
             svc.maintenance(root, "migrate")
             svc.maintenance(root, "seed")

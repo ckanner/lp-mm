@@ -132,7 +132,7 @@ async function check(page, role, identity, whileActive) {
     verify(ladder.status() === 200 && ladder.request().method() === "GET"
       && await ladder.request().headerValue("x-account-id") === "client");
     const book = await ladder.json();
-    verify(book.pair === "BTC/USDT" && book.source === "alpha" && /^[a-f0-9]{64}$/.test(book.serial));
+    verify(book.pair === "BTC/USDT" && book.source === "lpmm-fixture" && /^[a-f0-9]{64}$/.test(book.serial));
     // The first marginal prices are the venue book. The adjusted customer
     // price is verified separately when the actual customer requests it.
     verify(book.buy[0].quantity === "0.05" && book.buy[0].price === "70000"

@@ -67,14 +67,14 @@ func TestLiveMarketConfig(t *testing.T) {
 	if run() == nil {
 		t.Fatal("accepted a testnet reset on stale database")
 	}
-	r.Market, r.TestnetFile = "", ""
+	r.Market, r.TestnetFile = synthetic, ""
 	if run() == nil {
 		t.Fatal("simulated feed on testnet")
 	}
 	ephemeralCert(t, r.Root)
-	r.Action = "platform"
+	r.Action, r.Market = "platform", ""
 	checkLocal(t, run())
-	r.Action = "serve"
+	r.Action, r.Market = "serve", "multi"
 	if run() == nil {
 		t.Fatal("combined worker on testnet")
 	}

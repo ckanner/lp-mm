@@ -11,9 +11,14 @@ User=lpmm
 Group=lpmm
 WorkingDirectory=/srv/lpmm
 ExecStart=/usr/bin/postgres -D /srv/lpmm/data
-ExecStartPost=/bin/bash -c 'for n in {1..50}; do /usr/bin/pg_isready -h /srv/lpmm -p 59871 -U lpmm_test -d postgres >/dev/null && exit 0; sleep 1; done; exit 1'
+ExecStartPost=/bin/bash -c 'until /usr/bin/pg_isready -h /srv/lpmm -p 59871 -U lpmm_test -d postgres >/dev/null; do kill -0 "$MAINPID" || exit 1; sleep 1; done'
+TimeoutStartSec=900
 Restart=on-failure
 RestartSec=10
+# Only the main process may get SIGINT. The checkpointer takes it as the order to
+# write the shutdown checkpoint, while other sessions still commit. A later start
+# does not replay those commits, although the clients were told that they succeeded.
+KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=120
 UMask=0077

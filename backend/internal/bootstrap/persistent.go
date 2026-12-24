@@ -23,6 +23,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	walletpb "github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 )
 
@@ -105,6 +106,7 @@ type persistentService struct {
 	notices riskListener
 	wake    <-chan struct{}
 	mode    string
+	pegs    *pegBoard
 	sandbox testnetVenue
 	*localSites
 	db      localCluster
@@ -249,12 +251,18 @@ func (r persistentService) leasedDesk(ctx context.Context) postgres.Desk {
 	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.marketInputs(ctx)), LeasedFeed: &source}
 }
 
-const persistentMarket = `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us
- FROM (` + postgres.LeasedMarketHeads + `) h JOIN hedge_inventory i ON i.venue=h.venue
+// Without a current USDT/USD range the depth stays visible and the settlement
+// asset has no observation, which refuses every new quote and every old one.
+func persistentMarket() string {
+	return `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us,
+ coalesce(h.peg_bid::text,''),coalesce(h.peg_ask::text,''),coalesce(h.peg_at,0),coalesce(h.peg_until,0),
+ coalesce(h.peg_version,0),coalesce(h.peg_sources,'')
+ FROM (` + postgres.LeasedMarketHeads() + `) h JOIN hedge_inventory i ON i.venue=h.venue
  WHERE h.venue=$1 AND h.pair=$2 AND i.asset=$3
  AND i.entity_id=$4 AND i.venue_account='demo' AND i.ledger_key='inventory'
  AND NOT i.refresh_required
  AND ` + postgres.TestnetTradeAllowed
+}
 
 func (r persistentService) marketInputs(ctx context.Context) func(string) desk.Inputs {
 	return func(entity string) desk.Inputs {
@@ -262,9 +270,12 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 			return desk.Inputs{}
 		}
 		var generation, observed, expires int64
-		var inventory string
+		var inventory, bid, ask string
+		var peg market.Peg
+		var pegAt, pegUntil int64
 		err := pgx.BeginTxFunc(ctx, r.db.ops, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, persistentMarket, feed().Venue, symbol, "USDT", entity).Scan(&generation, &inventory, &observed, &expires)
+			return tx.QueryRow(ctx, persistentMarket(), feed().Venue, symbol, "USDT", entity).Scan(&generation, &inventory, &observed, &expires,
+				&bid, &ask, &pegAt, &pegUntil, &peg.Version, &peg.Sources)
 		})
 		if err != nil {
 			return desk.Inputs{}
@@ -274,9 +285,15 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 			return desk.Inputs{}
 		}
 		x := r.localScenario.snapshot(generation)
+		peg.Bid, peg.Ask, peg.At, peg.Until = fixed(bid), fixed(ask), time.UnixMicro(pegAt).UTC(), time.UnixMicro(pegUntil).UTC()
 		m := x.Observations["USDT"]
-		m.Inventory, m.At, m.Until = qty, time.UnixMicro(observed).UTC(), time.UnixMicro(expires).UTC()
-		x.Observations["USDT"] = m
+		delete(x.Observations, "USDT")
+		if peg.Valid() {
+			// Both the inventory and the range have to be current.
+			m.Inventory, m.At, m.Until = qty, time.UnixMicro(max(observed, pegAt)).UTC(), time.UnixMicro(min(expires, pegUntil)).UTC()
+			m.Price, m.High, m.Origin, m.Version = peg.Bid, peg.Ask, peg.Sources, peg.Version
+			x.Observations["USDT"] = m
+		}
 		return x
 	}
 }

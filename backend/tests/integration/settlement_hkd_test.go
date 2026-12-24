@@ -56,7 +56,7 @@ func hkdQuote(t *testing.T, d *database, side string) (orders.Scope, orders.Poli
 		publishOrderBook(t, d, fx, gen, 1, "7.79", [2]string{"7.8", "200000"})
 	} else {
 		// Two cent-priced bids give a volume-weighted 70160.1602 for 0.10 BTC.
-		book := market.Snapshot{Source: spot, Session: s.Live[spot], Version: 2, At: orderClock(t, d),
+		book := market.Snapshot{Origin: market.SyntheticOrigin, Source: spot, Session: s.Live[spot], Version: 2, At: orderClock(t, d),
 			Bids: []market.Level{{Price: units(t, "70160.17"), Quantity: units(t, "0.002")}, {Price: units(t, "70160.16"), Quantity: units(t, "1")}},
 			Asks: []market.Level{{Price: units(t, "70170"), Quantity: units(t, "1")}}}
 		requireOK(t, postgres.New(d.a).PublishBook(ctx, book))

@@ -26,6 +26,15 @@ PROJECT = Path(__file__).resolve().parents[1]
 BACKEND = PROJECT / "backend"
 WEB = PROJECT / "web"
 MODULE = "github.com/ckanner/lp-mm/backend/internal/bootstrap"
+MARKET = "github.com/ckanner/lp-mm/backend/internal/domain/market"
+# The only fixed prices a test installation may serve. They are linked into the
+# harness binary and never committed as program code. deploy/release.py refuses
+# a release that contains the quoted key or the origin.
+FIXTURE_ORIGIN = "lpmm-fixture"
+FIXTURE_KEY = b'"SyntheticBids"'
+FIXTURE_BOOK = ('{"SyntheticBids":["69990:1"],"SyntheticAsks":["70000:0.05","70039.96:0.05","70079.96:1"],'
+                '"SyntheticPeg":"0.9999:1.0001"}')
+FIXTURE_FLAGS = f"-X {MODULE}.syntheticBook={FIXTURE_BOOK} -X {MARKET}.SyntheticOrigin={FIXTURE_ORIGIN}"
 STOP = False
 
 
@@ -101,7 +110,7 @@ def build(root, body, *, materials=None, hedge=None):
     env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
     env.update(GOTOOLCHAIN="go1.27.5", GOENV="off", GOWORK="off", GOPROXY="off",
                GOVCS="*:off", GOTELEMETRY="off")
-    flags = f"-X {MODULE}.localRoot={root} -X {MODULE}.localDigest={hashlib.sha256(body).hexdigest()}"
+    flags = f"-X {MODULE}.localRoot={root} -X {MODULE}.localDigest={hashlib.sha256(body).hexdigest()} {FIXTURE_FLAGS}"
     if hedge is not None:
         require(type(hedge) is str and hedge in HEDGE_MODES and materials is None, "自动模拟模式与材料通道不能混用")
         flags += f" -X {MODULE}.localHedge={hedge}"

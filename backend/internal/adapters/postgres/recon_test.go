@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
@@ -41,8 +42,62 @@ func TestReconciliationRebuild(t *testing.T) {
 	if !reconTradeSample(t).exact() {
 		t.Fatal("failed cash reconstruction")
 	}
+	observed := reconTradeSample(t)
+	observed.Snapshot.AnchorPrice, observed.Snapshot.AnchorHigh = "0.996", "1.004"
+	if !observed.exact() {
+		t.Fatal("refused a trade within the band")
+	}
+	// The band in force today refuses 0.992 and 1.008. The quote was made under a
+	// wider one and says so, and its order must still reconcile.
+	for _, band := range [][4]string{{"0.99", "1.01", "0.992", "1.008"}, {"0.999", "1.001", "0.999", "1.001"}} {
+		x := reconTradeSample(t)
+		x.Snapshot.AnchorLower, x.Snapshot.AnchorUpper, x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = band[0], band[1], band[2], band[3]
+		if !x.exact() {
+			t.Fatal("judged an old order by a later band", band)
+		}
+		if x.Snapshot.AnchorPrice = "0.98"; x.exact() {
+			t.Fatal("ignored the recorded band", band)
+		}
+	}
+	// Older evidence names no band. The product's own comes first, then the
+	// default of that time, up to and including its ends.
+	for _, tc := range []struct {
+		lower, upper, low, high string
+		want                    bool
+	}{{"", "", "0.995", "1.005", true}, {"", "", "0.9949", "1", false}, {"", "", "1", "1.0051", false}, {"0.99", "1.01", "0.99", "1.01", true}} {
+		x := reconTradeSample(t)
+		x.Product.Settlement.Lower, x.Product.Settlement.Upper = tc.lower, tc.upper
+		x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = tc.low, tc.high
+		if x.exact() != tc.want {
+			t.Fatal("wrong band for old evidence", tc)
+		}
+	}
+	// A product with its own band is checked against it, whatever the quote says.
+	for _, ends := range [][2]string{{"0.992", "1"}, {"1", "1.008"}} {
+		x := reconTradeSample(t)
+		x.Product.Settlement.Lower, x.Product.Settlement.Upper = "0.995", "1.005"
+		x.Snapshot.AnchorLower, x.Snapshot.AnchorUpper = "0.99", "1.01"
+		x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = ends[0], ends[1]
+		if x.exact() {
+			t.Fatal("trusted a band wider than the product's", ends)
+		}
+	}
+	// What the quote stores about the range is what the rebuild reads back.
+	m := orderFixture(t)
+	g := orderGate{stable: m.scope.Observations["USDT"]}
+	g.Plan.PegLower, g.Plan.PegUpper = decimalValue(t, "0.997"), decimalValue(t, "1.002")
+	g.stable.High, g.stable.Origin, g.stable.Version = decimalValue(t, "1.004"), "bitstamp,kraken", 9
+	var saved quoteEvidence
+	if json.Unmarshal(g.evidence([]pricing.Level{m.level}, ""), &saved) != nil || saved.AnchorPrice != "1" || saved.AnchorHigh != "1.004" || saved.AnchorOrigin != "bitstamp,kraken" || saved.AnchorVersion != 9 ||
+		saved.AnchorLower != "0.997" || saved.AnchorUpper != "1.002" {
+		t.Fatal("lost the observed range", saved)
+	}
 	for _, edit := range []func(*reconTrade){
 		func(x *reconTrade) { x.Receipt.OrderID = "O2" },
+		func(x *reconTrade) { x.Snapshot.AnchorPrice = "0.994" },
+		func(x *reconTrade) { x.Snapshot.AnchorHigh = "1.006" },
+		func(x *reconTrade) { x.Snapshot.AnchorPrice, x.Snapshot.AnchorLower = "0.996", "0.997" },
+		func(x *reconTrade) { x.Snapshot.AnchorUpper = "unknown" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "0.2" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "2" },
 		func(x *reconTrade) { x.Receipt.Amount = "51" },

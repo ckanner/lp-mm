@@ -157,13 +157,15 @@ def database(root, dedicated=False, create=False, *, share=False):
                 run([*ctl, "-m", "fast", "stop"], root, "本机 PG 未正常停止，数据已保留")
 
 
-def backend(root):
+def backend(root, *, fixture=False):
+    # A harness asks for its fixed book by name. Every other build has no price.
+    flags = ["-ldflags", local.FIXTURE_FLAGS] if fixture else []
     binary = root / "lpmm"
     env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
     env.update(GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOVCS="*:off", GOTELEMETRY="off")
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         dest = Path(tmp) / "lpmm"
-        subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", dest, "./cmd/lpmm"],
+        subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", *flags, "-o", dest, "./cmd/lpmm"],
                        cwd=BACKEND, env=env, check=True)
         dest.replace(binary)
     return binary
@@ -179,6 +181,13 @@ def build_web(site=None):
 
 def go_command(root, action):
     return [root / "lpmm", "--runtime", root, "--action", action]
+
+
+def worker_command(root):
+    """Name the fixed book of a harness binary. Any other worker needs a source of its own."""
+    binary = root / "lpmm"
+    fixed = binary.is_file() and local.FIXTURE_KEY in binary.read_bytes()
+    return go_command(root, "worker") + (["--market", "synthetic"] if fixed else [])
 
 
 PUBLIC_MARKETS = ("binance", "bitstamp", "kraken", "multi")
@@ -219,7 +228,7 @@ def service(root, role, *, database_file=None, flags=(), ports=None):
         args, env = web_command(root, site, ports=ports) if web else (
             go_command(root, role), api_environment(root) if role == "platform" else environment(root))
         if role == "worker":
-            args.extend(flags)
+            args = [*args, *flags] if flags else worker_command(root)
         else:
             port, api = KNOWN[site][:2] if ports is None else ports
             host = f"{site}.localhost:{port}"
@@ -344,9 +353,10 @@ def execute(root, command, argument=None):
             build_web(command[4:])
         else:
             backend(root)
-        start(root, [command])
+        start(root, [command], flags=market_flags(root, "multi") if command == "worker" else ())
     else:
-        flags = market_flags(root, argument) if command == "dev" and argument else ()
+        argument = argument or "multi"
+        flags = market_flags(root, argument) if command == "dev" else ()
         with lock(root, "maintenance"):
             if command == "dev":
                 build_web()
@@ -358,7 +368,7 @@ def execute(root, command, argument=None):
                 if command in ("seed", "dev"):
                     maintenance(root, "seed", flags=flags if argument == "testnet" else ())
                 if command == "dev":
-                    print("行情模式", argument or "local", flush=True)
+                    print("行情模式", argument, flush=True)
                     start(root, ROLES, flags=flags)
 
 

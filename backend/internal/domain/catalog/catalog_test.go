@@ -90,6 +90,7 @@ func TestSpotAndStableRoutes(t *testing.T) {
 	if err != nil || got.FX != "" || got.Spot != v.Pair || got.AnchorAsset != "" || got.FiatRevision != 0 || got.AnchorRate.Sign() != 0 || got.AmountScale != 8 {
 		t.Fatal(got, err)
 	}
+	directBand(t, v, m)
 	for _, stable := range []string{"USDT", "USDC", "RLUSD"} {
 		v, m := sample(t, stable)
 		v.Pair = stable + "/EUR"
@@ -183,4 +184,38 @@ func TestDisabledAndCalendar(t *testing.T) {
 			t.Fatal(i)
 		}
 	}
+}
+
+// A pair priced and settled in USDT has no anchor, yet a depegged USDT stops it
+// just the same. Both ends of the observed range count.
+func directBand(t *testing.T, v catalog.Version, m catalog.Observation) {
+	t.Helper()
+	for _, tc := range []struct {
+		lower, upper, bid, ask string
+		want                   error
+	}{
+		{"", "", "0.995", "1.005", nil}, {"", "", "0.99499999", "1", catalog.ErrDepegged}, {"", "", "1", "1.00500001", catalog.ErrDepegged},
+		{"", "", "1.006", "", catalog.ErrDepegged}, {"", "", "0.994", "", catalog.ErrDepegged}, {"", "", "0.9989", "", nil},
+		{"", "", "0.9989", "0.9988", catalog.ErrEvidence}, {"", "", "0", "1", catalog.ErrEvidence}, {"", "", "0", "", catalog.ErrEvidence},
+		{"0.998", "", "0.9979", "0.998", catalog.ErrDepegged}, {"0.99", "", "0.9901", "1", nil}, {"", "1.001", "1", "1.0011", catalog.ErrDepegged},
+		{"1.001", "1.001", "1.001", "1.001", nil}, {"1.002", "1.001", "1.001", "1.001", catalog.ErrInvalid}, {"0", "", "1", "1", catalog.ErrInvalid},
+		{"", "-1", "1", "1", catalog.ErrInvalid}, {"x", "", "1", "1", catalog.ErrInvalid},
+	} {
+		v.Product.Settlement.Lower, v.Product.Settlement.Upper = tc.lower, tc.upper
+		m.Price, m.High = decimal(t, tc.bid), amount.Decimal{}
+		if tc.ask != "" {
+			m.High = decimal(t, tc.ask)
+		}
+		if tc.want != nil {
+			denied(t, v, m, asOf, tc.want)
+			continue
+		}
+		got, err := v.Resolve(asOf, m)
+		if err != nil || got.AnchorAsset != "" || got.PegLower.Cmp(m.Price) > 0 || got.PegUpper.Sign() <= 0 || tc.lower == "" && got.PegLower.String() != catalog.DefaultLower {
+			t.Fatal(tc, got, err)
+		}
+	}
+	v.Product.Settlement.Lower, v.Product.Settlement.Upper = "", ""
+	v.Product.Settlement.Rate = "1"
+	denied(t, v, m, asOf, catalog.ErrInvalid)
 }

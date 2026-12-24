@@ -85,7 +85,7 @@ func TestObservationOrder(t *testing.T) {
 	if s := m.latest["kraken"]; s.State != "DISCONNECTED" || s.LastOnline != at {
 		t.Fatal(s)
 	}
-	for _, mode := range []string{"testnet", ""} {
+	for _, mode := range []string{"testnet", synthetic} {
 		read, stop := watchPublic(t.Context(), mode, func(context.Context, string, uint64, func(venue.Book) error) error { return errStep }, nil)
 		if read(t.Context(), mode, 7, nil) != errStep {
 			t.Fatal(mode)

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,10 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/jackc/pgx/v5"
 )
+
+// The default band when quotes did not record theirs yet. This is history. Do
+// not change it together with the default for new quotes in the catalog.
+const legacyLower, legacyUpper = "0.995", "1.005"
 
 type reconTrade struct {
 	ID, ProductRev, FiatRev, Created                        int64
@@ -34,10 +39,15 @@ func (t reconTrade) exact() bool {
 		return false
 	}
 	anchor, _ := amount.Parse(q.AnchorPrice, 18)
+	// Quotes from before the observed range recorded a single price.
+	high, _ := amount.Parse(q.AnchorHigh, 18)
 	qty, e1 := amount.Parse(q.AnchorQuantity, 18)
+	band := &t.Product.Settlement
+	band.Lower = cmp.Or(band.Lower, q.AnchorLower, legacyLower)
+	band.Upper = cmp.Or(band.Upper, q.AnchorUpper, legacyUpper)
 	v := catalog.Version{Key: catalog.Key{Entity: t.Entity, Institution: t.Institution, Pair: t.Pair}, Product: t.Product, Revision: t.ProductRev, FiatRevision: t.FiatRev, FiatEnabled: t.FiatRev > 0}
 	p, e2 := v.Resolve(time.UnixMicro(t.Created), catalog.Observation{Entity: t.Entity, Asset: q.AnchorAsset, Source: q.AnchorSource, At: time.UnixMicro(q.AnchorAt),
-		Until: time.UnixMicro(q.AnchorUntil), InventoryKnown: true, Inventory: qty, Price: anchor})
+		Until: time.UnixMicro(q.AnchorUntil), InventoryKnown: true, Inventory: qty, Price: anchor, High: high})
 	data, _ := json.Marshal(q)
 	levels, e3 := decodeQuoteLevels(data)
 	size, e4 := amount.ParsePositive(r.Quantity, 18)
