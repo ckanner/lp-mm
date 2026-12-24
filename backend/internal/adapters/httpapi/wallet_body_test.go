@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,6 +251,118 @@ func TestWalletHiddenRequest(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Attachments share a few slots, taken before the body is read. Every way a
+// request can end gives its slot back, and nothing else waits for one.
+func TestWalletUploadSlots(t *testing.T) {
+	const own, some, attachment = "wallet.localhost:4166", 9000, 5 << 20
+	paths := []string{"/wallet/v1/recovery/attachments/item-1", "/wallet/v1/kyc/attachments/item-1"}
+	rest := strings.Repeat("a", attachment-some)
+	status := func(t *testing.T, in io.Reader) *http.Response {
+		t.Helper()
+		res, err := http.ReadResponse(bufio.NewReader(in), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for name, end := range map[string]func(t *testing.T, conn net.Conn){
+		"answered": func(t *testing.T, conn net.Conn) {
+			go func() { _, _ = io.WriteString(conn, rest) }()
+			if res := status(t, conn); res.StatusCode != 503 || res.Header.Get("Retry-After") != "" {
+				t.Fatal(res.StatusCode, res.Header)
+			}
+		},
+		"stalled": func(t *testing.T, conn net.Conn) {
+			if res := status(t, conn); res.StatusCode != 408 {
+				t.Fatal(res.StatusCode)
+			}
+		},
+		"disconnected": func(t *testing.T, conn net.Conn) { _ = conn.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			walletServer(t, func(t *testing.T, dial func() net.Conn) {
+				var opened []net.Conn
+				defer func() {
+					for _, conn := range opened {
+						_ = conn.Close()
+					}
+				}()
+				call := func(request string) net.Conn {
+					conn := dial()
+					opened = append(opened, conn)
+					go func() { _, _ = io.WriteString(conn, request) }()
+					return conn
+				}
+				upload := func(i int, size int) net.Conn {
+					request := head("PUT", paths[i%len(paths)], own, "Content-Length: "+strconv.Itoa(size))
+					return call(request + rest[:some])
+				}
+				var held []net.Conn
+				fill := func() {
+					held = nil
+					for i := range 4 {
+						conn := upload(i, attachment)
+						_ = conn.SetReadDeadline(time.Now().Add(time.Millisecond))
+						if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+							t.Fatalf("attachment %d was not admitted: %d %v", i, n, err)
+						}
+						_ = conn.SetReadDeadline(time.Time{})
+						held = append(held, conn)
+					}
+				}
+				fill()
+				for i := range paths {
+					start, conn := time.Now(), upload(i, attachment)
+					answer, err := io.ReadAll(conn)
+					if err != nil || time.Since(start) != 0 {
+						t.Fatal("refused attachment kept its connection", err, time.Since(start))
+					}
+					res := status(t, bytes.NewReader(answer))
+					body, _ := io.ReadAll(res.Body)
+					if res.StatusCode != 503 || res.Header.Get("Retry-After") != "10" || !res.Close || problemCode(t, body) != "UNAVAILABLE" {
+						t.Fatalf("%d %v %s", res.StatusCode, res.Header, body)
+					}
+				}
+				for _, tc := range []struct {
+					conn net.Conn
+					want int
+				}{
+					{call(head("GET", "/wallet/healthz", own)), 200},
+					{call(head("POST", wallet.SignInPath, own, "Content-Length: 20000") + rest[:20000]), 503},
+					{upload(0, attachment+1), 413},
+				} {
+					if res := status(t, tc.conn); res.StatusCode != tc.want || res.Header.Get("Retry-After") != "" {
+						t.Fatal("ordinary request", res.StatusCode, res.Header)
+					}
+				}
+				// One lost slot would refuse the last of the next four.
+				for range 2 {
+					for _, conn := range held {
+						end(t, conn)
+						_ = conn.Close()
+					}
+					synctest.Wait()
+					fill()
+				}
+			})
+		})
+	}
+}
+
+// Growing a buffer to 5 MiB would leave several times as much behind.
+func TestWalletAttachmentAllocation(t *testing.T) {
+	const size = 5 << 20
+	c := app.NewContext(0)
+	c.Request.SetBodyStream(strings.NewReader(strings.Repeat("a", size)), size)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	n, err := receive(c, size, true)
+	runtime.ReadMemStats(&after)
+	if spent := after.TotalAlloc - before.TotalAlloc; n != size || err != nil || len(c.Request.Body()) != size || spent > size+size/8 {
+		t.Fatal(n, err, spent)
 	}
 }
 
