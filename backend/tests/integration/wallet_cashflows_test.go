@@ -770,11 +770,11 @@ func TestWalletPaymentReports(t *testing.T) {
 	d.run(t, walletFact("p-x10", "1", "998", "PARTIAL", "600", "0"))
 	part, partID = walletSettle("x10", "part", "WALLET_WITHDRAW_PARTIAL", "600", "1", "601")
 	d.onlyOne(t, walletFact("p-x10", "2", "998", "PARTIAL", "700", "0"), part+walletStep("withdrawal", "x10", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID), "LP014 report another amount")
-	// More was reported while the rest was unknown. The order cannot go on with 600.
+	// More was reported before the rest became unknown. The order cannot go on with 600.
 	d.sent(t, "x11")
 	part, partID = walletSettle("x11", "part", "WALLET_WITHDRAW_PARTIAL", "600", "1", "601")
 	d.run(t, walletFact("p-x11", "1", "998", "PARTIAL", "600", "0"), part+walletStep("withdrawal", "x11", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID),
-		walletStep("withdrawal", "x11", "UNKNOWN_RECONCILING", ""), walletFact("p-x11", "2", "998", "PARTIAL", "700", "0"))
+		walletFact("p-x11", "2", "998", "PARTIAL", "700", "0"), walletStep("withdrawal", "x11", "UNKNOWN_RECONCILING", ""))
 	d.refuse(t, []refusal{{"partly paid by an older report", "LP014 report another amount", walletStep("withdrawal", "x11", "PARTIAL_SETTLED", "")}})
 	d.sent(t, "x9")
 	d.run(t, unpaid("x9", "1")+";"+end("p-x9", "FAILED_UNPAID"), walletPayout("p-9", "x9"))
