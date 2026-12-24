@@ -381,7 +381,7 @@ type Provider interface {
 }
 ```
 
-端口、模拟 Webhook 协议、付款结果口径与收件箱接口已在 `OC03` 第一批落地，以代码为准；持久化收件箱为 `OC03` 第二批，在 `00040` 落表后、`OC06` 之前完成，说明见 [OC03 交付记录](../delivery/OC03.md)。超时、5xx 与查空一律为未知；「部分成功」须区分余量未决与余量权威失败。
+端口、模拟 Webhook 协议、付款结果口径与收件箱接口已在 `OC03` 第一批落地，以代码为准；持久化收件箱为 `OC03` 第二批，须先于 `OC06` 合入，说明见 [OC03 交付记录](../delivery/OC03.md)。超时、5xx 与查空一律为未知；「部分成功」须区分余量未决与余量权威失败。
 
 ### 5.2 首期币种、网络、地址与精度矩阵（解决 P1-09）
 
@@ -417,7 +417,7 @@ type Provider interface {
   - `00037_wallet_ledger.sql`：`CUSTODY` 分类、`business_scope` 业务域列与索引、托管子账 `CHECK (balance <= 0)`、`currency_exposures` 视图升级；
   - `00038_wallet_auth.sql`：`wallet_users`、`wallet_email_tokens`、`wallet_login_credentials`、`wallet_fund_passwords`、`wallet_totp_factors`、`wallet_sessions`、`wallet_security_cooldowns`、`wallet_security_events`；
   - `00039_wallet_kyc.sql`：`kyc_applications`（不可变版本）、`kyc_beneficial_owners`、`kyc_attachments`（含隔离检测状态）、`kyc_review_events`、`wallet_provisioning_steps`；
-  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）；
+  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）；
   - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
   - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
