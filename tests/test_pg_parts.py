@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import pg_parts as pg
+from scripts import parts, pg_parts as pg
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,13 +17,15 @@ REVISION = "a" * 40
 class TestPostgresParts(unittest.TestCase):
     def test_full_plan_splits_once_in_the_original_order(self):
         all_cases, migrations = pg.plan("all")
-        self.assertEqual(pg.PARTS, ("first", "second", "third"))
+        self.assertEqual(pg.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth"))
         lanes = [pg.plan(part) for part in pg.PARTS]
-        self.assertEqual([x[0] for x in lanes], [all_cases[i::3] for i in range(3)])
-        self.assertEqual([x[1] for x in lanes], [migrations, (), ()])
-        covered = [case for cases, _ in lanes for case in cases]
-        self.assertEqual(len(set(covered)), len(covered))
-        self.assertCountEqual(covered, all_cases)
+        for kind, whole in enumerate((all_cases, migrations)):
+            self.assertEqual([x[kind] for x in lanes], [whole[i::6] for i in range(6)])
+            covered = [case for lane in lanes for case in lane[kind]]
+            self.assertEqual(len(set(covered)), len(covered))
+            self.assertCountEqual(covered, whole)
+            sizes = [len(lane[kind]) for lane in lanes]
+            self.assertLessEqual(max(sizes) - min(sizes), 1)
         for packet, file, before, after, target in all_cases:
             source = (ROOT / "backend" / packet / file).read_text()
             self.assertEqual(source.count(before), 1, (file, target, before))
@@ -36,43 +38,87 @@ class TestPostgresParts(unittest.TestCase):
     def test_only_a_complete_run_can_emit_receipts(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             out = Path(directory) / "outputs"
-            seen = []
+            seen, applied = [], []
             plan, migrations = pg.plan("all")
             with patch.dict(os.environ, GITHUB_OUTPUT=str(out), GITHUB_SHA=REVISION), \
                     patch.object(pg.mutate_postgres, "probe", lambda *args: seen.append(args)), \
-                    patch.object(pg.probe_budget, "main", return_value=migrations) as budget:
+                    patch.object(pg.probe_budget, "main", lambda cases: applied.extend(cases) or cases):
                 pg.run("all")
                 self.assertFalse(out.exists())
-                self.assertEqual(tuple(seen), plan)
-                self.assertEqual(budget.call_count, 1)
+                self.assertEqual((tuple(seen), tuple(applied)), (plan, migrations))
                 seen.clear()
-                pg.run("third")
-                pg.run("first")
-                pg.run("second")
-                self.assertEqual(budget.call_count, 2)
-                self.assertEqual(tuple(seen), plan[2::3] + plan[::3] + plan[1::3])
+                applied.clear()
+                for part in reversed(pg.PARTS):
+                    pg.run(part)
+                self.assertCountEqual(seen, plan)
+                self.assertCountEqual(applied, migrations)
+                parts.emit(pg.SUITE, pg.suite({"integration"}))
                 receipts = dict(line.split("=") for line in out.read_text().splitlines())
-                self.assertEqual(set(receipts), {"first", "second", "third"})
-                with patch.dict(os.environ, FIRST=receipts["first"], SECOND=receipts["second"], THIRD=receipts["third"]):
+                self.assertEqual(set(receipts), {pg.SUITE, *pg.PARTS})
+                with patch.dict(os.environ, {part.upper(): value for part, value in receipts.items()}):
                     pg.main(["verify"])
+                    with patch.dict(os.environ, FOURTH=""), self.assertRaisesRegex(ValueError, "fourth"):
+                        pg.main(["verify"])
+                    with patch.object(pg, "EXPECTED", (len(plan) + 1, len(migrations))), \
+                            self.assertRaisesRegex(ValueError, "inventory changed"):
+                        pg.main(["verify"])
             self.assertNotIn("Test", out.read_text())
+            work = pg.expected()
+            parts.check(REVISION, receipts, work)
             for i, part in enumerate(pg.PARTS):
-                subset, changes = plan[i::3], migrations if i == 0 else ()
+                subset, changes = plan[i::6], migrations[i::6]
                 for wrong in ({k: v for k, v in receipts.items() if k != part},
                               {**receipts, part: ""},
-                              {**receipts, part: receipts[pg.PARTS[(i+1) % 3]]},
-                              {**receipts, part: pg.digest(REVISION, part, subset[1:], changes)},
-                              {**receipts, part: pg.digest(REVISION, part, subset[::-1], changes)}):
+                              {**receipts, part: receipts[pg.PARTS[(i + 1) % 6]]},
+                              {**receipts, part: parts.digest("b" * 40, part, subset, changes)},
+                              {**receipts, part: parts.digest(REVISION, part, subset[1:], changes)},
+                              {**receipts, part: parts.digest(REVISION, part, subset[::-1], changes)},
+                              {**receipts, part: parts.digest(REVISION, part, subset, changes[:-1])},
+                              {**receipts, part: parts.digest(REVISION, part, subset, migrations)}):
                     with self.subTest(part=part), self.assertRaises(ValueError):
-                        pg.check(REVISION, wrong)
+                        parts.check(REVISION, wrong, work)
+            names = pg.suite({"integration"})
             for wrong in ({**receipts, "odd": receipts["first"]},
-                          {**receipts, "first": pg.digest(REVISION, "first", plan[::3], migrations[:-1])},
-                          {**receipts, "second": pg.digest(REVISION, "second", plan[1::3], migrations)}):
+                          {k: v for k, v in receipts.items() if k != pg.SUITE},
+                          {**receipts, pg.SUITE: ""},
+                          {**receipts, pg.SUITE: parts.digest(REVISION, pg.SUITE, names[1:])}):
                 with self.assertRaises(ValueError):
-                    pg.check(REVISION, wrong)
+                    parts.check(REVISION, wrong, work)
             for sha in ("b" * 40, "", "a" * 39):
                 with self.assertRaises(ValueError):
-                    pg.check(sha, receipts)
+                    parts.check(sha, receipts, work)
+
+    def test_the_suite_must_have_run_every_test_of_this_checkout(self):
+        names = pg.suite({"integration"})
+        self.assertIn("TestLastCapacityUnderContention", names)
+        restarts = set(pg.suite({"integration", "pgrestart"})) - set(names)
+        self.assertIn("TestPostgresCrashAndReplay", restarts)
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            for folder in ("backend/artifacts/integration", "backend/tests/integration"):
+                (root / folder).mkdir(parents=True)
+            source = "//go:build integration\n\npackage integration\n\nfunc TestOne(t *testing.T) {}\nfunc TestTwo(t *testing.T) {}\n"
+            test, log = root / "backend/tests/integration/a_test.go", root / "backend/artifacts/integration/replay.log"
+            test.write_text(source)
+            out = root / "outputs"
+            env = {"GITHUB_OUTPUT": str(out), "GITHUB_SHA": REVISION, "LPMM_TEST_PG_BIN": ""}
+            with patch.object(pg, "ROOT", root), patch.dict(os.environ, env):
+                for text in ("", "--- PASS: TestOne (0.1s)\n", "--- PASS: TestOne (0.1s)\n    --- PASS: TestTwo (0.1s)\n",
+                             "--- PASS: TestOne (0.1s)\n--- FAIL: TestTwo (0.1s)\n",
+                             "--- PASS: TestOne (0.1s)\n--- PASS: TestTwo (0.1s)\n--- PASS: TestTwo (0.1s)\n",
+                             "--- PASS: TestOne (0.1s)\n--- PASS: TestTwo (0.1s)\n--- PASS: TestOld (0.1s)\n"):
+                    log.write_text(text)
+                    with self.subTest(log=text), self.assertRaisesRegex(ValueError, "incomplete suite"):
+                        pg.main(["suite"])
+                self.assertFalse(out.exists())
+                log.write_text("--- PASS: TestTwo (0.1s)\n    --- PASS: TestTwo/a (0.1s)\n--- PASS: TestOne (0.1s)\n")
+                pg.main(["suite"])
+                self.assertEqual(out.read_text(), "suite=" + parts.digest(REVISION, "suite", ("TestOne", "TestTwo")) + "\n")
+                for text in (source.replace("integration\n", "integration || other\n", 1), source.split("\n", 1)[1],
+                             source.replace("TestTwo", "TestOne"), source.replace("TestOne", "One").replace("TestTwo", "Two")):
+                    test.write_text(text)
+                    with self.subTest(source=text), self.assertRaises(ValueError):
+                        pg.suite({"integration"})
 
     def test_incomplete_or_failed_part_has_no_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,24 +156,36 @@ class TestPostgresParts(unittest.TestCase):
         with patch.object(pg.probe_budget, "CASES", ()):
             with self.assertRaises(ValueError):
                 pg.plan("second")
+        self.assertEqual(pg.probe_budget.main(()), ())
 
     def test_workflow_requires_all_parts_and_local_default_runs_everything(self):
         workflow = (ROOT / ".github/workflows/quality.yml").read_text()
         block = workflow.split("\n  pg-tests:\n", 1)[1].split("\n  web:\n", 1)[0]
         for line in (
-            "fail-fast: false", "timeout-minutes: 50", "part: [first, second, third]", 'run: sh scripts/check_postgres.sh "$PART"',
+            "fail-fast: false", "timeout-minutes: 40", "part: [" + ", ".join((pg.SUITE, *pg.PARTS)) + "]",
+            'run: sh scripts/check_postgres.sh "$PART"',
             "name: postgres-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}",
-            "  postgres:\n    needs: pg-tests", 'if: ${{ always() }}', 'run: test "$RESULT" = success',
+            "  postgres:\n    needs: pg-tests", 'if: ${{ always() }}', "RESULT: ${{ needs.pg-tests.result }}",
             "run: python3 -B scripts/pg_parts.py verify",
         ):
             self.assertIn(line, block)
-        for part in pg.PARTS:
+        for part in (pg.SUITE, *pg.PARTS):
             self.assertIn(part + ": ${{ steps.verify.outputs." + part + " }}", block)
             self.assertIn(part.upper() + ": ${{ needs.pg-tests.outputs." + part + " }}", block)
         self.assertNotIn("continue-on-error", block)
+        gate = block.split("Require all database jobs to pass", 1)[1].split("run: ", 1)[1].splitlines()[0]
+        for result in ("success", "failure", "skipped", "cancelled", ""):
+            done = subprocess.run(["sh", "-c", gate], env={"RESULT": result}, check=False)
+            self.assertEqual(done.returncode == 0, result == "success", result)
         script = ROOT / "scripts/check_postgres.sh"
-        self.assertIn('set -- all', script.read_text())
-        for args in (["verify"], ["odd"], ["even"], ["first", "third"], ["unknown"]):
+        text = script.read_text()
+        self.assertIn('set -- all', text)
+        # The suite signs only after its last check, and only the full local
+        # run continues with the mutations.
+        end = "sh scripts/check_ops.sh\n# Last, so that a receipt stands for everything above.\n" \
+              "python3 -B scripts/pg_parts.py suite\nif [ \"$1\" = all ]; then\n  mutate all\nfi\n"
+        self.assertTrue(text.endswith(end))
+        for args in (["verify"], ["odd"], ["all"], [""], ["first", "third"], ["seventh"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("expected no arguments", result.stderr)

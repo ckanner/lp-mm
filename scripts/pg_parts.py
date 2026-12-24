@@ -1,18 +1,20 @@
-"""Run all PostgreSQL mutations locally or verify three complete CI parts."""
-import hashlib
-import json
+"""Run all PostgreSQL mutations locally or verify every CI part and the suite."""
 import os
 from pathlib import Path
 import re
 import sys
 
 if __package__:
-    from . import mutate_postgres, probe_budget
+    from . import mutate_postgres, parts, probe_budget
 else:
     import mutate_postgres
+    import parts
     import probe_budget
 
-PARTS = ("first", "second", "third")
+ROOT = Path(__file__).resolve().parents[1]
+PARTS = ("first", "second", "third", "fourth", "fifth", "sixth")
+# One job runs the complete integration suite. The others only mutate.
+SUITE = "suite"
 # Update only after reviewing the change to the mutation inventory.
 EXPECTED = (709, 83)
 
@@ -29,24 +31,38 @@ def plan(part):
         raise ValueError(f"PostgreSQL inventory changed: expected {EXPECTED}, got {actual}")
     if part == "all":
         return tuple(cases), migrations
-    # Round robin in registration order. The first job runs all migration copies.
-    start = PARTS.index(part)
-    return tuple(cases[start::len(PARTS)]), migrations if start == 0 else ()
+    return parts.split(cases, PARTS, part), parts.split(migrations, PARTS, part)
 
 
-def digest(sha, part, overlays, migrations):
-    if not re.fullmatch("[0-9a-f]{40}", sha):
-        raise ValueError("missing checkout revision")
-    raw = json.dumps([sha, part, overlays, migrations], separators=(",", ":")).encode()
-    return hashlib.sha256(raw).hexdigest()
+def suite(tags):
+    """Name every top level integration test compiled with these build tags."""
+    names = []
+    for file in sorted((ROOT / "backend/tests/integration").rglob("*_test.go")):
+        source = file.read_text(encoding="utf-8")
+        limits = re.findall(r"^//go:build (.+)$", source, re.M)
+        if len(limits) != 1 or not re.fullmatch(r"\w+(?: && \w+)*", limits[0]):
+            raise ValueError(f"unknown build constraint: {file.name}")
+        if set(limits[0].split(" && ")) <= tags:
+            names += re.findall(r"^func (Test\w*)\(\w+ \*testing\.T\)", source, re.M)
+    if not names or len(set(names)) != len(names):
+        raise ValueError("missing or duplicate integration tests")
+    return tuple(sorted(names))
 
 
-def check(sha, receipts):
-    if set(receipts) != set(PARTS):
-        raise ValueError("missing PostgreSQL part")
-    for part in PARTS:
-        if receipts[part] != digest(sha, part, *plan(part)):
-            raise ValueError(f"incomplete or mismatched PostgreSQL part: {part}")
+def finish_suite():
+    """Accept the suite only if its log shows exactly the tests of this checkout."""
+    tags = {"integration"} | ({"pgrestart"} if os.environ.get("LPMM_TEST_PG_BIN") else set())
+    names = suite(tags)
+    log = (ROOT / "backend/artifacts/integration/replay.log").read_text(encoding="utf-8")
+    passed = re.findall(r"^--- PASS: (\w+) ", log, re.M)
+    if tuple(sorted(passed)) != names:
+        raise ValueError(f"incomplete suite: {sorted(set(names) ^ set(passed))}")
+    parts.emit(SUITE, names)
+    print(f"PostgreSQL suite | {len(names)} tests")
+
+
+def expected():
+    return {SUITE: (suite({"integration"}),), **{part: plan(part) for part in PARTS}}
 
 
 def run(part):
@@ -55,13 +71,11 @@ def run(part):
     for case in overlays:
         mutate_postgres.probe(*case)
         seen.append(case)
-    applied = probe_budget.main() if migrations else ()
+    applied = probe_budget.main(migrations)
     if (tuple(seen), applied) != (overlays, migrations):
         raise ValueError("incomplete PostgreSQL mutations")
     if part != "all":
-        result = digest(os.environ["GITHUB_SHA"], part, seen, applied)
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
-            print(f"{part}={result}", file=out)
+        parts.emit(part, seen, applied)
     print(f"PostgreSQL {part} | {len(seen)} overlays | {len(applied)} migrations")
 
 
@@ -70,9 +84,12 @@ def main(args):
         raise ValueError("expected an explicit PostgreSQL check")
     command = args[0]
     if command == "verify":
-        check(os.environ["GITHUB_SHA"], {k: os.environ[k.upper()] for k in PARTS})
+        work = expected()
+        parts.check(os.environ["GITHUB_SHA"], parts.collected(work), work)
         overlays, migrations = plan("all")
-        print(f"PostgreSQL verified | {len(overlays)} overlays | {len(migrations)} migrations")
+        print(f"PostgreSQL verified | {len(work[SUITE][0])} tests | {len(overlays)} overlays | {len(migrations)} migrations")
+    elif command == SUITE:
+        finish_suite()
     else:
         run(command)
 

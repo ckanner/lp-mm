@@ -67,15 +67,19 @@ jobs:
   pg-tests:
     name: postgres-${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        part: [first, second, third]
+        part: [suite, first, second, third, fourth, fifth, sixth]
     outputs:
+      suite: ${{ steps.verify.outputs.suite }}
       first: ${{ steps.verify.outputs.first }}
       second: ${{ steps.verify.outputs.second }}
       third: ${{ steps.verify.outputs.third }}
+      fourth: ${{ steps.verify.outputs.fourth }}
+      fifth: ${{ steps.verify.outputs.fifth }}
+      sixth: ${{ steps.verify.outputs.sixth }}
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -99,7 +103,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: backend/go.sum
-      - name: Verify transactions, contention and a partition of the mutations
+      - name: Verify transactions and contention or a partition of the mutations
         id: verify
         env:
           PART: ${{ matrix.part }}
@@ -125,11 +129,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Match all receipts to this revision and mutation list
+      - name: Match all receipts to this revision, test suite and mutation list
         env:
+          SUITE: ${{ needs.pg-tests.outputs.suite }}
           FIRST: ${{ needs.pg-tests.outputs.first }}
           SECOND: ${{ needs.pg-tests.outputs.second }}
           THIRD: ${{ needs.pg-tests.outputs.third }}
+          FOURTH: ${{ needs.pg-tests.outputs.fourth }}
+          FIFTH: ${{ needs.pg-tests.outputs.fifth }}
+          SIXTH: ${{ needs.pg-tests.outputs.sixth }}
         run: python3 -B scripts/pg_parts.py verify
   web:
     runs-on: ubuntu-24.04
