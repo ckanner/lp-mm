@@ -4,10 +4,13 @@ The job itself is rendered, so address, arguments, options, user and memory are
 the ones a node would use. The network is internal: no container has a way out.
 The peak is what the kernel charged to the container, page cache included. What
 decides is the memory that cannot be reclaimed: nothing may run out of memory,
-and a quarter of the limit has to stay clear of it.
+and a quarter of the limit has to stay clear of it. The kernel does not itemize
+every charged page, so the sampled sum alone could be too low. A second pass
+therefore runs with three quarters of each limit, and must survive as well.
 """
 import argparse
 from contextlib import contextmanager
+import copy
 import json
 import os
 from pathlib import Path
@@ -265,12 +268,19 @@ def status(name):
             + detail(logs.stdout + logs.stderr))
 
 
-def judge(name, used, memory):
+def reduced(tasks):
+    tasks = copy.deepcopy(tasks)
+    for task in tasks.values():
+        task["Resources"]["MemoryMB"] = task["Resources"]["MemoryMB"] * SHARE[0] // SHARE[1]
+    return tasks
+
+
+def judge(name, used, memory, whole=True):
     """The accepted standard: no kill, and a quarter of the limit left."""
     require(used["limit"] == memory * MIB and used["swap"] == 0, "容器限额与作业不符")
     require(used["oom"] == used["oom_kill"] == 0, f"{name} 内存不足")
     require(used["fixed"] > 0, f"{name} 没有采样到内存")
-    require(used["fixed"] * SHARE[1] <= used["limit"] * SHARE[0], f"{name} 不可回收内存超过限额的 75%")
+    require(not whole or used["fixed"] * SHARE[1] <= used["limit"] * SHARE[0], f"{name} 不可回收内存超过限额的 75%")
 
 
 def measure(tasks, volumes, platform, target, count, seconds):
@@ -355,18 +365,22 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lpmm-container-", dir="/tmp") as directory:
         root = Path(directory).resolve()
         with cluster(root, tasks, platform) as volumes:
-            for target in ("site", "api"):
-                for count in (0, 10, 20, 40):
-                    seen, final, cold = measure(tasks, volumes, platform, target, count, args.seconds)
-                    print(f"{target} 并发 {count}：" + "，".join(
-                        f"{name} 峰值 {c['peak'] / MIB:.0f}/{c['limit'] / MIB:.0f} MiB（余量 {1 - c['peak'] / c['limit']:.0%}，"
-                        f"不可回收 {c['fixed'] / MIB:.0f}，占 {c['fixed'] / c['limit']:.0%}，触顶 {c['max']}，OOM {c['oom_kill']}）" for name, c in final.items())
-                        + f"，读完 {seen['read']}、带 Retry-After 拒绝 {seen['refused']}、未见应答即断开 {seen['closed']}，"
-                        f"普通请求最慢 {seen['slowest']} ms" + ("" if cold else "，程序文件缓存未清"), flush=True)
-                    require(not seen["wrong"], "请求受附件影响" + detail(str(seen["wrong"][:4])))
-                    for name, c in final.items():
-                        judge(name, c, tasks[name]["Resources"]["MemoryMB"])
-                    require(not count or seen["read"] and seen["refused"] + seen["closed"], "并发上限没有生效")
+            for whole, limits in ((True, tasks), (False, reduced(tasks))):
+                print("按作业限额" if whole else "限额降为四分之三，只判定能否存活", flush=True)
+                for target in ("site", "api"):
+                    for count in (0, 10, 20, 40) if whole else (10, 20, 40):
+                        seen, final, cold = measure(limits, volumes, platform, target, count, args.seconds)
+                        print(f"{target} 并发 {count}：" + "，".join(
+                            f"{name} 峰值 {c['peak'] / MIB:.0f}/{c['limit'] / MIB:.0f} MiB（余量 {1 - c['peak'] / c['limit']:.0%}，"
+                            f"不可回收 {c['fixed'] / MIB:.0f}，占 {c['fixed'] / c['limit']:.0%}，触顶 {c['max']}，OOM {c['oom_kill']}）"
+                            for name, c in final.items())
+                            + f"，读完 {seen['read']}、带 Retry-After 拒绝 {seen['refused']}、未见应答即断开 {seen['closed']}，"
+                            f"普通请求最慢 {seen['slowest']} ms" + ("" if cold else "，程序文件缓存未清"), flush=True)
+                        require(not whole or not seen["wrong"], "请求受附件影响" + detail(str(seen["wrong"][:4])))
+                        for name, c in final.items():
+                            judge(name, c, limits[name]["Resources"]["MemoryMB"], whole)
+                        require(not count or seen["read"] and seen["refused"] + seen["closed"], "并发上限没有生效")
+    print("通过　没有 OOM，不可回收部分距限额至少 25%，限额降为四分之三仍存活", flush=True)
 
 
 if __name__ == "__main__":

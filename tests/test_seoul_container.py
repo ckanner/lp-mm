@@ -45,7 +45,7 @@ def enforced(text):
     if len(step) != 2 or "\n      - " in step[1]:
         raise ValueError("step missing or not last")
     head, body = step[1].split("        run: |\n")
-    if head != "        timeout-minutes: 10\n":
+    if head != "        timeout-minutes: 12\n":
         raise ValueError("unexpected option")
     if [" ".join(line.split()) for line in body.replace("\\\n", "").splitlines()] != [" ".join(c.split()) for c in COMMANDS]:
         raise ValueError("commands")
@@ -106,6 +106,18 @@ class TestStandard(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(check.LocalError, label):
                 check.judge("api", self.used(**changes), 112)
+
+    def test_second_pass_takes_a_quarter_away(self):
+        job = {"api": {"Resources": {"MemoryMB": 112}}, "site": {"Resources": {"MemoryMB": 112}}}
+        less = check.reduced(job)
+        self.assertEqual([less[k]["Resources"]["MemoryMB"] for k in less], [84, 84])
+        self.assertEqual(job["api"]["Resources"]["MemoryMB"], 112)
+        # Close to the limit is expected here. A kill or a wrong limit is not.
+        used = self.used(limit=84 * check.MIB, fixed=80 * check.MIB)
+        check.judge("api", used, 84, whole=False)
+        for changes in ({"oom_kill": 1}, {"limit": 112 * check.MIB}):
+            with self.subTest(changes=changes), self.assertRaises(check.LocalError):
+                check.judge("api", {**used, **changes}, 84, whole=False)
 
     def test_private_output_stays_out(self):
         self.assertFalse(check.DETAILS)
