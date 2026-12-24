@@ -43,8 +43,9 @@ def probe(change=None, expected=""):
 
 
 def main():
-    for layer in ("app/quote", "ports", "domain/amount", "domain/address"):
-        for edge in ("net", "net/http/httputil", "database/sql/driver", "os/exec", "golang.org/x/crypto/sha3", "golang.org/x/crypto/bcrypt"):
+    for layer in ("app/quote", "app/inbox", "app/inbox/inboxtest", "app/inbox/inboxmem", "ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore",
+                  "ports/simkit", "ports/porttest", "domain/amount", "domain/address"):
+        for edge in ("net", "net/http", "net/http/httputil", "database/sql", "database/sql/driver", "os", "os/exec", "golang.org/x/crypto/sha3", "golang.org/x/crypto/bcrypt"):
             if layer == "domain/address" and edge == "golang.org/x/crypto/sha3":
                 continue
             try:
@@ -63,9 +64,24 @@ def main():
     probe({"internal/domain/guard/hidden.go": "//go:build other\n\n" + BASE}, "source inventory mismatch")
     probe({"internal/gen/custom.go": "package gen\nfunc Handwritten() int {return 1}\n"},
           "unverified generated source")
-    probe({SOURCE: BASE.replace("func Allows", f'import _ "{MODULE}/internal/adapters/bad"\nfunc Allows'),
-           "internal/adapters/bad/file.go": "package bad\nfunc Bad() {}\n",
-           "internal/adapters/bad/file_test.go": "package bad\n"}, "forbidden dependency")
+    probe({SOURCE: BASE.replace("func Allows", f'import _ "{MODULE}/internal/adapters/wire"\nfunc Allows'),
+           "internal/adapters/wire/file.go": "package wire\nfunc Bad() {}\n",
+           "internal/adapters/wire/file_test.go": "package wire\n"}, "forbidden dependency")
+    probe({"internal/ports/kyc/provider.go": 'package kyc\nimport "net/http"\nfunc Status() int { return http.StatusOK }\n',
+           "internal/ports/kyc/provider_test.go": 'package kyc\nimport "testing"\nfunc TestStatus(t *testing.T) { Status() }\n'},
+          "forbidden dependency")
+    # A simulator must not become the fallback of a missing provider configuration.
+    for name, simulator in (("app/payout", "ports/simkit"), ("bootstrap", "adapters/simcobo"), ("bootstrap", "ports/simkit"), ("bootstrap", "app/inbox/inboxmem")):
+        probe({f"internal/{name}/use.go": f'package use\nimport _ "{MODULE}/internal/{simulator}"\nfunc Use() {{}}\n',
+               f"internal/{name}/use_test.go": 'package use\nimport "testing"\nfunc TestUse(t *testing.T) { Use() }\n',
+               f"internal/{simulator}/sim.go": "package sim\nfunc Sim() {}\n",
+               f"internal/{simulator}/sim_test.go": 'package sim\nimport "testing"\nfunc TestSim(t *testing.T) { Sim() }\n'},
+              f"forbidden dependency internal/{name} -> {MODULE}/internal/{simulator}")
+    # Nobody has decided yet whether these may ship.
+    for name in ("adapters", "adapters/mystery", "adapters/simvenue/fork", "adapters/wire/mock"):
+        probe({f"internal/{name}/new.go": "package fresh\nfunc New() {}\n",
+               f"internal/{name}/new_test.go": 'package fresh\nimport "testing"\nfunc TestNew(t *testing.T) { New() }\n'},
+              "unregistered adapter " + name + ":")
     probe({SOURCE: BASE.replace("> 0", ">= 0")}, "unit suite failed")
     probe()
 
