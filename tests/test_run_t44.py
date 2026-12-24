@@ -169,8 +169,8 @@ class Offline(unittest.TestCase):
         before = run.identity(self.root)
         for name in ("00002_demo.sql", "00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql",
                      "00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql",
-                     "00037_wallet_ledger.sql", "00038_wallet_auth.sql", "00039_wallet_kyc.sql",
-                     "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"):
+                     "00037_wallet_ledger.sql", "00038_wallet_auth.sql",
+                     "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"):
             path = directory / name
             original = path.read_text()
             path.unlink()
@@ -178,8 +178,8 @@ class Offline(unittest.TestCase):
                 run.identity(self.root)
             path.write_text(original)
         for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql",
-                     "00037_wallet_ledger.sql", "00038_wallet_auth.sql", "00039_wallet_kyc.sql",
-                     "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"):
+                     "00037_wallet_ledger.sql", "00038_wallet_auth.sql",
+                     "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"):
             tail = directory / name
             valid = tail.read_text()
             tail.write_text(valid.replace("SELECT 1;", "SELECT 2;"))

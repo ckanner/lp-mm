@@ -144,7 +144,8 @@ class TestIsolatedPostgres(unittest.TestCase):
             self.assertEqual(len(expected), 41)
             self.assertEqual(actual, expected | {Path("integration.test"), Path("bootstrap.test")})
             for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql", "00037_wallet_ledger.sql",
-                         "00038_wallet_auth.sql", "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"):
+                         "00038_wallet_auth.sql",
+                         "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"):
                 path = Path("backend/db/migrations") / name
                 self.assertEqual((folder / path).read_bytes(), (ci.ROOT / path).read_bytes())
             self.assertTrue((folder / "backend/tests/integration").is_dir())

@@ -25,8 +25,8 @@ class DemoSafety(unittest.TestCase):
                 (source / f"{i:05d}_demo.sql").write_text(body)
             required = ("00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql",
                         "00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql",
-                        "00037_wallet_ledger.sql", "00038_wallet_auth.sql", "00039_wallet_kyc.sql",
-                        "00040_wallet_channels.sql", "00041_wallet_cashflows.sql")
+                        "00037_wallet_ledger.sql", "00038_wallet_auth.sql",
+                        "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql")
             for name in required:
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
