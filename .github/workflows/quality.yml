@@ -227,8 +227,34 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   web-probes:
+    needs: web-mutations
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both mutation jobs to pass
+        env:
+          RESULT: ${{ needs.web-mutations.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Match both receipts to this revision and mutation list
+        env:
+          FIRST: ${{ needs.web-mutations.outputs.first }}
+          SECOND: ${{ needs.web-mutations.outputs.second }}
+        run: python3 -B scripts/probe_trade.py verify
+  web-mutations:
+    name: web-probes-${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [first, second]
+    outputs:
+      first: ${{ steps.verify.outputs.first }}
+      second: ${{ steps.verify.outputs.second }}
     defaults:
       run:
         working-directory: web
@@ -243,11 +269,14 @@ jobs:
       - run: npm install --global --ignore-scripts pnpm@12.29.0
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies
       - name: Verify pricing, order and confirmation failure cases
-        run: python3 -B ../scripts/probe_trade.py --jobs 2
+        id: verify
+        env:
+          PART: ${{ matrix.part }}
+        run: python3 -B ../scripts/probe_trade.py --jobs 2 "$PART"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: web-probes-${{ github.sha }}
+          name: web-probes-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
           path: web/artifacts/unit/trade-probes.json
           if-no-files-found: error
           retention-days: 14

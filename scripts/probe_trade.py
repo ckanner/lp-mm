@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
+
+if __package__:
+    from . import parts
+else:
+    import parts
 
 
 CASES = [
@@ -1428,6 +1434,21 @@ CASES = [
 ]
 
 
+PARTS = ("first", "second")
+# Update only after reviewing the inventory.
+EXPECTED = 1351
+
+
+def plan(part):
+    """Two CI jobs share the list. A test file and its mutations stay together."""
+    if len(CASES) != EXPECTED:
+        raise ValueError(f"web inventory changed: expected {EXPECTED}, got {len(CASES)}")
+    lanes = partition(CASES, len(PARTS))
+    if sorted(index for lane in lanes for index in lane) != list(range(EXPECTED)):
+        raise ValueError("incomplete web partition")
+    return tuple(CASES[index] for index in lanes[PARTS.index(part)])
+
+
 def run(vitest, root, filename):
     report = root / "artifacts/unit/tests.json"
     report.unlink(missing_ok=True)
@@ -1581,7 +1602,14 @@ def execute(base, vitest, cases, jobs):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="并发工作目录数，默认 1")
+    parser.add_argument("part", nargs="?", choices=(*PARTS, "verify"), help="CI 分段，省略时执行全部")
     args = parser.parse_args(argv)
+    if args.part == "verify":
+        work = {part: (plan(part),) for part in PARTS}
+        parts.check(os.environ["GITHUB_SHA"], parts.collected(work), work)
+        print(f"web verified | {EXPECTED} mutations")
+        return
+    cases = plan(args.part) if args.part else tuple(CASES)
     base = Path.cwd().resolve(strict=True)
     if (base / "web/package.json").is_file():
         base = base / "web"
@@ -1590,11 +1618,13 @@ def main(argv=None):
     vitest = base / "node_modules/.bin/vitest"
     if not vitest.is_file():
         raise SystemExit("请在 web 中安装锁定依赖并配置项目 Node.js 环境")
-    results = execute(base, vitest, tuple(CASES), args.jobs)
+    results = execute(base, vitest, cases, args.jobs)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not all(item["rejected"] for item in results):
         raise SystemExit("存在未拦截的交易或运营变异")
+    if args.part:
+        parts.emit(args.part, cases)
 
 
 if __name__ == "__main__":

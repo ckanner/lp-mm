@@ -2,7 +2,27 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { expectedDaily } from "../test/connected/limitDay.ts";
+import { open } from "../test/connected/open.ts";
 import ConnectedReporter from "../test/connected/reporter.ts";
+
+test("只有证书校验器更换中断的首次打开可再试一次，其余错误照常失败", async () => {
+  const visit = async (...errors) => {
+    const seen = [];
+    const goto = async (url) => {
+      seen.push(url);
+      const text = errors.shift();
+      if (text) throw new Error(`page.goto: ${text} at ${url}`);
+    };
+    const failure = await open({ goto }, "https://ops.localhost/app").catch((error) => error);
+    return [seen.length, failure?.message.split(" ")[1]];
+  };
+  const changed = "net::ERR_CERT_VERIFIER_CHANGED";
+  assert.deepEqual(await visit(), [1, undefined]);
+  assert.deepEqual(await visit(changed), [2, undefined]);
+  assert.deepEqual(await visit(changed, changed), [2, changed]);
+  for (const text of ["net::ERR_CERT_AUTHORITY_INVALID", "net::ERR_CONNECTION_REFUSED", "Timeout"])
+    assert.deepEqual(await visit(text), [1, text]);
+});
 
 test("核销占用与每日累计分别校验，香港跨日才清零", () => {
   const at = "2026-12-13T15:59:59.999999Z";
