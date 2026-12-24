@@ -58,7 +58,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_stop_asks_nomad_and_nobody_else(self):
         text = check.blocks()["U2"][1]
-        order = [text.index(part) for part in ("systemctl stop", "nomad job stop -namespace=default -detach octoport-test", "docker ps", "runuser -u lpmm -- psql")]
+        order = [text.index(part) for part in ("systemctl stop", "timeout -k 5 30 nomad job stop -namespace=default -detach octoport-test", "docker ps", "runuser -u lpmm -- psql")]
         self.assertEqual(order, sorted(order))
         self.assertIn("for _ in $(seq 90)", text)
 
@@ -69,6 +69,18 @@ class TestBlocks(unittest.TestCase):
         for call in calls:
             with self.subTest(call=call):
                 self.assertRegex(call, r" -namespace=default$")
+
+    def test_nomad_and_docker_end(self):
+        # Publishing follows a deployment and is the one command without a limit.
+        call = re.compile(r"(\S+ \S+ \S+ \S+ )?(nomad (?:job|node) (?!run )[a-z]+|docker (?:ps|network [a-z]+))")
+        text = (ROOT / "deploy/seoul/README.md").read_text(encoding="utf-8")
+        found = call.findall(text)
+        self.assertGreater(len(found), 16)
+        for before, command in found:
+            with self.subTest(command=command):
+                self.assertRegex(before, r"timeout -k 5 \d+ $")
+        for line in ("left=$(docker ps)", "timeout 5 docker ps", "a b c d nomad job stop x"):
+            self.assertNotRegex(call.findall(line)[0][0], r"timeout -k 5 \d+ $")
 
     def test_database_reads_end(self):
         limited = re.compile(r"PGCONNECT_TIMEOUT=5 (PGOPTIONS='-c statement_timeout=\d+s' )?timeout -k 5 \d+ (?:runuser -u lpmm -- )?(psql|pg_dump|pg_dumpall) ")

@@ -63,7 +63,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 4. 准备 [agent.hcl](nomad/agent.hcl) 中的只读目录。机构端用五个，`wallet-site` 和 `wallet-api` 也须先建好，目录不存在时 Nomad 不能启动。各目录按[镜像说明](../docker/README.md)拆分角色，属主 65532:65532，目录 0700、私有文件 0600。API 证书 SAN 与 API IP 匹配，站点证书匹配 `octo-test.example.test` 和 `ops.localhost`。每个后端的 db 使用本桥网关 IP、verify-full 和独立客户端证书。只导入模拟配置。
 5. 在隔离端签发 Nomad 专用 CA、server.global.nomad 服务证书和 CLI 客户端证书。服务证书包含 127.0.0.1，私钥不得提交或写入 Terraform。按 agent 配置安装 TLS 文件。经 SSM 在本机执行 `nomad config validate /etc/nomad.d/agent.hcl`，核对 PG 和 Docker，加载并启动 octoport-nomad.service。配置 CLI 双向 TLS 后首次执行 ACL bootstrap，独立保管管理令牌，发布使用受限令牌。禁止公网开放 4646～4648。
-6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本另按[升级与回滚](#升级与回滚)执行。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
+6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `timeout -k 5 30 nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `timeout -k 5 30 nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本另按[升级与回滚](#升级与回滚)执行。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
 7. 管理员也可通过 SSM 的 AWS-StartPortForwardingSessionToRemoteHost 文档，转发到节点 127.0.0.1 的 15174，使用本机 15174。按对应 HTTPS origin 测试。核验两站 API 健康、任务就绪、错误 Host 拒绝、交叉访问失败、停机重启、备份还原与告警。合成行情与交易所连接分开验收。接公开行情前需要单独设计 worker 受控出站，不能直接把各网桥都改为可联网。
 
 ## 首次发布清单
@@ -79,7 +79,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
 - [ ] 6. 选低峰时段，在节点上从第 3 条导出的目录用本次镜像运行 `python3 -B deploy/seoul/check_container.py --native --backend <backend 镜像> --wallet <wallet 镜像>`，未通过不得开启钱包。节点上须有 Python 3.11 以上、`openssl`、`docker` 与 Nomad 2.1.1，并已装好本次的 backend、wallet 镜像，以及 `ci.sh` 中的 postgres 与 `site.Dockerfile` 中的 node 两个带摘要的镜像。缺后两个时脚本会从公开仓库拉取。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
 - [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。配置[主机防火墙](#钱包私有预览)并核对。
-- [ ] 8. 用 `nomad node status -namespace=default -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
+- [ ] 8. 用 `timeout -k 5 30 nomad node status -namespace=default -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
 - [ ] 9. 记录成交、分录与各账户余额。执行 U1，空间不足即取消本次窗口。
 
 **窗口之内**
@@ -91,7 +91,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 14. 原主库证书与私钥改名留存，安装新的一对，执行 W4 核对证书并加入监听与 HBA 条目，再执行 U8。W4 拒绝时主库配置没有改动。在主库上查询 `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL`，应返回 0 行。
 - [ ] 15. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
 - [ ] 16. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
-- [ ] 17. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常，不是新增了组**。`nomad job plan -namespace=default` 退出 1 表示有变化，不是失败。除此之外只应改变镜像与已核准的开关，不应出现钱包组。核对后按计划索引发布。**从此刻起恢复备份会丢失新写入。**
+- [ ] 17. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常，不是新增了组**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。除此之外只应改变镜像与已核准的开关，不应出现钱包组。核对后按计划索引发布。**从此刻起恢复备份会丢失新写入。**
 - [ ] 18. worker 就绪，「特性开关」两项为 true，平台 `/v1/session` 未登录为 401。启动登录与采集服务，用实际登录、原单与余额核对第 9 条的记录。
 - [ ] 19. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
 
@@ -129,7 +129,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 
 - 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo -u lpmm env B=/srv/lpmm/backup-<时间> bash U5.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
 - 每段先核对变量、目录和数据库状态，再改动数据。变量为空、目录缺失或目标已存在时立即失败，不改动任何数据，并打印「停止：」加原因与下一步。按提示处理，不要跳过核对行。U2 例外：它把每一项都停一遍，再逐项列出没有停下的。
-- 本文的 `nomad job` 与 `nomad node` 命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。
+- 本文的 `nomad job` 与 `nomad node` 命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。除发布用的 run 以外一律由 `timeout` 限定时间，退出 124 或 137 表示没有应答，不能当作成功或已停。
 - 以 lpmm 执行的段落使用 PostgreSQL 19.0 工具。改动 README 的命令后运行 `python3 -B deploy/seoul/check_steps.py --previous <当前运行版本的提交>`，它从本文取出各段，在一次性 PG19 容器中按原文执行，并核对各种拒绝情形。需要本机 Docker。
 
 ### 中断后的残留
@@ -181,6 +181,8 @@ fi
 
 `JOB_ABSENT` 平时不设。Nomad 查无作业时本段照停其余服务但退出 1，因为连错节点、令牌无权查看也会得到同样的回答。只有核对过连接的是本节点，并确认作业从未发布，或停止已久、记录已被 Nomad 回收时，才以 `JOB_ABSENT=confirmed` 重跑。业务容器仍须为空。
 
+Nomad 或 docker 被挂起时，命令不会报错，只会一直等，所以每条都限定时间。没有应答按「没有接受停止命令」或「无法确认已停」处理，其余服务照停，本段退出 1。停止命令超时后可能仍会生效，重跑 U2 不会有副作用。
+
 ```sh
 set -eu
 JOB_ABSENT="${JOB_ABSENT:-}"
@@ -192,17 +194,17 @@ for unit in octo-edge octo-login octo-metrics; do
 done
 # 部署未完成或任务反复崩溃时，不带 -detach 会停掉作业却退出 1，重跑仍是 1。
 job=known
-answer=$(nomad job stop -namespace=default -detach octoport-test 2>&1) ||
+answer=$(timeout -k 5 30 nomad job stop -namespace=default -detach octoport-test 2>&1) ||
   case "$answer" in *'No job(s) with prefix or ID'*) job=absent ;; *) job=unknown ;; esac
 echo "$answer"
 if [ "$job" = unknown ]; then
-  warn "Nomad 没有接受停止命令。查 octoport-nomad.service 与命令行的 TLS、令牌，修好后重跑 U2"
+  warn "Nomad 没有接受停止命令，或 30 秒内没有应答。查 octoport-nomad.service 与命令行的 TLS、令牌，修好后重跑 U2"
 elif [ "$job" = absent ] && [ "$JOB_ABSENT" = confirmed ]; then
   echo "Nomad 查无作业，操作者已确认属预期"
 elif [ "$job" = absent ]; then
   # 连错节点、令牌无权查看时也是这个回答，不能当作已停。
   job=unknown
-  warn "Nomad 查无 octoport-test，不能认定已停。核对 NOMAD_ADDR 与令牌，执行 nomad node status -namespace=default -self 确认是本节点。确认作业从未发布，或停止后已被回收，再以 JOB_ABSENT=confirmed 重跑 U2"
+  warn "Nomad 查无 octoport-test，不能认定已停。核对 NOMAD_ADDR 与令牌，执行 timeout -k 5 30 nomad node status -namespace=default -self 确认是本节点。确认作业从未发布，或停止后已被回收，再以 JOB_ABSENT=confirmed 重跑 U2"
 fi
 for unit in octo-edge octo-login octo-metrics; do
   state=$(systemctl is-active "$unit.service" || true)
@@ -210,17 +212,22 @@ for unit in octo-edge octo-login octo-metrics; do
 done
 # 容器名为 run-<分配编号>，最长 60 秒退出。崩溃的任务在两次重启之间没有容器，所以还要等分配结束。
 left=
+silent=
+SECONDS=0
 for _ in $(seq 90); do
-  left=$(docker ps --quiet --filter name=^run-) || left="docker 无应答"
-  if [ "$job" = known ]; then
-    left="$left$(nomad job allocs -namespace=default -t '{{range .}}{{if or (eq .ClientStatus "running") (eq .ClientStatus "pending")}} {{.ID}}{{end}}{{end}}' octoport-test 2>&1)" ||
-      left="$left nomad 无应答"
+  left=$(timeout -k 5 15 docker ps --quiet --filter name=^run-) || silent="docker"
+  if [ "$job" = known ] && [ -z "$silent" ]; then
+    left="$left$(timeout -k 5 15 nomad job allocs -namespace=default -t '{{range .}}{{if or (eq .ClientStatus "running") (eq .ClientStatus "pending")}} {{.ID}}{{end}}{{end}}' octoport-test 2>&1)" ||
+      silent="nomad"
   fi
-  if [ -z "$left" ] || [ "$job" = unknown ]; then break; fi
+  if [ -z "$left" ] || [ -n "$silent" ] || [ "$job" = unknown ] || [ "$SECONDS" -ge 90 ]; then break; fi
   sleep 1
 done
-if [ -n "$left" ]; then
-  warn "仍有业务容器或未结束的分配：$left。查 nomad job status -namespace=default octoport-test 与 docker ps，停下后重跑 U2"
+if [ -n "$silent" ]; then
+  echo "$left"
+  warn "无法确认已停：$silent 报错，或 15 秒内没有应答。查 docker.service 与 octoport-nomad.service，恢复后重跑 U2"
+elif [ -n "$left" ]; then
+  warn "仍有业务容器或未结束的分配：$left。执行 timeout -k 5 30 nomad job status -namespace=default octoport-test 与 timeout -k 5 15 docker ps 查看，停下后重跑 U2"
 fi
 # 主库可读时确认没有连接，不可读时确认它已停。进程被挂起时连接不会报错只会一直等，所以限定时间。
 clients=
@@ -292,10 +299,28 @@ for _ in $(seq 10); do
   sleep 1
 done
 if [ -n "$left" ]; then
-  fail "仍有 postgres 进程，多为中断的 U6、U7 或 R3 留下。用 ps -C postgres -o pid,args 找到数据目录，以 lpmm 执行 pg_ctl -w -D <数据目录> -m fast stop 后重跑 U4"
+  fail "仍有 postgres 进程，多为中断的 U6、U7 或 R3 留下。用 ps -C postgres -o pid,stat,args 找到数据目录，以 lpmm 执行 pg_ctl -w -D <数据目录> -m fast stop 后重跑 U4。状态为 T 时先对主进程执行 kill -CONT"
+fi
+# 正常停库会删掉 postmaster.pid。
+if [ -e /srv/lpmm/data/postmaster.pid ]; then
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || fail "主库没有正常停止，也读不到控制文件。不要启动，交负责人"
+  case "$control" in
+  *'cluster state: '*' shut down'$'\n'*) fail "主库是被强制结束的，控制文件却写着 shut down。这时启动不会重放日志，会丢掉已确认的写入。不要执行 U8，不要重启主机，保留 /srv/lpmm/data 原样并建立加密快照，交负责人。负责人决定放弃导出后，回滚可接着执行 R2，它只改名，不启动原数据" ;;
+  *) fail "主库没有正常停止。先执行 U8 让它恢复，再重跑 U4。启动不了时交负责人，回滚中改用换快照卷" ;;
+  esac
 fi
 echo "主库已停"
 ```
+
+主库停不下时的实测，用一次性容器中的 systemd 257 与 PG 19.0，单元为仓库的 [octo-pg.service](octo-pg.service)：
+
+| 情形 | U4 的表现 | 之后的 R2 |
+| --- | --- | --- |
+| 主库进程被挂起（`SIGSTOP`），只挂主进程或挂全部进程 | systemd 停单元时会让它继续运行，1 秒内正常停库，U4 通过 | 正常执行 |
+| 主进程始终不响应 | 等满 `TimeoutStopSec` 的 120 秒后被强制结束。留有 `postmaster.pid`，控制文件**仍写着 `shut down`**，U4 拒绝 | 可以执行，原数据原样隔离 |
+| 被挂起、但不归 systemd 管的实例 | U4 约 10 秒后提示仍有进程。`pg_ctl stop` 等 60 秒后失败，`kill -CONT` 之后正常停库 | 停库后正常执行 |
+
+第二种情形**不能直接启动**：其余进程在这 120 秒内还能提交，而启动时不重放日志。实测已确认 9911 条，启动后只剩 173 条。U2 已停掉业务进程时不会有这类写入，但 U2 没有通过就无法排除。U4 与 U8 都会拒绝这种状态。
 
 **U5 冷备**（lpmm，须设 `B`）
 
@@ -416,6 +441,10 @@ stopped() {
   done
 }
 stopped
+if [ -e /srv/lpmm/data/postmaster.pid ]; then
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || fail "上次没有正常停库，也读不到控制文件。不要启动，交负责人"
+  case "$control" in *'cluster state: '*' shut down'$'\n'*) fail "主库是被强制结束的，控制文件却写着 shut down。这时启动不会重放日志，会丢掉已确认的写入。不要执行 U8，不要重启主机，保留 /srv/lpmm/data 原样并建立加密快照，交负责人。负责人决定放弃导出后，回滚可接着执行 R2，它只改名，不启动原数据" ;; esac
+fi
 systemctl start octo-pg.service || fail "主库启动失败。查 journalctl -u octo-pg，执行过 W4 时先核对证书、监听与 HBA"
 [ "$(systemctl is-active octo-pg.service)" = active ] || fail "主库没有保持运行。查 journalctl -u octo-pg"
 stopped
@@ -444,7 +473,7 @@ echo "主库已启动"
    | 路径 | 适用 | 做法 |
    | --- | --- | --- |
    | 改名隔离 | 数据盘完好 | 执行 R2。它先把冷备完整复制一份，再把原目录改名为 `isolated-<时间>`，最后把副本改名为 `data`。复制失败时原目录仍在原位。中断后见[残留](#中断后的残留)。不卸卷 |
-   | 换快照卷 | 数据盘损坏，或冷备不可用 | 停 `octoport-nomad.service`，卸载 `/srv/lpmm`，分离原卷并保留。由第 4 步的加密快照建立新卷，挂到同一位置，用 EBS 卷 ID 核对挂上的不是原卷。快照里的 `data` 就是升级前的数据，**不改名、不复制、不执行 R2**。Terraform 状态须另行核对，不得让它重建或换回原卷。**Nomad 服务保持停止，到第 5 步核对完成、第 6 步发布旧作业之前才启动**：`systemctl start octoport-nomad.service`，再用 `nomad node status -namespace=default -self` 确认节点就绪，`nomad job status -namespace=default -short octoport-test` 应为 `dead (stopped)` 或查无此作业 |
+   | 换快照卷 | 数据盘损坏，或冷备不可用 | 停 `octoport-nomad.service`，卸载 `/srv/lpmm`，分离原卷并保留。由第 4 步的加密快照建立新卷，挂到同一位置，用 EBS 卷 ID 核对挂上的不是原卷。快照里的 `data` 就是升级前的数据，**不改名、不复制、不执行 R2**。Terraform 状态须另行核对，不得让它重建或换回原卷。**Nomad 服务保持停止，到第 5 步核对完成、第 6 步发布旧作业之前才启动**：`systemctl start octoport-nomad.service`，再用 `timeout -k 5 30 nomad node status -namespace=default -self` 确认节点就绪，`timeout -k 5 30 nomad job status -namespace=default -short octoport-test` 应为 `dead (stopped)` 或查无此作业 |
 
    两条路径都接着执行 R3，核对通过后用 U8 启动主库。此时不启动任何业务进程。
 5. **按原订单号核对外部订单**：再次执行 R1，`PHASE` 设为 `restored`，用 `diff -r /var/lib/octoport-compare/upgraded /var/lib/octoport-compare/restored` 逐号比较，有差异时退出 1 属正常。备份之后新增或状态变化的外部单，用原订单号到场所查询结果，登记成交与未决，不换号、不重发、不释放占用。备份里仍是 `PENDING_SEND` 或 `SENDING`、但场所已受理的单，旧 worker 会继续发送或查询，**须先由负责人确定处理办法，否则不得启动 worker**。当前合成行情没有外部场所，差异只会来自模拟单，仍须留下比较结果。
@@ -654,17 +683,19 @@ echo "已装入"
 ```sh
 set -eu
 fail() { echo "停止：$1" >&2; exit 1; }
-if docker network inspect octoport-wallet >/dev/null 2>&1; then
-  fail "网络已存在。用 docker network inspect octoport-wallet 核对，与下列参数一致时跳过 W3，不一致时人工处理"
+found=$(timeout -k 5 15 docker network ls --quiet --filter 'name=^octoport-wallet$') || fail "docker 报错，或 15 秒内没有应答。查 docker.service 后重跑 W3"
+if [ -n "$found" ]; then
+  fail "网络已存在。用 timeout -k 5 15 docker network inspect octoport-wallet 核对，与下列参数一致时跳过 W3，不一致时人工处理"
 fi
-docker network create --driver bridge --internal --subnet 172.28.24.0/24 --gateway 172.28.24.1 \
-  --ip-range 172.28.24.128/25 octoport-wallet || fail "建网失败。提示网段重叠时，先确认 check_container.py 已结束并清理"
-docker network inspect octoport-wallet --format '{{.Internal}} {{json .IPAM.Config}}'
+timeout -k 5 60 docker network create --driver bridge --internal --subnet 172.28.24.0/24 --gateway 172.28.24.1 \
+  --ip-range 172.28.24.128/25 octoport-wallet || fail "建网失败，或 60 秒内没有应答。重跑 W3 可看出是否已经建成。提示网段重叠时，先确认 check_container.py 已结束并清理"
+timeout -k 5 15 docker network inspect octoport-wallet --format '{{.Internal}} {{json .IPAM.Config}}' ||
+  fail "网络已建但读不到配置。查 docker.service，恢复后人工核对"
 ```
 
 **W4 主库接入钱包**（lpmm，在 U7 之后、U8 之前执行，此时主库已停。须设 `SERVER_CA`。先把原证书和私钥改名留存，再把 W1 的 `pg` 证书和私钥装到 `ssl_cert_file` 与 `ssl_key_file` 指向的位置，属主 lpmm，权限 0600）
 
-`SERVER_CA` 是签发主库服务证书的 CA 证书在节点上的位置，须 lpmm 可读，内容与各 API 只读目录中的 `ca` 相同。本段先核对证书，任一项不符即拒绝，不改主库配置：地址覆盖全部监听、与私钥配对、签发链完整且用途为服务端，证书与签发者都至少还有 30 天有效期。
+`SERVER_CA` 是签发主库服务证书的 CA 证书在节点上的位置，须 lpmm 可读，内容与各 API 只读目录中的 `ca` 相同。本段先核对证书，任一项不符即拒绝，不改主库配置：地址覆盖全部监听、与私钥配对、签发链完整且用途为服务端，证书与签发者都至少还有 30 天有效期（已认可）。
 
 ```sh
 set -eu
@@ -755,7 +786,7 @@ SQL
 
 以后开放或再次停用须另行批准，用 `UPDATE` 改 `halted`、`changed_by`、`reason`，并把 `version` 加 1，变更历史由数据库自动保存。
 
-**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
+**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
 
 附件在登录之前就会读入，所以站点和 API 各自最多同时处理 4 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收。
 
@@ -801,5 +832,5 @@ python3 -B deploy/seoul/check_container.py --backend <backend 镜像> --wallet <
 ## 私网监控与恢复
 
 - 使用独立 Docker internal 网络 octoport-monitor，172.28.23.0/24，网关 .1，动态地址段 .128/25。由 [采集单元](monitor/octo-metrics.service) 运行 [exporter](monitor/exporter.py)。在 /opt/octo-monitor 同目录放置仓库 scripts 下的 metrics.py、services.py 和 local_demo.py。只接收 .10 请求，走本机 PG socket，以 lpmm_app 做只读查询。pg_ident 添加 `telemetry lpmm lpmm_app`，pg_hba 添加 `local postgres lpmm_app peer map=telemetry`，重载并检查生效。
-- 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点依次执行 `nomad job validate -namespace=default -json`、`nomad job plan -namespace=default -json` 和 `nomad job run -namespace=default -json -check-index <计划索引>`。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包不改变采集指标和告警规则：采集只读数据库，没有按容器设置目标。钱包站点或 API 停止时**不会产生告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。合成行情不提供场所心跳或外部账单，保留行情和对账告警。
+- 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点依次执行 `timeout -k 5 30 nomad job validate -namespace=default -json`、`timeout -k 5 30 nomad job plan -namespace=default -json` 和 `nomad job run -namespace=default -json -check-index <计划索引>`。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包不改变采集指标和告警规则：采集只读数据库，没有按容器设置目标。钱包站点或 API 停止时**不会产生告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。合成行情不提供场所心跳或外部账单，保留行情和对账告警。
 - 首次基线使用 pg_dump 自定义归档和单独的加密数据盘快照。一次性快照不覆盖系统盘、证书、Nomad 状态、后续写入，也不代表已演练恢复。快照在 Terraform 外管理，退役时单独核对。恢复只在另一个隔离卷上验证。单机禁止实盘或真实客户资料。
