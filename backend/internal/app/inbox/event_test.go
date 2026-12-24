@@ -684,3 +684,28 @@ func TestUnreadableEvent(t *testing.T) {
 		t.Fatal(keys)
 	}
 }
+
+// A provider may write anything into its reason. Only known codes are shown.
+func TestReasonsAreCodes(t *testing.T) {
+	read := map[string]func(string) inbox.Evidence{
+		"decision": func(reason string) inbox.Evidence {
+			return inbox.Decision("sim", kyc.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, State: kyc.Rejected, Reason: reason})
+		},
+		"account": func(reason string) inbox.Evidence {
+			return inbox.Account("sim", fiatrail.VirtualAccount{VendorRef: "V1", State: fiatrail.AccountRejected, Reason: reason})
+		},
+		"payout": func(reason string) inbox.Evidence {
+			o := observed(ports.FailedUnpaid, "1000", "0", "1000", "")
+			o.Reason = reason
+			return inbox.Payout("sim", o)
+		},
+	}
+	for name, evidence := range read {
+		for text, want := range map[string]string{"": "", "BANK_REJECTED": "BANK_REJECTED", "NETWORK_REJECTED": "NETWORK_REJECTED", "INSUFFICIENT_FUNDS": "INSUFFICIENT_FUNDS",
+			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
+			if got := evidence(text).Detail["reason"]; got != want {
+				t.Errorf("%s: %q became %q", name, text, got)
+			}
+		}
+	}
+}

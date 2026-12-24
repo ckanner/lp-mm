@@ -3,6 +3,7 @@ package inbox
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,19 @@ func content(pairs ...string) map[string]ports.Secret {
 	return out
 }
 
+// reasons are the causes that may be stored and shown in the clear. An adapter turns
+// the words of its provider into one of them.
+var reasons = []string{"", "BANK_REJECTED", "DOCUMENT_UNREADABLE", "INSUFFICIENT_FUNDS", "NETWORK_REJECTED"}
+
+// reason hides anything else, however much it looks like a code: a provider may put
+// a name or an account number there. The original stays in the encrypted message.
+func reason(text string) string {
+	if slices.Contains(reasons, text) {
+		return text
+	}
+	return "OTHER"
+}
+
 // Decision binds a review to one application version. A late reply about an
 // older version has another subject and cannot touch the newer one.
 func Decision(provider string, d kyc.Decision) Evidence {
@@ -55,7 +69,7 @@ func Decision(provider string, d kyc.Decision) Evidence {
 	return Evidence{
 		Fact:    Fact{Subject: subject("kyc", provider, id), Stage: stage(d.State != kyc.Unknown, d.State.Final()), Outcome: string(d.State), At: d.At},
 		Content: content("vendor_ref", d.VendorRef),
-		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": d.Reason},
+		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": reason(d.Reason)},
 	}
 }
 
@@ -66,7 +80,7 @@ func Account(provider string, a fiatrail.VirtualAccount) Evidence {
 		Fact: Fact{Subject: subject("account", provider, a.VendorRef), Stage: stage(a.State != fiatrail.AccountUnknown, a.State.Final()), Outcome: string(a.State), At: a.At},
 		Content: content("customer_ref", a.CustomerRef, "currency", a.Currency, "holder", ports.PlainName(a.HolderName.Reveal()), "bank", ports.PlainName(a.BankName),
 			"account_number", a.AccountNumber.Reveal(), "routing_number", a.RoutingNumber, "swift_code", a.SwiftCode, "reference", a.Reference),
-		Detail: map[string]string{"vendor_ref": a.VendorRef, "customer_ref": a.CustomerRef, "currency": a.Currency, "reason": a.Reason},
+		Detail: map[string]string{"vendor_ref": a.VendorRef, "customer_ref": a.CustomerRef, "currency": a.Currency, "reason": reason(a.Reason)},
 	}
 }
 
@@ -101,7 +115,7 @@ func Payout(provider string, o ports.PayoutObservation) Evidence {
 		Content: terms(o.Network, o.Requested, o.Target),
 		Detail: map[string]string{"payout_id": o.PayoutID, "outcome": string(o.Outcome), "network": o.Network, "asset": o.Requested.Asset,
 			"requested": o.Requested.Value.String(), "settled": o.Settled.String(), "failed": o.Failed.String(),
-			"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": o.Reason},
+			"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": reason(o.Reason)},
 	}
 	if e.Fact.Stage == Final && o.ExternalRef != "" {
 		e.Content["external_ref"] = ports.NewSecret(ports.TransactionID(o.Network, o.ExternalRef))

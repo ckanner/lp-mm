@@ -25,6 +25,8 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox/inboxtest"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/fiatrail"
+	"github.com/ckanner/lp-mm/backend/internal/ports/kyc"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -661,4 +663,41 @@ func TestWalletInboxRefused(t *testing.T) {
 		t.Fatal(err, heard)
 	}
 	expect(t, c.b, "(SELECT count(*)=2 FROM channel_webhook_events)")
+}
+
+// What a bank, a chain or a reviewer writes as the reason may name people and
+// accounts. It is found in the encrypted message only.
+func TestWalletInboxReasons(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	store := c.inbox(t, quick, c.keys.vault(t, 1))
+	s := c.service(t, store, c.keys.sealer(t, 1), func(_ context.Context, _ inboxTx, change inbox.Change) (string, error) {
+		return "J-" + change.Source.Reference, nil
+	}, unheard)
+	const text = "account 000123456789 of Ada Example is closed"
+	at := time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)
+	value, err := amount.Parse("1000", 6)
+	requireOK(t, err)
+	usd := ports.Money{Asset: "USD", Value: value}
+	for id, evidence := range map[string]inbox.Evidence{
+		"decision": inbox.Decision("sim", kyc.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, State: kyc.Rejected, Reason: text, At: at}),
+		"account": inbox.Account("sim", fiatrail.VirtualAccount{VendorRef: "V1", CustomerRef: "W1", Currency: "USD", HolderName: ports.NewSecret("Ada Example"),
+			AccountNumber: ports.NewSecret("000123456789"), State: fiatrail.AccountRejected, Reason: text, At: at}),
+		"payout": inbox.Payout("sim", ports.PayoutObservation{PayoutID: "P1", Network: "USD_ABA", Requested: usd, Target: ports.NewSecret("000123456789"),
+			Outcome: ports.FailedUnpaid, Failed: value, Reason: text, At: at}),
+	} {
+		raw := []byte("{\"id\":\"" + id + "\",\"reason\":\"" + text + "\"}")
+		kind := map[string]ports.EventKind{"decision": ports.EventDecision, "account": ports.EventAccount, "payout": ports.EventPayout}[id]
+		r, err := s.Accept(ctx, inbox.Event{Key: inbox.Key{Provider: "sim", EventID: id}, Digest: sha256.Sum256(raw), Raw: raw, Kind: kind, OccurredAt: at, Evidence: evidence})
+		if requireOK(t, err); r.Result.Disposition != inbox.Applied || !strings.Contains(string(r.Event.Raw), text) {
+			t.Fatal(id, r.Result)
+		}
+	}
+	expect(t, c.b, "(SELECT count(*)=3 AND bool_and(detail->>'reason'='OTHER') FROM channel_webhook_events)")
+	stored := c.facts(t)
+	for _, plain := range []string{"000123456789", "Ada Example", "is closed"} {
+		if strings.Contains(stored, plain) || strings.Contains(stored, hex.EncodeToString([]byte(plain))) {
+			t.Error("readable:", plain)
+		}
+	}
 }
