@@ -13,7 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/passhash"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -39,7 +39,7 @@ func openCustomers(t *testing.T, c *pgx.Conn, current postgres.VaultKey, others 
 	requireOK(t, err)
 	store, err := postgres.NewWalletAuth(postgres.New(c), "issuer", vault, walletRules())
 	requireOK(t, err)
-	return &customers{store: store, Service: walletauth.Service{Store: store, Hasher: password.NewHasher(1, 8, 10*time.Second), Rules: walletRules(),
+	return &customers{store: store, Service: walletauth.Service{Store: store, Hasher: passhash.NewHasher(1, 8, 10*time.Second), Rules: walletRules(),
 		Letters: &walletauth.Letters{Origin: "https://wallet.example.test", Brand: "Sample", Support: "help@example.test", Text: func(_, key string) string { return key + " {link}." }},
 		Floor:   time.Nanosecond, Wait: walletauth.Pause, Now: time.Now}}
 }

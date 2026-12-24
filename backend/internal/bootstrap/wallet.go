@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/passhash"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/smtp"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
@@ -129,7 +129,7 @@ func walletAccounts(in *walletSetup, db localCluster) (walletauth.Service, *wall
 	if err != nil {
 		return walletauth.Service{}, nil, err
 	}
-	service := walletauth.Service{Store: accounts, Hasher: password.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Rules: rules,
+	service := walletauth.Service{Store: accounts, Hasher: passhash.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Rules: rules,
 		Floor: walletFloor, Wait: walletauth.Pause, Now: time.Now}
 	if in.sender == nil {
 		slog.Warn("钱包未配置发信服务器，注册与验证邮件不可用")
