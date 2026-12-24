@@ -371,6 +371,12 @@ func TestWalletOverpayments(t *testing.T) {
 	d.run(t, act("c1", "RETURN"), h.payout("r2", "c1")+";"+walletSend("r2"), h.report("r2", "1", "FAILED_UNPAID")+";"+h.end("r2", "FAILED_UNPAID"), "UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='c1'", late)
 	d.refuse(t, []refusal{{"release of a return after a late payment", "LP013 under review", act("c2", "RELEASE")}})
 	d.run(t, h.decide("r2", "SUCCEEDED", "NULL"), strings.NewReplacer("bounce_id,currency", "bounce_id,late_payout_id,currency", "'u2',", "'u2','r2',").Replace(act("c3", "RETURN")))
+	// Each of them is measured by its own amount.
+	of := strings.NewReplacer("'u2'", "'u7'", ",100,", ",150,")
+	d.run(t, walletBounce("u7", "p-x2", "'w1'", "wallet:w1:hold", "150", "0", "150")+walletStep("withdrawal", "x2", "COMPLETED", "returned=250,failure_reason='RETURNED_TO_SENDER'", "returned=150", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u7", "bounce")),
+		of.Replace(act("c4", "RETURN")), of.Replace(h.payout("r7", "c4"))+";"+walletSend("r7"), walletFact("r7", "1", "150", "FAILED_UNPAID", "0", "150")+";"+h.end("r7", "FAILED_UNPAID"),
+		"UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='c4'", walletFact("r7", "2", "150", "SUCCEEDED", "150", "0"))
+	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_overpayments WHERE payout_id='r7')")
 }
 
 // Two reports of the same money at once are owed once, and the request that

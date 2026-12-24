@@ -55,6 +55,8 @@ func TestWalletJournalAccounts(t *testing.T) {
 		{"cost that nobody reported", cost, part("x2", "one", "300", "300", "C wallet:vault 300", "D wallet:cost 1 TRX", "C wallet:vault 1 TRX")},
 		{"cost above its report", cost, part("x1", "one", "300", "300", "C wallet:vault 300", "D wallet:cost 6 TRX", "C wallet:vault 6 TRX")},
 		{"cost in the customer's money", cost, part("x1", "one", "300", "300", "C wallet:vault 301", "D wallet:cost 1")},
+		{"fee in another currency", other, postWallet("WALLET_WITHDRAW_PARTIAL", "x1", "one", "USDT", "D wallet:w1:frozen 301", "C wallet:vault 301", "D wallet:cost 1 TRX", "C wallet:fee 1 TRX") +
+			walletStep("withdrawal", "x1", "PARTIAL_SETTLED", "settled=300,charged_fee=1,remaining_frozen=699", "settled=300", "charged_fee=1", "journal_id="+journalOf("WALLET_WITHDRAW_PARTIAL", "x1", "one"))},
 		{"cost of a chain as a bank charge", other, part("x1", "one", "300", "300", "C wallet:vault 300", "D wallet:wire 5 TRX", "C wallet:vault 5 TRX")},
 		{"cost of a bank as gas", other, returned("C wallet:bank 113", "D wallet:cost 15")},
 		{"cost of a bank above its report", cost, returned("C wallet:bank 114", "D wallet:wire 16")},

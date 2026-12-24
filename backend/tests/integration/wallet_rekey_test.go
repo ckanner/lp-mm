@@ -62,6 +62,10 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		if sealed != "" {
 			bad["sealed value under the old key"] = strings.Replace(set, strings.TrimSuffix(sealed, "_cipher")+"_key_version+1", strings.TrimSuffix(sealed, "_cipher")+"_key_version", 1)
 		}
+		if sealed != "" && table != "wallet_users" {
+			key := strings.TrimSuffix(sealed, "_cipher") + "_key_version"
+			bad["sealed value alone"] = sealed + "=" + sealed + "||'\\x01'," + key + "=" + key + "+1"
+		}
 		for name, sql := range bad {
 			err := d.try(ctx, d.a, "UPDATE "+table+" SET "+sql+one)
 			var e *pgconn.PgError
