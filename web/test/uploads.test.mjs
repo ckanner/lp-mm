@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { connect } from "node:tls";
 import { afterAll, test, vi } from "vitest";
 import { bodyLimits } from "../packages/contracts/gen/wallet_spec.ts";
-import { launch } from "../scripts/site-server.mjs";
+import { launch, sourceOf } from "../scripts/site-server.mjs";
 import { cert } from "./siteCert.mjs";
 
 // The real server and the contract limits around a page of one line, so this
@@ -69,6 +69,22 @@ test("只有附件路由按大附件计数，与契约一致", () => {
   ]);
 });
 
+// An IPv6 customer owns a whole network and must not count once per address.
+test("来源按 IPv4 单地址、IPv6 的 /64 归并", () => {
+  for (const [client, source] of Object.entries({
+    "192.0.2.1": "192.0.2.1",
+    "2001:db8:1:2:3:4:5:6": "2001:db8:1:2",
+    "2001:0DB8:1:2::9": "2001:db8:1:2",
+    "2001:db8:1::9": "2001:db8:1:0",
+    "2001:db8:1:3::9": "2001:db8:1:3",
+    "2001:db8::1:2:3:4:5": "2001:db8:0:1",
+    "64:ff9b::192.0.2.1": "64:ff9b:0:0",
+    "fe80::1%en0": "fe80:0:0:0",
+    "::1": "0:0:0:0",
+  }))
+    assert.equal(sourceOf(client), source, client);
+});
+
 // Every way an attachment can end has to give its slot back, once.
 const attachments = {
   成功: async ({ clients, held, send }) => {
@@ -117,9 +133,11 @@ const attachments = {
   },
 };
 for (const [name, finish] of Object.entries(attachments))
-  test(`附件同时最多转发四个，超出立即 503 并断开，${name}后归还名额`, async (t) => {
+  test(`附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，${name}后归还名额`, async (t) => {
     const deadlines = [];
-    const wait = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const waits = new Set();
+    const wait = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      waits.add(ms);
       const deadline = new AbortController();
       deadlines.push(deadline);
       return deadline.signal;
@@ -149,6 +167,8 @@ for (const [name, finish] of Object.entries(attachments))
       LPMM_SITE_CA: api.pem,
       LPMM_SITE_PORT: String(listen),
       LPMM_SITE_ORIGIN: `https://${host}`,
+      // The test speaks for customers from several places.
+      LPMM_SITE_PROXY: "127.0.0.1",
     };
     const server = launch(
       ["wallet"],
@@ -159,8 +179,9 @@ for (const [name, finish] of Object.entries(attachments))
     t.onTestFinished(() => server.close());
     const size = 5 * 1024 * 1024;
     const some = "a".repeat(9000);
-    const put = (length) =>
-      `PUT /wallet/v1/kyc/attachments/A1 HTTP/1.1\r\nHost: ${host}\r\nOrigin: https://${host}\r\nContent-Length: ${length}\r\n\r\n`;
+    const put = (length, from) =>
+      `PUT /wallet/v1/kyc/attachments/A1 HTTP/1.1\r\nHost: ${host}\r\nOrigin: https://${host}\r\nX-Lpmm-Client-IP: ${from}\r\nContent-Length: ${length}\r\n\r\n`;
+    const places = ["192.0.2.1", "192.0.2.1", "2001:db8:1:2::1", "2001:db8:1:2::2"];
     const browser = (text) => {
       const socket = connect({
         host: "127.0.0.1",
@@ -198,33 +219,50 @@ for (const [name, finish] of Object.entries(attachments))
     const queued = name.startsWith("同一连接");
     const fill = async () => {
       const clients = queued
-        ? [browser(`${put(2)}{}`.repeat(4))]
-        : Array.from({ length: 4 }, () => browser(put(size) + some));
+        ? [browser(places.map((from) => `${put(2, from)}{}`).join(""))]
+        : places.map((from) => browser(put(size, from) + some));
       await held(4);
       return clients;
     };
-    const refused = async () => {
+    const refused = async (from, count) => {
       // Announced in full and never sent: the answer cannot wait for the body.
-      const client = browser(put(size));
+      const client = browser(put(size, from));
       const reply = await client.reply();
       assert.match(reply, /^HTTP\/1\.1 503 /);
       assert.match(reply, /\r\nretry-after: 10\r\n/i);
       assert.match(reply, /\r\nconnection: close\r\n/i);
       await client.ended();
-      assert.equal(open.size, 4);
+      assert.equal(open.size, count);
     };
     for (let round = 0; round < 3; round += 1) {
       // The site may need a moment to notice what the test has just ended.
       await vi.waitFor(() => assert.equal(open.size, 0), { timeout: 5000 });
       await new Promise((next) => setTimeout(next, 50));
       const clients = await fill();
-      await refused();
+      await refused("192.0.2.9", 4);
       const origin = `https://${host}`;
+      const from = { "x-lpmm-client-ip": "192.0.2.9" };
       assert.equal((await send(listen, host, "/app")).status, 200);
-      const login = { method: "POST", headers: { origin }, body: "{}" };
+      const login = { method: "POST", headers: { origin, ...from }, body: "{}" };
       assert.equal((await send(listen, host, "/wallet/v1/session/login", login)).status, 200);
-      const over = { method: "PUT", headers: { origin, "content-length": String(size + 1) } };
+      const over = {
+        method: "PUT",
+        headers: { origin, ...from, "content-length": String(size + 1) },
+      };
       assert.equal((await send(listen, host, "/wallet/v1/kyc/attachments/A1", over)).status, 413);
+      // An attachment may take longer than everything else.
+      assert.deepEqual([...waits].sort(), [10000, 30000]);
       await finish({ clients, held, deadlines, send: { rest: "a".repeat(size - some.length) } });
     }
+    // One source that sends slowly, over any of its addresses, stops only itself.
+    await vi.waitFor(() => assert.equal(open.size, 0), { timeout: 5000 });
+    await new Promise((next) => setTimeout(next, 50));
+    // Headers alone reach the upstream, which knows whether anybody has signed in.
+    const slow = [browser(put(size, places[2])), browser(put(size, places[3]))];
+    await held(2);
+    await refused("2001:db8:1:2:ffff::3", 2);
+    browser(put(size, "2001:db8:1:3::1") + some);
+    await held(3);
+    for (const client of slow) client.destroy();
+    await held(1);
   });
