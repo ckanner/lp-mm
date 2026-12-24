@@ -228,6 +228,8 @@ echo "业务进程已全部停止"
 
 只读。停作业之后可能还有委托没有结论：已发出而没有最终回报，或已预留、既没有发出也没有撤回，或终态之后又收到对不上的回报，正在重新查单或须人工核查。**有任何一笔就不能停库重建，也不能换版**，否则丢掉核对依据，或让新进程带着旧委托启动。本段列出它们的原订单号并失败。处理方法是用原来的镜像重新发布作业，由 worker 按原订单号到测试网查清，再从 U2 重来。不换号、不重发、不手工改库。测试网已查不到原单，或标为「需人工处理」时停下，交负责人裁定。
 
+负责人裁定后不改库，也不增加跳过本段的开关。先保存本段输出，以及测试网按原订单号查得的委托、成交和账户余额，记入发布登记。只有连接的是测试网、旧库确定不再需要，并由项目负责人书面批准放弃旧库时，才可以带着这份登记执行 U4 和 N1 重建。沿用本库换版时没有例外，须等该委托了结。
+
 已撤销、被拒或撤回的委托已有结论，只列出数量。**其中撤销与被拒的，在运营台确认终态之前，worker 跳过下单校验而仍会打印 `LPMM_WORKER_READY`，并且不发出新委托**，所以不带迁移的换版以本段的结果为准，就绪标志不能代替。
 
 `ORDERS_ABSENT` 平时不设。旧库没有这些表时本段退出 1，因为连错库也是同样的结果。只有核对过连接的是本节点的主库，并确认该版本从未有过下单功能时，才以 `ORDERS_ABSENT=confirmed` 重跑。只缺一部分表时一律失败。
@@ -243,13 +245,13 @@ sql() {
 left=$(timeout -k 5 15 docker ps --quiet --filter name=^run-) || fail "docker 报错，或 15 秒内没有应答。查 docker.service 后重跑 U3"
 if [ -n "$left" ]; then fail "仍有业务容器，核对结果会变化。先执行 U2"; fi
 tables=$(echo "SELECT count(to_regclass(name)) FROM unnest(ARRAY['public.venue_orders','public.hedge_plans','public.hedge_withdrawals',
-  'public.hedge_dispatches','public.hedge_recovery_queue']) name" | sql) ||
+  'public.hedge_dispatches','public.hedge_recovery_queue','public.hedge_reports']) name" | sql) ||
   fail "读不到主库，或 15 秒内没有应答，不能认定没有未决委托。执行 systemctl start octo-pg.service 后重跑 U3，仍读不到时交负责人"
 if [ "$tables" = 0 ] && [ "$ORDERS_ABSENT" = confirmed ]; then
   echo "库中没有委托相关的表，操作者已确认该版本从未下单"
   exit 0
 fi
-[ "$tables" = 5 ] || fail "库中 5 张委托相关的表只有 $tables 张，不能认定没有未决委托。先核对连接的是本节点的主库。一张都没有，且确认该版本从未下单时，再以 ORDERS_ABSENT=confirmed 重跑 U3。只缺一部分时交负责人"
+[ "$tables" = 6 ] || fail "库中 6 张委托相关的表只有 $tables 张，不能认定没有未决委托。先核对连接的是本节点的主库。一张都没有，且确认该版本从未下单时，再以 ORDERS_ABSENT=confirmed 重跑 U3。只缺一部分时交负责人"
 open=$(sql <<'SQL'
 SELECT o.client_order_id, CASE WHEN q.manual OR r.review THEN '需人工处理' ELSE '已发出未结束' END, o.state
 FROM venue_orders o LEFT JOIN hedge_recovery_queue q ON (q.entity_id, q.order_id) = (o.entity_id, o.id)
