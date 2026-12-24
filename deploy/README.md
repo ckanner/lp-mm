@@ -95,6 +95,21 @@ lpmm --runtime /srv/lpmm --action seed
 
 维护完成后，配置 PostgreSQL 的私网监听、服务端证书和客户端 CA，限制 `pg_hba.conf` 为各后端地址的 `hostssl postgres lpmm_app <单机地址/32> cert`，移除宽泛规则，禁止网络 trust。数据库证书 SAN 包含数据库 IP，客户端证书 CN 为 `lpmm_app`。重启主库。之后如需迁移、初始化或运行 `lpmm --runtime /srv/lpmm --action onboard --merchant test-alpha`，须停业务进程，恢复本机专用套接字模式再维护。
 
+#### 钱包换密钥登记
+
+首次部署不登记任何版本，新写入的行直接使用当前密钥。以后更换摘要或加密密钥时，服务只能把已有行换到属主登记过的版本。流程见[带密钥摘要的换密钥](../docs/delivery/OC02.md#带密钥摘要的换密钥)，登记与关闭由数据库属主在本机专用套接字上执行，不用 `lpmm_app`，两人复核，每个表与版本列各一行。以收款目标的摘要密钥升到版本 2 为例：
+
+```sql
+INSERT INTO wallet_key_versions (table_name, key_column, key_version, registered_by, reference)
+VALUES ('wallet_beneficiaries', 'target_hmac_key_version', 2, '<登记人>', '<工单号>');
+-- 该表替换完成后立即关闭，再核对行数。关闭后不能重新打开。
+UPDATE wallet_key_versions SET closed_at = now()
+WHERE table_name = 'wallet_beneficiaries' AND key_column = 'target_hmac_key_version' AND key_version = 2;
+SELECT table_name, count(*) FROM wallet_rekeys GROUP BY table_name;
+```
+
+登记打开期间不发布其他变更。登记未关闭时，低版本的行仍可被服务替换一次。
+
 ### API 和任务
 
 各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
@@ -215,7 +230,7 @@ D4 须明确两名轮值人员、轮换时间、应答时限、超时升级人�
 3. 恢复可写连接后继续停发，同号查询验证没有新增成交。拒绝过期恢复版号。更换写者与行情代次、补全新盘口后才允许第二笔本地交易。生产恢复前另核恢复点之后的所有外部事实、账户余额、未决单及占用，未知时仅沿原单查证。
 4. 演练候选查询视图回退。验证仍有交易时危险的降级被 LP007 拒绝，仅切回兼容查询视图。重启并保留停发，两笔成交、回执和账务一致。禁止用早于第二笔成交的备份覆盖新的业务事实。
 
-另一套 `managed_00037` 临时库使用全部 37 个迁移，包含开户、受管规则、一笔成交、两笔收付、两笔核销、对账、停发和[共享限额](../docs/delivery/T21-window.md)。恢复时逐仓比较批次、原始风险腿与持仓头。恢复后还要核对冷却、稳定编号和未归还票据能继续阻止重发。停机前、只读恢复和重开后逐表核对数据及序列摘要。缺独立审批时恢复操作必须被拒。重放开户和成交后核对所有业务行不变，允许发生冲突的插入已消耗序列值。该样例未降级任何表。[核对命令和两条压测路径](../docs/delivery/T44-local.md)单列。
+另一套 `managed_00041` 临时库使用全部 41 个迁移，包含开户、受管规则、一笔成交、两笔收付、两笔核销、对账、停发和[共享限额](../docs/delivery/T21-window.md)。恢复时逐仓比较批次、原始风险腿与持仓头。恢复后还要核对冷却、稳定编号和未归还票据能继续阻止重发。停机前、只读恢复和重开后逐表核对数据及序列摘要。缺独立审批时恢复操作必须被拒。重放开户和成交后核对所有业务行不变，允许发生冲突的插入已消耗序列值。该样例未降级任何表。[核对命令和两条压测路径](../docs/delivery/T44-local.md)单列。
 
 `copyAndVerifyMs` 从停机后开始计时，到只读恢复核对结束，不能推算生产 RPO 或 RTO。此次只演练本机物理复制和查询投影回退。分区故障、日志归档、时间点恢复、跨机冷备、正式制品回退、外部回报补查及双机写入隔离仍需独立验证。恢复副本的默认只读设置也不能替代生产角色权限隔离。
 

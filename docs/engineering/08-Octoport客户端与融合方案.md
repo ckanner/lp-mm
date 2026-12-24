@@ -122,18 +122,18 @@ flowchart TB
 3. **托管负债子账非透支守卫（`CHECK` + 统一预锁）**：
    - 对 `category = 'CLIENT' AND subaccount IN ('wallet_available', 'wallet_withdraw_frozen', 'wallet_compliance_hold')` 直接施加数据库级表约束 `CHECK (balance <= 0)`（会计上贷方余额不可转正），保留原有 `LP002` / `LP003` / `LP004` / `LP005` / `LP007` 语义并区分「余额透支（新错误码 `LP011`）」与「直接改余额（`LP003`）」；
    - 钱包与机构混记、非 `WALLET_` 事件触达钱包账户、交易策略引用钱包账户均报新错误码 `LP012`。冲正按原凭证的事件判断。编号登记见 [OC02 交付记录](../delivery/OC02.md#错误码)；
-   - 同一事务内多张凭证按确定账户主键升序预锁 `ledger_accounts FOR UPDATE`，消除延迟凭证提交时的跨账户锁死锁；非空账本拒绝 `Down` 破坏性回退（`LP007`）。
+   - 同一事务内多张凭证按 `account_key, currency` 升序预锁 `ledger_accounts`，锁级别为 `FOR NO KEY UPDATE`，与入账触发器一致，消除延迟凭证提交时的跨账户锁死锁；非空账本拒绝 `Down` 破坏性回退（`LP007`）。
 
 | category | business_scope | owner_key | subaccount | 正常方向 | 约束与用途 |
 |---|---|---|---|---|---|
 | `CLIENT` | `WALLET` | `<wallet_account_id>` | `wallet_available` | 贷方（`balance <= 0`） | 客户可用余额（对外显示 `-balance`），`CHECK (balance <= 0)` |
 | `CLIENT` | `WALLET` | `<wallet_account_id>` | `wallet_withdraw_frozen` | 贷方（`balance <= 0`） | 客户提现冻结余额，`CHECK (balance <= 0)` |
 | `CLIENT` | `WALLET` | `<wallet_account_id>` 或 `unmatched` | `wallet_compliance_hold` | 贷方（`balance <= 0`） | 非同名电汇 / KYT 高风险隔离挂账，`CHECK (balance <= 0)` |
-| `BANK` | `WALLET` | `<va_provider_id>` | `va_pool` | 借方（`balance >= 0`） | VA Provider 法币托管池（独立于机构手工银行户，不污染 `RECON-09`） |
-| `CUSTODY` | `WALLET` | `<cobo_account_id>` | `hot_vault:<chain>` / `cold_vault:<chain>` | 借方（`balance >= 0`） | Cobo 分链分库位链上托管资产（含 `ETH`/`TRX`/`SOL` Gas 池） |
+| `BANK` | `WALLET` | `<provider_account>`（与外部明细、付款所记的渠道账户一致） | `va_pool` | 借方（`balance >= 0`） | VA Provider 法币托管池（独立于机构手工银行户，不污染 `RECON-09`） |
+| `CUSTODY` | `WALLET` | `<provider_account>`（同上） | `hot_vault:<chain>` / `cold_vault:<chain>` | 借方（`balance >= 0`） | Cobo 分链分库位链上托管资产（含 `ETH`/`TRX`/`SOL` Gas 池）。充值与付款只走热库位，`<chain>` 须等于该笔的网络 |
 | `TRADING` | `WALLET` | `<entity_id>` | `wallet_inventory` | 双向（独立追踪可交付库存上限） | 钱包兑换库存户（与机构 `TRADING` 户分列，不污染原 `RECON-05`） |
 | `FEE` | `WALLET` | `<entity_id>` | `convert_fee_revenue` / `withdraw_fee_revenue` / `return_fee_recovery` | 贷方 | 兑换费、提现费与退汇收费收入 |
-| `FEE` | `WALLET` | `<entity_id>` | `channel_cost_wire` / `channel_cost_gas` | 借方 | 实际支付给银行/Cobo 的电汇费与链上 Gas 成本 |
+| `FEE` | `WALLET` | `<entity_id>` | `channel_cost_wire` / `channel_cost_gas` | 借方 | 实际支付给银行/Cobo 的电汇费与链上 Gas 成本。电汇只用前者，链上只用后者，累计不超过付款事实报告的成本 |
 
 ### 3.2 完整十类核心复式分录矩阵（修正 P0-05 并补齐全部边界分录）
 
@@ -145,14 +145,16 @@ flowchart TB
 | **2a** | **异常入金隔离挂账**（非同名电汇 / KYT 高风险） | `WALLET_DEPOSIT_HOLD` | `BANK:<va>:va_pool` 或 `CUSTODY:<cobo>:hot_vault:<chain>` | `CLIENT:<wid或unmatched>:wallet_compliance_hold` | 绝不进入 `wallet_available`；写合规挂账队列 |
 | **2b-1** | **异常入金原路退回（客户承担退汇费）**（例：挂账 100 USD，实退 98，银行扣平台 2） | `WALLET_HOLD_RETURN` | ① `CLIENT:wallet_compliance_hold` 100 USD<br>② `FEE:channel_cost_wire` 2 USD | ① `BANK:<va>:va_pool` 100 USD<br>② `FEE:return_fee_recovery` 2 USD | 银行实减 100、费用借方 2、收回贷方 2、挂账归零（102=102）；若按代扣代付净额核算（P4 确认）则借挂账 100 贷银行 100 并留 98+2 证据 |
 | **2b-2** | **异常入金原路退回（平台承担退汇费）**（例：实退 100，银行另扣平台 2） | `WALLET_HOLD_RETURN` | ① `CLIENT:wallet_compliance_hold` 100 USD<br>② `FEE:channel_cost_wire` 2 USD | `BANK:<va>:va_pool` 102 USD | 支持部分退回：维护 `original_hold = returned + released + remaining_hold`，绝不拿整体 `Reverse()` 处理部分退回 |
+| **2b-3** | **异常入金退回并收取退回费**（例：挂账 100 USD，实退 98，收费 2） | `WALLET_HOLD_RETURN` | `CLIENT:wallet_compliance_hold` 100 USD | ① `BANK:<va>:va_pool` 98 USD<br>② `FEE:return_fee_recovery` 2 USD | 实付 98 须等于付款事实，收费 2 单列；通道成本另按 2b-1 借贷 |
 | **2c** | **合规挂账特批释放**（合规审核确认可入可用） | `WALLET_HOLD_RELEASE` | `CLIENT:<wid或unmatched>:wallet_compliance_hold` 100 USD | `CLIENT:<wid>:wallet_available` 100 USD | 与 `2b` 互斥（CAS 锁挂账行）；若原为 `unmatched` 须附认领审批凭据 |
+| **2d** | **入金撤回冲正**（已入账后银行撤回或链上回滚） | `WALLET_DEPOSIT_REVERSAL` / `WALLET_HOLD_REVERSAL` | `CLIENT:<wid>:wallet_available` 或 `wallet_compliance_hold`（原额） | `BANK:<va>:va_pool` 或 `CUSTODY:<cobo>:hot_vault:<chain>`（原额） | 只能整笔冲正；余额不足时不记，单据保留原态并记待追偿，该账户停止提现 |
 | **3** | **钱包一键兑换**（例：卖 200.00 USD 买 199.60 USDT，费 0.40 USDT） | `WALLET_CONVERT` | ① `CLIENT:<wid>:wallet_available` 200.00 USD<br>② `TRADING:wallet_inventory` 200.00 USDT | ① `TRADING:wallet_inventory` 200.00 USD<br>② `CLIENT:<wid>:wallet_available` 199.60 USDT<br>③ `FEE:convert_fee_revenue` 0.40 USDT | USD `200=200`、USDT `200=199.60+0.40`；同事务写 `risk_events(kind='WALLET')`（不建机构 `obligations`/`capacity_holds`） |
 | **4a** | **提现提交冻结**（例：提现 1,000 USDT，内扣费 2，预计到账 998） | `WALLET_WITHDRAW_FREEZE` | `CLIENT:<wid>:wallet_available` 1,000 USDT | `CLIENT:<wid>:wallet_withdraw_frozen` 1,000 USDT | 仅冻结，不动外部资产池；受 `balance <= 0` 约束保护 |
 | **4b-1** | **提现出款成功核销（同币通道成本）**（例：USD 电汇或同币扣费，实付 998，通道成本 0.8） | `WALLET_WITHDRAW_SETTLE` | ① `CLIENT:wallet_withdraw_frozen` 1,000<br>② `FEE:channel_cost_*` 0.8 | ① `BANK/CUSTODY` 998.8<br>② `FEE:withdraw_fee_revenue` 2.0 | 客户本金、费收、通道成本三科目独立核算 |
 | **4b-2** | **提现出款成功核销（异币种链上 Gas）**（例：提 1,000 USDT，费 2 USDT，链上实耗 0.0004 ETH） | `WALLET_WITHDRAW_SETTLE` | ① `CLIENT:wallet_withdraw_frozen` 1,000 USDT<br>② `FEE:channel_cost_gas` 0.0004 ETH | ① `CUSTODY:hot_vault:ERC20` 998 USDT<br>② `FEE:withdraw_fee_revenue` 2 USDT<br>③ `CUSTODY:hot_vault:ERC20` 0.0004 ETH | **USDT 与 ETH 各自独立配平**；绝不将 ETH Gas 折算成 USDT 而漏记真实 ETH 资产减少；TRC20（TRX）/ SOL 同理 |
 | **4b-3** | **提现部分出款成功**（例：冻结 1,000，外部仅确认已付 600） | `WALLET_WITHDRAW_PARTIAL` | 仅核销已确认的 600 及对应比例/分摊费用 | 对应 `BANK/CUSTODY` 与 `FEE` | 维护守恒 `original_frozen = settled + charged_fee + released + remaining_frozen`（`settled` 为付给收款方的金额、不含费用，`charged_fee` 为实收费用）；例中 600 之外未核销的部分保持冻结待查证 |
 | **4c** | **提现拒绝或外部权威终态失败（确认未扣款）** | `WALLET_WITHDRAW_RELEASE` | `CLIENT:<wid>:wallet_withdraw_frozen`（剩余冻结额） | `CLIENT:<wid>:wallet_available`（剩余冻结额） | 超时/未知态禁止触发；迟到费用另行独立记账 |
-| **4d** | **已成功出款后的银行退汇**（`COMPLETED` 后收到退汇通知，例：原付 998，退回 980，退汇扣费 18） | `WALLET_PAYOUT_BOUNCE` | ① `BANK:<va>:va_pool` 980 USD<br>② `FEE:channel_cost_wire` 18 USD（或按承担方拆分） | `CLIENT:<wid>:wallet_compliance_hold`（或经审核进 `wallet_available`）998 USD | **只追加新凭证，保留原 `COMPLETED` 事实，严禁把 `COMPLETED` 改写成 `FAILED_REFUNDED`** |
+| **4d** | **已成功出款后的银行退汇**（`COMPLETED` 后收到退汇通知，例：原付 998，退回 980，退汇扣费 18；每笔退汇在 `wallet_payout_bounces` 单独立账，凭证单号为退汇号） | `WALLET_PAYOUT_BOUNCE` | ① `BANK:<va>:va_pool` 980 USD<br>② `FEE:channel_cost_wire` 18 USD（或按承担方拆分） | `CLIENT:<wid>:wallet_compliance_hold`（或经审核进 `wallet_available`）998 USD | **只追加新凭证，保留原 `COMPLETED` 事实，严禁把 `COMPLETED` 改写成 `FAILED_REFUNDED`** |
 
 ### 3.3 独立钱包对账批次与原 RECON 兼容性（解决 P0-09）
 
@@ -250,8 +252,20 @@ stateDiagram-v2
     COMPLIANCE_HOLD --> RETURNING: 运营审批原路退回(走共用出款防重器)
     RETURNING --> RETURNED: 外部权威确认退回终态→记 WALLET_HOLD_RETURN
     COMPLIANCE_HOLD --> AVAILABLE: 合规特批释放(互斥CAS)→记 WALLET_HOLD_RELEASE
-    AVAILABLE --> REVERSED: 迟到银行撤回/链上回滚→冻结追偿与合规处置(绝不产生负余额)
+    RETURNING --> COMPLIANCE_HOLD: 退回付款确认失败，钱仍在挂账
+    OBSERVED --> REVERSED: 未入账即被撤回(无凭证)
+    CONFIRMING --> REVERSED: 未入账即被撤回(无凭证)
+    KYT_PENDING --> REVERSED: 未入账即被撤回(无凭证)
+    COMPLIANCE_HOLD --> REVERSED: 记 WALLET_HOLD_REVERSAL 等额冲正
+    AVAILABLE --> REVERSED: 迟到银行撤回/链上回滚→记 WALLET_DEPOSIT_REVERSAL 等额冲正
 ```
+
+客户余额不足以冲正时不转 `REVERSED`，也不产生负余额：单据保留 `AVAILABLE`，记待追偿金额、案件号与时间，追回前该账户不得新建提现或发送提现付款。未识别收款方的钱只能先挂在 `unmatched`，认领后经处置单释放。
+
+退回、释放、付款与发送权按来源（一张充值单或一笔退汇）判定，不看单张处置单。先锁来源，再看它名下的全部付款：有在途、有争议，或已付而未入账时，不得新建处置单、释放、新建付款或领取发送权。取消处置单只看它自己的付款，不移动资金。处置单取消后才收到的已付回报，按以下两条之一处理：
+
+- 判定为已付：新建一张绑定原付款的退回处置单，只记账、不再付款，金额等于原付款尚未入账的部分。记账后剩余金额才可继续处理。
+- 判定为未付：须指明在已付回报之后取得的查询或对账单回报作为凭据。该付款已经入账或钱已退回时不能这样判定。
 
 ### 4.4 提现四级身份、四层统一锁序与崩溃恢复（解决 P0-06、P0-07）
 
@@ -271,8 +285,11 @@ stateDiagram-v2
     PENDING_REVIEW --> REJECTED_REFUNDED: 运营拒绝(同事务解冻并释放配额)
 
     PENDING_PAYOUT --> DISPATCHING: 复核状态/冷静期/控制版本→持久化唯一发送权
+    PENDING_PAYOUT --> REJECTED_REFUNDED: 命中硬阻断且从未占用发送权(解冻退回)
     DISPATCHING --> SENT_PROCESSING: 事务外单次调 VA/Cobo API 已受理
     DISPATCHING --> COMPLETED: 可信 Webhook 先于 HTTP 到达直接终态核销
+    DISPATCHING --> PARTIAL_SETTLED: 回报先到，确认部分成功
+    DISPATCHING --> FAILED_REFUNDED: 回报先到，权威失败且未扣款
     DISPATCHING --> UNKNOWN_RECONCILING: 超时/5xx/发单前崩溃重启(保持冻结与占用，禁重发)
 
     SENT_PROCESSING --> PARTIAL_SETTLED: 外部确认部分成功(核销已付，余量保持冻结)
@@ -291,8 +308,12 @@ stateDiagram-v2
 
 对客投影：内部 `PARTIAL_SETTLED → FAILED_REFUNDED` 且已付大于 0 时，对客状态为 `PARTIAL_REFUNDED`（展示 `COMPLETED`，文案「部分到账，其余已退回余额」）。部分退回时按已付比例收费，已付、实收费用与退回三项之和等于申请额；按比例是对客口径，具体分摊算法由 `OC11` 实现时按分录验证。部分退回后已付部分又被银行退汇时，状态仍为 `PARTIAL_REFUNDED`，另记大于 0 且不超过已付额的 `returned_amount`。
 
+终态以付款事实为准：结束时 `settled` 必须等于全部付款事实的已付合计，付款仍在途或有争议时不得结束或退款。同一付款先后收到矛盾的回报时，两条事实都保留，付款转 `MANUAL_REVIEW`，由人附案件号作结。
+
+同一提现的两笔付款都已付时，提现按应付金额完成，多付部分自动登记待追偿（来源付款、金额、币种）。提现已全额退款后又报已付，同样登记。待追偿未结清前，该账户不得新建提现，也不得发送提现付款，挂账退回不受限。之后退回的钱先冲抵待追偿，余下的才按退汇立账。
+
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
-  1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → withdrawal → ledger_accounts(按主键升序)`；
+  1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按主键升序)`；
   2. 同事务完成 4 层判断（单笔上限 ∧ 数据库权威时钟滑动 24h 单客累计 ∧ 全局 1h/24h 熔断池 ∧ 收款目标已首次人工核验且满冷却、无冷静期/告警）、额度预约占用、冻结凭证写入；`PENDING_PAYOUT`、`DISPATCHING`、`SENT_PROCESSING`、`UNKNOWN_RECONCILING` 均持续保留自动配额占用；
   3. **执行前二次复核与硬阻断区分**：在人工审批通过及执行器领取发送权（`PENDING_PAYOUT → DISPATCHING`）前，重新核验账户状态、合规禁付、安全冷静期、控制版本与收款快照；明确区分「升级人工审条件（如超额/新地址）」与「硬阻断条件（账户合规冻结/强制停发/收款目标被撤）」，硬阻断下即便人工审批亦不得放行出款；
   4. **事实归并器不变量**：同步 HTTP 响应、异步 Webhook 与定时查证共用同一带版本条件的事实归并器，已终态单据拒绝被迟到旧响应回退；发单前崩溃重启默认转 `UNKNOWN_RECONCILING` 走查证，保证**最多一次授权外部发送（0 或 1 次）**，绝不自动重发、绝不凭“查空”擅自退款。
@@ -398,6 +419,7 @@ type Provider interface {
   - `00039_wallet_kyc.sql`：`kyc_applications`（不可变版本）、`kyc_beneficial_owners`、`kyc_attachments`（含隔离检测状态）、`kyc_review_events`、`wallet_provisioning_steps`；
   - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）；
   - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
+  - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
   - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。
 - **双端共享品牌与 i18n 配置源**：放在 `contracts/brand.json`（暂定 `Octoport`）与 `contracts/i18n/{zh-CN,en-US}.json`，同时供 Go 邮件模板/错误码与 `web/apps/wallet` 前端消费。

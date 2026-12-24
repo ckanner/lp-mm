@@ -84,8 +84,9 @@ def migrations(folder):
     files = sorted(folder.glob("*.sql"))
     required = {"00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql",
                 "00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql",
-                "00037_wallet_ledger.sql"}
-    require(required.issubset(p.name for p in files), "缺少对账、账本、资金登记、换汇核对、场所限频、持仓批次或钱包账本迁移")
+                "00037_wallet_ledger.sql", "00038_wallet_auth.sql",
+                "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql"}
+    require(required.issubset(p.name for p in files), "缺少对账、账本、资金登记、换汇核对、场所限频、持仓批次、钱包账本或钱包业务表迁移")
     for number, path in enumerate(files, start=1):
         require(path.is_file() and not path.is_symlink() and
                 re.fullmatch(f"{number:05d}_[a-z0-9_]+[.]sql", path.name), "迁移文件次序异常")
