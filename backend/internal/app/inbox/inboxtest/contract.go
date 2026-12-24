@@ -33,6 +33,10 @@ type Store[T inbox.Facts] struct {
 	Post      func(context.Context, T, string) error
 	Effects   func(context.Context) ([]string, error)
 	Conflicts func(context.Context, inbox.Key) (int, error)
+	// Retry is the policy the store was opened with, in hours rather than seconds.
+	// Later lets that much time pass for it.
+	Retry inbox.Retry
+	Later func(context.Context, time.Duration) error
 	// Grace is how long a transaction stays open to see whether another one
 	// waits for it. A store that does not lock is caught at once.
 	Grace time.Duration
@@ -88,16 +92,37 @@ func (s suite[T]) apply(ctx context.Context, tx T, e inbox.Event) (inbox.Result,
 func (h Store[T]) Run(ctx context.Context, r Reporter) {
 	r.Helper()
 	// A fixed key that protects nothing. A real one comes from the caller.
-	sealer, invalid := inbox.NewSealer(inbox.SealKey{Version: "test", Secret: ports.NewSecret(strings.Repeat("inboxtest-", 4))})
+	sealer, invalid := inbox.NewSealer(inbox.SealKey{Version: 2, Secret: ports.NewSecret(strings.Repeat("inboxtest-", 4))})
 	merger, err := inbox.NewMerger(sealer, func(ctx context.Context, tx T, c inbox.Change) (string, error) {
 		return "ref-" + c.Source.Reference, h.Post(ctx, tx, c.After.Subject)
-	})
+	}, func(context.Context, inbox.Incident) {})
 	s := suite[T]{r, h, merger}
 	s.rule(errors.Join(invalid, err) == nil, "the suite has a key", invalid, err)
 	s.replay(ctx)
+	s.refusals(ctx)
 	s.failure(ctx)
+	s.retries(ctx)
+	s.fences(ctx)
 	s.simultaneous(ctx)
 	s.firstFacts(ctx)
+}
+
+// refusals sends text that a database cannot hold.
+func (s suite[T]) refusals(ctx context.Context) {
+	s.Helper()
+	for name, change := range map[string]func(e *inbox.Event, text string){
+		"provider": func(e *inbox.Event, text string) { e.Key.Provider += text }, "number": func(e *inbox.Event, text string) { e.Key.EventID += text },
+		"kind": func(e *inbox.Event, text string) { e.Kind += ports.EventKind(text) }, "subject": func(e *inbox.Event, text string) { e.Fact.Subject += text },
+	} {
+		for _, text := range []string{"\x00", "\xff"} {
+			e := sample("refused")
+			change(&e, text)
+			_, err := s.Receive(ctx, e)
+			s.rule(errors.Is(err, inbox.ErrInvalid), "text that no column holds is invalid", name, err)
+		}
+	}
+	keys, err := s.Pending(ctx, 10)
+	s.rule(err == nil && len(keys) == 0, "a refused event leaves nothing behind", keys, err)
 }
 
 func (s suite[T]) replay(ctx context.Context) {
@@ -116,12 +141,19 @@ func (s suite[T]) replay(ctx context.Context) {
 		maps.Equal(seen.Detail, e.Detail) && seen.Counterparty == e.Counterparty && maps.Equal(seen.Content, e.Content) && seen.Fact.Equal(e.Fact), "an event comes back complete", seen.Key)
 	want := inbox.Result{Disposition: inbox.Applied, Reference: "ref-replay", Unverified: true}
 	s.rule(err == nil && first.State == inbox.Processed && !first.Replay && first.Attempts == 1 && first.Result == want, "an event is processed", first.Result, err)
-	fact := e.Fact
+	fact := s.known(ctx, e.Fact.Subject)
 	fact.Source, fact.CostAt, fact.Registered = inbox.Source{Channel: inbox.Webhook, Reference: "replay"}, at, true
 	fact.CostStage, fact.CostProgress, fact.CostConflicts = inbox.Open, e.Fact.Cost.Value, []string{"b", "a"}
-	fact.Content = map[string]inbox.Seal{"amount": {Version: "test", Sum: ports.NewSecret("1")}, "counterparty": {Version: "old", Sum: ports.NewSecret("2")}}
-	err = s.Within(ctx, func(ctx context.Context, tx T) error { return tx.SetFact(ctx, fact) })
-	s.rule(err == nil && s.known(ctx, e.Fact.Subject).Equal(fact), "a fact comes back complete", err)
+	s.keeps(ctx, fact)
+	fact.Subject = "payout:sim:complete"
+	amount := inbox.Seal{Version: 2, Sum: ports.NewSecret(strings.Repeat("1a", 32))}
+	fact.Content = map[string]inbox.Seal{"amount": amount, "counterparty": {Version: 1, Sum: ports.NewSecret(strings.Repeat("2b", 32))}}
+	s.keeps(ctx, fact)
+	// A later cost and a seal under the next key replace what is stored.
+	fact.Cost, fact.CostAt, fact.CostStage, fact.CostConflicts = ports.Money{Asset: "TRX"}, at.Add(time.Microsecond), inbox.Final, []string{"b", "a", "c"}
+	fact.Content = map[string]inbox.Seal{"amount": amount, "counterparty": {Version: 2, Sum: ports.NewSecret(strings.Repeat("3c", 32))}, "network": amount}
+	fact.Unverified, fact.Source = false, inbox.Source{Channel: inbox.Query}
+	s.keeps(ctx, fact)
 
 	again, err := s.Receive(ctx, e)
 	s.rule(err == nil && again.State == inbox.Processed && again.Result == want, "an equal delivery returns the stored record", again.State, err)
@@ -137,6 +169,16 @@ func (s suite[T]) replay(ctx context.Context) {
 	s.rule(errors.Is(err, inbox.ErrConflict) && failure == nil && n == 1, "other content under one number is recorded as a conflict", n, err)
 	again, err = s.Receive(ctx, e)
 	s.rule(err == nil && again.Result == want && again.Event.Digest == e.Digest, "a conflict leaves the original alone", again.Result, err)
+}
+
+// keeps stores the fact and reads it in another transaction.
+func (s suite[T]) keeps(ctx context.Context, fact inbox.Fact) {
+	s.Helper()
+	err := s.Within(ctx, func(ctx context.Context, tx T) error {
+		_, err := tx.Fact(ctx, fact.Subject)
+		return errors.Join(err, tx.SetFact(ctx, fact))
+	})
+	s.rule(err == nil && s.known(ctx, fact.Subject).Equal(fact), "a fact comes back complete", fact.Subject, err)
 }
 
 func (s suite[T]) failure(ctx context.Context) {
@@ -159,6 +201,124 @@ func (s suite[T]) failure(ctx context.Context) {
 	s.rule(err == nil && slices.Equal(keys, []inbox.Key{other.Key, e.Key}), "pending lists what is not processed", keys, err)
 	r, err = s.Consume(ctx, e.Key, s.apply)
 	s.rule(err == nil && !r.Replay && r.Attempts == 2 && s.effects(ctx, e.Fact.Subject) == 1, "a failed event can be finished", r.Attempts, err)
+}
+
+// claims lets some time pass and expects these events to be due.
+func (s suite[T]) claims(ctx context.Context, wait time.Duration, limit int, text string, want ...inbox.Event) {
+	s.Helper()
+	late := s.Later(ctx, wait)
+	keys, err := s.Claim(ctx, limit)
+	s.rule(late == nil && err == nil && slices.EqualFunc(keys, want, func(k inbox.Key, e inbox.Event) bool { return k == e.Key }), text, keys, late, err)
+}
+
+func (s suite[T]) retries(ctx context.Context) {
+	s.Helper()
+	waiting, e, other := sample("waiting"), sample("retry"), sample("other") // The first one is left from the failures above.
+	for _, x := range []inbox.Event{e, other} {
+		_, err := s.Receive(ctx, x)
+		s.rule(err == nil, "a new event is received", err)
+	}
+	s.claims(ctx, 0, 1, "a claim starts with the least tried event", waiting)
+	s.claims(ctx, 0, 10, "a claimed event is out of reach", e, other)
+	s.claims(ctx, 0, 10, "a claimed event is out of reach")
+	s.claims(ctx, s.Retry.Lease, 10, "a claim runs out", waiting, e, other)
+	for _, x := range []inbox.Event{waiting, other} {
+		_, err := s.Consume(ctx, x.Key, s.apply)
+		s.rule(err == nil, "a claimed event can be processed", err)
+	}
+	attempts := 0
+	fail := func(cause error, want inbox.State) {
+		s.Helper()
+		attempts++
+		r, err := s.Consume(ctx, e.Key, func(context.Context, T, inbox.Event) (inbox.Result, error) { return inbox.Result{}, cause })
+		s.rule(errors.Is(err, cause) && r.State == want && r.Attempts == attempts && r.Event.Fact.Subject == e.Fact.Subject, "a failure has the right state", r.State, r.Attempts, err)
+	}
+	broken := errors.New("handler failed")
+	fail(broken, inbox.Received)
+	first := s.Retry.Delay(1)
+	s.claims(ctx, first/2, 10, "a failed event waits")
+	s.claims(ctx, first/2, 10, "a failed event is due again", e)
+	fail(&inbox.Incomparable{Subject: e.Fact.Subject}, inbox.Received)
+	s.claims(ctx, first, 10, "the wait grows with every attempt")
+	s.claims(ctx, s.Retry.Delay(2)-first, 10, "a failed event is due again", e)
+	for range s.Retry.Limit {
+		fail(&inbox.Incomparable{Subject: e.Fact.Subject}, inbox.Received) // Not the fault of the event.
+	}
+	for range s.Retry.Limit - 2 {
+		fail(broken, inbox.Received)
+	}
+	fail(broken, inbox.Suspended)
+	s.claims(ctx, s.Retry.Max, 10, "a suspended event is not claimed")
+	r, err := s.Consume(ctx, e.Key, s.apply)
+	s.rule(errors.Is(err, inbox.ErrSuspended) && r.State == inbox.Suspended && r.Attempts == attempts && s.effects(ctx, e.Fact.Subject) == 0, "a suspended event waits for a person", r.State, r.Attempts, err)
+	r, err = s.Receive(ctx, e)
+	s.rule(err == nil && r.State == inbox.Suspended, "an equal delivery returns the stored record", r.State, err)
+
+	err = s.Release(ctx, inbox.Key{Provider: "sim", EventID: "nobody"}, "operator", "case-1")
+	s.rule(errors.Is(err, inbox.ErrMissing), "an unknown event is missing", err)
+	err = s.Release(ctx, other.Key, "operator", "case-1")
+	s.rule(errors.Is(err, inbox.ErrInvalid), "a processed event cannot be released", err)
+	err = s.Release(ctx, e.Key, "operator", "case-1")
+	s.rule(err == nil, "a suspended event can be released", err)
+	s.claims(ctx, 0, 10, "a released event is due at once", e)
+	fail(broken, inbox.Received) // It has all its attempts again.
+	r, err = s.Consume(ctx, e.Key, s.apply)
+	s.rule(err == nil && r.State == inbox.Processed && r.Attempts == attempts+1 && s.effects(ctx, e.Fact.Subject) == 1, "a released event can be finished", r.State, r.Attempts, err)
+	s.claims(ctx, s.Retry.Max, 10, "a processed event is not claimed")
+}
+
+var errDead = errors.New("the process is gone")
+
+// dies runs one attempt that never comes back, as if its process had ended.
+func (s suite[T]) dies(ctx context.Context, e inbox.Event) {
+	s.Helper()
+	defer func() { s.rule(recover() == errDead, "an attempt runs the handler") }()
+	_, _ = s.Consume(ctx, e.Key, func(context.Context, T, inbox.Event) (inbox.Result, error) { panic(errDead) })
+}
+
+// fences lets an attempt report its failure after another one has taken over.
+func (s suite[T]) fences(ctx context.Context) {
+	s.Helper()
+	e, broken, missing := sample("fenced"), errors.New("handler failed"), &inbox.Incomparable{}
+	_, err := s.Receive(ctx, e)
+	s.rule(err == nil, "a new event is received", err)
+	s.dies(ctx, e)
+	s.claims(ctx, 0, 10, "an attempt under way is out of reach")
+	s.claims(ctx, s.Retry.Lease, 10, "an attempt that never came back is due after its lease", e)
+	s.dies(ctx, e)
+	reports := func(attempt int, cause error, want inbox.State) {
+		s.Helper()
+		state, err := s.Fail(ctx, e.Key, attempt, cause)
+		s.rule(err == nil && state == want, "a report returns the state of the event", state, err)
+	}
+	fails := func(attempts int, want inbox.State, text string) {
+		s.Helper()
+		r, err := s.Consume(ctx, e.Key, func(context.Context, T, inbox.Event) (inbox.Result, error) { return inbox.Result{}, broken })
+		s.rule(errors.Is(err, broken) && r.State == want && r.Attempts == attempts, text, r.State, r.Attempts, err)
+	}
+	for range s.Retry.Limit {
+		reports(1, broken, inbox.Received)
+	}
+	fails(2, inbox.Received, "a late report leaves the lease to the newer attempt")
+	reports(2, missing, inbox.Received)
+	reports(2, missing, inbox.Received) // As after a commit whose end was unknown.
+	s.claims(ctx, s.Retry.Delay(2), 10, "a failed event is due again", e)
+	for i := 2; i < s.Retry.Limit; i++ {
+		fails(i+1, inbox.Received, "a failure has the right state")
+	}
+	fails(s.Retry.Limit+1, inbox.Suspended, "a missing key is given back once") // The first one is still counted.
+	reports(s.Retry.Limit+1, missing, inbox.Suspended)
+	_, err = s.Fail(ctx, inbox.Key{Provider: "sim", EventID: "nobody"}, 1, broken)
+	s.rule(errors.Is(err, inbox.ErrMissing), "an unknown event is missing", err)
+
+	fatal := sample("fatal")
+	_, err = s.Receive(ctx, fatal)
+	for range s.Retry.Limit {
+		s.dies(ctx, fatal)
+		err = errors.Join(err, s.Later(ctx, s.Retry.Lease))
+	}
+	r, last := s.Consume(ctx, fatal.Key, s.apply)
+	s.rule(err == nil && errors.Is(last, inbox.ErrSuspended) && r.State == inbox.Suspended && r.Attempts == s.Retry.Limit, "an event that ends every attempt is suspended", r.State, r.Attempts, err, last)
 }
 
 func (s suite[T]) simultaneous(ctx context.Context) {

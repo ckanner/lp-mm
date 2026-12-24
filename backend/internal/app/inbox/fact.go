@@ -152,7 +152,8 @@ func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
 	}
 	var differs []string
 	next.Content = make(map[string]Seal)
-	content, added, incomparable := make(map[string]Seal), false, false
+	content, added := make(map[string]Seal), false
+	var missing []int32
 	maps.Copy(content, known.Content)
 	for _, name := range slices.Sorted(maps.Keys(e.Content)) {
 		value := e.Content[name]
@@ -163,7 +164,7 @@ func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
 		if old, reported := known.Content[name]; !reported {
 			added = true
 		} else if key, ok := s.keys[old.Version]; !ok {
-			incomparable = true
+			missing = append(missing, old.Version)
 		} else if seal(old.Version, key, next.Subject, name, value) != old {
 			differs = append(differs, name)
 		}
@@ -176,8 +177,9 @@ func (s *Sealer) Merge(known Fact, e Evidence) (Merged, error) {
 	if len(differs) > 0 {
 		return Merged{Disposition: Divergent, After: next, Differs: differs}, nil
 	}
-	if incomparable {
-		return Merged{}, ErrIncomparable
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return Merged{}, &Incomparable{Subject: next.Subject, Missing: slices.Compact(missing)}
 	}
 	// The mark alone proves nothing: the registered receiver has to be there too.
 	_, sealed := known.Content["target"]
