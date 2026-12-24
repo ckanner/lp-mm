@@ -2165,7 +2165,7 @@ def main():
         ('internal/adapters/postgres', 'hedge_resume.go', 'x.resumption.reviewers, s.Actor', 'x.resumption.reviewers[:0], s.Actor', 'TestHedgeResume'),
         ('internal/adapters/postgres', 'hedge_resume.go', 'x.resumption.reviewers, s.Actor', 'x.resumption.reviewers[:min(1, len(x.resumption.reviewers))], s.Actor', 'TestHedgeResume'),
         ('internal/adapters/postgres', 'hedge_resume.go', 'row.Settled && !s.Review', 'row.Settled', 'TestHedgeResume'),
-        ('internal/adapters/postgres', 'hedge_resume.go', 'if !venue.State(s.State).Terminal() {', 'if false {', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'if !venue.State(s.State).Terminal() {', 'if !venue.State(s.State).Terminal() && false {', 'TestHedgeResume'),
         ('internal/adapters/postgres', 'hedge_resume.go', 'if !identifier.MatchString(entity) {', 'if false {', 'TestRestoreHedgeEndings'),
         ('internal/adapters/postgres', 'ops_review.go', 'x.Review || x.resumption.ended && !x.resumption.settled', 'x.Review', 'TestHedgeResumeUnsettled'),
         ('internal/adapters/postgres', 'hedge_reports.go', 'prior.Announced, prior.Review = a.Announced, true', 'prior.Review = true', 'TestReceiptProofHistory'),
