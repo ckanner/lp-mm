@@ -161,6 +161,8 @@ CREATE TABLE channel_webhook_events (
     CONSTRAINT channel_event_released CHECK (num_nonnulls(released_by, release_reference, released_at) IN (0, 3))
 );
 CREATE INDEX channel_webhook_pending ON channel_webhook_events (entity_id, attempts, received_at) WHERE state = 'RECEIVED';
+-- A monitor counts what is left, and almost everything is processed.
+CREATE INDEX channel_webhook_backlog ON channel_webhook_events (entity_id, received_at) WHERE state <> 'PROCESSED';
 CREATE TRIGGER channel_webhook_events_clock BEFORE INSERT OR UPDATE ON channel_webhook_events
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('received_at', 'processed_at', 'suspended_at', 'released_at');
 CREATE TRIGGER channel_webhook_events_columns BEFORE UPDATE OR DELETE ON channel_webhook_events

@@ -27,6 +27,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/ckanner/lp-mm/backend/internal/ports/fiatrail"
 	"github.com/ckanner/lp-mm/backend/internal/ports/kyc"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -700,4 +701,51 @@ func TestWalletInboxReasons(t *testing.T) {
 			t.Error("readable:", plain)
 		}
 	}
+}
+
+// statements remembers the text of every query.
+type statements struct{ seen []string }
+
+func (s *statements) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	s.seen = append(s.seen, q.SQL)
+	return ctx
+}
+func (*statements) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The monitor may ask at any time, so its question must not read the history. The
+// statement that the store has sent is planned again for any entity.
+func TestWalletInboxBacklogPlan(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	c.run(t, `INSERT INTO channel_webhook_events(provider,delivery_event_id,entity_id,kind,subject,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,evidence_cipher,evidence_key_version)
+ SELECT 'sim','e'||n,'issuer','PAYOUT','payout:sim:P'||n,sha256(n::text::bytea),1,decode(repeat('00',40),'hex'),1,decode(repeat('00',40),'hex'),1 FROM generate_series(1,5000) n`,
+		"UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',unverified=false,processed_at=now() WHERE delivery_event_id NOT IN ('e1','e2','e3')")
+	_, err := c.a.Exec(ctx, "ANALYZE channel_webhook_events")
+	requireOK(t, err)
+	cfg := inboxPool(t, c.cfg.RuntimeParams["search_path"]).Config()
+	trace := &statements{}
+	cfg.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	requireOK(t, err)
+	t.Cleanup(pool.Close)
+	store, err := postgres.NewInbox(postgres.New(pool), "issuer", c.keys.vault(t, 1), quick)
+	requireOK(t, err)
+	backlog, err := store.Backlog(ctx)
+	if requireOK(t, err); backlog.Waiting != 3 || backlog.Suspended != 0 {
+		t.Fatal(backlog)
+	}
+	i := slices.IndexFunc(trace.seen, func(sql string) bool { return strings.Contains(sql, "ChannelBacklog") })
+	if i < 0 {
+		t.Fatal(trace.seen)
+	}
+	plan, err := c.a.PgConn().Exec(ctx, "EXPLAIN (GENERIC_PLAN) "+trace.seen[i]).ReadAll() // Its parameter has no value.
+	requireOK(t, err)
+	var text strings.Builder
+	for _, line := range plan[0].Rows {
+		text.Write(append(line[0], '\n'))
+	}
+	if !strings.Contains(text.String(), "channel_webhook_backlog") || strings.Contains(text.String(), "Seq Scan") {
+		t.Fatal("the backlog reads the whole table\n" + text.String())
+	}
+	t.Log(text.String())
 }

@@ -81,6 +81,8 @@ CASES = (
      "TestWalletChannelTables/target_added_as_verified", "want LP013"),
     ("00040_wallet_channels", "WHEN (OLD.deleted_at IS NOT NULL AND (", "WHEN (false AND (",
      "TestWalletChannelTables/deleted_target_restored", "want LP013"),
+    ("00040_wallet_channels", "(entity_id, received_at) WHERE state <> 'PROCESSED'", "(entity_id, received_at) WHERE state = 'SUSPENDED'",
+     "TestWalletInboxBacklogPlan", "the backlog reads the whole table"),
     ("00040_wallet_channels", "channel_webhook_events_columns BEFORE UPDATE OR DELETE", "channel_webhook_events_columns BEFORE DELETE",
      "TestWalletChannelTables/event_overwritten", "want LP003"),
     ("00040_wallet_channels", "AND (e.content_hmac = NEW.content_hmac OR", "AND (false OR",
