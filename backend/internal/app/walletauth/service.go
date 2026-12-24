@@ -145,8 +145,13 @@ type Store interface {
 	// Examine counts a proof of somebody who is known. Pardon gives it back.
 	Examine(ctx context.Context, from Origin, uid string) (Challenge, error)
 	Pardon(context.Context, Origin, Challenge) error
-	// Forget writes to the customer of an address, if there is one.
-	Forget(context.Context, Origin, ports.Secret, Writer) (time.Time, error)
+	// Guess counts a look at a second secret, for the customer and not for the
+	// identity. Spare gives it back to whoever knew the secret, and to nobody else.
+	Guess(context.Context, Origin, Challenge, Look) error
+	Spare(context.Context, Origin, Challenge, Look) error
+	// Forget writes to the customer of an address, if there is one. A browser that
+	// this customer uses has no daily limit, which strangers could use up.
+	Forget(ctx context.Context, from Origin, email ports.Secret, device []byte, letter Writer) (time.Time, error)
 	// Redeem finds the customer of a link that can still be used.
 	Redeem(ctx context.Context, token []byte, purpose string) (Challenge, error)
 	// Apply makes one change of a proved customer, ends all sessions and links and
@@ -270,13 +275,16 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 		if err != nil {
 			return refuse(err)
 		}
+		if err = s.Store.Guess(ctx, from, live, AtCode); err != nil {
+			return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Pardon(ctx, from, live) }, err))
+		}
 		if c.Step = c.Factor.step(in.Code, live.At); c.Step == 0 {
 			if err = s.Store.Reject(ctx, from, in.Email, c.UID, "SIGN_IN", "BAD_CODE"); err != nil {
 				return refuse(err)
 			}
 			return refuse(ErrCode)
 		}
-		if err = s.Store.Pardon(ctx, from, live); err != nil {
+		if err = s.known(ctx, from, live, AtCode); err != nil {
 			return refuse(err)
 		}
 	}

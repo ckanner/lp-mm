@@ -42,6 +42,11 @@ type desk struct {
 	status    string // Of the change of the address.
 	request   Request
 	left      bool // Giving back could still run after the request was gone.
+	looks     []Look
+	spared    []Look
+	redeemed  *Challenge // What Redeem finds instead, and says.
+	refused   error
+	reviewed  Review
 }
 
 func (d *desk) step(name string) error {
@@ -248,20 +253,22 @@ func TestSecondFactor(t *testing.T) {
 		want   error
 		calls  string
 	}{
-		"right":         {at, 100, "", nil, "challenge check examine pardon open"},
-		"early":         {at, 99, "", nil, "challenge check examine pardon open"},
-		"late":          {at, 101, "", nil, "challenge check examine pardon open"},
-		"too late":      {at, 102, "", ErrCode, "challenge check examine reject"},
-		"too early":     {at, 98, "", ErrCode, "challenge check examine reject"},
+		"right":         {at, 100, "", nil, "challenge check examine guess pardon spare open"},
+		"early":         {at, 99, "", nil, "challenge check examine guess pardon spare open"},
+		"late":          {at, 101, "", nil, "challenge check examine guess pardon spare open"},
+		"too late":      {at, 102, "", ErrCode, "challenge check examine guess reject"},
+		"too early":     {at, 98, "", ErrCode, "challenge check examine guess reject"},
 		"locked":        {at, 100, "examine", errStore, "challenge check examine"},
-		"not pardoned":  {at, 100, "pardon", errStore, "challenge check examine pardon"},
-		"not logged":    {at, 102, "reject", errStore, "challenge check examine reject"},
-		"not a code":    {"abcdef", 100, "", ErrCode, "challenge check examine reject"},
-		"another place": {at + "0", 100, "", ErrCode, "challenge check examine reject"},
+		"not pardoned":  {at, 100, "pardon", errStore, "challenge check examine guess pardon"},
+		"no look left":  {at, 100, "guess", errStore, "challenge check examine guess pardon"},
+		"not spared":    {at, 100, "spare", errStore, "challenge check examine guess pardon spare"},
+		"not logged":    {at, 102, "reject", errStore, "challenge check examine guess reject"},
+		"not a code":    {"abcdef", 100, "", ErrCode, "challenge check examine guess reject"},
+		"another place": {at + "0", 100, "", ErrCode, "challenge check examine guess reject"},
 	} {
 		d := &desk{challenge: Challenge{UID: "U1", Factor: bound}, proved: true, failAt: c.failAt, known: Challenge{UID: "U1", At: time.Unix(c.at*30, 0)}}
 		_, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, SignIn{Email: mailbox, Password: secret, Code: ports.NewSecret(c.code)})
-		if err != c.want || strings.Join(d.calls, " ") != c.calls || err == nil && d.known.Step != 100 || c.want == ErrCode && (d.kind != "SIGN_IN" || d.reason != "BAD_CODE") {
+		if err != c.want || strings.Join(d.calls, " ") != c.calls || err == nil && d.known.Step != 100 || c.want == ErrCode && (d.kind != "SIGN_IN" || d.reason != "BAD_CODE") || len(d.looks) > 0 && d.looks[0] != AtCode || len(d.spared) > 0 && d.spared[0] != AtCode {
 			t.Error(name, err, d.calls, d.known.Step)
 		}
 	}
@@ -365,7 +372,8 @@ func TestRules(t *testing.T) {
 		"near below own": func(r *Rules) { r.Peer.Near = 29 }, "wide below near": func(r *Rules) { r.Peer.Wide = 59 },
 		"window": func(r *Rules) { r.Window = 0 }, "device": func(r *Rules) { r.Device = 0 }, "long device": func(r *Rules) { r.Device = 181 * 24 * time.Hour }, "resend": func(r *Rules) { r.Resend = 0 },
 		"link": func(r *Rules) { r.Link = 0 }, "full": func(r *Rules) { r.Full = 0 }, "idle": func(r *Rules) { r.Idle = 0 }, "rescue": func(r *Rules) { r.Rescue = 0 },
-		"proof": func(r *Rules) { r.Proof = 0 }, "enrolment": func(r *Rules) { r.Enrol = 0 }, "short cooldown": func(r *Rules) { r.Cooldown = 23 * time.Hour },
+		"proof": func(r *Rules) { r.Proof = 0 }, "looks": func(r *Rules) { r.Guess.Window = 0 }, "looks of a day": func(r *Rules) { r.Guess.Day = 4 }, "letters": func(r *Rules) { r.Letters = 0 },
+		"review": func(r *Rules) { r.Review = 0 }, "long review": func(r *Rules) { r.Review += time.Second }, "enrolment": func(r *Rules) { r.Enrol = 0 }, "short cooldown": func(r *Rules) { r.Cooldown = 23 * time.Hour },
 		"odd cooldown": func(r *Rules) { r.Cooldown += time.Minute }, "long cooldown": func(r *Rules) { r.Cooldown = 721 * time.Hour },
 		"long link": func(r *Rules) { r.Link = 25 * time.Hour }, "long session": func(r *Rules) { r.Full = 31 * 24 * time.Hour }, "long rescue": func(r *Rules) { r.Rescue = 31 * 24 * time.Hour },
 	} {

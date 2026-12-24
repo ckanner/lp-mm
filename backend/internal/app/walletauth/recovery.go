@@ -3,8 +3,10 @@ package walletauth
 import (
 	"context"
 	"crypto/rand"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
@@ -55,13 +57,27 @@ func (s Service) StartRecovery(ctx context.Context, from Origin, who Session, in
 	case fund && !strong(in.Fund, who.Email):
 		return Recovery{}, ErrWeak
 	}
-	c, err := s.prove(ctx, from, who, proof{kind: "RECOVERY_REQUEST", password: in.Password, lost: true})
+	const kind = "RECOVERY_REQUEST"
+	request := Request{ID: rand.Text(), Kind: in.Kind, Attachment: in.Attachment, Token: tokenDigest(in.Token.Reveal())}
+	if fund {
+		// Without the link there is nothing to compare. Recover uses it up.
+		owner, err := s.Store.Redeem(ctx, request.Token, Recover.Purpose)
+		if err != nil && err != ErrToken {
+			return Recovery{}, err
+		}
+		if err != nil || owner.UID != who.UID || owner.Identity != who.Revision {
+			if err = s.Store.Reject(ctx, from, who.Email, who.UID, kind, "TOKEN_INVALID"); err != nil {
+				return Recovery{}, err
+			}
+			return Recovery{}, ErrToken
+		}
+	}
+	c, err := s.prove(ctx, from, who, proof{kind: kind, password: in.Password, lost: true})
 	if err != nil {
 		return Recovery{}, err
 	}
-	request := Request{ID: rand.Text(), Kind: in.Kind, Attachment: in.Attachment, Token: tokenDigest(in.Token.Reveal())}
 	if fund {
-		if request.Fund, err = s.fresh(ctx, in.Fund, c); err != nil {
+		if request.Fund, err = s.fresh(ctx, from, in.Fund, c, kind, ByLink); err != nil {
 			return Recovery{}, err
 		}
 	}
@@ -73,16 +89,20 @@ func (s Service) ReadRecovery(ctx context.Context, who Session) (Recovery, error
 }
 
 // Review is the decision of one member of the staff. Who may decide is up to the
-// operations console, which knows its people.
+// operations console. By is the number that a person keeps for good, never a
+// name that can be changed or given to somebody else.
 type Review struct {
 	ID, By, Reason string
 	Approve        bool
 }
 
+var staff = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,119}$`)
+
 // ReviewRecovery releases an account after two different people agreed. One is
-// enough to refuse, with a reason.
+// enough to refuse. Both say why.
 func (s Service) ReviewRecovery(ctx context.Context, from Origin, in Review) (Recovery, error) {
-	if in.By == "" || len(in.Reason) > 500 || !in.Approve && strings.TrimSpace(in.Reason) == "" {
+	in.By, in.Reason = strings.ToLower(strings.TrimSpace(in.By)), strings.TrimSpace(in.Reason)
+	if !staff.MatchString(in.By) || in.Reason == "" || utf8.RuneCountInString(in.Reason) > 500 {
 		return Recovery{}, ErrInvalid
 	}
 	return s.Store.Review(ctx, from, in)

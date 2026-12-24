@@ -16,7 +16,7 @@ import (
 
 // Security are the use cases that change how a customer proves who it is.
 type Security interface {
-	ForgotPassword(context.Context, auth.Origin, ports.Secret) (time.Time, error)
+	ForgotPassword(ctx context.Context, from auth.Origin, email, device ports.Secret) (time.Time, error)
 	ResetPassword(ctx context.Context, from auth.Origin, token, next ports.Secret) (auth.Pass, error)
 	ChangePassword(context.Context, auth.Origin, auth.Session, auth.PasswordChange) (auth.Pass, error)
 	SetFundPassword(context.Context, auth.Origin, auth.Session, auth.FundPasswordChange) (auth.Pass, error)
@@ -54,7 +54,7 @@ func (w Wallet) forgotPassword(ctx context.Context, c *app.RequestContext, from 
 	if err := w.decode(c, &in); err != nil {
 		return nil, err
 	}
-	return accepted(w.Accounts.ForgotPassword(ctx, from, ports.NewSecret(in.Email)))
+	return accepted(w.Accounts.ForgotPassword(ctx, from, ports.NewSecret(in.Email), w.device(c)))
 }
 
 // resetPassword opens no session. The browser is known from now on, so that its

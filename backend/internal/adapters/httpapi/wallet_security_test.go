@@ -38,8 +38,8 @@ func (k *clerk) pass(session bool) auth.Pass {
 	return out
 }
 
-func (k *clerk) ForgotPassword(_ context.Context, from auth.Origin, to ports.Secret) (time.Time, error) {
-	return walletNow, k.ask("forgot", from, auth.Session{}, to)
+func (k *clerk) ForgotPassword(_ context.Context, from auth.Origin, to, device ports.Secret) (time.Time, error) {
+	return walletNow, k.ask("forgot", from, auth.Session{}, [2]ports.Secret{to, device})
 }
 func (k *clerk) ResetPassword(_ context.Context, from auth.Origin, token, next ports.Secret) (auth.Pass, error) {
 	return k.pass(false), k.ask("reset", from, auth.Session{}, [2]ports.Secret{token, next})
@@ -133,7 +133,7 @@ func TestWalletSecurityRoutes(t *testing.T) {
 		out     proto.Message
 		cookies []string
 	}{
-		forgotRoute:        {"forgot", s("person@example.test"), mailed, nil},
+		forgotRoute:        {"forgot", [2]ports.Secret{s("person@example.test"), s("mine")}, mailed, nil},
 		resetRoute:         {"reset", [2]ports.Secret{s("the link"), s("next")}, nil, []string{known}},
 		passwordRoute:      {"password", auth.PasswordChange{Current: s("current"), Next: s("next"), Code: s("123456")}, nil, []string{left, known}},
 		fundRoute:          {"fund", auth.FundPasswordChange{Login: s("login"), Current: s("current"), Next: s("next"), Code: s("123456")}, session, []string{entered, known}},
@@ -149,7 +149,7 @@ func TestWalletSecurityRoutes(t *testing.T) {
 		localeRoute:        {"locale " + k.live.CSRF(), "zh-CN", moved, nil},
 	} {
 		k.calls = nil
-		got := c.call(route, securityBodies[route])
+		got := c.call(route, securityBodies[route], "Cookie", c.cookie()+"="+k.live.Cookie()+"; "+c.cookie()+"-device=mine")
 		status := 200
 		if want.out == nil {
 			status = 204

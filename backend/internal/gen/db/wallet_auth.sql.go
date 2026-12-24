@@ -622,7 +622,7 @@ WITH links AS (
 ), changes AS (
     UPDATE wallet_email_changes c SET status = 'CANCELLED' WHERE c.entity_id = $1 AND c.uid = $2 AND c.status = 'PENDING'
 ), requests AS (
-    UPDATE wallet_recoveries r SET status = 'REJECTED', decided_by = 'identity-change', decided_at = clock_timestamp(), reason = 'the identity has changed since the request'
+    UPDATE wallet_recoveries r SET status = 'REJECTED', decided_by = 'system:identity-change', decided_at = clock_timestamp(), reason = 'the identity has changed since the request'
     WHERE r.entity_id = $1 AND r.uid = $2 AND r.status = 'PENDING_REVIEW'
 ), factors AS (
     UPDATE wallet_totp_factors f SET status = 'RETIRED' WHERE f.entity_id = $1 AND f.uid = $2 AND f.status = 'ENROLLING'
@@ -640,6 +640,26 @@ type EndWalletIdentityParams struct {
 func (q *Queries) EndWalletIdentity(ctx context.Context, arg EndWalletIdentityParams) error {
 	_, err := q.db.Exec(ctx, endWalletIdentity, arg.EntityID, arg.Uid)
 	return err
+}
+
+const endWalletRecovery = `-- name: EndWalletRecovery :execrows
+UPDATE wallet_recoveries SET status = 'REJECTED', decided_by = 'system:expired', decided_at = clock_timestamp(), reason = 'nobody has decided in time'
+WHERE entity_id = $1 AND uid = $2 AND status = 'PENDING_REVIEW'
+    AND created_at <= clock_timestamp() - $3::bigint * interval '1 microsecond'
+`
+
+type EndWalletRecoveryParams struct {
+	EntityID string
+	Uid      string
+	LifeUs   int64
+}
+
+func (q *Queries) EndWalletRecovery(ctx context.Context, arg EndWalletRecoveryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endWalletRecovery, arg.EntityID, arg.Uid, arg.LifeUs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const knownWalletDevice = `-- name: KnownWalletDevice :one
@@ -973,17 +993,23 @@ func (q *Queries) ReturnWalletTurn(ctx context.Context, arg ReturnWalletTurnPara
 }
 
 const reviewWalletRecovery = `-- name: ReviewWalletRecovery :exec
-UPDATE wallet_recoveries SET reviewed_by = $1, reviewed_at = clock_timestamp() WHERE entity_id = $2 AND recovery_id = $3
+UPDATE wallet_recoveries SET reviewed_by = $1, reviewed_at = clock_timestamp(), review_reason = $2 WHERE entity_id = $3 AND recovery_id = $4
 `
 
 type ReviewWalletRecoveryParams struct {
 	Reviewer   pgtype.Text
+	Reason     string
 	EntityID   string
 	RecoveryID string
 }
 
 func (q *Queries) ReviewWalletRecovery(ctx context.Context, arg ReviewWalletRecoveryParams) error {
-	_, err := q.db.Exec(ctx, reviewWalletRecovery, arg.Reviewer, arg.EntityID, arg.RecoveryID)
+	_, err := q.db.Exec(ctx, reviewWalletRecovery,
+		arg.Reviewer,
+		arg.Reason,
+		arg.EntityID,
+		arg.RecoveryID,
+	)
 	return err
 }
 
@@ -1386,10 +1412,14 @@ func (q *Queries) WalletEvidence(ctx context.Context, arg WalletEvidenceParams) 
 }
 
 const walletRecovery = `-- name: WalletRecovery :one
-SELECT recovery_id, kind, status, created_at, decided_at FROM wallet_recoveries WHERE entity_id = $1 AND uid = $2 ORDER BY created_at DESC LIMIT 1
+SELECT r.recovery_id, r.kind, (CASE WHEN o.over THEN 'REJECTED' ELSE r.status END)::text AS status, r.created_at, (CASE WHEN o.over THEN o.ends ELSE r.decided_at END)::timestamptz AS decided_at
+FROM wallet_recoveries r CROSS JOIN LATERAL (SELECT e.ends, r.status = 'PENDING_REVIEW' AND e.ends <= clock_timestamp() AS over
+    FROM (SELECT r.created_at + $1::bigint * interval '1 microsecond' AS ends) e) o
+WHERE r.entity_id = $2 AND r.uid = $3 ORDER BY r.created_at DESC LIMIT 1
 `
 
 type WalletRecoveryParams struct {
+	LifeUs   int64
 	EntityID string
 	Uid      string
 }
@@ -1402,8 +1432,9 @@ type WalletRecoveryRow struct {
 	DecidedAt  pgtype.Timestamptz
 }
 
+// A request that nobody decided in time is over, also before anything says so.
 func (q *Queries) WalletRecovery(ctx context.Context, arg WalletRecoveryParams) (WalletRecoveryRow, error) {
-	row := q.db.QueryRow(ctx, walletRecovery, arg.EntityID, arg.Uid)
+	row := q.db.QueryRow(ctx, walletRecovery, arg.LifeUs, arg.EntityID, arg.Uid)
 	var i WalletRecoveryRow
 	err := row.Scan(
 		&i.RecoveryID,

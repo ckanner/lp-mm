@@ -207,7 +207,7 @@ WITH links AS (
 ), changes AS (
     UPDATE wallet_email_changes c SET status = 'CANCELLED' WHERE c.entity_id = sqlc.arg(entity_id) AND c.uid = sqlc.arg(uid) AND c.status = 'PENDING'
 ), requests AS (
-    UPDATE wallet_recoveries r SET status = 'REJECTED', decided_by = 'identity-change', decided_at = clock_timestamp(), reason = 'the identity has changed since the request'
+    UPDATE wallet_recoveries r SET status = 'REJECTED', decided_by = 'system:identity-change', decided_at = clock_timestamp(), reason = 'the identity has changed since the request'
     WHERE r.entity_id = sqlc.arg(entity_id) AND r.uid = sqlc.arg(uid) AND r.status = 'PENDING_REVIEW'
 ), factors AS (
     UPDATE wallet_totp_factors f SET status = 'RETIRED' WHERE f.entity_id = sqlc.arg(entity_id) AND f.uid = sqlc.arg(uid) AND f.status = 'ENROLLING'
@@ -283,7 +283,16 @@ INSERT INTO wallet_recoveries (entity_id, recovery_id, uid, kind, attachment_id,
 VALUES (sqlc.arg(entity_id), sqlc.arg(recovery_id), sqlc.arg(uid), sqlc.arg(kind), sqlc.narg(attachment_id), sqlc.narg(fund_revision), sqlc.arg(identity_revision));
 
 -- name: WalletRecovery :one
-SELECT recovery_id, kind, status, created_at, decided_at FROM wallet_recoveries WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) ORDER BY created_at DESC LIMIT 1;
+-- A request that nobody decided in time is over, also before anything says so.
+SELECT r.recovery_id, r.kind, (CASE WHEN o.over THEN 'REJECTED' ELSE r.status END)::text AS status, r.created_at, (CASE WHEN o.over THEN o.ends ELSE r.decided_at END)::timestamptz AS decided_at
+FROM wallet_recoveries r CROSS JOIN LATERAL (SELECT e.ends, r.status = 'PENDING_REVIEW' AND e.ends <= clock_timestamp() AS over
+    FROM (SELECT r.created_at + sqlc.arg(life_us)::bigint * interval '1 microsecond' AS ends) e) o
+WHERE r.entity_id = sqlc.arg(entity_id) AND r.uid = sqlc.arg(uid) ORDER BY r.created_at DESC LIMIT 1;
+
+-- name: EndWalletRecovery :execrows
+UPDATE wallet_recoveries SET status = 'REJECTED', decided_by = 'system:expired', decided_at = clock_timestamp(), reason = 'nobody has decided in time'
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'PENDING_REVIEW'
+    AND created_at <= clock_timestamp() - sqlc.arg(life_us)::bigint * interval '1 microsecond';
 
 -- name: WalletRecoveryOwner :one
 SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id)), '')::text AS uid;
@@ -294,7 +303,7 @@ SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')
 WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
 
 -- name: ReviewWalletRecovery :exec
-UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp() WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
+UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason) WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
 
 -- name: DecideWalletRecovery :exec
 UPDATE wallet_recoveries SET status = sqlc.arg(status), decided_by = sqlc.arg(reviewer), decided_at = clock_timestamp(), reason = sqlc.arg(reason)

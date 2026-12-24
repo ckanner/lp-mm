@@ -651,8 +651,9 @@ CREATE TRIGGER wallet_security_events_facts BEFORE UPDATE OR DELETE ON wallet_se
 CREATE TABLE wallet_login_guards (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- PAIR is one address from one source. PROOF counts the guesses of whoever
-    -- already has the password or a session. The last three count mails.
-    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'SIGNUP', 'MAIL', 'FORGOT')),
+    -- already has the password or a session. CODE and FUND count the looks at a
+    -- second secret, whatever becomes of the identity. The rest counts mails.
+    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'CODE', 'CODE_DAY', 'FUND', 'FUND_DAY', 'SIGNUP', 'MAIL', 'FORGOT', 'FORGOT_DAY', 'NOTICE_DAY')),
     subject_hmac bytea NOT NULL CHECK (octet_length(subject_hmac) = 32),
     subject_hmac_key_version integer NOT NULL CHECK (subject_hmac_key_version > 0),
     failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
@@ -693,9 +694,12 @@ CREATE TABLE wallet_recoveries (
     fund_revision bigint,
     identity_revision bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    reviewed_by text CHECK (reviewed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- Permanent numbers of the staff, in one spelling only. A request that ends
+    -- by itself was decided by the system.
+    reviewed_by text CHECK (reviewed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reviewed_at timestamptz,
-    decided_by text CHECK (decided_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    review_reason text NOT NULL DEFAULT '' CHECK (length(review_reason) <= 500),
+    decided_by text CHECK (decided_by ~ '^(system:)?[a-z0-9][a-z0-9_.-]{0,119}$'),
     decided_at timestamptz,
     reason text NOT NULL DEFAULT '' CHECK (length(reason) <= 500),
     PRIMARY KEY (entity_id, recovery_id),
@@ -703,12 +707,14 @@ CREATE TABLE wallet_recoveries (
     FOREIGN KEY (entity_id, uid, fund_revision) REFERENCES wallet_fund_passwords (entity_id, uid, revision),
     CONSTRAINT wallet_recovery_evidence CHECK (
         (kind = 'LOST_TOTP') = (attachment_id IS NOT NULL) AND (kind = 'LOST_FUND_PASSWORD') = (fund_revision IS NOT NULL)),
-    CONSTRAINT wallet_recovery_review CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL)),
+    CONSTRAINT wallet_recovery_review CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL) AND (reviewed_by IS NULL) = (btrim(review_reason) = '')),
     CONSTRAINT wallet_recovery_decision CHECK (
         CASE status WHEN 'PENDING_REVIEW' THEN num_nonnulls(decided_by, decided_at) = 0 ELSE num_nonnulls(decided_by, decided_at) = 2 END),
-    -- Two people release an account. One is enough to refuse, with a reason.
+    -- Two people release an account. One is enough to refuse. Each has a reason.
     CONSTRAINT wallet_recovery_two_people CHECK (status <> 'APPROVED' OR coalesce(reviewed_by <> decided_by, false)),
-    CONSTRAINT wallet_recovery_reason CHECK (status <> 'REJECTED' OR btrim(reason) <> '')
+    CONSTRAINT wallet_recovery_reason CHECK (status = 'PENDING_REVIEW' OR btrim(reason) <> ''),
+    -- Whoever lost something long ago may be somebody else by now.
+    CONSTRAINT wallet_recovery_in_time CHECK (status <> 'APPROVED' OR decided_at < created_at + interval '168 hours')
 );
 
 CREATE UNIQUE INDEX wallet_recovery_pending ON wallet_recoveries (entity_id, uid) WHERE status = 'PENDING_REVIEW';
@@ -716,8 +722,8 @@ CREATE INDEX wallet_recoveries_attachment ON wallet_recoveries (entity_id, attac
 CREATE TRIGGER wallet_recoveries_clock BEFORE INSERT OR UPDATE ON wallet_recoveries
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'reviewed_at', 'decided_at');
 CREATE TRIGGER wallet_recoveries_columns BEFORE UPDATE OR DELETE ON wallet_recoveries
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'reviewed_by', 'reviewed_at', 'decided_by', 'decided_at', 'reason');
-CREATE TRIGGER wallet_recoveries_once_reviewed_by BEFORE UPDATE OF reviewed_by ON wallet_recoveries
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'reviewed_by', 'reviewed_at', 'review_reason', 'decided_by', 'decided_at', 'reason');
+CREATE TRIGGER wallet_recoveries_once_reviewed_by BEFORE UPDATE OF reviewed_by, review_reason ON wallet_recoveries
     FOR EACH ROW WHEN (OLD.reviewed_by IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_recoveries_once_decided_by BEFORE UPDATE OF decided_by ON wallet_recoveries
     FOR EACH ROW WHEN (OLD.decided_by IS NOT NULL) EXECUTE FUNCTION wallet_once();

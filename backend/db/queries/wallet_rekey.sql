@@ -15,6 +15,27 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
         WHERE payload_key_version <> sqlc.arg(key_version)::integer OR payload_hmac_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
 
+-- name: OtherWalletKeys :many
+-- Every table with a key that no group replaces. Counters of the sign-in run out
+-- and the security log keeps the key it was written with. A test compares this
+-- list with the columns of the database.
+SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
+    SELECT 'kyc_drafts' AS table_name, count(*) AS rows FROM kyc_drafts WHERE payload_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_applications', count(*) FROM kyc_applications WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR payload_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_beneficial_owners', count(*) FROM kyc_beneficial_owners WHERE details_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_attachments', count(*) FROM kyc_attachments WHERE key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_review_events', count(*) FROM kyc_review_events WHERE note_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'wallet_virtual_accounts', count(*) FROM wallet_virtual_accounts WHERE details_key_version <> sqlc.arg(key_version)::integer OR account_hmac_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer OR target_hmac_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer OR counterparty_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'channel_transfers', count(*) FROM channel_transfers WHERE counterparty_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
+) other WHERE other.rows > 0 ORDER BY other.table_name;
+
 -- name: RegisterWalletKeys :exec
 -- Only the owner of the database may do this.
 INSERT INTO wallet_key_versions (table_name, key_column, key_version, registered_by, reference)

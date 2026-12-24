@@ -63,29 +63,42 @@ func (t Tiers) valid() bool { return t.Own > 0 && t.Own <= t.Near && t.Near <= t
 // others have. A source may fail for several addresses, because many customers
 // can share it. A proof is asked from somebody who already has the password or a
 // session, so all sources share its count.
+//
+// Guess bounds the looks at a second secret, for the customer and not for the
+// identity: a code of the authenticator, or the fund password. Nothing but the
+// secret itself gives one of them back. With three codes that are right at any
+// moment, ten looks a day find one with a chance of 1 in 1100 in thirty days.
 type Rules struct {
 	Window             time.Duration
 	Pair, Peer         Tiers // Attempts of one window.
 	Email, Proof       int
+	Guess              Daily
+	Letters            int           // To one address in a day, for each kind that a stranger can ask for.
 	Device             time.Duration // How long a browser stays known to an account.
 	Resend, Link       time.Duration
 	Full, Idle, Rescue time.Duration
 	Enrol, Cooldown    time.Duration
+	Review             time.Duration // How long a request for recovery can be approved.
 }
+
+// Daily bounds one window and one day.
+type Daily struct{ Window, Day int }
+
+const Day = 24 * time.Hour
 
 func Standard() Rules {
 	return Rules{
-		Window: 15 * time.Minute, Pair: Tiers{5, 10, 20}, Peer: Tiers{30, 60, 120}, Email: 50, Proof: 5, Device: 90 * 24 * time.Hour,
+		Window: 15 * time.Minute, Pair: Tiers{5, 10, 20}, Peer: Tiers{30, 60, 120}, Email: 50, Proof: 5, Guess: Daily{5, 10}, Letters: 10, Device: 90 * Day,
 		Resend: time.Minute, Link: 30 * time.Minute,
 		Full: 12 * time.Hour, Idle: 30 * time.Minute, Rescue: 30 * time.Minute,
-		Enrol: 10 * time.Minute, Cooldown: 24 * time.Hour,
+		Enrol: 10 * time.Minute, Cooldown: Day, Review: 7 * Day,
 	}
 }
 
 func (r Rules) Valid() bool {
-	return r.Pair.valid() && r.Peer.valid() && 2*r.Pair.Wide < r.Email && r.Proof > 0 && min(r.Window, r.Device, r.Resend, r.Link, r.Full, r.Idle, r.Rescue, r.Enrol) > 0 &&
-		r.Link <= 24*time.Hour && max(r.Full, r.Rescue) <= 30*24*time.Hour && r.Device <= 180*24*time.Hour &&
-		r.Cooldown >= 24*time.Hour && r.Cooldown <= 30*24*time.Hour && r.Cooldown%time.Hour == 0
+	return r.Pair.valid() && r.Peer.valid() && 2*r.Pair.Wide < r.Email && min(r.Proof, r.Guess.Window, r.Letters) > 0 && r.Guess.Window <= r.Guess.Day && min(r.Window, r.Device, r.Resend, r.Link, r.Full, r.Idle, r.Rescue, r.Enrol, r.Review) > 0 &&
+		r.Link <= Day && max(r.Full, r.Rescue) <= 30*Day && r.Device <= 180*Day && r.Review <= 7*Day &&
+		r.Cooldown >= Day && r.Cooldown <= 30*Day && r.Cooldown%time.Hour == 0
 }
 
 // The contract bounds the length above. A password that repeats the address is

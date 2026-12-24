@@ -8,6 +8,7 @@ import (
 	"crypto/sha1" //nolint:gosec // RFC 6238 as every authenticator implements it.
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -160,7 +161,7 @@ func TestWalletReset(t *testing.T) {
 
 	forgot := func(n int, address, want string) {
 		t.Helper()
-		again, err := c.ForgotPassword(ctx, from(n), ports.NewSecret(address))
+		again, err := c.ForgotPassword(ctx, from(n), ports.NewSecret(address), ports.Secret{})
 		if answered(t, err, want); err == nil && (time.Until(again) < 50*time.Second || time.Until(again) > time.Minute) {
 			t.Fatal("wrong time", again)
 		}
@@ -234,7 +235,10 @@ func TestWalletPasswordChange(t *testing.T) {
 	p := c.client(t, d, 1, "person@example.test")
 	elsewhere, err := c.enter(t, 2, p.email, customerPassword)
 	answered(t, err, "")
-	answered(t, func() error { _, err := c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email)); return err }(), "")
+	answered(t, func() error {
+		_, err := c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email), ports.Secret{})
+		return err
+	}(), "")
 	reset := tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
 	change := func(c *customers, current, next string) error {
 		_, err := c.ChangePassword(ctx, from(1), p.pass.Session, walletauth.PasswordChange{Current: ports.NewSecret(current), Next: ports.NewSecret(next)})
@@ -421,17 +425,17 @@ func TestWalletFundPassword(t *testing.T) {
 	p.read(t)
 	answered(t, p.pass.Session.MayMoveFunds(true), "")
 
-	// Whoever finds an open session cannot try fund passwords for long, and a
-	// new identity starts without those guesses.
+	// Whoever finds an open session cannot try fund passwords for long. A new
+	// identity takes these guesses along.
 	guess := walletauth.FundPasswordChange{Login: ports.NewSecret(customerPassword), Current: ports.NewSecret("a wrong fund password"), Next: ports.NewSecret(nextPassword)}
-	for range 5 {
+	for range 4 { // The first of the five was the wrong one above.
 		_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, guess)
 		answered(t, err, "FUND_PASSWORD_INVALID")
 	}
 	guess.Current, guess.Code = ports.NewSecret(fundPassword), p.code(t)
 	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, guess)
 	answered(t, err, "ACCOUNT_LOCKED")
-	_, err = c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email))
+	_, err = c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email), ports.Secret{})
 	answered(t, err, "")
 	reset := tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
 	_, err = c.ResetPassword(ctx, from(1), reset, ports.NewSecret(fundPassword))
@@ -440,6 +444,9 @@ func TestWalletFundPassword(t *testing.T) {
 	answered(t, err, "")
 	p.signIn(t, nextPassword)
 	guess.Login, guess.Next, guess.Code = ports.NewSecret(nextPassword), ports.NewSecret("another secret for the money"), p.code(t)
+	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, guess)
+	answered(t, err, "ACCOUNT_LOCKED")
+	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '16 minutes',locked_until=locked_until-interval '16 minutes' WHERE kind='FUND'")
 	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, guess)
 	answered(t, err, "")
 	expect(t, d.b, "(SELECT fund_revision=2 FROM wallet_users WHERE uid='"+p.pass.Session.UID+"') AND "+nobodyPaid)
@@ -496,7 +503,7 @@ func TestWalletEmailChange(t *testing.T) {
 
 	// Each side needs the session of the same customer. Either comes first.
 	d.letters(t)
-	_, err = c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email))
+	_, err = c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email), ports.Secret{})
 	answered(t, err, "")
 	reset := tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
 	_, err = propose(p, "Next@example.test")
@@ -672,15 +679,19 @@ func TestWalletRecovery(t *testing.T) {
 		t.Fatal("wrong request")
 	}
 	review := func(id, by string, approve bool) error {
-		_, err := c.ReviewRecovery(ctx, from(8), walletauth.Review{ID: id, By: by, Approve: approve, Reason: "checked"})
+		_, err := c.ReviewRecovery(ctx, from(8), walletauth.Review{ID: id, By: by, Approve: approve, Reason: "checked by " + by})
 		return err
 	}
 	answered(t, review("nothing", "ops-1", true), "NOT_FOUND")
 	answered(t, review(seen.ID, "ops-1", true), "")
-	answered(t, review(seen.ID, "ops-1", true), "FORBIDDEN")
+	// One person stays one, however the number is written.
+	for _, same := range []string{"ops-1", "OPS-1", " Ops-1 "} {
+		answered(t, review(seen.ID, same, true), "FORBIDDEN")
+	}
 	p.read(t)
 	answered(t, review(seen.ID, "ops-2", true), "")
 	answered(t, review(seen.ID, "ops-2", true), "CONFLICT")
+	expect(t, d.b, "(SELECT (reviewed_by,review_reason,decided_by,reason)=('ops-1','checked by ops-1','ops-2','checked by ops-2') FROM wallet_recoveries)")
 	p.gone(t)
 	_, err = c.Read(ctx, rescue.Ticket)
 	answered(t, err, "UNAUTHENTICATED")
@@ -709,7 +720,7 @@ func TestWalletRecovery(t *testing.T) {
 	p.pass, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
 	answered(t, err, "")
 	answered(t, review(seen.ID, "ops-2", true), "CONFLICT")
-	expect(t, d.b, "(SELECT status='REJECTED' AND decided_by='identity-change' FROM wallet_recoveries WHERE kind='LOST_FUND_PASSWORD')")
+	expect(t, d.b, "(SELECT status='REJECTED' AND decided_by='system:identity-change' FROM wallet_recoveries WHERE kind='LOST_FUND_PASSWORD')")
 
 	rescue = p.pass
 	forgot.Token = mailed()
@@ -717,16 +728,270 @@ func TestWalletRecovery(t *testing.T) {
 	seen, err = c.ReadRecovery(ctx, p.pass.Session)
 	answered(t, err, "")
 	answered(t, review(seen.ID, "ops-1", false), "")
-	forgot.Token = mailed()
-	answered(t, start(p.pass.Session, forgot), "")
-	seen, err = c.ReadRecovery(ctx, p.pass.Session)
-	answered(t, err, "")
-	answered(t, review(seen.ID, "ops-1", true), "")
+
+	// A request is good for a week, up to the last moment of it.
+	ask := func() {
+		t.Helper()
+		forgot.Token = mailed()
+		answered(t, start(p.pass.Session, forgot), "")
+		seen, err = c.ReadRecovery(ctx, p.pass.Session)
+		answered(t, err, "")
+		answered(t, review(seen.ID, "ops-1", true), "")
+	}
+	old := func(age string) {
+		t.Helper()
+		// Those before it stay before it.
+		d.past(t, "UPDATE wallet_recoveries SET created_at=created_at-interval '400 hours',decided_at=decided_at-interval '400 hours' WHERE status<>'PENDING_REVIEW'")
+		d.past(t, "UPDATE wallet_recoveries SET created_at=clock_timestamp()-interval '168 hours'+interval '"+age+"',reviewed_at=reviewed_at-interval '168 hours' WHERE status='PENDING_REVIEW'")
+	}
+	ask()
+	old("0")
+	late, err := c.ReadRecovery(ctx, p.pass.Session)
+	if answered(t, err, ""); late.ID != seen.ID || late.Status != "REJECTED" || !late.DecidedAt.Equal(late.SubmittedAt.Add(168*time.Hour)) {
+		t.Fatal("still open", late)
+	}
+	answered(t, review(seen.ID, "ops-2", true), "CONFLICT")
+	expect(t, d.b, "(SELECT status='REJECTED' AND decided_by='system:expired' AND reviewed_by='ops-1' FROM wallet_recoveries WHERE recovery_id='"+seen.ID+"') AND (SELECT count(*)=1 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='EXPIRED')")
+	ask()
+	old("0")
+	ask() // The one before is no obstacle, though nobody has closed it.
+	d.past(t, "UPDATE wallet_login_guards SET failures=0 WHERE kind LIKE 'FUND%'")
+	old("20 seconds")
 	answered(t, review(seen.ID, "ops-2", true), "")
 	p.gone(t)
 	p.signIn(t, customerPassword)
 	set.Current, set.Next = forgot.Fund, ports.NewSecret("the fourth secret for the money")
 	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
 	answered(t, err, "")
+	expect(t, d.b, nobodyPaid)
+}
+
+// Every answer about the fund password costs a look, whoever asks and by which
+// way, and a new identity does not bring one back.
+func TestWalletFundGuesses(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	p := c.client(t, d, 1, "person@example.test")
+	p.fund(t)
+	password := customerPassword
+	looks := func(kind string, n int) {
+		t.Helper()
+		expect(t, d.b, fmt.Sprintf("(SELECT coalesce(max(failures),0)=%d FROM wallet_login_guards WHERE kind='%s' AND updated_at=(SELECT max(updated_at) FROM wallet_login_guards WHERE kind='%[2]s'))", n, kind))
+	}
+	later := func(age string) {
+		t.Helper()
+		d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '"+age+"',locked_until=locked_until-interval '"+age+"'")
+	}
+	recover := func(token ports.Secret, guess string) error {
+		_, err := c.StartRecovery(ctx, from(1), p.pass.Session, walletauth.RecoveryRequest{Kind: "LOST_FUND_PASSWORD", Password: ports.NewSecret(password), Token: token, Fund: ports.NewSecret(guess)})
+		return err
+	}
+	// Without the letter right and wrong look the same, and it is on record.
+	for range 6 {
+		for _, guess := range []string{fundPassword, "a wrong fund password"} {
+			answered(t, recover(ports.NewSecret("no such link"), guess), "TOKEN_INVALID")
+		}
+	}
+	looks("FUND", 0)
+	expect(t, d.b, "(SELECT count(*)=12 FROM wallet_security_events WHERE kind='RECOVERY_REQUEST' AND reason_code='TOKEN_INVALID')")
+	// Nor does the letter of another customer help.
+	q := c.client(t, d, 2, "other@example.test")
+	d.letters(t)
+	_, err := c.SendRecoveryMail(ctx, from(2), q.pass.Session)
+	answered(t, err, "")
+	answered(t, recover(tokenIn(t, c.letter(t), "mail.recovery", q.email, "/recovery"), fundPassword), "TOKEN_INVALID")
+
+	// With it there are five, and ten in a day.
+	d.letters(t)
+	_, err = c.SendRecoveryMail(ctx, from(1), p.pass.Session)
+	answered(t, err, "")
+	link := tokenIn(t, c.letter(t), "mail.recovery", p.email, "/recovery")
+	for n := range 5 {
+		answered(t, recover(link, fundPassword), "PASSWORD_REUSED")
+		looks("FUND", n+1)
+	}
+	answered(t, recover(link, fundPassword), "ACCOUNT_LOCKED")
+	expect(t, d.b, "(SELECT count(*)=5 FROM wallet_security_events WHERE kind='RECOVERY_REQUEST' AND reason_code='REUSED')")
+
+	// The change of the password asks the same question. A wrong guess changes it,
+	// ends the session and is still counted.
+	change := func(next string) error {
+		pass, err := c.ChangePassword(ctx, from(1), p.pass.Session, walletauth.PasswordChange{Current: ports.NewSecret(password), Next: ports.NewSecret(next)})
+		if err == nil {
+			password = next
+			in := login(p.email, password)
+			in.Device = pass.Device
+			p.pass, err = c.SignIn(ctx, from(1), in)
+		}
+		return err
+	}
+	for n := range 5 {
+		if n%2 == 0 {
+			answered(t, change(fmt.Sprintf("a guess with number %d", n)), "")
+		} else {
+			answered(t, change(fundPassword), "PASSWORD_REUSED")
+		}
+		looks("FUND", n+1)
+	}
+	expect(t, d.b, "(SELECT identity_revision=5 FROM wallet_users WHERE email_verified_at IS NOT NULL AND fund_revision=1)")
+	answered(t, change(fundPassword), "ACCOUNT_LOCKED")
+	answered(t, change("a guess with number 9"), "ACCOUNT_LOCKED")
+	// The old one is still asked for at its own change, out of the same looks.
+	set := walletauth.FundPasswordChange{Login: ports.NewSecret(password), Current: ports.NewSecret(fundPassword), Next: ports.NewSecret("another secret for the money")}
+	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
+	answered(t, err, "ACCOUNT_LOCKED")
+
+	// A reset asks it too. Its looks are those of the letters, and three are left
+	// after one window: ten in a day.
+	later("16 minutes")
+	reset := func(next string) error {
+		d.letters(t)
+		_, err := c.ForgotPassword(ctx, from(1), ports.NewSecret(p.email), p.pass.Device)
+		answered(t, err, "")
+		pass, err := c.ResetPassword(ctx, from(1), tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password"), ports.NewSecret(next))
+		if err == nil {
+			password, p.pass.Device = next, pass.Device
+		}
+		return err
+	}
+	for n := range 5 {
+		if n%2 == 0 {
+			answered(t, reset(fmt.Sprintf("a reset with number %d", n)), "")
+		} else {
+			answered(t, reset(fundPassword), "PASSWORD_REUSED")
+		}
+	}
+	looks("FUND_DAY", 10)
+	answered(t, reset(fundPassword), "ACCOUNT_LOCKED")
+	later("16 minutes")
+	answered(t, reset(fundPassword), "ACCOUNT_LOCKED")
+	later("23 hours")
+	answered(t, reset(fundPassword), "ACCOUNT_LOCKED")
+	later("1 hour")
+	answered(t, reset(fundPassword), "PASSWORD_REUSED")
+	expect(t, d.b, "(SELECT count(*)=0 FROM wallet_recoveries) AND "+nobodyPaid)
+}
+
+// Whoever has only the mailbox can reset the password every minute. The codes of
+// the authenticator stay out of reach: five looks, ten in a day, for everybody.
+func TestWalletCodeGuesses(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	p := c.client(t, d, 1, "person@example.test")
+	p.bind(t)
+	later := func(age string) {
+		t.Helper()
+		d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '"+age+"',locked_until=locked_until-interval '"+age+"'")
+	}
+	n := 0
+	steal := func(source int) walletauth.SignIn {
+		t.Helper()
+		n++
+		d.letters(t)
+		_, err := c.ForgotPassword(ctx, from(source), ports.NewSecret(p.email), ports.Secret{})
+		answered(t, err, "")
+		next := fmt.Sprintf("a stolen password %d", n)
+		pass, err := c.ResetPassword(ctx, from(source), tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password"), ports.NewSecret(next))
+		answered(t, err, "")
+		in := login(p.email, next)
+		in.Device, in.Code = pass.Device, ports.NewSecret("000000x")
+		return in
+	}
+	// An old password never gets as far as a look, so it locks nobody out.
+	in := login(p.email, "an older password")
+	in.Device, in.Code = p.pass.Device, ports.NewSecret("000000x")
+	for range 5 {
+		_, err := c.SignIn(ctx, from(1), in)
+		answered(t, err, "INVALID_CREDENTIALS")
+	}
+	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_login_guards WHERE kind='CODE' AND failures>0)")
+
+	judged := 0
+	for source := range 4 {
+		in = steal(100 + source)
+		for range 5 {
+			_, err := c.SignIn(ctx, from(100+source), in)
+			if text := fmt.Sprint(err); strings.Contains(text, "OTP_INVALID") {
+				judged++
+			} else if !strings.Contains(text, "ACCOUNT_LOCKED") {
+				t.Fatal(text)
+			}
+		}
+	}
+	if judged != 5 {
+		t.Fatal("codes judged in one window", judged)
+	}
+	later("16 minutes")
+	in = steal(104)
+	for range 5 {
+		_, err := c.SignIn(ctx, from(104), in)
+		answered(t, err, "OTP_INVALID")
+	}
+	// The right code is locked with the wrong ones, until the day is over.
+	later("16 minutes")
+	in = steal(105)
+	in.Code = p.code(t)
+	_, err := c.SignIn(ctx, from(105), in)
+	answered(t, err, "ACCOUNT_LOCKED")
+	var r walletauth.Refusal
+	if errors.As(err, &r); time.Until(r.RetryAt) < 23*time.Hour || time.Until(r.RetryAt) > 24*time.Hour {
+		t.Fatal("wrong end", r.RetryAt)
+	}
+	// Somebody who has lost the authenticator is not kept from asking for help.
+	in.Recovery = true
+	_, err = c.SignIn(ctx, from(105), in)
+	answered(t, err, "")
+	in.Recovery = false
+	later("24 hours")
+	in.Code = p.code(t)
+	pass, err := c.SignIn(ctx, from(105), in)
+	answered(t, err, "")
+	// The customer gets each look back, and no more than that.
+	for range 12 {
+		d.past(t, "UPDATE wallet_totp_factors SET last_step=1 WHERE status='ACTIVE'")
+		in.Device, in.Code = pass.Device, p.code(t)
+		pass, err = c.SignIn(ctx, from(105), in)
+		answered(t, err, "")
+	}
+	expect(t, d.b, "(SELECT count(*)=2 AND max(failures)=0 FROM wallet_login_guards WHERE kind IN ('CODE','CODE_DAY')) AND "+nobodyPaid)
+}
+
+// Strangers can have ten letters a day sent to an address. A customer's own
+// browser is not held up by them.
+func TestWalletLettersOfADay(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	p := c.client(t, d, 1, "person@example.test")
+	sent := func(template string, n int) {
+		t.Helper()
+		expect(t, d.b, fmt.Sprintf("(SELECT count(*)=%d FROM wallet_mail_outbox WHERE template='%s')", n, template))
+	}
+	forgot := func(email string, device ports.Secret) error {
+		d.past(t, "UPDATE wallet_login_guards SET failures=0 WHERE kind='IP'")
+		_, err := c.ForgotPassword(ctx, from(9), ports.NewSecret(email), device)
+		return err
+	}
+	for _, email := range []string{p.email, "nobody@example.test"} {
+		for range 10 {
+			d.letters(t)
+			answered(t, forgot(email, ports.Secret{}), "")
+		}
+		d.letters(t)
+		answered(t, forgot(email, ports.Secret{}), "RATE_LIMITED")
+	}
+	sent("mail.resetPassword", 10)
+	// The refused request has left the turn to the customer.
+	answered(t, forgot(p.email, p.pass.Device), "")
+	answered(t, forgot("nobody@example.test", p.pass.Device), "RATE_LIMITED")
+	sent("mail.resetPassword", 11)
+	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '24 hours',locked_until=locked_until-interval '24 hours'")
+	answered(t, forgot(p.email, ports.Secret{}), "")
+	// The answer to a registration does not say that no letter went out.
+	for range 12 {
+		d.letters(t)
+		d.past(t, "UPDATE wallet_login_guards SET failures=0 WHERE kind='IP'")
+		answered(t, c.register(t, 9, p.email), "")
+	}
+	sent("mail.accountExists", 10)
 	expect(t, d.b, nobodyPaid)
 }

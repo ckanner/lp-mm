@@ -162,6 +162,53 @@ func (q *Queries) OpenWalletKeys(ctx context.Context, arg OpenWalletKeysParams) 
 	return i, err
 }
 
+const otherWalletKeys = `-- name: OtherWalletKeys :many
+SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
+    SELECT 'kyc_drafts' AS table_name, count(*) AS rows FROM kyc_drafts WHERE payload_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_applications', count(*) FROM kyc_applications WHERE content_hmac_key_version <> $1::integer OR payload_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_beneficial_owners', count(*) FROM kyc_beneficial_owners WHERE details_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_attachments', count(*) FROM kyc_attachments WHERE key_version <> $1::integer
+    UNION ALL SELECT 'kyc_review_events', count(*) FROM kyc_review_events WHERE note_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_virtual_accounts', count(*) FROM wallet_virtual_accounts WHERE details_key_version <> $1::integer OR account_hmac_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer OR target_hmac_key_version <> $1::integer
+    UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer OR evidence_key_version <> $1::integer OR counterparty_key_version <> $1::integer
+    UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer
+    UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> $1::integer
+    UNION ALL SELECT 'channel_transfers', count(*) FROM channel_transfers WHERE counterparty_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> $1::integer
+) other WHERE other.rows > 0 ORDER BY other.table_name
+`
+
+type OtherWalletKeysRow struct {
+	TableName string
+	Rows      int64
+}
+
+// Every table with a key that no group replaces. Counters of the sign-in run out
+// and the security log keeps the key it was written with. A test compares this
+// list with the columns of the database.
+func (q *Queries) OtherWalletKeys(ctx context.Context, keyVersion int32) ([]OtherWalletKeysRow, error) {
+	rows, err := q.db.Query(ctx, otherWalletKeys, keyVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OtherWalletKeysRow
+	for rows.Next() {
+		var i OtherWalletKeysRow
+		if err := rows.Scan(&i.TableName, &i.Rows); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const registerWalletKeys = `-- name: RegisterWalletKeys :exec
 INSERT INTO wallet_key_versions (table_name, key_column, key_version, registered_by, reference)
 SELECT split_part(c.name, '.', 1), split_part(c.name, '.', 2), $1::integer, $2::text, $3::text

@@ -201,8 +201,11 @@ func TestWalletRegister(t *testing.T) {
 	lock, event := countOf("LockWalletAddresses", 1), countOf("AddWalletEvent", 1)
 	head, ends := []sqlStep{lock, rowOf("UnknownWalletKey", false)}, rowOf("NextWalletTurn", stamp(walletAt.Add(time.Minute)))
 	walletPath(t, "free", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "")}, turned(1), []sqlStep{ends, countOf("AddWalletUser", 1), countOf("AddWalletCredential", 1), countOf("AddWalletToken", 1), countOf("AddWalletMail", 1), event}), nil, register)
-	taken := slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U0"), ends, evidenceRow(t, "U0", nil), countOf("AddWalletMail", 1), event})
+	noticed := slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U0"), ends, evidenceRow(t, "U0", nil)})
+	taken := slices.Concat(noticed, counted(notLocked, false), []sqlStep{countOf("AddWalletMail", 1), event})
 	walletPath(t, "taken", taken, nil, register)
+	// The answer stays the same when the day has had enough letters.
+	walletPath(t, "taken once more", slices.Concat(noticed, counted(stamp(walletAt), false), []sqlStep{event}), nil, register)
 	walletPath(t, "taken by a disabled user", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U0"), ends, evidenceRow(t, "U0", func(v []any) { v[0] = "DISABLED" }), event}), nil, register)
 	// Nothing was tried, so the customer may try again at once.
 	back := countOf("ReturnWalletAttempt", 1)
