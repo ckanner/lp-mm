@@ -20,6 +20,7 @@ COMMANDS = [
     'curl --fail --location --retry 3 -o "$RUNNER_TEMP/nomad.zip" https://releases.hashicorp.com/nomad/2.1.1/nomad_2.1.1_linux_amd64.zip',
     'echo "073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39  $RUNNER_TEMP/nomad.zip" | sha256sum -c -',
     'unzip -q "$RUNNER_TEMP/nomad.zip" nomad -d "$RUNNER_TEMP/nomad"',
+    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_nomad.py',
     "commit=$(git rev-parse HEAD)",
     """digest=$(sha256sum "$RUNNER_TEMP/first/SHA256SUMS" | cut -d' ' -f1)""",
     'if ! python3 -B deploy/docker/images.py "$RUNNER_TEMP/first" --commit "$commit" --digest "$digest" '
@@ -31,13 +32,14 @@ COMMANDS = [
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
 ]
 
-BLOCKS = """      - name: Run the Seoul upgrade blocks and stop PostgreSQL under systemd
-        timeout-minutes: 20
+BLOCKS = """      - name: Run the Seoul upgrade blocks, stop PostgreSQL under systemd and try the exit of the worker
+        timeout-minutes: 25
         run: |
           previous=b15f8f9170105e8ee91f1844427a80959a93afe1
           git fetch --no-tags --depth=1 origin "$previous"
           python3 -B deploy/seoul/check_steps.py --previous "$previous"
           python3 -B deploy/seoul/check_stop.py --rounds 10
+          python3 -B deploy/seoul/check_egress.py
 """
 
 
@@ -52,7 +54,7 @@ def enforced(text):
     if re.search(r"^ *(- )?[\"']?(if|continue-on-error|needs|strategy|permissions|shell|defaults|env)[\"']? *:", job, re.M):
         raise ValueError("can be switched off")
     lines = job.splitlines()
-    if lines[1:4] != ["    runs-on: ubuntu-24.04", "    timeout-minutes: 40", "    steps:"]:
+    if lines[1:4] != ["    runs-on: ubuntu-24.04", "    timeout-minutes: 45", "    steps:"]:
         raise ValueError("runner")
     if not all(re.fullmatch(r"\S+@[0-9a-f]{40}", name) for name in re.findall(r"uses: (\S+)", job)):
         raise ValueError("action not pinned")
@@ -96,6 +98,9 @@ class TestStep(unittest.TestCase):
             ("          python3 -B deploy/seoul/check_stop.py --rounds 10\n", ""),
             ("check_stop.py --rounds 10", "check_stop.py --rounds 10 || true"),
             ("check_stop.py --rounds 10", "check_stop.py --rounds 1"),
+            ("          python3 -B deploy/seoul/check_egress.py\n", ""),
+            ("check_egress.py\n", "check_egress.py || true\n"),
+            ("deploy/seoul/check_nomad.py\n", "deploy/seoul/check_nomad.py || true\n"),
             ("previous=b15f8f9170105e8ee91f1844427a80959a93afe1", "previous=HEAD"),
         ):
             with self.subTest(new=new):

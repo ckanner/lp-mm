@@ -31,7 +31,7 @@ jobs:
         run: python3 -B deploy/monitoring/smoke.py
   staging-release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -59,19 +59,21 @@ jobs:
           diff -r "$RUNNER_TEMP/first" "$RUNNER_TEMP/second"
           tar -xf "$RUNNER_TEMP/first/lpmm-linux-amd64.tar" -C "$RUNNER_TEMP" lpmm
           "$RUNNER_TEMP/lpmm" -h
-      - name: Run the Seoul upgrade blocks and stop PostgreSQL under systemd
-        timeout-minutes: 20
+      - name: Run the Seoul upgrade blocks, stop PostgreSQL under systemd and try the exit of the worker
+        timeout-minutes: 25
         run: |
           previous=b15f8f9170105e8ee91f1844427a80959a93afe1
           git fetch --no-tags --depth=1 origin "$previous"
           python3 -B deploy/seoul/check_steps.py --previous "$previous"
           python3 -B deploy/seoul/check_stop.py --rounds 10
+          python3 -B deploy/seoul/check_egress.py
       - name: Press native amd64 wallet images under the limits of the Nomad job
         timeout-minutes: 12
         run: |
           curl --fail --location --retry 3 -o "$RUNNER_TEMP/nomad.zip" https://releases.hashicorp.com/nomad/2.1.1/nomad_2.1.1_linux_amd64.zip
           echo "073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39  $RUNNER_TEMP/nomad.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/nomad.zip" nomad -d "$RUNNER_TEMP/nomad"
+          PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_nomad.py
           commit=$(git rev-parse HEAD)
           digest=$(sha256sum "$RUNNER_TEMP/first/SHA256SUMS" | cut -d' ' -f1)
           if ! python3 -B deploy/docker/images.py "$RUNNER_TEMP/first" --commit "$commit" --digest "$digest" \
