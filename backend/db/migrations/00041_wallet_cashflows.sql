@@ -511,6 +511,7 @@ CREATE UNIQUE INDEX wallet_payout_return ON wallet_payouts (entity_id, hold_acti
 -- The checks by source read every payment, also those left out above.
 CREATE INDEX wallet_payouts_withdrawal ON wallet_payouts (entity_id, withdrawal_id) WHERE withdrawal_id IS NOT NULL;
 CREATE INDEX wallet_payouts_action ON wallet_payouts (entity_id, hold_action_id) WHERE hold_action_id IS NOT NULL;
+CREATE INDEX wallet_hold_actions_late ON wallet_hold_actions (entity_id, late_payout_id) WHERE late_payout_id IS NOT NULL;
 ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_late_payout
     FOREIGN KEY (entity_id, late_payout_id) REFERENCES wallet_payouts (entity_id, payout_id);
 -- Every observation of a payment, from whichever channel. Never overwritten.
@@ -704,7 +705,9 @@ $$;
 
 -- Record what left beyond what its source can book, or take it off again after a
 -- decision that a payment was not paid. It is charged to the payment whose state
--- changed last, the one that came late. Meets every payment of the account that
+-- changed last, the one that came late. While something is owed, the account it
+-- was first owed by stays the same, also when somebody else claims the deposit,
+-- and taking it off goes to that account. Meets every payment of the account that
 -- is on its way.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_overpaid(org text, withdrawal text, action text, deposit text, bounce text) RETURNS void LANGUAGE plpgsql AS $$
@@ -719,6 +722,10 @@ BEGIN
     change := greatest(payments.paid - payments.booked - payments.room, 0) - payments.owed;
     IF change = 0 THEN
         RETURN;
+    END IF;
+    IF change < 0 OR payments.owed <> payments.returned THEN
+        SELECT o.wallet_account_id INTO payments.owner FROM wallet_payouts_of(org, withdrawal, deposit, bounce) p JOIN wallet_overpayments o USING (entity_id, payout_id)
+        ORDER BY o.overpayment_id DESC LIMIT 1;
     END IF;
     PERFORM FROM wallet_accounts a WHERE a.entity_id = org AND a.wallet_account_id = payments.owner FOR NO KEY UPDATE;
     INSERT INTO wallet_overpayments (entity_id, payout_id, wallet_account_id, currency, kind, amount)
@@ -763,7 +770,7 @@ BEGIN
         WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id AND t.kind = 'PAYOUT_RETURN' AND p.payout_id = NEW.payout_id AND p.currency = NEW.currency)
        OR NEW.wallet_account_id IS DISTINCT FROM (SELECT o.wallet_account_id
         FROM wallet_payouts_of(NEW.entity_id, payments.withdrawal_id, payments.deposit_id, payments.bounce_id) p JOIN wallet_overpayments o USING (entity_id, payout_id)
-        WHERE o.kind = 'OWED' ORDER BY o.overpayment_id DESC LIMIT 1)
+        ORDER BY o.overpayment_id DESC LIMIT 1)
        OR EXISTS (SELECT FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.transfer_id = NEW.transfer_id) THEN
         RAISE EXCEPTION 'the money that came back does not cover this debt' USING ERRCODE = 'LP014';
     END IF;
@@ -804,11 +811,12 @@ BEGIN
         IF payments.disputed OR (NEW.late_payout_id IS NULL AND payments.unbooked <> 0) THEN
             RAISE EXCEPTION 'an earlier payment of this money is under review or not booked' USING ERRCODE = 'LP013';
         END IF;
-        -- All that this payment paid and no action has booked, as far as the hold
-        -- still has it.
+        -- All that this payment paid and no such action has booked, as far as the
+        -- source has not booked it. An action with two payments may have ended with
+        -- the amount of the other one, so its own amount says nothing here.
         IF NEW.late_payout_id IS NOT NULL THEN
             SELECT wallet_paid(p) - (SELECT coalesce(sum(a.settled), 0) FROM wallet_hold_actions a
-                WHERE a.entity_id = p.entity_id AND p.payout_id = coalesce(a.late_payout_id, CASE a.action_id WHEN p.hold_action_id THEN p.payout_id END)) AS paid
+                WHERE a.entity_id = p.entity_id AND a.late_payout_id = p.payout_id) AS paid
             INTO own FROM wallet_payouts_of(NEW.entity_id, NULL, NEW.deposit_id, NEW.bounce_id) p WHERE p.payout_id = NEW.late_payout_id;
             IF NOT FOUND OR NEW.amount <> least(own.paid, payments.unbooked) THEN
                 RAISE EXCEPTION 'the late payment came to another amount' USING ERRCODE = 'LP014';

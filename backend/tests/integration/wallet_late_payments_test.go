@@ -195,6 +195,45 @@ func TestWalletLateHoldPayments(t *testing.T) {
 	walletBalance(t, d.database, "wallet:w2", "USDT", "-160")
 	d.refuse(t, []refusal{{"request of the customer who owes", "LP013 recovered first", strings.NewReplacer("'wallet:w1", "'wallet:w2", "'w1'", "'w2'", "'b1'", "'b2'", "1000", "100").Replace(walletRequest("x9", "client-x9"))}})
 	d.run(t, walletRequest("x1", "client-x1"))
+
+	// The payments of one action are smaller than the hold. The action ended with
+	// the amount of the last, and the two before it were paid after all.
+	h.hold(t, "h10", "w2", "USDT", "TRC20", "100")
+	small := strings.NewReplacer("'pool',100", "'pool',20", ",100,", ",20,", " 100", " 20", "=100", "=20")
+	d.run(t, h.giveBack("a1-h10", "h10"))
+	for _, id := range []string{"r1-h10", "r2-h10", "r3-h10"} {
+		d.run(t, small.Replace(h.payout(id, "a1-h10"))+";"+walletSend(id))
+		if id != "r3-h10" {
+			d.run(t, walletFact(id, "1", "20", "FAILED_UNPAID", "0", "20")+";"+h.end(id, "FAILED_UNPAID"))
+		}
+	}
+	d.run(t, walletFact("r3-h10", "1", "20", "SUCCEEDED", "20", "0")+";"+h.end("r3-h10", "SUCCEEDED"),
+		walletFact("r1-h10", "2", "20", "SUCCEEDED", "20", "0"), h.decide("r1-h10", "SUCCEEDED", "NULL"), walletFact("r2-h10", "2", "20", "SUCCEEDED", "20", "0"), h.decide("r2-h10", "SUCCEEDED", "NULL"))
+	kept := func(action, total, left string) string {
+		return strings.NewReplacer("'RETURNED'", "'COMPLIANCE_HOLD'", "returned=20", "returned="+total, "remaining=0", "remaining="+left).Replace(small.Replace(h.returned(action, "h10")))
+	}
+	d.run(t, kept("a1-h10", "20", "80"))
+	d.refuse(t, []refusal{
+		{"hold used before its late payments are booked", "LP013 not booked", walletAction("a2-h10", "h10", "USDT", "RELEASE", "80")},
+		{"two late payments booked as one", "LP014 came to another amount", h.books("a2-h10", "h10", "r1-h10", "40")},
+	})
+	d.run(t, h.books("a2-h10", "h10", "r1-h10", "20"), kept("a2-h10", "40", "60"))
+	d.refuse(t, []refusal{{"late payment booked again for another", "LP014 came to another amount", h.books("a3-h10", "h10", "r1-h10", "20")}})
+	d.run(t, h.books("a3-h10", "h10", "r2-h10", "20"), kept("a3-h10", "60", "40"))
+	d.refuse(t, []refusal{{"booked payment booked as a late one", "LP014 came to another amount", h.books("a4-h10", "h10", "r3-h10", "20")}})
+	d.run(t, strings.Replace(h.giveBack("a4-h10", "h10"), "'RETURN',100", "'RETURN',40", 1))
+	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_overpayments WHERE payout_id LIKE '%h10')")
+
+	// What is owed is charged to a payment that was paid, also when the last
+	// decision was about one that was not.
+	h.hold(t, "h11", "w2", "USDT", "TRC20", "100")
+	d.run(t, h.giveBack("a1-h11", "h11"))
+	for _, id := range []string{"r1-h11", "r2-h11"} {
+		d.run(t, h.payout(id, "a1-h11")+";"+walletSend(id), h.report(id, "1", "FAILED_UNPAID")+";"+h.end(id, "FAILED_UNPAID"))
+	}
+	d.run(t, h.payout("r3-h11", "a1-h11")+";"+walletSend("r3-h11"), h.report("r1-h11", "2", "SUCCEEDED"), h.decide("r1-h11", "SUCCEEDED", "NULL"),
+		h.report("r2-h11", "2", "SUCCEEDED"), h.report("r2-h11", "3", "FAILED_UNPAID"), h.decide("r2-h11", "FAILED_UNPAID", "3"), h.report("r3-h11", "1", "SUCCEEDED"))
+	expect(t, d.b, "(SELECT string_agg(payout_id||' '||kind,',' ORDER BY overpayment_id)='r2-h11 OWED,r2-h11 WITHDRAWN,r1-h11 OWED' FROM wallet_overpayments WHERE payout_id LIKE '%h11')")
 }
 
 // The report meets each step that would use the money again. The step loses, or
@@ -377,6 +416,62 @@ func TestWalletOverpayments(t *testing.T) {
 		of.Replace(act("c4", "RETURN")), of.Replace(h.payout("r7", "c4"))+";"+walletSend("r7"), walletFact("r7", "1", "150", "FAILED_UNPAID", "0", "150")+";"+h.end("r7", "FAILED_UNPAID"),
 		"UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='c4'", walletFact("r7", "2", "150", "SUCCEEDED", "150", "0"))
 	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_overpayments WHERE payout_id='r7')")
+
+	// Nobody owns the deposit when more left than it had. Whoever claims it later
+	// neither takes over that debt nor gains when it is taken off again.
+	sixty := strings.NewReplacer("'RETURN',100", "'RETURN',60", "'pool',100", "'pool',60", " 100", " 60", "=100", "=60", ",100,", ",60,")
+	account := func(id, want string) {
+		t.Helper()
+		expect(t, d.b, "(SELECT string_agg(kind||amount||coalesce(o.wallet_account_id,'-'),',' ORDER BY overpayment_id)='"+want+"' FROM wallet_overpayments o WHERE payout_id LIKE '%-"+id+"')")
+	}
+	part := func(payout, n, outcome string) string {
+		settled, failed := "60", "0"
+		if outcome == "FAILED_UNPAID" {
+			settled, failed = "0", "60"
+		}
+		return walletFact(payout, n, "60", outcome, settled, failed)
+	}
+	pay := func(payout, action string) string {
+		return sixty.Replace(h.payout(payout, action)) + ";" + walletSend(payout)
+	}
+	for _, id := range []string{"n1", "n2", "n3"} {
+		h.hold(t, id, "", "USDT", "SOL", "100")
+		sol := strings.NewReplacer("'TRC20','pool'", "'SOL','pool'", "'wallet:vault'", "'wallet:vault:SOL'", "wallet:w2:hold", "wallet:nobody")
+		d.run(t, sixty.Replace(h.giveBack("a1-"+id, id)), sol.Replace(pay("r0-"+id, "a1-"+id)), part("r0-"+id, "1", "FAILED_UNPAID")+";"+h.end("r0-"+id, "FAILED_UNPAID"),
+			sol.Replace(pay("r1-"+id, "a1-"+id)), part("r1-"+id, "1", "FAILED_UNPAID")+";"+h.end("r1-"+id, "FAILED_UNPAID"), h.cancel("a1-"+id, id),
+			sixty.Replace(h.giveBack("a2-"+id, id)), sol.Replace(pay("r2-"+id, "a2-"+id)), part("r2-"+id, "1", "SUCCEEDED")+";"+h.end("r2-"+id, "SUCCEEDED"),
+			strings.NewReplacer("'RETURNED'", "'COMPLIANCE_HOLD'", "remaining=0", "remaining=40").Replace(sol.Replace(sixty.Replace(h.returned("a2-"+id, id)))),
+			part("r1-"+id, "2", "SUCCEEDED"),
+			walletStep("deposit", id, "COMPLIANCE_HOLD", "wallet_account_id='w2',claimed_by='lead',claim_reference='case',claimed_at=now()"))
+		account(id, "OWED20-")
+	}
+	// n1 was not paid. n2 was, and the money comes back in part.
+	d.run(t, part("r1-n1", "3", "FAILED_UNPAID"), h.decide("r1-n1", "FAILED_UNPAID", "3"), h.decide("r1-n2", "SUCCEEDED", "NULL"))
+	account("n1", "OWED20-,WITHDRAWN20-")
+	repaid := strings.NewReplacer("'TRC20'", "'SOL'", "'w2','USDT','RETURNED'", "NULL,'USDT','RETURNED'").Replace(walletRepaid("k-n2", "r1-n2", "15", "15"))
+	d.refuse(t, []refusal{{"debt from before the claim covered for the claimant", "LP014 does not cover", strings.Replace(repaid, "NULL,'USDT','RETURNED'", "'w2','USDT','RETURNED'", 1)}})
+	d.run(t, repaid)
+	account("n2", "OWED20-,RETURNED15-")
+	// n4 owed all of it, which came back, before the first payment was taken off.
+	h.hold(t, "n4", "", "USDT", "TRC20", "100")
+	d.run(t, h.giveBack("a1-n4", "n4"), h.payout("r1-n4", "a1-n4")+";"+walletSend("r1-n4"), h.report("r1-n4", "1", "FAILED_UNPAID")+";"+h.end("r1-n4", "FAILED_UNPAID"),
+		h.payout("r2-n4", "a1-n4")+";"+walletSend("r2-n4"), h.report("r2-n4", "1", "SUCCEEDED")+";"+h.end("r2-n4", "SUCCEEDED"), h.report("r1-n4", "2", "SUCCEEDED"),
+		strings.Replace(walletRepaid("k-n4", "r2-n4", "100", "100"), "'w2','USDT','RETURNED'", "NULL,'USDT','RETURNED'", 1),
+		walletStep("deposit", "n4", "RETURNING", "wallet_account_id='w2',claimed_by='lead',claim_reference='case',claimed_at=now()"),
+		h.report("r1-n4", "3", "FAILED_UNPAID"), h.decide("r1-n4", "FAILED_UNPAID", "3"))
+	account("n4", "OWED100-,RETURNED100-,WITHDRAWN100-")
+	// A second late payment adds to the debt that is still open. Once nothing is
+	// open, a new debt is the claimant's.
+	d.run(t, part("r0-n3", "2", "SUCCEEDED"))
+	account("n3", "OWED20-,OWED60-")
+	free := func(id, amount string) string {
+		return walletAction("a3-"+id, id, "USDT", "RELEASE", amount) + postWallet("WALLET_HOLD_RELEASE", "a3-"+id, "end", "USDT", "D wallet:nobody "+amount, "C wallet:w2 "+amount) +
+			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=" + amount + ",journal_id=" + journalOf("WALLET_HOLD_RELEASE", "a3-"+id, "end") + " WHERE action_id='a3-" + id + "';"
+	}
+	d.run(t, free("n1", "40")+part("r1-n1", "4", "SUCCEEDED")+";"+walletStep("deposit", "n1", "AVAILABLE", "released=40,remaining=0"))
+	account("n1", "OWED20-,WITHDRAWN20-,OWED20w2,OWED40w2")
+	d.run(t, strings.Replace(walletRepaid("k-n1", "r2-n1", "60", "60"), "'TRC20'", "'SOL'", 1))
+	account("n1", "OWED20-,WITHDRAWN20-,OWED20w2,OWED40w2,RETURNED60w2")
 }
 
 // Two reports of the same money at once are owed once, and the request that

@@ -231,7 +231,7 @@ func TestWalletCashflowTables(t *testing.T) {
 	// The triggers look up every row of one source, whatever its state. An index
 	// over open rows alone does not serve them.
 	d.indexed(t, "wallet_payouts withdrawal_id", "wallet_payouts hold_action_id", "wallet_hold_actions deposit_id", "wallet_hold_actions bounce_id",
-		"wallet_email_changes uid", "wallet_recoveries attachment_id")
+		"wallet_hold_actions late_payout_id", "wallet_email_changes uid", "wallet_recoveries attachment_id")
 	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota), ruleRefusals()))
 	// Letter case matters on SOL. Claimed money reaches its customer from the hold.
 	d.run(t, strings.Replace(walletTransfer("t8", "USDT", "SOL", strings.Repeat("aB3", 29), "1", "DEPOSIT"), "'SIMULATED'", "'PRODUCTION'", 1),
