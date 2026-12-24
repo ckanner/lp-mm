@@ -1442,7 +1442,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1352
+EXPECTED = 1357
 
 
 def plan(part):
