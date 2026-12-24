@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -144,11 +145,15 @@ func TestWalletBodyAdmission(t *testing.T) {
 					n, _ := io.Copy(conn, io.MultiReader(strings.NewReader(tc.request), strings.NewReader(tc.body)))
 					sent <- n
 				}()
-				// The connection always ends, with at most a single answer.
-				answer, err := io.ReadAll(conn)
-				elapsed := time.Since(start)
-				if err != nil || elapsed != tc.after || strings.Count(string(answer), "HTTP/1.1 ") > 1 {
-					t.Fatalf("%v after %s: %q", err, elapsed, answer)
+				// The connection always ends, with at most a single answer. Whoever still
+				// sends has a moment to read it.
+				answer, answered, err := told(conn)
+				ended := tc.after
+				if tc.body != "" {
+					ended += parting
+				}
+				if err != nil || answered.Sub(start) != tc.after || time.Since(start) != ended || strings.Count(string(answer), "HTTP/1.1 ") > 1 {
+					t.Fatalf("%v after %s, %s: %q", err, answered.Sub(start), time.Since(start), answer)
 				}
 				if n := <-sent; n > int64(tc.accepted) {
 					t.Errorf("received %d bytes", n)
@@ -164,6 +169,18 @@ func TestWalletBodyAdmission(t *testing.T) {
 			})
 		})
 	}
+}
+
+// told reads until the server ends the connection, and tells when it began to answer.
+func told(conn net.Conn) ([]byte, time.Time, error) {
+	first := make([]byte, 1)
+	n, err := conn.Read(first)
+	at := time.Now()
+	if err == io.EOF {
+		return nil, at, nil
+	}
+	rest, end := io.ReadAll(conn)
+	return append(first[:n], rest...), at, errors.Join(err, end)
 }
 
 // exchange sends everything at once, the way a proxy pipelines, and returns
@@ -255,7 +272,11 @@ func TestWalletHiddenRequest(t *testing.T) {
 			walletServer(t, func(t *testing.T, dial func() net.Conn) {
 				start := time.Now()
 				statuses, _ := exchange(t, dial(), tc.request)
-				if !slices.Equal(statuses, []int{tc.status}) || time.Since(start) != 0 {
+				var ended time.Duration
+				if tc.status == 413 {
+					ended = parting
+				}
+				if !slices.Equal(statuses, []int{tc.status}) || time.Since(start) != ended {
 					t.Fatal(statuses, time.Since(start))
 				}
 			})

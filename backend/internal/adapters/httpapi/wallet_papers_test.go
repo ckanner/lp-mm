@@ -196,9 +196,9 @@ func (v *visitors) answer(in io.Reader) *http.Response {
 func (v *visitors) refused(name string, conn net.Conn, status int, retry string) {
 	v.t.Helper()
 	start := time.Now()
-	all, err := io.ReadAll(conn)
-	if err != nil || time.Since(start) != 0 {
-		v.t.Fatal(name, "kept its connection", err, time.Since(start))
+	all, answered, err := told(conn)
+	if err != nil || answered != start || time.Since(start) != parting {
+		v.t.Fatal(name, "waited or kept its connection", err, answered.Sub(start), time.Since(start))
 	}
 	if res := v.answer(bytes.NewReader(all)); res.StatusCode != status || res.Header.Get("Retry-After") != retry || !res.Close {
 		v.t.Fatal(name, res.StatusCode, res.Header)
@@ -298,7 +298,7 @@ func TestWalletUploadShares(t *testing.T) {
 			t.Fatal("another network", res.StatusCode)
 		}
 		// Bytes that trickle in do not prolong anything.
-		for range 19 {
+		for range 18 {
 			time.Sleep(time.Second)
 			_, _ = io.WriteString(slow[0], "a")
 		}
