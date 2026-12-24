@@ -33,6 +33,7 @@ CREATE TABLE kyc_applications (
     client_submission_id text NOT NULL CHECK (client_submission_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- Keyed digest of the submitted content.
     content_hmac bytea NOT NULL CHECK (octet_length(content_hmac) = 32),
+    content_hmac_key_version integer NOT NULL CHECK (content_hmac_key_version > 0),
     draft_revision bigint NOT NULL,
     payload_cipher bytea NOT NULL CHECK (octet_length(payload_cipher) BETWEEN 29 AND 327680),
     payload_key_version integer NOT NULL CHECK (payload_key_version > 0),

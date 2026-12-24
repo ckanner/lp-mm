@@ -9,11 +9,11 @@ import (
 
 const (
 	walletAccountRows = "INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w1','u1','party1'),('issuer','w2','u2','party2'); UPDATE wallet_accounts SET status='ACTIVE'"
-	virtualAccount    = "INSERT INTO wallet_virtual_accounts(entity_id,virtual_account_id,wallet_account_id,currency,provider,provider_reference,details_cipher,details_key_version,account_hmac,account_last4) VALUES('issuer',"
+	virtualAccount    = "INSERT INTO wallet_virtual_accounts(entity_id,account_hmac_key_version,virtual_account_id,wallet_account_id,currency,provider,provider_reference,details_cipher,details_key_version,account_hmac,account_last4) VALUES('issuer',1,"
 	cryptoAddress     = "INSERT INTO wallet_crypto_addresses(entity_id,wallet_account_id,network,address,provider,provider_reference) VALUES('issuer',"
-	beneficiary       = "INSERT INTO wallet_beneficiaries(entity_id,beneficiary_id,wallet_account_id,client_beneficiary_id,intent_hmac,currency,rail,target_cipher,target_key_version,target_hmac,display_target) VALUES('issuer',"
-	webhookEvent      = "INSERT INTO channel_webhook_events(provider,delivery_event_id,entity_id,kind,content_hmac,raw_cipher,raw_key_version,detail) VALUES('cobo',"
-	webhookConflict   = "INSERT INTO channel_webhook_conflicts(provider,delivery_event_id,content_hmac,raw_cipher,raw_key_version) VALUES('cobo',"
+	beneficiary       = "INSERT INTO wallet_beneficiaries(entity_id,intent_hmac_key_version,target_hmac_key_version,beneficiary_id,wallet_account_id,client_beneficiary_id,intent_hmac,currency,rail,target_cipher,target_key_version,target_hmac,display_target) VALUES('issuer',1,1,"
+	webhookEvent      = "INSERT INTO channel_webhook_events(provider,content_hmac_key_version,delivery_event_id,entity_id,kind,content_hmac,raw_cipher,raw_key_version,detail) VALUES('cobo',1,"
+	webhookConflict   = "INSERT INTO channel_webhook_conflicts(provider,content_hmac_key_version,delivery_event_id,content_hmac,raw_cipher,raw_key_version) VALUES('cobo',1,"
 	transferDetail    = `{"env":"SIMULATED","provider_account":"pool","asset":"USDT","network":"TRC20","external_tx_id":"tx1","line_index":"0","kind":"DEPOSIT","status":"BOOKED","amount":"100.000001"}`
 	ethAddress        = "0xAbCdEf0123456789aBcDeF0123456789abcdef01"
 	tronAddress       = "TXyz123456789ABCDEFGHJKLMNPQRSTUVW"
@@ -26,6 +26,7 @@ func TestWalletChannelTables(t *testing.T) {
 	tables := []string{"wallet_virtual_accounts", "wallet_crypto_addresses", "wallet_beneficiaries", "channel_webhook_events", "channel_webhook_conflicts"}
 	d.names = append(d.names, tables...)
 	d.users(t)
+	unreadable := "unreadable:" + strings.Repeat("e", 128) + ":" + strings.Repeat("0a", 32)
 	d.run(t, walletAccountRows,
 		virtualAccount+"'va1','w1','USD','bank','acct1',~va1~,1,#va1#,'6789')", virtualAccount+"'va0','w2','USD','bank','acct0',~va0~,1,#va0#,'0001')",
 		"UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va0'", virtualAccount+"'va2','w2','USD','bank','acct2',~va2~,1,#va2#,'0002')",
@@ -37,12 +38,17 @@ func TestWalletChannelTables(t *testing.T) {
 		"UPDATE wallet_beneficiaries SET deleted_at='2001-01-01' WHERE beneficiary_id='b0'",
 		// The same target again, without the earlier verification.
 		beneficiary+"'b3','w1','c3',#i3#,'USDT','SOL',~t0~,1,#t0#,'"+solAddress+"')",
-		webhookEvent+"'e1','issuer','TRANSFER',#e1#,~e1~,1,'"+transferDetail+"'),('cobo','e2','issuer','PAYOUT',#e2#,~e2~,1,'{}'),('cobo','e3','issuer','ACCOUNT',#e3#,~e3~,1,'{}')",
+		webhookEvent+"'e1','issuer','TRANSFER',#e1#,~e1~,1,'"+transferDetail+"'),('cobo',1,'e2','issuer','PAYOUT',#e2#,~e2~,1,'{}'),('cobo',1,'e3','issuer','ACCOUNT',#e3#,~e3~,1,'{}')",
 		strings.Replace(webhookEvent, ",detail)", ",detail,counterparty_cipher,counterparty_key_version)", 1)+"'e4','issuer','TRANSFER',#e4#,~e4~,1,'"+transferDetail+"',~name~,1)",
 		"UPDATE channel_webhook_events SET attempts=1,last_error='HANDLER_FAILED' WHERE delivery_event_id='e1'",
 		"UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',reference='payout1',processed_at='2001-01-01' WHERE delivery_event_id='e2'",
 		webhookConflict+"'e1',#e1-other#,~other~,1)",
+		// A delivery whose own number has the full length cannot be read.
+		webhookEvent+"'"+unreadable+"','issuer','UNREADABLE',#e5#,~e5~,1,'{}')", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='UNREADABLE',processed_at=now() WHERE kind='UNREADABLE'",
 	)
+	for _, disposition := range []string{"UNCHANGED", "STALE", "COST_ADJUSTED", "COST_DIVERGENT", "COMPLETED", "DIVERGENT"} {
+		d.run(t, webhookEvent+"'e-"+disposition+"','issuer','PAYOUT',#e#,~e~,1,'{}')", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='"+disposition+"',processed_at=now() WHERE delivery_event_id='e-"+disposition+"'")
+	}
 	expect(t, d.b, "(SELECT bool_and(verified_at>=created_at) AND NOT bool_or(deleted_at<verified_at) FROM wallet_beneficiaries WHERE verified_at IS NOT NULL) AND (SELECT verified_at IS NULL FROM wallet_beneficiaries WHERE beneficiary_id='b3')")
 	expect(t, d.b, "(SELECT processed_at>=received_at FROM channel_webhook_events WHERE delivery_event_id='e2') AND (SELECT status_at>created_at FROM wallet_virtual_accounts WHERE virtual_account_id='va0')")
 
@@ -79,6 +85,9 @@ func TestWalletChannelTables(t *testing.T) {
 		{"target rail of another currency", "23514 wallet_beneficiary_rail", beneficiary + "'b9','w1','c9',#i9#,'USDT','USD_ABA',~t9~,1,#t9#,'****6789')"},
 		{"target account number in clear", "23514 wallet_beneficiary_masked", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'123456789')"},
 		{"event number with other content", "23505 channel_webhook_events_pkey", webhookEvent + "'e1','issuer','TRANSFER',#e1-other#,~e1~,1,'" + transferDetail + "')"},
+		{"event number too long", "23514 channel_webhook_events_delivery_event_id_check", webhookEvent + "'" + strings.Repeat("e", 129) + "','issuer','PAYOUT',#e9#,~e9~,1,'{}')"},
+		{"unreadable event without its digest", "23514 channel_webhook_events_delivery_event_id_check", webhookEvent + "'" + strings.TrimSuffix(unreadable, "0a") + "','issuer','UNREADABLE',#e9#,~e9~,1,'{}')"},
+		{"event with an unknown result", "23514 channel_webhook_events_disposition_check", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='IGNORED',processed_at=now() WHERE delivery_event_id='e1'"},
 		{"event overwritten", "LP003", "UPDATE channel_webhook_events SET content_hmac=#e1-other#,raw_cipher=~other~ WHERE delivery_event_id='e1'"},
 		{"event processed again", "LP013", "UPDATE channel_webhook_events SET attempts=9 WHERE delivery_event_id='e2'"},
 		{"event reopened", "LP013", "UPDATE channel_webhook_events SET state='RECEIVED',disposition=NULL,processed_at=NULL WHERE delivery_event_id='e2'"},
@@ -92,6 +101,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"event detail not an object", "23514 channel_webhook_events_detail_check", webhookEvent + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'[]')"},
 		{"event name without its key", "23514 channel_event_counterparty", strings.Replace(webhookEvent, ",detail)", ",detail,counterparty_cipher)", 1) + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{}',~name~)"},
 		{"repeat filed as a conflict", "LP014 repeat", webhookConflict + "'e1',#e1#,~e1~,1)"},
+		{"repeat under another digest key", "LP014 repeat", strings.Replace(webhookConflict, "'cobo',1,", "'cobo',2,", 1) + "'e1',#e1-newkey#,~e1~,1)"},
 		{"conflict filed twice", "23505 channel_conflict_once", webhookConflict + "'e1',#e1-other#,~other~,1)"},
 		{"conflict of nothing", "23503", webhookConflict + "'e9',#e9#,~e9~,1)"},
 		{"conflict erased", "LP003", "DELETE FROM channel_webhook_conflicts"},

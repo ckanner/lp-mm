@@ -14,6 +14,7 @@ CREATE TABLE wallet_virtual_accounts (
     -- Keyed digest of account number and payment memo. Some providers share a
     -- number and tell customers apart by the memo.
     account_hmac bytea NOT NULL CHECK (octet_length(account_hmac) = 32),
+    account_hmac_key_version integer NOT NULL CHECK (account_hmac_key_version > 0),
     account_last4 text NOT NULL CHECK (account_last4 ~ '^[0-9A-Z]{4}$'),
     status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'CLOSED')),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -68,12 +69,14 @@ CREATE TABLE wallet_beneficiaries (
     client_beneficiary_id text NOT NULL CHECK (client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- Keyed digest of the whole request, to tell a repeat from a conflict.
     intent_hmac bytea NOT NULL CHECK (octet_length(intent_hmac) = 32),
+    intent_hmac_key_version integer NOT NULL CHECK (intent_hmac_key_version > 0),
     currency text NOT NULL CHECK (currency IN ('USD', 'USDT')),
     rail text NOT NULL CHECK (rail IN ('USD_ABA', 'USD_SWIFT', 'ERC20', 'TRC20', 'SOL')),
     target_cipher bytea NOT NULL CHECK (octet_length(target_cipher) BETWEEN 29 AND 16384),
     target_key_version integer NOT NULL CHECK (target_key_version > 0),
     -- Keyed digest of rail and normalized destination.
     target_hmac bytea NOT NULL CHECK (octet_length(target_hmac) = 32),
+    target_hmac_key_version integer NOT NULL CHECK (target_hmac_key_version > 0),
     -- Bank accounts show their last four characters only.
     display_target text NOT NULL CHECK (length(display_target) BETWEEN 1 AND 64 AND display_target !~ '[[:cntrl:]]'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -104,10 +107,13 @@ CREATE TRIGGER wallet_beneficiaries_once_verified BEFORE UPDATE OF verified_at, 
 -- keyed: a plain one would let a reader guess the account number inside.
 CREATE TABLE channel_webhook_events (
     provider text NOT NULL CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    delivery_event_id text NOT NULL CHECK (delivery_event_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- A message without a readable number is stored under the number that its
+    -- envelope claimed and the digest of its bytes.
+    delivery_event_id text NOT NULL CHECK (delivery_event_id ~ '^(unreadable:[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}:[0-9a-f]{64}|[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127})$'),
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     kind text NOT NULL CHECK (kind IN ('DECISION', 'ACCOUNT', 'PAYOUT', 'TRANSFER', 'SCREENING', 'UNREADABLE')),
     content_hmac bytea NOT NULL CHECK (octet_length(content_hmac) = 32),
+    content_hmac_key_version integer NOT NULL CHECK (content_hmac_key_version > 0),
     raw_cipher bytea NOT NULL CHECK (octet_length(raw_cipher) BETWEEN 29 AND 69632),
     raw_key_version integer NOT NULL CHECK (raw_key_version > 0),
     -- Parsed fields without account numbers or names. Every value is text, so
@@ -120,7 +126,7 @@ CREATE TABLE channel_webhook_events (
     state text NOT NULL DEFAULT 'RECEIVED' CHECK (state IN ('RECEIVED', 'PROCESSED')),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     last_error text NOT NULL DEFAULT '' CHECK (last_error ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
-    disposition text CHECK (disposition IN ('APPLIED', 'UNCHANGED', 'STALE', 'COST_ADJUSTED', 'DIVERGENT', 'UNREADABLE')),
+    disposition text CHECK (disposition IN ('APPLIED', 'UNCHANGED', 'STALE', 'COST_ADJUSTED', 'COST_DIVERGENT', 'COMPLETED', 'DIVERGENT', 'UNREADABLE')),
     reference text CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     processed_at timestamptz,
     PRIMARY KEY (provider, delivery_event_id),
@@ -148,6 +154,7 @@ CREATE TABLE channel_webhook_conflicts (
     provider text NOT NULL,
     delivery_event_id text NOT NULL,
     content_hmac bytea NOT NULL CHECK (octet_length(content_hmac) = 32),
+    content_hmac_key_version integer NOT NULL CHECK (content_hmac_key_version > 0),
     raw_cipher bytea NOT NULL CHECK (octet_length(raw_cipher) BETWEEN 29 AND 69632),
     raw_key_version integer NOT NULL CHECK (raw_key_version > 0),
     received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -158,9 +165,10 @@ CREATE TABLE channel_webhook_conflicts (
 -- +goose StatementBegin
 CREATE FUNCTION channel_conflict_differs() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- With another key the same content would look different.
     IF EXISTS (
-        SELECT FROM channel_webhook_events e WHERE e.provider = NEW.provider
-          AND e.delivery_event_id = NEW.delivery_event_id AND e.content_hmac = NEW.content_hmac
+        SELECT FROM channel_webhook_events e WHERE e.provider = NEW.provider AND e.delivery_event_id = NEW.delivery_event_id
+          AND (e.content_hmac = NEW.content_hmac OR e.content_hmac_key_version <> NEW.content_hmac_key_version)
     ) THEN
         RAISE EXCEPTION 'the same content is a repeat, not a conflict' USING ERRCODE = 'LP014';
     END IF;

@@ -9,7 +9,7 @@ import (
 
 const (
 	kycDraft      = "INSERT INTO kyc_drafts(entity_id,application_id,uid,applicant_type,payload_cipher,payload_key_version) VALUES('issuer',"
-	kycSubmit     = "INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,client_submission_id,content_hmac,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count) VALUES('issuer',"
+	kycSubmit     = "INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,client_submission_id,content_hmac_key_version,content_hmac,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count) VALUES('issuer',"
 	kycOwner      = "INSERT INTO kyc_beneficial_owners(entity_id,application_id,version,owner_id,details_cipher,details_key_version,principal,ownership_percent,controls) VALUES('issuer',"
 	kycAttachment = "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,owner_id,media_type,size_bytes,content_sha256,object_key,key_version) VALUES('issuer',"
 	kycBind       = "INSERT INTO kyc_application_attachments(entity_id,application_id,version,uid,attachment_id) VALUES('issuer',"
@@ -39,8 +39,8 @@ func (d *walletTables) applicants(t *testing.T) {
 		"UPDATE kyc_attachments SET deleted_at='2001-01-01' WHERE attachment_id='a2'",
 		kycDraft+"'app1','u1','INDIVIDUAL',~d1~,1)", kycDraft+"'app2','u2','BUSINESS',~d2~,1)",
 		"UPDATE kyc_drafts SET revision=2,payload_cipher=~d1b~ WHERE application_id='app1'",
-		kycSubmit+"'app1',1,'u1','INDIVIDUAL','sub1',#c1#,2,~p1~,1,0,1);"+kycBind+"'app1',1,'u1','a1')",
-		kycSubmit+"'app2',1,'u2','BUSINESS','sub1',#c2#,1,~p2~,1,1,2);"+kycOwner+"'app2',1,'o1',~o1~,1,true,25.5,true);"+kycBind+"'app2',1,'u2','b1'),('issuer','app2',1,'u2','b2')",
+		kycSubmit+"'app1',1,'u1','INDIVIDUAL','sub1',1,#c1#,2,~p1~,1,0,1);"+kycBind+"'app1',1,'u1','a1')",
+		kycSubmit+"'app2',1,'u2','BUSINESS','sub1',1,#c2#,1,~p2~,1,1,2);"+kycOwner+"'app2',1,'o1',~o1~,1,true,25.5,true);"+kycBind+"'app2',1,'u2','b1'),('issuer','app2',1,'u2','b2')",
 		"UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app2';"+kycReview+"'app2',1,'compliance','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','The document is unreadable.')",
 	)
 }
@@ -74,28 +74,28 @@ func TestWalletKYCTables(t *testing.T) {
 		{"second draft", "23505 kyc_one_draft", kycDraft + "'app9','u1','INDIVIDUAL',~d~,1)"},
 		{"draft moved to another user", "LP003", "UPDATE kyc_drafts SET uid='u2',revision=3 WHERE application_id='app1'"},
 		{"submission changed", "LP003", "UPDATE kyc_applications SET payload_cipher=~evil~ WHERE application_id='app1'"},
-		{"submission of an old draft", "LP013 draft has changed", again + "2,'u1','INDIVIDUAL','sub2',#c#,1,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a1')"},
-		{"submission of another type", "LP013 draft has changed", again + "2,'u1','BUSINESS','sub2',#c#,2,~p~,1,1,1)"},
-		{"submission before verification", "LP013 not verified", strings.ReplaceAll(walletAuthUser, "UID", "u3") + ";" + kycDraft + "'app3','u3','INDIVIDUAL',~d~,1);" + kycSubmit + "'app3',1,'u3','INDIVIDUAL','sub1',#c#,1,~p~,1,0,1)"},
-		{"submission of another user's draft", "23503", "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app1';" + kycSubmit + "'app1',2,'u2','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1)"},
-		{"submission skips a version", "LP013 must continue", again + "3,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1)"},
-		{"second application under way", "23505 kyc_one_in_flight", kycSubmit + "'app1',2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1)"},
-		{"submission repeated", "23505 kyc_one_submission", again + "2,'u1','INDIVIDUAL','sub1',#c#,2,~p~,1,0,1)"},
-		{"business without owners", "23514 kyc_owners_for_business", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,0,1)"},
+		{"submission of an old draft", "LP013 draft has changed", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a1')"},
+		{"submission of another type", "LP013 draft has changed", again + "2,'u1','BUSINESS','sub2',1,#c#,2,~p~,1,1,1)"},
+		{"submission before verification", "LP013 not verified", strings.ReplaceAll(walletAuthUser, "UID", "u3") + ";" + kycDraft + "'app3','u3','INDIVIDUAL',~d~,1);" + kycSubmit + "'app3',1,'u3','INDIVIDUAL','sub1',1,#c#,1,~p~,1,0,1)"},
+		{"submission of another user's draft", "23503", "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app1';" + kycSubmit + "'app1',2,'u2','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1)"},
+		{"submission skips a version", "LP013 must continue", again + "3,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1)"},
+		{"second application under way", "23505 kyc_one_in_flight", kycSubmit + "'app1',2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1)"},
+		{"submission repeated", "23505 kyc_one_submission", again + "2,'u1','INDIVIDUAL','sub1',1,#c#,2,~p~,1,0,1)"},
+		{"business without owners", "23514 kyc_owners_for_business", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,0,1)"},
 		{"approval skips the vendor", "LP013 cannot move", "UPDATE kyc_applications SET status='ACTIVE' WHERE application_id='app1'"},
-		{"late answer to an old version", "LP013 cannot move from REJECTED_INTERNAL", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o1',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','b1'); UPDATE kyc_applications SET status='APPROVED_INTERNAL' WHERE application_id='app2' AND version=1"},
-		{"submission starts approved", "LP013 cannot start", strings.Replace(kycSubmit, "attachment_count)", "attachment_count,status)", 1) + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1,'APPROVED_INTERNAL')"},
-		{"submission without its documents", "LP016 incomplete", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,2);" + kycBind + "'app1',2,'u1','a1')"},
-		{"submission without any document", "LP016 incomplete", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1)"},
-		{"submission without its owners", "LP016 incomplete", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycBind + "'app2',2,'u2','b1')"},
+		{"late answer to an old version", "LP013 cannot move from REJECTED_INTERNAL", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o1',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','b1'); UPDATE kyc_applications SET status='APPROVED_INTERNAL' WHERE application_id='app2' AND version=1"},
+		{"submission starts approved", "LP013 cannot start", strings.Replace(kycSubmit, "attachment_count)", "attachment_count,status)", 1) + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1,'APPROVED_INTERNAL')"},
+		{"submission without its documents", "LP016 incomplete", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,2);" + kycBind + "'app1',2,'u1','a1')"},
+		{"submission without any document", "LP016 incomplete", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1)"},
+		{"submission without its owners", "LP016 incomplete", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1);" + kycBind + "'app2',2,'u2','b1')"},
 		{"document added after submission", "LP016 already closed", kycAttachment + "'a9','u1','passport',NULL,'image/png',1,#a9#,'kyc/a9',1);" + kycClean + "'a9';" + kycBind + "'app1',1,'u1','a9')"},
 		{"owner added after submission", "LP016 already closed", kycOwner + "'app2',1,'o2',~o2~,1,false,30,false)"},
-		{"document of another user", "23503 kyc_binding_attachment", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o1',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','a1')"},
+		{"document of another user", "23503 kyc_binding_attachment", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o1',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','a1')"},
 		{"document into another user's version", "23503 kyc_binding_application", kycBind + "'app1',1,'u2','b1')"},
-		{"document not scanned", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','raw1')"},
-		{"document deleted before", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a2')"},
-		{"recovery document submitted", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a3')"},
-		{"document of an unlisted owner", "LP014 unlisted owner", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o2',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','b2')"},
+		{"document not scanned", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','raw1')"},
+		{"document deleted before", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a2')"},
+		{"recovery document submitted", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a3')"},
+		{"document of an unlisted owner", "LP014 unlisted owner", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o2',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','b2')"},
 		{"binding removed", "LP003", "DELETE FROM kyc_application_attachments"},
 		{"submitted document deleted", "LP013 must be kept", "UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='a1'"},
 		{"recovery document deleted", "LP013 must be kept", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u1','LOST_TOTP','a3',1); UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='a3'"},
@@ -141,7 +141,7 @@ func TestWalletKYCTables(t *testing.T) {
 		"UPDATE wallet_provisioning_steps SET status='SENDING',attempts=2,lease_owner='w2',lease_until={600} WHERE step='VA_OPEN'",
 		"UPDATE wallet_provisioning_steps SET status='DONE',lease_owner=NULL,lease_until=NULL,external_reference='va1' WHERE step='VA_OPEN'",
 		"UPDATE kyc_drafts SET revision=2 WHERE application_id='app2'",
-		kycSubmit+"'app2',2,'u2','BUSINESS','sub2',#c#,2,~p~,1,1,2);"+kycOwner+"'app2',2,'o1',~o1~,1,true,NULL,false);"+kycBind+"'app2',2,'u2','b1'),('issuer','app2',2,'u2','b2')",
+		kycSubmit+"'app2',2,'u2','BUSINESS','sub2',1,#c#,2,~p~,1,1,2);"+kycOwner+"'app2',2,'o1',~o1~,1,true,NULL,false);"+kycBind+"'app2',2,'u2','b1'),('issuer','app2',2,'u2','b2')",
 	)
 	for _, next := range strings.Fields("APPROVED_INTERNAL PENDING_KYC_VENDOR APPROVED_KYC_VENDOR PENDING_VA_PROVIDER VA_OPENED ALLOCATING_ADDRESSES PROVISIONING_REVIEW ALLOCATING_ADDRESSES ACTIVE SUSPENDED ACTIVE") {
 		d.run(t, "UPDATE kyc_applications SET status='"+next+"' WHERE application_id='app2' AND version=2")
@@ -153,10 +153,11 @@ func TestWalletKYCRaces(t *testing.T) {
 	d.applicants(t)
 	// Deleting a document and submitting it meet on the document.
 	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app1'", kycAttachment+"'a4','u1','passport',NULL,'image/png',1,#a4#,'kyc/a4',1)", kycClean+"'a4'")
-	submit := kycSubmit + "'app1',2,'u1','INDIVIDUAL','sub2',#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a4')"
+	submit := kycSubmit + "'app1',2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a4')"
 	d.onlyOne(t, submit, "UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='a4'", "LP013 must be kept")
+	d.run(t, kycAttachment+"'a5','u1','passport',NULL,'image/png',1,#a5#,'kyc/a5',1)", kycClean+"'a5'", "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app1' AND version=2")
+	d.onlyOne(t, "UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='a5'", strings.NewReplacer("'app1',2,", "'app1',3,", "sub2", "sub3", "'a4'", "'a5'").Replace(submit), "LP013 cannot be submitted")
 	// Two submissions of one draft: one version wins.
-	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app1' AND version=2")
 	third := strings.NewReplacer("'app1',2,", "'app1',3,", "sub2", "sub3").Replace(submit)
 	d.onlyOne(t, third, strings.Replace(third, "sub3", "sub4", 1), "LP013 must continue")
 	save := "UPDATE kyc_drafts SET revision=3 WHERE application_id='app1'"

@@ -72,8 +72,8 @@ func walletDeposit(id, transfer, account, asset, network, amount string) string 
 // A request over 1000 USDT with a fee of 2, frozen and waiting to be judged.
 func walletRequest(id, client string) string {
 	return postWallet("WALLET_WITHDRAW_FREEZE", id, "freeze", "USDT", "D wallet:w1 1000", "C wallet:w1:frozen 1000") +
-		"INSERT INTO wallet_withdrawals(entity_id,withdrawal_id,wallet_account_id,client_withdrawal_id,intent_hmac,beneficiary_id,rail,currency,fee_revision,requested,fee,remaining_frozen,freeze_journal_id) VALUES('issuer','" + id +
-		"','w1','" + client + "',#" + id + "#,'b1','TRC20','USDT','fee-1',1000,2,1000," + journalOf("WALLET_WITHDRAW_FREEZE", id, "freeze") + ");INSERT INTO wallet_withdrawal_events(entity_id,withdrawal_id,revision,to_status,actor) VALUES('issuer','" + id + "',1,'FROZEN_EVALUATING','customer');"
+		"INSERT INTO wallet_withdrawals(entity_id,withdrawal_id,wallet_account_id,client_withdrawal_id,intent_hmac_key_version,intent_hmac,beneficiary_id,rail,currency,fee_revision,requested,fee,remaining_frozen,freeze_journal_id) VALUES('issuer','" + id +
+		"','w1','" + client + "',1,#" + id + "#,'b1','TRC20','USDT','fee-1',1000,2,1000," + journalOf("WALLET_WITHDRAW_FREEZE", id, "freeze") + ");INSERT INTO wallet_withdrawal_events(entity_id,withdrawal_id,revision,to_status,actor) VALUES('issuer','" + id + "',1,'FROZEN_EVALUATING','customer');"
 }
 
 func walletPayout(id, withdrawal string) string {

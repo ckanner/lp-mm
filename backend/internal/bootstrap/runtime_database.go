@@ -83,7 +83,7 @@ const walletGrant = `
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_transfers,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,withdraw_auto_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations FROM lpmm_app;
- GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
+ GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
  GRANT UPDATE(status,last_step,status_at) ON wallet_totp_factors TO lpmm_app;
  GRANT UPDATE(consumed_at,voided_at) ON wallet_email_tokens TO lpmm_app;
  GRANT UPDATE(old_confirmed_at,new_confirmed_at,status,status_at) ON wallet_email_changes TO lpmm_app;

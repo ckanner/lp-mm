@@ -2,7 +2,8 @@
 -- Wallet identity. Customers of the wallet are not users of the trading desk,
 -- so nothing here refers to access_sessions or the institutional accounts.
 -- Contact details, seeds and mail bodies are stored sealed with the version of
--- their key. A *_hmac column is a keyed digest for uniqueness. The keys and the
+-- their key. A *_hmac column is a keyed digest, and *_hmac_key_version names its
+-- key. Digests made with different keys cannot be compared. The keys and the
 -- clear text never reach the database. Passwords are Argon2id outputs. Tokens
 -- and sessions are SHA-256 digests of random values.
 --
@@ -165,6 +166,7 @@ CREATE TABLE wallet_users (
     email_key_version integer NOT NULL CHECK (email_key_version > 0),
     -- Digest of the normalized address, so letter case cannot register twice.
     email_hmac bytea NOT NULL CHECK (octet_length(email_hmac) = 32),
+    email_hmac_key_version integer NOT NULL CHECK (email_hmac_key_version > 0),
     email_verified_at timestamptz,
     locale text NOT NULL CHECK (locale IN ('zh-CN', 'en-US')),
     status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'DISABLED')),
@@ -275,6 +277,7 @@ CREATE TABLE wallet_email_tokens (
     -- The change or beneficiary request this link confirms.
     subject_id text CHECK (subject_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     target_email_hmac bytea NOT NULL CHECK (octet_length(target_email_hmac) = 32),
+    target_email_hmac_key_version integer NOT NULL CHECK (target_email_hmac_key_version > 0),
     identity_revision bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
@@ -308,9 +311,11 @@ CREATE TABLE wallet_email_changes (
     change_id text NOT NULL CHECK (change_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     uid text NOT NULL,
     old_email_hmac bytea NOT NULL CHECK (octet_length(old_email_hmac) = 32),
+    old_email_hmac_key_version integer NOT NULL CHECK (old_email_hmac_key_version > 0),
     new_email_cipher bytea NOT NULL CHECK (octet_length(new_email_cipher) BETWEEN 29 AND 1024),
     new_email_key_version integer NOT NULL CHECK (new_email_key_version > 0),
     new_email_hmac bytea NOT NULL CHECK (octet_length(new_email_hmac) = 32),
+    new_email_hmac_key_version integer NOT NULL CHECK (new_email_hmac_key_version > 0),
     -- False when the old address was never verified.
     old_required boolean NOT NULL,
     old_confirmed_at timestamptz,
@@ -322,7 +327,8 @@ CREATE TABLE wallet_email_changes (
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (entity_id, change_id),
     FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid),
-    CONSTRAINT wallet_email_change_differs CHECK (old_email_hmac <> new_email_hmac),
+    -- Digests made with two keys always differ, also for one address.
+    CONSTRAINT wallet_email_change_differs CHECK (old_email_hmac <> new_email_hmac AND old_email_hmac_key_version = new_email_hmac_key_version),
     CONSTRAINT wallet_email_change_life CHECK (expires_at > created_at),
     CONSTRAINT wallet_email_change_confirmed CHECK (status <> 'COMPLETED' OR
         (new_confirmed_at IS NOT NULL AND (old_confirmed_at IS NOT NULL OR NOT old_required)))
@@ -335,7 +341,7 @@ CREATE FUNCTION wallet_email_change_source() RETURNS trigger LANGUAGE plpgsql AS
 BEGIN
     IF NOT EXISTS (
         SELECT FROM wallet_users u WHERE u.entity_id = NEW.entity_id AND u.uid = NEW.uid
-          AND u.email_hmac = NEW.old_email_hmac AND NEW.old_required = (u.email_verified_at IS NOT NULL)
+          AND u.email_hmac = NEW.old_email_hmac AND u.email_hmac_key_version = NEW.old_email_hmac_key_version AND NEW.old_required = (u.email_verified_at IS NOT NULL)
     ) THEN
         RAISE EXCEPTION 'the old address does not belong to this user' USING ERRCODE = 'LP014';
     END IF;
@@ -373,14 +379,15 @@ BEGIN
        OR coalesce(NEW.fund_revision, 0) < coalesce(OLD.fund_revision, 0) THEN
         RAISE EXCEPTION 'a credential cannot return to an older revision' USING ERRCODE = 'LP013';
     END IF;
-    IF (NEW.login_revision <> OLD.login_revision OR NEW.email_hmac <> OLD.email_hmac
+    IF (NEW.login_revision <> OLD.login_revision OR (NEW.email_hmac, NEW.email_hmac_key_version) <> (OLD.email_hmac, OLD.email_hmac_key_version)
         OR NEW.fund_revision <> OLD.fund_revision) AND NEW.identity_revision = OLD.identity_revision THEN
         RAISE EXCEPTION 'a credential change must end older sessions' USING ERRCODE = 'LP013';
     END IF;
-    IF NEW.email_hmac <> OLD.email_hmac AND NOT EXISTS (
+    IF (NEW.email_hmac, NEW.email_hmac_key_version) <> (OLD.email_hmac, OLD.email_hmac_key_version) AND NOT EXISTS (
         SELECT FROM wallet_email_changes c WHERE c.entity_id = NEW.entity_id AND c.uid = NEW.uid
           AND c.status = 'COMPLETED' AND c.identity_revision = OLD.identity_revision
           AND c.old_email_hmac = OLD.email_hmac AND c.new_email_hmac = NEW.email_hmac
+          AND c.new_email_hmac_key_version = NEW.email_hmac_key_version
           AND c.new_email_cipher = NEW.email_cipher
     ) THEN
         RAISE EXCEPTION 'the new address is not confirmed' USING ERRCODE = 'LP013';
@@ -393,7 +400,7 @@ $$;
 CREATE TRIGGER wallet_users_clock BEFORE INSERT OR UPDATE ON wallet_users
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('registered_at', 'email_verified_at');
 CREATE TRIGGER wallet_users_columns BEFORE UPDATE OR DELETE ON wallet_users
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('email_cipher', 'email_key_version', 'email_hmac', 'email_verified_at', 'locale', 'status', 'identity_revision', 'login_revision', 'fund_revision');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('email_cipher', 'email_key_version', 'email_hmac', 'email_hmac_key_version', 'email_verified_at', 'locale', 'status', 'identity_revision', 'login_revision', 'fund_revision');
 CREATE TRIGGER wallet_users_once_email_verified_at BEFORE UPDATE OF email_verified_at ON wallet_users
     FOR EACH ROW WHEN (OLD.email_verified_at IS NOT NULL AND NEW.email_hmac = OLD.email_hmac) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_users_security BEFORE UPDATE ON wallet_users
@@ -453,10 +460,13 @@ CREATE TABLE wallet_security_events (
     succeeded boolean NOT NULL,
     reason_code text NOT NULL DEFAULT '' CHECK (reason_code ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
     email_hmac bytea CHECK (octet_length(email_hmac) = 32),
+    email_hmac_key_version integer CHECK (email_hmac_key_version > 0),
     ip_hmac bytea CHECK (octet_length(ip_hmac) = 32),
+    ip_hmac_key_version integer CHECK (ip_hmac_key_version > 0),
     request_id text NOT NULL CHECK (request_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid)
+    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid),
+    CONSTRAINT wallet_event_digest_keys CHECK ((email_hmac IS NULL) = (email_hmac_key_version IS NULL) AND (ip_hmac IS NULL) = (ip_hmac_key_version IS NULL))
 );
 
 CREATE INDEX wallet_security_events_user ON wallet_security_events (entity_id, uid, event_id DESC);
@@ -469,6 +479,7 @@ CREATE TABLE wallet_login_guards (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     kind text NOT NULL CHECK (kind IN ('EMAIL', 'IP')),
     subject_hmac bytea NOT NULL CHECK (octet_length(subject_hmac) = 32),
+    subject_hmac_key_version integer NOT NULL CHECK (subject_hmac_key_version > 0),
     failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
     window_from timestamptz NOT NULL DEFAULT clock_timestamp(),
     locked_until timestamptz,
@@ -551,6 +562,7 @@ CREATE TABLE wallet_mail_outbox (
     -- Keyed digest of recipient, template and body. The same key with other
     -- content is a conflict, not a repeat.
     payload_hmac bytea NOT NULL CHECK (octet_length(payload_hmac) = 32),
+    payload_hmac_key_version integer NOT NULL CHECK (payload_hmac_key_version > 0),
     payload_cipher bytea NOT NULL CHECK (octet_length(payload_cipher) BETWEEN 29 AND 65536),
     payload_key_version integer NOT NULL CHECK (payload_key_version > 0),
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENDING', 'SENT', 'FAILED')),

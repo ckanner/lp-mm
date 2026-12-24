@@ -354,6 +354,7 @@ CREATE TABLE wallet_withdrawals (
     -- Keyed digest of the whole request. The same number with other content is a
     -- conflict and never a second withdrawal.
     intent_hmac bytea NOT NULL CHECK (octet_length(intent_hmac) = 32),
+    intent_hmac_key_version integer NOT NULL CHECK (intent_hmac_key_version > 0),
     beneficiary_id text NOT NULL,
     rail text NOT NULL,
     currency text NOT NULL,

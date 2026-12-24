@@ -92,8 +92,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 	// The worker's own rights suffice for a new customer, a switch with its
 	// history, and two journals locked together.
 	for _, sql := range []string{
-		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,locale,login_revision)
-		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),'en-US',1);
+		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,locale,login_revision)
+		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'en-US',1);
 		 INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
 		 VALUES('issuer','u1',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'))`,
 		"UPDATE wallet_users SET email_verified_at=now() WHERE uid='u1'",
