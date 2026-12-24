@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,6 +152,8 @@ type persistentDB struct {
 	reads, signals int
 	closed, paused bool
 	closedAt       time.Time
+	// The worker and the market watcher report signals at the same time.
+	signal sync.Mutex
 }
 
 func (*persistentDB) Close()                                                   {}
@@ -196,7 +199,9 @@ func (d *persistentDB) Scan(dest ...any) error {
 func (d *persistentDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	switch {
 	case strings.Contains(sql, "INSERT INTO lpmm_runtime_signals"):
+		d.signal.Lock()
 		d.signals++
+		d.signal.Unlock()
 	case strings.Contains(sql, "UPDATE market_heads SET active=false"):
 		d.closed = true
 		d.closedAt = time.Now()

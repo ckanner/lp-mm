@@ -376,6 +376,11 @@ func TestOrderLinkGenerationAndEmergencyStop(t *testing.T) {
 	s.Live[src] = gen
 	orderQuote(t, d, s, req, orders.ErrUnavailable)
 	publishOrderBook(t, d, src, gen, 2, "69990", [2]string{"70000", "1"})
+	// The recovered feed prices again, but not for a quote of the lost one.
+	apply(ctx, d.a, executeOrder(s, x, &out)).check(t, orders.ErrUnavailable, false)
+	expect(t, d.a, "NOT EXISTS(SELECT FROM order_receipts) AND NOT EXISTS(SELECT FROM customer_trades)")
+	q = orderQuote(t, d, s, req, nil)
+	x.QuoteID, x.SeenPrice = q.QuoteID, q.Levels[0].Price
 	apply(ctx, d.a, executeOrder(s, x, &out)).check(t, nil, false)
 	if out.Side != "SELL" {
 		t.Fatal(out)
