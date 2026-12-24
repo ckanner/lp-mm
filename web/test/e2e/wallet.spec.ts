@@ -70,8 +70,12 @@ for (const width of [375, 1280]) {
         await title(page, say(names));
         await expect(page).toHaveURL(new RegExp(`#/${hash}$`));
         await expect(link).toHaveAttribute("aria-current", "page");
+        const closed = say(["尚未开放", "Not available yet"]);
+        // The account page is open. Only its saved recipients are not.
         await expect(
-          page.getByText(say(["尚未开放", "Not available yet"]), { exact: true }),
+          hash === "account"
+            ? page.getByText(closed, { exact: true })
+            : page.getByRole("heading", { name: closed }),
         ).toBeVisible();
         if (hash !== "account")
           expect(await page.getByRole("main").textContent()).not.toMatch(/\d|USDT?|0x/);
