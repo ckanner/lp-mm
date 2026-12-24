@@ -6,7 +6,8 @@ import socket
 import ssl
 import sys
 import tempfile
-from threading import Thread
+from threading import Barrier, Thread
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -243,7 +244,6 @@ class TestExporter(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0], ["/usr/bin/systemctl", "is-active", "--quiet", "octo-firewall.service"])
         unit = (SEOUL / "monitor/octo-metrics.service").read_text(encoding="utf-8")
         self.assertNotIn("Capabilit", unit)
-        self.assertIn("egress() + firewall() + wallet()).encode()", (SEOUL / "monitor/exporter.py").read_text(encoding="utf-8"))
 
     def test_wallet(self):
         """A verified answer with status 200 and nothing else. Without an authority the wallet is closed."""
@@ -255,6 +255,8 @@ class TestExporter(unittest.TestCase):
             seen = []
 
             class Api(BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
                 def do_GET(self):
                     seen.append((self.path, self.headers["Host"]))
                     self.send_response(self.server.status)
@@ -296,6 +298,56 @@ class TestExporter(unittest.TestCase):
         self.assertIn('"%s:%d"' % exporter.WALLET, job)
         unit = (SEOUL / "monitor/octo-metrics.service").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"^IPAddress.*$", unit, re.M), ["IPAddressDeny=any", "IPAddressAllow=172.28.23.10 172.28.24.21"])
+
+    def test_a_slow_wallet_has_two_seconds(self):
+        """Byte after byte, each in time. The bound is on the whole answer."""
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            root = Path(directory)
+            exporter.subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=own",
+                                     "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", root / "key", "-out", root / "own"], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(root / "own", root / "key")
+
+            def trickle(door):
+                raw, _ = door.accept()
+                try:
+                    with context.wrap_socket(raw, server_side=True) as link:
+                        for byte in b"HTTP/1.1 200 OK\r\n":
+                            link.sendall(bytes([byte]))
+                            time.sleep(0.4)
+                except OSError:
+                    pass
+
+            with socket.create_server(("127.0.0.1", 0)) as door:
+                thread = Thread(target=trickle, args=(door,))
+                thread.start()
+                begun = time.monotonic()
+                self.assertEqual(exporter.wallet(root / "own", door.getsockname()), "# TYPE lpmm_wallet_up gauge\nlpmm_wallet_up 0\n")
+                self.assertLess(time.monotonic() - begun, 3)
+                thread.join()
+
+    def test_sources_do_not_wait_for_each_other(self):
+        """One that hangs until its own limit takes no time from the others."""
+        together = Barrier(4, timeout=5)
+
+        def slow(name):
+            def source():
+                together.wait()
+                return name + "\n"
+            return source
+        names = ("database", "egress", "firewall", "wallet")
+        with patch.multiple(exporter, **{name: slow(name) for name in names}):
+            self.assertEqual(exporter.collect(), "".join(name + "\n" for name in names))
+        # A database that does not answer is reported beside the rest.
+        for outcome in (exporter.subprocess.TimeoutExpired("psql", 3), FileNotFoundError()):
+            with patch.object(exporter.subprocess, "run", side_effect=outcome), patch.multiple(exporter, egress=lambda: "e\n", wallet=lambda: "w\n"):
+                self.assertEqual(exporter.collect(), "# TYPE lpmm_database_up gauge\nlpmm_database_up 0\ne\n# TYPE lpmm_firewall_up gauge\nlpmm_firewall_up 0\nw\n")
+        source = (SEOUL / "monitor/exporter.py").read_text(encoding="utf-8")
+        wait = int(re.search(r"scrape_timeout: (\d+)s", (ROOT / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))[1])
+        limits = [int(part) for part in re.findall(r"(?:timeout=|settimeout\(|monotonic\(\) \+ )(\d+)", source)]
+        self.assertEqual(sorted(limits), [1, 1, 2, 2, 3])
+        self.assertLess(max(limits), wait)
+        self.assertIn("        body = collect().encode()\n", source)
 
     def test_alert(self):
         rules = (ROOT / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")

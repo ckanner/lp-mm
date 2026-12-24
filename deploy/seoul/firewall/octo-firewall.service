@@ -9,13 +9,14 @@ RemainAfterExit=yes
 # Read again at every start and reload.
 EnvironmentFile=-/etc/octo-egress/mail
 # Loading fills both chains in one step, so a second run leaves no gap and no copies.
-# Behind the first two rules comes the mail proxy of the wallet API, as long as a mail server is named.
+# The way into the chains comes next. The mail proxy of the wallet API opens last, behind the first two
+# rules and as long as a mail server is named, so that a failure there leaves the containers shut in.
 ExecStart=/usr/sbin/iptables-restore -w 30 --noflush /etc/octo-firewall/rules
-ExecStart=/bin/sh -c 'test -z "$$OCTO_EGRESS_SMTP_HOST" || iptables -w 30 -t mangle -I OCTO-INPUT 3 -s 172.28.24.21/32 -d 172.28.24.1/32 -p tcp -m tcp --dport 465 -j RETURN'
 ExecStart=/bin/sh -c 'for chain in INPUT FORWARD; do iptables -w 30 -t mangle -C $$chain -j OCTO-$$chain 2>/dev/null || iptables -w 30 -t mangle -I $$chain 1 -j OCTO-$$chain || exit 1; done'
+ExecStart=/bin/sh -c 'test -z "$$OCTO_EGRESS_SMTP_HOST" || iptables -w 30 -t mangle -I OCTO-INPUT 3 -s 172.28.24.21/32 -d 172.28.24.1/32 -p tcp -m tcp --dport 465 -j RETURN'
 ExecReload=/usr/sbin/iptables-restore -w 30 --noflush /etc/octo-firewall/rules
-ExecReload=/bin/sh -c 'test -z "$$OCTO_EGRESS_SMTP_HOST" || iptables -w 30 -t mangle -I OCTO-INPUT 3 -s 172.28.24.21/32 -d 172.28.24.1/32 -p tcp -m tcp --dport 465 -j RETURN'
 ExecReload=/bin/sh -c 'for chain in INPUT FORWARD; do iptables -w 30 -t mangle -C $$chain -j OCTO-$$chain 2>/dev/null || iptables -w 30 -t mangle -I $$chain 1 -j OCTO-$$chain || exit 1; done'
+ExecReload=/bin/sh -c 'test -z "$$OCTO_EGRESS_SMTP_HOST" || iptables -w 30 -t mangle -I OCTO-INPUT 3 -s 172.28.24.21/32 -d 172.28.24.1/32 -p tcp -m tcp --dport 465 -j RETURN'
 # Takes away its own two chains and nothing else.
 ExecStop=/bin/sh -c 'for chain in INPUT FORWARD; do iptables -w 30 -t mangle -D $$chain -j OCTO-$$chain; iptables -w 30 -t mangle -F OCTO-$$chain; iptables -w 30 -t mangle -X OCTO-$$chain; done'
 Restart=on-failure

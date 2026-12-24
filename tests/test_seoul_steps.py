@@ -230,6 +230,23 @@ class TestBlocks(unittest.TestCase):
                 if re.search(r"\$secret|quoted password", line):
                     self.assertRegex(line, r"^\s*(?:printf |\"\$\(quoted )")
 
+    def test_new_certificates_leave_the_keys(self):
+        install, make, renew = (check.blocks()[name][1] for name in ("W2", "W6", "W8"))
+        # Before the hint that would move the directory away, keys and all.
+        self.assertLess(install.index("-e /etc/octoport/wallet-api/wallet.json ]"), install.index(".bad-$(date"))
+        order = [make.index(part) for part in ('"$DIR".bad-*/wallet.json', "SELECT count(*) FROM wallet_users", '[ "$users" = 0 ] || fail', "openssl rand")]
+        self.assertEqual(order, sorted(order))
+        paths = re.search(r"^for path in (.*); do swap ", renew, re.M)[1].split()
+        self.assertEqual(paths, ["wallet-api/crt", "wallet-api/key", "wallet-api/client.crt", "wallet-api/client.key", "wallet-site/crt", "wallet-site/key"])
+        # The checks come first, and nothing but swap writes.
+        self.assertLess(renew.rindex("pair "), renew.index("swap()"))
+        self.assertEqual(re.findall(r"(?m)^\s*(?:install|mv|cp|rm) .*$", renew),
+                         ['  install -o 65532 -g 65532 -m 0600 "$SRC/$1" "/etc/octoport/$1.new"', '  mv -T "/etc/octoport/$1.new" "/etc/octoport/$1"'])
+        # dash runs no EXIT trap for a signal, so the signal has to end the block itself.
+        for name in ("W6", "W7", "W8"):
+            text = check.blocks()[name][1]
+            self.assertLess(text.index("' EXIT\ntrap 'exit 1' HUP INT TERM\n"), text.index('mktemp "$DIR/' if name != "W8" else "; do swap"))
+
     def test_each_check_says_why(self):
         for name, (_, text) in check.blocks().items():
             with self.subTest(name=name):
@@ -269,7 +286,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_database_reads_end(self):
         texts = [text for _, text in check.blocks().values()]
-        self.assertEqual(sum(len(re.findall(r"-p 59871", text)) for text in texts), 5)
+        self.assertEqual(sum(len(re.findall(r"-p 59871", text)) for text in texts), 6)
         for text in texts:
             self.assertEqual(unbounded(text), [])
         good = "PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 psql -p 59871"

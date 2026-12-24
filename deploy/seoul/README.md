@@ -619,6 +619,8 @@ echo "证书已签发到 $OUT"
 
 **W2 装入只读目录**（root，须设 `SRC`，即 W1 的输出目录）
 
+只用于首次装入。证书 90 天到期，更换时重新执行 W1，再执行 W8，不要重跑 W2。
+
 ```sh
 set -eu
 umask 077
@@ -629,6 +631,10 @@ test -s /srv/lpmm/keys.json || fail "缺少 /srv/lpmm/keys.json。核对数据�
 for path in wallet-api/ca wallet-api/crt wallet-api/key wallet-api/client.crt wallet-api/client.key wallet-site/ca wallet-site/crt wallet-site/key; do
   test -s "$SRC/$path" || fail "$SRC 缺少 $path。重新传送完整的 W1 输出目录"
 done
+# 里面的密钥移走后客户资料就读不出来，先于其他提示。
+if [ -e /etc/octoport/wallet-api/wallet.json ] || [ -L /etc/octoport/wallet-api/wallet.json ]; then
+  fail "/etc/octoport/wallet-api 已有 wallet.json，内含客户资料的密钥。不要移走这个目录，也不要重跑 W2。只换证书执行 W8"
+fi
 for role in wallet-api wallet-site; do
   # 目录可以已经建好，但必须是空的。
   if [ -n "$(ls -A "/etc/octoport/$role" 2>/dev/null)" ]; then
@@ -694,7 +700,7 @@ SQL
 
 **W6 生成钱包配置**（root，W2 之后，须设 `SUPPORT`，即信中写给客户的客服邮箱）
 
-生成 `/etc/octoport/wallet-api/wallet.json`，含 32 字节随机密钥与客服邮箱，不含发信参数。**客户资料全部用这把密钥加密，丢失后无法恢复，也不能换一把了事**，所以已存在时一律拒绝，不覆盖。不打印内容。写入后立即经受控通道另存一份加密备份，与主库备份分开保管。重建新库不影响它，不必重做。
+生成 `/etc/octoport/wallet-api/wallet.json`，含 32 字节随机密钥与客服邮箱，不含发信参数。**客户资料全部用这把密钥加密，丢失后无法恢复，也不能换一把了事**，所以已存在时一律拒绝，不覆盖。移走的旧目录里还有 `wallet.json`，或库中已有钱包客户时，同样拒绝，须找回原来的密钥。主库须在运行，读不到时也拒绝。不打印内容。写入后立即经受控通道另存一份加密备份，与主库备份分开保管。重建新库不影响它，不必重做。
 
 ```sh
 set -eu
@@ -710,8 +716,20 @@ test -s "$DIR/db" || fail "$DIR 还没有装好。先执行 W2"
 if [ -e "$FILE" ] || [ -L "$FILE" ]; then
   fail "$FILE 已存在，不覆盖。其中的密钥丢失后客户资料无法读取。改发信参数执行 W7，换密钥按「启用新密钥分两步」"
 fi
+for old in "$DIR".bad-*/wallet.json; do
+  if [ -e "$old" ] || [ -L "$old" ]; then
+    fail "$old 是以前的密钥，不能另生成一把同版本的。沿用时把它移回 $FILE。确认从未有过客户时，把它移出 /etc/octoport 另行保管后重跑 W6"
+  fi
+done
+# 新密钥读不出旧客户的资料。没有这张表的旧版本也不能启用钱包配置。
+users=$(cd / && echo 'SELECT count(*) FROM wallet_users' | PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 \
+  runuser -u lpmm -- psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres) ||
+  fail "读不到主库中的钱包客户，不能确认有没有旧资料。查 octo-pg.service 与库版本后重跑 W6"
+[ "$users" = 0 ] || fail "库中已有 $users 个钱包客户，资料由原来的密钥加密。从备份找回 wallet.json，不要生成新的"
+NEW=
+trap '[ -z "$NEW" ] || rm -f "$NEW"' EXIT
+trap 'exit 1' HUP INT TERM
 NEW=$(mktemp "$DIR/.wallet.json.XXXXXX") || fail "$DIR 不能写入。查数据盘是否已满或只读"
-trap 'rm -f "$NEW"' EXIT
 secret=$(openssl rand -base64 32) || fail "openssl 没有给出随机数。查 openssl 后重跑 W6"
 printf '%s\n' "$secret" | grep -qxE '[A-Za-z0-9+/]{43}=' || fail "随机数不是 32 字节。查 openssl 后重跑 W6"
 printf '{\n  "currentKey": 1,\n  "keys": [{"version": 1, "secret": "%s"}],\n  "supportEmail": "%s"\n}\n' "$secret" "$SUPPORT" > "$NEW"
@@ -729,7 +747,7 @@ echo "钱包配置已生成，没有发信参数。立即另存加密备份"
 
 参数文件由操作者经受控通道放到节点，属主 root，权限 0600，UTF-8 编码。恰好五行，形如 `名称=值`，名称依次为 `host`（发信服务器域名）、`username`、`password`、`sender`（发件地址）与 `senderName`（发件人名称）。值按原样填写，不加引号。
 
-端口固定 465，全程 TLS，不能改。`host` 须与 `/etc/octo-egress/mail` 相同。可以重跑，以新参数替换旧参数，密钥不变。写入后**删除参数文件**，并重启 wallet-api 才生效。
+端口固定 465，全程 TLS，不能改。`host` 须与 `/etc/octo-egress/mail` 相同。可以重跑，以新参数替换旧参数，密钥不变。接入附件存储时手工加入的 `documents` 须写成一行，放在 `keys` 与 `supportEmail` 之间，W7 会原样保留。写入后**删除参数文件**，并重启 wallet-api 才生效。
 
 ```sh
 set -eu
@@ -740,10 +758,10 @@ SMTP="${SMTP:?发信参数文件}"
 DIR=/etc/octoport/wallet-api
 FILE=$DIR/wallet.json
 exec 9< "$DIR" || fail "缺少 $DIR。先执行 W2 与 W6"
-flock -n 9 || fail "另一个 W7 正在执行。等它结束后重跑"
+flock -n 9 || fail "另一个 W7 或 W8 正在执行。等它结束后重跑"
 [ "$(stat -c '%u:%g %a %h %F' "$FILE" 2>/dev/null)" = "65532:65532 600 1 regular file" ] || fail "$FILE 不存在，或属主、权限、链接数不符。没有时先执行 W6，否则人工核对"
 # 只改 W6 与 W7 写出的样子，手工改过的不碰。
-[ "$(sed -e '/^  "smtp": {.*},$/d' -e 's/^  "currentKey": [0-9]*,$/A/' -e 's/^  "keys": \[{.*}\],$/B/' -e 's/^  "supportEmail": "[^"]*"$/C/' "$FILE" | tr '\n' ' ')" = "{ A B C } " ] ||
+[ "$(sed -e '/^  "smtp": {.*},$/d' -e '/^  "documents": {.*},$/d' -e 's/^  "currentKey": [0-9]*,$/A/' -e 's/^  "keys": \[{.*}\],$/B/' -e 's/^  "supportEmail": "[^"]*"$/C/' "$FILE" | tr '\n' ' ')" = "{ A B C } " ] ||
   fail "$FILE 不是 W6 写出的格式，没有改动。人工核对后手工填写 smtp 一段"
 [ "$(stat -c '%u %a %h %F' "$SMTP" 2>/dev/null)" = "0 600 1 regular file" ] || fail "$SMTP 须是 root 所有、权限 0600 的普通文件"
 [ "$(tr -d '\n' < "$SMTP" | tr -cd '[:cntrl:]' | wc -c)" -eq 0 ] || fail "$SMTP 含控制字符，例如 Windows 换行。改正后重跑 W7"
@@ -756,15 +774,17 @@ value() { sed -n "s/^$1=//p" "$SMTP"; }
 [ "$(value host)" = "$(sed -n 's/^OCTO_EGRESS_SMTP_HOST=//p' /etc/octo-egress/mail 2>/dev/null)" ] || fail "host 与 /etc/octo-egress/mail 不同。先按「发信出网」第 2 步改为一致"
 value sender | grep -qxE '[A-Za-z0-9._+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+' || fail "sender 只能是一个邮箱地址，名称填在 senderName"
 quoted() { value "$1" | sed 's/[\\"]/\\&/g'; }
+NEW=
+trap '[ -z "$NEW" ] || rm -f "$NEW"' EXIT
+trap 'exit 1' HUP INT TERM
 NEW=$(mktemp "$DIR/.wallet.json.XXXXXX") || fail "$DIR 不能写入。查数据盘是否已满或只读"
-trap 'rm -f "$NEW"' EXIT
 {
   sed -n '1,/^  "keys": /p' "$FILE"
   printf '  "smtp": {"host": "%s", "port": 465, "security": "tls", "username": "%s", "password": "%s", "sender": "%s", "senderName": "%s"},\n' \
     "$(quoted host)" "$(quoted username)" "$(quoted password)" "$(quoted sender)" "$(quoted senderName)"
-  sed -n '/^  "supportEmail": /,$p' "$FILE"
+  sed -e '1,/^  "keys": /d' -e '/^  "smtp": /d' "$FILE"
 } > "$NEW"
-[ "$(sed '/^  "smtp": /d' "$NEW")" = "$(sed '/^  "smtp": /d' "$FILE")" ] || fail "新文件的密钥与原文件不同，没有改动。人工核对 $FILE"
+[ "$(sed '/^  "smtp": /d' "$NEW")" = "$(sed '/^  "smtp": /d' "$FILE")" ] || fail "新文件除发信参数外与原文件不同，没有改动。人工核对 $FILE"
 chown 65532:65532 "$NEW"
 sync "$NEW"
 mv -T "$NEW" "$FILE"
@@ -772,7 +792,54 @@ sync "$DIR"
 echo "发信参数已写入。删除 $SMTP，再重启 wallet-api"
 ```
 
-**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
+**中断后的残留**：W6 与 W7 先写同目录下的临时文件 `.wallet.json.*`，正常失败、Ctrl-C、断开会话或被 `TERM` 终止时都会删除它。断电或被 `KILL` 终止时可能留下，**里面同样有密钥**。用 `ls -lA /etc/octoport/wallet-api` 核对：
+
+- 没有 `wallet.json`：W6 没有完成，密钥从未启用。删除临时文件，重跑 W6。
+- `wallet.json` 存在：它是完整的，不论停在哪一步。只删除临时文件，不动 `wallet.json`。停在 W6 时两个名字指向同一个文件，删掉临时文件才能执行 W7。停在 W7 时重跑 W7。
+- W8 留下的是 `*.new`，重跑 W8 即可。
+
+**W8 更换钱包证书**（root，须设 `SRC`，即重新执行 W1 得到的输出目录）
+
+只替换 `wallet-api` 的 `crt`、`key`、`client.crt`、`client.key` 与 `wallet-site` 的 `crt`、`key`。`wallet.json`、`keys.json`、`db` 与两个 `ca` 都不动。签发者须与原来相同，更换签发者会影响主库与监控，须另行评审。运行中的进程继续用旧证书，完成后依次重启 wallet-api、wallet-site。W1 同时签发的 `pg` 证书不在这里使用。
+
+```sh
+set -eu
+umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
+SRC="${SRC:?W1 输出目录在节点上的位置}"
+API=/etc/octoport/wallet-api
+SITE=/etc/octoport/wallet-site
+for path in wallet-api/ca wallet-api/crt wallet-api/key wallet-api/client.crt wallet-api/client.key wallet-site/ca wallet-site/crt wallet-site/key; do
+  test -s "$SRC/$path" || fail "$SRC 缺少 $path。重新传送完整的 W1 输出目录"
+  test -s "/etc/octoport/$path" || fail "/etc/octoport/$path 不存在，还没有装好。首次装入执行 W2"
+done
+exec 9< "$API" || fail "读不到 $API。核对权限"
+flock -n 9 || fail "另一个 W7 或 W8 正在执行。等它结束后重跑"
+for role in wallet-api wallet-site; do
+  cmp -s "$SRC/$role/ca" "/etc/octoport/$role/ca" || fail "$SRC/$role/ca 与现有的不同，签发者已变。用原来的签发者重新执行 W1"
+done
+pair() { # 证书与私钥的前缀 签发证书 用途 名称
+  openssl verify -CAfile "$2" -purpose "$3" "$4" "$5" "$1crt" > /dev/null 2>&1 || fail "$1crt 已过期，或签发者、用途、名称不符。重新执行 W1"
+  [ "$(openssl x509 -in "$1crt" -noout -pubkey)" = "$(openssl pkey -in "$1key" -pubout)" ] || fail "$1crt 与 $1key 不是一对。重新传送完整的 W1 输出目录"
+}
+pair "$SRC/wallet-api/" "$SITE/ca" sslserver -verify_ip 172.28.24.21
+pair "$SRC/wallet-api/client." "$API/ca" sslclient -verify_hostname wallet-api.invalid
+pair "$SRC/wallet-site/" "$SITE/ca" sslserver -verify_hostname wallet.localhost
+trap 'echo "W8 未完成，新旧证书可能混在一起。先不要重启钱包，查明原因后以同一个 SRC 重跑 W8" >&2' EXIT
+trap 'exit 1' HUP INT TERM
+swap() {
+  install -o 65532 -g 65532 -m 0600 "$SRC/$1" "/etc/octoport/$1.new"
+  sync "/etc/octoport/$1.new"
+  mv -T "/etc/octoport/$1.new" "/etc/octoport/$1"
+}
+for path in wallet-api/crt wallet-api/key wallet-api/client.crt wallet-api/client.key wallet-site/crt wallet-site/key; do swap "$path"; done
+sync "$API" "$SITE"
+trap - EXIT
+openssl x509 -in "$API/crt" -noout -enddate
+echo "证书已更换。依次重启 wallet-api 与 wallet-site"
+```
+
+**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。以后启用 `wallet-documents` 另加 112 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
 
 附件须先登录，API 只凭请求头就拒绝未登录的请求。站点和 API 各自最多同时处理 4 个附件，每个来源（IPv4 单地址、IPv6 的 /64）最多 2 个，每个客户 1 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收。
 
@@ -798,6 +865,7 @@ python3 -B deploy/seoul/check_container.py --subnet 172.28.25.0/24 --backend <ba
 - 内核有一部分计费不列入上述分类，实测最多约 16 MiB，只看采样可能偏低。脚本因此再把两个限额降到四分之三（84）重跑 10、20、40 并发，出现 OOM 即失败。arm64 两轮均存活，此时频繁触顶、变慢属正常。
 - 站点限额压到 56 仍没有 OOM，API 压到 72 和 64 时被系统终止。真正怕超限的是 API，不要从 API 匀内存给站点。
 - **linux/amd64 在本机只能模拟执行，API 在 112 下被系统终止，不能代表原生 amd64。** 放宽到 256 后，空闲时的不可回收部分仍比 arm64 多约 50。原生 amd64 已在 PR #130 的 CI 中达标，API 最高 63，站点最高 39。该结果由 `staging-release` 检查的最后一步给出，每次 PR 都在 GitHub 的 amd64 运行器上构建镜像并运行本脚本，不达标即失败。运行器不是首尔节点，**开启钱包前仍须在节点上重跑本脚本**，带 `--subnet 172.28.25.0/24`，与 octoport-wallet 是否已建无关。启用钱包配置后散列另占 19 MiB，须以 `--accounts` 另测，同一检查也运行它，见[启用钱包配置](#启用钱包配置)。
+- **172.28.25.0/24 不在[主机防火墙](#主机防火墙)的规则内。** 检查期间，这个网段的容器能访问节点上监听全部地址或 172.28.25.1 的端口。网络是 internal，没有外网。容器只有本仓库的镜像、锁定摘要的 PostgreSQL 与 Node 镜像和脚本自带的替身，结束即删。只在维护时段运行，不要把长期服务放进这个网段。
 
 没有容器时可用 `LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory.py` 测本机进程的驻留内存。它同样使用已登录客户与存储替身。macOS arm64 上 40 并发时站点最高 94，API 最高 92，均低于 112。去掉 4 个的上限后，40 并发时 API 直连峰值从 91 升到 448（改为先登录之前的数据）。
 
@@ -813,7 +881,7 @@ python3 -B deploy/seoul/check_container.py --subnet 172.28.25.0/24 --backend <ba
    python3 -B deploy/seoul/check_container.py --native --accounts --subnet 172.28.25.0/24 --backend <backend 镜像> --wallet <wallet 镜像>
    ```
 
-   它以合成密钥启动 API，让登录与附件同时进行，从 112 MiB 起每次加 16，打印每档实测与够用的最小值。**够用的值大于 112 时，节点可见内存须比 7840 MiB 多出同样的差额**，不足先扩容。定下后加 `--api-memory <该值>` 再跑一次，须通过。
+   它以合成密钥启动 API，让陌生人登录与已登录客户上传附件同时进行，附件经加密写入脚本自带的存储替身，**一个值同时覆盖登录散列与附件**。从 112 MiB 起每次加 16，打印每档实测与够用的最小值。**够用的值大于 112 时，节点可见内存须比 7840 MiB 多出同样的差额**，不足先扩容。定下后加 `--api-memory <该值>` 再跑一次，须通过。
 2. 执行 W6，另存加密备份。
 3. `images.vars` 加 `wallet_file = true` 与 `wallet_api_memory = <该值>`，不设 `wallet_smtp_host`。validate、plan，只应改动 wallet-api，核对后发布。
 4. 核对：未登录的 `/wallet/v1/session` 由 503 变为 401，任意邮箱登录答 401 `INVALID_CREDENTIALS`，注册仍为 503 `UNAVAILABLE`。注册、重发、找回密码、换邮箱与恢复都要发信，**没有发信参数时一律 `UNAVAILABLE`，登录与修改密码可用**。此时库中没有客户，没有人能登录成功。
@@ -841,7 +909,7 @@ wallet-api 接在 internal 网络上，没有外网路由。发信域名在容�
 本次不开放公网，边缘配置中仍没有钱包的域名与地址。以后开放须另行批准，并至少完成：
 
 - **传递真实来源地址。** 登录、注册与找回密码按来源限流。现在站点看到的对端是网关，来源相同时全部客户共用一份次数，任何人 15 分钟内 30 次失败就能让所有人登录不了。做法用现有机制：钱包站点设 `LPMM_SITE_PROXY` 为公网入口连接站点所用的单个地址，入口以 `header_up X-Lpmm-Client-IP {remote_host}` 覆盖浏览器提交的同名头，规则见[部署说明](../README.md)。开放前从两个不同网络各登录失败一次，核对记下的来源不同。
-- KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
+- 启用附件时，先接好[存储与病毒扫描](../README.md#附件存储与病毒扫描)及其出网。附件已按客户与来源限流（OC05），但没有真实来源地址时全站同时只能传 2 个。
 - 按来源的请求量上限，成功登录也计入，由 OC20、OC22 完成。每个进程同时只算一次散列、另有 8 个排队，一个持有账户的人反复登录就能占满。
 
 ## worker 受控出网

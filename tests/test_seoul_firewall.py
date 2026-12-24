@@ -43,11 +43,11 @@ def mailed(unit):
     start, reload = (re.findall(rf"(?m)^Exec{name}=(.+)$", unit) for name in ("Start", "Reload"))
     if start != reload or len(start) != 3:
         raise ValueError("start and reload differ")
-    # Filled first, then the exception, then the way into the chain.
-    if "iptables-restore" not in start[0] or "for chain in INPUT FORWARD" not in start[2]:
+    # Filled first, then the way into the chain. Whatever happens to the exception, the rest holds.
+    if "iptables-restore" not in start[0] or "for chain in INPUT FORWARD" not in start[1]:
         raise ValueError("order")
     line = re.fullmatch(r"""/bin/sh -c 'test -z "\$\$OCTO_EGRESS_SMTP_HOST" \|\| iptables -w 30 -t mangle -I OCTO-INPUT 3 """
-                        r"""-s (\S+) -d (\S+)/32 -p tcp -m tcp --dport (\d+) -j RETURN'""", start[1])
+                        r"""-s (\S+) -d (\S+)/32 -p tcp -m tcp --dport (\d+) -j RETURN'""", start[2])
     if not line:
         raise ValueError("rule")
     return line[1], line[2], int(line[3])
@@ -109,6 +109,12 @@ class TestFirewall(unittest.TestCase):
                     self.assertNotEqual(mailed(changed), door)
                 except ValueError:
                     pass
+        # The exception before the way into the chain, as it was.
+        lines = UNIT.splitlines()
+        for i in [i for i, line in enumerate(lines) if " 'test -z " in line]:
+            lines[i - 1], lines[i] = lines[i], lines[i - 1]
+        with self.assertRaises(ValueError):
+            mailed("\n".join(lines) + "\n")
         # Only one of the two commands changed.
         with self.assertRaises(ValueError):
             mailed(UNIT.replace("--dport 465", "--dport 25", 1))
