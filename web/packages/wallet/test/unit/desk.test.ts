@@ -1,0 +1,148 @@
+import { beforeEach, expect, test, vi } from "vitest";
+import { createDesk, issueOf } from "../../src/desk";
+import { createLinks } from "../../src/links";
+import { type Outcome, type SessionStore, WalletFailure } from "../../src/session";
+import { account, gatewayOf, token } from "../sample";
+
+beforeEach(() => window.history.replaceState(null, "", `/app#/verify-email?token=${token}`));
+function open() {
+  const store = {
+    read: vi.fn<SessionStore["read"]>(() => ({ kind: "ready", session: account })),
+    subscribe: () => () => {},
+    check: vi.fn(async () => {}),
+    signOut: vi.fn(async () => {}),
+    write: async (task: () => Promise<Outcome>) => {
+      await task();
+    },
+  };
+  const links = createLinks();
+  const desk = createDesk(gatewayOf(account), store, links);
+  desk.enter("account", "one");
+  return { desk, links, store };
+}
+const refuse = (code: ConstructorParameters<typeof WalletFailure>[0], at?: string) => () =>
+  Promise.reject(new WalletFailure(code, at));
+
+test("拒绝保留代码与可重试时刻，断线、坏答复与 RESULT_UNKNOWN 一律是未知", () => {
+  expect(issueOf(new WalletFailure("EMAIL_TAKEN"))).toEqual({
+    kind: "refused",
+    code: "EMAIL_TAKEN",
+  });
+  const until = Date.parse("2026-12-24T00:15:00.000Z");
+  expect(issueOf(new WalletFailure("RATE_LIMITED", "2026-12-24T00:15:00.000Z"))).toEqual({
+    kind: "refused",
+    code: "RATE_LIMITED",
+    until,
+  });
+  for (const error of [new TypeError("offline"), new WalletFailure("RESULT_UNKNOWN")])
+    expect(issueOf(error)).toEqual({ kind: "unknown" });
+});
+
+test("换页即清除输入与进度，同一页重新进入时保留", () => {
+  const { desk } = open();
+  desk.type("one", "password", "secret");
+  desk.enter("account", "one");
+  expect(desk.draft("one", "password")).toBe("secret");
+  desk.enter("convert", "two");
+  desk.enter("account", "one");
+  expect(desk.draft("one", "password")).toBe("");
+  desk.type("one", "password", "secret");
+  desk.restart();
+  expect(desk.draft("one", "password")).toBe("");
+});
+
+test("同时只有一个写请求，完成前后都通知订阅者", async () => {
+  const { desk } = open();
+  const seen: boolean[] = [];
+  const stop = desk.subscribe(() => seen.push(desk.read().busy));
+  let finish = () => {};
+  const first = desk.submit(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve("same");
+      }),
+  );
+  const second = vi.fn(async () => "same" as const);
+  await desk.submit(second);
+  expect(second).not.toHaveBeenCalled();
+  finish();
+  await first;
+  expect([seen[0], seen.at(-1)]).toEqual([true, false]);
+  await desk.submit(second);
+  expect(second).toHaveBeenCalledOnce();
+  const count = seen.length;
+  stop();
+  desk.restart();
+  expect(seen).toHaveLength(count);
+});
+
+test("离线时不发送，再次提交与核对都先清掉旧问题", async () => {
+  const { desk, store } = open();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const task = vi.fn(async () => "same" as const);
+  await desk.submit(task);
+  expect(task).not.toHaveBeenCalled();
+  expect(desk.read()).toMatchObject({ busy: false, work: { issue: { kind: "offline" } } });
+  online.mockReturnValue(true);
+  await desk.submit(task);
+  expect(desk.read().work.issue).toBeUndefined();
+  await desk.submit(refuse("CONFLICT"));
+  expect(desk.read().work.issue).toMatchObject({ code: "CONFLICT" });
+  desk.check();
+  expect(desk.read().work.issue).toBeUndefined();
+  expect(store.check).toHaveBeenCalledOnce();
+});
+
+test("离开页面后才到的答复不落在新页面，只有未知结果另行告知", async () => {
+  const { desk } = open();
+  await desk.submit(async (put) => {
+    desk.enter("convert", "two");
+    put({ otp: true });
+    throw new WalletFailure("CONFLICT");
+  });
+  expect(desk.read()).toMatchObject({ busy: false, work: { view: "two" } });
+  expect(desk.read().work).toEqual({ view: "two" });
+  expect(desk.read().notice).toBeUndefined();
+  await desk.submit(async () => {
+    desk.enter("account", "three");
+    throw new TypeError("offline");
+  });
+  expect(desk.read().work).toEqual({ view: "three" });
+  expect(desk.read().notice).toMatchObject({ text: "form.unknown", on: "account" });
+});
+
+test("成功消息只在下一页显示一次，再换页或再提交即消失", async () => {
+  const { desk } = open();
+  desk.announce("notice.fundPassword");
+  desk.enter("account", "one, renewed");
+  expect(desk.read().notice?.on).toBeUndefined();
+  desk.enter("convert", "two");
+  expect(desk.read().notice?.on).toBe("convert");
+  desk.enter("convert", "two, renewed");
+  expect(desk.read().notice?.on).toBe("convert");
+  desk.enter("account", "three");
+  expect(desk.read().notice).toBeUndefined();
+  desk.announce("notice.fundPassword");
+  desk.enter("convert", "four");
+  await desk.submit(async () => "same");
+  expect(desk.read().notice).toBeUndefined();
+});
+
+test("要求动态码时记下，链接被本会话拒绝时保留令牌", async () => {
+  const { desk, links, store } = open();
+  await desk.submit(refuse("OTP_REQUIRED"));
+  expect(desk.read().work.otp).toBe(true);
+  store.read.mockReturnValueOnce({ kind: "guest", ended: false });
+  await desk.submit(refuse("UNAUTHENTICATED"));
+  expect(links.read()).toEqual({ id: 1, page: "verifyEmail", token });
+  await desk.submit(refuse("UNAUTHENTICATED"));
+  expect(links.read()).toEqual({ id: 1, page: "verifyEmail", token, refused: account.csrf });
+});
+
+test("退出先清除输入", () => {
+  const { desk, store } = open();
+  desk.type("one", "password", "secret");
+  desk.signOut();
+  expect(desk.draft("one", "password")).toBe("");
+  expect(store.signOut).toHaveBeenCalledOnce();
+});

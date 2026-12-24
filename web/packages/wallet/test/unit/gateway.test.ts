@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { gateway, send } from "../../src/gateway";
 import { WalletFailure } from "../../src/session";
-import { account } from "../sample";
+import { account, token } from "../sample";
 
 const never = new AbortController().signal;
 function answer(status: number, body: unknown, type = "application/json") {
@@ -85,4 +85,81 @@ test("页面取消即中止请求", async () => {
   expect(signal?.aborted).toBe(false);
   controller.abort();
   expect(signal?.aborted).toBe(true);
+});
+
+test("写请求按契约编码，绑定会话，只发一次，令牌与密码不进地址", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  mock.mockResolvedValueOnce(answer(200, { resendAt: "2026-12-24T00:01:00.000Z" }));
+  const input = { email: account.email, password: "correct horse", locale: "zh-CN" };
+  expect(await gateway.call("register", input)).toEqual({ resendAt: "2026-12-24T00:01:00.000Z" });
+  expect(mock.mock.calls[0]).toMatchObject([
+    "/wallet/v1/registration",
+    { method: "POST", body: JSON.stringify(input), referrerPolicy: "no-referrer" },
+  ]);
+  expect(mock.mock.calls[0]?.[1]?.headers).not.toHaveProperty("X-CSRF-Token");
+  mock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(await gateway.call("verifyEmail", { token }, account)).toEqual({});
+  expect(mock.mock.calls[1]).toMatchObject([
+    "/wallet/v1/email/verify",
+    { body: JSON.stringify({ token }), headers: { "X-CSRF-Token": account.csrf } },
+  ]);
+  mock.mockRejectedValueOnce(new TypeError("offline"));
+  await expect(gateway.call("sendVerification", {}, account)).rejects.toThrow("offline");
+  expect(mock.mock.calls[2]?.[1]?.body).toBe("{}");
+  expect(mock).toHaveBeenCalledTimes(3);
+});
+
+test("读取与删除不带正文", async () => {
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => answer(404, problem("NOT_FOUND")));
+  for (const [name, method] of [
+    ["readEmailChange", "GET"],
+    ["readRecovery", "GET"],
+    ["cancelEmailChange", "DELETE"],
+  ] as const) {
+    await expect(gateway.call(name, {}, account)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mock.mock.lastCall?.[1]?.method).toBe(method);
+    expect(mock.mock.lastCall?.[1]).not.toHaveProperty("body");
+  }
+});
+
+test("不合契约的输入不发送，答复正文多或少都不当作成功，拒绝带可重试时间", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  await expect(gateway.call("forgotPassword", { email: "nobody" })).rejects.toMatchObject({
+    code: "INVALID_REQUEST",
+  });
+  expect(mock).not.toHaveBeenCalled();
+  mock.mockResolvedValueOnce(answer(200, {}));
+  await expect(gateway.call("verifyEmail", { token })).rejects.toBeInstanceOf(TypeError);
+  mock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await expect(gateway.call("sendVerification", {})).rejects.toBeInstanceOf(TypeError);
+  const retryAt = "2026-12-24T00:15:00.000Z";
+  mock.mockResolvedValueOnce(answer(429, { ...problem("RATE_LIMITED"), retryAt }));
+  await expect(gateway.call("sendVerification", {})).rejects.toMatchObject({
+    code: "RATE_LIMITED",
+    retryAt,
+  });
+});
+
+test("时间取自最近一次答复的 Date，之后只算经过的时长，本机往回改时间不影响", async () => {
+  vi.useFakeTimers();
+  try {
+    const reply = answer(200, account);
+    reply.headers.set("Date", "Thu, 24 Dec 2026 00:00:00 GMT");
+    const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply);
+    await gateway.read(never);
+    const start = Date.parse("2026-12-24T00:00:00.000Z");
+    expect(gateway.now()).toBe(start);
+    vi.advanceTimersByTime(5000);
+    expect(gateway.now()).toBe(start + 5000);
+    vi.setSystemTime(Date.now() - 3600000);
+    expect(gateway.now()).toBe(start + 5000);
+    // Without the header the last known time goes on.
+    mock.mockResolvedValueOnce(answer(200, account));
+    await gateway.read(never);
+    expect(gateway.now()).toBe(start + 5000);
+  } finally {
+    vi.useRealTimers();
+  }
 });

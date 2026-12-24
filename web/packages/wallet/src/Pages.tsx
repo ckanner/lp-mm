@@ -1,14 +1,68 @@
-import type { KycStatus } from "@lpmm/contracts/wallet";
+import type { KycStatus, MessageKey } from "@lpmm/contracts/wallet";
+import type { FunctionComponent } from "react";
+import type { Session } from "./api";
+import { Problem, type Visit } from "./Form";
 import { formatTime } from "./format";
+import { ForgotPassword, Register, ResetPassword, SignIn } from "./Guest";
+import { Recovery } from "./Recovery";
 import { hrefOf, type Page } from "./route";
-import type { Session } from "./session";
+import {
+  Authenticator,
+  ChangeEmail,
+  ChangePassword,
+  FundPassword,
+  type Own,
+  VerifyEmail,
+} from "./Settings";
 import { useText } from "./text";
 
-function Account({ session }: { session: Session }) {
+type Row = Readonly<{
+  label: MessageKey;
+  state: MessageKey;
+  links: readonly (readonly [Page, MessageKey])[];
+}>;
+
+function rowsOf({ emailVerified, fundPasswordSet, totpEnabled }: Session): readonly Row[] {
+  const guarded = (row: Row): Row =>
+    emailVerified ? row : { ...row, state: "account.needEmail", links: [] };
+  return [
+    {
+      label: "account.email",
+      state: emailVerified ? "account.verified" : "account.unverified",
+      links: [
+        ...(emailVerified ? [] : [["verifyEmail", "action.verifyNow"] as const]),
+        ["changeEmail", "action.change"],
+      ],
+    },
+    {
+      label: "account.loginPassword",
+      state: "account.set",
+      links: [["changePassword", "action.change"]],
+    },
+    guarded({
+      label: "page.fundPassword",
+      state: fundPasswordSet ? "account.set" : "account.unset",
+      links: [["fundPassword", fundPasswordSet ? "action.change" : "action.set"]],
+    }),
+    guarded({
+      label: "page.authenticator",
+      state: totpEnabled ? "account.bound" : "account.unbound",
+      links: [["authenticator", totpEnabled ? "action.replace" : "action.bind"]],
+    }),
+    { label: "account.recipients", state: "shell.notOpen", links: [] },
+  ];
+}
+
+function Account({ visit, session }: Own) {
   const { locale, t } = useText();
   const { cooldownUntil } = session;
   return (
     <>
+      {cooldownUntil && Date.parse(cooldownUntil) > visit.desk.now() && (
+        <p className="notice">
+          {t("account.cooldown", { time: formatTime(cooldownUntil, locale) })}
+        </p>
+      )}
       <dl className="facts">
         <div>
           <dt>{t("account.email")}</dt>
@@ -27,25 +81,95 @@ function Account({ session }: { session: Session }) {
           <dd>{t(`kycStatus.${session.kycStatus as KycStatus}`)}</dd>
         </div>
       </dl>
-      {cooldownUntil && Date.parse(cooldownUntil) > Date.now() && (
-        <p className="notice">
-          {t("account.cooldown", { time: formatTime(cooldownUntil, locale) })}
-        </p>
-      )}
+      <h2>{t("account.security")}</h2>
+      <ul className="wallet-rows">
+        {rowsOf(session).map(({ label, state, links }) => (
+          <li key={label}>
+            <strong>{t(label)}</strong>
+            <span>{t(state)}</span>
+            {links.map(([page, action]) => (
+              <a
+                key={page}
+                className="wallet-plain"
+                href={hrefOf(page)}
+                aria-label={`${t(action)} ${t(label)}`}
+              >
+                {t(action)}
+              </a>
+            ))}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
 
-// Why the visitor landed here instead of the page they asked for.
-const reasons = {
-  verifyEmail: "page.verifyEmail.hint",
-  onboarding: "page.onboarding.hint",
-  recovery: "page.recovery.hint",
-  suspended: "page.suspended.hint",
-} as const;
-
-export function PageBody({ page, session }: { page: Page | "missing"; session?: Session }) {
+function NotOpen() {
   const { t } = useText();
+  return (
+    <div className="empty">
+      <h2>{t("shell.notOpen")}</h2>
+      <p>{t("shell.notOpenHint")}</p>
+    </div>
+  );
+}
+
+/** The letter belongs to another customer, who may still use it. */
+function Refused({ visit }: { visit: Visit }) {
+  const { t } = useText();
+  return (
+    <>
+      <p role="alert">{t("link.other")}</p>
+      <button type="button" className="wallet-action" onClick={visit.desk.signOut}>
+        {t("link.switch")}
+      </button>
+    </>
+  );
+}
+
+const guests: Partial<Record<Page, FunctionComponent<{ visit: Visit }>>> = {
+  signIn: SignIn,
+  register: Register,
+  forgotPassword: ForgotPassword,
+  resetPassword: ResetPassword,
+};
+const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
+  verifyEmail: VerifyEmail,
+  account: Account,
+  changePassword: ChangePassword,
+  changeEmail: ChangeEmail,
+  fundPassword: FundPassword,
+  authenticator: Authenticator,
+  recovery: Recovery,
+};
+
+/** Why the visitor landed here instead of the page they asked for. */
+function reasonOf(page: Page, session: Session): MessageKey | undefined {
+  if (page === "onboarding" || page === "suspended") return `page.${page}.hint`;
+  if (page === "recovery" && session.scope !== "FULL") return "page.recovery.hint";
+  return page === "verifyEmail" && !session.emailVerified ? "page.verifyEmail.hint" : undefined;
+}
+
+function Content({ page, visit }: { page: Page; visit: Visit }) {
+  const { session } = visit;
+  const Guest = guests[page];
+  if (Guest) return <Guest visit={visit} />;
+  const Customer = customers[page];
+  if (Customer && session) return <Customer visit={visit} session={session} />;
+  return page === "suspended" ? null : <NotOpen />;
+}
+
+export function PageBody({
+  page,
+  visit,
+  refused,
+}: {
+  page: Page | "missing";
+  visit: Visit;
+  refused: boolean;
+}) {
+  const { t } = useText();
+  const { desk, session, token, work } = visit;
   if (page === "missing")
     return (
       <div className="empty">
@@ -55,19 +179,18 @@ export function PageBody({ page, session }: { page: Page | "missing"; session?: 
         </a>
       </div>
     );
+  const reason = session && reasonOf(page, session);
+  const spent = token && work.issue?.kind === "refused" && work.issue.code === "TOKEN_INVALID";
   return (
     <>
-      {session && page in reasons && (
-        <p className="wallet-reason">
-          {t(reasons[page as keyof typeof reasons], { email: session.email })}
-        </p>
-      )}
-      {session && page === "account" && <Account session={session} />}
-      {page !== "suspended" && (
-        <div className="empty">
-          <h2>{t("shell.notOpen")}</h2>
-          <p>{t(page === "account" ? "account.notOpenHint" : "shell.notOpenHint")}</p>
-        </div>
+      {reason && <p className="wallet-reason">{t(reason, { email: `${session?.email}` })}</p>}
+      {refused && <Refused visit={visit} />}
+      {spent && <Problem visit={visit} />}
+      {!refused && !spent && <Content page={page} visit={visit} />}
+      {token && (
+        <button type="button" className="wallet-plain" onClick={desk.links.drop}>
+          {t(spent ? "action.back" : "link.later")}
+        </button>
       )}
     </>
   );

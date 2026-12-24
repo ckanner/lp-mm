@@ -28,6 +28,11 @@ export function sampleGateway(name: string | null): Gateway {
   let session = chosen ? { ...active, ...chosen } : null;
   let offline = name === "offline";
   return {
+    now: Date.now,
+    // Nothing is stored here, and nothing can be changed.
+    async call(name) {
+      throw new WalletFailure(name.startsWith("read") ? "NOT_FOUND" : "UNAVAILABLE");
+    },
     async read() {
       if (offline) {
         offline = false;

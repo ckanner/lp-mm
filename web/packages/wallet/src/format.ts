@@ -22,3 +22,12 @@ export function formatTime(value: string, locale: Locale, zone?: string): string
   const text = parts.map((part) => (name(part) ? "" : part.value)).join("");
   return `${text.replace(/\s+/g, " ").trim()} ${parts.find(name)?.value}`;
 }
+
+/** A remaining time such as "0:59" or "23:59:59". */
+export function formatLeft(seconds: number): string {
+  const [hours, minutes, rest] = [seconds / 3600, (seconds / 60) % 60, seconds % 60].map((part) =>
+    String(Math.floor(part)),
+  ) as [string, string, string];
+  const tail = rest.padStart(2, "0");
+  return hours === "0" ? `${minutes}:${tail}` : `${hours}:${minutes.padStart(2, "0")}:${tail}`;
+}

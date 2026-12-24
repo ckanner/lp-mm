@@ -1,0 +1,64 @@
+import { type ReactNode, useEffect, useState } from "react";
+import type { Input, Output } from "./api";
+import { type Issue, issueOf } from "./desk";
+import { Problem, type Visit } from "./Form";
+import { useText } from "./text";
+
+type Reads = "readEmailChange" | "readRecovery";
+type Found<N extends Reads> = Readonly<{ value?: Output<N>; issue?: Issue }>;
+
+/** Reads one record of the customer, which may not exist, and then shows it. */
+export function Load<N extends Reads>({
+  visit,
+  name,
+  children,
+}: {
+  visit: Visit;
+  name: N;
+  children: (value: Output<N> | undefined, show: (value: Output<N>) => void) => ReactNode;
+}) {
+  const { t } = useText();
+  const { desk, session } = visit;
+  const [found, find] = useState<Found<N>>();
+  const [round, again] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new round reads again.
+  useEffect(() => {
+    let live = true;
+    desk.call(name, {} as Input<N>, session).then(
+      (value) => {
+        if (live) find({ value });
+      },
+      (error) => {
+        if (!live) return;
+        const issue = issueOf(error);
+        const code = issue.kind === "refused" && issue.code;
+        if (code === "UNAUTHENTICATED") desk.check();
+        else find(code === "NOT_FOUND" ? {} : { issue });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [desk, name, session, round]);
+
+  if (!found) return <p role="status">{t("form.loading")}</p>;
+  if (!found.issue) return children(found.value, (value) => find({ value }));
+  return (
+    <div className="empty">
+      <Problem
+        visit={{ ...visit, work: { ...visit.work, issue: found.issue } }}
+        unknown="problem.UNAVAILABLE"
+      />
+      <button
+        type="button"
+        className="wallet-action"
+        onClick={() => {
+          find(undefined);
+          again(round + 1);
+        }}
+      >
+        {t("shell.retry")}
+      </button>
+    </div>
+  );
+}

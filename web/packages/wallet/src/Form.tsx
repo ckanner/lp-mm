@@ -1,0 +1,258 @@
+import type { MessageKey } from "@lpmm/contracts/wallet";
+import { clockStart, useCountdown } from "@lpmm/ui/Clock";
+import {
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { Session } from "./api";
+import type { Desk, Issue, Work } from "./desk";
+import { clean, type Field, flaw } from "./fields";
+import { formatLeft } from "./format";
+import type { Outcome } from "./session";
+import { useText } from "./text";
+
+/** Everything a page works with. It is new for every page and customer. */
+export type Visit = Readonly<{
+  desk: Desk;
+  work: Work;
+  busy: boolean;
+  session?: Session | undefined;
+  /** From the letter that opened this page. */
+  token?: string | undefined;
+}>;
+type Put = Parameters<Parameters<Desk["submit"]>[0]>[0];
+
+/** Whole seconds until an instant of the server. This device's clock is not asked. */
+export function useLeft(desk: Desk, until: number | undefined): number {
+  const clock = useMemo(
+    () => (until === undefined ? undefined : { ...clockStart(), lifetime: until - desk.now() }),
+    [desk, until],
+  );
+  return useCountdown(clock) ?? 0;
+}
+
+function waitOf({ work }: Visit, until?: string): number | undefined {
+  const refused = work.issue?.kind === "refused" ? work.issue.until : undefined;
+  const given = until && Date.parse(until);
+  return given ? Math.max(given, refused ?? 0) : refused;
+}
+
+function Wait({ left }: { left: number }) {
+  const { t } = useText();
+  return (
+    <p className="wallet-wait">
+      <span role="timer">{left > 0 && t("form.wait", { time: formatLeft(left) })}</span>
+      <span role="status">{left === 0 && t("form.waitOver")}</span>
+    </p>
+  );
+}
+
+const stale: readonly string[] = ["FORBIDDEN", "CONFLICT"];
+
+function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKey): MessageKey {
+  if (issue.kind !== "refused") return issue.kind === "offline" ? "form.offline" : unknown;
+  if (issue.code === "INVALID_CREDENTIALS" && session) return "security.passwordWrong";
+  return `problem.${issue.code}`;
+}
+
+export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey | undefined }) {
+  const { t } = useText();
+  const { desk, session } = visit;
+  const { issue } = visit.work;
+  if (!issue) return null;
+  const doubt = issue.kind === "unknown" && !unknown;
+  return (
+    <div className="wallet-problem">
+      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"))}</p>
+      {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
+        <button type="button" className="wallet-plain" onClick={desk.check}>
+          {t(doubt ? "form.check" : "shell.checkSession")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// aria-disabled keeps the focus on the button that was pressed.
+function Press({ blocked, children, ...rest }: ComponentProps<"button"> & { blocked: boolean }) {
+  return (
+    <button {...rest} aria-disabled={blocked}>
+      {children}
+    </button>
+  );
+}
+
+type ActProps = Readonly<{
+  visit: Visit;
+  action: MessageKey;
+  run: (put: Put) => Promise<Outcome>;
+  /** The server accepts it again from this instant on. */
+  until?: string | undefined;
+  plain?: boolean;
+}>;
+
+/** One press, one request. */
+export function Act({ visit, action, run, until, plain = false }: ActProps) {
+  const { t } = useText();
+  const { desk, busy } = visit;
+  const wait = waitOf(visit, until);
+  const left = useLeft(desk, wait);
+  const blocked = busy || left > 0;
+  return (
+    <>
+      {wait !== undefined && !plain && <Wait left={left} />}
+      <Press
+        type="button"
+        className={plain ? "wallet-plain" : "wallet-action"}
+        blocked={blocked}
+        onClick={() => {
+          if (!blocked) desk.submit(run);
+        }}
+      >
+        {t(busy && !plain ? "form.sending" : action)}
+      </Press>
+    </>
+  );
+}
+
+const isHidden = ({ kind }: Field) => kind !== "email" && kind !== "code";
+
+function Entry({
+  visit,
+  field,
+  wrong,
+  shown,
+  correct,
+}: {
+  visit: Visit;
+  field: Field;
+  wrong: MessageKey | undefined;
+  shown: boolean;
+  correct: () => void;
+}) {
+  const { t } = useText();
+  const id = useId();
+  const { desk, work } = visit;
+  const { name, kind, hint } = field;
+  const secret = isHidden(field);
+  const described = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(" ");
+  return (
+    <div className="wallet-field">
+      <label htmlFor={id}>{t(field.label)}</label>
+      <input
+        id={id}
+        name={name}
+        type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
+        inputMode={kind === "code" ? "numeric" : undefined}
+        autoComplete={field.auto}
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-invalid={wrong !== undefined}
+        aria-describedby={described || undefined}
+        // A value prop would copy what is typed into the document. This page
+        // comes back after a look at another app, and so does what was typed.
+        ref={(input) => {
+          if (input && !input.value) input.value = desk.draft(work.view, name);
+        }}
+        onInput={(event) => {
+          desk.type(work.view, name, event.currentTarget.value);
+          if (wrong) correct();
+        }}
+      />
+      {hint && <small id={`${id}-hint`}>{t(hint)}</small>}
+      {wrong && (
+        <small id={`${id}-wrong`} className="wallet-wrong">
+          {t(wrong)}
+        </small>
+      )}
+    </div>
+  );
+}
+
+type FormProps<N extends string> = Readonly<{
+  visit: Visit;
+  fields: readonly Field<N>[];
+  action: MessageKey;
+  send: (values: Readonly<Record<N, string>>, put: Put) => Promise<Outcome>;
+  until?: string | undefined;
+  /** What to do when the outcome is open. Without it: check the session. */
+  unknown?: MessageKey;
+  children?: ReactNode;
+}>;
+
+export function Form<N extends string>(props: FormProps<N>) {
+  const { visit, action, send, until, unknown, children } = props;
+  const fields = props.fields.filter((field) => field.when !== false);
+  const { t } = useText();
+  const { desk, work, busy, session } = visit;
+  const form = useRef<HTMLFormElement>(null);
+  const [flaws, setFlaws] = useState<Partial<Record<N, MessageKey>>>({});
+  const [shown, show] = useState(false);
+  const wait = waitOf(visit, until);
+  const left = useLeft(desk, wait);
+  const blocked = busy || left > 0;
+  const input = (name: N) => form.current?.elements.namedItem(name) as HTMLInputElement;
+
+  useEffect(() => {
+    if (work.otp) form.current?.querySelector<HTMLInputElement>("[inputmode=numeric]")?.focus();
+  }, [work.otp]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (blocked) return;
+    const values = {} as Record<N, string>;
+    for (const field of props.fields) values[field.name] = "";
+    for (const field of fields) {
+      // A password manager may have filled the form without any input event.
+      desk.type(work.view, field.name, input(field.name).value);
+      values[field.name] = clean(field, input(field.name).value);
+    }
+    const found: Partial<Record<N, MessageKey>> = {};
+    for (const field of fields) {
+      const wrong = flaw(field, (name) => values[name as N] ?? "", session?.email);
+      if (wrong) found[field.name] = wrong;
+    }
+    setFlaws(found);
+    const first = fields.find((field) => found[field.name]);
+    if (first) return input(first.name).focus();
+    for (const field of fields)
+      if (field.kind === "code") {
+        // Good for one use, whatever the answer.
+        desk.type(work.view, field.name, "");
+        input(field.name).value = "";
+      }
+    desk.submit((put) => send(values, put));
+  }
+
+  return (
+    <form ref={form} className="wallet-form" onSubmit={submit} noValidate>
+      {fields.map((field) => (
+        <Entry
+          key={field.name}
+          visit={visit}
+          field={field}
+          wrong={flaws[field.name]}
+          shown={shown}
+          correct={() => setFlaws((all) => ({ ...all, [field.name]: undefined }))}
+        />
+      ))}
+      {fields.some(isHidden) && (
+        <button type="button" className="wallet-plain" onClick={() => show(!shown)}>
+          {t(shown ? "form.hide" : "form.show")}
+        </button>
+      )}
+      {children}
+      <Problem visit={visit} unknown={unknown} />
+      {wait !== undefined && <Wait left={left} />}
+      <Press type="submit" className="wallet-action" blocked={blocked}>
+        {t(busy ? "form.sending" : action)}
+      </Press>
+    </form>
+  );
+}

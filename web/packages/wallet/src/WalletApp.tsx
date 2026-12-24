@@ -1,7 +1,9 @@
 import { brand } from "@lpmm/contracts/wallet";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createDesk, type Desk } from "./desk";
+import type { Links } from "./links";
 import { Navigation, PageBody } from "./Pages";
-import { allowed, hrefOf, resolve, useHash } from "./route";
+import { entryOf, hrefOf, menu, resolve, useHash } from "./route";
 import { createSession, type Gateway, type SessionState, type SessionStore } from "./session";
 import { locales, TextProvider, useText } from "./text";
 import "@lpmm/ui/theme.css";
@@ -46,29 +48,52 @@ function Failure({
   );
 }
 
+function followNetwork(changed: () => void) {
+  window.addEventListener("online", changed);
+  window.addEventListener("offline", changed);
+  return () => {
+    window.removeEventListener("online", changed);
+    window.removeEventListener("offline", changed);
+  };
+}
+const online = () => navigator.onLine;
+
 function Shell({
   store,
+  desk,
   state,
   sample,
 }: {
   store: SessionStore;
+  desk: Desk;
   state: SessionState;
   sample: boolean;
 }) {
   const { t } = useText();
   const hash = useHash();
+  const connected = useSyncExternalStore(followNetwork, online);
+  const link = useSyncExternalStore(desk.links.subscribe, desk.links.read);
+  const { busy, work, notice } = useSyncExternalStore(desk.subscribe, desk.read);
   const main = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<string>(undefined);
   const session = state.kind === "ready" ? state.session : undefined;
   const settled = state.kind === "ready" || state.kind === "guest";
-  const page = settled ? resolve(hash, session) : undefined;
+  const page = settled ? resolve(hash, session, link?.page) : undefined;
   const view = page ?? state.kind;
+  const letter = link?.page === page ? link : undefined;
+  // Another account, changed credentials or another letter never inherit a view.
+  const owner = session ? `${session.uid}:${session.identityRevision}` : "guest";
+  const place = `${page} ${owner} ${letter?.id}`;
+  const news = notice?.on === page && notice?.text;
   let title = t("shell.checking");
   if (page) title = t(`page.${page}`);
   else if (state.kind === "failed")
     title = t(state.during === "signOut" ? "shell.signOutUnknown" : "shell.unavailable");
 
+  useLayoutEffect(() => {
+    if (page) desk.enter(page, place);
+  }, [desk, page, place]);
   useEffect(() => {
     document.title = `${title} · ${brand.name}`;
   }, [title]);
@@ -96,30 +121,46 @@ function Shell({
           </a>
           <Languages />
           {session && (
-            <button type="button" className="wallet-exit" onClick={store.signOut}>
+            <button type="button" className="wallet-exit" onClick={desk.signOut}>
               {t("action.signOut")}
             </button>
           )}
         </div>
       </header>
-      {settled && <Navigation open={allowed(session)} current={view} />}
+      {page && <Navigation open={menu(session)} current={entryOf(page)} />}
       <main ref={main} tabIndex={-1} className="shell wallet-main">
         {sample && <p className="notice">{t("shell.sample")}</p>}
+        {!connected && (
+          <p role="status" className="notice">
+            {t("shell.offline")}
+          </p>
+        )}
         {state.kind === "checking" && <p role="status">{t("shell.checking")}</p>}
         <section className="panel" hidden={state.kind === "checking"}>
           <h1 ref={heading} tabIndex={-1}>
             {title}
           </h1>
-          {state.kind === "guest" && state.ended && (
+          {news && (
+            <p role="status" className="notice wallet-news">
+              {t(news)}
+            </p>
+          )}
+          {state.kind === "guest" && state.ended && !news && (
             <p role="alert">{t("problem.UNAUTHENTICATED")}</p>
           )}
           {state.kind === "failed" && <Failure state={state} store={store} />}
           {page && (
             <PageBody
-              // Another account or changed credentials never inherit a view.
-              key={session && `${session.uid}:${session.identityRevision}`}
+              key={place}
               page={page}
-              {...(session ? { session } : {})}
+              refused={session !== undefined && letter?.refused === session.csrf}
+              visit={{
+                desk,
+                busy,
+                session,
+                token: letter?.token,
+                work: work.view === place ? work : { view: place },
+              }}
             />
           )}
         </section>
@@ -128,8 +169,19 @@ function Shell({
   );
 }
 
-export function WalletApp({ gateway, sample = false }: { gateway: Gateway; sample?: boolean }) {
-  const [store] = useState(() => createSession(gateway));
+export function WalletApp({
+  gateway,
+  links,
+  sample = false,
+}: {
+  gateway: Gateway;
+  links: Links;
+  sample?: boolean;
+}) {
+  const [{ store, desk }] = useState(() => {
+    const store = createSession(gateway);
+    return { store, desk: createDesk(gateway, store, links) };
+  });
   const state = useSyncExternalStore(store.subscribe, store.read);
   const account =
     state.kind === "ready"
@@ -139,7 +191,7 @@ export function WalletApp({ gateway, sample = false }: { gateway: Gateway; sampl
         : undefined;
   return (
     <TextProvider {...(account ? { account } : {})}>
-      <Shell store={store} state={state} sample={sample} />
+      <Shell store={store} desk={desk} state={state} sample={sample} />
     </TextProvider>
   );
 }

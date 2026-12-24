@@ -1,22 +1,7 @@
-import type { ProblemCode, WalletSession, Wire } from "@lpmm/contracts/wallet";
+import type { ProblemCode } from "@lpmm/contracts/wallet";
+import { type Gateway, type Session, WalletFailure } from "./api";
 
-export type Session = Wire<WalletSession>;
-
-/** A refusal the server named. Its text comes from the shared copy. */
-export class WalletFailure extends Error {
-  readonly code: ProblemCode;
-  constructor(code: ProblemCode) {
-    super(code);
-    this.code = code;
-  }
-}
-
-export type Gateway = Readonly<{
-  /** Resolves to null when nobody is signed in. */
-  read: (signal: AbortSignal, current?: Session) => Promise<Session | null>;
-  /** Sent once. A failure leaves the outcome unknown and is never repeated. */
-  signOut: (signal: AbortSignal, current: Session) => Promise<void>;
-}>;
+export { type Gateway, type Session, WalletFailure } from "./api";
 
 export type SessionState = Readonly<
   // A covered page keeps only its language. Nothing personal is rendered.
@@ -26,11 +11,19 @@ export type SessionState = Readonly<
   | { kind: "ready"; session: Session }
 >;
 
+/**
+ * What an accepted write did to the shared cookie: a new session, none any
+ * more, a change that only the server can describe, or nothing at all.
+ */
+export type Outcome = Session | null | "changed" | "same";
+
 export type SessionStore = Readonly<{
   read: () => SessionState;
   subscribe: (listener: () => void) => () => void;
   check: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Runs one write. No check overtakes it, so no older session comes back. */
+  write: (task: () => Promise<Outcome>) => Promise<void>;
 }>;
 
 function openChannel(changed: () => void) {
@@ -50,6 +43,9 @@ export function createSession(gateway: Gateway): SessionStore {
   let pending: Readonly<{ during: "check" | "signOut"; abort: () => void }> | undefined;
   // The last confirmed session of a covered page, for the check that follows.
   let held: Session | undefined;
+  // Another tab replaced the cookie. The held session no longer fits it.
+  let replaced = false;
+  let writing: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let peers: BroadcastChannel | undefined;
   const listeners = new Set<() => void>();
@@ -57,12 +53,15 @@ export function createSession(gateway: Gateway): SessionStore {
   function publish(next: SessionState) {
     state = next;
     clearTimeout(timer);
-    if (next.kind !== "checking") held = undefined;
+    if (next.kind !== "checking") {
+      held = undefined;
+      replaced = false;
+    }
     if (next.kind === "ready") expire(next.session);
     for (const listener of listeners) listener();
   }
   function expire(session: Session) {
-    const remaining = Date.parse(session.expiresAt) - Date.now();
+    const remaining = Date.parse(session.expiresAt) - gateway.now();
     if (remaining <= 0) publish({ kind: "guest", ended: true });
     else timer = setTimeout(() => expire(session), Math.min(remaining, 60000));
   }
@@ -103,22 +102,57 @@ export function createSession(gateway: Gateway): SessionStore {
     cover();
     cancel();
     if (document.hidden) return;
+    // A write in flight may replace the session. It asks when it is done.
+    if (writing) return;
     const current = held;
+    const bound = replaced ? undefined : current;
     await run("check", async (signal) => {
-      const session = await gateway.read(signal, current);
+      const session = await gateway.read(signal, bound);
       return session ? { kind: "ready", session } : { kind: "guest", ended: current !== undefined };
     });
   }
   async function signOut() {
     if (state.kind !== "ready") return;
-    const { session } = state;
     // Clear this view before the request leaves.
     cover();
     await run("signOut", async (signal) => {
-      await gateway.signOut(signal, session);
+      if (writing) await writing;
+      if (held) await gateway.signOut(signal, held);
       peers?.postMessage("changed");
       return { kind: "guest", ended: false };
     });
+  }
+  function settle(outcome: Outcome) {
+    if (outcome !== "same") peers?.postMessage("changed");
+    if (typeof outcome === "string" || replaced) {
+      if (outcome !== "same" || state.kind === "checking") check();
+    } else if (outcome && (pending || document.hidden)) {
+      // The page is leaving or in the background. Keep the new session for
+      // what follows, but do not show it.
+      state = { kind: "ready", session: outcome };
+      cover();
+    } else if (pending) held = undefined;
+    else publish(outcome ? { kind: "ready", session: outcome } : { kind: "guest", ended: false });
+  }
+  async function perform(task: () => Promise<Outcome>) {
+    let outcome: Outcome = "same";
+    let doubt = false;
+    try {
+      outcome = await task();
+    } catch (error) {
+      doubt = error instanceof WalletFailure && error.code === "UNAUTHENTICATED";
+      throw error;
+    } finally {
+      writing = undefined;
+      settle(outcome);
+      if (doubt) check();
+    }
+  }
+  function write(task: () => Promise<Outcome>) {
+    const done = perform(task);
+    // The caller handles a failure. Whoever waits only needs the end.
+    writing = done.catch(() => {});
+    return done;
   }
   // In the background: cover the page and stop asking. In the foreground:
   // ask again before showing anything.
@@ -130,7 +164,10 @@ export function createSession(gateway: Gateway): SessionStore {
     if (event.persisted) look();
   }
   function start() {
-    peers = openChannel(check);
+    peers = openChannel(() => {
+      replaced = true;
+      check();
+    });
     document.addEventListener("visibilitychange", look);
     window.addEventListener("pageshow", restore);
     check();
@@ -142,6 +179,7 @@ export function createSession(gateway: Gateway): SessionStore {
     document.removeEventListener("visibilitychange", look);
     window.removeEventListener("pageshow", restore);
     held = undefined;
+    replaced = false;
     state = { kind: "checking" };
   }
   return {
@@ -156,5 +194,6 @@ export function createSession(gateway: Gateway): SessionStore {
     },
     check,
     signOut,
+    write,
   };
 }
