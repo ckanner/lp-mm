@@ -3,10 +3,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Output } from "../../src/api";
-import { createLinks } from "../../src/links";
 import { type Session, WalletFailure } from "../../src/session";
 import { WalletApp } from "../../src/WalletApp";
-import { account, gatewayOf, token } from "../sample";
+import { account, gatewayOf, linksOf, token } from "../sample";
 
 const zh = (key: MessageKey, params = {}) => translate("zh-CN", key, params);
 let hidden = false;
@@ -36,7 +35,7 @@ function open(
 ) {
   window.history.replaceState(null, "", `/app#${path}`);
   const gateway = gatewayOf(session, answers);
-  const links = createLinks();
+  const links = linksOf();
   render(<WalletApp gateway={gateway} links={links} />);
   return { gateway, links };
 }

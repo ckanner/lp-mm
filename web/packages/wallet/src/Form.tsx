@@ -247,8 +247,8 @@ export function Form<N extends string>(props: FormProps<N>) {
           {t(shown ? "form.hide" : "form.show")}
         </button>
       )}
-      {children}
       <Problem visit={visit} unknown={unknown} />
+      {children}
       {wait !== undefined && <Wait left={left} />}
       <Press type="submit" className="wallet-action" blocked={blocked}>
         {t(busy ? "form.sending" : action)}

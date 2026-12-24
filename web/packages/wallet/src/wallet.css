@@ -120,7 +120,7 @@
   place-items: center;
   justify-self: start;
   min-height: 44px;
-  padding: 8px 4px;
+  padding: 8px 0;
   border: 0;
   background: transparent;
   color: var(--action);

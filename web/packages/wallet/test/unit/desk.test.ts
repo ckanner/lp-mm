@@ -1,8 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { createDesk, issueOf } from "../../src/desk";
-import { createLinks } from "../../src/links";
 import { type Outcome, type SessionStore, WalletFailure } from "../../src/session";
-import { account, gatewayOf, token } from "../sample";
+import { account, gatewayOf, linksOf, token } from "../sample";
 
 beforeEach(() => window.history.replaceState(null, "", `/app#/verify-email?token=${token}`));
 function open() {
@@ -15,7 +14,7 @@ function open() {
       await task();
     },
   };
-  const links = createLinks();
+  const links = linksOf();
   const desk = createDesk(gatewayOf(account), store, links);
   desk.enter("account", "one");
   return { desk, links, store };

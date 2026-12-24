@@ -2,12 +2,11 @@ import { brand, type Locale, translate, walletValues } from "@lpmm/contracts/wal
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { createLinks } from "../../src/links";
 import { hrefOf, menu, pages } from "../../src/route";
 import { type Gateway, type Session, WalletFailure } from "../../src/session";
 import { useText } from "../../src/text";
 import { WalletApp } from "../../src/WalletApp";
-import { account, gatewayOf } from "../sample";
+import { account, gatewayOf, linksOf } from "../sample";
 
 const zh = (key: Parameters<typeof translate>[1], params = {}) => translate("zh-CN", key, params);
 let language = "zh-CN";
@@ -19,7 +18,7 @@ beforeEach(() => {
 });
 function open(session: Session | null, overrides: Partial<Gateway> = {}, sample = false) {
   const gateway: Gateway = { ...gatewayOf(session), ...overrides };
-  return render(<WalletApp gateway={gateway} links={createLinks()} sample={sample} />);
+  return render(<WalletApp gateway={gateway} links={linksOf()} sample={sample} />);
 }
 const chinese = { ...account, locale: "zh-CN" };
 const title = (name: string) => screen.findByRole("heading", { level: 1, name });

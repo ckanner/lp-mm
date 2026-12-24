@@ -1,5 +1,6 @@
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
 import type { CallName, Gateway, Input, Output } from "../src/api";
+import { createLinks } from "../src/links";
 import type { Session } from "../src/session";
 
 export const account: Session = {
@@ -36,3 +37,11 @@ export function gatewayOf(session: Session | null, answers: Answers = {}) {
     call: call as typeof call & Gateway["call"],
   };
 }
+
+let life = new AbortController();
+afterEach(() => {
+  life.abort();
+  life = new AbortController();
+});
+/** The links of one page. The next test starts without it. */
+export const linksOf = () => createLinks(life.signal);

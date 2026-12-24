@@ -23,8 +23,12 @@ export type Links = Readonly<{
 
 const isLinked = (page: Page | undefined): page is Linked => linked.some((name) => name === page);
 
-/** Takes the token out of the address before anything else can see it. */
-export function createLinks(): Links {
+/**
+ * Takes the token out of the address before anything else can see it. Create it
+ * before the page is mounted: listeners of the window run in the order in which
+ * they were added, and a page that sees the token first would drop it.
+ */
+export function createLinks(life?: AbortSignal): Links {
   let link: Link | undefined;
   let count = 0;
   const listeners = new Set<() => void>();
@@ -42,16 +46,12 @@ export function createLinks(): Links {
     if (isLinked(page) && token && isToken(token)) publish({ id: ++count, page, token });
   }
   capture();
+  window.addEventListener("hashchange", capture, life ? { signal: life } : {});
   return {
     read: () => link,
     subscribe(listener) {
       listeners.add(listener);
-      // The capture phase comes first. Any other listener sees a clean address.
-      if (listeners.size === 1) window.addEventListener("hashchange", capture, true);
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) window.removeEventListener("hashchange", capture, true);
-      };
+      return () => listeners.delete(listener);
     },
     refuse(csrf) {
       if (link) publish({ ...link, refused: csrf });
