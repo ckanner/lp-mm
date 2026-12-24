@@ -343,6 +343,9 @@ func TestWalletDocuments(t *testing.T) {
 	send(document("quick", "selfieWithNote"))
 	requireOK(t, p.DropPaper(ctx, me, numbered("quick")))
 	requireOK(t, p.DropPaper(ctx, me, numbered("moved")))
+	if decided, err := p.Desk.Decide(ctx, kyc.Held{UID: me.UID, Paper: kyc.Paper{ID: numbered("quick")}}, kyc.Passed, "engine/1"); err != nil || decided {
+		t.Fatal("decided on what was taken back", err)
+	}
 	p.round(t)
 	state("quick", "QUARANTINED deleted purged")
 	state("moved", "QUARANTINED deleted purged")
@@ -373,7 +376,10 @@ func TestWalletDocuments(t *testing.T) {
 	d.past(t, aged+";INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','"+me.UID+"','LOST_TOTP',@proof@,1)")
 	p.round(t)
 	state("proof", "CLEAN engine/1")
-	d.past(t, "DELETE FROM wallet_recoveries")
+	d.past(t, "UPDATE kyc_attachments SET scan_status='REJECTED',scanned_at=now()-interval '7 days 1 hour' WHERE attachment_id=@proof@")
+	p.round(t)
+	state("proof", "REJECTED engine/1")
+	d.past(t, "UPDATE kyc_attachments SET scan_status='CLEAN' WHERE attachment_id=@proof@;DELETE FROM wallet_recoveries")
 	p.round(t)
 	state("proof", "CLEAN engine/1 deleted purged")
 	state("good2", "CLEAN engine/1")
