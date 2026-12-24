@@ -10,6 +10,9 @@ StateDirectory=octo-edge
 StateDirectoryMode=0700
 Environment=HOME=/var/lib/octo-edge
 SupplementaryGroups=octoauthsock
+# The private address of the node in 10.20.10.0/24. Without it Caddy would take every address.
+EnvironmentFile=/etc/octo-edge/address
+ExecStartPre=/bin/sh -c 'case "$OCTO_EDGE_ADDRESS" in 10.20.10.*) ;; *) echo "OCTO_EDGE_ADDRESS is not an address of the node subnet"; exit 1 ;; esac'
 ExecStart=/usr/local/bin/caddy run --config /etc/octo-edge/Caddyfile --adapter caddyfile
 Restart=on-failure
 RestartSec=20

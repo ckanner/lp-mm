@@ -14,6 +14,8 @@
   }
 }
 https://octo-test.example.test {
+  # Not every address, or octo-egress.service cannot open port 443 for the worker.
+  bind {$OCTO_EDGE_ADDRESS}
   tls {
     issuer acme https://acme-v02.api.letsencrypt.org/directory {
       disable_http_challenge
@@ -92,6 +94,7 @@ https://ops.localhost:15174 {
 
 # Dedicated test origin. The upstream site continues to use its private name.
 https://octo-ops.example.test {
+  bind {$OCTO_EDGE_ADDRESS}
   tls {
     issuer acme https://acme-v02.api.letsencrypt.org/directory {
       disable_http_challenge

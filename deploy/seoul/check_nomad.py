@@ -1,5 +1,6 @@
 """Offline validation with disposable test certificates and synthetic image references."""
 
+import copy
 import ipaddress
 import json
 import pathlib
@@ -9,11 +10,29 @@ import tempfile
 import unittest
 import unittest.mock
 
+from check_egress import GATEWAY, domains
+
 SEOUL = pathlib.Path(__file__).resolve().parent
 SOURCE = SEOUL / "nomad"
 INSTITUTION = {"platform-api", "platform-site", "ops-api", "ops-site", "worker"}
 WALLET = {"wallet-api", "wallet-site"}
 SWITCHES = dict.fromkeys(("LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"), "true")
+
+
+def exits(groups, market):
+    """Raise unless the worker alone is sent to the proxy, for the names that it admits."""
+    for name, group in groups.items():
+        config = group["Tasks"][0]["Config"]
+        if name == "worker":
+            expected = ["--action", "worker", "--market", market]
+            if market == "testnet":
+                expected += ["--testnet-file", "/srv/lpmm/spot-testnet.json"]
+            if config["args"] != expected:
+                raise ValueError("market source")
+            if config.get("extra_hosts") != [f"{host}:{GATEWAY}" for host in domains(market)]:
+                raise ValueError("names differ from the proxy")
+        elif "extra_hosts" in config:
+            raise ValueError(name + " has an exit")
 
 
 class TestSeoul(unittest.TestCase):
@@ -48,8 +67,10 @@ class TestSeoul(unittest.TestCase):
         self.assertNotIn("Error when parsing TLS", output)
         self.assertIn("Configuration is valid", output)
 
-    def job(self, success=True, override="", wallet=None):
+    def job(self, success=True, override="", wallet=None, market="testnet"):
         text = "images = " + json.dumps(self.images) + "\nops_backend = " + json.dumps(override)
+        if market is not None:
+            text += "\nmarket = " + json.dumps(market)
         if wallet is not None:
             text += "\nwallet_enabled = " + json.dumps(wallet)
         (self.root / "images.vars").write_text(text)
@@ -63,6 +84,36 @@ class TestSeoul(unittest.TestCase):
         # A variable file from before the wallet cannot be reused unnoticed.
         del self.images["wallet"]
         self.assertIn('"wallet" is required', self.job(success=False))
+
+    def test_market_is_named(self):
+        self.assertIn('Unset variable "market"', self.job(success=False, market=None))
+        for market in ("", "kraken", "synthetic", "MULTI", "multi "):
+            with self.subTest(market=market):
+                self.assertIn("Name the market source", self.job(success=False, market=market))
+
+    def test_only_the_worker_has_an_exit(self):
+        self.assertEqual((len(domains("multi")), len(domains("testnet"))), (4, 5))
+        for market, other in (("testnet", "multi"), ("multi", "testnet")):
+            groups, _ = self.groups(wallet=True, market=market)
+            exits(groups, market)
+            hosts = groups["worker"]["Tasks"][0]["Config"]["extra_hosts"]
+            for name, value in [(name, hosts[:1]) for name in INSTITUTION | WALLET if name != "worker"] + [
+                    ("platform-api", []), ("worker", hosts[1:]), ("worker", hosts + ["api.example.test:" + GATEWAY]), ("worker", None),
+                    ("worker", [hosts[0].replace(GATEWAY, "203.0.113.10"), *hosts[1:]])]:
+                with self.subTest(market=market, name=name, value=value):
+                    changed = copy.deepcopy(groups)
+                    changed[name]["Tasks"][0]["Config"]["extra_hosts"] = value
+                    with self.assertRaises(ValueError):
+                        exits(changed, market)
+            with self.assertRaises(ValueError):
+                exits(groups, other)
+        # Choosing the source restarts the worker and nobody else.
+        testnet, _ = self.groups(wallet=True)
+        self.assertEqual({name for name in groups if groups[name] != testnet[name]}, {"worker"})
+        # The testnet credentials lie in the directory of the worker, which no other group mounts.
+        for name, group in testnet.items():
+            self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [(name, True)])
+            self.assertEqual("spot-testnet" in json.dumps(group), name == "worker")
 
     def test_ops_patch(self):
         self.assertIn("by digest", self.job(success=False, override="registry.example.test/api:latest"))
@@ -110,6 +161,10 @@ class TestSeoul(unittest.TestCase):
         addresses = {}
         for name, group in groups.items():
             self.assertEqual(group["Count"], 1)
+            # The worker keeps trying in the same allocation, so there is never a second one. The others stop and wait for a person.
+            self.assertEqual({k: v for k, v in group["RestartPolicy"].items() if k in ("Attempts", "Interval", "Delay", "Mode")},
+                             {"Attempts": 3, "Interval": 600 * 10**9, "Delay": 15 * 10**9, "Mode": "delay" if name == "worker" else "fail"})
+            self.assertEqual((group["ReschedulePolicy"]["Attempts"], group["ReschedulePolicy"]["Unlimited"]), (0, False))
             self.assertEqual(group["Update"]["Canary"], 0)
             self.assertEqual(group["Volumes"]["runtime"]["Source"], name)
             self.assertTrue(group["Volumes"]["runtime"]["ReadOnly"])
@@ -119,7 +174,7 @@ class TestSeoul(unittest.TestCase):
             cfg = task["Config"]
             self.assertTrue(cfg["readonly_rootfs"])
             # One internal network each, nothing published on the host.
-            self.assertFalse({"ports", "port_map", "privileged", "networks", "extra_hosts", "links"} & cfg.keys())
+            self.assertFalse({"ports", "port_map", "privileged", "networks", "dns", "links"} & cfg.keys())
             self.assertEqual(cfg["network_mode"], "octoport-" + name.split("-")[0])
             addresses.setdefault(cfg["network_mode"], []).append(ipaddress.ip_address(cfg["ipv4_address"]))
             self.assertEqual(task["Env"] or {} if name.endswith(("api", "worker")) else {},
@@ -129,7 +184,7 @@ class TestSeoul(unittest.TestCase):
         self.assertTrue(all(len(found) == 1 for found in subnets.values()))
         self.assertEqual(len(set.union(*subnets.values())), len(sites) + 1)
         self.assertEqual(len({ip for ips in addresses.values() for ip in ips}), len(groups))
-        self.assertEqual(groups["worker"]["Tasks"][0]["Config"]["args"], ["--action", "worker"])
+        exits(groups, "testnet")
         for site in sites:
             web = groups[site + "-site"]["Tasks"][0]
             api = groups[site + "-api"]["Tasks"][0]["Config"]

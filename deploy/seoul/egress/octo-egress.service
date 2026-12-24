@@ -1,0 +1,42 @@
+[Unit]
+Description=Octoport outbound TLS for the worker
+After=network-online.target docker.service
+Wants=network-online.target
+# The bridge of the worker may not exist yet. Keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=haproxy
+Group=haproxy
+EnvironmentFile=/etc/octo-egress/market
+RuntimeDirectory=octo-egress
+RuntimeDirectoryMode=0750
+ExecStart=/usr/sbin/haproxy -db -f /etc/octo-egress/haproxy.cfg
+Restart=always
+RestartSec=5
+TimeoutStopSec=10
+# Outside of Nomad, from the memory reserved for the host.
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=16
+LimitNOFILE=1024
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+# A second lock behind the configuration. Only the worker and the resolver are private.
+IPAddressAllow=172.28.22.23 10.20.0.2
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/srv/lpmm -/etc/octoport -/etc/octo-edge -/etc/octo-login
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

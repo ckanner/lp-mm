@@ -7,6 +7,8 @@ ConditionPathIsMountPoint=/srv/lpmm
 [Service]
 User=lpmm
 Group=lpmm
+# Reads the state of the outbound proxy. The group comes with the haproxy package.
+SupplementaryGroups=haproxy
 WorkingDirectory=/opt/octo-monitor
 ExecStart=/usr/bin/python3 -B /opt/octo-monitor/exporter.py
 Restart=on-failure
