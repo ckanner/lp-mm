@@ -117,7 +117,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 - [ ] 22. 另作一次变更，以 `-var wallet_enabled=true` 重新 validate、plan，只应新增 wallet-api 与 wallet-site，核对后发布。
 - [ ] 23. 按[钱包私有预览](#钱包私有预览)第 5、6 条核对页面、状态码、错误 Host 与公网不可达。
-- [ ] 24. **不得对外开放钱包。** 前置条件是 KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
+- [ ] 24. **不得对外开放钱包。** 附件已改为先登录再接收，并按来源与客户限流（[OC05](../../docs/delivery/OC05.md#b-批)）。仍缺：公网入口向站点传递真实客户地址，否则全部客户算同一来源；附件存储、病毒扫描及其出网，见[附件存储与病毒扫描](../README.md#附件存储与病毒扫描)。
 - [ ] 25. 验收后按 N1 打印的完整路径删除旧数据目录。
 
 ## 建新库与换版
@@ -694,7 +694,7 @@ SQL
 
 **容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
 
-附件在登录之前就会读入，所以站点和 API 各自最多同时处理 4 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收。
+附件须先登录，API 只凭请求头就拒绝未登录的请求。站点和 API 各自最多同时处理 4 个附件，每个来源（IPv4 单地址、IPv6 的 /64）最多 2 个，每个客户 1 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收。
 
 用发布镜像复测。脚本需要 Nomad 2.1.1，先用它解析作业，再按其中的地址、参数、用户、只读根、权限和内存限额启动容器，网络为 internal，禁用交换区。镜像名取自 `images.py` 的输出：
 
@@ -702,7 +702,9 @@ SQL
 python3 -B deploy/seoul/check_container.py --backend <backend 镜像> --wallet <wallet 镜像>
 ```
 
-每个客户端连续反复上传 5 MiB，先发到只差一个字节再等 0.3 秒。下表是 linux/arm64 本机执行时 cgroup `memory.peak` 的多轮范围，单位 MiB，限额均为 112，**没有 OOM**：
+脚本先注册 4 个测试客户，附件经 API 加密后写入脚本自带的存储替身。每个客户端连续反复上传 5 MiB，先发到只差一个字节再等 0.3 秒。
+
+**下表与表后的占用数字测于附件改为先登录之前，当时 API 读完即丢弃。** 现在多了加密与写入存储，以 PR 的 `staging-release` 与节点复测为准。本机进程的驻留内存复测见下文。下表是 linux/arm64 本机执行时 cgroup `memory.peak` 的多轮范围，单位 MiB，限额均为 112，**没有 OOM**：
 
 | 未登录并发 | 站点 | API（经站点） | API（直连） |
 | --- | --- | --- | --- |
@@ -717,9 +719,9 @@ python3 -B deploy/seoul/check_container.py --backend <backend 镜像> --wallet <
 - 站点限额压到 56 仍没有 OOM，API 压到 72 和 64 时被系统终止。真正怕超限的是 API，不要从 API 匀内存给站点。
 - **linux/amd64 在本机只能模拟执行，API 在 112 下被系统终止，不能代表原生 amd64。** 放宽到 256 后，空闲时的不可回收部分仍比 arm64 多约 50。原生 amd64 已在 PR #130 的 CI 中达标，API 最高 63，站点最高 39。该结果由 `staging-release` 检查的最后一步给出，每次 PR 都在 GitHub 的 amd64 运行器上构建镜像并运行本脚本，不达标即失败。运行器不是首尔节点，**开启钱包前仍须在节点上重跑本脚本**，并在建立 octoport-wallet 网络之前进行，两者网段相同。
 
-没有容器时可用 `LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory.py` 测本机进程的驻留内存。去掉 4 个的上限后，40 并发时 API 直连峰值从 91 升到 448。
+没有容器时可用 `LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory.py` 测本机进程的驻留内存。它同样使用已登录客户与存储替身。macOS arm64 上 40 并发时站点最高 94，API 最高 92，均低于 112。去掉 4 个的上限后，40 并发时 API 直连峰值从 91 升到 448（改为先登录之前的数据）。
 
-4 个名额由全部访客共用，占满时其他人的附件要等，最长约 10 秒。对外开放前须按来源限流，或先登录再收附件，已裁定由 OC06 完成。
+一个来源占满 2 个名额只影响自己。**目前首尔入口只报一个地址，全部客户算同一来源，全站同时只能传 2 个附件**，须先让入口传递真实地址。
 
 ## worker 受控出网
 
