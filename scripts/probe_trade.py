@@ -1292,6 +1292,11 @@ CASES = [
     ("packages/wallet/src/Settings.tsx", "{left > 0 ? (", "{left >= 0 ? (", "packages/wallet/test/unit/pages.test.tsx", "到期后只能重新开始"),
     ("packages/wallet/src/Load.tsx", "if (code === \"UNAUTHENTICATED\") desk.check();", "if (false) desk.check();", "packages/wallet/test/unit/pages.test.tsx", "读取失败可重试"),
     ("packages/wallet/src/Recovery.tsx", "request?.status !== \"PENDING_REVIEW\"", "true", "packages/wallet/test/unit/pages.test.tsx", "审核中不能重复申请"),
+    ("packages/wallet/src/Form.tsx", "const wait = plain ? undefined : waitOf(visit, until);", "const wait = waitOf(visit, until);", "packages/wallet/test/unit/pages.test.tsx", "恢复入口照常可用"),
+    ("packages/wallet/src/Form.tsx", "Math.ceil(instant / 60000)", "Math.floor(instant / 60000)", "packages/wallet/test/unit/pages.test.tsx", "写明到哪天几点"),
+    ("packages/wallet/src/Form.tsx", "if (issue.until && issue.code === \"RATE_LIMITED\") return \"form.limited\";", "", "packages/wallet/test/unit/pages.test.tsx", "达到每日上限时写明具体时间"),
+    ("packages/wallet/src/Settings.tsx", "|| error.code !== \"NOT_FOUND\"", "", "packages/wallet/test/unit/pages.test.tsx", "取消换邮箱时该单已经结束"),
+    ("packages/wallet/src/Recovery.tsx", "first={again ? \"recovery.again\" : \"recovery.send\"}", "first=\"recovery.send\"", "packages/wallet/test/unit/pages.test.tsx", "恢复申请未通过或逾期"),
     # Attachments through the wallet site: at most four, each slot returned once.
     ('scripts/site-server.mjs', 'config.uploads >= slots', 'false', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
     ('scripts/site-server.mjs', 'const slots = 4;', 'const slots = 5;', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
