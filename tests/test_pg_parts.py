@@ -202,7 +202,8 @@ class TestPostgresParts(unittest.TestCase):
         for step in (
             "go test -count=1 -race -tags=integration -run '^TestSignalStorage$' -v ./internal/bootstrap",
             "grep -q '^--- PASS: TestSignalStorage '",
-            'go test -v -shuffle=on -race -count=1 -timeout=16m -tags="$tags" ./tests/integration/...',
+            # Its two go test commands are fixed in test_pg_suite.py.
+            'if ! python3 -B scripts/pg_suite.py "$tags"; then\n  cat "$out/replay.log" >&2\n  exit 1\nfi\n',
             "if grep -q -- '--- SKIP:' \"$out/replay.log\"; then",
             "for test in TestLastCapacityUnderContention ",
             '  grep "PASS: $test " "$out/replay.log"\ndone\n',
