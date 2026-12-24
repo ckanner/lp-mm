@@ -6,6 +6,7 @@ Every refusal is checked together with the data it must not touch. Nothing is
 deployed and no host outside Docker is contacted.
 """
 import argparse
+import base64
 from contextlib import contextmanager
 import hashlib
 import os
@@ -26,7 +27,7 @@ from local_demo import LocalError, require  # noqa: E402
 
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 BLOCK = re.compile(r"^\*\*([UNW]\d) [^\n]*?（(root|lpmm|隔离端)[^\n]*\n\n(?:[^\n]+\n\n)*?```sh\n(.*?)^```$", re.M | re.S)
-NAMES = ["U2", "U3", "U4", "N1", "N2", "N3", "W1", "W2", "W3", "W5"]
+NAMES = ["U2", "U3", "U4", "N1", "N2", "N3", "W1", "W2", "W3", "W5", "W6", "W7"]
 HOST, CLIENT, VENUE, ONCE = "lpmm-steps-host", "lpmm-steps-client", "lpmm-steps-venue", "lpmm-steps-once"
 VOLUME, DATA, SEED = "lpmm-steps-etc", "lpmm-steps-data", "lpmm-steps-seed"
 # What the operator writes, and the local image that stands for it: one program and nothing else.
@@ -830,25 +831,117 @@ def wallet(steps):
     require(sorted(listing.splitlines()) == expected, "只读目录的内容或权限不符 " + listing)
 
 
-def connects(address, allowed):
-    """The wallet API with the directory W2 filled, mounted as the job mounts it."""
+def ask(address, path="/wallet/healthz", body=None):
+    """One request of the host, which stands in for the site."""
+    head = f"{'GET' if body is None else 'POST'} {path} HTTP/1.1\r\nHost: wallet.localhost:15175\r\nConnection: close\r\n"
+    text = "" if body is None else json.dumps(body)
+    if body is not None:
+        head += f"Origin: https://wallet.localhost:15175\r\nX-Lpmm-Client-IP: 192.0.2.10\r\nContent-Type: application/json\r\nContent-Length: {len(text)}\r\n"
+    data = base64.b64encode((head + "\r\n" + text).encode()).decode()
+    return inside("root", f"""echo {data} | base64 -d |
+  timeout 5 openssl s_client -quiet -connect {address}:8082 -CAfile /etc/octoport/wallet-site/ca -verify_return_error -verify_ip {address} 2>/dev/null""").stdout
+
+
+def serving(address, *more, proxy="172.28.24.31"):
+    """Start the wallet API with the directory W2 filled, mounted as the job mounts it. Return its state and answer."""
     docker("run", "-d", "--name", CLIENT, "--network", "lpmm-steps-24", "--ip", address, "--user", "65532:65532", "--read-only",
            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--mount", f"type=volume,src={VOLUME},dst=/srv/lpmm,volume-subpath=wallet-api,readonly", "--entrypoint=/lpmm", BACKEND,
            "--runtime", "/srv/lpmm", "--database-file", "/srv/lpmm/db", "--action", "wallet", "--wallet", f"{address}:8082",
-           "--wallet-origin", "https://wallet.localhost:15175", "--wallet-proxy", "172.28.24.31")
+           "--wallet-origin", "https://wallet.localhost:15175", "--wallet-proxy", proxy, *more)
+    for _ in range(60):
+        time.sleep(0.5)
+        state = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CLIENT).stdout.strip()
+        answer = ask(address)
+        if answer.startswith("HTTP/1.1 200") or not state.startswith("true"):
+            break
+    return state, answer
+
+
+def connects(address, allowed):
     try:
-        for _ in range(60):
-            time.sleep(0.5)
-            state = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CLIENT).stdout.strip()
-            answer = inside("root", f"""printf 'GET /wallet/healthz HTTP/1.1\\r\\nHost: wallet.localhost:15175\\r\\nConnection: close\\r\\n\\r\\n' |
-  timeout 5 openssl s_client -quiet -connect {address}:8082 -CAfile /etc/octoport/wallet-site/ca -verify_return_error -verify_ip {address} 2>/dev/null""").stdout
-            if answer.startswith("HTTP/1.1 200") or not state.startswith("true"):
-                break
+        state, answer = serving(address)
         require((state == "true 0" and answer.startswith("HTTP/1.1 200")) if allowed else state == "false 1",
                 f"{address} 连接主库的结果不符 {state}")
         print(f"钱包 API 从 {address} {'连上主库并应答 200' if allowed else '被 HBA 拒绝，未启动'}", flush=True)
     finally:
         docker("rm", "--force", "--volumes", CLIENT, check=False)
+
+
+CONFIG = "/etc/octoport/wallet-api/wallet.json"
+
+
+def customers(label, registration):
+    """The wallet API with wallet.json. A login is judged, a registration needs the mail server."""
+    address = "172.28.24.21"
+    try:
+        state, answer = serving(address, "--wallet-file", "/srv/lpmm/wallet.json", proxy="172.28.24.1")
+        require(state == "true 0" and answer.startswith("HTTP/1.1 200"), f"钱包 API 在{label}时没有启动 {state}")
+        login = ask(address, "/wallet/v1/session/login", {"email": "nobody@example.test", "password": "nobody has this one"})
+        require(login.startswith("HTTP/1.1 401") and '"INVALID_CREDENTIALS"' in login, f"{label}时登录没有比对 " + login[-300:])
+        answer = ask(address, "/wallet/v1/registration", {"email": "new@example.test", "password": "somebody new 1", "locale": "en-US"})
+        require(answer.startswith(f"HTTP/1.1 {registration}") and ('"UNAVAILABLE"' in answer) == (registration == 503), f"{label}时注册的应答不符 " + answer[-300:])
+        print(f"钱包 API {label}：登录可用，注册答 {registration}", flush=True)
+    finally:
+        docker("rm", "--force", "--volumes", CLIENT, check=False)
+
+
+def accounts(steps):
+    steps.empty("W6", "SUPPORT")
+    for label, value in (("不是邮箱", "help@example"), ("含引号", 'he"lp@example.test'), ("含第二行", "help@example.test\nx"), ("带名称", "Help <help@example.test>")):
+        steps.refuse("W6", "客服邮箱" + label, "SUPPORT ", SUPPORT=value)
+    given = {"SUPPORT": "help@example.test"}
+    must("root", "mv /etc/octoport/wallet-api/db /work/db")
+    steps.refuse("W6", "没有执行 W2", "先执行 W2", **given)
+    must("root", f"mv /work/db /etc/octoport/wallet-api/db; ln -s /nowhere {CONFIG}")
+    steps.refuse("W6", "目标是悬空的链接", "已存在，不覆盖", **given)
+    must("root", "rm " + CONFIG)
+    steps.refuse("W7", "没有执行 W6", "先执行 W6", SMTP="/work/smtp")
+    output = steps.run("W6", **given)
+    made = must("root", f"stat -c '%U:%G %u:%g %a %h' {CONFIG}; ls -A /etc/octoport/wallet-api | wc -l; cat {CONFIG}").split("\n", 2)
+    config = json.loads(made[2])
+    secret = config["keys"][0]["secret"]
+    require(made[0].endswith(" 65532:65532 600 1") and made[1] == "8" and len(base64.b64decode(secret)) == 32 and secret not in output
+            and config == {"currentKey": 1, "keys": [{"version": 1, "secret": secret}], "supportEmail": "help@example.test"}, "W6 的文件不符，或显示了密钥")
+    steps.refuse("W6", "重复执行", "已存在，不覆盖", **given)
+    customers("只有密钥", 503)
+    password = "p\"a\\s%s$HOME `x` ' &/" + os.urandom(8).hex()
+    good = ["host=smtp.example.test", "username=user@example.test", "password=" + password, "sender=no-reply@example.test", 'senderName=客服 "A"']
+
+    def put(lines, end="\n", mode="0600"):
+        data = base64.b64encode("".join(line + end for line in lines).encode()).decode()
+        must("root", f"echo {data} | base64 -d > /work/smtp; chmod {mode} /work/smtp")
+
+    steps.empty("W7", "SMTP")
+    put(good)
+    steps.refuse("W7", "没有出网域名", "host 与 /etc/octo-egress/mail 不同", SMTP="/work/smtp")
+    must("root", "echo OCTO_EGRESS_SMTP_HOST=smtp.example.test > /etc/octo-egress/mail")
+    for label, says, lines, more in (
+        ("参数文件他人可读", "权限 0600", good, {"mode": "0644"}), ("参数文件是 Windows 换行", "控制字符", good, {"end": "\r\n"}),
+        ("参数缺一行", "恰好五行", good[:4], {}), ("参数有重复", "恰好一行", good[:4] + good[:1], {}), ("密码为空", "恰好一行", [*good[:2], "password=", *good[3:]], {}),
+        ("主机与出网不同", "不同", ["host=other.example.test", *good[1:]], {}), ("发件地址带名称", "sender", [*good[:3], "sender=A <a@example.test>", good[4]], {}),
+    ):
+        put(lines, **more)
+        output = steps.refuse("W7", label, says, SMTP="/work/smtp")
+        require(password not in output, "W7 显示了密码")
+    put(good)
+    must("root", f"cp -p {CONFIG} /work/config; echo >> {CONFIG}")
+    steps.refuse("W7", "配置被手工改过", "不是 W6 写出的格式", SMTP="/work/smtp")
+    must("root", f"cp -p /work/config {CONFIG}")
+    must("root", "(flock 9; touch /run/held; while [ -e /run/held ]; do sleep 0.1; done) 9< /etc/octoport/wallet-api > /dev/null 2>&1 &\n"
+                 "for _ in $(seq 50); do [ ! -e /run/held ] || exit 0; sleep 0.1; done; exit 1")
+    steps.refuse("W7", "另一个 W7 正在执行", "等它结束后重跑", SMTP="/work/smtp")
+    must("root", "rm /run/held; flock -w 5 /etc/octoport/wallet-api true")
+    # The second run replaces what the first one wrote. The keys never change.
+    for word in ("first" + password, password):
+        put([*good[:2], "password=" + word, *good[3:]])
+        output = steps.run("W7", SMTP="/work/smtp")
+        after = json.loads(must("root", "cat " + CONFIG))
+        mail = after.pop("smtp")
+        require(after == config and word not in output and secret not in output and mail == {
+            "host": "smtp.example.test", "port": 465, "security": "tls", "username": "user@example.test", "password": word,
+            "sender": "no-reply@example.test", "senderName": '客服 "A"'}, "W7 写入的内容不符，或改动了密钥")
+    require(must("root", f"stat -c '%u:%g %a %h' {CONFIG}; ls -A /etc/octoport/wallet-api | wc -l") == "65532:65532 600 1\n8", "W7 之后的权限不符，或留下临时文件")
+    customers("写入发信参数后", 200)
 
 
 def switches(steps):
@@ -957,11 +1050,14 @@ def main():
             wallet(steps)
             connects("172.28.24.21", True)
             connects("172.28.24.22", False)
+            accounts(steps)
             switches(steps)
             killed(steps)
             rebuild(steps, runner, given, count)
             worker(steps)
             connects("172.28.24.21", True)
+            # A new database keeps the configuration of the customers.
+            customers("重建新库后", 200)
             steps.run("U2")
             steps.run("U3")
             steps.run("U4")

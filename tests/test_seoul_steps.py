@@ -1,6 +1,7 @@
 """The shape of the command blocks in the Seoul README. check_steps.py runs them."""
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unittest
 
@@ -204,6 +205,30 @@ class TestBlocks(unittest.TestCase):
                 self.assertEqual(used - known, set())
                 for given in re.findall(r'\b([A-Z][A-Z_]*)="\$\{\1', text):
                     self.assertRegex(text, rf'(?m)^{given}="\$\{{{given}:\?[^}}]+\}}"$')
+
+    def test_each_block_parses(self):
+        for shell in ("dash", "bash"):
+            for name, (_, text) in check.blocks().items():
+                with self.subTest(shell=shell, name=name):
+                    done = subprocess.run([shell, "-n"], input=text, capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotEqual(subprocess.run([shell, "-n"], input="if true; then\n", capture_output=True, text=True).returncode, 0)
+
+    def test_customer_keys_are_never_replaced(self):
+        make, mail = check.blocks()["W6"][1], check.blocks()["W7"][1]
+        # A link fails where the name is taken. A move or a copy would replace the keys.
+        self.assertIn('ln -T "$NEW" "$FILE" || fail', make)
+        self.assertNotRegex(make, r'(?m)^\s*(?:mv|cp|install) |> "\$FILE"')
+        order = [mail.index(part) for part in ("flock -n 9 || fail", '| tr \'\\n\' \' \')" = "{ A B C } " ]', "sed '/^  \"smtp\": /d' \"$NEW\"", 'mv -T "$NEW" "$FILE"')]
+        self.assertEqual(order, sorted(order))
+        # Always TLS from the first byte on 465, the only port that is let out.
+        self.assertIn('"port": 465, "security": "tls"', mail)
+        self.assertNotIn("authorityFile", mail)
+        for text in (make, mail):
+            # No secret is an argument of a program, where every user of the host could read it.
+            for line in text.splitlines():
+                if re.search(r"\$secret|quoted password", line):
+                    self.assertRegex(line, r"^\s*(?:printf |\"\$\(quoted )")
 
     def test_each_check_says_why(self):
         for name, (_, text) in check.blocks().items():

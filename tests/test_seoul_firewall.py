@@ -36,6 +36,23 @@ def closed(text):
     return {(door[1], door[2], int(door[3])) for door in doors}
 
 
+def mailed(unit):
+    """The one connection that the unit adds while a mail server is named. Raise if it adds it otherwise."""
+    if "\nEnvironmentFile=-/etc/octo-egress/mail\n" not in unit:
+        raise ValueError("file")
+    start, reload = (re.findall(rf"(?m)^Exec{name}=(.+)$", unit) for name in ("Start", "Reload"))
+    if start != reload or len(start) != 3:
+        raise ValueError("start and reload differ")
+    # Filled first, then the exception, then the way into the chain.
+    if "iptables-restore" not in start[0] or "for chain in INPUT FORWARD" not in start[2]:
+        raise ValueError("order")
+    line = re.fullmatch(r"""/bin/sh -c 'test -z "\$\$OCTO_EGRESS_SMTP_HOST" \|\| iptables -w 30 -t mangle -I OCTO-INPUT 3 """
+                        r"""-s (\S+) -d (\S+)/32 -p tcp -m tcp --dport (\d+) -j RETURN'""", start[1])
+    if not line:
+        raise ValueError("rule")
+    return line[1], line[2], int(line[3])
+
+
 class TestFirewall(unittest.TestCase):
     def test_doors(self):
         doors = closed(RULES)
@@ -66,6 +83,35 @@ class TestFirewall(unittest.TestCase):
                 self.assertNotEqual(changed, RULES)
                 with self.assertRaises(ValueError):
                     closed(changed)
+
+    def test_mail_opens_with_a_name_only(self):
+        door = (check.MAILED[0] + "/32", *check.MAILED[1:])
+        self.assertEqual(mailed(UNIT), door)
+        self.assertNotIn(door, closed(RULES))
+        self.assertNotIn(" --dport 465 ", RULES)
+        # The proxy listens there, for that address and nobody else.
+        proxy = (SEOUL / "egress/mail.cfg").read_text(encoding="utf-8")
+        self.assertIn(f"  bind {door[1]}:{door[2]}\n  tcp-request connection reject unless {{ src {check.MAILED[0]} }}\n", proxy)
+        self.assertTrue((SEOUL / "egress/mail").read_text(encoding="utf-8").endswith("\nOCTO_EGRESS_SMTP_HOST=\n"))
+        # Without a name nobody reaches the port, not even the wallet API.
+        host, _ = check.blocked("192.0.2.1")
+        self.assertEqual({source for source, target, port in host if port == 465}, set(check.CONTAINERS))
+        self.assertIn(check.MAILED, host)
+        for old, new in (
+            ('test -z "$$OCTO_EGRESS_SMTP_HOST" || ', ""), ("test -z", "test -n"), ("-s 172.28.24.21/32", "-s 172.28.24.0/24"),
+            ("--dport 465 ", ""), ("--dport 465", "--dport 587"), ("-d 172.28.24.1/32 ", ""), ("OCTO-INPUT 3", "OCTO-INPUT 1"),
+            ("-I OCTO-INPUT 3", "-I INPUT 1"), ("EnvironmentFile=-/etc/octo-egress/mail\n", ""), ("EnvironmentFile=-", "EnvironmentFile="),
+        ):
+            with self.subTest(new=new):
+                changed = UNIT.replace(old, new)
+                self.assertNotEqual(changed, UNIT)
+                try:
+                    self.assertNotEqual(mailed(changed), door)
+                except ValueError:
+                    pass
+        # Only one of the two commands changed.
+        with self.assertRaises(ValueError):
+            mailed(UNIT.replace("--dport 465", "--dport 25", 1))
 
     def test_unit(self):
         self.assertIn("Before=docker.service octoport-nomad.service\n", UNIT)

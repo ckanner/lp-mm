@@ -1,7 +1,10 @@
 """Read one PostgreSQL snapshot for the private OTel collector."""
 import csv
+from http.client import HTTPException, HTTPSConnection
 from http.server import HTTPServer
+from pathlib import Path
 import socket
+import ssl
 import subprocess
 
 import metrics
@@ -9,6 +12,10 @@ import metrics
 # Servers of "backend probe" in egress/haproxy.cfg in every mode. A mode may add its own.
 SOURCES = ("binance", "bitstamp", "kraken", "coinbase")
 STATS = "/run/octo-egress/stats"
+# The authority of the wallet API, a copy of /etc/octoport/wallet-site/ca. While the wallet is
+# closed there is none, and nothing is asked or reported.
+AUTHORITY = "/opt/octo-monitor/wallet-ca"
+WALLET = ("172.28.24.21", 8082)
 
 
 def egress(path=STATS):
@@ -39,6 +46,23 @@ def firewall():
     return f"# TYPE lpmm_firewall_up gauge\nlpmm_firewall_up {int(up)}\n"
 
 
+def wallet(authority=AUTHORITY, address=WALLET):
+    """Whether the wallet API answers over verified TLS. It says nothing about logins or mail."""
+    if not Path(authority).exists():
+        return ""
+    up = False
+    try:
+        link = HTTPSConnection(*address, timeout=1, context=ssl.create_default_context(cafile=authority))
+        try:
+            link.request("GET", "/wallet/healthz", headers={"Host": "wallet.localhost:15175"})
+            up = link.getresponse().status == 200
+        finally:
+            link.close()
+    except (OSError, HTTPException):
+        up = False
+    return f"# TYPE lpmm_wallet_up gauge\nlpmm_wallet_up {int(up)}\n"
+
+
 class CollectorOnly(metrics.Handler):
     def do_GET(self):
         if self.client_address[0] != "172.28.23.10" or self.path != "/metrics":
@@ -54,7 +78,7 @@ class CollectorOnly(metrics.Handler):
             data = "1\n" + "\n".join(metrics.lines(result.stdout)) + "\n"
         except (ValueError, OSError, subprocess.SubprocessError):
             data = "0\n"
-        body = (prefix + data + egress() + firewall()).encode()
+        body = (prefix + data + egress() + firewall() + wallet()).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

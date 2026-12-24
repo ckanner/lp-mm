@@ -30,6 +30,8 @@ COMMANDS = [
     "fi",
     'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native '
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
+    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native --accounts --subnet 172.28.25.0/24 '
+    '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
 ]
 
 BLOCKS = """      - name: Build the Seoul database from the runbook, stop PostgreSQL under systemd and try the exit of the worker
@@ -89,6 +91,8 @@ class TestStep(unittest.TestCase):
             ("073084f7", "073084f8"),
             ("            exit 1\n", ""),
             (" --native", ""),
+            (" --accounts", ""),
+            (" --accounts", " --accounts --api-memory 256"),
             ("check_container.py --native", "check_container.py --memory 256,256 --native"),
             ('lpmm-ci-wallet:$commit-amd64"', 'lpmm-ci-wallet:$commit-amd64" || true'),
             ("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", "actions/setup-node@v6"),
@@ -255,6 +259,77 @@ def complete(module):
             raise AssertionError(f"第 {index + 1} 轮失败未使检查失败")
 
 
+MIXTURES = [(whole, count, logins) for whole in (True, False) for count, logins in ((40, 40), (20, 20), (10, 10), (0, 40))]
+
+
+def sign(module, need, *options, spoil=None):
+    """Run main with --accounts on an API that holds from so many MiB on. Return the rounds, the jobs, the output and the error."""
+    seen, jobs = [], []
+
+    def measure(tasks, _volumes, _platform, target, count, _seconds, logins):
+        assert target == "api"
+        limit = tasks["api"]["Resources"]["MemoryMB"]
+        seen.append((limit, count, logins))
+        load = {"read": count, "refused": count, "closed": 0, "slowest": 1, "judged": 9, "busy": logins, "wrong": []}
+        used = {"peak": limit * module.MIB, "limit": limit * module.MIB, "swap": 0, "max": 9, "oom": 0, "oom_kill": 0,
+                "fixed": min(need * 3 // 4, limit) * module.MIB}
+        if spoil:
+            spoil(len(seen) - 1, load, used)
+        return load, {"api": used}, True
+
+    def job(_images, *more):
+        jobs.append((more, module.DATABASE))
+        return {name: {"Resources": {"MemoryMB": 112}, "Env": {}} for name in ("api", "site")}
+
+    out, error = io.StringIO(), None
+    with patch.multiple(module, measure=measure, job=job, cluster=lambda *_: nullcontext({}), docker=lambda *_: "amd64"), \
+            patch.object(module.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), patch.object(module.os, "umask"), \
+            patch.object(sys, "argv", ["check", "--native", "--backend", "b", "--wallet", "w", "--accounts", *options]), redirect_stdout(out):
+        try:
+            module.main()
+        except module.LocalError as raised:
+            error = raised
+    return seen, jobs, out.getvalue(), error
+
+
+def signing_holds(module):
+    """Raise unless main finds the smallest limit that holds, after every round, and excuses nothing but a lack of memory."""
+    def rounds(limit):
+        return [(limit if whole else limit * 3 // 4, count, logins) for whole, count, logins in MIXTURES]
+
+    def expect(value, message):
+        if not value:
+            raise AssertionError(message)
+
+    for need, limit in ((60, 112), (112, 112), (120, 128), (256, 256)):
+        seen, jobs, text, error = sign(module, need, "--subnet", "172.28.25.0/24")
+        failed = [(n, 40, 40) for n in range(112, limit, 16)]
+        expect(error is None and seen == failed + rounds(limit) and f"通过　启用钱包配置时 API 限额 {limit} MiB 够用" in text, "建议值不符")
+        expect(jobs == [(("wallet_file=true",), "172.28.25.11")], "没有按启用配置的作业或临时网段测量")
+    _, _, text, error = sign(module, 260)
+    expect(isinstance(error, module.Short) and "通过" not in text, "全部不够时没有失败")
+    seen, _, text, error = sign(module, 128, "--api-memory", "112")
+    expect(isinstance(error, module.Short) and "通过" not in text and seen == [(112, 40, 40)], "指定的限额不够时没有失败")
+    seen, _, _, error = sign(module, 128, "--api-memory", "128")
+    expect(error is None and seen == rounds(128), "指定的限额够用时没有通过")
+
+    # In every round: a kill is a lack of memory. What the program does wrong never is, and ends the check.
+    for index, (whole, count, logins) in enumerate(MIXTURES):
+        def short(at, _load, used, index=index):
+            if at == index:
+                used["oom_kill"] = 1
+        seen, _, _, error = sign(module, 60, spoil=short)
+        expect(error is None and seen == rounds(112)[:index + 1] + rounds(128), "内存不足没有换下一个限额")
+        faults = [("judged", 0)] + [("wrong", ["customer 500"])] * whole + [("busy", 0)] * (logins == 40) + [("read", 0)] * (count > 0)
+        for key, value in faults:
+            def fault(at, load, _used, index=index, key=key, value=value):
+                if at == index:
+                    load[key] = value
+            seen, _, text, error = sign(module, 60, spoil=fault)
+            expect(error is not None and not isinstance(error, module.Short) and "通过" not in text and seen == rounds(112)[:index + 1],
+                   "应答或并发上限异常没有使检查失败")
+
+
 class TestMain(unittest.TestCase):
     def test_every_round_counts(self):
         complete(load(SOURCE.read_text(encoding="utf-8")))
@@ -292,6 +367,43 @@ class TestMain(unittest.TestCase):
                 module = load(text.replace(old, new))
                 with self.assertRaises(AssertionError):
                     complete(module)
+
+    def test_accounts(self):
+        signing_holds(load(SOURCE.read_text(encoding="utf-8")))
+
+    def test_weaker_accounts_are_noticed(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        passes = "for full, limits in ((True, tasks), (False, reduced(tasks))):\n        memory"
+        for old, new in (
+            ('            judge("api", final["api"], memory, full)\n', ""),
+            ('judge("api", final["api"], memory, full)', 'judge("api", final["api"], memory, False)'),
+            (passes, passes.replace(", (False, reduced(tasks))", ",")),
+            (passes, passes.replace("reduced(tasks)", "tasks")),
+            ("MIXED = ((40, 40), (20, 20), (10, 10), (0, 40))", "MIXED = ((40, 40), (20, 20), (10, 10))"),
+            ("LIMITS = range(112, 257, 16)", "LIMITS = range(128, 257, 16)"),
+            ("LIMITS = range(112, 257, 16)", "LIMITS = range(112, 273, 16)"),
+            ('require(not full or not got["wrong"], "登录', 'require(True, "登录'),
+            ('require(got["judged"] and (logins', 'require((logins'),
+            ('(logins < 40 or got["busy"])', "True"),
+            ('require(not count or got["read"] and got["refused"] + got["closed"], "附件的', 'require(True, "附件的'),
+            ("except Short as error", "except LocalError as error"),
+            ('    raise Short(f"API 限额 {limits[-1]}', '    return limits[-1]\n    raise Short(f"API 限额 {limits[-1]}'),
+            ("[args.api_memory] if args.api_memory else LIMITS", "LIMITS"),
+            ('*(["wallet_file=true"] if args.accounts else [])', "*[]"),
+            ('DATABASE = args.subnet + "11"', "pass"),
+        ):
+            with self.subTest(new=new.strip()):
+                self.assertEqual(text.count(old), 1)
+                with self.assertRaises(AssertionError):
+                    signing_holds(load(text.replace(old, new)))
+
+    def test_temporary_network(self):
+        self.assertEqual(check.subnet("172.28.25.0/24"), "172.28.25.")
+        # The networks of the node, of the VPC and of Docker, anything public, and other sizes.
+        for text in ("172.28.24.0/24", "172.28.20.0/24", "172.28.23.0/24", "10.20.10.0/24", "172.17.0.0/24", "8.8.8.0/24", "172.28.25.0/25",
+                     "172.28.0.0/16", "172.28.25.1/24", "fd00::/24", "x"):
+            with self.subTest(text=text), self.assertRaises(check.argparse.ArgumentTypeError):
+                check.subnet(text)
 
     def test_failure_reaches_the_exit_code(self):
         # Without docker on the path nothing can be measured.
