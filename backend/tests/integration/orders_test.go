@@ -101,7 +101,7 @@ func configureOrderClient(t *testing.T, d *database, settlement string) (orders.
 			MaxLossUSD: units(t, "1000"), NormalTolerance: units(t, "0.01"), ForcedTolerance: units(t, "0.02"), MaxExcess: 10 * time.Second}}
 	s := orders.Scope{Entity: "issuer", Institution: "client", Subject: "client", Actor: "user", Channel: orders.Customer, AuthorizationRevision: 1, CanQuote: true, CanTrade: true, CanRead: true, CanExport: true,
 		Live: map[market.Source]int64{key: session}, Controls: map[string]orders.Control{key.Pair: control},
-		Observations: map[string]catalog.Observation{"USDT": {Entity: "issuer", Asset: "USDT", Source: "observed", At: begin, Until: end, InventoryKnown: true, Inventory: units(t, "200000"), Price: units(t, "1")}}}
+		Observations: map[string]catalog.Observation{"USDT": {Entity: "issuer", Asset: "USDT", Source: "observed", At: begin, Until: end, InventoryKnown: true, Inventory: units(t, "200000"), Price: units(t, "1"), High: units(t, "1"), Origin: market.SyntheticOrigin, Version: 1}}}
 	policy := orders.Policy{ClientAccount: settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
 		Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
 		Routes:    []orders.Route{{Venue: key.Venue, Pair: key.Pair, Account: "demo", Inventory: "inventory"}},

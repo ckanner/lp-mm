@@ -30,7 +30,7 @@ func reconTradeSample(t *testing.T) reconTrade {
 	if e != nil {
 		t.Fatal(e)
 	}
-	q := quoteEvidence{AnchorPrice: "1", AnchorQuantity: "200000", AnchorRate: "0", AnchorAsset: "USDT", AnchorSource: "observed", AnchorAt: orderUS, AnchorUntil: nextHour}
+	q := quoteEvidence{AnchorPrice: "1", AnchorHigh: "1", AnchorOrigin: "kraken", AnchorVersion: 1, AnchorLower: "0.995", AnchorUpper: "1.005", AnchorQuantity: "200000", AnchorRate: "0", AnchorAsset: "USDT", AnchorSource: "observed", AnchorAt: orderUS, AnchorUntil: nextHour}
 	for _, qty := range []string{"0.3", "1"} {
 		q.Levels = append(q.Levels, quoteLevel{Quantity: qty, Price: "100.1", Amount: "100.1", ExtraBPS: "0", BaseBPS: "10", Spot: m.level.Spot, UnitCost: pricing.Ratio("100")})
 	}
@@ -59,27 +59,20 @@ func TestReconciliationRebuild(t *testing.T) {
 			t.Fatal("ignored the recorded band", band)
 		}
 	}
-	// Older evidence names no band. The product's own comes first, then the
-	// default of that time, up to and including its ends.
+	// The band includes its ends. A product with its own band is held to it: the
+	// quote has to name the same one, with or without prices outside of it.
 	for _, tc := range []struct {
-		lower, upper, low, high string
-		want                    bool
-	}{{"", "", "0.995", "1.005", true}, {"", "", "0.9949", "1", false}, {"", "", "1", "1.0051", false}, {"0.99", "1.01", "0.99", "1.01", true}} {
+		lower, upper, saw, seen, low, high string
+		want                               bool
+	}{{"", "", "0.995", "1.005", "0.995", "1.005", true}, {"", "", "0.995", "1.005", "0.9949", "1", false}, {"", "", "0.995", "1.005", "1", "1.0051", false},
+		{"0.99", "1.01", "0.99", "1.01", "0.99", "1.01", true}, {"0.995", "1.005", "0.99", "1.005", "0.992", "1", false}, {"0.995", "1.005", "0.995", "1.01", "1", "1.008", false},
+		{"0.995", "1.005", "0.99", "1.005", "1", "1", false}, {"0.995", "1.005", "0.995", "1.01", "1", "1", false},
+		{"0.995", "1.005", "", "1.005", "1", "1", false}, {"0.995", "1.005", "0.995", "", "1", "1", false}} {
 		x := reconTradeSample(t)
 		x.Product.Settlement.Lower, x.Product.Settlement.Upper = tc.lower, tc.upper
-		x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = tc.low, tc.high
+		x.Snapshot.AnchorLower, x.Snapshot.AnchorUpper, x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = tc.saw, tc.seen, tc.low, tc.high
 		if x.exact() != tc.want {
-			t.Fatal("wrong band for old evidence", tc)
-		}
-	}
-	// A product with its own band is checked against it, whatever the quote says.
-	for _, ends := range [][2]string{{"0.992", "1"}, {"1", "1.008"}} {
-		x := reconTradeSample(t)
-		x.Product.Settlement.Lower, x.Product.Settlement.Upper = "0.995", "1.005"
-		x.Snapshot.AnchorLower, x.Snapshot.AnchorUpper = "0.99", "1.01"
-		x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = ends[0], ends[1]
-		if x.exact() {
-			t.Fatal("trusted a band wider than the product's", ends)
+			t.Fatal("wrong band", tc)
 		}
 	}
 	// What the quote stores about the range is what the rebuild reads back.
@@ -98,6 +91,11 @@ func TestReconciliationRebuild(t *testing.T) {
 		func(x *reconTrade) { x.Snapshot.AnchorHigh = "1.006" },
 		func(x *reconTrade) { x.Snapshot.AnchorPrice, x.Snapshot.AnchorLower = "0.996", "0.997" },
 		func(x *reconTrade) { x.Snapshot.AnchorUpper = "unknown" },
+		func(x *reconTrade) { x.Snapshot.AnchorHigh = "" },
+		func(x *reconTrade) { x.Snapshot.AnchorOrigin = "" },
+		func(x *reconTrade) { x.Snapshot.AnchorVersion = 0 },
+		func(x *reconTrade) { x.Snapshot.AnchorLower = "" },
+		func(x *reconTrade) { x.Snapshot.AnchorUpper = "" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "0.2" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "2" },
 		func(x *reconTrade) { x.Receipt.Amount = "51" },

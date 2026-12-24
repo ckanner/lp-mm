@@ -185,7 +185,7 @@ func (x *localScenario) snapshot(session int64) desk.Inputs {
 	c, _, _ := limit.Control(issuer, 1)
 	return desk.Inputs{
 		Live:         map[market.Source]int64{feed(): session},
-		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: fixed(x.approval.AnchorRate)}},
+		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: fixed(x.approval.AnchorRate), High: fixed(x.approval.AnchorRate), Origin: market.SyntheticOrigin, Version: 1}},
 		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: fixed(limit.USDPerBase), USDPerQuote: fixed(x.approval.AnchorRate), Config: c}},
 	}
 }

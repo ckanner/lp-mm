@@ -39,7 +39,7 @@ func catalogFixture(t *testing.T) (catalog.Key, catalog.Product, catalog.Observa
 	p := catalog.Product{Enabled: true, PrecisionSet: true, QuantityScale: 8, AmountScale: 2, PriceScale: 2, Spot: "BTC/USDT", FX: "EUR/USD",
 		Hours:      catalog.Calendar{Sessions: []catalog.Window{{Start: from.UnixMicro(), End: until.UnixMicro()}}},
 		Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "approved", HoldingLimit: "7009", PermitAnchor: true, Rate: "1", Lower: "0.99", Upper: "1.01"}}
-	m := catalog.Observation{Entity: "issuer", Asset: "USDT", Source: "approved", InventoryKnown: true, Price: units(t, "1"), Inventory: units(t, "30"), At: from, Until: until}
+	m := catalog.Observation{Entity: "issuer", Asset: "USDT", Source: "approved", InventoryKnown: true, Price: units(t, "1"), High: units(t, "1"), Origin: "fixture", Version: 1, Inventory: units(t, "30"), At: from, Until: until}
 	return k, p, m
 }
 func instrumentWrite(k catalog.Key, p catalog.Product, rev int64, actor string) operation {

@@ -67,7 +67,7 @@ func stableDollar(t *testing.T, asset string) (*boardBench, orders.Scope, catalo
 	// Do not supply a market book, a venue route or an instrument control
 	// for a product whose only price input is the approved anchor.
 	s.Live, s.Controls = nil, nil
-	s.Observations = map[string]catalog.Observation{asset: {Entity: s.Entity, Asset: asset, Source: product.Settlement.Source, InventoryKnown: true, At: orderClock(t, d), Until: orderClock(t, d).Add(time.Hour), Inventory: units(t, "200000"), Price: units(t, "1")}}
+	s.Observations = map[string]catalog.Observation{asset: {Entity: s.Entity, Asset: asset, Source: product.Settlement.Source, InventoryKnown: true, At: orderClock(t, d), Until: orderClock(t, d).Add(time.Hour), Inventory: units(t, "200000"), Price: units(t, "1"), High: units(t, "1"), Origin: "fixture", Version: 1}}
 	return b, s, key
 }
 
