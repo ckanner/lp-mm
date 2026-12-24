@@ -34,9 +34,9 @@ class TestMarketLaunch(unittest.TestCase):
                 patch.object(svc, "database"), patch.object(svc, "maintenance") as maintain, \
                 patch.object(svc, "start") as start:
             root = Path(td).resolve()
-            for mode in ("binance", "bitstamp", "kraken", "multi"):
+            for mode in ("binance", "bitstamp", "kraken", "multi", None):
                 with self.subTest(mode=mode):
                     start.reset_mock()
                     svc.execute(root, "dev", mode)
                     maintain.assert_called_with(root, "seed", flags=())
-                    start.assert_called_once_with(root, svc.ROLES, flags=["--market", mode])
+                    start.assert_called_once_with(root, svc.ROLES, flags=["--market", mode or "multi"])

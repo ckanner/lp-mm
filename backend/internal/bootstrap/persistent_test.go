@@ -143,6 +143,9 @@ type persistentDB struct {
 	pgx.Tx
 	revision       int64
 	btc, usdt      string
+	peg            [2]string
+	pegAt          int64
+	pegUntil       int64
 	scanErr        error
 	last           string
 	reads, signals int
@@ -172,11 +175,14 @@ func (d *persistentDB) Scan(dest ...any) error {
 		*dest[1].(*string) = d.btc
 		*dest[2].(*string) = d.usdt
 		*dest[3].(*time.Time) = time.Unix(1000, 0).UTC()
-	case d.last == persistentMarket:
+	case d.last == persistentMarket():
 		*dest[0].(*int64) = d.revision
 		*dest[1].(*string) = d.usdt
 		*dest[2].(*int64) = 1000
 		*dest[3].(*int64) = 2000
+		*dest[4].(*string), *dest[5].(*string) = d.peg[0], d.peg[1]
+		*dest[6].(*int64), *dest[7].(*int64), *dest[8].(*int64) = d.pegAt, d.pegUntil, 6
+		*dest[9].(*string) = "kraken"
 	case strings.Contains(d.last, "FROM lpmm_runtime_signals"):
 		*dest[0].(*time.Time) = time.Now().UTC()
 		*dest[1].(*string) = "ONLINE"
@@ -202,7 +208,7 @@ func (d *persistentDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.Com
 
 func TestPersistentRefresh(t *testing.T) {
 	ctx := t.Context()
-	db := &persistentDB{revision: 19, btc: "1.5", usdt: "100000"}
+	db := &persistentDB{revision: 19, btc: "1.5", usdt: "100000", peg: [2]string{"0.9988", "0.9989"}, pegAt: 1100, pegUntil: 1900}
 	trace := &seedTrace{t: t}
 	r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}}
 	r.trading = postgres.New(db)
@@ -256,7 +262,7 @@ func TestPersistentRefresh(t *testing.T) {
 	r.source = trace
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	checkLocal(t, r.start(canceled, persistentConfig{Action: "worker", Pin: func(context.Context, int64) error { return nil }}, nil))
+	checkLocal(t, r.start(canceled, persistentConfig{Action: "worker", Market: synthetic, Pin: func(context.Context, int64) error { return nil }}, nil))
 	if len(trace.books) != 1 || trace.books[0].Version != 20 || trace.books[0].Session != 42 || !trace.books[0].At.Equal(time.Unix(1000, 0)) || !slices.Equal(trace.expected, []int64{19, 19}) || trace.stocks[0].Available.String() != "1.5" || trace.stocks[1].Available.String() != "100000" || !db.closed || db.signals != 2 {
 		t.Fatal("worker did not preserve CAS or report signals", trace.order, db.signals, db.closed)
 	}
@@ -286,7 +292,7 @@ func TestPersistentWorkerReady(t *testing.T) {
 			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, ops: db}}
 			r.trading = postgres.New(db)
 			cfg := persistentExample(t)
-			cfg.Action = action
+			cfg.Action, cfg.Market = action, synthetic
 			cfg.ready = workerSignal(out)
 			var pinned int64
 			cfg.Pin = func(_ context.Context, generation int64) error {

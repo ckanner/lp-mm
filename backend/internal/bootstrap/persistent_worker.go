@@ -38,10 +38,16 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	// Close the book before draining readers. Flush their final disconnects
 	// only while the database still identifies this generation as the owner.
 	store := func(c context.Context, name string, s ops.Signal) error { return r.storeSignal(c, generation, name, s) }
+	quotes := read
 	read, stopMonitoring := watchPublic(ctx, r.mode, read, store)
 	defer stopMonitoring()
 	var readers sync.WaitGroup
 	defer readers.Wait()
+	watching, stopPegs := context.WithCancel(ctx)
+	defer stopPegs()
+	if r.mode != synthetic {
+		r.pegs = watchPeg(watching, quotes, &readers)
+	}
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -74,7 +80,7 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 			return ready(ctx)
 		})
 	}
-	if r.mode == "" {
+	if r.mode == synthetic {
 		return start(ctx)
 	}
 	return r.streamBooks(ctx, generation, start, read, &readers)
@@ -126,7 +132,7 @@ func (r persistentService) publishPersistent(ctx context.Context, _ time.Time) e
 	if err = r.source.change(ctx, func(c context.Context, f localFacts) error { return observeLocal(c, f, pair, at, revision) }); err != nil {
 		return err
 	}
-	if r.mode != "" {
+	if r.mode != synthetic {
 		return nil
 	}
 	return r.source.PublishBook(ctx, localBook(r.inputs.Live[feed()], revision+1, at))

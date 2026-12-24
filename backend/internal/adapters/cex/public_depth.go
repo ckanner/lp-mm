@@ -3,6 +3,7 @@ package cex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -17,7 +18,11 @@ import (
 const (
 	bitstampDepthURL = "https://www.bitstamp.net/api/v2/order_book/btcusdt/"
 	krakenDepthURL   = "https://api.kraken.com/0/public/Depth?pair=XBTUSDT&count=5"
-	publicTimeout    = 4 * time.Second
+	// Binance lists no USDT/USD spot pair. USDC/USDT is not a substitute.
+	bitstampPegURL = "https://www.bitstamp.net/api/v2/order_book/usdtusd/"
+	krakenPegURL   = "https://api.kraken.com/0/public/Depth?pair=USDTUSD&count=5"
+	coinbasePegURL = "https://api.exchange.coinbase.com/products/USDT-USD/book?level=1"
+	publicTimeout  = 4 * time.Second
 )
 
 // Protect the public request budget across reconnects, including HTTP 429.
@@ -31,7 +36,21 @@ type publicFeed struct {
 var publicFeeds = map[string]*publicFeed{
 	"bitstamp": {url: bitstampDepthURL},
 	"kraken":   {url: krakenDepthURL},
+	// Independent USDT/USD books. Each keeps its own request budget.
+	"bitstamp-usdt": {url: bitstampPegURL},
+	"kraken-usdt":   {url: krakenPegURL},
+	"coinbase-usdt": {url: coinbasePegURL},
 }
+
+// The CDN repeats a Coinbase image for up to two seconds. That is neither an
+// error nor a new observation. The image keeps its own time and ages out.
+var errSameImage = errors.New("unchanged public image")
+
+func (f *publicFeed) peg() bool {
+	return f.url == bitstampPegURL || f.url == krakenPegURL || f.url == coinbasePegURL
+}
+
+func (f *publicFeed) bitstamp() bool { return f.url == bitstampDepthURL || f.url == bitstampPegURL }
 
 // PublicDepth polls independent full images. No account, credential, proxy,
 // redirect or caller-supplied URL is involved. The owner handles reconnects.
@@ -52,12 +71,12 @@ func (f *publicFeed) poll(ctx context.Context, session uint64, consume func(venu
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err != nil {
+		if err != nil && err != errSameImage {
 			return err
 		}
 		// A slightly lagging upstream clock can place the first frame before
 		// this feed opened. Wait for a new image, never retime that frame.
-		if !book.At.Before(opened) {
+		if err == nil && !book.At.Before(opened) {
 			if err := consume(book); err != nil {
 				return err
 			}
@@ -83,7 +102,7 @@ func (f *publicFeed) fetch(ctx context.Context, session uint64, tr http.RoundTri
 	f.next = start.Add(time.Second)
 	ctx, cancel := context.WithTimeout(ctx, publicTimeout)
 	defer cancel()
-	// Both URLs are constants. RoundTrip performs one GET without following redirects.
+	// Every URL is a constant. RoundTrip performs one GET without following redirects.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
 	req.Header.Set("Cache-Control", "no-cache")
 	res, err := tr.RoundTrip(req)
@@ -109,7 +128,8 @@ func (f *publicFeed) fetch(ctx context.Context, session uint64, tr http.RoundTri
 	// renew a cached image by simply assigning it a new local receive time.
 	date, err := http.ParseTime(res.Header.Get("Date"))
 	age := res.Header.Get("Age")
-	if err != nil || date.Unix() <= 0 || !currentPublicObservation(date, at) || age != "" && age != "0" {
+	coinbase := f.url == coinbasePegURL
+	if err != nil || date.Unix() <= 0 || !currentPublicObservation(date, at) || !coinbase && age != "" && age != "0" {
 		return none, venue.ErrUnavailable
 	}
 	book, err := f.parse(data, session, at, date)
@@ -117,13 +137,16 @@ func (f *publicFeed) fetch(ctx context.Context, session uint64, tr http.RoundTri
 		return none, err
 	}
 	if book.Version <= f.last {
+		if coinbase {
+			return none, errSameImage
+		}
 		return none, venue.ErrUnknown
 	}
 	f.last = book.Version
 	// The request's full transit time consumes the local freshness budget.
-	// Bitstamp gives us a finer bound when the snapshot predates the GET.
+	// Bitstamp and Coinbase give us a finer bound when the snapshot predates the GET.
 	book.At = start.UTC()
-	if f.url == bitstampDepthURL {
+	if f.bitstamp() || coinbase {
 		if image := time.UnixMicro(int64(book.Version)).UTC(); image.Before(book.At) {
 			book.At = image
 		}
@@ -149,8 +172,29 @@ func publicRetry(raw string, at time.Time) time.Time {
 
 func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (venue.Book, error) {
 	var none venue.Book
-	book := venue.Book{Pair: "BTC/USDT", Session: session, At: at}
-	if f.url == bitstampDepthURL {
+	book, depth := venue.Book{Pair: "BTC/USDT", Session: session, At: at}, 5
+	if f.peg() {
+		book.Pair = "USDT/USD"
+	}
+	switch {
+	case f.url == coinbasePegURL:
+		var raw struct {
+			Bids, Asks [][]json.RawMessage
+			Sequence   uint64
+			Auction    json.RawMessage
+			InAuction  bool `json:"auction_mode"`
+			Time       time.Time
+		}
+		if !decode(data, &raw, true) || raw.Sequence == 0 || raw.InAuction || raw.Time.UnixMicro() <= 0 {
+			return none, venue.ErrUnknown
+		}
+		if !currentPublicObservation(raw.Time, at) {
+			return none, venue.ErrUnavailable
+		}
+		// Only the best level is published for this pair at this endpoint.
+		depth, book.Version = 1, uint64(raw.Time.UnixMicro())
+		book.Bids, book.Asks = levels(coinbaseLevels(raw.Bids)), levels(coinbaseLevels(raw.Asks))
+	case f.bitstamp():
 		var raw struct {
 			Timestamp, Microtimestamp string
 			Bids, Asks                [][]string
@@ -168,7 +212,7 @@ func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (ven
 		}
 		book.Version = uint64(micros)
 		book.Bids, book.Asks = levels(raw.Bids[:5]), levels(raw.Asks[:5])
-	} else {
+	default:
 		var reply struct {
 			Error  []string
 			Result map[string]struct{ Bids, Asks [][]json.RawMessage }
@@ -178,13 +222,31 @@ func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (ven
 		}
 		// Kraken provides only level-change times, not a book sequence.
 		// Date orders HTTP observations at our <= 1 request/second cadence.
-		raw := reply.Result["XBTUSDT"]
+		name := "XBTUSDT"
+		if f.peg() {
+			name = "USDTZUSD"
+		}
+		raw := reply.Result[name]
 		book.Version = uint64(date.Unix())
 		book.Bids = levels(krakenLevels(raw.Bids, date))
 		book.Asks = levels(krakenLevels(raw.Asks, date))
 	}
-	if len(book.Bids) != 5 || len(book.Asks) != 5 || !spot.ValidBook(book) {
+	if len(book.Bids) != depth || len(book.Asks) != depth || !spot.ValidBook(book) {
 		return none, venue.ErrUnknown
 	}
 	return book, nil
+}
+
+// A row is the price, the size and the number of orders behind it.
+func coinbaseLevels(rows [][]json.RawMessage) [][]string {
+	out := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		var p, q string
+		var orders uint32
+		if len(row) != 3 || json.Unmarshal(row[0], &p) != nil || json.Unmarshal(row[1], &q) != nil || json.Unmarshal(row[2], &orders) != nil {
+			return nil
+		}
+		out = append(out, []string{p, q})
+	}
+	return out
 }

@@ -183,7 +183,13 @@ func TestRuntimeSeedAndRestart(t *testing.T) {
 	ctx := t.Context()
 	r := runtimeFixture(t)
 	d := &runtimeTrial{}
-	start := func(action string) error { r.Action = action; return r.start(ctx, d.dependencies(), nil) }
+	start := func(action string) error {
+		r.Action, r.Market = action, ""
+		if action == "worker" || action == "serve" {
+			r.Market = "multi"
+		}
+		return r.start(ctx, d.dependencies(), nil)
+	}
 	if start("seed") == nil {
 		t.Fatal("seed before migrate")
 	}
@@ -339,7 +345,7 @@ func TestRuntimeReconnection(t *testing.T) {
 	checkLocal(t, r.start(ctx, deps, nil))
 	r.Action = "seed"
 	checkLocal(t, r.start(ctx, deps, nil))
-	r.Action = "worker"
+	r.Action, r.Market = "worker", "multi"
 	pool := deps.pool
 	deps.pool = func(ctx context.Context, cfg *pgxpool.Config) (localDB, error) {
 		canceled, stop := context.WithCancel(ctx)

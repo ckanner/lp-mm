@@ -73,7 +73,8 @@ def prepare(manifest, secret, digest):
     else:
         require(site is None)
         files = decode(secret, CLIENT)
-        flags = ["worker"]
+        # The three public venues. The process has no default source.
+        flags = ["worker", "--market", "multi"]
     files["db"] = (f"postgresql://lpmm_app@{db}:59871/postgres?sslmode=verify-full&sslrootcert={RUN}/ca"
                    f"&sslcert={RUN}/client.crt&sslkey={RUN}/client.key").encode()
     return files, [str(APP / "lpmm"), "--runtime", str(RUN), "--database-file", str(RUN / "db"), "--action", *flags], env

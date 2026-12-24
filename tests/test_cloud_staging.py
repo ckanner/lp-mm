@@ -43,7 +43,7 @@ class StartupTests(unittest.TestCase):
             data, secret, digest = self.setup_role(role)
             files, args, env = launch.prepare(data, secret, digest)
             self.assertNotIn("users.json", files)
-            self.assertNotIn("--market", args)
+            self.assertEqual("--market" in args, role == "worker")
             if role == "database":
                 self.assertIn("ssl=on", args)
                 self.assertIn("unix_socket_directories=", args)
@@ -60,7 +60,7 @@ class StartupTests(unittest.TestCase):
                 self.assertIn(b"@10.20.20.10:59871/postgres?sslmode=verify-full", files["db"])
                 self.assertIn(b"&sslkey=/run/lpmm/client.key", files["db"])
                 if role == "worker":
-                    self.assertEqual(args[-1], "worker")
+                    self.assertEqual(args[-4:], ["--action", "worker", "--market", "multi"])
                     self.assertNotIn("crt", files)
                 else:
                     self.assertEqual(args[-3], data["site"]["web"])

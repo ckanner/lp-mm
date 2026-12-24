@@ -76,11 +76,52 @@ func (s *Store) CloseFeed(ctx context.Context, key market.Source, id int64) erro
 }
 
 type priceLevel struct{ Price, Quantity string }
+
+// The observed USDT/USD range commits with the levels it was read next to.
+type storedPeg struct {
+	Bid, Ask, Sources  string
+	At, Until, Version int64
+}
 type storedLevels struct {
-	OriginSince  int64  `json:",omitempty"`
-	SandboxUntil int64  `json:",omitempty"`
-	Origin       string `json:",omitempty"`
+	OriginSince  int64      `json:",omitempty"`
+	SandboxUntil int64      `json:",omitempty"`
+	Peg          *storedPeg `json:",omitempty"`
+	Origin       string
 	Bids, Asks   []priceLevel
+}
+
+// The broker feed is bound to its registered FIX session. It has no public
+// origin and keeps the lifetime of its approved policy.
+const brokerOrigin = "fix"
+
+func knownOrigin(name string) (public, ok bool) {
+	switch name {
+	case "":
+		return false, false
+	case "binance", "bitstamp", "kraken", "testnet":
+		return true, true
+	}
+	return false, name == brokerOrigin || name == market.SyntheticOrigin
+}
+
+func packPeg(p market.Peg) *storedPeg {
+	if p == (market.Peg{}) {
+		return nil
+	}
+	return &storedPeg{Bid: p.Bid.String(), Ask: p.Ask.String(), Sources: p.Sources, At: p.At.UnixMicro(), Until: p.Until.UnixMicro(), Version: p.Version}
+}
+
+func (s storedLevels) peg() (market.Peg, error) {
+	if s.Peg == nil {
+		return market.Peg{}, nil
+	}
+	bid, e1 := amount.ParsePositive(s.Peg.Bid, amount.MaxScale)
+	ask, e2 := amount.ParsePositive(s.Peg.Ask, amount.MaxScale)
+	p := market.Peg{Bid: bid, Ask: ask, Sources: s.Peg.Sources, At: time.UnixMicro(s.Peg.At).UTC(), Until: time.UnixMicro(s.Peg.Until).UTC(), Version: s.Peg.Version}
+	if e1 != nil || e2 != nil || !p.Valid() || s.Origin != market.SyntheticOrigin && p.Until.Sub(p.At) > market.PegTTL {
+		return market.Peg{}, market.ErrInvalid
+	}
+	return p, nil
 }
 
 func asLevels(rows []market.Level) []priceLevel {
@@ -121,7 +162,14 @@ func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) error {
 	if err = b.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime)); err != nil {
 		return err
 	}
-	data, _ := json.Marshal(storedLevels{OriginSince: b.OriginSince, Origin: b.Origin, SandboxUntil: b.SandboxUntil, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})
+	levels := storedLevels{OriginSince: b.OriginSince, Origin: b.Origin, SandboxUntil: b.SandboxUntil, Peg: packPeg(b.Peg), Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)}
+	if _, ok := knownOrigin(b.Origin); !ok {
+		return market.ErrInvalid
+	}
+	if _, err = levels.peg(); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(levels)
 	return f.q.WriteMarketBook(ctx, db.WriteMarketBookParams{Venue: b.Venue, Pair: b.Pair, Generation: b.Session, SequenceNo: b.Version, Levels: data})
 }
 
@@ -163,19 +211,18 @@ func decodeMarketBook(k market.Source, r db.ReadMarketBookRow) (market.Snapshot,
 	}
 	bids, e1 := decodeLevels(levels.Bids)
 	asks, e2 := decodeLevels(levels.Asks)
-	if e1 != nil || e2 != nil {
+	peg, e3 := levels.peg()
+	public, known := knownOrigin(levels.Origin)
+	if e1 != nil || e2 != nil || e3 != nil || !known {
 		return market.Snapshot{}, market.ErrInvalid
 	}
-	if levels.OriginSince < 0 || levels.OriginSince > r.SequenceNo || levels.OriginSince > 0 && (levels.Origin == "" || levels.Origin == "testnet") {
+	if levels.OriginSince < 0 || levels.OriginSince > r.SequenceNo || levels.OriginSince > 0 && (!public || levels.Origin == "testnet") {
 		return market.Snapshot{}, market.ErrInvalid
 	}
-	if levels.Origin != "" {
-		if levels.Origin != "binance" && levels.Origin != "bitstamp" && levels.Origin != "kraken" && levels.Origin != "testnet" {
-			return market.Snapshot{}, market.ErrInvalid
-		}
+	if public {
 		p.TTL = min(p.TTL, 5*time.Second)
 	}
-	book := market.Snapshot{OriginSince: levels.OriginSince, Origin: levels.Origin, SandboxUntil: levels.SandboxUntil, Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
+	book := market.Snapshot{OriginSince: levels.OriginSince, Origin: levels.Origin, SandboxUntil: levels.SandboxUntil, Peg: peg, Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
 	book.ValidUntil = p.Deadline(book.At)
 	return book, book.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime))
 }

@@ -44,7 +44,8 @@ func (w *localWheel) market(ctx context.Context) error {
 	if depth.At.After(at) {
 		at = depth.At
 	}
-	b := market.Snapshot{Source: feed(), Session: w.book.Session, Version: w.book.Version + 1, At: at}
+	b := localBook(w.book.Session, w.book.Version+1, at)
+	b.Bids, b.Asks = nil, nil
 	for _, l := range depth.Bids {
 		b.Bids = append(b.Bids, market.Level(l))
 	}

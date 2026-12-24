@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
@@ -41,8 +42,23 @@ func TestReconciliationRebuild(t *testing.T) {
 	if !reconTradeSample(t).exact() {
 		t.Fatal("failed cash reconstruction")
 	}
+	observed := reconTradeSample(t)
+	observed.Snapshot.AnchorPrice, observed.Snapshot.AnchorHigh = "0.996", "1.004"
+	if !observed.exact() {
+		t.Fatal("refused a trade within the band")
+	}
+	// What the quote stores about the range is what the rebuild reads back.
+	m := orderFixture(t)
+	g := orderGate{stable: m.scope.Observations["USDT"]}
+	g.stable.High, g.stable.Origin, g.stable.Version = decimalValue(t, "1.004"), "bitstamp,kraken", 9
+	var saved quoteEvidence
+	if json.Unmarshal(g.evidence([]pricing.Level{m.level}, ""), &saved) != nil || saved.AnchorPrice != "1" || saved.AnchorHigh != "1.004" || saved.AnchorOrigin != "bitstamp,kraken" || saved.AnchorVersion != 9 {
+		t.Fatal("lost the observed range", saved)
+	}
 	for _, edit := range []func(*reconTrade){
 		func(x *reconTrade) { x.Receipt.OrderID = "O2" },
+		func(x *reconTrade) { x.Snapshot.AnchorPrice = "0.994" },
+		func(x *reconTrade) { x.Snapshot.AnchorHigh = "1.006" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "0.2" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "2" },
 		func(x *reconTrade) { x.Receipt.Amount = "51" },

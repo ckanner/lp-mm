@@ -21,6 +21,12 @@ var (
 	symbol         = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$")
 )
 
+// SyntheticOrigin names every simulated book: loopback replays and the fixed
+// book of a test installation. It is empty in every release, so such a book has
+// no origin and storage refuses it. scripts/local_demo.py sets it at link time,
+// and deploy/release.py refuses a binary which carries it.
+var SyntheticOrigin string
+
 type Source struct{ Venue, Pair string }
 
 func (s Source) Valid() bool {
@@ -89,9 +95,26 @@ func (p Policy) Deadline(at time.Time) time.Time {
 }
 
 type Level struct{ Price, Quantity amount.Decimal }
+
+// PegTTL bounds an observed USDT/USD range from its oldest contributing image.
+const PegTTL = 5 * time.Second
+
+// Peg is the USDT/USD range observed next to a book: the lowest bid and the
+// highest ask over the usable public sources. The zero value means that no
+// source was usable or that they disagreed. Nothing replaces it with one.
+type Peg struct {
+	Bid, Ask  amount.Decimal
+	At, Until time.Time
+	Version   int64
+	Sources   string
+}
+
+func (p Peg) Valid() bool {
+	return p.Bid.Sign() > 0 && p.Ask.Cmp(p.Bid) >= 0 && p.At.UnixMicro() > 0 && p.Until.After(p.At) && p.Version > 0 && p.Sources != ""
+}
+
 type Snapshot struct {
-	// Origin travels with the actual levels. The empty value identifies
-	// pre-existing internal feeds without a live connection.
+	// Origin travels with the actual levels. A reader refuses an empty one.
 	// OriginSince is the first version in this uninterrupted route (zero for single-source).
 	OriginSince  int64
 	Origin       string
@@ -100,6 +123,7 @@ type Snapshot struct {
 	PolicyRevision, Session, Version int64
 	At, ValidUntil                   time.Time
 	Bids, Asks                       []Level
+	Peg                              Peg
 }
 
 func levels(rows []Level, direction, limit int) bool {

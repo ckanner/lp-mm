@@ -399,7 +399,7 @@ func connectedSender(t *testing.T, store *postgres.Store) {
 func connectedFeed(t *testing.T, store *postgres.Store, inputs desk.Inputs) {
 	t.Helper()
 	src := market.Source{Venue: "alpha", Pair: "BTC/USDT"}
-	book := market.Snapshot{Source: src, Session: inputs.Live[src], Version: 1,
+	book := market.Snapshot{Origin: market.SyntheticOrigin, Source: src, Session: inputs.Live[src], Version: 1,
 		Bids: []market.Level{{Price: units(t, "69990"), Quantity: units(t, "1000000")}},
 		Asks: []market.Level{
 			{Price: units(t, "70000"), Quantity: units(t, "0.05")},

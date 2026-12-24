@@ -117,7 +117,7 @@ func TestBoardDepthSides(t *testing.T) {
 	store := postgres.New(d.a)
 	bid := market.Level{Price: units(t, "69990"), Quantity: units(t, "1")}
 	ask := market.Level{Price: units(t, "70000"), Quantity: units(t, "1")}
-	book := market.Snapshot{Source: key, Session: d.scope.Live[key], Version: 2, At: orderClock(t, d.database), Asks: []market.Level{ask}, Bids: []market.Level{bid, {Price: units(t, "69980"), Quantity: bid.Quantity}}}
+	book := market.Snapshot{Origin: market.SyntheticOrigin, Source: key, Session: d.scope.Live[key], Version: 2, At: orderClock(t, d.database), Asks: []market.Level{ask}, Bids: []market.Level{bid, {Price: units(t, "69980"), Quantity: bid.Quantity}}}
 	requireOK(t, store.PublishBook(ctx, book))
 	d.boundedRouteBooks(t, false, true)
 	d.depthState(t, true)

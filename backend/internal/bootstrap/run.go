@@ -32,6 +32,9 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	if cfg.LocalDemo {
+		if !syntheticMode() {
+			return errIsolation
+		}
 		enabled.announce()
 		return localBootstrap(ctx, cfg, enabled)
 	}

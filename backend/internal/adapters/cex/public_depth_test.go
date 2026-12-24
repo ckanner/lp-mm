@@ -42,12 +42,15 @@ func TestPublicDepthOrigins(t *testing.T) {
 	}{
 		{"bitstamp", "https://www.bitstamp.net/api/v2/order_book/btcusdt/"},
 		{"kraken", "https://api.kraken.com/0/public/Depth?pair=XBTUSDT&count=5"},
+		{"bitstamp-usdt", "https://www.bitstamp.net/api/v2/order_book/usdtusd/"},
+		{"kraken-usdt", "https://api.kraken.com/0/public/Depth?pair=USDTUSD&count=5"},
+		{"coinbase-usdt", "https://api.exchange.coinbase.com/products/USDT-USD/book?level=1"},
 	} {
 		if publicFeeds[tc.mode].url != tc.url || PublicDepth(ctx, tc.mode, 1, consume) != context.Canceled {
 			t.Fatal(tc.mode)
 		}
 	}
-	if len(publicFeeds) != 2 || PublicDepth(ctx, "binance", 1, consume) != venue.ErrInvalid ||
+	if len(publicFeeds) != 5 || PublicDepth(ctx, "binance", 1, consume) != venue.ErrInvalid ||
 		PublicDepth(ctx, "https://api.kraken.com", 1, consume) != venue.ErrInvalid ||
 		PublicDepth(ctx, "kraken", 0, consume) != venue.ErrInvalid ||
 		PublicDepth(ctx, "kraken", math.MaxUint64, consume) != venue.ErrInvalid ||
@@ -313,4 +316,94 @@ func TestPublicDepthTransit(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func coinbaseImage(at time.Time) string {
+	return fmt.Sprintf(`{"bids":[["0.99886","137062.99",2]],"asks":[["0.99887","1521.28",3]],"sequence":13120937581,"auction_mode":false,"auction":null,"time":"%s"}`,
+		at.Format(time.RFC3339Nano))
+}
+
+func TestPublicPeg(t *testing.T) {
+	peg := strings.NewReplacer("45352.53000", "0.99888", "45352", "0.99887", "45351", "0.99886", "45350", "0.99885", "45349", "0.99884", "45348", "0.99883",
+		"45376.42", "0.99889", "45377", "0.99890", "45378", "0.99891", "45379", "0.99892", "45380", "0.99893", "45381", "0.99894", "XBTUSDT", "USDTZUSD")
+	for _, tc := range []struct {
+		mode, url, bid, ask string
+		depth               int
+		image               func(time.Time) string
+	}{
+		{"bitstamp-usdt", bitstampPegURL, "0.99888", "0.99889", 5, func(at time.Time) string { return peg.Replace(bitstampImage(at)) }},
+		{"kraken-usdt", krakenPegURL, "0.99888", "0.99889", 5, func(at time.Time) string { return peg.Replace(krakenImage(at)) }},
+		{"coinbase-usdt", coinbasePegURL, "0.99886", "0.99887", 1, coinbaseImage},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			feed := publicFeed{url: publicFeeds[tc.mode].url}
+			at := time.Now().UTC()
+			book, err := feed.fetch(t.Context(), 4, recorded(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.String() != tc.url {
+					t.Fatal(r.URL)
+				}
+				w.Header().Set("Date", at.Format(http.TimeFormat))
+				_, _ = w.Write([]byte(tc.image(at)))
+			}))
+			if err != nil || book.Pair != "USDT/USD" || book.Session != 4 || len(book.Bids) != tc.depth || len(book.Asks) != tc.depth ||
+				book.Bids[0].Price.String() != tc.bid || book.Asks[0].Price.String() != tc.ask || !book.At.Equal(at) {
+				t.Fatal(tc.mode, book, err)
+			}
+			// The BTC image never answers for the dollar pair.
+			if tc.mode == "kraken-usdt" {
+				if _, err := feed.parse([]byte(krakenImage(at)), 4, at, at); err != venue.ErrUnknown {
+					t.Fatal("wrong pair", err)
+				}
+			}
+		})
+	}
+}
+
+// The CDN may repeat an image. It is neither an outage nor a fresh price.
+func TestCoinbaseCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		feed := publicFeed{url: coinbasePegURL}
+		image := time.Now().UTC()
+		calls := 0
+		var seen []time.Time
+		err := feed.poll(t.Context(), 1, func(b venue.Book) error {
+			seen = append(seen, b.At)
+			if len(seen) == 2 {
+				return errFirstBook
+			}
+			return nil
+		}, recorded(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			if calls == 3 {
+				image = time.Now().UTC().Add(-500 * time.Millisecond)
+			}
+			w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+			w.Header().Set("Age", "1")
+			_, _ = w.Write([]byte(coinbaseImage(image)))
+		}))
+		if err != errFirstBook || calls != 3 || len(seen) != 2 || !seen[1].Equal(image) {
+			t.Fatal("repeated image was refreshed", err, calls, seen)
+		}
+	})
+}
+
+func TestCoinbaseWire(t *testing.T) {
+	at := time.Unix(1797331480, 495585000).UTC()
+	feed := publicFeed{url: coinbasePegURL}
+	good := coinbaseImage(at)
+	for _, tc := range []struct {
+		old, new string
+		want     error
+	}{
+		{"13120937581", "0", venue.ErrUnknown}, {`"auction_mode":false`, `"auction_mode":true`, venue.ErrUnknown},
+		{`"time":"2026`, `"time":"1926`, venue.ErrUnknown}, {`"time":"2026`, `"time":"2025`, venue.ErrUnavailable}, {`"time":"2026`, `"time":"2027`, venue.ErrUnavailable},
+		{`"0.99886"`, `"0.99887"`, venue.ErrUnknown}, {`"0.99886"`, `0.99886`, venue.ErrUnknown}, {`"137062.99"`, `137062.99`, venue.ErrUnknown},
+		{`"137062.99",2`, `"137062.99","2"`, venue.ErrUnknown}, {`"137062.99",2`, `"137062.99"`, venue.ErrUnknown}, {`"137062.99"`, `"0"`, venue.ErrUnknown},
+		{`[["0.99887","1521.28",3]]`, `[]`, venue.ErrUnknown}, {`3]]`, `3],["0.99888","1",1]]`, venue.ErrUnknown}, {`"sequence"`, `"other":1,"sequence"`, venue.ErrUnknown},
+	} {
+		data := strings.Replace(good, tc.old, tc.new, 1)
+		if _, err := feed.parse([]byte(data), 1, at, at); data == good || err != tc.want {
+			t.Fatal(tc.old, tc.new, err)
+		}
+	}
 }

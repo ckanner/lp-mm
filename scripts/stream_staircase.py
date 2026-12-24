@@ -259,7 +259,7 @@ def exercise(site, session, names, steps, readers):
         burst(pool, root, "overload", [dealer]*readers, "trader/depth", ports=ports)
         time.sleep(1.1)
         book, = burst(pool, root, "recovered", [dealer], "trader/depth", ports=ports)
-        require(book.get("source") == "local" and book["observedAt"] <= book["serverTime"] < book["expiresAt"]
+        require(book.get("source") == local.FIXTURE_ORIGIN and book["observedAt"] <= book["serverTime"] < book["expiresAt"]
                 and 0 < Decimal(book["bids"][0]["price"]) < Decimal(book["asks"][0]["price"]), "行情未恢复")
     count = sum(steps)
     for key in ("quoteId", "fillId", "orderId"):
@@ -276,7 +276,7 @@ def installation(names, ports=PORTS, binary=None):
     with tempfile.TemporaryDirectory(prefix="lpmm-stairs-", dir="/tmp") as work:
         root = svc.home(Path(work).resolve() / "isolated", True)
         if binary is None:
-            svc.backend(root)
+            svc.backend(root, fixture=True)
         else:
             shutil.copy(binary, root / "lpmm")
         with svc.database(root, create=True):

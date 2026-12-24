@@ -185,7 +185,7 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="lpmm-receipt-", dir="/tmp") as tmp:
         root = svc.home(Path(tmp).resolve() / "host", True)
-        svc.backend(root)
+        svc.backend(root, fixture=True)
         svc.build_web("ops")
         with svc.database(root, create=True):
             svc.tls(root)

@@ -119,3 +119,21 @@ func TestExpiryIncludesSchedule(t *testing.T) {
 		t.Fatal("expired market valid during closure")
 	}
 }
+
+func TestPegValidity(t *testing.T) {
+	at := time.Unix(10, 0)
+	good := market.Peg{Bid: num(t, "0.9988"), Ask: num(t, "0.9988"), At: at, Until: at.Add(market.PegTTL), Version: 1, Sources: "kraken"}
+	if !good.Valid() || market.PegTTL != 5*time.Second {
+		t.Fatal(good)
+	}
+	for i, change := range []func(*market.Peg){
+		func(p *market.Peg) { *p = market.Peg{} }, func(p *market.Peg) { p.Bid = amount.Decimal{} }, func(p *market.Peg) { p.Ask = num(t, "0.99879") },
+		func(p *market.Peg) { p.At = time.Unix(0, 0) }, func(p *market.Peg) { p.Until = p.At }, func(p *market.Peg) { p.Version = 0 }, func(p *market.Peg) { p.Sources = "" },
+	} {
+		p := good
+		change(&p)
+		if p.Valid() {
+			t.Fatal(i, p)
+		}
+	}
+}

@@ -13,7 +13,7 @@ func validRouteBook(s board.Source) routeBook {
 	b, _, def := marketExample()
 	return routeBook{Route: checkup.Route{Venue: s.Venue, Pair: s.Instrument, Account: s.Account, Inventory: s.Inventory}, WithinDepth: true, Stock: map[string]string{"BTC": "1", "USDT": "100000"}, Source: s, UntilUS: nextHour, Revision: 1, Generation: b.Session, SequenceNo: b.Version,
 		OpenedUS: orderUS - 100, CapturedUS: orderUS - 1, Definition: def,
-		Levels: asJSON(storedLevels{Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})}
+		Levels: asJSON(storedLevels{Origin: b.Origin, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})}
 }
 
 func TestBoardBookValidity(t *testing.T) {
@@ -40,7 +40,7 @@ func TestBoardBookValidity(t *testing.T) {
 		"disabled":      func(v *routeBook) { v.Source.Enabled = "false" },
 		"feed":          func(v *routeBook) { v.Definition = asJSON("invalid") },
 		"extra": func(v *routeBook) {
-			v.Levels = json.RawMessage(`{"Bids":[{"Price":"1","Quantity":"1"}],"Asks":[{"Price":"2","Quantity":"1"}],"extra":{}}`)
+			v.Levels = json.RawMessage(`{"Origin":"kraken","Bids":[{"Price":"1","Quantity":"1"}],"Asks":[{"Price":"2","Quantity":"1"}],"extra":{}}`)
 		},
 	} {
 		bad := good
@@ -78,7 +78,7 @@ func TestBoardBookValidity(t *testing.T) {
 
 	// QUOTE preserves received quantity. RECEIVED may lose the last unit.
 	tiny := good
-	tiny.Levels = json.RawMessage(`{"Bids":[{"Price":"69990","Quantity":"1"}],"Asks":[{"Price":"70000","Quantity":"1"},{"Price":"70001","Quantity":"0.000000000000000001"}]}`)
+	tiny.Levels = json.RawMessage(`{"Origin":"kraken","Bids":[{"Price":"69990","Quantity":"1"}],"Asks":[{"Price":"70000","Quantity":"1"},{"Price":"70001","Quantity":"0.000000000000000001"}]}`)
 	if live, bad := tiny.inspect(orderUS); !live || bad {
 		t.Fatal("quote-currency fee rejected a valid size")
 	}
