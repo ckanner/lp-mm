@@ -82,6 +82,7 @@ class BandTest(unittest.TestCase):
                 self.assertNotIn(value, sql)
             for value in ("w.at_us>=d.claimed_us AND w.at_us<d.deadline_us", "w.digest=encode(sha256",
                           "z.delta=l.quantity", "d.consumed=", "x.net=(SELECT sum(delta) FROM position_events)",
+                          "10516.51,10517.57,", "3496,3496.35,", "=('client','USD',c.held)", "b.notional=c.held",
                           "z.customer_trade_id", "Asia/Hong_Kong", "7005.996", "EXCEPT ALL", "h.held=0", "h.sequence_no>", "f.executed_at"):
                 self.assertIn(value, sql)
 

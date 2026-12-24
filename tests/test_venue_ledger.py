@@ -60,7 +60,7 @@ class VenueLedger(unittest.TestCase):
             self.assertIn(":'quote'", sql)
             self.assertIn("h.held=n.pending*p.limit_price", sql)
             self.assertIn("h.held+h.spent=3500", sql)
-            self.assertIn("h.amount=3503.5", sql)
+            self.assertIn("h.amount=3503.86", sql)
             self.assertIn("ledger_accounts", sql)
             self.assertEqual("r.channel='MANUAL'" in sql, step >= 3)
             self.assertIn(f"count(*)={int(step >= 1)} FROM venue_orders", sql)

@@ -174,7 +174,9 @@ class HedgeWitness(unittest.TestCase):
         self.assertIn(proof.sha256(b"Qrefused").hexdigest(), sql)
         self.assertIn(proof.wire_values(stats("lost")), sql)
         for term in ("w.at_us<a.deadline_us", "w.digest=encode", "o.client_order_id,",
-                     "t.reference,'UTF8'", "=s.refusal", ">=a.written_us"):
+                     "t.reference,'UTF8'", "=s.refusal", ">=a.written_us",
+                     # USD held at the stored ask, never the USDT amount.
+                     "3503.5,3503.86,", "3496,3496.35,", "1398.4,1398.54,", "h.amount=c.held", "b.notional=c.held"):
             self.assertIn(term, sql)
         for wrong in [None, "", False, "id with spaces", "a"*65]:
             with self.assertRaises(proof.app.LocalError):
