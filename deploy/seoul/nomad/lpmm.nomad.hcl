@@ -132,7 +132,8 @@ job "octoport-test" {
         attempts = 3
         interval = "10m"
         delay    = "15s"
-        mode     = "fail"
+        # The worker ends when it cannot read its account. It has to come back by itself once the source does.
+        mode = group.key == "worker" ? "delay" : "fail"
       }
       reschedule {
         attempts  = 0

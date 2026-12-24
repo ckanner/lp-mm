@@ -222,7 +222,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_nomad_and_docker_end(self):
         self.assertEqual(table(README), LIMITS)
-        self.assertEqual(len(list(commands(README))), 27)
+        self.assertEqual(len(list(commands(README))), 28)
         self.assertEqual(endless(README), [])
         good = "timeout -k 5 15 docker ps"
         self.assertEqual(endless(good), [])

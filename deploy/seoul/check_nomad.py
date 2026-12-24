@@ -161,6 +161,10 @@ class TestSeoul(unittest.TestCase):
         addresses = {}
         for name, group in groups.items():
             self.assertEqual(group["Count"], 1)
+            # The worker keeps trying in the same allocation, so there is never a second one. The others stop and wait for a person.
+            self.assertEqual({k: v for k, v in group["RestartPolicy"].items() if k in ("Attempts", "Interval", "Delay", "Mode")},
+                             {"Attempts": 3, "Interval": 600 * 10**9, "Delay": 15 * 10**9, "Mode": "delay" if name == "worker" else "fail"})
+            self.assertEqual((group["ReschedulePolicy"]["Attempts"], group["ReschedulePolicy"]["Unlimited"]), (0, False))
             self.assertEqual(group["Update"]["Canary"], 0)
             self.assertEqual(group["Volumes"]["runtime"]["Source"], name)
             self.assertTrue(group["Volumes"]["runtime"]["ReadOnly"])
