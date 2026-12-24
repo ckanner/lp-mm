@@ -48,7 +48,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 ## 节点配置
 
-1. [cloud-init](host/bootstrap.tf) 仅预置配置、任务和单元文本。EIP 绑定后核对 SSM 在线与出站访问。安装 Docker、Nomad 2.1.1 与 Amazon Linux 的 postgresql19-server 19.0，使用 [octo-pg.service](octo-pg.service)。Nomad Linux amd64 官方 ZIP 的 SHA256 为 `073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39`。不要使用开发模式。更新已有主机时显式比较文件摘要，cloud-init 不会在每次重启重新分发。
+1. [cloud-init](host/bootstrap.tf) 仅预置配置、任务和单元文本。EIP 绑定后核对 SSM 在线与出站访问。安装 Docker、Nomad 2.1.1 与 Amazon Linux 的 postgresql19-server 19.0，使用 [octo-pg.service](octo-pg.service)，安装后以 `systemctl show -p KillMode --value octo-pg.service` 核对为 `mixed`，缺了它停库可能丢数据。Nomad Linux amd64 官方 ZIP 的 SHA256 为 `073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39`。不要使用开发模式。更新已有主机时显式比较文件摘要，cloud-init 不会在每次重启重新分发。
 2. 根据 EBS 卷 ID 核对 NVMe 映射。数据盘专用挂载点为 `/srv/lpmm`，数据在其下的 `data`。只允许首次确认空卷后初始化，已有卷必须恢复原状态。主库单元配置 `RequiresMountsFor=/srv/lpmm` 和 `ConditionPathIsMountPoint=/srv/lpmm`。遵循[主库初始化和迁移](../README.md#主库和制品)，先验版本、迁移和模拟数据，禁止自动格式化或重复 seed。
 3. 准备下列 Docker internal bridge，手工核对与主机网络不重叠，固定网关为每段 .1，保留 .128/25 作动态分配。各网桥均不发布宿主机端口。主库只监听各网关上的 59871，证书 SAN 覆盖这些 IP。主机防火墙和 HBA 只允许各自 API 或 worker 的单一源地址使用 `lpmm_app` 客户端证书连接。拒绝站点到 PG、跨网桥、宿主机管理端口及 IMDS 的容器访问。先建立网桥再启动主库。
 
@@ -62,16 +62,17 @@ python3 -B deploy/seoul/check_nomad.py
 172.28.23.0/24 归监控使用。钱包网络只在开启钱包时需要，步骤见[钱包私有预览](#钱包私有预览)。
 
 4. 准备 [agent.hcl](nomad/agent.hcl) 中的只读目录。机构端用五个，`wallet-site` 和 `wallet-api` 也须先建好，目录不存在时 Nomad 不能启动。各目录按[镜像说明](../docker/README.md)拆分角色，属主 65532:65532，目录 0700、私有文件 0600。API 证书 SAN 与 API IP 匹配，站点证书匹配 `octo-test.example.test` 和 `ops.localhost`。每个后端的 db 使用本桥网关 IP、verify-full 和独立客户端证书。只导入模拟配置。
-5. 在隔离端签发 Nomad 专用 CA、server.global.nomad 服务证书和 CLI 客户端证书。服务证书包含 127.0.0.1，私钥不得提交或写入 Terraform。按 agent 配置安装 TLS 文件。经 SSM 在本机执行 `nomad config validate /etc/nomad.d/agent.hcl`，核对 PG 和 Docker，加载并启动 octoport-nomad.service。配置 CLI 双向 TLS 后首次执行 ACL bootstrap，独立保管管理令牌，发布使用受限令牌。禁止公网开放 4646～4648。
+5. 在隔离端签发 Nomad 专用 CA、server.global.nomad 服务证书和 CLI 客户端证书。服务证书包含 127.0.0.1，私钥不得提交或写入 Terraform。按 agent 配置安装 TLS 文件。经 SSM 在本机执行 `timeout -k 5 30 nomad config validate /etc/nomad.d/agent.hcl`，核对 PG 和 Docker，加载并启动 octoport-nomad.service。配置 CLI 双向 TLS 后首次执行 ACL bootstrap，独立保管管理令牌，发布使用受限令牌。禁止公网开放 4646～4648。
 6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `timeout -k 5 30 nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `timeout -k 5 30 nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本另按[升级与回滚](#升级与回滚)执行。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
 7. 管理员也可通过 SSM 的 AWS-StartPortForwardingSessionToRemoteHost 文档，转发到节点 127.0.0.1 的 15174，使用本机 15174。按对应 HTTPS origin 测试。核验两站 API 健康、任务就绪、错误 Host 拒绝、交叉访问失败、停机重启、备份还原与告警。合成行情与交易所连接分开验收。接公开行情前需要单独设计 worker 受控出站，不能直接把各网桥都改为可联网。
 
 ## 首次发布清单
 
-用于首尔环境从现有机构端版本升级到含钱包的版本。命令段 U1～U8、R1～R3 见[升级与回滚](#升级与回滚)，W1～W5 见[钱包私有预览](#钱包私有预览)。域名均为示例，构建前按[测试域名和构建](#测试域名和构建)替换。逐条执行并记录时间与结果，任何一条不符即停止。
+用于首尔环境从现有机构端版本升级到含钱包的版本。命令段 U1～U8、R1～R4 见[升级与回滚](#升级与回滚)，W1～W5 见[钱包私有预览](#钱包私有预览)。域名均为示例，构建前按[测试域名和构建](#测试域名和构建)替换。逐条执行并记录时间与结果，任何一条不符即停止。
 
 **窗口之前，不影响现有服务**
 
+- [ ] 0. **最先做，完成前不得停库、重启主库或重启主机。** 现有节点的旧单元缺 `KillMode=mixed`，每次停库或重启都可能丢掉已确认的写入，原因见 [U4](#升级顺序)。把新的 [octo-pg.service](octo-pg.service) 装到 `/etc/systemd/system/`，核对摘要，执行 `systemctl daemon-reload`，再执行 `systemctl show -p KillMode --value octo-pg.service`，须为 `mixed`。这一步不需要重启主库。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 43，以该提交的迁移文件数为准）。
 - [ ] 2. 用当前运行版本的提交运行 `check_rollback.py` 与 `check_steps.py`，均退出 0。
 - [ ] 3. 传到节点暂存目录并核对摘要：新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql`、新程序，以及第 6 条的核对脚本。脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。`images.vars` 填四个带摘要的镜像，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
@@ -129,7 +130,18 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 
 - 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo -u lpmm env B=/srv/lpmm/backup-<时间> bash U5.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
 - 每段先核对变量、目录和数据库状态，再改动数据。变量为空、目录缺失或目标已存在时立即失败，不改动任何数据，并打印「停止：」加原因与下一步。按提示处理，不要跳过核对行。U2 例外：它把每一项都停一遍，再逐项列出没有停下的。
-- 本文的 `nomad job` 与 `nomad node` 命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。除发布用的 run 以外一律由 `timeout` 限定时间，退出 124 或 137 表示没有应答，不能当作成功或已停。
+- 本文的 `nomad job` 与 `nomad node` 命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。除发布用的 run 以外一律由 `timeout` 限定时间，退出 124 或 137 表示没有应答，不能当作成功或已停。各命令的上限如下，由单测核对：
+
+  | 命令 | 上限（秒） |
+  | --- | --- |
+  | `nomad` | 30 |
+  | `docker` | 15 |
+  | `docker network create` | 60 |
+  | `psql` | 600 |
+  | `statement_timeout` | 300 |
+  | `pg_dumpall` | 60 |
+  | `pg_dump` | 1800 |
+
 - 以 lpmm 执行的段落使用 PostgreSQL 19.0 工具。改动 README 的命令后运行 `python3 -B deploy/seoul/check_steps.py --previous <当前运行版本的提交>`，它从本文取出各段，在一次性 PG19 容器中按原文执行，并核对各种拒绝情形。需要本机 Docker。
 
 ### 中断后的残留
@@ -171,6 +183,9 @@ DATA=/srv/lpmm/data
 test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂到 /srv/lpmm"
 used=$(du -sk "$DATA" | cut -f1)
 free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
+for tool in pg_controldata pg_ctl pg_dump pg_dumpall pg_restore pg_waldump initdb psql; do
+  command -v "$tool" >/dev/null || fail "缺少 $tool，不要停写入。安装 PostgreSQL 19.0 的服务端与附带工具，再重跑 U1"
+done
 echo "数据目录 $used KiB，至少需要 $((used * 4)) KiB，剩余 $free KiB"
 if [ "$free" -lt "$((used * 4))" ]; then
   fail "空间不足，不要停写入。先扩容或移走旧备份，再重跑 U1"
@@ -289,6 +304,32 @@ echo "B=$B"
 ```sh
 set -eu
 fail() { echo "停止：$1" >&2; exit 1; }
+# 停库是否干净。控制文件写着 shut down 还不够：最新检查点之后若还有日志，启动时不会重放。
+ending() {
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || return 1
+  if [ "$(echo "$control" | sed -n 's/^Database cluster state: *//p')" != "shut down" ]; then echo recover; return; fi
+  at=$(echo "$control" | sed -n 's/^Latest checkpoint location: *//p')
+  first=$(echo "$control" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+  # 起止段都要写明：只给目录时它会任取一段判断段大小，遇到预分配的空段就报错。
+  last=$(ls /srv/lpmm/data/pg_wal | grep -E "^${first%????????????????}[0-9A-F]{16}$" | tail -n 1) || return 1
+  # 读到日志末尾时 pg_waldump 总会报错退出，只看它读出的记录。
+  records=$(pg_waldump -p /srv/lpmm/data/pg_wal -s "$at" "$first" "$last" 2>/dev/null || true)
+  case "$records" in *$'\n'*) echo lost ;; *CHECKPOINT_SHUTDOWN*) echo clean ;; *) return 1 ;; esac
+}
+clean() {
+  if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
+  case "$(ending || echo unreadable)" in
+  clean) ;;
+  recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  esac
+}
+# 旧单元没有 KillMode=mixed，停库时可能丢掉已确认的写入。
+mode=$(systemctl show -p KillMode --value octo-pg.service)
+if [ "$mode" != mixed ]; then
+  fail "octo-pg.service 的 KillMode 为 $mode，不是 mixed。不要停库，不要重启主机，按首次发布清单第 0 条换上新单元后重跑 U4"
+fi
 systemctl stop octo-pg.service || echo "停止 octo-pg 时报错，按实际状态判定"
 state=$(systemctl is-active octo-pg.service || true)
 case "$state" in inactive | failed | unknown) ;; *) fail "主库仍为 $state。查 journalctl -u octo-pg，停下后重跑 U4" ;; esac
@@ -301,26 +342,32 @@ done
 if [ -n "$left" ]; then
   fail "仍有 postgres 进程，多为中断的 U6、U7 或 R3 留下。用 ps -C postgres -o pid,stat,args 找到数据目录，以 lpmm 执行 pg_ctl -w -D <数据目录> -m fast stop 后重跑 U4。状态为 T 时先对主进程执行 kill -CONT"
 fi
-# 正常停库会删掉 postmaster.pid。
-if [ -e /srv/lpmm/data/postmaster.pid ]; then
-  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || fail "主库没有正常停止，也读不到控制文件。不要启动，交负责人"
-  case "$control" in
-  *'cluster state: '*' shut down'$'\n'*) fail "主库是被强制结束的，控制文件却写着 shut down。这时启动不会重放日志，会丢掉已确认的写入。不要执行 U8，不要重启主机，保留 /srv/lpmm/data 原样并建立加密快照，交负责人。负责人决定放弃导出后，回滚可接着执行 R2，它只改名，不启动原数据" ;;
-  *) fail "主库没有正常停止。先执行 U8 让它恢复，再重跑 U4。启动不了时交负责人，回滚中改用换快照卷" ;;
-  esac
-fi
+clean
 echo "主库已停"
 ```
 
-主库停不下时的实测，用一次性容器中的 systemd 257 与 PG 19.0，单元为仓库的 [octo-pg.service](octo-pg.service)：
+**停库为什么会丢数据。** systemd 缺省的 `KillMode=control-group` 把 `SIGINT` 同时发给主库的每个进程。主进程收到后先断开会话，再让 checkpointer 写关闭检查点。checkpointer 直接收到 `SIGINT` 时会立刻写关闭检查点，这时其他会话还能提交。控制文件于是写着 `shut down`，下次启动不重放之后的日志，客户端已经收到成功的提交就此丢失。这**不需要主库挂起或超时，普通停库就会发生**。单元加上 `KillMode=mixed` 后只有主进程收到 `SIGINT`。
 
-| 情形 | U4 的表现 | 之后的 R2 |
+| 停库方式，持续写入时 | 缺 `KillMode=mixed` | 有 `KillMode=mixed` |
 | --- | --- | --- |
-| 主库进程被挂起（`SIGSTOP`），只挂主进程或挂全部进程 | systemd 停单元时会让它继续运行，1 秒内正常停库，U4 通过 | 正常执行 |
-| 主进程始终不响应 | 等满 `TimeoutStopSec` 的 120 秒后被强制结束。留有 `postmaster.pid`，控制文件**仍写着 `shut down`**，U4 拒绝 | 可以执行，原数据原样隔离 |
-| 被挂起、但不归 systemd 管的实例 | U4 约 10 秒后提示仍有进程。`pg_ctl stop` 等 60 秒后失败，`kill -CONT` 之后正常停库 | 停库后正常执行 |
+| 普通停库，PR #133 评审实测 | 126 次中 6 次丢失 | 120 次 0 丢失 |
+| 主进程始终不响应，到时限后被强制结束 | 会丢失。一次实测已确认 9911 条，启动后剩 173 条 | 控制文件不是 `shut down`，U4 要求先用 U8 恢复，重放日志后不丢失 |
 
-第二种情形**不能直接启动**：其余进程在这 120 秒内还能提交，而启动时不重放日志。实测已确认 9911 条，启动后只剩 173 条。U2 已停掉业务进程时不会有这类写入，但 U2 没有通过就无法排除。U4 与 U8 都会拒绝这种状态。
+**首尔现有节点在换上新单元之前，每次停库、重启主库或重启主机都有这个风险。** 重启主机时业务容器可能还在写库，因为 docker 晚于主库停止。之前是否丢过数据只能用业务记录核对。
+
+主库进程只是被挂起（`SIGSTOP`）时，systemd 会让它继续运行，随后正常停库。被挂起但不归 systemd 管的实例，`pg_ctl stop` 会一直等到失败，须先 `kill -CONT`。
+
+U4、U5、U7、U8、R3、W4 用同一段核对停库是否干净：控制文件恰为 `shut down`，并且用 `pg_waldump` 从最新检查点读起只有关闭检查点一条记录。残留的 `postmaster.pid` 不作依据，空闲时被强制结束、之后没有日志的主库可以继续。
+
+单元与 [PostgreSQL 19 官方示例](https://www.postgresql.org/docs/19/server-start.html)的差异：
+
+| 参数 | 官方 | 本单元 | 取舍 |
+| --- | --- | --- | --- |
+| `KillMode`、`KillSignal`、`Restart` | `mixed`、`SIGINT`、`on-failure` | 相同 | 另设 `RestartSec=10`，避免连续重启 |
+| `Type` | `notify` | `simple` 加 `ExecStartPost` | `notify` 要求服务端以 `--with-systemd` 编译，节点安装的包尚未核对。改为等 `pg_isready` 成功才算启动完成 |
+| `TimeoutSec` | `infinity` | 启动 900 秒，停止 120 秒 | 启动原为 50 秒，崩溃恢复较久时会被中途结束，反复从头恢复。停止到时后强制结束，在 `mixed` 下由下次启动重放日志，不丢数据，所以不无限等待，以免重启主机时卡住 |
+| `ExecReload` | `kill -HUP` | 不设 | 改配置都在停库后进行，需要时用 `pg_ctl reload` |
+| `After` | `network-online.target` | `docker.service` | 主库监听 docker 网桥地址，须等网桥建立 |
 
 **U5 冷备**（lpmm，须设 `B`）
 
@@ -331,14 +378,34 @@ fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
 case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
 test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
+# 停库是否干净。控制文件写着 shut down 还不够：最新检查点之后若还有日志，启动时不会重放。
+ending() {
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || return 1
+  if [ "$(echo "$control" | sed -n 's/^Database cluster state: *//p')" != "shut down" ]; then echo recover; return; fi
+  at=$(echo "$control" | sed -n 's/^Latest checkpoint location: *//p')
+  first=$(echo "$control" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+  # 起止段都要写明：只给目录时它会任取一段判断段大小，遇到预分配的空段就报错。
+  last=$(ls /srv/lpmm/data/pg_wal | grep -E "^${first%????????????????}[0-9A-F]{16}$" | tail -n 1) || return 1
+  # 读到日志末尾时 pg_waldump 总会报错退出，只看它读出的记录。
+  records=$(pg_waldump -p /srv/lpmm/data/pg_wal -s "$at" "$first" "$last" 2>/dev/null || true)
+  case "$records" in *$'\n'*) echo lost ;; *CHECKPOINT_SHUTDOWN*) echo clean ;; *) return 1 ;; esac
+}
+clean() {
+  if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
+  case "$(ending || echo unreadable)" in
+  clean) ;;
+  recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  esac
+}
 DATA=/srv/lpmm/data
 test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂好"
 (cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B 是否为本次备份，确实损坏时停止升级并从 U3 重做"
+clean
 test ! -e "$B/data" || fail "冷备已存在，不要重做。接着执行 U6"
 test ! -e "$B/data.partial" ||
   fail "上次冷备中断，留下不完整的副本。执行 mv $B/data.partial $B/data.bad-$(date -u +%Y%m%dT%H%M%SZ) 后重跑 U5"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
-  fail "主库未停或上次没有正常停止。执行 U4 后重跑 U5"
 cp -a "$DATA" "$B/data.partial" || fail "复制失败，主库数据没有改动。查明原因后重跑 U5，按提示处理残留"
 sync
 mv "$B/data.partial" "$B/data"
@@ -398,9 +465,31 @@ fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
 case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
 test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
+# 停库是否干净。控制文件写着 shut down 还不够：最新检查点之后若还有日志，启动时不会重放。
+ending() {
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || return 1
+  if [ "$(echo "$control" | sed -n 's/^Database cluster state: *//p')" != "shut down" ]; then echo recover; return; fi
+  at=$(echo "$control" | sed -n 's/^Latest checkpoint location: *//p')
+  first=$(echo "$control" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+  # 起止段都要写明：只给目录时它会任取一段判断段大小，遇到预分配的空段就报错。
+  last=$(ls /srv/lpmm/data/pg_wal | grep -E "^${first%????????????????}[0-9A-F]{16}$" | tail -n 1) || return 1
+  # 读到日志末尾时 pg_waldump 总会报错退出，只看它读出的记录。
+  records=$(pg_waldump -p /srv/lpmm/data/pg_wal -s "$at" "$first" "$last" 2>/dev/null || true)
+  case "$records" in *$'\n'*) echo lost ;; *CHECKPOINT_SHUTDOWN*) echo clean ;; *) return 1 ;; esac
+}
+clean() {
+  if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
+  case "$(ending || echo unreadable)" in
+  clean) ;;
+  recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  esac
+}
 NEW="${NEW:?新程序的绝对路径，取自已核对的 lpmm-linux-amd64.tar}"
 WANT="${WANT:?本次程序的迁移数}"
 DATA=/srv/lpmm/data
+clean
 test ! -e "$B/migrate.log" ||
   fail "U7 已经用这份备份执行过，不要重试。上次打印「已迁移到」时接着执行 W4 与 U8，否则按「回滚」从 U2 开始恢复"
 test -x "$NEW" || fail "$NEW 不可执行。核对路径、权限与摘要"
@@ -409,8 +498,6 @@ test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数�
 for kind in cold dump; do
   cmp "$B/expected" "$B/restore/$kind/actual" || fail "$kind 没有通过恢复核对。先完成 U6"
 done
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
-  fail "主库未停或上次没有正常停止。执行 U4 后重跑 U7，若主库在备份之后启动过，须从 U3 重做"
 # 备份之后又启动过主库，备份就已过期。
 cmp -s "$DATA/global/pg_control" "$B/data/global/pg_control" || fail "备份之后启动过主库，备份已过期。从 U3 重做"
 ok=
@@ -434,6 +521,27 @@ echo "已迁移到 $WANT"
 ```sh
 set -eu
 fail() { echo "停止：$1" >&2; exit 1; }
+# 停库是否干净。控制文件写着 shut down 还不够：最新检查点之后若还有日志，启动时不会重放。
+ending() {
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || return 1
+  if [ "$(echo "$control" | sed -n 's/^Database cluster state: *//p')" != "shut down" ]; then echo recover; return; fi
+  at=$(echo "$control" | sed -n 's/^Latest checkpoint location: *//p')
+  first=$(echo "$control" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+  # 起止段都要写明：只给目录时它会任取一段判断段大小，遇到预分配的空段就报错。
+  last=$(ls /srv/lpmm/data/pg_wal | grep -E "^${first%????????????????}[0-9A-F]{16}$" | tail -n 1) || return 1
+  # 读到日志末尾时 pg_waldump 总会报错退出，只看它读出的记录。
+  records=$(pg_waldump -p /srv/lpmm/data/pg_wal -s "$at" "$first" "$last" 2>/dev/null || true)
+  case "$records" in *$'\n'*) echo lost ;; *CHECKPOINT_SHUTDOWN*) echo clean ;; *) return 1 ;; esac
+}
+clean() {
+  if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
+  case "$(ending || echo unreadable)" in
+  clean) ;;
+  recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  esac
+}
 stopped() {
   for unit in octo-edge octo-login octo-metrics; do
     state=$(systemctl is-active "$unit.service" || true)
@@ -441,9 +549,9 @@ stopped() {
   done
 }
 stopped
-if [ -e /srv/lpmm/data/postmaster.pid ]; then
-  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || fail "上次没有正常停库，也读不到控制文件。不要启动，交负责人"
-  case "$control" in *'cluster state: '*' shut down'$'\n'*) fail "主库是被强制结束的，控制文件却写着 shut down。这时启动不会重放日志，会丢掉已确认的写入。不要执行 U8，不要重启主机，保留 /srv/lpmm/data 原样并建立加密快照，交负责人。负责人决定放弃导出后，回滚可接着执行 R2，它只改名，不启动原数据" ;; esac
+if [ -z "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then
+  # 没有正常停止的主库可以启动，它会先重放日志。
+  case "$(ending || echo unreadable)" in clean | recover) ;; *) clean ;; esac
 fi
 systemctl start octo-pg.service || fail "主库启动失败。查 journalctl -u octo-pg，执行过 W4 时先核对证书、监听与 HBA"
 [ "$(systemctl is-active octo-pg.service)" = active ] || fail "主库没有保持运行。查 journalctl -u octo-pg"
@@ -565,6 +673,27 @@ fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
 case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
 test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
+# 停库是否干净。控制文件写着 shut down 还不够：最新检查点之后若还有日志，启动时不会重放。
+ending() {
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || return 1
+  if [ "$(echo "$control" | sed -n 's/^Database cluster state: *//p')" != "shut down" ]; then echo recover; return; fi
+  at=$(echo "$control" | sed -n 's/^Latest checkpoint location: *//p')
+  first=$(echo "$control" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+  # 起止段都要写明：只给目录时它会任取一段判断段大小，遇到预分配的空段就报错。
+  last=$(ls /srv/lpmm/data/pg_wal | grep -E "^${first%????????????????}[0-9A-F]{16}$" | tail -n 1) || return 1
+  # 读到日志末尾时 pg_waldump 总会报错退出，只看它读出的记录。
+  records=$(pg_waldump -p /srv/lpmm/data/pg_wal -s "$at" "$first" "$last" 2>/dev/null || true)
+  case "$records" in *$'\n'*) echo lost ;; *CHECKPOINT_SHUTDOWN*) echo clean ;; *) return 1 ;; esac
+}
+clean() {
+  if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
+  case "$(ending || echo unreadable)" in
+  clean) ;;
+  recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  esac
+}
 CHECK=/opt/octoport/backup_check.sql
 DATA=/srv/lpmm/data
 ACTUAL="$B/rollback-actual"
@@ -572,9 +701,8 @@ aside="mv $ACTUAL $ACTUAL.bad-$(date -u +%Y%m%dT%H%M%SZ)"
 test -s "$CHECK" || fail "缺少 $CHECK。先从仓库 deploy/seoul 传到节点"
 test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。第一条路径先完成 R2，第二条路径核对新卷是否挂好"
 (cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B，确实损坏时改用换快照卷"
+clean
 test ! -e "$ACTUAL" || fail "已核对过。上次打印「已回到」时接着执行 U8，否则执行 $aside 后重跑 R3"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
-  fail "主库未停或上次没有正常停止。执行 U4 后重跑 R3"
 ok=
 finish() {
   if [ -z "$ok" ]; then echo "R3 未完成，不要启动业务。中断时先执行 U4，再执行 $aside 后重跑 R3" >&2; fi
@@ -588,6 +716,65 @@ PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=300s' timeout -k 5 600 \
 diff "$B/expected" "$ACTUAL" || fail "恢复结果与升级前不一致。保留现场，改用换快照卷，仍不一致时交负责人"
 ok=1
 echo "已回到 $(cat "$B/taken-at")"
+```
+
+#### 停库后仍有日志
+
+核对停库时提示「最新检查点之后却还有日志」，说明停库期间还有已确认的写入。**这时启动主库就会丢掉它们，并且随后的写入会覆盖这段日志。**目前没有 WAL 归档，能找回的只有原数据目录 `pg_wal` 中的部分。
+
+1. 不启动主库，不重启主机。以 root 执行 `systemctl disable octo-pg.service octo-login.service octo-metrics.service`，防止开机自启。后两个单元依赖主库，只停用主库单元时，开机仍会被它们带起来。
+2. 立即为数据盘建立加密快照，原卷保留，不删除、不改写。
+3. 执行 R4，在副本上重放剩余日志，导出后与 R1 或业务记录逐号比对。**副本只供只读导出比对，不得当主库**，也不得让任何业务程序连接。
+4. 由负责人决定后续：放弃这些写入并按[回滚](#回滚)从第 4 步继续，或另行制定补录办法。R2 只改名、不启动原数据，可以在这种状态下执行。
+5. 换回可用的数据并通过 R3 之后，以 root 执行 `systemctl enable octo-pg.service octo-login.service octo-metrics.service` 恢复开机自启，再继续后面的步骤。
+
+**R4 从副本导出停库期间的写入**（lpmm，须设 `SRC` 原数据目录、`WORK` 尚不存在的工作目录。`SRC` 可以是 `/srv/lpmm/data`、`isolated-<时间>`，或由快照建立的卷上的同一目录）
+
+```sh
+set -eu
+umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
+SRC="${SRC:?原数据目录}"
+WORK="${WORK:?尚不存在的工作目录，所在磁盘须放得下一份数据}"
+CHECK=/opt/octoport/backup_check.sql
+test -s "$CHECK" || fail "缺少 $CHECK。先从仓库 deploy/seoul 传到节点"
+test -s "$SRC/PG_VERSION" || fail "$SRC 不是主库数据目录。填停库后保留的原目录"
+test ! -e "$WORK" || fail "$WORK 已存在。换一个新的 WORK，不要覆盖上次的结果"
+main=$(head -n 1 "$SRC/postmaster.pid" 2>/dev/null || true)
+if [ -n "$main" ] && [ "$(cat "/proc/$main/comm" 2>/dev/null || true)" = postgres ]; then fail "原数据仍有进程在使用。先执行 U4"; fi
+D="$WORK/data"
+ok=
+finish() {
+  if [ -z "$ok" ]; then echo "R4 未完成，原数据没有改动。查明原因后换一个新的 WORK 重跑" >&2; fi
+  if [ -e "$D/postmaster.pid" ]; then pg_ctl -w -D "$D" -m fast stop; fi
+}
+mkdir "$WORK" || fail "建不了 $WORK。核对上级目录与权限"
+cp -a "$SRC" "$D" || fail "复制失败，原数据没有改动。多为空间不足，换一个新的 WORK 重跑"
+rm -f "$D/postmaster.pid"
+trap finish EXIT
+# recovery.signal 让它从最新检查点继续重放。没有归档，restore_command 只能是 false。
+touch "$D/recovery.signal"
+pg_ctl -w -t 900 -D "$D" -l "$WORK/log" -o "-c listen_addresses='' -c ssl=off -c port=59873 -c unix_socket_directories=$WORK \
+  -c unix_socket_permissions=0700 -c restore_command=false -c default_transaction_read_only=on" start
+sql() {
+  PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=300s' timeout -k 5 600 \
+    psql -X -qAt -v ON_ERROR_STOP=1 -h "$WORK" -p 59873 -U lpmm_test -d postgres "$@"
+}
+state=t
+for _ in $(seq 900); do
+  state=$(sql -c "SELECT pg_is_in_recovery()") || fail "读不到副本。查 $WORK/log"
+  if [ "$state" = f ]; then break; fi
+  sleep 1
+done
+if [ "$state" != f ]; then fail "副本 15 分钟内没有重放完。查 $WORK/log"; fi
+sql -f "$CHECK" > "$WORK/actual" || fail "读取核对结果失败。查 $WORK/log"
+cd "$WORK"
+sql <<'SQL' || fail "导出失败，或超过 10 分钟"
+\copy (SELECT id, venue, venue_account, client_order_id, external_id, state, quantity, filled, created_at, sending_at FROM venue_orders ORDER BY id) TO 'venue_orders.csv' CSV HEADER
+\copy (SELECT id, institution_id, client_order_id, pair, side, quantity, price, created_at FROM customer_trades ORDER BY id) TO 'customer_trades.csv' CSV HEADER
+SQL
+ok=1
+echo "副本已导出到 $WORK，只供比对，不得当主库"
 ```
 
 - **原地降级目前不可用**。仓库没有受控的降级命令，降级 SQL 不会更新 `lpmm_runtime_versions`，也不会恢复旧版检查函数。禁止手工执行降级 SQL 或修改版本表。
@@ -701,14 +888,34 @@ timeout -k 5 15 docker network inspect octoport-wallet --format '{{.Internal}} {
 set -eu
 umask 077
 fail() { echo "停止：$1" >&2; exit 1; }
+# 停库是否干净。控制文件写着 shut down 还不够：最新检查点之后若还有日志，启动时不会重放。
+ending() {
+  control=$(LC_ALL=C pg_controldata /srv/lpmm/data) || return 1
+  if [ "$(echo "$control" | sed -n 's/^Database cluster state: *//p')" != "shut down" ]; then echo recover; return; fi
+  at=$(echo "$control" | sed -n 's/^Latest checkpoint location: *//p')
+  first=$(echo "$control" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+  # 起止段都要写明：只给目录时它会任取一段判断段大小，遇到预分配的空段就报错。
+  last=$(ls /srv/lpmm/data/pg_wal | grep -E "^${first%????????????????}[0-9A-F]{16}$" | tail -n 1) || return 1
+  # 读到日志末尾时 pg_waldump 总会报错退出，只看它读出的记录。
+  records=$(pg_waldump -p /srv/lpmm/data/pg_wal -s "$at" "$first" "$last" 2>/dev/null || true)
+  case "$records" in *$'\n'*) echo lost ;; *CHECKPOINT_SHUTDOWN*) echo clean ;; *) return 1 ;; esac
+}
+clean() {
+  if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
+  case "$(ending || echo unreadable)" in
+  clean) ;;
+  recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  esac
+}
 SERVER_CA="${SERVER_CA:?签发主库服务证书的 CA 证书文件}"
 DATA=/srv/lpmm/data
 LINE='hostssl postgres lpmm_app 172.28.24.21/32 cert'
 test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂好"
 test -s "$SERVER_CA" || fail "SERVER_CA 指向的文件不存在或读不到。填 CA 证书的绝对路径，lpmm 须可读"
 test -s "$DATA/pg_hba.conf" || fail "$DATA/pg_hba.conf 不存在或为空。先查明主库实际使用的 HBA 文件"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
-  fail "主库未停或上次没有正常停止。执行 U4 后重跑 W4"
+clean
 for name in pg_hba.conf postgresql.conf; do
   test ! -e "$DATA/$name.before-wallet" || fail "$name.before-wallet 已存在，W4 执行过。上次打印「已加入」时接着执行 U8，否则按下面的说明还原后重跑 W4"
 done
