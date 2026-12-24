@@ -13,6 +13,8 @@ import (
 
 const pegSymbol = "USDT/USD"
 
+const pegRecent = 3 * time.Second
+
 // Three independent public books. One usable source is enough. Two that
 // disagree are worse than none.
 var pegSources = []string{"bitstamp-usdt", "coinbase-usdt", "kraken-usdt"}
@@ -34,8 +36,10 @@ func (p *pegBoard) put(source string, b venue.Book) {
 }
 
 // current is the lowest bid and the highest ask of every source seen within
-// four seconds, dated by the oldest of them. The caller compares both ends with
-// the approved band. The zero value stops quoting and trading. It never turns
+// four seconds, dated by the oldest of them. An image older than three seconds
+// counts only when no source is more recent. Otherwise one slow source would
+// shorten the life of the whole rate. The caller compares both ends with the
+// approved band. The zero value stops quoting and trading. It never turns
 // into one dollar.
 func (p *pegBoard) current(now time.Time) market.Peg {
 	if p == nil {
@@ -50,9 +54,15 @@ func (p *pegBoard) current(now time.Time) market.Peg {
 	var names []string
 	var failed error
 	low, high := fixed("1"), fixed("1")
+	limit := marketSignalTTL
+	for _, b := range p.latest {
+		if age := now.Sub(b.At); age >= 0 && age < pegRecent {
+			limit = pegRecent
+		}
+	}
 	for _, source := range pegSources {
 		b := p.latest[source]
-		if age := now.Sub(b.At); b.At.IsZero() || age < 0 || age >= marketSignalTTL {
+		if age := now.Sub(b.At); b.At.IsZero() || age < 0 || age >= limit {
 			continue
 		}
 		bid, ask := b.Bids[0].Price, b.Asks[0].Price

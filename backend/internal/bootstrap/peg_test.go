@@ -48,9 +48,12 @@ func TestPegSelection(t *testing.T) {
 	// An older image never replaces a newer one.
 	p.put("coinbase-usdt", pegBook(at, "0.5", "0.6"))
 	expect(later, "0.99886", "0.99892", "bitstamp,coinbase,kraken", at, 2)
-	// The first source is lost. Its last image counts for four seconds only.
-	expect(at.Add(4*time.Second-time.Nanosecond), "0.99886", "0.99892", "bitstamp,coinbase,kraken", at, 2)
-	expect(at.Add(4*time.Second), "0.99886", "0.99892", "bitstamp,coinbase", later, 3)
+	// The first source is lost. After three seconds the more recent ones replace it.
+	expect(at.Add(3*time.Second-time.Nanosecond), "0.99886", "0.99892", "bitstamp,coinbase,kraken", at, 2)
+	expect(at.Add(3*time.Second), "0.99886", "0.99892", "bitstamp,coinbase", later, 3)
+	// With nothing more recent, an image counts for four seconds.
+	expect(later.Add(3*time.Second), "0.99886", "0.99892", "bitstamp,coinbase", later, 3)
+	expect(later.Add(4*time.Second-time.Nanosecond), "0.99886", "0.99892", "bitstamp,coinbase", later, 3)
 	// An image from the future is not an observation.
 	expect(at.Add(-time.Second), "", "", "", at, 0)
 	expect(later.Add(4*time.Second), "", "", "", at, 0)

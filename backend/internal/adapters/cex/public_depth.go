@@ -317,7 +317,8 @@ func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (ven
 
 func krakenThrottled(code string) bool {
 	return code == "EAPI:Rate limit exceeded" || code == "EGeneral:Too many requests" ||
-		code == "EGeneral:Temporary lockout" || strings.HasPrefix(code, "EService:Throttled")
+		code == "EGeneral:Temporary lockout" || strings.HasPrefix(code, "EService:Throttled") ||
+		strings.HasPrefix(code, "EService: Throttled")
 }
 
 // A row is the price, the size and the number of orders behind it.

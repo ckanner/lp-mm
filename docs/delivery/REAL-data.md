@@ -16,10 +16,10 @@
 1. **启动**：`worker`、`serve` 只接受 `multi`、`binance`、`bitstamp`、`kraken`，`worker` 另可用 `testnet`。
 2. **测试盘口**：固定盘口从 Go 源码删除，由测试编排在链接时注入（`-X`，与现有一次性演示的 `localRoot` 相同），只有注入过的二进制接受 `--market synthetic` 与 `--local-demo`。没有用构建标签，因为 `go_quality.py` 要求全部源码都进入默认构建与覆盖率。`deploy/release.py` 逐个扫描发布二进制，带注入内容即失败。
 3. **来源校验**：读盘口的 SQL 与解码器只认 `binance`、`bitstamp`、`kraken`、`testnet`（另有由已登记 FIX 会话写入的 `fix`），去掉「无来源不查 5 秒时效」的放宽。前端契约与深度面板去掉 `local`。
-4. **USDT/USD 来源**：Kraken `USDTUSD`、Bitstamp `usdtusd`、Coinbase `USDT-USD`，沿用 4 秒超时、429 退避与时间核对。**请求预算按域名计算**，BTC/USDT 与 USDT/USD 共用：Kraken 按来源 IP 计数，合计每秒最多 1 次，两路轮流，各约 2 秒一次。Bitstamp 合计每秒最多 2 次，Coinbase 每秒最多 1 次，单个币对都不超过每秒 1 次。任一路收到 429，或 Kraken 以 200 加 `error` 返回限频（`EAPI:Rate limit exceeded`、`EGeneral:Too many requests`、`EGeneral:Temporary lockout`、`EService:Throttled`），该域名的两路同时停到 `Retry-After`，没有给出时停 1 分钟，已在排队的请求也不再发出。Coinbase 有最多 2 秒的边缘缓存，因此按应答自带的成像时刻计时，不按收到时刻续期。Bitstamp 盘口没有变动时会重复同一影像，按「无新观察」处理，不断开也不续期，满 4 秒才算过期。时间倒退的影像仍按异常断开。币安现货没有该币对，不用 USDC/USDT 代替。
-5. **合成规则**：只取 4 秒内的来源。各来源买卖中价互差超过 50 bps 时视为不可用。对外给出最低买价与最高卖价，两端都要在允许区间内（取不利一侧）。观察时刻取参与来源中最早的一个，自该时刻起 5 秒失效。没有可用来源时盘口照常发布但不带汇率，平台能看深度，不能报价和成交，不回退为 1。
+4. **USDT/USD 来源**：Kraken `USDTUSD`、Bitstamp `usdtusd`、Coinbase `USDT-USD`，沿用 4 秒超时、429 退避与时间核对。**请求预算按域名计算**，BTC/USDT 与 USDT/USD 共用：Kraken 按来源 IP 计数，合计每秒最多 1 次，两路轮流，各约 2 秒一次。Bitstamp 合计每秒最多 2 次，Coinbase 每秒最多 1 次，单个币对都不超过每秒 1 次。任一路收到 429，或 Kraken 以 200 加 `error` 返回限频（`EAPI:Rate limit exceeded`、`EGeneral:Too many requests`、`EGeneral:Temporary lockout`、`EService:Throttled`，冒号后带空格的写法同样识别），该域名的两路同时停到 `Retry-After`，没有给出时停 1 分钟，已在排队的请求也不再发出。Coinbase 有最多 2 秒的边缘缓存，因此按应答自带的成像时刻计时，不按收到时刻续期。Bitstamp 盘口没有变动时会重复同一影像，按「无新观察」处理，不断开也不续期，满 4 秒才算过期。时间倒退的影像仍按异常断开。币安现货没有该币对，不用 USDC/USDT 代替。
+5. **合成规则**：只取 4 秒内的来源。超过 3 秒的样本，只有在没有更新的来源时才参与，避免一家变慢就缩短整个汇率的有效期。各来源买卖中价互差超过 50 bps 时视为不可用。对外给出最低买价与最高卖价，两端都要在允许区间内（取不利一侧）。观察时刻取参与来源中最早的一个，自该时刻起 5 秒失效。没有可用来源时盘口照常发布但不带汇率，平台能看深度，不能报价和成交，不回退为 1。
 6. **存储**：汇率随 BTC/USDT 盘口写入同一行 `market_books.levels` 的 `Peg`，与盘口同一事务、同一代次。**不需要迁移**，已有库可直接使用。旧程序遇到新字段会拒绝读取，三个进程须一起升级。
-7. **脱锚检查**：`Product.check` 对直接以稳定币结算的币对同样要求区间。币对未配置 `Lower`、`Upper` 时用默认 0.995～1.005（方案 08 的 ±50 bps，**待甲方回签**）。报价、下单、手工改价和提交前的租约复核都用数据库时钟重查时效与区间，已发出的旧报价同样不能成交。报价证据记录买价、卖价、来源、时间与版本，以及**当时采用的上下限**。重放与对账按证据内的上下限复核，以后收紧默认值不会改判历史订单。没有这两个字段的旧证据先用当时产品版本的配置，未配置时用固定的历史值 0.995～1.005，该常量与现行默认值分开，不随之修改。
+7. **脱锚检查**：`Product.check` 对直接以稳定币结算的币对同样要求区间。币对未配置 `Lower`、`Upper` 时用默认 0.995～1.005（方案 08 的 ±50 bps，**待甲方回签**）。报价、下单、手工改价和提交前的租约复核都用数据库时钟重查时效与区间，已发出的旧报价同样不能成交。报价证据记录买价、卖价、来源、时间与版本，以及**当时采用的上下限**。对账先用当时产品版本配置的上下限，因此证据误写成更宽的区间也能查出。产品没有配置时用证据内的上下限，以后收紧默认值不会改判历史订单。两者都没有时用固定的历史值 0.995～1.005，该常量与现行默认值分开，不随之修改。
 
 ## 3. 受影响的测试
 
@@ -70,18 +70,18 @@ ECB 每日参考汇率每个工作日约 16:00（欧洲中部时间）公布一�
 |---|---|---|
 | 空来源不能启动 | `TestExplicitMarketSource`、`TestSyntheticBook` | 4 |
 | `local`、空或未知来源的盘口不能写入或读取 | `TestMarketOrigin`、前端 `marketDepth` 两份 | 4 |
-| 三源全断、单源过期、互差超 50 bps | `TestPegSelection`、`TestPegDisagreement`、`TestPegWatch` | 12 |
+| 三源全断、单源过期、互差超 50 bps | `TestPegSelection`、`TestPegDisagreement`、`TestPegWatch` | 14 |
 | 汇率缺失时撤掉观察值，时刻取较早者 | `TestPegObservation`、`TestPegValidity`、`TestMarketPeg` | 9 |
 | 直接结算币对偏离即停，两端都查 | `TestSpotAndStableRoutes`、`TestDeskMarketLease` | 5 |
 | 三家报文、缓存与竞价状态 | `TestPublicPeg`、`TestCoinbaseCache`、`TestCoinbaseWire` | 6 |
-| 同一域名合计限频，任一路被限频则两路都停 | `TestPublicHostBudget`、`TestPublicHostPause` | 6 |
+| 同一域名合计限频，任一路被限频则两路都停 | `TestPublicHostBudget`、`TestPublicHostPause` | 7 |
 | Bitstamp 重复影像不断开不续期，倒退即断开，满 4 秒过期 | `TestBitstampRepeat` | 4 |
 | 报价证据可还原，回放来源不冒充公开源 | `TestReconciliationRebuild`、`TestReadinessRequiresFreshAuthority` | 2 |
-| 默认区间收紧后，历史订单对账仍一致 | `TestReconciliationRebuild` | 4 |
+| 默认区间收紧后，历史订单对账仍一致。产品自有区间优先于证据 | `TestReconciliationRebuild` | 6 |
 | 报价、阶梯、改价和成交在提交前汇率过期、偏离或来源不明 | `TestPegLease`（真实数据库） | 6，本机未执行 |
 | 发布包不得带合成盘口 | `test_fixed_book_is_never_released` | Python 用例，无变异框架 |
 
-Go 新增 56 条，总数 1471。数据库新增 6 条，合入 main 后总数 1000。
+Go 新增 61 条，总数 1476。数据库新增 6 条，合入 main 后总数 1000。
 
 ### 执行记录
 
@@ -89,7 +89,7 @@ Go 新增 56 条，总数 1471。数据库新增 6 条，合入 main 后总数 1
 |---|---|
 | 改动的 7 个 Go 包 `go test -coverprofile` | 通过，语句均 100% |
 | `go test ./internal/...`、`go vet`（含 `integration pgrestart connected` 标签） | 通过 |
-| 本次新增的 56 条 Go 变异 | 最终写法逐条检出 |
+| 本次新增的 61 条 Go 变异 | 最终写法逐条检出 |
 | `node --test tests/*.test.mjs`、`python3 -B -m unittest discover -s tests`、`tests/check_tracker.py` | 26 项、542 项通过，清单一致 |
 | 深度面板与契约单测、`pnpm run typecheck`、`pnpm run lint` | 通过 |
 | 用真实二进制打包 | 普通构建可打包，带注入的构建被拒绝 |
@@ -108,6 +108,10 @@ Go 新增 56 条，总数 1471。数据库新增 6 条，合入 main 后总数 1
 | 收紧默认区间会改判历史订单 | 上下限写进报价证据，旧证据用固定历史值 |
 | Bitstamp 重复影像被当成错误断开 | 视为无新观察，按成像时刻自然过期 |
 | `TestPegLease` 缺阶梯与改价 | 两者都补了断源、过期、低于下限、高于上限四种拒绝和恢复后的成功 |
+| CI：`connected` 的并发盘口用例漏改 | 改用带域名预算的测试来源，本机带 `integration` 标签复跑通过 |
+| 单源盘口更新慢时汇率间歇停报 | 有更新的来源时，超过 3 秒的样本不参与合成 |
+| Kraken 限频提示带空格时识别不到 | 两种写法都识别 |
+| 证据区间误写过宽时对账查不出 | 产品自有区间优先于证据 |
 
 返工前的提交 `f833730` 在 CI 上已通过 `TestPegLease` 的询价与成交部分，阶梯和改价部分是新增，等下一轮 CI。返工只在本机跑了改动的 3 个包（语句均 100%）、`vet` 和相关变异。
 

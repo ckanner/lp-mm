@@ -412,6 +412,7 @@ func TestPublicHostPause(t *testing.T) {
 			{"requests", `{"error":["EGeneral:Too many requests"]}`, 200, true},
 			{"lockout", `{"error":["EGeneral:Temporary lockout"]}`, 200, true},
 			{"throttled", `{"error":["EService:Throttled: 1797331480"],"result":{}}`, 200, true},
+			{"documented throttle", `{"error":["EService: Throttled: 1797331480"]}`, 200, true},
 			{"other error", `{"error":["EService:Unavailable"]}`, 200, false},
 		} {
 			btc, peg := testFeed(krakenDepthURL), testFeed(krakenPegURL)

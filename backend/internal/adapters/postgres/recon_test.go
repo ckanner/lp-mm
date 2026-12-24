@@ -72,6 +72,16 @@ func TestReconciliationRebuild(t *testing.T) {
 			t.Fatal("wrong band for old evidence", tc)
 		}
 	}
+	// A product with its own band is checked against it, whatever the quote says.
+	for _, ends := range [][2]string{{"0.992", "1"}, {"1", "1.008"}} {
+		x := reconTradeSample(t)
+		x.Product.Settlement.Lower, x.Product.Settlement.Upper = "0.995", "1.005"
+		x.Snapshot.AnchorLower, x.Snapshot.AnchorUpper = "0.99", "1.01"
+		x.Snapshot.AnchorPrice, x.Snapshot.AnchorHigh = ends[0], ends[1]
+		if x.exact() {
+			t.Fatal("trusted a band wider than the product's", ends)
+		}
+	}
 	// What the quote stores about the range is what the rebuild reads back.
 	m := orderFixture(t)
 	g := orderGate{stable: m.scope.Observations["USDT"]}
