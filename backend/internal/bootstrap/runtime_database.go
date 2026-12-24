@@ -99,8 +99,8 @@ const walletGrant = `
  GRANT UPDATE(status,status_at) ON wallet_virtual_accounts TO lpmm_app;
  GRANT UPDATE(verified_at,verified_by,deleted_at) ON wallet_beneficiaries TO lpmm_app;
  GRANT UPDATE(state,attempts,last_error,disposition,reference,processed_at) ON channel_webhook_events TO lpmm_app;
- GRANT UPDATE(wallet_account_id,status,confirmations,kyt_result,name_result,journal_id,held,returned,released,remaining,claimed_by,
-  claim_reference,claimed_at,revision,status_at) ON wallet_deposits TO lpmm_app;
+ GRANT UPDATE(wallet_account_id,status,confirmations,kyt_result,name_result,journal_id,held,returned,released,remaining,reversal_journal_id,reversed,
+  recovery_due,recovery_reference,recovery_at,claimed_by,claim_reference,claimed_at,revision,status_at) ON wallet_deposits TO lpmm_app;
  GRANT UPDATE(status,settled,charged_fee,journal_id,status_at) ON wallet_hold_actions TO lpmm_app;
  GRANT UPDATE(settled,charged_fee,released,remaining_frozen,returned,status,failure_reason,revision,status_at,completed_at) ON wallet_withdrawals TO lpmm_app;
  GRANT UPDATE(status,dispatched_at,dispatched_by,resolved_by,resolution_reference,status_at) ON wallet_payouts TO lpmm_app;

@@ -663,3 +663,81 @@ func TestWalletPaymentReports(t *testing.T) {
 	d.onlyOne(t, paid("x9", "2"), walletSend("p-9"), "LP013 under review")
 	status("p-x9", "MANUAL_REVIEW")
 }
+
+// Money that the bank or the chain takes back, from every state it can be in.
+func TestWalletReversals(t *testing.T) {
+	d := openTables(t, "00041_wallet_cashflows")
+	d.cashflows(t)
+	arrive := func(id string, steps ...string) {
+		t.Helper()
+		d.run(t, walletTransfer("t-"+id, "USDT", "TRC20", "tx-"+id, "100", "DEPOSIT")+walletDeposit(id, "t-"+id, "'w1'", "USDT", "TRC20", "100"))
+		for _, step := range steps {
+			d.run(t, walletStep("deposit", id, step, "confirmations=3"))
+		}
+	}
+	gone := func(id string) string { return walletStep("deposit", id, "REVERSED", "") }
+	reverse := func(id, kind, amount string, lines ...string) string {
+		return postWallet(kind, id, "reversal", "USDT", lines...) + walletStep("deposit", id, "REVERSED", "remaining=0,reversed="+amount+",reversal_journal_id="+journalOf(kind, id, "reversal"))
+	}
+	available, held := "WALLET_DEPOSIT_REVERSAL", "WALLET_HOLD_REVERSAL"
+	take := func(id, account, amount string) string {
+		return reverse(id, available, amount, "D "+account+" "+amount, "C wallet:vault "+amount)
+	}
+	empty := func(id, account, amount string) string {
+		return reverse(id, held, amount, "D "+account+" "+amount, "C wallet:vault "+amount)
+	}
+	owe := func(id, amount string) string {
+		return walletStep("deposit", id, "AVAILABLE", "recovery_due="+amount+",recovery_reference='case-"+id+"',recovery_at='2001-01-01'")
+	}
+	arrive("d2")
+	arrive("d3", "CONFIRMING")
+	arrive("d4", "KYT_PENDING")
+	d.hold(t, "d5", "w1", "USDT", "TRC20", "100")
+	d.hold(t, "d6", "", "USDT", "SOL", "50")
+	d.hold(t, "d7", "w2", "USDT", "TRC20", "70")
+	d.run(t, walletAction("a7", "d7", "USDT", "RELEASE", "70")+postWallet("WALLET_HOLD_RELEASE", "a7", "release", "USDT", "D wallet:w2:hold 70", "C wallet:w2 70")+
+		"UPDATE wallet_hold_actions SET status='COMPLETED',settled=70,journal_id="+journalOf("WALLET_HOLD_RELEASE", "a7", "release")+" WHERE action_id='a7';"+walletStep("deposit", "d7", "AVAILABLE", "released=70,remaining=0"),
+		walletRequest("x1", "client-x1"), walletRequest("x2", "client-x2"), walletStep("withdrawal", "x2", "PENDING_PAYOUT", ""), walletPayout("p-x2", "x2"), walletStep("withdrawal", "x2", "DISPATCHING", ""))
+
+	d.refuse(t, []refusal{
+		{"reversal without a journal", "23514 wallet_deposit_reversal", gone("d1")},
+		{"reversal of a hold without a journal", "23514 wallet_deposit_reversal", walletStep("deposit", "d5", "REVERSED", "remaining=0")},
+		{"reversal of a hold as if nothing was held", "23514 wallet_deposit", gone("d5")},
+		{"journal for money that was never booked", "23514 wallet_deposit_reversal", take("d2", "wallet:w1", "100")},
+		{"reversal of another amount", "LP014 another amount", strings.Replace(take("d1", "wallet:w1", "99"), "reversed=99", "reversed=10000", 1)},
+		{"reversal of a part", "23514 wallet_deposit_reversal", take("d1", "wallet:w1", "99")},
+		{"reversal by another customer", "LP014 another customer", strings.ReplaceAll(take("d7", "wallet:w1", "70"), "'d1'", "'d7'")},
+		{"reversal from the wrong side of the account", "LP014 another customer", empty("d5", "wallet:w1", "100")},
+		{"reversal of a hold as a credit", "LP014 another event", take("d5", "wallet:w1:hold", "100")},
+		{"reversal beyond the balance", "LP011", take("d1", "wallet:w1", "10000")},
+		{"reversal with the original journal", "LP014 another event", walletStep("deposit", "d1", "REVERSED", "reversed=10000,reversal_journal_id=journal_id")},
+		{"reversal under an open action", "LP016 its actions disagree", walletAction("a5", "d5", "USDT", "RELEASE", "100") + empty("d5", "wallet:w1:hold", "100")},
+		{"reversed twice", "LP013 cannot move", gone("d2") + ";" + strings.Replace(gone("d2"), "'REVERSED'", "'CONFIRMING'", 2)},
+		{"debt of a part", "23514 wallet_deposit_recovery", owe("d1", "99")},
+		{"debt without its case", "23514 wallet_deposit_recovery", walletStep("deposit", "d1", "AVAILABLE", "recovery_due=10000")},
+		{"debt for money on hold", "23514 wallet_deposit_recovery", strings.ReplaceAll(owe("d5", "100"), "'AVAILABLE'", "'COMPLIANCE_HOLD'")},
+		{"debt forgiven", "LP013 was already decided", owe("d1", "10000") + ";" + walletStep("deposit", "d1", "AVAILABLE", "recovery_due=0,recovery_reference=NULL,recovery_at=NULL")},
+		{"new request with an open debt", "LP013 recovered first", owe("d1", "10000") + ";" + walletRequest("x9", "client-x9")},
+		{"payment with an open debt", "LP013 recovered first", owe("d1", "10000") + ";" + walletSend("p-x2")},
+	})
+	d.run(t, gone("d2"), gone("d3"), gone("d4"), empty("d5", "wallet:w1:hold", "100"), empty("d6", "wallet:nobody", "50"), take("d7", "wallet:w2", "70"))
+	expect(t, d.b, "(SELECT array_agg(reversed ORDER BY deposit_id)=ARRAY[0,0,0,100,50,70]::numeric[] AND bool_and(remaining=0) FROM wallet_deposits WHERE status='REVERSED')")
+	for account, want := range map[string]string{"wallet:w1": "-8000", "wallet:w2": "0", "wallet:w1:hold": "0", "wallet:nobody": "0", "wallet:vault": "10000"} {
+		walletBalance(t, d.database, account, "USDT", want)
+	}
+
+	// The customer has spent part of d1. A request that is being placed and a
+	// debt that is being recorded meet on the account.
+	d.onlyOne(t, owe("d1", "10000"), strings.TrimSuffix(walletRequest("x9", "client-x9"), ";"), "LP013 recovered first")
+	d.onlyOne(t, "UPDATE wallet_accounts SET status=status WHERE wallet_account_id='w1'", walletSend("p-x2"), "LP013 recovered first")
+	back := func(id string) string {
+		return postWallet("WALLET_WITHDRAW_RELEASE", id, "release", "USDT", "D wallet:w1:frozen 1000", "C wallet:w1 1000") +
+			walletStep("withdrawal", id, "REJECTED_REFUNDED", "released=1000,remaining_frozen=0,failure_reason='COMPLIANCE_REJECTED',completed_at=now()", "released=1000", "journal_id="+journalOf("WALLET_WITHDRAW_RELEASE", id, "release"))
+	}
+	// Refunds stay possible. With the whole amount back, the debt is settled.
+	d.run(t, walletStep("withdrawal", "x1", "PENDING_REVIEW", ""), back("x1"), "UPDATE wallet_payouts SET status='CANCELLED' WHERE payout_id='p-x2'",
+		strings.Replace(back("x2"), "REJECTED_REFUNDED", "FAILED_REFUNDED", 2), take("d1", "wallet:w1", "10000"))
+	expect(t, d.b, "(SELECT status='REVERSED' AND recovery_due=10000 AND recovery_at>=created_at FROM wallet_deposits WHERE deposit_id='d1')")
+	walletBalance(t, d.database, "wallet:w1", "USDT", "0")
+	walletBalance(t, d.database, "wallet:vault", "USDT", "0")
+}

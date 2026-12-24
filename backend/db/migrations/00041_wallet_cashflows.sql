@@ -22,6 +22,8 @@ BEGIN
     SELECT * INTO STRICT rule FROM (VALUES
         ('WALLET_DEPOSIT', NULL, 'wallet_available', true, false, NULL),
         ('WALLET_DEPOSIT_HOLD', NULL, 'wallet_compliance_hold', true, false, NULL),
+        ('WALLET_DEPOSIT_REVERSAL', 'wallet_available', NULL, true, false, NULL),
+        ('WALLET_HOLD_REVERSAL', 'wallet_compliance_hold', NULL, true, false, NULL),
         ('WALLET_HOLD_RETURN', 'wallet_compliance_hold', NULL, true, true, 'return_fee_recovery'),
         ('WALLET_HOLD_RELEASE', 'wallet_compliance_hold', 'wallet_available', false, false, NULL),
         ('WALLET_WITHDRAW_FREEZE', 'wallet_available', 'wallet_withdraw_frozen', false, false, NULL),
@@ -122,6 +124,15 @@ CREATE TABLE wallet_deposits (
     returned numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_returned_amount CHECK (valid_wallet_amount(currency, returned)),
     released numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_released_amount CHECK (valid_wallet_amount(currency, released)),
     remaining numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_remaining_amount CHECK (valid_wallet_amount(currency, remaining)),
+    -- Taken back by the bank or the chain. The original journal stays, and
+    -- another one takes the money from where it was.
+    reversal_journal_id bigint,
+    reversed numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_reversed_amount CHECK (valid_wallet_amount(currency, reversed)),
+    -- The customer no longer has enough. The deposit stays as it is and the
+    -- account pays nothing out until the reversal can be posted.
+    recovery_due numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_recovery_due_amount CHECK (valid_wallet_amount(currency, recovery_due)),
+    recovery_reference text CHECK (recovery_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    recovery_at timestamptz,
     claimed_by text CHECK (claimed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     claim_reference text CHECK (claim_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     claimed_at timestamptz,
@@ -136,14 +147,22 @@ CREATE TABLE wallet_deposits (
         REFERENCES channel_transfers (entity_id, transfer_id, kind, asset, network, amount),
     FOREIGN KEY (entity_id, wallet_account_id) REFERENCES wallet_accounts (entity_id, wallet_account_id),
     FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
-    CONSTRAINT wallet_deposit_confirmed CHECK (status IN ('OBSERVED', 'CONFIRMING') OR confirmations >= required_confirmations),
-    CONSTRAINT wallet_deposit_posted CHECK ((status IN ('OBSERVED', 'CONFIRMING', 'KYT_PENDING')) = (journal_id IS NULL)),
+    FOREIGN KEY (entity_id, reversal_journal_id) REFERENCES journals (entity_id, id),
+    CONSTRAINT wallet_deposit_confirmed CHECK (status IN ('OBSERVED', 'CONFIRMING', 'REVERSED') OR confirmations >= required_confirmations),
+    CONSTRAINT wallet_deposit_posted CHECK (CASE status WHEN 'REVERSED' THEN held = 0 OR journal_id IS NOT NULL
+        ELSE (status IN ('OBSERVED', 'CONFIRMING', 'KYT_PENDING')) = (journal_id IS NULL) END),
+    -- What was posted needs its reversal, for all that did not go back before.
+    CONSTRAINT wallet_deposit_reversal CHECK ((reversal_journal_id IS NOT NULL) = (status = 'REVERSED' AND journal_id IS NOT NULL)
+        AND reversed = CASE WHEN reversal_journal_id IS NULL THEN 0 ELSE amount - returned END),
+    CONSTRAINT wallet_deposit_recovery CHECK (recovery_due IN (0, amount - returned) AND (recovery_due = 0 OR status IN ('AVAILABLE', 'REVERSED'))
+        AND num_nonnulls(recovery_reference, recovery_at) = CASE WHEN recovery_due = 0 THEN 0 ELSE 2 END),
     -- Money that never was on hold became available through its screening.
     CONSTRAINT wallet_deposit_cleared CHECK (status <> 'AVAILABLE' OR held > 0 OR
         coalesce(CASE currency WHEN 'USD' THEN name_result = 'MATCHED' ELSE kyt_result = 'PASSED' END, false)),
     -- Claimed money goes through the hold, never straight to the customer.
     CONSTRAINT wallet_deposit_owner CHECK (status <> 'AVAILABLE' OR (wallet_account_id IS NOT NULL AND (claimed_by IS NULL OR held > 0))),
-    CONSTRAINT wallet_deposit_split CHECK (held IN (0, amount) AND held = returned + released + remaining),
+    CONSTRAINT wallet_deposit_split CHECK (held IN (0, amount) AND held = returned + released + remaining
+        + CASE WHEN held > 0 AND released = 0 THEN reversed ELSE 0 END),
     CONSTRAINT wallet_deposit_hold CHECK (CASE status
         WHEN 'COMPLIANCE_HOLD' THEN remaining > 0 WHEN 'RETURNING' THEN remaining > 0
         WHEN 'RETURNED' THEN remaining = 0 AND released = 0 AND returned > 0
@@ -157,6 +176,7 @@ CREATE TABLE wallet_deposits (
 CREATE UNIQUE INDEX journals_one_wallet_deposit ON journals (entity_id, reference)
     WHERE event_kind IN ('WALLET_DEPOSIT', 'WALLET_DEPOSIT_HOLD');
 CREATE INDEX wallet_deposits_account ON wallet_deposits (entity_id, wallet_account_id, created_at DESC);
+CREATE INDEX wallet_deposits_recovery ON wallet_deposits (entity_id, wallet_account_id) WHERE recovery_due > 0 AND status <> 'REVERSED';
 -- The customer whose address or virtual account received the money.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_transfer_owner(org text, transfer text) RETURNS text LANGUAGE sql STABLE AS $$
@@ -166,6 +186,19 @@ CREATE FUNCTION wallet_transfer_owner(org text, transfer text) RETURNS text LANG
         (SELECT v.wallet_account_id FROM wallet_virtual_accounts v WHERE v.entity_id = t.entity_id AND v.provider = t.provider
             AND v.currency = t.asset AND v.provider_reference = t.destination))
     FROM channel_transfers t WHERE t.entity_id = org AND t.transfer_id = transfer;
+$$;
+-- +goose StatementEnd
+
+-- While a reversed deposit has not been recovered, its customer pays nothing out.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_no_recovery(org text, account text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM wallet_accounts a WHERE a.entity_id = org AND a.wallet_account_id = account FOR SHARE;
+    IF EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = org AND d.wallet_account_id = account
+        AND d.recovery_due > 0 AND d.status <> 'REVERSED') THEN
+        RAISE EXCEPTION 'a reversed deposit has to be recovered first' USING ERRCODE = 'LP013';
+    END IF;
+END;
 $$;
 -- +goose StatementEnd
 
@@ -194,17 +227,27 @@ BEGIN
             CASE WHEN NEW.held > 0 THEN 'WALLET_DEPOSIT_HOLD' ELSE 'WALLET_DEPOSIT' END,
             NEW.deposit_id, ARRAY[coalesce(NEW.wallet_account_id, 'unmatched')], NEW.currency, NEW.amount);
     END IF;
+    IF NEW.reversal_journal_id IS NOT NULL AND OLD.reversal_journal_id IS NULL THEN
+        PERFORM wallet_check_journal(NEW.entity_id, NEW.reversal_journal_id,
+            CASE OLD.status WHEN 'COMPLIANCE_HOLD' THEN 'WALLET_HOLD_REVERSAL' ELSE 'WALLET_DEPOSIT_REVERSAL' END, NEW.deposit_id,
+            CASE WHEN NEW.wallet_account_id IS NULL OR (NEW.claimed_by IS NOT NULL AND OLD.status = 'COMPLIANCE_HOLD')
+                THEN ARRAY[NEW.wallet_account_id, 'unmatched'] ELSE ARRAY[NEW.wallet_account_id] END, NEW.currency, NEW.reversed);
+    END IF;
+    -- Meet every payment of this account that is on its way out.
+    IF TG_OP = 'UPDATE' AND NEW.recovery_due <> OLD.recovery_due THEN
+        PERFORM FROM wallet_accounts a WHERE a.entity_id = NEW.entity_id AND a.wallet_account_id = NEW.wallet_account_id FOR NO KEY UPDATE;
+    END IF;
     RETURN NEW;
 END;
 $$;
 -- +goose StatementEnd
 
 CREATE TRIGGER wallet_deposits_clock BEFORE INSERT OR UPDATE ON wallet_deposits
-    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'claimed_at', '+status_at');
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'claimed_at', 'recovery_at', '+status_at');
 CREATE TRIGGER wallet_deposits_columns BEFORE UPDATE OR DELETE ON wallet_deposits
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('wallet_account_id', 'status', 'confirmations', 'kyt_result', 'name_result', 'journal_id',
-        'held', 'returned', 'released', 'remaining', 'claimed_by', 'claim_reference',
-        'claimed_at', 'revision', 'status_at');
+        'held', 'returned', 'released', 'remaining', 'reversal_journal_id', 'reversed', 'recovery_due', 'recovery_reference',
+        'recovery_at', 'claimed_by', 'claim_reference', 'claimed_at', 'revision', 'status_at');
 CREATE TRIGGER wallet_deposits_once_wallet_account_id BEFORE UPDATE OF wallet_account_id ON wallet_deposits
     FOR EACH ROW WHEN (OLD.wallet_account_id IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_deposits_once_journal_id BEFORE UPDATE OF journal_id ON wallet_deposits
@@ -215,6 +258,8 @@ CREATE TRIGGER wallet_deposits_once_name_result BEFORE UPDATE OF name_result ON 
     FOR EACH ROW WHEN (OLD.name_result IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_deposits_once_claimed_by BEFORE UPDATE OF claimed_by ON wallet_deposits
     FOR EACH ROW WHEN (OLD.claimed_by IS NOT NULL) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_deposits_once_recovery BEFORE UPDATE OF recovery_due, recovery_reference, recovery_at ON wallet_deposits
+    FOR EACH ROW WHEN (OLD.recovery_due > 0) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_deposits_revision BEFORE UPDATE ON wallet_deposits
     FOR EACH ROW EXECUTE FUNCTION wallet_next_revision('revision');
 CREATE TRIGGER wallet_deposits_state BEFORE INSERT OR UPDATE ON wallet_deposits
@@ -222,6 +267,7 @@ CREATE TRIGGER wallet_deposits_state BEFORE INSERT OR UPDATE ON wallet_deposits
         'OBSERVED>CONFIRMING', 'OBSERVED>KYT_PENDING', 'CONFIRMING>KYT_PENDING',
         'KYT_PENDING>AVAILABLE', 'KYT_PENDING>COMPLIANCE_HOLD', 'COMPLIANCE_HOLD>RETURNING',
         'RETURNING>RETURNED', 'RETURNING>COMPLIANCE_HOLD', 'COMPLIANCE_HOLD>AVAILABLE',
+        'OBSERVED>REVERSED', 'CONFIRMING>REVERSED', 'KYT_PENDING>REVERSED', 'COMPLIANCE_HOLD>REVERSED',
         'AVAILABLE>REVERSED');
 CREATE TRIGGER wallet_deposits_guard BEFORE INSERT OR UPDATE ON wallet_deposits
     FOR EACH ROW EXECUTE FUNCTION wallet_deposit_guard();
@@ -564,6 +610,7 @@ BEGIN
     IF (SELECT coalesce(sum(a.settled + a.charged_fee) FILTER (WHERE a.kind = 'RETURN'), 0) <> head.returned
             OR coalesce(sum(a.settled) FILTER (WHERE a.kind = 'RELEASE'), 0) <> head.released
             OR (count(*) FILTER (WHERE a.kind = 'RETURN' AND a.status = 'PENDING') = 1) <> (head.status = 'RETURNING')
+            OR (count(*) FILTER (WHERE a.status = 'PENDING') > 0 AND head.status = 'REVERSED')
         FROM wallet_hold_actions a WHERE a.entity_id = head.entity_id AND a.deposit_id = head.deposit_id) THEN
         RAISE EXCEPTION 'the hold and its actions disagree' USING ERRCODE = 'LP016';
     END IF;
@@ -617,6 +664,7 @@ BEGIN
         IF NOT FOUND THEN
             RAISE EXCEPTION 'the account or the target is not open for withdrawals' USING ERRCODE = 'LP013';
         END IF;
+        PERFORM wallet_no_recovery(NEW.entity_id, NEW.wallet_account_id);
         PERFORM wallet_check_journal(NEW.entity_id, NEW.freeze_journal_id, 'WALLET_WITHDRAW_FREEZE', NEW.withdrawal_id,
             ARRAY[NEW.wallet_account_id], NEW.currency, NEW.requested);
         RETURN NEW;
@@ -819,6 +867,10 @@ BEGIN
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'payments are stopped' USING ERRCODE = 'LP013';
             END IF;
+            IF NEW.source = 'WITHDRAWAL' THEN
+                PERFORM wallet_no_recovery(NEW.entity_id, (SELECT w.wallet_account_id FROM wallet_withdrawals w
+                    WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id));
+            END IF;
         END IF;
         -- An end needs its proof, and no other report of a larger payment. An
         -- empty search result is no proof.
@@ -922,7 +974,7 @@ DROP INDEX journals_one_wallet_deposit;
 DROP TABLE wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
     withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, channel_transfers,
     wallet_control_events, wallet_controls;
-DROP FUNCTION wallet_transfer_owner(text, text), wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
+DROP FUNCTION wallet_transfer_owner(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
     wallet_withdrawal_guard(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text), wallet_control_log(), wallet_control_direct(),
     wallet_check_journal(text, bigint, text, text, text[], text, numeric, numeric);
