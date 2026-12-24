@@ -17,6 +17,8 @@ from check_steps import POSTGRES, blocks, docker  # noqa: E402
 from local_demo import LocalError, require  # noqa: E402
 
 HOST = "lpmm-stop-host"
+START = "systemctl start octo-pg.service"
+RECOVERS = "让它重放日志，再执行 U4"
 BOOT = """apt-get -o Acquire::Retries=3 update -qq && apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends systemd >/dev/null
 exec /lib/systemd/systemd"""
 # octo-pg.service needs docker.service and its binaries in /usr/bin.
@@ -111,7 +113,7 @@ def check(rounds):
     for n in range(rounds):
         write(f"plain{n}")
         block("U4")
-        block("U8")
+        must(START)
         seen, lost = told(f"plain{n}")
         require(lost == 0, f"普通停库第 {n + 1} 次丢失 {lost} 条")
         total += seen
@@ -119,8 +121,8 @@ def check(rounds):
 
     drop_in(r"[Service]\nTimeoutStopSec=10\n")
     held("held")
-    block("U4", "先执行 U8 让它恢复")
-    block("U8")
+    block("U4", RECOVERS)
+    must(START)
     seen, lost = told("held")
     require(lost == 0, f"到时限强制结束后丢失 {lost} 条")
     print(f"主进程不响应，到时限强制结束后恢复，已确认 {seen} 条，丢失 0 条", flush=True)
@@ -133,16 +135,15 @@ def check(rounds):
         drop_in(r"[Service]\nTimeoutStopSec=10\nKillMode=control-group\n")
         held(f"old{n}", slow=True)
         drop_in(r"[Service]\nTimeoutStopSec=10\n")
-        if "先执行 U8 让它恢复" not in (done := inside(blocks()["U4"][1])).stdout + done.stderr:
+        if RECOVERS not in (done := inside(blocks()["U4"][1])).stdout + done.stderr:
             break
-        block("U8")
+        must(START)
         require(told(f"old{n}")[1] == 0, "重放日志后仍有丢失")
-    for name in ("U4", "U8"):
-        block(name, "最新检查点之后却还有日志")
-    must("systemctl start octo-pg.service")
+    block("U4", "最新检查点之后却还有日志")
+    must(START)
     seen, lost = told(f"old{n}")
     require(lost > 0, "旧单元没有重现丢失")
-    print(f"反例，旧单元在同样情形下已确认 {seen} 条，启动后丢失 {lost} 条，U4 与 U8 均拒绝", flush=True)
+    print(f"反例，旧单元在同样情形下已确认 {seen} 条，启动后丢失 {lost} 条，U4 能够发现", flush=True)
 
 
 def main():

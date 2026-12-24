@@ -32,12 +32,10 @@ COMMANDS = [
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
 ]
 
-BLOCKS = """      - name: Run the Seoul upgrade blocks, stop PostgreSQL under systemd and try the exit of the worker
+BLOCKS = """      - name: Build the Seoul database from the runbook, stop PostgreSQL under systemd and try the exit of the worker
         timeout-minutes: 25
         run: |
-          previous=b15f8f9170105e8ee91f1844427a80959a93afe1
-          git fetch --no-tags --depth=1 origin "$previous"
-          python3 -B deploy/seoul/check_steps.py --previous "$previous"
+          python3 -B deploy/seoul/check_steps.py
           python3 -B deploy/seoul/check_stop.py --rounds 10
           python3 -B deploy/seoul/check_egress.py
 """
@@ -59,7 +57,7 @@ def enforced(text):
     if not all(re.fullmatch(r"\S+@[0-9a-f]{40}", name) for name in re.findall(r"uses: (\S+)", job)):
         raise ValueError("action not pinned")
     if job.count("\n" + BLOCKS + "      - name: " + STEP + "\n") != 1:
-        raise ValueError("upgrade blocks")
+        raise ValueError("database blocks")
     step = job.split("      - name: " + STEP + "\n")
     if len(step) != 2 or "\n      - " in step[1]:
         raise ValueError("step missing or not last")
@@ -101,7 +99,6 @@ class TestStep(unittest.TestCase):
             ("          python3 -B deploy/seoul/check_egress.py\n", ""),
             ("check_egress.py\n", "check_egress.py || true\n"),
             ("deploy/seoul/check_nomad.py\n", "deploy/seoul/check_nomad.py || true\n"),
-            ("previous=b15f8f9170105e8ee91f1844427a80959a93afe1", "previous=HEAD"),
         ):
             with self.subTest(new=new):
                 changed = text.replace(old, new)

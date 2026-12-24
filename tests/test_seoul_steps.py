@@ -1,19 +1,13 @@
 """The shape of the command blocks in the Seoul README. check_steps.py runs them."""
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy/seoul"))
 import check_steps as check  # noqa: E402
 
-FAIL = 'fail() { echo "停止：$1" >&2; exit 1; }\n'
-BACKUP = re.compile(r'set -eu\numask 077\n' + re.escape(FAIL) + r'B="\$\{B:\?[^}]+\}"\ncase "\$B" in /srv/lpmm/backup-\?\*\) ;; '
-                    r'\*\) fail "[^"]+" ;; esac\ntest -d "\$B" \|\| fail "[^"]+"\n')
 CHECK = re.compile(r"^(?:test |\[ |cmp |diff |\(cd .*sha256sum -c)|\| grep -q")
 
 
@@ -27,7 +21,7 @@ def silent(text):
 README = (ROOT / "deploy/seoul/README.md").read_text(encoding="utf-8")
 UNIT = (ROOT / "deploy/seoul/octo-pg.service").read_text(encoding="utf-8")
 # Seconds. The README shows the same table.
-LIMITS = {"nomad": 30, "docker": 15, "docker network create": 60, "psql": 600, "statement_timeout": 300, "pg_dumpall": 60, "pg_dump": 1800}
+LIMITS = {"nomad": 30, "docker": 15, "docker network create": 60, "psql": 15, "statement_timeout": 5}
 CALL = re.compile(r"(?<![\w./-])(?:/[\w./-]+/)?(nomad|docker)[ \t]+((?:-\S+[ \t]+)*[a-z][a-z-]*(?:[ \t]+[a-z][a-z-]*)*)")
 LIMIT = re.compile(r"timeout -k (\d+) (\d+) $")
 
@@ -59,10 +53,10 @@ def unbounded(text):
     """Reads of a database without a limit, or with one outside the table."""
     found = []
     for line in re.sub(r"\\\n\s*", "", text).splitlines():
-        if not re.search(r"-p (59871|59873)", line):
+        if "-p 59871" not in line:
             continue
-        call = re.search(r"PGCONNECT_TIMEOUT=5 (?:PGOPTIONS='-c statement_timeout=(\d+)s' )?timeout -k 5 (\d+) (?:runuser -u lpmm -- )?(psql|pg_dump|pg_dumpall) ", line)
-        if not call or not 0 < int(call[2]) <= LIMITS[call[3]] or (call[1] or call[3] == "psql") and not 0 < int(call[1] or 0) <= LIMITS["statement_timeout"]:
+        call = re.search(r"PGCONNECT_TIMEOUT=5 (?:PGOPTIONS='-c statement_timeout=(\d+)s' )?timeout -k 5 (\d+) (?:runuser -u \S+ -- )?psql ", line)
+        if not call or not 0 < int(call[2]) <= LIMITS["psql"] or not 0 < int(call[1] or 0) <= LIMITS["statement_timeout"]:
             found.append(line)
     return found
 
@@ -102,20 +96,34 @@ class TestUnit(unittest.TestCase):
 
 
 class TestBlocks(unittest.TestCase):
-    def test_one_check_of_the_stop(self):
-        blocks = check.blocks()
-        texts = {name: re.search(r"^# 停库是否干净.*?^ending\(\) \{\n.*?^\}\nclean\(\) \{\n.*?^\}\n", text, re.M | re.S) for name, (_, text) in blocks.items()}
-        self.assertEqual({name for name, text in texts.items() if text}, {"U4", "U5", "U7", "U8", "R3", "W4"})
-        self.assertEqual(len({text[0] for text in texts.values() if text}), 1)
-        # It comes before the first command that changes or starts something.
-        for name, change in (("U5", 'cp -a '), ("U7", "pg_ctl -w -D \"$DATA\" -l"), ("U8", "systemctl start"), ("R3", "pg_ctl -w -D \"$DATA\" -l"), ("W4", 'cp -a "$DATA/pg_hba.conf"')):
-            with self.subTest(name=name):
-                text = blocks[name][1]
-                called = re.search(r"^clean$|ending \|\| echo unreadable\)\" in clean \| recover\)", text, re.M)
-                self.assertLess(called.start(), text.index(change, texts[name].end()))
-        text = blocks["U4"][1]
+    def test_stop_is_checked(self):
+        text = check.blocks()["U4"][1]
         self.assertLess(text.index("systemctl show -p KillMode --value octo-pg.service"), text.index("systemctl stop"))
         self.assertTrue(text.endswith('clean\necho "主库已停"\n'))
+
+    def test_old_data_moves_after_the_checks(self):
+        text = check.blocks()["N1"][1]
+        order = [text.index(part) for part in ("grep -lx postgres", "-checkip", "-noout -pubkey", 'chain ||', 'chain -attime', 'mkdir "$OLD"', 'mv "$path" "$OLD/"',
+                                               "chmod 0700 /srv/lpmm", "initdb ", "listen_addresses = ''", "--action migrate", "--action seed", "listen_addresses = '$LISTEN'")]
+        self.assertEqual(order, sorted(order))
+        # The rules that N1 writes are the addresses of the job, each with a certificate, and the three local users.
+        rules = [line.split() for line in text.split("pg_hba.conf\" <<'END'\n")[1].split("END\n")[0].splitlines()]
+        self.assertEqual({(line[2], *line[3:]) for line in rules if line[0] == "local"},
+                         {("lpmm_test", "peer", "map=owner"), ("lpmm_app", "peer", "map=telemetry"), ("octologin", "peer")})
+        remote = [line for line in rules if line[0] != "local"]
+        self.assertTrue(all((line[0], line[1], line[2], line[4:]) == ("hostssl", "postgres", "lpmm_app", ["cert"]) for line in remote))
+        job = (ROOT / "deploy/seoul/nomad/lpmm.nomad.hcl").read_text(encoding="utf-8")
+        for line in remote:
+            self.assertRegex(job, '"' + re.escape(line[3].removesuffix("/32")) + '[":]')
+        gateways = re.search(r"^LISTEN=(\S+)$", text, re.M)[1].split(",")
+        self.assertEqual(sorted(ip.rsplit(".", 1)[0] for ip in gateways), sorted(line[3].rsplit(".", 1)[0] for line in remote))
+        self.assertTrue(all(ip.endswith(".1") for ip in gateways))
+
+    def test_new_keys_reach_every_backend(self):
+        text = check.blocks()["N2"][1]
+        self.assertIn("for role in platform-api ops-api worker wallet-api; do\n", text)
+        self.assertLess(text.index("/etc/octo-login/auth\n"), text.index("systemctl start octo-pg.service"))
+        self.assertLess(text.index("setfacl -m u:octologin:x /srv/lpmm"), text.index("systemctl start octo-pg.service"))
 
     def test_each_block_stands_alone(self):
         for name, (user, text) in check.blocks().items():
@@ -132,14 +140,6 @@ class TestBlocks(unittest.TestCase):
                 self.assertEqual(used - known, set())
                 for given in re.findall(r'\b([A-Z][A-Z_]*)="\$\{\1', text):
                     self.assertRegex(text, rf'(?m)^{given}="\$\{{{given}:\?[^}}]+\}}"$')
-
-    def test_backup_is_checked_first(self):
-        blocks = check.blocks()
-        users = {name for name, (_, text) in blocks.items() if '"$B' in text}
-        self.assertEqual(users, {"U3", "U5", "U6", "U7", "R2", "R3"})
-        for name in users - {"U3"}:
-            with self.subTest(name=name):
-                self.assertRegex(blocks[name][1], BACKUP)
 
     def test_each_check_says_why(self):
         for name, (_, text) in check.blocks().items():
@@ -167,7 +167,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_nomad_and_docker_end(self):
         self.assertEqual(table(README), LIMITS)
-        self.assertGreater(len(list(commands(README))), 18)
+        self.assertEqual(len(list(commands(README))), 18)
         self.assertEqual(endless(README), [])
         good = "timeout -k 5 15 docker ps"
         self.assertEqual(endless(good), [])
@@ -180,59 +180,25 @@ class TestBlocks(unittest.TestCase):
 
     def test_database_reads_end(self):
         texts = [text for _, text in check.blocks().values()]
-        self.assertEqual(sum(len(re.findall(r"-p (?:59871|59873)", text)) for text in texts), 11)
+        self.assertEqual(sum(len(re.findall(r"-p 59871", text)) for text in texts), 4)
         for text in texts:
             self.assertEqual(unbounded(text), [])
         good = "PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 psql -p 59871"
         self.assertEqual(unbounded(good), [])
-        for old, new in (("=5s", "=0s"), ("=5s", "=301s"), ("=5s", "=5"), ("5 15 ", "5 0 "), ("5 15 ", "5 601 "), ("timeout -k 5 15 ", ""),
-                         ("PGCONNECT_TIMEOUT=5 ", ""), ("PGOPTIONS='-c statement_timeout=5s' ", ""), ("5 15 psql", "5 1801 pg_dump")):
+        for old, new in (("=5s", "=0s"), ("=5s", "=6s"), ("=5s", "=5"), ("5 15 ", "5 0 "), ("5 15 ", "5 16 "), ("timeout -k 5 15 ", ""),
+                         ("PGCONNECT_TIMEOUT=5 ", ""), ("PGOPTIONS='-c statement_timeout=5s' ", "")):
             with self.subTest(new=new):
                 self.assertEqual(len(unbounded(good.replace(old, new))), 1)
-
-    def test_copy_before_the_renames(self):
-        text = check.blocks()["R2"][1]
-        order = [text.index(part) for part in ('cp -a "$B/data" "$PART"', 'mv -T "$PART" "$NEXT"', 'mv -T "$DATA" "$ISOLATED"', 'mv -T "$NEXT" "$DATA"')]
-        self.assertEqual(order, sorted(order))
-
-    def test_missing_tool_before_the_stop(self):
-        # The text of U1 with another path and stand-ins for the tools.
-        tools = ("pg_waldump", "pg_controldata", "pg_ctl", "pg_dump", "pg_dumpall", "pg_restore", "initdb", "psql")
-        for missing, says in ((None, None), ("pg_waldump", "首次发布清单第 0 条安装与 postgresql19-server 完全同版本的 postgresql19-contrib"),
-                              ("pg_restore", "缺少 pg_restore")):
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / "data").mkdir()
-                (Path(directory) / "data/PG_VERSION").write_text("19\n")
-                (Path(directory) / "bin").mkdir()
-                for name in tools:
-                    if name != missing:
-                        (Path(directory) / "bin" / name).write_text("#!/bin/sh\n")
-                        (Path(directory) / "bin" / name).chmod(0o755)
-                for name in ("du", "cut", "df", "awk"):
-                    (Path(directory) / "bin" / name).symlink_to(shutil.which(name))
-                done = subprocess.run([shutil.which("bash"), "-c", check.blocks()["U1"][1].replace("/srv/lpmm", directory)],
-                                      env={"PATH": directory + "/bin"}, capture_output=True, text=True, timeout=30)
-                self.assertEqual(done.returncode == 0, missing is None, done.stderr)
-                if says:
-                    self.assertIn(says, done.stderr)
 
     def test_first_item_before_any_stop(self):
         item = re.search(r"^- \[ \] 0\. .*?(?=^- \[ \] 1\. )", README, re.M | re.S)[0]
         package = "postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64"
         order = [item.index(part) for part in (
-            "git show cceb2a3:deploy/seoul/octo-pg.service", "/etc/systemd/system/octo-pg.service.d/socket.conf", "systemctl daemon-reload", "DropInPaths",
-            "dnf install --assumeno " + package, "出现任何升级、降级、重装或删除即停下", "dnf install " + package,
-            "postgresql19 postgresql19-server postgresql19-contrib", "pg_waldump --version")]
+            "systemctl daemon-reload", "/etc/systemd/system/octo-pg.service.d/socket.conf", "DropInPaths",
+            "dnf install --assumeno " + package, "出现任何升级、降级、重装或删除即停下", "dnf install " + package, "pg_waldump --version")]
         self.assertEqual(order, sorted(order))
-        for part in ("不得重启或升级 docker", "不得卸载 `/srv/lpmm`", "Requires=docker.service"):
-            self.assertIn(part, item)
         # Always the locked version, never whatever the repository has today.
         self.assertEqual(set(re.findall(r"dnf install (?:--assumeno )?(\S+?)`", item)), {package})
-
-    def test_space_before_the_stop(self):
-        text = check.blocks()["U1"][1]
-        self.assertIn('if [ "$free" -lt "$((used * 4))" ]; then', text)
-        self.assertLess(check.NAMES.index("U1"), check.NAMES.index("U2"))
 
 
 if __name__ == "__main__":

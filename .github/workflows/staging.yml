@@ -59,12 +59,10 @@ jobs:
           diff -r "$RUNNER_TEMP/first" "$RUNNER_TEMP/second"
           tar -xf "$RUNNER_TEMP/first/lpmm-linux-amd64.tar" -C "$RUNNER_TEMP" lpmm
           "$RUNNER_TEMP/lpmm" -h
-      - name: Run the Seoul upgrade blocks, stop PostgreSQL under systemd and try the exit of the worker
+      - name: Build the Seoul database from the runbook, stop PostgreSQL under systemd and try the exit of the worker
         timeout-minutes: 25
         run: |
-          previous=b15f8f9170105e8ee91f1844427a80959a93afe1
-          git fetch --no-tags --depth=1 origin "$previous"
-          python3 -B deploy/seoul/check_steps.py --previous "$previous"
+          python3 -B deploy/seoul/check_steps.py
           python3 -B deploy/seoul/check_stop.py --rounds 10
           python3 -B deploy/seoul/check_egress.py
       - name: Press native amd64 wallet images under the limits of the Nomad job
