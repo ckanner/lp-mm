@@ -162,6 +162,23 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 10.20.0.24:8082 --wallet-origin https://wallet.example.test --wallet-proxy 10.20.0.34
 ```
 
+不带 `--wallet-file` 时，钱包的客户接口一律答 `UNAVAILABLE`。要开放注册与登录，把它指向一份仅属主可读（0600）的 JSON。以下均为占位，`secret` 是 32 字节以上随机数的 base64：
+
+```json
+{
+  "currentKey": 1,
+  "keys": [{"version": 1, "secret": "<base64>"}],
+  "supportEmail": "help@example.test",
+  "smtp": {"host": "mail.example.test", "port": 465, "security": "tls", "username": "<账号>", "password": "<密码>",
+           "sender": "no-reply@example.test", "senderName": "<发件人名称>", "authorityFile": ""}
+}
+```
+
+- 密钥丢失后，客户邮箱无法解密，也无法再登录。须与数据库备份分开保管。旧版本密钥在换密钥完成并关闭登记之前不得从文件中移除。
+- `security` 只能是 `tls`（通常 465）或 `starttls`（通常 587），没有明文方式。`authorityFile` 为空时使用系统信任的证书机构。缺少整段 `smtp` 时，注册与重发不可用，已有客户仍可登录。
+- 钱包 API 需能访问发信服务器。它必须能取得真实的客户来源地址，否则按来源的限流会由全部客户共用。
+- 其他进程带上这个参数会拒绝启动。
+
 ### 网页
 
 分别复制 `web/artifacts/sites/platform/` 和 `web/artifacts/sites/ops/` 到各自机器。只需锁定版本的 Node.js、本站证书和上游 CA。以下命令在平台包目录执行。
