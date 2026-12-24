@@ -125,6 +125,9 @@ func testWalletTablesUpgrade(t *testing.T) {
 		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'en-US',1);
 		 INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
 		 VALUES('issuer','u1',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'))`,
+		`INSERT INTO wallet_email_tokens(token_hash,entity_id,uid,purpose,target_email_hmac,target_email_hmac_key_version,identity_revision,expires_at)
+		 VALUES(sha256('link'),'issuer','u1','VERIFY_EMAIL',sha256('mail'),1,1,now()+interval '10 minutes')`,
+		"UPDATE wallet_email_tokens SET consumed_at=now()",
 		"UPDATE wallet_users SET email_verified_at=now() WHERE uid='u1'",
 		"INSERT INTO wallet_controls(entity_id,control,halted,changed_by,reason) VALUES('issuer','PAYOUT',true,'admin','start')",
 	} {
