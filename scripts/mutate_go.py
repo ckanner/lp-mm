@@ -749,6 +749,14 @@ def wallet_security():
     detect(store, "wallet_rekey.go", "behind = behind || u.Due > 0", "behind = false", "TestWalletRekey")
 
 
+def wallet_kyc():
+    """OC05: papers of a customer that do not open are never counted as moved."""
+    store = "internal/adapters/postgres"
+    detect(store, "kyc_seals.go", "		if done {", "		if done || true {", "TestWalletRekeyPapers")
+    detect(store, "kyc_seals.go", "	if err != nil {\n		return nil, nil, false\n	}\n", "	_ = err\n", "TestWalletRekeyPapers")
+    detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")
+
+
 def wallet_codec():
     wire = "internal/adapters/wire"
     detect(wire, "wallet.go", "amount.Parse(s, b.scale(r, keys, descriptor))", "amount.Parse(s, amount.MaxScale+0*b.scale(r, keys, descriptor))", "TestWalletScale")
@@ -966,6 +974,7 @@ def main():
     wallet_codec()
     wallet_signin()
     wallet_security()
+    wallet_kyc()
     wallet_channels()
     position_engine()
     order_contention()

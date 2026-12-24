@@ -54,7 +54,7 @@ func (d *rekeyTrial) Query(_ context.Context, q string, args ...any) (pgx.Rows, 
 		return nil, errStep
 	}
 	if strings.HasPrefix(q, "-- name: OtherWalletKeys ") {
-		return &useRows{tables: []string{"kyc_drafts"}[:map[bool]int{true: 1}[d.other]]}, nil
+		return &useRows{tables: []string{"wallet_payouts"}[:map[bool]int{true: 1}[d.other]]}, nil
 	}
 	return &useRows{tables: args[len(args)-1].([]string), due: d.due}, nil
 }
@@ -124,7 +124,7 @@ func TestWalletRekeyCommand(t *testing.T) {
 		return out.String()
 	}
 	const table = "wallet_users replaced=0 left=0 kept=4\n"
-	if out := run(r, nil); !strings.HasPrefix(out, table) || strings.Count(out, "\n") != 5 || asked != "lpmm_test lpmm_app " {
+	if out := run(r, nil); !strings.HasPrefix(out, table) || strings.Count(out, "\n") != 10 || asked != "lpmm_test lpmm_app " {
 		t.Fatal(out, asked)
 	}
 	for user, want := range map[string]error{"lpmm_test": errRuntime, "lpmm_app": errRuntime} {
@@ -145,7 +145,7 @@ func TestWalletRekeyCommand(t *testing.T) {
 		t.Fatal(out)
 	}
 	trial.due, trial.other = 0, true
-	if out := run(r, errRekeyOther); !strings.HasSuffix(out, "kyc_drafts replaced=0 left=5 kept=0\n") || strings.Count(out, "\n") != 6 {
+	if out := run(r, errRekeyOther); !strings.HasSuffix(out, "wallet_payouts replaced=0 left=5 kept=0\n") || strings.Count(out, "\n") != 11 {
 		t.Fatal(out)
 	}
 	trial.other, trial.recorded = false, 1

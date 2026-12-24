@@ -46,6 +46,8 @@ var keyGroups = []keyGroup{
 		"wallet_email_tokens.target_email_hmac_key_version"}, (*WalletAuth).rekeyUser},
 	{[]string{"wallet_totp_factors"}, []string{"wallet_totp_factors.secret_key_version"}, (*WalletAuth).rekeyFactor},
 	{[]string{"wallet_mail_outbox"}, []string{"wallet_mail_outbox.payload_hmac_key_version", "wallet_mail_outbox.payload_key_version"}, (*WalletAuth).rekeyMail},
+	{[]string{"kyc_drafts", "kyc_applications", "kyc_beneficial_owners", "kyc_review_events", "kyc_attachments"}, []string{"kyc_drafts.payload_key_version", "kyc_applications.content_hmac_key_version",
+		"kyc_applications.payload_key_version", "kyc_beneficial_owners.details_key_version", "kyc_review_events.note_key_version", "kyc_attachments.dek_key_version"}, (*WalletAuth).rekeyKYC},
 }
 
 // Rekey moves every row that can be computed again to the current key. The owner

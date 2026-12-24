@@ -22,7 +22,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		requireOK(t, err)
 		// With another value and version, and what stays the same.
-		change, keys, rest, digest, sealed := []string{}, []string{}, "to_jsonb(r)", "", ""
+		change, keys, rest, digest, sealed, lead := []string{}, []string{}, "to_jsonb(r)", "", "", ""
 		for _, c := range columns {
 			key, next := c+"_key_version", c+"=sha256("+c+")"
 			if short, ok := strings.CutSuffix(c, "_cipher"); ok {
@@ -33,6 +33,8 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			} else {
 				digest = c
 			}
+			// The last one speaks for the row: a digest, wherever there is one.
+			lead = key
 			change, keys = append(change, next, key+"="+key+"+1"), append(keys, key)
 			rest += "-'" + c + "'-'" + key + "'"
 		}
@@ -65,14 +67,16 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		}
 		d.run(t, each)
 		before, all := read(), d.facts(t)
-		one := " WHERE ctid=(SELECT min(ctid) FROM " + table + ")"
+		one := " WHERE ctid=(SELECT min(ctid) FROM " + table + " WHERE " + lead + " IS NOT NULL)"
 		bad := map[string]string{
-			"digest without its version": digest + "=sha256(" + digest + ")",
-			"version without its digest": digest + "_key_version=" + digest + "_key_version+1",
-			"version repeated":           strings.Replace(set, digest+"_key_version+1", digest+"_key_version", 1),
-			"version goes back":          strings.Replace(set, digest+"_key_version+1", digest+"_key_version-1", 1),
-			"another customer with it":   set + ",entity_id='other'",
-			"another time with it":       set + "," + clock + "=" + clock + "-interval '1 hour'",
+			"version alone":            lead + "=" + lead + "+1",
+			"version repeated":         strings.Replace(set, lead+"+1", lead, 1),
+			"version goes back":        strings.Replace(set, lead+"+1", lead+"-1", 1),
+			"another customer with it": set + ",entity_id='other'",
+			"another time with it":     set + "," + clock + "=" + clock + "-interval '1 hour'",
+		}
+		if digest != "" {
+			bad["digest without its version"] = digest + "=sha256(" + digest + ")"
 		}
 		if table == "channel_webhook_events" {
 			bad["another customer with it"] = set + ",provider='other'"
@@ -83,7 +87,8 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		if sealed != "" {
 			bad["sealed value under the old key"] = strings.Replace(set, strings.TrimSuffix(sealed, "_cipher")+"_key_version+1", strings.TrimSuffix(sealed, "_cipher")+"_key_version", 1)
 		}
-		if sealed != "" {
+		// Where the row has no digest, this is the change of its key.
+		if sealed != "" && digest != "" {
 			key := strings.TrimSuffix(sealed, "_cipher") + "_key_version"
 			bad["sealed value alone"] = sealed + "=" + sealed + "||'\\x01'," + key + "=" + key + "+1"
 		}
@@ -102,7 +107,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		if tag.RowsAffected() == 0 || read() != before {
 			t.Fatal("no row, or more than the key of it, changed in", table)
 		}
-		expect(t, d.b, "(SELECT count(*)=(SELECT count(*) FROM "+table+") AND bool_and((old_versions->>'"+digest+"_key_version')::int+1=(new_versions->>'"+digest+"_key_version')::int AND recorded_at>now()-interval '10 minutes') FROM wallet_rekeys WHERE table_name='"+table+"')"+
+		expect(t, d.b, "(SELECT count(*)=(SELECT count("+lead+") FROM "+table+") AND bool_and((old_versions->>'"+lead+"')::int+1=(new_versions->>'"+lead+"')::int AND recorded_at>now()-interval '10 minutes') FROM wallet_rekeys WHERE table_name='"+table+"')"+
 			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND NOT EXISTS (SELECT FROM "+table+" r WHERE to_jsonb(r)@>k.row_key AND to_jsonb(r)@>k.new_versions))"+
 			" AND NOT EXISTS (SELECT FROM wallet_rekeys k,jsonb_object_keys(old_versions||new_versions) c WHERE c NOT LIKE '%_key_version')"+
 			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND (SELECT count(*) FROM jsonb_object_keys(row_key))<>(SELECT indnkeyatts FROM pg_index WHERE indrelid='"+table+"'::regclass AND indisprimary))")

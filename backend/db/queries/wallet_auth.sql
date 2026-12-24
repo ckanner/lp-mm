@@ -283,9 +283,9 @@ UPDATE wallet_users u SET email_cipher = c.new_email_cipher, email_key_version =
 FROM wallet_email_changes c WHERE c.entity_id = sqlc.arg(entity_id) AND c.change_id = sqlc.arg(change_id) AND u.entity_id = c.entity_id AND u.uid = c.uid;
 
 -- name: LockWalletDocument :one
--- Its owner sent it for this purpose, and nobody has refused or removed it.
+-- Its owner sent it for this purpose, and nobody has refused, replaced or removed it.
 SELECT attachment_id FROM kyc_attachments WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id) AND slot = 'recoveryIdentity'
-    AND deleted_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE;
+    AND detached_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE;
 
 -- name: AddWalletRecovery :exec
 INSERT INTO wallet_recoveries (entity_id, recovery_id, uid, kind, attachment_id, fund_revision, identity_revision)

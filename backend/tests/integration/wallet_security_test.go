@@ -632,13 +632,14 @@ func TestWalletRecovery(t *testing.T) {
 	p.bind(t)
 	document := func(uid, id, slot string) {
 		t.Helper()
-		d.run(t, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,key_version) VALUES('issuer','"+id+"','"+uid+"','"+slot+"','image/png',10,#"+id+"#,'"+id+"',1)")
+		d.run(t, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version,detached_at) VALUES('issuer',@"+id+"@,'"+uid+"','"+slot+"','image/png',10,#"+id+"#,'"+id+"',~"+id+"~,1,CASE WHEN '"+id+"'='a4' THEN now() END)")
 	}
 	uid := p.pass.Session.UID
-	document(uid, "a1", "recoveryIdentity")
-	document(uid, "a2", "identityFront")
+	// Of another kind, refused by the scanner, and replaced by the customer.
+	document(uid, "a2", "addressProof")
 	document(uid, "a3", "recoveryIdentity")
-	d.run(t, "UPDATE kyc_attachments SET scan_status='REJECTED',scanned_at=now() WHERE attachment_id='a3'")
+	document(uid, "a4", "recoveryIdentity")
+	d.run(t, "UPDATE kyc_attachments SET scan_status='REJECTED',scan_report='x',scanned_at=now() WHERE attachment_id=@a3@")
 	in := login(p.email, customerPassword)
 	in.Recovery = true
 	rescue, err := c.SignIn(ctx, from(1), in)
@@ -661,14 +662,16 @@ func TestWalletRecovery(t *testing.T) {
 		return err
 	}
 	link := mailed()
-	lost := walletauth.RecoveryRequest{Kind: "LOST_TOTP", Attachment: "a1", Token: link}
+	lost := walletauth.RecoveryRequest{Kind: "LOST_TOTP", Attachment: numbered("a1"), Token: link}
 	forgot := walletauth.RecoveryRequest{Kind: "LOST_FUND_PASSWORD", Fund: ports.NewSecret("another secret for the money"), Token: link}
 	answered(t, start(rescue.Session, forgot), "FORBIDDEN")
-	for _, id := range []string{"a2", "a3", "a9"} {
+	for _, id := range []string{"a2", "a3", "a4", "a9"} {
 		bad := lost
-		bad.Attachment = id
+		bad.Attachment = numbered(id)
 		answered(t, start(rescue.Session, bad), "ATTACHMENT_INVALID")
 	}
+	d.run(t, "UPDATE kyc_attachments SET detached_at=now() WHERE attachment_id=@a3@")
+	document(uid, "a1", "recoveryIdentity")
 	answered(t, start(rescue.Session, lost), "")
 	answered(t, start(rescue.Session, lost), "CONFLICT")
 	expect(t, d.b, "(SELECT status='ACTIVE' FROM wallet_totp_factors) AND (SELECT count(*)=2 FROM wallet_security_cooldowns)")

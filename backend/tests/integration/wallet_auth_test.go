@@ -5,7 +5,9 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -19,8 +21,9 @@ import (
 )
 
 // Synthetic values only. #name# is a digest, ~name~ is a sealed value and
-// {name} is a deadline that many seconds away.
-var walletMacro = regexp.MustCompile(`#[a-zA-Z0-9@.-]+#|~[a-zA-Z0-9-]+~|\{[0-9]+\}`)
+// {name} is a deadline that many seconds away. @name@ is a number that a customer
+// has chosen for a document or an owner.
+var walletMacro = regexp.MustCompile(`#[a-zA-Z0-9@.-]+#|@[a-z0-9]+@|~[a-zA-Z0-9-]+~|\{[0-9]+\}`)
 
 func walletSQL(sql string) string {
 	return walletMacro.ReplaceAllStringFunc(sql, func(mark string) string {
@@ -28,12 +31,20 @@ func walletSQL(sql string) string {
 		switch mark[0] {
 		case '#':
 			return "sha256('" + value + "'::bytea)"
+		case '@':
+			return "'" + numbered(value) + "'"
 		case '~':
 			return "decode(repeat(md5('" + value + "'),4),'hex')"
 		default:
 			return "(clock_timestamp()+interval '" + value + " seconds')"
 		}
 	})
+}
+
+// numbered is what @name@ stands for.
+func numbered(name string) string {
+	h := md5.Sum([]byte(name))
+	return fmt.Sprintf("%x-%x-%x-%x-%x", h[:4], h[4:6], h[6:8], h[8:10], h[10:])
 }
 
 type walletTables struct {

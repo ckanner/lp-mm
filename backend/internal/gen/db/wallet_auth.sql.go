@@ -725,7 +725,7 @@ func (q *Queries) LockWalletAddresses(ctx context.Context, entityID string) erro
 
 const lockWalletDocument = `-- name: LockWalletDocument :one
 SELECT attachment_id FROM kyc_attachments WHERE entity_id = $1 AND uid = $2 AND attachment_id = $3 AND slot = 'recoveryIdentity'
-    AND deleted_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE
+    AND detached_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE
 `
 
 type LockWalletDocumentParams struct {
@@ -734,7 +734,7 @@ type LockWalletDocumentParams struct {
 	AttachmentID string
 }
 
-// Its owner sent it for this purpose, and nobody has refused or removed it.
+// Its owner sent it for this purpose, and nobody has refused, replaced or removed it.
 func (q *Queries) LockWalletDocument(ctx context.Context, arg LockWalletDocumentParams) (string, error) {
 	row := q.db.QueryRow(ctx, lockWalletDocument, arg.EntityID, arg.Uid, arg.AttachmentID)
 	var attachment_id string
