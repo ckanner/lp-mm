@@ -95,6 +95,21 @@ lpmm --runtime /srv/lpmm --action seed
 
 维护完成后，配置 PostgreSQL 的私网监听、服务端证书和客户端 CA，限制 `pg_hba.conf` 为各后端地址的 `hostssl postgres lpmm_app <单机地址/32> cert`，移除宽泛规则，禁止网络 trust。数据库证书 SAN 包含数据库 IP，客户端证书 CN 为 `lpmm_app`。重启主库。之后如需迁移、初始化或运行 `lpmm --runtime /srv/lpmm --action onboard --merchant test-alpha`，须停业务进程，恢复本机专用套接字模式再维护。
 
+#### 钱包换密钥登记
+
+首次部署不登记任何版本，新写入的行直接使用当前密钥。以后更换摘要或加密密钥时，服务只能把已有行换到属主登记过的版本。流程见[带密钥摘要的换密钥](../docs/delivery/OC02.md#带密钥摘要的换密钥)，登记与关闭由数据库属主在本机专用套接字上执行，不用 `lpmm_app`，两人复核，每个表与版本列各一行。以收款目标的摘要密钥升到版本 2 为例：
+
+```sql
+INSERT INTO wallet_key_versions (table_name, key_column, key_version, registered_by, reference)
+VALUES ('wallet_beneficiaries', 'target_hmac_key_version', 2, '<登记人>', '<工单号>');
+-- 该表替换完成后立即关闭，再核对行数。关闭后不能重新打开。
+UPDATE wallet_key_versions SET closed_at = now()
+WHERE table_name = 'wallet_beneficiaries' AND key_column = 'target_hmac_key_version' AND key_version = 2;
+SELECT table_name, count(*) FROM wallet_rekeys GROUP BY table_name;
+```
+
+登记打开期间不发布其他变更。登记未关闭时，低版本的行仍可被服务替换一次。
+
 ### API 和任务
 
 各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
