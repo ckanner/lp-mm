@@ -22,6 +22,8 @@ var (
 	ErrRekeyLeft = errors.New("rows in use remain under another key")
 	// ErrRekeyForeign means that somebody else replaced keys at the same time.
 	ErrRekeyForeign = errors.New("the entries differ from what was replaced")
+	// ErrRekeyOther means that tables beyond the groups still need an older key.
+	ErrRekeyOther = errors.New("other tables hold rows under another key")
 )
 
 // Rekeyed is what became of one table. Left rows are in use, kept ones are
@@ -62,7 +64,18 @@ func (s *WalletAuth) Rekey(ctx context.Context, owner *Store, by, reference stri
 			return out, err
 		}
 	}
-	return out, nil
+	var others []db.OtherWalletKeysRow
+	err := owner.WithinFacts(ctx, func(f *Facts) (err error) {
+		others, err = f.q.OtherWalletKeys(ctx, s.vault.current)
+		return err
+	})
+	for _, o := range others {
+		out = append(out, Rekeyed{Table: o.TableName, Left: o.Rows})
+	}
+	if err == nil && len(others) > 0 {
+		err = ErrRekeyOther
+	}
+	return out, err
 }
 
 func (s *WalletAuth) rekey(ctx context.Context, owner *Store, g keyGroup, by, reference string) ([]Rekeyed, error) {
@@ -183,8 +196,12 @@ func (s *WalletAuth) rekeyUser(ctx context.Context, f *Facts, after string) (str
 		}
 	}
 	if email, ok := s.named(known, user.EmailHmacKeyVersion, user.EmailHmac); ok && user.EmailHmacKeyVersion < target {
-		if err = f.q.RekeyWalletUser(ctx, db.RekeyWalletUserParams{EntityID: s.entity, Uid: user.Uid, KeyVersion: target,
-			EmailCipher: s.vault.seal(s.address(user.Uid), []byte(email)), EmailHmac: s.digest(target, email)}); err != nil {
+		// Whoever has moved to an address since then got it sealed with the current key.
+		sealed := user.EmailCipher
+		if user.EmailKeyVersion < target {
+			sealed = s.vault.seal(s.address(user.Uid), []byte(email))
+		}
+		if err = f.q.RekeyWalletUser(ctx, db.RekeyWalletUserParams{EntityID: s.entity, Uid: user.Uid, KeyVersion: target, EmailCipher: sealed, EmailHmac: s.digest(target, email)}); err != nil {
 			return after, nil, err
 		}
 		moved[0]++

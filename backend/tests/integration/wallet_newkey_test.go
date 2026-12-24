@@ -5,6 +5,9 @@ package integration
 import (
 	"errors"
 	"fmt"
+	"os"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -222,4 +225,89 @@ func TestWalletNewKeyRefuses(t *testing.T) {
 	requireOK(t, err)
 	_, err = openCustomers(t, d.b, walletKey(2)).enter(t, 2, "two@example.test", customerPassword)
 	answered(t, err, "")
+}
+
+// A customer who moves while the next key is current already has an address
+// under that key and a digest under the older one.
+func TestWalletNewKeyAfterMove(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	next := openCustomers(t, d.b, walletKey(2), walletKey(1))
+	p := openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "first@example.test")
+	p.customers = next
+	d.letters(t)
+	_, err := next.ChangeEmail(ctx, from(1), p.pass.Session, walletauth.EmailRequest{Password: ports.NewSecret(customerPassword), Email: ports.NewSecret("second@example.test")})
+	answered(t, err, "")
+	for _, link := range [][2]string{{"mail.changeEmailOld", "first@example.test"}, {"mail.changeEmailNew", "second@example.test"}} {
+		_, _, err = next.ConfirmEmailChange(ctx, from(1), p.pass.Session, tokenIn(t, next.letter(t), link[0], link[1], "/change-email"))
+		answered(t, err, "")
+	}
+	p.email = "second@example.test"
+	p.signIn(t, customerPassword)
+	p.bind(t)
+	expect(t, d.a, "(SELECT (email_key_version,email_hmac_key_version)=(2,1) FROM wallet_users)")
+	got, err := next.store.Rekey(ctx, postgres.New(d.a), "owner", "case-1")
+	requireOK(t, err)
+	if got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || len(got) != 5 {
+		t.Fatal("wrong count", got)
+	}
+	expect(t, d.a, "(SELECT (email_key_version,email_hmac_key_version)=(2,2) FROM wallet_users)")
+	d.past(t, "DELETE FROM wallet_login_guards")
+	p.customers = openCustomers(t, d.b, walletKey(2))
+	p.signIn(t, customerPassword)
+
+	// The older key is gone. The change that is over had been sealed with it.
+	d.past(t, "UPDATE wallet_email_changes SET new_email_key_version=1")
+	_, err = p.ReadEmailChange(ctx, p.pass.Session)
+	answered(t, err, "NOT_FOUND")
+	_, err = p.CancelEmailChange(ctx, from(1), p.pass.Session)
+	answered(t, err, "NOT_FOUND")
+}
+
+// Tables that no group replaces are named, and the command does not claim to be
+// done while one of them needs the older key.
+func TestWalletNewKeyElsewhere(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	p := openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
+	d.past(t, kycDraft+"'app1','"+p.pass.Session.UID+"','INDIVIDUAL',~d1~,1)")
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	if !errors.Is(err, postgres.ErrRekeyOther) {
+		t.Fatal("said that all is done", got, err)
+	}
+	if len(got) != 6 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || got[5] != (postgres.Rekeyed{Table: "kyc_drafts", Left: 1}) {
+		t.Fatal("wrong tables", got)
+	}
+	d.past(t, "UPDATE kyc_drafts SET payload_key_version=2")
+	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
+	if requireOK(t, err); len(got) != 5 {
+		t.Fatal("wrong tables", got)
+	}
+
+	// Every key of the database is replaced, named, or left out for a reason:
+	// counters run out, and the log is never written again.
+	raw, err := os.ReadFile("../../db/queries/wallet_rekey.sql")
+	requireOK(t, err)
+	covered := map[string]bool{"wallet_key_versions": true, "wallet_login_guards": true, "wallet_security_events": true}
+	for _, r := range got {
+		covered[r.Table] = true
+	}
+	named := map[string]string{}
+	for _, m := range regexp.MustCompile(`FROM (\w+) WHERE ([^\n]*_version <> [^\n]*)`).FindAllStringSubmatch(string(raw), -1) {
+		named[m[1]] = " " + m[2]
+	}
+	rows, err := d.a.Query(ctx, "SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema,table_name)"+
+		" WHERE c.table_schema=current_schema() AND t.table_type='BASE TABLE' AND c.column_name LIKE '%key\\_version'")
+	requireOK(t, err)
+	keys, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (k [2]string, err error) { return k, r.Scan(&k[0], &k[1]) })
+	requireOK(t, err)
+	for _, k := range keys {
+		if !covered[k[0]] && !strings.Contains(named[k[0]], " "+k[1]+" <> ") {
+			t.Error("a key that nobody mentions", k)
+		}
+	}
+	if len(keys) < 30 || len(named) != 14 {
+		t.Fatal("nothing compared", len(keys), len(named))
+	}
 }

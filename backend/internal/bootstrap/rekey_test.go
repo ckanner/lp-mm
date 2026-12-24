@@ -21,6 +21,7 @@ type rekeyTrial struct {
 	open        int64
 	recorded    int64
 	failUse     bool
+	other       bool
 }
 
 func (d *rekeyTrial) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) { return d, nil }
@@ -48,9 +49,12 @@ func (d *rekeyTrial) Exec(_ context.Context, q string, _ ...any) (pgconn.Command
 	return pgconn.CommandTag{}, nil
 }
 
-func (d *rekeyTrial) Query(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
+func (d *rekeyTrial) Query(_ context.Context, q string, args ...any) (pgx.Rows, error) {
 	if d.failUse {
 		return nil, errStep
+	}
+	if strings.HasPrefix(q, "-- name: OtherWalletKeys ") {
+		return &useRows{tables: []string{"kyc_drafts"}[:map[bool]int{true: 1}[d.other]]}, nil
 	}
 	return &useRows{tables: args[len(args)-1].([]string), due: d.due}, nil
 }
@@ -64,6 +68,10 @@ type useRows struct {
 
 func (r *useRows) Next() bool { r.at++; return r.at <= len(r.tables) }
 func (r *useRows) Scan(dest ...any) error {
+	if len(dest) == 2 {
+		*dest[0].(*string), *dest[1].(*int64) = r.tables[r.at-1], 5
+		return nil
+	}
 	*dest[0].(*string), *dest[1].(*int64), *dest[2].(*int64) = r.tables[r.at-1], r.due, 4
 	return nil
 }
@@ -136,7 +144,11 @@ func TestWalletRekeyCommand(t *testing.T) {
 	if out := run(r, errRekeyLeft); !strings.HasPrefix(out, "wallet_users replaced=0 left=1 kept=4\n") {
 		t.Fatal(out)
 	}
-	trial.due, trial.recorded = 0, 1
+	trial.due, trial.other = 0, true
+	if out := run(r, errRekeyOther); !strings.HasSuffix(out, "kyc_drafts replaced=0 left=5 kept=0\n") || strings.Count(out, "\n") != 6 {
+		t.Fatal(out)
+	}
+	trial.other, trial.recorded = false, 1
 	run(r, errRekeyForeign)
 	trial.recorded, trial.failUse = 0, true
 	run(r, errRekey)

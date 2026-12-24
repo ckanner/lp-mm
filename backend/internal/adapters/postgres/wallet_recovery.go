@@ -15,11 +15,20 @@ import (
 const underReview = "PENDING_REVIEW"
 
 func (s *WalletAuth) recovery(ctx context.Context, f *Facts, uid string) (walletauth.Recovery, walletauth.Refusal, error) {
-	row, err := f.q.WalletRecovery(ctx, db.WalletRecoveryParams{EntityID: s.entity, Uid: uid})
+	row, err := f.q.WalletRecovery(ctx, db.WalletRecoveryParams{EntityID: s.entity, Uid: uid, LifeUs: micros(s.rules.Review)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return walletauth.Recovery{}, walletauth.ErrMissing, nil
 	}
 	return walletauth.Recovery{ID: row.RecoveryID, Kind: row.Kind, Status: row.Status, SubmittedAt: moment(row.CreatedAt), DecidedAt: moment(row.DecidedAt)}, granted, err
+}
+
+// overdue closes a request that nobody has decided in time.
+func (s *WalletAuth) overdue(ctx context.Context, f *Facts, who subject, uid string) error {
+	n, err := f.q.EndWalletRecovery(ctx, db.EndWalletRecoveryParams{EntityID: s.entity, Uid: uid, LifeUs: micros(s.rules.Review)})
+	if err != nil || n == 0 {
+		return err
+	}
+	return s.log(ctx, f, who, uid, "RECOVERY_REVIEW", "EXPIRED")
 }
 
 func (s *WalletAuth) Recovery(ctx context.Context, uid string) (walletauth.Recovery, error) {
@@ -41,6 +50,9 @@ func (s *WalletAuth) Recover(ctx context.Context, from walletauth.Origin, c wall
 		refusal, err := s.hold(ctx, f, who, c, kind)
 		if err != nil || refusal != granted {
 			return refusal, err
+		}
+		if err = s.overdue(ctx, f, who, c.UID); err != nil {
+			return granted, err
 		}
 		last, _, err := s.recovery(ctx, f, c.UID)
 		if err != nil {
@@ -100,6 +112,9 @@ func (s *WalletAuth) Review(ctx context.Context, from walletauth.Origin, in wall
 		if err != nil {
 			return granted, err
 		}
+		if err = s.overdue(ctx, f, who, uid); err != nil {
+			return granted, err
+		}
 		row, err := f.q.ReadWalletRecovery(ctx, db.ReadWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID})
 		if err != nil {
 			return granted, err
@@ -118,7 +133,7 @@ func (s *WalletAuth) Review(ctx context.Context, from walletauth.Origin, in wall
 		case row.ReviewedBy == in.By:
 			return walletauth.ErrForbidden, nil
 		case row.ReviewedBy == "":
-			if err = f.q.ReviewWalletRecovery(ctx, db.ReviewWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID, Reviewer: by}); err == nil {
+			if err = f.q.ReviewWalletRecovery(ctx, db.ReviewWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID, Reviewer: by, Reason: in.Reason}); err == nil {
 				err = s.log(ctx, f, who, uid, kind, "")
 			}
 		default:

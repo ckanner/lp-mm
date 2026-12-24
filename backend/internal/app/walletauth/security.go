@@ -42,6 +42,18 @@ type Enrollment struct {
 	ExpiresAt   time.Time
 }
 
+// Look says which second secret is being looked at, and by whom. The holder of
+// a link and the one of a session cannot use up the looks of each other: the
+// link is the way to get rid of somebody who has the password.
+type Look string
+
+const (
+	AtCode Look = "CODE"
+	AtFund Look = "FUND"
+	ByLink Look = "FUND_BY_LINK"
+	noLook Look = ""
+)
+
 // proof is what somebody with a session has to know besides.
 type proof struct {
 	kind           string
@@ -66,6 +78,22 @@ func (s Service) prove(ctx context.Context, from Origin, who Session, p proof) (
 		}
 		return Challenge{}, answer
 	}
+	// Whoever knows a second secret gets the look back at once.
+	look := func(at Look, judge func() (bool, error), reason string, answer Refusal) error {
+		if err := s.Store.Guess(ctx, from, c, at); err != nil {
+			_, err = excused(err)
+			return err
+		}
+		right, err := judge()
+		if err != nil {
+			return s.unjudged(ctx, func(ctx context.Context) error { return s.known(ctx, from, c, at) }, err)
+		}
+		if !right {
+			_, err = wrong(reason, answer)
+			return err
+		}
+		return s.Store.Spare(ctx, from, c, at)
+	}
 	if c.Disabled || c.Identity != who.Revision {
 		return excused(ErrUnauthenticated)
 	}
@@ -80,27 +108,39 @@ func (s Service) prove(ctx context.Context, from Origin, who Session, p proof) (
 		if *p.fund == (ports.Secret{}) {
 			return excused(ErrNoFundPassword)
 		}
-		if right, err = s.Hasher.Verify(ctx, *p.fund, c.Fund); err != nil {
-			return excused(err)
-		}
-		if !right {
-			return wrong("BAD_FUND_PASSWORD", ErrFundPassword)
+		if err = look(AtFund, func() (bool, error) { return s.Hasher.Verify(ctx, *p.fund, c.Fund) }, "BAD_FUND_PASSWORD", ErrFundPassword); err != nil {
+			return Challenge{}, err
 		}
 	}
 	if c.Factor.ID != "" && !p.lost {
 		if p.code == (ports.Secret{}) {
 			return excused(ErrCodeMissing)
 		}
-		if c.Step = c.Factor.step(p.code, c.At); c.Step == 0 {
-			return wrong("BAD_CODE", ErrCode)
+		if err = look(AtCode, func() (bool, error) { c.Step = c.Factor.step(p.code, c.At); return c.Step != 0, nil }, "BAD_CODE", ErrCode); err != nil {
+			return Challenge{}, err
 		}
 	}
 	return c, s.Store.Pardon(ctx, from, c)
 }
 
+// known gives back what was counted for somebody who has proved a secret.
+func (s Service) known(ctx context.Context, from Origin, c Challenge, at Look) error {
+	if err := s.Store.Pardon(ctx, from, c); err != nil {
+		return err
+	}
+	return s.Store.Spare(ctx, from, c, at)
+}
+
 // fresh hashes a new secret, unless one of the current ones is the same. The
-// password that signs in must never also move money.
-func (s Service) fresh(ctx context.Context, next ports.Secret, c Challenge) (*Credential, error) {
+// password that signs in must never also move money. The answer may tell what a
+// current one is, so it costs a look for good, unless it was proved before. Of
+// two that were not, a link tells even without a fund password.
+func (s Service) fresh(ctx context.Context, from Origin, next ports.Secret, c Challenge, kind string, at Look) (*Credential, error) {
+	if at == ByLink || at == AtFund && c.Fund.Hash != nil {
+		if err := s.Store.Guess(ctx, from, c, at); err != nil {
+			return nil, err
+		}
+	}
 	for _, old := range []Credential{c.Credential, c.Fund} {
 		if old.Hash == nil {
 			continue
@@ -110,6 +150,9 @@ func (s Service) fresh(ctx context.Context, next ports.Secret, c Challenge) (*Cr
 			return nil, err
 		}
 		if same {
+			if err = s.Store.Reject(ctx, from, c.Email, c.UID, kind, "REUSED"); err != nil {
+				return nil, err
+			}
 			return nil, ErrReused
 		}
 	}
@@ -133,12 +176,12 @@ func (s Service) apply(ctx context.Context, from Origin, c Challenge, change Cha
 }
 
 // ForgotPassword answers the same whether the address is known or not.
-func (s Service) ForgotPassword(ctx context.Context, from Origin, email ports.Secret) (time.Time, error) {
+func (s Service) ForgotPassword(ctx context.Context, from Origin, email, device ports.Secret) (time.Time, error) {
 	if s.Letters == nil {
 		return time.Time{}, ErrUnavailable
 	}
 	defer s.even(ctx, s.Now())
-	return s.Store.Forget(ctx, from, email, s.writer(ResetPassword))
+	return s.Store.Forget(ctx, from, email, deviceDigest(device), s.writer(ResetPassword))
 }
 
 // ResetPassword trusts whoever reads the mail of the address. That also verifies
@@ -153,11 +196,12 @@ func (s Service) ResetPassword(ctx context.Context, from Origin, token, next por
 	if !strong(next, c.Email) {
 		return Pass{}, ErrWeak
 	}
-	login, err := s.fresh(ctx, next, c)
+	const kind = "PASSWORD_RESET"
+	login, err := s.fresh(ctx, from, next, c, kind, ByLink)
 	if err != nil {
 		return Pass{}, err
 	}
-	return s.apply(ctx, from, c, Change{Kind: "PASSWORD_RESET", Cooldown: "LOGIN_PASSWORD_RESET", Token: digest, Login: login}, false)
+	return s.apply(ctx, from, c, Change{Kind: kind, Cooldown: "LOGIN_PASSWORD_RESET", Token: digest, Login: login}, false)
 }
 
 // ChangePassword ends also the session that asked for it.
@@ -170,7 +214,7 @@ func (s Service) ChangePassword(ctx context.Context, from Origin, who Session, i
 	if err != nil {
 		return Pass{}, err
 	}
-	login, err := s.fresh(ctx, in.Next, c)
+	login, err := s.fresh(ctx, from, in.Next, c, kind, AtFund)
 	if err != nil {
 		return Pass{}, err
 	}
@@ -190,7 +234,7 @@ func (s Service) SetFundPassword(ctx context.Context, from Origin, who Session, 
 	if err != nil {
 		return Pass{}, err
 	}
-	fund, err := s.fresh(ctx, in.Next, c)
+	fund, err := s.fresh(ctx, from, in.Next, c, kind, noLook)
 	if err != nil {
 		return Pass{}, err
 	}

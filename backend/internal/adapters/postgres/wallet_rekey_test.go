@@ -90,7 +90,7 @@ func TestWalletRekey(t *testing.T) {
 		countOf("RekeyWalletUser", 1), countOf("RekeyWalletChange", 1), countOf("RekeyWalletToken", 1), gone("NextWalletUserKey"), gone("NextWalletUserKey")}, closed(3, none...))
 	rest := slices.Concat(opened(1, 10, use("wallet_totp_factors", 1, 0)), []sqlStep{factor, countOf("RekeyWalletFactor", 1), gone("NextWalletFactorKey"), gone("NextWalletFactorKey")}, closed(1, use("wallet_totp_factors", 0, 0)),
 		opened(2, 11, use("wallet_mail_outbox", 1, 0)), []sqlStep{letter, countOf("RekeyWalletMail", 1), gone("NextWalletMailKey"), gone("NextWalletMailKey")}, closed(1, use("wallet_mail_outbox", 0, 0)))
-	steps := slices.Concat(first, rest)
+	steps := slices.Concat(first, rest, []sqlStep{rowOf("OtherWalletKeys")})
 	got, err := rekeyRun(t, steps, nil)
 	want := []Rekeyed{{"wallet_users", 1, 0, 0}, {"wallet_email_changes", 1, 0, 1}, {"wallet_email_tokens", 1, 0, 1}, {"wallet_totp_factors", 1, 0, 0}, {"wallet_mail_outbox", 1, 0, 0}}
 	if err != nil || !slices.Equal(got, want) {
@@ -116,8 +116,9 @@ func TestWalletRekey(t *testing.T) {
 		s[2] = rowOf("OpenWalletKeys", int64(0), int64(0))
 		return append(s, closed(0, tables...)...)
 	}
-	if _, err = rekeyRun(t, slices.Concat(idle(none...), idle(use("wallet_totp_factors", 0, 0)), idle(use("wallet_mail_outbox", 0, 0))), nil); err != nil {
-		t.Error(err)
+	if got, err = rekeyRun(t, slices.Concat(idle(none...), idle(use("wallet_totp_factors", 0, 0)), idle(use("wallet_mail_outbox", 0, 0)), []sqlStep{rowOf("OtherWalletKeys", []any{"kyc_drafts", int64(3)}, []any{"wallet_payouts", int64(1)})}), nil); err != ErrRekeyOther ||
+		len(got) != 7 || got[5] != (Rekeyed{"kyc_drafts", 0, 3, 0}) || got[6] != (Rekeyed{"wallet_payouts", 0, 1, 0}) {
+		t.Error("tables nobody replaces", got, err)
 	}
 
 	// Rows that do not open, or not to what their digest says, stay as they are.
@@ -130,7 +131,7 @@ func TestWalletRekey(t *testing.T) {
 	}
 	broken := slices.Concat(idle(none...), opened(1, 0, use("wallet_totp_factors", 0, 1)), []sqlStep{rowOf("NextWalletFactorKey", "F1", "U1", []byte("sealed"), int32(1)), gone("NextWalletFactorKey")}, closed(0, use("wallet_totp_factors", 0, 1)),
 		opened(2, 0, use("wallet_mail_outbox", 0, 2)), []sqlStep{rowOf("NextWalletMailKey", "M1", "mail.verifyEmail", make([]byte, 32), int32(1), []byte("sealed"), int32(1)),
-			rowOf("NextWalletMailKey", "M2", "mail.verifyEmail", make([]byte, 32), int32(1), old.vault.seal(old.envelope("M2", "mail.verifyEmail"), []byte("{}")), int32(1)), gone("NextWalletMailKey")}, closed(0, use("wallet_mail_outbox", 0, 2)))
+			rowOf("NextWalletMailKey", "M2", "mail.verifyEmail", make([]byte, 32), int32(1), old.vault.seal(old.envelope("M2", "mail.verifyEmail"), []byte("{}")), int32(1)), gone("NextWalletMailKey")}, closed(0, use("wallet_mail_outbox", 0, 2)), []sqlStep{rowOf("OtherWalletKeys")})
 	if got, err = rekeyRun(t, broken, nil); err != nil || got[3] != (Rekeyed{"wallet_totp_factors", 0, 0, 1}) || got[4] != (Rekeyed{"wallet_mail_outbox", 0, 0, 2}) {
 		t.Error(got, err)
 	}

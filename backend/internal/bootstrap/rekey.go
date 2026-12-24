@@ -18,6 +18,7 @@ var (
 	errRekey        = errors.New("换密钥没有完成，可原样重跑；请核对钱包密钥文件、操作人、工单号与本机主库")
 	errRekeyClosed  = errors.New("该密钥版本的登记已关闭，但仍有在用的行停在其他版本；请启用更高的版本后重跑")
 	errRekeyLeft    = errors.New("仍有在用的行没有换到当前版本，登记保持打开；请确认全部钱包进程的 currentKey 已切换后重跑，仍有剩余时逐行查明，不得改写")
+	errRekeyOther   = errors.New("上列表中还有旧密钥版本的行，本命令不能替换；旧密钥必须保留，直到这些表接入换密钥")
 	errRekeyForeign = errors.New("登记已关闭，但换密钥记录的行数与本次替换不一致；请查明是否有其他操作者")
 )
 
@@ -78,7 +79,7 @@ func (r Runtime) rekey(ctx context.Context, env []string, out io.Writer, pool po
 			return errRekey
 		}
 	}
-	for cause, message := range map[error]error{postgres.ErrInvalid: errConfig, postgres.ErrRekeyClosed: errRekeyClosed, postgres.ErrRekeyLeft: errRekeyLeft, postgres.ErrRekeyForeign: errRekeyForeign} {
+	for cause, message := range map[error]error{postgres.ErrInvalid: errConfig, postgres.ErrRekeyClosed: errRekeyClosed, postgres.ErrRekeyLeft: errRekeyLeft, postgres.ErrRekeyOther: errRekeyOther, postgres.ErrRekeyForeign: errRekeyForeign} {
 		if errors.Is(err, cause) {
 			return message
 		}

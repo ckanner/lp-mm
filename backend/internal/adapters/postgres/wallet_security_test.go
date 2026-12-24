@@ -76,6 +76,23 @@ func TestWalletEvidence(t *testing.T) {
 	s := authFor(t, nil)
 	later := walletProved
 	later.Identity++
+	// Guesses at a password end with it. Looks at a second secret do not: a new
+	// identity is one letter away for whoever has the mailbox.
+	seen := map[string]bool{}
+	for _, at := range []walletauth.Look{walletauth.AtCode, walletauth.AtFund, walletauth.ByLink} {
+		one, day := s.looks("U1", at)[0], s.looks("U1", at)[1]
+		kind := map[walletauth.Look]string{walletauth.AtCode: "CODE", walletauth.AtFund: "FUND", walletauth.ByLink: "FUND"}[at]
+		if one.kind != kind || day.kind != kind+"_DAY" || one.allowed != 5 || day.allowed != 10 || one.window != 15*time.Minute || day.window != 24*time.Hour || !slices.Equal(one.current, day.current) || seen[string(one.current)] {
+			t.Error("wrong looks", at)
+		}
+		seen[string(one.current)] = true
+		walletPath(t, "look at "+string(at), slices.Concat(free, free), nil, func(s *WalletAuth) error { return s.Guess(t.Context(), walletWho, walletProved, at) })
+	}
+	guess := func(s *WalletAuth) error { return s.Guess(t.Context(), walletWho, walletProved, walletauth.AtCode) }
+	walletPath(t, "no looks left", counted(stamp(walletAt), true), walletauth.Locked(walletAt), guess)
+	walletPath(t, "no looks left today", slices.Concat(free, counted(stamp(walletAt), false)), walletauth.Locked(walletAt), guess)
+	back := countOf("ReturnWalletAttempt", 1)
+	walletPath(t, "spared", []sqlStep{back, back}, nil, func(s *WalletAuth) error { return s.Spare(t.Context(), walletWho, walletProved, walletauth.AtCode) })
 	if a, b := s.proofs(walletProved), s.proofs(later); a.kind != "PROOF" || a.allowed != 5 || slices.Equal(a.current, b.current) || !slices.Equal(a.current, s.proofs(walletProved).current) {
 		t.Error("a new identity inherits the wrong guesses of the old one")
 	}
@@ -83,15 +100,20 @@ func TestWalletEvidence(t *testing.T) {
 
 func TestWalletForget(t *testing.T) {
 	forget := func(s *WalletAuth) error {
-		again, err := s.Forget(t.Context(), walletWho, walletEmail, notice(t))
+		again, err := s.Forget(t.Context(), walletWho, walletEmail, []byte("device"), notice(t))
 		if err == nil && !again.Equal(walletAt) {
 			t.Error("wrong time", again)
 		}
 		return err
 	}
 	free, event := counted(notLocked, false), countOf("AddWalletEvent", 1)
-	head := slices.Concat(free, free, turned(1))
-	walletPath(t, "sent", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), countOf("AddWalletMail", 1), event}), nil, forget)
+	known := func(yes bool) sqlStep { return rowOf("KnownWalletDevice", yes) }
+	asked := slices.Concat(free, free, turned(1))
+	head := slices.Concat(asked, []sqlStep{known(false)}, free)
+	mail := countOf("AddWalletMail", 1)
+	walletPath(t, "sent to a known browser", slices.Concat(asked, []sqlStep{known(true), rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), mail, event}), nil, forget)
+	walletPath(t, "enough for today", slices.Concat(asked, []sqlStep{known(false)}, counted(stamp(walletAt), false), []sqlStep{countOf("ReturnWalletTurn", 1)}), walletauth.Limited(walletAt), forget)
+	walletPath(t, "sent", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), mail, event}), nil, forget)
 	walletPath(t, "unknown", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", ""), event}), nil, forget)
 	walletPath(t, "disabled", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", func(v []any) { v[0] = "DISABLED" }), event}), nil, forget)
 	walletPath(t, "too soon", slices.Concat(free, free, turned(0)), walletauth.Limited(walletAt), forget)
@@ -167,6 +189,10 @@ func TestWalletAddressChange(t *testing.T) {
 		return rowOf("WalletEmailChange", "C1", s.vault.seal(s.address("U1"), []byte("next@example.test")), int32(1), true, true, false, status, stamp(walletAt), stamp(walletAt.Add(time.Minute)))
 	}
 	none := sqlError("WalletEmailChange", pgx.ErrNoRows)
+	// A change that is over is not shown without its key. One that is open needs it.
+	old := func(status string) []sqlStep {
+		return []sqlStep{rowOf("WalletEmailChange", "C1", []byte("sealed long ago"), int32(9), true, true, false, status, stamp(walletAt), stamp(walletAt))}
+	}
 	var got walletauth.EmailChange
 	read := func(s *WalletAuth) (err error) {
 		got, err = s.EmailChange(t.Context(), "U1")
@@ -179,6 +205,11 @@ func TestWalletAddressChange(t *testing.T) {
 	}
 	if err := walletRun(t, []sqlStep{none}, nil, read); err != walletauth.ErrMissing {
 		t.Error("a change out of nowhere", err)
+	}
+	for status, want := range map[string]error{"COMPLETED": walletauth.ErrMissing, "CANCELLED": walletauth.ErrMissing, "EXPIRED": walletauth.ErrMissing, "PENDING": walletauth.ErrUnavailable} {
+		if err := walletRun(t, old(status), nil, read); err != want {
+			t.Error("a change without its key", status, err)
+		}
 	}
 
 	event, user, closed := countOf("AddWalletEvent", 1), userRow("ACTIVE", 3, 2, true), countOf("CloseWalletEmailChange", 1)
@@ -199,7 +230,8 @@ func TestWalletAddressChange(t *testing.T) {
 	head := slices.Concat(turned(1), turned(1), readable)
 	begun := slices.Concat(head, []sqlStep{user, countOf("CloseWalletEmailChange", 0), countOf("AddWalletEmailChange", 1)})
 	walletPath(t, "proposed", slices.Concat(begun, []sqlStep{link, mail, rowOf("WalletAddressTaken", ""), link, mail, event, state("PENDING")}), nil, propose)
-	walletPath(t, "proposed a taken one", slices.Concat(begun, []sqlStep{link, mail, rowOf("WalletAddressTaken", "U2"), evidenceRow(t, "U2", nil), mail, event, state("PENDING")}), nil, propose)
+	walletPath(t, "proposed a taken one", slices.Concat(begun, []sqlStep{link, mail, rowOf("WalletAddressTaken", "U2"), evidenceRow(t, "U2", nil)}, counted(notLocked, false), []sqlStep{mail, event, state("PENDING")}), nil, propose)
+	walletPath(t, "proposed a taken one once more", slices.Concat(begun, []sqlStep{link, mail, rowOf("WalletAddressTaken", "U2"), evidenceRow(t, "U2", nil)}, counted(stamp(walletAt), false), []sqlStep{event, state("PENDING")}), nil, propose)
 	walletPath(t, "proposed too often", turned(0), walletauth.Limited(walletAt), propose)
 	walletPath(t, "written to too often", slices.Concat(turned(1), turned(0)), walletauth.Limited(walletAt), propose)
 	walletPath(t, "changed since", slices.Concat(head, []sqlStep{userRow("ACTIVE", 4, 2, true), event}), walletauth.ErrConflict, propose)
@@ -266,22 +298,24 @@ func TestWalletRecoveries(t *testing.T) {
 		return err
 	}
 	document, open := rowOf("LockWalletDocument", "A1"), state("PENDING_REVIEW")
-	walletPath(t, "lost authenticator", []sqlStep{user, state("REJECTED"), document, used, added, event, open}, nil, start)
-	if err := walletRun(t, []sqlStep{user, none, document, used, added, event, open}, nil, start); err != nil {
+	intime := countOf("EndWalletRecovery", 0)
+	walletPath(t, "after one that nobody decided", []sqlStep{user, countOf("EndWalletRecovery", 1), event, state("REJECTED"), document, used, added, event, open}, nil, start)
+	walletPath(t, "lost authenticator", []sqlStep{user, intime, state("REJECTED"), document, used, added, event, open}, nil, start)
+	if err := walletRun(t, []sqlStep{user, intime, none, document, used, added, event, open}, nil, start); err != nil {
 		t.Error("the first request", err)
 	}
-	walletPath(t, "one is open", []sqlStep{user, open, event}, walletauth.ErrConflict, start)
-	if err := walletRun(t, []sqlStep{user, none, sqlError("LockWalletDocument", pgx.ErrNoRows), event}, nil, start); err != walletauth.ErrDocument {
+	walletPath(t, "one is open", []sqlStep{user, intime, open, event}, walletauth.ErrConflict, start)
+	if err := walletRun(t, []sqlStep{user, intime, none, sqlError("LockWalletDocument", pgx.ErrNoRows), event}, nil, start); err != walletauth.ErrDocument {
 		t.Error("no document", err)
 	}
-	walletPath(t, "used link", []sqlStep{user, state("REJECTED"), document, countOf("UseWalletToken", 0), event}, walletauth.ErrToken, start)
+	walletPath(t, "used link", []sqlStep{user, intime, state("REJECTED"), document, countOf("UseWalletToken", 0), event}, walletauth.ErrToken, start)
 	walletPath(t, "changed since", []sqlStep{userRow("ACTIVE", 4, 2, true), event}, walletauth.ErrConflict, start)
 	request = walletauth.Request{ID: "R1", Kind: "LOST_FUND_PASSWORD", Fund: &walletauth.Credential{}, Token: []byte("token")}
-	walletPath(t, "forgot", []sqlStep{user, state("REJECTED"), used, rowOf("AddWalletFundPassword", int64(2)), added, event, open}, nil, start)
+	walletPath(t, "forgot", []sqlStep{user, intime, state("REJECTED"), used, rowOf("AddWalletFundPassword", int64(2)), added, event, open}, nil, start)
 }
 
 func TestWalletReview(t *testing.T) {
-	in := walletauth.Review{ID: "R1", By: "second", Approve: true}
+	in := walletauth.Review{ID: "R1", By: "second", Approve: true, Reason: "seen"}
 	review := func(s *WalletAuth) error {
 		_, err := s.Review(t.Context(), walletWho, in)
 		return err
@@ -291,19 +325,21 @@ func TestWalletReview(t *testing.T) {
 		return rowOf("ReadWalletRecovery", kind, status, pgtype.Int8{Int64: 2, Valid: kind == "LOST_FUND_PASSWORD"}, identity, by)
 	}
 	const open = "PENDING_REVIEW"
+	intime := countOf("EndWalletRecovery", 0)
 	state := rowOf("WalletRecovery", "R1", "LOST_TOTP", "APPROVED", stamp(walletAt), stamp(walletAt))
 	decided := countOf("DecideWalletRecovery", 1)
 	calm := []sqlStep{rowOf("MoveWalletUser", int64(4)), countOf("EndWalletIdentity", 1), countOf("AddWalletCooldown", 1), event, state}
-	walletPath(t, "first approval", []sqlStep{owner, user, request("LOST_TOTP", open, 3, ""), countOf("ReviewWalletRecovery", 1), event, state}, nil, review)
-	walletPath(t, "second approval", slices.Concat([]sqlStep{owner, user, request("LOST_TOTP", open, 3, "first"), decided, countOf("RetireWalletFactor", 1)}, calm), nil, review)
-	walletPath(t, "second approval of a password", slices.Concat([]sqlStep{owner, user, request("LOST_FUND_PASSWORD", open, 3, "first"), decided}, calm), nil, review)
-	walletPath(t, "twice by one", []sqlStep{owner, user, request("LOST_TOTP", open, 3, "second")}, walletauth.ErrForbidden, review)
-	walletPath(t, "decided", []sqlStep{owner, user, request("LOST_TOTP", "REJECTED", 3, "first")}, walletauth.ErrConflict, review)
-	walletPath(t, "changed since", []sqlStep{owner, user, request("LOST_TOTP", open, 2, "first")}, walletauth.ErrConflict, review)
-	walletPath(t, "disabled", []sqlStep{owner, userRow("DISABLED", 3, 2, true), request("LOST_TOTP", open, 3, "first")}, walletauth.ErrConflict, review)
+	walletPath(t, "first approval", []sqlStep{owner, user, intime, request("LOST_TOTP", open, 3, ""), countOf("ReviewWalletRecovery", 1), event, state}, nil, review)
+	walletPath(t, "second approval", slices.Concat([]sqlStep{owner, user, intime, request("LOST_TOTP", open, 3, "first"), decided, countOf("RetireWalletFactor", 1)}, calm), nil, review)
+	walletPath(t, "second approval of a password", slices.Concat([]sqlStep{owner, user, intime, request("LOST_FUND_PASSWORD", open, 3, "first"), decided}, calm), nil, review)
+	walletPath(t, "twice by one", []sqlStep{owner, user, intime, request("LOST_TOTP", open, 3, "second")}, walletauth.ErrForbidden, review)
+	walletPath(t, "decided", []sqlStep{owner, user, intime, request("LOST_TOTP", "REJECTED", 3, "first")}, walletauth.ErrConflict, review)
+	walletPath(t, "too late", []sqlStep{owner, user, countOf("EndWalletRecovery", 1), event, request("LOST_TOTP", "REJECTED", 3, "first")}, walletauth.ErrConflict, review)
+	walletPath(t, "changed since", []sqlStep{owner, user, intime, request("LOST_TOTP", open, 2, "first")}, walletauth.ErrConflict, review)
+	walletPath(t, "disabled", []sqlStep{owner, userRow("DISABLED", 3, 2, true), intime, request("LOST_TOTP", open, 3, "first")}, walletauth.ErrConflict, review)
 	walletPath(t, "nobody's", []sqlStep{rowOf("WalletRecoveryOwner", "")}, walletauth.ErrMissing, review)
 	in.Approve, in.Reason = false, "blurred"
-	walletPath(t, "refused", []sqlStep{owner, userRow("DISABLED", 3, 2, true), request("LOST_TOTP", open, 2, ""), decided, event, state}, nil, review)
+	walletPath(t, "refused", []sqlStep{owner, userRow("DISABLED", 3, 2, true), intime, request("LOST_TOTP", open, 2, ""), decided, event, state}, nil, review)
 }
 
 func TestWalletSeeds(t *testing.T) {

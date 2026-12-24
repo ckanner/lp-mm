@@ -50,7 +50,34 @@ func (s *WalletAuth) evidence(ctx context.Context, f *Facts, uid string) (wallet
 func (s *WalletAuth) proofs(c walletauth.Challenge) counter {
 	return counter{s.vault.digests(func(key []byte) []byte {
 		return keyed(key, "proof", s.entity, c.UID, strconv.FormatInt(c.Identity, 10))
-	}), guardProof, s.rules.Proof}
+	}), guardProof, s.rules.Proof, s.rules.Window}
+}
+
+// looks count for the customer, whatever becomes of the identity: whoever has
+// the mailbox can end one every minute.
+func (s *WalletAuth) looks(uid string, at walletauth.Look) []counter {
+	kind := string(walletauth.AtFund)
+	if at == walletauth.AtCode {
+		kind = string(at)
+	}
+	d := s.vault.digests(func(key []byte) []byte { return keyed(key, "look", s.entity, uid, string(at)) })
+	return []counter{{d, kind, s.rules.Guess.Window, s.rules.Window}, {d, kind + daily, s.rules.Guess.Day, walletauth.Day}}
+}
+
+func (s *WalletAuth) Guess(ctx context.Context, from walletauth.Origin, c walletauth.Challenge, at walletauth.Look) error {
+	return s.decide(ctx, "guess", func(f *Facts) (walletauth.Refusal, error) {
+		locked, err := s.countAll(ctx, f, s.about(from, c.Email), s.looks(c.UID, at))
+		if err != nil || !locked.IsZero() {
+			return walletauth.Locked(locked), err
+		}
+		return granted, nil
+	})
+}
+
+func (s *WalletAuth) Spare(ctx context.Context, _ walletauth.Origin, c walletauth.Challenge, at walletauth.Look) error {
+	return s.decide(ctx, "spare", func(f *Facts) (walletauth.Refusal, error) {
+		return granted, s.giveBack(ctx, f, false, s.looks(c.UID, at))
+	})
 }
 
 func (s *WalletAuth) Examine(ctx context.Context, from walletauth.Origin, uid string) (walletauth.Challenge, error) {
@@ -115,7 +142,7 @@ func (s *WalletAuth) calm(ctx context.Context, f *Facts, uid, reason string) err
 	return f.q.AddWalletCooldown(ctx, db.AddWalletCooldownParams{EntityID: s.entity, Uid: uid, CooldownID: rand.Text(), Reason: reason, Hours: int32(s.rules.Cooldown / time.Hour)})
 }
 
-func (s *WalletAuth) Forget(ctx context.Context, from walletauth.Origin, email ports.Secret, letter walletauth.Writer) (time.Time, error) {
+func (s *WalletAuth) Forget(ctx context.Context, from walletauth.Origin, email ports.Secret, device []byte, letter walletauth.Writer) (time.Time, error) {
 	var again time.Time
 	who := s.about(from, email)
 	err := s.decide(ctx, "forget", func(f *Facts) (walletauth.Refusal, error) {
@@ -126,6 +153,19 @@ func (s *WalletAuth) Forget(ctx context.Context, from walletauth.Origin, email p
 		ends, taken, err := s.turn(ctx, f, guardForgot, who.email)
 		if err != nil || !taken {
 			return walletauth.Limited(ends), err
+		}
+		known, err := f.q.KnownWalletDevice(ctx, db.KnownWalletDeviceParams{EntityID: s.entity, DeviceHash: device, Digests: who.email.all})
+		if err != nil {
+			return granted, err
+		}
+		if !known {
+			if locked, err = s.count(ctx, f, who, s.letters(who.email, guardForgot)); err != nil {
+				return granted, err
+			}
+			if !locked.IsZero() {
+				// No letter, no turn: the customer may ask from another browser.
+				return walletauth.Limited(locked), f.q.ReturnWalletTurn(ctx, db.ReturnWalletTurnParams{EntityID: s.entity, Kind: guardForgot, Digests: who.email.all})
+			}
 		}
 		again = ends
 		uid, err := f.q.WalletAddressTaken(ctx, db.WalletAddressTakenParams{EntityID: s.entity, Digests: who.email.all})
@@ -289,6 +329,10 @@ func (s *WalletAuth) change(ctx context.Context, f *Facts, uid string) (walletau
 	if err != nil {
 		return walletauth.EmailChange{}, granted, err
 	}
+	// A change that is over may outlive its key. Then nobody can show it any more.
+	if _, gone := s.vault.key(row.NewEmailKeyVersion); gone != nil && row.Status != "PENDING" {
+		return walletauth.EmailChange{}, walletauth.ErrMissing, nil
+	}
 	email, err := s.vault.unseal(row.NewEmailKeyVersion, s.address(uid), row.NewEmailCipher)
 	return walletauth.EmailChange{ID: row.ChangeID, Status: row.Status, Email: ports.NewSecret(string(email)), OldRequired: row.OldRequired, OldConfirmed: row.OldConfirmed,
 		NewConfirmed: row.NewConfirmed, ExpiresAt: moment(row.ExpiresAt), ResendAt: moment(row.ResendAt)}, granted, err
@@ -358,7 +402,7 @@ func (s *WalletAuth) Propose(ctx context.Context, from walletauth.Origin, c wall
 			err = s.side(ctx, f, c.UID, in.ID, false, in.Enter)
 		} else {
 			reason = "EMAIL_TAKEN"
-			err = s.notify(ctx, f, taken, in.Notice)
+			err = s.notify(ctx, f, who, next.email, taken, in.Notice)
 		}
 		if err != nil {
 			return granted, err
