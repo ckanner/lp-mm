@@ -139,6 +139,8 @@ class TestSeoul(unittest.TestCase):
             self.assertEqual(api["args"][-1], web["Config"]["ipv4_address"])
             self.assertEqual(web["Env"]["LPMM_SITE_API"], "https://" + api["args"][3])
             self.assertEqual(web["Env"]["LPMM_SITE_ORIGIN"], api["args"][5])
+            # The small wallet group was measured with this option. The others keep Node's defaults.
+            self.assertEqual(web["Env"].get("NODE_OPTIONS"), "--max-semi-space-size=1" if site == "wallet" else None)
 
     def test_wallet_stays_private(self):
         groups, _ = self.groups(wallet=True)

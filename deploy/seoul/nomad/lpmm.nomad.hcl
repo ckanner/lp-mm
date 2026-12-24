@@ -35,9 +35,11 @@ locals {
       ip     = "172.28.24.31"
       api    = "172.28.24.21:8082"
       origin = "https://wallet.localhost:15175"
-      # Enough for a private preview: ten uploads of 5 MiB at once fit, twenty
-      # do not. The node has no room for more beside the other groups.
+      # Both processes admit four attachments of 5 MiB at a time. Measured by
+      # check_memory.py, together with the option of Node below, which collects
+      # forwarded bytes early instead of keeping some 64 MiB of them.
       memory = { site = 96, api = 128 }
+      node   = "--max-semi-space-size=1"
     }
   }
   sites = merge({
@@ -58,7 +60,7 @@ locals {
       ip    = s.ip
       net   = k
       args  = []
-      env = {
+      env = merge({
         LPMM_SITE_LISTEN = s.ip
         LPMM_SITE_PORT   = "8443"
         LPMM_SITE_ORIGIN = s.origin
@@ -66,7 +68,7 @@ locals {
         LPMM_SITE_CERT   = "/srv/lpmm/crt"
         LPMM_SITE_KEY    = "/srv/lpmm/key"
         LPMM_SITE_CA     = "/srv/lpmm/ca"
-      }
+      }, { for name in ["NODE_OPTIONS"] : name => s.node if k == "wallet" })
       memory = try(s.memory.site, 384)
     } },
     { for k, s in local.sites : "${k}-api" => {
