@@ -125,15 +125,6 @@ for (const [name, finish] of Object.entries(attachments))
       return deadline.signal;
     });
     t.onTestFinished(() => wait.mockRestore());
-    const listen = await free();
-    const host = `wallet.localhost:${listen}`;
-    const env = {
-      LPMM_SITE_CERT: site.pem,
-      LPMM_SITE_KEY: join(root, "site.key"),
-      LPMM_SITE_CA: api.pem,
-      LPMM_SITE_PORT: String(listen),
-      LPMM_SITE_ORIGIN: `https://${host}`,
-    };
     // The upstream answers ordinary requests and holds every attachment.
     const open = new Set();
     const back = createServer(api, (req, res) => {
@@ -149,6 +140,16 @@ for (const [name, finish] of Object.entries(attachments))
     back.listen(0, "127.0.0.1");
     await once(back, "listening");
     t.onTestFinished(() => back.close());
+    // Chosen while the upstream listens, or both could get the same port.
+    const listen = await free();
+    const host = `wallet.localhost:${listen}`;
+    const env = {
+      LPMM_SITE_CERT: site.pem,
+      LPMM_SITE_KEY: join(root, "site.key"),
+      LPMM_SITE_CA: api.pem,
+      LPMM_SITE_PORT: String(listen),
+      LPMM_SITE_ORIGIN: `https://${host}`,
+    };
     const server = launch(
       ["wallet"],
       { ...env, LPMM_SITE_API: `https://127.0.0.1:${back.address().port}` },
