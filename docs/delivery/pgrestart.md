@@ -14,7 +14,7 @@
 | T44 迟到回报 | `TestPressureLateCompanion` 及其 6 个子例 |
 | [T64 测试网对冲](./T34-live.md) | [TestSpotTestnetPostgres](../../backend/internal/bootstrap/testnet_pg_test.go) 验证客户成交、模拟外单丢回执、换只读 worker 查原单与入账。另验[部分成交、明细不足、撤余和拒绝](./T64-terminal.md) |
 
-共 11 个顶层用例、2 个到期分支和 6 个迟到分支。两个容器分别运行 `integration.test` 的 10 个进程用例和 `bootstrap.test` 的 1 个对冲用例及其 12 个必验子例。`unknown_inventory` 用真实 SQL 核对余额待刷新、只有一种资产或已过期时停报停单，`public_seed` 核对没有场所账户时新库不写期初、收款方和库存，报价直接拒绝，`split`、`split_sell` 核对单笔上限小于敞口时分批对冲：第二批使用新编号，回执丢失和查无此单期间重启不重发、占用不释放，查回后卖出方向净仓归零、买入方向只余手续费零头。换成只读 worker 后，新询价与此前有效的报价都返回 `NO_QUOTE`。新增 [upgrade_00036](../../backend/internal/bootstrap/position_upgrade_pg_test.go) 验证原站原角色升级、重复启动与持仓写入约束。[upgrade_00037](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以非空机构账本升级，核对余额、授权与钱包记账约束。[upgrade_00041](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以非空机构账本与钱包账本升级，以实际角色逐表、逐列尝试读写删。[upgrade_00043](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以已有客户、余额与机构持仓的库升级，再以服务角色完成一笔兑换、一次钱包对账与一次通道状态登记，并确认该角色不能直接写持仓批次。两类冷恢复须分别核对历史投影回滚与受管 00043 的完整数据及[交易户错账重算](./BG12-exchange.md)。具体范围见[本机压测与冷恢复](./T44-local.md)。
+共 11 个顶层用例、2 个到期分支和 6 个迟到分支。两个容器分别运行 `integration.test` 的 10 个进程用例和 `bootstrap.test` 的 1 个对冲用例及其 12 个必验子例。`unknown_inventory` 用真实 SQL 核对余额待刷新、只有一种资产或已过期时停报停单，`public_seed` 核对没有场所账户时新库不写期初、收款方和库存，报价直接拒绝，`split`、`split_sell` 核对单笔上限小于敞口时分批对冲：第二批使用新编号，回执丢失和查无此单期间重启不重发、占用不释放，查回后卖出方向净仓归零、买入方向只余手续费零头。换成只读 worker 后，新询价与此前有效的报价都返回 `NO_QUOTE`。新增 [upgrade_00036](../../backend/internal/bootstrap/position_upgrade_pg_test.go) 验证原站原角色升级、重复启动与持仓写入约束。[upgrade_00037](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以非空机构账本升级，核对余额、授权与钱包记账约束。[upgrade_00041](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以非空机构账本与钱包账本升级，以实际角色逐表、逐列尝试读写删。[upgrade_00043](../../backend/internal/bootstrap/wallet_upgrade_pg_test.go) 以已有客户、余额与机构持仓的库升级，再以服务角色完成一笔兑换、一次钱包对账与一次通道状态登记，并确认该角色不能直接写持仓批次。两类冷恢复须分别核对历史投影回滚与受管 00044 的完整数据及[交易户错账重算](./BG12-exchange.md)。具体范围见[本机压测与冷恢复](./T44-local.md)。
 
 T64 使用隔离的 PostgreSQL 19 实例和应用数据库角色，场所余额、行情、校验及回报用本地替身。客户买入 0.05 BTC 后，按 70,000 USDT 单价发送一次模拟买入。丢失回执时保留占用、禁止新报价。更换只读 worker 后，通过原单查回成交，扣除 0.00005 BTC 手续费，核对 BTC 库存从 1.5 增至 1.54995，USDT 从 10,000 减至 6,500。验证只有一笔成交、持仓剩余 −0.00005 BTC、恢复队列关闭且占用释放。整个过程不访问币安，不计入外部测试网验收。
 
@@ -36,6 +36,8 @@ python3 -B scripts/ci_pgrestart.py
 ```
 
 容器异常退出、缺失或重复用例、跳过、失败、缺少整包通过事件、两条 T44 运行记录不符合 seed 44、1 轮、2 个 worker、1 次询价时均失败。成功后仅保留固定用例名、合成参数和范围标记，摘要保留 14 天。原始输出、数据库日志、备份和临时目录不上传。
+
+容器失败或超时时，作业日志只列出容器退出码、失败或未结束的用例名，以及固定类别：`DATA_RACE`、`PANIC`、`TEST_TIMEOUT`、`NO_SPACE`、`MISSING_SCHEMA`，都不符合时写 `NO_KNOWN_KIND`。`PROCESS` 一行汇总整个进程的输出，竞态报告和崩溃写在标准错误里，不能对应到用例。用例名取自脚本内的清单，清单以外的一律写 `UNLISTED_TEST`。原文不进入日志。
 
 本回归只检查本机进程级恢复和小样。内存文件系统无法验证断电后的物理持久性、真实磁盘时延、跨机房容灾或生产恢复目标。容量、同轮故障、正式评审、实盘授权和发布分别取证。
 

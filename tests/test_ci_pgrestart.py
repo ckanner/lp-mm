@@ -1,7 +1,9 @@
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -208,3 +210,76 @@ class TestIsolatedPostgres(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 ci.run()
         self.assertEqual(calls, ["docker"])
+
+    def explain(self, items, *, stderr=b"", error=None):
+        text = "\n".join(x if isinstance(x, str) else json.dumps(x) for x in items).encode()
+        error = error or subprocess.CalledProcessError(1, ["docker"], output=b"raw", stderr=stderr)
+        with patch.object(ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text)) as convert:
+            said = ci.explain(error)
+        self.assertEqual(convert.call_args.args[0], ["go", "tool", "test2json"])
+        self.assertEqual(convert.call_args.kwargs["input"], error.stdout or b"")
+        return said.split("\n")
+
+    def test_failure_names_the_case_and_its_kind(self):
+        name = "TestInfraManagedColdRestore"
+        def case(output, action="fail", test=name):
+            return [{"Action": "start"}, {"Action": "run", "Test": test}, {"Action": "output", "Test": test, "Output": output},
+                    *([{"Action": action, "Test": test}] if action else []), {"Action": "fail"}]
+        for output, kind in (
+            ("x_test.go:1: ERROR: relation \"r\" does not exist (SQLSTATE 42P01)\n", "MISSING_SCHEMA"),
+            ("testing.go:1: race detected during execution of test\n", "DATA_RACE"),
+            ("could not extend file: No space left on device\n", "NO_SPACE"),
+            ("ERROR: disk (SQLSTATE 53100)\n", "NO_SPACE"),
+            ("panic: runtime error\n", "PANIC"), ("fatal error: all goroutines are asleep\n", "PANIC"),
+            ("panic: test timed out after 5m0s\n", "TEST_TIMEOUT"), ("x_test.go:1: want 1, got 2\n", "NO_KNOWN_KIND"),
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(self.explain(case(output))[1], f"FAILED {name} {kind}")
+        self.assertEqual(self.explain(case("x", None))[1], f"UNFINISHED {name} NO_KNOWN_KIND")
+        self.assertEqual(self.explain(case("x", "skip"))[1], f"SKIPPED {name} NO_KNOWN_KIND")
+        self.assertEqual(self.explain(case("x", "pass")), ["Container exit code 1.", "PROCESS NO_KNOWN_KIND"])
+        trial = ci.TESTNET + "/split"
+        self.assertEqual(self.explain(case("x", test=trial))[1], f"FAILED {trial} NO_KNOWN_KIND")
+        self.assertEqual(self.explain(case("x"), stderr=b"WARNING: DATA RACE\npanic: private")[-1], "PROCESS DATA_RACE PANIC")
+        late = subprocess.TimeoutExpired(["docker"], 360)
+        self.assertEqual(self.explain([], error=late), ["Container timed out.", "PROCESS NO_KNOWN_KIND"])
+
+    def test_failure_never_quotes_the_output(self):
+        secret = "postgres://private:private@private/private"
+        # A name can carry data, and so can everything next to a known word.
+        rows = [{"Action": "start"}]
+        for test in ("TestPressureReplay", "TestPressureReplay/" + secret, secret):
+            rows += [{"Action": "run", "Test": test},
+                     {"Action": "output", "Test": test, "Output": f"panic: {secret} WARNING: DATA RACE {secret}\n"},
+                     {"Action": "fail", "Test": test}]
+        said = self.explain([*rows, {"Action": secret, "Test": secret}], stderr=f"panic: {secret}".encode())
+        self.assertEqual(said, ["Container exit code 1.", "FAILED TestPressureReplay DATA_RACE PANIC",
+                                "FAILED UNLISTED_TEST DATA_RACE PANIC", "PROCESS PANIC"])
+        for bad in ([secret], [json.dumps([secret])], [{"Action": "output", "Test": "TestPressureReplay", "Output": 1}], [{"Test": secret}]):
+            with self.subTest(bad=bad):
+                said = self.explain(bad)
+                self.assertIn("Test events are unreadable.", said)
+                self.assertNotIn("private", "\n".join(said))
+        error = subprocess.CalledProcessError(1, ["docker"], output=secret.encode(), stderr=secret.encode())
+        for broken in (subprocess.CalledProcessError(1, [secret], output=secret.encode()), subprocess.TimeoutExpired([secret], 30), OSError(secret)):
+            with patch.object(ci.subprocess, "run", side_effect=broken):
+                self.assertEqual(ci.explain(error), "Container exit code 1.\nTest events are unreadable.\nPROCESS NO_KNOWN_KIND")
+
+    def test_the_command_fails_and_says_only_that(self):
+        test = "TestVenueWindowCrash"
+        rows = [{"Action": "start"}, {"Action": "run", "Test": test},
+                {"Action": "output", "Test": test, "Output": "private SQLSTATE 42P01 private\n"}, {"Action": "fail", "Test": test}]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "events").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            (folder / "docker").write_text("#!/bin/sh\ncat '" + tmp + "/events'\necho 'private WARNING: DATA RACE' >&2\nexit 2\n")
+            (folder / "go").write_text('#!/bin/sh\nif [ "$1" = tool ]; then exec cat; fi\nwhile [ "$1" != -o ]; do shift; done\n'
+                                       'touch "$2/integration.test" "$2/bootstrap.test"\n')
+            for name in ("docker", "go"):
+                (folder / name).chmod(0o700)
+            result = subprocess.run([sys.executable, "-B", ci.ROOT / "scripts/ci_pgrestart.py"], capture_output=True, text=True,
+                                    env={**os.environ, "PATH": tmp + ":/usr/bin:/bin"}, timeout=60)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr.splitlines(), [
+            "Isolated PG19 process tests failed or timed out.", "Container exit code 2.",
+            f"FAILED {test} MISSING_SCHEMA", "PROCESS DATA_RACE MISSING_SCHEMA"])
