@@ -113,7 +113,7 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 50, "钱包业务表数量不符")
+    require(len(tables) == 51, "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
