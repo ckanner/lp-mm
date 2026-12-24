@@ -6,6 +6,8 @@ from contextlib import ExitStack
 import http.client
 import json
 import os
+import queue
+import re
 import select
 from pathlib import Path
 import shutil
@@ -14,6 +16,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.parse import urlencode
 
@@ -425,6 +428,9 @@ def check_surfaces(root, order, after, customer, ops):
         for target in (port, api):
             check_wallet_slots(root, target, host)
         answer(root, port, host, "/wallet/healthz", status=404)
+    # Now with the keys of the customers and a mail server, through the site.
+    with svc.database(root), svc.service(root, "web-wallet", ports=WALLET_PORTS):
+        check_wallet_accounts(root, port)
     port, api = PORTS["platform"]
     command = [*svc.go_command(root, "platform"), "--platform", f"127.0.0.1:{api}",
                "--platform-origin", f"https://{PLATFORM_HOST}"]
@@ -453,6 +459,182 @@ def check_surfaces(root, order, after, customer, ops):
             require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
                     "关闭机构信用后原单查证失败")
     print("三面隔离、钱包正文时限与附件并发上限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
+
+
+class MailServer(threading.Thread):
+    """One TLS submission server for this check. It drops its first connection after
+    the whole letter has arrived, so that nobody can tell whether it was accepted."""
+
+    def __init__(self, root):
+        super().__init__(daemon=True)
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.tls.load_cert_chain(root / "crt", root / "key")
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.letters = queue.Queue()
+        self.seen = 0
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self.listener.close()
+
+    def run(self):
+        while True:
+            try:
+                raw, _ = self.listener.accept()
+            except OSError:
+                return
+            with contextlib.suppress(OSError), raw:
+                raw.settimeout(10)
+                with self.tls.wrap_socket(raw, server_side=True) as peer, peer.makefile("rwb") as stream:
+                    self.talk(stream)
+
+    def talk(self, stream):
+        def say(line):
+            stream.write(line + b"\r\n")
+            stream.flush()
+
+        say(b"220 check")
+        while line := stream.readline():
+            verb = line.split()[0].upper()
+            if verb == b"EHLO":
+                say(b"250-check\r\n250 AUTH PLAIN")
+            elif verb == b"AUTH":
+                say(b"235 ok")
+            elif verb == b"DATA":
+                say(b"354 go")
+                text = b""
+                while (line := stream.readline()) != b".\r\n":
+                    if not line:
+                        return
+                    text += line
+                self.seen += 1
+                self.letters.put(text)
+                if self.seen == 1:
+                    return
+                say(b"250 queued")
+            elif verb == b"QUIT":
+                say(b"221 bye")
+                return
+            else:
+                say(b"250 ok")
+
+    def letter(self):
+        try:
+            head, _, body = self.letters.get(timeout=10).partition(b"\r\n\r\n")
+        except queue.Empty:
+            raise LocalError("钱包邮件未送达测试发信服务器") from None
+        text = base64.b64decode(body).decode()
+        number = re.search(rb"^Message-ID: (\S+)", head, re.M)
+        link = re.search(r"/app#/verify-email\?token=([\w-]{43}) ", text)
+        require(number and link, "验证邮件缺少编号或链接")
+        return number[1], link[1]
+
+
+@contextlib.contextmanager
+def wallet_process(root, settings, output):
+    port, api = WALLET_PORTS
+    host = f"wallet.localhost:{port}"
+    with output.open("ab") as log, subprocess.Popen(
+            [*svc.go_command(root, "wallet"), "--wallet", f"127.0.0.1:{api}", "--wallet-origin", f"https://{host}", "--wallet-file", settings],
+            cwd=root, env=environment(root), start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
+        try:
+            local.wait_for(root, [proc], api, host, "/wallet/healthz")
+            yield
+        finally:
+            proc.terminate()
+            try:
+                require(proc.wait(timeout=18) == 0, "钱包进程未正常退出")
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise LocalError("钱包进程未在时限内关闭") from None
+
+
+def check_wallet_accounts(root, target):
+    """A customer registers, verifies, signs in and leaves in real processes."""
+    host = f"wallet.localhost:{WALLET_PORTS[0]}"
+    email, password = "person@example.test", base64.urlsafe_b64encode(os.urandom(18)).decode()
+    mail_password = base64.urlsafe_b64encode(os.urandom(18)).decode()
+    settings, output = root / "wallet.json", root / "wallet.log"
+
+    def sql(text):
+        return run(sql_command(root, "lpmm_test"), root, "钱包认证核对失败", payload=text.encode()).strip()
+
+    def past(change):
+        # Stored times only move here. The triggers would refuse it.
+        require(int(sql(f"SET session_replication_role=replica; WITH moved AS ({change} RETURNING 1) SELECT count(*) FROM moved;").split()[-1]) == 1,
+                "钱包认证核对的时间准备失败")
+
+    def call(path, payload=None, *, status=200, code=None, auth=None):
+        got, headers, body = request(root, target, host, "/wallet/v1" + path, payload, auth)
+        require(got == status and (code is None or problem(body) == code), f"/wallet/v1{path} HTTP {got} {problem(body)}，预期 {status} {code or ''}")
+        return headers, json.loads(body) if body else None
+
+    def enter(auth=None, path="/session/login", payload=None):
+        headers, session = call(path, {"email": email, "password": password} if payload is None else payload, auth=auth)
+        cookie = headers.get("Set-Cookie", "")
+        require(cookie.startswith("__Host-lpmm-wallet=") and all(flag in cookie for flag in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/")),
+                "钱包会话 Cookie 属性不符")
+        return {"Cookie": cookie.split(";")[0], "X-CSRF-Token": session["csrf"]}, session
+
+    books = """SELECT md5(coalesce(string_agg(a::text, '|' ORDER BY a::text), '')) FROM ledger_accounts a;
+ SELECT count(*) FROM journals; SELECT count(*) FROM entries;"""
+    before = sql(books)
+    with MailServer(root) as server:
+        settings.write_text(json.dumps({
+            "currentKey": 1, "keys": [{"version": 1, "secret": base64.b64encode(os.urandom(32)).decode()}], "supportEmail": "help@example.test",
+            "smtp": {"host": "127.0.0.1", "port": server.port, "security": "tls", "username": "check", "password": mail_password,
+                     "sender": "no-reply@example.test", "senderName": "Check", "authorityFile": str(root / "ca")}}))
+        settings.chmod(0o600)
+        with wallet_process(root, settings, output):
+            form = {"email": email, "password": password, "locale": "en-US"}
+            _, accepted = call("/registration", form)
+            call("/registration", form, status=429, code="RATE_LIMITED")
+            # The same answer for the address that is taken now, and no letter.
+            past("UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='SIGNUP'")
+            _, again = call("/registration", {**form, "email": email.upper()})
+            require(accepted.keys() == again.keys() == {"resendAt"}, "注册答复透露了邮箱是否存在")
+            call("/session/login", {"email": email, "password": password + "x"}, status=401, code="INVALID_CREDENTIALS")
+            call("/session/login", {"email": "nobody@example.test", "password": password}, status=401, code="INVALID_CREDENTIALS")
+            auth, session = enter()
+            require(session["emailVerified"] is False and session["scope"] == "FULL", "新客户会话不符")
+            first = server.letter()
+        # The process has gone while nobody knows about the letter. The next one
+        # sends the very same letter, and the session is still there.
+        past("UPDATE wallet_mail_outbox SET due_at=clock_timestamp() WHERE status='PENDING'")
+        with wallet_process(root, settings, output):
+            require(server.letter() == first, "结果未知后重发了另一封邮件")
+            call("/session", auth=auth)
+            call("/email/verify", {"token": first[1]}, status=204)
+            call("/email/verify", {"token": first[1]}, status=400, code="TOKEN_INVALID")
+            require(call("/session", auth=auth)[1]["emailVerified"] is True, "验证后邮箱状态不符")
+            call("/email/verification", {}, status=409, code="CONFLICT", auth=auth)
+            call("/session/renew", {}, status=403, code="FORBIDDEN", auth={"Cookie": auth["Cookie"]})
+            renewed, _ = enter(auth, "/session/renew", {})
+            call("/session", status=401, code="UNAUTHENTICATED", auth=auth)
+            call("/session/logout", {}, status=204, auth=renewed)
+            call("/session", status=401, code="UNAUTHENTICATED", auth=renewed)
+            # Recovery sessions exist, but what they are for is not ready yet.
+            rescue, session = enter(payload={"email": email, "password": password, "recovery": True})
+            require(session["scope"] == "RECOVERY", "恢复会话范围不符")
+            call("/email/verification", {}, status=403, code="FORBIDDEN", auth=rescue)
+            call("/password/forgot", {"email": email}, status=503, code="UNAVAILABLE")
+            until = time.monotonic() + 5
+            while sql("SELECT count(*) FROM wallet_mail_outbox WHERE status<>'SENT';") != b"0":
+                require(time.monotonic() < until, "邮件送达后未结案")
+                time.sleep(0.05)
+    require(server.seen == 2, "发出的邮件数量不符")
+    require(sql(books) == before, "认证操作改变了资金账本")
+    require(sql(f"SELECT count(*) FROM wallet_mail_outbox o, wallet_email_tokens t WHERE position(convert_to('{first[1]}','UTF8') in o.payload_cipher)>0") == b"0",
+            "发件箱含明文令牌")
+    said = output.read_text()
+    require(not any(secret in said for secret in (email, password, mail_password, first[1])), "钱包日志含客户信息")
+    settings.unlink()
+    print("钱包注册、同一封邮件重发、验证、登录、续期、退出与账本不变通过", flush=True)
 
 
 def check_split(root, order, after):
