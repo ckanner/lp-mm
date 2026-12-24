@@ -246,6 +246,20 @@ func (f *Facts) ApplyExecution(ctx context.Context, x risk.Fill) (Result, error)
 	})
 }
 
+// ApplyConversion adds a wallet conversion to the shared position. The caller
+// books its order and journal in the same transaction, or the commit is refused.
+// It leaves no institutional trade, credit hold or obligation.
+func (f *Facts) ApplyConversion(ctx context.Context, x risk.Conversion) (Result, error) {
+	return f.record(func() (Result, error) {
+		if !x.Valid() {
+			return Result{}, ErrInvalid
+		}
+		l := bookedLeg{Instrument: x.Instrument, Quantity: x.Quantity.String(), Value: x.Value.String(), Price: x.Price.String(),
+			Residual: "0", Fee: "0", Window: x.Window}
+		return f.book(ctx, x.Entity, "WALLET", x.Order, x.At, bookedRisk{Legs: []bookedLeg{l}}, nil)
+	})
+}
+
 func customerBooking(a legs.Allocation, windows []risk.Window) (bookedRisk, error) {
 	tier := pricing.Level{Quantity: a.Quantity, Price: a.Price, Amount: a.Amount}
 	for _, l := range a.Legs {

@@ -755,16 +755,21 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Money that came back covers a debt before it is anybody's again.
+-- Money that came back covers a debt before it is anybody's again. While a
+-- payment is under review there may be no debt, and what came back may be the
+-- customer's. It waits as a transfer until somebody has decided.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_overpayment_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     payments record;
 BEGIN
-    SELECT s.owed - s.returned AS due, p.withdrawal_id, a.deposit_id, a.bounce_id INTO payments
+    SELECT s.owed - s.returned AS due, s.disputed, p.withdrawal_id, a.deposit_id, a.bounce_id INTO payments
     FROM wallet_payouts p LEFT JOIN wallet_hold_actions a ON a.entity_id = p.entity_id AND a.action_id = p.hold_action_id,
         wallet_payments(p.entity_id, p.withdrawal_id, p.hold_action_id, NULL, NULL) s
     WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id;
+    IF payments.disputed THEN
+        RAISE EXCEPTION 'a payment of this money is under review' USING ERRCODE = 'LP013';
+    END IF;
     IF NEW.amount IS DISTINCT FROM (SELECT least(t.amount, payments.due) FROM channel_transfers t JOIN wallet_payouts p ON p.entity_id = t.entity_id
             AND p.payout_id = t.payout_reference AND (p.currency, p.rail, p.provider_account) = (t.asset, t.network, t.provider_account)
         WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id AND t.kind = 'PAYOUT_RETURN' AND p.payout_id = NEW.payout_id AND p.currency = NEW.currency)
@@ -813,11 +818,14 @@ BEGIN
         END IF;
         -- All that this payment paid and no such action has booked, as far as the
         -- source has not booked it. An action with two payments may have ended with
-        -- the amount of the other one, so its own amount says nothing here.
+        -- the amount of the other one, so its own amount says nothing here. Only
+        -- a person's decision makes a payment late. Any other was booked by its own
+        -- action, and its costs with it.
         IF NEW.late_payout_id IS NOT NULL THEN
             SELECT wallet_paid(p) - (SELECT coalesce(sum(a.settled), 0) FROM wallet_hold_actions a
                 WHERE a.entity_id = p.entity_id AND a.late_payout_id = p.payout_id) AS paid
-            INTO own FROM wallet_payouts_of(NEW.entity_id, NULL, NEW.deposit_id, NEW.bounce_id) p WHERE p.payout_id = NEW.late_payout_id;
+            INTO own FROM wallet_payouts_of(NEW.entity_id, NULL, NEW.deposit_id, NEW.bounce_id) p
+            WHERE p.payout_id = NEW.late_payout_id AND p.resolved_by IS NOT NULL;
             IF NOT FOUND OR NEW.amount <> least(own.paid, payments.unbooked) THEN
                 RAISE EXCEPTION 'the late payment came to another amount' USING ERRCODE = 'LP014';
             END IF;
@@ -850,15 +858,25 @@ $$;
 -- +goose StatementEnd
 
 -- Where the payments of a withdrawal or an action left from and what the channel
--- charged for them, by the last report of each.
+-- charged for them, by the last report of each. A late payment shares that charge
+-- with the action it was sent for, and what one of them has booked is gone.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_payment_route(org text, withdrawal text, action text, late text, OUT rail text, OUT pools text[], OUT costs jsonb) LANGUAGE sql STABLE AS $$
     WITH sent AS (
         SELECT p.entity_id, p.payout_id, p.rail, p.provider_account, wallet_paid(p) > 0 AS paid FROM wallet_payouts p
         WHERE p.entity_id = org AND (p.withdrawal_id = withdrawal OR p.hold_action_id = action OR p.payout_id = late)
+    ), beside AS (
+        SELECT p.entity_id, p.payout_id, p.hold_action_id FROM wallet_payouts l JOIN wallet_payouts p USING (entity_id, hold_action_id)
+        WHERE l.entity_id = org AND l.payout_id = late
     ), charged AS (
-        SELECT DISTINCT ON (f.payout_id) f.cost_asset, f.cost_amount FROM sent JOIN wallet_payout_facts f USING (entity_id, payout_id)
-        WHERE f.cost_asset IS NOT NULL ORDER BY f.payout_id, f.fact_no DESC
+        (SELECT DISTINCT ON (f.payout_id) f.cost_asset, f.cost_amount FROM (SELECT entity_id, payout_id FROM sent UNION SELECT entity_id, payout_id FROM beside) s
+            JOIN wallet_payout_facts f USING (entity_id, payout_id)
+        WHERE f.cost_asset IS NOT NULL ORDER BY f.payout_id, f.fact_no DESC)
+        UNION ALL
+        SELECT e.currency, -e.amount FROM wallet_hold_actions a JOIN entries e USING (entity_id, journal_id)
+            JOIN ledger_accounts c ON c.entity_id = e.entity_id AND c.account_key = e.account_key AND c.currency = e.currency
+        WHERE a.entity_id = org AND a.action_id <> action AND c.subaccount IN ('channel_cost_wire', 'channel_cost_gas')
+          AND EXISTS (SELECT FROM beside b WHERE b.hold_action_id = a.action_id OR b.payout_id = a.late_payout_id)
     )
     -- Without a paid one the order cannot end as paid, whatever its journal says.
     SELECT (SELECT max(s.rail) FROM sent s), (SELECT coalesce(array_agg(s.provider_account) FILTER (WHERE s.paid), array_agg(s.provider_account)) FROM sent s),

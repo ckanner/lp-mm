@@ -8,7 +8,7 @@ import (
 
 func TestMigrations(t *testing.T) {
 	scripts, err := Migrations()
-	if err != nil || len(scripts) < 41 || scripts[40].Name != "00041_wallet_cashflows.sql" || scripts[36].Name != "00037_wallet_ledger.sql" || scripts[35].Name != "00036_position_lots.sql" || scripts[34].Name != "00035_venue_windows.sql" {
+	if err != nil || len(scripts) < 43 || scripts[42].Name != "00043_wallet_recon.sql" || scripts[41].Name != "00042_wallet_convert.sql" || scripts[40].Name != "00041_wallet_cashflows.sql" || scripts[36].Name != "00037_wallet_ledger.sql" || scripts[35].Name != "00036_position_lots.sql" || scripts[34].Name != "00035_venue_windows.sql" {
 		t.Fatal("embedded history incomplete", err)
 	}
 	for _, s := range scripts {

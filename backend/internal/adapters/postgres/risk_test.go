@@ -186,6 +186,13 @@ func TestExecutionRiskWrites(t *testing.T) {
 	x.Price = amount.Decimal{}
 	mockRisk(t).check(t, ErrInvalid, write)
 }
+func TestConversionRiskWrites(t *testing.T) {
+	x := risk.Conversion{Key: riskKey, Order: "o1", Quantity: decimalValue(t, "1"), Value: decimalValue(t, "99").Neg(), Price: decimalValue(t, "99"), At: sampleTime}
+	write := func(f *Facts) error { _, e := f.ApplyConversion(t.Context(), x); return e }
+	mockRisk(t, riskLock, "AddRiskEvent", "LockRiskPosition", "SaveRiskLeg").check(t, nil, write)
+	x.Value = x.Value.Neg()
+	mockRisk(t).check(t, ErrInvalid, write)
+}
 func TestClientRiskWrites(t *testing.T) {
 	at := sampleTime
 	p := catalog.Plan{Key: catalog.Key{Entity: "desk", Institution: "a", Pair: "BTC/EUR"}, Spot: riskKey.Instrument, FX: "EUR/USD", FXOp: catalog.Divide, Revision: 1, FiatRevision: 2,
