@@ -1895,6 +1895,12 @@ def main():
         ('internal/adapters/postgres', 'recon.go', 'c.FX.From == counter', '(true || c.FX.From == counter)', 'TestReconciliationRebuild'),
         ('internal/adapters/postgres', 'recon.go', 'c.FX.Into == c.Currency', 'true', 'TestReconciliationRebuild'),
         ('internal/adapters/postgres', 'recon.go', '|| !t.Charge.exact(t.Pair, a.Amount)', '', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if x.Unrealized = nil; profit != nil {', 'if profit != nil {', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'p.Cmp(*profit) < 0', 'p.Cmp(*profit) > 0', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'v.Cmp(*gross) > 0', 'v.Cmp(*gross) < 0', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if priced = priced && gross != nil; priced {', 'if gross != nil {', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'net.Mul(b.Asks[0].Price)', 'net.Mul(b.Bids[0].Price)', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', '|| c.Route.Pair != x.Pair', '', 'TestFrameValuation'),
     ]:
         detect(*case)
 

@@ -78,13 +78,13 @@ func TestReadMonitor(t *testing.T) {
 	check(who, 0, []sqlStep{rowOf("MonitorAccess", asJSON(p), int64(0))}, nil, ErrInvalid)
 	empty := []byte("[]")
 	source := rowOf("MonitorFacts", empty, empty, empty, []byte("[1]"), []byte(`[{"id":1,"at_us":123}]`), int64(2))
-	risk := rowOf("RiskFrame", orderUS, orderUS+1, true, []byte("{}"), empty, empty)
+	risk := rowOf("RiskFrame", orderUS, orderUS+1, true, []byte("{}"), empty, empty, empty)
 	full := []sqlStep{access, source, risk}
 	for i, step := range full {
 		check(who, 0, append(slices.Clone(full[:i]), sqlError(step.name, io.EOF)), nil, io.EOF)
 	}
 	check(who, 0, full, io.EOF, io.EOF)
-	warn := rowOf("RiskFrame", orderUS, orderUS+1, true, []byte(`{"USDLimits":[{}]}`), empty, empty)
+	warn := rowOf("RiskFrame", orderUS, orderUS+1, true, []byte(`{"USDLimits":[{}]}`), empty, empty, empty)
 	check(who, 0, []sqlStep{access, source, warn}, nil, ErrInvalid)
 	frame := check(who, 123, full, nil, nil)
 	if len(frame.Active) != 2 || frame.Active[1].Code != "HALTED" || frame.AtUS != orderUS || len(frame.Locks) != 1 || frame.Locks[0].AtUS != 123 ||

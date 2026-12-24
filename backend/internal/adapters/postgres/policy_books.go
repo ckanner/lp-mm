@@ -88,7 +88,7 @@ func quotePrices(books []json.RawMessage, us int64) map[string]amount.Decimal {
 			continue
 		}
 		base, quote, _ := strings.Cut(b.Pair, "/")
-		if m, ok := orders.BookMark(b); ok && (quote != "USDT" || time.UnixMicro(us).Before(b.Peg.Until)) {
+		if m, ok := liveMark(b, us); ok {
 			raise(base, m)
 			if quote == "USDT" {
 				raise(quote, risk.Mark{Short: b.Peg.Ask})
@@ -96,6 +96,13 @@ func quotePrices(books []json.RawMessage, us int64) map[string]amount.Decimal {
 		}
 	}
 	return prices
+}
+
+// liveMark is the dollar mark of a book that is itself still live. Its USDT/USD
+// range ends on its own clock.
+func liveMark(b market.Snapshot, us int64) (risk.Mark, bool) {
+	m, ok := orders.BookMark(b)
+	return m, ok && (!strings.HasSuffix(b.Pair, "/USDT") || time.UnixMicro(us).Before(b.Peg.Until))
 }
 
 // A missing or malformed book can only take a route out of service. Return

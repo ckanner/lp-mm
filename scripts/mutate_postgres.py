@@ -430,6 +430,7 @@ def trader_risk_times(probe):
         ("::bigint,p.planned_us)", "::bigint,NULL)"),
     ]:
         probe("internal/gen/db", "ops_risk.sql.go", before, after, "TestTraderRiskLateLots")
+    probe("internal/gen/db", "ops_risk.sql.go", "h.active AND pair IN", "pair IN", "TestTraderRiskFrame")
 
 
 def item_stamps(probe):

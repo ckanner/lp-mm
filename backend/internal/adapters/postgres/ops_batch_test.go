@@ -214,7 +214,7 @@ func TestOpsLongNote(t *testing.T) {
 }
 
 func TestOpsRiskSummary(t *testing.T) {
-	base := rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]"))
+	base := rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]"), []byte("[]"))
 	view := func(id, count int, items []recon.Finding) []sqlStep {
 		return []sqlStep{base, rowOf("LatestReconProblems", asJSON(map[string]any{"id": id, "count": count, "items": items}))}
 	}

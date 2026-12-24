@@ -48,8 +48,7 @@ WITH
     lot_clock.lot_due,
     CASE WHEN p.net<0 THEN a.detail->>'short_band' ELSE a.detail->>'long_band' END AS band,
     CASE WHEN p.net<0 THEN a.detail->>'short_max' ELSE a.detail->>'long_max' END AS side_limit,
-    (a.detail->>'base_usd')::numeric AS rate,(a.detail->>'max_gross')::numeric AS gross_limit,
-    (a.detail->>'bid')::numeric AS bid,(a.detail->>'ask')::numeric AS ask,
+    (a.detail->>'max_gross')::numeric AS gross_limit,
     m.now_us,c.halted
   FROM positions p CROSS JOIN moment m CROSS JOIN active c
   LEFT JOIN risk_actions a ON a.entity_id=p.entity_id AND a.id=p.control_id
@@ -65,7 +64,7 @@ WITH
      trim_scale(realized)::text AS realized,band,side_limit AS "limit",
      coalesce(direction,CASE WHEN net<0 THEN 'BUY' ELSE 'SELL' END) AS side,
      trim_scale(held)::text AS pending,coalesce('H-'||order_id,'') AS "externalOrderId",
-     CASE WHEN bid>0 AND ask>=bid THEN trim_scale(round(CASE WHEN net<0 THEN net*ask+open_cost ELSE net*bid-open_cost END,18))::text END AS unrealized,
+     trim_scale(open_cost)::text AS "OpenCost",
      CASE WHEN halted OR unknown OR held>0 OR stopped OR route_blocked OR (net<>0 AND lot_due IS NULL) THEN '0'
           WHEN evaluated=revision AND at_us BETWEEN now_us-3000000 AND now_us AND detail ? 'target' THEN
              trim_scale(least(abs((detail->>'sendable')::numeric),greatest(abs((detail->>'target')::numeric)-held,0)))::text END AS sendable,
@@ -127,12 +126,23 @@ WITH
      CASE WHEN valid_magnitude(abs(custody)) THEN custody::text END AS custody,
      CASE WHEN valid_magnitude(abs(client)) THEN client::text END AS client
    FROM posted
+ ), prices AS (
+   -- The last evaluation can be hours old. Only the current books may price
+   -- a position, and their reader decides whether they are still valid.
+   SELECT jsonb_build_object('Route',jsonb_build_object('Venue',h.venue,'Pair',h.pair),
+     'Revision',h.revision,'Generation',h.generation,'SequenceNo',h.sequence_no,
+     'OpenedUS',h.opened_us,'CapturedUS',h.captured_us,'Definition',v.definition,
+     'Levels',b.levels||jsonb_build_object('Bids',jsonb_path_query_array(b.levels,'$.Bids[0]'),'Asks',jsonb_path_query_array(b.levels,'$.Asks[0]'))) AS book
+   FROM market_heads h
+   JOIN market_books b USING(venue,pair,generation,sequence_no)
+   JOIN market_source_versions v USING(venue,pair,revision)
+   WHERE h.active AND pair IN (SELECT instrument FROM current_risk WHERE net<>0)
  )
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,
  jsonb_build_object('Asset','USD',
    'USDLimits',coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM dollar_limits l),'[]'::jsonb),
-   'Exposure',(SELECT CASE WHEN count(rate)=count(*) THEN trim_scale(round(sum(abs(net)*rate),18))::text END FROM current_risk),
    'Limit',(SELECT CASE WHEN count(gross_limit)=count(*) THEN trim_scale(min(gross_limit))::text END FROM current_risk))::jsonb AS summary,
  coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY pair) FROM projection p),'[]'::jsonb)::jsonb AS instruments,
- coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances
+ coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances,
+ coalesce((SELECT jsonb_agg(book) FROM prices),'[]'::jsonb)::jsonb AS books
 FROM moment m CROSS JOIN active c;

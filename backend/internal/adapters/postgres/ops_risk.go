@@ -36,8 +36,46 @@ func (f *Facts) TraderRisk(ctx context.Context, s ops.Operator) (ops.Risk, error
 type framePosition struct {
 	ops.Position
 	Stale                                        bool
+	OpenCost                                     string
 	SinceUS, DueUS, MarkUS, FXAlertUS, ControlID int64
 	Warning                                      string
+}
+
+// value closes the position on the live books, in the quote currency and in US
+// dollars. The worst venue counts. Without a live price there is no figure, and
+// neither zero nor the last known one may take its place.
+func (x framePosition) value(books []json.RawMessage, us int64) (profit, gross *amount.Decimal) {
+	net, _ := amount.ParseSigned(x.Net, amount.MaxScale)
+	cost, _ := amount.ParseSigned(x.OpenCost, amount.MaxScale)
+	if net.Sign() == 0 {
+		return &amount.Decimal{}, &amount.Decimal{}
+	}
+	for _, raw := range books {
+		var c routeBook
+		if json.Unmarshal(raw, &c) != nil || c.Route.Pair != x.Pair {
+			continue
+		}
+		b, err := c.decode(us)
+		if err != nil || len(b.Bids) == 0 || len(b.Asks) == 0 {
+			continue
+		}
+		p, _ := net.Mul(b.Bids[0].Price)
+		p, _ = p.Sub(cost)
+		if net.Sign() < 0 {
+			p, _ = net.Mul(b.Asks[0].Price)
+			p, _ = p.Add(cost)
+		}
+		if profit == nil || p.Cmp(*profit) < 0 {
+			profit = &p
+		}
+		if m, ok := liveMark(b, us); ok {
+			v, _ := net.Abs().Mul(m.For(net))
+			if gross == nil || v.Cmp(*gross) > 0 {
+				gross = &v
+			}
+		}
+	}
+	return profit, gross
 }
 
 type frameLimits struct {
@@ -106,8 +144,9 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 		Source: "LEDGER", Positions: []ops.Position{}, Alerts: []ops.Alert{}, Differences: []ops.Difference{}}
 	var instruments []framePosition
 	var summary frameSummary
+	var books []json.RawMessage
 	if json.Unmarshal(row.Summary, &summary) != nil || json.Unmarshal(row.Instruments, &instruments) != nil || instruments == nil ||
-		json.Unmarshal(row.Balances, &r.Balances) != nil || r.Balances == nil || row.CapturedUs <= 0 || row.ServerUs < row.CapturedUs {
+		json.Unmarshal(row.Books, &books) != nil || json.Unmarshal(row.Balances, &r.Balances) != nil || r.Balances == nil || row.CapturedUs <= 0 || row.ServerUs < row.CapturedUs {
 		return ops.Risk{}, ErrInvalid
 	}
 	r.Aggregate = summary.Aggregate
@@ -115,8 +154,18 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 	// The timestamp of collection cannot renew an old valuation. An
 	// unpriced or stale position makes this view non-actionable.
 	expiry := row.CapturedUs + opsViewTTL.Microseconds()
+	var total amount.Decimal
+	priced := len(instruments) > 0
 	for _, x := range instruments {
 		x.Since, x.DueAt = opOptionalTime(x.SinceUS), opOptionalTime(x.DueUS)
+		profit, gross := x.value(books, row.CapturedUs)
+		if x.Unrealized = nil; profit != nil {
+			p, _ := profit.Round(amount.MaxScale, amount.Floor)
+			x.Unrealized = new(p.String())
+		}
+		if priced = priced && gross != nil; priced {
+			total, _ = total.Add(*gross)
+		}
 		if x.Stale || x.MarkUS <= 0 || x.MarkUS > row.CapturedUs || x.Unrealized == nil || x.Sendable == nil {
 			expiry = min(expiry, row.CapturedUs)
 		} else {
@@ -135,6 +184,10 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 			r.Alerts = append(r.Alerts, ops.Alert{ID: "FX-" + opNumber(x.ControlID), Source: x.Pair, Text: "外汇回报待核实，保留在途", Since: opStamp(x.FXAlertUS), Reference: ref})
 		}
 		r.Positions = append(r.Positions, x.Position)
+	}
+	if priced {
+		total, _ = total.Round(amount.MaxScale, amount.Ceiling)
+		r.Aggregate.Exposure = new(total.String())
 	}
 	r.ExpiresAt = opStamp(expiry)
 	return r, nil
