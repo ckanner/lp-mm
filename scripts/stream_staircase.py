@@ -173,9 +173,9 @@ WITH booked AS MATERIALIZED (
       AND i.subject_id=t.institution_id AND i.channel='CUSTOMER' AND r.pair=t.pair AND q.revision=2
       AND o.receive_account=o.pay_account AND o.receive_currency='USDT' AND o.receivable=%(amount)s
       AND o.pay_currency='BTC' AND o.payable=%(quantity)s AND p.asset='BTC' AND p.delta=-%(quantity)s
-      AND b.asset='BTC' AND b.signed_quantity=%(quantity)s AND b.notional=%(amount)s
+      AND b.asset='BTC' AND b.signed_quantity=%(quantity)s AND b.notional=%(held)s
       AND b.business_day=(b.valued_at AT TIME ZONE 'Asia/Hong_Kong')::date
-      AND h.currency='USD' AND h.amount=%(amount)s AND h.reference='admission:'||c.id::text
+      AND h.currency='USD' AND h.amount=%(held)s AND h.reference='admission:'||c.id::text
       AND j.event_kind='CLIENT_TRADE' AND j.purpose='exchange' AND j.line_count=4
       AND f.kind='CLIENT' AND l.instrument=t.pair AND l.quantity=-%(quantity)s AND l.price=t.price AND l.counter_value=%(amount)s
 )
@@ -200,7 +200,7 @@ SELECT json_build_object(
         FROM capacity_usage u JOIN budget_heads d USING(entity_id,institution_id)
         WHERE d.asset='BTC' AND (u.used<>0 OR d.net_qty<>0)),
     'days', (SELECT count(*) FROM daily_limits d FULL JOIN
-        (SELECT business_day, count(*)*%(amount)s AS expected FROM booked GROUP BY business_day) b USING(business_day)
+        (SELECT business_day, count(*)*%(held)s AS expected FROM booked GROUP BY business_day) b USING(business_day)
         WHERE d.entity_id IS DISTINCT FROM 'issuer' OR d.consumed IS DISTINCT FROM b.expected),
     'net', (SELECT trim_scale(net)::text FROM positions WHERE instrument='BTC/USDT'));
 """
@@ -208,7 +208,8 @@ SELECT json_build_object(
 
 def book_query(quantity):
     amount = NOTIONAL[quantity]
-    return _BOOKS % {b"quantity": quantity.encode("ascii"), b"amount": amount.encode("ascii")}
+    return _BOOKS % {b"quantity": quantity.encode("ascii"), b"amount": amount.encode("ascii"),
+                     b"held": local.held(amount).encode("ascii")}
 
 
 BOOKS = book_query("0.01")
@@ -231,7 +232,7 @@ def verify_batches(batches, receipts, books, quantity):
     require(books["settled"] == books["sent"] == 0, "出现意外交收或外部委托")
     require(books["lines"] == count*4 and books["balances"] == 0, "逐笔借贷账户、币种、金额或余额不符")
     trades = Counter(name for name, _ in keys)
-    usage = [[name, "USD", Decimal(NOTIONAL[quantity])*n, Decimal(quantity)*n] for name, n in trades.items()]
+    usage = [[name, "USD", Decimal(local.held(NOTIONAL[quantity]))*n, Decimal(quantity)*n] for name, n in trades.items()]
     require(sorted(books["usage"] or []) == sorted(usage) and books["days"] == 0, "商户占用、方向或全局日限不符")
     require(books["net"] is not None and Decimal(books["net"]) == -Decimal(quantity)*count, "主库头寸错误")
 

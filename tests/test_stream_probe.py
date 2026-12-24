@@ -188,9 +188,9 @@ class StreamEvidence(unittest.TestCase):
         orders = [["a", "stairs-0", "Q0", "O0", "F0"], ["b", "stairs-0", "Q1", "O1", "F1"],
                   ["a", "stairs-1", "Q2", "O2", "F2"], ["b", "stairs-1", "Q3", "O3", "F3"],
                   ["c", "stairs-1", "Q4", "O4", "F4"]]
-        usage = [["c", "USD", Decimal("700.7"), Decimal("0.01")],
-                 ["a", "USD", Decimal("1401.4"), Decimal("0.02")],
-                 ["b", "USD", Decimal("1401.4"), Decimal("0.02")]]
+        usage = [["c", "USD", Decimal("700.78"), Decimal("0.01")],
+                 ["a", "USD", Decimal("1401.56"), Decimal("0.02")],
+                 ["b", "USD", Decimal("1401.56"), Decimal("0.02")]]
         books = dict(orders=orders[::-1], counts=[5]*7, journals=7, entries=24, settled=0, sent=0,
                      lines=20, balances=0, usage=usage, days=0, net="-0.05")
 
@@ -201,9 +201,10 @@ class StreamEvidence(unittest.TestCase):
         # The totals still match when two merchant keys or amounts are swapped.
         swapped = [["b", *orders[0][1:]], ["a", *orders[1][1:]], *orders[2:]]
         mixed = [["a", *usage[0][1:]], ["c", *usage[1][1:]], usage[2]]
+        even = [[name, "USD", Decimal("70070")*size, size] for name, _, _, size in usage]
         for field, bad in (("orders", swapped), ("orders", None), ("counts", [5]*6+[6]),
                            ("journals", 8), ("entries", 25), ("settled", 1), ("sent", 1),
-                           ("lines", 19), ("balances", 1), ("usage", mixed), ("usage", None),
+                           ("lines", 19), ("balances", 1), ("usage", mixed), ("usage", even), ("usage", None),
                            ("days", 1), ("net", "-0.050000000000000001"), ("net", None)):
             with self.subTest(field=field), self.assertRaises(probe.LocalError):
                 verify(**{field: bad})

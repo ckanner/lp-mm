@@ -22,7 +22,7 @@ import {
 import { accounts } from "../../packages/contracts/src/registry";
 import { decodeReceipt } from "../../packages/contracts/src/trading";
 import { button, journey, origins, press, response, text, wrap } from "./browser";
-import { loadFixture } from "./fixture";
+import { held as cost, loadFixture } from "./fixture";
 import { facts, linked, record, terms, verifyOriginal } from "./operations";
 import type { Receipt } from "./platform";
 
@@ -199,7 +199,7 @@ async function held(page: Page, party: string, trade: Receipt, first?: Posted, r
   expect(report.evidence).toHaveLength(0);
   expect(row).toMatchObject({
     state: "RECEIVABLE",
-    reserve: "3503.5",
+    reserve: cost.used,
     incoming: { asset: "USDT", requested: "3503.5", settled: "0", open: "3503.5" },
     outgoing: { asset: "BTC", requested: "0.05", settled: "0", open: "0.05" },
     allocations: [],
@@ -208,11 +208,11 @@ async function held(page: Page, party: string, trade: Receipt, first?: Posted, r
   expect(cap).toMatchObject({
     mode: "CREDIT",
     asset: "USD",
-    capacity: { limit: "200000", used: "3503.5", daily: "3503.5", available: "196496.5" },
+    capacity: { limit: "200000", used: cost.used, daily: cost.used, available: cost.available },
   });
   await checkFacts(page.locator(".live-book"), {
     原始占用编号: row.usageId,
-    原始占用: "3,503.5 USD",
+    原始占用: `${cost.shown} USD`,
     尚未收取: "3,503.5 USDT",
     尚未交付: "0.05 BTC",
   });
@@ -265,10 +265,10 @@ async function viewCapacity(page: Page, position: Position) {
   const { capacity: metrics } = capacity(await result.json());
   expect(metrics).toEqual(position.cap.capacity);
   const view = page.getByRole("region", { name: "机构交易能力" });
-  await expect(view.getByText("3,503.5 USD", { exact: true })).toBeVisible();
+  await expect(view.getByText(`${cost.shown} USD`, { exact: true })).toBeVisible();
   await expect(
     view.locator(".capacity-values > div").filter({ hasText: "未结占用" }).locator("strong"),
-  ).toHaveText("3,503.5");
+  ).toHaveText(cost.shown);
 }
 
 async function balances(page: Page, registered: boolean) {

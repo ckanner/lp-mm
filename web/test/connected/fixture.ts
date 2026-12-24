@@ -2,6 +2,11 @@ import { createHmac } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
+// The trial build observes USDT/USD at 0.9999 to 1.0001. A purchase of
+// 3503.5 USDT holds its cost at the ask, rounded up to the cent. The amount
+// payable stays in USDT. TestConnected seeds an even rate and holds 3503.5.
+export const held = { used: "3503.86", available: "196496.14", shown: "3,503.86" };
+
 export const roles = ["customer", "platform-reader", "dealer", "operator", "ops-reader"] as const;
 export type Role = (typeof roles)[number];
 type Login = { username: string; password: string; secret: string };
