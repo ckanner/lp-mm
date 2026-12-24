@@ -348,7 +348,7 @@ def sites(root, *, rollback=False, purpose="settlement"):
         app.build(root, body, materials=f"{descriptor}:{run}")
         app.certificate(root)
         require(not app.STOP, "执行中断")
-        with app.database(root, tools), app.child([root / "lpmm", "--local-demo"], root, app.environment(root),
+        with app.database(root, tools), app.child([root / "lpmm", "--local-demo"], root, app.api_environment(root),
                                                 body=body, pass_fds=(descriptor,)) as service:
             port.close()
             for api, host, health in ((8080, PLATFORM, "/healthz"), (8081, OPERATIONS, "/ops/healthz")):

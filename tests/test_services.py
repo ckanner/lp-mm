@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_services as checks  # noqa: E402
 import services as svc  # noqa: E402
+
+
+def settings(text):
+    # In prose a switch stands in backticks. Every other mention sets it.
+    counts = {name: len(re.findall(rf"(?<![\w`]){name}(?![\w`])", text)) for name in svc.local.SWITCHES}
+    return {name: count for name, count in counts.items() if count}
 
 
 class TestServices(unittest.TestCase):
@@ -26,10 +34,23 @@ class TestServices(unittest.TestCase):
             "db:migrate": "migrate", "db:seed": "seed", "db:start": "db", "db:onboard": "onboard",
             "api:platform": "platform", "api:ops": "ops", "worker": "worker",
             "web:platform": "web-platform", "web:ops": "web-ops", "dev": "dev", "dev:browser": "browser",
+            "api:wallet": "wallet", "web:wallet": "web-wallet",
         }.items():
             self.assertEqual(tasks[name]["run"], "python3 -B scripts/services.py " + action)
         self.assertEqual(tasks["dev:check"]["run"], "python3 -B scripts/check_services.py")
         self.assertIn("scripts/check_services.py", (ROOT / "scripts/ci_materials.sh").read_text())
+
+    def test_one_time_code_is_spent_once(self):
+        (self.root / "users.json").write_text(json.dumps({"ops-reader": {"username": "reader"}}))
+        denied = (401, {}, b'{"code":"UNAUTHENTICATED"}')
+        with patch.object(checks, "SIGNED_IN", set()), patch.object(checks.local, "login_body", return_value={}), \
+                patch.object(checks, "request", return_value=denied) as sent:
+            with self.assertRaisesRegex(checks.LocalError, "ops-reader 登录失败 HTTP 401 UNAUTHENTICATED"):
+                checks.sign_in(self.root, "ops-reader", 5574)
+            with self.assertRaisesRegex(checks.LocalError, "重复登录"):
+                checks.sign_in(self.root, "ops-reader", 5574)
+            sent.assert_called_once()
+        self.assertEqual([checks.problem(body) for body in (b"", b"[]", b"{}")], ["无错误码"] * 3)
 
     def test_check_ports_are_isolated_end_to_end(self):
         browser = (ROOT / "web/test/service-browser.mjs").read_text()
@@ -165,6 +186,90 @@ class TestServices(unittest.TestCase):
             database.assert_not_called()
             backend.assert_called_once_with(self.root)
             start.assert_called_with(self.root, ["worker"])
+
+    def test_wallet_starts_only_on_its_own(self):
+        self.assertTrue(set(svc.WALLET).isdisjoint(svc.ROLES))
+        ports = [port for site in svc.KNOWN.values() for port in site[:2]]
+        self.assertEqual(sorted(ports), [5173, 5174, 5175, 8080, 8081, 8082])
+        shifted = {port + 10000 for port in ports}
+        taken = {port for pair in checks.PORTS.values() for port in pair}
+        self.assertTrue(taken.union(ports, shifted).isdisjoint(checks.WALLET_PORTS))
+        with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for") as wait, \
+                patch("builtins.print"):
+            proc = launch.return_value
+            proc.stdout = None
+            with svc.service(self.root, "wallet"):
+                self.assertEqual(launch.call_args.args[0], svc.go_command(self.root, "wallet"))
+                wait.assert_called_once_with(self.root, [proc], 8082, "wallet.localhost:5175", "/wallet/healthz")
+            with svc.service(self.root, "web-wallet"):
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual(env["LPMM_SITE_API"], "https://127.0.0.1:8082")
+                self.assertNotIn("LPMM_ENABLE_OTC_DESK", env)
+        with patch.object(svc, "build_web") as build, patch.object(svc, "backend") as backend, \
+                patch.object(svc, "start") as start, patch.object(svc, "run", return_value=b"DNS:ops.localhost") as info:
+            for command in svc.WALLET:
+                with self.assertRaisesRegex(svc.LocalError, "dev:cert init"):
+                    svc.execute(self.root, command)
+            (self.root / "crt").touch()
+            for command in svc.WALLET:
+                with self.assertRaisesRegex(svc.LocalError, "早于钱包站点"):
+                    svc.execute(self.root, command)
+            build.assert_not_called()
+            start.assert_not_called()
+            info.return_value = b"DNS:ops.localhost, DNS:wallet.localhost"
+            svc.execute(self.root, "web-wallet")
+            build.assert_called_once_with("wallet")
+            svc.execute(self.root, "wallet")
+            backend.assert_called_once_with(self.root)
+
+    def test_every_launcher_names_both_switches(self):
+        self.assertEqual(svc.local.SWITCHES, {"LPMM_ENABLE_OTC_DESK": "true", "LPMM_ENABLE_INSTITUTION_CREDIT": "true"})
+        # As in the cluster, the other processes start without any switch.
+        ready = Mock(return_value=([1], [], []))
+        with patch.object(subprocess, "Popen") as launch, patch.object(svc.local, "wait_for"), \
+                patch.object(svc.select, "select", ready), patch("builtins.print"):
+            launch.return_value.stdout.readline.return_value = b"LPMM_WORKER_READY\n"
+            launch.return_value.poll.return_value = None
+            for role in (*svc.ROLES, *svc.WALLET):
+                with svc.service(self.root, role):
+                    env = launch.call_args.kwargs["env"]
+                    self.assertEqual({k: v for k, v in env.items() if k.startswith("LPMM_ENABLE_")},
+                                     svc.local.SWITCHES if role == "platform" else {}, role)
+        starts = 0
+        for path in (ROOT / "scripts").glob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            for call in source.split('"--local-demo"], root,')[1:]:
+                starts += 1
+                self.assertRegex(call, r"^\s*(app\.)?api_environment\(root\)", path.name)
+        self.assertEqual(starts, 3)
+
+    def test_each_launcher_sets_a_switch_once(self):
+        # The Go runtime drops the second of two equal names before main, so the
+        # process cannot refuse a repeated switch. The launch files must not have one.
+        launchers = {"scripts/local_demo.py", "deploy/README.md", "deploy/docker/README.md",
+                     "deploy/seoul/nomad/lpmm.nomad.hcl", "deploy/staging/launch.py"}
+        found = {}
+        for folder in ("scripts", "deploy"):
+            for path in (ROOT / folder).rglob("*"):
+                name = path.relative_to(ROOT).as_posix()
+                if not path.is_file() or path.suffix not in (".py", ".md", ".hcl", ".tf", ".sh", ".yml", ".yaml", ".json", ".service", ".Dockerfile") \
+                        or name == "deploy/seoul/check_nomad.py":  # Asserts the rendered job.
+                    continue
+                if counts := settings(path.read_text(encoding="utf-8")):
+                    found[name] = counts
+        self.assertEqual(found, dict.fromkeys(launchers, dict.fromkeys(svc.local.SWITCHES, 1)))
+        # The guard notices a repeated or a missing one in every format in use.
+        for path in launchers:
+            text = (ROOT / path).read_text(encoding="utf-8")
+            for name in svc.local.SWITCHES:
+                start = re.search(rf'["\']?(?<!`){name}(?!`)["\']?', text)
+                again = start.group() + (", " if path.endswith(".hcl") else '=false ' if path.endswith(".md") else ': "false", ')
+                self.assertEqual(settings(text[:start.start()] + again + text[start.start():])[name], 2, path)
+                self.assertNotIn(name, settings(text[:start.start()] + text[start.end():]), path)
+        for line in ('LPMM_ENABLE_OTC_DESK = "true"', "LPMM_ENABLE_OTC_DESK: true", "Environment=LPMM_ENABLE_OTC_DESK=true",
+                     "export LPMM_ENABLE_OTC_DESK=true", "-e LPMM_ENABLE_OTC_DESK=true"):
+            self.assertEqual(settings(line + "\n" + line), {"LPMM_ENABLE_OTC_DESK": 2}, line)
+        self.assertEqual(settings("把 `LPMM_ENABLE_OTC_DESK` 设为 `true`"), {})
 
     def test_failed_upgrade_stops_bootstrap(self):
         with patch.object(svc, "build_web"), patch.object(svc, "backend"), patch.object(svc, "tls"), \

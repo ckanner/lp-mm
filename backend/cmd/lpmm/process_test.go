@@ -27,6 +27,20 @@ func TestProcess(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
 
+	t.Run("malformed feature switch", func(t *testing.T) {
+		for _, args := range [][]string{nil, {"-local-demo"}, {"-runtime", t.TempDir(), "-action", "wallet"}} {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Env = append(os.Environ(), "LPMM_ENABLE_OTC_DESK=canary")
+			out, err := cmd.CombinedOutput()
+			cancel()
+			var status *exec.ExitError
+			if !errors.As(err, &status) || status.ExitCode() != 1 || !bytes.Contains(out, []byte("LPMM_ENABLE_OTC_DESK")) || bytes.Contains(out, []byte("canary")) {
+				t.Fatalf("switch accepted %v: %v\n%s", args, err, out)
+			}
+		}
+	})
+
 	t.Run("occupied operations port", func(t *testing.T) {
 		p, o := reserve(t), reserve(t)
 		platform, ops := p.Addr().String(), o.Addr().String()

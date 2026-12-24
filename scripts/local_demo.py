@@ -47,6 +47,15 @@ def environment(root):
     return {"PATH": "/usr/bin:/bin", "LANG": "C", "HOME": str(root), "TMPDIR": str(root)}
 
 
+# Both institution switches default to off in the binary. Every local or CI
+# launcher of the existing sites turns them on by name.
+SWITCHES = {"LPMM_ENABLE_OTC_DESK": "true", "LPMM_ENABLE_INSTITUTION_CREDIT": "true"}
+
+
+def api_environment(root):
+    return {**environment(root), **SWITCHES}
+
+
 def run(args, root, stage, *, env=None, cwd=None, timeout=30, payload=None, failure_stages=None):
     try:
         return subprocess.run(args, cwd=cwd or root, env=env or environment(root), check=True,
@@ -117,7 +126,7 @@ keyUsage=critical,keyCertSign,cRLSign
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=DNS:platform.localhost,DNS:ops.localhost,IP:127.0.0.1
+subjectAltName=DNS:platform.localhost,DNS:ops.localhost,DNS:wallet.localhost,IP:127.0.0.1
 """, encoding="ascii")
     req = [openssl, "req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256", "-config", "tls.conf"]
     run([*req, "-x509", "-extensions", "root", "-days", str(days), "-keyout", "ca.key", "-out", "ca"], root, "生成临时根证书")
@@ -610,7 +619,7 @@ def launch(root, args):
         return
     with database(root, tools), contextlib.ExitStack() as stack:
         env = environment(root)
-        proc = stack.enter_context(child([root / "lpmm", "--local-demo"], root, env, body=body))
+        proc = stack.enter_context(child([root / "lpmm", "--local-demo"], root, api_environment(root), body=body))
         processes = [proc]
         sites = (("platform", 8080, 5173, "/healthz"), ("ops", 8081, 5174, "/ops/healthz"))
         for site, port, web_port, health in sites:

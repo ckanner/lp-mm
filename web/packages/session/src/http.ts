@@ -1,4 +1,5 @@
 import type { Session } from "@lpmm/contracts/session";
+import { bounded } from "./reply";
 
 export type Area = "platform" | "ops";
 export type Reply = Readonly<{ status: number; body: string }>;
@@ -12,26 +13,6 @@ export type Options = Readonly<{
 export class SignInRequired extends Error {}
 export class RateLimited extends Error {}
 
-async function bounded(response: Response, forExport: boolean) {
-  const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  if (!response.body || !type) throw new Error("响应内容不完整");
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  let result = "",
-    bytes = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > 65536 && (!forExport || bytes > 12 * 1024 * 1024)) throw new Error("响应过大");
-      result += decoder.decode(chunk.value, { stream: true });
-    }
-    return { type, body: result + decoder.decode() };
-  } finally {
-    await reader.cancel();
-  }
-}
 export async function send(
   area: Area,
   path: string,
@@ -71,10 +52,9 @@ export async function send(
   });
   if (response.status === 401 || response.status === 403) throw new SignInRequired();
   if (response.status === 204) return { status: 204, body: "" };
-  const { type, body } = await bounded(
-    response,
-    area === "ops" && path === "/balances/export" && write && !query && response.status === 200,
-  );
+  const forExport =
+    area === "ops" && path === "/balances/export" && write && !query && response.status === 200;
+  const { type, body } = await bounded(response, forExport ? 12 * 1024 * 1024 : 65536);
   if (type !== (input.csv && response.status === 200 ? "text/csv" : "application/json"))
     throw new Error("响应类型不符");
   return { status: response.status, body };

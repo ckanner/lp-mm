@@ -23,7 +23,7 @@ import (
 
 func persistentExample(t *testing.T) persistentConfig {
 	t.Helper()
-	return persistentConfig{Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
+	return persistentConfig{Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", WalletAddr: "127.0.0.1:5175", WalletOrigin: "https://wallet.localhost:5175", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
 }
 
 func (s *seedTrace) ClockUS(context.Context) (int64, error) {
@@ -86,26 +86,26 @@ func TestPersistentAPIIsolation(t *testing.T) {
 	cfg := persistentExample(t)
 	trace := &seedTrace{t: t}
 	r := persistentService{localSites: testSites(t, trace)}
-	for _, site := range []id.Surface{id.Platform, id.Operations} {
+	for _, site := range []id.Surface{id.Platform, id.Operations, id.Wallet} {
 		h, err := r.bindAPI(newListener(), site, "https://private.example")
 		checkLocal(t, err)
 		seen := make(map[string]bool)
 		for _, route := range h.Routes() {
-			if strings.HasPrefix(route.Path, "/ops/") != (site == id.Operations) {
+			if strings.HasPrefix(route.Path, "/ops/") != (site == id.Operations) || strings.HasPrefix(route.Path, "/wallet/") != (site == id.Wallet) || strings.HasPrefix(route.Path, "/webhooks/") {
 				t.Fatal("cross-site route", route.Path)
 			}
 			seen[route.Path] = true
 		}
-		if site == id.Platform && (!seen["/v1/quotes"] || !seen["/v1/orders"]) || site == id.Operations && (!seen["/ops/v1/session/login"] || !seen["/ops/v1/health"]) {
+		if site == id.Platform && (!seen["/v1/quotes"] || !seen["/v1/orders"]) || site == id.Operations && (!seen["/ops/v1/session/login"] || !seen["/ops/v1/health"]) || site == id.Wallet && (!seen["/wallet/v1/session/login"] || !seen["/wallet/healthz"]) {
 			t.Fatal("missing routes", site)
 		}
-		cfg.Action = map[id.Surface]string{id.Platform: "platform", id.Operations: "ops"}[site]
+		cfg.Action = map[id.Surface]string{id.Platform: "platform", id.Operations: "ops", id.Wallet: "wallet"}[site]
 		ctx, cancel := context.WithCancel(t.Context())
 		ln := newListener()
 		ch := make(chan error, 1)
 		go func() {
 			ch <- r.start(ctx, cfg, func(network, addr string) (net.Listener, error) {
-				if network != "tcp" || site == id.Platform && addr != cfg.PlatformAddr || site == id.Operations && addr != cfg.OpsAddr {
+				if network != "tcp" || site == id.Platform && addr != cfg.PlatformAddr || site == id.Operations && addr != cfg.OpsAddr || site == id.Wallet && addr != cfg.WalletAddr {
 					return nil, errStep
 				}
 				return ln, nil
@@ -130,7 +130,7 @@ func TestPersistentAPIIsolation(t *testing.T) {
 	if !errors.Is(r.start(ctx, cfg, func(string, string) (net.Listener, error) { return nil, errStep }), errStep) {
 		t.Fatal("ignored bind error")
 	}
-	cfg.OpsOrigin = "http://ops.example"
+	cfg.Action, cfg.OpsOrigin = "ops", "http://ops.example"
 	l := newListener()
 	if !errors.Is(r.start(ctx, cfg, func(string, string) (net.Listener, error) { return l, nil }), id.ErrInvalid) || !l.closed.Load() {
 		t.Fatal("accepted insecure origin")

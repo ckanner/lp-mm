@@ -66,22 +66,33 @@ func lifecycleBuyer(t *testing.T, d *database, s orders.Scope) func(desk.Input) 
 	t.Helper()
 	buyer := consoleClient()
 	buyer.Role = id.Customer
-	user := consoleSubject(t, d, buyer, true)
+	run := lifecycleActor(t, d, &s, buyer)
+	return func(in desk.Input) desk.Output {
+		t.Helper()
+		out, err := run(in)
+		requireOK(t, err)
+		return out
+	}
+}
+
+// Every call reads the scope again, as a restarted site reads its switches.
+func lifecycleActor(t *testing.T, d *database, s *orders.Scope, p id.Profile) func(desk.Input) (desk.Output, error) {
+	t.Helper()
+	user := consoleSubject(t, d, p, true)
 	ticket := user.login(t)
-	trading := postgres.Desk{Trading: postgres.New(d.a), Snapshot: func(entity string) desk.Inputs {
+	trading := postgres.Desk{Trading: postgres.New(d.a), Control: postgres.New(d.b), Snapshot: func(entity string) desk.Inputs {
 		if entity != s.Entity {
 			return desk.Inputs{}
 		}
-		return desk.Inputs{Live: s.Live, Observations: s.Observations, Controls: s.Controls, BrokerLimits: s.BrokerLimits}
+		return desk.Inputs{Live: s.Live, Observations: s.Observations, Controls: s.Controls, BrokerLimits: s.BrokerLimits, DepositOnly: s.DepositOnly}
 	}}
-	return func(in desk.Input) desk.Output {
-		t.Helper()
-		in.Target = buyer.Account
+	return func(in desk.Input) (desk.Output, error) {
+		if in.Task != desk.Halt && in.Task != desk.Inspect && in.Task != desk.Control {
+			in.Target = "client"
+		}
 		r := user.request
 		r.RequestID = rand.Text()
-		out, err := trading.Run(t.Context(), r, user.Rules, ticket, in)
-		requireOK(t, err)
-		return out
+		return trading.Run(t.Context(), r, user.Rules, ticket, in)
 	}
 }
 
@@ -240,16 +251,22 @@ func lifecycleStock(t *testing.T, d *database, btc, usdt string) {
 }
 
 func TestLifecycleFundsAndHedge(t *testing.T) {
-	lifecycleFundsAndHedge(t, venue.Canceled)
+	lifecycleFundsAndHedge(t, venue.Canceled, nil)
 }
 
 func TestLifecycleLateFillAndRecon(t *testing.T) {
-	lifecycleFundsAndHedge(t, venue.Filled)
+	lifecycleFundsAndHedge(t, venue.Filled, nil)
 }
 
-func lifecycleFundsAndHedge(t *testing.T, terminal venue.State) {
+// With a switch, institution credit goes off while the external order is
+// unknown and the customer still owes everything. The remaining path and all
+// of its assertions stay the same.
+func lifecycleFundsAndHedge(t *testing.T, terminal venue.State, off *creditOff) {
 	p, scope, accounts, wallet := lifecycleSetup(t)
 	d, ctx := p.database, t.Context()
+	if off != nil {
+		p.op.Grants = append(p.op.Grants, "HALT")
+	}
 	zone, err := time.LoadLocation("Asia/Hong_Kong")
 	requireOK(t, err)
 	if terminal == venue.Filled {
@@ -325,6 +342,7 @@ func lifecycleFundsAndHedge(t *testing.T, terminal venue.State) {
 	req.Routes[0].Revision = 1
 	req.Risk.Bid, req.Risk.Ask = units(t, "99.9"), units(t, "100")
 	sim, observe := lifecycleDispatch(t, d, req, order)
+	off.begin(t, d, &scope, order)
 	lifecycleStock(t, d, "2", "199979.98")
 	report := observe()
 	// Before the two independent cash transfers the simulator reflects
@@ -386,6 +404,7 @@ func lifecycleFundsAndHedge(t *testing.T, terminal venue.State) {
 	delivered := run.write(t, deliver).(ops.Receipt)
 	check("CLOSED", "0", "0", "0")
 	partial("1.88", "200012.042", "1.88")
+	off.refuse(t)
 	checkpoint("delivered")
 	req.Intent.Trigger = "while-pending"
 	var blocked postgres.HedgeResult
@@ -488,6 +507,7 @@ func lifecycleFundsAndHedge(t *testing.T, terminal venue.State) {
 		}
 	}
 	lifecycleBooks(t, d, accounts, order, closed, final)
+	off.halt(t, run, req, sim)
 	if terminal == venue.Filled {
 		lifecycleReconcile(t, d, run, order, closed, cuts, report, final)
 	}

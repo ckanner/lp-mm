@@ -26,6 +26,8 @@ func TestCommand(t *testing.T) {
 		{"mixed modes", []string{"--local-demo", "--runtime", "/tmp", "--action", "migrate"}, nil, 2, "Usage", bootstrap.Config{}},
 		{"missing action", []string{"--runtime", "/tmp"}, nil, 2, "Usage", bootstrap.Config{}},
 		{"runtime", []string{"--runtime", "relative", "--action", "platform"}, nil, 1, "常驻配置", bootstrap.Config{}},
+		{"wallet runtime", []string{"--runtime", "relative", "--action", "wallet", "--wallet", "127.0.0.1:8182"}, nil, 1, "常驻配置", bootstrap.Config{}},
+		{"wallet without a runtime", []string{"--wallet", "127.0.0.1:8182"}, nil, 2, "Usage", bootstrap.Config{}},
 		{"invalid", []string{"-bad"}, nil, 2, "flag", bootstrap.Config{}},
 		{"positional", []string{"other"}, nil, 2, "Usage", bootstrap.Config{}},
 		{"help", []string{"-h"}, nil, 0, "Usage", bootstrap.Config{}},

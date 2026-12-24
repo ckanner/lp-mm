@@ -65,10 +65,14 @@ mise run dev:otp operator
 | 任务 | `mise run worker` | 主库，合成行情、风险扫描与对账。首次任务成功后才就绪，只允许一个实例 |
 | 平台 API | `mise run api:platform` | 主库，HTTPS 8080，`/healthz` |
 | 运营 API | `mise run api:ops` | 主库，HTTPS 8081，`/ops/healthz` |
+| 钱包 API | `mise run api:wallet` | 主库，HTTPS 8082，`/wallet/healthz`。业务接口尚未开放，一律返回 `UNAVAILABLE` |
 | 平台站点 | `mise run web:platform` | 只构建本站，HTTPS 5173，业务请求需要平台 API |
 | 运营站点 | `mise run web:ops` | 只构建本站，HTTPS 5174，业务请求需要运营 API |
+| 钱包站点 | `mise run web:wallet` | 只构建本站，HTTPS 5175，业务请求需要钱包 API |
 
-主库就绪后两个 API 和任务可并行启动。网页可先起，上游不可用时接口返回 502。单站访问用 `mise run dev:browser platform` 或 `mise run dev:browser ops`。仅查单可只开主库、平台 API 和平台站点。询价还要任务进程。停机先关网页、API 和任务，最后关主库。若复用了已独立启动的数据库，由它自己的终端负责关闭。
+钱包 API 与站点不随 `mise run dev` 启动，也不影响其他进程。早于钱包站点签发的本机证书不含 `wallet.localhost`，启动时会提示重新签发。
+
+主库就绪后各 API 和任务可并行启动。网页可先起，上游不可用时接口返回 502。单站访问用 `mise run dev:browser platform` 或 `mise run dev:browser ops`。仅查单可只开主库、平台 API 和平台站点。询价还要任务进程。停机先关网页、API 和任务，最后关主库。若复用了已独立启动的数据库，由它自己的终端负责关闭。
 
 ## 分机部署到隔离测试网
 
@@ -101,17 +105,34 @@ postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=
 
 每行可在各自主机独立执行。API 的 origin 必须与其浏览器入口完全一致。
 
+平台 API 有两个开关，只接受 `true` 或 `false`，其他值（含空值）拒绝启动，缺省为 `false`。**沿用机构端的环境升级时必须在平台 API 进程显式设为 `true`，否则机构端升级后不可用。**
+
+| 开关 | 关闭时影响 | 不受影响 |
+|---|---|---|
+| `LPMM_ENABLE_OTC_DESK` | 机构面全部 `/v1/*`（登录、行情、询价、下单、原单查询、交易员接口与 WebSocket 握手）返回 503 `DESK_DISABLED`，不访问数据库 | `/healthz`、运营端、任务进程、钱包 |
+| `LPMM_ENABLE_INSTITUTION_CREDIT` | 按授信额度（`CREDIT`）交易的机构不能新增询价、阶梯、改价和下单，返回 422 `LIMIT_EXCEEDED` | 预存（`DEPOSIT`）机构、同号重放、原单与历史查询、停发控制、已有占用与交收、运营端 |
+
+机构端关闭时机构信用开关不起作用。两个开关只在启动时读取，修改后重启平台 API。
+
+- 平台 API（含 `--action serve` 与本地演示）启动时在标准错误输出一行「特性开关」，列出两个开关的实际取值。漏配时显示 `false`。运营、任务、钱包与维护进程不使用开关，也不输出。
+- 每个开关只设置一次。Go 运行时只保留同名环境变量的第一个，进程无法发现重复，`true` 之后再写 `false` 或非法值都会按 `true` 启动。仓库内的启动脚本、命令示例与 Nomad 模板由 `tests/test_services.py` 静态检查，自行编写的部署文件要另行核对。
+- 升级须先更新带开关的作业文件，再换镜像。发布后检查平台 `/v1/session` 不是 503 `DESK_DISABLED`，未登录时应为 401。
+
 ```sh
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action worker
-lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test --platform-proxy 10.20.0.31
+LPMM_ENABLE_OTC_DESK=true LPMM_ENABLE_INSTITUTION_CREDIT=true lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test --platform-proxy 10.20.0.31
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0.22:8081 --ops-origin https://ops.example.test --ops-proxy 10.20.0.32
 ```
 
 绑定非回环地址时必须配置对应站点的代理源 IP，以 API 实际看到的 TCP 对端为准。单个 API 仅信任一个指定内网地址，网络策略也要限制为该站点专用。站点覆盖浏览器提交的来源头，用 HTTPS 连接的直连 IP 填入 `X-Lpmm-Client-IP`。API 核验来源与单值地址后用于登录限流和审计。若站点前再接其他负载均衡，记录的是该层地址，需重新设计并验证可信链。回环直连默认忽略转发头。
 
-`--action serve` 可将两个 API 和任务放入一个进程，不能与现有任务实例并用。裸运行 `lpmm` 只开探针。
+`--action serve` 可将平台、运营两个 API 和任务放入一个进程（不含钱包），不能与现有任务实例并用。裸运行 `lpmm` 只开探针。钱包 API 只能单独运行，监听默认 `127.0.0.1:8082`：
 
-### 两套网页
+```sh
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 10.20.0.24:8082 --wallet-origin https://wallet.example.test --wallet-proxy 10.20.0.34
+```
+
+### 网页
 
 分别复制 `web/artifacts/sites/platform/` 和 `web/artifacts/sites/ops/` 到各自机器。只需锁定版本的 Node.js、本站证书和上游 CA。以下命令在平台包目录执行。
 
@@ -121,6 +142,8 @@ export LPMM_SITE_ORIGIN=https://platform.example.test LPMM_SITE_API=https://10.2
 export LPMM_SITE_LISTEN=10.20.0.31 LPMM_SITE_PORT=443
 node site.mjs platform
 ```
+
+钱包包为 `web/artifacts/sites/wallet/`，用 `node site.mjs wallet` 启动，上游指向钱包 API，源地址示例 `https://wallet.example.test`。当前发布脚本不打包钱包，业务接口开放前不要对外发布。
 
 运营机换用独立证书、`https://ops.example.test`、`https://10.20.0.22:8081`、`10.20.0.32` 和 `node site.mjs ops`。如运行用户不能绑定低端口，可改用 8443，并在网页源和 Go origin 都写上 `:8443`。参见[站点配置](../web/README.md#分机独立构建与启动)。
 

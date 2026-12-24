@@ -8,8 +8,10 @@ import { parse } from "@babel/parser";
 const allowed = {
   "apps/platform": ["trading", "session", "ui", "contracts"],
   "apps/ops": ["operations", "session", "ui", "contracts"],
+  "apps/wallet": ["wallet", "session", "ui", "contracts"],
   "packages/trading": ["session", "ui", "contracts"],
   "packages/operations": ["session", "ui", "contracts"],
+  "packages/wallet": ["session", "ui", "contracts"],
   "packages/session": ["contracts"],
   "packages/contracts": [],
   "packages/ui": [],
@@ -76,9 +78,58 @@ function* imports(node) {
   }
 }
 
+// Wallet copy comes from contracts/i18n in both languages. Text typed into a
+// component would reach customers in one language only.
+const spoken = new Set([
+  "alt",
+  "aria-description",
+  "aria-label",
+  "aria-placeholder",
+  "aria-roledescription",
+  "aria-valuetext",
+  "label",
+  "placeholder",
+  "title",
+]);
+const typed = (node) =>
+  /^(?:StringLiteral|TemplateElement)$/.test(node.type)
+    ? (node.value.cooked ?? node.value)
+    : undefined;
+
+// Every literal that a rendered expression can produce, however it is wrapped.
+// The key given to t(), compared values and property names are not copy.
+// Nested elements have containers of their own.
+function* rendered(node) {
+  if (!node || typeof node !== "object" || /^JSX(?:Element|Fragment)$/.test(node.type)) return;
+  if (node.type === "BinaryExpression" && node.operator !== "+") return;
+  if (typed(node) !== undefined) yield typed(node);
+  let parts = Object.keys(node)
+    .filter((key) => key !== "loc")
+    .map((key) => node[key]);
+  if (node.type === "CallExpression" && node.callee.name === "t") parts = node.arguments.slice(1);
+  if (node.type === "MemberExpression") parts = [node.object];
+  for (const part of parts) yield* rendered(part);
+}
+
+function* literals(node) {
+  if (!node || typeof node !== "object") return;
+  if (node.type === "JSXText") yield node.value;
+  if (node.type === "JSXAttribute" && spoken.has(node.name.name)) yield* rendered(node.value);
+  if (/^JSX(?:Element|Fragment)$/.test(node.type))
+    for (const child of node.children)
+      if (child.type === "JSXExpressionContainer") yield* rendered(child);
+  const value = typed(node);
+  if (value !== undefined && /\p{Script=Han}/u.test(value)) yield value;
+  for (const [key, child] of Object.entries(node)) if (key !== "loc") yield* literals(child);
+}
+
 function dependencies(file, unit, source, production, generated) {
   assert(!/\b(?:c8|istanbul|v8)\s+ignore\b/.test(source), `不得豁免覆盖率 ${file}`);
   const ast = parse(source, { sourceType: "module", plugins: ["typescript", "jsx"] });
+  if (unit === "apps/wallet" || unit === "packages/wallet") {
+    for (const text of literals(ast.program))
+      assert(!/\p{L}/u.test(text), `钱包文案须取自共享源 ${file} 「${text.trim()}」`);
+  }
   const edges = [];
   const manifest = JSON.parse(readFileSync(join(unit, "package.json"), "utf8"));
   for (const path of imports(ast.program)) {
@@ -113,7 +164,7 @@ function dependencies(file, unit, source, production, generated) {
 export function inventory(entry) {
   const required = entry
     ? [entry, ...allowed[entry].map((name) => `packages/${name}`)]
-    : ["apps/platform", "apps/ops", "packages/ui"];
+    : ["apps/platform", "apps/ops", "apps/wallet", "packages/ui"];
   const files = (entry ? required : ["apps", "packages"]).flatMap((dir) => [...walk(dir)]).sort();
   const generated = generatedFiles(files);
   const sources = new Map();

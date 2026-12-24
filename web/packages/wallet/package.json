@@ -1,0 +1,18 @@
+{
+  "name": "@lpmm/wallet",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./WalletApp": "./src/WalletApp.tsx",
+    "./format": "./src/format.ts",
+    "./gateway": "./src/gateway.ts",
+    "./session": "./src/session.ts",
+    "./text": "./src/text.tsx"
+  },
+  "dependencies": {
+    "@lpmm/contracts": "workspace:*",
+    "@lpmm/session": "workspace:*",
+    "@lpmm/ui": "workspace:*",
+    "react": "19.3.1"
+  }
+}

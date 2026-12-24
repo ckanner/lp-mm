@@ -1,0 +1,125 @@
+.wallet-skip {
+  position: absolute;
+  left: 12px;
+  top: -80px;
+  z-index: 1;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: white;
+}
+.wallet-skip:focus {
+  top: 12px;
+}
+.masthead a.brand {
+  color: white;
+  text-decoration: none;
+  min-height: 44px;
+}
+.wallet-languages {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.wallet-languages button,
+.wallet-exit {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: white;
+}
+.wallet-languages button[aria-pressed="true"] {
+  border-color: #729298;
+}
+.wallet-exit {
+  border-color: #729298;
+}
+.wallet-languages button:hover,
+.wallet-exit:hover {
+  background: #20475e;
+}
+.masthead :focus-visible {
+  outline-color: #ffc66d;
+}
+.wallet-nav {
+  display: flex;
+  gap: 4px;
+  padding-top: 12px;
+}
+.wallet-nav a {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  color: var(--text);
+  text-align: center;
+  text-decoration: none;
+}
+.wallet-nav a:hover {
+  background: white;
+}
+.wallet-nav a[aria-current="page"] {
+  background: white;
+  color: var(--action);
+  font-weight: 600;
+  box-shadow: inset 0 -3px var(--action);
+}
+.wallet-main {
+  padding: 20px 0 32px;
+}
+.wallet-main:focus {
+  outline: none;
+}
+.wallet-main h1 {
+  margin: 0 0 12px;
+}
+.wallet-main > .notice {
+  margin: 0 0 16px;
+  background: #fff4d8;
+  color: #7e4a04;
+}
+.wallet-reason,
+.wallet-main .empty p {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.wallet-main .empty {
+  text-align: center;
+}
+.wallet-main p[role="alert"] {
+  color: #993423;
+}
+.wallet-action {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 8px 24px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--action);
+  color: white;
+  font-weight: 600;
+  text-decoration: none;
+}
+@media (max-width: 740px) {
+  .wallet-nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  }
+  .wallet-nav a {
+    padding: 8px 4px;
+    font-size: 14px;
+  }
+  .bar .wallet-languages button,
+  .bar .wallet-exit {
+    padding: 8px;
+    font-size: 14px;
+  }
+}

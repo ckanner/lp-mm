@@ -1,7 +1,8 @@
-// Command lpmm starts the local platform and operations APIs.
+// Command lpmm starts the platform, operations and wallet APIs.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -29,7 +30,7 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&cfg.Ops, "ops", "127.0.0.1:8081", "运营监听地址和端口")
 	fs.BoolVar(&cfg.LocalDemo, "local-demo", false, "仅供 scripts/local_demo.py 创建的一次性隔离演示")
 	fs.StringVar(&server.Root, "runtime", "", "常驻测试服务私有目录（绝对路径）")
-	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / worker / receipt-scope / receipt-authorize / receipt-disable / receipt-import / receipt-lookup / receipt-reconcile")
+	fs.StringVar(&server.Action, "action", "", "migrate / seed / onboard / serve / platform / ops / wallet / worker / receipt-scope / receipt-authorize / receipt-disable / receipt-import / receipt-lookup / receipt-reconcile")
 	fs.StringVar(&server.Merchant, "merchant", "", "隔离环境内测试商户代号，仅限 onboard")
 	fs.StringVar(&server.Market, "market", "", "worker 行情源 binance、bitstamp、kraken、multi 或 testnet（测试网建库也必须显式指定）")
 	fs.StringVar(&server.TestnetFile, "testnet-file", "", "专用币安现货测试网授权文件，限 testnet seed 或 worker")
@@ -38,6 +39,9 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&server.OpsProxy, "ops-proxy", "", "运营站点反代的独立内网 IP")
 	fs.StringVar(&server.PlatformOrigin, "platform-origin", "", "平台 HTTPS 网页来源")
 	fs.StringVar(&server.OpsOrigin, "ops-origin", "", "运营 HTTPS 网页来源")
+	fs.StringVar(&server.WalletAddr, "wallet", "", "钱包监听地址和端口，仅用于常驻 wallet，默认 127.0.0.1:8082")
+	fs.StringVar(&server.WalletProxy, "wallet-proxy", "", "钱包站点反代的独立内网 IP")
+	fs.StringVar(&server.WalletOrigin, "wallet-origin", "", "钱包 HTTPS 网页来源")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -55,12 +59,10 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	var err error
 	if runtimeMode {
 		server.PlatformAddr, server.OpsAddr = cfg.Platform, cfg.Ops
-		if server.PlatformOrigin == "" {
-			server.PlatformOrigin = "https://platform.localhost:5173"
-		}
-		if server.OpsOrigin == "" {
-			server.OpsOrigin = "https://ops.localhost:5174"
-		}
+		server.PlatformOrigin = cmp.Or(server.PlatformOrigin, "https://platform.localhost:5173")
+		server.OpsOrigin = cmp.Or(server.OpsOrigin, "https://ops.localhost:5174")
+		server.WalletAddr = cmp.Or(server.WalletAddr, "127.0.0.1:8082")
+		server.WalletOrigin = cmp.Or(server.WalletOrigin, "https://wallet.localhost:5175")
 		err = server.Start(ctx)
 	} else {
 		err = start(ctx, cfg)

@@ -23,6 +23,9 @@ func TestDeskPrivileges(t *testing.T) {
 }
 func TestScopeFromTicket(t *testing.T) {
 	session := id.Session{Profile: id.Profile{Organization: "lp", Principal: "u", Role: id.Customer, Account: "party", Accounts: []id.Account{{ID: "party", Name: "客户"}}}, Revision: 2}
+	if s := (Inputs{DepositOnly: true}).WithMarket(orders.Scope{}); !s.DepositOnly {
+		t.Fatal("credit switch lost")
+	}
 	var feed Inputs
 	for _, role := range []id.Role{id.Customer, id.CustomerReader, id.Trader, id.Operator} {
 		session.Role = role

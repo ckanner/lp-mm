@@ -1,0 +1,133 @@
+package httpapi
+
+import (
+	"context"
+	"io"
+	"maps"
+	"net"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
+
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	routes "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
+)
+
+const (
+	walletPrefix = "/wallet/v1/"
+	// Hertz sets no deadline before the second request of a connection. This
+	// one covers the handshake, the headers and a JSON body together.
+	walletRead = 5 * time.Second
+	// An admitted attachment starts its own deadline. The site in front stops
+	// waiting for an answer after 10 seconds, so more could never be used.
+	uploadRead = 10 * time.Second
+)
+
+// CustomerWallet is the listener of the customer wallet. Hertz hands over a
+// request after at most 8 KiB of its body, so that the route, the Host and the
+// Origin are judged before the rest is read. Each route applies its own limit.
+func CustomerWallet(ln net.Listener) *server.Hertz {
+	h := newServer(ln, slices.Max(slices.Collect(maps.Values(routes.BodyLimits))),
+		server.WithStreamBody(true), server.WithOnAccept(func(conn net.Conn) context.Context {
+			_ = conn.SetReadDeadline(time.Now().Add(walletRead))
+			return context.Background()
+		}))
+	h.GET("/wallet/healthz", health)
+	return h
+}
+
+// Wallet registers the customer routes of the wallet contract. Webhooks have
+// their own prefix and stay unregistered until a signature check exists.
+type Wallet struct {
+	Browser
+	// Problem encodes a code of the shared table with its HTTP status. The
+	// codec belongs to the wire adapter, which this package may not import.
+	Problem func(code, requestID string) (int, []byte)
+}
+
+func (w Wallet) Bind(h *server.Hertz) error {
+	if !w.valid() || w.Site != id.Wallet || w.Problem == nil {
+		return id.ErrInvalid
+	}
+	found := false
+	for _, registered := range h.Routes() {
+		if !strings.HasPrefix(registered.Path, "/wallet/") {
+			return id.ErrInvalid
+		}
+		found = found || registered.Path == "/wallet/healthz"
+	}
+	if !found {
+		return id.ErrInvalid
+	}
+	for _, route := range slices.Sorted(maps.Keys(routes.BodyLimits)) {
+		if method, path, _ := strings.Cut(route, " "); strings.HasPrefix(path, walletPrefix) {
+			h.Handle(method, path, w.pending(route))
+		}
+	}
+	return nil
+}
+
+// No wallet use case exists yet. Refuse without touching storage: UNAVAILABLE
+// promises the caller that the request was certainly not accepted.
+func (w Wallet) pending(route string) app.HandlerFunc {
+	limit, upload := routes.BodyLimits[route], slices.Contains(routes.UploadRoutes, route)
+	return func(_ context.Context, c *app.RequestContext) {
+		r, err := w.admit(c)
+		if err != nil {
+			w.refuse(c, r, "FORBIDDEN")
+			return
+		}
+		size := c.Request.Header.ContentLength()
+		if size <= limit {
+			if size, err = receive(c, limit, upload); err != nil {
+				c.AbortWithStatus(consts.StatusRequestTimeout)
+				return
+			}
+		}
+		switch {
+		case size > limit && upload:
+			w.refuse(c, r, "ATTACHMENT_TOO_LARGE")
+		case size > limit:
+			// The shared table reserves its only 413 code for attachments.
+			c.AbortWithStatus(consts.StatusRequestEntityTooLarge)
+		case size > 0 && (c.IsGet() || string(c.Method()) == consts.MethodDelete):
+			w.refuse(c, r, "INVALID_REQUEST")
+		default:
+			w.refuse(c, r, "UNAVAILABLE")
+		}
+	}
+}
+
+// receive reads the body of an admitted request and at most one byte beyond
+// the limit, since a chunked body does not announce its length. A body within
+// the limit replaces the stream, which keeps the connection usable.
+func receive(c *app.RequestContext, limit int, upload bool) (int, error) {
+	if conn := c.GetConn(); upload && conn != nil {
+		_ = conn.SetReadTimeout(uploadRead)
+	}
+	body, err := io.ReadAll(io.LimitReader(c.RequestBodyStream(), int64(limit)+1))
+	if err == nil && len(body) <= limit {
+		c.Request.SetBodyRaw(body)
+	}
+	return len(body), err
+}
+
+func (w Wallet) refuse(c *app.RequestContext, r id.Request, code string) {
+	status, body := w.Problem(code, r.RequestID)
+	c.Data(status, "application/json", body)
+}
+
+// ScopeAllows decides whether a wallet session may use a route, written as in
+// the contract ("POST /wallet/v1/recovery"). A RECOVERY session reaches only
+// the declared recovery routes. An unknown scope or route is refused.
+func ScopeAllows(scope, route string) bool {
+	_, path, _ := strings.Cut(route, " ")
+	if _, known := routes.BodyLimits[route]; !known || !strings.HasPrefix(path, walletPrefix) {
+		return false
+	}
+	return scope == "FULL" || scope == "RECOVERY" && slices.Contains(routes.RecoveryRoutes, route)
+}

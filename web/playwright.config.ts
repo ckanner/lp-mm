@@ -21,9 +21,11 @@ export default defineConfig({
     trace: "retain-on-failure",
     locale: "zh-CN",
   },
-  webServer: ["demo-platform", "demo-ops", "platform", "ops"].map((mode, index) => ({
-    command: `pnpm exec vite preview apps/${mode.replace("demo-", "")} --mode ${mode} --config vite.config.ts --host 127.0.0.1 --strictPort --port ${4173 + index}`,
-    url: `http://127.0.0.1:${4173 + index}`,
-    reuseExistingServer: false,
-  })),
+  webServer: ["demo-platform", "demo-ops", "platform", "ops", "demo-wallet", "wallet"].map(
+    (mode, index) => ({
+      command: `pnpm exec vite preview apps/${mode.replace("demo-", "")} --mode ${mode} --config vite.config.ts --host 127.0.0.1 --strictPort --port ${4173 + index}`,
+      url: `http://127.0.0.1:${4173 + index}`,
+      reuseExistingServer: false,
+    }),
+  ),
 });

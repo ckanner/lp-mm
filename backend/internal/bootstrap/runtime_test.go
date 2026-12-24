@@ -52,6 +52,19 @@ func TestRuntimeOptions(t *testing.T) {
 	if r.valid(nil) {
 		t.Fatal("private address exposed locally")
 	}
+	// The wallet is judged by its own address alone.
+	r.Action, r.WalletAddr, r.WalletOrigin = "wallet", "127.0.0.1:8082", "https://wallet.localhost:5175"
+	if !r.valid(nil) {
+		t.Fatal("wallet refused")
+	}
+	r.WalletProxy = "203.0.113.4"
+	if r.valid(nil) {
+		t.Fatal("wallet accepted an untrusted proxy")
+	}
+	r.WalletProxy, r.WalletAddr = "", "0.0.0.0:8082"
+	if r.valid(nil) {
+		t.Fatal("wallet exposed")
+	}
 	for _, a := range []string{"127.0.0.1:0", "0.0.0.0:443", "8.8.8.8:443", "[::]:443"} {
 		if validSite(a, "https://platform.test", true) {
 			t.Error("invalid binding", a)

@@ -11,6 +11,7 @@ import (
 
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -303,6 +304,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	b, err := f.QuoteBudget(ctx, s.Entity, s.Institution, base)
 	if err != nil {
 		return orderGate{}, err
+	}
+	if s.DepositOnly && b.Policy.Mode == capacity.Credit {
+		return orderGate{}, orders.ErrLimit
 	}
 	g.Plan, err = v.Resolve(b.At, g.stable)
 	if err != nil {
