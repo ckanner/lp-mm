@@ -243,7 +243,7 @@ func testWalletCustomer(t *testing.T, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	outbox := store.Outbox(time.Minute)
 	job, found, err := outbox.Claim(ctx)
-	if err != nil || !found || job.Message.To != email {
+	if err != nil || found != walletauth.Held || job.Message.To != email {
 		t.Fatal("no letter", found, err)
 	}
 	checkLocal(t, outbox.Settle(ctx, job, walletauth.Outcome{Status: "SENT"}))
@@ -256,7 +256,7 @@ func testWalletCustomer(t *testing.T, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	in.Device = pass.Device
 	again, err := service.SignIn(ctx, from, in)
-	if err != nil || pass.Device == (ports.Secret{}) || again.Device != (ports.Secret{}) {
+	if err != nil || pass.Device == (ports.Secret{}) || again.Device == (ports.Secret{}) || again.Device == pass.Device {
 		t.Fatal("the browser is not known", err)
 	}
 	_, token, _ := strings.Cut(job.Message.Body.Reveal(), "token=")

@@ -539,7 +539,7 @@ BEGIN
     END IF;
     -- The confirmed new address above is verified by its own link.
     IF OLD.email_verified_at IS NULL AND NEW.email_verified_at IS NOT NULL AND NEW.email_hmac = OLD.email_hmac AND NOT EXISTS (
-        SELECT FROM wallet_email_tokens k WHERE k.entity_id = NEW.entity_id AND k.uid = NEW.uid AND k.purpose = 'VERIFY_EMAIL'
+        SELECT FROM wallet_email_tokens k WHERE k.entity_id = NEW.entity_id AND k.uid = NEW.uid AND k.purpose IN ('VERIFY_EMAIL', 'RESET_PASSWORD')
           AND k.consumed_at IS NOT NULL AND k.identity_revision = OLD.identity_revision AND k.target_email_hmac = OLD.email_hmac
     ) THEN
         RAISE EXCEPTION 'nobody has verified this address' USING ERRCODE = 'LP013';

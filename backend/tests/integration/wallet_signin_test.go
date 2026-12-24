@@ -17,6 +17,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/mail"
 )
 
 const customerPassword = "correct horse battery"
@@ -98,7 +99,7 @@ func linkIn(t *testing.T, job walletauth.Job) ports.Secret {
 func (c *customers) letter(t *testing.T) walletauth.Job {
 	t.Helper()
 	job, found, err := c.store.Outbox(time.Minute).Claim(t.Context())
-	if err != nil || !found {
+	if err != nil || found != walletauth.Held {
 		t.Fatal("no letter", err)
 	}
 	return job
@@ -115,7 +116,7 @@ func TestWalletSignIn(t *testing.T) {
 	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='SIGNUP'")
 	answered(t, c.register(t, 1, "PERSON@example.test"), "")
 	answered(t, c.register(t, 1, "person@example.test"), "RATE_LIMITED")
-	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_users) AND (SELECT count(*)=1 FROM wallet_mail_outbox) AND (SELECT count(*)=1 FROM wallet_email_tokens) AND "+
+	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_users) AND (SELECT array_agg(template ORDER BY due_at)='{mail.verifyEmail,mail.accountExists}' FROM wallet_mail_outbox) AND (SELECT count(*)=1 FROM wallet_email_tokens) AND "+
 		"(SELECT count(*)=1 FROM wallet_security_events WHERE kind='REGISTER' AND reason_code='EMAIL_TAKEN' AND NOT succeeded)")
 	expect(t, d.b, "(SELECT position('person' in lower(encode(email_cipher,'escape')))=0 FROM wallet_users) AND (SELECT position('token' in encode(payload_cipher,'escape'))=0 FROM wallet_mail_outbox)")
 
@@ -135,6 +136,11 @@ func TestWalletSignIn(t *testing.T) {
 
 	// One link, one use, and the next letter only after a minute.
 	first := linkIn(t, c.letter(t))
+	// Whoever has the address already is told so, at the address that was stored.
+	// That letter has no token, and still it is no letter whose link has ended.
+	if n := c.letter(t).Message; n.Template != "mail.accountExists" || n.To.Reveal() != "Person@example.test" || strings.Contains(n.Body.Reveal(), "token") {
+		t.Fatal("wrong notice", n.Template)
+	}
 	_, err = c.SendVerification(ctx, from(1), seen)
 	answered(t, err, "RATE_LIMITED")
 	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='MAIL'")
@@ -280,8 +286,8 @@ func TestWalletLocks(t *testing.T) {
 		in := login(email, customerPassword)
 		in.Device = home.Device
 		pass, err := c.SignIn(t.Context(), from(n), in)
-		if answered(t, err, want); pass.Device != (ports.Secret{}) {
-			t.Fatal("a known browser got another device")
+		if answered(t, err, want); (pass.Device == (ports.Secret{})) != (err != nil) || pass.Device == home.Device {
+			t.Fatal("a known browser does not stay known for the full time")
 		}
 	}
 	for range 5 {
@@ -374,7 +380,10 @@ func TestWalletSignInKeys(t *testing.T) {
 				// The numbers differ, so that only the address can refuse the second.
 				u := walletauth.NewUser{UID: fmt.Sprintf("u%d-%d", n, i), Locale: "en-US", Email: ports.NewSecret(email),
 					Credential: walletauth.Credential{Salt: make([]byte, 16), Hash: make([]byte, 32), MemoryKiB: 19456, Iterations: 2, Parallelism: 1},
-					Link:       walletauth.Link{Digest: []byte(fmt.Sprintf("%032d", n*2+i)), Letter: walletauth.Letter{Template: "mail.verifyEmail", To: ports.NewSecret(email), Subject: "s", Body: ports.NewSecret("b")}}}
+					Link:       walletauth.Link{Digest: []byte(fmt.Sprintf("%032d", n*2+i)), Letter: walletauth.Letter{Template: "mail.verifyEmail", To: ports.NewSecret(email), Subject: "s", Body: ports.NewSecret("b")}},
+					Notice: func(to ports.Secret, _ string) walletauth.Link {
+						return walletauth.Link{Digest: []byte(fmt.Sprintf("notice%d", n)), Letter: walletauth.Letter{Template: "mail.accountExists", To: to}}
+					}}
 				if _, err := process.store.Register(context.Background(), from(n), u); err != nil {
 					t.Error(err)
 				}
@@ -409,12 +418,14 @@ func TestWalletMissingKeys(t *testing.T) {
 	answered(t, openCustomers(t, d.a, walletKey(2)).register(t, 1, "person@example.test"), "")
 	for i, held := range [][]postgres.VaultKey{{walletKey(1)}, {walletKey(3)}, {walletKey(1), walletKey(3)}, {walletKey(4), walletKey(1), walletKey(3)}} {
 		c := openCustomers(t, d.b, held[0], held[1:]...)
-		d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='SIGNUP'")
 		answered(t, c.register(t, 2+i, fmt.Sprintf("other%d@example.test", i)), "UNAVAILABLE")
 		answered(t, c.register(t, 12+i, "person@example.test"), "UNAVAILABLE")
 		expect(t, d.a, none)
+		// The customer has done nothing wrong and may try again at once.
+		answered(t, c.register(t, 12+i, "person@example.test"), "UNAVAILABLE")
 	}
-	expect(t, d.a, "(SELECT count(*)=8 FROM wallet_security_events WHERE kind='REGISTER' AND reason_code='UNKNOWN_KEY' AND NOT succeeded)")
+	expect(t, d.a, "(SELECT count(*)>0 AND bool_and(failures=0) FROM wallet_login_guards WHERE kind='SIGNUP' AND window_from>(SELECT registered_at FROM wallet_users) AND subject_hmac<>(SELECT subject_hmac FROM wallet_login_guards WHERE kind='MAIL'))")
+	expect(t, d.a, "(SELECT count(*)=12 FROM wallet_security_events WHERE kind='REGISTER' AND reason_code='UNKNOWN_KEY' AND NOT succeeded)")
 	answered(t, openCustomers(t, d.b, walletKey(3), walletKey(2)).register(t, 30, "other@example.test"), "")
 }
 
@@ -458,6 +469,43 @@ func TestWalletNetworks(t *testing.T) {
 	if free != 120 {
 		t.Fatal("one /48 has registered", free)
 	}
+}
+
+// Strangers use up what their whole network may do. A browser that the customer
+// has signed in with answers only for its own address there.
+func TestWalletCrowdedNetwork(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	const email = "person@example.test"
+	answered(t, c.register(t, 1, email), "")
+	home, err := c.enter(t, 1, email, customerPassword)
+	answered(t, err, "")
+	free := 0
+	for i := range 130 {
+		if c.store.Admit(ctx, at(fmt.Sprintf("192.0.2.%d", 1+i%10)), ports.NewSecret(fmt.Sprintf("p%d@example.test", i))) == nil {
+			free++
+		}
+	}
+	if free != 120 {
+		t.Fatal("one /24 has registered", free)
+	}
+	in := login(email, customerPassword)
+	_, err = c.SignIn(ctx, at("192.0.2.99"), in)
+	answered(t, err, "RATE_LIMITED")
+	in.Device = home.Device
+	_, err = c.SignIn(ctx, at("192.0.2.99"), in)
+	answered(t, err, "")
+	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_login_guards WHERE kind='IP' AND locked_until IS NOT NULL)")
+	// Nor does it use up what the others there may do, but its own address counts.
+	in.Password = ports.NewSecret("wrong horse battery")
+	for i := range 40 {
+		in.Email = ports.NewSecret(email)
+		if _, err = c.SignIn(ctx, at("192.0.2.99"), in); i == 30 {
+			break
+		}
+		d.past(t, "UPDATE wallet_login_guards SET failures=0,locked_until=NULL WHERE kind='PAIR'")
+	}
+	answered(t, err, "RATE_LIMITED")
 }
 
 // full refuses like a queue without room.
@@ -526,7 +574,7 @@ func TestWalletLetters(t *testing.T) {
 	take := func(o *postgres.Outbox, want bool) walletauth.Job {
 		t.Helper()
 		job, found, err := o.Claim(ctx)
-		if err != nil || found != want {
+		if err != nil || (found == walletauth.Held) != want {
 			t.Fatal("wrong claim", found, err)
 		}
 		return job
@@ -578,14 +626,39 @@ func TestWalletLateLetters(t *testing.T) {
 	} {
 		answered(t, c.register(t, 1, name+"@example.test"), "")
 		d.past(t, "UPDATE wallet_email_tokens SET "+end+" WHERE consumed_at IS NULL AND voided_at IS NULL")
-		if _, found, err := outbox.Claim(t.Context()); found || err != nil {
+		if _, found, err := outbox.Claim(t.Context()); found != walletauth.Ended || err != nil {
 			t.Fatal("sent a link that opens nothing:", name, err)
 		}
 		expect(t, d.b, "(SELECT bool_and(status='FAILED' AND last_error='EXPIRED' AND lease_owner IS NULL) FROM wallet_mail_outbox)")
 	}
+	// A dead letter in front does not hold up the good one behind it.
+	answered(t, c.register(t, 1, "dead@example.test"), "")
+	d.past(t, "UPDATE wallet_email_tokens SET voided_at=clock_timestamp() WHERE consumed_at IS NULL AND voided_at IS NULL")
+	answered(t, c.register(t, 1, "good@example.test"), "")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	sender := &postman{done: cancel}
+	courier := walletauth.Courier{Outbox: outbox, Sender: sender, Timeout: time.Second, Idle: time.Hour, Report: func(code string) { t.Error(code) },
+		Wait: func(context.Context, time.Duration) { t.Error("waited behind a dead letter"); cancel() }}
+	if err := courier.Run(ctx); err != nil || sender.to != "good@example.test" {
+		t.Fatal("the good letter did not go out", err)
+	}
+
 	answered(t, c.register(t, 1, "disabled@example.test"), "")
 	d.run(t, "UPDATE wallet_users SET status='DISABLED',identity_revision=identity_revision+1")
-	if _, found, err := outbox.Claim(t.Context()); found || err != nil {
+	if _, found, err := outbox.Claim(t.Context()); found != walletauth.Ended || err != nil {
 		t.Fatal("wrote to a disabled customer", err)
 	}
+}
+
+// postman takes one letter and goes home.
+type postman struct {
+	to   string
+	done func()
+}
+
+func (p *postman) Send(_ context.Context, m mail.Message) (mail.Receipt, error) {
+	p.to = m.To.Reveal()
+	p.done()
+	return mail.Receipt{}, nil
 }

@@ -44,11 +44,11 @@ type Outbox struct {
 
 func (s *WalletAuth) Outbox(lease time.Duration) *Outbox { return &Outbox{s, rand.Text(), lease} }
 
-func (o *Outbox) Claim(ctx context.Context) (walletauth.Job, bool, error) {
+func (o *Outbox) Claim(ctx context.Context) (walletauth.Job, walletauth.Claimed, error) {
 	var out walletauth.Job
-	found := false
+	var found walletauth.Claimed
 	err := o.auth.decide(ctx, "claim", func(f *Facts) (walletauth.Refusal, error) {
-		found = false
+		found = walletauth.Nothing
 		if err := f.q.DropWalletMail(ctx, o.auth.entity); err != nil {
 			return granted, err
 		}
@@ -59,6 +59,7 @@ func (o *Outbox) Claim(ctx context.Context) (walletauth.Job, bool, error) {
 		if err != nil {
 			return granted, err
 		}
+		found = walletauth.Ended
 		out = walletauth.Job{Attempt: int(row.Attempts), Message: mail.Message{MessageID: row.MailID, Template: row.Template}}
 		if !row.Usable {
 			return granted, o.settle(ctx, f, out, walletauth.Outcome{Status: "FAILED", Code: "EXPIRED"})
@@ -70,10 +71,13 @@ func (o *Outbox) Claim(ctx context.Context) (walletauth.Job, bool, error) {
 			return granted, o.settle(ctx, f, out, walletauth.Outcome{Status: "FAILED", Code: "UNREADABLE"})
 		}
 		out.Message.To, out.Message.Subject, out.Message.Body = ports.NewSecret(e.To), e.Subject, ports.NewSecret(e.Body)
-		found = true
+		found = walletauth.Held
 		return granted, nil
 	})
-	return out, found && err == nil, err
+	if err != nil {
+		return walletauth.Job{}, walletauth.Nothing, err
+	}
+	return out, found, nil
 }
 
 func (o *Outbox) settle(ctx context.Context, f *Facts, job walletauth.Job, out walletauth.Outcome) error {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -36,6 +37,8 @@ type clerk struct {
 	in     auth.SignIn
 	secret ports.Secret
 	device ports.Secret
+	asked  any    // The last request of wallet_security_test.go.
+	status string // Of a change of the address.
 	who    string
 	cool   time.Time
 }
@@ -171,8 +174,8 @@ func TestWalletEntry(t *testing.T) {
 	if !proto.Equal(&seen, want) {
 		t.Error("wrong session")
 	}
-	c.call(signInRoute, &wallet.SignInRequest{Email: "a", Password: "b", Recovery: proto.Bool(true)})
-	if !k.in.Recovery {
+	c.call(signInRoute, &wallet.SignInRequest{Email: "a", Password: "b", Recovery: proto.Bool(true), Otp: new("123456")})
+	if !k.in.Recovery || k.in.Code.Reveal() != "123456" {
 		t.Error("recovery lost")
 	}
 	// Opening a link is not enough. It takes the session of its customer.
@@ -258,6 +261,15 @@ func TestWalletSession(t *testing.T) {
 func TestWalletScopes(t *testing.T) {
 	c := counterFor(t, browserFor(id.Wallet), newClerk())
 	ready := c.calls()
+	// Other tasks bring these. The upload of a recovery waits for the file store.
+	var later []string
+	for route := range routes.BodyLimits {
+		if _, path, _ := strings.Cut(route, " "); slices.ContainsFunc([]string{"kyc", "assets", "deposits", "beneficiaries", "withdrawals", "convert", "transactions", "recovery/attachments"}, func(part string) bool {
+			return strings.HasPrefix(path, "/wallet/v1/"+part)
+		}) {
+			later = append(later, route)
+		}
+	}
 	for route := range routes.BodyLimits {
 		if strings.Contains(route, " /webhooks/") {
 			continue
@@ -267,7 +279,7 @@ func TestWalletScopes(t *testing.T) {
 			t.Error("without a session", route, got)
 		}
 		c.clerk.scope = "FULL"
-		if got := c.call(route, nil); ready[route] == nil && got.body != "UNAVAILABLE" {
+		if got := c.call(route, nil); ready[route] == nil && !slices.Contains(later, route) || ready[route] == nil && got.body != "UNAVAILABLE" {
 			t.Error("pending", route, got)
 		}
 		// Only the session itself may be read before a page knows its token.
@@ -293,6 +305,7 @@ func TestWalletRefusals(t *testing.T) {
 	c := counterFor(t, browserFor(id.Wallet), newClerk())
 	bodies := map[string]proto.Message{registerRoute: &wallet.RegisterRequest{Email: "person@example.test"}, signInRoute: signInBody, verifyRoute: &wallet.TokenRequest{Token: "the link"},
 		renewRoute: &wallet.Nothing{}, signOutRoute: &wallet.Nothing{}, sendRoute: &wallet.Nothing{}}
+	maps.Copy(bodies, securityBodies)
 	for route, body := range bodies {
 		for _, bad := range []struct {
 			err    error
@@ -310,9 +323,13 @@ func TestWalletRefusals(t *testing.T) {
 			}
 		}
 		c.clerk.err, c.clerk.calls = nil, nil
-		c.expect(route+" text", c.call(route, body, "Content-Type", "text/plain"), 400, "INVALID_REQUEST")
+		if body != nil {
+			c.expect(route+" text", c.call(route, body, "Content-Type", "text/plain"), 400, "INVALID_REQUEST")
+		}
 		c.expect(route+" query", c.call(route+"?a=1", body), 400, "INVALID_REQUEST")
-		c.expect(route+" body", c.call(route, nil), 400, "INVALID_REQUEST")
+		if !slices.Contains([]string{readChangeRoute, cancelChangeRoute, readRecoveryRoute}, route) {
+			c.expect(route+" body", c.call(route, nil), 400, "INVALID_REQUEST")
+		}
 		c.expect(route+" origin", c.call(route, body, "Origin", "https://platform.localhost:4166"), 403, "FORBIDDEN")
 		if len(c.clerk.calls) != 0 {
 			t.Error(route, "served an unclear request", c.clerk.calls)
