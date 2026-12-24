@@ -555,6 +555,33 @@ func trialScope(ctx context.Context, r persistentService) orders.Scope {
 	return orders.Scope{Entity: issuer, Institution: "client", Actor: "buyer", Subject: "client", Channel: orders.Customer, AuthorizationRevision: 1, CanRead: true, CanTrade: true, CanQuote: true, Live: in.Live, Observations: in.Observations, Controls: in.Controls}
 }
 
+// The seeded tiers price a request without a quantity in full. The last tier
+// is also the most a customer can ask for, one tick more is refused.
+func trialLadder(ctx context.Context, r persistentService, side venue.Side) error {
+	ask := func(quantity string) (string, error) {
+		var q orders.Quote
+		err := r.trading.WithinFacts(ctx, func(f *postgres.Facts) error {
+			var err error
+			q, err = f.RequestQuote(ctx, trialScope(ctx, r), orders.Request{Pair: symbol, Side: string(side), Quantity: quantity})
+			return err
+		})
+		var out []string
+		for _, l := range q.Levels {
+			out = append(out, l.Quantity)
+		}
+		return strings.Join(out, " "), err
+	}
+	for quantity, want := range map[string]string{"": "0.0002 0.0005 0.001", "0.001": "0.0002 0.0005 0.001", "0.0003": "0.0002 0.0003 0.0005 0.001"} {
+		if got, err := ask(quantity); err != nil || got != want {
+			return fmt.Errorf("quantity %q: %q, %v", quantity, got, err)
+		}
+	}
+	if got, err := ask("0.0011"); desk.Rejection(err) != "NO_QUOTE" {
+		return fmt.Errorf("above the last tier: %q, %v", got, err)
+	}
+	return nil
+}
+
 func trialCustomer(ctx context.Context, r persistentService, side venue.Side) (func(*postgres.Facts) error, error) {
 	scope := trialScope(ctx, r)
 	var q orders.Quote

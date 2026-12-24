@@ -314,7 +314,7 @@ func TestPersistentRefresh(t *testing.T) {
 			if !errors.Is(err, errStep) {
 				t.Fatal("health read ignored storage failure")
 			}
-		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+5 {
+		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+6 {
 			t.Fatal("health read bypassed auth")
 		}
 	}

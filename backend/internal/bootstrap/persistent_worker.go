@@ -11,22 +11,39 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
 // The owner of the DB lease is the only publisher. A new generation fences
 // old books even after a crash. Execution state and stop acknowledgements
 // are read from the primary, never reset on process startup.
 func (r persistentService) worker(ctx context.Context, ready func(context.Context) error) error {
+	if r.sandbox != nil {
+		if err := r.awaitVenue(ctx); err != nil {
+			return err
+		}
+	}
 	if r.sandbox != nil && r.sandbox.OrdersEnabled() {
 		var stop func()
 		r.wake, stop = r.notices.start(ctx)
 		defer stop()
 	}
-	return r.runFeed(ctx, ready, liveDepth)
+	return r.runFeed(ctx, ready, r.depth)
+}
+
+// Only the testnet's own client reads the testnet.
+func (r persistentService) depth(ctx context.Context, mode string, generation uint64, consume func(venue.Book) error) error {
+	if mode == "testnet" && r.sandbox != nil {
+		return r.sandbox.Depth(ctx, generation, consume)
+	}
+	return liveDepth(ctx, mode, generation, consume)
 }
 
 func (r persistentService) runFeed(ctx context.Context, ready func(context.Context) error, read depthReader) error {
+	var trade *tradeWatch
 	if r.sandbox != nil {
+		trade = &tradeWatch{testnetVenue: r.sandbox}
+		r.sandbox = trade
 		if err := r.recoverPending(ctx); err != nil {
 			return err
 		}
@@ -78,6 +95,9 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 			return errors.Join(err, store(c, "reconciliation", s))
 		}, monitor: true},
 	}...)
+	if trade != nil {
+		jobs = append(jobs, localJob{period: 5 * time.Second, work: func(c context.Context, _ time.Time) error { return trade.save(c, store) }, monitor: true})
+	}
 	start := func(ctx context.Context) error {
 		return r.schedule(ctx, jobs, func(ctx context.Context) error {
 			if err := r.pin(ctx, generation); err != nil {
@@ -184,7 +204,8 @@ func (r persistentService) loadSignals(ctx context.Context) error {
 			name string
 			ttl  time.Duration
 		}{{"sweep", 15 * time.Second}, {"reconciliation", 90 * time.Second},
-			{"binance-market", marketSignalTTL}, {"bitstamp-market", marketSignalTTL}, {"kraken-market", marketSignalTTL}} {
+			{"binance-market", marketSignalTTL}, {"bitstamp-market", marketSignalTTL}, {"kraken-market", marketSignalTTL},
+			{"binance-trade", tradeSignalTTL}} {
 			var s ops.Signal
 			var last *time.Time
 			err := tx.QueryRow(ctx, readObservation, sensor.name).Scan(&s.At, &s.State, &s.Pending, &last)

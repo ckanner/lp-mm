@@ -44,6 +44,10 @@ func (s *Store) ObserveSystem(entity, key string, sample ops.Signal) bool {
 	return s.signals.Observe(entity, key, sample)
 }
 
+// LabelTestnet names the monitored interfaces after the spot testnet. Call it
+// before the store serves requests.
+func (s *Store) LabelTestnet() { s.signals.Testnet = true }
+
 func New(source Beginner) *Store { return &Store{source: source} }
 
 // Facts is private to one callback, on one goroutine. Use-case adapters may

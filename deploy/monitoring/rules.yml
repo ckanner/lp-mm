@@ -16,6 +16,18 @@ groups:
         for: 15s
         labels: {severity: warning}
         annotations: {summary: 没有有效行情，检查选源与最近在线时间}
+      # Explains LPMarketUnavailable, which fires as well.
+      - alert: LPTestnetPaused
+        expr: lpmm_testnet_paused_until > time() and lpmm_testnet_paused_until <= time() + 259200
+        for: 10s
+        labels: {severity: warning}
+        annotations: {summary: "测试网限流停顿至 {{ $value | humanizeTimestamp }}，停报停成，到时自动继续"}
+      # No exchange names more than 72 hours. The worker waits until a person deletes the row.
+      - alert: LPTestnetPauseInvalid
+        expr: lpmm_testnet_paused_until > time() + 259200
+        for: 10s
+        labels: {severity: critical}
+        annotations: {summary: "测试网停顿截止 {{ $value | humanizeTimestamp }} 超过 72 小时，不是交易所给出的，不会自动继续，重启也不能解除。须人工处理：先核对节点时钟，再删除主库的 testnet-pause 行"}
       - alert: LPEgressDown
         expr: lpmm_egress_up == 0
         for: 30s

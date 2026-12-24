@@ -78,4 +78,8 @@ func TestOpsSystemReads(t *testing.T) {
 	if !new(Store).ObserveSystem("issuer", "broker", ops.Signal{State: "ONLINE", At: at, Until: at.Add(time.Second)}) {
 		t.Fatal("missing observation")
 	}
+	named := new(Store)
+	if named.LabelTestnet(); !named.signals.Testnet {
+		t.Fatal("testnet not labelled")
+	}
 }

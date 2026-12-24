@@ -91,6 +91,8 @@ func testUnknownInventory(t *testing.T, base string) {
 	_, err = rt.prepare(ctx, owner, runtimeDeps{})
 	checkLocal(t, err)
 	v := newFixture()
+	// What the testnet account of the first installation reported.
+	v.wallets[0].Available, v.wallets[1].Available = fixed("1.001"), fixed("9955.82")
 	cfg := persistentExample(t)
 	cfg.Market, cfg.Sandbox = "testnet", v
 	checkLocal(t, persistentSeed(ctx, cfg, owner))
@@ -114,7 +116,7 @@ func testUnknownInventory(t *testing.T, base string) {
 			return err
 		}
 		place, err := trialCustomer(ctx, r, venue.Buy)
-		if err != nil {
+		if err = errors.Join(err, trialLadder(ctx, r, venue.Buy), trialLadder(ctx, r, venue.Sell)); err != nil {
 			return err
 		}
 		for _, state := range []struct{ name, spoil, restore string }{

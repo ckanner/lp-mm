@@ -3,6 +3,7 @@
 package bootstrap
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -85,6 +86,25 @@ func TestSignalStorage(t *testing.T) {
 	checkLocal(t, conn.QueryRow(ctx, "SELECT count(*) FROM lpmm_runtime_signals").Scan(&rows))
 	if rows != 6 {
 		t.Fatal(rows)
+	}
+	// The end of a pause only moves forward, and the next process reads it.
+	r.db.control = db
+	start := time.Now().UTC().Truncate(time.Second)
+	for _, step := range []struct{ asked, want time.Duration }{{time.Hour, time.Hour}, {time.Minute, time.Hour}, {2 * time.Hour, 2 * time.Hour}} {
+		checkLocal(t, r.keepPause(ctx, start.Add(step.asked)))
+		var until time.Time
+		checkLocal(t, conn.QueryRow(ctx, readPause).Scan(&until))
+		if !until.Equal(start.Add(step.want)) {
+			t.Fatal(step, until)
+		}
+	}
+	next := newFixture()
+	r.sandbox, r.syncSource = next, localControl{}
+	r.localScenario = localExample(t)
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := r.awaitVenue(short); err != context.DeadlineExceeded || !next.paused.Equal(start.Add(2*time.Hour)) {
+		t.Fatal(err, next.paused)
 	}
 }
 

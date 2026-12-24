@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,6 +27,15 @@ import (
 
 const testnetOrigin = "https://testnet.binance.vision"
 const testnetSymbol = "BTCUSDT"
+
+const (
+	// TestnetBan is the longest pause the exchange documents. Anything beyond
+	// is no statement about time.
+	TestnetBan = 72 * time.Hour
+	// A refusal without a usable time still is one. One question every ten
+	// minutes does no harm, and the pause ends by itself.
+	testnetCaution = 10 * time.Minute
+)
 
 type testnetGrant struct {
 	Environment, APIKey, APISecret, Batch, MaxUSDT string
@@ -48,6 +58,8 @@ type testnetState struct {
 	now          func() time.Time
 	transport    http.RoundTripper
 	blockedUntil atomic.Int64
+	polled       atomic.Int64 // start of the last depth request, in microseconds
+	past         testnetPast  // belongs to the one reader of the depth
 
 	mu         sync.Mutex
 	signOffset time.Duration
@@ -165,12 +177,7 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 		return venue.ErrUnavailable
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusTeapot {
-		var retry string
-		if values := res.Header.Values("Retry-After"); len(values) == 1 {
-			retry = values[0]
-		}
-		applyCooldown(retry, t.now(), &t.blockedUntil)
+	if t.throttled(res) {
 		return venue.ErrUnavailable
 	}
 	if res.StatusCode != http.StatusOK {
@@ -182,6 +189,32 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 	}
 	return nil
 }
+
+// throttled records the pause the exchange asked for. All requests to the
+// testnet leave from one address and share it.
+func (t *testnetState) throttled(res *http.Response) bool {
+	if res.StatusCode != http.StatusTooManyRequests && res.StatusCode != http.StatusTeapot {
+		return false
+	}
+	pause := time.Duration(0)
+	if values := res.Header.Values("Retry-After"); len(values) == 1 {
+		seconds, _ := strconv.ParseUint(values[0], 10, 32) // zero is as useless as none
+		pause = time.Duration(seconds) * time.Second
+	}
+	if pause == 0 || pause > TestnetBan {
+		slog.Warn("测试网拒绝请求但没有给出可用的停顿时长，按 10 分钟处理")
+		pause = testnetCaution
+	}
+	extend(&t.blockedUntil, t.now().Add(pause).UnixMilli())
+	return true
+}
+
+// PausedUntil is the end of the longest pause so far, also once it is over.
+func (s *SpotTestnet) PausedUntil() time.Time { return time.UnixMilli(s.state.blockedUntil.Load()) }
+
+// PauseUntil takes over the pause an earlier process was given. It never
+// shortens the present one.
+func (s *SpotTestnet) PauseUntil(end time.Time) { extend(&s.state.blockedUntil, end.UnixMilli()) }
 
 // PreflightOnly distinguishes deliberate non-matching validation from an
 // expired or throttled order-capable grant.

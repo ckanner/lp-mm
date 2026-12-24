@@ -364,9 +364,14 @@ func TestTestnetWireFailures(t *testing.T) {
 	if get(t.Context(), "/api/v3/time") != venue.ErrUnavailable || len(b.calls) != 2 {
 		t.Fatal("ambiguous throttle")
 	}
-	b.at = b.at.Add(time.Hour)
+	// Two times are none. The pause is ten minutes and ends by itself.
+	b.at = b.at.Add(10*time.Minute - time.Millisecond)
 	if b.c.OrdersEnabled() {
-		t.Fatal("unblocked without acknowledgement")
+		t.Fatal("unblocked too early")
+	}
+	b.at = b.at.Add(time.Millisecond)
+	if !b.c.OrdersEnabled() {
+		t.Fatal("blocked for ever")
 	}
 }
 

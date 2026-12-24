@@ -86,7 +86,7 @@ func TestRiskWakeJob(t *testing.T) {
 	}
 	close(wake)
 	checkLocal(t, job.periodic(t.Context(), nil))
-	r := persistentService{notices: localListener(t), mode: "testnet", sandbox: newFixture(), localSites: testSites(t, &seedTrace{t: t})}
+	r := persistentService{notices: localListener(t), mode: "testnet", sandbox: newFixture(), localSites: testSites(t, &seedTrace{t: t}), db: localCluster{control: &pauseDB{}}}
 	r.trading = postgres.New(&fakeDatabase{start: errStep})
 	r.wake = make(chan struct{}, 1)
 	j := r.inventoryTask(hedge.NewGate(issuer, worker, r.writer))
@@ -96,6 +96,16 @@ func TestRiskWakeJob(t *testing.T) {
 	r.wake = nil
 	if !errors.Is(r.worker(t.Context(), nil), errStep) {
 		t.Fatal("missing recovery guard")
+	}
+	// A worker started within a pause waits before it does anything else.
+	at := time.Now()
+	r.sandbox.PauseUntil(at.Add(80 * time.Millisecond))
+	if !errors.Is(r.worker(t.Context(), nil), errStep) || time.Since(at) < 80*time.Millisecond {
+		t.Fatal("did not wait for the exchange")
+	}
+	r.db.control = &pauseDB{err: errConfig}
+	if !errors.Is(r.worker(t.Context(), nil), errConfig) {
+		t.Fatal("ignored an unreadable pause")
 	}
 }
 

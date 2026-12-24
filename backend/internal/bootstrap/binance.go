@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -32,6 +33,47 @@ func reconnectMarket(ctx context.Context, pause time.Duration, run func() error)
 	}
 }
 
+// The testnet is one source, and its streams end more often than those of the
+// exchange itself. The first attempt follows almost at once. Attempts that
+// keep failing wait longer, up to fifteen seconds. A run that held for a
+// while was no failure, so it starts over. That is at most one connection
+// every ten seconds in the long run, against 300 per five minutes allowed.
+const (
+	testnetFirstPause = 500 * time.Millisecond
+	testnetLastPause  = 15 * time.Second
+	testnetHeld       = 10 * time.Second
+)
+
+// jitter takes away up to half of a pause.
+func jitter(pause time.Duration) time.Duration { return pause - rand.N(pause/2) }
+
+func reconnectTestnet(ctx context.Context, run func() error) error {
+	pause := testnetFirstPause
+	for {
+		opened := time.Now()
+		err := run()
+		if !errors.Is(err, errDepthDisconnected) {
+			return err
+		}
+		if time.Since(opened) >= testnetHeld {
+			pause = testnetFirstPause
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(jitter(pause)):
+		}
+		pause = min(2*pause, testnetLastPause)
+	}
+}
+
+func (r Runtime) reconnect(ctx context.Context, run func() error) error {
+	if r.Market == "testnet" {
+		return reconnectTestnet(ctx, run)
+	}
+	return reconnectMarket(ctx, time.Second, run)
+}
+
 func (r persistentService) streamBooks(ctx context.Context, generation int64, start func(context.Context) error, read depthReader, readers *sync.WaitGroup) error {
 	g, c := errgroup.WithContext(ctx)
 	first := make(chan struct{})
@@ -53,9 +95,15 @@ func (r persistentService) streamBooks(ctx context.Context, generation int64, st
 		if r.mode == "multi" {
 			err = multiplex(c, generation, read, publish, readers)
 		} else {
+			var version uint64
 			err = read(c, r.mode, uint64(generation), func(v venue.Book) error {
 				if v.Pair != symbol || v.Session != uint64(generation) {
 					return venue.ErrUnknown
+				}
+				// A confirmed book keeps the exchange's number but has a new
+				// time. Every stored row needs a number of its own.
+				if version++; r.mode == "testnet" {
+					v.Version = version
 				}
 				return publish(snapshotOf(r.mode, generation, v))
 			})

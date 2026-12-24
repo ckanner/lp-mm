@@ -309,7 +309,7 @@ def persistent_observations():
            "open && false || len(due)+len(queued) > 0", "TestSweepObservations")
     detect("internal/bootstrap", "local_sites.go", "errors.Join(e1, e2, e3)",
            "errors.Join(e1, e2); _ = e3", "TestSweepObservations")
-    detect("internal/bootstrap", "market_signals.go", "m.observe(mode, b.At,", "m.observe(mode, b.At.Add(-time.Second),", "TestSignalWatch")
+    detect("internal/bootstrap", "market_signals.go", "m.observe(source, b.At,", "m.observe(source, b.At.Add(-time.Second),", "TestSignalWatch")
     detect("internal/bootstrap", "market_signals.go", "s.LastOnline = at", "s.LastOnline = time.Time{}", "TestSignalWatch")
     detect("internal/bootstrap", "market_signals.go", 'state != "DISCONNECTED"', 'state == "DISCONNECTED"', "TestObservationOrder")
     detect("internal/app/operations", "system.go", "x.LastOnline.After(old.last)", "false", "TestSignalRestore")
@@ -1123,6 +1123,7 @@ def main():
     risk_fx_warnings()
     trace_paging()
     testnet_wake()
+    testnet_book()
     public_routing()
     persistent_observations()
     trusted_receipts()
@@ -2332,6 +2333,103 @@ def main():
         ('internal/bootstrap', 'persistent.go', 'p.Grants = append(p.Grants, "RESUME_SENDING")', 'p.Grants = append(p.Grants, "RESUME_SENDING", "HALT")', 'TestSimulationHalt'),
     ]:
         detect(*case)
+
+
+def testnet_book():
+    """A quiet testnet book stays usable only on answers of the exchange."""
+    for package, file, old, new, test in [
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetFresh = 4 * time.Second', 'testnetFresh = 9 * time.Second', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetQuiet = 1200 * time.Millisecond', 'testnetQuiet = 3900 * time.Millisecond', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetSpacing = time.Second', 'testnetSpacing = 10 * time.Millisecond', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', '!slices.Equal(a.Bids, b.Bids) || ', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || !slices.Equal(a.Asks, b.Asks)', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'if contradicts(h.Book, b) {', 'if false {', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.Version < h.Version || ', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.At.Before(h.At) || ', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || pushed && b.Version == h.Version', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age < 0 || age >= testnetFresh', 'age >= testnetFresh', 'TestTestnetDepthWriter'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'min(testnetSpacing, time.UnixMicro(t.polled.Load()).Add(testnetSpacing).Sub(now))', 'time.UnixMicro(t.polled.Load()).Add(testnetSpacing).Sub(now)', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'max(wait, testnetQuiet-age)', 'max(wait, 0)', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 't.polled.Store(t.now().UnixMicro())', '', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', '\t\talive()\n\t\treturn answer(payload)', '\t\treturn answer(payload)', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'return answer(payload)', '_ = answer\n\t\treturn nil', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'book.Version < last.Version || ', '', 'TestTestnetDepthFaults'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || contradicts(last, book)', '', 'TestTestnetDepthFaults'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'start.UnixMilli() < t.blockedUntil.Load()', 'false', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', 't.throttled(res) || ', '', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || res.StatusCode != http.StatusOK', '', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'len(data) > maxBytes || ', '', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', '!currentPublicObservation(date, at)', 'date.After(at.Add(time.Hour))', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age != "" && age != "0"', 'age == "stale"', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'Version: raw.LastUpdateID, At: start', 'Version: raw.LastUpdateID, At: at', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet.go', ' && res.StatusCode != http.StatusTeapot', '', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'market.go', 'mode != "binance" || ', '', 'TestBinanceReadOnlyDepth'),
+        ('internal/bootstrap', 'binance.go', 'if time.Since(opened) >= testnetHeld {', 'if time.Since(opened) >= 0 {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if time.Since(opened) >= testnetHeld {', 'if time.Since(opened) < 0 {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'min(2*pause, testnetLastPause)', '2 * pause', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'pause = min(2*pause, testnetLastPause)', '', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'rand.N(pause/2)', 'rand.N(time.Duration(1))', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if r.Market == "testnet" {', 'if false {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if r.Market == "testnet" {', 'if true {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if version++; r.mode == "testnet" {', 'if version++; false {', 'TestTestnetBookVersions'),
+        ('internal/bootstrap', 'binance.go', 'if version++; r.mode == "testnet" {', 'if version++; true {', 'TestLiveWorker'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if mode == "testnet" && r.sandbox != nil {', 'if false {', 'TestTestnetDepthReader'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if mode == "testnet" && r.sandbox != nil {', 'if r.sandbox != nil {', 'TestTestnetDepthReader'),
+        # The health page tells the testnet apart and claims nothing without an answer.
+        ('internal/bootstrap', 'market_signals.go', 'if mode == synthetic {', 'if mode == synthetic || mode == "testnet" {', 'TestTestnetMarketSignal'),
+        ('internal/bootstrap', 'market_signals.go', 'case !m.testnet && (', 'case (', 'TestTestnetMarketSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'if err == nil {', 'if true {', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn rules, wallet, rate, err', 'return rules, wallet, rate, err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn err', 'return err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn e, err', 'return e, err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn fills, err', 'return fills, err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'if us == 0 {', 'if false {', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'persistent_worker.go', 'r.sandbox = trade', '_ = trade', 'TestTestnetWorkerSignals'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if trade != nil {', 'if false {', 'TestTestnetWorkerSignals'),
+        ('internal/bootstrap', 'persistent_worker.go', '{"binance-trade", tradeSignalTTL}}', '}', 'TestPersistentRefresh'),
+        ('internal/bootstrap', 'persistent.go', 'console.LabelTestnet()', '', 'TestTestnetHealthLabels'),
+        ('internal/adapters/postgres', 'store.go', 's.signals.Testnet = true', 's.signals.Testnet = false', 'TestOpsSystemReads'),
+        ('internal/app/operations', 'system.go', ' && r != nil && r.Testnet {', ' && r != nil {', 'TestTestnetSensors'),
+        ('internal/app/operations', 'system.go', 'if state == "ONLINE" && own.online != "" {', 'if own.online != "" {', 'TestTestnetSensors'),
+        # A new connection continues the numbers of the last. Smaller ones never count, also when they grow.
+        ('internal/adapters/cex', 'testnet_depth.go', 'if head.Version == 0 && !t.past.admits(book, t.now()) {', 'if false {', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 't.past.last = head.Book', '', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.Version >= p.last.Version && !contradicts(p.last, b)', 'b.Version >= p.last.Version', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.Version >= p.last.Version && ', 'b.Version > p.last.Version && ', 'TestTestnetPastLimits'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'slog.Warn("测试网盘口编号倒退', 'slog.Debug("测试网盘口编号倒退', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', '\t\tp.told = now\n', '', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age < 0 || age >= testnetRemind', 'age >= testnetRemind', 'TestTestnetPastLimits'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age >= testnetRemind', 'age > testnetRemind', 'TestTestnetPastLimits'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetRemind = 5 * time.Minute', 'testnetRemind = time.Hour', 'TestTestnetDepthBehind'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if err := checkVenueLedger(ctx, f, rows); err != nil {', 'if err := checkVenueLedger(ctx, f, rows); err != nil && !initial {', 'TestTestnetResetRestart'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {\n\t\treturn err\n\t}\n\t// Only a', 'if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open && !initial {\n\t\treturn err\n\t}\n\t// Only a', 'TestTestnetResetRestart'),
+        # A 429 or 418 pauses the worker, also after a restart. It never looks ready.
+        ('internal/adapters/cex', 'testnet.go', 'extend(&s.state.blockedUntil, end.UnixMilli())', 's.state.blockedUntil.Store(end.UnixMilli())', 'TestTestnetPausedUntil'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if !w.client.PausedUntil().After(now) {', 'if true {', 'TestTestnetPauseRunning'),
+        ('internal/bootstrap', 'testnet_hedge.go', '!until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable)', '!until.After(now) || err != nil', 'TestTestnetPauseRunning'),
+        ('internal/bootstrap', 'testnet_hedge.go', '!until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable)', '!until.After(now)', 'TestTestnetPauseLimits'),
+        ('internal/bootstrap', 'testnet_hedge.go', '!until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable)', 'err != nil && !errors.Is(err, venue.ErrUnavailable)', 'TestTestnetPauseLimits'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if err := w.keep(ctx, until); err != nil {', 'if err := error(nil); err != nil {', 'TestTestnetPauseRunning'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'return errDepthDisconnected', 'return nil', 'TestTestnetPauseReady'),
+        # Without a usable time the pause is ten minutes, which a restart does not shorten either.
+        ('internal/adapters/cex', 'testnet.go', 'pause == 0 || pause > TestnetBan', 'pause > TestnetBan', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'pause == 0 || pause > TestnetBan', 'pause == 0', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'pause > TestnetBan', 'pause >= TestnetBan', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'len(values) == 1 {\n\t\tseconds, _', 'len(values) > 0 {\n\t\tseconds, _', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'testnetCaution = 10 * time.Minute', 'testnetCaution = 9 * time.Minute', 'TestTestnetPausedUntil'),
+        # A stored time that no exchange named is told apart, once, with the way out.
+        ('internal/bootstrap', 'testnet_pause.go', 'time.Until(stored) <= cex.TestnetBan', 'time.Until(stored) <= 1000*cex.TestnetBan', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'time.Until(stored) <= cex.TestnetBan', 'time.Until(stored) < cex.TestnetBan', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'if !told {', 'if told || !told {', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'slog.Error("主库中的测试网停顿', 'slog.Warn("主库中的测试网停顿', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'r.sandbox.PauseUntil(stored)', '', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'if until.After(kept) {', 'if until.After(kept) || true {', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'gate.Sync(ctx, r.syncSource)', 'error(nil)', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'min(left, pauseCheck)', 'pauseCheck', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'if errors.Is(err, pgx.ErrNoRows) {', 'if err != nil || errors.Is(err, pgx.ErrNoRows) {', 'TestRiskWakeJob'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if err := r.awaitVenue(ctx); err != nil {', 'if err := error(nil); err != nil {', 'TestRiskWakeJob'),
+    ]:
+        detect(package, file, old, new, test)
 
 
 if __name__ == "__main__":
