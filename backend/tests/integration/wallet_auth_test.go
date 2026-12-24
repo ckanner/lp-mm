@@ -316,7 +316,7 @@ func (d *walletTables) users(t *testing.T) {
 func TestWalletAuthTables(t *testing.T) {
 	d := openTables(t, "00037_wallet_ledger")
 	d.reversible(t, "00038_wallet_auth")
-	d.names = append(d.names, "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
+	d.names = append(d.names, "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
 		"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	d.users(t)
 	fund := `INSERT INTO wallet_fund_passwords(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer',`
@@ -478,17 +478,23 @@ func TestWalletAuthTables(t *testing.T) {
 		{"mail claimed without a lease", "23514 wallet_mail_lease", "UPDATE wallet_mail_outbox SET status='FAILED' WHERE mail_id='m1'"},
 		{"mail sent again", "LP013 cannot move", "UPDATE wallet_mail_outbox SET status='PENDING' WHERE mail_id='m3'"},
 	})
+	d.rekey(t, "wallet_users", "wallet_email_tokens", "wallet_email_changes", "wallet_login_guards", "wallet_mail_outbox")
+	d.refuse(t, []refusal{
+		{"key change written by hand", "LP003 write its history", "INSERT INTO wallet_rekeys(table_name,row_key,old_versions,new_versions) VALUES('wallet_users','{}','{}','{}')"},
+		{"key change rewritten", "LP003", "UPDATE wallet_rekeys SET new_versions='{}'"},
+	})
 	t.Run("malformed", func(t *testing.T) {
-		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-12:]...)
+		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-13:]...)
 	})
 	t.Run("downgrade", func(t *testing.T) {
-		d.keeps(t, "00038_wallet_auth", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
+		d.keeps(t, "00038_wallet_auth", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
 			"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	})
 
-	// The permitted path still works after all those refusals.
+	// The permitted path still works after all those refusals, and an address
+	// change that was open goes on under the next key.
 	d.run(t,
-		"UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_cipher=~next~,email_verified_at=now(),identity_revision=3 WHERE uid='u1'",
+		"UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET (email_hmac,email_hmac_key_version,email_cipher,email_key_version)=(SELECT new_email_hmac,new_email_hmac_key_version,new_email_cipher,new_email_key_version FROM wallet_email_changes WHERE change_id='e1'),email_verified_at=now(),identity_revision=3 WHERE uid='u1'",
 		login+"2,'ARGON2ID',19456,2,1,#salt#,#login2#); UPDATE wallet_users SET login_revision=2,identity_revision=4 WHERE uid='u1'",
 		"UPDATE wallet_recoveries SET status='REJECTED',decided_by='first',decided_at=now(),reason='unreadable'",
 		recovery+"'u1','LOST_FUND_PASSWORD',NULL,2,4); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now() WHERE recovery_id='r9'",

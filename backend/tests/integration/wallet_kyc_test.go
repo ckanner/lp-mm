@@ -131,6 +131,7 @@ func TestWalletKYCTables(t *testing.T) {
 		{"step claimed without a lease", "23514 wallet_step_lease", "UPDATE wallet_provisioning_steps SET status='FAILED' WHERE step='ADDRESS:ERC20'"},
 		{"step without an address chain", "23514 wallet_provisioning_steps_step_check", kycStep + "'app1',1,'ADDRESS:BTC','q9')"},
 	})
+	d.rekey(t, "kyc_applications")
 	t.Run("malformed", func(t *testing.T) { d.malformed(t, "draft_revision", tables...) })
 	t.Run("downgrade", func(t *testing.T) { d.keeps(t, "00039_wallet_kyc", tables...) })
 

@@ -12,6 +12,31 @@
 --   LP014  a reference to another subject or to the wrong kind of record
 --   LP015  the token has expired
 
+-- A change of the digest key: every changed digest and sealed value comes with a
+-- higher version of its key, at least one of them is a digest, and nothing else
+-- changes. The new value cannot be compared with the old one here.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_rotates(was jsonb, now jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(bool_or(k LIKE '%\_hmac') AND bool_and(CASE
+        WHEN k LIKE '%\_hmac' THEN (now ->> (k || '_key_version'))::int > (was ->> (k || '_key_version'))::int
+        WHEN k LIKE '%\_cipher' THEN (now ->> (left(k, -7) || '_key_version'))::int > (was ->> (left(k, -7) || '_key_version'))::int
+        WHEN k LIKE '%\_hmac\_key\_version' THEN now -> left(k, -12) <> was -> left(k, -12)
+        WHEN k LIKE '%\_key\_version' THEN now -> (left(k, -12) || '_cipher') <> was -> (left(k, -12) || '_cipher')
+        ELSE false END), false)
+    FROM jsonb_object_keys(now) k WHERE now -> k IS DISTINCT FROM was -> k;
+$$;
+-- +goose StatementEnd
+
+-- One entry for every row that changed its digest key.
+CREATE TABLE wallet_rekeys (
+    rekey_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    table_name text NOT NULL CHECK (table_name ~ '^[a-z][a-z_]{0,62}$'),
+    row_key jsonb NOT NULL CHECK (jsonb_typeof(row_key) = 'object'),
+    old_versions jsonb NOT NULL,
+    new_versions jsonb NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
 -- Before-row triggers fire in name order: clock, columns, once, revision, state.
 -- The database clock writes the named columns. A caller can say that something
 -- happened, never when.
@@ -22,6 +47,10 @@ DECLARE
     col text;
     was jsonb := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) ELSE '{}' END;
 BEGIN
+    -- Another key is no event in the life of the row.
+    IF TG_OP = 'UPDATE' AND wallet_rotates(was, to_jsonb(NEW)) THEN
+        RETURN NEW;
+    END IF;
     FOREACH col IN ARRAY TG_ARGV LOOP
         -- A leading + stamps every change of the row.
         IF left(col, 1) = '+' THEN
@@ -35,10 +64,18 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Only the named columns may change and no row is ever deleted.
+-- Only the named columns may change and no row is ever deleted. Besides that a
+-- digest key may be replaced, which leaves its own entry.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_columns() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
+        INSERT INTO wallet_rekeys (table_name, row_key, old_versions, new_versions)
+        SELECT TG_TABLE_NAME, (SELECT jsonb_object_agg(a.attname, to_jsonb(NEW) -> a.attname) FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
+            WHERE i.indrelid = TG_RELID AND i.indisprimary), jsonb_object_agg(k, to_jsonb(OLD) -> k), jsonb_object_agg(k, to_jsonb(NEW) -> k)
+        FROM jsonb_object_keys(to_jsonb(NEW)) k WHERE k LIKE '%\_key\_version' AND to_jsonb(NEW) -> k <> to_jsonb(OLD) -> k;
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' OR (to_jsonb(NEW) - TG_ARGV::text[]) IS DISTINCT FROM (to_jsonb(OLD) - TG_ARGV::text[]) THEN
         RAISE EXCEPTION 'recorded % facts cannot change', TG_TABLE_NAME USING ERRCODE = 'LP003';
     END IF;
@@ -46,6 +83,25 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+
+-- A history that only another trigger writes.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_direct() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF pg_trigger_depth() = 1 THEN
+        RAISE EXCEPTION 'only the change itself may write its history' USING ERRCODE = 'LP003';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER wallet_rekeys_clock BEFORE INSERT ON wallet_rekeys
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('recorded_at');
+CREATE TRIGGER wallet_rekeys_direct BEFORE INSERT ON wallet_rekeys
+    FOR EACH ROW EXECUTE FUNCTION wallet_direct();
+CREATE TRIGGER wallet_rekeys_facts BEFORE UPDATE OR DELETE ON wallet_rekeys
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
 -- Attached with a condition. Repeating the same value is refused as well, so
 -- the caller learns that it was not the first.
@@ -100,7 +156,7 @@ $$;
 -- +goose StatementBegin
 CREATE FUNCTION wallet_next_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF (to_jsonb(NEW)->>TG_ARGV[0])::bigint <> (to_jsonb(OLD)->>TG_ARGV[0])::bigint + 1 THEN
+    IF (to_jsonb(NEW)->>TG_ARGV[0])::bigint <> (to_jsonb(OLD)->>TG_ARGV[0])::bigint + 1 AND NOT wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
         RAISE EXCEPTION '% was changed by someone else', TG_TABLE_NAME USING ERRCODE = 'LP013';
     END IF;
     RETURN NEW;
@@ -151,7 +207,7 @@ $$;
 -- +goose StatementBegin
 CREATE FUNCTION wallet_unexpired() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF OLD.expires_at <= clock_timestamp() THEN
+    IF OLD.expires_at <= clock_timestamp() AND NOT wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
         RAISE EXCEPTION '% has expired', TG_TABLE_NAME USING ERRCODE = 'LP015';
     END IF;
     RETURN NEW;
@@ -375,6 +431,9 @@ CREATE TRIGGER wallet_email_changes_expiry BEFORE UPDATE ON wallet_email_changes
 -- +goose StatementBegin
 CREATE FUNCTION wallet_user_security() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
+        RETURN NEW;
+    END IF;
     IF NEW.identity_revision < OLD.identity_revision OR NEW.login_revision < OLD.login_revision
        OR coalesce(NEW.fund_revision, 0) < coalesce(OLD.fund_revision, 0) THEN
         RAISE EXCEPTION 'a credential cannot return to an older revision' USING ERRCODE = 'LP013';
@@ -612,14 +671,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
+    FOREACH kept IN ARRAY ARRAY['wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live wallet identities in %', kept USING ERRCODE = 'LP007';
@@ -631,5 +690,5 @@ $$;
 ALTER TABLE wallet_users DROP CONSTRAINT wallet_users_login, DROP CONSTRAINT wallet_users_fund;
 DROP TABLE wallet_mail_outbox, wallet_recoveries, wallet_login_guards, wallet_security_events, wallet_security_cooldowns,
     wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
-    wallet_login_credentials, wallet_users;
-DROP FUNCTION wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_user_security(), wallet_lock_held();
+    wallet_login_credentials, wallet_users, wallet_rekeys;
+DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_user_security(), wallet_lock_held();

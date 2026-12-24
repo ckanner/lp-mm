@@ -99,7 +99,7 @@ CREATE TRIGGER wallet_beneficiaries_columns BEFORE UPDATE OR DELETE ON wallet_be
 CREATE TRIGGER wallet_beneficiaries_once_added BEFORE INSERT ON wallet_beneficiaries
     FOR EACH ROW WHEN (num_nonnulls(NEW.verified_at, NEW.deleted_at) > 0) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_beneficiaries_once_deleted BEFORE UPDATE ON wallet_beneficiaries
-    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL AND (NEW.intent_hmac_key_version, NEW.target_hmac_key_version) = (OLD.intent_hmac_key_version, OLD.target_hmac_key_version)) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_beneficiaries_once_verified BEFORE UPDATE OF verified_at, verified_by ON wallet_beneficiaries
     FOR EACH ROW WHEN (OLD.verified_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 
@@ -143,7 +143,7 @@ CREATE TRIGGER channel_webhook_events_clock BEFORE INSERT OR UPDATE ON channel_w
 CREATE TRIGGER channel_webhook_events_columns BEFORE UPDATE OR DELETE ON channel_webhook_events
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('state', 'attempts', 'last_error', 'disposition', 'reference', 'processed_at');
 CREATE TRIGGER channel_webhook_events_once BEFORE UPDATE ON channel_webhook_events
-    FOR EACH ROW WHEN (OLD.state = 'PROCESSED' OR NEW.attempts < OLD.attempts) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW WHEN ((OLD.state = 'PROCESSED' AND NEW.content_hmac_key_version = OLD.content_hmac_key_version) OR NEW.attempts < OLD.attempts) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER channel_webhook_events_state BEFORE INSERT OR UPDATE ON channel_webhook_events
     FOR EACH ROW EXECUTE FUNCTION wallet_state('state', 'RECEIVED',
         'RECEIVED>PROCESSED');
