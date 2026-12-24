@@ -69,7 +69,7 @@ class PressureBreakdown(unittest.TestCase):
             lambda p: p.update(local_checks_passed=False),
             lambda p: p.update(scope="APPROVED"),
             lambda p: p["basis"].update(F16="HTTP response time"),
-            lambda p: p.update(profile="managed_00041"),
+            lambda p: p.update(profile="managed_00043"),
             lambda p: p.update(profile="other"),
             lambda p: p["acceptance"].update(release=0),
             lambda p: p.update(invalid=["failed"]),
