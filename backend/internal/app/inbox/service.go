@@ -242,7 +242,12 @@ func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
 	if e.Key.Provider == "" || e.Key.EventID == "" || e.Fact.Subject == "" || e.Digest != sha256.Sum256(e.Raw) {
 		return Record{}, ErrInvalid
 	}
-	if r, err := s.store.Receive(ctx, e); err != nil || r.State == Suspended {
+	r, err := s.store.Receive(ctx, e)
+	if closed, ok := errors.AsType[*Incomparable](err); ok {
+		// The number is known, and only the old key can tell a repeat from a conflict.
+		s.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})
+	}
+	if err != nil || r.State == Suspended {
 		return r, err // A person decides when it is tried again, not the provider.
 	}
 	return s.consume(ctx, e.Key)

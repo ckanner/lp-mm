@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -548,7 +549,7 @@ func TestWalletInboxKeys(t *testing.T) {
 	if err := other.Release(ctx, inbox.Key{Provider: "sim", EventID: "e2"}, "operator", "case-1"); !errors.Is(err, inbox.ErrMissing) {
 		t.Fatal(err)
 	}
-	if len(heard) != 5 || heard[0].Subject != "payout:sim:P1" || !slices.Equal(heard[0].Missing, []int32{1}) || heard[4].Source.Reference != "e2" {
+	if len(heard) != 6 || heard[0].Subject != "payout:sim:P1" || !slices.Equal(heard[0].Missing, []int32{1}) || heard[4].Source.Reference != "e2" || !reflect.DeepEqual(heard[4], heard[5]) {
 		t.Fatal(heard)
 	}
 	for _, s := range []*postgres.Inbox{store, store2} {

@@ -44,6 +44,14 @@ func (c closed) Consume(context.Context, inbox.Key, func(context.Context, memTx,
 	return inbox.Record{State: inbox.Received}, &inbox.Incomparable{Subject: "payout:P1", Missing: []int32{7}}
 }
 
+// answers replaces what Receive says about an event.
+type answers struct {
+	*inboxmem.Store
+	receive func(inbox.Event) (inbox.Record, error)
+}
+
+func (a answers) Receive(_ context.Context, e inbox.Event) (inbox.Record, error) { return a.receive(e) }
+
 // Every missing key and every event that needs a person is reported, with
 // identifiers and never with content. Once the old key is back, one attempt
 // finishes the event.
@@ -129,6 +137,15 @@ func TestAlarms(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:P1", Source: inbox.Source{Channel: inbox.Webhook, Reference: "e4"}, Missing: []int32{7}})
+
+	// The number is known, but not whether the content is the same.
+	unknown := answers{m, func(inbox.Event) (inbox.Record, error) {
+		return inbox.Record{}, &inbox.Incomparable{Subject: "payout:P1", Missing: []int32{6, 7}}
+	}}
+	if _, err := build(unknown, sealer(2)).Accept(t.Context(), next); !errors.Is(err, inbox.ErrIncomparable) {
+		t.Fatal(err)
+	}
+	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:P1", Source: from, Missing: []int32{6, 7}})
 }
 
 // Providers write the same EVM or TRON transaction in either letter case. It

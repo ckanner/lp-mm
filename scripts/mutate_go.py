@@ -765,6 +765,7 @@ def wallet_channels():
         ("internal/app/inbox", "service.go", "m.alarm(ctx, Incident{KeyMissing, key.Subject, from, key.Missing})", "", "TestAlarms"),
         ("internal/app/inbox", "service.go", "&& closed.Source == (Source{})", "", "TestAlarms"),
         ("internal/app/inbox", "service.go", "s.alarm(ctx, Incident{KeyMissing, closed.Subject, from, closed.Missing})", "", "TestAlarms"),
+        ("internal/app/inbox", "service.go", "s.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})", "_ = closed", "TestAlarms"),
         ("internal/app/inbox", "service.go", "if err != nil && r.State == Suspended {", "if false {", "TestAlarms"),
         ("internal/app/inbox/inboxmem", "store.go", "if errors.Is(cause, inbox.ErrIncomparable) {", "if errors.Is(cause, inbox.ErrIncomparable) && false {", "TestStore"),
         ("internal/app/inbox/inboxmem", "store.go", "if next.open && r.Attempts == attempt {", "if next.open {", "TestStore"),
