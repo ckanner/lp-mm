@@ -361,6 +361,9 @@ CREATE TABLE wallet_hold_actions (
 );
 CREATE UNIQUE INDEX wallet_hold_one_action ON wallet_hold_actions (entity_id, deposit_id) WHERE status = 'PENDING';
 CREATE UNIQUE INDEX wallet_hold_one_bounce_action ON wallet_hold_actions (entity_id, bounce_id) WHERE status = 'PENDING';
+-- The checks by source read ended actions as well, under the lock of the source.
+CREATE INDEX wallet_hold_actions_deposit ON wallet_hold_actions (entity_id, deposit_id) WHERE deposit_id IS NOT NULL;
+CREATE INDEX wallet_hold_actions_bounce ON wallet_hold_actions (entity_id, bounce_id) WHERE bounce_id IS NOT NULL;
 CREATE TABLE wallet_deposit_events (
     entity_id text NOT NULL,
     deposit_id text NOT NULL,
@@ -505,6 +508,9 @@ CREATE UNIQUE INDEX wallet_payout_withdrawal ON wallet_payouts (entity_id, withd
     WHERE status NOT IN ('FAILED_UNPAID', 'MANUAL_REVIEW', 'CANCELLED') AND resolved_by IS NULL;
 CREATE UNIQUE INDEX wallet_payout_return ON wallet_payouts (entity_id, hold_action_id)
     WHERE status NOT IN ('FAILED_UNPAID', 'MANUAL_REVIEW', 'CANCELLED') AND resolved_by IS NULL;
+-- The checks by source read every payment, also those left out above.
+CREATE INDEX wallet_payouts_withdrawal ON wallet_payouts (entity_id, withdrawal_id) WHERE withdrawal_id IS NOT NULL;
+CREATE INDEX wallet_payouts_action ON wallet_payouts (entity_id, hold_action_id) WHERE hold_action_id IS NOT NULL;
 ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_late_payout
     FOREIGN KEY (entity_id, late_payout_id) REFERENCES wallet_payouts (entity_id, payout_id);
 -- Every observation of a payment, from whichever channel. Never overwritten.

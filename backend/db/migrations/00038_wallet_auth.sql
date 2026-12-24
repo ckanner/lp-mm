@@ -391,6 +391,8 @@ CREATE TABLE wallet_email_changes (
 );
 
 CREATE UNIQUE INDEX wallet_email_change_pending ON wallet_email_changes (entity_id, uid) WHERE status = 'PENDING';
+-- The finished change that a new address needs.
+CREATE INDEX wallet_email_changes_user ON wallet_email_changes (entity_id, uid);
 -- Whether the old address must agree is a fact of the account, not a choice.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_email_change_source() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -596,6 +598,7 @@ CREATE TABLE wallet_recoveries (
 );
 
 CREATE UNIQUE INDEX wallet_recovery_pending ON wallet_recoveries (entity_id, uid) WHERE status = 'PENDING_REVIEW';
+CREATE INDEX wallet_recoveries_attachment ON wallet_recoveries (entity_id, attachment_id) WHERE attachment_id IS NOT NULL;
 CREATE TRIGGER wallet_recoveries_clock BEFORE INSERT OR UPDATE ON wallet_recoveries
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'reviewed_at', 'decided_at');
 CREATE TRIGGER wallet_recoveries_columns BEFORE UPDATE OR DELETE ON wallet_recoveries

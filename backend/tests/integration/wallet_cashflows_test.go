@@ -228,6 +228,10 @@ func TestWalletCashflowTables(t *testing.T) {
 	expect(t, d.b, "(SELECT bool_and(status_at>created_at) FROM wallet_hold_actions WHERE status='COMPLETED') AND (SELECT status_at>created_at FROM wallet_deposits WHERE deposit_id='d1')")
 	// Every function of the wallet names its own schema first and pg_temp last.
 	expect(t, d.b, "(SELECT count(*)>20 AND bool_and(proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())] AND (prorettype<>'trigger'::regtype OR NOT has_function_privilege('public',oid,'EXECUTE'))) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname ~ '^(wallet|kyc|channel|withdraw)_')")
+	// The triggers look up every row of one source, whatever its state. An index
+	// over open rows alone does not serve them.
+	d.indexed(t, "wallet_payouts withdrawal_id", "wallet_payouts hold_action_id", "wallet_hold_actions deposit_id", "wallet_hold_actions bounce_id",
+		"wallet_email_changes uid", "wallet_recoveries attachment_id")
 	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota), ruleRefusals()))
 	// Letter case matters on SOL. Claimed money reaches its customer from the hold.
 	d.run(t, strings.Replace(walletTransfer("t8", "USDT", "SOL", strings.Repeat("aB3", 29), "1", "DEPOSIT"), "'SIMULATED'", "'PRODUCTION'", 1),
@@ -239,6 +243,21 @@ func TestWalletCashflowTables(t *testing.T) {
 		d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.changed_by wallet_control_events.reason cost_asset wallet_payouts.currency wallet_payout_bounces.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
 	})
 	t.Run("downgrade", func(t *testing.T) { d.keeps(t, "00041_wallet_cashflows", tables...) })
+}
+
+// Each entry is a table and the column that follows entity_id.
+func (d *walletTables) indexed(t *testing.T, lookups ...string) {
+	t.Helper()
+	for _, lookup := range lookups {
+		table, column, _ := strings.Cut(lookup, " ")
+		var found bool
+		requireOK(t, d.b.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_index i JOIN pg_attribute e ON e.attrelid=i.indrelid AND e.attnum=i.indkey[0]
+ JOIN pg_attribute c ON c.attrelid=i.indrelid AND c.attnum=i.indkey[1] WHERE i.indrelid=$1::text::regclass AND i.indisvalid AND e.attname='entity_id' AND c.attname=$2
+ AND (i.indpred IS NULL OR pg_get_expr(i.indpred,i.indrelid)=format('(%I IS NOT NULL)',$2::text)))`, table, column).Scan(&found))
+		if !found {
+			t.Error("no index over all rows for", lookup)
+		}
+	}
 }
 
 func slicesOf(lists ...[]refusal) (all []refusal) {
