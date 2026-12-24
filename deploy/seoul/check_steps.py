@@ -728,6 +728,17 @@ def killed(steps, given):
     rescue = {"SRC": "/srv/lpmm/data", "WORK": "/srv/lpmm/rescue"}
     steps.empty("R4", "SRC", "WORK", **rescue)
     steps.refuse("R4", "SRC 不是数据目录", "填停库后保留的原目录", **{**rescue, "SRC": "/srv/lpmm"})
+    steps.refuse("R4", "WORK 在原数据之内", "改到原数据目录以外", **{**rescue, "WORK": "/srv/lpmm/isolated-none/../data/rescue"})
+    must("root", "mv /srv/lpmm/data/pg_wal /srv/lpmm/away; ln -s /srv/lpmm/away /srv/lpmm/data/pg_wal")
+    steps.refuse("R4", "pg_wal 是符号链接", "本段不能隔离", **rescue)
+    must("root", "rm /srv/lpmm/data/pg_wal; mv /srv/lpmm/away /srv/lpmm/data/pg_wal; ln -s /srv/lpmm /srv/lpmm/data/pg_tblspc/1")
+    steps.refuse("R4", "另有表空间", "本段不能隔离", **rescue)
+    must("root", """rm /srv/lpmm/data/pg_tblspc/1
+used=$(du -sk /srv/lpmm/data | cut -f1)
+free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
+fallocate -l "$(((free - used * 3 / 2) * 1024))" /srv/lpmm/filler""")
+    steps.refuse("R4", "剩余空间只有 1.5 倍", "空间不足", **rescue)
+    must("root", "rm /srv/lpmm/filler")
     steps.run("R4", **rescue)
     steps.refuse("R4", "工作目录已存在", "换一个新的 WORK", **rescue)
     rows = must("root", "grep '^rows public.late ' /srv/lpmm/rescue/actual; test -s /srv/lpmm/rescue/venue_orders.csv; ls /srv/lpmm/rescue/data/postmaster.pid 2>/dev/null || true")

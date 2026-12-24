@@ -39,6 +39,8 @@ def table(text):
 def commands(text):
     """Each nomad and docker command, with its limit in seconds or None."""
     text = re.sub(r"^  \| `.*\n", "", text.replace("\\\n", " "), flags=re.M)
+    # Quotes around one word change nothing for the shell.
+    text = re.sub(r"""(["'])((?:/[\w./-]+/)?[a-z][a-z-]*)\1(?=[\s;)|]|$)""", r"\2", text)
     for call in CALL.finditer(text):
         command = " ".join([call[1], *call[2].split()])
         # Publishing follows a deployment and is the one command without a limit.
@@ -172,7 +174,7 @@ class TestBlocks(unittest.TestCase):
         for line in ("left=$(docker ps)", "timeout 5 docker ps", "timeout -k 5 0 docker ps", "timeout -k 0 15 docker ps", "timeout -k 5 16 docker ps",
                      "timeout -k 5 61 docker network create x", "timeout -k 5 31 nomad job plan x", "nomad job stop x", "docker  ps",
                      "/usr/bin/docker ps", "docker container ls", "docker --context x ps", "nomad operator raft list-peers",
-                     "/usr/local/bin/nomad  node status", "nomad alloc status", "nomad config validate x", good + "; docker ps"):
+                     "/usr/local/bin/nomad  node status", "nomad alloc status", 'docker "ps"', "docker 'ps' --quiet", '"docker" ps', '"/usr/bin/docker" "container" ls', '$("nomad" "job" stop x)', "nomad config validate x", good + "; docker ps"):
             with self.subTest(line=line):
                 self.assertEqual(len(endless(line)), 1)
 
@@ -218,9 +220,12 @@ class TestBlocks(unittest.TestCase):
         item = re.search(r"^- \[ \] 0\. .*?(?=^- \[ \] 1\. )", README, re.M | re.S)[0]
         package = "postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64"
         order = [item.index(part) for part in (
-            "dnf install --assumeno " + package, "dnf install " + package, "postgresql19 postgresql19-server postgresql19-contrib",
-            "pg_waldump --version", "/etc/systemd/system/octo-pg.service.d/socket.conf", "systemctl daemon-reload", "DropInPaths")]
+            "git show cceb2a3:deploy/seoul/octo-pg.service", "/etc/systemd/system/octo-pg.service.d/socket.conf", "systemctl daemon-reload", "DropInPaths",
+            "dnf install --assumeno " + package, "出现任何升级、降级、重装或删除即停下", "dnf install " + package,
+            "postgresql19 postgresql19-server postgresql19-contrib", "pg_waldump --version")]
         self.assertEqual(order, sorted(order))
+        for part in ("不得重启或升级 docker", "不得卸载 `/srv/lpmm`", "Requires=docker.service"):
+            self.assertIn(part, item)
         # Always the locked version, never whatever the repository has today.
         self.assertEqual(set(re.findall(r"dnf install (?:--assumeno )?(\S+?)`", item)), {package})
 

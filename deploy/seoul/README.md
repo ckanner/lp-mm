@@ -79,15 +79,16 @@ python3 -B deploy/seoul/check_nomad.py
 
 **窗口之前，不影响现有服务**
 
-- [ ] 0. **最先做，完成前不得停库、重启主库或重启主机。** 现有节点的旧单元缺 `KillMode=mixed`，每次停库或重启都可能丢掉已确认的写入，原因见 [U4](#升级顺序)。节点还缺 `pg_waldump`。以下以 root 依次执行，都不需要重启主库：
+- [ ] 0. **最先做。全部完成之前不得停库、重启主库或重启主机，不得重启或升级 docker，不得卸载 `/srv/lpmm`。** 主库单元 `Requires=docker.service`，重启 docker 会连带重启主库。旧单元缺 `KillMode=mixed`，每次停库或重启都可能丢掉已确认的写入，原因见 [U4](#升级顺序)。先换单元，消除风险之后再装 `pg_waldump`。以下以 root 依次执行，都不需要重启主库：
   1. 记下 `systemctl show -p MainPID,ActiveEnterTimestamp octo-pg.service` 的输出，供最后比对。
-  2. 执行 `rpm -q --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' postgresql19 postgresql19-server`，两包的版本须同为 `19.0-1.amzn2023.0.1.x86_64`。不同时停下，先改定要安装的版本，**contrib 必须与 server 完全相同**。
-  3. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，末尾会提示操作已中止并以非零退出，属正常，以列出的事务为准：须新装该版本的 contrib，**不得升级、降级、重装或删除任何 `postgresql19` 开头的现有包**。找不到该版本，或事务涉及这些包时停下，不要换版本，也不要加 `--allowerasing`。
-  4. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，确认前再核对一次事务与预览相同。
-  5. 执行 `rpm -q --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' postgresql19 postgresql19-server postgresql19-contrib`，三包的版本须一致。`pg_waldump --version` 与 `postgres --version` 都须为 19.0。
-  6. 备份旧单元，只把新的 [octo-pg.service](octo-pg.service) 覆盖到 `/etc/systemd/system/octo-pg.service`，核对摘要。**保留附加单元 `/etc/systemd/system/octo-pg.service.d/socket.conf`，不要删除或覆盖 `octo-pg.service.d` 目录。** 它在主库每次启动后给登录服务授权套接字，丢了它，下次启动主库后无法登录。先与 [access/socket.conf](access/socket.conf) 核对内容，不同时停下查明原因。
-  7. 执行 `systemctl daemon-reload`，再执行 `systemctl show -p KillMode,DropInPaths,ExecStartPost octo-pg.service`。`KillMode` 须为 `mixed`，`DropInPaths` 须含上述 `socket.conf`，`ExecStartPost` 须同时有 `pg_isready` 与 `setfacl` 两条。
-  8. 再执行第 1 步的命令，输出须不变，证明主库没有被重启。
+  2. 核对现网 `/etc/systemd/system/octo-pg.service` 与仓库旧版（`git show cceb2a3:deploy/seoul/octo-pg.service`）的摘要一致。不一致说明节点上另有改动，停下，合并进新单元并复核后再继续。
+  3. 备份旧单元，只把新的 [octo-pg.service](octo-pg.service) 覆盖到 `/etc/systemd/system/octo-pg.service`，核对摘要。**保留附加单元 `/etc/systemd/system/octo-pg.service.d/socket.conf`，不要删除或覆盖 `octo-pg.service.d` 目录。** 它在主库每次启动后给登录服务授权套接字，丢了它，下次启动主库后无法登录。先与 [access/socket.conf](access/socket.conf) 核对内容，不同时停下查明原因。
+  4. 执行 `systemctl daemon-reload`，再执行 `systemctl show -p KillMode,DropInPaths,ExecStartPost octo-pg.service`。`KillMode` 须为 `mixed`，`DropInPaths` 须含上述 `socket.conf`，`ExecStartPost` 须同时有 `pg_isready` 与 `setfacl` 两条。
+  5. 执行 `rpm -q --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' postgresql19 postgresql19-server`，两包的版本须同为 `19.0-1.amzn2023.0.1.x86_64`。不同时停下，先改定要安装的版本，**contrib 必须与 server 完全相同**。
+  6. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，末尾会提示操作已中止并以非零退出，属正常，以列出的事务为准：**只能有新装，出现任何升级、降级、重装或删除即停下**，不论是哪个包，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要换版本，不要加 `--allowerasing`。
+  7. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，确认前再核对一次事务与预览相同。
+  8. 执行 `rpm -q --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' postgresql19 postgresql19-server postgresql19-contrib`，三包的版本须一致。`pg_waldump --version` 与 `postgres --version` 都须为 19.0。
+  9. 再执行第 1 步的命令，输出须不变，证明主库没有被重启。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 43，以该提交的迁移文件数为准）。
 - [ ] 2. 用当前运行版本的提交运行 `check_rollback.py` 与 `check_steps.py`，均退出 0。
 - [ ] 3. 传到节点暂存目录并核对摘要：新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql`、新程序，以及第 6 条的核对脚本。脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。`images.vars` 填四个带摘要的镜像，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
@@ -739,10 +740,13 @@ echo "已回到 $(cat "$B/taken-at")"
 
 核对停库时提示「最新检查点之后却还有日志」，说明停库期间还有已确认的写入。**这时启动主库就会丢掉它们，并且随后的写入会覆盖这段日志。**目前没有 WAL 归档，能找回的只有原数据目录 `pg_wal` 中的部分。
 
+- **U4 第一次发现时还没有冷备**，U5 在它之后。此时能比对的只有 U3 的导出（`$B/lpmm.dump` 与 `$B/expected`），R2 也用不了，因为它要用冷备。
+- **由旧单元停下的主库**，也就是停库时还没有 `KillMode=mixed` 的，不论核对结果如何，都先做快照，再用 R4 从副本导出，与 U3 的导出或业务记录比对一致后才执行 U8。
+
 1. 不启动主库，不重启主机。以 root 执行 `systemctl disable octo-pg.service octo-login.service octo-metrics.service`，防止开机自启。后两个单元依赖主库，只停用主库单元时，开机仍会被它们带起来。
 2. 立即为数据盘建立加密快照，原卷保留，不删除、不改写。
-3. 执行 R4，在副本上重放剩余日志，导出后与 R1 或业务记录逐号比对。**副本只供只读导出比对，不得当主库**，也不得让任何业务程序连接。
-4. 由负责人决定后续：放弃这些写入并按[回滚](#回滚)从第 4 步继续，或另行制定补录办法。R2 只改名、不启动原数据，可以在这种状态下执行。
+3. 执行 R4，在副本上重放剩余日志，导出后与 U3 的导出、R1 或业务记录逐号比对。**副本只供只读导出比对，不得当主库**，也不得让任何业务程序连接。
+4. 由负责人决定后续：放弃这些写入，或另行制定补录办法。已有冷备时按[回滚](#回滚)从第 4 步继续，R2 只改名、不启动原数据，可以在这种状态下执行。没有冷备时只能用快照或 U3 的导出恢复，步骤另行批准。
 5. 换回可用的数据并通过 R3 之后，以 root 执行 `systemctl enable octo-pg.service octo-login.service octo-metrics.service` 恢复开机自启，再继续后面的步骤。
 
 **R4 从副本导出停库期间的写入**（lpmm，须设 `SRC` 原数据目录、`WORK` 尚不存在的工作目录。`SRC` 可以是 `/srv/lpmm/data`、`isolated-<时间>`，或由快照建立的卷上的同一目录）
@@ -757,6 +761,16 @@ CHECK=/opt/octoport/backup_check.sql
 test -s "$CHECK" || fail "缺少 $CHECK。先从仓库 deploy/seoul 传到节点"
 test -s "$SRC/PG_VERSION" || fail "$SRC 不是主库数据目录。填停库后保留的原目录"
 test ! -e "$WORK" || fail "$WORK 已存在。换一个新的 WORK，不要覆盖上次的结果"
+SRC=$(realpath "$SRC")
+WORK=$(realpath -m "$WORK")
+case "$WORK" in "$SRC"/*) fail "WORK 在原数据目录之内，会改动原数据。改到原数据目录以外" ;; esac
+# 复制只带走符号链接本身，副本会改写它指向的原数据。
+if [ -L "$SRC/pg_wal" ] || [ -n "$(ls -A "$SRC/pg_tblspc")" ]; then
+  fail "pg_wal 是符号链接，或另有表空间，本段不能隔离它们。不要执行，由管理员在快照建立的卷上处理"
+fi
+used=$(du -sk "$SRC" | cut -f1)
+free=$(df -Pk "$(dirname "$WORK")" | awk 'NR == 2 { print $4 }')
+if [ "${free:-0}" -lt "$((used * 2))" ]; then fail "空间不足，至少需要 $((used * 2)) KiB，剩余 ${free:-0} KiB。把 WORK 放到别的磁盘，或先扩容"; fi
 main=$(head -n 1 "$SRC/postmaster.pid" 2>/dev/null || true)
 if [ -n "$main" ] && [ "$(cat "/proc/$main/comm" 2>/dev/null || true)" = postgres ]; then fail "原数据仍有进程在使用。先执行 U4"; fi
 D="$WORK/data"
