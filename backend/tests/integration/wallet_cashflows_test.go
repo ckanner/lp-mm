@@ -41,9 +41,27 @@ func walletStep(order, id, to, set string, more ...string) string {
 		"','worker'" + values + " FROM wallet_" + order + "s WHERE " + order + "_id='" + id + "';UPDATE wallet_" + order + "s SET status='" + to + "',revision=revision+1" + set + " WHERE " + order + "_id='" + id + "'"
 }
 
+// Where each customer receives money. Nobody has an address on SOL here.
+var walletReceivers = map[string]string{"w1/TRC20": tronAddress, "w1/ERC20": strings.ToLower(ethAddress), "w1/USD_ABA": "acct-w1", "w2/TRC20": "TZyx987654321ABCDEFGHJKLMNPQRSTUVW"}
+
+// Listed on a statement. A deposit arrives for the first customer.
 func walletTransfer(id, asset, network, tx, amount, kind string) string {
-	return "INSERT INTO channel_transfers(entity_id,transfer_id,env,provider_account,asset,network,external_tx_id,line_index,kind,amount,provider,occurred_at) VALUES('issuer','" + id +
-		"','SIMULATED','pool','" + asset + "','" + network + "','" + tx + "',0,'" + kind + "'," + amount + ",'cobo',now());"
+	return walletArrival("w1", id, asset, network, tx, amount, kind)
+}
+
+func walletArrival(account, id, asset, network, tx, amount, kind string) string {
+	provider, column, receiver := "cobo", "destination", walletReceivers[account+"/"+network]
+	if asset == "USD" {
+		provider = "bank"
+	}
+	if receiver == "" {
+		column, receiver = "destination_missing", "NOT_REPORTED"
+	}
+	if kind != "DEPOSIT" {
+		receiver = ""
+	}
+	return "INSERT INTO channel_transfers(entity_id,transfer_id,env,provider_account,asset,network,external_tx_id,line_index,kind,amount,provider,occurred_at,statement_reference," + column + ") VALUES('issuer','" + id +
+		"','SIMULATED','pool','" + asset + "','" + network + "','" + tx + "',0,'" + kind + "'," + amount + ",'" + provider + "',now(),'page-" + id + "',nullif('" + receiver + "',''));"
 }
 
 func walletDeposit(id, transfer, account, asset, network, amount string) string {
@@ -89,7 +107,8 @@ func walletSettle(id, purpose, kind, paid, fee, total string) (string, string) {
 func (d *walletTables) cashflows(t *testing.T) {
 	t.Helper()
 	d.users(t)
-	d.run(t, walletAccountRows,
+	d.run(t, walletAccountRows, virtualAccount+"'va1','w1','USD','bank','acct-w1',~va1~,1,#va1#,'6789')", virtualAccount+"'va2','w2','USD','bank','acct-w2',~va2~,1,#va2#,'0002')",
+		cryptoAddress+"'w1','TRC20','"+walletReceivers["w1/TRC20"]+"','cobo','x1'),('issuer','w1','ERC20','"+ethAddress+"','cobo','x2'),('issuer','w2','TRC20','"+walletReceivers["w2/TRC20"]+"','cobo','x3')",
 		beneficiary+"'b1','w1','c1',#i1#,'USDT','TRC20',~t1~,1,#t1#,'"+tronAddress+"')", beneficiary+"'b2','w2','c1',#i2#,'USDT','TRC20',~t2~,1,#t2#,'"+tronAddress+"')",
 		beneficiary+"'b3','w1','c3',#i3#,'USDT','TRC20',~t3~,1,#t3#,'"+tronAddress+"')", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='b3'",
 		beneficiary+"'b4','w1','c4',#i4#,'USD','USD_SWIFT',~t4~,1,#t4#,'****1234')",
@@ -119,7 +138,7 @@ func (d *walletTables) hold(t *testing.T, id, account, asset, network, amount st
 	if asset == "USD" {
 		pool = "wallet:bank"
 	}
-	d.run(t, walletTransfer("t-"+id, asset, network, "tx-"+id, amount, "DEPOSIT")+walletDeposit(id, "t-"+id, owner, asset, network, amount),
+	d.run(t, walletArrival(account, "t-"+id, asset, network, "tx-"+id, amount, "DEPOSIT")+walletDeposit(id, "t-"+id, owner, asset, network, amount),
 		walletStep("deposit", id, "KYT_PENDING", "confirmations=3"),
 		postWallet("WALLET_DEPOSIT_HOLD", id, "hold", asset, "D "+pool+" "+amount, "C "+client+" "+amount)+
 			walletStep("deposit", id, "COMPLIANCE_HOLD", "kyt_result='HIGH_RISK',name_result='MISMATCHED',held=amount,remaining=amount,journal_id="+journalOf("WALLET_DEPOSIT_HOLD", id, "hold")))
@@ -211,6 +230,9 @@ func depositRefusals(giveBack string) []refusal {
 		network := map[string]string{"USD": "USD_ABA", "USDT": "TRC20"}[asset]
 		return walletTransfer("t9", asset, network, "tx9", amount, "DEPOSIT") + walletDeposit("d9", "t9", "'w1'", asset, network, amount)
 	}
+	real := func(network, hash string) string {
+		return strings.Replace(walletTransfer("t9", "USDT", network, hash, "1", "DEPOSIT"), "'SIMULATED'", "'PRODUCTION'", 1)
+	}
 	ready := func(asset string) string {
 		return arrive(asset, "5") + walletStep("deposit", "d9", "KYT_PENDING", "confirmations=3") + ";"
 	}
@@ -230,19 +252,37 @@ func depositRefusals(giveBack string) []refusal {
 		{"transfer reported again", "23505 channel_transfer_once", walletTransfer("t9", "USDT", "TRC20", "tx1", "10000", "DEPOSIT")},
 		{"transfer rewritten", "LP003", "UPDATE channel_transfers SET amount=1 WHERE transfer_id='t1'"},
 		{"transfer too precise", "23514 channel_transfers_amount_amount", walletTransfer("t9", "USDT", "TRC20", "tx9", "1.0000001", "DEPOSIT")},
-		{"transfer deduction too precise", "23514 channel_transfers_deducted_amount", strings.NewReplacer("amount,provider", "amount,deducted,provider", ",'cobo'", ",0.001,'cobo'").Replace(walletTransfer("t9", "USD", "USD_ABA", "tx9", "1", "DEPOSIT"))},
+		{"transfer deduction too precise", "23514 channel_transfers_deducted_amount", strings.NewReplacer("amount,provider", "amount,deducted,provider", ",'bank'", ",0.001,'bank'").Replace(walletTransfer("t9", "USD", "USD_ABA", "tx9", "1", "DEPOSIT"))},
 		{"transfer of nothing", "23514 channel_transfer_moves", walletTransfer("t9", "USDT", "TRC20", "tx9", "0", "DEPOSIT")},
 		{"transfer line negative", "23514 channel_transfers_line_index_check", strings.Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"), "'tx9',0", "'tx9',-1", 1)},
 		{"transfer on a wrong network", "23514 channel_transfer_network", walletTransfer("t9", "USDT", "USD_ABA", "tx9", "1", "DEPOSIT")},
-		{"transfer of an unknown event", "23503 channel_transfers_provider_delivery_event_id_fkey", strings.NewReplacer("provider,occurred_at", "provider,delivery_event_id,occurred_at", "'cobo'", "'cobo','e9'").Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"))},
+		{"transfer of an unknown event", "23503 channel_transfers_provider_delivery_event_id_fkey", strings.NewReplacer("statement_reference", "delivery_event_id", "'page-t9'", "'e9'").Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"))},
 		{"transfer from an unnamed channel", "23514 channel_transfers_provider_check", strings.Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"), "'cobo'", "' '", 1)},
 		{"transfer name without a key", "23514 channel_transfer_counterparty", strings.NewReplacer("provider,occurred_at", "provider,counterparty_cipher,occurred_at", "'cobo'", "'cobo',~n~").Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"))},
+		{"transfer hash in capitals", "23514 channel_transfer_hash", walletTransfer("t9", "USDT", "TRC20", "TX9", "1", "DEPOSIT")},
+		{"transfer hash of a real chain in capitals", "23514 channel_transfer_hash", real("ERC20", "0x"+strings.Repeat("Ab", 32))},
+		{"transfer hash without its prefix", "23514 channel_transfer_hash", real("ERC20", strings.Repeat("ab", 32))},
+		{"transfer hash with another prefix", "23514 channel_transfer_hash", real("TRC20", "0x"+strings.Repeat("ab", 32))},
+		{"transfer hash too short", "23514 channel_transfer_hash", real("TRC20", strings.Repeat("ab", 31))},
+		{"transfer hash repeated in capitals", "23514 channel_transfer_hash", real("TRC20", strings.Repeat("ab", 32)) + strings.Replace(real("TRC20", strings.Repeat("AB", 32)), "'t9'", "'t8'", 1)},
+		{"transfer without a receiver", "23514 channel_transfer_receiver", strings.Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"), tronAddress, "", 1)},
+		{"transfer with a receiver and none", "23514 channel_transfer_receiver", strings.NewReplacer("provider,occurred_at", "provider,destination_missing,occurred_at", "'cobo'", "'cobo','NOT_REPORTED'").Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"))},
+		{"payout with a receiver", "23514 channel_transfer_receiver", strings.Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "PAYOUT"), "nullif('','')", "'"+tronAddress+"'", 1)},
+		{"transfer seen nowhere", "23514 channel_transfer_evidence", strings.Replace(walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT"), "'page-t9'", "NULL", 1)},
+		{"deposit for another customer", "LP014 somebody else", walletArrival("w2", "t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "1")},
+		{"deposit for the owner of another account", "LP014 somebody else", strings.Replace(walletTransfer("t9", "USD", "USD_ABA", "tx9", "1", "DEPOSIT"), "acct-w1", "acct-w2", 1) + walletDeposit("d9", "t9", "'w1'", "USD", "USD_ABA", "1")},
+		{"deposit of unidentified money", "LP014 somebody else", walletArrival("w2", "t9", "USDT", "SOL", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w2'", "USDT", "SOL", "1")},
+		{"deposit hides its receiver", "LP014 somebody else", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "NULL", "USDT", "TRC20", "1")},
+		{"claim of a known receiver's money", "LP014 somebody else", walletArrival("", "t9", "USDT", "ERC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "NULL", "USDT", "ERC20", "1") +
+			"ALTER TABLE channel_transfers DISABLE TRIGGER USER;UPDATE channel_transfers SET destination='" + strings.ToLower(ethAddress) + "',destination_missing=NULL WHERE transfer_id='t9';" + walletStep("deposit", "d9", "CONFIRMING", "wallet_account_id='w2',claimed_by='lead',claim_reference='case',claimed_at=now()")},
+		{"claimed money credited at once", "23514 wallet_deposit_owner", walletArrival("", "t9", "USDT", "SOL", "tx9", "5", "DEPOSIT") + walletDeposit("d9", "t9", "NULL", "USDT", "SOL", "5") + walletStep("deposit", "d9", "KYT_PENDING", "confirmations=3,wallet_account_id='w1',claimed_by='lead',claim_reference='case',claimed_at=now()") + ";" +
+			credit("WALLET_DEPOSIT", "d9", "USDT", "5", "wallet:w1") + open("kyt_result='PASSED'")},
 		{"second deposit for one transfer", "23505 wallet_deposit_transfer", walletDeposit("d9", "t1", "'w1'", "USDT", "TRC20", "10000")},
 		{"deposit larger than its transfer", "23503 wallet_deposit_source", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "2")},
-		{"deposit from a payout", "23503 wallet_deposit_source", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "PAYOUT") + walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "1")},
-		{"deposit called a payout", "23514 wallet_deposits_transfer_kind_check", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "PAYOUT") + strings.NewReplacer("transfer_id,", "transfer_id,transfer_kind,", "'t9',", "'t9','PAYOUT',").Replace(walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "1"))},
+		{"deposit from a payout", "23503 wallet_deposit_source", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "PAYOUT") + walletDeposit("d9", "t9", "NULL", "USDT", "TRC20", "1")},
+		{"deposit called a payout", "23514 wallet_deposits_transfer_kind_check", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "PAYOUT") + strings.NewReplacer("transfer_id,", "transfer_id,transfer_kind,", "'t9',", "'t9','PAYOUT',").Replace(walletDeposit("d9", "t9", "NULL", "USDT", "TRC20", "1"))},
 		{"deposit of gas", "23514 wallet_deposits_currency_check", walletTransfer("t9", "TRX", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w1'", "TRX", "TRC20", "1")},
-		{"deposit for nobody known", "23503 wallet_deposits_entity_id_wallet_account_id_fkey", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w9'", "USDT", "TRC20", "1")},
+		{"deposit for nobody known", "LP014 somebody else", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + walletDeposit("d9", "t9", "'w9'", "USDT", "TRC20", "1")},
 		{"deposit starts available", "LP013 cannot start", walletTransfer("t9", "USDT", "TRC20", "tx9", "1", "DEPOSIT") + strings.NewReplacer("required_confirmations", "required_confirmations,status", "1,3)", "1,0,'KYT_PENDING')", "'OBSERVED'", "'KYT_PENDING'").Replace(walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "1"))},
 		{"deposit without an event", "LP016 needs its event", arrive("USDT", "5") + "UPDATE wallet_deposits SET status='CONFIRMING',revision=2 WHERE deposit_id='d9'"},
 		{"deposit event names another state", "LP016 needs its event", arrive("USDT", "5") + strings.Replace(walletStep("deposit", "d9", "CONFIRMING", ""), "'CONFIRMING','worker'", "'KYT_PENDING','worker'", 1)},
@@ -256,7 +296,8 @@ func depositRefusals(giveBack string) []refusal {
 		{"credited deposit goes back", "LP013 cannot move", strings.Replace(walletStep("deposit", "d1", "KYT_PENDING", "journal_id=NULL"), ",journal_id=NULL", "", 1)},
 		{"screening result replaced", "LP013 was already decided", walletStep("deposit", "d1", "AVAILABLE", "kyt_result='HIGH_RISK'")},
 		{"name check replaced", "LP013 was already decided", walletStep("deposit", "d2", "AVAILABLE", "name_result='MATCHED'")},
-		{"deposit moved to another customer", "LP013 was already decided", walletStep("deposit", "d1", "AVAILABLE", "wallet_account_id='w2'")},
+		{"deposit moved to another customer", "LP014 somebody else", walletStep("deposit", "d1", "AVAILABLE", "wallet_account_id='w2'")},
+		{"claimed deposit moved to another customer", "LP013 was already decided", walletStep("deposit", "d3", "COMPLIANCE_HOLD", "wallet_account_id='w2',claimed_by='lead',claim_reference='case',claimed_at=now()") + ";" + walletStep("deposit", "d3", "COMPLIANCE_HOLD", "wallet_account_id='w1'")},
 		{"confirmations taken back", "LP013 cannot be taken back", walletStep("deposit", "d1", "AVAILABLE", "confirmations=2")},
 		{"hold size changed", "LP013 cannot be taken back", walletStep("deposit", "d3", "COMPLIANCE_HOLD", "held=0,remaining=0")},
 		{"credit before confirmation", "23514 wallet_deposit_confirmed", arrive("USDT", "5") + walletStep("deposit", "d9", "KYT_PENDING", "confirmations=2")},

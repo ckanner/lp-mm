@@ -66,12 +66,18 @@ CREATE TABLE channel_transfers (
     -- Withheld on the way, in the same asset.
     deducted numeric NOT NULL DEFAULT 0 CONSTRAINT channel_transfers_deducted_amount CHECK (valid_wallet_amount(asset, deducted)),
     contract text CHECK (contract ~ '^[A-Za-z0-9]{1,64}$'),
+    -- Where a deposit arrived: the deposit address, or the provider's number of
+    -- the virtual account. Without it the reason is kept.
+    destination text CHECK (destination ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    destination_missing text CHECK (destination_missing ~ '^[A-Z][A-Z0-9_]{0,63}$'),
     -- Our payment, as named by the provider. It may name one we do not know.
     payout_reference text CHECK (payout_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     counterparty_cipher bytea CHECK (octet_length(counterparty_cipher) BETWEEN 29 AND 4096),
     counterparty_key_version integer CHECK (counterparty_key_version > 0),
     provider text NOT NULL CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- The event that reported it, or the page of the statement that lists it.
     delivery_event_id text,
+    statement_reference text CHECK (statement_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     occurred_at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, transfer_id),
@@ -81,6 +87,13 @@ CREATE TABLE channel_transfers (
     CONSTRAINT channel_transfer_network CHECK (asset || '/' || network IN (
         'USD/USD_ABA', 'USD/USD_SWIFT', 'USDT/ERC20', 'USDT/TRC20', 'USDT/SOL', 'ETH/ERC20', 'TRX/TRC20', 'SOL/SOL')),
     CONSTRAINT channel_transfer_moves CHECK (amount > 0),
+    -- One spelling for one transaction. Base58 on SOL depends on letter case. The
+    -- simulator numbers its own transactions.
+    CONSTRAINT channel_transfer_hash CHECK (network NOT IN ('ERC20', 'TRC20') OR CASE
+        WHEN env = 'SIMULATED' THEN external_tx_id !~ '[A-Z]'
+        WHEN network = 'ERC20' THEN external_tx_id ~ '^0x[0-9a-f]{64}$' ELSE external_tx_id ~ '^[0-9a-f]{64}$' END),
+    CONSTRAINT channel_transfer_receiver CHECK (num_nonnulls(destination, destination_missing) = CASE kind WHEN 'DEPOSIT' THEN 1 ELSE 0 END),
+    CONSTRAINT channel_transfer_evidence CHECK (num_nonnulls(delivery_event_id, statement_reference) = 1),
     CONSTRAINT channel_transfer_counterparty CHECK ((counterparty_cipher IS NULL) = (counterparty_key_version IS NULL))
 );
 CREATE TRIGGER channel_transfers_clock BEFORE INSERT ON channel_transfers
@@ -128,7 +141,8 @@ CREATE TABLE wallet_deposits (
     -- Money that never was on hold became available through its screening.
     CONSTRAINT wallet_deposit_cleared CHECK (status <> 'AVAILABLE' OR held > 0 OR
         coalesce(CASE currency WHEN 'USD' THEN name_result = 'MATCHED' ELSE kyt_result = 'PASSED' END, false)),
-    CONSTRAINT wallet_deposit_owner CHECK (status <> 'AVAILABLE' OR wallet_account_id IS NOT NULL),
+    -- Claimed money goes through the hold, never straight to the customer.
+    CONSTRAINT wallet_deposit_owner CHECK (status <> 'AVAILABLE' OR (wallet_account_id IS NOT NULL AND (claimed_by IS NULL OR held > 0))),
     CONSTRAINT wallet_deposit_split CHECK (held IN (0, amount) AND held = returned + released + remaining),
     CONSTRAINT wallet_deposit_hold CHECK (CASE status
         WHEN 'COMPLIANCE_HOLD' THEN remaining > 0 WHEN 'RETURNING' THEN remaining > 0
@@ -143,9 +157,29 @@ CREATE TABLE wallet_deposits (
 CREATE UNIQUE INDEX journals_one_wallet_deposit ON journals (entity_id, reference)
     WHERE event_kind IN ('WALLET_DEPOSIT', 'WALLET_DEPOSIT_HOLD');
 CREATE INDEX wallet_deposits_account ON wallet_deposits (entity_id, wallet_account_id, created_at DESC);
+-- The customer whose address or virtual account received the money.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_transfer_owner(org text, transfer text) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT coalesce(
+        (SELECT a.wallet_account_id FROM wallet_crypto_addresses a WHERE a.entity_id = t.entity_id AND a.network = t.network
+            AND CASE a.network WHEN 'ERC20' THEN lower(a.address) = lower(t.destination) ELSE a.address = t.destination END),
+        (SELECT v.wallet_account_id FROM wallet_virtual_accounts v WHERE v.entity_id = t.entity_id AND v.provider = t.provider
+            AND v.currency = t.asset AND v.provider_reference = t.destination))
+    FROM channel_transfers t WHERE t.entity_id = org AND t.transfer_id = transfer;
+$$;
+-- +goose StatementEnd
+
 -- +goose StatementBegin
 CREATE FUNCTION wallet_deposit_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    receiver text;
 BEGIN
+    IF TG_OP = 'INSERT' OR NEW.wallet_account_id IS DISTINCT FROM OLD.wallet_account_id THEN
+        receiver := wallet_transfer_owner(NEW.entity_id, NEW.transfer_id);
+        IF receiver <> NEW.wallet_account_id OR (TG_OP = 'INSERT' AND receiver IS DISTINCT FROM NEW.wallet_account_id) THEN
+            RAISE EXCEPTION 'the money arrived for somebody else' USING ERRCODE = 'LP014';
+        END IF;
+    END IF;
     IF TG_OP = 'UPDATE' THEN
         IF NEW.confirmations < OLD.confirmations OR NEW.returned < OLD.returned OR NEW.released < OLD.released
            OR (OLD.held > 0 AND NEW.held <> OLD.held) THEN
@@ -888,7 +922,7 @@ DROP INDEX journals_one_wallet_deposit;
 DROP TABLE wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
     withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, channel_transfers,
     wallet_control_events, wallet_controls;
-DROP FUNCTION wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
+DROP FUNCTION wallet_transfer_owner(text, text), wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
     wallet_withdrawal_guard(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text), wallet_control_log(), wallet_control_direct(),
     wallet_check_journal(text, bigint, text, text, text[], text, numeric, numeric);
