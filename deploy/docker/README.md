@@ -33,7 +33,7 @@ run_lpmm_role() {
 }
 
 # 各行在独立终端或进程管理器下运行，按实际网络调整 IP、域名和监听地址。
-run_lpmm_role worker 10.20.0.23 "$PREFIX-backend:$TAG" --action worker
+run_lpmm_role worker 10.20.0.23 "$PREFIX-backend:$TAG" --action worker --market multi
 # 两个机构开关缺省为关闭，沿用机构端须显式开启，见分机部署约定。
 # 不要再用 --env-file 传同名开关，与 -e 并用时须人工核对没有重复。
 run_lpmm_role platform-api 10.20.0.21 -e LPMM_ENABLE_OTC_DESK=true -e LPMM_ENABLE_INSTITUTION_CREDIT=true \
@@ -55,4 +55,4 @@ run_lpmm_site ops 10.20.0.32 10.20.0.22:8081
 run_lpmm_site wallet 10.20.0.34 10.20.0.24:8082
 ```
 
-示例没有映射主机端口。浏览器需经允许的私网路径到达站点，运营站仅限运营内网。worker 示例默认合成行情，外部行情另按已核准的配置启动。worker 需要可控的出站访问才可接收外部行情。基础镜像、Node 或运行库更新后应在每种目标架构重跑隔离验证。
+示例没有映射主机端口。浏览器需经允许的私网路径到达站点，运营站仅限运营内网。worker 示例取真实公开盘口和 USDT/USD，所需域名见[行情来源](../README.md#行情来源与出网)。worker 需要可控的出站访问才可接收外部行情。基础镜像、Node 或运行库更新后应在每种目标架构重跑隔离验证。

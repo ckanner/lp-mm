@@ -66,7 +66,7 @@ func TestParallelPublicBooks(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		wg.Go(func() {
-			f := publicFeed{url: tc.origin}
+			f := testFeed(tc.origin)
 			var last uint64
 			count := 0
 			err := f.poll(ctx, 3, func(b venue.Book) error {

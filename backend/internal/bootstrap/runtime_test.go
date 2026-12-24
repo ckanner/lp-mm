@@ -29,11 +29,11 @@ func TestRuntimeOptions(t *testing.T) {
 	if r.valid(nil) {
 		t.Fatal("initialized remote cluster")
 	}
-	r.Action = "worker"
-	if r.start(t.Context(), runtimeDeps{}, nil) != errConfig {
+	r.Action, r.Market = "worker", "multi"
+	if !r.valid(nil) || r.start(t.Context(), runtimeDeps{}, nil) != errConfig {
 		t.Fatal("missing remote declaration")
 	}
-	r.Action = "platform"
+	r.Action, r.Market = "platform", ""
 	r.PlatformAddr = "10.20.30.40:54321"
 	for _, ip := range []string{"", "invalid", "10.20.30.41/24", "127.0.0.1", "0.0.0.0", "203.0.113.4", "::ffff:10.20.30.41", "fd00::1%en0"} {
 		r.PlatformProxy = ip

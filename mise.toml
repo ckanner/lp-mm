@@ -12,7 +12,7 @@ description = "自动验证双站、模拟成交和三轮对账，完成后退�
 run = "sh scripts/demo.sh --smoke --observe-cycle"
 
 [tasks."dev"]
-description = "常驻启动独立主库、任务、双 API 和双站，保留测试数据"
+description = "常驻启动独立主库、任务、双 API 和双站，行情取三家公开盘口，保留测试数据"
 run = "python3 -B scripts/services.py dev"
 
 [tasks."dev:binance"]
@@ -56,7 +56,7 @@ description = "单独运行运营 API"
 run = "python3 -B scripts/services.py ops"
 
 [tasks."worker"]
-description = "独立运行行情、风险扫描与对账"
+description = "独立运行三家公开行情、风险扫描与对账"
 run = "python3 -B scripts/services.py worker"
 
 [tasks."web:platform"]

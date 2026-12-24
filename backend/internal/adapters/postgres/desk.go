@@ -104,7 +104,7 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 		}
 		// Committed receipts require neither a fresh feed nor a lease.
 		if e == nil && !out.Receipt.Replay && (quote || in.Task == desk.Place) && d.LeasedFeed != nil {
-			f.lease = &marketLease{entity: g.Organization, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed]}
+			f.lease = &marketLease{entity: g.Organization, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed], band: f.band}
 		}
 		return e
 	})
@@ -205,8 +205,8 @@ func (f *Facts) depth(ctx context.Context, source *market.Source) (desk.Output, 
 	if source == nil {
 		return desk.Output{}, orders.ErrUnavailable
 	}
-	const current = `-- name: CurrentDealerBook :one
-    SELECT generation FROM (` + LeasedMarketHeads + `) h WHERE h.venue=$1 AND h.pair=$2`
+	current := `-- name: CurrentDealerBook :one
+    SELECT generation FROM (` + LeasedMarketHeads() + `) h WHERE h.venue=$1 AND h.pair=$2`
 	var gen int64
 	if err := f.tx.QueryRow(ctx, current, source.Venue, source.Pair).Scan(&gen); err != nil {
 		return desk.Output{}, orders.ErrUnavailable

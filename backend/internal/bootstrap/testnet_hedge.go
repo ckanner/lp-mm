@@ -73,19 +73,21 @@ type testnetCut struct {
 // The singleton generation is pinned only after all first observations.
 // A canceled IOC (including a partial) or a refusal needs operator review.
 // Never manufacture a replacement order after a process restart.
-const testnetInventory = `SELECT b.revision,clock_timestamp(),
- EXISTS(SELECT 1 FROM (` + postgres.LeasedMarketHeads + `) h WHERE h.venue=b.venue AND h.pair=$2 AND h.generation=$3
+func testnetInventory() string {
+	return `SELECT b.revision,clock_timestamp(),
+ EXISTS(SELECT 1 FROM (` + postgres.LeasedMarketHeads() + `) h WHERE h.venue=b.venue AND h.pair=$2 AND h.generation=$3
  AND h.origin='testnet' AND h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint),
  (EXISTS(SELECT 1 FROM venue_orders o WHERE o.entity_id=b.entity_id AND o.state IN ('CANCELED','REJECTED'))
   OR EXISTS(SELECT 1 FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id))
  FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
  WHERE b.entity_id=$1 AND b.venue=$4 AND b.venue_account='demo' AND b.ledger_key='inventory'
  AND b.asset='BTC' AND q.asset='USDT'`
+}
 
 func (r persistentService) testnetState(ctx context.Context) (testnetCut, error) {
 	var cut testnetCut
 	err := pgx.BeginTxFunc(ctx, r.db.control, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, testnetInventory, issuer, symbol, r.inputs.Live[feed()], feed().Venue).Scan(&cut.revision, &cut.at, &cut.leader, &cut.stopped)
+		return tx.QueryRow(ctx, testnetInventory(), issuer, symbol, r.inputs.Live[feed()], feed().Venue).Scan(&cut.revision, &cut.at, &cut.leader, &cut.stopped)
 	})
 	return cut, err
 }

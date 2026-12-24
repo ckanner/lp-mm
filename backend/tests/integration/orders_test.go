@@ -43,7 +43,7 @@ func orderClock(t *testing.T, d *database) time.Time {
 }
 func publishOrderBook(t *testing.T, d *database, key market.Source, gen, version int64, bid string, asks ...[2]string) {
 	t.Helper()
-	b := market.Snapshot{Source: key, Session: gen, Version: version, At: orderClock(t, d), Bids: []market.Level{{Price: units(t, bid), Quantity: units(t, "1000000")}}}
+	b := market.Snapshot{Origin: market.SyntheticOrigin, Source: key, Session: gen, Version: version, At: orderClock(t, d), Bids: []market.Level{{Price: units(t, bid), Quantity: units(t, "1000000")}}}
 	for _, x := range asks {
 		b.Asks = append(b.Asks, market.Level{Price: units(t, x[0]), Quantity: units(t, x[1])})
 	}
@@ -376,6 +376,11 @@ func TestOrderLinkGenerationAndEmergencyStop(t *testing.T) {
 	s.Live[src] = gen
 	orderQuote(t, d, s, req, orders.ErrUnavailable)
 	publishOrderBook(t, d, src, gen, 2, "69990", [2]string{"70000", "1"})
+	// The recovered feed prices again, but not for a quote of the lost one.
+	apply(ctx, d.a, executeOrder(s, x, &out)).check(t, orders.ErrUnavailable, false)
+	expect(t, d.a, "NOT EXISTS(SELECT FROM order_receipts) AND NOT EXISTS(SELECT FROM customer_trades)")
+	q = orderQuote(t, d, s, req, nil)
+	x.QuoteID, x.SeenPrice = q.QuoteID, q.Levels[0].Price
 	apply(ctx, d.a, executeOrder(s, x, &out)).check(t, nil, false)
 	if out.Side != "SELL" {
 		t.Fatal(out)
@@ -586,7 +591,7 @@ func TestOrderManualSourceRecovery(t *testing.T) {
 	requireOK(t, err)
 	price("70170.1")
 	publishOrderBook(t, d, a, s.Live[a], 1, "69990", [2]string{"70000", "1"})
-	late := market.Snapshot{Source: a, Session: old, Version: 99, At: orderClock(t, d), Bids: []market.Level{{Price: units(t, "97"), Quantity: units(t, "1")}}, Asks: []market.Level{{Price: units(t, "99"), Quantity: units(t, "1")}}}
+	late := market.Snapshot{Origin: market.SyntheticOrigin, Source: a, Session: old, Version: 99, At: orderClock(t, d), Bids: []market.Level{{Price: units(t, "97"), Quantity: units(t, "1")}}, Asks: []market.Level{{Price: units(t, "99"), Quantity: units(t, "1")}}}
 	if e := store.PublishBook(ctx, late); !errors.Is(e, market.ErrStale) {
 		t.Fatal(e)
 	}
@@ -698,7 +703,7 @@ func TestOrderLeaseOwnership(t *testing.T) {
 	d, _ := orderSchema(t)
 	s, _ := configureOrders(t, d)
 	generation := s.Live[market.Source{Venue: "alpha", Pair: btcRisk.Instrument}]
-	const visible = "EXISTS(SELECT FROM (" + postgres.LeasedMarketHeads + ") h WHERE h.venue='alpha' AND h.generation=$1)"
+	visible := "EXISTS(SELECT FROM (" + postgres.LeasedMarketHeads() + ") h WHERE h.venue='alpha' AND h.generation=$1)"
 	execute(t, d.a, "BEGIN; SELECT pg_advisory_xact_lock(7101072)")
 	execute(t, d.b, "BEGIN")
 	execute(t, d.b, "SELECT pg_advisory_xact_lock($1::bigint)", -generation)

@@ -761,6 +761,14 @@ def register(probe):
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
+    lease = "internal/adapters/postgres", "market_lease.go"
+    probe(*lease, "h.peg_until > ", "0 < ", "TestPegLease")
+    probe(*lease, "h.peg_bid>=", "h.peg_bid>=0*", "TestPegLease")
+    probe(*lease, "h.peg_ask<=", "h.peg_ask<=9*", "TestPegLease")
+    probe(*lease, "IN ('binance','bitstamp','kraken','testnet')", "IS DISTINCT FROM 'x'", "TestPegLease")
+    leased = "(quote || in.Task == desk.Place) && d.LeasedFeed"
+    for task in ("LadderView", "Override"):
+        probe("internal/adapters/postgres", "desk.go", leased, f"(quote && in.Task != desk.{task} || in.Task == desk.Place) && d.LeasedFeed", "TestPegLease")
     probe("internal/gen/db", "orders.sql.go", "'FILLED' FROM saved", "'QUOTED' FROM saved", "TestOrderReceiptAuditRollback")
     pg_window_uses(probe)
     stable_settlement(probe)

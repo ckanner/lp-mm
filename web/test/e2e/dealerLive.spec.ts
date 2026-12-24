@@ -200,6 +200,9 @@ for (const width of widths) {
     await expect(page.getByText("Kraken 公开行情")).toBeVisible();
     await expect(quantity).toHaveCount(0);
     if (width === 390) {
+      depthSource = "local";
+      await expect(page.getByText(/行情暂不可用/)).toBeVisible();
+      await expect(page.getByRole("table", { name: "买盘" })).toHaveCount(0);
       depthSource = "";
       await expect(page.getByText(/行情暂不可用/)).toBeVisible();
       await expect(page.getByText("Kraken 公开行情")).toHaveCount(0);

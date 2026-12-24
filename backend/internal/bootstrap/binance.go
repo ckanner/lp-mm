@@ -41,6 +41,8 @@ func (r persistentService) streamBooks(ctx context.Context, generation int64, st
 			if r.sandbox != nil {
 				b.SandboxUntil = r.sandbox.OrderExpiryUS()
 			}
+			// Without a usable range the book still shows, but nothing trades.
+			b.Peg = r.pegs.current(time.Now())
 			if err := r.source.PublishBook(c, b); err != nil {
 				return err
 			}

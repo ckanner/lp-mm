@@ -21,7 +21,8 @@ test("展开才拉取交易员只读原始档位，隐去掉线盘口，自动�
     .mockResolvedValueOnce(reply({ code: "NO_QUOTE" }, 422))
     .mockImplementationOnce(async () => reply(depth("testnet")))
     .mockRejectedValueOnce(Error("network"))
-    .mockImplementationOnce(async () => reply(depth("local")));
+    .mockImplementationOnce(async () => reply(depth("local")))
+    .mockImplementationOnce(async () => reply(depth("kraken")));
   render(<MarketDepth access={client} />);
   expect(client.request).not.toHaveBeenCalled();
   toggle();
@@ -44,11 +45,15 @@ test("展开才拉取交易员只读原始档位，隐去掉线盘口，自动�
   await advance(1000);
   expect(screen.queryByRole("table")).toBeNull();
   await advance(3000);
-  expect(screen.getByText("本地模拟")).toBeVisible();
+  // A simulated book is never shown as a market.
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("行情暂不可用");
+  await advance(3000);
+  expect(screen.getByText("Kraken 公开行情")).toBeVisible();
   toggle();
   await advance(8000);
   expect(screen.queryByRole("table")).toBeNull();
-  expect(client.request).toHaveBeenCalledTimes(5);
+  expect(client.request).toHaveBeenCalledTimes(6);
 });
 
 test("切换行情来源时整簿替换，来源不明则隐藏，恢复后重新标注来源", async () => {
@@ -110,7 +115,7 @@ test("挂起的读取不重叠，显示期限扣除网络延迟，切到后台�
   await advance(1250);
   expect(client.request).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("table")).toBeNull();
-  await act(async () => pending.resolve(reply(depth("local"))));
+  await act(async () => pending.resolve(reply(depth("kraken"))));
   expect(screen.queryByRole("table")).toBeNull();
   await advance(1000);
   expect(client.request).toHaveBeenCalledTimes(3);
@@ -122,7 +127,7 @@ test("挂起的读取不重叠，显示期限扣除网络延迟，切到后台�
   hidden.mockReturnValue(false);
   fireEvent(document, new Event("visibilitychange"));
   await advance(0);
-  await act(async () => aborted.resolve(reply(depth("local"))));
+  await act(async () => aborted.resolve(reply(depth("kraken"))));
   expect(screen.getByText("币安现货测试网")).toBeVisible();
   view.unmount();
   await advance(5000);

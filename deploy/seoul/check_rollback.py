@@ -38,7 +38,8 @@ def previous(commit, work):
     with tarfile.open(fileobj=io.BytesIO(source)) as archive:
         archive.extractall(work, filter="data")
     require(len(list((work / "backend/db/migrations").glob("*.sql"))) == OLD < NEW, f"旧版本应内嵌 {OLD} 个迁移，且少于本次版本")
-    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", work / "lpmm", "./cmd/lpmm"],
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-ldflags", local.FIXTURE_FLAGS,
+                    "-o", work / "lpmm", "./cmd/lpmm"],
                    cwd=work / "backend", check=True)
     return work / "lpmm"
 
@@ -49,7 +50,7 @@ def install(root, binary):
 
 
 def command(root, role):
-    args = svc.go_command(root, role)
+    args = svc.worker_command(root) if role == "worker" else svc.go_command(root, role)
     if role in PORTS:
         args += [f"--{role}", f"127.0.0.1:{PORTS[role]}", f"--{role}-origin", "https://" + HOSTS[role]]
     return args, local.api_environment(root) if role == "platform" else environment(root)
@@ -316,7 +317,7 @@ def main():
         (base / "old").mkdir()
         old = previous(commit, base / "old")
         root = svc.home(base / "host", True)
-        new = svc.backend(root).rename(base / "new")
+        new = svc.backend(root, fixture=True).rename(base / "new")
         rehearse(root, svc.home(base / "twin", True), old, new)
 
 

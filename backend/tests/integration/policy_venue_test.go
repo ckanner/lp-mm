@@ -61,7 +61,7 @@ func TestBoardVenueMarket(t *testing.T) {
 		t.Helper()
 		var at time.Time
 		requireOK(t, d.a.QueryRow(ctx, query).Scan(&at))
-		quote := market.Snapshot{Source: key, Session: gen, Version: seq, At: at.UTC(),
+		quote := market.Snapshot{Origin: market.SyntheticOrigin, Source: key, Session: gen, Version: seq, At: at.UTC(),
 			Bids: []market.Level{{Price: units(t, "99.99"), Quantity: units(t, "1")}},
 			Asks: []market.Level{{Price: units(t, "100.01"), Quantity: units(t, "1")}}}
 		requireOK(t, store.PublishBook(ctx, quote))

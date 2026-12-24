@@ -40,7 +40,9 @@ func (s *Store) RecordFX(ctx context.Context, e fx.Event) error {
 		}
 		switch e.Kind {
 		case fx.Snapshot:
-			return f.publishBook(ctx, e.Book())
+			b := e.Book()
+			b.Origin = brokerOrigin
+			return f.publishBook(ctx, b)
 		case fx.Logout:
 			return f.q.CloseMarket(ctx, db.CloseMarketParams{Venue: e.Venue, Symbol: e.Pair, Generation: e.Generation})
 		default:

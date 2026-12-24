@@ -6,7 +6,7 @@
 
 | 启动命令 | 行情来源 | 点确认后的结果 |
 |---|---|---|
-| `mise run dev` | 本机合成 | 写本机 PostgreSQL，无外部委托 |
+| `mise run dev` | [三家公开盘口择一](./T36-T65-live.md) | 写本机 PostgreSQL，无外部委托 |
 | `mise run dev:binance` | [币安公开现货行情](https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only) | 沿用日常本机库和测试资产，无账户请求和外部委托 |
 | `mise run dev:testnet` 且 `allowOrders=false` | 币安现货测试网 | 独立库，买卖各做订单预检，拒绝新客户成交，保留原单核查能力 |
 | 同上且 `allowOrders=true` | 币安现货测试网 | 仅限另行授权的独占批次，允许客户成交后按净敞口发虚拟 IOC 限价委托 |

@@ -79,8 +79,8 @@ func TestTradingListener(t *testing.T) {
 		}
 		return text
 	}
-	o.Depth = market.Snapshot{Pair: "BTC/USDT", Bids: []market.Level{{}}, Asks: []market.Level{{}}, At: now, ValidUntil: now.Add(time.Second)}
-	request(200, "", "trader/depth", "", "local")
+	o.Depth = market.Snapshot{Origin: "kraken", Pair: "BTC/USDT", Bids: []market.Level{{}}, Asks: []market.Level{{}}, At: now, ValidUntil: now.Add(time.Second)}
+	request(200, "", "trader/depth", "", "kraken")
 	o.Depth.Origin = "binance"
 	request(200, "", "trader/depth", "", "binance")
 	request(400, "ac", "trader/depth", "", "INVALID_REQUEST")

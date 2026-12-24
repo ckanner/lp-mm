@@ -4,7 +4,7 @@ import { decodeMarketDepth } from "../../src/trader";
 
 const raw = depth();
 test("场所订单簿按单档数量读取，保留高精度价量和来源", () => {
-  for (const source of ["local", "binance", "bitstamp", "kraken", "testnet"]) {
+  for (const source of ["binance", "bitstamp", "kraken", "testnet"]) {
     const book = {
       ...raw,
       source,
@@ -19,6 +19,10 @@ test("场所订单簿按单档数量读取，保留高精度价量和来源", ()
 test("拒绝行情串台、错时、单边、倒挂、同价重复及不合法价量", () => {
   for (const edit of [
     { source: "production" },
+    { source: "local" },
+    { source: "" },
+    { source: undefined },
+    { source: "lpmm-fixture" },
     { source: "multi" },
     { source: "bitstamp", expiresAt: new Date(Date.parse(raw.expiresAt) + 1).toISOString() },
     { source: "kraken", expiresAt: new Date(Date.parse(raw.expiresAt) + 1).toISOString() },
@@ -26,7 +30,7 @@ test("拒绝行情串台、错时、单边、倒挂、同价重复及不合法�
     { observedAt: raw.expiresAt },
     { serverTime: raw.expiresAt },
     { expiresAt: new Date(Date.parse(raw.expiresAt) + 1).toISOString() },
-    { source: "local", expiresAt: new Date(Date.parse(raw.observedAt) + 60001).toISOString() },
+    { source: "testnet", expiresAt: new Date(Date.parse(raw.observedAt) + 5001).toISOString() },
     { expiresAt: "not-a-time" },
     { observedAt: null },
     { bids: [] },
