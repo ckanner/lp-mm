@@ -36,11 +36,12 @@ var (
 )
 
 type Control struct {
-	Config                  risk.Config
-	Window                  risk.Window
-	USDPerBase, USDPerQuote amount.Decimal
-	At, Until               time.Time
-	Halted                  bool
+	Config      risk.Config
+	Window      risk.Window
+	USDPerBase  risk.Mark
+	USDPerQuote amount.Decimal
+	At, Until   time.Time
+	Halted      bool
 }
 type BrokerLimit struct {
 	Base, Quote amount.Decimal

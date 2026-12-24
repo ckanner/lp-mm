@@ -575,7 +575,7 @@ def quote_rejections():
     detect(pg,'desk.go','if errors.Is(err, ErrCommitUnknown) {','if false && errors.Is(err, ErrCommitUnknown) {','TestDeskAuthority')
     detect(pg,'orders_gate.go','if !r.expired {','if false && !r.expired {','TestQuoteRejectionCodes')
     detect(pg,'orders_gate.go','r.expired = ok && !at.Before(b.ValidUntil)','r.expired = ok && at.After(b.ValidUntil)','TestQuoteRejectionFacts')
-    detect(pg,'orders_gate.go','g.At.UnixMicro() >= v.UntilUS','g.At.UnixMicro() > v.UntilUS','TestQuoteRejectionFacts')
+    detect(pg,'policy_runtime.go','!g.Policy.Valuation.Live(g.At)','false','TestQuoteRejectionFacts')
     detect(pg, "decision_slots.go", "turn: semaphore.NewWeighted(1)", "turn: semaphore.NewWeighted(2)", "TestSessionSlots")
     detect(pg, "decision_slots.go", "if slot.users == 0", "if slot.users <= 1", "TestSessionSlots")
     detect(pg, "decision_slots.go", "TradingConnections - 2", "TradingConnections - 1", "TestDecisionSlots")
@@ -1298,7 +1298,8 @@ def main():
         ('internal/app/policyboard', 'profile.go', 'fee.Sign() == 0', 'true', 'TestSignedBookPrice'),
         ('internal/domain/orders', 'policy.go', 'len(p.Tiers) > 4', 'len(p.Tiers) > 5', 'TestLadderConversion'),
         ('internal/domain/orders', 'policy.go', 'qty.Cmp(last) <= 0', 'qty.Cmp(last) < 0', 'TestLadderConversion'),
-        ('internal/domain/orders', 'policy.go', 'cash.Cmp(cap) <= 0', 'cash.Cmp(cap) >= 0', 'TestLadderConversion'),
+        ('internal/domain/orders', 'policy.go', 'raised.Cmp(allowed) <= 0', 'raised.Cmp(allowed) >= 0', 'TestLadderConversion'),
+        ('internal/domain/orders', 'policy.go', 'bpsUnit.Add(extra)', 'bpsUnit.Sub(extra)', 'TestLadderConversion'),
         ('internal/app/policyboard', 'profile.go', 'l.Quantity.Mul(factor)', 'l.Quantity.Mul(one)', 'TestSignedBookPrice'),
         ('internal/app/policyboard', 'profile.go', 'time.UnixMicro(r.UntilUS).UTC()', 'time.UnixMicro(r.UntilUS+1).UTC()', 'TestSignedBookPrice'),
         ('internal/domain/risk', 'decision.go', 'err == nil && !fallback', 'err == nil || fallback', 'TestExplicitRiskApproval'),
@@ -1859,6 +1860,28 @@ def main():
         ('internal/adapters/postgres', 'orders_quote.go', 'book.Origin == ""', 'false', 'TestQuoteSourceSwitch'),
         ('internal/domain/catalog', 'catalog.go', 'm.Origin == ""', 'false', 'TestNewAssetRequiresApproval'),
         ('internal/domain/catalog', 'catalog.go', 'm.Version <= 0', 'false', 'TestNewAssetRequiresApproval'),
+        ('internal/domain/risk', 'mark.go', 'if net.Sign() < 0 {', 'if net.Sign() > 0 {', 'TestMarkSides'),
+        ('internal/domain/risk', 'mark.go', 'm.Short.Cmp(m.Long) >= 0', 'true', 'TestMarkSides'),
+        ('internal/domain/risk', 'mark.go', 'm.Source != "" &&', '', 'TestMarkSides'),
+        ('internal/domain/risk', 'mark.go', 'm.Version > 0 &&', '', 'TestMarkSides'),
+        ('internal/domain/capacity', 'limits.go', 'now.UnixMicro() < v.UntilUS', 'now.UnixMicro() <= v.UntilUS', 'TestLimits'),
+        ('internal/domain/orders', 'routes.go', 'now.Before(c.Until) && !c.Halted', '!c.Halted', 'TestProjectedRisk'),
+        ('internal/domain/orders', 'routes.go', 'low, high = b.Peg.Bid, b.Peg.Ask', 'low, high = b.Peg.Ask, b.Peg.Bid', 'TestBookMarkDirections'),
+        ('internal/domain/orders', 'routes.go', 'bid.Round(amount.MaxScale, amount.Floor)', 'bid.Round(amount.MaxScale, amount.Ceiling)', 'TestBookMarkDirections'),
+        ('internal/domain/orders', 'routes.go', 'ask.Round(amount.MaxScale, amount.Ceiling)', 'ask.Round(amount.MaxScale, amount.Floor)', 'TestBookMarkDirections'),
+        ('internal/domain/orders', 'routes.go', 'case quote != "USD":', 'case false:', 'TestBookMarkDirections'),
+        ('internal/domain/orders', 'routes.go', 'if b.Peg.At.Before(m.At) {', 'if false {', 'TestBookMarkDirections'),
+        ('internal/adapters/postgres', 'orders_gate.go', '!g.withinSingle()', 'false && !g.withinSingle()', 'TestBoardSignedQuoteCut'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'price := g.stable.High', 'price := g.stable.Price', 'TestAnchorLadderPrice'),
+        ('internal/adapters/postgres', 'orders_gate.go', '.USDPerBase.Short', '.USDPerBase.Long', 'TestBoardSignedQuoteCut'),
+        ('internal/adapters/postgres', 'risk_control.go', 'm := mark.For(q)', 'm := mark.Long', 'TestEvaluateTransaction'),
+        ('internal/adapters/postgres', 'risk_control.go', '!mark.Valid()', 'false', 'TestEvaluateTransaction'),
+        ('internal/adapters/postgres', 'policy_books.go', 'm.Short.Cmp(prices[asset]) > 0', 'true', 'TestQuotePrices'),
+        ('internal/adapters/postgres', 'policy_books.go', 'time.UnixMicro(us).Before(b.Peg.Until)', 'time.UnixMicro(us-1).Before(b.Peg.Until)', 'TestQuotePrices'),
+        ('internal/bootstrap', 'persistent.go', 'end.Before(c.Until)', 'false', 'TestLiveControlWindow'),
+        ('internal/bootstrap', 'persistent.go', 'b.Peg.At.After(c.At)', 'false', 'TestLiveControlWindow'),
+        ('internal/bootstrap', 'persistent.go', 'x.Controls = priced(x.Controls, best)', '_ = priced(x.Controls, best)', 'TestPegObservation'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'hedgeInput(c.Config, current); !ok {', 'hedgeInput(c.Config, current); !ok && false {', 'TestTestnetFailClosed/late-range'),
     ]:
         detect(*case)
 

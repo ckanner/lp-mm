@@ -24,6 +24,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	walletpb "github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 )
 
@@ -41,7 +42,6 @@ func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*local
 		schedule := s.Schedules[s.Schedule]
 		schedule.TTL = 5 * time.Second
 		s.Schedules[s.Schedule] = schedule
-		x.approval.Marks[0].Ceiling = "200000"
 	}
 	x.approval.UntilUS = cfg.SeedTime.AddDate(10, 0, 0).UnixMicro()
 	x.approval.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")] = []string{"100000", "150000", "200000"}
@@ -251,12 +251,14 @@ func (r persistentService) leasedDesk(ctx context.Context) postgres.Desk {
 	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.marketInputs(ctx)), LeasedFeed: &source}
 }
 
-// Without a current USDT/USD range the depth stays visible and the settlement
-// asset has no observation, which refuses every new quote and every old one.
+// Without a current USDT/USD range the depth stays visible, the settlement
+// asset has no observation and the base has no price. Either one refuses every
+// new quote and every old one.
 func persistentMarket() string {
 	return `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us,
  coalesce(h.peg_bid::text,''),coalesce(h.peg_ask::text,''),coalesce(h.peg_at,0),coalesce(h.peg_until,0),
- coalesce(h.peg_version,0),coalesce(h.peg_sources,'')
+ coalesce(h.peg_version,0),coalesce(h.peg_sources,''),
+ h.origin,h.version,h.captured_us,h.bid,h.ask
  FROM (` + postgres.LeasedMarketHeads() + `) h JOIN hedge_inventory i ON i.venue=h.venue
  WHERE h.venue=$1 AND h.pair=$2 AND i.asset=$3
  AND i.entity_id=$4 AND i.venue_account='demo' AND i.ledger_key='inventory'
@@ -272,10 +274,13 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		var generation, observed, expires int64
 		var inventory, bid, ask string
 		var peg market.Peg
-		var pegAt, pegUntil int64
+		var pegAt, pegUntil, captured int64
+		best := market.Snapshot{Source: feed()}
+		var top [2]string
 		err := pgx.BeginTxFunc(ctx, r.db.ops, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 			return tx.QueryRow(ctx, persistentMarket(), feed().Venue, symbol, "USDT", entity).Scan(&generation, &inventory, &observed, &expires,
-				&bid, &ask, &pegAt, &pegUntil, &peg.Version, &peg.Sources)
+				&bid, &ask, &pegAt, &pegUntil, &peg.Version, &peg.Sources,
+				&best.Origin, &best.Version, &captured, &top[0], &top[1])
 		})
 		if err != nil {
 			return desk.Inputs{}
@@ -288,6 +293,9 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		peg.Bid, peg.Ask, peg.At, peg.Until = fixed(bid), fixed(ask), time.UnixMicro(pegAt).UTC(), time.UnixMicro(pegUntil).UTC()
 		m := x.Observations["USDT"]
 		delete(x.Observations, "USDT")
+		best.At, best.Peg = time.UnixMicro(captured).UTC(), peg
+		best.Bids, best.Asks = []market.Level{{Price: fixed(top[0])}}, []market.Level{{Price: fixed(top[1])}}
+		x.Controls = priced(x.Controls, best)
 		if peg.Valid() {
 			// Both the inventory and the range have to be current.
 			m.Inventory, m.At, m.Until = qty, time.UnixMicro(max(observed, pegAt)).UTC(), time.UnixMicro(min(expires, pegUntil)).UTC()
@@ -296,6 +304,24 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		}
 		return x
 	}
+}
+
+// priced replaces every configured price with the one just read. A mark lives
+// as long as the older of its book and its USDT/USD range. No mark, no control.
+func priced(all map[string]orders.Control, b market.Snapshot) map[string]orders.Control {
+	mark, ok := orders.BookMark(b)
+	if !ok {
+		return nil
+	}
+	c := all[b.Pair]
+	c.USDPerBase, c.USDPerQuote, c.At, c.Until = mark, b.Peg.Ask, b.At, b.Peg.Until
+	if b.Peg.At.After(c.At) {
+		c.At = b.Peg.At
+	}
+	if end := b.At.Add(market.BookTTL); b.Origin != market.SyntheticOrigin && end.Before(c.Until) {
+		c.Until = end
+	}
+	return map[string]orders.Control{b.Pair: c}
 }
 
 func (r persistentService) operate(ctx context.Context, req id.Request, rules id.Rules, ticket authn.Ticket, in ops.Request) (any, error) {

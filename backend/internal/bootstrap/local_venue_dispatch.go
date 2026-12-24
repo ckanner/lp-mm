@@ -10,7 +10,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simvenue"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -28,8 +27,8 @@ func (r *localSites) venueRequest() postgres.HedgeRequest {
 	rules := spot.Rules{Pair: symbol, Quantity: spot.Grid{Min: fixed("0.05"), Max: fixed("0.05"), Step: fixed("0.00000001")},
 		Price: spot.Grid{Min: fixed("70000"), Max: fixed("70000"), Step: fixed("0.01")}, MinNotional: fixed("3500")}
 	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: time.Minute}
-	return postgres.HedgeRequest{Intent: i, Marks: map[string]amount.Decimal{symbol: c.USDPerBase},
-		Risk:   risk.Input{Config: c.Config, Bid: fixed("69990"), Ask: fixed("70000"), USDPerBase: c.USDPerBase, USDPerQuote: c.USDPerQuote, VenueAvailable: true},
+	in, marks, _ := hedgeInput(c.Config, localBook(1, 1, c.At))
+	return postgres.HedgeRequest{Intent: i, Marks: marks, Risk: in,
 		Routes: []hedge.Route{{Route: route, Revision: 1, Session: r.inputs.Live[feed()], Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}}
 }
 

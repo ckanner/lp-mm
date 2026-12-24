@@ -165,7 +165,7 @@ func TestOrderPortfolioContention(t *testing.T) {
 				oldETH := second.intent(t, d, s, "eth-before-mark", second.increase, "0.01")
 				positionLimitFacts(t, d, 3, used)
 				c := s.Controls[btcRisk.Instrument]
-				c.USDPerBase = units(t, "110")
+				c.USDPerBase = flat(t, "110")
 				s.Controls[btcRisk.Instrument] = c
 				orderQuote(t, d, s, orders.Request{Pair: second.pair(), Side: second.increase, Quantity: oldETH.Quantity}, orders.ErrLimit)
 				var rejected orders.Receipt

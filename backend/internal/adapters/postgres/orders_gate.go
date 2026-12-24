@@ -56,14 +56,24 @@ type orderGate struct {
 	lockedBy        *Facts
 	controls        map[string]orders.Control
 	stable          catalog.Observation
-	marks           map[string]amount.Decimal
+	marks           map[string]risk.Mark
+	authority       *board.Runtime
 }
 
-// WithinSingle on a managed board and the legacy capacity check both
-// require a live counter-to-risk conversion. Preserve their distinct errors.
+// The deepest tier has to stay inside the single limit at the price of this
+// very moment. The caller has already refused a missing or expired price.
+func (g orderGate) withinSingle() bool {
+	price := g.stable.High
+	if g.Plan.Spot != "" {
+		price = g.controls[g.Plan.Spot].USDPerBase.Short
+	}
+	return g.authority == nil || g.authority.WithinSingle(g.Policy, g.Plan.Pair, price, g.Limits.Single, g.Limits.Currency, g.At)
+}
+
+// The managed guard and the capacity check both require a live
+// counter-to-risk conversion. Preserve their distinct errors.
 func (g orderGate) valuationError(err error) error {
-	v := g.Policy.Valuation
-	if g.At.UnixMicro() < v.FromUS || g.At.UnixMicro() >= v.UntilUS {
+	if !g.Policy.Valuation.Live(g.At) {
 		return quoteRefusal{err, quoteValuation}
 	}
 	return err
@@ -241,7 +251,7 @@ func missingRoute(symbol string, routes []liveRoute) error {
 }
 
 func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []liveRoute) error {
-	g.marks = map[string]amount.Decimal{}
+	g.marks = map[string]risk.Mark{}
 	for symbol, c := range g.controls {
 		if !c.At.IsZero() && !c.At.After(g.At) && g.At.Before(c.Until) {
 			g.marks[symbol] = c.USDPerBase
@@ -253,7 +263,7 @@ func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []live
 	for _, symbol := range symbols {
 		c := g.controls[symbol]
 		if !c.Valid(g.Controls[symbol].Position.Key, g.At) {
-			if g.marks[symbol].Sign() <= 0 || c.USDPerQuote.Sign() <= 0 {
+			if !g.marks[symbol].Valid() || c.USDPerQuote.Sign() <= 0 {
 				return quoteRefusal{orders.ErrUnavailable, quoteValuation}
 			}
 			return orders.ErrUnavailable
@@ -371,6 +381,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	}
 	if err = f.prepareControls(ctx, &g, routes); err != nil {
 		return orderGate{}, err
+	}
+	if !g.withinSingle() {
+		return orderGate{}, orders.ErrUnavailable
 	}
 	return g, nil
 }

@@ -52,7 +52,7 @@ func dualPairSetup(t *testing.T, d *database, btc, eth dualPair) (orders.Scope, 
 		m := market.Source{Venue: "alpha", Pair: leg.pair()}
 		publishOrderBook(t, d, m, s.Live[m], revision+1, leg.bid, [2]string{leg.ask, "1"})
 		control := s.Controls[btc.pair()]
-		control.USDPerBase, control.USDPerQuote = units(t, leg.ask), units(t, "0.9896")
+		control.USDPerBase, control.USDPerQuote = flat(t, leg.ask), units(t, "0.9896")
 		s.Controls[leg.pair()] = control
 		policy.Routes[0].Pair = leg.pair()
 		policy.Tiers = []orders.Tier{{Through: leg.quantity, ExtraBPS: "0"}}

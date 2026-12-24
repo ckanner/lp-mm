@@ -36,11 +36,12 @@ type Input struct {
 	Pending  Pending
 	Config   Config
 	At       time.Time
-	// Bid/Ask include fees and executable depth. USDPerBase is the approved
+	// Bid/Ask include fees and executable depth. USDPerBase is the observed
 	// notional mark, USDPerQuote converts floating P&L. OtherUSD excludes Key.
-	Bid, Ask, USDPerBase, USDPerQuote, OtherUSD amount.Decimal
-	Threshold, Quantity                         amount.Decimal // per-instruction guard from T11
-	VenueAvailable, Halted                      bool
+	USDPerBase                      Mark
+	Bid, Ask, USDPerQuote, OtherUSD amount.Decimal
+	Threshold, Quantity             amount.Decimal // per-instruction guard from T11
+	VenueAvailable, Halted          bool
 }
 type Decision struct {
 	Key
@@ -64,13 +65,16 @@ func (l Limit) valid(rate amount.Decimal) bool {
 	usd, _ := l.Band.Mul(rate)
 	return l.MaxQuantity.Cmp(l.Band) >= 0 && l.MaxUSD.Cmp(usd) >= 0
 }
-func (c Config) validate(rate amount.Decimal) (Config, bool, error) {
+
+// validate checks the limits against each side's own price. The zero mark
+// checks only what the limits say about themselves.
+func (c Config) validate(m Mark) (Config, bool, error) {
 	fallback := !c.BandsSet || c.Long.Band.Sign() < 0 || c.Short.Band.Sign() < 0 || !bounded(c.Long.Band, c.Short.Band)
 	if fallback {
 		c.Long.Band, c.Short.Band = amount.Decimal{}, amount.Decimal{}
 	}
-	if c.Revision <= 0 || rate.Sign() <= 0 || !bounded(rate, c.Minimum, c.MaxGrossUSD, c.MaxLossUSD, c.NormalTolerance, c.ForcedTolerance) ||
-		!c.Long.valid(rate) || !c.Short.valid(rate) || c.Minimum.Sign() <= 0 || c.MaxLossUSD.Sign() <= 0 || c.MaxGrossUSD.Sign() <= 0 ||
+	if c.Revision <= 0 || !bounded(c.Minimum, c.MaxGrossUSD, c.MaxLossUSD, c.NormalTolerance, c.ForcedTolerance) ||
+		!c.Long.valid(m.Long) || !c.Short.valid(m.Short) || c.Minimum.Sign() <= 0 || c.MaxLossUSD.Sign() <= 0 || c.MaxGrossUSD.Sign() <= 0 ||
 		c.MaxExcess <= 0 || c.MaxExcess%time.Microsecond != 0 || c.NormalTolerance.Sign() < 0 || c.NormalTolerance.Cmp(c.ForcedTolerance) >= 0 || c.ForcedTolerance.Cmp(one) >= 0 {
 		return Config{}, false, ErrPolicy
 	}
@@ -157,7 +161,7 @@ func (d *Decision) target(p Position, c Config, band amount.Decimal) {
 
 func (d *Decision) guard(in Input, l Limit) {
 	n := d.Net.Abs()
-	usd, _ := n.Mul(in.USDPerBase)
+	usd, _ := n.Mul(in.USDPerBase.For(d.Net))
 	remaining, _ := in.Config.MaxGrossUSD.Sub(usd)
 	if n.Cmp(l.MaxQuantity) >= 0 || usd.Cmp(l.MaxUSD) >= 0 || in.OtherUSD.Cmp(remaining) >= 0 {
 		d.blockIncrease()
@@ -253,7 +257,7 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 		}
 	}
 	c, fallback, err := in.Config.validate(in.USDPerBase)
-	if err != nil || c.Revision < p.ConfigRevision {
+	if err != nil || !in.USDPerBase.Valid() || c.Revision < p.ConfigRevision {
 		return Decision{}, ErrPolicy
 	}
 	d := Decision{Key: p.Key, Revision: p.Revision, ConfigRevision: c.Revision, At: in.At, Net: p.Net, Pending: in.Pending, Mode: Hold, StopLatched: p.Stopped, BandFallback: fallback, Alarm: fallback}
@@ -293,7 +297,8 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 
 // Approved rejects even the protective zero-band fallback when importing
 // operator settings. A fallback is never evidence of signed permissions.
-func (c Config) Approved(rate amount.Decimal) bool {
-	_, fallback, err := c.validate(rate)
+// A signature carries no price, so the USD limits meet one only in Decide.
+func (c Config) Approved() bool {
+	_, fallback, err := c.validate(Mark{})
 	return err == nil && !fallback
 }

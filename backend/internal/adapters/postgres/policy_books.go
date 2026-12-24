@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/checkup"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
@@ -30,14 +32,18 @@ func prepareQuoteBook(r *board.Runtime, s board.Source, b *market.Snapshot, us i
 	return r.Fence(s, b, us) && s.Charge(b)
 }
 
-func (c routeBook) inspect(us int64) (usable, invalid bool) {
+func (c routeBook) decode(us int64) (market.Snapshot, error) {
 	if c.Revision <= 0 || c.OpenedUS <= 0 || c.Route.Disabled {
-		return false, false
+		return market.Snapshot{}, market.ErrUnavailable
 	}
-	b, err := decodeMarketBook(market.Source{Venue: c.Route.Venue, Pair: c.Route.Pair}, db.ReadMarketBookRow{
+	return decodeMarketBook(market.Source{Venue: c.Route.Venue, Pair: c.Route.Pair}, db.ReadMarketBookRow{
 		Revision: c.Revision, Generation: c.Generation, SequenceNo: c.SequenceNo,
 		CapturedUs: c.CapturedUS, OpenedUs: c.OpenedUS, DbTime: us, Definition: c.Definition, Levels: c.Levels,
 	})
+}
+
+func (c routeBook) inspect(us int64) (usable, invalid bool) {
+	b, err := c.decode(us)
 	if err != nil {
 		return false, errors.Is(err, market.ErrInvalid)
 	}
@@ -60,6 +66,36 @@ func (c routeBook) hasDepth(b market.Snapshot, asset string, quote bool) bool {
 	free, _ := amount.Parse(c.Stock[asset], amount.MaxScale)
 	_, ok := orders.LimitBook(b, free, quote)
 	return ok
+}
+
+// quotePrices is the dollar price of one unit of each base at the cut, taken
+// from the asks of the retained live books and the USDT/USD range beside them.
+// The highest source wins. An asset without a current price is absent.
+func quotePrices(books []json.RawMessage, us int64) map[string]amount.Decimal {
+	prices := map[string]amount.Decimal{}
+	raise := func(asset string, m risk.Mark) {
+		if m.Short.Cmp(prices[asset]) > 0 {
+			prices[asset] = m.Short
+		}
+	}
+	for _, raw := range books {
+		var c routeBook
+		if json.Unmarshal(raw, &c) != nil {
+			continue
+		}
+		b, err := c.decode(us)
+		if err != nil {
+			continue
+		}
+		base, quote, _ := strings.Cut(b.Pair, "/")
+		if m, ok := orders.BookMark(b); ok && (quote != "USDT" || time.UnixMicro(us).Before(b.Peg.Until)) {
+			raise(base, m)
+			if quote == "USDT" {
+				raise(quote, risk.Mark{Short: b.Peg.Ask})
+			}
+		}
+	}
+	return prices
 }
 
 // A missing or malformed book can only take a route out of service. Return

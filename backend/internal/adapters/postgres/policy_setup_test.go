@@ -25,7 +25,7 @@ func setupFrame(t *testing.T) (boardFrame, ops.Operator, board.PairSetup) {
 	x := board.PairSetup{ID: "approved", Party: "client", Currency: "USD", Pair: "BTC/USD", BankID: "bank-1", BankKey: "private-key", Product: m.product, Policies: []board.SetupPolicy{{Subject: "client", Policy: m.policy}, {Subject: "dealer", Policy: m.policy}}}
 	b.Profile.Choices[ops.ResourceID(s.Entity, setupKind, x.Party, "", x.Pair)] = []string{x.ID}
 	b.Profile.Choices[ops.ResourceID(s.Entity, "FIAT_ENABLED", "", "", x.Currency)] = []string{"false"}
-	b.Profile.Marks = append(b.Profile.Marks, board.Mark{Pair: x.Pair, Ceiling: "150"})
+	b.Profile.Marks = append(b.Profile.Marks, board.Mark{Pair: x.Pair, BufferBPS: "500"})
 	b.Banks = []setupBank{{x.BankID, x.BankKey, x.Currency}}
 	b.Fiat = nil
 	b.Candidates = []setupCandidate{{Template: x, Accounts: true, Approved: true}}

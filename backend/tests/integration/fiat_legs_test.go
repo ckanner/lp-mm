@@ -22,7 +22,6 @@ import (
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -84,18 +83,17 @@ func (x *fiatSite) fiatInputs(t *testing.T, ccy string) (catalog.Key, catalog.Pr
 	p := x.storedTradingPolicy(t)
 	p.Valuation.From = ccy
 	p.Routes = []orders.Route{{Venue: x.spot.Routes[0].Venue, Account: x.spot.Routes[0].Account, Inventory: "test-stock", Pair: btcRisk.Instrument}}
-	ceiling := "80000"
 	if ccy != "USD" {
 		product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: x.closeAt.Add(-time.Hour).UnixMicro(), End: x.closeAt.UnixMicro()}}}
 		product.FX, p.Valuation.Rate = "EUR/USD", "1.12"
 		if ccy == "JPY" {
-			product.FX, product.AmountScale, p.Valuation.Rate, ceiling = "USD/JPY", 0, "0.006666666666666666", "12000000"
+			product.FX, product.AmountScale, p.Valuation.Rate = "USD/JPY", 0, "0.006666666666666666"
 		}
 		b := x.addBroker(t, product.FX, "fx-"+ccy)
 		x.brokers[ccy] = b
 		p.Routes = append(p.Routes, orders.Route{Venue: b.a.Venue, Pair: b.a.Pair, Account: b.a.Alias, Inventory: b.a.Position})
 	}
-	x.approval.Marks = append(x.approval.Marks, board.Mark{Pair: k.Pair, Ceiling: ceiling})
+	x.approval.Marks = append(x.approval.Marks, board.Mark{Pair: k.Pair, BufferBPS: "500"})
 	return k, product, p
 }
 
@@ -170,7 +168,7 @@ func (x *fiatSite) addBroker(t *testing.T, pair, name string) *brokerTrial {
 	b.x = broker.Statement{Account: a, Deposit: units(t, "50000"), Credit: units(t, "100000")}
 	b.observe("opening-"+name, true)
 	key := risk.Key{Entity: a.Entity, Instrument: pair}
-	b.r = broker.Request{Intent: hedge.Intent{Key: key, Trigger: "original-" + name}, Risk: riskCase(t, key, 0), Marks: map[string]amount.Decimal{btcRisk.Instrument: units(t, "70000")}, Revision: 1, Interval: time.Microsecond,
+	b.r = broker.Request{Intent: hedge.Intent{Key: key, Trigger: "original-" + name}, Risk: riskCase(t, key, 0), Marks: map[string]risk.Mark{btcRisk.Instrument: flat(t, "70000")}, Revision: 1, Interval: time.Microsecond,
 		MarginPerBase: units(t, "1"), Rules: spot.Rules{Pair: pair, Quantity: spot.Grid{Min: units(t, "0.01"), Step: units(t, "0.01"), Max: units(t, "50000")},
 			Price: spot.Grid{Min: units(t, "0.0001"), Step: units(t, "0.0001"), Max: units(t, "200")}, MinNotional: units(t, "0.01")}}
 	pol := feedPolicy()
@@ -186,10 +184,10 @@ func (x *fiatSite) addBroker(t *testing.T, pair, name string) *brokerTrial {
 	requireOK(t, err)
 	requireOK(t, b.db.RecordFX(ctx, fx.Event{Binding: bind, Generation: gen, Sequence: seq, Next: seq + 1, Kind: fx.Logon, SentAt: brokerNow()}))
 	c := x.scope.Controls[btcRisk.Instrument]
-	c.USDPerBase = units(t, "1.12")
+	c.USDPerBase = flat(t, "1.12")
 	bid, ask := "1.12", "1.121"
 	if base == "USD" {
-		c.USDPerBase, c.USDPerQuote = units(t, "1"), units(t, "0.006666666666666666")
+		c.USDPerBase, c.USDPerQuote = flat(t, "1"), units(t, "0.006666666666666666")
 		bid, ask = "149.99", "150"
 	}
 	fiatBook(t, b, seq+1, bid, ask)
@@ -204,7 +202,7 @@ func (x *fiatSite) addBroker(t *testing.T, pair, name string) *brokerTrial {
 	x.approval.Sources = append(x.approval.Sources, source)
 
 	l := x.approval.Limits[0]
-	l.Instrument, l.USDPerBase, l.LongLimit, l.ShortLimit, l.ShortWaitMS = pair, c.USDPerBase.String(), "50000", "50000", "60000"
+	l.Instrument, l.LongLimit, l.ShortLimit, l.ShortWaitMS = pair, "50000", "50000", "60000"
 	x.approval.Limits = append(x.approval.Limits, l)
 	requireOK(t, b.control.Sync(ctx, b.db))
 	return b

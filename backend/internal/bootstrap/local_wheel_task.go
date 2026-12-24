@@ -9,7 +9,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -137,8 +136,8 @@ func (s *wheelSweep) step(ctx context.Context, at time.Time) (bool, error) {
 
 func (w *localWheel) request(i hedge.Intent) postgres.HedgeRequest {
 	c := w.base.Controls[symbol]
-	return postgres.HedgeRequest{Intent: i, Marks: map[string]amount.Decimal{symbol: c.USDPerBase},
-		Risk:   risk.Input{Config: c.Config, Bid: w.book.Bids[0].Price, Ask: w.book.Asks[0].Price, USDPerBase: c.USDPerBase, USDPerQuote: c.USDPerQuote, VenueAvailable: true},
+	in, marks, _ := hedgeInput(c.Config, w.book)
+	return postgres.HedgeRequest{Intent: i, Marks: marks, Risk: in,
 		Routes: []hedge.Route{{Route: w.route, Revision: 1, Session: w.book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}}
 }
 

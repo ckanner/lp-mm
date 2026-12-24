@@ -56,7 +56,7 @@ func hkdQuote(t *testing.T, d *database, side string) (orders.Scope, orders.Poli
 		publishOrderBook(t, d, fx, gen, 1, "7.79", [2]string{"7.8", "200000"})
 	} else {
 		// Two cent-priced bids give a volume-weighted 70160.1602 for 0.10 BTC.
-		book := market.Snapshot{Origin: market.SyntheticOrigin, Source: spot, Session: s.Live[spot], Version: 2, At: orderClock(t, d),
+		book := market.Snapshot{Origin: market.SyntheticOrigin, Peg: evenPeg(t, orderClock(t, d)), Source: spot, Session: s.Live[spot], Version: 2, At: orderClock(t, d),
 			Bids: []market.Level{{Price: units(t, "70160.17"), Quantity: units(t, "0.002")}, {Price: units(t, "70160.16"), Quantity: units(t, "1")}},
 			Asks: []market.Level{{Price: units(t, "70170"), Quantity: units(t, "1")}}}
 		requireOK(t, postgres.New(d.a).PublishBook(ctx, book))
@@ -65,7 +65,7 @@ func hkdQuote(t *testing.T, d *database, side string) (orders.Scope, orders.Poli
 	p.Routes = append(p.Routes, orders.Route{Venue: fx.Venue, Pair: fx.Pair, Account: "broker", Inventory: "margin"})
 	p.Valuation.From, p.Valuation.Rate = "HKD", "0.128205128205128205"
 	c := s.Controls[spot.Pair]
-	c.USDPerBase, c.USDPerQuote = units(t, "1"), units(t, p.Valuation.Rate)
+	c.USDPerBase, c.USDPerQuote = flat(t, "1"), units(t, p.Valuation.Rate)
 	c.Config.Long.MaxQuantity, c.Config.Short.MaxQuantity = units(t, "200000"), units(t, "200000")
 	s.Controls[fx.Pair] = c
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100000"), Quote: units(t, "200000"), At: c.At, Until: c.Until}}

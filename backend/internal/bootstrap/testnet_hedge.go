@@ -15,7 +15,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
-	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -229,10 +228,15 @@ func (w testnetWorker) book(ctx context.Context) (market.Snapshot, error) {
 
 func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book market.Snapshot) error {
 	c := w.inputs.Controls[symbol]
+	in, marks, ok := hedgeInput(c.Config, book)
+	if !ok {
+		// The position stays open and due. A later round tries again as soon
+		// as the book carries a USDT/USD range.
+		return nil
+	}
 	route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
 	req := postgres.HedgeRequest{
-		Marks: map[string]amount.Decimal{symbol: book.Asks[0].Price},
-		Risk:  risk.Input{Config: c.Config, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: book.Asks[0].Price, USDPerQuote: c.USDPerQuote, VenueAvailable: true},
+		Marks: marks, Risk: in,
 		Routes: []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
 			FeeBasis: hedge.ReceiptFee, FeeRate: fixed(testnetFee), SendInterval: time.Second}},
 	}
@@ -268,9 +272,10 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		if err != nil {
 			return hedge.Permit{}, err
 		}
-		req.Risk.Bid, req.Risk.Ask = current.Bids[0].Price, current.Asks[0].Price
-		req.Risk.USDPerBase = req.Risk.Ask
-		req.Marks = map[string]amount.Decimal{symbol: req.Risk.Ask}
+		var ok bool
+		if req.Risk, req.Marks, ok = hedgeInput(c.Config, current); !ok {
+			return hedge.Permit{}, venue.ErrUnavailable
+		}
 		return w.db.AcquireHedge(ctx, req)
 	}
 	d := w.gate.Bind(w.authorize, claim, w.client, time.Now)

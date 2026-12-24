@@ -25,6 +25,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 const (
@@ -165,13 +166,17 @@ func (x *localScenario) prepare(commands []registry.Command) error {
 	return nil
 }
 
+// A quantity tier is valued this far above the observed ask before it meets the
+// single order limit. The signed approval carries it. 待甲方回签。
+const tierBuffer = "500"
+
 // The entire authority is ephemeral and deliberately has no remote venue or
 // reusable credential. BG05 validates the binding like any other import.
 func localApproval(at time.Time) board.Approval {
 	return board.Approval{Entity: issuer, Proof: "local-demo-only", Verifier: enrollment, FromUS: at.Add(-time.Minute).UnixMicro(), UntilUS: at.Add(time.Hour).UnixMicro(),
-		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: symbol, Ceiling: "80000"}},
+		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: symbol, BufferBPS: tierBuffer}},
 		Choices: map[string][]string{ops.ResourceID(issuer, "GLOBAL_BPS", "client", "client", symbol): {"10", "20"}},
-		Limits: []board.Limit{{Instrument: symbol, USDPerBase: "70000", LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
+		Limits: []board.Limit{{Instrument: symbol, LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
 			Minimum: "0.0001", MaxGrossUSD: "300000", MaxLossUSD: "1000", NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
 		Sources: []board.Source{{Venue: "alpha", Account: "demo", Inventory: "inventory", ExternalID: "alpha-demo", Instrument: symbol, SpecUS: at.UnixMicro(), Revision: 1,
 			Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000", Schedule: "normal",
@@ -181,13 +186,27 @@ func localApproval(at time.Time) board.Approval {
 
 func (x *localScenario) snapshot(session int64) desk.Inputs {
 	from, until := time.UnixMicro(x.approval.FromUS).UTC(), time.UnixMicro(x.approval.UntilUS).UTC()
-	limit := x.approval.Limits[0]
-	c, _, _ := limit.Control(issuer, 1)
+	c, _, _ := x.approval.Limits[0].Control(issuer, 1)
+	// Only the harness carries a book of its own. In every other build these
+	// prices are empty, which refuses a quote until a real book replaces them.
+	book := localBook(session, 1, from)
+	mark, _ := orders.BookMark(book)
 	return desk.Inputs{
 		Live:         map[market.Source]int64{feed(): session},
-		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: fixed(x.approval.AnchorRate), High: fixed(x.approval.AnchorRate), Origin: market.SyntheticOrigin, Version: 1}},
-		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: fixed(limit.USDPerBase), USDPerQuote: fixed(x.approval.AnchorRate), Config: c}},
+		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: book.Peg.Bid, High: book.Peg.Ask, Origin: book.Peg.Sources, Version: 1}},
+		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: mark, USDPerQuote: book.Peg.Ask, Config: c}},
 	}
+}
+
+// hedgeInput prices one hedge decision. The base, the loss and the portfolio
+// all use the same book. Without a USDT/USD range there is no decision.
+func hedgeInput(c risk.Config, book market.Snapshot) (risk.Input, map[string]risk.Mark, bool) {
+	mark, ok := orders.BookMark(book)
+	if !ok {
+		return risk.Input{}, nil, false
+	}
+	return risk.Input{Config: c, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: mark, USDPerQuote: book.Peg.Ask, VenueAvailable: true},
+		map[string]risk.Mark{symbol: mark}, true
 }
 
 func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) error {

@@ -41,9 +41,16 @@ func orderClock(t *testing.T, d *database) time.Time {
 	requireOK(t, d.b.QueryRow(t.Context(), "SELECT clock_timestamp()").Scan(&at))
 	return at.UTC()
 }
+
+// evenPeg is a test range at parity. It outlives the books that carry it.
+func evenPeg(t *testing.T, at time.Time) market.Peg {
+	t.Helper()
+	return market.Peg{Bid: units(t, "1"), Ask: units(t, "1"), At: at.UTC(), Until: at.UTC().Add(time.Hour), Version: 1, Sources: market.SyntheticOrigin}
+}
 func publishOrderBook(t *testing.T, d *database, key market.Source, gen, version int64, bid string, asks ...[2]string) {
 	t.Helper()
-	b := market.Snapshot{Origin: market.SyntheticOrigin, Source: key, Session: gen, Version: version, At: orderClock(t, d), Bids: []market.Level{{Price: units(t, bid), Quantity: units(t, "1000000")}}}
+	at := orderClock(t, d)
+	b := market.Snapshot{Origin: market.SyntheticOrigin, Peg: evenPeg(t, at), Source: key, Session: gen, Version: version, At: at, Bids: []market.Level{{Price: units(t, bid), Quantity: units(t, "1000000")}}}
 	for _, x := range asks {
 		b.Asks = append(b.Asks, market.Level{Price: units(t, x[0]), Quantity: units(t, x[1])})
 	}
@@ -96,7 +103,7 @@ func configureOrderClient(t *testing.T, d *database, settlement string) (orders.
 		Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
 	apply(ctx, d.a, instrumentWrite(instrument, p, 0, "operator")).check(t, nil, false)
 	limit := risk.Limit{MaxQuantity: units(t, "2"), MaxUSD: units(t, "200000")}
-	control := orders.Control{At: begin, Until: end, USDPerBase: units(t, "70000"), USDPerQuote: units(t, "1"),
+	control := orders.Control{At: begin, Until: end, USDPerBase: flat(t, "70000"), USDPerQuote: units(t, "1"),
 		Config: risk.Config{Revision: 1, BandsSet: true, Long: limit, Short: limit, Minimum: units(t, "0.0001"), MaxGrossUSD: units(t, "300000"),
 			MaxLossUSD: units(t, "1000"), NormalTolerance: units(t, "0.01"), ForcedTolerance: units(t, "0.02"), MaxExcess: 10 * time.Second}}
 	s := orders.Scope{Entity: "issuer", Institution: "client", Subject: "client", Actor: "user", Channel: orders.Customer, AuthorizationRevision: 1, CanQuote: true, CanTrade: true, CanRead: true, CanExport: true,
@@ -411,7 +418,7 @@ func TestOrderFXQuoteAndLegs(t *testing.T) {
 	s.Live[fx] = gen
 	publishOrderBook(t, d, fx, gen, 1, "1.12", [2]string{"1.121", "200000"})
 	c := s.Controls[src.Pair]
-	c.USDPerBase = units(t, "1.12")
+	c.USDPerBase = flat(t, "1.12")
 	c.Config.Long.MaxQuantity, c.Config.Short.MaxQuantity = units(t, "200000"), units(t, "200000")
 	s.Controls[fx.Pair] = c
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100000"), Quote: units(t, "100000"), At: c.At, Until: c.Until}}

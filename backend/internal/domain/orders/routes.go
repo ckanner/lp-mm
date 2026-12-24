@@ -28,7 +28,38 @@ func SettlementSupported(pair, stable string) bool {
 
 func (c Control) Valid(k risk.Key, now time.Time) bool {
 	return !c.At.IsZero() && !now.Before(c.At) && now.Before(c.Until) && !c.Halted && c.Config.Revision > 0 &&
-		c.Window.ValidFor(k) && c.USDPerBase.Sign() > 0 && c.USDPerQuote.Sign() > 0
+		c.Window.ValidFor(k) && c.USDPerBase.Valid() && c.USDPerQuote.Sign() > 0
+}
+
+var unit, _ = amount.Parse("1", 0)
+
+// BookMark values one unit of the base in US dollars from a book and the
+// USDT/USD range observed next to it. The bid is rounded down and the ask up.
+// Neither a missing range nor another quote currency is ever taken as one.
+func BookMark(b market.Snapshot) (risk.Mark, bool) {
+	base, quote, _ := strings.Cut(b.Pair, "/")
+	low, high := unit, unit
+	m := risk.Mark{Source: b.Origin, Version: b.Version, At: b.At}
+	switch {
+	case base == "USD":
+		return risk.Mark{Long: unit, Short: unit, Source: m.Source, Version: m.Version, At: m.At}, true
+	case quote == "USDT" && b.Peg.Valid():
+		low, high = b.Peg.Bid, b.Peg.Ask
+		m.Source += "+" + b.Peg.Sources
+		if b.Peg.At.Before(m.At) {
+			m.At = b.Peg.At
+		}
+	case quote != "USD":
+		return risk.Mark{}, false
+	}
+	if len(b.Bids) == 0 || len(b.Asks) == 0 {
+		return risk.Mark{}, false
+	}
+	bid, _ := b.Bids[0].Price.Mul(low)
+	ask, _ := b.Asks[0].Price.Mul(high)
+	m.Long, _ = bid.Round(amount.MaxScale, amount.Floor)
+	m.Short, _ = ask.Round(amount.MaxScale, amount.Ceiling)
+	return m, m.Valid()
 }
 
 // SpendsQuote identifies the desk's execution side. For EUR/USD a customer
@@ -142,8 +173,8 @@ func (g Gate) Check(a legs.Allocation) error {
 		if next.Sign() < 0 {
 			limit = in.Config.Short
 		}
-		before, _ := d.Net.Abs().Mul(in.USDPerBase)
-		after, _ := next.Abs().Mul(in.USDPerBase)
+		before, _ := d.Net.Abs().Mul(in.USDPerBase.For(d.Net))
+		after, _ := next.Abs().Mul(in.USDPerBase.For(next))
 		if (next.Cmp(d.Net) > 0 && next.Sign() > 0 || next.Cmp(d.Net) < 0 && next.Sign() < 0) &&
 			(next.Abs().Cmp(limit.MaxQuantity) > 0 || after.Cmp(limit.MaxUSD) > 0) {
 			return ErrLimit

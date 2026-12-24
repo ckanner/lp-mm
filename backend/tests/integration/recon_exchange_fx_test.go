@@ -46,7 +46,7 @@ func exchangeFXOrders(t *testing.T, d *database, offset bool) {
 	requireOK(t, err)
 	s.Live = map[market.Source]int64{fx: gen}
 	control := s.Controls[btcRisk.Instrument]
-	control.USDPerBase, control.USDPerQuote = units(t, "1"), units(t, "0.00667")
+	control.USDPerBase, control.USDPerQuote = flat(t, "1"), units(t, "0.00667")
 	control.Config.Long.MaxQuantity, control.Config.Short.MaxQuantity = units(t, "100"), units(t, "100")
 	s.Controls = map[string]orders.Control{fx.Pair: control}
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100"), Quote: units(t, "15000"), At: control.At, Until: control.Until}}

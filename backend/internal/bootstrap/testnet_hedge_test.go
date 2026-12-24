@@ -106,6 +106,9 @@ func (d *trialStore) LoadBook(_ context.Context, k market.Source, id int64) (mar
 	if d.fail == "origin" || d.fail == "late-origin" && d.snapshot.Intent.Valid() {
 		b.Origin = "binance"
 	}
+	if d.fail == "no-range" || d.fail == "late-range" && d.snapshot.Intent.Valid() {
+		b.Peg = market.Peg{}
+	}
 	return b, d.stage("book", false)
 }
 func (d *trialStore) ReserveHedge(_ context.Context, r postgres.HedgeRequest) (postgres.HedgeResult, error) {
@@ -254,7 +257,7 @@ func TestTestnetReadOnly(t *testing.T) {
 
 func TestTestnetFailClosed(t *testing.T) {
 	ctx := t.Context()
-	for _, fail := range []string{"lease", "pending", "unsent", "cut", "latecut", "snapshot", "wallet", "ledger", "mismatch", "due", "wrong-pair", "origin", "book", "lock", "control", "reserve", "commit", "validate", "late-origin", "claim-commit", "lost", "stop", "denied", "replay", "stale", "excess"} {
+	for _, fail := range []string{"lease", "pending", "unsent", "cut", "latecut", "snapshot", "wallet", "ledger", "mismatch", "due", "wrong-pair", "origin", "book", "lock", "control", "reserve", "commit", "validate", "late-origin", "claim-commit", "lost", "stop", "denied", "replay", "stale", "excess", "no-range", "late-range"} {
 		t.Run(fail, func(t *testing.T) {
 			w, d, v := trialTest(t)
 			d.fail, v.failure = fail, fail
@@ -269,7 +272,7 @@ func TestTestnetFailClosed(t *testing.T) {
 			case "stop":
 				d.control.Halted = true
 				silent = true
-			case "lost":
+			case "lost", "no-range", "late-range":
 				silent = true
 			case "denied":
 				d.result.ID = 0
@@ -284,7 +287,7 @@ func TestTestnetFailClosed(t *testing.T) {
 				d.queue = []hedge.Unsent{{}, {}}
 			}
 			err := w.step(ctx, time.Now(), false)
-			if (err == nil) != silent || len(v.sent) > 0 || fail == "stale" && len(d.queue) > 0 || fail == "lost" && !d.open {
+			if (err == nil) != silent || len(v.sent) > 0 || fail == "stale" && len(d.queue) > 0 || fail == "lost" && !d.open || fail == "no-range" && d.snapshot.Intent.Valid() {
 				t.Fatal("unexpected write or status", err, d.history)
 			}
 		})

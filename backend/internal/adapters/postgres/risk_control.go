@@ -14,7 +14,7 @@ import (
 
 type portfolioMark struct{ Quantity, USDPerBase string }
 
-func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]amount.Decimal) (amount.Decimal, map[string]portfolioMark, error) {
+func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]risk.Mark) (amount.Decimal, map[string]portfolioMark, error) {
 	var gross amount.Decimal
 	rows, err := f.q.OtherRiskPositions(ctx, db.OtherRiskPositionsParams{EntityID: k.Entity, Instrument: k.Instrument})
 	if err != nil {
@@ -22,11 +22,12 @@ func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]amou
 	}
 	used := make(map[string]portfolioMark, len(rows))
 	for _, r := range rows {
-		q, e1 := amount.ParseSigned(r.Quantity, amount.MaxScale)
-		m, e2 := amount.ParsePositive(marks[r.Instrument].String(), amount.MaxScale)
-		if e1 != nil || e2 != nil {
+		q, err := amount.ParseSigned(r.Quantity, amount.MaxScale)
+		mark := marks[r.Instrument]
+		if err != nil || !mark.Valid() {
 			return amount.Decimal{}, nil, risk.ErrInvalid
 		}
+		m := mark.For(q)
 		v, _ := q.Abs().Mul(m)
 		// Each operand is at most 38 digits, the number of positions is
 		// bounded by addressable memory. Preserve all 36 fractional places.
@@ -37,13 +38,15 @@ func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]amou
 }
 
 func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision) []byte {
-	c := in.Config
+	c, m := in.Config, in.USDPerBase
 	detail, _ := json.Marshal(map[string]any{
 		"long_band": c.Long.Band.String(), "long_max": c.Long.MaxQuantity.String(), "long_usd": c.Long.MaxUSD.String(),
 		"short_band": c.Short.Band.String(), "short_max": c.Short.MaxQuantity.String(), "short_usd": c.Short.MaxUSD.String(),
 		"bands_set": c.BandsSet, "minimum": c.Minimum.String(), "max_gross": c.MaxGrossUSD.String(), "max_loss": c.MaxLossUSD.String(),
 		"tolerance": c.NormalTolerance.String(), "forced_tolerance": c.ForcedTolerance.String(), "max_excess_us": c.MaxExcess.Microseconds(),
-		"bid": in.Bid.String(), "ask": in.Ask.String(), "base_usd": in.USDPerBase.String(), "quote_usd": in.USDPerQuote.String(), "portfolio": used, "other_usd": in.OtherUSD.String(),
+		"bid": in.Bid.String(), "ask": in.Ask.String(), "base_usd": m.For(d.Net).String(),
+		"mark":      map[string]any{"long": m.Long.String(), "short": m.Short.String(), "source": m.Source, "version": m.Version, "at_us": m.At.UnixMicro()},
+		"quote_usd": in.USDPerQuote.String(), "portfolio": used, "other_usd": in.OtherUSD.String(),
 		"threshold": in.Threshold.String(), "quantity": in.Quantity.String(), "available": in.VenueAvailable, "halted": in.Halted,
 		"prior_control": in.Position.ControlID, "net": d.Net.String(), "pending_buy": d.Pending.Buy.String(), "pending_sell": d.Pending.Sell.String(),
 		"target": d.Target.String(), "sendable": d.Sendable.String(), "limit": d.LimitPrice.String(), "mode": d.Mode,
@@ -56,11 +59,11 @@ func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision)
 // EvaluateRisk recomputes the other instruments' gross notional under the
 // entity lock. Pending must be read after LockPosition in this transaction.
 // Application code supplies trusted quotes, policy, clock and halt status.
-func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[string]amount.Decimal) (risk.Decision, error) {
+func (f *Facts) EvaluateRisk(ctx context.Context, in risk.Input, marks map[string]risk.Mark) (risk.Decision, error) {
 	return f.evaluateRisk(ctx, in, marks, nil)
 }
 
-func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[string]amount.Decimal, executable func(risk.Decision) bool) (risk.Decision, error) {
+func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[string]risk.Mark, executable func(risk.Decision) bool) (risk.Decision, error) {
 	p, err := f.lockPosition(ctx, in.Position.Key, true)
 	if err != nil {
 		return risk.Decision{}, err
@@ -69,7 +72,7 @@ func (f *Facts) evaluateRisk(ctx context.Context, in risk.Input, marks map[strin
 }
 
 // p must be the just-read database position, never a request projection.
-func (f *Facts) evaluateLocked(ctx context.Context, in risk.Input, p risk.Position, marks map[string]amount.Decimal, executable func(risk.Decision) bool) (risk.Decision, error) {
+func (f *Facts) evaluateLocked(ctx context.Context, in risk.Input, p risk.Position, marks map[string]risk.Mark, executable func(risk.Decision) bool) (risk.Decision, error) {
 	var d risk.Decision
 	result, err := f.record(func() (Result, error) {
 		if f.profile != "" {

@@ -8,11 +8,15 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
+// flat is a market without a spread.
+func flat(v string) risk.Mark {
+	return risk.Mark{Long: n(v), Short: n(v), Source: "kraken", Version: 1, At: at}
+}
 func fixture(p risk.Position) risk.Input {
 	return risk.Input{Position: p, At: at, Config: risk.Config{Revision: 3, BandsSet: true,
 		Long: risk.Limit{Band: n("0.1"), MaxQuantity: n("2"), MaxUSD: n("100")}, Short: risk.Limit{Band: n("0.07"), MaxQuantity: n("2"), MaxUSD: n("120")},
 		Minimum: n("0.01"), MaxGrossUSD: n("500"), MaxLossUSD: n("12"), NormalTolerance: n("0.01"), ForcedTolerance: n("0.03"), MaxExcess: 10 * time.Second},
-		Bid: n("99"), Ask: n("101"), USDPerBase: n("100"), USDPerQuote: n("1"), VenueAvailable: true}
+		Bid: n("99"), Ask: n("101"), USDPerBase: flat("100"), USDPerQuote: n("1"), VenueAvailable: true}
 }
 func check(t *testing.T, in risk.Input, mode risk.Mode, target, send, reason string) risk.Decision {
 	t.Helper()

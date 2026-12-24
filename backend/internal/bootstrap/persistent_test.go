@@ -185,7 +185,8 @@ func (d *persistentDB) Scan(dest ...any) error {
 		*dest[3].(*int64) = 2000
 		*dest[4].(*string), *dest[5].(*string) = d.peg[0], d.peg[1]
 		*dest[6].(*int64), *dest[7].(*int64), *dest[8].(*int64) = d.pegAt, d.pegUntil, 6
-		*dest[9].(*string) = "kraken"
+		*dest[9].(*string), *dest[10].(*string), *dest[11].(*int64), *dest[12].(*int64) = "kraken", "kraken", 4, 950
+		*dest[13].(*string), *dest[14].(*string) = "10", "20"
 	case strings.Contains(d.last, "FROM lpmm_runtime_signals"):
 		*dest[0].(*time.Time) = time.Now().UTC()
 		*dest[1].(*string) = "ONLINE"

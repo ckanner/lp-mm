@@ -35,7 +35,7 @@ func anchorOrder(t *testing.T, d *database) orders.Receipt {
 	requireOK(t, err)
 	s.Live = map[market.Source]int64{fx: gen}
 	control := s.Controls[spot.Pair]
-	control.USDPerBase = units(t, "1.12")
+	control.USDPerBase = flat(t, "1.12")
 	control.Config.Long.MaxQuantity, control.Config.Short.MaxQuantity = units(t, "100"), units(t, "100")
 	s.Controls = map[string]orders.Control{fx.Pair: control}
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100"), Quote: units(t, "100"), At: control.At, Until: control.Until}}

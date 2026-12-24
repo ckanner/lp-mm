@@ -114,7 +114,7 @@ func (f *Facts) pendingHedges(ctx context.Context, k risk.Key, excluding int64) 
 type HedgeRequest struct {
 	Intent hedge.Intent
 	Risk   risk.Input
-	Marks  map[string]amount.Decimal
+	Marks  map[string]risk.Mark
 	Routes []hedge.Route
 }
 type HedgeResult struct {

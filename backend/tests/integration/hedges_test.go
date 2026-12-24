@@ -11,7 +11,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/jackc/pgx/v5"
@@ -95,7 +94,7 @@ func hedgeContract(t *testing.T, k risk.Key, gen int64) postgres.HedgeRequest {
 	rules := spot.Rules{Pair: k.Instrument, Price: spot.Grid{Min: units(t, "0.01"), Max: units(t, "200"), Step: units(t, "0.01")},
 		Quantity: spot.Grid{Min: units(t, "0.01"), Max: units(t, "1"), Step: units(t, "0.01")}, MinNotional: units(t, "0.1")}
 	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: time.Now().Add(-time.Hour), Ends: time.Now().Add(time.Hour), MaxAge: time.Minute}
-	return postgres.HedgeRequest{Intent: hedge.Intent{Key: k, Trigger: "initial"}, Risk: riskCase(t, k, 0), Marks: map[string]amount.Decimal{"ETH/USDT": units(t, "100"), "BTC/USDT": units(t, "100")},
+	return postgres.HedgeRequest{Intent: hedge.Intent{Key: k, Trigger: "initial"}, Risk: riskCase(t, k, 0), Marks: map[string]risk.Mark{"ETH/USDT": flat(t, "100"), "BTC/USDT": flat(t, "100")},
 		Routes: []hedge.Route{{Route: route, Revision: 7, Session: gen, Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, FeeRate: units(t, "0.001"), SendInterval: time.Millisecond}}}
 }
 

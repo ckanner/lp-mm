@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -33,6 +34,23 @@ func TestBoardSignedQuoteCut(t *testing.T) {
 	if q.ExpiresAt.UnixMicro() != b.Profile.UntilUS || q.Levels[0].Price != "100.21" {
 		t.Fatal(q)
 	}
+	// The deepest tier is one unit, the single limit 105 and the buffer 5%.
+	control := m.scope.Controls[m.source.Pair]
+	narrow := func() []sqlStep {
+		steps := enabled()
+		for _, x := range steps {
+			if x.name == "LockBudget" && x.values[0] == int64(3) {
+				x.values[1] = asJSON(capacity.Global{Currency: "USD", Zone: "UTC", Single: "105", Day: "1000"})
+			}
+		}
+		return steps
+	}
+	orderRun(t, append(narrow(), rowOf("CreateQuote", "Q"), countOf("OrderAudit", 1)), quote, nil)
+	control.USDPerBase.Short = decimalValue(t, "100.01")
+	m.scope.Controls[m.source.Pair] = control
+	orderRun(t, narrow(), quote, orders.ErrUnavailable)
+	control.USDPerBase = flat(t, "100")
+	m.scope.Controls[m.source.Pair] = control
 	b.Profile.Sources[0].Enabled = "false"
 	orderRun(t, append(untilStep(enabled(), "HedgeFreeStock"), rowOf("OtherRiskPositions")), quote, orders.ErrUnavailable)
 	b.Profile.Sources[0].Enabled = "true"

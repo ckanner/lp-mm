@@ -62,7 +62,7 @@ func stableDollar(t *testing.T, asset string) (*boardBench, orders.Scope, catalo
 	p.Valuation.From = "USD"
 	p.Routes = []orders.Route{}
 	apply(ctx, d.a, tradingRule(s, key.Pair, p, 0)).check(t, nil, false)
-	b.approval.Marks = append(b.approval.Marks, board.Mark{Pair: key.Pair, Ceiling: "2"})
+	b.approval.Marks = append(b.approval.Marks, board.Mark{Pair: key.Pair, BufferBPS: "500"})
 	requireOK(t, b.importPolicy(t, b.approval))
 	// Do not supply a market book, a venue route or an instrument control
 	// for a product whose only price input is the approved anchor.

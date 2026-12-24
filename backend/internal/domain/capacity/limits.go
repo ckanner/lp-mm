@@ -15,12 +15,17 @@ type Valuation struct {
 	Revision, FromUS, UntilUS int64
 }
 
+// Live reports whether the rate may be used at this moment.
+func (v Valuation) Live(now time.Time) bool {
+	return v.FromUS > 0 && !now.IsZero() && now.UnixMicro() >= v.FromUS && now.UnixMicro() < v.UntilUS
+}
+
 func (v Valuation) Convert(value amount.Decimal, now time.Time) (amount.Decimal, error) {
 	rate, e1 := parse(v.Rate)
 	scale, e2 := amount.FiatScale(v.Into)
 	_, e3 := parse(value.String())
 	if errors.Join(e1, e2, e3) != nil || !asset.MatchString(v.From) || (v.From == v.Into && rate != one) ||
-		v.Revision < 1 || v.FromUS <= 0 || now.IsZero() || now.UnixMicro() < v.FromUS || now.UnixMicro() >= v.UntilUS {
+		v.Revision < 1 || !v.Live(now) {
 		return amount.Decimal{}, ErrPolicy
 	}
 	cash, _ := value.Mul(rate)

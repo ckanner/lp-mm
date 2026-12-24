@@ -22,9 +22,10 @@ func (f *Facts) guardQuote(g *orderGate, routes []liveRoute) bool {
 	}
 	var r board.Runtime
 	if len(g.Controls) > 0 && f.profile != g.profile || json.Unmarshal([]byte(g.profile), &r) != nil || !r.Active(g.Plan.Entity, g.At.UnixMicro()) ||
-		!r.WithinSingle(g.Policy, g.Plan.Pair, g.Limits.Single, g.Limits.Currency, g.At) {
+		!g.Policy.Valuation.Live(g.At) {
 		return false
 	}
+	g.authority = &r
 	s := g.product.Product.Settlement
 	_, currency, _ := strings.Cut(g.Plan.Pair, "/")
 	if s.PermitAnchor && (!slices.Contains(r.BankCurrencies, currency) || s.Rate != r.AnchorRate || s.Lower != r.DepegLower || s.Upper != r.DepegUpper) {

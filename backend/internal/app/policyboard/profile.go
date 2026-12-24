@@ -34,16 +34,23 @@ type Source struct {
 	Schedules                                                     map[string]market.Policy
 }
 type Limit struct {
-	Instrument, USDPerBase                                             string
+	Instrument                                                         string
 	LongBand, ShortBand, LongLimit, ShortLimit, LongUSD, ShortUSD      string
 	Minimum, MaxGrossUSD, MaxLossUSD, NormalTolerance, ForcedTolerance string
 	MaxExcessMS, LongWaitMS, ShortWaitMS                               string
 }
 
-// A conservative price upper bound in quote units, needed for checking a
-// quantity tier against a monetary limit. Never use the configured USD anchor
-// as a proxy for the price of one BTC.
-type Mark struct{ Pair, Ceiling string }
+// Mark signs how far above the observed price a quantity tier is valued when it
+// is checked against a monetary limit. The price itself is never signed and
+// never stored here. It comes from the live book each time.
+type Mark struct{ Pair, BufferBPS string }
+
+var fullBPS, _ = amount.Parse("10000", 0)
+
+func (m Mark) valid() bool {
+	d, ok := parse(m.BufferBPS)
+	return ok && d.Cmp(fullBPS) < 0 && (market.Source{Venue: "mark", Pair: m.Pair}).Valid()
+}
 
 type Stamp struct {
 	Actor string
@@ -82,14 +89,13 @@ func (l Limit) Control(entity string, revision int64) (risk.Config, risk.Window,
 	k := risk.Key{Entity: entity, Instrument: l.Instrument}
 	c := risk.Config{Revision: revision, BandsSet: true, MaxExcess: Duration(l.MaxExcessMS)}
 	w := risk.Window{Key: k, Revision: revision, LongWait: Duration(l.LongWaitMS), ShortWait: Duration(l.ShortWaitMS)}
-	var rate amount.Decimal
 	for _, f := range []struct {
 		text string
 		dest *amount.Decimal
 	}{
 		{l.LongBand, &c.Long.Band}, {l.ShortBand, &c.Short.Band}, {l.LongLimit, &c.Long.MaxQuantity}, {l.ShortLimit, &c.Short.MaxQuantity},
 		{l.LongUSD, &c.Long.MaxUSD}, {l.ShortUSD, &c.Short.MaxUSD}, {l.Minimum, &c.Minimum}, {l.MaxGrossUSD, &c.MaxGrossUSD}, {l.MaxLossUSD, &c.MaxLossUSD},
-		{l.NormalTolerance, &c.NormalTolerance}, {l.ForcedTolerance, &c.ForcedTolerance}, {l.USDPerBase, &rate},
+		{l.NormalTolerance, &c.NormalTolerance}, {l.ForcedTolerance, &c.ForcedTolerance},
 	} {
 		d, ok := parse(f.text)
 		if !ok {
@@ -97,7 +103,7 @@ func (l Limit) Control(entity string, revision int64) (risk.Config, risk.Window,
 		}
 		*f.dest = d
 	}
-	return c, w, k.Valid() && w.ValidFor(k) && c.Approved(rate)
+	return c, w, k.Valid() && w.ValidFor(k) && c.Approved()
 }
 func (r Runtime) Control(pair string) (risk.Config, risk.Window, bool) {
 	for _, l := range r.Limits {
@@ -164,7 +170,7 @@ func (r Runtime) Valid(at int64) bool {
 	}
 	for _, m := range r.Marks {
 		k := "mark:" + m.Pair
-		if keys[k] || !(market.Source{Venue: "mark", Pair: m.Pair}).Valid() || !positive(m.Ceiling) {
+		if keys[k] || !m.valid() {
 			return false
 		}
 		keys[k] = true
@@ -183,11 +189,11 @@ func (r Runtime) Valid(at int64) bool {
 }
 
 // WithinSingle tests every proposed ladder, even if a blocked venue would
-// currently make the largest tier unreachable. Conversion rounds up.
-func (r Runtime) WithinSingle(p orders.Policy, pair, single, currency string, at time.Time) bool {
+// currently make the largest tier unreachable. The price is the observed one.
+func (r Runtime) WithinSingle(p orders.Policy, pair string, price amount.Decimal, single, currency string, at time.Time) bool {
 	for _, m := range r.Marks {
 		if m.Pair == pair {
-			return p.WithinSingle(pair, m.Ceiling, single, currency, at)
+			return p.WithinSingle(pair, price, m.BufferBPS, single, currency, at)
 		}
 	}
 	return false
@@ -196,9 +202,9 @@ func (r Runtime) WithinSingle(p orders.Policy, pair, single, currency string, at
 // Snapshot is the public, non-authorizing projection for the checkup view.
 // Availability is replaced with the primary market head at read time.
 func (r Runtime) Snapshot() checkup.Profile {
-	p := checkup.Profile{Ceilings: map[string]string{}, AnchorRate: r.AnchorRate, DepegLower: r.DepegLower, DepegUpper: r.DepegUpper}
+	p := checkup.Profile{Buffers: map[string]string{}, AnchorRate: r.AnchorRate, DepegLower: r.DepegLower, DepegUpper: r.DepegUpper}
 	for _, m := range r.Marks {
-		p.Ceilings[m.Pair] = m.Ceiling
+		p.Buffers[m.Pair] = m.BufferBPS
 	}
 	used := map[string]bool{}
 	for _, s := range r.Sources {

@@ -45,9 +45,8 @@ func twoBookChoice(t *testing.T, reverse, swap bool) (*boardBench, market.Source
 	p.CustomerBPS = map[string]string{a.Venue: "20", b.Venue: "5"}
 	d.approval.Sources[0].FeeBasis, d.approval.Sources[0].FeeRate = "QUOTE", "0"
 	d.approval.Expected, d.approval.Proof = 1, "two-books"
-	d.approval.Limits[0].USDPerBase = "100"
 	control := d.scope.Controls[pair]
-	control.USDPerBase = units(t, "100")
+	control.USDPerBase = flat(t, "100")
 	d.scope.Controls[pair] = control
 	if reverse {
 		slices.Reverse(p.Routes)

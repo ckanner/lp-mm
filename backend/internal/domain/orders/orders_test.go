@@ -24,6 +24,10 @@ func n(s string) amount.Decimal {
 	return x
 }
 
+func flat(v string) risk.Mark {
+	return risk.Mark{Long: n(v), Short: n(v), Source: "kraken", Version: 1, At: now}
+}
+
 func example(t *testing.T) (Gate, pricing.Rules) {
 	t.Helper()
 	k := catalog.Key{Entity: "desk", Institution: "org", Pair: "BTC/USDT"}
@@ -40,7 +44,7 @@ func example(t *testing.T) (Gate, pricing.Rules) {
 	limit := risk.Limit{MaxQuantity: n("3"), MaxUSD: n("300")}
 	cfg := risk.Config{Revision: 1, Long: limit, Short: limit, BandsSet: true, Minimum: n("0.01"), MaxGrossUSD: n("400"), MaxLossUSD: n("10"),
 		NormalTolerance: n("0.01"), ForcedTolerance: n("0.03"), MaxExcess: time.Minute}
-	in := risk.Input{Config: cfg, Position: risk.Position{Key: risk.Key{Entity: k.Entity, Instrument: k.Pair}}, At: now, Bid: n("99"), Ask: n("100"), USDPerBase: n("100"), USDPerQuote: n("1"), VenueAvailable: true}
+	in := risk.Input{Config: cfg, Position: risk.Position{Key: risk.Key{Entity: k.Entity, Instrument: k.Pair}}, At: now, Bid: n("99"), Ask: n("100"), USDPerBase: flat("100"), USDPerQuote: n("1"), VenueAvailable: true}
 	b := market.Snapshot{Source: market.Source{Venue: "A", Pair: k.Pair}, Session: 2, Version: 3, PolicyRevision: 4, At: now.Add(-time.Second), ValidUntil: now.Add(time.Second),
 		Bids: []market.Level{{Price: n("99"), Quantity: n("3")}}, Asks: []market.Level{{Price: n("100"), Quantity: n("1")}, {Price: n("101"), Quantity: n("2")}}}
 	return Gate{Plan: catalog.Plan{Key: k, Revision: 1, Spot: k.Pair, QuantityScale: 2, PriceScale: 2, AmountScale: 2}, Policy: p, Limits: limits, Capacity: state, At: now,
@@ -270,9 +274,14 @@ func TestTradingSpreadBound(t *testing.T) {
 func TestLadderConversion(t *testing.T) {
 	g, _ := example(t)
 	p := g.Policy
-	ok := func() bool { return p.WithinSingle("BTC/USDT", "100", "200", "USD", g.At) }
-	if !ok() || p.WithinSingle("BTC/USDT", "0", "200", "USD", g.At) || p.WithinSingle("BTC/USDT", "100", "199.99", "USD", g.At) {
-		t.Fatal("invalid conversion")
+	ok := func() bool { return p.WithinSingle("BTC/USDT", n("100"), "500", "210", "USD", g.At) }
+	p.Valuation.Into = "HKD"
+	hkd := p.WithinSingle("BTC/USDT", n("100"), "500", "210", "HKD", g.At)
+	p.Valuation.Into = "USD"
+	if !ok() || hkd || p.WithinSingle("BTC/USDT", n("0"), "500", "210", "USD", g.At) || p.WithinSingle("BTC/USDT", n("100"), "500", "209.99", "USD", g.At) ||
+		p.WithinSingle("BTC/USDT", n("100"), "501", "210", "USD", g.At) || p.WithinSingle("BTC/USDT", n("100"), "", "210", "USD", g.At) || p.WithinSingle("BTC/USD", n("100"), "500", "210", "USD", g.At) ||
+		p.WithinSingle("BTC/USDT", n("100"), "500", "0", "USD", g.At) {
+		t.Fatal("invalid price, buffer or limit")
 	}
 	p.Valuation.UntilUS = g.At.UnixMicro()
 	if ok() {

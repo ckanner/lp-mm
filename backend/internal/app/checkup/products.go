@@ -96,12 +96,14 @@ func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
 	if policy.MissingAccounts {
 		c.add("NO_ROUTE", "请核对币对两侧的客户结算户、待分配户和本法人交易户，确认账户归属、用途和启用状态", loc)
 	}
-	if ceilings := c.in.Profile.Ceilings; ceilings != nil {
+	// Nothing can price an unsupported asset. That product already has a finding.
+	if buffers := c.in.Profile.Buffers; buffers != nil && orders.SettlementSupported(p.Pair, p.Settlement) {
 		rule := orders.Policy{Tiers: policy.Tiers, Valuation: policy.Valuation}
-		if !rule.WithinSingle(p.Pair, ceilings[p.Pair], c.in.Single, c.in.Currency, c.in.AsOf) {
+		base, _, _ := strings.Cut(p.Pair, "/")
+		if !rule.WithinSingle(p.Pair, c.in.Prices[base], buffers[p.Pair], c.in.Single, c.in.Currency, c.in.AsOf) {
 			where := loc
 			where.Section = "prices"
-			c.add("TIER_LIMIT", "估值上限、换算时点或数量档不符合单笔限额", where)
+			c.add("TIER_LIMIT", "当前没有可用的实时估值，或数量档按实时价格加缓冲后超过单笔限额", where)
 		}
 	}
 	basis := p.Spot

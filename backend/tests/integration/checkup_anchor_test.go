@@ -60,7 +60,7 @@ func prepareAnchor(t *testing.T, bank bool) *boardBench {
 	requireOK(t, json.Unmarshal(raw, &policy))
 	policy.Valuation.From = "USD"
 	apply(ctx, d.a, tradingRule(d.scope, anchoredPair, policy, 0)).check(t, nil, false)
-	d.approval.Marks = append(d.approval.Marks, board.Mark{Pair: anchoredPair, Ceiling: "80000"})
+	d.approval.Marks = append(d.approval.Marks, board.Mark{Pair: anchoredPair, BufferBPS: "500"})
 	for _, r := range []struct {
 		kind, party, symbol string
 		values              []string

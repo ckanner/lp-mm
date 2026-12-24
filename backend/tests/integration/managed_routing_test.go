@@ -21,6 +21,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -142,7 +143,7 @@ func routingFixture(t *testing.T, side venue.Side, reasons [3]string, lost bool)
 	c := d.scope.Controls[btcRisk.Instrument]
 	req.Risk.Config, req.Risk.USDPerBase = c.Config, c.USDPerBase
 	req.Risk.Bid, req.Risk.Ask = units(t, "69990"), units(t, "70000")
-	req.Marks = map[string]amount.Decimal{btcRisk.Instrument: c.USDPerBase}
+	req.Marks = map[string]risk.Mark{btcRisk.Instrument: c.USDPerBase}
 	x := &routingCase{d: d, req: req, sims: map[string]*simvenue.Simulator{}, revs: map[string]int64{}, seq: cex.NewKrakenSequence(0), gate: hedge.NewGate(d.scope.Entity, "spot-1", "session-1")}
 	for i, name := range []string{"binance", "bitstamp", "kraken"} {
 		x.add(t, name, reasons[i], side, lost)

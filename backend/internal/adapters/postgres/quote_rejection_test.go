@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
@@ -120,6 +122,22 @@ func TestQuoteRejectionFallback(t *testing.T) {
 		}
 		return err
 	}, nil)
+}
+
+// A stable product has no spot book. Its own upper price bounds the ladder.
+func TestAnchorLadderPrice(t *testing.T) {
+	m := orderFixture(t)
+	g := orderGate{authority: &board.Runtime{Approval: board.Approval{Marks: []board.Mark{{Pair: m.source.Pair, BufferBPS: "0"}}}},
+		stable: catalog.Observation{Price: decimalValue(t, "0.9"), High: decimalValue(t, "1.1")}}
+	g.At, g.Policy, g.Plan.Pair = sampleTime, m.policy, m.source.Pair
+	g.Limits.Currency, g.Limits.Single = "USD", "1.1"
+	if !g.withinSingle() {
+		t.Fatal("ladder at the limit refused")
+	}
+	g.Limits.Single = "1"
+	if g.withinSingle() {
+		t.Fatal("ladder valued at the lower price")
+	}
 }
 
 func TestAllLegControlsBeforePortfolio(t *testing.T) {

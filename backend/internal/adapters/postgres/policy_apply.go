@@ -315,12 +315,21 @@ func (f *Facts) reanchor(ctx context.Context, s ops.Operator, b boardFrame) erro
 	}
 	return nil
 }
+
+// price is what one unit of the pair's base costs right now. Zero is unknown.
+func (b boardFrame) price(pair string) amount.Decimal {
+	base, _, _ := strings.Cut(pair, "/")
+	return b.prices[base]
+}
+
+// ladder needs a current price. Without one no quantity tier and no limit can
+// be approved. Every quote repeats the check with the price at that moment.
 func (b boardFrame) ladder(p orders.Policy, pair, cap string) bool {
 	g := b.one("SINGLE_LIMIT", "", "")
 	if cap == "" {
 		cap = g.Raw
 	}
-	return b.Profile.WithinSingle(p, pair, cap, g.Unit, time.UnixMicro(b.at).UTC())
+	return b.Profile.WithinSingle(p, pair, b.price(pair), cap, g.Unit, time.UnixMicro(b.at).UTC())
 }
 func (f *Facts) changeBoardSource(ctx context.Context, s ops.Operator, b boardFrame, v boardField, value string) (Result, error) {
 	o := v.original.opResource
@@ -367,8 +376,10 @@ func (f *Facts) changeBoardSource(ctx context.Context, s ops.Operator, b boardFr
 		}
 		return f.changeBound(ctx, s, o, value)
 	}
+	// These edits leave the tiers and the limit alone. A silent market must not
+	// keep an operator from widening a spread or withdrawing a customer rate.
 	var p orders.Policy
-	if json.Unmarshal(o.Policy, &p) != nil || !b.ladder(p, o.Symbol, "") {
+	if json.Unmarshal(o.Policy, &p) != nil || b.price(o.Symbol).Sign() > 0 && !b.ladder(p, o.Symbol, "") {
 		return Result{}, opInvalid()
 	}
 	switch v.Kind {

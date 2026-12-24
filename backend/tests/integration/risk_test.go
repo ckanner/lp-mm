@@ -50,9 +50,15 @@ func riskCase(t *testing.T, k risk.Key, sec int) risk.Input {
 		Minimum: units(t, "0.01"), MaxGrossUSD: units(t, "150"), MaxLossUSD: units(t, "1"),
 		NormalTolerance: units(t, "0.01"), ForcedTolerance: units(t, "0.04"), MaxExcess: 10 * time.Second},
 		At: riskAt.Add(time.Duration(sec) * time.Second), Bid: units(t, "99"), Ask: units(t, "101"), VenueAvailable: true,
-		USDPerBase: units(t, "100"), USDPerQuote: units(t, "1")}
+		USDPerBase: flat(t, "100"), USDPerQuote: units(t, "1")}
 }
-func riskRun(in risk.Input, marks map[string]amount.Decimal, out *risk.Decision) operation {
+
+// flat is a market without a spread.
+func flat(t *testing.T, v string) risk.Mark {
+	t.Helper()
+	return risk.Mark{Long: units(t, v), Short: units(t, v), Source: "fixture", Version: 1, At: time.Unix(1, 0)}
+}
+func riskRun(in risk.Input, marks map[string]risk.Mark, out *risk.Decision) operation {
 	return func(ctx context.Context, f *postgres.Facts) (postgres.Result, error) {
 		p, err := f.LockPosition(ctx, in.Position.Key)
 		if err != nil {
@@ -176,7 +182,7 @@ func TestRiskPortfolioSerialization(t *testing.T) {
 		x := riskFill(t, btcRisk, 1, "0.8", "100", 0)
 		y := riskFill(t, eth, 2, "-0.7", "100", 0)
 		var decision risk.Decision
-		marks := map[string]amount.Decimal{btcRisk.Instrument: units(t, "100")}
+		marks := map[string]risk.Mark{btcRisk.Instrument: flat(t, "100")}
 		second := func(ctx context.Context, f *postgres.Facts) (postgres.Result, error) {
 			if _, err := f.ApplyExecution(ctx, y); err != nil {
 				return postgres.Result{}, err
@@ -192,7 +198,7 @@ func TestRiskPortfolioSerialization(t *testing.T) {
 		if !rollback {
 			in := riskCase(t, btcRisk, 2)
 			apply(t.Context(), d.a, riskRun(in, nil, &decision)).check(t, risk.ErrInvalid, false)
-			apply(t.Context(), d.a, riskRun(in, map[string]amount.Decimal{eth.Instrument: units(t, "100")}, &decision)).check(t, nil, false)
+			apply(t.Context(), d.a, riskRun(in, map[string]risk.Mark{eth.Instrument: flat(t, "100")}, &decision)).check(t, nil, false)
 			if !decision.BlockBuy || decision.BlockSell || !decision.Alarm {
 				t.Fatal(decision)
 			}

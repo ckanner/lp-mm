@@ -53,9 +53,9 @@ func sample() Runtime {
 		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01",
 		Sources: []Source{{Venue: "alpha", Instrument: pair, ExternalID: "e", Account: "demo", Inventory: "inventory", SpecUS: cut, Revision: 1, FeeRate: "0.01", FeeBasis: "QUOTE", TTLMS: "1000", Schedule: "all", Enabled: "true",
 			Schedules: map[string]market.Policy{"all": {Enabled: true, TTL: time.Second, Hours: catalog.Calendar{Always: true}, MaxLevels: 5}}}},
-		Limits: []Limit{{Instrument: pair, USDPerBase: "100", LongBand: "0", ShortBand: "0.2", LongLimit: "2", ShortLimit: "2", LongUSD: "200", ShortUSD: "200",
+		Limits: []Limit{{Instrument: pair, LongBand: "0", ShortBand: "0.2", LongLimit: "2", ShortLimit: "2", LongUSD: "200", ShortUSD: "200",
 			Minimum: "0.1", MaxGrossUSD: "500", MaxLossUSD: "20", NormalTolerance: "0.01", ForcedTolerance: "0.1", MaxExcessMS: "2000", LongWaitMS: "0", ShortWaitMS: "0"}},
-		Marks: []Mark{{pair, "110"}}, Choices: map[string][]string{"id": {"0", "0.1"}}}}
+		Marks: []Mark{{pair, "1000"}}, Choices: map[string][]string{"id": {"0", "0.1"}}}}
 }
 func TestSigningChecks(t *testing.T) {
 	r := sample()
@@ -78,7 +78,7 @@ func TestSigningChecks(t *testing.T) {
 		func(r *Runtime) { r.DepegLower = "1.01" },
 		func(r *Runtime) { r.DepegUpper = "0.99" },
 		func(r *Runtime) { r.Limits[0].LongBand = "2.1" },
-		func(r *Runtime) { r.Limits[0].ShortUSD = "19.999" },
+		func(r *Runtime) { r.Limits[0].ShortUSD = "0" },
 		func(r *Runtime) { r.Limits[0].LongLimit = "" },
 		func(r *Runtime) { r.Limits[0].MaxExcessMS = "0" },
 		func(r *Runtime) { r.Limits[0].NormalTolerance = "0.1" },
@@ -91,7 +91,7 @@ func TestSigningChecks(t *testing.T) {
 		func(r *Runtime) { r.Sources[0].Schedules["bad"] = market.Policy{} },
 		func(r *Runtime) { r.Sources[0].FeeRate = "1" },
 		func(r *Runtime) { r.Sources = append(r.Sources, r.Sources[0]) },
-		func(r *Runtime) { r.Marks[0].Ceiling = "0" },
+		func(r *Runtime) { r.Marks[0].BufferBPS = "-1" }, func(r *Runtime) { r.Marks[0].BufferBPS = "10000" }, func(r *Runtime) { r.Marks[0].Pair = "BTC" },
 		func(r *Runtime) { r.Marks = append(r.Marks, r.Marks[0]) },
 		func(r *Runtime) { r.Choices["id"] = nil },
 		func(r *Runtime) { r.Choices["id"] = []string{"a", "a"} },
@@ -111,13 +111,15 @@ func TestSignedTierCut(t *testing.T) {
 	r := sample()
 	p := orders.Policy{Tiers: []orders.Tier{{Through: "1"}}, Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1.000001", FromUS: cut, UntilUS: cut + 1, Revision: 1}}
 	at := time.UnixMicro(cut)
-	if !r.WithinSingle(p, pair, "110.01", "USD", at) || r.WithinSingle(p, pair, "110", "USD", at) || r.WithinSingle(p, pair, "180", "USD", at.Add(time.Microsecond)) ||
-		r.WithinSingle(p, pair, "180", "JPY", at) || r.WithinSingle(p, "BTC/USD", "180", "USD", at) || r.WithinSingle(p, "ETH/USDT", "180", "USD", at) {
+	price, _ := parse("100")
+	if !r.WithinSingle(p, pair, price, "110", "USD", at) || r.WithinSingle(p, pair, price, "109.99", "USD", at) || r.WithinSingle(p, pair, price, "180", "USD", at.Add(time.Microsecond)) ||
+		r.WithinSingle(p, pair, price, "180", "JPY", at) || r.WithinSingle(p, "BTC/USD", price, "180", "USD", at) || r.WithinSingle(p, "ETH/USDT", price, "180", "USD", at) ||
+		r.WithinSingle(p, pair, amount.Decimal{}, "180", "USD", at) {
 		t.Fatal("wrong amount or cut")
 	}
 	for _, tiers := range [][]orders.Tier{nil, {{Through: "1"}, {Through: "1"}}, {{Through: "2"}, {Through: "1"}}, {{Through: "1"}, {Through: "2"}, {Through: "3"}, {Through: "4"}, {Through: "5"}}} {
 		p.Tiers = tiers
-		if r.WithinSingle(p, pair, "1000", "USD", at) {
+		if r.WithinSingle(p, pair, price, "1000", "USD", at) {
 			t.Fatal("bad tiers", tiers)
 		}
 	}
