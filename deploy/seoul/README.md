@@ -88,7 +88,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数。
 - [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、四个镜像，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
 - [ ] 3. 第 6 条的核对脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。
-- [ ] 4. 执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
+- [ ] 4. 核对两套签发者的指纹后执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
 - [ ] 6. 选低峰时段，在节点上从第 3 条导出的目录用本次镜像运行 `python3 -B deploy/seoul/check_container.py --native --backend <backend 镜像> --wallet <wallet 镜像>`，未通过不得开启钱包。节点上须有 Python 3.11 以上、`openssl`、`docker` 与 Nomad 2.1.1，并已装好本次的 backend、wallet 镜像，以及 `ci.sh` 中的 postgres 与 `site.Dockerfile` 中的 node 两个带摘要的镜像。缺后两个时脚本会从公开仓库拉取。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
 - [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。按[主机防火墙](#主机防火墙)安装并核对。
@@ -98,7 +98,7 @@ python3 -B deploy/seoul/check_nomad.py
 **窗口之内**
 
 - [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续。执行 U3，看到「没有未决委托」才继续。再执行 U4 停主库。
-- [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
+- [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者（W1 的 `DB_CA/ca`）装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
 - [ ] 12. 按[worker 受控出网](#worker-受控出网)第 5、6 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。N1 要经它查询测试网。
 - [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。再执行 N2 分发密钥并启动。
 - [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
@@ -571,19 +571,23 @@ echo "allowOrders 已由 $now 改为 $ORDERS，重启 worker 后生效"
 5. 管理员用 SSM 的 AWS-StartPortForwardingSessionToRemoteHost，远端主机填 172.28.24.31、远端端口 8443、本机端口 15175，打开 https://wallet.localhost:15175/app 并核验私有签发链。TLS 由钱包站点终止，节点上不增加监听，不写入 Caddyfile，不加公网域名。本机端口必须是 15175，否则站点按错误来源返回 403。
 6. 预期结果：页面 200，`/wallet/v1/session` 503 `UNAVAILABLE`，`/v1/session` 404，错误 Host 403，公网入口访问不到钱包。
 
-**W1 签发证书**（隔离端，须设 `CA`、`CLIENT_CA`、`PG_IPS`、`OUT`）
+**W1 签发证书**（隔离端，须设 `DB_CA`、`WEB_CA`、`PG_IPS`、`OUT`）
 
-`CA` 目录含 `ca` 与 `ca.key`，签发站点、API 与主库的服务证书。`CLIENT_CA` 是主库 `ssl_ca_file` 信任的签发者，格式相同。现有环境分开签发时，逐张改用对应的签发者。`PG_IPS` 是主库现有的全部网关地址，以空格分隔。私钥只经受控通道传到节点，不入库。
+两个签发目录各含 `ca` 与 `ca.key`，**须与现有环境的两套签发者一致**，只有一套时填同一个目录。
+
+`DB_CA` 签发主库的服务证书和 API 连主库用的客户端证书。各 API 与 worker 目录中的 `ca`、主库的 `clients.crt`、N1 的 `SERVER_CA` 都是它。`WEB_CA` 签发 API 与站点的服务证书。各站点目录中的 `ca` 是它。
+
+执行前用 `openssl x509 -noout -fingerprint -sha256 -in` 核对：`DB_CA/ca` 与节点上 `/etc/octoport/platform-api/ca` 相同，`WEB_CA/ca` 与 `/etc/octoport/platform-site/ca` 相同。`PG_IPS` 是主库现有的全部网关地址，以空格分隔。私钥只经受控通道传到节点，不入库。
 
 ```sh
 set -eu
 umask 077
 fail() { echo "停止：$1" >&2; exit 1; }
-CA="${CA:?服务证书签发目录}"
-CLIENT_CA="${CLIENT_CA:?客户端证书签发目录}"
+DB_CA="${DB_CA:?主库与客户端证书的签发目录}"
+WEB_CA="${WEB_CA:?API 与站点证书的签发目录}"
 PG_IPS="${PG_IPS:?主库现有网关地址，例如 172.28.20.1 172.28.21.1 172.28.22.1}"
 OUT="${OUT:?尚不存在的输出目录}"
-for dir in "$CA" "$CLIENT_CA"; do
+for dir in "$DB_CA" "$WEB_CA"; do
   for name in ca ca.key; do test -s "$dir/$name" || fail "$dir 缺少 $name。改为签发者所在目录，证书名 ca，私钥名 ca.key"; done
 done
 test ! -e "$OUT" || fail "$OUT 已存在。换一个新的输出目录，不要覆盖已签发的私钥"
@@ -599,12 +603,13 @@ issue() { # 签发目录 输出前缀 CN 用途 SAN
 }
 san="IP:172.28.24.1"
 for ip in $PG_IPS; do san="$san,IP:$ip"; done
-issue "$CA" "$OUT/pg/" octo-pg serverAuth "$san"
-issue "$CA" "$OUT/wallet-api/" wallet-api serverAuth IP:172.28.24.21
-issue "$CA" "$OUT/wallet-site/" wallet.localhost serverAuth DNS:wallet.localhost
-issue "$CLIENT_CA" "$OUT/wallet-api/client." lpmm_app clientAuth DNS:wallet-api.invalid
-cp "$CA/ca" "$OUT/wallet-api/ca"
-cp "$CA/ca" "$OUT/wallet-site/ca"
+issue "$DB_CA" "$OUT/pg/" octo-pg serverAuth "$san"
+issue "$WEB_CA" "$OUT/wallet-api/" wallet-api serverAuth IP:172.28.24.21
+issue "$WEB_CA" "$OUT/wallet-site/" wallet.localhost serverAuth DNS:wallet.localhost
+issue "$DB_CA" "$OUT/wallet-api/client." lpmm_app clientAuth DNS:wallet-api.invalid
+# API 用它核对主库，站点用它核对 API。
+cp "$DB_CA/ca" "$OUT/wallet-api/ca"
+cp "$WEB_CA/ca" "$OUT/wallet-site/ca"
 trap - EXIT
 echo "证书已签发到 $OUT"
 ```

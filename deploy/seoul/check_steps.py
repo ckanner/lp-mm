@@ -395,26 +395,34 @@ def node(work):
 
 def certificates(steps):
     must("root", """set -eu
-install -d -m 0700 /work/ca
-cd /work/ca
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=steps check" -addext basicConstraints=critical,CA:TRUE \
-  -keyout ca.key -out ca 2>/dev/null""")
+for name in ca web; do
+  install -d -m 0700 /work/$name
+  openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=steps check $name" -addext basicConstraints=critical,CA:TRUE \
+    -keyout /work/$name/ca.key -out /work/$name/ca 2>/dev/null
+done""")
     text = steps.blocks["W1"][1]
-    given = {"CA": "/work/ca", "CLIENT_CA": "/work/ca", "PG_IPS": "172.28.20.1 172.28.21.1 172.28.22.1", "OUT": "/work/pki"}
+    # The node has two issuers that know nothing of each other.
+    given = {"DB_CA": "/work/ca", "WEB_CA": "/work/web", "PG_IPS": "172.28.20.1 172.28.21.1 172.28.22.1", "OUT": "/work/pki"}
     steps.blocks["W1"] = ("root", text)
-    steps.empty("W1", "CA", "CLIENT_CA", "PG_IPS", "OUT", **given)
-    steps.refuse("W1", "签发目录没有私钥", "缺少 ca", **{**given, "CA": "/work"})
+    steps.empty("W1", "DB_CA", "WEB_CA", "PG_IPS", "OUT", **given)
+    steps.refuse("W1", "签发目录没有私钥", "缺少 ca", **{**given, "WEB_CA": "/work"})
     steps.run("W1", **given)
     steps.refuse("W1", "输出目录已存在", "换一个新的输出目录", **given)
     for path, check in (("pg/crt", "-checkip 172.28.24.1"), ("pg/crt", "-checkip 172.28.21.1"), ("wallet-api/crt", "-checkip 172.28.24.21"),
                         ("wallet-site/crt", "-checkhost wallet.localhost")):
         require("does match" in must("root", f"openssl x509 -in /work/pki/{path} -noout {check}"), f"{path} 的 SAN 不符")
     must("root", """set -eu
+cd /work/pki
+cmp wallet-api/ca /work/ca/ca
+cmp wallet-site/ca /work/web/ca
+for leaf in pg/crt wallet-api/client.crt; do openssl verify -CAfile wallet-api/ca $leaf; ! openssl verify -CAfile wallet-site/ca $leaf 2>&1; done
+for leaf in wallet-api/crt wallet-site/crt; do openssl verify -CAfile wallet-site/ca $leaf; ! openssl verify -CAfile wallet-api/ca $leaf 2>&1; done
 install -d -o lpmm /work/first
 install -o lpmm -m 0600 /work/pki/pg/crt /srv/lpmm/postgres.crt
 install -o lpmm -m 0600 /work/pki/pg/key /srv/lpmm/postgres.key
 install -o lpmm -m 0600 /work/ca/ca /srv/lpmm/clients.crt
 chown -R lpmm /work/pki /work/ca""")
+    print("两套签发者各签各的，互不通用", flush=True)
 
 
 SUSPEND = "kill -STOP $(head -n 1 /srv/lpmm/data/postmaster.pid)"
@@ -822,7 +830,7 @@ def connects(address, allowed):
             time.sleep(0.5)
             state = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CLIENT).stdout.strip()
             answer = inside("root", f"""printf 'GET /wallet/healthz HTTP/1.1\\r\\nHost: wallet.localhost:15175\\r\\nConnection: close\\r\\n\\r\\n' |
-  timeout 5 openssl s_client -quiet -connect {address}:8082 -CAfile /work/ca/ca -verify_return_error -verify_ip {address} 2>/dev/null""").stdout
+  timeout 5 openssl s_client -quiet -connect {address}:8082 -CAfile /etc/octoport/wallet-site/ca -verify_return_error -verify_ip {address} 2>/dev/null""").stdout
             if answer.startswith("HTTP/1.1 200") or not state.startswith("true"):
                 break
         require((state == "true 0" and answer.startswith("HTTP/1.1 200")) if allowed else state == "false 1",
