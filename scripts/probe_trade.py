@@ -434,7 +434,8 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'result.current.externalId === command.externalId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'row.id === command.input.obligationId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'receipt.status === "EXECUTION_MISMATCH"', 'false', 'apps/ops/test/unit/transactions.test.ts', '外单核查冲突'),
-    ('apps/ops/src/live/transactions.ts', '!command ||', 'false ||', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command ||\n', 'false ||\n', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command || resumed', 'false || resumed', 'apps/ops/test/unit/transactions.test.ts', '同主体恢复只按原操作号和原模块核验每种回执'),
     ('packages/contracts/src/opsFields.ts', 'fields === 0', 'true', 'packages/contracts/test/unit/operations.test.ts', '所有层级拒绝'),
     ('packages/contracts/src/opsFields.ts', 'checked.replace(/[.-]/g, "").length <= 38', 'true', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
     ('packages/contracts/src/opsFields.ts', 'requireShape(!checked.startsWith("-"));', 'requireShape(true);', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
@@ -1403,15 +1404,20 @@ CASES = [
     ("packages/wallet/src/desk.ts", "const again = detour && code === \"RATE_LIMITED\";", "const again = code === \"RATE_LIMITED\";", "packages/wallet/test/unit/desk.test.ts", "再被限流时停用 30 秒"),
     ("packages/wallet/src/desk.ts", "{ rest: gateway.now() + 30000 }", "{}", "packages/wallet/test/unit/desk.test.ts", "再被限流时停用 30 秒"),
     # Attachments through the wallet site: at most four, each slot returned once.
-    ('scripts/site-server.mjs', 'config.uploads >= slots', 'false', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
-    ('scripts/site-server.mjs', 'const slots = 4;', 'const slots = 5;', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
-    ('scripts/site-server.mjs', '        config.uploads -= 1;\n', '        if (out.res) config.uploads -= 1;\n', 'test/uploads.test.mjs', '上游断开后归还名额'),
-    ('scripts/site-server.mjs', '        config.uploads -= 1;\n', '        if (!out.res) config.uploads -= 1;\n', 'test/uploads.test.mjs', '成功后归还名额'),
+    ('scripts/site-server.mjs', 'all >= slots || ', '', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', 'const slots = 4;', 'const slots = 5;', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', ' || mine >= share', '', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '  const source = sourceOf(client);\n', '  const source = client;\n', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '        release();\n', '        if (out.res) release();\n', 'test/uploads.test.mjs', '上游断开后归还名额'),
+    ('scripts/site-server.mjs', '        release();\n', '        if (!out.res) release();\n', 'test/uploads.test.mjs', '成功后归还名额'),
     ('scripts/site-server.mjs', 'const lost = () => out.destroy(new Error("browser disconnected"));', 'const lost = () => {};', 'test/uploads.test.mjs', '浏览器中途断开后归还名额'),
-    ('scripts/site-server.mjs', 'const large = limit > attachment;', 'const large = limit > 0;', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
-    ('scripts/site-server.mjs', '    res.setHeader("connection", "close");\n    return end(res, 503);', '    return end(res, 503);', 'test/uploads.test.mjs', '附件同时最多转发四个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', 'const large = limit > attachment;', 'const large = limit > 0;', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '    res.setHeader("connection", "close");\n    return end(res, 503);', '    return end(res, 503);', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
     ('scripts/site-server.mjs', 'if (large && !req.complete) res.setHeader', 'if (false) res.setHeader', 'test/uploads.test.mjs', '上游未收完即拒绝后归还名额'),
     ('scripts/site-server.mjs', '      "retry-after",\n', '', 'test/uploads.test.mjs', '上游未收完即拒绝后归还名额'),
+    ('scripts/site-server.mjs', '      out.flushHeaders();\n', '', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', 'release ? 30000 : 10000', '10000', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '.slice(0, 4).join(":")', '.join(":")', 'test/uploads.test.mjs', '来源按 IPv4 单地址、IPv6 的 /64 归并'),
     # OC01: precision, duplicate keys and recursion are the wallet codec's gates.
     ('packages/contracts/src/wallet.ts', 'requireField(fraction.length <= scale);', '', 'packages/contracts/test/unit/wallet.test.ts', 'USD 超过两位小数'),
     ('packages/contracts/src/wallet.ts', 'requireField(!keys.has(key));', '', 'packages/contracts/test/unit/wallet.test.ts', '钱包共享样例 · 重复键'),
@@ -1436,7 +1442,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1351
+EXPECTED = 1357
 
 
 def plan(part):

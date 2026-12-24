@@ -1,6 +1,8 @@
 """The memory standard of the wallet and the CI step that enforces it. No Docker."""
 from contextlib import nullcontext, redirect_stdout
 import io
+import ipaddress
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -111,6 +113,10 @@ class TestStep(unittest.TestCase):
                 self.assertNotEqual(changed, text)
                 with self.assertRaises(ValueError):
                     enforced(changed)
+
+    def test_same_kyc_version(self):
+        # The draft of the test customers names it. The node has no copy of the contract.
+        self.assertEqual(check.SCHEMA, str(json.loads((ROOT / "contracts/kyc-fields.json").read_text(encoding="utf-8"))["version"]))
 
     def test_same_database_image(self):
         images = set(re.findall(r"image: (postgres:\S+)", (WORKFLOWS / "quality.yml").read_text(encoding="utf-8")))
@@ -277,8 +283,8 @@ def sign(module, need, *options, spoil=None):
             spoil(len(seen) - 1, load, used)
         return load, {"api": used}, True
 
-    def job(_images, *more):
-        jobs.append((more, module.DATABASE))
+    def job(_images):
+        jobs.append((module.DATABASE, module.STORE, module.LOADER))
         return {name: {"Resources": {"MemoryMB": 112}, "Env": {}} for name in ("api", "site")}
 
     out, error = io.StringIO(), None
@@ -305,7 +311,7 @@ def signing_holds(module):
         seen, jobs, text, error = sign(module, need, "--subnet", "172.28.25.0/24")
         failed = [(n, 40, 40) for n in range(112, limit, 16)]
         expect(error is None and seen == failed + rounds(limit) and f"通过　启用钱包配置时 API 限额 {limit} MiB 够用" in text, "建议值不符")
-        expect(jobs == [(("wallet_file=true",), "172.28.25.11")], "没有按启用配置的作业或临时网段测量")
+        expect(jobs == [("172.28.25.11", "172.28.25.41", "172.28.25.42")], "没有按临时网段测量")
     _, _, text, error = sign(module, 260)
     expect(isinstance(error, module.Short) and "通过" not in text, "全部不够时没有失败")
     seen, _, text, error = sign(module, 128, "--api-memory", "112")
@@ -328,6 +334,66 @@ def signing_holds(module):
             seen, _, text, error = sign(module, 60, spoil=fault)
             expect(error is not None and not isinstance(error, module.Short) and "通过" not in text and seen == rounds(112)[:index + 1],
                    "应答或并发上限异常没有使检查失败")
+
+
+# Stands in for the network of the load script: every request is written down and answered at once.
+OFFLINE = r"""
+const until = Date.now() + 40, asked = [], readFileSync = () => "[]", sleep = ms => new Promise(done => setTimeout(done, ms));
+const request = (options, answer) => ({on() { return this; }, end(text) {
+  if (options.path.endsWith("/login")) asked.push([JSON.parse(text).email, options.headers["x-lpmm-client-ip"]]);
+  setImmediate(() => {
+    const parts = {data: '{"code":"INVALID_CREDENTIALS"}'}, res = {statusCode: 401, headers: {}, on(name, take) { setImmediate(() => name === "error" || take(parts[name])); return this; }};
+    answer(res);
+  });
+}});
+"""
+
+
+def strangers_differ(module):
+    """Raise if two attempts of a run share an address, or a network that the program counts together."""
+    volumes, started = {"site": "v", "api": "v"}, []
+    tasks = {"api": {"local": "b", "Config": {"ipv4_address": "172.28.24.21", "args": ["--wallet", "172.28.24.21:8082"]}},
+             "site": {"local": "w", "Config": {"ipv4_address": "172.28.24.31"}, "Env": {"LPMM_SITE_ORIGIN": "https://wallet.localhost:15175"}}}
+    seen = json.dumps({"wrong": []}).encode()
+
+    class Popen:
+        returncode = 0
+
+        def __init__(self, args, **_):
+            self.sampler = module.SAMPLER in args
+            if not self.sampler:
+                started.append(args[args.index("-e") + 1:])
+
+        def communicate(self, timeout):
+            return (b"api 1\n" if self.sampler else seen), b""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+    with patch.multiple(module, docker=lambda *a: "true false" if a[0] == "inspect" else "", evict=lambda *_: True, start=lambda *_: None,
+                        folder=lambda _: "/cgroup", counters=lambda _: {}), \
+            patch.object(module.subprocess, "Popen", Popen), patch.object(module.subprocess, "run"):
+        for _ in range(9):
+            module.measure(tasks, volumes, "linux/amd64", "api", 10, 6, 4)
+    emails, networks = set(), set()
+    for script, *args in started:
+        script = re.sub(r"(?m)^(?:import .*|const until = .*)$", "", script).replace("console.log(JSON.stringify(seen))", "console.log(JSON.stringify(asked))")
+        # Node takes the arguments in the same places. No attachments here.
+        args[2] = "0"
+        done = subprocess.run(["node", "--input-type=module", "-e", OFFLINE + script, *args], capture_output=True, text=True, timeout=20)
+        if done.returncode:
+            raise ValueError(done.stderr[-500:])
+        for email, source in json.loads(done.stdout):
+            network = str(ipaddress.ip_network(source + "/48", strict=False))
+            if email in emails or network in networks:
+                raise AssertionError("登录的邮箱或来源重复 " + email)
+            emails.add(email)
+            networks.add(network)
+    if len(emails) < 9 * 4:
+        raise AssertionError("没有登录")
 
 
 class TestMain(unittest.TestCase):
@@ -389,13 +455,27 @@ class TestMain(unittest.TestCase):
             ("except Short as error", "except LocalError as error"),
             ('    raise Short(f"API 限额 {limits[-1]}', '    return limits[-1]\n    raise Short(f"API 限额 {limits[-1]}'),
             ("[args.api_memory] if args.api_memory else LIMITS", "LIMITS"),
-            ('*(["wallet_file=true"] if args.accounts else [])', "*[]"),
-            ('DATABASE = args.subnet + "11"', "pass"),
+            ('DATABASE, STORE, LOADER = (args.subnet + part for part in ("11", "41", "42"))', 'DATABASE = args.subnet + "11"'),
         ):
             with self.subTest(new=new.strip()):
                 self.assertEqual(text.count(old), 1)
                 with self.assertRaises(AssertionError):
                     signing_holds(load(text.replace(old, new)))
+
+    def test_attempts_never_repeat(self):
+        strangers_differ(load(SOURCE.read_text(encoding="utf-8")))
+
+    def test_repeated_attempts_are_noticed(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        for old, new in (
+            ("str(next(ROUNDS))", '"1"'), ("who(+round, ++attempts)", "who(1, ++attempts)"), ("who(+round, ++attempts)", "who(+round, 1)"),
+            ("nobody-${round}-${n}@", "nobody-${n}@"), ("round * 2 ** 24 + n", "n"), (":${hex.slice(6)}::1", ":0:${hex.slice(6)}::1"),
+            ('"x-lpmm-client-ip": from}, req', '"x-lpmm-client-ip": "2001:db8::7"}, req'),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(text.count(old), 1)
+                with self.assertRaises(AssertionError):
+                    strangers_differ(load(text.replace(old, new)))
 
     def test_temporary_network(self):
         self.assertEqual(check.subnet("172.28.25.0/24"), "172.28.25.")

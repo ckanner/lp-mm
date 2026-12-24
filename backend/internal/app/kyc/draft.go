@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/docstore"
 )
 
 // Codes of the shared problem table.
@@ -79,12 +80,24 @@ type Record struct {
 type Store interface {
 	Draft(ctx context.Context, uid string) (Record, error)
 	SaveDraft(context.Context, Customer, Record) (Record, error)
+	// AdmitPaper finds the same document under the same number, or refuses what
+	// AddPaper would refuse. It changes nothing.
+	AdmitPaper(context.Context, Customer, Paper, Terms) (Paper, bool, error)
+	// AddPaper asks all of that again and replaces the document that had this
+	// purpose. If the document has arrived meanwhile, that one is the answer.
+	AddPaper(context.Context, Customer, Paper, Terms, Sealed) (Paper, error)
+	DropPaper(ctx context.Context, who Customer, id string) error
 }
 
 // Service answers the customer about the own application.
 type Service struct {
+	Entity string // The legal entity that every document is sealed for.
 	Store  Store
 	Matrix *Matrix
+	// Files is missing where no document store is configured. Then no document is
+	// accepted, and everything else works.
+	Files  docstore.Writer
+	Report func(code string) // Receives codes only.
 }
 
 // The answer repeats the content beside a list of documents, and is bounded too.

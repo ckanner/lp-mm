@@ -91,8 +91,12 @@ func (s *WalletAuth) papers(ctx context.Context, f *Facts, uid string) ([]kyc.Pa
 	rows, err := f.q.KycPapers(ctx, db.KycPapersParams{EntityID: s.entity, Uid: uid})
 	out := make([]kyc.Paper, len(rows))
 	for i, r := range rows {
-		out[i] = kyc.Paper{Document: kyc.Document{Slot: r.Slot, Owner: r.OwnerID}, ID: r.AttachmentID, MediaType: r.MediaType, SHA256: hex.EncodeToString(r.ContentSha256),
-			Status: r.ScanStatus, Size: uint32(r.SizeBytes), SentAt: moment(r.CreatedAt)}
+		out[i] = paper(r.AttachmentID, r.Slot, r.OwnerID, r.MediaType, r.SizeBytes, r.ContentSha256)
+		out[i].Status, out[i].SentAt = r.ScanStatus, moment(r.CreatedAt)
 	}
 	return out, err
+}
+
+func paper(id, slot, owner, media string, size int32, content []byte) kyc.Paper {
+	return kyc.Paper{Document: kyc.Document{Slot: slot, Owner: owner}, ID: id, MediaType: media, SHA256: hex.EncodeToString(content), Size: uint32(size)}
 }

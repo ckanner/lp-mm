@@ -76,10 +76,12 @@ type field struct {
 
 type section struct {
 	Fields      []field
-	Attachments []struct {
-		Slot     string
-		Required need
-	}
+	Attachments attachments
+}
+
+type attachments []struct {
+	Slot     string
+	Required need
 }
 
 // rule binds the owners to each other. Reports is the field that has to change.
@@ -103,7 +105,7 @@ type owners struct {
 }
 
 // Matrix is one version of the shared table. Nothing here follows its notes nor
-// what it says about uploads, recoveries and restricted countries.
+// what it says about restricted countries.
 type Matrix struct {
 	Version            int32
 	Blank              string
@@ -115,7 +117,14 @@ type Matrix struct {
 		section
 		Owners owners
 	}
-	Notes, Upload, Recovery, RestrictedCountries json.RawMessage
+	Upload struct {
+		MaxBytes   int
+		MediaTypes []string
+	}
+	Recovery struct {
+		Attachments attachments
+	}
+	Notes, RestrictedCountries json.RawMessage
 
 	blank, ids *regexp.Regexp
 	countries  []string
@@ -145,7 +154,7 @@ func Parse(matrix, countries string) (*Matrix, error) {
 		m.Types[name] = k
 	}
 	if errors.Join(bad[:]...) != nil || m.Version < 1 || m.Blank == "" || m.Business.Owners.IDPattern == "" || len(m.countries) == 0 || m.Types["text"].Max < 1 ||
-		m.hundredths(m.OwnershipThreshold) < 0 || !m.known() {
+		m.hundredths(m.OwnershipThreshold) < 0 || !m.known() || !m.readable() {
 		return nil, ErrMatrix
 	}
 	return &m, nil
@@ -232,7 +241,7 @@ func (m *Matrix) Check(f Form, now time.Time) []string {
 		if d.Owner != "" {
 			s = own.section
 		}
-		return !s.has(d.Slot) || d.Owner != "" && !slices.ContainsFunc(f.Owners, func(o Owner) bool { return o.ID == d.Owner })
+		return !s.Attachments.has(d.Slot) || d.Owner != "" && !slices.ContainsFunc(f.Owners, func(o Owner) bool { return o.ID == d.Owner })
 	}) {
 		out = append(out, "attachments")
 	}
@@ -299,8 +308,8 @@ func (s section) keep(values map[string]string) map[string]string {
 	return out
 }
 
-func (s section) has(slot string) bool {
-	for _, a := range s.Attachments {
+func (all attachments) has(slot string) bool {
+	for _, a := range all {
 		if a.Slot == slot {
 			return true
 		}

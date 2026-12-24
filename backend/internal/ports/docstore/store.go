@@ -1,62 +1,62 @@
-// Package docstore keeps encrypted identity documents. It sees ciphertext and
-// a key version only. Encryption, ownership and audit belong to the caller.
+// Package docstore keeps sealed identity documents as plain objects. It sees
+// neither a key nor a customer. Whether a document has passed the scan is
+// recorded in the database alone, so the two can never disagree.
 package docstore
 
 import (
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
 var (
-	ErrInvalid     = errors.New("invalid document request")
-	ErrTooLarge    = errors.New("document exceeds the size limit")
-	ErrDigest      = errors.New("document digest mismatch")
-	ErrConflict    = errors.New("document number already used or already decided")
-	ErrMissing     = errors.New("no such document")
-	ErrQuarantined = errors.New("document has not passed the scan")
-	ErrCorrupt     = errors.New("stored document is damaged")
+	ErrMissing = errors.New("no such object")
+	// ErrDenied is about the configuration: the store knows the caller, or its
+	// signature, but does not serve it.
+	ErrDenied = errors.New("the document store refused this identity")
 )
 
-type Status string
+// Area is where an object lies. Whoever faces the public writes to the first one
+// only, and whoever reviews an application reads from the second one only.
+type Area string
 
 const (
-	Quarantined Status = "QUARANTINED"
-	Clean       Status = "CLEAN"
-	Rejected    Status = "REJECTED"
+	Quarantine Area = "quarantine"
+	Clean      Area = "clean"
 )
 
-// Store serves application code. Every new document starts in quarantine and
-// Open refuses it until the scan has passed.
-type Store interface {
-	Put(context.Context, Upload) (Object, error)
-	Stat(ctx context.Context, documentID string) (Object, error)
-	Open(ctx context.Context, documentID string) (Object, []byte, error)
+// Writer is all that the public side of the wallet holds. After an error other
+// than ports.ErrInvalid the object may be there. Nobody will ask for it, and the
+// cleaning finds it.
+type Writer interface {
+	Put(ctx context.Context, area Area, name string, sealed []byte) error
 }
 
-// Quarantine is held by the scanner alone.
-type Quarantine interface {
-	Inspect(ctx context.Context, documentID string) (Object, []byte, error)
-	Resolve(ctx context.Context, documentID string, to Status) (Object, error)
+// Keeper belongs to the process that checks documents. Putting the same name
+// again replaces the object, and deleting what is not there succeeds.
+type Keeper interface {
+	Writer
+	Get(ctx context.Context, area Area, name string) ([]byte, error)
+	Delete(ctx context.Context, area Area, name string) error
+	// List returns the next objects in the order of their names. None means that
+	// there are no more.
+	List(ctx context.Context, area Area, after string) ([]Entry, error)
 }
 
-// Upload binds the ciphertext to the lower-case hex SHA-256 the caller
-// computed over the same bytes.
-type Upload struct {
-	DocumentID, SHA256, KeyVersion string
-	Ciphertext                     []byte
+type Entry struct {
+	Name string
+	At   time.Time // When it was last written, by the clock of the store.
 }
 
-func (u Upload) Valid() bool {
-	return orders.ValidID(u.DocumentID) && orders.ValidID(u.KeyVersion) && len(u.Ciphertext) > 0
-}
+var name = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
-// Object describes the stored ciphertext, not the plain document.
-type Object struct {
-	DocumentID, SHA256, KeyVersion string
-	Size                           int64
-	Status                         Status
-	StoredAt                       time.Time
+// Check refuses an object that no caller here would ever have written.
+func Check(area Area, object string) error {
+	if area != Quarantine && area != Clean || !name.MatchString(object) {
+		return ports.ErrInvalid
+	}
+	return nil
 }

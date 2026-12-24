@@ -18,6 +18,10 @@ import (
 type Applications interface {
 	ReadDraft(context.Context, kyc.Customer) (kyc.Draft, error)
 	SaveDraft(context.Context, kyc.Customer, kyc.Change) (kyc.Draft, error)
+	// Expects judges an upload without its body.
+	Expects(kyc.Customer, kyc.Upload) error
+	Upload(context.Context, kyc.Customer, kyc.Upload) (kyc.Paper, error)
+	DropPaper(ctx context.Context, who kyc.Customer, id string) error
 }
 
 const (
@@ -59,8 +63,12 @@ func drafted(d kyc.Draft, err error) (proto.Message, error) {
 		out.Owners = append(out.Owners, &wallet.KycOwner{OwnerId: o.ID, Fields: o.Fields})
 	}
 	for _, p := range d.Papers {
-		out.Attachments = append(out.Attachments, &wallet.KycAttachment{AttachmentId: p.ID, Slot: p.Slot, OwnerId: p.Owner, MediaType: p.MediaType, Size: p.Size, Sha256: p.SHA256,
-			ScanStatus: p.Status, UploadedAt: instant(p.SentAt)})
+		out.Attachments = append(out.Attachments, attachment(p))
 	}
 	return out, nil
+}
+
+func attachment(p kyc.Paper) *wallet.KycAttachment {
+	return &wallet.KycAttachment{AttachmentId: p.ID, Slot: p.Slot, OwnerId: p.Owner, MediaType: p.MediaType, Size: p.Size, Sha256: p.SHA256,
+		ScanStatus: p.Status, UploadedAt: instant(p.SentAt)}
 }
