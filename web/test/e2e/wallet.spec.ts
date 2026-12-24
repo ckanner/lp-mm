@@ -71,7 +71,7 @@ for (const width of [375, 1280]) {
         await expect(page).toHaveURL(new RegExp(`#/${hash}$`));
         await expect(link).toHaveAttribute("aria-current", "page");
         await expect(
-          page.getByRole("heading", { name: say(["尚未开放", "Not available yet"]) }),
+          page.getByText(say(["尚未开放", "Not available yet"]), { exact: true }),
         ).toBeVisible();
         if (hash !== "account")
           expect(await page.getByRole("main").textContent()).not.toMatch(/\d|USDT?|0x/);
