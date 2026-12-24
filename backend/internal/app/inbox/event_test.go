@@ -227,7 +227,7 @@ func TestEmptyObservationSaysNothing(t *testing.T) {
 		inbox.Decision("sim", kyc.Decision{}), inbox.Account("sim", fiatrail.VirtualAccount{}), inbox.Payout("sim", ports.UnknownPayout("P1")),
 		inbox.Screening("sim", ports.Transfer{}), inbox.Transfer("sim", ports.Transfer{}),
 	} {
-		if got := must(sealer("k1").Merge(inbox.Fact{}, e)); e.Fact.Stage != inbox.None || got.Disposition != inbox.Stale || !got.After.Equal(inbox.Fact{}) {
+		if got := must(sealer(1).Merge(inbox.Fact{}, e)); e.Fact.Stage != inbox.None || got.Disposition != inbox.Stale || !got.After.Equal(inbox.Fact{}) {
 			t.Error("an empty observation became a fact", e.Fact)
 		}
 	}
@@ -380,7 +380,7 @@ func TestMissingIsNotDifferent(t *testing.T) {
 	// An empty value is as good as none.
 	blank := wire("")
 	blank.Content["payout_id"] = ports.Secret{}
-	if got := must(sealer("k1").Merge(inbox.Fact{}, blank)); len(got.After.Content) != len(blank.Content)-1 {
+	if got := must(sealer(1).Merge(inbox.Fact{}, blank)); len(got.After.Content) != len(blank.Content)-1 {
 		t.Fatal(got.After.Content)
 	}
 	// Once filled in, the value is as firm as any other.
