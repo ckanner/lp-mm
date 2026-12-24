@@ -290,7 +290,7 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	run := func(want error, first string) {
 		t.Helper()
 		var out bytes.Buffer
-		if err := (Runtime{Root: root, Action: walletRekey, WalletOrigin: walletSite, WalletFile: filepath.Join(root, "wallet.json"), Operator: "owner", Reference: "case-3"}).rekey(ctx, nil, &out, localPool); err != want || !strings.HasPrefix(out.String(), first) {
+		if err := (Runtime{Root: root, Action: walletRekey, WalletOrigin: walletSite, WalletFile: filepath.Join(root, "wallet.json"), Operator: "owner", Reference: "case-3"}).rekey(ctx, nil, &out, localPool); err != want || !strings.HasPrefix(out.String(), first) || want == errRekeyOther && !strings.Contains(out.String(), "\nkyc_attachments replaced=0 left=1 kept=0\n") {
 			t.Fatal(out.String(), err)
 		}
 	}
@@ -298,8 +298,9 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	run(errRekeyLeft, "wallet_users replaced=1 left=1 kept=0\n")
 	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_users SET email_key_version=3,email_hmac_key_version=3 WHERE uid='u1'; COMMIT")
 	checkLocal(t, err)
-	run(nil, "wallet_users replaced=0 left=0 kept=0\n")
-	run(nil, "wallet_users replaced=0 left=0 kept=0\n")
+	// The tables of the inbox and of the documents have no replacement yet.
+	run(errRekeyOther, "wallet_users replaced=0 left=0 kept=0\n")
+	run(errRekeyOther, "wallet_users replaced=0 left=0 kept=0\n")
 	keys = keys[2:]
 	service, _, err = walletAccounts(under(3), localCluster{trading: worker, control: worker, ops: worker})
 	checkLocal(t, err)
@@ -367,7 +368,7 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 	asked, err := service.ReadRecovery(ctx, pass.Session)
 	checkLocal(t, err)
 	for _, by := range []string{"ops-1", "ops-2"} {
-		_, err = service.ReviewRecovery(ctx, from, walletauth.Review{ID: asked.ID, By: by, Approve: true})
+		_, err = service.ReviewRecovery(ctx, from, walletauth.Review{ID: asked.ID, By: by, Approve: true, Reason: "documents checked"})
 		checkLocal(t, err)
 	}
 
@@ -392,7 +393,7 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 	changed := ports.NewSecret(rand.Text())
 	_, err = service.ChangePassword(ctx, from, pass.Session, walletauth.PasswordChange{Current: in.Password, Next: changed})
 	checkLocal(t, err)
-	_, err = service.ForgotPassword(ctx, from, next)
+	_, err = service.ForgotPassword(ctx, from, next, ports.Secret{})
 	checkLocal(t, err)
 	in.Password = ports.NewSecret(rand.Text())
 	_, err = service.ResetPassword(ctx, from, link("mail.resetPassword"), in.Password)
