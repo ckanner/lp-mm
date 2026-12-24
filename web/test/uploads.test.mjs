@@ -85,13 +85,20 @@ const attachments = {
   },
   上游未收完即拒绝: async ({ clients, held }) => {
     for (const row of await held(4)) {
-      row.res.writeHead(503, { "retry-after": "7", "content-type": "application/json" });
+      row.res.writeHead(503, {
+        date: "Thu, 01 Jan 2099 00:00:00 GMT",
+        "retry-after": "7",
+        "content-type": "application/json",
+      });
       row.res.end("{}");
     }
     for (const client of clients) {
       const reply = await client.reply();
       assert.match(reply, /^HTTP\/1\.1 503 /);
       assert.match(reply, /\r\nretry-after: 7\r\n/i);
+      // The time is the site's own.
+      assert.match(reply, /\r\ndate: /i);
+      assert.doesNotMatch(reply, /2099/);
       await client.ended();
     }
   },

@@ -85,10 +85,13 @@
   background: #fff4d8;
   color: #7e4a04;
 }
+.wallet-main p {
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
 .wallet-reason,
 .wallet-main .empty p {
   color: var(--text);
-  overflow-wrap: anywhere;
 }
 .wallet-main .empty {
   text-align: center;
@@ -107,6 +110,109 @@
   color: white;
   font-weight: 600;
   text-decoration: none;
+}
+.wallet-action[aria-disabled="true"] {
+  background: #4d6a63;
+  cursor: default;
+}
+.wallet-plain {
+  display: inline-grid;
+  place-items: center;
+  justify-self: start;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--action);
+  font-weight: 600;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.wallet-form,
+.wallet-steps {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  max-width: 440px;
+}
+.wallet-form {
+  margin-top: 16px;
+}
+.wallet-main h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.wallet-main h2:focus {
+  outline: none;
+}
+.wallet-main .panel > p:not(.notice),
+.wallet-main .panel > h2 {
+  margin: 12px 0;
+}
+.wallet-news {
+  margin: 0 0 16px;
+  background: var(--wash);
+}
+.wallet-field {
+  display: grid;
+  gap: 6px;
+}
+.wallet-field label {
+  font-weight: 600;
+}
+.wallet-field input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid #8096a8;
+  border-radius: 8px;
+  color: var(--ink);
+  background: white;
+  /* Anything smaller makes a phone zoom in. */
+  font-size: 16px;
+}
+.wallet-field input[aria-invalid="true"] {
+  border-color: #993423;
+}
+.wallet-wrong {
+  color: #993423;
+}
+.wallet-wait {
+  color: var(--text);
+}
+.wallet-qr svg {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wallet-steps code {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.wallet-rows {
+  padding: 0;
+  list-style: none;
+}
+.wallet-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 60px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.wallet-rows span {
+  margin-right: auto;
+  color: var(--text);
+}
+.wallet-form > .wallet-action,
+.wallet-form > .wallet-field,
+.wallet-steps > .wallet-form,
+.wallet-steps > .facts {
+  width: 100%;
 }
 @media (max-width: 740px) {
   .wallet-nav {

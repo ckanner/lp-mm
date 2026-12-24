@@ -180,12 +180,12 @@ type idleOutbox struct {
 	asked chan struct{}
 }
 
-func (o idleOutbox) Claim(context.Context) (walletauth.Job, bool, error) {
+func (o idleOutbox) Claim(context.Context) (walletauth.Job, walletauth.Claimed, error) {
 	select {
 	case o.asked <- struct{}{}:
 	default:
 	}
-	return walletauth.Job{}, false, nil
+	return walletauth.Job{}, walletauth.Nothing, nil
 }
 
 func TestWalletCourierRuns(t *testing.T) {

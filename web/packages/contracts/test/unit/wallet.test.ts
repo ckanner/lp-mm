@@ -220,6 +220,7 @@ describe("中英双语文案", () => {
         "changeEmailNew",
         "verifyBeneficiary",
         "recovery",
+        "accountExists",
       ].flatMap((name) => [`mail.${name}.subject`, `mail.${name}.body`]),
       ...kycFields.restrictedCountries.map((code) => `country.${code}`),
     ];
@@ -229,7 +230,10 @@ describe("中英双语文案", () => {
     }
     for (const key of keys.filter((key) => key.startsWith("mail.") && key.endsWith(".body"))) {
       expect(placeholders(zhCN[key as keyof typeof zhCN]), key).toEqual(
-        expect.arrayContaining(["link", "minutes"]),
+        // Only the notice about an existing account carries nothing that expires.
+        key === "mail.accountExists.body"
+          ? ["brand", "link"]
+          : expect.arrayContaining(["link", "minutes"]),
       );
     }
   });

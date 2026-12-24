@@ -1,0 +1,295 @@
+import type { BrowserContext, Request, Route } from "@playwright/test";
+import {
+  decodeWallet,
+  encodeWallet,
+  type ProblemCode,
+  problemStatus,
+  WalletProblemSchema,
+  WalletSessionSchema,
+} from "../../packages/contracts/src/wallet";
+import {
+  type CallName,
+  calls,
+  type Input,
+  type Output,
+  type Session,
+} from "../../packages/wallet/src/api";
+
+export const origin = "http://127.0.0.1:4178";
+export const customer = "customer@example.test";
+export const password = "correct horse";
+export const totp = {
+  secret: "JBSWY3DPEHPK3PXP",
+  otpauthUri: "otpauth://totp/Octoport:customer?secret=JBSWY3DPEHPK3PXP&issuer=Octoport",
+};
+
+const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+// The site answers with its own clock, like every HTTP server.
+const headers = () => ({ "Content-Type": "application/json", Date: new Date().toUTCString() });
+const csrfOf = (n: number) => String(n).padStart(43, "A");
+
+export class Refusal extends Error {
+  readonly code: ProblemCode;
+  readonly retryAt: string | undefined;
+  constructor(code: ProblemCode, seconds?: number) {
+    super(code);
+    this.code = code;
+    this.retryAt = seconds === undefined ? undefined : at(seconds);
+  }
+}
+
+type Handlers = { [N in CallName]: (input: Input<N>) => Output<N> };
+
+/**
+ * One customer in memory, behind the generated contract. Both bodies pass the
+ * contract codec, so a request or reply outside of it fails the test. It lives
+ * in the test directory only and never reaches a build.
+ */
+export class WalletServer {
+  /** Everything the page has sent, in order. */
+  readonly requests: string[] = [];
+  readonly outside: string[] = [];
+  /** Answers once instead of the customer record. */
+  readonly next = new Map<CallName, () => never | "drop">();
+  /** The letters by page. */
+  readonly letters = new Map<string, string>();
+  account = {
+    uid: "U0001",
+    email: customer,
+    password,
+    emailVerified: true,
+    fund: undefined as string | undefined,
+    totp: false,
+    revision: 1,
+  };
+  resend = 60;
+  private signedIn = false;
+  private scope = "FULL";
+  private csrf = 1;
+  private change: Output<"changeEmail"> | undefined;
+  private recovery: Output<"startRecovery"> | undefined;
+  private count = 0;
+
+  private session(): Session {
+    const { uid, email, emailVerified, fund, totp, revision } = this.account;
+    return {
+      uid,
+      email,
+      emailVerified,
+      locale: "zh-CN",
+      csrf: csrfOf(this.csrf),
+      expiresAt: at(600),
+      identityRevision: String(revision),
+      fundPasswordSet: fund !== undefined,
+      totpEnabled: totp,
+      kycStatus: "ACTIVE",
+      registeredAt: "2026-12-01T02:00:00.000Z",
+      ...(revision > 1 ? { cooldownUntil: at(86400) } : {}),
+      scope: this.scope,
+    };
+  }
+  /** What a security change does to the session that asked for it. */
+  private renew() {
+    this.csrf++;
+    this.account.revision++;
+    return this.session();
+  }
+  private letter(page: string) {
+    this.letters.set(page, `${page.replace(/\W/g, "")}${++this.count}`.padEnd(43, "x"));
+    return { resendAt: at(this.resend) };
+  }
+  private open(page: string, token: string) {
+    if (this.letters.get(page) !== token) throw new Refusal("TOKEN_INVALID");
+    this.letters.delete(page);
+  }
+  private prove(given: string, otp: string | undefined) {
+    if (given !== this.account.password) throw new Refusal("INVALID_CREDENTIALS");
+    if (this.account.totp && !otp) throw new Refusal("OTP_REQUIRED");
+    if (this.account.totp && otp !== "123456") throw new Refusal("OTP_INVALID");
+  }
+  signIn() {
+    this.signedIn = true;
+    this.scope = "FULL";
+    this.csrf++;
+    return this.session();
+  }
+  signOut() {
+    this.signedIn = false;
+  }
+
+  private readonly handlers: Handlers = {
+    register: ({ email, password }) => {
+      Object.assign(this.account, { email, password, emailVerified: false });
+      return this.letter("verify-email");
+    },
+    signIn: ({ email, password, otp, recovery }) => {
+      if (email !== this.account.email) throw new Refusal("INVALID_CREDENTIALS");
+      this.prove(password, recovery ? "123456" : otp);
+      this.signIn();
+      if (recovery) this.scope = "RECOVERY";
+      return this.session();
+    },
+    sendVerification: () => this.letter("verify-email"),
+    verifyEmail: ({ token }) => {
+      this.open("verify-email", token);
+      this.account.emailVerified = true;
+      return {};
+    },
+    forgotPassword: () => this.letter("reset-password"),
+    resetPassword: ({ token, newPassword }) => {
+      this.open("reset-password", token);
+      this.account.password = newPassword;
+      this.signOut();
+      return {};
+    },
+    changePassword: ({ currentPassword, newPassword, otp }) => {
+      this.prove(currentPassword, otp);
+      this.account.password = newPassword;
+      this.signOut();
+      return {};
+    },
+    changeEmail: ({ password, newEmail, otp }) => {
+      this.prove(password, otp);
+      this.letter("change-email");
+      this.change = {
+        changeId: "C1",
+        newEmail,
+        oldRequired: this.account.emailVerified,
+        oldConfirmed: false,
+        newConfirmed: false,
+        status: "PENDING",
+        expiresAt: at(1800),
+        resendAt: at(this.resend),
+      };
+      return this.change;
+    },
+    readEmailChange: () => {
+      if (!this.change) throw new Refusal("NOT_FOUND");
+      return this.change;
+    },
+    cancelEmailChange: () => {
+      if (!this.change) throw new Refusal("NOT_FOUND");
+      this.change = { ...this.change, status: "CANCELLED" };
+      return this.change;
+    },
+    confirmEmailChange: ({ token }) => {
+      this.open("change-email", token);
+      if (!this.change) throw new Refusal("TOKEN_INVALID");
+      if (!this.change.oldConfirmed) {
+        this.letter("change-email");
+        this.change = { ...this.change, oldConfirmed: true };
+      } else {
+        this.change = { ...this.change, newConfirmed: true, status: "COMPLETED" };
+        this.account.email = this.change.newEmail;
+        this.signOut();
+      }
+      return this.change;
+    },
+    setFundPassword: ({ loginPassword, currentFundPassword, newFundPassword, otp }) => {
+      this.prove(loginPassword, otp);
+      if (this.account.fund !== currentFundPassword) throw new Refusal("FUND_PASSWORD_INVALID");
+      this.account.fund = newFundPassword;
+      return this.renew();
+    },
+    enrollTotp: ({ loginPassword, currentOtp }) => {
+      this.prove(loginPassword, currentOtp);
+      return { enrollmentId: "E1", ...totp, expiresAt: at(600) };
+    },
+    confirmTotp: ({ otp }) => {
+      if (otp !== "123456") throw new Refusal("OTP_INVALID");
+      this.account.totp = true;
+      return this.renew();
+    },
+    sendRecoveryMail: () => this.letter("recovery"),
+    startRecovery: ({ kind, loginPassword, mailToken }) => {
+      if (loginPassword !== this.account.password) throw new Refusal("INVALID_CREDENTIALS");
+      this.open("recovery", mailToken);
+      this.recovery = { recoveryId: "R1", kind, status: "PENDING_REVIEW", submittedAt: at(0) };
+      return this.recovery;
+    },
+    readRecovery: () => {
+      if (!this.recovery) throw new Refusal("NOT_FOUND");
+      return this.recovery;
+    },
+  };
+
+  private guard(request: Request, route: string) {
+    const open = [calls.register, calls.signIn, calls.forgotPassword, calls.resetPassword];
+    if (open.some((call) => call.route === route)) return;
+    if (!this.signedIn) throw new Refusal("UNAUTHENTICATED");
+    const csrf = request.headers()["x-csrf-token"];
+    // Reading the session is how a page learns the token in the first place.
+    if (csrf === undefined && route === "GET /wallet/v1/session") return;
+    if (csrf !== csrfOf(this.csrf)) throw new Refusal("FORBIDDEN");
+  }
+
+  private async answer(route: Route, request: Request, name: string) {
+    this.guard(request, name);
+    if (name === "GET /wallet/v1/session")
+      return route.fulfill({
+        headers: headers(),
+        body: encodeWallet(WalletSessionSchema, this.session()),
+      });
+    if (name === "POST /wallet/v1/session/logout") {
+      this.signOut();
+      return route.fulfill({ status: 204 });
+    }
+    const found = Object.entries(calls).find(([, call]) => call.route === name);
+    if (!found) throw new Error(`unexpected ${name}`);
+    const [key, call] = found as [CallName, (typeof calls)[CallName]];
+    const body = request.postData();
+    const input = body === null ? {} : decodeWallet(call.input, body);
+    const once = this.next.get(key);
+    this.next.delete(key);
+    if (once?.() === "drop") return route.abort("connectionreset");
+    const handler = this.handlers[key] as (input: unknown) => unknown;
+    const output = handler(input);
+    if (call.output.name === "Nothing") return route.fulfill({ status: 204 });
+    return route.fulfill({
+      headers: headers(),
+      body: encodeWallet(call.output, output as never),
+    });
+  }
+
+  async attach(context: BrowserContext) {
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) {
+        this.outside.push(request.url());
+        return route.abort();
+      }
+      if (!["fetch", "xhr"].includes(request.resourceType())) return route.continue();
+      const name = `${request.method()} ${url.pathname}`;
+      this.requests.push(name);
+      try {
+        await this.answer(route, request, name);
+      } catch (error) {
+        if (!(error instanceof Refusal)) {
+          this.outside.push(String(error));
+          return route.abort();
+        }
+        const { code, retryAt } = error;
+        await route.fulfill({
+          status: problemStatus(code),
+          headers: headers(),
+          body: encodeWallet(WalletProblemSchema, {
+            code,
+            requestId: "R1",
+            fields: [],
+            ...(retryAt ? { retryAt } : {}),
+          }),
+        });
+      }
+    });
+  }
+
+  link(page: string) {
+    const token = this.letters.get(page);
+    if (!token) throw new Error(`no letter for ${page}`);
+    return `${origin}/app#/${page}?token=${token}`;
+  }
+  sent(name: CallName) {
+    return this.requests.filter((request) => request === calls[name].route).length;
+  }
+}

@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createSession, type Gateway, type Session, WalletFailure } from "../../src/session";
-import { account } from "../sample";
+import {
+  createSession,
+  type Gateway,
+  type Outcome,
+  type Session,
+  WalletFailure,
+} from "../../src/session";
+import { account, gatewayOf } from "../sample";
 
 class Channel {
   static open: Channel[] = [];
@@ -31,11 +37,7 @@ afterEach(() => {
 });
 
 function open(overrides: Partial<Gateway> = {}) {
-  const gateway = {
-    read: vi.fn<Gateway["read"]>(async () => account),
-    signOut: vi.fn<Gateway["signOut"]>(async () => {}),
-    ...overrides,
-  };
+  const gateway = Object.assign(gatewayOf(account), overrides);
   const store = createSession(gateway);
   stops.push(store.subscribe(() => {}));
   return { gateway, store };
@@ -120,6 +122,44 @@ test("退出结果未知时只核对会话，不重发退出", async () => {
   await store.check();
   expect(store.read().kind).toBe("ready");
   expect(signOut).toHaveBeenCalledOnce();
+});
+
+test("退出或写请求的结果未知时，其他标签页也清空并自行核对，明确拒绝不打扰", async () => {
+  const signOut = vi.fn<Gateway["signOut"]>().mockRejectedValue(new TypeError("offline"));
+  const { store } = open({ signOut });
+  const { gateway: peer, store: other } = open();
+  await settle();
+  await expect(
+    store.write(() => Promise.reject(new WalletFailure("INVALID_CREDENTIALS"))),
+  ).rejects.toBeInstanceOf(WalletFailure);
+  expect(other.read().kind).toBe("ready");
+  let covered = 0;
+  stops.push(
+    other.subscribe(() => {
+      if (other.read().kind === "checking") covered += 1;
+    }),
+  );
+  let asked = 1;
+  for (const error of [new TypeError("offline"), new WalletFailure("RESULT_UNKNOWN")]) {
+    await expect(store.write(() => Promise.reject(error))).rejects.toBe(error);
+    await settle();
+    expect(peer.read).toHaveBeenCalledTimes(++asked);
+  }
+  await store.signOut();
+  await settle();
+  expect(peer.read).toHaveBeenCalledTimes(++asked);
+  expect(covered).toBe(3);
+  expect(signOut).toHaveBeenCalledOnce();
+});
+
+test("页面关闭后才到的结果不再通知其他标签页", async () => {
+  const { store } = open();
+  await settle();
+  const late = writing(store);
+  const post = vi.spyOn(Channel.prototype, "postMessage");
+  stops.pop()?.();
+  await late.reply("changed");
+  expect(post).not.toHaveBeenCalled();
 });
 
 test("切到后台即遮住，回到前台确认后才显示，未登录时不查", async () => {
@@ -283,5 +323,154 @@ test("浏览器禁用标签页通信时仍可使用", async () => {
   const { store } = open();
   await settle();
   await store.signOut();
+  expect(store.read()).toEqual({ kind: "guest", ended: false });
+});
+
+test("服务端时间决定到期，本机时钟不算", async () => {
+  const expiresAt = new Date(Date.now() + 60000).toISOString();
+  const { store } = open({
+    read: async () => ({ ...account, expiresAt }),
+    now: () => Date.now() + 61000,
+  });
+  await settle();
+  expect(store.read()).toEqual({ kind: "guest", ended: true });
+});
+
+const renewed = { ...account, csrf: "B".repeat(43), identityRevision: "4" };
+
+test("写请求换发会话后直接使用，其他标签页清空并不带旧绑定重新核对", async () => {
+  const { gateway, store } = open();
+  const { gateway: peer, store: other } = open();
+  await settle();
+  await store.write(async () => renewed);
+  expect(store.read()).toEqual({ kind: "ready", session: renewed });
+  expect(gateway.read).toHaveBeenCalledOnce();
+  expect(other.read()).toEqual({ kind: "checking", locale: account.locale });
+  expect(peer.read.mock.calls[1]?.[1]).toBeUndefined();
+  await settle();
+  expect(other.read().kind).toBe("ready");
+  peer.read.mockResolvedValueOnce(null);
+  Channel.open[1]?.onmessage?.();
+  await settle();
+  // It had a session before, so the reason is still told.
+  expect(other.read()).toEqual({ kind: "guest", ended: true });
+});
+
+test("写请求结束会话即回到未登录，没有影响时不打扰，只有服务端知道时重新核对", async () => {
+  const { gateway, store } = open();
+  const { gateway: peer } = open();
+  await settle();
+  await store.write(async () => "same");
+  expect(store.read().kind).toBe("ready");
+  expect(peer.read).toHaveBeenCalledOnce();
+  await store.write(async () => "changed");
+  expect(store.read().kind).toBe("checking");
+  await settle();
+  expect(gateway.read.mock.calls[1]?.[1]).toBe(account);
+  expect(peer.read).toHaveBeenCalledTimes(2);
+  await store.write(async () => null);
+  expect(store.read()).toEqual({ kind: "guest", ended: false });
+  expect(peer.read).toHaveBeenCalledTimes(3);
+});
+
+test("写请求失败时原样抛出，只有会话存疑才核对", async () => {
+  const { gateway, store } = open();
+  await settle();
+  await expect(store.write(() => Promise.reject(new TypeError("offline")))).rejects.toThrow(
+    "offline",
+  );
+  expect(store.read().kind).toBe("ready");
+  const refuse = (code: "INVALID_CREDENTIALS" | "UNAUTHENTICATED") =>
+    store.write(() => Promise.reject(new WalletFailure(code)));
+  await expect(refuse("INVALID_CREDENTIALS")).rejects.toBeInstanceOf(WalletFailure);
+  expect(gateway.read).toHaveBeenCalledOnce();
+  await expect(refuse("UNAUTHENTICATED")).rejects.toBeInstanceOf(WalletFailure);
+  expect(gateway.read).toHaveBeenCalledTimes(2);
+});
+
+function writing(store: ReturnType<typeof createSession>) {
+  let answer = (_: Outcome) => {};
+  const done = store.write(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  return {
+    async reply(outcome: Outcome) {
+      answer(outcome);
+      await done;
+    },
+  };
+}
+
+test("写请求在途时不核对，切走再回来只遮住，答复到达后才显示或核对", async () => {
+  const { gateway, store } = open();
+  await settle();
+  const first = writing(store);
+  look("hidden");
+  look("visible");
+  await settle();
+  expect(gateway.read).toHaveBeenCalledOnce();
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
+  await first.reply("same");
+  await settle();
+  expect(gateway.read).toHaveBeenCalledTimes(2);
+  expect(store.read().kind).toBe("ready");
+
+  const second = writing(store);
+  look("hidden");
+  await second.reply(renewed);
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
+  look("visible");
+  expect(gateway.read.mock.calls[2]?.[1]).toBe(renewed);
+  await settle();
+  expect(store.read().kind).toBe("ready");
+
+  // Another tab changed the cookie meanwhile. Only the server knows the winner.
+  const third = writing(store);
+  Channel.open[0]?.onmessage?.();
+  await third.reply(renewed);
+  expect(gateway.read).toHaveBeenCalledTimes(4);
+  expect(gateway.read.mock.calls[3]?.[1]).toBeUndefined();
+});
+
+test("登录在后台完成时不显示，回到前台先核对", async () => {
+  const { gateway, store } = open({
+    read: vi.fn<Gateway["read"]>().mockResolvedValueOnce(null).mockResolvedValue(account),
+  });
+  await settle();
+  const signingIn = writing(store);
+  look("hidden");
+  await signingIn.reply(account);
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
+  look("visible");
+  expect(gateway.read).toHaveBeenLastCalledWith(expect.anything(), account);
+  await settle();
+  expect(store.read()).toEqual({ kind: "ready", session: account });
+});
+
+test("写请求在途时退出，先清空，等它完成后用最新会话退出", async () => {
+  const { gateway, store } = open();
+  await settle();
+  const first = writing(store);
+  const leaving = store.signOut();
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
+  await settle();
+  expect(gateway.signOut).not.toHaveBeenCalled();
+  await first.reply(renewed);
+  await leaving;
+  expect(gateway.signOut).toHaveBeenCalledWith(expect.anything(), renewed);
+  expect(store.read()).toEqual({ kind: "guest", ended: false });
+});
+
+test("在途的写请求已经结束会话时，不再发送退出", async () => {
+  const { gateway, store } = open();
+  await settle();
+  const first = writing(store);
+  const leaving = store.signOut();
+  await first.reply(null);
+  await leaving;
+  expect(gateway.signOut).not.toHaveBeenCalled();
   expect(store.read()).toEqual({ kind: "guest", ended: false });
 });

@@ -25,6 +25,7 @@ var (
 type desk struct {
 	calls     []string
 	failAt    string
+	passes    int // So many calls of failAt succeed first.
 	challenge Challenge
 	proved    bool
 	user      NewUser
@@ -33,13 +34,29 @@ type desk struct {
 	token     []byte
 	reason    string
 	device    []byte
+	known     Challenge // What Examine and Redeem find.
+	kind      string
+	change    Change
+	factor    Factor
+	proposal  Proposal
+	status    string // Of the change of the address.
+	request   Request
 	left      bool // Giving back could still run after the request was gone.
+	looks     []Look
+	spared    []Look
+	next      []Look // What Examine and each Guess were told of the rest.
+	then      [][]Look
+	redeemed  *Challenge // What Redeem finds instead, and says.
+	refused   error
+	reviewed  Review
 }
 
 func (d *desk) step(name string) error {
 	d.calls = append(d.calls, name)
 	if name == d.failAt {
-		return errStore
+		if d.passes--; d.passes < 0 {
+			return errStore
+		}
 	}
 	return nil
 }
@@ -63,11 +80,12 @@ func (d *desk) Waive(ctx context.Context, _ Origin, _ ports.Secret, _ Challenge)
 	d.left = ctx.Err() == nil
 	return d.step("waive")
 }
-func (d *desk) Reject(_ context.Context, _ Origin, _ ports.Secret, _, reason string) error {
-	d.reason = reason
+func (d *desk) Reject(_ context.Context, _ Origin, _ ports.Secret, _, kind, reason string) error {
+	d.kind, d.reason = kind, reason
 	return d.step("reject")
 }
-func (d *desk) Open(_ context.Context, _ Origin, _ ports.Secret, _ Challenge, e Entry) (Session, error) {
+func (d *desk) Open(_ context.Context, _ Origin, _ ports.Secret, c Challenge, e Entry) (Session, error) {
+	d.known.Step = c.Step
 	d.entries = append(d.entries, e)
 	return Session{UID: "U1", Scope: e.Scope}, d.step("open")
 }
@@ -97,7 +115,11 @@ func (d *desk) Hash(context.Context, ports.Secret) (Credential, error) {
 
 type checker struct{ *desk }
 
-func (c checker) Verify(context.Context, ports.Secret, Credential) (bool, error) {
+// Verify takes the text of a hash for its password, if there is one.
+func (c checker) Verify(_ context.Context, p ports.Secret, in Credential) (bool, error) {
+	if in.Hash != nil {
+		return p.Reveal() == string(in.Hash), c.step("check")
+	}
 	return c.proved, c.step("check")
 }
 func (c checker) Hash(ctx context.Context, p ports.Secret) (Credential, error) {
@@ -105,7 +127,7 @@ func (c checker) Hash(ctx context.Context, p ports.Secret) (Credential, error) {
 }
 
 func serviceFor(d *desk, waits *[]time.Duration) Service {
-	return Service{Store: d, Hasher: checker{d}, Letters: sample(), Rules: Standard(), Step: time.Second,
+	return Service{Store: d, Hasher: checker{d}, Letters: sample(), Brand: "Sample", Rules: Standard(), Step: time.Second,
 		Wait: func(_ context.Context, w time.Duration) { *waits = append(*waits, w) }, Now: func() time.Time { return moment }}
 }
 
@@ -124,7 +146,7 @@ func TestRegister(t *testing.T) {
 	if err != nil || !again.Equal(moment.Add(time.Minute)) || !slices.Equal(d.calls, []string{"admit", "hash", "register"}) || !slices.Equal(waits, []time.Duration{time.Second}) {
 		t.Fatal(again, err, d.calls, waits)
 	}
-	if len(d.user.UID) != 16 || d.user.Locale != "en-US" || d.user.Email != mailbox || d.user.Credential.MemoryKiB != 1 || d.user.Link.Letter.To != mailbox {
+	if len(d.user.UID) != 16 || d.user.Locale != "en-US" || d.user.Email != mailbox || d.user.Credential.MemoryKiB != 1 || d.user.Link.Letter.To != mailbox || d.user.Notice(mailbox, "zh-CN").Letter.Template != "mail.accountExists" {
 		t.Fatal("wrong user")
 	}
 	gone, leave := context.WithCancel(t.Context())
@@ -165,8 +187,8 @@ func TestSignIn(t *testing.T) {
 		scope     string
 	}{
 		"right":              {challenge: known, proved: true, scope: "FULL"},
-		"recovery":           {challenge: Challenge{UID: "U1", TwoFactor: true}, proved: true, recovery: true, scope: "RECOVERY"},
-		"second factor":      {challenge: Challenge{UID: "U1", TwoFactor: true}, proved: true, want: ErrUnavailable},
+		"recovery":           {challenge: Challenge{UID: "U1", Factor: bound}, proved: true, recovery: true, scope: "RECOVERY"},
+		"no code":            {challenge: Challenge{UID: "U1", Factor: bound}, proved: true, want: ErrCodeMissing},
 		"unknown":            {proved: true, want: ErrCredentials, reason: "NO_USER"},
 		"wrong password":     {challenge: known, want: ErrCredentials, reason: "BAD_PASSWORD"},
 		"wrong for recovery": {challenge: known, recovery: true, want: ErrCredentials, reason: "BAD_PASSWORD"},
@@ -189,7 +211,7 @@ func TestSignIn(t *testing.T) {
 			t.Error(name, "wrong digests")
 		}
 		// Only a hash that never ran gives its attempt back.
-		if slices.Contains(d.calls, "waive") != (c.failAt == "check") {
+		if slices.Contains(d.calls, "waive") != (c.failAt == "check" || c.want == ErrCodeMissing) {
 			t.Error(name, "gave back", d.calls)
 		}
 		// An unknown address costs the same work.
@@ -213,12 +235,44 @@ func TestDevices(t *testing.T) {
 	in.Device = first.Device
 	d.challenge.Device = deviceDigest(in.Device)
 	again, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, in)
-	if err != nil || !slices.Equal(d.device, deviceDigest(in.Device)) || again.Device != (ports.Secret{}) || again.Keep != 0 || d.entries[1].Device != nil {
-		t.Error("a known browser got another device", err)
+	// Every sign-in starts the full time again, with another secret.
+	if err != nil || !slices.Equal(d.device, deviceDigest(in.Device)) || again.Device == first.Device || again.Keep != first.Keep || !slices.Equal(d.entries[1].Device, deviceDigest(again.Device)) {
+		t.Error("a known browser runs out although its customer comes back", err)
 	}
 	in.Recovery, d.challenge.Device = true, nil
 	if rescue, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, in); err != nil || rescue.Device != (ports.Secret{}) || d.entries[2].Device != nil {
 		t.Error("a recovery made a browser known", err)
+	}
+}
+
+// The desk keeps the clock of the database, and the code belongs to that clock.
+func TestSecondFactor(t *testing.T) {
+	at := bound.code(100)
+	for name, c := range map[string]struct {
+		code   string
+		at     int64
+		failAt string
+		want   error
+		calls  string
+	}{
+		"right":         {at, 100, "", nil, "challenge check examine guess pardon spare open"},
+		"early":         {at, 99, "", nil, "challenge check examine guess pardon spare open"},
+		"late":          {at, 101, "", nil, "challenge check examine guess pardon spare open"},
+		"too late":      {at, 102, "", ErrCode, "challenge check examine guess reject"},
+		"too early":     {at, 98, "", ErrCode, "challenge check examine guess reject"},
+		"locked":        {at, 100, "examine", errStore, "challenge check examine waive"},
+		"not pardoned":  {at, 100, "pardon", errStore, "challenge check examine guess pardon"},
+		"no look left":  {at, 100, "guess", errStore, "challenge check examine guess pardon waive"},
+		"not spared":    {at, 100, "spare", errStore, "challenge check examine guess pardon spare"},
+		"not logged":    {at, 102, "reject", errStore, "challenge check examine guess reject"},
+		"not a code":    {"abcdef", 100, "", ErrCode, "challenge check examine guess reject"},
+		"another place": {at + "0", 100, "", ErrCode, "challenge check examine guess reject"},
+	} {
+		d := &desk{challenge: Challenge{UID: "U1", Factor: bound}, proved: true, failAt: c.failAt, known: Challenge{UID: "U1", At: time.Unix(c.at*30, 0)}}
+		_, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, SignIn{Email: mailbox, Password: secret, Code: ports.NewSecret(c.code)})
+		if err != c.want || strings.Join(d.calls, " ") != c.calls || err == nil && d.known.Step != 100 || c.want == ErrCode && (d.kind != "SIGN_IN" || d.reason != "BAD_CODE") || len(d.looks) > 0 && d.looks[0] != AtCode || len(d.spared) > 0 && d.spared[0] != AtCode {
+			t.Error(name, err, d.calls, d.known.Step)
+		}
 	}
 }
 
@@ -282,6 +336,13 @@ func TestSendVerification(t *testing.T) {
 func TestLetters(t *testing.T) {
 	link := sample().link(mailbox, "zh-CN", VerifyEmail, 30*time.Minute)
 	l := link.Letter
+	if link.Purpose != "VERIFY_EMAIL" {
+		t.Error("a link for anything")
+	}
+	// Whoever has an account already gets a link without a token.
+	if n := sample().link(mailbox, "en-US", accountExists, time.Minute); n.Purpose != "" || strings.Contains(n.Letter.Body.Reveal(), "token") || !strings.Contains(n.Letter.Body.Reveal(), "\nhttps://wallet.example.test/app .") || len(n.Digest) != 32 {
+		t.Error("wrong notice", n.Letter.Body.Reveal())
+	}
 	head, rest, ok := strings.Cut(l.Body.Reveal(), "https://wallet.example.test/app#/verify-email?token=")
 	token, tail, _ := strings.Cut(rest, " ")
 	if !ok || head != "zh-CN mail.verifyEmail.body Sample 30 \n" || tail != ". help@example.test" || !slices.Equal(tokenDigest(token), link.Digest) || len(token) != 43 {
@@ -313,6 +374,9 @@ func TestRules(t *testing.T) {
 		"near below own": func(r *Rules) { r.Peer.Near = 29 }, "wide below near": func(r *Rules) { r.Peer.Wide = 59 },
 		"window": func(r *Rules) { r.Window = 0 }, "device": func(r *Rules) { r.Device = 0 }, "long device": func(r *Rules) { r.Device = 181 * 24 * time.Hour }, "resend": func(r *Rules) { r.Resend = 0 },
 		"link": func(r *Rules) { r.Link = 0 }, "full": func(r *Rules) { r.Full = 0 }, "idle": func(r *Rules) { r.Idle = 0 }, "rescue": func(r *Rules) { r.Rescue = 0 },
+		"proof": func(r *Rules) { r.Proof = 0 }, "looks": func(r *Rules) { r.Guess.Window = 0 }, "looks of a day": func(r *Rules) { r.Guess.Day = 4 }, "letters": func(r *Rules) { r.Letters = 0 }, "fresh": func(r *Rules) { r.Fresh = 9 }, "too slow": func(r *Rules) { r.Slow += time.Second }, "slow": func(r *Rules) { r.Slow = time.Second },
+		"review": func(r *Rules) { r.Review = 0 }, "long review": func(r *Rules) { r.Review += time.Second }, "enrolment": func(r *Rules) { r.Enrol = 0 }, "short cooldown": func(r *Rules) { r.Cooldown = 23 * time.Hour },
+		"odd cooldown": func(r *Rules) { r.Cooldown += time.Minute }, "long cooldown": func(r *Rules) { r.Cooldown = 721 * time.Hour },
 		"long link": func(r *Rules) { r.Link = 25 * time.Hour }, "long session": func(r *Rules) { r.Full = 31 * 24 * time.Hour }, "long rescue": func(r *Rules) { r.Rescue = 31 * 24 * time.Hour },
 	} {
 		r := Standard()
@@ -320,7 +384,12 @@ func TestRules(t *testing.T) {
 			t.Error("accepted", name)
 		}
 	}
-	if (Refusal{Code: "RATE_LIMITED"}).Error() != "wallet request refused: RATE_LIMITED" || Limited(moment).RetryAt != moment || Locked(moment).Code != "ACCOUNT_LOCKED" {
+	for n, want := range map[int][2]time.Duration{1: {1, 1}, 10: {1, 1}, 11: {2, 1}, 12: {4, 1}, 13: {8, 1}, 14: {15, 1}, 40: {15, 1}, 41: {15, 15}, 1000: {15, 15}} {
+		if r := Standard(); r.Gap(n, false) != want[0]*time.Minute || r.Gap(n, true) != want[1]*time.Minute {
+			t.Error("wrong interval", n, r.Gap(n, false), r.Gap(n, true))
+		}
+	}
+	if (Refusal{Code: "RATE_LIMITED"}).Error() != "wallet request refused: RATE_LIMITED" || Limited(moment).RetryAt != moment || Locked(moment).Code != "ACCOUNT_LOCKED" || Cooling(moment) != (Refusal{Code: "SECURITY_COOLDOWN", RetryAt: moment}) {
 		t.Error("wrong refusal")
 	}
 }

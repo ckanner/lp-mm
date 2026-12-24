@@ -6,6 +6,7 @@
     "./WalletApp": "./src/WalletApp.tsx",
     "./format": "./src/format.ts",
     "./gateway": "./src/gateway.ts",
+    "./links": "./src/links.ts",
     "./session": "./src/session.ts",
     "./text": "./src/text.tsx"
   },

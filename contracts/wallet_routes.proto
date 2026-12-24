@@ -26,6 +26,8 @@ service Wallet {
   rpc ChangeEmail(ChangeEmailRequest) returns (EmailChange) { option (api.post) = "/wallet/v1/email/change"; }
   rpc ReadEmailChange(Nothing) returns (EmailChange) { option (api.get) = "/wallet/v1/email/change"; }
   rpc CancelEmailChange(Nothing) returns (EmailChange) { option (api.delete) = "/wallet/v1/email/change"; }
+  // Both links need a FULL session of the customer who asked, as VerifyEmail does.
+  // The last one ends all sessions of the customer, this one included.
   rpc ConfirmEmailChange(TokenRequest) returns (EmailChange) { option (api.post) = "/wallet/v1/email/change/confirm"; }
   rpc SetFundPassword(FundPasswordRequest) returns (WalletSession) { option (api.put) = "/wallet/v1/fund-password"; }
   rpc EnrollTotp(TotpEnrollRequest) returns (TotpEnrollment) { option (api.post) = "/wallet/v1/totp/enrollment"; }

@@ -34,7 +34,7 @@ type Runtime struct {
 	PlatformOrigin, OpsOrigin             string
 	PlatformProxy, OpsProxy               string
 	WalletAddr, WalletOrigin, WalletProxy string
-	WalletFile                            string
+	WalletFile, Operator, Reference       string
 }
 
 type persistentConfig struct {
@@ -77,6 +77,9 @@ func (r Runtime) Start(ctx context.Context) error {
 	}
 	if strings.HasPrefix(r.Action, "receipt-") {
 		return r.receipt(ctx, os.Environ(), os.Stdin, os.Stdout, localPool)
+	}
+	if r.Action == walletRekey {
+		return r.rekey(ctx, os.Environ(), os.Stdout, localPool)
 	}
 	return r.start(ctx, runtimeDeps{pool: localPool, seed: persistentSeed, onboard: persistentOnboard, serve: persistentRun, enabled: enabled}, os.Environ())
 }
@@ -166,8 +169,10 @@ func (r Runtime) valid(env []string) bool {
 			return false
 		}
 	}
-	// Only the wallet process holds the keys of the customers.
-	if r.WalletFile != "" && r.Action != "wallet" {
+	// Only the wallet process holds the keys of the customers, and the command
+	// that replaces them.
+	rekey := r.Action == walletRekey
+	if r.WalletFile != "" && r.Action != "wallet" && !rekey || r.Operator+r.Reference != "" && !rekey {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)
@@ -182,6 +187,9 @@ func (r Runtime) valid(env []string) bool {
 	}
 	if r.admin() {
 		return r.DatabaseFile == ""
+	}
+	if rekey {
+		return r.DatabaseFile == "" && r.WalletFile != ""
 	}
 	if r.Action == "worker" {
 		return true

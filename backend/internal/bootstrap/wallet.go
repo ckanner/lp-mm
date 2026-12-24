@@ -113,13 +113,18 @@ func readWallet(path, origin string) (*walletSetup, error) {
 // sharedLetters uses the texts of the contract. The site and the support address
 // belong to the installation, not to the samples of the contract.
 func sharedLetters(origin, support string) *walletauth.Letters {
-	var brand struct{ Name string }
 	texts := map[string]map[string]string{"zh-CN": {}, "en-US": {}}
 	zh, en := texts["zh-CN"], texts["en-US"]
-	for source, target := range map[string]any{walletspec.Brand: &brand, walletspec.ZhCN: &zh, walletspec.EnUS: &en} {
+	for source, target := range map[string]any{walletspec.ZhCN: &zh, walletspec.EnUS: &en} {
 		_ = json.Unmarshal([]byte(source), target) // Generated from checked files.
 	}
-	return &walletauth.Letters{Origin: origin, Brand: brand.Name, Support: support, Text: func(locale, key string) string { return texts[locale][key] }}
+	return &walletauth.Letters{Origin: origin, Brand: walletBrand(), Support: support, Text: func(locale, key string) string { return texts[locale][key] }}
+}
+
+func walletBrand() string {
+	var brand struct{ Name string }
+	_ = json.Unmarshal([]byte(walletspec.Brand), &brand) // Generated from a checked file.
+	return brand.Name
 }
 
 // walletAccounts assembles the use cases and, with a mail server, the courier.
@@ -129,7 +134,7 @@ func walletAccounts(in *walletSetup, db localCluster) (walletauth.Service, *wall
 	if err != nil {
 		return walletauth.Service{}, nil, err
 	}
-	service := walletauth.Service{Store: accounts, Hasher: passhash.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Rules: rules,
+	service := walletauth.Service{Store: accounts, Hasher: passhash.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Brand: walletBrand(), Rules: rules,
 		Step: walletStep, Wait: walletauth.Pause, Now: time.Now}
 	if in.sender == nil {
 		slog.Warn("钱包未配置发信服务器，注册与验证邮件不可用")

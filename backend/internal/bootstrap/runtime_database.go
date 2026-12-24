@@ -91,13 +91,13 @@ const walletGrant = `
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
   wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,wallet_recon_runs,channel_balance_snapshots,channel_health FROM lpmm_app;
  GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
- GRANT UPDATE(status,last_step,status_at) ON wallet_totp_factors TO lpmm_app;
+ GRANT UPDATE(status,last_step,status_at,secret_cipher,secret_key_version) ON wallet_totp_factors TO lpmm_app;
  GRANT UPDATE(consumed_at,voided_at,target_email_hmac,target_email_hmac_key_version) ON wallet_email_tokens TO lpmm_app;
  GRANT UPDATE(old_confirmed_at,new_confirmed_at,status,status_at,old_email_hmac,old_email_hmac_key_version,new_email_cipher,new_email_key_version,
   new_email_hmac,new_email_hmac_key_version) ON wallet_email_changes TO lpmm_app;
  GRANT UPDATE(seen_at,revoked_at) ON wallet_sessions TO lpmm_app;
  GRANT UPDATE(failures,window_from,locked_until,updated_at,subject_hmac,subject_hmac_key_version) ON wallet_login_guards TO lpmm_app;
- GRANT UPDATE(status,reviewed_by,reviewed_at,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
+ GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
  GRANT UPDATE(status,attempts,due_at,lease_owner,lease_until,last_error,status_at,payload_hmac,payload_hmac_key_version,payload_cipher,payload_key_version) ON wallet_mail_outbox TO lpmm_app;
  GRANT UPDATE(applicant_type,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
  GRANT UPDATE(status,status_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;

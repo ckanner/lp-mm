@@ -16,6 +16,11 @@ function endpoint(value) {
   return url;
 }
 
+// A dual-stack socket writes an IPv4 peer as an IPv6 address.
+function plainAddress(value) {
+  return value.replace(/^::ffff:(?=\d+(?:\.\d+){3}$)/, "");
+}
+
 const sites = {
   platform: { port: "5173", api: "8080", prefix: "/v1/", limit: 65536 },
   ops: { port: "5174", api: "8081", prefix: "/ops/v1/", limit: 262144 },
@@ -29,6 +34,12 @@ export function configuration(args, env) {
   const defaults = sites[app];
   const listen = env.LPMM_SITE_LISTEN ?? "127.0.0.1";
   const port = env.LPMM_SITE_PORT ?? defaults.port;
+  // The load balancer in front of this site, by the address it connects from.
+  const peer = env.LPMM_SITE_PROXY;
+  assert(
+    peer === undefined || (isIP(peer) && plainAddress(peer) === peer),
+    "受信入口须为规范的单个 IP",
+  );
   assert(
     isIP(listen) && /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535,
     "监听地址或端口无效",
@@ -61,6 +72,7 @@ export function configuration(args, env) {
     app,
     listen,
     port: Number(port),
+    peer,
     site,
     api,
     tls,
@@ -128,6 +140,17 @@ function end(res, status) {
   res.end();
 }
 
+// The address of the customer. Without a configured entrance it is the peer of
+// this connection, and a header is never read. Behind one, only that peer may
+// speak, and it names exactly one address. undefined refuses the request.
+function clientOf(config, req) {
+  const peer = plainAddress(req.socket.remoteAddress);
+  if (config.peer === undefined) return peer;
+  const named = req.headersDistinct["x-lpmm-client-ip"] ?? [];
+  if (peer !== config.peer || named.length !== 1 || !isIP(named[0])) return undefined;
+  return plainAddress(named[0]);
+}
+
 // The wallet also knows a browser by a cookie of its own.
 function own(config, cookie) {
   const [name] = cookie.split("=", 1);
@@ -146,11 +169,11 @@ const allowed = [
   "x-csrf-token",
   "x-account-id",
 ];
-function upstream(config, req, large) {
+function upstream(config, req, large, client) {
   // Browser-supplied address headers never enter the allowlist.
   const headers = {
     host: config.site.host,
-    "x-lpmm-client-ip": req.socket.remoteAddress,
+    "x-lpmm-client-ip": client,
     "x-lpmm-site-proxy": config.app,
   };
   for (const name of allowed) {
@@ -193,7 +216,9 @@ async function proxy(config, req, res) {
   if (limit === undefined) return end(res, 404);
   const write = req.method !== "GET";
   const h = req.headers;
+  const client = clientOf(config, req);
   if (
+    client === undefined ||
     h["x-lpmm-site-proxy"] !== undefined ||
     (write && !h.origin) ||
     (h["sec-fetch-site"] !== undefined && h["sec-fetch-site"] !== "same-origin") ||
@@ -214,7 +239,7 @@ async function proxy(config, req, res) {
     if (large && !req.complete) res.setHeader("connection", "close");
   };
   try {
-    const response = await upstream(config, req, large);
+    const response = await upstream(config, req, large, client);
     settle();
     if (response.statusCode >= 300 && response.statusCode < 400) {
       response.destroy();

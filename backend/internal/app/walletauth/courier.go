@@ -24,8 +24,17 @@ type Outcome struct {
 	Delay  time.Duration
 }
 
+// Claimed is what one look into the outbox has found.
+type Claimed int
+
+const (
+	Nothing Claimed = iota // Nothing is due.
+	Ended                  // A letter that nobody can use any more. The next one may be due.
+	Held                   // This process has the job.
+)
+
 type Outbox interface {
-	Claim(context.Context) (Job, bool, error)
+	Claim(context.Context) (Job, Claimed, error)
 	// Settle turns an open outcome of the last attempt into a failure.
 	Settle(context.Context, Job, Outcome) error
 }
@@ -45,13 +54,13 @@ type Courier struct {
 func (c Courier) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		job, found, err := c.Outbox.Claim(ctx)
-		if err == nil && found {
+		if err == nil && found == Held {
 			err = c.deliver(ctx, job)
 		}
 		if err != nil && ctx.Err() == nil {
 			c.Report("OUTBOX_UNAVAILABLE")
 		}
-		if err != nil || !found {
+		if err != nil || found == Nothing {
 			c.Wait(ctx, c.Idle)
 		}
 	}
