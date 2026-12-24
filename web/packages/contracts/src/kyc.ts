@@ -22,37 +22,62 @@ export interface KycDocument {
 }
 
 type Values = Readonly<Record<string, string>>;
-interface Condition {
-  readonly field?: string;
-  readonly in?: readonly string[];
-  readonly any?: readonly Condition[];
-  readonly atLeast?: "ownershipThreshold";
+/** Asks about a field of the same section. */
+type Condition<Id extends string = string> =
+  | (Asks<Id> & { readonly in: readonly string[]; readonly atLeast?: never })
+  | (Asks<Id> & { readonly in?: never; readonly atLeast: "ownershipThreshold" })
+  | {
+      readonly any: readonly Condition<Id>[];
+      readonly field?: never;
+      readonly in?: never;
+      readonly atLeast?: never;
+    };
+interface Asks<Id extends string> {
+  readonly field: Id;
+  readonly any?: never;
 }
-type Need = boolean | Condition;
-interface Section {
+type Need<Id extends string> = boolean | Condition<Id>;
+interface Section<Id extends string = string> {
   readonly fields: readonly {
-    readonly id: string;
-    readonly type: string;
-    readonly required: Need;
+    readonly id: Id;
+    readonly type: keyof typeof kycFields.types;
+    readonly tier: string;
+    readonly required: Need<Id>;
     readonly otherwise?: "optional";
-    readonly typeWhen?: readonly { readonly when: Condition; readonly type: string }[];
+    readonly typeWhen?: readonly {
+      readonly when: Condition<Id>;
+      readonly type: keyof typeof kycFields.types;
+    }[];
   }[];
-  readonly attachments: readonly { readonly slot: string; readonly required: Need }[];
+  readonly attachments: readonly { readonly slot: string; readonly required: Need<Id> }[];
 }
-interface Rule {
-  readonly reports: string;
-  readonly when?: Condition;
-  readonly each?: Condition;
-  readonly atLeastOne?: Condition;
-  readonly none?: Condition;
+type Rule<Id extends string = string, Applicant extends string = string> = {
+  readonly id: string;
+  readonly when?: Condition<Applicant>;
+} & (
+  | (Part<Id> & { readonly each: Condition<Id>; readonly atLeastOne?: never })
+  | (Part<Applicant | "owners"> & { readonly each?: never; readonly atLeastOne: Condition<Id> })
+  | {
+      readonly reports: Applicant | "owners";
+      readonly each?: never;
+      readonly atLeastOne?: never;
+      readonly none: Condition<Id>;
+    }
+);
+interface Part<Id extends string> {
+  readonly reports: Id;
+  readonly none?: never;
 }
-interface Owners extends Section {
+interface Owners<Id extends string = string, Applicant extends string = string>
+  extends Section<Id> {
   readonly min: number;
   readonly max: number;
-  readonly rules: readonly Rule[];
+  readonly idPattern: string;
+  readonly rules: readonly Rule<Id, Applicant>[];
 }
 interface Kind {
   readonly max?: number;
+  readonly scale?: 2;
   readonly pattern?: string;
   readonly algorithm?: keyof typeof algorithms;
   readonly notAfter?: "today";
@@ -75,12 +100,51 @@ const algorithms = {
   ssnAssignedRange: (v: string) => !/^(000|666|9)|-00-|-0000$/.test(v),
 };
 
-// The assignments fail to compile when the matrix has a rule that is not known here.
-const kinds: Readonly<Record<string, Kind>> = kycFields.types;
-const nobody: Owners = { fields: [], attachments: [], min: 0, max: 0, rules: [] };
+type IdOf<S extends { readonly fields: readonly { readonly id: string }[] }> =
+  S["fields"][number]["id"];
+interface Business<Id extends string, Owner extends string> extends Section<Id> {
+  readonly owners: Owners<Owner, Id>;
+}
+interface Matrix {
+  readonly version: number;
+  readonly notes: Values;
+  readonly ownershipThreshold: string;
+  readonly restrictedCountries: readonly string[];
+  readonly usStates: readonly string[];
+  readonly upload: { readonly maxBytes: number; readonly mediaTypes: readonly string[] };
+  readonly blank: string;
+  readonly types: Readonly<Record<string, Kind>>;
+  readonly individual: Section<IdOf<typeof kycFields.individual>>;
+  readonly business: Business<
+    IdOf<typeof kycFields.business>,
+    IdOf<typeof kycFields.business.owners>
+  >;
+  readonly recovery: Pick<Section, "attachments">;
+}
+type KeyOf<T> = T extends unknown ? keyof T : never;
+type At<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
+/** The member names, at any depth, that a value has and its shape does not. */
+type Unknown<T, Shape> = T extends readonly (infer E)[]
+  ? Unknown<E, At<Shape, number>>
+  : T extends object
+    ? { [K in keyof T]: K extends KeyOf<Shape> ? Unknown<T[K], At<Shape, K>> : K }[keyof T]
+    : never;
+
+// Fails to compile when the matrix has a rule that is not known here: a member that nobody
+// reads, or a condition about a field that does not exist.
+const matrix: Unknown<typeof kycFields, Matrix> extends never ? Matrix : never = kycFields;
+const kinds = matrix.types;
+const nobody: Owners = {
+  fields: [],
+  attachments: [],
+  min: 0,
+  max: 0,
+  idPattern: "",
+  rules: [],
+};
 const parts: Readonly<Record<ApplicantType, { body: Section; own: Owners }>> = {
-  INDIVIDUAL: { body: kycFields.individual, own: nobody },
-  BUSINESS: { body: kycFields.business, own: kycFields.business.owners },
+  INDIVIDUAL: { body: matrix.individual, own: nobody },
+  BUSINESS: { body: matrix.business, own: matrix.business.owners },
 };
 const blank = new RegExp(kycFields.blank, "u");
 const ownerIds = new RegExp(kycFields.business.owners.idPattern, "u");
@@ -89,7 +153,7 @@ const share = new RegExp(kycFields.types.percent.pattern, "u");
 const kindOf = (name: string) => kinds[name] as Kind;
 const partsOf = (type: string) =>
   Object.hasOwn(parts, type) ? parts[type as ApplicantType] : undefined;
-const answer = (values: Values, name = "") =>
+const answer = (values: Values, name: string) =>
   Object.hasOwn(values, name) ? (values[name] as string) : "";
 
 /** Hundredths of a percentage, or less than nothing if it is none. */
@@ -103,11 +167,11 @@ function holds(c: Condition, values: Values): boolean {
   if (c.any) return c.any.some((part) => holds(part, values));
   const value = answer(values, c.field);
   if (c.atLeast) return hundredths(value) >= hundredths(kycFields[c.atLeast]);
-  return c.in?.includes(value) === true;
+  return c.in.includes(value);
 }
 
 /** Whether something must be there, and whether it must not. */
-function needs(need: Need, values: Values) {
+function needs(need: Need<string>, values: Values) {
   if (typeof need === "boolean") return { must: need, never: false };
   const met = holds(need, values);
   return { must: met, never: !met };
@@ -157,13 +221,14 @@ function papers(
 function together(rules: readonly Rule[], form: KycForm): string[] {
   return rules.flatMap((rule) => {
     if (rule.when && !holds(rule.when, form.fields)) return [];
-    const { each, atLeastOne, none } = rule;
+    const { each } = rule;
     if (each)
       return form.owners
         .filter((o) => !holds(each, o.fields))
         .map((o) => `owners.${o.ownerId}.${rule.reports}`);
     const met = (c: Condition) => form.owners.some((o) => holds(c, o.fields));
-    return (atLeastOne && !met(atLeastOne)) || (none && met(none)) ? [rule.reports] : [];
+    const wrong = rule.none ? met(rule.none) : !met(rule.atLeastOne);
+    return wrong ? [rule.reports] : [];
   });
 }
 

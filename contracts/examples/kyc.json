@@ -687,6 +687,398 @@
    ]
   },
   {
+   "name": "只有零宽空格等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\u200b"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有字节序标记等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\ufeff"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有零宽连字符等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\u200d\u200c"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有软连字符与词连接符等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\u00ad\u2060"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有韩文填充符等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\u3164\u115f\u1160\uffa0"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有盲文空格等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\u2800"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有变体选择符等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\ufe0f\udb40\udd00\u180b"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有标签字符等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\udb40\udc01\udb40\udc41"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "只有空格夹零宽空格等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": " \u200b\n　"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "选填项只有不可见字符等于没有填写",
+   "form": "china",
+   "fields": {
+    "middleName": "\u200b"
+   },
+   "want": []
+  },
+  {
+   "name": "多余字段只有不可见字符时不算提交",
+   "form": "america",
+   "fields": {
+    "chinaIdNumber": "\ufeff"
+   },
+   "want": []
+  },
+  {
+   "name": "单行文字含行分隔符",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u2028x"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含段分隔符",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u2029x"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含换行",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\nx"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含制表符",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\tx"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含响铃",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u0007x"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含删除符",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u007fx"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含下一行控制符",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u0085x"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含从右到左覆盖",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u202ex"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含方向隔离",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u2066x\u2069x"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含从右到左标记",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u200fx"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "单行文字含阿拉伯字母标记",
+   "form": "china",
+   "fields": {
+    "firstName": "Wei\u061cx"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "选填项只有行分隔符也不收",
+   "form": "china",
+   "fields": {
+    "middleName": "\u2028"
+   },
+   "want": [
+    "middleName"
+   ]
+  },
+  {
+   "name": "选填项只有从右到左覆盖也不收",
+   "form": "china",
+   "fields": {
+    "middleName": "\u202e"
+   },
+   "want": [
+    "middleName"
+   ]
+  },
+  {
+   "name": "选填项只有响铃也不收",
+   "form": "china",
+   "fields": {
+    "middleName": "\u0007"
+   },
+   "want": [
+    "middleName"
+   ]
+  },
+  {
+   "name": "证件号含从右到左覆盖",
+   "form": "china",
+   "fields": {
+    "passportNumber": "E1\u202e2"
+   },
+   "want": [
+    "passportNumber"
+   ]
+  },
+  {
+   "name": "中文姓名含从右到左覆盖",
+   "form": "china",
+   "fields": {
+    "nativeName": "陈\u202e伟"
+   },
+   "want": [
+    "nativeName"
+   ]
+  },
+  {
+   "name": "长文字可以换行与缩进",
+   "form": "china",
+   "fields": {
+    "profile": "a\r\n\tb\n"
+   },
+   "want": []
+  },
+  {
+   "name": "长文字含行分隔符",
+   "form": "china",
+   "fields": {
+    "profile": "a\u2028b"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "长文字含响铃",
+   "form": "china",
+   "fields": {
+    "profile": "a\u0007b"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "长文字含垂直制表符",
+   "form": "china",
+   "fields": {
+    "profile": "a\u000bb"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "长文字含换页符",
+   "form": "china",
+   "fields": {
+    "profile": "a\fb"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "长文字含从右到左覆盖",
+   "form": "china",
+   "fields": {
+    "profile": "a\u202eb"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "长文字含方向隔离",
+   "form": "china",
+   "fields": {
+    "profile": "a\u2069b"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "长文字含下一行控制符",
+   "form": "china",
+   "fields": {
+    "profile": "a\u0085b"
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "姓名可以含组合附加符",
+   "form": "elsewhere",
+   "fields": {
+    "firstName": "Jose\u0301"
+   },
+   "want": []
+  },
+  {
+   "name": "姓名可以含阿拉伯文",
+   "form": "elsewhere",
+   "fields": {
+    "firstName": "محم\u0651د"
+   },
+   "want": []
+  },
+  {
+   "name": "姓名可以含波斯文零宽不连字",
+   "form": "elsewhere",
+   "fields": {
+    "firstName": "علی\u200cرضا"
+   },
+   "want": []
+  },
+  {
+   "name": "姓名可以含天城文零宽连字",
+   "form": "elsewhere",
+   "fields": {
+    "firstName": "र\u094d\u200dय"
+   },
+   "want": []
+  },
+  {
+   "name": "姓名可以含蒙古文变体选择符",
+   "form": "elsewhere",
+   "fields": {
+    "firstName": "ᠠ\u180b"
+   },
+   "want": []
+  },
+  {
+   "name": "中文姓名可以含异体字选择符",
+   "form": "china",
+   "fields": {
+    "nativeName": "葛\udb40\udd00伟"
+   },
+   "want": []
+  },
+  {
    "name": "空的选填项等于没有填写",
    "form": "china",
    "fields": {

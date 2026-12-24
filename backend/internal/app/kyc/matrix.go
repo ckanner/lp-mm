@@ -5,6 +5,7 @@
 package kyc
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -44,7 +45,7 @@ type condition struct {
 
 // need is true, false, or a condition.
 type need struct {
-	always bool
+	always *bool
 	when   *condition
 }
 
@@ -52,14 +53,22 @@ func (n *need) UnmarshalJSON(raw []byte) error {
 	if json.Unmarshal(raw, &n.always) == nil {
 		return nil
 	}
-	return json.Unmarshal(raw, &n.when)
+	return strict(raw, &n.when)
+}
+
+// strict refuses a member that has no field here, at any depth. A decoder does
+// not hand this on to the methods it calls.
+func strict(raw []byte, out any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode(out)
 }
 
 type field struct {
-	ID, Type  string
-	Required  need
-	Otherwise string
-	TypeWhen  []struct {
+	ID, Type, Tier string
+	Required       need
+	Otherwise      string
+	TypeWhen       []struct {
 		When condition
 		Type string
 	}
@@ -80,7 +89,7 @@ type rule struct {
 }
 
 type kind struct {
-	Max                          int
+	Max, Scale                   int
 	Pattern, Algorithm, NotAfter string
 	Values                       []string
 	pattern                      *regexp.Regexp
@@ -93,7 +102,8 @@ type owners struct {
 	Rules     []rule
 }
 
-// Matrix is one version of the shared table.
+// Matrix is one version of the shared table. Nothing here follows its notes nor
+// what it says about uploads, recoveries and restricted countries.
 type Matrix struct {
 	Version            int32
 	Blank              string
@@ -105,6 +115,8 @@ type Matrix struct {
 		section
 		Owners owners
 	}
+	Notes, Upload, Recovery, RestrictedCountries json.RawMessage
+
 	blank, ids *regexp.Regexp
 	countries  []string
 }
@@ -118,7 +130,7 @@ var ErrMatrix = errors.New("the shared field matrix has a rule that is not known
 func Parse(matrix, countries string) (*Matrix, error) {
 	var m Matrix
 	var iso struct{ Codes []string }
-	if err := errors.Join(json.Unmarshal([]byte(matrix), &m), json.Unmarshal([]byte(countries), &iso)); err != nil {
+	if err := errors.Join(strict([]byte(matrix), &m), json.Unmarshal([]byte(countries), &iso)); err != nil {
 		return nil, err
 	}
 	m.countries = iso.Codes
@@ -127,7 +139,7 @@ func Parse(matrix, countries string) (*Matrix, error) {
 	m.ids, bad[1] = regexp.Compile(m.Business.Owners.IDPattern)
 	for name, k := range m.Types {
 		k.pattern, bad[2] = regexp.Compile(k.Pattern)
-		if bad[2] != nil || k.Algorithm != "" && algorithms[k.Algorithm] == nil || k.NotAfter != "" && k.NotAfter != "today" {
+		if bad[2] != nil || k.Algorithm != "" && algorithms[k.Algorithm] == nil || k.NotAfter != "" && k.NotAfter != "today" || k.Scale != 0 && (name != "percent" || k.Scale != 2) {
 			return nil, ErrMatrix
 		}
 		m.Types[name] = k
@@ -140,26 +152,69 @@ func Parse(matrix, countries string) (*Matrix, error) {
 }
 
 func (m *Matrix) known() bool {
-	for _, s := range []section{m.Individual, m.Business.section, m.Business.Owners.section} {
+	body, own := m.Business.section, m.Business.Owners
+	for _, s := range []section{m.Individual, body, own.section} {
 		for _, f := range s.Fields {
 			names := []string{f.Type}
 			for _, w := range f.TypeWhen {
-				names = append(names, w.Type)
+				if names = append(names, w.Type); !m.follows(s, &w.When) {
+					return false
+				}
 			}
-			if f.Otherwise != "" && f.Otherwise != "optional" || slices.ContainsFunc(names, func(name string) bool { _, ok := m.Types[name]; return !ok }) {
+			if f.Otherwise != "" && f.Otherwise != "optional" || !m.needed(s, f.Required) || slices.ContainsFunc(names, func(name string) bool { _, ok := m.Types[name]; return !ok }) {
+				return false
+			}
+		}
+		for _, a := range s.Attachments {
+			if a.Slot == "" || !m.needed(s, a.Required) {
 				return false
 			}
 		}
 	}
-	return !slices.ContainsFunc(m.Business.Owners.Rules, func(r rule) bool {
-		parts := 0
+	return !slices.ContainsFunc(own.Rules, func(r rule) bool {
+		where, parts := body, 0
+		if r.Each != nil {
+			where = own.section
+		}
 		for _, c := range []*condition{r.Each, r.AtLeastOne, r.None} {
 			if c != nil {
-				parts++
+				if parts++; !m.follows(own.section, c) {
+					return true
+				}
 			}
 		}
-		return parts != 1 || r.Reports == ""
+		return parts != 1 || r.When != nil && !m.follows(body, r.When) || where.kind(r.Reports) == "" && (r.Each != nil || r.Reports != "owners")
 	})
+}
+
+func (m *Matrix) needed(s section, n need) bool {
+	if n.when != nil {
+		return m.follows(s, n.when)
+	}
+	return n.always != nil
+}
+
+// follows says whether a condition is of one kind, and asks about a field of the
+// section for values that this field can have.
+func (m *Matrix) follows(s section, c *condition) bool {
+	name := s.kind(c.Field)
+	switch {
+	case c.Any != nil:
+		return len(c.Any) > 0 && c.Field == "" && c.In == nil && c.AtLeast == "" && !slices.ContainsFunc(c.Any, func(c condition) bool { return !m.follows(s, &c) })
+	case c.AtLeast != "":
+		return c.AtLeast == threshold && c.In == nil && name == "percent"
+	}
+	return name != "" && len(c.In) > 0 && !slices.ContainsFunc(c.In, func(value string) bool { return !m.valid(m.Types[name], value, "") })
+}
+
+// kind is the type of a field, or nothing if there is no such field.
+func (s section) kind(id string) string {
+	for _, f := range s.Fields {
+		if f.ID == id {
+			return f.Type
+		}
+	}
+	return ""
 }
 
 // Check returns the fields of a complete application that need a correction.
@@ -286,7 +341,7 @@ func (m *Matrix) loose(prefix, whole string, s section, values map[string]string
 // needs says whether something must be there, and whether it must not.
 func (m *Matrix) needs(n need, values map[string]string) (must, never bool) {
 	if n.when == nil {
-		return n.always, false
+		return *n.always, false
 	}
 	met := m.holds(*n.when, values)
 	return met, !met

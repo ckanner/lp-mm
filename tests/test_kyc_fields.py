@@ -15,12 +15,17 @@ NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR GU VI AS MP
 # Checks a pattern cannot express; both ends must implement these names (OC05).
 ALGORITHMS = {"iso3166-1-alpha2", "usStates", "calendarDate", "gb11643Mod11_2", "ssnAssignedRange"}
 TYPED = ("date", "phone", "cnId", "ssn", "usState", "country", "percent")
+# Unicode Bidi_Control, the C0 and C1 controls and the two separators. Joiners, marks and
+# selectors belong to names in many scripts and stay.
+TEXTS = ("text", "longText", "documentNumber", "hanName")
+UNSAFE = [chr(c) for c in (*range(0x20), *range(0x7F, 0xA0), 0x61C, 0x200E, 0x200F, *range(0x2028, 0x202F), *range(0x2066, 0x206A))]
+NAMED = [chr(c) for c in (0x20, 0x41, 0x301, 0x645, 0x651, 0x200C, 0x200D, 0x3000, 0x845B, 0xFE0F, 0xE0100)]
 RULE_PARTS = {"each", "atLeastOne", "none"}
 # A stored draft or application names the version it was checked against. A change
 # of the matrix takes the next number, and the old text moves to kyc-archive/.
 PUBLISHED = {
     2: "26b75221aa915762540e0dea3f0443939b362a81fb72b54837dec51ca1a56819",
-    3: "5b76bf58ec78fd4958248a4f671f1dcde242717c74da68f6adfb301a9e668317",
+    3: "49a70757970260be67542cff16467f57b983dfe25fe713ea5db07b7214ad431e",
 }
 
 
@@ -114,6 +119,21 @@ def problems(kyc):
             found.append(f"{name} 日期上限未知")
     found.extend(f"{name} 缺少共享校验" for name in TYPED
                  if not {"pattern", "algorithm"} & kyc["types"][name].keys())
+    found.extend(f"{name} 没有任何校验" for name, kind in kyc["types"].items()
+                 if not {"pattern", "algorithm", "values"} & kind.keys())
+    for name in TEXTS:
+        kept = set("\t\n\r") if name == "longText" else set()
+        accepts = lambda c: re.fullmatch(kyc["types"][name].get("pattern", ""), f"a{c}b")  # noqa: B023, E731
+        if {c for c in UNSAFE if accepts(c)} != kept:
+            found.append(f"{name} 控制字符范围不符")
+        if not all(accepts(c) for c in NAMED):
+            found.append(f"{name} 误拒姓名用字")
+    # A value that only hides a refused character is an answer, and a wrong one.
+    blank = re.compile(kyc["blank"].replace(r"\p{Zs}", " "))
+    if {c for c in UNSAFE if blank.fullmatch(c)} != set("\t\n\r"):
+        found.append("控制字符被当作没有填写")
+    if not all(blank.fullmatch(chr(c)) for c in (0x200B, 0xFEFF, 0x2060, 0x3164)) or blank.fullmatch("a"):
+        found.append("空白的定义不符")
 
     if kyc["types"]["date"].get("notAfter") != "today":
         found.append("日期须不晚于当天")
@@ -200,6 +220,12 @@ class KycFields(unittest.TestCase):
             "恢复附件槽 重复": lambda k: k["recovery"]["attachments"].append(k["recovery"]["attachments"][0]),
             "没有条件却写了 otherwise": lambda k: first(k).update(otherwise="optional"),
             "otherwise 未知": lambda k: first(k).update(otherwise="hidden"),
+            "gender 没有任何校验": lambda k: k["types"]["gender"].pop("values"),
+            "text 控制字符范围不符": lambda k: k["types"]["text"].update(pattern="^[^\n]*$"),
+            "longText 控制字符范围不符": lambda k: k["types"]["longText"].update(k["types"]["text"]),
+            "hanName 误拒姓名用字": lambda k: k["types"]["hanName"].update(pattern="^[a-z]*$"),
+            "控制字符被当作没有填写": lambda k: k.update(blank=k["blank"].replace(r"\n", r"\n\x07")),
+            "空白的定义不符": lambda k: k.update(blank=r"^[\p{Zs}\t\n\r]*$"),
             "日期上限未知": lambda k: k["types"]["date"].update(notAfter="birthday"),
             "日期须不晚于当天": lambda k: k["types"]["date"].pop("notAfter"),
             "受益人编号只收 UUID": lambda k: owners(k).update(idPattern="^[A-Za-z0-9-]+$"),

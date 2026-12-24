@@ -190,7 +190,8 @@ export const kycFields = {
   "version": 3,
   "notes": {
     "conditionalFields": "带条件的字段与附件：条件不满足时必须缺省，提交了即拒绝，不按选填处理；另写 otherwise 为 optional 的，条件不满足时可以不填，填了仍按类型校验",
-    "blank": "符合 blank 的值视为没有填写",
+    "blank": "符合 blank 的值视为没有填写：只有空格、换行或不可见字符。可见文字中间的零宽连字符与变体选择符照常保留",
+    "text": "文字类型不收控制字符、行段分隔符 U+2028 与 U+2029、双向控制符。只有 longText 可以含制表符与换行",
     "dates": "notAfter 为 today 的日期不得晚于当天。当天取服务端时钟的 UTC 日期，由调用方传入",
     "ownersRules": "each 为每人都须满足，atLeastOne 为至少一人，none 为不得有人；when 引用企业字段。ownership 为 true 时 percent 不低于 ownershipThreshold 且不超过 100，为 false 时缺省；间接持股可重复计算，不限制各人合计；reports 为不满足时答复的字段，each 指该受益人的字段，其余指申请本身的字段"
   },
@@ -279,13 +280,15 @@ export const kycFields = {
       "application/pdf"
     ]
   },
-  "blank": "^[\\p{Zs}\\t\\n\\r]*$",
+  "blank": "^[\\p{Zs}\\t\\n\\r\u00ad\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200d\u2060-\u2065\u206a-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\ud82f\udca0-\ud82f\udca3\ud834\udd73-\ud834\udd7a\udb40\udc00-\udb43\udfff]*$",
   "types": {
     "text": {
-      "max": 200
+      "max": 200,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u061c\u200e-\u200f\u2028-\u202e\u2066-\u2069]*$"
     },
     "longText": {
-      "max": 4000
+      "max": 4000,
+      "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\u061c\u200e-\u200f\u2028-\u202e\u2066-\u2069]*$"
     },
     "email": {
       "max": 254,
@@ -344,10 +347,12 @@ export const kycFields = {
       "algorithm": "ssnAssignedRange"
     },
     "documentNumber": {
-      "max": 64
+      "max": 64,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u061c\u200e-\u200f\u2028-\u202e\u2066-\u2069]*$"
     },
     "hanName": {
-      "max": 64
+      "max": 64,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u061c\u200e-\u200f\u2028-\u202e\u2066-\u2069]*$"
     }
   },
   "individual": {

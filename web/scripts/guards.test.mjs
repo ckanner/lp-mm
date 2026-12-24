@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { checkBundledModule } from "./boundaries.mjs";
@@ -207,4 +215,41 @@ test("缺失测试、源文件或原始分支命中不能被 100% 的汇总掩�
   assert.throws(check, /覆盖缺口/);
   file.b[0] = [1];
   assert.throws(check, /分支映射/);
+});
+
+test("开户字段矩阵有页面不认识的规则时不能编译", (t) => {
+  const probe = workspace(t);
+  const contracts = join(probe.root, "packages/contracts");
+  for (const part of ["src", "gen"])
+    cpSync(join("packages/contracts", part), join(contracts, part), { recursive: true });
+  const spec = readFileSync("packages/contracts/gen/wallet_spec.ts", "utf8");
+  const start = spec.indexOf("export const kycFields");
+  const compile = (text) => {
+    probe.put("packages/contracts/gen/wallet_spec.ts", text);
+    const flags = ["--noEmit", "--strict", "--exactOptionalPropertyTypes", "--ignoreConfig"];
+    const target = ["--target", "ES2023", "--module", "ESNext", "--moduleResolution", "Bundler"];
+    const entry = join(contracts, "src/kyc.ts");
+    const result = spawnSync("tsc", [...flags, ...target, "--types", "", entry], {
+      encoding: "utf8",
+    });
+    return result.stdout + result.stderr;
+  };
+  assert.equal(compile(spec), "");
+  for (const [name, old, next] of [
+    ["不认识的条件", '"in": [', '"notIn": ['],
+    ["多出来的条件", '"in": [', '"notIn": [], "in": ['],
+    ["不认识的上限", '"max": 200', '"maximum": 200'],
+    ["不认识的阈值", '"atLeast": "ownershipThreshold"', '"atLeast": "usStates"'],
+    ["条件引用不存在的字段", '"field": "residenceCountry"', '"field": "ghost"'],
+    ["名单规则引用企业字段", '"field": "principal"', '"field": "companyName"'],
+    ["名单前提引用受益人字段", '"field": "ownersAboveThreshold"', '"field": "principal"'],
+    ["不认识的名单规则", '"atLeastOne": {', '"exactlyOne": {'],
+    ["不认识的类型", '"type": "gender"', '"type": "sex"'],
+    ["不认识的顶层规则", '"recovery": {', '"sanctions": {}, "recovery": {'],
+  ]) {
+    const matrix = spec.slice(start);
+    assert.ok(matrix.includes(old), name);
+    const text = spec.slice(0, start) + matrix.replace(old, next);
+    assert.match(compile(text), /src\/kyc\.ts.*error TS2322/, name);
+  }
 });

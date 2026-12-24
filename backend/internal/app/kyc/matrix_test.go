@@ -3,6 +3,7 @@ package kyc
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -151,31 +152,79 @@ func TestCurrent(t *testing.T) {
 // A rule that this build would have to ignore stops it before it answers anybody.
 func TestParseRefuses(t *testing.T) {
 	matrix, countries := source(t, "kyc-fields.json"), source(t, "countries.json")
-	for name, c := range map[string][2]string{
-		"not JSON":              {matrix, ""},
-		"no version":            {`"version": 3`, `"version": 0`},
-		"no blank":              {`"blank": "^[\\p{Zs}\\t\\n\\r]*$"`, `"blank": ""`},
-		"broken blank":          {`"blank": "^[`, `"blank": "(^[`},
-		"broken pattern":        {`"^[0-9]{3}-[0-9]{2}-[0-9]{4}$"`, `"("`},
-		"unknown algorithm":     {`"ssnAssignedRange"`, `"ssnAreaTable"`},
-		"unknown deadline":      {`"notAfter": "today"`, `"notAfter": "birthday"`},
-		"no owner numbers":      {`"idPattern": "`, `"idFormat": "`},
-		"no text":               {"\"text\": {\n      \"max\": 200", "\"text\": {\n      \"most\": 200"},
-		"no threshold":          {`"ownershipThreshold": "25.00"`, `"ownershipThreshold": "a quarter"`},
-		"no percentages":        {`"percent": {`, `"share": {`},
-		"unknown type":          {`"type": "gender"`, `"type": "sex"`},
-		"unknown special type":  {`"type": "hanName"`, `"type": "nativeName"`},
-		"unknown otherwise":     {`"otherwise": "optional"`, `"otherwise": "hidden"`},
-		"rule without a part":   {`"atLeastOne": {`, `"exactlyOne": {`},
-		"rule without a report": {`"reports": "principal"`, `"report": "principal"`},
-		"broken need":           {`"required": true`, `"required": "yes"`},
-	} {
-		broken := strings.Replace(matrix, c[0], c[1], 1)
-		if m, err := Parse(broken, countries); broken == matrix || m != nil || err == nil {
+	try := func(name, old, next string) error {
+		t.Helper()
+		broken := strings.Replace(matrix, old, next, 1)
+		m, err := Parse(broken, countries)
+		if broken == matrix || m != nil || err == nil {
 			t.Error("accepted", name)
+			return nil
+		}
+		return err
+	}
+	const principal = "\"field\": \"principal\",\n            \"in\": [\n              \"true\"\n            ]"
+	for name, c := range map[string][2]string{
+		"no version":              {`"version": 3`, `"version": 0`},
+		"no blank":                {regexp.MustCompile(`"blank": "\^.*"`).FindString(matrix), `"blank": ""`},
+		"broken blank":            {`"blank": "^[`, `"blank": "(^[`},
+		"broken pattern":          {`"^[0-9]{3}-[0-9]{2}-[0-9]{4}$"`, `"("`},
+		"unknown algorithm":       {`"ssnAssignedRange"`, `"ssnAreaTable"`},
+		"unknown deadline":        {`"notAfter": "today"`, `"notAfter": "birthday"`},
+		"another scale":           {`"scale": 2`, `"scale": 3`},
+		"scale of a number":       {`"max": 20,`, `"max": 20, "scale": 2,`},
+		"no owner numbers":        {regexp.MustCompile(`"idPattern": ".*"`).FindString(matrix), `"idPattern": ""`},
+		"no text":                 {`"max": 200,`, `"max": 0,`},
+		"no threshold":            {`"ownershipThreshold": "25.00"`, `"ownershipThreshold": "a quarter"`},
+		"no percentages":          {`"percent": {`, `"share": {`},
+		"unknown type":            {`"type": "gender"`, `"type": "sex"`},
+		"unknown special type":    {`"type": "hanName"`, `"type": "nativeName"`},
+		"unknown otherwise":       {`"otherwise": "optional"`, `"otherwise": "hidden"`},
+		"nothing about a need":    {"\"required\": true,\n        \"tier\"", `"tier"`},
+		"need of nothing":         {`"required": true`, `"required": null`},
+		"document without a slot": {`"slot": "ownerId"`, `"slot": ""`},
+		"document for nobody":     {"\"slot\": \"ownerId\",\n          \"required\": true", `"slot": "ownerId"`},
+		"need of a ghost":         {`"field": "residenceCountry"`, `"field": "ghost"`},
+		"part about a ghost":      {`"field": "nativeLanguageEnglish"`, `"field": "ghost"`},
+		"type by a ghost":         {"\"when\": {\n              \"field\": \"nationality\"", `"when": { "field": "ghost"`},
+		"rule about a ghost":      {`"field": "principal"`, `"field": "ghost"`},
+		"rule when a ghost":       {"\"when\": {\n            \"field\": \"ownersAboveThreshold\"", `"when": { "field": "principal"`},
+		"value of nobody":         {"\"in\": [\n                \"CN\"", `"in": [ "XX"`},
+		"no value":                {principal, `"field": "principal", "in": []`},
+		"no part":                 {principal, `"any": []`},
+		"no condition":            {principal, ""},
+		"field of a choice":       {`"any": [`, `"field": "nationality", "any": [`},
+		"values of a choice":      {`"any": [`, `"in": ["CN"], "any": [`},
+		"threshold of a choice":   {`"any": [`, `"atLeast": "ownershipThreshold", "any": [`},
+		"unknown threshold":       {`"atLeast": "ownershipThreshold"`, `"atLeast": "usStates"`},
+		"threshold with values":   {`"atLeast": "ownershipThreshold"`, `"atLeast": "ownershipThreshold", "in": ["25"]`},
+		"threshold of an answer":  {"\"field\": \"percent\",\n                \"atLeast\"", `"field": "control", "atLeast"`},
+		"rule without a part":     {"\"atLeastOne\": {\n            " + principal + "\n          }", `"when": null`},
+		"rule of two parts":       {`"reports": "owners",`, `"reports": "owners", "none": { "field": "control", "in": ["true"] },`},
+		"rule without a report":   {`"reports": "principal"`, `"reports": ""`},
+		"report on no owner":      {`"reports": "principal"`, `"reports": "owners"`},
+		"report on an owner":      {`"reports": "ownersAboveThreshold"`, `"reports": "percent"`},
+	} {
+		if err := try(name, c[0], c[1]); err != ErrMatrix {
+			t.Error(name, err)
 		}
 	}
-	if m, err := Parse(matrix, "{}"); m != nil || err != ErrMatrix {
-		t.Error("accepted no countries", err)
+	// The name of a member decides what it means. An unknown one is a rule too.
+	for next, old := range map[string]string{
+		"notIn": "in", "atMost": "atLeast", "allOf": "any", "maximum": "max", "regexp": "pattern", "notBefore": "notAfter", "unless": "when", "exactlyOne": "atLeastOne",
+		"report": "reports", "idFormat": "idPattern", "variant": "typeWhen", "mandatory": "required", "nobody": "none", "sanctions": "recovery",
+	} {
+		rules := matrix[strings.Index(matrix, `"types"`):]
+		err := try(next, rules, strings.Replace(rules, `"`+old+`": `, `"`+next+`": `, 1))
+		if err == nil || !strings.Contains(err.Error(), `unknown field "`+next+`"`) {
+			t.Error(next, err)
+		}
+	}
+	if err := try("a word", `"required": true`, `"required": "yes"`); err == ErrMatrix {
+		t.Error("read a word", err)
+	}
+	for _, c := range [][2]string{{"", countries}, {matrix, ""}, {matrix, "{}"}} {
+		if m, err := Parse(c[0], c[1]); m != nil || err == nil {
+			t.Error("accepted nothing", len(c[0]))
+		}
 	}
 }
