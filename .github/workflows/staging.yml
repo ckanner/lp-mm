@@ -65,6 +65,7 @@ jobs:
           python3 -B deploy/seoul/check_steps.py
           python3 -B deploy/seoul/check_stop.py --rounds 10
           python3 -B deploy/seoul/check_egress.py
+          python3 -B deploy/seoul/check_firewall.py
       - name: Press native amd64 wallet images under the limits of the Nomad job
         timeout-minutes: 12
         run: |

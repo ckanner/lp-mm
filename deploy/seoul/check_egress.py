@@ -198,6 +198,16 @@ def certificates(work):
     openssl("x509", "-req", "-in", "csr", "-CA", "ca", "-CAkey", "ca.key", "-CAcreateserial", "-out", "crt", "-days", "2", "-extfile", "san")
 
 
+def started(name):
+    for _ in range(300):
+        if docker("exec", name, "systemctl", "is-system-running", check=False).stdout.strip() in ("running", "degraded"):
+            return
+        require(docker("inspect", "--format", "{{.State.Running}}", name).stdout.strip() == "true",
+                "节点没有启动 " + docker("logs", "--tail", "20", name, check=False).stdout[-900:])
+        time.sleep(1)
+    raise LocalError("systemd 没有启动")
+
+
 def build(work):
     for name, subnet in NETWORKS.items():
         docker("network", "create", "--internal", "--subnet", subnet, "--gateway", subnet.replace(".0/24", ".254"), name)
@@ -216,14 +226,7 @@ def build(work):
         put(name, "/tmp/key", (work / "key").read_text())
         put(name, "/tmp/names", "{}")
         docker("exec", "-d", name, "python3", "-c", STUB)
-    for _ in range(300):
-        if docker("exec", NODE, "systemctl", "is-system-running", check=False).stdout.strip() in ("running", "degraded"):
-            break
-        require(docker("inspect", "--format", "{{.State.Running}}", NODE).stdout.strip() == "true",
-                "节点没有启动 " + docker("logs", "--tail", "20", NODE, check=False).stdout[-900:])
-        time.sleep(1)
-    else:
-        raise LocalError("systemd 没有启动")
+    started(NODE)
     for network, ip in (("a", GATEWAY), ("b", "172.28.20.1"), ("c", "10.20.0.5"), ("d", "203.0.113.5")):
         docker("network", "connect", "--ip", ip, "lpmm-egress-" + network, NODE)
     docker("network", "disconnect", "bridge", NODE)

@@ -38,6 +38,7 @@ BLOCKS = """      - name: Build the Seoul database from the runbook, stop Postgr
           python3 -B deploy/seoul/check_steps.py
           python3 -B deploy/seoul/check_stop.py --rounds 10
           python3 -B deploy/seoul/check_egress.py
+          python3 -B deploy/seoul/check_firewall.py
 """
 
 
@@ -97,6 +98,7 @@ class TestStep(unittest.TestCase):
             ("check_stop.py --rounds 10", "check_stop.py --rounds 10 || true"),
             ("check_stop.py --rounds 10", "check_stop.py --rounds 1"),
             ("          python3 -B deploy/seoul/check_egress.py\n", ""),
+            ("          python3 -B deploy/seoul/check_firewall.py\n", ""),
             ("check_egress.py\n", "check_egress.py || true\n"),
             ("deploy/seoul/check_nomad.py\n", "deploy/seoul/check_nomad.py || true\n"),
         ):

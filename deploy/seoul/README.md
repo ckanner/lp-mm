@@ -57,7 +57,7 @@ python3 -B deploy/seoul/check_nomad.py
    | `postgresql19-contrib` | 与 server 相同 | `pg_waldump`。停库的核对要用它 |
 
 2. 根据 EBS 卷 ID 核对 NVMe 映射。数据盘专用挂载点为 `/srv/lpmm`，数据在其下的 `data`。只允许首次确认空卷后初始化，已有卷必须恢复原状态。主库单元配置 `RequiresMountsFor=/srv/lpmm` 和 `ConditionPathIsMountPoint=/srv/lpmm`。建库执行 [N1、N2](#建新库与换版)，禁止自动格式化。
-3. 准备下列 Docker internal bridge，手工核对与主机网络不重叠，固定网关为每段 .1，保留 .128/25 作动态分配。各网桥均不发布宿主机端口。主库只监听各网关上的 59871，证书 SAN 覆盖这些 IP。主机防火墙和 HBA 只允许各自 API 或 worker 的单一源地址使用 `lpmm_app` 客户端证书连接。拒绝站点到 PG、跨网桥、宿主机管理端口及 IMDS 的容器访问。先建立网桥再启动主库。
+3. 准备下列 Docker internal bridge，手工核对与主机网络不重叠，固定网关为每段 .1，保留 .128/25 作动态分配。各网桥均不发布宿主机端口。主库只监听各网关上的 59871，证书 SAN 覆盖这些 IP。[主机防火墙](#主机防火墙)和 HBA 只允许各自 API 或 worker 的单一源地址使用 `lpmm_app` 客户端证书连接。站点到 PG、跨网桥、宿主机管理端口及 IMDS 的容器访问由主机防火墙拒绝。先建立网桥再启动主库。
 
 | Docker 网络 | 子网 | 站点 | API / worker |
 | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 4. 执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
 - [ ] 6. 选低峰时段，在节点上从第 3 条导出的目录用本次镜像运行 `python3 -B deploy/seoul/check_container.py --native --backend <backend 镜像> --wallet <wallet 镜像>`，未通过不得开启钱包。节点上须有 Python 3.11 以上、`openssl`、`docker` 与 Nomad 2.1.1，并已装好本次的 backend、wallet 镜像，以及 `ci.sh` 中的 postgres 与 `site.Dockerfile` 中的 node 两个带摘要的镜像。缺后两个时脚本会从公开仓库拉取。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
-- [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。配置[主机防火墙](#钱包私有预览)并核对。
+- [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。按[主机防火墙](#主机防火墙)安装并核对。
 - [ ] 8. 用 `timeout -k 5 30 nomad node status -namespace=default -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
 - [ ] 9. 按[worker 受控出网](#worker-受控出网)第 1～4 步安装出网服务，**先不启动**。测试网授权文件放在 `/etc/octoport/worker/spot-testnet.json`，属主 65532，权限 0600，单笔上限 `maxUSDT` 为 100（已批准），`allowOrders` 为 `false`，`batch` 从未下过单，包括在别的环境。平台、运营、钱包与各站点的目录里不得有它。
 
@@ -562,7 +562,7 @@ echo "allowOrders 已由 $now 改为 $ORDERS，重启 worker 后生效"
 
 1. 签发证书（W1），装入 `/etc/octoport/wallet-api` 与 `/etc/octoport/wallet-site` 两个只读目录（W2），建立 internal 网桥 octoport-wallet（W3）。网段 172.28.24.0/24，网关 .1，动态地址段 .128/25。
 2. 主库对 172.28.24.1 的监听和钱包 API 的 HBA 条目由 [N1](#建新库与换版) 建库时写好，主库服务证书的 SAN 须含该 IP。
-3. 主机防火墙只放行 172.28.24.21 到 172.28.24.1:59871，拒绝钱包站点到主库、钱包与其他网桥互访、管理端口和 IMDS。
+3. [主机防火墙](#主机防火墙)只放行 172.28.24.21 到 172.28.24.1:59871，拒绝钱包站点到主库、钱包与其他网桥互访、管理端口和 IMDS。
 4. agent.hcl 的变更需重启 Nomad 客户端，先在停机窗口完成，重启前两个只读目录须已建好。然后用 `-var wallet_enabled=true` 执行 validate 和 plan。计划应当只新增 wallet-api 与 wallet-site，出现其他组变化即停止。
 5. 管理员用 SSM 的 AWS-StartPortForwardingSessionToRemoteHost，远端主机填 172.28.24.31、远端端口 8443、本机端口 15175，打开 https://wallet.localhost:15175/app 并核验私有签发链。TLS 由钱包站点终止，节点上不增加监听，不写入 Caddyfile，不加公网域名。本机端口必须是 15175，否则站点按错误来源返回 403。
 6. 预期结果：页面 200，`/wallet/v1/session` 503 `UNAVAILABLE`，`/v1/session` 404，错误 Host 403，公网入口访问不到钱包。
@@ -737,7 +737,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 3. 用 `resolvectl dns` 或 `/etc/resolv.conf` 核对节点的 DNS 是 10.20.0.2，即 VPC 网段的第二个地址。不同时停下，`haproxy.cfg` 的 `nameserver` 与单元的 `IPAddressAllow` 要一起改并复核。
 4. 执行 `OCTO_EGRESS_MARKET=testnet haproxy -c -f /etc/octo-egress/haproxy.cfg`，须退出 0。把 `OCTO_EDGE_ADDRESS=<节点私网地址>` 写入 `/etc/octo-edge/address`，地址取自 `ip -4 addr`，在 10.20.10.0/24 内。它不是秘密，但不要写回仓库。
 5. 停 `octo-edge.service`。**现有公网入口监听全部地址的 443，出网服务与它冲突，不能启动。** 换上新的 [Caddyfile](edge/Caddyfile) 与 [octo-edge.service](edge/octo-edge.service)，旧文件另存，执行 `systemctl daemon-reload`，再以同一个 `OCTO_EDGE_ADDRESS` 环境变量运行 `caddy validate --config /etc/octo-edge/Caddyfile --adapter caddyfile`。
-6. 执行 `systemctl enable --now octo-egress.service`。用 `ss -ltnp` 核对它只监听 172.28.22.1:443，`journalctl -u octo-egress` 没有报错。主机防火墙放行 172.28.22.23 到 172.28.22.1:443，其他来源仍拒绝。
+6. 执行 `systemctl enable --now octo-egress.service`。用 `ss -ltnp` 核对它只监听 172.28.22.1:443，`journalctl -u octo-egress` 没有报错。[主机防火墙](#主机防火墙)须已加载，它只放行 172.28.22.23 到 172.28.22.1:443。
 7. 更新 `/opt/octo-monitor/exporter.py` 与 [采集单元](monitor/octo-metrics.service)，后者要用 `haproxy` 用户组，**须先完成第 1 步**，否则采集服务不能启动。监控作业按[私网监控与恢复](#私网监控与恢复)重新渲染发布，以带上新的采集项与告警。
 8. 发布带 `market` 的新作业，worker 打印 `LPMM_WORKER_READY` 后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 全部为 1，平台能看到真实盘口与报价。
 
@@ -778,6 +778,42 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 4. 采集单元退回旧版后才可卸载 `haproxy`，否则缺少用户组。
 
 改动 `egress/` 后运行 `python3 -B deploy/seoul/check_egress.py`。它在自建容器网络里用同版本的 HAProxy 与真实 systemd 核对放行、拦截、中断恢复和内存，来源与 DNS 都是替身，不访问交易所。需要 Docker，每次 PR 由 `staging-release` 检查运行。
+
+## 主机防火墙
+
+由 [octo-firewall.service](firewall/octo-firewall.service) 加载 [rules](firewall/rules)。网段是 172.28.20.0/24 到 172.28.24.0/24，**没有写在下表的一律丢弃**，包括 22、4646～4648、15000、15174、节点自身的其他地址、网桥之间的互访、外网和 169.254.169.254。
+
+| 来源 | 目的 | 用途 |
+| --- | --- | --- |
+| 172.28.20.21、172.28.21.22、172.28.22.23、172.28.24.21 | 各自网关的 59871 | 主库 |
+| 172.28.22.23 | 172.28.22.1:443 | worker 受控出网 |
+| 172.28.23.0/24 | 172.28.23.1:9464 | 监控采集 |
+| 同一网段内 | 同一网段内 | 站点访问自己的 API |
+
+- 只有 `OCTO-INPUT` 与 `OCTO-FORWARD` 两条自己的链，放在 `mangle` 表，先于 `filter` 表生效。Docker 只用 `filter` 与 `nat`，两边互不改动，谁先启动都一样，重启 Docker 也不受影响。
+- 本机发起的连接不受限：公网入口与 SSM 转发访问站点、登录服务和本机访问主库照常，容器的回包按已建立连接放行。ICMP 只放行与已有连接相关的差错报文，容器不能 ping 主机。
+- 只管 IPv4。这些网络没有 IPv6 地址，不要给它们启用 IPv6。
+- 单元失败或停用时容器不受本规则限制，只剩 Docker 的网桥隔离与 HBA。**重启节点后要核对它在运行。**
+
+**安装**（root，不影响现有连接）
+
+1. 核对 `iptables --version` 有输出。它随 docker 安装，不需要 `nft` 命令。执行 `iptables -t mangle -S` 并留存，正常只有五条 `-P … ACCEPT`。已有别的规则时停下核对。
+2. 把 `rules` 装到 `/etc/octo-firewall/rules`，单元装到 `/etc/systemd/system/`，属主 root，目录 0755，文件 0644，核对摘要。执行 `iptables-restore --test --noflush /etc/octo-firewall/rules`，须退出 0。
+3. 执行 `systemctl daemon-reload` 与 `systemctl enable --now octo-firewall.service`。
+
+**核对**
+
+1. `systemctl is-active octo-firewall.service` 为 `active`。`iptables -t mangle -S INPUT` 与 `iptables -t mangle -S FORWARD` 中，跳到 `OCTO-INPUT`、`OCTO-FORWARD` 的规则各恰好一条，且在最前。
+2. 从真实容器的网络内核对。用 `timeout -k 5 15 docker ps` 找到 worker 容器，`timeout -k 5 15 docker inspect --format '{{.State.Pid}}' <容器>` 取得进程号，再执行 `nsenter -t <进程号> -n timeout 3 bash -c '</dev/tcp/172.28.22.1/59871'`，须退出 0。把端口换成 22、4646，地址换成 172.28.20.1（端口 59871）和 169.254.169.254（端口 80），均须失败。平台 API 容器对 172.28.20.1:59871 须退出 0，平台站点容器对它须失败。
+3. 平台、运营、登录与监控照常，worker 没有重启。
+
+**修改与恢复**
+
+- 改了 `rules` 后先用第 2 步的 `--test` 核对，再执行 `systemctl reload octo-firewall.service`，整体替换，没有空档，可重复执行。
+- 误伤业务时执行 `systemctl disable --now octo-firewall.service`，立即只去掉这两条链，其他规则不动。查明后改正 `rules` 重新启用。停用期间不得开放钱包。
+- 单元起不来时查 `journalctl -u octo-firewall`。手工去掉时依次对 INPUT 与 FORWARD 执行 `iptables -t mangle -D <链> -j OCTO-<链>`、`iptables -t mangle -F OCTO-<链>`、`iptables -t mangle -X OCTO-<链>`。
+
+改动后运行 `python3 -B deploy/seoul/check_firewall.py`。它在一次性的 Amazon Linux 节点内用真实 systemd、Docker 与五个 internal 网络核对放行、拦截和先后次序，并核对去掉规则后确实能够访问。需要 Docker，每次 PR 由 `staging-release` 检查运行。
 
 ## 外部测试
 
