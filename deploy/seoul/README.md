@@ -641,15 +641,19 @@ docker network create --driver bridge --internal --subnet 172.28.24.0/24 --gatew
 docker network inspect octoport-wallet --format '{{.Internal}} {{json .IPAM.Config}}'
 ```
 
-**W4 主库接入钱包**（lpmm，在 U7 之后、U8 之前执行，此时主库已停。先把 W1 的 `pg` 证书和私钥装到 `ssl_cert_file` 与 `ssl_key_file` 指向的位置）
+**W4 主库接入钱包**（lpmm，在 U7 之后、U8 之前执行，此时主库已停。须设 `SERVER_CA`。先把原证书和私钥改名留存，再把 W1 的 `pg` 证书和私钥装到 `ssl_cert_file` 与 `ssl_key_file` 指向的位置，属主 lpmm，权限 0600）
+
+`SERVER_CA` 是签发主库服务证书的 CA 证书在节点上的位置，须 lpmm 可读，内容与各 API 只读目录中的 `ca` 相同。本段先核对证书，任一项不符即拒绝，不改主库配置：地址覆盖全部监听、与私钥配对、签发链完整且用途为服务端，证书与签发者都至少还有 30 天有效期。
 
 ```sh
 set -eu
 umask 077
 fail() { echo "停止：$1" >&2; exit 1; }
+SERVER_CA="${SERVER_CA:?签发主库服务证书的 CA 证书文件}"
 DATA=/srv/lpmm/data
 LINE='hostssl postgres lpmm_app 172.28.24.21/32 cert'
 test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂好"
+test -s "$SERVER_CA" || fail "SERVER_CA 指向的文件不存在或读不到。填 CA 证书的绝对路径，lpmm 须可读"
 test -s "$DATA/pg_hba.conf" || fail "$DATA/pg_hba.conf 不存在或为空。先查明主库实际使用的 HBA 文件"
 LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
   fail "主库未停或上次没有正常停止。执行 U4 后重跑 W4"
@@ -658,12 +662,40 @@ for name in pg_hba.conf postgresql.conf; do
 done
 if grep -q '^ *listen_addresses' "$DATA/postgresql.auto.conf"; then fail "监听由 ALTER SYSTEM 设置，会盖过本段的修改。先由管理员移到 postgresql.conf"; fi
 if grep -qxF "$LINE" "$DATA/pg_hba.conf"; then fail "HBA 条目已存在，但不是本段加入的。先查明来源，再决定是否手工补监听地址"; fi
-# 末尾若有总拒绝规则，追加的条目不会生效，须人工放到它之前。
-if grep -Eq '^host[a-z]*[[:space:]]+all[[:space:]]+all[[:space:]]+(all|0\.0\.0\.0/0)' "$DATA/pg_hba.conf"; then fail "HBA 有总规则。须人工处理"; fi
+# HBA 以第一条匹配的规则为准。列出会先于追加条目匹配 172.28.24.21 的规则，不论写成
+# 网段、掩码、all、samenet、samehost、主机名还是引用文件，拿不准的也列出。
+earlier=$(awk '
+  function number(ip, part) { split(ip, part, "."); return ((part[1] * 256 + part[2]) * 256 + part[3]) * 256 + part[4] }
+  function named(list, name) { return list !~ /^[a-z0-9_,-]+$/ || "," list "," ~ "," name "," || "," list "," ~ /,(all|sameuser|samerole|samegroup),/ }
+  function covers(address, mask, size) {
+    if (address ~ /^[0-9.]+\/[0-9]+$/) { split(address, cidr, "/"); address = cidr[1]; size = 2 ^ (32 - cidr[2]) }
+    else if (address ~ /^[0-9.]+$/ && mask ~ /^[0-9.]+$/) size = 2 ^ 32 - number(mask)
+    else return address !~ /^[0-9a-f:]+\/128$/
+    return int(number(address) / size) == int(number("172.28.24.21") / size)
+  }
+  /\\$/ || /^[ \t]*"?include/ { print NR ": " $0; next }
+  $1 !~ /^"?(host|hostssl|hostnogssenc)"?$/ { next }
+  named($2, "postgres") && named($3, "lpmm_app") && covers($4, $5) { print NR ": " $0 }
+' "$DATA/pg_hba.conf") || fail "读不懂 pg_hba.conf。人工核对后再决定"
+if [ -n "$earlier" ]; then
+  echo "$earlier"
+  fail "以上规则会先于新条目匹配。由管理员把「$LINE」放到它们之前，并手工补监听地址"
+fi
 listen=$(postgres -D "$DATA" -C listen_addresses)
 case "$listen" in '' | *'*'* | *172.28.24.1*) fail "listen_addresses 当前为 '$listen'，不能直接追加。人工核对后再决定" ;; esac
+cd "$DATA"
 cert=$(postgres -D "$DATA" -C ssl_cert_file)
-(cd "$DATA" && openssl x509 -in "$cert" -noout -checkip 172.28.24.1) | grep -q 'does match' || fail "主库证书没有 172.28.24.1。先安装 W1 的 pg 证书"
+key=$(postgres -D "$DATA" -C ssl_key_file)
+for ip in $(echo "$listen,172.28.24.1" | tr ',' ' '); do
+  case "$ip" in 127.0.0.1 | localhost) continue ;; esac
+  openssl x509 -in "$cert" -noout -checkip "$ip" | grep -q 'does match' || fail "主库证书没有 $ip。先安装 W1 的 pg 证书，PG_IPS 须含全部现有地址"
+done
+public=$(openssl pkey -in "$key" -passin pass: -pubout) || fail "读不了私钥 $key。核对属主 lpmm、权限 0600，且没有口令"
+[ "$(openssl x509 -in "$cert" -noout -pubkey)" = "$public" ] || fail "主库证书与私钥不配对。重新安装同一次 W1 输出的 pg/crt 与 pg/key"
+# 证书文件可以附带中间证书，根只认 SERVER_CA。
+chain() { openssl verify -purpose sslserver -no-CApath -no-CAstore -CAfile "$SERVER_CA" -untrusted "$cert" "$@" "$cert"; }
+chain || fail "主库证书不能由 SERVER_CA 验证，签发者不符、链不完整、用途不符或已过期。用各 API 信任的签发者重新执行 W1"
+chain -attime "$(($(date +%s) + 30 * 86400))" || fail "主库证书或签发者 30 天内到期。重新签发后再执行 W4"
 trap 'echo "W4 未完成，不要启动主库。按下面的说明还原后重跑 W4" >&2' EXIT
 cp -a "$DATA/pg_hba.conf" "$DATA/pg_hba.conf.before-wallet"
 cp -a "$DATA/postgresql.conf" "$DATA/postgresql.conf.before-wallet"

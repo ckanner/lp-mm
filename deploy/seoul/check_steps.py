@@ -244,7 +244,7 @@ def certificates(steps):
     must("root", """set -eu
 install -d -m 0700 /work/ca
 cd /work/ca
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=steps check" -addext basicConstraints=critical,CA:TRUE \
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=steps check" -addext basicConstraints=critical,CA:TRUE \
   -keyout ca.key -out ca 2>/dev/null""")
     text = steps.blocks["W1"][1]
     given = {"CA": "/work/ca", "CLIENT_CA": "/work/ca", "PG_IPS": "172.28.20.1 172.28.21.1 172.28.22.1", "OUT": "/work/pki"}
@@ -424,24 +424,60 @@ def wallet(steps):
                        *(f"./wallet-site/{n} 65532:65532 600" for n in ("ca", "crt", "key"))])
     require(sorted(listing.splitlines()) == expected, "只读目录的内容或权限不符 " + listing)
 
+    given = {"SERVER_CA": "/work/ca/ca"}
+    # Certificates that must be refused before anything changes: SAN, key, purpose, dates and issuer.
     must("root", """set -eu
 cd /work/first
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=steps check" -addext basicConstraints=critical,CA:TRUE -keyout other.key -out other 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=octo-pg -keyout key -out csr 2>/dev/null
-printf 'subjectAltName=IP:172.28.20.1\\n' > ext
-openssl x509 -req -in csr -CA /work/ca/ca -CAkey /work/ca/ca.key -set_serial 9 -days 1 -extfile ext -out crt 2>/dev/null
-install -o lpmm -g lpmm -m 0600 crt /srv/lpmm/postgres.crt""")
-    steps.refuse("W4", "主库证书没有钱包网关地址", "先安装 W1 的 pg 证书")
-    must("lpmm", "cp /work/pki/pg/crt /srv/lpmm/postgres.crt")
-    must("lpmm", "echo 'host all all 0.0.0.0/0 reject' >> /srv/lpmm/data/pg_hba.conf")
-    steps.refuse("W4", "HBA 有总规则", "须人工处理")
-    must("lpmm", "sed -i '$d' /srv/lpmm/data/pg_hba.conf")
+sign() { # name purpose san issuer dates
+  printf 'extendedKeyUsage=%s\\nsubjectAltName=%s\\n' "$2" "$3" > ext
+  openssl x509 -req -in csr -CA "$4" -CAkey "$4.key" -set_serial 9 $5 -extfile ext -out "$1" 2>/dev/null
+}
+sign narrow serverAuth IP:172.28.20.1 /work/ca/ca "-days 90"
+sign client clientAuth IP:172.28.24.1 /work/ca/ca "-days 90"
+sign short serverAuth IP:172.28.24.1 /work/ca/ca "-days 29"
+sign expired serverAuth IP:172.28.24.1 /work/ca/ca "-not_before 20250101000000Z -not_after 20250201000000Z"
+sign foreign serverAuth IP:172.28.24.1 other "-days 90"
+chown -R lpmm /work/first""")
+    steps.empty("W4", "SERVER_CA")
+    steps.refuse("W4", "SERVER_CA 不存在", "填 CA 证书的绝对路径", SERVER_CA="/work/none")
+    put = "install -m 0600 /work/%s /srv/lpmm/postgres.crt && install -m 0600 /work/%s /srv/lpmm/postgres.key"
+    for name, label, says in (("narrow", "主库证书没有钱包网关地址", "主库证书没有 172.28.24.1"), ("client", "证书用途不是服务端", "不能由 SERVER_CA 验证"),
+                              ("foreign", "证书由别的 CA 签发", "不能由 SERVER_CA 验证"), ("expired", "证书已过期", "不能由 SERVER_CA 验证"),
+                              ("short", "证书 29 天后到期", "30 天内到期")):
+        must("lpmm", put % (f"first/{name}", "first/key"))
+        steps.refuse("W4", label, says, **given)
+    must("lpmm", put % ("pki/pg/crt", "first/key"))
+    steps.refuse("W4", "证书与私钥不配对", "不配对", **given)
+    must("lpmm", put % ("pki/pg/crt", "pki/pg/key"))
+    must("lpmm", "echo \"listen_addresses = '127.0.0.1,172.28.29.1'\" >> /srv/lpmm/data/postgresql.conf")
+    steps.refuse("W4", "证书漏了现有的监听地址", "主库证书没有 172.28.29.1", **given)
+    must("lpmm", "sed -i '$d' /srv/lpmm/data/postgresql.conf")
+    for rule in ("host all all 0.0.0.0/0 reject", "host all all 0.0.0.0 0.0.0.0 reject", "host all all all reject", "host all all samenet reject",
+                 "host all all samehost reject", "hostssl\tpostgres,other\tall\t172.28.0.0/16\treject", "hostnogssenc all +staff 172.28.24.0 255.255.255.0 reject",
+                 "host all all ::/0 reject", "host all all .example.test reject", 'host "all" "all" "samenet" reject', "host sameuser all 172.28.24.21/32 reject",
+                 "include extra.conf"):
+        must("lpmm", f"cat >> /srv/lpmm/data/pg_hba.conf <<'END'\n{rule}\nEND")
+        steps.refuse("W4", f"HBA 有「{rule}」", "放到它们之前", **given)
+        must("lpmm", "sed -i '$d' /srv/lpmm/data/pg_hba.conf")
+    # These never match the wallet. The API connects past them further down.
+    must("lpmm", """cat >> /srv/lpmm/data/pg_hba.conf <<'END'
+# host all all samenet reject
+hostnossl all all 0.0.0.0/0 reject
+host replication all 0.0.0.0/0 reject
+host all someone 0.0.0.0/0 reject
+host all all 172.28.23.0/24 reject
+hostssl postgres lpmm_app 172.28.20.21/32 cert
+host all all 172.28.21.0 255.255.255.0 reject
+END""")
     must("lpmm", "echo \"listen_addresses = '*'\" >> /srv/lpmm/data/postgresql.auto.conf")
-    steps.refuse("W4", "监听由 ALTER SYSTEM 设置", "ALTER SYSTEM")
+    steps.refuse("W4", "监听由 ALTER SYSTEM 设置", "ALTER SYSTEM", **given)
     must("lpmm", "sed -i '$d' /srv/lpmm/data/postgresql.auto.conf")
-    steps.run("W4")
-    steps.refuse("W4", "重复执行", "接着执行 U8")
+    steps.run("W4", **given)
+    steps.refuse("W4", "重复执行", "接着执行 U8", **given)
     steps.run("U8")
-    steps.refuse("W4", "主库未停", "执行 U4")
+    steps.refuse("W4", "主库未停", "执行 U4", **given)
     require(must("lpmm", f"{SQL} -c 'SHOW listen_addresses'") == "127.0.0.1,172.28.24.1", "监听地址不符")
     require(must("lpmm", f"{SQL} -c 'SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL'") == "0", "HBA 有错误行")
 
