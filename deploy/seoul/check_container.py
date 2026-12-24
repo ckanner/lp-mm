@@ -115,7 +115,7 @@ def docker(*args, **options):
 def job(images):
     # The reference is only read back from the job and replaced by a local image.
     text = {name: f"registry.example.test/{name}@sha256:" + "1" * 64 for name in ("backend", "platform", "ops", "wallet")}
-    done = subprocess.run(["nomad", "job", "run", "-output", "-var", "wallet_enabled=true", "-var",
+    done = subprocess.run(["nomad", "job", "run", "-output", "-var", "market=multi", "-var", "wallet_enabled=true", "-var",
                            "images=" + json.dumps(text), SEOUL / "nomad/lpmm.nomad.hcl"],
                           capture_output=True, text=True, check=True)
     tasks = {}

@@ -11,6 +11,16 @@ variable "images" {
   }
 }
 
+# Where the worker takes its prices from. No default, so a job without it is not published.
+# octo-egress.service has to run with the same value.
+variable "market" {
+  type = string
+  validation {
+    condition     = contains(["multi", "testnet"], var.market)
+    error_message = "Name the market source, multi or testnet."
+  }
+}
+
 # Closed by default. Replace the institution services first, then open the
 # wallet as a separate change that can be reverted without touching them.
 variable "wallet_enabled" {
@@ -30,6 +40,11 @@ variable "ops_backend" {
 }
 
 locals {
+  # The proxy on the gateway of the worker network admits these names and nothing else.
+  sources = concat(
+    ["data-stream.binance.vision", "www.bitstamp.net", "api.kraken.com", "api.exchange.coinbase.com"],
+    [for name in ["stream.testnet.binance.vision", "testnet.binance.vision"] : name if var.market == "testnet"]
+  )
   wallet = {
     wallet = {
       ip     = "172.28.24.31"
@@ -85,9 +100,10 @@ locals {
         image  = var.images.backend
         ip     = "172.28.22.23"
         net    = "worker"
-        args   = ["--action", "worker"]
+        args   = concat(["--action", "worker", "--market", var.market], [for flag in ["--testnet-file", "/srv/lpmm/testnet.json"] : flag if var.market == "testnet"])
         env    = {}
         memory = 1024
+        hosts  = [for name in local.sources : "${name}:172.28.22.1"]
       }
     }
   )
@@ -136,6 +152,7 @@ job "octoport-test" {
           args            = group.value.args
           network_mode    = "octoport-${group.value.net}"
           ipv4_address    = group.value.ip
+          extra_hosts     = try(group.value.hosts, null)
           readonly_rootfs = true
           security_opt    = ["no-new-privileges"]
           cap_drop        = ["ALL"]
