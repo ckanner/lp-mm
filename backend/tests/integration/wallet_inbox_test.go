@@ -1,0 +1,629 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox/inboxtest"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type inboxTx = *postgres.InboxTx
+
+// inboxKeys are made for one test and given to the processes it starts.
+type inboxKeys struct{ Vault, Seal map[int32]string }
+
+func newInboxKeys() inboxKeys {
+	k := inboxKeys{map[int32]string{}, map[int32]string{}}
+	for v := range int32(2) {
+		k.Vault[v+1], k.Seal[v+1] = rand.Text()+rand.Text(), rand.Text()+rand.Text()
+	}
+	return k
+}
+
+func (k inboxKeys) vault(t *testing.T, current int32, older ...int32) *postgres.Vault {
+	t.Helper()
+	key := func(v int32) postgres.VaultKey {
+		return postgres.VaultKey{Version: v, Secret: ports.NewSecret(k.Vault[v])}
+	}
+	var rest []postgres.VaultKey
+	for _, v := range older {
+		rest = append(rest, key(v))
+	}
+	out, err := postgres.NewVault(key(current), rest...)
+	requireOK(t, err)
+	return out
+}
+
+func (k inboxKeys) sealer(t *testing.T, current int32, older ...int32) *inbox.Sealer {
+	t.Helper()
+	key := func(v int32) inbox.SealKey { return inbox.SealKey{Version: v, Secret: ports.NewSecret(k.Seal[v])} }
+	var rest []inbox.SealKey
+	for _, v := range older {
+		rest = append(rest, key(v))
+	}
+	out, err := inbox.NewSealer(key(current), rest...)
+	requireOK(t, err)
+	return out
+}
+
+// inboxCase is one schema with the wallet accounts that the handlers post to.
+type inboxCase struct {
+	*walletTables
+	keys inboxKeys
+}
+
+func openInbox(t *testing.T) *inboxCase {
+	t.Helper()
+	c := &inboxCase{openTables(t, "00041_wallet_cashflows"), newInboxKeys()}
+	requireOK(t, c.ledger(t).WithinFacts(t.Context(), func(f *postgres.Facts) error {
+		for _, a := range []postgres.Account{{Key: "wallet:inbox-vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main"},
+			{Key: "wallet:inbox-client", Category: "CLIENT", Owner: "w1", Subaccount: "wallet_available"}} {
+			a.Entity, a.Currency, a.Scope = "issuer", "USDT", postgres.ScopeWallet
+			if _, err := f.OpenAccount(t.Context(), a); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	return c
+}
+
+// ledger opens a pool of its own, as another process would.
+func (c *inboxCase) ledger(t *testing.T) *postgres.Store {
+	t.Helper()
+	return postgres.New(inboxPool(t, c.cfg.RuntimeParams["search_path"]))
+}
+
+func inboxPool(t *testing.T, schema string) *pgxpool.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(os.Getenv("LPMM_TEST_DSN"))
+	requireOK(t, err)
+	if _, err := isolatedConfig(t, os.Getenv("LPMM_TEST_DSN")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 6
+	cfg.ConnConfig.RuntimeParams = map[string]string{"statement_timeout": "10000", "lock_timeout": "8000", "search_path": schema}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	requireOK(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func (c *inboxCase) inbox(t *testing.T, retry inbox.Retry, vault *postgres.Vault) *postgres.Inbox {
+	t.Helper()
+	out, err := postgres.NewInbox(c.ledger(t), "issuer", vault, retry)
+	requireOK(t, err)
+	return out
+}
+
+// book posts a journal in the transaction of the fact. Every call has a number of
+// its own, so a second effect would show instead of being taken for a repeat.
+func book(ctx context.Context, x inboxTx, effect, value string) error {
+	_, err := x.Post(ctx, postgres.Journal{Entity: "issuer", Kind: "WALLET_DEPOSIT", Reference: effect + ":" + rand.Text(), Purpose: "inbox", Actor: "inbox",
+		Lines: []postgres.Entry{{Account: "wallet:inbox-vault", Currency: "USDT", Side: "D", Amount: value}, {Account: "wallet:inbox-client", Currency: "USDT", Side: "C", Amount: value}}})
+	return err
+}
+
+func (c *inboxCase) booked(ctx context.Context) (out []string, err error) {
+	var text string
+	err = c.b.QueryRow(ctx, "SELECT coalesce(jsonb_agg(regexp_replace(reference,':[^:]*$','') ORDER BY id),'[]') FROM journals").Scan(&text)
+	return out, errors.Join(err, json.Unmarshal([]byte(text), &out))
+}
+
+func (c *inboxCase) register(t *testing.T, table, column string, version int) {
+	t.Helper()
+	c.run(t, fmt.Sprintf("INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('%s','%s',%d,'owner','case-1')", table, column, version))
+}
+
+// payment is a report about a payment of 1000, of which so much has been paid.
+func payment(id, payout, paid string, stage inbox.Stage) inbox.Event {
+	raw := []byte("{\"id\":\"" + id + "\",\"account\":\"000123456789\",\"holder\":\"Ada Example\"}")
+	value, err := amount.Parse(paid, 6)
+	if err != nil {
+		panic(err)
+	}
+	outcome := map[inbox.Stage]string{inbox.Open: "PARTIAL", inbox.Final: "SUCCEEDED"}[stage]
+	at := time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)
+	return inbox.Event{Key: inbox.Key{Provider: "sim", EventID: id}, Digest: sha256.Sum256(raw), Raw: raw, Kind: ports.EventPayout, OccurredAt: at,
+		Evidence: inbox.Evidence{Detail: map[string]string{"payout_id": payout}, Counterparty: ports.NewSecret("Ada Example"),
+			Content: map[string]ports.Secret{"target": ports.NewSecret("000123456789"), "network": ports.NewSecret("USD_ABA")},
+			Fact:    inbox.Fact{Subject: "payout:sim:" + payout, Stage: stage, Outcome: outcome, Progress: value, At: at}}}
+}
+
+// settle books what one report adds to the last one.
+func settle(ctx context.Context, x inboxTx, change inbox.Change) (string, error) {
+	rest, err := change.After.Progress.Sub(change.Before.Progress)
+	if err == nil && rest.Sign() > 0 {
+		err = book(ctx, x, change.After.Subject, rest.String())
+	}
+	return "J-" + change.Source.Reference, err
+}
+
+func (c *inboxCase) service(t *testing.T, store *postgres.Inbox, sealer *inbox.Sealer, handle inbox.Handler[inboxTx], alarm inbox.Alarm) *inbox.Service[inboxTx] {
+	t.Helper()
+	merger, err := inbox.NewMerger(sealer, handle, alarm)
+	requireOK(t, err)
+	out, err := inbox.New(store, merger)
+	requireOK(t, err)
+	return out
+}
+
+func unheard(context.Context, inbox.Incident) {}
+
+var quick = inbox.Retry{Limit: 3, First: time.Millisecond, Max: 5 * time.Millisecond, Lease: 400 * time.Millisecond}
+
+func TestWalletInboxContract(t *testing.T) {
+	c := openInbox(t)
+	c.register(t, "channel_fact_seals", "seal_hmac_key_version", 2)
+	retry := inbox.Retry{Limit: 4, First: time.Hour, Max: 3 * time.Hour, Lease: 5 * time.Hour}
+	store := c.inbox(t, retry, c.keys.vault(t, 1))
+	inboxtest.Store[inboxTx]{
+		Store: store, Within: store.Within, Grace: 300 * time.Millisecond, Retry: retry,
+		Post:    func(ctx context.Context, x inboxTx, effect string) error { return book(ctx, x, effect, "1") },
+		Effects: c.booked,
+		Conflicts: func(ctx context.Context, key inbox.Key) (n int, err error) {
+			return n, c.b.QueryRow(ctx, "SELECT count(*) FROM channel_webhook_conflicts WHERE provider=$1 AND delivery_event_id=$2", key.Provider, key.EventID).Scan(&n)
+		},
+		Later: func(ctx context.Context, d time.Duration) error {
+			_, err := c.a.Exec(ctx, "UPDATE channel_webhook_events SET due_at=due_at-$1::bigint*interval '1 microsecond',lease_until=lease_until-$1::bigint*interval '1 microsecond' WHERE state='RECEIVED'", d.Microseconds())
+			return err
+		},
+	}.Run(t.Context(), t)
+}
+
+// Forty reports about eight payments arrive in any order and are consumed by four
+// workers at once. Each is processed by one of them, and every payment is
+// booked once in full.
+func TestWalletInboxWorkers(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	retry := inbox.Retry{Limit: 50, First: time.Millisecond, Max: time.Millisecond, Lease: 30 * time.Second}
+	receiver := c.inbox(t, retry, c.keys.vault(t, 1))
+	want := map[inbox.Key]bool{}
+	for i := range 40 {
+		step := (i*7)%5 + 1 // Not in the order of the amounts.
+		stage := inbox.Open
+		if step == 5 {
+			stage = inbox.Final
+		}
+		e := payment(fmt.Sprint("e", i), fmt.Sprint("P", i%8), fmt.Sprint(step*200), stage)
+		_, err := receiver.Receive(ctx, e)
+		requireOK(t, err)
+		want[e.Key] = true
+	}
+	var mu sync.Mutex
+	handled := map[string]int{}
+	var workers sync.WaitGroup
+	for range 4 {
+		s := c.service(t, c.inbox(t, retry, c.keys.vault(t, 1)), c.keys.sealer(t, 1), func(ctx context.Context, x inboxTx, change inbox.Change) (string, error) {
+			mu.Lock()
+			handled[change.Source.Reference]++
+			mu.Unlock()
+			return settle(ctx, x, change)
+		}, unheard)
+		workers.Go(func() {
+			for {
+				n, err := s.Resume(ctx, 3)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if n == 0 {
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
+	for id, n := range handled {
+		if n != 1 {
+			t.Error("handled more than once", id, n)
+		}
+	}
+	expect(t, c.b, "(SELECT count(*)=40 AND bool_and(state='PROCESSED' AND attempts=1 AND lease_until IS NULL) FROM channel_webhook_events)")
+	expect(t, c.b, "(SELECT count(*)=8 AND bool_and(stage='FINAL' AND progress=1000) FROM channel_facts)")
+	expect(t, c.b, "(SELECT count(*)=8 AND bool_and(total=1000) FROM (SELECT sum(amount) total FROM entries JOIN journals j ON j.id=journal_id WHERE side='D' GROUP BY regexp_replace(reference,':[^:]*$','')) s)")
+}
+
+// Two handlers lock two subjects crosswise. PostgreSQL ends one of them, and the
+// same call runs it again without another attempt or a second effect.
+func TestWalletInboxDeadlock(t *testing.T) {
+	// The first reports wait for each other's placeholder, later ones for the row.
+	for name, known := range map[string]bool{"first reports": false, "known subjects": true} {
+		t.Run(name, func(t *testing.T) {
+			c := openInbox(t)
+			if known {
+				c.run(t, "INSERT INTO channel_facts(entity_id,subject) VALUES('issuer','payout:sim:P0'),('issuer','payout:sim:P1')")
+			}
+			c.crosswise(t)
+		})
+	}
+}
+
+func (c *inboxCase) crosswise(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	store := c.inbox(t, quick, c.keys.vault(t, 1))
+	var ready, done sync.WaitGroup
+	ready.Add(2)
+	var runs [2]int
+	for i := range 2 {
+		e := payment(fmt.Sprint("e", i), fmt.Sprint("P", i), "1000", inbox.Final)
+		_, err := store.Receive(ctx, e)
+		requireOK(t, err)
+		done.Go(func() {
+			r, err := store.Consume(ctx, e.Key, func(ctx context.Context, x inboxTx, _ inbox.Event) (inbox.Result, error) {
+				runs[i]++
+				if err := book(ctx, x, e.Fact.Subject, "1"); err != nil {
+					return inbox.Result{}, err
+				}
+				if _, err := x.Fact(ctx, fmt.Sprint("payout:sim:P", i)); err != nil {
+					return inbox.Result{}, err
+				}
+				if runs[i] == 1 {
+					ready.Done()
+					ready.Wait()
+				}
+				_, err := x.Fact(ctx, fmt.Sprint("payout:sim:P", 1-i))
+				return inbox.Result{Disposition: inbox.Applied}, err
+			})
+			if err != nil || r.State != inbox.Processed || r.Attempts != 1 {
+				t.Error(r.State, r.Attempts, err)
+			}
+		})
+	}
+	done.Wait()
+	effects, err := c.booked(ctx)
+	if requireOK(t, err); runs[0]+runs[1] != 3 || len(effects) != 2 {
+		t.Fatal("runs", runs, "effects", effects)
+	}
+}
+
+// While one process works on an event past its lease, a second one waits and then
+// finds the result. A recoverer passes over the event without waiting.
+func TestWalletInboxSameNumber(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	retry := quick
+	retry.Lease = time.Millisecond
+	first, second := c.inbox(t, retry, c.keys.vault(t, 1)), c.inbox(t, retry, c.keys.vault(t, 1))
+	e := payment("e1", "P1", "1000", inbox.Final)
+	_, err := first.Receive(ctx, e)
+	requireOK(t, err)
+	var waiting sync.WaitGroup
+	r, err := first.Consume(ctx, e.Key, func(ctx context.Context, x inboxTx, e inbox.Event) (inbox.Result, error) {
+		waiting.Go(func() {
+			r, err := second.Consume(ctx, e.Key, func(context.Context, inboxTx, inbox.Event) (inbox.Result, error) {
+				t.Error("handled twice at once")
+				return inbox.Result{}, errors.New("too many")
+			})
+			if err != nil || !r.Replay || r.Result.Reference != "J1" {
+				t.Error(r.State, r.Replay, r.Result.Reference, err)
+			}
+		})
+		blocked := "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%channel_webhook_events%'"
+		for until, n := time.Now().Add(5*time.Second), 0; n == 0 && time.Now().Before(until) && !t.Failed(); time.Sleep(5 * time.Millisecond) {
+			requireOK(t, c.b.QueryRow(ctx, blocked).Scan(&n))
+		}
+		soon, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if keys, err := second.Claim(soon, 10); err != nil || len(keys) != 0 {
+			t.Error("claimed", keys, err)
+		}
+		return inbox.Result{Disposition: inbox.Applied, Reference: "J1"}, book(ctx, x, e.Fact.Subject, "1")
+	})
+	waiting.Wait()
+	if err != nil || r.State != inbox.Processed || r.Attempts != 1 {
+		t.Fatal(r.State, r.Attempts, err)
+	}
+	effects, err := c.booked(ctx)
+	if requireOK(t, err); len(effects) != 1 {
+		t.Fatal(effects)
+	}
+}
+
+const inboxVictim = "LPMM_INBOX_VICTIM"
+
+type victim struct {
+	Schema, Step string
+	Keys         inboxKeys
+}
+
+// TestWalletInboxVictim is the process that TestWalletInboxCrash kills.
+func TestWalletInboxVictim(t *testing.T) {
+	if os.Getenv(inboxVictim) == "" {
+		return // Only its parent gives it something to do.
+	}
+	var v victim
+	requireOK(t, json.Unmarshal([]byte(os.Getenv(inboxVictim)), &v))
+	die := func(step string) {
+		if step == v.Step {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
+	}
+	store, err := postgres.NewInbox(postgres.New(inboxPool(t, v.Schema)), "issuer", v.Keys.vault(t, 1), quick)
+	requireOK(t, err)
+	merger, err := inbox.NewMerger(v.Keys.sealer(t, 1), func(ctx context.Context, x inboxTx, change inbox.Change) (string, error) {
+		die("fact written")
+		return settle(ctx, x, change)
+	}, unheard)
+	requireOK(t, err)
+	e := payment("e1", "P1", "1000", inbox.Final)
+	_, err = store.Receive(t.Context(), e)
+	requireOK(t, err)
+	die("received")
+	_, err = store.Consume(t.Context(), e.Key, func(ctx context.Context, x inboxTx, e inbox.Event) (inbox.Result, error) {
+		die("attempt counted")
+		out, err := merger.Apply(ctx, x, inbox.Source{Channel: inbox.Webhook, Reference: e.Key.EventID}, e.Evidence)
+		die("effects written")
+		return out, err
+	})
+	requireOK(t, err)
+	die("committed")
+	t.Fatal("still alive after", v.Step)
+}
+
+func (c *inboxCase) kill(t *testing.T, step string) {
+	t.Helper()
+	task, err := json.Marshal(victim{c.cfg.RuntimeParams["search_path"], step, c.keys})
+	requireOK(t, err)
+	self := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWalletInboxVictim$")
+	self.Env = append(os.Environ(), inboxVictim+"="+string(task), "TMPDIR="+t.TempDir())
+	out, err := self.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("%s: the process was not killed: %v\n%s", step, err, out)
+	}
+}
+
+// The process is killed between any two steps. Nothing is lost, nothing is done
+// twice, and the next process finishes the event once its lease is over.
+func TestWalletInboxCrash(t *testing.T) {
+	for step, want := range map[string]struct {
+		attempts int
+		finished bool
+	}{"received": {0, false}, "attempt counted": {1, false}, "fact written": {1, false}, "effects written": {1, false}, "committed": {1, true}} {
+		t.Run(step, func(t *testing.T) {
+			c := openInbox(t)
+			ctx := t.Context()
+			c.kill(t, step)
+			effects, err := c.booked(ctx)
+			requireOK(t, err)
+			var state string
+			var attempts, facts int
+			requireOK(t, c.b.QueryRow(ctx, "SELECT state,attempts,(SELECT count(*) FROM channel_facts) FROM channel_webhook_events").Scan(&state, &attempts, &facts))
+			if attempts != want.attempts || (state == "PROCESSED") != want.finished || len(effects) != facts || (facts == 1) != want.finished {
+				t.Fatal("after the crash", state, attempts, effects, facts)
+			}
+			s := c.service(t, c.inbox(t, quick, c.keys.vault(t, 1)), c.keys.sealer(t, 1), settle, unheard)
+			until := time.Now().Add(10 * time.Second)
+			for n := 0; n == 0 && !want.finished; time.Sleep(20 * time.Millisecond) {
+				n, err = s.Resume(ctx, 10)
+				if requireOK(t, err); time.Now().After(until) {
+					t.Fatal("the event never became due")
+				}
+			}
+			r, err := s.Accept(ctx, payment("e1", "P1", "1000", inbox.Final)) // The provider repeats it.
+			if requireOK(t, err); !r.Replay || r.Result != (inbox.Result{Disposition: inbox.Applied, Reference: "J-e1"}) {
+				t.Fatal(r.Replay, r.Result)
+			}
+			effects, err = c.booked(ctx)
+			if requireOK(t, err); !slices.Equal(effects, []string{"payout:sim:P1"}) {
+				t.Fatal(effects)
+			}
+		})
+	}
+	// An event that kills every process stops by itself and waits for a person.
+	t.Run("poison", func(t *testing.T) {
+		c := openInbox(t)
+		for range quick.Limit {
+			c.kill(t, "attempt counted")
+			c.run(t, "UPDATE channel_webhook_events SET due_at=now(),lease_until=now()")
+		}
+		var heard []inbox.Incident
+		s := c.service(t, c.inbox(t, quick, c.keys.vault(t, 1)), c.keys.sealer(t, 1), settle, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) })
+		if n, err := s.Resume(t.Context(), 10); n != 0 || !errors.Is(err, inbox.ErrSuspended) || len(heard) != 1 || heard[0].Kind != inbox.NeedsPerson || heard[0].Subject != "payout:sim:P1" {
+			t.Fatal(n, err, heard)
+		}
+		if n, err := s.Resume(t.Context(), 10); n != 0 || err != nil || len(heard) != 1 {
+			t.Fatal("a suspended event was tried again", n, err, heard)
+		}
+		expect(t, c.b, "(SELECT state='SUSPENDED' AND attempts=3 AND last_error='INTERRUPTED' FROM channel_webhook_events) AND NOT EXISTS (SELECT FROM journals)")
+	})
+}
+
+// The connection breaks while the handler works. The attempt counts, its effects
+// are gone, and the next one succeeds.
+func TestWalletInboxConnectionLost(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	broken := false
+	store := c.inbox(t, quick, c.keys.vault(t, 1))
+	s := c.service(t, store, c.keys.sealer(t, 1), func(ctx context.Context, x inboxTx, change inbox.Change) (string, error) {
+		reference, err := settle(ctx, x, change)
+		if !broken {
+			broken = true
+			var n int
+			requireOK(t, c.a.QueryRow(ctx, "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='idle in transaction'").Scan(&n))
+			if n != 1 {
+				t.Error("connections ended", n)
+			}
+		}
+		return reference, err
+	}, unheard)
+	e := payment("e1", "P1", "1000", inbox.Final)
+	if r, err := s.Accept(ctx, e); err == nil && r.State == inbox.Processed {
+		t.Log("the lost commit was looked up at once")
+	}
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		backlog, err := store.Backlog(ctx)
+		if requireOK(t, err); backlog.Waiting == 0 {
+			break
+		}
+		if backlog.KeyMissing != 0 {
+			t.Fatal("no key is missing", backlog)
+		}
+		if _, err := s.Resume(ctx, 10); err != nil || time.Now().After(until) {
+			t.Fatal("not finished", err)
+		}
+	}
+	effects, err := c.booked(ctx)
+	if requireOK(t, err); !broken || !slices.Equal(effects, []string{"payout:sim:P1"}) {
+		t.Fatal(broken, effects)
+	}
+}
+
+// Without the old key nothing is decided and people are told. With it, one
+// attempt finishes the event. Nothing readable is stored or reported.
+func TestWalletInboxKeys(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	var heard []inbox.Incident
+	alarm := func(_ context.Context, i inbox.Incident) { heard = append(heard, i) }
+	retry := quick
+	retry.Limit = 2
+	service := func(vault *postgres.Vault, sealer *inbox.Sealer) (*postgres.Inbox, *inbox.Service[inboxTx]) {
+		store := c.inbox(t, retry, vault)
+		return store, c.service(t, store, sealer, settle, alarm)
+	}
+	_, old := service(c.keys.vault(t, 1), c.keys.sealer(t, 1))
+	_, err := old.Accept(ctx, payment("e1", "P1", "200", inbox.Open))
+	requireOK(t, err)
+
+	due := func() { c.run(t, "UPDATE channel_webhook_events SET due_at=now() WHERE state='RECEIVED'") }
+	store, without := service(c.keys.vault(t, 1), c.keys.sealer(t, 2))
+	r, err := without.Accept(ctx, payment("e2", "P1", "600", inbox.Open))
+	if !errors.Is(err, inbox.ErrIncomparable) || r.State != inbox.Received {
+		t.Fatal(r.State, err)
+	}
+	for range 3 { // More often than the limit.
+		due()
+		if n, again := without.Resume(ctx, 10); n != 0 || !errors.Is(again, inbox.ErrIncomparable) {
+			t.Fatal(n, again)
+		}
+	}
+	// The event itself cannot be opened either.
+	store2, blind := service(c.keys.vault(t, 2), c.keys.sealer(t, 2, 1))
+	due()
+	n, closed := blind.Resume(ctx, 10)
+	if n != 0 || !errors.Is(closed, inbox.ErrIncomparable) {
+		t.Fatal(n, closed)
+	}
+	if _, repeated := blind.Accept(ctx, payment("e2", "P1", "600", inbox.Open)); !errors.Is(repeated, inbox.ErrIncomparable) {
+		t.Fatal("compared without the key", repeated)
+	}
+	// The queue of another entity shows nothing of it.
+	other, err := postgres.NewInbox(c.ledger(t), "other", c.keys.vault(t, 2, 1), retry)
+	requireOK(t, err)
+	due()
+	claimed, err := other.Claim(ctx, 10)
+	requireOK(t, err)
+	pending, err := other.Pending(ctx, 10)
+	requireOK(t, err)
+	backlog, err := other.Backlog(ctx)
+	if requireOK(t, err); len(claimed)+len(pending) != 0 || backlog != (inbox.Backlog{}) {
+		t.Fatal(claimed, pending, backlog)
+	}
+	if err := other.Release(ctx, inbox.Key{Provider: "sim", EventID: "e2"}, "operator", "case-1"); !errors.Is(err, inbox.ErrMissing) {
+		t.Fatal(err)
+	}
+	if len(heard) != 5 || heard[0].Subject != "payout:sim:P1" || !slices.Equal(heard[0].Missing, []int32{1}) || heard[4].Source.Reference != "e2" {
+		t.Fatal(heard)
+	}
+	for _, s := range []*postgres.Inbox{store, store2} {
+		if b, err := s.Backlog(ctx); err != nil || b.Waiting != 1 || b.KeyMissing != 1 || b.Suspended != 0 || time.Since(b.Oldest) > time.Minute {
+			t.Fatal(b, err)
+		}
+	}
+	_, both := service(c.keys.vault(t, 2, 1), c.keys.sealer(t, 2, 1))
+	due()
+	if n, err := both.Resume(ctx, 10); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	// The next key counts only once its owner has registered it.
+	expect(t, c.b, "(SELECT bool_and(seal_hmac_key_version=1) FROM channel_fact_seals) AND NOT EXISTS (SELECT FROM wallet_rekeys)")
+	// Nor does the key of another table count.
+	c.register(t, "wallet_users", "email_hmac_key_version", 2)
+	_, err = both.Accept(ctx, payment("e3", "P1", "600", inbox.Open))
+	requireOK(t, err)
+	expect(t, c.b, "(SELECT bool_and(seal_hmac_key_version=1) FROM channel_fact_seals)")
+	c.register(t, "channel_fact_seals", "seal_hmac_key_version", 2)
+	_, err = both.Accept(ctx, payment("e4", "P1", "600", inbox.Open))
+	requireOK(t, err)
+	expect(t, c.b, "(SELECT count(*)=2 AND bool_and(seal_hmac_key_version=2) FROM channel_fact_seals) AND (SELECT count(*)=2 FROM wallet_rekeys WHERE table_name='channel_fact_seals')")
+	// A key that is one version ahead has to wait as well.
+	requireOK(t, store2.Within(ctx, func(ctx context.Context, x inboxTx) error {
+		f, err := x.Fact(ctx, "payout:sim:P1")
+		requireOK(t, err)
+		f.Content["target"] = inbox.Seal{Version: 3, Sum: ports.NewSecret(strings.Repeat("ab", 32))}
+		return x.SetFact(ctx, f)
+	}))
+	expect(t, c.b, "(SELECT bool_and(seal_hmac_key_version=2) FROM channel_fact_seals)")
+	// Once the registration is closed, the seals that are left keep their key.
+	_, err = old.Accept(ctx, payment("e5", "P2", "0", inbox.Open))
+	requireOK(t, err)
+	c.run(t, "UPDATE wallet_key_versions SET closed_at=now() WHERE table_name='channel_fact_seals'")
+	_, err = both.Accept(ctx, payment("e6", "P2", "0", inbox.Open))
+	requireOK(t, err)
+	expect(t, c.b, "(SELECT count(*)=2 AND bool_and(seal_hmac_key_version=1) FROM channel_fact_seals WHERE subject='payout:sim:P2')")
+	// Under the new key an old number is still told apart from other content.
+	_, err = both.Accept(ctx, payment("e1", "P1", "200", inbox.Open))
+	requireOK(t, err)
+	altered := payment("e1", "P1", "200", inbox.Open)
+	altered.Raw = []byte("other content")
+	altered.Digest = sha256.Sum256(altered.Raw)
+	for range 2 {
+		if _, err := both.Accept(ctx, altered); !errors.Is(err, inbox.ErrConflict) {
+			t.Fatal(err)
+		}
+	}
+	expect(t, c.b, "(SELECT count(*)=1 AND bool_and(content_hmac_key_version=1 AND raw_key_version=2) FROM channel_webhook_conflicts)")
+	// Another content under the same key is no renewal, whoever writes it.
+	if err := store2.Within(ctx, func(ctx context.Context, x inboxTx) error {
+		f, err := x.Fact(ctx, "payout:sim:P1")
+		requireOK(t, err)
+		f.Content["target"] = inbox.Seal{Version: f.Content["target"].Version, Sum: ports.NewSecret(strings.Repeat("ab", 32))}
+		return x.SetFact(ctx, f)
+	}); !refusedBy(err, "LP003") {
+		t.Fatal("a seal was replaced", err)
+	}
+	// Nobody makes one entity answer for another.
+	if _, err := other.Receive(ctx, payment("e1", "P1", "200", inbox.Open)); !errors.Is(err, inbox.ErrConflict) {
+		t.Fatal(err)
+	}
+	if _, err := other.Consume(ctx, inbox.Key{Provider: "sim", EventID: "e1"}, nil); !errors.Is(err, inbox.ErrMissing) {
+		t.Fatal(err)
+	}
+
+	stored := c.facts(t) + fmt.Sprintf("%v %+v %#v", errors.Join(err, closed), heard, c.keys.vault(t, 1))
+	for _, plain := range []string{"000123456789", "Ada Example", "other content", c.keys.Vault[1]} {
+		if strings.Contains(stored, plain) || strings.Contains(stored, hex.EncodeToString([]byte(plain))) {
+			t.Error("readable:", plain)
+		}
+	}
+	effects, err := c.booked(ctx)
+	if requireOK(t, err); len(effects) != 2 {
+		t.Fatal(effects)
+	}
+}

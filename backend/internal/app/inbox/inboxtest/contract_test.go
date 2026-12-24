@@ -147,11 +147,11 @@ func TestPlaceholderBeforeLock(t *testing.T) {
 			Store: s, Within: s.within, Grace: 50 * time.Millisecond, Retry: policy, Later: c.later,
 			Post: func(_ context.Context, x *tx, effect string) error { x.effects = append(x.effects, effect); return nil },
 			Effects: func(context.Context) ([]string, error) {
-				s.table.mu.Lock()
-				defer s.table.mu.Unlock()
-				return slices.Clone(s.table.effects), nil
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return slices.Clone(s.effects), nil
 			},
-			Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return s.Store.Conflicts(key), nil },
+			Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return s.Conflicts(key), nil },
 		}, rule)
 	}
 }

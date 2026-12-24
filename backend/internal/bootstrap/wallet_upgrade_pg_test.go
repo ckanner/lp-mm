@@ -3,10 +3,16 @@
 package bootstrap
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -136,6 +142,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 		t.Fatal("the worker's writes are missing")
 	}
 	testWalletRekey(t, owner, worker)
+	testWalletInbox(t, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -162,6 +169,48 @@ func testWalletTablesUpgrade(t *testing.T) {
 		if ok {
 			t.Error("the service accepted an unsafe schema:", change)
 		}
+	}
+}
+
+// The rights of the service are enough for every statement of the inbox.
+func testWalletInbox(t *testing.T, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	vault, err := postgres.NewVault(postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	store, err := postgres.NewInbox(postgres.New(worker), "another", vault, inbox.Retry{Limit: 1, First: time.Microsecond, Max: time.Microsecond, Lease: time.Microsecond})
+	checkLocal(t, err)
+	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	refuse := true
+	merger, err := inbox.NewMerger(sealer, func(context.Context, *postgres.InboxTx, inbox.Change) (string, error) {
+		if refuse {
+			return "", errors.New("not yet")
+		}
+		return "done", nil
+	}, func(context.Context, inbox.Incident) {})
+	checkLocal(t, err)
+	service, err := inbox.New(store, merger)
+	checkLocal(t, err)
+	raw := []byte("first")
+	e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "worker"}, Raw: raw, Digest: sha256.Sum256(raw), Kind: ports.EventPayout, Evidence: inbox.Evidence{
+		Content: map[string]ports.Secret{"target": ports.NewSecret("target")}, Fact: inbox.Fact{Subject: "payout:sim:worker", Stage: inbox.Open, Outcome: "ACCEPTED", At: time.Now()}}}
+	if r, err := service.Accept(ctx, e); err == nil || r.State != inbox.Suspended {
+		t.Fatal(r.State, err)
+	}
+	other := e
+	other.Raw = []byte("second")
+	other.Digest = sha256.Sum256(other.Raw)
+	if _, err := service.Accept(ctx, other); !errors.Is(err, inbox.ErrConflict) {
+		t.Fatal(err)
+	}
+	checkLocal(t, store.Release(ctx, e.Key, "operator", "case-1"))
+	refuse = false
+	if n, err := service.Resume(ctx, 10); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if b, err := store.Backlog(ctx); err != nil || b.Suspended != 0 {
+		t.Fatal(b, err)
 	}
 }
 
