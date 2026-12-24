@@ -82,8 +82,7 @@ func orderFixture(t *testing.T) orderMock {
 			InventoryKnown: true, Inventory: decimalValue(t, "200000"), Price: decimalValue(t, "1"), High: decimalValue(t, "1"), Origin: "kraken", Version: 1}}}
 	policy := orders.Policy{ClientAccount: "settle", TradingAccount: "trading", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000",
 		TTL: 30 * time.Second, SettleWithin: 24 * time.Hour, Tiers: []orders.Tier{{Through: "1", ExtraBPS: "0"}},
-		Routes:    []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}},
-		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: nextHour}}
+		Routes: []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}}}
 	level := pricing.Level{Quantity: decimalValue(t, "1"), Price: decimalValue(t, "100.1"), Amount: decimalValue(t, "100.1"), BaseBPS: decimalValue(t, "10"), UnitCost: "100",
 		Spot: pricing.Reference{Source: k, Origin: "kraken", Session: 7, Version: 30, PolicyRevision: 10, At: sampleTime, ValidUntil: sampleTime.Add(time.Second), Rate: "100"}}
 	return orderMock{s, policy, p, orders.Request{Pair: k.Pair, Side: "BUY", Quantity: "1"}, orders.Intent{ClientOrderID: "C1", QuoteID: "Q1", Quantity: "1", SeenPrice: "100.1"}, k, level}

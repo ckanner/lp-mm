@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 )
@@ -15,16 +14,15 @@ func setupFixture() PairSetup {
 			Asset: "USDT", Source: "observed", Rate: "1", Lower: "0.99", Upper: "1.01", HoldingLimit: "20000"}}
 	v := orders.Policy{ClientAccount: "client-settle", TradingAccount: "firm", TTL: time.Second, SettleWithin: time.Hour,
 		GlobalBPS: "8", CustomerBPS: map[string]string{"alpha": "7"}, LongUSD: "500", ShortUSD: "600",
-		Tiers:     []orders.Tier{{Through: "0.2", ExtraBPS: "1"}},
-		Routes:    []orders.Route{{Venue: "alpha", Pair: pair, Account: "demo", Inventory: "inventory"}},
-		Valuation: capacity.Valuation{From: "USD", Into: "USD", Rate: "1", Revision: 1, FromUS: cut, UntilUS: cut + 100}}
+		Tiers:  []orders.Tier{{Through: "0.2", ExtraBPS: "1"}},
+		Routes: []orders.Route{{Venue: "alpha", Pair: pair, Account: "demo", Inventory: "inventory"}}}
 	return PairSetup{ID: "standard", Party: "client", Pair: "BTC/USD", Currency: "USD", BankID: "bank", BankKey: "wire", Product: p, Policies: []SetupPolicy{{"client", v}}}
 }
 
 func TestApprovedSetupBoundaries(t *testing.T) {
 	x, r := setupFixture(), sample()
-	if !x.ValidFor(r, cut) || x.ValidFor(r, cut-1) || x.ValidFor(r, cut+100) {
-		t.Fatal("valuation validity")
+	if !x.ValidFor(r) {
+		t.Fatal("approved setup refused")
 	}
 	for i, edit := range []func(*PairSetup, *Runtime){
 		func(x *PairSetup, _ *Runtime) { x.ID = "UNCONFIGURED" },
@@ -39,7 +37,6 @@ func TestApprovedSetupBoundaries(t *testing.T) {
 		func(x *PairSetup, _ *Runtime) { x.Product.FX = "USD/JPY" },
 		func(x *PairSetup, _ *Runtime) { x.Product.AmountScale = 0 },
 		func(x *PairSetup, _ *Runtime) { x.Policies[0].Policy.LongUSD = "0" },
-		func(x *PairSetup, _ *Runtime) { x.Policies[0].Policy.Valuation.From = "EUR" },
 		func(x *PairSetup, _ *Runtime) { x.Policies[0].Policy.Tiers[0].Through = "0.20001" },
 		func(x *PairSetup, _ *Runtime) {
 			x.Policies[0].Policy.Tiers = []orders.Tier{{Through: "1", ExtraBPS: "0"}, {Through: "2", ExtraBPS: "0"}, {Through: "3", ExtraBPS: "0"}, {Through: "4", ExtraBPS: "0"}, {Through: "5", ExtraBPS: "0"}}
@@ -53,7 +50,7 @@ func TestApprovedSetupBoundaries(t *testing.T) {
 	} {
 		v, b := setupFixture(), sample()
 		edit(&v, &b)
-		if v.ValidFor(b, cut) {
+		if v.ValidFor(b) {
 			t.Fatalf("accepted invalid setup case %d", i)
 		}
 	}
@@ -61,11 +58,11 @@ func TestApprovedSetupBoundaries(t *testing.T) {
 	x.Pair, x.Product.Spot = "USDT/USD", ""
 	p := &x.Policies[0].Policy
 	p.Routes, p.CustomerBPS = nil, nil
-	if !x.ValidFor(r, cut) {
+	if !x.ValidFor(r) {
 		t.Fatal("supported direct anchor")
 	}
 	p.GlobalBPS = "9999"
-	if x.ValidFor(r, cut) {
+	if x.ValidFor(r) {
 		t.Fatal("unpriceable direct anchor")
 	}
 }

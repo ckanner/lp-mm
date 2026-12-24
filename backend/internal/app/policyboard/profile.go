@@ -190,10 +190,10 @@ func (r Runtime) Valid(at int64) bool {
 
 // WithinSingle tests every proposed ladder, even if a blocked venue would
 // currently make the largest tier unreachable. The price is the observed one.
-func (r Runtime) WithinSingle(p orders.Policy, pair string, price amount.Decimal, single, currency string, at time.Time) bool {
+func (r Runtime) WithinSingle(p orders.Policy, pair string, price amount.Decimal, single, currency string) bool {
 	for _, m := range r.Marks {
 		if m.Pair == pair {
-			return p.WithinSingle(pair, price, m.BufferBPS, single, currency, at)
+			return p.WithinSingle(price, m.BufferBPS, single, currency)
 		}
 	}
 	return false

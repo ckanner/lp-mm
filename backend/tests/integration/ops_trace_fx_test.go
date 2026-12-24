@@ -106,7 +106,6 @@ func prepareFXTrace(t *testing.T, providers ...string) (fxTraceCase, postgres.De
 	d.scope.BrokerLimits = make(map[market.Source]orders.BrokerLimit)
 	p := d.storedTradingPolicy(t)
 	p.GlobalBPS = "0"
-	p.Valuation.From, p.Valuation.Rate = "EUR", "1.12"
 	var brokers []*brokerTrial
 	for _, provider := range providers {
 		brokers = append(brokers, traceBroker(t, d, provider, &p))

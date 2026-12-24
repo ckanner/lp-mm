@@ -5,7 +5,6 @@ package checkup
 import (
 	"errors"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"time"
 )
@@ -81,7 +80,6 @@ type Product struct {
 type Policy struct {
 	MissingAccounts                          bool
 	Tiers                                    []orders.Tier
-	Valuation                                capacity.Valuation
 	Party, Subject, Pair, PairBPS, GlobalBPS string
 	Revision                                 int64
 	CustomerBPS                              map[string]string

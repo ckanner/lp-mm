@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -35,7 +36,8 @@ func reconTradeSample(t *testing.T) reconTrade {
 		q.Levels = append(q.Levels, quoteLevel{Quantity: qty, Price: "100.1", Amount: "100.1", ExtraBPS: "0", BaseBPS: "10", Spot: m.level.Spot, UnitCost: pricing.Ratio("100")})
 	}
 	r := orders.Receipt{OrderID: "O1", QuoteID: "Q1", Side: "BUY", Pair: p.Pair, Price: "100.1", Quantity: "0.5", Amount: "50.05", UsedQuantity: "0.5"}
-	return reconTrade{ID: 1, ProductRev: 1, Created: orderUS, Entity: p.Entity, Institution: p.Institution, Pair: p.Pair, Side: "BUY", Price: r.Price, Quantity: r.Quantity, Quote: r.QuoteID,
+	charge := reconCharge{Notional: "50.11", Held: "50.11", Currency: "USD", AtUS: orderUS, FX: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1.001", Source: "kraken", Revision: 4, FromUS: 1, UntilUS: orderUS + 1}}
+	return reconTrade{ID: 1, Charge: charge, ProductRev: 1, Created: orderUS, Entity: p.Entity, Institution: p.Institution, Pair: p.Pair, Side: "BUY", Price: r.Price, Quantity: r.Quantity, Quote: r.QuoteID,
 		Product: m.product, Snapshot: q, Booking: b, Receipt: r}
 }
 func TestReconciliationRebuild(t *testing.T) {
@@ -96,6 +98,16 @@ func TestReconciliationRebuild(t *testing.T) {
 		func(x *reconTrade) { x.Snapshot.AnchorVersion = 0 },
 		func(x *reconTrade) { x.Snapshot.AnchorLower = "" },
 		func(x *reconTrade) { x.Snapshot.AnchorUpper = "" },
+		// 50.05 at the stored 1.001 is 50.10005. The cent is rounded up.
+		func(x *reconTrade) { x.Charge.FX.Rate = "1.02" },
+		func(x *reconTrade) { x.Charge.FX.Rate = "" },
+		func(x *reconTrade) { x.Charge.FX.Source = "" },
+		func(x *reconTrade) { x.Charge.FX.UntilUS = orderUS },
+		func(x *reconTrade) { x.Charge.FX.From = "USDC" },
+		func(x *reconTrade) { x.Charge.Currency = "HKD" },
+		func(x *reconTrade) { x.Charge.Notional, x.Charge.Held = "50.1", "50.1" },
+		func(x *reconTrade) { x.Charge.Held = "50.1" },
+		func(x *reconTrade) { x.Charge = reconCharge{} },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "0.2" },
 		func(x *reconTrade) { x.Receipt.UsedQuantity = "2" },
 		func(x *reconTrade) { x.Receipt.Amount = "51" },

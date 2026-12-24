@@ -21,8 +21,7 @@ func (f *Facts) guardQuote(g *orderGate, routes []liveRoute) bool {
 		return len(g.Controls) == 0 || f.profile == ""
 	}
 	var r board.Runtime
-	if len(g.Controls) > 0 && f.profile != g.profile || json.Unmarshal([]byte(g.profile), &r) != nil || !r.Active(g.Plan.Entity, g.At.UnixMicro()) ||
-		!g.Policy.Valuation.Live(g.At) {
+	if len(g.Controls) > 0 && f.profile != g.profile || json.Unmarshal([]byte(g.profile), &r) != nil || !r.Active(g.Plan.Entity, g.At.UnixMicro()) {
 		return false
 	}
 	g.authority = &r

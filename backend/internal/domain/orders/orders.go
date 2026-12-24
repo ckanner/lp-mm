@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -110,7 +109,6 @@ type Policy struct {
 	Routes                                                                          []Route
 	TTL, SettleWithin                                                               time.Duration
 	SingleUse                                                                       bool
-	Valuation                                                                       capacity.Valuation
 }
 
 type Terms struct {

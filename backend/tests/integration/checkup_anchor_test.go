@@ -58,7 +58,6 @@ func prepareAnchor(t *testing.T, bank bool) *boardBench {
 	requireOK(t, d.a.QueryRow(ctx, "SELECT definition FROM trading_policies WHERE entity_id='issuer' AND institution_id='client' AND pair='BTC/USDT' ORDER BY revision DESC LIMIT 1").Scan(&raw))
 	var policy orders.Policy
 	requireOK(t, json.Unmarshal(raw, &policy))
-	policy.Valuation.From = "USD"
 	apply(ctx, d.a, tradingRule(d.scope, anchoredPair, policy, 0)).check(t, nil, false)
 	d.approval.Marks = append(d.approval.Marks, board.Mark{Pair: anchoredPair, BufferBPS: "500"})
 	for _, r := range []struct {

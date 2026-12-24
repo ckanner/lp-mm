@@ -10,7 +10,6 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -110,9 +109,8 @@ func configureOrderClient(t *testing.T, d *database, settlement string) (orders.
 		Live: map[market.Source]int64{key: session}, Controls: map[string]orders.Control{key.Pair: control},
 		Observations: map[string]catalog.Observation{"USDT": {Entity: "issuer", Asset: "USDT", Source: "observed", At: begin, Until: end, InventoryKnown: true, Inventory: units(t, "200000"), Price: units(t, "1"), High: units(t, "1"), Origin: market.SyntheticOrigin, Version: 1}}}
 	policy := orders.Policy{ClientAccount: settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
-		Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
-		Routes:    []orders.Route{{Venue: key.Venue, Pair: key.Pair, Account: "demo", Inventory: "inventory"}},
-		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 2, Rate: "1", FromUS: begin.UnixMicro(), UntilUS: end.UnixMicro()}}
+		Tiers:  []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
+		Routes: []orders.Route{{Venue: key.Venue, Pair: key.Pair, Account: "demo", Inventory: "inventory"}}}
 	apply(ctx, d.a, tradingRule(s, key.Pair, policy, 0)).check(t, nil, false)
 	return s, policy
 }
@@ -423,7 +421,6 @@ func TestOrderFXQuoteAndLegs(t *testing.T) {
 	s.Controls[fx.Pair] = c
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100000"), Quote: units(t, "100000"), At: c.At, Until: c.Until}}
 	p.Routes = append(p.Routes, orders.Route{Venue: fx.Venue, Pair: fx.Pair, Account: "broker", Inventory: "margin"})
-	p.Valuation.From, p.Valuation.Rate = "EUR", "1.12"
 	apply(ctx, d.a, tradingRule(s, key.Pair, p, 0)).check(t, nil, false)
 	req := orders.Request{Pair: key.Pair, Side: "BUY", Quantity: "0.2"}
 	q := orderQuote(t, d, s, req, nil)

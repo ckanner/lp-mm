@@ -56,6 +56,7 @@ func TestReconBoardOrderOrigin(t *testing.T) {
 
 func checkReconNumericIDs(t *testing.T) {
 	d, _ := boardSchema(t)
+	explainTrades(t, d)
 	s := boardOperator()
 	const expected = "0.000000000000000001"
 	observed := strings.Repeat("9", 38)

@@ -8,10 +8,11 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 )
 
-// The counter currency is never inferred from the asset name. Rate means
-// units of the configured risk currency per unit of counter currency.
+// Valuation is the observed price of one unit of the counter currency in the
+// risk currency. An order stores the one it was admitted with. Its release and
+// its reconciliation read that copy and never a later price.
 type Valuation struct {
-	From, Into, Rate          string
+	From, Into, Rate, Source  string
 	Revision, FromUS, UntilUS int64
 }
 
@@ -25,7 +26,7 @@ func (v Valuation) Convert(value amount.Decimal, now time.Time) (amount.Decimal,
 	scale, e2 := amount.FiatScale(v.Into)
 	_, e3 := parse(value.String())
 	if errors.Join(e1, e2, e3) != nil || !asset.MatchString(v.From) || (v.From == v.Into && rate != one) ||
-		v.Revision < 1 || !v.Live(now) {
+		v.Source == "" || v.Revision < 1 || !v.Live(now) {
 		return amount.Decimal{}, ErrPolicy
 	}
 	cash, _ := value.Mul(rate)

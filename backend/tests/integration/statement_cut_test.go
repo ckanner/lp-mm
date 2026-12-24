@@ -16,6 +16,7 @@ import (
 // the shared cut by a microsecond in each source.
 func TestStatementSnapshotCut(t *testing.T) {
 	d, _ := statementSchema(t)
+	explainTrades(t, d)
 	ctx := t.Context()
 	x := reconcileFixture(t, d)
 	c := capture(t, d, reconCapture("hour-1"))

@@ -25,6 +25,21 @@ func extendSchema(t *testing.T, d *database, name string) (string, string) {
 	requireOK(t, d.migrate(t.Context(), up))
 	return up, down
 }
+
+// explainTrades applies the one part of 00037 that adds the stored credit of a
+// trade to the material. Cases that stop at an earlier migration need it to
+// reconcile any trade at all.
+func explainTrades(t *testing.T, d *database) {
+	t.Helper()
+	raw, err := os.ReadFile("../../db/migrations/00037_wallet_ledger.sql")
+	requireOK(t, err)
+	_, rest, a := strings.Cut(string(raw), "-- Trade material:")
+	patch, _, b := strings.Cut(rest, "-- End of trade material.")
+	if !a || !b {
+		t.Fatal("trade material not found in 00037")
+	}
+	requireOK(t, d.migrate(t.Context(), "--"+patch))
+}
 func catalogSchema(t *testing.T) (*database, string, string) {
 	t.Helper()
 	d, _, _ := executionSchema(t)

@@ -1,7 +1,7 @@
 07062f6a487234dae6a92ab2e427af90e85f47988fb94cfd343cd9468e5f87e0  internal/gen/db/broker.sql.go
 fefddda3c4847cac5df1eab057c952f1aa77c7b1bb10151683f26cfb1c916aa0  internal/gen/db/capacity.sql.go
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
-2c22f4c80205cf926b2dccb3d8741b9a915b089204b0a19bfd0f6af378b82131  internal/gen/db/checkup.sql.go
+68d74c88409d290bc046a5f64f3ec7b2c0b194410b37db7656b4a8920fd9f66b  internal/gen/db/checkup.sql.go
 7c2adf66f5f93b76f8984463ee0df19e0de7e7440f01c517bea002105846f61f  internal/gen/db/client_opening.sql.go
 9b55a708d87aabb8cadf1c14267edab76cc2ae984feaf714ddd08cf5343f7aa2  internal/gen/db/control.sql.go
 0c9302e79a855e76de414411e9c730a96b56c46782e65d19f7f4b919a7771799  internal/gen/db/db.go

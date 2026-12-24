@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,11 +72,19 @@ func TestQuoteRejectionFacts(t *testing.T) {
 	check(m.gates(), orders.ErrUnavailable, "QUOTE_DIRECTION_LIMIT")
 	m.req.Quantity = "2" // Ladder ends at 1, direction grant ends at 3.
 	check(m.gates(), orders.ErrUnavailable, "NO_QUOTE")
+	// Nothing values a euro without its own live rate. A number in a signed
+	// file is no substitute, so no book is read and no credit is taken.
 	m = orderFixture(t)
-	m.policy.Valuation.FromUS = orderUS + 1
-	check(m.gates(), orders.ErrLimit, "QUOTE_RISK_VALUATION")
-	m = orderFixture(t)
-	m.policy.Valuation.UntilUS = orderUS
+	m.req.Pair = "BTC/EUR"
+	m.product.FX, m.product.Settlement.PermitAnchor = "EUR/USD", true
+	m.product.Settlement.Rate, m.product.Settlement.Lower, m.product.Settlement.Upper = "1", "0.99", "1.01"
+	m.product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: orderUS - 1, End: orderUS + 1000000}}}
+	steps := m.gates()
+	steps[2].values[2], steps[2].values[3] = int64(1), true
+	leg := slices.Concat(orderPosition(), []sqlStep{rowOf("PendingHedges", "0", "0")})
+	at := slices.IndexFunc(steps, func(x sqlStep) bool { return x.name == "LockHedgeSource" })
+	steps = slices.Concat(steps[:at], leg, untilStep(steps[at:], "SettlementHeld"))
+	check(steps, orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
 	frame, _ := frameFixture(t)
 	withPolicy := func() []sqlStep {
 		steps := m.gates()
@@ -86,13 +95,11 @@ func TestQuoteRejectionFacts(t *testing.T) {
 		}
 		return steps
 	}
-	check(untilStep(withPolicy(), "ReadMarketBook"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
-
 	// The generation is fresh under the feed TTL, but the independently
 	// approved trading TTL ends exactly at the database decision time.
 	m = orderFixture(t)
 	frame.Profile.Sources[0].TTLMS = "500"
-	steps := untilStep(withPolicy(), "HedgeFreeStock")
+	steps = untilStep(withPolicy(), "HedgeFreeStock")
 	row := steps[len(steps)-1]
 	if row.name != "ReadMarketBook" {
 		t.Fatal(row.name)

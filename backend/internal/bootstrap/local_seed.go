@@ -275,9 +275,8 @@ func (x *localScenario) openParty(ctx context.Context, f localFacts, party strin
 		return err
 	}
 	policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
-		Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
-		Routes:    []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}},
-		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 1, Rate: x.approval.AnchorRate, FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}}
+		Tiers:  []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
+		Routes: []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}}}
 	if _, err := f.PutTradingPolicy(ctx, k, k.Institution, policy, 0, enrollment); err != nil {
 		return err
 	}

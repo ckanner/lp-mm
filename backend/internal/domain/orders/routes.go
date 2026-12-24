@@ -62,6 +62,27 @@ func BookMark(b market.Snapshot) (risk.Mark, bool) {
 	return m, m.Valid()
 }
 
+// CounterRate is what one unit of the counter currency costs in US dollars, as
+// observed for this very decision, with its source, version and lifetime. Only
+// the dollar itself needs no market. Every other currency without a current
+// rate leaves a valuation that no check accepts.
+func CounterRate(p catalog.Plan, stable catalog.Observation, controls map[string]Control) capacity.Valuation {
+	_, counter, _ := strings.Cut(p.Pair, "/")
+	if p.FX != "" {
+		c := controls[p.FX]
+		rate := c.USDPerBase.Short // EUR/USD
+		if p.FXOp == catalog.Multiply {
+			rate = c.USDPerQuote // USD/JPY
+		}
+		return capacity.Valuation{From: counter, Into: "USD", Rate: rate.String(), Source: c.USDPerBase.Source, Revision: c.USDPerBase.Version, FromUS: c.At.UnixMicro(), UntilUS: c.Until.UnixMicro()}
+	}
+	v := capacity.Valuation{From: counter, Into: "USD", Rate: stable.High.String(), Source: stable.Origin, Revision: stable.Version, FromUS: stable.At.UnixMicro(), UntilUS: stable.Until.UnixMicro()}
+	if counter == "USD" {
+		v.Rate, v.Source, v.Revision = unit.String(), counter, 1
+	}
+	return v
+}
+
 // SpendsQuote identifies the desk's execution side. For EUR/USD a customer
 // buying BTC pays EUR; hedging that foreign leg sells EUR at broker bids.
 func SpendsQuote(p catalog.Plan, side, pair string) bool {
@@ -111,6 +132,8 @@ type Gate struct {
 	Books    []market.Snapshot
 	Controls map[string]risk.Input
 	NetUSD   amount.Decimal
+	// Valuation is the counter currency's observed dollar price at At.
+	Valuation capacity.Valuation
 }
 
 // Cover the promised quantity against fresh available depth. The original
@@ -193,7 +216,7 @@ func (g Gate) Check(a legs.Allocation) error {
 	return nil
 }
 func (g Gate) Demand(a legs.Allocation) capacity.Demand {
-	return capacity.Demand{Pair: a.Plan.Pair, Side: a.Side, Quantity: a.Quantity, Cash: a.Amount, Valuation: g.Policy.Valuation, VenueAvailable: len(a.Legs) > 0}
+	return capacity.Demand{Pair: a.Plan.Pair, Side: a.Side, Quantity: a.Quantity, Cash: a.Amount, Valuation: g.Valuation, VenueAvailable: len(a.Legs) > 0}
 }
 func (g Gate) Enabled(a legs.Allocation) error {
 	if err := g.Check(a); err != nil {
@@ -211,7 +234,7 @@ func (g Gate) Build(r pricing.Rules, req Request) (pricing.Ladder, error) {
 	if err != nil {
 		return pricing.Ladder{}, err
 	}
-	r, q, err = Cap(r, g.Plan, q, g.Policy.Valuation, g.Limits, g.Capacity)
+	r, q, err = Cap(r, g.Plan, q, g.Valuation, g.Limits, g.Capacity)
 	if err != nil {
 		return pricing.Ladder{}, err
 	}

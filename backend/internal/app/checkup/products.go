@@ -98,9 +98,9 @@ func (c *inspection) checkPolicy(loc Location, p Product, policy Policy) {
 	}
 	// Nothing can price an unsupported asset. That product already has a finding.
 	if buffers := c.in.Profile.Buffers; buffers != nil && orders.SettlementSupported(p.Pair, p.Settlement) {
-		rule := orders.Policy{Tiers: policy.Tiers, Valuation: policy.Valuation}
+		rule := orders.Policy{Tiers: policy.Tiers}
 		base, _, _ := strings.Cut(p.Pair, "/")
-		if !rule.WithinSingle(p.Pair, c.in.Prices[base], buffers[p.Pair], c.in.Single, c.in.Currency, c.in.AsOf) {
+		if !rule.WithinSingle(c.in.Prices[base], buffers[p.Pair], c.in.Single, c.in.Currency) {
 			where := loc
 			where.Section = "prices"
 			c.add("TIER_LIMIT", "当前没有可用的实时估值，或数量档按实时价格加缓冲后超过单笔限额", where)

@@ -40,7 +40,6 @@ func anchorOrder(t *testing.T, d *database) orders.Receipt {
 	s.Controls = map[string]orders.Control{fx.Pair: control}
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100"), Quote: units(t, "100"), At: control.At, Until: control.Until}}
 	policy.Routes = []orders.Route{{Venue: fx.Venue, Pair: fx.Pair, Account: "broker", Inventory: "margin"}}
-	policy.Valuation.From, policy.Valuation.Rate = "EUR", "1.12"
 	policy.Tiers = []orders.Tier{{Through: "10.03", ExtraBPS: "0"}}
 	apply(ctx, d.a, tradingRule(s, key.Pair, policy, 0)).check(t, nil, false)
 	publishOrderBook(t, d, fx, gen, 1, "1.12", [2]string{"1.121", "100"})

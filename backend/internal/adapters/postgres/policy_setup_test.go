@@ -20,7 +20,6 @@ func setupFrame(t *testing.T) (boardFrame, ops.Operator, board.PairSetup) {
 	m := orderFixture(t)
 	m.product.Settlement.PermitAnchor = true
 	m.product.Settlement.Rate, m.product.Settlement.Lower, m.product.Settlement.Upper = "1", "0.99", "1.01"
-	m.policy.Valuation.From = "USD"
 	m.policy.CustomerBPS = map[string]string{"alpha": "9"}
 	x := board.PairSetup{ID: "approved", Party: "client", Currency: "USD", Pair: "BTC/USD", BankID: "bank-1", BankKey: "private-key", Product: m.product, Policies: []board.SetupPolicy{{Subject: "client", Policy: m.policy}, {Subject: "dealer", Policy: m.policy}}}
 	b.Profile.Choices[ops.ResourceID(s.Entity, setupKind, x.Party, "", x.Pair)] = []string{x.ID}

@@ -59,7 +59,6 @@ func stableDollar(t *testing.T, asset string) (*boardBench, orders.Scope, catalo
 	apply(ctx, d.a, limitsFor(s.Institution, 0, grant(asset))).check(t, nil, false)
 	p.GlobalBPS = "10"
 	p.Tiers = []orders.Tier{{Through: "1", ExtraBPS: "0"}, {Through: "2", ExtraBPS: "0"}}
-	p.Valuation.From = "USD"
 	p.Routes = []orders.Route{}
 	apply(ctx, d.a, tradingRule(s, key.Pair, p, 0)).check(t, nil, false)
 	b.approval.Marks = append(b.approval.Marks, board.Mark{Pair: key.Pair, BufferBPS: "500"})

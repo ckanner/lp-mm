@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -109,17 +108,16 @@ func TestSigningChecks(t *testing.T) {
 }
 func TestSignedTierCut(t *testing.T) {
 	r := sample()
-	p := orders.Policy{Tiers: []orders.Tier{{Through: "1"}}, Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1.000001", FromUS: cut, UntilUS: cut + 1, Revision: 1}}
-	at := time.UnixMicro(cut)
+	p := orders.Policy{Tiers: []orders.Tier{{Through: "1"}}}
 	price, _ := parse("100")
-	if !r.WithinSingle(p, pair, price, "110", "USD", at) || r.WithinSingle(p, pair, price, "109.99", "USD", at) || r.WithinSingle(p, pair, price, "180", "USD", at.Add(time.Microsecond)) ||
-		r.WithinSingle(p, pair, price, "180", "JPY", at) || r.WithinSingle(p, "BTC/USD", price, "180", "USD", at) || r.WithinSingle(p, "ETH/USDT", price, "180", "USD", at) ||
-		r.WithinSingle(p, pair, amount.Decimal{}, "180", "USD", at) {
+	if !r.WithinSingle(p, pair, price, "110", "USD") || r.WithinSingle(p, pair, price, "109.99", "USD") ||
+		r.WithinSingle(p, pair, price, "180", "JPY") || r.WithinSingle(p, "BTC/USD", price, "180", "USD") || r.WithinSingle(p, "ETH/USDT", price, "180", "USD") ||
+		r.WithinSingle(p, pair, amount.Decimal{}, "180", "USD") {
 		t.Fatal("wrong amount or cut")
 	}
 	for _, tiers := range [][]orders.Tier{nil, {{Through: "1"}, {Through: "1"}}, {{Through: "2"}, {Through: "1"}}, {{Through: "1"}, {Through: "2"}, {Through: "3"}, {Through: "4"}, {Through: "5"}}} {
 		p.Tiers = tiers
-		if r.WithinSingle(p, pair, price, "1000", "USD", at) {
+		if r.WithinSingle(p, pair, price, "1000", "USD") {
 			t.Fatal("bad tiers", tiers)
 		}
 	}

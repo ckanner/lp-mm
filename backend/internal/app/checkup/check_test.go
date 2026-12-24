@@ -2,7 +2,6 @@ package checkup
 
 import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"slices"
 	"testing"
@@ -236,7 +235,6 @@ func TestInspectionQuoteTerms(t *testing.T) {
 	in.Profile.Buffers = map[string]string{"BTC/EUR": "500"}
 	in.Currency, in.Single = "USD", "100"
 	p := &in.Policies[0]
-	p.Valuation = capacity.Valuation{From: "EUR", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: in.AsOf.Add(time.Second).UnixMicro()}
 	p.Tiers = []orders.Tier{{Through: "1", ExtraBPS: "10"}}
 	if result := evaluate(t, in); result.Red != 1 || result.Items[0].Code != "TIER_LIMIT" {
 		t.Fatal(result)
@@ -259,9 +257,9 @@ func TestInspectionQuoteTerms(t *testing.T) {
 	if result := evaluate(t, in); !result.Complete {
 		t.Fatal("venue override", result)
 	}
-	in.AsOf = in.AsOf.Add(time.Second)
+	in.Prices = nil
 	if result := evaluate(t, in); result.Complete || result.Items[0].Code != "TIER_LIMIT" {
-		t.Fatal("expired conversion", result)
+		t.Fatal("kept the last price", result)
 	}
 }
 

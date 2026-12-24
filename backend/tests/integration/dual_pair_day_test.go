@@ -33,8 +33,10 @@ func dualPairSetup(t *testing.T, d *database, btc, eth dualPair) (orders.Scope, 
 	apply(ctx, d.a, limitsFor("client", 0, grant("ETH"))).check(t, nil, false)
 	apply(ctx, d.a, openAccount(postgres.Account{Entity: s.Entity, Key: policy.ClientAccount, Category: "CLIENT", Owner: s.Institution, Subaccount: "trade", Currency: "ETH"})).check(t, nil, false)
 	product := catalog.Product{Enabled: true, PrecisionSet: true, Spot: eth.pair(), QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true},
-		Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}
+		Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000", Lower: "0.98", Upper: "1.02"}}
 	apply(ctx, d.a, instrumentWrite(catalog.Key{Entity: s.Entity, Institution: s.Institution, Pair: eth.pair()}, product, 0, "operator")).check(t, nil, false)
+	product.Spot = btc.pair()
+	apply(ctx, d.a, instrumentWrite(catalog.Key{Entity: s.Entity, Institution: s.Institution, Pair: btc.pair()}, product, 1, "operator")).check(t, nil, false)
 	source := market.Source{Venue: "alpha", Pair: eth.pair()}
 	feed := feedPolicy()
 	feed.TTL = time.Minute
@@ -43,7 +45,9 @@ func dualPairSetup(t *testing.T, d *database, btc, eth dualPair) (orders.Scope, 
 	requireOK(t, err)
 	s.Live[source] = gen
 	policy.GlobalBPS, policy.SettleWithin = "0", 48*time.Hour
-	policy.Valuation.Revision, policy.Valuation.Rate = 17, "0.9896"
+	tether := s.Observations["USDT"]
+	tether.Price, tether.High, tether.Version = units(t, "0.9896"), units(t, "0.9896"), 17
+	s.Observations["USDT"] = tether
 	for _, leg := range []dualPair{btc, eth} {
 		var revision int64
 		if leg == btc {
@@ -65,7 +69,7 @@ func dualPairSetup(t *testing.T, d *database, btc, eth dualPair) (orders.Scope, 
  CREATE OR REPLACE FUNCTION budget_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT at_time FROM order_clock; $$;`)
 	var at time.Time
 	requireOK(t, d.b.QueryRow(ctx, "SELECT budget_now()").Scan(&at))
-	return s, policy.Valuation, at.UTC()
+	return s, capacity.Valuation{From: "USDT", Into: "USD", Rate: "0.9896", Source: market.SyntheticOrigin, Revision: 17, FromUS: tether.At.UnixMicro(), UntilUS: tether.Until.UnixMicro()}, at.UTC()
 }
 
 func (p dualPair) quote(t *testing.T, d *database, s orders.Scope, id, qty string) orders.Intent {

@@ -67,16 +67,7 @@ func (g orderGate) withinSingle() bool {
 	if g.Plan.Spot != "" {
 		price = g.controls[g.Plan.Spot].USDPerBase.Short
 	}
-	return g.authority == nil || g.authority.WithinSingle(g.Policy, g.Plan.Pair, price, g.Limits.Single, g.Limits.Currency, g.At)
-}
-
-// The managed guard and the capacity check both require a live
-// counter-to-risk conversion. Preserve their distinct errors.
-func (g orderGate) valuationError(err error) error {
-	if !g.Policy.Valuation.Live(g.At) {
-		return quoteRefusal{err, quoteValuation}
-	}
-	return err
+	return g.authority == nil || g.authority.WithinSingle(g.Policy, g.Plan.Pair, price, g.Limits.Single, g.Limits.Currency)
 }
 
 func (f *Facts) policyFor(ctx context.Context, k catalog.Key, subject string) (orderGate, catalog.Version, error) {
@@ -355,6 +346,10 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if _, err = v.Resolve(g.At, g.stable); err != nil {
 		return orderGate{}, err
 	}
+	g.Valuation = orders.CounterRate(g.Plan, g.stable, g.controls)
+	if !g.Valuation.Live(g.At) {
+		return orderGate{}, quoteRefusal{orders.ErrUnavailable, quoteValuation}
+	}
 	blocked, err := f.SettlementHeld(ctx, s.Entity, s.Institution)
 	if err != nil {
 		return orderGate{}, err
@@ -373,7 +368,7 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 		}
 	}
 	if !f.guardQuote(&g, routes) {
-		return orderGate{}, g.valuationError(orders.ErrUnavailable)
+		return orderGate{}, orders.ErrUnavailable
 	}
 	g.Books, err = f.readBooks(ctx, s, routes, g.At)
 	if err != nil {

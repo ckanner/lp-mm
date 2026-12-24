@@ -81,13 +81,12 @@ func (x *fiatSite) fiatInputs(t *testing.T, ccy string) (catalog.Key, catalog.Pr
 	k, product := anchorDefinition()
 	k.Pair = "BTC/" + ccy
 	p := x.storedTradingPolicy(t)
-	p.Valuation.From = ccy
 	p.Routes = []orders.Route{{Venue: x.spot.Routes[0].Venue, Account: x.spot.Routes[0].Account, Inventory: "test-stock", Pair: btcRisk.Instrument}}
 	if ccy != "USD" {
 		product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: x.closeAt.Add(-time.Hour).UnixMicro(), End: x.closeAt.UnixMicro()}}}
-		product.FX, p.Valuation.Rate = "EUR/USD", "1.12"
+		product.FX = "EUR/USD"
 		if ccy == "JPY" {
-			product.FX, product.AmountScale, p.Valuation.Rate = "USD/JPY", 0, "0.006666666666666666"
+			product.FX, product.AmountScale = "USD/JPY", 0
 		}
 		b := x.addBroker(t, product.FX, "fx-"+ccy)
 		x.brokers[ccy] = b

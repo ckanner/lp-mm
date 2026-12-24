@@ -149,7 +149,6 @@ func TestBoardAnchorOnlyNeedsCurrentBank(t *testing.T) {
 	m.product.Spot = ""
 	m.product.Settlement.PermitAnchor = true
 	m.product.Settlement.Rate, m.product.Settlement.Lower, m.product.Settlement.Upper = "1", "0.99", "1.01"
-	m.policy.Valuation.From = "USD"
 	b.Profile.Marks[0].Pair = m.req.Pair
 	raw := string(asJSON(b.Profile))
 	steps := untilStep(m.gates(), riskLock)

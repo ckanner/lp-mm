@@ -5,10 +5,12 @@ package integration
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/funding"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -63,9 +65,8 @@ func hkdQuote(t *testing.T, d *database, side string) (orders.Scope, orders.Poli
 		publishOrderBook(t, d, fx, gen, 1, "7.8", [2]string{"7.81", "200000"})
 	}
 	p.Routes = append(p.Routes, orders.Route{Venue: fx.Venue, Pair: fx.Pair, Account: "broker", Inventory: "margin"})
-	p.Valuation.From, p.Valuation.Rate = "HKD", "0.128205128205128205"
 	c := s.Controls[spot.Pair]
-	c.USDPerBase, c.USDPerQuote = flat(t, "1"), units(t, p.Valuation.Rate)
+	c.USDPerBase, c.USDPerQuote = flat(t, "1"), units(t, "0.128205128205128205")
 	c.Config.Long.MaxQuantity, c.Config.Short.MaxQuantity = units(t, "200000"), units(t, "200000")
 	s.Controls[fx.Pair] = c
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100000"), Quote: units(t, "200000"), At: c.At, Until: c.Until}}
@@ -100,7 +101,7 @@ func TestSettlementHKDMirror(t *testing.T) {
 	} {
 		t.Run(tc.side, func(t *testing.T) {
 			d, _ := orderSchema(t)
-			s, p, intent := hkdQuote(t, d, tc.side)
+			s, _, intent := hkdQuote(t, d, tc.side)
 			ctx := t.Context()
 			var r orders.Receipt
 			apply(ctx, d.a, executeOrder(s, intent, &r)).check(t, nil, false)
@@ -117,14 +118,15 @@ func TestSettlementHKDMirror(t *testing.T) {
  WHERE o.client_order_id=$1 AND 'O'||r.trade_id=$2 AND 'F'||r.fill_id=$3 AND r.quote_id=$4
  AND b.notional=7009 AND h.currency='USD' AND h.amount=7009`,
 				r.ClientOrderID, r.OrderID, r.FillID, r.QuoteID).Scan(&k.ObligationID, &proof))
-			if proof.FX != p.Valuation || proof.Pair != r.Pair || proof.Side != tc.side || proof.Cash != r.Amount || proof.Quantity != r.Quantity {
+			control := s.Controls["USD/HKD"]
+			if proof.FX != (capacity.Valuation{From: "HKD", Into: "USD", Rate: "0.128205128205128205", Source: "fixture", Revision: 1, FromUS: control.At.UnixMicro(), UntilUS: control.Until.UnixMicro()}) || proof.Pair != r.Pair || proof.Side != tc.side || proof.Cash != r.Amount || proof.Quantity != r.Quantity {
 				t.Fatal("execution-time valuation did not survive admission", proof)
 			}
 
 			// A later valuation must not affect the original USD release.
-			p.Valuation.Revision++
-			p.Valuation.Rate = "0.13"
-			apply(ctx, d.a, tradingRule(s, r.Pair, p, 1)).check(t, nil, false)
+			control.USDPerQuote = units(t, "0.13")
+			s.Controls["USD/HKD"] = control
+			orderQuote(t, d, s, orders.Request{Pair: r.Pair, Side: tc.side, Quantity: "0.01"}, nil)
 			check := func(rev int64, stage, incoming, outgoing string) {
 				t.Helper()
 				state := settledState(t, d, k, rev, stage, incoming, outgoing)
@@ -166,6 +168,44 @@ func TestSettlementHKDMirror(t *testing.T) {
 			if !trial.Balanced {
 				t.Fatal("HKD/BTC books did not rebuild and balance")
 			}
+		})
+	}
+}
+
+// The credit goes back exactly as it was taken. A release at a later rate would
+// not match the hold, and the last payment has to fail as a whole.
+func TestSettlementReleaseLaterRate(t *testing.T) {
+	for _, tc := range []struct{ name, rate, used string }{{"original", "0.128205128205128205", "0"}, {"later", "0.13", "7009"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, _ := orderSchema(t)
+			s, _, intent := hkdQuote(t, d, "BUY")
+			ctx := t.Context()
+			var r orders.Receipt
+			apply(ctx, d.a, executeOrder(s, intent, &r)).check(t, nil, false)
+			var body string
+			requireOK(t, d.a.QueryRow(ctx, "SELECT pg_get_functiondef('apply_settlement_effect()'::regprocedure)").Scan(&body))
+			direction := "direction:=CASE WHEN NEW.effect='RELEASE' THEN -1 ELSE 1 END;"
+			if strings.Count(body, direction) != 1 {
+				t.Fatal("release rule moved")
+			}
+			execute(t, d.a, strings.Replace(body, direction, direction+"original.notional:=ceil(round(original.notional*"+tc.rate+"/0.128205128205128205,6));", 1))
+			k := settlement.Key{Entity: s.Entity, Institution: s.Institution}
+			requireOK(t, d.b.QueryRow(ctx, "SELECT id FROM obligations WHERE client_order_id=$1", r.ClientOrderID).Scan(&k.ObligationID))
+			for i, step := range []hkdStep{{kind: funding.Receipt, detail: "hkd", currency: "HKD", qty: "54670.2"}, {kind: funding.Delivery, detail: "coin", currency: "BTC", qty: "0.1"}} {
+				proof := receiptProof(t, step.detail, step.currency, step.qty)
+				proof.Kind, proof.At = step.kind, orderClock(t, d)
+				if step.currency == "BTC" {
+					proof.AssetClass, proof.Account = "VENUE", "inventory"
+				}
+				id := apply(ctx, d.a, registerCash(proof)).check(t, nil, false)
+				result := apply(ctx, d.a, assignCash(settlement.Allocation{Command: settlement.Command{Key: k, Operation: "apply-" + step.detail, Actor: "finance", Expected: int64(i)}, EvidenceID: id, Quantity: proof.Amount}))
+				if i == 1 && tc.used != "0" {
+					code(t, result.err, "LP005")
+				} else {
+					result.check(t, nil, false)
+				}
+			}
+			expect(t, d.b, "(SELECT used=$1::text::numeric FROM capacity_usage)", tc.used)
 		})
 	}
 }

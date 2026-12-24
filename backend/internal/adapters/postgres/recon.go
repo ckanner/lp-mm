@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -26,7 +28,23 @@ type reconTrade struct {
 	Snapshot                                                quoteEvidence
 	Receipt                                                 orders.Receipt
 	Booking                                                 bookedRisk
+	Charge                                                  reconCharge
 	Manual                                                  bool
+}
+
+// reconCharge is the credit taken by the order and the rate stored with it.
+type reconCharge struct {
+	Notional, Held, Currency string
+	AtUS                     int64
+	FX                       capacity.Valuation
+}
+
+// Only the stored rate can explain the stored amount. A missing part explains
+// nothing, whatever the market says today.
+func (c reconCharge) exact(pair string, cash amount.Decimal) bool {
+	_, counter, _ := strings.Cut(pair, "/")
+	n, err := c.FX.Convert(cash, time.UnixMicro(c.AtUS))
+	return err == nil && c.FX.From == counter && c.FX.Into == c.Currency && n.String() == c.Notional && c.Held == c.Notional
 }
 
 func (t reconTrade) exact() bool {
@@ -60,7 +78,7 @@ func (t reconTrade) exact() bool {
 			return false
 		}
 		a, err := legs.Split(p, t.Side, l, size)
-		if err != nil || a.Amount.String() != r.Amount {
+		if err != nil || a.Amount.String() != r.Amount || !t.Charge.exact(t.Pair, a.Amount) {
 			return false
 		}
 		var windows []risk.Window

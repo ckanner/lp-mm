@@ -329,7 +329,7 @@ func (b boardFrame) ladder(p orders.Policy, pair, cap string) bool {
 	if cap == "" {
 		cap = g.Raw
 	}
-	return b.Profile.WithinSingle(p, pair, b.price(pair), cap, g.Unit, time.UnixMicro(b.at).UTC())
+	return b.Profile.WithinSingle(p, pair, b.price(pair), cap, g.Unit)
 }
 func (f *Facts) changeBoardSource(ctx context.Context, s ops.Operator, b boardFrame, v boardField, value string) (Result, error) {
 	o := v.original.opResource

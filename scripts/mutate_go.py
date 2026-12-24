@@ -575,7 +575,7 @@ def quote_rejections():
     detect(pg,'desk.go','if errors.Is(err, ErrCommitUnknown) {','if false && errors.Is(err, ErrCommitUnknown) {','TestDeskAuthority')
     detect(pg,'orders_gate.go','if !r.expired {','if false && !r.expired {','TestQuoteRejectionCodes')
     detect(pg,'orders_gate.go','r.expired = ok && !at.Before(b.ValidUntil)','r.expired = ok && at.After(b.ValidUntil)','TestQuoteRejectionFacts')
-    detect(pg,'policy_runtime.go','!g.Policy.Valuation.Live(g.At)','false','TestQuoteRejectionFacts')
+    detect(pg,'orders_gate.go','!g.Valuation.Live(g.At)','false','TestQuoteRejectionFacts')
     detect(pg, "decision_slots.go", "turn: semaphore.NewWeighted(1)", "turn: semaphore.NewWeighted(2)", "TestSessionSlots")
     detect(pg, "decision_slots.go", "if slot.users == 0", "if slot.users <= 1", "TestSessionSlots")
     detect(pg, "decision_slots.go", "TradingConnections - 2", "TradingConnections - 1", "TestDecisionSlots")
@@ -1882,6 +1882,19 @@ def main():
         ('internal/bootstrap', 'persistent.go', 'b.Peg.At.After(c.At)', 'false', 'TestLiveControlWindow'),
         ('internal/bootstrap', 'persistent.go', 'x.Controls = priced(x.Controls, best)', '_ = priced(x.Controls, best)', 'TestPegObservation'),
         ('internal/bootstrap', 'testnet_hedge.go', 'hedgeInput(c.Config, current); !ok {', 'hedgeInput(c.Config, current); !ok && false {', 'TestTestnetFailClosed/late-range'),
+        ('internal/domain/capacity', 'limits.go', 'v.Source == ""', 'false', 'TestLimits'),
+        ('internal/domain/orders', 'routes.go', 'rate := c.USDPerBase.Short', 'rate := c.USDPerBase.Long', 'TestCounterRate'),
+        ('internal/domain/orders', 'routes.go', 'if p.FXOp == catalog.Multiply {', 'if false {', 'TestCounterRate'),
+        ('internal/domain/orders', 'routes.go', 'Rate: stable.High.String()', 'Rate: stable.Price.String()', 'TestCounterRate'),
+        ('internal/domain/orders', 'routes.go', 'Source: stable.Origin', 'Source: counter', 'TestCounterRate'),
+        ('internal/domain/orders', 'routes.go', 'if counter == "USD" {', 'if counter != "USD" {', 'TestCounterRate'),
+        ('internal/domain/orders', 'routes.go', 'UntilUS: c.Until.UnixMicro()', 'UntilUS: c.Until.UnixMicro() + 1', 'TestCounterRate'),
+        ('internal/adapters/postgres', 'recon.go', 'n.String() == c.Notional', 'n.Sign() > 0', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'time.UnixMicro(c.AtUS))', 'time.Now())', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'c.Held == c.Notional', 'true', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'c.FX.From == counter', '(true || c.FX.From == counter)', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'c.FX.Into == c.Currency', 'true', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', '|| !t.Charge.exact(t.Pair, a.Amount)', '', 'TestReconciliationRebuild'),
     ]:
         detect(*case)
 

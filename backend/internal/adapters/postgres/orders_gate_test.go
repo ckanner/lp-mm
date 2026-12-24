@@ -97,7 +97,6 @@ func TestOrderUnitGate(t *testing.T) {
 	m.req.Pair = "BTC/USD"
 	m.product.Settlement.PermitAnchor = true
 	m.product.Settlement.Rate, m.product.Settlement.Lower, m.product.Settlement.Upper = "1", "0.98", "1.02"
-	m.policy.Valuation.From = "USD"
 	steps = m.gates()
 	steps[2].values[2] = int64(1)
 	steps[2].values[3] = true
