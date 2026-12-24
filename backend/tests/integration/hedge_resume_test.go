@@ -446,6 +446,69 @@ func TestHedgeResumeLooksAgain(t *testing.T) {
 	quotes(t, d, true)
 }
 
+// More fills than the known end need a person, whether they are named at once or
+// while the order is being looked up again. Both ways leave the same state.
+func TestHedgeConflictStopsTheLook(t *testing.T) {
+	state := `(SELECT closed AND NOT manual FROM hedge_recovery_queue) AND (SELECT count(*)=1 FROM hedge_endings WHERE command_id IS NULL)
+ AND (SELECT state='CANCELED' AND filled=0.08 FROM venue_orders) AND (SELECT count(*)=1 FROM venue_fills)
+ AND (SELECT review AND announced=0.12 AND outcome='ALERT' AND reason='TERMINAL_CONFLICT' FROM hedge_reports ORDER BY id DESC LIMIT 1)`
+	for _, tc := range []struct {
+		name    string
+		reopen  bool
+		looked  bool
+		version string
+	}{{"direct", false, false, "3"}, {"after a push", true, false, "4"}, {"from the lookup", true, true, "4"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, _, r, id := endedHedge(t)
+			ctx, store := t.Context(), postgres.New(d.b)
+			r.Channel, r.Sequence = hedge.Query, 0
+			open := r
+			r.Evidence.State = venue.Canceled
+			reported(t, d.b, r, hedge.Applied)
+			if tc.reopen {
+				if open.Evidence.State != venue.Partial {
+					t.Fatal("the order must look open with a part filled", open.Evidence.State)
+				}
+				if a := reported(t, d.b, open, hedge.Verify); a.Reason != "STATE_REGRESSION" {
+					t.Fatal(a)
+				}
+				watched(t, d, true)
+			}
+			more, late := r, r.Fills[0]
+			late.TradeID, late.Quantity = "trade-late", units(t, "0.04")
+			late.Fee, _ = late.Quantity.Mul(units(t, "0.1"))
+			more.Reference, more.Evidence.Filled, more.Fills = "more", units(t, "0.12"), append(slices.Clone(r.Fills), late)
+			if tc.looked {
+				execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1,manual=true")
+				probe, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+				requireOK(t, err)
+				x, err := store.FinishProbe(ctx, probe, hedge.Observation{Reason: hedge.Received, Delay: time.Second, Evidence: more.Evidence, Fills: more.Fills, Escalated: true})
+				requireOK(t, err)
+				if x.Manual || x.Assessment.Reason != "TERMINAL_CONFLICT" {
+					t.Fatal(x)
+				}
+			} else if a := reported(t, d.b, more, hedge.Alert); a.Reason != "TERMINAL_CONFLICT" {
+				t.Fatal(a)
+			}
+			expect(t, d.a, state)
+			quotes(t, d, false)
+			// Whatever comes next on its own leaves it to the person.
+			execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
+			none, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+			if err != nil || none.ID != 0 {
+				t.Fatal("a disputed end is still looked up", none, err)
+			}
+			apply(ctx, d.b, importExternal(id, "source", "more", more)).check(t, nil, false)
+			if got := opsDo(t, d, resumeLead("lead"), ops.Review{OperationID: "book", ExternalID: id, ExpectedVersion: tc.version, Proof: "more", Reason: "read on the venue page"}, ""); got.Status != "APPLIED" {
+				t.Fatal("the evidence did not settle the order", got.Status)
+			}
+			expect(t, d.a, "(SELECT filled=0.12 FROM venue_orders)")
+			watched(t, d, false)
+			waits(t, d, true)
+		})
+	}
+}
+
 // The venue refused the send at once and gave no number. A lookup then finds
 // fills. The system may not book them, but no smaller total is accepted later.
 func TestHedgeRefusedThenFilled(t *testing.T) {

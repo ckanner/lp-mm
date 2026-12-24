@@ -180,6 +180,7 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 |---|---|
 | 多空取价方向反、任一过期仍有标记 | `TestMarkSides`、`TestBookMarkDirections`、`TestLiveControlWindow` |
 | 证据或固化汇率缺一项仍算一致 | `TestReconciliationRebuild`，服务演练 `rehearse_recon.py` 逐字段核对 |
+| 额度决定与对账切片存了同一个错误的汇率来源、汇率或时段，两边互相一致 | 服务演练 `rehearse_recon.py` 的 `check_rate`，`test_a_rate_that_agrees_with_itself_must_still_be_the_expected_one` |
 | 占用、释放误用新汇率 | `TestCounterRate`、`TestQuoteRejectionFacts`，真实数据库用例待 CI |
 | `USDT/USD` 持仓使报价失败，或被自动对冲 | `TestConversionPosition`、`TestAllLegControlsBeforePortfolio` |
 | 缺价仍给出浮盈与敞口 | `TestFrameValuation`、`TestDollarWarnings` |
@@ -221,7 +222,7 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 
 **未执行，待 CI 或首尔环境**：完整数据库套件、全量变异、整体覆盖率门禁、`check_services` 等服务演练、浏览器、镜像、负载。**没有连接真实币安测试网**，测试网结果来自本地替身，首尔首次初始化、报价、成交、对冲和对账仍须实测。
 
-**服务演练（2026-12-24）**：`check_connected.sh` 与 `ci_materials.sh` 的 14 步在本机一次性 PG19 与 Chrome 上逐步执行，全部通过，Linux 与固定版本 Chromium 的结果以 CI 为准。演练用的合成汇率卖价为 1.0001，3,503.5 USDT 的应收因此占用 3,503.86 USD。查账脚本与浏览器断言原先把占用当成 USDT 金额，已改为折算值，应收、应付与分录金额不变。对账见证另核对随单固化的汇率、来源与时段。演练在换过端口的临时副本中进行，仓库内的端口没有改。
+**服务演练（2026-12-24）**：`check_connected.sh` 与 `ci_materials.sh` 的 14 步在本机一次性 PG19 与 Chrome 上逐步执行，全部通过，Linux 与固定版本 Chromium 的结果以 CI 为准。演练用的合成汇率卖价为 1.0001，3,503.5 USDT 的应收因此占用 3,503.86 USD。查账脚本与浏览器断言原先把占用当成 USDT 金额，已改为折算值，应收、应付与分录金额不变。对账见证另核对随单固化的汇率：币种、1.0001 的卖价和来源 `lpmm-fixture` 都须等于演练的固定值，成交时间须落在汇率有效期内。汇率的版本号只核对额度决定与对账切片一致，不核对固定值。演练在换过端口的临时副本中进行，仓库内的端口没有改。
 
 **评审修正（2026-12-24）**：外汇限额导入、领取时小幅变价、调低美元上限三项，在一次性 PG19 上连同受影响的 273 个集成用例、10 个进程恢复用例和 12 个测试网子例全部通过。撤回从未发送的预留时有告警日志。
 

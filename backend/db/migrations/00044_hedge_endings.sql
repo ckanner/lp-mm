@@ -45,20 +45,21 @@ CREATE TRIGGER hedge_ending_reopen AFTER INSERT ON hedge_reports
 
 -- An answer that does not fit the known end, but that nobody disputes, asks for
 -- another look. The original number is read again until the venue repeats that
--- end. The time and the attempt stay, or a lookup that is still on its way
--- would lose its lease.
+-- end, or disputes it: then no lookup can settle the order and a person must.
+-- The time and the attempt stay, or a lookup that is still on its way would
+-- lose its lease.
 -- +goose StatementBegin
 CREATE FUNCTION look_again() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE hedge_recovery_queue q SET closed=NEW.outcome='DUPLICATE',manual=q.manual AND NEW.outcome<>'DUPLICATE'
+    UPDATE hedge_recovery_queue q SET closed=NEW.outcome<>'VERIFY',manual=q.manual AND NEW.outcome='VERIFY'
      FROM hedge_endings e WHERE e.entity_id=NEW.entity_id AND e.order_id=NEW.order_id
-       AND q.entity_id=e.entity_id AND q.order_id=e.order_id AND q.closed<>(NEW.outcome='DUPLICATE');
+       AND q.entity_id=e.entity_id AND q.order_id=e.order_id AND q.closed=(NEW.outcome='VERIFY');
     RETURN NULL;
 END;
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER hedge_ending_look AFTER INSERT ON hedge_reports
-    FOR EACH ROW WHEN (NEW.outcome='DUPLICATE' OR NEW.outcome='VERIFY' AND NOT NEW.review) EXECUTE FUNCTION look_again();
+    FOR EACH ROW WHEN (NEW.outcome IN ('DUPLICATE','ALERT') OR NEW.outcome='VERIFY' AND NOT NEW.review) EXECUTE FUNCTION look_again();
 
 -- Nobody can mark an end as confirmed without the immutable receipt that
 -- names this order and the report that is still its latest news.
