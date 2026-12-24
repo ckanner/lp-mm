@@ -218,7 +218,13 @@ func TestTestnetPauseWait(t *testing.T) {
 		if d, _, err := wait(pausedService(t, v, &pauseDB{writeErr: errStep})); err != errStep || d != 0 {
 			t.Fatal("went on without keeping it", d, err)
 		}
+		// Control is lost in either wait: for the row, and for the time.
 		r = pausedService(t, v, db)
+		r.syncSource = localControl{err: errStep}
+		if d, _, err := wait(r); err != errStep || d != 0 {
+			t.Fatal("lost control unnoticed before the row", d, err)
+		}
+		r = pausedService(t, v, &pauseDB{})
 		r.syncSource = localControl{err: errStep}
 		if d, _, err := wait(r); err != errStep || d != 0 {
 			t.Fatal("lost control unnoticed", d, err)
