@@ -42,6 +42,7 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&server.WalletAddr, "wallet", "", "钱包监听地址和端口，仅用于常驻 wallet，默认 127.0.0.1:8082")
 	fs.StringVar(&server.WalletProxy, "wallet-proxy", "", "钱包站点反代的独立内网 IP")
 	fs.StringVar(&server.WalletOrigin, "wallet-origin", "", "钱包 HTTPS 网页来源")
+	fs.StringVar(&server.WalletFile, "wallet-file", "", "钱包客户密钥与发信服务器的私有配置文件，仅限 wallet")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

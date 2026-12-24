@@ -1,0 +1,140 @@
+package bootstrap
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/smtp"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/gen/walletspec"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/mail"
+)
+
+// The memory of the wallet API holds one Argon2id hash beside its attachments.
+const (
+	walletHashes  = 1
+	walletWaiting = 8
+	walletFloor   = 500 * time.Millisecond
+	mailTimeout   = 20 * time.Second
+	mailLease     = time.Minute
+)
+
+// walletFile is the private file named by --wallet-file. Nothing in it has a
+// default, and nothing of it is ever printed.
+type walletFile struct {
+	CurrentKey int32 `json:"currentKey"`
+	Keys       []struct {
+		Version int32  `json:"version"`
+		Secret  []byte `json:"secret"`
+	} `json:"keys"`
+	SupportEmail string `json:"supportEmail"`
+	SMTP         *struct {
+		Host          string `json:"host"`
+		Port          int    `json:"port"`
+		Security      string `json:"security"`
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		Sender        string `json:"sender"`
+		SenderName    string `json:"senderName"`
+		AuthorityFile string `json:"authorityFile"`
+	} `json:"smtp"`
+}
+
+// walletSetup is what the file provides. Letters and sender are missing together.
+type walletSetup struct {
+	ports.Redacted
+	vault   *postgres.Vault
+	letters *walletauth.Letters
+	sender  mail.Sender
+}
+
+// readWallet refuses a file that is incomplete. Without any file the wallet
+// serves no customer, and without a mail server nobody can register.
+func readWallet(path, origin string) (*walletSetup, error) {
+	if path == "" {
+		return nil, nil
+	}
+	body, err := readPrivate(path)
+	if err != nil {
+		return nil, err
+	}
+	var in walletFile
+	strict := json.NewDecoder(bytes.NewReader(body))
+	strict.DisallowUnknownFields()
+	if strict.Decode(&in) != nil || strict.Decode(&struct{}{}) != io.EOF {
+		return nil, errConfig
+	}
+	var current postgres.VaultKey
+	var others []postgres.VaultKey
+	for _, k := range in.Keys {
+		key := postgres.VaultKey{Version: k.Version, Secret: ports.NewSecret(string(k.Secret))}
+		if k.Version == in.CurrentKey && current.Version == 0 {
+			current = key
+		} else {
+			others = append(others, key)
+		}
+	}
+	out := &walletSetup{}
+	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
+		return nil, errConfig
+	}
+	if in.SMTP == nil {
+		return out, nil
+	}
+	cfg := smtp.Config{Host: in.SMTP.Host, Port: in.SMTP.Port, Security: in.SMTP.Security, Username: in.SMTP.Username, Password: ports.NewSecret(in.SMTP.Password),
+		Sender: in.SMTP.Sender, Name: in.SMTP.SenderName, ConnectTimeout: 5 * time.Second, Now: time.Now}
+	if file := in.SMTP.AuthorityFile; file != "" {
+		if !filepath.IsAbs(file) {
+			return nil, errConfig
+		}
+		if cfg.Authorities, err = os.ReadFile(file); err != nil || len(cfg.Authorities) == 0 {
+			return nil, errConfig
+		}
+	}
+	if out.sender, err = smtp.New(cfg); err != nil {
+		return nil, errConfig
+	}
+	out.letters = sharedLetters(origin, in.SupportEmail)
+	if !out.letters.Valid() {
+		return nil, errConfig
+	}
+	return out, nil
+}
+
+// sharedLetters uses the texts of the contract. The site and the support address
+// belong to the installation, not to the samples of the contract.
+func sharedLetters(origin, support string) *walletauth.Letters {
+	var brand struct{ Name string }
+	texts := map[string]map[string]string{"zh-CN": {}, "en-US": {}}
+	zh, en := texts["zh-CN"], texts["en-US"]
+	for source, target := range map[string]any{walletspec.Brand: &brand, walletspec.ZhCN: &zh, walletspec.EnUS: &en} {
+		_ = json.Unmarshal([]byte(source), target) // Generated from checked files.
+	}
+	return &walletauth.Letters{Origin: origin, Brand: brand.Name, Support: support, Text: func(locale, key string) string { return texts[locale][key] }}
+}
+
+// walletAccounts assembles the use cases and, with a mail server, the courier.
+func walletAccounts(in *walletSetup, db localCluster) (walletauth.Service, *walletauth.Courier, error) {
+	rules := walletauth.Standard()
+	accounts, err := postgres.NewWalletAuth(postgres.New(db.trading), issuer, in.vault, rules)
+	if err != nil {
+		return walletauth.Service{}, nil, err
+	}
+	service := walletauth.Service{Store: accounts, Hasher: password.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Rules: rules,
+		Floor: walletFloor, Wait: walletauth.Pause, Now: time.Now}
+	if in.sender == nil {
+		slog.Warn("钱包未配置发信服务器，注册与验证邮件不可用")
+		return service, nil, nil
+	}
+	return service, &walletauth.Courier{Outbox: accounts.Outbox(mailLease), Sender: in.sender, Timeout: mailTimeout, Idle: 2 * time.Second, Wait: walletauth.Pause,
+		Report: func(code string) { slog.WarnContext(context.Background(), "钱包邮件未送出", "code", code) }}, nil
+}
