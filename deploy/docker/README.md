@@ -1,6 +1,6 @@
 # T43 隔离测试环境运行镜像
 
-沿用[分包与复核](../release.md)及[分机部署约定](../README.md)。同一个 Go 镜像分别启动平台 API、运营 API 和单实例 worker。两个站点按角色单独构建，各带本站资源、Node 26.15.0 和必需运行库。Go 运行层保留系统 CA、时区和静态程序。两个基础镜像均按多架构索引的 SHA256 固定。运行机无需 mise、Git 或源码。
+沿用[分包与复核](../release.md)及[分机部署约定](../README.md)。同一个 Go 镜像分别启动平台 API、运营 API、钱包 API 和单实例 worker。三个站点按角色单独构建，各带本站资源、Node 26.15.0 和必需运行库。Go 运行层保留系统 CA、时区和静态程序。两个基础镜像均按多架构索引的 SHA256 固定。运行机无需 mise、Git 或源码。
 
 ## 构建与复核
 
@@ -13,9 +13,9 @@ python3 -B deploy/docker/images.py "$BUNDLE" --commit "$COMMIT" --digest "$DIGES
   --arch "$ARCH" --prefix "$PREFIX" --smoke
 ```
 
-脚本对副本校验摘要、提交、架构、工具版本和归档内容，三个分包全部通过才启动构建。每个构建上下文只含通过校验的单个分包文件。请为每次构建选用新前缀，重复标签会覆盖本地旧标签。镜像只加载到本机，留供核对。记录输出的三个标签和 `docker image inspect` 的镜像 ID，后续分发另记录注册表返回的镜像摘要。
+脚本对副本校验摘要、提交、架构、工具版本和归档内容，四个分包全部通过才启动构建。每个构建上下文只含通过校验的单个分包文件。请为每次构建选用新前缀，重复标签会覆盖本地旧标签。镜像只加载到本机，留供核对。记录输出的四个标签和 `docker image inspect` 的镜像 ID，后续分发另记录注册表返回的镜像摘要。
 
-`--smoke` 核对装载镜像的架构、提交、制品摘要和非 root 身份，再使用无网络、只读、无额外能力的临时容器，检查 Go 帮助入口及三个角色缺私有配置时拒启。它用一次性测试证书在容器内请求两站的 HTTPS 页面和全部资源，核对源码路径 404、错误 Host 403、上游不可用 502。容器与临时证书验后清理。此检查没有连接数据库、外部场所或云环境，不能签收迁移、API 就绪、交易链路或云上发布。
+`--smoke` 核对装载镜像的架构、提交、制品摘要和非 root 身份，再使用无网络、只读、无额外能力的临时容器，检查 Go 帮助入口及 worker、平台、运营、钱包四个角色缺私有配置时拒启，三个站点缺证书时同样拒启。它用一次性测试证书在容器内请求三站的 HTTPS 页面和全部资源，核对源码路径 404、错误 Host 403、上游不可用 502、其他站点的接口 404。容器与临时证书验后清理。此检查没有连接数据库、外部场所或云环境，不能签收迁移、API 就绪、交易链路或云上发布。
 
 ## 独立运行示例
 
@@ -41,6 +41,9 @@ run_lpmm_role platform-api 10.20.0.21 -e LPMM_ENABLE_OTC_DESK=true -e LPMM_ENABL
   --platform 10.20.0.21:8080 --platform-origin https://platform.example.test:8443 --platform-proxy 10.20.0.31
 run_lpmm_role ops-api 10.20.0.22 "$PREFIX-backend:$TAG" --action ops \
   --ops 10.20.0.22:8081 --ops-origin https://ops.example.test:8443 --ops-proxy 10.20.0.32
+# 钱包可以不启动，不影响其他角色。业务接口尚未开放，只作私有预览。
+run_lpmm_role wallet-api 10.20.0.24 "$PREFIX-backend:$TAG" --action wallet \
+  --wallet 10.20.0.24:8082 --wallet-origin https://wallet.example.test:8443 --wallet-proxy 10.20.0.34
 
 run_lpmm_site() {
   run_lpmm_role "$1-site" "$2" -e LPMM_SITE_LISTEN="$2" -e LPMM_SITE_PORT=8443 \
@@ -49,6 +52,7 @@ run_lpmm_site() {
 }
 run_lpmm_site platform 10.20.0.31 10.20.0.21:8080
 run_lpmm_site ops 10.20.0.32 10.20.0.22:8081
+run_lpmm_site wallet 10.20.0.34 10.20.0.24:8082
 ```
 
 示例没有映射主机端口。浏览器需经允许的私网路径到达站点，运营站仅限运营内网。worker 示例默认合成行情，外部行情另按已核准的配置启动。worker 需要可控的出站访问才可接收外部行情。基础镜像、Node 或运行库更新后应在每种目标架构重跑隔离验证。

@@ -15,7 +15,7 @@ mise exec -- python3 -B deploy/release.py build artifacts/staging-amd64 --arch a
 
 在临时目录中构建，工具版本和前端工作区安装清单必须与锁版一致。请只用受控的冻结安装，清单比对不逐文件核验依赖内容。构建拒绝依赖根目录链接，pnpm 内部链接须相对且在复制后的 Web 快照内有效。Go 禁用 CGO、模块联网和本地路径写入。前端沿用正式入口、依赖边界和敏感材料检查。各包只装入指定文件，拦截常见 PEM 私钥标头，归档按文件名排序并固定时间、权限和属主。要验证可复现性，在相同构建环境另选输出目录再跑一遍，比较两份 `SHA256SUMS`。
 
-钱包站点尚未纳入发布包。平台 API 角色启动时须显式设置两个机构开关，见[运行手册](README.md#api-和任务)。
+三个站点全部构建后，先用同一套产物扫描互相核对，再打包。任一站点混入其他站点的功能标识或接口路径，构建即失败。钱包包的 `site.json` 另带契约生成的逐路由正文上限，缺失或无效时拒绝打包和校验。平台 API 角色启动时须显式设置两个机构开关，见[运行手册](README.md#api-和任务)。
 
 ## 校验与分发
 
@@ -32,8 +32,9 @@ python3 -B deploy/release.py verify artifacts/staging-amd64 --digest "$RELEASE_D
 | `lpmm-linux-amd64.tar` 或 `lpmm-linux-arm64.tar` | 含可执行文件 `lpmm`。维护、平台 API、运营 API 和单个 worker 分别指定角色。数据库服务单独部署 |
 | `platform.tar` | 平台 Web 服务独占。用锁版 Node.js 执行 `node site.mjs platform` |
 | `ops.tar` | 仅分发至运营内网站点。用锁版 Node.js 执行 `node site.mjs ops` |
+| `wallet.tar` | 钱包 Web 服务独占。用锁版 Node.js 执行 `node site.mjs wallet`。业务接口尚未开放，只用于私有预览 |
 
-运行机无需安装 mise、pnpm 或 Go。网页服务只公开应用入口与清单内静态资源。不得把解包目录作为公开文件目录。配置和凭据由所在环境单独注入。切换版本前另验主库兼容性、恢复和未决单，不能通过重放初始化来回退。
+运行机无需安装 mise、pnpm 或 Go。网页服务只公开应用入口与清单内静态资源。不得把解包目录作为公开文件目录。配置和凭据由所在环境单独注入。切换版本前另验主库兼容性、恢复和未决单，不能通过重放初始化来回退。程序只接受与自身迁移完全一致的库，换回旧包不等于回滚，见[升级与回滚](seoul/README.md#升级与回滚)。
 
 ## 离线验收
 
