@@ -36,7 +36,7 @@ locals {
       api    = "172.28.24.21:8082"
       origin = "https://wallet.localhost:15175"
       # Both processes admit four attachments of 5 MiB at a time. Measured by
-      # check_memory.py, together with the option of Node below, which collects
+      # check_container.py, together with the option of Node below, which collects
       # forwarded bytes early instead of keeping some 64 MiB of them.
       memory = { site = 112, api = 112 }
       node   = "--max-semi-space-size=1"
