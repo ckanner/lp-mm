@@ -139,7 +139,9 @@ CASES = (
 )
 
 
-def main():
+def main(cases=CASES):
+    if not cases:
+        return ()
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / "backend"
         # Keep the Go-to-browser comparison within the disposable checkout.
@@ -153,7 +155,7 @@ def main():
         subprocess.run(["go", "test", "-c", "-tags=integration", "-o", str(exe), "./tests/integration"],
                        cwd=BACKEND, check=True, timeout=120)
         completed = []
-        for migration, old, new, test, symptom in CASES:
+        for migration, old, new, test, symptom in cases:
             target = root / "db/migrations" / (migration + ".sql")
             source = (BACKEND / "db/migrations" / target.name).read_text()
             if source.count(old) != 1:
