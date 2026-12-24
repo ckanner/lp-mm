@@ -46,6 +46,12 @@ const (
 	KeyMissing IncidentKind = "KEY_MISSING"
 	// NeedsPerson means that an event has failed too often and waits for Release.
 	NeedsPerson IncidentKind = "NEEDS_PERSON"
+	// Refused means that the store could not hold what a genuine event says. Its
+	// bytes are filed as unreadable, under the subject of the incident.
+	Refused IncidentKind = "REFUSED"
+	// Unfiled means that a genuine event was not stored at all. Only the provider has
+	// it now. Subject is the digest of its bytes.
+	Unfiled IncidentKind = "UNFILED"
 )
 
 // Incident is safe to log and to count: it holds identifiers only.

@@ -170,3 +170,57 @@ func TestTransactionSpelling(t *testing.T) {
 		}
 	}
 }
+
+// The store refuses what a genuine event says. Its bytes are filed for a review,
+// once, and people are told. If even that fails, nobody may take it for done.
+func TestRefusedEvents(t *testing.T) {
+	var heard []inbox.Incident
+	m := inboxmem.New()
+	narrow := func(limit int) answers {
+		return answers{m, func(e inbox.Event) (inbox.Record, error) {
+			if len(e.Fact.Subject) > limit {
+				return inbox.Record{}, errors.Join(inbox.ErrInvalid, errors.New("too long"))
+			}
+			return m.Receive(t.Context(), e)
+		}}
+	}
+	build := func(store inbox.Store[memTx]) *inbox.Service[memTx] {
+		return must(inbox.New(store, must(inbox.NewMerger(sealer(1), post, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) }))))
+	}
+	e := event("e1", "1", inbox.Final, "SUCCEEDED", "5")
+	e.Fact.Subject = "payout:simva:" + strings.Repeat("9", 300)
+	id := "e1:" + e.Digest.String()
+	key := inbox.Key{Provider: e.Key.Provider, EventID: "unreadable:" + id}
+	told := []inbox.Incident{{Kind: inbox.Refused, Subject: "unreadable:" + e.Key.Provider + ":" + id, Source: inbox.Source{Channel: inbox.Webhook, Reference: key.EventID}}}
+	for _, replay := range []bool{false, true} {
+		r, err := build(narrow(200)).Accept(t.Context(), e)
+		if err != nil || r.State != inbox.Processed || r.Replay != replay || r.Event.Key != key || r.Event.Kind != ports.EventUnreadable || string(r.Event.Raw) != string(e.Raw) || r.Event.Digest != e.Digest ||
+			r.Result != (inbox.Result{Disposition: inbox.Unreadable, Reference: "J-" + key.EventID}) || r.Event.Detail["event_id"] != "e1" || r.Event.Detail["error"] != "REFUSED" {
+			t.Fatal(r.State, r.Replay, r.Result, r.Event.Key, r.Event.Detail, err)
+		}
+		if !reflect.DeepEqual(heard, told) {
+			t.Fatalf("got %+v, want %+v", heard, told)
+		}
+	}
+	if len(m.Effects()) != 1 {
+		t.Fatal("reviews", m.Effects())
+	}
+
+	heard = nil
+	hostile, unnumbered := e, e
+	hostile.Key.EventID = "e1\n" + strings.Repeat("x", 300)
+	unnumbered.Key.EventID = ""
+	filed := event("e2", "2", inbox.Final, "SUCCEEDED", "5")
+	filed.Kind = ports.EventUnreadable // It is not filed a second time.
+	for i, lost := range []inbox.Event{hostile, unnumbered, filed} {
+		if r, err := build(narrow(0)).Accept(t.Context(), lost); !errors.Is(err, inbox.ErrUnfiled) || !errors.Is(err, inbox.ErrInvalid) || r.State != "" {
+			t.Fatal(r.State, err)
+		}
+		if len(heard) != i+1 || heard[i].Kind != inbox.Unfiled || heard[i].Subject != "digest:"+lost.Digest.String() || strings.Contains(heard[i].Source.Reference, "\n") || len(heard[i].Source.Reference) > 140 {
+			t.Fatalf("%+v", heard)
+		}
+	}
+	if !strings.HasPrefix(heard[0].Source.Reference, "\"e1") || heard[1].Source.Reference != "\"\"" || heard[2].Source.Reference != "\"e2\"" || len(m.Effects()) != 1 {
+		t.Fatalf("%+v", heard)
+	}
+}

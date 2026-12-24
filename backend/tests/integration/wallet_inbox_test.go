@@ -628,3 +628,37 @@ func TestWalletInboxKeys(t *testing.T) {
 		t.Fatal(effects)
 	}
 }
+
+// The tables refuse what a genuine event says. Its bytes are kept, a review is
+// opened, and the plain columns show nothing of it. Without room for the bytes
+// nothing is stored, and the caller hears that.
+func TestWalletInboxRefused(t *testing.T) {
+	c := openInbox(t)
+	ctx := t.Context()
+	var heard []inbox.Incident
+	store := c.inbox(t, quick, c.keys.vault(t, 1))
+	s := c.service(t, store, c.keys.sealer(t, 1), settle, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) })
+	long := payment("e1", "P1", "1000", inbox.Final)
+	long.Fact.Subject = "payout:sim:" + strings.Repeat("9", 600)
+	late := payment("e2", "P2", "1000", inbox.Final)
+	late.OccurredAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, e := range []inbox.Event{long, late} {
+		for _, replay := range []bool{false, true} {
+			r, err := s.Accept(ctx, e)
+			if requireOK(t, err); r.State != inbox.Processed || r.Replay != replay || r.Result.Disposition != inbox.Unreadable || string(r.Event.Raw) != string(e.Raw) {
+				t.Fatal(r.State, r.Replay, r.Result)
+			}
+		}
+		if len(heard) != i+1 || heard[i].Kind != inbox.Refused || len(heard[i].Subject) > 200 {
+			t.Fatal(heard)
+		}
+	}
+	expect(t, c.b, "(SELECT count(*)=2 AND bool_and(kind='UNREADABLE' AND detail->>'error'='REFUSED') FROM channel_webhook_events) AND NOT EXISTS (SELECT FROM channel_facts)")
+	large := payment("e3", "P3", "1000", inbox.Final)
+	large.Raw = []byte(strings.Repeat("x", 80<<10))
+	large.Digest = sha256.Sum256(large.Raw)
+	if _, err := s.Accept(ctx, large); !errors.Is(err, inbox.ErrUnfiled) || len(heard) != 3 || heard[2].Kind != inbox.Unfiled {
+		t.Fatal(err, heard)
+	}
+	expect(t, c.b, "(SELECT count(*)=2 FROM channel_webhook_events)")
+}

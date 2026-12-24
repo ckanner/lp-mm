@@ -140,6 +140,17 @@ func movement(kind, provider string, t ports.Transfer, at Stage, outcome string)
 	}
 }
 
+const codeMalformed, codeRefused = "MALFORMED", "REFUSED"
+
+// unreadable files the bytes of a genuine event and why nothing else is known about
+// it. The provider may send a complete body under the same number later, so this
+// one gets a number of its own. The same bytes keep the same number.
+func unreadable(key Key, digest ports.Digest, raw []byte, code string) Event {
+	id := key.EventID + ":" + digest.String()
+	return Event{Key: Key{key.Provider, "unreadable:" + id}, Digest: digest, Kind: ports.EventUnreadable, Raw: raw,
+		Evidence: Evidence{Fact: Fact{Subject: subject("unreadable", key.Provider, id)}, Detail: map[string]string{"event_id": key.EventID, "error": code}}}
+}
+
 // received turns the result of VerifyWebhook into an event. An event that is
 // genuine but unreadable becomes one too, so that its evidence is filed. Any
 // other error rejects the delivery.
@@ -149,11 +160,8 @@ func received(p ports.SignedPayload, d ports.Delivery, kind ports.EventKind, fai
 	}
 	e := Event{Key: Key{d.Provider, d.EventID}, Digest: d.Digest, Kind: kind, OccurredAt: d.OccurredAt, Raw: p.RawBody}
 	if failure != nil {
-		// The provider may send the complete body under the same number later, so
-		// this one gets a number of its own. The same bytes keep the same number.
-		e.Kind = ports.EventUnreadable
-		e.Key.EventID = "unreadable:" + d.EventID + ":" + d.Digest.String()
-		e.Evidence = Evidence{Fact: Fact{Subject: subject("unreadable", d.Provider, d.EventID+":"+d.Digest.String()), At: d.OccurredAt}, Detail: map[string]string{"event_id": d.EventID, "error": failure.Error()}}
+		e = unreadable(e.Key, d.Digest, p.RawBody, codeMalformed)
+		e.OccurredAt, e.Fact.At = d.OccurredAt, d.OccurredAt
 		return e, nil
 	}
 	e.Evidence = read()

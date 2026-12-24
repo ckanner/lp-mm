@@ -15,6 +15,10 @@ var (
 	ErrConflict = errors.New("event number belongs to different content")
 	ErrInvalid  = errors.New("invalid inbox event or observation")
 	ErrMissing  = errors.New("no such inbox event")
+	// ErrUnfiled means that a genuine event could not be stored in any form. The
+	// provider must be told that the delivery has failed, because it then holds the
+	// only copy. It always comes together with ErrInvalid.
+	ErrUnfiled = errors.New("the event could not be filed")
 	// ErrSuspended means that the event waits for a person. It is stored, so the
 	// provider need not send it again.
 	ErrSuspended = errors.New("inbox event is suspended")
@@ -235,14 +239,27 @@ func New[T Facts](store Store[T], merger *Merger[T]) (*Service[T], error) {
 	return &Service[T]{merger, store}, nil
 }
 
-// Accept stores an event before it tries to consume it. After an error other
-// than ErrConflict or ErrInvalid the event may be stored already: the provider
+// Accept stores an event before it tries to consume it. An event that the store
+// refuses is stored as unreadable instead, so that its bytes are kept and somebody
+// reviews them. ErrUnfiled means that even this was impossible. After an error
+// other than ErrConflict or ErrInvalid the event may be stored already: the provider
 // may repeat it, or Resume finishes it.
 func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
 	if e.Key.Provider == "" || e.Key.EventID == "" || e.Fact.Subject == "" || e.Digest != sha256.Sum256(e.Raw) {
-		return Record{}, ErrInvalid
+		return s.unfiled(ctx, e)
 	}
+	original := e
 	r, err := s.store.Receive(ctx, e)
+	refused := errors.Is(err, ErrInvalid) && e.Kind != ports.EventUnreadable
+	if refused {
+		// Genuine, but it says something that the store cannot hold, for example a
+		// number that is too long. Nothing of that is used any more, only the bytes.
+		e = unreadable(e.Key, e.Digest, e.Raw, codeRefused)
+		r, err = s.store.Receive(ctx, e)
+	}
+	if errors.Is(err, ErrInvalid) {
+		return s.unfiled(ctx, original)
+	}
 	if closed, ok := errors.AsType[*Incomparable](err); ok {
 		// The number is known, and only the old key can tell a repeat from a conflict.
 		s.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})
@@ -250,7 +267,17 @@ func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
 	if err != nil || r.State == Suspended {
 		return r, err // A person decides when it is tried again, not the provider.
 	}
+	if refused && r.State == Received {
+		s.alarm(ctx, Incident{Kind: Refused, Subject: e.Fact.Subject, Source: Source{Webhook, e.Key.EventID}})
+	}
 	return s.consume(ctx, e.Key)
+}
+
+// unfiled reports an event of which nothing is left here. Its own number may be
+// what the store refused, so it is cut and quoted.
+func (s *Service[T]) unfiled(ctx context.Context, e Event) (Record, error) {
+	s.alarm(ctx, Incident{Kind: Unfiled, Subject: "digest:" + ports.Digest(sha256.Sum256(e.Raw)).String(), Source: Source{Webhook, fmt.Sprintf("%.128q", e.Key.EventID)}})
+	return Record{}, errors.Join(ErrInvalid, ErrUnfiled)
 }
 
 // Resume consumes stored events that failed or were interrupted and are due
