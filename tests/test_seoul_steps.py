@@ -139,10 +139,29 @@ class TestBlocks(unittest.TestCase):
         steps = README.split("**允许测试网下单**")[1].split("**稳定之后**")[0]
         order = [steps.index(part) for part in ("双向预检", "以 `ORDERS=true` 执行 N3", "nomad alloc restart -namespace=default", "以 `ORDERS=false` 执行 N3")]
         self.assertEqual(order, sorted(order))
-        self.assertIn("`allowOrders` 为 `false`。平台", README)
+        self.assertIn("`allowOrders` 为 `false`，`batch` 从未下过单", README)
         # The line that the runbook waits for is the one that the worker prints.
         self.assertIn("LPMM_WORKER_READY", steps)
         self.assertIn('"LPMM_WORKER_READY\\n"', (ROOT / "backend/internal/bootstrap/persistent.go").read_text(encoding="utf-8"))
+
+    def test_a_batch_opens_one_database(self):
+        blocks = check.blocks()
+        first, switch = blocks["N1"][1], blocks["N3"][1]
+        # Checked before anything moves, and written down before any order is allowed.
+        self.assertLess(first.index('[ "$used" = 0 ] || fail'), first.index('as mkdir "$OLD"'))
+        self.assertLess(first.index("one allowOrders '(true|false)')\" = false"), first.index('as mkdir "$OLD"'))
+        order = [switch.index(part) for part in ('echo "$batch" >> "$USED"', 'sync "$USED" /etc/octoport', '"$ORDERS/" "$GRANT"', 'mv -T "$GRANT.new" "$GRANT"')]
+        self.assertEqual(order, sorted(order))
+        # Both read the batch in the same way, and it is what the order number is made of.
+        shared = [text.split("# 订单号由账户与批次决定")[1].split("  fi\n")[0] for text in (first, switch)]
+        self.assertEqual(shared[0], shared[1])
+        self.assertIn("printf '%s/%s' \"$uid\" \"$name\"", shared[0])
+        source = (ROOT / "backend/internal/bootstrap/testnet_hedge.go").read_text(encoding="utf-8")
+        self.assertIn('fmt.Sprintf("%d/%s", w.client.UID(), w.client.Batch())', source)
+        # The list stays where no rebuild moves it.
+        for text in (first, switch):
+            self.assertIn("USED=/etc/octoport/used-batches\n", text)
+        self.assertNotIn("used-batches", first.split("for path in ")[1].split("; do")[0])
 
     def test_new_keys_reach_every_backend(self):
         text = check.blocks()["N2"][1]
@@ -159,9 +178,10 @@ class TestBlocks(unittest.TestCase):
                 # Upper case names come from outside and are checked, or are set here.
                 used = set(re.findall(r"\$\{?([A-Z][A-Z_]*)", text))
                 known = set(re.findall(r'^\s*([A-Z][A-Z_]*)=', text, re.M))
-                # The only one that may be left out. U2 reads it when Nomad knows no such job.
-                self.assertEqual("JOB_ABSENT" in known, name == "U2")
-                text = text.replace('JOB_ABSENT="${JOB_ABSENT:-}"\n', "")
+                # The only ones that may be left out: Nomad knows no such job, the database no such tables.
+                for optional, block in (("JOB_ABSENT", "U2"),):
+                    self.assertEqual(optional in known, name == block)
+                    text = text.replace(f'{optional}="${{{optional}:-}}"\n', "")
                 self.assertEqual(used - known, set())
                 for given in re.findall(r'\b([A-Z][A-Z_]*)="\$\{\1', text):
                     self.assertRegex(text, rf'(?m)^{given}="\$\{{{given}:\?[^}}]+\}}"$')

@@ -93,7 +93,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 6. 选低峰时段，在节点上从第 3 条导出的目录用本次镜像运行 `python3 -B deploy/seoul/check_container.py --native --backend <backend 镜像> --wallet <wallet 镜像>`，未通过不得开启钱包。节点上须有 Python 3.11 以上、`openssl`、`docker` 与 Nomad 2.1.1，并已装好本次的 backend、wallet 镜像，以及 `ci.sh` 中的 postgres 与 `site.Dockerfile` 中的 node 两个带摘要的镜像。缺后两个时脚本会从公开仓库拉取。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
 - [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。配置[主机防火墙](#钱包私有预览)并核对。
 - [ ] 8. 用 `timeout -k 5 30 nomad node status -namespace=default -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
-- [ ] 9. 按[worker 受控出网](#worker-受控出网)第 1～4 步安装出网服务，**先不启动**。测试网授权文件放在 `/etc/octoport/worker/spot-testnet.json`，属主 65532，权限 0600，单笔上限 `maxUSDT` 为 100（已批准），`allowOrders` 为 `false`。平台、运营、钱包与各站点的目录里不得有它。
+- [ ] 9. 按[worker 受控出网](#worker-受控出网)第 1～4 步安装出网服务，**先不启动**。测试网授权文件放在 `/etc/octoport/worker/spot-testnet.json`，属主 65532，权限 0600，单笔上限 `maxUSDT` 为 100（已批准），`allowOrders` 为 `false`，`batch` 从未下过单，包括在别的环境。平台、运营、钱包与各站点的目录里不得有它。
 
 **窗口之内**
 
@@ -111,7 +111,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 - [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里已有未决、撤销、被拒或撤回的委托时，程序跳过下单校验而仍会就绪。
 - [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。
-- [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到人工核对，这是程序的既定做法。测试阶段核对清楚原单后重建新库。
+- [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到人工核对，这是程序的既定做法。测试阶段核对清楚原单后，换新批次的授权文件重建新库。
 
 **稳定之后**
 
@@ -128,7 +128,8 @@ python3 -B deploy/seoul/check_nomad.py
 
 - **失败时直接重跑 N1、N2**，不修补半成品，不手工改库。N1 每次都把现有数据改名移到 `/srv/lpmm/old-<时间>`，不删除。磁盘不够时，经批准后按完整路径删除其中不要的目录。
 - **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
-- **重建前先用原订单号到测试网查清全部未决外单。** 重建会丢掉订单记录，之后无从核对。不换号、不重发。重建后以测试网当时的实际余额建立期初。授权文件换了账户或批次时也必须重建。
+- **重建前先用原订单号到测试网查清全部未决外单。** 重建会丢掉订单记录，之后无从核对。不换号、不重发。重建后以测试网当时的实际余额建立期初。
+- **允许过下单的批次不能再用来建库。** 每次重建都先备好新批次的授权文件，`allowOrders` 为 `false`。从未允许下单的批次可以沿用。
 - 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json`，经受控通道交给使用人，不要打印或入库。
 - 不带迁移的换版执行 U2 停作业、换作业文件与镜像、逐组确认，不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
@@ -293,6 +294,8 @@ echo "主库已停"
 
 `MARKET` 与作业变量 `market` 相同，首尔取 `testnet`。`IMAGE` 是 backend 镜像，与 `images.vars` 中带摘要的引用相同，须已装到节点。`SERVER_CA` 是签发主库服务证书的 CA 证书，内容与各 API 只读目录中的 `ca` 相同，lpmm 须可读。
 
+**一个授权批次只要允许过下单，就不能再用来建库。** 订单号由账户、批次和持仓版本决定，新库的版本从头计数，沿用旧批次会重复使用旧订单号。N3 在允许下单之前把批次登记到 `/etc/octoport/used-batches`，本段见到已登记的批次即拒绝，这时换一份新批次的授权文件（`batch` 换成没有用过的名称）。从未允许下单的批次可以反复重跑本段。授权文件中的 `allowOrders` 必须是 `false`。登记文件不在数据盘上，也不随旧库移走。**重建节点或系统盘时要一并保留，丢失后一律换新批次**，在别处下过单的批次同样不能用。
+
 本段先核对证书：地址覆盖全部监听、与私钥配对、签发链完整且用途为服务端，证书与签发者都至少还有 30 天有效期。主库配置与 HBA 全部由本段写出，不沿用旧配置。旧配置里另有调过的参数时，先加进本段并复核。
 
 迁移与初始数据由一次性容器执行，程序与作业完全相同。`testnet` 的初始数据要查询测试网的余额、交易规则与费率，所以该容器临时使用 worker 的网络与地址，只能经[出网服务](#worker-受控出网)访问 `testnet.binance.vision`。迁移没有网络。授权文件只认运行用户自己的文件，本段把它复制到内存盘供这一次使用，结束后立即删除。新库从此绑定这份授权的账户与批次。
@@ -308,12 +311,25 @@ DATA=/srv/lpmm/data
 LISTEN=172.28.20.1,172.28.21.1,172.28.22.1,172.28.24.1
 GRANT=/etc/octoport/worker/spot-testnet.json
 COPY=/run/octo-seed/spot-testnet.json
+USED=/etc/octoport/used-batches
+# 取授权文件中的一项，须恰好出现一次。
+one() { [ "$(grep -oiE "\"$1\"[[:space:]]*:" "$GRANT" | wc -l)" = 1 ] && sed -nE "s/.*\"$1\"[[:space:]]*:[[:space:]]*$2[[:space:]]*([,}].*)?\$/\1/p" "$GRANT" | grep .; }
 as() { runuser -u lpmm -- "$@"; }
 case "$MARKET" in
 multi) ;;
 testnet)
   [ "$(LC_ALL=C stat -c '%u %a %h %F' "$GRANT" 2>/dev/null)" = "65532 600 1 regular file" ] ||
-    fail "$GRANT 不符合要求。须是属主 65532、权限 0600、没有其他硬链接的普通文件" ;;
+    fail "$GRANT 不符合要求。须是属主 65532、权限 0600、没有其他硬链接的普通文件"
+  [ "$(one allowOrders '(true|false)')" = false ] || fail "$GRANT 中 allowOrders 须恰好一处且为 false。以 ORDERS=false 执行 N3，或换新批次的授权文件"
+  # 订单号由账户与批次决定，这里只记二者的摘要。
+  { uid=$(one uid '([0-9]{1,19})') && name=$(one batch '"([A-Za-z0-9_-]{1,32})"'); } || fail "$GRANT 中 uid 与 batch 不是各恰好一处。重新生成授权文件"
+  batch=$(printf '%s/%s' "$uid" "$name" | sha256sum | cut -d ' ' -f 1)
+  used=0
+  if [ -e "$USED" ] || [ -L "$USED" ]; then
+    [ "$(LC_ALL=C stat -c '%u %a %h %F' "$USED")" = "0 600 1 regular file" ] || fail "$USED 不符合要求。须是属主 root、权限 0600 的普通文件，不要删除，先查明原因"
+    used=$(grep -cxF "$batch" "$USED") || [ "$used" = 0 ] || fail "读不了 $USED。先查明原因"
+  fi
+  [ "$used" = 0 ] || fail "这个授权批次已经允许过下单，用它建库会重复使用旧订单号。换新批次的授权文件后重跑 N1" ;;
 *) fail "MARKET 为 $MARKET。填 testnet 或 multi，与作业变量 market 相同" ;;
 esac
 case "$IMAGE" in *@sha256:*) ;; *) fail "IMAGE 没有摘要。填 images.vars 中 backend 的完整引用" ;; esac
@@ -455,7 +471,7 @@ echo "主库已启动，密钥已分发"
 
 **N3 切换测试网下单**（root，须设 `ORDERS` 为 `true` 或 `false`）
 
-只改授权文件中的 `allowOrders`，不显示文件内容。worker 只在启动时读取，所以改完必须重启它。关闭后只停止发出新委托，已发出的仍按原订单号查询。
+只改授权文件中的 `allowOrders`，不显示文件内容。改为 `true` 之前先把批次登记到 `/etc/octoport/used-batches`，登记没有落盘就不会允许下单。该批次从此不能再用来建库。worker 只在启动时读取，所以改完必须重启它。关闭后只停止发出新委托，已发出的仍按原订单号查询。
 
 ```sh
 set -eu
@@ -463,14 +479,32 @@ umask 077
 fail() { echo "停止：$1" >&2; exit 1; }
 ORDERS="${ORDERS:?true 或 false}"
 GRANT=/etc/octoport/worker/spot-testnet.json
+USED=/etc/octoport/used-batches
+# 取授权文件中的一项，须恰好出现一次。
+one() { [ "$(grep -oiE "\"$1\"[[:space:]]*:" "$GRANT" | wc -l)" = 1 ] && sed -nE "s/.*\"$1\"[[:space:]]*:[[:space:]]*$2[[:space:]]*([,}].*)?\$/\1/p" "$GRANT" | grep .; }
 case "$ORDERS" in true | false) ;; *) fail "ORDERS 为 $ORDERS。填 true 或 false" ;; esac
 [ "$(LC_ALL=C stat -c '%u %a %h %F' "$GRANT" 2>/dev/null)" = "65532 600 1 regular file" ] ||
   fail "$GRANT 不符合要求。须是属主 65532、权限 0600、没有其他硬链接的普通文件"
-[ "$(grep -oE '"allowOrders"[[:space:]]*:[[:space:]]*(true|false)' "$GRANT" | wc -l)" = 1 ] || fail "$GRANT 中 allowOrders 不是恰好一处。重新生成授权文件"
+now=$(one allowOrders '(true|false)') || fail "$GRANT 中 allowOrders 不是恰好一处。重新生成授权文件"
+if [ "$ORDERS" = true ]; then
+  # 订单号由账户与批次决定，这里只记二者的摘要。
+  { uid=$(one uid '([0-9]{1,19})') && name=$(one batch '"([A-Za-z0-9_-]{1,32})"'); } || fail "$GRANT 中 uid 与 batch 不是各恰好一处。重新生成授权文件"
+  batch=$(printf '%s/%s' "$uid" "$name" | sha256sum | cut -d ' ' -f 1)
+  used=0
+  if [ -e "$USED" ] || [ -L "$USED" ]; then
+    [ "$(LC_ALL=C stat -c '%u %a %h %F' "$USED")" = "0 600 1 regular file" ] || fail "$USED 不符合要求。须是属主 root、权限 0600 的普通文件，不要删除，先查明原因"
+    used=$(grep -cxF "$batch" "$USED") || [ "$used" = 0 ] || fail "读不了 $USED。先查明原因"
+  fi
+  # 先登记，再允许下单。重复执行不重复登记。
+  if [ "$used" = 0 ]; then
+    { echo "$batch" >> "$USED" && sync "$USED" /etc/octoport; } || fail "批次没有登记成功，没有允许下单。查 /etc/octoport 所在磁盘后重跑 N3"
+    [ "$(grep -cxF "$batch" "$USED")" = 1 ] || fail "批次登记后读不回来，没有允许下单。查 $USED 后重跑 N3"
+  fi
+fi
 install -o 65532 -g 65532 -m 0600 /dev/null "$GRANT.new"
 sed -E 's/("allowOrders"[[:space:]]*:[[:space:]]*)(true|false)/\1'"$ORDERS/" "$GRANT" > "$GRANT.new"
 mv -T "$GRANT.new" "$GRANT"
-echo "allowOrders 已改为 $ORDERS，重启 worker 后生效"
+echo "allowOrders 已由 $now 改为 $ORDERS，重启 worker 后生效"
 ```
 
 ## 钱包私有预览

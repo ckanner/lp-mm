@@ -7,6 +7,7 @@ deployed and no host outside Docker is contacted.
 """
 import argparse
 from contextlib import contextmanager
+import hashlib
 import os
 import json
 from pathlib import Path
@@ -518,8 +519,23 @@ SPOILT = (("缺失", f"mv {GRANT} /work/grant", f"mv /work/grant {GRANT}"),
           ("是符号链接", f"mv {GRANT} {GRANT}.real; ln -s spot-testnet.json.real {GRANT}", f"rm {GRANT}; mv {GRANT}.real {GRANT}"))
 
 
-def grant(uid=7):
-    text = json.dumps({"environment": "BINANCE_SPOT_TESTNET", "apiKey": "a" * 32, "apiSecret": "b" * 32, "uid": uid, "batch": "steps",
+USED = "/etc/octoport/used-batches"
+# Fields that cannot be told apart, and what a block says about them.
+UNCLEAR = (("没有 allowOrders", "/allowOrders/d", "allowOrders"), ("有两处 allowOrders", '/"batch"/s/$/ "allowOrders": false,/', "allowOrders"),
+           ("没有 batch", "/\"batch\"/d", "uid 与 batch 不是各恰好一处"), ("有两处 uid", '/"batch"/s/$/ "Uid": 7,/', "uid 与 batch 不是各恰好一处"),
+           ("batch 含其他字符", 's/"steps"/"ste ps"/', "uid 与 batch 不是各恰好一处"))
+
+
+def unclear(steps, name, **given):
+    must("root", f"cp -p {GRANT} /work/grant")
+    for label, change, says in UNCLEAR:
+        must("root", f"sed -i '{change}' {GRANT}; ! cmp -s {GRANT} /work/grant; chown 65532 {GRANT}; chmod 0600 {GRANT}")
+        steps.refuse(name, "授权文件" + label, says, **given)
+        must("root", f"cp -p /work/grant {GRANT}")
+
+
+def grant(uid=7, batch="steps"):
+    text = json.dumps({"environment": "BINANCE_SPOT_TESTNET", "apiKey": "a" * 32, "apiSecret": "b" * 32, "uid": uid, "batch": batch,
                        "expiresAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400)), "maxUSDT": "100", "allowOrders": False}, indent=2)
     must("root", f"cat > {GRANT} <<'END'\n{text}\nEND\nchown 65532:65532 {GRANT}; chmod 0600 {GRANT}")
 
@@ -532,6 +548,12 @@ def refused(steps, given):
         must("root", change)
         steps.refuse("N1", "授权文件" + label, "不符合要求", **given)
         must("root", back)
+    unclear(steps, "N1", **given)
+    must("root", f"sed -i 's/: false/: true/' {GRANT}; chown 65532 {GRANT}")
+    steps.refuse("N1", "授权文件已允许下单", "以 ORDERS=false 执行 N3", **given)
+    must("root", f"cp -p /work/grant {GRANT}; install -m 0644 /dev/null {USED}")
+    steps.refuse("N1", "批次登记的权限不符", "不要删除，先查明原因", **given)
+    must("root", f"rm {USED}")
     steps.refuse("N1", "镜像没有摘要", "IMAGE 没有摘要", **{**given, "IMAGE": "lpmm-backend:latest"})
     steps.refuse("N1", "节点没有镜像", "先装好镜像", **{**given, "IMAGE": "other@sha256:" + "0" * 64})
     steps.refuse("N1", "出网服务是另一模式", "出网服务的模式与 MARKET 不同", **{**given, "MARKET": "multi"})
@@ -627,10 +649,37 @@ def orders(steps):
         must("root", change)
         steps.refuse("N3", "授权文件" + label, "不符合要求", ORDERS="true")
         must("root", back)
+    unclear(steps, "N3", ORDERS="true")
+    # Without the record no order may be sent. The first tool cannot write it, the second one not to the disk.
+    must("root", f"mkdir {USED}")
+    steps.refuse("N3", "批次登记不是文件", "不要删除，先查明原因", ORDERS="true")
+    must("root", f"rmdir {USED}")
+    steps.fails("N3", "批次登记没有落盘", "没有允许下单", path=tool("sync", "exit 1"), ORDERS="true")
+    require('"allowOrders": false' in must("root", "cat " + GRANT), "批次没有登记成功，却已允许下单")
+    must("root", "rm " + USED)
     before = must("root", "cat " + GRANT)
-    output = steps.run("N3", ORDERS="true")
-    after = must("root", "cat " + GRANT)
-    require(after == before.replace('"allowOrders": false', '"allowOrders": true') != before and "a" * 32 not in output, "N3 改动不符，或显示了密钥")
+    steps.run("N3", ORDERS="false")
+    require(must("root", f"cat {GRANT}; ls {USED} 2>/dev/null || true") == before, "关闭下单时改动了其他内容，或登记了批次")
+    for _ in range(2):
+        output = steps.run("N3", ORDERS="true")
+        after = must("root", "cat " + GRANT)
+        require(after == before.replace('"allowOrders": false', '"allowOrders": true') != before and "a" * 32 not in output, "N3 改动不符，或显示了密钥")
+        listed = must("root", f"cat {USED}; stat -c '%U %a' {USED}")
+        require(listed == hashlib.sha256(b"7/steps").hexdigest() + "\nroot 600", "批次登记不符，或重复登记 " + listed)
+
+
+def spent(steps, given, count):
+    """A batch that was ever allowed to send orders never opens a second database."""
+    steps.refuse("N1", "授权文件已允许下单", "以 ORDERS=false 执行 N3", **given)
+    steps.run("N3", ORDERS="false")
+    steps.refuse("N1", "批次已经允许过下单", "换新批次的授权文件", **given)
+    grant(batch="steps-2")
+    must("root", "sleep 1")
+    build(steps, given, count)
+    # The next batch joins the list and the first one stays on it.
+    steps.run("N3", ORDERS="true")
+    listed = must("root", "cat " + USED).split("\n")
+    require(listed == [hashlib.sha256(name).hexdigest() for name in (b"7/steps", b"7/steps-2")], "批次登记不符")
 
 
 def trades(label, allowed):
@@ -817,6 +866,9 @@ def main():
             rebuild(steps, runner, given, count)
             worker(steps)
             connects("172.28.24.21", True)
+            steps.run("U2")
+            steps.run("U4")
+            spent(steps, given, count)
             # The other mode asks nobody.
             steps.run("U2")
             steps.run("U4")
