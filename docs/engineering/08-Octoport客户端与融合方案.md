@@ -122,7 +122,7 @@ flowchart TB
 3. **托管负债子账非透支守卫（`CHECK` + 统一预锁）**：
    - 对 `category = 'CLIENT' AND subaccount IN ('wallet_available', 'wallet_withdraw_frozen', 'wallet_compliance_hold')` 直接施加数据库级表约束 `CHECK (balance <= 0)`（会计上贷方余额不可转正），保留原有 `LP002` / `LP003` / `LP004` / `LP005` / `LP007` 语义并区分「余额透支（新错误码 `LP011`）」与「直接改余额（`LP003`）」；
    - 钱包与机构混记、非 `WALLET_` 事件触达钱包账户、交易策略引用钱包账户均报新错误码 `LP012`。冲正按原凭证的事件判断。编号登记见 [OC02 交付记录](../delivery/OC02.md#错误码)；
-   - 同一事务内多张凭证按确定账户主键升序预锁 `ledger_accounts FOR UPDATE`，消除延迟凭证提交时的跨账户锁死锁；非空账本拒绝 `Down` 破坏性回退（`LP007`）。
+   - 同一事务内多张凭证按 `account_key, currency` 升序预锁 `ledger_accounts`，锁级别为 `FOR NO KEY UPDATE`，与入账触发器一致，消除延迟凭证提交时的跨账户锁死锁；非空账本拒绝 `Down` 破坏性回退（`LP007`）。
 
 | category | business_scope | owner_key | subaccount | 正常方向 | 约束与用途 |
 |---|---|---|---|---|---|
@@ -396,6 +396,7 @@ type Provider interface {
   - `00039_wallet_kyc.sql`：`kyc_applications`（不可变版本）、`kyc_beneficial_owners`、`kyc_attachments`（含隔离检测状态）、`kyc_review_events`、`wallet_provisioning_steps`；
   - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）；
   - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
+  - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
   - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。
 - **双端共享品牌与 i18n 配置源**：放在 `contracts/brand.json`（暂定 `Octoport`）与 `contracts/i18n/{zh-CN,en-US}.json`，同时供 Go 邮件模板/错误码与 `web/apps/wallet` 前端消费。
