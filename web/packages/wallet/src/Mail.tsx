@@ -1,7 +1,7 @@
 import type { MessageKey } from "@lpmm/contracts/wallet";
 import { type ReactNode, useEffect, useRef } from "react";
 import type { Task } from "./desk";
-import { Act, Detour, isLimited, minuteOf, Problem, type Visit } from "./Form";
+import { Act, Detour, isLimited, long, minuteOf, Problem, type Visit } from "./Form";
 import { formatTime } from "./format";
 import { useText } from "./text";
 
@@ -43,7 +43,7 @@ export function Mail({
   const { sent } = work;
   const next = Date.parse(sent?.resendAt ?? "");
   // Usually a minute. It may be half an hour, and then a countdown alone is no answer.
-  const far = next - desk.now() > 120000;
+  const far = next - desk.now() > long * 1000;
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     // The way around a limit is gone with the limit. Do not lose the focus with it.
@@ -63,7 +63,7 @@ export function Mail({
       {far && <p>{t("sent.next", { time: formatTime(minuteOf(next), locale) })}</p>}
       <Problem visit={visit} unknown="sent.unknown" />
       {limited && (far || isLimited(work)) && <p>{t(limited)}</p>}
-      {limited && <Detour visit={visit} press={() => desk.submit(run)} />}
+      {limited && <Detour visit={visit} press={() => desk.submit(run, true)} />}
       <Act visit={visit} action={sent ? "action.resend" : first} until={sent?.resendAt} run={run} />
     </>
   );

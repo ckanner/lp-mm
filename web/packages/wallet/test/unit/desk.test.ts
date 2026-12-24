@@ -128,6 +128,37 @@ test("离线时不发送，再次提交与核对都先清掉旧问题", async ()
   expect(store.check).toHaveBeenCalledOnce();
 });
 
+test("还在等待时离线提交，保留原来的限制，等待已过才只说离线", async () => {
+  const { desk } = open();
+  const online = vi.spyOn(navigator, "onLine", "get");
+  const task = vi.fn(async () => "same" as const);
+  const offline = async (code: "RATE_LIMITED" | "CONFLICT", at?: string) => {
+    online.mockReturnValue(true);
+    await desk.submit(refuse(code, at));
+    online.mockReturnValue(false);
+    await desk.submit(task);
+    return desk.read().work.issue;
+  };
+  const at = "2099-01-01T00:00:00.000Z";
+  const kept = { kind: "refused", code: "RATE_LIMITED", until: Date.parse(at), offline: true };
+  expect(await offline("RATE_LIMITED", at)).toEqual(kept);
+  expect(await offline("RATE_LIMITED", "2026-01-01T00:00:00.000Z")).toEqual({ kind: "offline" });
+  expect(await offline("CONFLICT")).toEqual({ kind: "offline" });
+  expect(task).not.toHaveBeenCalled();
+});
+
+test("绕过限流的重试再被限流时停用 30 秒，普通提交与其他拒绝不算", async () => {
+  const { desk } = open();
+  await desk.submit(refuse("RATE_LIMITED"));
+  expect(desk.read().work.rest).toBeUndefined();
+  await desk.submit(refuse("UNAVAILABLE"), true);
+  expect(desk.read().work.rest).toBeUndefined();
+  const from = Date.now();
+  await desk.submit(refuse("RATE_LIMITED"), true);
+  expect(desk.read().work.rest).toBeGreaterThanOrEqual(from + 30000);
+  expect(desk.read().work.rest).toBeLessThanOrEqual(Date.now() + 30000);
+});
+
 test("离开页面后才到的答复不落在新页面，拒绝与未知结果都另行告知", async () => {
   const { desk } = open();
   await desk.submit(async (put) => {

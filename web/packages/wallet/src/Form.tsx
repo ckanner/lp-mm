@@ -66,6 +66,9 @@ function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKe
   return `problem.${issue.code}`;
 }
 
+/** Seconds. Beyond this a countdown alone is no answer. */
+export const long = 120;
+
 /** The first full minute that is not too early. */
 export const minuteOf = (instant: number) =>
   new Date(Math.ceil(instant / 60000) * 60000).toISOString();
@@ -81,6 +84,7 @@ export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey
   return (
     <div className="wallet-problem">
       <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time })}</p>
+      {issue.kind === "refused" && issue.offline && <p role="alert">{t("form.offline")}</p>}
       {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
         <button type="button" className="wallet-plain" onClick={desk.check}>
           {t(doubt ? "form.check" : "shell.checkSession")}
@@ -138,25 +142,27 @@ export const isLimited = ({ issue }: Work) =>
 
 /**
  * A limit may belong to the network and not to the customer. Somebody who has
- * switched need not wait for it. The pause after a letter that was sent, and any
- * other refusal, offer no such way.
+ * switched need not wait for it. A short wait, the pause after a letter that was
+ * sent, and any other refusal offer no such way. Refused again, it takes a rest.
  */
 export function Detour({ visit, press }: { visit: Visit; press: () => Promise<void> | void }) {
   const { t } = useText();
   const { desk, work, busy } = visit;
   const [pressed, keep] = useState(false);
   const left = useLeft(desk, isLimited(work) ? waitOf(visit) : undefined);
+  const rest = useLeft(desk, work.rest);
+  const blocked = busy || rest > 0;
   // It stays while its own request is under way, and the focus with it.
-  if (left === 0 && !(pressed && busy)) return null;
+  if (left <= long && !(pressed && busy)) return null;
   return (
     <>
-      <p>{t("forgot.networkHint")}</p>
+      <p>{rest > 0 ? t("form.wait", { time: formatLeft(rest) }) : t("forgot.networkHint")}</p>
       <Press
         type="button"
         className="wallet-plain"
-        blocked={busy}
+        blocked={blocked}
         onClick={async () => {
-          if (busy) return;
+          if (blocked) return;
           keep(true);
           await press();
           keep(false);
@@ -269,7 +275,7 @@ export function Form<N extends string>(props: FormProps<N>) {
     if (blocked) return;
     go();
   }
-  function go() {
+  function go(around = false) {
     const values = {} as Record<N, string>;
     for (const field of props.fields) values[field.name] = "";
     for (const field of fields) {
@@ -291,7 +297,7 @@ export function Form<N extends string>(props: FormProps<N>) {
         desk.type(work.view, field.name, "");
         input(field.name).value = "";
       }
-    return desk.submit((...step) => send(values, ...step));
+    return desk.submit((...step) => send(values, ...step), around);
   }
 
   return (
@@ -316,7 +322,7 @@ export function Form<N extends string>(props: FormProps<N>) {
       )}
       <Problem visit={visit} unknown={unknown} />
       {children}
-      {detour && <Detour visit={visit} press={go} />}
+      {detour && <Detour visit={visit} press={() => go(true)} />}
       {wait !== undefined && <Wait left={left} />}
       <Press type="submit" className="wallet-action" blocked={blocked}>
         {t(busy ? "form.sending" : action)}

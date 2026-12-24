@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Output } from "../../src/api";
+import { minuteOf } from "../../src/Form";
 import { formatTime } from "../../src/format";
 import { type Session, WalletFailure } from "../../src/session";
 import { WalletApp } from "../../src/WalletApp";
@@ -812,7 +813,15 @@ test("找回被限流时可说明已换网络立即重试，一次点击只发�
   expect(button("forgot.networkRetry")).toHaveAttribute("aria-disabled", "true");
   await act(async () => refuse(new WalletFailure("RATE_LIMITED", retryAt)));
   expect(button("forgot.networkRetry")).toHaveFocus();
-  expect(button("forgot.networkRetry")).toHaveAttribute("aria-disabled", "false");
+  // Refused again, it takes a rest.
+  expect(button("forgot.networkRetry")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByText(zh("forgot.networkHint"))).toBeNull();
+  expect(screen.getByText(/^0:(30|29|28) 后可重试$/)).toBeVisible();
+  await press("forgot.networkRetry");
+  expect(gateway.call).toHaveBeenCalledTimes(2);
+  const later = Date.now() + 31000;
+  vi.spyOn(Date, "now").mockImplementation(() => later);
+  expect(await see("forgot.networkHint")).toBeVisible();
   await press("forgot.networkRetry");
   await see("sent.forgot", { email: own.email });
   expect(gateway.call).toHaveBeenCalledTimes(3);
@@ -820,6 +829,42 @@ test("找回被限流时可说明已换网络立即重试，一次点击只发�
   expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
   expect(button("action.resend")).toHaveAttribute("aria-disabled", "true");
   expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
+});
+
+test("剩余等待不超过 2 分钟时没有换网络重试的入口", async () => {
+  open("/forgot-password", null, { forgotPassword: no("RATE_LIMITED", soon(119)) });
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  await press("forgot.send");
+  await screen.findByRole("alert");
+  expect(button("forgot.send")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
+  expect(screen.getByText(zh("forgot.recentHint"))).toBeVisible();
+});
+
+test("离线时点换网络重试：不发送，保留限流提示与等待，并说明没有提交", async () => {
+  const retryAt = soon(1800);
+  const forgotPassword = vi
+    .fn()
+    .mockImplementationOnce(no("RATE_LIMITED", retryAt))
+    .mockImplementationOnce(mail);
+  const { gateway } = open("/forgot-password", null, { forgotPassword });
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  await press("forgot.send");
+  await see("forgot.networkHint");
+  connected = false;
+  await press("forgot.networkRetry");
+  const time = formatTime(minuteOf(Date.parse(retryAt)), "zh-CN");
+  expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+    zh("form.limited", { time }),
+    zh("form.offline"),
+  ]);
+  expect(gateway.call).toHaveBeenCalledOnce();
+  expect(button("forgot.send")).toHaveAttribute("aria-disabled", "true");
+  connected = true;
+  await press("forgot.networkRetry");
+  await see("sent.forgot", { email: own.email });
 });
 
 test("重新发送被限流时同样可以换网络重试，成功后焦点落在结果上", async () => {

@@ -13,7 +13,8 @@ import type { Outcome, SessionStore } from "./session";
 
 /** Why the last submission of a page did not go through. */
 export type Issue = Readonly<
-  | { kind: "refused"; code: ProblemCode; until?: number }
+  // Offline: another try has not left since, and the wait still holds.
+  | { kind: "refused"; code: ProblemCode; until?: number; offline?: boolean }
   // The server may have accepted it. It is never sent again on its own.
   | { kind: "unknown" }
   | { kind: "offline" }
@@ -27,6 +28,8 @@ export type Work = Readonly<{
   sent?: Readonly<{ email: string; resendAt: string; again: boolean }>;
   /** The server wants the code of an authenticator as well. */
   otp?: boolean;
+  /** From when the way around a limit may be tried again. */
+  rest?: number;
   /** Holds the secret of a new authenticator until it is confirmed. */
   enrollment?: Output<"enrollTotp"> | undefined;
 }>;
@@ -53,8 +56,8 @@ export type Desk = Readonly<{
   draft: (view: string, field: string) => string;
   /** Everything counts as a secret unless it is `open`. */
   type: (view: string, field: string, value: string, open?: boolean) => void;
-  /** Runs one write of this browser tab at a time. */
-  submit: (task: Task) => Promise<void>;
+  /** Runs one write of this browser tab at a time. A detour does not heed a limit. */
+  submit: (task: Task, detour?: boolean) => Promise<void>;
   /** Drops everything typed and achieved on this page. */
   restart: () => void;
   /** Another address was typed. What the server said about the last one is over. */
@@ -132,9 +135,9 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     type(view, field, value, open = false) {
       if (view === state.work.view) drafts.set(field, { value, open });
     },
-    async submit(task) {
+    async submit(task, detour = false) {
       if (state.busy) return;
-      const { view } = state.work;
+      const { view, issue: before } = state.work;
       const of = current;
       const asking = store.read();
       const letter = links.read();
@@ -148,7 +151,11 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         // A page that was left does not call the customer back.
         if (next && view === state.work.view) replacePage(next);
       };
-      if (!navigator.onLine) return put({ issue: { kind: "offline" } });
+      if (!navigator.onLine) {
+        // Being offline does not end a wait.
+        const waiting = before?.kind === "refused" && (before.until ?? 0) > gateway.now();
+        return put({ issue: waiting ? { ...before, offline: true } : { kind: "offline" } });
+      }
       publish({ busy: true, notice: undefined });
       put({ issue: undefined });
       try {
@@ -162,12 +169,18 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         const issue = issueOf(error);
         const code = issue.kind === "refused" && issue.code;
         const otp = code === "OTP_REQUIRED";
+        const again = detour && code === "RATE_LIMITED";
         // Not the customer of this letter, or not signed in any more. Either
         // way the letter is still good.
         if (code === "UNAUTHENTICATED" && asking.kind === "ready" && letter)
           links.refuse(letter.id, asking.session.csrf);
         // It is about an address that has been typed over since.
-        if (edited === edits || outlives(issue)) put({ issue, ...(otp ? { otp } : {}) });
+        if (edited === edits || outlives(issue))
+          put({
+            issue,
+            ...(otp ? { otp } : {}),
+            ...(again ? { rest: gateway.now() + 30000 } : {}),
+          });
         if (view !== state.work.view) {
           // The same page again, for another letter: there is nowhere to go back to.
           const refused = of === current ? "notice.notDone" : "notice.refused";
