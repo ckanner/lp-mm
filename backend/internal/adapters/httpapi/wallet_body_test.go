@@ -218,6 +218,39 @@ func TestWalletPipelinedRequest(t *testing.T) {
 	}
 }
 
+// A refused body may contain a whole request. It must never be answered.
+func TestWalletHiddenRequest(t *testing.T) {
+	const own = "wallet.localhost:4166"
+	hidden := head("GET", "/wallet/healthz", own)
+	over := strings.Repeat("a", 64<<10+1)
+	chunk := func(data string) string {
+		return strconv.FormatInt(int64(len(data)), 16) + "\r\n" + data + "\r\n0\r\n\r\n"
+	}
+	const chunked = "Transfer-Encoding: chunked"
+	for name, tc := range map[string]struct {
+		request string
+		status  int
+	}{
+		// Exactly the first byte beyond the limit is received.
+		"in a chunk": {head("POST", wallet.SignInPath, own, chunked) + chunk(over+hidden), 413},
+		// A reader that skips to the next chunk takes this for the last one.
+		"after a false end": {head("POST", wallet.SignInPath, own, chunked) + chunk(over+"0\r\n\r\n"+hidden), 413},
+		"announced":         {head("POST", wallet.SignInPath, own, "Content-Length: "+strconv.Itoa(len(over)+len(hidden))) + over + hidden, 413},
+		"length first":      {head("POST", wallet.SignInPath, own, "Content-Length: 5", chunked) + "0\r\n\r\n" + hidden, 400},
+		"chunked first":     {head("POST", wallet.SignInPath, own, chunked, "Content-Length: 5") + "0\r\n\r\n" + hidden, 400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			walletServer(t, func(t *testing.T, dial func() net.Conn) {
+				start := time.Now()
+				statuses, _ := exchange(t, dial(), tc.request)
+				if !slices.Equal(statuses, []int{tc.status}) || time.Since(start) != 0 {
+					t.Fatal(statuses, time.Since(start))
+				}
+			})
+		})
+	}
+}
+
 // The listener allows its largest route and nothing beyond. The institution
 // sites keep their own totals and never hand over a partial body.
 func TestWalletTotalLimit(t *testing.T) {
