@@ -4,7 +4,7 @@ import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
-import { nextCode, roles } from "./connected/fixture.ts";
+import { held, nextCode, roles } from "./connected/fixture.ts";
 import * as film from "./service-film.mjs";
 
 // Fixed acceptance origins match check_services.PORTS. Never use an ambient dev session.
@@ -199,8 +199,8 @@ async function settle(page, trade) {
     ]);
     assert.equal(row.id, obligation);
     assert.equal(row.state, expected);
-    assert.equal(cap.capacity.used, expected === "CLOSED" ? "0" : "3503.5");
-    assert.equal(cap.capacity.daily, "3503.5");
+    assert.equal(cap.capacity.used, expected === "CLOSED" ? "0" : held.used);
+    assert.equal(cap.capacity.daily, held.used);
     return row;
   };
   let current = await status(() => press(page, "查询履约单号"), "RECEIVABLE");

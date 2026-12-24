@@ -4,6 +4,7 @@ import base64
 from collections import Counter
 import contextlib
 from datetime import datetime
+from decimal import Decimal, ROUND_CEILING
 import hashlib
 import hmac
 import http.client
@@ -42,6 +43,12 @@ FIXTURE_BOOK = ('{"SyntheticBids":["69990:1"],"SyntheticAsks":["70000:0.05","700
                 '"Free":["2.02","196500"],"Stated":"2.03"}}')
 FIXTURE_FLAGS = f"-X {MODULE}.syntheticBook={FIXTURE_BOOK} -X {MARKET}.SyntheticOrigin={FIXTURE_ORIGIN}"
 STOP = False
+
+
+def held(amount):
+    """The dollars that an order in USDT holds: its amount at the observed ask, rounded up to the cent."""
+    ask = json.loads(FIXTURE_BOOK)["SyntheticPeg"].split(":")[1]
+    return f"{(Decimal(amount) * Decimal(ask)).quantize(Decimal('0.01'), ROUND_CEILING).normalize():f}"
 
 
 class LocalError(Exception):
@@ -420,9 +427,9 @@ def check_post_trade(lines, receipt, cutoff):
         ("RECON-07", pair, "LEG", order, "EXACT"),
         ("SETTLE-01", "USDT", "UNPAID", settle, amount),
         ("SETTLE-02", "BTC", "UNDELIVERED", settle, qty),
-        ("SETTLE-04", "USD", "DAILY", day, amount),
-        ("SETTLE-04", "USD", "HOLD", hold[0], amount),
-        ("SETTLE-04", "USD", "USED", "client", amount),
+        ("SETTLE-04", "USD", "DAILY", day, held(amount)),
+        ("SETTLE-04", "USD", "HOLD", hold[0], held(amount)),
+        ("SETTLE-04", "USD", "USED", "client", held(amount)),
         ("SETTLE-04", "USD", "USED", "internal", "0"),
     ]
     observed = [(x["code"], x["asset"], x["field"], x["reference"], x["observed"])

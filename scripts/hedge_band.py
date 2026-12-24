@@ -136,9 +136,10 @@ SELECT json_build_array((SELECT system_identifier::text FROM pg_control_system()
 
 # The requested tier is not necessarily the first quote level. The customer
 # cash leg uses rounded gross (10516.51), not the sum of our venue fills.
+# "held" is that cash at the 1.0001 USDT/USD ask, rounded up to the cent.
 _CLIENTS = """
-target(i,rev,side,qty,price,cash,net) AS (VALUES
- (1,1,'BUY',0.15,70110.02,10516.51,-0.15),(2,5,'SELL',0.05,69920.01,3496,0.05)),
+target(i,rev,side,qty,price,cash,held,net) AS (VALUES
+ (1,1,'BUY',0.15,70110.02,10516.51,10517.57,-0.15),(2,5,'SELL',0.05,69920.01,3496,3496.35,0.05)),
 customers AS (
  SELECT c.*,r.entity_id,r.trade_id,r.fill_id,r.filled_us,o.journal_id,o.hold_id,b.business_day
  FROM stage s CROSS JOIN target c JOIN order_receipts r ON r.entity_id='issuer'
@@ -167,8 +168,8 @@ customers AS (
   AND s.clients[c.i]=encode(sha256(convert_to(concat_ws('|','O'||t.id,'F'||r.fill_id,r.quote_id,
       to_char((r.receipt->>'FilledAt')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),'UTF8')),'hex')
   AND (o.institution_id,o.review,o.released,o.received,o.delivered,o.revision)=('client','',false,0,0,0)
-  AND (h.institution_id,h.currency,h.amount)=('client','USD',c.cash)
-  AND k.client_order_id=i.client_order_id AND b.institution_id='client' AND b.notional=c.cash AND a.actor='buyer'
+  AND (h.institution_id,h.currency,h.amount)=('client','USD',c.held)
+  AND k.client_order_id=i.client_order_id AND b.institution_id='client' AND b.notional=c.held AND a.actor='buyer'
   AND extract(epoch FROM b.valued_at)*1000000=r.filled_us
   AND b.business_day=(b.valued_at AT TIME ZONE 'Asia/Hong_Kong')::date
   AND (o.receive_currency,o.receivable,o.pay_currency,o.payable)=
@@ -265,10 +266,10 @@ fills AS (
 _RESULTS = """
  (SELECT count(*)=s.m AND count(DISTINCT trade_id)=s.m FROM client_legs)
  AND (SELECT count(*)=1 FROM capacity_usage WHERE institution_id='client' AND entity_id='issuer'
-      AND currency='USD' AND used=(SELECT sum(cash) FROM customers))
+      AND currency='USD' AND used=(SELECT sum(held) FROM customers))
  AND (SELECT count(*)=1 FROM daily_limits)
  AND (SELECT count(*)=1 FROM daily_limits d WHERE d.entity_id='issuer'
-      AND d.consumed=(SELECT sum(cash) FROM customers WHERE business_day=d.business_day))
+      AND d.consumed=(SELECT sum(held) FROM customers WHERE business_day=d.business_day))
  AND (SELECT count(*)=1 FROM seed WHERE entity_id='issuer' AND NOT halted AND writer<>''
       AND command_id='initialize' AND actor='local-importer' AND required=ARRAY['simulation-1']),
  (SELECT count(*)=s.n AND count(DISTINCT client_order_id)=s.n FROM sent)

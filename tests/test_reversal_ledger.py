@@ -92,7 +92,7 @@ class ReversalLedger(unittest.TestCase):
                 self.assertNotIn(private, sql)
             self.assertNotRegex(sql.upper(), r"\b(UPDATE|ALTER|INSERT|DELETE|TRUNCATE|CREATE|DROP|COPY)\b")
             for fact in ("false AS closed", ":'trade'", ":'fill'", ":'quote'", "o.released=s.closed",
-                         "d.consumed=h.amount", "h.amount=3503.5", "u.used=CASE WHEN s.closed THEN 0 ELSE h.amount",
+                         "d.consumed=h.amount", "h.amount=3503.86", "u.used=CASE WHEN s.closed THEN 0 ELSE h.amount",
                          "h.profile @>", "p.verifier='local-payment'", "p.verifier='local-correction'",
                          "p.occurred_us%1000=0", "p.body=jsonb_build_object", "c.source=jsonb_build_object",
                          "m.source_kind='MOVEMENT'", "a.source_kind='LEGACY'", "c.receipt=jsonb_build_object",

@@ -5,6 +5,7 @@ import { createHash, generateKeyPairSync, sign, X509Certificate } from "node:cry
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { held } from "./connected/fixture.ts";
 
 const origin = "https://ops.localhost:5474";
 const party = "test-receipt";
@@ -316,8 +317,8 @@ async function settle(page, order, digests) {
     assert.equal(row.id, id);
     assert.equal(row.state, expected);
     const cap = (await capacity.json()).capacity;
-    assert.equal(cap.used, expected === "CLOSED" ? "0" : "3503.5");
-    assert.equal(cap.daily, "3503.5");
+    assert.equal(cap.used, expected === "CLOSED" ? "0" : held.used);
+    assert.equal(cap.daily, held.used);
     return row;
   }
   let current = await refresh(() => press(page, "查询履约单号"), "RECEIVABLE");

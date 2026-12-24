@@ -114,7 +114,7 @@ class LedgerEvidence(unittest.TestCase):
             if i == 3:
                 for fact in ("a.label='pending' THEN 0.05", "a.label='settle' THEN -0.05",
                              "o.released=s.closed", "WHEN s.collected THEN 1", "s.collected THEN o.receivable",
-                             "s.closed THEN o.payable ELSE 0", "h.currency='USD' AND h.amount=3503.5",
+                             "s.closed THEN o.payable ELSE 0", "h.currency='USD' AND h.amount=3503.86",
                              "u.used=CASE WHEN s.closed THEN 0 ELSE h.amount", "d.consumed=h.amount",
                              "s.collected AND p.step=1", "o.trade_id=:'trade'::bigint", "a.delta=p.amount",
                              "a.action=p.allocation", "a.revision=p.step", "p.step=1 THEN 'HOLD'"):

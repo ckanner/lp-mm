@@ -110,8 +110,8 @@ class DemoSafety(unittest.TestCase):
                 "RECON-07": [("LEG", "O3", "EXACT"), ("PRICE", "O3", "EXACT")],
                 "SETTLE-01": [("UNPAID", "S2", "3503.5")],
                 "SETTLE-02": [("UNDELIVERED", "S2", "0.05")],
-                "SETTLE-04": [("USED", "client", "3503.5"), ("USED", "internal", "0"),
-                              ("HOLD", "B2/H2/S2", "3503.5"), ("DAILY", "2026-12-01", "3503.5")],
+                "SETTLE-04": [("USED", "client", "3503.86"), ("USED", "internal", "0"),
+                              ("HOLD", "B2/H2/S2", "3503.86"), ("DAILY", "2026-12-01", "3503.86")],
             }
             counts.update({code: len(rows) for code, rows in facts.items()})
         elif ladder:
@@ -299,6 +299,11 @@ class DemoSafety(unittest.TestCase):
         with self.assertRaises(demo.LocalError):
             demo.signal_check(samples)
 
+    def test_dollars_held_at_the_observed_ask(self):
+        self.assertIn('"SyntheticPeg":"0.9999:1.0001"', demo.FIXTURE_BOOK)
+        for amount, expected in (("3503.5", "3503.86"), ("3496", "3496.35"), ("700.7", "700.78"), ("10000", "10001"), ("0.01", "0.02")):
+            self.assertEqual(demo.held(amount), expected)
+
     def test_cycle_after_trade(self):
         original = {"id": "B-2", "owner": "finance", "asOf": "2026-12-01T00:01:00.123Z"}
         head = dict(original, id="B-3", asOf="2026-12-01T00:02:00.123Z")
@@ -321,6 +326,8 @@ class DemoSafety(unittest.TestCase):
                 ("SETTLE-02", "UNDELIVERED", {"asset": "USDT"}),
                 ("SETTLE-04", "HOLD", {"reference": "B2/H2/S5"}),
                 ("SETTLE-04", "DAILY", {"expected": "3503", "observed": "3503"}),
+                # The dollars held are not the USDT amount.
+                *(("SETTLE-04", name, {"expected": "3503.5", "observed": "3503.5"}) for name in ("DAILY", "HOLD", "USED")),
                 ("SETTLE-04", "USED", {"reference": "internal"}),
                 ("SETTLE-04", "USED", {"expected": "0", "observed": "0"})]:
             item = next(row for row in latest["items"] if row["code"] == code and row["field"] == field)
