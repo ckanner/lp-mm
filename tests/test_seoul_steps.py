@@ -69,7 +69,7 @@ def stops_cleanly(unit):
     values = {}
     for line in lines:
         values.setdefault(line.split("=")[0], []).append(line.split("=", 1)[1])
-    for name, value in (("KillMode", "mixed"), ("KillSignal", "SIGINT"), ("Type", "simple"), ("Restart", "on-failure"),
+    for name, value in (("KillMode", "mixed"), ("KillSignal", "SIGINT"), ("Type", "exec"), ("Restart", "on-failure"),
                         ("RestartSec", "10"), ("TimeoutStartSec", "900"), ("TimeoutStopSec", "120")):
         if values.get(name) != [value]:
             raise ValueError(name)
@@ -87,7 +87,7 @@ class TestUnit(unittest.TestCase):
             ("KillMode=mixed\n", "KillMode=mixed\nKillMode=control-group\n"), ("KillMode=mixed\n", "#KillMode=mixed\n"),
             ("KillSignal=SIGINT", "KillSignal=SIGQUIT"), ("KillSignal=SIGINT", "KillSignal=SIGTERM"),
             ("TimeoutStopSec=120", "TimeoutStopSec=5"), ("TimeoutStartSec=900\n", ""), ("Restart=on-failure", "Restart=no"),
-            ("KillMode=mixed\n", "KillMode=mixed\nExecStop=/bin/kill -INT 0\n"), ('kill -0 "$MAINPID" || exit 1; ', ""),
+            ("Type=exec", "Type=simple"), ("KillMode=mixed\n", "KillMode=mixed\nExecStop=/bin/kill -INT 0\n"), ('kill -0 "$MAINPID" || exit 1; ', ""),
         ):
             with self.subTest(new=new):
                 changed = UNIT.replace(old, new)

@@ -81,7 +81,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 - [ ] 0. 核对主库单元与工具，以 root 依次执行：
   1. 备份后以仓库的 [octo-pg.service](octo-pg.service) 覆盖 `/etc/systemd/system/octo-pg.service`，执行 `systemctl daemon-reload`，不需要重启主库。已换过的核对摘要即可。**保留附加单元 `/etc/systemd/system/octo-pg.service.d/socket.conf`**，内容与 [access/socket.conf](access/socket.conf) 相同，缺了它登录服务连不上主库。
-  2. 执行 `systemctl show -p KillMode,DropInPaths,ExecStartPost octo-pg.service`。`KillMode` 须为 `mixed`，`DropInPaths` 须含 `socket.conf`，`ExecStartPost` 须同时有 `pg_isready` 与 `setfacl` 两条。
+  2. 执行 `systemctl show -p Type,KillMode,DropInPaths,ExecStartPost octo-pg.service`。`Type` 须为 `exec`，`KillMode` 须为 `mixed`，`DropInPaths` 须含 `socket.conf`，`ExecStartPost` 须同时有 `pg_isready` 与 `setfacl` 两条。
   3. 执行 `rpm -q postgresql19 postgresql19-server`，两包须同为 `19.0-1.amzn2023.0.1.x86_64`，不同时停下。
   4. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，以非零退出属正常。**只能有新装，出现任何升级、降级、重装或删除即停下**，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要加 `--allowerasing`。
   5. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，再核对 `pg_waldump --version` 为 19.0。
@@ -334,7 +334,7 @@ echo "主库已停"
 | 参数 | 官方 | 本单元 | 取舍 |
 | --- | --- | --- | --- |
 | `KillMode`、`KillSignal`、`Restart` | `mixed`、`SIGINT`、`on-failure` | 相同 | 另设 `RestartSec=10`，避免连续重启 |
-| `Type` | `notify` | `simple` 加 `ExecStartPost` | `notify` 要求服务端以 `--with-systemd` 编译，节点安装的包尚未核对。改为等 `pg_isready` 成功才算启动完成 |
+| `Type` | `notify` | `exec` 加 `ExecStartPost` | `notify` 要求服务端以 `--with-systemd` 编译，节点安装的包尚未核对。改为等 `pg_isready` 成功才算启动完成。**不能用 `simple`**：它不等主进程切换到 lpmm 就执行 `ExecStartPost`，节点繁忙时 `kill -0` 会因无权限失败，把正常的启动判为失败，依赖它的登录与采集也随之不启动 |
 | `TimeoutSec` | `infinity` | 启动 900 秒，停止 120 秒 | 启动原为 50 秒，崩溃恢复较久时会被中途结束，反复从头恢复。停止到时后强制结束，在 `mixed` 下由下次启动重放日志，不丢数据，所以不无限等待，以免重启主机时卡住 |
 | `ExecReload` | `kill -HUP` | 不设 | 改配置都在停库后进行，需要时用 `pg_ctl reload` |
 | `After` | `network-online.target` | `docker.service` | 主库监听 docker 网桥地址，须等网桥建立 |
