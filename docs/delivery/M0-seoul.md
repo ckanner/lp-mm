@@ -206,7 +206,7 @@ U4、U5、U7、U8、R3、W4 共用同一段核对，不再以 `postmaster.pid` �
 - 作业变量 `market` 没有缺省值，不填或写错即校验失败。`extra_hosts` 只允许出现在 worker，且恰为放行名单。
 - 新增指标 `lpmm_egress_up` 与告警 `LPEgressDown`。原有告警看不出只丢了 USDT/USD 汇率来源。
 
-| 命令（本机 arm64） | 结果 |
+| 命令（linux/amd64 容器，在 arm64 本机模拟执行） | 结果 |
 |---|---|
 | `check_egress.py` | 退出 0。真实 systemd 与锁定版本的 HAProxy 3.0.31，来源与 DNS 为替身。`multi` 放行 4 个域名，`testnet` 放行 6 个 |
 | 同上，拦截 | 名单外域名、无 SNI、明文、80 端口、直连公网、VPC、IMDS、其他容器网段与同网段容器，以及 9 种解析到私网、链路本地、回环或 IPv6 的结果 |
@@ -219,7 +219,7 @@ U4、U5、U7、U8、R3、W4 共用同一段核对，不再以 `postmaster.pid` �
 
 `check_egress.py` 与 `check_nomad.py` 已接入 `staging-release`，没有增加检查总数。
 
-尚未验证：首尔节点上的安装事务、主机防火墙、实际 DNS 地址与共存的 Caddy；真实交易所域名；真实 worker 断线后停报停成与自动重连的完整链路，这部分的逻辑与单测在行情任务中；amd64 上的内存峰值与告警规则的 promtool 用例由 CI 给出。
+尚未验证：首尔节点上的安装事务、主机防火墙、实际 DNS 地址与共存的 Caddy；真实交易所域名；真实 worker 断线后停报停成与自动重连的完整链路，这部分的逻辑与单测在行情任务中；原生 amd64 上的内存峰值与告警规则的 promtool 用例由 CI 给出。
 
 ## 未验证
 
