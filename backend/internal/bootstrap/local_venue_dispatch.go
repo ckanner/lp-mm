@@ -28,9 +28,11 @@ func (r *localSites) venueRequest() postgres.HedgeRequest {
 	rules := spot.Rules{Pair: symbol, Quantity: spot.Grid{Min: fixed(d.Lot), Max: fixed(d.Lot), Step: fixed("0.00000001")},
 		Price: spot.Grid{Min: fixed(d.Spot), Max: fixed(d.Spot), Step: fixed("0.01")}, MinNotional: fixed(d.Cost)}
 	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: time.Minute}
-	in, marks, _ := hedgeInput(c.Config, localBook(1, 1, c.At))
-	return postgres.HedgeRequest{Intent: i, Marks: marks, Risk: in,
-		Routes: []hedge.Route{{Route: route, Revision: 1, Session: r.inputs.Live[feed()], Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}}
+	now := time.Now()
+	req, _ := hedgeInput(c.Config, localBook(1, 1, now), now)
+	req.Intent = i
+	req.Routes = []hedge.Route{{Route: route, Revision: 1, Session: r.inputs.Live[feed()], Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}
+	return req
 }
 
 // The durable wake is only a hint. Tie the receipt to the locked position's

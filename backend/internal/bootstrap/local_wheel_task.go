@@ -136,9 +136,10 @@ func (s *wheelSweep) step(ctx context.Context, at time.Time) (bool, error) {
 
 func (w *localWheel) request(i hedge.Intent) postgres.HedgeRequest {
 	c := w.base.Controls[symbol]
-	in, marks, _ := hedgeInput(c.Config, w.book)
-	return postgres.HedgeRequest{Intent: i, Marks: marks, Risk: in,
-		Routes: []hedge.Route{{Route: w.route, Revision: 1, Session: w.book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}}
+	req, _ := hedgeInput(c.Config, w.book, time.Now())
+	req.Intent = i
+	req.Routes = []hedge.Route{{Route: w.route, Revision: 1, Session: w.book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}
+	return req
 }
 
 func (w *localWheel) authorized(c hedge.Control) bool {

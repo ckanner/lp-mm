@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -73,6 +74,7 @@ func TestSpotTestnetPostgres(t *testing.T) {
 		{"partial_cancel", venue.Buy, venue.Canceled, "100"},
 		{"reject", venue.Sell, venue.Rejected, "100"},
 		{"split", venue.Buy, venue.Filled, "50"},
+		{"split_sell", venue.Sell, venue.Filled, "50"},
 	} {
 		t.Run(trial.name, func(t *testing.T) { trialDirection(t, trial.side, trial.terminal, trial.cap) })
 	}
@@ -84,6 +86,8 @@ type trialEvidence struct {
 	*testnetFixture
 	state venue.State
 	fills []venue.Fill
+	// done says that every batch is settled, so new quotes may return.
+	done bool
 }
 
 func (v *trialEvidence) Lookup(ctx context.Context, key venue.Key) (venue.Evidence, error) {
@@ -165,6 +169,7 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit s
 	}
 	db := postgres.New(pool)
 	r := persistentService{mode: "testnet", sandbox: v, localSites: &localSites{localScenario: x, trading: db, control: db, source: localStore{db}}, db: localCluster{control: pool, trading: pool, ops: pool}}
+	var early orders.Quote
 	start := func(ctx context.Context, pin pinGeneration) error {
 		g := hedge.NewGate(issuer, worker, r.writer)
 		defer g.Revoke()
@@ -194,6 +199,12 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit s
 		if len(v.sent) == 0 {
 			submit, err := trialCustomer(ctx, r, side)
 			if err != nil {
+				return err
+			}
+			if err = r.trading.WithinFacts(ctx, func(f *postgres.Facts) error {
+				early, err = f.RequestQuote(ctx, trialScope(ctx, r), orders.Request{Pair: symbol, Side: string(side), Quantity: "0.001"})
+				return err
+			}); err != nil {
 				return err
 			}
 			if err = r.trading.WithinFacts(ctx, func(f *postgres.Facts) error {
@@ -261,8 +272,21 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit s
 		} else if err = job.work(ctx, time.Now().Add(5*time.Second)); err != nil {
 			return err
 		}
-		if r.marketInputs(ctx)(issuer).Live[feed()] != 0 {
-			return fmt.Errorf("new quote enabled with pending order or read-only permission")
+		if open := r.marketInputs(ctx)(issuer).Live[feed()] != 0; open != v.done {
+			return fmt.Errorf("new quotes %t with pending order, exposure or read-only permission", open)
+		}
+		if v.readonly && early.QuoteID != "" {
+			// Without permission to hedge there is no customer business either,
+			// not even on a quote given while the permission was there.
+			_, err := trialCustomer(ctx, r, side)
+			placed := r.trading.WithinFacts(ctx, func(f *postgres.Facts) error {
+				_, err := f.PlaceOrder(ctx, trialScope(ctx, r), orders.Intent{ClientOrderID: "testnet-late", QuoteID: early.QuoteID, SeenPrice: early.Levels[0].Price, Quantity: "0.0002"})
+				return err
+			})
+			if desk.Rejection(err) != "NO_QUOTE" || desk.Rejection(placed) != "NO_QUOTE" {
+				return fmt.Errorf("read-only worker: quote %v, order %v", err, placed)
+			}
+			early = orders.Quote{}
 		}
 		return nil
 	}
@@ -289,11 +313,16 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit s
 		v.wallets[1].Available = fixed("10069.941007")
 		net = "0"
 	}
-	if limit == "50" {
+	if limit == "50" && side == venue.Buy {
 		v.trade.Fee = fixed("0.000000497")
 		v.wallets[0].Available = fixed("1.500709503")
 		v.wallets[1].Available = fixed("9950.3")
 		net = "-0.000290497"
+	} else if limit == "50" {
+		v.trade.Fee = fixed("0.03478503")
+		v.wallets[0].Available = fixed("1.49929")
+		v.wallets[1].Available = fixed("10049.65811497")
+		net = "0.00029"
 	}
 	// Recreate the worker with no submit permission. Only an original-ID
 	// lookup can recover the first, ambiguous attempt.
@@ -318,11 +347,84 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit s
 	if err != nil || limit == "50" && (len(due) != 1 || due[0].Key != wheelKey()) {
 		t.Fatal("the rest of a split position was forgotten", due, err)
 	}
+	if limit == "50" {
+		splitRemainder(t, pool, v, func() { checkLocal(t, singleton(ctx, pool, start)) })
+	}
+}
+
+// The second batch has its own number and its own unknown reply. Nothing is
+// sent again and nothing is released until that number itself has an answer.
+func splitRemainder(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, restart func()) {
+	t.Helper()
+	ctx, first, sell := t.Context(), v.sent[0], v.sent[0].Side == venue.Sell
+	held, spent, net := "20.3", "49.7", "-0.000290497"
+	if sell {
+		held, spent, net = "0.00029", "0.00071", "0.00029"
+	}
+	pending := func(stage string, lookups int) {
+		t.Helper()
+		var ok bool
+		checkLocal(t, pool.QueryRow(ctx, `SELECT
+   (SELECT count(*)=2 AND count(DISTINCT client_order_id)=2 AND count(*) FILTER (WHERE state='FILLED' AND client_order_id=$1)=1
+     AND count(*) FILTER (WHERE state NOT IN ('FILLED','CANCELED','REJECTED') AND client_order_id=$2 AND filled=0)=1 FROM venue_orders)
+   AND (SELECT count(*)=2 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM venue_fills)
+   AND (SELECT count(*)=2 AND count(*) FILTER (WHERE NOT closed AND NOT manual)=1 FROM hedge_recovery_queue)
+   AND (SELECT sum(held)=$3::text::numeric AND sum(spent)=$4::text::numeric FROM hedge_holds)
+   AND (SELECT net=$5::text::numeric FROM positions WHERE instrument='BTC/USDT')`,
+			first.Key.ClientID, v.sent[1].Key.ClientID, held, spent, net).Scan(&ok))
+		if !ok || len(v.sent) != 2 || v.lookups != lookups {
+			t.Fatal("the second batch was sent again, released or booked early", stage, len(v.sent), v.lookups)
+		}
+	}
+	// Two writes to one account keep their distance. A real batch waits for a
+	// probe of at least that long.
+	time.Sleep(time.Until(v.trade.At.Add(time.Second)))
+	v.readonly = false
+	restart()
+	if len(v.sent) != 2 || v.sent[1].Key.ClientID == first.Key.ClientID || v.sent[1].Side != first.Side || v.sent[1].Quantity != fixed("0.00029") || v.sent[1].Limit != first.Limit {
+		t.Fatalf("missing second batch: %+v", v.sent)
+	}
+	pending("sent", 1)
+	// The venue does not know the number yet. The worker may send and does not.
+	waitProbe(t, pool)
+	v.failure = "empty"
+	restart()
+	pending("not found", 2)
+	waitProbe(t, pool)
+	v.failure, v.readonly = "", true
+	net = "-0.0000007"
+	if sell {
+		net = "0"
+		v.trade.Fee, v.trade.FeeAsset = fixed("0.01420797"), "USDT"
+		v.wallets[0].Available, v.wallets[1].Available = fixed("1.499"), fixed("10069.941007")
+	} else {
+		v.trade.Fee, v.trade.FeeAsset = fixed("0.000000203"), "BTC"
+		v.wallets[0].Available, v.wallets[1].Available = fixed("1.5009993"), fixed("9930")
+	}
+	restart()
+	// With permission to send again there is nothing left to send. A buy keeps
+	// the fee it was charged in BTC, far below the smallest order.
+	v.readonly, v.done = false, true
+	restart()
+	var ok bool
+	checkLocal(t, pool.QueryRow(ctx, `SELECT
+   (SELECT count(*)=2 AND bool_and(state='FILLED') AND sum(filled)=0.001 FROM venue_orders)
+   AND (SELECT count(*)=2 FROM hedge_dispatches) AND (SELECT count(*)=2 AND count(DISTINCT trade_id)=2 FROM venue_fills)
+   AND (SELECT count(*)=2 AND bool_and(closed) FROM hedge_recovery_queue) AND NOT EXISTS(SELECT FROM hedge_holds WHERE held>0)
+   AND (SELECT net=$1::text::numeric FROM positions WHERE instrument='BTC/USDT')
+   AND (SELECT count(*)=2 FROM journals WHERE event_kind='VENUE_FILL') AND (SELECT count(*)=1 FROM customer_trades)`, net).Scan(&ok))
+	if !ok || len(v.sent) != 2 || v.lookups != 3 {
+		t.Fatal("two batches do not add up to the position", len(v.sent), v.lookups)
+	}
+}
+
+func trialScope(ctx context.Context, r persistentService) orders.Scope {
+	in := r.marketInputs(ctx)(issuer)
+	return orders.Scope{Entity: issuer, Institution: "client", Actor: "buyer", Subject: "client", Channel: orders.Customer, AuthorizationRevision: 1, CanRead: true, CanTrade: true, CanQuote: true, Live: in.Live, Observations: in.Observations, Controls: in.Controls}
 }
 
 func trialCustomer(ctx context.Context, r persistentService, side venue.Side) (func(*postgres.Facts) error, error) {
-	in := r.marketInputs(ctx)(issuer)
-	scope := orders.Scope{Entity: issuer, Institution: "client", Actor: "buyer", Subject: "client", Channel: orders.Customer, AuthorizationRevision: 1, CanRead: true, CanTrade: true, CanQuote: true, Live: in.Live, Observations: in.Observations, Controls: in.Controls}
+	scope := trialScope(ctx, r)
 	var q orders.Quote
 	err := r.trading.WithinFacts(ctx, func(f *postgres.Facts) error {
 		var err error

@@ -46,7 +46,7 @@ func (f *Facts) ApprovePolicyBoard(ctx context.Context, v board.Approval) (Resul
 func (f *Facts) publishBoard(ctx context.Context, b boardFrame, expected int64, imported bool) (Result, error) {
 	r := b.Profile
 	r.BankCurrencies = b.BankCurrencies
-	if !b.active() || !r.Valid(b.at) || r.Revision <= b.MaxRevision || !b.validSetupImport() {
+	if !b.active() || !r.Valid(b.at) || r.Revision <= b.MaxRevision || !b.validSetupImport() || imported && !b.importable() {
 		return Result{}, ErrInvalid
 	}
 	for _, s := range r.Sources {
@@ -252,7 +252,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		updated := b.Profile.Revision + 1
 		if v.target != nil {
 			*v.target = x.Value
-			if !b.Profile.Valid(b.at) {
+			if !b.Profile.Valid(b.at) || !b.banded(v.Rule, x.Value) {
 				return board.Result{}, opInvalid()
 			}
 			if v.Kind == "ANCHOR_RATE" || v.Kind == "DEPEG_LOWER" || v.Kind == "DEPEG_UPPER" {
@@ -331,6 +331,36 @@ func (b boardFrame) ladder(p orders.Policy, pair, cap string) bool {
 	}
 	return b.Profile.WithinSingle(p, pair, b.price(pair), cap, g.Unit)
 }
+
+// banded checks an edit that widens a band or lowers its dollar limit. Such an
+// edit needs a current price. The opposite edits only bring the two closer to
+// agreement, so a silent market does not hold them back.
+func (b boardFrame) banded(v board.Rule, next string) bool {
+	side, term, _ := strings.Cut(v.Kind, "_")
+	if side != "LONG" && side != "SHORT" || term != "BAND" && term != "USD" {
+		return true
+	}
+	was, _ := amount.Parse(v.Value, amount.MaxScale)
+	now, _ := amount.Parse(next, amount.MaxScale)
+	if c := now.Cmp(was); term == "BAND" && c < 0 || term == "USD" && c > 0 {
+		return true
+	}
+	return b.Profile.WithinBand(v.Instrument, b.price(v.Instrument), side == "LONG")
+}
+
+// importable applies the same check to a whole approval. The first one comes
+// before any feed. A band without a price is left to every later decision,
+// which takes it down to its dollar limit.
+func (b boardFrame) importable() bool {
+	for _, l := range b.Profile.Limits {
+		if price := b.price(l.Instrument); price.Sign() > 0 &&
+			(!b.Profile.WithinBand(l.Instrument, price, true) || !b.Profile.WithinBand(l.Instrument, price, false)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (f *Facts) changeBoardSource(ctx context.Context, s ops.Operator, b boardFrame, v boardField, value string) (Result, error) {
 	o := v.original.opResource
 	if v.Kind == "FIAT_ENABLED" {

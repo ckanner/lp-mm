@@ -199,6 +199,27 @@ func (r Runtime) WithinSingle(p orders.Policy, pair string, price amount.Decimal
 	return false
 }
 
+// WithinBand tests one side's band against its dollar limit, at the observed
+// price raised by the approved buffer. Without a price it does not hold.
+func (r Runtime) WithinBand(pair string, price amount.Decimal, long bool) bool {
+	c, _, ok := r.Control(pair)
+	i := slices.IndexFunc(r.Marks, func(m Mark) bool { return m.Pair == pair })
+	if !ok || i < 0 || price.Sign() <= 0 {
+		return false
+	}
+	side := c.Short
+	if long {
+		side = c.Long
+	}
+	extra, _ := parse(r.Marks[i].BufferBPS)
+	unit, _ := amount.Parse("10000", 0)
+	factor, _ := unit.Add(extra)
+	value, _ := side.Band.Mul(price)
+	raised, _ := value.Mul(factor)
+	allowed, _ := side.MaxUSD.Mul(unit)
+	return raised.Cmp(allowed) <= 0
+}
+
 // Snapshot is the public, non-authorizing projection for the checkup view.
 // Availability is replaced with the primary market head at read time.
 func (r Runtime) Snapshot() checkup.Profile {

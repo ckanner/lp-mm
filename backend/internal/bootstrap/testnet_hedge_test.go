@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -22,7 +25,8 @@ type testnetFixture struct {
 	validated, sent []venue.Order
 	failure         string
 	lookups         int
-	trade           venue.Fill
+	trade           venue.Fill   // of the latest order
+	past            []venue.Fill // of the orders before it
 	fee             amount.Decimal
 	until           time.Time
 }
@@ -60,12 +64,29 @@ func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
 	}
 	return nil
 }
+
+// find returns the order sent under this client number with its own fill.
+func (s *testnetFixture) find(k venue.Key) (venue.Order, venue.Fill, bool) {
+	fills := append(slices.Clone(s.past), s.trade)
+	for i, o := range s.sent {
+		if o.Key == k {
+			return o, fills[i], true
+		}
+	}
+	return venue.Order{}, venue.Fill{}, false
+}
 func (s *testnetFixture) SendOnce(_ context.Context, o venue.Order) (venue.Evidence, error) {
+	_, _, known := s.find(o.Key)
 	s.sent = append(s.sent, o)
-	if s.readonly || len(s.validated) != 1 || s.validated[0] != o {
+	n, last := len(s.sent), len(s.validated)
+	// Preflight checks come before the first order. Then each has its own.
+	if s.readonly || known || last < n || s.validated[last-1] != o || slices.Contains(s.validated[:last-1], o) {
 		return venue.Evidence{}, venue.ErrInvalid
 	}
-	s.trade = venue.Fill{Key: o.Key, OrderID: "567", TradeID: "654", Quantity: o.Quantity, Price: o.Limit, At: time.Now().UTC().Truncate(time.Microsecond)}
+	if n > 1 {
+		s.past = append(s.past, s.trade)
+	}
+	s.trade = venue.Fill{Key: o.Key, OrderID: strconv.Itoa(566 + n), TradeID: strconv.Itoa(653 + n), Quantity: o.Quantity, Price: o.Limit, At: time.Now().UTC().Truncate(time.Microsecond)}
 	return venue.Evidence{Order: o}, venue.ErrUnknown
 }
 func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence, error) {
@@ -73,16 +94,18 @@ func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence,
 	if s.failure == "empty" {
 		return venue.Evidence{Order: venue.Order{Key: k}}, nil
 	}
-	if len(s.sent) != 1 || s.sent[0].Key != k {
+	o, fill, ok := s.find(k)
+	if !ok {
 		return venue.Evidence{}, venue.ErrConflict
 	}
-	return venue.Evidence{Order: s.sent[0], OrderID: "567", State: venue.Filled, Filled: s.trade.Quantity, At: s.trade.At}, nil
+	return venue.Evidence{Order: o, OrderID: fill.OrderID, State: venue.Filled, Filled: fill.Quantity, At: fill.At}, nil
 }
 func (s *testnetFixture) Fills(_ context.Context, k venue.Key) ([]venue.Fill, error) {
-	if s.trade.Key != k {
+	_, fill, ok := s.find(k)
+	if !ok {
 		return nil, venue.ErrConflict
 	}
-	return []venue.Fill{s.trade}, nil
+	return []venue.Fill{fill}, nil
 }
 
 type trialStore struct {
@@ -111,6 +134,10 @@ func (d *trialStore) LoadBook(_ context.Context, k market.Source, id int64) (mar
 	if d.fail == "origin" || d.fail == "late-origin" && d.snapshot.Intent.Valid() {
 		b.Origin = "binance"
 	}
+	if d.fail == "expired-range" || d.fail == "late-expired" && d.snapshot.Intent.Valid() {
+		// The book itself is still live, its USDT/USD range has just ended.
+		b.Peg.Until = time.Now()
+	}
 	if d.fail == "no-range" || d.fail == "late-range" && d.snapshot.Intent.Valid() {
 		b.Peg = market.Peg{}
 	}
@@ -119,11 +146,23 @@ func (d *trialStore) LoadBook(_ context.Context, k market.Source, id int64) (mar
 func (d *trialStore) ReserveHedge(_ context.Context, r postgres.HedgeRequest) (postgres.HedgeResult, error) {
 	d.snapshot = r
 	d.intent = r.Intent
+	if d.fail == "reserve-unpriced" {
+		return postgres.HedgeResult{}, risk.ErrUnpriced
+	}
 	if d.result.ID > 0 && !d.result.Replay {
 		d.queue = []hedge.Unsent{{ID: d.result.ID, Intent: r.Intent}}
 		d.result.Order = venue.Order{Key: venue.Key{Venue: feed().Venue, Account: "demo", Pair: symbol, ClientID: r.Intent.ClientID()}, Side: venue.Buy, Quantity: fixed("0.05"), Limit: r.Risk.Ask}
 	}
 	return d.result, d.stage("reserve", true)
+}
+func (d *trialStore) AcquireHedge(ctx context.Context, r postgres.HedgeRequest) (hedge.Permit, error) {
+	if d.fail == "acquire-unpriced" {
+		return hedge.Permit{}, risk.ErrUnpriced
+	}
+	if d.fail == "late-expired" || !time.Now().Before(r.PricedUntil) || r.Intent != d.intent || len(r.Routes) != 1 {
+		d.t.Fatal("claimed without a live price", r)
+	}
+	return d.wheelDB.AcquireHedge(ctx, r)
 }
 func (d *trialStore) decide(ctx context.Context, fn func(wheelFacts) error) error {
 	return d.wheelDB.decide(ctx, func(wheelFacts) error { return fn(d) })
@@ -283,7 +322,7 @@ func TestTestnetReadOnly(t *testing.T) {
 
 func TestTestnetFailClosed(t *testing.T) {
 	ctx := t.Context()
-	for _, fail := range []string{"lease", "pending", "unsent", "cut", "latecut", "snapshot", "wallet", "ledger", "mismatch", "due", "wrong-pair", "origin", "book", "lock", "control", "reserve", "commit", "validate", "late-origin", "claim-commit", "lost", "stop", "denied", "replay", "stale", "excess", "no-range", "late-range"} {
+	for _, fail := range []string{"lease", "pending", "unsent", "cut", "latecut", "snapshot", "wallet", "ledger", "mismatch", "due", "wrong-pair", "origin", "book", "lock", "control", "reserve", "commit", "validate", "late-origin", "claim-commit", "lost", "stop", "denied", "replay", "stale", "excess", "no-range", "late-range", "expired-range", "late-expired", "reserve-unpriced", "acquire-unpriced"} {
 		t.Run(fail, func(t *testing.T) {
 			w, d, v := trialTest(t)
 			d.fail, v.failure = fail, fail
@@ -298,7 +337,7 @@ func TestTestnetFailClosed(t *testing.T) {
 			case "stop":
 				d.control.Halted = true
 				silent = true
-			case "lost", "no-range", "late-range":
+			case "lost", "no-range", "late-range", "expired-range", "late-expired", "reserve-unpriced", "acquire-unpriced":
 				silent = true
 			case "denied":
 				d.result.ID = 0
@@ -313,7 +352,7 @@ func TestTestnetFailClosed(t *testing.T) {
 				d.queue = []hedge.Unsent{{}, {}}
 			}
 			err := w.step(ctx, time.Now(), false)
-			if (err == nil) != silent || len(v.sent) > 0 || fail == "stale" && len(d.queue) > 0 || fail == "lost" && !d.open || fail == "no-range" && d.snapshot.Intent.Valid() {
+			if (err == nil) != silent || len(v.sent) > 0 || fail == "stale" && len(d.queue) > 0 || fail == "lost" && !d.open || (fail == "no-range" || fail == "expired-range") && d.snapshot.Intent.Valid() {
 				t.Fatal("unexpected write or status", err, d.history)
 			}
 		})

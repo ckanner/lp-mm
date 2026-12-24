@@ -160,6 +160,11 @@ def exchange_ledgers(probe):
 
 
 def risk_boundaries(probe):
+    probe("internal/adapters/postgres", "risk_control.go", "c, _ := in.Config.Fit(m)", "c := in.Config", "TestRiskBandAboveDollarLimit")
+    probe("internal/adapters/postgres", "risk_control.go", '"band_tightened": d.BandTightened', '"band_tightened": false', "TestRiskBandAboveDollarLimit")
+    probe("internal/gen/db", "risk.sql.go", " AND instrument<>'USDT/USD'", "", "TestWalletConvertDesk")
+    probe("internal/gen/db", "ops_risk.sql.go", "THEN '，持仓带已按美元上限收紧' ELSE ''", "THEN '' ELSE ''", "TestRiskBandAboveDollarLimit")
+    probe("internal/adapters/postgres", "orders_gate.go", "Short: o.High", "Short: o.Price", "TestWalletConvertDesk")
     probe("internal/domain/risk", "decision.go", 'd.Reason = "FLAT"', 'd.Reason = "IN_BAND"', "TestRiskCustomerFlatBeforePlanning")
     probe("internal/domain/risk", "decision.go", 'd.Reason = "IN_BAND"', 'd.Reason = "FLAT"', "TestRiskBandBothSides")
     probe("internal/domain/risk", "decision.go", "same, opposite = opposite, same", "same, opposite = d.Pending.Sell, d.Pending.Buy", "TestRiskMirrorPending/short")
@@ -674,7 +679,7 @@ def risk_fx(probe):
         ("WHEN f.logon_seq=0", "WHEN false", "TestOpsRiskFX"),
         ("WHEN f.next_in<=f.logon_seq", "WHEN false", "TestOpsRiskFX"),
         ('fx_alert_us AS "FXAlertUS"', 'CASE WHEN fx_alert_us IS NOT NULL THEN since_us END AS "FXAlertUS"', "TestOpsRiskFX"),
-        ('THEN reason END AS "Warning"', 'THEN CASE WHEN fx_alert_us IS NULL THEN reason END END AS "Warning"', "TestOpsRiskFXWarnings"),
+        ("THEN reason||CASE WHEN (detail->>'band_tightened')::boolean", "THEN CASE WHEN fx_alert_us IS NULL THEN reason END||CASE WHEN (detail->>'band_tightened')::boolean", "TestOpsRiskFXWarnings"),
     ]:
         probe("internal/gen/db", "ops_risk.sql.go", before, after, test)
 

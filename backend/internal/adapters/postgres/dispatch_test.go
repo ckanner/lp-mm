@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -67,6 +68,10 @@ func TestAcquireHedgeBoundary(t *testing.T) {
 		tx.failed(j, io.EOF)
 		check(tx, io.EOF)
 	}
+	// The claim repeats the reservation's price check with its own clock.
+	r.PricedUntil = sampleTime
+	check(mockPlan(t, hedgeReady[:slices.Index(hedgeReady, "HedgeClock")+1]...), risk.ErrUnpriced)
+	r.PricedUntil = sampleTime.Add(time.Microsecond)
 	tx := mockPlan(t, hedgeDispatch...)
 	tx.commitErr = io.ErrUnexpectedEOF
 	check(tx, ErrCommitUnknown)

@@ -112,6 +112,61 @@ func TestBoardWriteVersionAndPrivileges(t *testing.T) {
 		t.Fatal("missing field")
 	}
 }
+
+// The fixture asks 100 dollars and buffers it by five percent.
+func TestBoardBandLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, value string
+		long, short       string
+		silent, ok        bool
+	}{
+		{"widen at the limit", "LONG_BAND", "0.2", "21", "200", false, true},
+		{"widen past the buffer", "LONG_BAND", "0.2", "20.99", "200", false, false},
+		{"own side", "SHORT_BAND", "0.2", "1", "21", false, true},
+		{"short past the buffer", "SHORT_BAND", "0.2", "200", "20.99", false, false},
+		{"lower the limit", "LONG_USD", "15", "200", "1", false, true},
+		{"lower it below the band", "LONG_USD", "3", "200", "200", false, false},
+		{"short limit below the band", "SHORT_USD", "3", "200", "200", false, false},
+		{"widen without a price", "LONG_BAND", "0.2", "200", "200", true, false},
+		{"lower the limit without a price", "SHORT_USD", "150", "200", "200", true, false},
+		{"narrow without a price", "LONG_BAND", "0.02", "1", "1", true, true},
+		{"raise the limit without a price", "SHORT_USD", "3", "1", "1", true, true},
+		{"unrelated without a price", "LONG_WAIT", "15", "1", "1", true, true},
+		{"unrelated quantity", "MINIMUM", "0.02", "1", "1", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, s := frameFixture(t)
+			b.Profile.Limits[0].LongUSD, b.Profile.Limits[0].ShortUSD = tc.long, tc.short
+			if tc.silent {
+				b.RouteBooks = nil
+			}
+			c := prepareBoard(t, s, boardChange(t, b, s, tc.kind, tc.value))
+			if tc.ok {
+				opSuccess(t, append(frameSteps(b), rowOf("SaveBoardPolicy", int64(2))), c)
+			} else {
+				opFail(t, frameSteps(b), c, "INVALID_CONFIG")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		long, short string
+		silent, ok  bool
+	}{{"10.5", "10.5", false, true}, {"10.49", "200", false, false}, {"200", "10.49", false, false}, {"1", "1", true, true}} {
+		b, _ := frameFixture(t)
+		v := b.Profile.Approval
+		v.Limits[0].LongUSD, v.Limits[0].ShortUSD = tc.long, tc.short
+		b.Profile = board.Runtime{}
+		if tc.silent {
+			b.RouteBooks = nil
+		}
+		run := func(f *Facts) error { _, e := f.ApprovePolicyBoard(t.Context(), v); return e }
+		if tc.ok {
+			opSuccess(t, append(frameSteps(b), rowOf("SaveBoardPolicy", int64(1))), run)
+		} else {
+			orderRun(t, frameSteps(b), run, ErrInvalid)
+		}
+	}
+}
 func TestBoardTradingEdits(t *testing.T) {
 	b, s := frameFixture(t)
 	for _, tc := range []struct{ kind, value, write string }{

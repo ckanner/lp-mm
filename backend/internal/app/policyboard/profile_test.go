@@ -122,6 +122,23 @@ func TestSignedTierCut(t *testing.T) {
 		}
 	}
 }
+func TestSignedBandLimit(t *testing.T) {
+	r := sample()
+	price := func(s string) amount.Decimal { v, _ := parse(s); return v }
+	// The short band is 0.2, the limit 200 dollars and the buffer 10 percent.
+	if !r.WithinBand(pair, price("909.09"), false) || r.WithinBand(pair, price("909.1"), false) || !r.WithinBand(pair, price("909.1"), true) ||
+		r.WithinBand(pair, amount.Decimal{}, true) || r.WithinBand("ETH/USDT", price("1"), true) {
+		t.Fatal("wrong side, buffer or cut")
+	}
+	r.Limits[0].LongBand, r.Limits[0].ShortBand = "0.2", "0"
+	if r.WithinBand(pair, price("909.1"), true) || !r.WithinBand(pair, price("909.1"), false) {
+		t.Fatal("wrong side")
+	}
+	r.Marks = nil
+	if r.WithinBand(pair, price("1"), true) {
+		t.Fatal("approved without a buffer")
+	}
+}
 func TestSignedBookPrice(t *testing.T) {
 	r := sample()
 	amountOf := func(s string) amount.Decimal {

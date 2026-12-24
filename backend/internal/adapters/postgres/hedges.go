@@ -116,6 +116,9 @@ type HedgeRequest struct {
 	Risk   risk.Input
 	Marks  map[string]risk.Mark
 	Routes []hedge.Route
+	// PricedUntil ends the USDT/USD range behind Risk and Marks. From then on
+	// the request has no price at all.
+	PricedUntil time.Time
 }
 type HedgeResult struct {
 	// Only fresh reservations expose the exact immutable order for venue preflight.
@@ -213,6 +216,9 @@ func (f *Facts) hedgeInputs(ctx context.Context, r *HedgeRequest, p risk.Positio
 	us, err := f.q.HedgeClock(ctx)
 	if err != nil {
 		return zero, err
+	}
+	if !time.UnixMicro(us).Before(r.PricedUntil) {
+		return zero, risk.ErrUnpriced
 	}
 	offers, err := f.offers(ctx, p.Key, routes, us, excluding)
 	if err != nil {

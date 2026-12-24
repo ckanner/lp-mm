@@ -201,9 +201,38 @@ func TestUSDGate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A band is a quantity. When the price takes it past the dollar limit, the band
+// gives way and the position keeps the hedge that reduces it.
+func TestBandWithinDollarLimit(t *testing.T) {
+	in := fixture(open(t, "0.35", "-35"))
+	in.Config.Long.MaxUSD = n("10")
+	if d := check(t, in, risk.Normal, "-0.25", "-0.25", "ELIGIBLE"); d.BandTightened {
+		t.Fatal("a band worth exactly its limit was tightened", d)
+	}
+	in.Config.Long.MaxUSD = n("7")
+	if d := check(t, in, risk.Normal, "-0.28", "-0.28", "ELIGIBLE"); !d.BandTightened || !d.Alarm || !d.BlockBuy || d.BlockSell || d.BandFallback {
+		t.Fatal(d)
+	}
+	// The fixed scale rounds the quantity down, never past the limit.
+	in.USDPerBase.Long, in.Config.Long.MaxUSD = n("99.9"), n("1")
+	if d := check(t, in, risk.Normal, "-0.33998998998998999", "-0.33998998998998999", "ELIGIBLE"); !d.BandTightened {
+		t.Fatal(d)
+	}
+	// Each side has its own price and limit.
+	in = fixture(open(t, "-0.32", "32"))
+	in.USDPerBase.Short, in.Config.Short.MaxUSD = n("200"), n("10")
+	if d := check(t, in, risk.Normal, "0.27", "0.27", "ELIGIBLE"); !d.BandTightened || !d.BlockSell || d.BlockBuy {
+		t.Fatal(d)
+	}
+	in = fixture(open(t, "0.09", "-9"))
+	in.USDPerBase.Short = n("2000")
+	if d := check(t, in, risk.Hold, "0", "0", "IN_BAND"); !d.BandTightened || !d.Alarm || d.BlockBuy || d.BlockSell {
+		t.Fatal("the other side stopped this one", d)
+	}
+}
 func TestInvalidEvidence(t *testing.T) {
 	for _, tc := range []func(*risk.Input){
-		func(i *risk.Input) { i.Config.Long.MaxUSD = n("9.999999999999999999") },
 		func(i *risk.Input) { i.Config.Long.MaxUSD = n("0") },
 		func(i *risk.Input) { i.Config.Short.MaxQuantity = n("0") },
 		func(i *risk.Input) { i.Config.Revision = 0 },

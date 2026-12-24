@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
@@ -115,6 +116,27 @@ func TestRiskCrossReplayAndRebuild(t *testing.T) {
 	bad, err := postgres.New(d.b).RebuildRisk(ctx, btcRisk)
 	if err != nil || bad.Matches || bad.Rebuilt.Realized != units(t, "3") || bad.Stored.Realized != units(t, "4") {
 		t.Fatal(bad, err)
+	}
+}
+
+// The band was approved at an older price. Now it is worth more than its dollar
+// limit: the desk hears about it and keeps the hedge that reduces the position.
+func TestRiskBandAboveDollarLimit(t *testing.T) {
+	d, _ := opsSchema(t)
+	in, fill := riskCase(t, btcRisk, 1), riskFill(t, btcRisk, 1, "0.35", "100", 0)
+	in.At = orderClock(t, d)
+	fill.At = in.At
+	apply(t.Context(), d.a, riskPost(fill)).check(t, nil, false)
+	in.Config.Long.MaxUSD = units(t, "7")
+	var got risk.Decision
+	apply(t.Context(), d.a, riskRun(in, nil, &got)).check(t, nil, false)
+	if !got.BandTightened || !got.Alarm || !got.BlockBuy || got.BlockSell || got.Target != riskUnits(t, "-0.28") || got.Sendable != riskUnits(t, "-0.28") {
+		t.Fatal(got)
+	}
+	expect(t, d.b, `(SELECT detail @> '{"band_tightened":true,"alarm":true,"long_band":"0.07","short_band":"0.1","long_usd":"7"}' FROM risk_actions ORDER BY id DESC LIMIT 1)`)
+	view := opsGet(t, d, netReader(btcRisk.Entity), ops.Query{Resource: "risk"}, "").(ops.Risk)
+	if len(view.Positions) != 1 || view.Positions[0].Band == nil || *view.Positions[0].Band != "0.07" || len(view.Alerts) != 1 || view.Alerts[0].Text != "ELIGIBLE，持仓带已按美元上限收紧" {
+		t.Fatal("operations do not see the tightened band", view.Positions, view.Alerts)
 	}
 }
 

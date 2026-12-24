@@ -84,7 +84,7 @@ WITH
           WHEN abs(net)>band::numeric THEN 'OVER_BAND' ELSE 'WAITING' END AS reason,
      since_us AS "SinceUS",lot_due AS "DueUS",at_us AS "MarkUS",
      fx_alert_us AS "FXAlertUS",
-     CASE WHEN unknown OR stopped OR route_blocked OR (detail->>'alarm')::boolean THEN reason END AS "Warning",
+     CASE WHEN unknown OR stopped OR route_blocked OR (detail->>'alarm')::boolean THEN reason||CASE WHEN (detail->>'band_tightened')::boolean THEN '，持仓带已按美元上限收紧' ELSE '' END END AS "Warning",
      control_id AS "ControlID",evaluated IS DISTINCT FROM revision AS "Stale"
    FROM current_risk
  ), latest_policies AS (

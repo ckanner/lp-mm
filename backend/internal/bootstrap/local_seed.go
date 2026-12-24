@@ -222,15 +222,17 @@ func (x *localScenario) snapshot(session int64) desk.Inputs {
 }
 
 // hedgeInput prices one hedge decision. The base, the loss and the portfolio
-// all use the same book. Without a USDT/USD range there is no decision.
-func hedgeInput(c risk.Config, book market.Snapshot) (risk.Input, map[string]risk.Mark, bool) {
+// all use the same book. Without a USDT/USD range that is still live there is
+// no decision. A book outlives its range, so the range needs its own check, and
+// the decision repeats it with the clock of the database.
+func hedgeInput(c risk.Config, book market.Snapshot, now time.Time) (postgres.HedgeRequest, bool) {
 	mark, ok := orders.BookMark(book)
-	if !ok {
-		return risk.Input{}, nil, false
+	if !ok || !now.Before(book.Peg.Until) {
+		return postgres.HedgeRequest{}, false
 	}
 	stable, _ := orders.BookMark(orders.DollarBook(book))
-	return risk.Input{Config: c, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: mark, USDPerQuote: book.Peg.Ask, VenueAvailable: true},
-		map[string]risk.Mark{symbol: mark, market.StableDollar: stable}, true
+	return postgres.HedgeRequest{PricedUntil: book.Peg.Until, Marks: map[string]risk.Mark{symbol: mark, market.StableDollar: stable},
+		Risk: risk.Input{Config: c, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: mark, USDPerQuote: book.Peg.Ask, VenueAvailable: true}}, true
 }
 
 func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) error {

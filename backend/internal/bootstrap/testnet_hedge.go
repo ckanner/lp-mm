@@ -16,6 +16,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -243,18 +244,15 @@ func (w testnetWorker) book(ctx context.Context) (market.Snapshot, error) {
 
 func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book market.Snapshot) error {
 	c := w.inputs.Controls[symbol]
-	in, marks, ok := hedgeInput(c.Config, book)
+	req, ok := hedgeInput(c.Config, book, time.Now())
 	if !ok {
 		// The position stays open and due. A later round tries again as soon
-		// as the book carries a USDT/USD range.
+		// as the book carries a live USDT/USD range.
 		return nil
 	}
 	route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
-	req := postgres.HedgeRequest{
-		Marks: marks, Risk: in,
-		Routes: []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
-			FeeBasis: hedge.ReceiptFee, FeeRate: w.fee, SendInterval: time.Second}},
-	}
+	req.Routes = []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
+		FeeBasis: hedge.ReceiptFee, FeeRate: w.fee, SendInterval: time.Second}}
 	var result postgres.HedgeResult
 	err := w.db.decide(ctx, func(f wheelFacts) error {
 		p, err := f.LockPosition(ctx, wheelKey())
@@ -272,6 +270,11 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		result, err = f.ReserveHedge(ctx, req)
 		return err
 	})
+	if errors.Is(err, risk.ErrUnpriced) {
+		// The range ran out while the decision waited for its locks.
+		slog.Warn("对冲预留时没有有效估值，敞口保留到下一轮")
+		return nil
+	}
 	if err != nil || result.Replay || result.ID == 0 {
 		return err
 	}
@@ -287,16 +290,17 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		if err != nil {
 			return hedge.Permit{}, err
 		}
-		var ok bool
-		if req.Risk, req.Marks, ok = hedgeInput(c.Config, current); !ok {
+		fresh, ok := hedgeInput(c.Config, current, time.Now())
+		if !ok {
 			return hedge.Permit{}, venue.ErrUnavailable
 		}
-		return w.db.AcquireHedge(ctx, req)
+		fresh.Intent, fresh.Routes = req.Intent, req.Routes
+		return w.db.AcquireHedge(ctx, fresh)
 	}
 	d := w.gate.Bind(w.authorize, claim, w.client, time.Now)
 	d.Decline = w.db.RecordDecline
 	_, err = d.Dispatch(ctx, req.Intent)
-	if errors.Is(err, venue.ErrUnknown) || errors.Is(err, venue.ErrUnavailable) {
+	if errors.Is(err, venue.ErrUnknown) || errors.Is(err, venue.ErrUnavailable) || errors.Is(err, risk.ErrUnpriced) {
 		return nil
 	}
 	return err

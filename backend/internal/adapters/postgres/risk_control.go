@@ -40,8 +40,11 @@ func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]risk
 	return gross, used, nil
 }
 
+// The bands recorded are the ones this decision used. The approved ones stay
+// with the configuration revision.
 func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision) []byte {
-	c, m := in.Config, in.USDPerBase
+	m := in.USDPerBase
+	c, _ := in.Config.Fit(m)
 	detail, _ := json.Marshal(map[string]any{
 		"long_band": c.Long.Band.String(), "long_max": c.Long.MaxQuantity.String(), "long_usd": c.Long.MaxUSD.String(),
 		"short_band": c.Short.Band.String(), "short_max": c.Short.MaxQuantity.String(), "short_usd": c.Short.MaxUSD.String(),
@@ -54,7 +57,7 @@ func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision)
 		"prior_control": in.Position.ControlID, "net": d.Net.String(), "pending_buy": d.Pending.Buy.String(), "pending_sell": d.Pending.Sell.String(),
 		"target": d.Target.String(), "sendable": d.Sendable.String(), "limit": d.LimitPrice.String(), "mode": d.Mode,
 		"excess_us": optionalMicros(d.ExcessSince), "due_us": optionalMicros(d.DueAt), "stop": d.StopLatched, "alarm": d.Alarm,
-		"block_buy": d.BlockBuy, "block_sell": d.BlockSell, "band_fallback": d.BandFallback, "route_blocked": d.RouteBlocked,
+		"block_buy": d.BlockBuy, "block_sell": d.BlockSell, "band_fallback": d.BandFallback, "band_tightened": d.BandTightened, "route_blocked": d.RouteBlocked,
 	})
 	return detail
 }

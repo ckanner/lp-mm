@@ -156,7 +156,8 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 
 | 项 | 做法 |
 |---|---|
-| 币价标记 | 已租用盘口最优价乘同一行的 USDT/USD。多头取两个买价，空头取两个卖价。任一过期即没有标记，停止报价和下单 |
+| 币价标记 | 已租用盘口最优价乘同一行的 USDT/USD。多头取两个买价，空头取两个卖价。任一过期即没有标记，停止报价和下单。对冲在预留和领取时各用数据库时钟再核一次汇率期限，过期则敞口保留到下一轮 |
+| 持仓带与美元上限 | 持仓带按批准时的数量记录。现价使其超过美元上限时，本次决策把它收紧到上限以内并告警，减仓对冲照常。放宽持仓带或调低美元上限时，按当前卖价加批准缓冲核对一次，没有现价即拒绝；收窄持仓带或调高上限不受影响。导入批准时有现价才核对，首次导入早于行情 |
 | 授信占用 | 下单时按 USDT/USD 卖价折算，汇率、来源、版本与时段随订单固化。释放和重放只用原占用额，对账按固化值重算，缺失即报差异 |
 | 风险视图 | 浮盈与敞口只按当前盘口估值，缺价时显示不可用。`USDT/USD` 持仓计入敞口，标明不自动对冲 |
 | 场所库存 | 两种资产都有未过期的真实余额才可报价。否则返回 `INVENTORY_UNKNOWN`（422），页面给出中英文原因，盘口照常显示 |
@@ -167,7 +168,8 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 
 | `--market` | 场所账户 | 看盘 | 报价、成交 | 对冲 |
 |---|---|---|---|---|
-| `testnet` | 币安现货测试网 | 可 | 可 | 授权文件 `allowOrders` 为真时可 |
+| `testnet`，`allowOrders=true` | 币安现货测试网 | 可 | 可 | 可 |
+| `testnet`，`allowOrders=false` | 币安现货测试网 | 可 | 都拒绝，`NO_QUOTE`（422） | 只做预检并核查原单，不发委托 |
 | `multi`、`binance`、`bitstamp`、`kraken` | 无 | 可 | 拒绝，`INVENTORY_UNKNOWN` | 无 |
 | `synthetic`，仅注入过的测试二进制 | 注入 | 可 | 可 | 仅演练 |
 
@@ -182,11 +184,14 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | 缺价仍给出浮盈与敞口 | `TestFrameValuation`、`TestDollarWarnings` |
 | 无账户仍可成交、库存过期仍续期 | `TestInventoryUnknown`、`TestPersistentRefresh`、`unknown_inventory` |
 | 费率、期限、单笔上限写死 | `TestTestnetSnapshotTerms`、`TestRuntimeTestnetTerms`、`TestTestnetInitialWallet`、`TestTestnetWorker` |
-| 超额敞口整笔发出 | `TestOrderCapSplitsExposure`、`split` |
+| 超额敞口整笔发出，第二批未知时重发或释放 | `TestOrderCapSplitsExposure`、`split`、`split_sell` |
+| 盘口有效而汇率已过期仍预留或领取 | `TestTestnetFailClosed` 的 `expired-range`、`late-expired`，`TestHedgeReservationFailures`、`TestAcquireHedgeBoundary` |
+| 币价上涨使持仓带超过美元上限，减仓随之停止 | `TestBandWithinDollarLimit`、`TestRiskBandAboveDollarLimit`、`TestSignedBandLimit`、`TestBoardBandLimit` |
+| 真实兑换持仓不计入敞口，或被自动对冲 | `TestWalletConvertDesk` |
 | 注入之外仍写收款方、凭据或余额 | `TestPersistentSeedWithoutMaterials`、`public_seed` |
 | 发布包或程序源码带合成材料 | `test_fixed_book_is_never_released`、`test_materials_stay_out_of_the_program` |
 
-本分支增加 Go 反例 85 条、数据库反例 4 条，合入 main 后总数为 Go 1604 条、路由 11 条、数据库 746 条、迁移 367 条。顶层测试增加 14 个：Go 单测侧 12 个，数据库集成 2 个，另在 `TestSpotTestnetPostgres` 下增加 `unknown_inventory`、`public_seed`、`split` 三个必验子例。
+本分支增加 Go 反例 105 条、数据库反例 9 条，合入 main 后总数为 Go 1624 条、路由 11 条、数据库 751 条、迁移 367 条。顶层测试增加 19 个：Go 单测侧 15 个，数据库集成 4 个，另在 `TestSpotTestnetPostgres` 下增加 `unknown_inventory`、`public_seed`、`split`、`split_sell` 四个必验子例。
 
 ### 执行记录
 
@@ -194,8 +199,9 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 |---|---|
 | `go test ./...`、`go vet`（含 `integration pgrestart connected` 标签） | 通过。各次改动的包语句覆盖均 100% |
 | 新增的 Go 变异 | 在各次提交时逐条运行，全部检出 |
-| 新增的 4 条数据库变异 | 在一次性 PG19 容器内手工逐条注入，全部检出 |
-| 受影响的 26 个数据库集成用例、`TestSpotTestnetPostgres` 全部 10 个子例 | 通过 |
+| 新增的 9 条数据库变异 | 在一次性 PG19 容器内手工逐条注入，全部检出 |
+| 受影响的 104 个数据库集成用例，`TestSpotTestnetPostgres` 全部 12 个子例 | 通过 |
+| 从空库顺序执行 43 个迁移，逐个降级后再次升级 | 每步降级后的结构与升级前一致，两次升级结果相同 |
 | `node --test tests/*.test.mjs`、`python3 -B -m unittest discover -s tests`、`tests/check_tracker.py` | 26 项、555 项通过，清单一致 |
 | 前端 `pnpm run typecheck`、`pnpm run lint`、`pnpm run unit` | 通过，四项覆盖均 100% |
 | 真实编译两种二进制后扫描 | 普通构建不含任何合成材料，带注入的构建四个标记全部命中 |

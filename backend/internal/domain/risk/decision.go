@@ -53,28 +53,46 @@ type Decision struct {
 	Reason                              string
 	BlockBuy, BlockSell                 bool // desk base directions; reverse for customer sides
 	StopLatched, Alarm, BandFallback    bool
+	BandTightened                       bool // a dollar limit is worth less than its approved band
 	RouteBlocked                        bool
 }
 
 var one, _ = amount.Parse("1", 0)
 
-func (l Limit) valid(rate amount.Decimal) bool {
-	if !bounded(l.MaxQuantity, l.MaxUSD, l.Band) || l.MaxQuantity.Sign() <= 0 || l.MaxUSD.Sign() <= 0 {
-		return false
-	}
-	usd, _ := l.Band.Mul(rate)
-	return l.MaxQuantity.Cmp(l.Band) >= 0 && l.MaxUSD.Cmp(usd) >= 0
+func (l Limit) valid() bool {
+	return bounded(l.MaxQuantity, l.MaxUSD, l.Band) && l.MaxQuantity.Sign() > 0 && l.MaxUSD.Sign() > 0 && l.MaxQuantity.Cmp(l.Band) >= 0
 }
 
-// validate checks the limits against each side's own price. The zero mark
-// checks only what the limits say about themselves.
-func (c Config) validate(m Mark) (Config, bool, error) {
+// fit takes the band down to what the dollar limit is worth at this price. A
+// quantity approved at an older price must not leave a position without the
+// hedge that reduces it.
+func (l Limit) fit(rate amount.Decimal) (Limit, bool) {
+	usd, _ := l.Band.Mul(rate)
+	if usd.Cmp(l.MaxUSD) <= 0 {
+		return l, false
+	}
+	l.Band, _ = l.MaxUSD.Div(rate, amount.MaxScale, amount.Floor)
+	return l, true
+}
+
+// Fit prices both bands, each at its own side. It reports whether the market
+// has taken one of them below its approval.
+func (c Config) Fit(m Mark) (Config, bool) {
+	var long, short bool
+	c.Long, long = c.Long.fit(m.Long)
+	c.Short, short = c.Short.fit(m.Short)
+	return c, long || short
+}
+
+// validate checks only what the limits say about themselves. No price can
+// make an approved policy invalid.
+func (c Config) validate() (Config, bool, error) {
 	fallback := !c.BandsSet || c.Long.Band.Sign() < 0 || c.Short.Band.Sign() < 0 || !bounded(c.Long.Band, c.Short.Band)
 	if fallback {
 		c.Long.Band, c.Short.Band = amount.Decimal{}, amount.Decimal{}
 	}
 	if c.Revision <= 0 || !bounded(c.Minimum, c.MaxGrossUSD, c.MaxLossUSD, c.NormalTolerance, c.ForcedTolerance) ||
-		!c.Long.valid(m.Long) || !c.Short.valid(m.Short) || c.Minimum.Sign() <= 0 || c.MaxLossUSD.Sign() <= 0 || c.MaxGrossUSD.Sign() <= 0 ||
+		!c.Long.valid() || !c.Short.valid() || c.Minimum.Sign() <= 0 || c.MaxLossUSD.Sign() <= 0 || c.MaxGrossUSD.Sign() <= 0 ||
 		c.MaxExcess <= 0 || c.MaxExcess%time.Microsecond != 0 || c.NormalTolerance.Sign() < 0 || c.NormalTolerance.Cmp(c.ForcedTolerance) >= 0 || c.ForcedTolerance.Cmp(one) >= 0 {
 		return Config{}, false, ErrPolicy
 	}
@@ -256,11 +274,12 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 			return Decision{}, ErrInvalid
 		}
 	}
-	c, fallback, err := in.Config.validate(in.USDPerBase)
+	c, fallback, err := in.Config.validate()
 	if err != nil || !in.USDPerBase.Valid() || c.Revision < p.ConfigRevision {
 		return Decision{}, ErrPolicy
 	}
-	d := Decision{Key: p.Key, Revision: p.Revision, ConfigRevision: c.Revision, At: in.At, Net: p.Net, Pending: in.Pending, Mode: Hold, StopLatched: p.Stopped, BandFallback: fallback, Alarm: fallback}
+	c, tightened := c.Fit(in.USDPerBase)
+	d := Decision{Key: p.Key, Revision: p.Revision, ConfigRevision: c.Revision, At: in.At, Net: p.Net, Pending: in.Pending, Mode: Hold, StopLatched: p.Stopped, BandFallback: fallback, BandTightened: tightened, Alarm: fallback || tightened}
 	l := c.Long
 	if p.Net.Sign() < 0 {
 		l = c.Short
@@ -297,8 +316,8 @@ func Resolve(in Input, executable func(Decision) bool) (Decision, error) {
 
 // Approved rejects even the protective zero-band fallback when importing
 // operator settings. A fallback is never evidence of signed permissions.
-// A signature carries no price, so the USD limits meet one only in Decide.
+// A signature carries no price. Fit meets the USD limits with the current one.
 func (c Config) Approved() bool {
-	_, fallback, err := c.validate(Mark{})
+	_, fallback, err := c.validate()
 	return err == nil && !fallback
 }
