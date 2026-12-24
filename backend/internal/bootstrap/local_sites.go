@@ -53,7 +53,7 @@ func startSites(ctx context.Context, v localSetup, db localCluster) error {
 	return assemble(ctx, v, db, secret(), secret())
 }
 func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []byte) error {
-	x, err := newScenario(time.Now().UTC().Truncate(time.Microsecond), key, bank)
+	x, err := newScenario(time.Now().UTC().Truncate(time.Microsecond), materials().SyntheticVenue, key, bank)
 	if err != nil {
 		return err
 	}
@@ -127,10 +127,13 @@ func (r *localSites) institution(h *server.Hertz, b httpapi.Browser, run deskRun
 	return errors.Join(r.sessions(b, r.trading).Bind(h), (httpapi.Trading{Browser: b, Run: run}).Bind(h))
 }
 
+// The amounts are the harness's own. In every other build they are zero until
+// the venue account has reported its real ones.
 func balances() []postgres.Stock {
+	stock := materials().SyntheticStock
 	return []postgres.Stock{
-		{Entity: issuer, Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "BTC", Available: fixed("2")},
-		{Entity: issuer, Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "USDT", Available: fixed("200000")},
+		{Entity: issuer, Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "BTC", Available: fixed(stock[0])},
+		{Entity: issuer, Venue: "alpha", Account: "demo", LedgerKey: "inventory", Asset: "USDT", Available: fixed(stock[1])},
 	}
 }
 

@@ -156,12 +156,17 @@ test("受限、离线、无报价和其他错误均只显示允许的客户文�
   offline.mockReturnValue(true);
   a.gateway.quote
     .mockResolvedValueOnce({ code: "PRIVATE_REASON", requestId: "X" })
+    .mockResolvedValueOnce({ code: "INVENTORY_UNKNOWN", requestId: "Y" })
     .mockResolvedValueOnce({ code: "MARKET_CLOSED", requestId: "X" })
     .mockResolvedValueOnce({ ...quote, levels: [], remainingQuantity: "0" });
   await user.click(button("获取报价"));
   present("暂时无法报价");
   expect(document.body).not.toHaveTextContent("PRIVATE_REASON");
   expect(screen.queryByText(/询价请求号/)).toBeNull();
+  await user.click(button("获取报价"));
+  present("场所账户余额未知");
+  present("Venue balances are unknown");
+  expect(screen.getByRole("alert")).toHaveTextContent("询价请求号 Y");
   await user.click(button("获取报价"));
   present("当前休市");
   expect(screen.getByRole("alert")).toHaveTextContent("询价请求号 X");

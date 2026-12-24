@@ -18,7 +18,7 @@ PARTS = ("first", "second", "third", "fourth", "fifth", "sixth")
 # only mutate.
 SUITES = ("suite", "repeat", "again")
 # Update only after reviewing the change to the mutation inventory.
-EXPECTED = (781, 378)
+EXPECTED = (790, 378)
 
 
 def plan(part):

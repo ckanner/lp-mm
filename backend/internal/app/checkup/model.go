@@ -4,7 +4,7 @@ package checkup
 
 import (
 	"errors"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"time"
 )
@@ -15,7 +15,7 @@ var (
 )
 
 type Profile struct {
-	Ceilings   map[string]string `json:"ceilings"`
+	Buffers    map[string]string `json:"buffers"`
 	Venues     []Venue           `json:"venues"`
 	Routes     []Source          `json:"routes"`
 	Limits     []Limit           `json:"limits"`
@@ -80,7 +80,6 @@ type Product struct {
 type Policy struct {
 	MissingAccounts                          bool
 	Tiers                                    []orders.Tier
-	Valuation                                capacity.Valuation
 	Party, Subject, Pair, PairBPS, GlobalBPS string
 	Revision                                 int64
 	CustomerBPS                              map[string]string
@@ -171,6 +170,9 @@ type Report struct {
 // advances the clock retains the same configuration fingerprint.
 type Input struct {
 	Snapshot
+	// Prices is the observed dollar price per base asset at the cut. It moves
+	// with the market, so it is not part of the configuration either.
+	Prices            map[string]amount.Decimal
 	AsOf              time.Time
 	SimulatedCurrency string
 }

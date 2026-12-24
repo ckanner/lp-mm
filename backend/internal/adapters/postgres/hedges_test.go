@@ -68,7 +68,7 @@ func requestFixture(t *testing.T) HedgeRequest {
 	x := func(s string) amount.Decimal { return decimalValue(t, s) }
 	rules := spot.Rules{Pair: riskKey.Instrument, Price: spot.Grid{Min: x("0.01"), Max: x("200"), Step: x("0.01")}, Quantity: spot.Grid{Min: x("0.01"), Max: x("1"), Step: x("0.01")}, MinNotional: x("0.1")}
 	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: sampleTime.Add(-time.Hour), Ends: sampleTime.Add(time.Hour), MaxAge: time.Second}
-	return HedgeRequest{Intent: hedge.Intent{Key: riskKey, Trigger: "trade-10"}, Risk: riskInput(t),
+	return HedgeRequest{Intent: hedge.Intent{Key: riskKey, Trigger: "trade-10"}, Risk: riskInput(t), PricedUntil: sampleTime.Add(time.Second),
 		Routes: []hedge.Route{{Route: route, Revision: 8, Session: 1, Trading: "desk", Inventory: "inventory", Expense: "fee", FeeBasis: hedge.QuoteFee, FeeRate: x("0.001"), SendInterval: time.Second}}}
 }
 
@@ -126,6 +126,10 @@ func TestHedgeReservationFailures(t *testing.T) {
 	if !out.Replay || out.ID != 17 {
 		t.Fatal(out)
 	}
+	// The clock of the database decides, after every lock has been waited for.
+	expired := r
+	expired.PricedUntil = sampleTime
+	mockHedge(t, hedgePrepare[:slices.Index(hedgePrepare, "HedgeClock")+1]...).verify(t, risk.ErrUnpriced, func(f *Facts) error { _, err := f.ReserveHedge(t.Context(), expired); return err })
 	r.Routes[0].Enabled = false
 	mockHedge(t, slices.Concat(hedgePrepare, []string{"SaveHedgeBlock"})...).verify(t, nil, run)
 	if out.ID != 0 || out.Reason != "NO_EXECUTABLE_ROUTE" {

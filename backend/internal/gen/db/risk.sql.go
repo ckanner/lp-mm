@@ -252,7 +252,7 @@ func (q *Queries) ReplayRiskEvent(ctx context.Context, arg ReplayRiskEventParams
 
 const riskDue = `-- name: RiskDue :many
 SELECT instrument,wake_us
-FROM positions WHERE entity_id=$1 AND wake_us>0 AND wake_us<=$2
+FROM positions WHERE entity_id=$1 AND wake_us>0 AND wake_us<=$2 AND instrument<>'USDT/USD'
  AND (wake_us,instrument)>($3::bigint,$4::text)
 ORDER BY wake_us,instrument LIMIT $5
 `

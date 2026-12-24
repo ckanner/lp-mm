@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/jackc/pgx/v5"
@@ -329,8 +330,8 @@ func TestWalletConvertLots(t *testing.T) {
 		t.Fatal(check, err)
 	}
 	due, err := postgres.New(d.b).DueRisk(ctx, "issuer", at(60), postgres.RiskWake{}, 10)
-	if err != nil || len(due) != 1 || due[0].Key != usdtRisk {
-		t.Fatal("the scan after a restart misses the position", due, err)
+	if err != nil || len(due) != 0 {
+		t.Fatal("no automatic hedger may pick up a conversion position", due, err)
 	}
 	lots := func(q interface {
 		QueryRow(context.Context, string, ...any) pgx.Row
@@ -367,6 +368,43 @@ const convertReplay = `CREATE TEMP TABLE replayed AS SELECT h.entity_id,h.instru
   END LOOP;
  END $$;`
 
+// The same position seen from the desks. A real conversion counts in what an
+// institution may add, stops its quotes when the coin has no price, and is
+// never offered to the automatic hedger.
+func TestWalletConvertDesk(t *testing.T) {
+	b := walletBoard(t, convertMigration)
+	d := &walletTables{database: b.database}
+	d.users(t)
+	d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+		convertTerms("BUY", "1")+convertQuote("q1", "w1", "BUY", "2000"))
+	s, req := b.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY", Quantity: "0.05"}
+	coin := func(o catalog.Observation) { s.Observations["USDT"] = o }
+	priced := s.Observations["USDT"]
+	before := orderQuote(t, d.database, s, req, nil)
+	d.exchange(t, "o1", "q1", time.Now().UTC().Truncate(time.Microsecond))
+	expect(t, d.b, "(SELECT net<-1900 AND wake_us>0 FROM positions WHERE instrument='USDT/USD')")
+
+	// Without the range neither a new quote nor the one from before the
+	// conversion can value the coin.
+	coin(catalog.Observation{})
+	orderQuote(t, d.database, s, req, orders.ErrUnavailable)
+	apply(t.Context(), d.a, executeOrder(s, orders.Intent{ClientOrderID: "unpriced", QuoteID: before.QuoteID, Quantity: "0.05", SeenPrice: before.Levels[0].Price}, new(orders.Receipt))).check(t, orders.ErrUnavailable, false)
+	priced.High = units(t, "1.0005")
+	coin(priced)
+	q := orderQuote(t, d.database, s, req, nil)
+	apply(t.Context(), d.a, executeOrder(s, orders.Intent{ClientOrderID: "beside", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}, new(orders.Receipt))).check(t, nil, false)
+	// A short coin counts at its ask, exactly, in the gross of the next trade.
+	expect(t, d.b, `(SELECT (a.detail->>'other_usd')::numeric=abs(p.net)*1.0005 AND a.detail #>> '{portfolio,USDT/USD,USDPerBase}'='1.0005'
+ FROM risk_actions a,positions p WHERE a.instrument='BTC/USDT' AND p.instrument='USDT/USD' ORDER BY a.id DESC LIMIT 1)`)
+	wakes, err := postgres.New(d.a).DueRisk(t.Context(), "issuer", orderClock(t, d.database).Add(time.Hour), postgres.RiskWake{}, 5)
+	if err != nil || len(wakes) != 1 || wakes[0].Key != btcRisk {
+		t.Fatal("only the desk's own position is for the hedger", wakes, err)
+	}
+	expect(t, d.b, "NOT EXISTS(SELECT FROM hedge_plans WHERE instrument='USDT/USD')")
+}
+
 // Conversions change neither what an institution owes nor what its desks hold.
 func TestWalletConvertRecon(t *testing.T) {
 	b := walletBoard(t, convertMigration)
@@ -374,7 +412,7 @@ func TestWalletConvertRecon(t *testing.T) {
 	b.stopAndAck(t)
 	before := b.institutional(t, "before")
 	// The limit of one instrument counts the others, so it needs their price.
-	evaluate := func(want error, marks map[string]amount.Decimal) {
+	evaluate := func(want error, marks map[string]risk.Mark) {
 		t.Helper()
 		var out risk.Decision
 		in := riskCase(t, btcRisk, 0)
@@ -419,8 +457,8 @@ func TestWalletConvertRecon(t *testing.T) {
 	if got := metric("RECON-05", "USDT/USD"); got != "none" {
 		t.Fatal("there is no institutional desk to compare", got)
 	}
-	evaluate(risk.ErrInvalid, nil)
-	evaluate(nil, map[string]amount.Decimal{usdtRisk.Instrument: units(t, "1")})
+	evaluate(risk.ErrUnpriced, nil)
+	evaluate(nil, map[string]risk.Mark{usdtRisk.Instrument: flat(t, "1")})
 	expect(t, d.b, "(SELECT detail->'portfolio'->'USDT/USD' IS NOT NULL FROM risk_actions WHERE instrument='BTC/USDT' ORDER BY id DESC LIMIT 1)")
 	d.run(t, "INSERT INTO execution_controls SELECT 'issuer',max(revision)+1,'pause','manager','DRILL','',true,0,ARRAY['spot-1'] FROM execution_controls;INSERT INTO execution_acks SELECT 'issuer',max(revision),'spot-1',(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM execution_controls")
 	after := b.institutional(t, "after")

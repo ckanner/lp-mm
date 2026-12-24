@@ -42,6 +42,7 @@ type persistentConfig struct {
 	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
+	Testnet                                          *testnetTerms
 	Pin                                              pinGeneration
 	ready                                            func() error
 	Action, Root, Merchant                           string

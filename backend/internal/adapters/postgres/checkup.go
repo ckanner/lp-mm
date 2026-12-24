@@ -39,7 +39,7 @@ func (f *Facts) ReadCheckup(ctx context.Context, s ops.Operator, q ops.Query) (c
 		return checkup.Report{}, ErrInvalid
 	}
 	cut.InvalidBooks = checkRouteBooks(cut.Profile.Routes, cut.RouteBooks, row.Captured)
-	report, e := checkup.Evaluate(checkup.Input{Snapshot: cut.Snapshot, AsOf: time.UnixMicro(row.Captured).UTC(), SimulatedCurrency: q.Currency})
+	report, e := checkup.Evaluate(checkup.Input{Snapshot: cut.Snapshot, Prices: quotePrices(cut.RouteBooks, row.Captured), AsOf: time.UnixMicro(row.Captured).UTC(), SimulatedCurrency: q.Currency})
 	if e == checkup.ErrNotCandidate {
 		if c.Last != "" {
 			return checkup.Report{}, opError("VERSION_CONFLICT")

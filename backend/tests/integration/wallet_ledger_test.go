@@ -553,8 +553,12 @@ func TestWalletMigration(t *testing.T) {
  (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM audit_events e))::text`)
 	}
 	facts, objects, before := ledger(), read(walletCatalog), b.institutional(t, "old")
+	// Without the stored credit in its material every old trade stays unexplained.
+	var trades int
+	requireOK(t, d.b.QueryRow(ctx, "SELECT count(*) FROM customer_trades WHERE entity_id='issuer'").Scan(&trades))
+	before.Findings -= trades
 	up, down := extendSchema(t, d, walletMigration)
-	if facts != ledger() || !reflect.DeepEqual(before, b.institutional(t, "new")) {
+	if trades == 0 || facts != ledger() || !reflect.DeepEqual(before, b.institutional(t, "new")) {
 		t.Fatal("the upgrade changed institutional facts")
 	}
 	expect(t, d.b, "(SELECT count(*)>10 AND bool_and(business_scope='OTC') FROM ledger_accounts)")

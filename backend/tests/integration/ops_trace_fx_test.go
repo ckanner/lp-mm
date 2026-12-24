@@ -20,7 +20,6 @@ import (
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -50,8 +49,8 @@ func traceBroker(t *testing.T, d *boardBench, provider string, p *orders.Policy)
 	b.observe("day-start", true)
 	key := risk.Key{Entity: a.Entity, Instrument: a.Pair}
 	in := riskCase(t, key, 0)
-	in.USDPerBase = units(t, "1.12")
-	b.r = broker.Request{Intent: hedge.Intent{Key: key, Trigger: "independent-" + provider}, Risk: in, Marks: map[string]amount.Decimal{btcRisk.Instrument: units(t, "55945")}, Revision: 1, Interval: time.Microsecond,
+	in.USDPerBase = flat(t, "1.12")
+	b.r = broker.Request{Intent: hedge.Intent{Key: key, Trigger: "independent-" + provider}, Risk: in, Marks: map[string]risk.Mark{btcRisk.Instrument: flat(t, "55945")}, Revision: 1, Interval: time.Microsecond,
 		MarginPerBase: units(t, "0.02"), FeePerBase: units(t, "0.0001"),
 		Rules: spot.Rules{Pair: a.Pair, Quantity: spot.Grid{Min: units(t, "1000"), Step: units(t, "1000"), Max: units(t, "50000")},
 			Price: spot.Grid{Min: units(t, "0.5"), Step: units(t, "0.0001"), Max: units(t, "2")}, MinNotional: units(t, "1000")}}
@@ -101,22 +100,21 @@ func prepareFXTrace(t *testing.T, providers ...string) (fxTraceCase, postgres.De
 	src := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	publishOrderBook(t, d.database, src, d.scope.Live[src], 2, "55940", [2]string{"55945", "1"})
 	c := d.scope.Controls[src.Pair]
-	c.USDPerBase = units(t, "1.12")
+	c.USDPerBase = flat(t, "1.12")
 	d.scope.Controls[product.FX] = c
 
 	d.scope.BrokerLimits = make(map[market.Source]orders.BrokerLimit)
 	p := d.storedTradingPolicy(t)
 	p.GlobalBPS = "0"
-	p.Valuation.From, p.Valuation.Rate = "EUR", "1.12"
 	var brokers []*brokerTrial
 	for _, provider := range providers {
 		brokers = append(brokers, traceBroker(t, d, provider, &p))
 	}
 	apply(ctx, d.a, tradingRule(d.scope, k.Pair, p, 0)).check(t, nil, false)
 	l := d.approval.Limits[0]
-	l.Instrument, l.USDPerBase, l.LongLimit, l.ShortLimit = product.FX, "1.12", "50000", "50000"
+	l.Instrument, l.LongLimit, l.ShortLimit = product.FX, "50000", "50000"
 	d.approval.Limits = append(d.approval.Limits, l)
-	d.approval.Marks = append(d.approval.Marks, board.Mark{Pair: k.Pair, Ceiling: "80000"})
+	d.approval.Marks = append(d.approval.Marks, board.Mark{Pair: k.Pair, BufferBPS: "500"})
 	requireOK(t, d.importPolicy(t, d.approval))
 	b := brokers[0]
 	s := d.scope

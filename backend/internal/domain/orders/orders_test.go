@@ -24,12 +24,15 @@ func n(s string) amount.Decimal {
 	return x
 }
 
+func flat(v string) risk.Mark {
+	return risk.Mark{Long: n(v), Short: n(v), Source: "kraken", Version: 1, At: now}
+}
+
 func example(t *testing.T) (Gate, pricing.Rules) {
 	t.Helper()
 	k := catalog.Key{Entity: "desk", Institution: "org", Pair: "BTC/USDT"}
 	p := Policy{ClientAccount: "client", TradingAccount: "trading", GlobalBPS: "10", ManualBPS: "30", TTL: 30 * time.Second, SettleWithin: time.Hour,
-		Tiers: []Tier{{"1", "0"}, {"2", "10"}}, Routes: []Route{{Venue: "A", Pair: k.Pair, Account: "wallet", Inventory: "stock"}}, CustomerBPS: map[string]string{"A": "10"},
-		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: now.Add(time.Hour).UnixMicro()}}
+		Tiers: []Tier{{"1", "0"}, {"2", "10"}}, Routes: []Route{{Venue: "A", Pair: k.Pair, Account: "wallet", Inventory: "stock"}}, CustomerBPS: map[string]string{"A": "10"}}
 	r, e := p.Rules(k, 1)
 	if e != nil {
 		t.Fatal(e)
@@ -40,11 +43,12 @@ func example(t *testing.T) (Gate, pricing.Rules) {
 	limit := risk.Limit{MaxQuantity: n("3"), MaxUSD: n("300")}
 	cfg := risk.Config{Revision: 1, Long: limit, Short: limit, BandsSet: true, Minimum: n("0.01"), MaxGrossUSD: n("400"), MaxLossUSD: n("10"),
 		NormalTolerance: n("0.01"), ForcedTolerance: n("0.03"), MaxExcess: time.Minute}
-	in := risk.Input{Config: cfg, Position: risk.Position{Key: risk.Key{Entity: k.Entity, Instrument: k.Pair}}, At: now, Bid: n("99"), Ask: n("100"), USDPerBase: n("100"), USDPerQuote: n("1"), VenueAvailable: true}
+	in := risk.Input{Config: cfg, Position: risk.Position{Key: risk.Key{Entity: k.Entity, Instrument: k.Pair}}, At: now, Bid: n("99"), Ask: n("100"), USDPerBase: flat("100"), USDPerQuote: n("1"), VenueAvailable: true}
 	b := market.Snapshot{Source: market.Source{Venue: "A", Pair: k.Pair}, Session: 2, Version: 3, PolicyRevision: 4, At: now.Add(-time.Second), ValidUntil: now.Add(time.Second),
 		Bids: []market.Level{{Price: n("99"), Quantity: n("3")}}, Asks: []market.Level{{Price: n("100"), Quantity: n("1")}, {Price: n("101"), Quantity: n("2")}}}
 	return Gate{Plan: catalog.Plan{Key: k, Revision: 1, Spot: k.Pair, QuantityScale: 2, PriceScale: 2, AmountScale: 2}, Policy: p, Limits: limits, Capacity: state, At: now,
-		Books: []market.Snapshot{b}, Controls: map[string]risk.Input{k.Pair: in}}, r
+		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Source: "kraken", Revision: 1, FromUS: 1, UntilUS: now.Add(time.Hour).UnixMicro()},
+		Books:     []market.Snapshot{b}, Controls: map[string]risk.Input{k.Pair: in}}, r
 }
 func TestInputsAndLimit(t *testing.T) {
 	g, r := example(t)
@@ -81,12 +85,12 @@ func TestInputsAndLimit(t *testing.T) {
 		t.Fatal(e)
 	}
 	g.Limits.Net = "-1.25"
-	rr, trim, e := Cap(r, g.Plan, q, g.Policy.Valuation, g.Limits, g.Capacity)
+	rr, trim, e := Cap(r, g.Plan, q, g.Valuation, g.Limits, g.Capacity)
 	if e != nil || *trim.Amount != n("300") || rr.Caps.Single != n("0.75") {
 		t.Fatal(e, rr.Caps, trim)
 	}
 	g.Limits.Daily = g.Limits.Day
-	if _, _, e = Cap(r, g.Plan, q, g.Policy.Valuation, g.Limits, g.Capacity); e != ErrLimit {
+	if _, _, e = Cap(r, g.Plan, q, g.Valuation, g.Limits, g.Capacity); e != ErrLimit {
 		t.Fatal(e)
 	}
 	g.Limits.Short = "0"
@@ -270,15 +274,11 @@ func TestTradingSpreadBound(t *testing.T) {
 func TestLadderConversion(t *testing.T) {
 	g, _ := example(t)
 	p := g.Policy
-	ok := func() bool { return p.WithinSingle("BTC/USDT", "100", "200", "USD", g.At) }
-	if !ok() || p.WithinSingle("BTC/USDT", "0", "200", "USD", g.At) || p.WithinSingle("BTC/USDT", "100", "199.99", "USD", g.At) {
-		t.Fatal("invalid conversion")
+	ok := func() bool { return p.WithinSingle(n("100"), "500", "210", "USD") }
+	if !ok() || p.WithinSingle(n("100"), "500", "210", "HKD") || p.WithinSingle(n("0"), "500", "210", "USD") || p.WithinSingle(n("100"), "500", "209.99", "USD") ||
+		p.WithinSingle(n("100"), "501", "210", "USD") || p.WithinSingle(n("100"), "", "210", "USD") || p.WithinSingle(n("100"), "500", "0", "USD") {
+		t.Fatal("invalid price, buffer or limit")
 	}
-	p.Valuation.UntilUS = g.At.UnixMicro()
-	if ok() {
-		t.Fatal("expired conversion")
-	}
-	p.Valuation.UntilUS = g.At.Add(time.Hour).UnixMicro()
 	for _, tiers := range [][]Tier{nil, {{"2", "0"}, {"2", "0"}}, {{"0.1", "0"}, {"0.2", "0"}, {"0.3", "0"}, {"0.4", "0"}, {"0.5", "0"}}} {
 		p.Tiers = tiers
 		if ok() {

@@ -3,8 +3,11 @@ import examples from "../../../../test/fixtures/operations.json";
 import * as wire from "../../src/operations";
 
 test("Go 与 TS 使用同一组运营 DTO 样例，逐个字段对照且拒绝额外或错误类型", () => {
-  const readers: Record<keyof typeof examples, wire.Decoder<unknown>> = wire;
-  expect(Object.keys(examples)).toHaveLength(25);
+  const readers: Record<keyof typeof examples, wire.Decoder<unknown>> = {
+    ...wire,
+    limitLowered: wire.ruleChanged,
+  };
+  expect(Object.keys(examples)).toHaveLength(26);
   for (const [name, example] of Object.entries(examples)) {
     const read = readers[name as keyof typeof examples];
     expect(wire.read(read, JSON.stringify(example))).toEqual(example);

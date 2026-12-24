@@ -1,11 +1,13 @@
 package postgres
 
 import (
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 )
 
 func TestRiskFramePolicy(t *testing.T) {
@@ -18,7 +20,7 @@ func TestRiskFramePolicy(t *testing.T) {
 	s.Grants = []string{"RISK_READ"}
 	runSQL(t, []sqlStep{sqlError("RiskFrame", io.EOF)}, read, io.EOF)
 	step := func(rows []byte) []sqlStep {
-		return []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(ops.Aggregate{Asset: "USD"}), rows, []byte("[]"))}
+		return []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(ops.Aggregate{Asset: "USD"}), rows, []byte("[]"), []byte("[]"))}
 	}
 	runSQL(t, step([]byte("null")), read, ErrInvalid)
 	qty := "1"
@@ -39,6 +41,66 @@ func TestRiskFramePolicy(t *testing.T) {
 	runSQL(t, step(asJSON([]framePosition{x})), read, nil)
 	if v.ExpiresAt != v.AsOf || v.Alerts != nil {
 		t.Fatal(v)
+	}
+}
+
+func TestFrameValuation(t *testing.T) {
+	policy, _ := frameFixture(t)
+	book := func(origin, bid, ask string, until int64) json.RawMessage {
+		c := pricedRouteBook(policy.Profile.Sources[0])
+		c.Levels = asJSON(storedLevels{Origin: origin, Peg: &storedPeg{Bid: "0.9", Ask: "1.1", Sources: "kraken", At: orderUS - 1, Until: until, Version: 1}, Bids: []priceLevel{{bid, "2"}}, Asks: []priceLevel{{ask, "1"}}})
+		return asJSON(c)
+	}
+	near, far := book("kraken", "100", "110", orderUS+1), book("kraken", "95", "120", orderUS+1)
+	late := book("kraken", "1", "900", orderUS) // The dollar range has just ended.
+	var ether routeBook
+	if json.Unmarshal(near, &ether) != nil {
+		t.Fatal("book")
+	}
+	ether.Route.Pair = "ETH/USDT"
+	for _, tc := range []struct {
+		name, net, cost   string
+		books             []json.RawMessage
+		profit, committed string
+	}{
+		{"long takes the lowest bid", "2", "150", []json.RawMessage{far, near}, "40", "180"},
+		{"short takes the highest ask", "-2", "150", []json.RawMessage{near, far}, "-90", "264"},
+		{"flat needs no price", "0", "0", nil, "0", "0"},
+		{"no book", "2", "150", []json.RawMessage{}, "", ""},
+		{"no readable book", "2", "150", []json.RawMessage{json.RawMessage("[]"), book("rumour", "100", "110", orderUS+1)}, "", ""},
+		{"no dollar range", "2", "150", []json.RawMessage{late}, "-148", ""},
+		{"a coin takes the dollar range", "-10", "8", []json.RawMessage{near}, "-3", "11"},
+		{"a coin outlives its range", "-10", "8", []json.RawMessage{late}, "", ""},
+		{"other pair", "2", "150", []json.RawMessage{asJSON(ether)}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := "777" // An evaluation from an earlier market never fills a gap.
+			pair := "BTC/USDT"
+			if strings.HasPrefix(tc.name, "a coin") {
+				pair = market.StableDollar
+			}
+			rows := []framePosition{{Position: ops.Position{Pair: pair, Net: tc.net, Unrealized: &old, Sendable: new("0")}, OpenCost: tc.cost, MarkUS: orderUS}}
+			var v ops.Risk
+			runSQL(t, []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(ops.Aggregate{Asset: "USD"}), asJSON(rows), []byte("[]"), asJSON(tc.books))},
+				func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk", true); return e }, nil)
+			for _, x := range []struct {
+				got  *string
+				want string
+			}{{v.Positions[0].Unrealized, tc.profit}, {v.Aggregate.Exposure, tc.committed}} {
+				if (x.got == nil) != (x.want == "") || x.got != nil && *x.got != x.want {
+					t.Fatalf("got %v, want %q", x.got, x.want)
+				}
+			}
+			if (v.ExpiresAt == v.AsOf) != (tc.profit == "") {
+				t.Fatal("an unpriced position left the view actionable", v.ExpiresAt)
+			}
+			if pair != market.StableDollar {
+				return
+			}
+			if len(v.Alerts) != 1 || v.Alerts[0].Text != "该币对不自动对冲，待兑换功能处理" || v.Alerts[0].Since != v.AsOf || *v.Positions[0].Sendable != "0" {
+				t.Fatal("a position nobody hedges looks handled", v.Alerts)
+			}
+		})
 	}
 }
 
@@ -73,7 +135,7 @@ func TestDollarWarnings(t *testing.T) {
 				balances = append(balances, ops.Balance{Asset: "USD", Net: tc.net, Bank: new("900"), Margin: new("91")})
 			}
 			step := func() []sqlStep {
-				return []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(summary), []byte("[]"), asJSON(balances))}
+				return []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(summary), []byte("[]"), asJSON(balances), []byte("[]"))}
 			}
 			var report ops.Risk
 			runSQL(t, step(), func(f *Facts) error {

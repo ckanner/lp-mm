@@ -19,12 +19,13 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
 func persistentExample(t *testing.T) persistentConfig {
 	t.Helper()
-	return persistentConfig{Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", WalletAddr: "127.0.0.1:5175", WalletOrigin: "https://wallet.localhost:5175", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
+	return persistentConfig{Testnet: new(testnetTerms), Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", WalletAddr: "127.0.0.1:5175", WalletOrigin: "https://wallet.localhost:5175", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
 }
 
 func (s *seedTrace) ClockUS(context.Context) (int64, error) {
@@ -65,14 +66,14 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 			}
 		}
 	}
-	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"), wallet())
+	x, err := persistentImport(cfg)
 	checkLocal(t, err)
 	s := &materialSeed{&seedTrace{t: t}}
 	checkLocal(t, x.seedPersistent(ctx, s))
 	if len(s.stocks) != 2 || s.stocks[0].Observed.UnixMicro() != s.authority.FromUS+70000123 || !slices.Equal(s.order[len(s.order)-5:], []string{"clock", "RECEIPT", "DELIVERY", "stock", "stock"}) || !slices.Contains(s.order, "wallet") {
 		t.Fatal("missing account, statements or inventory", s.order)
 	}
-	if x.writer != cfg.Writer || s.authority.UntilUS != cfg.SeedTime.AddDate(10, 0, 0).UnixMicro() || !slices.Equal(s.authority.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")], []string{"100000", "150000", "200000"}) {
+	if x.writer != cfg.Writer || s.authority.UntilUS != cfg.SeedTime.AddDate(1, 0, 0).UnixMicro() || !slices.Equal(s.authority.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")], []string{"100000", "150000", "200000"}) {
 		t.Fatal("incorrect persistent terms")
 	}
 	for _, at := range []int{1, len(s.order) - 4, len(s.order) - 2, len(s.order)} {
@@ -80,6 +81,66 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 		if !errors.Is(x.seedPersistent(ctx, failure), errStep) || len(failure.order) != at {
 			t.Fatal("continued after seed failure", at)
 		}
+	}
+}
+
+// Outside the harness no payment proof, recipient or balance is made up. Public
+// prices open empty books. The testnet opens with what its account reported.
+func TestPersistentSeedWithoutMaterials(t *testing.T) {
+	seed := func(cfg persistentConfig) *seedTrace {
+		t.Helper()
+		x, err := persistentImport(cfg)
+		checkLocal(t, err)
+		trace := &seedTrace{t: t, ttl: x.approval.Sources[0].Market().TTL}
+		// The base trace has no recipient and no proof importer. Either call fails.
+		checkLocal(t, x.seedPersistent(t.Context(), &materialSeed{trace}))
+		if slices.Contains(trace.order, "wallet") || slices.Contains(trace.order, "RECEIPT") || slices.Contains(trace.order, "DELIVERY") {
+			t.Fatal("imported a payment nobody made", trace.order)
+		}
+		if n := len(localDirectory("")) + 2; len(x.directory) != n {
+			t.Fatal("unexpected master data", len(x.directory), n)
+		}
+		return trace
+	}
+	venue := func(cfg persistentConfig) string {
+		t.Helper()
+		x, err := persistentImport(cfg)
+		checkLocal(t, err)
+		return x.directory[len(localDirectory(""))-1].Payload().(registry.ExternalChange).Name
+	}
+	cfg := persistentExample(t)
+	if venue(cfg) != materials().SyntheticVenue {
+		t.Fatal("harness venue")
+	}
+	testnet := cfg
+	v := newFixture()
+	v.wallets[0].Available, v.wallets[1].Available = fixed("1.234"), fixed("8123")
+	terms, err := readTestnet(t.Context(), v)
+	checkLocal(t, err)
+	testnet.Market, testnet.Testnet = "testnet", &terms
+	check := func() {
+		t.Helper()
+		s := seed(testnet)
+		if s.posted["BTC"] != "1.234" || s.posted["USDT"] != "8123" || len(s.stocks) != 2 || s.stocks[1].Available != fixed("8123") || venue(testnet) != "币安现货测试网" {
+			t.Fatal("the venue account's own balances", s.posted, s.stocks)
+		}
+	}
+	check()
+	t.Cleanup(func() { syntheticBook = testBook })
+	syntheticBook = ""
+	check()
+	s := seed(cfg)
+	accounts := 0
+	for _, name := range s.order {
+		if name == "account" {
+			accounts++
+		}
+	}
+	if len(s.posted) != 0 || len(s.stocks) != 0 || accounts != 8 || venue(cfg) != "公开盘口（无账户）" {
+		t.Fatal("public prices opened with a balance", s.posted, s.stocks, accounts)
+	}
+	if m := materials(); m.SyntheticWallet != "" || m.SyntheticDeal != (rehearsedDeal{}) || balances()[0].Available.Sign() != 0 || balances()[1].Available.Sign() != 0 {
+		t.Fatal("material compiled into the program", m)
 	}
 }
 
@@ -151,6 +212,7 @@ type persistentDB struct {
 	last           string
 	reads, signals int
 	closed, paused bool
+	unknown        bool // No current inventory row.
 	closedAt       time.Time
 	// The worker and the market watcher report signals at the same time.
 	signal sync.Mutex
@@ -180,12 +242,13 @@ func (d *persistentDB) Scan(dest ...any) error {
 		*dest[3].(*time.Time) = time.Unix(1000, 0).UTC()
 	case d.last == persistentMarket():
 		*dest[0].(*int64) = d.revision
-		*dest[1].(*string) = d.usdt
-		*dest[2].(*int64) = 1000
-		*dest[3].(*int64) = 2000
+		if !d.unknown {
+			*dest[1].(*string), *dest[2].(*int64), *dest[3].(*int64) = d.usdt, 1000, 2000
+		}
 		*dest[4].(*string), *dest[5].(*string) = d.peg[0], d.peg[1]
 		*dest[6].(*int64), *dest[7].(*int64), *dest[8].(*int64) = d.pegAt, d.pegUntil, 6
-		*dest[9].(*string) = "kraken"
+		*dest[9].(*string), *dest[10].(*string), *dest[11].(*int64), *dest[12].(*int64) = "kraken", "kraken", 4, 950
+		*dest[13].(*string), *dest[14].(*string) = "10", "20"
 	case strings.Contains(d.last, "FROM lpmm_runtime_signals"):
 		*dest[0].(*time.Time) = time.Now().UTC()
 		*dest[1].(*string) = "ONLINE"
@@ -220,6 +283,16 @@ func TestPersistentRefresh(t *testing.T) {
 	r.ops = postgres.New(db)
 	if v := r.marketInputs(ctx); v(issuer).Live[feed()] != db.revision || len(v("not-owner").Live) != 0 || v(issuer).Observations["USDT"].Inventory.String() != "100000" {
 		t.Fatal("incorrect feed generation")
+	}
+	// Depth and prices remain visible without a venue account. The balance is
+	// neither zero nor the last one seen.
+	db.unknown = true
+	if v := r.marketInputs(ctx)(issuer); !v.InventoryUnknown || v.Live[feed()] != db.revision || len(v.Observations) != 0 || len(v.Controls) != 1 {
+		t.Fatal("unknown inventory was filled in", v)
+	}
+	db.unknown = false
+	if r.marketInputs(ctx)(issuer).InventoryUnknown {
+		t.Fatal("known inventory was withheld")
 	}
 	db.usdt = "malformed"
 	if len(r.marketInputs(ctx)(issuer).Live) != 0 {

@@ -262,6 +262,39 @@ func TestRuntimeStagedSeed(t *testing.T) {
 	cfg.Root = filepath.Join(r.Root, "absent")
 	reject(r.prepareIdentity(ctx, d, &cfg, seed))
 }
+
+// Only the seed reads the venue account. Every later process gets the same rate
+// and end from the sealed file, and nobody stores the balances.
+func TestRuntimeTestnetTerms(t *testing.T) {
+	ctx := t.Context()
+	r := runtimeFixture(t)
+	r.Action = "seed"
+	d := &runtimeTrial{}
+	v := newFixture()
+	cfg := persistentConfig{Root: r.Root, Sandbox: v}
+	checkLocal(t, r.prepareIdentity(ctx, d, &cfg, func(_ context.Context, c persistentConfig, _ postgres.Beginner) error {
+		terms, err := readTestnet(ctx, c.Sandbox)
+		*c.Testnet = terms
+		return errors.Join(err, os.WriteFile(filepath.Join(c.Root, "users.json"), []byte("temporary"), 0600))
+	}))
+	sealed, err := os.ReadFile(filepath.Join(r.Root, "keys.json"))
+	checkLocal(t, err)
+	if strings.Contains(string(sealed), "200000") {
+		t.Fatal("stored a balance")
+	}
+	r.Action = "platform"
+	later := persistentConfig{Root: r.Root}
+	checkLocal(t, r.prepareIdentity(ctx, d, &later, nil))
+	if later.Market != "testnet" || later.Testnet == nil || later.Testnet.FeeRate != "0.0007" || later.Testnet.UntilUS != v.ExpiresUS() || later.Testnet.opening != nil {
+		t.Fatal("a site approves other terms than the seed", later.Testnet)
+	}
+	x, err := persistentScenario(later)
+	checkLocal(t, err)
+	if x.approval.UntilUS != v.ExpiresUS() {
+		t.Fatal("authority outlives the grant")
+	}
+}
+
 func TestRuntimeWorkerLease(t *testing.T) {
 	for _, d := range []*runtimeTrial{{busy: true}, {failBegin: true}} {
 		if !errors.Is(singleton(t.Context(), d, nil), errLeader) {

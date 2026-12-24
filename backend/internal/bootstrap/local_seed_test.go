@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base32"
 	"encoding/json"
@@ -40,6 +41,7 @@ type seedTrace struct {
 	expected  []int64
 	books     []market.Snapshot
 	due       bool
+	ttl       time.Duration // One minute unless a test says otherwise.
 	authority board.Approval
 }
 
@@ -107,7 +109,7 @@ func (s *seedTrace) PutBudget(_ context.Context, b postgres.BudgetEdit, rule any
 	return postgres.Result{}, s.step("budget")
 }
 func (s *seedTrace) PutSource(_ context.Context, k market.Source, p market.Policy, n int64, a string) (postgres.Result, error) {
-	if k != feed() || !p.Valid() || p.TTL != time.Minute || n != 0 || a != enrollment {
+	if k != feed() || !p.Valid() || p.TTL != cmp.Or(s.ttl, time.Minute) || n != 0 || a != enrollment {
 		s.t.Fatal("source")
 	}
 	return postgres.Result{}, s.step("source")
@@ -137,7 +139,7 @@ func (s *seedTrace) ApprovePolicyBoard(_ context.Context, b board.Approval) (pos
 func localExample(t *testing.T) *localScenario {
 	t.Helper()
 	a, b := secret(), secret()
-	x, e := newScenario(time.Now().UTC(), a, b)
+	x, e := newScenario(time.Now().UTC(), "fixture", a, b)
 	checkLocal(t, e)
 	if !bytes.Equal(a, make([]byte, 32)) || !bytes.Equal(b, make([]byte, 32)) {
 		t.Fatal("wrapping keys not cleared")
@@ -146,7 +148,7 @@ func localExample(t *testing.T) *localScenario {
 }
 
 func TestLocalEnrollment(t *testing.T) {
-	if _, e := newScenario(time.Now(), secret(), nil); e == nil {
+	if _, e := newScenario(time.Now(), "fixture", secret(), nil); e == nil {
 		t.Fatal("no bank key")
 	}
 	x, y := localExample(t), localExample(t)

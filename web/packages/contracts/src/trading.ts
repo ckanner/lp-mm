@@ -198,7 +198,7 @@ const statuses = new Map<number, readonly string[]>([
   [404, ["NOT_FOUND"]],
   [409, ["PRICE_CHANGED", "INSUFFICIENT_REMAINING"]],
   [410, ["QUOTE_EXPIRED"]],
-  [422, ["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE"]],
+  [422, ["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE", "INVENTORY_UNKNOWN"]],
   [429, ["RATE_LIMITED"]],
   [503, ["RESULT_UNKNOWN"]],
 ]);

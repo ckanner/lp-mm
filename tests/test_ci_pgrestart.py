@@ -160,9 +160,10 @@ class TestIsolatedPostgres(unittest.TestCase):
                  {"Action": "output", "Test": ci.TESTNET, "Output": "private"},
                  {"Action": "pass", "Test": ci.TESTNET}, {"Action": "pass"}]
         original = check.copy()
-        for name in ("upgrade_00036", "upgrade_00037", "upgrade_00041", "upgrade_00043", "buy", "sell", "partial_cancel", "reject"):
+        for name in ("upgrade_00036", "upgrade_00037", "upgrade_00041", "upgrade_00043",
+                     "unknown_inventory", "public_seed", "buy", "sell", "partial_cancel", "reject", "split", "split_sell"):
             check[-2:-2] = [{"Action": action, "Test": f"{ci.TESTNET}/{name}"} for action in ("run", "pass")]
-        for start in range(3, 19, 2):
+        for start in range(3, 3 + 2 * len(ci.TRIALS), 2):
             with self.subTest(omitted=check[start]["Test"]), self.assertRaises(ValueError):
                 ci.require_testnet(map(json.dumps, check[:start] + check[start+2:]))
         for bad in ([], original, check[:1] + check[-1:], check + check, check[1:], check[:-1],

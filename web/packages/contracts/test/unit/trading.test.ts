@@ -254,6 +254,8 @@ test("失败只按明确的状态和错误组合处理，断线、查空或限�
     [409, "PRICE_CHANGED", "rejected", "refresh"],
     [410, "QUOTE_EXPIRED", "rejected", "requote"],
     [422, "NO_QUOTE", "rejected", "requote"],
+    [422, "INVENTORY_UNKNOWN", "rejected", "requote"],
+    [503, "INVENTORY_UNKNOWN", "unresolved", "lookup"],
     [401, "UNAUTHENTICATED", "unresolved", "revalidate"],
     [403, "FORBIDDEN", "unresolved", "revalidate"],
     [404, "NOT_FOUND", "unresolved", "lookup"],

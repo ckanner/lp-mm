@@ -26,6 +26,7 @@ const leasedHeads = `WITH pins AS MATERIALIZED (
  AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
 )
  SELECT h.venue, h.pair, h.generation, b.levels->>'Origin' AS origin,
+ h.sequence_no AS version, h.captured_us, b.levels #>> '{Bids,0,Price}' AS bid, b.levels #>> '{Asks,0,Price}' AS ask,
  coalesce((b.levels->>'SandboxUntil')::bigint,0) AS sandbox_until,
  (b.levels->'Peg'->>'Bid')::numeric AS peg_bid, (b.levels->'Peg'->>'Ask')::numeric AS peg_ask,
  (b.levels->'Peg'->>'At')::bigint AS peg_at, (b.levels->'Peg'->>'Until')::bigint AS peg_until,

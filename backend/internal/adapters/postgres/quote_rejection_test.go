@@ -2,10 +2,13 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
@@ -64,16 +67,37 @@ func TestQuoteRejectionFacts(t *testing.T) {
 	ctrl.Until = sampleTime
 	m.scope.Controls[m.source.Pair] = ctrl
 	check(untilStep(m.gates(), "OtherRiskPositions"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
+	// A stable coin position takes its price from the settlement observation.
+	m = orderFixture(t)
+	holding := func(pair string) []sqlStep {
+		steps := m.gates()
+		return append(steps[:len(steps)-1], rowOf("OtherRiskPositions", [][]any{{pair, "-0.01"}}))
+	}
+	orderRun(t, append(holding(market.StableDollar), rowOf("CreateQuote", "Q1"), countOf("OrderAudit", 1)), func(f *Facts) error {
+		_, err := f.RequestQuote(t.Context(), m.scope, m.req)
+		return err
+	}, nil)
+	// Its price ends with the observation. So does that of any other position
+	// without a market. Only the quote stops, with the reason in the audit.
+	check(holding("ETH/USDT"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
 	m = orderFixture(t)
 	m.req.Quantity = "4"
 	check(m.gates(), orders.ErrUnavailable, "QUOTE_DIRECTION_LIMIT")
 	m.req.Quantity = "2" // Ladder ends at 1, direction grant ends at 3.
 	check(m.gates(), orders.ErrUnavailable, "NO_QUOTE")
+	// Nothing values a euro without its own live rate. A number in a signed
+	// file is no substitute, so no book is read and no credit is taken.
 	m = orderFixture(t)
-	m.policy.Valuation.FromUS = orderUS + 1
-	check(m.gates(), orders.ErrLimit, "QUOTE_RISK_VALUATION")
-	m = orderFixture(t)
-	m.policy.Valuation.UntilUS = orderUS
+	m.req.Pair = "BTC/EUR"
+	m.product.FX, m.product.Settlement.PermitAnchor = "EUR/USD", true
+	m.product.Settlement.Rate, m.product.Settlement.Lower, m.product.Settlement.Upper = "1", "0.99", "1.01"
+	m.product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: orderUS - 1, End: orderUS + 1000000}}}
+	steps := m.gates()
+	steps[2].values[2], steps[2].values[3] = int64(1), true
+	leg := slices.Concat(orderPosition(), []sqlStep{rowOf("PendingHedges", "0", "0")})
+	at := slices.IndexFunc(steps, func(x sqlStep) bool { return x.name == "LockHedgeSource" })
+	steps = slices.Concat(steps[:at], leg, untilStep(steps[at:], "SettlementHeld"))
+	check(steps, orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
 	frame, _ := frameFixture(t)
 	withPolicy := func() []sqlStep {
 		steps := m.gates()
@@ -84,13 +108,11 @@ func TestQuoteRejectionFacts(t *testing.T) {
 		}
 		return steps
 	}
-	check(untilStep(withPolicy(), "ReadMarketBook"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
-
 	// The generation is fresh under the feed TTL, but the independently
 	// approved trading TTL ends exactly at the database decision time.
 	m = orderFixture(t)
 	frame.Profile.Sources[0].TTLMS = "500"
-	steps := untilStep(withPolicy(), "HedgeFreeStock")
+	steps = untilStep(withPolicy(), "HedgeFreeStock")
 	row := steps[len(steps)-1]
 	if row.name != "ReadMarketBook" {
 		t.Fatal(row.name)
@@ -122,6 +144,22 @@ func TestQuoteRejectionFallback(t *testing.T) {
 	}, nil)
 }
 
+// A stable product has no spot book. Its own upper price bounds the ladder.
+func TestAnchorLadderPrice(t *testing.T) {
+	m := orderFixture(t)
+	g := orderGate{authority: &board.Runtime{Approval: board.Approval{Marks: []board.Mark{{Pair: m.source.Pair, BufferBPS: "0"}}}},
+		stable: catalog.Observation{Price: decimalValue(t, "0.9"), High: decimalValue(t, "1.1")}}
+	g.At, g.Policy, g.Plan.Pair = sampleTime, m.policy, m.source.Pair
+	g.Limits.Currency, g.Limits.Single = "USD", "1.1"
+	if !g.withinSingle() {
+		t.Fatal("ladder at the limit refused")
+	}
+	g.Limits.Single = "1"
+	if g.withinSingle() {
+		t.Fatal("ladder valued at the lower price")
+	}
+}
+
 func TestAllLegControlsBeforePortfolio(t *testing.T) {
 	m := orderFixture(t)
 	first := riskInput(t)
@@ -145,6 +183,21 @@ func TestAllLegControlsBeforePortfolio(t *testing.T) {
 		}, orders.ErrUnavailable)
 	}
 	check("QUOTE_RISK_VALUATION")
+	// The coin's own observation has a clock too. At its end the position is
+	// unpriced, whatever the product itself settles in.
+	coin := orderGate{controls: m.scope.Controls, observations: m.scope.Observations, Gate: orders.Gate{At: sampleTime, Controls: map[string]risk.Input{m.source.Pair: first}}}
+	o := coin.observations["USDT"]
+	for _, x := range [][2]time.Time{{sampleTime.Add(-time.Second), sampleTime}, {sampleTime.Add(time.Microsecond), sampleTime.Add(time.Second)}} {
+		o.At, o.Until = x[0], x[1]
+		coin.observations["USDT"] = o
+		orderRun(t, []sqlStep{rowOf("OtherRiskPositions", [][]any{{market.StableDollar, "1"}})}, func(f *Facts) error {
+			err := f.prepareControls(t.Context(), &coin, nil)
+			if got := rejectionCode(desk.Quote, err); got != "QUOTE_RISK_VALUATION" {
+				t.Fatal(got)
+			}
+			return err
+		}, orders.ErrUnavailable)
+	}
 	halted := controls[m.source.Pair]
 	halted.Halted = true
 	controls[m.source.Pair] = halted

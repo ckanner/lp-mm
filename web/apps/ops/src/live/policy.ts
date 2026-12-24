@@ -1,4 +1,4 @@
-import { changed, read, requireShape } from "@lpmm/contracts/operations";
+import { read, requireShape, ruleChanged } from "@lpmm/contracts/operations";
 import * as w from "@lpmm/contracts/policyboard";
 import { validID } from "@lpmm/contracts/session";
 import type { Access } from "@lpmm/session/identity";
@@ -250,9 +250,12 @@ export function preparePolicy(access: Access, operationId: string, command: Poli
   } as const;
 }
 export function verifyPolicy(body: string, page: "halt" | "rules", command?: PolicyCommand) {
-  const receipt = read(changed, body),
+  const receipt = read(ruleChanged, body),
     row = receipt.audit;
   requireShape((page === "halt") === (row.kind === "HALT"));
+  // Only a dollar limit just lowered can leave its band to be tightened.
+  if (receipt.notice)
+    requireShape(row.kind === "RULE_MANAGE" && /^(LONG|SHORT)_USD-/.test(row.resourceId));
   if (command)
     requireShape(row.kind === actions[command.kind] && row.reason === command.input.reason);
   if (row.kind === "HALT" || row.kind === "RESUME_SENDING") {

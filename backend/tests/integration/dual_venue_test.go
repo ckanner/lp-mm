@@ -57,8 +57,8 @@ func startDualVenue(t *testing.T, lostSpot bool) dualVenue {
 	req.Routes[0].FeeRate = riskUnits(t, "0")
 	req.Routes[0].Rules.Price.Max = units(t, "100000")
 	req.Risk.Bid, req.Risk.Ask = units(t, "55940"), units(t, "55945")
-	req.Risk.USDPerBase = units(t, "70000")
-	req.Marks[b.a.Pair] = units(t, "1.12")
+	req.Risk.USDPerBase = flat(t, "70000")
+	req.Marks[b.a.Pair] = flat(t, "1.12")
 	var plan postgres.HedgeResult
 	apply(ctx, d.a, reserveHedge(req, &plan)).check(t, nil, false)
 	if plan.Decision.Sendable.String() != "0.02" {

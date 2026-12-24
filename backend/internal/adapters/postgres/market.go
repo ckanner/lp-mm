@@ -220,7 +220,7 @@ func decodeMarketBook(k market.Source, r db.ReadMarketBookRow) (market.Snapshot,
 		return market.Snapshot{}, market.ErrInvalid
 	}
 	if public {
-		p.TTL = min(p.TTL, 5*time.Second)
+		p.TTL = min(p.TTL, market.BookTTL)
 	}
 	book := market.Snapshot{OriginSince: levels.OriginSince, Origin: levels.Origin, SandboxUntil: levels.SandboxUntil, Peg: peg, Source: k, PolicyRevision: r.Revision, Session: r.Generation, Version: r.SequenceNo, At: time.UnixMicro(r.CapturedUs).UTC(), Bids: bids, Asks: asks}
 	book.ValidUntil = p.Deadline(book.At)

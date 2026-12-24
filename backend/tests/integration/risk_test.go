@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
@@ -50,9 +51,15 @@ func riskCase(t *testing.T, k risk.Key, sec int) risk.Input {
 		Minimum: units(t, "0.01"), MaxGrossUSD: units(t, "150"), MaxLossUSD: units(t, "1"),
 		NormalTolerance: units(t, "0.01"), ForcedTolerance: units(t, "0.04"), MaxExcess: 10 * time.Second},
 		At: riskAt.Add(time.Duration(sec) * time.Second), Bid: units(t, "99"), Ask: units(t, "101"), VenueAvailable: true,
-		USDPerBase: units(t, "100"), USDPerQuote: units(t, "1")}
+		USDPerBase: flat(t, "100"), USDPerQuote: units(t, "1")}
 }
-func riskRun(in risk.Input, marks map[string]amount.Decimal, out *risk.Decision) operation {
+
+// flat is a market without a spread.
+func flat(t *testing.T, v string) risk.Mark {
+	t.Helper()
+	return risk.Mark{Long: units(t, v), Short: units(t, v), Source: "fixture", Version: 1, At: time.Unix(1, 0)}
+}
+func riskRun(in risk.Input, marks map[string]risk.Mark, out *risk.Decision) operation {
 	return func(ctx context.Context, f *postgres.Facts) (postgres.Result, error) {
 		p, err := f.LockPosition(ctx, in.Position.Key)
 		if err != nil {
@@ -109,6 +116,27 @@ func TestRiskCrossReplayAndRebuild(t *testing.T) {
 	bad, err := postgres.New(d.b).RebuildRisk(ctx, btcRisk)
 	if err != nil || bad.Matches || bad.Rebuilt.Realized != units(t, "3") || bad.Stored.Realized != units(t, "4") {
 		t.Fatal(bad, err)
+	}
+}
+
+// The band was approved at an older price. Now it is worth more than its dollar
+// limit: the desk hears about it and keeps the hedge that reduces the position.
+func TestRiskBandAboveDollarLimit(t *testing.T) {
+	d, _ := opsSchema(t)
+	in, fill := riskCase(t, btcRisk, 1), riskFill(t, btcRisk, 1, "0.35", "100", 0)
+	in.At = orderClock(t, d)
+	fill.At = in.At
+	apply(t.Context(), d.a, riskPost(fill)).check(t, nil, false)
+	in.Config.Long.MaxUSD = units(t, "7")
+	var got risk.Decision
+	apply(t.Context(), d.a, riskRun(in, nil, &got)).check(t, nil, false)
+	if !got.BandTightened || !got.Alarm || !got.BlockBuy || got.BlockSell || got.Target != riskUnits(t, "-0.28") || got.Sendable != riskUnits(t, "-0.28") {
+		t.Fatal(got)
+	}
+	expect(t, d.b, `(SELECT detail @> '{"band_tightened":true,"alarm":true,"long_band":"0.07","short_band":"0.1","long_usd":"7"}' FROM risk_actions ORDER BY id DESC LIMIT 1)`)
+	view := opsGet(t, d, netReader(btcRisk.Entity), ops.Query{Resource: "risk"}, "").(ops.Risk)
+	if len(view.Positions) != 1 || view.Positions[0].Band == nil || *view.Positions[0].Band != "0.07" || len(view.Alerts) != 1 || view.Alerts[0].Text != "ELIGIBLE，持仓带已按美元上限收紧" {
+		t.Fatal("operations do not see the tightened band", view.Positions, view.Alerts)
 	}
 }
 
@@ -176,7 +204,7 @@ func TestRiskPortfolioSerialization(t *testing.T) {
 		x := riskFill(t, btcRisk, 1, "0.8", "100", 0)
 		y := riskFill(t, eth, 2, "-0.7", "100", 0)
 		var decision risk.Decision
-		marks := map[string]amount.Decimal{btcRisk.Instrument: units(t, "100")}
+		marks := map[string]risk.Mark{btcRisk.Instrument: flat(t, "100")}
 		second := func(ctx context.Context, f *postgres.Facts) (postgres.Result, error) {
 			if _, err := f.ApplyExecution(ctx, y); err != nil {
 				return postgres.Result{}, err
@@ -191,8 +219,8 @@ func TestRiskPortfolioSerialization(t *testing.T) {
 		riskCheck(t, d.a, eth, "-0.7", "100", "0")
 		if !rollback {
 			in := riskCase(t, btcRisk, 2)
-			apply(t.Context(), d.a, riskRun(in, nil, &decision)).check(t, risk.ErrInvalid, false)
-			apply(t.Context(), d.a, riskRun(in, map[string]amount.Decimal{eth.Instrument: units(t, "100")}, &decision)).check(t, nil, false)
+			apply(t.Context(), d.a, riskRun(in, nil, &decision)).check(t, risk.ErrUnpriced, false)
+			apply(t.Context(), d.a, riskRun(in, map[string]risk.Mark{eth.Instrument: flat(t, "100")}, &decision)).check(t, nil, false)
 			if !decision.BlockBuy || decision.BlockSell || !decision.Alarm {
 				t.Fatal(decision)
 			}

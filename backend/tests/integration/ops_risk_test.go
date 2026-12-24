@@ -37,6 +37,14 @@ func TestTraderRiskFrame(t *testing.T) {
 	if frame.ExpiresAt != frame.AsOf {
 		t.Fatal("stale action reauthorized", frame)
 	}
+	if p.Unrealized == nil {
+		t.Fatal("a live book gave no mark", p)
+	}
+	// The last evaluation still holds a price. A closed feed must not show it.
+	execute(t, d.a, "UPDATE market_heads SET active=false WHERE pair='"+p.Pair+"'")
+	if f := read(); f.Positions[0].Unrealized != nil || f.Aggregate.Exposure != nil || f.Positions[0].Net != p.Net {
+		t.Fatal("old price shown after the feed closed", f)
+	}
 	trader.Entity = "other"
 	if f := read(); len(f.Positions) != 0 || len(f.Balances) != 0 {
 		t.Fatal("scope", f)

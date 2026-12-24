@@ -55,6 +55,7 @@ func statementCompare(t *testing.T, d *database, b recon.Batch, want error) reco
 }
 func TestStatementPagesAndAmendments(t *testing.T) {
 	d, down := statementSchema(t)
+	explainTrades(t, d)
 	ctx := t.Context()
 	x := reconcileFixture(t, d)
 	c := capture(t, d, reconCapture("hour-1"))

@@ -5074,6 +5074,12 @@
           "journal": {
             "$ref": "#/components/schemas/Journal"
           },
+          "notice": {
+            "enum": [
+              "BAND_TIGHTENED"
+            ],
+            "type": "string"
+          },
           "operationId": {
             "type": "string"
           },

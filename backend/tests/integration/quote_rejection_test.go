@@ -38,7 +38,7 @@ func TestQuoteRejection(t *testing.T) {
 	ctx := t.Context()
 	d, _ := orderSchema(t)
 	extendSchema(t, d, "00011_identity")
-	s, policy := configureOrders(t, d)
+	s, _ := configureOrders(t, d)
 	buyer := consoleClient()
 	buyer.Role = id.Customer
 	user := consoleSubject(t, d, buyer, true)
@@ -85,13 +85,6 @@ func TestQuoteRejection(t *testing.T) {
 	s.Controls[src.Pair] = expired
 	check(orders.ErrUnavailable, "NO_QUOTE", "REJECT_QUOTE_RISK_VALUATION")
 	s.Controls[src.Pair] = ctrl
-	check(nil, "", "")
-
-	old := policy
-	old.Valuation.UntilUS = orderClock(t, d).UnixMicro()
-	apply(ctx, d.a, tradingRule(s, src.Pair, old, 1)).check(t, nil, false)
-	check(orders.ErrLimit, "LIMIT_EXCEEDED", "REJECT_QUOTE_RISK_VALUATION")
-	apply(ctx, d.a, tradingRule(s, src.Pair, policy, 2)).check(t, nil, false)
 	check(nil, "", "")
 
 	// A valid open product outside its approved calendar is a closure.

@@ -180,10 +180,10 @@ func (p *materialPeer) serve(ctx context.Context, accept acceptMaterial, now fun
 func wallet() registry.RecipientChange {
 	return registry.RecipientChange{Edit: registry.Edit{OperationID: "local-recipient", Action: "CREATE", ExpectedVersion: "0", Reason: "合成已核收款方", Proof: "local-wallet"},
 		ID: "wallet", OwnerKind: "CUSTOMER", Party: "client", Currency: "BTC", Channel: "BITCOIN", Network: "BITCOIN",
-		Address: "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"}
+		Address: materials().SyntheticWallet}
 }
 func localChannel(code string) registry.DictionaryChange {
-	return registry.DictionaryChange{Edit: registry.Edit{OperationID: "local-" + code, Action: "CREATE", ExpectedVersion: "0", Reason: "本机合成渠道", Proof: "local-" + code},
+	return registry.DictionaryChange{Edit: registry.Edit{OperationID: "local-" + code, Action: "CREATE", ExpectedVersion: "0", Reason: "初始化渠道", Proof: "local-" + code},
 		Kind: "CHANNEL", Code: code, Name: code, ChannelType: "CHAIN"}
 }
 func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) error {
@@ -218,7 +218,8 @@ type movementPair struct {
 }
 
 func trainingPair(ms int64) movementPair {
-	return movementPair{"client", "alpha-demo", "1", "user-credit", "wallet", "1", "3503.5", "-0.05", strings.Repeat("a", 64), strings.Repeat("b", 64), ms}
+	d := materials().SyntheticDeal
+	return movementPair{"client", "alpha-demo", "1", "user-credit", "wallet", "1", d.Amount, d.Delivered, strings.Repeat("a", 64), strings.Repeat("b", 64), ms}
 }
 
 // Seed two fixed external observations before any user can sign in. These

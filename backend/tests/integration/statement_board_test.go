@@ -21,6 +21,7 @@ import (
 // the immutable statement chain and the authenticated operations read side.
 func TestStatementJointBoard(t *testing.T) {
 	d, _ := boardSchema(t)
+	explainTrades(t, d)
 	extendSchema(t, d, "00011_identity")
 	ctx := t.Context()
 	fixture := reconcileFixture(t, d)

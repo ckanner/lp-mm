@@ -4,6 +4,7 @@ import base64
 from collections import Counter
 import contextlib
 from datetime import datetime
+from decimal import Decimal, ROUND_CEILING
 import hashlib
 import hmac
 import http.client
@@ -32,10 +33,22 @@ MARKET = "github.com/ckanner/lp-mm/backend/internal/domain/market"
 # a release that contains the quoted key or the origin.
 FIXTURE_ORIGIN = "lpmm-fixture"
 FIXTURE_KEY = b'"SyntheticBids"'
+FIXTURE_VENUE = "合成盘口"
+FIXTURE_WALLET = "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
 FIXTURE_BOOK = ('{"SyntheticBids":["69990:1"],"SyntheticAsks":["70000:0.05","70039.96:0.05","70079.96:1"],'
-                '"SyntheticPeg":"0.9999:1.0001"}')
+                '"SyntheticPeg":"0.9999:1.0001","SyntheticStock":["2","200000"],'
+                f'"SyntheticVenue":"{FIXTURE_VENUE}","SyntheticWallet":"{FIXTURE_WALLET}",'
+                '"SyntheticDeal":{"Lot":"0.05","Spot":"70000","Price":"70070","Cost":"3500","Amount":"3503.5",'
+                '"Delivered":"-0.05","Filled":"0.02","Open":"0.03","Spent":"1400","Held":"2100",'
+                '"Free":["2.02","196500"],"Stated":"2.03"}}')
 FIXTURE_FLAGS = f"-X {MODULE}.syntheticBook={FIXTURE_BOOK} -X {MARKET}.SyntheticOrigin={FIXTURE_ORIGIN}"
 STOP = False
+
+
+def held(amount):
+    """The dollars that an order in USDT holds: its amount at the observed ask, rounded up to the cent."""
+    ask = json.loads(FIXTURE_BOOK)["SyntheticPeg"].split(":")[1]
+    return f"{(Decimal(amount) * Decimal(ask)).quantize(Decimal('0.01'), ROUND_CEILING).normalize():f}"
 
 
 class LocalError(Exception):
@@ -413,9 +426,9 @@ def check_post_trade(lines, receipt, cutoff):
         ("RECON-07", pair, "LEG", order, "EXACT"),
         ("SETTLE-01", "USDT", "UNPAID", settle, amount),
         ("SETTLE-02", "BTC", "UNDELIVERED", settle, qty),
-        ("SETTLE-04", "USD", "DAILY", day, amount),
-        ("SETTLE-04", "USD", "HOLD", hold[0], amount),
-        ("SETTLE-04", "USD", "USED", "client", amount),
+        ("SETTLE-04", "USD", "DAILY", day, held(amount)),
+        ("SETTLE-04", "USD", "HOLD", hold[0], held(amount)),
+        ("SETTLE-04", "USD", "USED", "client", held(amount)),
         ("SETTLE-04", "USD", "USED", "internal", "0"),
     ]
     observed = [(x["code"], x["asset"], x["field"], x["reference"], x["observed"])

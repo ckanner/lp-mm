@@ -117,14 +117,14 @@ local_fields(code,trace,asset,field,expected) AS (
         ('RECON-06','BTC/USDT','BTC/USDT','POSITION','-0.03'),
         ('RECON-06','BTC/USDT','BTC/USDT','REVISION','2'),
         ('RECON-07','O'||:'trade','BTC/USDT','LEG','EXACT'),
-        ('SETTLE-04','client','USD','USED','3503.5'),('SETTLE-04','internal','USD','USED','0')
+        ('SETTLE-04','client','USD','USED','3503.86'),('SETTLE-04','internal','USD','USED','0')
  UNION ALL SELECT 'RECON-02','H'||order_id,'BTC/USDT','SUM','0.02' FROM venue_trade
  UNION ALL SELECT 'RECON-04',account_key,currency,'ENTRIES',trim_scale(balance)::text FROM ledger_accounts
  UNION ALL SELECT 'RECON-06','E'||event_id,'BTC/USDT','ROLLING',trim_scale(net)::text FROM risk_legs
  UNION ALL SELECT 'SETTLE-01','S'||id,'USDT','UNPAID','3503.5' FROM obligations
  UNION ALL SELECT 'SETTLE-02','S'||id,'BTC','UNDELIVERED','0.05' FROM obligations
- UNION ALL SELECT 'SETTLE-04','B'||decision_id||'/H'||hold_id||'/S'||id,'USD','HOLD','3503.5' FROM obligations
- UNION ALL SELECT 'SETTLE-04',business_day::text,'USD','DAILY','3503.5' FROM daily_limits
+ UNION ALL SELECT 'SETTLE-04','B'||decision_id||'/H'||hold_id||'/S'||id,'USD','HOLD','3503.86' FROM obligations
+ UNION ALL SELECT 'SETTLE-04',business_day::text,'USD','DAILY','3503.86' FROM daily_limits
 ),
 metrics AS (
  SELECT code AS "Check",trace,asset,field,expected AS value,expected AS compare,
@@ -137,13 +137,19 @@ metrics AS (
 price_source AS (
  SELECT t.id,t.entity_id AS entity,t.institution_id AS institution,t.pair,t.side,'0.05'::text AS quantity,
     '70070'::text AS price,t.quote_id AS quote,r.receipt,q.snapshot,q.product_revision AS productrev,
-    q.fiat_revision AS fiatrev,q.created_us AS created,false AS manual,i.definition AS product,e.payload AS booking
+    q.fiat_revision AS fiatrev,q.created_us AS created,false AS manual,i.definition AS product,e.payload AS booking,
+    -- 3503.5 USDT at the ask that this order stored, rounded up to the cent.
+    jsonb_build_object('Notional','3503.86','Held','3503.86','Currency','USD','AtUS',r.filled_us,'FX',b.evidence->'FX') AS charge
  FROM customer_trades t JOIN order_receipts r ON (r.entity_id,r.trade_id)=(t.entity_id,t.id)
  JOIN order_quotes q ON (q.entity_id,q.quote_id)=(t.entity_id,t.quote_id)
  JOIN instrument_versions i ON (i.entity_id,i.institution_id,i.pair,i.revision)=
     (q.entity_id,q.institution_id,q.pair,q.product_revision)
+ JOIN obligations o ON (o.entity_id,o.trade_id)=(t.entity_id,t.id)
+ JOIN budget_decisions b ON (b.entity_id,b.id)=(o.entity_id,o.decision_id)
  JOIN risk_events e ON e.entity_id=t.entity_id AND e.id=r.fill_id AND e.kind='CLIENT'
  WHERE t.id=:'trade'::bigint AND r.fill_id=:'fill'::bigint AND q.quote_id=:'quote' AND q.parent_id IS NULL
+   AND b.evidence->'FX' @> '{"From":"USDT","Into":"USD","Rate":"1.0001"}'::jsonb AND b.evidence#>>'{FX,Source}'<>''
+   AND r.filled_us>=(b.evidence#>>'{FX,FromUS}')::bigint AND r.filled_us<(b.evidence#>>'{FX,UntilUS}')::bigint
 ),
 material_ok AS (
  SELECT c.id FROM cut c CROSS JOIN venue_trade f CROSS JOIN price_source t

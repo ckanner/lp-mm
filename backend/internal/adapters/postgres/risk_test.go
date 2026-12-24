@@ -220,18 +220,23 @@ func TestClientRiskWrites(t *testing.T) {
 	a.Legs[0].Value = decimalValue(t, "123")
 	mockRisk(t).check(t, ErrInvalid, write)
 }
+
+// flat is a market without a spread.
+func flat(t *testing.T, v string) risk.Mark {
+	return risk.Mark{Long: decimalValue(t, v), Short: decimalValue(t, v), Source: "kraken", Version: 1, At: sampleTime}
+}
 func riskInput(t *testing.T) risk.Input {
 	x := func(s string) amount.Decimal { return decimalValue(t, s) }
 	l := risk.Limit{Band: x("0.1"), MaxQuantity: x("3"), MaxUSD: x("500")}
 	return risk.Input{Position: risk.Position{Key: riskKey, Revision: 1, ControlID: 4}, At: sampleTime, Bid: x("99"), Ask: x("101"),
-		USDPerBase: x("100"), USDPerQuote: x("1"), VenueAvailable: true,
+		USDPerBase: flat(t, "100"), USDPerQuote: x("1"), VenueAvailable: true,
 		Config: risk.Config{Revision: 3, BandsSet: true, Long: l, Short: l, Minimum: x("0.01"), MaxGrossUSD: x("120"), MaxLossUSD: x("10"),
 			NormalTolerance: x("0.01"), ForcedTolerance: x("0.03"), MaxExcess: 10 * time.Second}}
 }
 func TestEvaluateTransaction(t *testing.T) {
 	in := riskInput(t)
 	ctx := t.Context()
-	marks := map[string]amount.Decimal{"ETH/USDT": decimalValue(t, "20")}
+	marks := map[string]risk.Mark{"ETH/USDT": flat(t, "20")}
 	var d risk.Decision
 	eval := func(f *Facts) error { var e error; d, e = f.EvaluateRisk(ctx, in, marks); return e }
 	preview := slices.Concat(positionRead, []string{"OtherRiskPositions", "RecordRiskAction"})
@@ -254,8 +259,24 @@ func TestEvaluateTransaction(t *testing.T) {
 		}
 	}
 	mockRisk(t, positionRead...).check(t, ErrConflict, eval)
+	wide := map[string]risk.Mark{"ETH/USDT": {Long: decimalValue(t, "10"), Short: decimalValue(t, "20"), Source: "kraken", Version: 1, At: sampleTime}}
+	for quantity, want := range map[string]string{"-2": "40", "2": "20"} {
+		tx := mockRisk(t, "OtherRiskPositions")
+		tx.rows = [][]any{{"ETH/USDT", quantity}}
+		tx.check(t, nil, func(f *Facts) error {
+			gross, _, err := f.portfolio(ctx, in.Position.Key, wide)
+			if gross.String() != want {
+				t.Fatal("wrong side of the market", quantity, gross)
+			}
+			return err
+		})
+	}
 	tx := runner()
 	tx.rows = [][]any{{"DOGE/USDT", "0.1"}}
+	tx.steps = tx.steps[:len(positionRead)+1]
+	tx.check(t, risk.ErrUnpriced, eval)
+	tx = runner()
+	tx.rows = [][]any{{"ETH/USDT", "one"}}
 	tx.steps = tx.steps[:len(positionRead)+1]
 	tx.check(t, risk.ErrInvalid, eval)
 	in.Config.Revision = 0

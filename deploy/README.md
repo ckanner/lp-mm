@@ -6,7 +6,7 @@
 
 ## 首次准备
 
-这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。默认提供测试身份和模拟资产，行情取真实公开盘口，本机须能访问[行情来源](#行情来源与出网)。`mise run dev` 与 [`mise run dev:multi`](../docs/delivery/T36-T65-live.md) 相同，从三家公开行情选取一份参考盘。也可用 `dev:binance`、`dev:bitstamp`、`dev:kraken` 固定来源。`mise run dev:testnet` 必须使用独立库与专用授权文件，显式允许后才可能发出虚拟委托。参见[三阶段操作说明](../docs/delivery/T34-live.md)。不支持实盘、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
+这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。默认提供测试身份，行情取真实公开盘口。**公开行情没有场所账户，只能看盘，报价和下单返回 `INVENTORY_UNKNOWN`。要走通成交和对冲，请用 `mise run dev:testnet`。** 本机须能访问[行情来源](#行情来源与出网)。`mise run dev` 与 [`mise run dev:multi`](../docs/delivery/T36-T65-live.md) 相同，从三家公开行情选取一份参考盘。也可用 `dev:binance`、`dev:bitstamp`、`dev:kraken` 固定来源。`mise run dev:testnet` 必须使用独立库与专用授权文件，显式允许后才可能发出虚拟委托。参见[三阶段操作说明](../docs/delivery/T34-live.md)。不支持实盘、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
 
 在 macOS 或 Linux 上使用普通用户，安装 mise、Python 3.11 以上版本、OpenSSL 和 PostgreSQL **19.0**。在项目根目录执行一次。
 
@@ -51,7 +51,7 @@ mise run dev:otp operator
 
 ## 首笔交易与开户
 
-1. 按[首次成交和核销](../web/README.md#本地启动与实操)尝试客户买入 0.05 BTC、查回原单、核对两份凭据、双侧核销及调整授信。首次初始化预置的两份合成凭据只适用于默认商户的一笔匹配交易。后续成交不会自动生成新的外部凭据。
+1. 用测试网模式启动后，按[首次成交](../web/README.md#本地启动与实操)买入 0.0002、0.0005 或 0.001 BTC，查回原单并核对对冲。初始化不预置收款方和收付凭据，核销要先导入真实凭据。收付与核销的完整流程由 `scripts/check_services.py` 用注入材料的测试二进制覆盖。
 2. 执行 `mise run db:onboard test-alpha` 新建另一家测试商户。服务运行中或停止后均可用。商户号为 `test-` 加 2～16 位小写字母或数字，首位字母，避免连续八位数字。专属客户及只读账号位于 `users-test-alpha.json`。同号重跑只复核原记录，不重复开户、不重发密码。
 3. 中断或超时后用原客户订单号查证。**停发指令会持久化**，重启不会解除。新建模拟安装可按[独立复核](../docs/delivery/Operational.md#停发后的独立复核)签署快照，由负责人在运营站恢复。旧库不会自动增权。请用隔离命令验证，不要在日常库中试停发或直接改表。
 
@@ -92,6 +92,8 @@ mise run dev:otp operator
 lpmm --runtime /srv/lpmm --action migrate
 lpmm --runtime /srv/lpmm --action seed
 ```
+
+测试网模式须在 `seed` 同时给出 `--market testnet --testnet-file <授权文件>`，任务进程使用同一文件。初始化查询一次真实账户，把余额作为期初，把费率和授权到期时间写入 `keys.json`。不带参数时只建空账户，之后只能看盘，不能改成测试网，须另建新库。
 
 维护完成后，配置 PostgreSQL 的私网监听、服务端证书和客户端 CA，限制 `pg_hba.conf` 为各后端地址的 `hostssl postgres lpmm_app <单机地址/32> cert`，移除宽泛规则，禁止网络 trust。数据库证书 SAN 包含数据库 IP，客户端证书 CN 为 `lpmm_app`。重启主库。之后如需迁移、初始化或运行 `lpmm --runtime /srv/lpmm --action onboard --merchant test-alpha`，须停业务进程，恢复本机专用套接字模式再维护。
 
@@ -150,9 +152,9 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0
 |---|---|---|
 | BTC/USDT 公开盘口 | `data-stream.binance.vision`、`www.bitstamp.net`、`api.kraken.com` | 无 |
 | USDT/USD 汇率，各模式都需要 | `www.bitstamp.net`、`api.kraken.com`、`api.exchange.coinbase.com` | 无 |
-| 币安现货测试网，仅 `testnet` | `stream.testnet.binance.vision`、`testnet.binance.vision` | 专用授权文件 |
+| 币安现货测试网，仅 `testnet`，`seed` 与 `worker` 都要 | `stream.testnet.binance.vision`、`testnet.binance.vision` | 专用授权文件 |
 
-只有任务进程需要出网，平台、运营和钱包 API 不需要。USDT/USD 三家都不可用、互差超过 50 bps、超过 5 秒未更新或偏离 1 美元超过 50 bps 时，**停止报价和成交**，平台仍显示盘口。两个 50 bps 是默认值，待甲方回签。
+除测试网初始化外，只有任务进程需要出网，平台、运营和钱包 API 不需要。USDT/USD 三家都不可用、互差超过 50 bps、超过 5 秒未更新或偏离 1 美元超过 50 bps 时，**停止报价和成交**，平台仍显示盘口。两个 50 bps 是默认值，待甲方回签。
 
 升级到本版本须同时更换任务、平台和运营三个进程，并先在作业文件加上 `--market multi`。旧程序不能读取带汇率的盘口，新程序不读取没有来源的旧盘口，任务写入新盘口后恢复。
 

@@ -115,7 +115,7 @@ func TestMissingPolicy(t *testing.T) {
 }
 func TestLimits(t *testing.T) {
 	l := Limits{Global: Global{"USD", "UTC", "25", "100"}, Direction: Direction{"BTC", "1", "2", "0.2"}, Net: "0.8", Daily: "80"}
-	v := Valuation{"HKD", "USD", "0.125", 1, 1, at.UnixMicro() + 1}
+	v := Valuation{"HKD", "USD", "0.125", "broker", 1, 1, at.UnixMicro() + 1}
 	d := Demand{"BTC/HKD", Buy, value("0.2"), value("160"), v, false}
 	for _, tc := range []struct {
 		side, net, quantity, cash, after string
@@ -153,7 +153,7 @@ func TestLimits(t *testing.T) {
 	}
 	for _, bad := range []func(*Valuation){
 		func(x *Valuation) { x.Into = "HKD" }, func(x *Valuation) { x.Revision = 0 }, func(x *Valuation) { x.UntilUS = at.UnixMicro() },
-		func(x *Valuation) { x.FromUS = at.UnixMicro() + 1 }, func(x *Valuation) { x.Rate = "0" }, func(x *Valuation) { x.From = "EUR" },
+		func(x *Valuation) { x.FromUS = at.UnixMicro() + 1 }, func(x *Valuation) { x.Rate = "0" }, func(x *Valuation) { x.Source = "" }, func(x *Valuation) { x.From = "EUR" },
 	} {
 		in := d
 		bad(&in.Valuation)

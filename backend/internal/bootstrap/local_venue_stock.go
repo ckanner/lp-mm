@@ -93,7 +93,7 @@ func (v *venuePeer) observe(ctx context.Context, source localSource, at time.Tim
 	return err
 }
 
-// Only this isolated wallet has exactly one verified 2,100 USDT hold.
+// Only this isolated wallet has exactly one verified USDT hold.
 // SQL deducts that same local hold. Add it once to prevent a double debit.
 // Do not add unrelated frozen funds to the spendable amount at any venue.
 func venueBalances(ctx context.Context, reader venue.AccountReader) ([]postgres.Stock, error) {
@@ -101,9 +101,10 @@ func venueBalances(ctx context.Context, reader venue.AccountReader) ([]postgres.
 	if err != nil {
 		return nil, err
 	}
+	d := materials().SyntheticDeal
 	if len(wallets) != 2 ||
-		wallets[0] != (venue.Balance{Asset: "BTC", Available: fixed("2.02")}) ||
-		wallets[1] != (venue.Balance{Asset: "USDT", Available: fixed("196500"), Frozen: fixed("2100")}) {
+		wallets[0] != (venue.Balance{Asset: "BTC", Available: fixed(d.Free[0])}) ||
+		wallets[1] != (venue.Balance{Asset: "USDT", Available: fixed(d.Free[1]), Frozen: fixed(d.Held)}) {
 		return nil, errIsolation
 	}
 	rows := balances()

@@ -99,6 +99,13 @@ type Level struct{ Price, Quantity amount.Decimal }
 // PegTTL bounds an observed USDT/USD range from its oldest contributing image.
 const PegTTL = 5 * time.Second
 
+// BookTTL is how long a public or sandbox book may be used. Its policy can
+// shorten this but never extend it.
+const BookTTL = 5 * time.Second
+
+// StableDollar is the pair of that range, and of a position in the coin itself.
+const StableDollar = "USDT/USD"
+
 // Peg is the USDT/USD range observed next to a book: the lowest bid and the
 // highest ask over the usable public sources. The zero value means that no
 // source was usable or that they disagreed. Nothing replaces it with one.

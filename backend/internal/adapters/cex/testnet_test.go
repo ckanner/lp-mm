@@ -77,6 +77,7 @@ type spotFixture struct {
 	calls   []string
 	status  int
 	retry   []string
+	rate    string
 }
 
 func testnetFixture(t *testing.T) *spotFixture {
@@ -85,7 +86,7 @@ func testnetFixture(t *testing.T) *spotFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &spotFixture{t: t, c: c, at: now, status: 200, o: venue.Order{Key: venue.Key{Venue: "alpha", Account: "demo", Pair: "BTC/USDT", ClientID: orderIDTestnet}, Side: venue.Buy, Quantity: value("0.0001"), Limit: value("60000")}}
+	b := &spotFixture{t: t, c: c, at: now, status: 200, rate: "0.001", o: venue.Order{Key: venue.Key{Venue: "alpha", Account: "demo", Pair: "BTC/USDT", ClientID: orderIDTestnet}, Side: venue.Buy, Quantity: value("0.0001"), Limit: value("60000")}}
 	info := strings.Replace(publicTrial, `"exchangeFilters":[{"filterType":"EXCHANGE_MAX_NUM_ALGO_ORDERS","maxNumAlgoOrders":2}]`, `"exchangeFilters":[]`, 1)
 	b.replies = map[string]string{"/time": `{"serverTime":1797094800123}`, "/account": accountTrial, "/exchangeInfo": info,
 		"/account/commission": strings.Replace(commissionTrial, `"seller":"0.0002"`, `"seller":"0.0001"`, 1),
@@ -155,8 +156,10 @@ func (b *spotFixture) handle(w http.ResponseWriter, req *http.Request) {
 
 func (b *spotFixture) snapshot() {
 	b.t.Helper()
-	rulesGot, funds, err := b.c.Snapshot(b.t.Context())
-	if err != nil || rulesGot != rules() || len(funds) != 2 || funds[0].Asset != "BTC" || funds[1].Asset != "USDT" ||
+	rulesGot, funds, rate, err := b.c.Snapshot(b.t.Context())
+	want := rules()
+	want.MaxNotional = value("10") // The grant caps an order below the exchange.
+	if err != nil || rulesGot != want || rate != value(b.rate) || len(funds) != 2 || funds[0].Asset != "BTC" || funds[1].Asset != "USDT" ||
 		funds[0].Available.String() != "0.0005" || funds[1].Available.String() != "100" {
 		b.t.Fatal("unexpected snapshot", err)
 	}
@@ -218,7 +221,7 @@ func TestTestnetSnapshotRefusal(t *testing.T) {
 		b := testnetFixture(t)
 		b.approved()
 		b.replies[v.path] = v.reply
-		if _, _, err := b.c.Snapshot(t.Context()); err == nil {
+		if _, _, _, err := b.c.Snapshot(t.Context()); err == nil {
 			t.Fatal(v.path)
 		}
 		if _, err := b.c.SendOnce(t.Context(), b.o); err == nil {
@@ -429,6 +432,30 @@ func TestGrantDeadline(t *testing.T) {
 	if b.c.OrderExpiryUS() != 0 {
 		t.Fatal("read-only grant admitted trading")
 	}
+	if b.c.ExpiresUS() != b.c.state.grant.ExpiresAt.UnixMicro() {
+		t.Fatal("a read-only grant still has an end")
+	}
+}
+
+// The rate is what this account pays, on the dearer side. 0.001 only bounds it.
+// An exchange cap below the grant's wins.
+func TestTestnetSnapshotTerms(t *testing.T) {
+	for _, side := range [][2]string{{`"buyer":"0.0001","seller":"0.0001"`, `"buyer":"0.0001","seller":"0"`}, {`"buyer":"0.0001","seller":"0.0001"`, `"buyer":"0","seller":"0.0001"`}, {`"taker":"0.0009","buyer":"0.0001","seller":"0.0001"`, `"taker":"0.0005","buyer":"0","seller":"0.0001"`}} {
+		b := testnetFixture(t)
+		b.replies["/account/commission"] = strings.Replace(b.replies["/account/commission"], side[0], side[1], 1)
+		if strings.Contains(side[1], "0.0005") {
+			b.rate = "0.0006"
+		}
+		b.snapshot()
+	}
+	for exchange, want := range map[string]string{"8": "8", "9000": "10"} {
+		b := testnetFixture(t)
+		b.replies["/exchangeInfo"] = strings.Replace(b.replies["/exchangeInfo"], `"filterType":"MIN_NOTIONAL","minNotional":"5"`, `"filterType":"NOTIONAL","minNotional":"5","maxNotional":"`+exchange+`"`, 1)
+		rules, _, _, err := b.c.Snapshot(t.Context())
+		if err != nil || rules.MaxNotional != value(want) {
+			t.Fatal("wrong cap on one order", exchange, rules.MaxNotional, err)
+		}
+	}
 }
 
 func TestTestnetZeroCommission(t *testing.T) {
@@ -440,6 +467,7 @@ func TestTestnetZeroCommission(t *testing.T) {
 	newClient := func() *spotFixture {
 		b := testnetFixture(t)
 		b.replies["/account/commission"], b.replies["/order/test"] = fees, test
+		b.rate = "0"
 		return b
 	}
 	for _, side := range []venue.Side{venue.Buy, venue.Sell} {
@@ -460,7 +488,7 @@ func TestTestnetZeroCommission(t *testing.T) {
 		b := newClient()
 		if bad := strings.Replace(fees, change[0], change[1], 1); bad != fees {
 			b.replies["/account/commission"] = bad
-			if _, _, err := b.c.Snapshot(t.Context()); err == nil {
+			if _, _, _, err := b.c.Snapshot(t.Context()); err == nil {
 				t.Fatal("accepted account mismatch", change[0])
 			}
 		}
@@ -504,7 +532,7 @@ func TestTestnetSigningClock(t *testing.T) {
 	for _, skew := range []time.Duration{-5001 * time.Millisecond, 5001 * time.Millisecond} {
 		b := testnetFixture(t)
 		b.at = b.at.Add(skew)
-		if _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(b.calls) != 1 {
+		if _, _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(b.calls) != 1 {
 			t.Fatal("unbounded clock correction", skew)
 		}
 	}
@@ -514,7 +542,7 @@ func TestTestnetSigningClock(t *testing.T) {
 			b.handle(w, req)
 			b.at = b.at.Add(elapsed)
 		})
-		if _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(b.calls) != 1 {
+		if _, _, _, err := b.c.Snapshot(t.Context()); err != venue.ErrUnavailable || len(b.calls) != 1 {
 			t.Fatal("unreliable time sample", elapsed)
 		}
 	}

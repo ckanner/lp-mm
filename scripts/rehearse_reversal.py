@@ -64,7 +64,7 @@ def main(argv=None):
         signal.signal(sig, app.stop)
     run_case()
     print("浏览器已登记一笔未核销收款，拒绝缺件和错件，按原件追加一次冲正并重放。")
-    print("核对五个阶段，原凭证保留，待分配归零，库存恢复，客户履约和 3503.5 USD 占用不变。")
+    print("核对五个阶段，原凭证保留，待分配归零，库存恢复，客户履约和 3503.86 USD 占用不变。")
     return 0
 
 

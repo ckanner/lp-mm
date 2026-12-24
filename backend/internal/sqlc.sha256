@@ -1,7 +1,7 @@
 07062f6a487234dae6a92ab2e427af90e85f47988fb94cfd343cd9468e5f87e0  internal/gen/db/broker.sql.go
 fefddda3c4847cac5df1eab057c952f1aa77c7b1bb10151683f26cfb1c916aa0  internal/gen/db/capacity.sql.go
 f213d5e7ae06a0d6741eceb9c6648c047335e08b39549a0ae80e69fb7dc5bd31  internal/gen/db/catalog.sql.go
-2c22f4c80205cf926b2dccb3d8741b9a915b089204b0a19bfd0f6af378b82131  internal/gen/db/checkup.sql.go
+68d74c88409d290bc046a5f64f3ec7b2c0b194410b37db7656b4a8920fd9f66b  internal/gen/db/checkup.sql.go
 7c2adf66f5f93b76f8984463ee0df19e0de7e7440f01c517bea002105846f61f  internal/gen/db/client_opening.sql.go
 9b55a708d87aabb8cadf1c14267edab76cc2ae984feaf714ddd08cf5343f7aa2  internal/gen/db/control.sql.go
 0c9302e79a855e76de414411e9c730a96b56c46782e65d19f7f4b919a7771799  internal/gen/db/db.go
@@ -27,7 +27,7 @@ cf4b9ac577cd3c1093398f5c287cb9f572bc0fa3349dea140fe574feb99c2f82  internal/gen/d
 4156e9d571d81b9c11592b26c55690c8e137ce3bc3f80d20e7c027c5acebb562  internal/gen/db/ops_movements.sql.go
 9b7ff82a9f8793c8d9b54b5f20e2bf75ecd5019c689a10885cd568e3453b3a61  internal/gen/db/ops_policy.sql.go
 634f7000c4f3c18b0d9c2916bc91c3b7e5204e788d89944dc0ee488aeafb20e3  internal/gen/db/ops_recon_board.sql.go
-14574bf3a4e732ecaf8096fb18c9abffb5affff8dec1846ce6dac7206e4bbb82  internal/gen/db/ops_risk.sql.go
+e2a1068d9c32697874667da11d61f9ccb4678bfe84e45ac54bae62884f11536b  internal/gen/db/ops_risk.sql.go
 4e76c9c9634be8914091e3bafcb29f75c7049eb9bd98227b2437130e696d5fc5  internal/gen/db/ops_settlement.sql.go
 dc95e48dac40ca177b74764467b7df74bde9689321e689017b25e13686566f0c  internal/gen/db/ops_system.sql.go
 529373c4db7a64792a3b04847d6edc90b7298f30ef52a7213f60f1e66ef52427  internal/gen/db/ops_trace.sql.go
@@ -40,7 +40,7 @@ dc95e48dac40ca177b74764467b7df74bde9689321e689017b25e13686566f0c  internal/gen/d
 958dddb01877cb6ee9f04dd3c2e20c4412ceb74740c36469bd2a846c39e538da  internal/gen/db/recon.sql.go
 322e4729a31f76ecdeab9baddc9738af3268bd8036423db5466641db1ab7aa0c  internal/gen/db/recovery.sql.go
 277cab1fd8534e714574ebb5ad27a01f7abf60dcbbc455051759907a362ae977  internal/gen/db/registry.sql.go
-e9d3c0d23e26b3e9a7c6ca93ce3a3286f82071f9fe3b9aee9681b613b9d4cb16  internal/gen/db/risk.sql.go
+db68864bf98f846e21cb94b807362de3ebe61a039c35b33c0859f5bc73adf977  internal/gen/db/risk.sql.go
 a7dcc992cd5646db319f7f86672e50dd108be12c4f7e093bd3373d6900f0d2f4  internal/gen/db/settlement.sql.go
 a3e770c9062cf22437e2e06bcb70ca515f5f5a5921eb4d0aa9c05db35a341ed1  internal/gen/db/statements.sql.go
 28c44babede7d78fd1869a2fac30e4d9c41925871bdc9bb5d608049c516dcbc6  internal/gen/db/venue_window_store.sql.go

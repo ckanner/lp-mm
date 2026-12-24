@@ -160,6 +160,9 @@ func TestLiveWorker(t *testing.T) {
 			if !errors.Is(err, errConfig) || !ready || len(trace.books) != 2 || trace.books[1].Origin != "binance" || trace.books[1].Version != 91 || trace.books[1].Asks[0].Price.String() != "99" {
 				t.Fatal(err, trace.books)
 			}
+			if len(trace.stocks) != 0 {
+				t.Fatal("public depth renewed a balance nobody reported", trace.stocks)
+			}
 		}
 	}
 }

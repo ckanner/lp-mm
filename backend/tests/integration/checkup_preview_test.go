@@ -141,7 +141,7 @@ func TestCheckupPreviewCustomers(t *testing.T) {
 	open("legacy", "trade", "BTC")
 	open("legacy", "trade", "USD")
 	rule := d.storedTradingPolicy(t)
-	rule.ClientAccount, rule.Valuation.From = "legacy", "USD"
+	rule.ClientAccount = "legacy"
 	s := d.scope
 	s.Institution = k.Institution
 	for _, subject := range []string{"second", "dealer"} {

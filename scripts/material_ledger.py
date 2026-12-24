@@ -265,7 +265,7 @@ trade_check AS (
   AND o.review='' AND o.released=s.closed AND o.revision=CASE WHEN s.closed THEN 2 WHEN s.collected THEN 1 ELSE 0 END
   AND o.received=CASE WHEN s.collected THEN o.receivable ELSE 0 END
   AND o.delivered=CASE WHEN s.closed THEN o.payable ELSE 0 END
-  AND h.institution_id='client' AND h.currency='USD' AND h.amount=3503.5 AND b.hold_id=h.id
+  AND h.institution_id='client' AND h.currency='USD' AND h.amount=3503.86 AND b.hold_id=h.id
   AND u.currency=h.currency AND b.institution_id=h.institution_id
   AND b.notional=h.amount AND d.consumed=h.amount AND u.used=CASE WHEN s.closed THEN 0 ELSE h.amount END
   AND b.asset='BTC' AND b.signed_quantity=0.05

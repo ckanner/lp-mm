@@ -5,12 +5,12 @@ package orders
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"regexp"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
-	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -30,17 +30,21 @@ var (
 	ErrInvalid     = errors.New("invalid trading input")
 	ErrUnavailable = errors.New("no executable quote")
 	ErrLimit       = errors.New("trading limit reached")
-	ErrClosed      = errors.New("market closed")
-	id             = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-	ratio          = regexp.MustCompile("^[1-9][0-9]{0,151}(/[1-9][0-9]{0,151})?$")
+	// ErrInventory says why nothing is executable: no venue account has reported
+	// its balances, or the last report is out of date.
+	ErrInventory = fmt.Errorf("venue inventory unknown: %w", ErrUnavailable)
+	ErrClosed    = errors.New("market closed")
+	id           = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+	ratio        = regexp.MustCompile("^[1-9][0-9]{0,151}(/[1-9][0-9]{0,151})?$")
 )
 
 type Control struct {
-	Config                  risk.Config
-	Window                  risk.Window
-	USDPerBase, USDPerQuote amount.Decimal
-	At, Until               time.Time
-	Halted                  bool
+	Config      risk.Config
+	Window      risk.Window
+	USDPerBase  risk.Mark
+	USDPerQuote amount.Decimal
+	At, Until   time.Time
+	Halted      bool
 }
 type BrokerLimit struct {
 	Base, Quote amount.Decimal
@@ -56,6 +60,8 @@ type Scope struct {
 	BrokerLimits                                      map[market.Source]BrokerLimit
 	// DepositOnly refuses new obligations against a credit line.
 	DepositOnly bool
+	// InventoryUnknown refuses every new quote and order.
+	InventoryUnknown bool
 }
 
 func (s Scope) Valid() bool {
@@ -109,7 +115,6 @@ type Policy struct {
 	Routes                                                                          []Route
 	TTL, SettleWithin                                                               time.Duration
 	SingleUse                                                                       bool
-	Valuation                                                                       capacity.Valuation
 }
 
 type Terms struct {

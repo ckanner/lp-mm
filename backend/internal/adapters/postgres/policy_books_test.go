@@ -13,7 +13,14 @@ func validRouteBook(s board.Source) routeBook {
 	b, _, def := marketExample()
 	return routeBook{Route: checkup.Route{Venue: s.Venue, Pair: s.Instrument, Account: s.Account, Inventory: s.Inventory}, WithinDepth: true, Stock: map[string]string{"BTC": "1", "USDT": "100000"}, Source: s, UntilUS: nextHour, Revision: 1, Generation: b.Session, SequenceNo: b.Version,
 		OpenedUS: orderUS - 100, CapturedUS: orderUS - 1, Definition: def,
-		Levels: asJSON(storedLevels{Origin: b.Origin, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})}
+		Levels: asJSON(storedLevels{Origin: b.Origin, Peg: &storedPeg{Bid: "1", Ask: "1", Sources: "kraken", At: orderUS - 1, Until: orderUS + 1000000, Version: 1}, Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)})}
+}
+
+// The tier and limit samples assume a dollar price of 100 for the base.
+func pricedRouteBook(s board.Source) routeBook {
+	c := validRouteBook(s)
+	c.Levels = asJSON(storedLevels{Origin: "kraken", Peg: &storedPeg{Bid: "1", Ask: "1", Sources: "kraken", At: orderUS - 1, Until: orderUS + 1000000, Version: 1}, Bids: []priceLevel{{"99", "2"}}, Asks: []priceLevel{{"100", "1"}}})
+	return c
 }
 
 func TestBoardBookValidity(t *testing.T) {
@@ -204,4 +211,23 @@ func TestBoardSpreadSelection(t *testing.T) {
 	check(true)
 	p.GlobalBPS = "0"
 	check(false)
+}
+
+func TestQuotePrices(t *testing.T) {
+	frame, _ := frameFixture(t)
+	p := frame.Profile.Sources[0]
+	at := func(ask, peg string, until int64) json.RawMessage {
+		c := pricedRouteBook(p)
+		c.Levels = asJSON(storedLevels{Origin: "kraken", Peg: &storedPeg{Bid: "1", Ask: peg, Sources: "kraken", At: orderUS - 1, Until: until, Version: 1}, Bids: []priceLevel{{"99", "2"}}, Asks: []priceLevel{{ask, "1"}}})
+		return asJSON(c)
+	}
+	none := pricedRouteBook(p)
+	none.Levels = json.RawMessage(`{"Origin":"kraken"}`)
+	got := quotePrices([]json.RawMessage{at("101", "1.01", orderUS+1), at("100", "1.02", orderUS+1), at("900", "1.5", orderUS), json.RawMessage("[]"), asJSON(none)}, orderUS)
+	if len(got) != 2 || got["BTC"].String() != "102.01" || got["USDT"].String() != "1.02" {
+		t.Fatal("a cheaper, expired or unreadable source set the limit price", got)
+	}
+	if got = quotePrices([]json.RawMessage{at("900", "1.5", orderUS)}, orderUS); len(got) != 0 {
+		t.Fatal("expired range priced an asset", got)
+	}
 }

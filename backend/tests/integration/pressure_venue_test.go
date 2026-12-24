@@ -283,7 +283,7 @@ func pressureRoutes(t *testing.T, d *database, s orders.Scope, policy orders.Pol
 	apply(ctx, d.a, instrumentWrite(catalog.Key{Entity: s.Entity, Institution: s.Institution, Pair: key.Pair}, p, 0, "operator")).check(t, nil, false)
 	policy.Routes = []orders.Route{{Venue: key.Venue, Pair: key.Pair, Account: "demo", Inventory: "inventory"}}
 	apply(ctx, d.a, tradingRule(s, key.Pair, policy, 0)).check(t, nil, false)
-	first.Marks = map[string]amount.Decimal{k.Pair: units(t, "70000"), key.Pair: units(t, "1000")}
+	first.Marks = map[string]risk.Mark{k.Pair: flat(t, "70000"), key.Pair: flat(t, "1000")}
 	first.Routes[0].FeeBasis = hedge.ReceiptFee
 	c := s.Controls[k.Pair]
 	c.USDPerBase = first.Marks[key.Pair]
