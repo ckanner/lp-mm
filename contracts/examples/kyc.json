@@ -777,6 +777,16 @@
    ]
   },
   {
+   "name": "只有书写方向标记等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "\u200e\u200f\u061c"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
    "name": "选填项只有不可见字符等于没有填写",
    "form": "china",
    "fields": {
@@ -883,24 +893,20 @@
    ]
   },
   {
-   "name": "单行文字含从右到左标记",
+   "name": "姓名可以含从右到左标记",
    "form": "china",
    "fields": {
     "firstName": "Wei\u200fx"
    },
-   "want": [
-    "firstName"
-   ]
+   "want": []
   },
   {
-   "name": "单行文字含阿拉伯字母标记",
+   "name": "姓名可以含阿拉伯字母标记",
    "form": "china",
    "fields": {
     "firstName": "Wei\u061cx"
    },
-   "want": [
-    "firstName"
-   ]
+   "want": []
   },
   {
    "name": "选填项只有行分隔符也不收",
