@@ -205,7 +205,7 @@ U4、U5、U7、U8、R3、W4 共用同一段核对，不再以 `postmaster.pid` �
 - EBS 快照的建立与恢复未演练。冷备与 `pg_dump` 只在本机一次性库上演练。`systemctl` 停启、卷隔离和按原订单号核对外部订单没有演练，当前也没有外部场所可核对。
 - 原生 linux/amd64 只在 GitHub 运行器上测过，它不是首尔节点。开启钱包前仍须在节点上重跑 `check_container.py`。
 - 命令段的实测用替身代替 `systemctl`、`nomad` 和节点上的 `docker ps`。Nomad 的退出码来自本机 `raw_exec` 作业，没有用 docker 驱动、TLS 与 ACL 测过。停库的实测在容器内的 systemd 上完成，不是首尔节点的 Amazon Linux。「始终不响应」用反复挂起主进程模拟，没有测过磁盘卡死。残留用出错的工具模拟，没有断电或强制终止。换快照卷只模拟了卷内容，没有做 EBS 分离与挂载。主机防火墙没有对应命令。
-- 新的 `octo-pg.service` 没有装到首尔节点。900 秒的启动时限没有用真实数据量的崩溃恢复测过。节点的 PostgreSQL 包是否带 `pg_waldump` 未核对，由 U1 在停写入前检查。
+- 新的 `octo-pg.service` 没有装到首尔节点。900 秒的启动时限没有用真实数据量的崩溃恢复测过。首尔节点经只读核对没有 `pg_waldump`，它由 `postgresql19-contrib` 提供，源里有与现装 server 同版本的 `19.0-1.amzn2023.0.1`。安装步骤写在首次发布清单第 0 条，尚未在节点上执行，`dnf` 的实际事务内容未核对。cloud-init 不安装软件包，无须改动。现网附加单元 `octo-pg.service.d/socket.conf` 换单元时须保留。
 - 首尔节点此前的停库是否已经丢过数据，没有核对。
 - 容器实测用 Docker Desktop 的 Linux 虚拟机，没有经过 Nomad 的 docker 驱动。不可回收内存是采样值，可能漏掉瞬时高点。
 - 旧程序由 `b15f8f9` 源码在本机构建，没有使用首尔正在运行的镜像。

@@ -1,7 +1,10 @@
 """The shape of the command blocks in the Seoul README. check_steps.py runs them."""
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,6 +192,37 @@ class TestBlocks(unittest.TestCase):
         text = check.blocks()["R2"][1]
         order = [text.index(part) for part in ('cp -a "$B/data" "$PART"', 'mv -T "$PART" "$NEXT"', 'mv -T "$DATA" "$ISOLATED"', 'mv -T "$NEXT" "$DATA"')]
         self.assertEqual(order, sorted(order))
+
+    def test_missing_tool_before_the_stop(self):
+        # The text of U1 with another path and stand-ins for the tools.
+        tools = ("pg_waldump", "pg_controldata", "pg_ctl", "pg_dump", "pg_dumpall", "pg_restore", "initdb", "psql")
+        for missing, says in ((None, None), ("pg_waldump", "首次发布清单第 0 条安装与 postgresql19-server 完全同版本的 postgresql19-contrib"),
+                              ("pg_restore", "缺少 pg_restore")):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "data").mkdir()
+                (Path(directory) / "data/PG_VERSION").write_text("19\n")
+                (Path(directory) / "bin").mkdir()
+                for name in tools:
+                    if name != missing:
+                        (Path(directory) / "bin" / name).write_text("#!/bin/sh\n")
+                        (Path(directory) / "bin" / name).chmod(0o755)
+                for name in ("du", "cut", "df", "awk"):
+                    (Path(directory) / "bin" / name).symlink_to(shutil.which(name))
+                done = subprocess.run([shutil.which("bash"), "-c", check.blocks()["U1"][1].replace("/srv/lpmm", directory)],
+                                      env={"PATH": directory + "/bin"}, capture_output=True, text=True, timeout=30)
+                self.assertEqual(done.returncode == 0, missing is None, done.stderr)
+                if says:
+                    self.assertIn(says, done.stderr)
+
+    def test_first_item_before_any_stop(self):
+        item = re.search(r"^- \[ \] 0\. .*?(?=^- \[ \] 1\. )", README, re.M | re.S)[0]
+        package = "postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64"
+        order = [item.index(part) for part in (
+            "dnf install --assumeno " + package, "dnf install " + package, "postgresql19 postgresql19-server postgresql19-contrib",
+            "pg_waldump --version", "/etc/systemd/system/octo-pg.service.d/socket.conf", "systemctl daemon-reload", "DropInPaths")]
+        self.assertEqual(order, sorted(order))
+        # Always the locked version, never whatever the repository has today.
+        self.assertEqual(set(re.findall(r"dnf install (?:--assumeno )?(\S+?)`", item)), {package})
 
     def test_space_before_the_stop(self):
         text = check.blocks()["U1"][1]

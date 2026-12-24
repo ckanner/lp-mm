@@ -48,7 +48,14 @@ python3 -B deploy/seoul/check_nomad.py
 
 ## 节点配置
 
-1. [cloud-init](host/bootstrap.tf) 仅预置配置、任务和单元文本。EIP 绑定后核对 SSM 在线与出站访问。安装 Docker、Nomad 2.1.1 与 Amazon Linux 的 postgresql19-server 19.0，使用 [octo-pg.service](octo-pg.service)，安装后以 `systemctl show -p KillMode --value octo-pg.service` 核对为 `mixed`，缺了它停库可能丢数据。Nomad Linux amd64 官方 ZIP 的 SHA256 为 `073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39`。不要使用开发模式。更新已有主机时显式比较文件摘要，cloud-init 不会在每次重启重新分发。
+1. [cloud-init](host/bootstrap.tf) 仅预置配置、任务和单元文本。EIP 绑定后核对 SSM 在线与出站访问。安装 Docker、Nomad 2.1.1 与下表的 PostgreSQL 包，使用 [octo-pg.service](octo-pg.service)，安装后以 `systemctl show -p KillMode --value octo-pg.service` 核对为 `mixed`，缺了它停库可能丢数据。Nomad Linux amd64 官方 ZIP 的 SHA256 为 `073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39`。不要使用开发模式。更新已有主机时显式比较文件摘要，cloud-init 不会在每次重启重新分发。cloud-init 不安装任何软件包，三个 PostgreSQL 包须手工安装，版本必须完全相同：
+
+   | 包（x86_64） | 版本 | 用途 |
+   | --- | --- | --- |
+   | `postgresql19-server` | `19.0-1.amzn2023.0.1` | 主库与停启、初始化工具 |
+   | `postgresql19` | 与 server 相同 | `psql` 与导出、恢复工具 |
+   | `postgresql19-contrib` | 与 server 相同 | `pg_waldump`。停库、启动、迁移与回滚的核对都要用它，缺了各段会拒绝执行 |
+
 2. 根据 EBS 卷 ID 核对 NVMe 映射。数据盘专用挂载点为 `/srv/lpmm`，数据在其下的 `data`。只允许首次确认空卷后初始化，已有卷必须恢复原状态。主库单元配置 `RequiresMountsFor=/srv/lpmm` 和 `ConditionPathIsMountPoint=/srv/lpmm`。遵循[主库初始化和迁移](../README.md#主库和制品)，先验版本、迁移和模拟数据，禁止自动格式化或重复 seed。
 3. 准备下列 Docker internal bridge，手工核对与主机网络不重叠，固定网关为每段 .1，保留 .128/25 作动态分配。各网桥均不发布宿主机端口。主库只监听各网关上的 59871，证书 SAN 覆盖这些 IP。主机防火墙和 HBA 只允许各自 API 或 worker 的单一源地址使用 `lpmm_app` 客户端证书连接。拒绝站点到 PG、跨网桥、宿主机管理端口及 IMDS 的容器访问。先建立网桥再启动主库。
 
@@ -72,7 +79,15 @@ python3 -B deploy/seoul/check_nomad.py
 
 **窗口之前，不影响现有服务**
 
-- [ ] 0. **最先做，完成前不得停库、重启主库或重启主机。** 现有节点的旧单元缺 `KillMode=mixed`，每次停库或重启都可能丢掉已确认的写入，原因见 [U4](#升级顺序)。把新的 [octo-pg.service](octo-pg.service) 装到 `/etc/systemd/system/`，核对摘要，执行 `systemctl daemon-reload`，再执行 `systemctl show -p KillMode --value octo-pg.service`，须为 `mixed`。这一步不需要重启主库。
+- [ ] 0. **最先做，完成前不得停库、重启主库或重启主机。** 现有节点的旧单元缺 `KillMode=mixed`，每次停库或重启都可能丢掉已确认的写入，原因见 [U4](#升级顺序)。节点还缺 `pg_waldump`。以下以 root 依次执行，都不需要重启主库：
+  1. 记下 `systemctl show -p MainPID,ActiveEnterTimestamp octo-pg.service` 的输出，供最后比对。
+  2. 执行 `rpm -q --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' postgresql19 postgresql19-server`，两包的版本须同为 `19.0-1.amzn2023.0.1.x86_64`。不同时停下，先改定要安装的版本，**contrib 必须与 server 完全相同**。
+  3. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，末尾会提示操作已中止并以非零退出，属正常，以列出的事务为准：须新装该版本的 contrib，**不得升级、降级、重装或删除任何 `postgresql19` 开头的现有包**。找不到该版本，或事务涉及这些包时停下，不要换版本，也不要加 `--allowerasing`。
+  4. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，确认前再核对一次事务与预览相同。
+  5. 执行 `rpm -q --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' postgresql19 postgresql19-server postgresql19-contrib`，三包的版本须一致。`pg_waldump --version` 与 `postgres --version` 都须为 19.0。
+  6. 备份旧单元，只把新的 [octo-pg.service](octo-pg.service) 覆盖到 `/etc/systemd/system/octo-pg.service`，核对摘要。**保留附加单元 `/etc/systemd/system/octo-pg.service.d/socket.conf`，不要删除或覆盖 `octo-pg.service.d` 目录。** 它在主库每次启动后给登录服务授权套接字，丢了它，下次启动主库后无法登录。先与 [access/socket.conf](access/socket.conf) 核对内容，不同时停下查明原因。
+  7. 执行 `systemctl daemon-reload`，再执行 `systemctl show -p KillMode,DropInPaths,ExecStartPost octo-pg.service`。`KillMode` 须为 `mixed`，`DropInPaths` 须含上述 `socket.conf`，`ExecStartPost` 须同时有 `pg_isready` 与 `setfacl` 两条。
+  8. 再执行第 1 步的命令，输出须不变，证明主库没有被重启。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 43，以该提交的迁移文件数为准）。
 - [ ] 2. 用当前运行版本的提交运行 `check_rollback.py` 与 `check_steps.py`，均退出 0。
 - [ ] 3. 传到节点暂存目录并核对摘要：新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql`、新程序，以及第 6 条的核对脚本。脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。`images.vars` 填四个带摘要的镜像，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
@@ -183,7 +198,9 @@ DATA=/srv/lpmm/data
 test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂到 /srv/lpmm"
 used=$(du -sk "$DATA" | cut -f1)
 free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
-for tool in pg_controldata pg_ctl pg_dump pg_dumpall pg_restore pg_waldump initdb psql; do
+command -v pg_waldump >/dev/null ||
+  fail "缺少 pg_waldump，不要停写入。按首次发布清单第 0 条安装与 postgresql19-server 完全同版本的 postgresql19-contrib，再重跑 U1"
+for tool in pg_controldata pg_ctl pg_dump pg_dumpall pg_restore initdb psql; do
   command -v "$tool" >/dev/null || fail "缺少 $tool，不要停写入。安装 PostgreSQL 19.0 的服务端与附带工具，再重跑 U1"
 done
 echo "数据目录 $used KiB，至少需要 $((used * 4)) KiB，剩余 $free KiB"
