@@ -1,8 +1,32 @@
 """Read one PostgreSQL snapshot for the private OTel collector."""
+import csv
 from http.server import HTTPServer
+import socket
 import subprocess
 
 import metrics
+
+# The servers of "backend probe" in egress/haproxy.cfg.
+SOURCES = ("binance", "bitstamp", "kraken", "coinbase")
+STATS = "/run/octo-egress/stats"
+
+
+def egress(path=STATS):
+    """Which market sources the outbound proxy reaches. A silent proxy reaches none."""
+    up = dict.fromkeys(SOURCES, 0)
+    try:
+        with socket.socket(socket.AF_UNIX) as link:
+            link.settimeout(2)
+            link.connect(path)
+            link.sendall(b"show stat\n")
+            with link.makefile("rb") as stream:
+                text = stream.read(1 << 20).decode()
+        for row in csv.DictReader(text.removeprefix("# ").splitlines()):
+            if row["pxname"] == "probe" and row["svname"] != "BACKEND":
+                up[row["svname"]] = int(row["status"].startswith("UP"))
+    except (OSError, ValueError, KeyError, AttributeError):
+        up = dict.fromkeys(SOURCES, 0)
+    return "# TYPE lpmm_egress_up gauge\n" + "".join(f'lpmm_egress_up{{venue="{name}"}} {value}\n' for name, value in up.items())
 
 
 class CollectorOnly(metrics.Handler):
@@ -20,7 +44,7 @@ class CollectorOnly(metrics.Handler):
             data = "1\n" + "\n".join(metrics.lines(result.stdout)) + "\n"
         except (ValueError, OSError, subprocess.SubprocessError):
             data = "0\n"
-        body = (prefix + data).encode()
+        body = (prefix + data + egress()).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
