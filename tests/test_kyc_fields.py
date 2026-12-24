@@ -1,5 +1,6 @@
 """Self-consistency of the shared KYC field matrix. Says nothing about legal sufficiency."""
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -14,7 +15,25 @@ NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR GU VI AS MP
 # Checks a pattern cannot express; both ends must implement these names (OC05).
 ALGORITHMS = {"iso3166-1-alpha2", "usStates", "calendarDate", "gb11643Mod11_2", "ssnAssignedRange"}
 TYPED = ("date", "phone", "cnId", "ssn", "usState", "country", "percent")
+# The C0 and C1 controls, the two separators, and the characters that show a text in another
+# order. Joiners, marks, selectors and direction marks belong to names in many scripts.
+TEXTS = ("text", "longText", "documentNumber", "hanName")
+UNSAFE = [chr(c) for c in (*range(0x20), *range(0x7F, 0xA0), *range(0x2028, 0x202F), *range(0x2066, 0x206A))]
+NAMED = [chr(c) for c in (0x20, 0x41, 0x301, 0x61C, 0x645, 0x651, *range(0x200C, 0x2010), 0x3000, 0x845B, 0xFE0F, 0xE0100)]
 RULE_PARTS = {"each", "atLeastOne", "none"}
+# A stored draft or application names the version it was checked against. A change
+# of the matrix takes the next number, and the old text moves to kyc-archive/.
+PUBLISHED = {
+    2: "26b75221aa915762540e0dea3f0443939b362a81fb72b54837dec51ca1a56819",
+    3: "c8bba3145c2b0e7432da4923dd780bc9abb5e56335bbd7c88ebef95c37175db7",
+}
+
+
+def frozen(version, raw, archive):
+    """The versions whose text differs from what was published, or is missing."""
+    texts = {**archive, version: raw}
+    return sorted(v for v in PUBLISHED.keys() | texts.keys()
+                  if hashlib.sha256(texts.get(v, b"")).hexdigest() != PUBLISHED.get(v))
 
 
 def problems(kyc):
@@ -52,6 +71,10 @@ def problems(kyc):
             rules = [row["when"] for row in field.get("typeWhen", [])]
             if not isinstance(field["required"], bool):
                 rules.append(field["required"])
+            elif "otherwise" in field:
+                found.append(f"{name} 没有条件却写了 otherwise")
+            if field.get("otherwise", "optional") != "optional":
+                found.append(f"{name} otherwise 未知")
             for rule in rules:
                 condition(name, rule, fields)
         for row in body["attachments"]:
@@ -75,11 +98,13 @@ def problems(kyc):
         for rule in owners["rules"]:
             label = f"owners.rules.{rule['id']}"
             parts = RULE_PARTS & rule.keys()
-            if len(parts) != 1 or rule.keys() - parts - {"id", "when"}:
+            if len(parts) != 1 or rule.keys() - parts - {"id", "when", "reports"}:
                 found.append(f"{label} 结构无效")
                 continue
             if "when" in rule:
                 condition(label, rule["when"], business)
+            if rule.get("reports") not in (fields if "each" in parts else business.keys() | {"owners"}):
+                found.append(f"{label} 答复的字段不存在")
             predicate(label, rule[parts.pop()], fields)
 
     for name, kind in kyc["types"].items():
@@ -90,13 +115,36 @@ def problems(kyc):
                 found.append(f"{name} 正则无法编译")
         if "algorithm" in kind and kind["algorithm"] not in ALGORITHMS:
             found.append(f"{name} 算法名未知")
+        if kind.get("notAfter", "today") != "today":
+            found.append(f"{name} 日期上限未知")
     found.extend(f"{name} 缺少共享校验" for name in TYPED
                  if not {"pattern", "algorithm"} & kyc["types"][name].keys())
+    found.extend(f"{name} 没有任何校验" for name, kind in kyc["types"].items()
+                 if not {"pattern", "algorithm", "values"} & kind.keys())
+    for name in TEXTS:
+        kept = set("\t\n\r") if name == "longText" else set()
+        accepts = lambda c: re.fullmatch(kyc["types"][name].get("pattern", ""), f"a{c}b")  # noqa: B023, E731
+        if {c for c in UNSAFE if accepts(c)} != kept:
+            found.append(f"{name} 控制字符范围不符")
+        if not all(accepts(c) for c in NAMED):
+            found.append(f"{name} 误拒姓名用字")
+    # A value that only hides a refused character is an answer, and a wrong one.
+    blank = re.compile(kyc["blank"].replace(r"\p{Zs}", " "))
+    if {c for c in UNSAFE if blank.fullmatch(c)} != set("\t\n\r"):
+        found.append("控制字符被当作没有填写")
+    if not all(blank.fullmatch(chr(c)) for c in (0x61C, 0x200B, 0x200E, 0x200F, 0xFEFF, 0x2060, 0x3164)) or blank.fullmatch("a"):
+        found.append("空白的定义不符")
+
+    if kyc["types"]["date"].get("notAfter") != "today":
+        found.append("日期须不晚于当天")
 
     owners = kyc["business"]["owners"]
+    if not re.fullmatch(owners["idPattern"], "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f") or re.fullmatch(
+            owners["idPattern"], "X12345678"):
+        found.append("受益人编号只收 UUID")
     ownership_rules(owners)
     # An owner by shares declares at least the threshold; anyone else declares no percentage.
-    share = {"id": "ownershipPercent", "each": {"any": [
+    share = {"id": "ownershipPercent", "reports": "percent", "each": {"any": [
         {"field": "ownership", "in": ["false"]}, {"field": "percent", "atLeast": "ownershipThreshold"}]}}
     percent = next((f for f in owners["fields"] if f["id"] == "percent"), {})
     if share not in owners["rules"]:
@@ -170,6 +218,18 @@ class KycFields(unittest.TestCase):
             "条件取值不属于 boolean": lambda k: rule(k, "thresholdDenied")["when"].update({"in": ["yes"]}),
             "阈值引用无效": lambda k: rule(k, "thresholdDeclared")["atLeastOne"]["any"][0].update(atLeast="ghost"),
             "恢复附件槽 重复": lambda k: k["recovery"]["attachments"].append(k["recovery"]["attachments"][0]),
+            "没有条件却写了 otherwise": lambda k: first(k).update(otherwise="optional"),
+            "otherwise 未知": lambda k: first(k).update(otherwise="hidden"),
+            "gender 没有任何校验": lambda k: k["types"]["gender"].pop("values"),
+            "text 控制字符范围不符": lambda k: k["types"]["text"].update(pattern="^[^\n]*$"),
+            "longText 控制字符范围不符": lambda k: k["types"]["longText"].update(k["types"]["text"]),
+            "hanName 误拒姓名用字": lambda k: k["types"]["hanName"].update(pattern="^[a-z]*$"),
+            "控制字符被当作没有填写": lambda k: k.update(blank=k["blank"].replace(r"\n", r"\n\x07")),
+            "空白的定义不符": lambda k: k.update(blank=r"^[\p{Zs}\t\n\r]*$"),
+            "日期上限未知": lambda k: k["types"]["date"].update(notAfter="birthday"),
+            "日期须不晚于当天": lambda k: k["types"]["date"].pop("notAfter"),
+            "受益人编号只收 UUID": lambda k: owners(k).update(idPattern="^[A-Za-z0-9-]+$"),
+            "答复的字段不存在": lambda k: rule(k, "principalPresent").update(reports="principal"),
             "混用": lambda k: k["recovery"]["attachments"].append({"slot": "passport", "required": True}),
         }
         for message, break_it in defects.items():
@@ -177,6 +237,21 @@ class KycFields(unittest.TestCase):
                 broken = deepcopy(KYC)
                 break_it(broken)
                 self.assertIn(message, "\n".join(problems(broken)))
+
+    def test_a_published_version_never_changes(self):
+        raw = (CONTRACTS / "kyc-fields.json").read_bytes()
+        archive = {int(p.name.split(".")[1][1:]): p.read_bytes() for p in (CONTRACTS / "kyc-archive").iterdir()}
+        self.assertEqual({v: json.loads(text)["version"] for v, text in archive.items()}, {v: v for v in archive})
+        self.assertEqual(max(PUBLISHED), KYC["version"])
+        self.assertEqual(frozen(KYC["version"], raw, archive), [])
+        self.assertEqual(frozen(KYC["version"], raw + b" ", archive), [KYC["version"]])
+        self.assertEqual(frozen(KYC["version"], raw, {}), [2])
+        self.assertEqual(frozen(4, raw, archive), [3, 4])
+
+    def test_the_database_has_the_same_floor(self):
+        sql = (CONTRACTS.parent / "backend/db/migrations/00039_wallet_kyc.sql").read_text(encoding="utf-8")
+        floors = re.findall(r"ownership_percent BETWEEN (\d+) AND 100", sql)
+        self.assertEqual([f"{floor}.00" for floor in floors], [KYC["ownershipThreshold"]])
 
 
 if __name__ == "__main__":

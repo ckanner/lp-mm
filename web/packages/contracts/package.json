@@ -14,7 +14,8 @@
     "./operations": "./src/operations.ts",
     "./orders": "./src/orders.ts",
     "./session": "./src/session.ts",
-    "./wallet": "./src/wallet.ts"
+    "./wallet": "./src/wallet.ts",
+    "./kyc": "./src/kyc.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0"

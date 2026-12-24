@@ -108,6 +108,8 @@ var securityBodies = map[string]proto.Message{
 	recoverRoute:       &wallet.RecoveryRequest{Kind: "LOST_TOTP", LoginPassword: "login", MailToken: "the link", NewFundPassword: new("next"), AttachmentId: new("A1")},
 	readRecoveryRoute:  nil,
 	localeRoute:        &wallet.LocaleRequest{Locale: "zh-CN"},
+	readDraftRoute:     nil,
+	saveDraftRoute:     draftBody,
 }
 
 // Each route hands over exactly what was typed. Whatever ends the sessions of a
@@ -194,7 +196,7 @@ func TestWalletLogsNothing(t *testing.T) {
 	bodies := maps.Clone(securityBodies)
 	maps.Copy(bodies, map[string]proto.Message{registerRoute: &wallet.RegisterRequest{Email: "person@example.test", Password: "login", Locale: "en-US"}, signInRoute: signInBody,
 		verifyRoute: &wallet.TokenRequest{Token: "the link"}, sendRoute: &wallet.Nothing{}, renewRoute: &wallet.Nothing{}, signOutRoute: &wallet.Nothing{}})
-	secrets := []string{"person@", "next@", "correct horse", "the link", "login", "current", "123456", c.clerk.live.Cookie(), c.clerk.live.CSRF()}
+	secrets := []string{"person@", "next@", "correct horse", "the link", "login", "current", "123456", "the wealth", "the owner", c.clerk.live.Cookie(), c.clerk.live.CSRF()}
 	for route, body := range bodies {
 		text := fmt.Sprint(body)
 		for name, fail := range map[string]func(){

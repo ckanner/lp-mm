@@ -33,6 +33,9 @@ type Vault struct {
 	ports.Redacted
 	current int32
 	keys    map[int32]vaultKey
+	// Beside the vault of the wallet: the documents of its customers have keys of
+	// their own, derived from the same secrets and with the same versions.
+	kyc *Vault
 }
 
 type vaultKey struct {
@@ -48,7 +51,11 @@ func NewVault(current VaultKey, older ...VaultKey) (*Vault, error) {
 // Its keys differ from those of the inbox even if both were given one secret.
 // While the keys change, the next key may be here before it is the current one.
 func NewWalletVault(current VaultKey, others ...VaultKey) (*Vault, error) {
-	return newVault("octoport-wallet/v1", current, others...)
+	v, err := newVault("octoport-wallet/v1", current, others...)
+	if err == nil {
+		v.kyc, err = newVault("octoport-kyc/v1", current, others...)
+	}
+	return v, err
 }
 
 func newVault(label string, current VaultKey, older ...VaultKey) (*Vault, error) {

@@ -99,9 +99,11 @@ const walletGrant = `
  GRANT UPDATE(failures,window_from,locked_until,updated_at,subject_hmac,subject_hmac_key_version) ON wallet_login_guards TO lpmm_app;
  GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
  GRANT UPDATE(status,attempts,due_at,lease_owner,lease_until,last_error,status_at,payload_hmac,payload_hmac_key_version,payload_cipher,payload_key_version) ON wallet_mail_outbox TO lpmm_app;
- GRANT UPDATE(applicant_type,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
+ GRANT UPDATE(applicant_type,schema_version,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
  GRANT UPDATE(status,status_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
- GRANT UPDATE(scan_status,scanned_at,deleted_at) ON kyc_attachments TO lpmm_app;
+ GRANT UPDATE(details_cipher,details_key_version) ON kyc_beneficial_owners TO lpmm_app;
+ GRANT UPDATE(scan_status,scan_report,scanned_at,detached_at,deleted_at,purged_at,dek_cipher,dek_key_version) ON kyc_attachments TO lpmm_app;
+ GRANT UPDATE(note_cipher,note_key_version) ON kyc_review_events TO lpmm_app;
  GRANT UPDATE(status,status_at) ON wallet_accounts TO lpmm_app;
  GRANT UPDATE(status,attempts,lease_owner,lease_until,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
  GRANT UPDATE(status,status_at,account_hmac,account_hmac_key_version,details_cipher,details_key_version) ON wallet_virtual_accounts TO lpmm_app;

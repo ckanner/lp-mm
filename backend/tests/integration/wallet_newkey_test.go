@@ -3,6 +3,12 @@
 package integration
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -139,7 +145,7 @@ func TestWalletNewKey(t *testing.T) {
 	close(stop)
 	group.Wait()
 	requireOK(t, err)
-	if len(got) != 5 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 3}) {
+	if len(got) != 10 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 3}) {
 		t.Fatal("wrong users", got)
 	}
 	// Nobody knows the first address of the one who left it.
@@ -148,7 +154,7 @@ func TestWalletNewKey(t *testing.T) {
 		t.Fatal("wrong count", got)
 	}
 	expect(t, d.a, "(SELECT count(*)=3 AND bool_and(email_key_version=2 AND email_hmac_key_version=2) FROM wallet_users)"+
-		" AND (SELECT count(*)=9 AND bool_and(closed_at>=registered_at AND registered_by='owner' AND reference='case-1' AND key_version=2) FROM wallet_key_versions)"+
+		" AND (SELECT count(*)=15 AND bool_and(closed_at>=registered_at AND registered_by='owner' AND reference='case-1' AND key_version=2) FROM wallet_key_versions)"+
 		" AND (SELECT count(*)=1 AND bool_and(status='COMPLETED') FROM wallet_email_changes WHERE new_email_hmac_key_version=1)"+
 		" AND (SELECT bool_and(consumed_at IS NOT NULL) FROM wallet_email_tokens WHERE target_email_hmac_key_version=1)")
 
@@ -180,8 +186,9 @@ func TestWalletNewKey(t *testing.T) {
 	// one more version, unless it is over by then.
 	got, err = alone.store.Rekey(ctx, owner, "owner", "case-2")
 	requireOK(t, err)
-	rekeyed(t, got, "wallet_users 0 0 0;wallet_email_changes 0 0 1;wallet_email_tokens 0 0 2;wallet_totp_factors 0 0 0;wallet_mail_outbox 0 0 0;")
-	expect(t, d.a, "(SELECT count(*)=9 AND bool_and(reference='case-1') FROM wallet_key_versions)")
+	rekeyed(t, got, "wallet_users 0 0 0;wallet_email_changes 0 0 1;wallet_email_tokens 0 0 2;wallet_totp_factors 0 0 0;wallet_mail_outbox 0 0 0;"+
+		"kyc_drafts 0 0 0;kyc_applications 0 0 0;kyc_beneficial_owners 0 0 0;kyc_review_events 0 0 0;kyc_attachments 0 0 0;")
+	expect(t, d.a, "(SELECT count(*)=15 AND bool_and(reference='case-1') FROM wallet_key_versions)")
 	answered(t, before.register(t, 5, "late@example.test"), "")
 	if got, err = service.store.Rekey(ctx, owner, "owner", "case-3"); !errors.Is(err, postgres.ErrRekeyClosed) || got != nil {
 		t.Fatal("used a closed key", got, err)
@@ -261,7 +268,7 @@ func TestWalletNewKeyAfterMove(t *testing.T) {
 	expect(t, d.a, "(SELECT (email_key_version,email_hmac_key_version)=(2,1) FROM wallet_users)")
 	got, err := next.store.Rekey(ctx, postgres.New(d.a), "owner", "case-1")
 	requireOK(t, err)
-	if got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || len(got) != 5 {
+	if got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || len(got) != 10 {
 		t.Fatal("wrong count", got)
 	}
 	expect(t, d.a, "(SELECT (email_key_version,email_hmac_key_version)=(2,2) FROM wallet_users)")
@@ -277,24 +284,179 @@ func TestWalletNewKeyAfterMove(t *testing.T) {
 	answered(t, err, "NOT_FOUND")
 }
 
+// The papers of a customer are sealed here a second time, from the written rule
+// and not with the code under test: the keys come from the secret of the wallet
+// file, and the text belongs to its row and to the plain columns beside it.
+func paperKey(version int32, use string) []byte {
+	mac := hmac.New(sha256.New, []byte(walletKey(version).Secret.Reveal()))
+	mac.Write([]byte(ports.Canonical("octoport-kyc/v1", use).Reveal()))
+	return mac.Sum(nil)
+}
+
+func paperSeal(t *testing.T, version int32) cipher.AEAD {
+	t.Helper()
+	block, err := aes.NewCipher(paperKey(version, "encryption"))
+	requireOK(t, err)
+	aead, err := cipher.NewGCM(block)
+	requireOK(t, err)
+	return aead
+}
+
+// papers lists every sealed text of the customer: its table, the condition of
+// its row, its column and what it is bound to.
+type paper struct {
+	table, row, column, text string
+	place                    []string
+}
+
+func (d *walletTables) papers(t *testing.T, uid string) []paper {
+	t.Helper()
+	const app = "app1"
+	sum := sha256.Sum256([]byte("d1"))
+	all := []paper{
+		{"kyc_drafts", "application_id='app1'", "payload", `{"fields":{}}`, []string{"issuer", uid, app, "1", "BUSINESS", "3"}},
+		{"kyc_applications", "version=1", "payload", `{"digest":"d1"}`, []string{"issuer", uid, app, "1", "BUSINESS", "3"}},
+		{"kyc_beneficial_owners", "version=1", "details", `{"name":"A"}`, []string{"issuer", uid, app, "1", numbered("o1"), "true", "25.5", "false"}},
+		{"kyc_review_events", "actor='ops-1'", "note", "blurred", []string{"issuer", uid, app, "1", "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "", "Send it again."}},
+		{"kyc_attachments", "slot='ownerId'", "dek", strings.Repeat("k", 32), []string{"issuer", uid, numbered("d1"), "ownerId", numbered("o1"), "image/png", "10", hex.EncodeToString(sum[:]), "quarantine/d1"}},
+	}
+	sealed := map[string]string{}
+	for _, p := range all {
+		nonce := make([]byte, 12)
+		_, _ = rand.Read(nonce)
+		place := ports.Canonical(append([]string{p.table, p.column}, p.place...)...).Reveal()
+		sealed[p.table] = "'\\x" + hex.EncodeToString(paperSeal(t, 1).Seal(nonce, nonce, []byte(p.text), []byte(place))) + "'"
+	}
+	mac := hmac.New(sha256.New, paperKey(1, "digest"))
+	mac.Write([]byte(ports.Canonical("kyc_applications", "issuer", uid, app, "1", "d1").Reveal()))
+	d.past(t, kycDraft+"'app1','"+uid+"','BUSINESS',"+sealed["kyc_drafts"]+",1,3);"+
+		kycSubmit+"'app1',1,'"+uid+"','BUSINESS','sub1',1,'\\x"+hex.EncodeToString(mac.Sum(nil))+"',1,"+sealed["kyc_applications"]+",1,1,1,3);"+
+		kycOwner+"'app1',1,@o1@,"+sealed["kyc_beneficial_owners"]+",1,true,25.5,false);"+
+		strings.Replace(kycReview, "customer_reason)", "customer_reason,note_cipher,note_key_version)", 1)+"'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send it again.',"+sealed["kyc_review_events"]+",1),"+
+		"('issuer','app1',1,'ops-2','OPERATOR','PENDING_INTERNAL','PENDING_INTERNAL','',NULL,NULL);"+
+		kycAttachment+"@d1@,'"+uid+"','ownerId',@o1@,'image/png',10,#d1#,'quarantine/d1',"+sealed["kyc_attachments"]+",1)")
+	return all
+}
+
+// Identity documents are kept for years. Everything sealed for them moves to the
+// next key, and nothing that was tampered with does.
+func TestWalletNewKeyPapers(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	uid := openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test").pass.Session.UID
+	all := d.papers(t, uid)
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	change := func(p paper, column string) {
+		t.Helper()
+		d.past(t, "UPDATE "+p.table+" SET "+column+"=set_byte("+column+",20,get_byte("+column+",20)#1) WHERE "+p.row)
+	}
+	// Before the owner registers a key, the service cannot move anything at all.
+	for _, p := range all {
+		key := p.column + "_key_version"
+		set := p.column + "_cipher=" + p.column + "_cipher||'\\x01'," + key + "=9"
+		if p.table == "kyc_applications" {
+			set += ",content_hmac=sha256(content_hmac),content_hmac_key_version=9"
+		}
+		if err := d.try(ctx, d.b, "UPDATE "+p.table+" SET "+set+" WHERE "+p.row); !refusedBy(err, "LP013 not registered") {
+			t.Error(p.table, "took a key that nobody registered", err)
+		}
+	}
+	for _, p := range all {
+		change(p, p.column+"_cipher")
+	}
+	stuck := func(replaced, left string) {
+		t.Helper()
+		got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+		if !errors.Is(err, postgres.ErrRekeyLeft) || len(got) != 10 {
+			t.Fatal("replaced what does not open", got, err)
+		}
+		out := ""
+		for i, r := range got[5:] {
+			if out += fmt.Sprint(r.Replaced, r.Left, r.Kept, ";"); r.Table != all[i].table {
+				t.Fatal("wrong table", got)
+			}
+		}
+		if out != replaced+left {
+			t.Fatal("wrong count", out)
+		}
+		expect(t, d.a, "(SELECT count(*)=6 FROM wallet_key_versions WHERE table_name LIKE 'kyc%' AND closed_at IS NULL)")
+	}
+	stuck("", "0 1 0;0 1 0;0 1 0;0 1 0;0 1 0;")
+	for _, p := range all {
+		change(p, p.column+"_cipher")
+	}
+	// The text opens, but its digest is not the one of the row.
+	change(all[1], "content_hmac")
+	stuck("1 0 0;", "0 1 0;1 0 0;1 0 0;1 0 0;")
+	change(all[1], "content_hmac")
+	_, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	requireOK(t, err)
+	for _, p := range all {
+		var version int32
+		var sealed []byte
+		requireOK(t, d.b.QueryRow(ctx, "SELECT "+p.column+"_key_version,"+p.column+"_cipher FROM "+p.table+" WHERE "+p.row).Scan(&version, &sealed))
+		place := []byte(ports.Canonical(append([]string{p.table, p.column}, p.place...)...).Reveal())
+		text, err := paperSeal(t, 2).Open(nil, sealed[:12], sealed[12:], place)
+		if version != 2 || err != nil || string(text) != p.text {
+			t.Error(p.table, "does not open under the next key alone", version, err)
+		}
+	}
+	mac := hmac.New(sha256.New, paperKey(2, "digest"))
+	mac.Write([]byte(ports.Canonical("kyc_applications", "issuer", uid, "app1", "1", "d1").Reveal()))
+	expect(t, d.a, "(SELECT content_hmac='\\x"+hex.EncodeToString(mac.Sum(nil))+"' AND content_hmac_key_version=2 FROM kyc_applications)"+
+		" AND (SELECT count(*)=5 FROM wallet_rekeys WHERE table_name LIKE 'kyc%') AND (SELECT count(*)=1 FROM kyc_review_events WHERE note_cipher IS NULL)")
+}
+
+// A process that nobody has told yet writes to a table that is closed already,
+// while the command is still busy with the later ones. Without another look at
+// all of them the older key would be thrown away and this customer be lost.
+func TestWalletNewKeyGap(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
+	_, err := d.a.Exec(ctx, `CREATE FUNCTION late_writer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac_key_version,email_hmac,locale,login_revision)
+		VALUES('issuer','late',decode(repeat('ab',40),'hex'),1,1,sha256('late'),'en-US',1);
+		INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
+		VALUES('issuer','late',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('login'));
+		RETURN NULL; END $$;
+		CREATE TRIGGER late_writer AFTER UPDATE ON wallet_key_versions FOR EACH ROW
+		WHEN (NEW.table_name='wallet_mail_outbox' AND NEW.key_column='payload_key_version') EXECUTE FUNCTION late_writer()`)
+	requireOK(t, err)
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	if !errors.Is(err, postgres.ErrRekeyClosed) {
+		t.Fatal("did not see the late customer", got, err)
+	}
+	if got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1, Left: 1}) || got[4].Left != 0 {
+		t.Fatal("wrong count", got)
+	}
+	expect(t, d.a, "NOT EXISTS (SELECT FROM wallet_key_versions WHERE closed_at IS NULL) AND (SELECT count(*)=1 FROM wallet_users WHERE email_hmac_key_version=1)")
+	// The version stays closed, whoever asks again.
+	if got, err = service.store.Rekey(ctx, owner, "owner", "case-2"); !errors.Is(err, postgres.ErrRekeyClosed) || got != nil {
+		t.Fatal("used a closed key", got, err)
+	}
+}
+
 // Tables that no group replaces are named, and the command does not claim to be
 // done while one of them needs the older key.
 func TestWalletNewKeyElsewhere(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	ctx := t.Context()
-	p := openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
-	d.past(t, kycDraft+"'app1','"+p.pass.Session.UID+"','INDIVIDUAL',~d1~,1)")
+	openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
+	d.past(t, "INSERT INTO wallet_beneficiaries(entity_id,beneficiary_id,wallet_account_id,client_beneficiary_id,currency,rail,intent_hmac,intent_hmac_key_version,target_cipher,target_key_version,target_hmac,target_hmac_key_version,display_target)"+
+		" VALUES('issuer','ben1','w1','c1','USD','USD_ABA',#i#,1,~t~,1,#t#,1,'****1')")
 	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
 	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
 	if !errors.Is(err, postgres.ErrRekeyOther) {
 		t.Fatal("said that all is done", got, err)
 	}
-	if len(got) != 6 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || got[5] != (postgres.Rekeyed{Table: "kyc_drafts", Left: 1}) {
+	if len(got) != 11 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || got[10] != (postgres.Rekeyed{Table: "wallet_beneficiaries", Left: 1}) {
 		t.Fatal("wrong tables", got)
 	}
-	d.past(t, "UPDATE kyc_drafts SET payload_key_version=2")
+	d.past(t, "UPDATE wallet_beneficiaries SET intent_hmac_key_version=2,target_key_version=2,target_hmac_key_version=2")
 	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
-	if requireOK(t, err); len(got) != 5 {
+	if requireOK(t, err); len(got) != 10 {
 		t.Fatal("wrong tables", got)
 	}
 
@@ -306,8 +468,9 @@ func TestWalletNewKeyElsewhere(t *testing.T) {
 	for _, r := range got {
 		covered[r.Table] = true
 	}
+	_, others, _ := strings.Cut(string(raw), "-- name: OtherWalletKeys")
 	named := map[string]string{}
-	for _, m := range regexp.MustCompile(`FROM (\w+) WHERE ([^\n]*_version <> [^\n]*)`).FindAllStringSubmatch(string(raw), -1) {
+	for _, m := range regexp.MustCompile(`FROM (\w+) WHERE ([^\n]*_version <> [^\n]*)`).FindAllStringSubmatch(others, -1) {
 		named[m[1]] = " " + m[2]
 	}
 	rows, err := d.a.Query(ctx, "SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema,table_name)"+
@@ -320,7 +483,7 @@ func TestWalletNewKeyElsewhere(t *testing.T) {
 			t.Error("a key that nobody mentions", k)
 		}
 	}
-	if len(keys) < 30 || len(named) != 14 {
+	if len(keys) < 30 || len(named) != 9 {
 		t.Fatal("nothing compared", len(keys), len(named))
 	}
 }

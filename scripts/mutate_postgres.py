@@ -877,10 +877,29 @@ def wallet_security(probe):
     probe(store, "wallet_recovery.go", "s.overdue(ctx, f, who, c.UID)", "error(nil)", "TestWalletRecovery")
     probe(store, "wallet_recovery.go", "Reviewer: by, Reason: in.Reason}", 'Reviewer: by, Reason: "seen"}', "TestWalletRecovery")
     probe(store, "wallet_rekey.go", "if user.EmailKeyVersion < target {", "if true {", "TestWalletNewKeyAfterMove")
-    probe(store, "wallet_rekey.go", "err == nil && len(others) > 0", "false", "TestWalletNewKeyElsewhere")
+    probe(store, "wallet_rekey.go", "case len(others) > 0:", "case false:", "TestWalletNewKeyElsewhere")
+    probe(store, "wallet_rekey.go", "case behind:", "case false:", "TestWalletNewKeyGap")
     probe(store, "wallet_rekey.go", "		if failure != nil {\n			return nil\n		}\n", "", "TestWalletNewKeyRefuses")
     probe(store, "wallet_rekey.go", " || !hmac.Equal(s.content(row.PayloadHmacKeyVersion, row.Template, text), row.PayloadHmac)", "", "TestWalletNewKeyRefuses")
     probe(store, "wallet_rekey.go", "		if c.NewEmailKeyVersion < target {", "		if true {", "TestWalletNewKey")
+
+
+def wallet_kyc(probe):
+    """OC05: the sealed papers of a customer and their next key."""
+    sql, store = "internal/gen/db", "internal/adapters/postgres"
+    probe(store, "inbox_vault.go", '"octoport-kyc/v1"', '"octoport-wallet/v1"', "TestWalletNewKeyPapers")
+    probe(store, "kyc_seals.go", "names = append(names, fmt.Sprint(part))", "_ = part", "TestWalletNewKeyPapers")
+    probe(store, "kyc_seals.go", "!hmac.Equal(kycDigest(old.digest", "false && !hmac.Equal(kycDigest(old.digest", "TestWalletNewKeyPapers")
+    probe(sql, "wallet_rekey.sql.go", "'kyc_attachments', count(*), 0", "'kyc_attachments', 0, count(*)", "TestWalletNewKeyPapers")
+    probe(sql, "wallet_rekey.sql.go", "'kyc_review_events', count(*), 0", "'kyc_review_events', 0, count(*)", "TestWalletNewKeyPapers")
+    probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
+    probe(sql, "wallet_auth.sql.go", " AND a.scan_status = 'CLEAN'))::boolean AS checked", "))::boolean AS checked", "TestWalletRecovery")
+    probe(sql, "wallet_auth.sql.go", " AND a.uid = r.uid AND a.attachment_id", " AND a.attachment_id", "TestWalletRecovery")
+    probe(store, "wallet_kyc.go", "if err == nil && in.Revision == old.Revision {", "if err == nil && in.Revision == -old.Revision {", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "FROM kyc_applications WHERE entity_id = $1 AND uid = $2", "FROM kyc_applications WHERE entity_id = $1 AND $2::text <> ''", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "'REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR'", "'REJECTED_INTERNAL'", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "slot <> 'recoveryIdentity'", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "detached_at IS NULL", "TestWalletDraft")
 
 
 def register(probe):
@@ -888,6 +907,7 @@ def register(probe):
     wallet_tables(probe)
     wallet_signin(probe)
     wallet_security(probe)
+    wallet_kyc(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")

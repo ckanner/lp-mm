@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
@@ -62,9 +63,12 @@ func (w Wallet) serve(ctx context.Context, c *app.RequestContext, r id.Request, 
 	}
 	out, err := w.answer(ctx, c, r, route)
 	var refusal auth.Refusal
+	var incomplete kyc.Refusal
 	switch {
 	case errors.As(err, &refusal):
-		w.refuseUntil(c, r, refusal.Code, refusal.RetryAt)
+		w.explain(c, r, refusal.Code, refusal.RetryAt, nil)
+	case errors.As(err, &incomplete):
+		w.explain(c, r, incomplete.Code, time.Time{}, incomplete.Fields)
 	case errors.Is(err, id.ErrLogin):
 		w.refuse(c, r, "UNAUTHENTICATED")
 	case errors.Is(err, id.ErrDenied):
@@ -121,7 +125,7 @@ func (w Wallet) calls() map[string]walletCall {
 		forgotRoute: w.forgotPassword, resetRoute: w.resetPassword, passwordRoute: w.changePassword, fundRoute: w.setFundPassword,
 		changeRoute: w.changeEmail, readChangeRoute: w.readEmailChange, cancelChangeRoute: w.cancelEmailChange, confirmChangeRoute: w.confirmEmailChange,
 		enrollRoute: w.enrollTotp, bindRoute: w.confirmTotp, recoveryMailRoute: w.sendRecoveryMail, recoverRoute: w.startRecovery, readRecoveryRoute: w.readRecovery,
-		localeRoute: w.setLocale,
+		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft,
 	}
 }
 

@@ -283,9 +283,9 @@ UPDATE wallet_users u SET email_cipher = c.new_email_cipher, email_key_version =
 FROM wallet_email_changes c WHERE c.entity_id = sqlc.arg(entity_id) AND c.change_id = sqlc.arg(change_id) AND u.entity_id = c.entity_id AND u.uid = c.uid;
 
 -- name: LockWalletDocument :one
--- Its owner sent it for this purpose, and nobody has refused or removed it.
+-- Its owner sent it for this purpose, and nobody has refused, replaced or removed it.
 SELECT attachment_id FROM kyc_attachments WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id) AND slot = 'recoveryIdentity'
-    AND deleted_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE;
+    AND detached_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE;
 
 -- name: AddWalletRecovery :exec
 INSERT INTO wallet_recoveries (entity_id, recovery_id, uid, kind, attachment_id, fund_revision, identity_revision)
@@ -307,9 +307,11 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'PEND
 SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id)), '')::text AS uid;
 
 -- name: ReadWalletRecovery :one
--- Read under the lock of its user, which every change of it takes first.
-SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by FROM wallet_recoveries
-WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
+-- Read under the lock of its user, which every change of it takes first. A
+-- document counts once it has passed the scanner.
+SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by, (attachment_id IS NULL OR EXISTS (
+    SELECT FROM kyc_attachments a WHERE a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id AND a.scan_status = 'CLEAN'))::boolean AS checked
+FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id);
 
 -- name: ReviewWalletRecovery :exec
 UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason) WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
