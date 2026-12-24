@@ -11,6 +11,77 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activateWalletFactor = `-- name: ActivateWalletFactor :exec
+UPDATE wallet_totp_factors SET status = 'ACTIVE', last_step = $1 WHERE entity_id = $2 AND uid = $3 AND factor_id = $4
+`
+
+type ActivateWalletFactorParams struct {
+	Step     int64
+	EntityID string
+	Uid      string
+	FactorID string
+}
+
+// The code that proves the new authenticator is spent with it.
+func (q *Queries) ActivateWalletFactor(ctx context.Context, arg ActivateWalletFactorParams) error {
+	_, err := q.db.Exec(ctx, activateWalletFactor,
+		arg.Step,
+		arg.EntityID,
+		arg.Uid,
+		arg.FactorID,
+	)
+	return err
+}
+
+const addWalletChangeToken = `-- name: AddWalletChangeToken :exec
+INSERT INTO wallet_email_tokens (token_hash, entity_id, uid, purpose, subject_id, target_email_hmac, target_email_hmac_key_version, identity_revision, expires_at)
+SELECT $1::bytea, c.entity_id, c.uid, 'CHANGE_EMAIL', c.change_id, CASE WHEN $2::boolean THEN c.old_email_hmac ELSE c.new_email_hmac END,
+    c.new_email_hmac_key_version, c.identity_revision, c.expires_at
+FROM wallet_email_changes c WHERE c.entity_id = $3 AND c.change_id = $4
+`
+
+type AddWalletChangeTokenParams struct {
+	TokenHash []byte
+	OldSide   bool
+	EntityID  string
+	ChangeID  string
+}
+
+// Both links end together with the change.
+func (q *Queries) AddWalletChangeToken(ctx context.Context, arg AddWalletChangeTokenParams) error {
+	_, err := q.db.Exec(ctx, addWalletChangeToken,
+		arg.TokenHash,
+		arg.OldSide,
+		arg.EntityID,
+		arg.ChangeID,
+	)
+	return err
+}
+
+const addWalletCooldown = `-- name: AddWalletCooldown :exec
+INSERT INTO wallet_security_cooldowns (entity_id, cooldown_id, uid, reason, hours)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddWalletCooldownParams struct {
+	EntityID   string
+	CooldownID string
+	Uid        string
+	Reason     string
+	Hours      int32
+}
+
+func (q *Queries) AddWalletCooldown(ctx context.Context, arg AddWalletCooldownParams) error {
+	_, err := q.db.Exec(ctx, addWalletCooldown,
+		arg.EntityID,
+		arg.CooldownID,
+		arg.Uid,
+		arg.Reason,
+		arg.Hours,
+	)
+	return err
+}
+
 const addWalletCredential = `-- name: AddWalletCredential :exec
 INSERT INTO wallet_login_credentials (entity_id, uid, revision, algorithm, memory_kib, iterations, parallelism, salt, password_hash)
 VALUES ($1, $2, $3, 'ARGON2ID', $4, $5, $6, $7, $8)
@@ -37,6 +108,42 @@ func (q *Queries) AddWalletCredential(ctx context.Context, arg AddWalletCredenti
 		arg.Parallelism,
 		arg.Salt,
 		arg.PasswordHash,
+	)
+	return err
+}
+
+const addWalletEmailChange = `-- name: AddWalletEmailChange :exec
+INSERT INTO wallet_email_changes (entity_id, change_id, uid, old_email_hmac, old_email_hmac_key_version, new_email_cipher, new_email_key_version, new_email_hmac, new_email_hmac_key_version,
+    old_required, identity_revision, expires_at)
+SELECT u.entity_id, $1::text, u.uid, u.email_hmac, u.email_hmac_key_version, $2::bytea, $3::integer,
+    ($4::bytea[])[array_position($5::integer[], u.email_hmac_key_version)], u.email_hmac_key_version,
+    u.email_verified_at IS NOT NULL, u.identity_revision, clock_timestamp() + $6::bigint * interval '1 microsecond'
+FROM wallet_users u WHERE u.entity_id = $7 AND u.uid = $8
+`
+
+type AddWalletEmailChangeParams struct {
+	ChangeID       string
+	NewEmailCipher []byte
+	KeyVersion     int32
+	Digests        [][]byte
+	Versions       []int32
+	LifeUs         int64
+	EntityID       string
+	Uid            string
+}
+
+// Both digests use the key of the address that the user has now, because the
+// table compares them.
+func (q *Queries) AddWalletEmailChange(ctx context.Context, arg AddWalletEmailChangeParams) error {
+	_, err := q.db.Exec(ctx, addWalletEmailChange,
+		arg.ChangeID,
+		arg.NewEmailCipher,
+		arg.KeyVersion,
+		arg.Digests,
+		arg.Versions,
+		arg.LifeUs,
+		arg.EntityID,
+		arg.Uid,
 	)
 	return err
 }
@@ -73,6 +180,68 @@ func (q *Queries) AddWalletEvent(ctx context.Context, arg AddWalletEventParams) 
 	return err
 }
 
+const addWalletFactor = `-- name: AddWalletFactor :one
+INSERT INTO wallet_totp_factors (entity_id, factor_id, uid, secret_cipher, secret_key_version)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING (created_at + $6::bigint * interval '1 microsecond')::timestamptz AS expires_at
+`
+
+type AddWalletFactorParams struct {
+	EntityID     string
+	FactorID     string
+	Uid          string
+	SecretCipher []byte
+	KeyVersion   int32
+	EnrolUs      int64
+}
+
+func (q *Queries) AddWalletFactor(ctx context.Context, arg AddWalletFactorParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, addWalletFactor,
+		arg.EntityID,
+		arg.FactorID,
+		arg.Uid,
+		arg.SecretCipher,
+		arg.KeyVersion,
+		arg.EnrolUs,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
+const addWalletFundPassword = `-- name: AddWalletFundPassword :one
+INSERT INTO wallet_fund_passwords (entity_id, uid, revision, algorithm, memory_kib, iterations, parallelism, salt, password_hash)
+SELECT $1::text, $2::text, coalesce(max(p.revision), 0) + 1, 'ARGON2ID', $3::integer, $4::integer, $5::integer,
+    $6::bytea, $7::bytea
+FROM wallet_fund_passwords p WHERE p.entity_id = $1 AND p.uid = $2
+RETURNING revision
+`
+
+type AddWalletFundPasswordParams struct {
+	EntityID     string
+	Uid          string
+	MemoryKib    int32
+	Iterations   int32
+	Parallelism  int32
+	Salt         []byte
+	PasswordHash []byte
+}
+
+func (q *Queries) AddWalletFundPassword(ctx context.Context, arg AddWalletFundPasswordParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addWalletFundPassword,
+		arg.EntityID,
+		arg.Uid,
+		arg.MemoryKib,
+		arg.Iterations,
+		arg.Parallelism,
+		arg.Salt,
+		arg.PasswordHash,
+	)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
 const addWalletMail = `-- name: AddWalletMail :exec
 INSERT INTO wallet_mail_outbox (entity_id, mail_id, uid, idempotency_key, template, payload_hmac, payload_hmac_key_version, payload_cipher, payload_key_version, max_attempts)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $7, $9)
@@ -101,6 +270,34 @@ func (q *Queries) AddWalletMail(ctx context.Context, arg AddWalletMailParams) er
 		arg.KeyVersion,
 		arg.PayloadCipher,
 		arg.MaxAttempts,
+	)
+	return err
+}
+
+const addWalletRecovery = `-- name: AddWalletRecovery :exec
+INSERT INTO wallet_recoveries (entity_id, recovery_id, uid, kind, attachment_id, fund_revision, identity_revision)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type AddWalletRecoveryParams struct {
+	EntityID         string
+	RecoveryID       string
+	Uid              string
+	Kind             string
+	AttachmentID     pgtype.Text
+	FundRevision     pgtype.Int8
+	IdentityRevision int64
+}
+
+func (q *Queries) AddWalletRecovery(ctx context.Context, arg AddWalletRecoveryParams) error {
+	_, err := q.db.Exec(ctx, addWalletRecovery,
+		arg.EntityID,
+		arg.RecoveryID,
+		arg.Uid,
+		arg.Kind,
+		arg.AttachmentID,
+		arg.FundRevision,
+		arg.IdentityRevision,
 	)
 	return err
 }
@@ -226,6 +423,75 @@ func (q *Queries) ClaimWalletMail(ctx context.Context, arg ClaimWalletMailParams
 	return i, err
 }
 
+const closeWalletEmailChange = `-- name: CloseWalletEmailChange :execrows
+WITH links AS (
+    UPDATE wallet_email_tokens t SET voided_at = clock_timestamp() WHERE t.entity_id = $1 AND t.uid = $2 AND t.purpose = 'CHANGE_EMAIL' AND t.consumed_at IS NULL AND t.voided_at IS NULL
+)
+UPDATE wallet_email_changes c SET status = CASE WHEN c.expires_at <= clock_timestamp() THEN 'EXPIRED' ELSE 'CANCELLED' END
+WHERE c.entity_id = $1 AND c.uid = $2 AND c.status = 'PENDING'
+`
+
+type CloseWalletEmailChangeParams struct {
+	EntityID string
+	Uid      string
+}
+
+func (q *Queries) CloseWalletEmailChange(ctx context.Context, arg CloseWalletEmailChangeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeWalletEmailChange, arg.EntityID, arg.Uid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const completeWalletChange = `-- name: CompleteWalletChange :exec
+UPDATE wallet_email_changes SET status = 'COMPLETED' WHERE entity_id = $1 AND change_id = $2
+`
+
+type CompleteWalletChangeParams struct {
+	EntityID string
+	ChangeID string
+}
+
+func (q *Queries) CompleteWalletChange(ctx context.Context, arg CompleteWalletChangeParams) error {
+	_, err := q.db.Exec(ctx, completeWalletChange, arg.EntityID, arg.ChangeID)
+	return err
+}
+
+const confirmWalletNewAddress = `-- name: ConfirmWalletNewAddress :one
+UPDATE wallet_email_changes SET new_confirmed_at = clock_timestamp() WHERE entity_id = $1 AND change_id = $2 AND status = 'PENDING'
+RETURNING (old_confirmed_at IS NOT NULL OR NOT old_required)::boolean AS complete
+`
+
+type ConfirmWalletNewAddressParams struct {
+	EntityID string
+	ChangeID string
+}
+
+func (q *Queries) ConfirmWalletNewAddress(ctx context.Context, arg ConfirmWalletNewAddressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, confirmWalletNewAddress, arg.EntityID, arg.ChangeID)
+	var complete bool
+	err := row.Scan(&complete)
+	return complete, err
+}
+
+const confirmWalletOldAddress = `-- name: ConfirmWalletOldAddress :one
+UPDATE wallet_email_changes SET old_confirmed_at = clock_timestamp() WHERE entity_id = $1 AND change_id = $2 AND status = 'PENDING'
+RETURNING (new_confirmed_at IS NOT NULL)::boolean AS complete
+`
+
+type ConfirmWalletOldAddressParams struct {
+	EntityID string
+	ChangeID string
+}
+
+func (q *Queries) ConfirmWalletOldAddress(ctx context.Context, arg ConfirmWalletOldAddressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, confirmWalletOldAddress, arg.EntityID, arg.ChangeID)
+	var complete bool
+	err := row.Scan(&complete)
+	return complete, err
+}
+
 const countWalletAttempt = `-- name: CountWalletAttempt :one
 WITH counted AS (
     UPDATE wallet_login_guards g SET
@@ -271,6 +537,44 @@ func (q *Queries) CountWalletAttempt(ctx context.Context, arg CountWalletAttempt
 	return i, err
 }
 
+const decideWalletRecovery = `-- name: DecideWalletRecovery :exec
+UPDATE wallet_recoveries SET status = $1, decided_by = $2, decided_at = clock_timestamp(), reason = $3
+WHERE entity_id = $4 AND recovery_id = $5
+`
+
+type DecideWalletRecoveryParams struct {
+	Status     string
+	Reviewer   pgtype.Text
+	Reason     string
+	EntityID   string
+	RecoveryID string
+}
+
+func (q *Queries) DecideWalletRecovery(ctx context.Context, arg DecideWalletRecoveryParams) error {
+	_, err := q.db.Exec(ctx, decideWalletRecovery,
+		arg.Status,
+		arg.Reviewer,
+		arg.Reason,
+		arg.EntityID,
+		arg.RecoveryID,
+	)
+	return err
+}
+
+const dropWalletEnrolment = `-- name: DropWalletEnrolment :exec
+UPDATE wallet_totp_factors SET status = 'RETIRED' WHERE entity_id = $1 AND uid = $2 AND status = 'ENROLLING'
+`
+
+type DropWalletEnrolmentParams struct {
+	EntityID string
+	Uid      string
+}
+
+func (q *Queries) DropWalletEnrolment(ctx context.Context, arg DropWalletEnrolmentParams) error {
+	_, err := q.db.Exec(ctx, dropWalletEnrolment, arg.EntityID, arg.Uid)
+	return err
+}
+
 const dropWalletMail = `-- name: DropWalletMail :exec
 UPDATE wallet_mail_outbox SET status = 'FAILED', lease_owner = NULL, lease_until = NULL, last_error = 'INTERRUPTED'
 WHERE entity_id = $1 AND status = 'SENDING' AND lease_until <= clock_timestamp() AND attempts >= max_attempts
@@ -282,13 +586,37 @@ func (q *Queries) DropWalletMail(ctx context.Context, entityID string) error {
 	return err
 }
 
+const endWalletIdentity = `-- name: EndWalletIdentity :exec
+WITH links AS (
+    UPDATE wallet_email_tokens t SET voided_at = clock_timestamp() WHERE t.entity_id = $1 AND t.uid = $2 AND t.consumed_at IS NULL AND t.voided_at IS NULL
+), changes AS (
+    UPDATE wallet_email_changes c SET status = 'CANCELLED' WHERE c.entity_id = $1 AND c.uid = $2 AND c.status = 'PENDING'
+), requests AS (
+    UPDATE wallet_recoveries r SET status = 'REJECTED', decided_by = 'identity-change', decided_at = clock_timestamp(), reason = 'the identity has changed since the request'
+    WHERE r.entity_id = $1 AND r.uid = $2 AND r.status = 'PENDING_REVIEW'
+), factors AS (
+    UPDATE wallet_totp_factors f SET status = 'RETIRED' WHERE f.entity_id = $1 AND f.uid = $2 AND f.status = 'ENROLLING'
+)
+UPDATE wallet_sessions s SET revoked_at = clock_timestamp() WHERE s.entity_id = $1 AND s.uid = $2 AND s.revoked_at IS NULL
+`
+
+type EndWalletIdentityParams struct {
+	EntityID string
+	Uid      string
+}
+
+// Whatever was issued to the identity that has just ended: links, the change of
+// the address, a request for recovery, an enrolment and every session.
+func (q *Queries) EndWalletIdentity(ctx context.Context, arg EndWalletIdentityParams) error {
+	_, err := q.db.Exec(ctx, endWalletIdentity, arg.EntityID, arg.Uid)
+	return err
+}
+
 const findWalletUser = `-- name: FindWalletUser :one
-SELECT u.uid, u.status, u.identity_revision, u.login_revision, c.salt, c.password_hash, c.memory_kib, c.iterations, c.parallelism,
-    EXISTS (SELECT FROM wallet_totp_factors f WHERE f.entity_id = u.entity_id AND f.uid = u.uid AND f.status = 'ACTIVE')::boolean AS two_factor,
+SELECT u.uid,
     EXISTS (SELECT FROM wallet_security_events e WHERE e.entity_id = u.entity_id AND e.uid = u.uid AND e.succeeded AND e.kind IN ('SIGN_IN', 'EMAIL_VERIFY', 'PASSWORD_RESET')
         AND e.ip_hmac = ANY($1::bytea[]) AND e.created_at > clock_timestamp() - $2::bigint * interval '1 microsecond')::boolean AS familiar
-FROM wallet_users u JOIN wallet_login_credentials c ON c.entity_id = u.entity_id AND c.uid = u.uid AND c.revision = u.login_revision
-WHERE u.entity_id = $3 AND u.email_hmac = ANY($4::bytea[])
+FROM wallet_users u WHERE u.entity_id = $3 AND u.email_hmac = ANY($4::bytea[])
 `
 
 type FindWalletUserParams struct {
@@ -299,17 +627,8 @@ type FindWalletUserParams struct {
 }
 
 type FindWalletUserRow struct {
-	Uid              string
-	Status           string
-	IdentityRevision int64
-	LoginRevision    int64
-	Salt             []byte
-	PasswordHash     []byte
-	MemoryKib        int32
-	Iterations       int32
-	Parallelism      int32
-	TwoFactor        bool
-	Familiar         bool
+	Uid      string
+	Familiar bool
 }
 
 func (q *Queries) FindWalletUser(ctx context.Context, arg FindWalletUserParams) (FindWalletUserRow, error) {
@@ -320,20 +639,28 @@ func (q *Queries) FindWalletUser(ctx context.Context, arg FindWalletUserParams) 
 		arg.Digests,
 	)
 	var i FindWalletUserRow
-	err := row.Scan(
-		&i.Uid,
-		&i.Status,
-		&i.IdentityRevision,
-		&i.LoginRevision,
-		&i.Salt,
-		&i.PasswordHash,
-		&i.MemoryKib,
-		&i.Iterations,
-		&i.Parallelism,
-		&i.TwoFactor,
-		&i.Familiar,
-	)
+	err := row.Scan(&i.Uid, &i.Familiar)
 	return i, err
+}
+
+const liveWalletToken = `-- name: LiveWalletToken :one
+SELECT coalesce((SELECT t.uid FROM wallet_email_tokens t JOIN wallet_users u ON u.entity_id = t.entity_id AND u.uid = t.uid
+    WHERE t.token_hash = $1 AND t.entity_id = $2 AND t.purpose = $3 AND t.identity_revision = u.identity_revision
+        AND u.status = 'ACTIVE' AND t.consumed_at IS NULL AND t.voided_at IS NULL AND t.expires_at > clock_timestamp()), '')::text AS uid
+`
+
+type LiveWalletTokenParams struct {
+	TokenHash []byte
+	EntityID  string
+	Purpose   string
+}
+
+// Nothing is decided here. UseWalletToken asks again under the lock of the user.
+func (q *Queries) LiveWalletToken(ctx context.Context, arg LiveWalletTokenParams) (string, error) {
+	row := q.db.QueryRow(ctx, liveWalletToken, arg.TokenHash, arg.EntityID, arg.Purpose)
+	var uid string
+	err := row.Scan(&uid)
+	return uid, err
 }
 
 const lockWalletAddress = `-- name: LockWalletAddress :exec
@@ -344,6 +671,25 @@ SELECT pg_advisory_xact_lock(hashtextextended(encode(d, 'hex'), 0)) FROM (SELECT
 func (q *Queries) LockWalletAddress(ctx context.Context, digests [][]byte) error {
 	_, err := q.db.Exec(ctx, lockWalletAddress, digests)
 	return err
+}
+
+const lockWalletDocument = `-- name: LockWalletDocument :one
+SELECT attachment_id FROM kyc_attachments WHERE entity_id = $1 AND uid = $2 AND attachment_id = $3 AND slot = 'recoveryIdentity'
+    AND deleted_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE
+`
+
+type LockWalletDocumentParams struct {
+	EntityID     string
+	Uid          string
+	AttachmentID string
+}
+
+// Its owner sent it for this purpose, and nobody has refused or removed it.
+func (q *Queries) LockWalletDocument(ctx context.Context, arg LockWalletDocumentParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockWalletDocument, arg.EntityID, arg.Uid, arg.AttachmentID)
+	var attachment_id string
+	err := row.Scan(&attachment_id)
+	return attachment_id, err
 }
 
 const lockWalletUser = `-- name: LockWalletUser :one
@@ -375,6 +721,48 @@ func (q *Queries) LockWalletUser(ctx context.Context, arg LockWalletUserParams) 
 	return i, err
 }
 
+const moveWalletAddress = `-- name: MoveWalletAddress :exec
+UPDATE wallet_users u SET email_cipher = c.new_email_cipher, email_key_version = c.new_email_key_version, email_hmac = c.new_email_hmac, email_hmac_key_version = c.new_email_hmac_key_version,
+    email_verified_at = clock_timestamp(), identity_revision = u.identity_revision + 1
+FROM wallet_email_changes c WHERE c.entity_id = $1 AND c.change_id = $2 AND u.entity_id = c.entity_id AND u.uid = c.uid
+`
+
+type MoveWalletAddressParams struct {
+	EntityID string
+	ChangeID string
+}
+
+// Its own link has verified the new address.
+func (q *Queries) MoveWalletAddress(ctx context.Context, arg MoveWalletAddressParams) error {
+	_, err := q.db.Exec(ctx, moveWalletAddress, arg.EntityID, arg.ChangeID)
+	return err
+}
+
+const moveWalletUser = `-- name: MoveWalletUser :one
+UPDATE wallet_users SET login_revision = coalesce($1::bigint, login_revision), fund_revision = coalesce($2::bigint, fund_revision),
+    identity_revision = identity_revision + 1
+WHERE entity_id = $3 AND uid = $4 RETURNING identity_revision
+`
+
+type MoveWalletUserParams struct {
+	LoginRevision pgtype.Int8
+	FundRevision  pgtype.Int8
+	EntityID      string
+	Uid           string
+}
+
+func (q *Queries) MoveWalletUser(ctx context.Context, arg MoveWalletUserParams) (int64, error) {
+	row := q.db.QueryRow(ctx, moveWalletUser,
+		arg.LoginRevision,
+		arg.FundRevision,
+		arg.EntityID,
+		arg.Uid,
+	)
+	var identity_revision int64
+	err := row.Scan(&identity_revision)
+	return identity_revision, err
+}
+
 const prepareWalletGuard = `-- name: PrepareWalletGuard :exec
 INSERT INTO wallet_login_guards (entity_id, kind, subject_hmac, subject_hmac_key_version)
 SELECT $1::text, $2::text, $3::bytea, $4::integer
@@ -400,6 +788,38 @@ func (q *Queries) PrepareWalletGuard(ctx context.Context, arg PrepareWalletGuard
 		arg.Digests,
 	)
 	return err
+}
+
+const readWalletRecovery = `-- name: ReadWalletRecovery :one
+SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by FROM wallet_recoveries
+WHERE entity_id = $1 AND recovery_id = $2
+`
+
+type ReadWalletRecoveryParams struct {
+	EntityID   string
+	RecoveryID string
+}
+
+type ReadWalletRecoveryRow struct {
+	Kind             string
+	Status           string
+	FundRevision     pgtype.Int8
+	IdentityRevision int64
+	ReviewedBy       string
+}
+
+// Read under the lock of its user, which every change of it takes first.
+func (q *Queries) ReadWalletRecovery(ctx context.Context, arg ReadWalletRecoveryParams) (ReadWalletRecoveryRow, error) {
+	row := q.db.QueryRow(ctx, readWalletRecovery, arg.EntityID, arg.RecoveryID)
+	var i ReadWalletRecoveryRow
+	err := row.Scan(
+		&i.Kind,
+		&i.Status,
+		&i.FundRevision,
+		&i.IdentityRevision,
+		&i.ReviewedBy,
+	)
+	return i, err
 }
 
 const readWalletSession = `-- name: ReadWalletSession :one
@@ -468,6 +888,20 @@ func (q *Queries) ReadWalletSession(ctx context.Context, arg ReadWalletSessionPa
 	return i, err
 }
 
+const retireWalletFactor = `-- name: RetireWalletFactor :exec
+UPDATE wallet_totp_factors SET status = 'RETIRED' WHERE entity_id = $1 AND uid = $2 AND status = 'ACTIVE'
+`
+
+type RetireWalletFactorParams struct {
+	EntityID string
+	Uid      string
+}
+
+func (q *Queries) RetireWalletFactor(ctx context.Context, arg RetireWalletFactorParams) error {
+	_, err := q.db.Exec(ctx, retireWalletFactor, arg.EntityID, arg.Uid)
+	return err
+}
+
 const returnWalletAttempt = `-- name: ReturnWalletAttempt :exec
 UPDATE wallet_login_guards SET failures = CASE kind WHEN 'PAIR' THEN 0 ELSE greatest(failures - 1, 0) END
 WHERE entity_id = $1 AND kind = $2 AND subject_hmac = ANY($3::bytea[])
@@ -483,6 +917,21 @@ type ReturnWalletAttemptParams struct {
 // The right password clears its own pair and takes back one attempt elsewhere.
 func (q *Queries) ReturnWalletAttempt(ctx context.Context, arg ReturnWalletAttemptParams) error {
 	_, err := q.db.Exec(ctx, returnWalletAttempt, arg.EntityID, arg.Kind, arg.Digests)
+	return err
+}
+
+const reviewWalletRecovery = `-- name: ReviewWalletRecovery :exec
+UPDATE wallet_recoveries SET reviewed_by = $1, reviewed_at = clock_timestamp() WHERE entity_id = $2 AND recovery_id = $3
+`
+
+type ReviewWalletRecoveryParams struct {
+	Reviewer   pgtype.Text
+	EntityID   string
+	RecoveryID string
+}
+
+func (q *Queries) ReviewWalletRecovery(ctx context.Context, arg ReviewWalletRecoveryParams) error {
+	_, err := q.db.Exec(ctx, reviewWalletRecovery, arg.Reviewer, arg.EntityID, arg.RecoveryID)
 	return err
 }
 
@@ -505,6 +954,21 @@ func (q *Queries) RevokeWalletSession(ctx context.Context, arg RevokeWalletSessi
 	var uid string
 	err := row.Scan(&uid)
 	return uid, err
+}
+
+const setWalletLocale = `-- name: SetWalletLocale :exec
+UPDATE wallet_users SET locale = $1 WHERE entity_id = $2 AND uid = $3
+`
+
+type SetWalletLocaleParams struct {
+	Locale   string
+	EntityID string
+	Uid      string
+}
+
+func (q *Queries) SetWalletLocale(ctx context.Context, arg SetWalletLocaleParams) error {
+	_, err := q.db.Exec(ctx, setWalletLocale, arg.Locale, arg.EntityID, arg.Uid)
+	return err
 }
 
 const settleWalletMail = `-- name: SettleWalletMail :execrows
@@ -532,6 +996,32 @@ func (q *Queries) SettleWalletMail(ctx context.Context, arg SettleWalletMailPara
 		arg.MailID,
 		arg.Owner,
 		arg.Attempt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const spendWalletCode = `-- name: SpendWalletCode :execrows
+UPDATE wallet_totp_factors SET last_step = $1::bigint
+WHERE entity_id = $2 AND uid = $3 AND factor_id = $4 AND status = 'ACTIVE' AND last_step < $1::bigint
+`
+
+type SpendWalletCodeParams struct {
+	Step     int64
+	EntityID string
+	Uid      string
+	FactorID string
+}
+
+// The window of a code is used once, whoever comes first.
+func (q *Queries) SpendWalletCode(ctx context.Context, arg SpendWalletCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, spendWalletCode,
+		arg.Step,
+		arg.EntityID,
+		arg.Uid,
+		arg.FactorID,
 	)
 	if err != nil {
 		return 0, err
@@ -576,18 +1066,24 @@ func (q *Queries) TouchWalletSession(ctx context.Context, sessionHash []byte) er
 
 const useWalletToken = `-- name: UseWalletToken :execrows
 UPDATE wallet_email_tokens SET consumed_at = clock_timestamp()
-WHERE token_hash = $1 AND purpose = $2 AND identity_revision = $3
+WHERE token_hash = $1 AND uid = $2 AND purpose = $3 AND identity_revision = $4
     AND consumed_at IS NULL AND voided_at IS NULL AND expires_at > clock_timestamp()
 `
 
 type UseWalletTokenParams struct {
 	TokenHash        []byte
+	Uid              string
 	Purpose          string
 	IdentityRevision int64
 }
 
 func (q *Queries) UseWalletToken(ctx context.Context, arg UseWalletTokenParams) (int64, error) {
-	result, err := q.db.Exec(ctx, useWalletToken, arg.TokenHash, arg.Purpose, arg.IdentityRevision)
+	result, err := q.db.Exec(ctx, useWalletToken,
+		arg.TokenHash,
+		arg.Uid,
+		arg.Purpose,
+		arg.IdentityRevision,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -635,6 +1131,229 @@ type WalletAddressTakenParams struct {
 
 func (q *Queries) WalletAddressTaken(ctx context.Context, arg WalletAddressTakenParams) (string, error) {
 	row := q.db.QueryRow(ctx, walletAddressTaken, arg.EntityID, arg.Digests)
+	var uid string
+	err := row.Scan(&uid)
+	return uid, err
+}
+
+const walletChangeOfLink = `-- name: WalletChangeOfLink :one
+SELECT c.uid, c.change_id, c.new_email_cipher, c.new_email_key_version, (t.target_email_hmac = c.old_email_hmac)::boolean AS old_side
+FROM wallet_email_tokens t JOIN wallet_email_changes c ON c.entity_id = t.entity_id AND c.uid = t.uid AND c.change_id = t.subject_id
+WHERE t.token_hash = $1 AND t.entity_id = $2 AND t.purpose = 'CHANGE_EMAIL'
+`
+
+type WalletChangeOfLinkParams struct {
+	TokenHash []byte
+	EntityID  string
+}
+
+type WalletChangeOfLinkRow struct {
+	Uid                string
+	ChangeID           string
+	NewEmailCipher     []byte
+	NewEmailKeyVersion int32
+	OldSide            bool
+}
+
+func (q *Queries) WalletChangeOfLink(ctx context.Context, arg WalletChangeOfLinkParams) (WalletChangeOfLinkRow, error) {
+	row := q.db.QueryRow(ctx, walletChangeOfLink, arg.TokenHash, arg.EntityID)
+	var i WalletChangeOfLinkRow
+	err := row.Scan(
+		&i.Uid,
+		&i.ChangeID,
+		&i.NewEmailCipher,
+		&i.NewEmailKeyVersion,
+		&i.OldSide,
+	)
+	return i, err
+}
+
+const walletEmailChange = `-- name: WalletEmailChange :one
+SELECT change_id, new_email_cipher, new_email_key_version, old_required, (old_confirmed_at IS NOT NULL)::boolean AS old_confirmed, (new_confirmed_at IS NOT NULL)::boolean AS new_confirmed,
+    (CASE WHEN status = 'PENDING' AND expires_at <= clock_timestamp() THEN 'EXPIRED' ELSE status END)::text AS status, expires_at,
+    (created_at + $1::bigint * interval '1 microsecond')::timestamptz AS resend_at
+FROM wallet_email_changes WHERE entity_id = $2 AND uid = $3 ORDER BY created_at DESC LIMIT 1
+`
+
+type WalletEmailChangeParams struct {
+	GapUs    int64
+	EntityID string
+	Uid      string
+}
+
+type WalletEmailChangeRow struct {
+	ChangeID           string
+	NewEmailCipher     []byte
+	NewEmailKeyVersion int32
+	OldRequired        bool
+	OldConfirmed       bool
+	NewConfirmed       bool
+	Status             string
+	ExpiresAt          pgtype.Timestamptz
+	ResendAt           pgtype.Timestamptz
+}
+
+func (q *Queries) WalletEmailChange(ctx context.Context, arg WalletEmailChangeParams) (WalletEmailChangeRow, error) {
+	row := q.db.QueryRow(ctx, walletEmailChange, arg.GapUs, arg.EntityID, arg.Uid)
+	var i WalletEmailChangeRow
+	err := row.Scan(
+		&i.ChangeID,
+		&i.NewEmailCipher,
+		&i.NewEmailKeyVersion,
+		&i.OldRequired,
+		&i.OldConfirmed,
+		&i.NewConfirmed,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.ResendAt,
+	)
+	return i, err
+}
+
+const walletEnrolment = `-- name: WalletEnrolment :one
+SELECT coalesce((SELECT f.factor_id FROM wallet_totp_factors f WHERE f.entity_id = $1 AND f.uid = $2 AND f.status = 'ENROLLING'
+    AND f.created_at > clock_timestamp() - $3::bigint * interval '1 microsecond'), '')::text AS factor_id
+`
+
+type WalletEnrolmentParams struct {
+	EntityID string
+	Uid      string
+	EnrolUs  int64
+}
+
+func (q *Queries) WalletEnrolment(ctx context.Context, arg WalletEnrolmentParams) (string, error) {
+	row := q.db.QueryRow(ctx, walletEnrolment, arg.EntityID, arg.Uid, arg.EnrolUs)
+	var factor_id string
+	err := row.Scan(&factor_id)
+	return factor_id, err
+}
+
+const walletEvidence = `-- name: WalletEvidence :one
+SELECT u.status, u.locale, u.email_cipher, u.email_key_version, (u.email_verified_at IS NOT NULL)::boolean AS verified,
+    u.identity_revision, u.login_revision, coalesce(u.fund_revision, 0)::bigint AS fund_revision,
+    c.salt, c.password_hash, c.memory_kib, c.iterations, c.parallelism,
+    p.salt AS fund_salt, p.password_hash AS fund_hash, p.memory_kib AS fund_memory_kib, p.iterations AS fund_iterations, p.parallelism AS fund_parallelism,
+    coalesce(a.factor_id, '')::text AS factor_id, a.secret_cipher, coalesce(a.secret_key_version, 0)::integer AS secret_key_version,
+    coalesce(n.factor_id, '')::text AS pending_id, n.secret_cipher AS pending_cipher, coalesce(n.secret_key_version, 0)::integer AS pending_key_version,
+    clock_timestamp()::timestamptz AS seen_at
+FROM wallet_users u JOIN wallet_login_credentials c ON c.entity_id = u.entity_id AND c.uid = u.uid AND c.revision = u.login_revision
+LEFT JOIN wallet_fund_passwords p ON p.entity_id = u.entity_id AND p.uid = u.uid AND p.revision = u.fund_revision
+LEFT JOIN wallet_totp_factors a ON a.entity_id = u.entity_id AND a.uid = u.uid AND a.status = 'ACTIVE'
+LEFT JOIN wallet_totp_factors n ON n.entity_id = u.entity_id AND n.uid = u.uid AND n.status = 'ENROLLING'
+    AND n.created_at > clock_timestamp() - $1::bigint * interval '1 microsecond'
+WHERE u.entity_id = $2 AND u.uid = $3
+`
+
+type WalletEvidenceParams struct {
+	EnrolUs  int64
+	EntityID string
+	Uid      string
+}
+
+type WalletEvidenceRow struct {
+	Status            string
+	Locale            string
+	EmailCipher       []byte
+	EmailKeyVersion   int32
+	Verified          bool
+	IdentityRevision  int64
+	LoginRevision     int64
+	FundRevision      int64
+	Salt              []byte
+	PasswordHash      []byte
+	MemoryKib         int32
+	Iterations        int32
+	Parallelism       int32
+	FundSalt          []byte
+	FundHash          []byte
+	FundMemoryKib     pgtype.Int4
+	FundIterations    pgtype.Int4
+	FundParallelism   pgtype.Int4
+	FactorID          string
+	SecretCipher      []byte
+	SecretKeyVersion  int32
+	PendingID         string
+	PendingCipher     []byte
+	PendingKeyVersion int32
+	SeenAt            pgtype.Timestamptz
+}
+
+// Everything that a request of this user is checked against, at one moment. An
+// enrolment that has not proved itself in time does not exist any more.
+func (q *Queries) WalletEvidence(ctx context.Context, arg WalletEvidenceParams) (WalletEvidenceRow, error) {
+	row := q.db.QueryRow(ctx, walletEvidence, arg.EnrolUs, arg.EntityID, arg.Uid)
+	var i WalletEvidenceRow
+	err := row.Scan(
+		&i.Status,
+		&i.Locale,
+		&i.EmailCipher,
+		&i.EmailKeyVersion,
+		&i.Verified,
+		&i.IdentityRevision,
+		&i.LoginRevision,
+		&i.FundRevision,
+		&i.Salt,
+		&i.PasswordHash,
+		&i.MemoryKib,
+		&i.Iterations,
+		&i.Parallelism,
+		&i.FundSalt,
+		&i.FundHash,
+		&i.FundMemoryKib,
+		&i.FundIterations,
+		&i.FundParallelism,
+		&i.FactorID,
+		&i.SecretCipher,
+		&i.SecretKeyVersion,
+		&i.PendingID,
+		&i.PendingCipher,
+		&i.PendingKeyVersion,
+		&i.SeenAt,
+	)
+	return i, err
+}
+
+const walletRecovery = `-- name: WalletRecovery :one
+SELECT recovery_id, kind, status, created_at, decided_at FROM wallet_recoveries WHERE entity_id = $1 AND uid = $2 ORDER BY created_at DESC LIMIT 1
+`
+
+type WalletRecoveryParams struct {
+	EntityID string
+	Uid      string
+}
+
+type WalletRecoveryRow struct {
+	RecoveryID string
+	Kind       string
+	Status     string
+	CreatedAt  pgtype.Timestamptz
+	DecidedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) WalletRecovery(ctx context.Context, arg WalletRecoveryParams) (WalletRecoveryRow, error) {
+	row := q.db.QueryRow(ctx, walletRecovery, arg.EntityID, arg.Uid)
+	var i WalletRecoveryRow
+	err := row.Scan(
+		&i.RecoveryID,
+		&i.Kind,
+		&i.Status,
+		&i.CreatedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const walletRecoveryOwner = `-- name: WalletRecoveryOwner :one
+SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = $1 AND r.recovery_id = $2), '')::text AS uid
+`
+
+type WalletRecoveryOwnerParams struct {
+	EntityID   string
+	RecoveryID string
+}
+
+func (q *Queries) WalletRecoveryOwner(ctx context.Context, arg WalletRecoveryOwnerParams) (string, error) {
+	row := q.db.QueryRow(ctx, walletRecoveryOwner, arg.EntityID, arg.RecoveryID)
 	var uid string
 	err := row.Scan(&uid)
 	return uid, err

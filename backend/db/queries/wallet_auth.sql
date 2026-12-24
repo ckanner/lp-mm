@@ -43,12 +43,27 @@ FROM wallet_login_guards WHERE entity_id = sqlc.arg(entity_id) AND kind = sqlc.a
 SELECT pg_advisory_xact_lock(hashtextextended(encode(d, 'hex'), 0)) FROM (SELECT d FROM unnest(sqlc.arg(digests)::bytea[]) d ORDER BY d) sorted;
 
 -- name: FindWalletUser :one
-SELECT u.uid, u.status, u.identity_revision, u.login_revision, c.salt, c.password_hash, c.memory_kib, c.iterations, c.parallelism,
-    EXISTS (SELECT FROM wallet_totp_factors f WHERE f.entity_id = u.entity_id AND f.uid = u.uid AND f.status = 'ACTIVE')::boolean AS two_factor,
+SELECT u.uid,
     EXISTS (SELECT FROM wallet_security_events e WHERE e.entity_id = u.entity_id AND e.uid = u.uid AND e.succeeded AND e.kind IN ('SIGN_IN', 'EMAIL_VERIFY', 'PASSWORD_RESET')
         AND e.ip_hmac = ANY(sqlc.arg(sources)::bytea[]) AND e.created_at > clock_timestamp() - sqlc.arg(familiar_us)::bigint * interval '1 microsecond')::boolean AS familiar
+FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.email_hmac = ANY(sqlc.arg(digests)::bytea[]);
+
+-- name: WalletEvidence :one
+-- Everything that a request of this user is checked against, at one moment. An
+-- enrolment that has not proved itself in time does not exist any more.
+SELECT u.status, u.locale, u.email_cipher, u.email_key_version, (u.email_verified_at IS NOT NULL)::boolean AS verified,
+    u.identity_revision, u.login_revision, coalesce(u.fund_revision, 0)::bigint AS fund_revision,
+    c.salt, c.password_hash, c.memory_kib, c.iterations, c.parallelism,
+    p.salt AS fund_salt, p.password_hash AS fund_hash, p.memory_kib AS fund_memory_kib, p.iterations AS fund_iterations, p.parallelism AS fund_parallelism,
+    coalesce(a.factor_id, '')::text AS factor_id, a.secret_cipher, coalesce(a.secret_key_version, 0)::integer AS secret_key_version,
+    coalesce(n.factor_id, '')::text AS pending_id, n.secret_cipher AS pending_cipher, coalesce(n.secret_key_version, 0)::integer AS pending_key_version,
+    clock_timestamp()::timestamptz AS seen_at
 FROM wallet_users u JOIN wallet_login_credentials c ON c.entity_id = u.entity_id AND c.uid = u.uid AND c.revision = u.login_revision
-WHERE u.entity_id = sqlc.arg(entity_id) AND u.email_hmac = ANY(sqlc.arg(digests)::bytea[]);
+LEFT JOIN wallet_fund_passwords p ON p.entity_id = u.entity_id AND p.uid = u.uid AND p.revision = u.fund_revision
+LEFT JOIN wallet_totp_factors a ON a.entity_id = u.entity_id AND a.uid = u.uid AND a.status = 'ACTIVE'
+LEFT JOIN wallet_totp_factors n ON n.entity_id = u.entity_id AND n.uid = u.uid AND n.status = 'ENROLLING'
+    AND n.created_at > clock_timestamp() - sqlc.arg(enrol_us)::bigint * interval '1 microsecond'
+WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid = sqlc.arg(uid);
 
 -- name: WalletAddressTaken :one
 SELECT coalesce((SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.email_hmac = ANY(sqlc.arg(digests)::bytea[]) LIMIT 1), '')::text AS uid;
@@ -112,9 +127,15 @@ SELECT coalesce((SELECT uid FROM ended), '')::text AS uid;
 -- name: WalletTokenOwner :one
 SELECT coalesce((SELECT t.uid FROM wallet_email_tokens t WHERE t.token_hash = sqlc.arg(token_hash) AND t.entity_id = sqlc.arg(entity_id) AND t.purpose = sqlc.arg(purpose)), '')::text AS uid;
 
+-- name: LiveWalletToken :one
+-- Nothing is decided here. UseWalletToken asks again under the lock of the user.
+SELECT coalesce((SELECT t.uid FROM wallet_email_tokens t JOIN wallet_users u ON u.entity_id = t.entity_id AND u.uid = t.uid
+    WHERE t.token_hash = sqlc.arg(token_hash) AND t.entity_id = sqlc.arg(entity_id) AND t.purpose = sqlc.arg(purpose) AND t.identity_revision = u.identity_revision
+        AND u.status = 'ACTIVE' AND t.consumed_at IS NULL AND t.voided_at IS NULL AND t.expires_at > clock_timestamp()), '')::text AS uid;
+
 -- name: UseWalletToken :execrows
 UPDATE wallet_email_tokens SET consumed_at = clock_timestamp()
-WHERE token_hash = sqlc.arg(token_hash) AND purpose = sqlc.arg(purpose) AND identity_revision = sqlc.arg(identity_revision)
+WHERE token_hash = sqlc.arg(token_hash) AND uid = sqlc.arg(uid) AND purpose = sqlc.arg(purpose) AND identity_revision = sqlc.arg(identity_revision)
     AND consumed_at IS NULL AND voided_at IS NULL AND expires_at > clock_timestamp();
 
 -- name: VoidWalletTokens :exec
@@ -123,6 +144,143 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND purpose = sqlc
 
 -- name: VerifyWalletAddress :exec
 UPDATE wallet_users SET email_verified_at = clock_timestamp() WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid);
+
+-- name: SpendWalletCode :execrows
+-- The window of a code is used once, whoever comes first.
+UPDATE wallet_totp_factors SET last_step = sqlc.arg(step)::bigint
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND factor_id = sqlc.arg(factor_id) AND status = 'ACTIVE' AND last_step < sqlc.arg(step)::bigint;
+
+-- name: DropWalletEnrolment :exec
+UPDATE wallet_totp_factors SET status = 'RETIRED' WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'ENROLLING';
+
+-- name: AddWalletFactor :one
+INSERT INTO wallet_totp_factors (entity_id, factor_id, uid, secret_cipher, secret_key_version)
+VALUES (sqlc.arg(entity_id), sqlc.arg(factor_id), sqlc.arg(uid), sqlc.arg(secret_cipher), sqlc.arg(key_version))
+RETURNING (created_at + sqlc.arg(enrol_us)::bigint * interval '1 microsecond')::timestamptz AS expires_at;
+
+-- name: WalletEnrolment :one
+SELECT coalesce((SELECT f.factor_id FROM wallet_totp_factors f WHERE f.entity_id = sqlc.arg(entity_id) AND f.uid = sqlc.arg(uid) AND f.status = 'ENROLLING'
+    AND f.created_at > clock_timestamp() - sqlc.arg(enrol_us)::bigint * interval '1 microsecond'), '')::text AS factor_id;
+
+-- name: RetireWalletFactor :exec
+UPDATE wallet_totp_factors SET status = 'RETIRED' WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'ACTIVE';
+
+-- name: ActivateWalletFactor :exec
+-- The code that proves the new authenticator is spent with it.
+UPDATE wallet_totp_factors SET status = 'ACTIVE', last_step = sqlc.arg(step) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND factor_id = sqlc.arg(factor_id);
+
+-- name: AddWalletFundPassword :one
+INSERT INTO wallet_fund_passwords (entity_id, uid, revision, algorithm, memory_kib, iterations, parallelism, salt, password_hash)
+SELECT sqlc.arg(entity_id)::text, sqlc.arg(uid)::text, coalesce(max(p.revision), 0) + 1, 'ARGON2ID', sqlc.arg(memory_kib)::integer, sqlc.arg(iterations)::integer, sqlc.arg(parallelism)::integer,
+    sqlc.arg(salt)::bytea, sqlc.arg(password_hash)::bytea
+FROM wallet_fund_passwords p WHERE p.entity_id = sqlc.arg(entity_id) AND p.uid = sqlc.arg(uid)
+RETURNING revision;
+
+-- name: MoveWalletUser :one
+UPDATE wallet_users SET login_revision = coalesce(sqlc.narg(login_revision)::bigint, login_revision), fund_revision = coalesce(sqlc.narg(fund_revision)::bigint, fund_revision),
+    identity_revision = identity_revision + 1
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) RETURNING identity_revision;
+
+-- name: EndWalletIdentity :exec
+-- Whatever was issued to the identity that has just ended: links, the change of
+-- the address, a request for recovery, an enrolment and every session.
+WITH links AS (
+    UPDATE wallet_email_tokens t SET voided_at = clock_timestamp() WHERE t.entity_id = sqlc.arg(entity_id) AND t.uid = sqlc.arg(uid) AND t.consumed_at IS NULL AND t.voided_at IS NULL
+), changes AS (
+    UPDATE wallet_email_changes c SET status = 'CANCELLED' WHERE c.entity_id = sqlc.arg(entity_id) AND c.uid = sqlc.arg(uid) AND c.status = 'PENDING'
+), requests AS (
+    UPDATE wallet_recoveries r SET status = 'REJECTED', decided_by = 'identity-change', decided_at = clock_timestamp(), reason = 'the identity has changed since the request'
+    WHERE r.entity_id = sqlc.arg(entity_id) AND r.uid = sqlc.arg(uid) AND r.status = 'PENDING_REVIEW'
+), factors AS (
+    UPDATE wallet_totp_factors f SET status = 'RETIRED' WHERE f.entity_id = sqlc.arg(entity_id) AND f.uid = sqlc.arg(uid) AND f.status = 'ENROLLING'
+)
+UPDATE wallet_sessions s SET revoked_at = clock_timestamp() WHERE s.entity_id = sqlc.arg(entity_id) AND s.uid = sqlc.arg(uid) AND s.revoked_at IS NULL;
+
+-- name: AddWalletCooldown :exec
+INSERT INTO wallet_security_cooldowns (entity_id, cooldown_id, uid, reason, hours)
+VALUES (sqlc.arg(entity_id), sqlc.arg(cooldown_id), sqlc.arg(uid), sqlc.arg(reason), sqlc.arg(hours));
+
+-- name: SetWalletLocale :exec
+UPDATE wallet_users SET locale = sqlc.arg(locale) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid);
+
+-- name: CloseWalletEmailChange :execrows
+WITH links AS (
+    UPDATE wallet_email_tokens t SET voided_at = clock_timestamp() WHERE t.entity_id = sqlc.arg(entity_id) AND t.uid = sqlc.arg(uid) AND t.purpose = 'CHANGE_EMAIL' AND t.consumed_at IS NULL AND t.voided_at IS NULL
+)
+UPDATE wallet_email_changes c SET status = CASE WHEN c.expires_at <= clock_timestamp() THEN 'EXPIRED' ELSE 'CANCELLED' END
+WHERE c.entity_id = sqlc.arg(entity_id) AND c.uid = sqlc.arg(uid) AND c.status = 'PENDING';
+
+-- name: AddWalletEmailChange :exec
+-- Both digests use the key of the address that the user has now, because the
+-- table compares them.
+INSERT INTO wallet_email_changes (entity_id, change_id, uid, old_email_hmac, old_email_hmac_key_version, new_email_cipher, new_email_key_version, new_email_hmac, new_email_hmac_key_version,
+    old_required, identity_revision, expires_at)
+SELECT u.entity_id, sqlc.arg(change_id)::text, u.uid, u.email_hmac, u.email_hmac_key_version, sqlc.arg(new_email_cipher)::bytea, sqlc.arg(key_version)::integer,
+    (sqlc.arg(digests)::bytea[])[array_position(sqlc.arg(versions)::integer[], u.email_hmac_key_version)], u.email_hmac_key_version,
+    u.email_verified_at IS NOT NULL, u.identity_revision, clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond'
+FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid = sqlc.arg(uid);
+
+-- name: AddWalletChangeToken :exec
+-- Both links end together with the change.
+INSERT INTO wallet_email_tokens (token_hash, entity_id, uid, purpose, subject_id, target_email_hmac, target_email_hmac_key_version, identity_revision, expires_at)
+SELECT sqlc.arg(token_hash)::bytea, c.entity_id, c.uid, 'CHANGE_EMAIL', c.change_id, CASE WHEN sqlc.arg(old_side)::boolean THEN c.old_email_hmac ELSE c.new_email_hmac END,
+    c.new_email_hmac_key_version, c.identity_revision, c.expires_at
+FROM wallet_email_changes c WHERE c.entity_id = sqlc.arg(entity_id) AND c.change_id = sqlc.arg(change_id);
+
+-- name: WalletEmailChange :one
+SELECT change_id, new_email_cipher, new_email_key_version, old_required, (old_confirmed_at IS NOT NULL)::boolean AS old_confirmed, (new_confirmed_at IS NOT NULL)::boolean AS new_confirmed,
+    (CASE WHEN status = 'PENDING' AND expires_at <= clock_timestamp() THEN 'EXPIRED' ELSE status END)::text AS status, expires_at,
+    (created_at + sqlc.arg(gap_us)::bigint * interval '1 microsecond')::timestamptz AS resend_at
+FROM wallet_email_changes WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) ORDER BY created_at DESC LIMIT 1;
+
+-- name: WalletChangeOfLink :one
+SELECT c.uid, c.change_id, c.new_email_cipher, c.new_email_key_version, (t.target_email_hmac = c.old_email_hmac)::boolean AS old_side
+FROM wallet_email_tokens t JOIN wallet_email_changes c ON c.entity_id = t.entity_id AND c.uid = t.uid AND c.change_id = t.subject_id
+WHERE t.token_hash = sqlc.arg(token_hash) AND t.entity_id = sqlc.arg(entity_id) AND t.purpose = 'CHANGE_EMAIL';
+
+-- name: ConfirmWalletOldAddress :one
+UPDATE wallet_email_changes SET old_confirmed_at = clock_timestamp() WHERE entity_id = sqlc.arg(entity_id) AND change_id = sqlc.arg(change_id) AND status = 'PENDING'
+RETURNING (new_confirmed_at IS NOT NULL)::boolean AS complete;
+
+-- name: ConfirmWalletNewAddress :one
+UPDATE wallet_email_changes SET new_confirmed_at = clock_timestamp() WHERE entity_id = sqlc.arg(entity_id) AND change_id = sqlc.arg(change_id) AND status = 'PENDING'
+RETURNING (old_confirmed_at IS NOT NULL OR NOT old_required)::boolean AS complete;
+
+-- name: CompleteWalletChange :exec
+UPDATE wallet_email_changes SET status = 'COMPLETED' WHERE entity_id = sqlc.arg(entity_id) AND change_id = sqlc.arg(change_id);
+
+-- name: MoveWalletAddress :exec
+-- Its own link has verified the new address.
+UPDATE wallet_users u SET email_cipher = c.new_email_cipher, email_key_version = c.new_email_key_version, email_hmac = c.new_email_hmac, email_hmac_key_version = c.new_email_hmac_key_version,
+    email_verified_at = clock_timestamp(), identity_revision = u.identity_revision + 1
+FROM wallet_email_changes c WHERE c.entity_id = sqlc.arg(entity_id) AND c.change_id = sqlc.arg(change_id) AND u.entity_id = c.entity_id AND u.uid = c.uid;
+
+-- name: LockWalletDocument :one
+-- Its owner sent it for this purpose, and nobody has refused or removed it.
+SELECT attachment_id FROM kyc_attachments WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id) AND slot = 'recoveryIdentity'
+    AND deleted_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE;
+
+-- name: AddWalletRecovery :exec
+INSERT INTO wallet_recoveries (entity_id, recovery_id, uid, kind, attachment_id, fund_revision, identity_revision)
+VALUES (sqlc.arg(entity_id), sqlc.arg(recovery_id), sqlc.arg(uid), sqlc.arg(kind), sqlc.narg(attachment_id), sqlc.narg(fund_revision), sqlc.arg(identity_revision));
+
+-- name: WalletRecovery :one
+SELECT recovery_id, kind, status, created_at, decided_at FROM wallet_recoveries WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) ORDER BY created_at DESC LIMIT 1;
+
+-- name: WalletRecoveryOwner :one
+SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id)), '')::text AS uid;
+
+-- name: ReadWalletRecovery :one
+-- Read under the lock of its user, which every change of it takes first.
+SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by FROM wallet_recoveries
+WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
+
+-- name: ReviewWalletRecovery :exec
+UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp() WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
+
+-- name: DecideWalletRecovery :exec
+UPDATE wallet_recoveries SET status = sqlc.arg(status), decided_by = sqlc.arg(reviewer), decided_at = clock_timestamp(), reason = sqlc.arg(reason)
+WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
 
 -- name: DropWalletMail :exec
 -- The last attempt never reported. The letter may have arrived.

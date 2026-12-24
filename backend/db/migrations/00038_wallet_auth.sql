@@ -14,10 +14,11 @@
 
 -- A change of the digest key: every changed digest and sealed value comes with a
 -- higher version of its key, at least one of them is a digest, and nothing else
--- changes. The new value cannot be compared with the old one here.
+-- changes. The seed of an authenticator has no digest and may change alone. The
+-- new value cannot be compared with the old one here.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_rotates(was jsonb, now jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-    SELECT coalesce(bool_or(k LIKE '%\_hmac') AND bool_and(CASE
+    SELECT coalesce(bool_or(k LIKE '%\_hmac' OR k = 'secret_cipher') AND bool_and(CASE
         WHEN k LIKE '%\_hmac' THEN (now ->> (k || '_key_version'))::int > (was ->> (k || '_key_version'))::int
         WHEN k LIKE '%\_cipher' THEN (now ->> (left(k, -7) || '_key_version'))::int > (was ->> (left(k, -7) || '_key_version'))::int
         WHEN k LIKE '%\_hmac\_key\_version' THEN now -> left(k, -12) <> was -> left(k, -12)
@@ -361,7 +362,7 @@ CREATE TABLE wallet_email_tokens (
     token_hash bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),
     entity_id text NOT NULL,
     uid text NOT NULL,
-    purpose text NOT NULL CHECK (purpose IN ('VERIFY_EMAIL', 'RESET_PASSWORD', 'CHANGE_EMAIL', 'VERIFY_BENEFICIARY')),
+    purpose text NOT NULL CHECK (purpose IN ('VERIFY_EMAIL', 'RESET_PASSWORD', 'CHANGE_EMAIL', 'VERIFY_BENEFICIARY', 'RECOVERY')),
     -- The change or beneficiary request this link confirms.
     subject_id text CHECK (subject_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     target_email_hmac bytea NOT NULL CHECK (octet_length(target_email_hmac) = 32),
@@ -626,8 +627,9 @@ CREATE TRIGGER wallet_security_events_facts BEFORE UPDATE OR DELETE ON wallet_se
 
 CREATE TABLE wallet_login_guards (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    -- PAIR is one address from one source. The last three count mails.
-    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'SIGNUP', 'MAIL', 'FORGOT')),
+    -- PAIR is one address from one source. PROOF counts the guesses of whoever
+    -- already has the password or a session. The last three count mails.
+    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'SIGNUP', 'MAIL', 'FORGOT')),
     subject_hmac bytea NOT NULL CHECK (octet_length(subject_hmac) = 32),
     subject_hmac_key_version integer NOT NULL CHECK (subject_hmac_key_version > 0),
     failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),

@@ -68,7 +68,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	rows, err := owner.Query(ctx, `SELECT c.relname,a.attname,
 		 coalesce(position(quote_literal(a.attname) IN pg_get_triggerdef(t.oid))>0
 		  -- With a digest that a later key may replace, and what was sealed beside it.
-		  OR t.oid IS NOT NULL AND a.attname ~ '_(hmac|cipher|key_version)$' AND EXISTS (SELECT FROM pg_attribute h WHERE h.attrelid=c.oid AND h.attname ~ '_hmac$'),false)
+		  OR t.oid IS NOT NULL AND a.attname ~ '_(hmac|cipher|key_version)$' AND EXISTS (SELECT FROM pg_attribute h WHERE h.attrelid=c.oid AND h.attname ~ '(_hmac|^secret_cipher)$'),false)
 		FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
 		LEFT JOIN pg_trigger t ON t.tgrelid=c.oid AND t.tgfoid='wallet_columns()'::regprocedure
 		WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND c.relname ~ '^(wallet|kyc|channel|withdraw)_'`)
