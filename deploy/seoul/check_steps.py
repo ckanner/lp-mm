@@ -63,7 +63,10 @@ done
 NOMAD = r"""#!/bin/bash
 mode=$(cat /run/units/nomad-mode 2>/dev/null || echo healthy)
 stop() {
-  [ "$mode" = stuck ] || (sleep 1; rm -f /run/units/run-worker; sleep 1; rm -f /run/units/alloc) >/dev/null 2>&1 &
+  # The command returns before the allocations end.
+  if [ "$mode" != stuck ]; then
+    (sleep 1; rm -f /run/units/run-worker; sleep 2; rm -f /run/units/alloc) </dev/null >/dev/null 2>&1 &
+  fi
 }
 case "$mode $*" in
 down*) echo 'Error querying job prefix "octoport-test": Get "https://127.0.0.1:4646/v1/jobs?per_page=20&prefix=octoport-test": dial tcp 127.0.0.1:4646: connect: connection refused'; exit 1 ;;
