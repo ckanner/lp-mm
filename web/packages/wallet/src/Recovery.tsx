@@ -39,9 +39,9 @@ function Status({ request }: { request: Output<"readRecovery"> }) {
 }
 
 /** The person kept the authenticator, and with it a full session. */
-function LostFund({ visit, session, show }: Own & { show: (r: Output<"readRecovery">) => void }) {
+function LostFund({ visit, session }: Own) {
   const { t } = useText();
-  const { desk, token, work } = visit;
+  const { desk, token } = visit;
   if (!session.fundPasswordSet) return <p>{t("recovery.noFund")}</p>;
   if (!token)
     return (
@@ -64,7 +64,7 @@ function LostFund({ visit, session, show }: Own & { show: (r: Output<"readRecove
         fields={[proof, ...fund]}
         action="recovery.submit"
         send={async ({ password, next }) => {
-          const request = await desk.call(
+          await desk.call(
             "startRecovery",
             {
               kind: "LOST_FUND_PASSWORD",
@@ -74,8 +74,8 @@ function LostFund({ visit, session, show }: Own & { show: (r: Output<"readRecove
             },
             session,
           );
-          for (const { name } of [proof, ...fund]) desk.type(work.view, name, "");
-          show(request);
+          // Without the letter this is another view. It drops what was typed and
+          // reads the request again.
           desk.links.drop();
           return "same";
         }}
@@ -89,11 +89,11 @@ export function Recovery({ visit, session }: Own) {
   const full = session.scope === "FULL";
   return (
     <Load visit={visit} name="readRecovery">
-      {(request, show) => (
+      {(request) => (
         <>
           {request && <Status request={request} />}
           {request?.status !== "PENDING_REVIEW" && full && (
-            <LostFund visit={visit} session={session} show={show} />
+            <LostFund visit={visit} session={session} />
           )}
           {(!full || session.totpEnabled) && (
             <div className="notice">

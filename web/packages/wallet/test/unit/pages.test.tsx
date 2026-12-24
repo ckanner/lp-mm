@@ -652,10 +652,14 @@ test("忘记资金密码：先确认邮箱，再提交，审核中不能重复�
     submittedAt: soon(0),
   };
   const session = { ...own, fundPasswordSet: true };
+  let submitted = false;
   const { gateway, links } = open("/recovery", session, {
-    readRecovery: no("NOT_FOUND"),
+    readRecovery: () => (submitted ? request : no("NOT_FOUND")()),
     sendRecoveryMail: mail,
-    startRecovery: async () => request,
+    startRecovery: async () => {
+      submitted = true;
+      return request;
+    },
   });
   await see("recovery.fundHint");
   expect(screen.queryByText(zh("recovery.totpClosed"))).toBeNull();
@@ -681,6 +685,8 @@ test("忘记资金密码：先确认邮箱，再提交，审核中不能重复�
     session,
   ]);
   await waitFor(() => expect(links.read()).toBeUndefined());
+  expect(await see("recoveryStatus.PENDING_REVIEW")).toBeVisible();
+  expect(screen.queryByRole("button", { name: zh("recovery.send") })).toBeNull();
 });
 
 test("读到的内容不抢走别处的焦点", async () => {
