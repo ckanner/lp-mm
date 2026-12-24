@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -55,6 +57,14 @@ func walletServer(t *testing.T, use func(t *testing.T, dial func() net.Conn)) {
 			t.Fatal(err)
 		}
 		h.POST("/wallet/failure", func(context.Context, *app.RequestContext) { panic("private") })
+		// The body exactly as a wallet use case would receive it.
+		h.POST("/wallet/echo", func(_ context.Context, c *app.RequestContext) {
+			if _, err := receive(c, 64<<10, false); err != nil {
+				c.AbortWithStatus(http.StatusRequestTimeout)
+				return
+			}
+			c.Data(http.StatusOK, "application/octet-stream", c.Request.Body())
+		})
 		stopped := make(chan error, 1)
 		go func() { stopped <- h.Run() }()
 		defer func() {
@@ -141,6 +151,70 @@ func TestWalletBodyAdmission(t *testing.T) {
 				_ = res.Body.Close()
 			})
 		})
+	}
+}
+
+// exchange sends everything at once, the way a proxy pipelines, and returns
+// all answers until the server ends the connection.
+func exchange(t *testing.T, conn net.Conn, raw string) (statuses []int, bodies [][]byte) {
+	t.Helper()
+	go func() { _, _ = io.WriteString(conn, raw) }()
+	all, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in := bufio.NewReader(bytes.NewReader(all)); ; {
+		if _, err := in.Peek(1); err != nil {
+			return statuses, bodies
+		}
+		res, err := http.ReadResponse(in, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statuses, bodies = append(statuses, res.StatusCode), append(bodies, body)
+	}
+}
+
+// Hertz fills the buffer of its caller with whatever has arrived, including
+// the request behind an announced body.
+func TestWalletPipelinedRequest(t *testing.T) {
+	const own = "wallet.localhost:4166"
+	next := head("GET", "/wallet/healthz", own)
+	const alive = "{\"status\":\"ok\"}"
+	for _, size := range []int{0, 1, 8191, 8192, 8193, 20000, 65535, 65536} {
+		body := make([]byte, size)
+		for i := range body {
+			body[i] = byte(i>>8) ^ byte(i*7)
+		}
+		length := "Content-Length: " + strconv.Itoa(size)
+		chunked := strconv.FormatInt(int64(size), 16) + "\r\n" + string(body) + "\r\n0\r\n\r\n"
+		if size == 0 {
+			chunked = "0\r\n\r\n"
+		}
+		for name, tc := range map[string]struct {
+			request string
+			want    []int
+		}{
+			"announced": {head("POST", "/wallet/echo", own, length) + string(body), []int{200, 200}},
+			"chunked":   {head("POST", "/wallet/echo", own, "Transfer-Encoding: chunked") + chunked, []int{200, 200}},
+			"route":     {head("POST", wallet.SignInPath, own, length) + string(body), []int{503, 200}},
+		} {
+			t.Run(name+" "+strconv.Itoa(size), func(t *testing.T) {
+				walletServer(t, func(t *testing.T, dial func() net.Conn) {
+					statuses, bodies := exchange(t, dial(), tc.request+next)
+					if !slices.Equal(statuses, tc.want) || string(bodies[1]) != alive {
+						t.Fatal(statuses)
+					}
+					if tc.want[0] == http.StatusOK && !bytes.Equal(bodies[0], body) {
+						t.Fatalf("%d bytes changed, received %d", size, len(bodies[0]))
+					}
+				})
+			})
+		}
 	}
 }
 

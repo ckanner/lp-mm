@@ -102,14 +102,19 @@ func (w Wallet) pending(route string) app.HandlerFunc {
 	}
 }
 
-// receive reads the body of an admitted request and at most one byte beyond
-// the limit, since a chunked body does not announce its length. A body within
-// the limit replaces the stream, which keeps the connection usable.
+// receive reads the body of an admitted request. An announced body ends at its
+// length: Hertz would also hand over what follows it, which belongs to the next
+// request. A chunked body announces nothing, so stop one byte beyond the limit.
+// A body within the limit replaces the stream and keeps the connection usable.
 func receive(c *app.RequestContext, limit int, upload bool) (int, error) {
 	if conn := c.GetConn(); upload && conn != nil {
 		_ = conn.SetReadTimeout(uploadRead)
 	}
-	body, err := io.ReadAll(io.LimitReader(c.RequestBodyStream(), int64(limit)+1))
+	most := limit + 1
+	if size := c.Request.Header.ContentLength(); size >= 0 {
+		most = min(most, size)
+	}
+	body, err := io.ReadAll(io.LimitReader(c.RequestBodyStream(), int64(most)))
 	if err == nil && len(body) <= limit {
 		c.Request.SetBodyRaw(body)
 	}
