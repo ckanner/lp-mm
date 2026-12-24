@@ -232,7 +232,7 @@ test("忘记密码：等到服务端允许的时刻才能重新发送", async ()
   await type("form.email", own.email);
   await press("forgot.send");
   await see("sent.forgot", { email: own.email });
-  expect(screen.queryByText(zh("forgot.limitedHint"))).toBeNull();
+  expect(screen.queryByText(zh("forgot.recentHint"))).toBeNull();
   expect(button("action.resend")).toHaveAttribute("aria-disabled", "true");
   await press("action.resend");
   expect(gateway.call).toHaveBeenCalledOnce();
@@ -753,10 +753,12 @@ test("找回邮件达到每日上限时写明具体时间，没有时间的拒�
   await type("form.email", own.email);
   await press("forgot.send");
   await alarm("problem.RATE_LIMITED");
-  expect(screen.getByText(zh("forgot.limitedHint"))).toBeVisible();
+  expect(screen.getByText(zh("forgot.recentHint"))).toBeVisible();
+  // Nothing to get around: the main button is not held back.
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
   await press("forgot.send");
   await alarm("problem.ACCOUNT_LOCKED");
-  expect(screen.queryByText(zh("forgot.limitedHint"))).toBeNull();
+  expect(screen.queryByText(zh("forgot.recentHint"))).toBeNull();
   await press("forgot.send");
   const time = formatTime(retryAt, "zh-CN");
   await waitFor(() =>
@@ -777,8 +779,65 @@ test("找回邮件的间隔很长时写明具体时间，并提示先看邮箱�
   await type("form.email", own.email);
   await press("forgot.send");
   await see("sent.next", { time: formatTime("2099-01-02T03:05:00.000Z", "zh-CN") });
-  expect(screen.getByText(zh("forgot.limitedHint"))).toBeVisible();
+  expect(screen.getByText(zh("forgot.recentHint"))).toBeVisible();
   expect(screen.getByRole("timer")).toHaveTextContent(zh("form.wait", { time: "15:00" }));
+  // A letter has just left. No way around that pause.
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
+});
+
+test("找回被限流时可说明已换网络立即重试，一次点击只发一次，成功后入口消失", async () => {
+  const retryAt = soon(1800);
+  let refuse = (_: Error) => {};
+  const forgotPassword = vi
+    .fn()
+    .mockImplementationOnce(no("RATE_LIMITED", retryAt))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    )
+    .mockImplementationOnce(mail);
+  const { gateway } = open("/forgot-password", null, { forgotPassword });
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
+  await press("forgot.send");
+  expect(await see("forgot.networkHint")).toBeVisible();
+  expect(button("forgot.send")).toHaveAttribute("aria-disabled", "true");
+  await press("forgot.send");
+  expect(gateway.call).toHaveBeenCalledOnce();
+  await userEvent.dblClick(button("forgot.networkRetry"));
+  expect(gateway.call).toHaveBeenCalledTimes(2);
+  expect(button("forgot.networkRetry")).toHaveAttribute("aria-disabled", "true");
+  await act(async () => refuse(new WalletFailure("RATE_LIMITED", retryAt)));
+  expect(button("forgot.networkRetry")).toHaveFocus();
+  expect(button("forgot.networkRetry")).toHaveAttribute("aria-disabled", "false");
+  await press("forgot.networkRetry");
+  await see("sent.forgot", { email: own.email });
+  expect(gateway.call).toHaveBeenCalledTimes(3);
+  expect(gateway.call.mock.lastCall?.[1]).toEqual({ email: own.email });
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
+  expect(button("action.resend")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
+});
+
+test("重新发送被限流时同样可以换网络重试，成功后焦点落在结果上", async () => {
+  const forgotPassword = vi
+    .fn()
+    .mockImplementationOnce(async () => ({ resendAt: soon(-1) }))
+    .mockImplementationOnce(no("RATE_LIMITED", soon(1800)))
+    .mockImplementationOnce(mail);
+  open("/forgot-password", null, { forgotPassword });
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  await press("forgot.send");
+  await see("sent.forgot", { email: own.email });
+  await press("action.resend");
+  await press("forgot.networkRetry");
+  expect(await see("sent.again")).toHaveFocus();
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
+  expect(button("action.resend")).toHaveAttribute("aria-disabled", "true");
 });
 
 test("重新发送找回邮件被限流时提示先看邮箱", async () => {
@@ -793,15 +852,18 @@ test("重新发送找回邮件被限流时提示先看邮箱", async () => {
   await see("sent.forgot", { email: own.email });
   await press("action.resend");
   await alarm("problem.RATE_LIMITED");
-  expect(screen.getByText(zh("forgot.limitedHint"))).toBeVisible();
+  expect(screen.getByText(zh("forgot.recentHint"))).toBeVisible();
 });
 
-test("重发验证邮件被限流时不提找回邮件", async () => {
-  open("/verify-email", { ...own, emailVerified: false }, { sendVerification: no("RATE_LIMITED") });
+test("重发验证邮件被限流时不提找回邮件，也没有绕过等待的入口", async () => {
+  const sendVerification = no("RATE_LIMITED", soon(60));
+  open("/verify-email", { ...own, emailVerified: false }, { sendVerification });
   await title("page.verifyEmail");
   await press("action.resend");
-  await alarm("problem.RATE_LIMITED");
-  expect(screen.queryByText(zh("forgot.limitedHint"))).toBeNull();
+  await screen.findByRole("alert");
+  expect(button("action.resend")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByText(zh("forgot.networkRetry"))).toBeNull();
+  expect(screen.queryByText(zh("forgot.recentHint"))).toBeNull();
 });
 
 test("登录：换了邮箱后，上一个邮箱的动态码要求与锁定不再适用", async () => {
@@ -856,6 +918,56 @@ test("离开页面后才到的拒绝：在当前页面说明是哪一页没有�
   await act(async () => refuse(new WalletFailure("INVALID_CREDENTIALS")));
   expect(await see("notice.refused", { page: zh("page.fundPassword") })).toBeVisible();
   expect(window.location.hash).toBe("#/change-email");
+});
+
+test("迟到的成功换发会话后，另一页保留非密码字段，清掉密码，焦点移到标题", async () => {
+  const session = { ...own, ...both };
+  const renewed = { ...session, csrf: "B".repeat(43), identityRevision: "4" };
+  let reply = (_: Session) => {};
+  const setFundPassword = () =>
+    new Promise<Session>((resolve) => {
+      reply = resolve;
+    });
+  open("/fund-password", session, { setFundPassword, readEmailChange: no("NOT_FOUND") });
+  await title("page.fundPassword");
+  await type("form.loginPassword", "old password");
+  await type("form.currentFundPassword", "old fund");
+  await type("form.newFundPassword", secret);
+  await type("form.repeatFundPassword", secret);
+  await type("form.code", "123456");
+  await press("security.saveFund");
+  act(() => {
+    window.location.hash = "#/change-email";
+  });
+  await waitFor(() => field("form.newEmail"));
+  await type("form.newEmail", "new@example.test");
+  await type("form.code", "123");
+  await type("form.loginPassword", secret);
+  await act(async () => reply(renewed));
+  expect(await see("notice.fundPassword")).toBeVisible();
+  expect(await title("page.changeEmail")).toHaveFocus();
+  await waitFor(() => field("form.newEmail"));
+  expect(field("form.newEmail").value).toBe("new@example.test");
+  expect(field("form.loginPassword").value).toBe("");
+  expect(field("form.code").value).toBe("");
+  expect(window.location.hash).toBe("#/change-email");
+});
+
+test("登录途中改了邮箱，上一个邮箱的锁定不显示在新邮箱下", async () => {
+  let refuse = (_: Error) => {};
+  const signIn = () =>
+    new Promise<Session>((_, reject) => {
+      refuse = reject;
+    });
+  open("/sign-in", null, { signIn });
+  await title("page.signIn");
+  await type("form.email", own.email);
+  await type("form.password", secret);
+  await press("action.signIn");
+  await type("form.email", "x");
+  await act(async () => refuse(new WalletFailure("ACCOUNT_LOCKED", soon(86400))));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("action.signIn")).toHaveAttribute("aria-disabled", "false");
 });
 
 test("从后台返回后焦点回到原来的输入框，读取较慢的页面也一样", async () => {

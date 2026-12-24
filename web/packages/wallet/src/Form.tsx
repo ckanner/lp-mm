@@ -133,6 +133,42 @@ export function Act({ visit, action, run, until, plain = false }: ActProps) {
   );
 }
 
+export const isLimited = ({ issue }: Work) =>
+  issue?.kind === "refused" && issue.code === "RATE_LIMITED";
+
+/**
+ * A limit may belong to the network and not to the customer. Somebody who has
+ * switched need not wait for it. The pause after a letter that was sent, and any
+ * other refusal, offer no such way.
+ */
+export function Detour({ visit, press }: { visit: Visit; press: () => Promise<void> | void }) {
+  const { t } = useText();
+  const { desk, work, busy } = visit;
+  const [pressed, keep] = useState(false);
+  const left = useLeft(desk, isLimited(work) ? waitOf(visit) : undefined);
+  // It stays while its own request is under way, and the focus with it.
+  if (left === 0 && !(pressed && busy)) return null;
+  return (
+    <>
+      <p>{t("forgot.networkHint")}</p>
+      <Press
+        type="button"
+        className="wallet-plain"
+        blocked={busy}
+        onClick={async () => {
+          if (busy) return;
+          keep(true);
+          await press();
+          keep(false);
+        }}
+      >
+        {t("forgot.networkRetry")}
+      </Press>
+    </>
+  );
+}
+
+const isOpen = ({ kind }: Field) => kind === "email";
 const isHidden = ({ kind }: Field) => kind !== "email" && kind !== "code";
 
 function Entry({
@@ -173,7 +209,7 @@ function Entry({
           if (input && !input.value) input.value = desk.draft(work.view, name);
         }}
         onInput={(event) => {
-          desk.type(work.view, name, event.currentTarget.value);
+          desk.type(work.view, name, event.currentTarget.value, isOpen(field));
           changed();
         }}
       />
@@ -196,11 +232,13 @@ type FormProps<N extends string> = Readonly<{
   until?: string | undefined;
   /** What to do when the outcome is open. Without it: check the session. */
   unknown?: MessageKey;
+  /** Offers a way around a limit of the network. */
+  detour?: boolean;
   children?: ReactNode;
 }>;
 
 export function Form<N extends string>(props: FormProps<N>) {
-  const { visit, action, send, until, unknown, onEdit, children } = props;
+  const { visit, action, send, until, unknown, onEdit, detour, children } = props;
   const fields = props.fields.filter((field) => field.when !== false);
   const { t } = useText();
   const { desk, work, busy, session } = visit;
@@ -229,11 +267,14 @@ export function Form<N extends string>(props: FormProps<N>) {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (blocked) return;
+    go();
+  }
+  function go() {
     const values = {} as Record<N, string>;
     for (const field of props.fields) values[field.name] = "";
     for (const field of fields) {
       // A password manager may have filled the form without any input event.
-      desk.type(work.view, field.name, input(field.name).value);
+      desk.type(work.view, field.name, input(field.name).value, isOpen(field));
       values[field.name] = clean(field, input(field.name).value);
     }
     const found: Partial<Record<N, MessageKey>> = {};
@@ -250,7 +291,7 @@ export function Form<N extends string>(props: FormProps<N>) {
         desk.type(work.view, field.name, "");
         input(field.name).value = "";
       }
-    desk.submit((...step) => send(values, ...step));
+    return desk.submit((...step) => send(values, ...step));
   }
 
   return (
@@ -275,6 +316,7 @@ export function Form<N extends string>(props: FormProps<N>) {
       )}
       <Problem visit={visit} unknown={unknown} />
       {children}
+      {detour && <Detour visit={visit} press={go} />}
       {wait !== undefined && <Wait left={left} />}
       <Press type="submit" className="wallet-action" blocked={blocked}>
         {t(busy ? "form.sending" : action)}

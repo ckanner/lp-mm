@@ -76,7 +76,7 @@ function Shell({
   const { busy, work, notice } = useSyncExternalStore(desk.subscribe, desk.read);
   const main = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const shown = useRef<string>(undefined);
+  const shown = useRef<Readonly<{ view: string; place: string }>>(undefined);
   const session = state.kind === "ready" ? state.session : undefined;
   const settled = state.kind === "ready" || state.kind === "guest";
   const page = settled ? resolve(hash, session, link?.page) : undefined;
@@ -84,6 +84,7 @@ function Shell({
   const letter = link?.page === page ? link : undefined;
   // Another account, changed credentials or another letter never inherit a view.
   const owner = session ? `${session.uid}:${session.identityRevision}` : "guest";
+  const csrf = session?.csrf;
   const place = `${page} ${owner} ${letter?.id}`;
   const news = notice && notice.on === page && t(notice.text, { page: t(`page.${notice.of}`) });
   let title = t("shell.checking");
@@ -92,8 +93,8 @@ function Shell({
     title = t(state.during === "signOut" ? "shell.signOutUnknown" : "shell.unavailable");
 
   useLayoutEffect(() => {
-    if (page) desk.enter(page, place);
-  }, [desk, page, place]);
+    if (page) desk.enter(page, place, csrf);
+  }, [desk, page, place, csrf]);
   useEffect(() => {
     document.title = `${title} · ${brand.name}`;
   }, [title]);
@@ -105,13 +106,17 @@ function Shell({
       window.history.replaceState(null, "", hrefOf(page));
   }, [page]);
   useEffect(() => {
+    const before = shown.current;
+    if (view === "checking" && !before) return;
+    shown.current = { view, place };
+    const { activeElement, body } = document;
+    const resumed = activeElement instanceof HTMLInputElement;
     // Announce a new view, but leave focus alone on the first one, and in a field
-    // that has just taken it back.
-    const resumed = document.activeElement instanceof HTMLInputElement;
-    if (view !== "checking" && shown.current && shown.current !== view && !resumed)
-      heading.current?.focus();
-    if (view !== "checking" || shown.current) shown.current = view;
-  }, [view]);
+    // that has just taken it back. The same page made anew, for a renewed session
+    // or another letter, has lost the focus only if one of its own fields had it.
+    const lost = before?.view === view ? activeElement === body : !resumed;
+    if (before && view !== "checking" && lost) heading.current?.focus();
+  }, [view, place]);
 
   return (
     <>

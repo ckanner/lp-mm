@@ -1697,7 +1697,10 @@ export const zhCN = {
   "recovery.again": "重新申请",
   "notice.refused": "您离开「{page}」后收到了答复：操作没有完成。如仍需要，请回到该页面重新提交。",
   "sent.next": "可在 {time} 之后再次发送",
-  "forgot.limitedHint": "请先查看邮箱和垃圾邮件：最近 30 分钟内收到的任何一封重置邮件都可以使用，不必是最后一封。也可以换一个网络再试。"
+  "forgot.recentHint": "请先查看邮箱和垃圾邮件：最近 30 分钟内收到的任何一封重置邮件都可以使用，不必是最后一封。",
+  "forgot.networkHint": "换到另一个网络后不必等到上述时间，可以立即重试。",
+  "forgot.networkRetry": "已换网络，重试",
+  "notice.notDone": "刚才的操作没有完成。如仍需要，请重新提交。"
 } as const;
 export const enUS = {
   "problem.INVALID_REQUEST": "The request is not valid. Please check it and try again.",
@@ -2146,7 +2149,10 @@ export const enUS = {
   "recovery.again": "Submit a new request",
   "notice.refused": "The action on “{page}” did not go through. The answer came after you left that page. Go back to it if you still want to submit it.",
   "sent.next": "You can send another email after {time}.",
-  "forgot.limitedHint": "Check your inbox and spam folder first. Any reset email from the last 30 minutes still works, not only the latest one. You can also try again from another network."
+  "forgot.recentHint": "Check your inbox and spam folder first. Any reset email from the last 30 minutes still works, not only the latest one.",
+  "forgot.networkHint": "After switching to another network you do not have to wait until then. You can try again right away.",
+  "forgot.networkRetry": "I switched networks, try again",
+  "notice.notDone": "The last action did not go through. Submit it again if you still want to."
 } as const;
 export const bodyLimits = {
   "POST /wallet/v1/beneficiaries": 65536,

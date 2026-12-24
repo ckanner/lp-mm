@@ -445,5 +445,8 @@
   "recovery.again": "重新申请",
   "notice.refused": "您离开「{page}」后收到了答复：操作没有完成。如仍需要，请回到该页面重新提交。",
   "sent.next": "可在 {time} 之后再次发送",
-  "forgot.limitedHint": "请先查看邮箱和垃圾邮件：最近 30 分钟内收到的任何一封重置邮件都可以使用，不必是最后一封。也可以换一个网络再试。"
+  "forgot.recentHint": "请先查看邮箱和垃圾邮件：最近 30 分钟内收到的任何一封重置邮件都可以使用，不必是最后一封。",
+  "forgot.networkHint": "换到另一个网络后不必等到上述时间，可以立即重试。",
+  "forgot.networkRetry": "已换网络，重试",
+  "notice.notDone": "刚才的操作没有完成。如仍需要，请重新提交。"
 }

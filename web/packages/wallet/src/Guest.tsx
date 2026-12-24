@@ -1,6 +1,6 @@
-import { Act, Form, type Visit } from "./Form";
+import { Act, Form, isLimited, type Visit } from "./Form";
 import { chosen, code, email, otpOf, password, renewed } from "./fields";
-import { isLimited, Mail, Step } from "./Mail";
+import { Mail, Step } from "./Mail";
 import { hrefOf } from "./route";
 import { useText } from "./text";
 
@@ -89,7 +89,7 @@ export function ForgotPassword({ visit }: { visit: Visit }) {
           email={sent.email}
           text="sent.forgot"
           first="forgot.send"
-          limited="forgot.limitedHint"
+          limited="forgot.recentHint"
           request={() => desk.call("forgotPassword", { email: sent.email })}
         />
       </Step>
@@ -102,13 +102,14 @@ export function ForgotPassword({ visit }: { visit: Visit }) {
         fields={[email]}
         action="forgot.send"
         unknown="sent.unknown"
+        detour
         send={async ({ email }, put) => {
           const { resendAt } = await desk.call("forgotPassword", { email });
           put({ sent: { email, resendAt, again: false } });
           return "same";
         }}
       >
-        {isLimited(work) && <p>{t("forgot.limitedHint")}</p>}
+        {isLimited(work) && <p>{t("forgot.recentHint")}</p>}
       </Form>
     </>
   );

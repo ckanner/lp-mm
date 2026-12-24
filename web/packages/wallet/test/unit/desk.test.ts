@@ -50,6 +50,42 @@ test("换页即清除输入与进度，同一页重新进入时保留", () => {
   expect(desk.draft("one", "password")).toBe("");
 });
 
+test("本页的写请求只换发了会话时，同一页保留非密码字段，其他情形一律清除", async () => {
+  const { desk, store } = open();
+  const renew = (uid: string) =>
+    desk.submit(async () => ({ ...account, uid, csrf: "B", identityRevision: "4" }));
+  const fill = (view: string) => {
+    desk.type(view, "email", "new@example.test", true);
+    desk.type(view, "password", "secret");
+  };
+  const kept = (view: string) => [desk.draft(view, "email"), desk.draft(view, "password")];
+  fill("one");
+  await renew(account.uid);
+  desk.enter("account", "two", "B");
+  expect(kept("two")).toEqual(["new@example.test", ""]);
+  // Once. The next change of the view is not of this renewal.
+  desk.enter("account", "three", "B");
+  expect(kept("three")).toEqual(["", ""]);
+  for (const [uid, page, csrf] of [
+    ["U0002", "account", "B"],
+    [account.uid, "convert", "B"],
+    [account.uid, "account", "C"],
+    [account.uid, "account", undefined],
+  ] as const) {
+    desk.enter("account", "from");
+    fill("from");
+    await renew(uid);
+    desk.enter(page, "to", csrf);
+    expect(kept("to"), `${uid} ${page} ${csrf}`).toEqual(["", ""]);
+  }
+  store.read.mockReturnValue({ kind: "guest", ended: false });
+  desk.enter("account", "from");
+  fill("from");
+  await renew(account.uid);
+  desk.enter("account", "to", "B");
+  expect(kept("to")).toEqual(["", ""]);
+});
+
 test("同时只有一个写请求，完成前后都通知订阅者", async () => {
   const { desk } = open();
   const seen: boolean[] = [];
@@ -108,6 +144,37 @@ test("离开页面后才到的答复不落在新页面，拒绝与未知结果�
   });
   expect(desk.read().work).toEqual({ view: "three" });
   expect(desk.read().notice).toMatchObject({ text: "form.unknown", on: "account" });
+});
+
+test("同一页换了链接后才到的拒绝，不说成离开了页面", async () => {
+  const { desk } = open();
+  await desk.submit(async () => {
+    desk.enter("account", "two");
+    throw new WalletFailure("TOKEN_INVALID");
+  });
+  expect(desk.read().notice).toEqual({ text: "notice.notDone", of: "account", on: "account" });
+  await desk.submit(async () => {
+    desk.enter("account", "three");
+    throw new TypeError("offline");
+  });
+  expect(desk.read().notice?.text).toBe("form.unknown");
+});
+
+test("提交途中换了邮箱，迟到的锁定与动态码要求作废，网络限流与未知结果保留", async () => {
+  const { desk } = open();
+  const late = (error: Error) =>
+    desk.submit(async () => {
+      desk.forget();
+      throw error;
+    });
+  for (const code of ["ACCOUNT_LOCKED", "OTP_REQUIRED"] as const) {
+    await late(new WalletFailure(code, "2099-01-01T00:00:00.000Z"));
+    expect(desk.read().work).toEqual({ view: "one" });
+  }
+  await late(new WalletFailure("RATE_LIMITED"));
+  expect(desk.read().work.issue).toMatchObject({ code: "RATE_LIMITED" });
+  await late(new TypeError("offline"));
+  expect(desk.read().work.issue).toEqual({ kind: "unknown" });
 });
 
 test("成功消息只在下一页显示一次，再换页或再提交即消失", async () => {

@@ -74,3 +74,11 @@ test("同一标签页打开新链接时替换旧的，其他监听者看到的�
   expect(links.read()?.id).toBe(3);
   expect(changed).toHaveBeenCalledTimes(4);
 });
+
+// Last, because this one listens for as long as the page lives.
+test("不给期限时一直监听", () => {
+  window.history.replaceState(null, "", "/app#/sign-in");
+  const links = createLinks();
+  visit(`#/verify-email?token=${token}`);
+  expect(links.read()?.token).toBe(token);
+});

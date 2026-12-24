@@ -445,5 +445,8 @@
   "recovery.again": "Submit a new request",
   "notice.refused": "The action on “{page}” did not go through. The answer came after you left that page. Go back to it if you still want to submit it.",
   "sent.next": "You can send another email after {time}.",
-  "forgot.limitedHint": "Check your inbox and spam folder first. Any reset email from the last 30 minutes still works, not only the latest one. You can also try again from another network."
+  "forgot.recentHint": "Check your inbox and spam folder first. Any reset email from the last 30 minutes still works, not only the latest one.",
+  "forgot.networkHint": "After switching to another network you do not have to wait until then. You can try again right away.",
+  "forgot.networkRetry": "I switched networks, try again",
+  "notice.notDone": "The last action did not go through. Submit it again if you still want to."
 }

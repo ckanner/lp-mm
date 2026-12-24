@@ -45,10 +45,14 @@ export type Desk = Readonly<{
   now: () => number;
   read: () => DeskState;
   subscribe: (listener: () => void) => () => void;
-  /** Leaving a page or changing the customer drops everything typed before. */
-  enter: (page: Place, view: string) => void;
+  /**
+   * Leaving a page or changing the customer drops everything typed before. When
+   * a write of this tab only renewed the session, open fields stay.
+   */
+  enter: (page: Place, view: string, csrf?: string) => void;
   draft: (view: string, field: string) => string;
-  type: (view: string, field: string, value: string) => void;
+  /** Everything counts as a secret unless it is `open`. */
+  type: (view: string, field: string, value: string, open?: boolean) => void;
   /** Runs one write of this browser tab at a time. */
   submit: (task: Task) => Promise<void>;
   /** Drops everything typed and achieved on this page. */
@@ -71,19 +75,29 @@ export function issueOf(error: unknown): Issue {
   return { kind: "refused", code, ...(retryAt ? { until: Date.parse(retryAt) } : {}) };
 }
 
+/** Whether it still counts for another address. A limit may belong to this network. */
+const outlives = (issue: Issue | undefined) =>
+  issue?.kind !== "refused" || issue.code === "RATE_LIMITED";
+
 /** The unfinished work of this tab. Typed secrets stay here, in memory only. */
 export function createDesk(gateway: Gateway, store: SessionStore, links: Links): Desk {
   let state: DeskState = { busy: false, work: { view: "" } };
   let current: Place = "missing";
   let doubted: string | undefined;
-  const drafts = new Map<string, string>();
+  // The session that the last write of this tab brought for the same customer.
+  let renewed: string | undefined;
+  // Counts the addresses that were typed over.
+  let edits = 0;
+  // Of the current view only.
+  const drafts = new Map<string, Readonly<{ value: string; open: boolean }>>();
   const listeners = new Set<() => void>();
   function publish(next: Partial<DeskState>) {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   }
-  function leave(view: string) {
-    drafts.clear();
+  function leave(view: string, stay = false) {
+    renewed = undefined;
+    for (const [field, { open }] of drafts) if (!stay || !open) drafts.delete(field);
     publish({ work: { view } });
   }
   function check() {
@@ -106,16 +120,17 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    enter(page, view) {
-      if (view !== state.work.view) leave(view);
+    enter(page, view, csrf) {
+      if (view !== state.work.view)
+        leave(view, page === current && renewed !== undefined && csrf === renewed);
       current = page;
       const { notice } = state;
       if (!notice || page === (notice.on ?? notice.of)) return;
       publish({ notice: notice.on ? undefined : { ...notice, on: page } });
     },
-    draft: (view, field) => drafts.get(`${view} ${field}`) ?? "",
-    type: (view, field, value) => {
-      drafts.set(`${view} ${field}`, value);
+    draft: (view, field) => (view === state.work.view && drafts.get(field)?.value) || "",
+    type(view, field, value, open = false) {
+      if (view === state.work.view) drafts.set(field, { value, open });
     },
     async submit(task) {
       if (state.busy) return;
@@ -123,6 +138,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
       const of = current;
       const asking = store.read();
       const letter = links.read();
+      const edited = edits;
       const put = (progress: Partial<Work>) => {
         // A late answer never lands on another page.
         if (view === state.work.view) publish({ work: { ...state.work, ...progress } });
@@ -136,7 +152,12 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
       publish({ busy: true, notice: undefined });
       put({ issue: undefined });
       try {
-        await store.write(() => task(put, finish));
+        await store.write(async () => {
+          const outcome = await task(put, finish);
+          if (outcome && typeof outcome === "object" && asking.kind === "ready")
+            renewed = outcome.uid === asking.session.uid ? outcome.csrf : undefined;
+          return outcome;
+        });
       } catch (error) {
         const issue = issueOf(error);
         const code = issue.kind === "refused" && issue.code;
@@ -145,9 +166,13 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         // way the letter is still good.
         if (code === "UNAUTHENTICATED" && asking.kind === "ready" && letter)
           links.refuse(letter.id, asking.session.csrf);
-        put({ issue, ...(otp ? { otp } : {}) });
-        if (view !== state.work.view)
-          publish({ notice: { text: code ? "notice.refused" : "form.unknown", of, on: current } });
+        // It is about an address that has been typed over since.
+        if (edited === edits || outlives(issue)) put({ issue, ...(otp ? { otp } : {}) });
+        if (view !== state.work.view) {
+          // The same page again, for another letter: there is nowhere to go back to.
+          const refused = of === current ? "notice.notDone" : "notice.refused";
+          publish({ notice: { text: code ? refused : "form.unknown", of, on: current } });
+        }
       } finally {
         publish({ busy: false });
       }
@@ -155,9 +180,8 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     restart: () => leave(state.work.view),
     forget() {
       const { view, issue } = state.work;
-      // A limit may belong to this network, whatever the address.
-      const kept = issue?.kind !== "refused" || issue.code === "RATE_LIMITED";
-      publish({ work: { view, issue: kept ? issue : undefined } });
+      edits += 1;
+      publish({ work: { view, issue: outlives(issue) ? issue : undefined } });
     },
     signOut() {
       leave("");
