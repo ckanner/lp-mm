@@ -35,6 +35,9 @@ locals {
       ip     = "172.28.24.31"
       api    = "172.28.24.21:8082"
       origin = "https://wallet.localhost:15175"
+      # Enough for a private preview: ten uploads of 5 MiB at once fit, twenty
+      # do not. The node has no room for more beside the other groups.
+      memory = { site = 96, api = 128 }
     }
   }
   sites = merge({
@@ -64,7 +67,7 @@ locals {
         LPMM_SITE_KEY    = "/srv/lpmm/key"
         LPMM_SITE_CA     = "/srv/lpmm/ca"
       }
-      memory = 384
+      memory = try(s.memory.site, 384)
     } },
     { for k, s in local.sites : "${k}-api" => {
       image = k == "ops" && var.ops_backend != "" ? var.ops_backend : var.images.backend
@@ -73,7 +76,7 @@ locals {
       args  = ["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip]
       # The binary keeps both institution switches off unless set by name.
       env    = { for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" }
-      memory = 768
+      memory = try(s.memory.api, 768)
     } },
     {
       worker = {

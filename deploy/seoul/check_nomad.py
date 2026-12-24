@@ -88,6 +88,12 @@ class TestSeoul(unittest.TestCase):
         opened, same = self.groups(wallet=True)
         self.assertEqual(set(opened), INSTITUTION | WALLET)
         self.assertEqual(({name: opened[name] for name in INSTITUTION}, same), (closed, base))
+        # Before the wallet, institution and monitoring groups reserve 4544 MiB of
+        # a node that has less than 5120 left for tasks.
+        memory = {n: g["Tasks"][0]["Resources"]["MemoryMB"] for n, g in opened.items()}
+        monitor = re.findall(r"\(1[0-3], (\d+)\)", (SEOUL / "monitor/render.py").read_text())
+        self.assertEqual((sum(memory[n] for n in INSTITUTION), sum(map(int, monitor))), (3328, 1216))
+        self.assertEqual({n: memory[n] for n in WALLET}, {"wallet-site": 96, "wallet-api": 128})
         # The optional patch reaches the operations API alone, not the wallet.
         patch = "registry.example.test/backend@sha256:" + "2" * 64
         patched, _ = self.groups(wallet=True, override=patch)
