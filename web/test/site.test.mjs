@@ -387,6 +387,45 @@ test("运营站仅将入站 HTTPS 对端 IPv6 写给 IPv4 上游，忽略浏览�
   assert.equal(back.requests[0].headers["x-forwarded-for"], undefined);
 });
 
+test("经过配置的入口时，只认该对端给出的唯一客户地址，其他情形一律拒绝", async (t) => {
+  const back = await backend(t);
+  for (const LPMM_SITE_PROXY of ["", "entrance", "127.0.0.1,::1", "::ffff:127.0.0.1"])
+    assert.throws(() => configuration(["ops"], { ...env, LPMM_SITE_PROXY }), /受信入口/);
+  const path = "/ops/v1/session";
+  const entrance = await start(t, "ops", {
+    LPMM_SITE_API: back.url,
+    LPMM_SITE_PROXY: "127.0.0.1",
+  });
+  const from = (value) => (value === undefined ? {} : { "x-lpmm-client-ip": value });
+  const ask = (at, value) => send(at.listen, at.host, path, { headers: from(value) });
+  for (const [value, seen] of [
+    ["203.0.113.7", "203.0.113.7"],
+    ["::ffff:203.0.113.7", "203.0.113.7"],
+    ["2001:db8::7", "2001:db8::7"],
+  ]) {
+    assert.equal((await ask(entrance, value)).status, 200);
+    assert.equal(back.requests.at(-1).headers["x-lpmm-client-ip"], seen);
+  }
+  // The entrance has to name one address. A list or a second line is a chain
+  // that nobody has checked.
+  for (const value of [
+    undefined,
+    "",
+    "client",
+    "203.0.113.7, 198.51.100.1",
+    ["203.0.113.7", "198.51.100.1"],
+  ])
+    assert.equal((await ask(entrance, value)).status, 403, String(value));
+  // Another machine of the same network is not the entrance.
+  const stranger = await start(t, "ops", {
+    LPMM_SITE_API: back.url,
+    LPMM_SITE_PROXY: "192.0.2.9",
+  });
+  assert.equal((await ask(stranger, "203.0.113.7")).status, 403);
+  assert.equal((await send(stranger.listen, stranger.host, "/app")).status, 200);
+  assert.equal(back.requests.length, 3);
+});
+
 test("上游证书未受信或名称不匹配时不发送业务请求，停服时网页仍然可访问", async (t) => {
   const alien = await backend(t, site);
   for (const CA of [site.pem, api.pem]) {

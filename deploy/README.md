@@ -140,7 +140,7 @@ LPMM_ENABLE_OTC_DESK=true LPMM_ENABLE_INSTITUTION_CREDIT=true lpmm --runtime /sr
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0.22:8081 --ops-origin https://ops.example.test --ops-proxy 10.20.0.32
 ```
 
-绑定非回环地址时必须配置对应站点的代理源 IP，以 API 实际看到的 TCP 对端为准。单个 API 仅信任一个指定内网地址，网络策略也要限制为该站点专用。站点覆盖浏览器提交的来源头，用 HTTPS 连接的直连 IP 填入 `X-Lpmm-Client-IP`。API 核验来源与单值地址后用于登录限流和审计。若站点前再接其他负载均衡，记录的是该层地址，需重新设计并验证可信链。回环直连默认忽略转发头。
+绑定非回环地址时必须配置对应站点的代理源 IP，以 API 实际看到的 TCP 对端为准。单个 API 仅信任一个指定内网地址，网络策略也要限制为该站点专用。站点覆盖浏览器提交的来源头，用 HTTPS 连接的直连 IP 填入 `X-Lpmm-Client-IP`。API 核验来源与单值地址后用于登录限流和审计。站点前另有入口（负载均衡或反代）时，用 `LPMM_SITE_PROXY` 指定该入口连接站点所用的单个 IP。此时站点只接受这个对端的接口请求，且每个请求必须恰有一个 `X-Lpmm-Client-IP`，值为单个 IP；缺少、多个、列表或来自其他对端一律 403。入口必须以自己看到的对端地址**覆盖**浏览器提交的同名头，例如 Caddy 的 `header_up X-Lpmm-Client-IP {remote_host}`，不能追加或透传。未配置时站点只填直连对端，忽略请求头；若此时前面有入口，记录与限流用的都是入口地址，全部客户共用一份额度。回环直连默认忽略转发头。
 
 ### 行情来源与出网
 
