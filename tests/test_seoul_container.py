@@ -1,0 +1,116 @@
+"""The memory standard of the wallet and the CI step that enforces it. No Docker."""
+from pathlib import Path
+import re
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "deploy/seoul"))
+import check_container as check  # noqa: E402
+
+WORKFLOWS = ROOT / ".github/workflows"
+STEP = "Press native amd64 wallet images under the limits of the Nomad job"
+COMMANDS = [
+    'curl --fail --location --retry 3 -o "$RUNNER_TEMP/nomad.zip" https://releases.hashicorp.com/nomad/2.1.1/nomad_2.1.1_linux_amd64.zip',
+    'echo "073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39  $RUNNER_TEMP/nomad.zip" | sha256sum -c -',
+    'unzip -q "$RUNNER_TEMP/nomad.zip" nomad -d "$RUNNER_TEMP/nomad"',
+    "commit=$(git rev-parse HEAD)",
+    """digest=$(sha256sum "$RUNNER_TEMP/first/SHA256SUMS" | cut -d' ' -f1)""",
+    'if ! python3 -B deploy/docker/images.py "$RUNNER_TEMP/first" --commit "$commit" --digest "$digest" '
+    '--arch amd64 --prefix lpmm-ci --smoke > "$RUNNER_TEMP/images.log" 2>&1; then',
+    'echo "Image build or smoke test failed"',
+    "exit 1",
+    "fi",
+    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native '
+    '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
+]
+
+
+def enforced(text):
+    """Raise unless every pull request runs the step and fails with it."""
+    head, jobs = text.split("\njobs:\n")
+    if head != ("name: LP-MM staging checks\non:\n  pull_request:\n  push:\n    branches: [main]\n"
+                "permissions:\n  contents: read"):
+        raise ValueError("trigger or permission")
+    job = re.split(r"^  (?=\S)", jobs, flags=re.M)
+    job = next(part for part in job if part.startswith("staging-release:\n"))
+    if re.search(r"^ *(- )?[\"']?(if|continue-on-error|needs|strategy|permissions|shell|defaults|env)[\"']? *:", job, re.M):
+        raise ValueError("can be switched off")
+    lines = job.splitlines()
+    if lines[1:4] != ["    runs-on: ubuntu-24.04", "    timeout-minutes: 18", "    steps:"]:
+        raise ValueError("runner")
+    if not all(re.fullmatch(r"\S+@[0-9a-f]{40}", name) for name in re.findall(r"uses: (\S+)", job)):
+        raise ValueError("action not pinned")
+    step = job.split("      - name: " + STEP + "\n")
+    if len(step) != 2 or "\n      - " in step[1]:
+        raise ValueError("step missing or not last")
+    head, body = step[1].split("        run: |\n")
+    if head != "        timeout-minutes: 10\n":
+        raise ValueError("unexpected option")
+    if [" ".join(line.split()) for line in body.replace("\\\n", "").splitlines()] != [" ".join(c.split()) for c in COMMANDS]:
+        raise ValueError("commands")
+
+
+class TestStep(unittest.TestCase):
+    def test_cannot_be_disabled(self):
+        text = (WORKFLOWS / "staging.yml").read_text(encoding="utf-8")
+        enforced(text)
+        name = "      - name: " + STEP + "\n"
+        job = "  staging-release:\n"
+        for old, new in (
+            (name, name + "        if: false\n"),
+            (name, name + "        continue-on-error: true\n"),
+            (name, name + "        shell: bash {0} || true\n"),
+            (name, "      - if: github.ref == 'refs/heads/main'\n        name: " + STEP + "\n"),
+            (job, job + "    if: false\n"),
+            (job, job + "    continue-on-error: true\n"),
+            (job, job + "    needs: staging-network\n"),
+            ("  pull_request:\n", "  pull_request:\n    paths: [backend/**]\n"),
+            ("  contents: read", "  contents: write"),
+            ("sha256sum -c -\n          unzip -q \"$RUNNER_TEMP/nomad", "sha256sum -c - || true\n          unzip -q \"$RUNNER_TEMP/nomad"),
+            ("073084f7", "073084f8"),
+            ("            exit 1\n", ""),
+            (" --native", ""),
+            ("check_container.py --native", "check_container.py --memory 256,256 --native"),
+            ('lpmm-ci-wallet:$commit-amd64"', 'lpmm-ci-wallet:$commit-amd64" || true'),
+            ("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", "actions/setup-node@v6"),
+            (name, "      - name: Something else\n"),
+        ):
+            with self.subTest(new=new):
+                changed = text.replace(old, new)
+                self.assertNotEqual(changed, text)
+                with self.assertRaises(ValueError):
+                    enforced(changed)
+
+    def test_same_database_image(self):
+        images = set(re.findall(r"image: (postgres:\S+)", (WORKFLOWS / "quality.yml").read_text(encoding="utf-8")))
+        self.assertEqual(images, {check.POSTGRES})
+        for image in (check.POSTGRES, check.NODE):
+            self.assertRegex(image, r"^[a-z]+:[\w.-]+@sha256:[0-9a-f]{64}$")
+
+
+class TestStandard(unittest.TestCase):
+    def used(self, **changes):
+        return {"limit": 112 * check.MIB, "swap": 0, "oom": 0, "oom_kill": 0, "fixed": 84 * check.MIB, **changes}
+
+    def test_quarter_stays_free(self):
+        # 84 of 112 MiB is exactly three quarters. One byte more is too much.
+        check.judge("api", self.used(), 112)
+        for label, changes in {
+            "超过限额的 75%": {"fixed": 84 * check.MIB + 1},
+            "没有采样": {"fixed": 0},
+            "内存不足": {"oom": 1},
+            "内存不足　": {"oom_kill": 1},
+            "与作业不符": {"limit": 128 * check.MIB},
+            "与作业不符　": {"swap": 1},
+        }.items():
+            with self.subTest(changes=changes), self.assertRaisesRegex(check.LocalError, label.strip("　")):
+                check.judge("api", self.used(**changes), 112)
+
+    def test_private_output_stays_out(self):
+        self.assertFalse(check.DETAILS)
+        self.assertEqual(check.detail("container log"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

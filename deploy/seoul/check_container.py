@@ -2,8 +2,9 @@
 
 The job itself is rendered, so address, arguments, options, user and memory are
 the ones a node would use. The network is internal: no container has a way out.
-The peak is what the kernel charged to the container, page cache included, so
-the sampled anonymous memory, which cannot be reclaimed, is reported next to it.
+The peak is what the kernel charged to the container, page cache included. What
+decides is the memory that cannot be reclaimed: nothing may run out of memory,
+and a quarter of the limit has to stay clear of it.
 """
 import argparse
 from contextlib import contextmanager
@@ -27,6 +28,9 @@ NAME = "lpmm-container-check"
 DATABASE = "172.28.24.11"
 HOLDER = "65532:65532"
 MIB = 1 << 20
+# Unreclaimable memory may take three quarters of a limit, never more.
+SHARE = (3, 4)
+DETAILS = False
 
 # Runs next to the containers, because nothing outside the network can reach
 # them. All bodies stop one byte short for a moment, so that they overlap.
@@ -74,10 +78,34 @@ await Promise.all([ordinary(), ...Array.from({length: +count}, visitor)]);
 console.log(JSON.stringify(seen));
 """
 
+# Unreclaimable memory has no peak counter of its own. Read it every 10 ms until
+# the input closes, then print the highest value of each container in bytes.
+SAMPLER = r"""
+use strict;
+my %folder = @ARGV;
+my %top = map { $_ => 0 } keys %folder;
+while (1) {
+  for my $name (keys %folder) {
+    open(my $file, "<", "$folder{$name}/memory.stat") or next;
+    my $sum = 0;
+    while (<$file>) { $sum += $1 if /^(?:anon|kernel|sock|shmem) (\d+)$/ }
+    $top{$name} = $sum if $sum > $top{$name};
+  }
+  vec(my $ready = "", 0, 1) = 1;
+  last if select($ready, undef, undef, 0.01);
+}
+print "$_ $top{$_}\n" for keys %top;
+"""
+
+
+def detail(text):
+    # Logs of a tool or container are for a terminal, never for a public run.
+    return " " + (text.decode(errors="replace") if isinstance(text, bytes) else text)[-900:] if DETAILS else ""
+
 
 def docker(*args, **options):
     done = subprocess.run(["docker", *map(str, args)], capture_output=True, **options)
-    require(done.returncode == 0, f"docker {args[0]} 失败 {done.stderr.decode(errors='replace')[-400:]}")
+    require(done.returncode == 0, f"docker {args[0]} 失败" + detail(done.stderr))
     return done.stdout.decode().strip()
 
 
@@ -170,7 +198,7 @@ exec postgres -D data
                                   capture_output=True).returncode == 0:
                     return
                 time.sleep(0.2)
-            require(False, "数据库未就绪 " + docker("logs", names[0])[-400:])
+            require(False, "数据库未就绪" + detail(docker("logs", names[0])))
 
         ready()
         for action in ("migrate", "seed"):
@@ -192,18 +220,30 @@ exec postgres -D data
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
 
 
-def counters(container):
-    folder = "/host/docker/" + docker("inspect", "--format", "{{.Id}}", container)
+def folder(container):
+    # The first is the cgroupfs driver of Docker Desktop, the second systemd.
+    name = docker("inspect", "--format", "{{.Id}}", container)
+    return docker("exec", f"{NAME}-postgres", "sh", "-c",
+                  f"for f in /host/docker/{name} /host/system.slice/docker-{name}.scope; do [ ! -d $f ] || echo $f; done")
+
+
+def counters(path):
     text = docker("exec", f"{NAME}-postgres", "sh", "-ec",
-                  f"cd {folder}; echo peak $(cat memory.peak); echo limit $(cat memory.max); echo swap $(cat memory.swap.max); "
-                  "cat memory.stat memory.events")
+                  f"cd {path}; echo peak $(cat memory.peak); echo limit $(cat memory.max); echo swap $(cat memory.swap.max); "
+                  "cat memory.events")
     return {k: int(v) for k, v in (line.split() for line in text.splitlines())}
 
 
 def evict(image, path):
-    # Whoever reads a file first is charged for it. Make every start the first.
-    docker("run", "--rm", "--name", f"{NAME}-admin", "--network=none", "--entrypoint=dd",
-           "--mount", f"type=image,src={image},dst=/image", POSTGRES, f"if=/image{path}", "iflag=nocache", "count=0")
+    """Whoever reads a file first is charged for it. Make every start the first.
+
+    Older engines cannot mount an image. The peak of later starts is then lower,
+    while unreclaimable memory, which decides, stays the same.
+    """
+    return subprocess.run(
+        ["docker", "run", "--rm", "--name", f"{NAME}-admin", "--network=none", "--entrypoint=dd",
+         "--mount", f"type=image,src={image},dst=/image", POSTGRES, f"if=/image{path}", "iflag=nocache", "count=0"],
+        capture_output=True).returncode == 0
 
 
 def start(name, task, volume, platform):
@@ -222,7 +262,15 @@ def status(name):
     container = f"{NAME}-{name}"
     logs = subprocess.run(["docker", "logs", "--tail", "25", container], capture_output=True)
     return (docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", container)
-            + " " + (logs.stdout + logs.stderr).decode(errors="replace")[-900:])
+            + detail(logs.stdout + logs.stderr))
+
+
+def judge(name, used, memory):
+    """The accepted standard: no kill, and a quarter of the limit left."""
+    require(used["limit"] == memory * MIB and used["swap"] == 0, "容器限额与作业不符")
+    require(used["oom"] == used["oom_kill"] == 0, f"{name} 内存不足")
+    require(used["fixed"] > 0, f"{name} 没有采样到内存")
+    require(used["fixed"] * SHARE[1] <= used["limit"] * SHARE[0], f"{name} 不可回收内存超过限额的 75%")
 
 
 def measure(tasks, volumes, platform, target, count, seconds):
@@ -242,12 +290,13 @@ def measure(tasks, volumes, platform, target, count, seconds):
 
     def result(work):
         out, err = work.communicate(timeout=120)
-        require(work.returncode == 0, "负载程序失败 " + err.decode(errors="replace")[-400:])
+        require(work.returncode == 0, "负载程序失败" + detail(err))
         return json.loads(out)
 
+    cold = True
     try:
         for name in names:
-            evict(tasks[name]["local"], {"api": "/lpmm", "site": "/usr/local/bin/node"}[name])
+            cold &= evict(tasks[name]["local"], {"api": "/lpmm", "site": "/usr/local/bin/node"}[name])
             start(name, tasks[name], volumes[name], platform)
         for _ in range(30):
             seen = result(load(0, 0.1))
@@ -255,37 +304,47 @@ def measure(tasks, volumes, platform, target, count, seconds):
                 break
             time.sleep(0.5)
         else:
-            require(False, f"服务未就绪 {seen} " + " ".join(status(name) for name in names))
-        # Unreclaimable memory has no peak counter of its own, so sample it.
-        fixed, work = dict.fromkeys(names, 0), load(count, seconds)
-        while work.poll() is None:
-            for name in names:
-                try:
-                    now = counters(f"{NAME}-{name}")
-                except LocalError:
-                    # A container that ended took its counters along.
-                    require(False, f"{target} 并发 {count} 时 {name} 已退出，状态、退出码、OOMKilled 为 " + status(name))
-                fixed[name] = max(fixed[name], now["anon"] + now["kernel"] + now["sock"])
-        seen = result(work)
-        return seen, {name: {**counters(f"{NAME}-{name}"), "fixed": fixed[name]} for name in names}
+            require(False, "服务未就绪 " + "，".join(f"{name} {status(name)}" for name in names))
+        paths = {name: folder(f"{NAME}-{name}") for name in names}
+        require(all(path and len(path.splitlines()) == 1 for path in paths.values()), "找不到容器的 cgroup")
+        with subprocess.Popen(["docker", "exec", "-i", f"{NAME}-postgres", "perl", "-e", SAMPLER,
+                               *(part for pair in paths.items() for part in pair)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as sampler:
+            seen = result(load(count, seconds))
+            text = sampler.communicate(timeout=30)[0].decode()
+        fixed = {name: int(value) for name, value in (line.split() for line in text.splitlines())}
+        require(sampler.returncode == 0 and set(fixed) == set(names), "内存采样失败")
+        for name in names:
+            # A container that ended took its counters along.
+            require(docker("inspect", "--format", "{{.State.Running}}", f"{NAME}-{name}") == "true",
+                    f"{target} 并发 {count} 时 {name} 已退出，状态、退出码、OOMKilled 为 " + status(name))
+        return seen, {name: {**counters(paths[name]), "fixed": fixed[name]} for name in names}, cold
     finally:
         for name in ("load", "site", "api"):
             subprocess.run(["docker", "rm", "--force", f"{NAME}-{name}"], capture_output=True)
 
 
 def main():
+    global DETAILS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", required=True, help="images.py 输出的本地镜像")
     parser.add_argument("--wallet", required=True, help="images.py 输出的本地镜像")
     parser.add_argument("--seconds", type=int, default=6)
     parser.add_argument("--memory", help="对照用，覆盖站点与 API 限额，如 96,128")
     parser.add_argument("--node-options", help="对照用，覆盖站点的 NODE_OPTIONS")
+    parser.add_argument("--native", action="store_true", help="拒绝模拟执行其他架构")
+    parser.add_argument("--details", action="store_true", help="失败时附上 docker 与容器日志，只用于本机")
     args = parser.parse_args()
+    DETAILS = args.details
     arch = {docker("image", "inspect", "--format", "{{.Architecture}}", image) for image in (args.backend, args.wallet)}
     require(len(arch) == 1, "两个镜像架构不同")
     platform = "linux/" + arch.pop()
     host = docker("version", "--format", "{{.Server.Arch}}")
+    require(not args.native or platform == "linux/" + host, "镜像架构与运行环境不同")
     print(platform, "本机执行" if platform == "linux/" + host else f"在 {host} 上模拟执行", flush=True)
+    for image in (POSTGRES, NODE):
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
+            docker("pull", "--quiet", image)
     tasks = job({"backend": args.backend, "wallet": args.wallet})
     if args.memory is not None:
         for name, limit in zip(("site", "api"), args.memory.split(","), strict=True):
@@ -298,18 +357,22 @@ def main():
         with cluster(root, tasks, platform) as volumes:
             for target in ("site", "api"):
                 for count in (0, 10, 20, 40):
-                    seen, final = measure(tasks, volumes, platform, target, count, args.seconds)
+                    seen, final, cold = measure(tasks, volumes, platform, target, count, args.seconds)
                     print(f"{target} 并发 {count}：" + "，".join(
                         f"{name} 峰值 {c['peak'] / MIB:.0f}/{c['limit'] / MIB:.0f} MiB（余量 {1 - c['peak'] / c['limit']:.0%}，"
-                        f"不可回收 {c['fixed'] / MIB:.0f}，触顶 {c['max']}，OOM {c['oom_kill']}）" for name, c in final.items())
+                        f"不可回收 {c['fixed'] / MIB:.0f}，占 {c['fixed'] / c['limit']:.0%}，触顶 {c['max']}，OOM {c['oom_kill']}）" for name, c in final.items())
                         + f"，读完 {seen['read']}、带 Retry-After 拒绝 {seen['refused']}、未见应答即断开 {seen['closed']}，"
-                        f"普通请求最慢 {seen['slowest']} ms", flush=True)
-                    require(not seen["wrong"], f"请求受附件影响 {seen['wrong'][:4]}")
+                        f"普通请求最慢 {seen['slowest']} ms" + ("" if cold else "，程序文件缓存未清"), flush=True)
+                    require(not seen["wrong"], "请求受附件影响" + detail(str(seen["wrong"][:4])))
                     for name, c in final.items():
-                        require(c["limit"] == tasks[name]["Resources"]["MemoryMB"] * MIB and c["swap"] == 0, "容器限额与作业不符")
-                        require(c["oom"] == c["oom_kill"] == 0, f"{name} 内存不足")
+                        judge(name, c, tasks[name]["Resources"]["MemoryMB"])
                     require(not count or seen["read"] and seen["refused"] + seen["closed"], "并发上限没有生效")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (LocalError, OSError, subprocess.SubprocessError) as error:
+        if DETAILS:
+            raise
+        sys.exit(f"失败　{error}" if isinstance(error, LocalError) else "失败　工具或环境异常，用 --details 查看")
