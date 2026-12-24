@@ -97,7 +97,7 @@ const walletGrant = `
   new_email_hmac,new_email_hmac_key_version) ON wallet_email_changes TO lpmm_app;
  GRANT UPDATE(seen_at,revoked_at) ON wallet_sessions TO lpmm_app;
  GRANT UPDATE(failures,window_from,locked_until,updated_at,subject_hmac,subject_hmac_key_version) ON wallet_login_guards TO lpmm_app;
- GRANT UPDATE(status,reviewed_by,reviewed_at,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
+ GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
  GRANT UPDATE(status,attempts,due_at,lease_owner,lease_until,last_error,status_at,payload_hmac,payload_hmac_key_version,payload_cipher,payload_key_version) ON wallet_mail_outbox TO lpmm_app;
  GRANT UPDATE(applicant_type,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
  GRANT UPDATE(status,status_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
