@@ -7,7 +7,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,26 +27,84 @@ const (
 	publicTimeout  = 4 * time.Second
 )
 
-// Protect the public request budget across reconnects, including HTTP 429.
+// Each venue counts requests by address, not by pair. Both pairs of a host
+// share its spacing and its pause.
+type publicHost struct {
+	spacing time.Duration
+	mu      sync.Mutex
+	next    time.Time
+	until   time.Time
+}
+
+// turn reserves the next free moment of this host and waits for it. A pause
+// refuses at once, also a turn that was reserved before the pause began.
+func (h *publicHost) turn(ctx context.Context) error {
+	h.mu.Lock()
+	now := time.Now()
+	paused, at := now.Before(h.until), now
+	if !paused {
+		if h.next.After(now) {
+			at = h.next
+		}
+		h.next = at.Add(h.spacing)
+	}
+	h.mu.Unlock()
+	if paused {
+		return venue.ErrUnavailable
+	}
+	select {
+	case <-ctx.Done():
+		return venue.ErrUnavailable
+	case <-time.After(at.Sub(now)):
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ctx.Err() != nil || time.Now().Before(h.until) {
+		return venue.ErrUnavailable
+	}
+	return nil
+}
+
+func (h *publicHost) pause(retry string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if until := publicRetry(retry, time.Now()); until.After(h.until) {
+		h.until = until
+	}
+}
+
+// Protect the public request budget across reconnects. A feed never starts two
+// requests within one second, whatever its host would still allow.
 type publicFeed struct {
 	url  string
+	host *publicHost
 	mu   sync.Mutex
 	next time.Time
 	last uint64
 }
 
-var publicFeeds = map[string]*publicFeed{
-	"bitstamp": {url: bitstampDepthURL},
-	"kraken":   {url: krakenDepthURL},
-	// Independent USDT/USD books. Each keeps its own request budget.
-	"bitstamp-usdt": {url: bitstampPegURL},
-	"kraken-usdt":   {url: krakenPegURL},
-	"coinbase-usdt": {url: coinbasePegURL},
-}
+var publicFeeds = func() map[string]*publicFeed {
+	// Kraken allows one public request per second from one address.
+	kraken := &publicHost{spacing: time.Second}
+	bitstamp := &publicHost{spacing: 500 * time.Millisecond}
+	coinbase := &publicHost{spacing: time.Second}
+	return map[string]*publicFeed{
+		"bitstamp": {url: bitstampDepthURL, host: bitstamp},
+		"kraken":   {url: krakenDepthURL, host: kraken},
+		// Independent USDT/USD books.
+		"bitstamp-usdt": {url: bitstampPegURL, host: bitstamp},
+		"kraken-usdt":   {url: krakenPegURL, host: kraken},
+		"coinbase-usdt": {url: coinbasePegURL, host: coinbase},
+	}
+}()
 
-// The CDN repeats a Coinbase image for up to two seconds. That is neither an
-// error nor a new observation. The image keeps its own time and ages out.
+// Coinbase's CDN repeats an image for up to two seconds, and Bitstamp repeats
+// its last one while the book is quiet. That is neither an error nor a new
+// observation. The image keeps its own time and ages out.
 var errSameImage = errors.New("unchanged public image")
+
+// Kraken reports an exhausted allowance inside an ordinary HTTP 200 reply.
+var errThrottled = errors.New("public request allowance exhausted")
 
 func (f *publicFeed) peg() bool {
 	return f.url == bitstampPegURL || f.url == krakenPegURL || f.url == coinbasePegURL
@@ -95,10 +155,14 @@ func (f *publicFeed) fetch(ctx context.Context, session uint64, tr http.RoundTri
 		return none, venue.ErrUnavailable
 	}
 	defer f.mu.Unlock()
-	start := time.Now()
-	if start.Before(f.next) {
+	if time.Now().Before(f.next) {
 		return none, venue.ErrUnavailable
 	}
+	if err := f.host.turn(ctx); err != nil {
+		return none, err
+	}
+	// Waiting for a turn is not part of the observation.
+	start := time.Now()
 	f.next = start.Add(time.Second)
 	ctx, cancel := context.WithTimeout(ctx, publicTimeout)
 	defer cancel()
@@ -111,7 +175,7 @@ func (f *publicFeed) fetch(ctx context.Context, session uint64, tr http.RoundTri
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusTooManyRequests {
-		f.next = publicRetry(res.Header.Get("Retry-After"), time.Now())
+		f.host.pause(res.Header.Get("Retry-After"))
 	}
 	if res.StatusCode != http.StatusOK {
 		return none, venue.ErrUnavailable
@@ -133,13 +197,19 @@ func (f *publicFeed) fetch(ctx context.Context, session uint64, tr http.RoundTri
 		return none, venue.ErrUnavailable
 	}
 	book, err := f.parse(data, session, at, date)
+	if err == errThrottled {
+		f.host.pause("")
+		return none, venue.ErrUnavailable
+	}
 	if err != nil {
 		return none, err
 	}
+	// Only Coinbase's edges can be behind one another. An older Bitstamp or
+	// Kraken image is a fault, and so is a repeated Kraken second.
+	if coinbase && book.Version <= f.last || f.bitstamp() && book.Version == f.last {
+		return none, errSameImage
+	}
 	if book.Version <= f.last {
-		if coinbase {
-			return none, errSameImage
-		}
 		return none, venue.ErrUnknown
 	}
 	f.last = book.Version
@@ -207,7 +277,9 @@ func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (ven
 			return none, venue.ErrUnknown
 		}
 		image := time.UnixMicro(micros)
-		if image.Sub(date).Abs() >= 2*time.Second || !currentPublicObservation(image, at) {
+		// A repeated image falls behind the reply that carries it. Its age
+		// alone decides how long it may still be repeated.
+		if image.Sub(date).Abs() >= 2*time.Second && uint64(micros) != f.last || !currentPublicObservation(image, at) {
 			return none, venue.ErrUnavailable
 		}
 		book.Version = uint64(micros)
@@ -217,7 +289,13 @@ func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (ven
 			Error  []string
 			Result map[string]struct{ Bids, Asks [][]json.RawMessage }
 		}
-		if !decode(data, &reply, true) || reply.Error == nil || len(reply.Error) != 0 || len(reply.Result) != 1 {
+		if !decode(data, &reply, true) {
+			return none, venue.ErrUnknown
+		}
+		if slices.ContainsFunc(reply.Error, krakenThrottled) {
+			return none, errThrottled
+		}
+		if reply.Error == nil || len(reply.Error) != 0 || len(reply.Result) != 1 {
 			return none, venue.ErrUnknown
 		}
 		// Kraken provides only level-change times, not a book sequence.
@@ -235,6 +313,11 @@ func (f *publicFeed) parse(data []byte, session uint64, at, date time.Time) (ven
 		return none, venue.ErrUnknown
 	}
 	return book, nil
+}
+
+func krakenThrottled(code string) bool {
+	return code == "EAPI:Rate limit exceeded" || code == "EGeneral:Too many requests" ||
+		code == "EGeneral:Temporary lockout" || strings.HasPrefix(code, "EService:Throttled")
 }
 
 // A row is the price, the size and the number of orders behind it.

@@ -318,7 +318,7 @@ def persistent_observations():
 
 def public_routing():
     detect("internal/adapters/cex", "public_depth.go", "book.At = start.UTC()", "book.At = at", "TestPublicDepthTransit")
-    detect("internal/adapters/cex", "public_depth.go", "book.Version <= f.last", "book.Version < f.last", "TestPublicDepthTransit")
+    detect("internal/adapters/cex", "public_depth.go", "if book.Version <= f.last {", "if book.Version < f.last {", "TestPublicDepthTransit")
     detect("internal/adapters/postgres", "market.go", "OriginSince: b.OriginSince", "OriginSince: 0", "TestPublishBookAtomically")
     detect("internal/adapters/postgres", "desk_view.go", "cmp.Or(ref.Origin, ref.Venue)", "cmp.Or(ref.Venue, ref.Origin)", "TestDealerPublicSource")
     detect("internal/domain/pricing", "reference.go", "now.Sub(b.At) >= ttl", "now.Sub(b.At) > ttl", "TestReferenceSpread")
@@ -1833,6 +1833,20 @@ def main():
         ('internal/adapters/cex', 'public_depth.go', 'return none, errSameImage', 'return none, venue.ErrUnknown', 'TestCoinbaseCache'),
         ('internal/adapters/cex', 'public_depth.go', 'name = "USDTZUSD"', 'name = "XBTUSDT"', 'TestPublicPeg'),
         ('internal/adapters/cex', 'public_depth.go', 'book.Pair = "USDT/USD"', 'book.Pair = "BTC/USDT"', 'TestPublicPeg'),
+        ('internal/adapters/cex', 'public_depth.go', 'h.next = at.Add(h.spacing)', 'h.next = now', 'TestPublicHostBudget'),
+        ('internal/adapters/cex', 'public_depth.go', '{url: krakenPegURL, host: kraken}', '{url: krakenPegURL, host: coinbase}', 'TestPublicHostBudget'),
+        ('internal/adapters/cex', 'public_depth.go', 'if ctx.Err() != nil || time.Now().Before(h.until) {', 'if ctx.Err() != nil {', 'TestPublicHostPause'),
+        ('internal/adapters/cex', 'public_depth.go', 'until.After(h.until)', '!until.IsZero()', 'TestPublicHostPause'),
+        ('internal/adapters/cex', 'public_depth.go', 'if err == errThrottled {', 'if false {', 'TestPublicHostPause'),
+        ('internal/adapters/cex', 'public_depth.go', 'code == "EGeneral:Too many requests"', 'false', 'TestPublicHostPause'),
+        ('internal/adapters/cex', 'public_depth.go', '|| f.bitstamp() && book.Version == f.last', '', 'TestBitstampRepeat'),
+        ('internal/adapters/cex', 'public_depth.go', 'f.bitstamp() && book.Version == f.last', 'f.bitstamp() && book.Version <= f.last', 'TestBitstampRepeat'),
+        ('internal/adapters/cex', 'public_depth.go', '&& uint64(micros) != f.last', '', 'TestBitstampRepeat'),
+        ('internal/adapters/cex', 'public_depth.go', '|| !currentPublicObservation(image, at)', '', 'TestBitstampRepeat'),
+        ('internal/adapters/postgres', 'orders_quote.go', 'AnchorLower: g.Plan.PegLower.String()', 'AnchorLower: ""', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'cmp.Or(q.AnchorLower, band.Lower, legacyLower)', 'cmp.Or(band.Lower, legacyLower)', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'cmp.Or(q.AnchorUpper, band.Upper, legacyUpper)', 'cmp.Or(band.Upper, legacyUpper)', 'TestReconciliationRebuild'),
+        ('internal/adapters/postgres', 'recon.go', 'legacyUpper = "0.995", "1.005"', 'legacyUpper = "0.996", "1.004"', 'TestReconciliationRebuild'),
     ]:
         detect(*case)
 

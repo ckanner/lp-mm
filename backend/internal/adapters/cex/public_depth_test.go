@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +19,16 @@ const (
 	publicBids = `[["45352.53000","0.02204806"],["45352","0.1"],["45351","0.2"],["45350","0.3"],["45349","0.4"]]`
 	publicAsks = `[["45376.42","0.02203722"],["45377","0.1"],["45378","0.2"],["45379","0.3"],["45380","0.5"]]`
 )
+
+// Every case has a host of its own, with the spacing of the real one.
+func testFeed(url string) *publicFeed {
+	for _, f := range publicFeeds {
+		if f.url == url {
+			return &publicFeed{url: url, host: &publicHost{spacing: f.host.spacing}}
+		}
+	}
+	panic(url)
+}
 
 func bitstampImage(at time.Time) string {
 	// The public endpoint returns more than five levels per side.
@@ -67,7 +78,7 @@ func TestPublicDepthPoll(t *testing.T) {
 		{bitstampDepthURL, bitstampImage}, {krakenDepthURL, krakenImage},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			feed := publicFeed{url: tc.url}
+			feed := testFeed(tc.url)
 			start := time.Now()
 			calls := 0
 			var observed time.Time
@@ -113,7 +124,7 @@ func TestPublicDepthPoll(t *testing.T) {
 func TestPublicDepthSequence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, delta := range []time.Duration{0, -time.Second, time.Second} {
-			feed := publicFeed{url: krakenDepthURL}
+			feed := testFeed(krakenDepthURL)
 			ctx, cancel := context.WithCancel(t.Context())
 			first := time.Now().UTC()
 			calls := 0
@@ -157,7 +168,7 @@ func TestPublicDepthFailure(t *testing.T) {
 			{"cached", 200, 0, "1", 0, 0, venue.ErrUnavailable},
 			{"bad payload", 200, 0, "0", 1, 0, venue.ErrUnknown},
 		} {
-			feed := publicFeed{url: krakenDepthURL}
+			feed := testFeed(krakenDepthURL)
 			tr := recorded(func(w http.ResponseWriter, r *http.Request) {
 				time.Sleep(tc.delay)
 				if tc.name != "invalid" {
@@ -183,7 +194,7 @@ func TestPublicDepthFailure(t *testing.T) {
 func TestPublicDepthBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, delay := range []time.Duration{2 * time.Second, 10 * time.Second, time.Minute} {
-			feed := publicFeed{url: bitstampDepthURL}
+			feed := testFeed(bitstampDepthURL)
 			until := time.Now().UTC().Add(delay)
 			tr := recorded(func(w http.ResponseWriter, r *http.Request) {
 				if delay == 2*time.Second {
@@ -194,8 +205,8 @@ func TestPublicDepthBackoff(t *testing.T) {
 				}
 				w.WriteHeader(429)
 			})
-			if _, err := feed.fetch(t.Context(), 1, tr); err != venue.ErrUnavailable || !feed.next.Equal(until) {
-				t.Fatal(delay, err, feed.next)
+			if _, err := feed.fetch(t.Context(), 1, tr); err != venue.ErrUnavailable || !feed.host.until.Equal(until) {
+				t.Fatal(delay, err, feed.host.until)
 			}
 			failure := new(brokenConnection)
 			for _, want := range []int{0, 1, 1} {
@@ -234,7 +245,7 @@ func TestPublicDepthWire(t *testing.T) {
 		{k, `,["45380","0.5",1797327880]`, ""},
 		{k, `["45349","0.4",1797327880]`, `["45349","0.4",1797327880],["45348","0.3",1797327880]`},
 	} {
-		feed := publicFeed{url: bitstampDepthURL}
+		feed := testFeed(bitstampDepthURL)
 		if tc.image == k {
 			feed.url = krakenDepthURL
 		}
@@ -243,7 +254,7 @@ func TestPublicDepthWire(t *testing.T) {
 			t.Fatal(tc.old, tc.new, err)
 		}
 	}
-	feed := publicFeed{url: bitstampDepthURL}
+	feed := testFeed(bitstampDepthURL)
 	for _, delta := range []time.Duration{2 * time.Second, -2 * time.Second} {
 		if _, err := feed.parse([]byte(b), 1, at, at.Add(delta)); err != venue.ErrUnavailable {
 			t.Fatal(delta, err)
@@ -252,7 +263,7 @@ func TestPublicDepthWire(t *testing.T) {
 }
 
 func TestPublicDepthConcurrentCancel(t *testing.T) {
-	feed := publicFeed{url: krakenDepthURL}
+	feed := testFeed(krakenDepthURL)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	entered := make(chan struct{})
@@ -282,7 +293,7 @@ func TestPublicDepthTransit(t *testing.T) {
 			image func(time.Time) string
 		}{{bitstampDepthURL, bitstampImage}, {krakenDepthURL, krakenImage}} {
 			start := time.Now().UTC()
-			feed := publicFeed{url: tc.url}
+			feed := testFeed(tc.url)
 			book, err := feed.fetch(t.Context(), 7, recorded(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Date", start.Format(http.TimeFormat))
 				time.Sleep(3500 * time.Millisecond)
@@ -295,12 +306,17 @@ func TestPublicDepthTransit(t *testing.T) {
 				w.Header().Set("Date", start.Format(http.TimeFormat))
 				_, _ = w.Write([]byte(tc.image(start)))
 			}))
-			if err != venue.ErrUnknown {
+			// Kraken's version is the second of the reply. Bitstamp names its images.
+			want := venue.ErrUnknown
+			if tc.url == bitstampDepthURL {
+				want = errSameImage
+			}
+			if err != want {
 				t.Fatal("replayed image on reconnect", err)
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
-		feed := publicFeed{url: bitstampDepthURL}
+		feed := testFeed(bitstampDepthURL)
 		start := time.Now().UTC()
 		err := feed.poll(t.Context(), 1, func(b venue.Book) error {
 			if !b.At.Equal(start.Add(750 * time.Millisecond)) {
@@ -316,6 +332,184 @@ func TestPublicDepthTransit(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// Both pairs of a venue count against one address.
+func TestPublicHostBudget(t *testing.T) {
+	for _, pair := range [][2]string{{"kraken", "kraken-usdt"}, {"bitstamp", "bitstamp-usdt"}} {
+		if publicFeeds[pair[0]].host != publicFeeds[pair[1]].host {
+			t.Fatal("separate budgets", pair)
+		}
+	}
+	if k, b, c := publicFeeds["kraken"].host, publicFeeds["bitstamp"].host, publicFeeds["coinbase-usdt"].host; k == b || b == c || k == c || k.spacing != time.Second || b.spacing != 500*time.Millisecond || c.spacing != time.Second {
+		t.Fatal("wrong allowance")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		btc, peg := testFeed(krakenDepthURL), testFeed(krakenPegURL)
+		peg.host = btc.host
+		ctx, cancel := context.WithTimeout(t.Context(), 19500*time.Millisecond)
+		defer cancel()
+		var mu sync.Mutex
+		var starts []time.Time
+		calls := map[string]int{}
+		tr := recorded(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			starts = append(starts, time.Now())
+			calls[r.URL.String()]++
+			mu.Unlock()
+			time.Sleep(100 * time.Millisecond)
+			at := time.Now().UTC()
+			w.Header().Set("Date", at.Format(http.TimeFormat))
+			image := krakenImage(at)
+			if r.URL.String() == krakenPegURL {
+				image = strings.ReplaceAll(image, "XBTUSDT", "USDTZUSD")
+			}
+			_, _ = w.Write([]byte(image))
+		})
+		seen := map[*publicFeed]int{}
+		var wg sync.WaitGroup
+		for _, f := range []*publicFeed{btc, peg} {
+			var last time.Time
+			wg.Go(func() {
+				err := f.poll(ctx, 1, func(b venue.Book) error {
+					// Neither pair goes stale while the other takes its turn.
+					if !last.IsZero() && b.At.Sub(last) != 2*time.Second || !b.At.Equal(time.Now().Add(-100*time.Millisecond)) {
+						t.Error("uneven turns", b.At, last)
+					}
+					last = b.At
+					mu.Lock()
+					seen[f]++
+					mu.Unlock()
+					return nil
+				}, tr)
+				if err != context.DeadlineExceeded {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		for i := 1; i < len(starts); i++ {
+			if starts[i].Sub(starts[i-1]) < time.Second {
+				t.Fatal("two requests in one second", starts[i-1], starts[i])
+			}
+		}
+		if calls[krakenDepthURL] != 10 || calls[krakenPegURL] != 10 || seen[btc] != 10 || seen[peg] != 10 {
+			t.Fatal("starved pair", calls, len(seen))
+		}
+	})
+}
+
+// A refusal of one pair stops the other, even one already waiting for its turn.
+func TestPublicHostPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			name, body string
+			status     int
+			paused     bool
+		}{
+			{"status", "", 429, true},
+			{"rate limit", `{"error":["EAPI:Rate limit exceeded"]}`, 200, true},
+			{"requests", `{"error":["EGeneral:Too many requests"]}`, 200, true},
+			{"lockout", `{"error":["EGeneral:Temporary lockout"]}`, 200, true},
+			{"throttled", `{"error":["EService:Throttled: 1797331480"],"result":{}}`, 200, true},
+			{"other error", `{"error":["EService:Unavailable"]}`, 200, false},
+		} {
+			btc, peg := testFeed(krakenDepthURL), testFeed(krakenPegURL)
+			peg.host = btc.host
+			start := time.Now()
+			waiting := make(chan error, 1)
+			failure := new(brokenConnection)
+			_, err := btc.fetch(t.Context(), 1, recorded(func(w http.ResponseWriter, _ *http.Request) {
+				go func() {
+					_, err := peg.fetch(t.Context(), 1, failure)
+					waiting <- err
+				}()
+				synctest.Wait()
+				w.Header().Set("Date", start.UTC().Format(http.TimeFormat))
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			if other := <-waiting; other != venue.ErrUnavailable || (failure.calls == 0) != tc.paused {
+				t.Fatal(tc.name, "contacted during the pause", failure.calls)
+			}
+			if !tc.paused {
+				if err != venue.ErrUnknown || !btc.host.until.IsZero() {
+					t.Fatal(tc.name, err)
+				}
+				continue
+			}
+			if err != venue.ErrUnavailable || !btc.host.until.Equal(start.Add(time.Minute)) {
+				t.Fatal(tc.name, err, btc.host.until)
+			}
+			// A shorter answer that arrives later does not end the pause.
+			btc.host.pause("1")
+			time.Sleep(time.Until(start.Add(time.Minute - time.Nanosecond)))
+			for _, want := range []int{0, 1} {
+				if _, err := peg.fetch(t.Context(), 1, failure); err != venue.ErrUnavailable || failure.calls != want {
+					t.Fatal(tc.name, want, failure.calls)
+				}
+				time.Sleep(time.Nanosecond)
+			}
+		}
+		// Shutdown does not wait for the turn.
+		feed := testFeed(krakenDepthURL)
+		feed.host.next = time.Now().Add(time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		start, failure := time.Now(), new(brokenConnection)
+		if _, err := feed.fetch(ctx, 1, failure); err != venue.ErrUnavailable || failure.calls != 0 || time.Since(start) != time.Millisecond {
+			t.Fatal(err, failure.calls, time.Since(start))
+		}
+	})
+}
+
+// A quiet Bitstamp book keeps its microtimestamp. The image is not offered
+// again, does not end the connection and is not kept beyond four seconds.
+func TestBitstampRepeat(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		on    int
+		moved time.Duration
+		want  error
+		calls int
+		seen  int
+	}{
+		{"new image", 4, 3 * time.Second, errFirstBook, 4, 2},
+		{"older image", 2, -time.Microsecond, venue.ErrUnknown, 2, 1},
+		{"expired", 0, 0, venue.ErrUnavailable, 5, 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			feed := testFeed(bitstampPegURL)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			first := time.Now().UTC()
+			calls, seen := 0, 0
+			err := feed.poll(ctx, 1, func(b venue.Book) error {
+				seen++
+				if seen == 2 {
+					if !b.At.Equal(first.Add(tc.moved)) {
+						t.Error(b.At)
+					}
+					return errFirstBook
+				}
+				if !b.At.Equal(first) {
+					t.Error("retimed", b.At)
+				}
+				return nil
+			}, recorded(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				image := first
+				if calls == tc.on {
+					image = first.Add(tc.moved)
+				}
+				w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+				_, _ = w.Write([]byte(bitstampImage(image)))
+			}))
+			if err != tc.want || calls != tc.calls || seen != tc.seen {
+				t.Fatal(tc.name, err, calls, seen)
+			}
+		})
+	}
 }
 
 func coinbaseImage(at time.Time) string {
@@ -336,7 +530,7 @@ func TestPublicPeg(t *testing.T) {
 		{"coinbase-usdt", coinbasePegURL, "0.99886", "0.99887", 1, coinbaseImage},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			feed := publicFeed{url: publicFeeds[tc.mode].url}
+			feed := testFeed(publicFeeds[tc.mode].url)
 			at := time.Now().UTC()
 			book, err := feed.fetch(t.Context(), 4, recorded(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.String() != tc.url {
@@ -362,7 +556,7 @@ func TestPublicPeg(t *testing.T) {
 // The CDN may repeat an image. It is neither an outage nor a fresh price.
 func TestCoinbaseCache(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		feed := publicFeed{url: coinbasePegURL}
+		feed := testFeed(coinbasePegURL)
 		image := time.Now().UTC()
 		calls := 0
 		var seen []time.Time
@@ -389,7 +583,7 @@ func TestCoinbaseCache(t *testing.T) {
 
 func TestCoinbaseWire(t *testing.T) {
 	at := time.Unix(1797331480, 495585000).UTC()
-	feed := publicFeed{url: coinbasePegURL}
+	feed := testFeed(coinbasePegURL)
 	good := coinbaseImage(at)
 	for _, tc := range []struct {
 		old, new string
