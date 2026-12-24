@@ -450,6 +450,7 @@ func TestWalletInboxCrash(t *testing.T) {
 		if n, err := s.Resume(t.Context(), 10); n != 0 || !errors.Is(err, inbox.ErrSuspended) || len(heard) != 1 || heard[0].Kind != inbox.NeedsPerson || heard[0].Subject != "payout:sim:P1" {
 			t.Fatal(n, err, heard)
 		}
+		c.run(t, "UPDATE channel_webhook_events SET due_at=now()") // The claim before had moved it.
 		if n, err := s.Resume(t.Context(), 10); n != 0 || err != nil || len(heard) != 1 {
 			t.Fatal("a suspended event was tried again", n, err, heard)
 		}

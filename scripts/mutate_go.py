@@ -820,7 +820,7 @@ def wallet_channels():
         ("internal/app/inbox", "event.go", "\"destination\", to,", "\"destination\", to[:0],", "TestChangedContentIsDivergent"),
         ("internal/app/inbox", "event.go", "content(\"kind\", string(t.Kind), \"asset\"", "content(\"asset\"", "TestChangedContentIsDivergent"),
         ("internal/app/inbox", "event.go", "\"contract\", token,", "\"contract\", token[:0],", "TestChangedContentIsDivergent"),
-        ("internal/app/inbox", "event.go", "e.Key.EventID = \"unreadable:\" + d.EventID + \":\" + d.Digest.String()", "", "TestUnreadableEvent"),
+        ("internal/app/inbox", "event.go", 'Key{key.Provider, "unreadable:" + id}', "Key{key.Provider, key.EventID}", "TestUnreadableEvent"),
         ("internal/app/inbox", "service.go", "Source: from, Before: before,", "Source: from, Before: Fact{},", "TestCostInAnyOrder"),
         ("internal/app/inbox", "service.go", "if d != Divergent && !merged", "if !merged", "TestChangedContentIsDivergent"),
         ("internal/app/inbox", "service.go", "if d == Unchanged || d == Stale {", "if d == Unchanged || d == Stale || d == Divergent {", "TestChangedContentIsDivergent"),
