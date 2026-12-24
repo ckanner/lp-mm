@@ -163,6 +163,16 @@ class TestBlocks(unittest.TestCase):
             self.assertIn("USED=/etc/octoport/used-batches\n", text)
         self.assertNotIn("used-batches", first.split("for path in ")[1].split("; do")[0])
 
+    def test_open_orders_come_before_every_change(self):
+        self.assertIn("主线：U2 停作业 → U3 确认没有未决委托 → U4 停主库", README)
+        for line in ("- [ ] 10. 执行 U2", "- **退回旧版本**", "- 不带迁移的换版执行 U2"):
+            text = README.split(line)[1].split("\n")[0]
+            self.assertIn("U3", text)
+        # What the runbook says about the ready line holds in the program.
+        source = (ROOT / "backend/internal/bootstrap/testnet_hedge.go").read_text(encoding="utf-8")
+        self.assertIn("o.state IN ('CANCELED','REJECTED')", source)
+        self.assertIn("w.client.PreflightOnly() && !cut.stopped", source)
+
     def test_new_keys_reach_every_backend(self):
         text = check.blocks()["N2"][1]
         self.assertIn("for role in platform-api ops-api worker wallet-api; do\n", text)
@@ -179,7 +189,7 @@ class TestBlocks(unittest.TestCase):
                 used = set(re.findall(r"\$\{?([A-Z][A-Z_]*)", text))
                 known = set(re.findall(r'^\s*([A-Z][A-Z_]*)=', text, re.M))
                 # The only ones that may be left out: Nomad knows no such job, the database no such tables.
-                for optional, block in (("JOB_ABSENT", "U2"),):
+                for optional, block in (("JOB_ABSENT", "U2"), ("ORDERS_ABSENT", "U3")):
                     self.assertEqual(optional in known, name == block)
                     text = text.replace(f'{optional}="${{{optional}:-}}"\n', "")
                 self.assertEqual(used - known, set())
@@ -212,7 +222,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_nomad_and_docker_end(self):
         self.assertEqual(table(README), LIMITS)
-        self.assertEqual(len(list(commands(README))), 26)
+        self.assertEqual(len(list(commands(README))), 27)
         self.assertEqual(endless(README), [])
         good = "timeout -k 5 15 docker ps"
         self.assertEqual(endless(good), [])
@@ -225,7 +235,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_database_reads_end(self):
         texts = [text for _, text in check.blocks().values()]
-        self.assertEqual(sum(len(re.findall(r"-p 59871", text)) for text in texts), 4)
+        self.assertEqual(sum(len(re.findall(r"-p 59871", text)) for text in texts), 5)
         for text in texts:
             self.assertEqual(unbounded(text), [])
         good = "PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 psql -p 59871"

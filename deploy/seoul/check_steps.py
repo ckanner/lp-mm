@@ -26,7 +26,7 @@ from local_demo import LocalError, require  # noqa: E402
 
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 BLOCK = re.compile(r"^\*\*([UNW]\d) [^\n]*?（(root|lpmm|隔离端)[^\n]*\n\n(?:[^\n]+\n\n)*?```sh\n(.*?)^```$", re.M | re.S)
-NAMES = ["U2", "U4", "N1", "N2", "N3", "W1", "W2", "W3", "W5"]
+NAMES = ["U2", "U3", "U4", "N1", "N2", "N3", "W1", "W2", "W3", "W5"]
 HOST, CLIENT, VENUE, ONCE = "lpmm-steps-host", "lpmm-steps-client", "lpmm-steps-venue", "lpmm-steps-once"
 VOLUME, DATA, SEED = "lpmm-steps-etc", "lpmm-steps-data", "lpmm-steps-seed"
 # What the operator writes, and the local image that stands for it: one program and nothing else.
@@ -493,10 +493,76 @@ def stopping(steps):
     frozen(steps)
 
 
+# Orders in every state that matters. Keys and triggers are off, so that no trade is needed before them.
+ORDERS = """SET session_replication_role = replica;
+INSERT INTO hedge_plans (id, entity_id, instrument, trigger_ref, position_revision, risk_action_id, config_revision, route_revision, venue, venue_account,
+  client_order_id, side, quantity, limit_price, fee_rate, fee_cap, trading_account, inventory_account, expense_account, mode, generation, sequence_no,
+  policy_revision, planned_us, fee_basis) OVERRIDING SYSTEM VALUE
+SELECT n, 'issuer', 'BTC', 't' || n, n, 1, 1, 1, 'venue', 'demo', 'H-plan-' || n, 'BUY', 1, 1, 0, 0, 'desk', 'inventory', 'expense', 'NORMAL', 1, 1, 1, 1, 'QUOTE'
+FROM generate_series(1, 7) n;
+INSERT INTO venue_orders (id, entity_id, plan_id, venue, venue_account, client_order_id, pair, side, quantity, limit_price, trading_account, inventory_account,
+  external_id, state, filled, sending_at) OVERRIDING SYSTEM VALUE
+SELECT n, 'issuer', n, 'venue', 'demo', 'H-plan-' || n, 'BTC/USDT', 'BUY', 1, 1, 'desk', 'inventory', CASE WHEN state <> 'SENDING' THEN 'x' || n END, state,
+  CASE state WHEN 'PARTIAL' THEN 0.5 WHEN 'FILLED' THEN 1 ELSE 0 END, now()
+FROM (VALUES (1, 'SENDING'), (2, 'PARTIAL'), (3, 'SENDING'), (4, 'FILLED'), (5, 'CANCELED')) v (n, state);
+INSERT INTO hedge_dispatches (entity_id, plan_id, order_id, action_id, generation, sequence_no, claimed_us, deadline_us, next_us)
+SELECT 'issuer', n, n, 1, 1, n, 1, 2, 2 FROM generate_series(1, 5) n;
+INSERT INTO hedge_recovery_queue (entity_id, order_id, due_us, closed, manual) SELECT 'issuer', n, 1, n > 3, n = 3 FROM generate_series(1, 5) n;
+INSERT INTO hedge_withdrawals (entity_id, plan_id, reason, actor) VALUES ('issuer', 7, 'STALE_PLAN', 'worker');"""
+TABLES = ("hedge_recovery_queue", "hedge_dispatches", "hedge_withdrawals", "venue_orders", "hedge_plans")
+
+
+def pending(steps):
+    """U3 names what is still open. Only a database without the tables may pass by the word of the operator."""
+    def sql(text):
+        return must("lpmm", f"{SQL} <<'END'\n{text}\nEND")
+
+    def listed(label, *ids):
+        output = steps.refuse("U3", label, "先到测试网按原订单号查清")
+        found = dict(re.findall(r"^(H-plan-\d) (\S+)", output, re.M))
+        require(found == dict(ids), f"U3 在{label}时列出的委托不符 {output[-600:]}")
+
+    output = steps.run("U3")
+    require(output.endswith("没有未决委托\n"), "U3 对没有委托的库结果不符")
+    must("root", "touch /run/units/run-worker")
+    steps.refuse("U3", "业务容器没有停", "先执行 U2")
+    must("root", "rm /run/units/run-worker; echo ps > /run/units/docker-hung")
+    steps.fails("U3", "docker 被挂起", "docker 报错，或 15 秒内没有应答", limit=40)
+    must("root", "rm /run/units/docker-hung")
+    sql(ORDERS)
+    every = {"H-plan-1": "已发出未结束", "H-plan-2": "已发出未结束", "H-plan-3": "需人工处理", "H-plan-6": "已预留未发出"}
+    listed("有四笔未决委托", *every.items())
+    # Each kind stops it alone. Order 1 is not in the queue any more, but its state says that it is open.
+    sql("SET session_replication_role = replica; UPDATE hedge_recovery_queue SET closed = true, manual = false; "
+        "UPDATE venue_orders SET state = 'FILLED', filled = 1, external_id = 'x' || id WHERE id IN (2, 3); "
+        "INSERT INTO hedge_withdrawals (entity_id, plan_id, reason, actor) VALUES ('issuer', 6, 'STALE_PLAN', 'worker')")
+    listed("只有一笔已发出", ("H-plan-1", "已发出未结束"))
+    sql("SET session_replication_role = replica; UPDATE venue_orders SET state = 'FILLED', filled = 1, external_id = 'x1' WHERE id = 1; "
+        "UPDATE hedge_recovery_queue SET closed = false, manual = true WHERE order_id = 1")
+    listed("只有一笔需人工处理", ("H-plan-1", "需人工处理"))
+    sql("SET session_replication_role = replica; UPDATE hedge_recovery_queue SET closed = true, manual = false; DELETE FROM hedge_withdrawals WHERE plan_id = 6")
+    listed("只有一笔已预留", ("H-plan-6", "已预留未发出"))
+    sql("SET session_replication_role = replica; INSERT INTO hedge_withdrawals (entity_id, plan_id, reason, actor) VALUES ('issuer', 6, 'STALE_PLAN', 'worker')")
+    output = steps.run("U3")
+    require("有 3 笔委托已撤销、被拒或撤回" in output, "U3 没有提示已撤销与撤回的委托")
+    # A database from before the orders, and one that lost a part.
+    sql("ALTER TABLE hedge_recovery_queue RENAME TO away")
+    for given in ({}, {"ORDERS_ABSENT": "confirmed"}):
+        steps.refuse("U3", f"缺一张表，{given or '没有确认'}", "只有 4 张", **given)
+    sql("ALTER TABLE away RENAME TO hedge_recovery_queue")
+    sql("CREATE SCHEMA away; " + "; ".join(f"ALTER TABLE {name} SET SCHEMA away" for name in TABLES))
+    for given in ({}, {"ORDERS_ABSENT": ""}, {"ORDERS_ABSENT": "yes"}):
+        steps.refuse("U3", f"没有委托相关的表，{given or '没有确认'}", "再以 ORDERS_ABSENT=confirmed 重跑 U3", **given)
+    require("操作者已确认" in steps.run("U3", ORDERS_ABSENT="confirmed"), "U3 没有写明库中没有这些表")
+    sql("; ".join(f"ALTER TABLE away.{name} SET SCHEMA public" for name in TABLES) + "; DROP SCHEMA away")
+    sql("SET session_replication_role = replica; " + "; ".join("DELETE FROM " + name for name in TABLES))
+    steps.fails("U3", "主库读不到", "不能认定没有未决委托", path=tool("psql", "exit 2"))
+
+
 def frozen(steps):
     """The database takes connections and never answers. No block may wait for ever."""
     before = must("root", STATE)
-    says = (("U2", "主库仍在运行但读不到", {}), ("W5", "读不到主库，或 15 秒内没有应答", {"WHO": "operator"}))
+    says = (("U2", "主库仍在运行但读不到", {}), ("U3", "读不到主库，或 15 秒内没有应答", {}), ("W5", "读不到主库，或 15 秒内没有应答", {"WHO": "operator"}))
     must("root", SUSPEND)
     try:
         for name, text, given in says:
@@ -858,6 +924,7 @@ def main():
             build(steps, given, count)
             steps.refuse("N1", "主库未停", "执行 U2 与 U4", **given)
             stopping(steps)
+            pending(steps)
             wallet(steps)
             connects("172.28.24.21", True)
             connects("172.28.24.22", False)
@@ -867,10 +934,12 @@ def main():
             worker(steps)
             connects("172.28.24.21", True)
             steps.run("U2")
+            steps.run("U3")
             steps.run("U4")
             spent(steps, given, count)
             # The other mode asks nobody.
             steps.run("U2")
+            steps.run("U3")
             steps.run("U4")
             must("root", "echo OCTO_EGRESS_MARKET=multi > /etc/octo-egress/market")
             build(steps, {**given, "MARKET": "multi"}, count)

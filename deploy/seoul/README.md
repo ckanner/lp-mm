@@ -97,7 +97,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 **窗口之内**
 
-- [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续。再执行 U4 停主库。
+- [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续。执行 U3，看到「没有未决委托」才继续。再执行 U4 停主库。
 - [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
 - [ ] 12. 按[worker 受控出网](#worker-受控出网)第 5、6 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。N1 要经它查询测试网。
 - [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。再执行 N2 分发密钥并启动。
@@ -109,7 +109,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 **允许测试网下单**
 
-- [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里已有未决、撤销、被拒或撤回的委托时，程序跳过下单校验而仍会就绪。
+- [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里已有未决、撤销、被拒或撤回的委托时，程序跳过下单校验而仍会就绪，所以沿用旧库换版以 U3 的结果为准。
 - [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。
 - [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到人工核对，这是程序的既定做法。测试阶段核对清楚原单后，换新批次的授权文件重建新库。
 
@@ -124,14 +124,14 @@ python3 -B deploy/seoul/check_nomad.py
 
 **仅限没有真实客户与资金的测试阶段。** 用户已决定旧测试数据可以丢弃，数据库不做兼容。带迁移的换版一律重建，不升级旧库，也不恢复旧库。对外开放或接入真实资金之前，必须另行制定保留数据的升级与回滚方案。
 
-主线：U2 停作业 → U4 停主库 → 出网服务运行 → N1 移走旧数据、建库、迁移、写入初始数据 → N2 分发密钥并启动 → 换作业与镜像 → 逐组确认 → 预检通过后 N3 允许测试网下单。
+主线：U2 停作业 → U3 确认没有未决委托 → U4 停主库 → 出网服务运行 → N1 移走旧数据、建库、迁移、写入初始数据 → N2 分发密钥并启动 → 换作业与镜像 → 逐组确认 → 预检通过后 N3 允许测试网下单。
 
 - **失败时直接重跑 N1、N2**，不修补半成品，不手工改库。N1 每次都把现有数据改名移到 `/srv/lpmm/old-<时间>`，不删除。磁盘不够时，经批准后按完整路径删除其中不要的目录。
-- **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
-- **重建前先用原订单号到测试网查清全部未决外单。** 重建会丢掉订单记录，之后无从核对。不换号、不重发。重建后以测试网当时的实际余额建立期初。
+- **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U3、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
+- **重建与换版都必须先通过 U3。** 重建会丢掉订单记录，之后无从核对。U3 失败时不停库、不重建、不换版，先按原订单号到测试网查清。不换号、不重发。重建后以测试网当时的实际余额建立期初。
 - **允许过下单的批次不能再用来建库。** 每次重建都先备好新批次的授权文件，`allowOrders` 为 `false`。从未允许下单的批次可以沿用。
 - 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json`，经受控通道交给使用人，不要打印或入库。
-- 不带迁移的换版执行 U2 停作业、换作业文件与镜像、逐组确认，不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
+- 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。**就绪标志不能代替 U3**：库里有未决、撤销、被拒或撤回的委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。U3 提示有撤销、被拒或撤回的委托时，要恢复自动下单只能重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
 ### 命令段的用法
 
@@ -224,6 +224,55 @@ if [ -n "$bad" ]; then echo "没有全部停止，不要继续下一步" >&2; ex
 echo "业务进程已全部停止"
 ```
 
+**U3 核对未决委托**（root，U2 之后、U4 之前，主库仍在运行）
+
+只读。停作业之后可能还有委托没有结论：已发出而没有最终回报，或已预留、既没有发出也没有撤回。**有任何一笔就不能停库重建，也不能换版**，否则丢掉核对依据，或让新进程带着旧委托启动。本段列出它们的原订单号并失败。处理方法是用原来的镜像重新发布作业，由 worker 按原订单号到测试网查清，再从 U2 重来。不换号、不重发、不手工改库。测试网已查不到原单，或标为「需人工处理」时停下，交负责人裁定。
+
+已撤销、被拒或撤回的委托已有结论，只列出数量。**库里有这类记录时，worker 跳过下单校验而仍会打印 `LPMM_WORKER_READY`，并且不再发出新委托**，所以不带迁移的换版以本段的结果为准，就绪标志不能代替。
+
+`ORDERS_ABSENT` 平时不设。旧库没有这些表时本段退出 1，因为连错库也是同样的结果。只有核对过连接的是本节点的主库，并确认该版本从未有过下单功能时，才以 `ORDERS_ABSENT=confirmed` 重跑。只缺一部分表时一律失败。
+
+```sh
+set -eu
+ORDERS_ABSENT="${ORDERS_ABSENT:-}"
+fail() { echo "停止：$1" >&2; exit 1; }
+sql() {
+  PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 \
+    runuser -u lpmm -- psql -X -qAt -F ' ' -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres
+}
+left=$(timeout -k 5 15 docker ps --quiet --filter name=^run-) || fail "docker 报错，或 15 秒内没有应答。查 docker.service 后重跑 U3"
+if [ -n "$left" ]; then fail "仍有业务容器，核对结果会变化。先执行 U2"; fi
+tables=$(echo "SELECT count(to_regclass(name)) FROM unnest(ARRAY['public.venue_orders','public.hedge_plans','public.hedge_withdrawals',
+  'public.hedge_dispatches','public.hedge_recovery_queue']) name" | sql) ||
+  fail "读不到主库，或 15 秒内没有应答，不能认定没有未决委托。执行 systemctl start octo-pg.service 后重跑 U3，仍读不到时交负责人"
+if [ "$tables" = 0 ] && [ "$ORDERS_ABSENT" = confirmed ]; then
+  echo "库中没有委托相关的表，操作者已确认该版本从未下单"
+  exit 0
+fi
+[ "$tables" = 5 ] || fail "库中 5 张委托相关的表只有 $tables 张，不能认定没有未决委托。先核对连接的是本节点的主库。一张都没有，且确认该版本从未下单时，再以 ORDERS_ABSENT=confirmed 重跑 U3。只缺一部分时交负责人"
+open=$(sql <<'SQL'
+SELECT o.client_order_id, CASE WHEN q.manual THEN '需人工处理' ELSE '已发出未结束' END, o.state
+FROM venue_orders o LEFT JOIN hedge_recovery_queue q ON (q.entity_id, q.order_id) = (o.entity_id, o.id)
+WHERE NOT q.closed OR o.plan_id IS NOT NULL AND o.state NOT IN ('FILLED', 'CANCELED', 'REJECTED')
+UNION ALL
+SELECT p.client_order_id, '已预留未发出', '' FROM hedge_plans p
+WHERE NOT EXISTS (SELECT FROM hedge_withdrawals w WHERE (w.entity_id, w.plan_id) = (p.entity_id, p.id))
+  AND NOT EXISTS (SELECT FROM hedge_dispatches d WHERE (d.entity_id, d.plan_id) = (p.entity_id, p.id))
+ORDER BY 1;
+SQL
+) || fail "读不出委托，不能认定没有未决委托。查 octo-pg.service 后重跑 U3"
+if [ -n "$open" ]; then
+  echo "$open"
+  fail "还有未决委托，原订单号见上。先到测试网按原订单号查清，做法见 U3 的说明，不要停库、重建或换版"
+fi
+ended=$(sql <<'SQL'
+SELECT (SELECT count(*) FROM venue_orders WHERE plan_id IS NOT NULL AND state IN ('CANCELED', 'REJECTED')) + (SELECT count(*) FROM hedge_withdrawals);
+SQL
+) || fail "读不出委托的结果。查 octo-pg.service 后重跑 U3"
+echo "没有未决委托"
+if [ "$ended" != 0 ]; then echo "注意：有 $ended 笔委托已撤销、被拒或撤回。沿用本库换版时，worker 不做下单校验也会就绪，并且不再发出新委托"; fi
+```
+
 **U4 停主库**（root）
 
 ```sh
@@ -245,9 +294,9 @@ clean() {
   if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U4 停库后再继续"; fi
   case "$(ending || echo unreadable)" in
   clean) ;;
-  recover) fail "主库没有正常停止。要保留数据时执行 systemctl start octo-pg.service 让它重放日志，再执行 U4。旧数据不再需要时直接执行 N1" ;;
-  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。要保留数据时不要启动，交负责人。旧数据不再需要时直接执行 N1" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。要保留数据时不要启动，先核对数据盘、pg_controldata 与 pg_waldump。旧数据不再需要时直接执行 N1" ;;
+  recover) fail "主库没有正常停止。要保留数据时执行 systemctl start octo-pg.service 让它重放日志，再执行 U4。U3 已通过且旧数据不再需要时直接执行 N1" ;;
+  lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。要保留数据时不要启动，交负责人。U3 已通过且旧数据不再需要时直接执行 N1" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。要保留数据时不要启动，先核对数据盘、pg_controldata 与 pg_waldump。U3 已通过且旧数据不再需要时直接执行 N1" ;;
   esac
 }
 # 旧单元没有 KillMode=mixed，停库时可能丢掉已确认的写入。
