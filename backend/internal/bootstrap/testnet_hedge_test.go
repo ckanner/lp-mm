@@ -370,6 +370,25 @@ func TestTestnetReadOnly(t *testing.T) {
 	}
 }
 
+// A new process does not remember the numbers of the book. After the testnet was
+// emptied its first round still compares the balances with the ledger and ends
+// the worker. An order of the old batch comes first: it is never found again, so
+// the balances are not read, but not renewed either.
+func TestTestnetResetRestart(t *testing.T) {
+	w, d, v := trialTest(t)
+	v.wallets[0].Available = fixed("9")
+	if err := w.step(t.Context(), time.Now(), true); !errors.Is(err, errIsolation) || len(d.stocks) != 0 || len(v.validated) != 0 {
+		t.Fatal("other balances accepted", err, d.stocks)
+	}
+	w, d, v = trialTest(t)
+	checkLocal(t, w.step(t.Context(), time.Now(), false))
+	before := len(d.stocks)
+	v.wallets[0].Available, v.failure = fixed("9"), "empty"
+	if err := w.step(t.Context(), time.Now(), true); err != nil || !d.open || len(d.stocks) != before || len(v.sent) != 1 {
+		t.Fatal("order released, sent again, or balances renewed", err, len(d.stocks))
+	}
+}
+
 func TestTestnetFailClosed(t *testing.T) {
 	ctx := t.Context()
 	for _, fail := range []string{"lease", "pending", "unsent", "cut", "latecut", "snapshot", "wallet", "ledger", "mismatch", "due", "wrong-pair", "origin", "book", "lock", "control", "reserve", "commit", "validate", "late-origin", "claim-commit", "lost", "stop", "denied", "replay", "stale", "excess", "no-range", "late-range", "expired-range", "late-expired", "reserve-unpriced", "acquire-unpriced"} {

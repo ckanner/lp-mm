@@ -51,6 +51,24 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: 没有有效行情，检查选源与最近在线时间}
       - {eval_time: 45s, alertname: LPTestnetPaused, exp_alerts: []}
+  - name: testnet-pause-invalid
+    interval: 5s
+    input_series:
+      # More than 72 hours away until second 40, exactly 72 hours from there on.
+      - {series: lpmm_testnet_paused_until, values: "259240+0x20"}
+    alert_rule_test:
+      - {eval_time: 35s, alertname: LPTestnetPaused, exp_alerts: []}
+      - eval_time: 35s
+        alertname: LPTestnetPauseInvalid
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "测试网停顿截止 1970-01-04 00:00:40 +0000 UTC 超过 72 小时，不是交易所给出的，不会自动继续，重启也不能解除。须人工处理：先核对节点时钟，再删除主库的 testnet-pause 行"}
+      - {eval_time: 40s, alertname: LPTestnetPauseInvalid, exp_alerts: []}
+      - eval_time: 50s
+        alertname: LPTestnetPaused
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "测试网限流停顿至 1970-01-04 00:00:40 +0000 UTC，停报停成，到时自动继续"}
   - name: incidents
     interval: 5s
     input_series:

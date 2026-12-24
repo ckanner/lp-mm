@@ -33,7 +33,11 @@ class Exporter(unittest.TestCase):
         self.assertIn(b"FROM lpmm_runtime_signals\n WHERE name='testnet-pause' AND observed>statement_timestamp()),0)", metrics.QUERY)
         self.assertIn("|testnet_paused_until)\"", (root / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
         rules = (root / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
-        self.assertIn("expr: lpmm_testnet_paused_until > time()\n", rules)
+        # Up to the longest ban of the exchange it ends by itself. Beyond that a person has to act.
+        self.assertIn("expr: lpmm_testnet_paused_until > time() and lpmm_testnet_paused_until <= time() + 259200\n", rules)
+        self.assertIn("expr: lpmm_testnet_paused_until > time() + 259200\n", rules)
+        source = (root / "backend/internal/adapters/cex/testnet.go").read_text(encoding="utf-8")
+        self.assertRegex(source, r"\bTestnetBan\s*= 72 \* time\.Hour")
         self.assertIn("测试网限流停顿至 {{ $value | humanizeTimestamp }}", rules)
 
     def test_listener(self):

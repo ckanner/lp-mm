@@ -759,7 +759,8 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 - **只断行情连接**：worker 进程不退出，自动重连。
 - **测试网限流（429 或 418）**：worker 进程不退出，停报停成，等到对方给出的时刻自动继续，日志有「测试网要求停顿」与截止时刻。重启后仍等到同一时刻，**重启不能缩短等待**。首轮遇到时不打印 `LPMM_WORKER_READY`。对方没有给出可用时长时按 10 分钟处理。`LPTestnetPaused` 告警写明停到何时。停顿期间另有三项告警属正常，停顿结束后自行消失：`LPMarketUnavailable`；约 90 秒后的 `LPReconciliationMissing`，因为账户余额停止更新；有未决外单时的 `LPProbeBacklog`，因为停顿期间不能查单。**未决外单仍须关注**：停顿超过几分钟时，用测试网账户的其他途径按原单号核对，不得换号重发，停顿结束后确认该告警已消失。其他告警照常处理。
-- **日志为「测试网停顿截止时刻超过 72 小时」**：主库中的该行不是交易所给出的，重启 worker 不能解除。先核对节点时钟，再以 lpmm 用户执行 `timeout -k 5 15 psql -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c "DELETE FROM lpmm_runtime_signals WHERE name = 'testnet-pause'"`，worker 随即自动继续。
+- **告警 `LPTestnetPauseInvalid`，日志为「测试网停顿截止时刻超过 72 小时」**：主库中的该行不是交易所给出的，不会自动继续，重启 worker 不能解除。先核对节点时钟，再以 lpmm 用户执行 `timeout -k 5 15 psql -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c "DELETE FROM lpmm_runtime_signals WHERE name = 'testnet-pause'"`，worker 随即自动继续。
+- **日志持续为「测试网盘口编号倒退」**：可能是落后的服务器，会自行追上，也可能是测试网已重置。先核对测试网公告与测试账户的委托、余额，确认重置后执行 U2 停发，换新批次的授权文件，按[建新库与换版](#建新库与换版)重建。不能只靠重启：有未决外单时重启后仍会打印 `LPMM_WORKER_READY`，详见[测试网重置](../../docs/delivery/REAL-data.md#测试网重置)。
 - **因其他原因查测试网账户、余额或原单失败**：worker 进程退出，首轮与运行中都一样。Nomad 在原分配内重新启动它，始终只有一个实例。每 10 分钟最多重启 3 次，用完后等这 10 分钟结束再继续，**不会永久停止**，所以来源恢复后最迟约 10 分钟自动恢复。其他各组仍是 3 次后停下等人处理。等待期间 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>` 返回 0 却不起作用，急需恢复时按 U2 停作业再重新发布。
 
 | 情形 | 表现 | 处理 |

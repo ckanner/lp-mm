@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -147,7 +146,8 @@ func TestTestnetQuietBook(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 			return reply(200, testnetImage(25))
 		})
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		// Not at the very moment of a question, where either of them could come first.
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute+100*time.Millisecond)
 		defer cancel()
 		opened := time.Now()
 		last := opened
@@ -426,10 +426,14 @@ func TestTestnetDepthAllowance(t *testing.T) {
 }
 
 // A new connection continues the last published number, whichever channel
-// answers first. Smaller numbers alone, for a minute, are a reset testnet.
-func TestTestnetDepthReset(t *testing.T) {
+// answers first. Smaller numbers are never published, however long they come and
+// however fast they grow. A server that lags behind looks just like a reset.
+func TestTestnetDepthBehind(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		image, push, fresh := testnetImage(30), "", 0
+		image, push, lag := testnetImage(3000), "", time.Duration(0)
+		opened := time.Now()
+		// The numbers of the exchange: 3000 at first, five more each second.
+		number := func() int { return 3000 + 5*int((time.Since(opened)-lag)/time.Second) }
 		x := newExchange(t, func(conn *websocket.Conn) {
 			if push != "" {
 				send(conn, push)
@@ -437,19 +441,22 @@ func TestTestnetDepthReset(t *testing.T) {
 			quietUntilClosed(conn)
 		}, func(int) *http.Response {
 			if image == "" {
-				fresh++
-				return reply(200, testnetImage(fresh))
+				return reply(200, testnetImage(number()))
 			}
 			return reply(200, image)
 		})
 		stop := errors.New("published")
 		var got venue.Book
 		publish := func(b venue.Book) error { got = b; return stop }
-		if err := x.follow(t.Context(), publish); err != stop || got.Version != 30 {
+		if err := x.follow(t.Context(), publish); err != stop || got.Version != 3000 {
 			t.Fatal(err, got)
 		}
-		// A server that lags behind, and one that knows other levels.
-		for _, image = range []string{testnetImage(25), testnetImage(29), strings.Replace(testnetImage(30), "1.5", "1.6", 1)} {
+		var out bytes.Buffer
+		before := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+		defer slog.SetDefault(before)
+		// A server that stands still, and one that knows other levels.
+		for _, image = range []string{testnetImage(25), testnetImage(2999), strings.Replace(testnetImage(3000), "1.5", "1.6", 1)} {
 			for _, push = range []string{"", `{"stream":"btcusdt@depth5","data":` + image + "}"} {
 				at := time.Now()
 				if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable || x.ended.Sub(at) != testnetFresh {
@@ -457,108 +464,51 @@ func TestTestnetDepthReset(t *testing.T) {
 				}
 			}
 		}
-		// It catches up, and the earlier doubt is forgotten.
-		image, push = testnetImage(30), ""
-		if err := x.follow(t.Context(), publish); err != stop || got.Version != 30 {
-			t.Fatal(err, got)
-		}
-		time.Sleep(testnetReset)
-
-		// Another server stands still at a smaller number, for as long as it likes.
-		image = testnetImage(25)
-		for range 10 {
-			if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable {
-				t.Fatal("took a server that stands still for a reset", err, got)
-			}
-			time.Sleep(testnetReset / 4)
-		}
-		time.Sleep(testnetReset)
-
-		image, fresh = "", 2
-		var out bytes.Buffer
-		before := slog.Default()
-		slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
-		defer slog.SetDefault(before)
-		opened := time.Now()
+		// Ten minutes behind, without a push, and growing all the time.
+		image, push, lag = "", "", 10*time.Minute
+		tries := 0
 		err := venue.ErrUnavailable
-		for tries := 0; err == venue.ErrUnavailable && tries < 10; tries++ {
+		for ; err == venue.ErrUnavailable && tries < 100; tries++ {
 			if err = x.follow(t.Context(), publish); err == venue.ErrUnavailable {
-				time.Sleep(testnetReset / 4) // the longest pause of the worker
+				time.Sleep(15 * time.Second) // the longest pause of the worker
 			}
 		}
-		if took := x.ended.Sub(opened); err != stop || got.Version != uint64(fresh) || fresh > 29 || took < testnetReset || took > testnetReset+20*time.Second {
-			t.Fatal("reset not recognised in time", err, got.Version, took)
+		// It has reached the last number by itself. Nothing older came through.
+		if took := x.ended.Sub(opened); err != stop || got.Version != uint64(number()) || got.Version < 3000 || took < lag-time.Second || took > lag+20*time.Second {
+			t.Fatal("published an old book, or did not recover", err, got.Version, tries, took)
 		}
-		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "published=30 received=3") {
-			t.Fatal(out.String())
-		}
-		// From here the new numbers count, and doubt starts over.
-		last := fresh
-		for _, image = range []string{testnetImage(last - 1), strings.Replace(testnetImage(last), "1.5", "1.6", 1)} {
-			if err := x.follow(t.Context(), publish); err != venue.ErrUnavailable {
-				t.Fatal("old doubt counted against the new numbers", image, err)
-			}
-		}
-		image = testnetImage(last + 1)
-		if err := x.follow(t.Context(), publish); err != stop || got.Version != uint64(last+1) {
-			t.Fatal(err, got)
+		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "若持续，按重置处理：停发、换批次重建") || !strings.Contains(out.String(), "published=3000 received=25") {
+			t.Fatal(n, out.String())
 		}
 	})
 }
 
 func TestTestnetPastLimits(t *testing.T) {
-	type seen struct {
-		after  time.Duration // the sighting before
-		number uint64
-	}
-	// Numbers that keep growing from 5, which is what a reset looks like.
-	grow := func(gap time.Duration, times int) []seen {
-		out := []seen{{0, 5}}
-		for i := range times {
-			out = append(out, seen{gap, uint64(6 + i)})
-		}
-		return out
-	}
 	image := func(number uint64, price string) venue.Book {
 		return venue.Book{Version: number, Bids: []venue.Level{{Price: value(price), Quantity: value("1")}}}
 	}
-	for name, c := range map[string]struct {
-		steps []seen
-		want  bool // of the last one
-	}{
-		"newer":                   {[]seen{{0, 31}}, true},
-		"same":                    {[]seen{{0, 30}}, true},
-		"smaller":                 {[]seen{{0, 29}}, false},
-		"a minute":                {grow(20*time.Second, 3), true},
-		"less than a minute":      {grow(20*time.Second-time.Millisecond, 3), false},
-		"longest gap":             {grow(testnetLapse, 3), true},
-		"gap too long":            {grow(testnetLapse+time.Millisecond, 5), false},
-		"after one long gap":      {[]seen{{0, 2}, {20 * time.Second, 3}, {20 * time.Second, 4}, {time.Hour, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}}, false},
-		"grown before the gap":    {[]seen{{0, 2}, {time.Second, 3}, {time.Second, 4}, {time.Second, 5}, {time.Hour, 6}, {30 * time.Second, 6}, {30 * time.Second, 6}}, false},
-		"grown early, then quiet": {[]seen{{0, 5}, {time.Second, 6}, {time.Second, 7}, {time.Second, 8}, {30 * time.Second, 8}, {30 * time.Second, 8}}, true},
-		"standing still":          {slices.Repeat([]seen{{20 * time.Second, 5}}, 200), false},
-		"two that stand still":    {slices.Repeat([]seen{{10 * time.Second, 5}, {10 * time.Second, 7}}, 200), false},
-		"one push of another":     {append([]seen{{0, 5}, {time.Second, 7}}, slices.Repeat([]seen{{10 * time.Second, 5}}, 200)...), false},
-		"one push, then growing":  {append([]seen{{0, 20}}, grow(10*time.Second, 10)...), true},
-		"grown too little":        {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {20 * time.Second, 7}, {20 * time.Second, 7}}, false},
-		"falling at the end":      {[]seen{{0, 5}, {20 * time.Second, 6}, {20 * time.Second, 7}, {time.Second, 8}, {20 * time.Second, 7}}, false},
-		"only behind the smaller": {[]seen{{0, 7}, {15 * time.Second, 4}, {15 * time.Second, 5}, {15 * time.Second, 6}, {15 * time.Second, 6}, {time.Second, 6}}, false},
-		"caught up in between":    {[]seen{{0, 5}, {20 * time.Second, 6}, {time.Second, 30}, {20 * time.Second, 7}, {20 * time.Second, 8}}, false},
-		"clock set back":          {[]seen{{0, 5}, {30 * time.Second, 6}, {-10 * time.Second, 7}, {30 * time.Second, 8}, {15 * time.Second, 9}}, false},
-	} {
-		p := testnetPast{last: image(30, "100")}
-		at, got := now, false
-		for _, s := range c.steps {
-			at = at.Add(s.after)
-			got = p.admits(image(s.number, "100"), at)
-		}
-		if got != c.want {
-			t.Error(name, got)
-		}
-	}
+	var out bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(before)
 	p := testnetPast{last: image(30, "100")}
-	if p.admits(image(30, "101"), now) || !(&testnetPast{}).admits(image(1, "100"), now) {
-		t.Fatal("same number with other levels, or the very first book")
+	if !p.admits(image(31, "101"), now) || !p.admits(image(30, "100"), now) || !(&testnetPast{}).admits(image(1, "100"), now) || out.Len() != 0 {
+		t.Fatal("newer, same or very first book", out.String())
+	}
+	// The warning comes at once, then every five minutes, and a clock set back does not silence it.
+	for i, c := range []struct {
+		number uint64
+		price  string
+		at     time.Duration
+		warned bool
+	}{
+		{29, "100", 0, true}, {30, "101", time.Second, false}, {1, "100", testnetRemind - 1, false}, {2, "100", testnetRemind, true},
+		{3, "100", 2*testnetRemind - 1, false}, {4, "100", 0, true}, {5, "100", 1, false},
+	} {
+		out.Reset()
+		if p.admits(image(c.number, c.price), now.Add(c.at)) || out.Len() > 0 != c.warned {
+			t.Fatal(i, out.String())
+		}
 	}
 }
 

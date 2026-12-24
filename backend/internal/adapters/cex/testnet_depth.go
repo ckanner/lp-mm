@@ -37,15 +37,8 @@ const (
 	// nothing about the book and never renew it.
 	testnetSilence = 45 * time.Second
 
-	// The testnet is emptied about once a month and then counts from the start.
-	// A server that lags behind looks the same, but either catches up in seconds
-	// or stands still. So smaller numbers are taken only after they alone have
-	// come for a minute and have kept growing. Two servers that stand still at
-	// different numbers, one for each channel, look like a single step.
-	// Between two connections there are up to twenty seconds without any.
-	testnetReset  = time.Minute
-	testnetLapse  = 30 * time.Second
-	testnetGrowth = 3
+	// Reconnecting goes on every few seconds. Its warning does not.
+	testnetRemind = 5 * time.Minute
 )
 
 type socketDial func(context.Context, string, string) (net.Conn, error)
@@ -85,37 +78,25 @@ func (h *testnetHead) accept(b venue.Book, pushed bool) (bool, error) {
 // testnetPast is the last published book, whichever connection brought it. The
 // first book of a new connection has to continue it.
 type testnetPast struct {
-	last        venue.Book
-	newest      uint64    // of the smaller numbers seen since
-	steps       int       // times that newest has grown since
-	since, seen time.Time // of the smaller numbers
+	last venue.Book
+	told time.Time // when a book was last refused aloud
 }
 
-// admits reports whether a new connection may start with this image. The same
-// number with other levels is as doubtful as a smaller one: neither tells
-// which book is the later.
+// admits reports whether a new connection may start with this image. A server
+// that lags behind and a testnet that was emptied and counts from the start look
+// alike, also while their numbers grow. Neither is taken. The first catches up by
+// itself. The second has lost the orders and balances of this batch, so its book
+// would be of no use: a person has to start a new batch. The same number with
+// other levels does not tell either which book is the later.
 func (p *testnetPast) admits(b venue.Book, now time.Time) bool {
 	if b.Version >= p.last.Version && !contradicts(p.last, b) {
-		p.since = time.Time{}
 		return true
 	}
-	if p.since.IsZero() || now.Before(p.seen) || now.Sub(p.seen) > testnetLapse {
-		slog.Warn("测试网盘口编号没有接上已发布的编号，暂不采用，此间没有新盘口", "published", p.last.Version, "received", b.Version)
-		p.since, p.newest, p.steps = now, b.Version, 0
+	if age := now.Sub(p.told); age < 0 || age >= testnetRemind {
+		p.told = now
+		slog.Warn("测试网盘口编号倒退或同号不同价，可能是落后副本或测试网已重置，不发布；若持续，按重置处理：停发、换批次重建", "published", p.last.Version, "received", b.Version)
 	}
-	if b.Version < p.newest {
-		return false // behind even the smaller ones
-	}
-	if b.Version > p.newest {
-		p.steps++
-	}
-	p.seen, p.newest = now, b.Version
-	if now.Sub(p.since) < testnetReset || p.steps < testnetGrowth {
-		return false
-	}
-	slog.Warn("测试网盘口编号满一分钟没有接上且持续增长，按测试网已重置处理，从新编号继续", "published", p.last.Version, "received", b.Version)
-	p.since = time.Time{}
-	return true
+	return false
 }
 
 func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
