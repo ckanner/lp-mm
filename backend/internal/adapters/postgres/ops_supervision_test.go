@@ -49,7 +49,7 @@ func TestOpsReporting(t *testing.T) {
 func TestOpsRiskDetail(t *testing.T) {
 	s := opAdmin()
 	q := ops.Query{Resource: "risk"}
-	facts := []sqlStep{rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]")),
+	facts := []sqlStep{rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]"), []byte("[]")),
 		rowOf("LatestReconProblems", asJSON(map[string]any{"id": 11, "count": 1, "items": []recon.Finding{{Reason: "gap", Difference: "3"}}}))}
 	opSuccess(t, facts, opRead(t, s, q))
 	orderRun(t, []sqlStep{facts[0], rowOf("LatestReconProblems", []byte("bad"))}, opRead(t, s, q), ErrInvalid)

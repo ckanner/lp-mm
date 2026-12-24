@@ -199,7 +199,12 @@ function PositionCard({
         <Facts
           values={[
             ["持仓均价", `${grouped(item.averagePrice)} ${counter}`],
-            ["未实现损益", `${fact(item.unrealized)} ${counter}`],
+            [
+              "未实现损益",
+              item.unrealized === null
+                ? "不可用（缺少当前行情）"
+                : `${grouped(item.unrealized)} ${counter}`,
+            ],
             ["已实现损益", `${grouped(item.realized)} ${counter}`],
             ["持仓带", band],
             ["标的上限", `${fact(item.limit)} ${base}`],

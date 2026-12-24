@@ -52,9 +52,9 @@ func (p *pressureRun) approvePressure() {
 	orderQuote(t, d.database, d.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}, orders.ErrUnavailable)
 	a := d.approval
 	eth := a.Limits[0]
-	eth.Instrument, eth.USDPerBase, eth.MaxExcessMS = "ETH/USDT", "1000", "1"
+	eth.Instrument, eth.MaxExcessMS = "ETH/USDT", "1"
 	a.Limits = append(a.Limits, eth)
-	a.Marks = append(a.Marks, board.Mark{Pair: eth.Instrument, Ceiling: "2000"})
+	a.Marks = append(a.Marks, board.Mark{Pair: eth.Instrument, BufferBPS: "500"})
 	q := a.Sources[0]
 	q.Instrument = eth.Instrument
 	a.Sources = append(a.Sources, q)

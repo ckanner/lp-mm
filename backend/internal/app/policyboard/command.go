@@ -75,6 +75,7 @@ type Result struct {
 	ChangedUS                                                                              int64        `json:"-"`
 	History                                                                                *AppliedRule `json:"-"`
 	Section, ResourceID, OldValue, NewValue, Version, Currency, Party, AccountKey, Subject string
+	Notice                                                                                 string
 	Global                                                                                 bool
 }
 

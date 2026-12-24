@@ -89,7 +89,7 @@ func newBroker(t *testing.T, side string) *brokerTrial {
 	in.Config.Short = in.Config.Long
 	in.Config.MaxGrossUSD = units(t, "100000")
 	in.Config.MaxLossUSD = units(t, "100")
-	in.USDPerBase = units(t, "1.12")
+	in.USDPerBase = flat(t, "1.12")
 	b.r = broker.Request{Intent: hedge.Intent{Key: k, Trigger: "hedge-one"}, Risk: in, Revision: 1, Interval: time.Microsecond,
 		MarginPerBase: units(t, "0.02"), FeePerBase: units(t, "0.0001"),
 		Rules: spot.Rules{Pair: k.Instrument, Quantity: spot.Grid{Min: units(t, "1000"), Step: units(t, "1000"), Max: units(t, "50000")},

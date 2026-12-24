@@ -11,21 +11,40 @@ import (
 // synthetic is accepted as a market only by a binary that carries its own book.
 const synthetic = "synthetic"
 
-// No price is compiled into the program. The test harness links one in for a
-// disposable installation (scripts/local_demo.py), next to the origin under
-// which it is stored. Both stay empty in every release, which
-// deploy/release.py checks in the built file.
+// No price, balance, payment or address is compiled into the program. The test
+// harness links them in for a disposable installation (scripts/local_demo.py),
+// next to the origin under which its book is stored. Both stay empty in every
+// release, which deploy/release.py checks in the built file.
 var syntheticBook string
 
 func syntheticMode() bool { return syntheticBook != "" && market.SyntheticOrigin != "" }
 
+type syntheticMaterials struct {
+	SyntheticBids, SyntheticAsks    []string
+	SyntheticPeg                    string
+	SyntheticStock                  [2]string
+	SyntheticVenue, SyntheticWallet string
+	SyntheticDeal                   rehearsedDeal
+}
+
+// rehearsedDeal is the one customer order of the scripted rehearsals, its hedge
+// and the partial reply of the simulated venue.
+type rehearsedDeal struct {
+	Lot, Spot, Price, Cost, Amount, Delivered string
+	Filled, Open, Spent, Held                 string
+	Free                                      [2]string
+	Stated                                    string
+}
+
+// Empty in a release and for malformed input. An empty amount never validates.
+func materials() (m syntheticMaterials) {
+	_ = json.Unmarshal([]byte(syntheticBook), &m)
+	return m
+}
+
 // A malformed book yields empty levels, which publication refuses.
 func localBook(session, version int64, at time.Time) market.Snapshot {
-	var raw struct {
-		SyntheticBids, SyntheticAsks []string
-		SyntheticPeg                 string
-	}
-	_ = json.Unmarshal([]byte(syntheticBook), &raw)
+	raw := materials()
 	levels := func(rows []string) []market.Level {
 		var out []market.Level
 		for _, row := range rows {

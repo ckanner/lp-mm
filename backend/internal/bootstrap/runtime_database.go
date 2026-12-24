@@ -97,7 +97,7 @@ const walletGrant = `
   new_email_hmac,new_email_hmac_key_version) ON wallet_email_changes TO lpmm_app;
  GRANT UPDATE(seen_at,revoked_at) ON wallet_sessions TO lpmm_app;
  GRANT UPDATE(failures,window_from,locked_until,updated_at,subject_hmac,subject_hmac_key_version) ON wallet_login_guards TO lpmm_app;
- GRANT UPDATE(status,reviewed_by,reviewed_at,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
+ GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
  GRANT UPDATE(status,attempts,due_at,lease_owner,lease_until,last_error,status_at,payload_hmac,payload_hmac_key_version,payload_cipher,payload_key_version) ON wallet_mail_outbox TO lpmm_app;
  GRANT UPDATE(applicant_type,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
  GRANT UPDATE(status,status_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
@@ -242,6 +242,9 @@ type diskKeys struct {
 	Writer     string
 	SeedTime   time.Time
 	SandboxID  string `json:",omitempty"`
+	// Every process derives the same approval from these. None but the seed
+	// and the worker can read the venue account itself.
+	Testnet testnetTerms `json:",omitzero"`
 }
 
 func keyDigest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -294,7 +297,7 @@ func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistent
 		return errConfig
 	}
 	if keys.SandboxID != "" {
-		cfg.Market = "testnet"
+		cfg.Market, cfg.Testnet = "testnet", &keys.Testnet
 	}
 	cfg.AuthKey, cfg.BankKey, cfg.Writer, cfg.SeedTime = keys.Auth, keys.Bank, keys.Writer, keys.SeedTime
 	return nil
@@ -309,12 +312,13 @@ func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, ke
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	k := diskKeys{SandboxID: sandboxID(cfg.Sandbox), Auth: secret(), Bank: secret(), Writer: rand.Text(), SeedTime: time.Now().UTC().Truncate(time.Microsecond)}
-	body, _ := json.Marshal(k)
 	tmp := *cfg
-	tmp.Root, tmp.AuthKey, tmp.BankKey, tmp.Writer, tmp.SeedTime = dir, k.Auth, k.Bank, k.Writer, k.SeedTime
+	tmp.Root, tmp.AuthKey, tmp.BankKey, tmp.Writer, tmp.SeedTime, tmp.Testnet = dir, k.Auth, k.Bank, k.Writer, k.SeedTime, &k.Testnet
 	if err = seed(ctx, tmp, runtimeSeedTx{tx}); err != nil {
 		return err
 	}
+	// The import has filled in what the venue account reported.
+	body, _ := json.Marshal(k)
 	source := filepath.Join(dir, "users.json")
 	users, err := readPrivate(source)
 	if err != nil {

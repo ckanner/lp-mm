@@ -46,12 +46,11 @@ func exchangeFXOrders(t *testing.T, d *database, offset bool) {
 	requireOK(t, err)
 	s.Live = map[market.Source]int64{fx: gen}
 	control := s.Controls[btcRisk.Instrument]
-	control.USDPerBase, control.USDPerQuote = units(t, "1"), units(t, "0.00667")
+	control.USDPerBase, control.USDPerQuote = flat(t, "1"), units(t, "0.00667")
 	control.Config.Long.MaxQuantity, control.Config.Short.MaxQuantity = units(t, "100"), units(t, "100")
 	s.Controls = map[string]orders.Control{fx.Pair: control}
 	s.BrokerLimits = map[market.Source]orders.BrokerLimit{fx: {Base: units(t, "100"), Quote: units(t, "15000"), At: control.At, Until: control.Until}}
 	policy.Routes = []orders.Route{{Venue: fx.Venue, Pair: fx.Pair, Account: "broker", Inventory: "margin"}}
-	policy.Valuation.From, policy.Valuation.Rate = "JPY", "0.00667"
 	policy.Tiers = []orders.Tier{{Through: "10", ExtraBPS: "0"}}
 	publishOrderBook(t, d, fx, gen, 1, "149.99", [2]string{"150", "100"})
 	for _, leg := range []struct{ desk, side string }{{"desk", "BUY"}, {"desk2", "SELL"}} {
@@ -114,6 +113,7 @@ func TestReconExchangeFX(t *testing.T) {
 			for _, name := range []string{"00029_ops_movements", "00030_policy_board", "00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 				extendSchema(t, db, name)
 			}
+			explainTrades(t, db)
 			key, err := registry.NewProtector("demo", []byte("0123456789abcdef0123456789abcdef"))
 			requireOK(t, err)
 			d := boardDirectory(t, db, key)

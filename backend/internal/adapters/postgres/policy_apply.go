@@ -38,7 +38,11 @@ func (f *Facts) ApprovePolicyBoard(ctx context.Context, v board.Approval) (Resul
 		if b.Profile.Revision != v.Expected {
 			return Result{}, ErrConflict
 		}
+		approved := b.Profile.Limits
 		b.Profile = board.Runtime{Approval: v, Revision: max(v.Expected, b.MaxRevision) + 1, Actor: v.Verifier, ChangedUS: b.at, ImportedUS: b.at}
+		if !b.importable(approved) {
+			return Result{}, ErrInvalid
+		}
 		return f.publishBoard(ctx, b, v.Expected, true)
 	})
 }
@@ -249,10 +253,15 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 		}
 		var sourceAfter int64
 		var grants []string
+		var notice string
 		updated := b.Profile.Revision + 1
 		if v.target != nil {
 			*v.target = x.Value
-			if !b.Profile.Valid(b.at) {
+			ok := b.Profile.Valid(b.at)
+			if ok {
+				notice, ok = b.banded(v.Rule, x.Value)
+			}
+			if !ok {
 				return board.Result{}, opInvalid()
 			}
 			if v.Kind == "ANCHOR_RATE" || v.Kind == "DEPEG_LOWER" || v.Kind == "DEPEG_UPPER" {
@@ -287,7 +296,7 @@ func (f *Facts) editBoard(ctx context.Context, s ops.Operator, p board.Prepared,
 			return board.Result{}, e
 		}
 		return board.Result{Section: v.Section, ResourceID: v.ResourceID, Party: v.Party, Subject: v.Subject, AccountKey: v.Account, Global: v.Party == "",
-			ChangedUS: b.at, SetupGrants: grants, History: v.appliedRule(x.Value, updated, sourceAfter),
+			Notice: notice, ChangedUS: b.at, SetupGrants: grants, History: v.appliedRule(x.Value, updated, sourceAfter),
 			OldValue: v.Value, NewValue: x.Value, Currency: v.Unit, Version: opNumber(updated)}, nil
 	}
 	if target != "" {
@@ -315,13 +324,63 @@ func (f *Facts) reanchor(ctx context.Context, s ops.Operator, b boardFrame) erro
 	}
 	return nil
 }
+
+// price is what one unit of the pair's base costs right now. Zero is unknown.
+func (b boardFrame) price(pair string) amount.Decimal {
+	base, _, _ := strings.Cut(pair, "/")
+	return b.prices[base]
+}
+
+// ladder needs a current price. Without one no quantity tier and no limit can
+// be approved. Every quote repeats the check with the price at that moment.
 func (b boardFrame) ladder(p orders.Policy, pair, cap string) bool {
 	g := b.one("SINGLE_LIMIT", "", "")
 	if cap == "" {
 		cap = g.Raw
 	}
-	return b.Profile.WithinSingle(p, pair, cap, g.Unit, time.UnixMicro(b.at).UTC())
+	return b.Profile.WithinSingle(p, pair, b.price(pair), cap, g.Unit)
 }
+
+// banded checks an edit of a band or of its dollar limit. Widening a band needs
+// a current price at which it still fits. Lowering the limit is a tightening and
+// always goes through, price or not. Every decision takes the band down to what
+// the limit is worth, and the notice tells the operator so.
+func (b boardFrame) banded(v board.Rule, next string) (string, bool) {
+	side, term, _ := strings.Cut(v.Kind, "_")
+	if side != "LONG" && side != "SHORT" || term != "BAND" && term != "USD" {
+		return "", true
+	}
+	was, _ := amount.Parse(v.Value, amount.MaxScale)
+	now, _ := amount.Parse(next, amount.MaxScale)
+	if c := now.Cmp(was); term == "BAND" && c < 0 || term == "USD" && c > 0 {
+		return "", true
+	}
+	if b.Profile.WithinBand(v.Instrument, b.price(v.Instrument), side == "LONG") {
+		return "", true
+	}
+	return board.BandTightened, term == "USD"
+}
+
+// importable applies the same rule to a whole approval. Only a band wider than
+// the one in force needs a price. A renewal, a new currency or an emergency
+// cut must not wait for the market, or for a price at which an old band fits.
+// The first approval comes before any feed, and so does a new instrument.
+func (b boardFrame) importable(approved []board.Limit) bool {
+	for _, l := range b.Profile.Limits {
+		price := b.price(l.Instrument)
+		i := slices.IndexFunc(approved, func(was board.Limit) bool { return was.Instrument == l.Instrument })
+		if i < 0 && price.Sign() == 0 {
+			continue
+		}
+		for _, long := range []bool{true, false} {
+			if (i < 0 || l.Wider(approved[i], long)) && !b.Profile.WithinBand(l.Instrument, price, long) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (f *Facts) changeBoardSource(ctx context.Context, s ops.Operator, b boardFrame, v boardField, value string) (Result, error) {
 	o := v.original.opResource
 	if v.Kind == "FIAT_ENABLED" {
@@ -367,8 +426,10 @@ func (f *Facts) changeBoardSource(ctx context.Context, s ops.Operator, b boardFr
 		}
 		return f.changeBound(ctx, s, o, value)
 	}
+	// These edits leave the tiers and the limit alone. A silent market must not
+	// keep an operator from widening a spread or withdrawing a customer rate.
 	var p orders.Policy
-	if json.Unmarshal(o.Policy, &p) != nil || !b.ladder(p, o.Symbol, "") {
+	if json.Unmarshal(o.Policy, &p) != nil || b.price(o.Symbol).Sign() > 0 && !b.ladder(p, o.Symbol, "") {
 		return Result{}, opInvalid()
 	}
 	switch v.Kind {

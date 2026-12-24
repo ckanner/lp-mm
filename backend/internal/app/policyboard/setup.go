@@ -69,7 +69,7 @@ type SetupRoute struct {
 
 // ValidFor checks the complete signed selection. A good mark, a live bank or
 // a supported cash scale alone cannot designate a fiat product.
-func (x PairSetup) ValidFor(r Runtime, at int64) bool {
+func (x PairSetup) ValidFor(r Runtime) bool {
 	k := catalog.Key{Entity: r.Entity, Institution: x.Party, Pair: x.Pair}
 	p, a := x.Product, x.Product.Settlement
 	_, quote, _ := strings.Cut(x.Pair, "/")
@@ -82,7 +82,7 @@ func (x PairSetup) ValidFor(r Runtime, at int64) bool {
 	}
 	seen := map[string]bool{}
 	for _, v := range x.Policies {
-		if seen[v.Subject] || !catalog.ValidSubject(v.Subject) || !x.validPolicy(r, k, v.Policy, at) {
+		if seen[v.Subject] || !catalog.ValidSubject(v.Subject) || !x.validPolicy(r, k, v.Policy) {
 			return false
 		}
 		seen[v.Subject] = true
@@ -93,13 +93,8 @@ func (x PairSetup) ValidFor(r Runtime, at int64) bool {
 
 func representable(us int64) bool { return time.UnixMicro(us).UTC().Year() <= 9999 }
 
-func (x PairSetup) validPolicy(r Runtime, k catalog.Key, p orders.Policy, at int64) bool {
-	if _, err := p.Rules(k, 1); err != nil || len(p.Tiers) > 4 || !positive(p.LongUSD) || !positive(p.ShortUSD) ||
-		p.Valuation.From != x.Currency || len(p.Routes) > 16 {
-		return false
-	}
-	one, _ := amount.Parse("1", 0)
-	if _, err := p.Valuation.Convert(one, time.UnixMicro(at)); err != nil {
+func (x PairSetup) validPolicy(r Runtime, k catalog.Key, p orders.Policy) bool {
+	if _, err := p.Rules(k, 1); err != nil || len(p.Tiers) > 4 || !positive(p.LongUSD) || !positive(p.ShortUSD) || len(p.Routes) > 16 {
 		return false
 	}
 	for _, tier := range p.Tiers {

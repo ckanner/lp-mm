@@ -22,7 +22,6 @@ import (
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -82,20 +81,18 @@ func (x *fiatSite) fiatInputs(t *testing.T, ccy string) (catalog.Key, catalog.Pr
 	k, product := anchorDefinition()
 	k.Pair = "BTC/" + ccy
 	p := x.storedTradingPolicy(t)
-	p.Valuation.From = ccy
 	p.Routes = []orders.Route{{Venue: x.spot.Routes[0].Venue, Account: x.spot.Routes[0].Account, Inventory: "test-stock", Pair: btcRisk.Instrument}}
-	ceiling := "80000"
 	if ccy != "USD" {
 		product.Hours = catalog.Calendar{Sessions: []catalog.Window{{Start: x.closeAt.Add(-time.Hour).UnixMicro(), End: x.closeAt.UnixMicro()}}}
-		product.FX, p.Valuation.Rate = "EUR/USD", "1.12"
+		product.FX = "EUR/USD"
 		if ccy == "JPY" {
-			product.FX, product.AmountScale, p.Valuation.Rate, ceiling = "USD/JPY", 0, "0.006666666666666666", "12000000"
+			product.FX, product.AmountScale = "USD/JPY", 0
 		}
 		b := x.addBroker(t, product.FX, "fx-"+ccy)
 		x.brokers[ccy] = b
 		p.Routes = append(p.Routes, orders.Route{Venue: b.a.Venue, Pair: b.a.Pair, Account: b.a.Alias, Inventory: b.a.Position})
 	}
-	x.approval.Marks = append(x.approval.Marks, board.Mark{Pair: k.Pair, Ceiling: ceiling})
+	x.approval.Marks = append(x.approval.Marks, board.Mark{Pair: k.Pair, BufferBPS: "500"})
 	return k, product, p
 }
 
@@ -170,7 +167,7 @@ func (x *fiatSite) addBroker(t *testing.T, pair, name string) *brokerTrial {
 	b.x = broker.Statement{Account: a, Deposit: units(t, "50000"), Credit: units(t, "100000")}
 	b.observe("opening-"+name, true)
 	key := risk.Key{Entity: a.Entity, Instrument: pair}
-	b.r = broker.Request{Intent: hedge.Intent{Key: key, Trigger: "original-" + name}, Risk: riskCase(t, key, 0), Marks: map[string]amount.Decimal{btcRisk.Instrument: units(t, "70000")}, Revision: 1, Interval: time.Microsecond,
+	b.r = broker.Request{Intent: hedge.Intent{Key: key, Trigger: "original-" + name}, Risk: riskCase(t, key, 0), Marks: map[string]risk.Mark{btcRisk.Instrument: flat(t, "70000")}, Revision: 1, Interval: time.Microsecond,
 		MarginPerBase: units(t, "1"), Rules: spot.Rules{Pair: pair, Quantity: spot.Grid{Min: units(t, "0.01"), Step: units(t, "0.01"), Max: units(t, "50000")},
 			Price: spot.Grid{Min: units(t, "0.0001"), Step: units(t, "0.0001"), Max: units(t, "200")}, MinNotional: units(t, "0.01")}}
 	pol := feedPolicy()
@@ -186,10 +183,10 @@ func (x *fiatSite) addBroker(t *testing.T, pair, name string) *brokerTrial {
 	requireOK(t, err)
 	requireOK(t, b.db.RecordFX(ctx, fx.Event{Binding: bind, Generation: gen, Sequence: seq, Next: seq + 1, Kind: fx.Logon, SentAt: brokerNow()}))
 	c := x.scope.Controls[btcRisk.Instrument]
-	c.USDPerBase = units(t, "1.12")
+	c.USDPerBase = flat(t, "1.12")
 	bid, ask := "1.12", "1.121"
 	if base == "USD" {
-		c.USDPerBase, c.USDPerQuote = units(t, "1"), units(t, "0.006666666666666666")
+		c.USDPerBase, c.USDPerQuote = flat(t, "1"), units(t, "0.006666666666666666")
 		bid, ask = "149.99", "150"
 	}
 	fiatBook(t, b, seq+1, bid, ask)
@@ -204,7 +201,7 @@ func (x *fiatSite) addBroker(t *testing.T, pair, name string) *brokerTrial {
 	x.approval.Sources = append(x.approval.Sources, source)
 
 	l := x.approval.Limits[0]
-	l.Instrument, l.USDPerBase, l.LongLimit, l.ShortLimit, l.ShortWaitMS = pair, c.USDPerBase.String(), "50000", "50000", "60000"
+	l.Instrument, l.LongLimit, l.ShortLimit, l.ShortWaitMS = pair, "50000", "50000", "60000"
 	x.approval.Limits = append(x.approval.Limits, l)
 	requireOK(t, b.control.Sync(ctx, b.db))
 	return b
@@ -288,6 +285,58 @@ func TestFiatLegs(t *testing.T) {
 // L05. Freeze only the isolated admission clock at the exact product close.
 // Fresh, tradable broker snapshots keep arriving. Old quotes are unexpired.
 // Both directions are checked before allowing any other fill on this ledger.
+// An FX leg carries a dollar limit and no buffer. Its band is tested at the
+// live price itself, 1.121, and only when it is widened.
+func TestFXLimits(t *testing.T) {
+	x := newFiatSite(t, time.Hour, "EUR")
+	band, limit := ops.ResourceID("issuer", "LONG_BAND", "", "", "EUR/USD"), ops.ResourceID("issuer", "LONG_USD", "", "", "EUR/USD")
+	a := x.approval
+	a.Choices[band], a.Choices[limit] = []string{"30000", "40000", "40001"}, []string{"44000", "44840", "50000"}
+	x.op.Grants = append(x.op.Grants, band, limit)
+	line := slices.IndexFunc(a.Limits, func(l board.Limit) bool { return l.Instrument == "EUR/USD" })
+	approve := func(long, usd string, ok bool) {
+		t.Helper()
+		requireOK(t, x.a.QueryRow(t.Context(), "SELECT max(revision) FROM ops_policy_versions").Scan(&a.Expected))
+		a.Limits = slices.Clone(a.Limits)
+		a.Limits[line].LongBand, a.Limits[line].LongUSD = long, usd
+		a.Proof, a.UntilUS = fmt.Sprintf("fx-review-%d", a.Expected), a.UntilUS+time.Minute.Microseconds()
+		if err := x.importPolicy(t, a); ok && err != nil || !ok && !errors.Is(err, postgres.ErrInvalid) {
+			t.Fatal(long, usd, err)
+		}
+	}
+	set := func(id, value, notice string, ok bool) {
+		t.Helper()
+		r := x.query(t, ops.Query{Resource: "rules", ID: id}).Items.([]board.Rule)[0]
+		got, err := x.call(t, board.Change{OperationID: "fx-" + r.Version + "-" + value, ResourceID: id, ExpectedVersion: r.Version, OldValue: r.Value, Value: value, Reason: "checked"})
+		if !ok {
+			opsWant(t, err, "INVALID_CONFIG")
+			return
+		}
+		requireOK(t, err)
+		if got.Notice != notice || got.NewValue != value {
+			t.Fatal(got)
+		}
+	}
+	approve("40000", "44839.99", false)
+	approve("40000", "44840", true)
+	set(band, "40001", "", false)
+	set(limit, "44000", board.BandTightened, true)
+	// The band already in force is worth more than the lowered limit. A new
+	// term, and a deeper cut, still go through.
+	approve("40000", "44000", true)
+	approve("40000", "1000", true)
+	approve("40001", "44000", false)
+	set(limit, "50000", "", true)
+	set(band, "40001", "", true)
+	set(band, "30000", "", true)
+	// Without a price a band can only be narrowed.
+	execute(t, x.a, "UPDATE market_heads SET active=false WHERE pair='EUR/USD'")
+	set(band, "40000", "", false)
+	set(limit, "44000", board.BandTightened, true)
+	approve("30000", "44000", true)
+	approve("30001", "44000", false)
+}
+
 func TestFiatLegsClosed(t *testing.T) {
 	x := newFiatSite(t, 15*time.Second, "EUR", "JPY", "USD")
 	d, ctx := x.database, t.Context()

@@ -707,6 +707,7 @@ export const allocation = object({ ...versioned, ...assignment, ...policy, oblig
 const receipt = { operationId: id, revision: version, status: choice("APPLIED"), audit };
 export const changed = object(receipt);
 export const userChanged = object(receipt);
+export const ruleChanged = object({ ...receipt, notice: optional(choice("BAND_TIGHTENED")) });
 export const posted = object({ ...receipt, journal });
 export const followed = object({ ...receipt, finding });
 export const reviewed = object({

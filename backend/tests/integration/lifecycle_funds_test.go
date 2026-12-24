@@ -46,6 +46,7 @@ func lifecycleSetup(t *testing.T) (*paymentBench, orders.Scope, postgres.ClientA
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 		extendSchema(t, d, name)
 	}
+	explainTrades(t, d)
 	b.approval.Sources[0].FeeRate = "0.001"
 	requireOK(t, b.importPolicy(t, b.approval))
 	for _, chain := range []string{"BITCOIN", "ETHEREUM"} {

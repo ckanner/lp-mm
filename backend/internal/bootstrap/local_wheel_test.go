@@ -152,7 +152,7 @@ func (d *wheelDB) LockPosition(_ context.Context, k risk.Key) (risk.Position, er
 func (d *wheelDB) ReserveHedge(_ context.Context, r postgres.HedgeRequest) (postgres.HedgeResult, error) {
 	if d.w.view.Load() != nil || len(r.Routes) != 1 || !r.Routes[0].Valid(wheelKey()) || r.Routes[0].Trading != "desk" || r.Routes[0].Inventory != "inventory" || r.Routes[0].Expense != "expense" ||
 		r.Routes[0].FeeBasis != hedge.QuoteFee || r.Routes[0].Session != d.nextGeneration || r.Routes[0].Revision != 1 || r.Routes[0].SendInterval != time.Millisecond ||
-		r.Marks[symbol] != fixed("70000") || r.Risk.USDPerBase != r.Marks[symbol] || r.Risk.USDPerQuote != fixed("1") || r.Risk.Bid != d.w.book.Bids[0].Price || r.Risk.Ask != d.w.book.Asks[0].Price ||
+		r.Marks[symbol].Short.Cmp(r.Risk.Ask) <= 0 || r.Risk.USDPerBase != r.Marks[symbol] || r.Risk.USDPerQuote != fixed("1.0001") || r.Risk.Bid != d.w.book.Bids[0].Price || r.Risk.Ask != d.w.book.Asks[0].Price ||
 		r.Risk.Config.Short.Band != fixed("0.1") || r.Risk.Config.Long.Band != fixed("0.1") || !r.Risk.VenueAvailable {
 		d.t.Fatal("reservation scope")
 	}

@@ -84,7 +84,7 @@ func (a Trading) visit(task desk.Task) app.HandlerFunc {
 func tradeFailure(c *app.RequestContext, r id.Request, err error) {
 	code := desk.Rejection(err)
 	status := map[string]int{"PRICE_CHANGED": 409, "INSUFFICIENT_REMAINING": 409, "INVALID_REQUEST": 400, "FORBIDDEN": 403,
-		"NOT_FOUND": 404, "QUOTE_EXPIRED": 410, "MARKET_CLOSED": 422, "LIMIT_EXCEEDED": 422, "NO_QUOTE": 422}[code]
+		"NOT_FOUND": 404, "QUOTE_EXPIRED": 410, "MARKET_CLOSED": 422, "LIMIT_EXCEEDED": 422, "NO_QUOTE": 422, "INVENTORY_UNKNOWN": 422}[code]
 	if status == 0 {
 		failure(c, r, err)
 		return

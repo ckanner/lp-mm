@@ -103,6 +103,7 @@ type Receipt struct {
 	OperationID string   `json:"operationId"`
 	Revision    string   `json:"revision"`
 	Status      string   `json:"status,omitempty"`
+	Notice      string   `json:"notice,omitempty"`
 	Audit       *Audit   `json:"audit,omitempty"`
 	Journal     *Journal `json:"journal,omitempty"`
 	Finding     *Finding `json:"finding,omitempty"`

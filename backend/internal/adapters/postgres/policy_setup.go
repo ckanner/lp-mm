@@ -67,7 +67,7 @@ func (b boardFrame) approvedSetup(x board.PairSetup) bool {
 	id := ops.ResourceID(b.Entity, setupKind, x.Party, "", x.Pair)
 	switchID := ops.ResourceID(b.Entity, "FIAT_ENABLED", "", "", x.Currency)
 	return slices.Contains(b.Profile.Choices[id], x.ID) && slices.Equal(b.Profile.Choices[switchID], []string{"false"}) &&
-		slices.Contains(b.Banks, setupBank{x.BankID, x.BankKey, x.Currency}) && x.ValidFor(b.Profile, b.at)
+		slices.Contains(b.Banks, setupBank{x.BankID, x.BankKey, x.Currency}) && x.ValidFor(b.Profile)
 }
 
 func (b boardFrame) validSetupImport() bool {
@@ -148,7 +148,6 @@ func (b boardFrame) setupFields(s ops.Operator) []boardField {
 			v.Until = min(v.Until, budget.UntilUS)
 		}
 		for _, p := range x.Policies {
-			v.Until = min(v.Until, p.Policy.Valuation.UntilUS)
 			v.Ready = v.Ready && b.ladder(p.Policy, x.Pair, "")
 			for _, r := range p.Policy.Routes {
 				source, _ := b.Profile.Source(r.Venue, r.Pair, r.Account, r.Inventory)

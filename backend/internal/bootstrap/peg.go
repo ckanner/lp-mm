@@ -11,7 +11,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-const pegSymbol = "USDT/USD"
+const pegSymbol = market.StableDollar
 
 const pegRecent = 3 * time.Second
 

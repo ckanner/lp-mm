@@ -33,7 +33,7 @@ func fixture(name string) Offer {
 		Balances: []venue.Balance{{Asset: "BTC", Available: n("1")}, {Asset: "USDT", Available: n("100")}}}
 }
 func decision(q, protect string) risk.Decision {
-	return risk.Decision{Key: intent.Key, Revision: 1, ConfigRevision: 4, Mode: risk.Normal, Reason: "ELIGIBLE", Sendable: n(q), LimitPrice: n(protect), At: at}
+	return risk.Decision{Key: intent.Key, Revision: 1, ConfigRevision: 4, Mode: risk.Normal, Reason: "ELIGIBLE", Net: n(q).Neg(), Sendable: n(q), LimitPrice: n(protect), At: at}
 }
 func TestSelectionAndFeeHold(t *testing.T) {
 	min := n("0.01")
@@ -113,6 +113,39 @@ func TestRefuseUnsafeOrUnavailable(t *testing.T) {
 		t.Fatal("changed risk approved")
 	}
 }
+
+// The review's case: long 0.35, a limit of 7 dollars. At 100 the band is 0.07
+// and 0.28 is due. At 99.9 the band is wider and 0.27 aligned units are due.
+func TestRecheckAfterSmallMove(t *testing.T) {
+	min, x := n("0.01"), fixture("alpha")
+	x.Book.Bids[1].Quantity, x.Book.Asks[1].Quantity = n("1"), n("1")
+	for _, tc := range []struct {
+		q, protect, due, net string
+		pending              risk.Pending
+		ok                   bool
+	}{
+		{"-0.28", "99", "-0.279929929929929929", "0.35", risk.Pending{}, true},
+		{"0.28", "101", "0.279929929929929929", "-0.35", risk.Pending{}, true},
+		{"-0.28", "99", "-0.01", "0.28", risk.Pending{}, true},
+		{"-0.28", "99", "-0.27", "0.27", risk.Pending{}, false},
+		{"-0.28", "99", "-0.27", "0.35", risk.Pending{Sell: n("0.07")}, true},
+		{"-0.28", "99", "-0.27", "0.35", risk.Pending{Sell: n("0.08")}, false},
+		{"0.28", "101", "0.27", "-0.35", risk.Pending{Buy: n("0.08")}, false},
+		{"-0.28", "99", "0.28", "-0.35", risk.Pending{}, false},
+		{"-0.28", "99", "0", "0.35", risk.Pending{}, false},
+	} {
+		p, err := Pick(intent, decision(tc.q, tc.protect), min, []Offer{x})
+		if err != nil || p.Order.Quantity != n(tc.q).Abs() {
+			t.Fatal(p, err)
+		}
+		d := decision(tc.due, tc.protect)
+		d.Net, d.Pending = n(tc.net), tc.pending
+		if Recheck(p, d, min, x) != tc.ok {
+			t.Fatal("wrong claim", tc)
+		}
+	}
+}
+
 func TestRecheckPreservesOriginalPrice(t *testing.T) {
 	d := decision("0.17", "101")
 	x := fixture("a")
@@ -127,5 +160,29 @@ func TestRecheckPreservesOriginalPrice(t *testing.T) {
 	x.Book.Asks[1].Price = n("100.29")
 	if !Recheck(p, d, n("0.01"), x) {
 		t.Fatal("better price refused")
+	}
+}
+
+// One order never exceeds the account's cap. The remainder is left to the next
+// round, and rechecking the reserved part never enlarges it.
+func TestOrderCapSplitsExposure(t *testing.T) {
+	min := n("0.01")
+	for _, tc := range []struct{ sendable, protect, cap, want string }{
+		{"0.17", "101", "10.03", "0.1"}, {"0.17", "101", "10.02", "0.09"}, {"0.05", "101", "10.03", "0.05"},
+		// A sell can execute at the best bid, above its own limit.
+		{"-0.17", "98", "9.99", "0.1"}, {"-0.17", "98", "9.98", "0.09"},
+	} {
+		x := fixture("alpha")
+		x.Rules.MaxNotional = n(tc.cap)
+		d := decision(tc.sendable, tc.protect)
+		p, err := Pick(intent, d, min, []Offer{x})
+		if err != nil || p.Order.Quantity != n(tc.want) || !Recheck(p, d, min, x) {
+			t.Fatal(tc, p.Order, err)
+		}
+	}
+	x := fixture("alpha")
+	x.Rules.MaxNotional = n("1.01")
+	if _, err := Pick(intent, decision("0.17", "101"), n("0.02"), []Offer{x}); err == nil {
+		t.Fatal("sent less than the approved minimum")
 	}
 }

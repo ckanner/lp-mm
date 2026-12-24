@@ -33,6 +33,19 @@ func TestBoardConsoleAccess(t *testing.T) {
 		return func(f *Facts) error { _, e := f.writeBoard(t.Context(), s, c); return e }
 	}
 	opFail(t, nil, write(board.Halt{}), "INVALID_CONFIG")
+	// A silent market does not hold back a lower dollar limit. The receipt says
+	// what that does to the band.
+	quiet, lead := frameFixture(t)
+	quiet.RouteBooks = nil
+	lower := boardChange(t, quiet, lead, "LONG_USD", "50")
+	steps = append(append([]sqlStep{opClaim()}, frameSteps(quiet)...), rowOf("SaveBoardPolicy", int64(2)), opSave())
+	opSuccess(t, steps, func(f *Facts) error {
+		r, e := f.writeBoard(t.Context(), lead, lower)
+		if e == nil && (r.Notice != board.BandTightened || r.Audit.NewValue != "50") {
+			t.Error("missing notice", r)
+		}
+		return e
+	})
 	s.TradingLead = false
 	opFail(t, []sqlStep{opClaim()}, write(cmd), "FORBIDDEN")
 	opSuccess(t, []sqlStep{frameStep(b)}, opRead(t, s, ops.Query{Resource: "rules"}))

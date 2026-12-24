@@ -833,5 +833,24 @@
       "reason": "核对机构授权后开通客户交易"
     },
     "status": "APPLIED"
+  },
+  "limitLowered": {
+    "operationId": "limit-01",
+    "revision": "34",
+    "audit": {
+      "section": "risk",
+      "operationId": "limit-01",
+      "resourceId": "LONG_USD-b6ebf764111f7af5a721d351",
+      "kind": "RULE_MANAGE",
+      "oldValue": "200000",
+      "newValue": "150000",
+      "currency": "USD",
+      "version": "19",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:00:00.000Z",
+      "reason": "行情异动，先收紧上限"
+    },
+    "status": "APPLIED",
+    "notice": "BAND_TIGHTENED"
   }
 }

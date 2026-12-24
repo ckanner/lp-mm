@@ -94,6 +94,7 @@ func boardScope(t *testing.T, d *database, noBanks bool) {
 }
 func TestReconBoardOriginalChecksAndBlankScope(t *testing.T) {
 	d, _ := opsSchema(t)
+	explainTrades(t, d)
 	s := boardOperator()
 	old := boardCapture(t, d, "legacy")
 	extendSchema(t, d, "00027_registry")

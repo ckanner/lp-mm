@@ -10,6 +10,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/checkup"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -74,6 +75,7 @@ type boardFrame struct {
 	Resources            []boardOriginal
 	Quotes               []boardQuote
 	at                   int64
+	prices               map[string]amount.Decimal
 }
 
 func (f *Facts) lockBoardFrame(ctx context.Context, entity, setup string) (boardFrame, error) {
@@ -106,7 +108,7 @@ func (f *Facts) lockBoardFrame(ctx context.Context, entity, setup string) (board
 func (f *Facts) readBoardFrame(ctx context.Context, entity, resource string) (boardFrame, error) {
 	row, e := f.q.PolicyBoardFrame(ctx, db.PolicyBoardFrameParams{
 		Entity: entity, PairSetups: resource == "setup" || resource == "rules", VenueActivity: resource == "venue-status",
-		RuleStamps: resource == "rules", PairDepth: resource == "active-pairs",
+		RuleStamps: resource == "rules", PairDepth: resource != "venue-status",
 	})
 	if e != nil {
 		return boardFrame{}, e
@@ -116,6 +118,7 @@ func (f *Facts) readBoardFrame(ctx context.Context, entity, resource string) (bo
 		return boardFrame{}, ErrInvalid
 	}
 	b.at = row.AtUs
+	b.prices = quotePrices(b.RouteBooks, b.at)
 	if resource == "active-pairs" {
 		b.invalidBooks = checkRouteBooks(b.Current.Routes, b.RouteBooks, b.at)
 	}

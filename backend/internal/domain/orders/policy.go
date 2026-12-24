@@ -1,7 +1,6 @@
 package orders
 
 import (
-	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
@@ -79,16 +78,16 @@ func (p Policy) Rules(k catalog.Key, revision int64) (pricing.Rules, error) {
 	return r, nil
 }
 
-// WithinSingle values the deepest new operations tier at the approved
-// maximum price. All tiers must increase and share the same live conversion.
-func (p Policy) WithinSingle(pair, ceiling, single, currency string, at time.Time) bool {
-	if len(p.Tiers) == 0 || len(p.Tiers) > 4 || p.Valuation.Into != currency {
+// WithinSingle values the deepest operations tier at the dollar price observed
+// for the base plus the approved buffer. Without a price nothing is within the
+// limit. All tiers must increase. The limit itself has to be in dollars too.
+func (p Policy) WithinSingle(price amount.Decimal, buffer, single, currency string) bool {
+	if len(p.Tiers) == 0 || len(p.Tiers) > 4 || currency != "USD" || price.Sign() <= 0 {
 		return false
 	}
-	_, quote, _ := strings.Cut(pair, "/")
 	cap, e := amount.ParsePositive(single, amount.MaxScale)
-	price, err := amount.ParsePositive(ceiling, amount.MaxScale)
-	if e != nil || err != nil || p.Valuation.From != quote {
+	extra, err := amount.Parse(buffer, amount.MaxScale)
+	if e != nil || err != nil {
 		return false
 	}
 	var last amount.Decimal
@@ -99,9 +98,11 @@ func (p Policy) WithinSingle(pair, ceiling, single, currency string, at time.Tim
 		}
 		last = qty
 	}
+	factor, _ := bpsUnit.Add(extra)
 	notional, _ := price.Mul(last)
-	cash, e := p.Valuation.Convert(notional, at)
-	return e == nil && cash.Cmp(cap) <= 0
+	raised, _ := notional.Mul(factor)
+	allowed, _ := cap.Mul(bpsUnit)
+	return raised.Cmp(allowed) <= 0
 }
 
 func (r Request) Pricing(p catalog.Plan) (pricing.Request, error) {

@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"errors"
 	"io"
 	"slices"
 	"testing"
@@ -57,4 +58,27 @@ func TestCreditSwitchedOff(t *testing.T) {
 	if deposit.Mode != capacity.Deposit {
 		t.Fatal("the counterexample must hold a deposit")
 	}
+}
+
+// Nothing is priced, reserved or matched on a balance nobody reported. The
+// refusal has its own code and an order that already went through is replayed.
+func TestInventoryUnknown(t *testing.T) {
+	m := orderFixture(t)
+	m.scope.InventoryUnknown = true
+	refused := m.gates()[:8]
+	run := func(steps []sqlStep, fn func(*Facts) error) {
+		t.Helper()
+		orderRun(t, steps, func(f *Facts) error {
+			err := fn(f)
+			if desk.Rejection(err) != "INVENTORY_UNKNOWN" || !errors.Is(err, orders.ErrUnavailable) {
+				t.Fatal(err)
+			}
+			return err
+		}, orders.ErrInventory)
+	}
+	run(refused, func(f *Facts) error { _, e := f.RequestQuote(t.Context(), m.scope, m.req); return e })
+	run(slices.Concat([]sqlStep{rowOf("ClaimOrderIntent", int64(1))}, m.terms(), refused), func(f *Facts) error {
+		_, e := f.PlaceOrder(t.Context(), m.scope, m.intent)
+		return e
+	})
 }

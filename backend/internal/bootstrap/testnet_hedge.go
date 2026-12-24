@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,25 +20,32 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-const testnetFee = "0.001"
+// testnetTerms are what the venue account reported when the database was
+// seeded. The balances open the books once and are never stored or reread.
+type testnetTerms struct {
+	FeeRate string
+	UntilUS int64
+	opening []postgres.Stock
+}
+
+func (t testnetTerms) valid(seeded time.Time) bool {
+	rate, err := amount.Parse(t.FeeRate, amount.MaxScale)
+	return err == nil && rate.String() == t.FeeRate && t.UntilUS > seeded.UnixMicro()
+}
 
 // This dedicated batch requires an unused testnet wallet with both assets.
 // Establish the same opening balances for the journals and the stock CAS.
 // Never top up the local ledger from later snapshots.
-func (x *localScenario) testnetOpening(ctx context.Context, client testnetVenue) error {
-	if client == nil {
-		return errIsolation
-	}
-	_, wallet, err := client.Snapshot(ctx)
+func readTestnet(ctx context.Context, client testnetVenue) (testnetTerms, error) {
+	_, wallet, rate, err := client.Snapshot(ctx)
 	if err != nil {
-		return err
+		return testnetTerms{}, err
 	}
 	rows, err := wheelWallet(wallet)
 	if err != nil || rows[0].Available.Sign() <= 0 || rows[1].Available.Sign() <= 0 {
-		return errIsolation
+		return testnetTerms{}, errIsolation
 	}
-	x.opening = rows
-	return nil
+	return testnetTerms{FeeRate: rate.String(), UntilUS: client.ExpiresUS(), opening: rows}, nil
 }
 
 type testnetStore interface {
@@ -56,6 +64,7 @@ type testnetWorker struct {
 	next         time.Time
 	warmRevision int64
 	rules        spot.Rules
+	fee          amount.Decimal // Approved ceiling for the account's taker rate.
 	client       testnetVenue
 	db           testnetStore
 	gate         *hedge.Gate
@@ -96,7 +105,7 @@ func (r persistentService) testnetWorker(gate *hedge.Gate) *testnetWorker {
 	if r.mode != "testnet" || r.sandbox == nil || gate == nil {
 		return nil
 	}
-	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState}
+	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState, fee: fixed(r.approval.Sources[0].FeeRate)}
 }
 
 // A single goroutine consumes both hints and ticks. A hint is never
@@ -153,18 +162,28 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 		return errIsolation
 	}
 	if len(pending) == 1 {
-		return w.db.decide(ctx, func(f wheelFacts) error {
+		err = w.db.decide(ctx, func(f wheelFacts) error {
 			_, err := f.WithdrawHedge(ctx, pending[0].Intent, worker, "STALE_PLAN")
 			return err
 		})
+		if err == nil {
+			slog.Error("已撤回一笔从未发送的对冲预留，敞口仍在。报价与对冲就此停止，须人工处理", "order", pending[0].ClientID())
+		}
+		return err
 	}
 	cut, err := w.cut(ctx)
 	if err != nil {
 		return err
 	}
-	rules, wallet, err := w.client.Snapshot(ctx)
+	rules, wallet, rate, err := w.client.Snapshot(ctx)
 	if err != nil {
 		return err
+	}
+	if rate.Cmp(w.fee) > 0 {
+		// Quotes and hedges were approved at the lower rate. Leave the last
+		// balances to expire, which refuses new business with its own reason.
+		slog.Warn("测试网账户手续费率高于授权，库存停止刷新，报价与对冲暂停", "actual", rate.String(), "approved", w.fee.String())
+		return nil
 	}
 	rows, err := wheelWallet(wallet)
 	if err != nil {
@@ -229,13 +248,15 @@ func (w testnetWorker) book(ctx context.Context) (market.Snapshot, error) {
 
 func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book market.Snapshot) error {
 	c := w.inputs.Controls[symbol]
-	route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
-	req := postgres.HedgeRequest{
-		Marks: map[string]amount.Decimal{symbol: book.Asks[0].Price},
-		Risk:  risk.Input{Config: c.Config, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: book.Asks[0].Price, USDPerQuote: c.USDPerQuote, VenueAvailable: true},
-		Routes: []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
-			FeeBasis: hedge.ReceiptFee, FeeRate: fixed(testnetFee), SendInterval: time.Second}},
+	req, ok := hedgeInput(c.Config, book, time.Now())
+	if !ok {
+		// The position stays open and due. A later round tries again as soon
+		// as the book carries a live USDT/USD range.
+		return nil
 	}
+	route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
+	req.Routes = []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
+		FeeBasis: hedge.ReceiptFee, FeeRate: w.fee, SendInterval: time.Second}}
 	var result postgres.HedgeResult
 	err := w.db.decide(ctx, func(f wheelFacts) error {
 		p, err := f.LockPosition(ctx, wheelKey())
@@ -253,6 +274,11 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		result, err = f.ReserveHedge(ctx, req)
 		return err
 	})
+	if errors.Is(err, risk.ErrUnpriced) {
+		// The range ran out while the decision waited for its locks.
+		slog.Warn("对冲预留时没有有效估值，敞口保留到下一轮")
+		return nil
+	}
 	if err != nil || result.Replay || result.ID == 0 {
 		return err
 	}
@@ -268,15 +294,20 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		if err != nil {
 			return hedge.Permit{}, err
 		}
-		req.Risk.Bid, req.Risk.Ask = current.Bids[0].Price, current.Asks[0].Price
-		req.Risk.USDPerBase = req.Risk.Ask
-		req.Marks = map[string]amount.Decimal{symbol: req.Risk.Ask}
-		return w.db.AcquireHedge(ctx, req)
+		fresh, ok := hedgeInput(c.Config, current, time.Now())
+		if !ok {
+			return hedge.Permit{}, venue.ErrUnavailable
+		}
+		fresh.Intent, fresh.Routes = req.Intent, req.Routes
+		return w.db.AcquireHedge(ctx, fresh)
 	}
 	d := w.gate.Bind(w.authorize, claim, w.client, time.Now)
 	d.Decline = w.db.RecordDecline
 	_, err = d.Dispatch(ctx, req.Intent)
-	if errors.Is(err, venue.ErrUnknown) || errors.Is(err, venue.ErrUnavailable) {
+	if errors.Is(err, venue.ErrUnknown) || errors.Is(err, venue.ErrUnavailable) || errors.Is(err, risk.ErrUnpriced) {
+		if !errors.Is(err, venue.ErrUnknown) {
+			slog.Warn("对冲未获准发送。从未发送的预留在下一轮撤回", "order", result.Order.Key.ClientID, "reason", err)
+		}
 		return nil
 	}
 	return err

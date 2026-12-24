@@ -23,12 +23,13 @@ type reconSheet struct {
 // never from a projection of recon_cuts or the current inventory.
 func (v *venuePeer) compareVenue(ctx context.Context, source localSource, document, day string) (string, error) {
 	c := v.recon.cut
+	d := materials().SyntheticDeal
 	var x reconSheet
 	want := reconSheet{reconCut{c.ID, c.At.UnixMicro(), day},
 		"alpha", "demo", "venue-statement", symbol, v.sending.ClientID,
-		"PARTIAL", "BUY", "0.05", "0.02", "sim-39-1",
-		"sim-39-1-1", v.sending.ClientID, "0.02", "70000", "0", "NONE", v.fill.At.UnixMicro(),
-		"2.03", "0", "196500", "2100"}
+		"PARTIAL", "BUY", d.Lot, d.Filled, "sim-39-1",
+		"sim-39-1-1", v.sending.ClientID, d.Filled, d.Spot, "0", "NONE", v.fill.At.UnixMicro(),
+		d.Stated, "0", d.Free[1], d.Held}
 	if !materialDocument(document, &x) || x != want {
 		return "DENIED", nil
 	}

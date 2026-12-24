@@ -74,7 +74,7 @@ func (x Statement) Valid() bool {
 type Request struct {
 	Intent                    hedge.Intent
 	Risk                      risk.Input
-	Marks                     map[string]amount.Decimal
+	Marks                     map[string]risk.Mark
 	MarketSession, Revision   int64
 	Rules                     spot.Rules
 	MarginPerBase, FeePerBase amount.Decimal

@@ -61,7 +61,7 @@ export LPMM_TESTNET_FILE="$HOME/.config/lpmm/spot-testnet.json"
 mise run dev:testnet
 ```
 
-独立进程部署沿用[启动参数](../../deploy/README.md)。公开行情只给 `worker` 增加 `--market binance`。测试网仅给 `seed` 和 `worker` 增加 `--market testnet --testnet-file "$LPMM_TESTNET_FILE"`，API 和前端不配置密钥。首次以账户余额建期初，绑定 UID 与批次，后续按账核验，不用场所快照覆盖账本。禁止复用日常库。测试网重置后停发、保留旧库待核查，换新批次与新目录。
+独立进程部署沿用[启动参数](../../deploy/README.md)。公开行情只给 `worker` 增加 `--market binance`。测试网仅给 `seed` 和 `worker` 增加 `--market testnet --testnet-file "$LPMM_TESTNET_FILE"`，API 和前端不配置密钥。首次以账户余额建期初，绑定 UID 与批次，费率取账户实际值，批准期取授权文件的 `expiresAt`，到期后须换新授权并重建库。后续按账核验，不用场所快照覆盖账本。禁止复用日常库。测试网重置后停发、保留旧库待核查，换新批次与新目录。
 
 测试网固定使用 `stream.testnet.binance.vision` 和 `https://testnet.binance.vision`。核对服务器时钟、账户、币对规则、费率与余额，支持收款币扣费且费率上限为 0.1%，也支持经双重校验的测试网零费率账户。按步长及最低名义金额检查双向 [`/api/v3/order/test`](https://developers.binance.com/en/docs/products/spot/testnet/rest-api)，没有撮合。权限、时钟或余额不符时先排查，勿换生产地址。
 
@@ -69,7 +69,7 @@ mise run dev:testnet
 
 本项目涉及商业交付。继续使用外部测试网前，先核对[测试网条款第 17 条](https://www.binance.com/en/about-legal/terms-testnets)，确认许可或另行取得获准的机构测试环境。未获明确许可时使用本机模拟。
 
-仅在授权后将同一批次的 `allowOrders` 调为 `true` 并重启。确认交易员看到「币安现货测试网」。`maxUSDT` 限制单笔外部委托，不能代替累计预算或客户限额。最小量预检通过不代表客户试单能对冲。先按计划净敞口数量乘最差委托价核算名义额，确保在单笔授权内。否则客户单可能已经成交而对冲被拒。逐笔观察，未完成核对前不继续操作。
+仅在授权后将同一批次的 `allowOrders` 调为 `true` 并重启。确认交易员看到「币安现货测试网」。`maxUSDT` 限制单笔外部委托，不能代替累计预算或客户限额。最小量预检通过不代表客户试单能对冲。`maxUSDT` 还须够一笔最小名义额的委托，否则对冲发不出去。测试网数量档为 0.0002、0.0005、0.001 BTC，敞口超过 `maxUSDT` 时分批发出，每笔都不超过授权金额。实际费率高于初始化时的费率即停止刷新库存和对冲。逐笔观察，未完成核对前不继续操作。
 
 - 客户成交写入本机测试网专库。[成交唤醒](T43-T64-ready.md)通知 worker 检查到期敞口，热快照下另有 250 ms 兜底扫描，库存和恢复仍按 5 秒周期核查。先抵消反向风险。未达到策略触发条件可能没有外单。对冲意图绑定 UID、批次和持仓版本。
 - 事务内预占，事务外按原委托预检，再核实时行情、库存、停发状态与单写权。仅获准一次发送。回执未明时保持占用，重启也只按原编号查单。用 REST 订单和 `myTrades` 核对成交与费用，再逐币核对 BTC、USDT 余额。未决、撤余、拒绝或未发送预占被撤回时停止新交易并复核。
