@@ -16,6 +16,67 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
+// Public prices come without a venue account. The books open empty, nothing is
+// attributed to anybody, and no quote is possible until an account reports.
+func testPublicSeed(t *testing.T) {
+	root := trialCluster(t)
+	ctx := t.Context()
+	rt := Runtime{Root: root, Action: "migrate"}
+	config, err := rt.connection()
+	checkLocal(t, err)
+	owner, err := pgxpool.NewWithConfig(ctx, config)
+	checkLocal(t, err)
+	defer owner.Close()
+	_, err = rt.prepare(ctx, owner, runtimeDeps{})
+	checkLocal(t, err)
+	// Only the prices of the book are the harness's own here.
+	harness := func(session int64, at time.Time) market.Snapshot {
+		syntheticBook = testBook
+		defer func() { syntheticBook = "" }()
+		b := localBook(session, 1, at)
+		b.Origin, b.Peg.Until = "kraken", at.Add(market.PegTTL)
+		return b
+	}
+	t.Cleanup(func() { syntheticBook = testBook })
+	syntheticBook = ""
+	cfg := persistentExample(t)
+	checkLocal(t, persistentSeed(ctx, cfg, owner))
+	var journals, recipients, inventory, accounts int
+	checkLocal(t, owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM journals), (SELECT count(*) FROM registry_recipients),
+		(SELECT count(*) FROM hedge_inventory), (SELECT count(*) FROM ledger_accounts)`).Scan(&journals, &recipients, &inventory, &accounts))
+	if journals != 0 || recipients != 0 || inventory != 0 || accounts == 0 {
+		t.Fatal("made up a record", journals, recipients, inventory, accounts)
+	}
+	x, err := persistentScenario(cfg)
+	checkLocal(t, err)
+	db := postgres.New(owner)
+	r := persistentService{localSites: &localSites{localScenario: x, trading: db, control: db, source: localStore{db}}, db: localCluster{control: owner, trading: owner, ops: owner}}
+	checkLocal(t, singleton(ctx, owner, func(ctx context.Context, pin pinGeneration) error {
+		generation, err := db.OpenFeed(ctx, feed())
+		if err != nil {
+			return err
+		}
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		b := harness(generation, at)
+		if err = errors.Join(db.PublishBook(ctx, b), pin(ctx, generation)); err != nil {
+			return err
+		}
+		in := r.marketInputs(ctx)(issuer)
+		if !in.InventoryUnknown || in.Live[feed()] != generation {
+			t.Fatal("inventory without an account", in)
+		}
+		scope := orders.Scope{Entity: issuer, Institution: "client", Actor: "buyer", Subject: "client", Channel: orders.Customer, AuthorizationRevision: 1, CanRead: true, CanTrade: true, CanQuote: true}
+		err = db.WithinFacts(ctx, func(f *postgres.Facts) error {
+			_, err := f.RequestQuote(ctx, in.WithMarket(scope), orders.Request{Pair: symbol, Side: "BUY", Quantity: "0.001"})
+			return err
+		})
+		if !errors.Is(err, orders.ErrInventory) {
+			t.Fatal("quoted without an account", err)
+		}
+		return nil
+	}))
+}
+
 // Only a current balance of both assets permits a quote or an order. A price
 // alone, an expired balance and one asset of the pair never do.
 func testUnknownInventory(t *testing.T) {

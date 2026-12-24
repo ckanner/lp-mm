@@ -19,6 +19,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
@@ -65,7 +66,7 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 			}
 		}
 	}
-	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"), wallet())
+	x, err := persistentImport(cfg)
 	checkLocal(t, err)
 	s := &materialSeed{&seedTrace{t: t}}
 	checkLocal(t, x.seedPersistent(ctx, s))
@@ -80,6 +81,66 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 		if !errors.Is(x.seedPersistent(ctx, failure), errStep) || len(failure.order) != at {
 			t.Fatal("continued after seed failure", at)
 		}
+	}
+}
+
+// Outside the harness no payment proof, recipient or balance is made up. Public
+// prices open empty books. The testnet opens with what its account reported.
+func TestPersistentSeedWithoutMaterials(t *testing.T) {
+	seed := func(cfg persistentConfig) *seedTrace {
+		t.Helper()
+		x, err := persistentImport(cfg)
+		checkLocal(t, err)
+		trace := &seedTrace{t: t, ttl: x.approval.Sources[0].Market().TTL}
+		// The base trace has no recipient and no proof importer. Either call fails.
+		checkLocal(t, x.seedPersistent(t.Context(), &materialSeed{trace}))
+		if slices.Contains(trace.order, "wallet") || slices.Contains(trace.order, "RECEIPT") || slices.Contains(trace.order, "DELIVERY") {
+			t.Fatal("imported a payment nobody made", trace.order)
+		}
+		if n := len(localDirectory("")) + 2; len(x.directory) != n {
+			t.Fatal("unexpected master data", len(x.directory), n)
+		}
+		return trace
+	}
+	venue := func(cfg persistentConfig) string {
+		t.Helper()
+		x, err := persistentImport(cfg)
+		checkLocal(t, err)
+		return x.directory[len(localDirectory(""))-1].Payload().(registry.ExternalChange).Name
+	}
+	cfg := persistentExample(t)
+	if venue(cfg) != materials().SyntheticVenue {
+		t.Fatal("harness venue")
+	}
+	testnet := cfg
+	v := newFixture()
+	v.wallets[0].Available, v.wallets[1].Available = fixed("1.234"), fixed("8123")
+	terms, err := readTestnet(t.Context(), v)
+	checkLocal(t, err)
+	testnet.Market, testnet.Testnet = "testnet", &terms
+	check := func() {
+		t.Helper()
+		s := seed(testnet)
+		if s.posted["BTC"] != "1.234" || s.posted["USDT"] != "8123" || len(s.stocks) != 2 || s.stocks[1].Available != fixed("8123") || venue(testnet) != "币安现货测试网" {
+			t.Fatal("the venue account's own balances", s.posted, s.stocks)
+		}
+	}
+	check()
+	t.Cleanup(func() { syntheticBook = testBook })
+	syntheticBook = ""
+	check()
+	s := seed(cfg)
+	accounts := 0
+	for _, name := range s.order {
+		if name == "account" {
+			accounts++
+		}
+	}
+	if len(s.posted) != 0 || len(s.stocks) != 0 || accounts != 8 || venue(cfg) != "公开盘口（无账户）" {
+		t.Fatal("public prices opened with a balance", s.posted, s.stocks, accounts)
+	}
+	if m := materials(); m.SyntheticWallet != "" || m.SyntheticDeal != (rehearsedDeal{}) || balances()[0].Available.Sign() != 0 || balances()[1].Available.Sign() != 0 {
+		t.Fatal("material compiled into the program", m)
 	}
 }
 

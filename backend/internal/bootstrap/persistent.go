@@ -33,7 +33,7 @@ import (
 // On the testnet the authority ends with the grant and carries the rate that
 // the account really paid when it was opened.
 func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*localScenario, error) {
-	x, err := newScenario(cfg.SeedTime, slices.Clone(cfg.AuthKey), slices.Clone(cfg.BankKey), extra...)
+	x, err := newScenario(cfg.SeedTime, venueName(cfg.Market), slices.Clone(cfg.AuthKey), slices.Clone(cfg.BankKey), extra...)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +53,18 @@ func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*local
 	}
 	x.approval.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")] = []string{"100000", "150000", "200000"}
 	return x, nil
+}
+
+// The directory names what stands behind the venue account. Public prices have
+// no account at all.
+func venueName(market string) string {
+	switch {
+	case market == "testnet":
+		return "币安现货测试网"
+	case syntheticMode():
+		return materials().SyntheticVenue
+	}
+	return "公开盘口（无账户）"
 }
 
 func persistentProfiles(simulated bool) []id.Profile {
@@ -83,12 +95,9 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 			return err
 		}
 	}
-	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"), wallet())
+	x, err := persistentImport(cfg)
 	if err != nil {
 		return err
-	}
-	if cfg.Market == "testnet" {
-		x.opening = cfg.Testnet.opening
 	}
 	if err = x.enroll(cfg.Root, persistentProfiles(cfg.Market != "testnet" && cfg.Sandbox == nil)); err != nil {
 		return err
@@ -96,9 +105,33 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 	return (localStore{postgres.New(db)}).change(ctx, x.seedPersistent)
 }
 
+// Only the harness adds a recipient and two payment proofs of its own. The
+// testnet opens with the balances its account reported, public prices with none.
+func persistentImport(cfg persistentConfig) (*localScenario, error) {
+	directory := []registry.Command{localChannel("BITCOIN"), localChannel("ETHEREUM")}
+	rehearsal := cfg.Market != "testnet" && syntheticMode()
+	if rehearsal {
+		directory = append(directory, wallet())
+	}
+	x, err := persistentScenario(cfg, directory...)
+	if err != nil {
+		return nil, err
+	}
+	x.rehearsal = rehearsal
+	if cfg.Market == "testnet" {
+		x.opening = cfg.Testnet.opening
+	}
+	return x, nil
+}
+
 func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error {
 	if err := x.seed(ctx, f); err != nil {
 		return err
+	}
+	if x.opening[0].Available.Sign() == 0 {
+		// Public prices come without an account. The books open empty, and the
+		// inventory stays unknown until a real account reports one.
+		return nil
 	}
 	// The registry must already be active when the synthetic statements
 	// occur. The original seed timestamp predates account provisioning.
@@ -107,11 +140,13 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 		return err
 	}
 	at := time.UnixMicro(us).UTC()
-	// Statements use the next whole millisecond. Let the DB clock cross
-	// that boundary before import. The DB still rejects any future proof.
-	time.Sleep(time.Millisecond)
-	if err := x.preloadStatements(ctx, f, at); err != nil {
-		return err
+	if x.rehearsal {
+		// Statements use the next whole millisecond. Let the DB clock cross
+		// that boundary before import. The DB still rejects any future proof.
+		time.Sleep(time.Millisecond)
+		if err := x.preloadStatements(ctx, f, at); err != nil {
+			return err
+		}
 	}
 	return observeLocal(ctx, f, x.opening, at, 0)
 }

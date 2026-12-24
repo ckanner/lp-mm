@@ -84,7 +84,7 @@ type reversalPeer struct {
 }
 
 func observedPayment(ms int64) localPayment {
-	return localPayment{"demo-only", "client", "alpha-demo", "1", "ETHEREUM", "USDT", "3503.5",
+	return localPayment{"demo-only", "client", "alpha-demo", "1", "ETHEREUM", "USDT", materials().SyntheticDeal.Amount,
 		"user-credit", "payment", strings.Repeat("a", 64), ms}
 }
 
@@ -154,8 +154,9 @@ func (r *localSites) recordLocalPayment(ctx context.Context, n materialNote, day
 		if e != nil {
 			return e
 		}
-		if o.ClientOrderID != d.ClientOrderID || o.Pair != symbol || o.Side != "BUY" || o.Quantity != "0.05" ||
-			o.Price != "70070" || o.Amount != d.Amount || !orders.ValidID(o.OrderID) || !orders.ValidID(o.FillID) ||
+		deal := materials().SyntheticDeal
+		if o.ClientOrderID != d.ClientOrderID || o.Pair != symbol || o.Side != "BUY" || o.Quantity != deal.Lot ||
+			o.Price != deal.Price || o.Amount != d.Amount || !orders.ValidID(o.OrderID) || !orders.ValidID(o.FillID) ||
 			o.FilledAt.UnixMicro() < src.SpecUS || o.FilledAt.After(at) || reconDay(o.FilledAt, reconZone) != day {
 			return errReversalScope
 		}

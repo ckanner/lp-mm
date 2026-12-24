@@ -74,6 +74,8 @@ type demoUser struct {
 	Secret   string `json:"totpSha256Base32"`
 }
 type localScenario struct {
+	// rehearsal is set only by the harness. It alone brings payment proofs.
+	rehearsal  bool
 	sizes      deskSizes
 	opening    []postgres.Stock
 	peer       *materialPeer
@@ -107,7 +109,7 @@ func profiles() []id.Profile {
 	}
 }
 
-func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Command) (*localScenario, error) {
+func newScenario(at time.Time, venue string, authKey, bankKey []byte, extra ...registry.Command) (*localScenario, error) {
 	defer clear(authKey)
 	defer clear(bankKey)
 	auth, err := password.New(authKey, 4)
@@ -119,7 +121,7 @@ func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Comman
 		return nil, err
 	}
 	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at), opening: balances(), sizes: demoSizes}
-	return x, x.prepare(append(localDirectory(), extra...))
+	return x, x.prepare(append(localDirectory(venue), extra...))
 }
 
 // Argon2 and enrollment run before a database transaction is acquired.
@@ -146,7 +148,7 @@ func (x *localScenario) enroll(root string, accounts []id.Profile) error {
 	return errors.Join(encoder.Encode(users), file.Close())
 }
 
-func localDirectory() []registry.Command {
+func localDirectory(venue string) []registry.Command {
 	edit := func(ref string) registry.Edit {
 		return registry.Edit{OperationID: "create-" + ref, Action: "CREATE", ExpectedVersion: "0", Reason: "一次性本地演示", Proof: "demo-" + ref}
 	}
@@ -154,7 +156,7 @@ func localDirectory() []registry.Command {
 	for _, r := range [][2]string{{"ENTITY", issuer}, {"VENUE", "alpha"}, {"CURRENCY", "BTC"}, {"CURRENCY", "USDT"}, {"CURRENCY", "USD"}} {
 		commands = append(commands, registry.DictionaryChange{Edit: edit(r[1]), Kind: r[0], Code: r[1], Name: r[1]})
 	}
-	return append(commands, registry.ExternalChange{Edit: edit("venue"), ID: "alpha-demo", Kind: "CEX", Name: "合成盘口", Provider: "alpha", AccountAlias: "demo", Assets: []string{"BTC", "USDT"}})
+	return append(commands, registry.ExternalChange{Edit: edit("venue"), ID: "alpha-demo", Kind: "CEX", Name: venue, Provider: "alpha", AccountAlias: "demo", Assets: []string{"BTC", "USDT"}})
 }
 func (x *localScenario) prepare(commands []registry.Command) error {
 	for _, cmd := range commands {
@@ -214,7 +216,7 @@ func (x *localScenario) snapshot(session int64) desk.Inputs {
 	mark, _ := orders.BookMark(book)
 	return desk.Inputs{
 		Live:         map[market.Source]int64{feed(): session},
-		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: book.Peg.Bid, High: book.Peg.Ask, Origin: book.Peg.Sources, Version: 1}},
+		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: balances()[1].Available, Price: book.Peg.Bid, High: book.Peg.Ask, Origin: book.Peg.Sources, Version: 1}},
 		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: mark, USDPerQuote: book.Peg.Ask, Config: c}},
 	}
 }
@@ -241,6 +243,10 @@ func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) e
 			if _, err := f.OpenAccount(ctx, a); err != nil {
 				return err
 			}
+		}
+		// Nothing is posted for a balance that no account has reported.
+		if asset.Available.Sign() == 0 {
+			continue
 		}
 		qty := asset.Available.String()
 		j := postgres.Journal{Entity: issuer, Kind: "OPENING", Reference: "local-" + asset.Asset, Purpose: "local-demo", Actor: enrollment,

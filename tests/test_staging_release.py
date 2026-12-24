@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -95,7 +96,8 @@ class ReleaseTest(unittest.TestCase):
     def test_fixed_book_is_never_released(self):
         # Exactly what the harness links in, and each marker on its own.
         flags = demo.FIXTURE_FLAGS.encode()
-        self.assertEqual(release.SYNTHETIC, (demo.FIXTURE_KEY, demo.FIXTURE_ORIGIN.encode()))
+        self.assertEqual(release.SYNTHETIC, (demo.FIXTURE_KEY, demo.FIXTURE_ORIGIN.encode(),
+                                             demo.FIXTURE_VENUE.encode(), demo.FIXTURE_WALLET.encode()))
         for marker in release.SYNTHETIC:
             self.assertIn(marker, flags)
         for n, data in enumerate((flags, *release.SYNTHETIC)):
@@ -106,6 +108,34 @@ class ReleaseTest(unittest.TestCase):
         tracked = subprocess.run(["git", "grep", "-lF", "-e", demo.FIXTURE_ORIGIN, "--", "backend", "web"],
                                  cwd=ROOT, capture_output=True, text=True).stdout.split()
         self.assertEqual([path for path in tracked if "/test/" not in path], [])
+
+    def test_materials_stay_out_of_the_program(self):
+        # The harness and its unit tests use one book. No value of it that a
+        # reader could take for a real price, balance, proof or address may be
+        # written into the program. Limits and quantities are configuration.
+        book = json.loads(demo.FIXTURE_BOOK)
+        unit = (ROOT / "backend/internal/bootstrap/synthetic_test.go").read_text()
+        self.assertEqual("".join(re.findall("`([^`]*)`", unit.partition("const testBook = ")[2].partition("func ")[0])),
+                         demo.FIXTURE_BOOK)
+        deal = book["SyntheticDeal"]
+        values = [book["SyntheticVenue"], book["SyntheticWallet"], deal["Amount"], deal["Price"], deal["Free"][1],
+                  *(level.partition(":")[0] for level in book["SyntheticBids"] + book["SyntheticAsks"])]
+        self.assertEqual(len(values), 9)
+        # The simulator's example book has callers in tests only, so the linker
+        # leaves it out of the program.
+        simulator = "backend/internal/adapters/simvenue/simulator.go"
+        callers = subprocess.run(["git", "grep", "-lF", "simvenue.Fixture(", "--", "backend"],
+                                 cwd=ROOT, capture_output=True, text=True).stdout.split()
+        self.assertTrue(callers)
+        self.assertEqual([path for path in callers if not path.endswith("_test.go")], [])
+        for value in values:
+            with self.subTest(value=value):
+                found = subprocess.run(["git", "grep", "-lF", "-e", f'"{value}"', "--", "backend/cmd", "backend/internal", "backend/db"],
+                                       cwd=ROOT, capture_output=True, text=True).stdout.split()
+                self.assertEqual([path for path in found if not path.endswith("_test.go") and path != simulator], [])
+        # The search itself has to be able to find one.
+        self.assertTrue(subprocess.run(["git", "grep", "-lF", "-e", '"70070"', "--", "backend/internal"],
+                                       cwd=ROOT, capture_output=True).stdout)
 
     def test_lock_mismatch(self):
         store = self.base / "installed/node_modules/.pnpm"

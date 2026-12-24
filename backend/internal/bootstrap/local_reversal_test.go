@@ -47,10 +47,10 @@ func TestReversalRoles(t *testing.T) {
 		}
 		trace := &seedTrace{t: t}
 		checkLocal(t, r.seed(t.Context(), trace))
-		if r.client.Settlement != "posted-client" || r.client.Unallocated != "pending-client" || len(r.directory) != len(localDirectory())+1 {
+		if r.client.Settlement != "posted-client" || r.client.Unallocated != "pending-client" || len(r.directory) != len(localDirectory("fixture"))+1 {
 			t.Fatal("wrong posting keys or unexpected master data")
 		}
-		entry, ok := r.directory[len(localDirectory())].Payload().(registry.DictionaryChange)
+		entry, ok := r.directory[len(localDirectory("fixture"))].Payload().(registry.DictionaryChange)
 		if !ok || entry.Kind != "CHANNEL" || entry.Code != "ETHEREUM" || entry.ChannelType != "CHAIN" {
 			t.Fatal("expected only the inbound channel")
 		}

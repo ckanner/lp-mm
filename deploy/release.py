@@ -30,9 +30,11 @@ for (const site of sites) {
     assert.throws(() => verifyProduct(`apps/${other}/dist`, site, found), /混入|其他站点的接口/);
 }
 """
-# A test installation links its fixed book into the binary. These two strings
-# come with it (scripts/local_demo.py) and appear nowhere in the source.
-SYNTHETIC = (b'"SyntheticBids"', b"lpmm-fixture")
+# A test installation links its fixed book, balances, recipient and payment
+# proofs into the binary. These strings come with them (scripts/local_demo.py)
+# and appear nowhere in the source.
+SYNTHETIC = (b'"SyntheticBids"', b"lpmm-fixture", "合成盘口".encode(),
+             b"bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3")
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----", re.I)
 
 
@@ -82,7 +84,7 @@ def pack(path, files, denied):
         for name, data in sorted(files.items()):
             require(data and not PRIVATE_KEY.search(data) and not any(marker in data for marker in denied),
                     "制品为空或含本机路径或私钥")
-            require(not any(marker in data for marker in SYNTHETIC), "制品包含合成盘口")
+            require(not any(marker in data for marker in SYNTHETIC), "制品包含合成盘口或合成材料")
             info = tarfile.TarInfo(name)
             info.mode = 0o755 if name == "lpmm" else 0o644
             info.size = len(data)
