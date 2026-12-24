@@ -62,7 +62,13 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	}
 	jobs := []localJob{
 		{period: 250 * time.Millisecond, work: func(c context.Context, _ time.Time) error { return gate.Sync(c, control) }},
-		r.inventoryTask(gate),
+	}
+	// Public depth alone says nothing about a balance. Without a venue account
+	// or the injected book, nobody renews the inventory and nothing is quoted.
+	if r.sandbox != nil || r.mode == synthetic {
+		jobs = append(jobs, r.inventoryTask(gate))
+	}
+	jobs = append(jobs, []localJob{
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
 			return errors.Join(err, store(c, "sweep", s))
@@ -71,7 +77,7 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 			s, err := r.readReconciliation(c, at)
 			return errors.Join(err, store(c, "reconciliation", s))
 		}, monitor: true},
-	}
+	}...)
 	start := func(ctx context.Context) error {
 		return r.schedule(ctx, jobs, func(ctx context.Context) error {
 			if err := r.pin(ctx, generation); err != nil {
@@ -131,9 +137,6 @@ func (r persistentService) publishPersistent(ctx context.Context, _ time.Time) e
 	at := now.UTC().Truncate(time.Microsecond)
 	if err = r.source.change(ctx, func(c context.Context, f localFacts) error { return observeLocal(c, f, pair, at, revision) }); err != nil {
 		return err
-	}
-	if r.mode != synthetic {
-		return nil
 	}
 	return r.source.PublishBook(ctx, localBook(r.inputs.Live[feed()], revision+1, at))
 }

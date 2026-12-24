@@ -17,7 +17,7 @@ func TestUnsupportedSettlement(t *testing.T) {
 	const pair = "BTC/USDC"
 	m.req.Pair, m.product.Spot, m.product.Settlement.Asset = pair, pair, "USDC"
 	m.level.Spot.Pair = pair
-	m.policy.Routes[0].Pair, m.policy.Valuation.From = pair, "USDC"
+	m.policy.Routes[0].Pair = pair
 	steps := m.gates()[:3] // No budget or inventory work before this check.
 	orderRun(t, steps, func(f *Facts) error { _, e := f.RequestQuote(ctx, m.scope, m.req); return e }, orders.ErrUnavailable)
 	place := func(f *Facts) error { _, e := f.PlaceOrder(ctx, m.scope, m.intent); return e }

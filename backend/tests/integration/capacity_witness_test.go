@@ -36,7 +36,7 @@ func capacityFixture(t *testing.T, policy capacity.Policy) *capacitySite {
 	apply(ctx, d.a, limitsFor(s.Institution, 1, capacity.Direction{Asset: "USDT", Long: "3000000", Short: "3000000", Threshold: "3000000"})).check(t, nil, false)
 	apply(ctx, d.a, limitsFor(s.Institution, 1, policy)).check(t, nil, false)
 	p := b.storedTradingPolicy(t)
-	p.GlobalBPS, p.LongUSD, p.ShortUSD, p.Valuation.From = "0", "3000000", "3000000", "USD"
+	p.GlobalBPS, p.LongUSD, p.ShortUSD = "0", "3000000", "3000000"
 	p.Routes = []orders.Route{}
 	p.Tiers = []orders.Tier{{Through: "1", ExtraBPS: "0"}, {Through: "2", ExtraBPS: "0"}, {Through: "79", ExtraBPS: "0"}, {Through: "100", ExtraBPS: "0"}}
 	if policy.Mode == capacity.Credit {

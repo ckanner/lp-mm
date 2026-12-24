@@ -56,17 +56,19 @@ type orderGate struct {
 	lockedBy        *Facts
 	controls        map[string]orders.Control
 	stable          catalog.Observation
-	marks           map[string]amount.Decimal
+	marks           map[string]risk.Mark
+	observations    map[string]catalog.Observation
+	authority       *board.Runtime
 }
 
-// WithinSingle on a managed board and the legacy capacity check both
-// require a live counter-to-risk conversion. Preserve their distinct errors.
-func (g orderGate) valuationError(err error) error {
-	v := g.Policy.Valuation
-	if g.At.UnixMicro() < v.FromUS || g.At.UnixMicro() >= v.UntilUS {
-		return quoteRefusal{err, quoteValuation}
+// The deepest tier has to stay inside the single limit at the price of this
+// very moment. The caller has already refused a missing or expired price.
+func (g orderGate) withinSingle() bool {
+	price := g.stable.High
+	if g.Plan.Spot != "" {
+		price = g.controls[g.Plan.Spot].USDPerBase.Short
 	}
-	return err
+	return g.authority == nil || g.authority.WithinSingle(g.Policy, g.Plan.Pair, price, g.Limits.Single, g.Limits.Currency)
 }
 
 func (f *Facts) policyFor(ctx context.Context, k catalog.Key, subject string) (orderGate, catalog.Version, error) {
@@ -241,10 +243,16 @@ func missingRoute(symbol string, routes []liveRoute) error {
 }
 
 func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []liveRoute) error {
-	g.marks = map[string]amount.Decimal{}
+	g.marks = map[string]risk.Mark{}
 	for symbol, c := range g.controls {
 		if !c.At.IsZero() && !c.At.After(g.At) && g.At.Before(c.Until) {
 			g.marks[symbol] = c.USDPerBase
+		}
+	}
+	// The same observation that settles a stable coin also prices a position in it.
+	for asset, o := range g.observations {
+		if !o.At.After(g.At) && g.At.Before(o.Until) {
+			g.marks[asset+"/USD"] = risk.Mark{Long: o.Price, Short: o.High, Source: o.Origin, Version: o.Version, At: o.At}
 		}
 	}
 	// A stale second leg must not become the first leg's unpriced
@@ -253,7 +261,7 @@ func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []live
 	for _, symbol := range symbols {
 		c := g.controls[symbol]
 		if !c.Valid(g.Controls[symbol].Position.Key, g.At) {
-			if g.marks[symbol].Sign() <= 0 || c.USDPerQuote.Sign() <= 0 {
+			if !g.marks[symbol].Valid() || c.USDPerQuote.Sign() <= 0 {
 				return quoteRefusal{orders.ErrUnavailable, quoteValuation}
 			}
 			return orders.ErrUnavailable
@@ -262,6 +270,9 @@ func (f *Facts) prepareControls(ctx context.Context, g *orderGate, routes []live
 	for _, symbol := range symbols {
 		in, c := g.Controls[symbol], g.controls[symbol]
 		gross, _, err := f.portfolio(ctx, in.Position.Key, g.marks)
+		if errors.Is(err, risk.ErrUnpriced) {
+			return quoteRefusal{orders.ErrUnavailable, quoteValuation}
+		}
 		if err != nil {
 			return err
 		}
@@ -298,7 +309,8 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 		return orderGate{}, orders.ErrUnavailable
 	}
 	g.product = v
-	g.stable = s.Observations[v.Product.Settlement.Asset]
+	g.observations = s.Observations
+	g.stable = g.observations[v.Product.Settlement.Asset]
 	g.controls = s.Controls
 	base, _, _ := strings.Cut(pair, "/")
 	b, err := f.QuoteBudget(ctx, s.Entity, s.Institution, base)
@@ -307,6 +319,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	}
 	if s.DepositOnly && b.Policy.Mode == capacity.Credit {
 		return orderGate{}, orders.ErrLimit
+	}
+	if s.InventoryUnknown {
+		return orderGate{}, orders.ErrInventory
 	}
 	g.Plan, err = v.Resolve(b.At, g.stable)
 	if err != nil {
@@ -345,6 +360,10 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if _, err = v.Resolve(g.At, g.stable); err != nil {
 		return orderGate{}, err
 	}
+	g.Valuation = orders.CounterRate(g.Plan, g.stable, g.controls)
+	if !g.Valuation.Live(g.At) {
+		return orderGate{}, quoteRefusal{orders.ErrUnavailable, quoteValuation}
+	}
 	blocked, err := f.SettlementHeld(ctx, s.Entity, s.Institution)
 	if err != nil {
 		return orderGate{}, err
@@ -363,7 +382,7 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 		}
 	}
 	if !f.guardQuote(&g, routes) {
-		return orderGate{}, g.valuationError(orders.ErrUnavailable)
+		return orderGate{}, orders.ErrUnavailable
 	}
 	g.Books, err = f.readBooks(ctx, s, routes, g.At)
 	if err != nil {
@@ -371,6 +390,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	}
 	if err = f.prepareControls(ctx, &g, routes); err != nil {
 		return orderGate{}, err
+	}
+	if !g.withinSingle() {
+		return orderGate{}, orders.ErrUnavailable
 	}
 	return g, nil
 }

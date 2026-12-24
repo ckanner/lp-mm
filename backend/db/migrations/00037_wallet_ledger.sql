@@ -320,9 +320,74 @@ BEGIN
 END $patch$;
 -- +goose StatementEnd
 
+-- Trade material: the credit taken by the order and the rate stored with it.
+-- +goose StatementBegin
+DO $patch$
+DECLARE
+    fix record;
+    body text;
+BEGIN
+    FOR fix IN SELECT * FROM (VALUES
+        ('recon_material(text,jsonb)',
+         $q$AND e.reference=t.id::text
+ )
+ SELECT$q$,
+         $q$AND e.reference=t.id::text
+    LEFT JOIN status s ON s.trade_id=t.id
+    LEFT JOIN budget_decisions b ON b.entity_id=org AND b.id=s.decision_id
+    LEFT JOIN capacity_holds h ON h.entity_id=org AND h.id=b.hold_id
+ )
+ SELECT$q$),
+        ('recon_material(text,jsonb)',
+         $q$e.payload AS booking$q$,
+         $q$e.payload AS booking,
+      jsonb_build_object('Notional',trim_scale(b.notional)::text,'Held',trim_scale(h.amount)::text,'Currency',h.currency,
+       'AtUS',(extract(epoch FROM b.valued_at)*1000000)::bigint,'FX',b.evidence->'FX') AS charge$q$)
+    ) AS v(signature, old_text, new_text) LOOP
+        body := pg_get_functiondef(fix.signature::regprocedure);
+        IF length(body) - length(replace(body, fix.old_text, '')) <> length(fix.old_text) THEN
+            RAISE EXCEPTION 'unexpected definition of %', fix.signature USING ERRCODE = 'LP005';
+        END IF;
+        EXECUTE replace(body, fix.old_text, fix.new_text);
+    END LOOP;
+END $patch$;
+-- +goose StatementEnd
+-- End of trade material.
+
 -- +goose Down
 -- A wallet or custody account cannot be represented by the older schema.
 LOCK TABLE ledger_accounts, journals IN ACCESS EXCLUSIVE MODE;
+-- +goose StatementBegin
+DO $patch$
+DECLARE
+    fix record;
+    body text;
+BEGIN
+    FOR fix IN SELECT * FROM (VALUES
+        ('recon_material(text,jsonb)',
+         $q$e.payload AS booking,
+      jsonb_build_object('Notional',trim_scale(b.notional)::text,'Held',trim_scale(h.amount)::text,'Currency',h.currency,
+       'AtUS',(extract(epoch FROM b.valued_at)*1000000)::bigint,'FX',b.evidence->'FX') AS charge$q$,
+         $q$e.payload AS booking$q$),
+        ('recon_material(text,jsonb)',
+         $q$AND e.reference=t.id::text
+    LEFT JOIN status s ON s.trade_id=t.id
+    LEFT JOIN budget_decisions b ON b.entity_id=org AND b.id=s.decision_id
+    LEFT JOIN capacity_holds h ON h.entity_id=org AND h.id=b.hold_id
+ )
+ SELECT$q$,
+         $q$AND e.reference=t.id::text
+ )
+ SELECT$q$)
+    ) AS v(signature, old_text, new_text) LOOP
+        body := pg_get_functiondef(fix.signature::regprocedure);
+        IF length(body) - length(replace(body, fix.old_text, '')) <> length(fix.old_text) THEN
+            RAISE EXCEPTION 'unexpected definition of %', fix.signature USING ERRCODE = 'LP005';
+        END IF;
+        EXECUTE replace(body, fix.old_text, fix.new_text);
+    END LOOP;
+END $patch$;
+-- +goose StatementEnd
 -- +goose StatementBegin
 DO $$
 BEGIN

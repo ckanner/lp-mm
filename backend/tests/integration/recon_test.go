@@ -164,6 +164,7 @@ func reconcileRemoteFixture(t *testing.T, d *database, remote string) recon.Requ
 }
 func TestReconMatchingAndNotes(t *testing.T) {
 	d, down := reconSchema(t)
+	explainTrades(t, d)
 	x := reconcileFixture(t, d)
 	good := compare(t, d, x, nil)
 	if len(good.Checks) != 12 || len(good.Findings) != 0 {
@@ -218,6 +219,7 @@ func TestReconMatchingAndNotes(t *testing.T) {
 // continues to see the real source set and the previous immutable cut.
 func TestReconAllDiscrepancies(t *testing.T) {
 	d, _ := reconSchema(t)
+	explainTrades(t, d)
 	x := reconcileFixture(t, d)
 	ctx := t.Context()
 	base := capture(t, d, reconCapture("hour-1"))

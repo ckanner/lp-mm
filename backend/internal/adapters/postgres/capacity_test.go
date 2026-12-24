@@ -83,7 +83,7 @@ func TestAdmitAtomic(t *testing.T) {
 	ctx := t.Context()
 	a := Admission{Entity: "issuer", Institution: "client", Actor: "user", ClientOrderID: "original", ExpiresAt: time.UnixMicro(101),
 		Demand: capacity.Demand{Pair: "BTC/USD", Side: capacity.Sell, Quantity: decimalValue(t, "1"), Cash: decimalValue(t, "1"),
-			Valuation: capacity.Valuation{From: "USD", Into: "USD", Rate: "1", FromUS: 1, UntilUS: 200, Revision: 7}}}
+			Valuation: capacity.Valuation{From: "USD", Into: "USD", Rate: "1", Source: "USD", FromUS: 1, UntilUS: 200, Revision: 7}}}
 	attempt := func(f *Facts) error { _, err := f.Admit(ctx, a); return err }
 	first := []sqlStep{rowOf("BeginBudget", int64(2))}
 	ready := slices.Concat(first, budgets())

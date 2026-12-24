@@ -31,6 +31,7 @@ test("可用量未知、快照过时及明确停发分别提示，未知限额�
   expect(document.body).toHaveTextContent("未知 / 未知 USDT");
   expect(document.body).toHaveTextContent("状态始于 未知");
   expect(document.body).toHaveTextContent("持仓带 未知");
+  expect(document.body).toHaveTextContent("未实现损益不可用（缺少当前行情）");
   expect(screen.getByText("可新增买入").nextElementSibling).toHaveTextContent("未知");
   view.rerender(<Exposure snapshot={snapshot} stale={true} blocked={false} />);
   expect(screen.getByText("可新增买入").nextElementSibling).toHaveTextContent("待刷新");

@@ -109,7 +109,7 @@ func (w *localWheel) bind(gate *hedge.Gate, inputs desk.Inputs, db wheelStore, c
 		Rules: spot.Rules{
 			Pair: symbol, MinNotional: fixed("1"),
 			Quantity: spot.Grid{Min: fixed("0.0001"), Max: fixed("2"), Step: fixed(wheelStep)},
-			Price:    spot.Grid{Min: fixed("0.01"), Max: fixed("80000"), Step: fixed("0.01")},
+			Price:    spot.Grid{Min: fixed("0.01"), Max: fixed("1000000"), Step: fixed("0.01")},
 		},
 	}
 	w.task = w.newSweep()

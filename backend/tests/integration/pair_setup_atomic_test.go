@@ -264,13 +264,14 @@ func TestPairSetupConcurrent(t *testing.T) {
 	}
 }
 
-// The second valuation expires in the middle of a successful-looking
+// The client's credit expires in the middle of a successful-looking
 // transaction. Measure both sides of its actual deadline on PostgreSQL.
 func TestPairSetupExpiry(t *testing.T) {
 	d := setupInputs(t, "USD", false)
 	execute(t, d.a, `CREATE SEQUENCE reached_deadline;
  CREATE FUNCTION delay_last_subject() RETURNS trigger LANGUAGE plpgsql AS $$
- DECLARE cutoff timestamptz := timestamptz 'epoch'+((NEW.definition#>>'{Valuation,UntilUS}')||' microseconds')::interval;
+ DECLARE cutoff timestamptz := (SELECT timestamptz 'epoch'+((policy->>'UntilUS')||' microseconds')::interval FROM budget_heads
+  WHERE entity_id=NEW.entity_id AND institution_id=NEW.institution_id AND asset='');
  BEGIN
   IF cutoff<=clock_timestamp() OR cutoff>clock_timestamp()+interval '6 seconds' THEN RAISE EXCEPTION 'outside test window'; END IF;
   PERFORM pg_sleep_until(cutoff+interval '1 millisecond');
@@ -280,14 +281,14 @@ func TestPairSetupExpiry(t *testing.T) {
  CREATE TRIGGER wait_for_expiry AFTER INSERT ON trading_policies FOR EACH ROW
  WHEN (NEW.subject_id='dealer') EXECUTE FUNCTION delay_last_subject()`)
 	until := orderClock(t, d.database).Add(5 * time.Second).UnixMicro()
-	d.seed.Policies[1].Policy.Valuation.UntilUS = until
+	d.endCredit(t, until)
 	requireOK(t, d.importPolicy(t, d.approval))
 	c := reviewedChange(d.detail(t, d.resource), d.seed.ID)
 	_, err := d.call(t, c)
 	opsWant(t, err, "VERSION_CONFLICT")
 	expect(t, d.b, "(SELECT is_called AND last_value=1 FROM reached_deadline)")
 	d.absent(t)
-	if p := d.query(t, ops.Query{Resource: "rules", ID: d.resource}); len(p.Items.([]board.Rule)) != 0 {
-		t.Fatal("expired template still offered")
+	if slices.ContainsFunc(d.query(t, ops.Query{Resource: "rules", ID: d.resource}).Items.([]board.Rule), func(v board.Rule) bool { return v.Editable }) {
+		t.Fatal("a client without current credit can still be set up")
 	}
 }

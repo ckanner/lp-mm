@@ -24,6 +24,8 @@ func Rejection(err error) string {
 		return "MARKET_CLOSED"
 	case errors.Is(err, orders.ErrLimit):
 		return "LIMIT_EXCEEDED"
+	case errors.Is(err, orders.ErrInventory): // Before the general case it wraps.
+		return "INVENTORY_UNKNOWN"
 	case errors.Is(err, orders.ErrUnavailable):
 		return "NO_QUOTE"
 	}

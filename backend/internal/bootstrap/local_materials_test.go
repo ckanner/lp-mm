@@ -209,7 +209,7 @@ func TestMaterialAuthentication(t *testing.T) {
 			t.Fatal("material lifetime")
 		}
 		if tc != "valid" {
-			if !errors.Is(err, errIsolation) || !reflect.DeepEqual(users, want) || len(x.directory) != len(localDirectory()) {
+			if !errors.Is(err, errIsolation) || !reflect.DeepEqual(users, want) || len(x.directory) != len(localDirectory("fixture")) {
 				t.Fatalf("unauthorized setup: %s", tc)
 			}
 			continue
@@ -349,11 +349,11 @@ func TestMaterialSeed(t *testing.T) {
 	checkLocal(t, x.materialSetup(t.Context(), profiles()))
 	r := &materialSeed{&seedTrace{t: t}}
 	checkLocal(t, x.seed(t.Context(), r))
-	if x.client.Settlement != "posted-client" || x.client.Unallocated != "pending-client" || len(x.directory) != len(localDirectory())+3 {
+	if x.client.Settlement != "posted-client" || x.client.Unallocated != "pending-client" || len(x.directory) != len(localDirectory("fixture"))+3 {
 		t.Fatal("wrong customer funding keys or missing directory entries")
 	}
 	for i, code := range []string{"BITCOIN", "ETHEREUM"} {
-		c, ok := x.directory[len(localDirectory())+i].Payload().(registry.DictionaryChange)
+		c, ok := x.directory[len(localDirectory("fixture"))+i].Payload().(registry.DictionaryChange)
 		if !ok || c.Code != code || c.Kind != "CHANNEL" || c.ChannelType != "CHAIN" {
 			t.Fatal("unexpected channel")
 		}

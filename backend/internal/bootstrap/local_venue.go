@@ -143,7 +143,7 @@ func (v *venuePeer) lookup(ctx context.Context) (string, error) {
 	}
 	stats, events := v.sim.Stats(), v.sim.Trace()
 	if !venueTrace(events, v.order.Key, true) || stats != (simvenue.Stats{Sends: 1, Writes: 1, Lookups: 2, FillQueries: 1}) ||
-		e.State != venue.Partial || e.OrderID != "sim-39-1" || e.Filled != fixed("0.02") || e.Reason != "" || len(fills) != 1 {
+		e.State != venue.Partial || e.OrderID != "sim-39-1" || e.Filled != fixed(materials().SyntheticDeal.Filled) || e.Reason != "" || len(fills) != 1 {
 		return "", errIsolation
 	}
 	t := fills[0]
@@ -166,9 +166,10 @@ func (v *venuePeer) matches(s postgres.ExternalSnapshot) bool {
 }
 
 func (v *venuePeer) unverified(s postgres.ExternalSnapshot) bool {
-	return v.matches(s) && s.Version == v.sending.Version && s.State == "SENDING" && s.Pending == "0.05" && s.Filled == "0" &&
+	d := materials().SyntheticDeal
+	return v.matches(s) && s.Version == v.sending.Version && s.State == "SENDING" && s.Pending == d.Lot && s.Filled == "0" &&
 		s.Proof == "" && s.VerifiedAt.IsZero() && s.LastReportAt.IsZero() && len(s.Fills) == 0 && len(s.FillProof) == 0 &&
-		s.Holds[0] == (hedge.Usage{Asset: "USDT", Held: fixed("3500")})
+		s.Holds[0] == (hedge.Usage{Asset: "USDT", Held: fixed(d.Cost)})
 }
 
 func (v *venuePeer) verify(ctx context.Context, source localSource) (string, error) {
@@ -200,9 +201,10 @@ func (v *venuePeer) verify(ctx context.Context, source localSource) (string, err
 func (v *venuePeer) reviewed(s postgres.ExternalSnapshot) bool {
 	t := v.fill
 	t.FeeAsset = "" // the proof importer normalizes a zero fee
-	return v.matches(s) && s.Version > v.sending.Version && s.State == "PARTIAL" && s.Pending == "0.03" && s.Filled == "0.02" &&
+	d := materials().SyntheticDeal
+	return v.matches(s) && s.Version > v.sending.Version && s.State == "PARTIAL" && s.Pending == d.Open && s.Filled == d.Filled &&
 		s.Proof == "" && !s.LastReportAt.Before(t.At) && len(s.Fills) == 1 && s.Fills[0] == t &&
-		len(s.FillProof) == 1 && s.FillProof[t.TradeID] == venueProof && s.Holds[0] == (hedge.Usage{Asset: "USDT", Held: fixed("2100"), Spent: fixed("1400")})
+		len(s.FillProof) == 1 && s.FillProof[t.TradeID] == venueProof && s.Holds[0] == (hedge.Usage{Asset: "USDT", Held: fixed(d.Held), Spent: fixed(d.Spent)})
 }
 
 func venueOrderID(p hedge.Permit) string { return "H-" + strconv.FormatInt(p.OrderID, 10) }

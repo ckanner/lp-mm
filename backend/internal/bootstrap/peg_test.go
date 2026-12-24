@@ -156,6 +156,10 @@ func TestPegObservation(t *testing.T) {
 		if ok != tc.usable || (in.Live[feed()] == 19) != tc.visible {
 			t.Fatal(tc.name, in)
 		}
+		// The configured price never stands in for the one just read.
+		if c, priced := in.Controls[symbol]; priced != tc.usable || priced && (c.USDPerBase.Long.String() != "9.988" || c.USDPerBase.Short.String() != "19.978" || c.USDPerBase.Version != 4 || c.At.UnixMicro() != max(950, tc.at) || c.Until.UnixMicro() != tc.until) {
+			t.Fatal(tc.name, c)
+		}
 		if ok && (m.Price.String() != tc.bid || m.High.String() != tc.ask || m.At.UnixMicro() != tc.from || m.Until.UnixMicro() != tc.to || m.Origin != "kraken" || m.Version != 6 || m.Inventory.String() != "5000") {
 			t.Fatal(tc.name, m)
 		}

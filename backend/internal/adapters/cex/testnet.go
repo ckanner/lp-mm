@@ -55,6 +55,7 @@ type testnetState struct {
 	observed   time.Time
 	rules      spot.Rules
 	fees       trialCommission
+	rate       amount.Decimal
 	funds      [2]venue.Balance
 	approved   venue.Order
 	approvedAt time.Time
@@ -95,6 +96,9 @@ func NewSpotTestnet(path string) (*SpotTestnet, error) {
 
 func (s *SpotTestnet) UID() int64    { return s.state.grant.UID }
 func (s *SpotTestnet) Batch() string { return s.state.grant.Batch }
+
+// ExpiresUS is the end of the grant, whether or not it permits orders.
+func (s *SpotTestnet) ExpiresUS() int64 { return s.state.grant.ExpiresAt.UnixMicro() }
 func (s *SpotTestnet) OrderExpiryUS() int64 {
 	if !s.OrdersEnabled() {
 		return 0

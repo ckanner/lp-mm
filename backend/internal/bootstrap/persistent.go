@@ -26,28 +26,47 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	walletpb "github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 )
 
 // Test market terms are anchored to the initial import. A restart never
 // extends a deadline or grants a user a permission revoked in the database.
+// On the testnet the authority ends with the grant and carries the rate that
+// the account really paid when it was opened.
 func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*localScenario, error) {
-	x, err := newScenario(cfg.SeedTime, slices.Clone(cfg.AuthKey), slices.Clone(cfg.BankKey), extra...)
+	x, err := newScenario(cfg.SeedTime, venueName(cfg.Market), slices.Clone(cfg.AuthKey), slices.Clone(cfg.BankKey), extra...)
 	if err != nil {
 		return nil, err
 	}
 	x.writer = cfg.Writer
+	x.approval.UntilUS = cfg.SeedTime.AddDate(1, 0, 0).UnixMicro()
 	if cfg.Market == "testnet" {
+		if cfg.Testnet == nil || !cfg.Testnet.valid(cfg.SeedTime) {
+			return nil, errConfig
+		}
+		x.resize(testnetSizes)
+		x.approval.UntilUS = cfg.Testnet.UntilUS
 		s := &x.approval.Sources[0]
-		s.FeeBasis, s.FeeRate, s.TTLMS = "RECEIVED", testnetFee, "5000"
+		s.FeeBasis, s.FeeRate, s.TTLMS = "RECEIVED", cfg.Testnet.FeeRate, "5000"
 		schedule := s.Schedules[s.Schedule]
 		schedule.TTL = 5 * time.Second
 		s.Schedules[s.Schedule] = schedule
-		x.approval.Marks[0].Ceiling = "200000"
 	}
-	x.approval.UntilUS = cfg.SeedTime.AddDate(10, 0, 0).UnixMicro()
 	x.approval.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")] = []string{"100000", "150000", "200000"}
 	return x, nil
+}
+
+// The directory names what stands behind the venue account. Public prices have
+// no account at all.
+func venueName(market string) string {
+	switch {
+	case market == "testnet":
+		return "币安现货测试网"
+	case syntheticMode():
+		return materials().SyntheticVenue
+	}
+	return "公开盘口（无账户）"
 }
 
 func persistentProfiles(simulated bool) []id.Profile {
@@ -69,14 +88,18 @@ func persistentProfiles(simulated bool) []id.Profile {
 // Called only in the migration owner's seed transaction. Startup of either
 // site or the scheduler never calls enroll, OpenClient or ChangeExecution.
 func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Beginner) error {
-	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"), wallet())
-	if err != nil {
-		return err
-	}
 	if cfg.Market == "testnet" {
-		if err = x.testnetOpening(ctx, cfg.Sandbox); err != nil {
+		if cfg.Sandbox == nil || cfg.Testnet == nil {
+			return errIsolation
+		}
+		var err error
+		if *cfg.Testnet, err = readTestnet(ctx, cfg.Sandbox); err != nil {
 			return err
 		}
+	}
+	x, err := persistentImport(cfg)
+	if err != nil {
+		return err
 	}
 	if err = x.enroll(cfg.Root, persistentProfiles(cfg.Market != "testnet" && cfg.Sandbox == nil)); err != nil {
 		return err
@@ -84,9 +107,33 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 	return (localStore{postgres.New(db)}).change(ctx, x.seedPersistent)
 }
 
+// Only the harness adds a recipient and two payment proofs of its own. The
+// testnet opens with the balances its account reported, public prices with none.
+func persistentImport(cfg persistentConfig) (*localScenario, error) {
+	directory := []registry.Command{localChannel("BITCOIN"), localChannel("ETHEREUM")}
+	rehearsal := cfg.Market != "testnet" && syntheticMode()
+	if rehearsal {
+		directory = append(directory, wallet())
+	}
+	x, err := persistentScenario(cfg, directory...)
+	if err != nil {
+		return nil, err
+	}
+	x.rehearsal = rehearsal
+	if cfg.Market == "testnet" {
+		x.opening = cfg.Testnet.opening
+	}
+	return x, nil
+}
+
 func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error {
 	if err := x.seed(ctx, f); err != nil {
 		return err
+	}
+	if x.opening[0].Available.Sign() == 0 {
+		// Public prices come without an account. The books open empty, and the
+		// inventory stays unknown until a real account reports one.
+		return nil
 	}
 	// The registry must already be active when the synthetic statements
 	// occur. The original seed timestamp predates account provisioning.
@@ -95,11 +142,13 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 		return err
 	}
 	at := time.UnixMicro(us).UTC()
-	// Statements use the next whole millisecond. Let the DB clock cross
-	// that boundary before import. The DB still rejects any future proof.
-	time.Sleep(time.Millisecond)
-	if err := x.preloadStatements(ctx, f, at); err != nil {
-		return err
+	if x.rehearsal {
+		// Statements use the next whole millisecond. Let the DB clock cross
+		// that boundary before import. The DB still rejects any future proof.
+		time.Sleep(time.Millisecond)
+		if err := x.preloadStatements(ctx, f, at); err != nil {
+			return err
+		}
 	}
 	return observeLocal(ctx, f, x.opening, at, 0)
 }
@@ -272,16 +321,22 @@ func (r persistentService) leasedDesk(ctx context.Context) postgres.Desk {
 	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.marketInputs(ctx)), LeasedFeed: &source}
 }
 
-// Without a current USDT/USD range the depth stays visible and the settlement
-// asset has no observation, which refuses every new quote and every old one.
+// Without a current USDT/USD range the depth stays visible, the settlement
+// asset has no observation and the base has no price. Either one refuses every
+// new quote and every old one. The inventory columns are null unless both
+// assets have a current observation from the venue account.
 func persistentMarket() string {
-	return `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us,
+	return `SELECT h.generation,coalesce(i.available,''),coalesce(i.observed_us,0),coalesce(i.expires_us,0),
  coalesce(h.peg_bid::text,''),coalesce(h.peg_ask::text,''),coalesce(h.peg_at,0),coalesce(h.peg_until,0),
- coalesce(h.peg_version,0),coalesce(h.peg_sources,'')
- FROM (` + postgres.LeasedMarketHeads() + `) h JOIN hedge_inventory i ON i.venue=h.venue
- WHERE h.venue=$1 AND h.pair=$2 AND i.asset=$3
- AND i.entity_id=$4 AND i.venue_account='demo' AND i.ledger_key='inventory'
- AND NOT i.refresh_required
+ coalesce(h.peg_version,0),coalesce(h.peg_sources,''),
+ h.origin,h.version,h.captured_us,h.bid,h.ask
+ FROM (` + postgres.LeasedMarketHeads() + `) h LEFT JOIN LATERAL (
+  SELECT max(trim_scale(available)::text) FILTER (WHERE asset=$3) AS available,max(observed_us) AS observed_us,min(expires_us) AS expires_us
+  FROM hedge_inventory WHERE venue=h.venue AND entity_id=$4 AND venue_account='demo' AND ledger_key='inventory'
+  AND asset IN (split_part(h.pair,'/',1),$3) AND NOT refresh_required
+  AND expires_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint
+  HAVING count(*)=2) i ON true
+ WHERE h.venue=$1 AND h.pair=$2
  AND ` + postgres.TestnetTradeAllowed
 }
 
@@ -293,23 +348,33 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		var generation, observed, expires int64
 		var inventory, bid, ask string
 		var peg market.Peg
-		var pegAt, pegUntil int64
+		var pegAt, pegUntil, captured int64
+		best := market.Snapshot{Source: feed()}
+		var top [2]string
 		err := pgx.BeginTxFunc(ctx, r.db.ops, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 			return tx.QueryRow(ctx, persistentMarket(), feed().Venue, symbol, "USDT", entity).Scan(&generation, &inventory, &observed, &expires,
-				&bid, &ask, &pegAt, &pegUntil, &peg.Version, &peg.Sources)
+				&bid, &ask, &pegAt, &pegUntil, &peg.Version, &peg.Sources,
+				&best.Origin, &best.Version, &captured, &top[0], &top[1])
 		})
 		if err != nil {
 			return desk.Inputs{}
 		}
+		x := r.localScenario.snapshot(generation)
+		// Never quote on a balance nobody reported. Zero would be a claim too.
+		if x.InventoryUnknown = expires == 0; x.InventoryUnknown {
+			inventory = "0"
+		}
 		qty, err := amount.Parse(inventory, amount.MaxScale)
-		if err != nil || qty.Sign() < 0 || generation < 1 || observed <= 0 || expires <= observed {
+		if err != nil || qty.Sign() < 0 || generation < 1 || expires < observed {
 			return desk.Inputs{}
 		}
-		x := r.localScenario.snapshot(generation)
 		peg.Bid, peg.Ask, peg.At, peg.Until = fixed(bid), fixed(ask), time.UnixMicro(pegAt).UTC(), time.UnixMicro(pegUntil).UTC()
 		m := x.Observations["USDT"]
 		delete(x.Observations, "USDT")
-		if peg.Valid() {
+		best.At, best.Peg = time.UnixMicro(captured).UTC(), peg
+		best.Bids, best.Asks = []market.Level{{Price: fixed(top[0])}}, []market.Level{{Price: fixed(top[1])}}
+		x.Controls = priced(x.Controls, best)
+		if peg.Valid() && !x.InventoryUnknown {
 			// Both the inventory and the range have to be current.
 			m.Inventory, m.At, m.Until = qty, time.UnixMicro(max(observed, pegAt)).UTC(), time.UnixMicro(min(expires, pegUntil)).UTC()
 			m.Price, m.High, m.Origin, m.Version = peg.Bid, peg.Ask, peg.Sources, peg.Version
@@ -317,6 +382,24 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		}
 		return x
 	}
+}
+
+// priced replaces every configured price with the one just read. A mark lives
+// as long as the older of its book and its USDT/USD range. No mark, no control.
+func priced(all map[string]orders.Control, b market.Snapshot) map[string]orders.Control {
+	mark, ok := orders.BookMark(b)
+	if !ok {
+		return nil
+	}
+	c := all[b.Pair]
+	c.USDPerBase, c.USDPerQuote, c.At, c.Until = mark, b.Peg.Ask, b.At, b.Peg.Until
+	if b.Peg.At.After(c.At) {
+		c.At = b.Peg.At
+	}
+	if end := b.At.Add(market.BookTTL); b.Origin != market.SyntheticOrigin && end.Before(c.Until) {
+		c.Until = end
+	}
+	return map[string]orders.Control{b.Pair: c}
 }
 
 func (r persistentService) operate(ctx context.Context, req id.Request, rules id.Rules, ticket authn.Ticket, in ops.Request) (any, error) {

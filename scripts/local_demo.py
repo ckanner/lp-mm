@@ -32,8 +32,14 @@ MARKET = "github.com/ckanner/lp-mm/backend/internal/domain/market"
 # a release that contains the quoted key or the origin.
 FIXTURE_ORIGIN = "lpmm-fixture"
 FIXTURE_KEY = b'"SyntheticBids"'
+FIXTURE_VENUE = "合成盘口"
+FIXTURE_WALLET = "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
 FIXTURE_BOOK = ('{"SyntheticBids":["69990:1"],"SyntheticAsks":["70000:0.05","70039.96:0.05","70079.96:1"],'
-                '"SyntheticPeg":"0.9999:1.0001"}')
+                '"SyntheticPeg":"0.9999:1.0001","SyntheticStock":["2","200000"],'
+                f'"SyntheticVenue":"{FIXTURE_VENUE}","SyntheticWallet":"{FIXTURE_WALLET}",'
+                '"SyntheticDeal":{"Lot":"0.05","Spot":"70000","Price":"70070","Cost":"3500","Amount":"3503.5",'
+                '"Delivered":"-0.05","Filled":"0.02","Open":"0.03","Spent":"1400","Held":"2100",'
+                '"Free":["2.02","196500"],"Stated":"2.03"}}')
 FIXTURE_FLAGS = f"-X {MODULE}.syntheticBook={FIXTURE_BOOK} -X {MARKET}.SyntheticOrigin={FIXTURE_ORIGIN}"
 STOP = False
 

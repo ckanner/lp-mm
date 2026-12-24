@@ -10,7 +10,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simvenue"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -25,12 +24,15 @@ func venueIntentKey() hedge.Intent {
 func (r *localSites) venueRequest() postgres.HedgeRequest {
 	c := r.inputs.Controls[symbol]
 	i := venueIntentKey()
-	rules := spot.Rules{Pair: symbol, Quantity: spot.Grid{Min: fixed("0.05"), Max: fixed("0.05"), Step: fixed("0.00000001")},
-		Price: spot.Grid{Min: fixed("70000"), Max: fixed("70000"), Step: fixed("0.01")}, MinNotional: fixed("3500")}
+	d := materials().SyntheticDeal
+	rules := spot.Rules{Pair: symbol, Quantity: spot.Grid{Min: fixed(d.Lot), Max: fixed(d.Lot), Step: fixed("0.00000001")},
+		Price: spot.Grid{Min: fixed(d.Spot), Max: fixed(d.Spot), Step: fixed("0.01")}, MinNotional: fixed(d.Cost)}
 	route := spot.Route{Venue: "alpha", Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: time.Minute}
-	return postgres.HedgeRequest{Intent: i, Marks: map[string]amount.Decimal{symbol: c.USDPerBase},
-		Risk:   risk.Input{Config: c.Config, Bid: fixed("69990"), Ask: fixed("70000"), USDPerBase: c.USDPerBase, USDPerQuote: c.USDPerQuote, VenueAvailable: true},
-		Routes: []hedge.Route{{Route: route, Revision: 1, Session: r.inputs.Live[feed()], Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}}
+	now := time.Now()
+	req, _ := hedgeInput(c.Config, localBook(1, 1, now), now)
+	req.Intent = i
+	req.Routes = []hedge.Route{{Route: route, Revision: 1, Session: r.inputs.Live[feed()], Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}}
+	return req
 }
 
 // The durable wake is only a hint. Tie the receipt to the locked position's
@@ -46,17 +48,19 @@ func (v *venuePeer) reserve(ctx context.Context, source localSource, req postgre
 		if err != nil {
 			return err
 		}
-		if o.ClientOrderID != venueIntent || o.Pair != symbol || o.Side != "BUY" || o.Quantity != "0.05" || o.Price != "70070" || o.Amount != "3503.5" ||
+		d := materials().SyntheticDeal
+		lot := fixed(d.Lot)
+		if o.ClientOrderID != venueIntent || o.Pair != symbol || o.Side != "BUY" || o.Quantity != d.Lot || o.Price != d.Price || o.Amount != d.Amount ||
 			!o.FilledAt.Equal(wake.At) || o.FilledAt.UnixMilli() > issuedMS || p.Key != wake.Key || p.Revision != 1 ||
-			p.Net != fixed("0.05").Neg() || len(p.Lots) != 1 || "F"+strconv.FormatInt(p.Lots[0].EventID, 10) != o.FillID ||
-			!p.Lots[0].OpenedAt.Equal(o.FilledAt) || p.Lots[0].Quantity != fixed("0.05") {
+			p.Net != lot.Neg() || len(p.Lots) != 1 || "F"+strconv.FormatInt(p.Lots[0].EventID, 10) != o.FillID ||
+			!p.Lots[0].OpenedAt.Equal(o.FilledAt) || p.Lots[0].Quantity != lot {
 			return errVenueScope
 		}
 		plan, err := f.ReserveHedge(ctx, req)
 		if err != nil {
 			return err
 		}
-		if plan.ID <= 0 || plan.Replay || plan.Decision.Sendable != fixed("0.05") {
+		if plan.ID <= 0 || plan.Replay || plan.Decision.Sendable != lot {
 			return errIsolation
 		}
 		v.sending = sendingNote{ClientOrderID: o.ClientOrderID, OrderID: o.OrderID, FillID: o.FillID, FilledUS: o.FilledAt.UnixMicro()}
@@ -74,7 +78,8 @@ type localWire struct {
 }
 
 func (w *localWire) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence, error) {
-	if o.Side != venue.Buy || o.Quantity != fixed("0.05") || o.Limit != fixed("70000") ||
+	d := materials().SyntheticDeal
+	if o.Side != venue.Buy || o.Quantity != fixed(d.Lot) || o.Limit != fixed(d.Spot) ||
 		o.Key != (venue.Key{Venue: "alpha", Account: "demo", Pair: symbol, ClientID: venueIntentKey().ClientID()}) {
 		return venue.Evidence{}, venue.ErrInvalid
 	}
@@ -91,7 +96,7 @@ func (w *localWire) SendOnce(ctx context.Context, o venue.Order) (venue.Evidence
 }
 
 func newLocalWire() *localWire {
-	b := localBook(1, 1, time.Time{})
+	b, stock := localBook(1, 1, time.Time{}), balances()
 	book := venue.Book{Pair: b.Pair}
 	for _, l := range b.Bids {
 		book.Bids = append(book.Bids, venue.Level(l))
@@ -99,7 +104,7 @@ func newLocalWire() *localWire {
 	for _, l := range b.Asks {
 		book.Asks = append(book.Asks, venue.Level(l))
 	}
-	return &localWire{cfg: simvenue.Config{Seed: 39, Venue: b.Venue, Account: "demo", Book: book, BaseBalance: fixed("2"), QuoteBalance: fixed("200000"),
+	return &localWire{cfg: simvenue.Config{Seed: 39, Venue: b.Venue, Account: "demo", Book: book, BaseBalance: stock[0].Available, QuoteBalance: stock[1].Available,
 		Mode: simvenue.PartialDisconnect, EmptyLookups: 1}}
 }
 

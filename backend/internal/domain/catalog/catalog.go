@@ -105,16 +105,10 @@ type Observation struct {
 	Entity, Asset, Source  string
 	At, Until              time.Time
 	Inventory, Price, High amount.Decimal
-	// Origin and Version name the public books behind the two prices.
+	// Origin and Version name the public books behind the two prices. All of
+	// them are required. One price alone never stands for the other side.
 	Origin  string
 	Version int64
-}
-
-func (m Observation) high() amount.Decimal {
-	if m.High.Sign() == 0 {
-		return m.Price
-	}
-	return m.High
 }
 
 type Conversion string
@@ -219,13 +213,14 @@ func (v Version) Resolve(now time.Time, m Observation) (Plan, error) {
 	}
 	s := p.Settlement
 	if m.Entity != v.Entity || m.Asset != s.Asset || m.Source != s.Source || m.At.IsZero() || m.At.After(now) || !now.Before(m.Until) ||
-		!m.InventoryKnown || m.Inventory.Sign() < 0 || m.Price.Sign() <= 0 || m.high().Cmp(m.Price) < 0 {
+		!m.InventoryKnown || m.Inventory.Sign() < 0 || m.Price.Sign() <= 0 || m.High.Cmp(m.Price) < 0 ||
+		m.Origin == "" || m.Version <= 0 {
 		return Plan{}, ErrEvidence
 	}
 	if m.Inventory.Cmp(a.limit) > 0 {
 		return Plan{}, ErrLimit
 	}
-	if m.Price.Cmp(a.lower) < 0 || m.high().Cmp(a.upper) > 0 {
+	if m.Price.Cmp(a.lower) < 0 || m.High.Cmp(a.upper) > 0 {
 		return Plan{}, ErrDepegged
 	}
 	plan := Plan{Key: v.Key, Revision: v.Revision, Spot: p.Spot, FX: p.FX, FXOp: a.op, PegLower: a.lower, PegUpper: a.upper,

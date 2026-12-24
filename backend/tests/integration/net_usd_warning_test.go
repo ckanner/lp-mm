@@ -39,12 +39,12 @@ func TestNetUSDWarning(t *testing.T) {
 			apply(ctx, d.a, instrumentWrite(key, product, 0, "operator")).check(t, nil, false)
 			spot := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 			publishOrderBook(t, d, spot, s.Live[spot], 2, "69900", [2]string{"70000", "1"})
-			policy.GlobalBPS, policy.Valuation.From = "0", "USD"
+			policy.GlobalBPS = "0"
 			policy.LongUSD, policy.ShortUSD = "7000", "6990"
 			apply(ctx, d.a, tradingRule(s, key.Pair, policy, 0)).check(t, nil, false)
 			// Tighter spot-only limits must never be counted as fiat gates.
 			direct := policy
-			direct.LongUSD, direct.ShortUSD, direct.Valuation.From = "1", "1", "USDT"
+			direct.LongUSD, direct.ShortUSD = "1", "1"
 			apply(ctx, d.a, tradingRule(s, spot.Pair, direct, 1)).check(t, nil, false)
 			read := func(entity, expected string) {
 				t.Helper()

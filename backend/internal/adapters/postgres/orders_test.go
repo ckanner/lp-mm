@@ -79,11 +79,10 @@ func orderFixture(t *testing.T) orderMock {
 	s := orders.Scope{Entity: "desk", Institution: "client", Subject: "client", Actor: "user", Channel: orders.Customer, AuthorizationRevision: 1,
 		CanQuote: true, CanTrade: true, CanRead: true, CanExport: true, Live: map[market.Source]int64{k: 7}, Controls: map[string]orders.Control{k.Pair: c},
 		Observations: map[string]catalog.Observation{"USDT": {Entity: "desk", Asset: "USDT", Source: "observed", At: sampleTime, Until: c.Until,
-			InventoryKnown: true, Inventory: decimalValue(t, "200000"), Price: decimalValue(t, "1")}}}
+			InventoryKnown: true, Inventory: decimalValue(t, "200000"), Price: decimalValue(t, "1"), High: decimalValue(t, "1"), Origin: "kraken", Version: 1}}}
 	policy := orders.Policy{ClientAccount: "settle", TradingAccount: "trading", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000",
 		TTL: 30 * time.Second, SettleWithin: 24 * time.Hour, Tiers: []orders.Tier{{Through: "1", ExtraBPS: "0"}},
-		Routes:    []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}},
-		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: nextHour}}
+		Routes: []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}}}
 	level := pricing.Level{Quantity: decimalValue(t, "1"), Price: decimalValue(t, "100.1"), Amount: decimalValue(t, "100.1"), BaseBPS: decimalValue(t, "10"), UnitCost: "100",
 		Spot: pricing.Reference{Source: k, Origin: "kraken", Session: 7, Version: 30, PolicyRevision: 10, At: sampleTime, ValidUntil: sampleTime.Add(time.Second), Rate: "100"}}
 	return orderMock{s, policy, p, orders.Request{Pair: k.Pair, Side: "BUY", Quantity: "1"}, orders.Intent{ClientOrderID: "C1", QuoteID: "Q1", Quantity: "1", SeenPrice: "100.1"}, k, level}
@@ -176,8 +175,8 @@ func TestOrderStoredFacts(t *testing.T) {
 
 func TestQuoteSourceSwitch(t *testing.T) {
 	b, _, _ := marketExample()
-	b.Origin = ""
-	terms := lockedTerms{Terms: orders.Terms{ExpiresAt: b.At.Add(time.Minute), Levels: []pricing.Level{{Spot: pricing.Reference{Source: b.Source}}}}}
+	b.Origin = "alpha"
+	terms := lockedTerms{Terms: orders.Terms{ExpiresAt: b.At.Add(time.Minute), Levels: []pricing.Level{{Spot: pricing.Reference{Source: b.Source, Origin: b.Origin, Session: b.Session, Version: b.Version}}}}}
 	g := orderGate{}
 	g.At = b.At
 	g.Books = []market.Snapshot{b}
@@ -186,7 +185,7 @@ func TestQuoteSourceSwitch(t *testing.T) {
 	}
 	g.Books[0].Origin = "binance"
 	if terms.matches(g) != orders.ErrUnavailable {
-		t.Fatal("old synthetic quote still executable")
+		t.Fatal("quote survived a switch from another source")
 	}
 	terms.Levels[0].Spot = pricing.Reference{Source: b.Source, Origin: "binance", Session: b.Session, Version: b.Version}
 	g.Books[0].Session++
@@ -203,7 +202,7 @@ func TestQuoteSourceSwitch(t *testing.T) {
 	if err := terms.matches(g); err != nil {
 		t.Fatal(err)
 	}
-	for _, next := range []string{"bitstamp", "kraken", ""} {
+	for _, next := range []string{"bitstamp", "kraken"} {
 		g.Books[0].Origin = next
 		if terms.matches(g) != orders.ErrUnavailable {
 			t.Fatal("old quote survived source change", next)
@@ -212,6 +211,10 @@ func TestQuoteSourceSwitch(t *testing.T) {
 		if err := terms.matches(g); err != nil {
 			t.Fatal(err)
 		}
+	}
+	g.Books[0].Origin, terms.Levels[0].Spot.Origin = "", ""
+	if terms.matches(g) != orders.ErrUnavailable {
+		t.Fatal("accepted a book without a source")
 	}
 }
 

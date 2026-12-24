@@ -145,7 +145,7 @@ func TestDemoSource(t *testing.T) {
 		t.Fatal("foreign scope")
 	}
 	here := r.snapshot(issuer)
-	if here.Live[feed()] != 42 || here.Controls[symbol].USDPerBase.String() != "70000" || here.Observations["USDT"].Inventory.String() != "200000" {
+	if here.Live[feed()] != 42 || here.Controls[symbol].USDPerBase.Short.String() != "70007" || here.Controls[symbol].USDPerBase.Long.String() != "69983.001" || here.Observations["USDT"].Inventory.String() != "200000" {
 		t.Fatal("missing approved inputs")
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)

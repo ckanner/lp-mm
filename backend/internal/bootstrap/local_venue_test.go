@@ -103,9 +103,9 @@ func (s *venueStoreTrace) LockPosition(_ context.Context, k risk.Key) (risk.Posi
 }
 func (s *venueStoreTrace) verifyRequest(r postgres.HedgeRequest) {
 	s.t.Helper()
-	if r.Intent.Trigger != "demo-only" || r.Intent.Key != s.position.Key || r.Intent.ClientID() != expectedVenueClientID || r.Risk.USDPerBase != fixed("70000") ||
-		r.Risk.USDPerQuote != fixed("1") || r.Risk.Ask != fixed("70000") || r.Risk.Bid != fixed("69990") || !r.Risk.VenueAvailable ||
-		!r.Risk.Config.Approved(r.Risk.USDPerBase) || r.Marks["BTC/USDT"] != fixed("70000") || len(r.Routes) != 1 {
+	if r.Intent.Trigger != "demo-only" || r.Intent.Key != s.position.Key || r.Intent.ClientID() != expectedVenueClientID || r.Risk.USDPerBase.Short != fixed("70007") ||
+		r.Risk.USDPerBase.Long != fixed("69983.001") || r.Risk.USDPerQuote != fixed("1.0001") || r.Risk.Ask != fixed("70000") || r.Risk.Bid != fixed("69990") || !r.Risk.VenueAvailable ||
+		!r.Risk.Config.Approved() || r.Marks["BTC/USDT"] != r.Risk.USDPerBase || len(r.Routes) != 1 {
 		s.t.Fatal("unapproved risk inputs")
 	}
 	x := r.Routes[0]

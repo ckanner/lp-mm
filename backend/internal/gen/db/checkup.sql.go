@@ -116,7 +116,7 @@ SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS captured,
         AND coalesce(to_jsonb(a)->>'business_scope','OTC')='OTC'
         AND a.registry_active AND a.currency=ANY(string_to_array(p.pair,'/')))),
     'Pair',p.pair,'Revision',p.revision,'PairBPS',p.definition->>'PairBPS','GlobalBPS',p.definition->>'GlobalBPS',
-    'Tiers',p.definition->'Tiers','Valuation',p.definition->'Valuation','CustomerBPS',p.definition->'CustomerBPS','Routes',p.definition->'Routes')
+    'Tiers',p.definition->'Tiers','CustomerBPS',p.definition->'CustomerBPS','Routes',p.definition->'Routes')
     ORDER BY p.institution_id,p.subject_id,p.pair) FROM policies p),
  'Customers',(SELECT jsonb_agg(jsonb_build_object('Party',u.institution_id,'Revision',h.revision,
     'Limit',CASE h.policy->>'Mode' WHEN 'CREDIT' THEN h.policy->>'CreditLine' WHEN 'DEPOSIT' THEN h.policy->>'Absolute' END,

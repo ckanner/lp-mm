@@ -64,6 +64,7 @@ MODELS = {
     "review": "Review", "allocation": "Allocation", "userChange": "UserChange",
     "changed": "Receipt", "posted": "Receipt", "followed": "Receipt", "reviewed": "Receipt",
     "allocated": "Receipt", "userChanged": "Receipt", "issue": "Failure",
+    "limitLowered": "Receipt",
 }
 REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
@@ -167,6 +168,7 @@ ENUMS = {
     "Obligation.state": ["RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"],
     "Leg.type": ["SPOT", "FX", "ANCHOR"],
     "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"],
+    "Receipt.notice": ["BAND_TIGHTENED"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
 TRADE_SUBJECT = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"

@@ -23,6 +23,9 @@ func TestDeskPrivileges(t *testing.T) {
 }
 func TestScopeFromTicket(t *testing.T) {
 	session := id.Session{Profile: id.Profile{Organization: "lp", Principal: "u", Role: id.Customer, Account: "party", Accounts: []id.Account{{ID: "party", Name: "客户"}}}, Revision: 2}
+	if s := (Inputs{InventoryUnknown: true}).WithMarket(orders.Scope{}); !s.InventoryUnknown || s.DepositOnly {
+		t.Fatal("unknown inventory was lost on the way to the scope")
+	}
 	if s := (Inputs{DepositOnly: true}).WithMarket(orders.Scope{}); !s.DepositOnly {
 		t.Fatal("credit switch lost")
 	}
@@ -49,7 +52,7 @@ func TestScopeFromTicket(t *testing.T) {
 }
 
 func TestRejectionCodes(t *testing.T) {
-	for e, want := range map[error]string{nil: "", &orders.Conflict{Code: "SQL"}: "", &orders.Conflict{Code: "PRICE_CHANGED"}: "PRICE_CHANGED", &orders.Conflict{Code: "INSUFFICIENT_REMAINING"}: "INSUFFICIENT_REMAINING", orders.ErrInvalid: "INVALID_REQUEST", orders.ErrForbidden: "FORBIDDEN", orders.ErrMissing: "NOT_FOUND", orders.ErrExpired: "QUOTE_EXPIRED", orders.ErrClosed: "MARKET_CLOSED", orders.ErrLimit: "LIMIT_EXCEEDED", orders.ErrUnavailable: "NO_QUOTE"} {
+	for e, want := range map[error]string{nil: "", &orders.Conflict{Code: "SQL"}: "", &orders.Conflict{Code: "PRICE_CHANGED"}: "PRICE_CHANGED", &orders.Conflict{Code: "INSUFFICIENT_REMAINING"}: "INSUFFICIENT_REMAINING", orders.ErrInvalid: "INVALID_REQUEST", orders.ErrForbidden: "FORBIDDEN", orders.ErrMissing: "NOT_FOUND", orders.ErrExpired: "QUOTE_EXPIRED", orders.ErrClosed: "MARKET_CLOSED", orders.ErrLimit: "LIMIT_EXCEEDED", orders.ErrUnavailable: "NO_QUOTE", orders.ErrInventory: "INVENTORY_UNKNOWN"} {
 		if Rejection(e) != want {
 			t.Fatal(e)
 		}

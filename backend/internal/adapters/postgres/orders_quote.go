@@ -27,11 +27,10 @@ type quoteLevel struct {
 type quoteEvidence struct {
 	Levels                                                             []quoteLevel
 	AnchorAsset, AnchorRate, AnchorPrice, AnchorSource, AnchorQuantity string
-	AnchorAt, AnchorUntil                                              int64
-	AnchorHigh, AnchorOrigin                                           string `json:",omitempty"`
-	AnchorVersion                                                      int64  `json:",omitempty"`
+	AnchorHigh, AnchorOrigin                                           string
+	AnchorAt, AnchorUntil, AnchorVersion                               int64
 	// The band this quote was judged by. A later default never judges it again.
-	AnchorLower, AnchorUpper  string `json:",omitempty"`
+	AnchorLower, AnchorUpper  string
 	Policy, Direction, Global int64
 	Risk                      map[string]int64
 	PriorPrice                string
@@ -42,11 +41,9 @@ func (g orderGate) evidence(levels []pricing.Level, old string) []byte {
 	b := g.budget
 	e := quoteEvidence{BoardRevision: g.boardRevision, AnchorAsset: g.stable.Asset, AnchorRate: g.Plan.AnchorRate.String(), AnchorPrice: g.stable.Price.String(),
 		AnchorSource: g.stable.Source, AnchorQuantity: g.stable.Inventory.String(), AnchorAt: g.stable.At.UnixMicro(), AnchorUntil: g.stable.Until.UnixMicro(),
+		AnchorHigh: g.stable.High.String(), AnchorOrigin: g.stable.Origin, AnchorVersion: g.stable.Version,
 		AnchorLower: g.Plan.PegLower.String(), AnchorUpper: g.Plan.PegUpper.String(),
 		Policy: b.PolicyRevision, Direction: b.DirectionRevision, Global: b.GlobalRevision, Risk: map[string]int64{}, PriorPrice: old}
-	if g.stable.Origin != "" {
-		e.AnchorHigh, e.AnchorOrigin, e.AnchorVersion = g.stable.High.String(), g.stable.Origin, g.stable.Version
-	}
 	for pair, c := range g.Controls {
 		e.Risk[pair] = c.Config.Revision
 	}
@@ -188,9 +185,6 @@ func (f *Facts) RequestQuote(ctx context.Context, s orders.Scope, req orders.Req
 			if (errors.Is(err, orders.ErrLimit) || errors.Is(err, orders.ErrUnavailable)) && g.DirectionLimited(g.rules, req) {
 				return Result{}, quoteRefusal{err, quoteDirection}
 			}
-			if errors.Is(err, orders.ErrLimit) {
-				return Result{}, g.valuationError(err)
-			}
 			return Result{}, err
 		}
 		q, err = f.saveQuote(ctx, s, g, req.Side, ladder.Levels, lockedTerms{}, "", "")
@@ -204,11 +198,11 @@ func (t lockedTerms) matches(g orderGate) error {
 		return orders.ErrExpired
 	}
 	// The worker may switch its source without changing the internal route
-	// alias. A quote from before origins were mandatory matches no book.
+	// alias. A level or a book that names no source matches nothing.
 	for _, level := range t.Levels {
 		for _, book := range g.Books {
-			if book.Source == level.Spot.Source && (book.Origin != level.Spot.Origin ||
-				book.Origin != "" && (book.Session != level.Spot.Session || level.Spot.Version < book.OriginSince || level.Spot.Version > book.Version)) {
+			if book.Source == level.Spot.Source && (book.Origin == "" || book.Origin != level.Spot.Origin ||
+				book.Session != level.Spot.Session || level.Spot.Version < book.OriginSince || level.Spot.Version > book.Version) {
 				return orders.ErrUnavailable
 			}
 		}

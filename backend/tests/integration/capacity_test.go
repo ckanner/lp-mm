@@ -37,7 +37,7 @@ func admission(t *testing.T, owner, id, base, cash string) postgres.Admission {
 	t.Helper()
 	deadline := time.Date(2098, 1, 1, 0, 0, 0, 0, time.UTC)
 	return postgres.Admission{Entity: "issuer", Institution: owner, ClientOrderID: id, Actor: "trader", ExpiresAt: deadline,
-		Demand: capacity.Demand{Pair: base + "/USD", Side: capacity.Buy, Quantity: units(t, "1"), Cash: units(t, cash), Valuation: capacity.Valuation{From: "USD", Into: "USD", Rate: "1", Revision: 7, FromUS: 1, UntilUS: deadline.UnixMicro()}}}
+		Demand: capacity.Demand{Pair: base + "/USD", Side: capacity.Buy, Quantity: units(t, "1"), Cash: units(t, cash), Valuation: capacity.Valuation{From: "USD", Into: "USD", Rate: "1", Source: "USD", Revision: 7, FromUS: 1, UntilUS: deadline.UnixMicro()}}}
 }
 
 func charge(a postgres.Admission) operation {

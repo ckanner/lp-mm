@@ -42,7 +42,7 @@ func TestOpsOrderIdentityViews(t *testing.T) {
 	read := rowOf("ReadReconRun", asJSON(report), asJSON([]recon.Note{}))
 	trace := rowOf("OpsTrace", int64(1), orderUS, orderUS, asJSON(orders.Receipt{OrderID: "O1", FilledAt: sampleTime}), "client", int64(12),
 		asJSON([]ops.Leg{{ID: "L-1-FX"}}), []byte("[]"), []byte("[]"), int64(1))
-	risk := rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]"))
+	risk := rowOf("RiskFrame", orderUS, orderUS, false, asJSON(ops.Aggregate{Asset: "USD"}), []byte("[]"), []byte("[]"), []byte("[]"))
 	latest := rowOf("LatestReconProblems", asJSON(map[string]any{"ID": 1, "Count": 3, "Items": report.Findings}))
 	check := func(b ops.Batch) {
 		t.Helper()

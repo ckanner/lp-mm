@@ -14,6 +14,7 @@ const quoteRefusals = new Map([
 const refusals = new Map([
   ...quoteRefusals,
   ["REJECT_NO_QUOTE", "无可用报价"],
+  ["REJECT_INVENTORY_UNKNOWN", "场所库存未知"],
   ["REJECT_LIMIT_EXCEEDED", "超出限制"],
   ["REJECT_QUOTE_EXPIRED", "报价已过期"],
   ["REJECT_INVALID_REQUEST", "请求无效"],

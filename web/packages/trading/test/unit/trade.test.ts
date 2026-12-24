@@ -64,7 +64,7 @@ test("离线时既不排队下单也不发询价，联网后不自动发送", as
 });
 test("仅新询价的公开拒绝可按请求号追查，刷新、改价和服务异常不冒用", async () => {
   const { gateway, result, opening } = prepare(false);
-  for (const code of ["NO_QUOTE", "LIMIT_EXCEEDED", "MARKET_CLOSED"]) {
+  for (const code of ["NO_QUOTE", "INVENTORY_UNKNOWN", "LIMIT_EXCEEDED", "MARKET_CLOSED"]) {
     gateway.quote.mockResolvedValueOnce({ code, requestId: "try-1" });
     await act(() => result.current.request(request));
     expect(result.current.stage).toEqual({ kind: "failed", code, requestId: "try-1" });

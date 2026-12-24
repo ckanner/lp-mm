@@ -89,8 +89,8 @@ func enrollBoardRules(t *testing.T, v *registryBench, scope orders.Scope, down s
 	now := orderClock(t, d)
 	pair := btcRisk.Instrument
 	a := board.Approval{Entity: "issuer", Proof: "verified-local", Verifier: "importer", FromUS: now.Add(-time.Hour).UnixMicro(), UntilUS: now.Add(time.Hour).UnixMicro(),
-		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: pair, Ceiling: "80000"}},
-		Limits: []board.Limit{{Instrument: pair, USDPerBase: "70000", LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
+		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: pair, BufferBPS: "500"}},
+		Limits: []board.Limit{{Instrument: pair, LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
 			Minimum: "0.0001", MaxGrossUSD: "300000", MaxLossUSD: "1000", NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
 		Sources: []board.Source{{Venue: "alpha", Account: "demo", Inventory: "inventory", ExternalID: "alpha-demo", Instrument: pair, SpecUS: now.UnixMicro(), Revision: 1, Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000", Schedule: "normal",
 			Schedules: map[string]market.Policy{"normal": {Enabled: true, TTL: time.Minute, Hours: catalog.Calendar{Always: true}, MaxLevels: 5},
@@ -324,7 +324,7 @@ func TestBoardStopAndIndependentResume(t *testing.T) {
 	apply(ctx, d.a, riskPost(x)).check(t, nil, false)
 	in := riskCase(t, btcRisk, 1)
 	in.At = orderClock(t, d.database)
-	in.USDPerBase = units(t, "70000")
+	in.USDPerBase = flat(t, "70000")
 	var result risk.Decision
 	apply(ctx, d.a, riskRun(in, nil, &result)).check(t, nil, false)
 	if !result.StopLatched || result.ConfigRevision != 1 {
@@ -443,7 +443,7 @@ func TestBoardRuleWakesOpenPosition(t *testing.T) {
 	in := riskCase(t, btcRisk, 1)
 	in.At = orderClock(t, d.database)
 	in.Bid, in.Ask = units(t, "69999"), units(t, "70001")
-	in.USDPerBase = units(t, "70000")
+	in.USDPerBase = flat(t, "70000")
 	var result risk.Decision
 	apply(ctx, d.a, riskRun(in, nil, &result)).check(t, nil, false)
 	if result.ConfigRevision != 4 || result.Target.String() != "0.05" || result.Sendable.String() != "0.05" {

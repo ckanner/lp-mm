@@ -50,7 +50,7 @@ func monitorOrder(t *testing.T, d *database) orders.Scope {
 	apply(ctx, d.a, instrumentWrite(key, product, 0, "operator")).check(t, nil, false)
 	spot := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}
 	publishOrderBook(t, d, spot, s.Live[spot], 2, "69900", [2]string{"70000", "1"})
-	policy.GlobalBPS, policy.Valuation.From, policy.LongUSD = "0", "USD", "700"
+	policy.GlobalBPS, policy.LongUSD = "0", "700"
 	apply(ctx, d.a, tradingRule(s, key.Pair, policy, 0)).check(t, nil, false)
 	line := credit("200000")
 	line.Near = "700"

@@ -17,8 +17,11 @@ import (
 var (
 	ErrInvalid = errors.New("invalid exposure evidence")
 	ErrPolicy  = errors.New("incomplete or inconsistent risk policy")
-	subject    = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$")
-	asset      = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}$")
+	// ErrUnpriced is a position whose market is missing right now. It says
+	// nothing about the position itself, which stays valid.
+	ErrUnpriced = errors.New("no current price for a position")
+	subject     = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$")
+	asset       = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}$")
 )
 
 type Key struct{ Entity, Instrument string }

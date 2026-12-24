@@ -207,7 +207,7 @@ func Status(code string) int {
 		return 409
 	case "QUOTE_EXPIRED":
 		return 410
-	case "MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE":
+	case "MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE", "INVENTORY_UNKNOWN":
 		return 422
 	case "RATE_LIMITED":
 		return 429

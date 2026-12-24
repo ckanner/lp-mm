@@ -21,17 +21,18 @@ func frameFixture(t *testing.T) (boardFrame, ops.Operator) {
 	s := opAdmin()
 	s.Grants = append(s.Grants, "RULE_MANAGE", "OPS_CONTEXT", "HALT", "RESUME_SENDING", "RESUME_RISK", "REGISTRY_READ", ops.ResourceID(s.Entity, "RESUME_RISK", "", "", pair))
 	p := board.Runtime{Revision: 1, ChangedUS: orderUS, ImportedUS: orderUS, Actor: "lead", Approval: board.Approval{Entity: "desk", Verifier: "lead", Proof: "approved", FromUS: 1, UntilUS: nextHour,
-		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: pair, Ceiling: "100"}},
+		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: pair, BufferBPS: "500"}},
 		Sources: []board.Source{{Venue: m.source.Venue, Instrument: pair, Inventory: "inventory", Account: "demo", ExternalID: "id", SpecUS: orderUS, Revision: 8, FeeRate: "0.001", FeeBasis: "QUOTE", Enabled: "true", Schedule: "all", TTLMS: "1000",
 			Schedules: map[string]market.Policy{"all": {Enabled: true, Hours: catalog.Calendar{Always: true}, TTL: time.Second, MaxLevels: 5}}}},
-		Limits: []board.Limit{{Instrument: pair, USDPerBase: "100", LongBand: "0.1", ShortBand: "0.1", LongLimit: "2", ShortLimit: "2", LongUSD: "200", ShortUSD: "200",
+		Limits: []board.Limit{{Instrument: pair, LongBand: "0.1", ShortBand: "0.1", LongLimit: "2", ShortLimit: "2", LongUSD: "200", ShortUSD: "200",
 			Minimum: "0.01", MaxGrossUSD: "500", MaxLossUSD: "100", NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "3000", LongWaitMS: "0", ShortWaitMS: "0"}},
 		Choices: map[string][]string{}}}
 	frame := boardFrame{BankCurrencies: []string{"USD"}, at: orderUS, Entity: s.Entity, Profile: p, Running: true, Registered: true, Control: 1, Current: p.Snapshot(), Fiat: []boardFiat{{Currency: "USD", Revision: 1, Enabled: true}},
 		Stops: []boardStop{{Instrument: pair, Revision: 1, Control: 5}}, Providers: []boardProvider{{ID: "id", Kind: "CEX", Provider: m.source.Venue, Alias: "demo", Enabled: true, Revision: 1, Bindings: []boardBinding{{"inventory", "VENUE", "BTC"}, {"inventory", "VENUE", "USDT"}}}},
 		Quotes: []boardQuote{{"client", "client", pair, 1, 1, 0, 1}}}
 	frame.Current.Routes[0].Available = true
-	frame.RouteBooks = []json.RawMessage{asJSON(validRouteBook(p.Sources[0]))}
+	frame.RouteBooks = []json.RawMessage{asJSON(pricedRouteBook(p.Sources[0]))}
+	frame.prices = quotePrices(frame.RouteBooks, frame.at)
 	field := func(kind, party, sub, symbol, value, unit string, policy any) opResource {
 		return opResource{Managed: true, Section: "prices", Kind: kind, ResourceID: ops.ResourceID(s.Entity, kind, party, sub, symbol), Party: party, Subject: sub, Symbol: symbol, Raw: value, Unit: unit, Policy: asJSON(policy), Enabled: true, Version: 1}
 	}

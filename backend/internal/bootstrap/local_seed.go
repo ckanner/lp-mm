@@ -25,6 +25,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 const (
@@ -73,6 +74,9 @@ type demoUser struct {
 	Secret   string `json:"totpSha256Base32"`
 }
 type localScenario struct {
+	// rehearsal is set only by the harness. It alone brings payment proofs.
+	rehearsal  bool
+	sizes      deskSizes
 	opening    []postgres.Stock
 	peer       *materialPeer
 	client     postgres.ClientAccounts
@@ -105,7 +109,7 @@ func profiles() []id.Profile {
 	}
 }
 
-func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Command) (*localScenario, error) {
+func newScenario(at time.Time, venue string, authKey, bankKey []byte, extra ...registry.Command) (*localScenario, error) {
 	defer clear(authKey)
 	defer clear(bankKey)
 	auth, err := password.New(authKey, 4)
@@ -116,8 +120,8 @@ func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Comman
 	if err != nil {
 		return nil, err
 	}
-	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at), opening: balances()}
-	return x, x.prepare(append(localDirectory(), extra...))
+	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at), opening: balances(), sizes: demoSizes}
+	return x, x.prepare(append(localDirectory(venue), extra...))
 }
 
 // Argon2 and enrollment run before a database transaction is acquired.
@@ -144,7 +148,7 @@ func (x *localScenario) enroll(root string, accounts []id.Profile) error {
 	return errors.Join(encoder.Encode(users), file.Close())
 }
 
-func localDirectory() []registry.Command {
+func localDirectory(venue string) []registry.Command {
 	edit := func(ref string) registry.Edit {
 		return registry.Edit{OperationID: "create-" + ref, Action: "CREATE", ExpectedVersion: "0", Reason: "一次性本地演示", Proof: "demo-" + ref}
 	}
@@ -152,7 +156,7 @@ func localDirectory() []registry.Command {
 	for _, r := range [][2]string{{"ENTITY", issuer}, {"VENUE", "alpha"}, {"CURRENCY", "BTC"}, {"CURRENCY", "USDT"}, {"CURRENCY", "USD"}} {
 		commands = append(commands, registry.DictionaryChange{Edit: edit(r[1]), Kind: r[0], Code: r[1], Name: r[1]})
 	}
-	return append(commands, registry.ExternalChange{Edit: edit("venue"), ID: "alpha-demo", Kind: "CEX", Name: "合成盘口", Provider: "alpha", AccountAlias: "demo", Assets: []string{"BTC", "USDT"}})
+	return append(commands, registry.ExternalChange{Edit: edit("venue"), ID: "alpha-demo", Kind: "CEX", Name: venue, Provider: "alpha", AccountAlias: "demo", Assets: []string{"BTC", "USDT"}})
 }
 func (x *localScenario) prepare(commands []registry.Command) error {
 	for _, cmd := range commands {
@@ -165,14 +169,38 @@ func (x *localScenario) prepare(commands []registry.Command) error {
 	return nil
 }
 
+// deskSizes bound one customer order and the house position. Every amount is a
+// configured ceiling in USD or BTC, never a price or a balance.
+type deskSizes struct {
+	single, exposure, gross, loss string
+	position                      string
+	tiers                         [3]string
+}
+
+var demoSizes = deskSizes{single: "500000", exposure: "200000", gross: "300000", loss: "1000", position: "2", tiers: [3]string{"0.05", "0.1", "0.2"}}
+
+// The testnet account sends at most one small order at a time, which its grant
+// caps. The desk stays within what a few of those orders can hedge. 待甲方回签。
+var testnetSizes = deskSizes{single: "500", exposure: "5000", gross: "10000", loss: "250", position: "0.05", tiers: [3]string{"0.0002", "0.0005", "0.001"}}
+
+func (x *localScenario) resize(s deskSizes) {
+	x.sizes = s
+	l := &x.approval.Limits[0]
+	l.LongLimit, l.ShortLimit, l.LongUSD, l.ShortUSD, l.MaxGrossUSD, l.MaxLossUSD = s.position, s.position, s.exposure, s.exposure, s.gross, s.loss
+}
+
+// A quantity tier is valued this far above the observed ask before it meets the
+// single order limit. The signed approval carries it. 待甲方回签。
+const tierBuffer = "500"
+
 // The entire authority is ephemeral and deliberately has no remote venue or
 // reusable credential. BG05 validates the binding like any other import.
 func localApproval(at time.Time) board.Approval {
 	return board.Approval{Entity: issuer, Proof: "local-demo-only", Verifier: enrollment, FromUS: at.Add(-time.Minute).UnixMicro(), UntilUS: at.Add(time.Hour).UnixMicro(),
-		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: symbol, Ceiling: "80000"}},
+		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: symbol, BufferBPS: tierBuffer}},
 		Choices: map[string][]string{ops.ResourceID(issuer, "GLOBAL_BPS", "client", "client", symbol): {"10", "20"}},
-		Limits: []board.Limit{{Instrument: symbol, USDPerBase: "70000", LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
-			Minimum: "0.0001", MaxGrossUSD: "300000", MaxLossUSD: "1000", NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
+		Limits: []board.Limit{{Instrument: symbol, LongBand: "0", ShortBand: "0", LongLimit: demoSizes.position, ShortLimit: demoSizes.position, LongUSD: demoSizes.exposure, ShortUSD: demoSizes.exposure,
+			Minimum: "0.0001", MaxGrossUSD: demoSizes.gross, MaxLossUSD: demoSizes.loss, NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
 		Sources: []board.Source{{Venue: "alpha", Account: "demo", Inventory: "inventory", ExternalID: "alpha-demo", Instrument: symbol, SpecUS: at.UnixMicro(), Revision: 1,
 			Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000", Schedule: "normal",
 			Schedules: map[string]market.Policy{"normal": {Enabled: true, TTL: time.Minute, Hours: catalog.Calendar{Always: true}, MaxLevels: 5}}}},
@@ -181,13 +209,30 @@ func localApproval(at time.Time) board.Approval {
 
 func (x *localScenario) snapshot(session int64) desk.Inputs {
 	from, until := time.UnixMicro(x.approval.FromUS).UTC(), time.UnixMicro(x.approval.UntilUS).UTC()
-	limit := x.approval.Limits[0]
-	c, _, _ := limit.Control(issuer, 1)
+	c, _, _ := x.approval.Limits[0].Control(issuer, 1)
+	// Only the harness carries a book of its own. In every other build these
+	// prices are empty, which refuses a quote until a real book replaces them.
+	book := localBook(session, 1, from)
+	mark, _ := orders.BookMark(book)
 	return desk.Inputs{
 		Live:         map[market.Source]int64{feed(): session},
-		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: fixed("200000"), Price: fixed(x.approval.AnchorRate)}},
-		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: fixed(limit.USDPerBase), USDPerQuote: fixed(x.approval.AnchorRate), Config: c}},
+		Observations: map[string]catalog.Observation{"USDT": {Entity: issuer, Asset: "USDT", Source: "observed", At: from, Until: until, InventoryKnown: true, Inventory: balances()[1].Available, Price: book.Peg.Bid, High: book.Peg.Ask, Origin: book.Peg.Sources, Version: 1}},
+		Controls:     map[string]orders.Control{symbol: {At: from, Until: until, USDPerBase: mark, USDPerQuote: book.Peg.Ask, Config: c}},
 	}
+}
+
+// hedgeInput prices one hedge decision. The base, the loss and the portfolio
+// all use the same book. Without a USDT/USD range that is still live there is
+// no decision. A book outlives its range, so the range needs its own check, and
+// the decision repeats it with the clock of the database.
+func hedgeInput(c risk.Config, book market.Snapshot, now time.Time) (postgres.HedgeRequest, bool) {
+	mark, ok := orders.BookMark(book)
+	if !ok || !now.Before(book.Peg.Until) {
+		return postgres.HedgeRequest{}, false
+	}
+	stable, _ := orders.BookMark(orders.DollarBook(book))
+	return postgres.HedgeRequest{PricedUntil: book.Peg.Until, Marks: map[string]risk.Mark{symbol: mark, market.StableDollar: stable},
+		Risk: risk.Input{Config: c, Bid: book.Bids[0].Price, Ask: book.Asks[0].Price, USDPerBase: mark, USDPerQuote: book.Peg.Ask, VenueAvailable: true}}, true
 }
 
 func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) error {
@@ -201,6 +246,10 @@ func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) e
 				return err
 			}
 		}
+		// Nothing is posted for a balance that no account has reported.
+		if asset.Available.Sign() == 0 {
+			continue
+		}
 		qty := asset.Available.String()
 		j := postgres.Journal{Entity: issuer, Kind: "OPENING", Reference: "local-" + asset.Asset, Purpose: "local-demo", Actor: enrollment,
 			Lines: []postgres.Entry{{Account: "inventory", Currency: asset.Asset, Side: "D", Amount: qty}, {Account: "capital", Currency: asset.Asset, Side: "C", Amount: qty}}}
@@ -212,7 +261,7 @@ func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) e
 }
 
 func (x *localScenario) terms(ctx context.Context, f localFacts) error {
-	global := capacity.Global{Currency: "USD", Zone: "Asia/Hong_Kong", Single: "500000", Day: "500000"}
+	global := capacity.Global{Currency: "USD", Zone: "Asia/Hong_Kong", Single: x.sizes.single, Day: "500000"}
 	edit := postgres.BudgetEdit{Entity: issuer, Actor: enrollment}
 	if _, err := f.PutBudget(ctx, edit, global); err != nil {
 		return err
@@ -255,10 +304,9 @@ func (x *localScenario) openParty(ctx context.Context, f localFacts, party strin
 	if _, err := f.PutInstrument(ctx, k, product, 0, enrollment); err != nil {
 		return err
 	}
-	policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
-		Tiers:     []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
-		Routes:    []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}},
-		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Revision: 1, Rate: x.approval.AnchorRate, FromUS: x.approval.FromUS, UntilUS: x.approval.UntilUS}}
+	policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: x.sizes.exposure, ShortUSD: x.sizes.exposure, TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
+		Tiers:  []orders.Tier{{Through: x.sizes.tiers[0], ExtraBPS: "0"}, {Through: x.sizes.tiers[1], ExtraBPS: "0"}, {Through: x.sizes.tiers[2], ExtraBPS: "0"}},
+		Routes: []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}}}
 	if _, err := f.PutTradingPolicy(ctx, k, k.Institution, policy, 0, enrollment); err != nil {
 		return err
 	}

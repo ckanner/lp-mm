@@ -27,7 +27,7 @@ func sample(t *testing.T, asset string) (catalog.Version, catalog.Observation) {
 			Product: catalog.Product{Enabled: true, PrecisionSet: true, Spot: "BTC/" + asset, FX: "EUR/USD", QuantityScale: 8, PriceScale: 2, AmountScale: 2,
 				Hours:      catalog.Calendar{Sessions: []catalog.Window{{Start: asOf.UnixMicro(), End: asOf.Add(time.Hour).UnixMicro()}}},
 				Settlement: catalog.Stable{Asset: asset, Source: "risk-" + asset, HoldingLimit: "1000", Approved: true, SettlementApproved: true, PermitAnchor: true, Rate: "1", Lower: "0.99", Upper: "1.01"}}},
-		catalog.Observation{Entity: "desk", Asset: asset, Source: "risk-" + asset, Price: one, At: asOf, Until: asOf.Add(time.Hour), InventoryKnown: true, Inventory: one}
+		catalog.Observation{Entity: "desk", Asset: asset, Source: "risk-" + asset, Price: one, High: one, Origin: "kraken", Version: 1, At: asOf, Until: asOf.Add(time.Hour), InventoryKnown: true, Inventory: one}
 }
 func denied(t *testing.T, v catalog.Version, m catalog.Observation, at time.Time, want error) {
 	t.Helper()
@@ -132,6 +132,8 @@ func TestNewAssetRequiresApproval(t *testing.T) {
 			func(m *catalog.Observation) { m.At = asOf.Add(time.Microsecond) }, func(m *catalog.Observation) { m.Until = asOf },
 			func(m *catalog.Observation) { m.Entity = "another" }, func(m *catalog.Observation) { m.InventoryKnown = false },
 			func(m *catalog.Observation) { m.Inventory = m.Inventory.Neg() }, func(m *catalog.Observation) { m.Price = amount.Decimal{} },
+			func(m *catalog.Observation) { m.High = amount.Decimal{} }, func(m *catalog.Observation) { m.High = decimal(t, "0.9999") },
+			func(m *catalog.Observation) { m.Origin = "" }, func(m *catalog.Observation) { m.Version = 0 },
 		} {
 			x := m
 			change(&x)
@@ -141,11 +143,11 @@ func TestNewAssetRequiresApproval(t *testing.T) {
 		denied(t, v, m, asOf, catalog.ErrLimit)
 		m.Inventory = decimal(t, "1000")
 		for _, price := range []string{"0.98999999", "1.01000001"} {
-			m.Price = decimal(t, price)
+			m.Price, m.High = decimal(t, price), decimal(t, price)
 			denied(t, v, m, asOf, catalog.ErrDepegged)
 		}
 		for _, price := range []string{"0.99", "1.01", "1"} {
-			m.Price = decimal(t, price)
+			m.Price, m.High = decimal(t, price), decimal(t, price)
 			got, err := v.Resolve(asOf, m)
 			if err != nil || got.AnchorRate.String() != "1" {
 				t.Fatal(got, err)
@@ -195,17 +197,14 @@ func directBand(t *testing.T, v catalog.Version, m catalog.Observation) {
 		want                   error
 	}{
 		{"", "", "0.995", "1.005", nil}, {"", "", "0.99499999", "1", catalog.ErrDepegged}, {"", "", "1", "1.00500001", catalog.ErrDepegged},
-		{"", "", "1.006", "", catalog.ErrDepegged}, {"", "", "0.994", "", catalog.ErrDepegged}, {"", "", "0.9989", "", nil},
-		{"", "", "0.9989", "0.9988", catalog.ErrEvidence}, {"", "", "0", "1", catalog.ErrEvidence}, {"", "", "0", "", catalog.ErrEvidence},
+		{"", "", "1.006", "1.006", catalog.ErrDepegged}, {"", "", "0.994", "0.994", catalog.ErrDepegged}, {"", "", "0.9989", "0.9989", nil},
+		{"", "", "0.9989", "0.9988", catalog.ErrEvidence}, {"", "", "0", "1", catalog.ErrEvidence}, {"", "", "1", "0", catalog.ErrEvidence},
 		{"0.998", "", "0.9979", "0.998", catalog.ErrDepegged}, {"0.99", "", "0.9901", "1", nil}, {"", "1.001", "1", "1.0011", catalog.ErrDepegged},
 		{"1.001", "1.001", "1.001", "1.001", nil}, {"1.002", "1.001", "1.001", "1.001", catalog.ErrInvalid}, {"0", "", "1", "1", catalog.ErrInvalid},
 		{"", "-1", "1", "1", catalog.ErrInvalid}, {"x", "", "1", "1", catalog.ErrInvalid},
 	} {
 		v.Product.Settlement.Lower, v.Product.Settlement.Upper = tc.lower, tc.upper
-		m.Price, m.High = decimal(t, tc.bid), amount.Decimal{}
-		if tc.ask != "" {
-			m.High = decimal(t, tc.ask)
-		}
+		m.Price, m.High = decimal(t, tc.bid), decimal(t, tc.ask)
 		if tc.want != nil {
 			denied(t, v, m, asOf, tc.want)
 			continue

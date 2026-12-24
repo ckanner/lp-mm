@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/legs"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -19,10 +21,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The default band when quotes did not record theirs yet. This is history. Do
-// not change it together with the default for new quotes in the catalog.
-const legacyLower, legacyUpper = "0.995", "1.005"
-
 type reconTrade struct {
 	ID, ProductRev, FiatRev, Created                        int64
 	Entity, Institution, Pair, Side, Quantity, Price, Quote string
@@ -30,7 +28,23 @@ type reconTrade struct {
 	Snapshot                                                quoteEvidence
 	Receipt                                                 orders.Receipt
 	Booking                                                 bookedRisk
+	Charge                                                  reconCharge
 	Manual                                                  bool
+}
+
+// reconCharge is the credit taken by the order and the rate stored with it.
+type reconCharge struct {
+	Notional, Held, Currency string
+	AtUS                     int64
+	FX                       capacity.Valuation
+}
+
+// Only the stored rate can explain the stored amount. A missing part explains
+// nothing, whatever the market says today.
+func (c reconCharge) exact(pair string, cash amount.Decimal) bool {
+	_, counter, _ := strings.Cut(pair, "/")
+	n, err := c.FX.Convert(cash, time.UnixMicro(c.AtUS))
+	return err == nil && c.FX.From == counter && c.FX.Into == c.Currency && n.String() == c.Notional && c.Held == c.Notional
 }
 
 func (t reconTrade) exact() bool {
@@ -39,20 +53,21 @@ func (t reconTrade) exact() bool {
 		return false
 	}
 	anchor, _ := amount.Parse(q.AnchorPrice, 18)
-	// Quotes from before the observed range recorded a single price.
 	high, _ := amount.Parse(q.AnchorHigh, 18)
 	qty, e1 := amount.Parse(q.AnchorQuantity, 18)
+	// The band comes from the quote and is never filled in from today's default.
+	// It has to be the product's own band where the product sets one.
 	band := &t.Product.Settlement
-	band.Lower = cmp.Or(band.Lower, q.AnchorLower, legacyLower)
-	band.Upper = cmp.Or(band.Upper, q.AnchorUpper, legacyUpper)
+	band.Lower, band.Upper = cmp.Or(band.Lower, q.AnchorLower), cmp.Or(band.Upper, q.AnchorUpper)
 	v := catalog.Version{Key: catalog.Key{Entity: t.Entity, Institution: t.Institution, Pair: t.Pair}, Product: t.Product, Revision: t.ProductRev, FiatRevision: t.FiatRev, FiatEnabled: t.FiatRev > 0}
 	p, e2 := v.Resolve(time.UnixMicro(t.Created), catalog.Observation{Entity: t.Entity, Asset: q.AnchorAsset, Source: q.AnchorSource, At: time.UnixMicro(q.AnchorAt),
-		Until: time.UnixMicro(q.AnchorUntil), InventoryKnown: true, Inventory: qty, Price: anchor, High: high})
+		Until: time.UnixMicro(q.AnchorUntil), InventoryKnown: true, Inventory: qty, Price: anchor, High: high, Origin: q.AnchorOrigin, Version: q.AnchorVersion})
 	data, _ := json.Marshal(q)
 	levels, e3 := decodeQuoteLevels(data)
 	size, e4 := amount.ParsePositive(r.Quantity, 18)
 	used, e5 := amount.ParsePositive(r.UsedQuantity, 18)
-	if errors.Join(e1, e2, e3, e4, e5) != nil || used.Cmp(size) < 0 || p.AnchorRate.String() != q.AnchorRate {
+	if errors.Join(e1, e2, e3, e4, e5) != nil || used.Cmp(size) < 0 || p.AnchorRate.String() != q.AnchorRate ||
+		p.PegLower.String() != q.AnchorLower || p.PegUpper.String() != q.AnchorUpper {
 		return false
 	}
 	for _, l := range levels {
@@ -63,7 +78,7 @@ func (t reconTrade) exact() bool {
 			return false
 		}
 		a, err := legs.Split(p, t.Side, l, size)
-		if err != nil || a.Amount.String() != r.Amount {
+		if err != nil || a.Amount.String() != r.Amount || !t.Charge.exact(t.Pair, a.Amount) {
 			return false
 		}
 		var windows []risk.Window

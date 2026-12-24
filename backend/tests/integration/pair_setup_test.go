@@ -17,6 +17,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
@@ -72,6 +73,16 @@ func setupInputs(t *testing.T, ccy string, closed bool, clearing ...string) *set
 	}
 	d.op.Grants = append(d.op.Grants, d.permissions...)
 	return d
+}
+
+// endCredit keeps the client's credit line and moves its end.
+func (d *setupSite) endCredit(t *testing.T, until int64) {
+	t.Helper()
+	var revision int64
+	var line capacity.Policy
+	requireOK(t, d.a.QueryRow(t.Context(), "SELECT revision,policy FROM budget_heads WHERE entity_id='issuer' AND institution_id='client' AND asset=''").Scan(&revision, &line))
+	line.UntilUS = until
+	apply(t.Context(), d.a, limitsFor("client", revision, line)).check(t, nil, false)
 }
 
 func (d *setupSite) switchFiat(enabled bool, rev int64) operation {
@@ -186,10 +197,10 @@ func TestPairSetup(t *testing.T) {
 	} {
 		t.Run(tc.ccy, func(t *testing.T) {
 			d := setupInputs(t, tc.ccy, tc.prior == "1")
-			// Give the second subject a distinct, earlier deadline than both
-			// the first subject and the approval to verify the displayed cutoff.
+			// The client's credit ends before the approval does. The displayed
+			// cutoff has to be the earlier of the two.
 			until := orderClock(t, d.database).Add(30 * time.Minute)
-			d.seed.Policies[1].Policy.Valuation.UntilUS = until.UnixMicro()
+			d.endCredit(t, until.UnixMicro())
 			requireOK(t, d.importPolicy(t, d.approval))
 			lead := d.session(t, d.a, setupProfile("installer", d.permissions...))
 			switcher := d.session(t, d.a, setupProfile("activator", d.gate))

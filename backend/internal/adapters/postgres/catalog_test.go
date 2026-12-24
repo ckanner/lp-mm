@@ -87,7 +87,7 @@ func TestCatalogChanges(t *testing.T) {
 func TestCatalogRead(t *testing.T) {
 	clock := time.Unix(1300, 0)
 	one, _ := amount.Parse("1", 0)
-	m := catalog.Observation{Entity: "desk", Asset: "USDT", Source: "monitor", InventoryKnown: true, At: clock, Until: clock.Add(time.Second), Price: one}
+	m := catalog.Observation{Entity: "desk", Asset: "USDT", Source: "monitor", InventoryKnown: true, At: clock, Until: clock.Add(time.Second), Price: one, High: one, Origin: "kraken", Version: 1}
 	k := catalog.Key{Entity: "desk", Institution: "client", Pair: "BTC/USD"}
 	product := catalog.Product{Enabled: true, Spot: "BTC/USDT", PrecisionSet: true, AmountScale: 2, Hours: catalog.Calendar{Always: true},
 		Settlement: catalog.Stable{Approved: true, SettlementApproved: true, PermitAnchor: true, Asset: "USDT", HoldingLimit: "1", Source: "monitor", Rate: "1", Lower: "0.98", Upper: "1.03"}}
