@@ -1028,6 +1028,11 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'result.pin = { id: result.resource, version: receipt.audit.version };', '', 'apps/ops/test/unit/targeting.test.tsx', '配置和规则查回'),
     ('apps/ops/src/live/transactions.ts', 'result.pin = { id: resourceId, version: receipt.audit.version };', '', 'apps/ops/test/unit/targeting.test.tsx', '配置和规则查回'),
     ('apps/ops/src/live/Checkup.tsx', 'rows.findIndex((row) => row.id === returning)', '0', 'apps/ops/test/unit/checkup.test.tsx', '体检跨页往返按原诊断'),
+    # 调低美元上限后持仓带会被收紧，回执要说清楚
+    ('apps/ops/src/live/policy.ts', '/^(LONG|SHORT)_USD-/.test(row.resourceId)', 'true', 'apps/ops/test/unit/policy.test.tsx', '调低美元上限的回执'),
+    ('apps/ops/src/live/policy.ts', 'row.kind === "RULE_MANAGE" && /^(LONG|SHORT)_USD-/', '/^(LONG|SHORT)_USD-|^RESUME/', 'apps/ops/test/unit/policy.test.tsx', '调低美元上限的回执'),
+    ('apps/ops/src/live/transactions.ts', '"notice" in receipt && receipt.notice', 'false', 'apps/ops/test/unit/policy.test.tsx', '调低美元上限的回执'),
+    ('packages/contracts/src/operations.ts', 'optional(choice("BAND_TIGHTENED"))', 'choice("BAND_TIGHTENED")', 'apps/ops/test/unit/policy.test.tsx', '调低美元上限的回执'),
 # SYS-03 / SWT-06 仅查原操作留存的变更时参数
     ('packages/contracts/src/ruleHistory.ts', 'row.section === sections[kind]', 'true', 'packages/contracts/test/unit/ruleHistory.test.ts', '历史明细绑定成功规则'),
     ('packages/contracts/src/ruleHistory.ts', 'kind !== "SCHEDULE" && kind !== "PAIR_SETUP" && row.kind === kind', 'kind !== "PAIR_SETUP" && row.kind === kind', 'packages/contracts/test/unit/ruleHistory.test.ts', '历史明细绑定成功规则'),

@@ -103,7 +103,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 		"dictionaries": &registry.Page{Items: &[]registry.Dictionary{}}, "externals": &registry.Page{Items: &[]registry.External{}}, "accounts": &registry.Page{Items: &[]registry.Account{}}, "recipients": &registry.Page{Items: &[]registry.Recipient{}},
 		"dictionaryChange": &registry.DictionaryChange{}, "accountChange": &registry.AccountChange{}, "externalChange": &registry.ExternalChange{}, "recipientChange": &registry.RecipientChange{}, "reveal": &registry.Reveal{},
 		"context": &DeskContext{}, "staff": &StaffPage{}, "staffChange": &StaffChange{}, "staffChanged": &Receipt{}, "auditLog": &AuditLog{}, "tradeAudit": &AuditLog{}, "health": &HealthSnapshot{},
-		"users": &CustomerPage{}, "userChange": &UserChange{}, "userChanged": &Receipt{},
+		"users": &CustomerPage{}, "userChange": &UserChange{}, "userChanged": &Receipt{}, "limitLowered": &Receipt{},
 		"catalogue": &Catalogue{}, "audit": &Audit{}, "batches": &BatchPage{}, "batch": &Batch{},
 		"cashPage": &CashPage{}, "capacity": &PartyCapacity{}, "obligation": &Obligation{},
 		"risk": &Risk{}, "trace": &Trace{}, "reviewCase": &ReviewCase{},

@@ -318,6 +318,38 @@ test("控制回执拒绝错页、错操作、版本倒退、跨资源与伪恢�
     expect(() => verify("rule", { section, resourceId }, false)).toThrow();
 });
 
+test("调低美元上限的回执提示持仓带将被收紧，提示只认美元上限", async () => {
+  const lowered = operations.limitLowered;
+  const { resourceId } = lowered.audit;
+  const client = supervisor([...grants, resourceId]);
+  const service = transactions(client);
+  const command = {
+    kind: "rule",
+    row: { ...w.rule(item("LONG_USD")), editable: true, options: ["150000"], version: "18" },
+    input: { value: "150000", reason: lowered.audit.reason },
+  } as const;
+  const receipt = { ...lowered, audit: { ...lowered.audit, oldValue: command.row.value } };
+  const { notice, ...plain } = receipt;
+  client.request.mockResolvedValueOnce(reply(receipt)).mockResolvedValueOnce(reply(plain));
+  const shown = [];
+  for (let i = 0; i < 2; i++) {
+    const result = await service.submit(command, lowered.operationId);
+    expect(result).toMatchObject({ kind: "saved", resource: resourceId });
+    shown.push(result.kind === "saved" && result.message);
+  }
+  expect(notice).toBe("BAND_TIGHTENED");
+  expect(shown[0]).toContain("自动收紧持仓带");
+  expect(shown[1]).toBe("已核实操作回执。版本 34");
+  const verify = (audit: object) =>
+    verifyPolicy(JSON.stringify({ ...receipt, audit: { ...receipt.audit, ...audit } }), "rules");
+  verify({ resourceId: resourceId.replace("LONG", "SHORT") });
+  for (const audit of [
+    { resourceId: resourceId.replace("USD", "BAND") },
+    { ...applied("restore", "OP").audit, operationId: lowered.operationId },
+  ])
+    expect(() => verify(audit)).toThrow();
+});
+
 test("两条待查互不覆盖，停发版本和主体验证完成后才释放原号", async () => {
   const client = supervisor(grants);
   const regular = transactions(client),

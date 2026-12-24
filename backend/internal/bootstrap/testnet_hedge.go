@@ -162,10 +162,14 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 		return errIsolation
 	}
 	if len(pending) == 1 {
-		return w.db.decide(ctx, func(f wheelFacts) error {
+		err = w.db.decide(ctx, func(f wheelFacts) error {
 			_, err := f.WithdrawHedge(ctx, pending[0].Intent, worker, "STALE_PLAN")
 			return err
 		})
+		if err == nil {
+			slog.Error("已撤回一笔从未发送的对冲预留，敞口仍在。报价与对冲就此停止，须人工处理", "order", pending[0].ClientID())
+		}
+		return err
 	}
 	cut, err := w.cut(ctx)
 	if err != nil {
@@ -301,6 +305,9 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 	d.Decline = w.db.RecordDecline
 	_, err = d.Dispatch(ctx, req.Intent)
 	if errors.Is(err, venue.ErrUnknown) || errors.Is(err, venue.ErrUnavailable) || errors.Is(err, risk.ErrUnpriced) {
+		if !errors.Is(err, venue.ErrUnknown) {
+			slog.Warn("对冲未获准发送。从未发送的预留在下一轮撤回", "order", result.Order.Key.ClientID, "reason", err)
+		}
 		return nil
 	}
 	return err

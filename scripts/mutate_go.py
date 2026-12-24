@@ -582,7 +582,7 @@ def quote_rejections():
     detect(pg, "decision_slots.go", "action == identity.Trade || ", "", "TestDecisionSlots")
     detect(pg, "decision_slots.go", "action == identity.Quote || ", "", "TestDecisionSlots")
     detect(pg, "decision_slots.go", "action == identity.Manual", "action == identity.Read", "TestDecisionSlots")
-    detect(pg,'orders_gate.go','!c.Valid(g.Controls[symbol].Position.Key, g.At)','!c.Valid(g.Controls[symbol].Position.Key, g.At) && g.marks[symbol].Sign() > 0','TestAllLegControlsBeforePortfolio')
+    detect(pg,'orders_gate.go','!c.Valid(g.Controls[symbol].Position.Key, g.At)','!c.Valid(g.Controls[symbol].Position.Key, g.At) && g.marks[symbol].Valid()','TestAllLegControlsBeforePortfolio')
     detect(pg,'ops_trade_audit.go','x.Kind == "REJECT_"+x.Reason','true','TestTradeAuditProjection')
     detect(pg,'ops_trade_audit.go','m.ParentID == x.ResourceID','false','TestTradeAuditProjection')
 
@@ -1079,7 +1079,7 @@ def main():
      ('price < 0','price > 0','TestSelectionAndFeeHold'),
      ('protected.Cmp(d.LimitPrice) > 0','protected.Cmp(d.LimitPrice) > 1','TestRefuseUnsafeOrUnavailable'),
      ('fixed.PositionRevision != d.Revision ||','', 'TestRefuseUnsafeOrUnavailable'),
-     ('fixed.Order.Quantity.Cmp(aligned) > 0','fixed.Order.Quantity.Cmp(aligned) > 1','TestRefuseUnsafeOrUnavailable'),
+     ('fixed.Order.Quantity.Cmp(reducible(d)) > 0','fixed.Order.Quantity.Cmp(reducible(d)) > 1','TestRefuseUnsafeOrUnavailable'),
      ('cap.Cmp(fixed.FeeCap) > 0','cap.Cmp(fixed.FeeCap) > 1','TestRefuseUnsafeOrUnavailable'),
     ]:
      detect('internal/app/hedge','plan.go',before,after,test)
@@ -1995,12 +1995,29 @@ def main():
         ('internal/domain/risk', 'decision.go', 'Alarm: fallback || tightened', 'Alarm: fallback', 'TestBandWithinDollarLimit'),
         ('internal/app/policyboard', 'profile.go', 'parse(r.Marks[i].BufferBPS)', 'parse("0")', 'TestSignedBandLimit'),
         ('internal/app/policyboard', 'profile.go', 'side = c.Long', 'side = c.Short', 'TestSignedBandLimit'),
-        ('internal/app/policyboard', 'profile.go', 'i < 0 || price.Sign() <= 0', 'i < 0', 'TestSignedBandLimit'),
-        ('internal/adapters/postgres', 'policy_apply.go', '!b.banded(v.Rule, x.Value)', 'false', 'TestBoardBandLimit'),
+        ('internal/app/policyboard', 'profile.go', 'if !ok || price.Sign() <= 0 {', 'if !ok {', 'TestSignedBandLimit'),
+        ('internal/app/policyboard', 'profile.go', 'if !ok || price.Sign() <= 0 {', 'if !ok || i < 0 || price.Sign() <= 0 {', 'TestSignedBandLimit'),
+        ('internal/app/policyboard', 'profile.go', 'return ok && side.Band.Sign() == 0', 'return ok', 'TestSignedBandLimit'),
+        ('internal/app/policyboard', 'profile.go', 'return ok && side.Band.Sign() == 0', 'return false', 'TestSignedBandLimit'),
+        ('internal/app/policyboard', 'profile.go', 'return a.Cmp(b) > 0', 'return a.Cmp(b) >= 0', 'TestSignedBandLimit'),
+        ('internal/app/policyboard', 'profile.go', 'next, last = l.LongBand, was.LongBand', 'next, last = l.LongBand, was.ShortBand', 'TestSignedBandLimit'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'notice, ok = b.banded(v.Rule, x.Value)', 'notice, _ = b.banded(v.Rule, x.Value)', 'TestBoardBandLimit'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'return board.BandTightened, term == "USD"', 'return board.BandTightened, false', 'TestBoardBandLimit'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'return board.BandTightened, term == "USD"', 'return board.BandTightened, true', 'TestBoardBandLimit'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'return board.BandTightened, term == "USD"', 'return "", term == "USD"', 'TestBoardBandLimit'),
+        ('internal/adapters/postgres', 'ops_board.go', 'Notice: v.Notice', 'Notice: ""', 'TestBoardConsoleAccess'),
         ('internal/adapters/postgres', 'policy_apply.go', 'term == "BAND" && c < 0', 'term == "BAND" && c > 0', 'TestBoardBandLimit'),
         ('internal/adapters/postgres', 'policy_apply.go', 'term == "USD" && c > 0', 'term == "USD" && c < 0', 'TestBoardBandLimit'),
-        ('internal/adapters/postgres', 'policy_apply.go', 'imported && !b.importable()', 'false', 'TestBoardBandLimit'),
-        ('internal/adapters/postgres', 'policy_apply.go', 'price.Sign() > 0 &&\n', 'true &&\n', 'TestBoardBandLimit'),
+        ('internal/adapters/postgres', 'policy_apply.go', '!b.importable(approved)', '!b.importable(approved) && false', 'TestBoardBandLimit'),
+        # Only a wider band waits for a price that it fits.
+        ('internal/adapters/postgres', 'policy_apply.go', 'if i < 0 && price.Sign() == 0 {', 'if false {', 'TestBoardImportAgainstApproved'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'if i < 0 && price.Sign() == 0 {', 'if price.Sign() == 0 {', 'TestBoardImportAgainstApproved'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'l.Wider(approved[i], long)', 'true', 'TestBoardImportAgainstApproved'),
+        ('internal/adapters/postgres', 'policy_apply.go', 'l.Wider(approved[i], long)', 'false', 'TestBoardImportAgainstApproved'),
+        # A small move between reserve and claim keeps the reserved order.
+        ('internal/app/hedge', 'plan.go', 'Cmp(reducible(d)) > 0', 'Cmp(aligned) > 0', 'TestRecheckAfterSmallMove'),
+        ('internal/app/hedge', 'plan.go', 'd.Net.Abs().Sub(other)', 'd.Net.Abs().Add(other)', 'TestRecheckAfterSmallMove'),
+        ('internal/app/hedge', 'plan.go', 'other = d.Pending.Buy', 'other = d.Pending.Sell', 'TestRecheckAfterSmallMove'),
         ('internal/domain/capacity', 'limits.go', 'v.Source == ""', 'false', 'TestLimits'),
         ('internal/domain/orders', 'routes.go', 'rate := c.USDPerBase.Short', 'rate := c.USDPerBase.Long', 'TestCounterRate'),
         ('internal/domain/orders', 'routes.go', 'if p.FXOp == catalog.Multiply {', 'if false {', 'TestCounterRate'),

@@ -6,6 +6,7 @@ import (
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -119,20 +120,21 @@ func TestBoardBandLimit(t *testing.T) {
 		name, kind, value string
 		long, short       string
 		silent, ok        bool
+		notice            string
 	}{
-		{"widen at the limit", "LONG_BAND", "0.2", "21", "200", false, true},
-		{"widen past the buffer", "LONG_BAND", "0.2", "20.99", "200", false, false},
-		{"own side", "SHORT_BAND", "0.2", "1", "21", false, true},
-		{"short past the buffer", "SHORT_BAND", "0.2", "200", "20.99", false, false},
-		{"lower the limit", "LONG_USD", "15", "200", "1", false, true},
-		{"lower it below the band", "LONG_USD", "3", "200", "200", false, false},
-		{"short limit below the band", "SHORT_USD", "3", "200", "200", false, false},
-		{"widen without a price", "LONG_BAND", "0.2", "200", "200", true, false},
-		{"lower the limit without a price", "SHORT_USD", "150", "200", "200", true, false},
-		{"narrow without a price", "LONG_BAND", "0.02", "1", "1", true, true},
-		{"raise the limit without a price", "SHORT_USD", "3", "1", "1", true, true},
-		{"unrelated without a price", "LONG_WAIT", "15", "1", "1", true, true},
-		{"unrelated quantity", "MINIMUM", "0.02", "1", "1", true, true},
+		{"widen at the limit", "LONG_BAND", "0.2", "21", "200", false, true, ""},
+		{"widen past the buffer", "LONG_BAND", "0.2", "20.99", "200", false, false, ""},
+		{"own side", "SHORT_BAND", "0.2", "1", "21", false, true, ""},
+		{"short past the buffer", "SHORT_BAND", "0.2", "200", "20.99", false, false, ""},
+		{"lower the limit", "LONG_USD", "15", "200", "1", false, true, ""},
+		{"lower it below the band", "LONG_USD", "3", "200", "200", false, true, board.BandTightened},
+		{"short limit below the band", "SHORT_USD", "3", "200", "200", false, true, board.BandTightened},
+		{"widen without a price", "LONG_BAND", "0.2", "200", "200", true, false, ""},
+		{"lower the limit without a price", "SHORT_USD", "150", "200", "200", true, true, board.BandTightened},
+		{"narrow without a price", "LONG_BAND", "0.02", "1", "1", true, true, ""},
+		{"raise the limit without a price", "SHORT_USD", "3", "1", "1", true, true, ""},
+		{"unrelated without a price", "LONG_WAIT", "15", "1", "1", true, true, ""},
+		{"unrelated quantity", "MINIMUM", "0.02", "1", "1", true, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, s := frameFixture(t)
@@ -140,7 +142,17 @@ func TestBoardBandLimit(t *testing.T) {
 			if tc.silent {
 				b.RouteBooks = nil
 			}
-			c := prepareBoard(t, s, boardChange(t, b, s, tc.kind, tc.value))
+			p, e := board.Prepare(s.Entity, boardChange(t, b, s, tc.kind, tc.value))
+			if e != nil {
+				t.Fatal(e)
+			}
+			c := func(f *Facts) error {
+				v, e := f.ApplyPolicyBoard(t.Context(), s, p)
+				if v.Notice != "" && e != nil || e == nil && v.Notice != tc.notice {
+					t.Error("wrong notice", v.Notice)
+				}
+				return e
+			}
 			if tc.ok {
 				opSuccess(t, append(frameSteps(b), rowOf("SaveBoardPolicy", int64(2))), c)
 			} else {
@@ -166,6 +178,61 @@ func TestBoardBandLimit(t *testing.T) {
 			orderRun(t, frameSteps(b), run, ErrInvalid)
 		}
 	}
+}
+
+// An FX leg has a limit and no buffer. Only a band wider than the approved one
+// waits for a price, so a renewal and an emergency cut always get through.
+func TestBoardImportAgainstApproved(t *testing.T) {
+	set := func(l board.Limit, long, short, usd string) board.Limit {
+		l.LongBand, l.ShortBand, l.LongUSD, l.ShortUSD = long, short, usd, usd
+		return l
+	}
+	for _, tc := range []struct {
+		name               string
+		approved, price    string
+		long, short, limit string
+		ok                 bool
+	}{
+		{"currency without a band", "", "1.12", "0", "0", "200", true},
+		{"currency at the plain price", "", "1.12", "100", "0", "112", true},
+		{"currency above it", "", "1.12", "0", "100.01", "112", false},
+		{"currency before its feed", "", "", "100", "100", "1", true},
+		{"renewed after a rally", "100", "1.5", "100", "100", "112", true},
+		{"emergency cut", "100", "1.5", "50", "0", "1", true},
+		{"emergency cut without a price", "100", "", "50", "50", "1", true},
+		{"wider and fits", "100", "1.12", "110", "100", "123.2", true},
+		{"wider long past the limit", "100", "1.12", "110", "100", "123.19", false},
+		{"wider short past the limit", "100", "1.12", "100", "110", "123.19", false},
+		{"wider without a price", "100", "", "110", "100", "200", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _ := frameFixture(t)
+			fx := b.Profile.Limits[0]
+			fx.Instrument, fx.LongLimit, fx.ShortLimit = "EUR/USD", "1000", "1000"
+			var approved []board.Limit
+			if tc.approved != "" {
+				approved = []board.Limit{b.Profile.Limits[0], set(fx, tc.approved, tc.approved, "112")}
+			}
+			b.Profile.Limits = append(b.Profile.Limits, set(fx, tc.long, tc.short, tc.limit))
+			delete(b.prices, "EUR")
+			if tc.price != "" {
+				v, err := amount.Parse(tc.price, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.prices["EUR"] = v
+			}
+			if b.importable(approved) != tc.ok {
+				t.Fatal("wrong decision")
+			}
+		})
+	}
+	b, _ := frameFixture(t)
+	b.Profile.Limits[0].LongUSD = "1"
+	v := b.Profile.Approval
+	v.Expected = 1
+	run := func(f *Facts) error { _, e := f.ApprovePolicyBoard(t.Context(), v); return e }
+	opSuccess(t, append(frameSteps(b), rowOf("SaveBoardPolicy", int64(2))), run)
 }
 func TestBoardTradingEdits(t *testing.T) {
 	b, s := frameFixture(t)

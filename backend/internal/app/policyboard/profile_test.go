@@ -124,10 +124,14 @@ func TestSignedTierCut(t *testing.T) {
 }
 func TestSignedBandLimit(t *testing.T) {
 	r := sample()
+	was := Limit{LongBand: "0.2", ShortBand: "0.1"}
+	if next := (Limit{LongBand: "0.2", ShortBand: "0.11"}); next.Wider(was, true) || !next.Wider(was, false) || was.Wider(next, false) {
+		t.Fatal("wrong side or an equal band is wider")
+	}
 	price := func(s string) amount.Decimal { v, _ := parse(s); return v }
 	// The short band is 0.2, the limit 200 dollars and the buffer 10 percent.
 	if !r.WithinBand(pair, price("909.09"), false) || r.WithinBand(pair, price("909.1"), false) || !r.WithinBand(pair, price("909.1"), true) ||
-		r.WithinBand(pair, amount.Decimal{}, true) || r.WithinBand("ETH/USDT", price("1"), true) {
+		r.WithinBand(pair, amount.Decimal{}, false) || !r.WithinBand(pair, amount.Decimal{}, true) || r.WithinBand("ETH/USDT", price("1"), true) {
 		t.Fatal("wrong side, buffer or cut")
 	}
 	r.Limits[0].LongBand, r.Limits[0].ShortBand = "0.2", "0"
@@ -135,8 +139,11 @@ func TestSignedBandLimit(t *testing.T) {
 		t.Fatal("wrong side")
 	}
 	r.Marks = nil
-	if r.WithinBand(pair, price("1"), true) {
-		t.Fatal("approved without a buffer")
+	if !r.WithinBand(pair, price("1000"), true) || r.WithinBand(pair, price("1000.01"), true) {
+		t.Fatal("a pair without a buffer is held to its own price")
+	}
+	if !r.WithinBand(pair, amount.Decimal{}, false) || r.WithinBand(pair, amount.Decimal{}, true) || r.WithinBand("ETH/USDT", amount.Decimal{}, false) {
+		t.Fatal("only an empty band holds without a price")
 	}
 }
 func TestSignedBookPrice(t *testing.T) {

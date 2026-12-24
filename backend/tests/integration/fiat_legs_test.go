@@ -285,6 +285,58 @@ func TestFiatLegs(t *testing.T) {
 // L05. Freeze only the isolated admission clock at the exact product close.
 // Fresh, tradable broker snapshots keep arriving. Old quotes are unexpired.
 // Both directions are checked before allowing any other fill on this ledger.
+// An FX leg carries a dollar limit and no buffer. Its band is tested at the
+// live price itself, 1.121, and only when it is widened.
+func TestFXLimits(t *testing.T) {
+	x := newFiatSite(t, time.Hour, "EUR")
+	band, limit := ops.ResourceID("issuer", "LONG_BAND", "", "", "EUR/USD"), ops.ResourceID("issuer", "LONG_USD", "", "", "EUR/USD")
+	a := x.approval
+	a.Choices[band], a.Choices[limit] = []string{"30000", "40000", "40001"}, []string{"44000", "44840", "50000"}
+	x.op.Grants = append(x.op.Grants, band, limit)
+	line := slices.IndexFunc(a.Limits, func(l board.Limit) bool { return l.Instrument == "EUR/USD" })
+	approve := func(long, usd string, ok bool) {
+		t.Helper()
+		requireOK(t, x.a.QueryRow(t.Context(), "SELECT max(revision) FROM ops_policy_versions").Scan(&a.Expected))
+		a.Limits = slices.Clone(a.Limits)
+		a.Limits[line].LongBand, a.Limits[line].LongUSD = long, usd
+		a.Proof, a.UntilUS = fmt.Sprintf("fx-review-%d", a.Expected), a.UntilUS+time.Minute.Microseconds()
+		if err := x.importPolicy(t, a); ok && err != nil || !ok && !errors.Is(err, postgres.ErrInvalid) {
+			t.Fatal(long, usd, err)
+		}
+	}
+	set := func(id, value, notice string, ok bool) {
+		t.Helper()
+		r := x.query(t, ops.Query{Resource: "rules", ID: id}).Items.([]board.Rule)[0]
+		got, err := x.call(t, board.Change{OperationID: "fx-" + r.Version + "-" + value, ResourceID: id, ExpectedVersion: r.Version, OldValue: r.Value, Value: value, Reason: "checked"})
+		if !ok {
+			opsWant(t, err, "INVALID_CONFIG")
+			return
+		}
+		requireOK(t, err)
+		if got.Notice != notice || got.NewValue != value {
+			t.Fatal(got)
+		}
+	}
+	approve("40000", "44839.99", false)
+	approve("40000", "44840", true)
+	set(band, "40001", "", false)
+	set(limit, "44000", board.BandTightened, true)
+	// The band already in force is worth more than the lowered limit. A new
+	// term, and a deeper cut, still go through.
+	approve("40000", "44000", true)
+	approve("40000", "1000", true)
+	approve("40001", "44000", false)
+	set(limit, "50000", "", true)
+	set(band, "40001", "", true)
+	set(band, "30000", "", true)
+	// Without a price a band can only be narrowed.
+	execute(t, x.a, "UPDATE market_heads SET active=false WHERE pair='EUR/USD'")
+	set(band, "40000", "", false)
+	set(limit, "44000", board.BandTightened, true)
+	approve("30000", "44000", true)
+	approve("30001", "44000", false)
+}
+
 func TestFiatLegsClosed(t *testing.T) {
 	x := newFiatSite(t, 15*time.Second, "EUR", "JPY", "USD")
 	d, ctx := x.database, t.Context()

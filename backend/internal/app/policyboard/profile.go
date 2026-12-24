@@ -199,19 +199,39 @@ func (r Runtime) WithinSingle(p orders.Policy, pair string, price amount.Decimal
 	return false
 }
 
+// Wider reports whether one side holds a larger band than an earlier approval.
+func (l Limit) Wider(was Limit, long bool) bool {
+	next, last := l.ShortBand, was.ShortBand
+	if long {
+		next, last = l.LongBand, was.LongBand
+	}
+	a, _ := parse(next)
+	b, _ := parse(last)
+	return a.Cmp(b) > 0
+}
+
+// BandTightened tells the operator that the dollar limit just saved can be
+// worth less than the approved band, which every decision then tightens.
+const BandTightened = "BAND_TIGHTENED"
+
 // WithinBand tests one side's band against its dollar limit, at the observed
-// price raised by the approved buffer. Without a price it does not hold.
+// price raised by the approved buffer. A pair without quantity tiers, such as
+// an FX leg, has no buffer and is tested at the price itself. Without a price
+// only a band of zero holds.
 func (r Runtime) WithinBand(pair string, price amount.Decimal, long bool) bool {
 	c, _, ok := r.Control(pair)
 	i := slices.IndexFunc(r.Marks, func(m Mark) bool { return m.Pair == pair })
-	if !ok || i < 0 || price.Sign() <= 0 {
-		return false
-	}
 	side := c.Short
 	if long {
 		side = c.Long
 	}
-	extra, _ := parse(r.Marks[i].BufferBPS)
+	if !ok || price.Sign() <= 0 {
+		return ok && side.Band.Sign() == 0
+	}
+	var extra amount.Decimal
+	if i >= 0 {
+		extra, _ = parse(r.Marks[i].BufferBPS)
+	}
 	unit, _ := amount.Parse("10000", 0)
 	factor, _ := unit.Add(extra)
 	value, _ := side.Band.Mul(price)

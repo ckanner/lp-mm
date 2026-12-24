@@ -587,6 +587,9 @@ export function transactions(
           result.resource = receipt.audit.resourceId;
           result.message += `。${receipt.settlementNote}`;
         }
+        if ("notice" in receipt && receipt.notice)
+          result.message +=
+            "。新的美元上限已生效。现有持仓带按现价会超出上限，或当前没有现价可核对，系统将在每次决策时自动收紧持仓带";
         if (pointer.page === "externals")
           wire.requireShape(writable(access, "REGISTRY_READ", receipt.audit.kind));
         if (

@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -118,6 +119,32 @@ func assertPending(t *testing.T, c *pgx.Conn, k risk.Key, buy, sell string) {
 		}
 		return e
 	}))
+}
+
+// Long 0.35 with a limit of 7 dollars. The band is 0.07 at 100 and a hair wider
+// at 99.9, so the order for 0.28 is 0.00007 more than what is due at the claim.
+func TestHedgeClaimAfterSmallMove(t *testing.T) {
+	d, _ := hedgeSchema(t)
+	ctx := t.Context()
+	stockFixture(t, d, "100")
+	hedgePosition(t, d, btcRisk, 1, "0.35")
+	r := hedgeRequest(t, d, btcRisk)
+	r.Risk.Config.Long.MaxUSD = units(t, "7")
+	r.Risk.Bid = units(t, "99.9")
+	var got postgres.HedgeResult
+	apply(ctx, d.a, reserveHedge(r, &got)).check(t, nil, false)
+	if got.Order.Quantity != units(t, "0.28") || got.Order.Side != venue.Sell || !got.Decision.BandTightened {
+		t.Fatal(got)
+	}
+	r.Risk.USDPerBase = flat(t, "99.9")
+	r.Marks[btcRisk.Instrument] = r.Risk.USDPerBase
+	permit, err := postgres.New(d.b).AcquireHedge(ctx, r)
+	requireOK(t, err)
+	if permit.Order != got.Order {
+		t.Fatal("the reserved order changed", permit.Order)
+	}
+	expect(t, d.a, `(SELECT state='SENDING' AND quantity=0.28 FROM venue_orders)
+ AND (SELECT (detail->>'sendable')::numeric BETWEEN -0.27995 AND -0.2799 FROM risk_actions ORDER BY id DESC LIMIT 1)`)
 }
 
 func TestHedgeDuplicateAndReversal(t *testing.T) {

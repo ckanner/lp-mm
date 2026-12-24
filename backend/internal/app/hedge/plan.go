@@ -167,7 +167,7 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 	if fixed != nil {
 		if fixed.PolicyRevision != b.PolicyRevision || fixed.PositionRevision != d.Revision || fixed.ConfigRevision != d.ConfigRevision || fixed.RouteRevision != r.Revision ||
 			fixed.Trading != r.Trading || fixed.Inventory != r.Inventory || fixed.Expense != r.Expense || fixed.FeeRate != r.FeeRate || fixed.FeeBasis != r.FeeBasis ||
-			fixed.Order.Quantity.Cmp(aligned) > 0 {
+			fixed.Order.Quantity.Cmp(reducible(d)) > 0 {
 			return Plan{}, false
 		}
 		aligned = fixed.Order.Quantity
@@ -243,6 +243,17 @@ func better(p, best Plan) bool {
 	return a.Venue < b.Venue || a.Venue == b.Venue && a.Account < b.Account
 }
 
+// reducible is the most one saved order may still take off the position: the
+// net size, less what other unconfirmed orders can already take off it.
+func reducible(d risk.Decision) amount.Decimal {
+	other := d.Pending.Sell
+	if d.Net.Sign() < 0 {
+		other = d.Pending.Buy
+	}
+	left, _ := d.Net.Abs().Sub(other)
+	return left
+}
+
 func eligible(i Intent, d risk.Decision, minimum amount.Decimal) bool {
 	return i.Valid() && i.Key == d.Key && d.Revision > 0 && d.ConfigRevision > 0 && minimum.Sign() > 0 &&
 		d.Reason == "ELIGIBLE" && (d.Mode == risk.Normal || d.Mode == risk.Forced || d.Mode == risk.Stop || d.Mode == risk.Expired) &&
@@ -268,7 +279,10 @@ func Pick(i Intent, d risk.Decision, minimum amount.Decimal, offers []Offer) (Pl
 }
 
 // Recheck only considers the exact persisted order, after removing this
-// plan's own pending quantity and restoring its own holds in the input.
+// plan's own pending quantity and restoring its own holds in the input. A dollar
+// limit moves the band with the price, so the quantity due can shrink by a hair
+// between the two steps. The order stands while a reduction on the same side is
+// still due and it cannot carry the position past zero.
 func Recheck(p Plan, d risk.Decision, minimum amount.Decimal, x Offer) bool {
 	if !eligible(p.Intent, d, minimum) {
 		return false
