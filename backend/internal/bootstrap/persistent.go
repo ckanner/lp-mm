@@ -172,6 +172,13 @@ type persistentService struct {
 }
 
 func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) error {
+	if cfg.Action == walletDocuments {
+		checker, err := newChecker(cfg.customers, db)
+		if err != nil {
+			return err
+		}
+		return checker.Run(ctx)
+	}
 	r, err := newPersistentService(cfg, db)
 	if err != nil {
 		return err
