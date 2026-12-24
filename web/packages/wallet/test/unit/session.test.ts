@@ -124,6 +124,44 @@ test("退出结果未知时只核对会话，不重发退出", async () => {
   expect(signOut).toHaveBeenCalledOnce();
 });
 
+test("退出或写请求的结果未知时，其他标签页也清空并自行核对，明确拒绝不打扰", async () => {
+  const signOut = vi.fn<Gateway["signOut"]>().mockRejectedValue(new TypeError("offline"));
+  const { store } = open({ signOut });
+  const { gateway: peer, store: other } = open();
+  await settle();
+  await expect(
+    store.write(() => Promise.reject(new WalletFailure("INVALID_CREDENTIALS"))),
+  ).rejects.toBeInstanceOf(WalletFailure);
+  expect(other.read().kind).toBe("ready");
+  let covered = 0;
+  stops.push(
+    other.subscribe(() => {
+      if (other.read().kind === "checking") covered += 1;
+    }),
+  );
+  let asked = 1;
+  for (const error of [new TypeError("offline"), new WalletFailure("RESULT_UNKNOWN")]) {
+    await expect(store.write(() => Promise.reject(error))).rejects.toBe(error);
+    await settle();
+    expect(peer.read).toHaveBeenCalledTimes(++asked);
+  }
+  await store.signOut();
+  await settle();
+  expect(peer.read).toHaveBeenCalledTimes(++asked);
+  expect(covered).toBe(3);
+  expect(signOut).toHaveBeenCalledOnce();
+});
+
+test("页面关闭后才到的结果不再通知其他标签页", async () => {
+  const { store } = open();
+  await settle();
+  const late = writing(store);
+  const post = vi.spyOn(Channel.prototype, "postMessage");
+  stops.pop()?.();
+  await late.reply("changed");
+  expect(post).not.toHaveBeenCalled();
+});
+
 test("切到后台即遮住，回到前台确认后才显示，未登录时不查", async () => {
   const read = vi.fn<Gateway["read"]>(async () => account);
   const { store } = open({ read });

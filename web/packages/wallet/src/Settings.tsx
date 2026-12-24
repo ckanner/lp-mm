@@ -1,13 +1,13 @@
 import type { EmailChangeStatus, MessageKey } from "@lpmm/contracts/wallet";
 import { Qr } from "@lpmm/ui/Qr";
 import { type Output, type Session, WalletFailure } from "./api";
+import type { Task } from "./desk";
 import { Act, Form, Problem, useLeft, type Visit } from "./Form";
 import { code, email, fund, otpOf, proof, renewed } from "./fields";
 import { formatLeft, formatTime } from "./format";
 import { Load } from "./Load";
 import { Mail, Step } from "./Mail";
-import { hrefOf, replacePage } from "./route";
-import type { Outcome } from "./session";
+import { hrefOf } from "./route";
 import { useText } from "./text";
 
 /** A page of a signed-in customer. */
@@ -23,7 +23,7 @@ function Confirm({
   visit: Visit;
   text: MessageKey;
   action: MessageKey;
-  run: () => Promise<Outcome>;
+  run: Task;
 }) {
   const { t } = useText();
   return (
@@ -36,17 +36,17 @@ function Confirm({
 }
 
 export function VerifyEmail({ visit, session }: Own) {
-  const { desk, token } = visit;
-  if (token)
+  const { desk, letter } = visit;
+  if (letter)
     return (
       <Confirm
         visit={visit}
         text="verify.confirm"
         action="page.verifyEmail"
-        run={async () => {
-          await desk.call("verifyEmail", { token }, session);
-          desk.announce("notice.emailVerified");
-          desk.links.drop();
+        run={async (_, finish) => {
+          await desk.call("verifyEmail", { token: letter.token }, session);
+          desk.links.drop(letter.id);
+          finish("notice.emailVerified");
           return "changed";
         }}
       />
@@ -72,13 +72,13 @@ export function ChangePassword({ visit, session }: Own) {
         visit={visit}
         fields={[proof, ...renewed, { ...code, when: session.totpEnabled || work.otp === true }]}
         action="page.changePassword"
-        send={async ({ password, next, code }) => {
+        send={async ({ password, next, code }, _, finish) => {
           await desk.call(
             "changePassword",
             { currentPassword: password, newPassword: next, ...otpOf(code) },
             session,
           );
-          desk.announce("notice.passwordChanged");
+          finish("notice.passwordChanged");
           return null;
         }}
       />
@@ -134,18 +134,19 @@ function Pending({
 
 export function ChangeEmail({ visit, session }: Own) {
   const { t } = useText();
-  const { desk, token, work } = visit;
-  if (token)
+  const { desk, letter, work } = visit;
+  if (letter)
     return (
       <Confirm
         visit={visit}
         text="email.confirmHint"
         action="email.confirm"
-        run={async () => {
+        run={async (_, finish) => {
+          const { token } = letter;
           const { status } = await desk.call("confirmEmailChange", { token }, session);
           const done = status === "COMPLETED";
-          if (done) desk.announce("notice.emailChanged");
-          desk.links.drop();
+          desk.links.drop(letter.id);
+          if (done) finish("notice.emailChanged");
           return done ? null : "same";
         }}
       />
@@ -179,6 +180,8 @@ export function ChangeEmail({ visit, session }: Own) {
               send={async ({ email, password, code }) => {
                 const input = { newEmail: email, password, ...otpOf(code) };
                 show(await desk.call("changeEmail", input, session));
+                // The form may come back, for another change.
+                desk.type(work.view, proof.name, "");
                 return "same";
               }}
             />
@@ -211,7 +214,7 @@ export function FundPassword({ visit, session }: Own) {
           { ...code, when: session.totpEnabled || work.otp === true },
         ]}
         action="security.saveFund"
-        send={async ({ password, current, next, code }) => {
+        send={async ({ password, current, next, code }, _, finish) => {
           const renewed = await desk.call(
             "setFundPassword",
             {
@@ -222,8 +225,7 @@ export function FundPassword({ visit, session }: Own) {
             },
             session,
           );
-          desk.announce("notice.fundPassword");
-          replacePage("account");
+          finish("notice.fundPassword", "account");
           return renewed;
         }}
       />
@@ -262,11 +264,10 @@ function Enrollment({ visit, session, pending }: Own & { pending: Output<"enroll
             visit={visit}
             fields={[code]}
             action="action.bind"
-            send={async ({ code }) => {
+            send={async ({ code }, _, finish) => {
               const input = { enrollmentId: pending.enrollmentId, otp: code };
               const renewed = await desk.call("confirmTotp", input, session);
-              desk.announce("notice.authenticator");
-              replacePage("account");
+              finish("notice.authenticator", "account");
               return renewed;
             }}
           />

@@ -32,8 +32,9 @@ export function Load<N extends Reads>({
         if (!live) return;
         const issue = issueOf(error);
         const code = issue.kind === "refused" && issue.code;
-        if (code === "UNAUTHENTICATED") desk.check();
-        else find(code === "NOT_FOUND" ? {} : { issue });
+        // Asked again for the same session it could go on forever.
+        if (code === "UNAUTHENTICATED" && desk.doubt(session?.csrf)) return;
+        find(code === "NOT_FOUND" ? {} : { issue });
       },
     );
     return () => {

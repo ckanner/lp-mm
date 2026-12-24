@@ -107,6 +107,7 @@ async function backend(t, identity = api) {
       return;
     }
     res.writeHead(200, {
+      date: "Thu, 01 Jan 2099 00:00:00 GMT",
       "x-request-id": "test",
       "x-private": "not-relayed",
       "set-cookie": [
@@ -271,6 +272,8 @@ test("钱包站点只转发契约内的动词与路径，逐路由限制请求�
     "__Host-lpmm-wallet=value; Path=/; Secure; HttpOnly; SameSite=Strict",
     "__Host-lpmm-wallet-device=known; Max-Age=60; Path=/; Secure; HttpOnly; SameSite=Strict",
   ]);
+  // The wallet page takes its time from the site, not from the service behind it.
+  assert(Math.abs(Date.parse(reply.headers.date) - Date.now()) < 60000, reply.headers.date);
   const last = back.requests.at(-1);
   assert.equal(last.headers.cookie, "__Host-lpmm-wallet=own; __Host-lpmm-wallet-device=known");
   assert.equal(last.headers["x-lpmm-site-proxy"], "wallet");

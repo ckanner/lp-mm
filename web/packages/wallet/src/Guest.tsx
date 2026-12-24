@@ -1,7 +1,7 @@
 import { Act, Form, type Visit } from "./Form";
 import { chosen, code, email, otpOf, password, renewed } from "./fields";
-import { Mail, Step } from "./Mail";
-import { hrefOf, replacePage } from "./route";
+import { isLimited, Mail, Step } from "./Mail";
+import { hrefOf } from "./route";
 import { useText } from "./text";
 
 export function SignIn({ visit }: { visit: Visit }) {
@@ -19,6 +19,12 @@ export function SignIn({ visit }: { visit: Visit }) {
         send={({ email, password, code }) =>
           desk.call("signIn", { email, password, ...otpOf(code) })
         }
+        onEdit={(name) => {
+          if (name !== email.name) return;
+          // The code and the lock belong to the account of the address before.
+          desk.type(work.view, code.name, "");
+          desk.forget();
+        }}
       >
         {/* A new password does not give any codes back. */}
         {!otp && issue?.kind === "refused" && issue.code === "ACCOUNT_LOCKED" && (
@@ -83,6 +89,7 @@ export function ForgotPassword({ visit }: { visit: Visit }) {
           email={sent.email}
           text="sent.forgot"
           first="forgot.send"
+          limited="forgot.limitedHint"
           request={() => desk.call("forgotPassword", { email: sent.email })}
         />
       </Step>
@@ -100,15 +107,17 @@ export function ForgotPassword({ visit }: { visit: Visit }) {
           put({ sent: { email, resendAt, again: false } });
           return "same";
         }}
-      />
+      >
+        {isLimited(work) && <p>{t("forgot.limitedHint")}</p>}
+      </Form>
     </>
   );
 }
 
 export function ResetPassword({ visit }: { visit: Visit }) {
   const { t } = useText();
-  const { desk, token } = visit;
-  if (!token)
+  const { desk, letter } = visit;
+  if (!letter)
     return (
       <>
         <p>{t("link.missing")}</p>
@@ -125,11 +134,10 @@ export function ResetPassword({ visit }: { visit: Visit }) {
         fields={renewed}
         action="action.resetPassword"
         unknown="reset.unknown"
-        send={async ({ next }) => {
-          await desk.call("resetPassword", { token, newPassword: next });
-          desk.announce("notice.passwordReset");
-          desk.links.drop();
-          replacePage("signIn");
+        send={async ({ next }, _, finish) => {
+          await desk.call("resetPassword", { token: letter.token, newPassword: next });
+          desk.links.drop(letter.id);
+          finish("notice.passwordReset", "signIn");
           return "changed";
         }}
       />

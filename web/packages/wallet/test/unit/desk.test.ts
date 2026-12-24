@@ -92,7 +92,7 @@ test("离线时不发送，再次提交与核对都先清掉旧问题", async ()
   expect(store.check).toHaveBeenCalledOnce();
 });
 
-test("离开页面后才到的答复不落在新页面，只有未知结果另行告知", async () => {
+test("离开页面后才到的答复不落在新页面，拒绝与未知结果都另行告知", async () => {
   const { desk } = open();
   await desk.submit(async (put) => {
     desk.enter("convert", "two");
@@ -101,7 +101,7 @@ test("离开页面后才到的答复不落在新页面，只有未知结果另�
   });
   expect(desk.read()).toMatchObject({ busy: false, work: { view: "two" } });
   expect(desk.read().work).toEqual({ view: "two" });
-  expect(desk.read().notice).toBeUndefined();
+  expect(desk.read().notice).toEqual({ text: "notice.refused", of: "account", on: "convert" });
   await desk.submit(async () => {
     desk.enter("account", "three");
     throw new TypeError("offline");
@@ -112,7 +112,12 @@ test("离开页面后才到的答复不落在新页面，只有未知结果另�
 
 test("成功消息只在下一页显示一次，再换页或再提交即消失", async () => {
   const { desk } = open();
-  desk.announce("notice.fundPassword");
+  const succeed = () =>
+    desk.submit(async (_, finish) => {
+      finish("notice.fundPassword");
+      return "same";
+    });
+  await succeed();
   desk.enter("account", "one, renewed");
   expect(desk.read().notice?.on).toBeUndefined();
   desk.enter("convert", "two");
@@ -121,10 +126,67 @@ test("成功消息只在下一页显示一次，再换页或再提交即消失",
   expect(desk.read().notice?.on).toBe("convert");
   desk.enter("account", "three");
   expect(desk.read().notice).toBeUndefined();
-  desk.announce("notice.fundPassword");
+  await succeed();
   desk.enter("convert", "four");
   await desk.submit(async () => "same");
   expect(desk.read().notice).toBeUndefined();
+});
+
+test("迟到的成功不把客户从别的页面拉走，在当前页面说明", async () => {
+  const { desk } = open();
+  window.history.replaceState(null, "", "/app#/fund-password");
+  const succeed = (leave: boolean) =>
+    desk.submit(async (_, finish) => {
+      if (leave) desk.enter("changeEmail", "two");
+      finish("notice.fundPassword", "account");
+      return "same";
+    });
+  await succeed(false);
+  expect(window.location.hash).toBe("#/account");
+  window.history.replaceState(null, "", "/app#/change-email");
+  await succeed(true);
+  expect(window.location.hash).toBe("#/change-email");
+  // The renewed session makes the same page a new view.
+  desk.enter("changeEmail", "two, renewed");
+  expect(desk.read().notice).toMatchObject({ text: "notice.fundPassword", on: "changeEmail" });
+});
+
+test("换了邮箱后，上一个邮箱的拒绝与动态码要求作废，网络限流与未知结果保留", async () => {
+  const { desk } = open();
+  await desk.submit(refuse("OTP_REQUIRED"));
+  desk.forget();
+  expect(desk.read().work).toEqual({ view: "one" });
+  await desk.submit(refuse("ACCOUNT_LOCKED", "2099-01-01T00:00:00.000Z"));
+  desk.forget();
+  expect(desk.read().work).toEqual({ view: "one" });
+  await desk.submit(refuse("RATE_LIMITED", "2099-01-01T00:00:00.000Z"));
+  desk.forget();
+  expect(desk.read().work.issue).toMatchObject({ code: "RATE_LIMITED" });
+  await desk.submit(() => Promise.reject(new TypeError("offline")));
+  desk.forget();
+  expect(desk.read().work.issue).toEqual({ kind: "unknown" });
+});
+
+test("同一会话只核对一次，换了会话可再核对", () => {
+  const { desk, store } = open();
+  expect(desk.doubt("A")).toBe(true);
+  expect(desk.doubt("A")).toBe(false);
+  expect(store.check).toHaveBeenCalledOnce();
+  expect(desk.doubt("B")).toBe(true);
+  expect(store.check).toHaveBeenCalledTimes(2);
+});
+
+test("拒绝到达前打开了新链接时，不把新链接记为被拒", async () => {
+  const { desk, links } = open();
+  await desk.submit(async () => {
+    window.history.replaceState(null, "", `/app#/reset-password?token=${token}`);
+    window.dispatchEvent(new Event("hashchange"));
+    throw new WalletFailure("UNAUTHENTICATED");
+  });
+  expect(links.read()).toEqual({ id: 2, page: "resetPassword", token });
+  links.drop(2);
+  await desk.submit(refuse("UNAUTHENTICATED"));
+  expect(links.read()).toBeUndefined();
 });
 
 test("要求动态码时记下，链接被本会话拒绝时保留令牌", async () => {

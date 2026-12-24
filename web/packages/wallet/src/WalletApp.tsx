@@ -85,7 +85,7 @@ function Shell({
   // Another account, changed credentials or another letter never inherit a view.
   const owner = session ? `${session.uid}:${session.identityRevision}` : "guest";
   const place = `${page} ${owner} ${letter?.id}`;
-  const news = notice?.on === page && notice?.text;
+  const news = notice && notice.on === page && t(notice.text, { page: t(`page.${notice.of}`) });
   let title = t("shell.checking");
   if (page) title = t(`page.${page}`);
   else if (state.kind === "failed")
@@ -98,13 +98,18 @@ function Shell({
     document.title = `${title} · ${brand.name}`;
   }, [title]);
   useEffect(() => {
-    // Keep the address honest after the guard chose another page.
-    if (page && page !== "missing" && window.location.hash !== hrefOf(page))
+    // Keep the address honest after the guard chose another page. A query may be
+    // the token of a letter whose event is still to come. Leave it to the links.
+    const { hash } = window.location;
+    if (page && page !== "missing" && hash !== hrefOf(page) && !hash.includes("?"))
       window.history.replaceState(null, "", hrefOf(page));
   }, [page]);
   useEffect(() => {
-    // Announce a new view, but leave focus alone on the first one.
-    if (view !== "checking" && shown.current && shown.current !== view) heading.current?.focus();
+    // Announce a new view, but leave focus alone on the first one, and in a field
+    // that has just taken it back.
+    const resumed = document.activeElement instanceof HTMLInputElement;
+    if (view !== "checking" && shown.current && shown.current !== view && !resumed)
+      heading.current?.focus();
     if (view !== "checking" || shown.current) shown.current = view;
   }, [view]);
 
@@ -142,7 +147,7 @@ function Shell({
           </h1>
           {news && (
             <p role="status" className="notice wallet-news">
-              {t(news)}
+              {news}
             </p>
           )}
           {state.kind === "guest" && state.ended && !news && (
@@ -158,7 +163,7 @@ function Shell({
                 desk,
                 busy,
                 session,
-                token: letter?.token,
+                letter,
                 work: work.view === place ? work : { view: place },
               }}
             />

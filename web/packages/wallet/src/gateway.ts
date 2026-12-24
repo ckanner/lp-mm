@@ -28,7 +28,8 @@ type Options = Readonly<{
 }>;
 
 // The server's clock as of the last reply. This device only measures how much
-// time has passed since then, so its own setting never matters.
+// time has passed since then, so its own setting never matters. The time is that
+// of the site, which does not pass on the one of the service behind it.
 let server = Date.now();
 let since = clockStart();
 

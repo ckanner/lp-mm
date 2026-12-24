@@ -6,7 +6,7 @@ import { hrefOf, menu, pages } from "../../src/route";
 import { type Gateway, type Session, WalletFailure } from "../../src/session";
 import { useText } from "../../src/text";
 import { WalletApp } from "../../src/WalletApp";
-import { account, gatewayOf, linksOf } from "../sample";
+import { account, gatewayOf, linksOf, token } from "../sample";
 
 const zh = (key: Parameters<typeof translate>[1], params = {}) => translate("zh-CN", key, params);
 let language = "zh-CN";
@@ -118,6 +118,23 @@ test("换页后焦点落在标题，首次打开不抢焦点，跳过按钮进�
   expect(await title(zh("page.convert"))).toHaveFocus();
   await userEvent.click(screen.getByRole("button", { name: zh("shell.skip") }));
   expect(screen.getByRole("main")).toHaveFocus();
+});
+
+test("链接刚打开、事件尚未到达时页面重绘，令牌仍被读入", async () => {
+  window.history.replaceState(null, "", "/app#/convert");
+  const links = linksOf();
+  render(<WalletApp gateway={gatewayOf(chinese)} links={links} />);
+  await title(zh("page.convert"));
+  window.history.replaceState(null, "", `#/verify-email?token=${token}`);
+  await userEvent.click(screen.getByRole("button", { name: "English" }));
+  await title("Assets");
+  expect(links.read()).toBeUndefined();
+  act(() => {
+    window.dispatchEvent(new Event("hashchange"));
+  });
+  expect(links.read()?.token).toBe(token);
+  await title(translate("en-US", "page.verifyEmail"));
+  expect(window.location.hash).toBe("#/verify-email");
 });
 
 test("连接失败可重试，每次点击只查一次", async () => {

@@ -41,9 +41,9 @@ function Status({ request }: { request: Output<"readRecovery"> }) {
 /** The person kept the authenticator, and with it a full session. */
 function LostFund({ visit, session, again }: Own & { again: boolean }) {
   const { t } = useText();
-  const { desk, token } = visit;
+  const { desk, letter } = visit;
   if (!session.fundPasswordSet) return <p>{t("recovery.noFund")}</p>;
-  if (!token)
+  if (!letter)
     return (
       <>
         {again && <p>{t("recovery.rejectedHint")}</p>}
@@ -70,14 +70,14 @@ function LostFund({ visit, session, again }: Own & { again: boolean }) {
             {
               kind: "LOST_FUND_PASSWORD",
               loginPassword: password,
-              mailToken: token,
+              mailToken: letter.token,
               newFundPassword: next,
             },
             session,
           );
           // Without the letter this is another view. It drops what was typed and
           // reads the request again.
-          desk.links.drop();
+          desk.links.drop(letter.id);
           return "same";
         }}
       />

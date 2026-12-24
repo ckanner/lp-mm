@@ -1,5 +1,5 @@
 import type { ProblemCode } from "@lpmm/contracts/wallet";
-import { type Gateway, type Session, WalletFailure } from "./api";
+import { type Gateway, refusalOf, type Session, WalletFailure } from "./api";
 
 export { type Gateway, type Session, WalletFailure } from "./api";
 
@@ -117,8 +117,12 @@ export function createSession(gateway: Gateway): SessionStore {
     cover();
     await run("signOut", async (signal) => {
       if (writing) await writing;
-      if (held) await gateway.signOut(signal, held);
-      peers?.postMessage("changed");
+      try {
+        if (held) await gateway.signOut(signal, held);
+      } finally {
+        // An open outcome counts as well. Every tab asks the server itself.
+        peers?.postMessage("changed");
+      }
       return { kind: "guest", ended: false };
     });
   }
@@ -140,7 +144,10 @@ export function createSession(gateway: Gateway): SessionStore {
     try {
       outcome = await task();
     } catch (error) {
-      doubt = error instanceof WalletFailure && error.code === "UNAUTHENTICATED";
+      const refusal = refusalOf(error);
+      doubt = refusal?.code === "UNAUTHENTICATED";
+      // The write may have ended or replaced the session of every tab.
+      if (!refusal) peers?.postMessage("changed");
       throw error;
     } finally {
       writing = undefined;
@@ -176,6 +183,7 @@ export function createSession(gateway: Gateway): SessionStore {
     cancel();
     clearTimeout(timer);
     peers?.close();
+    peers = undefined;
     document.removeEventListener("visibilitychange", look);
     window.removeEventListener("pageshow", restore);
     held = undefined;

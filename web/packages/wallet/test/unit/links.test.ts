@@ -54,13 +54,17 @@ test("同一标签页打开新链接时替换旧的，其他监听者看到的�
   const stop = links.subscribe(changed);
   visit(`#/verify-email?token=${token}`);
   expect(links.read()).toEqual({ id: 1, page: "verifyEmail", token });
-  links.refuse(account.csrf);
+  links.refuse(1, account.csrf);
   expect(links.read()).toEqual({ id: 1, page: "verifyEmail", token, refused: account.csrf });
   visit(`#/change-email?token=${"U".repeat(43)}`);
   expect(links.read()).toEqual({ id: 2, page: "changeEmail", token: "U".repeat(43) });
-  links.drop();
+  // Late news of the first letter does not touch the second one.
+  links.refuse(1, account.csrf);
+  links.drop(1);
+  expect(links.read()).toEqual({ id: 2, page: "changeEmail", token: "U".repeat(43) });
+  links.drop(2);
   expect(links.read()).toBeUndefined();
-  links.refuse(account.csrf);
+  links.refuse(2, account.csrf);
   expect(links.read()).toBeUndefined();
   expect(changed).toHaveBeenCalledTimes(4);
   expect(seen).toEqual(["#/verify-email", "#/change-email"]);

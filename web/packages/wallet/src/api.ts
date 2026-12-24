@@ -39,6 +39,11 @@ export class WalletFailure extends Error {
   }
 }
 
+/** Undefined when the server did not answer, or not clearly. Then a write may have worked. */
+export function refusalOf(error: unknown): WalletFailure | undefined {
+  return error instanceof WalletFailure && error.code !== "RESULT_UNKNOWN" ? error : undefined;
+}
+
 // Every route is checked against the generated table, and both bodies against
 // the generated messages. A reply of Nothing has no body.
 export const calls = {

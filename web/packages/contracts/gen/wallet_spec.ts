@@ -1694,7 +1694,10 @@ export const zhCN = {
   "form.locked": "尝试次数过多，账户已锁定至 {time}",
   "form.limited": "操作过于频繁，请在 {time} 之后再试",
   "recovery.rejectedHint": "申请未通过，或超过审核期限仍未处理。您可以重新提交。",
-  "recovery.again": "重新申请"
+  "recovery.again": "重新申请",
+  "notice.refused": "您离开「{page}」后收到了答复：操作没有完成。如仍需要，请回到该页面重新提交。",
+  "sent.next": "可在 {time} 之后再次发送",
+  "forgot.limitedHint": "请先查看邮箱和垃圾邮件：最近 30 分钟内收到的任何一封重置邮件都可以使用，不必是最后一封。也可以换一个网络再试。"
 } as const;
 export const enUS = {
   "problem.INVALID_REQUEST": "The request is not valid. Please check it and try again.",
@@ -2140,7 +2143,10 @@ export const enUS = {
   "form.locked": "Too many attempts. The account is locked until {time}.",
   "form.limited": "Too many requests. Try again after {time}.",
   "recovery.rejectedHint": "The request was not approved, or it was not reviewed in time. You can submit a new one.",
-  "recovery.again": "Submit a new request"
+  "recovery.again": "Submit a new request",
+  "notice.refused": "The action on “{page}” did not go through. The answer came after you left that page. Go back to it if you still want to submit it.",
+  "sent.next": "You can send another email after {time}.",
+  "forgot.limitedHint": "Check your inbox and spam folder first. Any reset email from the last 30 minutes still works, not only the latest one. You can also try again from another network."
 } as const;
 export const bodyLimits = {
   "POST /wallet/v1/beneficiaries": 65536,

@@ -442,5 +442,8 @@
   "form.locked": "尝试次数过多，账户已锁定至 {time}",
   "form.limited": "操作过于频繁，请在 {time} 之后再试",
   "recovery.rejectedHint": "申请未通过，或超过审核期限仍未处理。您可以重新提交。",
-  "recovery.again": "重新申请"
+  "recovery.again": "重新申请",
+  "notice.refused": "您离开「{page}」后收到了答复：操作没有完成。如仍需要，请回到该页面重新提交。",
+  "sent.next": "可在 {time} 之后再次发送",
+  "forgot.limitedHint": "请先查看邮箱和垃圾邮件：最近 30 分钟内收到的任何一封重置邮件都可以使用，不必是最后一封。也可以换一个网络再试。"
 }

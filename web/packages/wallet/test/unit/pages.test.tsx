@@ -232,6 +232,7 @@ test("忘记密码：等到服务端允许的时刻才能重新发送", async ()
   await type("form.email", own.email);
   await press("forgot.send");
   await see("sent.forgot", { email: own.email });
+  expect(screen.queryByText(zh("forgot.limitedHint"))).toBeNull();
   expect(button("action.resend")).toHaveAttribute("aria-disabled", "true");
   await press("action.resend");
   expect(gateway.call).toHaveBeenCalledOnce();
@@ -504,6 +505,7 @@ test("绑定动态码：二维码在本页画出，切去验证器再回来不�
   await look(false);
   await screen.findByRole("img", { name: zh("totp.qr") });
   expect(field("form.code").value).toBe("123");
+  expect(field("form.code")).toHaveFocus();
   await type("form.code", "456");
   await press("action.bind");
   await title("page.account");
@@ -575,6 +577,7 @@ test("更换邮箱：发起后显示两侧进度，可取消并重新发起", as
   await press("email.cancel");
   const status = zh("emailChangeStatus.CANCELLED");
   await see("email.last", { email: "new@example.test", status });
+  expect(field("form.loginPassword").value).toBe("");
   expect(button("email.start")).toHaveAttribute("aria-disabled", "true");
 });
 
@@ -750,14 +753,189 @@ test("找回邮件达到每日上限时写明具体时间，没有时间的拒�
   await type("form.email", own.email);
   await press("forgot.send");
   await alarm("problem.RATE_LIMITED");
+  expect(screen.getByText(zh("forgot.limitedHint"))).toBeVisible();
   await press("forgot.send");
   await alarm("problem.ACCOUNT_LOCKED");
+  expect(screen.queryByText(zh("forgot.limitedHint"))).toBeNull();
   await press("forgot.send");
   const time = formatTime(retryAt, "zh-CN");
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent(zh("form.limited", { time })),
   );
   expect(button("forgot.send")).toHaveAttribute("aria-disabled", "true");
+});
+
+test("找回邮件的间隔很长时写明具体时间，并提示先看邮箱或换个网络", async () => {
+  const resendAt = "2099-01-02T03:04:05.000Z";
+  const forgotPassword = vi
+    .fn()
+    .mockImplementationOnce(async () => ({ resendAt }))
+    .mockImplementationOnce(no("RATE_LIMITED"));
+  const { gateway } = open("/forgot-password", null, { forgotPassword });
+  gateway.now.mockImplementation(() => Date.parse(resendAt) - 900000);
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  await press("forgot.send");
+  await see("sent.next", { time: formatTime("2099-01-02T03:05:00.000Z", "zh-CN") });
+  expect(screen.getByText(zh("forgot.limitedHint"))).toBeVisible();
+  expect(screen.getByRole("timer")).toHaveTextContent(zh("form.wait", { time: "15:00" }));
+});
+
+test("重新发送找回邮件被限流时提示先看邮箱", async () => {
+  const forgotPassword = vi
+    .fn()
+    .mockImplementationOnce(async () => ({ resendAt: soon(-1) }))
+    .mockImplementationOnce(no("RATE_LIMITED"));
+  open("/forgot-password", null, { forgotPassword });
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  await press("forgot.send");
+  await see("sent.forgot", { email: own.email });
+  await press("action.resend");
+  await alarm("problem.RATE_LIMITED");
+  expect(screen.getByText(zh("forgot.limitedHint"))).toBeVisible();
+});
+
+test("重发验证邮件被限流时不提找回邮件", async () => {
+  open("/verify-email", { ...own, emailVerified: false }, { sendVerification: no("RATE_LIMITED") });
+  await title("page.verifyEmail");
+  await press("action.resend");
+  await alarm("problem.RATE_LIMITED");
+  expect(screen.queryByText(zh("forgot.limitedHint"))).toBeNull();
+});
+
+test("登录：换了邮箱后，上一个邮箱的动态码要求与锁定不再适用", async () => {
+  const signIn = vi
+    .fn()
+    .mockImplementationOnce(no("OTP_REQUIRED"))
+    .mockImplementationOnce(no("ACCOUNT_LOCKED", soon(86400)))
+    .mockImplementationOnce(no("OTP_REQUIRED"));
+  const { gateway } = open("/sign-in", null, { signIn });
+  await title("page.signIn");
+  await type("form.email", own.email);
+  await type("form.password", secret);
+  await press("action.signIn");
+  await alarm("problem.OTP_REQUIRED");
+  await type("form.code", "123");
+  await type("form.email", "x");
+  expect(screen.queryByLabelText(zh("form.code"))).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await press("action.signIn");
+  await screen.findByRole("timer");
+  // Another password does not change whose account is locked.
+  await type("form.password", "x");
+  expect(button("action.signIn")).toHaveAttribute("aria-disabled", "true");
+  await type("form.email", "y");
+  expect(button("action.signIn")).toHaveAttribute("aria-disabled", "false");
+  await press("action.signIn");
+  await alarm("problem.OTP_REQUIRED");
+  expect(gateway.call.mock.lastCall?.[1]).toEqual({
+    email: `${own.email}xy`,
+    password: `${secret}x`,
+  });
+  expect(field("form.code")).toHaveFocus();
+  expect(field("form.code").value).toBe("");
+});
+
+test("离开页面后才到的拒绝：在当前页面说明是哪一页没有完成", async () => {
+  let refuse = (_: Error) => {};
+  const setFundPassword = () =>
+    new Promise<Session>((_, reject) => {
+      refuse = reject;
+    });
+  open("/fund-password", own, { setFundPassword, readEmailChange: no("NOT_FOUND") });
+  await title("page.fundPassword");
+  await type("form.loginPassword", "old password");
+  await type("form.newFundPassword", secret);
+  await type("form.repeatFundPassword", secret);
+  await press("security.saveFund");
+  act(() => {
+    window.location.hash = "#/change-email";
+  });
+  await title("page.changeEmail");
+  await act(async () => refuse(new WalletFailure("INVALID_CREDENTIALS")));
+  expect(await see("notice.refused", { page: zh("page.fundPassword") })).toBeVisible();
+  expect(window.location.hash).toBe("#/change-email");
+});
+
+test("从后台返回后焦点回到原来的输入框，读取较慢的页面也一样", async () => {
+  const { gateway } = open(
+    "/change-email",
+    { ...own, ...both },
+    { readEmailChange: no("NOT_FOUND") },
+  );
+  await waitFor(() => field("form.newEmail"));
+  await type("form.newEmail", "new@example.test");
+  field("form.code").focus();
+  await look(true);
+  await look(false);
+  await waitFor(() => expect(field("form.code")).toHaveFocus());
+  expect(field("form.newEmail").value).toBe("new@example.test");
+  // Somebody who has moved on while the page was reading is left alone.
+  let reply = (_: Error) => {};
+  gateway.call.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        reply = reject;
+      }),
+  );
+  await look(true);
+  await look(false);
+  expect(await title("page.changeEmail")).toHaveFocus();
+  button("shell.skip").focus();
+  await act(async () => reply(new WalletFailure("NOT_FOUND")));
+  await waitFor(() => field("form.code"));
+  expect(button("shell.skip")).toHaveFocus();
+  // Without a field in use, the title takes the focus as before.
+  await look(true);
+  await look(false);
+  expect(await title("page.changeEmail")).toHaveFocus();
+  await waitFor(() => field("form.code"));
+  expect(field("form.code")).not.toHaveFocus();
+});
+
+test("需要动态码的登录从后台返回，焦点仍在离开时的输入框", async () => {
+  open("/sign-in", null, { signIn: no("OTP_REQUIRED") });
+  await title("page.signIn");
+  await type("form.email", own.email);
+  await type("form.password", secret);
+  await press("action.signIn");
+  await alarm("problem.OTP_REQUIRED");
+  field("form.password").focus();
+  await look(true);
+  await look(false);
+  await title("page.signIn");
+  expect(field("form.password")).toHaveFocus();
+});
+
+test("在后台收到下一步时，不去找已经没有的输入框", async () => {
+  let reply = (_: Output<"enrollTotp">) => {};
+  const enrollTotp = () =>
+    new Promise<Output<"enrollTotp">>((resolve) => {
+      reply = resolve;
+    });
+  open("/authenticator", own, { enrollTotp });
+  await title("page.authenticator");
+  await type("form.loginPassword", `${secret}{Enter}`);
+  await look(true);
+  await act(async () => reply(enrollment(600)));
+  await look(false);
+  await screen.findByRole("img", { name: zh("totp.qr") });
+  expect(await title("page.authenticator")).toHaveFocus();
+});
+
+test("读取一直答登录失效而会话仍有效时，只核对一次，之后给出重试", async () => {
+  const { gateway } = open("/recovery", own, { readRecovery: no("UNAUTHENTICATED") });
+  await alarm("problem.UNAUTHENTICATED");
+  expect(gateway.read).toHaveBeenCalledTimes(2);
+  expect(gateway.call).toHaveBeenCalledTimes(2);
+  await press("shell.retry");
+  await alarm("problem.UNAUTHENTICATED");
+  expect(gateway.read).toHaveBeenCalledTimes(2);
+  expect(gateway.call).toHaveBeenCalledTimes(3);
+  gateway.read.mockResolvedValueOnce(null);
+  await press("shell.checkSession");
+  await title("page.signIn");
 });
 
 test("取消换邮箱时该单已经结束：按没有处理中的单展示，其他拒绝照常说明", async () => {

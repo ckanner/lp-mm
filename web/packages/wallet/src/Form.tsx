@@ -6,15 +6,16 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import type { Session } from "./api";
-import type { Desk, Issue, Work } from "./desk";
+import type { Desk, Issue, Task, Work } from "./desk";
 import { clean, type Field, flaw } from "./fields";
 import { formatLeft, formatTime } from "./format";
-import type { Outcome } from "./session";
+import type { Link } from "./links";
 import { useText } from "./text";
 
 /** Everything a page works with. It is new for every page and customer. */
@@ -23,10 +24,11 @@ export type Visit = Readonly<{
   work: Work;
   busy: boolean;
   session?: Session | undefined;
-  /** From the letter that opened this page. */
-  token?: string | undefined;
+  /** The letter that opened this page. */
+  letter?: Link | undefined;
 }>;
-type Put = Parameters<Parameters<Desk["submit"]>[0]>[0];
+/** The name under which the desk keeps the field that had the focus. */
+export const focused = "focused";
 
 /** Whole seconds until an instant of the server. This device's clock is not asked. */
 export function useLeft(desk: Desk, until: number | undefined): number {
@@ -53,7 +55,7 @@ function Wait({ left }: { left: number }) {
   );
 }
 
-const stale: readonly string[] = ["FORBIDDEN", "CONFLICT"];
+const stale: readonly string[] = ["FORBIDDEN", "CONFLICT", "UNAUTHENTICATED"];
 
 function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKey): MessageKey {
   if (issue.kind !== "refused") return issue.kind === "offline" ? "form.offline" : unknown;
@@ -65,7 +67,8 @@ function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKe
 }
 
 /** The first full minute that is not too early. */
-const minuteOf = (instant: number) => new Date(Math.ceil(instant / 60000) * 60000).toISOString();
+export const minuteOf = (instant: number) =>
+  new Date(Math.ceil(instant / 60000) * 60000).toISOString();
 
 export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey | undefined }) {
   const { locale, t } = useText();
@@ -99,7 +102,7 @@ function Press({ blocked, children, ...rest }: ComponentProps<"button"> & { bloc
 type ActProps = Readonly<{
   visit: Visit;
   action: MessageKey;
-  run: (put: Put) => Promise<Outcome>;
+  run: Task;
   /** The server accepts it again from this instant on. */
   until?: string | undefined;
   plain?: boolean;
@@ -137,13 +140,13 @@ function Entry({
   field,
   wrong,
   shown,
-  correct,
+  changed,
 }: {
   visit: Visit;
   field: Field;
   wrong: MessageKey | undefined;
   shown: boolean;
-  correct: () => void;
+  changed: () => void;
 }) {
   const { t } = useText();
   const id = useId();
@@ -171,7 +174,7 @@ function Entry({
         }}
         onInput={(event) => {
           desk.type(work.view, name, event.currentTarget.value);
-          if (wrong) correct();
+          changed();
         }}
       />
       {hint && <small id={`${id}-hint`}>{t(hint)}</small>}
@@ -188,7 +191,8 @@ type FormProps<N extends string> = Readonly<{
   visit: Visit;
   fields: readonly Field<N>[];
   action: MessageKey;
-  send: (values: Readonly<Record<N, string>>, put: Put) => Promise<Outcome>;
+  send: (values: Readonly<Record<N, string>>, ...step: Parameters<Task>) => ReturnType<Task>;
+  onEdit?: (name: N) => void;
   until?: string | undefined;
   /** What to do when the outcome is open. Without it: check the session. */
   unknown?: MessageKey;
@@ -196,7 +200,7 @@ type FormProps<N extends string> = Readonly<{
 }>;
 
 export function Form<N extends string>(props: FormProps<N>) {
-  const { visit, action, send, until, unknown, children } = props;
+  const { visit, action, send, until, unknown, onEdit, children } = props;
   const fields = props.fields.filter((field) => field.when !== false);
   const { t } = useText();
   const { desk, work, busy, session } = visit;
@@ -208,8 +212,18 @@ export function Form<N extends string>(props: FormProps<N>) {
   const blocked = busy || left > 0;
   const input = (name: N) => form.current?.elements.namedItem(name) as HTMLInputElement;
 
+  const asked = useRef(work.otp);
+  useLayoutEffect(() => {
+    // The page was away while it was in the background. Go on in the same field.
+    const name = desk.draft(work.view, focused);
+    desk.type(work.view, focused, "");
+    if (name && !document.querySelector("a:focus, button:focus, input:focus"))
+      (form.current?.elements.namedItem(name) as HTMLInputElement | null)?.focus();
+  }, [desk, work.view]);
   useEffect(() => {
-    if (work.otp) form.current?.querySelector<HTMLInputElement>("[inputmode=numeric]")?.focus();
+    if (work.otp && !asked.current)
+      form.current?.querySelector<HTMLInputElement>("[inputmode=numeric]")?.focus();
+    asked.current = work.otp;
   }, [work.otp]);
 
   function submit(event: FormEvent) {
@@ -236,7 +250,7 @@ export function Form<N extends string>(props: FormProps<N>) {
         desk.type(work.view, field.name, "");
         input(field.name).value = "";
       }
-    desk.submit((put) => send(values, put));
+    desk.submit((...step) => send(values, ...step));
   }
 
   return (
@@ -248,7 +262,10 @@ export function Form<N extends string>(props: FormProps<N>) {
           field={field}
           wrong={flaws[field.name]}
           shown={shown}
-          correct={() => setFlaws((all) => ({ ...all, [field.name]: undefined }))}
+          changed={() => {
+            if (flaws[field.name]) setFlaws((all) => ({ ...all, [field.name]: undefined }));
+            onEdit?.(field.name);
+          }}
         />
       ))}
       {fields.some(isHidden) && (

@@ -442,5 +442,8 @@
   "form.locked": "Too many attempts. The account is locked until {time}.",
   "form.limited": "Too many requests. Try again after {time}.",
   "recovery.rejectedHint": "The request was not approved, or it was not reviewed in time. You can submit a new one.",
-  "recovery.again": "Submit a new request"
+  "recovery.again": "Submit a new request",
+  "notice.refused": "The action on “{page}” did not go through. The answer came after you left that page. Go back to it if you still want to submit it.",
+  "sent.next": "You can send another email after {time}.",
+  "forgot.limitedHint": "Check your inbox and spam folder first. Any reset email from the last 30 minutes still works, not only the latest one. You can also try again from another network."
 }

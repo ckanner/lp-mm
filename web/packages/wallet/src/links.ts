@@ -17,8 +17,9 @@ export type Links = Readonly<{
   read: () => Link | undefined;
   subscribe: (listener: () => void) => () => void;
   /** The server did not accept it from this session. Another one may still use it. */
-  refuse: (csrf: string) => void;
-  drop: () => void;
+  refuse: (id: number, csrf: string) => void;
+  /** Used or not wanted. A letter that was opened meanwhile stays. */
+  drop: (id: number) => void;
 }>;
 
 const isLinked = (page: Page | undefined): page is Linked => linked.some((name) => name === page);
@@ -53,9 +54,11 @@ export function createLinks(life?: AbortSignal): Links {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    refuse(csrf) {
-      if (link) publish({ ...link, refused: csrf });
+    refuse(id, csrf) {
+      if (link?.id === id) publish({ ...link, refused: csrf });
     },
-    drop: () => publish(undefined),
+    drop(id) {
+      if (link?.id === id) publish(undefined);
+    },
   };
 }

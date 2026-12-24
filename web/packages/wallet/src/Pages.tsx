@@ -1,7 +1,7 @@
 import type { KycStatus, MessageKey } from "@lpmm/contracts/wallet";
-import type { FunctionComponent } from "react";
+import { type FunctionComponent, useLayoutEffect } from "react";
 import type { Session } from "./api";
-import { Problem, type Visit } from "./Form";
+import { focused, Problem, type Visit } from "./Form";
 import { formatTime } from "./format";
 import { ForgotPassword, Register, ResetPassword, SignIn } from "./Guest";
 import { Recovery } from "./Recovery";
@@ -169,7 +169,16 @@ export function PageBody({
   refused: boolean;
 }) {
   const { t } = useText();
-  const { desk, session, token, work } = visit;
+  const { desk, session, letter, work } = visit;
+  const { view } = work;
+  useLayoutEffect(
+    () => () => {
+      // Covered or left. The desk forgets it with everything else of a page left.
+      const field = document.activeElement;
+      desk.type(view, focused, field instanceof HTMLInputElement ? field.name : "");
+    },
+    [desk, view],
+  );
   if (page === "missing")
     return (
       <div className="empty">
@@ -180,15 +189,15 @@ export function PageBody({
       </div>
     );
   const reason = session && reasonOf(page, session);
-  const spent = token && work.issue?.kind === "refused" && work.issue.code === "TOKEN_INVALID";
+  const spent = letter && work.issue?.kind === "refused" && work.issue.code === "TOKEN_INVALID";
   return (
     <>
       {reason && <p className="wallet-reason">{t(reason, { email: `${session?.email}` })}</p>}
       {refused && <Refused visit={visit} />}
       {spent && <Problem visit={visit} />}
       {!refused && !spent && <Content page={page} visit={visit} />}
-      {token && (
-        <button type="button" className="wallet-plain" onClick={desk.links.drop}>
+      {letter && (
+        <button type="button" className="wallet-plain" onClick={() => desk.links.drop(letter.id)}>
           {t(spent ? "action.back" : "link.later")}
         </button>
       )}
