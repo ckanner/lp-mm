@@ -31,6 +31,15 @@ COMMANDS = [
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
 ]
 
+BLOCKS = """      - name: Run the Seoul upgrade blocks and stop PostgreSQL under systemd
+        timeout-minutes: 20
+        run: |
+          previous=b15f8f9170105e8ee91f1844427a80959a93afe1
+          git fetch --no-tags --depth=1 origin "$previous"
+          python3 -B deploy/seoul/check_steps.py --previous "$previous"
+          python3 -B deploy/seoul/check_stop.py --rounds 10
+"""
+
 
 def enforced(text):
     """Raise unless every pull request runs the step and fails with it."""
@@ -43,10 +52,12 @@ def enforced(text):
     if re.search(r"^ *(- )?[\"']?(if|continue-on-error|needs|strategy|permissions|shell|defaults|env)[\"']? *:", job, re.M):
         raise ValueError("can be switched off")
     lines = job.splitlines()
-    if lines[1:4] != ["    runs-on: ubuntu-24.04", "    timeout-minutes: 18", "    steps:"]:
+    if lines[1:4] != ["    runs-on: ubuntu-24.04", "    timeout-minutes: 40", "    steps:"]:
         raise ValueError("runner")
     if not all(re.fullmatch(r"\S+@[0-9a-f]{40}", name) for name in re.findall(r"uses: (\S+)", job)):
         raise ValueError("action not pinned")
+    if job.count("\n" + BLOCKS + "      - name: " + STEP + "\n") != 1:
+        raise ValueError("upgrade blocks")
     step = job.split("      - name: " + STEP + "\n")
     if len(step) != 2 or "\n      - " in step[1]:
         raise ValueError("step missing or not last")
@@ -81,6 +92,11 @@ class TestStep(unittest.TestCase):
             ('lpmm-ci-wallet:$commit-amd64"', 'lpmm-ci-wallet:$commit-amd64" || true'),
             ("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", "actions/setup-node@v6"),
             (name, "      - name: Something else\n"),
+            ("          python3 -B deploy/seoul/check_steps.py", "          true || python3 -B deploy/seoul/check_steps.py"),
+            ("          python3 -B deploy/seoul/check_stop.py --rounds 10\n", ""),
+            ("check_stop.py --rounds 10", "check_stop.py --rounds 10 || true"),
+            ("check_stop.py --rounds 10", "check_stop.py --rounds 1"),
+            ("previous=b15f8f9170105e8ee91f1844427a80959a93afe1", "previous=HEAD"),
         ):
             with self.subTest(new=new):
                 changed = text.replace(old, new)
