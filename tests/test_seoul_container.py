@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -92,6 +93,28 @@ class TestStep(unittest.TestCase):
         self.assertEqual(images, {check.POSTGRES})
         for image in (check.POSTGRES, check.NODE):
             self.assertRegex(image, r"^[a-z]+:[\w.-]+@sha256:[0-9a-f]{64}$")
+
+
+class TestNode(unittest.TestCase):
+    """The first release runs the script on the node, away from the repository."""
+
+    def test_listed_files_are_enough(self):
+        item = re.search(r"^- \[ \] 3\. .*$", (ROOT / "deploy/seoul/README.md").read_text(encoding="utf-8"), re.M)[0]
+        listed = re.findall(r"`((?:deploy|scripts)/[^`]+)`", item)
+        self.assertEqual(len(listed), 5)
+        source = (ROOT / "deploy/seoul/check_container.py").read_text(encoding="utf-8")
+        for folder, name in re.findall(r'(ROOT|SEOUL) / "([^"]+\.[a-zA-Z]+)"', source):
+            self.assertIn(("deploy/seoul/" if folder == "SEOUL" else "") + name, listed)
+        for left_out in (None, *listed):
+            with self.subTest(left_out=left_out), tempfile.TemporaryDirectory() as directory:
+                for name in listed:
+                    if name != left_out:
+                        target = Path(directory, name)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes((ROOT / name).read_bytes())
+                done = subprocess.run([sys.executable, "-B", str(Path(directory, listed[0])), "--help"], capture_output=True, text=True)
+                # The job is only read later, when Nomad renders it.
+                self.assertEqual(done.returncode == 0, left_out in (None, "deploy/seoul/nomad/lpmm.nomad.hcl"), done.stderr[-300:])
 
 
 class TestStandard(unittest.TestCase):
