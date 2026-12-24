@@ -29,7 +29,7 @@ DECIMAL = "github.com/cockroachdb/apd/v3"
 KECCAK = "golang.org/x/crypto/sha3"
 # Every adapter package, by its complete path below adapters/. A new one, also
 # one below a listed package, fails until somebody has decided which it is.
-PRODUCTION = {"cex", "fx", "httpapi", "password", "postgres", "statement", "wire"}
+PRODUCTION = {"cex", "fx", "httpapi", "password", "postgres", "smtp", "statement", "wire"}
 # Older than this gate and wired into the local mode of the trading system.
 LOCAL_VENUE = {"simvenue"}
 # Local counterparties of the wallet channels. No assembly package exists yet, so
