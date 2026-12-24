@@ -3,6 +3,8 @@ package inbox
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +47,19 @@ func content(pairs ...string) map[string]ports.Secret {
 	return out
 }
 
+// reasons are the causes that may be stored and shown in the clear. An adapter turns
+// the words of its provider into one of them.
+var reasons = []string{"", "BANK_REJECTED", "DOCUMENT_UNREADABLE", "INSUFFICIENT_FUNDS", "NETWORK_REJECTED"}
+
+// reason hides anything else, however much it looks like a code: a provider may put
+// a name or an account number there. The original stays in the encrypted message.
+func reason(text string) string {
+	if slices.Contains(reasons, text) {
+		return text
+	}
+	return "OTHER"
+}
+
 // Decision binds a review to one application version. A late reply about an
 // older version has another subject and cannot touch the newer one.
 func Decision(provider string, d kyc.Decision) Evidence {
@@ -55,7 +70,7 @@ func Decision(provider string, d kyc.Decision) Evidence {
 	return Evidence{
 		Fact:    Fact{Subject: subject("kyc", provider, id), Stage: stage(d.State != kyc.Unknown, d.State.Final()), Outcome: string(d.State), At: d.At},
 		Content: content("vendor_ref", d.VendorRef),
-		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": d.Reason},
+		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": reason(d.Reason)},
 	}
 }
 
@@ -66,7 +81,7 @@ func Account(provider string, a fiatrail.VirtualAccount) Evidence {
 		Fact: Fact{Subject: subject("account", provider, a.VendorRef), Stage: stage(a.State != fiatrail.AccountUnknown, a.State.Final()), Outcome: string(a.State), At: a.At},
 		Content: content("customer_ref", a.CustomerRef, "currency", a.Currency, "holder", ports.PlainName(a.HolderName.Reveal()), "bank", ports.PlainName(a.BankName),
 			"account_number", a.AccountNumber.Reveal(), "routing_number", a.RoutingNumber, "swift_code", a.SwiftCode, "reference", a.Reference),
-		Detail: map[string]string{"vendor_ref": a.VendorRef, "customer_ref": a.CustomerRef, "currency": a.Currency, "reason": a.Reason},
+		Detail: map[string]string{"vendor_ref": a.VendorRef, "customer_ref": a.CustomerRef, "currency": a.Currency, "reason": reason(a.Reason)},
 	}
 }
 
@@ -101,10 +116,10 @@ func Payout(provider string, o ports.PayoutObservation) Evidence {
 		Content: terms(o.Network, o.Requested, o.Target),
 		Detail: map[string]string{"payout_id": o.PayoutID, "outcome": string(o.Outcome), "network": o.Network, "asset": o.Requested.Asset,
 			"requested": o.Requested.Value.String(), "settled": o.Settled.String(), "failed": o.Failed.String(),
-			"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": o.Reason},
+			"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": reason(o.Reason)},
 	}
 	if e.Fact.Stage == Final && o.ExternalRef != "" {
-		e.Content["external_ref"] = ports.NewSecret(o.ExternalRef)
+		e.Content["external_ref"] = ports.NewSecret(ports.TransactionID(o.Network, o.ExternalRef))
 	}
 	return e
 }
@@ -134,10 +149,28 @@ func movement(kind, provider string, t ports.Transfer, at Stage, outcome string)
 			"contract", token, "counterparty", from, "destination", to, "payout_id", t.PayoutID),
 		Counterparty: t.Counterparty,
 		Detail: map[string]string{"env": t.ID.Env, "provider_account": t.ID.ProviderAccount, "asset": t.ID.Asset, "network": t.ID.Network,
-			"external_tx_id": t.ID.ExternalTxID, "line_index": fmt.Sprint(t.ID.LineIndex), "kind": string(t.Kind), "status": string(t.Status),
+			"external_tx_id": ports.TransactionID(t.ID.Network, t.ID.ExternalTxID), "line_index": fmt.Sprint(t.ID.LineIndex), "kind": string(t.Kind), "status": string(t.Status),
 			"amount": t.Amount.String(), "deducted": t.Deducted.String(), "payout_id": t.PayoutID,
 			"destination": t.Destination, "contract": t.Contract, "risk": string(t.Risk)},
 	}
+}
+
+const codeMalformed, codeRefused = "MALFORMED", "REFUSED"
+
+// storable is what a table accepts as the number of an event.
+var storable = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
+
+// unreadable files the bytes of a genuine event and why nothing else is known about
+// it. The provider may send a complete body under the same number later, so this
+// one gets a number of its own. The same bytes keep the same number.
+func unreadable(key Key, digest ports.Digest, raw []byte, code string) Event {
+	number := key.EventID
+	if !storable.MatchString(number) {
+		number = "unnumbered" // Its own is in the bytes only.
+	}
+	id := number + ":" + digest.String()
+	return Event{Key: Key{key.Provider, "unreadable:" + id}, Digest: digest, Kind: ports.EventUnreadable, Raw: raw,
+		Evidence: Evidence{Fact: Fact{Subject: subject("unreadable", key.Provider, id)}, Detail: map[string]string{"event_id": number, "error": code}}}
 }
 
 // received turns the result of VerifyWebhook into an event. An event that is
@@ -149,11 +182,8 @@ func received(p ports.SignedPayload, d ports.Delivery, kind ports.EventKind, fai
 	}
 	e := Event{Key: Key{d.Provider, d.EventID}, Digest: d.Digest, Kind: kind, OccurredAt: d.OccurredAt, Raw: p.RawBody}
 	if failure != nil {
-		// The provider may send the complete body under the same number later, so
-		// this one gets a number of its own. The same bytes keep the same number.
-		e.Kind = ports.EventUnreadable
-		e.Key.EventID = "unreadable:" + d.EventID + ":" + d.Digest.String()
-		e.Evidence = Evidence{Fact: Fact{Subject: subject("unreadable", d.Provider, d.EventID+":"+d.Digest.String()), At: d.OccurredAt}, Detail: map[string]string{"event_id": d.EventID, "error": failure.Error()}}
+		e = unreadable(e.Key, d.Digest, p.RawBody, codeMalformed)
+		e.OccurredAt, e.Fact.At = d.OccurredAt, d.OccurredAt
 		return e, nil
 	}
 	e.Evidence = read()

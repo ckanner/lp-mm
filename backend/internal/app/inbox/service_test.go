@@ -19,11 +19,13 @@ import (
 )
 
 // Fixed keys that protect nothing. The real ones come from the caller.
-func sealKey(version string) inbox.SealKey {
-	return inbox.SealKey{Version: version, Secret: ports.NewSecret(strings.Repeat(version, 32))}
+func sealKey(version int32) inbox.SealKey {
+	return inbox.SealKey{Version: version, Secret: ports.NewSecret(strings.Repeat(string('a'-1+version), 32))}
 }
 
-func sealer(current string, older ...string) *inbox.Sealer {
+func unheard(context.Context, inbox.Incident) {}
+
+func sealer(current int32, older ...int32) *inbox.Sealer {
 	var keys []inbox.SealKey
 	for _, version := range older {
 		keys = append(keys, sealKey(version))
@@ -34,7 +36,7 @@ func sealer(current string, older ...string) *inbox.Sealer {
 type memTx = *inboxmem.Tx
 
 func service(m *inboxmem.Store, handle inbox.Handler[memTx]) *inbox.Service[memTx] {
-	return must(inbox.New(m, must(inbox.NewMerger(sealer("k1"), handle))))
+	return must(inbox.New(m, must(inbox.NewMerger(sealer(1), handle, unheard))))
 }
 
 // recorder applies queries directly and keeps what the handler was told.
@@ -43,17 +45,18 @@ type recorder struct {
 	*inboxmem.Store
 	sealer  *inbox.Sealer
 	changes []inbox.Change
+	alarms  []inbox.Incident
 }
 
 func record(t *testing.T) *recorder {
-	return &recorder{T: t, Store: inboxmem.New(), sealer: sealer("k1")}
+	return &recorder{T: t, Store: inboxmem.New(), sealer: sealer(1)}
 }
 
 func (r *recorder) try(from inbox.Channel, e inbox.Evidence) (out inbox.Result, err error) {
 	merger := must(inbox.NewMerger(r.sealer, func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
 		r.changes = append(r.changes, c)
 		return "J", nil
-	}))
+	}, func(_ context.Context, i inbox.Incident) { r.alarms = append(r.alarms, i) }))
 	err = r.Within(r.Context(), func(ctx context.Context, tx memTx) error {
 		out, err = merger.Apply(ctx, tx, inbox.Source{Channel: from}, e)
 		return err
@@ -100,7 +103,7 @@ func TestMerge(t *testing.T) {
 		{failed, part, inbox.Divergent}, {partial, most, inbox.Divergent}, // Money moved after the case was closed.
 		{paid, elsewhere, inbox.Unchanged}, // Where and when it was seen is no part of the fact.
 	} {
-		got, err := sealer("k1").Merge(c.known, inbox.Evidence{Fact: c.next})
+		got, err := sealer(1).Merge(c.known, inbox.Evidence{Fact: c.next})
 		if err != nil || got.Disposition != c.want {
 			t.Errorf("%v then %v: %s, want %s", c.known, c.next, got.Disposition, c.want)
 		}
@@ -248,13 +251,13 @@ func TestCostKeepsItsState(t *testing.T) {
 	// If the case cannot be written, the next report opens it.
 	m := inboxmem.New()
 	down, tries := errors.New("database down"), 0
-	merger := must(inbox.NewMerger(sealer("k1"), func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
+	merger := must(inbox.NewMerger(sealer(1), func(_ context.Context, _ memTx, c inbox.Change) (string, error) {
 		if c.CostConflict == nil {
 			return "", nil
 		}
 		tries++
 		return "", down
-	}))
+	}, unheard))
 	apply := func(e inbox.Evidence) error {
 		return m.Within(t.Context(), func(ctx context.Context, tx memTx) error {
 			_, err := merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, e)
@@ -407,7 +410,7 @@ func TestUnconfigured(t *testing.T) {
 	zero, handled := &inbox.Sealer{}, 0
 	handle := func(context.Context, memTx, inbox.Change) (string, error) { handled++; return "", nil }
 	for name, s := range map[string]*inbox.Sealer{"nil": nil, "zero": zero} {
-		if m, err := inbox.NewMerger(s, handle); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+		if m, err := inbox.NewMerger(s, handle, unheard); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
 			t.Error("a merger with a sealer that is", name)
 		}
 		for _, e := range []inbox.Evidence{{}, charged(ports.Accepted, "", "", 1)} {
@@ -416,10 +419,13 @@ func TestUnconfigured(t *testing.T) {
 			}
 		}
 	}
-	if m, err := inbox.NewMerger[memTx](sealer("k1"), nil); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+	if m, err := inbox.NewMerger[memTx](sealer(1), nil, unheard); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
 		t.Error("a merger without a handler")
 	}
-	good := must(inbox.NewMerger(sealer("k1"), handle))
+	if m, err := inbox.NewMerger(sealer(1), handle, nil); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+		t.Error("a merger that nobody would hear")
+	}
+	good := must(inbox.NewMerger(sealer(1), handle, unheard))
 	store := inboxmem.New()
 	if s, err := inbox.New(nil, good); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
 		t.Error("a service without a store")
@@ -631,10 +637,10 @@ func (b broken) SetFact(context.Context, inbox.Fact) error        { return b.wri
 
 func TestFactFailures(t *testing.T) {
 	down := errors.New("connection lost")
-	m := must(inbox.NewMerger(sealer("k1"), func(context.Context, broken, inbox.Change) (string, error) {
+	m := must(inbox.NewMerger(sealer(1), func(context.Context, broken, inbox.Change) (string, error) {
 		t.Fatal("effect without a fact")
 		return "", nil
-	}))
+	}, unheard))
 	for _, b := range []broken{{read: down}, {write: down}} {
 		if r, err := m.Apply(t.Context(), b, inbox.Source{Channel: inbox.Query}, event("e1", "1", inbox.Final, "SUCCEEDED", "1").Evidence); !errors.Is(err, down) || r != (inbox.Result{}) {
 			t.Fatal(r, err)
@@ -647,7 +653,7 @@ func TestInvalidEvents(t *testing.T) {
 	s := service(m, post)
 	for name, change := range map[string]func(*inbox.Event){
 		"provider": func(e *inbox.Event) { e.Key.Provider = "" }, "number": func(e *inbox.Event) { e.Key.EventID = "" },
-		"subject": func(e *inbox.Event) { e.Fact.Subject = "" }, "digest": func(e *inbox.Event) { e.Raw = []byte("other") },
+		"digest": func(e *inbox.Event) { e.Raw = []byte("other") },
 	} {
 		e := event("e1", "1", inbox.Final, "SUCCEEDED", "1")
 		change(&e)
@@ -688,7 +694,7 @@ func TestConcurrentDeliveries(t *testing.T) {
 // has an event number, and nobody has to invent one.
 func TestApplyRefusesUnknownOrigin(t *testing.T) {
 	m := inboxmem.New()
-	merger := must(inbox.NewMerger(sealer("k1"), post))
+	merger := must(inbox.NewMerger(sealer(1), post, unheard))
 	apply := func(from inbox.Source, subject string) (out inbox.Result, err error) {
 		e := event("", "1", inbox.Final, "SUCCEEDED", "1")
 		e.Fact.Subject = subject

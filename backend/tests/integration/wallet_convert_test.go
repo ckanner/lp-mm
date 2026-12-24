@@ -1,0 +1,457 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/jackc/pgx/v5"
+)
+
+const convertMigration = "00042_wallet_convert"
+
+var usdtRisk = risk.Key{Entity: "issuer", Instrument: "USDT/USD"}
+
+// Terms with a spread and a fee of 0.2% each.
+func convertTerms(side, version string) string {
+	return "INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,enabled,changed_by,reason)" +
+		" VALUES('issuer','USDT/USD','" + side + "'," + version + ",'ANCHORED_FIXED',0.002,0.002,10,5000,60000,90000,true,'admin','terms');"
+}
+
+// A quote with the amounts that the terms give at a synthetic price.
+func convertQuote(id, account, side, from string) string {
+	sign, gross, unit, digits := "+", "trunc("+from+"/r,6)", "1000000", "6"
+	if side == "SELL" {
+		sign, gross, unit, digits = "-", "trunc("+from+"*r,2)", "100", "2"
+	}
+	return "INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)" +
+		" SELECT 'issuer','" + id + "','" + account + "','USDT/USD','" + side + "',(SELECT max(version) FROM wallet_convert_policies WHERE side='" + side + "'),(SELECT max(revision) FROM execution_controls)," +
+		"'sim-market','17',clock_timestamp(),p,r," + from + ",fee,gross-fee FROM (VALUES (1.0005)) a(p),LATERAL (SELECT p*(1" + sign + "0.002)) b(r),LATERAL (SELECT " + gross +
+		") c(gross),LATERAL (SELECT round(ceil(gross*0.002*" + unit + ")/" + unit + "," + digits + ")) f(fee);"
+}
+
+// The three writes of one conversion, in the order in which they lock.
+type conversion struct{ journal, risk, order string }
+
+func (c conversion) sql() string { return c.journal + c.risk + c.order }
+
+func convert(id, quote, account string) conversion {
+	from := " FROM (SELECT *,split_part(pair,'/',CASE side WHEN 'BUY' THEN 2 ELSE 1 END) AS paid,split_part(pair,'/',CASE side WHEN 'BUY' THEN 1 ELSE 2 END) AS got FROM wallet_convert_quotes WHERE quote_id='" + quote + "') q"
+	return conversion{
+		journal: "WITH q AS MATERIALIZED (SELECT *" + from + "),j AS (INSERT INTO journals(entity_id,event_kind,reference,purpose,content_hash,line_count)" +
+			" SELECT 'issuer','WALLET_CONVERT','" + id + "','convert',#" + id + "#,CASE WHEN fee_amount=0 THEN 4 ELSE 5 END FROM q RETURNING id,line_count),a AS (INSERT INTO audit_events(entity_id,actor,journal_id) SELECT 'issuer','operator',id FROM j)" +
+			" INSERT INTO entries(entity_id,journal_id,line_count,line_no,side,account_key,amount,currency) SELECT 'issuer',j.id,j.line_count,v.* FROM j,q,LATERAL (VALUES (1,'D','wallet:" + account + "',from_amount,paid)," +
+			"(2,'C','wallet:inventory',from_amount,paid),(3,'D','wallet:inventory',to_amount+fee_amount,got),(4,'C','wallet:" + account + "',to_amount,got),(5,'C','wallet:convert',fee_amount,got)) v(n,side,account,amount,currency) WHERE v.amount>0;",
+		risk: "SELECT 1 FROM position_heads WHERE instrument='USDT/USD' FOR UPDATE;WITH e AS (INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','WALLET','" + id + "',1000,'{}') RETURNING id)" +
+			" INSERT INTO risk_legs SELECT 'issuer','USDT/USD',h.revision+1,e.id,x.qty,q.rate,x.val,0,'',0,0,0,h.net+x.qty,CASE WHEN h.net+x.qty=0 THEN 0 ELSE 1 END,abs(h.net+x.qty),0" + from +
+			",e,position_heads h,LATERAL (SELECT CASE side WHEN 'BUY' THEN -to_amount ELSE from_amount END,CASE side WHEN 'BUY' THEN from_amount ELSE -to_amount END) x(qty,val) WHERE h.instrument='USDT/USD';" +
+			"UPDATE position_heads h SET revision=l.revision,net=l.net,average=l.average,open_cost=l.open_cost,wake_us=1000 FROM risk_legs l WHERE l.instrument=h.instrument AND l.revision=h.revision+1;",
+		order: "INSERT INTO wallet_convert_orders(entity_id,order_id,wallet_account_id,client_order_id,intent_hmac,intent_hmac_key_version,quote_id,pair,side,from_amount,fee_amount,to_amount,journal_id,risk_event_id)" +
+			" SELECT 'issuer','" + id + "','" + account + "','client-" + id + "',#i-" + id + "#,1,'" + quote + "',pair,side,from_amount,fee_amount,to_amount," +
+			journalOf("WALLET_CONVERT", id, "convert") + ",(SELECT id FROM risk_events WHERE kind='WALLET' AND reference='" + id + "')" + from + ";",
+	}
+}
+
+const convertAccounts = `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:inventory','TRADING','issuer','wallet_inventory'),('wallet:convert','FEE','issuer','convert_fee_revenue'),
+  ('wallet:other','TRADING','issuer','wallet_other'),('wallet:foreign','TRADING','elsewhere','wallet_inventory')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`
+
+// Customers with both currencies, terms for both directions and trading open.
+func (d *walletTables) conversions(t *testing.T) {
+	t.Helper()
+	d.cashflows(t)
+	d.run(t, convertAccounts,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+		postWallet("WALLET_DEPOSIT", "cash-2", "credit", "USD", "D wallet:bank 10000", "C wallet:w2 10000"),
+		"INSERT INTO execution_locks VALUES('issuer');INSERT INTO execution_controls VALUES('issuer',1,'start','manager','','session-1',false,0,ARRAY['spot-1'])",
+		"INSERT INTO risk_books(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING;INSERT INTO position_heads(entity_id,instrument) VALUES('issuer','USDT/USD')",
+		convertTerms("BUY", "1")+convertTerms("SELL", "1"),
+	)
+}
+
+func openConversions(t *testing.T) *walletTables {
+	t.Helper()
+	d := openTables(t, "00041_wallet_cashflows")
+	d.reversible(t, convertMigration)
+	d.names = append(d.names, "wallet_convert_policies", "wallet_convert_quotes", "wallet_convert_orders", "risk_events", "risk_legs", "position_heads", "position_lots", "execution_controls")
+	d.conversions(t)
+	return d
+}
+
+func swapped(sql string, pairs ...string) string {
+	for i := 0; i < len(pairs); i += 2 {
+		if !strings.Contains(sql, pairs[i]) {
+			panic("nothing to replace: " + pairs[i])
+		}
+	}
+	return strings.NewReplacer(pairs...).Replace(sql)
+}
+
+func TestWalletConvertTables(t *testing.T) {
+	d := openConversions(t)
+	buy := convertQuote("q1", "w1", "BUY", "200")
+	d.run(t, buy, convertQuote("q2", "w1", "SELL", "200"), convertQuote("q3", "w1", "BUY", "10"), convertQuote("q4", "w2", "SELL", "5000"), convertQuote("q5", "w1", "BUY", "300"))
+	// 200 / 1.002501 rounded down, and 200 * 0.998499 rounded down.
+	expect(t, d.b, `(SELECT array_agg((rate,to_amount+fee_amount,fee_amount)::text ORDER BY quote_id)=ARRAY['(1.002501,199.501047,0.399003)','(0.998499,199.69,0.40)'] FROM (
+  SELECT quote_id,trim_scale(rate) AS rate,to_amount,fee_amount FROM wallet_convert_quotes WHERE quote_id IN ('q1','q2')) q)
+ AND (SELECT bool_and(expires_at-created_at BETWEEN interval '60 seconds' AND interval '60.1 seconds' AND consumed_by IS NULL) FROM wallet_convert_quotes)`)
+	first := convert("o1", "q1", "w1")
+	d.run(t, first.sql(), convert("o2", "q2", "w1").sql())
+	expect(t, d.b, `(SELECT array_agg(consumed_by ORDER BY quote_id)=ARRAY['o1','o2',NULL,NULL,NULL] FROM wallet_convert_quotes)
+ AND (SELECT array_agg(quantity=CASE side WHEN 'BUY' THEN -to_amount ELSE from_amount END ORDER BY order_id)=ARRAY[true,true] FROM wallet_convert_orders o JOIN risk_legs l ON l.event_id=o.risk_event_id)
+ AND (SELECT count(*)=1 FROM position_lots WHERE instrument='USDT/USD') AND (SELECT net=(SELECT sum(quantity) FROM risk_legs) FROM position_heads WHERE instrument='USDT/USD')
+ AND NOT EXISTS(SELECT FROM position_events) AND NOT EXISTS(SELECT FROM capacity_holds) AND NOT EXISTS(SELECT FROM obligations) AND NOT EXISTS(SELECT FROM hedge_tasks) AND NOT EXISTS(SELECT FROM customer_trades)
+ AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USD') AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USDT')`)
+	walletBalance(t, d.database, "wallet:inventory", "USD", "-0.31") // -200 paid in, 199.69 paid out
+	terms := convertTerms("BUY", "2")
+	d.refuse(t, []refusal{
+		{"terms that skip a version", "LP013", convertTerms("BUY", "3")},
+		{"terms rewritten", "LP003", "UPDATE wallet_convert_policies SET fee_rate=0"},
+		{"terms erased", "LP003", "DELETE FROM wallet_convert_policies"},
+		{"limits the wrong way round", "23514 wallet_convert_policy_range", swapped(terms, ",10,5000,", ",10,9,")},
+		{"no lower limit", "23514 wallet_convert_policies_min_from_amount", swapped(terms, ",10,5000,", ",0,5000,")},
+		{"limit in parts of a cent", "23514 wallet_convert_policies_min_from_amount", swapped(terms, ",10,5000,", ",10.001,5000,")},
+		{"upper limit in parts of a cent", "23514 wallet_convert_policies_max_from_amount", swapped(terms, ",10,5000,", ",10,5000.001,")},
+		{"pair the other way round", "23514 wallet_convert_policies_pair", swapped(convertTerms("BUY", "1"), "USDT/USD", "USD/USDT")},
+		{"unknown pricing", "23514 wallet_convert_policies_pricing_mode", swapped(terms, "ANCHORED_FIXED", "BEST_EFFORT")},
+		{"unknown direction", "23514 wallet_convert_policies_side", swapped(convertTerms("BUY", "1"), "'BUY'", "'SWAP'")},
+		{"spread of everything", "23514 wallet_convert_policies_spread_rate", swapped(terms, "0.002,0.002", "1,0.002")},
+		{"spread too precise", "23514 wallet_convert_policies_spread_rate", swapped(terms, "0.002,0.002", "0.000000001,0.002")},
+		{"fee of everything", "23514 wallet_convert_policies_fee_rate", swapped(terms, "0.002,0.002", "0.002,1")},
+		{"fee too precise", "23514 wallet_convert_policies_fee_rate", swapped(terms, "0.002,0.002", "0.002,0.000000001")},
+		{"quote open for minutes", "23514 wallet_convert_policies_quote_ttl", swapped(terms, "60000", "60001")},
+		{"price of any age", "23514 wallet_convert_policies_price_max_age", swapped(terms, "90000", "300001")},
+		{"terms without a price age", "23502", swapped(terms, "90000", "NULL")},
+		{"terms without a reason", "23514 wallet_convert_policies_reason", swapped(terms, "'terms'", "' '")},
+	})
+	open := convertQuote("q6", "w1", "BUY", "200")
+	d.refuse(t, []refusal{
+		{"quote below the limit", "LP014 outside the limits", convertQuote("q6", "w1", "BUY", "9.99")},
+		{"quote above the limit", "LP014 outside the limits", convertQuote("q6", "w1", "BUY", "5000.01")},
+		{"quote at the reference price", "LP014 another rate", swapped(open, "p*(1+0.002)", "p*1")},
+		{"quote with the spread turned round", "LP014 another rate", swapped(open, "p*(1+0.002)", "p*(1-0.002)")},
+		{"sale with the spread turned round", "LP014 another rate", swapped(convertQuote("q6", "w1", "SELL", "200"), "p*(1-0.002)", "p*(1+0.002)")},
+		{"quote with a lower fee", "LP014 another fee", swapped(open, ",fee,gross-fee", ",fee-0.000001,gross-fee+0.000001")},
+		{"quote with a higher fee", "LP014 another fee", swapped(open, ",fee,gross-fee", ",fee+0.000001,gross-fee-0.000001")},
+		{"quote rounded up", "23514 wallet_quote_rounding", swapped(open, ",fee,gross-fee", ",fee,gross-fee+0.000001")},
+		{"quote short of a unit", "23514 wallet_quote_rounding", swapped(open, ",fee,gross-fee", ",fee,gross-fee-0.000001")},
+		{"sale rounded up", "23514 wallet_quote_rounding", swapped(convertQuote("q6", "w1", "SELL", "200"), ",fee,gross-fee", ",fee,gross-fee+0.01")},
+		{"sale short of a unit", "23514 wallet_quote_rounding", swapped(convertQuote("q6", "w1", "SELL", "200"), ",fee,gross-fee", ",fee,gross-fee-0.01")},
+		{"purchase in parts of a unit", "23514 wallet_convert_quotes_to_amount", swapped(open, ",fee,gross-fee", ",fee,gross-fee+0.0000001")},
+		{"fee in parts of a unit", "23514 wallet_convert_quotes_fee_amount", swapped(open, ",fee,gross-fee", ",fee+0.00000001,gross-fee")},
+		{"sale that pays out nothing", "23514 wallet_convert_quotes_to_amount", swapped(convertTerms("SELL", "2"), ",10,5000,", ",0.000001,5000,") + convertQuote("q6", "w1", "SELL", "0.000001")},
+		{"price of nothing", "23514 wallet_convert_quotes_rate", swapped(open, "(1.0005)", "(0)", "trunc(200/r,6)", "0")},
+		{"payment in parts of a cent", "23514 wallet_convert_quotes_from_amount_amount", convertQuote("q6", "w1", "BUY", "200.001")},
+		{"price without a source", "23502", swapped(open, "'sim-market'", "NULL")},
+		{"price without a version", "23502", swapped(open, "'17'", "NULL")},
+		{"price without a time", "23502", swapped(open, "clock_timestamp(),p", "NULL,p")},
+		{"price older than the terms allow", "LP015 too old", swapped(open, "clock_timestamp(),p", "clock_timestamp()-interval '90 seconds',p")},
+		{"price from the future", "23514 wallet_quote_price_time", swapped(open, "clock_timestamp(),p", "clock_timestamp()+interval '2 seconds',p")},
+		{"price too precise", "23514 wallet_convert_quotes_reference_price", swapped(open, "(1.0005)", "(1.00000000001)")},
+		{"quote for nobody", "23503", swapped(open, "'w1'", "'w9'")},
+		{"quote on other terms", "LP013 replaced or closed", swapped(open, "(SELECT max(version) FROM wallet_convert_policies WHERE side='BUY')", "2")},
+		{"quote before a stop that never was", "LP013 trading is stopped", swapped(open, "(SELECT max(revision) FROM execution_controls)", "2")},
+		{"quote on closed terms", "LP013 replaced or closed", swapped(terms, "true", "false") + open},
+		{"quote while trading is stopped", "LP013 trading is stopped", convertStop + open},
+		{"quote moved to another customer", "LP003", "UPDATE wallet_convert_quotes SET wallet_account_id='w2' WHERE quote_id='q3'"},
+		{"quote extended", "LP003", "UPDATE wallet_convert_quotes SET expires_at=now()+interval '1 hour' WHERE quote_id='q3'"},
+		{"quote erased", "LP003", "DELETE FROM wallet_convert_quotes WHERE quote_id='q3'"},
+		{"quote used by no order", "23503 wallet_quote_consumer", "UPDATE wallet_convert_quotes SET consumed_by='o9' WHERE quote_id='q3'"},
+		{"quote used by the order of another", "23503 wallet_quote_consumer", "UPDATE wallet_convert_quotes SET consumed_by='o1' WHERE quote_id='q3'"},
+		{"used quote opened again", "LP013", "UPDATE wallet_convert_quotes SET consumed_by=NULL WHERE quote_id='q1'"},
+	})
+	// The caller names no deadline that counts, and a quote ends with its price.
+	d.run(t, swapped(convertQuote("q7", "w1", "BUY", "200"), "to_amount)", "to_amount,expires_at)", "gross-fee FROM", "gross-fee,now()+interval '1 day' FROM"),
+		swapped(convertQuote("q8", "w1", "BUY", "200"), "clock_timestamp(),p", "clock_timestamp()-interval '80 seconds',p"))
+	expect(t, d.b, `(SELECT expires_at-created_at<interval '60.1 seconds' FROM wallet_convert_quotes WHERE quote_id='q7')
+ AND (SELECT expires_at-price_observed_at=interval '90 seconds' FROM wallet_convert_quotes WHERE quote_id='q8')`)
+
+	x := convert("o3", "q5", "w1")
+	leg := x.risk[:strings.Index(x.risk, "UPDATE position_heads")]
+	line := func(pairs ...string) string { return swapped(x.journal, pairs...) + x.risk + x.order }
+	event := func(pairs ...string) string { return x.journal + swapped(x.risk, pairs...) + x.order }
+	d.refuse(t, []refusal{
+		{"quote used twice", "LP013 already used", convert("o3", "q1", "w1").sql()},
+		{"order number with other content", "23505 wallet_convert_request", x.journal + x.risk + swapped(x.order, "client-o3", "client-o1")},
+		{"quote of another customer", "23503 wallet_convert_quoted", convert("o3", "q5", "w2").sql()},
+		{"order for another amount", "23503 wallet_convert_quoted", x.journal + x.risk + swapped(x.order, "side,from_amount,fee_amount,to_amount,"+journalOf("WALLET_CONVERT", "o3", "convert"), "side,from_amount,fee_amount,to_amount+1,"+journalOf("WALLET_CONVERT", "o3", "convert"))},
+		{"order the other way", "23503 wallet_convert_quoted", x.journal + x.risk + swapped(x.order, "'q5',pair,side", "'q5',pair,'SELL'")},
+		{"order on no quote", "23503 wallet_convert_quoted", x.journal + x.risk + swapped(x.order, ",1,'q5',", ",1,'q9',")},
+		{"order after the terms changed", "LP013 replaced or closed", terms + x.sql()},
+		{"order after a stop", "LP013 trading is stopped", convertStop + x.sql()},
+		{"order after a stop and a restart", "LP013 trading is stopped", convertStop + "INSERT INTO execution_controls VALUES('issuer',3,'again','manager','','session-2',false,2,ARRAY['spot-1']);" + x.sql()},
+		{"order of a suspended customer", "LP013 not open for conversions", "UPDATE wallet_accounts SET status='SUSPENDED' WHERE wallet_account_id='w1';" + x.sql()},
+		{"order after the quote expired", "LP015", "SET LOCAL session_replication_role=replica;UPDATE wallet_convert_quotes SET expires_at=now() WHERE quote_id='q5';SET LOCAL session_replication_role=origin;" + x.sql()},
+		{"order beyond the balance", "LP011", postWallet("WALLET_WITHDRAW_FREEZE", "all", "freeze", "USD", "D wallet:w1 9700", "C wallet:w1:frozen 9700") + x.sql()},
+
+		{"conversion paid by another customer", "LP014 moved another amount", line("(1,'D','wallet:w1'", "(1,'D','wallet:w2'")},
+		{"conversion paid out to another customer", "LP014 moved another amount", line("(4,'C','wallet:w1'", "(4,'C','wallet:w2'")},
+		{"conversion paid from frozen money", "LP011", line("(1,'D','wallet:w1'", "(1,'D','wallet:w1:frozen'")},
+		{"conversion paid out to a hold", "LP014 moved another amount", line("(4,'C','wallet:w1'", "(4,'C','wallet:w1:hold'")},
+		{"conversion with another amount", "LP014 moved another amount", line("from_amount,paid", "from_amount-1,paid")},
+		{"conversion paid short", "LP014 moved another amount", line("to_amount,got", "to_amount-1,got", "fee_amount,got),(4", "fee_amount-1,got),(4")},
+		{"conversion with a higher fee", "LP014 moved another amount", line("(4,'C','wallet:w1',to_amount", "(4,'C','wallet:w1',to_amount-1", "'wallet:convert',fee_amount", "'wallet:convert',fee_amount+1")},
+		{"conversion fee booked elsewhere", "LP014 moved another amount", line("wallet:convert", "wallet:fee")},
+		{"conversion from another inventory", "LP014 moved another amount", line("(2,'C','wallet:inventory'", "(2,'C','wallet:other'")},
+		{"conversion from the inventory of another", "LP014 moved another amount", line("(3,'D','wallet:inventory'", "(3,'D','wallet:foreign'")},
+		{"conversion that the customer never paid", "LP014 moved another amount", line("ELSE 5 END", "ELSE 3 END", "(1,'D','wallet:w1',from_amount,paid),(2,'C','wallet:inventory',from_amount,paid),(3,", "(1,", "(4,'C'", "(2,'C'", "(5,'C'", "(3,'C'")},
+		{"conversion with two more lines", "LP014 moved another amount", line("ELSE 5 END", "ELSE 7 END", ") v(n,side", ",(6,'D','wallet:other',1,got),(7,'C','wallet:other',1,got)) v(n,side")},
+		{"conversion in another event", "LP014 another event or record", swapped(x.journal, "'WALLET_CONVERT'", "'WALLET_EXCHANGE'") + x.risk + swapped(x.order, "event_kind='WALLET_CONVERT'", "event_kind='WALLET_EXCHANGE'")},
+		{"conversion with the journal of another order", "LP014 another event or record", x.risk + swapped(x.order, "reference='o3' AND purpose", "reference='o1' AND purpose")},
+		{"conversion before its journal is complete", "LP014 still being written", x.journal[:strings.Index(x.journal, " INSERT INTO entries")] + " SELECT id FROM j;" + x.risk + x.order + "SET CONSTRAINTS wallet_convert_orders_settled IMMEDIATE"},
+		{"journal without its order", "LP016 journals needs its order", x.journal},
+		{"second journal for one order", "LP016 journals needs its order", swapped(first.journal, "'convert'", "'again'")},
+
+		{"conversion with an institutional event", "LP014 risk event belongs", x.journal + swapped(x.risk, "'WALLET'", "'CLIENT'") + swapped(x.order, "kind='WALLET'", "kind='CLIENT'")},
+		{"conversion with the event of another order", "LP014 risk event belongs", x.journal + swapped(x.order, "kind='WALLET' AND reference='o3'", "kind='WALLET' AND reference='o1'")},
+		{"event without its order", "LP016 risk_events needs its order", x.risk},
+		{"conversion without a leg", "LP014 another movement", x.journal + "INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','WALLET','o3',1000,'{}');" + x.order},
+		{"conversion that never reached the position", "LP014 another movement", x.journal + leg + x.order},
+		{"leg of another quantity", "LP014 another movement", event("THEN -to_amount", "THEN -to_amount-fee_amount")},
+		{"leg of another value", "LP014 another movement", event("THEN from_amount ELSE", "THEN from_amount-1 ELSE")},
+		{"leg in the other direction", "LP014 another movement", event("THEN -to_amount", "THEN to_amount", "THEN from_amount ELSE", "THEN -from_amount ELSE")},
+		{"leg at another price", "LP014 another movement", event("q.rate", "1")},
+		{"leg with a cost", "LP014 another movement", event("x.val,0,''", "x.val,1,'USD'")},
+		{"leg on another instrument", "LP014 another movement", "INSERT INTO position_heads(entity_id,instrument) VALUES('issuer','USDT/EUR');" + event("'USDT/USD',h.", "'USDT/EUR',h.", "h.instrument='USDT/USD'", "h.instrument='USDT/EUR'")},
+		{"two legs", "LP014 another movement", "INSERT INTO position_heads(entity_id,instrument) VALUES('issuer','USDT/EUR');" + x.journal + x.risk + swapped(leg, "WITH e AS (INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','WALLET','o3',1000,'{}') RETURNING id)", "WITH e AS (SELECT id FROM risk_events WHERE reference='o3')",
+			"'USDT/USD',h.", "'USDT/EUR',h.", "h.instrument='USDT/USD'", "h.instrument='USDT/EUR'") + x.order},
+		{"order rewritten", "LP003", "UPDATE wallet_convert_orders SET to_amount=to_amount+1"},
+		{"order erased", "LP003", "DELETE FROM wallet_convert_orders WHERE order_id='o1'"},
+		{"unknown kind of event", "23514 risk_events_kind_check", "INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','OTHER','x',1000,'{}')"},
+	})
+	// No fee, no line for it.
+	d.run(t, swapped(convertTerms("SELL", "2"), "0.002,0.002", "0.002,0"), swapped(convertQuote("q9", "w1", "SELL", "20"), "gross*0.002", "gross*0"), convert("o9", "q9", "w1").sql())
+	expect(t, d.b, "(SELECT line_count=4 FROM journals WHERE reference='o9')")
+	// Each direction has its own terms.
+	d.run(t, convertQuote("q10", "w1", "BUY", "20"))
+
+	tables := []string{"wallet_convert_policies", "wallet_convert_quotes", "wallet_convert_orders"}
+	t.Run("malformed", func(t *testing.T) { d.malformed(t, "wallet_convert_policies.pair", tables...) })
+	t.Run("rekey", func(t *testing.T) { d.rekey(t, "wallet_convert_orders") })
+	t.Run("downgrade", func(t *testing.T) { d.keeps(t, convertMigration, tables...) })
+	d.indexed(t, "wallet_convert_orders journal_id", "wallet_convert_orders risk_event_id")
+}
+
+const convertStop = "INSERT INTO execution_controls VALUES('issuer',2,'stop','manager','DRILL','',true,0,ARRAY['spot-1']);"
+
+func TestWalletConvertDebts(t *testing.T) {
+	d := openConversions(t)
+	d.run(t, convertQuote("q1", "w1", "BUY", "200"), convertQuote("q2", "w2", "BUY", "200"),
+		walletStep("deposit", "d1", "AVAILABLE", "recovery_due=10000,recovery_reference='case-1',recovery_at=now()"))
+	d.refuse(t, []refusal{{"order of a customer who owes", "LP013 recovered first", convert("o1", "q1", "w1").sql()}})
+	d.run(t, convert("o2", "q2", "w2").sql())
+}
+
+func TestWalletConvertRaces(t *testing.T) {
+	d := openConversions(t)
+	d.run(t, convertQuote("q1", "w1", "BUY", "200"), convertQuote("q2", "w1", "BUY", "200"), convertQuote("q3", "w1", "SELL", "200"), convertQuote("q4", "w2", "SELL", "200"))
+	d.onlyOne(t, convert("o1", "q1", "w1").sql(), convert("o1b", "q1", "w1").sql(), "LP013 already used")
+	// Whatever was accepted is finished before the terms change.
+	if n, err := d.queue(t, "SET CONSTRAINTS wallet_convert_orders_settled IMMEDIATE;"+convert("o3", "q3", "w1").sql(), convertTerms("SELL", "2")); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	d.onlyOne(t, convertTerms("BUY", "2"), convert("o2", "q2", "w1").sql(), "LP013 replaced or closed")
+	d.onlyOne(t, convertTerms("SELL", "3"), convertQuote("q5", "w1", "SELL", "200"), "LP013 replaced or closed")
+	// The clock is read after the last wait, not when the transaction began or
+	// the order was written.
+	d.run(t, swapped(convertTerms("BUY", "3"), "60000", "1000"))
+	if err := d.try(t.Context(), d.a, convertQuote("q6", "w1", "BUY", "200")+convert("o6", "q6", "w1").sql()+"SELECT pg_sleep(1.05)"); !refusedBy(err, "LP015") {
+		t.Fatal("an expired quote was used", err)
+	}
+	expect(t, d.b, "(SELECT array_agg(order_id ORDER BY order_id)=ARRAY['o1','o3'] FROM wallet_convert_orders)")
+}
+
+// The store opens its transaction inside one that the test holds.
+type nested struct{ pgx.Tx }
+
+func (n nested) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) { return n.Begin(ctx) }
+
+// Convert through the writer of the service.
+func (d *walletTables) exchange(t *testing.T, id, quote string, at time.Time) {
+	t.Helper()
+	ctx, x := t.Context(), convert(id, quote, "w1")
+	requireOK(t, pgx.BeginFunc(ctx, d.a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, walletSQL(x.journal)); err != nil {
+			return err
+		}
+		var text [3]string
+		if err := tx.QueryRow(ctx, "SELECT CASE side WHEN 'BUY' THEN -to_amount ELSE from_amount END::text,CASE side WHEN 'BUY' THEN from_amount ELSE -to_amount END::text,trim_scale(rate)::text FROM wallet_convert_quotes WHERE quote_id=$1", quote).
+			Scan(&text[0], &text[1], &text[2]); err != nil {
+			return err
+		}
+		move := risk.Conversion{Key: usdtRisk, Order: id, Quantity: riskUnits(t, text[0]), Value: riskUnits(t, text[1]), Price: riskUnits(t, text[2]), At: at, Window: riskWindow(usdtRisk)}
+		return postgres.New(nested{tx}).WithinFacts(ctx, func(f *postgres.Facts) error {
+			event, err := f.ApplyConversion(ctx, move)
+			if err != nil {
+				return err
+			}
+			if again, err := f.ApplyConversion(ctx, move); err != nil || !again.Replay || again.ID != event.ID {
+				t.Error("a repeated leg", again, err)
+			}
+			_, err = tx.Exec(ctx, walletSQL(x.order))
+			return err
+		})
+	}))
+}
+
+// Institutional fills and conversions share one position. Replaying the stored
+// movements gives the same lots, one by one, in Go and in the database.
+func TestWalletConvertLots(t *testing.T) {
+	d := openConversions(t)
+	ctx := t.Context()
+	fill := func(id int64, quantity string, sec int) {
+		apply(ctx, d.a, riskPost(riskFill(t, usdtRisk, id, quantity, "1.001", sec))).check(t, nil, false)
+	}
+	for _, q := range [][3]string{{"q1", "BUY", "200"}, {"q2", "SELL", "500"}, {"q3", "BUY", "300"}, {"q4", "SELL", "40"}} {
+		d.run(t, convertQuote(q[0], "w1", q[1], q[2]))
+	}
+	at := func(sec int) time.Time { return riskAt.Add(time.Duration(sec) * time.Second) }
+	fill(1, "120", 7)
+	d.exchange(t, "o1", "q1", at(9)) // closes the fill and opens the other side
+	fill(2, "-50", 3)                // confirmed late, so it is the oldest lot
+	d.exchange(t, "o2", "q2", at(12))
+	fill(3, "-30", 13)
+	d.exchange(t, "o3", "q3", at(14))
+	d.exchange(t, "o4", "q4", at(15))
+	fill(4, "75", 16)
+	expect(t, d.b, `(SELECT count(*)=8 AND count(DISTINCT e.kind)=2 FROM risk_legs l JOIN risk_events e ON e.id=l.event_id)
+ AND (SELECT count(*)>1 AND sum(l.quantity)=(SELECT abs(net) FROM positions) FROM position_lots l)
+ AND (SELECT wake_us>0 FROM positions WHERE instrument='USDT/USD')`)
+	check, err := postgres.New(d.b).RebuildRisk(ctx, usdtRisk)
+	if err != nil || !check.Matches || len(check.Rebuilt.Lots) < 2 {
+		t.Fatal(check, err)
+	}
+	due, err := postgres.New(d.b).DueRisk(ctx, "issuer", at(60), postgres.RiskWake{}, 10)
+	if err != nil || len(due) != 0 {
+		t.Fatal("no automatic hedger may pick up a conversion position", due, err)
+	}
+	lots := func(q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) (out string) {
+		t.Helper()
+		requireOK(t, q.QueryRow(ctx, "SELECT jsonb_build_array((SELECT jsonb_agg(to_jsonb(l) ORDER BY instrument,revision) FROM position_lots l),(SELECT jsonb_agg(to_jsonb(h) ORDER BY instrument) FROM position_heads h))::text").Scan(&out))
+		return out
+	}
+	online := lots(d.b)
+	tx, err := d.a.Begin(ctx)
+	requireOK(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Only the replay of the lots, on the state that it was written for.
+	_, err = tx.Exec(ctx, convertReplay)
+	requireOK(t, err)
+	if again := lots(tx); again != online {
+		t.Fatalf("the replay differs:\n%s\n%s", online, again)
+	}
+}
+
+// Rebuild every lot with the function that also applies the online ones.
+const convertReplay = `CREATE TEMP TABLE replayed AS SELECT h.entity_id,h.instrument,0::bigint AS n,0::numeric AS total FROM position_heads h;
+ DELETE FROM position_lots;
+ DO $$ DECLARE step record; was numeric; r record; BEGIN
+  FOR r IN SELECT * FROM replayed LOOP
+   was := 0;
+   FOR step IN SELECT l AS leg,e.confirmed_us FROM risk_legs l JOIN risk_events e ON e.entity_id=l.entity_id AND e.id=l.event_id
+     WHERE l.entity_id=r.entity_id AND l.instrument=r.instrument ORDER BY l.revision LOOP
+    SELECT * INTO STRICT r.n,r.total FROM advance_position_lots(step.leg,step.confirmed_us,was,r.n,r.total);
+    was := (step.leg).net;
+   END LOOP;
+   ALTER TABLE position_heads DISABLE TRIGGER USER;
+   UPDATE position_heads h SET lot_count=r.n,lot_total=r.total,net=was WHERE h.entity_id=r.entity_id AND h.instrument=r.instrument;
+  END LOOP;
+ END $$;`
+
+// Conversions change neither what an institution owes nor what its desks hold.
+func TestWalletConvertRecon(t *testing.T) {
+	b := walletBoard(t, convertMigration)
+	d := &walletTables{database: b.database}
+	b.stopAndAck(t)
+	before := b.institutional(t, "before")
+	// The limit of one instrument counts the others, so it needs their price.
+	evaluate := func(want error, marks map[string]risk.Mark) {
+		t.Helper()
+		var out risk.Decision
+		in := riskCase(t, btcRisk, 0)
+		in.At = orderClock(t, d.database)
+		apply(t.Context(), d.a, riskRun(in, marks, &out)).check(t, want, false)
+	}
+	evaluate(nil, nil)
+	var controls string
+	read := func() (out string) {
+		t.Helper()
+		requireOK(t, d.b.QueryRow(t.Context(), `SELECT jsonb_build_array((SELECT jsonb_agg(to_jsonb(u) ORDER BY to_jsonb(u)) FROM capacity_usage u),(SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id) FROM capacity_holds h),
+  (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM obligations o),(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM position_events p),(SELECT jsonb_agg(to_jsonb(p)) FROM positions p WHERE instrument='BTC/USDT'))::text`).Scan(&out))
+		return out
+	}
+	controls = read()
+	d.users(t)
+	d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+		"INSERT INTO execution_controls SELECT 'issuer',max(revision)+1,'again','manager','','session-9',false,max(revision),ARRAY['spot-1'] FROM execution_controls",
+		convertTerms("BUY", "1")+convertQuote("q1", "w1", "BUY", "200")+convertQuote("q2", "w1", "BUY", "300"))
+	d.exchange(t, "o1", "q1", time.Now().UTC().Truncate(time.Microsecond))
+	d.exchange(t, "o2", "q2", time.Now().UTC().Truncate(time.Microsecond))
+	if read() != controls {
+		t.Fatal("a conversion changed an institutional limit, claim or position")
+	}
+	metric := func(check, asset string) (out string) {
+		t.Helper()
+		requireOK(t, d.b.QueryRow(t.Context(), `SELECT coalesce(jsonb_agg(jsonb_build_array(m->>'value',m->>'compare'))::text,'none') FROM jsonb_array_elements(recon_spot_net('issuer',recon_material('issuer','[]'))->'Metrics') m
+  WHERE m->>'Check'=$1 AND m->>'asset'=$2 AND m->>'field' IN ('NET','TRADING','POSITION')`, check, asset).Scan(&out))
+		return out
+	}
+	var net string
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT trim_scale(net)::text FROM positions WHERE instrument='USDT/USD'").Scan(&net))
+	pair := `[["` + net + `", "` + net + `"]]`
+	if got := metric("RECON-01", "USDT/USD"); got != pair {
+		t.Fatal("RECON-01 does not rebuild the conversions", got, pair)
+	}
+	if got := metric("RECON-06", "USDT/USD"); got != pair {
+		t.Fatal("RECON-06 changed", got, pair)
+	}
+	if got := metric("RECON-05", "USDT/USD"); got != "none" {
+		t.Fatal("there is no institutional desk to compare", got)
+	}
+	evaluate(risk.ErrUnpriced, nil)
+	evaluate(nil, map[string]risk.Mark{usdtRisk.Instrument: flat(t, "1")})
+	expect(t, d.b, "(SELECT detail->'portfolio'->'USDT/USD' IS NOT NULL FROM risk_actions WHERE instrument='BTC/USDT' ORDER BY id DESC LIMIT 1)")
+	d.run(t, "INSERT INTO execution_controls SELECT 'issuer',max(revision)+1,'pause','manager','DRILL','',true,0,ARRAY['spot-1'] FROM execution_controls;INSERT INTO execution_acks SELECT 'issuer',max(revision),'spot-1',(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM execution_controls")
+	after := b.institutional(t, "after")
+	if after.Trading != before.Trading || after.Spot != before.Spot || after.Accounts != before.Accounts {
+		t.Fatalf("a conversion changed an institutional comparison:\n%s\n%s", before.Trading, after.Trading)
+	}
+	for tab := range before.Balances {
+		if len(after.Balances[tab]) != len(before.Balances[tab]) {
+			t.Fatal("a conversion changed the balances", tab)
+		}
+	}
+	report := boardCapture(t, d.database, "converted")
+	for _, f := range report.Findings {
+		if f.Check == recon.Movement || f.Check == recon.Rolling || f.Check == recon.Trial || f.Asset == "USDT/USD" {
+			t.Error("unexpected finding", f)
+		}
+	}
+	// The same on the instrument that the desks do trade. Only the position and
+	// its legs matter here, so the pair rule of the orders is left out.
+	desk := metric("RECON-05", "BTC/USDT")
+	requireOK(t, func() error {
+		_, err := d.a.Exec(t.Context(), `SET session_replication_role=replica;
+  INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','WALLET','mixed',1000,'{}');
+  INSERT INTO risk_legs SELECT 'issuer',h.instrument,h.revision+1,e.id,0.02,70000,-1400,0,'',0,0,0,h.net+0.02,h.average,h.open_cost,h.realized FROM position_heads h,risk_events e WHERE h.instrument='BTC/USDT' AND e.reference='mixed';
+  UPDATE position_heads SET net=net+0.02,lot_total=abs(net+0.02),revision=revision+1 WHERE instrument='BTC/USDT';
+  SET session_replication_role=origin`)
+		return err
+	}())
+	if got := metric("RECON-05", "BTC/USDT"); got != desk || desk == "none" || strings.Contains(desk, "UNMAPPED") {
+		t.Fatal("a wallet leg reached the comparison of the desks", desk, got)
+	}
+	if got := metric("RECON-01", "BTC/USDT"); got == metric("RECON-06", "BTC/USDT") {
+		t.Fatal("a leg without its order must show", got)
+	}
+}

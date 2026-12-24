@@ -211,7 +211,7 @@ func TestWalletCashflowTables(t *testing.T) {
 	back2, back2ID := rest("x2", "399")
 	back3, back3ID := rest("x3", "1000")
 	back7, back7ID := rest("x7", "1000")
-	d.run(t, walletStep("withdrawal", "x2", "SENT_PROCESSING", ""), walletFact("p-x2", "1", "998", "PARTIAL", "600", "0"),
+	d.run(t, walletStep("withdrawal", "x2", "SENT_PROCESSING", ""), strings.Replace(walletFact("p-x2", "1", "998", "PARTIAL", "600", "0"), "'q1'", "NULL", 1),
 		part+walletStep("withdrawal", "x2", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID),
 		walletFact("p-x2", "2", "998", "PARTIAL", "600", "398")+";UPDATE wallet_payouts SET status='PARTIAL_PAID' WHERE payout_id='p-x2'",
 		back2+walletStep("withdrawal", "x2", "PARTIAL_REFUNDED", "released=399,remaining_frozen=0,failure_reason='NETWORK_REJECTED',completed_at=now()", "released=399", "journal_id="+back2ID),
@@ -582,6 +582,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"report on another amount", "23503 wallet_payout_fact_amount", walletFact("p-x6", "1", "999", "ACCEPTED", "0", "0")},
 		{"report does not add up", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "SUCCEEDED", "600", "0")},
 		{"report exceeds the payment", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "PARTIAL", "600", "399")},
+		{"message report without its number", "23514 wallet_payout_fact_source", strings.Replace(walletFact("p-x6", "1", "998", "ACCEPTED", "0", "0"), "'QUERY','q1'", "'WEBHOOK',NULL", 1)},
 		{"report of an unknown kind", "23514 wallet_payout_facts_outcome_check", walletFact("p-x6", "1", "998", "LOST", "0", "0")},
 		{"report cost without an asset", "23514 wallet_payout_fact_cost", strings.NewReplacer("observed_at)", "observed_at,cost_amount)", "now())", "now(),1)").Replace(fact)},
 		{"report cost too precise", "23514 wallet_payout_facts_cost_amount_amount", strings.NewReplacer("observed_at)", "observed_at,cost_asset,cost_amount)", "now())", "now(),'TRX',1.0000001)").Replace(fact)},
@@ -771,8 +772,30 @@ func TestWalletPaymentReports(t *testing.T) {
 	status("p-x4", "DISPATCHED")
 	expect(t, d.b, "(SELECT count(*)=10 FROM wallet_payout_facts) AND (SELECT array_agg(status ORDER BY withdrawal_id)=ARRAY['PARTIAL_REFUNDED','FAILED_REFUNDED','COMPLETED'] FROM wallet_withdrawals WHERE withdrawal_id<'x4')")
 	// What left beyond the orders is owed. It came back in two transfers.
-	expect(t, d.b, "(SELECT array_agg(payout_id||kind||amount ORDER BY payout_id)=ARRAY['p-x1OWED100','p-x2OWED998'] FROM wallet_overpayments WHERE wallet_account_id='w1')")
+	owed := func(want string) {
+		t.Helper()
+		expect(t, d.b, "(SELECT array_agg(payout_id||kind||amount ORDER BY payout_id,overpayment_id)=ARRAY["+want+"] FROM wallet_overpayments WHERE wallet_account_id='w1')")
+	}
+	owed("'p-x1OWED100','p-x2OWED998'")
+	// Nothing covers a debt that is still under review.
+	decide := func(payout, status string) string {
+		return "UPDATE wallet_payouts SET status='" + status + "',resolved_by='lead',resolution_reference='case-" + payout + "' WHERE payout_id='" + payout + "'"
+	}
+	d.refuse(t, []refusal{
+		{"part of a disputed payment came back", "LP013 money is under review", walletRepaid("k1", "p-x1", "100", "100")},
+		{"disputed payment came back in full", "LP013 money is under review", walletRepaid("k2", "p-x2", "998", "998")},
+		{"part decided before its last report", "LP013 no final report", decide("p-x1", "PARTIAL_PAID")},
+	})
+	// The last report on x1 says that 700 left and no more will. A person decides
+	// about both, which changes neither the debts nor the orders.
+	d.run(t, walletFact("p-x1", "3", "998", "PARTIAL", "700", "298"), decide("p-x1", "PARTIAL_PAID"), decide("p-x2", "SUCCEEDED"))
+	status("p-x1", "PARTIAL_PAID")
+	status("p-x2", "SUCCEEDED")
+	status("p-x3", "MANUAL_REVIEW")
+	owed("'p-x1OWED100','p-x2OWED998'")
+	expect(t, d.b, "(SELECT array_agg(status||settled||returned ORDER BY withdrawal_id)=ARRAY['PARTIAL_REFUNDED6000','FAILED_REFUNDED00','COMPLETED9980'] FROM wallet_withdrawals WHERE withdrawal_id<'x4')")
 	d.run(t, walletRepaid("k1", "p-x1", "100", "100"), walletRepaid("k2", "p-x2", "998", "998"))
+	owed("'p-x1OWED100','p-x1RETURNED100','p-x2OWED998','p-x2RETURNED998'")
 
 	// A report and an end meet. Whichever comes first, the report is kept and
 	// the money of a payment that may have been paid is not refunded.

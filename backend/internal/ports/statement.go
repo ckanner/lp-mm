@@ -3,11 +3,34 @@ package ports
 import (
 	"crypto/sha256"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 )
+
+// Simulated is the Env of everything a local simulator creates.
+const Simulated = "SIMULATED"
+
+// The real chains number a transaction in one of these forms. The simulator has
+// numbers of its own, which no chain would accept.
+var transactions = map[string]*regexp.Regexp{
+	"ERC20": regexp.MustCompile(`^0x[0-9a-f]{64}$`),
+	"TRC20": regexp.MustCompile(`^[0-9a-f]{64}$`),
+	"SOL":   regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{64,88}$`),
+}
+
+// TransactionID gives a transaction number its one spelling. ERC20 and TRC20
+// numbers are hexadecimal and providers differ in the letter case, which means
+// nothing. On SOL the case is part of the number.
+func TransactionID(network, id string) string {
+	if network == "ERC20" || network == "TRC20" {
+		return strings.ToLower(id)
+	}
+	return id
+}
 
 // TransferID is the identity of one external movement of funds. A webhook and
 // a statement line about the same movement carry the same six parts, and one
@@ -17,13 +40,16 @@ type TransferID struct {
 	LineIndex                                          uint32
 }
 
+// Valid is where an adapter refuses a number that the chain cannot have issued.
 func (id TransferID) Valid() bool {
-	return !slices.Contains([]string{id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}, "")
+	form := transactions[id.Network]
+	return !slices.Contains([]string{id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}, "") &&
+		(id.Env == Simulated || form == nil || form.MatchString(TransactionID(id.Network, id.ExternalTxID)))
 }
 
-// Key is a fixed-length form.
+// Key is a fixed-length form. Two spellings of one transaction share it.
 func (id TransferID) Key() string {
-	return Digest(sha256.Sum256([]byte(Canonical(id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID, fmt.Sprint(id.LineIndex)).Reveal()))).String()
+	return Digest(sha256.Sum256([]byte(Canonical(id.Env, id.ProviderAccount, id.Asset, id.Network, TransactionID(id.Network, id.ExternalTxID), fmt.Sprint(id.LineIndex)).Reveal()))).String()
 }
 
 type TransferKind string

@@ -106,84 +106,52 @@ func (t *table) within(ctx context.Context, do func(context.Context, *tx) error)
 	return nil
 }
 
-// events keeps the event rows. Each consumption holds the row of its event.
+// events keeps its event rows in the memory store and its facts in the table.
 type events struct {
 	*table
-	mu        sync.Mutex
-	locks     map[inbox.Key]*sync.Mutex
-	records   map[inbox.Key]*inbox.Record
-	order     []inbox.Key
-	conflicts map[inbox.Key]int
-}
-
-func (s *events) Receive(_ context.Context, e inbox.Event) (inbox.Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if old := s.records[e.Key]; old != nil {
-		if old.Event.Digest != e.Digest {
-			s.conflicts[e.Key]++
-			return inbox.Record{}, inbox.ErrConflict
-		}
-		return *old, nil
-	}
-	s.records[e.Key], s.locks[e.Key], s.order = &inbox.Record{Event: e, State: inbox.Received}, &sync.Mutex{}, append(s.order, e.Key)
-	return *s.records[e.Key], nil
+	*inboxmem.Store
 }
 
 func (s *events) Consume(ctx context.Context, key inbox.Key, apply func(context.Context, *tx, inbox.Event) (inbox.Result, error)) (inbox.Record, error) {
-	s.mu.Lock()
-	r, lock := s.records[key], s.locks[key]
-	s.mu.Unlock()
-	if r == nil {
-		return inbox.Record{}, inbox.ErrMissing
-	}
-	lock.Lock()
-	defer lock.Unlock()
-	s.mu.Lock()
-	next := *r
-	s.mu.Unlock()
-	if next.State == inbox.Processed {
-		next.Replay = true
-		return next, nil
-	}
-	next.Attempts++
-	err := s.within(ctx, func(ctx context.Context, x *tx) (err error) {
-		next.Result, err = apply(ctx, x, next.Event)
-		return err
+	return s.Store.Consume(ctx, key, func(ctx context.Context, _ *inboxmem.Tx, e inbox.Event) (out inbox.Result, err error) {
+		err = s.within(ctx, func(ctx context.Context, x *tx) (err error) {
+			out, err = apply(ctx, x, e)
+			return err
+		})
+		return out, err
 	})
-	if err == nil {
-		next.State = inbox.Processed
-	} else {
-		next.Result = inbox.Result{}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	*r = next
-	return next, err
 }
 
-func (s *events) Pending(_ context.Context, limit int) ([]inbox.Key, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := slices.DeleteFunc(slices.Clone(s.order), func(k inbox.Key) bool { return s.records[k].State == inbox.Processed })
-	slices.SortStableFunc(out, func(a, b inbox.Key) int { return s.records[a].Attempts - s.records[b].Attempts })
-	return out[:min(limit, len(out))], nil
+// policy waits for hours, and only the test moves the clock.
+var policy = inbox.Retry{Limit: 3, First: time.Hour, Max: 6 * time.Hour, Lease: 2 * time.Hour}
+
+type clock struct{ now time.Time }
+
+func (c *clock) store(retry inbox.Retry) *inboxmem.Store {
+	c.now = time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	return inboxmem.NewRetrying(retry, func() time.Time { return c.now })
+}
+
+func (c *clock) later(_ context.Context, d time.Duration) error {
+	c.now = c.now.Add(d)
+	return nil
 }
 
 // A lock on a row that does not exist holds nobody back, so the same first
 // payment is booked twice.
 func TestPlaceholderBeforeLock(t *testing.T) {
 	for placeholder, rule := range map[bool]string{true: "", false: "the second reader of a new subject waits for the first"} {
-		s := &events{table: &table{rows: map[string]*row{}, placeholder: placeholder}, locks: map[inbox.Key]*sync.Mutex{}, records: map[inbox.Key]*inbox.Record{}, conflicts: map[inbox.Key]int{}}
+		c := &clock{}
+		s := &events{&table{rows: map[string]*row{}, placeholder: placeholder}, c.store(policy)}
 		expect(t, inboxtest.Store[*tx]{
-			Store: s, Within: s.within, Grace: 50 * time.Millisecond,
+			Store: s, Within: s.within, Grace: 50 * time.Millisecond, Retry: policy, Later: c.later,
 			Post: func(_ context.Context, x *tx, effect string) error { x.effects = append(x.effects, effect); return nil },
 			Effects: func(context.Context) ([]string, error) {
-				s.table.mu.Lock()
-				defer s.table.mu.Unlock()
+				s.mu.Lock()
+				defer s.mu.Unlock()
 				return slices.Clone(s.effects), nil
 			},
-			Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return s.conflicts[key], nil },
+			Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return s.Conflicts(key), nil },
 		}, rule)
 	}
 }
@@ -196,6 +164,9 @@ type spoiled struct {
 	consume func(context.Context, inbox.Key, apply) (inbox.Record, error)
 	pending func(context.Context, int) ([]inbox.Key, error)
 	within  func(context.Context, func(context.Context, *inboxmem.Tx) error) error
+	claim   func(context.Context, int) ([]inbox.Key, error)
+	release func(context.Context, inbox.Key, string, string) error
+	fail    func(context.Context, inbox.Key, int, error) (inbox.State, error)
 }
 
 func (s *spoiled) Receive(ctx context.Context, e inbox.Event) (inbox.Record, error) {
@@ -208,6 +179,33 @@ func (s *spoiled) Pending(ctx context.Context, limit int) ([]inbox.Key, error) {
 	return s.pending(ctx, limit)
 }
 
+func (s *spoiled) Claim(ctx context.Context, limit int) ([]inbox.Key, error) {
+	return s.claim(ctx, limit)
+}
+func (s *spoiled) Release(ctx context.Context, key inbox.Key, by, reference string) error {
+	return s.release(ctx, key, by, reference)
+}
+
+func (s *spoiled) Fail(ctx context.Context, key inbox.Key, attempt int, cause error) (inbox.State, error) {
+	return s.fail(ctx, key, attempt, cause)
+}
+
+// failing gives every failed attempt another cause.
+func failing(cause func(error) error) func(*spoiled) {
+	return func(s *spoiled) {
+		s.consume = func(ctx context.Context, key inbox.Key, do apply) (inbox.Record, error) {
+			var original error
+			r, err := s.Store.Consume(ctx, key, func(ctx context.Context, tx *inboxmem.Tx, e inbox.Event) (out inbox.Result, err error) {
+				if out, original = do(ctx, tx, e); original != nil {
+					err = cause(original)
+				}
+				return out, err
+			})
+			return r, errors.Join(err, original)
+		}
+	}
+}
+
 // stored changes the fact that every transaction without an event leaves behind.
 func stored(change func(*inbox.Fact)) func(*spoiled) {
 	return func(s *spoiled) {
@@ -216,7 +214,7 @@ func stored(change func(*inbox.Fact)) func(*spoiled) {
 				if err := do(ctx, tx); err != nil {
 					return err
 				}
-				f, err := tx.Fact(ctx, "payout:sim:replay")
+				f, err := tx.Fact(ctx, "payout:sim:complete")
 				change(&f)
 				return errors.Join(err, tx.SetFact(ctx, f))
 			})
@@ -270,6 +268,15 @@ func TestStoreDefects(t *testing.T) {
 				return r, err
 			}
 		}},
+		"refusal without a cause": {"text that no column holds is invalid", func(s *spoiled) {
+			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
+				r, err := s.Store.Receive(ctx, e)
+				if errors.Is(err, inbox.ErrInvalid) {
+					err = errors.New("22021")
+				}
+				return r, err
+			}
+		}},
 		"conflict accepted": {"recorded as a conflict", func(s *spoiled) {
 			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
 				r, err := s.Store.Receive(ctx, e)
@@ -295,13 +302,37 @@ func TestStoreDefects(t *testing.T) {
 				return keys, err
 			}
 		}},
+		"one event for two workers": {"a claimed event is out of reach", func(s *spoiled) { s.claim = s.Store.Pending }},
+		"claims for ever": {"a claim runs out", func(s *spoiled) {
+			given := map[inbox.Key]bool{}
+			s.claim = func(ctx context.Context, limit int) ([]inbox.Key, error) {
+				keys, err := s.Store.Claim(ctx, limit)
+				keys = slices.DeleteFunc(keys, func(k inbox.Key) bool { return given[k] })
+				for _, k := range keys {
+					given[k] = true
+				}
+				return keys, err
+			}
+		}},
+		"gives up on a missing key": {"a failure has the right state", failing(func(error) error { return errors.New("failed") })},
+		"never gives up":            {"a failure has the right state", failing(func(error) error { return inbox.ErrIncomparable })},
+		"anybody reports": {"a late report leaves the lease to the newer attempt", func(s *spoiled) {
+			s.fail = func(ctx context.Context, key inbox.Key, _ int, cause error) (state inbox.State, err error) {
+				for attempt := range 9 {
+					state, err = s.Store.Fail(ctx, key, attempt, cause)
+				}
+				return state, err
+			}
+		}},
+		"release forgotten": {"a released event is due at once", func(s *spoiled) { s.release = func(context.Context, inbox.Key, string, string) error { return nil } }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := inboxmem.New()
-			s := &spoiled{m, m.Receive, m.Consume, m.Pending, m.Within}
+			now := &clock{}
+			m := now.store(policy)
+			s := &spoiled{m, m.Receive, m.Consume, m.Pending, m.Within, m.Claim, m.Release, m.Fail}
 			c.spoil(s)
 			expect(t, inboxtest.Store[*inboxmem.Tx]{
-				Store: s, Within: s.within, Grace: time.Millisecond,
+				Store: s, Within: s.within, Grace: time.Millisecond, Retry: policy, Later: now.later,
 				Post:      func(_ context.Context, tx *inboxmem.Tx, effect string) error { tx.Post(effect); return nil },
 				Effects:   func(context.Context) ([]string, error) { return m.Effects(), nil },
 				Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return m.Conflicts(key), nil },

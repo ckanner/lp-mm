@@ -141,7 +141,8 @@ func classify(err error) error {
 		case "LP005", "LP012", "LP013", "LP015", "23505":
 			return errors.Join(ErrConflict, err)
 		// LP014 names a record of another subject or of the wrong kind.
-		case "LP014", "23514", "23503", "23502":
+		// 22021 is text with a null character or broken UTF-8, which no column holds.
+		case "LP014", "23514", "23503", "23502", "22021":
 			return errors.Join(ErrInvalid, err)
 		}
 	}

@@ -91,6 +91,32 @@ func TestWalletJournalAccounts(t *testing.T) {
 		{"return into another pool", other, strings.Replace(back, "'wallet:vault'", "'wallet:vault:2'", 1)},
 		{"return with its cost as a bank charge", other, strings.Replace(back, "'wallet:cost'", "'wallet:wire'", 1)},
 	})
+
+	// Three payments of 20 for one action. It books the charge for the last one,
+	// and a payment that was late can only add what was reported since.
+	d.hold(t, "d8", "w2", "USDT", "TRC20", "100")
+	d.run(t, h.giveBack("a1", "d8"))
+	for _, id := range []string{"s1", "s2", "s3"} {
+		d.run(t, strings.Replace(h.payout(id, "a1"), "'pool',100", "'pool',20", 1)+";"+walletSend(id))
+		if id != "s3" {
+			d.run(t, walletFact(id, "1", "20", "FAILED_UNPAID", "0", "20")+";"+h.end(id, "FAILED_UNPAID"))
+		}
+	}
+	d.run(t, charged("s3", "1", "SUCCEEDED", "20", "USDT", "2")+";"+h.end("s3", "SUCCEEDED"),
+		// What another action was charged is no allowance for this one.
+		walletAction("a9", "d5", "USDT", "RETURN", "70")+walletStep("deposit", "d5", "RETURNING", ""), strings.Replace(h.payout("s9", "a9"), "'pool',100", "'pool',70", 1)+";"+walletSend("s9"),
+		charged("s9", "1", "ACCEPTED", "0", "USDT", "7"))
+	ends := func(action, total, cost string) string {
+		return postWallet("WALLET_HOLD_RETURN", action, "end", "USDT", "D wallet:w2:hold 20", "C wallet:vault 20+"+cost, "D wallet:cost "+cost) +
+			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=20,journal_id=" + journalOf("WALLET_HOLD_RETURN", action, "end") + " WHERE action_id='" + action + "';" +
+			walletStep("deposit", "d8", "COMPLIANCE_HOLD", "returned="+total+",remaining=100-"+total)
+	}
+	d.run(t, ends("a1", "20", "2"), charged("s1", "2", "SUCCEEDED", "20", "USDT", "4"), h.decide("s1", "SUCCEEDED", "NULL"),
+		walletFact("s2", "2", "20", "SUCCEEDED", "20", "0"), h.decide("s2", "SUCCEEDED", "NULL"), h.books("a2", "d8", "s1", "20"))
+	d.refuse(t, []refusal{{"cost of the action booked again with a late payment", cost, ends("a2", "40", "5")}})
+	d.run(t, ends("a2", "40", "4"), h.books("a3", "d8", "s2", "20"))
+	d.refuse(t, []refusal{{"cost of one late payment booked again with another", cost, ends("a3", "60", "1")}})
+	d.run(t, charged("s2", "3", "SUCCEEDED", "20", "USDT", "1"), ends("a3", "60", "1"))
 }
 
 // A journal may be named while lines are missing. What it says at commit counts.

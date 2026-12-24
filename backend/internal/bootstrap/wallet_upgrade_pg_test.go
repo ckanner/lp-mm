@@ -3,10 +3,18 @@
 package bootstrap
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -89,7 +97,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 42 {
+	if len(seen) != 50 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -136,6 +144,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 		t.Fatal("the worker's writes are missing")
 	}
 	testWalletRekey(t, owner, worker)
+	testWalletInbox(t, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -165,6 +174,48 @@ func testWalletTablesUpgrade(t *testing.T) {
 	}
 }
 
+// The rights of the service are enough for every statement of the inbox.
+func testWalletInbox(t *testing.T, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	vault, err := postgres.NewVault(postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	store, err := postgres.NewInbox(postgres.New(worker), "another", vault, inbox.Retry{Limit: 1, First: time.Microsecond, Max: time.Microsecond, Lease: time.Microsecond})
+	checkLocal(t, err)
+	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	refuse := true
+	merger, err := inbox.NewMerger(sealer, func(context.Context, *postgres.InboxTx, inbox.Change) (string, error) {
+		if refuse {
+			return "", errors.New("not yet")
+		}
+		return "done", nil
+	}, func(context.Context, inbox.Incident) {})
+	checkLocal(t, err)
+	service, err := inbox.New(store, merger)
+	checkLocal(t, err)
+	raw := []byte("first")
+	e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "worker"}, Raw: raw, Digest: sha256.Sum256(raw), Kind: ports.EventPayout, Evidence: inbox.Evidence{
+		Content: map[string]ports.Secret{"target": ports.NewSecret("target")}, Fact: inbox.Fact{Subject: "payout:sim:worker", Stage: inbox.Open, Outcome: "ACCEPTED", At: time.Now()}}}
+	if r, err := service.Accept(ctx, e); err == nil || r.State != inbox.Suspended {
+		t.Fatal(r.State, err)
+	}
+	other := e
+	other.Raw = []byte("second")
+	other.Digest = sha256.Sum256(other.Raw)
+	if _, err := service.Accept(ctx, other); !errors.Is(err, inbox.ErrConflict) {
+		t.Fatal(err)
+	}
+	checkLocal(t, store.Release(ctx, e.Key, "operator", "case-1"))
+	refuse = false
+	if n, err := service.Resume(ctx, 10); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if b, err := store.Backlog(ctx); err != nil || b.Suspended != 0 {
+		t.Fatal(b, err)
+	}
+}
+
 // The change of a digest key as the delivery notes describe it, with the rights
 // of the service. The owner opens the new versions first and closes them at the
 // end. The second key of a value is simulated by another digest.
@@ -182,7 +233,7 @@ func testWalletRekey(t *testing.T, owner, worker *pgxpool.Pool) {
 		}
 	}
 	guard := "INSERT INTO wallet_login_guards(entity_id,kind,subject_hmac,subject_hmac_key_version) VALUES('issuer','EMAIL',"
-	event := "INSERT INTO channel_webhook_events(provider,delivery_event_id,entity_id,kind,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,detail) VALUES('cobo','e1','issuer','PAYOUT',"
+	event := "INSERT INTO channel_webhook_events(subject,evidence_cipher,evidence_key_version,provider,delivery_event_id,entity_id,kind,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,detail) VALUES('payout:cobo:p1',decode(repeat('00',40),'hex'),1,'cobo','e1','issuer','PAYOUT',"
 	checkLocal(t, run(guard+"sha256('mail'),1)"))
 	checkLocal(t, run(event+"sha256('raw'),1,decode(repeat('00',40),'hex'),1,'{}')"))
 	// While both keys are in use a value is looked up under each of them.
@@ -199,14 +250,16 @@ func testWalletRekey(t *testing.T, owner, worker *pgxpool.Pool) {
 	moves := []string{
 		"UPDATE wallet_users SET email_hmac=sha256('mail-2'),email_hmac_key_version=2 WHERE uid='u1' AND email_hmac_key_version=1",
 		"UPDATE wallet_login_guards SET subject_hmac=sha256('mail-2'),subject_hmac_key_version=2 WHERE subject_hmac_key_version=1",
-		"UPDATE channel_webhook_events SET content_hmac=sha256('raw-2'),content_hmac_key_version=2,raw_cipher=decode(repeat('01',40),'hex'),raw_key_version=2 WHERE content_hmac_key_version=1",
+		`UPDATE channel_webhook_events SET content_hmac=sha256('raw-2'),content_hmac_key_version=2,raw_cipher=decode(repeat('01',40),'hex'),raw_key_version=2,
+		 evidence_cipher=decode(repeat('01',40),'hex'),evidence_key_version=2 WHERE content_hmac_key_version=1`,
 	}
 	for _, sql := range moves {
 		refused("LP013", sql)
 	}
 	_, err := owner.Exec(ctx, `INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES
 		('wallet_users','email_hmac_key_version',2,'owner','case-1'),('wallet_login_guards','subject_hmac_key_version',2,'owner','case-1'),
-		('channel_webhook_events','content_hmac_key_version',2,'owner','case-1'),('channel_webhook_events','raw_key_version',2,'owner','case-1')`)
+		('channel_webhook_events','content_hmac_key_version',2,'owner','case-1'),('channel_webhook_events','raw_key_version',2,'owner','case-1'),
+		('channel_webhook_events','evidence_key_version',2,'owner','case-1')`)
 	checkLocal(t, err)
 	for _, sql := range moves {
 		checkLocal(t, run(sql))
@@ -288,3 +341,102 @@ func testWalletUpgrade(t *testing.T) {
 		}
 	}
 }
+
+// The books of the customers and of the desk before there were conversions. The
+// institutional movement leaves one open lot.
+const convertUpgradeSeed = walletTablesSeed + `
+	INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES
+	 ('issuer','wallet:client','CLIENT','w1','wallet_available','USD','WALLET'),
+	 ('issuer','wallet:stock','TRADING','issuer','wallet_inventory','USDT','WALLET'),('issuer','wallet:stock','TRADING','issuer','wallet_inventory','USD','WALLET'),
+	 ('issuer','wallet:margin','FEE','issuer','convert_fee_revenue','USD','WALLET');
+	INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,locale,login_revision)
+	 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'en-US',1);
+	INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
+	 VALUES('issuer','u1',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'));
+	INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w1','u1','party1');
+	UPDATE wallet_accounts SET status='ACTIVE';
+	INSERT INTO execution_locks VALUES('issuer');
+	INSERT INTO execution_controls VALUES('issuer',1,'start','manager','','session-1',false,0,ARRAY['spot-1']);
+	INSERT INTO risk_books(entity_id) VALUES('issuer');
+	INSERT INTO position_heads(entity_id,instrument) VALUES('issuer','USDT/USD');
+	WITH e AS (INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','CLIENT','before',1000,'{}') RETURNING id)
+	 INSERT INTO risk_legs SELECT 'issuer','USDT/USD',1,e.id,-30,1,30,0,'',0,0,0,-30,1,30,0 FROM e;
+	UPDATE position_heads SET revision=1,net=-30,average=1,open_cost=30;`
+
+// Upgrade a ledger with customers and an open position, then convert, close a
+// reconciliation and report a channel with nothing but the worker's rights.
+func testWalletConvertUpgrade(t *testing.T) {
+	ctx := t.Context()
+	_, worker := upgradeCluster(t, "00042_wallet_convert.sql", convertUpgradeSeed)
+	check := func(condition string) {
+		t.Helper()
+		var ok bool
+		checkLocal(t, worker.QueryRow(ctx, "SELECT "+condition).Scan(&ok))
+		if !ok {
+			t.Fatal("assertion failed:", condition)
+		}
+	}
+	check(`lpmm_check_schema() AND (SELECT count(*)=2 FROM journals) AND (SELECT status='ACTIVE' FROM wallet_accounts)
+		AND (SELECT kind='CLIENT' FROM risk_events) AND (SELECT net=-30 AND lot_count=1 FROM position_heads) AND (SELECT quantity=30 AND revision=1 FROM position_lots)`)
+	run := func(sql string) {
+		t.Helper()
+		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
+	}
+	run(`INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,enabled,changed_by,reason)
+		 VALUES('issuer','USDT/USD','SELL',1,'ANCHORED_FIXED',0,0.1,1,100,60000,60000,true,'admin','start');
+		INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)
+		 VALUES('issuer','q1','w1','USDT/USD','SELL',1,1,'sim-market','17',clock_timestamp(),1,1,50,5,45)`)
+	value, err := amount.ParseSigned("-45", 2)
+	checkLocal(t, err)
+	key := risk.Key{Entity: "issuer", Instrument: "USDT/USD"}
+	move := risk.Conversion{Key: key, Order: "o1", Quantity: fixed("50"), Value: value, Price: fixed("1"), At: time.Unix(1, 0),
+		Window: risk.Window{Key: key, Revision: 1, LongWait: time.Second, ShortWait: time.Second}}
+	convert := func(order string) error {
+		return pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error {
+			err := postgres.New(joined{tx}).WithinFacts(ctx, func(f *postgres.Facts) error {
+				if _, err := f.Post(ctx, postgres.Journal{Entity: "issuer", Kind: "WALLET_CONVERT", Reference: "o1", Purpose: "convert", Actor: "operator", Lines: []postgres.Entry{
+					{Account: "wallet:client", Currency: "USDT", Side: "D", Amount: "50"}, {Account: "wallet:stock", Currency: "USDT", Side: "C", Amount: "50"},
+					{Account: "wallet:stock", Currency: "USD", Side: "D", Amount: "50"}, {Account: "wallet:client", Currency: "USD", Side: "C", Amount: "45"},
+					{Account: "wallet:margin", Currency: "USD", Side: "C", Amount: "5"}}}); err != nil {
+					return err
+				}
+				_, err := f.ApplyConversion(ctx, move)
+				return err
+			})
+			if err == nil {
+				_, err = tx.Exec(ctx, order)
+			}
+			return err
+		})
+	}
+	var refused *pgconn.PgError
+	if err := convert("SELECT 1"); !errors.As(err, &refused) || refused.Code != "LP016" {
+		t.Fatal("money moved without an order", err)
+	}
+	checkLocal(t, convert(`INSERT INTO wallet_convert_orders(entity_id,order_id,wallet_account_id,client_order_id,intent_hmac,intent_hmac_key_version,quote_id,pair,side,from_amount,fee_amount,to_amount,journal_id,risk_event_id)
+		SELECT 'issuer','o1','w1','c1',sha256('intent'),1,'q1','USDT/USD','SELL',50,5,45,j.id,e.id FROM journals j,risk_events e WHERE j.reference='o1' AND e.reference='o1'`))
+	check(`(SELECT net=20 AND lot_count=1 FROM position_heads) AND (SELECT quantity=20 AND revision=2 FROM position_lots) AND (SELECT consumed_by='o1' FROM wallet_convert_quotes)
+		AND (SELECT array_agg(balance::text ORDER BY account_key,currency)=ARRAY['-45','-30','-5','50','-50'] FROM ledger_accounts WHERE business_scope='WALLET' AND account_key<>'wallet:vault')`)
+	for _, sql := range []string{
+		"INSERT INTO position_lots SELECT * FROM position_lots", "UPDATE position_lots SET quantity=1", "DELETE FROM position_lots",
+		"UPDATE wallet_convert_orders SET to_amount=1", "DELETE FROM wallet_convert_orders", "UPDATE wallet_convert_quotes SET expires_at=now()",
+		"UPDATE wallet_convert_policies SET enabled=false", "UPDATE wallet_recon_runs SET cut_at=now()", "UPDATE channel_balance_snapshots SET posted=1",
+	} {
+		_, err := worker.Exec(ctx, sql)
+		if !errors.As(err, &refused) || refused.Code != "42501" {
+			t.Errorf("want a permission denial for %s, got %v", sql, err)
+		}
+	}
+	run(`INSERT INTO wallet_recon_runs(entity_id,business_day,check_code,version,cut_at,started_by) VALUES('issuer','2026-01-02','RECON-W1',1,'2026-01-03','job-1')`)
+	run(`UPDATE wallet_recon_runs SET result='MISSING_EXTERNAL',compared=0,differences=0,missing=1,findings='[{}]',finished_at=now()`)
+	run(`INSERT INTO channel_balance_snapshots(entity_id,source,provider,provider_account,currency,posted,source_reference,observed_at) VALUES('issuer','BANK','sim','va-1','USD',10,'stmt-1',now())`)
+	run(`INSERT INTO channel_health(entity_id,provider,channel,status) VALUES('issuer','sim','BANK','ONLINE')`)
+	run(`UPDATE channel_health SET status='DISCONNECTED',error_code='TIMEOUT'`)
+	check(`(SELECT result='MISSING_EXTERNAL' FROM wallet_recon_current) AND (SELECT posted=10 FROM channel_balance_latest) AND (SELECT last_success_at<checked_at FROM channel_health)
+		AND (SELECT count(*)=0 FROM wallet_held_funds) AND lpmm_check_schema()`)
+}
+
+// The store joins the transaction of the caller.
+type joined struct{ pgx.Tx }
+
+func (j joined) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) { return j.Begin(ctx) }

@@ -16,7 +16,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
-const Env = "SIMULATED"
+const Env = ports.Simulated
 
 // Reply is one injected transport fault. The Lost variants drop the request
 // before it takes effect. The Executed variants lose only the answer. A caller

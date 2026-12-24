@@ -109,6 +109,22 @@ func (f Fill) Valid() bool {
 		(asset.MatchString(f.FeeCurrency) || f.Fee.Sign() == 0 && f.FeeCurrency == "") && instant(f.At) && f.Window.ValidFor(f.Key)
 }
 
+// Conversion is what a wallet customer exchanged at a quoted price. Quantity
+// and Value are the amounts that changed hands, spread and fee inside, seen from
+// the desk. Neither is rounded again here.
+type Conversion struct {
+	Key
+	Order                  string
+	Quantity, Value, Price amount.Decimal // signed desk base, opposite counter-value and the positive quoted rate
+	At                     time.Time
+	Window                 Window
+}
+
+func (c Conversion) Valid() bool {
+	return c.Key.Valid() && c.Quantity.Sign()*c.Value.Sign() == -1 && c.Price.Sign() > 0 && bounded(c.Quantity, c.Value, c.Price) &&
+		instant(c.At) && c.Window.ValidFor(c.Key)
+}
+
 func (p Position) balances() Projection {
 	return Projection{p.Revision, p.Net, p.Average, p.OpenCost, p.Realized, p.ExcessSince}
 }
