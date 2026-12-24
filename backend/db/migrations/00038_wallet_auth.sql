@@ -37,6 +37,21 @@ CREATE TABLE wallet_rekeys (
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
+-- Which key may be taken next, for which column of which table. The service
+-- reads this and cannot write it, or it could give any sealed value and digest
+-- another content and call that a new key. Only while an entry is open are rows
+-- moved to it, and each row at most once.
+CREATE TABLE wallet_key_versions (
+    table_name text NOT NULL CHECK (table_name ~ '^[a-z][a-z_]{0,62}$'),
+    key_column text NOT NULL CHECK (key_column ~ '^[a-z][a-z_]{0,50}_key_version$'),
+    key_version integer NOT NULL CHECK (key_version > 1),
+    registered_by text NOT NULL CHECK (registered_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    registered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    closed_at timestamptz,
+    PRIMARY KEY (table_name, key_column, key_version)
+);
+
 -- Before-row triggers fire in name order: clock, columns, once, revision, state.
 -- The database clock writes the named columns. A caller can say that something
 -- happened, never when.
@@ -65,11 +80,16 @@ $$;
 -- +goose StatementEnd
 
 -- Only the named columns may change and no row is ever deleted. Besides that a
--- digest key may be replaced, which leaves its own entry.
+-- digest key may be replaced by a registered one, which leaves its own entry.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_columns() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' AND wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
+        IF EXISTS (SELECT FROM jsonb_object_keys(to_jsonb(NEW)) k WHERE k LIKE '%\_key\_version' AND to_jsonb(NEW) -> k <> to_jsonb(OLD) -> k
+            AND NOT EXISTS (SELECT FROM wallet_key_versions v WHERE v.table_name = TG_TABLE_NAME AND v.key_column = k
+                AND v.key_version = (to_jsonb(NEW) ->> k)::int AND v.closed_at IS NULL)) THEN
+            RAISE EXCEPTION 'this key is not registered for %', TG_TABLE_NAME USING ERRCODE = 'LP013';
+        END IF;
         INSERT INTO wallet_rekeys (table_name, row_key, old_versions, new_versions)
         SELECT TG_TABLE_NAME, (SELECT jsonb_object_agg(a.attname, to_jsonb(NEW) -> a.attname) FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
             WHERE i.indrelid = TG_RELID AND i.indisprimary), jsonb_object_agg(k, to_jsonb(OLD) -> k), jsonb_object_agg(k, to_jsonb(NEW) -> k)
@@ -103,6 +123,11 @@ CREATE TRIGGER wallet_rekeys_direct BEFORE INSERT ON wallet_rekeys
 CREATE TRIGGER wallet_rekeys_facts BEFORE UPDATE OR DELETE ON wallet_rekeys
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
+CREATE TRIGGER wallet_key_versions_clock BEFORE INSERT OR UPDATE ON wallet_key_versions
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('registered_at', 'closed_at');
+CREATE TRIGGER wallet_key_versions_columns BEFORE UPDATE OR DELETE ON wallet_key_versions
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('closed_at');
+
 -- Attached with a condition. Repeating the same value is refused as well, so
 -- the caller learns that it was not the first.
 -- +goose StatementBegin
@@ -112,6 +137,8 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+CREATE TRIGGER wallet_key_versions_once_closed_at BEFORE UPDATE OF closed_at ON wallet_key_versions
+    FOR EACH ROW WHEN (OLD.closed_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 
 -- Arguments: column, initial states, then every permitted move as FROM>TO.
 -- +goose StatementBegin
@@ -444,12 +471,14 @@ BEGIN
         OR NEW.fund_revision <> OLD.fund_revision) AND NEW.identity_revision = OLD.identity_revision THEN
         RAISE EXCEPTION 'a credential change must end older sessions' USING ERRCODE = 'LP013';
     END IF;
-    IF (NEW.email_hmac, NEW.email_hmac_key_version) <> (OLD.email_hmac, OLD.email_hmac_key_version) AND NOT EXISTS (
+    -- The sealed address counts as well: the mails go there.
+    IF (NEW.email_hmac, NEW.email_hmac_key_version, NEW.email_cipher, NEW.email_key_version)
+        <> (OLD.email_hmac, OLD.email_hmac_key_version, OLD.email_cipher, OLD.email_key_version) AND NOT EXISTS (
         SELECT FROM wallet_email_changes c WHERE c.entity_id = NEW.entity_id AND c.uid = NEW.uid
           AND c.status = 'COMPLETED' AND c.identity_revision = OLD.identity_revision
           AND c.old_email_hmac = OLD.email_hmac AND c.new_email_hmac = NEW.email_hmac
           AND c.new_email_hmac_key_version = NEW.email_hmac_key_version
-          AND c.new_email_cipher = NEW.email_cipher
+          AND c.new_email_cipher = NEW.email_cipher AND c.new_email_key_version = NEW.email_key_version
     ) THEN
         RAISE EXCEPTION 'the new address is not confirmed' USING ERRCODE = 'LP013';
     END IF;
@@ -674,14 +703,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
+    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live wallet identities in %', kept USING ERRCODE = 'LP007';
@@ -693,5 +722,5 @@ $$;
 ALTER TABLE wallet_users DROP CONSTRAINT wallet_users_login, DROP CONSTRAINT wallet_users_fund;
 DROP TABLE wallet_mail_outbox, wallet_recoveries, wallet_login_guards, wallet_security_events, wallet_security_cooldowns,
     wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
-    wallet_login_credentials, wallet_users, wallet_rekeys;
+    wallet_login_credentials, wallet_users, wallet_rekeys, wallet_key_versions;
 DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_user_security(), wallet_lock_held();

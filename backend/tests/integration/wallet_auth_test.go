@@ -316,7 +316,7 @@ func (d *walletTables) users(t *testing.T) {
 func TestWalletAuthTables(t *testing.T) {
 	d := openTables(t, "00037_wallet_ledger")
 	d.reversible(t, "00038_wallet_auth")
-	d.names = append(d.names, "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
+	d.names = append(d.names, "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
 		"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	d.users(t)
 	fund := `INSERT INTO wallet_fund_passwords(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer',`
@@ -392,8 +392,12 @@ func TestWalletAuthTables(t *testing.T) {
 		{"email without confirmation", "LP013 the new address is not confirmed", "UPDATE wallet_users SET email_hmac=#next@mail#,email_cipher=~next~,identity_revision=3 WHERE uid='u1'"},
 		{"email confirmed for an earlier identity", "LP013 the new address is not confirmed", "UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET identity_revision=3 WHERE uid='u1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_cipher=~next~,identity_revision=4 WHERE uid='u1'"},
 		{"email stored as another address", "LP013 the new address is not confirmed", "UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_cipher=~evil~,identity_revision=3 WHERE uid='u1'"},
+		{"email sealed again without a change", "LP013 the new address is not confirmed", "UPDATE wallet_users SET email_cipher=~evil~ WHERE uid='u1'"},
+		{"email digest alone", "LP013 the new address is not confirmed", "UPDATE wallet_users SET email_hmac=#evil@mail#,identity_revision=3 WHERE uid='u1'"},
+		{"email key alone", "LP013 the new address is not confirmed", "UPDATE wallet_users SET email_key_version=2 WHERE uid='u1'"},
+		{"email sealed under another key", "LP013 the new address is not confirmed", "UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_cipher=~next~,email_key_version=2,identity_revision=3 WHERE uid='u1'"},
 		{"email under another digest key", "LP013 the new address is not confirmed", "UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_hmac_key_version=2,email_cipher=~next~,identity_revision=3 WHERE uid='u1'"},
-		{"email changed under the key before", "LP013 the new address is not confirmed", "UPDATE wallet_users SET email_hmac=#u1@key2#,email_hmac_key_version=2 WHERE uid='u1'; UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_hmac_key_version=1,email_cipher=~next~,identity_revision=3 WHERE uid='u1'"},
+		{"email changed under the key before", "LP013 the new address is not confirmed", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'owner','case-1'); UPDATE wallet_users SET email_hmac=#u1@key2#,email_hmac_key_version=2 WHERE uid='u1'; UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#next@mail#,email_hmac_key_version=1,email_cipher=~next~,identity_revision=3 WHERE uid='u1'"},
 		{"email with the digest of another address", "LP013 the new address is not confirmed", "UPDATE wallet_email_changes SET new_confirmed_at=now(),status='COMPLETED' WHERE change_id='e1'; UPDATE wallet_users SET email_hmac=#evil@mail#,email_cipher=~next~,identity_revision=3 WHERE uid='u1'"},
 		{"digest key relabelled", "LP013 the new address is not confirmed", "UPDATE wallet_users SET email_hmac_key_version=2,identity_revision=3 WHERE uid='u1'"},
 		{"digest key relabelled in silence", "LP013 must end older sessions", "UPDATE wallet_users SET email_hmac_key_version=2 WHERE uid='u1'"},
@@ -496,15 +500,21 @@ func TestWalletAuthTables(t *testing.T) {
 	d.refuse(t, []refusal{
 		{"key change written by hand", "LP003 write its history", "INSERT INTO wallet_rekeys(table_name,row_key,old_versions,new_versions) VALUES('wallet_users','{}','{}','{}')"},
 		{"key change rewritten", "LP003", "UPDATE wallet_rekeys SET new_versions='{}'"},
+		{"registered key rewritten", "LP003", "UPDATE wallet_key_versions SET key_version=9 WHERE table_name='wallet_users' AND key_column='email_hmac_key_version'"},
+		{"registered key erased", "LP003", "DELETE FROM wallet_key_versions"},
+		{"registered key opened again", "LP013 was already decided", "UPDATE wallet_key_versions SET closed_at=now(); UPDATE wallet_key_versions SET closed_at=NULL"},
 	})
+	d.run(t, "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference,registered_at) VALUES('wallet_users','email_hmac_key_version',3,'owner','case-2','2001-01-01')",
+		"UPDATE wallet_key_versions SET closed_at='2001-01-01' WHERE key_version=2")
+	expect(t, d.b, "(SELECT bool_and(registered_at>now()-interval '10 minutes' AND (closed_at IS NULL)=(key_version=3) AND coalesce(closed_at>=registered_at,true)) FROM wallet_key_versions)")
 	// Only the digest moves on. The entry names the key that changed.
 	d.run(t, "UPDATE wallet_users SET email_hmac=#u2@key3#,email_hmac_key_version=email_hmac_key_version+1 WHERE uid='u2'")
 	expect(t, d.b, "(SELECT (old_versions,new_versions)=('{\"email_hmac_key_version\":2}','{\"email_hmac_key_version\":3}') FROM wallet_rekeys ORDER BY rekey_id DESC LIMIT 1)")
 	t.Run("malformed", func(t *testing.T) {
-		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-13:]...)
+		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-14:]...)
 	})
 	t.Run("downgrade", func(t *testing.T) {
-		d.keeps(t, "00038_wallet_auth", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
+		d.keeps(t, "00038_wallet_auth", "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
 			"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	})
 

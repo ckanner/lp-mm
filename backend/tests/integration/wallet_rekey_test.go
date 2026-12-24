@@ -22,7 +22,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		requireOK(t, err)
 		// With another value and version, and what stays the same.
-		change, rest, digest, sealed := []string{}, "to_jsonb(r)", "", ""
+		change, keys, rest, digest, sealed := []string{}, []string{}, "to_jsonb(r)", "", ""
 		for _, c := range columns {
 			key, next := c+"_key_version", c+"=sha256("+c+")"
 			if short, ok := strings.CutSuffix(c, "_cipher"); ok {
@@ -33,7 +33,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			} else {
 				digest = c
 			}
-			change = append(change, next, key+"="+key+"+1")
+			change, keys = append(change, next, key+"="+key+"+1"), append(keys, key)
 			rest += "-'" + c + "'-'" + key + "'"
 		}
 		set, clock := strings.Join(change, ","), ""
@@ -43,6 +43,27 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			requireOK(t, d.b.QueryRow(ctx, "SELECT jsonb_agg("+rest+" ORDER BY "+rest+")::text FROM "+table+" r").Scan(&out))
 			return out
 		}
+		// Without an open entry of the owner for just this column the service could
+		// give the row another content and call it a new key.
+		move := "UPDATE " + table + " SET " + set
+		register := "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) "
+		each := register + "SELECT DISTINCT '" + table + "',k,(to_jsonb(r)->>k)::int+1,'owner','case-1' FROM " + table + " r,jsonb_object_keys(to_jsonb(r)) k WHERE k LIKE '%\\_key\\_version' AND to_jsonb(r)->k<>'null' AND k=ANY('{" + strings.Join(keys, ",") + "}')"
+		unregistered := map[string]string{
+			"key that nobody registered": "",
+			"key of another table":       strings.Replace(each, "'"+table+"'", "'wallet_other'", 1) + ";",
+			"key of another column":      strings.Replace(each, ",k,", ",'other_key_version',", 1) + ";",
+			"key after the next":         strings.Replace(each, "+1,", "+2,", 1) + ";",
+			"key that was closed":        each + ";UPDATE wallet_key_versions SET closed_at=now() WHERE closed_at IS NULL;",
+		}
+		if len(keys) > 1 {
+			unregistered["one key of two"] = each + " AND k<>'" + keys[0] + "';"
+		}
+		for name, first := range unregistered {
+			if err := d.try(ctx, d.a, first+move); !refusedBy(err, "LP013 not registered") {
+				t.Errorf("%s: %s was not refused: %v", table, name, err)
+			}
+		}
+		d.run(t, each)
 		before, all := read(), d.facts(t)
 		one := " WHERE ctid=(SELECT min(ctid) FROM " + table + ")"
 		bad := map[string]string{
@@ -62,7 +83,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		if sealed != "" {
 			bad["sealed value under the old key"] = strings.Replace(set, strings.TrimSuffix(sealed, "_cipher")+"_key_version+1", strings.TrimSuffix(sealed, "_cipher")+"_key_version", 1)
 		}
-		if sealed != "" && table != "wallet_users" {
+		if sealed != "" {
 			key := strings.TrimSuffix(sealed, "_cipher") + "_key_version"
 			bad["sealed value alone"] = sealed + "=" + sealed + "||'\\x01'," + key + "=" + key + "+1"
 		}

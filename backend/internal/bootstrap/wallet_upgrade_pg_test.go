@@ -74,7 +74,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	seen := map[string]bool{}
 	for _, f := range fields {
 		change := "UPDATE " + f.Table + " SET " + f.Column + "=DEFAULT WHERE false"
-		if f.Mutable {
+		if f.Mutable && f.Table != "wallet_key_versions" {
 			_, err := worker.Exec(ctx, change)
 			checkLocal(t, err)
 		} else {
@@ -89,9 +89,10 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 41 {
+	if len(seen) != 42 {
 		t.Fatal("tables were not covered", len(seen))
 	}
+	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
 	// A table and a trigger of its own would let a role write protected history.
 	// Neither step is possible, and the second is refused even without the first.
 	for _, role := range []string{"lpmm_app", "lpmm_receipt"} {
@@ -134,10 +135,12 @@ func testWalletTablesUpgrade(t *testing.T) {
 	if !ok {
 		t.Fatal("the worker's writes are missing")
 	}
-	testWalletRekey(t, worker)
+	testWalletRekey(t, owner, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
+		"GRANT INSERT ON wallet_key_versions TO lpmm_app",
+		"GRANT UPDATE(closed_at) ON wallet_key_versions TO lpmm_app",
 		"GRANT SELECT(email_cipher) ON wallet_users TO lpmm_receipt",
 		"GRANT SELECT ON kyc_drafts TO PUBLIC",
 		"ALTER TABLE wallet_payouts DISABLE TRIGGER USER",
@@ -163,8 +166,9 @@ func testWalletTablesUpgrade(t *testing.T) {
 }
 
 // The change of a digest key as the delivery notes describe it, with the rights
-// of the service. The second key of a value is simulated by another digest.
-func testWalletRekey(t *testing.T, worker *pgxpool.Pool) {
+// of the service. The owner opens the new versions first and closes them at the
+// end. The second key of a value is simulated by another digest.
+func testWalletRekey(t *testing.T, owner, worker *pgxpool.Pool) {
 	t.Helper()
 	ctx := t.Context()
 	run := func(sql string) error {
@@ -192,13 +196,26 @@ func testWalletRekey(t *testing.T, worker *pgxpool.Pool) {
 	refused("LP003", "UPDATE wallet_login_guards SET subject_hmac=sha256('mail-2')")
 	refused("LP003", "UPDATE channel_webhook_events SET raw_cipher=decode(repeat('01',40),'hex')")
 	refused("LP003", "INSERT INTO wallet_rekeys(table_name,row_key,old_versions,new_versions) VALUES('wallet_users','{}','{}','{}')")
-	for _, sql := range []string{
+	moves := []string{
 		"UPDATE wallet_users SET email_hmac=sha256('mail-2'),email_hmac_key_version=2 WHERE uid='u1' AND email_hmac_key_version=1",
 		"UPDATE wallet_login_guards SET subject_hmac=sha256('mail-2'),subject_hmac_key_version=2 WHERE subject_hmac_key_version=1",
 		"UPDATE channel_webhook_events SET content_hmac=sha256('raw-2'),content_hmac_key_version=2,raw_cipher=decode(repeat('01',40),'hex'),raw_key_version=2 WHERE content_hmac_key_version=1",
-	} {
+	}
+	for _, sql := range moves {
+		refused("LP013", sql)
+	}
+	_, err := owner.Exec(ctx, `INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES
+		('wallet_users','email_hmac_key_version',2,'owner','case-1'),('wallet_login_guards','subject_hmac_key_version',2,'owner','case-1'),
+		('channel_webhook_events','content_hmac_key_version',2,'owner','case-1'),('channel_webhook_events','raw_key_version',2,'owner','case-1')`)
+	checkLocal(t, err)
+	for _, sql := range moves {
 		checkLocal(t, run(sql))
 	}
+	_, err = owner.Exec(ctx, "UPDATE wallet_key_versions SET closed_at=now()")
+	checkLocal(t, err)
+	// A row that was still written with the old key waits for another opening.
+	checkLocal(t, run(guard+"sha256('late'),1)"))
+	refused("LP013", "UPDATE wallet_login_guards SET subject_hmac=sha256('late-2'),subject_hmac_key_version=2 WHERE subject_hmac_key_version=1")
 	checkLocal(t, worker.QueryRow(ctx, both).Scan(&ok))
 	if !ok {
 		t.Fatal("the row was not found under the new key")
