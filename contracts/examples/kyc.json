@@ -1,0 +1,2077 @@
+{
+ "today": "2026-12-24",
+ "forms": {
+  "china": {
+   "applicantType": "INDIVIDUAL",
+   "fields": {
+    "firstName": "Wei",
+    "lastName": "Sample",
+    "nativeLanguageEnglish": "false",
+    "phone": "+8613800000000",
+    "email": "wei@example.test",
+    "street": "1 Sample Road",
+    "city": "Sample City",
+    "gender": "FEMALE",
+    "birthDate": "1990-02-28",
+    "passportNumber": "X00000001",
+    "profile": "Synthetic applicant.",
+    "wealthSource": "Salary.",
+    "politicallyExposed": "false",
+    "restrictedCountryTies": "false",
+    "declaration": "true",
+    "nativeName": "样本",
+    "state": "北京市",
+    "postalCode": "100000",
+    "residenceCountry": "CN",
+    "nationality": "CN",
+    "idIssuingCountry": "CN",
+    "chinaIdNumber": "11010519491231002X"
+   },
+   "documents": [
+    {
+     "slot": "passport"
+    },
+    {
+     "slot": "wealthProof"
+    },
+    {
+     "slot": "addressProof"
+    },
+    {
+     "slot": "selfieWithNote"
+    },
+    {
+     "slot": "chinaIdFront"
+    },
+    {
+     "slot": "chinaIdBack"
+    }
+   ]
+  },
+  "america": {
+   "applicantType": "INDIVIDUAL",
+   "fields": {
+    "firstName": "Wei",
+    "lastName": "Sample",
+    "nativeLanguageEnglish": "true",
+    "phone": "+12025550100",
+    "email": "wei@example.test",
+    "street": "1 Sample Road",
+    "city": "Sample City",
+    "gender": "FEMALE",
+    "birthDate": "1990-02-28",
+    "passportNumber": "X00000001",
+    "profile": "Synthetic applicant.",
+    "wealthSource": "Salary.",
+    "politicallyExposed": "false",
+    "restrictedCountryTies": "false",
+    "declaration": "true",
+    "middleName": "Q",
+    "state": "NY",
+    "postalCode": "10001",
+    "residenceCountry": "US",
+    "nationality": "US",
+    "idIssuingCountry": "US",
+    "ssn": "123-45-6789"
+   },
+   "documents": [
+    {
+     "slot": "passport"
+    },
+    {
+     "slot": "wealthProof"
+    },
+    {
+     "slot": "addressProof"
+    },
+    {
+     "slot": "selfieWithNote"
+    }
+   ]
+  },
+  "elsewhere": {
+   "applicantType": "INDIVIDUAL",
+   "fields": {
+    "firstName": "Wei",
+    "lastName": "Sample",
+    "nativeLanguageEnglish": "false",
+    "phone": "+85220000000",
+    "email": "wei@example.test",
+    "street": "1 Sample Road",
+    "city": "Sample City",
+    "gender": "FEMALE",
+    "birthDate": "1990-02-28",
+    "passportNumber": "X00000001",
+    "profile": "Synthetic applicant.",
+    "wealthSource": "Salary.",
+    "politicallyExposed": "false",
+    "restrictedCountryTies": "false",
+    "declaration": "true",
+    "nativeName": "樣本",
+    "residenceCountry": "HK",
+    "nationality": "HK",
+    "idIssuingCountry": "HK"
+   },
+   "documents": [
+    {
+     "slot": "passport"
+    },
+    {
+     "slot": "wealthProof"
+    },
+    {
+     "slot": "addressProof"
+    },
+    {
+     "slot": "selfieWithNote"
+    }
+   ]
+  },
+  "company": {
+   "applicantType": "BUSINESS",
+   "fields": {
+    "companyName": "Sample Inc",
+    "nativeLanguageEnglish": "true",
+    "registrationCountry": "US",
+    "registrationState": "DE",
+    "registrationDate": "2020-02-29",
+    "registrationNumber": "00-0000001",
+    "operatingCountry": "US",
+    "operatingStreet": "1 Sample Road",
+    "operatingCity": "Sample City",
+    "operatingState": "NY",
+    "website": "none",
+    "principalName": "Pat Sample",
+    "principalTitle": "Director",
+    "principalPhone": "+12025550101",
+    "principalEmail": "pat@example.test",
+    "ownersAboveThreshold": "true",
+    "businessDescription": "Synthetic business.",
+    "fundsSource": "Revenue.",
+    "accountPurpose": "Payments.",
+    "customerProfile": "Merchants.",
+    "regulatoryAction": "false",
+    "restrictedCountryTies": "false",
+    "declaration": "true",
+    "submitterName": "Pat Sample",
+    "submitterTitle": "Director"
+   },
+   "owners": [
+    {
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "true",
+      "control": "false",
+      "percent": "25.00",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    },
+    {
+     "ownerId": "7d2e9c41-5b3a-4f6d-8c7e-1f2a3b4c5d6e",
+     "fields": {
+      "name": "Kim Sample",
+      "principal": "false",
+      "ownership": "false",
+      "control": "true",
+      "controlDescription": "Chair of the board",
+      "birthDate": "1981-01-01",
+      "nationality": "CA",
+      "idType": "DRIVER_LICENSE",
+      "idNumber": "D0000003"
+     }
+    }
+   ],
+   "documents": [
+    {
+     "slot": "incorporation"
+    },
+    {
+     "slot": "governance"
+    },
+    {
+     "slot": "operatingAddressProof"
+    },
+    {
+     "slot": "companyWealthProof"
+    },
+    {
+     "slot": "ownershipChart"
+    },
+    {
+     "slot": "ownerId",
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f"
+    },
+    {
+     "slot": "ownerId",
+     "ownerId": "7d2e9c41-5b3a-4f6d-8c7e-1f2a3b4c5d6e"
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "name": "完整 china",
+   "form": "china",
+   "want": []
+  },
+  {
+   "name": "完整 america",
+   "form": "america",
+   "want": []
+  },
+  {
+   "name": "完整 elsewhere",
+   "form": "elsewhere",
+   "want": []
+  },
+  {
+   "name": "完整 company",
+   "form": "company",
+   "want": []
+  },
+  {
+   "name": "缺 firstName",
+   "form": "china",
+   "fields": {
+    "firstName": null
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "缺 lastName",
+   "form": "china",
+   "fields": {
+    "lastName": null
+   },
+   "want": [
+    "lastName"
+   ]
+  },
+  {
+   "name": "缺 nativeLanguageEnglish",
+   "form": "china",
+   "fields": {
+    "nativeLanguageEnglish": null
+   },
+   "want": [
+    "nativeLanguageEnglish"
+   ]
+  },
+  {
+   "name": "缺 phone",
+   "form": "china",
+   "fields": {
+    "phone": null
+   },
+   "want": [
+    "phone"
+   ]
+  },
+  {
+   "name": "缺 email",
+   "form": "china",
+   "fields": {
+    "email": null
+   },
+   "want": [
+    "email"
+   ]
+  },
+  {
+   "name": "缺 street",
+   "form": "china",
+   "fields": {
+    "street": null
+   },
+   "want": [
+    "street"
+   ]
+  },
+  {
+   "name": "缺 city",
+   "form": "china",
+   "fields": {
+    "city": null
+   },
+   "want": [
+    "city"
+   ]
+  },
+  {
+   "name": "缺 idIssuingCountry",
+   "form": "china",
+   "fields": {
+    "idIssuingCountry": null
+   },
+   "want": [
+    "idIssuingCountry"
+   ]
+  },
+  {
+   "name": "缺 gender",
+   "form": "china",
+   "fields": {
+    "gender": null
+   },
+   "want": [
+    "gender"
+   ]
+  },
+  {
+   "name": "缺 birthDate",
+   "form": "china",
+   "fields": {
+    "birthDate": null
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "缺 passportNumber",
+   "form": "china",
+   "fields": {
+    "passportNumber": null
+   },
+   "want": [
+    "passportNumber"
+   ]
+  },
+  {
+   "name": "缺 profile",
+   "form": "china",
+   "fields": {
+    "profile": null
+   },
+   "want": [
+    "profile"
+   ]
+  },
+  {
+   "name": "缺 wealthSource",
+   "form": "china",
+   "fields": {
+    "wealthSource": null
+   },
+   "want": [
+    "wealthSource"
+   ]
+  },
+  {
+   "name": "缺 politicallyExposed",
+   "form": "china",
+   "fields": {
+    "politicallyExposed": null
+   },
+   "want": [
+    "politicallyExposed"
+   ]
+  },
+  {
+   "name": "缺 restrictedCountryTies",
+   "form": "china",
+   "fields": {
+    "restrictedCountryTies": null
+   },
+   "want": [
+    "restrictedCountryTies"
+   ]
+  },
+  {
+   "name": "缺 declaration",
+   "form": "china",
+   "fields": {
+    "declaration": null
+   },
+   "want": [
+    "declaration"
+   ]
+  },
+  {
+   "name": "企业缺 companyName",
+   "form": "company",
+   "fields": {
+    "companyName": null
+   },
+   "want": [
+    "companyName"
+   ]
+  },
+  {
+   "name": "企业缺 registrationDate",
+   "form": "company",
+   "fields": {
+    "registrationDate": null
+   },
+   "want": [
+    "registrationDate"
+   ]
+  },
+  {
+   "name": "企业缺 registrationNumber",
+   "form": "company",
+   "fields": {
+    "registrationNumber": null
+   },
+   "want": [
+    "registrationNumber"
+   ]
+  },
+  {
+   "name": "企业缺 operatingStreet",
+   "form": "company",
+   "fields": {
+    "operatingStreet": null
+   },
+   "want": [
+    "operatingStreet"
+   ]
+  },
+  {
+   "name": "企业缺 operatingCity",
+   "form": "company",
+   "fields": {
+    "operatingCity": null
+   },
+   "want": [
+    "operatingCity"
+   ]
+  },
+  {
+   "name": "企业缺 website",
+   "form": "company",
+   "fields": {
+    "website": null
+   },
+   "want": [
+    "website"
+   ]
+  },
+  {
+   "name": "企业缺 principalName",
+   "form": "company",
+   "fields": {
+    "principalName": null
+   },
+   "want": [
+    "principalName"
+   ]
+  },
+  {
+   "name": "企业缺 principalTitle",
+   "form": "company",
+   "fields": {
+    "principalTitle": null
+   },
+   "want": [
+    "principalTitle"
+   ]
+  },
+  {
+   "name": "企业缺 principalPhone",
+   "form": "company",
+   "fields": {
+    "principalPhone": null
+   },
+   "want": [
+    "principalPhone"
+   ]
+  },
+  {
+   "name": "企业缺 principalEmail",
+   "form": "company",
+   "fields": {
+    "principalEmail": null
+   },
+   "want": [
+    "principalEmail"
+   ]
+  },
+  {
+   "name": "企业缺 ownersAboveThreshold",
+   "form": "company",
+   "fields": {
+    "ownersAboveThreshold": null
+   },
+   "want": [
+    "ownersAboveThreshold"
+   ]
+  },
+  {
+   "name": "企业缺 businessDescription",
+   "form": "company",
+   "fields": {
+    "businessDescription": null
+   },
+   "want": [
+    "businessDescription"
+   ]
+  },
+  {
+   "name": "企业缺 fundsSource",
+   "form": "company",
+   "fields": {
+    "fundsSource": null
+   },
+   "want": [
+    "fundsSource"
+   ]
+  },
+  {
+   "name": "企业缺 accountPurpose",
+   "form": "company",
+   "fields": {
+    "accountPurpose": null
+   },
+   "want": [
+    "accountPurpose"
+   ]
+  },
+  {
+   "name": "企业缺 customerProfile",
+   "form": "company",
+   "fields": {
+    "customerProfile": null
+   },
+   "want": [
+    "customerProfile"
+   ]
+  },
+  {
+   "name": "企业缺 regulatoryAction",
+   "form": "company",
+   "fields": {
+    "regulatoryAction": null
+   },
+   "want": [
+    "regulatoryAction"
+   ]
+  },
+  {
+   "name": "企业缺 restrictedCountryTies",
+   "form": "company",
+   "fields": {
+    "restrictedCountryTies": null
+   },
+   "want": [
+    "restrictedCountryTies"
+   ]
+  },
+  {
+   "name": "企业缺 declaration",
+   "form": "company",
+   "fields": {
+    "declaration": null
+   },
+   "want": [
+    "declaration"
+   ]
+  },
+  {
+   "name": "企业缺 submitterName",
+   "form": "company",
+   "fields": {
+    "submitterName": null
+   },
+   "want": [
+    "submitterName"
+   ]
+  },
+  {
+   "name": "企业缺 submitterTitle",
+   "form": "company",
+   "fields": {
+    "submitterTitle": null
+   },
+   "want": [
+    "submitterTitle"
+   ]
+  },
+  {
+   "name": "受益人缺 name",
+   "form": "company",
+   "owner": {
+    "name": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.name"
+   ]
+  },
+  {
+   "name": "受益人缺 birthDate",
+   "form": "company",
+   "owner": {
+    "birthDate": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.birthDate"
+   ]
+  },
+  {
+   "name": "受益人缺 nationality",
+   "form": "company",
+   "owner": {
+    "nationality": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.nationality"
+   ]
+  },
+  {
+   "name": "受益人缺 idType",
+   "form": "company",
+   "owner": {
+    "idType": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.idType"
+   ]
+  },
+  {
+   "name": "受益人缺 idNumber",
+   "form": "company",
+   "owner": {
+    "idNumber": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.idNumber"
+   ]
+  },
+  {
+   "name": "受益人缺 control",
+   "form": "company",
+   "owner": {
+    "control": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.control"
+   ]
+  },
+  {
+   "name": "受益人缺 principal",
+   "form": "company",
+   "owner": {
+    "principal": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.principal",
+    "owners"
+   ]
+  },
+  {
+   "name": "受益人缺 ownership，比例随之多余",
+   "form": "company",
+   "owner": {
+    "ownership": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.ownership",
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.percent"
+   ]
+  },
+  {
+   "name": "只有空白等于没有填写",
+   "form": "china",
+   "fields": {
+    "firstName": "  \t　"
+   },
+   "want": [
+    "firstName"
+   ]
+  },
+  {
+   "name": "空的选填项等于没有填写",
+   "form": "china",
+   "fields": {
+    "middleName": ""
+   },
+   "want": []
+  },
+  {
+   "name": "选填项超长",
+   "form": "america",
+   "fields": {
+    "middleName": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+   },
+   "want": [
+    "middleName"
+   ],
+   "draft": [
+    "middleName"
+   ]
+  },
+  {
+   "name": "缺国籍，中国证件随之多余",
+   "form": "china",
+   "fields": {
+    "nationality": null
+   },
+   "want": [
+    "nationality",
+    "chinaIdNumber",
+    "attachments.chinaIdFront",
+    "attachments.chinaIdBack"
+   ]
+  },
+  {
+   "name": "中国籍缺身份证号",
+   "form": "china",
+   "fields": {
+    "chinaIdNumber": null
+   },
+   "want": [
+    "chinaIdNumber"
+   ]
+  },
+  {
+   "name": "美国籍填了身份证号",
+   "form": "america",
+   "fields": {
+    "chinaIdNumber": "11010519491231002X"
+   },
+   "want": [
+    "chinaIdNumber"
+   ]
+  },
+  {
+   "name": "美国籍缺 SSN",
+   "form": "america",
+   "fields": {
+    "ssn": null
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "非美国籍填了 SSN",
+   "form": "elsewhere",
+   "fields": {
+    "ssn": "123-45-6789"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "多余字段为空时不算提交",
+   "form": "america",
+   "fields": {
+    "chinaIdNumber": ""
+   },
+   "want": []
+  },
+  {
+   "name": "中国籍缺身份证正面",
+   "form": "china",
+   "without": [
+    "chinaIdFront"
+   ],
+   "want": [
+    "attachments.chinaIdFront"
+   ]
+  },
+  {
+   "name": "中国籍缺身份证背面",
+   "form": "china",
+   "without": [
+    "chinaIdBack"
+   ],
+   "want": [
+    "attachments.chinaIdBack"
+   ]
+  },
+  {
+   "name": "其他国籍多出身份证照片",
+   "form": "elsewhere",
+   "extra": [
+    {
+     "slot": "chinaIdFront"
+    }
+   ],
+   "want": [
+    "attachments.chinaIdFront"
+   ]
+  },
+  {
+   "name": "中国籍母语为英语仍须填中文名",
+   "form": "china",
+   "fields": {
+    "nativeLanguageEnglish": "true",
+    "nativeName": null
+   },
+   "want": [
+    "nativeName"
+   ]
+  },
+  {
+   "name": "母语非英语缺母语姓名",
+   "form": "elsewhere",
+   "fields": {
+    "nativeName": null
+   },
+   "want": [
+    "nativeName"
+   ]
+  },
+  {
+   "name": "母语为英语时不得填母语姓名",
+   "form": "america",
+   "fields": {
+    "nativeName": "Sample"
+   },
+   "want": [
+    "nativeName"
+   ]
+  },
+  {
+   "name": "中文名超过 64 字",
+   "form": "china",
+   "fields": {
+    "nativeName": "样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样"
+   },
+   "want": [
+    "nativeName"
+   ]
+  },
+  {
+   "name": "其他国籍母语姓名可以超过 64 字",
+   "form": "elsewhere",
+   "fields": {
+    "nativeName": "样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样样"
+   },
+   "want": []
+  },
+  {
+   "name": "居住美国缺州",
+   "form": "america",
+   "fields": {
+    "state": null
+   },
+   "want": [
+    "state"
+   ]
+  },
+  {
+   "name": "居住美国的州不是代码",
+   "form": "america",
+   "fields": {
+    "state": "New York"
+   },
+   "want": [
+    "state"
+   ]
+  },
+  {
+   "name": "居住美国缺邮编",
+   "form": "america",
+   "fields": {
+    "postalCode": null
+   },
+   "want": [
+    "postalCode"
+   ]
+  },
+  {
+   "name": "居住中国缺省份",
+   "form": "china",
+   "fields": {
+    "state": null
+   },
+   "want": [
+    "state"
+   ]
+  },
+  {
+   "name": "居住中国缺邮编",
+   "form": "china",
+   "fields": {
+    "postalCode": null
+   },
+   "want": [
+    "postalCode"
+   ]
+  },
+  {
+   "name": "居住中国的省份不受美国州代码限制",
+   "form": "china",
+   "fields": {
+    "state": "Guangdong"
+   },
+   "want": []
+  },
+  {
+   "name": "其他国家可以填省份与邮编",
+   "form": "elsewhere",
+   "fields": {
+    "state": "Kowloon",
+    "postalCode": "000000"
+   },
+   "want": []
+  },
+  {
+   "name": "其他国家的省份仍按类型校验",
+   "form": "elsewhere",
+   "fields": {
+    "state": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "want": [
+    "state"
+   ],
+   "draft": [
+    "state"
+   ]
+  },
+  {
+   "name": "缺居住国家",
+   "form": "elsewhere",
+   "fields": {
+    "residenceCountry": null
+   },
+   "want": [
+    "residenceCountry"
+   ]
+  },
+  {
+   "name": "营业国美国缺州",
+   "form": "company",
+   "fields": {
+    "operatingState": null
+   },
+   "want": [
+    "operatingState"
+   ]
+  },
+  {
+   "name": "营业国美国的州不是代码",
+   "form": "company",
+   "fields": {
+    "operatingState": "XX"
+   },
+   "want": [
+    "operatingState"
+   ]
+  },
+  {
+   "name": "营业国中国缺省份",
+   "form": "company",
+   "fields": {
+    "operatingCountry": "CN",
+    "operatingState": null
+   },
+   "want": [
+    "operatingState"
+   ]
+  },
+  {
+   "name": "营业国为其他国家可不填省份",
+   "form": "company",
+   "fields": {
+    "operatingCountry": "SG",
+    "operatingState": null
+   },
+   "want": []
+  },
+  {
+   "name": "缺营业国家",
+   "form": "company",
+   "fields": {
+    "operatingCountry": null
+   },
+   "want": [
+    "operatingCountry"
+   ]
+  },
+  {
+   "name": "注册国美国缺州",
+   "form": "company",
+   "fields": {
+    "registrationState": null
+   },
+   "want": [
+    "registrationState"
+   ]
+  },
+  {
+   "name": "注册国非美国填了州",
+   "form": "company",
+   "fields": {
+    "registrationCountry": "SG"
+   },
+   "want": [
+    "registrationState"
+   ]
+  },
+  {
+   "name": "缺注册国家，州随之多余",
+   "form": "company",
+   "fields": {
+    "registrationCountry": null
+   },
+   "want": [
+    "registrationCountry",
+    "registrationState"
+   ]
+  },
+  {
+   "name": "企业缺语言，不要求母语名称",
+   "form": "company",
+   "fields": {
+    "nativeLanguageEnglish": null
+   },
+   "want": [
+    "nativeLanguageEnglish"
+   ]
+  },
+  {
+   "name": "企业母语非英语缺母语名称",
+   "form": "company",
+   "fields": {
+    "nativeLanguageEnglish": "false"
+   },
+   "want": [
+    "companyNativeName"
+   ]
+  },
+  {
+   "name": "企业母语非英语",
+   "form": "company",
+   "fields": {
+    "nativeLanguageEnglish": "false",
+    "companyNativeName": "樣本公司"
+   },
+   "want": []
+  },
+  {
+   "name": "企业母语为英语时不得填母语名称",
+   "form": "company",
+   "fields": {
+    "companyNativeName": "樣本公司"
+   },
+   "want": [
+    "companyNativeName"
+   ]
+  },
+  {
+   "name": "phone 没有国家码",
+   "form": "china",
+   "fields": {
+    "phone": "13800000000"
+   },
+   "want": [
+    "phone"
+   ]
+  },
+  {
+   "name": "phone 国家码以零开头",
+   "form": "china",
+   "fields": {
+    "phone": "+0123456789"
+   },
+   "want": [
+    "phone"
+   ]
+  },
+  {
+   "name": "phone 过长",
+   "form": "china",
+   "fields": {
+    "phone": "+12345678901234567"
+   },
+   "want": [
+    "phone"
+   ]
+  },
+  {
+   "name": "email 没有域名",
+   "form": "china",
+   "fields": {
+    "email": "wei"
+   },
+   "want": [
+    "email"
+   ]
+  },
+  {
+   "name": "email 没有顶级域",
+   "form": "china",
+   "fields": {
+    "email": "wei@example"
+   },
+   "want": [
+    "email"
+   ]
+  },
+  {
+   "name": "nationality 未分配的国家代码",
+   "form": "china",
+   "fields": {
+    "nationality": "XX"
+   },
+   "want": [
+    "nationality",
+    "chinaIdNumber",
+    "attachments.chinaIdFront",
+    "attachments.chinaIdBack"
+   ]
+  },
+  {
+   "name": "nationality 小写国家代码",
+   "form": "china",
+   "fields": {
+    "nationality": "cn"
+   },
+   "want": [
+    "nationality",
+    "chinaIdNumber",
+    "attachments.chinaIdFront",
+    "attachments.chinaIdBack"
+   ]
+  },
+  {
+   "name": "gender 未知取值",
+   "form": "china",
+   "fields": {
+    "gender": "female"
+   },
+   "want": [
+    "gender"
+   ]
+  },
+  {
+   "name": "politicallyExposed 不是布尔值",
+   "form": "china",
+   "fields": {
+    "politicallyExposed": "yes"
+   },
+   "want": [
+    "politicallyExposed"
+   ]
+  },
+  {
+   "name": "declaration 没有勾选声明",
+   "form": "china",
+   "fields": {
+    "declaration": "false"
+   },
+   "want": [
+    "declaration"
+   ]
+  },
+  {
+   "name": "birthDate 不存在的日期",
+   "form": "china",
+   "fields": {
+    "birthDate": "1990-02-30"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "birthDate 百年不闰",
+   "form": "china",
+   "fields": {
+    "birthDate": "1900-02-29"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "birthDate 月份越界",
+   "form": "china",
+   "fields": {
+    "birthDate": "1990-13-01"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "birthDate 零月",
+   "form": "china",
+   "fields": {
+    "birthDate": "1990-00-10"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "birthDate 零日",
+   "form": "china",
+   "fields": {
+    "birthDate": "1990-01-00"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "birthDate 日期缺位",
+   "form": "china",
+   "fields": {
+    "birthDate": "1990-2-3"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "passportNumber 过长",
+   "form": "china",
+   "fields": {
+    "passportNumber": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "want": [
+    "passportNumber"
+   ],
+   "draft": [
+    "passportNumber"
+   ]
+  },
+  {
+   "name": "闰年二月二十九日",
+   "form": "china",
+   "fields": {
+    "birthDate": "2000-02-29"
+   },
+   "want": []
+  },
+  {
+   "name": "出生日期为当天",
+   "form": "china",
+   "fields": {
+    "birthDate": "2026-12-24"
+   },
+   "want": []
+  },
+  {
+   "name": "出生日期晚于当天",
+   "form": "china",
+   "fields": {
+    "birthDate": "2026-12-25"
+   },
+   "want": [
+    "birthDate"
+   ]
+  },
+  {
+   "name": "注册日期晚于当天",
+   "form": "company",
+   "fields": {
+    "registrationDate": "2027-01-01"
+   },
+   "want": [
+    "registrationDate"
+   ]
+  },
+  {
+   "name": "受益人出生日期晚于当天",
+   "form": "company",
+   "owner": {
+    "birthDate": "2026-12-25"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.birthDate"
+   ]
+  },
+  {
+   "name": "身份证校验码错误",
+   "form": "china",
+   "fields": {
+    "chinaIdNumber": "110105194912310021"
+   },
+   "want": [
+    "chinaIdNumber"
+   ]
+  },
+  {
+   "name": "身份证末位小写",
+   "form": "china",
+   "fields": {
+    "chinaIdNumber": "11010519491231002x"
+   },
+   "want": [
+    "chinaIdNumber"
+   ]
+  },
+  {
+   "name": "身份证少一位",
+   "form": "china",
+   "fields": {
+    "chinaIdNumber": "11010519491231002"
+   },
+   "want": [
+    "chinaIdNumber"
+   ]
+  },
+  {
+   "name": "身份证校验码为数字",
+   "form": "china",
+   "fields": {
+    "chinaIdNumber": "440524188001010014"
+   },
+   "want": []
+  },
+  {
+   "name": "SSN 区号 000",
+   "form": "america",
+   "fields": {
+    "ssn": "000-12-3456"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "SSN 区号 666",
+   "form": "america",
+   "fields": {
+    "ssn": "666-12-3456"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "SSN 区号 900 以上",
+   "form": "america",
+   "fields": {
+    "ssn": "900-12-3456"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "SSN 组号 00",
+   "form": "america",
+   "fields": {
+    "ssn": "123-00-3456"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "SSN 序号 0000",
+   "form": "america",
+   "fields": {
+    "ssn": "123-45-0000"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "SSN 没有分隔",
+   "form": "america",
+   "fields": {
+    "ssn": "123456789"
+   },
+   "want": [
+    "ssn"
+   ]
+  },
+  {
+   "name": "SSN 区号 899",
+   "form": "america",
+   "fields": {
+    "ssn": "899-99-9999"
+   },
+   "want": []
+  },
+  {
+   "name": "长文本恰为 4000 字",
+   "form": "china",
+   "fields": {
+    "profile": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字"
+   },
+   "want": []
+  },
+  {
+   "name": "长文本 4001 字",
+   "form": "china",
+   "fields": {
+    "profile": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字"
+   },
+   "want": [
+    "profile"
+   ],
+   "draft": [
+    "profile"
+   ]
+  },
+  {
+   "name": "按字符而不是按编码单元计长",
+   "form": "china",
+   "fields": {
+    "firstName": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+   },
+   "want": []
+  },
+  {
+   "name": "字段名不认识，不回显",
+   "form": "china",
+   "fields": {
+    "zodiac": "x"
+   },
+   "want": [
+    "fields"
+   ],
+   "draft": [
+    "fields"
+   ]
+  },
+  {
+   "name": "企业字段填在个人表单",
+   "form": "china",
+   "fields": {
+    "companyName": "x"
+   },
+   "want": [
+    "fields"
+   ],
+   "draft": [
+    "fields"
+   ]
+  },
+  {
+   "name": "没有受益人",
+   "form": "company",
+   "owners": [],
+   "want": [
+    "attachments",
+    "owners",
+    "ownersAboveThreshold"
+   ]
+  },
+  {
+   "name": "遗漏负责人",
+   "form": "company",
+   "owner": {
+    "principal": "false"
+   },
+   "want": [
+    "owners"
+   ]
+  },
+  {
+   "name": "负责人可以只负责，不持股",
+   "form": "company",
+   "owner": {
+    "ownership": "false",
+    "percent": null
+   },
+   "want": []
+  },
+  {
+   "name": "没有任何身份",
+   "form": "company",
+   "owner": {
+    "principal": "false",
+    "ownership": "false",
+    "percent": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.principal",
+    "owners"
+   ]
+  },
+  {
+   "name": "持股 24.99",
+   "form": "company",
+   "owner": {
+    "percent": "24.99"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.percent"
+   ]
+  },
+  {
+   "name": "持股恰为 25",
+   "form": "company",
+   "owner": {
+    "percent": "25"
+   },
+   "want": []
+  },
+  {
+   "name": "持股 100",
+   "form": "company",
+   "owner": {
+    "percent": "100.00"
+   },
+   "want": []
+  },
+  {
+   "name": "持股超过 100",
+   "form": "company",
+   "owner": {
+    "percent": "100.01"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.percent"
+   ]
+  },
+  {
+   "name": "持股多于两位小数",
+   "form": "company",
+   "owner": {
+    "percent": "25.001"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.percent"
+   ]
+  },
+  {
+   "name": "持股缺比例",
+   "form": "company",
+   "owner": {
+    "percent": null
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.percent"
+   ]
+  },
+  {
+   "name": "不持股却填比例",
+   "form": "company",
+   "owner": {
+    "ownership": "false"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.percent"
+   ]
+  },
+  {
+   "name": "有控制权缺说明",
+   "form": "company",
+   "owner": {
+    "control": "true"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.controlDescription"
+   ]
+  },
+  {
+   "name": "没有控制权却填说明",
+   "form": "company",
+   "owner": {
+    "controlDescription": "x"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.controlDescription"
+   ]
+  },
+  {
+   "name": "证件类型未知",
+   "form": "company",
+   "owner": {
+    "idType": "LIBRARY_CARD"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.idType"
+   ]
+  },
+  {
+   "name": "声明没有而名单中有人达标",
+   "form": "company",
+   "fields": {
+    "ownersAboveThreshold": "false"
+   },
+   "want": [
+    "ownersAboveThreshold"
+   ]
+  },
+  {
+   "name": "声明有而名单中没有人达标",
+   "form": "company",
+   "owners": [
+    {
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "false",
+      "control": "false",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    }
+   ],
+   "documents": [
+    {
+     "slot": "incorporation"
+    },
+    {
+     "slot": "governance"
+    },
+    {
+     "slot": "operatingAddressProof"
+    },
+    {
+     "slot": "companyWealthProof"
+    },
+    {
+     "slot": "ownershipChart"
+    },
+    {
+     "slot": "ownerId",
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f"
+    }
+   ],
+   "want": [
+    "ownersAboveThreshold"
+   ]
+  },
+  {
+   "name": "声明没有且名单中没有人达标",
+   "form": "company",
+   "fields": {
+    "ownersAboveThreshold": "false"
+   },
+   "owners": [
+    {
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "false",
+      "control": "false",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    }
+   ],
+   "documents": [
+    {
+     "slot": "incorporation"
+    },
+    {
+     "slot": "governance"
+    },
+    {
+     "slot": "operatingAddressProof"
+    },
+    {
+     "slot": "companyWealthProof"
+    },
+    {
+     "slot": "ownershipChart"
+    },
+    {
+     "slot": "ownerId",
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f"
+    }
+   ],
+   "want": []
+  },
+  {
+   "name": "只凭控制权达标",
+   "form": "company",
+   "owner": {
+    "ownership": "false",
+    "percent": null
+   },
+   "want": []
+  },
+  {
+   "name": "受益人编号重复",
+   "form": "company",
+   "owners": [
+    {
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "true",
+      "control": "false",
+      "percent": "25.00",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    },
+    {
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "true",
+      "control": "false",
+      "percent": "25.00",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    }
+   ],
+   "want": [
+    "owners",
+    "attachments"
+   ],
+   "draft": [
+    "owners"
+   ]
+  },
+  {
+   "name": "受益人编号像证件号，不回显",
+   "form": "company",
+   "owners": [
+    {
+     "ownerId": "X12345678",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "true",
+      "control": "false",
+      "percent": "25.00",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    }
+   ],
+   "want": [
+    "owners",
+    "attachments"
+   ],
+   "draft": [
+    "owners"
+   ]
+  },
+  {
+   "name": "受益人超过 20 人",
+   "form": "company",
+   "owners": [
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000000",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000001",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000002",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000003",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000004",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000005",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000006",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000007",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000008",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000009",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000010",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000011",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000012",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000013",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000014",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000015",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000016",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000017",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000018",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000019",
+     "fields": {}
+    },
+    {
+     "ownerId": "00000000-0000-4000-8000-000000000020",
+     "fields": {}
+    }
+   ],
+   "draft": [
+    "owners"
+   ]
+  },
+  {
+   "name": "个人表单带受益人",
+   "form": "china",
+   "owners": [
+    {
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f",
+     "fields": {
+      "name": "Pat Sample",
+      "principal": "true",
+      "ownership": "false",
+      "control": "false",
+      "birthDate": "1980-01-01",
+      "nationality": "US",
+      "idType": "PASSPORT",
+      "idNumber": "X00000002"
+     }
+    }
+   ],
+   "want": [
+    "owners"
+   ],
+   "draft": [
+    "owners"
+   ]
+  },
+  {
+   "name": "受益人字段不认识，不回显",
+   "form": "company",
+   "owner": {
+    "zodiac": "x"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f"
+   ],
+   "draft": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f"
+   ]
+  },
+  {
+   "name": "受益人姓名超长",
+   "form": "company",
+   "owner": {
+    "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+   },
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.name"
+   ],
+   "draft": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.name"
+   ]
+  },
+  {
+   "name": "缺附件 passport",
+   "form": "elsewhere",
+   "without": [
+    "passport"
+   ],
+   "want": [
+    "attachments.passport"
+   ]
+  },
+  {
+   "name": "缺附件 wealthProof",
+   "form": "elsewhere",
+   "without": [
+    "wealthProof"
+   ],
+   "want": [
+    "attachments.wealthProof"
+   ]
+  },
+  {
+   "name": "缺附件 addressProof",
+   "form": "elsewhere",
+   "without": [
+    "addressProof"
+   ],
+   "want": [
+    "attachments.addressProof"
+   ]
+  },
+  {
+   "name": "缺附件 selfieWithNote",
+   "form": "elsewhere",
+   "without": [
+    "selfieWithNote"
+   ],
+   "want": [
+    "attachments.selfieWithNote"
+   ]
+  },
+  {
+   "name": "企业缺附件 incorporation",
+   "form": "company",
+   "without": [
+    "incorporation"
+   ],
+   "want": [
+    "attachments.incorporation"
+   ]
+  },
+  {
+   "name": "企业缺附件 governance",
+   "form": "company",
+   "without": [
+    "governance"
+   ],
+   "want": [
+    "attachments.governance"
+   ]
+  },
+  {
+   "name": "企业缺附件 operatingAddressProof",
+   "form": "company",
+   "without": [
+    "operatingAddressProof"
+   ],
+   "want": [
+    "attachments.operatingAddressProof"
+   ]
+  },
+  {
+   "name": "企业缺附件 companyWealthProof",
+   "form": "company",
+   "without": [
+    "companyWealthProof"
+   ],
+   "want": [
+    "attachments.companyWealthProof"
+   ]
+  },
+  {
+   "name": "企业缺附件 ownershipChart",
+   "form": "company",
+   "without": [
+    "ownershipChart"
+   ],
+   "want": [
+    "attachments.ownershipChart"
+   ]
+  },
+  {
+   "name": "反洗钱制度选填",
+   "form": "company",
+   "extra": [
+    {
+     "slot": "amlPolicy"
+    }
+   ],
+   "want": []
+  },
+  {
+   "name": "同一用途两份附件",
+   "form": "elsewhere",
+   "extra": [
+    {
+     "slot": "passport"
+    }
+   ],
+   "want": [
+    "attachments.passport"
+   ]
+  },
+  {
+   "name": "受益人缺证件",
+   "form": "company",
+   "without": [
+    "ownerId"
+   ],
+   "want": [
+    "owners.3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f.attachments.ownerId",
+    "owners.7d2e9c41-5b3a-4f6d-8c7e-1f2a3b4c5d6e.attachments.ownerId"
+   ]
+  },
+  {
+   "name": "名单之外的受益人证件",
+   "form": "company",
+   "extra": [
+    {
+     "slot": "ownerId",
+     "ownerId": "00000000-0000-4000-8000-000000000001"
+    }
+   ],
+   "want": [
+    "attachments"
+   ]
+  },
+  {
+   "name": "附件用途不认识",
+   "form": "elsewhere",
+   "extra": [
+    {
+     "slot": "governance"
+    }
+   ],
+   "want": [
+    "attachments"
+   ]
+  },
+  {
+   "name": "申请人附件挂在受益人名下",
+   "form": "company",
+   "extra": [
+    {
+     "slot": "governance",
+     "ownerId": "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f"
+    }
+   ],
+   "want": [
+    "attachments"
+   ]
+  },
+  {
+   "name": "申请类型不认识",
+   "form": "china",
+   "applicantType": "TRUST",
+   "want": [
+    "applicantType"
+   ],
+   "draft": [
+    "applicantType"
+   ]
+  }
+ ]
+}

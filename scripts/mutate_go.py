@@ -750,8 +750,28 @@ def wallet_security():
 
 
 def wallet_kyc():
-    """OC05: papers of a customer that do not open are never counted as moved."""
-    store = "internal/adapters/postgres"
+    """OC05: which answers an application needs, and papers that do not open."""
+    store, engine = "internal/adapters/postgres", "internal/app/kyc"
+    detect(engine, "matrix.go", "return met, !met", "return met, false", "TestSharedSamples")
+    detect(engine, "matrix.go", "case c.Any != nil:\n\t\treturn slices.ContainsFunc(", "case c.Any != nil:\n\t\treturn !slices.ContainsFunc(", "TestSharedSamples")
+    detect(engine, "matrix.go", ">= m.hundredths(m.OwnershipThreshold)", "> m.hundredths(m.OwnershipThreshold)", "TestSharedSamples")
+    detect(engine, "matrix.go", "(part + \"00\")[:2]", "part", "TestSharedSamples")
+    detect(engine, "matrix.go", "r.None != nil && met(r.None):", "false:", "TestSharedSamples")
+    detect(engine, "matrix.go", "case r.AtLeastOne != nil && !met(r.AtLeastOne), ", "case ", "TestSharedSamples")
+    detect(engine, "matrix.go", "never && n > 0 || n > 1", "never && n > 0", "TestSharedSamples")
+    detect(engine, "matrix.go", "d == (Document{a.Slot, owner})", "d.Slot == a.Slot", "TestSharedSamples")
+    detect(engine, "matrix.go", " && f.Otherwise == \"\"", "", "TestSharedSamples")
+    detect(engine, "matrix.go", "(k.NotAfter == \"\" || value <= today)", "(k.NotAfter == \"\" || value < today)", "TestSharedSamples")
+    detect(engine, "matrix.go", "now.UTC().Format", "now.Format", "TestSharedSamples")
+    detect(engine, "matrix.go", "utf8.RuneCountInString(value) <= k.Max", "len(value) <= k.Max", "TestSharedSamples")
+    detect(engine, "matrix.go", "if seen[o.ID] || !m.ids.MatchString(o.ID) {", "if seen[o.ID] {", "TestSharedSamples")
+    detect(engine, "matrix.go", "len(f.Owners) > own.Max || ", "", "TestSharedSamples")
+    detect(engine, "matrix.go", "\tif len(s.keep(values)) != len(values) {", "\tif false {", "TestSharedSamples")
+    detect(engine, "matrix.go", "k.Algorithm != \"\" && algorithms[k.Algorithm] == nil || ", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "kept[i] = Owner{o.ID, own.keep(o.Fields)}", "kept[i] = Owner{o.ID, o.Fields}\n		_ = own", "TestCurrent")
+    detect(engine, "algorithms.go", "== v[17]", "!= 0", "TestSharedSamples")
+    detect(engine, "algorithms.go", "area < \"900\"", "area <= \"900\"", "TestSharedSamples")
+    detect(engine, "algorithms.go", "return err == nil", "return err == nil || true", "TestSharedSamples")
     detect(store, "kyc_seals.go", "		if done {", "		if done || true {", "TestWalletRekeyPapers")
     detect(store, "kyc_seals.go", "	if err != nil {\n		return nil, nil, false\n	}\n", "	_ = err\n", "TestWalletRekeyPapers")
     detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")

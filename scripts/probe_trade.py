@@ -12,6 +12,21 @@ from threading import Event
 
 
 CASES = [
+    ("packages/contracts/src/kyc.ts", "return { must: met, never: !met };", "return { must: met, never: false };", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", ">= hundredths(kycFields[c.atLeast])", "> hundredths(kycFields[c.atLeast])", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "part.padEnd(2, \"0\")", "part", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "|| (none && met(none))", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "|| n > 1", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "(d.ownerId ?? \"\") === owner", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "never && field.otherwise === undefined", "never", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "value <= today", "value < today", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "[...value].length <= kind.max", "value.length <= kind.max", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "owners.every((o) => ownerIds.test(o.ownerId))", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "form.owners.length > part.own.max || ", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "day.toISOString().startsWith(v)", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "=== v.charAt(17)", "!== \"\"", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "|-00-", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "Object.hasOwn(parts, type) ? parts[type as ApplicantType] : undefined", "parts[type as ApplicantType]", "packages/contracts/test/unit/kyc.test.ts", "对象自带的名称不当作答案或申请类型"),
     ('apps/platform/src/CustomerSample.tsx', 'useState<ReturnType<typeof sample>>()',
      'useState(() => sample(single))', 'apps/platform/test/unit/review.test.tsx', '首屏被放弃时'),
     ('apps/platform/src/CustomerSample.tsx', 'if (opened.current) return;',
