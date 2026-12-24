@@ -10,7 +10,7 @@
 | [host](host/main.tf) | 1 台 t3a.large、20 GiB 系统盘、40 GiB 独立 PG 盘、EIP 及关联 | 收费。独立 [edge 安全组](host/edge.tf) 只放行 IPv4 TCP 443，只有节点子网有默认互联网路由 |
 | [nomad](nomad/lpmm.nomad.hcl) | 两个站点、两个 API 和一个 worker，另有缺省关闭的钱包站点与 API | 单节点、每个面各用一个内部 Docker 网络、只读独立配置。数据库由 systemd 单独管理 |
 
-账号级 S3 公共访问阻止、首尔默认 EBS 加密与 IMDSv2 强制设置独立于这两套 Terraform。即使退役测试环境也应保留。管理员登录使用 AWS CLI profile `octoport`，实例角色只有五项 SSM 会话权限。不要把管理员凭据复制到节点。基础安全组无入站，只允许发起 TCP 443 连接，不能限制具体域名。应用网络默认禁止外连。
+账号级 S3 公共访问阻止、首尔默认 EBS 加密与 IMDSv2 强制设置独立于这两套 Terraform。即使退役测试环境也应保留。管理员登录使用 AWS CLI profile `octoport`，实例角色只有五项 SSM 会话权限。不要把管理员凭据复制到节点。基础安全组无入站，只允许发起 TCP 443 连接，不能限制具体域名。应用网络禁止外连，只有 worker 能经节点上的[出网服务](#worker-受控出网)访问名单内的行情域名。
 
 使用 Terraform 1.17.3 和锁定的 AWS provider 6.75.0。状态位于操作者受保护的本机目录，两个根各有独立状态及锁。多人操作前需迁入加密且支持加锁的受控后端。切换电脑或缺失状态时先安全还原，禁止以空状态重建。不要提交状态、二进制计划、账号参数、证书、授权文件或包含真实标识的日志。
 
@@ -70,8 +70,8 @@ python3 -B deploy/seoul/check_nomad.py
 
 4. 准备 [agent.hcl](nomad/agent.hcl) 中的只读目录。机构端用五个，`wallet-site` 和 `wallet-api` 也须先建好，目录不存在时 Nomad 不能启动。各目录按[镜像说明](../docker/README.md)拆分角色，属主 65532:65532，目录 0700、私有文件 0600。API 证书 SAN 与 API IP 匹配，站点证书匹配 `octo-test.example.test` 和 `ops.localhost`。每个后端的 db 使用本桥网关 IP、verify-full 和独立客户端证书。只导入模拟配置。
 5. 在隔离端签发 Nomad 专用 CA、server.global.nomad 服务证书和 CLI 客户端证书。服务证书包含 127.0.0.1，私钥不得提交或写入 Terraform。按 agent 配置安装 TLS 文件。经 SSM 在本机执行 `timeout -k 5 30 nomad config validate /etc/nomad.d/agent.hcl`，核对 PG 和 Docker，加载并启动 octoport-nomad.service。配置 CLI 双向 TLS 后首次执行 ACL bootstrap，独立保管管理令牌，发布使用受限令牌。禁止公网开放 4646～4648。
-6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `timeout -k 5 30 nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `timeout -k 5 30 nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本另按[升级与回滚](#升级与回滚)执行。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
-7. 管理员也可通过 SSM 的 AWS-StartPortForwardingSessionToRemoteHost 文档，转发到节点 127.0.0.1 的 15174，使用本机 15174。按对应 HTTPS origin 测试。核验两站 API 健康、任务就绪、错误 Host 拒绝、交叉访问失败、停机重启、备份还原与告警。合成行情与交易所连接分开验收。接公开行情前需要单独设计 worker 受控出站，不能直接把各网桥都改为可联网。
+6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。另须填 `market`，取 `multi` 或 `testnet`，没有缺省值，不填或写错时校验失败，且须与出网服务的取值相同。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `timeout -k 5 30 nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `timeout -k 5 30 nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本另按[升级与回滚](#升级与回滚)执行。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
+7. 管理员也可通过 SSM 的 AWS-StartPortForwardingSessionToRemoteHost 文档，转发到节点 127.0.0.1 的 15174，使用本机 15174。按对应 HTTPS origin 测试。核验两站 API 健康、任务就绪、错误 Host 拒绝、交叉访问失败、停机重启、备份还原与告警。行情取自真实来源，按[worker 受控出网](#worker-受控出网)接入，不得把任何网桥改为可联网。
 
 ## 首次发布清单
 
@@ -91,32 +91,34 @@ python3 -B deploy/seoul/check_nomad.py
   9. 再执行第 1 步的命令，输出须不变，证明主库没有被重启。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 43，以该提交的迁移文件数为准）。
 - [ ] 2. 用当前运行版本的提交运行 `check_rollback.py` 与 `check_steps.py`，均退出 0。
-- [ ] 3. 传到节点暂存目录并核对摘要：新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql`、新程序，以及第 6 条的核对脚本。脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。`images.vars` 填四个带摘要的镜像，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
+- [ ] 3. 传到节点暂存目录并核对摘要：新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql`、新程序，以及第 6 条的核对脚本。脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。`images.vars` 填四个带摘要的镜像与 `market = "multi"`，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
 - [ ] 4. 执行 W1，得到钱包 API 与钱包站点**两套服务证书**、钱包 API 的客户端证书，以及 SAN 增加 172.28.24.1 的主库证书。
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
 - [ ] 6. 选低峰时段，在节点上从第 3 条导出的目录用本次镜像运行 `python3 -B deploy/seoul/check_container.py --native --backend <backend 镜像> --wallet <wallet 镜像>`，未通过不得开启钱包。节点上须有 Python 3.11 以上、`openssl`、`docker` 与 Nomad 2.1.1，并已装好本次的 backend、wallet 镜像，以及 `ci.sh` 中的 postgres 与 `site.Dockerfile` 中的 node 两个带摘要的镜像。缺后两个时脚本会从公开仓库拉取。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
 - [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。配置[主机防火墙](#钱包私有预览)并核对。
 - [ ] 8. 用 `timeout -k 5 30 nomad node status -namespace=default -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
 - [ ] 9. 记录成交、分录与各账户余额。执行 U1，空间不足即取消本次窗口。
+- [ ] 10. 按[worker 受控出网](#worker-受控出网)第 1～4 步安装出网服务，**先不启动**。
 
 **窗口之内**
 
-- [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续，此后不得重启主机。
-- [ ] 11. 执行 U3、U4、U5，把摘要存到主机以外。
-- [ ] 12. 执行 U6，两份备份都通过后建立加密快照，等快照完成。
-- [ ] 13. 执行 U7，版本等于 `WANT`。**失败时不要重试或手工改库**，按[回滚](#回滚)从 U2 开始。此时主库已停，U2 报「主库已停」属正常，新作业没有发布过，可以跳过 R1 的 `upgraded` 导出，接着执行 U4、R2、R3、U8。
-- [ ] 14. 原主库证书与私钥改名留存，安装新的一对，执行 W4 核对证书并加入监听与 HBA 条目，再执行 U8。W4 拒绝时主库配置没有改动。在主库上查询 `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL`，应返回 0 行。
-- [ ] 15. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
-- [ ] 16. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
-- [ ] 17. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常，不是新增了组**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。除此之外只应改变镜像与已核准的开关，不应出现钱包组。核对后按计划索引发布。**从此刻起恢复备份会丢失新写入。**
-- [ ] 18. worker 就绪，「特性开关」两项为 true，平台 `/v1/session` 未登录为 401。启动登录与采集服务，用实际登录、原单与余额核对第 9 条的记录。
-- [ ] 19. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
+- [ ] 11. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续，此后不得重启主机。
+- [ ] 12. 执行 U3、U4、U5，把摘要存到主机以外。
+- [ ] 13. 执行 U6，两份备份都通过后建立加密快照，等快照完成。
+- [ ] 14. 执行 U7，版本等于 `WANT`。**失败时不要重试或手工改库**，按[回滚](#回滚)从 U2 开始。此时主库已停，U2 报「主库已停」属正常，新作业没有发布过，可以跳过 R1 的 `upgraded` 导出，接着执行 U4、R2、R3、U8。
+- [ ] 15. 原主库证书与私钥改名留存，安装新的一对，执行 W4 核对证书并加入监听与 HBA 条目，再执行 U8。W4 拒绝时主库配置没有改动。在主库上查询 `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL`，应返回 0 行。
+- [ ] 16. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
+- [ ] 17. 按[worker 受控出网](#worker-受控出网)第 5～7 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。
+- [ ] 18. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
+- [ ] 19. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常，不是新增了组**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。除此之外只应改变镜像、已核准的开关，以及 worker 的 `--market` 与 `extra_hosts`，不应出现钱包组。核对后按计划索引发布。**从此刻起恢复备份会丢失新写入。**
+- [ ] 20. worker 就绪，「特性开关」两项为 true，平台 `/v1/session` 未登录为 401。启动登录与采集服务，用实际登录、原单与余额核对第 9 条的记录。
+- [ ] 21. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
 
 **稳定之后，另作一次变更**
 
-- [ ] 20. 以 `-var wallet_enabled=true` 重新 validate、plan，只应新增 wallet-api 与 wallet-site，核对后发布。
-- [ ] 21. 按[钱包私有预览](#钱包私有预览)第 5、6 条核对页面、状态码、错误 Host 与公网不可达。
-- [ ] 22. **不得对外开放钱包。** 前置条件是 KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
+- [ ] 22. 以 `-var wallet_enabled=true` 重新 validate、plan，只应新增 wallet-api 与 wallet-site，核对后发布。
+- [ ] 23. 按[钱包私有预览](#钱包私有预览)第 5、6 条核对页面、状态码、错误 Host 与公网不可达。
+- [ ] 24. **不得对外开放钱包。** 前置条件是 KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
 
 ## 升级与回滚
 
@@ -186,7 +188,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 3. **备份**，顺序固定：U3 先确认没有业务连接再导出，U4 干净停库，U5 最后冷备。冷备或快照必须在停库之后做。把 U3 打印的摘要另存到主机以外。
 4. **恢复核对**：U6 把两种备份都恢复到隔离目录，用不同的套接字目录和端口，逐行比较。通过后再为数据盘建立独立加密快照，它与冷备同一时点，并且包含备份目录。同一时点的 `keys.json`、证书和登录服务密钥一并保管。备份目录中的 `taken-at` 就是回滚能回到的时点。
 5. **迁移**：执行 U7。维护命令只接受本机套接字模式，所以该段临时以 `listen_addresses=''` 启动主库，完成后停库。`WANT` 是**本次程序的迁移数**，即发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 43，以实际提交为准。不要重跑 seed。然后用 U8 恢复正常监听，并再次确认登录服务仍是停止的。
-6. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业逐字段相同，只有镜像和开关按计划变化。先 validate、plan，再发布。**发布新作业后，新 worker 立即开始写库**，见[回滚](#回滚)。
+6. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业相同，只有镜像、开关和 worker 的行情来源按计划变化。先 validate、plan，再发布。**发布新作业后，新 worker 立即开始写库**，见[回滚](#回滚)。
 7. **逐组确认**：worker 就绪后看 platform-api 的「特性开关」日志，再看 ops-api 与两个站点。重启登录和采集服务。用实际登录、查原单、余额和第 1 步的记录核对，不以健康检查代替。全部通过后恢复公网入口。
 8. 观察稳定后，另作一次变更开启钱包。
 
@@ -1053,6 +1055,59 @@ python3 -B deploy/seoul/check_container.py --backend <backend 镜像> --wallet <
 
 4 个名额由全部访客共用，占满时其他人的附件要等，最长约 10 秒。对外开放前须按来源限流，或先登录再收附件，已裁定由 OC06 完成。
 
+## worker 受控出网
+
+worker 接在 internal 网络上，没有外网路由。行情域名在容器内由 `extra_hosts` 指向网关 172.28.22.1，由节点上的 [octo-egress.service](egress/octo-egress.service) 接收，按 TLS 握手中的域名（SNI）放行后原样转发，**不解密**，证书仍由 worker 核对。平台、运营、钱包与各站点没有 `extra_hosts`，仍完全无外网。安全组、公网入站和 DNS 都不改。
+
+| `market` | 放行的域名，均为 TCP 443 |
+| --- | --- |
+| `multi` | `data-stream.binance.vision`、`www.bitstamp.net`、`api.kraken.com`、`api.exchange.coinbase.com` |
+| `testnet` | 上述四个，另加 `stream.testnet.binance.vision`、`testnet.binance.vision`。worker 还需要只读目录中的 `testnet.json`，仅限测试网授权文件 |
+
+使用 Amazon Linux 源中的 HAProxy 3.0 LTS，配置见 [haproxy.cfg](egress/haproxy.cfg)。以下情形一律拒绝：来源不是 172.28.22.23，域名不在名单内，没有 SNI，明文，以及解析结果是私网、链路本地、回环、保留或 IPv6 地址。单元另以 `IPAddressDeny` 封住全部私网地址，只留 worker 与 VPC 的 DNS，配置写错时仍有一层。内存上限 64 MiB，从节点为主机预留的 3072 MiB 中出，**不增加 Nomad 预留**。32 路并发各下载 20 MiB 时峰值约 24 MiB，空闲约 19 MiB（arm64 容器实测，amd64 由 CI 给出）。
+
+**局限**：
+
+- SNI 由发起方填写，可以伪造。但目的地址由代理自行解析名单内的域名得到，伪造 SNI 仍只能到达这几个域名的服务器，不能借此访问别的地址。
+- 这些域名多在共用的内容分发网络上，代理看不到加密后的内容，不能排除有人经同一网络访问其他站点（域前置），也不能限制请求的路径或次数。
+- DNS 应答没有签名校验。应答被篡改到另一个公网地址时，由 worker 的证书核对拦下。
+
+### 安装与切换
+
+以 root 执行。第 1～4 步不影响现有服务，第 5～8 步须在停机窗口内，公网入口与 worker 会短暂中断。
+
+1. 预览 `dnf install --assumeno haproxy-3.0.31-1.amzn2023.0.2.x86_64`。只能有新装，出现任何升级、降级、重装或删除即停下，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。无误后执行 `dnf install haproxy-3.0.31-1.amzn2023.0.2.x86_64`，用 `rpm -q haproxy` 核对版本。软件包自带的 `haproxy.service` 不使用，`systemctl is-enabled haproxy.service` 须为 `disabled`。
+2. 安装 [haproxy.cfg](egress/haproxy.cfg) 与 [market](egress/market) 到 `/etc/octo-egress/`，单元到 `/etc/systemd/system/`，属主 root，目录 0755，文件 0644，核对摘要，执行 `systemctl daemon-reload`。`market` 中的值须与作业变量 `market` 相同。
+3. 用 `resolvectl dns` 或 `/etc/resolv.conf` 核对节点的 DNS 是 10.20.0.2，即 VPC 网段的第二个地址。不同时停下，`haproxy.cfg` 的 `nameserver` 与单元的 `IPAddressAllow` 要一起改并复核。
+4. 执行 `OCTO_EGRESS_MARKET=multi haproxy -c -f /etc/octo-egress/haproxy.cfg`，须退出 0。把 `OCTO_EDGE_ADDRESS=<节点私网地址>` 写入 `/etc/octo-edge/address`，地址取自 `ip -4 addr`，在 10.20.10.0/24 内。它不是秘密，但不要写回仓库。
+5. 停 `octo-edge.service`。**现有公网入口监听全部地址的 443，出网服务与它冲突，不能启动。** 换上新的 [Caddyfile](edge/Caddyfile) 与 [octo-edge.service](edge/octo-edge.service)，旧文件另存，执行 `systemctl daemon-reload`，再以同一个 `OCTO_EDGE_ADDRESS` 环境变量运行 `caddy validate --config /etc/octo-edge/Caddyfile --adapter caddyfile`。
+6. 执行 `systemctl enable --now octo-egress.service`。用 `ss -ltnp` 核对它只监听 172.28.22.1:443，`journalctl -u octo-egress` 没有报错。主机防火墙放行 172.28.22.23 到 172.28.22.1:443，其他来源仍拒绝。
+7. 更新 `/opt/octo-monitor/exporter.py` 与 [采集单元](monitor/octo-metrics.service)，后者要用 `haproxy` 用户组，**须先完成第 1 步**，否则采集服务不能启动。监控作业按[私网监控与恢复](#私网监控与恢复)重新渲染发布，以带上新的采集项与告警。
+8. 发布带 `market` 的新作业，worker 就绪后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 四个来源均为 1，平台能看到真实盘口与报价。
+
+### 中断与恢复
+
+来源中断时 worker 收不到新盘口，已有盘口与汇率数秒内过期，随即停止报价和成交。它不会改用别的数据，恢复后自动重连，不需要重启 worker。
+
+| 情形 | 表现 | 处理 |
+| --- | --- | --- |
+| 出网服务停止 | 四个来源的 `lpmm_egress_up` 均为 0，30 秒后告警 `LPEgressDown`，随后告警 `LPMarketUnavailable` | 单元会每 5 秒自动重启。仍起不来时查 `journalctl -u octo-egress`，提示地址被占用时查谁在监听 443 |
+| 某个域名不可达 | 该来源为 0，其他来源照常。三家盘口仍有一家可用时继续报价，只缺 USDT/USD 汇率时盘口照常而不报价 | 核对该来源的公告与节点出站，不要改名单绕行 |
+| DNS 失败 | 全部来源为 0，日志中 `ip=-` | 核对 VPC 的 DNS，不要换成公共 DNS |
+| 解析到私网地址 | 该来源被拒绝，日志中 `ip=` 为该地址 | 按安全事件处理，先查 DNS，不要放宽规则 |
+| `market` 两处不一致 | 作业为 `testnet` 而服务为 `multi` 时，测试网域名被拒绝 | 改为一致后 `systemctl restart octo-egress.service` |
+
+`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。`coinbase` 只供 USDT/USD 汇率。
+
+### 回滚
+
+1. 只想立即断开外网：`systemctl disable --now octo-egress.service`。worker 随即停报停成，其他服务不受影响。
+2. 退回旧作业：先按[回滚](#回滚)的界线判断能否换回旧镜像。`--market multi` 是新 worker 的必填参数，**不能只把作业文件换回旧版而保留新镜像**。
+3. 退回旧的公网入口配置：必须先停用出网服务，再换回旧 Caddyfile 与单元，执行 `systemctl daemon-reload` 后重启 `octo-edge.service`。顺序反了公网入口会因 443 被占用而起不来。
+4. 采集单元退回旧版后才可卸载 `haproxy`，否则缺少用户组。
+
+改动 `egress/` 后运行 `python3 -B deploy/seoul/check_egress.py`。它在自建容器网络里用同版本的 HAProxy 与真实 systemd 核对放行、拦截、中断恢复和内存，来源与 DNS 都是替身，不访问交易所。需要 Docker，每次 PR 由 `staging-release` 检查运行。
+
 ## 外部测试
 
 公网入口示例为交易平台 `https://octo-test.example.test/app` 和运营后台 `https://octo-ops.example.test/app`。Cloudflare 只做 DNS，A 记录指向测试 EIP。使用 Caddy 2.11.9 和 [octo-edge.service](edge/octo-edge.service)，通过 TLS-ALPN-01 续期。保留 /var/lib/octo-edge。按 [Caddyfile](edge/Caddyfile) 安装上游 CA 和运营入口证书。另保留仅绑定回环地址的运营入口，由 SSM 转发到本机 15174，使用 https://ops.localhost:15174/app 并核验私有签发链。两个公网域名使用独立会话，交易平台不能访问运营入口或管理表单。
@@ -1070,5 +1125,5 @@ python3 -B deploy/seoul/check_container.py --backend <backend 镜像> --wallet <
 ## 私网监控与恢复
 
 - 使用独立 Docker internal 网络 octoport-monitor，172.28.23.0/24，网关 .1，动态地址段 .128/25。由 [采集单元](monitor/octo-metrics.service) 运行 [exporter](monitor/exporter.py)。在 /opt/octo-monitor 同目录放置仓库 scripts 下的 metrics.py、services.py 和 local_demo.py。只接收 .10 请求，走本机 PG socket，以 lpmm_app 做只读查询。pg_ident 添加 `telemetry lpmm lpmm_app`，pg_hba 添加 `local postgres lpmm_app peer map=telemetry`，重载并检查生效。
-- 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点依次执行 `timeout -k 5 30 nomad job validate -namespace=default -json`、`timeout -k 5 30 nomad job plan -namespace=default -json` 和 `nomad job run -namespace=default -json -check-index <计划索引>`。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包不改变采集指标和告警规则：采集只读数据库，没有按容器设置目标。钱包站点或 API 停止时**不会产生告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。合成行情不提供场所心跳或外部账单，保留行情和对账告警。
+- 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点依次执行 `timeout -k 5 30 nomad job validate -namespace=default -json`、`timeout -k 5 30 nomad job plan -namespace=default -json` 和 `nomad job run -namespace=default -json -check-index <计划索引>`。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包不改变采集指标和告警规则：采集只读数据库，没有按容器设置目标。钱包站点或 API 停止时**不会产生告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。行情来源的状态见[worker 受控出网](#worker-受控出网)。
 - 首次基线使用 pg_dump 自定义归档和单独的加密数据盘快照。一次性快照不覆盖系统盘、证书、Nomad 状态、后续写入，也不代表已演练恢复。快照在 Terraform 外管理，退役时单独核对。恢复只在另一个隔离卷上验证。单机禁止实盘或真实客户资料。
