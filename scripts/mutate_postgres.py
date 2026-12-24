@@ -745,8 +745,19 @@ def wallet_ledger(probe):
     probe(store, "ledger.go", "cmp.Or(a.Scope, scopeOTC)", "cmp.Or(scopeOTC, a.Scope)", "TestWalletPostingGuards")
 
 
+def wallet_tables(probe):
+    """The rules of the wallet tables are in probe_budget. These need Go code."""
+    case = "TestWalletJournalLocks"
+    probe("internal/adapters/postgres", "facts.go", "return Result{}, f.lockAccounts(ctx, journals)", "return Result{}, nil", case)
+    probe("internal/gen/db", "ledger.sql.go", "ORDER BY a.account_key,a.currency FOR NO KEY UPDATE OF a",
+          "ORDER BY a.account_key DESC,a.currency DESC FOR NO KEY UPDATE OF a", case)
+    probe("internal/gen/db", "ledger.sql.go", " FOR NO KEY UPDATE OF a", "", case)
+    probe("internal/app/authn", "email.go", "strings.ToLower(email)", "email", "TestWalletEmailCase")
+
+
 def register(probe):
     wallet_ledger(probe)
+    wallet_tables(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
