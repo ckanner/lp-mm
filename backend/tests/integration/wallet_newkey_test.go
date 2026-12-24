@@ -61,7 +61,12 @@ func TestWalletNewKey(t *testing.T) {
 	moved.email = "second@example.test"
 	moved.signIn(t, customerPassword)
 	moved.bind(t)
+	// The change under way was proposed while the next key was current already.
+	// It keeps the older key for the digests, and the next one for the address.
+	next := openCustomers(t, d.b, walletKey(2), walletKey(1))
+	moved.customers = next
 	change(moved, "third@example.test")
+	expect(t, d.a, "(SELECT (new_email_hmac_key_version,new_email_key_version)=(1,2) FROM wallet_email_changes WHERE status='PENDING')")
 	leave := tokenIn(t, before.letter(t), "mail.changeEmailOld", "second@example.test", "/change-email")
 	_, _, err := before.ConfirmEmailChange(ctx, from(1), moved.pass.Session, leave)
 	answered(t, err, "")
@@ -142,9 +147,9 @@ func TestWalletNewKey(t *testing.T) {
 	moved.signIn(t, customerPassword)
 	pass, err := alone.enter(t, 3, "waits@example.test", customerPassword)
 	answered(t, err, "")
-	for found := walletauth.Ended; ; {
-		var job walletauth.Job
-		if job, found, err = alone.store.Outbox(time.Minute).Claim(ctx); err != nil || found == walletauth.Nothing {
+	for {
+		job, found, err := alone.store.Outbox(time.Minute).Claim(ctx)
+		if err != nil || found == walletauth.Nothing {
 			t.Fatal("the letter is lost", err)
 		}
 		if job.Message.Template == "mail.verifyEmail" && found == walletauth.Held {

@@ -92,6 +92,12 @@ func TestTotp(t *testing.T) {
 			t.Error(at, got)
 		}
 	}
+	// One window to each side, and no more.
+	for step, want := range map[int64]int64{98: 0, 99: 99, 100: 100, 101: 101, 102: 0} {
+		if got := bound.step(text(bound.code(step)), time.Unix(100*30+15, 0)); got != want {
+			t.Error("window", step, got)
+		}
+	}
 	f := newFactor()
 	if other := newFactor(); f.ID == other.ID || f.Seed == other.Seed || len(f.Seed.Reveal()) != 32 {
 		t.Error("a repeated seed")

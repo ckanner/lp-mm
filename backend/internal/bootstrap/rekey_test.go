@@ -82,9 +82,10 @@ func TestWalletRekeyCommand(t *testing.T) {
 	settings, _ := walletSettings(t)
 	delete(settings, "smtp")
 	r.WalletOrigin, r.WalletFile, r.Operator, r.Reference = walletSite, walletSettingsFile(t, r.Root, settings), "owner", "case-1"
-	for _, action := range []string{"wallet", "migrate"} {
-		if r.Action = action; r.valid(nil) {
-			t.Fatal("another action takes the name of the operator", action)
+	for _, named := range []Runtime{{Operator: "owner"}, {Reference: "case-1"}, {WalletFile: r.WalletFile}, {}} {
+		named.Root, named.Action = r.Root, "migrate"
+		if named.valid(nil) != (named == Runtime{Root: r.Root, Action: "migrate"}) {
+			t.Fatal("another action takes the settings of this one")
 		}
 	}
 	r.Action = walletRekey

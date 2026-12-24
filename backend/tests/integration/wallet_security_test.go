@@ -486,7 +486,7 @@ func TestWalletEmailChange(t *testing.T) {
 		_, err = confirm(p, link)
 		answered(t, err, "TOKEN_INVALID")
 	}
-	leave, enter = links(p.email, "Next@example.test")
+	_, enter = links(p.email, "Next@example.test")
 	change, err = c.CancelEmailChange(ctx, from(1), p.pass.Session)
 	if answered(t, err, ""); change.Status != "CANCELLED" {
 		t.Fatal("not cancelled")
@@ -630,6 +630,8 @@ func TestWalletRecovery(t *testing.T) {
 	uid := p.pass.Session.UID
 	document(uid, "a1", "recoveryIdentity")
 	document(uid, "a2", "identityFront")
+	document(uid, "a3", "recoveryIdentity")
+	d.run(t, "UPDATE kyc_attachments SET scan_status='REJECTED',scanned_at=now() WHERE attachment_id='a3'")
 	in := login(p.email, customerPassword)
 	in.Recovery = true
 	rescue, err := c.SignIn(ctx, from(1), in)
@@ -655,7 +657,7 @@ func TestWalletRecovery(t *testing.T) {
 	lost := walletauth.RecoveryRequest{Kind: "LOST_TOTP", Attachment: "a1", Token: link}
 	forgot := walletauth.RecoveryRequest{Kind: "LOST_FUND_PASSWORD", Fund: ports.NewSecret("another secret for the money"), Token: link}
 	answered(t, start(rescue.Session, forgot), "FORBIDDEN")
-	for _, id := range []string{"a2", "a9"} {
+	for _, id := range []string{"a2", "a3", "a9"} {
 		bad := lost
 		bad.Attachment = id
 		answered(t, start(rescue.Session, bad), "ATTACHMENT_INVALID")

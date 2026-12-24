@@ -1,12 +1,19 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -172,5 +179,40 @@ func TestWalletSecurityRoutes(t *testing.T) {
 	c.call(enrollRoute, &wallet.TotpEnrollRequest{LoginPassword: "login"})
 	if k.asked != [2]ports.Secret{s("login"), {}} {
 		t.Error("a code out of nowhere")
+	}
+}
+
+// Whatever goes wrong with a request, neither the log nor the answer says what
+// was typed. The requests are printed here in the way that a handler must not.
+func TestWalletLogsNothing(t *testing.T) {
+	var out bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	hlog.SetOutput(&out)
+	t.Cleanup(func() { slog.SetDefault(before); hlog.SetOutput(os.Stderr) })
+	c := counterFor(t, browserFor(id.Wallet), newClerk())
+	bodies := maps.Clone(securityBodies)
+	maps.Copy(bodies, map[string]proto.Message{registerRoute: &wallet.RegisterRequest{Email: "person@example.test", Password: "login", Locale: "en-US"}, signInRoute: signInBody,
+		verifyRoute: &wallet.TokenRequest{Token: "the link"}, sendRoute: &wallet.Nothing{}, renewRoute: &wallet.Nothing{}, signOutRoute: &wallet.Nothing{}})
+	secrets := []string{"person@", "next@", "correct horse", "the link", "login", "current", "123456", c.clerk.live.Cookie(), c.clerk.live.CSRF()}
+	for route, body := range bodies {
+		text := fmt.Sprint(body)
+		for name, fail := range map[string]func(){
+			"refusal": func() { c.clerk.err = auth.ErrCredentials }, "error": func() { c.clerk.err = errors.New(text + strings.Join(secrets, " ")) },
+			"panic": func() { c.clerk.broken = []any{body} }, "panic with an error": func() { c.clerk.broken = errors.New(strings.Join(secrets, " ")) },
+		} {
+			c.clerk.err, c.clerk.broken = nil, nil
+			fail()
+			out.Reset()
+			got := c.call(route, body)
+			for _, secret := range secrets {
+				if strings.Contains(out.String()+got.body, secret) {
+					t.Error(route, "tells a secret after a", name)
+				}
+			}
+			if strings.HasPrefix(name, "panic") != strings.Contains(out.String(), "HTTP 请求处理异常") || got.status < 400 {
+				t.Error(route, "a", name, "went unnoticed", got.status)
+			}
+		}
 	}
 }

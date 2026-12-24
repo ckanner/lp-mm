@@ -61,7 +61,7 @@ CASES = (
      "TestWalletAuthTables/user_disabled_with_live_sessions", "want LP013 must end older sessions"),
     ("00038_wallet_auth", "IF NEW.email_verified_at IS NOT NULL THEN", "IF false THEN",
      "TestWalletAuthTables/user_born_with_a_verified_address", "want LP013 nobody has verified"),
-    ("00038_wallet_auth", "k.purpose = 'VERIFY_EMAIL'\n          AND k.consumed_at IS NOT NULL", "k.purpose = 'VERIFY_EMAIL'",
+    ("00038_wallet_auth", "'RESET_PASSWORD')\n          AND k.consumed_at IS NOT NULL", "'RESET_PASSWORD')",
      "TestWalletAuthTables/address_verified_with_a_link_nobody_opened", "want LP013 nobody has verified"),
     ("00038_wallet_auth", " AND k.identity_revision = OLD.identity_revision AND k.target_email_hmac", " AND k.target_email_hmac",
      "TestWalletAuthTables/address_verified_with_the_link_of_an_earlier_identity", "want LP013 nobody has verified"),
@@ -449,7 +449,7 @@ CASES = (
      # One wrong row and always the same one, or the order of the rows decides.
      "b.entity_id = org AND b.bounce_id = (SELECT min(o.bounce_id) FROM wallet_payout_bounces o WHERE o.bounce_id <= bounce)) x;",
      "TestWalletOverpayments", "payout_id='r7'"),
-    ("00038_wallet_auth", "bool_or(k LIKE '%\\_hmac') AND ", "",
+    ("00038_wallet_auth", "bool_or(k LIKE '%\\_hmac' OR k = 'secret_cipher') AND ", "",
      "TestWalletAuthTables", "sealed value alone was not refused"),
     ("00041_wallet_cashflows", "AND a.status = 'PENDING' AND a.currency = NEW.currency AND", "AND a.status = 'PENDING' AND",
      "TestWalletCashflowTables/return_payment_in_another_currency", "want LP014 does not permit"),

@@ -41,12 +41,16 @@ type clerk struct {
 	status string // Of a change of the address.
 	who    string
 	cool   time.Time
+	broken any // Panics with it.
 }
 
 func newClerk() *clerk { return &clerk{live: authn.Issue(), next: authn.Issue(), scope: "FULL"} }
 
 func (k *clerk) note(name string, from auth.Origin) error {
 	k.calls, k.from = append(k.calls, name), from
+	if k.broken != nil {
+		panic(k.broken)
+	}
 	return k.err
 }
 
@@ -261,6 +265,9 @@ func TestWalletSession(t *testing.T) {
 func TestWalletScopes(t *testing.T) {
 	c := counterFor(t, browserFor(id.Wallet), newClerk())
 	ready := c.calls()
+	if !slices.Equal(openRoutes, []string{"POST /wallet/v1/registration", "POST /wallet/v1/session/login", "POST /wallet/v1/password/forgot", "POST /wallet/v1/password/reset"}) {
+		t.Error("another route needs no session", openRoutes)
+	}
 	// Other tasks bring these. The upload of a recovery waits for the file store.
 	var later []string
 	for route := range routes.BodyLimits {
