@@ -298,13 +298,8 @@ func (s *WalletAuth) turnAfter(ctx context.Context, f *Facts, kind string, d dig
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	ends, err := s.turnEnds(ctx, f, kind, d, gap)
-	return ends, taken > 0, err
-}
-
-func (s *WalletAuth) turnEnds(ctx context.Context, f *Facts, kind string, d digests, gap time.Duration) (time.Time, error) {
 	ends, err := f.q.WalletTurnEnds(ctx, db.WalletTurnEndsParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(gap)})
-	return moment(ends), err
+	return moment(ends), taken > 0, err
 }
 
 func (s *WalletAuth) Admit(ctx context.Context, from walletauth.Origin, email ports.Secret) error {

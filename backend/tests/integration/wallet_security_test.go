@@ -954,7 +954,12 @@ func TestWalletCodeGuesses(t *testing.T) {
 		answered(t, err, "ACCOUNT_LOCKED")
 	}
 	later("5 hours 20 minutes")
-	refused(8 * time.Minute)
+	// The password was right each time, so nothing else is locked now that would
+	// last longer.
+	for range 6 {
+		refused(8 * time.Minute)
+	}
+	expect(t, d.b, "(SELECT coalesce(max(failures),0)=0 FROM wallet_login_guards WHERE kind='PAIR' AND window_from>now()-interval '15 minutes')")
 	// Somebody who has lost the authenticator is not kept from asking for help.
 	in.Recovery = true
 	_, err := c.SignIn(ctx, from(105), in)
@@ -1006,26 +1011,22 @@ func TestWalletLettersOfADay(t *testing.T) {
 			}
 		}
 	}
-	const day = 24 * time.Hour
-	spent := time.Duration(0)
 	for n := range 10 {
 		wait := time.Minute
 		if n == 9 {
-			wait = day - spent // This network has had all of its own.
+			wait = 30 * time.Minute // This network has had all of its own.
 		}
 		forgot(9, "", wait)
 		if n < 9 {
 			forgot(9, "RATE_LIMITED", wait)
 			later(wait)
-			spent += wait
 		}
 	}
 	first := tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
 	sent("mail.resetPassword", 10)
-	forgot(9, "RATE_LIMITED", day-spent)
+	forgot(9, "RATE_LIMITED", 30*time.Minute)
 	later(time.Minute)
-	spent += time.Minute
-	forgot(9, "RATE_LIMITED", day-spent)
+	forgot(9, "RATE_LIMITED", 29*time.Minute)
 
 	// The customer has another network and gets a letter at once. Only then the
 	// address is slower, for this network and for those that come back.
@@ -1079,6 +1080,62 @@ func TestWalletLettersOfADay(t *testing.T) {
 		answered(t, c.register(t, 9, p.email), "")
 	}
 	sent("mail.accountExists", 10)
+	expect(t, d.b, nobodyPaid)
+}
+
+// A stranger uses up the letters of the network that the customer is in, and the
+// links expire. The customer asks from there and comes back, on the same day.
+func TestWalletResetInSharedNetwork(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
+	p := c.client(t, d, 1, "person@example.test")
+	later := func(minutes int) {
+		t.Helper()
+		d.past(t, fmt.Sprintf("UPDATE wallet_login_guards SET window_from=window_from-%d*interval '1 minute',locked_until=locked_until-%[1]d*interval '1 minute'", minutes))
+		d.past(t, fmt.Sprintf("UPDATE wallet_email_tokens SET created_at=created_at-%d*interval '1 minute',expires_at=expires_at-%[1]d*interval '1 minute'", minutes))
+	}
+	forgot := func(want string, wait time.Duration) {
+		t.Helper()
+		ends, err := c.ForgotPassword(ctx, from(9), ports.NewSecret(p.email), ports.Secret{})
+		answered(t, err, want)
+		var r walletauth.Refusal
+		if errors.As(err, &r) {
+			ends = r.RetryAt
+		}
+		if got := time.Until(ends); got > wait || got < wait-20*time.Second {
+			t.Fatal("wrong time", got, wait)
+		}
+	}
+	letter := func() ports.Secret {
+		t.Helper()
+		return tokenIn(t, c.letter(t), "mail.resetPassword", p.email, "/reset-password")
+	}
+	var link ports.Secret
+	for n := range 10 {
+		later(1)
+		if n == 9 {
+			forgot("", 30*time.Minute)
+		} else {
+			forgot("", time.Minute)
+		}
+		link = letter()
+	}
+	// While that link works there is no other one.
+	later(29)
+	forgot("RATE_LIMITED", time.Minute)
+	later(1)
+	_, err := c.ResetPassword(ctx, from(9), link, ports.NewSecret(nextPassword))
+	answered(t, err, "TOKEN_INVALID")
+	forgot("", 30*time.Minute)
+	// The stranger is no faster. A refusal costs nobody anything.
+	forgot("RATE_LIMITED", 30*time.Minute)
+	expect(t, d.b, "(SELECT count(*)=11 FROM wallet_mail_outbox WHERE template='mail.resetPassword') AND (SELECT failures=11 FROM wallet_login_guards WHERE kind='FORGOT_DAY')")
+	pass, err := c.ResetPassword(ctx, from(9), letter(), ports.NewSecret(nextPassword))
+	answered(t, err, "")
+	in := login(p.email, nextPassword)
+	in.Device = pass.Device
+	_, err = c.SignIn(ctx, from(9), in)
+	answered(t, err, "")
 	expect(t, d.b, nobodyPaid)
 }
 

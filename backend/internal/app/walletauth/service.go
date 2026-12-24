@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -130,7 +131,7 @@ type Store interface {
 	Register(context.Context, Origin, NewUser) (time.Time, error)
 	// Challenge counts an attempt before it is judged. Open gives it back.
 	Challenge(ctx context.Context, from Origin, email ports.Secret, device []byte) (Challenge, error)
-	// Waive gives back an attempt that nobody has judged.
+	// Waive gives back an attempt that nobody has judged, or whose password was right.
 	Waive(context.Context, Origin, ports.Secret, Challenge) error
 	// Reject records a wrong proof under the kind of what it was for.
 	Reject(ctx context.Context, from Origin, email ports.Secret, uid, kind, reason string) error
@@ -244,9 +245,10 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 	if err != nil {
 		return refuse(err)
 	}
+	waive := func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }
 	proved, err := s.Hasher.Verify(ctx, in.Password, c.Credential)
 	if err != nil {
-		return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }, err))
+		return refuse(s.unjudged(ctx, waive, err))
 	}
 	reason := ""
 	switch {
@@ -269,14 +271,18 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 	} else if c.Factor.ID != "" {
 		if in.Code == (ports.Secret{}) {
 			// The password was right, so this was no failure.
-			return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }, ErrCodeMissing))
+			return refuse(s.unjudged(ctx, waive, ErrCodeMissing))
 		}
+		// Nor is it one when nobody looks at the code. The lock of the code would
+		// otherwise lock the address and this network as well.
 		live, err := s.Store.Examine(ctx, from, c.UID, AtCode)
 		if err != nil {
-			return refuse(err)
+			return refuse(s.unjudged(ctx, waive, err))
 		}
 		if err = s.Store.Guess(ctx, from, live, AtCode); err != nil {
-			return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Pardon(ctx, from, live) }, err))
+			return refuse(s.unjudged(ctx, func(ctx context.Context) error {
+				return errors.Join(s.Store.Pardon(ctx, from, live), waive(ctx))
+			}, err))
 		}
 		if c.Step = c.Factor.step(in.Code, live.At); c.Step == 0 {
 			if err = s.Store.Reject(ctx, from, in.Email, c.UID, "SIGN_IN", "BAD_CODE"); err != nil {
