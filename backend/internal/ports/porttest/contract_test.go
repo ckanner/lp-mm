@@ -628,23 +628,48 @@ func TestMailDefects(t *testing.T) {
 	}
 }
 
-type drawer struct{ *localdocstore.Store }
+// drawer lets one rule after the other fail.
+type drawer struct {
+	*localdocstore.Store
+	spoil string
+}
 
-func (d drawer) Open(ctx context.Context, id string) (docstore.Object, []byte, error) {
-	return d.Inspect(ctx, id)
+func (d drawer) Get(ctx context.Context, area docstore.Area, name string) ([]byte, error) {
+	if d.spoil == "areas" {
+		if out, err := d.Store.Get(ctx, docstore.Quarantine, name); err == nil {
+			return out, nil
+		}
+	}
+	return d.Store.Get(ctx, area, name)
+}
+
+func (d drawer) Put(ctx context.Context, area docstore.Area, name string, sealed []byte) error {
+	if d.spoil == "sizes" {
+		sealed = sealed[:min(len(sealed), 4)]
+	}
+	return d.Store.Put(ctx, area, name, sealed)
+}
+
+func (d drawer) List(ctx context.Context, area docstore.Area, after string) ([]docstore.Entry, error) {
+	out, err := d.Store.List(ctx, area, after)
+	switch d.spoil {
+	case "again":
+		out, err = d.Store.List(ctx, area, "")
+	case "times":
+		for i := range out {
+			out[i].At = time.Time{}
+		}
+	case "lists":
+		return nil, errors.New("closed")
+	}
+	return out, err
 }
 
 func TestDocumentDefects(t *testing.T) {
-	for _, open := range []bool{false, true} {
-		s := must(localdocstore.New(t.TempDir(), 4, clock))
-		h := porttest.Documents{Store: s, Quarantine: s,
-			Upload:    docstore.Upload{DocumentID: "D1", KeyVersion: "k1", Ciphertext: []byte("abc"), SHA256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
-			Oversized: docstore.Upload{DocumentID: "D2", KeyVersion: "k1", Ciphertext: []byte("abcde"), SHA256: "36bbe50ed96841d10443bcb670d6554f0a34b761be67ec9c4a8ad2c0c44ca42c"}}
-		rule := ""
-		if open {
-			h.Store, rule = drawer{s}, "a quarantined document stays closed"
-		}
-		expect(t, h.Run, rule)
+	for spoil, rule := range map[string]string{"": "", "areas": "the areas are apart", "sizes": "an invalid request is refused", "again": "listed once and in order",
+		"times": "an object has a time", "lists": "an empty store lists nothing"} {
+		s := must(localdocstore.New(t.TempDir(), 4))
+		expect(t, porttest.Documents{Keeper: drawer{s, spoil}, Largest: 4}.Run, rule)
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
