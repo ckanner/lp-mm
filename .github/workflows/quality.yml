@@ -29,9 +29,9 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scan.tgz" | sha256sum -c -
           tar -xzf scan.tgz gitleaks
           ./gitleaks dir --no-banner --redact=100 --max-archive-depth 2 "$GITHUB_WORKSPACE"
-  go:
+  go-checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 20
     env:
       PYTHONUNBUFFERED: '1'
       GOTOOLCHAIN: local
@@ -55,8 +55,7 @@ jobs:
           echo "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354  sqlc.tgz" | sha256sum -c -
           tar -xzf sqlc.tgz -C "$(go env GOPATH)/bin" sqlc
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-      - run: sh scripts/check_go.sh
-      - run: python3 -B scripts/mutate_routing.py
+      - run: sh scripts/check_go.sh checks
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -64,6 +63,57 @@ jobs:
           path: backend/artifacts/unit/
           if-no-files-found: error
           retention-days: 14
+  go-mutations:
+    name: go-${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [first, second, third, fourth]
+    outputs:
+      first: ${{ steps.verify.outputs.first }}
+      second: ${{ steps.verify.outputs.second }}
+      third: ${{ steps.verify.outputs.third }}
+      fourth: ${{ steps.verify.outputs.fourth }}
+    env:
+      PYTHONUNBUFFERED: '1'
+      GOTOOLCHAIN: local
+      GOPRIVATE: github.com/ckanner/lp-mm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: backend/go.sum
+      - name: Verify a partition of the mutations
+        id: verify
+        env:
+          PART: ${{ matrix.part }}
+        run: sh scripts/check_go.sh "$PART"
+  go:
+    needs: [go-checks, go-mutations]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the checks and all mutation jobs to pass
+        env:
+          CHECKS: ${{ needs.go-checks.result }}
+          MUTATIONS: ${{ needs.go-mutations.result }}
+        run: test "$CHECKS" = success && test "$MUTATIONS" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Match all receipts to this revision and mutation list
+        env:
+          FIRST: ${{ needs.go-mutations.outputs.first }}
+          SECOND: ${{ needs.go-mutations.outputs.second }}
+          THIRD: ${{ needs.go-mutations.outputs.third }}
+          FOURTH: ${{ needs.go-mutations.outputs.fourth }}
+        run: python3 -B scripts/go_parts.py verify
   pg-tests:
     name: postgres-${{ matrix.part }}
     runs-on: ubuntu-24.04
