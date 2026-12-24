@@ -772,8 +772,30 @@ func TestWalletPaymentReports(t *testing.T) {
 	status("p-x4", "DISPATCHED")
 	expect(t, d.b, "(SELECT count(*)=10 FROM wallet_payout_facts) AND (SELECT array_agg(status ORDER BY withdrawal_id)=ARRAY['PARTIAL_REFUNDED','FAILED_REFUNDED','COMPLETED'] FROM wallet_withdrawals WHERE withdrawal_id<'x4')")
 	// What left beyond the orders is owed. It came back in two transfers.
-	expect(t, d.b, "(SELECT array_agg(payout_id||kind||amount ORDER BY payout_id)=ARRAY['p-x1OWED100','p-x2OWED998'] FROM wallet_overpayments WHERE wallet_account_id='w1')")
+	owed := func(want string) {
+		t.Helper()
+		expect(t, d.b, "(SELECT array_agg(payout_id||kind||amount ORDER BY payout_id,overpayment_id)=ARRAY["+want+"] FROM wallet_overpayments WHERE wallet_account_id='w1')")
+	}
+	owed("'p-x1OWED100','p-x2OWED998'")
+	// Nothing covers a debt that is still under review.
+	decide := func(payout, status string) string {
+		return "UPDATE wallet_payouts SET status='" + status + "',resolved_by='lead',resolution_reference='case-" + payout + "' WHERE payout_id='" + payout + "'"
+	}
+	d.refuse(t, []refusal{
+		{"part of a disputed payment came back", "LP013 money is under review", walletRepaid("k1", "p-x1", "100", "100")},
+		{"disputed payment came back in full", "LP013 money is under review", walletRepaid("k2", "p-x2", "998", "998")},
+		{"part decided before its last report", "LP013 no final report", decide("p-x1", "PARTIAL_PAID")},
+	})
+	// The last report on x1 says that 700 left and no more will. A person decides
+	// about both, which changes neither the debts nor the orders.
+	d.run(t, walletFact("p-x1", "3", "998", "PARTIAL", "700", "298"), decide("p-x1", "PARTIAL_PAID"), decide("p-x2", "SUCCEEDED"))
+	status("p-x1", "PARTIAL_PAID")
+	status("p-x2", "SUCCEEDED")
+	status("p-x3", "MANUAL_REVIEW")
+	owed("'p-x1OWED100','p-x2OWED998'")
+	expect(t, d.b, "(SELECT array_agg(status||settled||returned ORDER BY withdrawal_id)=ARRAY['PARTIAL_REFUNDED6000','FAILED_REFUNDED00','COMPLETED9980'] FROM wallet_withdrawals WHERE withdrawal_id<'x4')")
 	d.run(t, walletRepaid("k1", "p-x1", "100", "100"), walletRepaid("k2", "p-x2", "998", "998"))
+	owed("'p-x1OWED100','p-x1RETURNED100','p-x2OWED998','p-x2RETURNED998'")
 
 	// A report and an end meet. Whichever comes first, the report is kept and
 	// the money of a payment that may have been paid is not refunded.
