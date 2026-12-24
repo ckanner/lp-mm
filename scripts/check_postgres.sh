@@ -33,7 +33,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestWalletDeposit TestWalletBooksStaySeparate TestWalletPostingGuards TestWalletMovementRefused TestWalletRegistry TestWalletPolicyRefused TestWalletMigration \
     TestWalletResumeFence TestWalletClientOpening TestWalletRouteFilters TestWalletPairTemplate TestWalletCashAccounts TestWalletHedgeAccounts TestWalletRegistryBinding \
     TestWalletAuthTables TestWalletEmailCase TestWalletAuthRaces TestWalletKYCTables TestWalletKYCRaces TestWalletChannelTables TestWalletChannelRaces \
-    TestWalletCashflowTables TestWalletCashflowRaces TestWalletPaymentReports TestWalletReversals TestWalletJournalLocks \
+    TestWalletCashflowTables TestWalletCashflowRaces TestWalletPaymentReports TestWalletReversals TestWalletPayoutBounces TestWalletJournalLocks \
     TestCatalogMigrationAndEntitlements TestCatalogEditorsSerialize TestLedgerAccountAndJournalContention TestLedgerAccountsAndCurrencyTrial \
     TestSpotContract TestLoopbackThrottle \
     TestVenueWindowBurst TestVenueWindowDrain \

@@ -277,7 +277,9 @@ CREATE TRIGGER wallet_deposits_guard BEFORE INSERT OR UPDATE ON wallet_deposits
 CREATE TABLE wallet_hold_actions (
     entity_id text NOT NULL,
     action_id text NOT NULL CHECK (action_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    deposit_id text NOT NULL,
+    -- The deposit, or the payment that came back.
+    deposit_id text,
+    bounce_id text,
     currency text NOT NULL,
     kind text NOT NULL CHECK (kind IN ('RETURN', 'RELEASE')),
     amount numeric NOT NULL CONSTRAINT wallet_hold_actions_amount_amount CHECK (valid_wallet_amount(currency, amount)),
@@ -294,6 +296,7 @@ CREATE TABLE wallet_hold_actions (
     PRIMARY KEY (entity_id, action_id),
     FOREIGN KEY (entity_id, deposit_id, currency) REFERENCES wallet_deposits (entity_id, deposit_id, currency),
     FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
+    CONSTRAINT wallet_hold_source CHECK (num_nonnulls(deposit_id, bounce_id) = 1),
     CONSTRAINT wallet_hold_moves CHECK (amount > 0),
     CONSTRAINT wallet_hold_two_people CHECK (requested_by <> approved_by),
     CONSTRAINT wallet_hold_result CHECK (CASE status
@@ -301,6 +304,7 @@ CREATE TABLE wallet_hold_actions (
         ELSE journal_id IS NULL AND settled = 0 AND charged_fee = 0 END)
 );
 CREATE UNIQUE INDEX wallet_hold_one_action ON wallet_hold_actions (entity_id, deposit_id) WHERE status = 'PENDING';
+CREATE UNIQUE INDEX wallet_hold_one_bounce_action ON wallet_hold_actions (entity_id, bounce_id) WHERE status = 'PENDING';
 CREATE TABLE wallet_deposit_events (
     entity_id text NOT NULL,
     deposit_id text NOT NULL,
@@ -464,6 +468,38 @@ CREATE TABLE wallet_payout_facts (
         WHEN 'PARTIAL' THEN settled > 0 AND settled < requested ELSE settled = 0 AND failed = 0 END)
 );
 
+-- Money that a bank or a chain sent back after it was paid. The payment keeps
+-- its end, and the money waits here for a person, like a deposit on hold.
+CREATE TABLE wallet_payout_bounces (
+    entity_id text NOT NULL,
+    bounce_id text NOT NULL CHECK (bounce_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    payout_id text NOT NULL,
+    transfer_id text NOT NULL,
+    -- The customer of the payment. Empty when the money was never claimed.
+    wallet_account_id text,
+    currency text NOT NULL,
+    -- What the customer is owed again. We may bear what was withheld on the way.
+    amount numeric NOT NULL CONSTRAINT wallet_payout_bounces_amount_amount CHECK (valid_wallet_amount(currency, amount)),
+    journal_id bigint NOT NULL,
+    returned numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_payout_bounces_returned_amount CHECK (valid_wallet_amount(currency, returned)),
+    released numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_payout_bounces_released_amount CHECK (valid_wallet_amount(currency, released)),
+    remaining numeric NOT NULL CONSTRAINT wallet_payout_bounces_remaining_amount CHECK (valid_wallet_amount(currency, remaining)),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, bounce_id),
+    UNIQUE (entity_id, bounce_id, currency),
+    CONSTRAINT wallet_payout_bounce_transfer UNIQUE (entity_id, transfer_id),
+    CONSTRAINT wallet_payout_bounce_journal UNIQUE (entity_id, journal_id),
+    FOREIGN KEY (entity_id, payout_id) REFERENCES wallet_payouts (entity_id, payout_id),
+    FOREIGN KEY (entity_id, transfer_id) REFERENCES channel_transfers (entity_id, transfer_id),
+    FOREIGN KEY (entity_id, wallet_account_id) REFERENCES wallet_accounts (entity_id, wallet_account_id),
+    FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
+    CONSTRAINT wallet_payout_bounce_split CHECK (amount > 0 AND amount = returned + released + remaining)
+);
+CREATE INDEX wallet_payout_bounces_payout ON wallet_payout_bounces (entity_id, payout_id);
+ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_bounce
+    FOREIGN KEY (entity_id, bounce_id, currency) REFERENCES wallet_payout_bounces (entity_id, bounce_id, currency);
+
 CREATE TABLE wallet_controls (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     control text NOT NULL CHECK (control IN ('WITHDRAWAL', 'PAYOUT')),
@@ -545,14 +581,19 @@ $$;
 -- +goose StatementBegin
 CREATE FUNCTION wallet_hold_action_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    deposit wallet_deposits;
+    hold record;
     payments record;
 BEGIN
-    SELECT * INTO deposit FROM wallet_deposits
-    WHERE entity_id = NEW.entity_id AND deposit_id = NEW.deposit_id FOR NO KEY UPDATE;
+    IF NEW.bounce_id IS NULL THEN
+        SELECT d.wallet_account_id AS owner, d.claimed_by IS NOT NULL AS claimed, d.status = 'COMPLIANCE_HOLD' AS waiting, d.remaining INTO hold
+        FROM wallet_deposits d WHERE d.entity_id = NEW.entity_id AND d.deposit_id = NEW.deposit_id FOR NO KEY UPDATE;
+    ELSE
+        SELECT b.wallet_account_id AS owner, false AS claimed, b.remaining > 0 AS waiting, b.remaining INTO hold
+        FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.bounce_id = NEW.bounce_id FOR NO KEY UPDATE;
+    END IF;
     IF TG_OP = 'INSERT' THEN
-        IF deposit.status <> 'COMPLIANCE_HOLD' OR NEW.amount > deposit.remaining
-           OR (NEW.kind = 'RELEASE' AND (NEW.amount <> deposit.remaining OR deposit.wallet_account_id IS NULL)) THEN
+        IF NOT hold.waiting OR NEW.amount > hold.remaining
+           OR (NEW.kind = 'RELEASE' AND (NEW.amount <> hold.remaining OR hold.owner IS NULL)) THEN
             RAISE EXCEPTION 'the hold cannot be used this way' USING ERRCODE = 'LP013';
         END IF;
         RETURN NEW;
@@ -571,8 +612,8 @@ BEGIN
     END IF;
     IF NEW.journal_id IS NOT NULL AND OLD.journal_id IS NULL THEN
         PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, 'WALLET_HOLD_' || NEW.kind, NEW.action_id,
-            CASE WHEN deposit.wallet_account_id IS NULL THEN ARRAY['unmatched'] WHEN deposit.claimed_by IS NULL THEN ARRAY[deposit.wallet_account_id]
-                ELSE ARRAY[deposit.wallet_account_id, 'unmatched'] END, NEW.currency, NEW.settled + NEW.charged_fee, NEW.charged_fee);
+            CASE WHEN hold.owner IS NULL THEN ARRAY['unmatched'] WHEN hold.claimed THEN ARRAY[hold.owner, 'unmatched']
+                ELSE ARRAY[hold.owner] END, NEW.currency, NEW.settled + NEW.charged_fee, NEW.charged_fee);
     END IF;
     RETURN NEW;
 END;
@@ -622,9 +663,86 @@ $$;
 CREATE CONSTRAINT TRIGGER wallet_deposits_ledger AFTER INSERT OR UPDATE ON wallet_deposits
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_deposit_ledger();
 CREATE CONSTRAINT TRIGGER wallet_hold_actions_ledger AFTER INSERT OR UPDATE ON wallet_hold_actions
-    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_deposit_ledger();
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.bounce_id IS NULL) EXECUTE FUNCTION wallet_deposit_ledger();
 CREATE CONSTRAINT TRIGGER wallet_deposit_events_ledger AFTER INSERT ON wallet_deposit_events
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_deposit_ledger();
+
+-- +goose StatementBegin
+CREATE FUNCTION wallet_bounce_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    payment record;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.returned < OLD.returned OR NEW.released < OLD.released THEN
+            RAISE EXCEPTION 'a recorded amount cannot be taken back' USING ERRCODE = 'LP013';
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- One at a time, so two returns cannot both fit into the same payment.
+    PERFORM FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id FOR NO KEY UPDATE;
+    SELECT p.status IN ('SUCCEEDED', 'PARTIAL_PAID') AND (a.action_id IS NULL OR a.status = 'COMPLETED') AS ended, p.currency,
+        coalesce(w.wallet_account_id, d.wallet_account_id, b.wallet_account_id) AS owner,
+        (SELECT max(f.settled) FROM wallet_payout_facts f WHERE f.entity_id = p.entity_id AND f.payout_id = p.payout_id)
+            - (SELECT coalesce(sum(o.amount), 0) FROM wallet_payout_bounces o WHERE o.entity_id = p.entity_id AND o.payout_id = p.payout_id) AS paid
+    INTO payment FROM wallet_payouts p
+    LEFT JOIN wallet_withdrawals w ON w.entity_id = p.entity_id AND w.withdrawal_id = p.withdrawal_id
+    LEFT JOIN wallet_hold_actions a ON a.entity_id = p.entity_id AND a.action_id = p.hold_action_id
+    LEFT JOIN wallet_deposits d ON d.entity_id = a.entity_id AND d.deposit_id = a.deposit_id
+    LEFT JOIN wallet_payout_bounces b ON b.entity_id = a.entity_id AND b.bounce_id = a.bounce_id
+    WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id;
+    IF NOT payment.ended THEN
+        RAISE EXCEPTION 'the payment has not ended as paid' USING ERRCODE = 'LP013';
+    END IF;
+    IF payment.currency <> NEW.currency OR payment.owner IS DISTINCT FROM NEW.wallet_account_id OR payment.paid < NEW.amount OR NOT EXISTS (
+        SELECT FROM channel_transfers t WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id AND t.kind = 'PAYOUT_RETURN'
+          AND t.payout_reference = NEW.payout_id AND t.asset = NEW.currency AND NEW.amount BETWEEN t.amount AND t.amount + t.deducted
+          -- The outside account received what came back and no more.
+          AND t.amount = (SELECT coalesce(sum(CASE e.side WHEN 'D' THEN e.amount ELSE -e.amount END), 0)
+            FROM entries e JOIN ledger_accounts a USING (entity_id, account_key, currency)
+            WHERE e.entity_id = NEW.entity_id AND e.journal_id = NEW.journal_id AND e.currency = NEW.currency AND a.category IN ('BANK', 'CUSTODY'))
+    ) THEN
+        RAISE EXCEPTION 'the money that came back is not from this payment' USING ERRCODE = 'LP014';
+    END IF;
+    PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, 'WALLET_PAYOUT_BOUNCE', NEW.bounce_id,
+        ARRAY[coalesce(NEW.wallet_account_id, 'unmatched')], NEW.currency, NEW.amount);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Runs at commit for a returned payment, its actions and its withdrawal.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_bounce_ledger() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    head wallet_payout_bounces;
+BEGIN
+    SELECT * INTO STRICT head FROM wallet_payout_bounces WHERE entity_id = NEW.entity_id AND bounce_id = NEW.bounce_id;
+    IF (SELECT ROW(coalesce(sum(a.settled + a.charged_fee) FILTER (WHERE a.kind = 'RETURN'), 0), coalesce(sum(a.settled) FILTER (WHERE a.kind = 'RELEASE'), 0))
+            <> ROW(head.returned, head.released)
+        FROM wallet_hold_actions a WHERE a.entity_id = head.entity_id AND a.bounce_id = head.bounce_id) THEN
+        RAISE EXCEPTION 'the hold and its actions disagree' USING ERRCODE = 'LP016';
+    END IF;
+    IF EXISTS (SELECT FROM wallet_payouts p JOIN wallet_withdrawals w USING (entity_id, withdrawal_id)
+        WHERE p.entity_id = head.entity_id AND p.payout_id = head.payout_id AND w.returned <> (
+            SELECT sum(b.amount) FROM wallet_payout_bounces b JOIN wallet_payouts o USING (entity_id, payout_id)
+            WHERE o.entity_id = w.entity_id AND o.withdrawal_id = w.withdrawal_id)) THEN
+        RAISE EXCEPTION 'the withdrawal and the money that came back disagree' USING ERRCODE = 'LP016';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER wallet_payout_bounces_clock BEFORE INSERT OR UPDATE ON wallet_payout_bounces
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+changed_at');
+CREATE TRIGGER wallet_payout_bounces_columns BEFORE UPDATE OR DELETE ON wallet_payout_bounces
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('returned', 'released', 'remaining', 'changed_at');
+CREATE TRIGGER wallet_payout_bounces_guard BEFORE INSERT OR UPDATE ON wallet_payout_bounces
+    FOR EACH ROW EXECUTE FUNCTION wallet_bounce_guard();
+CREATE CONSTRAINT TRIGGER wallet_payout_bounces_ledger AFTER INSERT OR UPDATE ON wallet_payout_bounces
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_bounce_ledger();
+CREATE CONSTRAINT TRIGGER wallet_hold_actions_bounce AFTER INSERT OR UPDATE ON wallet_hold_actions
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.bounce_id IS NOT NULL) EXECUTE FUNCTION wallet_bounce_ledger();
 
 -- An event continues the state its predecessor left. Arguments: the order id.
 -- +goose StatementBegin
@@ -747,7 +865,10 @@ BEGIN
     PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, CASE
             WHEN NEW.released > 0 THEN 'WALLET_WITHDRAW_RELEASE' WHEN NEW.returned > 0 THEN 'WALLET_PAYOUT_BOUNCE'
             WHEN NEW.to_status = 'COMPLETED' THEN 'WALLET_WITHDRAW_SETTLE' ELSE 'WALLET_WITHDRAW_PARTIAL' END,
-        NEW.withdrawal_id, ARRAY[head.wallet_account_id], head.currency, NEW.settled + NEW.charged_fee + NEW.released + NEW.returned, NEW.charged_fee);
+        -- What came back is booked under its own number.
+        CASE WHEN NEW.returned > 0 THEN (SELECT b.bounce_id FROM wallet_payout_bounces b JOIN wallet_payouts p USING (entity_id, payout_id)
+            WHERE b.entity_id = NEW.entity_id AND b.journal_id = NEW.journal_id AND p.withdrawal_id = NEW.withdrawal_id) ELSE NEW.withdrawal_id END,
+        ARRAY[head.wallet_account_id], head.currency, NEW.settled + NEW.charged_fee + NEW.released + NEW.returned, NEW.charged_fee);
     RETURN NEW;
 END;
 $$;
@@ -951,7 +1072,7 @@ CREATE TRIGGER wallet_payout_facts_facts BEFORE UPDATE OR DELETE ON wallet_payou
 -- The older schema has no place for these facts.
 LOCK TABLE channel_transfers, wallet_deposits, wallet_deposit_events, wallet_hold_actions,
     withdraw_auto_policies, wallet_withdrawals, wallet_withdrawal_events, withdraw_quota_reservations,
-    wallet_payouts, wallet_payout_facts, wallet_controls, wallet_control_events IN ACCESS EXCLUSIVE MODE;
+    wallet_payouts, wallet_payout_facts, wallet_payout_bounces, wallet_controls, wallet_control_events IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -960,7 +1081,7 @@ DECLARE
 BEGIN
     FOREACH kept IN ARRAY ARRAY['channel_transfers', 'wallet_deposits', 'wallet_deposit_events', 'wallet_hold_actions',
         'withdraw_auto_policies', 'wallet_withdrawals', 'wallet_withdrawal_events',
-        'withdraw_quota_reservations', 'wallet_payouts', 'wallet_payout_facts',
+        'withdraw_quota_reservations', 'wallet_payouts', 'wallet_payout_facts', 'wallet_payout_bounces',
         'wallet_controls', 'wallet_control_events'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
@@ -971,11 +1092,12 @@ END;
 $$;
 -- +goose StatementEnd
 DROP INDEX journals_one_wallet_deposit;
-DROP TABLE wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
+DROP TABLE wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
     withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, channel_transfers,
     wallet_control_events, wallet_controls;
 DROP FUNCTION wallet_transfer_owner(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
     wallet_withdrawal_guard(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
-    wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text), wallet_control_log(), wallet_control_direct(),
+    wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text), wallet_bounce_guard(), wallet_bounce_ledger(),
+    wallet_control_log(), wallet_control_direct(),
     wallet_check_journal(text, bigint, text, text, text[], text, numeric, numeric);
 DROP FUNCTION valid_wallet_amount(text, numeric);

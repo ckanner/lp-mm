@@ -86,7 +86,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 38 {
+	if len(seen) != 39 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	// The worker's own rights suffice for a new customer, a switch with its
