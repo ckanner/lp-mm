@@ -99,11 +99,30 @@ func (h Store[T]) Run(ctx context.Context, r Reporter) {
 	s := suite[T]{r, h, merger}
 	s.rule(errors.Join(invalid, err) == nil, "the suite has a key", invalid, err)
 	s.replay(ctx)
+	s.refusals(ctx)
 	s.failure(ctx)
 	s.retries(ctx)
 	s.fences(ctx)
 	s.simultaneous(ctx)
 	s.firstFacts(ctx)
+}
+
+// refusals sends text that a database cannot hold.
+func (s suite[T]) refusals(ctx context.Context) {
+	s.Helper()
+	for name, change := range map[string]func(e *inbox.Event, text string){
+		"provider": func(e *inbox.Event, text string) { e.Key.Provider += text }, "number": func(e *inbox.Event, text string) { e.Key.EventID += text },
+		"kind": func(e *inbox.Event, text string) { e.Kind += ports.EventKind(text) }, "subject": func(e *inbox.Event, text string) { e.Fact.Subject += text },
+	} {
+		for _, text := range []string{"\x00", "\xff"} {
+			e := sample("refused")
+			change(&e, text)
+			_, err := s.Receive(ctx, e)
+			s.rule(errors.Is(err, inbox.ErrInvalid), "text that no column holds is invalid", name, err)
+		}
+	}
+	keys, err := s.Pending(ctx, 10)
+	s.rule(err == nil && len(keys) == 0, "a refused event leaves nothing behind", keys, err)
 }
 
 func (s suite[T]) replay(ctx context.Context) {

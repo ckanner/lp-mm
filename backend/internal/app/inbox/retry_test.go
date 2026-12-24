@@ -3,6 +3,7 @@ package inbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -206,7 +207,27 @@ func TestRefusedEvents(t *testing.T) {
 		t.Fatal("reviews", m.Effects())
 	}
 
+	// An event about nothing, and null characters in each part of its name.
+	for i, change := range []func(*inbox.Event){
+		func(e *inbox.Event) { e.Fact.Subject = "" }, func(e *inbox.Event) { e.Fact.Subject += "\x00" },
+		func(e *inbox.Event) { e.Kind += "\x00" }, func(e *inbox.Event) { e.Key.EventID += "\x00" },
+	} {
+		heard = nil
+		bad := event(fmt.Sprint("n", i), fmt.Sprint("n", i), inbox.Final, "SUCCEEDED", "5")
+		change(&bad)
+		number := fmt.Sprint("n", i)
+		if i == 3 {
+			number = "unnumbered"
+		}
+		r, err := build(m).Accept(t.Context(), bad)
+		if err != nil || r.Result.Disposition != inbox.Unreadable || r.Event.Key.EventID != "unreadable:"+number+":"+bad.Digest.String() || string(r.Event.Raw) != string(bad.Raw) ||
+			r.Event.Detail["event_id"] != number || len(heard) != 1 || heard[0].Kind != inbox.Refused || len(m.Effects()) != i+2 {
+			t.Fatalf("%d: %v %v %+v", i, r.Event.Key, err, heard)
+		}
+	}
+
 	heard = nil
+	effects := len(m.Effects())
 	hostile, unnumbered := e, e
 	hostile.Key.EventID = "e1\n" + strings.Repeat("x", 300)
 	unnumbered.Key.EventID = ""
@@ -220,7 +241,7 @@ func TestRefusedEvents(t *testing.T) {
 			t.Fatalf("%+v", heard)
 		}
 	}
-	if !strings.HasPrefix(heard[0].Source.Reference, "\"e1") || heard[1].Source.Reference != "\"\"" || heard[2].Source.Reference != "\"e2\"" || len(m.Effects()) != 1 {
+	if !strings.HasPrefix(heard[0].Source.Reference, "\"e1") || heard[1].Source.Reference != "\"\"" || heard[2].Source.Reference != "\"e2\"" || len(m.Effects()) != effects {
 		t.Fatalf("%+v", heard)
 	}
 }

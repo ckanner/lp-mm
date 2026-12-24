@@ -646,7 +646,12 @@ func TestWalletInboxRefused(t *testing.T) {
 	long.Fact.Subject = "payout:sim:" + strings.Repeat("9", 600)
 	late := payment("e2", "P2", "1000", inbox.Final)
 	late.OccurredAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i, e := range []inbox.Event{long, late} {
+	// A provider can write a null character into any text of its JSON.
+	subject, number, kind, nothing := payment("e4", "P4\x00", "1000", inbox.Final), payment("e5\x00", "P5", "1000", inbox.Final), payment("e6", "P6", "1000", inbox.Final), payment("e7", "P7", "1000", inbox.Final)
+	kind.Kind += "\x00"
+	nothing.Fact.Subject = ""
+	refused := []inbox.Event{long, late, subject, number, kind, nothing}
+	for i, e := range refused {
 		for _, replay := range []bool{false, true} {
 			r, err := s.Accept(ctx, e)
 			if requireOK(t, err); r.State != inbox.Processed || r.Replay != replay || r.Result.Disposition != inbox.Unreadable || string(r.Event.Raw) != string(e.Raw) {
@@ -657,14 +662,14 @@ func TestWalletInboxRefused(t *testing.T) {
 			t.Fatal(heard)
 		}
 	}
-	expect(t, c.b, "(SELECT count(*)=2 AND bool_and(kind='UNREADABLE' AND detail->>'error'='REFUSED') FROM channel_webhook_events) AND NOT EXISTS (SELECT FROM channel_facts)")
+	expect(t, c.b, "(SELECT count(*)=6 AND bool_and(kind='UNREADABLE' AND detail->>'error'='REFUSED') FROM channel_webhook_events) AND NOT EXISTS (SELECT FROM channel_facts)")
 	large := payment("e3", "P3", "1000", inbox.Final)
 	large.Raw = []byte(strings.Repeat("x", 80<<10))
 	large.Digest = sha256.Sum256(large.Raw)
-	if _, err := s.Accept(ctx, large); !errors.Is(err, inbox.ErrUnfiled) || len(heard) != 3 || heard[2].Kind != inbox.Unfiled {
+	if _, err := s.Accept(ctx, large); !errors.Is(err, inbox.ErrUnfiled) || len(heard) != 7 || heard[6].Kind != inbox.Unfiled {
 		t.Fatal(err, heard)
 	}
-	expect(t, c.b, "(SELECT count(*)=2 FROM channel_webhook_events)")
+	expect(t, c.b, "(SELECT count(*)=6 FROM channel_webhook_events)")
 }
 
 // What a bank, a chain or a reviewer writes as the reason may name people and

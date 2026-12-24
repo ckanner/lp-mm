@@ -3,6 +3,7 @@ package inbox
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -156,13 +157,20 @@ func movement(kind, provider string, t ports.Transfer, at Stage, outcome string)
 
 const codeMalformed, codeRefused = "MALFORMED", "REFUSED"
 
+// storable is what a table accepts as the number of an event.
+var storable = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
+
 // unreadable files the bytes of a genuine event and why nothing else is known about
 // it. The provider may send a complete body under the same number later, so this
 // one gets a number of its own. The same bytes keep the same number.
 func unreadable(key Key, digest ports.Digest, raw []byte, code string) Event {
-	id := key.EventID + ":" + digest.String()
+	number := key.EventID
+	if !storable.MatchString(number) {
+		number = "unnumbered" // Its own is in the bytes only.
+	}
+	id := number + ":" + digest.String()
 	return Event{Key: Key{key.Provider, "unreadable:" + id}, Digest: digest, Kind: ports.EventUnreadable, Raw: raw,
-		Evidence: Evidence{Fact: Fact{Subject: subject("unreadable", key.Provider, id)}, Detail: map[string]string{"event_id": key.EventID, "error": code}}}
+		Evidence: Evidence{Fact: Fact{Subject: subject("unreadable", key.Provider, id)}, Detail: map[string]string{"event_id": number, "error": code}}}
 }
 
 // received turns the result of VerifyWebhook into an event. An event that is

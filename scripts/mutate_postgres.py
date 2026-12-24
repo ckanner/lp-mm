@@ -776,6 +776,7 @@ def wallet_tables(probe):
     probe(sql, file, "WHERE entity_id = $1 AND state = 'RECEIVED'", "WHERE $1::text <> '' AND state = 'RECEIVED'", "TestWalletInboxKeys")
     probe(sql, file, "WHERE entity_id = $1 AND state <> 'PROCESSED'", "WHERE $1::text <> '' AND state <> 'PROCESSED'", "TestWalletInboxKeys")
     probe(sql, file, "last_error = 'KEY_MISSING'", "last_error <> ''", "TestWalletInboxConnectionLost")
+    probe(store, "store.go", '"23502", "22021":', '"23502":', "TestWalletInboxRefused")
     probe(store, "inbox.go", "conflict = true // The number belongs", "return err // The number belongs", "TestWalletInboxKeys")
 
 

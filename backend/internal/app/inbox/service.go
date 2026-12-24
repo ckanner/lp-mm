@@ -106,6 +106,8 @@ type Store[T Facts] interface {
 	// Receive inserts under the unique Key and commits. If the key exists with an
 	// equal digest it returns the stored record. If the digest differs it
 	// commits a conflict entry, leaves the original alone and returns ErrConflict.
+	// What it cannot hold is ErrInvalid, for example a null character in the key,
+	// the kind or the subject, and leaves nothing behind.
 	Receive(context.Context, Event) (Record, error)
 	// Consume locks the record. A processed record comes back with Replay set and
 	// apply is not called. Otherwise the writes of apply, the result and the
@@ -245,15 +247,17 @@ func New[T Facts](store Store[T], merger *Merger[T]) (*Service[T], error) {
 // other than ErrConflict or ErrInvalid the event may be stored already: the provider
 // may repeat it, or Resume finishes it.
 func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
-	if e.Key.Provider == "" || e.Key.EventID == "" || e.Fact.Subject == "" || e.Digest != sha256.Sum256(e.Raw) {
+	if e.Key.Provider == "" || e.Key.EventID == "" || e.Digest != sha256.Sum256(e.Raw) {
 		return s.unfiled(ctx, e)
 	}
-	original := e
-	r, err := s.store.Receive(ctx, e)
+	original, r, err := e, Record{}, ErrInvalid // For an event about nothing.
+	if e.Fact.Subject != "" {
+		r, err = s.store.Receive(ctx, e)
+	}
 	refused := errors.Is(err, ErrInvalid) && e.Kind != ports.EventUnreadable
 	if refused {
 		// Genuine, but it says something that the store cannot hold, for example a
-		// number that is too long. Nothing of that is used any more, only the bytes.
+		// null character or a number that is too long. Nothing of that is used any more, only the bytes.
 		e = unreadable(e.Key, e.Digest, e.Raw, codeRefused)
 		r, err = s.store.Receive(ctx, e)
 	}

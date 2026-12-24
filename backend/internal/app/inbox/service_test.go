@@ -653,7 +653,7 @@ func TestInvalidEvents(t *testing.T) {
 	s := service(m, post)
 	for name, change := range map[string]func(*inbox.Event){
 		"provider": func(e *inbox.Event) { e.Key.Provider = "" }, "number": func(e *inbox.Event) { e.Key.EventID = "" },
-		"subject": func(e *inbox.Event) { e.Fact.Subject = "" }, "digest": func(e *inbox.Event) { e.Raw = []byte("other") },
+		"digest": func(e *inbox.Event) { e.Raw = []byte("other") },
 	} {
 		e := event("e1", "1", inbox.Final, "SUCCEEDED", "1")
 		change(&e)

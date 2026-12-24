@@ -268,6 +268,15 @@ func TestStoreDefects(t *testing.T) {
 				return r, err
 			}
 		}},
+		"refusal without a cause": {"text that no column holds is invalid", func(s *spoiled) {
+			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
+				r, err := s.Store.Receive(ctx, e)
+				if errors.Is(err, inbox.ErrInvalid) {
+					err = errors.New("22021")
+				}
+				return r, err
+			}
+		}},
 		"conflict accepted": {"recorded as a conflict", func(s *spoiled) {
 			s.receive = func(ctx context.Context, e inbox.Event) (inbox.Record, error) {
 				r, err := s.Store.Receive(ctx, e)

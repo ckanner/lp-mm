@@ -8,8 +8,10 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 )
@@ -67,6 +69,11 @@ func (m *Store) Receive(ctx context.Context, e inbox.Event) (inbox.Record, error
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return inbox.Record{}, err
+	}
+	for _, text := range []string{e.Key.Provider, e.Key.EventID, string(e.Kind), e.Fact.Subject} {
+		if strings.Contains(text, "\x00") || !utf8.ValidString(text) {
+			return inbox.Record{}, inbox.ErrInvalid // As PostgreSQL does.
+		}
 	}
 	if old := m.records[e.Key]; old != nil {
 		if old.Event.Digest != e.Digest {
