@@ -47,7 +47,8 @@ func (s *WalletAuth) Outbox(lease time.Duration) *Outbox { return &Outbox{s, ran
 func (o *Outbox) Claim(ctx context.Context) (walletauth.Job, bool, error) {
 	var out walletauth.Job
 	found := false
-	err := o.auth.decide(ctx, func(f *Facts) (walletauth.Refusal, error) {
+	err := o.auth.decide(ctx, "claim", func(f *Facts) (walletauth.Refusal, error) {
+		found = false
 		if err := f.q.DropWalletMail(ctx, o.auth.entity); err != nil {
 			return granted, err
 		}
@@ -59,6 +60,9 @@ func (o *Outbox) Claim(ctx context.Context) (walletauth.Job, bool, error) {
 			return granted, err
 		}
 		out = walletauth.Job{Attempt: int(row.Attempts), Message: mail.Message{MessageID: row.MailID, Template: row.Template}}
+		if !row.Usable {
+			return granted, o.settle(ctx, f, out, walletauth.Outcome{Status: "FAILED", Code: "EXPIRED"})
+		}
 		var e envelope
 		text, err := o.auth.vault.unseal(row.PayloadKeyVersion, o.auth.envelope(row.MailID, row.Template), row.PayloadCipher)
 		if err != nil || json.Unmarshal(text, &e) != nil {
@@ -80,5 +84,5 @@ func (o *Outbox) settle(ctx context.Context, f *Facts, job walletauth.Job, out w
 }
 
 func (o *Outbox) Settle(ctx context.Context, job walletauth.Job, out walletauth.Outcome) error {
-	return o.auth.decide(ctx, func(f *Facts) (walletauth.Refusal, error) { return granted, o.settle(ctx, f, job, out) })
+	return o.auth.decide(ctx, "settle", func(f *Facts) (walletauth.Refusal, error) { return granted, o.settle(ctx, f, job, out) })
 }

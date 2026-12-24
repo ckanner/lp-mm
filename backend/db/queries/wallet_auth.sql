@@ -24,8 +24,8 @@ SELECT coalesce(max(locked_until), 'epoch')::timestamptz AS locked_until, coales
 FROM counted;
 
 -- name: ReturnWalletAttempt :exec
--- The right password clears its own pair and takes back one attempt elsewhere.
-UPDATE wallet_login_guards SET failures = CASE kind WHEN 'PAIR' THEN 0 ELSE greatest(failures - 1, 0) END
+-- The right password clears its own pair. Everything else gives one attempt back.
+UPDATE wallet_login_guards SET failures = CASE WHEN sqlc.arg(clear)::boolean THEN 0 ELSE greatest(failures - 1, 0) END
 WHERE entity_id = sqlc.arg(entity_id) AND kind = sqlc.arg(kind) AND subject_hmac = ANY(sqlc.arg(digests)::bytea[])
     AND (locked_until IS NULL OR locked_until <= clock_timestamp());
 
@@ -38,15 +38,33 @@ WHERE entity_id = sqlc.arg(entity_id) AND kind = sqlc.arg(kind) AND subject_hmac
 SELECT (max(window_from) + sqlc.arg(gap_us)::bigint * interval '1 microsecond')::timestamptz AS ends
 FROM wallet_login_guards WHERE entity_id = sqlc.arg(entity_id) AND kind = sqlc.arg(kind) AND subject_hmac = ANY(sqlc.arg(digests)::bytea[]);
 
--- name: LockWalletAddress :exec
--- Two processes may write with different keys. They always share one digest.
-SELECT pg_advisory_xact_lock(hashtextextended(encode(d, 'hex'), 0)) FROM (SELECT d FROM unnest(sqlc.arg(digests)::bytea[]) d ORDER BY d) sorted;
+-- name: LockWalletAddresses :exec
+-- One registration at a time. Processes may hold different keys, so there is no
+-- digest that all of them would lock for one address.
+SELECT pg_advisory_xact_lock(hashtextextended('wallet_users/' || sqlc.arg(entity_id)::text, 0));
 
--- name: FindWalletUser :one
-SELECT u.uid,
-    EXISTS (SELECT FROM wallet_security_events e WHERE e.entity_id = u.entity_id AND e.uid = u.uid AND e.succeeded AND e.kind IN ('SIGN_IN', 'EMAIL_VERIFY', 'PASSWORD_RESET')
-        AND e.ip_hmac = ANY(sqlc.arg(sources)::bytea[]) AND e.created_at > clock_timestamp() - sqlc.arg(familiar_us)::bigint * interval '1 microsecond')::boolean AS familiar
-FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.email_hmac = ANY(sqlc.arg(digests)::bytea[]);
+-- name: UnknownWalletKey :one
+-- An address under a key that this process cannot read might be the one it is
+-- about to register again. One look at the index for each gap between the keys
+-- that it has, and for what lies beyond the last one.
+SELECT EXISTS (SELECT FROM (SELECT h.v AS held, lead(h.v, 1, 2147483648) OVER (ORDER BY h.v) AS following FROM unnest(array_append(sqlc.arg(held)::bigint[], 0)) AS h(v)) k
+    CROSS JOIN LATERAL (SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.email_hmac_key_version > k.held AND u.email_hmac_key_version < k.following LIMIT 1) other)::boolean AS found;
+
+-- name: ReturnWalletTurn :exec
+UPDATE wallet_login_guards SET failures = 0 WHERE entity_id = sqlc.arg(entity_id) AND kind = sqlc.arg(kind) AND subject_hmac = ANY(sqlc.arg(digests)::bytea[]);
+
+-- name: NextWalletTurn :one
+-- Never before the end of a turn that has begun by now.
+SELECT (clock_timestamp() + sqlc.arg(gap_us)::bigint * interval '1 microsecond')::timestamptz AS ends;
+
+-- name: KnownWalletDevice :one
+SELECT EXISTS (SELECT FROM wallet_devices d JOIN wallet_users u ON u.entity_id = d.entity_id AND u.uid = d.uid
+    WHERE d.device_hash = sqlc.arg(device_hash) AND d.entity_id = sqlc.arg(entity_id) AND d.identity_revision = u.identity_revision
+        AND d.expires_at > clock_timestamp() AND u.status = 'ACTIVE' AND u.email_hmac = ANY(sqlc.arg(digests)::bytea[]))::boolean AS known;
+
+-- name: AddWalletDevice :exec
+INSERT INTO wallet_devices (device_hash, entity_id, uid, identity_revision, expires_at)
+VALUES (sqlc.arg(device_hash), sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(identity_revision), clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond');
 
 -- name: WalletEvidence :one
 -- Everything that a request of this user is checked against, at one moment. An
@@ -294,7 +312,11 @@ WHERE m.entity_id = sqlc.arg(entity_id) AND m.mail_id = (
     SELECT d.mail_id FROM wallet_mail_outbox d WHERE d.entity_id = sqlc.arg(entity_id) AND d.attempts < d.max_attempts
         AND (d.status = 'PENDING' AND d.due_at <= clock_timestamp() OR d.status = 'SENDING' AND d.lease_until <= clock_timestamp())
     ORDER BY d.due_at, d.mail_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING m.mail_id, m.template, m.payload_cipher, m.payload_key_version, m.attempts;
+RETURNING m.mail_id, m.template, m.payload_cipher, m.payload_key_version, m.attempts,
+    -- A letter with a link is numbered by the digest of its token.
+    (m.template = 'mail.accountExists' OR EXISTS (SELECT FROM wallet_email_tokens t JOIN wallet_users u ON u.entity_id = t.entity_id AND u.uid = t.uid
+        WHERE t.entity_id = m.entity_id AND t.uid = m.uid AND encode(t.token_hash, 'hex') = m.idempotency_key AND t.consumed_at IS NULL AND t.voided_at IS NULL
+            AND t.expires_at > clock_timestamp() AND t.identity_revision = u.identity_revision AND u.status = 'ACTIVE'))::boolean AS usable;
 
 -- name: SettleWalletMail :execrows
 UPDATE wallet_mail_outbox SET status = CASE WHEN sqlc.arg(status)::text = 'PENDING' AND attempts >= max_attempts THEN 'FAILED' ELSE sqlc.arg(status)::text END,

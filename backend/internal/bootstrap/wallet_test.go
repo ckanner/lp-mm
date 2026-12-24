@@ -119,7 +119,7 @@ func TestWalletAccounts(t *testing.T) {
 	checkLocal(t, err)
 	service, courier, err := walletAccounts(full, localCluster{})
 	checkLocal(t, err)
-	if service.Store == nil || service.Hasher == nil || service.Letters != full.letters || !service.Rules.Valid() || service.Floor != walletFloor || service.Wait == nil || service.Now == nil {
+	if service.Store == nil || service.Hasher == nil || service.Letters != full.letters || !service.Rules.Valid() || service.Step != walletStep || service.Wait == nil || service.Now == nil {
 		t.Error("incomplete service")
 	}
 	if courier == nil || courier.Outbox == nil || courier.Sender != full.sender || courier.Idle <= 0 || courier.Wait == nil || courier.Timeout >= mailLease || out.Len() != 0 {

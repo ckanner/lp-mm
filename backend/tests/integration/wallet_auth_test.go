@@ -334,7 +334,7 @@ func TestWalletAuthTables(t *testing.T) {
 	d := openTables(t, "00037_wallet_ledger")
 	d.reversible(t, "00038_wallet_auth")
 	d.names = append(d.names, "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-		"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+		"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	d.users(t)
 	fund := `INSERT INTO wallet_fund_passwords(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer',`
 	d.run(t,
@@ -354,6 +354,7 @@ func TestWalletAuthTables(t *testing.T) {
 		"UPDATE wallet_email_tokens SET voided_at=now() WHERE token_hash=#void#",
 		"INSERT INTO wallet_sessions(session_hash,entity_id,uid,csrf_hash,scope,identity_revision,expires_at) VALUES(#s1#,'issuer','u1',#c1#,'FULL',2,{600}),(#s2#,'issuer','u1',#c2#,'RECOVERY',2,{600})",
 		"UPDATE wallet_sessions SET revoked_at='2001-01-01' WHERE session_hash=#s2#",
+		"INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,created_at,expires_at) VALUES(#d1#,'issuer','u1',2,'2001-01-01',now()+interval '90 days')",
 		"INSERT INTO wallet_email_changes(entity_id,change_id,uid,old_email_hmac_key_version,new_email_hmac_key_version,old_email_hmac,new_email_cipher,new_email_key_version,new_email_hmac,old_required,identity_revision,expires_at) VALUES('issuer','e1','u1',1,1,#u1@mail#,~next~,1,#next@mail#,true,2,{600})",
 		changeLink("u1", "e1", "u1", "2"), changeLink("u1", "e1", "next", "2"),
 		"UPDATE wallet_email_changes SET old_confirmed_at=now() WHERE change_id='e1'",
@@ -460,6 +461,11 @@ func TestWalletAuthTables(t *testing.T) {
 		{"address verified with the link of an earlier identity", "LP013 nobody has verified", third + ";" + strings.Replace(verifiedUser("u3", "u3"), "UPDATE wallet_users SET email_verified_at=now()", "UPDATE wallet_users SET identity_revision=2 WHERE uid='u3'; UPDATE wallet_users SET email_verified_at=now()", 1)},
 		{"link without its subject", "23514 wallet_token_subject", walletToken + "(#x#,'issuer','u1','VERIFY_BENEFICIARY',NULL,1,#u1@mail#,2,{600})"},
 		{"link in clear", "23514 wallet_email_tokens_token_hash_check", walletToken + "('clear-token','issuer','u1','RESET_PASSWORD',NULL,1,#u1@mail#,2,{600})"},
+		{"device in clear", "23514 wallet_devices_device_hash_check", "INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,expires_at) VALUES('clear','issuer','u1',2,{600})"},
+		{"device known for ever", "23514 wallet_device_life", "INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,expires_at) VALUES(#d2#,'issuer','u1',2,now()+interval '181 days')"},
+		{"device of an old identity", "LP013", "INSERT INTO wallet_devices(device_hash,entity_id,uid,identity_revision,expires_at) VALUES(#d2#,'issuer','u1',1,{600})"},
+		{"device kept longer", "LP003", "UPDATE wallet_devices SET expires_at=now()+interval '100 days'"},
+		{"device erased", "LP003", "DELETE FROM wallet_devices"},
 		{"session revived", "LP013 was already decided", "UPDATE wallet_sessions SET revoked_at=NULL WHERE session_hash=#s2#"},
 		{"session extended", "LP003", "UPDATE wallet_sessions SET expires_at={900} WHERE session_hash=#s1#"},
 		{"session promoted", "LP003", "UPDATE wallet_sessions SET scope='FULL' WHERE session_hash=#s2#"},
@@ -552,11 +558,11 @@ func TestWalletAuthTables(t *testing.T) {
 	d.run(t, "UPDATE wallet_users SET email_hmac=#u2@key3#,email_hmac_key_version=email_hmac_key_version+1 WHERE uid='u2'")
 	expect(t, d.b, "(SELECT (old_versions,new_versions)=('{\"email_hmac_key_version\":2}','{\"email_hmac_key_version\":3}') FROM wallet_rekeys ORDER BY rekey_id DESC LIMIT 1)")
 	t.Run("malformed", func(t *testing.T) {
-		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-14:]...)
+		d.malformed(t, "identity_revision attachment_id attempts", d.names[len(d.names)-15:]...)
 	})
 	t.Run("downgrade", func(t *testing.T) {
 		d.keeps(t, "00038_wallet_auth", "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-			"wallet_sessions", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+			"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
 	})
 
 	// The permitted path still works after all those refusals, and an address

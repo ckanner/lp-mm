@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/passhash"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/smtp"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
@@ -23,7 +23,7 @@ import (
 const (
 	walletHashes  = 1
 	walletWaiting = 8
-	walletFloor   = 500 * time.Millisecond
+	walletStep    = 500 * time.Millisecond // One hash and its queries take well below this on a free machine.
 	mailTimeout   = 20 * time.Second
 	mailLease     = time.Minute
 )
@@ -129,8 +129,8 @@ func walletAccounts(in *walletSetup, db localCluster) (walletauth.Service, *wall
 	if err != nil {
 		return walletauth.Service{}, nil, err
 	}
-	service := walletauth.Service{Store: accounts, Hasher: password.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Rules: rules,
-		Floor: walletFloor, Wait: walletauth.Pause, Now: time.Now}
+	service := walletauth.Service{Store: accounts, Hasher: passhash.NewHasher(walletHashes, walletWaiting, 3*time.Second), Letters: in.letters, Rules: rules,
+		Step: walletStep, Wait: walletauth.Pause, Now: time.Now}
 	if in.sender == nil {
 		slog.Warn("钱包未配置发信服务器，注册与验证邮件不可用")
 		return service, nil, nil

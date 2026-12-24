@@ -35,6 +35,8 @@ type clerk struct {
 	reg    auth.Registration
 	in     auth.SignIn
 	secret ports.Secret
+	device ports.Secret
+	who    string
 	cool   time.Time
 }
 
@@ -55,9 +57,9 @@ func (k *clerk) Register(_ context.Context, from auth.Origin, in auth.Registrati
 	return walletNow, k.note("register", from)
 }
 
-func (k *clerk) SignIn(_ context.Context, from auth.Origin, in auth.SignIn) (authn.Ticket, auth.Session, error) {
+func (k *clerk) SignIn(_ context.Context, from auth.Origin, in auth.SignIn) (auth.Pass, error) {
 	k.in = in
-	return k.next, k.session(), k.note("sign in", from)
+	return auth.Pass{Ticket: k.next, Session: k.session(), Device: k.device, Keep: time.Hour}, k.note("sign in", from)
 }
 
 func (k *clerk) Read(_ context.Context, t authn.Ticket) (auth.Session, error) {
@@ -79,8 +81,8 @@ func (k *clerk) SendVerification(_ context.Context, from auth.Origin, _ auth.Ses
 	return walletNow, k.note("send", from)
 }
 
-func (k *clerk) VerifyEmail(_ context.Context, from auth.Origin, token ports.Secret) error {
-	k.secret = token
+func (k *clerk) VerifyEmail(_ context.Context, from auth.Origin, who auth.Session, token ports.Secret) error {
+	k.secret, k.who = token, who.UID
 	return k.note("verify", from)
 }
 
@@ -128,7 +130,9 @@ func (c counter) call(route string, in proto.Message, headers ...string) answer 
 	}
 	all := append([]string{"Cookie", c.cookie() + "=" + c.clerk.live.Cookie(), "X-CSRF-Token", c.clerk.live.CSRF()}, headers...)
 	got := browserCall(h, c.Browser, method, concrete(path), body, all...)
-	return answer{got.Code, got.Body.String(), got.Header().Get("Set-Cookie")}
+	var cookies []string
+	got.Header().VisitAllCookie(func(_, value []byte) { cookies = append(cookies, string(value)) })
+	return answer{got.Code, got.Body.String(), strings.Join(cookies, "\n")}
 }
 
 func (c counter) expect(name string, got answer, status int, body string) {
@@ -171,11 +175,40 @@ func TestWalletEntry(t *testing.T) {
 	if !k.in.Recovery {
 		t.Error("recovery lost")
 	}
-	if got = c.call(verifyRoute, &wallet.TokenRequest{Token: "the link"}, "Cookie", "-", "X-CSRF-Token", "-"); got != (answer{status: 204}) || k.secret.Reveal() != "the link" {
+	// Opening a link is not enough. It takes the session of its customer.
+	if got = c.call(verifyRoute, &wallet.TokenRequest{Token: "the link"}, "Cookie", "-", "X-CSRF-Token", "-"); got.status != 401 || got.body != "UNAUTHENTICATED" {
+		t.Error("verified for a stranger", got)
+	}
+	if got = c.call(verifyRoute, &wallet.TokenRequest{Token: "the link"}); got != (answer{status: 204}) || k.secret.Reveal() != "the link" || k.who != "U1" {
 		t.Error("verified", got)
 	}
 	if !slices.Equal(k.calls, []string{"register", "sign in", "sign in", "verify"}) {
 		t.Error(k.calls)
+	}
+}
+
+// The cookie of a known browser is no session, and it outlives one.
+func TestWalletDevice(t *testing.T) {
+	c := counterFor(t, browserFor(id.Wallet), newClerk())
+	k := c.clerk
+	const name = "__Host-lpmm-wallet-device"
+	k.device = ports.NewSecret("a new browser")
+	session := "__Host-lpmm-wallet=" + k.next.Cookie() + "; Path=/; Secure; HttpOnly; SameSite=Strict"
+	if got := c.call(signInRoute, signInBody, "Cookie", "-", "X-CSRF-Token", "-"); got.cookie != session+"\n"+name+"=a new browser; Max-Age=3600; Path=/; Secure; HttpOnly; SameSite=Strict" ||
+		strings.Contains(got.body, "a new browser") || k.in.Device != (ports.Secret{}) {
+		t.Error("new browser", got.status)
+	}
+	k.device = ports.Secret{}
+	for cookies, want := range map[string]string{name + "=known": "known", name + "=known; " + name + "=other": "", "__Host-lpmm-platform-device=known": "", name + "=": ""} {
+		if got := c.call(signInRoute, signInBody, "Cookie", cookies, "X-CSRF-Token", "-"); got.cookie != session || k.in.Device.Reveal() != want {
+			t.Error("known browser", cookies, got.status)
+		}
+	}
+	if got := c.call(readRoute, nil, "Cookie", name+"="+k.live.Cookie()); got.status != 401 {
+		t.Error("a browser passed for a session", got)
+	}
+	if got := c.call(signOutRoute, &wallet.Nothing{}); strings.Contains(got.cookie, name) {
+		t.Error("signing out forgets the browser")
 	}
 }
 

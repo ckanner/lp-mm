@@ -17,6 +17,8 @@ service Wallet {
   // @scope recovery
   rpc SignOut(Nothing) returns (Nothing) { option (api.post) = "/wallet/v1/session/logout"; }
   rpc SendVerification(Nothing) returns (MailAccepted) { option (api.post) = "/wallet/v1/email/verification"; }
+  // Needs a FULL session of the customer that the link was sent to. Without one the
+  // answer is UNAUTHENTICATED and the link stays usable after signing in.
   rpc VerifyEmail(TokenRequest) returns (Nothing) { option (api.post) = "/wallet/v1/email/verify"; }
   rpc ForgotPassword(MailRequest) returns (MailAccepted) { option (api.post) = "/wallet/v1/password/forgot"; }
   rpc ResetPassword(ResetPasswordRequest) returns (Nothing) { option (api.post) = "/wallet/v1/password/reset"; }

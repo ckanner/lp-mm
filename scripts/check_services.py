@@ -560,6 +560,7 @@ def check_wallet_accounts(root, target):
     email, password = "person@example.test", base64.urlsafe_b64encode(os.urandom(18)).decode()
     mail_password = base64.urlsafe_b64encode(os.urandom(18)).decode()
     settings, output = root / "wallet.json", root / "wallet.log"
+    browsers = []
 
     def sql(text):
         return run(sql_command(root, "lpmm_test"), root, "钱包认证核对失败", payload=text.encode()).strip()
@@ -579,6 +580,7 @@ def check_wallet_accounts(root, target):
         cookie = headers.get("Set-Cookie", "")
         require(cookie.startswith("__Host-lpmm-wallet=") and all(flag in cookie for flag in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/")),
                 "钱包会话 Cookie 属性不符")
+        browsers.extend(c for c in headers.get_all("Set-Cookie") if c.startswith("__Host-lpmm-wallet-device="))
         return {"Cookie": cookie.split(";")[0], "X-CSRF-Token": session["csrf"]}, session
 
     books = """SELECT md5(coalesce(string_agg(a::text, '|' ORDER BY a::text), '')) FROM ledger_accounts a;
@@ -602,6 +604,11 @@ def check_wallet_accounts(root, target):
             call("/session/login", {"email": "nobody@example.test", "password": password}, status=401, code="INVALID_CREDENTIALS")
             auth, session = enter()
             require(session["emailVerified"] is False and session["scope"] == "FULL", "新客户会话不符")
+            # The site relays the second cookie in both directions.
+            require(len(browsers) == 1 and all(flag in browsers[0] for flag in ("; Max-Age=7776000", "; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/")),
+                    "熟悉设备的 Cookie 属性不符")
+            enter({"Cookie": browsers[0].split(";")[0]}, payload={"email": email, "password": password})
+            require(len(browsers) == 1, "已熟悉的设备又领到一份凭证")
             first = server.letter()
         # The process has gone while nobody knows about the letter. The next one
         # sends the very same letter, and the session is still there.
@@ -609,8 +616,10 @@ def check_wallet_accounts(root, target):
         with wallet_process(root, settings, output):
             require(server.letter() == first, "结果未知后重发了另一封邮件")
             call("/session", auth=auth)
-            call("/email/verify", {"token": first[1]}, status=204)
-            call("/email/verify", {"token": first[1]}, status=400, code="TOKEN_INVALID")
+            # Whoever opens the link has to be signed in as its customer.
+            call("/email/verify", {"token": first[1]}, status=401, code="UNAUTHENTICATED")
+            call("/email/verify", {"token": first[1]}, status=204, auth=auth)
+            call("/email/verify", {"token": first[1]}, status=400, code="TOKEN_INVALID", auth=auth)
             require(call("/session", auth=auth)[1]["emailVerified"] is True, "验证后邮箱状态不符")
             call("/email/verification", {}, status=409, code="CONFLICT", auth=auth)
             call("/session/renew", {}, status=403, code="FORBIDDEN", auth={"Cookie": auth["Cookie"]})
@@ -632,7 +641,7 @@ def check_wallet_accounts(root, target):
     require(sql(f"SELECT count(*) FROM wallet_mail_outbox o, wallet_email_tokens t WHERE position(convert_to('{first[1]}','UTF8') in o.payload_cipher)>0") == b"0",
             "发件箱含明文令牌")
     said = output.read_text()
-    require(not any(secret in said for secret in (email, password, mail_password, first[1])), "钱包日志含客户信息")
+    require(not any(secret in said for secret in (email, password, mail_password, first[1], browsers[0].split(";")[0].split("=")[1])), "钱包日志含客户信息")
     settings.unlink()
     print("钱包注册、同一封邮件重发、验证、登录、续期、退出与账本不变通过", flush=True)
 

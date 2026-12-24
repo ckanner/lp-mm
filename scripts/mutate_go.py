@@ -648,7 +648,7 @@ def position_engine():
 
 def wallet_signin():
     """OC04: who a customer of the wallet is. The rules in SQL need a database."""
-    http, auth, password = "internal/adapters/httpapi", "internal/app/walletauth", "internal/adapters/password"
+    http, auth, password = "internal/adapters/httpapi", "internal/app/walletauth", "internal/adapters/passhash"
     mail, boot, store = "internal/adapters/smtp", "internal/bootstrap", "internal/adapters/postgres"
     detect(http, "wallet_accounts.go", "!ScopeAllows(who.Scope, route)", "false", "TestWalletScopes")
     detect(http, "wallet_accounts.go", "w.ticket(c, route == readRoute)", "w.ticket(c, true)", "TestWalletScopes")
@@ -661,7 +661,7 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "len(c.URI().QueryString()) != 0 || ", "", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "!c.IsGet() && !sentJSON(c)", "false", "TestWalletRefusals")
     detect(auth, "service.go", "	if !strong(in.Password, in.Email) {", "	if false {", "TestRegister")
-    detect(auth, "service.go", "	defer s.even(ctx, s.Now())\n	again,", "	again,", "TestRegister")
+    detect(auth, "service.go", "	defer s.even(ctx, s.Now())\n	if err := s.Store.Admit", "	if err := s.Store.Admit", "TestRegister")
     detect(auth, "service.go", "	defer s.even(ctx, s.Now())\n	refuse", "	refuse", "TestSignIn")
     detect(auth, "service.go", "case !proved:", "case !proved && c.Disabled:", "TestSignIn")
     detect(auth, "service.go", "	case c.Disabled:", "	case false:", "TestSignIn")
@@ -671,8 +671,8 @@ def wallet_signin():
     detect(auth, "letters.go", "Template: kind.Template, To: to,", "Template: kind.Template, To: ports.NewSecret(token),", "TestLetters")
     detect(auth, "courier.go", "keep := context.WithoutCancel(ctx)", "keep := ctx", "TestCourierStops")
     detect(auth, "courier.go", 'out = Outcome{Status: "PENDING", Code: "UNKNOWN",', 'out = Outcome{Status: "FAILED", Code: "UNKNOWN",', "TestCourier")
-    detect(password, "wallet.go", "make(chan struct{}, running+waiting)", "make(chan struct{}, running+waiting+1)", "TestHasherLimits")
-    detect(password, "wallet.go", "== 1 && usable, nil", "== 1 || !usable, nil", "TestHasher")
+    detect(password, "hasher.go", "make(chan struct{}, running+waiting)", "make(chan struct{}, running+waiting+1)", "TestHasherLimits")
+    detect(password, "hasher.go", "== 1 && usable, nil", "== 1 || !usable, nil", "TestHasher")
     detect(mail, "smtp.go", "if err = c.StartTLS(m.tls); err != nil {", "if err = c.StartTLS(m.tls); err != nil && false {", "TestNoPlainText")
     detect(mail, "smtp.go", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host}", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host, InsecureSkipVerify: true}", "TestNoPlainText")
     detect(mail, "smtp.go", "	if err = body.Close(); err != nil {\n		return permanent(err)", "	if err = body.Close(); err != nil {\n		return nil", "TestOutcomes")
@@ -680,7 +680,14 @@ def wallet_signin():
     detect(boot, "runtime.go", 'r.WalletFile != "" && r.Action != "wallet"', "false", "TestWalletFileReachesTheService")
     detect(boot, "wallet.go", "strict.DisallowUnknownFields()", "_ = strict", "TestWalletFile")
     detect(boot, "persistent.go", "		if r.courier != nil {", "		if false {", "TestWalletCourierRuns")
-    detect(store, "wallet_auth.go", "if err != nil || ip.Unmap().Is4() {", "if err != nil || true {", "TestWalletSubjects")
+    detect(store, "wallet_auth.go", "{within(64), within(56), within(48)}", "{within(64)}", "TestWalletSubjects")
+    detect(store, "wallet_auth.go", '{within(32), "", within(24)}', "{within(32)}", "TestWalletSubjects")
+    detect(store, "wallet_auth.go", '"code", sqlState(err)', '"code", err.Error()', "TestWalletFailuresAreLogged")
+    detect(http, "wallet_accounts.go", "	if len(found) != 1 {", "	if len(found) == 0 {", "TestWalletDevice")
+    detect(auth, "service.go", "if c.Device == nil && scope == ScopeFull {", "if c.Device == nil {", "TestDevices")
+    detect(auth, "service.go", "s.Step-s.Now().Sub(from)%s.Step", "s.Step-s.Now().Sub(from)", "TestSteps")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "context.WithTimeout(ctx, 5*time.Second)", "TestRegister")
+    detect(auth, "rules.go", "2*r.Pair.Wide < r.Email && ", "", "TestRules")
 
 
 def wallet_codec():

@@ -56,6 +56,14 @@ class ChannelPorts(unittest.TestCase):
         for package, edge in (("adapters/simcobo", "ports/simkit"), ("bootstrap", "adapters/simvenue"), ("app/inbox/inboxtest", "app/inbox")):
             check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{edge}"])
 
+    def test_institution_login_stays_apart_from_the_wallet(self):
+        for package in ("adapters/password", "app/authn", "domain/identity"):
+            for file in sources(package):
+                check_layer(f"{MODULE}/internal/{package}", imports(file.read_text()))
+            for edge in ("app/walletauth", "adapters/passhash", "ports", "domain/amount"):
+                with self.subTest(package=package, edge=edge), self.assertRaisesRegex(ValueError, "forbidden dependency"):
+                    check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{edge}"])
+
     def test_every_adapter_is_production_or_simulated(self):
         present = {path.parent.relative_to(INTERNAL / "adapters").as_posix() for path in (INTERNAL / "adapters").rglob("*.go")}
         self.assertEqual(present, PRODUCTION | LOCAL_VENUE | SIMULATED)
