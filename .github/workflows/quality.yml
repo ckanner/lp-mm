@@ -121,9 +121,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suite, first, second, third, fourth, fifth, sixth]
+        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth]
     outputs:
       suite: ${{ steps.verify.outputs.suite }}
+      repeat: ${{ steps.verify.outputs.repeat }}
+      again: ${{ steps.verify.outputs.again }}
       first: ${{ steps.verify.outputs.first }}
       second: ${{ steps.verify.outputs.second }}
       third: ${{ steps.verify.outputs.third }}
@@ -182,6 +184,8 @@ jobs:
       - name: Match all receipts to this revision, test suite and mutation list
         env:
           SUITE: ${{ needs.pg-tests.outputs.suite }}
+          REPEAT: ${{ needs.pg-tests.outputs.repeat }}
+          AGAIN: ${{ needs.pg-tests.outputs.again }}
           FIRST: ${{ needs.pg-tests.outputs.first }}
           SECOND: ${{ needs.pg-tests.outputs.second }}
           THIRD: ${{ needs.pg-tests.outputs.third }}

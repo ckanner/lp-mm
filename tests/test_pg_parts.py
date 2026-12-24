@@ -52,9 +52,10 @@ class TestPostgresParts(unittest.TestCase):
                     pg.run(part)
                 self.assertCountEqual(seen, plan)
                 self.assertCountEqual(applied, migrations)
-                parts.emit(pg.SUITE, pg.suite({"integration"}))
+                for name in pg.SUITES:
+                    parts.emit(name, pg.suite({"integration"}))
                 receipts = dict(line.split("=") for line in out.read_text().splitlines())
-                self.assertEqual(set(receipts), {pg.SUITE, *pg.PARTS})
+                self.assertEqual(set(receipts), {*pg.SUITES, *pg.PARTS})
                 with patch.dict(os.environ, {part.upper(): value for part, value in receipts.items()}):
                     pg.main(["verify"])
                     with patch.dict(os.environ, FOURTH=""), self.assertRaisesRegex(ValueError, "fourth"):
@@ -78,12 +79,17 @@ class TestPostgresParts(unittest.TestCase):
                     with self.subTest(part=part), self.assertRaises(ValueError):
                         parts.check(REVISION, wrong, work)
             names = pg.suite({"integration"})
-            for wrong in ({**receipts, "odd": receipts["first"]},
-                          {k: v for k, v in receipts.items() if k != pg.SUITE},
-                          {**receipts, pg.SUITE: ""},
-                          {**receipts, pg.SUITE: parts.digest(REVISION, pg.SUITE, names[1:])}):
-                with self.assertRaises(ValueError):
-                    parts.check(REVISION, wrong, work)
+            with self.assertRaises(ValueError):
+                parts.check(REVISION, {**receipts, "odd": receipts["first"]}, work)
+            self.assertEqual(pg.SUITES, ("suite", "repeat", "again"))
+            for i, name in enumerate(pg.SUITES):
+                # One run may not sign for another one either.
+                for wrong in ({k: v for k, v in receipts.items() if k != name},
+                              {**receipts, name: ""},
+                              {**receipts, name: receipts[pg.SUITES[(i + 1) % 3]]},
+                              {**receipts, name: parts.digest(REVISION, name, names[1:])}):
+                    with self.subTest(suite=name), self.assertRaises(ValueError):
+                        parts.check(REVISION, wrong, work)
             for sha in ("b" * 40, "", "a" * 39):
                 with self.assertRaises(ValueError):
                     parts.check(sha, receipts, work)
@@ -109,11 +115,13 @@ class TestPostgresParts(unittest.TestCase):
                              "--- PASS: TestOne (0.1s)\n--- PASS: TestTwo (0.1s)\n--- PASS: TestOld (0.1s)\n"):
                     log.write_text(text)
                     with self.subTest(log=text), self.assertRaisesRegex(ValueError, "incomplete suite"):
-                        pg.main(["suite"])
+                        pg.main(["repeat"])
                 self.assertFalse(out.exists())
                 log.write_text("--- PASS: TestTwo (0.1s)\n    --- PASS: TestTwo/a (0.1s)\n--- PASS: TestOne (0.1s)\n")
-                pg.main(["suite"])
-                self.assertEqual(out.read_text(), "suite=" + parts.digest(REVISION, "suite", ("TestOne", "TestTwo")) + "\n")
+                for name in pg.SUITES:
+                    out.unlink(missing_ok=True)
+                    pg.main([name])
+                    self.assertEqual(out.read_text(), name + "=" + parts.digest(REVISION, name, ("TestOne", "TestTwo")) + "\n")
                 for text in (source.replace("integration\n", "integration || other\n", 1), source.split("\n", 1)[1],
                              source.replace("TestTwo", "TestOne"), source.replace("TestOne", "One").replace("TestTwo", "Two")):
                     test.write_text(text)
@@ -162,17 +170,21 @@ class TestPostgresParts(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/quality.yml").read_text()
         block = workflow.split("\n  pg-tests:\n", 1)[1].split("\n  web:\n", 1)[0]
         for line in (
-            "fail-fast: false", "timeout-minutes: 40", "part: [" + ", ".join((pg.SUITE, *pg.PARTS)) + "]",
+            "fail-fast: false", "timeout-minutes: 40", "part: [" + ", ".join((*pg.SUITES, *pg.PARTS)) + "]",
             'run: sh scripts/check_postgres.sh "$PART"',
             "name: postgres-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}",
             "  postgres:\n    needs: pg-tests", 'if: ${{ always() }}', "RESULT: ${{ needs.pg-tests.result }}",
             "run: python3 -B scripts/pg_parts.py verify",
         ):
             self.assertIn(line, block)
-        for part in (pg.SUITE, *pg.PARTS):
+        for part in (*pg.SUITES, *pg.PARTS):
             self.assertIn(part + ": ${{ steps.verify.outputs." + part + " }}", block)
             self.assertIn(part.upper() + ": ${{ needs.pg-tests.outputs." + part + " }}", block)
         self.assertNotIn("continue-on-error", block)
+        # No step of the gate may be switched off. Only the archive has a condition.
+        checks, gate = block.split("\n  postgres:\n", 1)
+        self.assertEqual((checks.count("if: "), checks.count("if: always()")), (1, 1))
+        self.assertEqual((gate.count("if: "), gate.count("if: ${{ always() }}")), (1, 1))
         gate = block.split("Require all database jobs to pass", 1)[1].split("run: ", 1)[1].splitlines()[0]
         for result in ("success", "failure", "skipped", "cancelled", ""):
             done = subprocess.run(["sh", "-c", gate], env={"RESULT": result}, check=False)
@@ -183,8 +195,25 @@ class TestPostgresParts(unittest.TestCase):
         # The suite signs only after its last check, and only the full local
         # run continues with the mutations.
         end = "sh scripts/check_ops.sh\n# Last, so that a receipt stands for everything above.\n" \
-              "python3 -B scripts/pg_parts.py suite\nif [ \"$1\" = all ]; then\n  mutate all\nfi\n"
+              "python3 -B scripts/pg_parts.py \"$suite\"\nif [ \"$1\" = all ]; then\n  mutate all\nfi\n"
         self.assertTrue(text.endswith(end))
+        self.assertIn("  all) suite=suite ;;\n  suite|repeat|again) suite=$1 ;;\n", text)
+        # Nothing else would notice if one of these steps disappeared.
+        for step in (
+            "go test -count=1 -race -tags=integration -run '^TestSignalStorage$' -v ./internal/bootstrap",
+            "grep -q '^--- PASS: TestSignalStorage '",
+            'go test -v -shuffle=on -race -count=1 -timeout=16m -tags="$tags" ./tests/integration/...',
+            "if grep -q -- '--- SKIP:' \"$out/replay.log\"; then",
+            "for test in TestLastCapacityUnderContention ",
+            '  grep "PASS: $test " "$out/replay.log"\ndone\n',
+            "if grep -q 'LOCAL_MONITOR ' \"$out/replay.log\"; then",
+            'python3 -B scripts/monitor_drill.py >"$out/monitor.json"',
+            'grep -F "PASS: TestSpotContract/$source/$test " "$out/replay.log"',
+            'grep -F "PASS: Test${venue}Contract/$test " "$out/replay.log"',
+            'if [ "$tags" = integration,pgrestart ]; then',
+        ):
+            self.assertEqual(text.count(step), 1, step)
+        self.assertIn("\nset -eu\n", text)
         for args in (["verify"], ["odd"], ["all"], [""], ["first", "third"], ["seventh"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)

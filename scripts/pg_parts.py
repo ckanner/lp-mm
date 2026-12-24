@@ -13,8 +13,10 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTS = ("first", "second", "third", "fourth", "fifth", "sixth")
-# One job runs the complete integration suite. The others only mutate.
-SUITE = "suite"
+# Three jobs run the complete integration suite, each in its own random order,
+# so that a test depending on its predecessor rarely slips through. The others
+# only mutate.
+SUITES = ("suite", "repeat", "again")
 # Update only after reviewing the change to the mutation inventory.
 EXPECTED = (709, 83)
 
@@ -49,7 +51,7 @@ def suite(tags):
     return tuple(sorted(names))
 
 
-def finish_suite():
+def finish_suite(name):
     """Accept the suite only if its log shows exactly the tests of this checkout."""
     tags = {"integration"} | ({"pgrestart"} if os.environ.get("LPMM_TEST_PG_BIN") else set())
     names = suite(tags)
@@ -57,12 +59,13 @@ def finish_suite():
     passed = re.findall(r"^--- PASS: (\w+) ", log, re.M)
     if tuple(sorted(passed)) != names:
         raise ValueError(f"incomplete suite: {sorted(set(names) ^ set(passed))}")
-    parts.emit(SUITE, names)
-    print(f"PostgreSQL suite | {len(names)} tests")
+    parts.emit(name, names)
+    print(f"PostgreSQL {name} | {len(names)} tests")
 
 
 def expected():
-    return {SUITE: (suite({"integration"}),), **{part: plan(part) for part in PARTS}}
+    tests = suite({"integration"})
+    return {**{name: (tests,) for name in SUITES}, **{part: plan(part) for part in PARTS}}
 
 
 def run(part):
@@ -87,9 +90,9 @@ def main(args):
         work = expected()
         parts.check(os.environ["GITHUB_SHA"], parts.collected(work), work)
         overlays, migrations = plan("all")
-        print(f"PostgreSQL verified | {len(work[SUITE][0])} tests | {len(overlays)} overlays | {len(migrations)} migrations")
-    elif command == SUITE:
-        finish_suite()
+        print(f"PostgreSQL verified | {len(SUITES)} x {len(work[SUITES[0]][0])} tests | {len(overlays)} overlays | {len(migrations)} migrations")
+    elif command in SUITES:
+        finish_suite(command)
     else:
         run(command)
 

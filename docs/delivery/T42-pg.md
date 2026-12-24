@@ -9,18 +9,18 @@
 | `go-checks` | 生成与格式核对、vet、lint、门禁自检、逐包覆盖率、构建、竞态、进程启动、回环预检、`govulncheck` | 不含反例 | 20 分钟 |
 | `go-first` 至 `go-fourth` | `mutate_go` 1392 项后接 `mutate_routing` 11 项，按登记顺序轮转 | 351、351、351、350 | 30 分钟 |
 | `go` | 要求以上全部成功，核对 4 份回执 | 1403 | 5 分钟 |
-| `postgres-suite` | 完整集成套件、信号存储、监控收件、后台场景与拒写检查 | 438 个顶层测试 | 40 分钟 |
+| `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查，随机顺序各不相同 | 每遍 438 个顶层测试 | 40 分钟 |
 | `postgres-first` 至 `postgres-sixth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 119 + 14，四段 118 + 14，118 + 13 | 40 分钟 |
-| `postgres` | 要求以上全部成功，核对 7 份回执 | 709 + 83 | 5 分钟 |
+| `postgres` | 要求以上全部成功，核对 9 份回执 | 709 + 83 | 5 分钟 |
 
-- **完整套件只跑一次。** 此前三段各跑一遍同样的命令。核对合并提交 `3011869` 的三份归档，每份都是相同的 438 个顶层测试，另有后台场景与监控收件。每段因此多用 8 至 11 分钟。代价是每次工作流只有一个随机顺序，原先有三个。
-- **聚合作业能确认套件真的跑过。** `suite` 在全部检查结束后，从源码的构建标签列出应有的测试名，与日志中的通过项逐一相等才写回执。汇合时从检出的源码重新计算。
+- **完整套件仍跑三遍，单独成段。** 此前它与反例共用三个作业，每段因此多用 8 至 11 分钟。核对合并提交 `3011869` 的三份归档，每份都是相同的 438 个顶层测试。三遍的随机顺序不同，依赖先后次序的问题较难漏过，所以保留遍数，只与反例分开。
+- **聚合作业能确认套件真的跑过。** 三个套件段各自在全部检查结束后，从源码的构建标签列出应有的测试名，与日志中的通过项逐一相等才写回执。汇合时从检出的源码重新计算。
 - **回执**是提交、段名和实际执行清单的 SHA-256。缺段、重段、换提交、少一项、多一项或换顺序都不相符。它只核对同一次运行的一致性，不能替代日志、独立评审或业务签收。
 - **清单总数是固定值。** 增删反例须修改 `scripts/go_parts.py` 或 `scripts/pg_parts.py` 的 `EXPECTED`。
 - **每段先编译再计时。** 单项 60 秒含编译，分段后不再有前面的测试预热构建缓存，所以先编译一次未改动的测试。
 - **某段超时或失败，只重跑失败的作业即可。** 同一次工作流内提交不变，已成功的段沿用首次的回执，重跑段给出相同回执，汇合作业随之自动重跑。超时或失败的段没有回执，不会误过。先例见[#90 的第二次尝试](https://github.com/ckanner/lp-mm/actions/runs/49177327841/job/151410831841)：只重跑一段，另一段沿用首次结果，汇合通过。推送新提交或重新触发会产生新的提交号，旧回执全部失效。若汇合仍缺输出，重跑整个工作流。
 
-一次提交的检查总数由 15 项变为 24 项。质量工作流 21 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go`、`postgres-suite`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres`、`web`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
+一次提交的检查总数由 15 项变为 26 项。质量工作流 23 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres`、`web`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
 
 本机不带参数仍执行全部内容。也可以只跑一段，本机运行不产生回执。
 

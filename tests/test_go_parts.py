@@ -116,6 +116,10 @@ class TestGoParts(unittest.TestCase):
             self.assertIn(part + ": ${{ steps.verify.outputs." + part + " }}", block)
             self.assertIn(part.upper() + ": ${{ needs.go-mutations.outputs." + part + " }}", block)
         self.assertNotIn("continue-on-error", block)
+        # No step of the gate may be switched off. Only the archive has a condition.
+        checks, gate = block.split("\n  go:\n", 1)
+        self.assertEqual((checks.count("if: "), checks.count("if: always()")), (1, 1))
+        self.assertEqual((gate.count("if: "), gate.count("if: ${{ always() }}")), (1, 1))
         gate = block.split("Require the checks and all mutation jobs to pass", 1)[1].split("run: ", 1)[1].splitlines()[0]
         for checks in ("success", "failure", "skipped", "cancelled", ""):
             for mutations in ("success", "failure", "skipped", "cancelled", ""):
@@ -128,7 +132,9 @@ class TestGoParts(unittest.TestCase):
         # Every other gate runs in both the full run and the checks job.
         common = text.split("  exec python3 -B scripts/go_parts.py", 1)[1]
         for gate in ("golangci-lint run", "sqlc_check.py", "go vet", "probe_go.py", "go_quality.py", "go mod tidy -diff",
-                     "test_go_targets.py", "-race -shuffle=on ./...", "TestProcess", "TestPreflightLoopback", "govulncheck ./..."):
+                     "test_go_targets.py", "-race -shuffle=on ./...", "TestProcess", "TestPreflightLoopback", "govulncheck ./...",
+                     "go mod verify", "go build ",
+                     'if test -n "$unformatted"; then\n    printf \'gofmt required:\\n%s\\n\' "$unformatted" >&2\n    exit 1\n  fi'):
             self.assertIn(gate, common)
         self.assertEqual(common.count("\nif [ "), 1)
         for args in (["all"], ["verify"], [""], ["fifth"], ["first", "second"]):

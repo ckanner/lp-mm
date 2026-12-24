@@ -1,13 +1,13 @@
 #!/bin/sh
 # Never use a pre-existing service or user's default PostgreSQL settings.
 set -eu
-# Full run by default. CI runs the suite once next to six explicit mutation
-# parts and checks every receipt.
+# Full run by default. CI runs the suite three times, each in its own random
+# order, next to six explicit mutation parts and checks every receipt.
 case "$#:${1-}" in
   0:) set -- all ;;
-  1:suite|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth) ;;
+  1:suite|1:repeat|1:again|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth) ;;
   *)
-    echo 'expected no arguments, suite, first, second, third, fourth, fifth or sixth' >&2
+    echo 'expected no arguments, suite, repeat, again, first, second, third, fourth, fifth or sixth' >&2
     exit 1
     ;;
 esac
@@ -25,12 +25,16 @@ mutate() {
   fi
   cat "$out/mutations.log"
 }
-if [ "$1" != all ] && [ "$1" != suite ]; then
-  # Compile before the first mutation starts its own 60 seconds.
-  (cd backend && go test -count=1 -tags=integration -run '^$' ./tests/integration)
-  mutate "$1"
-  exit
-fi
+case "$1" in
+  all) suite=suite ;;
+  suite|repeat|again) suite=$1 ;;
+  *)
+    # Compile before the first mutation starts its own 60 seconds.
+    (cd backend && go test -count=1 -tags=integration -run '^$' ./tests/integration)
+    mutate "$1"
+    exit
+    ;;
+esac
 tags=integration
 if [ -n "${LPMM_TEST_PG_BIN:-}" ]; then tags=integration,pgrestart; fi
 (cd backend && go test -count=1 -race -tags=integration -run '^TestSignalStorage$' -v ./internal/bootstrap) > "$out/signal-storage.log"
@@ -191,7 +195,7 @@ PYTHON
 fi
 sh scripts/check_ops.sh
 # Last, so that a receipt stands for everything above.
-python3 -B scripts/pg_parts.py suite
+python3 -B scripts/pg_parts.py "$suite"
 if [ "$1" = all ]; then
   mutate all
 fi
