@@ -25,13 +25,18 @@ func (s *WalletAuth) envelope(id, template string) []byte {
 	return []byte(ports.Canonical("wallet_mail_outbox", "payload", s.entity, id, template).Reveal())
 }
 
+// content is the digest of a letter under one key.
+func (s *WalletAuth) content(version int32, template string, text []byte) []byte {
+	return keyed(s.vault.keys[version].digest, "mail", template, string(text))
+}
+
 // letter is one row per token, so one token can never have two letters.
 func (s *WalletAuth) letter(uid string, link walletauth.Link) db.AddWalletMailParams {
 	l, id := link.Letter, rand.Text()
 	text, _ := json.Marshal(envelope{l.To.Reveal(), l.Subject, l.Body.Reveal()}) // Strings always encode.
 	return db.AddWalletMailParams{EntityID: s.entity, MailID: id, Uid: pgtype.Text{String: uid, Valid: true}, IdempotencyKey: hex.EncodeToString(link.Digest),
 		Template: l.Template, KeyVersion: s.vault.current, MaxAttempts: mailAttempts,
-		PayloadHmac: keyed(s.vault.keys[s.vault.current].digest, "mail", l.Template, string(text)), PayloadCipher: s.vault.seal(s.envelope(id, l.Template), text)}
+		PayloadHmac: s.content(s.vault.current, l.Template, text), PayloadCipher: s.vault.seal(s.envelope(id, l.Template), text)}
 }
 
 // Outbox hands the letters to one worker at a time. After a crash the lease ends

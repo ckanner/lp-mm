@@ -3,6 +3,7 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -155,7 +157,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	}
 	testWalletRekey(t, owner, worker)
 	testWalletInbox(t, worker)
-	testWalletCustomer(t, worker)
+	testWalletCustomer(t, owner, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -229,13 +231,23 @@ func testWalletInbox(t *testing.T, worker *pgxpool.Pool) {
 
 // The rights of the service are enough for a customer from the first letter to
 // the last session. The other tests of these use cases run as the owner.
-func testWalletCustomer(t *testing.T, worker *pgxpool.Pool) {
+func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	t.Helper()
 	ctx := t.Context()
 	// The rows of the change of keys above are stored under both versions.
-	vault, err := postgres.NewWalletVault(postgres.VaultKey{Version: 2, Secret: ports.NewSecret(rand.Text() + rand.Text())}, postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
-	checkLocal(t, err)
-	service, _, err := walletAccounts(&walletSetup{vault: vault, letters: &walletauth.Letters{Origin: walletSite, Brand: "Sample", Support: "help@example.test", Text: func(_, key string) string { return key + " {link}" }}}, localCluster{trading: worker, control: worker, ops: worker})
+	root := owner.Config().ConnConfig.Host
+	keys := make([]map[string]any, 3)
+	for i := range keys {
+		keys[i] = map[string]any{"version": i + 1, "secret": []byte(rand.Text() + rand.Text())}
+	}
+	under := func(current int) *walletSetup {
+		setup, err := readWallet(walletSettingsFile(t, root, map[string]any{"currentKey": current, "keys": keys}), walletSite)
+		checkLocal(t, err)
+		setup.letters = &walletauth.Letters{Origin: walletSite, Brand: "Sample", Support: "help@example.test", Text: func(_, key string) string { return key + " {link}" }}
+		return setup
+	}
+	vault := under(2).vault
+	service, _, err := walletAccounts(under(2), localCluster{trading: worker, control: worker, ops: worker})
 	checkLocal(t, err)
 	var ok bool
 	store, isStore := service.Store.(*postgres.WalletAuth)
@@ -272,12 +284,37 @@ func testWalletCustomer(t *testing.T, worker *pgxpool.Pool) {
 	}
 	checkLocal(t, service.SignOut(ctx, from, ticket))
 	checkLocal(t, store.Dismiss(ctx, from, email))
-	testWalletSecurity(t, worker, service, vault, in)
+	in = testWalletSecurity(t, worker, service, vault, in)
+
+	// The command as the owner and the service, over the private socket.
+	run := func(want error, first string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := (Runtime{Root: root, Action: walletRekey, WalletOrigin: walletSite, WalletFile: filepath.Join(root, "wallet.json"), Operator: "owner", Reference: "case-3"}).rekey(ctx, nil, &out, localPool); err != want || !strings.HasPrefix(out.String(), first) {
+			t.Fatal(out.String(), err)
+		}
+	}
+	under(3)
+	run(errRekeyLeft, "wallet_users replaced=1 left=1 kept=0\n")
+	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_users SET email_key_version=3,email_hmac_key_version=3 WHERE uid='u1'; COMMIT")
+	checkLocal(t, err)
+	run(nil, "wallet_users replaced=0 left=0 kept=0\n")
+	run(nil, "wallet_users replaced=0 left=0 kept=0\n")
+	keys = keys[2:]
+	service, _, err = walletAccounts(under(3), localCluster{trading: worker, control: worker, ops: worker})
+	checkLocal(t, err)
+	_, err = service.SignIn(ctx, from, in)
+	checkLocal(t, err)
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=9 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
+	if !ok {
+		t.Fatal("the change of keys left no complete history")
+	}
 }
 
 // The same customer sets, changes, loses and recovers everything there is. The
 // letters follow each other without the usual minute.
-func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.Service, vault *postgres.Vault, in walletauth.SignIn) {
+func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.Service, vault *postgres.Vault, in walletauth.SignIn) walletauth.SignIn {
 	t.Helper()
 	ctx, from := t.Context(), walletauth.Origin{Address: "192.0.2.1", RequestID: "R1"}
 	rules := walletauth.Standard()
@@ -365,6 +402,7 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 	if checkLocal(t, worker.QueryRow(ctx, "SELECT count(*)=6 FROM wallet_security_cooldowns WHERE uid=$1", session.UID).Scan(&ok)); !ok {
 		t.Fatal("a change without a cooldown")
 	}
+	return in
 }
 
 // walletCode is RFC 6238 written once more, against the seed that was shown.

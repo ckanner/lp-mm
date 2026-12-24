@@ -1,0 +1,220 @@
+//go:build integration
+
+package integration
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+)
+
+func rekeyed(t *testing.T, got []postgres.Rekeyed, want string) {
+	t.Helper()
+	out := ""
+	for _, r := range got {
+		out += fmt.Sprintf("%s %d %d %d;", r.Table, r.Replaced, r.Left, r.Kept)
+	}
+	if out != want {
+		t.Fatal("wrong count", out)
+	}
+}
+
+// The customers of the older key go on under the next one alone. They keep their
+// authenticator, their letters and the change of address that is under way.
+func TestWalletNewKey(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	extra := func() *pgx.Conn {
+		c, err := pgx.ConnectConfig(ctx, d.a.Config())
+		requireOK(t, err)
+		t.Cleanup(func() { _ = c.Close(t.Context()) })
+		return c
+	}
+	before := openCustomers(t, d.b, walletKey(1), walletKey(2))
+	password := ports.NewSecret(customerPassword)
+	change := func(c *client, email string) {
+		t.Helper()
+		d.letters(t)
+		in := walletauth.EmailRequest{Password: password, Email: ports.NewSecret(email)}
+		if c.seed != (ports.Secret{}) {
+			in.Code = c.code(t)
+		}
+		_, err := c.ChangeEmail(ctx, from(c.n), c.pass.Session, in)
+		answered(t, err, "")
+	}
+	// One has moved to another address before, and moves again.
+	moved := before.client(t, d, 1, "first@example.test")
+	change(moved, "second@example.test")
+	for _, template := range []string{"mail.changeEmailOld", "mail.changeEmailNew"} {
+		to := map[string]string{"mail.changeEmailOld": "first@example.test", "mail.changeEmailNew": "second@example.test"}[template]
+		_, _, err := before.ConfirmEmailChange(ctx, from(1), moved.pass.Session, tokenIn(t, before.letter(t), template, to, "/change-email"))
+		answered(t, err, "")
+	}
+	moved.email = "second@example.test"
+	moved.signIn(t, customerPassword)
+	moved.bind(t)
+	change(moved, "third@example.test")
+	leave := tokenIn(t, before.letter(t), "mail.changeEmailOld", "second@example.test", "/change-email")
+	_, _, err := before.ConfirmEmailChange(ctx, from(1), moved.pass.Session, leave)
+	answered(t, err, "")
+	enter := tokenIn(t, before.letter(t), "mail.changeEmailNew", "third@example.test", "/change-email")
+	// The next has proposed an address and called it off. The third has a letter that waits.
+	calm := before.client(t, d, 2, "calm@example.test")
+	change(calm, "other@example.test")
+	_, err = calm.CancelEmailChange(ctx, from(2), calm.pass.Session)
+	answered(t, err, "")
+	answered(t, before.register(t, 3, "waits@example.test"), "")
+
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	for _, by := range [][2]string{{"", "case-1"}, {"owner", ""}, {"owner", "a case"}} {
+		if _, err = service.store.Rekey(ctx, owner, by[0], by[1]); !errors.Is(err, postgres.ErrInvalid) {
+			t.Fatal("accepted", by, err)
+		}
+	}
+	if _, err = before.store.Rekey(ctx, owner, "owner", "case-1"); !errors.Is(err, postgres.ErrInvalid) {
+		t.Fatal("went back to the first key", err)
+	}
+	expect(t, d.a, "NOT EXISTS (SELECT FROM wallet_key_versions) AND NOT EXISTS (SELECT FROM wallet_rekeys)")
+
+	// Both processes work on. The same address is registered in each of them.
+	live := []*customers{openCustomers(t, extra(), walletKey(1), walletKey(2)), openCustomers(t, extra(), walletKey(2), walletKey(1))}
+	var group sync.WaitGroup
+	stop := make(chan struct{})
+	for i, process := range live {
+		group.Go(func() {
+			for n := 0; ; n++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				for _, email := range []string{"calm@example.test", "waits@example.test", "second@example.test"} {
+					uid := fmt.Sprintf("again%d-%d-%s", i, n, email)
+					_, e := process.store.Register(ctx, from(20+n%200), walletauth.NewUser{UID: uid, Locale: "en-US", Email: ports.NewSecret(email),
+						Credential: walletauth.Credential{Salt: make([]byte, 16), Hash: make([]byte, 32), MemoryKiB: 19456, Iterations: 2, Parallelism: 1},
+						Notice: func(ports.Secret, string) walletauth.Link {
+							return walletauth.Link{Digest: []byte(uid), Letter: walletauth.Letter{Template: "mail.accountExists"}}
+						}})
+					var r walletauth.Refusal
+					if e != nil && (!errors.As(e, &r) || r.Code != "RATE_LIMITED") {
+						t.Error("registration during the change", e)
+					}
+				}
+				if pass, e := process.SignIn(ctx, from(2), login("calm@example.test", customerPassword)); e != nil || pass.Session.UID != calm.pass.Session.UID {
+					t.Error("sign-in during the change", e)
+				}
+			}
+		})
+	}
+	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	close(stop)
+	group.Wait()
+	requireOK(t, err)
+	if len(got) != 5 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 3}) {
+		t.Fatal("wrong users", got)
+	}
+	// Nobody knows the first address of the one who left it.
+	if got[1] != (postgres.Rekeyed{Table: "wallet_email_changes", Replaced: 2, Kept: 1}) || got[2].Left != 0 || got[2].Kept != 2 || got[3] != (postgres.Rekeyed{Table: "wallet_totp_factors", Replaced: 1}) ||
+		got[4].Left != 0 || got[4].Kept != 0 {
+		t.Fatal("wrong count", got)
+	}
+	expect(t, d.a, "(SELECT count(*)=3 AND bool_and(email_key_version=2 AND email_hmac_key_version=2) FROM wallet_users)"+
+		" AND (SELECT count(*)=9 AND bool_and(closed_at>=registered_at AND registered_by='owner' AND reference='case-1' AND key_version=2) FROM wallet_key_versions)"+
+		" AND (SELECT count(*)=1 AND bool_and(status='COMPLETED') FROM wallet_email_changes WHERE new_email_hmac_key_version=1)"+
+		" AND (SELECT bool_and(consumed_at IS NOT NULL) FROM wallet_email_tokens WHERE target_email_hmac_key_version=1)")
+
+	// Now without the older key.
+	d.past(t, "DELETE FROM wallet_login_guards")
+	alone := openCustomers(t, d.b, walletKey(2))
+	session, err := alone.Read(ctx, moved.pass.Ticket)
+	answered(t, err, "")
+	_, _, err = alone.ConfirmEmailChange(ctx, from(1), session, enter)
+	answered(t, err, "")
+	moved.customers, moved.email = alone, "third@example.test"
+	moved.signIn(t, customerPassword)
+	pass, err := alone.enter(t, 3, "waits@example.test", customerPassword)
+	answered(t, err, "")
+	for found := walletauth.Ended; ; {
+		var job walletauth.Job
+		if job, found, err = alone.store.Outbox(time.Minute).Claim(ctx); err != nil || found == walletauth.Nothing {
+			t.Fatal("the letter is lost", err)
+		}
+		if job.Message.Template == "mail.verifyEmail" && found == walletauth.Held {
+			answered(t, alone.VerifyEmail(ctx, from(3), pass.Session, linkIn(t, job)), "")
+			break
+		}
+	}
+	answered(t, alone.register(t, 4, "calm@example.test"), "")
+	expect(t, d.a, "(SELECT count(*)=3 FROM wallet_users)")
+
+	// Again there is nothing to do. What an older process writes afterwards needs
+	// one more version, unless it is over by then.
+	got, err = alone.store.Rekey(ctx, owner, "owner", "case-2")
+	requireOK(t, err)
+	rekeyed(t, got, "wallet_users 0 0 0;wallet_email_changes 0 0 1;wallet_email_tokens 0 0 2;wallet_totp_factors 0 0 0;wallet_mail_outbox 0 0 0;")
+	expect(t, d.a, "(SELECT count(*)=9 AND bool_and(reference='case-1') FROM wallet_key_versions)")
+	answered(t, before.register(t, 5, "late@example.test"), "")
+	if got, err = service.store.Rekey(ctx, owner, "owner", "case-3"); !errors.Is(err, postgres.ErrRekeyClosed) || got != nil {
+		t.Fatal("used a closed key", got, err)
+	}
+	later := openCustomers(t, d.b, walletKey(3), walletKey(2))
+	// Without the first key that customer cannot move, and is not touched.
+	if got, err = later.store.Rekey(ctx, owner, "owner", "case-4"); !errors.Is(err, postgres.ErrRekeyLeft) {
+		t.Fatal("left somebody behind in silence", err)
+	}
+	rekeyed(t, got, "wallet_users 3 1 0;wallet_email_changes 1 0 2;wallet_email_tokens 5 1 4;")
+	expect(t, d.a, "(SELECT count(*)=6 AND bool_and(closed_at IS NULL) FROM wallet_key_versions WHERE key_version=3)")
+	got, err = openCustomers(t, d.b, walletKey(3), walletKey(2), walletKey(1)).store.Rekey(ctx, owner, "owner", "case-4")
+	requireOK(t, err)
+	rekeyed(t, got[:3], "wallet_users 1 0 0;wallet_email_changes 1 0 1;wallet_email_tokens 3 0 2;")
+	expect(t, d.a, "NOT EXISTS (SELECT FROM wallet_key_versions WHERE closed_at IS NULL) AND (SELECT count(*)=4 AND bool_and(email_hmac_key_version=3) FROM wallet_users)")
+	pass, err = openCustomers(t, d.b, walletKey(3)).enter(t, 5, "late@example.test", customerPassword)
+	if answered(t, err, ""); pass.Session.UID == "" {
+		t.Fatal("nobody")
+	}
+}
+
+// Rows that do not fit together are not made to fit. The key stays registered
+// until somebody has looked at them.
+func TestWalletNewKeyRefuses(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	before := openCustomers(t, d.b, walletKey(1))
+	one := before.client(t, d, 1, "one@example.test")
+	one.bind(t)
+	answered(t, before.register(t, 2, "two@example.test"), "")
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	stuck := func(table, breaks, mends string) {
+		t.Helper()
+		d.past(t, breaks)
+		got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+		if !errors.Is(err, postgres.ErrRekeyLeft) {
+			t.Fatal(table, "was replaced", err)
+		}
+		if last := got[len(got)-1]; table != "wallet_users" && (last.Table != table || last.Left != 1) || table == "wallet_users" && got[0].Left != 1 {
+			t.Fatal("wrong table", got)
+		}
+		expect(t, d.a, "(SELECT count(*)>0 FROM wallet_key_versions WHERE table_name='"+table+"' AND closed_at IS NULL)")
+		d.past(t, mends)
+	}
+	flip := "set_byte(%[1]s,0,get_byte(%[1]s,0)#1)"
+	for _, c := range []struct{ table, column, row string }{
+		{"wallet_users", "email_hmac", "uid='" + one.pass.Session.UID + "'"}, {"wallet_users", "email_cipher", "uid='" + one.pass.Session.UID + "'"},
+		{"wallet_totp_factors", "secret_cipher", "status='ACTIVE'"}, {"wallet_mail_outbox", "payload_hmac", "status='PENDING'"}, {"wallet_mail_outbox", "payload_cipher", "status='PENDING'"},
+	} {
+		sql := "UPDATE " + c.table + " SET " + c.column + "=" + fmt.Sprintf(flip, c.column) + " WHERE " + c.row
+		stuck(c.table, sql, sql)
+	}
+	_, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	requireOK(t, err)
+	_, err = openCustomers(t, d.b, walletKey(2)).enter(t, 2, "two@example.test", customerPassword)
+	answered(t, err, "")
+}
