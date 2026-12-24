@@ -777,6 +777,11 @@ DECLARE
     closed boolean := NEW.status IN ('COMPLETED', 'REJECTED_REFUNDED', 'FAILED_REFUNDED', 'PARTIAL_REFUNDED');
 BEGIN
     IF TG_OP = 'INSERT' THEN
+        -- Without a switch in the open position nothing is accepted.
+        PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'WITHDRAWAL' AND NOT c.halted FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'withdrawals are stopped' USING ERRCODE = 'LP013';
+        END IF;
         PERFORM FROM wallet_beneficiaries b JOIN wallet_accounts a USING (entity_id, wallet_account_id)
         WHERE b.entity_id = NEW.entity_id AND b.wallet_account_id = NEW.wallet_account_id AND b.beneficiary_id = NEW.beneficiary_id
           AND b.deleted_at IS NULL AND a.status = 'ACTIVE' FOR SHARE;
