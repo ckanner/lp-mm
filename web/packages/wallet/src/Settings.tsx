@@ -1,6 +1,6 @@
 import type { EmailChangeStatus, MessageKey } from "@lpmm/contracts/wallet";
 import { Qr } from "@lpmm/ui/Qr";
-import type { Output, Session } from "./api";
+import { type Output, type Session, WalletFailure } from "./api";
 import { Act, Form, Problem, useLeft, type Visit } from "./Form";
 import { code, email, fund, otpOf, proof, renewed } from "./fields";
 import { formatLeft, formatTime } from "./format";
@@ -103,7 +103,7 @@ function Pending({
   session,
   change,
   show,
-}: Own & { change: Change; show: (change: Change) => void }) {
+}: Own & { change: Change; show: (change?: Change) => void }) {
   const { locale, t } = useText();
   return (
     <Step title={t("email.pending", { email: change.newEmail })}>
@@ -118,7 +118,13 @@ function Pending({
         plain
         action="email.cancel"
         run={async () => {
-          show(await visit.desk.call("cancelEmailChange", {}, session));
+          try {
+            show(await visit.desk.call("cancelEmailChange", {}, session));
+          } catch (error) {
+            // It is over already, and its address can no longer be shown.
+            if (!(error instanceof WalletFailure) || error.code !== "NOT_FOUND") throw error;
+            show();
+          }
           return "same";
         }}
       />

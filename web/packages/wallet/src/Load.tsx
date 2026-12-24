@@ -15,7 +15,7 @@ export function Load<N extends Reads>({
 }: {
   visit: Visit;
   name: N;
-  children: (value: Output<N> | undefined, show: (value: Output<N>) => void) => ReactNode;
+  children: (value: Output<N> | undefined, show: (value?: Output<N>) => void) => ReactNode;
 }) {
   const { t } = useText();
   const { desk, session } = visit;
@@ -42,7 +42,7 @@ export function Load<N extends Reads>({
   }, [desk, name, session, round]);
 
   if (!found) return <p role="status">{t("form.loading")}</p>;
-  if (!found.issue) return children(found.value, (value) => find({ value }));
+  if (!found.issue) return children(found.value, (value) => find(value ? { value } : {}));
   return (
     <div className="empty">
       <Problem

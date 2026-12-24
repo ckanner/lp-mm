@@ -438,5 +438,9 @@
   "account.unbound": "未绑定",
   "account.needEmail": "验证邮箱后可以设置",
   "form.loading": "正在读取",
-  "totp.step": "绑定新的身份验证器"
+  "totp.step": "绑定新的身份验证器",
+  "form.locked": "尝试次数过多，账户已锁定至 {time}",
+  "form.limited": "操作过于频繁，请在 {time} 之后再试",
+  "recovery.rejectedHint": "申请未通过，或超过审核期限仍未处理。您可以重新提交。",
+  "recovery.again": "重新申请"
 }

@@ -39,19 +39,20 @@ function Status({ request }: { request: Output<"readRecovery"> }) {
 }
 
 /** The person kept the authenticator, and with it a full session. */
-function LostFund({ visit, session }: Own) {
+function LostFund({ visit, session, again }: Own & { again: boolean }) {
   const { t } = useText();
   const { desk, token } = visit;
   if (!session.fundPasswordSet) return <p>{t("recovery.noFund")}</p>;
   if (!token)
     return (
       <>
+        {again && <p>{t("recovery.rejectedHint")}</p>}
         <p>{t("recovery.fundHint")}</p>
         <Mail
           visit={visit}
           email={session.email}
           text="recovery.sent"
-          first="recovery.send"
+          first={again ? "recovery.again" : "recovery.send"}
           request={() => desk.call("sendRecoveryMail", {}, session)}
         />
       </>
@@ -93,7 +94,11 @@ export function Recovery({ visit, session }: Own) {
         <>
           {request && <Status request={request} />}
           {request?.status !== "PENDING_REVIEW" && full && (
-            <LostFund visit={visit} session={session} />
+            <LostFund
+              visit={visit}
+              session={session}
+              again={request?.kind === "LOST_FUND_PASSWORD" && request.status === "REJECTED"}
+            />
           )}
           {(!full || session.totpEnabled) && (
             <div className="notice">

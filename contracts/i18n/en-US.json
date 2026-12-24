@@ -438,5 +438,9 @@
   "account.unbound": "Not set up",
   "account.needEmail": "Available after you verify your email address",
   "form.loading": "Loading",
-  "totp.step": "Set up the new authenticator"
+  "totp.step": "Set up the new authenticator",
+  "form.locked": "Too many attempts. The account is locked until {time}.",
+  "form.limited": "Too many requests. Try again after {time}.",
+  "recovery.rejectedHint": "The request was not approved, or it was not reviewed in time. You can submit a new one.",
+  "recovery.again": "Submit a new request"
 }

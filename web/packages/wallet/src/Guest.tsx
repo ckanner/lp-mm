@@ -20,7 +20,8 @@ export function SignIn({ visit }: { visit: Visit }) {
           desk.call("signIn", { email, password, ...otpOf(code) })
         }
       >
-        {issue?.kind === "refused" && issue.code === "ACCOUNT_LOCKED" && (
+        {/* A new password does not give any codes back. */}
+        {!otp && issue?.kind === "refused" && issue.code === "ACCOUNT_LOCKED" && (
           <p>{t("signIn.lockedHint")}</p>
         )}
       </Form>

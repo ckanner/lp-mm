@@ -1690,7 +1690,11 @@ export const zhCN = {
   "account.unbound": "未绑定",
   "account.needEmail": "验证邮箱后可以设置",
   "form.loading": "正在读取",
-  "totp.step": "绑定新的身份验证器"
+  "totp.step": "绑定新的身份验证器",
+  "form.locked": "尝试次数过多，账户已锁定至 {time}",
+  "form.limited": "操作过于频繁，请在 {time} 之后再试",
+  "recovery.rejectedHint": "申请未通过，或超过审核期限仍未处理。您可以重新提交。",
+  "recovery.again": "重新申请"
 } as const;
 export const enUS = {
   "problem.INVALID_REQUEST": "The request is not valid. Please check it and try again.",
@@ -2132,7 +2136,11 @@ export const enUS = {
   "account.unbound": "Not set up",
   "account.needEmail": "Available after you verify your email address",
   "form.loading": "Loading",
-  "totp.step": "Set up the new authenticator"
+  "totp.step": "Set up the new authenticator",
+  "form.locked": "Too many attempts. The account is locked until {time}.",
+  "form.limited": "Too many requests. Try again after {time}.",
+  "recovery.rejectedHint": "The request was not approved, or it was not reviewed in time. You can submit a new one.",
+  "recovery.again": "Submit a new request"
 } as const;
 export const bodyLimits = {
   "POST /wallet/v1/beneficiaries": 65536,

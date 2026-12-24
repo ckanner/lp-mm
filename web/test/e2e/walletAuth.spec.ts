@@ -261,7 +261,9 @@ test("钱包认证 · 锁定倒计时按服务端时间，本机时钟快一天�
     throw new Refusal("ACCOUNT_LOCKED", 900);
   });
   await on.press("action.signIn");
-  await on.alarm("problem.ACCOUNT_LOCKED");
+  await expect(page.getByRole("alert")).toHaveText(
+    /^尝试次数过多，账户已锁定至 \d{4}年\d+月\d+日 \d\d:\d\d /,
+  );
   await on.see("signIn.lockedHint");
   await expect(page.getByRole("timer")).toHaveText(/1[45]:\d\d 后可重试/);
   await expect(on.button("action.signIn")).toHaveAttribute("aria-disabled", "true");

@@ -13,7 +13,7 @@ import {
 import type { Session } from "./api";
 import type { Desk, Issue, Work } from "./desk";
 import { clean, type Field, flaw } from "./fields";
-import { formatLeft } from "./format";
+import { formatLeft, formatTime } from "./format";
 import type { Outcome } from "./session";
 import { useText } from "./text";
 
@@ -58,18 +58,26 @@ const stale: readonly string[] = ["FORBIDDEN", "CONFLICT"];
 function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKey): MessageKey {
   if (issue.kind !== "refused") return issue.kind === "offline" ? "form.offline" : unknown;
   if (issue.code === "INVALID_CREDENTIALS" && session) return "security.passwordWrong";
+  // It may last a day. Then "later" is not an answer, so name the time.
+  if (issue.until && issue.code === "ACCOUNT_LOCKED") return "form.locked";
+  if (issue.until && issue.code === "RATE_LIMITED") return "form.limited";
   return `problem.${issue.code}`;
 }
 
+/** The first full minute that is not too early. */
+const minuteOf = (instant: number) => new Date(Math.ceil(instant / 60000) * 60000).toISOString();
+
 export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey | undefined }) {
-  const { t } = useText();
+  const { locale, t } = useText();
   const { desk, session } = visit;
   const { issue } = visit.work;
   if (!issue) return null;
+  const until = issue.kind === "refused" && issue.until;
+  const time = until ? formatTime(minuteOf(until), locale) : "";
   const doubt = issue.kind === "unknown" && !unknown;
   return (
     <div className="wallet-problem">
-      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"))}</p>
+      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time })}</p>
       {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
         <button type="button" className="wallet-plain" onClick={desk.check}>
           {t(doubt ? "form.check" : "shell.checkSession")}
@@ -101,12 +109,13 @@ type ActProps = Readonly<{
 export function Act({ visit, action, run, until, plain = false }: ActProps) {
   const { t } = useText();
   const { desk, busy } = visit;
-  const wait = waitOf(visit, until);
+  // A plain action is another way out. A wait for the main one does not bind it.
+  const wait = plain ? undefined : waitOf(visit, until);
   const left = useLeft(desk, wait);
   const blocked = busy || left > 0;
   return (
     <>
-      {wait !== undefined && !plain && <Wait left={left} />}
+      {wait !== undefined && <Wait left={left} />}
       <Press
         type="button"
         className={plain ? "wallet-plain" : "wallet-action"}

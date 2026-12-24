@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Output } from "../../src/api";
+import { formatTime } from "../../src/format";
 import { type Session, WalletFailure } from "../../src/session";
 import { WalletApp } from "../../src/WalletApp";
 import { account, gatewayOf, linksOf, token } from "../sample";
@@ -132,7 +133,8 @@ test("登录：锁定期间按服务端时间倒计时，不可提交，到点�
   await type("form.email", own.email);
   await type("form.password", secret);
   await press("action.signIn");
-  await alarm("problem.ACCOUNT_LOCKED");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toMatch(/^尝试次数过多，账户已锁定至 \d{4}年\d+月\d+日 \d\d:\d\d \S+$/);
   expect(screen.getByText(zh("signIn.lockedHint"))).toBeVisible();
   expect(screen.getByRole("timer")).toHaveTextContent(zh("form.wait", { time: "0:02" }));
   expect(button("action.signIn")).toHaveAttribute("aria-disabled", "true");
@@ -707,4 +709,92 @@ test("读到的内容不抢走别处的焦点", async () => {
 test("没有资金密码时说明不需要恢复", async () => {
   open("/recovery", own, { readRecovery: no("NOT_FOUND") });
   expect(await see("recovery.noFund")).toBeVisible();
+});
+
+test("动态码锁定一整天：写明到哪天几点，不建议改密码，恢复入口照常可用", async () => {
+  const until = Date.parse("2098-01-02T03:04:05.000Z");
+  const signIn = vi
+    .fn()
+    .mockImplementationOnce(no("OTP_REQUIRED"))
+    .mockImplementationOnce(no("ACCOUNT_LOCKED", new Date(until).toISOString()))
+    .mockResolvedValueOnce({ ...own, scope: "RECOVERY" });
+  const { gateway } = open("/sign-in", null, { signIn, readRecovery: no("NOT_FOUND") });
+  gateway.now.mockImplementation(() => until - 86400000);
+  await title("page.signIn");
+  await type("form.email", own.email);
+  await type("form.password", secret);
+  await press("action.signIn");
+  await alarm("problem.OTP_REQUIRED");
+  await type("form.code", "123456");
+  await press("action.signIn");
+  // Rounded up to the minute, so that nobody comes back too early.
+  const time = formatTime("2098-01-02T03:05:00.000Z", "zh-CN");
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(zh("form.locked", { time })),
+  );
+  expect(screen.getByRole("timer")).toHaveTextContent(zh("form.wait", { time: "24:00:00" }));
+  expect(screen.queryByText(zh("signIn.lockedHint"))).toBeNull();
+  await press("signIn.lost");
+  await title("page.recovery");
+});
+
+test("找回邮件达到每日上限时写明具体时间，没有时间的拒绝沿用原文", async () => {
+  const retryAt = "2099-01-02T03:04:00.000Z";
+  const forgotPassword = vi
+    .fn()
+    .mockImplementationOnce(no("RATE_LIMITED"))
+    .mockImplementationOnce(no("ACCOUNT_LOCKED"))
+    .mockImplementationOnce(no("RATE_LIMITED", retryAt));
+  open("/forgot-password", null, { forgotPassword });
+  await title("page.forgotPassword");
+  await type("form.email", own.email);
+  await press("forgot.send");
+  await alarm("problem.RATE_LIMITED");
+  await press("forgot.send");
+  await alarm("problem.ACCOUNT_LOCKED");
+  await press("forgot.send");
+  const time = formatTime(retryAt, "zh-CN");
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(zh("form.limited", { time })),
+  );
+  expect(button("forgot.send")).toHaveAttribute("aria-disabled", "true");
+});
+
+test("取消换邮箱时该单已经结束：按没有处理中的单展示，其他拒绝照常说明", async () => {
+  const cancelEmailChange = vi
+    .fn()
+    .mockImplementationOnce(no("UNAVAILABLE"))
+    .mockImplementationOnce(lost)
+    .mockImplementationOnce(no("NOT_FOUND"));
+  open("/change-email", own, { readEmailChange: async () => change(), cancelEmailChange });
+  await see("email.pending", { email: "new@example.test" });
+  await press("email.cancel");
+  await alarm("problem.UNAVAILABLE");
+  await press("email.cancel");
+  await alarm("form.unknown");
+  await press("email.cancel");
+  await waitFor(() => field("form.newEmail"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/new@example\.test/)).toBeNull();
+});
+
+test("恢复申请未通过或逾期：说明原因并可重新提交", async () => {
+  const request = {
+    recoveryId: "R1",
+    kind: "LOST_FUND_PASSWORD",
+    status: "REJECTED",
+    submittedAt: soon(-604800),
+  };
+  open(
+    "/recovery",
+    { ...own, fundPasswordSet: true },
+    {
+      readRecovery: async () => request,
+      sendRecoveryMail: mail,
+    },
+  );
+  expect(await see("recovery.rejectedHint")).toBeVisible();
+  expect(screen.getByText(zh("recoveryStatus.REJECTED"))).toBeVisible();
+  await press("recovery.again");
+  await see("recovery.sent", { email: own.email });
 });
