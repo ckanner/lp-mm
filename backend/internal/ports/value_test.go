@@ -226,6 +226,28 @@ func TestTransferIdentity(t *testing.T) {
 		}
 		seen[other.Key()] = true
 	}
+	hash := strings.Repeat("aB", 32)
+	for network, c := range map[string]struct {
+		folded    bool
+		good, bad []string
+	}{
+		"ERC20":   {true, []string{"0x" + hash, "0X" + strings.ToUpper(hash)}, []string{hash, "0x" + hash[1:], "0x" + hash + "0", "0x" + hash[1:] + "g"}},
+		"TRC20":   {true, []string{hash}, []string{"0x" + hash, hash[1:], hash + "0", hash[1:] + "g"}},
+		"SOL":     {false, []string{strings.Repeat("5", 64), strings.Repeat("zA", 44)}, []string{strings.Repeat("5", 63), strings.Repeat("5", 89), strings.Repeat("5", 63) + "0"}},
+		"USD_ABA": {false, []string{"any-Number"}, []string{""}},
+	} {
+		for _, text := range c.good {
+			x, lower := TransferID{"SANDBOX", "vault", "USDT", network, text, 0}, TransferID{"SANDBOX", "vault", "USDT", network, strings.ToLower(text), 0}
+			if !x.Valid() || (x.Key() == lower.Key()) != (c.folded || text == strings.ToLower(text)) {
+				t.Error(network, "refused or misread", text)
+			}
+		}
+		for _, text := range c.bad {
+			if (TransferID{"SANDBOX", "vault", "USDT", network, text, 0}).Valid() {
+				t.Error(network, "accepted", text)
+			}
+		}
+	}
 	good := Transfer{ID: id, Kind: Deposit, Status: Booked, Amount: dec(t, "1"), Risk: RiskHigh, At: time.Unix(1, 0)}
 	if !good.Valid() {
 		t.Fatal("valid transfer")

@@ -104,7 +104,7 @@ func Payout(provider string, o ports.PayoutObservation) Evidence {
 			"cost_asset": o.Cost.Asset, "cost": o.Cost.Value.String(), "external_ref": o.ExternalRef, "reason": o.Reason},
 	}
 	if e.Fact.Stage == Final && o.ExternalRef != "" {
-		e.Content["external_ref"] = ports.NewSecret(o.ExternalRef)
+		e.Content["external_ref"] = ports.NewSecret(ports.TransactionID(o.Network, o.ExternalRef))
 	}
 	return e
 }
@@ -134,7 +134,7 @@ func movement(kind, provider string, t ports.Transfer, at Stage, outcome string)
 			"contract", token, "counterparty", from, "destination", to, "payout_id", t.PayoutID),
 		Counterparty: t.Counterparty,
 		Detail: map[string]string{"env": t.ID.Env, "provider_account": t.ID.ProviderAccount, "asset": t.ID.Asset, "network": t.ID.Network,
-			"external_tx_id": t.ID.ExternalTxID, "line_index": fmt.Sprint(t.ID.LineIndex), "kind": string(t.Kind), "status": string(t.Status),
+			"external_tx_id": ports.TransactionID(t.ID.Network, t.ID.ExternalTxID), "line_index": fmt.Sprint(t.ID.LineIndex), "kind": string(t.Kind), "status": string(t.Status),
 			"amount": t.Amount.String(), "deducted": t.Deducted.String(), "payout_id": t.PayoutID,
 			"destination": t.Destination, "contract": t.Contract, "risk": string(t.Risk)},
 	}
