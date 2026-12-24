@@ -36,17 +36,47 @@ action=$1; shift
 for unit in "$@"; do
   unit=${unit%.service}
   case "$action" in
-  is-active) [ -e "/run/units/$unit" ] || exit 3 ;;
+  is-active) if [ -e "/run/units/$unit" ]; then echo active; else echo inactive; exit 3; fi ;;
   start)
     [ "$unit" != octo-pg ] || su lpmm -s /bin/bash -c "PATH=$PATH pg_ctl -w -D /srv/lpmm/data -l /srv/lpmm/server.log start" >/dev/null
     touch "/run/units/$unit" ;;
   stop)
-    [ "$unit" != octo-pg ] || su lpmm -s /bin/bash -c "PATH=$PATH pg_ctl -w -D /srv/lpmm/data -m fast stop" >/dev/null
+    [ ! -e "/run/units/$unit.stuck" ] || { echo "Job for $unit.service failed."; exit 1; }
+    [ "$unit" != octo-pg ] || [ ! -e /run/units/octo-pg ] || su lpmm -s /bin/bash -c "PATH=$PATH pg_ctl -w -D /srv/lpmm/data -m fast stop" >/dev/null
     rm -f "/run/units/$unit" ;;
   esac
 done
 """
-NOMAD = '#!/bin/bash\n[ "$*" = "job stop octoport-test" ] && [ ! -e /run/units/nomad-broken ] || exit 1\nrm -f /run/units/run-worker\n'
+# Exit codes and messages were taken from a real Nomad 2.1.1 agent (darwin/arm64, raw_exec,
+# a job of two service groups) on 2026-12-24:
+#   job state                                   job stop      job stop -detach
+#   healthy, deployed                           0             0
+#   deployment still running                    1, stopped    0
+#   task crashing again and again               1, stopped    0
+#   any of these stopped before                 as above      0
+#   never registered, or stopped and collected  1, "No job(s) with prefix or ID ... found"
+#   agent unreachable                           1, "Error querying job prefix ..."
+# Without -detach the command follows the deployment, which ends as "Cancelled because job is
+# stopped". With -detach it prints an evaluation and returns while allocations still run.
+# job allocs lists them as running, or as pending between two restarts of a crashing task.
+# U2 itself was also run against that agent in each of these states.
+NOMAD = r"""#!/bin/bash
+mode=$(cat /run/units/nomad-mode 2>/dev/null || echo healthy)
+stop() {
+  [ "$mode" = stuck ] || (sleep 1; rm -f /run/units/run-worker; sleep 1; rm -f /run/units/alloc) >/dev/null 2>&1 &
+}
+case "$mode $*" in
+down*) echo 'Error querying job prefix "octoport-test": Get "https://127.0.0.1:4646/v1/jobs?per_page=20&prefix=octoport-test": dial tcp 127.0.0.1:4646: connect: connection refused'; exit 1 ;;
+absent*) echo 'No job(s) with prefix or ID "octoport-test" found'; exit 1 ;;
+*' job stop -detach octoport-test') stop; echo 42a0a9dc-ebb7-f7ba-f782-564737ab4d37 ;;
+*' job stop octoport-test')
+  stop
+  [ "$mode" != healthy ] || { echo 'Status      = successful'; exit 0; }
+  printf '%s\n' 'Status      = cancelled' 'Description = Cancelled because job is stopped'; exit 1 ;;
+*' job allocs -t '*' octoport-test') [ ! -e /run/units/alloc ] || printf ' 36aaae01-e0d7-9335-a190-47f2dfe7408b'; echo ;;
+*) echo "unexpected: $*"; exit 1 ;;
+esac
+"""
 DOCKER = '#!/bin/bash\n[ "$*" = "ps --quiet --filter name=^run-" ] || exit 1\n[ ! -e /run/units/run-worker ] || echo 1\n'
 
 PREPARE = r"""
@@ -142,20 +172,33 @@ class Steps:
         print(f"{name} 通过", flush=True)
         return done.stdout
 
-    def refuse(self, name, label, **variables):
-        """The block fails and leaves every file, or every row, as it was."""
+    def fails(self, name, label, says, verb="失败", **variables):
+        """The block fails with the reason and the next step."""
         user, text = self.blocks[name]
-        before = must("root", STATE)
         done = inside(user, text, **variables)
-        require(done.returncode != 0, f"{name} 在{label}时没有拒绝")
+        output = done.stdout + done.stderr
+        require(done.returncode != 0, f"{name} 在{label}时没有失败")
+        require(says in output, f"{name} 在{label}时没有说明原因与下一步 {output[-900:]}")
+        print(f"{name} {verb}：{label}", flush=True)
+        return output
+
+    def refuse(self, name, label, says, **variables):
+        """It also leaves every file, or every row, as it was."""
+        before = must("root", STATE)
+        output = self.fails(name, label, says, verb="拒绝", **variables)
         require(must("root", STATE) == before, f"{name} 在{label}时改动了数据")
-        print(f"{name} 拒绝：{label}", flush=True)
+        return output
 
     def empty(self, name, *required, **others):
         for key in required:
             rest = {k: v for k, v in others.items() if k != key}
-            self.refuse(name, f"{key} 为空", **rest, **{key: ""})
-            self.refuse(name, f"{key} 未设置", **rest)
+            self.refuse(name, f"{key} 为空", f" {key}: ", **rest, **{key: ""})
+            self.refuse(name, f"{key} 未设置", f" {key}: ", **rest)
+
+    def leftover(self, name, label, says, **variables):
+        """The block refuses to run over its own leftovers. Follow what it says."""
+        output = self.refuse(name, label, says, **variables)
+        must("lpmm", re.search(r"执行 (mv \S+ \S+) 后重跑", output)[1])
 
 
 def binary(work, target, commit=None):
@@ -207,9 +250,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=steps check" -addex
     given = {"CA": "/work/ca", "CLIENT_CA": "/work/ca", "PG_IPS": "172.28.20.1 172.28.21.1 172.28.22.1", "OUT": "/work/pki"}
     steps.blocks["W1"] = ("root", text)
     steps.empty("W1", "CA", "CLIENT_CA", "PG_IPS", "OUT", **given)
-    steps.refuse("W1", "签发目录没有私钥", **{**given, "CA": "/work"})
+    steps.refuse("W1", "签发目录没有私钥", "缺少 ca", **{**given, "CA": "/work"})
     steps.run("W1", **given)
-    steps.refuse("W1", "输出目录已存在", **given)
+    steps.refuse("W1", "输出目录已存在", "换一个新的输出目录", **given)
     for path, check in (("pg/crt", "-checkip 172.28.24.1"), ("pg/crt", "-checkip 172.28.21.1"), ("wallet-api/crt", "-checkip 172.28.24.21"),
                         ("wallet-site/crt", "-checkhost wallet.localhost")):
         require("does match" in must("root", f"openssl x509 -in /work/pki/{path} -noout {check}"), f"{path} 的 SAN 不符")
@@ -220,71 +263,161 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=steps check" -addex
 SQL = "psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres"
 
 
-def upgrade(steps, count):
+def tool(name, text):
+    """A tool that goes wrong. It is found first with path=/work/<name>:."""
+    must("root", f"install -d /work/{name}; cat > /work/{name}/{name.split('-')[0]} <<'END'\n#!/bin/bash\n{text}\nEND\nchmod -R 0755 /work/{name}")
+    return f"/work/{name}:"
+
+
+def busy(mode, container=True):
+    must("root", f"echo {mode} > /run/units/nomad-mode; touch /run/units/alloc {'/run/units/run-worker' if container else ''}"
+                 "; systemctl start octo-edge octo-login octo-metrics")
+
+
+def running():
+    return must("root", "cd /run/units; ls -d octo-edge octo-login octo-metrics run-worker alloc 2>/dev/null || true").split()
+
+
+def stopping(steps):
+    """U2 stops all it can, whatever else is broken, and says what is left."""
+    fast = tool("sleep", "exit 0")
+    for mode, says in (("down", "Nomad 没有接受停止命令"), ("stuck", "仍有业务容器或未结束的分配")):
+        busy(mode)
+        steps.fails("U2", f"Nomad 状态为 {mode}", says, path=fast)
+        require(running() == ["alloc", "run-worker"], "U2 没有停下其余各项")
+    busy("healthy")
+    must("root", "touch /run/units/octo-login.stuck")
+    steps.fails("U2", "登录服务停不下", "octo-login 仍为 active")
+    require(running() == ["octo-login"], "登录服务停不下时 U2 没有停其余各项")
+    must("root", "rm /run/units/octo-login.stuck")
+    # An old command would have stopped here with exit code 1.
+    require(must("root", "nomad job stop octoport-test >/dev/null || echo $?; echo deploying > /run/units/nomad-mode; "
+                         "nomad job stop octoport-test >/dev/null || echo $?") == "1", "Nomad 替身的退出码不符")
+    for mode, container in (("deploying", True), ("deploying", False), ("crashing", False), ("absent", False)):
+        busy(mode, container)
+        if mode == "absent":
+            must("root", "rm /run/units/alloc")
+        require("业务连接为 0" in steps.run("U2"), "U2 没有核对连接")
+        require(running() == [], f"Nomad 状态为 {mode} 时 U2 提前结束")
+    must("lpmm", f"nohup {SQL} -c 'SELECT pg_sleep(600)' >/dev/null 2>&1 & sleep 1")
+    steps.fails("U2", "还有业务连接", "还有 1 个数据库连接", path=fast)
+    steps.refuse("U3", "还有业务连接", "先执行 U2")
+    must("lpmm", f"{SQL} -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()\"")
+    steps.fails("U2", "主库在运行但读不到", "主库仍在运行但读不到", path=tool("psql", "exit 2"))
+
+
+def upgrade(steps, count, old):
     steps.run("U1")
     # Leave three times the size of the data. That is not enough.
     must("root", """set -eu
 used=$(du -sk /srv/lpmm/data | cut -f1)
 free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
 fallocate -l "$(((free - used * 3) * 1024))" /srv/lpmm/filler""")
-    steps.refuse("U1", "剩余空间只有 3 倍")
+    steps.refuse("U1", "剩余空间只有 3 倍", "空间不足，不要停写入")
     must("root", "rm /srv/lpmm/filler")
 
-    must("root", "systemctl start octo-pg octo-edge octo-login octo-metrics; touch /run/units/run-worker")
-    must("lpmm", f"nohup {SQL} -c 'SELECT pg_sleep(600)' >/dev/null 2>&1 & sleep 1")
-    steps.refuse("U3", "还有业务连接")
-    must("lpmm", f"{SQL} -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()\"")
-    must("root", "touch /run/units/nomad-broken")
-    require(inside("root", steps.blocks["U2"][1]).returncode != 0, "Nomad 停止失败时 U2 没有失败")
-    must("root", "rm /run/units/nomad-broken")
-    steps.run("U2")
+    must("root", "systemctl start octo-pg")
+    stopping(steps)
     # A clock that stands still makes the next directory exist already.
-    must("root", "install -d /work/still; printf '#!/bin/bash\\necho 20260101T000000Z\\n' > /work/still/date; chmod -R 0755 /work/still")
+    still = tool("date", "echo 20260101T000000Z")
     must("lpmm", "mkdir /srv/lpmm/backup-20260101T000000Z /srv/lpmm/isolated-20260101T000000Z")
-    steps.refuse("U3", "备份目录已存在", path="/work/still:")
+    steps.refuse("U3", "备份目录已存在", "已存在", path=still)
     backup = re.search(r"^B=(/srv/lpmm/backup-\d{8}T\d{6}Z)$", steps.run("U3"), re.M)[1]
 
+    given = {"B": backup}
     steps.empty("U5", "B")
-    steps.refuse("U5", "主库未停", B=backup)
+    steps.refuse("U5", "主库未停", "执行 U4", **given)
     steps.run("U4")
+    steps.refuse("U3", "主库已停", "读不到主库")
     for wrong, label in (("/srv/lpmm", "B 不是备份目录"), ("/srv/lpmm/backup-none", "B 不存在")):
         for name, more in (("U5", {}), ("U6", {}), ("U7", {"NEW": "/work/new", "WANT": count}), ("R2", {}), ("R3", {})):
-            steps.refuse(name, label, B=wrong, **more)
-    steps.refuse("U5", "B 不是本次备份", B="/srv/lpmm/backup-20260101T000000Z")
-    steps.refuse("U6", "还没有冷备", B=backup)
-    steps.run("U5", B=backup)
-    steps.refuse("U5", "冷备已存在", B=backup)
+            steps.refuse(name, label, "改用 U3 打印的 B=", B=wrong, **more)
+    steps.refuse("U5", "B 不是本次备份", "备份摘要不符", B="/srv/lpmm/backup-20260101T000000Z")
+    steps.refuse("U6", "还没有冷备", "先执行 U5", **given)
+    # Half a copy, then no space left.
+    broken = tool("cp", 'mkdir "${@: -1}"; echo half > "${@: -1}/PG_VERSION"; echo "cp: No space left on device" >&2; exit 1')
+    steps.fails("U5", "复制中断", "主库数据没有改动", path=broken, **given)
+    steps.leftover("U5", "留有不完整的副本", "上次冷备中断", **given)
+    steps.run("U5", **given)
+    steps.refuse("U5", "冷备已存在", "接着执行 U6", **given)
     steps.empty("U6", "B")
-    steps.refuse("U7", "还没有恢复核对", B=backup, NEW="/work/new", WANT=count)
-    steps.run("U6", B=backup)
-    steps.refuse("U6", "恢复目录已存在", B=backup)
+    ready = {"B": backup, "NEW": "/work/new", "WANT": count}
+    steps.refuse("U7", "还没有恢复核对", "先完成 U6", **ready)
+    steps.fails("U6", "恢复中断", "U6 未完成，不得迁移", path=tool("pg_restore", "exit 1"), **given)
+    require(must("root", "grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true") == "", "U6 失败后留下了临时实例")
+    steps.leftover("U6", "留有上次的恢复目录", "恢复目录已存在", **given)
+    steps.run("U6", **given)
+    steps.refuse("U6", "恢复目录已存在", "接着执行 U7", **given)
 
     # What the volume looks like when the snapshot is taken.
     must("root", "cp -a /srv/lpmm /work/snapshot")
-    ready = {"B": backup, "NEW": "/work/new", "WANT": count}
+    failed_migration(steps, backup, count, old)
+    must("root", "find /srv/lpmm -mindepth 1 -delete; cp -a /work/snapshot/. /srv/lpmm/")
     steps.empty("U7", "B", "NEW", "WANT", **ready)
     must("lpmm", f"echo changed >> {backup}/restore/dump/actual")
-    steps.refuse("U7", "恢复核对不一致", **ready)
+    steps.refuse("U7", "恢复核对不一致", "先完成 U6", **ready)
     must("lpmm", f"cp {backup}/expected {backup}/restore/dump/actual")
     must("root", "systemctl start octo-pg")
-    steps.refuse("U7", "主库未停", **ready)
+    steps.refuse("U7", "主库未停", "执行 U4", **ready)
     must("root", "systemctl stop octo-pg")
-    steps.refuse("U7", "备份之后启动过主库", **ready)
+    steps.refuse("U7", "备份之后启动过主库", "从 U3 重做", **ready)
     must("root", "rm -r /srv/lpmm/data; cp -a /work/snapshot/data /srv/lpmm/data")
     steps.run("U7", **ready)
     require(must("root", "test ! -e /srv/lpmm/data/postmaster.pid && echo stopped") == "stopped", "U7 之后主库应已停止")
+    steps.refuse("U7", "重复执行", "不要重试", **ready)
     return backup
+
+
+def content(path):
+    return must("root", f"cd {path} && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum")
+
+
+def failed_migration(steps, backup, count, old):
+    """U7 fails and nothing was published. The rollback starts with a stopped database."""
+    given = {"B": backup}
+    steps.fails("U7", "迁移失败", "不要重试", B=backup, NEW="/work/new", WANT=count + 1)
+    steps.refuse("U7", "失败后重试", "不要重试", B=backup, NEW="/work/new", WANT=count)
+    busy("deploying")
+    require("主库已停" in steps.run("U2") and running() == [], "主库已停时 U2 没有停下全部服务")
+    # A killed block leaves a database that systemd does not know.
+    must("lpmm", "pg_ctl -w -D /srv/lpmm/data -l /srv/lpmm/server.log start")
+    steps.fails("U4", "留有不归 systemd 管的主库", "pg_ctl -w -D <数据目录> -m fast stop")
+    must("lpmm", "pg_ctl -w -D /srv/lpmm/data -m fast stop")
+    steps.run("U4")
+
+    migrated = content("/srv/lpmm/data")
+    layout = "cd /srv/lpmm && ls -d data data.* isolated-* 2>/dev/null || true"
+    before = must("root", layout).split()
+    steps.fails("R2", "复制中断", "原数据仍在原位", path="/work/cp:", **given)
+    require(content("/srv/lpmm/data") == migrated and must("root", layout).split() == sorted([*before, "data.copying"]), "复制失败后原数据不在原位")
+    steps.leftover("R2", "留有不完整的副本", "上次复制中断", **given)
+    before = must("root", layout).split()
+    renames = 'if [ "$2" = %s ] && [ "$3" %s /srv/lpmm/data.restoring ]; then exit 1; fi; exec /usr/bin/mv "$@"'
+    steps.fails("R2", "第一次改名中断", "从这里续做", path=tool("mv-first", renames % ("/srv/lpmm/data", "!=")), **given)
+    require(content("/srv/lpmm/data") == migrated and must("root", layout).split() == sorted([*before, "data.restoring"]), "第一次改名失败后原数据不在原位")
+    steps.fails("R2", "两次改名之间中断", "重跑 R2 续做", path=tool("mv-second", renames % ("/srv/lpmm/data.restoring", "!=")), **given)
+    require("data" not in must("root", layout).split(), "没有停在两次改名之间")
+    steps.fails("U8", "data 不在原位", "主库启动失败")
+    steps.refuse("R2", "续做时 B 不是上次的备份", "核对 B", B="/srv/lpmm/backup-20260101T000000Z")
+    output = steps.run("R2", **given)
+    require("续做" in output, "R2 没有从断点续做")
+    isolated = re.search(r"/srv/lpmm/isolated-\S+", output)[0]
+    require(content(isolated) == migrated and content("/srv/lpmm/data") == content(f"{backup}/data"), "续做后的数据不符")
+    require("data.restoring" not in must("root", layout).split(), "续做后仍有残留")
+    steps.refuse("R2", "已经换回", "直接执行 R3", **given)
+    finish(steps, given, old)
+    steps.run("U4")
 
 
 def wallet(steps):
     given = {"SRC": "/work/pki"}
     steps.empty("W2", "SRC")
-    steps.refuse("W2", "证书不全", SRC="/work/ca")
+    steps.refuse("W2", "证书不全", "重新传送", SRC="/work/ca")
     must("root", "install -d /etc/octoport/wallet-site; touch /etc/octoport/wallet-site/crt")
-    steps.refuse("W2", "目标目录已有内容", **given)
+    steps.refuse("W2", "目标目录已有内容", "已有内容", **given)
     must("root", "rm /etc/octoport/wallet-site/crt")
     steps.run("W2", **given)
-    steps.refuse("W2", "重复执行", **given)
+    steps.refuse("W2", "重复执行", "跳过 W2", **given)
     listing = must("root", "cd /etc/octoport && find . -mindepth 1 -printf '%p %U:%G %m\\n' | sort")
     expected = sorted(["./wallet-api 65532:65532 700", "./wallet-site 65532:65532 700",
                        *(f"./wallet-api/{n} 65532:65532 600" for n in ("ca", "client.crt", "client.key", "crt", "db", "key", "keys.json")),
@@ -297,18 +430,18 @@ openssl req -new -newkey rsa:2048 -nodes -subj /CN=octo-pg -keyout key -out csr 
 printf 'subjectAltName=IP:172.28.20.1\\n' > ext
 openssl x509 -req -in csr -CA /work/ca/ca -CAkey /work/ca/ca.key -set_serial 9 -days 1 -extfile ext -out crt 2>/dev/null
 install -o lpmm -g lpmm -m 0600 crt /srv/lpmm/postgres.crt""")
-    steps.refuse("W4", "主库证书没有钱包网关地址")
+    steps.refuse("W4", "主库证书没有钱包网关地址", "先安装 W1 的 pg 证书")
     must("lpmm", "cp /work/pki/pg/crt /srv/lpmm/postgres.crt")
     must("lpmm", "echo 'host all all 0.0.0.0/0 reject' >> /srv/lpmm/data/pg_hba.conf")
-    steps.refuse("W4", "HBA 有总规则")
+    steps.refuse("W4", "HBA 有总规则", "须人工处理")
     must("lpmm", "sed -i '$d' /srv/lpmm/data/pg_hba.conf")
     must("lpmm", "echo \"listen_addresses = '*'\" >> /srv/lpmm/data/postgresql.auto.conf")
-    steps.refuse("W4", "监听由 ALTER SYSTEM 设置")
+    steps.refuse("W4", "监听由 ALTER SYSTEM 设置", "ALTER SYSTEM")
     must("lpmm", "sed -i '$d' /srv/lpmm/data/postgresql.auto.conf")
     steps.run("W4")
-    steps.refuse("W4", "重复执行")
+    steps.refuse("W4", "重复执行", "接着执行 U8")
     steps.run("U8")
-    steps.refuse("W4", "主库未停")
+    steps.refuse("W4", "主库未停", "执行 U4")
     require(must("lpmm", f"{SQL} -c 'SHOW listen_addresses'") == "127.0.0.1,172.28.24.1", "监听地址不符")
     require(must("lpmm", f"{SQL} -c 'SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL'") == "0", "HBA 有错误行")
 
@@ -337,37 +470,42 @@ def connects(work, address, allowed):
 
 def switches(steps):
     if must("lpmm", f"{SQL} -c \"SELECT to_regclass('public.wallet_controls') IS NOT NULL\"") != "t":
-        steps.refuse("W5", "当前版本没有停发开关表", WHO="operator")
+        steps.refuse("W5", "当前版本没有停发开关表", "跳过 W5", WHO="operator")
         return
     steps.empty("W5", "WHO")
     steps.run("W5", WHO="operator")
     rows = must("lpmm", f"{SQL} -c 'SELECT control,version,halted,changed_by FROM wallet_control_events ORDER BY 1'")
     require(rows == "PAYOUT|1|t|operator\nWITHDRAWAL|1|t|operator", "停发开关或历史不符")
-    steps.refuse("W5", "重复执行", WHO="operator")
+    steps.refuse("W5", "重复执行", "不重复写入", WHO="operator")
 
 
 def rollback(steps, backup, old):
     given = {"B": backup}
-    steps.refuse("R1", "目录未建", PHASE="upgraded")
+    # The new job crashes, or its deployment never ends.
+    for mode in ("crashing", "deploying"):
+        busy(mode, mode == "deploying")
+        require("业务连接为 0" in steps.run("U2") and running() == [], f"{mode} 时回滚没有停下全部服务")
+    steps.refuse("R1", "目录未建", "先按「回滚」第 2 步", PHASE="upgraded")
     must("root", "install -d -o lpmm -g lpmm -m 0700 /var/lib/octoport-compare")
     steps.empty("R1", "PHASE")
-    steps.refuse("R1", "PHASE 无效", PHASE="other")
+    steps.refuse("R1", "PHASE 无效", "填 upgraded", PHASE="other")
     steps.run("R1", PHASE="upgraded")
-    steps.refuse("R1", "已导出过", PHASE="upgraded")
+    steps.refuse("R1", "已导出过", "不要重做", PHASE="upgraded")
     steps.empty("R2", "B")
-    steps.refuse("R2", "主库未停", **given)
-    steps.refuse("R3", "主库未停", **given)
+    steps.refuse("R2", "主库未停", "执行 U4", **given)
+    steps.refuse("R3", "主库未停", "执行 U4", **given)
     steps.run("U4")
+    steps.refuse("R1", "主库不可读", "主库不可读时", PHASE="restored")
     must("lpmm", "mkdir /srv/lpmm/data.restoring")
-    steps.refuse("R2", "复制目标已存在", **given)
+    steps.refuse("R2", "可续做的副本与冷备不符", "不是同一时点", **given)
     must("lpmm", "rmdir /srv/lpmm/data.restoring")
-    steps.refuse("R2", "隔离目录已存在", path="/work/still:", **given)
+    steps.refuse("R2", "隔离目录已存在", "已存在", path="/work/date:", **given)
     must("root", "fallocate -l \"$((($(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }') - 1024) * 1024))\" /srv/lpmm/filler")
-    steps.refuse("R2", "空间不足", **given)
+    steps.refuse("R2", "空间不足", "先扩容", **given)
     must("root", "rm /srv/lpmm/filler")
-    upgraded = must("root", "cd /srv/lpmm/data && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum")
+    upgraded = content("/srv/lpmm/data")
     isolated = re.search(r"/srv/lpmm/isolated-\S+", steps.run("R2", **given))[0]
-    require(must("root", f"cd {isolated} && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum") == upgraded, "原数据没有原样保留")
+    require(content(isolated) == upgraded, "原数据没有原样保留")
     steps.empty("R3", "B")
     finish(steps, given, old)
     steps.run("R1", PHASE="restored")
@@ -380,17 +518,19 @@ def rollback(steps, backup, old):
     steps.run("U4")
 
     # A restored copy that differs has to be noticed.
-    must("lpmm", f"rm {backup}/rollback-actual")
+    steps.leftover("R3", "留有上次的核对结果", "已核对过", **given)
     must("root", "systemctl start octo-pg")
     must("lpmm", f"{SQL} -c \"SET session_replication_role=replica; UPDATE ledger_accounts SET balance=balance+1 WHERE id=(SELECT min(id) FROM ledger_accounts)\"")
     must("root", "systemctl stop octo-pg")
-    require(inside("lpmm", steps.blocks["R3"][1], **given).returncode != 0, "R3 没有发现被改动的余额")
-    print("R3 发现一笔余额被改动", flush=True)
+    steps.fails("R3", "一笔余额被改动", "恢复结果与升级前不一致", **given)
 
 
 def finish(steps, given, old):
     steps.run("R3", **given)
-    steps.refuse("R3", "已核对过", **given)
+    steps.refuse("R3", "已核对过", "接着执行 U8", **given)
+    must("root", "systemctl start octo-login")
+    steps.refuse("U8", "登录服务在运行", "执行 U2 停下")
+    must("root", "systemctl stop octo-login")
     steps.run("U8")
     require(must("lpmm", f"{SQL} -c 'SELECT max(version) FROM lpmm_runtime_versions; SHOW listen_addresses'") == f"{old}\n127.0.0.1",
             "恢复后的版本或监听不符")
@@ -405,7 +545,8 @@ def network(steps):
         first = subprocess.run(["bash", "-c", text], capture_output=True, text=True)
         require(first.returncode == 0 and first.stdout.splitlines()[-1].startswith("true ") and '"Gateway":"172.28.24.1"' in first.stdout,
                 "W3 应当成功 " + first.stderr[-300:])
-        require(subprocess.run(["bash", "-c", text], capture_output=True).returncode != 0, "W3 重复执行时没有拒绝")
+        again = subprocess.run(["bash", "-c", text], capture_output=True, text=True)
+        require(again.returncode != 0 and "停止：网络已存在" in again.stderr, "W3 重复执行时没有拒绝")
         print("W3 通过，重复执行被拒绝", flush=True)
     finally:
         docker("network", "rm", "octoport-wallet", check=False)
@@ -427,7 +568,7 @@ def main():
         with node(work):
             certificates(steps)
             must("lpmm", INSTALL)
-            backup = upgrade(steps, new)
+            backup = upgrade(steps, new, old)
             wallet(steps)
             connects(work, "172.28.24.21", True)
             connects(work, "172.28.24.22", False)

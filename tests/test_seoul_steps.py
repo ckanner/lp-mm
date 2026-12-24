@@ -8,8 +8,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy/seoul"))
 import check_steps as check  # noqa: E402
 
-BACKUP = re.compile(r'set -eu\numask 077\nB="\$\{B:\?[^}]+\}"\ncase "\$B" in /srv/lpmm/backup-\?\*\) ;; '
-                    r'\*\) echo "[^"]+"; exit 1 ;; esac\ntest -d "\$B"\n')
+FAIL = 'fail() { echo "停止：$1" >&2; exit 1; }\n'
+BACKUP = re.compile(r'set -eu\numask 077\n' + re.escape(FAIL) + r'B="\$\{B:\?[^}]+\}"\ncase "\$B" in /srv/lpmm/backup-\?\*\) ;; '
+                    r'\*\) fail "[^"]+" ;; esac\ntest -d "\$B" \|\| fail "[^"]+"\n')
+CHECK = re.compile(r"^(?:test |\[ |cmp |diff |\(cd .*sha256sum -c)|\| grep -q")
+
+
+def silent(text):
+    """Checks that would stop a block without a reason and a next step."""
+    lines = text.replace("\\\n", " ").replace("||\n", "|| ").splitlines()
+    return [line for line in lines if CHECK.search(line.strip()) and not re.search(r'\|\| +fail "[^"]{12,}"', line)
+            and not re.match(r"\s*(?:if|elif) ", line)]
 
 
 class TestBlocks(unittest.TestCase):
@@ -33,6 +42,27 @@ class TestBlocks(unittest.TestCase):
         for name in users - {"U3"}:
             with self.subTest(name=name):
                 self.assertRegex(blocks[name][1], BACKUP)
+
+    def test_each_check_says_why(self):
+        for name, (_, text) in check.blocks().items():
+            with self.subTest(name=name):
+                self.assertEqual(silent(text), [])
+                self.assertIn('停止：$1" >&2', text)
+        for line in ('test -d "$B"', '(cd "$B" && sha256sum -c --quiet SHA256SUMS)', "  cmp a b", "x | grep -q y",
+                     'test -d "$B" || fail "no"', 'test -d "$B" || exit 1'):
+            with self.subTest(line=line):
+                self.assertEqual(silent(line + "\n"), [line])
+
+    def test_stop_asks_nomad_and_nobody_else(self):
+        text = check.blocks()["U2"][1]
+        order = [text.index(part) for part in ("systemctl stop", "nomad job stop -detach octoport-test", "docker ps", "runuser -u lpmm -- psql")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("for _ in $(seq 90)", text)
+
+    def test_copy_before_the_renames(self):
+        text = check.blocks()["R2"][1]
+        order = [text.index(part) for part in ('cp -a "$B/data" "$PART"', 'mv -T "$PART" "$NEXT"', 'mv -T "$DATA" "$ISOLATED"', 'mv -T "$NEXT" "$DATA"')]
+        self.assertEqual(order, sorted(order))
 
     def test_space_before_the_stop(self):
         text = check.blocks()["U1"][1]

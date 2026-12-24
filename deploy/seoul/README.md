@@ -84,10 +84,10 @@ python3 -B deploy/seoul/check_nomad.py
 
 **窗口之内**
 
-- [ ] 10. 执行 U2 停全部写入，此后不得重启主机。
+- [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续，此后不得重启主机。
 - [ ] 11. 执行 U3、U4、U5，把摘要存到主机以外。
 - [ ] 12. 执行 U6，两份备份都通过后建立加密快照，等快照完成。
-- [ ] 13. 执行 U7，版本等于 `WANT`。**失败时不要重试或手工改库**，按[回滚](#回滚)恢复。
+- [ ] 13. 执行 U7，版本等于 `WANT`。**失败时不要重试或手工改库**，按[回滚](#回滚)从 U2 开始。此时主库已停，U2 报「主库已停」属正常，新作业没有发布过，可以跳过 R1 的 `upgraded` 导出，接着执行 U4、R2、R3、U8。
 - [ ] 14. 安装新的主库证书，执行 W4 加入监听与 HBA 条目，再执行 U8。在主库上查询 `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL`，应返回 0 行。
 - [ ] 15. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
 - [ ] 16. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
@@ -128,15 +128,32 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 ### 命令段的用法
 
 - 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo -u lpmm env B=/srv/lpmm/backup-<时间> bash U5.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
-- 每段先核对变量、目录和数据库状态，再改动数据。变量为空、目录缺失或目标已存在时立即失败，不改动任何数据。失败后查明原因，不要跳过核对行。
+- 每段先核对变量、目录和数据库状态，再改动数据。变量为空、目录缺失或目标已存在时立即失败，不改动任何数据，并打印「停止：」加原因与下一步。按提示处理，不要跳过核对行。U2 例外：它把每一项都停一遍，再逐项列出没有停下的。
 - 以 lpmm 执行的段落使用 PostgreSQL 19.0 工具。改动 README 的命令后运行 `python3 -B deploy/seoul/check_steps.py --previous <当前运行版本的提交>`，它从本文取出各段，在一次性 PG19 容器中按原文执行，并核对各种拒绝情形。需要本机 Docker。
+
+### 中断后的残留
+
+断线、磁盘写满或主机故障会让某一段停在半途。**现场不要执行 `rm -r`**，也不要手工补做剩余的命令。残留一律改名保留，后缀用 `.bad-<时间>`，占用的空间不够时先扩容，清理另作一次经批准的变更。
+
+| 中断的段 | 会留下什么 | 处理方法 |
+| --- | --- | --- |
+| U3 | 没有 `SHA256SUMS` 或没有打印 `B=` 的备份目录 | 不使用，重跑 U3 会另建目录 |
+| U5 | 不完整的 `$B/data.partial` | 主库没有改动。改名为 `$B/data.bad-<时间>` 后重跑 U5 |
+| U6 | `$B/restore`，可能还有端口 59872 的临时实例 | 以 lpmm 对 `$B/restore/cold/data` 或 `$B/restore/dump/data` 执行 `pg_ctl -w -D <数据目录> -m fast stop`，把 `restore` 改名后重跑 U6 |
+| U7 | 可能已迁移一部分的 `data`、`$B/migrate.log`，可能还有只接受本机套接字的主库 | **不重试，不改库**，从[回滚](#回滚)第 1 步开始。U4 发现残留的主库进程时会提示停止命令 |
+| R1 | 不完整的 `/var/lib/octoport-compare/<PHASE>` | 改名后重跑 R1 |
+| R2，复制中断 | 不完整的 `/srv/lpmm/data.copying`，原数据仍是 `data` | 改名为 `data.copying.bad-<时间>` 后重跑 R2 |
+| R2，复制后、改名前或两次改名之间中断 | 完整的 `/srv/lpmm/data.restoring`。两次改名之间没有 `data`，原数据是最新的 `isolated-<时间>` | 直接用同一个 `B` 重跑 R2，它从断点续做。**续做之前不要启动主库，也不要新建 `data`** |
+| R3 | `$B/rollback-actual`，可能还有只接受本机套接字的主库 | 执行 U4，把 `rollback-actual` 改名后重跑 R3 |
+
+钱包各段的残留由 W1、W2、W4 自己提示，W4 的还原方法写在它后面。U2、U4、U8 可以直接重跑。
 
 ### 升级顺序
 
 **维护期间不要重启主机。** 主库、登录服务和公网入口都是开机自启，Nomad 也会恢复未停止的作业，重启等于在备份之后重新放开写入。意外重启后，先重新执行第 2 步，再从第 3 步重做备份，之前的备份作废。
 
 1. 预先核对四个新镜像的摘要、作业文件中 platform-api 的两个开关，并清空 `ops_backend`。保留旧镜像、旧作业文件和旧变量文件。预先记录成交、分录和各账户余额供升级后比对。**停写入之前执行 U1**：数据盘剩余空间至少为数据目录的 4 倍，用于归档、冷备和两份恢复副本，不足即停止，先扩容或移走旧备份。
-2. **停全部写入**：执行 U2，先关公网入口，再停 Nomad 中的 API 和 worker，最后停登录和采集服务。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。
+2. **停全部写入**：执行 U2，依次停公网入口、登录、采集和 Nomad 作业，等容器与分配全部结束，再确认主库没有业务连接。某一项停不下时其余各项照停，最后逐项列出并失败。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。
 3. **备份**，顺序固定：U3 先确认没有业务连接再导出，U4 干净停库，U5 最后冷备。冷备或快照必须在停库之后做。把 U3 打印的摘要另存到主机以外。
 4. **恢复核对**：U6 把两种备份都恢复到隔离目录，用不同的套接字目录和端口，逐行比较。通过后再为数据盘建立独立加密快照，它与冷备同一时点，并且包含备份目录。同一时点的 `keys.json`、证书和登录服务密钥一并保管。备份目录中的 `taken-at` 就是回滚能回到的时点。
 5. **迁移**：执行 U7。维护命令只接受本机套接字模式，所以该段临时以 `listen_addresses=''` 启动主库，完成后停库。`WANT` 是**本次程序的迁移数**，即发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 43，以实际提交为准。不要重跑 seed。然后用 U8 恢复正常监听，并再次确认登录服务仍是停止的。
@@ -148,14 +165,14 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 
 ```sh
 set -eu
+fail() { echo "停止：$1" >&2; exit 1; }
 DATA=/srv/lpmm/data
-test -s "$DATA/PG_VERSION"
+test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂到 /srv/lpmm"
 used=$(du -sk "$DATA" | cut -f1)
 free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
 echo "数据目录 $used KiB，至少需要 $((used * 4)) KiB，剩余 $free KiB"
 if [ "$free" -lt "$((used * 4))" ]; then
-  echo "空间不足，不要停写入"
-  exit 1
+  fail "空间不足，不要停写入。先扩容或移走旧备份，再重跑 U1"
 fi
 ```
 
@@ -163,21 +180,57 @@ fi
 
 ```sh
 set -eu
-systemctl is-active --quiet octo-pg.service
-systemctl stop octo-edge.service
-nomad job stop octoport-test
-systemctl stop octo-login.service octo-metrics.service
+bad=
+warn() { echo "停止：$1" >&2; bad=1; }
+# 每一项都要停，某一项报错不影响其余各项，最后按实际状态判定。
 for unit in octo-edge octo-login octo-metrics; do
-  if systemctl is-active --quiet "$unit.service"; then echo "$unit 仍在运行"; exit 1; fi
+  systemctl stop "$unit.service" || echo "停止 $unit 时报错，继续停其余各项"
 done
-# 作业的容器名为 run-<分配编号>，最长 60 秒退出。
+# 部署未完成或任务反复崩溃时，不带 -detach 会停掉作业却退出 1，重跑仍是 1。
+job=known
+answer=$(nomad job stop -detach octoport-test 2>&1) ||
+  case "$answer" in *'No job(s) with prefix or ID'*) job=absent ;; *) job=unknown ;; esac
+echo "$answer"
+if [ "$job" = unknown ]; then
+  warn "Nomad 没有接受停止命令。查 octoport-nomad.service 与命令行的 TLS、令牌，修好后重跑 U2"
+fi
+for unit in octo-edge octo-login octo-metrics; do
+  state=$(systemctl is-active "$unit.service" || true)
+  case "$state" in inactive | failed | unknown) ;; *) warn "$unit 仍为 $state。查 journalctl -u $unit，停下后重跑 U2" ;; esac
+done
+# 容器名为 run-<分配编号>，最长 60 秒退出。崩溃的任务在两次重启之间没有容器，所以还要等分配结束。
+left=
 for _ in $(seq 90); do
-  left=$(docker ps --quiet --filter name=^run-)
-  if [ -z "$left" ]; then echo "业务进程已全部停止"; exit 0; fi
+  left=$(docker ps --quiet --filter name=^run-) || left="docker 无应答"
+  if [ "$job" = known ]; then
+    left="$left$(nomad job allocs -t '{{range .}}{{if or (eq .ClientStatus "running") (eq .ClientStatus "pending")}} {{.ID}}{{end}}{{end}}' octoport-test 2>&1)" ||
+      left="$left nomad 无应答"
+  fi
+  if [ -z "$left" ] || [ "$job" = unknown ]; then break; fi
   sleep 1
 done
-echo "仍有业务容器"
-exit 1
+if [ -n "$left" ]; then
+  warn "仍有业务容器或未结束的分配：$left。查 nomad job status octoport-test 与 docker ps，停下后重跑 U2"
+fi
+# 主库可读时确认没有连接，不可读时确认它已停。
+clients=
+for _ in $(seq 10); do
+  clients=$(runuser -u lpmm -- psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
+    -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()") || clients=unreadable
+  case "$clients" in 0 | unreadable) break ;; esac
+  sleep 1
+done
+case "$clients" in
+0) echo "主库可读，业务连接为 0" ;;
+unreadable)
+  state=$(systemctl is-active octo-pg.service || true)
+  running=$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)
+  case "$state" in inactive | failed | unknown) ;; *) running="$running $state" ;; esac
+  if [ -z "$running" ]; then echo "主库已停"; else warn "主库仍在运行但读不到。正在恢复时稍后重跑 U2，否则先执行 U4 再重跑 U2"; fi ;;
+*) warn "还有 $clients 个数据库连接。查 pg_stat_activity 找到来源，停下后重跑 U2" ;;
+esac
+if [ -n "$bad" ]; then echo "没有全部停止，不要继续下一步" >&2; exit 1; fi
+echo "业务进程已全部停止"
 ```
 
 **U3 导出**（lpmm，`CHECK` 指向预先放到节点上的 [backup_check.sql](backup_check.sql)，它只读，输出迁移指纹、逐币配平、余额摘要和每张表的行数）
@@ -185,22 +238,26 @@ exit 1
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 CHECK=/opt/octoport/backup_check.sql
-test -s "$CHECK"
-test -d /srv/lpmm/data
+test -s "$CHECK" || fail "缺少 $CHECK。先从仓库 deploy/seoul 传到节点"
+test -d /srv/lpmm/data || fail "/srv/lpmm/data 不存在。核对数据盘是否已挂好"
 B="/srv/lpmm/backup-$(date -u +%Y%m%dT%H%M%SZ)"
-test ! -e "$B"
+test ! -e "$B" || fail "$B 已存在。等一秒后重跑 U3"
 clients=$(psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
-  -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()")
-if [ "$clients" != 0 ]; then echo "还有 $clients 个连接，先停全部写入"; exit 1; fi
+  -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()") ||
+  fail "读不到主库。查 octo-pg.service，用 U8 启动后重跑 U3"
+if [ "$clients" != 0 ]; then fail "还有 $clients 个连接。先执行 U2 停全部写入"; fi
+trap 'echo "U3 未完成，不要使用 $B。查明上面的报错后重跑 U3，会另建目录" >&2' EXIT
 mkdir "$B"
 date -u +%FT%TZ > "$B/taken-at"
 pg_dump -h /srv/lpmm -p 59871 -U lpmm_test -Fc -f "$B/lpmm.dump" postgres
 # 单库归档不含角色，缺了它归档无法恢复。
 pg_dumpall -h /srv/lpmm -p 59871 -U lpmm_test --globals-only -f "$B/globals.sql"
-psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$B/expected"
-grep -qx 'unbalanced 0' "$B/expected"
+psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$B/expected"
+grep -qx 'unbalanced 0' "$B/expected" || fail "账本不平，不得升级。交负责人核对，恢复服务"
 (cd "$B" && sha256sum lpmm.dump globals.sql expected taken-at > SHA256SUMS && cat SHA256SUMS)
+trap - EXIT
 echo "B=$B"
 ```
 
@@ -208,8 +265,20 @@ echo "B=$B"
 
 ```sh
 set -eu
-systemctl stop octo-pg.service
-if systemctl is-active --quiet octo-pg.service; then echo "主库仍在运行"; exit 1; fi
+fail() { echo "停止：$1" >&2; exit 1; }
+systemctl stop octo-pg.service || echo "停止 octo-pg 时报错，按实际状态判定"
+state=$(systemctl is-active octo-pg.service || true)
+case "$state" in inactive | failed | unknown) ;; *) fail "主库仍为 $state。查 journalctl -u octo-pg，停下后重跑 U4" ;; esac
+left=
+for _ in $(seq 10); do
+  left=$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)
+  if [ -z "$left" ]; then break; fi
+  sleep 1
+done
+if [ -n "$left" ]; then
+  fail "仍有 postgres 进程，多为中断的 U6、U7 或 R3 留下。用 ps -C postgres -o pid,args 找到数据目录，以 lpmm 执行 pg_ctl -w -D <数据目录> -m fast stop 后重跑 U4"
+fi
+echo "主库已停"
 ```
 
 **U5 冷备**（lpmm，须设 `B`）
@@ -217,16 +286,20 @@ if systemctl is-active --quiet octo-pg.service; then echo "主库仍在运行"; 
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
-case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
-test -d "$B"
+case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
+test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
 DATA=/srv/lpmm/data
-test -s "$DATA/PG_VERSION"
-(cd "$B" && sha256sum -c --quiet SHA256SUMS)
-test ! -e "$B/data"
-test ! -e "$B/data.partial"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
-cp -a "$DATA" "$B/data.partial"
+test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂好"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B 是否为本次备份，确实损坏时停止升级并从 U3 重做"
+test ! -e "$B/data" || fail "冷备已存在，不要重做。接着执行 U6"
+test ! -e "$B/data.partial" ||
+  fail "上次冷备中断，留下不完整的副本。执行 mv $B/data.partial $B/data.bad-$(date -u +%Y%m%dT%H%M%SZ) 后重跑 U5"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
+  fail "主库未停或上次没有正常停止。执行 U4 后重跑 U5"
+cp -a "$DATA" "$B/data.partial" || fail "复制失败，主库数据没有改动。查明原因后重跑 U5，按提示处理残留"
+sync
 mv "$B/data.partial" "$B/data"
 echo "冷备完成"
 ```
@@ -236,20 +309,27 @@ echo "冷备完成"
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
-case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
-test -d "$B"
+case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
+test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
 CHECK=/opt/octoport/backup_check.sql
-test -s "$CHECK"
-test -s "$B/data/PG_VERSION"
-(cd "$B" && sha256sum -c --quiet SHA256SUMS)
+test -s "$CHECK" || fail "缺少 $CHECK。先从仓库 deploy/seoul 传到节点"
+test -s "$B/data/PG_VERSION" || fail "还没有冷备。先执行 U5"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B 是否为本次备份，确实损坏时停止升级并从 U3 重做"
 R="$B/restore"
-test ! -e "$R"
+aside="mv $R $R.bad-$(date -u +%Y%m%dT%H%M%SZ)"
+test ! -e "$R" || fail "恢复目录已存在。上次打印「两份备份均与原库一致」时接着执行 U7，否则执行 $aside 后重跑 U6"
+D="$R/cold"
+ok=
+finish() {
+  if [ -z "$ok" ]; then echo "U6 未完成，不得迁移，备份与主库没有改动。查明原因，执行 $aside 后重跑 U6" >&2; fi
+  if [ -e "$D/data/postmaster.pid" ]; then pg_ctl -w -D "$D/data" -m fast stop; fi
+}
+trap finish EXIT
 mkdir -p "$R/cold" "$R/dump"
 cp -a "$B/data" "$R/cold/data"
 initdb -D "$R/dump/data" --encoding=UTF8 --locale=C -U lpmm_test --auth-local=trust --auth-host=reject
-D="$R/cold"
-trap 'if [ -e "$D/data/postmaster.pid" ]; then pg_ctl -w -D "$D/data" -m fast stop; fi' EXIT
 for kind in cold dump; do
   D="$R/$kind"
   pg_ctl -w -D "$D/data" -l "$D/log" \
@@ -258,10 +338,11 @@ for kind in cold dump; do
     grep -v ' ROLE lpmm_test' "$B/globals.sql" | psql -X -q -v ON_ERROR_STOP=1 -h "$D" -p 59872 -U lpmm_test -d postgres
     pg_restore --exit-on-error --single-transaction -h "$D" -p 59872 -U lpmm_test -d postgres "$B/lpmm.dump"
   fi
-  psql -X -qAt -h "$D" -p 59872 -U lpmm_test -d postgres -f "$CHECK" > "$D/actual"
+  psql -X -qAt -v ON_ERROR_STOP=1 -h "$D" -p 59872 -U lpmm_test -d postgres -f "$CHECK" > "$D/actual"
   pg_ctl -w -D "$D/data" -m fast stop
-  diff "$B/expected" "$D/actual"
+  diff "$B/expected" "$D/actual" || fail "$kind 恢复后与原库不一致，这份备份不能用。取消本次迁移，查明原因后从 U3 重做"
 done
+ok=1
 echo "两份备份均与原库一致"
 ```
 
@@ -272,26 +353,37 @@ echo "两份备份均与原库一致"
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
-case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
-test -d "$B"
+case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
+test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
 NEW="${NEW:?新程序的绝对路径，取自已核对的 lpmm-linux-amd64.tar}"
 WANT="${WANT:?本次程序的迁移数}"
 DATA=/srv/lpmm/data
-test -x "$NEW"
-test -s "$DATA/PG_VERSION"
+test ! -e "$B/migrate.log" ||
+  fail "U7 已经用这份备份执行过，不要重试。上次打印「已迁移到」时接着执行 W4 与 U8，否则按「回滚」从 U2 开始恢复"
+test -x "$NEW" || fail "$NEW 不可执行。核对路径、权限与摘要"
+test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂好"
 # 两份备份都核对过才允许迁移。
-cmp "$B/expected" "$B/restore/cold/actual"
-cmp "$B/expected" "$B/restore/dump/actual"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
+for kind in cold dump; do
+  cmp "$B/expected" "$B/restore/$kind/actual" || fail "$kind 没有通过恢复核对。先完成 U6"
+done
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
+  fail "主库未停或上次没有正常停止。执行 U4 后重跑 U7，若主库在备份之后启动过，须从 U3 重做"
 # 备份之后又启动过主库，备份就已过期。
-if [ "$(LC_ALL=C pg_controldata "$DATA")" != "$(LC_ALL=C pg_controldata "$B/data")" ]; then echo "备份已过期，从 U3 重做"; exit 1; fi
-trap 'if [ -e "$DATA/postmaster.pid" ]; then pg_ctl -w -D "$DATA" -m fast stop; fi' EXIT
+cmp -s "$DATA/global/pg_control" "$B/data/global/pg_control" || fail "备份之后启动过主库，备份已过期。从 U3 重做"
+ok=
+finish() {
+  if [ -z "$ok" ]; then echo "U7 未完成。不要重试，不要手工改库，按「回滚」从 U2 开始恢复" >&2; fi
+  if [ -e "$DATA/postmaster.pid" ]; then pg_ctl -w -D "$DATA" -m fast stop; fi
+}
+trap finish EXIT
 pg_ctl -w -D "$DATA" -l "$B/migrate.log" -o "-c listen_addresses=''" start
 "$NEW" --runtime /srv/lpmm --action migrate
 version=$(psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
   -c "SELECT count(*) || ' ' || max(version) FROM lpmm_runtime_versions")
-if [ "$version" != "$WANT $WANT" ]; then echo "迁移后版本为 $version，应为 $WANT"; exit 1; fi
+if [ "$version" != "$WANT $WANT" ]; then fail "迁移后版本为 $version，应为 $WANT $WANT。核对 NEW 与 WANT 是否同一提交"; fi
+ok=1
 echo "已迁移到 $WANT"
 ```
 
@@ -299,11 +391,18 @@ echo "已迁移到 $WANT"
 
 ```sh
 set -eu
-systemctl start octo-pg.service
-systemctl is-active --quiet octo-pg.service
-for unit in octo-edge octo-login octo-metrics; do
-  if systemctl is-active --quiet "$unit.service"; then echo "$unit 不应在此时运行"; exit 1; fi
-done
+fail() { echo "停止：$1" >&2; exit 1; }
+stopped() {
+  for unit in octo-edge octo-login octo-metrics; do
+    state=$(systemctl is-active "$unit.service" || true)
+    case "$state" in inactive | failed | unknown) ;; *) fail "$unit 为 $state，不应在此时运行。执行 U2 停下，此前的备份可能已过期" ;; esac
+  done
+}
+stopped
+systemctl start octo-pg.service || fail "主库启动失败。查 journalctl -u octo-pg，执行过 W4 时先核对证书、监听与 HBA"
+[ "$(systemctl is-active octo-pg.service)" = active ] || fail "主库没有保持运行。查 journalctl -u octo-pg"
+stopped
+echo "主库已启动"
 ```
 
 ### 回滚
@@ -316,14 +415,18 @@ done
 
 **任何时刻只能有一套库和一个 worker 在线。** worker 的单实例锁在数据库里，只能拒绝同一套库的第二个 worker，管不到另一套库。实测两套库各带一个 worker 会同时运行，可能对同一笔外部订单重复处理。以下顺序不能调换：
 
-1. **停新作业**：执行 U2。
+1. **停新作业**：执行 U2。它不要求主库在运行：主库可读时确认连接为 0，已停时确认没有残留进程。新作业还在部署、部署失败或反复崩溃时同样适用。
 2. **确认已停并留下比对资料**：以 root 建立数据盘以外的目录 `install -d -o lpmm -g lpmm -m 0700 /var/lib/octoport-compare`，再执行 R1，`PHASE` 设为 `upgraded`，从新库导出全部外部单与客户成交，供第 5 步使用。
+
+   **主库不可读时**（U2 报「主库已停」，或 R1 报读不到主库）：
+   - U7 失败，并且没有发布过新作业：备份之后没有业务写入，可以跳过导出，记录原因后直接做第 3 步。第 5 步没有可比较的导出，仍执行 R1 的 `restored`，按其中的未决单核对。
+   - 其他任何情形：先用 U8 启动主库，再执行 R1。仍然读不到时停在这里，**由负责人决定是否放弃导出**。无论如何决定都保留原卷，不删除、不改写、不重新初始化，它是事后找出丢失订单的唯一依据。
 3. **停主库**：执行 U4。
 4. **换回旧库**，两条路径选一条，不要混用。原数据**保留，不删除**，也不再启动：
 
    | 路径 | 适用 | 做法 |
    | --- | --- | --- |
-   | 改名隔离 | 数据盘完好 | 执行 R2。它把冷备复制成新的 `data`，把原目录改名为 `isolated-<时间>`。不卸卷 |
+   | 改名隔离 | 数据盘完好 | 执行 R2。它先把冷备完整复制一份，再把原目录改名为 `isolated-<时间>`，最后把副本改名为 `data`。复制失败时原目录仍在原位。中断后见[残留](#中断后的残留)。不卸卷 |
    | 换快照卷 | 数据盘损坏，或冷备不可用 | 停 `octoport-nomad.service`，卸载 `/srv/lpmm`，分离原卷并保留。由第 4 步的加密快照建立新卷，挂到同一位置，用 EBS 卷 ID 核对挂上的不是原卷。快照里的 `data` 就是升级前的数据，**不改名、不复制、不执行 R2**。Terraform 状态须另行核对，不得让它重建或换回原卷 |
 
    两条路径都接着执行 R3，核对通过后用 U8 启动主库。此时不启动任何业务进程。
@@ -335,14 +438,18 @@ done
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 PHASE="${PHASE:?upgraded 或 restored}"
-case "$PHASE" in upgraded | restored) ;; *) echo "PHASE 无效"; exit 1 ;; esac
-test -d /var/lib/octoport-compare
+case "$PHASE" in upgraded | restored) ;; *) fail "PHASE 无效。换库之前填 upgraded，恢复之后填 restored" ;; esac
+test -d /var/lib/octoport-compare || fail "缺少 /var/lib/octoport-compare。先按「回滚」第 2 步以 root 建立"
 OUT="/var/lib/octoport-compare/$PHASE"
-test ! -e "$OUT"
+aside="mv $OUT $OUT.bad-$(date -u +%Y%m%dT%H%M%SZ)"
+test ! -e "$OUT" || fail "$OUT 已存在。上次打印「导出完成」时不要重做，否则执行 $aside 后重跑 R1"
 clients=$(psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
-  -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()")
-if [ "$clients" != 0 ]; then echo "还有 $clients 个连接，先停全部写入"; exit 1; fi
+  -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()") ||
+  fail "读不到主库。按「回滚」第 2 步的「主库不可读时」处理"
+if [ "$clients" != 0 ]; then fail "还有 $clients 个连接。先执行 U2 停全部写入"; fi
+trap 'echo "R1 未完成，导出不完整。查明原因，执行 $aside 后重跑 R1" >&2' EXIT
 mkdir "$OUT"
 cd "$OUT"
 psql -X -q -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres <<'SQL'
@@ -350,6 +457,8 @@ psql -X -q -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres <<'
 \copy (SELECT id, institution_id, client_order_id, pair, side, quantity, price, created_at FROM customer_trades ORDER BY id) TO 'customer_trades.csv' CSV HEADER
 SQL
 wc -l venue_orders.csv customer_trades.csv
+trap - EXIT
+echo "导出完成"
 ```
 
 **R2 改名隔离**（lpmm，须设 `B`，只用于第一条路径）
@@ -357,25 +466,45 @@ wc -l venue_orders.csv customer_trades.csv
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
-case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
-test -d "$B"
+case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
+test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
 DATA=/srv/lpmm/data
+PART=/srv/lpmm/data.copying
 NEXT=/srv/lpmm/data.restoring
-ISOLATED="/srv/lpmm/isolated-$(date -u +%Y%m%dT%H%M%SZ)"
-test -s "$DATA/PG_VERSION"
-test -s "$B/data/PG_VERSION"
-(cd "$B" && sha256sum -c --quiet SHA256SUMS)
-test ! -e "$NEXT"
-test ! -e "$ISOLATED"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
-used=$(du -sk "$B/data" | cut -f1)
-free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
-if [ "$free" -le "$used" ]; then echo "空间不足，可先移走 $B/restore"; exit 1; fi
-# 复制完成后才改名，中途失败时原目录还在原位。
-cp -a "$B/data" "$NEXT"
-mv "$DATA" "$ISOLATED"
-mv "$NEXT" "$DATA"
+now=$(date -u +%Y%m%dT%H%M%SZ)
+ISOLATED="/srv/lpmm/isolated-$now"
+test ! -e "$ISOLATED" || fail "$ISOLATED 已存在。等一秒后重跑 R2"
+test -s "$B/data/PG_VERSION" || fail "冷备 $B/data 不可用。核对 B，确实缺失时改用换快照卷"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B，确实损坏时改用换快照卷"
+if [ ! -e "$NEXT" ]; then
+  test -s "$DATA/PG_VERSION" || fail "$DATA 不在原位，也没有可续做的 $NEXT。先查明数据盘是否挂好，不要新建 data"
+  if cmp -s "$DATA/global/pg_control" "$B/data/global/pg_control"; then fail "当前数据与冷备是同一时点，不需要改名。直接执行 R3"; fi
+  test ! -e "$PART" || fail "上次复制中断，原数据仍在原位。执行 mv $PART $PART.bad-$now 后重跑 R2"
+  LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
+    fail "主库未停或上次没有正常停止。执行 U4，仍如此时先 U8 再 U4，启动不了则改用换快照卷"
+  used=$(du -sk "$B/data" | cut -f1)
+  free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
+  if [ "$free" -le "$used" ]; then fail "空间不足，需要多于 $used KiB，剩余 $free KiB。先扩容，再重跑 R2"; fi
+  # 复制完成后才改名，中途失败时原目录还在原位。
+  cp -a "$B/data" "$PART" || fail "复制失败，原数据仍在原位。查明原因后重跑 R2，按提示处理残留"
+  sync
+  mv -T "$PART" "$NEXT"
+fi
+# 从这里起可以重复执行：$NEXT 只在复制完整后才存在。
+cmp -s "$NEXT/global/pg_control" "$B/data/global/pg_control" ||
+  fail "$NEXT 与这份冷备不是同一时点。先核对 B 是否为上次所用的备份，不要改动 /srv/lpmm"
+if [ -e "$DATA" ]; then
+  LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' || fail "主库未停。执行 U4 后重跑 R2"
+  mv -T "$DATA" "$ISOLATED" || fail "改名失败，原数据仍在原位。查明原因后重跑 R2，会从这里续做"
+else
+  ISOLATED=$(ls -d /srv/lpmm/isolated-* 2>/dev/null | tail -n 1)
+  test -n "$ISOLATED" || fail "没有找到隔离的原数据。先查明 data 的去向，不要新建 data"
+  echo "上次停在两次改名之间，从第二次改名续做"
+fi
+mv -T "$NEXT" "$DATA" || fail "第二次改名失败，原数据在 $ISOLATED。不要启动主库或新建 data，查明原因后重跑 R2 续做"
+sync
 echo "原数据保留在 $ISOLATED"
 ```
 
@@ -384,21 +513,30 @@ echo "原数据保留在 $ISOLATED"
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 B="${B:?先设为 U3 打印的备份目录}"
-case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
-test -d "$B"
+case "$B" in /srv/lpmm/backup-?*) ;; *) fail "B 不是备份目录：$B。改用 U3 打印的 B= 一行" ;; esac
+test -d "$B" || fail "备份目录 $B 不存在。改用 U3 打印的 B= 一行"
 CHECK=/opt/octoport/backup_check.sql
 DATA=/srv/lpmm/data
 ACTUAL="$B/rollback-actual"
-test -s "$CHECK"
-test -s "$DATA/PG_VERSION"
-(cd "$B" && sha256sum -c --quiet SHA256SUMS)
-test ! -e "$ACTUAL"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
-trap 'if [ -e "$DATA/postmaster.pid" ]; then pg_ctl -w -D "$DATA" -m fast stop; fi' EXIT
+aside="mv $ACTUAL $ACTUAL.bad-$(date -u +%Y%m%dT%H%M%SZ)"
+test -s "$CHECK" || fail "缺少 $CHECK。先从仓库 deploy/seoul 传到节点"
+test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。第一条路径先完成 R2，第二条路径核对新卷是否挂好"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B，确实损坏时改用换快照卷"
+test ! -e "$ACTUAL" || fail "已核对过。上次打印「已回到」时接着执行 U8，否则执行 $aside 后重跑 R3"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
+  fail "主库未停或上次没有正常停止。执行 U4 后重跑 R3"
+ok=
+finish() {
+  if [ -z "$ok" ]; then echo "R3 未完成，不要启动业务。中断时先执行 U4，再执行 $aside 后重跑 R3" >&2; fi
+  if [ -e "$DATA/postmaster.pid" ]; then pg_ctl -w -D "$DATA" -m fast stop; fi
+}
+trap finish EXIT
 pg_ctl -w -D "$DATA" -l "$B/rollback.log" -o "-c listen_addresses=''" start
-psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$ACTUAL"
-diff "$B/expected" "$ACTUAL"
+psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$ACTUAL"
+diff "$B/expected" "$ACTUAL" || fail "恢复结果与升级前不一致。保留现场，改用换快照卷，仍不一致时交负责人"
+ok=1
 echo "已回到 $(cat "$B/taken-at")"
 ```
 
@@ -425,19 +563,23 @@ echo "已回到 $(cat "$B/taken-at")"
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 CA="${CA:?服务证书签发目录}"
 CLIENT_CA="${CLIENT_CA:?客户端证书签发目录}"
 PG_IPS="${PG_IPS:?主库现有网关地址，例如 172.28.20.1 172.28.21.1 172.28.22.1}"
 OUT="${OUT:?尚不存在的输出目录}"
-for dir in "$CA" "$CLIENT_CA"; do test -s "$dir/ca"; test -s "$dir/ca.key"; done
-test ! -e "$OUT"
+for dir in "$CA" "$CLIENT_CA"; do
+  for name in ca ca.key; do test -s "$dir/$name" || fail "$dir 缺少 $name。改为签发者所在目录，证书名 ca，私钥名 ca.key"; done
+done
+test ! -e "$OUT" || fail "$OUT 已存在。换一个新的输出目录，不要覆盖已签发的私钥"
+trap 'echo "W1 未完成，弃用 $OUT。查明原因后换一个新的 OUT 重跑 W1" >&2' EXIT
 mkdir "$OUT" "$OUT/wallet-api" "$OUT/wallet-site" "$OUT/pg"
 issue() { # 签发目录 输出前缀 CN 用途 SAN
   openssl req -new -newkey rsa:2048 -nodes -sha256 -subj "/CN=$3" -keyout "$2key" -out "$2csr"
   printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=%s\nsubjectAltName=%s\n' "$4" "$5" > "$2ext"
   openssl x509 -req -in "$2csr" -CA "$1/ca" -CAkey "$1/ca.key" -set_serial "0x01$(openssl rand -hex 15)" \
     -days 90 -sha256 -extfile "$2ext" -out "$2crt"
-  openssl verify -CAfile "$1/ca" "$2crt"
+  openssl verify -CAfile "$1/ca" "$2crt" || fail "$2crt 不能由 $1/ca 验证。核对签发证书是否过期、与私钥是否配对"
   rm "$2csr" "$2ext"
 }
 san="IP:172.28.24.1"
@@ -448,6 +590,8 @@ issue "$CA" "$OUT/wallet-site/" wallet.localhost serverAuth DNS:wallet.localhost
 issue "$CLIENT_CA" "$OUT/wallet-api/client." lpmm_app clientAuth DNS:wallet-api.invalid
 cp "$CA/ca" "$OUT/wallet-api/ca"
 cp "$CA/ca" "$OUT/wallet-site/ca"
+trap - EXIT
+echo "证书已签发到 $OUT"
 ```
 
 **W2 装入只读目录**（root，须设 `SRC`，即 W1 的输出目录）
@@ -455,16 +599,20 @@ cp "$CA/ca" "$OUT/wallet-site/ca"
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 SRC="${SRC:?W1 输出目录在节点上的位置}"
-test -d /etc/octoport
-test -s /srv/lpmm/keys.json
-for role in wallet-api wallet-site; do
-  for name in ca crt key; do test -s "$SRC/$role/$name"; done
-  # 目录可以已经建好，但必须是空的。
-  if [ -n "$(ls -A "/etc/octoport/$role" 2>/dev/null)" ]; then echo "/etc/octoport/$role 已有内容"; exit 1; fi
+test -d /etc/octoport || fail "缺少 /etc/octoport。先完成「节点配置」第 4 步"
+test -s /srv/lpmm/keys.json || fail "缺少 /srv/lpmm/keys.json。核对数据盘是否已挂好"
+for path in wallet-api/ca wallet-api/crt wallet-api/key wallet-api/client.crt wallet-api/client.key wallet-site/ca wallet-site/crt wallet-site/key; do
+  test -s "$SRC/$path" || fail "$SRC 缺少 $path。重新传送完整的 W1 输出目录"
 done
-test -s "$SRC/wallet-api/client.crt"
-test -s "$SRC/wallet-api/client.key"
+for role in wallet-api wallet-site; do
+  # 目录可以已经建好，但必须是空的。
+  if [ -n "$(ls -A "/etc/octoport/$role" 2>/dev/null)" ]; then
+    fail "/etc/octoport/$role 已有内容。上次打印「已装入」时跳过 W2，否则执行 mv /etc/octoport/$role /etc/octoport/$role.bad-$(date -u +%Y%m%dT%H%M%SZ) 后重跑 W2"
+  fi
+done
+trap 'echo "W2 未完成，目录内容不全。查明原因后重跑 W2，按提示处理残留" >&2' EXIT
 put() { install -o 65532 -g 65532 -m 0600 "$1" "$2"; }
 for role in wallet-api wallet-site; do
   install -d -o 65532 -g 65532 -m 0700 "/etc/octoport/$role"
@@ -476,15 +624,20 @@ put /dev/null /etc/octoport/wallet-api/db
 printf '%s\n' 'postgresql://lpmm_app@172.28.24.1:59871/postgres?sslmode=verify-full&sslrootcert=/srv/lpmm/ca&sslcert=/srv/lpmm/client.crt&sslkey=/srv/lpmm/client.key' \
   > /etc/octoport/wallet-api/db
 ls -ln /etc/octoport/wallet-api /etc/octoport/wallet-site
+trap - EXIT
+echo "已装入"
 ```
 
 **W3 建钱包网络**（root）
 
 ```sh
 set -eu
-if docker network inspect octoport-wallet >/dev/null 2>&1; then echo "网络已存在，先核对配置"; exit 1; fi
+fail() { echo "停止：$1" >&2; exit 1; }
+if docker network inspect octoport-wallet >/dev/null 2>&1; then
+  fail "网络已存在。用 docker network inspect octoport-wallet 核对，与下列参数一致时跳过 W3，不一致时人工处理"
+fi
 docker network create --driver bridge --internal --subnet 172.28.24.0/24 --gateway 172.28.24.1 \
-  --ip-range 172.28.24.128/25 octoport-wallet
+  --ip-range 172.28.24.128/25 octoport-wallet || fail "建网失败。提示网段重叠时，先确认 check_container.py 已结束并清理"
 docker network inspect octoport-wallet --format '{{.Internal}} {{json .IPAM.Config}}'
 ```
 
@@ -493,27 +646,35 @@ docker network inspect octoport-wallet --format '{{.Internal}} {{json .IPAM.Conf
 ```sh
 set -eu
 umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
 DATA=/srv/lpmm/data
 LINE='hostssl postgres lpmm_app 172.28.24.21/32 cert'
-test -s "$DATA/PG_VERSION"
-test -s "$DATA/pg_hba.conf"
-LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
-for name in pg_hba.conf postgresql.conf; do test ! -e "$DATA/$name.before-wallet"; done
-if grep -q '^ *listen_addresses' "$DATA/postgresql.auto.conf"; then echo "监听由 ALTER SYSTEM 设置，须人工处理"; exit 1; fi
-if grep -qxF "$LINE" "$DATA/pg_hba.conf"; then echo "HBA 条目已存在"; exit 1; fi
+test -s "$DATA/PG_VERSION" || fail "$DATA 不是主库数据目录。核对数据盘是否已挂好"
+test -s "$DATA/pg_hba.conf" || fail "$DATA/pg_hba.conf 不存在或为空。先查明主库实际使用的 HBA 文件"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$' ||
+  fail "主库未停或上次没有正常停止。执行 U4 后重跑 W4"
+for name in pg_hba.conf postgresql.conf; do
+  test ! -e "$DATA/$name.before-wallet" || fail "$name.before-wallet 已存在，W4 执行过。上次打印「已加入」时接着执行 U8，否则按下面的说明还原后重跑 W4"
+done
+if grep -q '^ *listen_addresses' "$DATA/postgresql.auto.conf"; then fail "监听由 ALTER SYSTEM 设置，会盖过本段的修改。先由管理员移到 postgresql.conf"; fi
+if grep -qxF "$LINE" "$DATA/pg_hba.conf"; then fail "HBA 条目已存在，但不是本段加入的。先查明来源，再决定是否手工补监听地址"; fi
 # 末尾若有总拒绝规则，追加的条目不会生效，须人工放到它之前。
-if grep -Eq '^host[a-z]*[[:space:]]+all[[:space:]]+all[[:space:]]+(all|0\.0\.0\.0/0)' "$DATA/pg_hba.conf"; then echo "HBA 有总规则，须人工处理"; exit 1; fi
+if grep -Eq '^host[a-z]*[[:space:]]+all[[:space:]]+all[[:space:]]+(all|0\.0\.0\.0/0)' "$DATA/pg_hba.conf"; then fail "HBA 有总规则。须人工处理"; fi
 listen=$(postgres -D "$DATA" -C listen_addresses)
-case "$listen" in '' | *'*'* | *172.28.24.1*) echo "listen_addresses 当前为 '$listen'，须人工核对"; exit 1 ;; esac
+case "$listen" in '' | *'*'* | *172.28.24.1*) fail "listen_addresses 当前为 '$listen'，不能直接追加。人工核对后再决定" ;; esac
 cert=$(postgres -D "$DATA" -C ssl_cert_file)
-(cd "$DATA" && openssl x509 -in "$cert" -noout -checkip 172.28.24.1) | grep -q 'does match'
+(cd "$DATA" && openssl x509 -in "$cert" -noout -checkip 172.28.24.1) | grep -q 'does match' || fail "主库证书没有 172.28.24.1。先安装 W1 的 pg 证书"
+trap 'echo "W4 未完成，不要启动主库。按下面的说明还原后重跑 W4" >&2' EXIT
 cp -a "$DATA/pg_hba.conf" "$DATA/pg_hba.conf.before-wallet"
 cp -a "$DATA/postgresql.conf" "$DATA/postgresql.conf.before-wallet"
 printf '%s\n' "$LINE" >> "$DATA/pg_hba.conf"
 printf "listen_addresses = '%s,172.28.24.1'\n" "$listen" >> "$DATA/postgresql.conf"
-test "$(postgres -D "$DATA" -C listen_addresses)" = "$listen,172.28.24.1"
+test "$(postgres -D "$DATA" -C listen_addresses)" = "$listen,172.28.24.1" || fail "监听地址没有生效。查 postgresql.conf 末尾是否另有 include 或重复设置"
+trap - EXIT
 echo "已加入监听与 HBA，启动主库后生效"
 ```
+
+W4 只在两份 `.before-wallet` 都存好之后才改动配置。中断后先核对：两份都在时，以 lpmm 把它们逐个 `cp -a` 回原文件名，再改名为 `.before-wallet.bad-<时间>` 后重跑。只有一份或内容不全时，原文件没有改动过，只需把残留改名。
 
 **W5 初始化停发开关**（lpmm，主库运行时执行，须设 `WHO`）
 
@@ -521,10 +682,13 @@ echo "已加入监听与 HBA，启动主库后生效"
 
 ```sh
 set -eu
+fail() { echo "停止：$1" >&2; exit 1; }
 WHO="${WHO:?操作人标识}"
 sql() { psql -X -qAt -v ON_ERROR_STOP=1 -v who="$WHO" -h /srv/lpmm -p 59871 -U lpmm_test -d postgres; }
-found=$(echo "SELECT to_regclass('public.wallet_controls') IS NOT NULL" | sql)
-if [ "$found" != t ]; then echo "没有 wallet_controls 表，当前版本不含停发开关"; exit 1; fi
+found=$(echo "SELECT to_regclass('public.wallet_controls') IS NOT NULL" | sql) || fail "读不到主库。先执行 U8"
+if [ "$found" != t ]; then fail "没有 wallet_controls 表，当前版本不含停发开关。跳过 W5，缺行即停用"; fi
+rows=$(echo "SELECT count(*) FROM wallet_controls WHERE entity_id = 'issuer'" | sql) || fail "读不到 wallet_controls。核对库版本"
+if [ "$rows" != 0 ]; then fail "已有 $rows 行，不重复写入。先查询现状，需要改动时另行批准后用 UPDATE"; fi
 sql <<'SQL'
 INSERT INTO wallet_controls (entity_id, control, halted, changed_by, reason)
 VALUES ('issuer', 'WITHDRAWAL', true, :'who', '首次部署，保持停用'),
