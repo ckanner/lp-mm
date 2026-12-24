@@ -13,8 +13,8 @@ import (
 )
 
 var (
-	// ErrRekeyClosed means that this version was used and closed before. A row
-	// that was written under an older key since then needs another version.
+	// ErrRekeyClosed means that this version is closed, now or since an earlier
+	// run. A row that was written under an older key since then needs another version.
 	ErrRekeyClosed = errors.New("the change to this key has been closed")
 	// ErrRekeyLeft means that rows in use did not move: they do not open, or
 	// their digest is not the one of their text, or a process still writes under
@@ -64,18 +64,43 @@ func (s *WalletAuth) Rekey(ctx context.Context, owner *Store, by, reference stri
 			return out, err
 		}
 	}
+	// The groups closed one after the other. A process that still writes the key
+	// before may have come back to an earlier one since then, so all of them are
+	// counted once more at one moment.
 	var others []db.OtherWalletKeysRow
-	err := owner.WithinFacts(ctx, func(f *Facts) (err error) {
+	behind := false
+	err := owner.WithinFacts(ctx, func(f *Facts) error {
+		use, err := f.q.WalletKeyUse(ctx, db.WalletKeyUseParams{KeyVersion: s.vault.current, Tables: rekeyTables()})
+		if err != nil {
+			return err
+		}
+		for i, u := range use {
+			out[i].Left, out[i].Kept = u.Due, u.Kept
+			behind = behind || u.Due > 0
+		}
 		others, err = f.q.OtherWalletKeys(ctx, s.vault.current)
 		return err
 	})
 	for _, o := range others {
 		out = append(out, Rekeyed{Table: o.TableName, Left: o.Rows})
 	}
-	if err == nil && len(others) > 0 {
-		err = ErrRekeyOther
+	switch {
+	case err != nil:
+		return out, err
+	case behind:
+		return out, ErrRekeyClosed
+	case len(others) > 0:
+		return out, ErrRekeyOther
 	}
-	return out, err
+	return out, nil
+}
+
+// rekeyTables are in the order in which the groups report them.
+func rekeyTables() (tables []string) {
+	for _, g := range keyGroups {
+		tables = append(tables, g.tables...)
+	}
+	return tables
 }
 
 func (s *WalletAuth) rekey(ctx context.Context, owner *Store, g keyGroup, by, reference string) ([]Rekeyed, error) {

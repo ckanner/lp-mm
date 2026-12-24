@@ -277,6 +277,37 @@ func TestWalletNewKeyAfterMove(t *testing.T) {
 	answered(t, err, "NOT_FOUND")
 }
 
+// A process that nobody has told yet writes to a table that is closed already,
+// while the command is still busy with the later ones. Without another look at
+// all of them the older key would be thrown away and this customer be lost.
+func TestWalletNewKeyGap(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
+	_, err := d.a.Exec(ctx, `CREATE FUNCTION late_writer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac_key_version,email_hmac,locale,login_revision)
+		VALUES('issuer','late',decode(repeat('ab',40),'hex'),1,1,sha256('late'),'en-US',1);
+		INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
+		VALUES('issuer','late',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('login'));
+		RETURN NULL; END $$;
+		CREATE TRIGGER late_writer AFTER UPDATE ON wallet_key_versions FOR EACH ROW
+		WHEN (NEW.table_name='wallet_mail_outbox' AND NEW.key_column='payload_key_version') EXECUTE FUNCTION late_writer()`)
+	requireOK(t, err)
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	if !errors.Is(err, postgres.ErrRekeyClosed) {
+		t.Fatal("did not see the late customer", got, err)
+	}
+	if got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1, Left: 1}) || got[4].Left != 0 {
+		t.Fatal("wrong count", got)
+	}
+	expect(t, d.a, "NOT EXISTS (SELECT FROM wallet_key_versions WHERE closed_at IS NULL) AND (SELECT count(*)=1 FROM wallet_users WHERE email_hmac_key_version=1)")
+	// The version stays closed, whoever asks again.
+	if got, err = service.store.Rekey(ctx, owner, "owner", "case-2"); !errors.Is(err, postgres.ErrRekeyClosed) || got != nil {
+		t.Fatal("used a closed key", got, err)
+	}
+}
+
 // Tables that no group replaces are named, and the command does not claim to be
 // done while one of them needs the older key.
 func TestWalletNewKeyElsewhere(t *testing.T) {

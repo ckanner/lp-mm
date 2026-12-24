@@ -746,6 +746,7 @@ def wallet_security():
     detect(store, "wallet_security.go", "	if live != in.Factor {", '	if live != "" && live != in.Factor {', "TestWalletApply")
     detect(store, "wallet_rekey.go", "needed && closed {", "needed && false {", "TestWalletRekey")
     detect(store, "wallet_rekey.go", "if recorded != total {", "if recorded < 0 {", "TestWalletRekey")
+    detect(store, "wallet_rekey.go", "behind = behind || u.Due > 0", "behind = false", "TestWalletRekey")
 
 
 def wallet_codec():
