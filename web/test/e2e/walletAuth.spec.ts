@@ -33,8 +33,9 @@ function reader(page: Page, locale: Locale, width: number) {
         .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
         .analyze();
       expect(report.violations.map((v) => v.id)).toEqual([]);
+      // Firefox lays out in 1/60 px and reports the difference of two rounded edges, such as 43.99997.
       for (const target of await page.locator("main button, main a, main input").all())
-        expect((await target.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        expect((await target.boundingBox())?.height).toBeGreaterThanOrEqual(44 - 1 / 60);
       await page.screenshot({
         path: `artifacts/browser/wallet-auth-${name}-${locale}-${width}.png`,
         fullPage: true,
