@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -53,15 +54,16 @@ func instant(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
-// serve runs the use case of a route. UNAVAILABLE promises that the request was
+// serve runs the use case of a route.
+func (w Wallet) serve(ctx context.Context, c *app.RequestContext, r id.Request, route string) {
+	out, err := w.answer(ctx, c, r, route)
+	w.reply(c, r, out, err)
+}
+
+// reply puts the outcome of a use case into words. UNAVAILABLE promises that the request was
 // certainly not accepted. An error without a code leaves its outcome open. No
 // message, address or error text is ever logged here.
-func (w Wallet) serve(ctx context.Context, c *app.RequestContext, r id.Request, route string) {
-	if w.Accounts == nil {
-		w.refuse(c, r, "UNAVAILABLE")
-		return
-	}
-	out, err := w.answer(ctx, c, r, route)
+func (w Wallet) reply(c *app.RequestContext, r id.Request, out proto.Message, err error) {
 	var refusal auth.Refusal
 	var incomplete kyc.Refusal
 	switch {
@@ -73,6 +75,8 @@ func (w Wallet) serve(ctx context.Context, c *app.RequestContext, r id.Request, 
 		w.refuse(c, r, "UNAUTHENTICATED")
 	case errors.Is(err, id.ErrDenied):
 		w.refuse(c, r, "FORBIDDEN")
+	case errors.Is(err, errStalled):
+		c.AbortWithStatus(consts.StatusRequestTimeout)
 	case err != nil:
 		w.refuse(c, r, "RESULT_UNKNOWN")
 	case out == nil:
@@ -87,24 +91,29 @@ func (w Wallet) serve(ctx context.Context, c *app.RequestContext, r id.Request, 
 	}
 }
 
+// signedIn finds out who asks, from the headers alone.
+func (w Wallet) signedIn(ctx context.Context, c *app.RequestContext, route string) (ticket authn.Ticket, who auth.Session, err error) {
+	if w.Accounts == nil {
+		return ticket, who, auth.ErrUnavailable
+	}
+	if slices.Contains(openRoutes, route) {
+		return ticket, who, nil
+	}
+	// Signing out succeeds also when the session has ended meanwhile.
+	if ticket, err = w.ticket(c, route == readRoute); err != nil || route == signOutRoute {
+		return ticket, who, err
+	}
+	if who, err = w.Accounts.Read(ctx, ticket); err == nil && !ScopeAllows(who.Scope, route) {
+		err = id.ErrDenied
+	}
+	return ticket, who, err
+}
+
 func (w Wallet) answer(ctx context.Context, c *app.RequestContext, r id.Request, route string) (proto.Message, error) {
 	from := auth.Origin{Address: r.Address, RequestID: r.RequestID}
-	var ticket authn.Ticket
-	var who auth.Session
-	if !slices.Contains(openRoutes, route) {
-		var err error
-		if ticket, err = w.ticket(c, route == readRoute); err != nil {
-			return nil, err
-		}
-		// Signing out succeeds also when the session has ended meanwhile.
-		if route != signOutRoute {
-			if who, err = w.Accounts.Read(ctx, ticket); err != nil {
-				return nil, err
-			}
-			if !ScopeAllows(who.Scope, route) {
-				return nil, id.ErrDenied
-			}
-		}
+	ticket, who, err := w.signedIn(ctx, c, route)
+	if err != nil {
+		return nil, err
 	}
 	call := w.calls()[route]
 	if call == nil {
@@ -125,7 +134,7 @@ func (w Wallet) calls() map[string]walletCall {
 		forgotRoute: w.forgotPassword, resetRoute: w.resetPassword, passwordRoute: w.changePassword, fundRoute: w.setFundPassword,
 		changeRoute: w.changeEmail, readChangeRoute: w.readEmailChange, cancelChangeRoute: w.cancelEmailChange, confirmChangeRoute: w.confirmEmailChange,
 		enrollRoute: w.enrollTotp, bindRoute: w.confirmTotp, recoveryMailRoute: w.sendRecoveryMail, recoverRoute: w.startRecovery, readRecoveryRoute: w.readRecovery,
-		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft,
+		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft, dropPaperRoute: w.dropPaper,
 	}
 }
 
