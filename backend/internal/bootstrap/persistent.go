@@ -253,16 +253,20 @@ func (r persistentService) leasedDesk(ctx context.Context) postgres.Desk {
 
 // Without a current USDT/USD range the depth stays visible, the settlement
 // asset has no observation and the base has no price. Either one refuses every
-// new quote and every old one.
+// new quote and every old one. The inventory columns are null unless both
+// assets have a current observation from the venue account.
 func persistentMarket() string {
-	return `SELECT h.generation, trim_scale(i.available)::text,i.observed_us,i.expires_us,
+	return `SELECT h.generation,coalesce(i.available,''),coalesce(i.observed_us,0),coalesce(i.expires_us,0),
  coalesce(h.peg_bid::text,''),coalesce(h.peg_ask::text,''),coalesce(h.peg_at,0),coalesce(h.peg_until,0),
  coalesce(h.peg_version,0),coalesce(h.peg_sources,''),
  h.origin,h.version,h.captured_us,h.bid,h.ask
- FROM (` + postgres.LeasedMarketHeads() + `) h JOIN hedge_inventory i ON i.venue=h.venue
- WHERE h.venue=$1 AND h.pair=$2 AND i.asset=$3
- AND i.entity_id=$4 AND i.venue_account='demo' AND i.ledger_key='inventory'
- AND NOT i.refresh_required
+ FROM (` + postgres.LeasedMarketHeads() + `) h LEFT JOIN LATERAL (
+  SELECT max(trim_scale(available)::text) FILTER (WHERE asset=$3) AS available,max(observed_us) AS observed_us,min(expires_us) AS expires_us
+  FROM hedge_inventory WHERE venue=h.venue AND entity_id=$4 AND venue_account='demo' AND ledger_key='inventory'
+  AND asset IN (split_part(h.pair,'/',1),$3) AND NOT refresh_required
+  AND expires_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint
+  HAVING count(*)=2) i ON true
+ WHERE h.venue=$1 AND h.pair=$2
  AND ` + postgres.TestnetTradeAllowed
 }
 
@@ -285,18 +289,22 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		if err != nil {
 			return desk.Inputs{}
 		}
+		x := r.localScenario.snapshot(generation)
+		// Never quote on a balance nobody reported. Zero would be a claim too.
+		if x.InventoryUnknown = expires == 0; x.InventoryUnknown {
+			inventory = "0"
+		}
 		qty, err := amount.Parse(inventory, amount.MaxScale)
-		if err != nil || qty.Sign() < 0 || generation < 1 || observed <= 0 || expires <= observed {
+		if err != nil || qty.Sign() < 0 || generation < 1 || expires < observed {
 			return desk.Inputs{}
 		}
-		x := r.localScenario.snapshot(generation)
 		peg.Bid, peg.Ask, peg.At, peg.Until = fixed(bid), fixed(ask), time.UnixMicro(pegAt).UTC(), time.UnixMicro(pegUntil).UTC()
 		m := x.Observations["USDT"]
 		delete(x.Observations, "USDT")
 		best.At, best.Peg = time.UnixMicro(captured).UTC(), peg
 		best.Bids, best.Asks = []market.Level{{Price: fixed(top[0])}}, []market.Level{{Price: fixed(top[1])}}
 		x.Controls = priced(x.Controls, best)
-		if peg.Valid() {
+		if peg.Valid() && !x.InventoryUnknown {
 			// Both the inventory and the range have to be current.
 			m.Inventory, m.At, m.Until = qty, time.UnixMicro(max(observed, pegAt)).UTC(), time.UnixMicro(min(expires, pegUntil)).UTC()
 			m.Price, m.High, m.Origin, m.Version = peg.Bid, peg.Ask, peg.Sources, peg.Version

@@ -320,6 +320,9 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if s.DepositOnly && b.Policy.Mode == capacity.Credit {
 		return orderGate{}, orders.ErrLimit
 	}
+	if s.InventoryUnknown {
+		return orderGate{}, orders.ErrInventory
+	}
 	g.Plan, err = v.Resolve(b.At, g.stable)
 	if err != nil {
 		return orderGate{}, err

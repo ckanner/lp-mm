@@ -43,6 +43,7 @@
   {"name":"QUOTE_EXPIRED","kind":"problem","body":"{\"code\":\"QUOTE_EXPIRED\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":410},
   {"name":"LIMIT_EXCEEDED","kind":"problem","body":"{\"code\":\"LIMIT_EXCEEDED\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":422},
   {"name":"NO_QUOTE","kind":"problem","body":"{\"code\":\"NO_QUOTE\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":422},
+  {"name":"INVENTORY_UNKNOWN","kind":"problem","body":"{\"code\":\"INVENTORY_UNKNOWN\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":422},
   {"name":"MARKET_CLOSED","kind":"problem","body":"{\"code\":\"MARKET_CLOSED\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":422},
   {"name":"RATE_LIMITED","kind":"problem","body":"{\"code\":\"RATE_LIMITED\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":429},
   {"name":"RESULT_UNKNOWN","kind":"problem","body":"{\"code\":\"RESULT_UNKNOWN\",\"requestId\":\"req-203\"}","valid":true,"precision":{"quantity":8,"price":2,"amount":2},"status":503},

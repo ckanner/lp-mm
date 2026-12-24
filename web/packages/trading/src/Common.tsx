@@ -57,6 +57,8 @@ const publicReason: Record<string, string> = {
   MARKET_CLOSED: "当前休市，请在开市后重新询价。",
   LIMIT_EXCEEDED: "本次交易超出限额，请调整数量。",
   NO_QUOTE: "暂时无法报价，请稍后重试。",
+  INVENTORY_UNKNOWN:
+    "场所账户余额未知，已停止报价和下单，仅可查看行情。Venue balances are unknown. Quotes and orders are paused.",
   PRICE_CHANGED: "价格已更新，请刷新报价并重新确认。",
   INSUFFICIENT_REMAINING: "可用数量已变，请刷新报价并重新选择。",
   QUOTE_EXPIRED: "报价已过期，请重新询价。",

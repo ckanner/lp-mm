@@ -150,7 +150,7 @@ CASES = [
     ('packages/contracts/src/operations.ts', '!privateNumber.test(row.reason)', 'true', 'apps/ops/test/unit/tradeAudit.test.tsx', '交易日志必须符合'),
     ('trade.ts', '!previous &&', '', 'trade.test.ts', '仅新询价的公开拒绝'),
     ('trade.ts', '!derive &&', '', 'trade.test.ts', '仅新询价的公开拒绝'),
-    ('trade.ts', '["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE"].includes(response.code)', 'true', 'trade.test.ts', '仅新询价的公开拒绝'),
+    ('trade.ts', '["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE", "INVENTORY_UNKNOWN"].includes(\n            response.code,\n          )', 'true', 'trade.test.ts', '仅新询价的公开拒绝'),
     ('Common.tsx', 'stage.requestId && (', 'false && (', 'workbench.test.tsx', '受限、离线、无报价'),
     # L07 风险快照、后台轮询与独立停发
     ('packages/contracts/src/operations.ts', 'observedOnly: optional(boolean)', 'observedOnly: boolean', 'packages/contracts/test/unit/operations.test.ts', '告警可省略观察标记'),

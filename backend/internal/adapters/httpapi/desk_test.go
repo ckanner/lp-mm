@@ -180,7 +180,7 @@ func TestTradingListener(t *testing.T) {
 	}{
 		{400, orders.ErrInvalid, "INVALID_REQUEST"}, {403, orders.ErrForbidden, "FORBIDDEN"}, {404, orders.ErrMissing, "NOT_FOUND"},
 		{409, &orders.Conflict{Code: "PRICE_CHANGED", Current: q}, "currentQuote"}, {410, orders.ErrExpired, "QUOTE_EXPIRED"},
-		{422, orders.ErrClosed, "MARKET_CLOSED"}, {422, orders.ErrLimit, "LIMIT_EXCEEDED"}, {422, orders.ErrUnavailable, "NO_QUOTE"}, {429, id.ErrLimited, "RATE_LIMITED"},
+		{422, orders.ErrClosed, "MARKET_CLOSED"}, {422, orders.ErrLimit, "LIMIT_EXCEEDED"}, {422, orders.ErrUnavailable, "NO_QUOTE"}, {422, orders.ErrInventory, "INVENTORY_UNKNOWN"}, {429, id.ErrLimited, "RATE_LIMITED"},
 		{503, errors.New("private"), "RESULT_UNKNOWN"},
 	} {
 		resultErr = tc.err

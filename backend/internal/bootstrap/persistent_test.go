@@ -151,6 +151,7 @@ type persistentDB struct {
 	last           string
 	reads, signals int
 	closed, paused bool
+	unknown        bool // No current inventory row.
 	closedAt       time.Time
 	// The worker and the market watcher report signals at the same time.
 	signal sync.Mutex
@@ -180,9 +181,9 @@ func (d *persistentDB) Scan(dest ...any) error {
 		*dest[3].(*time.Time) = time.Unix(1000, 0).UTC()
 	case d.last == persistentMarket():
 		*dest[0].(*int64) = d.revision
-		*dest[1].(*string) = d.usdt
-		*dest[2].(*int64) = 1000
-		*dest[3].(*int64) = 2000
+		if !d.unknown {
+			*dest[1].(*string), *dest[2].(*int64), *dest[3].(*int64) = d.usdt, 1000, 2000
+		}
 		*dest[4].(*string), *dest[5].(*string) = d.peg[0], d.peg[1]
 		*dest[6].(*int64), *dest[7].(*int64), *dest[8].(*int64) = d.pegAt, d.pegUntil, 6
 		*dest[9].(*string), *dest[10].(*string), *dest[11].(*int64), *dest[12].(*int64) = "kraken", "kraken", 4, 950
@@ -221,6 +222,16 @@ func TestPersistentRefresh(t *testing.T) {
 	r.ops = postgres.New(db)
 	if v := r.marketInputs(ctx); v(issuer).Live[feed()] != db.revision || len(v("not-owner").Live) != 0 || v(issuer).Observations["USDT"].Inventory.String() != "100000" {
 		t.Fatal("incorrect feed generation")
+	}
+	// Depth and prices remain visible without a venue account. The balance is
+	// neither zero nor the last one seen.
+	db.unknown = true
+	if v := r.marketInputs(ctx)(issuer); !v.InventoryUnknown || v.Live[feed()] != db.revision || len(v.Observations) != 0 || len(v.Controls) != 1 {
+		t.Fatal("unknown inventory was filled in", v)
+	}
+	db.unknown = false
+	if r.marketInputs(ctx)(issuer).InventoryUnknown {
+		t.Fatal("known inventory was withheld")
 	}
 	db.usdt = "malformed"
 	if len(r.marketInputs(ctx)(issuer).Live) != 0 {

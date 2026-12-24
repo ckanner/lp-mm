@@ -1812,7 +1812,7 @@ def main():
         ('internal/bootstrap', 'peg.go', 'next.Version++', 'next.Version = 1', 'TestPegSelection'),
         ('internal/bootstrap', 'peg.go', 'b.Pair != pegSymbol ||', '', 'TestPegWatch'),
         ('internal/bootstrap', 'binance.go', 'b.Peg = r.pegs.current(time.Now())', '_ = r.pegs.current(time.Now())', 'TestPegWatch'),
-        ('internal/bootstrap', 'persistent.go', 'if peg.Valid() {', 'if true {', 'TestPegObservation'),
+        ('internal/bootstrap', 'persistent.go', 'if peg.Valid() && ', 'if ', 'TestPegObservation'),
         ('internal/bootstrap', 'persistent.go', 'delete(x.Observations, "USDT")', '', 'TestPegObservation'),
         ('internal/bootstrap', 'persistent.go', 'max(observed, pegAt)', 'observed', 'TestPegObservation'),
         ('internal/bootstrap', 'persistent.go', 'min(expires, pegUntil)', 'expires', 'TestPegObservation'),
@@ -1911,6 +1911,13 @@ def main():
         ('internal/adapters/postgres', 'risk_control.go', 'risk.ErrUnpriced', 'risk.ErrInvalid', 'TestEvaluateTransaction'),
         ('internal/bootstrap', 'local_seed.go', 'market.StableDollar: stable', '"USDT": stable', 'TestLiveControlWindow'),
         ('internal/domain/orders', 'routes.go', 'Price: b.Peg.Bid', 'Price: b.Peg.Ask', 'TestBookMarkDirections'),
+        # No reported balance, no quote and no order.
+        ('internal/adapters/postgres', 'orders_gate.go', 'if s.InventoryUnknown {', 'if false {', 'TestInventoryUnknown'),
+        ('internal/app/desk', 'desk.go', 's.InventoryUnknown = x.InventoryUnknown', 's.InventoryUnknown = false', 'TestScopeFromTicket'),
+        ('internal/app/desk', 'errors.go', 'case errors.Is(err, orders.ErrInventory):', 'case false:', 'TestRejectionCodes'),
+        ('internal/bootstrap', 'persistent.go', 'x.InventoryUnknown = expires == 0', 'x.InventoryUnknown = false', 'TestPersistentRefresh'),
+        ('internal/bootstrap', 'persistent.go', ' && !x.InventoryUnknown', '', 'TestPersistentRefresh'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if r.sandbox != nil || r.mode == synthetic {', 'if true {', 'TestLiveWorker'),
     ]:
         detect(*case)
 

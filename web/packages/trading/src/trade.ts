@@ -137,7 +137,9 @@ export function useTrade(account: Account, market: Market, opening?: Snapshot) {
         const requestId =
           !previous &&
           !derive &&
-          ["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE"].includes(response.code)
+          ["MARKET_CLOSED", "LIMIT_EXCEEDED", "NO_QUOTE", "INVENTORY_UNKNOWN"].includes(
+            response.code,
+          )
             ? response.requestId
             : undefined;
         change({ kind: "failed", code: response.code, requestId });
