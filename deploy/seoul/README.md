@@ -475,7 +475,7 @@ PART=/srv/lpmm/data.copying
 NEXT=/srv/lpmm/data.restoring
 now=$(date -u +%Y%m%dT%H%M%SZ)
 ISOLATED="/srv/lpmm/isolated-$now"
-test ! -e "$ISOLATED" || fail "$ISOLATED 已存在。等一秒后重跑 R2"
+if [ -e "$DATA" ] && [ -e "$ISOLATED" ]; then fail "$ISOLATED 已存在。等一秒后重跑 R2"; fi
 test -s "$B/data/PG_VERSION" || fail "冷备 $B/data 不可用。核对 B，确实缺失时改用换快照卷"
 (cd "$B" && sha256sum -c --quiet SHA256SUMS) || fail "备份摘要不符。先核对 B，确实损坏时改用换快照卷"
 if [ ! -e "$NEXT" ]; then
