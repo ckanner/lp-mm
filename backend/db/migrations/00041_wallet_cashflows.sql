@@ -11,10 +11,13 @@ $$;
 -- A record may only name the journal that was written for it: right event, right
 -- record, right customer, right sub-account. Each side of the customer's
 -- accounts moves exactly the total or nothing. The part of it that is our fee
--- is credited to its own revenue account, so what is left was really paid. The
--- posting trigger already guarantees that the lines balance.
+-- is credited to its own revenue account, so what is left was really paid.
+-- Outside money moves on one side only, in the pool and on the network of the
+-- payment. What the channel charged is a line of its own and never more than was
+-- reported. The posting trigger already guarantees that the lines balance.
 -- +goose StatementBegin
-CREATE FUNCTION wallet_check_journal(org text, journal bigint, kind text, record text, owners text[], asset text, total numeric, fee numeric DEFAULT 0)
+CREATE FUNCTION wallet_check_journal(stage text, org text, journal bigint, kind text, record text, payer text, payee text, asset text, total numeric,
+    fee numeric DEFAULT 0, rail text DEFAULT NULL, pools text[] DEFAULT NULL, costs jsonb DEFAULT '{}')
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
     rule record;
@@ -36,20 +39,43 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'the journal belongs to another event or record' USING ERRCODE = 'LP014';
     END IF;
+    -- At commit the journal is complete, and a complete one takes no more lines.
+    -- Asking for the last check early does not let a later line escape it.
+    IF stage = 'AFTER' AND (SELECT j.line_count <> (SELECT count(*) FROM entries e WHERE e.entity_id = org AND e.journal_id = journal)
+        FROM journals j WHERE j.entity_id = org AND j.id = journal) THEN
+        RAISE EXCEPTION 'the journal is still being written' USING ERRCODE = 'LP014';
+    END IF;
     IF (SELECT coalesce(sum(e.amount) FILTER (WHERE a.category = 'CLIENT' AND e.side = 'D'), 0) <> CASE WHEN rule.debit IS NULL THEN 0 ELSE total END
             OR coalesce(sum(e.amount) FILTER (WHERE a.category = 'CLIENT' AND e.side = 'C'), 0) <> CASE WHEN rule.credit IS NULL THEN 0 ELSE total END
             OR coalesce(sum(e.amount) FILTER (WHERE a.category = 'FEE' AND e.side = 'C'), 0) <> fee
             OR NOT bool_and(coalesce(CASE
-                WHEN a.category = 'CLIENT' THEN a.owner_key = ANY (owners) AND e.currency = asset
+                WHEN a.category = 'CLIENT' THEN a.owner_key = CASE e.side WHEN 'D' THEN payer ELSE payee END AND e.currency = asset
                     AND a.subaccount = CASE e.side WHEN 'D' THEN rule.debit ELSE rule.credit END
                 WHEN a.category = 'FEE' AND e.side = 'C' THEN a.subaccount = rule.revenue AND e.currency = asset
-                WHEN a.category = 'FEE' THEN rule.costs AND a.subaccount IN ('channel_cost_wire', 'channel_cost_gas')
-                ELSE rule.outside AND a.category IN ('BANK', 'CUSTODY') AND (rule.costs OR e.currency = asset) END, false))
+                WHEN a.category = 'FEE' THEN rule.costs AND a.subaccount = CASE WHEN rail LIKE 'USD%' THEN 'channel_cost_wire' ELSE 'channel_cost_gas' END
+                ELSE rule.outside AND e.side = CASE WHEN rule.debit IS NULL THEN 'D' ELSE 'C' END
+                    AND a.category || ':' || a.subaccount = CASE WHEN rail LIKE 'USD%' THEN 'BANK:va_pool' ELSE 'CUSTODY:hot_vault:' || rail END
+                    AND a.owner_key = ANY (pools) AND (rule.costs OR e.currency = asset) END, false))
         FROM entries e JOIN ledger_accounts a USING (entity_id, account_key, currency)
         WHERE e.entity_id = org AND e.journal_id = journal) THEN
-        RAISE EXCEPTION 'the journal moved another amount or another customer' USING ERRCODE = 'LP014';
+        RAISE EXCEPTION 'the journal moved another amount, another customer or another pool' USING ERRCODE = 'LP014';
+    END IF;
+    -- The steps of one withdrawal share what was reported.
+    IF EXISTS (SELECT FROM journals j JOIN entries e ON e.entity_id = j.entity_id AND e.journal_id = j.id
+        JOIN ledger_accounts a ON a.entity_id = e.entity_id AND a.account_key = e.account_key AND a.currency = e.currency
+        WHERE j.entity_id = org AND j.reference = record AND a.category = 'FEE' AND e.side = 'D'
+          AND j.event_kind = ANY (CASE WHEN kind = 'WALLET_WITHDRAW_SETTLE' THEN ARRAY[kind, 'WALLET_WITHDRAW_PARTIAL'] ELSE ARRAY[kind] END)
+        GROUP BY e.currency HAVING sum(e.amount) > coalesce((costs ->> e.currency)::numeric, 0)) THEN
+        RAISE EXCEPTION 'the journal books a cost that nobody reported' USING ERRCODE = 'LP014';
     END IF;
 END;
+$$;
+-- +goose StatementEnd
+-- Whose sub-account the money was put on hold in. A later claim does not move it.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_held_by(org text, journal bigint) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT a.owner_key FROM entries e JOIN ledger_accounts a USING (entity_id, account_key, currency)
+    WHERE e.entity_id = org AND e.journal_id = journal AND a.category = 'CLIENT';
 $$;
 -- +goose StatementEnd
 
@@ -189,14 +215,17 @@ CREATE FUNCTION wallet_transfer_owner(org text, transfer text) RETURNS text LANG
 $$;
 -- +goose StatementEnd
 
--- While a reversed deposit has not been recovered, its customer pays nothing out.
+-- While a reversed deposit has not been recovered, or money left twice, the
+-- customer pays nothing out.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_no_recovery(org text, account text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM FROM wallet_accounts a WHERE a.entity_id = org AND a.wallet_account_id = account FOR SHARE;
     IF EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = org AND d.wallet_account_id = account
-        AND d.recovery_due > 0 AND d.status <> 'REVERSED') THEN
-        RAISE EXCEPTION 'a reversed deposit has to be recovered first' USING ERRCODE = 'LP013';
+        AND d.recovery_due > 0 AND d.status <> 'REVERSED')
+       OR EXISTS (SELECT FROM wallet_overpayments o WHERE o.entity_id = org AND o.wallet_account_id = account
+        GROUP BY o.currency HAVING sum(CASE o.kind WHEN 'OWED' THEN o.amount ELSE -o.amount END) > 0) THEN
+        RAISE EXCEPTION 'what the customer owes has to be recovered first' USING ERRCODE = 'LP013';
     END IF;
 END;
 $$;
@@ -206,6 +235,7 @@ $$;
 CREATE FUNCTION wallet_deposit_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     receiver text;
+    payments record;
 BEGIN
     IF TG_OP = 'INSERT' OR NEW.wallet_account_id IS DISTINCT FROM OLD.wallet_account_id THEN
         receiver := wallet_transfer_owner(NEW.entity_id, NEW.transfer_id);
@@ -222,20 +252,37 @@ BEGIN
             RAISE EXCEPTION 'unmatched money needs an approved claim' USING ERRCODE = 'LP013';
         END IF;
     END IF;
-    IF NEW.journal_id IS NOT NULL AND (TG_OP = 'INSERT' OR OLD.journal_id IS NULL) THEN
-        PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id,
-            CASE WHEN NEW.held > 0 THEN 'WALLET_DEPOSIT_HOLD' ELSE 'WALLET_DEPOSIT' END,
-            NEW.deposit_id, ARRAY[coalesce(NEW.wallet_account_id, 'unmatched')], NEW.currency, NEW.amount);
-    END IF;
-    IF NEW.reversal_journal_id IS NOT NULL AND OLD.reversal_journal_id IS NULL THEN
-        PERFORM wallet_check_journal(NEW.entity_id, NEW.reversal_journal_id,
-            CASE OLD.status WHEN 'COMPLIANCE_HOLD' THEN 'WALLET_HOLD_REVERSAL' ELSE 'WALLET_DEPOSIT_REVERSAL' END, NEW.deposit_id,
-            CASE WHEN NEW.wallet_account_id IS NULL OR (NEW.claimed_by IS NOT NULL AND OLD.status = 'COMPLIANCE_HOLD')
-                THEN ARRAY[NEW.wallet_account_id, 'unmatched'] ELSE ARRAY[NEW.wallet_account_id] END, NEW.currency, NEW.reversed);
+    -- What was sent back cannot be taken back as well.
+    IF TG_OP = 'UPDATE' AND NEW.status = 'REVERSED' AND OLD.status = 'COMPLIANCE_HOLD' THEN
+        SELECT * INTO STRICT payments FROM wallet_payments(NEW.entity_id, NULL, NULL, NEW.deposit_id, NULL);
+        IF payments.pending OR payments.disputed OR payments.unbooked <> 0 THEN
+            RAISE EXCEPTION 'an earlier payment of this money is under review or not booked' USING ERRCODE = 'LP013';
+        END IF;
     END IF;
     -- Meet every payment of this account that is on its way out.
     IF TG_OP = 'UPDATE' AND NEW.recovery_due <> OLD.recovery_due THEN
         PERFORM FROM wallet_accounts a WHERE a.entity_id = NEW.entity_id AND a.wallet_account_id = NEW.wallet_account_id FOR NO KEY UPDATE;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Every named journal is checked when it is named and once more at commit.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_deposit_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    pools text[] := (SELECT ARRAY[t.provider_account] FROM channel_transfers t WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id);
+BEGIN
+    IF NEW.journal_id IS NOT NULL AND (TG_OP = 'INSERT' OR OLD.journal_id IS NULL) THEN
+        PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.journal_id, CASE WHEN NEW.held > 0 THEN 'WALLET_DEPOSIT_HOLD' ELSE 'WALLET_DEPOSIT' END,
+            NEW.deposit_id, NULL, coalesce(NEW.wallet_account_id, 'unmatched'), NEW.currency, NEW.amount, 0, NEW.network, pools);
+    END IF;
+    IF NEW.reversal_journal_id IS NOT NULL AND OLD.reversal_journal_id IS NULL THEN
+        PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.reversal_journal_id,
+            CASE OLD.status WHEN 'COMPLIANCE_HOLD' THEN 'WALLET_HOLD_REVERSAL' ELSE 'WALLET_DEPOSIT_REVERSAL' END, NEW.deposit_id,
+            CASE OLD.status WHEN 'COMPLIANCE_HOLD' THEN wallet_held_by(NEW.entity_id, NEW.journal_id) ELSE NEW.wallet_account_id END,
+            NULL, NEW.currency, NEW.reversed, 0, NEW.network, pools);
     END IF;
     RETURN NEW;
 END;
@@ -271,6 +318,10 @@ CREATE TRIGGER wallet_deposits_state BEFORE INSERT OR UPDATE ON wallet_deposits
         'AVAILABLE>REVERSED');
 CREATE TRIGGER wallet_deposits_guard BEFORE INSERT OR UPDATE ON wallet_deposits
     FOR EACH ROW EXECUTE FUNCTION wallet_deposit_guard();
+CREATE TRIGGER wallet_deposits_guard_journal BEFORE INSERT OR UPDATE ON wallet_deposits
+    FOR EACH ROW EXECUTE FUNCTION wallet_deposit_journal();
+CREATE CONSTRAINT TRIGGER wallet_deposits_commit_journal AFTER INSERT OR UPDATE ON wallet_deposits
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_deposit_journal();
 
 -- What an operator did with money on hold. One at a time, so a return and a
 -- release can never both take the same money.
@@ -280,6 +331,9 @@ CREATE TABLE wallet_hold_actions (
     -- The deposit, or the payment that came back.
     deposit_id text,
     bounce_id text,
+    -- A payment of an earlier action that turned out to be paid. This action only
+    -- books it and sends nothing.
+    late_payout_id text,
     currency text NOT NULL,
     kind text NOT NULL CHECK (kind IN ('RETURN', 'RELEASE')),
     amount numeric NOT NULL CONSTRAINT wallet_hold_actions_amount_amount CHECK (valid_wallet_amount(currency, amount)),
@@ -298,6 +352,7 @@ CREATE TABLE wallet_hold_actions (
     FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
     CONSTRAINT wallet_hold_source CHECK (num_nonnulls(deposit_id, bounce_id) = 1),
     CONSTRAINT wallet_hold_moves CHECK (amount > 0),
+    CONSTRAINT wallet_hold_late CHECK (late_payout_id IS NULL OR (kind = 'RETURN' AND charged_fee = 0)),
     CONSTRAINT wallet_hold_two_people CHECK (requested_by <> approved_by),
     CONSTRAINT wallet_hold_result CHECK (CASE status
         WHEN 'COMPLETED' THEN journal_id IS NOT NULL AND settled > 0 AND settled + charged_fee <= amount AND (kind = 'RETURN' OR settled = amount)
@@ -415,6 +470,8 @@ CREATE TABLE wallet_payouts (
     hold_action_id text,
     currency text NOT NULL,
     rail text NOT NULL CHECK (rail IN ('USD_ABA', 'USD_SWIFT', 'ERC20', 'TRC20', 'SOL')),
+    -- The pool that pays, as the ledger names its owner.
+    provider_account text NOT NULL CHECK (provider_account ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     amount numeric NOT NULL CONSTRAINT wallet_payouts_amount_amount CHECK (valid_wallet_amount(currency, amount)),
     -- Where a return goes. A withdrawal uses its beneficiary.
     target_cipher bytea CHECK (octet_length(target_cipher) BETWEEN 29 AND 16384),
@@ -426,6 +483,8 @@ CREATE TABLE wallet_payouts (
     -- Who settled the last contradiction between the reports, and in which case.
     resolved_by text CHECK (resolved_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     resolution_reference text CHECK (resolution_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- The later report from a query or a statement that shows it was not paid.
+    unpaid_fact_no bigint,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     status_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, payout_id),
@@ -438,10 +497,15 @@ CREATE TABLE wallet_payouts (
     CONSTRAINT wallet_payout_resolution CHECK ((resolved_by IS NULL) = (resolution_reference IS NULL)),
     CONSTRAINT wallet_payout_sent CHECK (num_nonnulls(dispatched_at, dispatched_by) = CASE WHEN status IN ('PENDING', 'CANCELLED') THEN 0 ELSE 2 END)
 );
--- A disputed payment is left out, or a late report about a failed payment could
--- not be stored once its successor exists. The guard below stops the successor.
-CREATE UNIQUE INDEX wallet_payout_withdrawal ON wallet_payouts (entity_id, withdrawal_id) WHERE status NOT IN ('FAILED_UNPAID', 'MANUAL_REVIEW', 'CANCELLED');
-CREATE UNIQUE INDEX wallet_payout_return ON wallet_payouts (entity_id, hold_action_id) WHERE status NOT IN ('FAILED_UNPAID', 'MANUAL_REVIEW', 'CANCELLED');
+-- A disputed payment and one decided by a person are left out, or a late report
+-- about a failed payment could not be stored or settled once its successor
+-- exists. The guard below stops the successor.
+CREATE UNIQUE INDEX wallet_payout_withdrawal ON wallet_payouts (entity_id, withdrawal_id)
+    WHERE status NOT IN ('FAILED_UNPAID', 'MANUAL_REVIEW', 'CANCELLED') AND resolved_by IS NULL;
+CREATE UNIQUE INDEX wallet_payout_return ON wallet_payouts (entity_id, hold_action_id)
+    WHERE status NOT IN ('FAILED_UNPAID', 'MANUAL_REVIEW', 'CANCELLED') AND resolved_by IS NULL;
+ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_late_payout
+    FOREIGN KEY (entity_id, late_payout_id) REFERENCES wallet_payouts (entity_id, payout_id);
 -- Every observation of a payment, from whichever channel. Never overwritten.
 CREATE TABLE wallet_payout_facts (
     entity_id text NOT NULL,
@@ -468,6 +532,9 @@ CREATE TABLE wallet_payout_facts (
         WHEN 'SUCCEEDED' THEN settled = requested WHEN 'FAILED_UNPAID' THEN failed = requested
         WHEN 'PARTIAL' THEN settled > 0 AND settled < requested ELSE settled = 0 AND failed = 0 END)
 );
+
+ALTER TABLE wallet_payouts ADD CONSTRAINT wallet_payout_unpaid_fact
+    FOREIGN KEY (entity_id, payout_id, unpaid_fact_no) REFERENCES wallet_payout_facts (entity_id, payout_id, fact_no);
 
 -- Money that a bank or a chain sent back after it was paid. The payment keeps
 -- its end, and the money waits here for a person, like a deposit on hold.
@@ -500,6 +567,30 @@ CREATE TABLE wallet_payout_bounces (
 CREATE INDEX wallet_payout_bounces_payout ON wallet_payout_bounces (entity_id, payout_id);
 ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_bounce
     FOREIGN KEY (entity_id, bounce_id, currency) REFERENCES wallet_payout_bounces (entity_id, bounce_id, currency);
+
+-- What left for one order beyond what the order could book, because two payments
+-- of it were paid or a refund came first. The database writes OWED and WITHDRAWN.
+-- RETURNED is money that came back and covers the debt.
+CREATE TABLE wallet_overpayments (
+    overpayment_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id text NOT NULL,
+    payout_id text NOT NULL,
+    -- Empty when nobody has claimed the money that was sent back.
+    wallet_account_id text,
+    currency text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('OWED', 'WITHDRAWN', 'RETURNED')),
+    amount numeric NOT NULL CONSTRAINT wallet_overpayments_amount_amount CHECK (valid_wallet_amount(currency, amount)),
+    transfer_id text,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (entity_id, payout_id) REFERENCES wallet_payouts (entity_id, payout_id),
+    FOREIGN KEY (entity_id, wallet_account_id) REFERENCES wallet_accounts (entity_id, wallet_account_id),
+    FOREIGN KEY (entity_id, transfer_id) REFERENCES channel_transfers (entity_id, transfer_id),
+    CONSTRAINT wallet_overpayment_transfer UNIQUE (entity_id, transfer_id),
+    CONSTRAINT wallet_overpayment_evidence CHECK ((kind = 'RETURNED') = (transfer_id IS NOT NULL)),
+    CONSTRAINT wallet_overpayment_moves CHECK (amount > 0)
+);
+CREATE INDEX wallet_overpayments_account ON wallet_overpayments (entity_id, wallet_account_id);
+CREATE INDEX wallet_overpayments_payout ON wallet_overpayments (entity_id, payout_id);
 
 CREATE TABLE wallet_controls (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
@@ -535,17 +626,6 @@ END;
 $$;
 -- +goose StatementEnd
 
--- +goose StatementBegin
-CREATE FUNCTION wallet_control_direct() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF pg_trigger_depth() = 1 THEN
-        RAISE EXCEPTION 'change the switch to write its history' USING ERRCODE = 'LP003';
-    END IF;
-    RETURN NEW;
-END;
-$$;
--- +goose StatementEnd
-
 CREATE TRIGGER wallet_controls_clock BEFORE INSERT OR UPDATE ON wallet_controls
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('+changed_at');
 CREATE TRIGGER wallet_controls_columns BEFORE UPDATE OR DELETE ON wallet_controls
@@ -557,53 +637,202 @@ CREATE TRIGGER wallet_controls_revision BEFORE UPDATE ON wallet_controls
 CREATE TRIGGER wallet_controls_log AFTER INSERT OR UPDATE ON wallet_controls
     FOR EACH ROW EXECUTE FUNCTION wallet_control_log();
 CREATE TRIGGER wallet_control_events_direct BEFORE INSERT ON wallet_control_events
-    FOR EACH ROW EXECUTE FUNCTION wallet_control_direct();
+    FOR EACH ROW EXECUTE FUNCTION wallet_direct();
 CREATE TRIGGER wallet_control_events_facts BEFORE UPDATE OR DELETE ON wallet_control_events
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
--- What the payments of one order have done so far. A report counts by itself, so
--- a payment cannot be closed around it. Locking the payments makes a report that
--- is being stored at this moment come first or wait.
+-- All payments of the same money: of one withdrawal, or of every action on one
+-- deposit or on one returned payment. Whoever adds a report, ends a payment, an
+-- action or an order, or sends, takes the lock on that source first.
 -- +goose StatementBegin
-CREATE FUNCTION wallet_payments(org text, withdrawal text, action text, OUT pending boolean, OUT disputed boolean, OUT sent boolean, OUT paid numeric)
+CREATE FUNCTION wallet_payouts_of(org text, withdrawal text, deposit text, bounce text) RETURNS SETOF wallet_payouts LANGUAGE sql STABLE AS $$
+    SELECT p.* FROM wallet_payouts p WHERE p.entity_id = org AND p.withdrawal_id = withdrawal
+    UNION ALL
+    SELECT p.* FROM wallet_hold_actions a JOIN wallet_payouts p ON p.entity_id = a.entity_id AND p.hold_action_id = a.action_id
+    WHERE a.entity_id = org AND (a.deposit_id = deposit OR a.bounce_id = bounce);
+$$;
+-- +goose StatementEnd
+-- The largest amount that any report calls paid. A payment that a person decided
+-- was not paid counts as nothing.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_paid(p wallet_payouts) RETURNS numeric LANGUAGE sql STABLE AS $$
+    SELECT CASE p.status WHEN 'FAILED_UNPAID' THEN 0 ELSE coalesce(max(f.settled), 0) END
+    FROM wallet_payout_facts f WHERE f.entity_id = p.entity_id AND f.payout_id = p.payout_id;
+$$;
+-- +goose StatementEnd
+-- paid is what left, booked what the source has settled, room what it can still
+-- settle, owed what left beyond both and returned what came back of that.
+-- unbooked left as well and still has to be settled.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_payments(org text, withdrawal text, action text, deposit text, bounce text, OUT pending boolean, OUT disputed boolean,
+    OUT sent boolean, OUT paid numeric, OUT booked numeric, OUT room numeric, OUT owed numeric, OUT returned numeric, OUT unbooked numeric)
 LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM FROM wallet_payouts p WHERE p.entity_id = org AND (p.withdrawal_id = withdrawal OR p.hold_action_id = action)
-    ORDER BY p.payout_id FOR SHARE;
+    IF action IS NOT NULL THEN
+        SELECT a.deposit_id, a.bounce_id INTO deposit, bounce FROM wallet_hold_actions a WHERE a.entity_id = org AND a.action_id = action;
+    END IF;
+    PERFORM FROM wallet_withdrawals w WHERE w.entity_id = org AND w.withdrawal_id = withdrawal FOR NO KEY UPDATE;
+    PERFORM FROM wallet_deposits d WHERE d.entity_id = org AND d.deposit_id = deposit FOR NO KEY UPDATE;
+    PERFORM FROM wallet_payout_bounces b WHERE b.entity_id = org AND b.bounce_id = bounce FOR NO KEY UPDATE;
     SELECT coalesce(bool_or(p.status IN ('PENDING', 'DISPATCHED')), false), coalesce(bool_or(p.status = 'MANUAL_REVIEW'), false),
-        coalesce(bool_or(p.dispatched_at IS NOT NULL), false),
-        coalesce(sum((SELECT max(f.settled) FROM wallet_payout_facts f WHERE f.entity_id = p.entity_id AND f.payout_id = p.payout_id)), 0)
-    INTO pending, disputed, sent, paid
-    FROM wallet_payouts p WHERE p.entity_id = org AND (p.withdrawal_id = withdrawal OR p.hold_action_id = action);
+        coalesce(bool_or(p.dispatched_at IS NOT NULL), false), coalesce(sum(wallet_paid(p)), 0)
+    INTO pending, disputed, sent, paid FROM wallet_payouts_of(org, withdrawal, deposit, bounce) p;
+    SELECT coalesce(sum(CASE o.kind WHEN 'OWED' THEN o.amount WHEN 'WITHDRAWN' THEN -o.amount END), 0), coalesce(sum(o.amount) FILTER (WHERE o.kind = 'RETURNED'), 0)
+    INTO owed, returned FROM wallet_payouts_of(org, withdrawal, deposit, bounce) p JOIN wallet_overpayments o USING (entity_id, payout_id);
+    IF withdrawal IS NOT NULL THEN
+        SELECT w.settled, CASE WHEN w.completed_at IS NULL THEN w.requested - w.fee - w.settled ELSE 0 END INTO booked, room
+        FROM wallet_withdrawals w WHERE w.entity_id = org AND w.withdrawal_id = withdrawal;
+    ELSE
+        SELECT coalesce(sum(a.settled), 0) INTO booked FROM wallet_hold_actions a
+        WHERE a.entity_id = org AND a.kind = 'RETURN' AND (a.deposit_id = deposit OR a.bounce_id = bounce);
+        room := coalesce((SELECT d.remaining FROM wallet_deposits d WHERE d.entity_id = org AND d.deposit_id = deposit),
+            (SELECT b.remaining FROM wallet_payout_bounces b WHERE b.entity_id = org AND b.bounce_id = bounce));
+    END IF;
+    unbooked := paid - booked - owed;
 END;
 $$;
 -- +goose StatementEnd
+
+-- Record what left beyond what its source can book, or take it off again after a
+-- decision that a payment was not paid. It is charged to the payment that a
+-- person had to look at. Meets every payment of the account that is on its way.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_overpaid(org text, withdrawal text, action text, deposit text, bounce text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    payments record;
+    change numeric;
+    owner text;
+    p record;
+BEGIN
+    IF action IS NOT NULL THEN
+        SELECT a.deposit_id, a.bounce_id INTO deposit, bounce FROM wallet_hold_actions a WHERE a.entity_id = org AND a.action_id = action;
+    END IF;
+    SELECT * INTO STRICT payments FROM wallet_payments(org, withdrawal, NULL, deposit, bounce);
+    change := greatest(payments.paid - payments.booked - payments.room, 0) - payments.owed;
+    IF change = 0 THEN
+        RETURN;
+    END IF;
+    owner := coalesce((SELECT w.wallet_account_id FROM wallet_withdrawals w WHERE w.entity_id = org AND w.withdrawal_id = withdrawal),
+        (SELECT d.wallet_account_id FROM wallet_deposits d WHERE d.entity_id = org AND d.deposit_id = deposit),
+        (SELECT b.wallet_account_id FROM wallet_payout_bounces b WHERE b.entity_id = org AND b.bounce_id = bounce));
+    PERFORM FROM wallet_accounts a WHERE a.entity_id = org AND a.wallet_account_id = owner FOR NO KEY UPDATE;
+    IF change > 0 THEN
+        INSERT INTO wallet_overpayments (entity_id, payout_id, wallet_account_id, currency, kind, amount)
+        SELECT org, o.payout_id, owner, o.currency, 'OWED', change FROM wallet_payouts_of(org, withdrawal, deposit, bounce) o
+        WHERE wallet_paid(o) > 0 ORDER BY o.status <> 'MANUAL_REVIEW' AND o.resolved_by IS NULL, o.status_at DESC, o.payout_id LIMIT 1;
+        RETURN;
+    END IF;
+    FOR p IN SELECT o.payout_id, o.currency, sum(CASE x.kind WHEN 'OWED' THEN x.amount ELSE -x.amount END) AS open
+        FROM wallet_payouts_of(org, withdrawal, deposit, bounce) o JOIN wallet_overpayments x USING (entity_id, payout_id)
+        WHERE x.kind <> 'RETURNED' GROUP BY o.payout_id, o.currency ORDER BY o.payout_id LOOP
+        IF change < 0 AND p.open > 0 THEN
+            INSERT INTO wallet_overpayments (entity_id, payout_id, wallet_account_id, currency, kind, amount)
+            VALUES (org, p.payout_id, owner, p.currency, 'WITHDRAWN', least(p.open, -change));
+            change := change + least(p.open, -change);
+        END IF;
+    END LOOP;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION wallet_overpaid_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM wallet_overpaid(p.entity_id, p.withdrawal_id, p.hold_action_id, NULL, NULL)
+    FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+-- At commit, once the order and its actions agree. A fee takes room as well.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_overpaid_source() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM wallet_overpaid(NEW.entity_id, NULL, NULL, to_jsonb(NEW) ->> 'deposit_id', to_jsonb(NEW) ->> 'bounce_id');
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Money that came back covers a debt before it is anybody's again.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_overpayment_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    payments record;
+BEGIN
+    SELECT s.owed - s.returned AS due, p.withdrawal_id, a.deposit_id, a.bounce_id INTO payments
+    FROM wallet_payouts p LEFT JOIN wallet_hold_actions a ON a.entity_id = p.entity_id AND a.action_id = p.hold_action_id,
+        wallet_payments(p.entity_id, p.withdrawal_id, p.hold_action_id, NULL, NULL) s
+    WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id;
+    IF NEW.amount IS DISTINCT FROM (SELECT least(t.amount, payments.due) FROM channel_transfers t JOIN wallet_payouts p ON p.entity_id = t.entity_id
+            AND p.payout_id = t.payout_reference AND (p.currency, p.rail, p.provider_account) = (t.asset, t.network, t.provider_account)
+        WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id AND t.kind = 'PAYOUT_RETURN' AND p.payout_id = NEW.payout_id AND p.currency = NEW.currency)
+       OR NEW.wallet_account_id IS DISTINCT FROM (SELECT o.wallet_account_id
+        FROM wallet_payouts_of(NEW.entity_id, payments.withdrawal_id, payments.deposit_id, payments.bounce_id) p JOIN wallet_overpayments o USING (entity_id, payout_id)
+        WHERE o.kind = 'OWED' ORDER BY o.overpayment_id DESC LIMIT 1)
+       OR EXISTS (SELECT FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.transfer_id = NEW.transfer_id) THEN
+        RAISE EXCEPTION 'the money that came back does not cover this debt' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_overpayments_clock BEFORE INSERT ON wallet_overpayments
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('recorded_at');
+CREATE TRIGGER wallet_overpayments_direct BEFORE INSERT ON wallet_overpayments
+    FOR EACH ROW WHEN (NEW.kind <> 'RETURNED') EXECUTE FUNCTION wallet_direct();
+CREATE TRIGGER wallet_overpayments_guard BEFORE INSERT ON wallet_overpayments
+    FOR EACH ROW WHEN (NEW.kind = 'RETURNED') EXECUTE FUNCTION wallet_overpayment_guard();
+CREATE TRIGGER wallet_overpayments_facts BEFORE UPDATE OR DELETE ON wallet_overpayments
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
 -- +goose StatementBegin
 CREATE FUNCTION wallet_hold_action_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     hold record;
     payments record;
+    own record;
 BEGIN
-    IF NEW.bounce_id IS NULL THEN
-        SELECT d.wallet_account_id AS owner, d.claimed_by IS NOT NULL AS claimed, d.status = 'COMPLIANCE_HOLD' AS waiting, d.remaining INTO hold
-        FROM wallet_deposits d WHERE d.entity_id = NEW.entity_id AND d.deposit_id = NEW.deposit_id FOR NO KEY UPDATE;
-    ELSE
-        SELECT b.wallet_account_id AS owner, false AS claimed, b.remaining > 0 AS waiting, b.remaining INTO hold
-        FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.bounce_id = NEW.bounce_id FOR NO KEY UPDATE;
-    END IF;
+    SELECT * INTO STRICT payments FROM wallet_payments(NEW.entity_id, NULL, NULL, NEW.deposit_id, NEW.bounce_id);
     IF TG_OP = 'INSERT' THEN
+        IF NEW.bounce_id IS NULL THEN
+            SELECT d.wallet_account_id AS owner, d.status = 'COMPLIANCE_HOLD' AS waiting, d.remaining INTO hold
+            FROM wallet_deposits d WHERE d.entity_id = NEW.entity_id AND d.deposit_id = NEW.deposit_id;
+        ELSE
+            SELECT b.wallet_account_id AS owner, b.remaining > 0 AS waiting, b.remaining INTO hold
+            FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.bounce_id = NEW.bounce_id;
+        END IF;
         IF NOT hold.waiting OR NEW.amount > hold.remaining
            OR (NEW.kind = 'RELEASE' AND (NEW.amount <> hold.remaining OR hold.owner IS NULL)) THEN
             RAISE EXCEPTION 'the hold cannot be used this way' USING ERRCODE = 'LP013';
         END IF;
+        IF payments.pending OR payments.disputed OR (NEW.late_payout_id IS NULL AND payments.unbooked <> 0) THEN
+            RAISE EXCEPTION 'an earlier payment of this money is under review or not booked' USING ERRCODE = 'LP013';
+        END IF;
+        -- All that this payment paid and no action has booked, as far as the hold
+        -- still has it.
+        IF NEW.late_payout_id IS NOT NULL THEN
+            SELECT wallet_paid(p) - (SELECT coalesce(sum(a.settled), 0) FROM wallet_hold_actions a
+                WHERE a.entity_id = p.entity_id AND p.payout_id = coalesce(a.late_payout_id, CASE a.action_id WHEN p.hold_action_id THEN p.payout_id END)) AS paid
+            INTO own FROM wallet_payouts_of(NEW.entity_id, NULL, NEW.deposit_id, NEW.bounce_id) p WHERE p.payout_id = NEW.late_payout_id;
+            IF NOT FOUND OR NEW.amount <> least(own.paid, payments.unbooked) THEN
+                RAISE EXCEPTION 'the late payment came to another amount' USING ERRCODE = 'LP014';
+            END IF;
+        END IF;
         RETURN NEW;
     END IF;
-    -- What the payments have paid decides a return, once none of them is open.
-    IF NEW.kind = 'RETURN' AND NEW.status <> OLD.status THEN
-        SELECT * INTO STRICT payments FROM wallet_payments(NEW.entity_id, NULL, NEW.action_id);
-        IF payments.pending OR payments.disputed OR payments.paid <> NEW.settled THEN
-            RAISE EXCEPTION 'the return payment has not ended this way' USING ERRCODE = 'LP013';
+    IF NEW.status <> OLD.status THEN
+        SELECT coalesce(bool_or(p.status IN ('PENDING', 'DISPATCHED', 'MANUAL_REVIEW')), false) AS open, least(coalesce(sum(wallet_paid(p)), 0), max(p.amount)) AS paid
+        INTO own FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.hold_action_id = NEW.action_id;
+        -- What its payments have paid decides a return, once no payment of the same
+        -- money is open. Two of them may both have been paid, which is owed. Booking it brings the source closer to what left. A release
+        -- needs all of that booked. Cancelling moves nothing.
+        IF (CASE WHEN NEW.status = 'CANCELLED' THEN own.open OR own.paid > 0
+            WHEN payments.pending OR payments.disputed THEN true
+            WHEN NEW.kind = 'RELEASE' THEN payments.unbooked <> 0
+            WHEN NEW.late_payout_id IS NOT NULL THEN NEW.settled <> NEW.amount
+            ELSE own.paid IS DISTINCT FROM NEW.settled END) THEN
+            RAISE EXCEPTION 'a payment of this money has not ended this way' USING ERRCODE = 'LP013';
         END IF;
         -- The fee is what the payment was smaller by from the start.
         IF NEW.charged_fee > 0 AND NEW.charged_fee > NEW.amount - (SELECT max(p.amount) FROM wallet_payouts p
@@ -611,11 +840,44 @@ BEGIN
             RAISE EXCEPTION 'the fee of a return cannot be raised afterwards' USING ERRCODE = 'LP014';
         END IF;
     END IF;
-    IF NEW.journal_id IS NOT NULL AND OLD.journal_id IS NULL THEN
-        PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, 'WALLET_HOLD_' || NEW.kind, NEW.action_id,
-            CASE WHEN hold.owner IS NULL THEN ARRAY['unmatched'] WHEN hold.claimed THEN ARRAY[hold.owner, 'unmatched']
-                ELSE ARRAY[hold.owner] END, NEW.currency, NEW.settled + NEW.charged_fee, NEW.charged_fee);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Where the payments of a withdrawal or an action left from and what the channel
+-- charged for them, by the last report of each.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_payment_route(org text, withdrawal text, action text, late text, OUT rail text, OUT pools text[], OUT costs jsonb) LANGUAGE sql STABLE AS $$
+    WITH sent AS (
+        SELECT p.entity_id, p.payout_id, p.rail, p.provider_account, wallet_paid(p) > 0 AS paid FROM wallet_payouts p
+        WHERE p.entity_id = org AND (p.withdrawal_id = withdrawal OR p.hold_action_id = action OR p.payout_id = late)
+    ), charged AS (
+        SELECT DISTINCT ON (f.payout_id) f.cost_asset, f.cost_amount FROM sent JOIN wallet_payout_facts f USING (entity_id, payout_id)
+        WHERE f.cost_asset IS NOT NULL ORDER BY f.payout_id, f.fact_no DESC
+    )
+    -- Without a paid one the order cannot end as paid, whatever its journal says.
+    SELECT (SELECT max(s.rail) FROM sent s), (SELECT coalesce(array_agg(s.provider_account) FILTER (WHERE s.paid), array_agg(s.provider_account)) FROM sent s),
+        (SELECT coalesce(jsonb_object_agg(c.cost_asset, c.total), '{}') FROM (SELECT cost_asset, sum(cost_amount) AS total FROM charged GROUP BY cost_asset) c);
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION wallet_hold_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    hold record;
+    route record;
+BEGIN
+    IF NEW.journal_id IS NULL OR OLD.journal_id IS NOT NULL THEN
+        RETURN NEW;
     END IF;
+    SELECT x.wallet_account_id AS owner, wallet_held_by(NEW.entity_id, x.journal_id) AS payer INTO hold FROM (
+        SELECT d.wallet_account_id, d.journal_id FROM wallet_deposits d WHERE d.entity_id = NEW.entity_id AND d.deposit_id = NEW.deposit_id
+        UNION ALL
+        SELECT b.wallet_account_id, b.journal_id FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.bounce_id = NEW.bounce_id) x;
+    SELECT * INTO route FROM wallet_payment_route(NEW.entity_id, NULL, NEW.action_id, NEW.late_payout_id);
+    PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.journal_id, 'WALLET_HOLD_' || NEW.kind, NEW.action_id, hold.payer, hold.owner,
+        NEW.currency, NEW.settled + NEW.charged_fee, NEW.charged_fee, route.rail, route.pools, route.costs);
     RETURN NEW;
 END;
 $$;
@@ -630,6 +892,10 @@ CREATE TRIGGER wallet_hold_actions_state BEFORE INSERT OR UPDATE ON wallet_hold_
         'PENDING>COMPLETED', 'PENDING>CANCELLED');
 CREATE TRIGGER wallet_hold_actions_guard BEFORE INSERT OR UPDATE ON wallet_hold_actions
     FOR EACH ROW EXECUTE FUNCTION wallet_hold_action_guard();
+CREATE TRIGGER wallet_hold_actions_guard_journal BEFORE UPDATE ON wallet_hold_actions
+    FOR EACH ROW EXECUTE FUNCTION wallet_hold_journal();
+CREATE CONSTRAINT TRIGGER wallet_hold_actions_commit_journal AFTER UPDATE ON wallet_hold_actions
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_hold_journal();
 
 -- Runs at commit for the order, its events and its actions.
 -- +goose StatementBegin
@@ -665,13 +931,24 @@ CREATE CONSTRAINT TRIGGER wallet_deposits_ledger AFTER INSERT OR UPDATE ON walle
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_deposit_ledger();
 CREATE CONSTRAINT TRIGGER wallet_hold_actions_ledger AFTER INSERT OR UPDATE ON wallet_hold_actions
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.bounce_id IS NULL) EXECUTE FUNCTION wallet_deposit_ledger();
+CREATE CONSTRAINT TRIGGER wallet_deposits_overpaid AFTER UPDATE ON wallet_deposits
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.remaining < OLD.remaining) EXECUTE FUNCTION wallet_overpaid_source();
 CREATE CONSTRAINT TRIGGER wallet_deposit_events_ledger AFTER INSERT ON wallet_deposit_events
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_deposit_ledger();
+
+-- What came back with a transfer and does not cover a debt.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_arrived(org text, transfer text) RETURNS numeric LANGUAGE sql STABLE AS $$
+    SELECT t.amount - coalesce((SELECT o.amount FROM wallet_overpayments o WHERE o.entity_id = t.entity_id AND o.transfer_id = t.transfer_id), 0)
+    FROM channel_transfers t WHERE t.entity_id = org AND t.transfer_id = transfer;
+$$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 CREATE FUNCTION wallet_bounce_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     payment record;
+    source record;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF NEW.returned < OLD.returned OR NEW.released < OLD.released THEN
@@ -680,11 +957,18 @@ BEGIN
         RETURN NEW;
     END IF;
     -- One at a time, so two returns cannot both fit into the same payment.
-    PERFORM FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id FOR NO KEY UPDATE;
-    SELECT p.status IN ('SUCCEEDED', 'PARTIAL_PAID') AND (a.action_id IS NULL OR a.status = 'COMPLETED') AS ended, p.currency,
+    SELECT s.* INTO source FROM wallet_payouts p, wallet_payments(p.entity_id, p.withdrawal_id, p.hold_action_id, NULL, NULL) s
+    WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id;
+    IF source.owed > source.returned THEN
+        RAISE EXCEPTION 'money that comes back covers the debt first' USING ERRCODE = 'LP013';
+    END IF;
+    -- It can only come back as far as this payment paid and its source booked.
+    SELECT p.status IN ('SUCCEEDED', 'PARTIAL_PAID') AND (p.withdrawal_id IS NOT NULL OR source.booked > 0) AS ended, p.currency, p.rail, p.provider_account,
         coalesce(w.wallet_account_id, d.wallet_account_id, b.wallet_account_id) AS owner,
-        (SELECT max(f.settled) FROM wallet_payout_facts f WHERE f.entity_id = p.entity_id AND f.payout_id = p.payout_id)
-            - (SELECT coalesce(sum(o.amount), 0) FROM wallet_payout_bounces o WHERE o.entity_id = p.entity_id AND o.payout_id = p.payout_id) AS paid
+        least(wallet_paid(p) - (SELECT coalesce(sum(o.amount), 0) FROM wallet_overpayments o WHERE o.entity_id = p.entity_id AND o.payout_id = p.payout_id AND o.kind = 'RETURNED')
+                - (SELECT coalesce(sum(o.amount), 0) FROM wallet_payout_bounces o WHERE o.entity_id = p.entity_id AND o.payout_id = p.payout_id),
+            CASE WHEN p.withdrawal_id IS NULL THEN source.booked - (SELECT coalesce(sum(o.amount), 0)
+                FROM wallet_payouts_of(p.entity_id, NULL, a.deposit_id, a.bounce_id) s JOIN wallet_payout_bounces o USING (entity_id, payout_id)) END) AS paid
     INTO payment FROM wallet_payouts p
     LEFT JOIN wallet_withdrawals w ON w.entity_id = p.entity_id AND w.withdrawal_id = p.withdrawal_id
     LEFT JOIN wallet_hold_actions a ON a.entity_id = p.entity_id AND a.action_id = p.hold_action_id
@@ -695,17 +979,28 @@ BEGIN
         RAISE EXCEPTION 'the payment has not ended as paid' USING ERRCODE = 'LP013';
     END IF;
     IF payment.currency <> NEW.currency OR payment.owner IS DISTINCT FROM NEW.wallet_account_id OR payment.paid < NEW.amount OR NOT EXISTS (
-        SELECT FROM channel_transfers t WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id AND t.kind = 'PAYOUT_RETURN'
-          AND t.payout_reference = NEW.payout_id AND t.asset = NEW.currency AND NEW.amount BETWEEN t.amount AND t.amount + t.deducted
-          -- The outside account received what came back and no more.
-          AND t.amount = (SELECT coalesce(sum(CASE e.side WHEN 'D' THEN e.amount ELSE -e.amount END), 0)
+        SELECT FROM channel_transfers t, wallet_arrived(t.entity_id, t.transfer_id) arrived
+        WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id AND t.kind = 'PAYOUT_RETURN' AND t.payout_reference = NEW.payout_id
+          AND (t.asset, t.network, t.provider_account) = (NEW.currency, payment.rail, payment.provider_account)
+          AND arrived > 0 AND NEW.amount BETWEEN arrived AND arrived + t.deducted
+          -- The pool received what came back and no more.
+          AND arrived = (SELECT coalesce(sum(CASE e.side WHEN 'D' THEN e.amount ELSE -e.amount END), 0)
             FROM entries e JOIN ledger_accounts a USING (entity_id, account_key, currency)
             WHERE e.entity_id = NEW.entity_id AND e.journal_id = NEW.journal_id AND e.currency = NEW.currency AND a.category IN ('BANK', 'CUSTODY'))
     ) THEN
         RAISE EXCEPTION 'the money that came back is not from this payment' USING ERRCODE = 'LP014';
     END IF;
-    PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, 'WALLET_PAYOUT_BOUNCE', NEW.bounce_id,
-        ARRAY[coalesce(NEW.wallet_account_id, 'unmatched')], NEW.currency, NEW.amount);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION wallet_bounce_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.journal_id, 'WALLET_PAYOUT_BOUNCE', NEW.bounce_id, NULL, coalesce(NEW.wallet_account_id, 'unmatched'),
+        NEW.currency, NEW.amount, 0, t.network, ARRAY[t.provider_account], jsonb_build_object(NEW.currency, NEW.amount - wallet_arrived(t.entity_id, t.transfer_id)))
+    FROM channel_transfers t WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id;
     RETURN NEW;
 END;
 $$;
@@ -740,6 +1035,12 @@ CREATE TRIGGER wallet_payout_bounces_columns BEFORE UPDATE OR DELETE ON wallet_p
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('returned', 'released', 'remaining', 'changed_at');
 CREATE TRIGGER wallet_payout_bounces_guard BEFORE INSERT OR UPDATE ON wallet_payout_bounces
     FOR EACH ROW EXECUTE FUNCTION wallet_bounce_guard();
+CREATE TRIGGER wallet_payout_bounces_guard_journal BEFORE INSERT ON wallet_payout_bounces
+    FOR EACH ROW EXECUTE FUNCTION wallet_bounce_journal();
+CREATE CONSTRAINT TRIGGER wallet_payout_bounces_commit_journal AFTER INSERT ON wallet_payout_bounces
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_bounce_journal();
+CREATE CONSTRAINT TRIGGER wallet_payout_bounces_overpaid AFTER UPDATE ON wallet_payout_bounces
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.remaining < OLD.remaining) EXECUTE FUNCTION wallet_overpaid_source();
 CREATE CONSTRAINT TRIGGER wallet_payout_bounces_ledger AFTER INSERT OR UPDATE ON wallet_payout_bounces
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_bounce_ledger();
 CREATE CONSTRAINT TRIGGER wallet_hold_actions_bounce AFTER INSERT OR UPDATE ON wallet_hold_actions
@@ -774,6 +1075,7 @@ CREATE TRIGGER wallet_deposit_events_facts BEFORE UPDATE OR DELETE ON wallet_dep
 CREATE FUNCTION wallet_withdrawal_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     payments record;
+    paid numeric;
     closed boolean := NEW.status IN ('COMPLETED', 'REJECTED_REFUNDED', 'FAILED_REFUNDED', 'PARTIAL_REFUNDED');
 BEGIN
     IF TG_OP = 'INSERT' THEN
@@ -789,28 +1091,38 @@ BEGIN
             RAISE EXCEPTION 'the account or the target is not open for withdrawals' USING ERRCODE = 'LP013';
         END IF;
         PERFORM wallet_no_recovery(NEW.entity_id, NEW.wallet_account_id);
-        PERFORM wallet_check_journal(NEW.entity_id, NEW.freeze_journal_id, 'WALLET_WITHDRAW_FREEZE', NEW.withdrawal_id,
-            ARRAY[NEW.wallet_account_id], NEW.currency, NEW.requested);
         RETURN NEW;
     END IF;
     IF NEW.settled < OLD.settled OR NEW.charged_fee < OLD.charged_fee OR NEW.released < OLD.released OR NEW.returned < OLD.returned THEN
         RAISE EXCEPTION 'a recorded amount cannot be taken back' USING ERRCODE = 'LP013';
     END IF;
     -- The reports of the payments decide what was settled, and an open or
-    -- disputed payment keeps the rest frozen.
+    -- disputed payment keeps the rest frozen. What two payments paid beyond the
+    -- order is already on record as owed.
     IF NEW.settled <> OLD.settled OR NEW.released <> OLD.released
        OR (NEW.status <> OLD.status AND (closed OR NEW.status = 'PARTIAL_SETTLED')) THEN
-        SELECT * INTO STRICT payments FROM wallet_payments(NEW.entity_id, NEW.withdrawal_id, NULL);
-        IF payments.disputed OR (closed AND payments.pending) OR (NEW.released > OLD.released AND payments.paid <> NEW.settled) THEN
+        SELECT * INTO STRICT payments FROM wallet_payments(NEW.entity_id, NEW.withdrawal_id, NULL, NULL, NULL);
+        paid := least(payments.paid, NEW.requested - NEW.fee);
+        IF payments.disputed OR (closed AND payments.pending) OR (NEW.released > OLD.released AND paid <> NEW.settled) THEN
             RAISE EXCEPTION 'a payment may still use this money or has used it' USING ERRCODE = 'LP013';
         END IF;
-        IF payments.paid <> NEW.settled THEN
+        IF paid <> NEW.settled THEN
             RAISE EXCEPTION 'the payments report another amount' USING ERRCODE = 'LP014';
         END IF;
         IF NEW.status = 'REJECTED_REFUNDED' AND payments.sent THEN
             RAISE EXCEPTION 'a payment that was sent cannot be rejected' USING ERRCODE = 'LP013';
         END IF;
     END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION wallet_withdrawal_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.freeze_journal_id, 'WALLET_WITHDRAW_FREEZE', NEW.withdrawal_id,
+        NEW.wallet_account_id, NEW.wallet_account_id, NEW.currency, NEW.requested);
     RETURN NEW;
 END;
 $$;
@@ -837,6 +1149,10 @@ CREATE TRIGGER wallet_withdrawals_state BEFORE INSERT OR UPDATE ON wallet_withdr
         'UNKNOWN_RECONCILING>PARTIAL_REFUNDED');
 CREATE TRIGGER wallet_withdrawals_guard BEFORE INSERT OR UPDATE ON wallet_withdrawals
     FOR EACH ROW EXECUTE FUNCTION wallet_withdrawal_guard();
+CREATE TRIGGER wallet_withdrawals_guard_journal BEFORE INSERT ON wallet_withdrawals
+    FOR EACH ROW EXECUTE FUNCTION wallet_withdrawal_journal();
+CREATE CONSTRAINT TRIGGER wallet_withdrawals_commit_journal AFTER INSERT ON wallet_withdrawals
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_withdrawal_journal();
 
 -- The amounts are what this one step added. One step, one journal.
 CREATE TABLE wallet_withdrawal_events (
@@ -866,15 +1182,25 @@ CREATE TABLE wallet_withdrawal_events (
 CREATE FUNCTION wallet_withdrawal_event_journal() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     head wallet_withdrawals;
+    came record;
+    route record;
 BEGIN
     SELECT * INTO STRICT head FROM wallet_withdrawals WHERE entity_id = NEW.entity_id AND withdrawal_id = NEW.withdrawal_id;
-    PERFORM wallet_check_journal(NEW.entity_id, NEW.journal_id, CASE
-            WHEN NEW.released > 0 THEN 'WALLET_WITHDRAW_RELEASE' WHEN NEW.returned > 0 THEN 'WALLET_PAYOUT_BOUNCE'
-            WHEN NEW.to_status = 'COMPLETED' THEN 'WALLET_WITHDRAW_SETTLE' ELSE 'WALLET_WITHDRAW_PARTIAL' END,
+    SELECT * INTO route FROM wallet_payment_route(NEW.entity_id, NEW.withdrawal_id, NULL, NULL);
+    IF NEW.returned > 0 THEN
         -- What came back is booked under its own number.
-        CASE WHEN NEW.returned > 0 THEN (SELECT b.bounce_id FROM wallet_payout_bounces b JOIN wallet_payouts p USING (entity_id, payout_id)
-            WHERE b.entity_id = NEW.entity_id AND b.journal_id = NEW.journal_id AND p.withdrawal_id = NEW.withdrawal_id) ELSE NEW.withdrawal_id END,
-        ARRAY[head.wallet_account_id], head.currency, NEW.settled + NEW.charged_fee + NEW.released + NEW.returned, NEW.charged_fee);
+        SELECT b.bounce_id, ARRAY[t.provider_account] AS pools, jsonb_build_object(b.currency, b.amount - wallet_arrived(b.entity_id, b.transfer_id)) AS costs INTO came
+        FROM wallet_payout_bounces b JOIN wallet_payouts p USING (entity_id, payout_id) JOIN channel_transfers t USING (entity_id, transfer_id)
+        WHERE b.entity_id = NEW.entity_id AND b.journal_id = NEW.journal_id AND p.withdrawal_id = NEW.withdrawal_id;
+        PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.journal_id, 'WALLET_PAYOUT_BOUNCE', came.bounce_id, NULL, head.wallet_account_id,
+            head.currency, NEW.returned, 0, head.rail, came.pools, came.costs);
+    ELSIF NEW.released > 0 THEN
+        PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.journal_id, 'WALLET_WITHDRAW_RELEASE', NEW.withdrawal_id, head.wallet_account_id, head.wallet_account_id,
+            head.currency, NEW.released);
+    ELSE
+        PERFORM wallet_check_journal(TG_WHEN, NEW.entity_id, NEW.journal_id, CASE NEW.to_status WHEN 'COMPLETED' THEN 'WALLET_WITHDRAW_SETTLE' ELSE 'WALLET_WITHDRAW_PARTIAL' END,
+            NEW.withdrawal_id, head.wallet_account_id, NULL, head.currency, NEW.settled + NEW.charged_fee, NEW.charged_fee, head.rail, route.pools, route.costs);
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -915,6 +1241,8 @@ CREATE TRIGGER wallet_withdrawal_events_chain BEFORE INSERT ON wallet_withdrawal
     FOR EACH ROW EXECUTE FUNCTION wallet_event_chain('withdrawal_id');
 CREATE TRIGGER wallet_withdrawal_events_journal BEFORE INSERT ON wallet_withdrawal_events
     FOR EACH ROW WHEN (NEW.journal_id IS NOT NULL) EXECUTE FUNCTION wallet_withdrawal_event_journal();
+CREATE CONSTRAINT TRIGGER wallet_withdrawal_events_commit_journal AFTER INSERT ON wallet_withdrawal_events
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.journal_id IS NOT NULL) EXECUTE FUNCTION wallet_withdrawal_event_journal();
 CREATE TRIGGER wallet_withdrawal_events_facts BEFORE UPDATE OR DELETE ON wallet_withdrawal_events
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 CREATE CONSTRAINT TRIGGER wallet_withdrawals_ledger AFTER INSERT OR UPDATE ON wallet_withdrawals
@@ -966,25 +1294,25 @@ CREATE TRIGGER withdraw_quota_reservations_release BEFORE INSERT OR UPDATE OF re
 CREATE FUNCTION wallet_payout_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     ready boolean;
+    payments record;
 BEGIN
+    SELECT * INTO STRICT payments FROM wallet_payments(NEW.entity_id, NEW.withdrawal_id, NEW.hold_action_id, NULL, NULL);
     IF TG_OP = 'INSERT' OR NEW.dispatched_at IS DISTINCT FROM OLD.dispatched_at THEN
         IF NEW.source = 'WITHDRAWAL' THEN
             SELECT w.status IN ('PENDING_PAYOUT', 'DISPATCHING') AND (TG_OP = 'INSERT' OR w.status = 'DISPATCHING')
                 AND (w.currency, w.rail, w.requested - w.fee) = (NEW.currency, NEW.rail, NEW.amount) INTO ready
-            FROM wallet_withdrawals w WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id FOR SHARE;
+            FROM wallet_withdrawals w WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id;
         ELSE
-            SELECT a.kind = 'RETURN' AND a.status = 'PENDING' AND a.currency = NEW.currency AND NEW.amount <= a.amount INTO ready
-            FROM wallet_hold_actions a WHERE a.entity_id = NEW.entity_id AND a.action_id = NEW.hold_action_id FOR SHARE;
+            SELECT a.kind = 'RETURN' AND a.late_payout_id IS NULL AND a.status = 'PENDING' AND a.currency = NEW.currency AND NEW.amount <= a.amount INTO ready
+            FROM wallet_hold_actions a WHERE a.entity_id = NEW.entity_id AND a.action_id = NEW.hold_action_id;
         END IF;
         IF NOT ready THEN
             RAISE EXCEPTION 'the source does not permit this payment' USING ERRCODE = 'LP014';
         END IF;
-        -- An earlier payment of the same money that may have gone out after all.
-        PERFORM FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id <> NEW.payout_id
-            AND (p.withdrawal_id = NEW.withdrawal_id OR p.hold_action_id = NEW.hold_action_id) ORDER BY p.payout_id FOR SHARE;
-        IF EXISTS (SELECT FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id <> NEW.payout_id
-            AND (p.withdrawal_id = NEW.withdrawal_id OR p.hold_action_id = NEW.hold_action_id) AND p.status = 'MANUAL_REVIEW') THEN
-            RAISE EXCEPTION 'an earlier payment is under review' USING ERRCODE = 'LP013';
+        -- An earlier payment of the same money, for whichever action, that may
+        -- have gone out after all. An open one is refused by the index above.
+        IF payments.disputed OR payments.unbooked <> 0 THEN
+            RAISE EXCEPTION 'an earlier payment of this money is under review or not booked' USING ERRCODE = 'LP013';
         END IF;
     END IF;
     IF TG_OP = 'UPDATE' THEN
@@ -1000,14 +1328,25 @@ BEGIN
             END IF;
         END IF;
         -- An end needs its proof, and no other report of a larger payment. An
-        -- empty search result is no proof.
+        -- empty search result is no proof. Only a person may set a report of a
+        -- payment aside, with a later answer to a query or a later statement.
         IF NEW.status IN ('SUCCEEDED', 'PARTIAL_PAID', 'FAILED_UNPAID') AND NEW.status <> OLD.status AND NOT EXISTS (
             SELECT FROM wallet_payout_facts f WHERE f.entity_id = NEW.entity_id AND f.payout_id = NEW.payout_id
               AND f.outcome = CASE NEW.status WHEN 'PARTIAL_PAID' THEN 'PARTIAL' ELSE NEW.status END
               AND f.settled + f.failed = f.requested
-              AND f.settled = (SELECT max(o.settled) FROM wallet_payout_facts o WHERE o.entity_id = f.entity_id AND o.payout_id = f.payout_id)
+              AND (f.settled = (SELECT max(o.settled) FROM wallet_payout_facts o WHERE o.entity_id = f.entity_id AND o.payout_id = f.payout_id)
+                OR (NEW.status = 'FAILED_UNPAID' AND f.fact_no = NEW.unpaid_fact_no AND f.channel IN ('QUERY', 'STATEMENT') AND f.fact_no > (
+                    SELECT max(o.fact_no) FROM wallet_payout_facts o WHERE o.entity_id = f.entity_id AND o.payout_id = f.payout_id AND o.settled > 0)))
         ) THEN
             RAISE EXCEPTION 'no final report supports this result' USING ERRCODE = 'LP013';
+        END IF;
+        IF NEW.unpaid_fact_no IS DISTINCT FROM OLD.unpaid_fact_no AND NOT (OLD.status = 'MANUAL_REVIEW' AND NEW.status = 'FAILED_UNPAID') THEN
+            RAISE EXCEPTION 'only a decision names its proof' USING ERRCODE = 'LP013';
+        END IF;
+        -- What was booked as paid, or came back, did leave.
+        IF OLD.status = 'MANUAL_REVIEW' AND NEW.status = 'FAILED_UNPAID'
+           AND payments.paid - wallet_paid(OLD) < payments.booked + payments.returned THEN
+            RAISE EXCEPTION 'this payment was already booked as paid' USING ERRCODE = 'LP013';
         END IF;
         IF (OLD.status = 'MANUAL_REVIEW' AND NEW.status <> OLD.status)
            <> ((NEW.resolved_by, NEW.resolution_reference) IS DISTINCT FROM (OLD.resolved_by, OLD.resolution_reference)) THEN
@@ -1022,7 +1361,7 @@ $$;
 CREATE TRIGGER wallet_payouts_clock BEFORE INSERT OR UPDATE ON wallet_payouts
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'dispatched_at', '+status_at');
 CREATE TRIGGER wallet_payouts_columns BEFORE UPDATE OR DELETE ON wallet_payouts
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'dispatched_at', 'dispatched_by', 'resolved_by', 'resolution_reference', 'status_at');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'dispatched_at', 'dispatched_by', 'resolved_by', 'resolution_reference', 'unpaid_fact_no', 'status_at');
 CREATE TRIGGER wallet_payouts_once_dispatched BEFORE UPDATE OF dispatched_at, dispatched_by ON wallet_payouts
     FOR EACH ROW WHEN (OLD.dispatched_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_payouts_state BEFORE INSERT OR UPDATE ON wallet_payouts
@@ -1033,13 +1372,15 @@ CREATE TRIGGER wallet_payouts_state BEFORE INSERT OR UPDATE ON wallet_payouts
         'MANUAL_REVIEW>SUCCEEDED', 'MANUAL_REVIEW>PARTIAL_PAID', 'MANUAL_REVIEW>FAILED_UNPAID');
 CREATE TRIGGER wallet_payouts_permit BEFORE INSERT OR UPDATE ON wallet_payouts
     FOR EACH ROW EXECUTE FUNCTION wallet_payout_guard();
+CREATE TRIGGER wallet_payouts_overpaid AFTER UPDATE OF status ON wallet_payouts
+    FOR EACH ROW EXECUTE FUNCTION wallet_overpaid_payment();
 
 -- +goose StatementBegin
 CREATE FUNCTION wallet_payout_fact_sent() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     -- Whoever closes or refunds the order reads the reports under this lock.
-    PERFORM FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id AND p.dispatched_at IS NOT NULL
-        FOR NO KEY UPDATE;
+    PERFORM wallet_payments(p.entity_id, p.withdrawal_id, p.hold_action_id, NULL, NULL)
+    FROM wallet_payouts p WHERE p.entity_id = NEW.entity_id AND p.payout_id = NEW.payout_id AND p.dispatched_at IS NOT NULL;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'this payment was never sent' USING ERRCODE = 'LP014';
     END IF;
@@ -1065,6 +1406,9 @@ $$;
 
 CREATE TRIGGER wallet_payout_facts_disputes AFTER INSERT ON wallet_payout_facts
     FOR EACH ROW EXECUTE FUNCTION wallet_payout_fact_disputes();
+-- After the dispute, by name.
+CREATE TRIGGER wallet_payout_facts_overpaid AFTER INSERT ON wallet_payout_facts
+    FOR EACH ROW EXECUTE FUNCTION wallet_overpaid_payment();
 CREATE TRIGGER wallet_payout_facts_clock BEFORE INSERT ON wallet_payout_facts
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('recorded_at');
 CREATE TRIGGER wallet_payout_facts_version BEFORE INSERT ON wallet_payout_facts
@@ -1096,7 +1440,7 @@ $$;
 -- The older schema has no place for these facts.
 LOCK TABLE channel_transfers, wallet_deposits, wallet_deposit_events, wallet_hold_actions,
     withdraw_auto_policies, wallet_withdrawals, wallet_withdrawal_events, withdraw_quota_reservations,
-    wallet_payouts, wallet_payout_facts, wallet_payout_bounces, wallet_controls, wallet_control_events IN ACCESS EXCLUSIVE MODE;
+    wallet_payouts, wallet_payout_facts, wallet_payout_bounces, wallet_overpayments, wallet_controls, wallet_control_events IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -1105,7 +1449,7 @@ DECLARE
 BEGIN
     FOREACH kept IN ARRAY ARRAY['channel_transfers', 'wallet_deposits', 'wallet_deposit_events', 'wallet_hold_actions',
         'withdraw_auto_policies', 'wallet_withdrawals', 'wallet_withdrawal_events',
-        'withdraw_quota_reservations', 'wallet_payouts', 'wallet_payout_facts', 'wallet_payout_bounces',
+        'withdraw_quota_reservations', 'wallet_payouts', 'wallet_payout_facts', 'wallet_payout_bounces', 'wallet_overpayments',
         'wallet_controls', 'wallet_control_events'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
@@ -1116,12 +1460,17 @@ END;
 $$;
 -- +goose StatementEnd
 DROP INDEX journals_one_wallet_deposit;
-DROP TABLE wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
+ALTER TABLE wallet_payouts DROP CONSTRAINT wallet_payout_unpaid_fact;
+ALTER TABLE wallet_hold_actions DROP CONSTRAINT wallet_hold_bounce, DROP CONSTRAINT wallet_hold_late_payout;
+DROP FUNCTION wallet_payouts_of(text, text, text, text), wallet_paid(wallet_payouts);
+DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
     withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, channel_transfers,
     wallet_control_events, wallet_controls;
-DROP FUNCTION wallet_transfer_owner(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_hold_action_guard(), wallet_deposit_ledger(), wallet_event_chain(),
-    wallet_withdrawal_guard(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
-    wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text), wallet_bounce_guard(), wallet_bounce_ledger(),
-    wallet_control_log(), wallet_control_direct(),
-    wallet_check_journal(text, bigint, text, text, text[], text, numeric, numeric);
+DROP FUNCTION wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
+    wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(), wallet_event_chain(),
+    wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
+    wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),
+    wallet_overpaid(text, text, text, text, text), wallet_overpaid_payment(), wallet_overpaid_source(), wallet_overpayment_guard(),
+    wallet_bounce_guard(), wallet_bounce_journal(), wallet_bounce_ledger(), wallet_control_log(),
+    wallet_check_journal(text, text, bigint, text, text, text, text, text, numeric, numeric, text, text[], jsonb);
 DROP FUNCTION valid_wallet_amount(text, numeric);

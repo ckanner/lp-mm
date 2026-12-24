@@ -9,6 +9,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A posted institutional ledger, written by the earlier schema.
@@ -57,7 +58,9 @@ func testWalletTablesUpgrade(t *testing.T) {
 		}
 	}
 	rows, err := owner.Query(ctx, `SELECT c.relname,a.attname,
-		 coalesce(position(quote_literal(a.attname) IN pg_get_triggerdef(t.oid))>0,false)
+		 coalesce(position(quote_literal(a.attname) IN pg_get_triggerdef(t.oid))>0
+		  -- With a digest that a later key may replace, and what was sealed beside it.
+		  OR t.oid IS NOT NULL AND a.attname ~ '_(hmac|cipher|key_version)$' AND EXISTS (SELECT FROM pg_attribute h WHERE h.attrelid=c.oid AND h.attname ~ '_hmac$'),false)
 		FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
 		LEFT JOIN pg_trigger t ON t.tgrelid=c.oid AND t.tgfoid='wallet_columns()'::regprocedure
 		WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND c.relname ~ '^(wallet|kyc|channel|withdraw)_'`)
@@ -86,7 +89,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 39 {
+	if len(seen) != 41 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	// A table and a trigger of its own would let a role write protected history.
@@ -131,6 +134,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	if !ok {
 		t.Fatal("the worker's writes are missing")
 	}
+	testWalletRekey(t, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -155,6 +159,57 @@ func testWalletTablesUpgrade(t *testing.T) {
 		if ok {
 			t.Error("the service accepted an unsafe schema:", change)
 		}
+	}
+}
+
+// The change of a digest key as the delivery notes describe it, with the rights
+// of the service. The second key of a value is simulated by another digest.
+func testWalletRekey(t *testing.T, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	run := func(sql string) error {
+		return pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err })
+	}
+	refused := func(code, sql string) {
+		t.Helper()
+		var e *pgconn.PgError
+		if err := run(sql); !errors.As(err, &e) || e.Code != code {
+			t.Errorf("want %s for %s, got %v", code, sql, err)
+		}
+	}
+	guard := "INSERT INTO wallet_login_guards(entity_id,kind,subject_hmac,subject_hmac_key_version) VALUES('issuer','EMAIL',"
+	event := "INSERT INTO channel_webhook_events(provider,delivery_event_id,entity_id,kind,content_hmac,content_hmac_key_version,raw_cipher,raw_key_version,detail) VALUES('cobo','e1','issuer','PAYOUT',"
+	checkLocal(t, run(guard+"sha256('mail'),1)"))
+	checkLocal(t, run(event+"sha256('raw'),1,decode(repeat('00',40),'hex'),1,'{}')"))
+	// While both keys are in use a value is looked up under each of them.
+	var ok bool
+	both := "SELECT count(*)=1 FROM wallet_users WHERE entity_id='issuer' AND (email_hmac_key_version,email_hmac) IN ((1,sha256('mail')),(2,sha256('mail-2')))"
+	checkLocal(t, worker.QueryRow(ctx, both).Scan(&ok))
+	if !ok {
+		t.Fatal("the row was not found under the old key")
+	}
+	refused("LP013", "UPDATE wallet_users SET email_hmac=sha256('mail-2') WHERE uid='u1'")
+	refused("LP003", "UPDATE wallet_login_guards SET subject_hmac=sha256('mail-2')")
+	refused("LP003", "UPDATE channel_webhook_events SET raw_cipher=decode(repeat('01',40),'hex')")
+	refused("LP003", "INSERT INTO wallet_rekeys(table_name,row_key,old_versions,new_versions) VALUES('wallet_users','{}','{}','{}')")
+	for _, sql := range []string{
+		"UPDATE wallet_users SET email_hmac=sha256('mail-2'),email_hmac_key_version=2 WHERE uid='u1' AND email_hmac_key_version=1",
+		"UPDATE wallet_login_guards SET subject_hmac=sha256('mail-2'),subject_hmac_key_version=2 WHERE subject_hmac_key_version=1",
+		"UPDATE channel_webhook_events SET content_hmac=sha256('raw-2'),content_hmac_key_version=2,raw_cipher=decode(repeat('01',40),'hex'),raw_key_version=2 WHERE content_hmac_key_version=1",
+	} {
+		checkLocal(t, run(sql))
+	}
+	checkLocal(t, worker.QueryRow(ctx, both).Scan(&ok))
+	if !ok {
+		t.Fatal("the row was not found under the new key")
+	}
+	refused("23505", guard+"sha256('mail-2'),2)")
+	refused("LP003", "UPDATE wallet_login_guards SET subject_hmac=sha256('mail'),subject_hmac_key_version=1")
+	checkLocal(t, worker.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM wallet_users WHERE email_hmac_key_version=1) AND count(*)=3
+		AND bool_and(new_versions->>k='2') AND (SELECT email_verified_at IS NOT NULL AND identity_revision=1 FROM wallet_users)
+		FROM wallet_rekeys, jsonb_object_keys(new_versions) k WHERE k LIKE '%hmac%'`).Scan(&ok))
+	if !ok {
+		t.Fatal("the change of keys left no complete history")
 	}
 }
 
