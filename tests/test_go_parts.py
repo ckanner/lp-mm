@@ -63,6 +63,13 @@ class TestGoParts(unittest.TestCase):
                         go.main(["verify"])
             work = {part: (go.plan(part),) for part in go.PARTS}
             parts.check(REVISION, receipts, work)
+            # Rerunning one failed job adds the same receipt to the retained ones.
+            out.unlink()
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(out), GITHUB_SHA=REVISION), \
+                    patch.object(go.mutate_go, "detect"):
+                go.main(["third"])
+            again = dict(line.split("=") for line in out.read_text().splitlines())
+            parts.check(REVISION, {**{k: v for k, v in receipts.items() if k != "third"}, **again}, work)
             for i, part in enumerate(go.PARTS):
                 subset = self.plan[i::4]
                 for wrong in ({k: v for k, v in receipts.items() if k != part}, {**receipts, "odd": receipts[part]},
@@ -99,6 +106,7 @@ class TestGoParts(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/quality.yml").read_text()
         block = workflow.split("\n  go-checks:\n", 1)[1].split("\n  pg-tests:\n", 1)[0]
         for line in ("run: sh scripts/check_go.sh checks\n", "fail-fast: false", "timeout-minutes: 30",
+                     "name: go-checks-${{ github.sha }}-${{ github.run_attempt }}",
                      "part: [" + ", ".join(go.PARTS) + "]", 'run: sh scripts/check_go.sh "$PART"',
                      "  go:\n    needs: [go-checks, go-mutations]\n    if: ${{ always() }}",
                      "CHECKS: ${{ needs.go-checks.result }}", "MUTATIONS: ${{ needs.go-mutations.result }}",
