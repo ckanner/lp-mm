@@ -371,9 +371,9 @@ func TestRecovery(t *testing.T) {
 	}{
 		"lost authenticator":                  {who: rescue, in: lost, calls: "examine check pardon recover"},
 		"lost authenticator, still signed in": {who: person(), in: lost, calls: "examine check pardon recover"},
-		"forgot":                              {who: person(), in: forgot, calls: "redeem examine check pardon hash guess check check recover"},
+		"forgot":                              {who: person(), in: forgot, calls: "redeem examine check pardon guess hash check check recover"},
 		"forgot, no such link":                {who: person(), in: forgot, failAt: "redeem", want: errStore, calls: "redeem"},
-		"forgot, no look left":                {who: person(), in: forgot, failAt: "guess", want: errStore, calls: "redeem examine check pardon hash guess"},
+		"forgot, no look left":                {who: person(), in: forgot, failAt: "guess", want: errStore, calls: "redeem examine check pardon guess"},
 		"forgot, recovery session":            {who: rescue, in: forgot, want: ErrForbidden},
 		"no authenticator":                    {who: bare, in: lost, want: ErrConflict},
 		"no fund password":                    {who: bare, in: forgot, want: ErrConflict},
@@ -383,8 +383,8 @@ func TestRecovery(t *testing.T) {
 		"a document with it":                  {who: person(), in: with(forgot, func(r *RecoveryRequest) { r.Attachment = "A1" }), want: ErrInvalid},
 		"weak":                                {who: person(), in: with(forgot, func(r *RecoveryRequest) { r.Fund = text("1234567") }), want: ErrWeak},
 		"wrong password":                      {who: rescue, in: with(lost, func(r *RecoveryRequest) { r.Password = text("wrong") }), want: ErrCredentials, calls: "examine check reject"},
-		"login password":                      {who: person(), in: with(forgot, func(r *RecoveryRequest) { r.Fund = text(loginText) }), want: ErrReused, calls: "redeem examine check pardon hash guess check check reject"},
-		"the same fund password":              {who: person(), in: with(forgot, func(r *RecoveryRequest) { r.Fund = text(fundText) }), want: ErrReused, calls: "redeem examine check pardon hash guess check reject"},
+		"login password":                      {who: person(), in: with(forgot, func(r *RecoveryRequest) { r.Fund = text(loginText) }), want: ErrReused, calls: "redeem examine check pardon guess hash check check reject"},
+		"the same fund password":              {who: person(), in: with(forgot, func(r *RecoveryRequest) { r.Fund = text(fundText) }), want: ErrReused, calls: "redeem examine check pardon guess hash check reject"},
 		"not stored":                          {who: rescue, in: lost, failAt: "recover", want: errStore, calls: "examine check pardon recover"},
 	} {
 		d := &desk{known: evidence(), failAt: c.failAt}
@@ -475,18 +475,19 @@ func TestMoney(t *testing.T) {
 func TestBusyHasher(t *testing.T) {
 	for name, c := range map[string]struct {
 		before int // Comparisons that somebody else has a look or an attempt for.
+		looks  int // Those that come first.
 		at     Look
 		ask    func(Service) error
 	}{
-		"reset": {0, ByLink, func(s Service) error {
+		"reset": {0, 0, ByLink, func(s Service) error {
 			_, err := s.ResetPassword(t.Context(), who, text("the link"), text(nextText))
 			return err
 		}},
-		"change": {1, AtChange, func(s Service) error {
+		"change": {1, 1, AtChange, func(s Service) error {
 			_, err := s.ChangePassword(t.Context(), who, person(), PasswordChange{Current: text(loginText), Next: text(nextText), Code: rightCode()})
 			return err
 		}},
-		"recovery": {1, ByLink, func(s Service) error {
+		"recovery": {1, 0, ByLink, func(s Service) error {
 			_, err := s.StartRecovery(t.Context(), who, person(), RecoveryRequest{Kind: LostFundPassword, Fund: text(nextText), Password: text(loginText), Token: text("the link")})
 			return err
 		}},
@@ -497,11 +498,16 @@ func TestBusyHasher(t *testing.T) {
 				d.passes = 0
 			}
 			err := c.ask(serviceFor(d, new([]time.Duration)))
-			// The new hash comes before the look, so it costs none.
-			looked, back := slices.Contains(d.looks, c.at), slices.Contains(d.spared, c.at)
-			if err != errStore || looked != (step == "check") || back != (compared == 0) || back && !d.left {
+			// Neither the new hash nor a comparison without an answer tells anything.
+			back := slices.Contains(d.spared, c.at)
+			if err != errStore || !slices.Contains(d.looks, c.at) || back != (compared != 1) || back && !d.left {
 				t.Error(name, compared, err, d.looks, d.spared)
 			}
+		}
+		// Whoever has no look left keeps the hasher from nobody.
+		d := &desk{known: evidence(), failAt: "guess", passes: c.looks}
+		if err := c.ask(serviceFor(d, new([]time.Duration))); err != errStore || d.looks[len(d.looks)-1] != c.at || d.calls[len(d.calls)-1] != "guess" || slices.Contains(d.calls, "hash") {
+			t.Error(name, "work without a look", err, d.calls)
 		}
 	}
 	d := &desk{known: evidence()}
