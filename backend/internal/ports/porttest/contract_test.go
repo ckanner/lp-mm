@@ -372,6 +372,9 @@ func TestRailDefects(t *testing.T) {
 		"webhook names another receiver": {"a webhook reports what the query reports", func(r *rail) {
 			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Payout.Target = ports.NewSecret("other") })
 		}},
+		"webhook with a coarser time": {"a webhook reports what the query reports", func(r *rail) {
+			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Payout.At = e.Payout.At.Add(-time.Millisecond) })
+		}},
 		"webhook without a receiver": {"", func(r *rail) {
 			r.onEvent(func(e *fiatrail.WebhookEvent) { e.Payout.Target = ports.Secret{} })
 		}},

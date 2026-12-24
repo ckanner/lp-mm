@@ -224,6 +224,27 @@ func TestCostKeepsItsState(t *testing.T) {
 	if out := r.apply(silent); out.Disposition != inbox.Completed || out.CostConflict == "" || r.changes[6].CostConflict == nil {
 		t.Fatal(out)
 	}
+	// The cost is older than the state, and the conflict says so.
+	r = record(t)
+	r.apply(charged(ports.Partial, "TRX", "7", 2))
+	r.apply(charged(ports.Succeeded, "", "", 5))
+	r.apply(charged(ports.Succeeded, "ETH", "7", 6))
+	if f := r.known("payout:sim:P1"); !f.At.Equal(clock().Add(5*time.Second)) || len(r.changes) != 3 || !r.changes[2].CostConflict.KnownAt.Equal(clock().Add(2*time.Second)) {
+		t.Fatal("the known cost has the time of the state", f.At, f.CostAt, len(r.changes))
+	}
+	// Every figure in the other currency has an ID of its own. The handler puts
+	// them into one review, because Known and Reported differ in the asset.
+	r = record(t)
+	r.apply(charged(ports.Accepted, "ETH", "0", 1))
+	for i, value := range []string{"0", "1", "2", "3"} {
+		r.apply(charged(ports.Partial, "TRX", value, 2+i))
+		if c := r.changes[len(r.changes)-1].CostConflict; len(r.changes) != i+2 || c == nil || c.Known.Asset != "ETH" || c.Reported.Asset != "TRX" {
+			t.Fatal("a report in another currency", value, len(r.changes))
+		}
+	}
+	if f := r.known("payout:sim:P1"); len(f.CostConflicts) != 4 || f.Cost != (ports.Money{Asset: "ETH"}) {
+		t.Fatal(f.CostConflicts, f.Cost)
+	}
 	// If the case cannot be written, the next report opens it.
 	m := inboxmem.New()
 	down, tries := errors.New("database down"), 0

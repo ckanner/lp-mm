@@ -447,6 +447,15 @@ func TestUnverifiedReceiver(t *testing.T) {
 	if out := r.apply(silent); out.Disposition != inbox.Applied || !out.Unverified {
 		t.Fatal(out)
 	}
+	// A state that was never checked, followed by a new one that is.
+	r = registered()
+	r.apply(paid(observed(ports.Accepted, "1000", "0", "0", ""), func(o *ports.PayoutObservation) { o.Target = ports.Secret{} }))
+	if f := r.known(subject); f.Outcome != "ACCEPTED" || !f.Unverified {
+		t.Fatal(f.Outcome, f.Unverified)
+	}
+	if out := r.apply(named); out.Disposition != inbox.Applied || out.Unverified || r.known(subject).Unverified || r.changes[2].After.Unverified {
+		t.Fatal("the mark of the old state survived", out)
+	}
 	// Nothing was registered, so what the provider names proves nothing.
 	r = record(t)
 	r.apply(silent)

@@ -132,7 +132,8 @@ type Change struct {
 // set, it has to schedule a query by payout number, and COMPLETED reports the
 // result. For DIVERGENT and UNREADABLE it must open a review and may not change
 // the outcome. If CostConflict is set, it opens a review under that ID, books
-// everything else as usual and does not touch the cost.
+// everything else as usual and does not touch the cost. If Known and Reported
+// differ in the asset, all such conflicts of one subject belong to one review.
 type Handler[T Facts] func(context.Context, T, Change) (string, error)
 
 // Merger applies observations with one set of keys and one handler.

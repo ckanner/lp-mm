@@ -678,6 +678,8 @@ def wallet_channels():
         ("internal/app/inbox", "fact.go", ", next.Progress.Cmp(known.CostProgress))", ")", "TestHistoryInAnyOrder"),
         ("internal/app/inbox", "fact.go", "cmp.Compare(next.Stage, known.CostStage), next.Progress.Cmp(known.CostProgress)", "cmp.Compare(next.Stage, known.Stage), next.Progress.Cmp(known.Progress)", "TestCostKeepsItsState"),
         ("internal/app/inbox", "fact.go", "case order < 0:", "case order > 0:", "TestCostInAnyOrder"),
+        ("internal/app/inbox", "fact.go", "KnownAt: known.CostAt", "KnownAt: known.At", "TestCostKeepsItsState"),
+        ("internal/app/inbox", "fact.go", "next.Progress, next.Unverified, next.At", "next.Progress, known.Unverified || next.Unverified, next.At", "TestUnverifiedReceiver"),
         ("internal/app/inbox", "fact.go", "if !slices.Contains(known.CostConflicts, conflict.ID) {", "if true {", "TestCostRules"),
         ("internal/app/inbox", "fact.go", "known.CostConflicts), conflict.ID)", "known.CostConflicts))", "TestCostRules"),
         ("internal/app/inbox", "fact.go", "conflict.ID = id //", "conflict.ID = id + next.At.String() //", "TestCostRules"),

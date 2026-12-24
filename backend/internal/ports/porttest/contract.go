@@ -205,7 +205,8 @@ func (s suite) payouts(ctx context.Context, c channel) {
 		return o
 	}
 	// told requires the webhook to say what the query says. It may leave the
-	// receiver out, but it may not name another one.
+	// receiver out, but it may not name another one. The time counts to the full
+	// precision: if one of the two is rounded, a later total cost reads as older.
 	told := func(want ports.PayoutObservation) {
 		kind, got, _, err := c.newest()
 		if got.Target == (ports.Secret{}) {
