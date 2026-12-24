@@ -124,16 +124,22 @@ func TestWalletForget(t *testing.T) {
 	}
 	free, event := counted(notLocked, false), countOf("AddWalletEvent", 1)
 	known := func(yes bool) sqlStep { return rowOf("KnownWalletDevice", yes) }
-	ends, back := rowOf("WalletTurnEnds", stamp(walletAt)), countOf("ReturnWalletAttempt", 1)
+	back := countOf("ReturnWalletAttempt", 1)
 	stranger := slices.Concat(free, free, []sqlStep{known(false)})
-	head := slices.Concat(stranger, free, free, turned(1), []sqlStep{ends})
+	head := slices.Concat(stranger, free, free, turned(1))
 	mail := countOf("AddWalletMail", 1)
 	walletPath(t, "sent to a known browser", slices.Concat(free, free, []sqlStep{known(true)}, turned(1), []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), mail, event}), nil, forget)
 	walletPath(t, "too soon in a known browser", slices.Concat(free, free, []sqlStep{known(true)}, turned(0)), walletauth.Limited(walletAt), forget)
-	walletPath(t, "enough for this network", slices.Concat(stranger, tallied(stamp(walletAt.Add(time.Hour)), true, 11), free, []sqlStep{ends, back}), walletauth.Limited(walletAt.Add(time.Hour)), forget)
-	walletPath(t, "the last one for this network", slices.Concat(stranger, tallied(notLocked, false, 10), free, turned(1), []sqlStep{ends, rowOf("WalletAddressTaken", ""), event}), nil, func(s *WalletAuth) error {
+	// This network has had its letters. The next one waits until the last has
+	// expired, which is now, or until its day ends, if that comes first.
+	unknown := []sqlStep{rowOf("WalletAddressTaken", ""), event}
+	walletPath(t, "enough for this network", slices.Concat(stranger, tallied(stamp(walletAt.Add(10*time.Hour)), true, 11), free, turned(0), []sqlStep{back}), walletauth.Limited(walletAt), forget)
+	soon := stamp(walletAt.Add(-10 * time.Minute))
+	walletPath(t, "enough until the day ends", slices.Concat(stranger, []sqlStep{countOf("PrepareWalletGuard", 1), rowOf("CountWalletAttempt", soon, false, int32(12), soon)}, free, turned(0), []sqlStep{back}), walletauth.Limited(soon.Time), forget)
+	walletPath(t, "the last link has expired", slices.Concat(stranger, tallied(stamp(walletAt.Add(10*time.Hour)), false, 12), free, turned(1), unknown), nil, forget)
+	walletPath(t, "the last one for this network", slices.Concat(stranger, tallied(notLocked, false, 10), free, turned(1), unknown), nil, func(s *WalletAuth) error {
 		again, err := s.Forget(t.Context(), walletWho, walletEmail, []byte("device"), notice(t))
-		if err == nil && !again.Equal(walletAt.Add(10*time.Hour)) {
+		if err == nil && !again.Equal(walletAt.Add(29*time.Minute)) {
 			t.Error("wrong time", again)
 		}
 		return err
@@ -146,7 +152,7 @@ func TestWalletForget(t *testing.T) {
 	// Without a network the address of the source stands for itself.
 	odd := walletWho
 	odd.Address = "nowhere"
-	if err := walletRun(t, slices.Concat(free, []sqlStep{known(false)}, free, free, turned(1), []sqlStep{ends, rowOf("WalletAddressTaken", ""), event}), nil, func(s *WalletAuth) error {
+	if err := walletRun(t, slices.Concat(free, []sqlStep{known(false)}, free, free, turned(1), []sqlStep{rowOf("WalletAddressTaken", ""), event}), nil, func(s *WalletAuth) error {
 		_, err := s.Forget(t.Context(), odd, walletEmail, nil, notice(t))
 		return err
 	}); err != nil {

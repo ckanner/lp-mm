@@ -147,14 +147,19 @@ func (s Service) known(ctx context.Context, from Origin, c Challenge, at Look) e
 // fresh hashes a new secret, unless one of the current ones is the same. The
 // password that signs in must never also move money. The answer may tell what a
 // current one is, so it costs a look for good, unless it was proved before. Of
-// two that were not, a link tells even without a fund password. The fund
-// password comes first: when the hasher has no answer to that, nothing was
-// learned and the look comes back. Later it stays, because a busy hasher would
-// give free looks to somebody who waits for the one answer that differs.
+// two that were not, a link tells even without a fund password. The new hash is
+// made first, because it tells nothing and a busy hasher must not cost a look.
+// The fund password is compared next: when the hasher has no answer to that,
+// nothing was learned and the look comes back. Later it stays, or a busy hasher
+// would give free looks to somebody who waits for the one answer that differs.
 func (s Service) fresh(ctx context.Context, from Origin, next ports.Secret, c Challenge, kind string, at Look) (*Credential, error) {
 	counted := at == ByLink || at == AtChange && c.Fund.Hash != nil
+	out, err := s.Hasher.Hash(ctx, next)
+	if err != nil {
+		return nil, err
+	}
 	if counted {
-		if err := s.Store.Guess(ctx, from, c, at); err != nil {
+		if err = s.Store.Guess(ctx, from, c, at); err != nil {
 			return nil, err
 		}
 	}
@@ -177,8 +182,7 @@ func (s Service) fresh(ctx context.Context, from Origin, next ports.Secret, c Ch
 			return nil, ErrReused
 		}
 	}
-	out, err := s.Hasher.Hash(ctx, next)
-	return &out, err
+	return &out, nil
 }
 
 // apply goes on in this browser. Every other session ends.

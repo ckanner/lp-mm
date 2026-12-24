@@ -159,9 +159,11 @@ func (s *WalletAuth) calm(ctx context.Context, f *Facts, uid, reason string) err
 	return f.q.AddWalletCooldown(ctx, db.AddWalletCooldownParams{EntityID: s.entity, Uid: uid, CooldownID: rand.Text(), Reason: reason, Hours: int32(s.rules.Cooldown / time.Hour)})
 }
 
-// asked decides whether one more letter may go to an address now. A network
-// reaches its limit for the day. The address has none, because strangers would
-// use it up: its letters only come more slowly. It answers when to ask again.
+// asked decides whether one more letter may go to an address now, and when to
+// ask again. The address has no limit, because strangers would use it up: its
+// letters only come more slowly. A network has one for the day. After that it
+// gets a letter only when the last one has expired, so a customer who shares it
+// with a stranger always has a link that works or can ask for one.
 func (s *WalletAuth) asked(ctx context.Context, f *Facts, who subject) (walletauth.Refusal, time.Time, error) {
 	network := who.pairs[2]
 	if network.current == nil {
@@ -178,26 +180,34 @@ func (s *WalletAuth) asked(ctx context.Context, f *Facts, who subject) (walletau
 	if err != nil {
 		return granted, time.Time{}, err
 	}
-	n := int(all.Failures)
-	if !locked.IsZero() {
-		// After its lock this network asks for the first time again.
-		ends, err := s.turnEnds(ctx, f, guardForgot, who.email, s.rules.Gap(n, true))
-		if err != nil {
-			return granted, ends, err
-		}
-		return walletauth.Limited(latest(locked, ends)), ends, s.giveBack(ctx, f, false, []counter{total})
+	n, spent := int(all.Failures), !locked.IsZero()
+	gap := s.rules.Gap(n, own.Failures == 1)
+	if spent {
+		gap = s.rules.Link
 	}
-	ends, taken, err := s.turnAfter(ctx, f, guardForgot, who.email, s.rules.Gap(n, own.Failures == 1))
+	ends, taken, err := s.turnAfter(ctx, f, guardForgot, who.email, gap)
 	if err != nil {
 		return granted, ends, err
 	}
-	if !taken {
-		return walletauth.Limited(ends), ends, s.giveBack(ctx, f, false, []counter{mine, total})
+	last := ends.Add(-gap)
+	// On the next day this network asks for the first time again. That may come
+	// before the last letter expires.
+	used := func(n int) time.Time {
+		expired, renewed := last.Add(s.rules.Link), latest(moment(own.Ends), last.Add(s.rules.Gap(n, true)))
+		if renewed.Before(expired) {
+			return renewed
+		}
+		return expired
 	}
-	if ends, err = s.turnEnds(ctx, f, guardForgot, who.email, s.rules.Gap(n+1, false)); own.Failures >= int32(s.rules.Letters) {
-		ends = latest(ends, moment(own.Ends))
+	switch {
+	case taken && own.Failures < int32(s.rules.Letters):
+		return granted, last.Add(s.rules.Gap(n+1, false)), nil
+	case taken:
+		return granted, used(n + 1), nil
+	case spent:
+		return walletauth.Limited(used(n)), ends, s.giveBack(ctx, f, false, []counter{total})
 	}
-	return granted, ends, err
+	return walletauth.Limited(ends), ends, s.giveBack(ctx, f, false, []counter{mine, total})
 }
 
 func (s *WalletAuth) Forget(ctx context.Context, from walletauth.Origin, email ports.Secret, device []byte, letter walletauth.Writer) (time.Time, error) {
