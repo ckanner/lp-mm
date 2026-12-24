@@ -34,8 +34,9 @@ const (
 	guardSignup  = "SIGNUP"
 	guardMail    = "MAIL"
 	guardForgot  = "FORGOT"
+	guardAsked   = "FORGOT_PAIR"
 	guardProof   = "PROOF"
-	guardNotice  = "NOTICE"
+	guardNotice  = "NOTICE_DAY"
 	daily        = "_DAY" // Of the same kind, for a whole day.
 	mailAttempts = 5
 )
@@ -126,6 +127,14 @@ type counter struct {
 	window  time.Duration // The usual one, if it is missing.
 }
 
+// span is the window of a counter. The lock of a day ends with that day.
+func (s *WalletAuth) span(c counter) (us int64, rest bool) {
+	if c.window == 0 {
+		c.window = s.rules.Window
+	}
+	return micros(c.window), c.window == walletauth.Day
+}
+
 func tiers(kind string, all [3]digests, allowed walletauth.Tiers) []counter {
 	var out []counter
 	for i, most := range [3]int{allowed.Own, allowed.Near, allowed.Wide} {
@@ -199,34 +208,72 @@ func (s *WalletAuth) log(ctx context.Context, f *Facts, who subject, uid, kind, 
 
 // count adds one attempt and reports a lock that is running or that it starts.
 func (s *WalletAuth) count(ctx context.Context, f *Facts, who subject, c counter) (time.Time, error) {
+	locked, _, err := s.tally(ctx, f, who, c)
+	return locked, err
+}
+
+// tally tells also how many attempts there are and when the window ends.
+func (s *WalletAuth) tally(ctx context.Context, f *Facts, who subject, c counter) (time.Time, db.CountWalletAttemptRow, error) {
+	var row db.CountWalletAttemptRow
 	if err := f.q.PrepareWalletGuard(ctx, db.PrepareWalletGuardParams{EntityID: s.entity, Kind: c.kind, SubjectHmac: c.current, KeyVersion: c.version, Digests: c.all}); err != nil {
-		return time.Time{}, err
+		return time.Time{}, row, err
 	}
-	if c.window == 0 {
-		c.window = s.rules.Window
-	}
-	row, err := f.q.CountWalletAttempt(ctx, db.CountWalletAttemptParams{EntityID: s.entity, Kind: c.kind, Digests: c.all, Allowed: int32(c.allowed), WindowUs: micros(c.window)})
+	us, rest := s.span(c)
+	row, err := f.q.CountWalletAttempt(ctx, db.CountWalletAttemptParams{EntityID: s.entity, Kind: c.kind, Digests: c.all, Allowed: int32(c.allowed), WindowUs: us, Rest: rest})
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, row, err
 	}
 	if row.Began {
 		err = s.log(ctx, f, who, "", "LOCK", c.kind)
 	}
-	if row.LockedUntil.Time.Unix() == 0 {
-		return time.Time{}, err
-	}
-	return moment(row.LockedUntil), err
+	return ending(row.LockedUntil), row, err
 }
 
-// countAll stops at the first lock. Everybody counts from the narrow network to
-// the wide one, so two of them never wait for each other.
+func ending(at pgtype.Timestamptz) time.Time {
+	if at.Time.Unix() == 0 {
+		return time.Time{}
+	}
+	return moment(at)
+}
+
+func latest(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return b
+	}
+	return a
+}
+
+// countAll stops at the first lock and gives back what it has counted by then:
+// nobody judges a refused attempt. The answer waits for whatever else would
+// refuse the next one. Everybody counts from the narrow network to the wide one,
+// so two of them never wait for each other.
 func (s *WalletAuth) countAll(ctx context.Context, f *Facts, who subject, all []counter) (time.Time, error) {
-	for _, c := range all {
-		if locked, err := s.count(ctx, f, who, c); err != nil || !locked.IsZero() {
+	for i, c := range all {
+		locked, err := s.count(ctx, f, who, c)
+		if err != nil {
 			return locked, err
+		}
+		if !locked.IsZero() {
+			if err = s.giveBack(ctx, f, false, all[:i]); err != nil {
+				return locked, err
+			}
+			return s.until(ctx, f, locked, all[i+1:])
 		}
 	}
 	return time.Time{}, nil
+}
+
+// until is the end of the last of these limits that have been reached.
+func (s *WalletAuth) until(ctx context.Context, f *Facts, locked time.Time, all []counter) (time.Time, error) {
+	for _, c := range all {
+		us, _ := s.span(c)
+		ends, err := f.q.WalletAttemptsEnd(ctx, db.WalletAttemptsEndParams{EntityID: s.entity, Kind: c.kind, Digests: c.all, Allowed: int32(c.allowed), WindowUs: us})
+		if err != nil {
+			return locked, err
+		}
+		locked = latest(locked, ending(ends))
+	}
+	return locked, nil
 }
 
 func (s *WalletAuth) giveBack(ctx context.Context, f *Facts, clear bool, all []counter) error {
@@ -240,15 +287,24 @@ func (s *WalletAuth) giveBack(ctx context.Context, f *Facts, clear bool, all []c
 
 // turn lets one letter pass per interval and says when the next one may follow.
 func (s *WalletAuth) turn(ctx context.Context, f *Facts, kind string, d digests) (time.Time, bool, error) {
+	return s.turnAfter(ctx, f, kind, d, s.rules.Resend)
+}
+
+func (s *WalletAuth) turnAfter(ctx context.Context, f *Facts, kind string, d digests, gap time.Duration) (time.Time, bool, error) {
 	if err := f.q.PrepareWalletGuard(ctx, db.PrepareWalletGuardParams{EntityID: s.entity, Kind: kind, SubjectHmac: d.current, KeyVersion: d.version, Digests: d.all}); err != nil {
 		return time.Time{}, false, err
 	}
-	taken, err := f.q.TakeWalletTurn(ctx, db.TakeWalletTurnParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(s.rules.Resend)})
+	taken, err := f.q.TakeWalletTurn(ctx, db.TakeWalletTurnParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(gap)})
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	ends, err := f.q.WalletTurnEnds(ctx, db.WalletTurnEndsParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(s.rules.Resend)})
-	return moment(ends), taken > 0, err
+	ends, err := s.turnEnds(ctx, f, kind, d, gap)
+	return ends, taken > 0, err
+}
+
+func (s *WalletAuth) turnEnds(ctx context.Context, f *Facts, kind string, d digests, gap time.Duration) (time.Time, error) {
+	ends, err := f.q.WalletTurnEnds(ctx, db.WalletTurnEndsParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(gap)})
+	return moment(ends), err
 }
 
 func (s *WalletAuth) Admit(ctx context.Context, from walletauth.Origin, email ports.Secret) error {
@@ -353,11 +409,6 @@ func (s *WalletAuth) password(ctx context.Context, f *Facts, uid string, revisio
 		Parallelism: c.Parallelism, Salt: c.Salt, PasswordHash: c.Hash})
 }
 
-// letters limits what strangers can have sent to one address in a day.
-func (s *WalletAuth) letters(to digests, kind string) counter {
-	return counter{to, kind + daily, s.rules.Letters, walletauth.Day}
-}
-
 // notify writes to the customer who has an address already. It takes no turn of
 // that customer: the turn of the stranger limits it to one letter a minute. The
 // stranger does not learn that the day has had enough of them.
@@ -366,7 +417,7 @@ func (s *WalletAuth) notify(ctx context.Context, f *Facts, who subject, to diges
 	if err != nil || owner.Disabled {
 		return err
 	}
-	if enough, err := s.count(ctx, f, who, s.letters(to, guardNotice)); err != nil || !enough.IsZero() {
+	if enough, err := s.count(ctx, f, who, counter{to, guardNotice, s.rules.Letters, walletauth.Day}); err != nil || !enough.IsZero() {
 		return err
 	}
 	return f.q.AddWalletMail(ctx, s.letter(uid, notice(owner.Email, owner.Locale)))
@@ -401,12 +452,18 @@ func (s *WalletAuth) Challenge(ctx context.Context, from walletauth.Origin, emai
 		if err != nil || !locked.IsZero() {
 			return walletauth.Limited(locked), err
 		}
-		if locked, err = s.countAll(ctx, f, who, s.pairs(who, mine)); err != nil || !locked.IsZero() {
+		// Others can lock an address, but not for a browser that its customer uses.
+		all := s.pairs(who, mine)
+		if !known {
+			all = append(all, s.mailbox(who))
+		}
+		if locked, err = s.countAll(ctx, f, who, all); err != nil || !locked.IsZero() {
 			return walletauth.Locked(locked), err
 		}
-		// Others can lock an address, but not for a browser that its customer uses.
-		if locked, err = s.count(ctx, f, who, s.mailbox(who)); err != nil || !locked.IsZero() && !known {
-			return walletauth.Locked(locked), err
+		if known {
+			if _, err = s.count(ctx, f, who, s.mailbox(who)); err != nil {
+				return granted, err
+			}
 		}
 		uid, err := f.q.WalletAddressTaken(ctx, db.WalletAddressTakenParams{EntityID: s.entity, Digests: who.email.all})
 		if err != nil {

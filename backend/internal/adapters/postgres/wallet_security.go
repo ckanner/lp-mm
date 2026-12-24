@@ -64,13 +64,26 @@ func (s *WalletAuth) looks(uid string, at walletauth.Look) []counter {
 	return []counter{{d, kind, s.rules.Guess.Window, s.rules.Window}, {d, kind + daily, s.rules.Guess.Day, walletauth.Day}}
 }
 
-func (s *WalletAuth) Guess(ctx context.Context, from walletauth.Origin, c walletauth.Challenge, at walletauth.Look) error {
+// ahead are the looks that the same request still has to take. Where there is no
+// second secret there is nothing to look at.
+func (s *WalletAuth) ahead(c walletauth.Challenge, next []walletauth.Look) []counter {
+	var out []counter
+	for _, at := range next {
+		if at == walletauth.AtCode && c.Factor.ID != "" || at == walletauth.ByLink || (at == walletauth.AtFund || at == walletauth.AtChange) && c.Fund.Hash != nil {
+			out = append(out, s.looks(c.UID, at)...)
+		}
+	}
+	return out
+}
+
+func (s *WalletAuth) Guess(ctx context.Context, from walletauth.Origin, c walletauth.Challenge, at walletauth.Look, next ...walletauth.Look) error {
 	return s.decide(ctx, "guess", func(f *Facts) (walletauth.Refusal, error) {
 		locked, err := s.countAll(ctx, f, s.about(from, c.Email), s.looks(c.UID, at))
-		if err != nil || !locked.IsZero() {
-			return walletauth.Locked(locked), err
+		if err != nil || locked.IsZero() {
+			return granted, err
 		}
-		return granted, nil
+		locked, err = s.until(ctx, f, locked, s.ahead(c, next))
+		return walletauth.Locked(locked), err
 	})
 }
 
@@ -80,7 +93,7 @@ func (s *WalletAuth) Spare(ctx context.Context, _ walletauth.Origin, c walletaut
 	})
 }
 
-func (s *WalletAuth) Examine(ctx context.Context, from walletauth.Origin, uid string) (walletauth.Challenge, error) {
+func (s *WalletAuth) Examine(ctx context.Context, from walletauth.Origin, uid string, next ...walletauth.Look) (walletauth.Challenge, error) {
 	var out walletauth.Challenge
 	err := s.decide(ctx, "examine", func(f *Facts) (walletauth.Refusal, error) {
 		c, err := s.evidence(ctx, f, uid)
@@ -88,7 +101,11 @@ func (s *WalletAuth) Examine(ctx context.Context, from walletauth.Origin, uid st
 			return granted, err
 		}
 		locked, err := s.count(ctx, f, s.about(from, c.Email), s.proofs(c))
-		if err != nil || !locked.IsZero() {
+		if err != nil {
+			return granted, err
+		}
+		if !locked.IsZero() {
+			locked, err = s.until(ctx, f, locked, s.ahead(c, next))
 			return walletauth.Locked(locked), err
 		}
 		out = c
@@ -142,6 +159,47 @@ func (s *WalletAuth) calm(ctx context.Context, f *Facts, uid, reason string) err
 	return f.q.AddWalletCooldown(ctx, db.AddWalletCooldownParams{EntityID: s.entity, Uid: uid, CooldownID: rand.Text(), Reason: reason, Hours: int32(s.rules.Cooldown / time.Hour)})
 }
 
+// asked decides whether one more letter may go to an address now. A network
+// reaches its limit for the day. The address has none, because strangers would
+// use it up: its letters only come more slowly. It answers when to ask again.
+func (s *WalletAuth) asked(ctx context.Context, f *Facts, who subject) (walletauth.Refusal, time.Time, error) {
+	network := who.pairs[2]
+	if network.current == nil {
+		network = who.pairs[0]
+	}
+	mine := counter{network, guardAsked, s.rules.Letters, walletauth.Day}
+	// This one is never reached. It only tells how many there were.
+	total := counter{who.email, guardForgot + daily, 1 << 30, walletauth.Day}
+	locked, own, err := s.tally(ctx, f, who, mine)
+	if err != nil {
+		return granted, time.Time{}, err
+	}
+	_, all, err := s.tally(ctx, f, who, total)
+	if err != nil {
+		return granted, time.Time{}, err
+	}
+	n := int(all.Failures)
+	if !locked.IsZero() {
+		// After its lock this network asks for the first time again.
+		ends, err := s.turnEnds(ctx, f, guardForgot, who.email, s.rules.Gap(n, true))
+		if err != nil {
+			return granted, ends, err
+		}
+		return walletauth.Limited(latest(locked, ends)), ends, s.giveBack(ctx, f, false, []counter{total})
+	}
+	ends, taken, err := s.turnAfter(ctx, f, guardForgot, who.email, s.rules.Gap(n, own.Failures == 1))
+	if err != nil {
+		return granted, ends, err
+	}
+	if !taken {
+		return walletauth.Limited(ends), ends, s.giveBack(ctx, f, false, []counter{mine, total})
+	}
+	if ends, err = s.turnEnds(ctx, f, guardForgot, who.email, s.rules.Gap(n+1, false)); own.Failures >= int32(s.rules.Letters) {
+		ends = latest(ends, moment(own.Ends))
+	}
+	return granted, ends, err
+}
+
 func (s *WalletAuth) Forget(ctx context.Context, from walletauth.Origin, email ports.Secret, device []byte, letter walletauth.Writer) (time.Time, error) {
 	var again time.Time
 	who := s.about(from, email)
@@ -150,24 +208,23 @@ func (s *WalletAuth) Forget(ctx context.Context, from walletauth.Origin, email p
 		if err != nil || !locked.IsZero() {
 			return walletauth.Limited(locked), err
 		}
-		ends, taken, err := s.turn(ctx, f, guardForgot, who.email)
-		if err != nil || !taken {
-			return walletauth.Limited(ends), err
-		}
 		known, err := f.q.KnownWalletDevice(ctx, db.KnownWalletDeviceParams{EntityID: s.entity, DeviceHash: device, Digests: who.email.all})
 		if err != nil {
 			return granted, err
 		}
-		if !known {
-			if locked, err = s.count(ctx, f, who, s.letters(who.email, guardForgot)); err != nil {
-				return granted, err
+		if known {
+			ends, taken, err := s.turn(ctx, f, guardForgot, who.email)
+			if err != nil || !taken {
+				return walletauth.Limited(ends), err
 			}
-			if !locked.IsZero() {
-				// No letter, no turn: the customer may ask from another browser.
-				return walletauth.Limited(locked), f.q.ReturnWalletTurn(ctx, db.ReturnWalletTurnParams{EntityID: s.entity, Kind: guardForgot, Digests: who.email.all})
+			again = ends
+		} else {
+			refusal, ends, err := s.asked(ctx, f, who)
+			if err != nil || refusal != granted {
+				return refusal, err
 			}
+			again = ends
 		}
-		again = ends
 		uid, err := f.q.WalletAddressTaken(ctx, db.WalletAddressTakenParams{EntityID: s.entity, Digests: who.email.all})
 		if err != nil {
 			return granted, err

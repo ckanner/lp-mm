@@ -72,12 +72,20 @@ func walletPath(t *testing.T, name string, steps []sqlStep, want error, call fun
 }
 
 func counted(until pgtype.Timestamptz, began bool) []sqlStep {
-	steps := []sqlStep{countOf("PrepareWalletGuard", 1), rowOf("CountWalletAttempt", until, began)}
+	return tallied(until, began, 1)
+}
+
+// tallied is a counter with so many attempts. Its window ends in ten hours.
+func tallied(until pgtype.Timestamptz, began bool, failures int32) []sqlStep {
+	steps := []sqlStep{countOf("PrepareWalletGuard", 1), rowOf("CountWalletAttempt", until, began, failures, stamp(walletAt.Add(10*time.Hour)))}
 	if began {
 		steps = append(steps, countOf("AddWalletEvent", 1))
 	}
 	return steps
 }
+
+// further is what another limit says that has been reached or not.
+func further(until pgtype.Timestamptz) sqlStep { return rowOf("WalletAttemptsEnd", until) }
 
 func turned(taken int64) []sqlStep {
 	return []sqlStep{countOf("PrepareWalletGuard", 1), countOf("TakeWalletTurn", taken), rowOf("WalletTurnEnds", stamp(walletAt))}
@@ -182,12 +190,16 @@ func TestWalletAdmit(t *testing.T) {
 	free := counted(notLocked, false)
 	walletPath(t, "admitted", slices.Concat(free, free, turned(1)), nil, admit)
 	walletPath(t, "too soon", slices.Concat(free, free, turned(0)), walletauth.Limited(walletAt), admit)
-	walletPath(t, "network locked", slices.Concat(free, counted(stamp(walletAt), false)), walletauth.Limited(walletAt), admit)
+	back := countOf("ReturnWalletAttempt", 1)
+	walletPath(t, "network locked", slices.Concat(free, counted(stamp(walletAt), false), []sqlStep{back}), walletauth.Limited(walletAt), admit)
 	walletPath(t, "dismissed", []sqlStep{countOf("ReturnWalletAttempt", 1), countOf("ReturnWalletAttempt", 1), countOf("ReturnWalletTurn", 1)}, nil, func(s *WalletAuth) error {
 		return s.Dismiss(t.Context(), walletWho, walletEmail)
 	})
-	walletPath(t, "source locked", counted(stamp(walletAt), false), walletauth.Limited(walletAt), admit)
-	walletPath(t, "lock begins", counted(stamp(walletAt), true), walletauth.Limited(walletAt), admit)
+	walletPath(t, "source locked", append(counted(stamp(walletAt), false), further(notLocked)), walletauth.Limited(walletAt), admit)
+	walletPath(t, "lock begins", append(counted(stamp(walletAt), true), further(notLocked)), walletauth.Limited(walletAt), admit)
+	// The answer is the last end of all limits, whichever comes first.
+	walletPath(t, "network locked for longer", append(counted(stamp(walletAt), true), further(stamp(walletAt.Add(time.Hour)))), walletauth.Limited(walletAt.Add(time.Hour)), admit)
+	walletPath(t, "network locked for less", append(counted(stamp(walletAt), true), further(stamp(walletAt.Add(-time.Hour)))), walletauth.Limited(walletAt), admit)
 }
 
 func TestWalletRegister(t *testing.T) {
@@ -239,7 +251,7 @@ func TestWalletFailuresAreLogged(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if walletRun(t, slices.Concat(counted(notLocked, false), counted(stamp(walletAt), false)), nil, func(s *WalletAuth) error { return s.Admit(t.Context(), walletWho, walletEmail) }) == nil || out.Len() != 0 {
+	if walletRun(t, slices.Concat(counted(notLocked, false), counted(stamp(walletAt), false), []sqlStep{countOf("ReturnWalletAttempt", 1)}), nil, func(s *WalletAuth) error { return s.Admit(t.Context(), walletWho, walletEmail) }) == nil || out.Len() != 0 {
 		t.Error("a refusal is no failure", out.String())
 	}
 }
@@ -268,19 +280,19 @@ func TestWalletChallenge(t *testing.T) {
 	if err := walletRun(t, append(slices.Clone(open), rowOf("WalletAddressTaken", "")), nil, challenge); err != nil || got.UID != "" {
 		t.Error("unknown", err)
 	}
-	locked := counted(stamp(walletAt), false)
-	walletPath(t, "source locked", slices.Concat(device(false), locked), walletauth.Limited(walletAt), challenge)
-	walletPath(t, "network locked", slices.Concat(device(false), free, locked), walletauth.Limited(walletAt), challenge)
-	walletPath(t, "pair locked", slices.Concat(device(false), free, free, locked), walletauth.Locked(walletAt), challenge)
-	walletPath(t, "pair of the network locked", slices.Concat(device(false), free, free, free, locked), walletauth.Locked(walletAt), challenge)
-	walletPath(t, "address locked", slices.Concat(device(false), free, free, free, free, locked), walletauth.Locked(walletAt), challenge)
+	locked, back := counted(stamp(walletAt), false), countOf("ReturnWalletAttempt", 1)
+	more := further(notLocked)
+	walletPath(t, "source locked", slices.Concat(device(false), locked, []sqlStep{more}), walletauth.Limited(walletAt), challenge)
+	walletPath(t, "network locked", slices.Concat(device(false), free, locked, []sqlStep{back}), walletauth.Limited(walletAt), challenge)
+	walletPath(t, "pair locked", slices.Concat(device(false), free, free, locked, []sqlStep{more, more}), walletauth.Locked(walletAt), challenge)
+	walletPath(t, "pair of the network locked", slices.Concat(device(false), free, free, free, locked, []sqlStep{back, more}), walletauth.Locked(walletAt), challenge)
+	walletPath(t, "address locked", slices.Concat(device(false), free, free, free, free, locked, []sqlStep{back, back}), walletauth.Locked(walletAt), challenge)
 	// A known browser has one pair, and the lock of the address is not for it.
 	walletPath(t, "known browser", slices.Concat(device(true), free, free, locked, found("ACTIVE")), nil, challenge)
 	if err := walletRun(t, slices.Concat(device(true), free, free, locked, found("ACTIVE")), nil, challenge); err != nil || string(got.Device) != "device" {
 		t.Error("lost the browser", err)
 	}
 	walletPath(t, "known browser locked", slices.Concat(device(true), free, locked), walletauth.Locked(walletAt), challenge)
-	back := countOf("ReturnWalletAttempt", 1)
 	walletPath(t, "waived", []sqlStep{back, back, back, back, back}, nil, func(s *WalletAuth) error {
 		return s.Waive(t.Context(), walletWho, walletEmail, walletauth.Challenge{})
 	})

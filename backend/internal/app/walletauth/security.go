@@ -2,6 +2,7 @@ package walletauth
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -51,7 +52,10 @@ const (
 	AtCode Look = "CODE"
 	AtFund Look = "FUND"
 	ByLink Look = "FUND_BY_LINK"
-	noLook Look = ""
+	// Every change of the login password asks too, also the honest ones. They
+	// leave the looks for the fund password itself alone.
+	AtChange Look = "FUND_AT_CHANGE"
+	noLook   Look = ""
 )
 
 // proof is what somebody with a session has to know besides.
@@ -60,12 +64,21 @@ type proof struct {
 	password, code ports.Secret
 	fund           *ports.Secret // Only a change of the fund password asks for it.
 	lost           bool          // The authenticator is what the customer has lost.
+	next           []Look        // What the request compares after the proof.
 }
 
 // prove counts the attempt before it judges it. Only a wrong secret stays
 // counted. A session that is stolen therefore gives few guesses.
 func (s Service) prove(ctx context.Context, from Origin, who Session, p proof) (Challenge, error) {
-	c, err := s.Store.Examine(ctx, from, who.UID)
+	// A refusal names the time at which none of these would refuse again.
+	next := p.next
+	if !p.lost {
+		next = append([]Look{AtCode}, next...)
+	}
+	if p.fund != nil {
+		next = append([]Look{AtFund}, next...)
+	}
+	c, err := s.Store.Examine(ctx, from, who.UID, next...)
 	if err != nil {
 		return Challenge{}, err
 	}
@@ -80,7 +93,7 @@ func (s Service) prove(ctx context.Context, from Origin, who Session, p proof) (
 	}
 	// Whoever knows a second secret gets the look back at once.
 	look := func(at Look, judge func() (bool, error), reason string, answer Refusal) error {
-		if err := s.Store.Guess(ctx, from, c, at); err != nil {
+		if err := s.Store.Guess(ctx, from, c, at, next[slices.Index(next, at)+1:]...); err != nil {
 			_, err = excused(err)
 			return err
 		}
@@ -134,21 +147,29 @@ func (s Service) known(ctx context.Context, from Origin, c Challenge, at Look) e
 // fresh hashes a new secret, unless one of the current ones is the same. The
 // password that signs in must never also move money. The answer may tell what a
 // current one is, so it costs a look for good, unless it was proved before. Of
-// two that were not, a link tells even without a fund password.
+// two that were not, a link tells even without a fund password. The fund
+// password comes first: when the hasher has no answer to that, nothing was
+// learned and the look comes back. Later it stays, because a busy hasher would
+// give free looks to somebody who waits for the one answer that differs.
 func (s Service) fresh(ctx context.Context, from Origin, next ports.Secret, c Challenge, kind string, at Look) (*Credential, error) {
-	if at == ByLink || at == AtFund && c.Fund.Hash != nil {
+	counted := at == ByLink || at == AtChange && c.Fund.Hash != nil
+	if counted {
 		if err := s.Store.Guess(ctx, from, c, at); err != nil {
 			return nil, err
 		}
 	}
-	for _, old := range []Credential{c.Credential, c.Fund} {
+	for _, old := range []Credential{c.Fund, c.Credential} {
 		if old.Hash == nil {
 			continue
 		}
 		same, err := s.Hasher.Verify(ctx, next, old)
+		if err != nil && counted {
+			return nil, s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Spare(ctx, from, c, at) }, err)
+		}
 		if err != nil {
 			return nil, err
 		}
+		counted = false
 		if same {
 			if err = s.Store.Reject(ctx, from, c.Email, c.UID, kind, "REUSED"); err != nil {
 				return nil, err
@@ -210,11 +231,11 @@ func (s Service) ChangePassword(ctx context.Context, from Origin, who Session, i
 		return Pass{}, ErrWeak
 	}
 	const kind = "PASSWORD_CHANGE"
-	c, err := s.prove(ctx, from, who, proof{kind: kind, password: in.Current, code: in.Code})
+	c, err := s.prove(ctx, from, who, proof{kind: kind, password: in.Current, code: in.Code, next: []Look{AtChange}})
 	if err != nil {
 		return Pass{}, err
 	}
-	login, err := s.fresh(ctx, from, in.Next, c, kind, AtFund)
+	login, err := s.fresh(ctx, from, in.Next, c, kind, AtChange)
 	if err != nil {
 		return Pass{}, err
 	}

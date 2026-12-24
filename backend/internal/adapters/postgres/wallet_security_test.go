@@ -73,15 +73,25 @@ func TestWalletEvidence(t *testing.T) {
 		}
 	}
 	walletPath(t, "pardoned", []sqlStep{countOf("ReturnWalletAttempt", 1)}, nil, func(s *WalletAuth) error { return s.Pardon(t.Context(), walletWho, got) })
+	// The answer waits for the looks that the request still needs, if there is
+	// something to look at.
+	hour := func(n int) time.Time { return walletAt.Add(time.Duration(n) * time.Hour) }
+	needs := func(looks ...walletauth.Look) func(*WalletAuth) error {
+		return func(s *WalletAuth) error { _, err := s.Examine(t.Context(), walletWho, "U1", looks...); return err }
+	}
+	walletPath(t, "locked twice", slices.Concat([]sqlStep{evidenceRow(t, "U1", nil)}, counted(stamp(walletAt), false), []sqlStep{further(notLocked), further(stamp(hour(9))), further(stamp(hour(1))), further(notLocked)}),
+		walletauth.Locked(hour(9)), needs(walletauth.AtFund, walletauth.AtCode))
+	walletPath(t, "nothing else to look at", slices.Concat([]sqlStep{bare}, counted(stamp(walletAt), false)), walletauth.Locked(walletAt), needs(walletauth.AtFund, walletauth.AtCode, walletauth.AtChange))
+	walletPath(t, "a link tells anyway", slices.Concat([]sqlStep{bare}, counted(stamp(walletAt), false), []sqlStep{further(notLocked), further(stamp(hour(2)))}), walletauth.Locked(hour(2)), needs(walletauth.ByLink))
 	s := authFor(t, nil)
 	later := walletProved
 	later.Identity++
 	// Guesses at a password end with it. Looks at a second secret do not: a new
 	// identity is one letter away for whoever has the mailbox.
 	seen := map[string]bool{}
-	for _, at := range []walletauth.Look{walletauth.AtCode, walletauth.AtFund, walletauth.ByLink} {
+	for _, at := range []walletauth.Look{walletauth.AtCode, walletauth.AtFund, walletauth.ByLink, walletauth.AtChange} {
 		one, day := s.looks("U1", at)[0], s.looks("U1", at)[1]
-		kind := map[walletauth.Look]string{walletauth.AtCode: "CODE", walletauth.AtFund: "FUND", walletauth.ByLink: "FUND"}[at]
+		kind := map[walletauth.Look]string{walletauth.AtCode: "CODE", walletauth.AtFund: "FUND", walletauth.ByLink: "FUND", walletauth.AtChange: "FUND"}[at]
 		if one.kind != kind || day.kind != kind+"_DAY" || one.allowed != 5 || day.allowed != 10 || one.window != 15*time.Minute || day.window != 24*time.Hour || !slices.Equal(one.current, day.current) || seen[string(one.current)] {
 			t.Error("wrong looks", at)
 		}
@@ -89,9 +99,15 @@ func TestWalletEvidence(t *testing.T) {
 		walletPath(t, "look at "+string(at), slices.Concat(free, free), nil, func(s *WalletAuth) error { return s.Guess(t.Context(), walletWho, walletProved, at) })
 	}
 	guess := func(s *WalletAuth) error { return s.Guess(t.Context(), walletWho, walletProved, walletauth.AtCode) }
-	walletPath(t, "no looks left", counted(stamp(walletAt), true), walletauth.Locked(walletAt), guess)
-	walletPath(t, "no looks left today", slices.Concat(free, counted(stamp(walletAt), false)), walletauth.Locked(walletAt), guess)
 	back := countOf("ReturnWalletAttempt", 1)
+	walletPath(t, "no looks left", append(counted(stamp(walletAt), true), further(notLocked)), walletauth.Locked(walletAt), guess)
+	walletPath(t, "no looks left today either", append(counted(stamp(walletAt), true), further(stamp(hour(8)))), walletauth.Locked(hour(8)), guess)
+	walletPath(t, "no looks left today", slices.Concat(free, counted(stamp(walletAt), false), []sqlStep{back}), walletauth.Locked(walletAt), guess)
+	both := walletProved
+	both.Factor.ID = "F1"
+	walletPath(t, "nor at the code", slices.Concat(free, counted(stamp(walletAt), false), []sqlStep{back, further(notLocked), further(stamp(hour(3)))}), walletauth.Locked(hour(3)), func(s *WalletAuth) error {
+		return s.Guess(t.Context(), walletWho, both, walletauth.AtFund, walletauth.AtCode)
+	})
 	walletPath(t, "spared", []sqlStep{back, back}, nil, func(s *WalletAuth) error { return s.Spare(t.Context(), walletWho, walletProved, walletauth.AtCode) })
 	if a, b := s.proofs(walletProved), s.proofs(later); a.kind != "PROOF" || a.allowed != 5 || slices.Equal(a.current, b.current) || !slices.Equal(a.current, s.proofs(walletProved).current) {
 		t.Error("a new identity inherits the wrong guesses of the old one")
@@ -108,16 +124,34 @@ func TestWalletForget(t *testing.T) {
 	}
 	free, event := counted(notLocked, false), countOf("AddWalletEvent", 1)
 	known := func(yes bool) sqlStep { return rowOf("KnownWalletDevice", yes) }
-	asked := slices.Concat(free, free, turned(1))
-	head := slices.Concat(asked, []sqlStep{known(false)}, free)
+	ends, back := rowOf("WalletTurnEnds", stamp(walletAt)), countOf("ReturnWalletAttempt", 1)
+	stranger := slices.Concat(free, free, []sqlStep{known(false)})
+	head := slices.Concat(stranger, free, free, turned(1), []sqlStep{ends})
 	mail := countOf("AddWalletMail", 1)
-	walletPath(t, "sent to a known browser", slices.Concat(asked, []sqlStep{known(true), rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), mail, event}), nil, forget)
-	walletPath(t, "enough for today", slices.Concat(asked, []sqlStep{known(false)}, counted(stamp(walletAt), false), []sqlStep{countOf("ReturnWalletTurn", 1)}), walletauth.Limited(walletAt), forget)
+	walletPath(t, "sent to a known browser", slices.Concat(free, free, []sqlStep{known(true)}, turned(1), []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), mail, event}), nil, forget)
+	walletPath(t, "too soon in a known browser", slices.Concat(free, free, []sqlStep{known(true)}, turned(0)), walletauth.Limited(walletAt), forget)
+	walletPath(t, "enough for this network", slices.Concat(stranger, tallied(stamp(walletAt.Add(time.Hour)), true, 11), free, []sqlStep{ends, back}), walletauth.Limited(walletAt.Add(time.Hour)), forget)
+	walletPath(t, "the last one for this network", slices.Concat(stranger, tallied(notLocked, false, 10), free, turned(1), []sqlStep{ends, rowOf("WalletAddressTaken", ""), event}), nil, func(s *WalletAuth) error {
+		again, err := s.Forget(t.Context(), walletWho, walletEmail, []byte("device"), notice(t))
+		if err == nil && !again.Equal(walletAt.Add(10*time.Hour)) {
+			t.Error("wrong time", again)
+		}
+		return err
+	})
 	walletPath(t, "sent", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", nil), countOf("AddWalletToken", 1), mail, event}), nil, forget)
 	walletPath(t, "unknown", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", ""), event}), nil, forget)
 	walletPath(t, "disabled", slices.Concat(head, []sqlStep{rowOf("WalletAddressTaken", "U1"), evidenceRow(t, "U1", func(v []any) { v[0] = "DISABLED" }), event}), nil, forget)
-	walletPath(t, "too soon", slices.Concat(free, free, turned(0)), walletauth.Limited(walletAt), forget)
-	walletPath(t, "source locked", counted(stamp(walletAt), false), walletauth.Limited(walletAt), forget)
+	walletPath(t, "too soon", slices.Concat(stranger, free, free, turned(0), []sqlStep{back, back}), walletauth.Limited(walletAt), forget)
+	walletPath(t, "source locked", append(counted(stamp(walletAt), false), further(notLocked)), walletauth.Limited(walletAt), forget)
+	// Without a network the address of the source stands for itself.
+	odd := walletWho
+	odd.Address = "nowhere"
+	if err := walletRun(t, slices.Concat(free, []sqlStep{known(false)}, free, free, turned(1), []sqlStep{ends, rowOf("WalletAddressTaken", ""), event}), nil, func(s *WalletAuth) error {
+		_, err := s.Forget(t.Context(), odd, walletEmail, nil, notice(t))
+		return err
+	}); err != nil {
+		t.Error("no network", err)
+	}
 	redeem := func(s *WalletAuth) error {
 		c, err := s.Redeem(t.Context(), []byte("token"), "RESET_PASSWORD")
 		if (c.UID == "U1") != (err == nil) && !errors.Is(err, walletauth.ErrUnknown) {

@@ -59,7 +59,9 @@ func (s Service) StartRecovery(ctx context.Context, from Origin, who Session, in
 	}
 	const kind = "RECOVERY_REQUEST"
 	request := Request{ID: rand.Text(), Kind: in.Kind, Attachment: in.Attachment, Token: tokenDigest(in.Token.Reveal())}
+	var looks []Look
 	if fund {
+		looks = []Look{ByLink}
 		// Without the link there is nothing to compare. Recover uses it up.
 		owner, err := s.Store.Redeem(ctx, request.Token, Recover.Purpose)
 		if err != nil && err != ErrToken {
@@ -72,7 +74,7 @@ func (s Service) StartRecovery(ctx context.Context, from Origin, who Session, in
 			return Recovery{}, ErrToken
 		}
 	}
-	c, err := s.prove(ctx, from, who, proof{kind: kind, password: in.Password, lost: true})
+	c, err := s.prove(ctx, from, who, proof{kind: kind, password: in.Password, lost: true, next: looks})
 	if err != nil {
 		return Recovery{}, err
 	}
