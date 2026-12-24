@@ -24,6 +24,18 @@ test("离线样例和正式入口双向隔离，正式包必须走会话", () =>
   assert.throws(() =>
     verifyProfile(new Set([...demo, "packages/session/src/http.ts"]), root, true),
   );
+  const wallet = "apps/wallet";
+  const gateway = "packages/wallet/src/gateway.ts";
+  verifyProfile(new Set([`${wallet}/src/live.tsx`, gateway]), wallet, false);
+  verifyProfile(new Set([`${wallet}/src/main.tsx`]), wallet, true);
+  assert.throws(
+    () => verifyProfile(new Set([`${wallet}/src/live.tsx`]), wallet, false),
+    /身份校验/,
+  );
+  assert.throws(
+    () => verifyProfile(new Set([`${wallet}/src/main.tsx`, gateway]), wallet, true),
+    /会话网络/,
+  );
 });
 test("联合调试只允许当前入口代理到独立的 HTTPS 回环地址", () => {
   const env = { LPMM_OPS_API: "https://127.0.0.1:9444", LPMM_PLATFORM_API: "https://[::1]:9443" };
@@ -43,7 +55,15 @@ test("联合调试只允许当前入口代理到独立的 HTTPS 回环地址", (
   assert(!allowedHost({ headers: { host: "untrusted", ":authority": ops.host } }, ops.host));
   assert(!allowedHost({ headers: {} }, ops.host));
   assert(!allowedHost({ headers: { host: "platform.localhost:5173" } }, ops.host));
+  assert.deepEqual(settings("wallet", { LPMM_WALLET_API: "https://127.0.0.1:9445" }), {
+    base: "/wallet/v1/",
+    port: 5175,
+    host: "wallet.localhost:5175",
+    target: "https://127.0.0.1:9445",
+  });
+  assert.throws(() => settings("wallet", { LPMM_WALLET_API: "https://127.0.0.1:5175" }));
   assert.throws(() => settings("admin", env));
+  assert.throws(() => settings("toString", env));
   for (const target of [
     undefined,
     "http://127.0.0.1:9000",

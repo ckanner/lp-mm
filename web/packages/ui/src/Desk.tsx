@@ -1,9 +1,10 @@
 import Button from "antd/es/button";
 import ConfigProvider from "antd/es/config-provider";
 import Input, { type InputRef } from "antd/es/input";
-import { type ReactNode, StrictMode, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { type ReactNode, useRef, useState } from "react";
 import "./theme.css";
+
+export { mount } from "./mount";
 
 type Row = Readonly<{
   id: string;
@@ -33,12 +34,6 @@ const theme = {
     motion: false,
   },
 };
-
-export function mount(app: ReactNode) {
-  const container = document.getElementById("root");
-  if (!container) throw new Error("缺少入口容器");
-  createRoot(container).render(<StrictMode>{app}</StrictMode>);
-}
 
 export function Desk<T extends Row>({ area, title, listTitle, records, children }: DeskProps<T>) {
   const [query, setQuery] = useState("");

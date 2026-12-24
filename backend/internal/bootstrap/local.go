@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -28,15 +29,17 @@ var errIsolation = errors.New("本地演示未启动或隔离条件不满足，�
 var demoRoot = regexp.MustCompile(`^(/private)?/tmp/lpmm-demo-[A-Za-z0-9_-]{8,32}$`)
 
 type localSetup struct {
-	root string
-	sql  string
-	cert tls.Certificate
+	enabled features
+	root    string
+	sql     string
+	cert    tls.Certificate
 }
 
-func localBootstrap(ctx context.Context, cfg Config) error {
+func localBootstrap(ctx context.Context, cfg Config, enabled features) error {
 	// Do not print connection diagnostics, private paths, payloads or SQL.
 	hlog.SetOutput(io.Discard)
 	setup, err := localInput(cfg, localRoot, localDigest, os.Environ(), os.Stdin)
+	setup.enabled = enabled
 	return launch(ctx, setup, err, localPool, startSites)
 }
 func launch(ctx context.Context, setup localSetup, err error, open poolMaker, start func(context.Context, localSetup, localCluster) error) error {
@@ -53,6 +56,9 @@ func localInput(cfg Config, root, digest string, env []string, in io.Reader) (lo
 	}
 	for _, item := range env {
 		k, _, _ := strings.Cut(item, "=")
+		if slices.Contains(featureSwitches, k) {
+			continue
+		}
 		k = strings.ToUpper(k)
 		if strings.HasPrefix(k, "PG") || strings.HasPrefix(k, "LPMM_") || strings.HasSuffix(k, "_PROXY") {
 			return v, errIsolation

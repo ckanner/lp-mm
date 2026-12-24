@@ -8,7 +8,7 @@
     "pnpm": "12.29.0"
   },
   "scripts": {
-    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build && pnpm run test:site && pnpm run build:demo && pnpm run test:brand",
+    "check": "node scripts/runtime.mjs && pnpm run lint && pnpm run typecheck && pnpm run unit && pnpm run test:guards && pnpm run build && pnpm run test:site && pnpm run build:demo && pnpm run test:product && pnpm run test:brand",
     "lint": "biome check --error-on-warnings . && node scripts/boundaries.mjs",
     "format": "biome check --write .",
     "typecheck": "tsc --project tsconfig.json && node scripts/declarations.mjs",
@@ -17,18 +17,24 @@
     "build": "node scripts/build.mjs",
     "build:platform": "node scripts/build.mjs platform",
     "build:ops": "node scripts/build.mjs ops",
+    "build:wallet": "node scripts/build.mjs wallet",
     "start:platform": "node scripts/site.mjs platform",
     "start:ops": "node scripts/site.mjs ops",
+    "start:wallet": "node scripts/site.mjs wallet",
+    "test:product": "node scripts/product.mjs",
     "test:brand": "node scripts/brand.mjs",
     "test:site": "vitest run --config vitest.site.config.mjs --coverage",
     "dev:platform": "vite apps/platform --config vite.config.ts --host 127.0.0.1 --strictPort --port 5173",
     "dev:ops": "vite apps/ops --config vite.config.ts --host 127.0.0.1 --strictPort --port 5174",
+    "dev:wallet": "vite apps/wallet --config vite.config.ts --host 127.0.0.1 --strictPort --port 5175",
     "e2e": "playwright test",
     "build:demo": "node scripts/build.mjs --demo",
     "dev:demo-platform": "vite apps/platform --config vite.config.ts --host 127.0.0.1 --strictPort --port 5173 --mode demo-platform",
     "dev:demo-ops": "vite apps/ops --config vite.config.ts --host 127.0.0.1 --strictPort --port 5174 --mode demo-ops",
+    "dev:demo-wallet": "vite apps/wallet --config vite.config.ts --host 127.0.0.1 --strictPort --port 5175 --mode demo-wallet",
     "serve:platform": "node scripts/loopback.mjs platform",
     "serve:ops": "node scripts/loopback.mjs ops",
+    "serve:wallet": "node scripts/loopback.mjs wallet",
     "test:loopback": "node scripts/loopback-check.mjs"
   },
   "devDependencies": {

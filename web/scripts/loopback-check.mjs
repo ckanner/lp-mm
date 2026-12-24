@@ -50,7 +50,8 @@ async function probe(app, port, prefix, cert, key) {
       assert.equal(await probe("/app"), 200);
       assert.equal(await probe(`${prefix}/session`), 401);
       assert.equal(await probe(`${prefix}/session`, "invalid.localhost"), 403);
-      await probe(app === "ops" ? "/v1/session" : "/ops/v1/session");
+      for (const other of ["/v1", "/ops/v1", "/wallet/v1"].filter((path) => path !== prefix))
+        await probe(`${other}/session`);
       assert.deepEqual(hits, [`${prefix}/session`]);
       console.log(`${app} HTTPS 同源转发已验证，跨入口请求未抵达上游`);
     } finally {
@@ -73,7 +74,7 @@ x509_extensions=extension
 [dn]
 CN=localhost
 [extension]
-subjectAltName=IP:127.0.0.1,DNS:ops.localhost,DNS:platform.localhost
+subjectAltName=IP:127.0.0.1,DNS:ops.localhost,DNS:platform.localhost,DNS:wallet.localhost
 basicConstraints=critical,CA:TRUE
 `,
   );
@@ -98,6 +99,7 @@ basicConstraints=critical,CA:TRUE
   );
   await probe("platform", 5173, "/v1", cert, key);
   await probe("ops", 5174, "/ops/v1", cert, key);
+  await probe("wallet", 5175, "/wallet/v1", cert, key);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

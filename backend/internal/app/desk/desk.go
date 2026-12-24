@@ -76,6 +76,8 @@ type Inputs struct {
 	Observations map[string]catalog.Observation
 	Controls     map[string]orders.Control
 	BrokerLimits map[market.Source]orders.BrokerLimit
+	// DepositOnly is set while institution credit is switched off.
+	DepositOnly bool
 }
 
 func (x Inputs) Scope(p id.Session, target string) orders.Scope {
@@ -95,7 +97,7 @@ func (x Inputs) Scope(p id.Session, target string) orders.Scope {
 
 // WithMarket attaches observations without changing any identity or permission.
 func (x Inputs) WithMarket(s orders.Scope) orders.Scope {
-	s.Live, s.Observations, s.Controls, s.BrokerLimits = x.Live, x.Observations, x.Controls, x.BrokerLimits
+	s.Live, s.Observations, s.Controls, s.BrokerLimits, s.DepositOnly = x.Live, x.Observations, x.Controls, x.BrokerLimits, x.DepositOnly
 	return s
 }
 

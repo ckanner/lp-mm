@@ -23,9 +23,15 @@ func (s Sessions) Bind(h *server.Hertz) error {
 	if !s.valid() || s.Login == nil || s.Lookup == nil {
 		return id.ErrInvalid
 	}
-	login, current, renew, logout := routes.LoginPath, routes.SessionInfoPath, routes.RenewPath, routes.LogoutPath
-	if s.Site == id.Operations {
+	var login, current, renew, logout string
+	switch s.Site {
+	case id.Platform:
+		login, current, renew, logout = routes.LoginPath, routes.SessionInfoPath, routes.RenewPath, routes.LogoutPath
+	case id.Operations:
 		login, current, renew, logout = routes.OpsLoginPath, routes.OpsSessionInfoPath, routes.OpsRenewPath, routes.OpsLogoutPath
+	default:
+		// The wallet has its own customers and never shares these credentials.
+		return id.ErrInvalid
 	}
 	h.POST(login, s.handle("LOGIN"))
 	h.GET(current, s.handle(id.Current))

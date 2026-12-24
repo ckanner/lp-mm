@@ -94,7 +94,8 @@ def certificate(root, action, site=None):
         leaf.write_text(ssl.DER_cert_to_PEM_cert(der), encoding="ascii")
         info = run(["openssl", "x509", "-in", leaf, "-noout", "-text"], root, "无法检查站点证书")
         san = re.search(rb"X509v3 Subject Alternative Name:\s*\n\s*([^\n]+)", info)
-        require(b"CA:FALSE" in info and san and set(san[1].split(b", ")) ==
+        # A leaf issued before the wallet site lacks only its name.
+        require(b"CA:FALSE" in info and san and set(san[1].split(b", ")) - {b"DNS:wallet.localhost"} ==
                 {b"DNS:platform.localhost", b"DNS:ops.localhost", b"IP Address:127.0.0.1"},
                 "拒绝信任非本地站点证书")
         print("本机站点证书 SHA-256", digest, flush=True)
@@ -126,7 +127,7 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     cert = commands.add_parser("cert")
     cert.add_argument("operation", nargs="?", choices=("status", "init", "trust", "remove"), default="status")
-    cert.add_argument("site", nargs="?", choices=tuple(svc.SITES))
+    cert.add_argument("site", nargs="?", choices=tuple(svc.KNOWN))
     for action in ("accounts", "password", "otp"):
         sub = commands.add_parser(action)
         if action != "accounts":

@@ -2,6 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "skipLibCheck": false,
+    "allowImportingTsExtensions": true,
     "types": ["vite/client", "node", "@testing-library/jest-dom/vitest"]
   },
   "include": [

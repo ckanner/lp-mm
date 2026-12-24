@@ -34,7 +34,9 @@ run_lpmm_role() {
 
 # 各行在独立终端或进程管理器下运行，按实际网络调整 IP、域名和监听地址。
 run_lpmm_role worker 10.20.0.23 "$PREFIX-backend:$TAG" --action worker
-run_lpmm_role platform-api 10.20.0.21 "$PREFIX-backend:$TAG" --action platform \
+# 两个机构开关缺省为关闭，沿用机构端须显式开启，见分机部署约定。
+run_lpmm_role platform-api 10.20.0.21 -e LPMM_ENABLE_OTC_DESK=true -e LPMM_ENABLE_INSTITUTION_CREDIT=true \
+  "$PREFIX-backend:$TAG" --action platform \
   --platform 10.20.0.21:8080 --platform-origin https://platform.example.test:8443 --platform-proxy 10.20.0.31
 run_lpmm_role ops-api 10.20.0.22 "$PREFIX-backend:$TAG" --action ops \
   --ops 10.20.0.22:8081 --ops-origin https://ops.example.test:8443 --ops-proxy 10.20.0.32
