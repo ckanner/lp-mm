@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,25 +19,32 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-const testnetFee = "0.001"
+// testnetTerms are what the venue account reported when the database was
+// seeded. The balances open the books once and are never stored or reread.
+type testnetTerms struct {
+	FeeRate string
+	UntilUS int64
+	opening []postgres.Stock
+}
+
+func (t testnetTerms) valid(seeded time.Time) bool {
+	rate, err := amount.Parse(t.FeeRate, amount.MaxScale)
+	return err == nil && rate.String() == t.FeeRate && t.UntilUS > seeded.UnixMicro()
+}
 
 // This dedicated batch requires an unused testnet wallet with both assets.
 // Establish the same opening balances for the journals and the stock CAS.
 // Never top up the local ledger from later snapshots.
-func (x *localScenario) testnetOpening(ctx context.Context, client testnetVenue) error {
-	if client == nil {
-		return errIsolation
-	}
-	_, wallet, err := client.Snapshot(ctx)
+func readTestnet(ctx context.Context, client testnetVenue) (testnetTerms, error) {
+	_, wallet, rate, err := client.Snapshot(ctx)
 	if err != nil {
-		return err
+		return testnetTerms{}, err
 	}
 	rows, err := wheelWallet(wallet)
 	if err != nil || rows[0].Available.Sign() <= 0 || rows[1].Available.Sign() <= 0 {
-		return errIsolation
+		return testnetTerms{}, errIsolation
 	}
-	x.opening = rows
-	return nil
+	return testnetTerms{FeeRate: rate.String(), UntilUS: client.ExpiresUS(), opening: rows}, nil
 }
 
 type testnetStore interface {
@@ -55,6 +63,7 @@ type testnetWorker struct {
 	next         time.Time
 	warmRevision int64
 	rules        spot.Rules
+	fee          amount.Decimal // Approved ceiling for the account's taker rate.
 	client       testnetVenue
 	db           testnetStore
 	gate         *hedge.Gate
@@ -95,7 +104,7 @@ func (r persistentService) testnetWorker(gate *hedge.Gate) *testnetWorker {
 	if r.mode != "testnet" || r.sandbox == nil || gate == nil {
 		return nil
 	}
-	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState}
+	return &testnetWorker{client: r.sandbox, db: localStore{r.trading}, gate: gate, check: r.control.CheckHedgeWrite, inputs: r.inputs, cut: r.testnetState, fee: fixed(r.approval.Sources[0].FeeRate)}
 }
 
 // A single goroutine consumes both hints and ticks. A hint is never
@@ -161,9 +170,15 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 	if err != nil {
 		return err
 	}
-	rules, wallet, err := w.client.Snapshot(ctx)
+	rules, wallet, rate, err := w.client.Snapshot(ctx)
 	if err != nil {
 		return err
+	}
+	if rate.Cmp(w.fee) > 0 {
+		// Quotes and hedges were approved at the lower rate. Leave the last
+		// balances to expire, which refuses new business with its own reason.
+		slog.Warn("测试网账户手续费率高于授权，库存停止刷新，报价与对冲暂停", "actual", rate.String(), "approved", w.fee.String())
+		return nil
 	}
 	rows, err := wheelWallet(wallet)
 	if err != nil {
@@ -238,7 +253,7 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 	req := postgres.HedgeRequest{
 		Marks: marks, Risk: in,
 		Routes: []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
-			FeeBasis: hedge.ReceiptFee, FeeRate: fixed(testnetFee), SendInterval: time.Second}},
+			FeeBasis: hedge.ReceiptFee, FeeRate: w.fee, SendInterval: time.Second}},
 	}
 	var result postgres.HedgeResult
 	err := w.db.decide(ctx, func(f wheelFacts) error {

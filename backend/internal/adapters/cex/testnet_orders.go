@@ -121,20 +121,26 @@ func (t *testnetState) snapshot(ctx context.Context) error {
 	if fees.Symbol != testnetSymbol || !okBuy || !okSell || (!discountOff && !fees.testnetFree()) || buy.Max(sell).Cmp(testnetMaxRate) > 0 {
 		return venue.ErrUnavailable
 	}
-	t.observed, t.fees, t.rules, t.funds = t.checked, fees, rules, [2]venue.Balance(funds)
+	t.observed, t.fees, t.rate, t.rules, t.funds = t.checked, fees, buy.Max(sell), rules, [2]venue.Balance(funds)
 	return nil
 }
 
-// Snapshot returns only BTC and USDT (in that order). Periodically refreshed
-// inputs cannot authorize a send without an exact /order/test and a DB claim.
-func (s *SpotTestnet) Snapshot(ctx context.Context) (spot.Rules, []venue.Balance, error) {
+// Snapshot returns only BTC and USDT (in that order), and the taker rate this
+// account pays on its more expensive side. The rules carry the grant's own cap
+// on one order. Periodically refreshed inputs cannot authorize a send without
+// an exact /order/test and a DB claim.
+func (s *SpotTestnet) Snapshot(ctx context.Context) (spot.Rules, []venue.Balance, amount.Decimal, error) {
 	t := s.state
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.snapshot(ctx); err != nil {
-		return spot.Rules{}, nil, err
+		return spot.Rules{}, nil, amount.Decimal{}, err
 	}
-	return t.rules, slices.Clone(t.funds[:]), nil
+	rules := t.rules
+	if rules.MaxNotional.Sign() == 0 || t.limit.Cmp(rules.MaxNotional) < 0 {
+		rules.MaxNotional = t.limit
+	}
+	return rules, slices.Clone(t.funds[:]), t.rate, nil
 }
 
 func testnetKey(k venue.Key) bool {

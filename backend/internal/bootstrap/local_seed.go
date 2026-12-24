@@ -74,6 +74,7 @@ type demoUser struct {
 	Secret   string `json:"totpSha256Base32"`
 }
 type localScenario struct {
+	sizes      deskSizes
 	opening    []postgres.Stock
 	peer       *materialPeer
 	client     postgres.ClientAccounts
@@ -117,7 +118,7 @@ func newScenario(at time.Time, authKey, bankKey []byte, extra ...registry.Comman
 	if err != nil {
 		return nil, err
 	}
-	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at), opening: balances()}
+	x := &localScenario{auth: auth, protector: protector, writer: rand.Text(), approval: localApproval(at), opening: balances(), sizes: demoSizes}
 	return x, x.prepare(append(localDirectory(), extra...))
 }
 
@@ -166,6 +167,26 @@ func (x *localScenario) prepare(commands []registry.Command) error {
 	return nil
 }
 
+// deskSizes bound one customer order and the house position. Every amount is a
+// configured ceiling in USD or BTC, never a price or a balance.
+type deskSizes struct {
+	single, exposure, gross, loss string
+	position                      string
+	tiers                         [3]string
+}
+
+var demoSizes = deskSizes{single: "500000", exposure: "200000", gross: "300000", loss: "1000", position: "2", tiers: [3]string{"0.05", "0.1", "0.2"}}
+
+// The testnet account sends at most one small order at a time, which its grant
+// caps. The desk stays within what a few of those orders can hedge. 待甲方回签。
+var testnetSizes = deskSizes{single: "500", exposure: "5000", gross: "10000", loss: "250", position: "0.05", tiers: [3]string{"0.0002", "0.0005", "0.001"}}
+
+func (x *localScenario) resize(s deskSizes) {
+	x.sizes = s
+	l := &x.approval.Limits[0]
+	l.LongLimit, l.ShortLimit, l.LongUSD, l.ShortUSD, l.MaxGrossUSD, l.MaxLossUSD = s.position, s.position, s.exposure, s.exposure, s.gross, s.loss
+}
+
 // A quantity tier is valued this far above the observed ask before it meets the
 // single order limit. The signed approval carries it. 待甲方回签。
 const tierBuffer = "500"
@@ -176,8 +197,8 @@ func localApproval(at time.Time) board.Approval {
 	return board.Approval{Entity: issuer, Proof: "local-demo-only", Verifier: enrollment, FromUS: at.Add(-time.Minute).UnixMicro(), UntilUS: at.Add(time.Hour).UnixMicro(),
 		AnchorRate: "1", DepegLower: "0.99", DepegUpper: "1.01", Marks: []board.Mark{{Pair: symbol, BufferBPS: tierBuffer}},
 		Choices: map[string][]string{ops.ResourceID(issuer, "GLOBAL_BPS", "client", "client", symbol): {"10", "20"}},
-		Limits: []board.Limit{{Instrument: symbol, LongBand: "0", ShortBand: "0", LongLimit: "2", ShortLimit: "2", LongUSD: "200000", ShortUSD: "200000",
-			Minimum: "0.0001", MaxGrossUSD: "300000", MaxLossUSD: "1000", NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
+		Limits: []board.Limit{{Instrument: symbol, LongBand: "0", ShortBand: "0", LongLimit: demoSizes.position, ShortLimit: demoSizes.position, LongUSD: demoSizes.exposure, ShortUSD: demoSizes.exposure,
+			Minimum: "0.0001", MaxGrossUSD: demoSizes.gross, MaxLossUSD: demoSizes.loss, NormalTolerance: "0.01", ForcedTolerance: "0.02", MaxExcessMS: "10000", LongWaitMS: "0", ShortWaitMS: "0"}},
 		Sources: []board.Source{{Venue: "alpha", Account: "demo", Inventory: "inventory", ExternalID: "alpha-demo", Instrument: symbol, SpecUS: at.UnixMicro(), Revision: 1,
 			Enabled: "true", FeeRate: "0", FeeBasis: "QUOTE", TTLMS: "60000", Schedule: "normal",
 			Schedules: map[string]market.Policy{"normal": {Enabled: true, TTL: time.Minute, Hours: catalog.Calendar{Always: true}, MaxLevels: 5}}}},
@@ -232,7 +253,7 @@ func initialHoldings(ctx context.Context, f localFacts, rows []postgres.Stock) e
 }
 
 func (x *localScenario) terms(ctx context.Context, f localFacts) error {
-	global := capacity.Global{Currency: "USD", Zone: "Asia/Hong_Kong", Single: "500000", Day: "500000"}
+	global := capacity.Global{Currency: "USD", Zone: "Asia/Hong_Kong", Single: x.sizes.single, Day: "500000"}
 	edit := postgres.BudgetEdit{Entity: issuer, Actor: enrollment}
 	if _, err := f.PutBudget(ctx, edit, global); err != nil {
 		return err
@@ -275,8 +296,8 @@ func (x *localScenario) openParty(ctx context.Context, f localFacts, party strin
 	if _, err := f.PutInstrument(ctx, k, product, 0, enrollment); err != nil {
 		return err
 	}
-	policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000", TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
-		Tiers:  []orders.Tier{{Through: "0.05", ExtraBPS: "0"}, {Through: "0.1", ExtraBPS: "0"}, {Through: "0.2", ExtraBPS: "0"}},
+	policy := orders.Policy{ClientAccount: accounts.Settlement, TradingAccount: "desk", GlobalBPS: "10", ManualBPS: "30", LongUSD: x.sizes.exposure, ShortUSD: x.sizes.exposure, TTL: 30 * time.Second, SettleWithin: 24 * time.Hour,
+		Tiers:  []orders.Tier{{Through: x.sizes.tiers[0], ExtraBPS: "0"}, {Through: x.sizes.tiers[1], ExtraBPS: "0"}, {Through: x.sizes.tiers[2], ExtraBPS: "0"}},
 		Routes: []orders.Route{{Venue: feed().Venue, Pair: symbol, Account: "demo", Inventory: "inventory"}}}
 	if _, err := f.PutTradingPolicy(ctx, k, k.Institution, policy, 0, enrollment); err != nil {
 		return err

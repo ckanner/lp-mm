@@ -975,7 +975,7 @@ def main():
 
     detect("internal/adapters/postgres","risk_control.go","q.Abs().Mul(m)","q.Mul(m)","TestEvaluateTransaction")
     for before,after,test in [
-     ('amount.Floor','amount.Ceiling','TestSelectionAndFeeHold'),
+     ('quantity.Div(step, 0, amount.Floor)','quantity.Div(step, 0, amount.Ceiling)','TestSelectionAndFeeHold'),
      ('one.Add(r.FeeRate)','one.Sub(r.FeeRate)','TestSelectionAndFeeHold'),
      ('one.Sub(r.FeeRate)\n\t}', 'one.Add(r.FeeRate)\n\t}', 'TestSelectionAndFeeHold'),
      ('feePrice = b.Bids[0].Price','feePrice = limit','TestSelectionAndFeeHold'),
@@ -1541,7 +1541,7 @@ def main():
         ('internal/bootstrap', 'persistent.go', 'if cfg.Action == "worker" {', 'if cfg.Action == "worker" || cfg.Action == "serve" {', 'TestPersistentWorkerReady'),
         ('internal/bootstrap', 'persistent.go', 'at := time.UnixMicro(us).UTC()', 'at := time.UnixMicro(us).UTC().Add(-time.Minute)', 'TestPersistentSeedIsExplicit'),
         ('internal/bootstrap', 'persistent.go', 'if p.Role == id.Operator {', 'if p.Role == id.Operator || p.Role == id.OpsReader {', 'TestPersistentSeedIsExplicit'),
-        ('internal/bootstrap', 'persistent.go', 'cfg.SeedTime.AddDate(10, 0, 0)', 'cfg.SeedTime.AddDate(1, 0, 0)', 'TestPersistentSeedIsExplicit'),
+        ('internal/bootstrap', 'persistent.go', 'cfg.SeedTime.AddDate(1, 0, 0)', 'cfg.SeedTime.AddDate(10, 0, 0)', 'TestPersistentSeedIsExplicit'),
         ('internal/bootstrap', 'persistent.go', 'if entity != issuer {', 'if entity == "" {', 'TestPersistentRefresh'),
         ('internal/bootstrap', 'persistent.go', 'r.localScenario.snapshot(generation)', 'r.localScenario.snapshot(1)', 'TestPersistentRefresh'),
         ('internal/bootstrap', 'persistent_worker.go', 'r.pin(ctx, generation)', 'r.pin(ctx, generation+1)', 'TestPersistentWorkerReady'),
@@ -1918,6 +1918,22 @@ def main():
         ('internal/bootstrap', 'persistent.go', 'x.InventoryUnknown = expires == 0', 'x.InventoryUnknown = false', 'TestPersistentRefresh'),
         ('internal/bootstrap', 'persistent.go', ' && !x.InventoryUnknown', '', 'TestPersistentRefresh'),
         ('internal/bootstrap', 'persistent_worker.go', 'if r.sandbox != nil || r.mode == synthetic {', 'if true {', 'TestLiveWorker'),
+        # The venue account sets the rate, the end and the size of the testnet authority.
+        ('internal/adapters/cex', 'testnet_orders.go', 'fees, buy.Max(sell), rules', 'fees, buy.Min(sell), rules', 'TestTestnetSnapshotTerms'),
+        ('internal/adapters/cex', 'testnet_orders.go', 'fees, buy.Max(sell), rules', 'fees, testnetMaxRate, rules', 'TestTestnetSnapshotTerms'),
+        ('internal/adapters/cex', 'testnet_orders.go', ' || t.limit.Cmp(rules.MaxNotional) < 0', '', 'TestTestnetSnapshotTerms'),
+        ('internal/adapters/cex', 'testnet_orders.go', 'if rules.MaxNotional.Sign() == 0 || t.limit.Cmp(rules.MaxNotional) < 0 {', 'if true {', 'TestTestnetSnapshotTerms'),
+        ('internal/app/hedge', 'plan.go', 'aligned = aligned.Min(fits)', '_ = fits', 'TestOrderCapSplitsExposure'),
+        ('internal/app/hedge', 'plan.go', 'levels[0].Price.Max(levels[len(levels)-1].Price)', 'levels[len(levels)-1].Price', 'TestOrderCapSplitsExposure'),
+        ('internal/app/hedge', 'plan.go', 'levels[0].Price.Max(levels[len(levels)-1].Price)', 'levels[0].Price', 'TestOrderCapSplitsExposure'),
+        ('internal/bootstrap', 'persistent.go', 'x.approval.UntilUS = cfg.Testnet.UntilUS', '_ = cfg.Testnet.UntilUS', 'TestRuntimeTestnetTerms'),
+        ('internal/bootstrap', 'persistent.go', 'cfg.Testnet.FeeRate, "5000"', '"0.001", "5000"', 'TestTestnetInitialWallet'),
+        ('internal/bootstrap', 'persistent.go', 'x.resize(testnetSizes)', 'x.resize(demoSizes)', 'TestTestnetInitialWallet'),
+        ('internal/bootstrap', 'testnet_hedge.go', '&& t.UntilUS > seeded.UnixMicro()', '', 'TestTestnetInitialWallet'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'rate.String() == t.FeeRate', 'rate.Sign() >= 0', 'TestTestnetInitialWallet'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if false {', 'TestTestnetWorker'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if rate.Cmp(w.fee) != 0 {', 'TestTestnetWorker'),
+        ('internal/bootstrap', 'runtime_database.go', 'cfg.Market, cfg.Testnet = "testnet", &keys.Testnet', 'cfg.Market = "testnet"', 'TestRuntimeTestnetTerms'),
     ]:
         detect(*case)
 

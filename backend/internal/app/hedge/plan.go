@@ -155,6 +155,15 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 		return Plan{}, false
 	}
 	aligned, _ := n.Mul(step)
+	if fixed == nil && r.Rules.MaxNotional.Sign() > 0 {
+		// The venue account may cap one order below the whole exposure. Send
+		// what fits at any price in the book. The position stays due, and the
+		// next round takes the rest under a new ID after this one is booked.
+		worst, _ := levels[0].Price.Max(levels[len(levels)-1].Price).Mul(step)
+		lots, _ := r.Rules.MaxNotional.Div(worst, 0, amount.Floor)
+		fits, _ := lots.Mul(step)
+		aligned = aligned.Min(fits)
+	}
 	if fixed != nil {
 		if fixed.PolicyRevision != b.PolicyRevision || fixed.PositionRevision != d.Revision || fixed.ConfigRevision != d.ConfigRevision || fixed.RouteRevision != r.Revision ||
 			fixed.Trading != r.Trading || fixed.Inventory != r.Inventory || fixed.Expense != r.Expense || fixed.FeeRate != r.FeeRate || fixed.FeeBasis != r.FeeBasis ||

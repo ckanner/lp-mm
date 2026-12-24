@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -16,9 +17,11 @@ type testnetVenue interface {
 	UID() int64
 	OrdersEnabled() bool
 	OrderExpiryUS() int64
+	ExpiresUS() int64
 	PreflightOnly() bool
 	Batch() string
-	Snapshot(context.Context) (spot.Rules, []venue.Balance, error)
+	// Snapshot also reports the taker rate the account really pays.
+	Snapshot(context.Context) (spot.Rules, []venue.Balance, amount.Decimal, error)
 	Validate(context.Context, venue.Order) error
 }
 

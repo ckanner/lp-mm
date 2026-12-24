@@ -64,13 +64,15 @@ func TestSpotTestnetPostgres(t *testing.T) {
 		name     string
 		side     venue.Side
 		terminal venue.State
+		cap      string
 	}{
-		{"buy", venue.Buy, venue.Filled},
-		{"sell", venue.Sell, venue.Filled},
-		{"partial_cancel", venue.Buy, venue.Canceled},
-		{"reject", venue.Sell, venue.Rejected},
+		{"buy", venue.Buy, venue.Filled, "100"},
+		{"sell", venue.Sell, venue.Filled, "100"},
+		{"partial_cancel", venue.Buy, venue.Canceled, "100"},
+		{"reject", venue.Sell, venue.Rejected, "100"},
+		{"split", venue.Buy, venue.Filled, "50"},
 	} {
-		t.Run(trial.name, func(t *testing.T) { trialDirection(t, trial.side, trial.terminal) })
+		t.Run(trial.name, func(t *testing.T) { trialDirection(t, trial.side, trial.terminal, trial.cap) })
 	}
 }
 
@@ -90,9 +92,9 @@ func (v *trialEvidence) Lookup(ctx context.Context, key venue.Key) (venue.Eviden
 	e.State = v.state
 	switch v.state {
 	case venue.Partial:
-		e.Filled = fixed("0.02")
+		e.Filled = fixed("0.0004")
 	case venue.Canceled:
-		e.Filled = fixed("0.03")
+		e.Filled = fixed("0.0006")
 	case venue.Rejected:
 		e.Filled = fixed("0")
 		e.Reason = "VENUE_REJECTED"
@@ -110,7 +112,7 @@ func (v *trialEvidence) Fills(ctx context.Context, key venue.Key) ([]venue.Fill,
 	return v.fills, nil
 }
 
-func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
+func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit string) {
 	root := trialCluster(t)
 	ctx := t.Context()
 	rt := Runtime{Root: root, Action: "migrate"}
@@ -124,6 +126,7 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 	v := &trialEvidence{testnetFixture: newFixture()}
 	v.wallets[0].Available = fixed("1.5")
 	v.wallets[1].Available = fixed("10000")
+	v.rules.MaxNotional = fixed(limit)
 	cfg := persistentExample(t)
 	cfg.Market, cfg.Sandbox = "testnet", v
 	checkLocal(t, persistentSeed(ctx, cfg, owner))
@@ -262,7 +265,9 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 		return nil
 	}
 	checkLocal(t, singleton(ctx, pool, start))
-	if len(v.sent) != 1 || len(v.validated) != 1 || v.sent[0] != v.validated[0] || v.sent[0].Side != side || v.sent[0].Quantity != fixed("0.05") || v.sent[0].Limit != fixed(map[venue.Side]string{venue.Buy: "70000", venue.Sell: "69990"}[side]) {
+	// The grant's cap takes a part, never more than the position.
+	quantity := map[string]string{"100": "0.001", "50": "0.00071"}[limit]
+	if len(v.sent) != 1 || len(v.validated) != 1 || v.sent[0] != v.validated[0] || v.sent[0].Side != side || v.sent[0].Quantity != fixed(quantity) || v.sent[0].Limit != fixed(map[venue.Side]string{venue.Buy: "70000", venue.Sell: "69990"}[side]) {
 		t.Fatalf("missing IOC or duplicate write: %+v / %+v", v.validated, v.sent)
 	}
 	if open, err := db.HasOpenProbes(ctx, issuer); err != nil || !open {
@@ -272,15 +277,21 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 		terminalRecovery(t, pool, v, terminal, func() { checkLocal(t, singleton(ctx, pool, start)) })
 		return
 	}
-	v.trade.Fee, v.trade.FeeAsset = fixed("0.00005"), "BTC"
-	v.wallets[0].Available = fixed("1.54995")
-	v.wallets[1].Available = fixed("6500")
-	net := "-0.00005"
+	v.trade.Fee, v.trade.FeeAsset = fixed("0.0000007"), "BTC"
+	v.wallets[0].Available = fixed("1.5009993")
+	v.wallets[1].Available = fixed("9930")
+	net := "-0.0000007"
 	if side == venue.Sell {
-		v.trade.Fee, v.trade.FeeAsset = fixed("3.4995"), "USDT"
-		v.wallets[0].Available = fixed("1.45")
-		v.wallets[1].Available = fixed("13496.0005")
+		v.trade.Fee, v.trade.FeeAsset = fixed("0.048993"), "USDT"
+		v.wallets[0].Available = fixed("1.499")
+		v.wallets[1].Available = fixed("10069.941007")
 		net = "0"
+	}
+	if limit == "50" {
+		v.trade.Fee = fixed("0.000000497")
+		v.wallets[0].Available = fixed("1.500709503")
+		v.wallets[1].Available = fixed("9950.3")
+		net = "-0.000290497"
 	}
 	// Recreate the worker with no submit permission. Only an original-ID
 	// lookup can recover the first, ambiguous attempt.
@@ -292,14 +303,18 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 	}
 	var ok bool
 	checkLocal(t, pool.QueryRow(ctx, `SELECT
- (SELECT count(*)=1 AND bool_and(state='FILLED' AND filled=0.05) FROM venue_orders)
+ (SELECT count(*)=1 AND bool_and(state='FILLED' AND filled=$4::text::numeric) FROM venue_orders)
  AND (SELECT count(*)=1 FROM venue_fills)
  AND (SELECT count(*)=1 AND bool_and(closed) FROM hedge_recovery_queue)
  AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE $1::text::numeric END) FROM positions)
  AND (SELECT count(*)=2 AND bool_and(NOT refresh_required AND available=CASE WHEN asset='BTC' THEN $2::text::numeric ELSE $3::text::numeric END) FROM hedge_inventory)
- AND NOT EXISTS(SELECT FROM hedge_holds WHERE held>0) AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades) AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`, net, v.wallets[0].Available.String(), v.wallets[1].Available.String()).Scan(&ok))
+ AND NOT EXISTS(SELECT FROM hedge_holds WHERE held>0) AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades) AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`, net, v.wallets[0].Available.String(), v.wallets[1].Available.String(), quantity).Scan(&ok))
 	if !ok {
 		t.Fatal("trade details, fee, position, holds or balances do not reconcile")
+	}
+	due, err := db.DueRisk(ctx, issuer, time.Now(), postgres.RiskWake{}, 2)
+	if err != nil || limit == "50" && (len(due) != 1 || due[0].Key != wheelKey()) {
+		t.Fatal("the rest of a split position was forgotten", due, err)
 	}
 }
 
@@ -309,18 +324,18 @@ func trialCustomer(ctx context.Context, r persistentService, side venue.Side) (f
 	var q orders.Quote
 	err := r.trading.WithinFacts(ctx, func(f *postgres.Facts) error {
 		var err error
-		q, err = f.RequestQuote(ctx, scope, orders.Request{Pair: symbol, Side: string(side), Quantity: "0.05"})
+		q, err = f.RequestQuote(ctx, scope, orders.Request{Pair: symbol, Side: string(side), Quantity: "0.001"})
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("request quote: %w", err)
 	}
 	for _, level := range q.Levels {
-		if level.Quantity != "0.05" {
+		if level.Quantity != "0.001" {
 			continue
 		}
 		return func(f *postgres.Facts) error {
-			_, err := f.PlaceOrder(ctx, scope, orders.Intent{ClientOrderID: "testnet-one", QuoteID: q.QuoteID, SeenPrice: level.Price, Quantity: "0.05"})
+			_, err := f.PlaceOrder(ctx, scope, orders.Intent{ClientOrderID: "testnet-one", QuoteID: q.QuoteID, SeenPrice: level.Price, Quantity: "0.001"})
 			return err
 		}, nil
 	}
@@ -348,26 +363,26 @@ func terminalRecovery(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, termin
 	t.Helper()
 	ctx := t.Context()
 	v.readonly = true
-	net, filled, spent := "0.05", "0", "0"
+	net, filled, spent := "0.001", "0", "0"
 	attempts, trades := 1, 0
 	waitProbe(t, pool)
 	if terminal == venue.Canceled {
 		first := v.trade
-		first.Quantity, first.Fee, first.FeeAsset = fixed("0.02"), fixed("0.00002"), "BTC"
+		first.Quantity, first.Fee, first.FeeAsset = fixed("0.0004"), fixed("0.00000028"), "BTC"
 		v.fills = []venue.Fill{first, first}
-		// The second lookup claims a terminal cumulative 0.03 BTC but
-		// returns only 0.02 BTC in distinct fills. Keep the previous
+		// The second lookup claims a terminal cumulative 0.0006 BTC but
+		// returns only 0.0004 BTC in distinct fills. Keep the previous
 		// position and reservation until the missing trade is confirmed.
 		for i, state := range []venue.State{venue.Partial, venue.Canceled} {
 			v.state = state
 			restart()
 			var ok bool
 			checkLocal(t, pool.QueryRow(ctx, `SELECT
-   (SELECT count(*)=1 AND bool_and(state='PARTIAL' AND filled=0.02) FROM venue_orders)
+   (SELECT count(*)=1 AND bool_and(state='PARTIAL' AND filled=0.0004) FROM venue_orders)
    AND (SELECT count(*)=1 FROM venue_fills)
    AND (SELECT count(*)=1 AND bool_and(NOT closed AND NOT manual) FROM hedge_recovery_queue)
-   AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE -0.03002 END) FROM positions)
-   AND (SELECT count(*)=1 AND bool_and(spent=1400 AND held=2100) FROM hedge_holds WHERE asset='USDT')
+   AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE -0.00060028 END) FROM positions)
+   AND (SELECT count(*)=1 AND bool_and(spent=28 AND held=42) FROM hedge_holds WHERE asset='USDT')
    AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`).Scan(&ok))
 			if !ok || v.lookups != i+1 || len(v.sent) != 1 {
 				t.Fatal("partial fill lost hold, incorrect position or repeated dispatch")
@@ -375,10 +390,10 @@ func terminalRecovery(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, termin
 			waitProbe(t, pool)
 		}
 		second := first
-		second.TradeID, second.Quantity, second.Fee = "655", fixed("0.01"), fixed("0.00001")
+		second.TradeID, second.Quantity, second.Fee = "655", fixed("0.0002"), fixed("0.00000014")
 		v.fills = []venue.Fill{second, first, second}
-		v.wallets[0].Available, v.wallets[1].Available = fixed("1.52997"), fixed("7900")
-		net, filled, spent = "-0.02003", "0.03", "2100"
+		v.wallets[0].Available, v.wallets[1].Available = fixed("1.50059958"), fixed("9958")
+		net, filled, spent = "-0.00040042", "0.0006", "42"
 		attempts, trades = 3, 2
 	}
 	v.state = terminal

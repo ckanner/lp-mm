@@ -30,20 +30,27 @@ import (
 
 // Test market terms are anchored to the initial import. A restart never
 // extends a deadline or grants a user a permission revoked in the database.
+// On the testnet the authority ends with the grant and carries the rate that
+// the account really paid when it was opened.
 func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*localScenario, error) {
 	x, err := newScenario(cfg.SeedTime, slices.Clone(cfg.AuthKey), slices.Clone(cfg.BankKey), extra...)
 	if err != nil {
 		return nil, err
 	}
 	x.writer = cfg.Writer
+	x.approval.UntilUS = cfg.SeedTime.AddDate(1, 0, 0).UnixMicro()
 	if cfg.Market == "testnet" {
+		if cfg.Testnet == nil || !cfg.Testnet.valid(cfg.SeedTime) {
+			return nil, errConfig
+		}
+		x.resize(testnetSizes)
+		x.approval.UntilUS = cfg.Testnet.UntilUS
 		s := &x.approval.Sources[0]
-		s.FeeBasis, s.FeeRate, s.TTLMS = "RECEIVED", testnetFee, "5000"
+		s.FeeBasis, s.FeeRate, s.TTLMS = "RECEIVED", cfg.Testnet.FeeRate, "5000"
 		schedule := s.Schedules[s.Schedule]
 		schedule.TTL = 5 * time.Second
 		s.Schedules[s.Schedule] = schedule
 	}
-	x.approval.UntilUS = cfg.SeedTime.AddDate(10, 0, 0).UnixMicro()
 	x.approval.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")] = []string{"100000", "150000", "200000"}
 	return x, nil
 }
@@ -67,14 +74,21 @@ func persistentProfiles(simulated bool) []id.Profile {
 // Called only in the migration owner's seed transaction. Startup of either
 // site or the scheduler never calls enroll, OpenClient or ChangeExecution.
 func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Beginner) error {
+	if cfg.Market == "testnet" {
+		if cfg.Sandbox == nil || cfg.Testnet == nil {
+			return errIsolation
+		}
+		var err error
+		if *cfg.Testnet, err = readTestnet(ctx, cfg.Sandbox); err != nil {
+			return err
+		}
+	}
 	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"), wallet())
 	if err != nil {
 		return err
 	}
 	if cfg.Market == "testnet" {
-		if err = x.testnetOpening(ctx, cfg.Sandbox); err != nil {
-			return err
-		}
+		x.opening = cfg.Testnet.opening
 	}
 	if err = x.enroll(cfg.Root, persistentProfiles(cfg.Market != "testnet" && cfg.Sandbox == nil)); err != nil {
 		return err

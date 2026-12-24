@@ -160,7 +160,8 @@ class TestIsolatedPostgres(unittest.TestCase):
                  {"Action": "output", "Test": ci.TESTNET, "Output": "private"},
                  {"Action": "pass", "Test": ci.TESTNET}, {"Action": "pass"}]
         original = check.copy()
-        for name in ("upgrade_00036", "upgrade_00037", "upgrade_00041", "buy", "sell", "partial_cancel", "reject"):
+        for name in ("upgrade_00036", "upgrade_00037", "upgrade_00041", "unknown_inventory",
+                     "buy", "sell", "partial_cancel", "reject", "split"):
             check[-2:-2] = [{"Action": action, "Test": f"{ci.TESTNET}/{name}"} for action in ("run", "pass")]
         for start in range(3, 17, 2):
             with self.subTest(omitted=check[start]["Test"]), self.assertRaises(ValueError):

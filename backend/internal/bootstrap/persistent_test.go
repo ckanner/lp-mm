@@ -24,7 +24,7 @@ import (
 
 func persistentExample(t *testing.T) persistentConfig {
 	t.Helper()
-	return persistentConfig{Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", WalletAddr: "127.0.0.1:5175", WalletOrigin: "https://wallet.localhost:5175", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
+	return persistentConfig{Testnet: new(testnetTerms), Action: "serve", Root: t.TempDir(), SeedTime: time.Now().UTC().Truncate(time.Microsecond), Writer: "test-writer", AuthKey: secret(), BankKey: secret(), PlatformAddr: "127.0.0.1:5173", OpsAddr: "127.0.0.1:5174", WalletAddr: "127.0.0.1:5175", WalletOrigin: "https://wallet.localhost:5175", PlatformOrigin: "https://platform.localhost:5173", OpsOrigin: "https://ops.localhost:5174"}
 }
 
 func (s *seedTrace) ClockUS(context.Context) (int64, error) {
@@ -72,7 +72,7 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 	if len(s.stocks) != 2 || s.stocks[0].Observed.UnixMicro() != s.authority.FromUS+70000123 || !slices.Equal(s.order[len(s.order)-5:], []string{"clock", "RECEIPT", "DELIVERY", "stock", "stock"}) || !slices.Contains(s.order, "wallet") {
 		t.Fatal("missing account, statements or inventory", s.order)
 	}
-	if x.writer != cfg.Writer || s.authority.UntilUS != cfg.SeedTime.AddDate(10, 0, 0).UnixMicro() || !slices.Equal(s.authority.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")], []string{"100000", "150000", "200000"}) {
+	if x.writer != cfg.Writer || s.authority.UntilUS != cfg.SeedTime.AddDate(1, 0, 0).UnixMicro() || !slices.Equal(s.authority.Choices[ops.ResourceID(issuer, "CREDIT_LIMIT", "client", "", "")], []string{"100000", "150000", "200000"}) {
 		t.Fatal("incorrect persistent terms")
 	}
 	for _, at := range []int{1, len(s.order) - 4, len(s.order) - 2, len(s.order)} {

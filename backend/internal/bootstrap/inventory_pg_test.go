@@ -68,7 +68,7 @@ func testUnknownInventory(t *testing.T) {
 			}
 			scope := orders.Scope{Entity: issuer, Institution: "client", Actor: "buyer", Subject: "client", Channel: orders.Customer, AuthorizationRevision: 1, CanRead: true, CanTrade: true, CanQuote: true}
 			err := db.WithinFacts(ctx, func(f *postgres.Facts) error {
-				_, err := f.RequestQuote(ctx, in.WithMarket(scope), orders.Request{Pair: symbol, Side: "BUY", Quantity: "0.05"})
+				_, err := f.RequestQuote(ctx, in.WithMarket(scope), orders.Request{Pair: symbol, Side: "BUY", Quantity: "0.001"})
 				return err
 			})
 			if !errors.Is(err, orders.ErrInventory) {
