@@ -6,6 +6,7 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SEOUL = ROOT / "deploy/seoul"
@@ -159,10 +160,22 @@ class TestExporter(unittest.TestCase):
         for part, more in zip(own.split("\n.else\n"), ([], ["binance-api"])):
             self.assertEqual(sorted(re.findall(r"^  server (\S+) \S+:443$", both + "\n" + part, re.M)), sorted([*exporter.SOURCES, *more]))
 
+    def test_firewall(self):
+        """Anything but an active unit reads as not loaded. The exporter gets no right to look at the chains."""
+        for outcome, value in ({"return_value": Mock(returncode=0)}, 1), ({"return_value": Mock(returncode=3)}, 0), \
+                ({"side_effect": FileNotFoundError}, 0), ({"side_effect": exporter.subprocess.TimeoutExpired("systemctl", 1)}, 0):
+            with self.subTest(outcome=outcome), patch.object(exporter.subprocess, "run", **outcome) as run:
+                self.assertEqual(exporter.firewall(), f"# TYPE lpmm_firewall_up gauge\nlpmm_firewall_up {value}\n")
+                self.assertEqual(run.call_args.args[0], ["/usr/bin/systemctl", "is-active", "--quiet", "octo-firewall.service"])
+        unit = (SEOUL / "monitor/octo-metrics.service").read_text(encoding="utf-8")
+        self.assertNotIn("Capabilit", unit)
+        self.assertIn("egress() + firewall()", (SEOUL / "monitor/exporter.py").read_text(encoding="utf-8"))
+
     def test_alert(self):
         rules = (ROOT / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
         self.assertIn("alert: LPEgressDown\n        expr: lpmm_egress_up == 0\n", rules)
-        self.assertIn("lpmm_(egress_up|", (ROOT / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
+        self.assertIn("alert: LPFirewallDown\n        expr: lpmm_firewall_up == 0\n", rules)
+        self.assertIn("lpmm_(egress_up|firewall_up|", (ROOT / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

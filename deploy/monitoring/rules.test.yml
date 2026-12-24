@@ -43,9 +43,16 @@ tests:
       - {series: lpmm_unallocated_accounts, values: "4+0x12"}
       - {series: 'lpmm_market_up{venue="binance"}', values: "1+0x12"}
       - {series: 'lpmm_market_up{venue="kraken"}', values: "0+0x12"}
+      - {series: lpmm_firewall_up, values: "1 1 0+0x10"}
       - {series: 'lpmm_egress_up{venue="kraken"}', values: "1+0x12"}
       - {series: 'lpmm_egress_up{venue="coinbase"}', values: "0+0x12"}
     alert_rule_test:
+      - {eval_time: 35s, alertname: LPFirewallDown, exp_alerts: []}
+      - eval_time: 40s
+        alertname: LPFirewallDown
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 主机防火墙没有加载，容器可以访问主机端口，核对 octo-firewall}
       - {eval_time: 25s, alertname: LPEgressDown, exp_alerts: []}
       - eval_time: 30s
         alertname: LPEgressDown

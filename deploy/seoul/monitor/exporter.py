@@ -29,6 +29,16 @@ def egress(path=STATS):
     return "# TYPE lpmm_egress_up gauge\n" + "".join(f'lpmm_egress_up{{venue="{name}"}} {value}\n' for name, value in up.items())
 
 
+def firewall():
+    """Whether the rules for containers are loaded, by the state of their unit. Reading the chains takes root."""
+    try:
+        up = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "octo-firewall.service"], timeout=1,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        up = False
+    return f"# TYPE lpmm_firewall_up gauge\nlpmm_firewall_up {int(up)}\n"
+
+
 class CollectorOnly(metrics.Handler):
     def do_GET(self):
         if self.client_address[0] != "172.28.23.10" or self.path != "/metrics":
@@ -44,7 +54,7 @@ class CollectorOnly(metrics.Handler):
             data = "1\n" + "\n".join(metrics.lines(result.stdout)) + "\n"
         except (ValueError, OSError, subprocess.SubprocessError):
             data = "0\n"
-        body = (prefix + data + egress()).encode()
+        body = (prefix + data + egress() + firewall()).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

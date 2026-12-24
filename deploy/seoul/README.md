@@ -760,6 +760,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 | 情形 | 表现 | 处理 |
 | --- | --- | --- |
 | 出网服务停止 | 全部来源的 `lpmm_egress_up` 均为 0，30 秒后告警 `LPEgressDown`，随后告警 `LPMarketUnavailable` | 单元会每 5 秒自动重启。仍起不来时查 `journalctl -u octo-egress`，提示地址被占用时查谁在监听 443 |
+| 主机防火墙没有加载 | `lpmm_firewall_up` 为 0，30 秒后告警 `LPFirewallDown` | 查 `journalctl -u octo-firewall`，按[主机防火墙](#主机防火墙)恢复。此前不得开放钱包 |
 | 某个域名不可达 | 该来源为 0，其他来源照常。`binance` 不可达时测试网没有盘口，停报停成。`binance-api` 不可达时不能查余额、预检和下单，已发委托保持未决。三个汇率来源有一家可用即可，全缺时盘口照常而不报价 | 核对该来源的公告与节点出站，不要改名单绕行 |
 | DNS 失败 | 全部来源为 0，日志中 `ip=-` | 核对 VPC 的 DNS，不要换成公共 DNS |
 | 解析到私网地址 | 该来源被拒绝，日志中 `ip=` 为该地址 | 按安全事件处理，先查 DNS，不要放宽规则 |
@@ -802,7 +803,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 - 只有 `OCTO-INPUT` 与 `OCTO-FORWARD` 两条自己的链，放在 `mangle` 表，先于 `filter` 表生效。Docker 只用 `filter` 与 `nat`，两边互不改动，谁先启动都一样，重启 Docker 也不受影响。
 - 本机发起的连接不受限：公网入口与 SSM 转发访问站点、登录服务和本机访问主库照常，容器的回包按已建立连接放行。ICMP 只放行与已有连接相关的差错报文，容器不能 ping 主机。
 - 只管 IPv4。这些网络没有 IPv6 地址，不要给它们启用 IPv6。
-- 单元失败或停用时容器不受本规则限制，只剩 Docker 的网桥隔离与 HBA。**重启节点后要核对它在运行。**
+- 单元失败或停用时容器不受本规则限制，只剩 Docker 的网桥隔离与 HBA。**重启节点后要核对它在运行。** 采集项 `lpmm_firewall_up` 为 0 持续 30 秒即告警 `LPFirewallDown`。它取自单元状态，看不出有人手工清空了链，所以改动过 iptables 后仍要按下面「核对」第 1 条查看。
 
 **安装**（root，不影响现有连接）
 
@@ -814,12 +815,12 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 1. `systemctl is-active octo-firewall.service` 为 `active`。`iptables -t mangle -S INPUT` 与 `iptables -t mangle -S FORWARD` 中，跳到 `OCTO-INPUT`、`OCTO-FORWARD` 的规则各恰好一条，且在最前。
 2. 从真实容器的网络内核对。用 `timeout -k 5 15 docker ps` 找到 worker 容器，`timeout -k 5 15 docker inspect --format '{{.State.Pid}}' <容器>` 取得进程号，再执行 `nsenter -t <进程号> -n timeout 3 bash -c '</dev/tcp/172.28.22.1/59871'`，须退出 0。把端口换成 22、4646，地址换成 172.28.20.1（端口 59871）和 169.254.169.254（端口 80），均须失败。平台 API 容器对 172.28.20.1:59871 须退出 0，平台站点容器对它须失败。
-3. 平台、运营、登录与监控照常，worker 没有重启。
+3. 平台、运营、登录与监控照常，worker 没有重启。采集更新后 `lpmm_firewall_up` 为 1。
 
 **修改与恢复**
 
 - 改了 `rules` 后先用第 2 步的 `--test` 核对，再执行 `systemctl reload octo-firewall.service`，整体替换，没有空档，可重复执行。
-- 误伤业务时执行 `systemctl disable --now octo-firewall.service`，立即只去掉这两条链，其他规则不动。查明后改正 `rules` 重新启用。停用期间不得开放钱包。
+- 误伤业务时执行 `systemctl disable --now octo-firewall.service`，立即只去掉这两条链，其他规则不动。**停用后执行 `iptables -t mangle -S` 核对残留**，输出中不得再有 `OCTO-`，与安装前留存的内容相同。还有残留时按下一条手工去掉。查明后改正 `rules` 重新启用。停用期间不得开放钱包。
 - 单元起不来时查 `journalctl -u octo-firewall`。手工去掉时依次对 INPUT 与 FORWARD 执行 `iptables -t mangle -D <链> -j OCTO-<链>`、`iptables -t mangle -F OCTO-<链>`、`iptables -t mangle -X OCTO-<链>`。
 
 改动后运行 `python3 -B deploy/seoul/check_firewall.py`。它在一次性的 Amazon Linux 节点内用真实 systemd、Docker 与五个 internal 网络核对放行、拦截和先后次序，并核对去掉规则后确实能够访问。需要 Docker，每次 PR 由 `staging-release` 检查运行。

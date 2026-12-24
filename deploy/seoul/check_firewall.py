@@ -93,15 +93,30 @@ def table(name):
     return must(NODE, f"iptables -t {name} -S")
 
 
+def reports(expected):
+    """What the exporter says, as an unprivileged user inside the sandbox of its own unit."""
+    unit = (SEOUL / "monitor/octo-metrics.service").read_text(encoding="utf-8")
+    box = [line for line in unit.splitlines() if line.startswith(("Protect", "NoNew", "Private", "IPAddress", "UMask", "MemoryMax"))]
+    require(len(box) == 9, "采集单元的限制项有变，请核对本检查 " + " ".join(box))
+    text = docker("exec", NODE, "systemd-run", "--wait", "--pipe", "--quiet", "-p", "User=nobody", *(part for line in box for part in ("-p", line)),
+                  "-p", "WorkingDirectory=/opt/octo-monitor", "/usr/bin/python3", "-B", "-c", "import exporter; print(exporter.firewall())").stdout
+    require(text.split() == ["#", "TYPE", "lpmm_firewall_up", "gauge", "lpmm_firewall_up", str(expected)], f"采集结果应为 {expected}，实为 {text}")
+    print(f"采集项 lpmm_firewall_up 为 {expected}", flush=True)
+
+
 def build():
     docker("run", "-d", "--privileged", "--cgroupns=private", "--name", NODE, "--tmpfs", "/run", "--volume", "/var/lib/docker", IMAGE, "bash", "-c", BOOT)
     started(NODE)
-    must(NODE, "mkdir -p /etc/octo-firewall")
+    must(NODE, "mkdir -p /etc/octo-firewall /opt/octo-monitor")
+    for path in (SEOUL / "monitor/exporter.py", *(SEOUL.parents[1] / "scripts" / name for name in ("metrics.py", "services.py", "local_demo.py"))):
+        put(NODE, "/opt/octo-monitor/" + path.name, path.read_text(encoding="utf-8"))
+    must(NODE, "chmod 0755 /opt/octo-monitor; chmod 0644 /opt/octo-monitor/*")
     put(NODE, "/etc/octo-firewall/rules", (FIREWALL / "rules").read_text(encoding="utf-8"))
     put(NODE, "/etc/systemd/system/octo-firewall.service", (FIREWALL / "octo-firewall.service").read_text(encoding="utf-8"))
     # A chain of somebody else, which has to survive.
     must(NODE, "iptables -t mangle -N OTHERS; iptables -t mangle -A INPUT -j OTHERS")
     before = table("mangle")
+    reports(0)
     must(NODE, "systemctl daemon-reload; systemctl enable --now octo-firewall.service; systemctl start docker.service")
     docker("exec", "-d", NODE, "python3", "-c", LISTEN, *map(str, (*MANAGEMENT, PG, PROXY, METRICS)))
     networks = "".join(f"docker network create --internal --subnet 172.28.{n}.0/24 --gateway 172.28.{n}.1 octoport-{name} >/dev/null\n"
@@ -143,12 +158,19 @@ def rules(before):
         expect(f"拦截　{when}，跨网段、外网与元数据", through, False)
 
     holds("先于 Docker 加载")
+    reports(1)
     print("同网段流量经过规则：" + ("是" if must(NODE, "cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null || echo 0") == "1" else "否，内核未开启"), flush=True)
     loaded, docker_rules = table("mangle"), (table("filter"), table("nat"))
     must(NODE, "systemctl reload octo-firewall.service; systemctl restart octo-firewall.service; systemctl reload octo-firewall.service")
     require(table("mangle") == loaded, "重复加载后规则有变")
     must(NODE, "systemctl stop octo-firewall.service")
     require(table("mangle") == before, "停用后没有恢复原状，或动了别人的链")
+    reports(0)
+    # Rules that cannot be loaded are the same as none.
+    must(NODE, "cd /etc/octo-firewall; cp rules kept; sed -i 's/^COMMIT$/nonsense\\n&/' rules; grep -qx nonsense rules; ! systemctl start octo-firewall.service 2>/dev/null")
+    reports(0)
+    must(NODE, "systemctl stop octo-firewall.service; systemctl reset-failed octo-firewall.service; mv /etc/octo-firewall/kept /etc/octo-firewall/rules")
+    require(table("mangle") == before, "没有加载成功的规则留下了内容")
     require((table("filter"), table("nat")) == docker_rules, "动了 Docker 的规则")
     print("重复加载不变，停用后只去掉自己的两条链，Docker 的规则始终未动", flush=True)
 
