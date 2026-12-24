@@ -18,8 +18,8 @@ import (
 
 // Public prices come without a venue account. The books open empty, nothing is
 // attributed to anybody, and no quote is possible until an account reports.
-func testPublicSeed(t *testing.T) {
-	root := trialCluster(t)
+func testPublicSeed(t *testing.T, base string) {
+	root := trialCluster(t, base)
 	ctx := t.Context()
 	rt := Runtime{Root: root, Action: "migrate"}
 	config, err := rt.connection()
@@ -79,8 +79,8 @@ func testPublicSeed(t *testing.T) {
 
 // Only a current balance of both assets permits a quote or an order. A price
 // alone, an expired balance and one asset of the pair never do.
-func testUnknownInventory(t *testing.T) {
-	root := trialCluster(t)
+func testUnknownInventory(t *testing.T, base string) {
+	root := trialCluster(t, base)
 	ctx := t.Context()
 	rt := Runtime{Root: root, Action: "migrate"}
 	config, err := rt.connection()

@@ -25,7 +25,7 @@ import (
 
 // Run only against a cluster made by this test. Do not open an existing
 // service directory, load credentials, or use the network for trade reports.
-func trialCluster(t *testing.T) string {
+func trialCluster(t *testing.T, base string) string {
 	t.Helper()
 	bin := os.Getenv("LPMM_TEST_PG_BIN")
 	root, err := os.MkdirTemp("", "trial-")
@@ -49,20 +49,45 @@ func trialCluster(t *testing.T) string {
 		}
 		checkLocal(t, os.RemoveAll(root))
 	})
-	checkLocal(t, run("initdb", "-D", data, "-U", "lpmm_test", "--locale=C", "--encoding=UTF8", "--auth-local=trust", "--auth-host=reject"))
+	if base == "" {
+		checkLocal(t, run("initdb", "-D", data, "-U", "lpmm_test", "--locale=C", "--encoding=UTF8", "--auth-local=trust", "--auth-host=reject"))
+	} else {
+		checkLocal(t, os.CopyFS(data, os.DirFS(base)))
+		checkLocal(t, os.Chmod(data, 0700))
+	}
 	settings := fmt.Sprintf("listen_addresses=''\nunix_socket_directories='%s'\nunix_socket_permissions=0700\nport=59871\nlpmm.runtime='%s'\nshared_buffers='16MB'\nmax_connections=16\n", root, root)
 	checkLocal(t, os.WriteFile(filepath.Join(data, "postgresql.conf"), []byte(settings), 0600))
 	checkLocal(t, run("pg_ctl", "-D", data, "-w", "-l", filepath.Join(root, "cluster.log"), "start"))
 	return root
 }
 
+// migratedCluster installs every migration into a new cluster once, stops it
+// and returns its files. Each trial then starts a private copy instead of
+// repeating the same empty installation. The upgrade trials start from nothing.
+func migratedCluster(t *testing.T) string {
+	t.Helper()
+	root := trialCluster(t, "")
+	rt := Runtime{Root: root, Action: "migrate"}
+	config, err := rt.connection()
+	checkLocal(t, err)
+	owner, err := pgxpool.NewWithConfig(t.Context(), config)
+	checkLocal(t, err)
+	_, err = rt.prepare(t.Context(), owner, runtimeDeps{})
+	owner.Close()
+	checkLocal(t, err)
+	data := filepath.Join(root, "data")
+	checkLocal(t, exec.CommandContext(t.Context(), filepath.Join(os.Getenv("LPMM_TEST_PG_BIN"), "pg_ctl"), "-D", data, "-w", "-m", "fast", "stop").Run())
+	return data
+}
+
 func TestSpotTestnetPostgres(t *testing.T) {
+	base := migratedCluster(t)
 	t.Run("upgrade_00036", testPositionUpgrade)
 	t.Run("upgrade_00037", testWalletUpgrade)
 	t.Run("upgrade_00041", testWalletTablesUpgrade)
 	t.Run("upgrade_00043", testWalletConvertUpgrade)
-	t.Run("unknown_inventory", testUnknownInventory)
-	t.Run("public_seed", testPublicSeed)
+	t.Run("unknown_inventory", func(t *testing.T) { testUnknownInventory(t, base) })
+	t.Run("public_seed", func(t *testing.T) { testPublicSeed(t, base) })
 	for _, trial := range []struct {
 		name     string
 		side     venue.Side
@@ -76,7 +101,7 @@ func TestSpotTestnetPostgres(t *testing.T) {
 		{"split", venue.Buy, venue.Filled, "50"},
 		{"split_sell", venue.Sell, venue.Filled, "50"},
 	} {
-		t.Run(trial.name, func(t *testing.T) { trialDirection(t, trial.side, trial.terminal, trial.cap) })
+		t.Run(trial.name, func(t *testing.T) { trialDirection(t, base, trial.side, trial.terminal, trial.cap) })
 	}
 }
 
@@ -118,8 +143,8 @@ func (v *trialEvidence) Fills(ctx context.Context, key venue.Key) ([]venue.Fill,
 	return v.fills, nil
 }
 
-func trialDirection(t *testing.T, side venue.Side, terminal venue.State, limit string) {
-	root := trialCluster(t)
+func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.State, limit string) {
+	root := trialCluster(t, base)
 	ctx := t.Context()
 	rt := Runtime{Root: root, Action: "migrate"}
 	ownerCfg, err := rt.connection()

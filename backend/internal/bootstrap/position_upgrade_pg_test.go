@@ -20,7 +20,7 @@ import (
 func upgradeCluster(t *testing.T, next, seed string) (owner, worker *pgxpool.Pool) {
 	t.Helper()
 	ctx := t.Context()
-	rt := Runtime{Root: trialCluster(t), Action: "migrate"}
+	rt := Runtime{Root: trialCluster(t, ""), Action: "migrate"}
 	connect := func() *pgxpool.Pool {
 		t.Helper()
 		cfg, err := rt.connection()
