@@ -15,6 +15,13 @@ var (
 	ErrConflict = errors.New("event number belongs to different content")
 	ErrInvalid  = errors.New("invalid inbox event or observation")
 	ErrMissing  = errors.New("no such inbox event")
+	// ErrUnfiled means that a genuine event could not be stored in any form. The
+	// provider must be told that the delivery has failed, because it then holds the
+	// only copy. It always comes together with ErrInvalid.
+	ErrUnfiled = errors.New("the event could not be filed")
+	// ErrSuspended means that the event waits for a person. It is stored, so the
+	// provider need not send it again.
+	ErrSuspended = errors.New("inbox event is suspended")
 )
 
 // Key is the unique constraint (provider, delivery_event_id). The number of an
@@ -53,6 +60,9 @@ type State string
 const (
 	Received  State = "RECEIVED" // Stored but not consumed. Safe to try again.
 	Processed State = "PROCESSED"
+	// Suspended events have failed too often. Nothing about them is decided, and
+	// they are tried again only after Release.
+	Suspended State = "SUSPENDED"
 )
 
 // Result is what the first successful attempt produced. Reference names the
@@ -96,15 +106,35 @@ type Store[T Facts] interface {
 	// Receive inserts under the unique Key and commits. If the key exists with an
 	// equal digest it returns the stored record. If the digest differs it
 	// commits a conflict entry, leaves the original alone and returns ErrConflict.
+	// What it cannot hold is ErrInvalid, for example a null character in the key,
+	// the kind or the subject, and leaves nothing behind.
 	Receive(context.Context, Event) (Record, error)
 	// Consume locks the record. A processed record comes back with Replay set and
 	// apply is not called. Otherwise the writes of apply, the result and the
 	// PROCESSED state commit in one transaction. If apply or the commit fails,
-	// only the attempt count changes.
+	// only the attempt count and the time of the next attempt change. After
+	// Retry.Limit failures the event becomes SUSPENDED, and from then on Consume
+	// returns ErrSuspended. A missing key is not the fault of the event:
+	// ErrIncomparable delays it and never suspends it.
+	//
+	// An attempt is counted before it starts, or an event that kills the process
+	// would be tried for ever.
 	Consume(context.Context, Key, func(context.Context, T, Event) (Result, error)) (Record, error)
+	// Fail reports why an attempt has failed, once. Consume does it by itself. An
+	// attempt that somebody else has replaced, or that has reported before, may not
+	// change anything: the event then belongs to the newer attempt, to a person or
+	// to nobody. It returns the state of the event.
+	Fail(ctx context.Context, key Key, attempt int, cause error) (State, error)
 	// Pending lists received records, fewest attempts first and then oldest, so
 	// that one poisoned event cannot starve the rest.
 	Pending(ctx context.Context, limit int) ([]Key, error)
+	// Claim lists received events whose next attempt is due, in the order of
+	// Pending, and keeps them from every other Claim for Retry.Lease. An event
+	// that somebody is consuming right now is left out.
+	Claim(ctx context.Context, limit int) ([]Key, error)
+	// Release makes an event due at once and lets it fail Retry.Limit times again.
+	// It names who decided that and in which case. A processed event is ErrInvalid.
+	Release(ctx context.Context, key Key, by, reference string) error
 }
 
 // Change is what a handler has to act on. Before is the fact as it was and After
@@ -140,17 +170,20 @@ type Handler[T Facts] func(context.Context, T, Change) (string, error)
 type Merger[T Facts] struct {
 	sealer  *Sealer
 	handler Handler[T]
+	alarm   Alarm
 }
 
-func NewMerger[T Facts](sealer *Sealer, handler Handler[T]) (*Merger[T], error) {
-	m := &Merger[T]{sealer, handler}
+func NewMerger[T Facts](sealer *Sealer, handler Handler[T], alarm Alarm) (*Merger[T], error) {
+	m := &Merger[T]{sealer, handler, alarm}
 	if !m.usable() {
 		return nil, ErrUnconfigured
 	}
 	return m, nil
 }
 
-func (m *Merger[T]) usable() bool { return m != nil && m.sealer.usable() && m.handler != nil }
+func (m *Merger[T]) usable() bool {
+	return m != nil && m.sealer.usable() && m.handler != nil && m.alarm != nil
+}
 
 // Apply merges one observation inside the caller's transaction. Synchronous
 // answers, queries and statement lines call it directly and name their Source.
@@ -170,6 +203,11 @@ func (m *Merger[T]) Apply(ctx context.Context, tx T, from Source, e Evidence) (R
 	// The precision of the database, or one moment would read as two.
 	e.Fact.At = e.Fact.At.UTC().Truncate(time.Microsecond)
 	merged, err := m.sealer.Merge(before, e)
+	var key *Incomparable
+	if errors.As(err, &key) {
+		key.Source = from
+		m.alarm(ctx, Incident{KeyMissing, key.Subject, from, key.Missing})
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -203,26 +241,57 @@ func New[T Facts](store Store[T], merger *Merger[T]) (*Service[T], error) {
 	return &Service[T]{merger, store}, nil
 }
 
-// Accept stores an event before it tries to consume it. After an error other
-// than ErrConflict or ErrInvalid the event may be stored already: the provider
+// Accept stores an event before it tries to consume it. An event that the store
+// refuses is stored as unreadable instead, so that its bytes are kept and somebody
+// reviews them. ErrUnfiled means that even this was impossible. After an error
+// other than ErrConflict or ErrInvalid the event may be stored already: the provider
 // may repeat it, or Resume finishes it.
 func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
-	if e.Key.Provider == "" || e.Key.EventID == "" || e.Fact.Subject == "" || e.Digest != sha256.Sum256(e.Raw) {
-		return Record{}, ErrInvalid
+	if e.Key.Provider == "" || e.Key.EventID == "" || e.Digest != sha256.Sum256(e.Raw) {
+		return s.unfiled(ctx, e)
 	}
-	if r, err := s.store.Receive(ctx, e); err != nil {
-		return r, err
+	original, r, err := e, Record{}, ErrInvalid // For an event about nothing.
+	if e.Fact.Subject != "" {
+		r, err = s.store.Receive(ctx, e)
 	}
-	return s.store.Consume(ctx, e.Key, s.apply)
+	refused := errors.Is(err, ErrInvalid) && e.Kind != ports.EventUnreadable
+	if refused {
+		// Genuine, but it says something that the store cannot hold, for example a
+		// null character or a number that is too long. Nothing of that is used any more, only the bytes.
+		e = unreadable(e.Key, e.Digest, e.Raw, codeRefused)
+		r, err = s.store.Receive(ctx, e)
+	}
+	if errors.Is(err, ErrInvalid) {
+		return s.unfiled(ctx, original)
+	}
+	if closed, ok := errors.AsType[*Incomparable](err); ok {
+		// The number is known, and only the old key can tell a repeat from a conflict.
+		s.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})
+	}
+	if err != nil || r.State == Suspended {
+		return r, err // A person decides when it is tried again, not the provider.
+	}
+	if refused && r.State == Received {
+		s.alarm(ctx, Incident{Kind: Refused, Subject: e.Fact.Subject, Source: Source{Webhook, e.Key.EventID}})
+	}
+	return s.consume(ctx, e.Key)
 }
 
-// Resume consumes stored events that failed or were interrupted. One failure
-// does not stop the others.
+// unfiled reports an event of which nothing is left here. Its own number may be
+// what the store refused, so it is cut and quoted.
+func (s *Service[T]) unfiled(ctx context.Context, e Event) (Record, error) {
+	s.alarm(ctx, Incident{Kind: Unfiled, Subject: "digest:" + ports.Digest(sha256.Sum256(e.Raw)).String(), Source: Source{Webhook, fmt.Sprintf("%.128q", e.Key.EventID)}})
+	return Record{}, errors.Join(ErrInvalid, ErrUnfiled)
+}
+
+// Resume consumes stored events that failed or were interrupted and are due
+// again. Several processes may call it at the same time. One failure does not
+// stop the others.
 func (s *Service[T]) Resume(ctx context.Context, limit int) (int, error) {
-	keys, err := s.store.Pending(ctx, limit)
+	keys, err := s.store.Claim(ctx, limit)
 	done := 0
 	for _, key := range keys {
-		_, failure := s.store.Consume(ctx, key, s.apply)
+		_, failure := s.consume(ctx, key)
 		if failure != nil {
 			err = errors.Join(err, fmt.Errorf("event %s/%s: %w", key.Provider, key.EventID, failure))
 			continue
@@ -230,6 +299,21 @@ func (s *Service[T]) Resume(ctx context.Context, limit int) (int, error) {
 		done++
 	}
 	return done, err
+}
+
+// consume tells the people on duty what Apply could not: that the event itself
+// cannot be opened, or that it has failed for the last time.
+func (s *Service[T]) consume(ctx context.Context, key Key) (Record, error) {
+	r, err := s.store.Consume(ctx, key, s.apply)
+	from := Source{Webhook, key.EventID}
+	var closed *Incomparable
+	if errors.As(err, &closed) && closed.Source == (Source{}) {
+		s.alarm(ctx, Incident{KeyMissing, closed.Subject, from, closed.Missing})
+	}
+	if err != nil && r.State == Suspended {
+		s.alarm(ctx, Incident{Kind: NeedsPerson, Subject: r.Event.Fact.Subject, Source: from})
+	}
+	return r, err
 }
 
 func (s *Service[T]) apply(ctx context.Context, tx T, e Event) (Result, error) {

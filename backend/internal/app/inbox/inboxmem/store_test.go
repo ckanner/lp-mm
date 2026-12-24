@@ -12,9 +12,12 @@ import (
 )
 
 func TestStore(t *testing.T) {
-	m := inboxmem.New()
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	retry := inbox.Retry{Limit: 4, First: time.Hour, Max: 3 * time.Hour, Lease: 5 * time.Hour}
+	m := inboxmem.NewRetrying(retry, func() time.Time { return now })
 	inboxtest.Store[*inboxmem.Tx]{
-		Store: m, Within: m.Within, Grace: 20 * time.Millisecond,
+		Store: m, Within: m.Within, Grace: 20 * time.Millisecond, Retry: retry,
+		Later:     func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil },
 		Post:      func(_ context.Context, tx *inboxmem.Tx, effect string) error { tx.Post(effect); return nil },
 		Effects:   func(context.Context) ([]string, error) { return m.Effects(), nil },
 		Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return m.Conflicts(key), nil },
