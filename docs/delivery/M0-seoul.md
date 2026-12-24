@@ -186,7 +186,13 @@ U4、U5、U7、U8、R3、W4 共用同一段核对，不再以 `postmaster.pid` �
 
 | 命令 | 结果 |
 |---|---|
-CHECKROWS
+| `check_stop.py --rounds 3` | 退出 0，结果见上表。CI 以 `--rounds 10` 运行 |
+| `check_steps.py --previous b15f8f9`（36 到 37），本机整套一遍 | **退出 1**。U8 在 `data` 不在原位时的提示已改，用例仍核对旧文字。提示补上「先续做 R2」并更正用例后，只补跑该处及其后的全部步骤，退出 0。整套以 CI 结果为准 |
+| 新增情形 | 单元不是 `mixed`，崩溃后有无 pid 文件，到时限强制结束，空闲时强制结束后放行，关闭检查点后还有提交（U4、U5、U7、U8、R3、W4 均拒绝），日志不可读，R4 找回已确认的写入且原数据不变，`docker network` 三个命令被挂起 |
+| 说明的 4 个反例：不识别检查点之后的日志、U4 不核对 `KillMode`、R4 不建 `recovery.signal`、W3 查询不限时 | 均退出 1 |
+| 单测的反例 | 单元 12 种改法，nomad、docker 限时 17 种写法，数据库限时 9 种，CI 步骤 5 种，均被识别 |
+| `python3 -B -m unittest tests.test_seoul_steps tests.test_seoul_container` | 退出 0，20 项。整套单测由 CI 运行 |
+| `node --test tests/*.test.mjs`、`check_tracker.py`、`gitleaks`、`git diff --check` | 退出 0 |
 
 首轮反例 13 个，均使检查失败：钱包缺省开启、钱包占用平台网络、改用公网域名、公网边缘指向钱包、开关给到钱包、`ops_backend` 覆盖钱包、只读目录串用、内存超出预留、路由上限缺失、清单缺 wallet、漏测钱包拒启，以及钱包产物混入平台或运营接口。
 
