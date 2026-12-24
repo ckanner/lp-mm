@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -28,13 +29,14 @@ type Registration struct {
 type SignIn struct {
 	ports.Redacted
 	Email, Password ports.Secret
+	Code            ports.Secret // Of the authenticator, if one is bound.
 	// Device is what this browser was given when its customer signed in before.
 	Device   ports.Secret
 	Recovery bool
 }
 
-// Pass is what a successful sign-in hands to the browser. Without a new Device
-// the browser keeps the one it has.
+// Pass is what a successful sign-in, or a change that ended all sessions, hands
+// to the browser. Without a new Device the browser keeps the one it has.
 type Pass struct {
 	ports.Redacted
 	Ticket  authn.Ticket
@@ -58,12 +60,17 @@ type Hasher interface {
 	Verify(context.Context, ports.Secret, Credential) (bool, error)
 }
 
-// Link is a one-time token by its digest, and the letter that carries it.
+// Link is a one-time token by its digest, and the letter that carries it. A
+// letter without a purpose has no token.
 type Link struct {
 	ports.Redacted
-	Digest []byte
-	Letter Letter
+	Digest  []byte
+	Purpose string
+	Letter  Letter
 }
+
+// Writer makes a letter once the store knows who gets it.
+type Writer func(to ports.Secret, locale string) Link
 
 type NewUser struct {
 	ports.Redacted
@@ -71,16 +78,24 @@ type NewUser struct {
 	Email       ports.Secret
 	Credential  Credential
 	Link        Link
+	// Notice goes to the customer who has this address already.
+	Notice Writer
 }
 
-// Challenge is what a password is checked against. Without a user the UID is
-// empty and the credential missing.
+// Challenge is what a customer is checked against, as it was At one moment of
+// the database clock. Without a user the UID is empty and the credential missing.
 type Challenge struct {
 	ports.Redacted
-	UID                 string
-	Credential          Credential
-	Login, Identity     int64
-	Disabled, TwoFactor bool
+	UID, Locale        string
+	Email              ports.Secret
+	Credential, Fund   Credential
+	Login, Identity    int64
+	Disabled, Verified bool
+	// Pending is an authenticator that has not proved itself yet.
+	Factor, Pending Factor
+	At              time.Time
+	// Step is the window of the code that was right. The store spends it.
+	Step int64
 	// Device is the digest of a browser that this customer has signed in with.
 	Device []byte
 }
@@ -116,9 +131,10 @@ type Store interface {
 	Register(context.Context, Origin, NewUser) (time.Time, error)
 	// Challenge counts an attempt before it is judged. Open gives it back.
 	Challenge(ctx context.Context, from Origin, email ports.Secret, device []byte) (Challenge, error)
-	// Waive gives back an attempt that nobody has judged.
+	// Waive gives back an attempt that nobody has judged, or whose password was right.
 	Waive(context.Context, Origin, ports.Secret, Challenge) error
-	Reject(ctx context.Context, from Origin, email ports.Secret, uid, reason string) error
+	// Reject records a wrong proof under the kind of what it was for.
+	Reject(ctx context.Context, from Origin, email ports.Secret, uid, kind, reason string) error
 	Open(context.Context, Origin, ports.Secret, Challenge, Entry) (Session, error)
 	Read(context.Context, Entry) (Session, error)
 	Renew(ctx context.Context, from Origin, old, next Entry) (Session, error)
@@ -127,6 +143,32 @@ type Store interface {
 	Verify(ctx context.Context, from Origin, who Session, token []byte) error
 	// Invite sends another link, unless one was sent just now.
 	Invite(context.Context, Origin, Session, Link) (time.Time, error)
+	// Examine counts a proof of somebody who is known. Pardon gives it back.
+	Examine(ctx context.Context, from Origin, uid string, next ...Look) (Challenge, error)
+	Pardon(context.Context, Origin, Challenge) error
+	// Guess counts a look at a second secret, for the customer and not for the
+	// identity. Spare gives it back to whoever knew the secret, and to nobody else.
+	Guess(ctx context.Context, from Origin, c Challenge, at Look, next ...Look) error
+	Spare(context.Context, Origin, Challenge, Look) error
+	// Forget writes to the customer of an address, if there is one. A browser that
+	// this customer uses has no daily limit, which strangers could use up.
+	Forget(ctx context.Context, from Origin, email ports.Secret, device []byte, letter Writer) (time.Time, error)
+	// Redeem finds the customer of a link that can still be used.
+	Redeem(ctx context.Context, token []byte, purpose string) (Challenge, error)
+	// Apply makes one change of a proved customer, ends all sessions and links and
+	// starts the cooldown. Whoever changed something first makes it a conflict.
+	Apply(context.Context, Origin, Challenge, Change) (Session, error)
+	Enroll(context.Context, Origin, Challenge, Factor) (time.Time, error)
+	SetLocale(ctx context.Context, uid, locale string) error
+	Propose(context.Context, Origin, Challenge, Proposal) (EmailChange, error)
+	EmailChange(ctx context.Context, uid string) (EmailChange, error)
+	Cancel(ctx context.Context, from Origin, uid string) (EmailChange, error)
+	// Confirm takes one side of a change. The second one completes it, and then
+	// the browser is known by device.
+	Confirm(ctx context.Context, from Origin, who Session, token, device []byte) (EmailChange, error)
+	Recover(context.Context, Origin, Challenge, Request) (Recovery, error)
+	Recovery(ctx context.Context, uid string) (Recovery, error)
+	Review(context.Context, Origin, Review) (Recovery, error)
 }
 
 // Service has no letters while no mail server is configured. Then nobody can
@@ -135,6 +177,7 @@ type Service struct {
 	Store   Store
 	Hasher  Hasher
 	Letters *Letters
+	Brand   string // Shown by the authenticator.
 	Rules   Rules
 	// Answers that must look alike also take the same time: whole steps of this
 	// length. A busy machine takes more of them, and still shows nothing between.
@@ -185,11 +228,16 @@ func (s Service) Register(ctx context.Context, from Origin, in Registration) (ti
 		return time.Time{}, s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Dismiss(ctx, from, in.Email) }, err)
 	}
 	link := s.Letters.link(in.Email, in.Locale, VerifyEmail, s.Rules.Link)
-	return s.Store.Register(ctx, from, NewUser{UID: rand.Text()[:16], Locale: in.Locale, Email: in.Email, Credential: credential, Link: link})
+	return s.Store.Register(ctx, from, NewUser{UID: rand.Text()[:16], Locale: in.Locale, Email: in.Email, Credential: credential, Link: link,
+		Notice: s.writer(accountExists)})
+}
+
+func (s Service) writer(kind Kind) Writer {
+	return func(to ports.Secret, locale string) Link { return s.Letters.link(to, locale, kind, s.Rules.Link) }
 }
 
 // SignIn has one answer for an unknown address, a wrong password and a disabled
-// account. A second factor cannot be checked yet, so it is never skipped.
+// account. Whoever has the password learns that a code is missing.
 func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, error) {
 	defer s.even(ctx, s.Now())
 	refuse := func(err error) (Pass, error) { return Pass{}, err }
@@ -197,9 +245,10 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 	if err != nil {
 		return refuse(err)
 	}
+	waive := func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }
 	proved, err := s.Hasher.Verify(ctx, in.Password, c.Credential)
 	if err != nil {
-		return refuse(s.unjudged(ctx, func(ctx context.Context) error { return s.Store.Waive(ctx, from, in.Email, c) }, err))
+		return refuse(s.unjudged(ctx, waive, err))
 	}
 	reason := ""
 	switch {
@@ -211,7 +260,7 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 		reason = "DISABLED"
 	}
 	if reason != "" {
-		if err = s.Store.Reject(ctx, from, in.Email, c.UID, reason); err != nil {
+		if err = s.Store.Reject(ctx, from, in.Email, c.UID, "SIGN_IN", reason); err != nil {
 			return refuse(err)
 		}
 		return refuse(ErrCredentials)
@@ -219,19 +268,48 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 	scope := ScopeFull
 	if in.Recovery {
 		scope = ScopeRecovery
-	} else if c.TwoFactor {
-		return refuse(ErrUnavailable)
+	} else if c.Factor.ID != "" {
+		if in.Code == (ports.Secret{}) {
+			// The password was right, so this was no failure.
+			return refuse(s.unjudged(ctx, waive, ErrCodeMissing))
+		}
+		// Nor is it one when nobody looks at the code. The lock of the code would
+		// otherwise lock the address and this network as well.
+		live, err := s.Store.Examine(ctx, from, c.UID, AtCode)
+		if err != nil {
+			return refuse(s.unjudged(ctx, waive, err))
+		}
+		if err = s.Store.Guess(ctx, from, live, AtCode); err != nil {
+			return refuse(s.unjudged(ctx, func(ctx context.Context) error {
+				return errors.Join(s.Store.Pardon(ctx, from, live), waive(ctx))
+			}, err))
+		}
+		if c.Step = c.Factor.step(in.Code, live.At); c.Step == 0 {
+			if err = s.Store.Reject(ctx, from, in.Email, c.UID, "SIGN_IN", "BAD_CODE"); err != nil {
+				return refuse(err)
+			}
+			return refuse(ErrCode)
+		}
+		if err = s.known(ctx, from, live, AtCode); err != nil {
+			return refuse(err)
+		}
 	}
 	out := Pass{Ticket: authn.Issue()}
 	next := entry(out.Ticket, scope)
-	if c.Device == nil && scope == ScopeFull {
-		out.Device, out.Keep = ports.NewSecret(newToken()), s.Rules.Device
-		next.Device = deviceDigest(out.Device)
+	if scope == ScopeFull {
+		s.know(&out, &next)
 	}
 	if out.Session, err = s.Store.Open(ctx, from, in.Email, c, next); err != nil {
 		return refuse(err)
 	}
 	return out, nil
+}
+
+// know makes this browser a known one, or lets it stay one for the full time
+// again. An older proof of it runs out by itself.
+func (s Service) know(out *Pass, next *Entry) {
+	out.Device, out.Keep = ports.NewSecret(newToken()), s.Rules.Device
+	next.Device = deviceDigest(out.Device)
 }
 
 func deviceDigest(device ports.Secret) []byte {

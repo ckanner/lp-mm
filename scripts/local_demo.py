@@ -219,7 +219,7 @@ def healthy(procs):
     require(all(x.poll() is None for x in procs), "子进程提前退出，请检查端口和隔离条件")
 
 
-def request(root, port, host, path, payload=None, headers=None):
+def request(root, port, host, path, payload=None, headers=None, method=None):
     # Always dial a literal loopback IP. Verify the certificate against this
     # run's root only. No system proxy, remote resolver, redirect or retry.
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -232,7 +232,7 @@ def request(root, port, host, path, payload=None, headers=None):
             fields["Content-Type"] = "application/json"
             body = json.dumps(payload)
         fields.update(headers or {})
-        conn.request("POST" if body else "GET", path, body, fields)
+        conn.request(method or ("POST" if body else "GET"), path, body, fields)
         resp = conn.getresponse()
         return resp.status, resp.headers, resp.read(1 << 20)
 
@@ -251,9 +251,9 @@ def wait_for(root, procs, port, host, path):
     require(STOP, "回环 TLS 服务未按时就绪")
 
 
-def otp(secret, second):
+def otp(secret, second, name="sha256"):
     seed = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    digest = hmac.digest(seed, struct.pack(">Q", second // 30), "sha256")
+    digest = hmac.digest(seed, struct.pack(">Q", second // 30), name)
     number = struct.unpack_from(">I", digest, digest[-1] & 15)[0] & 0x7fffffff
     return f"{number % 1000000:06d}"
 

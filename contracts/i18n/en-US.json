@@ -286,6 +286,8 @@
   "mail.changeEmailOld.body": "Someone asked to move your account from this email address to a new one. If it was you, open this link within {minutes} minutes to approve the change: {link}. If it was not you, do not open the link; change your password now and contact {supportEmail}.",
   "mail.changeEmailNew.subject": "Confirm your new {brand} email address",
   "mail.changeEmailNew.body": "An account asked to use this address as its new sign-in email. If it was you, open this link within {minutes} minutes to confirm: {link}. If it was not you, ignore this email.",
+  "mail.accountExists.subject": "You already have a {brand} account",
+  "mail.accountExists.body": "Someone tried to sign up to {brand} with this email address, and you already have an account. Open this link to sign in or reset your password: {link}. If this was not you, ignore this email; nothing about your account has changed.",
   "locale.zh-CN": "中文",
   "locale.en-US": "English",
   "page.signIn": "Sign in",

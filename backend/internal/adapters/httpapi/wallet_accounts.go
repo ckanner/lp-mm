@@ -27,6 +27,7 @@ type Accounts interface {
 	SignOut(context.Context, auth.Origin, authn.Ticket) error
 	SendVerification(context.Context, auth.Origin, auth.Session) (time.Time, error)
 	VerifyEmail(context.Context, auth.Origin, auth.Session, ports.Secret) error
+	Security
 }
 
 const (
@@ -42,8 +43,7 @@ const (
 // openRoutes need no session. Every other one is refused without a live one,
 // also while it has no use case yet.
 var openRoutes = []string{registerRoute, signInRoute,
-	routes.ForgotPasswordMethod + " " + routes.ForgotPasswordPath, routes.ResetPasswordMethod + " " + routes.ResetPasswordPath,
-	routes.ConfirmEmailChangeMethod + " " + routes.ConfirmEmailChangePath}
+	forgotRoute, resetRoute}
 
 func instant(t time.Time) string {
 	if t.IsZero() {
@@ -106,7 +106,7 @@ func (w Wallet) answer(ctx context.Context, c *app.RequestContext, r id.Request,
 	if call == nil {
 		return nil, auth.ErrUnavailable
 	}
-	if len(c.URI().QueryString()) != 0 || !c.IsGet() && !sentJSON(c) {
+	if len(c.URI().QueryString()) != 0 || !c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c) {
 		return nil, auth.ErrInvalid
 	}
 	return call(ctx, c, from, ticket, who)
@@ -118,6 +118,10 @@ func (w Wallet) calls() map[string]walletCall {
 	return map[string]walletCall{
 		registerRoute: w.register, signInRoute: w.signIn, readRoute: readSession, renewRoute: w.renew,
 		signOutRoute: w.signOut, sendRoute: w.sendVerification, verifyRoute: w.verifyEmail,
+		forgotRoute: w.forgotPassword, resetRoute: w.resetPassword, passwordRoute: w.changePassword, fundRoute: w.setFundPassword,
+		changeRoute: w.changeEmail, readChangeRoute: w.readEmailChange, cancelChangeRoute: w.cancelEmailChange, confirmChangeRoute: w.confirmEmailChange,
+		enrollRoute: w.enrollTotp, bindRoute: w.confirmTotp, recoveryMailRoute: w.sendRecoveryMail, recoverRoute: w.startRecovery, readRecoveryRoute: w.readRecovery,
+		localeRoute: w.setLocale,
 	}
 }
 
@@ -132,6 +136,16 @@ const walletCookie = "; Path=/; Secure; HttpOnly; SameSite=Strict"
 
 func (w Wallet) enter(c *app.RequestContext, t authn.Ticket) {
 	c.Response.Header.Add("Set-Cookie", w.cookie()+"="+t.Cookie()+walletCookie)
+}
+
+func (w Wallet) leave(c *app.RequestContext) {
+	c.Response.Header.Add("Set-Cookie", w.cookie()+"=; Max-Age=0"+walletCookie)
+}
+
+func (w Wallet) know(c *app.RequestContext, p auth.Pass) {
+	if p.Device != (ports.Secret{}) {
+		c.Response.Header.Add("Set-Cookie", w.cookie()+deviceCookie+"="+p.Device.Reveal()+"; Max-Age="+strconv.Itoa(int(p.Keep.Seconds()))+walletCookie)
+	}
 }
 
 // The browser of a customer who has signed in before says so in a cookie of its
@@ -173,14 +187,17 @@ func (w Wallet) signIn(ctx context.Context, c *app.RequestContext, from auth.Ori
 	if err := w.decode(c, &in); err != nil {
 		return nil, err
 	}
-	p, err := w.Accounts.SignIn(ctx, from, auth.SignIn{Email: ports.NewSecret(in.Email), Password: ports.NewSecret(in.Password), Device: w.device(c), Recovery: in.GetRecovery()})
+	p, err := w.Accounts.SignIn(ctx, from, auth.SignIn{Email: ports.NewSecret(in.Email), Password: ports.NewSecret(in.Password), Code: ports.NewSecret(in.GetOtp()), Device: w.device(c), Recovery: in.GetRecovery()})
+	return w.entered(c, p, err)
+}
+
+// entered puts the session of a pass into the browser.
+func (w Wallet) entered(c *app.RequestContext, p auth.Pass, err error) (proto.Message, error) {
 	if err != nil {
 		return nil, err
 	}
 	w.enter(c, p.Ticket)
-	if p.Device != (ports.Secret{}) {
-		c.Response.Header.Add("Set-Cookie", w.cookie()+deviceCookie+"="+p.Device.Reveal()+"; Max-Age="+strconv.Itoa(int(p.Keep.Seconds()))+walletCookie)
-	}
+	w.know(c, p)
 	return described(p.Ticket, p.Session), nil
 }
 
@@ -207,7 +224,7 @@ func (w Wallet) signOut(ctx context.Context, c *app.RequestContext, from auth.Or
 	if err := w.Accounts.SignOut(ctx, from, t); err != nil {
 		return nil, err
 	}
-	c.Response.Header.Add("Set-Cookie", w.cookie()+"=; Max-Age=0"+walletCookie)
+	w.leave(c)
 	return nil, nil
 }
 

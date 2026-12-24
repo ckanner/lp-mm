@@ -28,13 +28,17 @@ type WalletAuth struct {
 }
 
 const (
-	purposeVerify = "VERIFY_EMAIL"
-	guardPeer     = "IP"
-	guardPair     = "PAIR"
-	guardEmail    = "EMAIL"
-	guardSignup   = "SIGNUP"
-	guardMail     = "MAIL"
-	mailAttempts  = 5
+	guardPeer    = "IP"
+	guardPair    = "PAIR"
+	guardEmail   = "EMAIL"
+	guardSignup  = "SIGNUP"
+	guardMail    = "MAIL"
+	guardForgot  = "FORGOT"
+	guardAsked   = "FORGOT_PAIR"
+	guardProof   = "PROOF"
+	guardNotice  = "NOTICE_DAY"
+	daily        = "_DAY" // Of the same kind, for a whole day.
+	mailAttempts = 5
 )
 
 func NewWalletAuth(store *Store, entity string, vault *Vault, rules walletauth.Rules) (*WalletAuth, error) {
@@ -52,13 +56,14 @@ type digests struct {
 	current []byte
 	version int32
 	all     [][]byte
+	keys    []int32 // Of all, in the same order.
 }
 
 func (v *Vault) digests(parts func(key []byte) []byte) digests {
 	d := digests{version: v.current}
 	for version, k := range v.keys {
 		sum := parts(k.digest)
-		d.all = append(d.all, sum)
+		d.all, d.keys = append(d.all, sum), append(d.keys, version)
 		if version == v.current {
 			d.current = sum
 		}
@@ -119,20 +124,35 @@ type counter struct {
 	digests
 	kind    string
 	allowed int
+	window  time.Duration // The usual one, if it is missing.
+}
+
+// span is the window of a counter. The lock of a day ends with that day.
+func (s *WalletAuth) span(c counter) (us int64, rest bool) {
+	if c.window == 0 {
+		c.window = s.rules.Window
+	}
+	return micros(c.window), c.window == walletauth.Day
 }
 
 func tiers(kind string, all [3]digests, allowed walletauth.Tiers) []counter {
 	var out []counter
 	for i, most := range [3]int{allowed.Own, allowed.Near, allowed.Wide} {
 		if all[i].current != nil {
-			out = append(out, counter{all[i], kind, most})
+			out = append(out, counter{digests: all[i], kind: kind, allowed: most})
 		}
 	}
 	return out
 }
 
-func (s *WalletAuth) peers(who subject) []counter {
-	return tiers(guardPeer, who.sources, s.rules.Peer)
+// peers of a known browser are its own network only. The wider ones are shared
+// with strangers, who could use them up.
+func (s *WalletAuth) peers(who subject, device []byte) []counter {
+	all := tiers(guardPeer, who.sources, s.rules.Peer)
+	if device != nil {
+		return all[:1]
+	}
+	return all
 }
 
 // pairs of a known browser are its own, whatever network it is in. Whoever
@@ -142,7 +162,7 @@ func (s *WalletAuth) pairs(who subject, device []byte) []counter {
 		return tiers(guardPair, who.pairs, s.rules.Pair)
 	}
 	own := s.vault.digests(func(key []byte) []byte { return keyed(key, "device", string(device)) })
-	return []counter{{own, guardPair, s.rules.Pair.Own}}
+	return []counter{{digests: own, kind: guardPair, allowed: s.rules.Pair.Own}}
 }
 
 func micros(d time.Duration) int64 { return d.Microseconds() }
@@ -188,31 +208,72 @@ func (s *WalletAuth) log(ctx context.Context, f *Facts, who subject, uid, kind, 
 
 // count adds one attempt and reports a lock that is running or that it starts.
 func (s *WalletAuth) count(ctx context.Context, f *Facts, who subject, c counter) (time.Time, error) {
+	locked, _, err := s.tally(ctx, f, who, c)
+	return locked, err
+}
+
+// tally tells also how many attempts there are and when the window ends.
+func (s *WalletAuth) tally(ctx context.Context, f *Facts, who subject, c counter) (time.Time, db.CountWalletAttemptRow, error) {
+	var row db.CountWalletAttemptRow
 	if err := f.q.PrepareWalletGuard(ctx, db.PrepareWalletGuardParams{EntityID: s.entity, Kind: c.kind, SubjectHmac: c.current, KeyVersion: c.version, Digests: c.all}); err != nil {
-		return time.Time{}, err
+		return time.Time{}, row, err
 	}
-	row, err := f.q.CountWalletAttempt(ctx, db.CountWalletAttemptParams{EntityID: s.entity, Kind: c.kind, Digests: c.all, Allowed: int32(c.allowed), WindowUs: micros(s.rules.Window)})
+	us, rest := s.span(c)
+	row, err := f.q.CountWalletAttempt(ctx, db.CountWalletAttemptParams{EntityID: s.entity, Kind: c.kind, Digests: c.all, Allowed: int32(c.allowed), WindowUs: us, Rest: rest})
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, row, err
 	}
 	if row.Began {
 		err = s.log(ctx, f, who, "", "LOCK", c.kind)
 	}
-	if row.LockedUntil.Time.Unix() == 0 {
-		return time.Time{}, err
-	}
-	return moment(row.LockedUntil), err
+	return ending(row.LockedUntil), row, err
 }
 
-// countAll stops at the first lock. Everybody counts from the narrow network to
-// the wide one, so two of them never wait for each other.
+func ending(at pgtype.Timestamptz) time.Time {
+	if at.Time.Unix() == 0 {
+		return time.Time{}
+	}
+	return moment(at)
+}
+
+func latest(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return b
+	}
+	return a
+}
+
+// countAll stops at the first lock and gives back what it has counted by then:
+// nobody judges a refused attempt. The answer waits for whatever else would
+// refuse the next one. Everybody counts from the narrow network to the wide one,
+// so two of them never wait for each other.
 func (s *WalletAuth) countAll(ctx context.Context, f *Facts, who subject, all []counter) (time.Time, error) {
-	for _, c := range all {
-		if locked, err := s.count(ctx, f, who, c); err != nil || !locked.IsZero() {
+	for i, c := range all {
+		locked, err := s.count(ctx, f, who, c)
+		if err != nil {
 			return locked, err
+		}
+		if !locked.IsZero() {
+			if err = s.giveBack(ctx, f, false, all[:i]); err != nil {
+				return locked, err
+			}
+			return s.until(ctx, f, locked, all[i+1:])
 		}
 	}
 	return time.Time{}, nil
+}
+
+// until is the end of the last of these limits that have been reached.
+func (s *WalletAuth) until(ctx context.Context, f *Facts, locked time.Time, all []counter) (time.Time, error) {
+	for _, c := range all {
+		us, _ := s.span(c)
+		ends, err := f.q.WalletAttemptsEnd(ctx, db.WalletAttemptsEndParams{EntityID: s.entity, Kind: c.kind, Digests: c.all, Allowed: int32(c.allowed), WindowUs: us})
+		if err != nil {
+			return locked, err
+		}
+		locked = latest(locked, ending(ends))
+	}
+	return locked, nil
 }
 
 func (s *WalletAuth) giveBack(ctx context.Context, f *Facts, clear bool, all []counter) error {
@@ -226,21 +287,25 @@ func (s *WalletAuth) giveBack(ctx context.Context, f *Facts, clear bool, all []c
 
 // turn lets one letter pass per interval and says when the next one may follow.
 func (s *WalletAuth) turn(ctx context.Context, f *Facts, kind string, d digests) (time.Time, bool, error) {
+	return s.turnAfter(ctx, f, kind, d, s.rules.Resend)
+}
+
+func (s *WalletAuth) turnAfter(ctx context.Context, f *Facts, kind string, d digests, gap time.Duration) (time.Time, bool, error) {
 	if err := f.q.PrepareWalletGuard(ctx, db.PrepareWalletGuardParams{EntityID: s.entity, Kind: kind, SubjectHmac: d.current, KeyVersion: d.version, Digests: d.all}); err != nil {
 		return time.Time{}, false, err
 	}
-	taken, err := f.q.TakeWalletTurn(ctx, db.TakeWalletTurnParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(s.rules.Resend)})
+	taken, err := f.q.TakeWalletTurn(ctx, db.TakeWalletTurnParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(gap)})
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	ends, err := f.q.WalletTurnEnds(ctx, db.WalletTurnEndsParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(s.rules.Resend)})
+	ends, err := f.q.WalletTurnEnds(ctx, db.WalletTurnEndsParams{EntityID: s.entity, Kind: kind, Digests: d.all, GapUs: micros(gap)})
 	return moment(ends), taken > 0, err
 }
 
 func (s *WalletAuth) Admit(ctx context.Context, from walletauth.Origin, email ports.Secret) error {
 	who := s.about(from, email)
 	return s.decide(ctx, "admit", func(f *Facts) (walletauth.Refusal, error) {
-		locked, err := s.countAll(ctx, f, who, s.peers(who))
+		locked, err := s.countAll(ctx, f, who, s.peers(who, nil))
 		if err != nil || !locked.IsZero() {
 			return walletauth.Limited(locked), err
 		}
@@ -255,11 +320,16 @@ func (s *WalletAuth) Admit(ctx context.Context, from walletauth.Origin, email po
 func (s *WalletAuth) Dismiss(ctx context.Context, from walletauth.Origin, email ports.Secret) error {
 	who := s.about(from, email)
 	return s.decide(ctx, "dismiss", func(f *Facts) (walletauth.Refusal, error) {
-		if err := s.giveBack(ctx, f, false, s.peers(who)); err != nil {
-			return granted, err
-		}
-		return granted, f.q.ReturnWalletTurn(ctx, db.ReturnWalletTurnParams{EntityID: s.entity, Kind: guardSignup, Digests: who.email.all})
+		return granted, s.dismiss(ctx, f, who)
 	})
+}
+
+// dismiss gives back what Admit has counted.
+func (s *WalletAuth) dismiss(ctx context.Context, f *Facts, who subject) error {
+	if err := s.giveBack(ctx, f, false, s.peers(who, nil)); err != nil {
+		return err
+	}
+	return f.q.ReturnWalletTurn(ctx, db.ReturnWalletTurnParams{EntityID: s.entity, Kind: guardSignup, Digests: who.email.all})
 }
 
 func (s *WalletAuth) address(uid string) []byte {
@@ -286,6 +356,9 @@ func (s *WalletAuth) Register(ctx context.Context, from walletauth.Origin, in wa
 			return granted, err
 		}
 		if !readable {
+			if err = s.dismiss(ctx, f, who); err != nil {
+				return granted, err
+			}
 			return walletauth.ErrUnavailable, s.log(ctx, f, who, "", "REGISTER", "UNKNOWN_KEY")
 		}
 		taken, err := f.q.WalletAddressTaken(ctx, db.WalletAddressTakenParams{EntityID: s.entity, Digests: who.email.all})
@@ -306,18 +379,19 @@ func (s *WalletAuth) Register(ctx context.Context, from walletauth.Origin, in wa
 		}
 		again = moment(ends)
 		if taken != "" {
+			if err = s.notify(ctx, f, who, who.email, taken, in.Notice); err != nil {
+				return granted, err
+			}
 			return granted, s.log(ctx, f, who, taken, "REGISTER", "EMAIL_TAKEN")
 		}
-		c := in.Credential
 		if err = f.q.AddWalletUser(ctx, db.AddWalletUserParams{EntityID: s.entity, Uid: in.UID, Locale: in.Locale, KeyVersion: s.vault.current,
 			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current}); err != nil {
 			return granted, err
 		}
-		if err = f.q.AddWalletCredential(ctx, db.AddWalletCredentialParams{EntityID: s.entity, Uid: in.UID, Revision: 1, MemoryKib: c.MemoryKiB, Iterations: c.Iterations,
-			Parallelism: c.Parallelism, Salt: c.Salt, PasswordHash: c.Hash}); err != nil {
+		if err = s.password(ctx, f, in.UID, 1, in.Credential); err != nil {
 			return granted, err
 		}
-		if err = s.send(ctx, f, in.UID, purposeVerify, in.Link); err != nil {
+		if err = s.send(ctx, f, in.UID, in.Link); err != nil {
 			return granted, err
 		}
 		return granted, s.log(ctx, f, who, in.UID, "REGISTER", "")
@@ -325,17 +399,36 @@ func (s *WalletAuth) Register(ctx context.Context, from walletauth.Origin, in wa
 	return again, err
 }
 
+func (s *WalletAuth) password(ctx context.Context, f *Facts, uid string, revision int64, c walletauth.Credential) error {
+	return f.q.AddWalletCredential(ctx, db.AddWalletCredentialParams{EntityID: s.entity, Uid: uid, Revision: revision, MemoryKib: c.MemoryKiB, Iterations: c.Iterations,
+		Parallelism: c.Parallelism, Salt: c.Salt, PasswordHash: c.Hash})
+}
+
+// notify writes to the customer who has an address already. It takes no turn of
+// that customer: the turn of the stranger limits it to one letter a minute. The
+// stranger does not learn that the day has had enough of them.
+func (s *WalletAuth) notify(ctx context.Context, f *Facts, who subject, to digests, uid string, notice walletauth.Writer) error {
+	owner, err := s.evidence(ctx, f, uid)
+	if err != nil || owner.Disabled {
+		return err
+	}
+	if enough, err := s.count(ctx, f, who, counter{to, guardNotice, s.rules.Letters, walletauth.Day}); err != nil || !enough.IsZero() {
+		return err
+	}
+	return f.q.AddWalletMail(ctx, s.letter(uid, notice(owner.Email, owner.Locale)))
+}
+
 // send stores the link and its letter together. Whoever repeats the letter
 // later repeats this one.
-func (s *WalletAuth) send(ctx context.Context, f *Facts, uid, purpose string, link walletauth.Link) error {
-	if err := f.q.AddWalletToken(ctx, db.AddWalletTokenParams{EntityID: s.entity, Uid: uid, Purpose: purpose, TokenHash: link.Digest, LifeUs: micros(s.rules.Link)}); err != nil {
+func (s *WalletAuth) send(ctx context.Context, f *Facts, uid string, link walletauth.Link) error {
+	if err := f.q.AddWalletToken(ctx, db.AddWalletTokenParams{EntityID: s.entity, Uid: uid, Purpose: link.Purpose, TokenHash: link.Digest, LifeUs: micros(s.rules.Link)}); err != nil {
 		return err
 	}
 	return f.q.AddWalletMail(ctx, s.letter(uid, link))
 }
 
 func (s *WalletAuth) mailbox(who subject) counter {
-	return counter{who.email, guardEmail, s.rules.Email}
+	return counter{digests: who.email, kind: guardEmail, allowed: s.rules.Email}
 }
 
 func (s *WalletAuth) Challenge(ctx context.Context, from walletauth.Origin, email ports.Secret, device []byte) (walletauth.Challenge, error) {
@@ -350,24 +443,33 @@ func (s *WalletAuth) Challenge(ctx context.Context, from walletauth.Origin, emai
 		if known {
 			mine = device
 		}
-		locked, err := s.countAll(ctx, f, who, s.peers(who))
+		locked, err := s.countAll(ctx, f, who, s.peers(who, mine))
 		if err != nil || !locked.IsZero() {
 			return walletauth.Limited(locked), err
 		}
-		if locked, err = s.countAll(ctx, f, who, s.pairs(who, mine)); err != nil || !locked.IsZero() {
-			return walletauth.Locked(locked), err
-		}
 		// Others can lock an address, but not for a browser that its customer uses.
-		if locked, err = s.count(ctx, f, who, s.mailbox(who)); err != nil || !locked.IsZero() && !known {
+		all := s.pairs(who, mine)
+		if !known {
+			all = append(all, s.mailbox(who))
+		}
+		if locked, err = s.countAll(ctx, f, who, all); err != nil || !locked.IsZero() {
 			return walletauth.Locked(locked), err
 		}
-		row, err := f.q.FindWalletUser(ctx, db.FindWalletUserParams{EntityID: s.entity, Digests: who.email.all})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if known {
+			if _, err = s.count(ctx, f, who, s.mailbox(who)); err != nil {
+				return granted, err
+			}
+		}
+		uid, err := f.q.WalletAddressTaken(ctx, db.WalletAddressTakenParams{EntityID: s.entity, Digests: who.email.all})
+		if err != nil {
 			return granted, err
 		}
-		out = walletauth.Challenge{Device: mine, UID: row.Uid, Login: row.LoginRevision, Identity: row.IdentityRevision, Disabled: row.Status == "DISABLED", TwoFactor: row.TwoFactor,
-			Credential: walletauth.Credential{Salt: row.Salt, Hash: row.PasswordHash, MemoryKiB: row.MemoryKib, Iterations: row.Iterations, Parallelism: row.Parallelism}}
-		return granted, nil
+		out = walletauth.Challenge{}
+		if uid != "" {
+			out, err = s.evidence(ctx, f, uid)
+		}
+		out.Device = mine
+		return granted, err
 	})
 	return out, err
 }
@@ -376,14 +478,14 @@ func (s *WalletAuth) Challenge(ctx context.Context, from walletauth.Origin, emai
 func (s *WalletAuth) Waive(ctx context.Context, from walletauth.Origin, email ports.Secret, c walletauth.Challenge) error {
 	who := s.about(from, email)
 	return s.decide(ctx, "waive", func(f *Facts) (walletauth.Refusal, error) {
-		return granted, s.giveBack(ctx, f, false, append(append(s.peers(who), s.pairs(who, c.Device)...), s.mailbox(who)))
+		return granted, s.giveBack(ctx, f, false, append(append(s.peers(who, c.Device), s.pairs(who, c.Device)...), s.mailbox(who)))
 	})
 }
 
-func (s *WalletAuth) Reject(ctx context.Context, from walletauth.Origin, email ports.Secret, uid, reason string) error {
+func (s *WalletAuth) Reject(ctx context.Context, from walletauth.Origin, email ports.Secret, uid, kind, reason string) error {
 	who := s.about(from, email)
 	return s.decide(ctx, "reject", func(f *Facts) (walletauth.Refusal, error) {
-		return granted, s.log(ctx, f, who, uid, "SIGN_IN", reason)
+		return granted, s.log(ctx, f, who, uid, kind, reason)
 	})
 }
 
@@ -392,17 +494,13 @@ func (s *WalletAuth) Reject(ctx context.Context, from walletauth.Origin, email p
 func (s *WalletAuth) Open(ctx context.Context, from walletauth.Origin, email ports.Secret, c walletauth.Challenge, e walletauth.Entry) (walletauth.Session, error) {
 	var out walletauth.Session
 	who := s.about(from, email)
-	life := s.rules.Full
-	if e.Scope == walletauth.ScopeRecovery {
-		life = s.rules.Rescue
-	}
 	err := s.decide(ctx, "open", func(f *Facts) (walletauth.Refusal, error) {
 		// Only the own pair of the customer starts again from nothing.
 		pairs := s.pairs(who, c.Device)
 		for _, part := range []struct {
 			clear bool
 			all   []counter
-		}{{false, s.peers(who)}, {true, pairs[:1]}, {false, append(pairs[1:], s.mailbox(who))}} {
+		}{{false, s.peers(who, c.Device)}, {true, pairs[:1]}, {false, append(pairs[1:], s.mailbox(who))}} {
 			if err := s.giveBack(ctx, f, part.clear, part.all); err != nil {
 				return granted, err
 			}
@@ -414,21 +512,41 @@ func (s *WalletAuth) Open(ctx context.Context, from walletauth.Origin, email por
 		if user.Status != "ACTIVE" || user.LoginRevision != c.Login || user.IdentityRevision != c.Identity {
 			return walletauth.ErrCredentials, s.log(ctx, f, who, c.UID, "SIGN_IN", "CHANGED")
 		}
-		if err = f.q.AddWalletSession(ctx, db.AddWalletSessionParams{EntityID: s.entity, Uid: c.UID, SessionHash: e.Digest, CsrfHash: e.CSRF, Scope: e.Scope,
-			IdentityRevision: user.IdentityRevision, LifeUs: micros(life)}); err != nil {
+		fresh, err := s.spend(ctx, f, c)
+		if err != nil {
 			return granted, err
 		}
-		if e.Device != nil {
-			if err = f.q.AddWalletDevice(ctx, db.AddWalletDeviceParams{EntityID: s.entity, Uid: c.UID, DeviceHash: e.Device, IdentityRevision: user.IdentityRevision, LifeUs: micros(s.rules.Device)}); err != nil {
-				return granted, err
-			}
+		if !fresh {
+			return walletauth.ErrCode, s.log(ctx, f, who, c.UID, "SIGN_IN", "CODE_USED")
 		}
 		if err = s.log(ctx, f, who, c.UID, "SIGN_IN", ""); err != nil {
 			return granted, err
 		}
-		out, _, err = s.session(ctx, f, e)
+		out, err = s.admit(ctx, f, c.UID, user.IdentityRevision, e)
 		return granted, err
 	})
+	return out, err
+}
+
+// admit knows this browser from now on, and opens a session in it, if e says so.
+func (s *WalletAuth) admit(ctx context.Context, f *Facts, uid string, revision int64, e walletauth.Entry) (walletauth.Session, error) {
+	if e.Device != nil {
+		if err := f.q.AddWalletDevice(ctx, db.AddWalletDeviceParams{EntityID: s.entity, Uid: uid, DeviceHash: e.Device, IdentityRevision: revision, LifeUs: micros(s.rules.Device)}); err != nil {
+			return walletauth.Session{}, err
+		}
+	}
+	if e.Digest == nil {
+		return walletauth.Session{}, nil
+	}
+	life := s.rules.Full
+	if e.Scope == walletauth.ScopeRecovery {
+		life = s.rules.Rescue
+	}
+	if err := f.q.AddWalletSession(ctx, db.AddWalletSessionParams{EntityID: s.entity, Uid: uid, SessionHash: e.Digest, CsrfHash: e.CSRF, Scope: e.Scope,
+		IdentityRevision: revision, LifeUs: micros(life)}); err != nil {
+		return walletauth.Session{}, err
+	}
+	out, _, err := s.session(ctx, f, e)
 	return out, err
 }
 
@@ -511,7 +629,7 @@ func (s *WalletAuth) Close(ctx context.Context, from walletauth.Origin, e wallet
 func (s *WalletAuth) Verify(ctx context.Context, from walletauth.Origin, session walletauth.Session, token []byte) error {
 	who := s.about(from, ports.Secret{})
 	return s.decide(ctx, "verify", func(f *Facts) (walletauth.Refusal, error) {
-		uid, err := f.q.WalletTokenOwner(ctx, db.WalletTokenOwnerParams{EntityID: s.entity, TokenHash: token, Purpose: purposeVerify})
+		uid, err := f.q.WalletTokenOwner(ctx, db.WalletTokenOwnerParams{EntityID: s.entity, TokenHash: token, Purpose: walletauth.VerifyEmail.Purpose})
 		if err != nil {
 			return granted, err
 		}
@@ -527,7 +645,7 @@ func (s *WalletAuth) Verify(ctx context.Context, from walletauth.Origin, session
 		}
 		var used int64
 		if user.Status == "ACTIVE" && !user.Verified {
-			used, err = f.q.UseWalletToken(ctx, db.UseWalletTokenParams{TokenHash: token, Purpose: purposeVerify, IdentityRevision: user.IdentityRevision})
+			used, err = f.q.UseWalletToken(ctx, db.UseWalletTokenParams{TokenHash: token, Uid: uid, Purpose: walletauth.VerifyEmail.Purpose, IdentityRevision: user.IdentityRevision})
 		}
 		if err != nil {
 			return granted, err
@@ -538,7 +656,7 @@ func (s *WalletAuth) Verify(ctx context.Context, from walletauth.Origin, session
 		if err = f.q.VerifyWalletAddress(ctx, db.VerifyWalletAddressParams{EntityID: s.entity, Uid: uid}); err != nil {
 			return granted, err
 		}
-		if err = f.q.VoidWalletTokens(ctx, db.VoidWalletTokensParams{EntityID: s.entity, Uid: uid, Purpose: purposeVerify}); err != nil {
+		if err = f.q.VoidWalletTokens(ctx, db.VoidWalletTokensParams{EntityID: s.entity, Uid: uid, Purpose: walletauth.VerifyEmail.Purpose}); err != nil {
 			return granted, err
 		}
 		return granted, s.log(ctx, f, who, uid, "EMAIL_VERIFY", "")
@@ -560,14 +678,18 @@ func (s *WalletAuth) Invite(ctx context.Context, from walletauth.Origin, to wall
 		if user.Status != "ACTIVE" || user.IdentityRevision != to.Revision {
 			return walletauth.ErrUnauthenticated, nil
 		}
-		if user.Verified {
-			return walletauth.ErrConflict, nil
+		kind := "RECOVERY_INVITE"
+		if link.Purpose == walletauth.VerifyEmail.Purpose {
+			kind = "EMAIL_INVITE"
+			if user.Verified {
+				return walletauth.ErrConflict, nil
+			}
 		}
 		again = ends
-		if err = s.send(ctx, f, to.UID, purposeVerify, link); err != nil {
+		if err = s.send(ctx, f, to.UID, link); err != nil {
 			return granted, err
 		}
-		return granted, s.log(ctx, f, who, to.UID, "EMAIL_INVITE", "")
+		return granted, s.log(ctx, f, who, to.UID, kind, "")
 	})
 	return again, err
 }

@@ -21,19 +21,24 @@ type tray struct {
 	sent      []string
 	outcomes  []Outcome
 	during    func()
+	over      int // Letters at the front whose links have ended.
 }
 
-func (b *tray) Claim(context.Context) (Job, bool, error) {
+func (b *tray) Claim(context.Context) (Job, Claimed, error) {
 	if b.claimErr != nil {
 		err := b.claimErr
 		b.claimErr = nil
-		return Job{}, false, err
+		return Job{}, Nothing, err
+	}
+	if b.over > 0 {
+		b.over--
+		return Job{Attempt: 1}, Ended, nil
 	}
 	if len(b.errs) == 0 {
-		return Job{}, false, nil
+		return Job{}, Nothing, nil
 	}
 	b.attempt++
-	return Job{Message: mail.Message{MessageID: "M1"}, Attempt: b.attempt}, true, nil
+	return Job{Message: mail.Message{MessageID: "M1"}, Attempt: b.attempt}, Held, nil
 }
 func (b *tray) Settle(ctx context.Context, j Job, o Outcome) error {
 	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
@@ -87,6 +92,15 @@ func TestCourier(t *testing.T) {
 	}
 	if backoff(0) != 30*time.Second || backoff(1) != 30*time.Second || backoff(2) != time.Minute {
 		t.Fatal("wrong delays")
+	}
+}
+
+// Many dead letters in front of a good one do not hold it up.
+func TestCourierPassesDeadLetters(t *testing.T) {
+	b := &tray{over: 100, errs: []error{nil}}
+	codes, waits := runCourier(t, b)
+	if waits != 1 || len(b.sent) != 1 || b.over != 0 || len(codes) != 0 {
+		t.Fatal(waits, b.sent, codes)
 	}
 }
 

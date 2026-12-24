@@ -286,6 +286,8 @@
   "mail.changeEmailOld.body": "有人申请将您的账户邮箱从本邮箱更换为新邮箱。如确是您本人，请在 {minutes} 分钟内打开以下链接同意更换：{link}。如非本人操作，请不要打开链接，立即修改密码并联系 {supportEmail}。",
   "mail.changeEmailNew.subject": "确认您的 {brand} 新邮箱",
   "mail.changeEmailNew.body": "有账户申请将本邮箱设为新的登录邮箱。如确是您本人，请在 {minutes} 分钟内打开以下链接确认：{link}。如非本人操作，请忽略本邮件。",
+  "mail.accountExists.subject": "您已有 {brand} 账户",
+  "mail.accountExists.body": "有人用本邮箱申请注册 {brand}，而您已有账户。您可以打开以下链接直接登录或找回密码：{link}。如非本人操作，请忽略本邮件，您的账户没有任何变化。",
   "locale.zh-CN": "中文",
   "locale.en-US": "English",
   "page.signIn": "登录",
