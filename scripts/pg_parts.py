@@ -14,7 +14,7 @@ else:
 
 PARTS = ("first", "second", "third")
 # Update only after reviewing the change to the mutation inventory.
-EXPECTED = (713, 155)
+EXPECTED = (713, 211)
 
 
 def plan(part):
