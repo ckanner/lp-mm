@@ -5,6 +5,7 @@ import {
   ScalarType,
 } from "@bufbuild/protobuf";
 import {
+  type bodyLimits,
   brand,
   countries,
   enUS,
@@ -39,6 +40,8 @@ export type FailureReason = Values["failureReasons"][number];
 export type ProblemCode = keyof Values["problems"];
 export type ChargeBearer = Values["chargeBearers"][number];
 export type SessionScope = Values["sessionScopes"][number];
+/** Method and path of every wallet endpoint, from the generated route table. */
+export type WalletRoute = keyof typeof bodyLimits;
 export type EmailChangeStatus = Values["emailChangeStatuses"][number];
 
 // The public shape is the wire shape: a oneof appears as its chosen member.
@@ -144,6 +147,11 @@ const invalid = "钱包消息格式不合法";
 
 function requireField(ok: boolean): asserts ok {
   if (!ok) throw new TypeError(invalid);
+}
+
+/** The largest encoded body of one message. */
+export function messageBytes(schema: DescMessage): number {
+  return limits[schema.name] ?? (limits.default as number);
 }
 
 /** An officially assigned ISO 3166-1 alpha-2 code. */
@@ -440,8 +448,9 @@ export function decodeWallet<D extends DescMessage>(
 ): Wire<MessageShape<D>> {
   try {
     const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
-    const limit = limits[schema.name] ?? (limits.default as number);
-    requireField(bytes.length <= limit && schema.typeName.startsWith("octoport.wallet.v1."));
+    requireField(
+      bytes.length <= messageBytes(schema) && schema.typeName.startsWith("octoport.wallet.v1."),
+    );
     // Keep a byte order mark so JSON.parse rejects it, as the server does.
     const source =
       typeof body === "string"

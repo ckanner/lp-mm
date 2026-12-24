@@ -54,6 +54,8 @@ type Scope struct {
 	Observations                                      map[string]catalog.Observation
 	Controls                                          map[string]Control
 	BrokerLimits                                      map[market.Source]BrokerLimit
+	// DepositOnly refuses new obligations against a credit line.
+	DepositOnly bool
 }
 
 func (s Scope) Valid() bool {

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./Desk": "./src/Desk.tsx",
+    "./mount": "./src/mount.tsx",
     "./theme.css": "./src/theme.css",
     "./Amount": "./src/Amount.tsx",
     "./BusinessTime": "./src/BusinessTime.tsx",

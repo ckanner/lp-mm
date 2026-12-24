@@ -81,6 +81,9 @@ class TestSeoul(unittest.TestCase):
             self.assertEqual(api["args"][-1], web["Config"]["ipv4_address"])
             self.assertEqual(web["Env"]["LPMM_SITE_API"], "https://" + api["args"][3])
             self.assertEqual(web["Env"]["LPMM_SITE_ORIGIN"], api["args"][5])
+            switches = groups[site + "-api"]["Tasks"][0]["Env"] or {}
+            self.assertEqual(switches, dict.fromkeys(("LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"), "true")
+                             if site == "platform" else {})
 
 
 if __name__ == "__main__":

@@ -55,7 +55,8 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(env["LPMM_SITE_API"], "https://" + data["site"]["api"])
                 self.assertEqual(env["LPMM_SITE_ORIGIN"], "https://" + data["site"]["host"] + ":8443")
             else:
-                self.assertFalse(env)
+                self.assertEqual(env, {"LPMM_ENABLE_OTC_DESK": "true", "LPMM_ENABLE_INSTITUTION_CREDIT": "true"}
+                                 if role == "platform-api" else {})
                 self.assertIn(b"@10.20.20.10:59871/postgres?sslmode=verify-full", files["db"])
                 self.assertIn(b"&sslkey=/run/lpmm/client.key", files["db"])
                 if role == "worker":

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 
@@ -23,10 +24,16 @@ type Config struct {
 }
 
 // Run returns only after both listeners have stopped. Neither may serve
-// until both addresses have been validated and successfully bound.
+// until both addresses have been validated and successfully bound. Without
+// a runtime this serves liveness only, whatever the feature switches say.
 func Run(ctx context.Context, cfg Config) error {
+	enabled, err := readFeatures(os.Environ())
+	if err != nil {
+		return err
+	}
 	if cfg.LocalDemo {
-		return localBootstrap(ctx, cfg)
+		enabled.announce()
+		return localBootstrap(ctx, cfg, enabled)
 	}
 	return run(ctx, cfg, net.Listen)
 }

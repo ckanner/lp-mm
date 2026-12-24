@@ -1,12 +1,16 @@
 """T43 integration check. Start only fresh clusters created by this process."""
+import base64
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from contextlib import ExitStack
+import http.client
 import json
 import os
 import select
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -21,9 +25,11 @@ from services import sql_command
 
 # Separate from both a running developer installation and check_split below.
 PORTS = {"platform": (5573, 8580), "ops": (5574, 8581)}
+WALLET_PORTS = (5575, 8582)
 PLATFORM_PORT = PORTS["platform"][0]
 OPS_PORT = PORTS["ops"][0]
 PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
+SIGNED_IN = set()
 
 
 def check_service(root, role):
@@ -31,12 +37,24 @@ def check_service(root, role):
     return svc.service(root, role, ports=ports)
 
 
+def problem(body):
+    try:
+        return json.loads(body)["code"]
+    except (ValueError, KeyError, TypeError):
+        return "无错误码"
+
+
 def sign_in(root, role, port, accounts="users.json"):
+    # A one time code is spent by its first login. Whether a second login passes
+    # depends on the 30 second step, so reuse the session and refuse it always.
+    require((root, accounts, role) not in SIGNED_IN, f"{role} 重复登录，请复用已有会话")
+    SIGNED_IN.add((root, accounts, role))
     site, prefix = ("ops", "/ops/v1") if role in ("ops-reader", "operator") else ("platform", "/v1")
     host = f"{site}.localhost:{port}"
     user = json.loads((root / accounts).read_bytes())[role]
     code, headers, payload = request(root, port, host, prefix + "/session/login", local.login_body(user))
-    require(code == 200 and headers.get("Set-Cookie", "").startswith("__Host-lpmm-"), f"{role} 登录失败")
+    require(code == 200 and headers.get("Set-Cookie", "").startswith("__Host-lpmm-"),
+            f"{role} 登录失败 HTTP {code} {problem(payload)}")
     ticket = json.loads(payload)
     require(ticket["role"] == role and ticket["principal"] == user["username"], "身份错误")
     auth = {"Cookie": headers["Set-Cookie"].split(";")[0], "X-CSRF-Token": ticket["csrf"]}
@@ -58,8 +76,8 @@ def ledger(root, auth, port):
     return sorted(tuple(str(item[k]) for k in fields) for item in result["items"])
 
 
-def refused(root, command):
-    outcome = subprocess.run(command, env=environment(root), cwd=root, timeout=10, stdin=subprocess.DEVNULL,
+def refused(root, command, extra=None):
+    outcome = subprocess.run(command, env={**environment(root), **(extra or {})}, cwd=root, timeout=10, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(outcome.returncode == 1, "应被拒绝的进程未失败关闭")
 
@@ -202,7 +220,7 @@ def check_local(root):
             refused(root, svc.go_command(root, "worker"))
             local.healthy([worker])
         print("单一任务进程、重启恢复、原单、余额、两站独立启动通过", flush=True)
-    return order, after
+    return order, after, customer, ops
 
 
 def free_port():
@@ -249,6 +267,128 @@ def deploy_copy(root, role, port):
     return node, [*svc.go_command(node, role), "--database-file", dsn]
 
 
+def answer(root, port, host, path, *, status, code=None, payload=None, headers=None):
+    got, _, body = request(root, port, host, path, payload, headers)
+    require(got == status and (code is None or problem(body) == code),
+            f"{host} {path} 返回 HTTP {got} {problem(body)}，预期 {status} {code or ''}")
+
+
+def oversize(root, port, host, path, size):
+    # Announce the body without sending it. A refusal must not wait for it, and
+    # a half written body would turn the answer into a broken pipe.
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cafile=root / "ca")
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    with contextlib.closing(http.client.HTTPSConnection("127.0.0.1", port, timeout=4, context=tls)) as conn:
+        conn.request("POST", path, headers={
+            "Host": host, "Origin": f"https://{host}", "Sec-Fetch-Site": "same-origin",
+            "Content-Type": "application/json", "Content-Length": str(size)})
+        got = conn.getresponse().status
+    require(got == 413, f"{host} {path} 声明 {size} 字节返回 HTTP {got}，预期 413")
+
+
+def partial_body(root, port, host, method, path, size, sent, *, status, after, within):
+    # Announce a body, send only a part and wait. An answer that comes at once
+    # was decided without the rest. A silent one must end at the read deadline.
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cafile=root / "ca")
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    head = (f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\nSec-Fetch-Site: same-origin\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n").encode()
+    begun = time.monotonic()
+    with socket.create_connection(("127.0.0.1", port), timeout=within + 3) as raw, \
+            tls.wrap_socket(raw, server_hostname="127.0.0.1") as peer:
+        peer.sendall(head + b"a" * sent)
+        reply = b""
+        try:
+            while chunk := peer.recv(1 << 16):
+                reply += chunk
+        except ConnectionResetError:
+            pass  # The unread body is discarded together with the connection.
+        except TimeoutError:
+            raise LocalError(f"{method} {path} 连接超过 {within + 3} 秒仍未断开") from None
+    spent = time.monotonic() - begun
+    line = reply.split(b"\r\n")[0]
+    require(line.startswith(b"HTTP/1.1 %d " % status) and reply.count(b"HTTP/1.1 ") == 1 and after <= spent <= within,
+            f"{method} {path} 声明 {size} 字节、发送 {sent} 字节后 {spent:.1f} 秒返回 {line.decode('ascii', 'replace')}，预期 {status}")
+
+
+def check_wallet_bodies(root, port, host):
+    login, upload = "/wallet/v1/session/login", "/wallet/v1/recovery/attachments/item-1"
+    full, some = 5 << 20, 9000  # Hertz hands over a request after 8 KiB.
+    other = f"platform.localhost:{PORTS['platform'][0]}"
+    for target, method, path, size, status in (
+            (other, "PUT", upload, full, 403), (host, "POST", "/wallet/v1/unknown", full, 404),
+            (host, "POST", login, full, 413), (host, "PUT", upload, full + 1, 413)):
+        partial_body(root, port, target, method, path, size, some, status=status, after=0, within=2)
+    # Five seconds for a request, ten more for an admitted attachment.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        waiting = [pool.submit(partial_body, root, port, host, method, path, size, sent, status=408, after=after, within=within)
+                   for method, path, size, sent, after, within in (
+                       ("POST", login, 100, 0, 4.5, 7), ("POST", login, 20000, some, 4.5, 7), ("PUT", upload, full, some, 9.5, 13))]
+        for stalled in waiting:
+            stalled.result()
+    answer(root, port, host, login, status=503, code="UNAVAILABLE", payload={"value": "a" * (60 << 10)})
+
+
+def check_announced(root):
+    # The states come before any other check, so a missing directory suffices.
+    desk, credit = local.SWITCHES
+    for role, states in (("platform", f"{desk}=true {credit}=false"), ("ops", ""), ("worker", ""), ("wallet", "")):
+        outcome = subprocess.run([root / "lpmm", "--runtime", root / "absent", "--action", role], cwd=root, timeout=10,
+                                 env={**environment(root), desk: "true"}, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        notes = [line for line in outcome.stderr.decode().splitlines() if "LPMM_ENABLE_" in line]
+        require(outcome.returncode == 1 and outcome.stdout == b"" and len(notes) == bool(states)
+                and all(line.endswith(states) for line in notes), f"{role} 启动时的开关输出不符")
+
+
+def check_surfaces(root, order, after, customer, ops):
+    """The wallet stands alone, and both institution switches are off unless set."""
+    port, api = WALLET_PORTS
+    host = f"wallet.localhost:{port}"
+    with svc.database(root), svc.service(root, "wallet", ports=WALLET_PORTS), \
+            svc.service(root, "web-wallet", ports=WALLET_PORTS):
+        for target in (port, api):
+            answer(root, target, host, "/wallet/v1/session", status=503, code="UNAVAILABLE")
+            answer(root, target, host, "/wallet/v1/session/login", status=503, code="UNAVAILABLE", payload={})
+            for path in ("/v1/session", "/ops/v1/session", "/ops/healthz", "/healthz", "/webhooks/v1/kyc"):
+                answer(root, target, host, path, status=404)
+        # Both the site and the API refuse by route before reading a body.
+        oversize(root, port, host, "/wallet/v1/session/login", (64 << 10) + 1)
+        answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (64 << 10)})
+        check_wallet_bodies(root, api, host)
+        answer(root, port, host, "/wallet/healthz", status=404)
+    port, api = PORTS["platform"]
+    command = [*svc.go_command(root, "platform"), "--platform", f"127.0.0.1:{api}",
+               "--platform-origin", f"https://{PLATFORM_HOST}"]
+    desk, credit = local.SWITCHES
+    check_announced(root)
+    with svc.database(root):
+        for name in local.SWITCHES:
+            refused(root, command, {name: "yes"})
+        with local.child(command, root, environment(root)) as closed, check_service(root, "web-platform"):
+            local.wait_for(root, [closed], api, PLATFORM_HOST, "/healthz")
+            upgrade = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
+                       "Sec-WebSocket-Key": base64.b64encode(b"the sample nonce").decode()}
+            for target in (port, api):
+                answer(root, target, PLATFORM_HOST, "/v1/session", status=503, code="DESK_DISABLED")
+                answer(root, target, PLATFORM_HOST, "/v1/session/login", status=503, code="DESK_DISABLED", payload={})
+            answer(root, api, PLATFORM_HOST, "/v1/stream", status=503, code="DESK_DISABLED", headers=upgrade)
+            answer(root, api, PLATFORM_HOST, "/wallet/v1/session", status=404)
+            # The operations site never depends on the institution switches.
+            with check_service(root, "ops"), check_service(root, "web-ops"):
+                require(ledger(root, ops, OPS_PORT) == after, "关闭机构端后运营余额不符")
+        with svc.service(root, "worker"), check_service(root, "web-platform"), \
+                local.child(command, root, {**environment(root), desk: "true", credit: "false"}) as limited:
+            local.wait_for(root, [limited], api, PLATFORM_HOST, "/healthz")
+            answer(root, port, PLATFORM_HOST, "/v1/quotes", status=422, code="LIMIT_EXCEEDED", headers=customer,
+                   payload={"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
+            require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
+                    "关闭机构信用后原单查证失败")
+    print("三面隔离、钱包正文时限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
+
+
 def check_split(root, order, after):
     port = tcp_cluster(root)
     with svc.database(root), ExitStack() as stack:
@@ -265,7 +405,9 @@ def check_split(root, order, after):
             host = f"{role}.localhost:{site_port}"
             args += [f"--{role}", f"127.0.0.1:{api}", f"--{role}-origin", f"https://{host}",
                      f"--{role}-proxy", "127.0.0.1"]
-            api_process = stack.enter_context(local.child(args, node, environment(node)))
+            # The cluster sets both switches on the platform API alone.
+            api_process = stack.enter_context(local.child(
+                args, node, local.api_environment(node) if role == "platform" else environment(node)))
             local.wait_for(root, [worker, api_process], api, host, health)
             route = "/v1/session" if role == "platform" else "/ops/v1/session"
             require(request(root, api, host, route)[0] == 403, "缺失代理归属信息仍允许访问")
@@ -296,7 +438,8 @@ def main():
         root = svc.home(base / "host", True)
         svc.backend(root)
         svc.build_web()
-        order, after = check_local(root)
+        order, after, customer, ops = check_local(root)
+        check_surfaces(root, order, after, customer, ops)
         check_split(root, order, after)
         check_browser(root, base)
 

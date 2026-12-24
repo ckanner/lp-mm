@@ -74,6 +74,8 @@ func TestLocalInputOneUse(t *testing.T) {
 		private, cert, ok             bool
 	}{
 		{"valid", cfg.Platform, cfg.Ops, "LANG=C", script, true, true, true},
+		{"feature switch", cfg.Platform, cfg.Ops, deskSwitch + "=true", script, true, true, true},
+		{"other switch", cfg.Platform, cfg.Ops, deskSwitch + "S=true", script, true, true, false},
 		{"changed SQL", cfg.Platform, cfg.Ops, "", script + ";", true, true, false},
 		{"empty", cfg.Platform, cfg.Ops, "", "", true, true, false},
 		{"platform override", "127.0.0.2:8080", cfg.Ops, "", script, true, true, false},

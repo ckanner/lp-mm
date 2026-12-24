@@ -55,7 +55,8 @@ locals {
       ip     = split(":", s.api)[0]
       net    = k
       args   = ["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip]
-      env    = {}
+      # The binary keeps both institution switches off unless set by name.
+      env    = { for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" }
       memory = 768
     } },
     {

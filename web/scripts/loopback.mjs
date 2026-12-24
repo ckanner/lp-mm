@@ -5,16 +5,20 @@ import { preview } from "vite";
 
 // This server only previews already built production bundles. It cannot
 // expose the Vite source tree, target non-loopback APIs or skip TLS checks.
+const sites = {
+  platform: { base: "/v1/", port: 5173 },
+  ops: { base: "/ops/v1/", port: 5174 },
+  wallet: { base: "/wallet/v1/", port: 5175 },
+};
 export function settings(app, env) {
-  assert(app === "platform" || app === "ops", "需要明确指定 platform 或 ops");
-  const base = app === "platform" ? "/v1/" : "/ops/v1/";
+  assert(Object.hasOwn(sites, app), "需要明确指定 platform、ops 或 wallet");
+  const { base, port } = sites[app];
   const target = env[`LPMM_${app.toUpperCase()}_API`];
   assert(
     /^https:\/\/(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}$/.test(target),
     "上游必须为 HTTPS 回环地址及端口",
   );
   const endpoint = new URL(target);
-  const port = app === "platform" ? 5173 : 5174;
   assert(endpoint.port !== String(port), "禁止代理回当前服务");
   const host = `${app}.localhost:${port}`;
   return { base, port, host, target: endpoint.origin };

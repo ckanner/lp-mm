@@ -28,11 +28,12 @@ var (
 // Runtime describes one process. No implicit database address, sample account
 // or credential fallback is available to a service that cannot reach its DB.
 type Runtime struct {
-	Market, TestnetFile                  string
-	Root, Action, DatabaseFile, Merchant string
-	PlatformAddr, OpsAddr                string
-	PlatformOrigin, OpsOrigin            string
-	PlatformProxy, OpsProxy              string
+	Market, TestnetFile                   string
+	Root, Action, DatabaseFile, Merchant  string
+	PlatformAddr, OpsAddr                 string
+	PlatformOrigin, OpsOrigin             string
+	PlatformProxy, OpsProxy               string
+	WalletAddr, WalletOrigin, WalletProxy string
 }
 
 type persistentConfig struct {
@@ -48,6 +49,8 @@ type persistentConfig struct {
 	Cert                                             tls.Certificate
 	PlatformAddr, OpsAddr, PlatformOrigin, OpsOrigin string
 	PlatformProxy, OpsProxy                          string
+	WalletAddr, WalletOrigin, WalletProxy            string
+	enabled                                          features
 }
 
 type runtimeImport func(context.Context, persistentConfig, postgres.Beginner) error
@@ -56,14 +59,23 @@ type runtimeDeps struct {
 	pool          poolMaker
 	seed, onboard runtimeImport
 	serve         func(context.Context, persistentConfig, localCluster) error
+	enabled       features
 }
 
 func (r Runtime) Start(ctx context.Context) error {
 	hlog.SetOutput(io.Discard)
+	// Every action refuses a malformed switch, also those that ignore it.
+	enabled, err := readFeatures(os.Environ())
+	if err != nil {
+		return err
+	}
+	if r.Action == "platform" || r.Action == "serve" {
+		enabled.announce()
+	}
 	if strings.HasPrefix(r.Action, "receipt-") {
 		return r.receipt(ctx, os.Environ(), os.Stdin, os.Stdout, localPool)
 	}
-	return r.start(ctx, runtimeDeps{pool: localPool, seed: persistentSeed, onboard: persistentOnboard, serve: persistentRun}, os.Environ())
+	return r.start(ctx, runtimeDeps{pool: localPool, seed: persistentSeed, onboard: persistentOnboard, serve: persistentRun, enabled: enabled}, os.Environ())
 }
 
 func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) error {
@@ -156,12 +168,20 @@ func (r Runtime) valid(env []string) bool {
 	if r.Action == "worker" {
 		return true
 	}
-	if r.Action != "serve" && r.Action != "platform" && r.Action != "ops" {
-		return false
+	remote := r.DatabaseFile != ""
+	platform := validSite(r.PlatformAddr, r.PlatformOrigin, remote) && validProxy(r.PlatformAddr, r.PlatformProxy)
+	operations := validSite(r.OpsAddr, r.OpsOrigin, remote) && validProxy(r.OpsAddr, r.OpsProxy)
+	switch r.Action {
+	case "platform":
+		return platform
+	case "ops":
+		return operations
+	case "wallet":
+		return validSite(r.WalletAddr, r.WalletOrigin, remote) && validProxy(r.WalletAddr, r.WalletProxy)
+	case "serve":
+		return platform && operations && r.PlatformAddr != r.OpsAddr && r.PlatformOrigin != r.OpsOrigin
 	}
-	return (r.Action == "ops" || validSite(r.PlatformAddr, r.PlatformOrigin, r.DatabaseFile != "") && validProxy(r.PlatformAddr, r.PlatformProxy)) &&
-		(r.Action == "platform" || validSite(r.OpsAddr, r.OpsOrigin, r.DatabaseFile != "") && validProxy(r.OpsAddr, r.OpsProxy)) &&
-		(r.Action != "serve" || r.PlatformAddr != r.OpsAddr && r.PlatformOrigin != r.OpsOrigin)
+	return false
 }
 
 func validProxy(addr, peer string) bool {

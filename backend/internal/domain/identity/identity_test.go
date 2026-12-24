@@ -39,7 +39,7 @@ func TestFiveRoles(t *testing.T) {
 	for role, actions := range cases {
 		p := profile(role)
 		actions = append(actions, id.Current, id.Logout, id.Renew)
-		for _, site := range []id.Surface{id.Platform, id.Operations, ""} {
+		for _, site := range []id.Surface{id.Platform, id.Operations, id.Wallet, ""} {
 			for _, target := range []string{"client", "internal", "outside"} {
 				for _, action := range all {
 					granted, err := p.Authorize(site, id.Access{Account: target, Action: action, Resource: "RULE1"})

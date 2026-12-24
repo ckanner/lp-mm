@@ -6,6 +6,7 @@
     "./roles": "./src/roles.ts",
     "./pending": "./src/pending.ts",
     "./intent": "./src/intent.ts",
+    "./reply": "./src/reply.ts",
     "./identity": "./src/identity.ts",
     "./AccessGate": "./src/AccessGate.tsx"
   },

@@ -61,19 +61,27 @@ func (b Browser) clientAddress(peer string, values [][]byte) string {
 	return client.Unmap().String()
 }
 
-func (b Browser) begin(c *app.RequestContext) (id.Request, error) {
+// admit checks where a request comes from. Its body is judged separately.
+func (b Browser) admit(c *app.RequestContext) (id.Request, error) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cross-Origin-Resource-Policy", "same-origin")
 	host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
 	r := id.Request{Surface: b.Site, Organization: b.Organization, Address: b.clientAddress(host, c.Request.Header.PeekAll("X-Lpmm-Client-IP")), RequestID: rand.Text()}
 	c.Header("X-Request-ID", r.RequestID)
-	write := c.IsPost()
 	if !r.Valid() || "https://"+string(c.Request.Header.Host()) != b.Origin ||
-		!exactHeader(c, "Origin", b.Origin, !write) || !exactHeader(c, "Sec-Fetch-Site", "same-origin", true) {
+		!exactHeader(c, "Origin", b.Origin, c.IsGet()) || !exactHeader(c, "Sec-Fetch-Site", "same-origin", true) {
 		return r, id.ErrDenied
 	}
-	if write {
+	return r, nil
+}
+
+func (b Browser) begin(c *app.RequestContext) (id.Request, error) {
+	r, err := b.admit(c)
+	if err != nil {
+		return r, err
+	}
+	if c.IsPost() {
 		mt, params, err := mime.ParseMediaType(string(c.Request.Header.ContentType()))
 		if err != nil || mt != "application/json" || len(params) > 0 && (len(params) != 1 || !strings.EqualFold(params["charset"], "utf-8")) {
 			return r, id.ErrInvalid

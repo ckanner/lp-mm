@@ -16,10 +16,14 @@ import tempfile
 import time
 
 import local_demo as local
-from local_demo import PROJECT, WEB, BACKEND, LocalError, require, environment, run
+from local_demo import PROJECT, WEB, BACKEND, LocalError, api_environment, require, environment, run
 
 SITES = {"platform": (5173, 8080, "/healthz"), "ops": (5174, 8081, "/ops/healthz")}
 ROLES = ("worker", "platform", "ops", "web-platform", "web-ops")
+# The wallet shares only the database. "dev" keeps starting the institution
+# sites, and both wallet processes start and stop on their own.
+WALLET = ("wallet", "web-wallet")
+KNOWN = {**SITES, "wallet": (5175, 8082, "/wallet/healthz")}
 MARKER = "LP-MM persistent local test environment v1\n"
 
 
@@ -69,6 +73,15 @@ def tls(root):
         local.certificate(Path(tmp), days=365)
         for name in files:
             (Path(tmp) / name).replace(root / name)
+
+
+def wallet_certificate(root):
+    # Replacing an installed leaf would silently void the trust already
+    # granted to the other two sites. Ask instead.
+    require((root / "crt").is_file(), "请先运行 mise run dev:cert init")
+    text = run(["openssl", "x509", "-in", root / "crt", "-noout", "-text"], root, "无法检查站点证书")
+    require(b"DNS:wallet.localhost" in text,
+            "本机站点证书早于钱包站点。请先停止全部本机服务，移走运行目录中的 ca、crt、key，再运行 mise run dev:cert init，原先授予的浏览器信任需重新设置")
 
 
 def pg_tools():
@@ -190,7 +203,7 @@ def maintenance(root, action, merchant=None, *, flags=()):
 
 
 def web_command(root, site, *, ports=None):
-    port, api = SITES[site][:2] if ports is None else ports
+    port, api = KNOWN[site][:2] if ports is None else ports
     env = dict(environment(root), LPMM_SITE_CERT=str(root / "crt"), LPMM_SITE_KEY=str(root / "key"),
                LPMM_SITE_CA=str(root / "ca"), LPMM_SITE_LISTEN="127.0.0.1", LPMM_SITE_PORT=str(port),
                LPMM_SITE_API=f"https://127.0.0.1:{api}", LPMM_SITE_ORIGIN=f"https://{site}.localhost:{port}")
@@ -202,11 +215,13 @@ def service(root, role, *, database_file=None, flags=(), ports=None):
     with lock(root, role):
         web = role.startswith("web-")
         site = role.removeprefix("web-")
-        args, env = web_command(root, site, ports=ports) if web else (go_command(root, role), environment(root))
+        # As in the cluster, only the platform API is told about the switches.
+        args, env = web_command(root, site, ports=ports) if web else (
+            go_command(root, role), api_environment(root) if role == "platform" else environment(root))
         if role == "worker":
             args.extend(flags)
         else:
-            port, api = SITES[site][:2] if ports is None else ports
+            port, api = KNOWN[site][:2] if ports is None else ports
             host = f"{site}.localhost:{port}"
             if ports is not None and not web:
                 args.extend((f"--{site}", f"127.0.0.1:{api}", f"--{site}-origin", f"https://{host}"))
@@ -221,7 +236,7 @@ def service(root, role, *, database_file=None, flags=(), ports=None):
                         proc.stdout.readline(128) == b"LPMM_WORKER_READY\n" and proc.poll() is None,
                         "后台任务未就绪，检查主库和单实例锁")
             else:
-                local.wait_for(root, [proc], port if web else api, host, "/app" if web else SITES[site][2])
+                local.wait_for(root, [proc], port if web else api, host, "/app" if web else KNOWN[site][2])
             print(f"已启动 {role}  PID {proc.pid}", flush=True)
             yield proc
         finally:
@@ -247,14 +262,14 @@ def wait(procs):
 
 def check_sites(root, site=None):
     sites = [site] if site else list(SITES)
-    require(all(k in SITES for k in sites), "未识别的本机站点")
+    require(all(k in KNOWN for k in sites), "未识别的本机站点")
     expected = ssl.PEM_cert_to_DER_cert((root / "crt").read_text(encoding="ascii"))
     tls_client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tls_client.load_verify_locations(cafile=root / "ca")
     tls_client.minimum_version = ssl.TLSVersion.TLSv1_3
     links = []
     for k in sites:
-        port = SITES[k][0]
+        port = KNOWN[k][0]
         host = k + ".localhost"
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=3) as sock, \
@@ -297,7 +312,7 @@ def running(root):
 def start(root, roles, *, flags=()):
     with ExitStack() as stack:
         procs = {name: stack.enter_context(service(root, name, flags=flags)) for name in roles}
-        for site, (port, _, _) in SITES.items():
+        for site, (port, _, _) in KNOWN.items():
             if "web-" + site in roles:
                 print(f"https://{site}.localhost:{port}/app", flush=True)
         print("本机测试环境。Ctrl-C 停止本次启动的服务，保留数据。", flush=True)
@@ -322,7 +337,9 @@ def execute(root, command, argument=None):
         with database(root, dedicated=True):
             print("本机 PG19 已启动。Ctrl-C 关闭数据库，数据保留。", flush=True)
             wait({})
-    elif command in ROLES:
+    elif command in (*ROLES, *WALLET):
+        if command in WALLET:
+            wallet_certificate(root)
         if command.startswith("web-"):
             build_web(command[4:])
         else:
@@ -347,12 +364,12 @@ def execute(root, command, argument=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=(*ROLES, "dev", "db", "browser", "migrate", "seed", "onboard"))
+    parser.add_argument("command", choices=(*ROLES, *WALLET, "dev", "db", "browser", "migrate", "seed", "onboard"))
     parser.add_argument("argument", nargs="?")
     args = parser.parse_args()
     if args.command == "browser":
-        if args.argument is not None and args.argument not in SITES:
-            parser.error("browser 后可指定 platform 或 ops")
+        if args.argument is not None and args.argument not in KNOWN:
+            parser.error("browser 后可指定 platform、ops 或 wallet")
     elif args.command == "dev":
         if args.argument not in (None, *PUBLIC_MARKETS, "testnet"):
             parser.error("dev 仅支持 binance、bitstamp、kraken、multi 公开行情或 testnet 独立测试网")
