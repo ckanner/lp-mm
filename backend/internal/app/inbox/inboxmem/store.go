@@ -31,6 +31,8 @@ type Store struct {
 type plan struct {
 	due      time.Time
 	failures int
+	lease    time.Time
+	open     bool // The last attempt has neither succeeded nor reported a failure.
 }
 
 // Tx stages writes until the handler has succeeded.
@@ -94,25 +96,51 @@ func (m *Store) Consume(ctx context.Context, key inbox.Key, apply func(context.C
 	if r.State == inbox.Suspended {
 		return *r, inbox.ErrSuspended
 	}
-	r.Attempts++
+	next, now, attempt := m.plans[key], m.now(), 0
+	if !next.open || !next.lease.After(now) {
+		if m.retry.Limit > 0 && next.failures >= m.retry.Limit {
+			r.State, next.open = inbox.Suspended, false // The last attempt has never come back.
+			return *r, inbox.ErrSuspended
+		}
+		r.Attempts++
+		next.failures++
+		attempt, next.open, next.lease = r.Attempts, true, now.Add(m.retry.Lease)
+		next.due = now.Add(max(m.retry.Lease, m.retry.Delay(attempt)))
+	}
 	var result inbox.Result
 	err := m.transact(ctx, func(ctx context.Context, tx *Tx) (err error) {
 		result, err = apply(ctx, tx, r.Event)
 		return err
 	})
 	if err != nil {
-		next := m.plans[key]
-		next.due = m.now().Add(m.retry.Delay(r.Attempts))
-		if !errors.Is(err, inbox.ErrIncomparable) {
-			next.failures++
+		m.fail(key, attempt, err)
+		return *r, err
+	}
+	r.State, r.Result, next.open = inbox.Processed, result, false
+	return *r, nil
+}
+
+func (m *Store) Fail(_ context.Context, key inbox.Key, attempt int, cause error) (inbox.State, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.records[key] == nil {
+		return "", inbox.ErrMissing
+	}
+	return m.fail(key, attempt, cause), nil
+}
+
+func (m *Store) fail(key inbox.Key, attempt int, cause error) inbox.State {
+	r, next := m.records[key], m.plans[key]
+	if next.open && r.Attempts == attempt {
+		next.open, next.due = false, m.now().Add(m.retry.Delay(attempt))
+		if errors.Is(cause, inbox.ErrIncomparable) {
+			next.failures--
 		}
 		if m.retry.Limit > 0 && next.failures >= m.retry.Limit {
 			r.State = inbox.Suspended
 		}
-		return *r, err
 	}
-	r.State, r.Result = inbox.Processed, result
-	return *r, nil
+	return r.State
 }
 
 // Within runs one transaction that belongs to no event, for example to Apply a

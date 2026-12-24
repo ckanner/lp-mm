@@ -155,7 +155,7 @@ const (
 func processed(row []any) {
 	row[atState], row[atAttempts], row[atDisposition], row[atReference], row[atUnverified], row[atConflict] = "PROCESSED", int32(1), "APPLIED", "J1", true, "c1"
 }
-func suspended(row []any) { row[atState] = "SUSPENDED" }
+func suspended(row []any) { row[atState], row[atAttempts] = "SUSPENDED", int32(1) }
 
 func TestVaultKeys(t *testing.T) {
 	good := vaultKey1(t, 1)
@@ -312,30 +312,33 @@ func TestInboxConsume(t *testing.T) {
 		commits  []bool
 		code     string // With the refund, if an attempt was written as failed.
 	}{
-		"processed":         {[]inboxRun{begin(), run(stored(t, nil), countOf("FinishChannelEvent", 1))}, nil, nil, finished, 1, false, []bool{true, true}, ""},
+		"processed":         {[]inboxRun{begin(), run(stored(t, busy), countOf("FinishChannelEvent", 1))}, nil, nil, finished, 1, false, []bool{true, true}, ""},
 		"unknown":           {[]inboxRun{run(sqlError("LockChannelEvent", pgx.ErrNoRows))}, nil, inbox.ErrMissing, "", 0, false, []bool{false}, ""},
 		"no connection":     {[]inboxRun{run(sqlError("LockChannelEvent", io.EOF))}, nil, io.EOF, "", 0, false, []bool{false}, ""},
 		"not counted":       {[]inboxRun{run(stored(t, nil), sqlError("BeginChannelAttempt", io.EOF))}, nil, io.EOF, received, 1, false, []bool{false}, ""},
 		"count unknown":     {[]inboxRun{{[]sqlStep{stored(t, nil), countOf("BeginChannelAttempt", 1)}, io.EOF}}, nil, ErrCommitUnknown, received, 1, false, []bool{true}, ""},
 		"replay":            {[]inboxRun{run(stored(t, processed))}, nil, nil, finished, 1, true, []bool{true}, ""},
 		"replay sealed":     {[]inboxRun{run(stored(t, func(row []any) { processed(row); row[atRawVersion] = int32(7) }))}, nil, inbox.ErrIncomparable, finished, 1, true, []bool{true}, ""},
-		"already suspended": {[]inboxRun{run(stored(t, suspended))}, nil, inbox.ErrSuspended, suspend, 0, false, []bool{true}, ""},
-		"never came back": {[]inboxRun{run(stored(t, func(row []any) { row[atFailures], row[atAttempts] = int32(3), int32(3) }), rowOf("FailChannelAttempt", "SUSPENDED"))}, nil,
-			inbox.ErrSuspended, suspend, 3, false, []bool{true}, "INTERRUPTED 0"},
-		"not suspended":       {[]inboxRun{run(stored(t, func(row []any) { row[atFailures] = int32(3) }), sqlError("FailChannelAttempt", io.EOF))}, nil, io.EOF, "", 0, false, []bool{false}, "INTERRUPTED 0"},
+		"already suspended": {[]inboxRun{run(stored(t, suspended))}, nil, inbox.ErrSuspended, suspend, 1, false, []bool{true}, ""},
+		"never came back": {[]inboxRun{run(stored(t, func(row []any) { row[atFailures], row[atAttempts] = int32(3), int32(3) }), countOf("SuspendChannelEvent", 1))}, nil,
+			inbox.ErrSuspended, suspend, 3, false, []bool{true}, ""},
+		"not suspended":       {[]inboxRun{run(stored(t, func(row []any) { row[atFailures] = int32(3) }), sqlError("SuspendChannelEvent", io.EOF))}, nil, io.EOF, received, 0, false, []bool{false}, ""},
 		"busy, then done":     {[]inboxRun{run(stored(t, busy)), run(stored(t, processed))}, nil, nil, finished, 1, true, []bool{true, true}, ""},
 		"busy, then failed":   {[]inboxRun{run(stored(t, busy)), run(stored(t, suspended))}, nil, inbox.ErrSuspended, suspend, 1, false, []bool{true, true}, ""},
-		"busy, without a key": {[]inboxRun{run(stored(t, busy)), run(stored(t, busy)), failed("RECEIVED")}, missing, inbox.ErrIncomparable, received, 1, false, []bool{true, false, true}, "KEY_MISSING 0"},
-		"without a key":       {[]inboxRun{begin(), run(stored(t, nil)), failed("RECEIVED")}, missing, inbox.ErrIncomparable, received, 1, false, []bool{true, false, true}, "KEY_MISSING 1"},
-		"handler failed":      {[]inboxRun{begin(), run(stored(t, nil)), failed("RECEIVED")}, broken, broken, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
-		"handler gave up":     {[]inboxRun{begin(), run(stored(t, nil)), failed("SUSPENDED")}, broken, broken, suspend, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
-		"finished meanwhile":  {[]inboxRun{begin(), run(stored(t, nil)), run(sqlError("FailChannelAttempt", pgx.ErrNoRows))}, broken, broken, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
-		"not postponed":       {[]inboxRun{begin(), run(stored(t, nil)), run(sqlError("FailChannelAttempt", io.EOF))}, broken, io.EOF, received, 1, false, []bool{true, false, false}, "HANDLER_FAILED 0"},
-		"result refused":      {[]inboxRun{begin(), run(stored(t, nil), sqlError("FinishChannelEvent", io.EOF)), failed("RECEIVED")}, nil, io.EOF, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
-		"lock lost":           {[]inboxRun{begin(), run(sqlError("LockChannelEvent", io.EOF)), failed("RECEIVED")}, nil, io.EOF, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
-		"commit had worked": {[]inboxRun{begin(), {[]sqlStep{stored(t, nil), countOf("FinishChannelEvent", 1)}, io.EOF}, run(stored(t, processed))}, nil, nil, finished, 1, true,
+		"busy, without a key": {[]inboxRun{run(stored(t, busy)), run(stored(t, busy))}, missing, inbox.ErrIncomparable, received, 1, false, []bool{true, false}, ""},
+		"without a key":       {[]inboxRun{begin(), run(stored(t, busy)), failed("RECEIVED")}, missing, inbox.ErrIncomparable, received, 1, false, []bool{true, false, true}, "KEY_MISSING 1"},
+		"handler failed":      {[]inboxRun{begin(), run(stored(t, busy)), failed("RECEIVED")}, broken, broken, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
+		"handler gave up":     {[]inboxRun{begin(), run(stored(t, busy)), failed("SUSPENDED")}, broken, broken, suspend, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
+		"finished meanwhile":  {[]inboxRun{begin(), run(stored(t, busy)), run(sqlError("FailChannelAttempt", pgx.ErrNoRows), stored(t, processed))}, broken, broken, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
+		"erased meanwhile":    {[]inboxRun{begin(), run(stored(t, busy)), run(sqlError("FailChannelAttempt", pgx.ErrNoRows), sqlError("LockChannelEvent", pgx.ErrNoRows))}, broken, inbox.ErrMissing, received, 1, false, []bool{true, false, false}, "HANDLER_FAILED 0"},
+		"report had worked": {[]inboxRun{begin(), run(stored(t, busy)), {[]sqlStep{rowOf("FailChannelAttempt", "SUSPENDED")}, io.EOF}, run(sqlError("FailChannelAttempt", pgx.ErrNoRows), stored(t, suspended))}, broken, broken, suspend, 1, false,
+			[]bool{true, false, true, true}, "HANDLER_FAILED 0"},
+		"not postponed":  {[]inboxRun{begin(), run(stored(t, busy)), run(sqlError("FailChannelAttempt", io.EOF))}, broken, io.EOF, received, 1, false, []bool{true, false, false}, "HANDLER_FAILED 0"},
+		"result refused": {[]inboxRun{begin(), run(stored(t, busy), sqlError("FinishChannelEvent", io.EOF)), failed("RECEIVED")}, nil, io.EOF, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
+		"lock lost":      {[]inboxRun{begin(), run(sqlError("LockChannelEvent", io.EOF)), failed("RECEIVED")}, nil, io.EOF, received, 1, false, []bool{true, false, true}, "HANDLER_FAILED 0"},
+		"commit had worked": {[]inboxRun{begin(), {[]sqlStep{stored(t, busy), countOf("FinishChannelEvent", 1)}, io.EOF}, run(stored(t, processed))}, nil, nil, finished, 1, true,
 			[]bool{true, true, true}, ""},
-		"commit had failed": {[]inboxRun{begin(), {[]sqlStep{stored(t, nil), countOf("FinishChannelEvent", 1)}, io.EOF}, run(stored(t, nil), countOf("FinishChannelEvent", 1))}, nil, nil, finished, 1, false,
+		"commit had failed": {[]inboxRun{begin(), {[]sqlStep{stored(t, busy), countOf("FinishChannelEvent", 1)}, io.EOF}, run(stored(t, busy), countOf("FinishChannelEvent", 1))}, nil, nil, finished, 1, false,
 			[]bool{true, true, true}, ""},
 		"raw replaced":      {[]inboxRun{column(atRaw, []byte("other")), failed("RECEIVED")}, nil, errTampered, received, 1, false, []bool{true, true}, "HANDLER_FAILED 0"},
 		"evidence replaced": {[]inboxRun{column(atSeen, []byte("other")), failed("RECEIVED")}, nil, errTampered, received, 1, false, []bool{true, true}, "HANDLER_FAILED 0"},
@@ -383,7 +386,7 @@ func TestInboxConsume(t *testing.T) {
 		})
 	}
 	// The caller gives up while the handler runs. The delay is written all the same.
-	s, source := scriptInbox(t, begin(), run(stored(t, nil)), failed("RECEIVED"))
+	s, source := scriptInbox(t, begin(), run(stored(t, busy)), failed("RECEIVED"))
 	ctx, cancel := context.WithCancel(t.Context())
 	r, err := s.Consume(ctx, inboxKey, func(ctx context.Context, _ *InboxTx, _ inbox.Event) (inbox.Result, error) {
 		cancel()

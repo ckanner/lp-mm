@@ -101,6 +101,7 @@ func (h Store[T]) Run(ctx context.Context, r Reporter) {
 	s.replay(ctx)
 	s.failure(ctx)
 	s.retries(ctx)
+	s.fences(ctx)
 	s.simultaneous(ctx)
 	s.firstFacts(ctx)
 }
@@ -245,6 +246,60 @@ func (s suite[T]) retries(ctx context.Context) {
 	r, err = s.Consume(ctx, e.Key, s.apply)
 	s.rule(err == nil && r.State == inbox.Processed && r.Attempts == attempts+1 && s.effects(ctx, e.Fact.Subject) == 1, "a released event can be finished", r.State, r.Attempts, err)
 	s.claims(ctx, s.Retry.Max, 10, "a processed event is not claimed")
+}
+
+var errDead = errors.New("the process is gone")
+
+// dies runs one attempt that never comes back, as if its process had ended.
+func (s suite[T]) dies(ctx context.Context, e inbox.Event) {
+	s.Helper()
+	defer func() { s.rule(recover() == errDead, "an attempt runs the handler") }()
+	_, _ = s.Consume(ctx, e.Key, func(context.Context, T, inbox.Event) (inbox.Result, error) { panic(errDead) })
+}
+
+// fences lets an attempt report its failure after another one has taken over.
+func (s suite[T]) fences(ctx context.Context) {
+	s.Helper()
+	e, broken, missing := sample("fenced"), errors.New("handler failed"), &inbox.Incomparable{}
+	_, err := s.Receive(ctx, e)
+	s.rule(err == nil, "a new event is received", err)
+	s.dies(ctx, e)
+	s.claims(ctx, 0, 10, "an attempt under way is out of reach")
+	s.claims(ctx, s.Retry.Lease, 10, "an attempt that never came back is due after its lease", e)
+	s.dies(ctx, e)
+	reports := func(attempt int, cause error, want inbox.State) {
+		s.Helper()
+		state, err := s.Fail(ctx, e.Key, attempt, cause)
+		s.rule(err == nil && state == want, "a report returns the state of the event", state, err)
+	}
+	fails := func(attempts int, want inbox.State, text string) {
+		s.Helper()
+		r, err := s.Consume(ctx, e.Key, func(context.Context, T, inbox.Event) (inbox.Result, error) { return inbox.Result{}, broken })
+		s.rule(errors.Is(err, broken) && r.State == want && r.Attempts == attempts, text, r.State, r.Attempts, err)
+	}
+	for range s.Retry.Limit {
+		reports(1, broken, inbox.Received)
+	}
+	fails(2, inbox.Received, "a late report leaves the lease to the newer attempt")
+	reports(2, missing, inbox.Received)
+	reports(2, missing, inbox.Received) // As after a commit whose end was unknown.
+	s.claims(ctx, s.Retry.Delay(2), 10, "a failed event is due again", e)
+	for i := 2; i < s.Retry.Limit; i++ {
+		fails(i+1, inbox.Received, "a failure has the right state")
+	}
+	fails(s.Retry.Limit+1, inbox.Suspended, "a missing key is given back once") // The first one is still counted.
+	reports(s.Retry.Limit+1, missing, inbox.Suspended)
+	_, err = s.Fail(ctx, inbox.Key{Provider: "sim", EventID: "nobody"}, 1, broken)
+	s.rule(errors.Is(err, inbox.ErrMissing), "an unknown event is missing", err)
+
+	fatal := sample("fatal")
+	_, err = s.Receive(ctx, fatal)
+	for range s.Retry.Limit {
+		s.dies(ctx, fatal)
+		err = errors.Join(err, s.Later(ctx, s.Retry.Lease))
+	}
+	r, last := s.Consume(ctx, fatal.Key, s.apply)
+	s.rule(err == nil && errors.Is(last, inbox.ErrSuspended) && r.State == inbox.Suspended && r.Attempts == s.Retry.Limit, "an event that ends every attempt is suspended", r.State, r.Attempts, err, last)
 }
 
 func (s suite[T]) simultaneous(ctx context.Context) {

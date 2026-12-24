@@ -28,12 +28,20 @@ UPDATE channel_webhook_events SET attempts = attempts + 1, failures = failures +
 WHERE entity_id = sqlc.arg(entity_id) AND provider = sqlc.arg(provider) AND delivery_event_id = sqlc.arg(event_id);
 
 -- name: FailChannelAttempt :one
+-- Only the latest attempt may report, and only once: its lease ends with the
+-- report, with Release and with the next attempt.
 UPDATE channel_webhook_events SET lease_until = NULL, last_error = sqlc.arg(code), failures = failures - sqlc.arg(refund)::integer,
     due_at = clock_timestamp() + sqlc.arg(delay_us)::bigint * interval '1 microsecond',
     state = CASE WHEN failures - sqlc.arg(refund)::integer >= sqlc.arg(failure_limit)::integer THEN 'SUSPENDED' ELSE state END,
     suspended_at = CASE WHEN failures - sqlc.arg(refund)::integer >= sqlc.arg(failure_limit)::integer THEN clock_timestamp() END
-WHERE entity_id = sqlc.arg(entity_id) AND provider = sqlc.arg(provider) AND delivery_event_id = sqlc.arg(event_id) AND state = 'RECEIVED'
+WHERE entity_id = sqlc.arg(entity_id) AND provider = sqlc.arg(provider) AND delivery_event_id = sqlc.arg(event_id)
+    AND attempts = sqlc.arg(attempt) AND lease_until IS NOT NULL
 RETURNING state;
+
+-- name: SuspendChannelEvent :exec
+-- The row is locked, and the last attempt has never come back.
+UPDATE channel_webhook_events SET state = 'SUSPENDED', lease_until = NULL, last_error = 'INTERRUPTED', suspended_at = clock_timestamp()
+WHERE entity_id = sqlc.arg(entity_id) AND provider = sqlc.arg(provider) AND delivery_event_id = sqlc.arg(event_id);
 
 -- name: FinishChannelEvent :exec
 UPDATE channel_webhook_events SET state = 'PROCESSED', lease_until = NULL, last_error = '', disposition = sqlc.arg(disposition)::text,

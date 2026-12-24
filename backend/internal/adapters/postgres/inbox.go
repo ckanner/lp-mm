@@ -255,9 +255,9 @@ func (s *Inbox) Receive(ctx context.Context, e inbox.Event) (inbox.Record, error
 func (s *Inbox) Consume(ctx context.Context, key inbox.Key, apply func(context.Context, *InboxTx, inbox.Event) (inbox.Result, error)) (inbox.Record, error) {
 	var r inbox.Record
 	var row db.LockChannelEventRow
-	counted := false
+	attempt, dead := 0, false // No attempt of its own while another one holds the event.
 	err := s.transact(ctx, false, func(x *InboxTx) (err error) {
-		counted = false
+		attempt, dead = 0, false
 		if row, err = x.event(ctx, key); err != nil {
 			return err
 		}
@@ -266,20 +266,19 @@ func (s *Inbox) Consume(ctx context.Context, key inbox.Key, apply func(context.C
 			return nil // The attempt under way has been counted.
 		}
 		if int(row.Failures) >= s.retry.Limit {
-			// The last attempt has never come back.
-			state, err := x.q.FailChannelAttempt(ctx, s.failed(key, codeInterrupted, 0, 0))
-			r.State = inbox.State(state)
-			return x.fail(err)
+			dead = true // The last attempt has never come back.
+			return x.fail(x.q.SuspendChannelEvent(ctx, db.SuspendChannelEventParams{EntityID: s.entity, Provider: key.Provider, EventID: key.EventID}))
 		}
-		counted = true
 		r.Attempts++
+		attempt = r.Attempts
 		return x.fail(x.q.BeginChannelAttempt(ctx, db.BeginChannelAttemptParams{EntityID: s.entity, Provider: key.Provider, EventID: key.EventID,
 			LeaseUs: s.retry.Lease.Microseconds(), DelayUs: s.retry.Delay(r.Attempts).Microseconds()}))
 	})
 	if err != nil {
 		return r, err
 	}
-	if r.State == inbox.Suspended {
+	if dead || r.State == inbox.Suspended {
+		r.State = inbox.Suspended
 		return r, inbox.ErrSuspended
 	}
 	e, err := s.open(key, row)
@@ -289,14 +288,13 @@ func (s *Inbox) Consume(ctx context.Context, key inbox.Key, apply func(context.C
 		return r, err
 	}
 	if err == nil {
-		attempts := r.Attempts
 		err = s.transact(ctx, true, func(x *InboxTx) error {
 			now, err := x.event(ctx, key)
 			if err != nil {
 				return err
 			}
 			r = record(key, now)
-			r.Event, r.Attempts, r.Replay = e, max(attempts, r.Attempts), r.State == inbox.Processed
+			r.Event, r.Replay = e, r.State == inbox.Processed
 			if r.State != inbox.Received {
 				return nil // Somebody else was faster, or the commit had worked after all.
 			}
@@ -311,7 +309,14 @@ func (s *Inbox) Consume(ctx context.Context, key inbox.Key, apply func(context.C
 	}
 	if err != nil {
 		r.State, r.Result, r.Replay = inbox.Received, inbox.Result{}, false
-		return r, errors.Join(err, s.postpone(ctx, key, &r, counted, err))
+		if attempt == 0 {
+			return r, err // Whoever holds the event reports for itself.
+		}
+		state, lost := s.Fail(ctx, key, attempt, err)
+		if state == inbox.Suspended {
+			r.State = state
+		}
+		return r, errors.Join(err, lost)
 	}
 	if r.State == inbox.Suspended {
 		return r, inbox.ErrSuspended
@@ -319,36 +324,31 @@ func (s *Inbox) Consume(ctx context.Context, key inbox.Key, apply func(context.C
 	return r, nil
 }
 
-func (s *Inbox) failed(key inbox.Key, code string, refund int32, delay time.Duration) db.FailChannelAttemptParams {
-	return db.FailChannelAttemptParams{EntityID: s.entity, Provider: key.Provider, EventID: key.EventID, Code: code, Refund: refund,
-		DelayUs: delay.Microseconds(), FailureLimit: int32(min(s.retry.Limit, 1<<30))}
-}
-
-// postpone runs also after the caller has given up. If it fails, the lease and
-// the delay written before the attempt still hold.
-func (s *Inbox) postpone(ctx context.Context, key inbox.Key, r *inbox.Record, counted bool, cause error) error {
-	code, refund := codeFailed, int32(0)
+// Fail implements inbox.Store. It works also after the caller has given up. If it
+// cannot be written, the lease and the delay from before the attempt still hold.
+func (s *Inbox) Fail(ctx context.Context, key inbox.Key, attempt int, cause error) (state inbox.State, err error) {
+	report := db.FailChannelAttemptParams{EntityID: s.entity, Provider: key.Provider, EventID: key.EventID, Attempt: int32(min(attempt, 1<<30)), Code: codeFailed,
+		DelayUs: s.retry.Delay(attempt).Microseconds(), FailureLimit: int32(min(s.retry.Limit, 1<<30))}
 	switch {
 	case errors.Is(cause, inbox.ErrIncomparable):
-		code = codeKeyMissing
-		if counted {
-			refund = 1
-		}
+		report.Code, report.Refund = codeKeyMissing, 1
 	case ctx.Err() != nil:
-		code = codeInterrupted
+		report.Code = codeInterrupted
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.transact(ctx, true, func(x *InboxTx) error {
-		state, err := x.q.FailChannelAttempt(ctx, s.failed(key, code, refund, s.retry.Delay(r.Attempts)))
+	err = s.transact(ctx, true, func(x *InboxTx) error {
+		now, err := x.q.FailChannelAttempt(ctx, report)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // Somebody else has finished or suspended it meanwhile.
+			// Replaced, or an unknown commit had worked after all.
+			row, err := x.event(ctx, key)
+			state = inbox.State(row.State)
+			return err
 		}
-		if err == nil {
-			r.State = inbox.State(state)
-		}
+		state = inbox.State(now)
 		return x.fail(err)
 	})
+	return state, err
 }
 
 // Pending implements inbox.Store.

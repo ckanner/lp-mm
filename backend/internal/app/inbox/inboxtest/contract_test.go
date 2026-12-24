@@ -166,6 +166,7 @@ type spoiled struct {
 	within  func(context.Context, func(context.Context, *inboxmem.Tx) error) error
 	claim   func(context.Context, int) ([]inbox.Key, error)
 	release func(context.Context, inbox.Key, string, string) error
+	fail    func(context.Context, inbox.Key, int, error) (inbox.State, error)
 }
 
 func (s *spoiled) Receive(ctx context.Context, e inbox.Event) (inbox.Record, error) {
@@ -183,6 +184,10 @@ func (s *spoiled) Claim(ctx context.Context, limit int) ([]inbox.Key, error) {
 }
 func (s *spoiled) Release(ctx context.Context, key inbox.Key, by, reference string) error {
 	return s.release(ctx, key, by, reference)
+}
+
+func (s *spoiled) Fail(ctx context.Context, key inbox.Key, attempt int, cause error) (inbox.State, error) {
+	return s.fail(ctx, key, attempt, cause)
 }
 
 // failing gives every failed attempt another cause.
@@ -302,12 +307,20 @@ func TestStoreDefects(t *testing.T) {
 		}},
 		"gives up on a missing key": {"a failure has the right state", failing(func(error) error { return errors.New("failed") })},
 		"never gives up":            {"a failure has the right state", failing(func(error) error { return inbox.ErrIncomparable })},
-		"release forgotten":         {"a released event is due at once", func(s *spoiled) { s.release = func(context.Context, inbox.Key, string, string) error { return nil } }},
+		"anybody reports": {"a late report leaves the lease to the newer attempt", func(s *spoiled) {
+			s.fail = func(ctx context.Context, key inbox.Key, _ int, cause error) (state inbox.State, err error) {
+				for attempt := range 9 {
+					state, err = s.Store.Fail(ctx, key, attempt, cause)
+				}
+				return state, err
+			}
+		}},
+		"release forgotten": {"a released event is due at once", func(s *spoiled) { s.release = func(context.Context, inbox.Key, string, string) error { return nil } }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			now := &clock{}
 			m := now.store(policy)
-			s := &spoiled{m, m.Receive, m.Consume, m.Pending, m.Within, m.Claim, m.Release}
+			s := &spoiled{m, m.Receive, m.Consume, m.Pending, m.Within, m.Claim, m.Release, m.Fail}
 			c.spoil(s)
 			expect(t, inboxtest.Store[*inboxmem.Tx]{
 				Store: s, Within: s.within, Grace: time.Millisecond, Retry: policy, Later: now.later,

@@ -114,6 +114,11 @@ type Store[T Facts] interface {
 	// An attempt is counted before it starts, or an event that kills the process
 	// would be tried for ever.
 	Consume(context.Context, Key, func(context.Context, T, Event) (Result, error)) (Record, error)
+	// Fail reports why an attempt has failed, once. Consume does it by itself. An
+	// attempt that somebody else has replaced, or that has reported before, may not
+	// change anything: the event then belongs to the newer attempt, to a person or
+	// to nobody. It returns the state of the event.
+	Fail(ctx context.Context, key Key, attempt int, cause error) (State, error)
 	// Pending lists received records, fewest attempts first and then oldest, so
 	// that one poisoned event cannot starve the rest.
 	Pending(ctx context.Context, limit int) ([]Key, error)

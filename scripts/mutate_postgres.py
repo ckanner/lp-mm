@@ -762,6 +762,8 @@ def wallet_tables(probe):
     probe(sql, file, "ORDER BY w.attempts, w.received_at,", "ORDER BY w.received_at DESC,", "TestWalletInboxContract")
     probe(sql, file, "SET attempts = attempts + 1, failures = failures + 1,", "SET attempts = attempts + 1,", "TestWalletInboxCrash/poison")
     probe(sql, file, "failures = failures - $2::integer,", "failures = failures,", "TestWalletInboxKeys")
+    probe(sql, file, "AND attempts = $8 AND lease_until IS NOT NULL", "AND $8::integer IS NOT NULL AND lease_until IS NOT NULL", "TestWalletInboxContract")
+    probe(sql, file, " AND lease_until IS NOT NULL\nRETURNING state", "\nRETURNING state", "TestWalletInboxContract")
     probe(sql, file, "SET state = 'RECEIVED', failures = 0,", "SET state = 'RECEIVED',", "TestWalletInboxContract")
     probe(sql, file, "s.seal_hmac_key_version = excluded.seal_hmac_key_version\n    OR ", "", "TestWalletInboxKeys")
     probe(sql, file, " AND v.closed_at IS NULL", "", "TestWalletInboxKeys")

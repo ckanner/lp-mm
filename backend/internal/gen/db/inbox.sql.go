@@ -151,7 +151,8 @@ UPDATE channel_webhook_events SET lease_until = NULL, last_error = $1, failures 
     due_at = clock_timestamp() + $3::bigint * interval '1 microsecond',
     state = CASE WHEN failures - $2::integer >= $4::integer THEN 'SUSPENDED' ELSE state END,
     suspended_at = CASE WHEN failures - $2::integer >= $4::integer THEN clock_timestamp() END
-WHERE entity_id = $5 AND provider = $6 AND delivery_event_id = $7 AND state = 'RECEIVED'
+WHERE entity_id = $5 AND provider = $6 AND delivery_event_id = $7
+    AND attempts = $8 AND lease_until IS NOT NULL
 RETURNING state
 `
 
@@ -163,8 +164,11 @@ type FailChannelAttemptParams struct {
 	EntityID     string
 	Provider     string
 	EventID      string
+	Attempt      int32
 }
 
+// Only the latest attempt may report, and only once: its lease ends with the
+// report, with Release and with the next attempt.
 func (q *Queries) FailChannelAttempt(ctx context.Context, arg FailChannelAttemptParams) (string, error) {
 	row := q.db.QueryRow(ctx, failChannelAttempt,
 		arg.Code,
@@ -174,6 +178,7 @@ func (q *Queries) FailChannelAttempt(ctx context.Context, arg FailChannelAttempt
 		arg.EntityID,
 		arg.Provider,
 		arg.EventID,
+		arg.Attempt,
 	)
 	var state string
 	err := row.Scan(&state)
@@ -557,4 +562,21 @@ func (q *Queries) StoreChannelEvent(ctx context.Context, arg StoreChannelEventPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const suspendChannelEvent = `-- name: SuspendChannelEvent :exec
+UPDATE channel_webhook_events SET state = 'SUSPENDED', lease_until = NULL, last_error = 'INTERRUPTED', suspended_at = clock_timestamp()
+WHERE entity_id = $1 AND provider = $2 AND delivery_event_id = $3
+`
+
+type SuspendChannelEventParams struct {
+	EntityID string
+	Provider string
+	EventID  string
+}
+
+// The row is locked, and the last attempt has never come back.
+func (q *Queries) SuspendChannelEvent(ctx context.Context, arg SuspendChannelEventParams) error {
+	_, err := q.db.Exec(ctx, suspendChannelEvent, arg.EntityID, arg.Provider, arg.EventID)
+	return err
 }
