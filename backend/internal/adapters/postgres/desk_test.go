@@ -142,7 +142,7 @@ func TestDealerPreview(t *testing.T) {
 		return e
 	}
 	orderRun(t, slices.Concat(m.gates(), m.gates()), run, nil)
-	if current.Source != m.source.Venue || len(current.Buy) != 1 || len(current.Sell) != 1 || len(current.Serial) != 64 ||
+	if current.Source != "kraken" || len(current.Buy) != 1 || len(current.Sell) != 1 || len(current.Serial) != 64 ||
 		current.Buy[0].Price != "100" || current.Buy[0].Indicative != "100.1" || current.Sell[0].Price != "99" ||
 		!current.ManualAllowed || current.MaxDeviationBPS != "30" || !current.Until.Equal(sampleTime.Add(time.Second)) {
 		t.Fatal(current)

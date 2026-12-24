@@ -28,17 +28,25 @@ type quoteEvidence struct {
 	Levels                                                             []quoteLevel
 	AnchorAsset, AnchorRate, AnchorPrice, AnchorSource, AnchorQuantity string
 	AnchorAt, AnchorUntil                                              int64
-	Policy, Direction, Global                                          int64
-	Risk                                                               map[string]int64
-	PriorPrice                                                         string
-	BoardRevision                                                      int64
+	AnchorHigh, AnchorOrigin                                           string `json:",omitempty"`
+	AnchorVersion                                                      int64  `json:",omitempty"`
+	// The band this quote was judged by. A later default never judges it again.
+	AnchorLower, AnchorUpper  string `json:",omitempty"`
+	Policy, Direction, Global int64
+	Risk                      map[string]int64
+	PriorPrice                string
+	BoardRevision             int64
 }
 
 func (g orderGate) evidence(levels []pricing.Level, old string) []byte {
 	b := g.budget
 	e := quoteEvidence{BoardRevision: g.boardRevision, AnchorAsset: g.stable.Asset, AnchorRate: g.Plan.AnchorRate.String(), AnchorPrice: g.stable.Price.String(),
 		AnchorSource: g.stable.Source, AnchorQuantity: g.stable.Inventory.String(), AnchorAt: g.stable.At.UnixMicro(), AnchorUntil: g.stable.Until.UnixMicro(),
+		AnchorLower: g.Plan.PegLower.String(), AnchorUpper: g.Plan.PegUpper.String(),
 		Policy: b.PolicyRevision, Direction: b.DirectionRevision, Global: b.GlobalRevision, Risk: map[string]int64{}, PriorPrice: old}
+	if g.stable.Origin != "" {
+		e.AnchorHigh, e.AnchorOrigin, e.AnchorVersion = g.stable.High.String(), g.stable.Origin, g.stable.Version
+	}
 	for pair, c := range g.Controls {
 		e.Risk[pair] = c.Config.Revision
 	}
@@ -195,8 +203,8 @@ func (t lockedTerms) matches(g orderGate) error {
 	if !g.At.Before(t.ExpiresAt) {
 		return orders.ErrExpired
 	}
-	// The local environment may switch between a simulator and the
-	// read-only public book without changing its internal route alias.
+	// The worker may switch its source without changing the internal route
+	// alias. A quote from before origins were mandatory matches no book.
 	for _, level := range t.Levels {
 		for _, book := range g.Books {
 			if book.Source == level.Spot.Source && (book.Origin != level.Spot.Origin ||

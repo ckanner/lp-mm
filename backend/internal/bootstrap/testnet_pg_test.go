@@ -16,6 +16,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -57,6 +58,7 @@ func TestSpotTestnetPostgres(t *testing.T) {
 	t.Run("upgrade_00036", testPositionUpgrade)
 	t.Run("upgrade_00037", testWalletUpgrade)
 	t.Run("upgrade_00041", testWalletTablesUpgrade)
+	t.Run("upgrade_00043", testWalletConvertUpgrade)
 	for _, trial := range []struct {
 		name     string
 		side     venue.Side
@@ -163,6 +165,7 @@ func trialDirection(t *testing.T, side venue.Side, terminal venue.State) {
 		r.inputs = x.snapshot(id)
 		b := localBook(id, 1, time.Now().UTC().Truncate(time.Microsecond))
 		b.Origin = "testnet"
+		b.Peg.Until = b.At.Add(market.PegTTL)
 		b.SandboxUntil = v.OrderExpiryUS()
 		if err = db.PublishBook(ctx, b); err != nil {
 			return err

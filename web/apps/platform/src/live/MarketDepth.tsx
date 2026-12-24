@@ -9,7 +9,6 @@ import "./market-depth.css";
 type Book = ReturnType<typeof decodeMarketDepth>;
 type Reading = { book: Book; clock: ReturnType<typeof calibrate> };
 const sources = {
-  local: "本地模拟",
   binance: "币安公开行情",
   bitstamp: "Bitstamp 公开行情",
   kraken: "Kraken 公开行情",

@@ -312,6 +312,7 @@ func (f *Facts) tradingGate(ctx context.Context, s orders.Scope, pair, side stri
 	if err != nil {
 		return orderGate{}, err
 	}
+	f.band = pegBand{g.Plan.PegLower.String(), g.Plan.PegUpper.String()}
 	g.Controls, err = f.lockPositions(ctx, g.Plan)
 	if err != nil {
 		return orderGate{}, err

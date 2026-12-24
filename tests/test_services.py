@@ -202,18 +202,40 @@ class TestServices(unittest.TestCase):
             if status is None:
                 proc.terminate.assert_called_once()
 
+    def test_only_a_harness_binary_names_the_fixed_book(self):
+        plain = svc.go_command(self.root, "worker")
+        self.assertEqual(svc.worker_command(self.root), plain)
+        for content, expected in ((b"ELF SyntheticBids", plain),
+                                  (b"ELF" + svc.local.FIXTURE_FLAGS.encode(), [*plain, "--market", "synthetic"])):
+            (self.root / "lpmm").write_bytes(content)
+            self.assertEqual(svc.worker_command(self.root), expected)
+        # The caller's own source always wins.
+        with patch.object(subprocess, "Popen", side_effect=OSError) as launch, self.assertRaises(OSError),                 svc.service(self.root, "worker", flags=["--market", "kraken"]):
+            self.fail("not started")
+        self.assertEqual(launch.call_args.args[0], [*plain, "--market", "kraken"])
+
+    def test_fixed_book_is_linked_only_on_request(self):
+        def compiled(args, **_):
+            Path(args[args.index("-o") + 1]).touch()
+        for fixture in (False, True):
+            with patch.object(svc.subprocess, "run", side_effect=compiled) as build:
+                svc.backend(self.root, **({"fixture": True} if fixture else {}))
+            args = build.call_args.args[0]
+            self.assertEqual("-ldflags" in args, fixture)
+            self.assertEqual(svc.local.FIXTURE_FLAGS in args, fixture)
+
     def test_standalone_website_does_not_start_a_backend(self):
         with patch.object(svc, "build_web") as build, patch.object(svc, "backend") as backend, \
                 patch.object(svc, "start") as start, patch.object(svc, "database") as database:
             svc.execute(self.root, "web-ops")
             build.assert_called_once_with("ops")
-            start.assert_called_once_with(self.root, ["web-ops"])
+            start.assert_called_once_with(self.root, ["web-ops"], flags=())
             database.assert_not_called()
             backend.assert_not_called()
             svc.execute(self.root, "worker")
             database.assert_not_called()
             backend.assert_called_once_with(self.root)
-            start.assert_called_with(self.root, ["worker"])
+            start.assert_called_with(self.root, ["worker"], flags=["--market", "multi"])
 
     def test_wallet_starts_only_on_its_own(self):
         self.assertTrue(set(svc.WALLET).isdisjoint(svc.ROLES))

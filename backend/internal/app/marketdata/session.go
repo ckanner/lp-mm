@@ -66,7 +66,9 @@ func (s *Session) Receive(ctx context.Context, b venue.Book) error {
 	if b.Pair != s.key.Pair || b.Version == 0 || b.Version > math.MaxInt64 || len(b.Bids) > 1000 || len(b.Asks) > 1000 {
 		return errors.Join(market.ErrInvalid, s.invalidate(ctx))
 	}
-	book := market.Snapshot{Source: s.key, Session: s.id, Version: int64(b.Version), At: b.At,
+	// Every stream behind a session is a local replay. FX replaces the origin
+	// with that of its registered FIX binding.
+	book := market.Snapshot{Origin: market.SyntheticOrigin, Source: s.key, Session: s.id, Version: int64(b.Version), At: b.At,
 		Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)}
 	if err := s.db.PublishBook(ctx, book); err != nil {
 		return errors.Join(err, s.invalidate(ctx))
