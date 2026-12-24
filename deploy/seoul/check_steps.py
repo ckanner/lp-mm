@@ -8,11 +8,14 @@ deployed and no host outside Docker is contacted.
 import argparse
 from contextlib import contextmanager
 import os
+import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 
 SEOUL = Path(__file__).resolve().parent
@@ -22,8 +25,11 @@ from local_demo import LocalError, require  # noqa: E402
 
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 BLOCK = re.compile(r"^\*\*([UNW]\d) [^\n]*?（(root|lpmm|隔离端)[^\n]*\n\n(?:[^\n]+\n\n)*?```sh\n(.*?)^```$", re.M | re.S)
-NAMES = ["U2", "U4", "N1", "N2", "W1", "W2", "W3", "W5"]
-HOST, CLIENT, VOLUME = "lpmm-steps-host", "lpmm-steps-client", "lpmm-steps-etc"
+NAMES = ["U2", "U4", "N1", "N2", "N3", "W1", "W2", "W3", "W5"]
+HOST, CLIENT, VENUE, ONCE = "lpmm-steps-host", "lpmm-steps-client", "lpmm-steps-venue", "lpmm-steps-once"
+VOLUME, DATA, SEED = "lpmm-steps-etc", "lpmm-steps-data", "lpmm-steps-seed"
+# What the operator writes, and the local image that stands for it: one program and nothing else.
+IMAGE, BACKEND = "registry.example.test/lpmm-backend@sha256:" + "0" * 64, "lpmm-steps-backend:check"
 # The host owns the gateway address in each of them, as the node does.
 NETWORKS = {f"lpmm-steps-{n}": f"172.28.{n}" for n in (24, 20, 21, 22)}
 TOOLS = "/opt/stand-in:/usr/lib/postgresql/19/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -120,12 +126,20 @@ absent*) echo 'No job(s) with prefix or ID "octoport-test" found'; exit 1 ;;
 *) echo "unexpected: $*"; exit 1 ;;
 esac
 """
+# "docker run" is handed out to Runner, which starts a real container.
 # docker-hung holds the command that a suspended daemon never answers.
 DOCKER = r"""#!/bin/bash
 hung=$(cat /run/units/docker-hung 2>/dev/null || echo none)
 case "$*" in "$hung"*) exec /usr/bin/sleep 600 ;; esac
 case "$*" in
 "ps --quiet --filter name=^run-") [ ! -e /run/units/run-worker ] || echo 1 ;;
+"image inspect registry.example.test/"*) ;;
+"image inspect "*) echo "No such image"; exit 1 ;;
+"rm --force octo-once") ;;
+"run "*)
+  printf '%s\0' "$@" > /run/units/run.new; mv /run/units/run.new /run/units/run.args
+  while [ ! -e /run/units/run.code ]; do /usr/bin/sleep 0.1; done
+  code=$(cat /run/units/run.code); rm /run/units/run.code; exit "$code" ;;
 "network ls --quiet --filter name=^octoport-wallet$" | "network create "* | "network inspect octoport-wallet "*) ;;
 *) echo "unexpected: $*"; exit 1 ;;
 esac
@@ -141,11 +155,61 @@ PREPARE = r"""
 set -eu
 useradd --uid 990 --home-dir /srv/lpmm --shell /bin/bash lpmm
 useradd --uid 991 --no-create-home octologin
-install -d /opt/octoport /opt/stand-in /run/units /work
+install -d /opt/octoport /opt/stand-in /run/units /work /etc/octo-egress
+echo OCTO_EGRESS_MARKET=testnet > /etc/octo-egress/market
+touch /run/units/octo-egress
 install -d -o 65532 -g 65532 -m 0700 /etc/octoport/platform-api /etc/octoport/ops-api /etc/octoport/worker
 echo mixed > /run/units/octo-pg.killmode
 chown lpmm:lpmm /srv/lpmm
 chmod 0700 /srv/lpmm
+"""
+
+# The testnet as far as the first data needs it. It answers signed requests for one key only.
+STUB = r"""package main
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const discount = `"discount":{"enabledForAccount":false,"enabledForSymbol":true,"discountAsset":"BNB","discount":"0.25"}`
+const none = `{"maker":"0","taker":"0","buyer":"0","seller":"0"}`
+
+var replies = map[string]string{
+	"/account": `{"uid":7,"accountType":"SPOT","canTrade":true,"requireSelfTradePrevention":false,"permissions":["SPOT"],"balances":[{"asset":"BTC","free":"1","locked":"0"},{"asset":"USDT","free":"10000","locked":"0"}]}`,
+	"/exchangeInfo": `{"exchangeFilters":[],"symbols":[{"symbol":"BTCUSDT","baseAsset":"BTC","quoteAsset":"USDT","status":"TRADING","isSpotTradingAllowed":true,"orderTypes":["LIMIT"],"permissionSets":[["SPOT"]],"baseCommissionPrecision":8,"quoteCommissionPrecision":8,"filters":[{"filterType":"PRICE_FILTER","minPrice":"0.01","maxPrice":"1000000","tickSize":"0.01"},{"filterType":"LOT_SIZE","minQty":"0.00001","maxQty":"100","stepSize":"0.00001"},{"filterType":"MIN_NOTIONAL","minNotional":"5"}]}]}`,
+	"/account/commission": `{"symbol":"BTCUSDT","standardCommission":{"maker":"0.0004","taker":"0.0009","buyer":"0.0001","seller":"0.0001"},"specialCommission":` + none + `,"taxCommission":` + none + `,` + discount + `}`,
+}
+
+func main() {
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
+		reply, status := replies[path], 200
+		if path == "/time" {
+			reply = fmt.Sprintf(`{"serverTime":%d}`, time.Now().UnixMilli())
+		} else if strings.HasPrefix(path, "/account") {
+			query, given, _ := strings.Cut(r.URL.RawQuery, "&signature=")
+			mac := hmac.New(sha256.New, []byte(strings.Repeat("b", 32)))
+			_, _ = io.WriteString(mac, query)
+			if r.Header.Get("X-MBX-APIKEY") != strings.Repeat("a", 32) || given != hex.EncodeToString(mac.Sum(nil)) {
+				reply, status = "{}", 401
+			}
+		}
+		if reply == "" || r.Method != "GET" {
+			reply, status = "{}", 404
+		}
+		fmt.Println(r.Method, path, status)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	})
+	panic(http.ListenAndServeTLS(":443", "/crt", "/key", nil))
+}
 """
 
 
@@ -232,39 +296,100 @@ class Steps:
 def binary(work):
     source = ROOT / "backend"
     arch = docker("version", "--format", "{{.Server.Arch}}").stdout.strip()
-    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", work / "new", "./cmd/lpmm"], cwd=source,
-                   env={**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch}, check=True)
-    (work / "new").chmod(0o755)
+    env = {**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch}
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", work / "lpmm", "./cmd/lpmm"], cwd=source, env=env, check=True)
+    (work / "stub.go").write_text(STUB)
+    subprocess.run(["go", "build", "-o", work / "venue", work / "stub.go"], cwd=work, env=env, check=True)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=stand-in", "-addext",
+                    "subjectAltName=DNS:testnet.binance.vision", "-keyout", work / "key", "-out", work / "crt"], check=True, capture_output=True)
+    # The released image has time zones and authorities of its own. This one gets those of Go and of the stand-in.
+    zones = Path(subprocess.run(["go", "env", "GOROOT"], check=True, capture_output=True, text=True).stdout.strip()) / "lib/time/zoneinfo.zip"
+    (work / "zones.zip").write_bytes(zones.read_bytes())
+    with tarfile.open(work / "image.tar", "w") as tar:
+        for name in ("lpmm", "venue", "crt", "key", "zones.zip"):
+            info = tar.gettarinfo(work / name, name)
+            info.mode, info.uid, info.gid = 0o555, 0, 0
+            with open(work / name, "rb") as file:
+                tar.addfile(info, file)
+    docker("import", "--platform", "linux/" + arch, "--change", "ENV SSL_CERT_FILE=/crt ZONEINFO=/zones.zip", work / "image.tar", BACKEND)
     return len(list((source / "db/migrations").glob("*.sql")))
+
+
+class Runner(threading.Thread):
+    """Starts the containers that a block on the stand-in node asks for, with the options of the block."""
+    # Where the node has directories and the proxy, the check has volumes and the stand-in of the testnet.
+    PLACES = {"type=bind,src=/srv/lpmm,dst=/srv/lpmm": f"type=volume,src={DATA},dst=/srv/lpmm",
+              "type=bind,src=/run/octo-seed,dst=/run/octo-seed,readonly": f"type=volume,src={SEED},dst=/run/octo-seed,readonly",
+              "octoport-worker": "lpmm-steps-22", "testnet.binance.vision:172.28.22.1": "testnet.binance.vision:172.28.22.50",
+              "octo-once": ONCE, IMAGE: BACKEND}
+    OPTIONS = {"--rm": 0, "--read-only": 0, "--pull": 1, "--name": 1, "--user": 1, "--cap-drop": 1, "--security-opt": 1, "--mount": 1,
+               "--entrypoint": 1, "--network": 1, "--ip": 1, "--add-host": 1}
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.stopped, self.seen, self.broken = threading.Event(), [], False
+
+    def run(self):
+        while not self.stopped.wait(0.3):
+            asked = docker("exec", HOST, "sh", "-c", "cat /run/units/run.args && rm /run/units/run.args", check=False)
+            if asked.returncode:
+                continue
+            args = asked.stdout.split("\0")[1:-1]
+            self.seen.append(args)
+            done = None
+            if not self.broken and self.known(args):
+                done = docker("run", *(self.PLACES.get(arg, arg) for arg in args), check=False)
+                if done.returncode:
+                    print("　测试网替身收到", docker("logs", "--tail", "6", VENUE).stdout.split("\n"), done.stderr.strip()[-300:], flush=True)
+            docker("exec", HOST, "sh", "-c", f"echo {done.returncode if done else 1} > /run/units/run.part && mv /run/units/run.part /run/units/run.code")
+
+    def known(self, args):
+        """Every option up to the image is one that the runbook is meant to use."""
+        i = 0
+        while args[i].startswith("--"):
+            if args[i] not in self.OPTIONS:
+                return False
+            i += 1 + self.OPTIONS[args[i]]
+        return args[i] == IMAGE
 
 
 @contextmanager
 def node(work):
     """A stand-in for the node."""
-    for kind, name in (("container", HOST), ("container", CLIENT), ("volume", VOLUME), *(("network", name) for name in NETWORKS)):
+    for kind, name in (("container", HOST), ("container", CLIENT), ("volume", VOLUME), ("volume", DATA), ("volume", SEED), ("container", VENUE), ("container", ONCE),
+                       *(("network", name) for name in NETWORKS)):
         require(docker(kind, "inspect", name, check=False).returncode, f"{name} 已存在，请先核对并删除")
+    runner = Runner()
     try:
-        docker("volume", "create", VOLUME)
+        for name in (VOLUME, DATA, SEED):
+            docker("volume", "create", name)
         for name, prefix in NETWORKS.items():
             docker("network", "create", "--internal", "--subnet", prefix + ".0/24", "--gateway", prefix + ".254", name)
         docker("run", "-d", "--init", "--name", HOST, "--network", "lpmm-steps-24", "--ip", "172.28.24.1",
-               "--tmpfs", "/srv/lpmm:size=1500m", "--mount", f"type=volume,src={VOLUME},dst=/etc/octoport",
+               *(part for name, path in ((DATA, "/srv/lpmm"), (SEED, "/run/octo-seed"), (VOLUME, "/etc/octoport"))
+                 for part in ("--mount", f"type=volume,src={name},dst={path}")),
                "--entrypoint=sleep", POSTGRES, "infinity")
         for name, prefix in list(NETWORKS.items())[1:]:
             docker("network", "connect", "--ip", prefix + ".1", name, HOST)
         must("root", PREPARE)
-        for path, target in ((work / "new", "/work/new"), (SEOUL / "access/install.sql", "/opt/octoport/install.sql")):
-            docker("cp", path, f"{HOST}:{target}")
+        docker("cp", SEOUL / "access/install.sql", f"{HOST}:/opt/octoport/install.sql")
         for name, text in (("systemctl", SYSTEMCTL), ("nomad", NOMAD), ("docker", DOCKER), ("setfacl", SETFACL)):
             must("root", f"cat > /opt/stand-in/{name} <<'END'\n{text}END\nchmod 0755 /opt/stand-in/{name}")
-        must("root", "chmod 0755 /work/new; chmod 0644 /opt/octoport/install.sql")
-        yield
+        must("root", "chmod 0644 /opt/octoport/install.sql")
+        docker("run", "-d", "--name", VENUE, "--network", "lpmm-steps-22", "--ip", "172.28.22.50", "--entrypoint", "/venue", BACKEND)
+        runner.start()
+        yield runner
     finally:
-        for name in (CLIENT, HOST):
+        runner.stopped.set()
+        if runner.is_alive():
+            runner.join(timeout=150)
+        for name in (CLIENT, ONCE, VENUE, HOST):
             docker("rm", "--force", "--volumes", name, check=False)
         for name in NETWORKS:
             docker("network", "rm", name, check=False)
-        docker("volume", "rm", VOLUME, check=False)
+        for name in (VOLUME, DATA, SEED):
+            docker("volume", "rm", name, check=False)
+        docker("image", "rm", BACKEND, check=False)
 
 
 def certificates(steps):
@@ -384,12 +509,37 @@ def frozen(steps):
     require(must("root", STATE) == before, "主库没有应答时改动了数据")
 
 
+GRANT = "/etc/octoport/worker/spot-testnet.json"
+# What the program refuses as well. Each with its way back.
+SPOILT = (("缺失", f"mv {GRANT} /work/grant", f"mv /work/grant {GRANT}"),
+          ("权限为 0644", f"chmod 0644 {GRANT}", f"chmod 0600 {GRANT}"),
+          ("属主不是 65532", f"chown lpmm {GRANT}", f"chown 65532 {GRANT}"),
+          ("另有硬链接", f"ln {GRANT} {GRANT}.link", f"rm {GRANT}.link"),
+          ("是符号链接", f"mv {GRANT} {GRANT}.real; ln -s spot-testnet.json.real {GRANT}", f"rm {GRANT}; mv {GRANT}.real {GRANT}"))
+
+
+def grant(uid=7):
+    text = json.dumps({"environment": "BINANCE_SPOT_TESTNET", "apiKey": "a" * 32, "apiSecret": "b" * 32, "uid": uid, "batch": "steps",
+                       "expiresAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400)), "maxUSDT": "100", "allowOrders": False}, indent=2)
+    must("root", f"cat > {GRANT} <<'END'\n{text}\nEND\nchown 65532:65532 {GRANT}; chmod 0600 {GRANT}")
+
+
 def refused(steps, given):
     """N1 has not touched anything yet."""
-    steps.empty("N1", "MARKET", "NEW", "SERVER_CA", **given)
-    steps.refuse("N1", "MARKET 无效", "填 multi 或 testnet", **{**given, "MARKET": "kraken"})
-    steps.refuse("N1", "没有测试网授权文件", "先放好测试网授权文件", **{**given, "MARKET": "testnet"})
-    steps.refuse("N1", "没有新程序", "改用发布包中 backend 程序", **{**given, "NEW": "/work/none"})
+    steps.empty("N1", "MARKET", "IMAGE", "SERVER_CA", **given)
+    steps.refuse("N1", "MARKET 无效", "填 testnet 或 multi", **{**given, "MARKET": "kraken"})
+    for label, change, back in SPOILT:
+        must("root", change)
+        steps.refuse("N1", "授权文件" + label, "不符合要求", **given)
+        must("root", back)
+    steps.refuse("N1", "镜像没有摘要", "IMAGE 没有摘要", **{**given, "IMAGE": "lpmm-backend:latest"})
+    steps.refuse("N1", "节点没有镜像", "先装好镜像", **{**given, "IMAGE": "other@sha256:" + "0" * 64})
+    steps.refuse("N1", "出网服务是另一模式", "出网服务的模式与 MARKET 不同", **{**given, "MARKET": "multi"})
+    must("root", "rm /run/units/octo-egress")
+    steps.refuse("N1", "出网服务没有运行", "先完成「worker 受控出网」", **given)
+    must("root", "touch /run/units/octo-egress /run/units/run-worker")
+    steps.refuse("N1", "业务容器没有停", "先执行 U2", **given)
+    must("root", "rm /run/units/run-worker")
     steps.refuse("N1", "SERVER_CA 不存在", "先完成清单第 11 条", **{**given, "SERVER_CA": "/work/none"})
     # Certificates: SAN, key, purpose, dates and issuer.
     must("root", """set -eu
@@ -421,6 +571,7 @@ chown -R lpmm /work/first""")
 def build(steps, given, count):
     """N1 and N2. Returns where the data of before went."""
     output = steps.run("N1", **given)
+    require(must("root", "ls -A /run/octo-seed") == "", "授权文件的副本没有删除")
     require(f"迁移 {count} 个" in output and not must("root", RUNNING), "迁移数不符，或 N1 之后主库还在运行")
     steps.run("N2")
     facts = must("lpmm", f"{SQL} -c 'SELECT count(*) FROM lpmm_runtime_versions; SHOW listen_addresses; SHOW ssl; SELECT count(*) FROM seoul_login.accounts'")
@@ -437,21 +588,24 @@ grep -qF "$(base64 -w 0 /etc/octo-login/auth)" /srv/lpmm/keys.json""")
     return re.search(r"/srv/lpmm/old-\S+Z", output)[0]
 
 
-def rebuild(steps, given, count):
+def rebuild(steps, runner, given, count):
     """The answer to every failure. What was there before is moved and never written to."""
     before, keys = content("/srv/lpmm/data"), must("root", "sha256sum < /srv/lpmm/keys.json")
     still = tool("date", 'case "$*" in *%Y*) echo 20260101T000000Z ;; *) exec /usr/bin/date "$@" ;; esac')
     must("lpmm", "mkdir /srv/lpmm/old-20260101T000000Z")
     steps.refuse("N1", "留存目录已存在", "等一秒后重跑", path=still, **given)
-    # A program that is not the one of this release, and one that dies half way.
-    must("root", "printf '#!/bin/sh\\nexit 1\\n' > /work/broken; printf '#!/bin/sh\\ncase \"$*\" in *seed*) exit 1 ;; esac\\nexec /work/new \"$@\"\\n' > /work/half; chmod 0755 /work/broken /work/half")
-    output = steps.fails("N1", "迁移失败", "直接重跑 N1", **{**given, "NEW": "/work/broken"})
+    runner.broken = True
+    output = steps.fails("N1", "迁移失败", "直接重跑 N1", **given)
+    runner.broken = False
     old = re.search(r"/srv/lpmm/old-\S+Z", output)[0]
     require(not must("root", RUNNING), "N1 失败后主库还在运行")
     steps.fails("N2", "新库没有建成", "先完成 N1")
     must("root", "sleep 1")
-    steps.fails("N1", "初始数据失败", "直接重跑 N1", **{**given, "NEW": "/work/half"})
-    require(not must("root", RUNNING), "N1 失败后主库还在运行")
+    # The account of the grant is not the one that the testnet reports.
+    grant(uid=8)
+    steps.fails("N1", "测试网账户不符", "写入初始数据失败", **given)
+    require(not must("root", RUNNING) and must("root", "ls -A /run/octo-seed") == "", "N1 失败后主库还在运行，或授权文件的副本没有删除")
+    grant()
     must("root", "sleep 1")
     build(steps, given, count)
     require(content(old + "/data") == before and must("root", f"sha256sum < {old}/keys.json") == keys, "旧数据没有原样留存")
@@ -460,8 +614,56 @@ def rebuild(steps, given, count):
     must("root", "cmp /srv/lpmm/keys.json /etc/octoport/wallet-api/keys.json")
     must("root", "rm /etc/octoport/worker/keys.json; mv /etc/octoport/worker /etc/octoport/away")
     steps.fails("N2", "缺少只读目录", "先完成「节点配置」第 4 步")
-    must("root", "mv /etc/octoport/away /etc/octoport/worker")
+    must("root", f"mv /etc/octoport/away /etc/octoport/worker; cp {GRANT} /etc/octoport/ops-api/")
+    steps.fails("N2", "运营目录里有授权文件", "只能在 worker 目录")
+    must("root", "rm /etc/octoport/ops-api/spot-testnet.json")
     steps.run("N2")
+
+
+def orders(steps):
+    steps.empty("N3", "ORDERS")
+    steps.refuse("N3", "ORDERS 无效", "填 true 或 false", ORDERS="yes")
+    for label, change, back in SPOILT:
+        must("root", change)
+        steps.refuse("N3", "授权文件" + label, "不符合要求", ORDERS="true")
+        must("root", back)
+    before = must("root", "cat " + GRANT)
+    output = steps.run("N3", ORDERS="true")
+    after = must("root", "cat " + GRANT)
+    require(after == before.replace('"allowOrders": false', '"allowOrders": true') != before and "a" * 32 not in output, "N3 改动不符，或显示了密钥")
+
+
+def trades(label, allowed):
+    """The worker as the job runs it. Its directory is mounted read-only and the program checks the file itself."""
+    docker("run", "-d", "--name", CLIENT, "--network", "lpmm-steps-22", "--ip", "172.28.22.23", "--user", "65532:65532", "--read-only", "--cap-drop=ALL",
+           "--security-opt=no-new-privileges", "--mount", f"type=volume,src={VOLUME},dst=/srv/lpmm,volume-subpath=worker,readonly",
+           "--add-host", "testnet.binance.vision:172.28.22.50", "--entrypoint", "/lpmm", BACKEND, "--runtime", "/srv/lpmm",
+           "--database-file", "/srv/lpmm/db", "--action", "worker", "--market", "testnet", "--testnet-file", "/srv/lpmm/spot-testnet.json")
+    try:
+        state = ""
+        for _ in range(16):
+            time.sleep(0.5)
+            state = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CLIENT).stdout.strip()
+            if not state.startswith("true"):
+                break
+        require(state == ("true 0" if allowed else "false 1"), f"授权文件{label}时 worker 的结果不符 {state} " + docker("logs", CLIENT, check=False).stderr[-300:])
+        print(f"worker {'接受' if allowed else '拒绝启动'}，授权文件{label}", flush=True)
+    finally:
+        docker("rm", "--force", "--volumes", CLIENT, check=False)
+
+
+def worker(steps):
+    must("root", """set -eu
+cd /etc/octoport/worker
+for name in ca client.crt client.key; do install -o 65532 -g 65532 -m 0600 ../wallet-api/$name $name; done
+sed 's/172.28.24.1:/172.28.22.1:/' ../wallet-api/db > db; chown 65532:65532 db; chmod 0600 db""")
+    trades("符合要求", True)
+    for label, change, back in SPOILT:
+        must("root", change)
+        trades(label, False)
+        must("root", back)
+    orders(steps)
+    trades("经 N3 改过", True)
 
 
 def content(path):
@@ -484,12 +686,11 @@ def wallet(steps):
     require(sorted(listing.splitlines()) == expected, "只读目录的内容或权限不符 " + listing)
 
 
-def connects(work, address, allowed):
+def connects(address, allowed):
     """The wallet API with the directory W2 filled, mounted as the job mounts it."""
     docker("run", "-d", "--name", CLIENT, "--network", "lpmm-steps-24", "--ip", address, "--user", "65532:65532", "--read-only",
-           "--cap-drop=ALL", "--security-opt=no-new-privileges", "--mount", f"type=bind,src={work / 'new'},dst=/lpmm,readonly",
-           "--mount", f"type=volume,src={VOLUME},dst=/srv/lpmm,volume-subpath=wallet-api,readonly", "--entrypoint=/usr/bin/env", POSTGRES,
-           "-i", "/lpmm", "--runtime", "/srv/lpmm", "--database-file", "/srv/lpmm/db", "--action", "wallet", "--wallet", f"{address}:8082",
+           "--cap-drop=ALL", "--security-opt=no-new-privileges", "--mount", f"type=volume,src={VOLUME},dst=/srv/lpmm,volume-subpath=wallet-api,readonly", "--entrypoint=/lpmm", BACKEND,
+           "--runtime", "/srv/lpmm", "--database-file", "/srv/lpmm/db", "--action", "wallet", "--wallet", f"{address}:8082",
            "--wallet-origin", "https://wallet.localhost:15175", "--wallet-proxy", "172.28.24.31")
     try:
         for _ in range(60):
@@ -600,20 +801,27 @@ def main():
         work = Path(directory).resolve()
         count = binary(work)
         network(steps)
-        with node(work):
+        with node(work) as runner:
             certificates(steps)
-            given = {"MARKET": "multi", "NEW": "/work/new", "SERVER_CA": "/work/ca/ca"}
+            grant()
+            given = {"MARKET": "testnet", "IMAGE": IMAGE, "SERVER_CA": "/work/ca/ca"}
             refused(steps, given)
             build(steps, given, count)
             steps.refuse("N1", "主库未停", "执行 U2 与 U4", **given)
             stopping(steps)
             wallet(steps)
-            connects(work, "172.28.24.21", True)
-            connects(work, "172.28.24.22", False)
+            connects("172.28.24.21", True)
+            connects("172.28.24.22", False)
             switches(steps)
             killed(steps)
-            rebuild(steps, given, count)
-            connects(work, "172.28.24.21", True)
+            rebuild(steps, runner, given, count)
+            worker(steps)
+            connects("172.28.24.21", True)
+            # The other mode asks nobody.
+            steps.run("U2")
+            steps.run("U4")
+            must("root", "echo OCTO_EGRESS_MARKET=multi > /etc/octo-egress/market")
+            build(steps, {**given, "MARKET": "multi"}, count)
     print(f"通过　README 的 {len(NAMES)} 段命令均按原文执行，迁移 {count} 个", flush=True)
 
 

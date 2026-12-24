@@ -6,6 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy/seoul"))
+import check_egress  # noqa: E402
 import check_steps as check  # noqa: E402
 
 CHECK = re.compile(r"^(?:test |\[ |cmp |diff |\(cd .*sha256sum -c)|\| grep -q")
@@ -21,7 +22,7 @@ def silent(text):
 README = (ROOT / "deploy/seoul/README.md").read_text(encoding="utf-8")
 UNIT = (ROOT / "deploy/seoul/octo-pg.service").read_text(encoding="utf-8")
 # Seconds. The README shows the same table.
-LIMITS = {"nomad": 30, "docker": 15, "docker network create": 60, "psql": 15, "statement_timeout": 5}
+LIMITS = {"nomad": 30, "docker": 15, "docker network create": 60, "docker run": 120, "psql": 15, "statement_timeout": 5}
 CALL = re.compile(r"(?<![\w./-])(?:/[\w./-]+/)?(nomad|docker)[ \t]+((?:-\S+[ \t]+)*[a-z][a-z-]*(?:[ \t]+[a-z][a-z-]*)*)")
 LIMIT = re.compile(r"timeout -k (\d+) (\d+) $")
 
@@ -104,10 +105,10 @@ class TestBlocks(unittest.TestCase):
     def test_old_data_moves_after_the_checks(self):
         text = check.blocks()["N1"][1]
         order = [text.index(part) for part in ("grep -lx postgres", "-checkip", "-noout -pubkey", 'chain ||', 'chain -attime', 'mkdir "$OLD"', 'mv "$path" "$OLD/"',
-                                               "chmod 0700 /srv/lpmm", "initdb ", "listen_addresses = ''", "--action migrate", "--action seed", "listen_addresses = '$LISTEN'")]
+                                               "chmod 0700 /srv/lpmm", "initdb ", "listen_addresses = ''", "--action migrate", "--action seed", 'rm "$COPY"\n', "listen_addresses = '$LISTEN'")]
         self.assertEqual(order, sorted(order))
         # The rules that N1 writes are the addresses of the job, each with a certificate, and the three local users.
-        rules = [line.split() for line in text.split("pg_hba.conf\" <<'END'\n")[1].split("END\n")[0].splitlines()]
+        rules = [line.split() for line in text.split("pg_hba.conf\" >/dev/null <<'END'\n")[1].split("END\n")[0].splitlines()]
         self.assertEqual({(line[2], *line[3:]) for line in rules if line[0] == "local"},
                          {("lpmm_test", "peer", "map=owner"), ("lpmm_app", "peer", "map=telemetry"), ("octologin", "peer")})
         remote = [line for line in rules if line[0] != "local"]
@@ -118,6 +119,30 @@ class TestBlocks(unittest.TestCase):
         gateways = re.search(r"^LISTEN=(\S+)$", text, re.M)[1].split(",")
         self.assertEqual(sorted(ip.rsplit(".", 1)[0] for ip in gateways), sorted(line[3].rsplit(".", 1)[0] for line in remote))
         self.assertTrue(all(ip.endswith(".1") for ip in gateways))
+
+    def test_first_data_takes_the_way_of_the_worker(self):
+        text = check.blocks()["N1"][1].replace("\\\n", " ")
+        seed = next(line for line in text.splitlines() if "--market testnet" in line)
+        self.assertEqual(re.findall(r"--(?:network|ip|add-host) (\S+)", seed), ["octoport-worker", "172.28.22.23", "testnet.binance.vision:172.28.22.1"])
+        # The program asks this one name for the first data, and the proxy lets it through.
+        self.assertIn("testnet.binance.vision", check_egress.domains("testnet"))
+        source = (ROOT / "backend/internal/adapters/cex/testnet.go").read_text(encoding="utf-8")
+        self.assertIn('const testnetOrigin = "https://testnet.binance.vision"\n', source)
+        # Nothing else gets a network, and the credentials are copied to memory for this one run.
+        others = [line for line in text.splitlines() if line.strip().startswith("once ") and line not in seed]
+        self.assertEqual(len(others), 2)
+        self.assertTrue(all("once --network none " in line for line in others))
+        self.assertIn("COPY=/run/octo-seed/spot-testnet.json\n", text)
+        self.assertIn('rm -f "$COPY"\n', text.split("trap '")[1].split("' EXIT")[0])
+
+    def test_orders_stay_off_until_the_preflight(self):
+        steps = README.split("**允许测试网下单**")[1].split("**稳定之后**")[0]
+        order = [steps.index(part) for part in ("双向预检", "以 `ORDERS=true` 执行 N3", "nomad alloc restart -namespace=default", "以 `ORDERS=false` 执行 N3")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("`allowOrders` 为 `false`。平台", README)
+        # The line that the runbook waits for is the one that the worker prints.
+        self.assertIn("LPMM_WORKER_READY", steps)
+        self.assertIn('"LPMM_WORKER_READY\\n"', (ROOT / "backend/internal/bootstrap/persistent.go").read_text(encoding="utf-8"))
 
     def test_new_keys_reach_every_backend(self):
         text = check.blocks()["N2"][1]
@@ -167,7 +192,7 @@ class TestBlocks(unittest.TestCase):
 
     def test_nomad_and_docker_end(self):
         self.assertEqual(table(README), LIMITS)
-        self.assertEqual(len(list(commands(README))), 18)
+        self.assertEqual(len(list(commands(README))), 26)
         self.assertEqual(endless(README), [])
         good = "timeout -k 5 15 docker ps"
         self.assertEqual(endless(good), [])

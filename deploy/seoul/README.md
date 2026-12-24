@@ -86,49 +86,55 @@ python3 -B deploy/seoul/check_nomad.py
   4. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，以非零退出属正常。**只能有新装，出现任何升级、降级、重装或删除即停下**，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要加 `--allowerasing`。
   5. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，再核对 `pg_waldump --version` 为 19.0。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数。
-- [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、发布包中的 backend 程序，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
+- [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、四个镜像，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
 - [ ] 3. 第 6 条的核对脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。
 - [ ] 4. 执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
 - [ ] 6. 选低峰时段，在节点上从第 3 条导出的目录用本次镜像运行 `python3 -B deploy/seoul/check_container.py --native --backend <backend 镜像> --wallet <wallet 镜像>`，未通过不得开启钱包。节点上须有 Python 3.11 以上、`openssl`、`docker` 与 Nomad 2.1.1，并已装好本次的 backend、wallet 镜像，以及 `ci.sh` 中的 postgres 与 `site.Dockerfile` 中的 node 两个带摘要的镜像。缺后两个时脚本会从公开仓库拉取。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
 - [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。配置[主机防火墙](#钱包私有预览)并核对。
 - [ ] 8. 用 `timeout -k 5 30 nomad node status -namespace=default -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
-- [ ] 9. 按[worker 受控出网](#worker-受控出网)第 1～4 步安装出网服务，**先不启动**。
+- [ ] 9. 按[worker 受控出网](#worker-受控出网)第 1～4 步安装出网服务，**先不启动**。测试网授权文件放在 `/etc/octoport/worker/spot-testnet.json`，属主 65532，权限 0600，单笔上限 `maxUSDT` 为 100（已批准），`allowOrders` 为 `false`。平台、运营、钱包与各站点的目录里不得有它。
 
 **窗口之内**
 
 - [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续。再执行 U4 停主库。
 - [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
-- [ ] 12. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。再执行 N2 分发密钥并启动。
-- [ ] 13. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
-- [ ] 14. 按[worker 受控出网](#worker-受控出网)第 5～7 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。
+- [ ] 12. 按[worker 受控出网](#worker-受控出网)第 5、6 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。N1 要经它查询测试网。
+- [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。再执行 N2 分发密钥并启动。
+- [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
 - [ ] 15. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
 - [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。核对后按计划索引发布。
-- [ ] 17. 逐组确认：worker 就绪，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并完成一次询价。健康检查不能代替。
+- [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并完成一次询价。健康检查不能代替。
 - [ ] 18. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
+
+**允许测试网下单**
+
+- [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里已有未决、撤销、被拒或撤回的委托时，程序跳过下单校验而仍会就绪。
+- [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。
+- [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到人工核对，这是程序的既定做法。测试阶段核对清楚原单后重建新库。
 
 **稳定之后**
 
-- [ ] 19. 另作一次变更，以 `-var wallet_enabled=true` 重新 validate、plan，只应新增 wallet-api 与 wallet-site，核对后发布。
-- [ ] 20. 按[钱包私有预览](#钱包私有预览)第 5、6 条核对页面、状态码、错误 Host 与公网不可达。
-- [ ] 21. **不得对外开放钱包。** 前置条件是 KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
-- [ ] 22. 验收后按 N1 打印的完整路径删除旧数据目录。
+- [ ] 22. 另作一次变更，以 `-var wallet_enabled=true` 重新 validate、plan，只应新增 wallet-api 与 wallet-site，核对后发布。
+- [ ] 23. 按[钱包私有预览](#钱包私有预览)第 5、6 条核对页面、状态码、错误 Host 与公网不可达。
+- [ ] 24. **不得对外开放钱包。** 前置条件是 KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
+- [ ] 25. 验收后按 N1 打印的完整路径删除旧数据目录。
 
 ## 建新库与换版
 
 **仅限没有真实客户与资金的测试阶段。** 用户已决定旧测试数据可以丢弃，数据库不做兼容。带迁移的换版一律重建，不升级旧库，也不恢复旧库。对外开放或接入真实资金之前，必须另行制定保留数据的升级与回滚方案。
 
-主线：U2 停作业 → U4 停主库 → N1 移走旧数据、建库、迁移、写入初始数据 → N2 分发密钥并启动 → 换作业与镜像 → 逐组确认。
+主线：U2 停作业 → U4 停主库 → 出网服务运行 → N1 移走旧数据、建库、迁移、写入初始数据 → N2 分发密钥并启动 → 换作业与镜像 → 逐组确认 → 预检通过后 N3 允许测试网下单。
 
 - **失败时直接重跑 N1、N2**，不修补半成品，不手工改库。N1 每次都把现有数据改名移到 `/srv/lpmm/old-<时间>`，不删除。磁盘不够时，经批准后按完整路径删除其中不要的目录。
-- **退回旧版本**：以旧 backend 程序作 `NEW` 重跑 U2、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
-- **接入测试网之后，重建前先用原订单号到测试网查清全部未决外单。** 重建会丢掉订单记录，之后无从核对。不换号、不重发。
+- **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
+- **重建前先用原订单号到测试网查清全部未决外单。** 重建会丢掉订单记录，之后无从核对。不换号、不重发。重建后以测试网当时的实际余额建立期初。授权文件换了账户或批次时也必须重建。
 - 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json`，经受控通道交给使用人，不要打印或入库。
-- 不带迁移的换版只需停作业、换作业文件与镜像、逐组确认，不必重建。
+- 不带迁移的换版执行 U2 停作业、换作业文件与镜像、逐组确认，不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
 ### 命令段的用法
 
-- 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo -u lpmm env MARKET=multi NEW=<程序> SERVER_CA=<证书> bash N1.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
+- 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo env MARKET=testnet IMAGE=<backend 镜像> SERVER_CA=<证书> bash N1.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
 - 每段先核对变量、文件和主库状态，再改动数据。条件不符时立即失败，并打印「停止：」加原因与下一步。U2 例外：它把每一项都停一遍，再逐项列出没有停下的。
 - 本文的 Nomad 作业与节点命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。除发布用的 run 以外一律由 `timeout` 限定时间，退出 124 或 137 表示没有应答，不能当作成功或已停。各命令的上限如下，由单测核对：
 
@@ -137,6 +143,7 @@ python3 -B deploy/seoul/check_nomad.py
   | `nomad` | 30 |
   | `docker` | 15 |
   | `docker network create` | 60 |
+  | `docker run` | 120 |
   | `psql` | 15 |
   | `statement_timeout` | 5 |
 
@@ -282,57 +289,70 @@ echo "主库已停"
 | `ExecReload` | `kill -HUP` | 不设 | 改配置都在停库后进行，需要时用 `pg_ctl reload` |
 | `After` | `network-online.target` | `docker.service` | 主库监听 docker 网桥地址，须等网桥建立 |
 
-**N1 建新库**（lpmm，主库已停。须设 `MARKET`、`NEW`、`SERVER_CA`，先完成清单第 11 条）
+**N1 建新库**（root，主库与作业都已停。须设 `MARKET`、`IMAGE`、`SERVER_CA`，先完成清单第 11、12 条）
 
-`MARKET` 与作业变量 `market` 相同，取 `multi` 或 `testnet`。取 `testnet` 时须先放好 `/srv/lpmm/testnet.json`，新库从此绑定这份测试网授权。`NEW` 是发布包中 backend 程序的绝对路径。`SERVER_CA` 是签发主库服务证书的 CA 证书，内容与各 API 只读目录中的 `ca` 相同。
+`MARKET` 与作业变量 `market` 相同，首尔取 `testnet`。`IMAGE` 是 backend 镜像，与 `images.vars` 中带摘要的引用相同，须已装到节点。`SERVER_CA` 是签发主库服务证书的 CA 证书，内容与各 API 只读目录中的 `ca` 相同，lpmm 须可读。
 
 本段先核对证书：地址覆盖全部监听、与私钥配对、签发链完整且用途为服务端，证书与签发者都至少还有 30 天有效期。主库配置与 HBA 全部由本段写出，不沿用旧配置。旧配置里另有调过的参数时，先加进本段并复核。
+
+迁移与初始数据由一次性容器执行，程序与作业完全相同。`testnet` 的初始数据要查询测试网的余额、交易规则与费率，所以该容器临时使用 worker 的网络与地址，只能经[出网服务](#worker-受控出网)访问 `testnet.binance.vision`。迁移没有网络。授权文件只认运行用户自己的文件，本段把它复制到内存盘供这一次使用，结束后立即删除。新库从此绑定这份授权的账户与批次。
 
 ```sh
 set -eu
 umask 077
 fail() { echo "停止：$1" >&2; exit 1; }
-MARKET="${MARKET:?multi 或 testnet，与作业变量 market 相同}"
-NEW="${NEW:?新 backend 程序的绝对路径}"
+MARKET="${MARKET:?testnet 或 multi，与作业变量 market 相同}"
+IMAGE="${IMAGE:?带摘要的 backend 镜像，与 images.vars 相同}"
 SERVER_CA="${SERVER_CA:?签发主库服务证书的 CA 证书文件}"
 DATA=/srv/lpmm/data
 LISTEN=172.28.20.1,172.28.21.1,172.28.22.1,172.28.24.1
+GRANT=/etc/octoport/worker/spot-testnet.json
+COPY=/run/octo-seed/spot-testnet.json
+as() { runuser -u lpmm -- "$@"; }
 case "$MARKET" in
-multi) set -- ;;
+multi) ;;
 testnet)
-  test -s /srv/lpmm/testnet.json || fail "缺少 /srv/lpmm/testnet.json。先放好测试网授权文件，权限 0600"
-  set -- --market testnet --testnet-file /srv/lpmm/testnet.json ;;
-*) fail "MARKET 为 $MARKET。填 multi 或 testnet，与作业变量 market 相同" ;;
+  [ "$(LC_ALL=C stat -c '%u %a %h %F' "$GRANT" 2>/dev/null)" = "65532 600 1 regular file" ] ||
+    fail "$GRANT 不符合要求。须是属主 65532、权限 0600、没有其他硬链接的普通文件" ;;
+*) fail "MARKET 为 $MARKET。填 testnet 或 multi，与作业变量 market 相同" ;;
 esac
-test -x "$NEW" || fail "$NEW 不存在或不能执行。改用发布包中 backend 程序的绝对路径"
+case "$IMAGE" in *@sha256:*) ;; *) fail "IMAGE 没有摘要。填 images.vars 中 backend 的完整引用" ;; esac
+timeout -k 5 15 docker image inspect "$IMAGE" >/dev/null || fail "节点上没有这个 backend 镜像，或 docker 在 15 秒内没有应答。先装好镜像"
+grep -qx "OCTO_EGRESS_MARKET=$MARKET" /etc/octo-egress/market || fail "出网服务的模式与 MARKET 不同。改 /etc/octo-egress/market 并重启 octo-egress.service"
+[ "$(systemctl is-active octo-egress.service)" = active ] || fail "出网服务没有运行。先完成「worker 受控出网」第 1～6 步"
 if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U2 与 U4 停下后再重跑 N1"; fi
+left=$(timeout -k 5 15 docker ps --quiet --filter name=^run-) || fail "docker 报错，或 15 秒内没有应答。查 docker.service 后重跑 N1"
+if [ -n "$left" ]; then fail "仍有业务容器。先执行 U2"; fi
+cd /srv/lpmm
 cert=/srv/lpmm/postgres.crt
 key=/srv/lpmm/postgres.key
 for file in "$cert" "$key" /srv/lpmm/clients.crt "$SERVER_CA"; do
-  test -s "$file" || fail "$file 不存在或读不到。先完成清单第 11 条，并核对数据盘已挂到 /srv/lpmm"
+  as test -s "$file" || fail "$file 不存在，或 lpmm 读不到。先完成清单第 11 条，并核对数据盘已挂到 /srv/lpmm"
 done
 for ip in $(echo "$LISTEN" | tr ',' ' '); do
   openssl x509 -in "$cert" -noout -checkip "$ip" | grep -q 'does match' || fail "主库证书没有 $ip。用 W1 重新签发，PG_IPS 须含全部网关地址"
 done
-public=$(openssl pkey -in "$key" -passin pass: -pubout) || fail "读不了私钥 $key。核对属主 lpmm、权限 0600，且没有口令"
+public=$(as openssl pkey -in "$key" -passin pass: -pubout) || fail "读不了私钥 $key。核对属主 lpmm、权限 0600，且没有口令"
 [ "$(openssl x509 -in "$cert" -noout -pubkey)" = "$public" ] || fail "主库证书与私钥不配对。重新安装同一次 W1 输出的 pg/crt 与 pg/key"
 # 证书文件可以附带中间证书，根只认 SERVER_CA。
-chain() { openssl verify -purpose sslserver -no-CApath -no-CAstore -CAfile "$SERVER_CA" -untrusted "$cert" "$@" "$cert"; }
+chain() { as openssl verify -purpose sslserver -no-CApath -no-CAstore -CAfile "$SERVER_CA" -untrusted "$cert" "$@" "$cert"; }
 chain || fail "主库证书不能由 SERVER_CA 验证，签发者不符、链不完整、用途不符或已过期。用各 API 信任的签发者重新执行 W1"
 chain -attime "$(($(date +%s) + 30 * 86400))" || fail "主库证书或签发者 30 天内到期。重新签发后再执行 N1"
 OLD="/srv/lpmm/old-$(date -u +%Y%m%dT%H%M%SZ)"
 test ! -e "$OLD" || fail "$OLD 已存在。等一秒后重跑 N1"
-trap 'pg_ctl -w -D "$DATA" -m fast stop >/dev/null 2>&1 || true
+trap 'timeout -k 5 15 docker rm --force octo-once >/dev/null 2>&1 || true
+rm -f "$COPY"
+as pg_ctl -w -D "$DATA" -m fast stop >/dev/null 2>&1 || true
 echo "N1 未完成，新库不可用。查明上面的报错后直接重跑 N1，残留会一并移走。这次移走的数据在 $OLD" >&2' EXIT
-mkdir "$OLD"
+as mkdir "$OLD"
 # 新库会生成新的 keys.json 与 users.json，程序不覆盖已有的文件。
 for path in "$DATA" /srv/lpmm/keys.json /srv/lpmm/users*.json; do
-  if [ -e "$path" ]; then mv "$path" "$OLD/"; fi
+  if [ -e "$path" ]; then as mv "$path" "$OLD/"; fi
 done
 # 程序要求目录恰为 0700。登录服务的 ACL 会让它变成 0710，由 N2 重新加上。
 chmod 0700 /srv/lpmm
-initdb -D "$DATA" --encoding=UTF8 --locale=C -U lpmm_test --auth-local=peer --auth-host=reject >/dev/null
-cat > "$DATA/pg_hba.conf" <<'END'
+as initdb -D "$DATA" --encoding=UTF8 --locale=C -U lpmm_test --auth-local=peer --auth-host=reject >/dev/null
+as tee "$DATA/pg_hba.conf" >/dev/null <<'END'
 local   postgres lpmm_test                 peer map=owner
 local   postgres lpmm_app                  peer map=telemetry
 local   postgres octologin                 peer
@@ -341,11 +361,11 @@ hostssl postgres lpmm_app  172.28.21.22/32 cert
 hostssl postgres lpmm_app  172.28.22.23/32 cert
 hostssl postgres lpmm_app  172.28.24.21/32 cert
 END
-cat > "$DATA/pg_ident.conf" <<'END'
+as tee "$DATA/pg_ident.conf" >/dev/null <<'END'
 owner     lpmm lpmm_test
 telemetry lpmm lpmm_app
 END
-cat >> "$DATA/postgresql.conf" <<'END'
+as tee -a "$DATA/postgresql.conf" >/dev/null <<'END'
 port = 59871
 unix_socket_directories = '/srv/lpmm'
 unix_socket_permissions = 0700
@@ -353,13 +373,27 @@ lpmm.runtime = '/srv/lpmm'
 listen_addresses = ''
 END
 # 迁移与初始数据只接受本机套接字，完成后才开放监听。
-pg_ctl -w -D "$DATA" -l /srv/lpmm/server.log start >/dev/null || fail "新库启动失败。查 /srv/lpmm/server.log"
-"$NEW" --runtime /srv/lpmm --action migrate || fail "迁移失败。核对 NEW 是本次发布的程序"
-"$NEW" --runtime /srv/lpmm --action seed "$@" || fail "写入初始数据失败。取 testnet 时核对授权文件"
+as pg_ctl -w -D "$DATA" -l /srv/lpmm/server.log start >/dev/null || fail "新库启动失败。查 /srv/lpmm/server.log"
+once() {
+  timeout -k 5 120 docker run --rm --pull never --name octo-once --user "$(id -u lpmm):$(id -g lpmm)" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --mount type=bind,src=/srv/lpmm,dst=/srv/lpmm --entrypoint /lpmm "$@"
+}
+once --network none "$IMAGE" --runtime /srv/lpmm --action migrate || fail "迁移失败，或 120 秒内没有完成。核对 IMAGE 是本次发布的镜像"
+if [ "$MARKET" = testnet ]; then
+  install -d -o lpmm -g lpmm -m 0700 "${COPY%/*}"
+  install -o lpmm -g lpmm -m 0600 "$GRANT" "$COPY"
+  once --network octoport-worker --ip 172.28.22.23 --add-host testnet.binance.vision:172.28.22.1 \
+    --mount "type=bind,src=${COPY%/*},dst=${COPY%/*},readonly" "$IMAGE" \
+    --runtime /srv/lpmm --action seed --market testnet --testnet-file "$COPY" ||
+    fail "写入初始数据失败，或 120 秒内没有完成。查 journalctl -u octo-egress 看是否连上测试网，再核对授权文件的有效期、账户与 BTC、USDT 余额"
+  rm "$COPY"
+else
+  once --network none "$IMAGE" --runtime /srv/lpmm --action seed || fail "写入初始数据失败，或 120 秒内没有完成。查 /srv/lpmm/server.log"
+fi
 count=$(PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 \
-  psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c 'SELECT count(*) FROM lpmm_runtime_versions') || fail "读不到迁移记录。查 /srv/lpmm/server.log"
-pg_ctl -w -D "$DATA" -m fast stop >/dev/null || fail "新库停不下。用 ps -C postgres -o pid,stat,args 查看"
-cat >> "$DATA/postgresql.conf" <<END
+  runuser -u lpmm -- psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c 'SELECT count(*) FROM lpmm_runtime_versions') || fail "读不到迁移记录。查 /srv/lpmm/server.log"
+as pg_ctl -w -D "$DATA" -m fast stop >/dev/null || fail "新库停不下。用 ps -C postgres -o pid,stat,args 查看"
+as tee -a "$DATA/postgresql.conf" >/dev/null <<END
 listen_addresses = '$LISTEN'
 ssl = on
 ssl_cert_file = '$cert'
@@ -386,6 +420,9 @@ test -s "$LOGIN" || fail "缺少 $LOGIN。从仓库 deploy/seoul/access 传到�
 id octologin >/dev/null || fail "没有 octologin 用户。先完成「外部测试」中登录服务的安装"
 for role in platform-api ops-api worker; do
   test -d "/etc/octoport/$role" || fail "缺少 /etc/octoport/$role。先完成「节点配置」第 4 步"
+done
+for role in platform-api ops-api platform-site ops-site wallet-api wallet-site; do
+  test ! -e "/etc/octoport/$role/spot-testnet.json" || fail "/etc/octoport/$role 里有测试网授权文件。它只能在 worker 目录，移走后重跑 N2"
 done
 for role in platform-api ops-api worker wallet-api; do
   # 钱包目录由 W2 装入，还没有装时不在这里建。
@@ -414,6 +451,26 @@ if [ "$present" = f ]; then sql lpmm lpmm_test < "$LOGIN" || fail "安装登录�
 accounts=$(echo "SELECT count(*) FROM seoul_login.accounts" | sql octologin octologin) || fail "登录服务的用户连不上主库。核对 socket.conf 附加单元"
 [ "$accounts" -ge 5 ] || fail "登录服务只有 $accounts 个账号，应至少 5 个。重跑 N1、N2"
 echo "主库已启动，密钥已分发"
+```
+
+**N3 切换测试网下单**（root，须设 `ORDERS` 为 `true` 或 `false`）
+
+只改授权文件中的 `allowOrders`，不显示文件内容。worker 只在启动时读取，所以改完必须重启它。关闭后只停止发出新委托，已发出的仍按原订单号查询。
+
+```sh
+set -eu
+umask 077
+fail() { echo "停止：$1" >&2; exit 1; }
+ORDERS="${ORDERS:?true 或 false}"
+GRANT=/etc/octoport/worker/spot-testnet.json
+case "$ORDERS" in true | false) ;; *) fail "ORDERS 为 $ORDERS。填 true 或 false" ;; esac
+[ "$(LC_ALL=C stat -c '%u %a %h %F' "$GRANT" 2>/dev/null)" = "65532 600 1 regular file" ] ||
+  fail "$GRANT 不符合要求。须是属主 65532、权限 0600、没有其他硬链接的普通文件"
+[ "$(grep -oE '"allowOrders"[[:space:]]*:[[:space:]]*(true|false)' "$GRANT" | wc -l)" = 1 ] || fail "$GRANT 中 allowOrders 不是恰好一处。重新生成授权文件"
+install -o 65532 -g 65532 -m 0600 /dev/null "$GRANT.new"
+sed -E 's/("allowOrders"[[:space:]]*:[[:space:]]*)(true|false)/\1'"$ORDERS/" "$GRANT" > "$GRANT.new"
+mv -T "$GRANT.new" "$GRANT"
+echo "allowOrders 已改为 $ORDERS，重启 worker 后生效"
 ```
 
 ## 钱包私有预览
