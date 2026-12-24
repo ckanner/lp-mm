@@ -89,6 +89,23 @@ func testWalletTablesUpgrade(t *testing.T) {
 	if len(seen) != 39 {
 		t.Fatal("tables were not covered", len(seen))
 	}
+	// A table and a trigger of its own would let a role write protected history.
+	// Neither step is possible, and the second is refused even without the first.
+	for _, role := range []string{"lpmm_app", "lpmm_receipt"} {
+		denied(role, "CREATE TEMP TABLE wallet_controls(entity_id text)")
+		denied(role, "CREATE TABLE public.wallet_copy(entity_id text)")
+	}
+	tx, err := owner.Begin(ctx)
+	checkLocal(t, err)
+	_, err = tx.Exec(ctx, `GRANT TEMPORARY ON DATABASE postgres TO lpmm_app; SET LOCAL ROLE lpmm_app;
+		CREATE TEMP TABLE switch(entity_id text,control text,version bigint,halted boolean,changed_by text,reason text,changed_at timestamptz)`)
+	checkLocal(t, err)
+	_, err = tx.Exec(ctx, "CREATE TRIGGER forge AFTER INSERT ON switch FOR EACH ROW EXECUTE FUNCTION public.wallet_control_log()")
+	var forged *pgconn.PgError
+	if !errors.As(err, &forged) || forged.Code != "42501" {
+		t.Fatal("the worker attached a protected function to its own table", err)
+	}
+	checkLocal(t, tx.Rollback(ctx))
 	// The worker's own rights suffice for a new customer, a switch with its
 	// history, and two journals locked together.
 	for _, sql := range []string{
@@ -120,6 +137,12 @@ func testWalletTablesUpgrade(t *testing.T) {
 		"GRANT SELECT(email_cipher) ON wallet_users TO lpmm_receipt",
 		"GRANT SELECT ON kyc_drafts TO PUBLIC",
 		"ALTER TABLE wallet_payouts DISABLE TRIGGER USER",
+		"GRANT TEMPORARY ON DATABASE postgres TO lpmm_app",
+		"GRANT TEMPORARY ON DATABASE postgres TO PUBLIC",
+		"ALTER FUNCTION wallet_control_log() RESET search_path",
+		"ALTER FUNCTION wallet_payout_guard() SET search_path=pg_temp,public",
+		"ALTER FUNCTION check_and_post_journal() RESET search_path",
+		"GRANT EXECUTE ON FUNCTION wallet_control_log() TO lpmm_app",
 		"DROP TABLE wallet_control_events CASCADE",
 	} {
 		tx, err := owner.Begin(ctx)

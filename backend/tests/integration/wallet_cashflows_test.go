@@ -223,6 +223,8 @@ func TestWalletCashflowTables(t *testing.T) {
 	expect(t, d.b, "(SELECT bool_and(dispatched_at>=created_at) FROM wallet_payouts WHERE dispatched_at IS NOT NULL) AND (SELECT bool_and(completed_at>=created_at) FROM wallet_withdrawals WHERE completed_at IS NOT NULL)")
 	expect(t, d.b, "(SELECT released_at>=reserved_at FROM withdraw_quota_reservations WHERE withdrawal_id='x3') AND (SELECT array_agg(halted ORDER BY version)=ARRAY[true,false] FROM wallet_control_events WHERE control='PAYOUT')")
 	expect(t, d.b, "(SELECT bool_and(status_at>created_at) FROM wallet_hold_actions WHERE status='COMPLETED') AND (SELECT status_at>created_at FROM wallet_deposits WHERE deposit_id='d1')")
+	// Every function of the wallet names its own schema first and pg_temp last.
+	expect(t, d.b, "(SELECT count(*)>20 AND bool_and(proconfig=ARRAY[format('search_path=pg_catalog, %I, pg_temp',current_schema())] AND (prorettype<>'trigger'::regtype OR NOT has_function_privilege('public',oid,'EXECUTE'))) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname ~ '^(wallet|kyc|channel|withdraw)_')")
 	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota)))
 	t.Run("malformed", func(t *testing.T) {
 		d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.changed_by wallet_control_events.reason cost_asset wallet_payouts.currency wallet_payout_bounces.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
@@ -467,6 +469,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"switch removed", "LP003", "DELETE FROM wallet_controls"},
 		{"switch starts late", "LP013 was already decided", "INSERT INTO wallet_controls(entity_id,control,version,halted,changed_by,reason) VALUES('other','WITHDRAWAL',2,false,'admin','start')"},
 		{"request while stopped", "LP013 withdrawals are stopped", "UPDATE wallet_controls SET halted=true,version=2 WHERE control='WITHDRAWAL';" + walletRequest("x9", "client-x9")},
+		{"request allowed by a temporary table", "LP013 withdrawals are stopped", "UPDATE wallet_controls SET halted=true,version=2 WHERE control='WITHDRAWAL';CREATE TEMP TABLE wallet_controls ON COMMIT DROP AS SELECT 'issuer'::text AS entity_id,'WITHDRAWAL'::text AS control,false AS halted;" + walletRequest("x9", "client-x9")},
 		{"request without a switch", "LP013 withdrawals are stopped", "SET LOCAL session_replication_role=replica;DELETE FROM wallet_controls WHERE control='WITHDRAWAL';SET LOCAL session_replication_role=origin;" + walletRequest("x9", "client-x9")},
 		{"switch history invented", "LP003 write its history", "INSERT INTO wallet_control_events(entity_id,control,version,halted,changed_by,reason,changed_at) VALUES('issuer','PAYOUT',3,true,'other','fake',now())"},
 		{"switch history rewritten", "LP003", "UPDATE wallet_control_events SET halted=false"},

@@ -53,7 +53,8 @@ const runtimeGrant = `
  GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO lpmm_app;
  REVOKE INSERT,UPDATE ON lpmm_runtime_versions,lpmm_runtime_seed FROM lpmm_app;
  REVOKE INSERT,UPDATE ON public.position_lots FROM lpmm_app;
- REVOKE UPDATE ON ledger_accounts FROM lpmm_app;` + walletGrant + `
+ REVOKE UPDATE ON ledger_accounts FROM lpmm_app;
+ REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC,lpmm_app;` + walletGrant + `
  ALTER FUNCTION check_and_post_journal() SET search_path = pg_catalog,public,pg_temp;
  ALTER FUNCTION check_and_post_journal() SECURITY DEFINER;
  REVOKE EXECUTE ON FUNCTION check_and_post_journal() FROM PUBLIC;
@@ -73,7 +74,9 @@ const runtimeGrant = `
 // Customer identity, KYC, channel and cash records. The service role appends
 // to all of them and changes only the columns named here, which are the ones
 // their triggers let move. Nobody but the owner deletes, and no other login
-// role, the receipt importer included, reads any of them.
+// role, the receipt importer included, reads any of them. No service role makes
+// temporary tables: with its own table and trigger it could call the functions
+// that write protected history.
 const walletGrant = `
  REVOKE UPDATE ON
   wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
@@ -116,7 +119,12 @@ const walletPrivileges = `
     has_table_privilege('lpmm_app',c.oid,'UPDATE,DELETE,TRUNCATE')
     OR EXISTS (SELECT FROM pg_trigger t WHERE t.tgrelid=c.oid AND t.tgenabled<>'O')
     OR EXISTS (SELECT FROM pg_roles r WHERE r.rolcanlogin AND NOT r.rolsuper AND r.rolname<>'lpmm_app' AND r.oid<>c.relowner
-      AND has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))))`
+      AND has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))))
+ AND NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolcanlogin AND NOT r.rolsuper AND has_database_privilege(r.oid,current_database(),'TEMPORARY'))
+ AND NOT EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND (p.prosecdef OR p.proname ~ '^(wallet|kyc|channel|withdraw)_')
+   AND 'search_path=pg_catalog, public, pg_temp'<>ALL(coalesce(p.proconfig,'{}')))
+ AND NOT EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prorettype='trigger'::regtype
+   AND p.proname ~ '^(wallet|kyc|channel|withdraw)_' AND has_function_privilege('lpmm_app',p.oid,'EXECUTE'))`
 
 const runtimeHistory = `SELECT coalesce(array_agg(version::text||':'||name||':'||digest ORDER BY version),'{}') FROM public.lpmm_runtime_versions`
 

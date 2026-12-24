@@ -117,6 +117,9 @@ SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relki
         "UPDATE wallet_users SET uid=uid WHERE false", "UPDATE wallet_withdrawals SET requested=requested WHERE false",
         "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET amount=amount WHERE false",
         "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false")]
+    # A temporary table could stand in for a real one, or carry a trigger that writes history.
+    attempts += [(role, "CREATE TEMP TABLE wallet_controls(entity_id text)") for role in ("lpmm_app", "lpmm_receipt")]
+    attempts += [("lpmm_app", "PERFORM public.wallet_control_log()")]
     for role in ("lpmm_app", "lpmm_receipt"):
         asked = [sql for user, sql in attempts if user == role]
         body = "\n".join(f"""DO $$ BEGIN {sql if not sql.startswith("SELECT") else "PERFORM" + sql[6:]};

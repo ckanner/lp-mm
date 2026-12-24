@@ -1074,6 +1074,24 @@ CREATE TRIGGER wallet_payout_facts_sent BEFORE INSERT ON wallet_payout_facts
 CREATE TRIGGER wallet_payout_facts_facts BEFORE UPDATE OR DELETE ON wallet_payout_facts
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
+-- Names in these functions mean the tables here, never a temporary one of the
+-- caller. Trigger functions are not for direct use.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    f record;
+BEGIN
+    FOR f IN SELECT p.oid::regprocedure AS name, p.prorettype = 'trigger'::regtype AS fires FROM pg_proc p
+        WHERE p.pronamespace = current_schema()::regnamespace AND p.proname ~ '^(wallet|kyc|channel|withdraw)_' AND p.proconfig IS NULL LOOP
+        EXECUTE format('ALTER FUNCTION %s SET search_path = pg_catalog, %I, pg_temp', f.name, current_schema());
+        IF f.fires THEN
+            EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f.name);
+        END IF;
+    END LOOP;
+END;
+$$;
+-- +goose StatementEnd
+
 -- +goose Down
 -- The older schema has no place for these facts.
 LOCK TABLE channel_transfers, wallet_deposits, wallet_deposit_events, wallet_hold_actions,
