@@ -66,6 +66,41 @@ python3 -B deploy/seoul/check_nomad.py
 6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `nomad job validate -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `nomad job plan -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本另按[升级与回滚](#升级与回滚)执行。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
 7. 管理员也可通过 SSM 的 AWS-StartPortForwardingSessionToRemoteHost 文档，转发到节点 127.0.0.1 的 15174，使用本机 15174。按对应 HTTPS origin 测试。核验两站 API 健康、任务就绪、错误 Host 拒绝、交叉访问失败、停机重启、备份还原与告警。合成行情与交易所连接分开验收。接公开行情前需要单独设计 worker 受控出站，不能直接把各网桥都改为可联网。
 
+## 首次发布清单
+
+用于首尔环境从现有机构端版本升级到含钱包的版本。命令段 U1～U8、R1～R3 见[升级与回滚](#升级与回滚)，W1～W5 见[钱包私有预览](#钱包私有预览)。域名均为示例，构建前按[测试域名和构建](#测试域名和构建)替换。逐条执行并记录时间与结果，任何一条不符即停止。
+
+**窗口之前，不影响现有服务**
+
+- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 43，以该提交的迁移文件数为准）。
+- [ ] 2. 用当前运行版本的提交运行 `check_rollback.py` 与 `check_steps.py`，均退出 0。
+- [ ] 3. 把新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql` 与新程序传到节点暂存目录，核对摘要。`images.vars` 填四个带摘要的镜像，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
+- [ ] 4. 执行 W1，得到钱包 API 与钱包站点**两套服务证书**、钱包 API 的客户端证书，以及 SAN 增加 172.28.24.1 的主库证书。
+- [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
+- [ ] 6. 选低峰时段，在节点上用本次镜像运行 `check_container.py --native`（需 Python 3.11 以上），未通过不得开启钱包。它临时使用 172.28.24.0/24，**必须在 W3 之前运行**，建网后会因网段重叠而失败。
+- [ ] 7. 执行 W3，建立 172.28.24.0/24 的 internal 网络。配置[主机防火墙](#钱包私有预览)并核对。
+- [ ] 8. 用 `nomad node status -self` 核对节点可见内存不少于 7840 MiB，不足先扩容。
+- [ ] 9. 记录成交、分录与各账户余额。执行 U1，空间不足即取消本次窗口。
+
+**窗口之内**
+
+- [ ] 10. 执行 U2 停全部写入，此后不得重启主机。
+- [ ] 11. 执行 U3、U4、U5，把摘要存到主机以外。
+- [ ] 12. 执行 U6，两份备份都通过后建立加密快照，等快照完成。
+- [ ] 13. 执行 U7，版本等于 `WANT`。**失败时不要重试或手工改库**，按[回滚](#回滚)恢复。
+- [ ] 14. 安装新的主库证书，执行 W4 加入监听与 HBA 条目，再执行 U8。在主库上查询 `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL`，应返回 0 行。
+- [ ] 15. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
+- [ ] 16. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
+- [ ] 17. 换上新作业文件，validate、plan。计划只应改变五个机构端组的镜像与已核准的开关，不应出现钱包组。核对后按计划索引发布。**从此刻起恢复备份会丢失新写入。**
+- [ ] 18. worker 就绪，「特性开关」两项为 true，平台 `/v1/session` 未登录为 401。启动登录与采集服务，用实际登录、原单与余额核对第 9 条的记录。
+- [ ] 19. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
+
+**稳定之后，另作一次变更**
+
+- [ ] 20. 以 `-var wallet_enabled=true` 重新 validate、plan，只应新增 wallet-api 与 wallet-site，核对后发布。
+- [ ] 21. 按[钱包私有预览](#钱包私有预览)第 5、6 条核对页面、状态码、错误 Host 与公网不可达。
+- [ ] 22. **不得对外开放钱包。** 前置条件是 KYC 附件按来源限流，或先登录再收附件，由 OC06 完成。
+
 ## 升级与回滚
 
 以下结论来自 [check_rollback.py](check_rollback.py) 的实测，使用真实 PostgreSQL 19.0、旧版本真实程序和本机一次性库，没有接触本环境。发布前用当前运行版本重跑：
@@ -90,32 +125,74 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 
 因此**单独换回旧镜像不是回滚**，三个后端角色必须同时换到新镜像。
 
+### 命令段的用法
+
+- 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo -u lpmm env B=/srv/lpmm/backup-<时间> bash U5.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
+- 每段先核对变量、目录和数据库状态，再改动数据。变量为空、目录缺失或目标已存在时立即失败，不改动任何数据。失败后查明原因，不要跳过核对行。
+- 以 lpmm 执行的段落使用 PostgreSQL 19.0 工具。改动 README 的命令后运行 `python3 -B deploy/seoul/check_steps.py --previous <当前运行版本的提交>`，它从本文取出各段，在一次性 PG19 容器中按原文执行，并核对各种拒绝情形。需要本机 Docker。
+
 ### 升级顺序
 
 **维护期间不要重启主机。** 主库、登录服务和公网入口都是开机自启，Nomad 也会恢复未停止的作业，重启等于在备份之后重新放开写入。意外重启后，先重新执行第 2 步，再从第 3 步重做备份，之前的备份作废。
 
-1. 预先核对四个新镜像的摘要、作业文件中 platform-api 的两个开关，并清空 `ops_backend`。保留旧镜像、旧作业文件和旧变量文件。预先记录成交、分录和各账户余额供升级后比对。
-2. **停全部写入**：先关公网入口，再停 Nomad 中的 API 和 worker，确认 worker 退出且锁已释放。然后停 `octo-login.service` 和 `octo-metrics.service`。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。用下面的查询确认没有业务连接，应返回 0 行：
-
-   ```sql
-   SELECT usename, client_addr, count(*) FROM pg_stat_activity
-   WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() GROUP BY 1, 2;
-   ```
-
-3. **备份**，顺序固定：先导出，再干净停库，最后冷备。冷备或快照必须在停库之后做。
-4. **恢复核对**：两种备份都在隔离目录中恢复，用不同的套接字目录和端口，核对通过才继续。
-5. **迁移**：维护命令只接受本机套接字模式。临时设 `listen_addresses=''` 启动主库，以 lpmm 用户运行新程序 `lpmm --runtime /srv/lpmm --action migrate`，确认返回成功且 `lpmm_runtime_versions` 的最大版本等于**本次程序的迁移数**（发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 43，以实际提交为准），再恢复网关监听并重启。不要重跑 seed。重启后再次确认登录服务仍是停止的。
+1. 预先核对四个新镜像的摘要、作业文件中 platform-api 的两个开关，并清空 `ops_backend`。保留旧镜像、旧作业文件和旧变量文件。预先记录成交、分录和各账户余额供升级后比对。**停写入之前执行 U1**：数据盘剩余空间至少为数据目录的 4 倍，用于归档、冷备和两份恢复副本，不足即停止，先扩容或移走旧备份。
+2. **停全部写入**：执行 U2，先关公网入口，再停 Nomad 中的 API 和 worker，最后停登录和采集服务。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。
+3. **备份**，顺序固定：U3 先确认没有业务连接再导出，U4 干净停库，U5 最后冷备。冷备或快照必须在停库之后做。把 U3 打印的摘要另存到主机以外。
+4. **恢复核对**：U6 把两种备份都恢复到隔离目录，用不同的套接字目录和端口，逐行比较。通过后再为数据盘建立独立加密快照，它与冷备同一时点，并且包含备份目录。同一时点的 `keys.json`、证书和登录服务密钥一并保管。备份目录中的 `taken-at` 就是回滚能回到的时点。
+5. **迁移**：执行 U7。维护命令只接受本机套接字模式，所以该段临时以 `listen_addresses=''` 启动主库，完成后停库。`WANT` 是**本次程序的迁移数**，即发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 43，以实际提交为准。不要重跑 seed。然后用 U8 恢复正常监听，并再次确认登录服务仍是停止的。
 6. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业逐字段相同，只有镜像和开关按计划变化。先 validate、plan，再发布。**发布新作业后，新 worker 立即开始写库**，见[回滚](#回滚)。
 7. **逐组确认**：worker 就绪后看 platform-api 的「特性开关」日志，再看 ops-api 与两个站点。重启登录和采集服务。用实际登录、查原单、余额和第 1 步的记录核对，不以健康检查代替。全部通过后恢复公网入口。
 8. 观察稳定后，另作一次变更开启钱包。
 
-第 3、4 步以 lpmm 用户执行，工具使用 PostgreSQL 19.0。`CHECK` 指向 [backup_check.sql](backup_check.sql)，须先随作业文件一起放到节点上。它只读，输出迁移指纹、逐币配平、余额摘要和每张表的行数。备份目录要有存放两份数据的空间。
+**U1 核对空间**（lpmm，停写入之前）
+
+```sh
+set -eu
+DATA=/srv/lpmm/data
+test -s "$DATA/PG_VERSION"
+used=$(du -sk "$DATA" | cut -f1)
+free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
+echo "数据目录 $used KiB，至少需要 $((used * 4)) KiB，剩余 $free KiB"
+if [ "$free" -lt "$((used * 4))" ]; then
+  echo "空间不足，不要停写入"
+  exit 1
+fi
+```
+
+**U2 停写入**（root，先按[节点配置](#节点配置)第 5 步配置 Nomad 命令行的 TLS 与令牌）
+
+```sh
+set -eu
+systemctl is-active --quiet octo-pg.service
+systemctl stop octo-edge.service
+nomad job stop octoport-test
+systemctl stop octo-login.service octo-metrics.service
+for unit in octo-edge octo-login octo-metrics; do
+  if systemctl is-active --quiet "$unit.service"; then echo "$unit 仍在运行"; exit 1; fi
+done
+# 作业的容器名为 run-<分配编号>，最长 60 秒退出。
+for _ in $(seq 90); do
+  left=$(docker ps --quiet --filter name=^run-)
+  if [ -z "$left" ]; then echo "业务进程已全部停止"; exit 0; fi
+  sleep 1
+done
+echo "仍有业务容器"
+exit 1
+```
+
+**U3 导出**（lpmm，`CHECK` 指向预先放到节点上的 [backup_check.sql](backup_check.sql)，它只读，输出迁移指纹、逐币配平、余额摘要和每张表的行数）
 
 ```sh
 set -eu
 umask 077
-B="/srv/lpmm/backup-$(date -u +%Y%m%dT%H%M%SZ)"
 CHECK=/opt/octoport/backup_check.sql
+test -s "$CHECK"
+test -d /srv/lpmm/data
+B="/srv/lpmm/backup-$(date -u +%Y%m%dT%H%M%SZ)"
+test ! -e "$B"
+clients=$(psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
+  -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()")
+if [ "$clients" != 0 ]; then echo "还有 $clients 个连接，先停全部写入"; exit 1; fi
 mkdir "$B"
 date -u +%FT%TZ > "$B/taken-at"
 pg_dump -h /srv/lpmm -p 59871 -U lpmm_test -Fc -f "$B/lpmm.dump" postgres
@@ -124,16 +201,55 @@ pg_dumpall -h /srv/lpmm -p 59871 -U lpmm_test --globals-only -f "$B/globals.sql"
 psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$B/expected"
 grep -qx 'unbalanced 0' "$B/expected"
 (cd "$B" && sha256sum lpmm.dump globals.sql expected taken-at > SHA256SUMS && cat SHA256SUMS)
+echo "B=$B"
 ```
 
-把摘要另存到主机以外。用管理员执行 `systemctl stop octo-pg.service`，`pg_controldata /srv/lpmm/data` 的状态须为 `shut down`。然后冷备并核对两份备份：
+**U4 停主库**（root）
 
 ```sh
-cp -a /srv/lpmm/data "$B/data"
+set -eu
+systemctl stop octo-pg.service
+if systemctl is-active --quiet octo-pg.service; then echo "主库仍在运行"; exit 1; fi
+```
+
+**U5 冷备**（lpmm，须设 `B`）
+
+```sh
+set -eu
+umask 077
+B="${B:?先设为 U3 打印的备份目录}"
+case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
+test -d "$B"
+DATA=/srv/lpmm/data
+test -s "$DATA/PG_VERSION"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS)
+test ! -e "$B/data"
+test ! -e "$B/data.partial"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
+cp -a "$DATA" "$B/data.partial"
+mv "$B/data.partial" "$B/data"
+echo "冷备完成"
+```
+
+**U6 恢复核对**（lpmm，须设 `B`）
+
+```sh
+set -eu
+umask 077
+B="${B:?先设为 U3 打印的备份目录}"
+case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
+test -d "$B"
+CHECK=/opt/octoport/backup_check.sql
+test -s "$CHECK"
+test -s "$B/data/PG_VERSION"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS)
 R="$B/restore"
+test ! -e "$R"
 mkdir -p "$R/cold" "$R/dump"
 cp -a "$B/data" "$R/cold/data"
 initdb -D "$R/dump/data" --encoding=UTF8 --locale=C -U lpmm_test --auth-local=trust --auth-host=reject
+D="$R/cold"
+trap 'if [ -e "$D/data/postmaster.pid" ]; then pg_ctl -w -D "$D/data" -m fast stop; fi' EXIT
 for kind in cold dump; do
   D="$R/$kind"
   pg_ctl -w -D "$D/data" -l "$D/log" \
@@ -146,9 +262,49 @@ for kind in cold dump; do
   pg_ctl -w -D "$D/data" -m fast stop
   diff "$B/expected" "$D/actual"
 done
+echo "两份备份均与原库一致"
 ```
 
-两次 `diff` 都没有输出才算通过。核对只在副本上进行，`$B/data` 保持原样。另为数据盘建立独立加密快照，它与冷备同一时点。同一时点的 `keys.json`、证书和登录服务密钥一并保管。`taken-at` 就是回滚能回到的时点。
+核对只在副本上进行，`$B/data` 保持原样。
+
+**U7 迁移**（lpmm，须设 `B`、`NEW` 新程序的绝对路径、`WANT` 迁移数）
+
+```sh
+set -eu
+umask 077
+B="${B:?先设为 U3 打印的备份目录}"
+case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
+test -d "$B"
+NEW="${NEW:?新程序的绝对路径，取自已核对的 lpmm-linux-amd64.tar}"
+WANT="${WANT:?本次程序的迁移数}"
+DATA=/srv/lpmm/data
+test -x "$NEW"
+test -s "$DATA/PG_VERSION"
+# 两份备份都核对过才允许迁移。
+cmp "$B/expected" "$B/restore/cold/actual"
+cmp "$B/expected" "$B/restore/dump/actual"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
+# 备份之后又启动过主库，备份就已过期。
+if [ "$(LC_ALL=C pg_controldata "$DATA")" != "$(LC_ALL=C pg_controldata "$B/data")" ]; then echo "备份已过期，从 U3 重做"; exit 1; fi
+trap 'if [ -e "$DATA/postmaster.pid" ]; then pg_ctl -w -D "$DATA" -m fast stop; fi' EXIT
+pg_ctl -w -D "$DATA" -l "$B/migrate.log" -o "-c listen_addresses=''" start
+"$NEW" --runtime /srv/lpmm --action migrate
+version=$(psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
+  -c "SELECT count(*) || ' ' || max(version) FROM lpmm_runtime_versions")
+if [ "$version" != "$WANT $WANT" ]; then echo "迁移后版本为 $version，应为 $WANT"; exit 1; fi
+echo "已迁移到 $WANT"
+```
+
+**U8 启动主库**（root）
+
+```sh
+set -eu
+systemctl start octo-pg.service
+systemctl is-active --quiet octo-pg.service
+for unit in octo-edge octo-login octo-metrics; do
+  if systemctl is-active --quiet "$unit.service"; then echo "$unit 不应在此时运行"; exit 1; fi
+done
+```
 
 ### 回滚
 
@@ -160,18 +316,91 @@ done
 
 **任何时刻只能有一套库和一个 worker 在线。** worker 的单实例锁在数据库里，只能拒绝同一套库的第二个 worker，管不到另一套库。实测两套库各带一个 worker 会同时运行，可能对同一笔外部订单重复处理。以下顺序不能调换：
 
-1. **停新作业**：关公网入口，停 Nomad 作业，停登录和采集服务。
-2. **确认已停**：`docker ps` 中没有 worker 和 API 容器，上一节的连接查询返回 0 行。然后从新库导出全部外部单与客户成交，供第 5 步使用：
+1. **停新作业**：执行 U2。
+2. **确认已停并留下比对资料**：以 root 建立数据盘以外的目录 `install -d -o lpmm -g lpmm -m 0700 /var/lib/octoport-compare`，再执行 R1，`PHASE` 设为 `upgraded`，从新库导出全部外部单与客户成交，供第 5 步使用。
+3. **停主库**：执行 U4。
+4. **换回旧库**，两条路径选一条，不要混用。原数据**保留，不删除**，也不再启动：
 
-   ```sql
-   \copy (SELECT id, venue, venue_account, client_order_id, external_id, state, quantity, filled, created_at, sending_at FROM venue_orders ORDER BY id) TO 'venue_orders.csv' CSV HEADER
-   \copy (SELECT id, institution_id, client_order_id, pair, side, quantity, price, created_at FROM customer_trades ORDER BY id) TO 'customer_trades.csv' CSV HEADER
-   ```
+   | 路径 | 适用 | 做法 |
+   | --- | --- | --- |
+   | 改名隔离 | 数据盘完好 | 执行 R2。它把冷备复制成新的 `data`，把原目录改名为 `isolated-<时间>`。不卸卷 |
+   | 换快照卷 | 数据盘损坏，或冷备不可用 | 停 `octoport-nomad.service`，卸载 `/srv/lpmm`，分离原卷并保留。由第 4 步的加密快照建立新卷，挂到同一位置，用 EBS 卷 ID 核对挂上的不是原卷。快照里的 `data` 就是升级前的数据，**不改名、不复制、不执行 R2**。Terraform 状态须另行核对，不得让它重建或换回原卷 |
 
-3. **停主库并隔离原卷**：停 `octo-pg.service`，把 `/srv/lpmm/data` 改名为 `/srv/lpmm/isolated-<时间>`，或卸下原卷并换上由快照建立的新卷。原数据**保留，不删除**，也不再启动。
-4. **恢复到新目录并核对**：把 `$B/data` 复制为新的 `/srv/lpmm/data`，临时设 `listen_addresses=''` 启动，执行 `backup_check.sql` 并与 `$B/expected` 比较，版本须等于旧程序的迁移数，与备份时一致。通过后恢复网关监听并重启。此时不启动任何业务进程。
-5. **按原订单号核对外部订单**：在恢复的库上做同样的导出，与第 2 步逐号比较。备份之后新增或状态变化的外部单，用原订单号到场所查询结果，登记成交与未决，不换号、不重发、不释放占用。备份里仍是 `PENDING_SEND` 或 `SENDING`、但场所已受理的单，旧 worker 会继续发送或查询，**须先由负责人确定处理办法，否则不得启动 worker**。当前合成行情没有外部场所，差异只会来自模拟单，仍须留下比较结果。
+   两条路径都接着执行 R3，核对通过后用 U8 启动主库。此时不启动任何业务进程。
+5. **按原订单号核对外部订单**：再次执行 R1，`PHASE` 设为 `restored`，用 `diff -r /var/lib/octoport-compare/upgraded /var/lib/octoport-compare/restored` 逐号比较，有差异时退出 1 属正常。备份之后新增或状态变化的外部单，用原订单号到场所查询结果，登记成交与未决，不换号、不重发、不释放占用。备份里仍是 `PENDING_SEND` 或 `SENDING`、但场所已受理的单，旧 worker 会继续发送或查询，**须先由负责人确定处理办法，否则不得启动 worker**。当前合成行情没有外部场所，差异只会来自模拟单，仍须留下比较结果。
 6. **最后启动旧程序**：用旧镜像和旧作业文件，先启动 worker 并确认就绪，再启动其余角色和登录服务。核对登录、原单与余额后才恢复公网入口。
+
+**R1 导出比对资料**（lpmm，须设 `PHASE`）
+
+```sh
+set -eu
+umask 077
+PHASE="${PHASE:?upgraded 或 restored}"
+case "$PHASE" in upgraded | restored) ;; *) echo "PHASE 无效"; exit 1 ;; esac
+test -d /var/lib/octoport-compare
+OUT="/var/lib/octoport-compare/$PHASE"
+test ! -e "$OUT"
+clients=$(psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres \
+  -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()")
+if [ "$clients" != 0 ]; then echo "还有 $clients 个连接，先停全部写入"; exit 1; fi
+mkdir "$OUT"
+cd "$OUT"
+psql -X -q -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres <<'SQL'
+\copy (SELECT id, venue, venue_account, client_order_id, external_id, state, quantity, filled, created_at, sending_at FROM venue_orders ORDER BY id) TO 'venue_orders.csv' CSV HEADER
+\copy (SELECT id, institution_id, client_order_id, pair, side, quantity, price, created_at FROM customer_trades ORDER BY id) TO 'customer_trades.csv' CSV HEADER
+SQL
+wc -l venue_orders.csv customer_trades.csv
+```
+
+**R2 改名隔离**（lpmm，须设 `B`，只用于第一条路径）
+
+```sh
+set -eu
+umask 077
+B="${B:?先设为 U3 打印的备份目录}"
+case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
+test -d "$B"
+DATA=/srv/lpmm/data
+NEXT=/srv/lpmm/data.restoring
+ISOLATED="/srv/lpmm/isolated-$(date -u +%Y%m%dT%H%M%SZ)"
+test -s "$DATA/PG_VERSION"
+test -s "$B/data/PG_VERSION"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS)
+test ! -e "$NEXT"
+test ! -e "$ISOLATED"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
+used=$(du -sk "$B/data" | cut -f1)
+free=$(df -Pk /srv/lpmm | awk 'NR == 2 { print $4 }')
+if [ "$free" -le "$used" ]; then echo "空间不足，可先移走 $B/restore"; exit 1; fi
+# 复制完成后才改名，中途失败时原目录还在原位。
+cp -a "$B/data" "$NEXT"
+mv "$DATA" "$ISOLATED"
+mv "$NEXT" "$DATA"
+echo "原数据保留在 $ISOLATED"
+```
+
+**R3 核对恢复结果**（lpmm，须设 `B`，两条路径都要做）
+
+```sh
+set -eu
+umask 077
+B="${B:?先设为 U3 打印的备份目录}"
+case "$B" in /srv/lpmm/backup-?*) ;; *) echo "B 不是备份目录：$B"; exit 1 ;; esac
+test -d "$B"
+CHECK=/opt/octoport/backup_check.sql
+DATA=/srv/lpmm/data
+ACTUAL="$B/rollback-actual"
+test -s "$CHECK"
+test -s "$DATA/PG_VERSION"
+(cd "$B" && sha256sum -c --quiet SHA256SUMS)
+test ! -e "$ACTUAL"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
+trap 'if [ -e "$DATA/postmaster.pid" ]; then pg_ctl -w -D "$DATA" -m fast stop; fi' EXIT
+pg_ctl -w -D "$DATA" -l "$B/rollback.log" -o "-c listen_addresses=''" start
+psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f "$CHECK" > "$ACTUAL"
+diff "$B/expected" "$ACTUAL"
+echo "已回到 $(cat "$B/taken-at")"
+```
 
 - **原地降级目前不可用**。仓库没有受控的降级命令，降级 SQL 不会更新 `lpmm_runtime_versions`，也不会恢复旧版检查函数。禁止手工执行降级 SQL 或修改版本表。
 - 需要原地降级时，最小方案是给新程序增加一个维护动作：全部进程停止后取得维护锁，确认版本与程序完全一致，在同一事务内按逆序执行全部新增迁移的降级 SQL、删除对应版本行、恢复上一版检查函数并复核。演练已证明三项齐全后旧程序恢复，且成交保留。该命令需单独立项、评审并在 PG19 上测试。
@@ -182,12 +411,129 @@ done
 
 **钱包业务接口尚未开放**，登录与全部业务请求返回 503 `UNAVAILABLE`。预览只能看页面、网络和证书是否正确，不能注册、登录或查看资产。变量 `wallet_enabled` 缺省 false，单独开关，不影响机构端。
 
-1. 建立 internal 网桥 octoport-wallet，172.28.24.0/24，网关 .1，动态地址段 .128/25。主库增加监听 172.28.24.1，服务证书 SAN 增加该 IP，重启后确认。重启主库会中断机构端，应放在升级窗口内一次完成。
-2. HBA 只增加一行 `hostssl postgres lpmm_app 172.28.24.21/32 cert`。主机防火墙只放行 172.28.24.21 到 172.28.24.1:59871，拒绝钱包站点到主库、钱包与其他网桥互访、管理端口和 IMDS。
-3. `/etc/octoport/wallet-api` 放 `keys.json`、`ca`、`client.crt`、`client.key`、`db`、`crt`、`key`。`db` 使用 172.28.24.1，API 证书 SAN 为 172.28.24.21，客户端证书单独签发，CN 为 `lpmm_app`。`/etc/octoport/wallet-site` 只放 `crt`、`key` 和上游 `ca`，站点证书匹配 `wallet.localhost`。权限与其他目录相同。
-4. agent.hcl 的变更需重启 Nomad 客户端，先在升级窗口完成。然后用 `-var wallet_enabled=true` 执行 validate 和 plan。计划应当只新增 wallet-api 与 wallet-site，出现其他组变化即停止。
+1. 签发证书（W1），装入 `/etc/octoport/wallet-api` 与 `/etc/octoport/wallet-site` 两个只读目录（W2），建立 internal 网桥 octoport-wallet（W3）。网段 172.28.24.0/24，网关 .1，动态地址段 .128/25。
+2. 主库增加监听 172.28.24.1，HBA 只增加一行 `hostssl postgres lpmm_app 172.28.24.21/32 cert`（W4）。主库服务证书的 SAN 须先增加该 IP。重启主库会中断机构端，应放在升级窗口内一次完成。
+3. 主机防火墙只放行 172.28.24.21 到 172.28.24.1:59871，拒绝钱包站点到主库、钱包与其他网桥互访、管理端口和 IMDS。
+4. agent.hcl 的变更需重启 Nomad 客户端，先在升级窗口完成，重启前两个只读目录须已建好。然后用 `-var wallet_enabled=true` 执行 validate 和 plan。计划应当只新增 wallet-api 与 wallet-site，出现其他组变化即停止。
 5. 管理员用 SSM 的 AWS-StartPortForwardingSessionToRemoteHost，远端主机填 172.28.24.31、远端端口 8443、本机端口 15175，打开 https://wallet.localhost:15175/app 并核验私有签发链。TLS 由钱包站点终止，节点上不增加监听，不写入 Caddyfile，不加公网域名。本机端口必须是 15175，否则站点按错误来源返回 403。
 6. 预期结果：页面 200，`/wallet/v1/session` 503 `UNAVAILABLE`，`/v1/session` 404，错误 Host 403，公网入口访问不到钱包。
+
+**W1 签发证书**（隔离端，须设 `CA`、`CLIENT_CA`、`PG_IPS`、`OUT`）
+
+`CA` 目录含 `ca` 与 `ca.key`，签发站点、API 与主库的服务证书。`CLIENT_CA` 是主库 `ssl_ca_file` 信任的签发者，格式相同。现有环境分开签发时，逐张改用对应的签发者。`PG_IPS` 是主库现有的全部网关地址，以空格分隔。私钥只经受控通道传到节点，不入库。
+
+```sh
+set -eu
+umask 077
+CA="${CA:?服务证书签发目录}"
+CLIENT_CA="${CLIENT_CA:?客户端证书签发目录}"
+PG_IPS="${PG_IPS:?主库现有网关地址，例如 172.28.20.1 172.28.21.1 172.28.22.1}"
+OUT="${OUT:?尚不存在的输出目录}"
+for dir in "$CA" "$CLIENT_CA"; do test -s "$dir/ca"; test -s "$dir/ca.key"; done
+test ! -e "$OUT"
+mkdir "$OUT" "$OUT/wallet-api" "$OUT/wallet-site" "$OUT/pg"
+issue() { # 签发目录 输出前缀 CN 用途 SAN
+  openssl req -new -newkey rsa:2048 -nodes -sha256 -subj "/CN=$3" -keyout "$2key" -out "$2csr"
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=%s\nsubjectAltName=%s\n' "$4" "$5" > "$2ext"
+  openssl x509 -req -in "$2csr" -CA "$1/ca" -CAkey "$1/ca.key" -set_serial "0x01$(openssl rand -hex 15)" \
+    -days 90 -sha256 -extfile "$2ext" -out "$2crt"
+  openssl verify -CAfile "$1/ca" "$2crt"
+  rm "$2csr" "$2ext"
+}
+san="IP:172.28.24.1"
+for ip in $PG_IPS; do san="$san,IP:$ip"; done
+issue "$CA" "$OUT/pg/" octo-pg serverAuth "$san"
+issue "$CA" "$OUT/wallet-api/" wallet-api serverAuth IP:172.28.24.21
+issue "$CA" "$OUT/wallet-site/" wallet.localhost serverAuth DNS:wallet.localhost
+issue "$CLIENT_CA" "$OUT/wallet-api/client." lpmm_app clientAuth DNS:wallet-api.invalid
+cp "$CA/ca" "$OUT/wallet-api/ca"
+cp "$CA/ca" "$OUT/wallet-site/ca"
+```
+
+**W2 装入只读目录**（root，须设 `SRC`，即 W1 的输出目录）
+
+```sh
+set -eu
+umask 077
+SRC="${SRC:?W1 输出目录在节点上的位置}"
+test -d /etc/octoport
+test -s /srv/lpmm/keys.json
+for role in wallet-api wallet-site; do
+  for name in ca crt key; do test -s "$SRC/$role/$name"; done
+  # 目录可以已经建好，但必须是空的。
+  if [ -n "$(ls -A "/etc/octoport/$role" 2>/dev/null)" ]; then echo "/etc/octoport/$role 已有内容"; exit 1; fi
+done
+test -s "$SRC/wallet-api/client.crt"
+test -s "$SRC/wallet-api/client.key"
+put() { install -o 65532 -g 65532 -m 0600 "$1" "$2"; }
+for role in wallet-api wallet-site; do
+  install -d -o 65532 -g 65532 -m 0700 "/etc/octoport/$role"
+  for name in ca crt key; do put "$SRC/$role/$name" "/etc/octoport/$role/$name"; done
+done
+for name in client.crt client.key; do put "$SRC/wallet-api/$name" "/etc/octoport/wallet-api/$name"; done
+put /srv/lpmm/keys.json /etc/octoport/wallet-api/keys.json
+put /dev/null /etc/octoport/wallet-api/db
+printf '%s\n' 'postgresql://lpmm_app@172.28.24.1:59871/postgres?sslmode=verify-full&sslrootcert=/srv/lpmm/ca&sslcert=/srv/lpmm/client.crt&sslkey=/srv/lpmm/client.key' \
+  > /etc/octoport/wallet-api/db
+ls -ln /etc/octoport/wallet-api /etc/octoport/wallet-site
+```
+
+**W3 建钱包网络**（root）
+
+```sh
+set -eu
+if docker network inspect octoport-wallet >/dev/null 2>&1; then echo "网络已存在，先核对配置"; exit 1; fi
+docker network create --driver bridge --internal --subnet 172.28.24.0/24 --gateway 172.28.24.1 \
+  --ip-range 172.28.24.128/25 octoport-wallet
+docker network inspect octoport-wallet --format '{{.Internal}} {{json .IPAM.Config}}'
+```
+
+**W4 主库接入钱包**（lpmm，在 U7 之后、U8 之前执行，此时主库已停。先把 W1 的 `pg` 证书和私钥装到 `ssl_cert_file` 与 `ssl_key_file` 指向的位置）
+
+```sh
+set -eu
+umask 077
+DATA=/srv/lpmm/data
+LINE='hostssl postgres lpmm_app 172.28.24.21/32 cert'
+test -s "$DATA/PG_VERSION"
+test -s "$DATA/pg_hba.conf"
+LC_ALL=C pg_controldata "$DATA" | grep -q '^Database cluster state: *shut down$'
+for name in pg_hba.conf postgresql.conf; do test ! -e "$DATA/$name.before-wallet"; done
+if grep -q '^ *listen_addresses' "$DATA/postgresql.auto.conf"; then echo "监听由 ALTER SYSTEM 设置，须人工处理"; exit 1; fi
+if grep -qxF "$LINE" "$DATA/pg_hba.conf"; then echo "HBA 条目已存在"; exit 1; fi
+# 末尾若有总拒绝规则，追加的条目不会生效，须人工放到它之前。
+if grep -Eq '^host[a-z]*[[:space:]]+all[[:space:]]+all[[:space:]]+(all|0\.0\.0\.0/0)' "$DATA/pg_hba.conf"; then echo "HBA 有总规则，须人工处理"; exit 1; fi
+listen=$(postgres -D "$DATA" -C listen_addresses)
+case "$listen" in '' | *'*'* | *172.28.24.1*) echo "listen_addresses 当前为 '$listen'，须人工核对"; exit 1 ;; esac
+cert=$(postgres -D "$DATA" -C ssl_cert_file)
+(cd "$DATA" && openssl x509 -in "$cert" -noout -checkip 172.28.24.1) | grep -q 'does match'
+cp -a "$DATA/pg_hba.conf" "$DATA/pg_hba.conf.before-wallet"
+cp -a "$DATA/postgresql.conf" "$DATA/postgresql.conf.before-wallet"
+printf '%s\n' "$LINE" >> "$DATA/pg_hba.conf"
+printf "listen_addresses = '%s,172.28.24.1'\n" "$listen" >> "$DATA/postgresql.conf"
+test "$(postgres -D "$DATA" -C listen_addresses)" = "$listen,172.28.24.1"
+echo "已加入监听与 HBA，启动主库后生效"
+```
+
+**W5 初始化停发开关**（lpmm，主库运行时执行，须设 `WHO`）
+
+`WITHDRAWAL` 管新建提现，`PAYOUT` 管领取付款发送权。**缺行即停用**，两行都不写时提现与付款均不能进行。这张表在 OC02 第二批合入后才有，在此之前本段会拒绝执行。首次部署是否写入须先裁定，这里只给出方法：两行都以停用状态写入，留下操作人与原因，效果与缺行相同，但有记录可查。
+
+```sh
+set -eu
+WHO="${WHO:?操作人标识}"
+sql() { psql -X -qAt -v ON_ERROR_STOP=1 -v who="$WHO" -h /srv/lpmm -p 59871 -U lpmm_test -d postgres; }
+found=$(echo "SELECT to_regclass('public.wallet_controls') IS NOT NULL" | sql)
+if [ "$found" != t ]; then echo "没有 wallet_controls 表，当前版本不含停发开关"; exit 1; fi
+sql <<'SQL'
+INSERT INTO wallet_controls (entity_id, control, halted, changed_by, reason)
+VALUES ('issuer', 'WITHDRAWAL', true, :'who', '首次部署，保持停用'),
+       ('issuer', 'PAYOUT', true, :'who', '首次部署，保持停用');
+SELECT control, version, halted FROM wallet_controls WHERE entity_id = 'issuer' ORDER BY control;
+SQL
+```
+
+以后开放或再次停用须另行批准，用 `UPDATE` 改 `halted`、`changed_by`、`reason`，并把 `version` 加 1，变更历史由数据库自动保存。
 
 **容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `nomad node status -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
 
@@ -212,7 +558,7 @@ python3 -B deploy/seoul/check_container.py --backend <backend 镜像> --wallet <
 - 不可回收部分取匿名、内核、网络缓冲与共享内存之和，每 10 毫秒采样一次。112 限额下站点最高 42，API 最高 71，占限额 38% 与 63%。
 - 内核有一部分计费不列入上述分类，实测最多约 16 MiB，只看采样可能偏低。脚本因此再把两个限额降到四分之三（84）重跑 10、20、40 并发，出现 OOM 即失败。arm64 两轮均存活，此时频繁触顶、变慢属正常。
 - 站点限额压到 56 仍没有 OOM，API 压到 72 和 64 时被系统终止。真正怕超限的是 API，不要从 API 匀内存给站点。
-- **linux/amd64 在本机只能模拟执行，API 在 112 下被系统终止，不能代表原生 amd64。** 放宽到 256 后，空闲时的不可回收部分仍比 arm64 多约 50。原生结果由 `staging-release` 检查的最后一步给出，每次 PR 都在 GitHub 的 amd64 运行器上构建镜像并运行本脚本，不达标即失败。运行器不是首尔节点，**开启钱包前仍须在节点上重跑本脚本**。
+- **linux/amd64 在本机只能模拟执行，API 在 112 下被系统终止，不能代表原生 amd64。** 放宽到 256 后，空闲时的不可回收部分仍比 arm64 多约 50。原生 amd64 已在 PR #130 的 CI 中达标，API 最高 63，站点最高 39。该结果由 `staging-release` 检查的最后一步给出，每次 PR 都在 GitHub 的 amd64 运行器上构建镜像并运行本脚本，不达标即失败。运行器不是首尔节点，**开启钱包前仍须在节点上重跑本脚本**，并在建立 octoport-wallet 网络之前进行，两者网段相同。
 
 没有容器时可用 `LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory.py` 测本机进程的驻留内存。去掉 4 个的上限后，40 并发时 API 直连峰值从 91 升到 448。
 
