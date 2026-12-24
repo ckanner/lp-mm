@@ -499,7 +499,7 @@ N 列还会对以下记录做交叉检查。缺少时先显示当前阻塞，补
 | OC01 | M0 | 已完成 | 已通过 | 已合并 | 未部署 | 待验收 | Claude Code | docs/delivery/OC01.md | [钱包契约与共享源](./delivery/OC01.md)含生成器、双端编解码、跨字段规则、品牌扫描与双语文案，本地离线检查通过，已合入 [PR #125](https://github.com/ckanner/lp-mm/pull/125)。复评遗留见[承接切片](./delivery/OC01.md#复评遗留与承接切片)。待验收须由有权人员签收。[计划自动校验](../scripts/octoport.mjs)覆盖 OC/OW 依赖、工量与执行表一致性。不代表业务验收 |
 | OC02.1 | M0 | 开发中 | 未开始 | 未合并 | 未部署 | 开发中 | Claude Code | docs/delivery/OC02.md | 第一批 `00037` [钱包账本兼容](./delivery/OC02.md)已合入 [PR #126](https://github.com/ckanner/lp-mm/pull/126)，独立评审通过。第二批 `00038`～`00041` 开发中，合入前本行不记已合并。`00042`、`00043` 归 OC02.2。不代表业务验收 |
 | OC02.2 | M0 | 未开始 | 未开始 | 未合并 | 未部署 | 待实施 | — | — | — |
-| OC03 | M0 | 开发中 | 未开始 | 未合并 | 未部署 | 开发中 | Claude Code | docs/delivery/OC03.md | 第一批[端口、收件箱归并与模拟器](./delivery/OC03.md)见 [PR #128](https://github.com/ckanner/lp-mm/pull/128)，独立评审通过。第二批 PostgreSQL 持久化收件箱依赖 `00040`，须先于 `OC06` 合入，此前本行不记已合并。不代表业务验收 |
+| OC03 | M0 | 开发中 | 未开始 | 未合并 | 未部署 | 开发中 | Claude Code | docs/delivery/OC03.md | 第一批[端口、收件箱归并与模拟器](./delivery/OC03.md)已合入 [PR #128](https://github.com/ckanner/lp-mm/pull/128)，独立评审通过。第二批 PostgreSQL 持久化收件箱依赖 `00040`，须先于 `OC06` 合入，此前本行不记已合并。不代表业务验收 |
 | OC16 | M0 | 已完成 | 已通过 | 已合并 | 未部署 | 待评审 | Claude Code | docs/delivery/OC16.md | [钱包框架、三面监听与机构端开关](./delivery/OC16.md)，业务页只写尚未开放。独立评审通过，已合入 [PR #127](https://github.com/ckanner/lp-mm/pull/127)，复评余下 3 项 P2 由后续 PR 修正，须先于 `OC04` 合入。前置 `OC01` 尚未人工签收，本行按校验规则不能转为待验收。沿用机构端的环境升级前须显式开启两个开关。不代表业务验收 |
 | OC04 | M1 | 未开始 | 未开始 | 未合并 | 未部署 | 待实施 | — | — | — |
 | OC05 | M1 | 未开始 | 未开始 | 未合并 | 未部署 | 待实施 | — | — | — |
