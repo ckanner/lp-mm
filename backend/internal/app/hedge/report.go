@@ -133,20 +133,36 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	if r.Channel == Query && e == (venue.Evidence{Order: p.Order}) && len(r.Fills) == 0 {
 		return stop(prev, Verify, "NO_EVIDENCE")
 	}
-	if e.Order != p.Order || prev.Terminal == venue.Rejected && prev.Remote == "" || !spot.ValidStatus(e) || !token.MatchString(e.OrderID) || prev.Remote != "" && prev.Remote != e.OrderID {
+	// Once an order has ended, a person with verified evidence can still add
+	// fills that the venue reported too late. No automatic channel can.
+	booked := prev.Announced
+	if prev.State.Terminal() {
+		booked = prev.Filled
+	}
+	late := r.Channel == Manual && e.State.Terminal() && e.Filled.Cmp(booked) > 0
+	if e.Order != p.Order || prev.Terminal == venue.Rejected && prev.Remote == "" && !late || !spot.ValidStatus(e) || !token.MatchString(e.OrderID) || prev.Remote != "" && prev.Remote != e.OrderID {
 		return stop(prev, Alert, "ORDER_CONFLICT")
 	}
+	// The largest total ever seen stays on record, even if this report is
+	// refused below. No smaller one can settle the order after that.
+	seen := prev.Announced
+	prev.Announced = seen.Max(e.Filled)
 	if r.Channel == Push && r.Sequence > prev.Sequence+1 {
 		return stop(prev, Verify, "SEQUENCE_GAP")
 	}
-	if e.Filled.Cmp(prev.Filled) < 0 || e.Filled.Cmp(prev.Announced) < 0 {
+	if e.Filled.Cmp(prev.Filled) < 0 || e.Filled.Cmp(seen) < 0 {
 		return stop(prev, Verify, "QUANTITY_REGRESSION")
 	}
-	if prev.Terminal.Terminal() && (e.State.Terminal() && e.State != prev.Terminal || e.Filled != prev.Announced) {
+	if prev.Terminal.Terminal() && !late && (e.State.Terminal() && e.State != prev.Terminal || e.Filled != booked) {
 		return stop(prev, Alert, "TERMINAL_CONFLICT")
 	}
 	if r.Channel == Push && r.Sequence <= prev.Sequence && (e.Filled != prev.Filled || e.State != prev.State) {
 		return stop(prev, Verify, "OLD_SEQUENCE")
+	}
+	// The venue calls an ended order open again. The same quantity does not
+	// make that a repeat, because the rest could still trade.
+	if prev.Terminal.Terminal() && !e.State.Terminal() {
+		return stop(prev, Verify, "STATE_REGRESSION")
 	}
 	// Normalize zero-fee denominations so two equivalent channels agree.
 	known := make(map[string]bool, len(prev.Fills))
@@ -185,9 +201,6 @@ func Assess(p Plan, prev Prior, r Report) Assessment {
 	a.Sequence = max(r.Sequence, prev.Sequence)
 	a.Review = false
 	a.State, a.Filled = e.State, e.Filled
-	if a.Terminal.Terminal() {
-		a.State = a.Terminal
-	}
 	var cost, fees amount.Decimal
 	for _, f := range unique {
 		value, _ := f.Quantity.Mul(f.Price)

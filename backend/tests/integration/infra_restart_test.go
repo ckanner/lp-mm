@@ -334,7 +334,7 @@ func managedDigest(t *testing.T, c *pgx.Conn) managedFingerprint {
 	return managedFingerprint{fmt.Sprintf("%x", h.Sum(nil)), fmt.Sprintf("%x", facts.Sum(nil))}
 }
 
-const managedMigrationCount = 43
+const managedMigrationCount = 44
 
 // Both managed profiles apply the same ordered tail. The historical fixtures
 // keep their own schema and must never stand in for this profile.
@@ -358,7 +358,7 @@ func managedMigrations(t *testing.T) []string {
 		"00030_policy_board", "00031_ops_recon", "00032_ops_ledger", "00033_ops_payments",
 		"00034_recon_exchange", "00035_venue_windows", "00036_position_lots", "00037_wallet_ledger",
 		"00038_wallet_auth", "00039_wallet_kyc", "00040_wallet_channels", "00041_wallet_cashflows",
-		"00042_wallet_convert", "00043_wallet_recon",
+		"00042_wallet_convert", "00043_wallet_recon", "00044_hedge_endings",
 	}) {
 		t.Fatal("unexpected managed migration names")
 	}

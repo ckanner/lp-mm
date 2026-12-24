@@ -532,7 +532,8 @@ const preview = object({
   fills: list(observedFill),
 });
 // Present once a hedge ended short and nothing about that end is still open.
-const ending = choice("CANCELED", "REJECTED");
+// Late fills can complete an order after its end. That end is confirmed too.
+const ending = choice("CANCELED", "REJECTED", "FILLED");
 const resumption = object({ status: choice("REQUIRED", "CONFIRMED"), terminal: ending });
 const currentReview = object({
   ...reviewFields,
@@ -543,7 +544,8 @@ const currentReview = object({
 function readCurrentReview(input: unknown, source: Page["source"]) {
   const row = currentReview(input);
   checkSlice(row.page, source, row.fills.length, row.preview?.fills.length);
-  requireShape(!row.resume || row.state === "CANCELLED");
+  if (row.resume)
+    requireShape(row.state === (row.resume.terminal === "FILLED" ? "FILLED" : "CANCELLED"));
   const verified = row.proof !== "";
   requireShape(verified === (row.preview !== null) && verified === (row.checkedAt !== null));
   if (row.preview)

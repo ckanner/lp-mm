@@ -136,6 +136,12 @@ func (s *seedTrace) ApprovePolicyBoard(_ context.Context, b board.Approval) (pos
 	s.authority = b
 	return postgres.Result{}, s.step("authority")
 }
+func (s *seedTrace) PutStallLimit(_ context.Context, x postgres.StallLimit) error {
+	if x.Entity != issuer || x.Withdrawals != 5 || x.Wait != 2*time.Minute {
+		s.t.Fatal("unsent hedges are not limited", x)
+	}
+	return s.step("stall-limit")
+}
 func localExample(t *testing.T) *localScenario {
 	t.Helper()
 	a, b := secret(), secret()
@@ -216,7 +222,7 @@ func TestLocalSeedEveryFailure(t *testing.T) {
 	checkLocal(t, x.enroll(t.TempDir(), profiles()))
 	trace := &seedTrace{t: t}
 	checkLocal(t, x.seed(t.Context(), trace))
-	if len(trace.order) != 33 || !slices.Contains(trace.order, "client-client") || !slices.Contains(trace.order, "client-internal") || trace.order[len(trace.order)-2] != "authority" || trace.order[len(trace.order)-1] != "control" || trace.posted["BTC"] != "2" || trace.posted["USDT"] != "200000" {
+	if len(trace.order) != 34 || !slices.Contains(trace.order, "client-client") || !slices.Contains(trace.order, "client-internal") || trace.order[len(trace.order)-3] != "authority" || trace.order[len(trace.order)-2] != "stall-limit" || trace.order[len(trace.order)-1] != "control" || trace.posted["BTC"] != "2" || trace.posted["USDT"] != "200000" {
 		t.Fatalf("initial sequence %v", trace.order)
 	}
 	a := trace.authority

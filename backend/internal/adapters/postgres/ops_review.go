@@ -64,7 +64,7 @@ func opReviewCase(x ExternalSnapshot) ops.ReviewCase {
 	case "SENDING":
 		c.State = "UNVERIFIED"
 	}
-	if x.Review {
+	if x.Review || x.resumption.ended && !x.resumption.settled {
 		c.State = "UNVERIFIED"
 	}
 	if x.resumption.settled {

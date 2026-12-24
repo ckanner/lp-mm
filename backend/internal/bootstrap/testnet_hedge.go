@@ -83,14 +83,15 @@ type testnetCut struct {
 // The singleton generation is pinned only after all first observations.
 // A canceled IOC (including a partial) or a refusal needs operator review.
 // Every confirmation, like every plan withdrawn before it was sent, starts a
-// new round. Within one round the same exposure keeps the same order ID.
+// new round. Both numbers only grow, and an index gives the last of each.
+// Within one round the same exposure keeps the same order ID.
 func testnetInventory() string {
 	return `SELECT b.revision,clock_timestamp(),
  EXISTS(SELECT 1 FROM (` + postgres.LeasedMarketHeads() + `) h WHERE h.venue=b.venue AND h.pair=$2 AND h.generation=$3
  AND h.origin='testnet' AND h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint),
- EXISTS(SELECT 1 FROM venue_orders o WHERE o.entity_id=b.entity_id AND ` + postgres.HedgeUnconfirmed + `),
- (SELECT count(*) FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id)
-  +(SELECT count(*) FROM ops_commands c WHERE c.entity_id=b.entity_id AND c.action='HEDGE_RESUME')
+ EXISTS(SELECT 1 FROM hedge_endings e WHERE e.entity_id=b.entity_id AND e.command_id IS NULL),
+ coalesce((SELECT max(w.plan_id) FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id),0)
+  +coalesce((SELECT max(c.id) FROM ops_commands c WHERE c.entity_id=b.entity_id AND c.action='HEDGE_RESUME'),0)
  FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
  WHERE b.entity_id=$1 AND b.venue=$4 AND b.venue_account='demo' AND b.ledger_key='inventory'
  AND b.asset='BTC' AND q.asset='USDT'`

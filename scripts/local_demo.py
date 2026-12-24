@@ -92,8 +92,9 @@ def migrations(folder):
                 "00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql",
                 "00037_wallet_ledger.sql", "00038_wallet_auth.sql",
                 "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql",
-                "00042_wallet_convert.sql", "00043_wallet_recon.sql"}
-    require(required.issubset(p.name for p in files), "缺少对账、账本、资金登记、换汇核对、场所限频、持仓批次、钱包账本或钱包业务表迁移")
+                "00042_wallet_convert.sql", "00043_wallet_recon.sql",
+                "00044_hedge_endings.sql"}
+    require(required.issubset(p.name for p in files), "缺少对账、账本、资金登记、换汇核对、场所限频、持仓批次、钱包账本、钱包业务表或对冲终态迁移")
     for number, path in enumerate(files, start=1):
         require(path.is_file() and not path.is_symlink() and
                 re.fullmatch(f"{number:05d}_[a-z0-9_]+[.]sql", path.name), "迁移文件次序异常")

@@ -4,7 +4,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import sample from "../../../../test/fixtures/operations.json";
 import Operations from "../../src/live/Operations";
+import { matchReview } from "../../src/live/ReviewDetails";
 import { canResume, resumeCommand } from "../../src/live/resume";
+import { reviewAmounts } from "../../src/live/reviewAmounts";
 import { checkCase } from "../../src/live/reviewPages";
 import { transactions } from "../../src/live/transactions";
 import { operator, reply } from "../operator";
@@ -100,6 +102,88 @@ test("已确认的终态不再给出入口，不需恢复的外单不提示", as
     resumeCommand({ ...order, resume: { status: "CONFIRMED", terminal: "CANCELED" } }, note),
   ).toThrow();
   expect(() => resumeCommand({ ...order, resume: undefined }, note)).toThrow();
+});
+
+const trade = (fillId: string, quantity: string, comparison = "SAME") => ({
+  fillId,
+  quantity,
+  price: "70000",
+  fee: "0",
+  feeAsset: "",
+  at: "2026-12-12T12:59:00.000Z",
+  comparison,
+});
+const statement = (status: string, filled: string, ...added: ReturnType<typeof trade>[]) => ({
+  proof: "V-late",
+  checkedAt: order.asOf,
+  preview: {
+    remoteId: "remote-7016",
+    status,
+    filled,
+    at: "2026-12-12T12:59:50.000Z",
+    fills: [
+      trade("E-418", "0.04"),
+      { ...trade("E-419", "0.02"), price: "69999", at: "2026-12-12T12:59:30.000Z" },
+      ...added,
+    ],
+  },
+});
+
+test("补记后全部成交的原单仍须确认，提示已无未成交，提交终态为全部成交", async () => {
+  const full = {
+    ...order,
+    requested: "0.06",
+    released: "0",
+    state: "FILLED",
+    resume: { status: "REQUIRED", terminal: "FILLED" },
+  };
+  await open(full);
+  expect(screen.getByRole("region", { name: "复核后恢复" })).toHaveTextContent(
+    "原单补记后全部成交，已无未成交。报价与对冲已停，等待确认恢复。",
+  );
+  expect(resumeCommand(api.reviewCase(full), note).input).toMatchObject({
+    terminal: "FILLED",
+    filled: "0.06",
+  });
+  // Neither the state nor the rest may contradict that end.
+  expect(() => api.reviewCase({ ...full, state: "CANCELLED" })).toThrow();
+  expect(() => api.reviewCase({ ...order, state: "FILLED" })).toThrow();
+  const rest = api.reviewCase({ ...full, requested: "0.10", released: "0.04" });
+  expect(() => checkCase(rest, rest.externalId)).toThrow();
+});
+
+test("终态之后的凭据成交更多时可以补记", async () => {
+  const late = { ...order, ...statement("CANCELED", "0.09", trade("E-420", "0.03", "NEW")) };
+  await open(late, lead({ grants: [...scope, "EXTERNAL_REVIEW"] }));
+  expect(screen.getByRole("region", { name: "复核后恢复" })).toBeVisible();
+  edit("场所凭据编号", "V-late");
+  for (const reason of screen.getAllByLabelText("操作原因"))
+    fireEvent.change(reason, { target: { value: note } });
+  click("复核凭据核查");
+  const panel = screen.getByRole("button", { name: "确认凭据核查" }).closest(".ops-edit");
+  expect(panel).toHaveTextContent("1 笔 · 0.03 BTC");
+  expect(panel).toHaveTextContent("仅计新成交，以核查回执为准。");
+});
+test("终态之后的凭据没有更多成交时不能重新核查", async () => {
+  await open(
+    { ...order, ...statement("CANCELED", "0.06") },
+    lead({ grants: [...scope, "EXTERNAL_REVIEW"] }),
+  );
+  expect(screen.queryByLabelText("场所凭据编号")).toBeNull();
+});
+test("补记数量不得超过原单未成交数量", () => {
+  const check = (quantity: string, filled: string) => {
+    const row = api.reviewCase({
+      ...order,
+      ...statement("FILLED", filled, trade("E-420", quantity, "NEW")),
+    });
+    return reviewAmounts(matchReview(row));
+  };
+  expect(check("0.04", "0.1").conflict).toBe(false);
+  expect(check("0.05", "0.11")).toMatchObject({
+    conflict: true,
+    facts: expect.arrayContaining([["核查提示", "新增数量超过未成交数量，仅核实凭据。"]]),
+  });
 });
 test("缺少负责人身份、任一范围或恢复授权时没有入口，也不能提交或查回", async () => {
   expect(canResume(lead())).toBe(true);

@@ -52,6 +52,7 @@ func boardWithClearing(t *testing.T, currencies ...string) *boardBench {
 			down = undo
 		}
 	}
+	extendSchema(t, d, "00044_hedge_endings")
 	scope, _ := configureOrders(t, d)
 	for _, asset := range currencies {
 		apply(t.Context(), d.a, openAccount(postgres.Account{Entity: scope.Entity, Key: "suspense", Category: "CLIENT", Owner: scope.Institution, Subaccount: "UNALLOCATED", Currency: asset})).check(t, nil, false)

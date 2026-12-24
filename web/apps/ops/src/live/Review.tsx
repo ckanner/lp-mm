@@ -70,7 +70,7 @@ function Load({ desk, id }: { desk: Desk; id: string }) {
   if (typeof value === "string") return <p role="status">正在核对完整记录。{value}</p>;
   return <ReviewPanel desk={desk} item={value} />;
 }
-const ended = { CANCELED: "已撤余", REJECTED: "场所拒绝" };
+const ended = { CANCELED: "已撤余", REJECTED: "场所拒绝", FILLED: "补记后全部成交" };
 // Ending an order never closes the exposure it left. Name the original order
 // again before new hedges may be sized from the current position.
 function Resume({
@@ -89,8 +89,9 @@ function Resume({
   return (
     <section aria-label="复核后恢复">
       <p className="ops-notice" data-warn="true">
-        原单{ended[resume.terminal]}，还有 {money(item.released, base)}{" "}
-        未成交。报价与对冲已停，等待确认恢复。
+        原单{ended[resume.terminal]}，
+        {resume.terminal === "FILLED" ? "已无未成交" : `还有 ${money(item.released, base)} 未成交`}
+        。报价与对冲已停，等待确认恢复。
       </p>
       {canResume(desk.access) ? (
         <Confirm
@@ -133,7 +134,10 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
   const report = useMemo(() => matchReview(item), [item]);
   const amounts = useMemo(() => reviewAmounts(report), [report]);
   const pending = item.state === "UNVERIFIED";
-  const canCheck = pending || (item.state === "OPEN" && exact(item.held, 18) > 0n);
+  // After the end only a statement with more fills than were booked is news.
+  const late =
+    item.resume && item.preview && exact(item.preview.filled, 18) > exact(item.confirmed, 18);
+  const canCheck = pending || late || (item.state === "OPEN" && exact(item.held, 18) > 0n);
   return (
     <section
       className="ops-detail external-review"

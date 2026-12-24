@@ -46,6 +46,7 @@ func TestClientOpeningTradeAndAllocation(t *testing.T) {
 	d := registrySchema(t)
 	extendSchema(t, d, "00029_ops_movements")
 	_, down := extendSchema(t, d, "00030_policy_board")
+	extendSchema(t, d, "00044_hedge_endings")
 	k, err := registry.NewProtector("local", []byte("0123456789abcdef0123456789abcdef"))
 	requireOK(t, err)
 	v := boardDirectory(t, d, k)

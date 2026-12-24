@@ -18,9 +18,8 @@ import (
 // It counts at its observed price, no hedger picks it up, and the institutions
 // keep trading. Only without that price do the quotes stop.
 func TestConversionPosition(t *testing.T) {
-	d, _ := orderSchema(t)
+	d, _ := opsSchema(t) // The view also lists broker orders and ended hedges.
 	s, _ := configureOrders(t, d)
-	extendSchema(t, d, "00025_fix_execution") // The view also lists broker orders.
 	ctx := t.Context()
 	coin := risk.Key{Entity: s.Entity, Instrument: market.StableDollar}
 	apply(ctx, d.a, riskPost(riskFill(t, coin, 1, "-5000", "1.001", 0))).check(t, nil, false)

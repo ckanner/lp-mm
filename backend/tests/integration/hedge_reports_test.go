@@ -126,7 +126,14 @@ func TestHedgeTerminalBeforeDetails(t *testing.T) {
 			t.Fatal(a)
 		}
 		expect(t, d.b, "(SELECT bool_and(held=original) FROM hedge_holds) AND NOT EXISTS(SELECT FROM venue_fills)")
+		// The details arrive, but this answer calls the order open again. Nothing
+		// is booked or released until the venue repeats the end.
 		r.Channel = hedge.Query
+		if a := reported(t, d.b, r, hedge.Verify); a.Reason != "STATE_REGRESSION" || a.Terminal != venue.Canceled {
+			t.Fatal(a)
+		}
+		expect(t, d.b, "(SELECT bool_and(held=original) FROM hedge_holds) AND NOT EXISTS(SELECT FROM venue_fills)")
+		r.Evidence.State = venue.Canceled
 		if a := reported(t, d.b, r, hedge.Applied); a.State != venue.Canceled {
 			t.Fatal(a)
 		}

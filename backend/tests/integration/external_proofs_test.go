@@ -55,10 +55,8 @@ func TestExternalProofRace(t *testing.T) {
 func externalRace(t *testing.T, manualFirst bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	d, _ := recoverySchema(t)
-	up, down := extendSchema(t, d, "00019_external_proofs")
-	requireOK(t, d.migrate(ctx, down))
-	requireOK(t, d.migrate(ctx, up))
+	d, downs := opsSchema(t)
+	down := downs[0]
 	stockFixture(t, d, "100")
 	hedgePosition(t, d, btcRisk, 1, "-0.3")
 	req := hedgeRequest(t, d, btcRisk)

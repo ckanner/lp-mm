@@ -45,11 +45,14 @@ WHERE entity_id=$1 AND venue=$2 AND venue_account=$3 AND client_order_id=$4 AND 
 FOR UPDATE;
 
 -- name: ClaimVenueFill :one
+-- Only an order that hedges by a plan takes fills after its end. The plan is
+-- read through jsonb because the first schemas have no such column.
 INSERT INTO venue_fills (entity_id,order_id,venue,venue_account,pair,trade_id,quantity,price,executed_at)
 SELECT o.entity_id,o.id,o.venue,o.venue_account,o.pair,sqlc.arg(trade_id)::text,
        sqlc.arg(qty)::text::numeric,sqlc.arg(price_text)::text::numeric,sqlc.arg(executed_at)::timestamptz
 FROM venue_orders o
-WHERE o.entity_id=sqlc.arg(entity_id) AND o.id=sqlc.arg(order_id) AND o.state IN ('SENDING','PARTIAL')
+WHERE o.entity_id=sqlc.arg(entity_id) AND o.id=sqlc.arg(order_id)
+    AND (o.state IN ('SENDING','PARTIAL') OR to_jsonb(o)->>'plan_id' IS NOT NULL AND o.state IN ('CANCELED','REJECTED'))
 ON CONFLICT (entity_id, venue, venue_account, pair, trade_id) DO NOTHING RETURNING id;
 
 -- name: MatchVenueFill :one
@@ -62,7 +65,8 @@ WHERE entity_id=sqlc.arg(entity_id) AND order_id=sqlc.arg(order_id) AND trade_id
 UPDATE venue_orders o SET state=sqlc.arg(next_state)::text, filled=sqlc.arg(total)::text::numeric,
     external_id=NULLIF(sqlc.arg(external_id)::text,'')
 WHERE o.entity_id=sqlc.arg(entity_id) AND o.id=sqlc.arg(order_id)
-    AND o.state IN ('SENDING','PARTIAL')
+    AND (o.state IN ('SENDING','PARTIAL')
+        OR to_jsonb(o)->>'plan_id' IS NOT NULL AND o.state IN ('CANCELED','REJECTED') AND o.filled<sqlc.arg(total)::text::numeric)
     AND (o.state<>sqlc.arg(next_state)::text OR o.filled<>sqlc.arg(total)::text::numeric)
     AND sqlc.arg(total)::text::numeric=(
         SELECT COALESCE(sum(f.quantity),0) FROM venue_fills f

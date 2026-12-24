@@ -3572,7 +3572,8 @@
           "terminal": {
             "enum": [
               "CANCELED",
-              "REJECTED"
+              "REJECTED",
+              "FILLED"
             ],
             "type": "string"
           }
@@ -6414,7 +6415,8 @@
           "terminal": {
             "enum": [
               "CANCELED",
-              "REJECTED"
+              "REJECTED",
+              "FILLED"
             ],
             "type": "string"
           }

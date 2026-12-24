@@ -30,7 +30,7 @@ def events():
             prefix = "    pressure_test.go:57: P44 "
             yield {"Action": "output", "Test": name, "Output": prefix + json.dumps(row)}
             if name == "TestPressureManagedReplay":
-                row = dict(kind="managed", migration=43, venue_tables=7, position_tables=2, policy=1,
+                row = dict(kind="managed", migration=44, venue_tables=7, position_tables=2, policy=1,
                            proofs=2, bindings=3, denials=2, account_reads=1)
                 yield {"Action": "output", "Test": name, "Output": prefix + json.dumps(row)}
         yield {"Action": "output", "Test": name, "Output": "private test output"}
@@ -51,7 +51,7 @@ class TestIsolatedPostgres(unittest.TestCase):
         self.assertIn("TestBandCrashAndExpiry", report["passed"])
         self.assertEqual(report["expiryCases"], ["remaining", "flat"])
         self.assertEqual(report["rollbackScope"], "DRILL_PROJECTION_ONLY")
-        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00043"])
+        self.assertEqual(report["restoreProfiles"], ["historical_order_fixture", "managed_00044"])
         self.assertNotIn("a"*64, json.dumps(report))
         self.assertNotIn("c"*64, json.dumps(report))
         self.assertEqual(len(report["lateCases"]), 6)
@@ -85,7 +85,7 @@ class TestIsolatedPostgres(unittest.TestCase):
                     rows[:historical+1] + [{**proof, "Test": "TestPressureReplay"}] + rows[historical+1:]):
             with self.assertRaises(ValueError):
                 verify(bad)
-        for old, new in (('"migration": 43', '"migration": 42'),
+        for old, new in (('"migration": 44', '"migration": 43'),
                          ('"position_tables": 2', '"position_tables": 1'),
                          ('"position_tables": 2', '"position_tables": 2.0'),
                          ('"venue_tables": 7', '"venue_tables": 6'),
@@ -141,11 +141,11 @@ class TestIsolatedPostgres(unittest.TestCase):
             actual = {f.relative_to(folder) for f in folder.rglob("*") if f.is_file()}
             source = (ci.ROOT / "backend/db/migrations").glob("*.sql")
             expected = {f.relative_to(ci.ROOT) for f in source}
-            self.assertEqual(len(expected), 43)
+            self.assertEqual(len(expected), 44)
             self.assertEqual(actual, expected | {Path("integration.test"), Path("bootstrap.test")})
             for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql", "00037_wallet_ledger.sql",
                          "00038_wallet_auth.sql",
-                         "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql", "00042_wallet_convert.sql", "00043_wallet_recon.sql"):
+                         "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql", "00042_wallet_convert.sql", "00043_wallet_recon.sql", "00044_hedge_endings.sql"):
                 path = Path("backend/db/migrations") / name
                 self.assertEqual((folder / path).read_bytes(), (ci.ROOT / path).read_bytes())
             self.assertTrue((folder / "backend/tests/integration").is_dir())

@@ -88,7 +88,7 @@ python3 -B deploy/seoul/check_nomad.py
   6. 备份旧单元，只把新的 [octo-pg.service](octo-pg.service) 覆盖到 `/etc/systemd/system/octo-pg.service`，核对摘要。**保留附加单元 `/etc/systemd/system/octo-pg.service.d/socket.conf`，不要删除或覆盖 `octo-pg.service.d` 目录。** 它在主库每次启动后给登录服务授权套接字，丢了它，下次启动主库后无法登录。先与 [access/socket.conf](access/socket.conf) 核对内容，不同时停下查明原因。
   7. 执行 `systemctl daemon-reload`，再执行 `systemctl show -p KillMode,DropInPaths,ExecStartPost octo-pg.service`。`KillMode` 须为 `mixed`，`DropInPaths` 须含上述 `socket.conf`，`ExecStartPost` 须同时有 `pg_isready` 与 `setfacl` 两条。
   8. 再执行第 1 步的命令，输出须不变，证明主库没有被重启。
-- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 43，以该提交的迁移文件数为准）。
+- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移数 `WANT`（预计 44，以该提交的迁移文件数为准）。
 - [ ] 2. 用当前运行版本的提交运行 `check_rollback.py` 与 `check_steps.py`，均退出 0。
 - [ ] 3. 传到节点暂存目录并核对摘要：新作业文件、`agent.hcl`、`images.vars`、`backup_check.sql`、新程序，以及第 6 条的核对脚本。脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。`images.vars` 填四个带摘要的镜像，不设 `ops_backend`，`wallet_enabled` 为 false。旧作业文件、变量文件与镜像另存。
 - [ ] 4. 执行 W1，得到钱包 API 与钱包站点**两套服务证书**、钱包 API 的客户端证书，以及 SAN 增加 172.28.24.1 的主库证书。
@@ -184,7 +184,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 2. **停全部写入**：执行 U2，依次停公网入口、登录、采集和 Nomad 作业，等容器与分配全部结束，再确认主库没有业务连接。某一项停不下时其余各项照停，最后逐项列出并失败。登录服务不受 Nomad 管理，也不检查库版本，不停就会继续写入会话和用户。未决外单保留原编号和占用。
 3. **备份**，顺序固定：U3 先确认没有业务连接再导出，U4 干净停库，U5 最后冷备。冷备或快照必须在停库之后做。把 U3 打印的摘要另存到主机以外。
 4. **恢复核对**：U6 把两种备份都恢复到隔离目录，用不同的套接字目录和端口，逐行比较。通过后再为数据盘建立独立加密快照，它与冷备同一时点，并且包含备份目录。同一时点的 `keys.json`、证书和登录服务密钥一并保管。备份目录中的 `taken-at` 就是回滚能回到的时点。
-5. **迁移**：执行 U7。维护命令只接受本机套接字模式，所以该段临时以 `listen_addresses=''` 启动主库，完成后停库。`WANT` 是**本次程序的迁移数**，即发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 43，以实际提交为准。不要重跑 seed。然后用 U8 恢复正常监听，并再次确认登录服务仍是停止的。
+5. **迁移**：执行 U7。维护命令只接受本机套接字模式，所以该段临时以 `listen_addresses=''` 启动主库，完成后停库。`WANT` 是**本次程序的迁移数**，即发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 44，以实际提交为准。不要重跑 seed。然后用 U8 恢复正常监听，并再次确认登录服务仍是停止的。
 6. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业逐字段相同，只有镜像和开关按计划变化。先 validate、plan，再发布。**发布新作业后，新 worker 立即开始写库**，见[回滚](#回滚)。
 7. **逐组确认**：worker 就绪后看 platform-api 的「特性开关」日志，再看 ops-api 与两个站点。重启登录和采集服务。用实际登录、查原单、余额和第 1 步的记录核对，不以健康检查代替。全部通过后恢复公网入口。
 8. 观察稳定后，另作一次变更开启钱包。

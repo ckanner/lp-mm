@@ -55,7 +55,10 @@ export function reviewAmounts(report: ReturnType<typeof matchReview>) {
       fees.set(asset, (fees.get(asset) ?? 0n) + fee);
     }
   }
-  if (quantity > exact(item.held, 18)) return unknown("新增数量超过在途数量");
+  // An ended order holds nothing. Fills reported late come out of its rest.
+  const held = exact(item.held, 18);
+  if (quantity > (held || exact(item.released, 18)))
+    return unknown(held ? "新增数量超过在途数量" : "新增数量超过未成交数量");
 
   // Assess applies one fee denomination to the whole order. Show separate
   // raw charges when they conflict. The fee plan and caps stay server-side.

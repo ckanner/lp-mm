@@ -97,7 +97,7 @@ func (f *Facts) bookVenueFill(ctx context.Context, p hedge.Plan, order int64, ac
 	return f.postSpot(ctx, row, j, p.Instrument, p.Trading, p.Inventory, p.Order.Side == venue.Sell, x.Quantity, x.Price, fees...)
 }
 
-func (f *Facts) applyHedge(ctx context.Context, p hedge.Plan, planID, orderID int64, actor string, a hedge.Assessment) error {
+func (f *Facts) applyHedge(ctx context.Context, p hedge.Plan, planID, orderID int64, actor string, prior venue.State, a hedge.Assessment) error {
 	for _, fill := range a.Fresh {
 		if err := f.bookHedgeFill(ctx, p, orderID, actor, fill); err != nil {
 			return err
@@ -114,7 +114,9 @@ func (f *Facts) applyHedge(ctx context.Context, p hedge.Plan, planID, orderID in
 			return err
 		}
 	}
-	if a.State == venue.Canceled || a.State == venue.Rejected {
+	// An order leaves its rest once. Fills added later stop business again, and
+	// the confirmation that follows wakes the position.
+	if !prior.Terminal() && (a.State == venue.Canceled || a.State == venue.Rejected) {
 		base, _, _ := strings.Cut(p.Instrument, "/")
 		if err = f.q.RecomputeResidual(ctx, db.RecomputeResidualParams{EntityID: p.Entity, Asset: base, OrderID: orderID}); err != nil {
 			return err
@@ -139,8 +141,9 @@ func (f *Facts) assessHedge(ctx context.Context, p hedge.Plan, order int64, prio
 		return hedge.Assessment{}, err
 	}
 	if conflict {
+		// Whoever owns the trade, the venue did name this total for the order.
+		prior.Announced, prior.Review = a.Announced, true
 		a = hedge.Assessment{Progress: prior.Progress, Outcome: hedge.Alert, Reason: "TRADE_OWNER", State: prior.State, Filled: prior.Filled}
-		a.Review = true
 	}
 	return a, nil
 }
@@ -186,7 +189,7 @@ func (f *Facts) saveHedgeReport(ctx context.Context, r hedge.Report, out *hedge.
 		return err
 	}
 	if a.Outcome == hedge.Applied {
-		if err = f.applyHedge(ctx, p, id, order, r.Actor, a); err != nil {
+		if err = f.applyHedge(ctx, p, id, order, r.Actor, prior.State, a); err != nil {
 			return err
 		}
 	}

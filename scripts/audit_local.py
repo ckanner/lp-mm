@@ -63,10 +63,10 @@ def restore_evidence(pg):
     prior = digest(managed["rowsBefore"])
     require(before == managed["factsReadOnly"] == managed["factsReopened"] and
             prior == managed["rowsAfterReplay"] and len({before, prior, history, backup, "0"*64}) == 5, "LOCAL_RESTORE_DIGEST")
-    counts = dict(migrations=43, venueTables=7, positionTables=2, policyRevision=1, trades=1, movements=2, allocations=2, reconRuns=1, externalSends=0)
+    counts = dict(migrations=44, venueTables=7, positionTables=2, policyRevision=1, trades=1, movements=2, allocations=2, reconRuns=1, externalSends=0)
     require(all(integer(managed[k]) == v for k, v in counts.items()) and
             all(managed[k] is True for k in ("readOnlyVerified", "halted", "unapprovedResumeDenied", "replayVerified")), "LOCAL_MANAGED_RESTORE")
-    return dict(pgRestore="LOCAL_ONLY", restoreProfiles=["historical_order_fixture", "managed_00043"],
+    return dict(pgRestore="LOCAL_ONLY", restoreProfiles=["historical_order_fixture", "managed_00044"],
                 rollbackScope=pg["rollbackScope"], restoreSha256=canonical(pg))
 
 
@@ -78,7 +78,7 @@ def pressure_events(pressure):
             pressure["acceptance"] == dict(C4="UNSIGNED", D3="UNSIGNED", T43="NOT_MEASURED", release=False)
             and pressure["acceptance"]["release"] is False, "LOCAL_ONLY_REQUIRED")
     profile = pressure["profile"]
-    require(profile in ("historical_replay", "managed_00043"), "LOCAL_PROFILE")
+    require(profile in ("historical_replay", "managed_00044"), "LOCAL_PROFILE")
     basis = dict(F15="authorized storage call to complete durable ACK proof",
                  F16="earliest surviving customer COMMIT bounds to HTTP WroteRequest",
                  stages="additive F16 upper bound, customer SQL durations overlap it and are separate",
@@ -92,7 +92,7 @@ def pressure_events(pressure):
     params = mapping(pressure["params"], set(p.PARAMS), "LOCAL_PROFILE")
     for k, (_, lo, hi) in p.PARAMS.items():
         require(lo <= integer(params[k]) <= hi, "LOCAL_PROFILE")
-    observed = p.report(rows(pressure["events"]), params, managed=profile == "managed_00043")
+    observed = p.report(rows(pressure["events"]), params, managed=profile == "managed_00044")
     require(observed["within_local_bounds"] is True, "LOCAL_DEADLINE")
     require(canonical(observed) == canonical(pressure["summary"]) and pressure["local_checks_passed"] is True,
             "LOCAL_SUMMARY_DRIFT")

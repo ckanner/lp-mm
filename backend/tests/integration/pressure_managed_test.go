@@ -26,7 +26,8 @@ func managedSite(t *testing.T) (*boardBench, orders.Policy) {
 	// The second pressure pair adds ETH settlement in pressureRoutes.
 	// Its incoming funds also need an active UNALLOCATED account.
 	d := boardWithClearing(t, "BTC", "USDT", "USD", "EUR", "ETH")
-	for _, name := range managedMigrations(t)[30:] {
+	// The board already has the last one, which admission reads.
+	for _, name := range managedMigrations(t)[30 : managedMigrationCount-1] {
 		extendSchema(t, d.database, name)
 	}
 	var raw []byte

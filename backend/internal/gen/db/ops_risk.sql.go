@@ -115,17 +115,16 @@ WITH
      ORDER BY i.revision DESC LIMIT 1
    ) i ON i.definition->>'Enabled'='true'
  ), ended_hedges AS (
-   -- The same test as HedgeUnconfirmed, which keeps quotes closed. Once an
-   -- order has ended it holds nothing, so no position names it any more.
+   -- The same rows that keep quotes closed. Once an order has ended it holds
+   -- nothing, so no position names it any more.
    SELECT o.id AS "ID",o.pair AS "Pair",o.state AS "State",trim_scale(o.filled)::text AS "Filled",trim_scale(o.quantity)::text AS "Quantity",
      (SELECT (extract(epoch FROM max(r.received_at))*1000000)::bigint FROM hedge_reports r WHERE r.entity_id=o.entity_id AND r.order_id=o.id) AS "SinceUS"
-   FROM venue_orders o
-   WHERE $2 AND o.entity_id=$1 AND o.plan_id IS NOT NULL AND o.state IN ('CANCELED','REJECTED')
-   AND NOT EXISTS(SELECT FROM ops_commands c JOIN ops_receipts a ON (a.entity_id,a.command_id)=(c.entity_id,c.id)
-     WHERE c.entity_id=o.entity_id AND c.action='HEDGE_RESUME' AND a.receipt#>>'{audit,resourceId}'='H-'||o.id
-     AND NOT EXISTS(SELECT FROM hedge_reports n WHERE n.entity_id=o.entity_id AND n.order_id=o.id AND n.outcome<>'DUPLICATE'
-       AND n.id>=(a.receipt#>>'{audit,version}')::bigint))
+   FROM hedge_endings e JOIN venue_orders o ON (o.entity_id,o.id)=(e.entity_id,e.order_id)
+   WHERE $2 AND e.entity_id=$1 AND e.command_id IS NULL
    ORDER BY o.id LIMIT 20
+ ), stalled_hedges AS (
+   SELECT s.instrument AS "Pair",s.withdrawn AS "Withdrawn",s.since_us AS "SinceUS"
+   FROM hedge_stalled s WHERE $2 AND s.entity_id=$1
  ), posted AS (
    -- Same signed scope as currency_exposures.net. Group once so an absent
    -- source stays NULL and the display-only margin sign cannot affect net.
@@ -165,6 +164,7 @@ SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::
  jsonb_build_object('Asset','USD',
    'USDLimits',coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM dollar_limits l),'[]'::jsonb),
    'Ended',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e."ID") FROM ended_hedges e),
+   'Stalled',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s."Pair") FROM stalled_hedges s),
    'Limit',(SELECT CASE WHEN count(gross_limit)=count(*) THEN trim_scale(min(gross_limit))::text END FROM current_risk))::jsonb AS summary,
  coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY pair) FROM projection p),'[]'::jsonb)::jsonb AS instruments,
  coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances,

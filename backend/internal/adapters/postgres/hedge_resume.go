@@ -2,6 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
@@ -21,36 +26,38 @@ func actionGrant(action string) string {
 	return action
 }
 
-// The immutable receipt of the operator is the confirmation. It names one
-// report version of order o. A later report that says anything new voids it,
-// one that only repeats the known facts does not.
-const hedgeConfirmed = `EXISTS(SELECT FROM ops_commands c JOIN ops_receipts a ON (a.entity_id,a.command_id)=(c.entity_id,c.id)
- WHERE c.entity_id=o.entity_id AND c.action='` + hedgeResume + `' AND a.receipt#>>'{audit,resourceId}'='H-'||o.id
- AND NOT EXISTS(SELECT FROM hedge_reports n WHERE n.entity_id=o.entity_id AND n.order_id=o.id AND n.outcome<>'DUPLICATE'
-  AND n.id>=(a.receipt#>>'{audit,version}')::bigint))`
+// StallLimit bounds how often in a row a hedge may be withdrawn before it was
+// sent, and for how long, until new business stops. The hedger itself goes on.
+type StallLimit struct {
+	Entity      string
+	Withdrawals int64
+	Wait        time.Duration
+}
 
-// HedgeUnconfirmed is true for a row o of venue_orders that was a hedge, has
-// ended short of its quantity and has not been confirmed by an operator.
-const HedgeUnconfirmed = `o.plan_id IS NOT NULL AND o.state IN ('CANCELED','REJECTED') AND NOT ` + hedgeConfirmed
+func (f *Facts) PutStallLimit(ctx context.Context, x StallLimit) error {
+	if !identifier.MatchString(x.Entity) || x.Withdrawals <= 0 || x.Wait < time.Microsecond {
+		return ErrInvalid
+	}
+	return f.q.PutStallLimit(ctx, db.PutStallLimitParams{EntityID: x.Entity, Withdrawals: x.Withdrawals, WaitUs: x.Wait.Microseconds()})
+}
 
 type resumption struct {
-	settled, confirmed bool
-	reviewer           string
+	ended, settled, confirmed bool
+	reviewers                 []string
 }
 
 // Only a final state with every fill accounted for can be confirmed. An order
-// that is unknown, incomplete or disputed has nothing to confirm yet.
+// that is unknown, incomplete or disputed has nothing to confirm yet. One that
+// late fills have completed since then still needs its confirmation.
 func (f *Facts) hedgeResumption(ctx context.Context, entity string, order int64, s ExternalSnapshot) (resumption, error) {
-	var r resumption
-	state := venue.State(s.State)
-	if s.Review || state != venue.Canceled && state != venue.Rejected {
-		return r, nil
+	if !venue.State(s.State).Terminal() {
+		return resumption{}, nil
 	}
-	err := f.tx.QueryRow(ctx, `-- name: HedgeResumption :one
-SELECT r.outcome IN ('APPLIED','DUPLICATE'),CASE WHEN r.channel='MANUAL' THEN r.actor ELSE '' END,`+hedgeConfirmed+`
-FROM venue_orders o JOIN hedge_reports r ON r.entity_id=o.entity_id AND r.order_id=o.id
-WHERE o.entity_id=$1 AND o.id=$2 AND r.id=$3`, entity, order, s.Version-1).Scan(&r.settled, &r.reviewer, &r.confirmed)
-	return r, err
+	row, err := f.q.HedgeResumption(ctx, db.HedgeResumptionParams{EntityID: entity, OrderID: order, ReportID: s.Version - 1})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return resumption{}, nil
+	}
+	return resumption{ended: true, settled: row.Settled && !s.Review, confirmed: row.Confirmed, reviewers: row.Reviewers}, err
 }
 
 // Confirming changes nothing about the original order. It only wakes the
@@ -77,8 +84,12 @@ func (f *Facts) opResume(ctx context.Context, s ops.Operator, c ops.HedgeResume)
 		return opResult{}, opError("ALREADY_RESUMED")
 	case c.Terminal != x.State || filled.String() != x.Filled:
 		return opResult{}, opError("EVIDENCE_MISMATCH")
-	case x.resumption.reviewer == s.Actor:
+	case slices.Contains(x.resumption.reviewers, s.Actor):
 		return opResult{}, opError("SECOND_REVIEWER_REQUIRED")
+	}
+	// The claim of this operation number is already part of the transaction.
+	if _, err = changed(f.q.ConfirmHedgeEnding(ctx, db.ConfirmHedgeEndingParams{EntityID: s.Entity, OrderID: opID(c.ExternalID, "H-"), Operation: c.OperationID})); err != nil {
+		return opResult{}, err
 	}
 	if _, err = f.q.WakeHedgePosition(ctx, db.WakeHedgePositionParams{EntityID: s.Entity, Instrument: x.Instrument}); err != nil {
 		return opResult{}, err

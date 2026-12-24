@@ -58,6 +58,26 @@ func (q *Queries) BookedTrades(ctx context.Context, arg BookedTradesParams) ([]B
 	return items, nil
 }
 
+const confirmHedgeEnding = `-- name: ConfirmHedgeEnding :one
+UPDATE hedge_endings e SET command_id=c.id FROM ops_commands c
+WHERE e.entity_id=$1 AND e.order_id=$2 AND e.command_id IS NULL
+ AND c.entity_id=e.entity_id AND c.operation_id=$3 RETURNING e.order_id
+`
+
+type ConfirmHedgeEndingParams struct {
+	EntityID  string
+	OrderID   int64
+	Operation string
+}
+
+// The receipt follows in the same transaction. Commit fails without it.
+func (q *Queries) ConfirmHedgeEnding(ctx context.Context, arg ConfirmHedgeEndingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, confirmHedgeEnding, arg.EntityID, arg.OrderID, arg.Operation)
+	var order_id int64
+	err := row.Scan(&order_id)
+	return order_id, err
+}
+
 const debitHedgeStock = `-- name: DebitHedgeStock :one
 WITH previous AS (
  SELECT h.entity_id, h.plan_id, h.venue, h.venue_account, h.asset, h.stock_revision, h.original, h.held, h.spent FROM hedge_holds h
@@ -106,6 +126,35 @@ func (q *Queries) DebitHedgeStock(ctx context.Context, arg DebitHedgeStockParams
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
+}
+
+const hedgeResumption = `-- name: HedgeResumption :one
+SELECT (r.outcome IN ('APPLIED','DUPLICATE'))::boolean AS settled,(e.command_id IS NOT NULL)::boolean AS confirmed,
+ ARRAY(SELECT DISTINCT m.actor FROM hedge_reports m
+  WHERE m.entity_id=e.entity_id AND m.order_id=e.order_id AND m.channel='MANUAL')::text[] AS reviewers
+FROM hedge_endings e JOIN hedge_reports r ON r.entity_id=e.entity_id AND r.order_id=e.order_id
+WHERE e.entity_id=$1 AND e.order_id=$2 AND r.id=$3
+`
+
+type HedgeResumptionParams struct {
+	EntityID string
+	OrderID  int64
+	ReportID int64
+}
+
+type HedgeResumptionRow struct {
+	Settled   bool
+	Confirmed bool
+	Reviewers []string
+}
+
+// The caller holds the order lock. No row means that this order never ended
+// short. Everybody who ever entered evidence by hand is a party to it.
+func (q *Queries) HedgeResumption(ctx context.Context, arg HedgeResumptionParams) (HedgeResumptionRow, error) {
+	row := q.db.QueryRow(ctx, hedgeResumption, arg.EntityID, arg.OrderID, arg.ReportID)
+	var i HedgeResumptionRow
+	err := row.Scan(&i.Settled, &i.Confirmed, &i.Reviewers)
+	return i, err
 }
 
 const lockDispatch = `-- name: LockDispatch :one
@@ -206,6 +255,22 @@ func (q *Queries) PostHedgeCost(ctx context.Context, arg PostHedgeCostParams) er
 		arg.Asset,
 		arg.FeeText,
 	)
+	return err
+}
+
+const putStallLimit = `-- name: PutStallLimit :exec
+INSERT INTO hedge_stall_limits(entity_id,withdrawals,wait_us) VALUES($1,$2,$3)
+ON CONFLICT(entity_id) DO UPDATE SET withdrawals=excluded.withdrawals,wait_us=excluded.wait_us
+`
+
+type PutStallLimitParams struct {
+	EntityID    string
+	Withdrawals int64
+	WaitUs      int64
+}
+
+func (q *Queries) PutStallLimit(ctx context.Context, arg PutStallLimitParams) error {
+	_, err := q.db.Exec(ctx, putStallLimit, arg.EntityID, arg.Withdrawals, arg.WaitUs)
 	return err
 }
 

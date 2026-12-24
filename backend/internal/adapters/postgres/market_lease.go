@@ -48,7 +48,8 @@ func TradeAllowed() string {
 	return `(h.origin='` + market.SyntheticOrigin + `' OR (
  (h.origin<>'testnet' OR h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint)
  AND NOT EXISTS(SELECT FROM hedge_recovery_queue q WHERE q.entity_id=$4 AND NOT q.closed)
- AND NOT EXISTS(SELECT FROM venue_orders o WHERE o.entity_id=$4 AND ` + HedgeUnconfirmed + `)))`
+ AND NOT EXISTS(SELECT FROM hedge_endings e WHERE e.entity_id=$4 AND e.command_id IS NULL)
+ AND NOT EXISTS(SELECT FROM hedge_stalled s WHERE s.entity_id=$4)))`
 }
 
 type marketLease struct {

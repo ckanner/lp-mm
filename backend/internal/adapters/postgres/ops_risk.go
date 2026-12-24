@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
@@ -95,6 +96,17 @@ type frameSummary struct {
 	ops.Aggregate
 	USDLimits []frameLimits
 	Ended     []endedHedge
+	Stalled   []stalledHedge
+}
+
+type stalledHedge struct {
+	Pair               string
+	Withdrawn, SinceUS int64
+}
+
+func (h stalledHedge) alert() ops.Alert {
+	return ops.Alert{ID: "HW-" + strings.ReplaceAll(h.Pair, "/", "-"), Source: h.Pair, Since: opStamp(h.SinceUS), Reference: "HEDGE_STALLED",
+		Text: "对冲连续 " + opNumber(h.Withdrawn) + " 次在发送前撤回，敞口仍在。报价与下单已停，对冲仍在重试，发出后自动恢复。请核对费用上限、余额与场所规则。"}
 }
 
 type endedHedge struct {
@@ -105,10 +117,7 @@ type endedHedge struct {
 // The rest of an ended hedge is still exposure. Name the original order, so
 // that an operator can read its final state and confirm it.
 func (h endedHedge) alert() ops.Alert {
-	end := "已撤余"
-	if h.State == "REJECTED" {
-		end = "被拒"
-	}
+	end := map[string]string{"CANCELED": "已撤余", "REJECTED": "被拒", "FILLED": "撤余后补记为全部成交"}[h.State]
 	id := "H-" + opNumber(h.ID)
 	return ops.Alert{ID: "HR-" + opNumber(h.ID), Source: h.Pair, Since: opStamp(h.SinceUS), Reference: id,
 		Text: "外单 " + id + " " + end + "，成交 " + h.Filled + " / " + h.Quantity + "。报价与对冲已停，请在外单核查页确认恢复。"}
@@ -179,6 +188,9 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 	r.Aggregate = summary.Aggregate
 	dollarWarnings(&r, summary.USDLimits)
 	for _, h := range summary.Ended {
+		r.Alerts = append(r.Alerts, h.alert())
+	}
+	for _, h := range summary.Stalled {
 		r.Alerts = append(r.Alerts, h.alert())
 	}
 	// The timestamp of collection cannot renew an old valuation. An

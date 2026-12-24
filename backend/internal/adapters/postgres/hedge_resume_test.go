@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -20,7 +21,8 @@ func endedFixture(t *testing.T, state, filled string, names ...string) *proofTx 
 	tx.values["ClaimOperation"] = []any{int64(1), orderUS, false}
 	tx.values["LockDispatch"] = []any{int64(11), int64(6), int64(0), "external-1", filled, state, false, state, filled}
 	tx.values["ExternalSummary"] = []any{state, "0", "CONFIRMED", sampleTime.UnixMicro(), "", int64(0), false, sampleTime.UnixMicro(), []byte(nil)}
-	tx.values["HedgeResumption"] = []any{true, "", false}
+	tx.values["HedgeResumption"] = []any{true, false, []string(nil)}
+	tx.values["ConfirmHedgeEnding"] = []any{int64(11)}
 	if filled != "0" {
 		tx.rows = [][]any{{"trade-1", filled, "100", pgtype.Timestamptz{Time: sampleTime, Valid: true}, "0.04", "USDT"}}
 	}
@@ -32,7 +34,7 @@ func TestHedgeResume(t *testing.T) {
 	s.Entity, s.Grants = riskKey.Entity, []string{"EXTERNAL_READ", "RESUME_SENDING"}
 	good := ops.HedgeResume{OperationID: "resume", ExternalID: "H-11", ExpectedVersion: "7", Terminal: "CANCELED", Filled: "0.4", Reason: "checked the original order"}
 	read := slices.Concat([]string{"ClaimOperation"}, externalRead, []string{"HedgeResumption"})
-	full := slices.Concat(read, []string{"WakeHedgePosition", "SaveOperation"})
+	full := slices.Concat(read, []string{"ConfirmHedgeEnding", "WakeHedgePosition", "SaveOperation"})
 	var got ops.Receipt
 	run := func(tx *proofTx, who ops.Operator, c ops.HedgeResume, code string, want error) {
 		t.Helper()
@@ -48,7 +50,7 @@ func TestHedgeResume(t *testing.T) {
 			return err
 		})
 	}
-	for _, end := range [][2]string{{"CANCELED", "0.4"}, {"CANCELED", "0"}, {"REJECTED", "0"}} {
+	for _, end := range [][2]string{{"CANCELED", "0.4"}, {"CANCELED", "0"}, {"REJECTED", "0"}, {"FILLED", "0.9"}} {
 		c := good
 		c.Terminal, c.Filled = end[0], end[1]
 		run(endedFixture(t, end[0], end[1], full...), s, c, "", nil)
@@ -98,12 +100,15 @@ func TestHedgeResume(t *testing.T) {
 		{"other quantity", "EVIDENCE_MISMATCH", read, func(_ *proofTx, c *ops.HedgeResume) { c.Filled = "0.5" }},
 		{"no reply yet", "TERMINAL_UNCONFIRMED", unread, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["ExternalSummary"][0] = "SENDING" }},
 		{"still open", "TERMINAL_UNCONFIRMED", unread, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["ExternalSummary"][0] = "PARTIAL" }},
-		{"filled", "TERMINAL_UNCONFIRMED", unread, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["ExternalSummary"][0] = "FILLED" }},
-		{"disputed", "TERMINAL_UNCONFIRMED", unread, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["LockDispatch"][6] = true }},
-		{"escalated", "TERMINAL_UNCONFIRMED", unread, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["ExternalSummary"][6] = true }},
+		{"never short", "TERMINAL_UNCONFIRMED", read, func(tx *proofTx, _ *ops.HedgeResume) {
+			tx.values["ExternalSummary"][0] = "FILLED"
+			tx.failed(len(read)-1, pgx.ErrNoRows)
+		}},
+		{"disputed", "TERMINAL_UNCONFIRMED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["LockDispatch"][6] = true }},
+		{"escalated", "TERMINAL_UNCONFIRMED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["ExternalSummary"][6] = true }},
 		{"incomplete", "TERMINAL_UNCONFIRMED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["HedgeResumption"][0] = false }},
-		{"repeated", "ALREADY_RESUMED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["HedgeResumption"][2] = true }},
-		{"own review", "SECOND_REVIEWER_REQUIRED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["HedgeResumption"][1] = s.Actor }},
+		{"repeated", "ALREADY_RESUMED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["HedgeResumption"][1] = true }},
+		{"own review", "SECOND_REVIEWER_REQUIRED", read, func(tx *proofTx, _ *ops.HedgeResume) { tx.values["HedgeResumption"][2] = []string{"second", s.Actor} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx, c := endedFixture(t, "CANCELED", "0.4", tc.steps...), good
@@ -112,7 +117,7 @@ func TestHedgeResume(t *testing.T) {
 		})
 	}
 	other := endedFixture(t, "CANCELED", "0.4", full...)
-	other.values["HedgeResumption"][1] = "second"
+	other.values["HedgeResumption"][2] = []string{"second", "third"}
 	run(other, s, good, "", nil)
 
 	// The receipt answers a lost reply, for as long as the authority lasts.
@@ -136,14 +141,57 @@ func TestHedgeResume(t *testing.T) {
 	}
 }
 
+// Until every fact about an ended order adds up again, it asks for a check
+// instead of a confirmation.
+func TestHedgeResumeUnsettled(t *testing.T) {
+	for _, settled := range []bool{true, false} {
+		tx := endedFixture(t, "CANCELED", "0.4", slices.Concat(externalRead, []string{"HedgeResumption"})...)
+		tx.values["HedgeResumption"][0] = settled
+		var c ops.ReviewCase
+		tx.checkProof(t, nil, func(f *Facts) error {
+			s, err := f.ExternalReview(t.Context(), riskKey.Entity, "H-11")
+			c = opReviewCase(s)
+			return err
+		})
+		if (c.State == "CANCELLED") != settled || (c.Resume != nil) != settled || (c.State == "UNVERIFIED") == settled {
+			t.Fatal("wrong state for the operator", settled, c)
+		}
+	}
+}
+
+func TestStallLimit(t *testing.T) {
+	good := StallLimit{Entity: "desk", Withdrawals: 5, Wait: time.Microsecond}
+	put := func(x StallLimit) func(*Facts) error {
+		return func(f *Facts) error { return f.PutStallLimit(t.Context(), x) }
+	}
+	mockHedge(t, "PutStallLimit").verify(t, nil, put(good))
+	for _, change := range []func(*StallLimit){
+		func(x *StallLimit) { x.Entity = "" },
+		func(x *StallLimit) { x.Withdrawals = 0 },
+		func(x *StallLimit) { x.Wait = time.Microsecond - 1 },
+	} {
+		bad := good
+		change(&bad)
+		mockHedge(t).verify(t, ErrInvalid, put(bad))
+	}
+}
+
 func TestEndedHedgeAlert(t *testing.T) {
 	var v ops.Risk
 	step := rowOf("RiskFrame", orderUS, orderUS+1000, false, []byte(`{"Asset":"USD","Ended":[
  {"ID":11,"Pair":"BTC/USDT","State":"CANCELED","Filled":"0.4","Quantity":"0.9","SinceUS":`+opNumber(orderUS-5000)+`},
- {"ID":12,"Pair":"ETH/USDT","State":"REJECTED","Filled":"0","Quantity":"2","SinceUS":`+opNumber(orderUS-4000)+`}]}`), []byte("[]"), []byte("[]"), []byte("[]"))
+ {"ID":12,"Pair":"ETH/USDT","State":"REJECTED","Filled":"0","Quantity":"2","SinceUS":`+opNumber(orderUS-4000)+`},
+ {"ID":13,"Pair":"ETH/USDT","State":"FILLED","Filled":"2","Quantity":"2","SinceUS":`+opNumber(orderUS-3000)+`}],
+ "Stalled":[{"Pair":"BTC/USDT","Withdrawn":5,"SinceUS":`+opNumber(orderUS-2000)+`}]}`), []byte("[]"), []byte("[]"), []byte("[]"))
 	runSQL(t, []sqlStep{step}, func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk", true); return e }, nil)
-	if len(v.Alerts) != 2 || v.Alerts[0].ID != "HR-11" || v.Alerts[0].Reference != "H-11" || v.Alerts[0].Source != "BTC/USDT" || v.Alerts[0].ObservedOnly || v.Alerts[0].Since != opStamp(orderUS-5000) ||
+	if len(v.Alerts) != 4 || v.Alerts[0].ID != "HR-11" || v.Alerts[0].Reference != "H-11" || v.Alerts[0].Source != "BTC/USDT" || v.Alerts[0].ObservedOnly || v.Alerts[0].Since != opStamp(orderUS-5000) ||
 		!strings.Contains(v.Alerts[0].Text, "外单 H-11 已撤余，成交 0.4 / 0.9") || !strings.Contains(v.Alerts[1].Text, "外单 H-12 被拒，成交 0 / 2") {
 		t.Fatal("the operator cannot find the order that stopped quotes", v.Alerts)
+	}
+	if !strings.Contains(v.Alerts[2].Text, "外单 H-13 撤余后补记为全部成交，成交 2 / 2") {
+		t.Fatal("an end completed by late fills is not named", v.Alerts[2])
+	}
+	if x := v.Alerts[3]; x.ID != "HW-BTC-USDT" || x.Source != "BTC/USDT" || x.Reference != "HEDGE_STALLED" || x.ObservedOnly || x.Since != opStamp(orderUS-2000) || !strings.Contains(x.Text, "连续 5 次") {
+		t.Fatal("nobody is told why quotes stopped", x)
 	}
 }
