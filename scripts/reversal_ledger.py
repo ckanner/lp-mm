@@ -76,7 +76,7 @@ risk_ok AS (
    AND p.open_cost=3503.5 AND p.average=70070 AND p.realized=0
    AND z.hold_id=o.hold_id AND z.journal_id=o.journal_id AND z.asset='BTC' AND h.asset=z.asset AND z.delta=l.quantity
    AND (SELECT count(*)=2 AND bool_and(entity_id='issuer' AND currency='USD' AND
-        CASE institution_id WHEN 'client' THEN used=3503.5 WHEN 'internal' THEN used=0 ELSE false END) FROM capacity_usage)
+        CASE institution_id WHEN 'client' THEN used=3503.86 WHEN 'internal' THEN used=0 ELSE false END) FROM capacity_usage)
    AND b.business_day=(to_timestamp(t.filled_us/1000000) AT TIME ZONE 'Asia/Hong_Kong')::date
    AND b.business_day=(statement_timestamp() AT TIME ZONE 'Asia/Hong_Kong')::date
 ),

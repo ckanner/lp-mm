@@ -28,6 +28,7 @@ _CASES = {
 
 # Client-facing price and *settled* countervalue. SELL rounds towards
 # zero at the approved cash scale. The risk leg uses cash / quantity.
+# "held" in _CUSTOMER is that cash at the 1.0001 USDT/USD ask, up to the cent.
 _ORDERS = (
     ("BUY", "0.05", "70070", "3503.5"),
     ("SELL", "0.05", "69920.01", "3496"),
@@ -153,12 +154,12 @@ def check(root, tools, stage, receipts, stats, *, previous=None, rejection=None)
 # Every expected order owns a unique receipt, immutable risk revision,
 # obligation, held capacity and four journal lines. No matching by amount.
 _CUSTOMER = """
-plan(i,rev,side,qty,price,cash,net,realized) AS (VALUES
- (1,1,'BUY',0.05,70070,3503.5,-0.05,0),
- (2,2,'SELL',0.05,69920.01,3496,0,7.5),
- (3,3,'BUY',0.05,70070,3503.5,-0.05,7.5),
- (4,4,'SELL',0.02,69920.01,1398.4,-0.03,10.5),
- (5,6,'SELL',0.02,69920.01,1398.4,0.02,12.6)
+plan(i,rev,side,qty,price,cash,held,net,realized) AS (VALUES
+ (1,1,'BUY',0.05,70070,3503.5,3503.86,-0.05,0),
+ (2,2,'SELL',0.05,69920.01,3496,3496.35,0,7.5),
+ (3,3,'BUY',0.05,70070,3503.5,3503.86,-0.05,7.5),
+ (4,4,'SELL',0.02,69920.01,1398.4,1398.54,-0.03,10.5),
+ (5,6,'SELL',0.02,69920.01,1398.4,1398.54,0.02,12.6)
 ),
 source AS (
  SELECT r.*,i.client_order_id AS client_id,r.receipt AS doc,t.side,t.quantity,t.price,
@@ -219,8 +220,8 @@ bound AS (
   AND (o.receive_currency,o.receivable,o.pay_currency,o.payable)=
    (CASE c.side WHEN 'BUY' THEN 'USDT' ELSE 'BTC' END,CASE c.side WHEN 'BUY' THEN c.cash ELSE c.qty END,
     CASE c.side WHEN 'BUY' THEN 'BTC' ELSE 'USDT' END,CASE c.side WHEN 'BUY' THEN c.qty ELSE c.cash END)
-  AND h.institution_id='client' AND h.currency='USD' AND h.amount=c.cash AND a.actor='buyer'
-  AND k.client_order_id=c.client_id AND b.institution_id='client' AND b.notional=c.cash
+  AND h.institution_id='client' AND h.currency='USD' AND h.amount=c.held AND a.actor='buyer'
+  AND k.client_order_id=c.client_id AND b.institution_id='client' AND b.notional=c.held
   AND extract(epoch FROM b.valued_at)*1000000=c.filled_us
 ),
 client_legs AS (
@@ -453,10 +454,10 @@ _RESULTS = """
  (SELECT count(*)=s.n AND count(DISTINCT client_id)=s.n FROM customers),
  (SELECT count(*)=s.n AND count(DISTINCT hold_id)=s.n AND count(DISTINCT journal_id)=s.n FROM bound)
  AND (SELECT count(*)=1 FROM capacity_usage WHERE entity_id='issuer' AND institution_id='client' AND currency='USD'
-       AND used=(SELECT sum(cash) FROM customers))
+       AND used=(SELECT sum(held) FROM customers))
  AND (SELECT count(*)=1 FROM capacity_usage WHERE entity_id='issuer' AND institution_id='internal' AND used=0)
  AND NOT EXISTS(SELECT FROM daily_limits d WHERE d.entity_id<>'issuer' OR d.consumed IS DISTINCT FROM
-      (SELECT sum(cash) FROM bound b WHERE b.business_day=d.business_day)),
+      (SELECT sum(held) FROM bound b WHERE b.business_day=d.business_day)),
  (SELECT count(*) FROM actual_lines)=(SELECT count(*) FROM entries)
  AND NOT EXISTS(SELECT * FROM actual_lines EXCEPT ALL SELECT * FROM expected_lines)
  AND NOT EXISTS(SELECT * FROM expected_lines EXCEPT ALL SELECT * FROM actual_lines)

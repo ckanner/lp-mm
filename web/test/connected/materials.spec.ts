@@ -9,7 +9,7 @@ import { allocated, capacity, issue } from "../../packages/contracts/src/operati
 import { accounts } from "../../packages/contracts/src/registry";
 import { decodeReceipt } from "../../packages/contracts/src/trading";
 import { button, journey, origins, press, response, select, text } from "./browser";
-import { loadFixture } from "./fixture";
+import { held, loadFixture } from "./fixture";
 import { facts, linked, record, submit, terms, verifyOriginal } from "./operations";
 import type { Receipt } from "./platform";
 
@@ -117,7 +117,7 @@ function exposure({ row, cap }: Position, state: "RECEIVABLE" | "DELIVERY" | "CL
   const received = state !== "RECEIVABLE";
   expect(row).toMatchObject({
     state,
-    reserve: "3503.5",
+    reserve: held.used,
     incoming: {
       asset: "USDT",
       requested: "3503.5",
@@ -137,9 +137,9 @@ function exposure({ row, cap }: Position, state: "RECEIVABLE" | "DELIVERY" | "CL
     asset: "USD",
     capacity: {
       limit: "200000",
-      used: closed ? "0" : "3503.5",
-      daily: "3503.5",
-      available: closed ? "200000" : "196496.5",
+      used: closed ? "0" : held.used,
+      daily: held.used,
+      available: closed ? "200000" : held.available,
     },
   });
 }
@@ -154,10 +154,10 @@ async function viewCapacity(page: Page, position: Position) {
   const { capacity: metrics } = capacity(await result.json());
   expect(metrics).toEqual(position.cap.capacity);
   const view = page.getByRole("region", { name: "机构交易能力" });
-  await expect(view.getByText("3,503.5 USD", { exact: true })).toBeVisible();
+  await expect(view.getByText(`${held.shown} USD`, { exact: true })).toBeVisible();
   await expect(
     view.locator(".capacity-values > div").filter({ hasText: "未结占用" }).locator("strong"),
-  ).toHaveText(position.row.state === "CLOSED" ? "0" : "3,503.5");
+  ).toHaveText(position.row.state === "CLOSED" ? "0" : held.shown);
 }
 
 async function ledgers(page: Page, party: string) {

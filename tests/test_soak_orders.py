@@ -143,7 +143,7 @@ class SoakEvidence(unittest.TestCase):
         order = dict(quoteId="q", orderId="o", fillId="f")
         other = dict(quoteId="p", orderId="n", fillId="e")
         batches = [["b"], ["a"]]
-        usage = [[n, "USD", Decimal("70.07"), Decimal("0.001")] for n in ("a", "b")]
+        usage = [[n, "USD", Decimal("70.08"), Decimal("0.001")] for n in ("a", "b")]
         books = dict(orders=[["b", "stairs-0", "q", "o", "f"], ["a", "stairs-1", "p", "n", "e"]],
                      counts=[2]*7, journals=4, entries=12, settled=0, sent=0,
                      lines=8, balances=0, usage=usage, days=0, net="-0.002")
@@ -155,7 +155,7 @@ class SoakEvidence(unittest.TestCase):
                 stairs.verify_batches(names, [order, other], books, quantity)
         with self.assertRaises(KeyError):
             stairs.book_query("0.0010")
-        self.assertEqual(stairs.BOOKS.replace(b"0.01", b"0.001").replace(b"700.7", b"70.07"),
+        self.assertEqual(stairs.BOOKS.replace(b"0.01", b"0.001").replace(b"700.78", b"70.08").replace(b"700.7", b"70.07"),
                          stairs.book_query("0.001"))
 
 

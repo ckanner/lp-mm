@@ -84,6 +84,8 @@ class ReconLedger(unittest.TestCase):
                          "\"Check\"='RECON-05' AND field='TRADING'",
                          "jsonb_build_object('clientRisk','-0.05','otherPrincipal','0.05')",
                          "s.xmin=c.tx", "b.tx<>c.tx", "'Value',CASE WHEN ord=12 THEN '2.03'",
+                         "'Notional','3503.86','Held','3503.86'", '"Into":"USD","Rate":"1.0001"',
+                         "'USD','HOLD','3503.86'", "'USD','DAILY','3503.86'", "'USDT','UNPAID','3503.5'",
                          "'AVAILABLE','2.02'", '"Difference":"0.01"', '"Notes":[]', "s.no_banks",
                          "p.verifier='local-recon'", "x.actor<>p.verifier", "x.journal_id IS NULL",
                          "c.xmin=x.xmin", "c.fingerprint=", "r.receipt=jsonb_build_object",
