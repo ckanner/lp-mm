@@ -1,0 +1,314 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+)
+
+func quietBook(session, version uint64) venue.Book {
+	return venue.Book{Pair: symbol, Session: session, Version: version, At: time.Now().UTC(),
+		Bids: []venue.Level{{Price: fixed("88"), Quantity: fixed("1")}}, Asks: []venue.Level{{Price: fixed("99"), Quantity: fixed("2")}}}
+}
+
+func TestTestnetReconnect(t *testing.T) {
+	// The gaps between attempts that each last for the given time.
+	gaps := func(t *testing.T, r Runtime, runs ...time.Duration) []time.Duration {
+		var ended time.Time
+		var out []time.Duration
+		err := r.reconnect(t.Context(), func() error {
+			if !ended.IsZero() {
+				out = append(out, time.Since(ended))
+			}
+			if len(runs) == 0 {
+				return errLeader
+			}
+			time.Sleep(runs[0])
+			runs, ended = runs[1:], time.Now()
+			return errDepthDisconnected
+		})
+		if err != errLeader {
+			t.Fatal(err)
+		}
+		return out
+	}
+	synctest.Test(t, func(t *testing.T) {
+		seen := map[time.Duration]bool{}
+		for range 20 {
+			got := gaps(t, Runtime{Market: "testnet"}, 0, 0, 0, 0, 0, 0, 9*time.Second, 10*time.Second, 0)
+			limits := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 15 * time.Second, 500 * time.Millisecond, time.Second}
+			for i, limit := range limits {
+				if got[i] > limit || got[i] <= limit/2 {
+					t.Fatal(i, got)
+				}
+			}
+			seen[got[5]] = true
+		}
+		if len(seen) < 10 {
+			t.Fatal("no jitter", seen)
+		}
+		// The other modes keep their pauses.
+		if got := gaps(t, Runtime{Market: "multi"}, 0, 20*time.Second, 0, 0, 0, 0); !slices.Equal(got, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 15 * time.Second}) {
+			t.Fatal(got)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		if err := reconnectTestnet(ctx, func() error { cancel(); return errDepthDisconnected }); err != context.Canceled {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A confirmation repeats the number of the exchange with a new time. The
+// stored rows still need rising numbers, and each keeps its own time.
+func TestTestnetBookVersions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		trace := &seedTrace{t: t}
+		r := persistentService{localSites: testSites(t, trace), mode: "testnet", sandbox: newFixture()}
+		opened := time.Now()
+		read := func(_ context.Context, _ string, id uint64, send func(venue.Book) error) error {
+			for range 3 {
+				if err := send(quietBook(id, 9650223)); err != nil {
+					return err
+				}
+				time.Sleep(time.Second)
+			}
+			return venue.ErrUnavailable
+		}
+		err := r.streamBooks(t.Context(), 1, func(ctx context.Context) error { <-ctx.Done(); return nil }, read, nil)
+		if err != errDepthDisconnected || len(trace.books) != 3 {
+			t.Fatal(err, trace.books)
+		}
+		for i, b := range trace.books {
+			if b.Version != int64(i+1) || !b.At.Equal(opened.Add(time.Duration(i)*time.Second)) || b.Origin != "testnet" {
+				t.Fatal(i, b)
+			}
+		}
+	})
+}
+
+func TestTestnetDepthReader(t *testing.T) {
+	seen := false
+	send := func(b venue.Book) error { seen = b.Session == 5; return errStep }
+	if err := (persistentService{sandbox: newFixture()}).depth(t.Context(), "testnet", 5, send); err != errStep || !seen {
+		t.Fatal(err)
+	}
+	// Without its client nothing else may stand in for the testnet, and the
+	// client serves no other mode.
+	if (persistentService{}).depth(t.Context(), "testnet", 5, send) != venue.ErrInvalid || (persistentService{sandbox: newFixture()}).depth(t.Context(), "binance", 0, send) != venue.ErrInvalid {
+		t.Fatal("wrong reader")
+	}
+}
+
+func TestTestnetMarketSignal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		saved := map[string]ops.Signal{}
+		read := func(ctx context.Context, _ string, id uint64, send func(venue.Book) error) error {
+			if err := send(quietBook(id, 9)); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		watch, stop := watchPublic(t.Context(), "testnet", read, func(_ context.Context, name string, s ops.Signal) error {
+			mu.Lock()
+			defer mu.Unlock()
+			saved[name] = s
+			return nil
+		})
+		for _, other := range []string{"binance", "bitstamp", "kraken", synthetic} {
+			if watch(t.Context(), other, 1, func(venue.Book) error { return errStep }) != venue.ErrInvalid {
+				t.Fatal("testnet worker reported for", other)
+			}
+		}
+		opened := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		err := watch(ctx, "testnet", 1, func(venue.Book) error { return nil })
+		mu.Lock()
+		s, ok := saved["binance-market"]
+		if err != context.DeadlineExceeded || len(saved) != 1 || !ok || s.State != "ONLINE" || !s.At.Equal(opened) || s.Until.Sub(s.At) != marketSignalTTL {
+			t.Fatal(err, saved)
+		}
+		mu.Unlock()
+		stop()
+		if s = saved["binance-market"]; s.State != "DISCONNECTED" || !s.LastOnline.Equal(opened) || len(saved) != 1 {
+			t.Fatal(saved)
+		}
+	})
+}
+
+// Every process of a testnet database learns the mode from its own keys. The
+// health page has to say so without asking the worker.
+func TestTestnetHealthLabels(t *testing.T) {
+	for _, mode := range []string{"testnet", "multi"} {
+		cfg := persistentExample(t)
+		cfg.Market = mode
+		cfg.Testnet = &testnetTerms{FeeRate: "0.0007", UntilUS: time.Now().Add(time.Hour).UnixMicro()}
+		s, err := newPersistentService(cfg, localCluster{})
+		checkLocal(t, err)
+		if reflect.ValueOf(s.ops).Elem().FieldByName("signals").FieldByName("Testnet").Bool() != (mode == "testnet") {
+			t.Fatal(mode)
+		}
+	}
+}
+
+type tradeCalls struct {
+	*testnetFixture
+	err error
+}
+
+func (c *tradeCalls) Validate(context.Context, venue.Order) error { return c.err }
+func (c *tradeCalls) Lookup(context.Context, venue.Key) (venue.Evidence, error) {
+	return venue.Evidence{OrderID: "5"}, c.err
+}
+func (c *tradeCalls) Fills(context.Context, venue.Key) ([]venue.Fill, error) {
+	return []venue.Fill{{TradeID: "6"}}, c.err
+}
+
+// Only an answer the account got is evidence. Neither a failed call nor the
+// public book makes the trading interface look healthy.
+func TestTestnetTradeSignal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		calls := &tradeCalls{testnetFixture: newFixture()}
+		w := &tradeWatch{testnetVenue: calls}
+		var got []ops.Signal
+		save := func() int {
+			before := len(got)
+			err := w.save(ctx, func(_ context.Context, name string, s ops.Signal) error {
+				if name != "binance-trade" {
+					t.Error(name)
+				}
+				got = append(got, s)
+				return errStep
+			})
+			if (err == errStep) != (len(got) > before) {
+				t.Error(err)
+			}
+			return len(got) - before
+		}
+		for name, call := range map[string]func() error{
+			"snapshot": func() error {
+				rules, wallet, rate, err := w.Snapshot(ctx)
+				if err == nil && (rules.Pair != symbol || len(wallet) != 2 || rate != calls.fee) {
+					t.Error("changed snapshot")
+				}
+				return err
+			},
+			"validate": func() error { return w.Validate(ctx, venue.Order{}) },
+			"lookup": func() error {
+				e, err := w.Lookup(ctx, venue.Key{})
+				if e.OrderID != "5" {
+					t.Error("changed evidence")
+				}
+				return err
+			},
+			"fills": func() error {
+				f, err := w.Fills(ctx, venue.Key{})
+				if len(f) != 1 {
+					t.Error("changed fills")
+				}
+				return err
+			},
+		} {
+			w.answered.Store(0)
+			calls.err, calls.failure = errStep, "snapshot"
+			if call() != errStep || save() != 0 {
+				t.Fatal(name, "failure counted as an answer")
+			}
+			calls.err, calls.failure = nil, ""
+			time.Sleep(time.Second)
+			at := time.Now()
+			if call() != nil {
+				t.Fatal(name)
+			}
+			time.Sleep(time.Second)
+			if save() != 1 {
+				t.Fatal(name, "no signal")
+			}
+			if s := got[len(got)-1]; s.State != "ONLINE" || !s.At.Equal(at) || s.Until.Sub(at) != tradeSignalTTL {
+				t.Fatal(name, s)
+			}
+		}
+		if w.Depth(ctx, 1, func(venue.Book) error { return nil }) != nil || w.answered.Load() > time.Now().Add(-time.Second).UnixMicro() {
+			t.Fatal("public depth counted as an account answer")
+		}
+	})
+}
+
+type testnetDB struct {
+	*persistentDB
+	saved map[string]int
+}
+
+func (d *testnetDB) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) { return d, nil }
+func (d *testnetDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	switch {
+	case strings.Contains(sql, "name: ClaimProbe"):
+		return runtimeScan(func(...any) error { return pgx.ErrNoRows })
+	case strings.Contains(sql, "name: HasOpenProbes"), sql == testnetInventory():
+		return runtimeScan(func(...any) error { return nil })
+	}
+	return d.persistentDB.QueryRow(context.Background(), sql)
+}
+func (d *testnetDB) Query(context.Context, string, ...any) (pgx.Rows, error) { return noRows{}, nil }
+func (d *testnetDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "INSERT INTO lpmm_runtime_signals") {
+		d.signal.Lock()
+		d.saved[args[0].(string)]++
+		d.signal.Unlock()
+	}
+	return d.persistentDB.Exec(ctx, sql, args...)
+}
+
+type noRows struct{ pgx.Rows }
+
+func (noRows) Next() bool { return false }
+func (noRows) Err() error { return nil }
+func (noRows) Close()     {}
+
+// The whole worker, for a few seconds of a quiet market. The account is read,
+// a rate above the approved one stops it before any balance is renewed.
+func TestTestnetWorkerSignals(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db := &testnetDB{persistentDB: &persistentDB{revision: 19, btc: "1", usdt: "5000"}, saved: map[string]int{}}
+		v := newFixture()
+		v.fee = fixed("0.9")
+		r := persistentService{localSites: testSites(t, &seedTrace{t: t}), db: localCluster{trading: db, control: db, ops: db}, mode: "testnet", sandbox: v}
+		r.trading = postgres.New(db)
+		r.pin = func(context.Context, int64) error { return nil }
+		read := func(ctx context.Context, mode string, id uint64, send func(venue.Book) error) error {
+			if mode != "testnet" {
+				return venue.ErrUnavailable
+			}
+			for {
+				if err := send(quietBook(id, 9)); err != nil {
+					return err
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Second):
+				}
+			}
+		}
+		err := r.runFeed(t.Context(), func(context.Context) error { time.Sleep(6 * time.Second); return errConfig }, read)
+		if !errors.Is(err, errConfig) || db.saved["binance-market"] < 5 || db.saved["binance-trade"] < 2 || db.saved["bitstamp-market"]+db.saved["kraken-market"] != 0 {
+			t.Fatal(err, db.saved)
+		}
+	})
+}

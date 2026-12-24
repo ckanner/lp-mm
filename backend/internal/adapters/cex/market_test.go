@@ -291,9 +291,10 @@ func TestExpiredBeforeConsume(t *testing.T) {
 func TestBinanceReadOnlyDepth(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	// The testnet reads its own book through SpotTestnet.Depth.
 	for _, mode := range []string{"testnet", "binance", "mainnet", "http://localhost"} {
 		err := BinanceDepth(ctx, mode, 1, func(venue.Book) error { t.Fatal("canceled subscription"); return nil })
-		if (mode == "binance" || mode == "testnet") != errors.Is(err, venue.ErrUnavailable) {
+		if want := map[bool]error{true: venue.ErrUnavailable, false: venue.ErrInvalid}[mode == "binance"]; !errors.Is(err, want) {
 			t.Fatal(mode, err)
 		}
 	}

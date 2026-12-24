@@ -104,13 +104,13 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
 - [ ] 15. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
 - [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。核对后按计划索引发布。
-- [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并完成一次询价。健康检查不能代替。
+- [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并询价一次。此时 `allowOrders` 仍为 `false`，应返回 `NO_QUOTE`，盘口照常更新。健康检查不能代替。
 - [ ] 18. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
 
 **允许测试网下单**
 
 - [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，程序跳过下单校验而仍会就绪，所以沿用旧库换版以 U3 的结果为准。
-- [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。
+- [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。随后以客户账号分别询 0.001 BTC 和不填数量，两次都应报出价格，超过 0.001 BTC 仍为 `NO_QUOTE`。
 - [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到交易台负责人在运营台外单核查页确认原单终态，做法见[复核后恢复](../../docs/delivery/T64-terminal.md)。确认后按当时持仓另算新单，不必重建。系统查不到一致的终态时须靠人工凭据，测试网还没有导入入口，这时才换新批次的授权文件重建新库。
 
 **稳定之后**
@@ -769,7 +769,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 | 解析到私网地址 | 该来源被拒绝，日志中 `ip=` 为该地址 | 按安全事件处理，先查 DNS，不要放宽规则 |
 | `market` 两处不一致 | 测试网域名被拒绝，worker 不能就绪 | 改为一致后 `systemctl restart octo-egress.service` |
 
-`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。`binance` 是行情，`binance-api` 是测试网的账户与下单接口，只在 `testnet` 模式出现，其余三个供 USDT/USD 汇率。
+`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。测试网模式下只有 `venue="binance"` 一路，表示现货测试网盘口，另两路恒为 0。`binance` 是行情，`binance-api` 是测试网的账户与下单接口，只在 `testnet` 模式出现，其余三个供 USDT/USD 汇率。
 
 ### 将来切换正式网
 

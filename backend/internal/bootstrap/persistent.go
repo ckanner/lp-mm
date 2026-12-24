@@ -194,6 +194,9 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 		return persistentService{}, err
 	}
 	trading, control, console := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
+	if cfg.Market == "testnet" {
+		console.LabelTestnet()
+	}
 	var accounts httpapi.Accounts
 	var courier *walletauth.Courier
 	if cfg.customers != nil {

@@ -89,6 +89,9 @@ func (s *testnetFixture) SendOnce(_ context.Context, o venue.Order) (venue.Evide
 	s.trade = venue.Fill{Key: o.Key, OrderID: strconv.Itoa(566 + n), TradeID: strconv.Itoa(653 + n), Quantity: o.Quantity, Price: o.Limit, At: time.Now().UTC().Truncate(time.Microsecond)}
 	return venue.Evidence{Order: o}, venue.ErrUnknown
 }
+func (s *testnetFixture) Depth(_ context.Context, session uint64, send func(venue.Book) error) error {
+	return send(venue.Book{Pair: symbol, Session: session})
+}
 func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence, error) {
 	s.lookups++
 	if s.failure == "empty" {

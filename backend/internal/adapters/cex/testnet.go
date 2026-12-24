@@ -48,6 +48,7 @@ type testnetState struct {
 	now          func() time.Time
 	transport    http.RoundTripper
 	blockedUntil atomic.Int64
+	polled       atomic.Int64 // start of the last depth request, in microseconds
 
 	mu         sync.Mutex
 	signOffset time.Duration
@@ -165,12 +166,7 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 		return venue.ErrUnavailable
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusTeapot {
-		var retry string
-		if values := res.Header.Values("Retry-After"); len(values) == 1 {
-			retry = values[0]
-		}
-		applyCooldown(retry, t.now(), &t.blockedUntil)
+	if t.throttled(res) {
 		return venue.ErrUnavailable
 	}
 	if res.StatusCode != http.StatusOK {
@@ -181,6 +177,20 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 		return venue.ErrUnknown
 	}
 	return nil
+}
+
+// throttled records the pause the exchange asked for. All requests to the
+// testnet leave from one address and share it.
+func (t *testnetState) throttled(res *http.Response) bool {
+	if res.StatusCode != http.StatusTooManyRequests && res.StatusCode != http.StatusTeapot {
+		return false
+	}
+	var retry string
+	if values := res.Header.Values("Retry-After"); len(values) == 1 {
+		retry = values[0]
+	}
+	applyCooldown(retry, t.now(), &t.blockedUntil)
+	return true
 }
 
 // PreflightOnly distinguishes deliberate non-matching validation from an

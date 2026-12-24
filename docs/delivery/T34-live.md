@@ -63,7 +63,7 @@ mise run dev:testnet
 
 独立进程部署沿用[启动参数](../../deploy/README.md)。公开行情只给 `worker` 增加 `--market binance`。测试网仅给 `seed` 和 `worker` 增加 `--market testnet --testnet-file "$LPMM_TESTNET_FILE"`，API 和前端不配置密钥。首次以账户余额建期初，绑定 UID 与批次，费率取账户实际值，批准期取授权文件的 `expiresAt`，到期后须换新授权并重建库。后续按账核验，不用场所快照覆盖账本。禁止复用日常库。测试网重置后停发、保留旧库待核查，换新批次与新目录。
 
-测试网固定使用 `stream.testnet.binance.vision` 和 `https://testnet.binance.vision`。核对服务器时钟、账户、币对规则、费率与余额，支持收款币扣费且费率上限为 0.1%，也支持经双重校验的测试网零费率账户。按步长及最低名义金额检查双向 [`/api/v3/order/test`](https://developers.binance.com/en/docs/products/spot/testnet/rest-api)，没有撮合。权限、时钟或余额不符时先排查，勿换生产地址。
+测试网固定使用 `stream.testnet.binance.vision` 和 `https://testnet.binance.vision`。盘口不变时没有推送，由 REST 快照确认，规则与权重见[测试网盘口](REAL-data.md#10-测试网盘口重连与健康信号2026-12-24)。核对服务器时钟、账户、币对规则、费率与余额，支持收款币扣费且费率上限为 0.1%，也支持经双重校验的测试网零费率账户。按步长及最低名义金额检查双向 [`/api/v3/order/test`](https://developers.binance.com/en/docs/products/spot/testnet/rest-api)，没有撮合。权限、时钟或余额不符时先排查，勿换生产地址。
 
 ## 3　验证成交、对冲、恢复与对账
 

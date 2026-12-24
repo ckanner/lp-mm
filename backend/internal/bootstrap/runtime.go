@@ -131,7 +131,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return deps.serve(ctx, run, cluster)
 	}
 	if r.Action == "serve" || r.Action == "worker" {
-		return reconnectMarket(ctx, time.Second, func() error { return singleton(ctx, cluster.control, start) })
+		return r.reconnect(ctx, func() error { return singleton(ctx, cluster.control, start) })
 	}
 	return start(ctx, nil)
 }

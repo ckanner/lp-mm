@@ -49,16 +49,16 @@ func (s Stream) Read(ctx context.Context, pair string, generation uint64, consum
 	return s.receive(ctx, target, pair, stream, generation, consume)
 }
 
-// BinanceDepth accepts only two fixed, unauthenticated origins. Complete
+// BinanceDepth accepts only one fixed, unauthenticated origin. Complete
 // five-level images have independent sequence numbers and need no delta merge.
+// The testnet has its own reader, SpotTestnet.Depth.
 func BinanceDepth(ctx context.Context, mode string, session uint64, consume func(venue.Book) error) error {
-	origin := map[string]string{"binance": "data-stream.binance.vision", "testnet": "stream.testnet.binance.vision"}[mode]
-	if origin == "" || session == 0 || consume == nil {
+	if mode != "binance" || session == 0 || consume == nil {
 		return venue.ErrInvalid
 	}
 	const stream = "btcusdt@depth5"
 	s := Stream{ReadTimeout: 4 * time.Second, Now: time.Now}
-	return s.receive(ctx, "wss://"+origin+":443/stream?streams="+stream, "BTC/USDT", stream, session, consume)
+	return s.receive(ctx, "wss://data-stream.binance.vision:443/stream?streams="+stream, "BTC/USDT", stream, session, consume)
 }
 
 func (s Stream) receive(ctx context.Context, target, pair, stream string, generation uint64, consume func(venue.Book) error) error {
