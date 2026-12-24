@@ -26,6 +26,7 @@ type pendingReport struct {
 	fills    []venue.Fill
 }
 type ExternalSnapshot struct {
+	resumption                                                                                                       resumption
 	preview                                                                                                          *pendingReport
 	OrderID, ClientID, Venue, Account, Instrument, Side, Quantity, LimitPrice, Filled, Pending, State, Reason, Proof string
 	Version                                                                                                          int64
@@ -92,6 +93,9 @@ func (f *Facts) ExternalReview(ctx context.Context, entity, orderID string) (Ext
 		Side: string(o.Side), Quantity: o.Quantity.String(), LimitPrice: o.Limit.String(), Filled: x.prior.Filled.String(), Pending: v.Pending,
 		State: v.State, Reason: v.Reason, Proof: v.Proof, Version: x.prior.Version + 1, Review: x.prior.Review || v.Manual,
 		Fills: x.prior.Fills, FillProof: map[string]string{}}
+	if s.resumption, err = f.hedgeResumption(ctx, entity, x.id, s); err != nil {
+		return ExternalSnapshot{}, err
+	}
 	if v.LastReportUs > 0 {
 		s.LastReportAt = time.UnixMicro(v.LastReportUs).UTC()
 	}

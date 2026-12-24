@@ -88,6 +88,17 @@ type Review struct {
 	Proof           string `json:"proof"`
 	Reason          string `json:"reason"`
 }
+
+// HedgeResume confirms the final state of one original order. It names what
+// the operator read, so evidence that has moved on since then refuses it.
+type HedgeResume struct {
+	OperationID     string `json:"operationId"`
+	ExternalID      string `json:"-"`
+	ExpectedVersion string `json:"expectedVersion"`
+	Terminal        string `json:"terminal"`
+	Filled          string `json:"filled"`
+	Reason          string `json:"reason"`
+}
 type Allocation struct {
 	OperationID     string `json:"operationId"`
 	Source          string `json:"source"`
@@ -127,12 +138,13 @@ func (f *Failure) Error() string { return f.Code }
 
 type Command interface{ CommandID() string }
 
-func (x Change) CommandID() string     { return x.OperationID }
-func (x CashEvent) CommandID() string  { return x.OperationID }
-func (x Reversal) CommandID() string   { return x.OperationID }
-func (x Followup) CommandID() string   { return x.OperationID }
-func (x Review) CommandID() string     { return x.OperationID }
-func (x Allocation) CommandID() string { return x.OperationID }
+func (x Change) CommandID() string      { return x.OperationID }
+func (x CashEvent) CommandID() string   { return x.OperationID }
+func (x Reversal) CommandID() string    { return x.OperationID }
+func (x Followup) CommandID() string    { return x.OperationID }
+func (x Review) CommandID() string      { return x.OperationID }
+func (x Allocation) CommandID() string  { return x.OperationID }
+func (x HedgeResume) CommandID() string { return x.OperationID }
 
 func (s Operator) Valid() bool {
 	return catalog.ValidSubject(s.Entity) && catalog.ValidSubject(s.Actor) && s.Revision > 0 && (s.Role == "operator" || s.Role == "ops-reader")

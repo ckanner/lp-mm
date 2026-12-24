@@ -20,8 +20,7 @@ import (
 // Execution time and commit order diverge when the original send loses
 // its reply and another customer order crosses the position through zero.
 func TestTraderRiskLateLots(t *testing.T) {
-	d, _ := orderSchema(t)
-	extendSchema(t, d, "00025_fix_execution")
+	d, _ := opsSchema(t)
 	ctx := t.Context()
 	s, policy := configureOrders(t, d)
 	key := market.Source{Venue: "alpha", Pair: btcRisk.Instrument}

@@ -60,6 +60,7 @@ func depositOrder(t *testing.T, historical string) {
 	d := registrySchema(t)
 	extendSchema(t, d, "00029_ops_movements")
 	_, down := extendSchema(t, d, "00030_policy_board")
+	extendSchema(t, d, "00044_hedge_endings")
 	key, err := registry.NewProtector("local", []byte("0123456789abcdef0123456789abcdef"))
 	requireOK(t, err)
 	v := boardDirectory(t, d, key)

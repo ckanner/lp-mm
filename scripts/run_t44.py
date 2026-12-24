@@ -16,7 +16,7 @@ from replay_pressure import check_profile_proof, unique_fields
 from venue_evidence import EvidenceError, load_pack
 
 PARAMS = dict(seed=44, rounds=3, workers=5, quotes=20)
-PROFILES = ("managed_00043", "historical_replay")
+PROFILES = ("managed_00044", "historical_replay")
 SCRIPTS = ("check_infra.py", "infra_probe.py", "with_pg19.sh", "replay_pressure.py",
            "replay_faults.py", "audit_local.py", "release_gate.py", "release_checks.py", "venue_evidence.py",
            "local_demo.py", "load_recovery.py")
@@ -65,7 +65,7 @@ def identity(root):
         migration_sql(folder)
     except LocalError:
         raise Blocked("CHECK_MIGRATION_BASELINE") from None
-    require(len(list(folder.glob("*.sql"))) == 43, "CHECK_MIGRATION_BASELINE")
+    require(len(list(folder.glob("*.sql"))) == 44, "CHECK_MIGRATION_BASELINE")
     names += [p for p in (root / "backend").rglob("*") if p.suffix in (".go", ".sql") and
               "artifacts" not in p.parts and p.is_file()]
     digest = hashlib.sha256()
@@ -100,7 +100,7 @@ def commands(folder, profile):
     pressure = ["sh", "scripts/with_pg19.sh", *py, "scripts/replay_pressure.py",
                 "--seed", "44", "--rounds", "3", "--workers", "5", "--quotes", "20",
                 "--with-faults", "--output", str(folder / "pressure.json")]
-    if profile == "managed_00043":
+    if profile == "managed_00044":
         pressure.append("--managed")
     return (
         ("infra.json", [*py, "scripts/check_infra.py", "--pg"]),
@@ -124,7 +124,7 @@ def verify(folder, profile):
     require(profile in PROFILES and pressure["params"] == PARAMS and pressure["profile"] == profile, "WORKLOAD_DRIFT")
     try:
         proofs = [row for row in pressure["events"] if row["kind"] == "managed"]
-        check_profile_proof(proofs, PARAMS["rounds"], profile == "managed_00043")
+        check_profile_proof(proofs, PARAMS["rounds"], profile == "managed_00044")
     except (KeyError, TypeError, ValueError):
         raise Blocked("WORKLOAD_PROFILE_PROOF") from None
     counts = {key: len(rows) for key, rows in pressure["summary"]["timelines"].items()}

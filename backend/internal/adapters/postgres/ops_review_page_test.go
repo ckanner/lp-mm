@@ -218,6 +218,12 @@ func TestReviewDeliveryBounds(t *testing.T) {
 			t.Fatal("incorrect byte threshold", size, e)
 		}
 	}
+	for _, kind := range []string{"HEDGE_RESUME", "EXTERNAL_REVIEW"} {
+		large := ops.Receipt{Audit: &ops.Audit{Kind: kind}, Current: reviewExample(200, 0)}
+		if part, e := reviewDelivery(s, ops.Query{Resource: "operations"}, large); e != nil || part.(ops.Receipt).Current.(ops.ReviewCase).Page == nil {
+			t.Fatal("oversized receipt was not paged", kind, e)
+		}
+	}
 	r := ops.Receipt{Audit: &ops.Audit{Kind: "EXTERNAL_REVIEW"}, Current: reviewExample(200, 0)}
 	q := ops.Query{Resource: "operations"}
 	// A historic field may be wider than allowed for new records. Budget

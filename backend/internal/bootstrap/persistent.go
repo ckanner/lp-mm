@@ -73,8 +73,10 @@ func persistentProfiles(simulated bool) []id.Profile {
 	users := profiles()
 	for i, p := range users {
 		if p.Role == id.Operator {
+			// Every venue can end a hedge short, so its restart is always granted.
+			p.Grants = append(p.Grants, "RESUME_SENDING")
 			if simulated {
-				p.Grants = append(p.Grants, "HALT", "RESUME_SENDING")
+				p.Grants = append(p.Grants, "HALT")
 			}
 			users[i].Grants = append(p.Grants,
 				"STAFF_ADMIN", "USER_ADMIN", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "RECIPIENT_MANAGE",
@@ -173,6 +175,16 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 	r, err := newPersistentService(cfg, db)
 	if err != nil {
 		return err
+	}
+	// The wallet neither quotes nor hedges.
+	if cfg.Action != "wallet" {
+		missing, err := r.trading.RestoreHedgeEndings(ctx, issuer)
+		if err != nil {
+			return err
+		}
+		if len(missing) > 0 {
+			slog.Error("终态外单缺少确认状态，已按未确认补上，报价与对冲停止，等待人工确认", "orders", missing)
+		}
 	}
 	return r.start(ctx, cfg, net.Listen)
 }
@@ -342,7 +354,7 @@ func persistentMarket() string {
   AND expires_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint
   HAVING count(*)=2) i ON true
  WHERE h.venue=$1 AND h.pair=$2
- AND ` + postgres.TestnetTradeAllowed
+ AND ` + postgres.TradeAllowed()
 }
 
 func (r persistentService) marketInputs(ctx context.Context) func(string) desk.Inputs {

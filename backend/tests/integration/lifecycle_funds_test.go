@@ -43,7 +43,7 @@ func lifecycleSetup(t *testing.T) (*paymentBench, orders.Scope, postgres.ClientA
 	apply(t.Context(), d.a, importClient(client, &accounts)).check(t, nil, false)
 	s, _ := configureOrderClient(t, d, accounts.Settlement)
 	b := enrollBoardRules(t, v, s, down)
-	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
+	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange", "00044_hedge_endings"} {
 		extendSchema(t, d, name)
 	}
 	explainTrades(t, d)

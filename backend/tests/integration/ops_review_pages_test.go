@@ -113,6 +113,7 @@ func reviewArchiveWithFirst(t *testing.T, c *obTLS, b []byte, action string, leg
 
 func TestOpsReviewLarge(t *testing.T) {
 	d := registrySchema(t)
+	extendSchema(t, d, "00044_hedge_endings")
 	ctx := t.Context()
 	profile := consoleAdmin()
 	profile.Grants = append(profile.Grants, "REGISTRY_READ", "OPS_CONTEXT")

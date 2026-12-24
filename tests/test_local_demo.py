@@ -26,13 +26,14 @@ class DemoSafety(unittest.TestCase):
             required = ("00031_ops_recon.sql", "00032_ops_ledger.sql", "00033_ops_payments.sql",
                         "00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql",
                         "00037_wallet_ledger.sql", "00038_wallet_auth.sql",
-                        "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql", "00042_wallet_convert.sql", "00043_wallet_recon.sql")
+                        "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql", "00042_wallet_convert.sql", "00043_wallet_recon.sql",
+                        "00044_hedge_endings.sql")
             for name in required:
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
                 (source / name).write_text(body)
             sql = demo.migrations(source)
-            self.assertEqual(sql.count(b"SELECT 1;"), 43)
+            self.assertEqual(sql.count(b"SELECT 1;"), 44)
             self.assertNotIn(b"DROP", sql)
             for name in required:
                 expected = source / name
@@ -41,22 +42,22 @@ class DemoSafety(unittest.TestCase):
                 with self.assertRaises(demo.LocalError):
                     demo.migrations(source)
                 wrong.rename(expected)
-            tail = source / "00043_wallet_recon.sql"
+            tail = source / "00044_hedge_endings.sql"
             tail.write_text(body.replace("SELECT 1;", ""))
             with self.assertRaises(demo.LocalError):
                 demo.migrations(source)
-            tail.write_text(body.replace("SELECT 1;", "SELECT 43;"))
-            duplicate = source / "00043_other.sql"
+            tail.write_text(body.replace("SELECT 1;", "SELECT 44;"))
+            duplicate = source / "00044_other.sql"
             duplicate.write_text(body)
             with self.assertRaises(demo.LocalError):
                 demo.migrations(source)
             duplicate.unlink()
             # A subsequent ordered migration is also applied by the demo.
-            (source / "00044_future.sql").write_text(body.replace("SELECT 1;", "SELECT 44;"))
+            (source / "00045_future.sql").write_text(body.replace("SELECT 1;", "SELECT 45;"))
             sql = demo.migrations(source)
-            self.assertEqual(sql.count(b"SELECT "), 44)
-            self.assertLess(sql.rindex(b"SELECT 1;"), sql.index(b"SELECT 43;"))
-            self.assertLess(sql.index(b"SELECT 43;"), sql.index(b"SELECT 44;"))
+            self.assertEqual(sql.count(b"SELECT "), 45)
+            self.assertLess(sql.rindex(b"SELECT 1;"), sql.index(b"SELECT 44;"))
+            self.assertLess(sql.index(b"SELECT 44;"), sql.index(b"SELECT 45;"))
             path = source / "00002_demo.sql"
             for text in ("", body + body, body.replace("Down", "Other")):
                 path.write_text(text)

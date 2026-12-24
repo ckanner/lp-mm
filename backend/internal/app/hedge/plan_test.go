@@ -146,6 +146,30 @@ func TestRecheckAfterSmallMove(t *testing.T) {
 	}
 }
 
+// An order planned under one risk mode is not sent under another, in either
+// direction, although its size still fits the position.
+func TestRecheckNeedsSameMode(t *testing.T) {
+	min, x := n("0.01"), fixture("alpha")
+	x.Book.Bids[1].Quantity, x.Book.Asks[1].Quantity = n("1"), n("1")
+	modes := []risk.Mode{risk.Normal, risk.Expired, risk.Forced, risk.Stop}
+	for _, side := range []struct{ q, due, protect string }{{"-0.35", "-0.25", "99"}, {"0.35", "0.25", "101"}} {
+		for _, was := range modes {
+			d := decision(side.q, side.protect)
+			d.Mode = was
+			p, err := Pick(intent, d, min, []Offer{x})
+			if err != nil || p.Mode != was {
+				t.Fatal(p, err)
+			}
+			for _, now := range modes {
+				d.Sendable, d.Mode = n(side.due), now
+				if Recheck(p, d, min, x) != (was == now) {
+					t.Fatal("wrong claim", side.q, was, now)
+				}
+			}
+		}
+	}
+}
+
 func TestRecheckPreservesOriginalPrice(t *testing.T) {
 	d := decision("0.17", "101")
 	x := fixture("a")

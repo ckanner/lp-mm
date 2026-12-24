@@ -42,11 +42,15 @@ const leasedHeads = `WITH pins AS MATERIALIZED (
 
 // Trade admission and the final lease check both re-read unresolved orders
 // and the virtual account authorization. Raw depth never grants permission.
-const TestnetTradeAllowed = `(h.origin<>'testnet' OR (
- h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint
+// The rules for unresolved orders are the same for every real venue. Only the
+// authorization period belongs to the testnet, and a harness book has neither.
+func TradeAllowed() string {
+	return `(h.origin='` + market.SyntheticOrigin + `' OR (
+ (h.origin<>'testnet' OR h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint)
  AND NOT EXISTS(SELECT FROM hedge_recovery_queue q WHERE q.entity_id=$4 AND NOT q.closed)
- AND NOT EXISTS(SELECT FROM hedge_withdrawals w WHERE w.entity_id=$4)
- AND NOT EXISTS(SELECT FROM venue_orders o WHERE o.entity_id=$4 AND o.state IN ('CANCELED','REJECTED'))))`
+ AND NOT EXISTS(SELECT FROM hedge_endings e WHERE e.entity_id=$4 AND e.command_id IS NULL)
+ AND NOT EXISTS(SELECT FROM hedge_stalled s WHERE s.entity_id=$4)))`
+}
 
 type marketLease struct {
 	entity     string
@@ -67,7 +71,7 @@ func (f *Facts) checkMarketLease(ctx context.Context) error {
  SELECT EXISTS (SELECT 1 FROM (` + LeasedMarketHeads() + `) h
  WHERE h.venue=$1 AND h.pair=$2 AND h.generation=$3 AND ($4::text='' OR
  h.peg_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint
- AND h.peg_bid>=nullif($5,'')::numeric AND h.peg_ask<=nullif($6,'')::numeric AND ` + TestnetTradeAllowed + `))`
+ AND h.peg_bid>=nullif($5,'')::numeric AND h.peg_ask<=nullif($6,'')::numeric AND ` + TradeAllowed() + `))`
 	lease := f.lease
 	var alive bool
 	if err := f.tx.QueryRow(ctx, check, lease.source.Venue, lease.source.Pair, lease.generation, lease.entity, lease.band.lower, lease.band.upper).Scan(&alive); err != nil {

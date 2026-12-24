@@ -63,3 +63,30 @@ RETURNING id;
 -- name: WakeHedgePosition :one
 UPDATE positions SET wake_us=LEAST(NULLIF(wake_us,0),(extract(epoch FROM clock_timestamp())*1000000)::bigint)
 WHERE entity_id=$1 AND instrument=$2 RETURNING revision;
+
+-- name: HedgeResumption :one
+-- The caller holds the order lock. No row means that this order never ended
+-- short. Everybody who ever entered evidence by hand is a party to it.
+SELECT (r.outcome IN ('APPLIED','DUPLICATE'))::boolean AS settled,(e.command_id IS NOT NULL)::boolean AS confirmed,
+ ARRAY(SELECT DISTINCT m.actor FROM hedge_reports m
+  WHERE m.entity_id=e.entity_id AND m.order_id=e.order_id AND m.channel='MANUAL')::text[] AS reviewers
+FROM hedge_endings e JOIN hedge_reports r ON r.entity_id=e.entity_id AND r.order_id=e.order_id
+WHERE e.entity_id=$1 AND e.order_id=$2 AND r.id=sqlc.arg(report_id);
+
+-- name: ConfirmHedgeEnding :one
+-- The receipt follows in the same transaction. Commit fails without it.
+UPDATE hedge_endings e SET command_id=c.id FROM ops_commands c
+WHERE e.entity_id=$1 AND e.order_id=$2 AND e.command_id IS NULL
+ AND c.entity_id=e.entity_id AND c.operation_id=sqlc.arg(operation) RETURNING e.order_id;
+
+-- name: RestoreHedgeEndings :many
+-- Admission only asks whether an unconfirmed row is there. Triggers write and
+-- keep those rows, and each start puts back what was removed behind them. This
+-- alone reads the whole history. An order that late fills completed did end
+-- short before that.
+INSERT INTO hedge_endings(entity_id,order_id) SELECT o.entity_id,o.id FROM venue_orders o
+WHERE o.entity_id=$1 AND o.plan_id IS NOT NULL AND (o.state IN ('CANCELED','REJECTED')
+  OR o.state='FILLED' AND EXISTS(SELECT FROM hedge_reports r WHERE r.entity_id=o.entity_id AND r.order_id=o.id
+   AND r.outcome='APPLIED' AND r.applied_state IN ('CANCELED','REJECTED')))
+ AND NOT EXISTS(SELECT FROM hedge_endings e WHERE e.entity_id=o.entity_id AND e.order_id=o.id)
+ORDER BY o.id ON CONFLICT DO NOTHING RETURNING order_id;

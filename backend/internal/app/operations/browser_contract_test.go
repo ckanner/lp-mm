@@ -111,6 +111,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 		"followup": &Followup{}, "review": &Review{}, "allocation": &Allocation{},
 		"changed": &Receipt{}, "posted": &Receipt{}, "followed": &Receipt{},
 		"reviewed": &Receipt{Current: &ReviewCase{}}, "allocated": &Receipt{Current: &Obligation{}},
+		"endedCase": &ReviewCase{}, "hedgeResume": &HedgeResume{}, "resumed": &Receipt{Current: &ReviewCase{}},
 		"issue": &struct {
 			Failure
 			RequestID string `json:"requestId"`

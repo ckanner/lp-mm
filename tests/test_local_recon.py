@@ -97,6 +97,7 @@ class ReconReview(unittest.TestCase):
                     client.correct(None, STATE)
                 self.assertEqual(read.call_count, index+1)
                 witness.corrected.assert_not_called()
+                self.assertEqual(witness.check_rate.call_count, int(index > 0))
 
     def test_browser_requires_six_digit_cut_only_for_recon(self):
         for cut in (None, "1970-01-01T00:00:01.110Z", "1970-01-01T00:00:01.110000Z "):

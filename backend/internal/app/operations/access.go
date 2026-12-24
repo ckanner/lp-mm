@@ -139,6 +139,8 @@ func (r Request) Access() (id.Access, error) {
 		a.Resource = string(id.Reconcile)
 	case Review:
 		a.Resource = string(id.Investigate)
+	case HedgeResume:
+		a = id.Access{Action: id.RestoreSending, Resource: "HEDGE_RESUME"}
 	case Allocation:
 		a.Resource = string(id.CashAllocate)
 	default:

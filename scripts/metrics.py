@@ -8,7 +8,7 @@ import services as svc
 
 VENUES = ("binance", "bitstamp", "kraken")
 TOTALS = ("open_probes", "manual_probes", "sending_halted", "reconciliation_differences",
-          "unallocated_accounts", "customer_trades", "venue_fills")
+          "unallocated_accounts", "customer_trades", "venue_fills", "hedge_withdrawals")
 # A single MVCC snapshot. Missing facts are unknown, never zero risk.
 QUERY = b"""
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -26,7 +26,8 @@ SELECT (SELECT count(*) FROM q),(SELECT count(*) FROM q WHERE manual),
  coalesce((SELECT n FROM latest),-1),
  (SELECT count(*) FROM ledger_accounts WHERE entity_id='issuer' AND subaccount='UNALLOCATED' AND balance<>0),
  (SELECT count(*) FROM customer_trades WHERE entity_id='issuer'),
- (SELECT count(*) FROM venue_fills WHERE entity_id='issuer')
+ (SELECT count(*) FROM venue_fills WHERE entity_id='issuer'),
+ (SELECT count(*) FROM hedge_withdrawals WHERE entity_id='issuer')
 WHERE public.lpmm_check_schema() AND inet_server_addr() IS NULL AND EXISTS (SELECT FROM lpmm_runtime_seed);
 SELECT coalesce((s.state='ONLINE' AND NOT s.pending AND s.observed<=statement_timestamp()
  AND s.observed>statement_timestamp()-interval '4 seconds')::int,0),

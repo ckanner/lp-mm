@@ -139,17 +139,18 @@ price_source AS (
     '70070'::text AS price,t.quote_id AS quote,r.receipt,q.snapshot,q.product_revision AS productrev,
     q.fiat_revision AS fiatrev,q.created_us AS created,false AS manual,i.definition AS product,e.payload AS booking,
     -- 3503.5 USDT at the ask that this order stored, rounded up to the cent.
-    jsonb_build_object('Notional','3503.86','Held','3503.86','Currency','USD','AtUS',r.filled_us,'FX',b.evidence->'FX') AS charge
+    jsonb_build_object('Notional','3503.86','Held','3503.86','Currency','USD','AtUS',r.filled_us,'FX',x.fx) AS charge
  FROM customer_trades t JOIN order_receipts r ON (r.entity_id,r.trade_id)=(t.entity_id,t.id)
  JOIN order_quotes q ON (q.entity_id,q.quote_id)=(t.entity_id,t.quote_id)
  JOIN instrument_versions i ON (i.entity_id,i.institution_id,i.pair,i.revision)=
     (q.entity_id,q.institution_id,q.pair,q.product_revision)
  JOIN obligations o ON (o.entity_id,o.trade_id)=(t.entity_id,t.id)
  JOIN budget_decisions b ON (b.entity_id,b.id)=(o.entity_id,o.decision_id)
+ CROSS JOIN LATERAL (SELECT b.evidence->'FX' AS fx) x
  JOIN risk_events e ON e.entity_id=t.entity_id AND e.id=r.fill_id AND e.kind='CLIENT'
  WHERE t.id=:'trade'::bigint AND r.fill_id=:'fill'::bigint AND q.quote_id=:'quote' AND q.parent_id IS NULL
-   AND b.evidence->'FX' @> '{"From":"USDT","Into":"USD","Rate":"1.0001"}'::jsonb AND b.evidence#>>'{FX,Source}'<>''
-   AND r.filled_us>=(b.evidence#>>'{FX,FromUS}')::bigint AND r.filled_us<(b.evidence#>>'{FX,UntilUS}')::bigint
+   AND x.fx @> '{"From":"USDT","Into":"USD","Rate":"1.0001","Source":"@ORIGIN@"}'::jsonb
+   AND r.filled_us>=(x.fx->>'FromUS')::bigint AND r.filled_us<(x.fx->>'UntilUS')::bigint
 ),
 material_ok AS (
  SELECT c.id FROM cut c CROSS JOIN venue_trade f CROSS JOIN price_source t
@@ -164,7 +165,7 @@ material_ok AS (
             jsonb_build_object('clientRisk','-0.05','otherPrincipal','0.05')
        ELSE '{}'::jsonb END ORDER BY "Check",trace,asset,field) FROM metrics m))
 )
-"""
+""".replace("@ORIGIN@", app.FIXTURE_ORIGIN)
 
 
 # Check the stored Go report, including the pre-insert zero ID. The generated
@@ -384,6 +385,29 @@ def before(v):
 
 def cut(s):
     return _read(s, 1)
+
+
+# The rate stored with the order and its copy in the cut take the same value, so
+# they always agree. Only the fixed expectation can tell a wrong one. The first
+# value is the real one and must pass. No row in the cluster is edited.
+_RATES = (("Source", app.FIXTURE_ORIGIN), ("Source", "another-source"), ("Rate", "1.0002"), ("UntilUS", 1))
+
+
+def check_rate(s):
+    """Call right after cut. Each wrong rate must fail material_ok and nothing else."""
+    app.require(type(s) is _State and type(s.stage) is int and s.stage == 2, "对账见证阶段不符")
+    for i, (field, value) in enumerate(_RATES):
+        query, wrong = _query(), f"'{{{field}}}','{json.dumps(value)}'::jsonb)"
+        for old, new in (("(SELECT b.evidence->'FX' AS fx)", f"(SELECT jsonb_set(b.evidence->'FX',{wrong} AS fx)"),
+                         ("WHERE c.material-'BankSnapshot'=",
+                          f"WHERE jsonb_set(c.material,'{{Trades,0,charge,FX,{field}}}',{wrong.split(',', 1)[1]}-'BankSnapshot'=")):
+            app.require(query.count(old) == 1, _INVALID)
+            query = query.replace(old, new)
+        try:
+            counts = json.loads(ledger._psql(s.run, query))[2]
+        except (ValueError, TypeError, RecursionError, IndexError, KeyError):
+            raise app.LocalError(_INVALID) from None
+        app.require(counts == list(dict(_counts(1), material_ok=int(i == 0)).values()), "汇率反例未检出 " + field)
 
 
 def captured(s):

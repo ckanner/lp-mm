@@ -103,6 +103,17 @@ WITH
      WHERE i.entity_id=sqlc.arg(entity) AND i.institution_id=p.institution_id AND i.pair=p.pair
      ORDER BY i.revision DESC LIMIT 1
    ) i ON i.definition->>'Enabled'='true'
+ ), ended_hedges AS (
+   -- The same rows that keep quotes closed. Once an order has ended it holds
+   -- nothing, so no position names it any more.
+   SELECT o.id AS "ID",o.pair AS "Pair",o.state AS "State",trim_scale(o.filled)::text AS "Filled",trim_scale(o.quantity)::text AS "Quantity",
+     (SELECT (extract(epoch FROM max(r.received_at))*1000000)::bigint FROM hedge_reports r WHERE r.entity_id=o.entity_id AND r.order_id=o.id) AS "SinceUS"
+   FROM hedge_endings e JOIN venue_orders o ON (o.entity_id,o.id)=(e.entity_id,e.order_id)
+   WHERE sqlc.arg(include_warnings) AND e.entity_id=sqlc.arg(entity) AND e.command_id IS NULL
+   ORDER BY o.id LIMIT 20
+ ), stalled_hedges AS (
+   SELECT s.instrument AS "Pair",s.withdrawn AS "Withdrawn",s.since_us AS "SinceUS"
+   FROM hedge_stalled s WHERE sqlc.arg(include_warnings) AND s.entity_id=sqlc.arg(entity)
  ), posted AS (
    -- Same signed scope as currency_exposures.net. Group once so an absent
    -- source stays NULL and the display-only margin sign cannot affect net.
@@ -141,6 +152,8 @@ WITH
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,
  jsonb_build_object('Asset','USD',
    'USDLimits',coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM dollar_limits l),'[]'::jsonb),
+   'Ended',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e."ID") FROM ended_hedges e),
+   'Stalled',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s."Pair") FROM stalled_hedges s),
    'Limit',(SELECT CASE WHEN count(gross_limit)=count(*) THEN trim_scale(min(gross_limit))::text END FROM current_risk))::jsonb AS summary,
  coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY pair) FROM projection p),'[]'::jsonb)::jsonb AS instruments,
  coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances,

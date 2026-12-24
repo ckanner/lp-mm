@@ -20,7 +20,7 @@ const reviewTake = 50
 func reviewDelivery(actor ops.Operator, q ops.Query, data any) (any, error) {
 	receipt, archive := data.(ops.Receipt)
 	_, live := data.(ops.ReviewCase)
-	if !live && (!archive || receipt.Audit == nil || receipt.Audit.Kind != "EXTERNAL_REVIEW") {
+	if !live && (!archive || receipt.Audit == nil || receipt.Audit.Kind != "EXTERNAL_REVIEW" && receipt.Audit.Kind != hedgeResume) {
 		if q.Resource == "operations" && q.Cursor != "" {
 			return nil, opInvalid()
 		}

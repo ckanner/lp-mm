@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import metrics  # noqa: E402
 
-DATA = b"2|1|1|0|3|4|5\n1|1500000\n1|4000000\n0|-1\n"
+DATA = b"2|1|1|0|3|4|5|6\n1|1500000\n1|4000000\n0|-1\n"
 
 
 class Exporter(unittest.TestCase):
@@ -17,7 +17,7 @@ class Exporter(unittest.TestCase):
         text = "\n".join(metrics.lines(DATA))
         for fact in ('market_up{venue="binance"} 1', 'market_up{venue="bitstamp"} 0',
                      'market_age_seconds{venue="kraken"} -1', 'market_age_seconds{venue="binance"} 1.500000',
-                     "manual_probes 1", "sending_halted 1", "open_probes 2", "venue_fills 5"):
+                     "manual_probes 1", "sending_halted 1", "open_probes 2", "venue_fills 5", "hedge_withdrawals 6"):
             self.assertIn("lpmm_" + fact, text)
         for corrupt in (b"", DATA[:-6], DATA.replace(b"|1|", b"|secret|"), DATA.replace(b"0|-1", b"2|1"),
                         DATA.replace(b"2|1|1", b"-1|1|1")):
