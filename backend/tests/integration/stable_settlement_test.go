@@ -18,6 +18,7 @@ import (
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 )
 
@@ -70,13 +71,18 @@ func stableDollar(t *testing.T, asset string) (*boardBench, orders.Scope, catalo
 	return b, s, key
 }
 
-func stableReadiness(t *testing.T, b *boardBench, s orders.Scope, key catalog.Key, blocked bool) {
+func stableBoard(t *testing.T, b *boardBench, key catalog.Key, blocked bool) {
 	t.Helper()
 	pairs := b.query(t, ops.Query{Resource: "active-pairs"}).Items.([]board.Pair)
 	i := slices.IndexFunc(pairs, func(p board.Pair) bool { return p.Pair == key.Pair })
 	if i < 0 || !pairs[i].Enabled || pairs[i].Blocked != blocked || len(pairs[i].Legs) != 0 {
 		t.Fatal("wrong zero-leg product state", pairs)
 	}
+}
+
+func stableReadiness(t *testing.T, b *boardBench, s orders.Scope, key catalog.Key, blocked bool) {
+	t.Helper()
+	stableBoard(t, b, key, blocked)
 	report, e := b.inspect(t, ops.Query{Resource: "checkup"})
 	requireOK(t, e)
 	if blocked {
@@ -116,6 +122,20 @@ func TestStableAdmission(t *testing.T) {
 			for _, side := range []string{"BUY", "SELL"} {
 				orderQuote(t, d, s, orders.Request{Pair: key.Pair, Side: side, Quantity: "1"}, orders.ErrUnavailable)
 			}
+			stableBoard(t, b, key, true)
+			// A live dollar price opens the size limits. The product stays closed
+			// because nobody can pay or receive the asset, whatever it is worth.
+			feed := market.Source{Venue: "alpha", Pair: asset + "/USDT"}
+			priced := b.storedTradingPolicy(t)
+			priced.GlobalBPS, priced.Tiers = "10", []orders.Tier{{Through: "1", ExtraBPS: "0"}, {Through: "2", ExtraBPS: "0"}}
+			priced.Routes = []orders.Route{{Venue: feed.Venue, Pair: feed.Pair, Account: "demo", Inventory: "inventory"}}
+			apply(t.Context(), d.a, tradingRule(s, key.Pair, priced, 1)).check(t, nil, false)
+			policy := feedPolicy()
+			policy.TTL = time.Minute
+			apply(t.Context(), d.a, configureMarket(feed, policy, 0)).check(t, nil, false)
+			session, e := postgres.New(d.a).OpenFeed(t.Context(), feed)
+			requireOK(t, e)
+			publishOrderBook(t, d, feed, session, 1, "0.9999", [2]string{"1.0001", "1000"})
 			stableReadiness(t, b, s, key, true)
 			expect(t, d.b, `NOT EXISTS(SELECT FROM order_quotes) AND NOT EXISTS(SELECT FROM order_receipts)
     AND NOT EXISTS(SELECT FROM obligations) AND NOT EXISTS(SELECT FROM capacity_holds)

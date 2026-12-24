@@ -137,6 +137,7 @@ func routingFixture(t *testing.T, side venue.Side, reasons [3]string, lost bool)
 	for _, name := range []string{"00031_ops_recon", "00032_ops_ledger", "00033_ops_payments", "00034_recon_exchange"} {
 		extendSchema(t, d.database, name)
 	}
+	explainTrades(t, d.database)
 	req := hedgeContract(t, btcRisk, 1)
 	req.Routes = nil
 	req.Intent.Trigger = "route-customer"

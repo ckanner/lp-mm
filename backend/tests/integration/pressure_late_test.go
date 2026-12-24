@@ -35,6 +35,7 @@ func TestPressureLateCompanion(t *testing.T) {
 			extendSchema(t, d, "00016_recon")
 			extendSchema(t, d, "00017_statements")
 			extendSchema(t, d, "00025_fix_execution")
+			explainTrades(t, d)
 			scope, policy := configureOrders(t, d)
 			p := &pressureRun{t: t, d: d, ctx: t.Context(), s: scope, workers: 2, origin: time.Now(), writer: "session-1"}
 			p.routes = pressureRoutes(t, d, scope, policy, &p.market, false)
