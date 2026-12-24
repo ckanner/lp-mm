@@ -1,5 +1,6 @@
 import { expect, type Page, type Response, test } from "@playwright/test";
 import { type Fixture, nextCode, type Role } from "./fixture";
+import { open } from "./open";
 
 const labels = {
   customer: "客户交易",
@@ -157,7 +158,7 @@ export async function journey(page: Page, fixture: Fixture, role: Role, check: C
   });
   const count = (path: string) => writes.get(`${base}${path}`) ?? 0;
   await test.step("双因子登录与入口隔离", async () => {
-    await page.goto(`${origin}/app`);
+    await open(page, `${origin}/app`);
     await signIn(page, fixture, role);
     expect(count("/session/login")).toBe(1);
   });

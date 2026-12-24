@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
+
+if __package__:
+    from . import parts
+else:
+    import parts
 
 
 CASES = [
@@ -428,7 +434,8 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'result.current.externalId === command.externalId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'row.id === command.input.obligationId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'receipt.status === "EXECUTION_MISMATCH"', 'false', 'apps/ops/test/unit/transactions.test.ts', '外单核查冲突'),
-    ('apps/ops/src/live/transactions.ts', '!command ||', 'false ||', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command ||\n', 'false ||\n', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command || resumed', 'false || resumed', 'apps/ops/test/unit/transactions.test.ts', '同主体恢复只按原操作号和原模块核验每种回执'),
     ('packages/contracts/src/opsFields.ts', 'fields === 0', 'true', 'packages/contracts/test/unit/operations.test.ts', '所有层级拒绝'),
     ('packages/contracts/src/opsFields.ts', 'checked.replace(/[.-]/g, "").length <= 38', 'true', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
     ('packages/contracts/src/opsFields.ts', 'requireShape(!checked.startsWith("-"));', 'requireShape(true);', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
@@ -1433,6 +1440,21 @@ CASES = [
 ]
 
 
+PARTS = ("first", "second")
+# Update only after reviewing the inventory.
+EXPECTED = 1352
+
+
+def plan(part):
+    """Two CI jobs share the list. A test file and its mutations stay together."""
+    if len(CASES) != EXPECTED:
+        raise ValueError(f"web inventory changed: expected {EXPECTED}, got {len(CASES)}")
+    lanes = partition(CASES, len(PARTS))
+    if sorted(index for lane in lanes for index in lane) != list(range(EXPECTED)):
+        raise ValueError("incomplete web partition")
+    return tuple(CASES[index] for index in lanes[PARTS.index(part)])
+
+
 def run(vitest, root, filename):
     report = root / "artifacts/unit/tests.json"
     report.unlink(missing_ok=True)
@@ -1586,7 +1608,14 @@ def execute(base, vitest, cases, jobs):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="并发工作目录数，默认 1")
+    parser.add_argument("part", nargs="?", choices=(*PARTS, "verify"), help="CI 分段，省略时执行全部")
     args = parser.parse_args(argv)
+    if args.part == "verify":
+        work = {part: (plan(part),) for part in PARTS}
+        parts.check(os.environ["GITHUB_SHA"], parts.collected(work), work)
+        print(f"web verified | {EXPECTED} mutations")
+        return
+    cases = plan(args.part) if args.part else tuple(CASES)
     base = Path.cwd().resolve(strict=True)
     if (base / "web/package.json").is_file():
         base = base / "web"
@@ -1595,11 +1624,13 @@ def main(argv=None):
     vitest = base / "node_modules/.bin/vitest"
     if not vitest.is_file():
         raise SystemExit("请在 web 中安装锁定依赖并配置项目 Node.js 环境")
-    results = execute(base, vitest, tuple(CASES), args.jobs)
+    results = execute(base, vitest, cases, args.jobs)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not all(item["rejected"] for item in results):
         raise SystemExit("存在未拦截的交易或运营变异")
+    if args.part:
+        parts.emit(args.part, cases)
 
 
 if __name__ == "__main__":
