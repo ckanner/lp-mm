@@ -497,7 +497,7 @@ def failed_migration(steps, backup, count, old):
     require(content("/srv/lpmm/data") == migrated and must("root", layout).split() == sorted([*before, "data.restoring"]), "第一次改名失败后原数据不在原位")
     steps.fails("R2", "两次改名之间中断", "重跑 R2 续做", path=tool("mv-second", renames % ("/srv/lpmm/data.restoring", "!=")), **given)
     require("data" not in must("root", layout).split(), "没有停在两次改名之间")
-    steps.fails("U8", "data 不在原位", "主库启动失败")
+    steps.refuse("U8", "data 不在原位", "先续做 R2")
     steps.refuse("R2", "续做时 B 不是上次的备份", "核对 B", B="/srv/lpmm/backup-20260101T000000Z")
     output = steps.run("R2", **given)
     require("续做" in output, "R2 没有从断点续做")

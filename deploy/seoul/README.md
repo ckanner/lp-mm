@@ -322,7 +322,7 @@ clean() {
   clean) ;;
   recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
   lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，data 不在原位时先续做 R2，否则核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
   esac
 }
 # 旧单元没有 KillMode=mixed，停库时可能丢掉已确认的写入。
@@ -396,7 +396,7 @@ clean() {
   clean) ;;
   recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
   lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，data 不在原位时先续做 R2，否则核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
   esac
 }
 DATA=/srv/lpmm/data
@@ -483,7 +483,7 @@ clean() {
   clean) ;;
   recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
   lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，data 不在原位时先续做 R2，否则核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
   esac
 }
 NEW="${NEW:?新程序的绝对路径，取自已核对的 lpmm-linux-amd64.tar}"
@@ -539,7 +539,7 @@ clean() {
   clean) ;;
   recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
   lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，data 不在原位时先续做 R2，否则核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
   esac
 }
 stopped() {
@@ -691,7 +691,7 @@ clean() {
   clean) ;;
   recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
   lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，data 不在原位时先续做 R2，否则核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
   esac
 }
 CHECK=/opt/octoport/backup_check.sql
@@ -906,7 +906,7 @@ clean() {
   clean) ;;
   recover) fail "主库没有正常停止。先执行 U8 让它恢复，再执行 U4，然后继续。启动不了时交负责人，回滚中改用换快照卷" ;;
   lost) fail "控制文件写着 shut down，最新检查点之后却还有日志。启动不会重放它们，会丢掉已确认的写入。不要执行 U8，不要重启主机，按「停库后仍有日志」处理" ;;
-  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
+  *) fail "读不到控制文件或日志，无法判断停库是否干净。不要启动，data 不在原位时先续做 R2，否则核对数据盘、pg_controldata 与 pg_waldump 后重跑" ;;
   esac
 }
 SERVER_CA="${SERVER_CA:?签发主库服务证书的 CA 证书文件}"
