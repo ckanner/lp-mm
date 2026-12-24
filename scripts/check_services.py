@@ -110,7 +110,7 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 44, "钱包业务表数量不符")
+    require(len(tables) == 50, "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
@@ -197,7 +197,7 @@ def check_local(root):
         with ExitStack() as stack:
             procs = [stack.enter_context(check_service(root, r)) for r in svc.ROLES]
             local.healthy(procs)
-            refused(root, svc.go_command(root, "worker"))
+            refused(root, svc.worker_command(root))
             ops = sign_in(root, "operator", OPS_PORT)
             customer = sign_in(root, "customer", PLATFORM_PORT)
             before = ledger(root, ops, OPS_PORT)
@@ -247,7 +247,7 @@ def check_local(root):
         with check_service(root, "ops"), check_service(root, "web-ops"):
             require(ledger(root, ops, OPS_PORT) == after, "重启后账务变化")
         with svc.service(root, "worker") as worker:
-            refused(root, svc.go_command(root, "worker"))
+            refused(root, svc.worker_command(root))
             local.healthy([worker])
         print("单一任务进程、重启恢复、原单、余额、两站独立启动通过", flush=True)
     return order, after, customer, ops
@@ -502,7 +502,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lpmm-services-", dir="/tmp") as workspace:
         base = Path(workspace).resolve()
         root = svc.home(base / "host", True)
-        svc.backend(root)
+        svc.backend(root, fixture=True)
         svc.build_web()
         order, after, customer, ops = check_local(root)
         check_surfaces(root, order, after, customer, ops)

@@ -109,10 +109,6 @@ func tradeReply(c *app.RequestContext, task desk.Task, o desk.Output) error {
 	switch task {
 	case desk.Depth:
 		b := o.Depth
-		source := b.Origin
-		if source == "" {
-			source = "local"
-		}
 		rows := func(levels []market.Level) []*pb.Level {
 			points := make([]*pb.Level, 0, len(levels))
 			for _, x := range levels {
@@ -120,7 +116,7 @@ func tradeReply(c *app.RequestContext, task desk.Task, o desk.Output) error {
 			}
 			return points
 		}
-		m = &pb.MarketDepth{Pair: b.Pair, Source: source, ObservedAt: b.At.UTC().Format(wireTime), ExpiresAt: b.ValidUntil.UTC().Format(wireTime), ServerTime: o.ServerTime.UTC().Format(wireTime), Bids: rows(b.Bids), Asks: rows(b.Asks)}
+		m = &pb.MarketDepth{Pair: b.Pair, Source: b.Origin, ObservedAt: b.At.UTC().Format(wireTime), ExpiresAt: b.ValidUntil.UTC().Format(wireTime), ServerTime: o.ServerTime.UTC().Format(wireTime), Bids: rows(b.Bids), Asks: rows(b.Asks)}
 	case desk.Pairs:
 		list := &pb.PairDirectory{}
 		for _, p := range o.Pairs {

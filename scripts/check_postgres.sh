@@ -39,7 +39,8 @@ tags=integration
 if [ -n "${LPMM_TEST_PG_BIN:-}" ]; then tags=integration,pgrestart; fi
 (cd backend && go test -count=1 -race -tags=integration -run '^TestSignalStorage$' -v ./internal/bootstrap) > "$out/signal-storage.log"
 grep -q '^--- PASS: TestSignalStorage ' "$out/signal-storage.log"
-if ! (cd backend && go test -v -shuffle=on -race -count=1 -timeout=16m -tags="$tags" ./tests/integration/...) >"$out/replay.log" 2>&1; then
+# Two random groups, each in its own process with its own 16 minutes.
+if ! python3 -B scripts/pg_suite.py "$tags"; then
   cat "$out/replay.log" >&2
   exit 1
 fi
@@ -105,7 +106,7 @@ for test in TestLastCapacityUnderContention TestG0Capacity TestG0Disconnect Test
     TestTwoBookChoice TestTwoBookChoice/AB/BUY TestTwoBookChoice/AB/SELL TestTwoBookChoice/BA/BUY TestTwoBookChoice/BA/SELL \
     TestTwoBookChoice/B-first-in-lock-order/BUY TestTwoBookChoice/B-first-in-lock-order/SELL \
     TestRegistryHistoricalPrivacy TestRegistryUpgradeReplay \
-    TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
+    TestPegLease TestQuoteRejection TestOpsTradeAudit TestOpsTradeAuditSize TestQuoteAuditJourney \
     TestOrderHistoryAndAuthority TestOrderLinkGenerationAndEmergencyStop TestOrderFXQuoteAndLegs TestOrderDisconnectAndLostReply \
     TestOrderMultiQuoteBudget TestOrderManualSourceRecovery TestCashIdentityAndCorrections TestCashDepositLocksAndEligibility \
     TestCashManualFXAndVenue TestSettlementHKDTwoReceiptsAndReturn TestSettlementReverseSideAndEarlyDelivery TestSettlementConcurrency \

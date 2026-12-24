@@ -129,14 +129,20 @@ func (r Runtime) admin() bool {
 	return r.Action == "migrate" || r.Action == "seed" || r.Action == "onboard"
 }
 
+// The process that writes prices names its source. There is no default.
 func (r Runtime) valid(env []string) bool {
+	publisher := r.Action == "worker" || r.Action == "serve"
 	switch r.Market {
 	case "":
-		if r.TestnetFile != "" {
+		if publisher || r.TestnetFile != "" {
 			return false
 		}
 	case "binance", "bitstamp", "kraken", "multi":
-		if r.Action != "worker" || r.TestnetFile != "" {
+		if !publisher || r.TestnetFile != "" {
+			return false
+		}
+	case synthetic:
+		if !publisher || r.TestnetFile != "" || !syntheticMode() {
 			return false
 		}
 	case "testnet":

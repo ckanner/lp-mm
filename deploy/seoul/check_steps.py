@@ -24,13 +24,32 @@ from local_demo import LocalError, require  # noqa: E402
 
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 BLOCK = re.compile(r"^\*\*([UWR]\d) [^\n]*?（(root|lpmm|隔离端)[^\n]*\n\n(?:[^\n]+\n\n)*?```sh\n(.*?)^```$", re.M | re.S)
-NAMES = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "R1", "R2", "R3", "W1", "W2", "W3", "W4", "W5"]
+NAMES = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "R1", "R2", "R3", "R4", "W1", "W2", "W3", "W4", "W5"]
 HOST, CLIENT, NETWORK, VOLUME = "lpmm-steps-host", "lpmm-steps-client", "lpmm-steps", "lpmm-steps-etc"
 TOOLS = "/opt/stand-in:/usr/lib/postgresql/19/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # Units are files. Only the database really starts and stops.
+# It stops the way systemd 257 was seen to stop octo-pg.service: SIGINT and SIGCONT to the main
+# process, with KillMode=control-group to all of them, then SIGKILL to all after TimeoutStopSec,
+# which is 10 seconds here and 120 there. octo-pg.deaf is a main process that never reacts.
+# check_stop.py uses a real systemd.
 SYSTEMCTL = r"""#!/bin/bash
 set -eu
+halt() {
+  [ -e /srv/lpmm/data/postmaster.pid ] || return 0
+  main=$(head -n 1 /srv/lpmm/data/postmaster.pid)
+  others=$(awk -v main="$main" '$4 == main { print $1 }' /proc/[0-9]*/stat 2>/dev/null || true)
+  heard=$main
+  if [ -e /run/units/octo-pg.deaf ]; then kill -STOP "$main"; heard=; fi
+  [ "$(cat /run/units/octo-pg.killmode)" = mixed ] || heard="$heard $others"
+  [ -z "$heard" ] || { kill -INT $heard; kill -CONT $heard; } 2>/dev/null || true
+  for _ in $(seq 100); do
+    kill -0 "$main" 2>/dev/null || return 0
+    /usr/bin/sleep 0.1
+  done
+  kill -KILL "$main" $others 2>/dev/null || true
+}
+[ "$*" != "show -p KillMode --value octo-pg.service" ] || exec cat /run/units/octo-pg.killmode
 action=$1; shift
 [ "${1:-}" != --quiet ] || shift
 for unit in "$@"; do
@@ -42,7 +61,7 @@ for unit in "$@"; do
     touch "/run/units/$unit" ;;
   stop)
     [ ! -e "/run/units/$unit.stuck" ] || { echo "Job for $unit.service failed."; exit 1; }
-    [ "$unit" != octo-pg ] || [ ! -e /run/units/octo-pg ] || su lpmm -s /bin/bash -c "PATH=$PATH pg_ctl -w -D /srv/lpmm/data -m fast stop" >/dev/null
+    [ "$unit" != octo-pg ] || [ ! -e /run/units/octo-pg ] || halt
     rm -f "/run/units/$unit" ;;
   esac
 done
@@ -70,6 +89,8 @@ for word in "$@"; do
 done
 set -- "${words[@]}"
 [ "$mode" = down ] || [ "$namespace" = default ] || mode=absent
+# A suspended agent accepts the connection and never answers.
+case "$mode $*" in hung*|mute' job allocs '*) exec /usr/bin/sleep 600 ;; esac
 stop() {
   # The command returns before the allocations end.
   if [ "$mode" != stuck ]; then
@@ -94,12 +115,22 @@ absent*) echo 'No job(s) with prefix or ID "octoport-test" found'; exit 1 ;;
 *) echo "unexpected: $*"; exit 1 ;;
 esac
 """
-DOCKER = '#!/bin/bash\n[ "$*" = "ps --quiet --filter name=^run-" ] || exit 1\n[ ! -e /run/units/run-worker ] || echo 1\n'
+# docker-hung holds the command that a suspended daemon never answers.
+DOCKER = r"""#!/bin/bash
+hung=$(cat /run/units/docker-hung 2>/dev/null || echo none)
+case "$*" in "$hung"*) exec /usr/bin/sleep 600 ;; esac
+case "$*" in
+"ps --quiet --filter name=^run-") [ ! -e /run/units/run-worker ] || echo 1 ;;
+"network ls --quiet --filter name=^octoport-wallet$" | "network create "* | "network inspect octoport-wallet "*) ;;
+*) echo "unexpected: $*"; exit 1 ;;
+esac
+"""
 
 PREPARE = r"""
 set -eu
 useradd --uid 990 --home-dir /srv/lpmm --shell /bin/bash lpmm
 install -d /opt/octoport /opt/stand-in /run/units /etc/octoport /work
+echo mixed > /run/units/octo-pg.killmode
 chown lpmm:lpmm /srv/lpmm
 chmod 0700 /srv/lpmm
 """
@@ -166,7 +197,7 @@ set -eu
 cd /
 places="srv/lpmm etc/octoport"
 [ ! -d var/lib/octoport-compare ] || places="$places var/lib/octoport-compare"
-if [ -e srv/lpmm/data/postmaster.pid ]; then
+if [ -e srv/lpmm/data/postmaster.pid ] && kill -0 "$(head -n 1 srv/lpmm/data/postmaster.pid)" 2>/dev/null; then
   psql -X -qAt -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -f /opt/octoport/backup_check.sql
   sha256sum srv/lpmm/data/*.conf
   hide='srv/lpmm/data/*'
@@ -278,6 +309,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=steps check" -add
     must("root", "cp -a /work/pki /work/first; chown -R lpmm /work/pki /work/ca")
 
 
+SUSPEND = "kill -STOP $(head -n 1 /srv/lpmm/data/postmaster.pid)"
+CONTROL = "LC_ALL=C pg_controldata /srv/lpmm/data | sed -n 's/^Database cluster state: *//p'"
 SQL = "psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres"
 
 
@@ -304,6 +337,18 @@ def stopping(steps):
         busy(mode)
         steps.fails("U2", f"Nomad 状态为 {mode}", says, path=fast)
         require(running() == ["alloc", "run-worker"], "U2 没有停下其余各项")
+    # Suspended, not dead: nothing fails by itself. The other services stop all the same.
+    for mode, says in (("hung", "Nomad 没有接受停止命令，或 30 秒内没有应答"), ("mute", "无法确认已停：nomad"), ("docker", "无法确认已停：docker")):
+        busy(mode)
+        must("root", "echo ps > /run/units/docker-hung" if mode == "docker" else "true")
+        output = steps.fails("U2", {"hung": "Nomad 被挂起", "mute": "Nomad 停止后被挂起", "docker": "docker 被挂起"}[mode], says, limit=90)
+        require("业务连接为 0" in output and not {"octo-edge", "octo-login", "octo-metrics"} & set(running()), "没有应答时 U2 没有停下并核对其余各项")
+        must("root", "rm -f /run/units/docker-hung /run/units/alloc /run/units/run-worker")
+    for command, says in (("network ls", "docker 报错，或 15 秒内没有应答"), ("network create", "建网失败，或 60 秒内没有应答"),
+                          ("network inspect", "网络已建但读不到配置")):
+        must("root", f"echo {command} > /run/units/docker-hung")
+        steps.fails("W3", f"docker {command} 被挂起", says, limit=90)
+    must("root", "rm /run/units/docker-hung")
     busy("healthy")
     must("root", "touch /run/units/octo-login.stuck")
     steps.fails("U2", "登录服务停不下", "octo-login 仍为 active")
@@ -346,7 +391,7 @@ def frozen(steps):
     before = must("root", STATE)
     says = (("U2", "主库仍在运行但读不到", {}), ("U3", "读不到主库，或 15 秒内没有应答", {}), ("R1", "主库不可读时", {"PHASE": "upgraded"}),
             ("W5", "读不到主库，或 15 秒内没有应答", {"WHO": "operator"}))
-    must("root", "kill -STOP $(head -n 1 /srv/lpmm/data/postmaster.pid)")
+    must("root", SUSPEND)
     try:
         for name, text, given in says:
             steps.fails(name, "主库进程被挂起", text, limit=40, **given)
@@ -381,6 +426,7 @@ fallocate -l "$(((free - used * 3) * 1024))" /srv/lpmm/filler""")
     given = {"B": backup}
     steps.empty("U5", "B")
     steps.refuse("U5", "主库未停", "执行 U4", **given)
+    must("root", SUSPEND)
     steps.run("U4")
     steps.refuse("U3", "主库已停", "读不到主库")
     for wrong, label in (("/srv/lpmm", "B 不是备份目录"), ("/srv/lpmm/backup-none", "B 不存在")):
@@ -451,7 +497,7 @@ def failed_migration(steps, backup, count, old):
     require(content("/srv/lpmm/data") == migrated and must("root", layout).split() == sorted([*before, "data.restoring"]), "第一次改名失败后原数据不在原位")
     steps.fails("R2", "两次改名之间中断", "重跑 R2 续做", path=tool("mv-second", renames % ("/srv/lpmm/data.restoring", "!=")), **given)
     require("data" not in must("root", layout).split(), "没有停在两次改名之间")
-    steps.fails("U8", "data 不在原位", "主库启动失败")
+    steps.refuse("U8", "data 不在原位", "先续做 R2")
     steps.refuse("R2", "续做时 B 不是上次的备份", "核对 B", B="/srv/lpmm/backup-20260101T000000Z")
     output = steps.run("R2", **given)
     require("续做" in output, "R2 没有从断点续做")
@@ -584,6 +630,8 @@ def rollback(steps, backup, old):
     steps.empty("R2", "B")
     steps.refuse("R2", "主库未停", "执行 U4", **given)
     steps.refuse("R3", "主库未停", "执行 U4", **given)
+    # Suspended before the rollback. It still stops cleanly, and R2 below goes on.
+    must("root", SUSPEND)
     steps.run("U4")
     steps.refuse("R1", "主库不可读", "主库不可读时", PHASE="restored")
     must("lpmm", "mkdir /srv/lpmm/data.restoring")
@@ -613,6 +661,80 @@ def rollback(steps, backup, old):
     must("lpmm", f"{SQL} -c \"SET session_replication_role=replica; UPDATE ledger_accounts SET balance=balance+1 WHERE id=(SELECT min(id) FROM ledger_accounts)\"")
     must("root", "systemctl stop octo-pg")
     steps.fails("R3", "一笔余额被改动", "恢复结果与升级前不一致", **given)
+    killed(steps, given)
+
+
+# How the database ends when its main process never reacts. With "late" a session still commits
+# after the checkpointer wrote the shutdown checkpoint, which is what an old unit file allowed.
+CUT = r"""set -eu
+data=/srv/lpmm/data
+main=$(head -n 1 $data/postmaster.pid)
+others=$(awk -v main="$main" '$4 == main { print $1 }' /proc/[0-9]*/stat 2>/dev/null)
+coproc S { exec runuser -u lpmm -- psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres; }
+commit() { echo "INSERT INTO late VALUES ($1) RETURNING x;" >&"${S[1]}"; read -r -t 30 answer <&"${S[0]}"; [ "$answer" = "$1" ]; }
+echo "CREATE TABLE IF NOT EXISTS late (x integer);" >&"${S[1]}"
+commit 1
+for pid in $others; do
+  case "$(tr '\0' ' ' < /proc/$pid/cmdline)" in *checkpointer*) checkpointer=$pid ;; esac
+done
+kill -STOP "$main"
+kill -INT "$checkpointer"
+for _ in $(seq 100); do
+  [ "$(LC_ALL=C pg_controldata $data | sed -n 's/^Database cluster state: *//p')" != "shut down" ] || break
+  /usr/bin/sleep 0.1
+done
+if [ "$MODE" = late ]; then commit 2; fi
+kill -KILL "$main" $(awk -v main="$main" '$4 == main { print $1 }' /proc/[0-9]*/stat 2>/dev/null)
+rm /run/units/octo-pg
+for _ in $(seq 100); do grep -lqx postgres /proc/[0-9]*/comm 2>/dev/null || exit 0; /usr/bin/sleep 0.1; done
+exit 1
+"""
+
+
+def killed(steps, given):
+    """The database did not stop by itself. What the log holds decides whether it may start again."""
+    recovers = "先执行 U8 让它恢复"
+    must("root", "systemctl start octo-pg; echo control-group > /run/units/octo-pg.killmode")
+    steps.refuse("U4", "单元缺 KillMode=mixed", "不要停库，不要重启主机")
+    must("root", "echo mixed > /run/units/octo-pg.killmode; kill -KILL $(grep -lx postgres /proc/[0-9]*/comm | cut -d/ -f3); rm /run/units/octo-pg")
+    # With or without the pid file. The blocks must not send the operator round in circles.
+    for label, change in (("主库崩溃过", "true"), ("主库崩溃过且 pid 文件已删除", "rm /srv/lpmm/data/postmaster.pid")):
+        must("root", change)
+        for name in ("U4", "U5", "R3"):
+            steps.refuse(name, label, recovers, **given)
+    steps.run("U8")
+    steps.run("U4")
+    must("root", "systemctl start octo-pg; touch /run/units/octo-pg.deaf")
+    steps.fails("U4", "主库到时限后被强制结束", recovers)
+    must("root", "rm /run/units/octo-pg.deaf")
+    steps.run("U8")
+    must("root", CUT, MODE="idle")
+    require(must("root", CONTROL + "; ls /srv/lpmm/data/postmaster.pid").startswith("shut down"), "没有重现空闲时被强制结束")
+    steps.run("U4")
+    must("root", "systemctl start octo-pg")
+    must("root", CUT, MODE="late")
+    require(must("root", CONTROL) == "shut down", "没有重现关闭检查点之后的提交")
+    lost = "最新检查点之后却还有日志"
+    ready = {**given, "NEW": "/work/new", "WANT": 1}
+    for name, values in (("U4", {}), ("U5", given), ("U7", ready), ("U8", {}), ("R3", given), ("W4", {"SERVER_CA": "/work/ca/ca"})):
+        steps.refuse(name, "关闭检查点之后还有提交", lost, **values)
+    must("root", "rm /srv/lpmm/data/postmaster.pid")
+    steps.refuse("U8", "同上且 pid 文件已删除", lost)
+    must("root", "mv /srv/lpmm/data/pg_wal /srv/lpmm/away")
+    steps.refuse("U4", "日志目录不可读", "无法判断停库是否干净")
+    must("root", "mv /srv/lpmm/away /srv/lpmm/data/pg_wal")
+
+    original = content("/srv/lpmm/data")
+    rescue = {"SRC": "/srv/lpmm/data", "WORK": "/srv/lpmm/rescue"}
+    steps.empty("R4", "SRC", "WORK", **rescue)
+    steps.refuse("R4", "SRC 不是数据目录", "填停库后保留的原目录", **{**rescue, "SRC": "/srv/lpmm"})
+    steps.run("R4", **rescue)
+    steps.refuse("R4", "工作目录已存在", "换一个新的 WORK", **rescue)
+    rows = must("root", "grep '^rows public.late ' /srv/lpmm/rescue/actual; test -s /srv/lpmm/rescue/venue_orders.csv; ls /srv/lpmm/rescue/data/postmaster.pid 2>/dev/null || true")
+    require(rows == "rows public.late 3", "副本没有找回停库期间的提交 " + rows)
+    require(content("/srv/lpmm/data") == original, "R4 改动了原数据")
+    isolated = re.search(r"/srv/lpmm/isolated-\S+", steps.run("R2", **given))[0]
+    require(content(isolated) == original, "原数据没有原样保留")
 
 
 def finish(steps, given, old):

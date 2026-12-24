@@ -191,7 +191,7 @@ func TestTestnetInitialWallet(t *testing.T) {
 	if err = r.testnetWorker(hedge.NewGate(issuer, worker, r.writer)).cycle(ctx, time.Now()); !errors.Is(err, errStep) {
 		t.Fatal("missing DB guard", err)
 	}
-	if _, err = r.testnetState(ctx); !errors.Is(err, errStep) || db.last != testnetInventory {
+	if _, err = r.testnetState(ctx); !errors.Is(err, errStep) || db.last != testnetInventory() {
 		t.Fatal("wrong DB cut", err)
 	}
 }

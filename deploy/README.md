@@ -6,7 +6,7 @@
 
 ## 首次准备
 
-这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。默认提供测试身份、合成行情和模拟资产。[`mise run dev:multi`](../docs/delivery/T36-T65-live.md) 从三家公开行情选取一份参考盘。也可用 `dev:binance`、`dev:bitstamp`、`dev:kraken` 固定来源。`mise run dev:testnet` 必须使用独立库与专用授权文件，显式允许后才可能发出虚拟委托。参见[三阶段操作说明](../docs/delivery/T34-live.md)。不支持实盘、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
+这是可保存数据的测试环境。网页、Go 服务和数据库可分机运行，共用同一套交易事实。默认提供测试身份和模拟资产，行情取真实公开盘口，本机须能访问[行情来源](#行情来源与出网)。`mise run dev` 与 [`mise run dev:multi`](../docs/delivery/T36-T65-live.md) 相同，从三家公开行情选取一份参考盘。也可用 `dev:binance`、`dev:bitstamp`、`dev:kraken` 固定来源。`mise run dev:testnet` 必须使用独立库与专用授权文件，显式允许后才可能发出虚拟委托。参见[三阶段操作说明](../docs/delivery/T34-live.md)。不支持实盘、充提、转账或生产放行。详见 [T43 设计和验收](../docs/delivery/T43-services.md)。
 
 在 macOS 或 Linux 上使用普通用户，安装 mise、Python 3.11 以上版本、OpenSSL 和 PostgreSQL **19.0**。在项目根目录执行一次。
 
@@ -62,7 +62,7 @@ mise run dev:otp operator
 | 进程 | 单独启动 | 依赖和检查 |
 |---|---|---|
 | 主库 | `mise run db:start` | 本机专属 Unix 套接字，端口号 59871，无 TCP 监听 |
-| 任务 | `mise run worker` | 主库，合成行情、风险扫描与对账。首次任务成功后才就绪，只允许一个实例 |
+| 任务 | `mise run worker` | 主库与外网，三家公开行情、风险扫描与对账。首次任务成功后才就绪，只允许一个实例 |
 | 平台 API | `mise run api:platform` | 主库，HTTPS 8080，`/healthz` |
 | 运营 API | `mise run api:ops` | 主库，HTTPS 8081，`/ops/healthz` |
 | 钱包 API | `mise run api:wallet` | 主库，HTTPS 8082，`/wallet/healthz`。业务接口尚未开放，一律返回 `UNAVAILABLE` |
@@ -135,12 +135,26 @@ postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=
 - 升级须先更新带开关的作业文件，再换镜像。发布后检查平台 `/v1/session` 不是 503 `DESK_DISABLED`，未登录时应为 401。
 
 ```sh
-lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action worker
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action worker --market multi
 LPMM_ENABLE_OTC_DESK=true LPMM_ENABLE_INSTITUTION_CREDIT=true lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action platform --platform 10.20.0.21:8080 --platform-origin https://platform.example.test --platform-proxy 10.20.0.31
 lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0.22:8081 --ops-origin https://ops.example.test --ops-proxy 10.20.0.32
 ```
 
 绑定非回环地址时必须配置对应站点的代理源 IP，以 API 实际看到的 TCP 对端为准。单个 API 仅信任一个指定内网地址，网络策略也要限制为该站点专用。站点覆盖浏览器提交的来源头，用 HTTPS 连接的直连 IP 填入 `X-Lpmm-Client-IP`。API 核验来源与单值地址后用于登录限流和审计。若站点前再接其他负载均衡，记录的是该层地址，需重新设计并验证可信链。回环直连默认忽略转发头。
+
+### 行情来源与出网
+
+`--action worker` 与 `--action serve` 必须带 `--market`，可选 `multi`、`binance`、`bitstamp`、`kraken`，`worker` 另可用 `testnet`。缺少或写错时以「常驻配置无效」退出，不会改用固定盘口。
+
+| 用途 | 域名，均为 TCP 443 | 凭据 |
+|---|---|---|
+| BTC/USDT 公开盘口 | `data-stream.binance.vision`、`www.bitstamp.net`、`api.kraken.com` | 无 |
+| USDT/USD 汇率，各模式都需要 | `www.bitstamp.net`、`api.kraken.com`、`api.exchange.coinbase.com` | 无 |
+| 币安现货测试网，仅 `testnet` | `stream.testnet.binance.vision`、`testnet.binance.vision` | 专用授权文件 |
+
+只有任务进程需要出网，平台、运营和钱包 API 不需要。USDT/USD 三家都不可用、互差超过 50 bps、超过 5 秒未更新或偏离 1 美元超过 50 bps 时，**停止报价和成交**，平台仍显示盘口。两个 50 bps 是默认值，待甲方回签。
+
+升级到本版本须同时更换任务、平台和运营三个进程，并先在作业文件加上 `--market multi`。旧程序不能读取带汇率的盘口，新程序不读取没有来源的旧盘口，任务写入新盘口后恢复。
 
 `--action serve` 可将平台、运营两个 API 和任务放入一个进程（不含钱包），不能与现有任务实例并用。裸运行 `lpmm` 只开探针。钱包 API 只能单独运行，监听默认 `127.0.0.1:8082`：
 
@@ -216,7 +230,7 @@ D4 须明确两名轮值人员、轮换时间、应答时限、超时升级人�
 3. 恢复可写连接后继续停发，同号查询验证没有新增成交。拒绝过期恢复版号。更换写者与行情代次、补全新盘口后才允许第二笔本地交易。生产恢复前另核恢复点之后的所有外部事实、账户余额、未决单及占用，未知时仅沿原单查证。
 4. 演练候选查询视图回退。验证仍有交易时危险的降级被 LP007 拒绝，仅切回兼容查询视图。重启并保留停发，两笔成交、回执和账务一致。禁止用早于第二笔成交的备份覆盖新的业务事实。
 
-另一套 `managed_00041` 临时库使用全部 41 个迁移，包含开户、受管规则、一笔成交、两笔收付、两笔核销、对账、停发和[共享限额](../docs/delivery/T21-window.md)。恢复时逐仓比较批次、原始风险腿与持仓头。恢复后还要核对冷却、稳定编号和未归还票据能继续阻止重发。停机前、只读恢复和重开后逐表核对数据及序列摘要。缺独立审批时恢复操作必须被拒。重放开户和成交后核对所有业务行不变，允许发生冲突的插入已消耗序列值。该样例未降级任何表。[核对命令和两条压测路径](../docs/delivery/T44-local.md)单列。
+另一套 `managed_00043` 临时库使用全部 43 个迁移，包含开户、受管规则、一笔成交、两笔收付、两笔核销、对账、停发和[共享限额](../docs/delivery/T21-window.md)。恢复时逐仓比较批次、原始风险腿与持仓头。恢复后还要核对冷却、稳定编号和未归还票据能继续阻止重发。停机前、只读恢复和重开后逐表核对数据及序列摘要。缺独立审批时恢复操作必须被拒。重放开户和成交后核对所有业务行不变，允许发生冲突的插入已消耗序列值。该样例未降级任何表。[核对命令和两条压测路径](../docs/delivery/T44-local.md)单列。
 
 `copyAndVerifyMs` 从停机后开始计时，到只读恢复核对结束，不能推算生产 RPO 或 RTO。此次只演练本机物理复制和查询投影回退。分区故障、日志归档、时间点恢复、跨机冷备、正式制品回退、外部回报补查及双机写入隔离仍需独立验证。恢复副本的默认只读设置也不能替代生产角色权限隔离。
 

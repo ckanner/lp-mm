@@ -244,7 +244,9 @@ func TestFXAuthorityAndAtomicity(t *testing.T) {
 	w := fx.Event{Binding: b, Kind: fx.Snapshot, Generation: id, Sequence: 2, Next: 3, SentAt: now(),
 		Bids: []market.Level{{Price: units(t, "1.12"), Quantity: units(t, "10000")}},
 		Asks: []market.Level{{Price: units(t, "1.121"), Quantity: units(t, "10000")}}}
-	code(t, first.PublishBook(ctx, w.Book()), "LP035")
+	direct := w.Book()
+	direct.Origin = "fix"
+	code(t, first.PublishBook(ctx, direct), "LP035")
 	execute(t, d.b, `CREATE FUNCTION fail_fx_book() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'injected FX storage failure' USING ERRCODE='LP008'; END $$;
  CREATE TRIGGER fail_fx BEFORE INSERT ON market_books FOR EACH ROW EXECUTE FUNCTION fail_fx_book()`)

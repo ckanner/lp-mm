@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 )
 
 func liveDepth(ctx context.Context, mode string, generation uint64, consume func(venue.Book) error) error {
-	if mode == "bitstamp" || mode == "kraken" {
+	if mode == "bitstamp" || mode == "kraken" || slices.Contains(pegSources, mode) {
 		return cex.PublicDepth(ctx, mode, generation, consume)
 	}
 	return cex.BinanceDepth(ctx, mode, generation, consume)

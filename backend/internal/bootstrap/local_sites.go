@@ -134,12 +134,6 @@ func balances() []postgres.Stock {
 	}
 }
 
-func localBook(session, version int64, at time.Time) market.Snapshot {
-	return market.Snapshot{Source: feed(), Session: session, Version: version, At: at,
-		Bids: []market.Level{{Price: fixed("69990"), Quantity: fixed("1")}},
-		Asks: []market.Level{{Price: fixed("70000"), Quantity: fixed("0.05")}, {Price: fixed("70039.96"), Quantity: fixed("0.05")}, {Price: fixed("70079.96"), Quantity: fixed("1")}}}
-}
-
 func observeLocal(ctx context.Context, f localFacts, rows []postgres.Stock, at time.Time, revision int64) error {
 	for i := range rows {
 		rows[i].Observed, rows[i].Expires = at, at.Add(time.Minute)

@@ -100,7 +100,7 @@ def main():
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="lpmm-review-") as tmp:
         base = Path(tmp).resolve()
         root = svc.home(base / "host", True)
-        svc.backend(root)
+        svc.backend(root, fixture=True)
         svc.tls(root)
         with svc.database(root, create=True):
             svc.maintenance(root, "migrate")

@@ -88,7 +88,8 @@ const walletGrant = `
   kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_facts,channel_fact_seals,channel_transfers,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,withdraw_auto_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
-  wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations FROM lpmm_app;
+  wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
+  wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,wallet_recon_runs,channel_balance_snapshots,channel_health FROM lpmm_app;
  GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
  GRANT UPDATE(status,last_step,status_at) ON wallet_totp_factors TO lpmm_app;
  GRANT UPDATE(consumed_at,voided_at,target_email_hmac,target_email_hmac_key_version) ON wallet_email_tokens TO lpmm_app;
@@ -118,11 +119,15 @@ const walletGrant = `
  GRANT UPDATE(status,dispatched_at,dispatched_by,resolved_by,resolution_reference,unpaid_fact_no,status_at) ON wallet_payouts TO lpmm_app;
  GRANT UPDATE(returned,released,remaining,changed_at) ON wallet_payout_bounces TO lpmm_app;
  GRANT UPDATE(version,halted,changed_by,reason,changed_at) ON wallet_controls TO lpmm_app;
- GRANT UPDATE(released_at) ON withdraw_quota_reservations TO lpmm_app;`
+ GRANT UPDATE(released_at) ON withdraw_quota_reservations TO lpmm_app;
+ GRANT UPDATE(consumed_by) ON wallet_convert_quotes TO lpmm_app;
+ GRANT UPDATE(intent_hmac,intent_hmac_key_version) ON wallet_convert_orders TO lpmm_app;
+ GRANT UPDATE(result,compared,differences,missing,findings,failure,finished_at) ON wallet_recon_runs TO lpmm_app;
+ GRANT UPDATE(status,error_code,checked_at,last_success_at) ON channel_health TO lpmm_app;`
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=44 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=50 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

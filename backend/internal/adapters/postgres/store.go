@@ -54,6 +54,7 @@ type Facts struct {
 	q              *db.Queries
 	failure        error
 	lease          *marketLease
+	band           pegBand
 	profile        string
 	normalizedLots bool
 }

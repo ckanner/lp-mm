@@ -75,7 +75,7 @@ func hedgePosition(t *testing.T, d *database, k risk.Key, id int64, q string) {
 func hedgeBook(t *testing.T, d *database, k risk.Key, gen, version int64, ask string) {
 	var now time.Time
 	requireOK(t, d.b.QueryRow(t.Context(), "SELECT clock_timestamp()").Scan(&now))
-	snap := market.Snapshot{Source: market.Source{Venue: "alpha", Pair: k.Instrument}, Session: gen, Version: version, At: now.UTC(),
+	snap := market.Snapshot{Origin: market.SyntheticOrigin, Source: market.Source{Venue: "alpha", Pair: k.Instrument}, Session: gen, Version: version, At: now.UTC(),
 		Bids: []market.Level{{Price: units(t, "99.9"), Quantity: units(t, "1")}}, Asks: []market.Level{{Price: units(t, ask), Quantity: units(t, "1")}}}
 	requireOK(t, postgres.New(d.a).PublishBook(t.Context(), snap))
 }

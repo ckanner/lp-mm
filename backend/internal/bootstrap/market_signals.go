@@ -78,7 +78,7 @@ func (m *marketSignals) flush(ctx context.Context, save publishSignal) {
 // Start before the first usable book: even a complete outage must be
 // observable. Limit the number of buffered samples to one per transport.
 func watchPublic(ctx context.Context, mode string, read depthReader, save publishSignal) (depthReader, func()) {
-	if mode == "" || mode == "testnet" {
+	if mode == synthetic || mode == "testnet" {
 		return read, func() {}
 	}
 	m := &marketSignals{latest: make(map[string]ops.Signal)}

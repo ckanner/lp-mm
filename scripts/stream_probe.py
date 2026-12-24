@@ -67,7 +67,7 @@ def buy(root, auth, barrier, index):
 def depth(root, dealer, barrier):
     barrier.wait()
     data, dt = timed(root, dealer, "trader/depth")
-    require(data["pair"] == "BTC/USDT" and data["source"] == "local"
+    require(data["pair"] == "BTC/USDT" and data["source"] == local.FIXTURE_ORIGIN
             and data["observedAt"] <= data["serverTime"] < data["expiresAt"]
             and 0 < Decimal(data["bids"][0]["price"]) < Decimal(data["asks"][0]["price"]),
             "无效行情快照")
@@ -120,7 +120,7 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="lpmm-load-", dir="/tmp") as work:
         root = svc.home(Path(work).resolve() / "isolated", True)
-        svc.backend(root)
+        svc.backend(root, fixture=True)
         with svc.database(root, create=True):
             svc.tls(root)
             svc.maintenance(root, "migrate")

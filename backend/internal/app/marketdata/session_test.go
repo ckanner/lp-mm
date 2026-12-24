@@ -74,6 +74,8 @@ func TestReadinessRequiresFreshAuthority(t *testing.T) {
 			t.Fatal(tc, s, err)
 		}
 	}
+	t.Cleanup(func() { market.SyntheticOrigin = "" })
+	market.SyntheticOrigin = "fixture"
 	db := &fake{id: 7}
 	s := start(t, db, key)
 	if _, e := s.Current(ctx); e != market.ErrUnavailable || db.loads != 0 {
@@ -90,7 +92,7 @@ func TestReadinessRequiresFreshAuthority(t *testing.T) {
 	}
 	b.Asks[0].Price = n("100")
 	got, err := s.Current(ctx)
-	if err != nil || got.Asks[0].Price != n("11") || got.Version != 1 {
+	if err != nil || got.Asks[0].Price != n("11") || got.Version != 1 || got.Origin != "fixture" {
 		t.Fatal(got, err)
 	}
 	db.saved.Version = 77

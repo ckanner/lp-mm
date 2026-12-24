@@ -399,7 +399,7 @@ func connectedSender(t *testing.T, store *postgres.Store) {
 func connectedFeed(t *testing.T, store *postgres.Store, inputs desk.Inputs) {
 	t.Helper()
 	src := market.Source{Venue: "alpha", Pair: "BTC/USDT"}
-	book := market.Snapshot{Source: src, Session: inputs.Live[src], Version: 1,
+	book := market.Snapshot{Origin: market.SyntheticOrigin, Source: src, Session: inputs.Live[src], Version: 1,
 		Bids: []market.Level{{Price: units(t, "69990"), Quantity: units(t, "1000000")}},
 		Asks: []market.Level{
 			{Price: units(t, "70000"), Quantity: units(t, "0.05")},
@@ -473,9 +473,10 @@ func connectedDatabase(t *testing.T) *database {
 	// Exercise the exact combined migration set, not a subset per feature.
 	paths, e := filepath.Glob("../../db/migrations/*.sql")
 	requireOK(t, e)
-	if len(paths) < 41 || filepath.Base(paths[0]) != "00001_facts.sql" ||
+	if len(paths) < 43 || filepath.Base(paths[0]) != "00001_facts.sql" ||
 		filepath.Base(paths[34]) != "00035_venue_windows.sql" || filepath.Base(paths[35]) != "00036_position_lots.sql" ||
-		filepath.Base(paths[36]) != "00037_wallet_ledger.sql" || filepath.Base(paths[40]) != "00041_wallet_cashflows.sql" {
+		filepath.Base(paths[36]) != "00037_wallet_ledger.sql" || filepath.Base(paths[40]) != "00041_wallet_cashflows.sql" ||
+		filepath.Base(paths[41]) != "00042_wallet_convert.sql" || filepath.Base(paths[42]) != "00043_wallet_recon.sql" {
 		t.Fatal("migration set incomplete")
 	}
 	for _, p := range paths[1:] {

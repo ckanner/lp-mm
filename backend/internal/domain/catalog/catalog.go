@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"cmp"
 	"errors"
 	"regexp"
 	"strings"
@@ -68,9 +69,14 @@ func (c Calendar) Open(at time.Time) bool {
 	return c.Always
 }
 
+// Fifty basis points on either side of one dollar, from plan 08. A product may
+// carry its own band. The client has not signed this default off yet.
+const DefaultLower, DefaultUpper = "0.995", "1.005"
+
 // Stable describes approval for this asset and this route only. Source is an
 // independent risk observation. Rate is the configured USD anchor, never a
-// tradable exchange leg. Direct spot routes do not use an anchor.
+// tradable exchange leg. Direct spot routes do not use an anchor. They still
+// refuse a depegged settlement asset, by default outside the band above.
 type Stable struct {
 	Asset, Source, HoldingLimit                string
 	Approved, SettlementApproved, PermitAnchor bool
@@ -92,11 +98,23 @@ type Version struct {
 	Product                Product
 }
 
+// Price is the lowest USD bid seen for the asset and High the highest ask. Both
+// must stay within the band. A zero High is a single observed price.
 type Observation struct {
-	InventoryKnown        bool
-	Entity, Asset, Source string
-	At, Until             time.Time
-	Inventory, Price      amount.Decimal
+	InventoryKnown         bool
+	Entity, Asset, Source  string
+	At, Until              time.Time
+	Inventory, Price, High amount.Decimal
+	// Origin and Version name the public books behind the two prices.
+	Origin  string
+	Version int64
+}
+
+func (m Observation) high() amount.Decimal {
+	if m.High.Sign() == 0 {
+		return m.Price
+	}
+	return m.High
 }
 
 type Conversion string
@@ -112,7 +130,7 @@ type Plan struct {
 	Revision, FiatRevision                 int64
 	Spot, FX, AnchorAsset                  string
 	FXOp                                   Conversion
-	AnchorRate                             amount.Decimal
+	AnchorRate, PegLower, PegUpper         amount.Decimal
 	QuantityScale, PriceScale, AmountScale int
 }
 
@@ -155,10 +173,12 @@ func (p Product) check(k Key) (policy, error) {
 		return policy{}, ErrInvalid
 	}
 	if quote == s.Asset {
-		if p.FX != "" || s.PermitAnchor || s.Rate != "" || s.Lower != "" || s.Upper != "" {
+		low, e1 := amount.ParsePositive(cmp.Or(s.Lower, DefaultLower), amount.MaxScale)
+		high, e2 := amount.ParsePositive(cmp.Or(s.Upper, DefaultUpper), amount.MaxScale)
+		if p.FX != "" || s.PermitAnchor || s.Rate != "" || errors.Join(e1, e2) != nil || low.Cmp(high) > 0 {
 			return policy{}, ErrInvalid
 		}
-		return policy{limit: limit}, nil
+		return policy{lower: low, upper: high, limit: limit}, nil
 	}
 	op, ok := conversion(quote, p.FX)
 	scale, err := amount.FiatScale(quote)
@@ -199,16 +219,16 @@ func (v Version) Resolve(now time.Time, m Observation) (Plan, error) {
 	}
 	s := p.Settlement
 	if m.Entity != v.Entity || m.Asset != s.Asset || m.Source != s.Source || m.At.IsZero() || m.At.After(now) || !now.Before(m.Until) ||
-		!m.InventoryKnown || m.Inventory.Sign() < 0 || (a.rate.Sign() != 0 && m.Price.Sign() <= 0) {
+		!m.InventoryKnown || m.Inventory.Sign() < 0 || m.Price.Sign() <= 0 || m.high().Cmp(m.Price) < 0 {
 		return Plan{}, ErrEvidence
 	}
 	if m.Inventory.Cmp(a.limit) > 0 {
 		return Plan{}, ErrLimit
 	}
-	if a.rate.Sign() != 0 && (m.Price.Cmp(a.lower) < 0 || m.Price.Cmp(a.upper) > 0) {
+	if m.Price.Cmp(a.lower) < 0 || m.high().Cmp(a.upper) > 0 {
 		return Plan{}, ErrDepegged
 	}
-	plan := Plan{Key: v.Key, Revision: v.Revision, Spot: p.Spot, FX: p.FX, FXOp: a.op,
+	plan := Plan{Key: v.Key, Revision: v.Revision, Spot: p.Spot, FX: p.FX, FXOp: a.op, PegLower: a.lower, PegUpper: a.upper,
 		QuantityScale: p.QuantityScale, PriceScale: p.PriceScale, AmountScale: p.AmountScale}
 	if a.rate.Sign() != 0 {
 		plan.AnchorAsset, plan.AnchorRate, plan.FiatRevision = s.Asset, a.rate, v.FiatRevision

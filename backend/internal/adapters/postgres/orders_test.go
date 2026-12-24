@@ -85,7 +85,7 @@ func orderFixture(t *testing.T) orderMock {
 		Routes:    []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}},
 		Valuation: capacity.Valuation{From: "USDT", Into: "USD", Rate: "1", Revision: 1, FromUS: 1, UntilUS: nextHour}}
 	level := pricing.Level{Quantity: decimalValue(t, "1"), Price: decimalValue(t, "100.1"), Amount: decimalValue(t, "100.1"), BaseBPS: decimalValue(t, "10"), UnitCost: "100",
-		Spot: pricing.Reference{Source: k, Session: 7, Version: 30, PolicyRevision: 10, At: sampleTime, ValidUntil: sampleTime.Add(time.Second), Rate: "100"}}
+		Spot: pricing.Reference{Source: k, Origin: "kraken", Session: 7, Version: 30, PolicyRevision: 10, At: sampleTime, ValidUntil: sampleTime.Add(time.Second), Rate: "100"}}
 	return orderMock{s, policy, p, orders.Request{Pair: k.Pair, Side: "BUY", Quantity: "1"}, orders.Intent{ClientOrderID: "C1", QuoteID: "Q1", Quantity: "1", SeenPrice: "100.1"}, k, level}
 }
 func orderBudget() []sqlStep {
@@ -111,7 +111,7 @@ func stateStep(rev int64, halt bool) sqlStep {
 }
 func orderBook() sqlStep {
 	_, _, cfg := marketExample()
-	data := asJSON(storedLevels{Bids: []priceLevel{{"99", "3"}}, Asks: []priceLevel{{"100", "3"}}})
+	data := asJSON(storedLevels{Origin: "kraken", Bids: []priceLevel{{"99", "3"}}, Asks: []priceLevel{{"100", "3"}}})
 	return rowOf("ReadMarketBook", int64(10), int64(7), int64(30), orderUS, orderUS, cfg, data, orderUS)
 }
 func (m orderMock) gates() []sqlStep {
@@ -176,6 +176,7 @@ func TestOrderStoredFacts(t *testing.T) {
 
 func TestQuoteSourceSwitch(t *testing.T) {
 	b, _, _ := marketExample()
+	b.Origin = ""
 	terms := lockedTerms{Terms: orders.Terms{ExpiresAt: b.At.Add(time.Minute), Levels: []pricing.Level{{Spot: pricing.Reference{Source: b.Source}}}}}
 	g := orderGate{}
 	g.At = b.At

@@ -38,7 +38,8 @@ def build(target, revision):
     binary = target / "lpmm"
     env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
     env.update(GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOVCS="*:off", GOTELEMETRY="off")
-    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", binary, "./cmd/lpmm"],
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-ldflags", stairs.local.FIXTURE_FLAGS,
+                    "-o", binary, "./cmd/lpmm"],
                    cwd=backend, check=True, env=env)
     print(json.dumps(dict(arm=target.name, revision=sha, sha256=sha256(binary.read_bytes()).hexdigest())), flush=True)
     return binary

@@ -147,13 +147,13 @@ class PressureEvidence(unittest.TestCase):
         for asset in ("BTC","ETH"):
             rows.append(dict(kind="refresh",start_ns=end,done_ns=end+3*MS,started_utc_ns=ORIGIN+end+MS,
                              completed_utc_ns=ORIGIN+end+2*MS,asset=asset,prior="10",available=balances[asset],frozen="0",revision=2,denials=3))
-        proof=dict(kind="managed",migration=41,venue_tables=7,position_tables=2,policy=1,proofs=2,bindings=3,denials=2,account_reads=1)
+        proof=dict(kind="managed",migration=43,venue_tables=7,position_tables=2,policy=1,proofs=2,bindings=3,denials=2,account_reads=1)
         rows.append(proof)
         def read():
             return pressure.summarize(events(rows,pressure.MANAGED_TEST),0,PARAMS,managed=True)
         result=read()
         self.assertTrue(result["local_checks_passed"],result["invalid"])
-        self.assertEqual(result["profile"],"managed_00041")
+        self.assertEqual(result["profile"],"managed_00043")
         self.assertEqual(pressure.summarize(events(fixture()),0,PARAMS)["profile"],"historical_replay")
         self.assertFalse(pressure.summarize(events(rows),0,PARAMS)["local_checks_passed"])
         self.assertFalse(pressure.summarize(events(rows),0,PARAMS,managed=True)["local_checks_passed"])
