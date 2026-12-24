@@ -553,6 +553,16 @@ def pending(steps):
     sql("SET session_replication_role = replica; INSERT INTO hedge_withdrawals (entity_id, plan_id, reason, actor) VALUES ('issuer', 6, 'STALE_PLAN', 'worker')")
     output = steps.run("U3")
     require("有 3 笔委托已撤销、被拒或撤回" in output, "U3 没有提示已撤销与撤回的委托")
+    # A disputed end is not looked up any more, but a person still has to settle it. Only its latest report counts.
+    def report(review):
+        sql("SET session_replication_role = replica; INSERT INTO hedge_reports (entity_id, order_id, actor, evidence_ref, channel, input_seq, proof_hash, "
+            "outcome, reason, trusted_seq, remote_id, announced, terminal, review, applied_state, booked) SELECT 'issuer', 5, 'worker', 'r', 'QUERY', 0, "
+            f"decode(repeat('00', 32), 'hex'), 'ALERT', 'TERMINAL_CONFLICT', 0, 'x5', 1, 'CANCELED', {review}, 'CANCELED', 0")
+    report("true")
+    listed("终态有冲突", ("H-plan-5", "需人工处理"))
+    report("false")
+    require("没有未决委托" in steps.run("U3"), "U3 把已解决的冲突当成未决")
+    sql("SET session_replication_role = replica; DELETE FROM hedge_reports")
     # A database from before the orders, and one that lost a part.
     sql("ALTER TABLE hedge_recovery_queue RENAME TO away")
     for given in ({}, {"ORDERS_ABSENT": "confirmed"}):

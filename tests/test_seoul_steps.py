@@ -178,6 +178,8 @@ class TestBlocks(unittest.TestCase):
         ends = (ROOT / "backend/db/migrations/00044_hedge_endings.sql").read_text(encoding="utf-8")
         self.assertIn("NEW.state IN ('CANCELED','REJECTED')", ends)
         self.assertEqual(README.count("未经确认的撤销、被拒委托"), 2)
+        # A disputed end has left the queue. The block has to find it by its latest report.
+        self.assertIn("ORDER BY n.id DESC LIMIT 1) r ON true\nWHERE NOT q.closed OR r.review OR o.plan_id", check.blocks()["U3"][1])
         self.assertIn("w.client.PreflightOnly() && !cut.stopped", source)
 
     def test_new_keys_reach_every_backend(self):

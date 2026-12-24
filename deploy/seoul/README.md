@@ -85,7 +85,7 @@ python3 -B deploy/seoul/check_nomad.py
   3. 执行 `rpm -q postgresql19 postgresql19-server`，两包须同为 `19.0-1.amzn2023.0.1.x86_64`，不同时停下。
   4. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，以非零退出属正常。**只能有新装，出现任何升级、降级、重装或删除即停下**，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要加 `--allowerasing`。
   5. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，再核对 `pg_waldump --version` 为 19.0。
-- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数。
+- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数（目前 44，以该提交为准）。
 - [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、四个镜像，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
 - [ ] 3. 第 6 条的核对脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。
 - [ ] 4. 核对两套签发者的指纹后执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
@@ -226,7 +226,7 @@ echo "业务进程已全部停止"
 
 **U3 核对未决委托**（root，U2 之后、U4 之前，主库仍在运行）
 
-只读。停作业之后可能还有委托没有结论：已发出而没有最终回报，或已预留、既没有发出也没有撤回。**有任何一笔就不能停库重建，也不能换版**，否则丢掉核对依据，或让新进程带着旧委托启动。本段列出它们的原订单号并失败。处理方法是用原来的镜像重新发布作业，由 worker 按原订单号到测试网查清，再从 U2 重来。不换号、不重发、不手工改库。测试网已查不到原单，或标为「需人工处理」时停下，交负责人裁定。
+只读。停作业之后可能还有委托没有结论：已发出而没有最终回报，或已预留、既没有发出也没有撤回，或终态之后又收到对不上的回报，正在重新查单或须人工核查。**有任何一笔就不能停库重建，也不能换版**，否则丢掉核对依据，或让新进程带着旧委托启动。本段列出它们的原订单号并失败。处理方法是用原来的镜像重新发布作业，由 worker 按原订单号到测试网查清，再从 U2 重来。不换号、不重发、不手工改库。测试网已查不到原单，或标为「需人工处理」时停下，交负责人裁定。
 
 已撤销、被拒或撤回的委托已有结论，只列出数量。**其中撤销与被拒的，在运营台确认终态之前，worker 跳过下单校验而仍会打印 `LPMM_WORKER_READY`，并且不发出新委托**，所以不带迁移的换版以本段的结果为准，就绪标志不能代替。
 
@@ -251,9 +251,10 @@ if [ "$tables" = 0 ] && [ "$ORDERS_ABSENT" = confirmed ]; then
 fi
 [ "$tables" = 5 ] || fail "库中 5 张委托相关的表只有 $tables 张，不能认定没有未决委托。先核对连接的是本节点的主库。一张都没有，且确认该版本从未下单时，再以 ORDERS_ABSENT=confirmed 重跑 U3。只缺一部分时交负责人"
 open=$(sql <<'SQL'
-SELECT o.client_order_id, CASE WHEN q.manual THEN '需人工处理' ELSE '已发出未结束' END, o.state
+SELECT o.client_order_id, CASE WHEN q.manual OR r.review THEN '需人工处理' ELSE '已发出未结束' END, o.state
 FROM venue_orders o LEFT JOIN hedge_recovery_queue q ON (q.entity_id, q.order_id) = (o.entity_id, o.id)
-WHERE NOT q.closed OR o.plan_id IS NOT NULL AND o.state NOT IN ('FILLED', 'CANCELED', 'REJECTED')
+LEFT JOIN LATERAL (SELECT n.review FROM hedge_reports n WHERE (n.entity_id, n.order_id) = (o.entity_id, o.id) ORDER BY n.id DESC LIMIT 1) r ON true
+WHERE NOT q.closed OR r.review OR o.plan_id IS NOT NULL AND o.state NOT IN ('FILLED', 'CANCELED', 'REJECTED')
 UNION ALL
 SELECT p.client_order_id, '已预留未发出', '' FROM hedge_plans p
 WHERE NOT EXISTS (SELECT FROM hedge_withdrawals w WHERE (w.entity_id, w.plan_id) = (p.entity_id, p.id))
