@@ -62,17 +62,32 @@ func keyed(key []byte, parts ...string) []byte {
 
 func (v *Vault) usable() bool { return v != nil && v.keys[v.current].aead != nil }
 
-// close binds the text to its event and column, so that it cannot be moved.
-func (v *Vault) close(key inbox.Key, column string, text []byte) []byte {
-	return v.keys[v.current].aead.Seal(nil, nil, text, []byte(ports.Canonical(column, key.Provider, key.EventID).Reveal()))
+const eventsTable, conflictsTable = "channel_webhook_events", "channel_webhook_conflicts"
+
+// place is the row that a text belongs to. A conflict has the kind and the subject
+// of the event whose number it carries, not what it says about itself.
+type place struct {
+	table, entity string
+	key           inbox.Key
+	kind, subject string
 }
 
-func (v *Vault) open(key inbox.Key, column string, version int32, text []byte) ([]byte, error) {
+func (p place) column(name string) []byte {
+	return []byte(ports.Canonical(p.table, name, p.entity, p.key.Provider, p.key.EventID, p.kind, p.subject).Reveal())
+}
+
+// close binds the text to its row and column, so that it cannot be moved and the
+// row cannot be made to speak about something else.
+func (v *Vault) close(at place, column string, text []byte) []byte {
+	return v.keys[v.current].aead.Seal(nil, nil, text, at.column(column))
+}
+
+func (v *Vault) open(at place, column string, version int32, text []byte) ([]byte, error) {
 	k, err := v.key(version)
 	if err != nil {
 		return nil, err
 	}
-	out, err := k.aead.Open(nil, nil, text, []byte(ports.Canonical(column, key.Provider, key.EventID).Reveal()))
+	out, err := k.aead.Open(nil, nil, text, at.column(column))
 	if err != nil {
 		return nil, errTampered
 	}

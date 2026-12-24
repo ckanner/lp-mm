@@ -149,12 +149,13 @@ func about(subject string, errs ...error) error {
 
 func (s *Inbox) open(key inbox.Key, row db.LockChannelEventRow) (inbox.Event, error) {
 	e := record(key, row).Event
-	raw, one := s.vault.open(key, "raw", row.RawKeyVersion, row.RawCipher)
-	seen, two := s.vault.open(key, "evidence", row.EvidenceKeyVersion, row.EvidenceCipher)
+	at := place{eventsTable, s.entity, key, row.Kind, row.Subject}
+	raw, one := s.vault.open(at, "raw", row.RawKeyVersion, row.RawCipher)
+	seen, two := s.vault.open(at, "evidence", row.EvidenceKeyVersion, row.EvidenceCipher)
 	var name []byte
 	var three error
 	if row.CounterpartyCipher != nil {
-		name, three = s.vault.open(key, "counterparty", row.CounterpartyKeyVersion, row.CounterpartyCipher)
+		name, three = s.vault.open(at, "counterparty", row.CounterpartyKeyVersion, row.CounterpartyCipher)
 	}
 	if err := about(row.Subject, one, two, three); err != nil {
 		return e, err
@@ -193,11 +194,12 @@ func (s *Inbox) sealed(e inbox.Event) (db.StoreChannelEventParams, error) {
 	}
 	detail, _ := json.Marshal(shown)
 	sum, _ := s.vault.sum(e.Key, s.vault.current, e.Digest) // The current key is there.
+	at := place{eventsTable, s.entity, e.Key, string(e.Kind), f.Subject}
 	out := db.StoreChannelEventParams{Provider: e.Key.Provider, EventID: e.Key.EventID, EntityID: s.entity, Kind: string(e.Kind), Subject: f.Subject,
-		ContentHmac: sum, KeyVersion: s.vault.current, RawCipher: s.vault.close(e.Key, "raw", e.Raw), Detail: detail,
-		EvidenceCipher: s.vault.close(e.Key, "evidence", seen), OccurredAt: stamp(e.OccurredAt)}
+		ContentHmac: sum, KeyVersion: s.vault.current, RawCipher: s.vault.close(at, "raw", e.Raw), Detail: detail,
+		EvidenceCipher: s.vault.close(at, "evidence", seen), OccurredAt: stamp(e.OccurredAt)}
 	if e.Counterparty != (ports.Secret{}) {
-		out.CounterpartyCipher = s.vault.close(e.Key, "counterparty", []byte(e.Counterparty.Reveal()))
+		out.CounterpartyCipher = s.vault.close(at, "counterparty", []byte(e.Counterparty.Reveal()))
 		out.CounterpartyKeyVersion = pgtype.Int4{Int32: s.vault.current, Valid: true}
 	}
 	return out, nil
@@ -235,8 +237,9 @@ func (s *Inbox) Receive(ctx context.Context, e inbox.Event) (inbox.Record, error
 			return nil
 		}
 		conflict = true
+		at := place{conflictsTable, s.entity, e.Key, old.Kind, old.Subject}
 		return x.fail(x.q.StoreChannelConflict(ctx, db.StoreChannelConflictParams{Provider: e.Key.Provider, EventID: e.Key.EventID,
-			ContentHmac: sum, ContentHmacKeyVersion: old.ContentHmacKeyVersion, RawCipher: row.RawCipher, RawKeyVersion: row.KeyVersion}))
+			ContentHmac: sum, ContentHmacKeyVersion: old.ContentHmacKeyVersion, RawCipher: s.vault.close(at, "raw", e.Raw), RawKeyVersion: s.vault.current}))
 	})
 	switch {
 	case errors.Is(err, ErrInvalid):

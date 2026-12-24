@@ -14,6 +14,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -97,6 +98,7 @@ func run(steps ...sqlStep) inboxRun { return inboxRun{steps: steps} }
 var (
 	inboxRetry = inbox.Retry{Limit: 3, First: time.Second, Max: 10 * time.Second, Lease: time.Minute}
 	inboxKey   = inbox.Key{Provider: "sim", EventID: "e1"}
+	inboxPlace = place{eventsTable, "issuer", inboxKey, "PAYOUT", "payout:sim:P1"}
 	deadlock   = &pgconn.PgError{Code: "40P01"}
 	raceLost   = &pgconn.PgError{Code: "40001"}
 )
@@ -171,23 +173,35 @@ func TestVaultKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed := v.close(inboxKey, "raw", []byte("text"))
-	if open, err := v.open(inboxKey, "raw", 1, closed); err != nil || string(open) != "text" {
+	closed := v.close(inboxPlace, "raw", []byte("text"))
+	if open, err := v.open(inboxPlace, "raw", 1, closed); err != nil || string(open) != "text" {
 		t.Fatal(string(open), err)
 	}
-	for name, try := range map[string]func() ([]byte, error){
-		"another event":    func() ([]byte, error) { return v.open(inbox.Key{Provider: "sim", EventID: "e2"}, "raw", 1, closed) },
-		"another provider": func() ([]byte, error) { return v.open(inbox.Key{Provider: "bank", EventID: "e1"}, "raw", 1, closed) },
-		"another column":   func() ([]byte, error) { return v.open(inboxKey, "evidence", 1, closed) },
-		"cut":              func() ([]byte, error) { return v.open(inboxKey, "raw", 1, closed[:5]) },
-	} {
-		if open, err := try(); open != nil || !errors.Is(err, errTampered) {
+	refuse := func(name string, at place, column string, text []byte) {
+		t.Helper()
+		if open, err := v.open(at, column, 1, text); open != nil || !errors.Is(err, errTampered) {
 			t.Error(name, err)
 		}
 	}
+	for name, move := range map[string]func(*place){
+		"another event": func(p *place) { p.key.EventID = "e2" }, "another provider": func(p *place) { p.key.Provider = "bank" },
+		"another table": func(p *place) { p.table = conflictsTable }, "another entity": func(p *place) { p.entity = "other" },
+		"another kind": func(p *place) { p.kind = "TRANSFER" }, "another subject": func(p *place) { p.subject = "payout:sim:P2" },
+	} {
+		at := inboxPlace
+		move(&at)
+		refuse(name, at, "raw", closed)
+	}
+	refuse("another column", inboxPlace, "evidence", closed)
+	refuse("cut", inboxPlace, "raw", closed[:5])
+	for i := range closed {
+		altered := slices.Clone(closed)
+		altered[i] ^= 1
+		refuse("altered", inboxPlace, "raw", altered)
+	}
 	a, _ := v.sum(inboxKey, 1, ports.Digest{1})
 	b, _ := v.sum(inbox.Key{Provider: "sim", EventID: "e2"}, 1, ports.Digest{1})
-	if slices.Equal(a, b) || slices.Equal(v.close(inboxKey, "raw", []byte("text")), closed) {
+	if slices.Equal(a, b) || slices.Equal(v.close(inboxPlace, "raw", []byte("text")), closed) {
 		t.Error("equal texts can be recognised")
 	}
 	if text := fmt.Sprintf("%v %+v %#v %#v", v, v, v, good); strings.Contains(text, good.Secret.Reveal()) {
@@ -274,6 +288,51 @@ func TestInboxReceive(t *testing.T) {
 	source.done()
 }
 
+// The same number with other content is filed beside the event. Neither text opens
+// in the place of the other, and a row that was relabelled does not open at all.
+func TestInboxPlaces(t *testing.T) {
+	later := inboxEvent(t)
+	later.Raw = []byte("{\"holder\":\"Someone Else\"}")
+	later.Digest, later.Fact.Subject, later.Kind = sha256.Sum256(later.Raw), "transfer:sim:T1", ports.EventTransfer
+	s, source := scriptInbox(t, run(countOf("StoreChannelEvent", 0), stored(t, nil), countOf("StoreChannelConflict", 1)))
+	if _, err := s.Receive(t.Context(), later); !errors.Is(err, inbox.ErrConflict) {
+		t.Fatal(err)
+	}
+	source.done(true)
+	filed := source.args["StoreChannelConflict"][4].([]byte)
+	beside := inboxPlace
+	beside.table = conflictsTable
+	if raw, err := s.vault.open(beside, "raw", 2, filed); err != nil || string(raw) != string(later.Raw) {
+		t.Fatal("the conflict cannot be read", err)
+	}
+	first, err := s.sealed(inboxEvent(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.vault.open(beside, "raw", 2, first.RawCipher); !errors.Is(err, errTampered) {
+		t.Error("the event was read as a conflict", err)
+	}
+	row := db.LockChannelEventRow{Kind: first.Kind, Subject: first.Subject, RawCipher: first.RawCipher, RawKeyVersion: 2, EvidenceCipher: first.EvidenceCipher, EvidenceKeyVersion: 2,
+		CounterpartyCipher: first.CounterpartyCipher, CounterpartyKeyVersion: 2}
+	if e, err := s.open(inboxKey, row); err != nil || string(e.Raw) != string(inboxEvent(t).Raw) {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*db.LockChannelEventRow){
+		"conflict as the event": func(r *db.LockChannelEventRow) { r.RawCipher = filed }, "relabelled": func(r *db.LockChannelEventRow) { r.Kind = "TRANSFER" },
+		"about another payout": func(r *db.LockChannelEventRow) { r.Subject = "payout:sim:P2" }, "columns exchanged": func(r *db.LockChannelEventRow) { r.RawCipher, r.CounterpartyCipher = r.CounterpartyCipher, r.RawCipher },
+	} {
+		altered := row
+		change(&altered)
+		if e, err := s.open(inboxKey, altered); e.Raw != nil || !errors.Is(err, errTampered) {
+			t.Error(name, err)
+		}
+	}
+	s.entity = "other"
+	if _, err := s.open(inboxKey, row); !errors.Is(err, errTampered) {
+		t.Error("another entity read it", err)
+	}
+}
+
 // parentVault holds the keys of the outer test.
 func parentVault(t *testing.T) *Vault {
 	t.Helper()
@@ -299,7 +358,7 @@ func TestInboxConsume(t *testing.T) {
 		return run(stored(t, func(row []any) { row[at] = v }), countOf("BeginChannelAttempt", 1))
 	}
 	seen := func(text string) inboxRun {
-		return column(atSeen, parentVault(t).close(inboxKey, "evidence", []byte(text)))
+		return column(atSeen, parentVault(t).close(inboxPlace, "evidence", []byte(text)))
 	}
 	const received, suspend, finished = inbox.Received, inbox.Suspended, inbox.Processed
 	for name, tc := range map[string]struct {
