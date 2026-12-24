@@ -17,6 +17,9 @@ from check_steps import POSTGRES, blocks, docker  # noqa: E402
 from local_demo import LocalError, require  # noqa: E402
 
 HOST = "lpmm-stop-host"
+START = "systemctl start octo-pg.service"
+RECOVERS = "让它重放日志，再执行 U4"
+LOST = "最新检查点之后却还有日志"
 BOOT = """apt-get -o Acquire::Retries=3 update -qq && apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends systemd >/dev/null
 exec /lib/systemd/systemd"""
 # octo-pg.service needs docker.service and its binaries in /usr/bin.
@@ -65,16 +68,23 @@ def inside(text, **variables):
                           capture_output=True, text=True, timeout=300)
 
 
+def journal():
+    """Why the unit is where it is. Everything in this container is made up."""
+    done = inside("systemctl status --no-pager --full octo-pg.service; journalctl -u octo-pg --no-pager -o short-precise | tail -n 60")
+    return "\n" + (done.stdout + done.stderr)[-6000:]
+
+
 def must(text, **variables):
     done = inside(text, **variables)
-    require(done.returncode == 0, "准备或核对失败 " + (done.stdout + done.stderr)[-900:])
+    require(done.returncode == 0, "准备或核对失败 " + (done.stdout + done.stderr)[-900:] + ("" if done.returncode == 0 else journal()))
     return done.stdout.strip()
 
 
 def block(name, says=None):
     done = inside(blocks()[name][1])
     text = done.stdout + done.stderr
-    require(done.returncode == 0 if says is None else done.returncode != 0 and says in text, f"{name} 结果不符 {text[-900:]}")
+    met = done.returncode == 0 if says is None else done.returncode != 0 and says in text
+    require(met, f"{name} 结果不符 {text[-900:]}" + ("" if met else journal()))
 
 
 def write(label, slow=False):
@@ -106,12 +116,24 @@ def held(label, slow=False):
         holder.wait(timeout=60)
 
 
+def starts(rounds):
+    """A start on a busy node succeeds the first time. Type=simple failed 2 of 60 like this, the main process being root at first."""
+    busy = subprocess.Popen(["docker", "exec", HOST, "bash", "-c", "for _ in $(seq $((8 * $(nproc)))); do (while [ ! -e /tmp/quiet ]; do :; done) & done; wait"])
+    try:
+        for n in range(rounds):
+            must("systemctl stop octo-pg.service; systemctl reset-failed octo-pg.service 2>/dev/null || true; " + START)
+    finally:
+        inside("touch /tmp/quiet")
+        busy.wait(timeout=60)
+    print(f"繁忙时启动 {rounds} 次，均一次成功", flush=True)
+
+
 def check(rounds):
     total = 0
     for n in range(rounds):
         write(f"plain{n}")
         block("U4")
-        block("U8")
+        must(START)
         seen, lost = told(f"plain{n}")
         require(lost == 0, f"普通停库第 {n + 1} 次丢失 {lost} 条")
         total += seen
@@ -119,8 +141,8 @@ def check(rounds):
 
     drop_in(r"[Service]\nTimeoutStopSec=10\n")
     held("held")
-    block("U4", "先执行 U8 让它恢复")
-    block("U8")
+    block("U4", RECOVERS)
+    must(START)
     seen, lost = told("held")
     require(lost == 0, f"到时限强制结束后丢失 {lost} 条")
     print(f"主进程不响应，到时限强制结束后恢复，已确认 {seen} 条，丢失 0 条", flush=True)
@@ -133,16 +155,18 @@ def check(rounds):
         drop_in(r"[Service]\nTimeoutStopSec=10\nKillMode=control-group\n")
         held(f"old{n}", slow=True)
         drop_in(r"[Service]\nTimeoutStopSec=10\n")
-        if "先执行 U8 让它恢复" not in (done := inside(blocks()["U4"][1])).stdout + done.stderr:
+        done = inside(blocks()["U4"][1])
+        if LOST in done.stdout + done.stderr:
             break
-        block("U8")
-        require(told(f"old{n}")[1] == 0, "重放日志后仍有丢失")
-    for name in ("U4", "U8"):
-        block(name, "最新检查点之后却还有日志")
-    must("systemctl start octo-pg.service")
+        # No commit came after the checkpoint this time. Then U4 calls it clean or asks for the log, and nothing may be gone.
+        require(done.returncode == 0 or RECOVERS in done.stderr, "U4 结果不符 " + (done.stdout + done.stderr)[-900:])
+        must(START)
+        require(told(f"old{n}")[1] == 0, "U4 没有报告丢失，重新启动后却有丢失")
+    block("U4", LOST)
+    must(START)
     seen, lost = told(f"old{n}")
     require(lost > 0, "旧单元没有重现丢失")
-    print(f"反例，旧单元在同样情形下已确认 {seen} 条，启动后丢失 {lost} 条，U4 与 U8 均拒绝", flush=True)
+    print(f"反例，旧单元在同样情形下已确认 {seen} 条，启动后丢失 {lost} 条，U4 能够发现", flush=True)
 
 
 def main():
@@ -163,6 +187,7 @@ def main():
         docker("cp", SEOUL / "octo-pg.service", f"{HOST}:/etc/systemd/system/octo-pg.service")
         must("chown root:root /etc/systemd/system/octo-pg.service")
         must(PREPARE)
+        starts(3 * args.rounds)
         check(args.rounds)
     finally:
         docker("rm", "--force", "--volumes", HOST, check=False)
