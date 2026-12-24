@@ -151,7 +151,7 @@ CASES = (
      "TestWalletChannelTables/final_amount_changed", "want LP013 taken back"),
     ("00040_wallet_channels", "OR NEW.cost_conflicts[:cardinality(OLD.cost_conflicts)] <> OLD.cost_conflicts THEN", "OR cardinality(NEW.cost_conflicts) < cardinality(OLD.cost_conflicts) THEN",
      "TestWalletChannelTables/cost_conflict_rewritten", "want LP013 taken back"),
-    ("00040_wallet_channels", "wallet_columns('')", "wallet_columns()",
+    ("00040_wallet_channels", "wallet_columns('')", "wallet_columns('seal_hmac')",
      "TestWalletChannelTables/seal_replaced", "want LP003"),
     ("00040_wallet_channels", "channel_facts_columns BEFORE UPDATE OR DELETE ON", "channel_facts_columns BEFORE UPDATE ON",
      "TestWalletChannelTables/fact_erased", "want LP003"),
