@@ -65,7 +65,7 @@ mise run dev:otp operator
 | 任务 | `mise run worker` | 主库与外网，三家公开行情、风险扫描与对账。首次任务成功后才就绪，只允许一个实例 |
 | 平台 API | `mise run api:platform` | 主库，HTTPS 8080，`/healthz` |
 | 运营 API | `mise run api:ops` | 主库，HTTPS 8081，`/ops/healthz` |
-| 钱包 API | `mise run api:wallet` | 主库，HTTPS 8082，`/wallet/healthz`。业务接口尚未开放，一律返回 `UNAVAILABLE` |
+| 钱包 API | `mise run api:wallet` | 主库，HTTPS 8082，`/wallet/healthz`。此命令不带钱包配置，客户接口一律返回 `UNAVAILABLE` |
 | 平台站点 | `mise run web:platform` | 只构建本站，HTTPS 5173，业务请求需要平台 API |
 | 运营站点 | `mise run web:ops` | 只构建本站，HTTPS 5174，业务请求需要运营 API |
 | 钱包站点 | `mise run web:wallet` | 只构建本站，HTTPS 5175，业务请求需要钱包 API |
@@ -97,7 +97,20 @@ lpmm --runtime /srv/lpmm --action seed
 
 #### 钱包换密钥登记
 
-首次部署不登记任何版本，新写入的行直接使用当前密钥。以后更换摘要或加密密钥时，服务只能把已有行换到属主登记过的版本。流程见[带密钥摘要的换密钥](../docs/delivery/OC02.md#带密钥摘要的换密钥)，登记与关闭由数据库属主在本机专用套接字上执行，不用 `lpmm_app`，两人复核，每个表与版本列各一行。以收款目标的摘要密钥升到版本 2 为例：
+首次部署不登记任何版本，新写入的行直接使用当前密钥。以后更换摘要或加密密钥时，服务只能把已有行换到属主登记过的版本。流程见[带密钥摘要的换密钥](../docs/delivery/OC02.md#带密钥摘要的换密钥)，登记与关闭由数据库属主在本机专用套接字上执行，不用 `lpmm_app`，两人复核。
+
+**客户认证的表**（用户、换邮箱单、邮件链接、动态码、发件箱）用一条命令完成登记、替换与关闭。先按下文“启用新密钥分两步”让全部钱包进程改用新版本，再在数据库所在主机上执行：
+
+```sh
+lpmm --runtime /srv/lpmm --action wallet-rekey --wallet-file /srv/lpmm/wallet.json --operator <登记人> --reference <工单号>
+```
+
+- 配置文件须同时含新旧密钥，`currentKey` 为新版本。只在执行期间放在数据库主机上，权限 0600，用后删除。钱包可以继续服务。
+- 第二人核对输出：每张表 `left=0`。`kept` 是仍用旧密钥的历史行，不影响使用。
+- 报告有行没有替换时，该组登记保持打开。先查明，再用同一条命令重跑。报告替换记录与本次行数不符，说明期间有别的程序替换过，须按安全事件处理。
+- 登录计数在 15 分钟后不再用到旧密钥。`kept` 不为 0，或仍要核对安全事件里的旧来源摘要时，旧密钥须另行保管，不要销毁。
+
+**其余表**由启用它的版本接入同一命令；接入之前由属主逐表登记，每个表与版本列各一行。以收款目标的摘要密钥升到版本 2 为例：
 
 ```sql
 INSERT INTO wallet_key_versions (table_name, key_column, key_version, registered_by, reference)
@@ -176,7 +189,7 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 1
 
 - 密钥丢失后，客户邮箱无法解密，也无法再登录。须与数据库备份分开保管。旧版本密钥在换密钥完成并关闭登记之前不得从文件中移除。
 - 启用新密钥分两步。先在每个钱包进程的 `keys` 里加入新版本，`currentKey` 不变，全部重启。确认没有遗漏后，再把 `currentKey` 改为新版本并逐个重启。跳过第一步时，读不到新版本的进程对注册答 `UNAVAILABLE`，用新密钥登记的客户在那里也登录不了。
-- `security` 只能是 `tls`（通常 465）或 `starttls`（通常 587），没有明文方式。`authorityFile` 为空时使用系统信任的证书机构。缺少整段 `smtp` 时，注册与重发不可用，已有客户仍可登录。
+- `security` 只能是 `tls`（通常 465）或 `starttls`（通常 587），没有明文方式。`authorityFile` 为空时使用系统信任的证书机构。缺少整段 `smtp` 时，注册、重发、找回密码、换邮箱与恢复不可用，已有客户仍可登录和修改密码。
 - 钱包 API 需能访问发信服务器。它必须能取得真实的客户来源地址，否则按来源的限流会由全部客户共用。
 - 其他进程带上这个参数会拒绝启动。
 
