@@ -23,6 +23,19 @@ MODULE = "packages/trading/src/price.ts"
 
 
 REVISION = "a" * 40
+KNOWN = [
+    ('Dealer.tsx', 'trade.clear();', 2),
+    ('packages/operations/src/queries.ts', 'if (request.signal.aborted) return;', 2),
+    ('apps/ops/src/live/transactions.ts', 'access.profile.role === "operator"', 2),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (signal.aborted) return;', 2),
+    ('apps/ops/src/live/BankResult.tsx', 'remaining > 0', 2),
+    ('apps/ops/src/live/reconChecks.ts', '!row.observed', 4),
+    ('apps/ops/src/live/reconChecks.ts', 'row.difference !== null,', 2),
+    ('apps/ops/src/live/MovementsPanel.tsx', 'reads.push(page.asOf);', 2),
+    ('apps/ops/src/live/transactions.ts', 'audit.resourceId === row.id', 2),
+    ('packages/operations/src/Trace.tsx', 'setByOrder(false);', 2),
+    ('packages/wallet/src/session.ts', 'peers?.postMessage("changed");', 3),
+]
 
 
 class TestWebParts(unittest.TestCase):
@@ -40,6 +53,18 @@ class TestWebParts(unittest.TestCase):
                 probes.plan("first")
         with patch.object(probes, "partition", return_value=[[0], [1]]), self.assertRaisesRegex(ValueError, "incomplete"):
             probes.plan("first")
+
+    def test_new_code_cannot_move_a_mutation_to_another_place(self):
+        # Only the first match is changed. A second one, added earlier in the
+        # file, would silently test something else. These were reviewed.
+        web, several = Path(__file__).resolve().parents[1] / "web", Counter()
+        for module, old, *_ in probes.CASES:
+            path = web / module if "/" in module else web / "packages/trading/src" / module
+            count = path.read_text(encoding="utf-8").count(old)
+            self.assertGreater(count, 0, (module, old))
+            if count > 1:
+                several[module, old, count] += 1
+        self.assertEqual(several, Counter(KNOWN), "复核反例位置，尽量改成唯一")
 
     def test_only_complete_parts_satisfy_the_gate(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):

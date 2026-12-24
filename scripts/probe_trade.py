@@ -434,7 +434,8 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'result.current.externalId === command.externalId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'row.id === command.input.obligationId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'receipt.status === "EXECUTION_MISMATCH"', 'false', 'apps/ops/test/unit/transactions.test.ts', '外单核查冲突'),
-    ('apps/ops/src/live/transactions.ts', '!command ||', 'false ||', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command ||\n', 'false ||\n', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command || resumed', 'false || resumed', 'apps/ops/test/unit/transactions.test.ts', '同主体恢复只按原操作号和原模块核验每种回执'),
     ('packages/contracts/src/opsFields.ts', 'fields === 0', 'true', 'packages/contracts/test/unit/operations.test.ts', '所有层级拒绝'),
     ('packages/contracts/src/opsFields.ts', 'checked.replace(/[.-]/g, "").length <= 38', 'true', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
     ('packages/contracts/src/opsFields.ts', 'requireShape(!checked.startsWith("-"));', 'requireShape(true);', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
@@ -1436,7 +1437,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1351
+EXPECTED = 1352
 
 
 def plan(part):
