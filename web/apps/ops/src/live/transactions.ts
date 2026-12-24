@@ -47,6 +47,7 @@ import {
   registration,
   verifyRegistration,
 } from "./registry";
+import { canResume, type ResumeCommand, verifyResume } from "./resume";
 import {
   checkDelivery,
   type Progress,
@@ -90,6 +91,7 @@ export type Command =
     }
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; clientId: string; input: Input<typeof wire.review> }
+  | ResumeCommand
   | {
       kind: "allocate";
       sourceAccount: string;
@@ -238,6 +240,15 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
         read: "EXTERNAL_READ",
         grant: "EXTERNAL_REVIEW",
         body: JSON.stringify(wire.review(payload)),
+      };
+    case "hedge-resume":
+      wire.requireShape(validID(command.externalId));
+      return {
+        page: "review",
+        path: `/external-orders/${command.externalId}/resume`,
+        read: "EXTERNAL_READ",
+        grant: "RESUME_SENDING",
+        body: JSON.stringify(wire.hedgeResume(payload)),
       };
     case "allocate":
       return {
@@ -441,6 +452,12 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
     }
     case "review": {
       const result = wire.read(wire.reviewed, body);
+      const resumed = result.audit.kind === "HEDGE_RESUME";
+      wire.requireShape(!command || resumed === (command.kind === "hedge-resume"));
+      if (resumed) {
+        verifyResume(result, command?.kind === "hedge-resume" ? command : undefined);
+        return { ...result, archive: result };
+      }
       wire.requireShape(
         result.audit.section === "external" &&
           result.audit.kind === "EXTERNAL_REVIEW" &&
@@ -477,6 +494,9 @@ const refusals = new Map<string, string>([
   ["409:DUPLICATE_CASH_EVENT", "该流水已登记，未重复入账。"],
   ["409:ALREADY_REVERSED", "原凭证已被冲正。"],
   ["409:EXECUTION_MISMATCH", "外单回报不符，保留原占用。"],
+  ["409:ALREADY_RESUMED", "这次终态已经确认过，无需重复提交。"],
+  ["422:TERMINAL_UNCONFIRMED", "原单终态或逐笔成交尚未核实，未恢复。请等待查单或先完成核查。"],
+  ["422:SECOND_REVIEWER_REQUIRED", "该终态由您人工核查写入，请由另一位负责人确认恢复。"],
   ["422:INVALID_CONFIG", "配置内容无效，未保存。"],
   ["422:EVIDENCE_MISMATCH", "证据内容不符，未保存。"],
   ["422:ALLOCATION_EXCEEDED", "请检查核销金额、币种精度和可分配余额。本次未核销。"],
@@ -517,6 +537,7 @@ export function canInspect(access: Access, pointer: Pointer) {
     case "differences":
       return writable(access, "RECON_READ", "RECON_FOLLOWUP");
     case "review":
+      if (canResume(access)) return true;
       return writable(access, "EXTERNAL_READ", "EXTERNAL_REVIEW");
     case "settlement":
       return writable(access, "SETTLEMENT_READ", "SETTLEMENT_ALLOCATE");
@@ -582,6 +603,8 @@ export function transactions(
         if ("archive" in receipt) {
           wire.requireShape(reviews !== undefined);
           result.review = await reviews.archive(receipt.archive);
+          if (receipt.audit.kind === "HEDGE_RESUME")
+            result.message = "已确认恢复。系统会按当前持仓另算新单，原单不会重发。";
         }
         if ("settlementNote" in receipt) {
           result.resource = receipt.audit.resourceId;
@@ -709,6 +732,7 @@ export function transactions(
           command.purpose === "DEPOSIT" &&
           !authorized(access, "DEPOSIT_ALLOCATE")) ||
         (command.kind === "reverse" && !correctionPermission(access)) ||
+        (command.kind === "hedge-resume" && !canResume(access)) ||
         (command.kind === "change" &&
           (!rulePermission(access, grant) || !!pending(access.profile, "controls").read())) ||
         (command.kind === "staff" && !validStaffUpdate(access, command)) ||
