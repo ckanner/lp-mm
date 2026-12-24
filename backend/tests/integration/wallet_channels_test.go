@@ -43,6 +43,9 @@ func TestWalletChannelTables(t *testing.T) {
 		"UPDATE channel_webhook_events SET attempts=1,last_error='HANDLER_FAILED' WHERE delivery_event_id='e1'",
 		"UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',reference='payout1',processed_at='2001-01-01' WHERE delivery_event_id='e2'",
 		webhookConflict+"'e1',#e1-other#,~other~,1)",
+		// It is compared with its own event only.
+		webhookConflict+"'e2',#e1#,~e1~,1)",
+		strings.Replace(webhookEvent, "'cobo'", "'bank'", 1)+"'e1','issuer','PAYOUT',#bank#,~bank~,1,'{}')", webhookConflict+"'e1',#bank#,~bank~,1)",
 		// A delivery whose own number has the full length cannot be read.
 		webhookEvent+"'"+unreadable+"','issuer','UNREADABLE',#e5#,~e5~,1,'{}')", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='UNREADABLE',processed_at=now() WHERE kind='UNREADABLE'",
 	)
@@ -65,6 +68,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"second address on a network", "23505 wallet_crypto_addresses_pkey", cryptoAddress + "'w1','ERC20','0x" + strings.Repeat("1", 40) + "','cobo','x9')"},
 		{"address of another chain", "23514 wallet_address_shape", cryptoAddress + "'w2','ERC20','" + tronAddress + "','cobo','x9')"},
 		{"simulated address of another chain", "23514 wallet_address_shape", cryptoAddress + "'w2','ERC20','SIMTRC20" + strings.Repeat("ab", 20) + "','cobo','x9')"},
+		{"simulated address malformed", "23514 wallet_address_shape", cryptoAddress + "'w2','ERC20','SIMERC20" + strings.Repeat("z", 40) + "','cobo','x9')"},
 		{"address of an unsupported chain", "23514 wallet_crypto_addresses_network_check", cryptoAddress + "'w2','BTC','" + solAddress + "','cobo','x9')"},
 		{"address replaced", "LP003", "UPDATE wallet_crypto_addresses SET address='" + solAddress + "' WHERE network='SOL' AND wallet_account_id='w2'"},
 		{"address released", "LP003", "DELETE FROM wallet_crypto_addresses"},
@@ -83,6 +87,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"deleted target restored", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=NULL WHERE beneficiary_id='b0'"},
 		{"deleted target verified", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='b2'; UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b2'"},
 		{"target rail of another currency", "23514 wallet_beneficiary_rail", beneficiary + "'b9','w1','c9',#i9#,'USDT','USD_ABA',~t9~,1,#t9#,'****6789')"},
+		{"target text on two lines", "23514 wallet_beneficiaries_display_target_check", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****'||chr(10)||'6789')"},
 		{"target account number in clear", "23514 wallet_beneficiary_masked", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'123456789')"},
 		{"event number with other content", "23505 channel_webhook_events_pkey", webhookEvent + "'e1','issuer','TRANSFER',#e1-other#,~e1~,1,'" + transferDetail + "')"},
 		{"event number too long", "23514 channel_webhook_events_delivery_event_id_check", webhookEvent + "'" + strings.Repeat("e", 129) + "','issuer','PAYOUT',#e9#,~e9~,1,'{}')"},

@@ -711,6 +711,7 @@ func TestWalletPaymentReports(t *testing.T) {
 		{"failure after a success", "LP013 no final report", "UPDATE wallet_payouts SET status='FAILED_UNPAID',resolved_by='lead',resolution_reference='case-1' WHERE payout_id='p-x3'"},
 		{"dispute settled by nobody", "LP013 decision of its own", end("p-x3", "SUCCEEDED")},
 		{"dispute settled without a case", "23514 wallet_payout_resolution", "UPDATE wallet_payouts SET status='SUCCEEDED',resolved_by='lead' WHERE payout_id='p-x3'"},
+		{"proof named without a dispute", "LP013 names its proof", unpaid("x4", "1") + ";UPDATE wallet_payouts SET status='FAILED_UNPAID',unpaid_fact_no=1 WHERE payout_id='p-x4'"},
 		{"decision without a dispute", "LP013 decision of its own", "UPDATE wallet_payouts SET resolved_by='lead',resolution_reference='case-1' WHERE payout_id='p-x4'"},
 		{"new payment beside a dispute", "LP013 under review", walletPayout("p-9", "x3")},
 		{"rejected after it was sent", "LP013 cannot be rejected", refund("x2", "REJECTED_REFUNDED", "all", "1000")},

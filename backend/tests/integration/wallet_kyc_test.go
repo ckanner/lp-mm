@@ -75,6 +75,7 @@ func TestWalletKYCTables(t *testing.T) {
 		{"draft moved to another user", "LP003", "UPDATE kyc_drafts SET uid='u2',revision=3 WHERE application_id='app1'"},
 		{"submission changed", "LP003", "UPDATE kyc_applications SET payload_cipher=~evil~ WHERE application_id='app1'"},
 		{"submission of an old draft", "LP013 draft has changed", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a1')"},
+		{"submission of another application's draft", "LP013 draft has changed", kycSubmit + "'app2',2,'u2','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1)"},
 		{"submission of another type", "LP013 draft has changed", again + "2,'u1','BUSINESS','sub2',1,#c#,2,~p~,1,1,1)"},
 		{"submission before verification", "LP013 not verified", strings.ReplaceAll(walletAuthUser, "UID", "u3") + ";" + kycDraft + "'app3','u3','INDIVIDUAL',~d~,1);" + kycSubmit + "'app3',1,'u3','INDIVIDUAL','sub1',1,#c#,1,~p~,1,0,1)"},
 		{"submission of another user's draft", "23503", "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='app1';" + kycSubmit + "'app1',2,'u2','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1)"},
@@ -96,6 +97,7 @@ func TestWalletKYCTables(t *testing.T) {
 		{"document deleted before", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a2')"},
 		{"recovery document submitted", "LP013 cannot be submitted", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);" + kycBind + "'app1',2,'u1','a3')"},
 		{"document of an unlisted owner", "LP014 unlisted owner", kycSubmit + "'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1);" + kycOwner + "'app2',2,'o2',~o1~,1,true,NULL,false);" + kycBind + "'app2',2,'u2','b2')"},
+		{"document of another application's owner", "LP014 unlisted owner", kycAttachment + "'a9','u1','passport','o1','image/png',1,#a9#,'kyc/a9',1);" + kycClean + "'a9';" + kycBind + "'app1',1,'u1','a9')"},
 		{"binding removed", "LP003", "DELETE FROM kyc_application_attachments"},
 		{"submitted document deleted", "LP013 must be kept", "UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='a1'"},
 		{"recovery document deleted", "LP013 must be kept", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u1','LOST_TOTP','a3',1); UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='a3'"},
@@ -111,6 +113,7 @@ func TestWalletKYCTables(t *testing.T) {
 		{"object shared by documents", "23505 kyc_one_object", kycAttachment + "'a9','u1','passport',NULL,'image/png',1,#a9#,'kyc/a1',1)"},
 		{"owner changed", "LP003", "UPDATE kyc_beneficial_owners SET controls=false"},
 		{"owner below the threshold", "23514 kyc_beneficial_owners_ownership_percent_check", kycOwner + "'app2',1,'o2',~o2~,1,false,24.99,false)"},
+		{"owner share too precise", "23514 kyc_beneficial_owners_ownership_percent_check", kycOwner + "'app2',1,'o2',~o2~,1,false,25.001,false)"},
 		{"owner without a reason", "23514 kyc_owner_reason", kycOwner + "'app2',1,'o2',~o2~,1,false,NULL,false)"},
 		{"rejection without a reason", "23514 kyc_rejection_reason", kycReview + "'app1',1,'compliance','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','')"},
 		{"note without its key", "23514 kyc_note_key", strings.Replace(kycReview, "customer_reason)", "customer_reason,note_cipher)", 1) + "'app1',1,'compliance','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',~n~)"},
@@ -142,7 +145,11 @@ func TestWalletKYCTables(t *testing.T) {
 		"UPDATE wallet_provisioning_steps SET status='SENDING',attempts=2,lease_owner='w2',lease_until={600} WHERE step='VA_OPEN'",
 		"UPDATE wallet_provisioning_steps SET status='DONE',lease_owner=NULL,lease_until=NULL,external_reference='va1' WHERE step='VA_OPEN'",
 		"UPDATE kyc_drafts SET revision=2 WHERE application_id='app2'",
-		kycSubmit+"'app2',2,'u2','BUSINESS','sub2',1,#c#,2,~p~,1,1,2);"+kycOwner+"'app2',2,'o1',~o1~,1,true,NULL,false);"+kycBind+"'app2',2,'u2','b1'),('issuer','app2',2,'u2','b2')",
+		kycSubmit+"'app2',2,'u2','BUSINESS','sub2',1,#c#,2,~p~,1,2,2);"+kycOwner+"'app2',2,'o1',~o1~,1,true,NULL,false),('issuer','app2',2,'o3',~o3~,1,false,NULL,true);"+kycBind+"'app2',2,'u2','b1'),('issuer','app2',2,'u2','b2')",
+		// Its owners do not count for another application, nor a document in use for
+		// another document.
+		again+"2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1);"+kycBind+"'app1',2,'u1','a1')",
+		"INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u1','LOST_TOTP','a3',1); UPDATE kyc_attachments SET deleted_at=now() WHERE attachment_id='raw1'",
 	)
 	for _, next := range strings.Fields("APPROVED_INTERNAL PENDING_KYC_VENDOR APPROVED_KYC_VENDOR PENDING_VA_PROVIDER VA_OPENED ALLOCATING_ADDRESSES PROVISIONING_REVIEW ALLOCATING_ADDRESSES ACTIVE SUSPENDED ACTIVE") {
 		d.run(t, "UPDATE kyc_applications SET status='"+next+"' WHERE application_id='app2' AND version=2")

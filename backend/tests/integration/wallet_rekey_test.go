@@ -78,7 +78,9 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			t.Fatal("no row, or more than the key of it, changed in", table)
 		}
 		expect(t, d.b, "(SELECT count(*)=(SELECT count(*) FROM "+table+") AND bool_and((old_versions->>'"+digest+"_key_version')::int+1=(new_versions->>'"+digest+"_key_version')::int AND recorded_at>now()-interval '10 minutes') FROM wallet_rekeys WHERE table_name='"+table+"')"+
-			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND NOT EXISTS (SELECT FROM "+table+" r WHERE to_jsonb(r)@>k.row_key AND to_jsonb(r)@>k.new_versions))")
+			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND NOT EXISTS (SELECT FROM "+table+" r WHERE to_jsonb(r)@>k.row_key AND to_jsonb(r)@>k.new_versions))"+
+			" AND NOT EXISTS (SELECT FROM wallet_rekeys k,jsonb_object_keys(old_versions||new_versions) c WHERE c NOT LIKE '%_key_version')"+
+			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND (SELECT count(*) FROM jsonb_object_keys(row_key))<>(SELECT indnkeyatts FROM pg_index WHERE indrelid='"+table+"'::regclass AND indisprimary))")
 	}
 	if len(tables) == 0 {
 		t.Fatal("nothing to change")

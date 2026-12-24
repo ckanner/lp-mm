@@ -1324,7 +1324,7 @@ BEGIN
               AND f.outcome = CASE NEW.status WHEN 'PARTIAL_PAID' THEN 'PARTIAL' ELSE NEW.status END
               AND f.settled + f.failed = f.requested
               AND (f.settled = (SELECT max(o.settled) FROM wallet_payout_facts o WHERE o.entity_id = f.entity_id AND o.payout_id = f.payout_id)
-                OR (NEW.status = 'FAILED_UNPAID' AND f.fact_no = NEW.unpaid_fact_no AND f.channel IN ('QUERY', 'STATEMENT') AND f.fact_no > (
+                OR (f.fact_no = NEW.unpaid_fact_no AND f.channel IN ('QUERY', 'STATEMENT') AND f.fact_no > (
                     SELECT max(o.fact_no) FROM wallet_payout_facts o WHERE o.entity_id = f.entity_id AND o.payout_id = f.payout_id AND o.settled > 0)))
         ) THEN
             RAISE EXCEPTION 'no final report supports this result' USING ERRCODE = 'LP013';
@@ -1333,8 +1333,7 @@ BEGIN
             RAISE EXCEPTION 'only a decision names its proof' USING ERRCODE = 'LP013';
         END IF;
         -- What was booked as paid, or came back, did leave.
-        IF OLD.status = 'MANUAL_REVIEW' AND NEW.status = 'FAILED_UNPAID'
-           AND payments.paid - wallet_paid(OLD) < payments.booked + payments.returned THEN
+        IF NEW.status = 'FAILED_UNPAID' AND payments.paid - wallet_paid(OLD) < payments.booked + payments.returned THEN
             RAISE EXCEPTION 'this payment was already booked as paid' USING ERRCODE = 'LP013';
         END IF;
         IF (OLD.status = 'MANUAL_REVIEW' AND NEW.status <> OLD.status)
