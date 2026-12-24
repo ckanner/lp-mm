@@ -24,7 +24,7 @@
 ## 3. 受影响的测试
 
 - Go 单测与集成测试发布的盘口补上显式来源。直接结算币对的观察值补上价格。
-- `check_services`、`check_receipts`、`check_review`、`check_rollback`、`check_recovery_point`、负载脚本与一次性演示改用带注入的二进制，成交金额等断言不变。
+- `check_services`、`check_receipts`、`check_review`、`check_rollback`、负载脚本与一次性演示改用带注入的二进制，成交金额等断言不变。
 - 深度面板的浏览器与组件用例把 `local` 换成真实来源名，并新增拒绝 `local` 的用例。
 
 ## 4. 出网要求（供首尔部署会话使用）
@@ -53,3 +53,59 @@
 ## 7. 外汇参考价
 
 ECB 每日参考汇率每个工作日约 16:00（欧洲中部时间）公布一次，只供参考，**不得作为可成交报价**，也不得用于脱锚判断。可用于跨币种的展示换算与人工核对。建议接口只返回 `{pair, rate, asOf, source:"ECB"}`，按工作日加一天过期，与 `market_books` 分开存放，类型上不能传入报价。法币成交仍等 D5 确认的经纪商 FIX 行情。
+
+## 8. A 组结果
+
+2026-12-24 完成 A 组代码与单测，**数据库集成、浏览器和全量变异待 CI**。
+
+### 与设计的差别
+
+- 注入开关有两个，盘口正文在 `bootstrap`，来源名 `market.SyntheticOrigin` 在 `domain/market`，后者供本地 FIX 回放和读写校验共用。缺任一个都视为未注入。
+- 价格梯的来源一栏改为显示实际来源，不再固定显示内部通道名。
+- 汇率要求「4 秒内的样本」参与合成，对外有效期按最早样本起 5 秒，因此失联后最迟 5 秒停成。
+
+### 反例
+
+| 规则 | 用例 | 登记变异 |
+|---|---|---|
+| 空来源不能启动 | `TestExplicitMarketSource`、`TestSyntheticBook` | 4 |
+| `local`、空或未知来源的盘口不能写入或读取 | `TestMarketOrigin`、前端 `marketDepth` 两份 | 4 |
+| 三源全断、单源过期、互差超 50 bps | `TestPegSelection`、`TestPegDisagreement`、`TestPegWatch` | 12 |
+| 汇率缺失时撤掉观察值，时刻取较早者 | `TestPegObservation`、`TestPegValidity`、`TestMarketPeg` | 9 |
+| 直接结算币对偏离即停，两端都查 | `TestSpotAndStableRoutes`、`TestDeskMarketLease` | 5 |
+| 三家报文、缓存与竞价状态 | `TestPublicPeg`、`TestCoinbaseCache`、`TestCoinbaseWire` | 6 |
+| 报价证据可还原，回放来源不冒充公开源 | `TestReconciliationRebuild`、`TestReadinessRequiresFreshAuthority` | 2 |
+| 成交提交前汇率过期、偏离或来源不明 | `TestPegLease`（真实数据库） | 4，未执行 |
+| 发布包不得带合成盘口 | `test_fixed_book_is_never_released` | Python 用例，无变异框架 |
+
+Go 新增 42 条，总数 1457。数据库新增 4 条，总数 796。
+
+### 执行记录
+
+| 命令 | 结果 |
+|---|---|
+| 改动的 7 个 Go 包 `go test -coverprofile` | 通过，语句均 100% |
+| `go test ./internal/...`、`go vet`（含 `integration pgrestart connected` 标签） | 通过 |
+| 本次新增的 42 条 Go 变异 | 最终写法逐条检出 |
+| `node --test tests/*.test.mjs`、`python3 -B -m unittest discover -s tests`、`tests/check_tracker.py` | 26 项、542 项通过，清单一致 |
+| 深度面板与契约单测、`pnpm run typecheck`、`pnpm run lint` | 通过 |
+| 用真实二进制打包 | 普通构建可打包，带注入的构建被拒绝 |
+| 三家 USDT/USD 公开接口只读核对 | 应答结构与解析一致，中价约 0.9989 |
+
+**未执行**：数据库集成与重启测试（本机没有 PostgreSQL 19.0，只做了编译和 `vet`）、4 条数据库变异、全量变异、整体覆盖率门禁、`check_services`、`check_receipts`、`check_review`、`check_rollback`、浏览器、镜像和负载。新 worker 没有连真实行情跑过完整链路。
+
+### 遗留
+
+1. **BTC 美元标记仍是固定 70000**，敞口、名义额和单笔上限在 B 组完成前与市价有偏差。库存仍每 5 秒续期、测试网费率仍为 0.001，属 C 组。
+2. 首尔作业文件和其检查脚本的 worker 参数还没有 `--market multi`，换镜像前必须补上，并放行[所列域名](../../deploy/README.md#行情来源与出网)。
+3. 真实行情下手工操作的成交额不再是 `3503.5`，内置合成凭据核销不了，手工收付演示要等 C 组。
+
+### 待裁定，当前按保守做法
+
+| 事项 | 当前做法 | 依据 |
+|---|---|---|
+| 脱锚阈值 | ±50 bps，买卖两端都须在内 | 方案 08 §4.5 |
+| 来源互差阈值 | 50 bps，超过即全部不可用 | 与脱锚阈值取同值，无签认 |
+| 可用来源的最少家数 | 1 家即可报价 | 任务要求「取可用且未过期者」。改为至少 2 家更稳，但更易停报 |
+| 测试网是否也查真实 USDT/USD | 查 | 测试网没有该币对的可信价格 |
+| 汇率中断的提示 | 沿用无报价与行情不可用，不新增健康项 | 健康与指标契约条数固定 |

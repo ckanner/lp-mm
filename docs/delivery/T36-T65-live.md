@@ -11,7 +11,7 @@
 | `mise run dev:kraken` | [Kraken](https://docs.kraken.com/api/docs/rest-api/get-order-book/) 的 `/0/public/Depth?pair=XBTUSDT&count=5` | Kraken 公开行情 |
 | `mise run dev:multi` | 同时读取以上三家，每次只发布一家整簿 | 当前来源的名称，不能显示为 multi 或合并深度 |
 
-按[独立进程说明](../../deploy/README.md)启动时，仅给 worker 添加 `--market bitstamp`、`--market kraken` 或 `--market multi`。不传授权文件。默认 `mise run dev` 仍用合成行情。公开模式的客户成交、资金变化都留在本机测试账内，不向交易所发委托。独立[币安现货测试网](./T34-live.md)不能参与三源选择。
+按[独立进程说明](../../deploy/README.md)启动时，仅给 worker 添加 `--market bitstamp`、`--market kraken` 或 `--market multi`。不传授权文件。`mise run dev` 与 `mise run dev:multi` 相同，合成行情[仅限测试](./REAL-data.md)。公开模式的客户成交、资金变化都留在本机测试账内，不向交易所发委托。独立[币安现货测试网](./T34-live.md)不能参与三源选择。
 
 1. 核对买卖各五档，观察时间在新数据到达时推进。收起面板后停止浏览器轮询。
 2. 在「参考数量 BTC」填 `0.001`，点「刷新参考盘」。当买侧可用时，点「卖 1」预填买入，检查数量、单价和有效时间。参考盘取当次核价的来源，展开的订单簿会独立刷新。二者可能不同。
