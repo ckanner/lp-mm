@@ -580,6 +580,8 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	for _, name := range names[1:30] {
 		_, down = extendSchema(t, d, name)
 	}
+	// Admission reads the last one, so it has to be there before the first quote.
+	extendSchema(t, d, names[managedMigrationCount-1])
 	var material [32]byte
 	_, err := rand.Read(material[:])
 	requireOK(t, err)
@@ -595,7 +597,7 @@ func TestInfraManagedColdRestore(t *testing.T) {
 	q := orders.Request{Pair: btcRisk.Instrument, Side: "BUY"}
 	orderQuote(t, d, scope, q, orders.ErrUnavailable)
 	paymentBothSides(t, board, accounts.Unallocated)
-	for _, name := range names[33:] {
+	for _, name := range names[33 : managedMigrationCount-1] {
 		extendSchema(t, d, name)
 	}
 	checkWindows := coldVenueWindows(t, d)
