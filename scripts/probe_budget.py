@@ -363,7 +363,9 @@ CASES = (
      "TestWalletKYCTables/submission_of_another_application's_draft", "want LP013 draft has changed"),
     ("00041_wallet_cashflows", "a.subaccount = rule.revenue AND e.currency = asset", "a.subaccount = rule.revenue",
      "TestWalletJournalAccounts/fee_in_another_currency", "want LP014 journal moved another amount"),
-    ("00041_wallet_cashflows", "b.entity_id = org AND b.bounce_id = bounce) x;", "b.entity_id = org) x;",
+    ("00041_wallet_cashflows", "b.entity_id = org AND b.bounce_id = bounce) x;",
+     # One wrong row and always the same one, or the order of the rows decides.
+     "b.entity_id = org AND b.bounce_id = (SELECT min(o.bounce_id) FROM wallet_payout_bounces o WHERE o.bounce_id <= bounce)) x;",
      "TestWalletOverpayments", "payout_id='r7'"),
     ("00038_wallet_auth", "bool_or(k LIKE '%\\_hmac') AND ", "",
      "TestWalletAuthTables", "sealed value alone was not refused"),
