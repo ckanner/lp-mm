@@ -13,6 +13,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
+	"google.golang.org/protobuf/proto"
+
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	routes "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
 )
@@ -51,11 +53,16 @@ type Wallet struct {
 	Browser
 	// Problem encodes a code of the shared table with its HTTP status. The
 	// codec belongs to the wire adapter, which this package may not import.
-	Problem func(code, requestID string) (int, []byte)
+	Problem func(code, requestID, retryAt string) (int, []byte)
+	// Accounts is missing in a process without the keys of the customers. Then
+	// no route has a use case, and Decode and Encode are not needed.
+	Accounts Accounts
+	Decode   func([]byte, proto.Message) error
+	Encode   func(proto.Message) ([]byte, error)
 }
 
 func (w Wallet) Bind(h *server.Hertz) error {
-	if !w.valid() || w.Site != id.Wallet || w.Problem == nil {
+	if !w.valid() || w.Site != id.Wallet || w.Problem == nil || w.Accounts != nil && (w.Decode == nil || w.Encode == nil) {
 		return id.ErrInvalid
 	}
 	found := false
@@ -77,15 +84,14 @@ func (w Wallet) Bind(h *server.Hertz) error {
 	return nil
 }
 
-// No wallet use case exists yet. Refuse without touching storage: UNAVAILABLE
-// promises the caller that the request was certainly not accepted.
+// pending judges a request by its origin and size before anything looks into it.
 //
 // All attachment routes share the slots. A request holds one from before its
 // body is read until its handler ends, however it ends. Without a free slot it
 // is refused unread, which also closes the connection. Other routes never wait.
 func (w Wallet) pending(route string, slots chan struct{}) app.HandlerFunc {
 	limit, upload := routes.BodyLimits[route], slices.Contains(routes.UploadRoutes, route)
-	return func(_ context.Context, c *app.RequestContext) {
+	return func(ctx context.Context, c *app.RequestContext) {
 		r, err := w.admit(c)
 		if err != nil {
 			w.refuse(c, r, "FORBIDDEN")
@@ -117,7 +123,7 @@ func (w Wallet) pending(route string, slots chan struct{}) app.HandlerFunc {
 		case size > 0 && (c.IsGet() || string(c.Method()) == consts.MethodDelete):
 			w.refuse(c, r, "INVALID_REQUEST")
 		default:
-			w.refuse(c, r, "UNAVAILABLE")
+			w.serve(ctx, c, r, route)
 		}
 	}
 }
@@ -146,7 +152,11 @@ func receive(c *app.RequestContext, limit int, upload bool) (int, error) {
 }
 
 func (w Wallet) refuse(c *app.RequestContext, r id.Request, code string) {
-	status, body := w.Problem(code, r.RequestID)
+	w.refuseUntil(c, r, code, time.Time{})
+}
+
+func (w Wallet) refuseUntil(c *app.RequestContext, r id.Request, code string, retry time.Time) {
+	status, body := w.Problem(code, r.RequestID, instant(retry))
 	c.Data(status, "application/json", body)
 }
 

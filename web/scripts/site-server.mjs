@@ -128,6 +128,15 @@ function end(res, status) {
   res.end();
 }
 
+// The wallet also knows a browser by a cookie of its own.
+function own(config, cookie) {
+  const [name] = cookie.split("=", 1);
+  return (
+    name === `__Host-lpmm-${config.app}` ||
+    (config.app === "wallet" && name === "__Host-lpmm-wallet-device")
+  );
+}
+
 const allowed = [
   "origin",
   "sec-fetch-site",
@@ -147,8 +156,7 @@ function upstream(config, req, large) {
   for (const name of allowed) {
     if (req.headers[name] !== undefined) headers[name] = req.headers[name];
   }
-  const cookie = `__Host-lpmm-${config.app}=`;
-  const tokens = (req.headers.cookie ?? "").split(/;\s*/).filter((part) => part.startsWith(cookie));
+  const tokens = (req.headers.cookie ?? "").split(/;\s*/).filter((part) => own(config, part));
   if (tokens.length) headers.cookie = tokens.join("; ");
   return new Promise((resolve, reject) => {
     // A failed write may already have committed. Never replay or redirect it.
@@ -223,7 +231,7 @@ async function proxy(config, req, res) {
       if (value !== undefined) res.setHeader(key, value);
     }
     for (const value of response.headers["set-cookie"] ?? []) {
-      if (value.startsWith(`__Host-lpmm-${config.app}=`)) res.appendHeader("set-cookie", value);
+      if (own(config, value)) res.appendHeader("set-cookie", value);
     }
     res.writeHead(response.statusCode);
     response.on("error", () => res.destroy());

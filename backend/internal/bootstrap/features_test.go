@@ -212,17 +212,21 @@ func TestUnknownSurface(t *testing.T) {
 }
 
 func TestWalletProblem(t *testing.T) {
-	status, body := walletProblem("UNAVAILABLE", "R1")
+	status, body := walletProblem("UNAVAILABLE", "R1", "")
 	if status != 503 || string(body) != "{\"code\":\"UNAVAILABLE\",\"requestId\":\"R1\",\"fields\":[]}" {
 		t.Fatalf("%d %s", status, body)
 	}
-	if status, _ = walletProblem("ATTACHMENT_TOO_LARGE", "R1"); status != 413 {
+	if status, _ = walletProblem("ATTACHMENT_TOO_LARGE", "R1", ""); status != 413 {
 		t.Fatal(status)
+	}
+	const retry = "2026-01-02T03:04:05.678Z"
+	if status, body = walletProblem("RATE_LIMITED", "R1", retry); status != 429 || !strings.Contains(string(body), "\"retryAt\":\""+retry+"\"") {
+		t.Fatalf("%d %s", status, body)
 	}
 	defer func() {
 		if recover() == nil {
 			t.Fatal("undeclared code sent")
 		}
 	}()
-	walletProblem("SECRET", "R1")
+	walletProblem("SECRET", "R1", "")
 }

@@ -214,17 +214,22 @@ END;
 $$;
 -- +goose StatementEnd
 
--- A changed password or address makes every older link and login stale. Lock the
--- user so that the change and the use of a link cannot both succeed.
+-- A changed password or address makes every older link and login stale, and a
+-- disabled user gets no new one. Lock the user so that the change and the use of
+-- a link cannot both succeed.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_current_identity() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     live bigint;
+    state text;
 BEGIN
-    SELECT identity_revision INTO live FROM wallet_users
+    SELECT identity_revision, status INTO live, state FROM wallet_users
     WHERE entity_id = NEW.entity_id AND uid = NEW.uid FOR NO KEY UPDATE;
     IF live <> NEW.identity_revision THEN
         RAISE EXCEPTION 'the identity has changed since' USING ERRCODE = 'LP013';
+    END IF;
+    IF state <> 'ACTIVE' THEN
+        RAISE EXCEPTION 'the user is disabled' USING ERRCODE = 'LP013';
     END IF;
     RETURN NEW;
 END;
@@ -260,6 +265,8 @@ CREATE TABLE wallet_users (
     PRIMARY KEY (entity_id, uid),
     CONSTRAINT wallet_users_email UNIQUE (entity_id, email_hmac)
 );
+-- Finds an address under a key that the asking process does not have.
+CREATE INDEX wallet_users_email_key ON wallet_users (entity_id, email_hmac_key_version);
 
 CREATE TABLE wallet_login_credentials (
     entity_id text NOT NULL,
@@ -401,6 +408,7 @@ CREATE TABLE wallet_email_changes (
     new_email_hmac_key_version integer NOT NULL CHECK (new_email_hmac_key_version > 0),
     -- False when the old address was never verified.
     old_required boolean NOT NULL,
+    -- Each one needs the used link that went to that address.
     old_confirmed_at timestamptz,
     new_confirmed_at timestamptz,
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED', 'EXPIRED', 'CANCELLED')),
@@ -435,6 +443,45 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- +goose StatementBegin
+CREATE FUNCTION wallet_email_change_proof() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    old_side boolean := NEW.old_confirmed_at IS NOT NULL AND (TG_OP = 'INSERT' OR OLD.old_confirmed_at IS NULL);
+    new_side boolean := NEW.new_confirmed_at IS NOT NULL AND (TG_OP = 'INSERT' OR OLD.new_confirmed_at IS NULL);
+    used bytea[] := ARRAY(SELECT k.target_email_hmac FROM wallet_email_tokens k WHERE k.entity_id = NEW.entity_id AND k.uid = NEW.uid
+        AND k.purpose = 'CHANGE_EMAIL' AND k.subject_id = NEW.change_id AND k.identity_revision = NEW.identity_revision AND k.consumed_at IS NOT NULL);
+BEGIN
+    IF old_side AND NEW.old_email_hmac <> ALL (used) OR new_side AND NEW.new_email_hmac <> ALL (used) THEN
+        RAISE EXCEPTION 'no used link confirms this address' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- A link goes to the address of its user, or to one of the two addresses of the
+-- change that is still open.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_token_target() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.purpose = 'CHANGE_EMAIL' AND NOT EXISTS (
+        SELECT FROM wallet_email_changes c WHERE c.entity_id = NEW.entity_id AND c.uid = NEW.uid AND c.change_id = NEW.subject_id AND c.status = 'PENDING'
+          AND (NEW.target_email_hmac, NEW.target_email_hmac_key_version) IN ((c.old_email_hmac, c.old_email_hmac_key_version), (c.new_email_hmac, c.new_email_hmac_key_version))
+    ) OR NEW.purpose <> 'CHANGE_EMAIL' AND NOT EXISTS (
+        SELECT FROM wallet_users u WHERE u.entity_id = NEW.entity_id AND u.uid = NEW.uid
+          AND (NEW.target_email_hmac, NEW.target_email_hmac_key_version) = (u.email_hmac, u.email_hmac_key_version)
+    ) THEN
+        RAISE EXCEPTION 'the link would go to another address' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_email_tokens_target BEFORE INSERT ON wallet_email_tokens
+    FOR EACH ROW EXECUTE FUNCTION wallet_token_target();
+
+CREATE TRIGGER wallet_email_changes_proof BEFORE INSERT OR UPDATE OF old_confirmed_at, new_confirmed_at ON wallet_email_changes
+    FOR EACH ROW EXECUTE FUNCTION wallet_email_change_proof();
 CREATE TRIGGER wallet_email_changes_clock BEFORE INSERT OR UPDATE ON wallet_email_changes
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'old_confirmed_at', 'new_confirmed_at', '+status_at');
 CREATE TRIGGER wallet_email_changes_columns BEFORE UPDATE OR DELETE ON wallet_email_changes
@@ -455,11 +502,18 @@ CREATE TRIGGER wallet_email_changes_use BEFORE UPDATE OF status ON wallet_email_
 CREATE TRIGGER wallet_email_changes_expiry BEFORE UPDATE ON wallet_email_changes
     FOR EACH ROW WHEN (NEW.status IN ('PENDING', 'COMPLETED')) EXECUTE FUNCTION wallet_unexpired();
 
--- Revisions only grow. Whatever proves who the customer is also ends every
--- session and link issued before. A new address needs its finished change.
+-- Revisions only grow. Whatever proves who the customer is, and whether the
+-- account may be used, also ends every session and link issued before. A new
+-- address needs its finished change, a verified one the used link that went there.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_user_security() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.email_verified_at IS NOT NULL THEN
+            RAISE EXCEPTION 'nobody has verified this address' USING ERRCODE = 'LP013';
+        END IF;
+        RETURN NEW;
+    END IF;
     IF wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
         RETURN NEW;
     END IF;
@@ -468,7 +522,7 @@ BEGIN
         RAISE EXCEPTION 'a credential cannot return to an older revision' USING ERRCODE = 'LP013';
     END IF;
     IF (NEW.login_revision <> OLD.login_revision OR (NEW.email_hmac, NEW.email_hmac_key_version) <> (OLD.email_hmac, OLD.email_hmac_key_version)
-        OR NEW.fund_revision <> OLD.fund_revision) AND NEW.identity_revision = OLD.identity_revision THEN
+        OR NEW.fund_revision <> OLD.fund_revision OR NEW.status <> OLD.status) AND NEW.identity_revision = OLD.identity_revision THEN
         RAISE EXCEPTION 'a credential change must end older sessions' USING ERRCODE = 'LP013';
     END IF;
     -- The sealed address counts as well: the mails go there.
@@ -482,6 +536,13 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'the new address is not confirmed' USING ERRCODE = 'LP013';
     END IF;
+    -- The confirmed new address above is verified by its own link.
+    IF OLD.email_verified_at IS NULL AND NEW.email_verified_at IS NOT NULL AND NEW.email_hmac = OLD.email_hmac AND NOT EXISTS (
+        SELECT FROM wallet_email_tokens k WHERE k.entity_id = NEW.entity_id AND k.uid = NEW.uid AND k.purpose = 'VERIFY_EMAIL'
+          AND k.consumed_at IS NOT NULL AND k.identity_revision = OLD.identity_revision AND k.target_email_hmac = OLD.email_hmac
+    ) THEN
+        RAISE EXCEPTION 'nobody has verified this address' USING ERRCODE = 'LP013';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -493,7 +554,7 @@ CREATE TRIGGER wallet_users_columns BEFORE UPDATE OR DELETE ON wallet_users
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('email_cipher', 'email_key_version', 'email_hmac', 'email_hmac_key_version', 'email_verified_at', 'locale', 'status', 'identity_revision', 'login_revision', 'fund_revision');
 CREATE TRIGGER wallet_users_once_email_verified_at BEFORE UPDATE OF email_verified_at ON wallet_users
     FOR EACH ROW WHEN (OLD.email_verified_at IS NOT NULL AND NEW.email_hmac = OLD.email_hmac) EXECUTE FUNCTION wallet_once();
-CREATE TRIGGER wallet_users_security BEFORE UPDATE ON wallet_users
+CREATE TRIGGER wallet_users_security BEFORE INSERT OR UPDATE ON wallet_users
     FOR EACH ROW EXECUTE FUNCTION wallet_user_security();
 
 CREATE TABLE wallet_sessions (
@@ -520,6 +581,27 @@ CREATE TRIGGER wallet_sessions_columns BEFORE UPDATE OR DELETE ON wallet_session
 CREATE TRIGGER wallet_sessions_once_revoked_at BEFORE UPDATE OF revoked_at ON wallet_sessions
     FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_sessions_open BEFORE INSERT ON wallet_sessions
+    FOR EACH ROW EXECUTE FUNCTION wallet_current_identity();
+
+-- A browser in which this customer has signed in. Others can use up the guesses
+-- of an address everywhere else, but not in here.
+CREATE TABLE wallet_devices (
+    device_hash bytea PRIMARY KEY CHECK (octet_length(device_hash) = 32),
+    entity_id text NOT NULL,
+    uid text NOT NULL,
+    identity_revision bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    FOREIGN KEY (entity_id, uid) REFERENCES wallet_users (entity_id, uid),
+    CONSTRAINT wallet_device_life CHECK (expires_at > created_at AND expires_at <= created_at + interval '180 days')
+);
+
+CREATE INDEX wallet_devices_user ON wallet_devices (entity_id, uid);
+CREATE TRIGGER wallet_devices_clock BEFORE INSERT ON wallet_devices
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER wallet_devices_facts BEFORE UPDATE OR DELETE ON wallet_devices
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+CREATE TRIGGER wallet_devices_open BEFORE INSERT ON wallet_devices
     FOR EACH ROW EXECUTE FUNCTION wallet_current_identity();
 
 CREATE TABLE wallet_security_cooldowns (
@@ -567,7 +649,8 @@ CREATE TRIGGER wallet_security_events_facts BEFORE UPDATE OR DELETE ON wallet_se
 
 CREATE TABLE wallet_login_guards (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    kind text NOT NULL CHECK (kind IN ('EMAIL', 'IP')),
+    -- PAIR is one address from one source. The last three count mails.
+    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'SIGNUP', 'MAIL', 'FORGOT')),
     subject_hmac bytea NOT NULL CHECK (octet_length(subject_hmac) = 32),
     subject_hmac_key_version integer NOT NULL CHECK (subject_hmac_key_version > 0),
     failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
@@ -703,14 +786,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_devices, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
+    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_devices', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live wallet identities in %', kept USING ERRCODE = 'LP007';
@@ -721,6 +804,6 @@ $$;
 -- +goose StatementEnd
 ALTER TABLE wallet_users DROP CONSTRAINT wallet_users_login, DROP CONSTRAINT wallet_users_fund;
 DROP TABLE wallet_mail_outbox, wallet_recoveries, wallet_login_guards, wallet_security_events, wallet_security_cooldowns,
-    wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
+    wallet_devices, wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
     wallet_login_credentials, wallet_users, wallet_rekeys, wallet_key_versions;
-DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_user_security(), wallet_lock_held();
+DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_email_change_proof(), wallet_token_target(), wallet_user_security(), wallet_lock_held();

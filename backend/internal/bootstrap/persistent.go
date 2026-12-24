@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"slices"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
@@ -112,6 +114,9 @@ type persistentService struct {
 	db      localCluster
 	proxies map[id.Surface]string
 	pin     pinGeneration
+	// Both are missing in every process but the wallet.
+	accounts httpapi.Accounts
+	courier  *walletauth.Courier
 }
 
 func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) error {
@@ -128,7 +133,16 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 		return persistentService{}, err
 	}
 	trading, control, console := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
-	return persistentService{localSites: &localSites{
+	var accounts httpapi.Accounts
+	var courier *walletauth.Courier
+	if cfg.customers != nil {
+		if accounts, courier, err = walletAccounts(cfg.customers, db); err != nil {
+			return persistentService{}, err
+		}
+	} else if cfg.Action == "wallet" {
+		slog.Warn("钱包未配置客户密钥，认证接口全部不可用")
+	}
+	return persistentService{accounts: accounts, courier: courier, localSites: &localSites{
 		enabled:       cfg.enabled,
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
@@ -165,6 +179,9 @@ func (r persistentService) start(ctx context.Context, cfg persistentConfig, list
 		group, ctx := errgroup.WithContext(ctx)
 		for _, s := range surfaces {
 			group.Go(func() error { return r.listen(ctx, listen, s.site, s.addr, s.origin) })
+		}
+		if r.courier != nil {
+			group.Go(func() error { return r.courier.Run(ctx) })
 		}
 		return group.Wait()
 	}
@@ -224,14 +241,18 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.operate}).Bind(h))
 	case id.Wallet:
 		h := httpapi.CustomerWallet(secure)
-		return h, httpapi.Wallet{Browser: b, Problem: walletProblem}.Bind(h)
+		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)
 	}
 	return nil, errSurface
 }
 
 // Status and body come from the shared contract table, never from a literal.
-func walletProblem(code, requestID string) (int, []byte) {
-	body, err := wire.EncodeWallet(&walletpb.WalletProblem{Code: code, RequestId: requestID})
+func walletProblem(code, requestID, retryAt string) (int, []byte) {
+	problem := &walletpb.WalletProblem{Code: code, RequestId: requestID}
+	if retryAt != "" {
+		problem.RetryAt = &retryAt
+	}
+	body, err := wire.EncodeWallet(problem)
 	if err != nil {
 		panic("invalid wallet problem")
 	}
