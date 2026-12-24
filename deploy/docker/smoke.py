@@ -35,11 +35,24 @@ for (const name of Object.keys(files)) {
 }
 assert.equal((await request("/site.mjs"))[0], 404);
 assert.equal((await request("/app", "other.example.test"))[0], 403);
-assert.equal((await request(role === "ops" ? "/ops/v1/test" : "/v1/test"))[0], 502);
+const api = {platform: "/v1/test", ops: "/ops/v1/test", wallet: "/wallet/v1/session"};
+assert.equal((await request(api[role]))[0], 502);
+// The wallet forwards only contract routes, and no site another site's calls.
+if (role === "wallet") assert.equal((await request("/wallet/v1/test"))[0], 404);
+for (const other of Object.keys(api).filter(name => name !== role))
+  assert.equal((await request(api[other]))[0], 404);
 """
 
 
+def refuse_start(command, reason):
+    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    if result.returncode != 1 or reason not in result.stderr:
+        raise ValueError(f"{command[-1]} 缺少私有配置时应拒绝启动")
+
+
 def site(image, role, version, run):
+    # Without certificates there is nothing to serve, not even over HTTP.
+    refuse_start([*run, "--rm", image], "at configuration (file:///app/site.mjs")
     with tempfile.TemporaryDirectory() as tmp:
         # Only the test subdirectory is visible to the non-root container.
         config = Path(tmp) / "tls"
@@ -89,11 +102,8 @@ def check(tags, version, commit, arch, digest):
             raise ValueError("镜像用户不符")
         if role == "backend":
             subprocess.run([*run, "--rm", image["Id"], "--help"], check=True, stderr=subprocess.PIPE, timeout=10)
-            for action in ("worker", "platform", "ops"):
-                result = subprocess.run([*run, "--rm", image["Id"], "--action", action],
-                                        capture_output=True, text=True, timeout=10)
-                if result.returncode != 1 or "常驻配置无效" not in result.stderr:
-                    raise ValueError(f"{action} 缺少私有配置时应拒绝启动")
+            for action in ("worker", "platform", "ops", "wallet"):
+                refuse_start([*run, "--rm", image["Id"], "--action", action], "常驻配置无效")
         else:
             site(image["Id"], role, version, run)
         print(f"{role} isolated smoke OK")

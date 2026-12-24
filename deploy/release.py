@@ -13,8 +13,23 @@ import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-SITES = ("platform", "ops")
+SITES = ("platform", "ops", "wallet")
 ARCHES = ("amd64", "arm64")
+WALLET_ROUTE = re.compile(r"(?:GET|POST|PUT|DELETE) /wallet/v1(?:/:?[\w-]+)+", re.ASCII)
+# The build refuses foreign modules. Scan the text of each product as well, and
+# prove with the other real products that the scan can tell them apart.
+SCAN = """
+import assert from "node:assert/strict";
+import { features, marks, verifyProduct } from "./scripts/product.mjs";
+const sites = Object.keys(features);
+assert.deepEqual(process.argv.slice(1).sort(), sites.toSorted());
+for (const site of sites) {
+  const found = marks(".", site);
+  verifyProduct(`apps/${site}/dist`, site, found);
+  for (const other of sites.filter((name) => name !== site))
+    assert.throws(() => verifyProduct(`apps/${other}/dist`, site, found), /混入|其他站点的接口/);
+}
+"""
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----", re.I)
 
 
@@ -45,7 +60,16 @@ def site_files(directory, name):
                 "非法站点资源路径")
         result[key] = regular(directory / key)
         require(digest(result[key]) == expected, "站点资源不符合构建清单")
-    result["site.json"] = json.dumps({"entry": name, "files": files}, sort_keys=True).encode()
+    meta = {"entry": name, "files": files}
+    # The wallet site forwards only the contract routes listed here, each with
+    # its own body limit. Without them it refuses to start.
+    limits = manifest.get("limits")
+    require((limits is not None) == (name == "wallet"), "只有钱包站点携带路由上限")
+    if limits is not None:
+        require(limits and all(WALLET_ROUTE.fullmatch(route) and type(size) is int and size > 0
+                               for route, size in limits.items()), "钱包路由上限无效")
+        meta["limits"] = limits
+    result["site.json"] = json.dumps(meta, sort_keys=True).encode()
     return result
 
 
@@ -73,7 +97,7 @@ def verify(directory, expected):
     meta = json.loads(regular(directory / "release.json"))
     arch = meta["arch"]
     require(arch in ARCHES and re.fullmatch("[0-9a-f]{40}", meta["commit"]), "版本或架构不符")
-    names = {"SHA256SUMS", "release.json", f"lpmm-linux-{arch}.tar", "platform.tar", "ops.tar"}
+    names = {"SHA256SUMS", "release.json", f"lpmm-linux-{arch}.tar", *(f"{site}.tar" for site in SITES)}
     require({p.name for p in directory.iterdir()} == names and sums == checksums(directory),
             "制品列表或内容已变化")
     return meta
@@ -141,6 +165,7 @@ def compile_packages(work, out, arch):
             output("sh", "-ec", "pnpm --version") == tools["pnpm"], "构建工具版本与 mise.toml 不一致")
     dependencies(web, ROOT / "web")
     subprocess.run(["node", "scripts/build.mjs"], cwd=web, env=env, check=True)
+    subprocess.run(["node", "--input-type=module", "-e", SCAN, *SITES], cwd=web, env=env, check=True)
     subprocess.run(["go", "mod", "verify"], cwd=backend, env=env, check=True)
     subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
                     "-o", work / "lpmm", "./cmd/lpmm"], cwd=backend, env=env, check=True)
