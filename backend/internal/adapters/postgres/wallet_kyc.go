@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -19,22 +20,26 @@ func (s *WalletAuth) Draft(ctx context.Context, uid string) (out kyc.Record, err
 		if errors.Is(err, pgx.ErrNoRows) {
 			return walletauth.ErrMissing, nil
 		}
-		if err != nil {
-			return granted, err
+		if err == nil {
+			out, err = s.stored(ctx, f, uid, row)
 		}
-		content, err := s.vault.kyc.unseal(row.PayloadKeyVersion, kycDraftPlace(s.entity, uid, row.ApplicationID, row.Revision, row.ApplicantType, row.SchemaVersion), row.PayloadCipher)
-		if err != nil {
-			return granted, err
-		}
-		out = kyc.Record{ID: row.ApplicationID, Type: row.ApplicantType, Revision: row.Revision, Schema: row.SchemaVersion, Content: content, SavedAt: moment(row.UpdatedAt)}
-		out.Papers, err = s.papers(ctx, f, uid)
 		return granted, err
 	})
 	return out, err
 }
 
+func (s *WalletAuth) stored(ctx context.Context, f *Facts, uid string, row db.KycDraftRow) (kyc.Record, error) {
+	content, err := s.vault.kyc.unseal(row.PayloadKeyVersion, kycDraftPlace(s.entity, uid, row.ApplicationID, row.Revision, row.ApplicantType, row.SchemaVersion), row.PayloadCipher)
+	if err != nil {
+		return kyc.Record{}, err
+	}
+	papers, err := s.papers(ctx, f, uid)
+	return kyc.Record{ID: row.ApplicationID, Type: row.ApplicantType, Revision: row.Revision, Schema: row.SchemaVersion, Content: content, Papers: papers, SavedAt: moment(row.UpdatedAt)}, err
+}
+
 // SaveDraft holds the user, as a submission and a change of keys do. The number
-// of the application stays the one of its first draft.
+// of the application stays the one of its first draft. The change that is stored
+// already, to the letter, gives the same answer again.
 func (s *WalletAuth) SaveDraft(ctx context.Context, who kyc.Customer, in kyc.Record) (kyc.Record, error) {
 	err := s.decide(ctx, "save draft", func(f *Facts) (walletauth.Refusal, error) {
 		user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
@@ -53,6 +58,16 @@ func (s *WalletAuth) SaveDraft(ctx context.Context, who kyc.Customer, in kyc.Rec
 		old, err := f.q.KycDraft(ctx, db.KycDraftParams{EntityID: s.entity, Uid: who.UID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return granted, err
+		}
+		if err == nil && in.Revision == old.Revision {
+			last, err := s.stored(ctx, f, who.UID, old)
+			if err != nil {
+				return granted, err
+			}
+			if last.Type == in.Type && last.Schema == in.Schema && bytes.Equal(last.Content, in.Content) {
+				in = last
+				return granted, nil
+			}
 		}
 		if in.Revision != old.Revision+1 {
 			return walletauth.Refusal{Code: kyc.Stale}, nil

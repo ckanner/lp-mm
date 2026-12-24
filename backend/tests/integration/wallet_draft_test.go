@@ -68,6 +68,18 @@ func TestWalletDraft(t *testing.T) {
 		_, err = papers.SaveDraft(ctx, me, typed(base, "Late Ltd"))
 		answered(t, err, "KYC_STALE")
 	}
+	// The answer to a change may get lost. Sent again it gives the same one, also
+	// through another process, and nothing is written twice.
+	for _, again := range []kyc.Service{papers, elsewhere} {
+		got, err := again.SaveDraft(ctx, me, typed(1, "Second Ltd"))
+		if answered(t, err, ""); !reflect.DeepEqual(got, second) {
+			t.Fatal("another answer", got.Revision)
+		}
+	}
+	person := typed(1, "Second Ltd")
+	person.Form = kyc.Form{Type: kyc.Individual}
+	_, err = papers.SaveDraft(ctx, me, person)
+	answered(t, err, "KYC_STALE")
 	mine("Second Ltd")
 	if second.ID != first.ID || second.Revision != 2 {
 		t.Fatal("another application", second.Revision)

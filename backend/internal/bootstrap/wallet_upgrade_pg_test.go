@@ -386,6 +386,8 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 	checkLocal(t, err)
 	asked, err := service.ReadRecovery(ctx, pass.Session)
 	checkLocal(t, err)
+	_, err = worker.Exec(ctx, "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='test',scanned_at=now() WHERE attachment_id=$1", document)
+	checkLocal(t, err)
 	for _, by := range []string{"ops-1", "ops-2"} {
 		_, err = service.ReviewRecovery(ctx, from, walletauth.Review{ID: asked.ID, By: by, Approve: true, Reason: "documents checked"})
 		checkLocal(t, err)

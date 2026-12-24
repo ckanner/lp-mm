@@ -307,9 +307,11 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'PEND
 SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id)), '')::text AS uid;
 
 -- name: ReadWalletRecovery :one
--- Read under the lock of its user, which every change of it takes first.
-SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by FROM wallet_recoveries
-WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
+-- Read under the lock of its user, which every change of it takes first. A
+-- document counts once it has passed the scanner.
+SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by, (attachment_id IS NULL OR EXISTS (
+    SELECT FROM kyc_attachments a WHERE a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id AND a.scan_status = 'CLEAN'))::boolean AS checked
+FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id);
 
 -- name: ReviewWalletRecovery :exec
 UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason) WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);

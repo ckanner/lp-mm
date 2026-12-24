@@ -74,7 +74,8 @@ type Record struct {
 
 // Store keeps one draft for each customer. Save checks in one transaction that
 // the customer may still write, that no application is under way, and that the
-// draft has the revision before the one of the record.
+// draft has the revision before the one of the record. If the draft is that very
+// record already, a repeated Save returns it and writes nothing.
 type Store interface {
 	Draft(ctx context.Context, uid string) (Record, error)
 	SaveDraft(context.Context, Customer, Record) (Record, error)
@@ -94,8 +95,8 @@ func (s Service) ReadDraft(ctx context.Context, who Customer) (Draft, error) {
 	return s.opened(r, err)
 }
 
-// SaveDraft lets a draft be incomplete. After an unknown outcome the customer has
-// to read it again: the same change does not fit twice.
+// SaveDraft lets a draft be incomplete. After an unknown outcome the customer may
+// send the same change again.
 func (s Service) SaveDraft(ctx context.Context, who Customer, c Change) (Draft, error) {
 	switch {
 	case !who.Verified:

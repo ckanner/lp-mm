@@ -686,6 +686,14 @@ func TestWalletRecovery(t *testing.T) {
 		return err
 	}
 	answered(t, review("nothing", "ops-1", true), "NOT_FOUND")
+	// Nobody has seen a document that the scanner has not let through. Another
+	// customer may use the same number.
+	other := c.client(t, d, 2, "other@example.test").pass.Session.UID
+	d.run(t, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version) VALUES('issuer',@a1@,'"+other+"','recoveryIdentity','image/png',10,#a1#,'other',~a1~,1)")
+	const passed = "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='x',scanned_at=now() WHERE attachment_id=@a1@ AND uid"
+	d.run(t, passed+"='"+other+"'")
+	answered(t, review(seen.ID, "ops-1", true), "ATTACHMENT_INVALID")
+	d.run(t, passed+"='"+uid+"'")
 	answered(t, review(seen.ID, "ops-1", true), "")
 	// One person stays one, however the number is written.
 	for _, same := range []string{"ops-1", "OPS-1", " Ops-1 "} {

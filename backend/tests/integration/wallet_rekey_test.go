@@ -21,6 +21,10 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		requireOK(t, err)
 		columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		requireOK(t, err)
+		rows, err = d.a.Query(ctx, "SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND attname ~ '_(hmac|cipher)$' AND NOT attnotnull", table)
+		requireOK(t, err)
+		optional, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		requireOK(t, err)
 		// With another value and version, and what stays the same.
 		change, keys, rest, digest, sealed, lead := []string{}, []string{}, "to_jsonb(r)", "", "", ""
 		for _, c := range columns {
@@ -93,7 +97,21 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			bad["sealed value alone"] = sealed + "=" + sealed + "||'\\x01'," + key + "=" + key + "+1"
 		}
 		for name, sql := range bad {
-			err := d.try(ctx, d.a, "UPDATE "+table+" SET "+sql+one)
+			bad[name] = sql + one
+		}
+		// What a row does not have cannot get another key, and none loses what it has.
+		for _, c := range optional {
+			key := strings.TrimSuffix(c, "_cipher") + "_key_version"
+			rest := strings.TrimPrefix(strings.Replace(","+set, ","+c+"="+c+"||'\\x01',"+key+"="+key+"+1", "", 1), ",")
+			added := c + "=decode(repeat('00',60),'hex')," + key + "=(SELECT max(" + key + ")+1 FROM " + table + ")"
+			empty, full := " WHERE ctid=(SELECT min(ctid) FROM "+table+" WHERE "+c+" IS NULL)", " WHERE ctid=(SELECT min(ctid) FROM "+table+" WHERE "+c+" IS NOT NULL)"
+			bad["new "+c], bad["lost "+c] = added+empty, c+"=NULL,"+key+"=NULL"+full
+			if rest != "" {
+				bad["new "+c+" with another key"], bad["lost "+c+" with another key"] = rest+","+added+empty, rest+","+c+"=NULL,"+key+"=NULL"+full
+			}
+		}
+		for name, sql := range bad {
+			err := d.try(ctx, d.a, "UPDATE "+table+" SET "+sql)
 			var e *pgconn.PgError
 			if !errors.As(err, &e) || e.Code != "LP003" && e.Code != "LP013" {
 				t.Errorf("%s: %s was not refused: %v", table, name, err)

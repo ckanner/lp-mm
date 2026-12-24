@@ -571,6 +571,20 @@ func TestWalletAuthTables(t *testing.T) {
 	d.run(t, "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference,registered_at) VALUES('wallet_users','email_hmac_key_version',3,'owner','case-2','2001-01-01')",
 		"UPDATE wallet_key_versions SET closed_at='2001-01-01' WHERE key_version=2")
 	expect(t, d.b, "(SELECT bool_and(registered_at>now()-interval '10 minutes' AND (closed_at IS NULL)=(key_version=3) AND coalesce(closed_at>=registered_at,true)) FROM wallet_key_versions)")
+	// Another key takes the place of a key, in every column that it changes.
+	for name, c := range map[string][2]string{
+		"no key before":        {`{"a_cipher":"x","a_key_version":null}`, `{"a_cipher":"y","a_key_version":2}`},
+		"no key at all":        {`{"a_cipher":"x","a_key_version":null,"b_cipher":"x","b_key_version":1}`, `{"a_cipher":"y","a_key_version":null,"b_cipher":"y","b_key_version":2}`},
+		"no key after":         {`{"a_hmac":"x","a_hmac_key_version":1}`, `{"a_hmac":"y","a_hmac_key_version":null}`},
+		"value from nothing":   {`{"a_cipher":null,"a_key_version":1}`, `{"a_cipher":"y","a_key_version":2}`},
+		"nothing from a value": {`{"a_hmac":"x","a_hmac_key_version":1}`, `{"a_hmac":null,"a_hmac_key_version":2}`},
+	} {
+		var rotates bool
+		requireOK(t, d.a.QueryRow(t.Context(), "SELECT wallet_rotates($1,$2)", c[0], c[1]).Scan(&rotates))
+		if rotates {
+			t.Error("took for another key:", name)
+		}
+	}
 	// Only the digest moves on. The entry names the key that changed.
 	d.run(t, "UPDATE wallet_users SET email_hmac=#u2@key3#,email_hmac_key_version=email_hmac_key_version+1 WHERE uid='u2'")
 	expect(t, d.b, "(SELECT (old_versions,new_versions)=('{\"email_hmac_key_version\":2}','{\"email_hmac_key_version\":3}') FROM wallet_rekeys ORDER BY rekey_id DESC LIMIT 1)")

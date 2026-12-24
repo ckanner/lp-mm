@@ -73,6 +73,32 @@ func TestWalletSaveDraft(t *testing.T) {
 		t.Error("the first draft", err)
 	}
 	walletPath(t, "a second first draft", steps[:3], stale, save)
+	// The same change again, whose answer was lost. It is written once.
+	in.Revision = 4
+	repeated := []sqlStep{live, free, draftRow(t, "U1"), draftPapers}
+	walletPath(t, "repeated", repeated, nil, save)
+	if _ = walletRun(t, repeated, nil, save); !reflect.DeepEqual(got, draftRecord) {
+		t.Error("another answer", got.ID)
+	}
+	for name, change := range map[string]func(*kyc.Record){
+		"type":    func(r *kyc.Record) { r.Type = "INDIVIDUAL" },
+		"version": func(r *kyc.Record) { r.Schema = 2 },
+		"content": func(r *kyc.Record) { r.Content = append(slices.Clone(draftText), '\n') },
+	} {
+		same := in
+		change(&in)
+		if err := walletRun(t, repeated, nil, save); err != stale {
+			t.Error("another", name, err)
+		}
+		in = same
+	}
+	if err := walletRun(t, []sqlStep{live, free, draftRow(t, "U2")}, nil, save); err != walletauth.ErrUnavailable {
+		t.Error("compared with what does not open", err)
+	}
+	in.Revision = 0
+	if err := walletRun(t, first[:3], nil, save); err != stale {
+		t.Error("repeated what was never there", err)
+	}
 	walletPath(t, "under way", []sqlStep{live, rowOf("KycUnderWay", true)}, walletauth.ErrConflict, save)
 	for _, c := range []struct {
 		user sqlStep

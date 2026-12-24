@@ -208,6 +208,22 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- Whoever releases an account has read the document, and nobody may read one that
+-- has not passed the scanner. The result of a scan is final.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_recovery_checked() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM kyc_attachments a WHERE a.entity_id = NEW.entity_id AND a.uid = NEW.uid
+        AND a.attachment_id = NEW.attachment_id AND a.scan_status = 'CLEAN') THEN
+        RAISE EXCEPTION 'the document of this recovery is not checked' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_recoveries_checked BEFORE UPDATE OF status ON wallet_recoveries
+    FOR EACH ROW WHEN (NEW.status = 'APPROVED' AND NEW.attachment_id IS NOT NULL) EXECUTE FUNCTION wallet_recovery_checked();
+
 -- The parts are counted when the version is committed. One more part later
 -- would exceed the count.
 -- +goose StatementBegin
@@ -400,7 +416,8 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+DROP TRIGGER wallet_recoveries_checked ON wallet_recoveries;
 ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document;
 DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_application_attachments,
     kyc_attachments, kyc_beneficial_owners, kyc_applications, kyc_drafts;
-DROP FUNCTION kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed();
+DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed();
