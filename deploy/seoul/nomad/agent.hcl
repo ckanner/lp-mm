@@ -45,6 +45,14 @@ client {
     path      = "/etc/octoport/ops-api"
     read_only = true
   }
+  host_volume "wallet-site" {
+    path      = "/etc/octoport/wallet-site"
+    read_only = true
+  }
+  host_volume "wallet-api" {
+    path      = "/etc/octoport/wallet-api"
+    read_only = true
+  }
   host_volume "worker" {
     path      = "/etc/octoport/worker"
     read_only = true
