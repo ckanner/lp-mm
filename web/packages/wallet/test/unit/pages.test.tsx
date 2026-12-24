@@ -901,7 +901,8 @@ test("重新发送找回邮件被限流时提示先看邮箱", async () => {
 });
 
 test("重发验证邮件被限流时不提找回邮件，也没有绕过等待的入口", async () => {
-  const sendVerification = no("RATE_LIMITED", soon(60));
+  // Long enough for the way around, had this page one.
+  const sendVerification = no("RATE_LIMITED", soon(1800));
   open("/verify-email", { ...own, emailVerified: false }, { sendVerification });
   await title("page.verifyEmail");
   await press("action.resend");
@@ -1051,18 +1052,22 @@ test("从后台返回后焦点回到原来的输入框，读取较慢的页面�
   expect(field("form.code")).not.toHaveFocus();
 });
 
-test("需要动态码的登录从后台返回，焦点仍在离开时的输入框", async () => {
-  open("/sign-in", null, { signIn: no("OTP_REQUIRED") });
-  await title("page.signIn");
-  await type("form.email", own.email);
-  await type("form.password", secret);
-  await press("action.signIn");
+test("已要求动态码的页面从后台返回，焦点仍在离开时的输入框", async () => {
+  // Signed in, the form is taken away in the background and made anew.
+  open("/change-password", own, { changePassword: no("OTP_REQUIRED") });
+  await title("page.changePassword");
+  await type("form.loginPassword", "old password");
+  await type("form.newPassword", secret);
+  await type("form.repeatNewPassword", secret);
+  await press("page.changePassword");
   await alarm("problem.OTP_REQUIRED");
-  field("form.password").focus();
+  field("form.newPassword").focus();
   await look(true);
+  expect(screen.queryByLabelText(zh("form.newPassword"))).toBeNull();
   await look(false);
-  await title("page.signIn");
-  expect(field("form.password")).toHaveFocus();
+  await title("page.changePassword");
+  expect(field("form.code")).toBeVisible();
+  expect(field("form.newPassword")).toHaveFocus();
 });
 
 test("在后台收到下一步时，不去找已经没有的输入框", async () => {

@@ -1282,7 +1282,7 @@ CASES = [
     ("packages/wallet/src/fields.ts", "[...text.trim()].length < 8", "text.length < 8", "packages/wallet/test/unit/fields.test.ts", "首尾空格不计"),
     ("packages/wallet/src/fields.ts", "return field.kind === \"code\" ? typed.replace(/\\s/g, \"\") : typed;", "return typed.trim();", "packages/wallet/test/unit/fields.test.ts", "密码原样发送"),
     ("packages/wallet/src/route.ts", "const usable = session?.scope === \"FULL\" && session.kycStatus !== \"SUSPENDED\";", "const usable = session !== undefined;", "packages/wallet/test/unit/route.test.ts", "不放宽暂停与恢复会话"),
-    ("packages/wallet/src/Form.tsx", "if (blocked) return;", "", "packages/wallet/test/unit/pages.test.tsx", "锁定期间按服务端时间倒计时"),
+    ("packages/wallet/src/Form.tsx", "event.preventDefault();\n    if (blocked) return;", "event.preventDefault();", "packages/wallet/test/unit/pages.test.tsx", "锁定期间按服务端时间倒计时"),
     ("packages/wallet/src/Form.tsx", "if (!blocked) desk.submit(run);", "desk.submit(run);", "packages/wallet/test/unit/pages.test.tsx", "等到服务端允许的时刻"),
     ("packages/wallet/src/Form.tsx", "lifetime: until - desk.now()", "lifetime: until - Date.now()", "packages/wallet/test/unit/pages.test.tsx", "按服务端时间倒计时"),
     ("packages/wallet/src/Form.tsx", "if (field.kind === \"code\") {", "if (false) {", "packages/wallet/test/unit/pages.test.tsx", "用过即清空"),
