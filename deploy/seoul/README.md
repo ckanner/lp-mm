@@ -81,7 +81,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 | 先换新程序、后迁移 | 新 worker 与两个 API 都拒绝启动 |
 | 旧进程未停就迁移 | 迁移照样成功。旧连接上仍能查单和成交，约数秒内旧 worker 退出，之后不再报价。连接重建后业务一律 503。**健康检查始终 200，看不出异常** |
 | 迁移后换回旧程序 | 全部角色拒绝启动，提示核对「数据库、版本」。`ops_backend` 指向旧摘要同样如此 |
-| 只执行 00037 的降级 SQL | 账务不变，但版本记录和库内检查函数仍是新版，**新旧程序都无法启动** |
+| 只执行新增迁移的降级 SQL | 账务不变，但版本记录和库内检查函数仍是新版，**新旧程序都无法启动** |
 | 已有任何钱包账户时降级 | 数据库拒绝（LP007），余额为零也一样 |
 | 恢复升级前的冷备 | 旧程序完全可用，**升级后的写入全部丢失** |
 | 恢复升级前的 `pg_dump` 与角色导出 | 迁移指纹、逐币配平、余额与各表行数与原库一致，旧 worker 可以启动 |
@@ -104,7 +104,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 
 3. **备份**，顺序固定：先导出，再干净停库，最后冷备。冷备或快照必须在停库之后做。
 4. **恢复核对**：两种备份都在隔离目录中恢复，用不同的套接字目录和端口，核对通过才继续。
-5. **迁移**：维护命令只接受本机套接字模式。临时设 `listen_addresses=''` 启动主库，以 lpmm 用户运行新程序 `lpmm --runtime /srv/lpmm --action migrate`，确认返回成功且 `lpmm_runtime_versions` 的最大版本为 37，再恢复网关监听并重启。不要重跑 seed。重启后再次确认登录服务仍是停止的。
+5. **迁移**：维护命令只接受本机套接字模式。临时设 `listen_addresses=''` 启动主库，以 lpmm 用户运行新程序 `lpmm --runtime /srv/lpmm --action migrate`，确认返回成功且 `lpmm_runtime_versions` 的最大版本等于**本次程序的迁移数**（发布提交中 `backend/db/migrations/*.sql` 的文件数，首尔首次发布预计为 43，以实际提交为准），再恢复网关监听并重启。不要重跑 seed。重启后再次确认登录服务仍是停止的。
 6. **先更新节点上的作业文件，再换镜像**。`wallet_enabled` 保持 false，此时五个组与旧作业逐字段相同，只有镜像和开关按计划变化。先 validate、plan，再发布。**发布新作业后，新 worker 立即开始写库**，见[回滚](#回滚)。
 7. **逐组确认**：worker 就绪后看 platform-api 的「特性开关」日志，再看 ops-api 与两个站点。重启登录和采集服务。用实际登录、查原单、余额和第 1 步的记录核对，不以健康检查代替。全部通过后恢复公网入口。
 8. 观察稳定后，另作一次变更开启钱包。
@@ -169,12 +169,12 @@ done
    ```
 
 3. **停主库并隔离原卷**：停 `octo-pg.service`，把 `/srv/lpmm/data` 改名为 `/srv/lpmm/isolated-<时间>`，或卸下原卷并换上由快照建立的新卷。原数据**保留，不删除**，也不再启动。
-4. **恢复到新目录并核对**：把 `$B/data` 复制为新的 `/srv/lpmm/data`，临时设 `listen_addresses=''` 启动，执行 `backup_check.sql` 并与 `$B/expected` 比较，版本须为 36。通过后恢复网关监听并重启。此时不启动任何业务进程。
+4. **恢复到新目录并核对**：把 `$B/data` 复制为新的 `/srv/lpmm/data`，临时设 `listen_addresses=''` 启动，执行 `backup_check.sql` 并与 `$B/expected` 比较，版本须等于旧程序的迁移数，与备份时一致。通过后恢复网关监听并重启。此时不启动任何业务进程。
 5. **按原订单号核对外部订单**：在恢复的库上做同样的导出，与第 2 步逐号比较。备份之后新增或状态变化的外部单，用原订单号到场所查询结果，登记成交与未决，不换号、不重发、不释放占用。备份里仍是 `PENDING_SEND` 或 `SENDING`、但场所已受理的单，旧 worker 会继续发送或查询，**须先由负责人确定处理办法，否则不得启动 worker**。当前合成行情没有外部场所，差异只会来自模拟单，仍须留下比较结果。
 6. **最后启动旧程序**：用旧镜像和旧作业文件，先启动 worker 并确认就绪，再启动其余角色和登录服务。核对登录、原单与余额后才恢复公网入口。
 
 - **原地降级目前不可用**。仓库没有受控的降级命令，降级 SQL 不会更新 `lpmm_runtime_versions`，也不会恢复旧版检查函数。禁止手工执行降级 SQL 或修改版本表。
-- 需要原地降级时，最小方案是给新程序增加一个维护动作：全部进程停止后取得维护锁，确认版本与程序完全一致，在同一事务内执行最后一个迁移的降级 SQL、删除对应版本行、恢复上一版检查函数并复核。演练已证明三项齐全后旧程序恢复，且成交保留。该命令需单独立项、评审并在 PG19 上测试。
+- 需要原地降级时，最小方案是给新程序增加一个维护动作：全部进程停止后取得维护锁，确认版本与程序完全一致，在同一事务内按逆序执行全部新增迁移的降级 SQL、删除对应版本行、恢复上一版检查函数并复核。演练已证明三项齐全后旧程序恢复，且成交保留。该命令需单独立项、评审并在 PG19 上测试。
 
 只关闭钱包不涉及数据库：`wallet_enabled` 改回 false 重新发布，机构端各组不重启。
 
@@ -225,5 +225,5 @@ LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory
 ## 私网监控与恢复
 
 - 使用独立 Docker internal 网络 octoport-monitor，172.28.23.0/24，网关 .1，动态地址段 .128/25。由 [采集单元](monitor/octo-metrics.service) 运行 [exporter](monitor/exporter.py)。在 /opt/octo-monitor 同目录放置仓库 scripts 下的 metrics.py、services.py 和 local_demo.py。只接收 .10 请求，走本机 PG socket，以 lpmm_app 做只读查询。pg_ident 添加 `telemetry lpmm lpmm_app`，pg_hba 添加 `local postgres lpmm_app peer map=telemetry`，重载并检查生效。
-- 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点执行 nomad job validate、plan 和按计划索引 run，均使用 -json。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包不改变采集指标和告警规则：采集只读数据库，没有按容器设置目标。钱包站点或 API 停止时**不会产生告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移到 00037 后采集正常。仅本机告警，监控数据随分配重建可能丢失。合成行情不提供场所心跳或外部账单，保留行情和对账告警。
+- 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点执行 nomad job validate、plan 和按计划索引 run，均使用 -json。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包不改变采集指标和告警规则：采集只读数据库，没有按容器设置目标。钱包站点或 API 停止时**不会产生告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。合成行情不提供场所心跳或外部账单，保留行情和对账告警。
 - 首次基线使用 pg_dump 自定义归档和单独的加密数据盘快照。一次性快照不覆盖系统盘、证书、Nomad 状态、后续写入，也不代表已演练恢复。快照在 Terraform 外管理，退役时单独核对。恢复只在另一个隔离卷上验证。单机禁止实盘或真实客户资料。

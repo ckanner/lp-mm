@@ -28,7 +28,8 @@ RESTORED = 59872
 PORTS = {"platform": 8680, "ops": 8681}
 HOSTS = {site: f"{site}.localhost:{port}" for site, port in PORTS.items()}
 ROLES = ("worker", "platform", "ops")
-MIGRATION = ROOT / "backend/db/migrations/00037_wallet_ledger.sql"
+MIGRATIONS = sorted((ROOT / "backend/db/migrations").glob("*.sql"))
+OLD, NEW = 36, len(MIGRATIONS)
 REFUSED = "常驻服务未启动，请核对独立数据库、版本"
 
 
@@ -36,7 +37,7 @@ def previous(commit, work):
     source = subprocess.run(["git", "archive", commit, "backend"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
     with tarfile.open(fileobj=io.BytesIO(source)) as archive:
         archive.extractall(work, filter="data")
-    require(len(list((work / "backend/db/migrations").glob("*.sql"))) == 36, "旧版本应内嵌 36 个迁移")
+    require(len(list((work / "backend/db/migrations").glob("*.sql"))) == OLD < NEW, f"旧版本应内嵌 {OLD} 个迁移，且少于本次版本")
     subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", work / "lpmm", "./cmd/lpmm"],
                    cwd=work / "backend", check=True)
     return work / "lpmm"
@@ -231,7 +232,7 @@ def rehearse(root, twin, old, new):
 
     with svc.database(root):
         install(root, new)
-        refuses(root, "新程序连接未迁移的 00036 库", ROLES)
+        refuses(root, f"新程序连接未迁移的 {OLD:05} 库", ROLES)
         install(root, old)
         with Services(root) as run:
             run.works(customer, operator, "serving")
@@ -245,7 +246,7 @@ def rehearse(root, twin, old, new):
             require(run.trade(customer, "later")[0] == 503 and run.live(), "旧进程换连接后应拒绝业务")
             print("迁移时未停的旧进程：旧连接仍可成交，换连接后业务 503，健康检查始终 200", flush=True)
         install(root, old)
-        refuses(root, "旧程序连接 00037 库")
+        refuses(root, f"旧程序连接 {NEW:05} 库")
         install(root, new)
         before = quiet_writes(root)
         with Services(root) as run:
@@ -259,7 +260,8 @@ def rehearse(root, twin, old, new):
             require(b"lpmm_database_up 1\n" in metrics.collect(root), "采集失败")
         upgraded = facts(root)
 
-        down = "BEGIN;" + MIGRATION.read_text(encoding="utf-8").split("-- +goose Down")[1] + "COMMIT;"
+        steps = [path.read_text(encoding="utf-8").split("-- +goose Down")[1] for path in reversed(MIGRATIONS[OLD:])]
+        down = "BEGIN;" + "".join(steps) + "COMMIT;"
         # The balance is zero. Its mere existence already blocks the way back.
         sql(root, """INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
  VALUES ('issuer','wallet:rollback','CUSTODY','issuer','rollback','USDT','WALLET')""")
@@ -273,13 +275,13 @@ def rehearse(root, twin, old, new):
             refuses(root, label)
         require(b"lpmm_database_up 0\n" in metrics.collect(root), "采集应报告数据库不可用")
         # Only in this disposable cluster: what a supported command would have to do.
-        sql(root, "DELETE FROM lpmm_runtime_versions WHERE version=37")
+        sql(root, f"DELETE FROM lpmm_runtime_versions WHERE version>{OLD}")
         install(root, old)
         refuses(root, "旧程序连接又删去版本行的库")
         sql(root, check)
         with Services(root) as run:
             run.works(customer, operator, "downgraded")
-        require(facts(root)[4] == "36" and int(facts(root)[0]) == int(upgraded[0]) + 1, "降级后成交丢失")
+        require(facts(root)[4] == str(OLD) and int(facts(root)[0]) == int(upgraded[0]) + 1, "降级后成交丢失")
         print("降级须同时处理对象、版本行与检查函数，三者齐全后旧程序恢复且成交保留", flush=True)
 
     # The other way back: the cluster as it was copied before the upgrade.

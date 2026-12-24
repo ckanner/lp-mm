@@ -38,7 +38,7 @@ locals {
       # Both processes admit four attachments of 5 MiB at a time. Measured by
       # check_memory.py, together with the option of Node below, which collects
       # forwarded bytes early instead of keeping some 64 MiB of them.
-      memory = { site = 96, api = 128 }
+      memory = { site = 112, api = 112 }
       node   = "--max-semi-space-size=1"
     }
   }
