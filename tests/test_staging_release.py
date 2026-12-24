@@ -2,13 +2,16 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "deploy"), str(ROOT / "scripts")]
+import local_demo as demo  # noqa: E402
 import release  # noqa: E402
 
 
@@ -88,6 +91,21 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "私钥"):
                 marker = b"-----BEGIN " + kind + b"PRIVATE KEY-----"
                 release.pack(self.base / f"bad-{n}", {"lpmm": b"ELF" + marker}, [])
+
+    def test_fixed_book_is_never_released(self):
+        # Exactly what the harness links in, and each marker on its own.
+        flags = demo.FIXTURE_FLAGS.encode()
+        self.assertEqual(release.SYNTHETIC, (demo.FIXTURE_KEY, demo.FIXTURE_ORIGIN.encode()))
+        for marker in release.SYNTHETIC:
+            self.assertIn(marker, flags)
+        for n, data in enumerate((flags, *release.SYNTHETIC)):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "合成盘口"):
+                release.pack(self.base / f"synthetic-{n}", {"lpmm": b"ELF" + data}, [])
+        # The field name alone is program code.
+        release.pack(self.base / "clean", {"lpmm": b"ELF SyntheticBids"}, [])
+        tracked = subprocess.run(["git", "grep", "-lF", "-e", demo.FIXTURE_ORIGIN, "--", "backend", "web"],
+                                 cwd=ROOT, capture_output=True, text=True).stdout.split()
+        self.assertEqual([path for path in tracked if "/test/" not in path], [])
 
     def test_lock_mismatch(self):
         store = self.base / "installed/node_modules/.pnpm"
