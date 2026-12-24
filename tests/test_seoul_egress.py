@@ -15,7 +15,8 @@ import exporter  # noqa: E402
 
 CONFIG = (SEOUL / "egress/haproxy.cfg").read_text(encoding="utf-8")
 UNIT = (SEOUL / "egress/octo-egress.service").read_text(encoding="utf-8")
-PUBLIC = ["data-stream.binance.vision", "www.bitstamp.net", "api.kraken.com", "api.exchange.coinbase.com"]
+COMMON = ["www.bitstamp.net", "api.kraken.com", "api.exchange.coinbase.com"]
+MULTI = ["data-stream.binance.vision"]
 TESTNET = ["stream.testnet.binance.vision", "testnet.binance.vision"]
 CLOSED = {"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
           "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3"}
@@ -38,9 +39,10 @@ def closed(text):
     front = text.split("\nfrontend worker\n")[1].split("\nbackend ")[0]
     if "".join(line + "\n" for line in front.splitlines() if line.startswith("  tcp-request")) != RULES:
         raise ValueError("rules")
-    always, _, testnet = front.replace("\n.endif", "").partition('\n.if streq("$OCTO_EGRESS_MARKET",testnet)\n')
+    always, _, own = front.replace("\n.endif", "").partition('\n.if streq("$OCTO_EGRESS_MARKET",multi)\n')
+    multi, _, testnet = own.partition("\n.else\n")
     name = r"^  acl known req\.ssl_sni -i -m str (\S+)$"
-    if re.findall(name, always, re.M) != PUBLIC or re.findall(name, testnet, re.M) != TESTNET or len(re.findall("acl known", front)) != 6:
+    if [re.findall(name, part, re.M) for part in (always, multi, testnet)] != [COMMON, MULTI, TESTNET] or len(re.findall("acl known", front)) != 6:
         raise ValueError("names")
     if set(" ".join(re.findall(r"^  acl private var\(sess\.ip\) -m ip (.*)$", front, re.M)).split()) != CLOSED:
         raise ValueError("private addresses")
@@ -69,7 +71,7 @@ def confined(unit):
 class TestProxy(unittest.TestCase):
     def test_configuration(self):
         closed(CONFIG)
-        self.assertEqual((check.domains("multi"), check.domains("testnet")), (PUBLIC, PUBLIC + TESTNET))
+        self.assertEqual((check.domains("multi"), check.domains("testnet")), (COMMON + MULTI, COMMON + TESTNET))
         known = "  acl known req.ssl_sni -i -m str api.kraken.com\n"
         for old, new in (
             ("bind 172.28.22.1:443", "bind :443"), ("bind 172.28.22.1:443", "bind 172.28.22.1:443\n  bind 172.28.20.1:443"),
@@ -78,7 +80,7 @@ class TestProxy(unittest.TestCase):
             ("unless hello known", "unless hello"), ("  tcp-request content reject if private\n", ""),
             (known, known.replace("-m str", "-m end")), (known, known + known.replace("api.kraken.com", "api.binance.com")), (known, ""),
             ("169.254.0.0/16", ""), (" !{ var(sess.ip) -m sub : }", ""), ("server resolved 0.0.0.0:443", "server resolved 0.0.0.0:0"),
-            ("10.20.0.2:53", "8.8.8.8:53"), ("  .alert", "  .notice"), ('.if streq("$OCTO_EGRESS_MARKET",testnet)\n  acl', '.if defined(PATH)\n  acl'),
+            ("10.20.0.2:53", "8.8.8.8:53"), ("  .alert", "  .notice"), ('.if streq("$OCTO_EGRESS_MARKET",multi)\n  acl', '.if defined(PATH)\n  acl'),
         ):
             with self.subTest(new=new):
                 changed = CONFIG.replace(old, new)
@@ -101,7 +103,7 @@ class TestProxy(unittest.TestCase):
         # check_nomad.py compares the rendered job. This one needs no Nomad.
         job = (SEOUL / "nomad/lpmm.nomad.hcl").read_text(encoding="utf-8")
         sources = job.split("  sources = concat(\n")[1].split("\n  )\n")[0].splitlines()
-        self.assertEqual([re.findall(r'"([a-z0-9.-]+\.[a-z]+)"', line) for line in sources], [PUBLIC, TESTNET])
+        self.assertEqual([re.findall(r'"([a-z0-9.-]+\.[a-z]+)"', line) for line in sources], [COMMON, MULTI, TESTNET])
         self.assertNotIn("default", job.split('variable "market" {')[1].split("\n}\n")[0])
 
     def test_public_entrance_leaves_the_port(self):
@@ -144,14 +146,18 @@ class TestExporter(unittest.TestCase):
         text = self.ask(head + rows)
         self.assertEqual(text.splitlines(), ["# TYPE lpmm_egress_up gauge", *(f'lpmm_egress_up{{venue="{name}"}} {value}' for name, value in
                                              (("binance", 1), ("bitstamp", 1), ("kraken", 0), ("coinbase", 0)))])
-        self.assertIn('venue="testnet-api"} 1', self.ask(head + rows.replace(b"probe,BACKEND", b"probe,testnet-api,UP,\nprobe,BACKEND")))
+        self.assertIn('venue="binance-api"} 1', self.ask(head + rows.replace(b"probe,BACKEND", b"probe,binance-api,UP,\nprobe,BACKEND")))
         # No answer, or one that nobody understands, never reads as reachable.
         down = [f'lpmm_egress_up{{venue="{name}"}} 0' for name in exporter.SOURCES]
         for broken in (b"", b"\xff\xfe", b"Permission denied\n", b"# pxname,svname,\nprobe,binance,\n", head + b"probe,binance\n"):
             with self.subTest(broken=broken):
                 self.assertEqual(self.ask(broken).splitlines()[1:], down)
         self.assertEqual(exporter.egress("/tmp/lpmm-none/stats").splitlines()[1:], down)
-        self.assertEqual(list(exporter.SOURCES), re.findall(r"^  server (\S+) \S+:443$", CONFIG.split("\nbackend probe\n")[1].split("\n.if")[0], re.M))
+        # Both modes name these four, so a silent proxy is an outage of each of them.
+        probe = CONFIG.split("\nbackend probe\n")[1].split("\n.endif")[0]
+        both, own = probe.split("\n.if ")
+        for part, more in zip(own.split("\n.else\n"), ([], ["binance-api"])):
+            self.assertEqual(sorted(re.findall(r"^  server (\S+) \S+:443$", both + "\n" + part, re.M)), sorted([*exporter.SOURCES, *more]))
 
     def test_alert(self):
         rules = (ROOT / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")

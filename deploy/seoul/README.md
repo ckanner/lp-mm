@@ -86,7 +86,7 @@ python3 -B deploy/seoul/check_nomad.py
   4. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，以非零退出属正常。**只能有新装，出现任何升级、降级、重装或删除即停下**，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要加 `--allowerasing`。
   5. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，再核对 `pg_waldump --version` 为 19.0。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数。
-- [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、发布包中的 backend 程序，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "multi"`，不设 `ops_backend`，`wallet_enabled` 为 false。
+- [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、发布包中的 backend 程序，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
 - [ ] 3. 第 6 条的核对脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。
 - [ ] 4. 执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
@@ -575,8 +575,10 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 | `market` | 放行的域名，均为 TCP 443 |
 | --- | --- |
-| `multi` | `data-stream.binance.vision`、`www.bitstamp.net`、`api.kraken.com`、`api.exchange.coinbase.com` |
-| `testnet` | 上述四个，另加 `stream.testnet.binance.vision`、`testnet.binance.vision`。worker 还需要只读目录中的 `testnet.json`，仅限测试网授权文件 |
+| `testnet`，首尔现用 | `stream.testnet.binance.vision`、`testnet.binance.vision`，以及 USDT/USD 汇率来源 `www.bitstamp.net`、`api.kraken.com`、`api.exchange.coinbase.com` |
+| `multi`，只看公开行情 | `data-stream.binance.vision`，以及同样三个汇率来源 |
+
+两种模式互斥，测试网模式下正式网行情域名同样被拒绝。
 
 使用 Amazon Linux 源中的 HAProxy 3.0 LTS，配置见 [haproxy.cfg](egress/haproxy.cfg)。以下情形一律拒绝：来源不是 172.28.22.23，域名不在名单内，没有 SNI，明文，以及解析结果是私网、链路本地、回环、保留或 IPv6 地址。单元另以 `IPAddressDeny` 封住全部私网地址，只留 worker 与 VPC 的 DNS，配置写错时仍有一层。内存上限 64 MiB，从节点为主机预留的 3072 MiB 中出，**不增加 Nomad 预留**。32 路并发各下载 20 MiB 时峰值约 24 MiB，空闲约 19 MiB（linux/amd64 容器，在 arm64 本机模拟执行，原生 amd64 由 CI 给出）。
 
@@ -588,16 +590,16 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 ### 安装与切换
 
-以 root 执行。第 1～4 步不影响现有服务，第 5～8 步须在停机窗口内，公网入口与 worker 会短暂中断。
+以 root 执行。第 1～4 步不影响现有服务，第 5～8 步须在停机窗口内，第 6 步须在 N1 之前，公网入口与 worker 会短暂中断。
 
 1. 预览 `dnf install --assumeno haproxy-3.0.31-1.amzn2023.0.2.x86_64`。只能有新装，出现任何升级、降级、重装或删除即停下，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。无误后执行 `dnf install haproxy-3.0.31-1.amzn2023.0.2.x86_64`，用 `rpm -q haproxy` 核对版本。软件包自带的 `haproxy.service` 不使用，`systemctl is-enabled haproxy.service` 须为 `disabled`。
 2. 安装 [haproxy.cfg](egress/haproxy.cfg) 与 [market](egress/market) 到 `/etc/octo-egress/`，单元到 `/etc/systemd/system/`，属主 root，目录 0755，文件 0644，核对摘要，执行 `systemctl daemon-reload`。`market` 中的值须与作业变量 `market` 相同。
 3. 用 `resolvectl dns` 或 `/etc/resolv.conf` 核对节点的 DNS 是 10.20.0.2，即 VPC 网段的第二个地址。不同时停下，`haproxy.cfg` 的 `nameserver` 与单元的 `IPAddressAllow` 要一起改并复核。
-4. 执行 `OCTO_EGRESS_MARKET=multi haproxy -c -f /etc/octo-egress/haproxy.cfg`，须退出 0。把 `OCTO_EDGE_ADDRESS=<节点私网地址>` 写入 `/etc/octo-edge/address`，地址取自 `ip -4 addr`，在 10.20.10.0/24 内。它不是秘密，但不要写回仓库。
+4. 执行 `OCTO_EGRESS_MARKET=testnet haproxy -c -f /etc/octo-egress/haproxy.cfg`，须退出 0。把 `OCTO_EDGE_ADDRESS=<节点私网地址>` 写入 `/etc/octo-edge/address`，地址取自 `ip -4 addr`，在 10.20.10.0/24 内。它不是秘密，但不要写回仓库。
 5. 停 `octo-edge.service`。**现有公网入口监听全部地址的 443，出网服务与它冲突，不能启动。** 换上新的 [Caddyfile](edge/Caddyfile) 与 [octo-edge.service](edge/octo-edge.service)，旧文件另存，执行 `systemctl daemon-reload`，再以同一个 `OCTO_EDGE_ADDRESS` 环境变量运行 `caddy validate --config /etc/octo-edge/Caddyfile --adapter caddyfile`。
 6. 执行 `systemctl enable --now octo-egress.service`。用 `ss -ltnp` 核对它只监听 172.28.22.1:443，`journalctl -u octo-egress` 没有报错。主机防火墙放行 172.28.22.23 到 172.28.22.1:443，其他来源仍拒绝。
 7. 更新 `/opt/octo-monitor/exporter.py` 与 [采集单元](monitor/octo-metrics.service)，后者要用 `haproxy` 用户组，**须先完成第 1 步**，否则采集服务不能启动。监控作业按[私网监控与恢复](#私网监控与恢复)重新渲染发布，以带上新的采集项与告警。
-8. 发布带 `market` 的新作业，worker 就绪后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 四个来源均为 1，平台能看到真实盘口与报价。
+8. 发布带 `market` 的新作业，worker 打印 `LPMM_WORKER_READY` 后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 全部为 1，平台能看到真实盘口与报价。
 
 ### 中断与恢复
 
@@ -605,18 +607,30 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 | 情形 | 表现 | 处理 |
 | --- | --- | --- |
-| 出网服务停止 | 四个来源的 `lpmm_egress_up` 均为 0，30 秒后告警 `LPEgressDown`，随后告警 `LPMarketUnavailable` | 单元会每 5 秒自动重启。仍起不来时查 `journalctl -u octo-egress`，提示地址被占用时查谁在监听 443 |
-| 某个域名不可达 | 该来源为 0，其他来源照常。三家盘口仍有一家可用时继续报价，只缺 USDT/USD 汇率时盘口照常而不报价 | 核对该来源的公告与节点出站，不要改名单绕行 |
+| 出网服务停止 | 全部来源的 `lpmm_egress_up` 均为 0，30 秒后告警 `LPEgressDown`，随后告警 `LPMarketUnavailable` | 单元会每 5 秒自动重启。仍起不来时查 `journalctl -u octo-egress`，提示地址被占用时查谁在监听 443 |
+| 某个域名不可达 | 该来源为 0，其他来源照常。`binance` 不可达时测试网没有盘口，停报停成。`binance-api` 不可达时不能查余额、预检和下单，已发委托保持未决。三个汇率来源有一家可用即可，全缺时盘口照常而不报价 | 核对该来源的公告与节点出站，不要改名单绕行 |
 | DNS 失败 | 全部来源为 0，日志中 `ip=-` | 核对 VPC 的 DNS，不要换成公共 DNS |
 | 解析到私网地址 | 该来源被拒绝，日志中 `ip=` 为该地址 | 按安全事件处理，先查 DNS，不要放宽规则 |
-| `market` 两处不一致 | 作业为 `testnet` 而服务为 `multi` 时，测试网域名被拒绝 | 改为一致后 `systemctl restart octo-egress.service` |
+| `market` 两处不一致 | 测试网域名被拒绝，worker 不能就绪 | 改为一致后 `systemctl restart octo-egress.service` |
 
-`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。`coinbase` 只供 USDT/USD 汇率。
+`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。`binance` 是行情，`binance-api` 是测试网的账户与下单接口，只在 `testnet` 模式出现，其余三个供 USDT/USD 汇率。
+
+### 将来切换正式网
+
+部署侧只改三处配置，不改结构：
+
+| 位置 | 测试网 | 正式网 |
+| --- | --- | --- |
+| 市场模式：`images.vars` 的 `market` 与 `/etc/octo-egress/market` | `testnet` | 新增一个模式名，两处相同 |
+| 域名清单：[haproxy.cfg](egress/haproxy.cfg) 与[作业](nomad/lpmm.nomad.hcl)的 `sources` | 上表 | 为该模式各加一段，检查脚本核对两边一致 |
+| 密钥文件：worker 只读目录 | `spot-testnet.json` | 另一个文件名，同样只给 worker |
+
+**现在还不能切换。** 程序的下单通道只接受 `BINANCE_SPOT_TESTNET` 授权，地址固定为测试网，须先完成正式网通道的开发与评审，并取得 [D1、D2 授权与 D5 放行](../../docs/01-甲方资料与确认清单.md)。两套环境的密钥、数据库和订单不得混用，切换时用新库，不从测试网回退或顺延到正式网。
 
 ### 回滚
 
 1. 只想立即断开外网：`systemctl disable --now octo-egress.service`。worker 随即停报停成，其他服务不受影响。
-2. 退回旧作业：按[建新库与换版](#建新库与换版)以旧程序重建。`--market multi` 是新 worker 的必填参数，**不能只把作业文件换回旧版而保留新镜像**。
+2. 退回旧作业：按[建新库与换版](#建新库与换版)以旧程序重建。`--market` 是新 worker 的必填参数，**不能只把作业文件换回旧版而保留新镜像**。
 3. 退回旧的公网入口配置：必须先停用出网服务，再换回旧 Caddyfile 与单元，执行 `systemctl daemon-reload` 后重启 `octo-edge.service`。顺序反了公网入口会因 443 被占用而起不来。
 4. 采集单元退回旧版后才可卸载 `haproxy`，否则缺少用户组。
 

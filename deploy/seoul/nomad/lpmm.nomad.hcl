@@ -42,7 +42,8 @@ variable "ops_backend" {
 locals {
   # The proxy on the gateway of the worker network admits these names and nothing else.
   sources = concat(
-    ["data-stream.binance.vision", "www.bitstamp.net", "api.kraken.com", "api.exchange.coinbase.com"],
+    ["www.bitstamp.net", "api.kraken.com", "api.exchange.coinbase.com"],
+    [for name in ["data-stream.binance.vision"] : name if var.market == "multi"],
     [for name in ["stream.testnet.binance.vision", "testnet.binance.vision"] : name if var.market == "testnet"]
   )
   wallet = {
@@ -100,7 +101,7 @@ locals {
         image  = var.images.backend
         ip     = "172.28.22.23"
         net    = "worker"
-        args   = concat(["--action", "worker", "--market", var.market], [for flag in ["--testnet-file", "/srv/lpmm/testnet.json"] : flag if var.market == "testnet"])
+        args   = concat(["--action", "worker", "--market", var.market], [for flag in ["--testnet-file", "/srv/lpmm/spot-testnet.json"] : flag if var.market == "testnet"])
         env    = {}
         memory = 1024
         hosts  = [for name in local.sources : "${name}:172.28.22.1"]

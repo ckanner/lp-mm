@@ -6,7 +6,7 @@ import subprocess
 
 import metrics
 
-# The servers of "backend probe" in egress/haproxy.cfg.
+# Servers of "backend probe" in egress/haproxy.cfg in every mode. A mode may add its own.
 SOURCES = ("binance", "bitstamp", "kraken", "coinbase")
 STATS = "/run/octo-egress/stats"
 

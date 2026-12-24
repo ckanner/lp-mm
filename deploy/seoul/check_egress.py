@@ -111,9 +111,15 @@ except OSError as error:
 def domains(market):
     """The names that the configuration lets through."""
     text = (EGRESS / "haproxy.cfg").read_text(encoding="utf-8")
-    both, testnet = text.split("frontend worker\n")[1].split("\n.if ")[0:2]
+    both, own = text.split("frontend worker\n")[1].split("\n.endif")[0].split('\n.if streq("$OCTO_EGRESS_MARKET",multi)\n')
+    multi, testnet = own.split("\n.else\n")
     find = r"^  acl known req\.ssl_sni -i -m str (\S+)$"
-    return re.findall(find, both, re.M) + (re.findall(find, testnet.split("\n.endif")[0], re.M) if market == "testnet" else [])
+    return re.findall(find, both + "\n" + {"multi": multi, "testnet": testnet}[market], re.M)
+
+
+# The stand-ins answer for both modes, whichever is on.
+ALL = sorted({*domains("multi"), *domains("testnet")})
+FIRST = "stream.testnet.binance.vision"
 
 
 def docker(*args, check=True, **options):
@@ -151,13 +157,13 @@ def refused(host, label, **options):
     print(f"拦截　{label}　{answer[:90]}", flush=True)
 
 
-def resolve(market="testnet", **changes):
-    put(NAMES, "/tmp/names", json.dumps({**dict.fromkeys(domains(market), PUBLIC), **changes}))
+def resolve(**changes):
+    put(NAMES, "/tmp/names", json.dumps({**dict.fromkeys(ALL, PUBLIC), **changes}))
 
 
-def install(market="multi", text=None):
+def install(market="testnet", text=None):
     put(NODE, "/etc/octo-egress/haproxy.cfg", text or (EGRESS / "haproxy.cfg").read_text(encoding="utf-8"))
-    put(NODE, "/etc/octo-egress/market", (EGRESS / "market").read_text(encoding="utf-8").replace("=multi", "=" + market))
+    put(NODE, "/etc/octo-egress/market", (EGRESS / "market").read_text(encoding="utf-8").replace("=testnet", "=" + market))
     must(NODE, "systemctl restart octo-egress.service")
     listening()
 
@@ -186,7 +192,7 @@ def certificates(work):
     def openssl(*args):
         subprocess.run(["openssl", *map(str, args)], cwd=work, check=True, capture_output=True)
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca", "-days", "2", "-subj", "/CN=fixture")
-    names = ",".join("DNS:" + name for name in [*domains("testnet"), "other.example.test", "sub.api.kraken.com", "api.kraken.com.example.test"])
+    names = ",".join("DNS:" + name for name in [*ALL, "other.example.test", "sub.api.kraken.com", "api.kraken.com.example.test"])
     (work / "san").write_text("subjectAltName=" + names)
     openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "key", "-out", "csr", "-subj", "/CN=site")
     openssl("x509", "-req", "-in", "csr", "-CA", "ca", "-CAkey", "ca.key", "-CAcreateserial", "-out", "crt", "-days", "2", "-extfile", "san")
@@ -197,7 +203,7 @@ def build(work):
         docker("network", "create", "--internal", "--subnet", subnet, "--gateway", subnet.replace(".0/24", ".254"), name)
     docker("run", "-d", "--privileged", "--cgroupns=private", "--name", NODE, "--tmpfs", "/run", IMAGE, "bash", "-c", BOOT)
     # extra_hosts of the job does the same. check_nomad.py compares the two lists.
-    hosts = [part for name in domains("testnet") for part in ("--add-host", f"{name}:{GATEWAY}")]
+    hosts = [part for name in ALL for part in ("--add-host", f"{name}:{GATEWAY}")]
     for name, network, ip, extra in ((WORKER, "a", "172.28.22.23", hosts), (OTHER, "a", "172.28.22.24", hosts),
                                      (SITE, "d", PUBLIC, []), (NAMES, "c", RESOLVER, [])):
         docker("run", "-d", "--init", "--name", name, "--network", "lpmm-egress-" + network, "--ip", ip, *extra, IMAGE, "sleep", "infinity")
@@ -230,7 +236,8 @@ def build(work):
 
 def rules():
     resolve()
-    up = dict.fromkeys(("binance", "bitstamp", "kraken", "coinbase"), 1)
+    common = ("binance", "bitstamp", "kraken", "coinbase")
+    up = dict.fromkeys((*common, "binance-api"), 1)
     # A process on every address holds port 443, as the public entrance did.
     docker("exec", "-d", NODE, "python3", "-c", "import os, socket, time; s = socket.create_server(('', 443), reuse_port=True); "
            "open('/tmp/holder', 'w').write(str(os.getpid())); time.sleep(600)")
@@ -243,13 +250,12 @@ def rules():
     must(NODE, "kill $(cat /tmp/holder)")
 
     install()
-    for name in domains("multi"):
+    first = FIRST
+    for name in domains("testnet"):
         passes(name, name)
-    passes(domains("multi")[0], "分成两个包的握手", mode="split")
-    print(f"放行　{len(domains('multi'))} 个域名，证书由调用方核对", flush=True)
-    for name in set(domains("testnet")) - set(domains("multi")):
-        refused(name, "测试网开关关闭时的 " + name)
-    first = domains("multi")[0]
+    passes(first, "分成两个包的握手", mode="split")
+    print(f"放行　测试网模式 {len(domains('testnet'))} 个域名，证书由调用方核对", flush=True)
+    refused("data-stream.binance.vision", "测试网模式下的正式网行情")
     for name in ("other.example.test", "sub.api.kraken.com", "api.kraken.com.example.test"):
         resolve(**{name: PUBLIC})
         refused(name, "名单以外的 " + name, address=GATEWAY)
@@ -290,7 +296,7 @@ def rules():
         passes(first, f"{label}恢复后")
     must(NODE, "systemctl stop octo-egress.service")
     refused(first, "出网服务已停止")
-    seen(dict.fromkeys(up, 0))
+    seen(dict.fromkeys(common, 0))
     must(NODE, "systemctl start octo-egress.service")
     listening()
     passes(first, "出网服务重新启动后")
@@ -299,11 +305,13 @@ def rules():
     passes(first, "出网服务被强制结束后")
     print("恢复　域名、DNS、来源与服务恢复后都重新放行，采集结果随之变化", flush=True)
 
-    install("testnet")
-    for name in domains("testnet"):
+    install("multi")
+    for name in domains("multi"):
         passes(name, name)
-    seen({**up, "testnet-stream": 1, "testnet-api": 1})
-    print(f"放行　测试网开关打开后共 {len(domains('testnet'))} 个域名", flush=True)
+    for name in set(domains("testnet")) - set(domains("multi")):
+        refused(name, "公开行情模式下的 " + name)
+    seen(dict.fromkeys(common, 1))
+    print(f"放行　公开行情模式 {len(domains('multi'))} 个域名", flush=True)
 
 
 def load():
@@ -312,7 +320,7 @@ def load():
     install()
     group = "/sys/fs/cgroup/system.slice/octo-egress.service/"
     clients = [subprocess.Popen(["docker", "exec", WORKER, "python3", "-c", ASK, name, "", "443", "big"], stdout=subprocess.PIPE, text=True)
-               for name in domains("multi") * 8]
+               for name in (domains("testnet") * 7)[:32]]
     answers = [client.communicate(timeout=300)[0].strip() for client in clients]
     require(all(answer.startswith("answer ") and int(answer.split()[1]) > 20 << 20 for answer in answers), f"并发传输未完成 {set(answers)}")
     peak, limit, killed = must(NODE, f"cat {group}memory.peak {group}memory.max; grep ^oom_kill {group}memory.events").split("\n")
@@ -324,7 +332,7 @@ def load():
 def mutations():
     """The same checks have to notice a weaker configuration."""
     text = (EGRESS / "haproxy.cfg").read_text(encoding="utf-8")
-    first = domains("multi")[0]
+    first = FIRST
     for label, old, new, options in (
         ("不核对域名", "reject unless hello known", "reject unless hello", {"host": "other.example.test", "address": GATEWAY}),
         ("不核对解析结果", "  tcp-request content reject if private\n", "", {"host": first}),

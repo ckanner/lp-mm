@@ -26,7 +26,7 @@ def exits(groups, market):
         if name == "worker":
             expected = ["--action", "worker", "--market", market]
             if market == "testnet":
-                expected += ["--testnet-file", "/srv/lpmm/testnet.json"]
+                expected += ["--testnet-file", "/srv/lpmm/spot-testnet.json"]
             if config["args"] != expected:
                 raise ValueError("market source")
             if config.get("extra_hosts") != [f"{host}:{GATEWAY}" for host in domains(market)]:
@@ -67,7 +67,7 @@ class TestSeoul(unittest.TestCase):
         self.assertNotIn("Error when parsing TLS", output)
         self.assertIn("Configuration is valid", output)
 
-    def job(self, success=True, override="", wallet=None, market="multi"):
+    def job(self, success=True, override="", wallet=None, market="testnet"):
         text = "images = " + json.dumps(self.images) + "\nops_backend = " + json.dumps(override)
         if market is not None:
             text += "\nmarket = " + json.dumps(market)
@@ -92,8 +92,8 @@ class TestSeoul(unittest.TestCase):
                 self.assertIn("Name the market source", self.job(success=False, market=market))
 
     def test_only_the_worker_has_an_exit(self):
-        self.assertEqual((len(domains("multi")), len(domains("testnet"))), (4, 6))
-        for market, other in (("multi", "testnet"), ("testnet", "multi")):
+        self.assertEqual((len(domains("multi")), len(domains("testnet"))), (4, 5))
+        for market, other in (("testnet", "multi"), ("multi", "testnet")):
             groups, _ = self.groups(wallet=True, market=market)
             exits(groups, market)
             hosts = groups["worker"]["Tasks"][0]["Config"]["extra_hosts"]
@@ -108,8 +108,12 @@ class TestSeoul(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exits(groups, other)
         # Choosing the source restarts the worker and nobody else.
-        multi, _ = self.groups(wallet=True)
-        self.assertEqual({name for name in groups if groups[name] != multi[name]}, {"worker"})
+        testnet, _ = self.groups(wallet=True)
+        self.assertEqual({name for name in groups if groups[name] != testnet[name]}, {"worker"})
+        # The testnet credentials lie in the directory of the worker, which no other group mounts.
+        for name, group in testnet.items():
+            self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [(name, True)])
+            self.assertEqual("spot-testnet" in json.dumps(group), name == "worker")
 
     def test_ops_patch(self):
         self.assertIn("by digest", self.job(success=False, override="registry.example.test/api:latest"))
@@ -176,7 +180,7 @@ class TestSeoul(unittest.TestCase):
         self.assertTrue(all(len(found) == 1 for found in subnets.values()))
         self.assertEqual(len(set.union(*subnets.values())), len(sites) + 1)
         self.assertEqual(len({ip for ips in addresses.values() for ip in ips}), len(groups))
-        exits(groups, "multi")
+        exits(groups, "testnet")
         for site in sites:
             web = groups[site + "-site"]["Tasks"][0]
             api = groups[site + "-api"]["Tasks"][0]["Config"]
