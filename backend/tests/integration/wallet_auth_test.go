@@ -162,9 +162,9 @@ func (d *walletTables) malformed(t *testing.T, free string, tables ...string) {
 
 var errBadValueAccepted = errors.New("the bad value was accepted")
 
-// Both statements ask for the same single right. The second waits for the first
-// to commit, then fails or changes nothing.
-func (d *walletTables) onlyOne(t *testing.T, first, second, want string) {
+// The second statement starts while the first is not committed, and has to wait
+// for it.
+func (d *walletTables) queue(t *testing.T, first, second string) (int64, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 	defer cancel()
@@ -197,8 +197,15 @@ func (d *walletTables) onlyOne(t *testing.T, first, second, want string) {
 	})
 	requireOK(t, err)
 	got := <-done
-	if want == "" && (got.err != nil || got.tag.RowsAffected() != 0) || want != "" && !refusedBy(got.err, want) {
-		t.Fatalf("want one winner (%s), got %v %v", want, got.tag, got.err)
+	return got.tag.RowsAffected(), got.err
+}
+
+// Both statements ask for the same single right. The second waits for the first
+// to commit, then fails or changes nothing.
+func (d *walletTables) onlyOne(t *testing.T, first, second, want string) {
+	t.Helper()
+	if n, err := d.queue(t, first, second); want == "" && (err != nil || n != 0) || want != "" && !refusedBy(err, want) {
+		t.Fatalf("want one winner (%s), got %v %v", want, n, err)
 	}
 }
 

@@ -325,6 +325,8 @@ func withdrawalRefusals(quota string) []refusal {
 	recount := func(sql, lines, old, next string) string {
 		return strings.NewReplacer(old, next, "#,2)", "#,"+lines+")", "j.id,2,", "j.id,"+lines+",").Replace(sql)
 	}
+	// What the provider reported about the payment of x6.
+	paid := func(amount string) string { return walletFact("p-x6", "1", "998", "PARTIAL", amount, "0") + ";" }
 	partial := "WALLET_WITHDRAW_PARTIAL"
 	request, x9 := walletRequest("x9", "client-x9"), "INSERT INTO wallet_withdrawal_events"
 	fact := walletFact("p-x6", "1", "998", "SUCCEEDED", "998", "0")
@@ -353,15 +355,16 @@ func withdrawalRefusals(quota string) []refusal {
 		{"withdrawal event skips a revision", "LP013 must continue", x9 + "(entity_id,withdrawal_id,revision,from_status,to_status,actor) VALUES('issuer','x4',3,NULL,'PENDING_PAYOUT','worker')"},
 		{"withdrawal event rewritten", "LP003", "UPDATE wallet_withdrawal_events SET settled=1"},
 		{"withdrawal saved over a newer one", "LP013 changed by someone else", "UPDATE wallet_withdrawals SET status='PENDING_REVIEW',revision=1 WHERE withdrawal_id='x4'"},
-		{"withdrawal split does not add up", "23514 wallet_withdrawal_split", pay(partial, "x6", "PARTIAL_SETTLED", "settled=600", "600", "0")},
-		{"settled includes the fee", "23514 wallet_withdrawal_net", pay("WALLET_WITHDRAW_SETTLE", "x6", "COMPLETED", "settled=1000,remaining_frozen=0,completed_at=now()", "1000", "0")},
-		{"fee above the quote", "23514 wallet_withdrawal_net", pay(partial, "x6", "PARTIAL_SETTLED", "settled=600,charged_fee=3,remaining_frozen=397", "600", "3")},
-		{"completed in part", "23514 wallet_withdrawal_stage", pay("WALLET_WITHDRAW_SETTLE", "x6", "COMPLETED", "settled=600,charged_fee=2,remaining_frozen=398,completed_at=now()", "600", "2")},
+		{"withdrawal split does not add up", "23514 wallet_withdrawal_split", paid("600") + pay(partial, "x6", "PARTIAL_SETTLED", "settled=600", "600", "0")},
+		{"settled includes the fee", "23514 wallet_withdrawal_net", "SET LOCAL session_replication_role=replica;UPDATE wallet_withdrawals SET status='PARTIAL_SETTLED',settled=999,remaining_frozen=1 WHERE withdrawal_id='x6'"},
+		{"fee above the quote", "23514 wallet_withdrawal_net", paid("600") + pay(partial, "x6", "PARTIAL_SETTLED", "settled=600,charged_fee=3,remaining_frozen=397", "600", "3")},
+		{"completed in part", "23514 wallet_withdrawal_stage", walletFact("p-x6", "1", "998", "PARTIAL", "600", "398") + ";UPDATE wallet_payouts SET status='PARTIAL_PAID' WHERE payout_id='p-x6';" + pay("WALLET_WITHDRAW_SETTLE", "x6", "COMPLETED", "settled=600,charged_fee=2,remaining_frozen=398,completed_at=now()", "600", "2")},
 		{"fee without a payment", "23514 wallet_withdrawal_stage", pay(partial, "x6", "UNKNOWN_RECONCILING", "charged_fee=1,remaining_frozen=999", "0", "1")},
-		{"settled before it was sent", "LP013 nothing was sent", pay(partial, "x5", "SENT_PROCESSING", "settled=600,remaining_frozen=400", "600", "0")},
+		{"settled before it was sent", "LP014 report another amount", pay(partial, "x5", "SENT_PROCESSING", "settled=600,remaining_frozen=400", "600", "0")},
 		{"refund while the payment is unknown", "LP013 may still use", refund("x6", "FAILED_REFUNDED", "NETWORK_REJECTED", "1000")},
 		{"refund while the payment is ready", "LP013 may still use", walletStep("withdrawal", "x5", "UNKNOWN_RECONCILING", "") + ";" + refund("x5", "FAILED_REFUNDED", "NETWORK_REJECTED", "1000")},
 		{"refund after the payment succeeded", "LP013 may still use", fact + ";UPDATE wallet_payouts SET status='SUCCEEDED' WHERE payout_id='p-x6';" + refund("x6", "FAILED_REFUNDED", "NETWORK_REJECTED", "1000")},
+		{"partial payment above its report", "LP014 report another amount", paid("600") + pay(partial, "x6", "PARTIAL_SETTLED", "settled=601,remaining_frozen=399", "601", "0")},
 		{"payment taken back", "LP013 cannot be taken back", walletStep("withdrawal", "x2", "PARTIAL_REFUNDED", "settled=500,released=499")},
 		{"fee taken back", "LP013 cannot be taken back", walletStep("withdrawal", "x2", "PARTIAL_REFUNDED", "charged_fee=0,settled=601")},
 		{"refund taken back", "LP013 cannot be taken back", walletStep("withdrawal", "x3", "REJECTED_REFUNDED", "released=999,remaining_frozen=1")},
@@ -389,8 +392,8 @@ func withdrawalRefusals(quota string) []refusal {
 		{"payment booked as a fee", "LP014 another amount", strings.NewReplacer("'wallet:vault',600", "'wallet:vault',500", "'wallet:fee',1", "'wallet:fee',101").Replace(pay(partial, "x6", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "600", "1"))},
 		{"fee booked as a refund of costs", "LP014 another amount", strings.Replace(pay(partial, "x6", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "600", "1"), "'wallet:fee'", "'wallet:cost'", 1)},
 		{"step by another event", "LP014 another event", pay("WALLET_WITHDRAW_SETTLE", "x6", "PARTIAL_SETTLED", "settled=600,remaining_frozen=400", "600", "0")},
-		{"step differs from the withdrawal", "LP016 its events disagree", pay(partial, "x6", "PARTIAL_SETTLED", "settled=601,remaining_frozen=399", "600", "0")},
-		{"one journal for two steps", "23505 wallet_withdrawal_event_journal", pay(partial, "x6", "PARTIAL_SETTLED", "settled=300,remaining_frozen=700", "300", "0") + ";" +
+		{"step differs from the withdrawal", "LP016 its events disagree", paid("601") + pay(partial, "x6", "PARTIAL_SETTLED", "settled=601,remaining_frozen=399", "600", "0")},
+		{"one journal for two steps", "23505 wallet_withdrawal_event_journal", paid("300") + pay(partial, "x6", "PARTIAL_SETTLED", "settled=300,remaining_frozen=700", "300", "0") + ";" + walletFact("p-x6", "2", "998", "PARTIAL", "600", "0") + ";" +
 			walletStep("withdrawal", "x6", "PARTIAL_SETTLED", "settled=600,remaining_frozen=400", "settled=300", "journal_id="+journalOf(partial, "x6", "more"))},
 		{"quota released while in use", "LP013 still in use", "UPDATE withdraw_quota_reservations SET released_at=now() WHERE withdrawal_id='x4'"},
 		{"quota released again", "LP013 was already decided", "UPDATE withdraw_quota_reservations SET released_at=now() WHERE withdrawal_id='x3'"},
@@ -427,7 +430,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"sent by nobody", "23514 wallet_payout_sent", "UPDATE wallet_payouts SET status='DISPATCHED',dispatched_at=now() WHERE payout_id='p-x5'"},
 		{"sent while stopped", "LP013 payments are stopped", "UPDATE wallet_controls SET halted=true,version=3;" + walletSend("p-x5")},
 		{"sent payment cancelled", "LP013 cannot move", "UPDATE wallet_payouts SET status='CANCELLED' WHERE payout_id='p-x6'"},
-		{"failed payment succeeds", "LP013 cannot move", walletFact("p-x7", "2", "998", "SUCCEEDED", "998", "0") + ";UPDATE wallet_payouts SET status='SUCCEEDED' WHERE payout_id='p-x7'"},
+		{"failed payment succeeds", "LP013 decision of its own", walletFact("p-x7", "2", "998", "SUCCEEDED", "998", "0") + ";UPDATE wallet_payouts SET status='SUCCEEDED' WHERE payout_id='p-x7'"},
 		{"payment ends without a report", "LP013 no final report", "UPDATE wallet_payouts SET status='FAILED_UNPAID' WHERE payout_id='p-x6'"},
 		{"payment ends with an open rest", "LP013 no final report", walletFact("p-x6", "1", "998", "PARTIAL", "600", "0") + ";UPDATE wallet_payouts SET status='PARTIAL_PAID' WHERE payout_id='p-x6'"},
 		{"payment ends against its report", "LP013 no final report", fact + ";UPDATE wallet_payouts SET status='FAILED_UNPAID' WHERE payout_id='p-x6'"},
@@ -501,9 +504,9 @@ func TestWalletCashflowRaces(t *testing.T) {
 	d.onlyOne(t, "UPDATE wallet_controls SET halted=true,version=3 WHERE control='PAYOUT'", walletSend("p5"), "LP013 payments are stopped")
 
 	// Success and failure of one payment arrive together.
-	d.run(t, walletFact("p1", "1", "998", "SUCCEEDED", "998", "0"), walletFact("p1", "2", "998", "FAILED_UNPAID", "0", "998"))
+	d.run(t, walletFact("p1", "1", "998", "SUCCEEDED", "998", "0"))
 	end := "UPDATE wallet_payouts SET status='SUCCEEDED' WHERE payout_id='p1'"
-	d.onlyOne(t, end, strings.Replace(end, "SUCCEEDED", "FAILED_UNPAID", 1), "LP013 cannot move from SUCCEEDED")
+	d.onlyOne(t, end, strings.Replace(end, "SUCCEEDED", "FAILED_UNPAID", 1), "LP013 no final report")
 	paid, paidID := walletSettle("x1", "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
 	settled := paid + walletStep("withdrawal", "x1", "COMPLETED", "settled=998,charged_fee=2,remaining_frozen=0,completed_at=now()", "settled=998", "charged_fee=2", "journal_id="+paidID)
 	d.onlyOne(t, settled, strings.ReplaceAll(settled, "settle'", "settle-again'"), "23505 wallet_withdrawal_events_pkey")
@@ -511,4 +514,111 @@ func TestWalletCashflowRaces(t *testing.T) {
 	expect(t, d.b, "(SELECT count(*)=1 FROM journals WHERE event_kind='WALLET_WITHDRAW_SETTLE') AND (SELECT count(*)=1 FROM wallet_deposits WHERE deposit_id IN ('d8','d9'))")
 	walletBalance(t, d.database, "wallet:w1:frozen", "USDT", "-3000")
 	walletBalance(t, d.database, "wallet:w1", "USDT", "-6100")
+}
+
+// The reports decide. Every wrong end below was accepted by an earlier version.
+func TestWalletPaymentReports(t *testing.T) {
+	d := openTables(t, "00041_wallet_cashflows")
+	d.cashflows(t)
+	end := func(payout, status string) string {
+		return "UPDATE wallet_payouts SET status='" + status + "' WHERE payout_id='" + payout + "'"
+	}
+	refund := func(id, to, purpose, amount string) string {
+		return postWallet("WALLET_WITHDRAW_RELEASE", id, purpose, "USDT", "D wallet:w1:frozen "+amount, "C wallet:w1 "+amount) + walletStep("withdrawal", id, to,
+			"released="+amount+",remaining_frozen=0,failure_reason='NETWORK_REJECTED',completed_at=now()", "released="+amount, "journal_id="+journalOf("WALLET_WITHDRAW_RELEASE", id, purpose))
+	}
+	complete := func(id string) string {
+		entry, posted := walletSettle(id, "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
+		return entry + walletStep("withdrawal", id, "COMPLETED", "settled=998,charged_fee=2,remaining_frozen=0,completed_at=now()", "settled=998", "charged_fee=2", "journal_id="+posted)
+	}
+	paid, unpaid := func(id, n string) string { return walletFact("p-"+id, n, "998", "SUCCEEDED", "998", "0") }, func(id, n string) string {
+		return walletFact("p-"+id, n, "998", "FAILED_UNPAID", "0", "998")
+	}
+	status := func(payout, want string) {
+		t.Helper()
+		expect(t, d.b, "(SELECT status='"+want+"' FROM wallet_payouts WHERE payout_id='"+payout+"')")
+	}
+	for _, id := range []string{"x1", "x2", "x3", "x4"} {
+		d.sent(t, id)
+	}
+	d.run(t, walletRequest("x5", "client-x5"), walletStep("withdrawal", "x5", "PENDING_PAYOUT", ""), walletPayout("p-x5", "x5"), walletRequest("x6", "client-x6"),
+		// x1 was paid in part, x2 was not paid and x3 was reported both ways.
+		walletFact("p-x1", "1", "998", "PARTIAL", "600", "398")+";"+end("p-x1", "PARTIAL_PAID"), unpaid("x2", "1")+";"+end("p-x2", "FAILED_UNPAID"), paid("x3", "1"), unpaid("x3", "2"))
+	status("p-x3", "MANUAL_REVIEW")
+	d.hold(t, "d5", "w2", "USDT", "TRC20", "70")
+	giveBack := func(payout, action, amount string) string {
+		return "INSERT INTO wallet_payouts(entity_id,payout_id,source,hold_action_id,currency,rail,amount,target_cipher,target_key_version) VALUES('issuer','" + payout + "','HOLD_RETURN','" + action + "','USDT','TRC20'," + amount + ",~origin~,1);"
+	}
+	returned := func(action, settled, fee, total string) string {
+		lines := []string{"D wallet:w2:hold " + total, "C wallet:vault " + settled}
+		if fee != "0" {
+			lines = append(lines, "C wallet:recovery "+fee)
+		}
+		return postWallet("WALLET_HOLD_RETURN", action, "return", "USDT", lines...) + "UPDATE wallet_hold_actions SET status='COMPLETED',settled=" + settled + ",charged_fee=" + fee +
+			",journal_id=" + journalOf("WALLET_HOLD_RETURN", action, "return") + " WHERE action_id='" + action + "';"
+	}
+	d.run(t, walletAction("a5", "d5", "USDT", "RETURN", "70")+walletStep("deposit", "d5", "RETURNING", ""), giveBack("r5", "a5", "68")+walletSend("r5"))
+	back := func(outcome, settled, failed string) string {
+		return walletFact("r5", "1", "68", outcome, settled, failed) + ";"
+	}
+	d.refuse(t, []refusal{
+		{"refund in full after 600 were paid", "LP013 has used it", refund("x1", "FAILED_REFUNDED", "all", "1000")},
+		{"completed after a part", "LP014 report another amount", complete("x1")},
+		{"completed while only sent", "LP013 may still use", complete("x4")},
+		{"completed before the payment ends", "LP013 may still use", paid("x4", "1") + ";" + complete("x4")},
+		{"completed after a failure", "LP014 report another amount", complete("x2")},
+		{"refund of a payment reported both ways", "LP013 may still use", refund("x3", "FAILED_REFUNDED", "all", "1000")},
+		{"completed while reported both ways", "LP013 may still use", complete("x3")},
+		{"failure after a success", "LP013 no final report", "UPDATE wallet_payouts SET status='FAILED_UNPAID',resolved_by='lead',resolution_reference='case-1' WHERE payout_id='p-x3'"},
+		{"dispute settled by nobody", "LP013 decision of its own", end("p-x3", "SUCCEEDED")},
+		{"dispute settled without a case", "23514 wallet_payout_resolution", "UPDATE wallet_payouts SET status='SUCCEEDED',resolved_by='lead' WHERE payout_id='p-x3'"},
+		{"decision without a dispute", "LP013 decision of its own", "UPDATE wallet_payouts SET resolved_by='lead',resolution_reference='case-1' WHERE payout_id='p-x4'"},
+		{"new payment beside a dispute", "LP013 under review", walletPayout("p-9", "x3")},
+		{"rejected after it was sent", "LP013 cannot be rejected", refund("x2", "REJECTED_REFUNDED", "all", "1000")},
+		{"rejected while its payment waits", "LP013 may still use", refund("x5", "REJECTED_REFUNDED", "all", "1000")},
+		{"failed before it was sent", "LP013 cannot move", refund("x6", "FAILED_REFUNDED", "all", "1000")},
+		{"return ends while only sent", "LP013 has not ended", returned("a5", "68", "0", "68")},
+		{"return ends after a failure", "LP013 has not ended", back("FAILED_UNPAID", "0", "68") + end("r5", "FAILED_UNPAID") + ";" + returned("a5", "68", "0", "68")},
+		{"return of more than was paid", "LP013 has not ended", back("PARTIAL", "50", "18") + end("r5", "PARTIAL_PAID") + ";" + returned("a5", "68", "0", "68")},
+		{"return cancelled after a payment", "LP013 has not ended", back("SUCCEEDED", "68", "0") + end("r5", "SUCCEEDED") + ";UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='a5'"},
+		{"return reported both ways", "LP013 has not ended", back("SUCCEEDED", "68", "0") + walletFact("r5", "2", "68", "FAILED_UNPAID", "0", "68") + ";" + returned("a5", "68", "0", "68")},
+		{"return with a larger fee", "LP014 cannot be raised", back("PARTIAL", "50", "18") + end("r5", "PARTIAL_PAID") + ";" + returned("a5", "50", "3", "53")},
+		{"return with its fee as paid", "LP014 another amount", back("SUCCEEDED", "68", "0") + end("r5", "SUCCEEDED") + ";" + strings.NewReplacer("'wallet:vault',68", "'wallet:vault',69", "'wallet:recovery',2", "'wallet:recovery',1").Replace(returned("a5", "68", "2", "70"))},
+		{"return fee left on hold", "LP016 its actions disagree", back("SUCCEEDED", "68", "0") + end("r5", "SUCCEEDED") + ";" + returned("a5", "68", "2", "70") + walletStep("deposit", "d5", "COMPLIANCE_HOLD", "returned=68,remaining=2")},
+	})
+
+	// Each permitted end, straight from the state in which the money left.
+	d.run(t, back("SUCCEEDED", "68", "0")+end("r5", "SUCCEEDED")+";"+returned("a5", "68", "2", "70")+walletStep("deposit", "d5", "RETURNED", "returned=70,remaining=0"),
+		refund("x2", "FAILED_REFUNDED", "all", "1000"), end("p-x5", "CANCELLED")+";"+refund("x5", "REJECTED_REFUNDED", "all", "1000"), walletStep("withdrawal", "x6", "PENDING_PAYOUT", "")+";"+refund("x6", "REJECTED_REFUNDED", "all", "1000"))
+	part, partID := walletSettle("x1", "part", "WALLET_WITHDRAW_PARTIAL", "600", "1", "601")
+	d.run(t, part+walletStep("withdrawal", "x1", "PARTIAL_SETTLED", "settled=600,charged_fee=1,remaining_frozen=399", "settled=600", "charged_fee=1", "journal_id="+partID), refund("x1", "PARTIAL_REFUNDED", "rest", "399"),
+		// A person decides about x3, and the same report once more changes nothing.
+		"UPDATE wallet_payouts SET status='SUCCEEDED',resolved_by='lead',resolution_reference='case-1' WHERE payout_id='p-x3'", complete("x3"), paid("x3", "3"))
+	status("p-x3", "SUCCEEDED")
+	walletBalance(t, d.database, "wallet:w2:hold", "USDT", "0")
+	walletBalance(t, d.database, "wallet:w1:frozen", "USDT", "-1000")
+	walletBalance(t, d.database, "wallet:w1", "USDT", "-7399")
+
+	// Late reports are kept, whatever the payment had come to.
+	d.run(t, paid("x2", "2"), unpaid("x3", "4"), walletFact("p-x1", "2", "998", "PARTIAL", "700", "0"), walletFact("p-x4", "1", "998", "PARTIAL", "600", "0"))
+	status("p-x2", "MANUAL_REVIEW")
+	status("p-x3", "MANUAL_REVIEW")
+	status("p-x1", "MANUAL_REVIEW")
+	status("p-x4", "DISPATCHED")
+	expect(t, d.b, "(SELECT count(*)=10 FROM wallet_payout_facts) AND (SELECT array_agg(status ORDER BY withdrawal_id)=ARRAY['PARTIAL_REFUNDED','FAILED_REFUNDED','COMPLETED'] FROM wallet_withdrawals WHERE withdrawal_id<'x4')")
+
+	// A report and an end meet. Whichever comes first, the report is kept and
+	// the money of a payment that may have been paid is not refunded.
+	d.sent(t, "x7")
+	d.sent(t, "x8")
+	d.run(t, unpaid("x7", "1"), unpaid("x8", "1")+";"+end("p-x8", "FAILED_UNPAID"))
+	if _, err := d.queue(t, end("p-x7", "FAILED_UNPAID"), paid("x7", "2")); err != nil {
+		t.Fatal("the late report was lost", err)
+	}
+	status("p-x7", "MANUAL_REVIEW")
+	d.onlyOne(t, paid("x8", "2"), refund("x8", "FAILED_REFUNDED", "all", "1000"), "LP013 may still use")
+	d.sent(t, "x9")
+	d.run(t, unpaid("x9", "1")+";"+end("p-x9", "FAILED_UNPAID"), walletPayout("p-9", "x9"))
+	d.onlyOne(t, paid("x9", "2"), walletSend("p-9"), "LP013 under review")
+	status("p-x9", "MANUAL_REVIEW")
 }
