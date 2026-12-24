@@ -130,7 +130,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
 
 - 每段标题写明编号和执行用户，存成文件后单独执行，例如 `sudo -u lpmm env B=/srv/lpmm/backup-<时间> bash U5.sh`。**不要逐行粘贴到交互终端**，否则某行失败后，余下各行仍会在外层终端继续执行。
 - 每段先核对变量、目录和数据库状态，再改动数据。变量为空、目录缺失或目标已存在时立即失败，不改动任何数据，并打印「停止：」加原因与下一步。按提示处理，不要跳过核对行。U2 例外：它把每一项都停一遍，再逐项列出没有停下的。
-- 本文的 `nomad job` 与 `nomad node` 命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。除发布用的 run 以外一律由 `timeout` 限定时间，退出 124 或 137 表示没有应答，不能当作成功或已停。各命令的上限如下，由单测核对：
+- 本文的 Nomad 作业与节点命令，包括只写作 validate、plan、run 的步骤，一律带 `-namespace=default`，避免 `NOMAD_NAMESPACE` 把命令引到别处。除发布用的 run 以外一律由 `timeout` 限定时间，退出 124 或 137 表示没有应答，不能当作成功或已停。各命令的上限如下，由单测核对：
 
   | 命令 | 上限（秒） |
   | --- | --- |
@@ -142,7 +142,7 @@ PATH 中还需要 PostgreSQL 19 的 `pg_dump`、`pg_dumpall`、`pg_restore` 和�
   | `pg_dumpall` | 60 |
   | `pg_dump` | 1800 |
 
-- 以 lpmm 执行的段落使用 PostgreSQL 19.0 工具。改动 README 的命令后运行 `python3 -B deploy/seoul/check_steps.py --previous <当前运行版本的提交>`，它从本文取出各段，在一次性 PG19 容器中按原文执行，并核对各种拒绝情形。需要本机 Docker。
+- 以 lpmm 执行的段落使用 PostgreSQL 19.0 工具。改动 README 的命令后运行 `python3 -B deploy/seoul/check_steps.py --previous <当前运行版本的提交>`，它从本文取出各段，在一次性 PG19 容器中按原文执行，并核对各种拒绝情形。改动 `octo-pg.service` 或停库核对后再运行 `python3 -B deploy/seoul/check_stop.py`，它在一次性特权容器内用真实 systemd 停库并核对已确认的写入。两者都需要 Docker，每次 PR 由 `staging-release` 检查运行。
 
 ### 中断后的残留
 
@@ -351,7 +351,7 @@ echo "主库已停"
 | 停库方式，持续写入时 | 缺 `KillMode=mixed` | 有 `KillMode=mixed` |
 | --- | --- | --- |
 | 普通停库，PR #133 评审实测 | 126 次中 6 次丢失 | 120 次 0 丢失 |
-| 主进程始终不响应，到时限后被强制结束 | 会丢失。一次实测已确认 9911 条，启动后剩 173 条 | 控制文件不是 `shut down`，U4 要求先用 U8 恢复，重放日志后不丢失 |
+| 主进程始终不响应，到时限后被强制结束 | 可能丢失。一次实测已确认 9911 条，启动后剩 173 条 | 控制文件不是 `shut down`，U4 要求先用 U8 恢复，重放日志后不丢失 |
 
 **首尔现有节点在换上新单元之前，每次停库、重启主库或重启主机都有这个风险。** 重启主机时业务容器可能还在写库，因为 docker 晚于主库停止。之前是否丢过数据只能用业务记录核对。
 

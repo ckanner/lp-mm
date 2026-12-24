@@ -158,6 +158,36 @@
 | `python3 -B -m unittest discover -s tests` | 退出 0，540 项 |
 | `check_tracker.py`、`gitleaks`、`git diff --check` | 退出 0 |
 
+复核 PR #133 后更正停库丢数据的原因。上表把丢失归因于强制结束，**这个说法不完整**：根因是 `octo-pg.service` 缺 `KillMode=mixed`。systemd 缺省把 `SIGINT` 同时发给 checkpointer，它立即写关闭检查点，其他会话仍可在其后提交，下次启动不重放这些提交。**普通停库也会丢失，首尔现有节点在换上新单元前，每次停库、重启主库或重启主机都有这个风险。** 新单元尚未安装到首尔节点，安装列为首次发布清单第 0 条。
+
+评审实测持续写入时普通停库 126 次丢 6 次，加 `KillMode=mixed` 后 120 次 0 丢失，未在本机重做。本次用 `check_stop.py` 在一次性特权容器的真实 systemd、PG 19.0 与仓库单元上小量核对：
+
+| 情形 | 结果 |
+|---|---|
+| `mixed`，8 个会话持续写入，按原文执行 U4、U8 共 3 次 | 已确认 394233 条，丢失 0 条 |
+| `mixed`，主进程始终不响应，到时限强制结束（时限改为 10 秒） | U4 提示先用 U8 恢复。启动后 193637 条，丢失 0 条 |
+| 反例：去掉 `mixed`，同样情形，低频写入 | 已确认 139 条，启动后丢失 98 条。启动前 U4 与 U8 均拒绝 |
+
+仓库内其他停止 PostgreSQL 的地方：
+
+| 位置 | 停法 | 结论 |
+|---|---|---|
+| `deploy/seoul/octo-pg.service` | systemd，`SIGINT` | 有缺陷，已改为 `mixed` |
+| `deploy/staging/lpmm.service` 的 database 角色 | systemd 缺省 `control-group`，但信号是 `SIGTERM` | 不是同一缺陷，checkpointer 不会因 `SIGTERM` 写关闭检查点。同一脚本换成该单元的停止参数停库 12 次（高频、低频写入各 6 次），0 丢失且停库均干净。样本小，未改该单元 |
+| `octoport-nomad.service` 的 `KillMode=process` | 只停 Nomad 代理，业务容器继续运行和写库 | 不停主库，本身不丢数据。但停 Nomad 不等于停写入，必须用 U2。重启主机时主库先于 docker 停止，业务可能仍在写，由 `mixed` 保证已确认的写入不丢 |
+| `octo-login`、`octo-metrics`、`octo-edge` 单元 | 只是客户端。前两个依赖主库 | 不影响停库。停用主库自启时须一并停用前两个，否则会把主库带起来 |
+| README 的 U6、U7、R3、R4，`access/test.sh`、`check_rollback.py` | `pg_ctl -m fast` | 只通知主进程，与 `mixed` 等价 |
+| 本机演示：`services.py`、`local_demo.py`、`demo.sh`、`with_pg19.sh`、`run_t44.py`、`check_infra.py` | `pg_ctl`，前两者以 `fast` 停库，`local_demo.py` 停不下时对一次性库改用 `immediate` | 同上。`immediate` 不写关闭检查点，下次启动会重放 |
+| 重启与故障用例（`*_restart_test.go`、`pressure_faults_test.go`、`testnet_pg_test.go`） | `pg_ctl` 的 `fast` 或 `immediate` | 同上 |
+| CI 的 postgres 服务容器、各检查脚本自建的容器 | `docker stop` 只通知容器的 1 号进程，脚本以 `docker rm --force` 删除 | 数据用完即弃 |
+| `deploy/monitoring/compose.yml`、各发布镜像、Terraform | 不运行 PostgreSQL | 不涉及 |
+
+U4、U5、U7、U8、R3、W4 共用同一段核对，不再以 `postmaster.pid` 为依据。实现时发现 `pg_waldump` 只给目录时会任取一段判断段大小，遇到预分配的空段即报错，使正常停库也被拒绝，已改为写明起止段。
+
+| 命令 | 结果 |
+|---|---|
+CHECKROWS
+
 首轮反例 13 个，均使检查失败：钱包缺省开启、钱包占用平台网络、改用公网域名、公网边缘指向钱包、开关给到钱包、`ops_backend` 覆盖钱包、只读目录串用、内存超出预留、路由上限缺失、清单缺 wallet、漏测钱包拒启，以及钱包产物混入平台或运营接口。
 
 附件上限的 Go 与网页门禁、变异见 [OC16](OC16.md#附件并发上限)。产物扫描的新反例在修正前的代码上 3 项失败。
@@ -169,6 +199,8 @@
 - EBS 快照的建立与恢复未演练。冷备与 `pg_dump` 只在本机一次性库上演练。`systemctl` 停启、卷隔离和按原订单号核对外部订单没有演练，当前也没有外部场所可核对。
 - 原生 linux/amd64 只在 GitHub 运行器上测过，它不是首尔节点。开启钱包前仍须在节点上重跑 `check_container.py`。
 - 命令段的实测用替身代替 `systemctl`、`nomad` 和节点上的 `docker ps`。Nomad 的退出码来自本机 `raw_exec` 作业，没有用 docker 驱动、TLS 与 ACL 测过。停库的实测在容器内的 systemd 上完成，不是首尔节点的 Amazon Linux。「始终不响应」用反复挂起主进程模拟，没有测过磁盘卡死。残留用出错的工具模拟，没有断电或强制终止。换快照卷只模拟了卷内容，没有做 EBS 分离与挂载。主机防火墙没有对应命令。
+- 新的 `octo-pg.service` 没有装到首尔节点。900 秒的启动时限没有用真实数据量的崩溃恢复测过。节点的 PostgreSQL 包是否带 `pg_waldump` 未核对，由 U1 在停写入前检查。
+- 首尔节点此前的停库是否已经丢过数据，没有核对。
 - 容器实测用 Docker Desktop 的 Linux 虚拟机，没有经过 Nomad 的 docker 驱动。不可回收内存是采样值，可能漏掉瞬时高点。
 - 旧程序由 `b15f8f9` 源码在本机构建，没有使用首尔正在运行的镜像。
 - 钱包站点未在浏览器中经预览端口打开。业务验收和人工签收未进行。
