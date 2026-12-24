@@ -67,6 +67,12 @@ func opReviewCase(x ExternalSnapshot) ops.ReviewCase {
 	if x.Review {
 		c.State = "UNVERIFIED"
 	}
+	if x.resumption.settled {
+		c.Resume = &ops.ReviewResume{Status: "REQUIRED", Terminal: x.State}
+		if x.resumption.confirmed {
+			c.Resume.Status = "CONFIRMED"
+		}
+	}
 	for _, v := range x.Fills {
 		c.Fills = append(c.Fills, ops.Fill{FillID: v.TradeID, Price: v.Price.String(), Quantity: v.Quantity.String(), At: opTime(v.At), Proof: x.FillProof[v.TradeID]})
 	}

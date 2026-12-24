@@ -293,6 +293,16 @@ func TestTestnetWorker(t *testing.T) {
 	if old == d.intent.ClientID() {
 		t.Fatal("cross-reset duplicate")
 	}
+	// The round is part of the ID. A restart inside one round repeats the ID,
+	// so the store answers with the original plan and nothing is sent twice.
+	for round, same := range map[int64]bool{0: true, 1: false} {
+		w, d, v = trialTest(t)
+		d.cut.round = round
+		checkLocal(t, w.step(ctx, time.Now(), false))
+		if (old == d.intent.ClientID()) != same || len(v.sent) != 1 {
+			t.Fatal("round and order ID disagree", round, d.intent)
+		}
+	}
 }
 
 func TestTestnetReadOnly(t *testing.T) {

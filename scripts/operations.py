@@ -65,6 +65,7 @@ MODELS = {
     "changed": "Receipt", "posted": "Receipt", "followed": "Receipt", "reviewed": "Receipt",
     "allocated": "Receipt", "userChanged": "Receipt", "issue": "Failure",
     "limitLowered": "Receipt",
+    "endedCase": "ReviewCase", "hedgeResume": "HedgeResume", "resumed": "Receipt",
 }
 REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
@@ -128,6 +129,7 @@ WRITE = {
     "Reversal": ("按核实的冲回证据追加冲正", PAYMENT + " + JOURNAL_READ + CASH_REVERSE + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS"),
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
+    "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -141,6 +143,9 @@ ENUMS = {
     "ReviewPage.source": ["LIVE", "RECEIPT"],
     "ReviewFill.comparison": ["NEW", "SAME", "DIFFERENT"],
     "ReviewPreview.status": ["ACCEPTED", "PARTIAL", "FILLED", "CANCELED", "REJECTED"],
+    "ReviewResume.status": ["REQUIRED", "CONFIRMED"],
+    "ReviewResume.terminal": ["CANCELED", "REJECTED"],
+    "HedgeResume.terminal": ["CANCELED", "REJECTED"],
     "RuleHistory.status": ["RECORDED", "LEGACY_UNAVAILABLE"],
     "InspectionFinding.severity": ["RED", "YELLOW"],
     "DictionaryChange.action": ["CREATE", "RENAME", "DISABLE"],
@@ -452,6 +457,8 @@ def field_type(model, name, go):
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
+        if model == "HedgeResume" and name == "filled":
+            spec.update(pattern=NUM, description="查得的累计成交量，未成交填 0。与服务端当前值不同即拒绝")
         if name == "amount":
             spec.update(pattern=NUM, description="精确十进制正数，最多 38 位有效数和 18 位小数，另受币种精度约束")
         if model == "BankEntry" and name == "amount":
@@ -734,11 +741,12 @@ def schemas():
         if model == "ReviewCase":
             # Only immutable receipts issued before previews existed may omit both.
             pair = {"clientId", "preview"}
+            newer = pair | {"resume"}
             require(pair <= set(required), "current review must identify the order and pending report")
             result["LegacyReviewCase"] = {
                 "type": "object", "additionalProperties": False,
                 "description": "仅限未保存原始客户单号和待核快照的历史回执。两项同时缺省。",
-                "properties": {k: v for k, v in fields.items() if k not in pair},
+                "properties": {k: v for k, v in fields.items() if k not in newer},
                 "required": [k for k in required if k not in pair],
             }
             result[model].update({

@@ -4,10 +4,12 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,8 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
@@ -325,7 +329,9 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 		t.Fatal("lost reply released dispatch", err)
 	}
 	if terminal != venue.Filled {
-		terminalRecovery(t, pool, v, terminal, func() { checkLocal(t, singleton(ctx, pool, start)) })
+		restart := func() error { return singleton(ctx, pool, start) }
+		terminalRecovery(t, pool, v, terminal, func() { checkLocal(t, restart()) })
+		resumeRemainder(t, pool, v, terminal, restart)
 		return
 	}
 	v.trade.Fee, v.trade.FeeAsset = fixed("0.0000007"), "BTC"
@@ -374,6 +380,107 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	}
 	if limit == "50" {
 		splitRemainder(t, pool, v, func() { checkLocal(t, singleton(ctx, pool, start)) })
+	}
+}
+
+// The order ended short and quotes stay closed. Only an operator who confirms
+// that exact end lets hedges out again, for what is open now, under a new ID.
+func resumeRemainder(t *testing.T, pool *pgxpool.Pool, v *trialEvidence, terminal venue.State, restart func() error) {
+	t.Helper()
+	ctx, db, first := t.Context(), postgres.New(pool), v.sent[0]
+	quantity, filled, held, net := "0.001", "0", "0.001", "0"
+	if terminal == venue.Canceled {
+		quantity, filled, held, net = "0.0004", "0.0006", "28", "-0.0000007"
+	}
+	users := persistentProfiles(false)
+	lead := users[slices.IndexFunc(users, func(p id.Profile) bool { return p.TradingLead })]
+	who := ops.Scope(id.Session{Profile: lead, Revision: 1})
+	var external string
+	checkLocal(t, pool.QueryRow(ctx, "SELECT 'H-'||id FROM venue_orders").Scan(&external))
+	read := func(q ops.Query) any {
+		t.Helper()
+		var data any
+		checkLocal(t, db.WithinFacts(ctx, func(f *postgres.Facts) error {
+			var err error
+			data, err = f.ReadOperations(ctx, who, q)
+			return err
+		}))
+		return data
+	}
+	stopped := func() bool {
+		return slices.ContainsFunc(read(ops.Query{Resource: "risk"}).(ops.Risk).Alerts, func(a ops.Alert) bool { return a.Reference == external && strings.HasPrefix(a.ID, "HR-") })
+	}
+	seen := read(ops.Query{Resource: "review", ID: external}).(ops.ReviewCase)
+	if seen.Resume == nil || *seen.Resume != (ops.ReviewResume{Status: "REQUIRED", Terminal: string(terminal)}) || seen.Confirmed != filled || seen.Held != "0" || !stopped() {
+		t.Fatalf("the operator cannot read the final state: %+v", seen)
+	}
+	confirm := ops.HedgeResume{OperationID: "resume-trial", ExternalID: external, ExpectedVersion: seen.Revision, Terminal: seen.Resume.Terminal, Filled: seen.Confirmed, Reason: "checked against the venue"}
+	write := func(c ops.HedgeResume) error {
+		return db.WithinFacts(ctx, func(f *postgres.Facts) error { _, err := f.WriteOperations(ctx, who, c); return err })
+	}
+	for code, change := range map[string]func(*ops.HedgeResume){
+		"VERSION_CONFLICT":  func(c *ops.HedgeResume) { c.ExpectedVersion = "1" },
+		"EVIDENCE_MISMATCH": func(c *ops.HedgeResume) { c.Filled = "0.0007" },
+	} {
+		c := confirm
+		change(&c)
+		if err := write(c); err == nil || err.Error() != code {
+			t.Fatal("confirmed something the venue did not say", code, err)
+		}
+	}
+	checkLocal(t, restart())
+	if len(v.sent) != 1 {
+		t.Fatal("sent without a confirmation")
+	}
+	checkLocal(t, write(confirm))
+	checkLocal(t, write(confirm)) // The same number returns the same receipt.
+	if stopped() {
+		t.Fatal("the alert outlived the confirmation")
+	}
+
+	// The venue refuses the test order, so this plan is never sent. The next
+	// round withdraws it and needs no further confirmation.
+	time.Sleep(time.Until(v.trade.At.Add(time.Second)))
+	v.failure = "validate"
+	if err := restart(); !errors.Is(err, errStep) || len(v.sent) != 1 || len(v.validated) != 2 {
+		t.Fatal("unchecked order", err, len(v.sent), len(v.validated))
+	}
+	v.failure, v.state = "", venue.Unknown
+	checkLocal(t, restart())
+	if len(v.sent) != 2 || len(v.validated) != 3 {
+		t.Fatal("the confirmed remainder was not hedged once", len(v.sent), len(v.validated))
+	}
+	next := v.sent[1]
+	if next.Key.ClientID == first.Key.ClientID || next.Key.ClientID == v.validated[1].Key.ClientID || next.Side != first.Side || next.Quantity != fixed(quantity) || next.Limit != first.Limit {
+		t.Fatalf("not a new order for the open remainder at the same limit: %+v", next)
+	}
+	var ok bool
+	checkLocal(t, pool.QueryRow(ctx, `SELECT
+   (SELECT count(*)=2 AND count(*) FILTER (WHERE client_order_id=$1 AND state=$2 AND filled=$3::text::numeric)=1 FROM venue_orders)
+   AND (SELECT count(*)=2 FROM hedge_dispatches) AND (SELECT count(*)=3 FROM hedge_plans) AND (SELECT count(*)=1 FROM hedge_withdrawals)
+   AND (SELECT count(*)=1 FROM hedge_dispatches d JOIN hedge_plans p ON p.id=d.plan_id JOIN venue_orders o ON o.id=d.order_id WHERE o.client_order_id=$1)
+   AND (SELECT sum(held)=$4::text::numeric FROM hedge_holds)
+   AND (SELECT count(*)=1 FROM ops_receipts WHERE receipt#>>'{audit,kind}'='HEDGE_RESUME')`, first.Key.ClientID, string(terminal), filled, held).Scan(&ok))
+	if !ok {
+		t.Fatal("the original order was reused or its record changed")
+	}
+
+	v.readonly = true
+	v.trade.TradeID = "656" // The canceled order already used the next number.
+	if terminal == venue.Canceled {
+		v.trade.Fee, v.trade.FeeAsset = fixed("0.00000028"), "BTC"
+		v.wallets[0].Available, v.wallets[1].Available = fixed("1.5009993"), fixed("9930")
+	} else {
+		v.trade.Fee, v.trade.FeeAsset = fixed("0.048993"), "USDT"
+		v.wallets[0].Available, v.wallets[1].Available = fixed("1.499"), fixed("10069.941007")
+	}
+	waitProbe(t, pool)
+	checkLocal(t, restart())
+	v.readonly, v.done = false, true
+	checkLocal(t, restart()) // Quotes are open again and nothing is left to send.
+	checkLocal(t, pool.QueryRow(ctx, "SELECT net=$1::text::numeric FROM positions WHERE instrument='BTC/USDT'", net).Scan(&ok))
+	if !ok || len(v.sent) != 2 {
+		t.Fatal("the remainder was not closed by the new order", len(v.sent))
 	}
 }
 

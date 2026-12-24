@@ -94,6 +94,24 @@ type frameLimits struct {
 type frameSummary struct {
 	ops.Aggregate
 	USDLimits []frameLimits
+	Ended     []endedHedge
+}
+
+type endedHedge struct {
+	ID, SinceUS                   int64
+	Pair, State, Filled, Quantity string
+}
+
+// The rest of an ended hedge is still exposure. Name the original order, so
+// that an operator can read its final state and confirm it.
+func (h endedHedge) alert() ops.Alert {
+	end := "已撤余"
+	if h.State == "REJECTED" {
+		end = "被拒"
+	}
+	id := "H-" + opNumber(h.ID)
+	return ops.Alert{ID: "HR-" + opNumber(h.ID), Source: h.Pair, Since: opStamp(h.SinceUS), Reference: id,
+		Text: "外单 " + id + " " + end + "，成交 " + h.Filled + " / " + h.Quantity + "。报价与对冲已停，请在外单核查页确认恢复。"}
 }
 
 // Use the posted net in the same statement snapshot as the limits. Do not
@@ -160,6 +178,9 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 	}
 	r.Aggregate = summary.Aggregate
 	dollarWarnings(&r, summary.USDLimits)
+	for _, h := range summary.Ended {
+		r.Alerts = append(r.Alerts, h.alert())
+	}
 	// The timestamp of collection cannot renew an old valuation. An
 	// unpriced or stale position makes this view non-actionable.
 	expiry := row.CapturedUs + opsViewTTL.Microseconds()

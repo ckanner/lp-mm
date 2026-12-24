@@ -45,6 +45,7 @@ func TestConsoleAdmission(t *testing.T) {
 		{Request{Command: Reversal{}}, id.Access{Action: id.Configure, Resource: "CASH_REVERSE"}},
 		{Request{Command: Followup{}}, id.Access{Action: id.Configure, Resource: "RECON_FOLLOWUP"}},
 		{Request{Command: Review{}}, id.Access{Action: id.Configure, Resource: "EXTERNAL_REVIEW"}},
+		{Request{Command: HedgeResume{}}, id.Access{Action: id.RestoreSending, Resource: "HEDGE_RESUME"}},
 		{Request{Command: Allocation{}}, id.Access{Action: id.Configure, Resource: "SETTLEMENT_ALLOCATE"}},
 	} {
 		a, e := tc.r.Access()

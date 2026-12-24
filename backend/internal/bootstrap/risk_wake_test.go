@@ -100,7 +100,7 @@ func TestRiskWakeJob(t *testing.T) {
 }
 
 func TestRiskFastCycle(t *testing.T) {
-	for _, stage := range []string{"send", "lost-notice", "idle", "readonly", "revision", "expired", "stopped", "lost-leader", "cut", "open", "pending", "unsent", "reserved", "bad-book", "invalidated", "late-refresh"} {
+	for _, stage := range []string{"send", "lost-notice", "idle", "readonly", "revision", "round", "expired", "stopped", "lost-leader", "cut", "open", "pending", "unsent", "reserved", "bad-book", "invalidated", "late-refresh"} {
 		t.Run(stage, func(t *testing.T) {
 			w, d, v := trialTest(t)
 			now := time.Now()
@@ -121,6 +121,8 @@ func TestRiskFastCycle(t *testing.T) {
 				v.readonly = true
 			case "revision":
 				d.cut.revision++
+			case "round":
+				d.cut.round++
 			case "expired":
 				d.cut.at = w.next
 			case "stopped":

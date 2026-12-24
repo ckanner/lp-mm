@@ -78,6 +78,8 @@ func pageFor(s ops.Operator, q ops.Query) (opCursor, int32, error) {
 
 type opCommand struct {
 	action, read, reason, path, digest string
+	// The grant is the action itself, except where two actions share one.
+	grant string
 }
 
 func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
@@ -106,6 +108,8 @@ func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
 		m.action, m.read, m.reason, m.path = "RECON_FOLLOWUP", "RECON_READ", x.Reason, x.Batch
 	case ops.Review:
 		m.action, m.read, m.reason, m.path = "EXTERNAL_REVIEW", "EXTERNAL_READ", x.Reason, x.ExternalID
+	case ops.HedgeResume:
+		m.action, m.read, m.reason, m.path = hedgeResume, "EXTERNAL_READ", x.Reason, x.ExternalID
 	case ops.Allocation:
 		m.action, m.read, m.reason = "SETTLEMENT_ALLOCATE", "SETTLEMENT_READ", x.Reason
 	default:
@@ -119,7 +123,7 @@ func opAction(s ops.Operator, c ops.Command) (opCommand, error) {
 		return m, opInvalid()
 	}
 	sum := sha256.Sum256(payload)
-	m.digest = hex.EncodeToString(sum[:])
+	m.digest, m.grant = hex.EncodeToString(sum[:]), actionGrant(m.action)
 	return m, nil
 }
 
@@ -168,10 +172,15 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 		read = "RECON_READ"
 	case "EXTERNAL_REVIEW":
 		read = "EXTERNAL_READ"
+	case hedgeResume:
+		if !s.TradingLead {
+			return ops.Receipt{}, opForbidden()
+		}
+		read = "EXTERNAL_READ"
 	case "SETTLEMENT_ALLOCATE":
 		read = "SETTLEMENT_READ"
 	}
-	if row.Action == "USER_ADMIN" && !s.Manages(row.Party) || !s.Has(read) || !s.CanWrite(row.Action) || !s.Within(row.Party, row.AccountKey) || !s.Within(row.SubjectID, "") || row.GlobalAccess && !s.AllParties || (read == "RECON_READ" || read == "EXTERNAL_READ") && !s.AllAccounts || read == "SETTLEMENT_READ" && row.AuthRevision != s.Revision {
+	if row.Action == "USER_ADMIN" && !s.Manages(row.Party) || !s.Has(read) || !s.CanWrite(actionGrant(row.Action)) || !s.Within(row.Party, row.AccountKey) || !s.Within(row.SubjectID, "") || row.GlobalAccess && !s.AllParties || (read == "RECON_READ" || read == "EXTERNAL_READ") && !s.AllAccounts || read == "SETTLEMENT_READ" && row.AuthRevision != s.Revision {
 		return ops.Receipt{}, opForbidden()
 	}
 	if digest != "" && row.Fingerprint != digest {
@@ -189,7 +198,7 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 		r.Audit.OldValue = view.publicValue(r.Audit.OldValue)
 		r.Audit.NewValue = view.publicValue(r.Audit.NewValue)
 	}
-	if row.Action == "EXTERNAL_REVIEW" && r.Current != nil {
+	if read == "EXTERNAL_READ" && r.Current != nil {
 		// Do not reconstruct old receipts from a later, different proof.
 		current, ok := r.Current.(map[string]any)
 		_, client := current["clientId"]
@@ -246,7 +255,7 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 		if e != nil {
 			return Result{}, e
 		}
-		if !s.CanWrite(m.action) || !s.Has(m.read) || m.action == "STAFF_ADMIN" && (apply == nil || !s.Has("OPS_CONTEXT") || !s.EntityWide()) || m.action == "USER_ADMIN" && (apply == nil || !s.Manages(m.path)) {
+		if !s.CanWrite(m.grant) || !s.Has(m.read) || m.action == "STAFF_ADMIN" && (apply == nil || !s.Has("OPS_CONTEXT") || !s.EntityWide()) || m.action == "USER_ADMIN" && (apply == nil || !s.Manages(m.path)) {
 			return Result{}, opForbidden()
 		}
 		id := c.CommandID()
@@ -293,6 +302,8 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 			result, e = f.opFollow(ctx, s, x)
 		case ops.Review:
 			result, e = f.opReview(ctx, s, x)
+		case ops.HedgeResume:
+			result, e = f.opResume(ctx, s, x)
 		case ops.Allocation:
 			result, e = f.opAllocate(ctx, s, x)
 		}

@@ -1223,6 +1223,24 @@ def register(probe):
     probe("internal/gen/db", "ops_system.sql.go", "WHEN c.action='RULE_MANAGE'", "WHEN false", "TestRuleHistory")
     probe("internal/adapters/postgres", "ops_system.go", 'c.Mark != records[0].Mark', 'false', "TestRuleHistoryLateCommit")
     probe("internal/adapters/postgres", "ops_system.go", 'last := records[n-1]', 'last := records[n]', "TestRuleHistoryAuditPages")
+    # One confirmation speaks for one end of one order, until a newer report.
+    probe('internal/adapters/postgres', 'hedge_resume.go', ' AND n.outcome<>\'DUPLICATE\'', '', 'TestHedgeResume')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'n.id>=(a.receipt', 'n.id>(a.receipt', 'TestHedgeResumeSecondReviewer')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'n.order_id=o.id AND n.outcome', 'n.outcome', 'TestHedgeResumeOtherOrder')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'a.receipt#>>\'{audit,resourceId}\'=\'H-\'||o.id', 'true', 'TestHedgeResumeOtherOrder')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'o.plan_id IS NOT NULL AND o.state', 'o.state', 'TestHedgeResumeOtherOrder')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'CASE WHEN r.channel=\'MANUAL\' THEN r.actor ELSE \'\' END', '\'\'::text', 'TestHedgeResumeSecondReviewer')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'Instrument: x.Instrument}', 'Instrument: x.Side}', 'TestHedgeResume')
+    probe('internal/adapters/postgres', 'market_lease.go', 'q.entity_id=$4 AND NOT q.closed', 'q.entity_id=$4 AND false', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', 'HedgeUnconfirmed + `)))`', 'HedgeUnconfirmed + `) AND NOT EXISTS(SELECT FROM hedge_withdrawals)))`', 'TestHedgeResumeNeverSent')
+    probe('internal/gen/db', 'dispatch.sql.go', 'o.plan_id=p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'o.plan_id=-p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'TestHedgeResumeNeverSent')
+    probe('internal/adapters/postgres', 'market_lease.go', 'o.entity_id=$4 AND ` + HedgeUnconfirmed', 'o.entity_id=$4 AND false AND ` + HedgeUnconfirmed', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', '(h.origin<>\'testnet\' OR h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint)', 'true', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', '(h.origin=\'` + market.SyntheticOrigin', '(h.origin<>\'` + market.SyntheticOrigin', 'TestHedgeResumeOrigins')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'c.action=\'HEDGE_RESUME\'', 'c.action=\'EXTERNAL_REVIEW\'', 'TestHedgeResume')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'n.id>=(a.receipt', 'n.id>(a.receipt', 'TestHedgeResumeSecondReviewer')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'a.receipt#>>\'{audit,resourceId}\'=\'H-\'||o.id', 'true', 'TestHedgeResumeOtherOrder')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'n.order_id=o.id AND n.outcome', 'n.outcome', 'TestHedgeResumeOtherOrder')
 
 
 if __name__ == "__main__":

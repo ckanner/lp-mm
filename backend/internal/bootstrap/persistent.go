@@ -73,8 +73,10 @@ func persistentProfiles(simulated bool) []id.Profile {
 	users := profiles()
 	for i, p := range users {
 		if p.Role == id.Operator {
+			// Every venue can end a hedge short, so its restart is always granted.
+			p.Grants = append(p.Grants, "RESUME_SENDING")
 			if simulated {
-				p.Grants = append(p.Grants, "HALT", "RESUME_SENDING")
+				p.Grants = append(p.Grants, "HALT")
 			}
 			users[i].Grants = append(p.Grants,
 				"STAFF_ADMIN", "USER_ADMIN", "ACCOUNT_MANAGE", "DICTIONARY_MANAGE", "EXTERNAL_MANAGE", "RECIPIENT_MANAGE",
@@ -337,7 +339,7 @@ func persistentMarket() string {
   AND expires_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint
   HAVING count(*)=2) i ON true
  WHERE h.venue=$1 AND h.pair=$2
- AND ` + postgres.TestnetTradeAllowed
+ AND ` + postgres.TradeAllowed()
 }
 
 func (r persistentService) marketInputs(ctx context.Context) func(string) desk.Inputs {

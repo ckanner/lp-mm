@@ -63,6 +63,7 @@ type testnetStore interface {
 type testnetWorker struct {
 	next         time.Time
 	warmRevision int64
+	round        int64
 	rules        spot.Rules
 	fee          amount.Decimal // Approved ceiling for the account's taker rate.
 	client       testnetVenue
@@ -74,20 +75,22 @@ type testnetWorker struct {
 }
 
 type testnetCut struct {
-	revision        int64
+	revision, round int64
 	at              time.Time
 	leader, stopped bool
 }
 
 // The singleton generation is pinned only after all first observations.
 // A canceled IOC (including a partial) or a refusal needs operator review.
-// Never manufacture a replacement order after a process restart.
+// Every confirmation, like every plan withdrawn before it was sent, starts a
+// new round. Within one round the same exposure keeps the same order ID.
 func testnetInventory() string {
 	return `SELECT b.revision,clock_timestamp(),
  EXISTS(SELECT 1 FROM (` + postgres.LeasedMarketHeads() + `) h WHERE h.venue=b.venue AND h.pair=$2 AND h.generation=$3
  AND h.origin='testnet' AND h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint),
- (EXISTS(SELECT 1 FROM venue_orders o WHERE o.entity_id=b.entity_id AND o.state IN ('CANCELED','REJECTED'))
-  OR EXISTS(SELECT 1 FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id))
+ EXISTS(SELECT 1 FROM venue_orders o WHERE o.entity_id=b.entity_id AND ` + postgres.HedgeUnconfirmed + `),
+ (SELECT count(*) FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id)
+  +(SELECT count(*) FROM ops_commands c WHERE c.entity_id=b.entity_id AND c.action='HEDGE_RESUME')
  FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
  WHERE b.entity_id=$1 AND b.venue=$4 AND b.venue_account='demo' AND b.ledger_key='inventory'
  AND b.asset='BTC' AND q.asset='USDT'`
@@ -96,7 +99,7 @@ func testnetInventory() string {
 func (r persistentService) testnetState(ctx context.Context) (testnetCut, error) {
 	var cut testnetCut
 	err := pgx.BeginTxFunc(ctx, r.db.control, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, testnetInventory(), issuer, symbol, r.inputs.Live[feed()], feed().Venue).Scan(&cut.revision, &cut.at, &cut.leader, &cut.stopped)
+		return tx.QueryRow(ctx, testnetInventory(), issuer, symbol, r.inputs.Live[feed()], feed().Venue).Scan(&cut.revision, &cut.at, &cut.leader, &cut.stopped, &cut.round)
 	})
 	return cut, err
 }
@@ -167,7 +170,7 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 			return err
 		})
 		if err == nil {
-			slog.Error("已撤回一笔从未发送的对冲预留，敞口仍在。报价与对冲就此停止，须人工处理", "order", pending[0].ClientID())
+			slog.Warn("已撤回一笔从未发送的对冲预留，敞口仍在。下一轮按当前持仓重算，换新编号", "order", pending[0].ClientID())
 		}
 		return err
 	}
@@ -198,7 +201,7 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 	if err != nil {
 		return err
 	}
-	w.warmRevision, w.rules = cut.revision+1, rules
+	w.warmRevision, w.round, w.rules = cut.revision+1, cut.round, rules
 	if initial && w.client.PreflightOnly() && !cut.stopped {
 		return w.preflight(ctx, rules)
 	}
@@ -218,7 +221,7 @@ func (w *testnetWorker) due(ctx context.Context, now time.Time, fast bool) error
 	}
 	if fast {
 		cut, err := w.cut(ctx)
-		if err != nil || !cut.leader || cut.stopped || cut.revision != w.warmRevision || !cut.at.Before(w.next) {
+		if err != nil || !cut.leader || cut.stopped || cut.revision != w.warmRevision || cut.round != w.round || !cut.at.Before(w.next) {
 			return err
 		}
 		if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {
@@ -267,10 +270,10 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		if err != nil || c.Halted {
 			return err
 		}
-		// The same exposure in the same isolated reset batch always has the
-		// same ID. Never use changing policy, time, feed or worker as an ID.
+		// The same exposure in the same round of one isolated reset batch has
+		// the same ID. Never use changing policy, time, feed or worker as an ID.
 		scope := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", w.client.UID(), w.client.Batch())))
-		req.Intent = hedge.Intent{Key: p.Key, Trigger: fmt.Sprintf("testnet-%x-%d", scope[:16], p.Revision)}
+		req.Intent = hedge.Intent{Key: p.Key, Trigger: fmt.Sprintf("testnet-%x-%d-%d", scope[:16], p.Revision, w.round)}
 		result, err = f.ReserveHedge(ctx, req)
 		return err
 	})
