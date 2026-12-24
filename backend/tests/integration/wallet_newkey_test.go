@@ -92,8 +92,18 @@ func TestWalletNewKey(t *testing.T) {
 	}
 	expect(t, d.a, "NOT EXISTS (SELECT FROM wallet_key_versions) AND NOT EXISTS (SELECT FROM wallet_rekeys)")
 
-	// Both processes work on. The same address is registered in each of them.
-	live := []*customers{openCustomers(t, extra(), walletKey(1), walletKey(2)), openCustomers(t, extra(), walletKey(2), walletKey(1))}
+	// Every process writes the next key by now, as the procedure demands. Two of
+	// them work on, and the same address is registered in each. A third one that
+	// was not told yet knows the customers all the same. It must not write any
+	// more: its last letters are replaced, but one more would stay behind.
+	addresses := []string{"calm@example.test", "waits@example.test", "second@example.test"}
+	behind := openCustomers(t, extra(), walletKey(1), walletKey(2))
+	d.letters(t)
+	for n, email := range addresses {
+		answered(t, behind.register(t, 10+n, email), "")
+	}
+	expect(t, d.a, "(SELECT count(*)=3 FROM wallet_mail_outbox WHERE template='mail.accountExists' AND payload_key_version=1 AND payload_hmac_key_version=1)")
+	live := []*customers{openCustomers(t, extra(), walletKey(2), walletKey(1)), openCustomers(t, extra(), walletKey(2), walletKey(1)), behind}
 	var group sync.WaitGroup
 	stop := make(chan struct{})
 	for i, process := range live {
@@ -104,7 +114,10 @@ func TestWalletNewKey(t *testing.T) {
 					return
 				default:
 				}
-				for _, email := range []string{"calm@example.test", "waits@example.test", "second@example.test"} {
+				for _, email := range addresses {
+					if process == behind {
+						break
+					}
 					uid := fmt.Sprintf("again%d-%d-%s", i, n, email)
 					_, e := process.store.Register(ctx, from(20+n%200), walletauth.NewUser{UID: uid, Locale: "en-US", Email: ports.NewSecret(email),
 						Credential: walletauth.Credential{Salt: make([]byte, 16), Hash: make([]byte, 32), MemoryKiB: 19456, Iterations: 2, Parallelism: 1},
@@ -131,7 +144,7 @@ func TestWalletNewKey(t *testing.T) {
 	}
 	// Nobody knows the first address of the one who left it.
 	if got[1] != (postgres.Rekeyed{Table: "wallet_email_changes", Replaced: 2, Kept: 1}) || got[2].Left != 0 || got[2].Kept != 2 || got[3] != (postgres.Rekeyed{Table: "wallet_totp_factors", Replaced: 1}) ||
-		got[4].Left != 0 || got[4].Kept != 0 {
+		got[4].Left != 0 || got[4].Kept != 0 || got[4].Replaced < 3 {
 		t.Fatal("wrong count", got)
 	}
 	expect(t, d.a, "(SELECT count(*)=3 AND bool_and(email_key_version=2 AND email_hmac_key_version=2) FROM wallet_users)"+

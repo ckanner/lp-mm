@@ -868,7 +868,7 @@ def wallet_security(probe):
     probe(store, "wallet_security.go", "		gap = s.rules.Link\n", "		gap = s.rules.Resend\n", "TestWalletResetInSharedNetwork")
     probe(store, "wallet_security.go", "s.giveBack(ctx, f, false, []counter{total})", "nil", "TestWalletResetInSharedNetwork")
     probe("internal/app/walletauth", "service.go", "errors.Join(s.Store.Pardon(ctx, from, live), waive(ctx))", "errors.Join(s.Store.Pardon(ctx, from, live))", "TestWalletCodeGuesses")
-    probe(store, "wallet_security.go", "guardForgot + daily, 1 << 30,", "guardForgot + daily, s.rules.Letters,", "TestWalletResetUnderAttack")
+    probe(store, "wallet_security.go", "guardForgot + daily, 1 << 30,", "guardForgot + daily, s.rules.Letters,", "TestWalletLettersOfADay")
     probe(sql, "wallet_auth.sql.go", "THEN CASE WHEN $3::boolean THEN g.window_from ELSE clock_timestamp() END", "THEN CASE WHEN $3::boolean AND false THEN g.window_from ELSE clock_timestamp() END", "TestWalletCodeGuesses")
     probe(store, "wallet_auth.go", "return s.until(ctx, f, locked, all[i+1:])", "return locked, nil", "TestWalletCodeGuesses")
     probe(store, "wallet_auth.go", "err != nil || !enough.IsZero() {", "err != nil || enough.IsZero() && false {", "TestWalletLettersOfADay")
