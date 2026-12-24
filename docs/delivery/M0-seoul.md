@@ -128,6 +128,16 @@
 | `node --test tests/*.test.mjs`、`check_tracker.py`、`octoport_sheet.py` | 退出 0 |
 | `gitleaks`（`git archive` 干净树） | 退出 0，0 处命中 |
 
+增量复核后再修正 3 项 P2。先用同一版真实代理确认：作业在运行而 `NOMAD_NAMESPACE` 指向别处时，停止命令回答 `No job(s) with prefix or ID … found` 并退出 1，与作业不存在无法区分。
+
+| 命令 | 结果 |
+|---|---|
+| U2 原文对真实代理执行，`NOMAD_NAMESPACE` 指向另一命名空间 | 部署未完成与反复崩溃时均退出 0，且分配全部结束。作业被回收后退出 1，设 `JOB_ABSENT=confirmed` 后退出 0 |
+| `check_steps.py --previous b15f8f9` | 退出 0（36 到 37）。新增主库进程被挂起（`SIGSTOP`）与连上后没有应答两种情形，U2、U3、R1、W5 均在 40 秒内失败并给出提示，数据没有变化 |
+| 说明的 10 个反例：不等 pending 或 running 的分配、停止或查询不带命名空间、查无作业即视为已停、任意值都算确认、U2、U3、R1、W5 去掉限时 | 均退出 1 |
+| `python3 -B -m unittest discover -s tests` | 退出 0，539 项 |
+| `node --test tests/*.test.mjs`、`check_tracker.py`、`check_nomad.py`、`gitleaks` | 退出 0 |
+
 首轮反例 13 个，均使检查失败：钱包缺省开启、钱包占用平台网络、改用公网域名、公网边缘指向钱包、开关给到钱包、`ops_backend` 覆盖钱包、只读目录串用、内存超出预留、路由上限缺失、清单缺 wallet、漏测钱包拒启，以及钱包产物混入平台或运营接口。
 
 附件上限的 Go 与网页门禁、变异见 [OC16](OC16.md#附件并发上限)。产物扫描的新反例在修正前的代码上 3 项失败。
