@@ -14,35 +14,49 @@ import (
 
 type portfolioMark struct{ Quantity, USDPerBase string }
 
-func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]risk.Mark) (amount.Decimal, map[string]portfolioMark, error) {
+// Without a price USDPerBase is empty. Nothing was decided on it.
+type otherPositions struct{ counted, apart map[string]portfolioMark }
+
+// portfolio adds up what the same desk holds in its other instruments. The other
+// desk has a limit of its own: its positions neither use this one nor stop it for
+// want of a price. They are only recorded with the decision.
+func (f *Facts) portfolio(ctx context.Context, k risk.Key, marks map[string]risk.Mark) (amount.Decimal, otherPositions, error) {
 	var gross amount.Decimal
 	rows, err := f.q.OtherRiskPositions(ctx, db.OtherRiskPositionsParams{EntityID: k.Entity, Instrument: k.Instrument})
 	if err != nil {
-		return gross, nil, err
+		return gross, otherPositions{}, err
 	}
-	used := make(map[string]portfolioMark, len(rows))
+	used := otherPositions{make(map[string]portfolioMark, len(rows)), map[string]portfolioMark{}}
 	for _, r := range rows {
 		q, err := amount.ParseSigned(r.Quantity, amount.MaxScale)
 		mark := marks[r.Instrument]
 		if err != nil {
-			return amount.Decimal{}, nil, risk.ErrInvalid
+			return amount.Decimal{}, otherPositions{}, risk.ErrInvalid
+		}
+		if risk.DeskOf(r.Instrument) != risk.DeskOf(k.Instrument) {
+			note := portfolioMark{Quantity: q.String()}
+			if mark.Valid() {
+				note.USDPerBase = mark.For(q).String()
+			}
+			used.apart[r.Instrument] = note
+			continue
 		}
 		if !mark.Valid() {
-			return amount.Decimal{}, nil, risk.ErrUnpriced
+			return amount.Decimal{}, otherPositions{}, risk.ErrUnpriced
 		}
 		m := mark.For(q)
 		v, _ := q.Abs().Mul(m)
 		// Each operand is at most 38 digits, the number of positions is
 		// bounded by addressable memory. Preserve all 36 fractional places.
 		gross, _ = gross.Add(v)
-		used[r.Instrument] = portfolioMark{q.String(), m.String()}
+		used.counted[r.Instrument] = portfolioMark{q.String(), m.String()}
 	}
 	return gross, used, nil
 }
 
 // The bands recorded are the ones this decision used. The approved ones stay
 // with the configuration revision.
-func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision) []byte {
+func riskEvidence(in risk.Input, used otherPositions, d risk.Decision) []byte {
 	m := in.USDPerBase
 	c, _ := in.Config.Fit(m)
 	detail, _ := json.Marshal(map[string]any{
@@ -52,7 +66,7 @@ func riskEvidence(in risk.Input, used map[string]portfolioMark, d risk.Decision)
 		"tolerance": c.NormalTolerance.String(), "forced_tolerance": c.ForcedTolerance.String(), "max_excess_us": c.MaxExcess.Microseconds(),
 		"bid": in.Bid.String(), "ask": in.Ask.String(), "base_usd": m.For(d.Net).String(),
 		"mark":      map[string]any{"long": m.Long.String(), "short": m.Short.String(), "source": m.Source, "version": m.Version, "at_us": m.At.UnixMicro()},
-		"quote_usd": in.USDPerQuote.String(), "portfolio": used, "other_usd": in.OtherUSD.String(),
+		"quote_usd": in.USDPerQuote.String(), "portfolio": used.counted, "apart": used.apart, "other_usd": in.OtherUSD.String(),
 		"threshold": in.Threshold.String(), "quantity": in.Quantity.String(), "available": in.VenueAvailable, "halted": in.Halted,
 		"prior_control": in.Position.ControlID, "net": d.Net.String(), "pending_buy": d.Pending.Buy.String(), "pending_sell": d.Pending.Sell.String(),
 		"target": d.Target.String(), "sendable": d.Sendable.String(), "limit": d.LimitPrice.String(), "mode": d.Mode,
@@ -150,17 +164,18 @@ type RiskWake struct {
 }
 
 // DueRisk is a keyset sweep over durable due points. A wake is only a hint.
-// A stable coin held against the dollar is absent. No hedge venue trades it,
-// and one that did would still need the separate conversion workflow.
+// It gives one desk's positions. The hedger of the institutions has to skip a
+// conversion, but an institutional instrument that it does not know still
+// arrives, and stops it.
 // Concurrent sweepers must lock again and re-evaluate before reserving.
-func (s *Store) DueRisk(ctx context.Context, entity string, through time.Time, after RiskWake, limit int32) ([]RiskWake, error) {
-	if !identifier.MatchString(entity) || through.UnixMicro() <= 0 || limit < 1 || limit > 1000 ||
+func (s *Store) DueRisk(ctx context.Context, entity string, desk risk.Desk, through time.Time, after RiskWake, limit int32) ([]RiskWake, error) {
+	if !identifier.MatchString(entity) || !desk.Valid() || through.UnixMicro() <= 0 || limit < 1 || limit > 1000 ||
 		(after != (RiskWake{}) && (!after.Valid() || after.Entity != entity || after.At.UnixMicro() <= 0)) {
 		return nil, ErrInvalid
 	}
 	var page []RiskWake
 	err := s.WithinFacts(ctx, func(f *Facts) error {
-		rows, err := f.q.RiskDue(ctx, db.RiskDueParams{Entity: entity, ThroughUs: through.UnixMicro(), AfterUs: optionalMicros(after.At), AfterInstrument: after.Instrument, MaxRows: limit})
+		rows, err := f.q.RiskDue(ctx, db.RiskDueParams{Entity: entity, Conversion: desk == risk.ConversionDesk, ThroughUs: through.UnixMicro(), AfterUs: optionalMicros(after.At), AfterInstrument: after.Instrument, MaxRows: limit})
 		if err != nil {
 			return err
 		}

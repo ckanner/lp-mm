@@ -301,7 +301,12 @@ const legPosition = object({
   dueAt: nullable(timestamp),
   externalOrderId: blank(id),
 });
-const aggregate = object({ asset, exposure: nullable(amount), limit: nullable(amount) });
+const aggregate = object({
+  asset,
+  exposure: nullable(amount),
+  limit: nullable(amount),
+  combined: nullable(amount),
+});
 const balance = object({
   asset,
   net: nullable(signed),

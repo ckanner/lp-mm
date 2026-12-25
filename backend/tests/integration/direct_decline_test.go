@@ -95,7 +95,7 @@ func TestDirectDecline(t *testing.T) {
 				return
 			case "probe":
 				execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
-				probe, err := store.ClaimProbe(ctx, r.Intent.Entity, "reader", time.Second)
+				probe, err := store.ClaimProbe(ctx, demoDesk(r.Intent.Entity), "reader", time.Second)
 				if err != nil || probe.Attempt != 1 {
 					t.Fatal(probe, err)
 				}

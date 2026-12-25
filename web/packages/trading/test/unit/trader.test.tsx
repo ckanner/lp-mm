@@ -167,7 +167,7 @@ const risk: RiskSnapshot = {
   asOf: quote.serverTime,
   serverTime: quote.serverTime,
   expiresAt: quote.expiresAt,
-  aggregate: { asset: "USDT", exposure: "12.30", limit: "1000.00" },
+  aggregate: { asset: "USDT", exposure: "12.30", limit: "1000.00", combined: "12.30" },
   positions: [],
   balances: [],
 };

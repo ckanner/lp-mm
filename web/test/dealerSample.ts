@@ -64,7 +64,7 @@ export const risk = () => {
     asOf: serverTime,
     serverTime,
     expiresAt,
-    aggregate: { asset: "USDT", exposure: "25600.00", limit: "5000000.00" },
+    aggregate: { asset: "USDT", exposure: "25600.00", limit: "5000000.00", combined: "26100.00" },
     positions: [
       { ...position, since: serverTime },
       {

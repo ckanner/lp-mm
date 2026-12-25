@@ -195,12 +195,14 @@ func exported(t *testing.T, pool *pgxpool.Pool) [2]int64 {
 	}
 	values, err := rows.Values()
 	checkLocal(t, err)
-	if len(values) != 10 {
+	if len(values) != 12 {
 		t.Fatal(values)
 	}
 	differences, ok := values[3].(int32)
-	unconfirmed, known := values[9].(int64)
-	if !ok || !known {
+	unconfirmed, known := values[11].(int64)
+	// Nobody converts here, so that limit is not in use.
+	exposure, summed := values[8].(int64)
+	if state, read := values[9].(int32); !ok || !known || !summed || exposure < -1 || !read || state != 0 {
 		t.Fatal(values)
 	}
 	return [2]int64{int64(differences), unconfirmed}
@@ -549,7 +551,7 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	if len(v.sent) != 1 || len(v.validated) != 1 || v.sent[0] != v.validated[0] || v.sent[0].Side != side || v.sent[0].Quantity != fixed(quantity) || v.sent[0].Limit != fixed(map[venue.Side]string{venue.Buy: "70000", venue.Sell: "69990"}[side]) {
 		t.Fatalf("missing IOC or duplicate write: %+v / %+v", v.validated, v.sent)
 	}
-	if open, err := db.HasOpenProbes(ctx, issuer); err != nil || !open {
+	if open, err := db.HasOpenProbes(ctx, tradingDesk()); err != nil || !open {
 		t.Fatal("lost reply released dispatch", err)
 	}
 	if terminal != venue.Filled {
@@ -604,7 +606,7 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	if !ok {
 		t.Fatal("trade details, fee, position, holds or balances do not reconcile")
 	}
-	due, err := db.DueRisk(ctx, issuer, time.Now(), postgres.RiskWake{}, 2)
+	due, err := db.DueRisk(ctx, issuer, risk.TradingDesk, time.Now(), postgres.RiskWake{}, 2)
 	if err != nil || limit == "50" && (len(due) != 1 || due[0].Key != wheelKey()) {
 		t.Fatal("the rest of a split position was forgotten", due, err)
 	}

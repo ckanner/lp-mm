@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 func (s *seedTrace) change(ctx context.Context, fn func(context.Context, localFacts) error) error {
@@ -28,8 +30,8 @@ func (s *seedTrace) PublishBook(_ context.Context, b market.Snapshot) error {
 	s.books = append(s.books, b)
 	return s.step("book")
 }
-func (s *seedTrace) DueRisk(_ context.Context, entity string, through time.Time, after postgres.RiskWake, limit int32) ([]postgres.RiskWake, error) {
-	if entity != issuer || through.IsZero() || after != (postgres.RiskWake{}) || limit != 1 {
+func (s *seedTrace) DueRisk(_ context.Context, entity string, desk risk.Desk, through time.Time, after postgres.RiskWake, limit int32) ([]postgres.RiskWake, error) {
+	if entity != issuer || desk != risk.TradingDesk || through.IsZero() || after != (postgres.RiskWake{}) || limit != 1 {
 		s.t.Fatal("invalid risk sweep")
 	}
 	if s.due {
@@ -37,15 +39,15 @@ func (s *seedTrace) DueRisk(_ context.Context, entity string, through time.Time,
 	}
 	return nil, s.step("risk")
 }
-func (s *seedTrace) UnsentHedges(_ context.Context, entity string, after int64, limit int32) ([]hedge.Unsent, error) {
-	if entity != issuer || after != 0 || limit != 1 {
+func (s *seedTrace) UnsentHedges(_ context.Context, scope hedge.Scope, after int64, limit int32) ([]hedge.Unsent, error) {
+	if !reflect.DeepEqual(scope, tradingDesk()) || after != 0 || limit != 1 {
 		s.t.Fatal("invalid unsent scan")
 	}
 	return nil, s.step("unsent")
 }
 
-func (s *seedTrace) HasOpenProbes(_ context.Context, entity string) (bool, error) {
-	if entity != issuer {
+func (s *seedTrace) HasOpenProbes(_ context.Context, scope hedge.Scope) (bool, error) {
+	if !reflect.DeepEqual(scope, tradingDesk()) {
 		s.t.Fatal("invalid probe scope")
 	}
 	return false, nil

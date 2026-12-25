@@ -25,10 +25,11 @@ test("可用量未知、快照过时及明确停发分别提示，未知限额�
       },
     ],
     balances: [],
-    aggregate: { asset: "USDT", exposure: null, limit: null },
+    aggregate: { asset: "USDT", exposure: null, limit: null, combined: null },
   };
   const view = render(<Exposure snapshot={snapshot} stale={false} blocked={false} />);
-  expect(document.body).toHaveTextContent("未知 / 未知 USDT");
+  expect(document.body).toHaveTextContent("机构风险占用 / 限额 未知 / 未知 USDT");
+  expect(document.body).toHaveTextContent("含兑换合计敞口 未知 USDT");
   expect(document.body).toHaveTextContent("状态始于 未知");
   expect(document.body).toHaveTextContent("持仓带 未知");
   expect(document.body).toHaveTextContent("未实现损益不可用（缺少当前行情）");
@@ -46,7 +47,7 @@ test("两站按币种显示账面净头寸与原余额，不重算保证金，�
     serverTime: "2026-12-12T13:00:00.000Z",
     asOf: "2026-12-12T12:59:59.000Z",
     expiresAt: "2026-12-12T13:00:30.000Z",
-    aggregate: { asset: "USD", exposure: "333", limit: null },
+    aggregate: { asset: "USD", exposure: "333", limit: null, combined: "5333.5" },
     positions: [],
     balances: [
       { ...base, asset: "BTC", net: "1.95", venue: "2" },
@@ -97,6 +98,9 @@ test("两站按币种显示账面净头寸与原余额，不重算保证金，�
   expect(document.body).toHaveTextContent("客户应收应付和保证金");
   expect(document.body).toHaveTextContent("托管资产与客户往来之和减去保证金即为净头寸");
   expect(document.body).toHaveTextContent("不等于可用余额");
+  // The limit is set against the institutions alone.
+  expect(document.body).toHaveTextContent("机构风险占用 / 限额 333 / 未知 USD");
+  expect(document.body).toHaveTextContent("含兑换合计敞口 5,333.5 USD");
   view.rerender(<Exposure snapshot={frame} stale blocked />);
   expect(rows()[1]?.[1]).toBe("1.95");
   view.rerender(<Exposure snapshot={{ ...frame, balances: [] }} stale={false} blocked={false} />);

@@ -39,6 +39,15 @@ const (
 )
 
 func feed() market.Source { return market.Source{Venue: "alpha", Pair: symbol} }
+
+// hedgeAccount is the account at that venue from which the institutions are
+// hedged. A hedger for conversions needs an account of its own.
+const hedgeAccount = "demo"
+
+func tradingDesk() hedge.Scope {
+	return hedge.Scope{Entity: issuer, Accounts: []hedge.Account{{Venue: feed().Venue, Name: hedgeAccount}}}
+}
+
 func fixed(literal string) amount.Decimal {
 	// Only literals internal to this package. Invalid values fail subsequent
 	// domain validation and cannot become an external rate.

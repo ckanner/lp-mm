@@ -12,16 +12,17 @@ import (
 const claimProbe = `-- name: ClaimProbe :one
 WITH due AS (
  SELECT q.entity_id,q.order_id,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS at_us
- FROM hedge_recovery_queue q WHERE q.entity_id=$1
-  AND NOT closed AND q.due_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
- ORDER BY due_us,order_id LIMIT 1 FOR UPDATE SKIP LOCKED
+ FROM hedge_recovery_queue q JOIN venue_orders o ON (o.entity_id,o.id)=(q.entity_id,q.order_id)
+ WHERE q.entity_id=$1 AND o.venue||' '||o.venue_account=ANY($2::text[])
+  AND NOT q.closed AND q.due_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
+ ORDER BY q.due_us,q.order_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
 ), moved AS (
- UPDATE hedge_recovery_queue q SET due_us=w.at_us+$2::bigint,attempt=q.attempt+1
+ UPDATE hedge_recovery_queue q SET due_us=w.at_us+$3::bigint,attempt=q.attempt+1
  FROM due w WHERE (q.entity_id,q.order_id)=(w.entity_id,w.order_id)
  RETURNING q.entity_id,q.order_id,q.due_us,q.attempt,w.at_us
 ), saved AS (
  INSERT INTO hedge_probes(entity_id,order_id,worker,attempt,started_us,lease_us)
- SELECT entity_id,order_id,$3,attempt,at_us,due_us FROM moved
+ SELECT entity_id,order_id,$4,attempt,at_us,due_us FROM moved
  RETURNING id,entity_id,order_id,attempt,started_us,lease_us
 )
 SELECT s.id,s.order_id,s.attempt,s.started_us,s.lease_us,d.claimed_us,
@@ -32,9 +33,10 @@ FROM saved s JOIN hedge_dispatches d USING(entity_id,order_id)
 `
 
 type ClaimProbeParams struct {
-	Entity string
-	Lease  int64
-	Worker string
+	Entity   string
+	Accounts []string
+	Lease    int64
+	Worker   string
 }
 
 type ClaimProbeRow struct {
@@ -55,7 +57,12 @@ type ClaimProbeRow struct {
 }
 
 func (q *Queries) ClaimProbe(ctx context.Context, arg ClaimProbeParams) (ClaimProbeRow, error) {
-	row := q.db.QueryRow(ctx, claimProbe, arg.Entity, arg.Lease, arg.Worker)
+	row := q.db.QueryRow(ctx, claimProbe,
+		arg.Entity,
+		arg.Accounts,
+		arg.Lease,
+		arg.Worker,
+	)
 	var i ClaimProbeRow
 	err := row.Scan(
 		&i.ID,
@@ -130,13 +137,18 @@ func (q *Queries) FinishProbe(ctx context.Context, arg FinishProbeParams) (Finis
 
 const hasOpenProbes = `-- name: HasOpenProbes :one
 SELECT EXISTS (
-  SELECT 1 FROM hedge_recovery_queue q
-  WHERE q.entity_id=$1 AND NOT q.closed
+  SELECT 1 FROM hedge_recovery_queue q JOIN venue_orders o ON (o.entity_id,o.id)=(q.entity_id,q.order_id)
+  WHERE q.entity_id=$1 AND NOT q.closed AND o.venue||' '||o.venue_account=ANY($2::text[])
 )
 `
 
-func (q *Queries) HasOpenProbes(ctx context.Context, entityID string) (bool, error) {
-	row := q.db.QueryRow(ctx, hasOpenProbes, entityID)
+type HasOpenProbesParams struct {
+	Entity   string
+	Accounts []string
+}
+
+func (q *Queries) HasOpenProbes(ctx context.Context, arg HasOpenProbesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOpenProbes, arg.Entity, arg.Accounts)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -144,15 +156,16 @@ func (q *Queries) HasOpenProbes(ctx context.Context, entityID string) (bool, err
 
 const unsentHedges = `-- name: UnsentHedges :many
 SELECT p.id,p.instrument,p.trigger_ref FROM hedge_plans p
-WHERE p.entity_id=$1 AND p.id>$2
+WHERE p.entity_id=$1 AND p.id>$2 AND p.venue||' '||p.venue_account=ANY($3::text[])
  AND NOT EXISTS(SELECT FROM hedge_withdrawals w WHERE w.entity_id=p.entity_id AND w.plan_id=p.id)
  AND NOT EXISTS(SELECT FROM hedge_dispatches d WHERE d.entity_id=p.entity_id AND d.plan_id=p.id)
-ORDER BY p.id LIMIT $3
+ORDER BY p.id LIMIT $4
 `
 
 type UnsentHedgesParams struct {
 	Entity   string
 	AfterID  int64
+	Accounts []string
 	PageSize int32
 }
 
@@ -163,7 +176,12 @@ type UnsentHedgesRow struct {
 }
 
 func (q *Queries) UnsentHedges(ctx context.Context, arg UnsentHedgesParams) ([]UnsentHedgesRow, error) {
-	rows, err := q.db.Query(ctx, unsentHedges, arg.Entity, arg.AfterID, arg.PageSize)
+	rows, err := q.db.Query(ctx, unsentHedges,
+		arg.Entity,
+		arg.AfterID,
+		arg.Accounts,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}

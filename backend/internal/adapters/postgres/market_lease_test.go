@@ -81,12 +81,12 @@ func TestDeskMarketLease(t *testing.T) {
 					steps = append(steps, countOf("OrderAudit", 1))
 				}
 			}
-			tx := &leaseTx{&orderTx{&scriptTx{fakeTx: &fakeTx{t: t}, script: steps}}, []any{m.source.Venue, m.source.Pair, int64(7), m.scope.Entity, "0.995", "1.005"}}
+			tx := &leaseTx{&orderTx{&scriptTx{fakeTx: &fakeTx{t: t}, script: steps}}, []any{m.source.Venue, m.source.Pair, int64(7), m.scope.Entity, "0.995", "1.005", "demo"}}
 			for _, s := range steps {
 				tx.steps = append(tx.steps, s.step)
 			}
 			reads := 0
-			d := Desk{Trading: New(tx), LeasedFeed: &m.source, Snapshot: func(string) desk.Inputs {
+			d := Desk{Trading: New(tx), LeasedFeed: &m.source, LeasedAccount: "demo", Snapshot: func(string) desk.Inputs {
 				reads++
 				if tc.check.name == "" || reads > 1 {
 					t.Fatal("unnecessary market read", tc.name)

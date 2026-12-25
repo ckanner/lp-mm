@@ -99,6 +99,38 @@ type frameSummary struct {
 	Stalled   []stalledHedge
 }
 
+// convertState words how close the conversion desk is to its own limit, see
+// wallet_convert_usage. It has nothing to say below the alarm.
+var convertState = map[int32]string{1: "已到告警线，上限 ", 2: "已达到上限，同方向的兑换不再成交，上限 "}
+
+// conversion completes the position that only conversions move. Nothing hedges it
+// by itself, and its limit comes from the terms of the direction that led here.
+// Nobody records when that limit was reached, so its alarm is as old as the view.
+func (f *Facts) conversion(ctx context.Context, entity, asOf string, x *ops.Position) ([]ops.Alert, error) {
+	x.Sendable = new("0")
+	if x.Net == "0" {
+		return nil, nil
+	}
+	u, err := f.q.ConvertUsage(ctx, entity)
+	if err != nil {
+		return nil, err
+	}
+	limit := ops.Alert{ID: "CONVERT-LIMIT", Source: x.Pair, Since: asOf, ObservedOnly: true, Reference: "CONVERT_LIMIT"}
+	if u.InventoryLimit == "" {
+		limit.Text = "兑换持仓 " + x.Net + " USDT 没有对应方向的兑换条款，也就没有上限。请核对兑换条款。"
+	} else {
+		x.Limit = &u.InventoryLimit
+		if words := convertState[u.State]; words != "" {
+			limit.Text = "兑换持仓 " + x.Net + " USDT " + words + u.InventoryLimit + " USDT。"
+		}
+	}
+	out := []ops.Alert{{ID: "CONVERT-USDT", Source: x.Pair, Text: "该币对不自动对冲，待兑换功能处理", Since: *cmp.Or(x.Since, &asOf), ObservedOnly: x.Since == nil, Reference: "CONVERT"}}
+	if limit.Text != "" {
+		out = append(out, limit)
+	}
+	return out, nil
+}
+
 type stalledHedge struct {
 	Pair               string
 	Withdrawn, SinceUS int64
@@ -171,6 +203,30 @@ func dollarWarnings(r *ops.Risk, limits []frameLimits) {
 	}
 }
 
+// sum adds up positions in dollars. One without a price takes the whole figure
+// away, and so does having none.
+type sum struct {
+	value   amount.Decimal
+	parts   int
+	unknown bool
+}
+
+func (s *sum) add(part *amount.Decimal) {
+	if s.parts++; part == nil {
+		s.unknown = true
+		return
+	}
+	s.value, _ = s.value.Add(*part)
+}
+
+func (s sum) text() *string {
+	if s.parts == 0 || s.unknown {
+		return nil
+	}
+	v, _ := s.value.Round(amount.MaxScale, amount.Ceiling)
+	return new(v.String())
+}
+
 func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarnings bool) (ops.Risk, error) {
 	row, e := f.q.RiskFrame(ctx, db.RiskFrameParams{Entity: entity, IncludeWarnings: includeWarnings})
 	if e != nil {
@@ -196,8 +252,9 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 	// The timestamp of collection cannot renew an old valuation. An
 	// unpriced or stale position makes this view non-actionable.
 	expiry := row.CapturedUs + opsViewTTL.Microseconds()
-	var total amount.Decimal
-	priced := len(instruments) > 0
+	// The limit of the institutions covers their own positions. The sum with the
+	// conversions is shown beside it and limits nothing.
+	var own, total sum
 	for _, x := range instruments {
 		x.Since, x.DueAt = opOptionalTime(x.SinceUS), opOptionalTime(x.DueUS)
 		profit, gross := x.value(books, row.CapturedUs)
@@ -205,15 +262,17 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 			p, _ := profit.Round(amount.MaxScale, amount.Floor)
 			x.Unrealized = new(p.String())
 		}
-		if priced = priced && gross != nil; priced {
-			total, _ = total.Add(*gross)
+		total.add(gross)
+		if risk.DeskOf(x.Pair) == risk.TradingDesk {
+			own.add(gross)
 		}
 		if x.Pair == market.StableDollar {
 			// Nothing evaluates this position, so only its price can expire.
-			x.Sendable = new("0")
-			if x.Net != "0" {
-				r.Alerts = append(r.Alerts, ops.Alert{ID: "CONVERT-USDT", Source: x.Pair, Text: "该币对不自动对冲，待兑换功能处理", Since: *cmp.Or(x.Since, &r.AsOf), ObservedOnly: true, Reference: "CONVERT"})
+			alerts, err := f.conversion(ctx, entity, r.AsOf, &x.Position)
+			if err != nil {
+				return ops.Risk{}, err
 			}
+			r.Alerts = append(r.Alerts, alerts...)
 			if x.Unrealized == nil {
 				expiry = row.CapturedUs
 			}
@@ -236,10 +295,10 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 		}
 		r.Positions = append(r.Positions, x.Position)
 	}
-	if priced {
-		total, _ = total.Round(amount.MaxScale, amount.Ceiling)
-		r.Aggregate.Exposure = new(total.String())
+	if own.parts > 0 {
+		r.Aggregate.Exposure = own.text()
 	}
+	r.Aggregate.Combined = total.text()
 	r.ExpiresAt = opStamp(expiry)
 	return r, nil
 }

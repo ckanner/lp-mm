@@ -29,7 +29,7 @@ type routingStore interface {
 	marketdata.Repository
 	hedge.ProbeStore
 	OriginalOrder(string) func(context.Context, venue.Key) (venue.Order, error)
-	HasOpenProbes(context.Context, string) (bool, error)
+	HasOpenProbes(context.Context, hedge.Scope) (bool, error)
 	ObserveRouteStock(context.Context, [2]postgres.Stock, int64) error
 	ReserveRoute(context.Context, postgres.HedgeRequest) (postgres.HedgeResult, error)
 	AcquireHedge(context.Context, postgres.HedgeRequest) (hedge.Permit, error)
@@ -100,6 +100,16 @@ func NewManagedRouting(key risk.Key, db routingStore, sources []ReplaySource, se
 		out.lanes = append(out.lanes, replayLane{r, api})
 	}
 	return out, nil
+}
+
+// scope covers the lanes that are switched off too. They can still have an order
+// from before.
+func (x *ManagedRouting) scope() hedge.Scope {
+	s := hedge.Scope{Entity: x.key.Entity}
+	for _, l := range x.lanes {
+		s.Accounts = append(s.Accounts, hedge.Account{Venue: l.route.Venue, Name: l.route.Account})
+	}
+	return s
 }
 
 func (x *ManagedRouting) find(k venue.Key) (replayLane, error) {
@@ -191,7 +201,7 @@ func (x *ManagedRouting) Run(ctx context.Context, gate *hedge.Gate, req postgres
 	if gate == nil || !req.Intent.Valid() || req.Intent.Key != x.key || len(req.Routes) != 0 {
 		return result, venue.ErrInvalid
 	}
-	open, err := x.db.HasOpenProbes(ctx, x.key.Entity)
+	open, err := x.db.HasOpenProbes(ctx, x.scope())
 	if err != nil || open {
 		return result, errors.Join(venue.ErrUnavailable, err)
 	}
@@ -240,7 +250,7 @@ func (x *ManagedRouting) resolve(k venue.Key) (spot.Route, venue.OrderLookup, er
 // market or replacement orders are evaluated, even on an empty lookup.
 func (x *ManagedRouting) Recover(ctx context.Context, worker string, policy hedge.ProbePolicy) (hedge.ProbeResult, error) {
 	r := hedge.Recovery{Store: x.db, Policy: policy, Resolve: x.resolve}
-	return r.RunOne(ctx, x.key.Entity, worker)
+	return r.RunOne(ctx, x.scope(), worker)
 }
 
 // History re-reads a committed order and its independent trades, including

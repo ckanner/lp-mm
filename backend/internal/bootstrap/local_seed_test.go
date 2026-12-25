@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -291,4 +292,12 @@ func (s *seedTrace) CaptureBoardResume(context.Context, string, int64) (board.Re
 
 func (s *seedTrace) ApproveBoardResume(context.Context, board.ResumeProof) (postgres.Result, error) {
 	return postgres.Result{}, s.step("unexpected-policy-proof")
+}
+
+func TestTradingDesk(t *testing.T) {
+	// The seeded inventory and the stored orders carry these names.
+	want := hedge.Scope{Entity: "issuer", Accounts: []hedge.Account{{Venue: feed().Venue, Name: "demo"}}}
+	if got := tradingDesk(); !reflect.DeepEqual(got, want) || !got.Valid() {
+		t.Fatal("the institutions are hedged elsewhere", got)
+	}
 }

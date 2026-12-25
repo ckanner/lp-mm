@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +23,8 @@ var usdtRisk = risk.Key{Entity: "issuer", Instrument: "USDT/USD"}
 
 // Terms with a spread and a fee of 0.2% each.
 func convertTerms(side, version string) string {
-	return "INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,enabled,changed_by,reason)" +
-		" VALUES('issuer','USDT/USD','" + side + "'," + version + ",'ANCHORED_FIXED',0.002,0.002,10,5000,60000,90000,true,'admin','terms');"
+	return "INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,inventory_limit,warn_rate,enabled,changed_by,reason)" +
+		" VALUES('issuer','USDT/USD','" + side + "'," + version + ",'ANCHORED_FIXED',0.002,0.002,10,5000,60000,90000,100000,0.8,true,'admin','terms');"
 }
 
 // A quote with the amounts that the terms give at a synthetic price.
@@ -130,6 +131,13 @@ func TestWalletConvertTables(t *testing.T) {
 		{"quote open for minutes", "23514 wallet_convert_policies_quote_ttl", swapped(terms, "60000", "60001")},
 		{"price of any age", "23514 wallet_convert_policies_price_max_age", swapped(terms, "90000", "300001")},
 		{"terms without a price age", "23502", swapped(terms, "90000", "NULL")},
+		{"terms without a limit on the position", "23502", swapped(terms, ",100000,0.8,", ",NULL,0.8,")},
+		{"terms with a limit of nothing", "23514 wallet_convert_policies_inventory_limit_amount", swapped(terms, ",100000,0.8,", ",0,0.8,")},
+		{"position limit in parts of a unit", "23514 wallet_convert_policies_inventory_limit_amount", swapped(terms, ",100000,0.8,", ",0.0000001,0.8,")},
+		{"terms without an alarm", "23502", swapped(terms, ",100000,0.8,", ",100000,NULL,")},
+		{"alarm from the start", "23514 wallet_convert_policies_warn_rate", swapped(terms, ",100000,0.8,", ",100000,0,")},
+		{"alarm beyond the limit", "23514 wallet_convert_policies_warn_rate", swapped(terms, ",100000,0.8,", ",100000,1.0001,")},
+		{"alarm too precise", "23514 wallet_convert_policies_warn_rate", swapped(terms, ",100000,0.8,", ",100000,0.12345,")},
 		{"terms without a reason", "23514 wallet_convert_policies_reason", swapped(terms, "'terms'", "' '")},
 	})
 	open := convertQuote("q6", "w1", "BUY", "200")
@@ -243,6 +251,48 @@ func TestWalletConvertTables(t *testing.T) {
 
 const convertStop = "INSERT INTO execution_controls VALUES('issuer',2,'stop','manager','DRILL','',true,0,ARRAY['spot-1']);"
 
+// The desk of the conversions is outside the limit of the institutions, so its own
+// limit has to hold. It is looked at when a conversion commits, and never stands
+// in the way of one that brings the position back.
+func TestWalletConvertLimit(t *testing.T) {
+	d := openConversions(t)
+	usage := func(want string) {
+		t.Helper()
+		expect(t, d.b, "(SELECT concat_ws(' ',trim_scale(net),trim_scale(inventory_limit),state)=$1 FROM wallet_convert_usage('issuer'))", want)
+	}
+	limited := func(side, version, limit string) string {
+		return swapped(convertTerms(side, version), ",100000,0.8,", ","+limit+",0.8,")
+	}
+	expect(t, d.b, "(SELECT net=0 AND state=0 AND inventory_limit IS NULL FROM wallet_convert_usage('nobody'))")
+	usage("0 100000 0")
+	// 200 dollars buy 199.102044. One unit less is not enough.
+	d.run(t, limited("BUY", "2", "199.102043"), convertQuote("q1", "w1", "BUY", "200"))
+	d.refuse(t, []refusal{{"conversion beyond the limit", "LP013 wallet_convert_limit", convert("o1", "q1", "w1").sql()}})
+	d.run(t, limited("BUY", "3", "199.102044"), convertQuote("q2", "w1", "BUY", "200"), convert("o2", "q2", "w1").sql())
+	usage("-199.102044 199.102044 2")
+	d.run(t, convertQuote("q3", "w1", "BUY", "10"))
+	d.refuse(t, []refusal{{"conversion at the limit", "LP013 wallet_convert_limit", convert("o3", "q3", "w1").sql()}})
+	// The alarm starts at exactly 80%, not before.
+	d.run(t, limited("BUY", "4", "248.877555"))
+	usage("-199.102044 248.877555 1")
+	d.run(t, limited("BUY", "5", "248.877556"))
+	usage("-199.102044 248.877556 0")
+	// A lower limit forces nothing, and closed terms still tell what it was. The way back stays open.
+	d.run(t, swapped(limited("BUY", "6", "100"), "true", "false"))
+	usage("-199.102044 100 2")
+	d.run(t, limited("SELL", "2", "50"), convertQuote("q4", "w1", "SELL", "20"), convert("o4", "q4", "w1").sql())
+	usage("-179.102044 100 2")
+	// Past zero the other direction counts, against its own limit.
+	d.run(t, convertQuote("q5", "w1", "SELL", "229.102045"), convertQuote("q6", "w1", "SELL", "229.102044"))
+	d.refuse(t, []refusal{{"conversion that turns the position too far", "LP013 wallet_convert_limit", convert("o5", "q5", "w1").sql()}})
+	d.run(t, convert("o6", "q6", "w1").sql())
+	usage("50 50 2")
+	// Two at once cannot share what is left for one.
+	d.run(t, limited("SELL", "3", "250"), convertQuote("q7", "w1", "SELL", "150"), convertQuote("q8", "w1", "SELL", "150"))
+	d.onlyOne(t, convert("o7", "q7", "w1").sql(), convert("o8", "q8", "w1").sql(), "LP013 wallet_convert_limit")
+	usage("200 250 1")
+}
+
 func TestWalletConvertDebts(t *testing.T) {
 	d := openConversions(t)
 	d.run(t, convertQuote("q1", "w1", "BUY", "200"), convertQuote("q2", "w2", "BUY", "200"),
@@ -330,7 +380,7 @@ func TestWalletConvertLots(t *testing.T) {
 	if err != nil || !check.Matches || len(check.Rebuilt.Lots) < 2 {
 		t.Fatal(check, err)
 	}
-	due, err := postgres.New(d.b).DueRisk(ctx, "issuer", at(60), postgres.RiskWake{}, 10)
+	due, err := postgres.New(d.b).DueRisk(ctx, "issuer", risk.TradingDesk, at(60), postgres.RiskWake{}, 10)
 	if err != nil || len(due) != 0 {
 		t.Fatal("no automatic hedger may pick up a conversion position", due, err)
 	}
@@ -369,9 +419,9 @@ const convertReplay = `CREATE TEMP TABLE replayed AS SELECT h.entity_id,h.instru
   END LOOP;
  END $$;`
 
-// The same position seen from the desks. A real conversion counts in what an
-// institution may add, stops its quotes when the coin has no price, and is
-// never offered to the automatic hedger.
+// The same position seen from the desks. A real conversion takes nothing from what
+// an institution may add, does not stop its quotes when the coin has no price, and
+// is never offered to the automatic hedger. The decision records it apart.
 func TestWalletConvertDesk(t *testing.T) {
 	b := walletBoard(t, convertMigration)
 	d := &walletTables{database: b.database}
@@ -387,8 +437,8 @@ func TestWalletConvertDesk(t *testing.T) {
 	d.exchange(t, "o1", "q1", time.Now().UTC().Truncate(time.Microsecond))
 	expect(t, d.b, "(SELECT net<-1900 AND wake_us>0 FROM positions WHERE instrument='USDT/USD')")
 
-	// Without the range neither a new quote nor the one from before the
-	// conversion can value the coin.
+	// The institutions trade in the coin, so without its range they have no price
+	// of their own. That is not about the conversion.
 	coin(catalog.Observation{})
 	orderQuote(t, d.database, s, req, orders.ErrUnavailable)
 	apply(t.Context(), d.a, executeOrder(s, orders.Intent{ClientOrderID: "unpriced", QuoteID: before.QuoteID, Quantity: "0.05", SeenPrice: before.Levels[0].Price}, new(orders.Receipt))).check(t, orders.ErrUnavailable, false)
@@ -396,10 +446,10 @@ func TestWalletConvertDesk(t *testing.T) {
 	coin(priced)
 	q := orderQuote(t, d.database, s, req, nil)
 	apply(t.Context(), d.a, executeOrder(s, orders.Intent{ClientOrderID: "beside", QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}, new(orders.Receipt))).check(t, nil, false)
-	// A short coin counts at its ask, exactly, in the gross of the next trade.
-	expect(t, d.b, `(SELECT (a.detail->>'other_usd')::numeric=abs(p.net)*1.0005 AND a.detail #>> '{portfolio,USDT/USD,USDPerBase}'='1.0005'
+	// A short coin is noted at its ask, and is no part of the gross of the next trade.
+	expect(t, d.b, `(SELECT a.detail->>'other_usd'='0' AND a.detail->'portfolio'='{}' AND a.detail #>> '{apart,USDT/USD,USDPerBase}'='1.0005' AND (a.detail #>> '{apart,USDT/USD,Quantity}')::numeric=p.net
  FROM risk_actions a,positions p WHERE a.instrument='BTC/USDT' AND p.instrument='USDT/USD' ORDER BY a.id DESC LIMIT 1)`)
-	wakes, err := postgres.New(d.a).DueRisk(t.Context(), "issuer", orderClock(t, d.database).Add(time.Hour), postgres.RiskWake{}, 5)
+	wakes, err := postgres.New(d.a).DueRisk(t.Context(), "issuer", risk.TradingDesk, orderClock(t, d.database).Add(time.Hour), postgres.RiskWake{}, 5)
 	if err != nil || len(wakes) != 1 || wakes[0].Key != btcRisk {
 		t.Fatal("only the desk's own position is for the hedger", wakes, err)
 	}
@@ -412,15 +462,16 @@ func TestWalletConvertRecon(t *testing.T) {
 	d := &walletTables{database: b.database}
 	b.stopAndAck(t)
 	before := b.institutional(t, "before")
-	// The limit of one instrument counts the others, so it needs their price.
-	evaluate := func(want error, marks map[string]risk.Mark) {
+	// The limit of the institutions leaves conversions out, so it needs no price for them.
+	evaluate := func(marks map[string]risk.Mark) string {
 		t.Helper()
 		var out risk.Decision
 		in := riskCase(t, btcRisk, 0)
 		in.At = orderClock(t, d.database)
-		apply(t.Context(), d.a, riskRun(in, marks, &out)).check(t, want, false)
+		apply(t.Context(), d.a, riskRun(in, marks, &out)).check(t, nil, false)
+		return fmt.Sprint(out.Reason, out.Sendable, out.BlockBuy, out.BlockSell, out.StopLatched, out.Alarm)
 	}
-	evaluate(nil, nil)
+	alone := evaluate(nil)
 	var controls string
 	read := func() (out string) {
 		t.Helper()
@@ -458,9 +509,13 @@ func TestWalletConvertRecon(t *testing.T) {
 	if got := metric("RECON-05", "USDT/USD"); got != "none" {
 		t.Fatal("there is no institutional desk to compare", got)
 	}
-	evaluate(risk.ErrUnpriced, nil)
-	evaluate(nil, map[string]risk.Mark{usdtRisk.Instrument: flat(t, "1")})
-	expect(t, d.b, "(SELECT detail->'portfolio'->'USDT/USD' IS NOT NULL FROM risk_actions WHERE instrument='BTC/USDT' ORDER BY id DESC LIMIT 1)")
+	for want, marks := range map[string]map[string]risk.Mark{"": nil, "1": {usdtRisk.Instrument: flat(t, "1")}} {
+		// More dollars than the institutions may hold in all change nothing for them.
+		if got := evaluate(marks); got != alone {
+			t.Fatal("a conversion changed the decision for an institution", got, alone)
+		}
+		expect(t, d.b, "(SELECT detail->'portfolio'='{}' AND detail->>'other_usd'='0' AND detail #>> '{apart,USDT/USD,USDPerBase}'=$1 FROM risk_actions WHERE instrument='BTC/USDT' ORDER BY id DESC LIMIT 1)", want)
+	}
 	d.run(t, "INSERT INTO execution_controls SELECT 'issuer',max(revision)+1,'pause','manager','DRILL','',true,0,ARRAY['spot-1'] FROM execution_controls;INSERT INTO execution_acks SELECT 'issuer',max(revision),'spot-1',(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM execution_controls")
 	after := b.institutional(t, "after")
 	if after.Trading != before.Trading || after.Spot != before.Spot || after.Accounts != before.Accounts {

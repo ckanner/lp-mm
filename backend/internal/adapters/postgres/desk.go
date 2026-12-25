@@ -26,6 +26,8 @@ type Desk struct {
 	Snapshot         func(entity string) desk.Inputs
 	// The persistent simulator pins its single source to a live worker.
 	LeasedFeed *market.Source
+	// The account at that venue from which the institutions are hedged.
+	LeasedAccount string
 }
 
 // quoteRefusal carries only a server-defined audit code. The error text and
@@ -104,7 +106,7 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 		}
 		// Committed receipts require neither a fresh feed nor a lease.
 		if e == nil && !out.Receipt.Replay && (quote || in.Task == desk.Place) && d.LeasedFeed != nil {
-			f.lease = &marketLease{entity: g.Organization, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed], band: f.band}
+			f.lease = &marketLease{entity: g.Organization, account: d.LeasedAccount, source: *d.LeasedFeed, generation: x.Live[*d.LeasedFeed], band: f.band}
 		}
 		return e
 	})

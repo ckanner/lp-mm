@@ -53,10 +53,14 @@ func riskAlert(t *testing.T, d *database, prefix string) bool {
 	return slices.ContainsFunc(opsGet(t, d, resumeLead("reader"), ops.Query{Resource: "risk"}, "").(ops.Risk).Alerts, func(a ops.Alert) bool { return strings.HasPrefix(a.ID, prefix) })
 }
 
+func tradeAllowed(account string) string {
+	return strings.ReplaceAll(postgres.TradeAllowed(account), "$4", "'issuer'")
+}
+
 // quotes asks the condition that admits quotes and orders at a real venue.
 func quotes(t *testing.T, d *database, want bool) {
 	t.Helper()
-	expect(t, d.a, "$1=(SELECT "+strings.ReplaceAll(postgres.TradeAllowed(), "$4", "'issuer'")+" FROM (SELECT 'binance'::text AS origin,0::bigint AS sandbox_until) h)", want)
+	expect(t, d.a, "$1=(SELECT "+tradeAllowed("'demo'")+" FROM (SELECT 'alpha'::text AS venue,'binance'::text AS origin,0::bigint AS sandbox_until) h)", want)
 }
 
 func stallLimit(t *testing.T, d *database, withdrawals int64, wait time.Duration) {
@@ -310,7 +314,7 @@ func TestHedgeStopLiftedBeforeClaim(t *testing.T) {
 // testnet authorization is its own.
 func TestHedgeResumeOrigins(t *testing.T) {
 	d, _, r, id := endedHedge(t)
-	allowed := strings.ReplaceAll(postgres.TradeAllowed(), "$4", "'issuer'")
+	allowed := tradeAllowed("'demo'")
 	check := func(stage string, real bool) {
 		t.Helper()
 		for _, x := range []struct {
@@ -321,7 +325,7 @@ func TestHedgeResumeOrigins(t *testing.T) {
 			{"binance", "0", real}, {"kraken", "0", real}, {market.SyntheticOrigin, "0", true},
 		} {
 			var got bool
-			requireOK(t, d.a.QueryRow(t.Context(), "SELECT "+allowed+" FROM (SELECT $1::text AS origin,$2::text::bigint AS sandbox_until) h", x.origin, x.until).Scan(&got))
+			requireOK(t, d.a.QueryRow(t.Context(), "SELECT "+allowed+" FROM (SELECT 'alpha'::text AS venue,$1::text AS origin,$2::text::bigint AS sandbox_until) h", x.origin, x.until).Scan(&got))
 			if got != x.want {
 				t.Fatal("wrong permission", stage, x.origin, x.until, got)
 			}
@@ -346,7 +350,7 @@ func TestHedgeResumeProbeInFlight(t *testing.T) {
 	d, _, r, id := endedHedge(t)
 	ctx, store, lead := t.Context(), postgres.New(d.b), resumeLead("lead")
 	execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
-	probe, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+	probe, err := store.ClaimProbe(ctx, demoDesk(btcRisk.Entity), "reader", time.Minute)
 	requireOK(t, err)
 	if probe.ID == 0 {
 		t.Fatal("no lookup is due")
@@ -403,7 +407,7 @@ func TestHedgeResumeLooksAgain(t *testing.T) {
 	c := ops.HedgeResume{OperationID: "confirm", ExternalID: id, ExpectedVersion: "2", Terminal: "CANCELED", Filled: "0.08", Reason: "compared with the venue"}
 	opsDo(t, d, lead, c, "")
 	quotes(t, d, true)
-	none, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+	none, err := store.ClaimProbe(ctx, demoDesk(btcRisk.Entity), "reader", time.Minute)
 	if err != nil || none.ID != 0 {
 		t.Fatal("a confirmed end is still looked up", none, err)
 	}
@@ -418,7 +422,7 @@ func TestHedgeResumeLooksAgain(t *testing.T) {
 		waits(t, d, true)
 		quotes(t, d, false)
 		execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
-		probe, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+		probe, err := store.ClaimProbe(ctx, demoDesk(btcRisk.Entity), "reader", time.Minute)
 		if err != nil || probe.ID == 0 {
 			t.Fatal("nobody looks at the order again", err)
 		}
@@ -480,7 +484,7 @@ func TestHedgeConflictStopsTheLook(t *testing.T) {
 			more.Reference, more.Evidence.Filled, more.Fills = "more", units(t, "0.12"), append(slices.Clone(r.Fills), late)
 			if tc.looked {
 				execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1,manual=true")
-				probe, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+				probe, err := store.ClaimProbe(ctx, demoDesk(btcRisk.Entity), "reader", time.Minute)
 				requireOK(t, err)
 				x, err := store.FinishProbe(ctx, probe, hedge.Observation{Reason: hedge.Received, Delay: time.Second, Evidence: more.Evidence, Fills: more.Fills, Escalated: true})
 				requireOK(t, err)
@@ -494,7 +498,7 @@ func TestHedgeConflictStopsTheLook(t *testing.T) {
 			quotes(t, d, false)
 			// Whatever comes next on its own leaves it to the person.
 			execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
-			none, err := store.ClaimProbe(ctx, btcRisk.Entity, "reader", time.Minute)
+			none, err := store.ClaimProbe(ctx, demoDesk(btcRisk.Entity), "reader", time.Minute)
 			if err != nil || none.ID != 0 {
 				t.Fatal("a disputed end is still looked up", none, err)
 			}
@@ -861,6 +865,90 @@ func orderNumber(t *testing.T, d *database, remote string) (id int64) {
 	return id
 }
 
+// Two desks can hedge at one venue from two accounts. What one has sent stops
+// the other only if it moves the same balances. No program sends a conversion
+// yet, so the rows are relabelled here.
+func TestHedgeAccounts(t *testing.T) {
+	d, req, r, _ := endedHedge(t)
+	ctx := t.Context()
+	store := postgres.New(d.a)
+	coinDesk := hedge.Scope{Entity: "issuer", Accounts: []hedge.Account{{Venue: "alpha", Name: "coin"}, {Venue: "beta", Name: "demo"}}}
+	relabel := func(pair, account string) {
+		t.Helper()
+		i := req.Intent
+		i.Instrument = pair
+		requireOK(t, pgx.BeginFunc(ctx, d.a, func(tx pgx.Tx) error {
+			for _, sql := range []string{"SET LOCAL session_replication_role=replica",
+				"UPDATE hedge_plans SET instrument='" + pair + "',venue_account='" + account + "',client_order_id='" + i.ClientID() + "'",
+				"UPDATE venue_orders SET pair='" + pair + "',venue_account='" + account + "',client_order_id='" + i.ClientID() + "'"} {
+				if _, err := tx.Exec(ctx, sql); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+	}
+	allowed := func(account string, want bool) {
+		t.Helper()
+		expect(t, d.a, "$1=(SELECT "+tradeAllowed(account)+" FROM (SELECT 'alpha'::text AS venue,'binance'::text AS origin,0::bigint AS sandbox_until) h)", want)
+	}
+	cases := []struct {
+		pair, account string
+		blocks, own   bool // the quotes, and the queue of the institutions
+	}{{"BTC/USDT", "demo", true, true}, {"BTC/USDT", "coin", true, false}, {market.StableDollar, "demo", true, true}, {market.StableDollar, "coin", false, false}}
+	gates := func(stage string, queued bool) {
+		t.Helper()
+		for _, x := range cases {
+			t.Log(stage, x)
+			relabel(x.pair, x.account)
+			allowed("'demo'", !x.blocks)
+			allowed("''", false) // An unknown account hides nothing.
+			for _, desk := range []struct {
+				scope hedge.Scope
+				own   bool
+			}{{demoDesk("issuer"), x.own}, {coinDesk, !x.own}} {
+				if open, err := store.HasOpenProbes(ctx, desk.scope); err != nil || open != (queued && desk.own) {
+					t.Fatal("wrong queue", x, desk, open, err)
+				}
+				if !queued {
+					continue
+				}
+				execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
+				if p, err := store.ClaimProbe(ctx, desk.scope, "reader", time.Minute); err != nil || (p.ID != 0) != desk.own {
+					t.Fatal("wrong hedger claims the lookup", x, desk, p, err)
+				}
+			}
+		}
+	}
+	gates("sent", true)
+	relabel("BTC/USDT", "demo")
+	r.Evidence.State = venue.Canceled
+	reported(t, d.b, r, hedge.Applied)
+	expect(t, d.a, "(SELECT bool_and(closed) FROM hedge_recovery_queue) AND EXISTS(SELECT FROM hedge_endings WHERE command_id IS NULL)")
+	gates("ended", false)
+	// A plan that was never sent, and one that keeps being withdrawn.
+	execute(t, d.a, "SET session_replication_role=replica")
+	execute(t, d.a, "DELETE FROM hedge_endings")
+	execute(t, d.a, "DELETE FROM hedge_dispatches")
+	allowed("'demo'", true)
+	for _, x := range cases {
+		relabel(x.pair, x.account)
+		for _, desk := range []struct {
+			scope hedge.Scope
+			own   bool
+		}{{demoDesk("issuer"), x.own}, {coinDesk, !x.own}} {
+			if rows, err := store.UnsentHedges(ctx, desk.scope, 0, 2); err != nil || (len(rows) == 1) != desk.own {
+				t.Fatal("wrong hedger resumes the plan", x, desk, rows, err)
+			}
+		}
+	}
+	for pair, open := range map[string]bool{market.StableDollar: true, "BTC/USDT": false} {
+		execute(t, d.a, "DELETE FROM hedge_stalls")
+		execute(t, d.a, "INSERT INTO hedge_stalls VALUES('issuer','"+pair+"',9,1)")
+		allowed("'demo'", open)
+	}
+}
+
 // Admission reads the few open rows, however many orders were ever confirmed.
 func TestHedgeResumeLongHistory(t *testing.T) {
 	d, _ := opsSchema(t)
@@ -868,11 +956,14 @@ func TestHedgeResumeLongHistory(t *testing.T) {
 	execute(t, d.a, "CREATE TEMP TABLE hedge_endings (LIKE hedge_endings INCLUDING INDEXES)")
 	execute(t, d.a, "INSERT INTO pg_temp.hedge_endings SELECT 'issuer',n,1 FROM generate_series(1,20000) n")
 	execute(t, d.a, "ANALYZE pg_temp.hedge_endings")
-	rows, err := d.a.Query(ctx, "EXPLAIN SELECT "+strings.ReplaceAll(postgres.TradeAllowed(), "$4", "'issuer'")+" FROM (SELECT 'binance'::text AS origin,0::bigint AS sandbox_until OFFSET 0) h")
+	execute(t, d.a, "CREATE TEMP TABLE hedge_dispatches (LIKE hedge_dispatches INCLUDING INDEXES)")
+	execute(t, d.a, "INSERT INTO pg_temp.hedge_dispatches SELECT 'issuer',n,n,1,1,1,1,2,2 FROM generate_series(1,20000) n")
+	execute(t, d.a, "ANALYZE pg_temp.hedge_dispatches")
+	rows, err := d.a.Query(ctx, "EXPLAIN SELECT "+tradeAllowed("'demo'")+" FROM (SELECT 'alpha'::text AS venue,'binance'::text AS origin,0::bigint AS sandbox_until OFFSET 0) h")
 	requireOK(t, err)
 	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	requireOK(t, err)
-	if plan := strings.Join(lines, "\n"); !strings.Contains(plan, "hedge_endings_entity_id_order_id_idx") || strings.Contains(plan, "venue_orders") {
+	if plan := strings.Join(lines, "\n"); !strings.Contains(plan, "hedge_endings_entity_id_order_id_idx") || strings.Contains(plan, "venue_orders") || strings.Contains(plan, "Seq Scan on hedge_dispatches") {
 		t.Fatal("admission reads the whole history\n" + plan)
 	}
 }

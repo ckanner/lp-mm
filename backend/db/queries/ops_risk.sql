@@ -154,8 +154,12 @@ SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::
    'USDLimits',coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM dollar_limits l),'[]'::jsonb),
    'Ended',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e."ID") FROM ended_hedges e),
    'Stalled',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s."Pair") FROM stalled_hedges s),
-   'Limit',(SELECT CASE WHEN count(gross_limit)=count(*) THEN trim_scale(min(gross_limit))::text END FROM current_risk))::jsonb AS summary,
+   -- Conversions have a limit of their own, in the coin and not in dollars.
+   'Limit',(SELECT CASE WHEN count(gross_limit)=count(*) THEN trim_scale(min(gross_limit))::text END FROM current_risk WHERE instrument<>'USDT/USD'))::jsonb AS summary,
  coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY pair) FROM projection p),'[]'::jsonb)::jsonb AS instruments,
  coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances,
  coalesce((SELECT jsonb_agg(book) FROM prices),'[]'::jsonb)::jsonb AS books
 FROM moment m CROSS JOIN active c;
+
+-- name: ConvertUsage :one
+SELECT coalesce(trim_scale(u.inventory_limit)::text,'')::text AS inventory_limit,coalesce(u.state,-1)::integer AS state FROM wallet_convert_usage(sqlc.arg(entity)) u;

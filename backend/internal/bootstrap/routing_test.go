@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -49,9 +50,12 @@ func (s *routingStub) SendOnce(ctx context.Context, o venue.Order) (venue.Eviden
 func (s *routingStub) OriginalOrder(string) func(context.Context, venue.Key) (venue.Order, error) {
 	return func(context.Context, venue.Key) (venue.Order, error) { return s.order, nil }
 }
-func (s *routingStub) HasOpenProbes(context.Context, string) (bool, error) {
+func (s *routingStub) HasOpenProbes(_ context.Context, scope hedge.Scope) (bool, error) {
 	if s.stage == "check" {
 		return false, io.EOF
+	}
+	if scope.Entity != issuer || !slices.Contains(scope.Accounts, hedge.Account{Venue: s.order.Key.Venue, Name: s.order.Key.Account}) {
+		return false, io.ErrUnexpectedEOF
 	}
 	return s.stage == "pending", nil
 }

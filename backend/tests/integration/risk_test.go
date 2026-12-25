@@ -289,15 +289,15 @@ func riskAfterCrash(t *testing.T, conn *pgx.Conn) {
 	ctx := t.Context()
 	due := riskAt.Add(30 * time.Second)
 	s := postgres.New(conn)
-	page, err := s.DueRisk(ctx, btcRisk.Entity, due.Add(-time.Microsecond), postgres.RiskWake{}, 2)
+	page, err := s.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, due.Add(-time.Microsecond), postgres.RiskWake{}, 2)
 	if err != nil || len(page) != 0 {
 		t.Fatal(page, err)
 	}
-	page, err = s.DueRisk(ctx, btcRisk.Entity, due, postgres.RiskWake{}, 2)
+	page, err = s.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, due, postgres.RiskWake{}, 2)
 	if err != nil || len(page) != 1 || page[0].Key != btcRisk || !page[0].At.Equal(due) {
 		t.Fatal(page, err)
 	}
-	more, err := s.DueRisk(ctx, btcRisk.Entity, due, page[0], 2)
+	more, err := s.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, due, page[0], 2)
 	if err != nil || len(more) != 0 {
 		t.Fatal(more, err)
 	}

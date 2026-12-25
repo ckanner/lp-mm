@@ -18,6 +18,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -210,7 +211,7 @@ func TestHedgeCommitToWire(t *testing.T) {
 		}()
 	}
 	close(start)
-	wakes, err := control.DueRisk(ctx, s.Entity, orderClock(t, d), postgres.RiskWake{}, 10)
+	wakes, err := control.DueRisk(ctx, s.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 10)
 	if err != nil || len(wakes) != 1 || wakes[0].Key != btcRisk {
 		t.Fatal(wakes, err)
 	}

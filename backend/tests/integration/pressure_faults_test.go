@@ -39,7 +39,7 @@ func (p *pressureRun) prepare(group, pair string, step int, ready int64, merged 
 	begin := p.now()
 	t, d := p.t, p.d
 	db := postgres.New(d.b)
-	wakes, err := db.DueRisk(p.ctx, p.s.Entity, orderClock(t, d), postgres.RiskWake{}, 10)
+	wakes, err := db.DueRisk(p.ctx, p.s.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 10)
 	requireOK(t, err)
 	var due time.Time
 	for _, w := range wakes {

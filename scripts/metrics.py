@@ -8,8 +8,10 @@ import services as svc
 
 VENUES = ("binance", "bitstamp", "kraken")
 TOTALS = ("open_probes", "manual_probes", "sending_halted", "reconciliation_differences",
-          "unallocated_accounts", "customer_trades", "venue_fills", "hedge_withdrawals", "testnet_paused_until",
-          "reconciliation_unconfirmed")
+          "unallocated_accounts", "customer_trades", "venue_fills", "hedge_withdrawals", "total_exposure_usd",
+          "convert_limit_state", "testnet_paused_until", "reconciliation_unconfirmed")
+# -1 stands for a fact that nobody knows right now. It never looks like zero.
+UNKNOWN = ("reconciliation_differences", "total_exposure_usd", "convert_limit_state")
 # A single MVCC snapshot. Missing facts are unknown, never zero risk.
 QUERY = b"""
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -29,6 +31,8 @@ SELECT (SELECT count(*) FROM q),(SELECT count(*) FROM q WHERE manual),
  (SELECT count(*) FROM customer_trades WHERE entity_id='issuer'),
  (SELECT count(*) FROM venue_fills WHERE entity_id='issuer'),
  (SELECT count(*) FROM hedge_withdrawals WHERE entity_id='issuer'),
+ coalesce(ceil(least(wallet_total_exposure('issuer'),1e18))::bigint,-1),
+ (SELECT state FROM wallet_convert_usage('issuer')),
  coalesce((SELECT ceil(extract(epoch FROM observed))::bigint FROM lpmm_runtime_signals
  WHERE name='testnet-pause' AND observed>statement_timestamp()),0),
  coalesce((SELECT state::bigint FROM lpmm_runtime_signals WHERE name='testnet-recon-unconfirmed'),0)
@@ -50,7 +54,7 @@ def lines(data):
     if len(rows) != 4 or len(rows[0]) != len(TOTALS):
         raise ValueError
     for key, value in zip(TOTALS, rows[0]):
-        if value < (-1 if key == "reconciliation_differences" else 0):
+        if value < (-1 if key in UNKNOWN else 0):
             raise ValueError
         yield f"# TYPE lpmm_{key} gauge\nlpmm_{key} {value}"
     for key in ("market_up", "market_age_seconds"):

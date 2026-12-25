@@ -79,7 +79,7 @@ RETURNING p.control_id;
 
 -- name: RiskDue :many
 SELECT instrument,wake_us
-FROM positions WHERE entity_id=sqlc.arg(entity) AND wake_us>0 AND wake_us<=sqlc.arg(through_us) AND instrument<>'USDT/USD'
+FROM positions WHERE entity_id=sqlc.arg(entity) AND wake_us>0 AND wake_us<=sqlc.arg(through_us) AND (instrument='USDT/USD')=sqlc.arg(conversion)::boolean
  AND (wake_us,instrument)>(sqlc.arg(after_us)::bigint,sqlc.arg(after_instrument)::text)
 ORDER BY wake_us,instrument LIMIT sqlc.arg(max_rows);
 

@@ -50,9 +50,9 @@ func readTestnet(ctx context.Context, client testnetVenue) (testnetTerms, error)
 
 type testnetStore interface {
 	hedge.ProbeStore
-	HasOpenProbes(context.Context, string) (bool, error)
-	UnsentHedges(context.Context, string, int64, int32) ([]hedge.Unsent, error)
-	DueRisk(context.Context, string, time.Time, postgres.RiskWake, int32) ([]postgres.RiskWake, error)
+	HasOpenProbes(context.Context, hedge.Scope) (bool, error)
+	UnsentHedges(context.Context, hedge.Scope, int64, int32) ([]hedge.Unsent, error)
+	DueRisk(context.Context, string, risk.Desk, time.Time, postgres.RiskWake, int32) ([]postgres.RiskWake, error)
 	LoadBook(context.Context, market.Source, int64) (market.Snapshot, error)
 	AcquireHedge(context.Context, postgres.HedgeRequest) (hedge.Permit, error)
 	RecordDecline(context.Context, hedge.Permit, venue.Evidence) error
@@ -90,11 +90,11 @@ func testnetInventory() string {
 	return `SELECT b.revision,clock_timestamp(),
  EXISTS(SELECT 1 FROM (` + postgres.LeasedMarketHeads() + `) h WHERE h.venue=b.venue AND h.pair=$2 AND h.generation=$3
  AND h.origin='testnet' AND h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint),
- EXISTS(SELECT 1 FROM hedge_endings e WHERE e.entity_id=b.entity_id AND e.command_id IS NULL),
+ ` + postgres.OpenEnding("b.entity_id", "b.venue", "b.venue_account") + `,
  coalesce((SELECT max(w.plan_id) FROM hedge_withdrawals w WHERE w.entity_id=b.entity_id),0)
   +coalesce((SELECT max(c.id) FROM ops_commands c WHERE c.entity_id=b.entity_id AND c.action='HEDGE_RESUME'),0)
  FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
- WHERE b.entity_id=$1 AND b.venue=$4 AND b.venue_account='demo' AND b.ledger_key='inventory'
+ WHERE b.entity_id=$1 AND b.venue=$4 AND b.venue_account='` + hedgeAccount + `' AND b.ledger_key='inventory'
  AND b.asset='BTC' AND q.asset='USDT'`
 }
 
@@ -161,10 +161,10 @@ func recoverTestnet(ctx context.Context, db hedge.ProbeStore, reader venue.Order
 		Lease: 40 * time.Second, Initial: 5 * time.Second, Maximum: time.Minute,
 		EscalateAfter: 2 * time.Minute, EscalateAttempts: 5,
 	}, Resolve: func(venue.Key) (spot.Route, venue.OrderLookup, error) {
-		route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: spot.Rules{Pair: symbol}, Now: time.Now, AuthoritativeHistory: true}
+		route := spot.Route{Venue: feed().Venue, Account: hedgeAccount, Rules: spot.Rules{Pair: symbol}, Now: time.Now, AuthoritativeHistory: true}
 		return route, probeReader{reader}, nil
 	}}
-	_, err := read.RunOne(ctx, issuer, worker)
+	_, err := read.RunOne(ctx, tradingDesk(), worker)
 	return err
 }
 
@@ -173,12 +173,12 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 	if err := recoverTestnet(ctx, w.db, w.client); err != nil {
 		return err
 	}
-	if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {
+	if open, err := w.db.HasOpenProbes(ctx, tradingDesk()); err != nil || open {
 		return err
 	}
 	// Only a never-dispatched reservation can have survived to the next pass.
 	// Withdraw under the plan lock. Never recycle it into a fresh send.
-	pending, err := w.db.UnsentHedges(ctx, issuer, 0, 2)
+	pending, err := w.db.UnsentHedges(ctx, tradingDesk(), 0, 2)
 	if err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 }
 
 func (w *testnetWorker) due(ctx context.Context, now time.Time, fast bool) error {
-	due, err := w.db.DueRisk(ctx, issuer, now, postgres.RiskWake{}, 2)
+	due, err := w.db.DueRisk(ctx, issuer, risk.TradingDesk, now, postgres.RiskWake{}, 2)
 	if err != nil || len(due) == 0 {
 		return err
 	}
@@ -245,10 +245,10 @@ func (w *testnetWorker) due(ctx context.Context, now time.Time, fast bool) error
 		if err != nil || !cut.leader || cut.stopped || cut.revision != w.warmRevision || cut.round != w.round || !cut.at.Before(w.next) {
 			return err
 		}
-		if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {
+		if open, err := w.db.HasOpenProbes(ctx, tradingDesk()); err != nil || open {
 			return err
 		}
-		if held, err := w.db.UnsentHedges(ctx, issuer, 0, 2); err != nil || len(held) != 0 {
+		if held, err := w.db.UnsentHedges(ctx, tradingDesk(), 0, 2); err != nil || len(held) != 0 {
 			return err
 		}
 	}
@@ -278,7 +278,7 @@ func (w testnetWorker) reserve(ctx context.Context, rules spot.Rules, book marke
 		// as the book carries a live USDT/USD range.
 		return nil
 	}
-	route := spot.Route{Venue: feed().Venue, Account: "demo", Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
+	route := spot.Route{Venue: feed().Venue, Account: hedgeAccount, Rules: rules, Enabled: true, AuthoritativeHistory: true, Starts: c.At, Ends: c.Until, Now: time.Now, MaxAge: 5 * time.Second}
 	req.Routes = []hedge.Route{{Route: route, Revision: 1, Session: book.Session, Trading: "desk", Inventory: "inventory", Expense: "expense",
 		FeeBasis: hedge.ReceiptFee, FeeRate: w.fee, SendInterval: time.Second}}
 	var result postgres.HedgeResult
@@ -366,7 +366,7 @@ func (w testnetWorker) preflight(ctx context.Context, rules spot.Rules) error {
 		minLot, _ := rules.Quantity.Min.Div(step, 0, amount.Ceiling)
 		quantity, _ := minCost.Max(minLot).Mul(step)
 		i := hedge.Intent{Key: wheelKey(), Trigger: "preflight-" + w.client.Batch() + "-" + string(side)}
-		o := venue.Order{Key: venue.Key{Venue: feed().Venue, Account: "demo", Pair: symbol, ClientID: i.ClientID()}, Side: side, Quantity: quantity, Limit: price}
+		o := venue.Order{Key: venue.Key{Venue: feed().Venue, Account: hedgeAccount, Pair: symbol, ClientID: i.ClientID()}, Side: side, Quantity: quantity, Limit: price}
 		if !rules.Accepts(o) {
 			return venue.ErrInvalid
 		}
