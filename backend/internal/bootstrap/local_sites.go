@@ -272,6 +272,9 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 
 func (r *localSites) schedule(ctx context.Context, jobs []localJob, sites func(context.Context) error) error {
 	for _, job := range jobs {
+		if job.later {
+			continue
+		}
 		if err := job.work(ctx, time.Now()); err != nil {
 			return err
 		}
@@ -298,6 +301,7 @@ type localJob struct {
 	period  time.Duration
 	work    func(context.Context, time.Time) error
 	monitor bool
+	later   bool // not before the sites are ready, begun by wake
 }
 
 func (r *localSites) jobs(heartbeat func(context.Context, time.Time) error) []localJob {

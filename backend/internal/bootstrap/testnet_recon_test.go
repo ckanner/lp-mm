@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
@@ -27,34 +28,59 @@ type booksDB struct {
 	states []venueBooks
 	reads  int
 	err    error
+	counts int // batches with an unconfirmed difference
+	full   error
 }
 
 func (*booksDB) Close()                         {}
 func (*booksDB) Commit(context.Context) error   { return nil }
 func (*booksDB) Rollback(context.Context) error { return nil }
 func (d *booksDB) BeginTx(_ context.Context, o pgx.TxOptions) (pgx.Tx, error) {
-	if o.AccessMode != pgx.ReadOnly {
-		d.t.Fatal("a reading that could write")
+	return booksTx{d, o.AccessMode}, nil
+}
+
+// booksTx refuses to write in a transaction that was to read, and the reverse.
+type booksTx struct {
+	*booksDB
+	mode pgx.TxAccessMode
+}
+
+func (x booksTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if x.mode != pgx.ReadOnly {
+		x.t.Fatal("a reading that could write")
 	}
-	return d, nil
+	return x.booksDB.QueryRow(ctx, sql, args...)
+}
+func (x booksTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if x.mode != "" {
+		x.t.Fatal("a count that cannot be written")
+	}
+	return x.booksDB.Exec(ctx, sql, args...)
 }
 func (d *booksDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	return runtimeScan(func(dest ...any) error {
-		if sql != readVenueBooks || !reflect.DeepEqual(args, []any{issuer, "demo-20261209T0000Z", "alpha"}) {
+		if sql != readVenueBooks || !reflect.DeepEqual(args, []any{issuer, "demo-20261209T0000Z", "alpha", 3 * time.Minute}) {
 			d.t.Fatal(sql, args)
 		}
 		b := d.states[min(d.reads, len(d.states)-1)]
 		d.reads++
-		*dest[0].(*bool), *dest[1].(*bool), *dest[2].(*string) = b.done, b.open, b.state
+		*dest[0].(*bool), *dest[1].(*bool), *dest[2].(*bool), *dest[3].(*string) = b.done, b.open, b.stuck, b.state
 		return d.err
 	})
+}
+func (d *booksDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if sql != countUnconfirmed || !reflect.DeepEqual(args, []any{time.Date(2026, 12, 9, 0, 0, 17, 0, time.UTC)}) {
+		d.t.Fatal(sql, args)
+	}
+	d.counts++
+	return pgconn.CommandTag{}, d.full
 }
 
 // reconLedger keeps what a transaction stored only if the transaction ends well.
 type reconLedger struct {
 	*seedTrace
 	at     time.Time
-	diffs  []bool // of each comparison with evidence, the last one repeated
+	diffs  []string // references of each comparison with evidence, the last one repeated
 	runs   int
 	stored []recon.Request
 	err    error
@@ -87,8 +113,9 @@ func (l *reconLedger) RunRecon(_ context.Context, x recon.Request) (recon.Report
 		report.Findings = append(report.Findings, recon.Finding{Check: "RECON-07"})
 	}
 	if len(x.Sheets) == 1 {
-		if l.diffs[min(l.runs, len(l.diffs)-1)] {
-			report.Findings = append(report.Findings, recon.Finding{Check: "RECON-03", Source: x.Sheets[0].Source})
+		for _, name := range strings.Fields(l.diffs[min(l.runs, len(l.diffs)-1)]) {
+			report.Findings = append(report.Findings, recon.Finding{Check: "RECON-02", Source: x.Sheets[0].Source, Key: recon.Key{Kind: "FILL", Asset: symbol, Reference: name, Field: "PRICE"},
+				Expected: "60000", Observed: "59999.5", Reason: "DIFFERENCE"})
 		}
 		l.runs++
 	}
@@ -99,40 +126,52 @@ func TestTestnetReconciliation(t *testing.T) {
 	calm := venueBooks{state: "1/2/3/BTC=1"}
 	moved := venueBooks{state: "1/3/4/BTC=2"}
 	open := venueBooks{open: true, state: calm.state}
+	stuck := venueBooks{open: true, stuck: true, state: calm.state}
 	fail := func(errs ...error) []error { return errs }
+	const (
+		missing = "没有取得与截点一致的测试网证据"
+		noted   = "note=本批曾看到差异 differences=1"
+		first   = "level=WARN msg=对账看到差异，本次不入库 batch=demo-20261209T0000Z reason=差异首次出现，尚未复核 check=RECON-02 kind=FILL asset=BTC/USDT reference=7 field=PRICE book=60000 exchange=59999.5 result=DIFFERENCE evidence=testnet-1"
+		gone    = "msg=对账差异已消失 batch=demo-20261209T0000Z vanished=1 stored=0"
+	)
 	for name, c := range map[string]struct {
-		running bool
 		states  []venueBooks
 		answers []error // of the exchange, the last one repeated
-		diffs   []bool
+		diffs   []string
 		other   bool
 		pause   bool
 		// expected
 		asked  int
 		took   time.Duration
 		sheets int // of the stored run, -1 without a run
-		log    string
+		counts int
+		log    []string // every line, by a part of it
 	}{
-		"equal at start":         {false, []venueBooks{calm}, fail(nil), []bool{false}, false, false, 1, 0, 1, ""},
-		"equal":                  {true, []venueBooks{calm}, fail(nil), []bool{false}, false, false, 1, 0, 1, ""},
-		"finding of the ledger":  {true, []venueBooks{calm}, fail(nil), []bool{false}, true, false, 1, 0, 1, ""},
-		"list was behind":        {true, []venueBooks{calm}, fail(nil), []bool{true, false}, false, false, 2, 5 * time.Second, 1, ""},
-		"difference":             {true, []venueBooks{calm}, fail(nil), []bool{true}, false, false, 2, 5 * time.Second, 1, ""},
-		"difference at start":    {false, []venueBooks{calm}, fail(nil), []bool{true}, false, false, 2, 5 * time.Second, 1, ""},
-		"fill during the read":   {true, []venueBooks{calm, moved}, fail(nil), []bool{false}, false, false, 2, 5 * time.Second, 1, ""},
-		"moved at start":         {false, []venueBooks{calm, moved}, fail(nil), []bool{false}, false, false, 1, 0, 0, "the books moved"},
-		"always moving":          {true, []venueBooks{calm, moved, calm, moved, calm, moved}, fail(nil), []bool{false}, false, false, 3, 10 * time.Second, 0, "the books moved"},
-		"order opened meanwhile": {true, []venueBooks{calm, open, calm}, fail(nil), []bool{false}, false, false, 2, 5 * time.Second, 1, ""},
-		"order ends":             {true, []venueBooks{open, open, moved}, fail(nil), []bool{false}, false, false, 1, 10 * time.Second, 1, ""},
-		"order stays open":       {true, []venueBooks{open}, fail(nil), []bool{false}, false, false, 0, 10 * time.Second, 0, "no final answer"},
-		"open at start":          {false, []venueBooks{open}, fail(nil), []bool{false}, false, false, 0, 0, 0, "no final answer"},
-		"one bad answer":         {true, []venueBooks{calm}, fail(venue.ErrUnknown, nil), []bool{false}, false, false, 2, 5 * time.Second, 1, ""},
-		"no answer":              {true, []venueBooks{calm}, fail(venue.ErrUnknown), []bool{false}, false, false, 3, 10 * time.Second, 0, venue.ErrUnknown.Error()},
-		"late difference":        {true, []venueBooks{calm}, fail(venue.ErrUnknown, venue.ErrUnknown, nil), []bool{true}, false, false, 3, 10 * time.Second, 0, "for the first time"},
-		"silent":                 {true, []venueBooks{calm}, fail(context.DeadlineExceeded), []bool{false}, false, false, 1, 25 * time.Second, 0, "deadline"},
-		"paused":                 {true, []venueBooks{calm}, fail(venue.ErrUnavailable), []bool{false}, false, true, 1, 0, 0, venue.ErrUnavailable.Error()},
-		"too much history":       {true, []venueBooks{calm}, fail(cex.ErrTestnetHistory), []bool{false}, false, false, 1, 0, 0, "level=ERROR"},
-		"same minute again":      {false, []venueBooks{{done: true, open: true}}, fail(nil), []bool{false}, false, false, 0, 0, -1, ""},
+		"equal":                      {[]venueBooks{calm}, fail(nil), []string{""}, false, false, 1, 0, 1, 0, nil},
+		"finding of the ledger":      {[]venueBooks{calm}, fail(nil), []string{""}, true, false, 1, 0, 1, 0, nil},
+		"list was behind":            {[]venueBooks{calm}, fail(nil), []string{"7", ""}, false, false, 2, 5 * time.Second, 1, 1, []string{first, gone}},
+		"difference":                 {[]venueBooks{calm}, fail(nil), []string{"7"}, false, false, 2, 5 * time.Second, 1, 0, []string{first, "复核后仍在，已随证据入库 batch=demo-20261209T0000Z stored=1"}},
+		"another difference instead": {[]venueBooks{calm}, fail(nil), []string{"7", "8"}, false, false, 2, 5 * time.Second, 1, 1, []string{first, "vanished=1 stored=1"}},
+		"one of two stays":           {[]venueBooks{calm}, fail(nil), []string{"7 8", "8"}, false, false, 2, 5 * time.Second, 1, 1, []string{first, "reference=8", "vanished=1 stored=1"}},
+		"fill during the read":       {[]venueBooks{calm, moved}, fail(nil), []string{""}, false, false, 2, 5 * time.Second, 1, 0, nil},
+		"always moving":              {[]venueBooks{calm, moved, calm, moved, calm, moved}, fail(nil), []string{"7"}, false, false, 3, 10 * time.Second, 0, 0, []string{missing + "，本批外部项记为缺失，下一分钟重取 batch=demo-20261209T0000Z reason=读取交易所期间账本有变"}},
+		"order opened meanwhile":     {[]venueBooks{calm, open, calm}, fail(nil), []string{""}, false, false, 2, 5 * time.Second, 1, 0, nil},
+		"order ends":                 {[]venueBooks{open, open, moved}, fail(nil), []string{""}, false, false, 1, 10 * time.Second, 1, 0, nil},
+		"order stays open":           {[]venueBooks{open}, fail(nil), []string{"7"}, false, false, 0, 10 * time.Second, 0, 0, []string{"reason=本方委托尚未终结"}},
+		"stuck order":                {[]venueBooks{stuck}, fail(nil), []string{"7"}, false, false, 1, 0, 0, 1, []string{"本次不入库 batch=demo-20261209T0000Z reason=本方委托尚未终结 check=RECON-02 kind=FILL asset=BTC/USDT reference=7", noted + " reason=本方委托尚未终结"}},
+		"stuck order alone":          {[]venueBooks{stuck}, fail(nil), []string{""}, false, false, 1, 0, 0, 0, []string{"reason=本方委托尚未终结"}},
+		"stuck order moves":          {[]venueBooks{stuck, moved}, fail(nil), []string{""}, false, false, 2, 5 * time.Second, 1, 0, nil},
+		"stuck order unanswered":     {[]venueBooks{stuck}, fail(venue.ErrUnknown), []string{""}, false, false, 3, 10 * time.Second, 0, 0, []string{"reason=交易所应答残缺，或委托与成交两个列表不同步"}},
+		"one bad answer":             {[]venueBooks{calm}, fail(venue.ErrUnknown, nil), []string{""}, false, false, 2, 5 * time.Second, 1, 0, nil},
+		"no answer":                  {[]venueBooks{calm}, fail(venue.ErrUnknown), []string{""}, false, false, 3, 10 * time.Second, 0, 0, []string{"交易所应答残缺"}},
+		"wrong account":              {[]venueBooks{calm}, fail(venue.ErrConflict), []string{""}, false, false, 3, 10 * time.Second, 0, 0, []string{"应答与授权账户"}},
+		"late difference":            {[]venueBooks{calm}, fail(venue.ErrUnknown, venue.ErrUnknown, nil), []string{"7"}, false, false, 3, 10 * time.Second, 0, 1, []string{first, noted + " reason=差异首次出现，尚未复核"}},
+		"seen, then no answer":       {[]venueBooks{calm}, fail(nil, venue.ErrUnknown), []string{"7"}, false, false, 3, 10 * time.Second, 0, 1, []string{first, noted + " reason=交易所应答残缺"}},
+		"seen, then moving":          {[]venueBooks{calm, calm, calm, moved, calm, moved}, fail(nil), []string{"7"}, false, false, 3, 10 * time.Second, 0, 1, []string{first, noted + " reason=读取交易所期间账本有变"}},
+		"silent":                     {[]venueBooks{calm}, fail(context.DeadlineExceeded), []string{""}, false, false, 1, 25 * time.Second, 0, 0, []string{"取证超过 25 秒时限"}},
+		"paused":                     {[]venueBooks{calm}, fail(venue.ErrUnavailable), []string{""}, false, true, 1, 0, 0, 0, []string{"正在限流停顿"}},
+		"too much history":           {[]venueBooks{calm}, fail(cex.ErrTestnetHistory), []string{""}, false, false, 1, 0, 0, 0, []string{"level=ERROR"}},
+		"same minute again":          {[]venueBooks{{done: true, open: true}}, fail(nil), []string{""}, false, false, 0, 0, -1, 0, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -144,7 +183,7 @@ func TestTestnetReconciliation(t *testing.T) {
 				ledger := &reconLedger{seedTrace: &seedTrace{t: t}, at: at.Add(time.Second), diffs: c.diffs, other: c.other}
 				v := newFixture()
 				db := &booksDB{t: t, states: c.states}
-				r := venueRecon{running: c.running, persistentService: persistentService{localSites: ledger.sites(), db: localCluster{control: db}, sandbox: v, seeded: time.UnixMilli(5)}}
+				r := venueRecon{persistentService{localSites: ledger.sites(), db: localCluster{control: db}, sandbox: v, seeded: time.UnixMilli(5)}}
 				asked := 0
 				v.statement = func(ctx context.Context, opened time.Time) (recon.Sheet, error) {
 					err := c.answers[min(asked, len(c.answers)-1)]
@@ -162,8 +201,8 @@ func TestTestnetReconciliation(t *testing.T) {
 				}
 				start := time.Now()
 				signal, err := r.read(t.Context(), at)
-				if err != nil || signal.State != "ONLINE" || asked != c.asked || time.Since(start) != c.took || !r.running {
-					t.Fatal(err, signal, asked, time.Since(start))
+				if err != nil || signal.State != "ONLINE" || asked != c.asked || time.Since(start) != c.took || db.counts != c.counts || !signal.At.Equal(time.Now()) {
+					t.Fatal(err, signal, asked, time.Since(start), db.counts)
 				}
 				switch {
 				case c.sheets < 0:
@@ -176,53 +215,95 @@ func TestTestnetReconciliation(t *testing.T) {
 					if s := ledger.stored[0].Sheets[0]; s.Entity != issuer || s.CutUS != ledger.at.UnixMicro() || s.Cursor != "testnet-1" {
 						t.Fatal("evidence not bound to the cut", s)
 					}
-					if !signal.At.Equal(time.Now()) {
-						t.Fatal("signal older than the comparison", signal)
-					}
 				}
 			})
-			if !strings.Contains(out.String(), c.log) || (c.log == "") != (out.Len() == 0) {
+			lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+			if out.Len() == 0 {
+				lines = nil
+			}
+			if len(lines) != len(c.log) {
 				t.Fatal(out.String())
+			}
+			for i, want := range c.log {
+				if !strings.Contains(lines[i], want) {
+					t.Fatalf("%s\nwithout\n%s", lines[i], want)
+				}
 			}
 		})
 	}
 }
 
-func TestTestnetReconciliationErrors(t *testing.T) {
-	for name, c := range map[string]struct {
-		db, ledger error
-		cancel     bool
-		want       error
-	}{
-		"books unreadable": {db: errStep, want: errStep},
-		"not stored":       {ledger: errStep, want: errStep},
-		"stopped":          {cancel: true, want: context.Canceled},
-	} {
-		at := time.Date(2026, 12, 9, 0, 0, 17, 0, time.UTC)
-		ledger := &reconLedger{seedTrace: &seedTrace{t: t}, at: at, diffs: []bool{false}, err: c.ledger}
-		v := newFixture()
-		ctx, cancel := context.WithCancel(t.Context())
-		v.statement = func(context.Context, time.Time) (recon.Sheet, error) {
-			if c.cancel {
-				cancel()
-				return recon.Sheet{}, venue.ErrUnavailable
-			}
-			return recon.Sheet{}, nil
-		}
-		r := venueRecon{persistentService: persistentService{localSites: ledger.sites(), db: localCluster{control: &booksDB{t: t, states: []venueBooks{{}}, err: c.db}}, sandbox: v}}
-		signal, err := r.read(ctx, at)
-		cancel()
-		if !errors.Is(err, c.want) || signal.State != "DISCONNECTED" || !signal.At.Equal(at) || len(ledger.stored) != 0 {
-			t.Fatal(name, err, signal, ledger.stored)
-		}
+// A reset of the testnet makes everything differ at once.
+func TestTestnetReconciliationMany(t *testing.T) {
+	var out bytes.Buffer
+	sighted(slog.New(slog.NewTextHandler(&out, nil)), errUnconfirmed, "testnet-1", make([]recon.Finding, 21))
+	if n := strings.Count(out.String(), "\n"); n != 21 || strings.Count(out.String(), "对账看到差异") != 20 || !strings.Contains(out.String(), "其余不逐条写出 differences=21 evidence=testnet-1") {
+		t.Fatal(n, out.String())
 	}
-	// The books cannot be read again once the cut was taken.
-	db := &booksDB{t: t, states: []venueBooks{{}}}
-	ledger := &reconLedger{seedTrace: &seedTrace{t: t}, diffs: []bool{false}}
-	v := newFixture()
-	v.statement = func(context.Context, time.Time) (recon.Sheet, error) { db.err = errStep; return recon.Sheet{}, nil }
-	r := venueRecon{persistentService: persistentService{localSites: ledger.sites(), db: localCluster{control: db}, sandbox: v}}
-	if _, err := r.read(t.Context(), time.Date(2026, 12, 9, 0, 0, 17, 0, time.UTC)); err != errStep || len(ledger.stored) != 0 {
-		t.Fatal(err, ledger.stored)
+}
+
+func TestTestnetReconciliationErrors(t *testing.T) {
+	at := time.Date(2026, 12, 9, 0, 0, 17, 0, time.UTC)
+	for name, c := range map[string]struct {
+		diffs  []string
+		change func(*booksDB, *reconLedger) // while the exchange is asked for the last time
+		db     error
+		cancel error // of the exchange, once everything is told to stop
+		want   error
+		counts int
+		log    []string
+	}{
+		"books unreadable":        {db: errStep, want: errStep, log: []string{"level=ERROR msg=对账读写主库失败，本批没有结果，下一分钟重做 batch=demo-20261209T0000Z cause="}},
+		"books unreadable later":  {change: func(d *booksDB, _ *reconLedger) { d.err = errStep }, want: errStep, log: []string{"对账读写主库失败"}},
+		"not stored":              {change: func(_ *booksDB, l *reconLedger) { l.err = errStep }, want: errStep, log: []string{"对账读写主库失败"}},
+		"not stored after a look": {diffs: []string{"7"}, change: func(_ *booksDB, l *reconLedger) { l.err = errStep }, want: errStep, counts: 1, log: []string{"对账看到差异", "note=本批曾看到差异 differences=1 cause="}},
+		"count not stored":        {diffs: []string{"7", ""}, change: func(d *booksDB, _ *reconLedger) { d.full = errStep }, counts: 1, log: []string{"对账看到差异", "差异已消失", "level=ERROR msg=未入库差异的次数没有记上，告警会少计这一批 batch=demo-20261209T0000Z"}},
+		"stopped":                 {cancel: venue.ErrUnavailable, want: context.Canceled},
+		"stopped at the last try": {cancel: cex.ErrTestnetHistory, want: context.Canceled},
+		"stopped after a look":    {diffs: []string{"7"}, cancel: venue.ErrUnavailable, want: context.Canceled, log: []string{"对账看到差异"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			before := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+			defer slog.SetDefault(before)
+			synctest.Test(t, func(t *testing.T) {
+				if c.diffs == nil {
+					c.diffs = []string{""}
+				}
+				ledger := &reconLedger{seedTrace: &seedTrace{t: t}, at: at, diffs: c.diffs}
+				db := &booksDB{t: t, states: []venueBooks{{}}, err: c.db}
+				v := newFixture()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				asked := 0
+				v.statement = func(context.Context, time.Time) (recon.Sheet, error) {
+					if asked++; asked == 2 || c.diffs[0] == "" {
+						if c.cancel != nil {
+							cancel()
+							return recon.Sheet{}, c.cancel
+						}
+						c.change(db, ledger)
+					}
+					return recon.Sheet{Source: recon.Source{Venue: "alpha"}}, nil
+				}
+				signal, err := venueRecon{persistentService{localSites: ledger.sites(), db: localCluster{control: db}, sandbox: v}}.read(ctx, at)
+				stored, state := 0, "DISCONNECTED"
+				if c.want == nil {
+					stored, state = 1, "ONLINE"
+				}
+				if !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || signal.State != state || c.want != nil && !signal.At.Equal(at) || len(ledger.stored) != stored || db.counts != c.counts {
+					t.Fatal(err, signal, ledger.stored, db.counts)
+				}
+			})
+			if strings.Count(out.String(), "\n") != len(c.log) {
+				t.Fatal(out.String())
+			}
+			for _, want := range c.log {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("%s\nwithout\n%s", out.String(), want)
+				}
+			}
+		})
 	}
 }

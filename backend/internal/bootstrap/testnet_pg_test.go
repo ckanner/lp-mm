@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
@@ -173,9 +175,10 @@ func (v *trialEvidence) Statement(ctx context.Context, opened time.Time) (recon.
 	return s, nil
 }
 
-// alertValue is what the exporter reports as lpmm_reconciliation_differences,
-// read with the exporter's own statement. The alert fires above zero.
-func alertValue(t *testing.T, pool *pgxpool.Pool) int64 {
+// exported is what the exporter reports of the reconciliation, asked with its
+// own query: the differences of the latest batch, and how many batches saw one
+// that is in no stored evidence.
+func exported(t *testing.T, pool *pgxpool.Pool) [2]int64 {
 	t.Helper()
 	source, err := os.ReadFile("../../../scripts/metrics.py")
 	checkLocal(t, err)
@@ -192,81 +195,177 @@ func alertValue(t *testing.T, pool *pgxpool.Pool) int64 {
 	}
 	values, err := rows.Values()
 	checkLocal(t, err)
-	n, ok := values[3].(int32)
-	if !ok || len(values) != 9 {
+	if len(values) != 10 {
 		t.Fatal(values)
 	}
-	return int64(n)
+	differences, ok := values[3].(int32)
+	unconfirmed, known := values[9].(int64)
+	if !ok || !known {
+		t.Fatal(values)
+	}
+	return [2]int64{int64(differences), unconfirmed}
 }
 
-// The alert has to clear by itself once the exchange confirms the books, and
-// only then. Nothing here writes a comparison by hand.
-func trialReconciliation(t *testing.T, pool *pgxpool.Pool, r persistentService, v *trialEvidence, booked bool) {
-	t.Helper()
-	at := time.Now()
-	if booked {
-		at = at.Add(time.Hour) // another batch than the one before the fill
+// reconTrial holds the books of the trial against its exchange, one batch per
+// step. The alert has to clear by itself once the exchange confirms the books,
+// and only then. Nothing here writes a comparison by hand.
+type reconTrial struct {
+	*testing.T
+	owner, pool *pgxpool.Pool
+	r           persistentService
+	v           *trialEvidence
+	at          time.Time
+	unconfirmed int64
+}
+
+func (x *reconTrial) next() { x.at = x.at.Add(time.Minute) }
+func (x *reconTrial) step(name string, asked int, want int64, change func(int, *recon.Sheet) error) {
+	x.Helper()
+	n := 0
+	x.v.statement = func(ctx context.Context, opened time.Time) (recon.Sheet, error) {
+		// Whatever an earlier look found, nothing of it was kept.
+		var left int
+		checkLocal(x.T, x.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM recon_cuts WHERE reference=$1)+(SELECT count(*) FROM recon_runs WHERE reference=$1)", scheduledCut(x.at).Reference).Scan(&left))
+		if left != 0 {
+			x.Fatal(name, "left a cut without evidence")
+		}
+		n++
+		own := *x.v
+		own.testnetFixture = &testnetFixture{sent: x.v.sent, trade: x.v.trade, wallets: x.v.wallets}
+		s, err := own.Statement(ctx, opened)
+		if err == nil {
+			err = change(n, &s)
+		}
+		return s, err
 	}
-	asked := 0
-	step := func(name string, want int64, change func(*recon.Sheet) error) {
-		t.Helper()
-		asked = 0
-		v.statement = func(ctx context.Context, opened time.Time) (recon.Sheet, error) {
-			asked++
-			own := *v
-			own.testnetFixture = &testnetFixture{sent: v.sent, trade: v.trade, wallets: v.wallets}
-			s, err := own.Statement(ctx, opened)
-			if err == nil {
-				err = change(&s)
+	defer func() { x.v.statement = nil }()
+	signal, err := venueRecon{x.r}.read(x.Context(), x.at)
+	if got := exported(x.T, x.pool); err != nil || signal.State != "ONLINE" || n != asked || got != [2]int64{want, x.unconfirmed} {
+		x.Fatal(name, "asked", n, "exported", got, err)
+	}
+}
+
+// aged dates the open order back for as long as fn runs.
+func (x *reconTrial) aged(fn func()) {
+	x.Helper()
+	shift := func(by string) {
+		checkLocal(x.T, pgx.BeginFunc(x.Context(), x.owner, func(tx pgx.Tx) error {
+			_, e1 := tx.Exec(x.Context(), "SET LOCAL session_replication_role=replica")
+			_, e2 := tx.Exec(x.Context(), "UPDATE venue_orders SET sending_at=sending_at+$1::interval", by)
+			return errors.Join(e1, e2)
+		}))
+	}
+	shift("-4 minutes")
+	fn()
+	shift("4 minutes")
+}
+
+func same(int, *recon.Sheet) error { return nil }
+
+// The reply was lost. Whatever the exchange lists now is no evidence: four
+// balances and five items of the order stay without. After some minutes it is
+// compared all the same, and what differs is told and counted.
+func (x *reconTrial) open(book func()) {
+	x.step("open", 0, 9, same)
+	x.next()
+	x.aged(func() {
+		x.unconfirmed++
+		x.step("open for long", 1, 9, same)
+		x.next()
+		// Another connection books the fill while the exchange is read. That
+		// batch takes nothing from the first look and is equal at the second.
+		x.step("fill during the read", 2, 0, func(n int, _ *recon.Sheet) error {
+			if n == 1 {
+				book()
 			}
-			return s, err
-		}
-		defer func() { v.statement = nil }()
-		signal, err := (&venueRecon{persistentService: r}).read(t.Context(), at)
-		if n := alertValue(t, pool); err != nil || signal.State != "ONLINE" || n != want {
-			t.Fatal(name, "alert value", n, err)
-		}
-	}
-	next := func() { at = at.Add(time.Minute) }
-	equal := func(*recon.Sheet) error { return nil }
-	if !booked {
-		// The reply was lost. Whatever the exchange lists now, it is not asked:
-		// four balances and five items of the order stay without evidence.
-		step("open", 9, equal)
-		if asked != 0 {
-			t.Fatal("asked while an order is open")
-		}
-		return
-	}
-	step("no answer", 15, func(*recon.Sheet) error { return venue.ErrUnavailable })
-	next()
-	step("equal", 0, equal)
-	step("same minute", 0, func(s *recon.Sheet) error { s.Rows = s.Rows[:1]; return nil })
-	if asked != 0 {
-		t.Fatal("compared twice in one minute")
-	}
-	next()
-	step("balance", 1, func(s *recon.Sheet) error { s.Rows[0].Value += "1"; return nil })
-	if asked != 2 {
-		t.Fatal("a difference has to be seen twice", asked)
-	}
-	next()
-	step("order of a stranger", 1, func(s *recon.Sheet) error {
+			return nil
+		})
+	})
+	x.next()
+}
+
+func (x *reconTrial) booked() {
+	first := scheduledCut(x.at).Reference
+	x.step("no answer", 1, 15, func(int, *recon.Sheet) error { return cex.ErrTestnetHistory })
+	x.next()
+	equal := scheduledCut(x.at).Reference
+	x.step("equal", 1, 0, same)
+	x.step("same minute", 0, 0, func(_ int, s *recon.Sheet) error { s.Rows = s.Rows[:1]; return nil })
+	x.next()
+	x.step("balance and order of a stranger", 2, 2, func(_ int, s *recon.Sheet) error {
+		s.Rows[0].Value += "1"
 		s.Rows = append(s.Rows, recon.Datum{Key: recon.Key{Kind: "ORDER", Asset: symbol, Reference: "order/9", Field: "STATE"}, Value: "CANCELED"})
 		return nil
 	})
-	next()
-	step("equal again", 0, equal)
+	x.next()
+	x.unconfirmed++
+	x.step("list behind", 2, 0, func(n int, s *recon.Sheet) error {
+		if n == 1 {
+			s.Rows = s.Rows[:len(s.Rows)-1]
+		}
+		return nil
+	})
 	var ok bool
-	checkLocal(t, pool.QueryRow(t.Context(), `SELECT count(*)=5 AND count(*) FILTER (WHERE jsonb_typeof(evidence)='null')=1
+	checkLocal(x.T, x.pool.QueryRow(x.Context(), `SELECT count(*)=4 AND count(*) FILTER (WHERE jsonb_typeof(evidence)='null')=1
  AND bool_and(jsonb_typeof(evidence)='null' OR evidence#>>'{0,Origin,Reads,0,Query}'='/api/v3/account' AND evidence#>>'{0,CutUS}'=c.captured_us::text)
  AND bool_and((result->>'Findings' IS NULL OR jsonb_array_length(result->'Findings')=0)=(r.reference=ANY($2)))
  FROM recon_runs r JOIN recon_cuts c ON (r.entity_id,r.cut_id)=(c.entity_id,c.id) WHERE r.reference>=$1`,
-		scheduledCut(at.Add(-4*time.Minute)).Reference, []string{scheduledCut(at.Add(-3 * time.Minute)).Reference, scheduledCut(at).Reference}).Scan(&ok))
+		first, []string{equal, scheduledCut(x.at).Reference}).Scan(&ok))
 	if !ok {
-		t.Fatal("evidence or result not stored with its cut")
+		x.Fatal("evidence or result not stored with its cut")
 	}
 }
+
+// Each of the four readings notices a change that the other three cannot see.
+func (x *reconTrial) moved() {
+	x.next()
+	ctx := x.Context()
+	for i, change := range []string{
+		"DELETE FROM venue_orders",
+		"DELETE FROM hedge_reports WHERE id=(SELECT max(id) FROM hedge_reports)",
+		"DELETE FROM venue_fills",
+		"UPDATE ledger_accounts SET balance=balance+1 WHERE account_key=(SELECT max(account_key) FROM ledger_accounts WHERE category='VENUE')",
+	} {
+		if err := pgx.BeginFunc(ctx, x.owner, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "SET LOCAL session_replication_role=replica")
+			checkLocal(x.T, err)
+			r := venueRecon{x.r}
+			r.db.control = trialTx{tx}
+			meta := scheduledCut(x.at)
+			before, err := r.venueBooks(ctx, meta.Reference)
+			checkLocal(x.T, err)
+			_, err = tx.Exec(ctx, change)
+			checkLocal(x.T, err)
+			after, err := r.venueBooks(ctx, meta.Reference)
+			checkLocal(x.T, err)
+			a, b := strings.Split(before.state, "/"), strings.Split(after.state, "/")
+			for j := range a {
+				if len(a) != 4 || len(b) != 4 || (a[j] != b[j]) != (i == j) {
+					x.Fatal("not the one reading", change, before, after)
+				}
+			}
+			sheet, err := x.v.Statement(ctx, r.seeded)
+			checkLocal(x.T, err)
+			if _, err = r.settle(ctx, meta, before, sheet, false); !errors.Is(err, errBooksMoved) {
+				x.Fatal("stored beside a change", change, err)
+			}
+			var left int
+			checkLocal(x.T, x.pool.QueryRow(ctx, "SELECT count(*) FROM recon_cuts WHERE reference=$1", meta.Reference).Scan(&left))
+			if left != 0 {
+				x.Fatal("left a cut", change)
+			}
+			return errStep // nothing of the change stays
+		}); err != errStep {
+			x.Fatal(err)
+		}
+	}
+}
+
+// trialTx answers from inside a transaction that is given up in the end.
+type trialTx struct{ pgx.Tx }
+
+func (x trialTx) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) { return x.Begin(ctx) }
+func (trialTx) Close()                                                         {}
 
 func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.State, limit string, compare bool) {
 	root := trialCluster(t, base)
@@ -454,9 +553,6 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	if open, err := db.HasOpenProbes(ctx, issuer); err != nil || !open {
 		t.Fatal("lost reply released dispatch", err)
 	}
-	if compare {
-		trialReconciliation(t, pool, r, v, false)
-	}
 	if terminal != venue.Filled {
 		restart := func() error { return singleton(ctx, pool, start) }
 		terminalRecovery(t, pool, v, terminal, func() { checkLocal(t, restart()) })
@@ -488,7 +584,13 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	// lookup can recover the first, ambiguous attempt.
 	v.readonly = true
 	time.Sleep(550 * time.Millisecond)
-	checkLocal(t, singleton(ctx, pool, start))
+	book := func() { checkLocal(t, singleton(ctx, pool, start)) }
+	match := &reconTrial{T: t, owner: owner, pool: pool, r: r, v: v, at: time.Now()}
+	if compare {
+		match.open(book)
+	} else {
+		book()
+	}
 	if len(v.sent) != 1 || v.lookups != 1 {
 		t.Fatal("recovery failed", v.lookups, len(v.sent))
 	}
@@ -511,7 +613,8 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 		splitRemainder(t, pool, v, func() { checkLocal(t, singleton(ctx, pool, start)) })
 	}
 	if compare {
-		trialReconciliation(t, pool, r, v, true)
+		match.booked()
+		match.moved()
 	}
 }
 

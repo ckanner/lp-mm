@@ -63,6 +63,12 @@ groups:
         for: 10s
         labels: {severity: critical}
         annotations: {summary: 对账有差异，保留原始证据并复核}
+      # The value above clears within a minute. This one remembers that it keeps coming back.
+      - alert: LPReconciliationUnsteady
+        expr: lpmm_reconciliation_unconfirmed - min_over_time(lpmm_reconciliation_unconfirmed[1h]) >= 3
+        for: 10s
+        labels: {severity: warning}
+        annotations: {summary: "一小时内有 {{ $value }} 批对账看到差异却没有入库，反复出现又消失或无法复核，按批次查 worker 日志「对账看到差异」"}
       - alert: LPUnallocated
         expr: lpmm_unallocated_accounts > 0
         for: 30s

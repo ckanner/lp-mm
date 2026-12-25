@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -283,18 +284,25 @@ func (noRows) Err() error { return nil }
 func (noRows) Close()     {}
 
 // The whole worker, for a few seconds of a quiet market. The account is read,
-// a rate above the approved one stops it before any balance is renewed.
+// a rate above the approved one stops it before any balance is renewed. The
+// exchange never answers for the reconciliation, which holds up nothing: the
+// worker is ready at once and a stop order is confirmed at the next look.
 func TestTestnetWorkerSignals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		db := &testnetDB{persistentDB: &persistentDB{revision: 19, btc: "1", usdt: "5000"}, saved: map[string]int{}}
 		v := newFixture()
 		v.fee = fixed("0.9")
 		asked := 0
-		v.statement = func(context.Context, time.Time) (recon.Sheet, error) {
+		v.statement = func(ctx context.Context, _ time.Time) (recon.Sheet, error) {
 			asked++
+			<-ctx.Done()
 			return recon.Sheet{}, venue.ErrUnavailable
 		}
+		start := time.Now()
+		stop := &stopControl{at: start.Add(time.Second)}
+		var ready time.Time
 		r := persistentService{localSites: testSites(t, &seedTrace{t: t}), db: localCluster{trading: db, control: db, ops: db}, mode: "testnet", sandbox: v}
+		r.syncSource = stop
 		r.trading = postgres.New(db)
 		r.pin = func(context.Context, int64) error { return nil }
 		read := func(ctx context.Context, mode string, id uint64, send func(venue.Book) error) error {
@@ -312,9 +320,26 @@ func TestTestnetWorkerSignals(t *testing.T) {
 				}
 			}
 		}
-		err := r.runFeed(t.Context(), func(context.Context) error { time.Sleep(6 * time.Second); return errConfig }, read)
+		err := r.runFeed(t.Context(), func(context.Context) error { ready = time.Now(); time.Sleep(6 * time.Second); return errConfig }, read)
 		if !errors.Is(err, errConfig) || db.saved["binance-market"] < 5 || db.saved["binance-trade"] < 2 || db.saved["bitstamp-market"]+db.saved["kraken-market"] != 0 || asked != 1 {
 			t.Fatal(err, db.saved, asked)
 		}
+		if !ready.Equal(start) || stop.acked.Sub(stop.at) != 0 {
+			t.Fatal("waited for the exchange", ready.Sub(start), stop.acked.Sub(stop.at))
+		}
 	})
+}
+
+// stopControl is told to stop after a while and keeps when it was obeyed.
+type stopControl struct{ at, acked time.Time }
+
+func (c *stopControl) ExecutionState(context.Context, string) (hedge.Control, error) {
+	if time.Now().Before(c.at) {
+		return hedge.Control{Entity: issuer, Revision: 1}, nil
+	}
+	return hedge.Control{Entity: issuer, Revision: 2, Halted: true, ChangedAt: c.at}, nil
+}
+func (c *stopControl) AckHalt(context.Context, hedge.Control, string, string) error {
+	c.acked = time.Now()
+	return nil
 }

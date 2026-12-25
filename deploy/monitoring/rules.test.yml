@@ -22,6 +22,26 @@ tests:
       - {eval_time: 30s, alertname: LPReconciliationMismatch, exp_alerts: []}
       - {eval_time: 60s, alertname: LPReconciliationMismatch, exp_alerts: []}
       - {eval_time: 60s, alertname: LPReconciliationMissing, exp_alerts: []}
+  # Two such batches in an hour can be a list that was late. The third is told, for as long as all three are within the hour.
+  - name: reconciliation-unsteady
+    interval: 1m
+    input_series:
+      - {series: lpmm_reconciliation_unconfirmed, values: "7x9 8x9 9x9 10x90"}
+    alert_rule_test:
+      - {eval_time: 29m, alertname: LPReconciliationUnsteady, exp_alerts: []}
+      - eval_time: 32m
+        alertname: LPReconciliationUnsteady
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "一小时内有 3 批对账看到差异却没有入库，反复出现又消失或无法复核，按批次查 worker 日志「对账看到差异」"}
+      - {eval_time: 75m, alertname: LPReconciliationUnsteady, exp_alerts: []}
+  # A new database starts at zero. That is not a step.
+  - name: reconciliation-count-restarts
+    interval: 1m
+    input_series:
+      - {series: lpmm_reconciliation_unconfirmed, values: "9x9 0x20"}
+    alert_rule_test:
+      - {eval_time: 12m, alertname: LPReconciliationUnsteady, exp_alerts: []}
   - name: unknown-is-not-clear
     interval: 5s
     input_series:
