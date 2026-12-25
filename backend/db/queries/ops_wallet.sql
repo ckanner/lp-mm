@@ -76,7 +76,9 @@ ORDER BY submitted_us DESC, r.recovery_id DESC LIMIT sqlc.arg(max_rows)::integer
 -- A decision reads it under the lock of the user, which every change of it takes
 -- first. While it waits, the reason of the first person stays here. The document
 -- of the request is compared with the last version that passed the internal review
--- and has not been refused by the provider, by those documents of it that are left.
+-- and about which the provider does not contradict itself, by those documents of it
+-- that are left. What the provider has refused with any version proves nothing, also
+-- when the same file was sent again under another number.
 SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, r.uid, u.email_masked, u.status AS user_status, (u.identity_revision = r.identity_revision)::boolean AS current, r.kind, r.status, r.fund_revision,
     CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + sqlc.arg(life_us)::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
     WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
@@ -91,8 +93,11 @@ FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid)
     LEFT JOIN kyc_attachments a ON a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id
     LEFT JOIN LATERAL (SELECT v.application_id, v.version, v.status, p.papers FROM kyc_applications v CROSS JOIN LATERAL (
             SELECT array_agg(p.attachment_id ORDER BY p.attachment_id COLLATE "C") AS papers FROM kyc_application_attachments b JOIN kyc_attachments p USING (entity_id, uid, attachment_id)
-            WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY (sqlc.arg(slots)::text[]) AND p.purged_at IS NULL) p
-        WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND v.status <> 'REJECTED_KYC_VENDOR' AND p.papers IS NOT NULL
+            WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY (sqlc.arg(slots)::text[]) AND p.purged_at IS NULL
+                AND NOT EXISTS (SELECT FROM kyc_applications w JOIN kyc_application_attachments x USING (entity_id, uid, application_id, version) JOIN kyc_attachments d USING (entity_id, uid, attachment_id)
+                    WHERE w.entity_id = p.entity_id AND w.uid = p.uid AND w.status = 'REJECTED_KYC_VENDOR' AND d.content_sha256 = p.content_sha256)) p
+        WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND p.papers IS NOT NULL
+            AND NOT EXISTS (SELECT FROM wallet_provisioning_steps s WHERE s.entity_id = v.entity_id AND s.application_id = v.application_id AND s.version = v.version AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT')
             AND EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = v.entity_id AND e.application_id = v.application_id AND e.version = v.version AND e.to_status = 'APPROVED_INTERNAL')
         ORDER BY v.submitted_at DESC, v.version DESC LIMIT 1) k ON true
 WHERE r.entity_id = sqlc.arg(entity) AND r.recovery_id = sqlc.arg(recovery_id);
