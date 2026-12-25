@@ -18,6 +18,11 @@ export default defineConfig({
     ...(!engine && process.platform === "darwin"
       ? { channel: process.env.LPMM_CHROME === "1" ? "chrome" : "chromium" }
       : {}),
+    // Firefox opens the history of a field just after it is filled. That list
+    // swallows the press that follows at once, and the page never sees a click.
+    ...(engine === "firefox"
+      ? { launchOptions: { firefoxUserPrefs: { "browser.formfill.enable": false } } }
+      : {}),
     trace: "retain-on-failure",
     locale: "zh-CN",
   },
