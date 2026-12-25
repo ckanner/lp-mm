@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -122,6 +124,13 @@ func TestWalletRekeyCommand(t *testing.T) {
 			t.Fatal("a connection stays open")
 		}
 		return out.String()
+	}
+	wrong := maps.Clone(settings)
+	wrong["tokenContracts"] = map[string]any{"SOL": "S"}
+	bad := r
+	bad.WalletFile = walletSettingsFile(t, t.TempDir(), wrong)
+	if err := bad.rekey(ctx, nil, io.Discard, pool); !errors.Is(err, errConfig) || !strings.Contains(err.Error(), "tokenContracts.SOL ") || asked != "" {
+		t.Fatal("the command does not name the contract", err)
 	}
 	const table = "wallet_users replaced=0 left=0 kept=4\n"
 	if out := run(r, nil); !strings.HasPrefix(out, table) || strings.Count(out, "\n") != 14 || asked != "lpmm_test lpmm_app " {

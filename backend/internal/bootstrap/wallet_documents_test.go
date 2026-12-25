@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,6 +94,12 @@ func TestWalletDocumentsProcess(t *testing.T) {
 	r.WalletFile = walletSettingsFile(t, dir, settings)
 	if checkLocal(t, r.start(t.Context(), deps, nil)); got == nil || got.files == nil || got.scanner == nil || served != 1 {
 		t.Error("the file is lost")
+	}
+	wrong := maps.Clone(settings)
+	wrong["tokenContracts"] = map[string]any{"TRC20": "T"}
+	r.WalletFile = walletSettingsFile(t, dir, wrong)
+	if err := r.start(t.Context(), deps, nil); !errors.Is(err, errConfig) || !strings.Contains(err.Error(), "tokenContracts.TRC20 ") || served != 1 {
+		t.Error("the start does not name the contract", err)
 	}
 	delete(settings, "scanner")
 	r.WalletFile = walletSettingsFile(t, dir, settings)
