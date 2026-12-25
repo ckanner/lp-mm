@@ -447,7 +447,8 @@ func TestTestnetDepthBehind(t *testing.T) {
 		})
 		stop := errors.New("published")
 		var got venue.Book
-		publish := func(b venue.Book) error { got = b; return stop }
+		var want int // at that moment: the server takes a while to notice the end
+		publish := func(b venue.Book) error { got, want = b, number(); return stop }
 		if err := x.follow(t.Context(), publish); err != stop || got.Version != 3000 {
 			t.Fatal(err, got)
 		}
@@ -474,7 +475,7 @@ func TestTestnetDepthBehind(t *testing.T) {
 			}
 		}
 		// It has reached the last number by itself. Nothing older came through.
-		if took := x.ended.Sub(opened); err != stop || got.Version != uint64(number()) || got.Version < 3000 || took < lag-time.Second || took > lag+20*time.Second {
+		if took := x.ended.Sub(opened); err != stop || got.Version != uint64(want) || got.Version < 3000 || took < lag-time.Second || took > lag+20*time.Second {
 			t.Fatal("published an old book, or did not recover", err, got.Version, tries, took)
 		}
 		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "若持续，按重置处理：停发、换批次重建") || !strings.Contains(out.String(), "published=3000 received=25") {

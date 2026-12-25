@@ -509,13 +509,13 @@ _RESULTS = """
      AND NOT EXISTS(SELECT FROM execution_controls c WHERE c.halted
        AND c.changed_us<extract(epoch FROM t.recorded_at)*1000000))),
  (SELECT count(*)=1 FROM seed WHERE entity_id='issuer' AND command_id='initialize' AND actor='local-importer'
-    AND NOT halted AND writer<>'' AND reason='' AND required=ARRAY['simulation-1'] AND expected=0
+    AND NOT halted AND writer<>'' AND reason='' AND required=ARRAY['executor-1'] AND expected=0
     AND changed_us<=(SELECT min(filled_us) FROM customers))
  AND (s.mode<>'partial' OR (SELECT count(*)=1 FROM execution_controls c JOIN execution_acks a USING(entity_id,revision)
    JOIN attempts m ON m.turn=1 JOIN attempts f ON f.turn=2
    WHERE c.entity_id='issuer' AND c.revision=2 AND c.halted AND c.writer='' AND c.actor='dealer'
-     AND c.command_id='hedge-stop' AND c.reason='TRADER_STOP' AND c.required=ARRAY['simulation-1']
-     AND a.node_id='simulation-1' AND extract(epoch FROM m.recorded_at)*1000000<=c.changed_us
+     AND c.command_id='hedge-stop' AND c.reason='TRADER_STOP' AND c.required=ARRAY['executor-1']
+     AND a.node_id='executor-1' AND extract(epoch FROM m.recorded_at)*1000000<=c.changed_us
      AND c.changed_us<=a.ack_us AND a.ack_us<=f.started_us
      AND NOT EXISTS(SELECT FROM hedge_dispatches WHERE claimed_us>=c.changed_us)))
 """

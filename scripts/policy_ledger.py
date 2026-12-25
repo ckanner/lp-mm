@@ -57,8 +57,8 @@ controls AS (
  SELECT c.*,a.ack_us FROM expected x JOIN execution_controls c
   ON (c.revision,c.actor,c.command_id,c.reason,c.halted)=(x.rev,x.who,x.cmd,x.why,x.stop)
  LEFT JOIN execution_acks a USING(entity_id,revision)
- WHERE c.entity_id='issuer' AND c.required=ARRAY['simulation-1']
- AND (NOT c.halted OR (a.node_id='simulation-1' AND a.ack_us>=c.changed_us))
+ WHERE c.entity_id='issuer' AND c.required=ARRAY['executor-1']
+ AND (NOT c.halted OR (a.node_id='executor-1' AND a.ack_us>=c.changed_us))
 ),
 commands AS (
  SELECT c.action,c.operation_id,r.receipt->'audit' AS audit,r.receipt->'_ruleHistory' AS history

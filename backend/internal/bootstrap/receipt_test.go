@@ -121,6 +121,10 @@ func sampleReceipt(t *testing.T, scope string, at time.Time) ([]byte, []byte) {
 	return authority, []byte(fmt.Sprintf(`{"Receipt":%s,"Signature":"%x"}`, message, signature))
 }
 
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, errStep }
+
 func TestReceiptCommand(t *testing.T) {
 	ctx := t.Context()
 	r := runtimeFixture(t)
@@ -227,7 +231,7 @@ func TestReceiptCommand(t *testing.T) {
 	d.badSchema = true
 	exec("receipt-scope", "", errReceipt)
 	d.badSchema = false
-	if r.receipt(ctx, nil, nil, &scriptedMaterial{writeErr: true}, pool) != errReceipt {
+	if r.receipt(ctx, nil, nil, brokenPipe{}, pool) != errReceipt {
 		t.Fatal("ambiguous output")
 	}
 	d.keyHash = "invalid"

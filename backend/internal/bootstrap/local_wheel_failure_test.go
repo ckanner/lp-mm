@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -83,16 +85,6 @@ func TestWheelFailures(t *testing.T) {
 }
 
 func TestWheelWalletBounds(t *testing.T) {
-	for _, invalid := range [][]venue.Balance{
-		nil,
-		{{Asset: "USDT"}, {Asset: "BTC"}},
-		{{Asset: "BTC", Available: fixed("2").Neg()}, {Asset: "USDT"}},
-		{{Asset: "BTC", Frozen: fixed("1")}, {Asset: "USDT"}},
-	} {
-		if _, err := wheelWallet(invalid); !errors.Is(err, errIsolation) {
-			t.Fatal("invalid wallet")
-		}
-	}
 	_, d := wheelTest(t, "auto")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

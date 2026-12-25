@@ -14,7 +14,7 @@
 ## 2. A 组设计
 
 1. **启动**：`worker`、`serve` 只接受 `multi`、`binance`、`bitstamp`、`kraken`，`worker` 另可用 `testnet`。
-2. **测试盘口**：固定盘口从 Go 源码删除，由测试编排在链接时注入（`-X`，与现有一次性演示的 `localRoot` 相同），只有注入过的二进制接受 `--market synthetic` 与 `--local-demo`。没有用构建标签，因为 `go_quality.py` 要求全部源码都进入默认构建与覆盖率。`deploy/release.py` 逐个扫描发布二进制，带注入内容即失败。
+2. **测试盘口**：固定盘口从 Go 源码删除，由测试编排在链接时注入（`-X`），只有带 `simulation` 标签且注入过的测试程序接受 `--market synthetic` 与 `--local-demo`。发布程序不带标签，不含模拟场所，做法与检查见[§12](#12-模拟场所移出发布程序)。
 3. **来源校验**：读盘口的 SQL 与解码器只认 `binance`、`bitstamp`、`kraken`、`testnet`（另有由已登记 FIX 会话写入的 `fix`），去掉「无来源不查 5 秒时效」的放宽。前端契约与深度面板去掉 `local`。
 4. **USDT/USD 来源**：Kraken `USDTUSD`、Bitstamp `usdtusd`、Coinbase `USDT-USD`，沿用 4 秒超时、429 退避与时间核对。**请求预算按域名计算**，BTC/USDT 与 USDT/USD 共用：Kraken 按来源 IP 计数，合计每秒最多 1 次，两路轮流，各约 2 秒一次。Bitstamp 合计每秒最多 2 次，Coinbase 每秒最多 1 次，单个币对都不超过每秒 1 次。任一路收到 429，或 Kraken 以 200 加 `error` 返回限频（`EAPI:Rate limit exceeded`、`EGeneral:Too many requests`、`EGeneral:Temporary lockout`、`EService:Throttled`，冒号后带空格的写法同样识别），该域名的两路同时停到 `Retry-After`，没有给出时停 1 分钟，已在排队的请求也不再发出。Coinbase 有最多 2 秒的边缘缓存，因此按应答自带的成像时刻计时，不按收到时刻续期。Bitstamp 盘口没有变动时会重复同一影像，按「无新观察」处理，不断开也不续期，满 4 秒才算过期。时间倒退的影像仍按异常断开。币安现货没有该币对，不用 USDC/USDT 代替。
 5. **合成规则**：只取 4 秒内的来源。超过 3 秒的样本，只有在没有更新的来源时才用于定价，避免一家变慢就缩短整个汇率的有效期，但仍参与互差检查。各来源买卖中价互差超过 50 bps 时视为不可用。对外给出最低买价与最高卖价，两端都要在允许区间内（取不利一侧）。观察时刻取参与来源中最早的一个，自该时刻起 5 秒失效。没有可用来源时盘口照常发布但不带汇率，平台能看深度，不能报价和成交，不回退为 1。
@@ -77,7 +77,7 @@ ECB 每日参考汇率每个工作日约 16:00（欧洲中部时间）公布一�
 
 ### 与设计的差别
 
-- 注入开关有两个，盘口正文在 `bootstrap`，来源名 `market.SyntheticOrigin` 在 `domain/market`，后者供本地 FIX 回放和读写校验共用。缺任一个都视为未注入。
+- 注入开关有两个，盘口正文在 `bootstrap`，来源名 `market.SyntheticOrigin` 在 `domain/market`，后者供本地 FIX 回放和读写校验共用。缺任一个都视为未注入。两者现在只存在于测试程序，发布程序中来源名是空常量，见[§12](#12-模拟场所移出发布程序)。
 - 价格梯的来源一栏改为显示实际来源，不再固定显示内部通道名。
 - 汇率要求「4 秒内的样本」参与合成，对外有效期按最早样本起 5 秒，因此失联后最迟 5 秒停成。
 
@@ -172,7 +172,7 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | `testnet`，`allowOrders=true` | 币安现货测试网 | 可 | 可 | 可 |
 | `testnet`，`allowOrders=false` | 币安现货测试网 | 可 | 都拒绝，`NO_QUOTE`（422） | 只做预检并核查原单，不发委托 |
 | `multi`、`binance`、`bitstamp`、`kraken` | 无 | 可 | 拒绝，`INVENTORY_UNKNOWN` | 无 |
-| `synthetic`，仅注入过的测试二进制 | 注入 | 可 | 可 | 仅演练 |
+| `synthetic`，仅带 `simulation` 标签且注入过的测试程序 | 注入 | 可 | 可 | 仅演练 |
 
 ### 反例
 
@@ -480,3 +480,72 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 新增 Go 反例 62 条，逐条检出。账本状态的 SQL 不在登记清单内，由 `evidence` 直接核对。本机在 PG 19 上逐一去掉外单数、回报数、成交数、场所户余额四项读数，以及改动 3 分钟界限、长期未决时的回滚和计数累加，`evidence` 均失败。
 
 接口行为、权重与时钟偏差由首尔节点只读实测：同时传 `orderId` 与 `startTime` 返回 400，所以续页只用编号。**代码没有连接真实测试网运行**，两个替身分别在适配层模拟应答、在主库用例中模拟交易所一侧的列表。部署后须在首尔核对：期初以前的 1 笔只计入历史，本库的 2 笔一致，告警自行消失。`promtool` 用例本机没有运行，由 CI 执行。
+
+## 12. 模拟场所移出发布程序
+
+此前 `simvenue` 与一次性演示的代码仍编译进 `lpmm`，只靠链接时注入才能启用。现在正式构建不含这些代码。
+
+### 做法
+
+- 构建标签 `simulation` 区分两种程序。**不带标签就是发布版**，漏写标签只会得到不能模拟的程序，不会把模拟场所带进发布。
+- 只供模拟的代码放进带标签的文件。`bootstrap/release.go` 为发布版提供同名接缝，一律拒绝或不做事。`domain/market/origin_release.go` 把合成来源名定为空常量，链接时也改不了，存储层因此不认任何合成盘口。
+- 发布版收到 `--local-demo`、`--market synthetic` 时退出码为 1，提示「本程序不含模拟场所，拒绝启动」。
+- `scripts/local_demo.py`、`scripts/services.py`、`scripts/compare_orders.py` 构建带标签的测试程序。依赖模拟场所的演练照旧执行，没有跳过。
+- 集成测试（`-tags=integration`）中的 `bootstrap` 用发布版接缝，另有带两个标签的 vet 与 lint。
+
+### 怎样证明
+
+| 检查 | 位置 | 反例 |
+|---|---|---|
+| 发布版源码不得导入 `simvenue` | `scripts/go_quality.py` 按两种构建分别核对导入与源码清单 | `probe_go.py`、`test_channel_ports.py` |
+| 发布包：依赖图、构建信息、函数名、固定数据标记四项都查 | `deploy/release.py` 的 `graph`、`settings`、`program` | `test_staging_release.py` |
+| 镜像：打包前对后端程序执行同一检查 | `deploy/docker/images.py` | `test_staging_docker.py` |
+| 镜像建好后：从镜像取出 `/lpmm` 再查，入口须是它 | `deploy/release.py image`，由 `images.py --smoke` 与首尔 N1 调用 | `test_staging_release.py`、`test_staging_docker.py` |
+| 首尔步骤演练：N1 在移动数据前核对镜像内的程序 | `deploy/seoul/check_steps.py` | 用带标签的程序真实构建一个镜像，N1 须拒绝且不改数据 |
+| 发布版单测独自覆盖发布版全部语句，不与测试程序合并 | `scripts/go_quality.py` | `probe_go.py` 中只由测试程序走到的语句 |
+| 真实构建带标签、带注入、重新导入的程序，逐个确认被拒 | `scripts/probe_release.py`，由 `check_go.sh` 执行 | 脚本自身即反例 |
+| 发布版每个接缝有单测和变异，变异在发布版中运行 | `release_test.go`、`origin_release_test.go`、`mutate_go.py` | `test_go_targets.py` 核对接缝与变异逐一对应 |
+
+构建信息用白名单：出现 `-tags` 等未登记的参数就拒绝。它与函数名、依赖图互相独立，固定数据标记改名后仍会失败。`-trimpath` 会让 Go 省略构建信息中的 `-ldflags`，但发布版里已没有可供 `-X` 写入的变量，注入不起作用，`probe_release.py` 已核对。手工核对用 `python3 -B deploy/release.py program <lpmm>`，核对镜像用 `release.py image <镜像>`。后者只创建容器取文件，不启动。
+
+此前两种程序的覆盖率合在一起算，发布版单测没走到的 20 处语句因此没有暴露。现已逐处补上发布版用例，门禁要求发布版单独也是 100%，不设豁免清单。
+
+### 单测不解析真实域名
+
+`TestTestnetWorkerReady` 启动完整 worker 时，三路 USDT/USD 公开盘口走了真实拨号。`synctest` 气泡先占用 `net` 包的全进程解析状态，后面的用例就会崩溃，只在 Go 自带解析器下偶发。`cex` 另有两条用例在取消后仍发出解析。
+
+- 公开盘口改为 `persistentService.public` 注入，正式装配仍是 `liveDepth`。`BinanceDepth` 与测试网盘口在调用已取消时不再拨号。
+- `internal/netguard` 供单测引入：允许 hosts 文件与 IP，一旦要问域名服务器就终止测试进程，并列出正在运行的用例。终止而不是返回错误，因为被测代码会把错误当成普通断线。
+- `scripts/go_quality.py` 核对两种构建：测试程序含 `net` 包而没有引入 `netguard` 即失败。它也禁止正式代码导入 `netguard`，发布包检查同样拒绝。
+- 局限：`net` 包没有可替换的拨号入口，直接连 IP 地址的用例查不出来。解析发生在后台协程，用例提前结束时，报出的可能是后一条，可设 `GODEBUG=tracebackancestors=9` 查来源。
+
+反例 11 条在 `mutate_go.py`，门禁反例在 `probe_go.py` 与 `test_channel_ports.py`。
+
+### 发布版真实启动的进程
+
+| 进程 | 就绪依据 | 在哪里执行 |
+|---|---|---|
+| `platform`、`ops` | `/healthz`、`/ops/healthz` 返回 200，并完成登录、查单与重启查证 | `check_services.py` 的分机部署一段 |
+| `wallet`、`wallet-documents` | `/wallet/healthz` 返回 200，注册、附件上传与检测走通 | `check_services.py` |
+| `migrate`、`seed` | 退出 0，核对写入 | `check_steps.py` |
+| `worker --market testnet` | 输出 `LPMM_WORKER_READY` | `check_steps.py`，币安测试网由容器内的受控应答代替，网络为 internal，不访问外网 |
+
+以下命令没有用发布版程序真实执行过，只有单测或集成用例：`serve`、`onboard`、`rekey`、`receipt-scope`、`receipt-authorize`、`receipt-disable`、`receipt-import`、`receipt-lookup`、`receipt-reconcile`，以及 `worker --market multi`。`check_services.py` 的常驻一段需要模拟盘口，其中的 `worker`、`seed`、`platform` 仍用测试程序。
+
+### 发布程序中其余固定值
+
+已移出：合成盘口、合成来源名、合成余额与收款方、演示成交与凭据、模拟下单与对账、对冲演练。用 `go tool nm` 与 `strings` 核对，`simvenue`、`simkit`、`inboxmem`、`porttest`、`ReplaySource` 和 `lpmm-fixture` 均为 0 处。
+
+没有查到写死的行情、汇率或余额。以下几项仍在，未改：
+
+| 内容 | 位置 | 性质与建议 |
+|---|---|---|
+| 单笔、敞口、总敞口、亏损、持仓上限与三个数量档。公开模式依次为 500000、200000、300000、1000 USD，2 BTC，0.05／0.1／0.2。测试网依次为 500、5000、10000、250 USD，0.05 BTC，0.0002／0.0005／0.001 | `local_seed.go` 的 `demoSizes`、`testnetSizes` | 配置上限，不是价格。公开模式没有账户，不能成交。待甲方回签后改由审批导入 |
+| 全局日限额 500000 USD，两种模式相同 | `local_seed.go` 的 `terms` | 同上 |
+| 每个客户的授信 200000 USD，运营可选 100000、150000、200000。BTC 方向预算多头 3、空头 2、阈值 1。USDT 持有上限 300000 | `openParty`、`persistent.go` | 同上。`onboard` 新开的客户也用这组值 |
+| 公开模式的 `FeeRate` 为 0、行情时效 60 秒 | `localApproval` | 0 不是真实费率。公开模式没有账户，不报价也不对冲，费率不进入计算。测试网改用账户实际返回的费率，时效 5 秒。接入真实账户的模式必须同样改取实际费率 |
+| 锚定汇率 1，区间 0.99～1.01，批准缓冲 500 bps，加点 10、30 bps，运营可选 10、20 bps | `local_seed.go` | 审批参数，不用作行情。报价仍取真实 USDT/USD，过期或偏离即停。待甲方回签 |
+| 最小对冲量 0.0001 BTC，容差 1% 与 2%，超限等待 10 秒，盘口至多 5 档，精度 8／2／2 位，报价 30 秒，结算 24 小时，全天开放 | `localApproval`、`openParty` | 产品目录与对冲规则的上下限，待甲方回签 |
+| 批准凭据名 `local-demo-only`、`demo-` 前缀，账户别名 `alpha`、`demo` | `local_seed.go`、`testnet_hedge.go`、`cex/testnet_orders.go` | 只是名称，但会写入测试网数据库，容易误读。改名牵涉测试网原单编号与授权核对，应单独做 |
+| 执行节点名 `executor-1` | `local_seed.go` | 原名 `simulation-1`，会入库并显示在运营台停发面板，容易误认为模拟数据，已改名。旧库登记的仍是旧名，新程序的停发应答对不上，**须重建库**，不做兼容 |
+| 回环行情与路由回放 `cex/replay.go`、`fx/replay.go`、`bootstrap/routing.go` | 源码仍在发布包的 Go 包内 | 没有入口调用，链接器已去掉，只连回环地址。集成测试大量使用，移到测试目录属大项，应单独做 |

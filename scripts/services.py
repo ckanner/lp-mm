@@ -158,8 +158,8 @@ def database(root, dedicated=False, create=False, *, share=False):
 
 
 def backend(root, *, fixture=False):
-    # A harness asks for its fixed book by name. Every other build has no price.
-    flags = ["-ldflags", local.FIXTURE_FLAGS] if fixture else []
+    # A harness asks for the test program by name. Every other build is the released one.
+    flags = [local.SIMULATION, "-ldflags", local.FIXTURE_FLAGS] if fixture else ["-trimpath"]
     binary = root / "lpmm"
     env = {k: os.environ[k] for k in ("HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "PATH") if k in os.environ}
     env.update(GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOVCS="*:off", GOTELEMETRY="off")

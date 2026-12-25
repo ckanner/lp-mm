@@ -103,6 +103,9 @@ func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.Roun
 	if session == 0 || session > math.MaxInt64 || consume == nil {
 		return venue.ErrInvalid
 	}
+	if ctx.Err() != nil {
+		return venue.ErrUnavailable // The dialer would still resolve the name.
+	}
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, NetDialTLSContext: dial}
 	conn, response, err := dialer.DialContext(ctx, testnetSocket, nil)
 	if err != nil {

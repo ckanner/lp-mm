@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -14,6 +16,13 @@ import (
 const testBook = `{"SyntheticBids":["69990:1"],"SyntheticAsks":["70000:0.05","70039.96:0.05","70079.96:1"],"SyntheticPeg":"0.9999:1.0001",` +
 	`"SyntheticStock":["2","200000"],"SyntheticVenue":"合成盘口","SyntheticWallet":"bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3",` +
 	`"SyntheticDeal":{"Lot":"0.05","Spot":"70000","Price":"70070","Cost":"3500","Amount":"3503.5","Delivered":"-0.05","Filled":"0.02","Open":"0.03","Spent":"1400","Held":"2100","Free":["2.02","196500"],"Stated":"2.03"}}`
+
+// withoutBook leaves the program as an ordinary build of it would be.
+func withoutBook(t *testing.T) {
+	t.Helper()
+	syntheticBook = ""
+	t.Cleanup(func() { syntheticBook = testBook })
+}
 
 func TestMain(m *testing.M) {
 	syntheticBook, market.SyntheticOrigin = testBook, "fixture"
@@ -49,7 +58,7 @@ func TestSyntheticBook(t *testing.T) {
 		// Refused before the demo announces itself.
 		var out bytes.Buffer
 		slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
-		if err := Run(t.Context(), Config{LocalDemo: true}); err != errIsolation || out.Len() != 0 {
+		if err := Run(t.Context(), Config{LocalDemo: true}); err != errSimulation || out.Len() != 0 {
 			t.Fatal("a release started the demo", v, out.String())
 		}
 	}

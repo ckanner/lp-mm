@@ -21,12 +21,6 @@ var (
 	symbol         = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}/[A-Z][A-Z0-9]{1,11}$")
 )
 
-// SyntheticOrigin names every simulated book: loopback replays and the fixed
-// book of a test installation. It is empty in every release, so such a book has
-// no origin and storage refuses it. scripts/local_demo.py sets it at link time,
-// and deploy/release.py refuses a binary which carries it.
-var SyntheticOrigin string
-
 type Source struct{ Venue, Pair string }
 
 func (s Source) Valid() bool {
