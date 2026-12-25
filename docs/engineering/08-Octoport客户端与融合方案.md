@@ -186,7 +186,7 @@ flowchart TB
 | 忘记登录密码 | 否 | 重置新值 | — | — | 必验一次性邮件链接 | 吊销全部旧会话（`identity_revision+1`）+ **24h 提现冷静期** |
 | 忘记资金密码 / 丢失 2FA 设备 | 是 | 必验 | 重置新值 | 丢失 2FA 走人工合规复核+活体/证件核验 | 必验 | 审核通过后吊销旧会话/旧因子 + **强制 24h 提现冷静期** |
 | 修改登录密 / 资金密 / 换绑邮箱 | 是 | 必验 | 改资金密验旧值 | 已绑则必验 | 换邮箱必验新旧邮箱 | 旧邮件链接立即作废 + **24h 提现冷静期** |
-| 新增收款银行或链上地址 | 是 | — | 必验 | 必验 | 必验 | 确认邮件绑定所填目标，写明由申请人填写的标签，以及完整链上地址或户名、银行与账号后四位；仅支持新增与删除（禁直接编辑，删后保留历史引用）；新增标「未核验新目标」，删后再加不继承旧核验资格 |
+| 新增收款银行或链上地址 | 是 | — | 必验 | 必验 | 必验 | 冷静期内拒绝；确认邮件绑定所填目标，写明由申请人填写的标签，以及完整链上地址或户名、银行与账号后四位；仅支持新增与删除（禁直接编辑，删后保留历史引用）；新增标「未核验新目标」，删后再加不继承旧核验资格 |
 | **发起 USD / USDT 提现** | 是 | — | **必验** | **必验（防重放）** | — | 未设资金密或未绑 2FA 拒绝；走 4 层统一锁序裁决 |
 | 钱包一键兑换 | 是 | — | — | — | — | 15 秒服务端强校验 + 单笔上限 + 策略与熔断联动 |
 
@@ -285,9 +285,9 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> FROZEN_EVALUATING: 验资金密+2FA+地址格式，统一锁序冻结并预约额度
+    [*] --> FROZEN_EVALUATING: 验资金密+2FA+地址格式，不在冷静期，统一锁序冻结并预约额度
     FROZEN_EVALUATING --> PENDING_PAYOUT: 命中4层自动放行(无硬阻断)
-    FROZEN_EVALUATING --> PENDING_REVIEW: 触发大额/累计/全局/新地址/冷静期(人工审)
+    FROZEN_EVALUATING --> PENDING_REVIEW: 触发大额/累计/全局/新地址(人工审)
 
     PENDING_REVIEW --> PENDING_PAYOUT: 运营主管审批通过(复核无硬阻断)
     PENDING_REVIEW --> REJECTED_REFUNDED: 运营拒绝(同事务解冻并释放配额)
@@ -321,7 +321,7 @@ stateDiagram-v2
 同一提现的两笔付款都已付时，提现按应付金额完成，多付部分自动登记待追偿（来源付款、金额、币种）。提现已全额退款后又报已付，同样登记。待追偿未结清前，该账户不得新建提现，也不得发送提现付款，挂账退回不受限。之后退回的钱先冲抵待追偿，余下的才按退汇立账。
 
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
-  1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按主键升序)`；
+  1. 全部相关事务严格遵循同一锁序：`wallet_users（只有客户发起的事务需要） → control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按 account_key, currency 升序)`。不需要的对象可以跳过，不得倒序；冷静期内提交提现与新增收款方式都直接拒绝，不转人工；
   2. 同事务完成 4 层判断（单笔上限 ∧ 数据库权威时钟滑动 24h 单客累计 ∧ 全局 1h/24h 熔断池 ∧ 收款目标已首次人工核验且满冷却、无冷静期/告警）、额度预约占用、冻结凭证写入；`PENDING_PAYOUT`、`DISPATCHING`、`SENT_PROCESSING`、`UNKNOWN_RECONCILING` 均持续保留自动配额占用；
   3. **执行前二次复核与硬阻断区分**：在人工审批通过及执行器领取发送权（`PENDING_PAYOUT → DISPATCHING`）前，重新核验账户状态、合规禁付、安全冷静期、控制版本与收款快照；明确区分「升级人工审条件（如超额/新地址）」与「硬阻断条件（账户合规冻结/强制停发/收款目标被撤）」，硬阻断下即便人工审批亦不得放行出款；
   4. **事实归并器不变量**：同步 HTTP 响应、异步 Webhook 与定时查证共用同一带版本条件的事实归并器，已终态单据拒绝被迟到旧响应回退；发单前崩溃重启默认转 `UNKNOWN_RECONCILING` 走查证，保证**最多一次授权外部发送（0 或 1 次）**，绝不自动重发、绝不凭“查空”擅自退款。
