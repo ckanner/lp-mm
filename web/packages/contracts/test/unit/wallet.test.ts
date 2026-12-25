@@ -261,7 +261,11 @@ describe("中英双语文案", () => {
         "accountExists",
       ].flatMap((name) => [`mail.${name}.subject`, `mail.${name}.body`]),
       ...kycFields.restrictedCountries.map((code) => `country.${code}`),
+      ...walletValues.transactionExport.columns.map((v) => `csv.${v}`),
     ];
+    expect(keys.filter((key) => key.startsWith("csv."))).toHaveLength(
+      walletValues.transactionExport.columns.length,
+    );
     expect(wanted.filter((key) => !keys.includes(key))).toEqual([]);
     for (const key of keys.filter((key) => key.startsWith("country."))) {
       expect(isCountry(key.slice(8)), key).toBe(true);
@@ -454,7 +458,10 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     displayStatus: "COMPLETED",
     detailStatus: "PARTIAL_REFUNDED",
     failureReasonCode: "RETURNED_TO_SENDER",
-    rail: "INTERNAL",
+    rail: "USD_SWIFT",
+    chargedFeeAmount: "100000000000000000.000000",
+    refundedAmount: "399999999999999999.999999",
+    returnedAmount: "500000000000000000.000000",
   };
   const beneficiary = {
     beneficiaryId: id,
@@ -478,7 +485,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
   }
 });
 
-test("合法提现单投影出的交易记录可编码，反之亦然", () => {
+test("提现单与它投影出的交易记录同时合法或同时不合法", () => {
   const createdAt = "2026-12-23T08:30:00.000Z";
   const grid = [0, 1, 2, 8, 9, 10];
   const accepts = (schema: DescMessage, value: object) => {
@@ -490,54 +497,46 @@ test("合法提现单投影出的交易记录可编码，反之亦然", () => {
     }
   };
   for (const [detailStatus, displayStatus] of Object.entries(walletValues.withdrawalStatuses)) {
+    let seen = 0;
     for (const fee of [0, 2]) {
-      const history = (actual: number | undefined) => ({
-        transactionId: "t-1",
-        transactionType: "WITHDRAWAL",
-        requestedAmount: "10",
-        requestedCurrency: "USD",
-        ...(actual === undefined ? {} : { actualAmount: `${actual}`, actualCurrency: "USD" }),
-        feeAmount: `${fee}`,
-        feeCurrency: "USD",
-        createdAt,
-        displayStatus,
-        detailStatus,
-        rail: "USD_ABA",
-      });
-      const projected = new Set<number | undefined>();
       for (let n = 0; n < grid.length ** 4; n += 1) {
         const [settled, charged, refunded, returned] = [1, 6, 36, 216].map(
           (step) => grid[Math.floor(n / step) % grid.length] as number,
         );
-        const withdrawal = {
-          withdrawalId: "w-1",
-          clientWithdrawalId: "c-1",
-          currency: "USD",
-          rail: "USD_ABA",
-          displayTarget: "****1",
+        const shared = {
           requestedAmount: "10",
           feeAmount: `${fee}`,
-          netAmount: `${10 - fee}`,
-          settledAmount: `${settled}`,
           chargedFeeAmount: `${charged}`,
           refundedAmount: `${refunded}`,
           returnedAmount: `${returned}`,
+          rail: "USD_ABA",
           displayStatus,
           detailStatus,
           createdAt,
+          ...(displayStatus === "PROCESSING" ? {} : { completedAt: createdAt }),
         };
-        if (!accepts(WithdrawalSchema, withdrawal)) continue;
-        const actual = settled === 0 ? undefined : settled;
-        projected.add(actual);
-        expect(accepts(TransactionSchema, history(actual)), JSON.stringify(withdrawal)).toBe(true);
-      }
-      for (const actual of [undefined, ...grid]) {
-        expect(
-          accepts(TransactionSchema, history(actual)),
-          `${detailStatus} ${fee} ${actual}`,
-        ).toBe(projected.has(actual));
+        const withdrawal = accepts(WithdrawalSchema, {
+          ...shared,
+          withdrawalId: "w-1",
+          clientWithdrawalId: "c-1",
+          currency: "USD",
+          displayTarget: "****1",
+          netAmount: `${10 - fee}`,
+          settledAmount: `${settled}`,
+        });
+        const row = {
+          ...shared,
+          transactionId: "w-1",
+          transactionType: "WITHDRAWAL",
+          requestedCurrency: "USD",
+          feeCurrency: "USD",
+          ...(settled === 0 ? {} : { actualAmount: `${settled}`, actualCurrency: "USD" }),
+        };
+        if (accepts(TransactionSchema, row) !== withdrawal) expect(row).toBe(withdrawal);
+        if (withdrawal) seen += 1;
       }
     }
+    expect(seen, detailStatus).toBeGreaterThan(0);
   }
 }, 120_000);
 

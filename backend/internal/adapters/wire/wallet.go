@@ -39,7 +39,9 @@ var patterns = map[string]*regexp.Regexp{
 	"address":   regexp.MustCompile(`^[A-Za-z0-9]{26,64}$`),
 	// The holder types this one, and capitals do not count. "account" is what a provider names.
 	"payoutAccount": regexp.MustCompile(`^[A-Z0-9]{4,34}$`),
-	"mapKey":        regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`),
+	// An IANA time zone. "Local" would be that of the server.
+	"zone":   regexp.MustCompile(`^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(/[A-Za-z0-9_+-]{1,31}){1,2})$`),
+	"mapKey": regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`),
 }
 
 var (
@@ -103,7 +105,15 @@ type cond struct {
 	Any  []cond
 }
 
+// ExportRules bounds one history export and orders its columns. The heading of a column is
+// "csv." and its name in the shared copy.
+type ExportRules struct {
+	Days, Rows, Bytes int
+	Columns           []string
+}
+
 type walletBook struct {
+	export    ExportRules
 	fields    map[string]fieldRule
 	rules     map[string][]cond
 	limits    map[string]int
@@ -150,9 +160,10 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 	}
 	var shared map[string]json.RawMessage
 	var money struct {
-		Currencies map[string]struct{ Scale int }
-		Rails      map[string]string
-		Problems   map[string]int
+		Currencies        map[string]struct{ Scale int }
+		Rails             map[string]string
+		Problems          map[string]int
+		TransactionExport ExportRules
 	}
 	var forms struct {
 		Upload struct{ MediaTypes []string }
@@ -184,7 +195,11 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 	if broken != nil || table.EmailPattern == "" || table.LabelDeny == "" || table.NameDeny == "" || table.NameBlank == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
 		return nil, errors.New("钱包格式表缺少邮箱规则、标签与户名规则、默认上限或单页上限")
 	}
-	b := &walletBook{fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],
+	export := money.TransactionExport
+	if export.Days <= 0 || export.Rows <= 0 || export.Bytes <= 0 || len(export.Columns) == 0 {
+		return nil, errors.New("钱包取值表缺少交易记录导出的上限或列")
+	}
+	b := &walletBook{export: export, fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],
 		typed: shapes[1], typedBlank: shapes[2], nameBlank: shapes[5],
 		deny:  map[string]*regexp.Regexp{"label": shapes[3], "name": shapes[4]},
 		enums: map[string][]string{}, tables: map[string]map[string]any{}, scales: map[string]int{},
@@ -275,6 +290,9 @@ func must[T any](value T, err error) T {
 }
 
 var wallet = must(loadWallet(walletspec.WalletFormats, walletspec.WalletValues, walletspec.KycFields, walletspec.Countries))
+
+// TransactionExport is an engineering choice, the same on both ends.
+func TransactionExport() ExportRules { return wallet.export }
 
 // Country reports an officially assigned ISO 3166-1 alpha-2 code.
 func Country(code string) bool { return slices.Contains(wallet.countries, code) }

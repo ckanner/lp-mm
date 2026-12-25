@@ -154,7 +154,7 @@ var BodyLimits = map[string]int{
 
 // Queries are the only query parameters of each route. The others take none.
 var Queries = map[string][]string{
-	ExportTransactionsMethod + " " + ExportTransactionsPath:             {"type", "status", "currency", "from", "to", "cursor", "limit"},
+	ExportTransactionsMethod + " " + ExportTransactionsPath:             {"from", "to", "zone", "locale", "type", "status", "currency"},
 	ListBeneficiariesMethod + " " + ListBeneficiariesPath:               {"cursor", "limit"},
 	ListTransactionsMethod + " " + ListTransactionsPath:                 {"type", "status", "currency", "from", "to", "cursor", "limit"},
 	UploadAttachmentMethod + " " + UploadAttachmentPath:                 {"slot", "ownerId"},

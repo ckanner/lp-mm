@@ -525,21 +525,45 @@ message ClientOrderLookup {
 
 // ---- Transaction history ----------------------------------------------------
 
+// Newest first: by created_at, then by type and transaction_id. A record that arrives later
+// does not move the pages already read.
 message TransactionFilter {
   optional string type = 1;
   // A display status: PROCESSING, COMPLETED or FAILED.
   optional string status = 2;
+  // Either side of a conversion.
   optional string currency = 3;
+  // Of created_at. from is included, to is not, and from has to be the earlier one.
   optional string from = 4;
   optional string to = 5;
+  // Opaque, and good only for the same customer and the same filter. Any other one is an
+  // INVALID_REQUEST.
   optional string cursor = 6;
   optional uint32 limit = 7;
+}
+// The whole answer or none: more days, rows or bytes than wallet-values.json
+// "transactionExport" allows are an EXPORT_TOO_LARGE. Those bounds are engineering values.
+// Nothing is ever cut off. The same table lists the columns in their order; the heading of
+// each one is "csv." and its name in the shared copy, in the language of the request.
+// Amounts stay plain decimals, so that a sheet can add them up. Any other cell that a sheet
+// would run or rewrite starts with an apostrophe.
+message TransactionExportRequest {
+  // As in TransactionFilter, but both are needed here.
+  string from = 1;
+  string to = 2;
+  // An IANA name, for the columns in local time. The server knows it, or answers INVALID_REQUEST.
+  string zone = 3;
+  string locale = 4;
+  optional string type = 5;
+  optional string status = 6;
+  optional string currency = 7;
 }
 message TransactionLookup {
   string transaction_id = 1;
 }
 message Transaction {
-  // The same identifier as deposit_id, withdrawal_id or order_id.
+  // The same identifier as deposit_id, withdrawal_id or order_id. The server starts each of
+  // the three with a prefix of its own, so no two records of any type share one.
   string transaction_id = 1;
   string transaction_type = 2;
   string requested_amount = 3;
@@ -547,21 +571,34 @@ message Transaction {
   // Withdrawal: equals settled_amount, present once something has been paid, in
   // requested_currency; fee_currency is the same. fee_amount + actual_amount is
   // requested_amount once completed and never exceeds it before that.
-  // Deposit: the net amount credited. Conversion: the net amount bought.
+  // Deposit: the net amount credited, also while the rest of it is still on hold. Absent
+  // again after a REVERSED. Conversion: the net amount bought, in the other currency.
   optional string actual_amount = 5;
   optional string actual_currency = 6;
   // Withdrawal: the consented fee, not the collected one. Deposit and conversion:
   // the fee taken from the amount. A withdrawal has a fee below requested_amount.
+  // Deposit: actual_amount + fee_amount + returned_amount is requested_amount once AVAILABLE
+  // or RETURNED, and less while money is on hold.
   string fee_amount = 7;
   string fee_currency = 8;
   string created_at = 9;
-  // Withdrawal: present exactly when it has ended, that is, not PROCESSING.
+  // Present exactly when it has ended, that is, not PROCESSING. A deposit that was REVERSED
+  // names the moment of that.
   optional string completed_at = 10;
   string display_status = 11;
   string detail_status = 12;
   optional string failure_reason_code = 13;
-  // USD_ABA, USD_SWIFT, ERC20, TRC20, SOL or INTERNAL
+  // USD_ABA, USD_SWIFT, ERC20, TRC20, SOL, or INTERNAL for conversions only
   string rail = 14;
+  // These two as in Withdrawal, for withdrawals only and always there.
+  optional string charged_fee_amount = 15;
+  optional string refunded_amount = 16;
+  // In requested_currency, for withdrawals and deposits, always there.
+  // Withdrawal: as in Withdrawal. Above zero, the bank has sent money back, whatever
+  // display_status says. Deposit: what whoever paid it has got back.
+  optional string returned_amount = 17;
+  // USD for one USDT, before the fee, in both directions. For conversions only.
+  optional string rate = 18;
 }
 message TransactionPage {
   repeated Transaction items = 1;

@@ -145,6 +145,8 @@ const patterns: Readonly<Record<string, RegExp>> = {
   address: /^[A-Za-z0-9]{26,64}$/,
   // The holder types this one, and capitals do not count. "account" is what a provider names.
   payoutAccount: /^[A-Z0-9]{4,34}$/,
+  // An IANA time zone. "Local" would be that of the server.
+  zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\/[A-Za-z0-9_+-]{1,31}){1,2})$/,
   mapKey: /^[A-Za-z][A-Za-z0-9]{0,63}$/,
 };
 const control = /\p{Cc}/u;

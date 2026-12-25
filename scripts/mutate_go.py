@@ -979,6 +979,9 @@ def wallet_codec():
         ("	default:\n		return ports.Secret{}, ErrWalletMessage\n", "", "TestWalletTargetIdentity"),
     ):
         detect(wire, "target.go", old, new, case)
+    detect(wire, "wallet.go", "[A-Z][A-Za-z0-9_+-]{0,31}(/", "[A-Za-z][A-Za-z0-9_+-]{0,31}(/", "TestWalletSharedContract/历史_导出时区写法不对_5")
+    detect(wire, "wallet.go", "[A-Za-z0-9_+-]{1,31}){1,2})$", "[A-Za-z0-9_+-]{1,31}){0,2})$", "TestWalletSharedContract/历史_导出时区写法不对_1")
+    detect(wire, "wallet.go", "export.Rows <= 0 || ", "", "TestWalletTableLoading")
     detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 

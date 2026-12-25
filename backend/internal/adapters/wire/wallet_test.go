@@ -81,6 +81,7 @@ func walletMessage(t *testing.T, name string) proto.Message {
 		new(pb.ConvertOrder),
 		new(pb.ClientOrderLookup),
 		new(pb.TransactionFilter),
+		new(pb.TransactionExportRequest),
 		new(pb.TransactionLookup),
 		new(pb.Transaction),
 		new(pb.TransactionPage),
@@ -344,6 +345,13 @@ func TestWalletTableLoading(t *testing.T) {
 			t.Error("broken document accepted", i)
 		}
 	}
+	for _, part := range []string{`"days": 366`, `"rows": 5000`, `"bytes": 4194304`, `"columns": [`} {
+		name, _, _ := strings.Cut(part, ":")
+		bad := strings.Replace(good[1], name+":", `"other":`, 1)
+		if _, err := loadWallet(good[0], bad, good[2], good[3]); bad == good[1] || err == nil {
+			t.Error("export without", name)
+		}
+	}
 	load := func(head, field, rule string) error {
 		_, err := loadWallet(`{`+head+`,"fields":{"A.b":`+field+`},"rules":{"A":[`+rule+`]}}`, good[1], good[2], good[3])
 		return err
@@ -385,6 +393,14 @@ func TestWalletTableLoading(t *testing.T) {
 		}
 	}()
 	must(loadWallet("{", "", "", ""))
+}
+
+func TestWalletTransactionExport(t *testing.T) {
+	export := TransactionExport()
+	if export.Days != 366 || export.Rows != 5000 || export.Bytes != 4<<20 ||
+		len(slices.Compact(slices.Sorted(slices.Values(export.Columns)))) != 26 || export.Columns[0] != "transactionId" {
+		t.Error("export rules", export)
+	}
 }
 
 func TestWalletProblemStatus(t *testing.T) {
@@ -488,6 +504,7 @@ func TestWalletFullPage(t *testing.T) {
 	id, when := strings.Repeat("a", 64), "2026-12-23T08:30:00.000Z"
 	money, reason := "999999999999999999.999999", "RETURNED_TO_SENDER"
 	fee, actual := "499999999999999999.999999", "500000000000000000.000000"
+	charged, refunded := "100000000000000000.000000", "399999999999999999.999999"
 	history := &pb.TransactionPage{NextCursor: strings.Repeat("c", 256)}
 	saved := &pb.BeneficiaryPage{NextCursor: strings.Repeat("c", 256)}
 	for range wallet.pageSize {
@@ -495,7 +512,8 @@ func TestWalletFullPage(t *testing.T) {
 			RequestedAmount: money, RequestedCurrency: "USDT", ActualAmount: &actual,
 			ActualCurrency: proto.String("USDT"), FeeAmount: fee, FeeCurrency: "USDT", CreatedAt: when,
 			CompletedAt: &when, DisplayStatus: "COMPLETED", DetailStatus: "PARTIAL_REFUNDED",
-			FailureReasonCode: &reason, Rail: "INTERNAL"})
+			FailureReasonCode: &reason, Rail: "USD_SWIFT", ChargedFeeAmount: &charged, RefundedAmount: &refunded,
+			ReturnedAmount: &actual})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
 			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),
 			Verified: false, CreatedAt: when, ClientBeneficiaryId: &id})
@@ -529,8 +547,7 @@ func TestWalletAbsentOperand(t *testing.T) {
 	}
 }
 
-// Every withdrawal this codec accepts projects to an acceptable history row, and
-// every acceptable history row comes from some withdrawal.
+// A withdrawal is acceptable exactly when its history row is.
 func TestWalletWithdrawalProjection(t *testing.T) {
 	var values struct{ WithdrawalStatuses map[string]string }
 	if err := json.Unmarshal([]byte(walletspec.WalletValues), &values); err != nil {
@@ -538,44 +555,38 @@ func TestWalletWithdrawalProjection(t *testing.T) {
 	}
 	const when, total = "2026-12-23T08:30:00.000Z", 10
 	grid, text := []int{0, 1, 2, 8, 9, 10}, strconv.Itoa
-	history := func(status string, fee, actual int) *pb.Transaction {
-		row := &pb.Transaction{TransactionId: "t-1", TransactionType: "WITHDRAWAL", RequestedAmount: text(total),
-			RequestedCurrency: "USD", FeeAmount: text(fee), FeeCurrency: "USD", CreatedAt: when,
-			DisplayStatus: values.WithdrawalStatuses[status], DetailStatus: status, Rail: "USD_ABA"}
-		if actual >= 0 {
-			row.ActualAmount, row.ActualCurrency = proto.String(text(actual)), proto.String("USD")
-		}
-		return row
-	}
 	for status, display := range values.WithdrawalStatuses {
+		var ended *string
+		if display != "PROCESSING" {
+			ended = proto.String(when)
+		}
+		seen := 0
 		for _, fee := range []int{0, 2} {
-			projected := map[int]bool{}
 			for n := range len(grid) * len(grid) * len(grid) * len(grid) {
 				settled, charged := grid[n%6], grid[n/6%6]
 				refunded, returned := grid[n/36%6], grid[n/216]
-				_, err := EncodeWallet(&pb.Withdrawal{WithdrawalId: "w-1", ClientWithdrawalId: "c-1", Currency: "USD",
+				_, want := EncodeWallet(&pb.Withdrawal{WithdrawalId: "w-1", ClientWithdrawalId: "c-1", Currency: "USD",
 					Rail: "USD_ABA", DisplayTarget: "****1", RequestedAmount: text(total), FeeAmount: text(fee),
 					NetAmount: text(total - fee), SettledAmount: text(settled), ChargedFeeAmount: text(charged),
 					RefundedAmount: text(refunded), ReturnedAmount: text(returned), DisplayStatus: display,
-					DetailStatus: status, CreatedAt: when})
-				if err != nil {
-					continue
+					DetailStatus: status, CreatedAt: when, CompletedAt: ended})
+				row := &pb.Transaction{TransactionId: "w-1", TransactionType: "WITHDRAWAL", RequestedAmount: text(total),
+					RequestedCurrency: "USD", FeeAmount: text(fee), FeeCurrency: "USD", CreatedAt: when, CompletedAt: ended,
+					DisplayStatus: display, DetailStatus: status, Rail: "USD_ABA", ChargedFeeAmount: proto.String(text(charged)),
+					RefundedAmount: proto.String(text(refunded)), ReturnedAmount: proto.String(text(returned))}
+				if settled != 0 {
+					row.ActualAmount, row.ActualCurrency = proto.String(text(settled)), proto.String("USD")
 				}
-				actual := settled
-				if settled == 0 {
-					actual = -1
+				if _, got := EncodeWallet(row); (got == nil) != (want == nil) {
+					t.Fatal("history differs", status, fee, settled, charged, refunded, returned, got, want)
 				}
-				projected[actual] = true
-				if _, err := EncodeWallet(history(status, fee, actual)); err != nil {
-					t.Fatal("unprojectable", status, fee, settled, charged, refunded, returned)
-				}
-			}
-			for _, actual := range append([]int{-1}, grid...) {
-				_, err := EncodeWallet(history(status, fee, actual))
-				if (err == nil) != projected[actual] {
-					t.Error("history differs", status, fee, actual, err)
+				if want == nil {
+					seen++
 				}
 			}
+		}
+		if seen == 0 {
+			t.Error("no acceptable withdrawal", status)
 		}
 	}
 }

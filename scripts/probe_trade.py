@@ -1553,6 +1553,8 @@ CASES = [
     ("packages/contracts/src/wallet.ts", "!== \"ERC20\" || checksummed(value)", "!== \"ERC20\" || value.startsWith(\"0x\")", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B ERC20 全小写"),
     ("packages/contracts/src/wallet.ts", "payoutAccount: /^[A-Z0-9]{4,34}$/", "payoutAccount: /^[A-Za-z0-9]{4,34}$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 未规范化的账号含小写字母"),
     ("packages/contracts/src/wallet.ts", "(value as Json[]).every(", "(value as Json[]).some(", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · C 列表项带 deletedAt"),
+    ("packages/contracts/src/wallet.ts", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "zone: /^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 历史 导出时区写法不对 5"),
+    ("packages/contracts/src/wallet.ts", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){0,2})$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 历史 导出时区写法不对 1"),
     ("packages/contracts/src/wallet.ts", "text.normalize(\"NFC\")", "text.normalize(\"NFKC\")", "packages/contracts/test/unit/wallet.test.ts", "收款目标规范化 · 全角字母不变"),
     ("packages/contracts/src/wallet.ts", "joined.replace(/[a-z]/g, (letter) => letter.toUpperCase())", "joined.toUpperCase()", "packages/contracts/test/unit/wallet.test.ts", "收款目标规范化 · 账号的非拉丁字母不转成拉丁字母"),
     ("packages/contracts/src/checksum.ts", ">= 8;", ">= 9;", "packages/contracts/test/unit/checksum.test.ts", "ERC-55 公布的样例"),
@@ -1732,7 +1734,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1646
+EXPECTED = 1648
 
 
 def plan(part):
