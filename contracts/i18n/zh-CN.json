@@ -202,7 +202,7 @@
   "mail.resetPassword.body": "请在 {minutes} 分钟内打开以下链接重置登录密码：{link}。如非本人操作，请忽略本邮件并联系 {supportEmail}。",
   "mail.verifyBeneficiary.subject": "确认在 {brand} 添加收款方式",
   "mail.verifyBeneficiary.body": "您的账户申请添加收款方式。\n名称（由申请人填写）：\n{label}\n{target}\n请核对户名与账号，或钱包地址。确认无误后，在 {minutes} 分钟内打开以下链接继续：{link}。如有不符或非本人操作，请不要打开链接，立即修改密码并联系 {supportEmail}。",
-  "mail.target.bank": "渠道：{rail}\n户名：{holder}\n银行：{bank}\n账号后四位：{last4}",
+  "mail.target.bank": "渠道：{rail}\n户名（由申请人填写）：{holder}\n银行（由申请人填写）：{bank}\n账号后四位：{last4}",
   "mail.target.chain": "渠道：{rail}\n钱包地址：{address}",
   "mail.recovery.subject": "{brand} 账户安全恢复验证",
   "mail.recovery.body": "请在 {minutes} 分钟内打开以下链接继续账户安全恢复：{link}。如非本人操作，请立即联系 {supportEmail}。",

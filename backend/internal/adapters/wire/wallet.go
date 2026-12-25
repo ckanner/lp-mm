@@ -9,10 +9,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/ckanner/lp-mm/backend/internal/domain/address"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/gen/walletspec"
 )
@@ -36,7 +38,9 @@ var patterns = map[string]*regexp.Regexp{
 	"routing":   regexp.MustCompile(`^[0-9]{9}$`),
 	"swift":     regexp.MustCompile(`^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$`),
 	"address":   regexp.MustCompile(`^[A-Za-z0-9]{26,64}$`),
-	"mapKey":    regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`),
+	// The holder types this one, and capitals do not count. "account" is what a provider names.
+	"payoutAccount": regexp.MustCompile(`^[A-Z0-9]{4,34}$`),
+	"mapKey":        regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`),
 }
 
 var (
@@ -83,8 +87,10 @@ type cond struct {
 	Present  *bool
 	Positive bool
 	Zero     bool
-	AtMost   string
-	Equals   string
+	// Every holds for each message in the list at Field, seen from that message.
+	Every  *cond
+	AtMost string
+	Equals string
 	// Same compares two strings verbatim; Equals compares decimals.
 	Same     string
 	StatusOf string
@@ -116,8 +122,10 @@ type walletBook struct {
 	mapValue  int
 	pageSize  int
 
-	// A label goes into a letter. It must not look like a link, or hide what it says.
-	label, labelBlank, labelDeny *regexp.Regexp
+	// A label and the names of a payout go into a letter. They must not look like a
+	// link, or hide what they say.
+	typed, typedBlank, nameBlank *regexp.Regexp
+	deny                         map[string]*regexp.Regexp
 }
 
 type slot struct{ Slot string }
@@ -135,6 +143,8 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 		PageSize     int
 		EmailPattern string
 		LabelDeny    string
+		NameDeny     string
+		NameBlank    string
 		Limits       map[string]int
 		Fields       map[string]fieldRule
 		Rules        map[string][]cond
@@ -166,17 +176,18 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 		json.Unmarshal([]byte(countries), &iso)); err != nil {
 		return nil, err
 	}
-	var shapes [4]*regexp.Regexp
+	var shapes [6]*regexp.Regexp
 	var broken error
-	for i, pattern := range []string{table.EmailPattern, forms.Types.Text.Pattern, forms.Blank, table.LabelDeny} {
+	for i, pattern := range []string{table.EmailPattern, forms.Types.Text.Pattern, forms.Blank, table.LabelDeny, table.NameDeny, table.NameBlank} {
 		shape, err := regexp.Compile(pattern)
 		shapes[i], broken = shape, errors.Join(broken, err)
 	}
-	if broken != nil || table.EmailPattern == "" || table.LabelDeny == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
-		return nil, errors.New("钱包格式表缺少邮箱规则、标签规则、默认上限或单页上限")
+	if broken != nil || table.EmailPattern == "" || table.LabelDeny == "" || table.NameDeny == "" || table.NameBlank == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
+		return nil, errors.New("钱包格式表缺少邮箱规则、标签与户名规则、默认上限或单页上限")
 	}
 	b := &walletBook{fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],
-		label: shapes[1], labelBlank: shapes[2], labelDeny: shapes[3],
+		typed: shapes[1], typedBlank: shapes[2], nameBlank: shapes[5],
+		deny:  map[string]*regexp.Regexp{"label": shapes[3], "name": shapes[4]},
 		enums: map[string][]string{}, tables: map[string]map[string]any{}, scales: map[string]int{},
 		rails: money.Rails, problems: money.Problems, media: forms.Upload.MediaTypes, countries: iso.Codes,
 		kycSlots: slotNames(forms.Individual.Attachments, forms.Business.Attachments, forms.Business.Owners.Attachments),
@@ -211,7 +222,7 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 
 func (b *walletBook) sound(rules ...cond) bool {
 	for _, c := range rules {
-		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
+		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.Every != nil, c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
 		summed := c.Sum != nil
 		group := []bool{c.Not != nil, c.If != nil, c.Iff != nil, c.All != nil, c.Any != nil}
 		set := 0
@@ -228,7 +239,7 @@ func (b *walletBook) sound(rules ...cond) bool {
 			return false
 		}
 		children := slices.Concat(c.Iff, c.All, c.Any)
-		for _, child := range []*cond{c.Not, c.If, c.Then} {
+		for _, child := range []*cond{c.Not, c.If, c.Then, c.Every} {
 			if child != nil {
 				children = append(children, *child)
 			}
@@ -251,7 +262,7 @@ func (b *walletBook) known(r fieldRule) bool {
 		return len(r.Values) != 0
 	case "money":
 		return r.Currency == "" || b.scales[r.Currency] != 0
-	case "instant", "secret", "text", "label", "email", "mediaType", "kycSlot", "recoverySlot", "anySlot", "rate":
+	case "instant", "secret", "text", "label", "name", "email", "mediaType", "kycSlot", "recoverySlot", "anySlot", "rate":
 		return true
 	}
 	return patterns[r.Format] != nil
@@ -376,6 +387,13 @@ func (b *walletBook) holds(c cond, keys map[string]any, descriptor protoreflect.
 	switch {
 	case c.Present != nil:
 		return present == *c.Present
+	case c.Every != nil:
+		items, _ := value.([]any)
+		of := descriptor.Fields().ByName(protoreflect.Name(c.Field)).Message()
+		return !slices.ContainsFunc(items, func(item any) bool {
+			nested, _ := item.(map[string]any)
+			return !b.holds(*c.Every, nested, of)
+		})
 	case c.In != nil:
 		return present && slices.Contains(c.In, value)
 	case c.Same != "":
@@ -494,8 +512,12 @@ func (b *walletBook) text(r fieldRule, s string, keys map[string]any, descriptor
 		return utf8.RuneCountInString(s) <= r.Max && !control.MatchString(s)
 	case "text":
 		return utf8.RuneCountInString(s) <= r.Max && !control.MatchString(s) && !blank.MatchString(s)
-	case "label":
-		return utf8.RuneCountInString(s) <= r.Max && b.label.MatchString(s) && !b.labelBlank.MatchString(s) && !b.labelDeny.MatchString(s)
+	case "label", "name":
+		return utf8.RuneCountInString(s) <= r.Max && b.typed.MatchString(s) && !b.typedBlank.MatchString(s) && !b.deny[r.Format].MatchString(s)
+	case "address":
+		// Only the mixed case of ERC-55 can tell a mistyped address.
+		network, _ := sibling(keys, descriptor, r.By)
+		return patterns["address"].MatchString(s) && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, ""))
 	case "mediaType":
 		return slices.Contains(b.media, s)
 	case "kycSlot":
@@ -527,6 +549,24 @@ func (b *walletBook) text(r fieldRule, s string, keys map[string]any, descriptor
 	}
 	pattern := patterns[r.Format]
 	return pattern != nil && pattern.MatchString(s)
+}
+
+// TargetKey is the form in which one part of a payout destination is compared with
+// another, for the token of the letter and for a replay. The part is "name" for the
+// holder and the bank, "swift", or the network of an address. Whatever else a
+// destination has is compared as it was sent.
+func TargetKey(part, sent string) string {
+	switch part {
+	case "name":
+		return strings.Trim(wallet.nameBlank.ReplaceAllString(norm.NFC.String(sent), " "), " ")
+	case "swift":
+		if len(sent) == 8 {
+			return sent + "XXX"
+		}
+	case "ERC20":
+		return strings.ToLower(sent)
+	}
+	return sent
 }
 
 func (b *walletBook) member(r fieldRule, s string) bool {

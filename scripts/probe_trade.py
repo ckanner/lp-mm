@@ -1546,15 +1546,22 @@ CASES = [
     ("packages/wallet/src/application.ts", "if (!(await push(session, true)) || turn !== life)", "if (!(await push(session, true)))", "packages/wallet/test/unit/application.test.ts", "提交前的保存晚到时"),
     ("packages/wallet/src/application.ts", "if (turn !== life || refusalOf(error)?.code !== \"NOT_FOUND\") throw error;", "if (refusalOf(error)?.code !== \"NOT_FOUND\") throw error;", "packages/wallet/test/unit/application.test.ts", "换了客户后才得知草稿已不存在"),
     ("packages/wallet/src/application.ts", "    if (turn === life) clear();\n    return \"changed\" as const;", "    clear();\n    return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "提交前的保存晚到时"),
-    ("packages/contracts/src/wallet.ts", "          label.fits.test(value) &&\n", "", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签含双向控制符"),
-    ("packages/contracts/src/wallet.ts", "          !label.blank.test(value) &&\n", "", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签只有零宽字符"),
-    ("packages/contracts/src/wallet.ts", "          !label.deny.test(value),\n", "          true,\n", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签含裸域名"),
+    ("packages/contracts/src/wallet.ts", "          typed.fits.test(value) &&\n", "", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签含双向控制符"),
+    ("packages/contracts/src/wallet.ts", "          !typed.blank.test(value) &&\n", "", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 户名只有零宽字符"),
+    ("packages/contracts/src/wallet.ts", "          !typed.deny[rule.format].test(value),\n", "          true,\n", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签含裸域名"),
+    ("packages/contracts/src/wallet.ts", "!typed.deny[rule.format]", "!typed.deny.label", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 裸域名户名放行"),
+    ("packages/contracts/src/wallet.ts", "!== \"ERC20\" || checksummed(value)", "!== \"ERC20\" || value.startsWith(\"0x\")", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B ERC20 全小写"),
+    ("packages/contracts/src/wallet.ts", "payoutAccount: /^[A-Z0-9]{4,34}$/", "payoutAccount: /^[A-Za-z0-9]{4,34}$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 未规范化的账号含小写字母"),
+    ("packages/contracts/src/wallet.ts", "(value as Json[]).every(", "(value as Json[]).some(", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · C 列表项带 deletedAt"),
+    ("packages/contracts/src/wallet.ts", "text.normalize(\"NFC\")", "text.normalize(\"NFKC\")", "packages/contracts/test/unit/wallet.test.ts", "收款目标规范化 · 全角字母不变"),
+    ("packages/contracts/src/wallet.ts", "joined.replace(/[a-z]/g, (letter) => letter.toUpperCase())", "joined.toUpperCase()", "packages/contracts/test/unit/wallet.test.ts", "收款目标规范化 · 账号的非拉丁字母不转成拉丁字母"),
+    ("packages/contracts/src/checksum.ts", ">= 8;", ">= 9;", "packages/contracts/test/unit/checksum.test.ts", "ERC-55 公布的样例"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1468
+EXPECTED = 1475
 
 
 def plan(part):

@@ -1238,12 +1238,17 @@ export const ChainTargetSchema: GenMessage<ChainTarget> = /*@__PURE__*/
  * and leaves the token unused. The label is not bound. A destination that is saved
  * already gets the same answer.
  *
+ * The page tidies what was typed and shows the outcome before it is sent: no blanks in
+ * numbers and addresses, capitals in account and SWIFT. The codec takes nothing else, and
+ * an ERC20 address only in the mixed case of its checksum.
+ *
  * Normalized destination, for the token and for the replay of either request:
- *   ERC20            lower case hex. Mixed case must pass its checksum first.
- *   TRC20, SOL       as they are.
- *   account, ABA     without spaces.
- *   SWIFT            upper case, eight characters completed by XXX.
- *   holder, bank     NFC, trimmed, any run of white space as one space.
+ *   ERC20            lower case hex.
+ *   SWIFT            eight characters completed by XXX.
+ *   holder, bank     NFC, trimmed, any run of blanks as one space.
+ *   anything else    as it was sent.
+ * Blanks are "nameBlank" in wallet-formats.json, on both sides. contracts/examples/
+ * targets.json holds what is typed, sent and compared.
  * Whether a destination is saved already is judged without holder and bank.
  *
  * @generated from message octoport.wallet.v1.BeneficiaryMailRequest
@@ -1284,7 +1289,8 @@ export const BeneficiaryMailRequestSchema: GenMessage<BeneficiaryMailRequest> = 
  * it, whatever was refused before. The same label and target bring the first answer
  * again, before any secret is judged, also once it is deleted. Another password, code or
  * token is no conflict; another label or target is CONFLICT. A target that is saved under
- * another number is BENEFICIARY_EXISTS.
+ * another number is BENEFICIARY_EXISTS, which is answered only once fund password, code
+ * and token have all passed.
  *
  * @generated from message octoport.wallet.v1.BeneficiaryRequest
  */
@@ -1599,7 +1605,12 @@ export const WithdrawalPreviewSchema: GenMessage<WithdrawalPreview> = /*@__PURE_
  * is found, in whatever state, does the next withdrawal take a new number.
  * The replay digest leaves out fund_password, otp and mail_token. The same content sent
  * again brings the first order. Replay is judged before any secret, under the same lock.
- * Saving a destination that is saved already uses the one there and is no failure.
+ * A new destination always gets a record of its own, with the holder and bank typed for
+ * this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
+ * list shows saved ones that are not deleted, and one destination has one of them at most.
+ * When save_beneficiary meets a saved one with the same holder and bank, that one is used.
+ * With another holder or bank it is BENEFICIARY_EXISTS, once all secrets have passed: the
+ * customer may leave out the saving, or delete the older one first.
  *
  * @generated from message octoport.wallet.v1.WithdrawalRequest
  */

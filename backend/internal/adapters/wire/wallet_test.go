@@ -164,6 +164,38 @@ func TestWalletSharedContract(t *testing.T) {
 	}
 }
 
+// The site sends what "sent" says, and the server compares what "key" says.
+func TestWalletTargets(t *testing.T) {
+	var rows []struct{ Name, Part, Typed, Sent, Key string }
+	src, err := os.ReadFile("../../../../contracts/examples/targets.json")
+	if err != nil || json.Unmarshal(src, &rows) != nil || len(rows) < 37 {
+		t.Fatal("fixture inventory", err)
+	}
+	formats := map[string]string{"account": "payoutAccount", "routing": "routing", "swift": "swift"}
+	descriptor := new(pb.ChainTarget).ProtoReflect().Descriptor()
+	for _, row := range rows {
+		t.Run(row.Name, func(t *testing.T) {
+			if got := TargetKey(row.Part, row.Sent); got != row.Key || TargetKey(row.Part, got) != got {
+				t.Errorf("%q", got)
+			}
+			if row.Part == "name" {
+				if got := TargetKey(row.Part, row.Typed); got != row.Key {
+					t.Errorf("%q", got)
+				}
+				return
+			}
+			rule := fieldRule{Format: formats[row.Part]}
+			if rule.Format == "" {
+				rule = fieldRule{Format: "address", By: "network"}
+			}
+			network := map[string]any{"network": row.Part}
+			if row.Typed != row.Sent && wallet.text(rule, row.Typed, network, descriptor) {
+				t.Error("the codec took what the page has to tidy")
+			}
+		})
+	}
+}
+
 // Removing any one cross field rule must let a shared counterexample through.
 func TestWalletEveryRuleHasWitness(t *testing.T) {
 	cases, original := walletCases(t), wallet.rules
@@ -241,6 +273,11 @@ func conditionPaths(rules ...cond) (paths []string) {
 			}
 		}
 		paths = append(paths, conditionPaths(children...)...)
+		if c.Every != nil {
+			for _, path := range conditionPaths(*c.Every) {
+				paths = append(paths, c.Field+"."+path)
+			}
+		}
 	}
 	return paths
 }
@@ -343,15 +380,19 @@ func TestWalletTableLoading(t *testing.T) {
 		_, err := loadWallet(`{`+head+`,"fields":{"A.b":`+field+`},"rules":{"A":[`+rule+`]}}`, good[1], good[2], good[3])
 		return err
 	}
-	head, field, rule := `"emailPattern":"a","labelDeny":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
+	head, field, rule := `"emailPattern":"a","labelDeny":"a","nameDeny":"a","nameBlank":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
 	if err := load(head, field, rule); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`"labelDeny":"a","pageSize":1,"limits":{"default":1}`, `"emailPattern":"(","labelDeny":"a","pageSize":1,"limits":{"default":1}`,
-		`"emailPattern":"a","pageSize":1,"limits":{"default":1}`, `"emailPattern":"a","labelDeny":"(","pageSize":1,"limits":{"default":1}`,
-		`"emailPattern":"a","labelDeny":"a","pageSize":1,"limits":{}`, `"emailPattern":"a","labelDeny":"a","limits":{"default":1}`} {
-		if load(bad, field, rule) == nil {
-			t.Error("accepted", bad)
+	for _, part := range []string{`"emailPattern":"a"`, `"labelDeny":"a"`, `"nameDeny":"a"`, `"nameBlank":"a"`, `"pageSize":1`, `"default":1`} {
+		broken := map[string]string{"missing": strings.Replace(strings.Replace(head, part+",", "", 1), part, "", 1)}
+		if strings.HasSuffix(part, `"a"`) {
+			broken["not a pattern"] = strings.Replace(head, part, strings.Replace(part, `"a"`, `"("`, 1), 1)
+		}
+		for how, bad := range broken {
+			if bad == head || load(bad, field, rule) == nil {
+				t.Error("accepted", how, bad)
+			}
 		}
 	}
 	for _, bad := range []string{`{"format":"unknown"}`, `{"format":"enum"}`, `{"format":"enum","values":["nope"]}`,
@@ -363,7 +404,7 @@ func TestWalletTableLoading(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"present":true}`, `{"field":"a","zero":true,"positive":true}`,
 		`{"field":"a","not":{"field":"a","zero":true}}`, `{"if":{"field":"a","zero":true}}`,
 		`{"iff":[{"field":"a","zero":true}]}`, `{"field":"a","statusOf":"b","table":"nope"}`,
-		`{"all":[{}]}`, `{"not":{}}`,
+		`{"all":[{}]}`, `{"not":{}}`, `{"field":"a","every":{}}`, `{"every":{"field":"a","zero":true}}`,
 		`{"sum":["a","b"],"zero":true}`, `{"sum":["a"],"equals":"b"}`, `{"field":"a","sum":["a","b"],"atMost":"c"}`,
 		`{"equals":"b"}`, `{"sum":["a","b"],"not":{"field":"a","zero":true}}`} {
 		if load(head, field, bad) == nil {
@@ -489,7 +530,7 @@ func TestWalletFullPage(t *testing.T) {
 			FailureReasonCode: &reason, Rail: "INTERNAL"})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
 			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),
-			Verified: false, CreatedAt: when, ClientBeneficiaryId: &id, DeletedAt: &when})
+			Verified: false, CreatedAt: when, ClientBeneficiaryId: &id})
 	}
 	for _, page := range []proto.Message{history, saved} {
 		body, err := EncodeWallet(page)
