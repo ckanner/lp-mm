@@ -140,6 +140,8 @@ class TestGoParts(unittest.TestCase):
             self.assertIn(gate, common)
         self.assertEqual(common.count("\nif [ "), 1)
         self.assertIn("go test -count=1 -run '^$' ./... && go test -tags=simulation -count=1 -run '^$' ./...", text.split(common)[0])
+        # Each part of the workflow is a word that the script takes.
+        self.assertIn("  1:" + "|1:".join(("checks", *go.PARTS)) + ") ;;\n", text)
         for args in (["all"], ["verify"], [""], ["seventh"], ["first", "second"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)

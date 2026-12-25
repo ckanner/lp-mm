@@ -2,12 +2,12 @@
 # Never use a pre-existing service or user's default PostgreSQL settings.
 set -eu
 # Full run by default. CI runs the suite three times, each in its own random
-# order, next to six explicit mutation parts and checks every receipt.
+# order, next to twelve explicit mutation parts and checks every receipt.
 case "$#:${1-}" in
   0:) set -- all ;;
-  1:suite|1:repeat|1:again|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth|1:seventh|1:eighth) ;;
+  1:suite|1:repeat|1:again|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth|1:seventh|1:eighth|1:ninth|1:tenth|1:eleventh|1:twelfth) ;;
   *)
-    echo 'expected no arguments, suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh or eighth' >&2
+    echo 'expected no arguments, suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh or twelfth' >&2
     exit 1
     ;;
 esac

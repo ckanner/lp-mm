@@ -39,13 +39,14 @@ KNOWN = [
 
 
 class TestWebParts(unittest.TestCase):
-    def test_both_parts_cover_the_list_once_and_keep_test_files_whole(self):
+    def test_all_parts_cover_the_list_once_and_keep_test_files_whole(self):
         lanes = [probes.plan(part) for part in probes.PARTS]
-        self.assertEqual(probes.PARTS, ("first", "second"))
+        self.assertEqual(probes.PARTS, ("first", "second", "third", "fourth"))
         self.assertEqual(Counter(case for lane in lanes for case in lane), Counter(probes.CASES))
         self.assertEqual(sum(map(len, lanes)), probes.EXPECTED)
-        self.assertFalse({case[3] for case in lanes[0]} & {case[3] for case in lanes[1]})
-        self.assertLess(abs(len(lanes[0]) - len(lanes[1])), 60)
+        files = [file for lane in lanes for file in {case[3] for case in lane}]
+        self.assertEqual(len(files), len(set(files)))
+        self.assertLess(max(map(len, lanes)) - min(map(len, lanes)), 60)
 
     def test_changed_inventory_or_broken_partition_is_refused(self):
         for cases in (probes.CASES[1:], [*probes.CASES, probes.CASES[0]], []):
@@ -100,7 +101,7 @@ class TestWebParts(unittest.TestCase):
                     probes.main(["first"])
                 self.assertFalse(out.exists())
 
-    def test_workflow_requires_both_parts(self):
+    def test_workflow_requires_all_parts(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/quality.yml").read_text()
         block = workflow.split("\n  web-probes:\n", 1)[1].split("\n  web-engines:\n", 1)[0]
         gate, jobs = block.split("\n  web-mutations:\n", 1)
@@ -116,7 +117,7 @@ class TestWebParts(unittest.TestCase):
             self.assertIn(part + ": ${{ steps.verify.outputs." + part + " }}", jobs)
         self.assertNotIn("continue-on-error", block)
         self.assertEqual((gate.count("if: "), jobs.count("if: "), jobs.count("if: always()")), (1, 1, 1))
-        command = gate.split("Require both mutation jobs to pass", 1)[1].split("run: ", 1)[1].splitlines()[0]
+        command = gate.split("Require all mutation jobs to pass", 1)[1].split("run: ", 1)[1].splitlines()[0]
         for result in ("success", "failure", "skipped", "cancelled", ""):
             done = subprocess.run(["sh", "-c", command], env={"RESULT": result}, check=False)
             self.assertEqual(done.returncode == 0, result == "success", result)
@@ -259,7 +260,7 @@ class TestTradeProbes(unittest.TestCase):
                          [False, False, True, False])
 
     def test_no_empty_run_invalid_job_count_or_moved_marker(self):
-        for args in (["--jobs", "0"], ["--jobs", "3"], ["third"], ["first", "second"]):
+        for args in (["--jobs", "0"], ["--jobs", "3"], ["fifth"], ["first", "second"]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err:
                 probes.main(args)
             self.assertEqual(err.exception.code, 2)
