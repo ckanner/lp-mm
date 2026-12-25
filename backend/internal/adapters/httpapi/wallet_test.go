@@ -21,13 +21,17 @@ func walletFor(b Browser) Wallet {
 }
 
 func concrete(path string) string {
+	path, query, asked := strings.Cut(path, "?")
 	parts := strings.Split(path, "/")
 	for i, part := range parts {
 		if strings.HasPrefix(part, ":") {
 			parts[i] = "item-1"
 		}
 	}
-	return strings.Join(parts, "/")
+	if asked {
+		query = "?" + query
+	}
+	return strings.Join(parts, "/") + query
 }
 
 func problemCode(t *testing.T, body []byte) string {
@@ -65,7 +69,7 @@ func TestWalletRoutes(t *testing.T) {
 		}
 		got := browserCall(h, b, method, path, body)
 		want := "UNAVAILABLE"
-		if route == submitRoute {
+		if slices.Contains(numbered, route) {
 			want = "RESULT_UNKNOWN" // Another process may have accepted its number.
 		}
 		if got.Code != 503 || problemCode(t, got.Body.Bytes()) != want || got.Header().Get("Cache-Control") != "no-store" {

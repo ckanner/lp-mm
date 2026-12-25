@@ -408,6 +408,12 @@ func TestWalletTransactionExport(t *testing.T) {
 	}
 }
 
+func TestWalletPageSize(t *testing.T) {
+	if PageSize() != 20 {
+		t.Error("page size", PageSize())
+	}
+}
+
 func TestWalletProblemStatus(t *testing.T) {
 	for code, status := range wallet.problems {
 		if ProblemStatus(code) != status || status < 400 || status > 599 {

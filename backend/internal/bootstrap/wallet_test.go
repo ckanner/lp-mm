@@ -9,12 +9,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/common/ut"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -28,7 +30,7 @@ func walletSettings(t *testing.T) (settings map[string]any, dir string) {
 	ephemeralCert(t, dir)
 	return map[string]any{
 		"currentKey": 2, "keys": []any{map[string]any{"version": 1, "secret": bytes.Repeat([]byte{1}, 32)}, map[string]any{"version": 2, "secret": bytes.Repeat([]byte{2}, 32)}},
-		"supportEmail": "help@example.test",
+		"supportEmail": "help@example.test", "tokenContracts": map[string]any{"ERC20": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"},
 		"smtp": map[string]any{"host": "mail.example.test", "port": 465, "security": "tls", "username": "sender", "password": "canary", "sender": "no-reply@example.test", "senderName": "Sample",
 			"authorityFile": filepath.Join(dir, "crt")},
 		"documents": map[string]any{"endpoint": "https://documents.example.test", "region": "sample-region", "accessKey": "an identity", "secretKey": "canary", "authorityFile": filepath.Join(dir, "crt")},
@@ -98,6 +100,10 @@ func TestWalletFile(t *testing.T) {
 		"store without TLS": files("endpoint", "http://documents.example.test"), "no secret": files("secretKey", ""), "store with another authority": files("authorityFile", empty),
 		"unknown store field": files("skipScan", true), "scanner without a port": scanner("address", "scanner.example.test"), "scanner with another authority": scanner("authorityFile", empty),
 		"unknown scanner field": scanner("optional", true),
+		// The contract of one network says nothing about another.
+		"contract of another network": func(s map[string]any) {
+			s["tokenContracts"] = map[string]any{"TRC20": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"}
+		}, "no contract": func(s map[string]any) { s["tokenContracts"] = map[string]any{"ERC20": ""} },
 	} {
 		changed := maps.Clone(settings)
 		change(changed)
@@ -157,6 +163,75 @@ func TestWalletAccounts(t *testing.T) {
 	}
 }
 
+func TestWalletPayees(t *testing.T) {
+	out := logged(t)
+	settings, dir := walletSettings(t)
+	full, err := readWallet(walletSettingsFile(t, dir, settings), walletSite)
+	checkLocal(t, err)
+	accounts, _, err := walletAccounts(full, localCluster{})
+	checkLocal(t, err)
+	service, err := walletPayees(full, accounts, localCluster{})
+	checkLocal(t, err)
+	if service.Letters != full.letters || service.Page != 20 || service.Life != accounts.Rules.Link || service.Checks.Contracts["ERC20"] == "" || !service.Checks.Country("DE") || service.Checks.Country("ZZ") || out.Len() != 0 {
+		t.Error("incomplete service", out)
+	}
+	// Only so many at once, and one of each customer.
+	for i := range walletPayouts {
+		if service.Gate.Enter(strconv.Itoa(i)) == nil {
+			t.Fatal("no room", i)
+		}
+	}
+	if service.Gate.Enter("one more") != nil {
+		t.Error("takes the connections of the other desks")
+	}
+	delete(settings, "tokenContracts")
+	bare, err := readWallet(walletSettingsFile(t, dir, settings), walletSite)
+	checkLocal(t, err)
+	if _, err = walletPayees(bare, accounts, localCluster{}); err != nil || strings.Count(out.String(), "合约地址") != 1 {
+		t.Error("says nothing about the contracts", err, out)
+	}
+	if _, err = walletPayees(&walletSetup{payouts: full.payouts}, accounts, localCluster{}); err == nil {
+		t.Error("targets without keys")
+	}
+	if _, err = walletPayees(&walletSetup{vault: full.vault}, accounts, localCluster{}); err == nil {
+		t.Error("targets without rules")
+	}
+}
+
+// Holder and bank count for the letter and for a repeat, never for the place itself.
+func TestCompareTarget(t *testing.T) {
+	texts := func(in payees.Target) [2]string {
+		t.Helper()
+		full, place, err := compareTarget(in)
+		checkLocal(t, err)
+		return [2]string{full.Reveal(), place.Reveal()}
+	}
+	ach := payees.Target{Rail: "USD_ABA", Holder: "Ann", Bank: "First", Number: "123456789", Code: "021000021"}
+	other := func(change func(*payees.Target)) [2]string { in := ach; change(&in); return texts(in) }
+	first := texts(ach)
+	if first[0] == first[1] {
+		t.Error("one text for both")
+	}
+	for name, in := range map[string]func(*payees.Target){"holder": func(t *payees.Target) { t.Holder = "Eve" }, "bank": func(t *payees.Target) { t.Bank = "Second" }} {
+		if got := other(in); got[0] == first[0] || got[1] != first[1] {
+			t.Error(name, "is a place")
+		}
+	}
+	for name, in := range map[string]func(*payees.Target){"number": func(t *payees.Target) { t.Number = "123456780" }, "code": func(t *payees.Target) { t.Code = "011000015" }, "rail": func(t *payees.Target) { t.Rail, t.Code = "USD_SWIFT", "BANKDEFF" }} {
+		if got := other(in); got[0] == first[0] || got[1] == first[1] {
+			t.Error(name, "is no place")
+		}
+	}
+	short, long := payees.Target{Rail: "USD_SWIFT", Number: "1234", Code: "BANKDEFF"}, payees.Target{Rail: "USD_SWIFT", Number: "1234", Code: "BANKDEFFXXX"}
+	const address = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+	if texts(short) != texts(long) || texts(payees.Target{Rail: "ERC20", Number: address}) != texts(payees.Target{Rail: "ERC20", Number: strings.ToLower(address)}) {
+		t.Error("two texts of one place")
+	}
+	if _, _, err := compareTarget(payees.Target{Rail: "BTC", Number: address}); err == nil {
+		t.Error("compared an unknown rail")
+	}
+}
+
 // Without the file the wallet starts, says so once and refuses its customers.
 func TestWalletService(t *testing.T) {
 	out := logged(t)
@@ -173,13 +248,13 @@ func TestWalletService(t *testing.T) {
 	}
 	s, err := newPersistentService(cfg, localCluster{})
 	checkLocal(t, err)
-	if s.accounts != nil || s.courier != nil || strings.Count(out.String(), "客户密钥") != 1 || call(s) != 503 {
+	if s.accounts != nil || s.payees != nil || s.courier != nil || strings.Count(out.String(), "客户密钥") != 1 || call(s) != 503 {
 		t.Error("serves customers without keys", out)
 	}
 	cfg.customers = full
 	s, err = newPersistentService(cfg, localCluster{})
 	checkLocal(t, err)
-	if s.accounts == nil || s.courier == nil || call(s) != 401 || strings.Contains(out.String(), "canary") {
+	if s.accounts == nil || s.payees == nil || s.courier == nil || call(s) != 401 || strings.Contains(out.String(), "canary") {
 		t.Error("customers are not served")
 	}
 	cfg.customers = &walletSetup{}

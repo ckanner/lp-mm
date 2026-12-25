@@ -299,6 +299,9 @@ var wallet = must(loadWallet(walletspec.WalletFormats, walletspec.WalletValues, 
 // TransactionExport is an engineering choice, the same on both ends.
 func TransactionExport() ExportRules { return wallet.export }
 
+// PageSize is the most that one page of a list holds.
+func PageSize() int { return wallet.pageSize }
+
 // Country reports an officially assigned ISO 3166-1 alpha-2 code.
 func Country(code string) bool { return slices.Contains(wallet.countries, code) }
 

@@ -14,8 +14,11 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/passhash"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/smtp"
+	"github.com/ckanner/lp-mm/backend/internal/adapters/wire"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
+	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	walletpb "github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 	"github.com/ckanner/lp-mm/backend/internal/gen/walletspec"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/ckanner/lp-mm/backend/internal/ports/docstore"
@@ -61,6 +64,10 @@ type walletFile struct {
 		Address       string `json:"address"`
 		AuthorityFile string `json:"authorityFile"`
 	} `json:"scanner"`
+	// TokenContracts are the USDT contracts of the networks that customers are paid on.
+	// They differ between the test networks and the real ones, so nothing knows them
+	// by itself. A network without one takes no payout targets.
+	TokenContracts map[string]string `json:"tokenContracts"`
 	// Facts are the keys that compare what the providers have reported. They are
 	// never those of the customers.
 	Facts *struct {
@@ -92,6 +99,7 @@ type walletSetup struct {
 	sender  mail.Sender
 	files   docstore.Keeper
 	scanner scan.Scanner
+	payouts payees.Checks
 	channel *walletChannel // Only for the process that speaks to the providers.
 }
 
@@ -134,11 +142,11 @@ func readWallet(path, origin string) (*walletSetup, error) {
 		return nil, err
 	}
 	current, others := vaultKeys(in.CurrentKey, in.Keys)
-	out := &walletSetup{}
+	out := &walletSetup{payouts: payees.Checks{Country: wire.Country, Contracts: in.TokenContracts}}
 	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
 		return nil, errConfig
 	}
-	if err = errors.Join(out.documents(in), out.channels(in)); err != nil {
+	if err = errors.Join(out.documents(in), out.channels(in)); err != nil || !out.payouts.Valid() {
 		return nil, errConfig
 	}
 	if in.SMTP == nil {
@@ -203,6 +211,38 @@ func walletApplications(in *walletSetup, db localCluster) (kyc.Service, error) {
 	}
 	// No provider of bank accounts is part of this program yet, so Banking stays off.
 	return kyc.Service{Entity: issuer, Store: store, Matrix: matrix, Files: in.files, Report: documentTrouble, Now: time.Now}, errors.Join(missing, unknown)
+}
+
+// walletPayouts is how many requests of the customers that move or bind money one
+// process works on. The rest of its connections belong to everybody else.
+const walletPayouts = 3
+
+// walletPayees assembles the payout targets over the same store and secrets.
+func walletPayees(in *walletSetup, accounts walletauth.Service, db localCluster) (payees.Service, error) {
+	store, err := postgres.NewWalletAuth(postgres.New(db.trading), issuer, in.vault, accounts.Rules)
+	out := payees.Service{Store: store, Funds: accounts, Checks: in.payouts, Compare: compareTarget, Letters: in.letters, Life: accounts.Rules.Link,
+		Gate: walletauth.NewGate(walletPayouts), Page: wire.PageSize()}
+	if len(in.payouts.Contracts) == 0 {
+		slog.Warn("钱包未配置代币合约地址，不能保存链上收款方式")
+	}
+	return out, errors.Join(err, out.Ready())
+}
+
+// compareTarget has the contract say what makes two targets the same.
+func compareTarget(t payees.Target) (full, place ports.Secret, err error) {
+	var bank *walletpb.BankTarget
+	var chain *walletpb.ChainTarget
+	if t.Currency() == "USD" {
+		bank = &walletpb.BankTarget{Rail: t.Rail, HolderName: t.Holder, BankName: t.Bank, AccountNumber: t.Number, RoutingNumber: &t.Code, SwiftCode: &t.Code}
+	} else {
+		chain = &walletpb.ChainTarget{Network: t.Rail, Address: t.Number}
+	}
+	full, err = wire.FullTarget(bank, chain)
+	if err != nil {
+		return full, place, err
+	}
+	place, err = wire.Destination(bank, chain)
+	return full, place, err
 }
 
 // walletAccounts assembles the use cases and, with a mail server, the courier.
