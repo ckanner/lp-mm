@@ -662,6 +662,7 @@
   "withdraw.discard": "放弃本次填写",
   "withdraw.earlier": "上面是已有的一笔提现，可能就是您刚才提交的那一笔。请先核对金额与收款方，确实需要再提一笔时，才继续本次提现。",
   "withdraw.unlike": "上面这笔提现已受理，但与您确认的内容不同。请勿再次提交，核对后请联系 {supportEmail}。",
+  "withdraw.unlikeEnded": "上面这笔提现已结束，它与您确认的内容不同。如有疑问，请联系 {supportEmail}。",
   "withdraw.number": "提现单号",
   "withdraw.target": "收款账户或地址",
   "withdraw.createdAt": "提交时间",

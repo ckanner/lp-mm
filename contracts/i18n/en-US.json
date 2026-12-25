@@ -662,6 +662,7 @@
   "withdraw.discard": "Discard what I entered",
   "withdraw.earlier": "The withdrawal above already exists and may be the one you have just submitted. Check its amount and recipient. Continue only if you really need another withdrawal.",
   "withdraw.unlike": "The withdrawal above was accepted, but it differs from what you confirmed. Please do not submit it again. Check it and contact {supportEmail}.",
+  "withdraw.unlikeEnded": "The withdrawal above has ended. It differs from what you confirmed. If you have questions, contact {supportEmail}.",
   "withdraw.number": "Withdrawal number",
   "withdraw.target": "Account or address",
   "withdraw.createdAt": "Submitted",

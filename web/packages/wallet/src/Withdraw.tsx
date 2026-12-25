@@ -423,7 +423,11 @@ function Progress({
       </dl>
       <Result order={order} />
       {offer && <p className="notice">{t("withdraw.earlier")}</p>}
-      {unlike && <p className="notice">{t("withdraw.unlike")}</p>}
+      {unlike && (
+        <p className="notice">
+          {t(status === "PROCESSING" ? "withdraw.unlike" : "withdraw.unlikeEnded")}
+        </p>
+      )}
       <div className="kyc-actions">
         <button type="button" className="wallet-plain" onClick={look}>
           {t("withdraw.refresh")}
@@ -440,7 +444,7 @@ function Progress({
             {t("withdraw.discard")}
           </button>
         )}
-        {!unlike && (
+        {!(unlike && status === "PROCESSING") && (
           <button
             type="button"
             className="wallet-plain"

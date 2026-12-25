@@ -157,11 +157,37 @@ test("RATE_LIMITED 一律先查原单：另一标签页用同一编号提交过�
   await expect(limited()).rejects.toThrow("RATE_LIMITED");
   expect(looks()).toBe(1);
   expect(withdrawal.read().doubt).toBeUndefined();
-  // Without an answer to that, nobody knows.
+  // Without an answer to that, nobody knows, whatever the server refuses next.
   for (const look of [lost, new WalletFailure("RATE_LIMITED")]) {
     await expect(limited(look)).rejects.toThrow("RATE_LIMITED");
     expect(withdrawal.read()).toMatchObject({ doubt: "unclear", offer: { plan } });
+    for (const name of ["INVALID_REQUEST", "UNAUTHENTICATED"] as const) {
+      gateway.call.mockRejectedValueOnce(new WalletFailure(name));
+      gateway.call.mockRejectedValueOnce(look);
+      await expect(withdrawal.submit(secrets, account)).rejects.toThrow(name);
+      expect(withdrawal.read().doubt, name).toBe("unclear");
+    }
   }
+  // A clear answer settles it, asked for by the customer or after the next refusal.
+  gateway.call.mockRejectedValueOnce(lost);
+  await expect(withdrawal.find(account)).rejects.toBe(lost);
+  expect(withdrawal.read().doubt).toBe("unclear");
+  await withdrawal.find(account);
+  expect(withdrawal.read().doubt).toBeUndefined();
+  expect(withdrawal.read().order).toBeUndefined();
+  const settled = looks();
+  await expect(send({}, { otp: "000000" })).rejects.toThrow("OTP_INVALID");
+  expect(looks()).toBe(settled);
+  await expect(limited(lost)).rejects.toThrow("RATE_LIMITED");
+  await expect(send({}, { otp: "000000" })).rejects.toThrow("OTP_INVALID");
+  expect(withdrawal.read().doubt).toBeUndefined();
+  // What is lost on the way may still arrive. Then nothing found is no answer.
+  await expect(limited(lost)).rejects.toThrow("RATE_LIMITED");
+  gateway.call.mockRejectedValueOnce(lost);
+  await expect(withdrawal.submit(secrets, account)).rejects.toBe(lost);
+  await expect(limited(lost)).rejects.toThrow("RATE_LIMITED");
+  await expect(withdrawal.find(account)).rejects.toThrow("lookup");
+  expect(withdrawal.read().doubt).toBe("unclear");
   const [input] = inputs() as [Input<"submitWithdrawal">];
   expect(await limited(undefined, { ...input, amount: "60", otp: code })).toBe("earlier");
   expect(withdrawal.read()).toMatchObject({ order: funds.orders[0], doubt: undefined });
@@ -285,6 +311,34 @@ test("编号下的原单金额、渠道或尾号不同时不冒认；内容不�
       return { ...funds.orders[0], ...change, clientWithdrawalId } as never;
     });
     expect(await next.withdrawal.submit(secrets, account), JSON.stringify(change)).toBe("earlier");
+  }
+});
+
+test("不符的答复晚到：页面正显示这一笔时补上标记，已经另办一笔时不影响", async () => {
+  for (const at of ["shown", "looking", "next"] as const) {
+    localStorage.clear();
+    const { withdrawal, gateway, plan, handlers, funds } = start();
+    await withdrawal.preview(plan, account);
+    let answer = () => {};
+    gateway.call.mockImplementationOnce(async (_, input) => {
+      const order = handlers.submitWithdrawal(input as Input<"submitWithdrawal">);
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return { ...order, feeAmount: "3.000000" };
+    });
+    const sending = withdrawal.submit(secrets, account);
+    withdrawal.clear();
+    const stop = at === "looking" ? () => {} : withdrawal.follow(account, () => {}, false);
+    await vi.advanceTimersByTimeAsync(0);
+    const { order } = withdrawal.read();
+    expect(order).toBe(at === "looking" ? undefined : funds.orders[0]);
+    stop();
+    if (at === "next" && order) withdrawal.next(order);
+    expect(withdrawal.read().unlike).toBeFalsy();
+    answer();
+    expect(await sending).toBe("unlike");
+    expect(Boolean(withdrawal.read().unlike), at).toBe(at !== "next");
   }
 });
 
