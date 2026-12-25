@@ -254,6 +254,8 @@ test("资金 · 另一标签页退出后，填写中的目标当场清除，链�
   await expect(page.getByRole("heading", { level: 1, name: on.t("page.signIn") })).toBeVisible();
   expect(await readable(page)).not.toContain(address);
   await other.goto(server.link("recipients"));
+  // The heading was there before. This line says that the page has taken the letter in.
+  await expect(other.getByText(on.t("link.signIn"), { exact: true })).toBeVisible();
   await expect(other.getByRole("heading", { level: 1, name: on.t("page.signIn") })).toBeVisible();
   expect(await readable(other)).not.toContain(server.bank.funds.token);
   expect(await readable(page)).not.toContain(server.bank.funds.token);

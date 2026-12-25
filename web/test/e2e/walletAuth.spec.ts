@@ -109,6 +109,8 @@ for (const width of [375, 1280])
       await on.press("action.signOut");
       await on.title("page.signIn");
       await page.goto(`${origin}/app#/forgot-password`);
+      // The page changes just after the address. Until then the sign-in form has the same field.
+      await on.title("page.forgotPassword");
       await on.fill({ "form.email": customer });
       await on.press("forgot.send");
       await on.see("sent.forgot", { email: customer });
