@@ -382,6 +382,49 @@ test("提交被拒后的读取与重新保存晚到时，下一位客户的页�
   }
 });
 
+test("提交前的保存晚到时，不拿下一位客户的内容去保存、检查或提交", async () => {
+  // The change of customer meets every step between the answer and the submission.
+  for (let steps = 0; steps < 8; steps += 1) {
+    const { app, server, gateway, saves } = start(draftOf("elsewhere"));
+    app.write("city", "Mine");
+    app.write("declaration", "true");
+    const call = gateway.call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+    let switched = Promise.resolve();
+    gateway.call.mockImplementation(async (asked, ...rest) => {
+      const answer = await call(asked, ...rest);
+      if (asked === "saveKycDraft")
+        switched = (async () => {
+          for (let i = 0; i < steps; i += 1) await undefined;
+          app.own("U0002");
+          app.choose("BUSINESS");
+        })();
+      return answer;
+    });
+    await app.submit(account);
+    await switched;
+    await flush();
+    const sent = gateway.call.mock.calls.filter(([name]) => name === "submitKyc");
+    // It may have left before the change, but never with what came after it.
+    for (const [, input] of sent) expect(input).toMatchObject({ revision: "4" });
+    expect(saves(), `${steps}`).toHaveLength(1);
+    expect(server.draft?.fields.city).toBe("Mine");
+    expect(app.read(), `${steps}`).toMatchObject({ type: "BUSINESS", flaws: [], draft: undefined });
+    expect(app.content()?.owners).toHaveLength(1);
+  }
+});
+
+test("换了客户后才得知草稿已不存在，不影响下一位客户的页面", async () => {
+  const { app, gateway } = start(draftOf("elsewhere"));
+  app.write("city", "Mine");
+  gateway.call.mockImplementation(async (name) => {
+    if (name === "saveKycDraft") throw new WalletFailure("KYC_STALE");
+    app.own("U0002");
+    throw new WalletFailure("NOT_FOUND");
+  });
+  await expect(app.save(account)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  expect(app.read().outdated).toBe(false);
+});
+
 test("提交因版本已旧被拒而内容其实相同时，如实说明没有提交", async () => {
   const { app, gateway, server } = start(draftOf("elsewhere"));
   app.write("declaration", "true");

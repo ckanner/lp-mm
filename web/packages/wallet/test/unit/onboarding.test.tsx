@@ -392,6 +392,20 @@ test("服务端故障不说成附件较多：没有给出时间的拒绝只说�
   expect(screen.queryByText(t("kyc.paper.busy"))).toBeNull();
 });
 
+test("选附件前保存草稿失败，不说成附件较多，可以立即重传", async () => {
+  const { gateway } = open();
+  await form();
+  await user.click(screen.getByRole("radio", { name: t("applicantType.INDIVIDUAL") }));
+  const slot = t("kyc.slot.passport");
+  gateway.call.mockRejectedValueOnce(new WalletFailure("UNAVAILABLE"));
+  await press(`${t("kyc.paper.choose")} ${slot}`);
+  const again = await screen.findByRole("button", { name: `${t("kyc.paper.retry")} ${slot}` });
+  expect(screen.getAllByText(t("problem.UNAVAILABLE"))[0]).toBeVisible();
+  expect(screen.queryByText(t("kyc.paper.busy"))).toBeNull();
+  expect(again).toHaveAttribute("aria-disabled", "false");
+  expect(gateway.upload).not.toHaveBeenCalled();
+});
+
 test("冲突未解决时不能重传", async () => {
   const waiting = paperOf(9, "addressProof", { scanStatus: "QUARANTINED" });
   const { server, gateway } = open([draftOf("elsewhere", { attachments: [waiting] })]);
