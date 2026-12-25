@@ -1,10 +1,4 @@
-import {
-  type Currency,
-  compareAmounts,
-  keccak,
-  type Rail,
-  walletValues,
-} from "@lpmm/contracts/wallet";
+import { type Currency, compareAmounts, type Rail, walletValues } from "@lpmm/contracts/wallet";
 import {
   type Gateway,
   type Input,
@@ -13,6 +7,7 @@ import {
   type Session,
   WalletFailure,
 } from "./api";
+import { createIntent, type Entry, keeps, placeOf as place } from "./intent";
 import { endsWith, numberOf, type Wanted } from "./recipient";
 
 export type Order = Output<"submitWithdrawal">;
@@ -55,11 +50,8 @@ export const currencyOf = (rail: string): Currency => walletValues.rails[rail as
 const same = (left: string, right: string, rail: Rail) =>
   compareAmounts(left, right, currencyOf(rail)) === 0;
 
-/** Where the number of a customer is kept. Who that is cannot be read there. */
-export function placeOf(uid: string): string {
-  const digest = keccak(uid).slice(0, 2);
-  return `lpmm:withdrawal:wallet:${digest.map((part) => part.toString(16).padStart(16, "0")).join("")}`;
-}
+const kind = "withdrawal";
+export const placeOf = (uid: string) => place(kind, uid);
 
 /** Everything but the number, the secrets and the token, like the digest of the server. */
 function contentOf({ plan: { amount, bearer, email, to }, terms: { feeRevision } }: Offer) {
@@ -125,22 +117,14 @@ export type Withdrawal = Readonly<{
 export type News = Readonly<{ error?: unknown; over: boolean }>;
 const patience = 600000;
 
-/**
- * One intent has one number. It is on disk before the request leaves, and nothing else
- * is: no amount, no target, no secret. So a reload, another tab or the next sign-in of
- * the same customer finds the order again, and a second one cannot come about.
- */
 export function createWithdrawal(gateway: Gateway): Withdrawal {
   let state: Withdrawing = {};
   let customer: string | undefined;
   // Whatever was under way for somebody else, or was given up, has no say any more.
   let life = {};
-  // The number this tab has sent, whether it made it, and what went out under it without
-  // a clear answer. After a reload that is not known any more, and then an order that is
-  // found is never taken for the last request.
-  // "limited": a limit was the answer, and no lookup has told since whether another tab has
-  // an order under the number.
-  let entry: { id: string; mine: boolean; tried: Offer[]; limited?: boolean } | undefined;
+  // After a reload there is none, and then an order that is found is never taken for the
+  // last request.
+  let entry: Entry<Offer> | undefined;
   // The number of the order that the server has accepted otherwise than agreed to.
   let odd: string | undefined;
   // How much longer the page may ask by itself. Only something that the customer does
@@ -152,22 +136,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     for (const listener of listeners) listener();
   }
   const keyOf = () => placeOf(`${customer}`);
-  function kept(): string | undefined {
-    try {
-      const id = localStorage.getItem(keyOf()) ?? "";
-      return /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  function claim() {
-    const id = kept() ?? entry?.id;
-    if (!entry || entry.id !== id)
-      entry = { id: id ?? crypto.randomUUID(), mine: id === undefined, tried: [] };
-    // It throws when the number would not be there after a reload. Nothing is sent then.
-    localStorage.setItem(keyOf(), entry.id);
-    return entry;
-  }
+  const { kept, claim } = createIntent<Offer>(keyOf);
   function clear() {
     life = {};
     budget = { left: patience };
@@ -243,16 +212,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       clear();
     },
     clear,
-    keeps() {
-      const key = "lpmm:withdrawal:check";
-      try {
-        localStorage.setItem(key, "1");
-        localStorage.removeItem(key);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    keeps: () => keeps(kind),
     resume: () => publish({ before: undefined }),
     choose: (to) => publish({ to, offer: undefined }),
     edit: () => publish({ offer: undefined }),
@@ -271,7 +231,8 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         await find(session);
         return "earlier";
       }
-      const sending = claim();
+      const sending = claim(entry);
+      entry = sending;
       const { id, mine, tried } = sending;
       const content = contentOf(offer);
       const sent = JSON.stringify(content);
