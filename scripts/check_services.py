@@ -215,7 +215,7 @@ def check_local(root):
         svc.tls(root)
         for action in ("migrate", "seed"):
             svc.maintenance(root, action)
-        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json")]
+        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")]
         svc.maintenance(root, "onboard", "test-alpha")
         other = (root / "users-test-alpha.json").read_bytes()
         svc.maintenance(root, "onboard", "test-alpha")
@@ -260,7 +260,7 @@ def check_local(root):
         svc.maintenance(root, "seed")
         check_registry(root)
         check_wallet_roles(root)
-        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
+        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")],
                 "重启或初始化重放改变了凭证")
         # Neither API depends on its sibling or the worker to read the primary.
         with check_service(root, "web-platform"), check_service(root, "platform"):
