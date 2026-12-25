@@ -317,6 +317,7 @@ func ruleRefusals() []refusal {
 		alone("open action with a fee", result, "hold_action", "a4", "charged_fee=1"),
 		alone("open action with a journal", result, "hold_action", "a4", "journal_id=(SELECT min(id) FROM journals)"),
 		alone("late payment with a fee", "wallet_hold_late", "hold_action", "a1", "late_payout_id='r1',amount=41,charged_fee=1"),
+		alone("request number with a slash", "wallet_withdrawals_client_withdrawal_id_check", "withdrawal", "x6", "client_withdrawal_id='c/1'"),
 		alone("unknown with a refund", stage, "withdrawal", "x6", "released=1,remaining_frozen=999"),
 		alone("unknown with nothing left", stage, "withdrawal", "x6", "settled=998,charged_fee=2,remaining_frozen=0"),
 		alone("unknown with only a fee", stage, "withdrawal", "x6", "charged_fee=1,remaining_frozen=999"),

@@ -51,6 +51,7 @@ var keyGroups = []keyGroup{
 		"kyc_paired_reviews.reason_key_version", "kyc_paired_reviews.decision_key_version", "kyc_review_events.note_key_version", "kyc_attachments.dek_key_version"}, (*WalletAuth).rekeyKYC},
 	{[]string{"channel_transfers"}, []string{"channel_transfers.counterparty_key_version"}, (*WalletAuth).rekeyTransfer},
 	{[]string{"channel_cases"}, []string{"channel_cases.content_hmac_key_version", "channel_cases.evidence_key_version", "channel_cases.replaced_key_version"}, (*WalletAuth).rekeyCase},
+	{[]string{"wallet_beneficiaries"}, []string{"wallet_beneficiaries.intent_hmac_key_version", "wallet_beneficiaries.target_key_version", "wallet_beneficiaries.target_hmac_key_version"}, (*WalletAuth).rekeyPayee},
 }
 
 // Rekey moves every row that can be computed again to the current key. The owner

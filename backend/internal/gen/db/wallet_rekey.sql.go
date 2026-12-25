@@ -535,6 +535,50 @@ func (q *Queries) NextWalletMailKey(ctx context.Context, arg NextWalletMailKeyPa
 	return i, err
 }
 
+const nextWalletPayeeKey = `-- name: NextWalletPayeeKey :one
+SELECT beneficiary_id, wallet_account_id, rail, display_target, intent_hmac, coalesce(intent_hmac_key_version, 0)::integer AS intent_hmac_key_version, target_cipher, target_key_version, target_hmac, target_hmac_key_version
+FROM wallet_beneficiaries WHERE entity_id = $1 AND beneficiary_id > $2
+    AND least(intent_hmac_key_version, target_key_version, target_hmac_key_version) < $3::integer ORDER BY beneficiary_id LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextWalletPayeeKeyParams struct {
+	EntityID   string
+	After      string
+	KeyVersion int32
+}
+
+type NextWalletPayeeKeyRow struct {
+	BeneficiaryID        string
+	WalletAccountID      string
+	Rail                 string
+	DisplayTarget        string
+	IntentHmac           []byte
+	IntentHmacKeyVersion int32
+	TargetCipher         []byte
+	TargetKeyVersion     int32
+	TargetHmac           []byte
+	TargetHmacKeyVersion int32
+}
+
+// One that a withdrawal has saved along the way has no intent.
+func (q *Queries) NextWalletPayeeKey(ctx context.Context, arg NextWalletPayeeKeyParams) (NextWalletPayeeKeyRow, error) {
+	row := q.db.QueryRow(ctx, nextWalletPayeeKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var i NextWalletPayeeKeyRow
+	err := row.Scan(
+		&i.BeneficiaryID,
+		&i.WalletAccountID,
+		&i.Rail,
+		&i.DisplayTarget,
+		&i.IntentHmac,
+		&i.IntentHmacKeyVersion,
+		&i.TargetCipher,
+		&i.TargetKeyVersion,
+		&i.TargetHmac,
+		&i.TargetHmacKeyVersion,
+	)
+	return i, err
+}
+
 const nextWalletUserKey = `-- name: NextWalletUserKey :one
 SELECT u.uid, u.email_cipher, u.email_key_version, u.email_hmac, u.email_hmac_key_version FROM wallet_users u
 WHERE u.entity_id = $1 AND u.uid > $2 AND (least(u.email_hmac_key_version, u.email_key_version) < $3::integer
@@ -596,7 +640,6 @@ func (q *Queries) OpenWalletKeys(ctx context.Context, arg OpenWalletKeysParams) 
 const otherWalletKeys = `-- name: OtherWalletKeys :many
 SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     SELECT 'wallet_virtual_accounts' AS table_name, count(*) AS rows FROM wallet_virtual_accounts WHERE details_key_version <> $1::integer OR account_hmac_key_version <> $1::integer
-    UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer OR target_hmac_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer OR evidence_key_version <> $1::integer OR counterparty_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> $1::integer
@@ -917,6 +960,33 @@ func (q *Queries) RekeyWalletMail(ctx context.Context, arg RekeyWalletMailParams
 	return err
 }
 
+const rekeyWalletPayee = `-- name: RekeyWalletPayee :exec
+UPDATE wallet_beneficiaries SET target_cipher = $1, target_key_version = $2::integer, target_hmac = $3, target_hmac_key_version = $2::integer,
+    intent_hmac = $4::bytea, intent_hmac_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END
+WHERE entity_id = $5 AND beneficiary_id = $6
+`
+
+type RekeyWalletPayeeParams struct {
+	TargetCipher  []byte
+	KeyVersion    int32
+	TargetHmac    []byte
+	IntentHmac    []byte
+	EntityID      string
+	BeneficiaryID string
+}
+
+func (q *Queries) RekeyWalletPayee(ctx context.Context, arg RekeyWalletPayeeParams) error {
+	_, err := q.db.Exec(ctx, rekeyWalletPayee,
+		arg.TargetCipher,
+		arg.KeyVersion,
+		arg.TargetHmac,
+		arg.IntentHmac,
+		arg.EntityID,
+		arg.BeneficiaryID,
+	)
+	return err
+}
+
 const rekeyWalletToken = `-- name: RekeyWalletToken :exec
 UPDATE wallet_email_tokens SET target_email_hmac = $1, target_email_hmac_key_version = $2 WHERE token_hash = $3
 `
@@ -1026,6 +1096,9 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     UNION ALL SELECT 'channel_transfers', count(*), 0 FROM channel_transfers WHERE counterparty_key_version <> $1::integer
     UNION ALL SELECT 'channel_cases', count(*), 0 FROM channel_cases WHERE content_hmac_key_version <> $1::integer OR evidence_key_version <> $1::integer
         OR replaced_key_version <> $1::integer
+    -- Withdrawals name a payout target for ever, also a deleted one.
+    UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer
+        OR target_hmac_key_version <> $1::integer
 ) held WHERE held.table_name = ANY($2::text[]) ORDER BY array_position($2::text[], held.table_name)
 `
 

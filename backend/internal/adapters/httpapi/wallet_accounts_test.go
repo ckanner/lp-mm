@@ -17,6 +17,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
+	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
@@ -51,6 +52,7 @@ type clerk struct {
 	paper  kyc.Paper
 	order  kyc.Request
 	far    kyc.Progress
+	payee  payees.Payee
 }
 
 func newClerk() *clerk { return &clerk{live: authn.Issue(), next: authn.Issue(), scope: "FULL"} }
@@ -118,7 +120,7 @@ type counter struct {
 func counterFor(t *testing.T, b Browser, k *clerk) counter {
 	t.Helper()
 	w := walletFor(b)
-	w.Accounts, w.Applications, w.Decode, w.Encode = k, k, protojson.Unmarshal, func(m proto.Message) ([]byte, error) { return protojson.Marshal(m) }
+	w.Accounts, w.Applications, w.Payees, w.Decode, w.Encode = k, k, k, protojson.Unmarshal, func(m proto.Message) ([]byte, error) { return protojson.Marshal(m) }
 	w.Problem = func(code, _, retry string, fields []string) (int, []byte) {
 		status := map[string]int{"UNAUTHENTICATED": 401, "FORBIDDEN": 403, "INVALID_REQUEST": 400, "RATE_LIMITED": 429}[code]
 		if status == 0 {
@@ -324,6 +326,7 @@ func TestWalletRefusals(t *testing.T) {
 	bodies := map[string]proto.Message{registerRoute: &wallet.RegisterRequest{Email: "person@example.test"}, signInRoute: signInBody, verifyRoute: &wallet.TokenRequest{Token: "the link"},
 		renewRoute: &wallet.Nothing{}, signOutRoute: &wallet.Nothing{}, sendRoute: &wallet.Nothing{}}
 	maps.Copy(bodies, securityBodies)
+	maps.Copy(bodies, payeeBody)
 	for route, body := range bodies {
 		for _, bad := range []struct {
 			err    error
@@ -345,7 +348,7 @@ func TestWalletRefusals(t *testing.T) {
 			c.expect(route+" text", c.call(route, body, "Content-Type", "text/plain"), 400, "INVALID_REQUEST")
 		}
 		c.expect(route+" query", c.call(route+"?a=1", body), 400, "INVALID_REQUEST")
-		if !slices.Contains([]string{readChangeRoute, cancelChangeRoute, readRecoveryRoute, readDraftRoute}, route) {
+		if !slices.Contains([]string{readChangeRoute, cancelChangeRoute, readRecoveryRoute, readDraftRoute, payeesRoute, findPayeeRoute, deletePayeeRoute}, route) {
 			c.expect(route+" body", c.call(route, nil), 400, "INVALID_REQUEST")
 		}
 		c.expect(route+" origin", c.call(route, body, "Origin", "https://platform.localhost:4166"), 403, "FORBIDDEN")
@@ -378,7 +381,8 @@ func TestWalletClientAddress(t *testing.T) {
 
 func TestWalletAccountsBinding(t *testing.T) {
 	c := counterFor(t, browserFor(id.Wallet), newClerk())
-	for name, change := range map[string]func(*Wallet){"decoder": func(w *Wallet) { w.Decode = nil }, "encoder": func(w *Wallet) { w.Encode = nil }} {
+	for name, change := range map[string]func(*Wallet){"decoder": func(w *Wallet) { w.Decode = nil }, "encoder": func(w *Wallet) { w.Encode = nil },
+		"form": func(w *Wallet) { w.Applications = nil }, "payout target": func(w *Wallet) { w.Payees = nil }} {
 		w := c.Wallet
 		if change(&w); w.Bind(CustomerWallet(inertListener{})) != id.ErrInvalid {
 			t.Error("accounts without a", name)

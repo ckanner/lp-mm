@@ -318,7 +318,7 @@ describe("中英双语文案", () => {
       const lines = table["mail.verifyBeneficiary.body"].split("\n");
       expect(lines).toContain("{label}");
       expect(lines).toContain("{target}");
-      expect(placeholders(table["mail.target.bank"])).toEqual(["bank", "holder", "last4", "rail"]);
+      expect(placeholders(table["mail.target.bank"])).toEqual(["bank", "holder", "rail", "tail"]);
       expect(placeholders(table["mail.target.chain"])).toEqual(["address", "rail"]);
     }
   });

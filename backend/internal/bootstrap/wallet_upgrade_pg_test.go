@@ -25,6 +25,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
@@ -610,7 +611,11 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if draft, err := papers.ReadDraft(ctx, me); err != nil || draft.Form.Fields["companyName"] != "Second Ltd" {
 		t.Fatal("the draft did not move to the next key", err)
 	}
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=21 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	// The deleted target has moved as well.
+	if saved, err := service.Store.(*postgres.WalletAuth).PayeeByNumber(ctx, session.UID, "payee-1"); err != nil || saved.Holder != "Ann Example" {
+		t.Fatal("the payout target did not move to the next key", err)
+	}
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=24 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=8 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")
@@ -653,6 +658,7 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	now := time.Now()
 	pass, err = service.ConfirmTotp(ctx, from, pass.Session, enrolled.ID, walletCode(t, enrolled.Secret, now))
 	checkLocal(t, err)
+	testWalletPayees(t, owner, worker, service, vault, pass.Session, fund, walletCode(t, enrolled.Secret, now.Add(30*time.Second)), link)
 	next := ports.NewSecret("next@example.test")
 	_, err = service.ChangeEmail(ctx, from, pass.Session, walletauth.EmailRequest{Password: in.Password, Email: next, Code: walletCode(t, enrolled.Secret, now.Add(30*time.Second))})
 	checkLocal(t, err)
@@ -728,6 +734,49 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 		t.Fatal("a change without a cooldown")
 	}
 	return in
+}
+
+// The rights of the service are enough to save a payout target, to find it again and
+// to delete it. The code is given back for whoever comes next.
+func testWalletPayees(t *testing.T, owner, worker *pgxpool.Pool, accounts walletauth.Service, vault *postgres.Vault, who walletauth.Session, fund, code ports.Secret, link func(string) ports.Secret) {
+	t.Helper()
+	ctx, from := t.Context(), walletauth.Origin{Address: "192.0.2.1", RequestID: "R1"}
+	aside := func(sql string) {
+		t.Helper()
+		_, err := owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; "+strings.ReplaceAll(sql, "$1", who.UID)+"; COMMIT")
+		checkLocal(t, err)
+	}
+	aside(`INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id,status) VALUES('issuer','payer','$1','party1','ACTIVE');
+		UPDATE wallet_security_cooldowns SET created_at=created_at-interval '25 hours' WHERE uid='$1'`)
+	desk, err := walletPayees(&walletSetup{vault: vault, letters: accounts.Letters, payouts: payees.Checks{Country: func(string) bool { return true }}}, accounts, localCluster{trading: worker})
+	checkLocal(t, err)
+	in := payees.Request{Number: "payee-1", Label: "mine", Target: payees.Target{Rail: "USD_ABA", Holder: "Ann Example", Bank: "First Example Bank", Number: "00123456789", Code: "021000021"}, FundPassword: fund, Code: code}
+	_, err = desk.Mail(ctx, from, who, in.Label, in.Target)
+	checkLocal(t, err)
+	in.Token = ports.NewSecret("another link")
+	if _, err = desk.Add(ctx, from, who, in); !errors.Is(err, walletauth.ErrToken) {
+		t.Fatal("saved without the link", err)
+	}
+	in.Token = link("mail.verifyBeneficiary")
+	saved, err := desk.Add(ctx, from, who, in)
+	checkLocal(t, err)
+	again, err := desk.Add(ctx, from, who, in)
+	if checkLocal(t, err); again != saved {
+		t.Fatal("saved twice")
+	}
+	in.Label = "another"
+	if _, err = desk.Add(ctx, from, who, in); !errors.Is(err, walletauth.ErrConflict) {
+		t.Fatal("two targets under one number", err)
+	}
+	page, err := desk.List(ctx, who, "", 0)
+	if checkLocal(t, err); len(page.Items) != 1 || page.Items[0] != saved {
+		t.Fatal("wrong list")
+	}
+	checkLocal(t, desk.Delete(ctx, from, who, saved.ID))
+	if gone, err := desk.Lookup(ctx, who, "payee-1"); err != nil || gone.DeletedAt.IsZero() || gone.Label != "mine" {
+		t.Fatal("the number is forgotten", err)
+	}
+	aside("UPDATE wallet_totp_factors SET last_step=last_step-1 WHERE uid='$1' AND status='ACTIVE'")
 }
 
 // walletReviewer signs one of the compliance staff in with the rights of the service.

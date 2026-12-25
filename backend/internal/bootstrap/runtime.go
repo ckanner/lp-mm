@@ -103,7 +103,10 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return errConfig
 	}
 	customers, err := readWallet(r.WalletFile, r.WalletOrigin)
-	if err != nil || !customers.fits(r.Action) {
+	if err != nil {
+		return err // It names the network whose contract is wrong.
+	}
+	if !customers.fits(r.Action) {
 		return errConfig
 	}
 	var reviewer *postgres.ReviewKeys

@@ -169,7 +169,7 @@ CREATE TABLE wallet_convert_orders (
     entity_id text NOT NULL,
     order_id text NOT NULL CHECK (order_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     wallet_account_id text NOT NULL,
-    client_order_id text NOT NULL CHECK (client_order_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    client_order_id text NOT NULL CHECK (client_order_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
     -- Keyed digest of the whole request. The same number with other content is a
     -- conflict and never a second order.
     intent_hmac bytea NOT NULL CHECK (octet_length(intent_hmac) = 32),
