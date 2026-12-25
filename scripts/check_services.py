@@ -38,6 +38,14 @@ PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
 SIGNED_IN = set()
 
 
+def wallet_tables():
+    """The number that the program itself insists on before it starts. There is no second copy to forget."""
+    text = (local.BACKEND / "internal/bootstrap/runtime_database.go").read_text(encoding="utf-8")
+    found = re.findall(r"SELECT count\(\*\)=(\d+) FROM pg_class c", text)
+    require(len(found) == 1, "程序中的钱包表数不是恰好一处")
+    return int(found[0])
+
+
 # The synthetic market needs the test program for the worker, the seed and the
 # platform that quotes from it. The other processes run the released program.
 RELEASED = "lpmm-release"
@@ -136,7 +144,7 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 58, "钱包业务表数量不符")
+    require(len(tables) == wallet_tables(), "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
