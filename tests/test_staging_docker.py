@@ -217,7 +217,7 @@ class DockerReleaseTest(unittest.TestCase):
         def drawn(cmd, **options):
             self.assertEqual(cmd[:2] + cmd[-5:], ["docker", "run", "local", "-code", "/page/code", "-type", cmd[-1]])
             self.assertIn("/page/lpmm-page", cmd)
-            height = {"application/pdf": 800, "image/png": 1000}[cmd[-1]]
+            height = {"application/pdf": 800, "image/png": 850}[cmd[-1]]
             self.assertTrue(options["input"].startswith(b"%PDF" if height == 800 else b"\x89PNG"))
             head = json.dumps({"Width": 1600, "Height": height, "Pages": 1, "Refused": "", **change.pop("head", {})}).encode()
             answer = {"returncode": 0, "stdout": head + b"\n" + half * height, "stderr": b"", **change}

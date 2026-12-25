@@ -84,12 +84,14 @@ func TestMemoryOfPhotos(t *testing.T) {
 		body []byte
 		want pageimage.Reason
 	}{
-		"fits": {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 8192, 5120), pageimage.Damaged}, "does not fit": {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 8192, 5121), pageimage.TooLarge},
+		"fits": {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 8192, 4352), pageimage.Damaged}, "does not fit": {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 8192, 4353), pageimage.TooLarge},
+		// A sheet of A4 at 600 dots per inch.
+		"a scan":      {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 4961, 7016), pageimage.Damaged},
 		"many pixels": {pageimage.PNG, claims(thin, 8192, 6400), pageimage.Damaged}, "too many": {pageimage.PNG, claims(thin, 8192, 6401), pageimage.TooLarge},
 		// A scan in grey takes one byte a pixel, so only the number of pixels stops it.
 		"grey": {pageimage.PNG, claims(plain, 8192, 6400), pageimage.Damaged}, "too much grey": {pageimage.PNG, claims(plain, 8192, 6401), pageimage.TooLarge},
-		"clear grey": {pageimage.PNG, claims(clear(plain), 8192, 5120), pageimage.Damaged}, "too much clear grey": {pageimage.PNG, claims(clear(plain), 8192, 5121), pageimage.TooLarge},
-		"scans": {pageimage.JPEG, gradual(3352, 3352), pageimage.TooLarge}, "an empty photo": {pageimage.JPEG, gradual(8, 0), pageimage.Damaged},
+		"clear grey": {pageimage.PNG, claims(clear(plain), 8192, 4352), pageimage.Damaged}, "too much clear grey": {pageimage.PNG, claims(clear(plain), 8192, 4353), pageimage.TooLarge},
+		"scans": {pageimage.JPEG, gradual(3088, 3088), pageimage.TooLarge}, "an empty photo": {pageimage.JPEG, gradual(8, 0), pageimage.Damaged},
 	} {
 		if h, _ := view(t, x.kind, x.body); h.Refused != x.want {
 			t.Error(name, h)

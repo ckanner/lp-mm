@@ -99,6 +99,13 @@ func TestMarkedSize(t *testing.T) {
 	if same < Side*Side*2 {
 		t.Error("changed more", same)
 	}
+	// This is the noise that is packed worst of those that were tried.
+	for i := range noise.Pix {
+		noise.Pix[i] = byte(max(0, min(255, 128+64*dice.NormFloat64()))) | map[bool]byte{true: 255}[i%4 == 3]
+	}
+	if n := len(Mark(noise, "ops", time.Time{}, "n")); n <= most || n > 60*1_000_000/8*9/10 {
+		t.Error("not within a minute, with some of it to spare", n)
+	}
 	// What is small enough keeps every bit.
 	img, err = png.Decode(bytes.NewReader(Mark(sheet(Side, Side, color.Gray{Y: 131}), "ops", time.Time{}, "n")))
 	if err != nil || img.(*image.RGBA).Pix[0] != 131 && img.(*image.RGBA).Pix[0] != 78 && img.(*image.RGBA).Pix[0] != 180 {

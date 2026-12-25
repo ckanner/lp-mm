@@ -4,18 +4,42 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/pageimage"
 )
+
+// memory gives MiB from the status of this process. The highest that it ever had
+// starts again with every call.
+func memory(t *testing.T, name string) int {
+	t.Helper()
+	debug.FreeOSMemory()
+	status, err := os.ReadFile("/proc/self/status")
+	line := regexp.MustCompile("(?m)^" + name + `:\s+(\d+) kB$`).FindSubmatch(status)
+	if err != nil || line == nil {
+		t.Fatal(string(status), err)
+	}
+	if err := os.WriteFile("/proc/self/clear_refs", []byte("5"), 0); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := strconv.Atoi(string(line[1]))
+	return n >> 10
+}
 
 // The operations API and this program, built and put together as a release has them.
 func TestRelease(t *testing.T) {
@@ -55,6 +79,33 @@ func TestRelease(t *testing.T) {
 	if _, err := c.Page(t.Context(), pageimage.PDF, bytes.Repeat([]byte("%PDF-"), 99), 1); !errors.Is(err, pageimage.Damaged) {
 		t.Error(err)
 	}
+	// What the other side of the pipe takes for a page: the document as it is stored and
+	// as it was sent, the answer, and the marked picture of a page full of noise, which
+	// is packed twice. The notes for operators quote it.
+	noise := image.NewRGBA(image.Rect(0, 0, pageimage.Side, pageimage.Side))
+	_, _ = rand.Read(noise.Pix)
+	for i := range noise.Pix {
+		if noise.Pix[i] &= 0xf8; i%4 == 3 {
+			noise.Pix[i] = 255
+		}
+	}
+	var sent bytes.Buffer
+	if err := png.Encode(&sent, noise); err != nil || sent.Len() < 9<<19 || sent.Len() > pageimage.MaxBody {
+		t.Fatal(sent.Len(), err)
+	}
+	before := memory(t, "VmRSS")
+	stored := bytes.Clone(sent.Bytes())
+	p, err := c.Page(t.Context(), pageimage.PNG, sent.Bytes(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = rand.Read(p.Image.Pix)
+	for i := 3; i < len(p.Image.Pix); i += 4 {
+		p.Image.Pix[i] = 255
+	}
+	shown := pageimage.Mark(p.Image, "compliance-a", time.Now(), "op-12345678")
+	t.Logf("the operations API takes %d MiB more for a page of %d bytes, which becomes %d bytes", memory(t, "VmHWM")-before, len(stored), len(shown))
+
 	// Code for another processor, or that was changed together with its list.
 	files, err := filepath.Glob(filepath.Join(dir, "code", "*", "*"))
 	if err != nil || len(files) != 1 {

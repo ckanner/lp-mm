@@ -120,7 +120,7 @@ def picture(width, height):
 
 def pages(image, run):
     """The program for documents confines itself in this very container and draws. The picture is the largest that it takes."""
-    for kind, body, size in (("application/pdf", PDF, (1600, 800)), ("image/png", picture(8192, 5120), (1600, 1000))):
+    for kind, body, size in (("application/pdf", PDF, (1600, 800)), ("image/png", picture(8192, 4352), (1600, 850))):
         done = subprocess.run([*run, "--rm", "-i", "--entrypoint", "/page/lpmm-page", "-e", "GOMAXPROCS=2", "-e", "GOMEMLIMIT=64MiB",
                                image, "-code", "/page/code", "-type", kind], input=body, capture_output=True, timeout=60)
         head, _, pixels = done.stdout.partition(b"\n")

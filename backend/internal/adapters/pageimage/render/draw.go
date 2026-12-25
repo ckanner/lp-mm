@@ -28,6 +28,7 @@ const (
 	minPoints = 1         // Of the shorter side of a page.
 	maxPoints = 14400     // Of the side of a page, as Acrobat has it.
 	linear    = 128 << 20 // Bytes of the memory in which a PDF is drawn.
+	budget    = 272 << 20 // Bytes of data for the whole process. TestRoom says what is left.
 )
 
 // picture decodes a photo, unless that takes more memory than there is. What else is

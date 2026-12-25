@@ -8,10 +8,11 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/pageimage"
 )
 
-// decoded is the most memory for the picture itself. A process may have 256 MiB of
-// data. The file, the answer and Go need less than the rest. Rare layouts take more
-// than the estimates below. Then the kernel refuses, and the process ends.
-const decoded = 160 << 20
+// decoded is the most memory for the picture itself, which is enough for a sheet of
+// A4 in colours at 600 dots per inch. The file, the answer and Go took 92 MiB more
+// when that was measured (TestRoom). Rare layouts take more than the estimates below.
+// Then the kernel refuses, and the process ends.
+const decoded = 136 << 20
 
 // Markers of a JPEG.
 const (

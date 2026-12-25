@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +37,22 @@ var released = sync.OnceValues(func() (string, error) {
 })
 
 // try does what no document may do, after the process has given it up or before. Or
-// it draws like the program, with this many MiB of data instead of the usual limit.
+// it draws like the program and says how much memory that took, or draws with this
+// many MiB of data instead of the usual limit.
 func try(what string) int {
+	if what == "peak" {
+		status, err := os.Open("/proc/self/status") // Nothing opens a file later.
+		if err != nil {
+			return 3
+		}
+		code := Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+		text, err := io.ReadAll(status)
+		if err != nil {
+			return 3
+		}
+		_, _ = os.Stderr.Write(text)
+		return code
+	}
 	if room, ok := strings.CutPrefix(what, "room "); ok {
 		most, err := strconv.ParseUint(room, 10, 64)
 		if err != nil {
@@ -112,8 +128,8 @@ func TestConfined(t *testing.T) {
 	}
 }
 
-// draws runs the program on this document and says how many MiB of memory it took.
-func draws(t *testing.T, kind string, body []byte, more ...string) (out []byte, memory int, err error) {
+// draws runs the program on this document. What it says about itself is the report.
+func draws(t *testing.T, kind string, body []byte, more ...string) (out []byte, report string, err error) {
 	t.Helper()
 	program, err := released()
 	if err != nil {
@@ -121,17 +137,20 @@ func draws(t *testing.T, kind string, body []byte, more ...string) (out []byte, 
 	}
 	c := exec.Command(program, "-code", compiled(), "-type", kind) //nolint:gosec // The test program itself.
 	c.Env = append([]string{"GOMAXPROCS=2", "GOMEMLIMIT=64MiB", "GOTRACEBACK=none"}, more...)
-	c.Stdin = bytes.NewReader(body)
-	out, err = c.Output()
-	var ended *exec.ExitError
-	if errors.As(err, &ended) {
-		err = fmt.Errorf("%w: %s", err, ended.Stderr)
+	var said bytes.Buffer
+	c.Stdin, c.Stderr = bytes.NewReader(body), &said
+	if out, err = c.Output(); err != nil {
+		err = fmt.Errorf("%w: %s", err, said.String())
 	}
-	return out, int(c.ProcessState.SysUsage().(*syscall.Rusage).Maxrss) >> 10, err
+	return out, said.String(), err
 }
 
+// highest is the most memory that the process had at a time, by its own status. What
+// the kernel tells whoever has started it is at least what that one had itself.
+var highest = regexp.MustCompile(`(?m)^VmHWM:\s+(\d+) kB$`)
+
 // largest has exactly as much memory as a picture may have.
-func largest(t *testing.T) []byte { return asPNG(t, photo(8192, 5120, color.White)) }
+func largest(t *testing.T) []byte { return asPNG(t, photo(8192, 4352, color.White)) }
 
 // The program as it is released, with its real limits.
 func TestDrawsConfined(t *testing.T) {
@@ -146,7 +165,7 @@ func TestDrawsConfined(t *testing.T) {
 		// Go looks at its share of the processors every second.
 		"longer than a second": {pageimage.PDF, pictured(t, 30000), 1131, ""},
 		"small":                {pageimage.PNG, small, 20, ""}, "large": {pageimage.JPEG, large, pageimage.Side, ""},
-		"the largest": {pageimage.PNG, whole, pageimage.Side, ""}, "the largest in scans": {pageimage.JPEG, gradual(3344, 3344), pageimage.Side, ""}, "one more": {pageimage.PNG, claims(whole, 8192, 5121), 0, pageimage.TooLarge},
+		"the largest": {pageimage.PNG, whole, pageimage.Side, ""}, "the largest in scans": {pageimage.JPEG, gradual(3080, 3080), pageimage.Side, ""}, "one more": {pageimage.PNG, claims(whole, 8192, 4353), 0, pageimage.TooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, _, err := draws(t, x.kind, x.body)
@@ -164,25 +183,30 @@ func TestDrawsConfined(t *testing.T) {
 
 // What the largest documents take of the limits. The notes for operators quote it.
 func TestRoom(t *testing.T) {
-	const limit = 2 * linear >> 20
+	const limit = budget >> 20
 	for name, x := range map[string]struct {
 		kind string
 		body []byte
-	}{"a page of a PDF": {pageimage.PDF, pictured(t, 30000)}, "a picture": {pageimage.PNG, largest(t)}, "a picture in scans": {pageimage.JPEG, gradual(3344, 3344)}} {
-		_, memory, err := draws(t, x.kind, x.body)
+	}{"a page of a PDF": {pageimage.PDF, pictured(t, 30000)}, "a picture": {pageimage.PNG, largest(t)}, "a picture in scans": {pageimage.JPEG, gradual(3080, 3080)}} {
+		_, status, err := draws(t, x.kind, x.body, "LPMM_PAGE_TRY=peak")
+		peak := highest.FindStringSubmatch(status)
+		if err != nil || peak == nil {
+			t.Fatal(name, err, status)
+		}
+		memory, err := strconv.Atoi(peak[1])
 		if err != nil {
-			t.Error(name, err)
+			t.Fatal(name, err)
 		}
 		least, enough := 0, 2*limit
 		for enough-least > 4 {
-			room := (least + enough) / 2
-			if _, _, err = draws(t, x.kind, x.body, "LPMM_PAGE_TRY=room "+strconv.Itoa(room)); err == nil {
-				enough = room
+			most := (least + enough) / 2
+			if _, _, err = draws(t, x.kind, x.body, "LPMM_PAGE_TRY=room "+strconv.Itoa(most)); err == nil {
+				enough = most
 			} else {
-				least = room
+				least = most
 			}
 		}
-		t.Logf("%s needs %d of %d MiB of data, and %d MiB of memory", name, enough, limit, memory)
+		t.Logf("%s needs %d of %d MiB of data, and %d MiB of memory at most", name, enough, limit, memory>>10)
 		// The next version of Go may take a little more.
 		if limit-enough < 16 {
 			t.Error("too little to spare")

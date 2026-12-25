@@ -276,7 +276,7 @@ func TestLibraryFails(t *testing.T) {
 // The process gives up everything before it looks at a document, or it does not look.
 func TestGivesUpFirst(t *testing.T) {
 	body := asPNG(t, photo(2, 1, color.White))
-	want := []string{fmt.Sprint("limit ", syscall.RLIMIT_DATA, 256<<20, 256<<20), fmt.Sprint("limit ", syscall.RLIMIT_CORE, 0, 0), "write /proc/self/oom_score_adj 1000", "call 157 38 1 0", "call 317 1 1 0"}
+	want := []string{fmt.Sprint("limit ", syscall.RLIMIT_DATA, 272<<20, 272<<20), fmt.Sprint("limit ", syscall.RLIMIT_CORE, 0, 0), "write /proc/self/oom_score_adj 1000", "call 157 38 1 0", "call 317 1 1 0"}
 	a := system()
 	var out bytes.Buffer
 	if code := a.run([]string{"-type", pageimage.PNG}, bytes.NewReader(body), &out, io.Discard); code != 0 || !slices.Equal(a.log, want) || out.Len() == 0 {

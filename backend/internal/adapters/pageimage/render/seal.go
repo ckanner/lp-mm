@@ -74,7 +74,7 @@ func (k kernel) bound() error {
 	if k.os != "linux" || k.arch != "amd64" {
 		return errors.New("a document is only opened on linux/amd64, where the process can be confined")
 	}
-	return errors.Join(k.limit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: 2 * linear, Max: 2 * linear}),
+	return errors.Join(k.limit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: budget, Max: budget}),
 		k.limit(syscall.RLIMIT_CORE, &syscall.Rlimit{}),
 		k.write("/proc/self/oom_score_adj", []byte("1000"), 0))
 }

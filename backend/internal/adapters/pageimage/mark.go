@@ -19,9 +19,10 @@ const (
 	shortest = 240
 )
 
-// most is the largest picture in bytes, which takes 52 seconds at a million bits a
-// second. The site gives an answer one minute. A scan with a lot of noise is larger
-// and loses the two lowest bits of every colour, which nobody sees.
+// most is the size in bytes from which a picture loses the two lowest bits of every
+// colour, which nobody sees. Only a scan with a lot of noise is that large, and the
+// largest had 6.74 million bytes after that. They take 54 seconds at a million bits a
+// second, and the site gives an answer one minute.
 const most = 6_500_000
 
 // Mark writes into the pixels who looks at the page, when, and the end of the
