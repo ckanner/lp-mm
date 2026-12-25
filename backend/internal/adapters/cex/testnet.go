@@ -194,6 +194,7 @@ func (t *testnetState) fetch(ctx context.Context, offset time.Duration, method, 
 		return nil, venue.ErrUnavailable
 	}
 	if res.StatusCode >= http.StatusInternalServerError {
+		slog.Warn("测试网没有给出完整答复", "path", path, "status", res.StatusCode)
 		return nil, errCutShort
 	}
 	if res.StatusCode != http.StatusOK {
@@ -201,6 +202,7 @@ func (t *testnetState) fetch(ctx context.Context, offset time.Duration, method, 
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
+		slog.Warn("测试网没有给出完整答复", "path", path, "status", res.StatusCode)
 		return nil, errCutShort
 	}
 	if len(data) > maxBytes || !decode(data, dst, false) {

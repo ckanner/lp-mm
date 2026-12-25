@@ -2877,7 +2877,7 @@ def main():
         ('internal/bootstrap', 'testnet_hedge.go', 'if ctx.Err() == nil {\n\t\t\tslog.Warn("测试网账户读取失败', 'if true {\n\t\t\tslog.Warn("测试网账户读取失败', 'TestTestnetSnapshotMiss'),
         ('internal/adapters/cex', 'testnet.go', 'res.StatusCode >= http.StatusInternalServerError', 'false', 'TestTestnetCutShort'),
         ('internal/adapters/cex', 'testnet.go', 'res.StatusCode >= http.StatusInternalServerError', 'res.StatusCode != http.StatusOK', 'TestTestnetCutShort'),
-        ('internal/adapters/cex', 'testnet.go', 'if err != nil {\n\t\treturn nil, errCutShort', 'if err != nil {\n\t\treturn nil, venue.ErrUnknown', 'TestTestnetCutShort'),
+        ('internal/adapters/cex', 'testnet.go', 'res.StatusCode)\n\t\treturn nil, errCutShort\n\t}\n\tif len(data)', 'res.StatusCode)\n\t\treturn nil, venue.ErrUnknown\n\t}\n\tif len(data)', 'TestTestnetCutShort'),
         ('internal/adapters/cex', 'testnet.go', 'fmt.Errorf("answer cut short: %w", venue.ErrUnknown)', 'fmt.Errorf("answer cut short: %w", venue.ErrUnavailable)', 'TestTestnetCutShort'),
         ('internal/adapters/cex', 'testnet_orders.go', 'errors.Is(err, errCutShort)', 'errors.Is(err, venue.ErrUnknown)', 'TestTestnetCutShort'),
         ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if rate.Cmp(w.fee) != 0 {', 'TestTestnetWorker'),

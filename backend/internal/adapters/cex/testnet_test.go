@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -324,6 +326,9 @@ func (c cutBody) RoundTrip(r *http.Request) (*http.Response, error) {
 // A server in trouble may be asked for the balances again. Whoever is refused
 // is not. An order never becomes less than unknown by either.
 func TestTestnetCutShort(t *testing.T) {
+	out, before := new(strings.Builder), slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
+	defer slog.SetDefault(before)
 	for status, want := range map[int]error{500: venue.ErrUnavailable, 502: venue.ErrUnavailable, 503: venue.ErrUnavailable, 504: venue.ErrUnavailable,
 		400: venue.ErrUnknown, 401: venue.ErrUnknown, 403: venue.ErrUnknown, 499: venue.ErrUnknown} {
 		b := testnetFixture(t)
@@ -336,6 +341,11 @@ func TestTestnetCutShort(t *testing.T) {
 		if _, _, _, err := b.c.Snapshot(t.Context()); err != want {
 			t.Fatal("balances", status, err)
 		}
+		// The status is the only trace of the cause. No query, key or answer is told.
+		if told := strings.Count(out.String(), "path=/api/v3/order status="+strconv.Itoa(status)+"\n"); (told == 1) != (status >= 500) || strings.Contains(out.String(), "signature") {
+			t.Fatal("log", status, out)
+		}
+		out.Reset()
 	}
 	b := testnetFixture(t)
 	b.approved()
