@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -549,24 +548,6 @@ func (b *walletBook) text(r fieldRule, s string, keys map[string]any, descriptor
 	}
 	pattern := patterns[r.Format]
 	return pattern != nil && pattern.MatchString(s)
-}
-
-// TargetKey is the form in which one part of a payout destination is compared with
-// another, for the token of the letter and for a replay. The part is "name" for the
-// holder and the bank, "swift", or the network of an address. Whatever else a
-// destination has is compared as it was sent.
-func TargetKey(part, sent string) string {
-	switch part {
-	case "name":
-		return strings.Trim(wallet.nameBlank.ReplaceAllString(norm.NFC.String(sent), " "), " ")
-	case "swift":
-		if len(sent) == 8 {
-			return sent + "XXX"
-		}
-	case "ERC20":
-		return strings.ToLower(sent)
-	}
-	return sent
 }
 
 func (b *walletBook) member(r fieldRule, s string) bool {

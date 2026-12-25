@@ -969,11 +969,16 @@ def wallet_codec():
     ):
         detect(wire, "wallet.go", old, new, "TestWalletSharedContract/" + case)
     for old, new, case in (
-        ("norm.NFC.String(sent)", "norm.NFKC.String(sent)", "全角字母不变"),
-        ('return sent + "XXX"', "return sent", "八位_SWIFT_比较时补足"),
-        ("return strings.ToLower(sent)", "return sent", "ERC20_去掉粘贴带来的换行，比较时转小写"),
+        ("norm.NFC.String(sent)", "norm.NFKC.String(sent)", "TestWalletTargets/全角字母不变"),
+        ('return sent + "XXX"', "return sent", "TestWalletTargets/八位_SWIFT_比较时补足"),
+        ("return strings.ToLower(sent)", "return sent", "TestWalletTargets/ERC20_去掉粘贴带来的换行，比较时转小写"),
+        ("append([]string{use, rail, number, code}, names...)", "append([]string{use, rail, number, code}, names[:0]...)", "TestWalletTargetIdentity"),
+        ('return target("octoport-destination/v1", bank, chain)', 'return target("octoport-destination/v1", bank, chain, bank.GetHolderName())', "TestWalletTargetIdentity"),
+        ('"octoport-destination/v1"', '"octoport-target/v1"', "TestWalletTargetIdentity"),
+        ('code = targetKey("swift", bank.GetSwiftCode())', "code = bank.GetSwiftCode()", "TestWalletTargetIdentity"),
+        ("	default:\n		return ports.Secret{}, ErrWalletMessage\n", "", "TestWalletTargetIdentity"),
     ):
-        detect(wire, "wallet.go", old, new, "TestWalletTargets/" + case)
+        detect(wire, "target.go", old, new, case)
     detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 

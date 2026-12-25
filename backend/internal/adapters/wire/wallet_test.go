@@ -164,38 +164,6 @@ func TestWalletSharedContract(t *testing.T) {
 	}
 }
 
-// The site sends what "sent" says, and the server compares what "key" says.
-func TestWalletTargets(t *testing.T) {
-	var rows []struct{ Name, Part, Typed, Sent, Key string }
-	src, err := os.ReadFile("../../../../contracts/examples/targets.json")
-	if err != nil || json.Unmarshal(src, &rows) != nil || len(rows) < 37 {
-		t.Fatal("fixture inventory", err)
-	}
-	formats := map[string]string{"account": "payoutAccount", "routing": "routing", "swift": "swift"}
-	descriptor := new(pb.ChainTarget).ProtoReflect().Descriptor()
-	for _, row := range rows {
-		t.Run(row.Name, func(t *testing.T) {
-			if got := TargetKey(row.Part, row.Sent); got != row.Key || TargetKey(row.Part, got) != got {
-				t.Errorf("%q", got)
-			}
-			if row.Part == "name" {
-				if got := TargetKey(row.Part, row.Typed); got != row.Key {
-					t.Errorf("%q", got)
-				}
-				return
-			}
-			rule := fieldRule{Format: formats[row.Part]}
-			if rule.Format == "" {
-				rule = fieldRule{Format: "address", By: "network"}
-			}
-			network := map[string]any{"network": row.Part}
-			if row.Typed != row.Sent && wallet.text(rule, row.Typed, network, descriptor) {
-				t.Error("the codec took what the page has to tidy")
-			}
-		})
-	}
-}
-
 // Removing any one cross field rule must let a shared counterexample through.
 func TestWalletEveryRuleHasWitness(t *testing.T) {
 	cases, original := walletCases(t), wallet.rules
