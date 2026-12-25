@@ -156,10 +156,10 @@ locals {
     # Takes approved applications to the provider of identity reviews and asks for
     # its decisions. It listens nowhere.
     { for name in ["wallet-channels"] : name => {
-      image  = var.images.backend
-      ip     = "172.28.24.23"
-      net    = "wallet"
-      args   = ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"]
+      image = var.images.backend
+      ip    = "172.28.24.23"
+      net   = "wallet"
+      args  = ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"]
       # Two copies of a document of 5 MiB and the request are held at a time. TestMemory
       # of the adapter reads both numbers and sends as much under this limit.
       env    = { GOMEMLIMIT = "64MiB" }

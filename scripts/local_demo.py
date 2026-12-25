@@ -320,8 +320,9 @@ def signal_check(payload, *, pending=False):
     signals = {item["id"]: item for item in items}
     local = {"system", "database", "sweep", "reconciliation"}
     remote = {f"{name}-{what}" for name in ("binance", "bitstamp", "kraken") for what in ("market", "trade")}
-    remote.update({"broker", "alert"})
-    require(len(items) == 12 and set(signals) == local | remote
+    # No process of the wallet runs here, so nobody has looked at the identity provider.
+    remote.update({"broker", "alert", "kyc-vendor"})
+    require(len(items) == 13 and set(signals) == local | remote
             and all(signals[key]["state"] == ("UNKNOWN" if pending and key == "sweep" else "ONLINE") for key in local)
             and all(signals[key]["state"] == "UNKNOWN" and not signals[key]["lastHealthyAt"]
                     for key in remote), "健康采样不符")
