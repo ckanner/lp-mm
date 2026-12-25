@@ -35,7 +35,7 @@ const (
 	issuer     = "issuer"
 	symbol     = "BTC/USDT"
 	enrollment = "local-importer"
-	worker     = "simulation-1"
+	worker     = "executor-1" // The one execution node. It is stored with every stop and resume, and operations sees it.
 )
 
 func feed() market.Source { return market.Source{Venue: "alpha", Pair: symbol} }

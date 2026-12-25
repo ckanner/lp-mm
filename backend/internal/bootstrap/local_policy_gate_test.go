@@ -57,7 +57,7 @@ func gateFixture(t *testing.T) (*localSites, *policyHandoff, *handoffSource, *[]
 	r, _, _ := policyFixture(t)
 	controls := &handoffSource{}
 	r.syncSource = controls
-	h := newPolicyHandoff(r, hedge.NewGate("issuer", "simulation-1", r.writer))
+	h := newPolicyHandoff(r, hedge.NewGate("issuer", "executor-1", r.writer))
 	events := new([]string)
 	h.first = &watchedGate{localGate: h.first, name: "first", log: events}
 	h.next = &watchedGate{localGate: h.next, name: "next", log: events}

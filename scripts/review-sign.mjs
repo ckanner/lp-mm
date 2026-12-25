@@ -19,7 +19,7 @@ try {
     const data = readFileSync(cut);
     const v = JSON.parse(data);
     assert(priv.asymmetricKeyType === "ed25519" && v.purpose === "LP-MM/resume/local/v1" &&
-      v.node === "simulation-1" && v.entity === "issuer" && v.btc === btc && v.usdt === usdt &&
+      v.node === "executor-1" && v.entity === "issuer" && v.btc === btc && v.usdt === usdt &&
       v.net === net && Date.now() * 1000 < v.expires);
     writeFileSync(cut + ".sig", sign(null, data, priv), options);
   } else if (action === "verify") {

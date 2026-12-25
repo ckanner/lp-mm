@@ -79,10 +79,10 @@ def template(send, source):
 def control(snapshot, revision, command=""):
     """An accepted command is not evidence of every required node stopping."""
     require(snapshot["scope"] == "ALL" and snapshot["revision"] == str(revision)
-            and snapshot["commandId"] == command and snapshot["required"] == ["simulation-1"]
+            and snapshot["commandId"] == command and snapshot["required"] == ["executor-1"]
             and len(snapshot["nodes"]) == 1, "停发命令、节点范围或代次不符")
     node = snapshot["nodes"][0]
-    require(node["id"] == "simulation-1", "执行节点不符")
+    require(node["id"] == "executor-1", "执行节点不符")
     if not command:
         require(snapshot["phase"] == node["state"] == "RUNNING" and snapshot["requestedAt"] == node["at"] == "",
                 "执行端没有恢复")

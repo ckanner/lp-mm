@@ -129,7 +129,7 @@ func (s *venueStoreTrace) acquire(_ context.Context, r postgres.HedgeRequest) (h
 	return s.permit, s.hit("acquire", false)
 }
 func (s *venueStoreTrace) check(_ context.Context, c hedge.Control, node string, p hedge.Permit) error {
-	if c != s.control || node != "simulation-1" || p.Intent != s.permit.Intent {
+	if c != s.control || node != "executor-1" || p.Intent != s.permit.Intent {
 		s.t.Fatal("unfenced generation")
 	}
 	if p.OrderID == 0 {

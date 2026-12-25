@@ -24,7 +24,7 @@ WITH t AS (SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS
  cut AS (SELECT s.*,coalesce(nullif(:'at'::bigint,0),t.now_us) AS at_us,t.now_us
  FROM ops_resume_state s CROSS JOIN t
  WHERE entity_id='issuer' AND revision=:'revision'::bigint
- AND s.facts->'nodes'='["simulation-1"]'::jsonb
+ AND s.facts->'nodes'='["executor-1"]'::jsonb
  AND s.facts->>'holds' IS NULL AND s.facts->>'orders' IS NULL
  AND s.facts->>'brokers' IS NULL AND s.facts->>'reviews' IS NULL
  AND NOT EXISTS(SELECT FROM hedge_recovery_queue WHERE NOT closed)
@@ -61,7 +61,7 @@ APPROVE = "BEGIN;" + BASE + """
 SELECT pg_advisory_xact_lock(hashtextextended('lpmm/resume/issuer',0));
 """ + CUT + """
 INSERT INTO ops_resume_proofs(entity_id,revision,proof,verifier,writer,required,until_us,captured_us,verified_us,fingerprint)
-SELECT entity_id,revision,:'proof','offline-review',:'writer',ARRAY['simulation-1'],deadline,at_us,now_us,digest
+SELECT entity_id,revision,:'proof','offline-review',:'writer',ARRAY['executor-1'],deadline,at_us,now_us,digest
  FROM valid WHERE digest=:'digest' RETURNING proof;
 COMMIT;
 """
@@ -99,7 +99,7 @@ def query(root, sql, revision, stamp="null", **args):
 
 def capture(root, revision, stamp=None):
     values = json.loads(query(root, CAPTURE, revision, stamp or 0))
-    values.update(installation=hashlib.sha256(read(root / "keys.json")).hexdigest(), purpose="LP-MM/resume/local/v1", node="simulation-1", entity="issuer",
+    values.update(installation=hashlib.sha256(read(root / "keys.json")).hexdigest(), purpose="LP-MM/resume/local/v1", node="executor-1", entity="issuer",
                   reviewer=hashlib.sha256(read(root / "review.pub")).hexdigest())
     return json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
 

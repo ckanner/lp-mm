@@ -115,7 +115,7 @@ func (s *handoffSource) ExecutionState(_ context.Context, entity string) (hedge.
 }
 
 func (s *handoffSource) AckHalt(_ context.Context, c hedge.Control, node, writer string) error {
-	if c != s.c || !c.Halted || node != "simulation-1" {
+	if c != s.c || !c.Halted || node != "executor-1" {
 		return errIsolation
 	}
 	if s.ackErr != nil {
