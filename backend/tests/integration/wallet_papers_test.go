@@ -184,7 +184,9 @@ func TestWalletPapers(t *testing.T) {
 	// The number of another customer means nothing here.
 	_, err = p.SaveDraft(ctx, stranger, person)
 	requireOK(t, err)
-	send(stranger, document("a1", "passport"), "")
+	theirs := send(stranger, document("a1", "passport"), "")
+	p.holds(t, 2, 0)
+	expect(t, d.b, "(SELECT count(*)=2 AND count(DISTINCT uid)=2 AND count(DISTINCT object_key)=2 FROM kyc_attachments WHERE attachment_id='"+numbered("a1")+"')")
 	drop(stranger, "a2", "NOT_FOUND")
 
 	// The next document for a purpose takes the place of the last one.
@@ -198,6 +200,20 @@ func TestWalletPapers(t *testing.T) {
 	drop(me, "a9", "NOT_FOUND")
 	current("a2")
 	expect(t, d.b, "(SELECT count(*)=2 AND bool_and(deleted_at IS NOT NULL) FROM kyc_attachments WHERE detached_at IS NOT NULL)")
+	if again := send(stranger, document("a1", "passport"), ""); again != theirs {
+		t.Fatal("lost the document of another customer", again)
+	}
+	// Each owner of a company has the own document for the same purpose.
+	company := filler(c.client(t, d, 3, "three@example.test").pass.Session)
+	owners := []kyc.Owner{{ID: numbered("o1")}, {ID: numbered("o2")}}
+	_, err = p.SaveDraft(ctx, company, kyc.Change{Schema: 3, Form: kyc.Form{Type: kyc.Business, Owners: owners}})
+	requireOK(t, err)
+	for _, sent := range []struct{ name, owner string }{{"e1", "o1"}, {"e2", "o2"}, {"e3", "o1"}} {
+		in := document(sent.name, "ownerId")
+		in.Owner = numbered(sent.owner)
+		send(company, in, "")
+	}
+	expect(t, d.b, "(SELECT array_agg(attachment_id ORDER BY owner_id=$2)=ARRAY[$3,$4] FROM kyc_attachments WHERE uid=$1 AND detached_at IS NULL)", company.UID, numbered("o1"), numbered("e2"), numbered("e3"))
 
 	// A proof is no document of the application, and the other way round.
 	send(me, proofOf("r1"), "")
