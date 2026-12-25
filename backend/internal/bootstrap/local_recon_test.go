@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -22,7 +24,7 @@ func TestReconPeerRoles(t *testing.T) {
 	key, ordinary, _ := exampleNote(t)
 	run := fmt.Sprintf("%x", sha256.Sum256(append([]byte("lpmm/local/recon/v1\n"), key...)))
 	for _, domain := range []string{run, venueCommitment(key), ordinary.Run, policyCommitment(key)} {
-		r := testSites(t, &seedTrace{t: t})
+		r := demoSites(t, &seedTrace{t: t})
 		r.peer = &materialPeer{Conn: &scriptedMaterial{in: bytes.NewReader(key)}, run: domain}
 		defer r.peer.release()
 		users := profiles()
@@ -106,7 +108,7 @@ type reconProbe struct {
 func reconFixture(t *testing.T) *reconProbe {
 	t.Helper()
 	seed := &seedTrace{t: t}
-	r := testSites(t, seed)
+	r := demoSites(t, seed)
 	// A controlled clock just after HK midnight (the preceding UTC day).
 	at := time.Date(2026, 12, 12, 16, 0, 5, 123456000, time.UTC)
 	r.approval = localApproval(at)

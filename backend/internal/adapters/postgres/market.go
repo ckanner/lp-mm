@@ -101,7 +101,7 @@ func knownOrigin(name string) (public, ok bool) {
 	case "binance", "bitstamp", "kraken", "testnet":
 		return true, true
 	}
-	return false, name == brokerOrigin || name == market.SyntheticOrigin
+	return false, name == brokerOrigin || market.Synthetic(name)
 }
 
 func packPeg(p market.Peg) *storedPeg {
@@ -118,7 +118,7 @@ func (s storedLevels) peg() (market.Peg, error) {
 	bid, e1 := amount.ParsePositive(s.Peg.Bid, amount.MaxScale)
 	ask, e2 := amount.ParsePositive(s.Peg.Ask, amount.MaxScale)
 	p := market.Peg{Bid: bid, Ask: ask, Sources: s.Peg.Sources, At: time.UnixMicro(s.Peg.At).UTC(), Until: time.UnixMicro(s.Peg.Until).UTC(), Version: s.Peg.Version}
-	if e1 != nil || e2 != nil || !p.Valid() || s.Origin != market.SyntheticOrigin && p.Until.Sub(p.At) > market.PegTTL {
+	if e1 != nil || e2 != nil || !p.Valid() || !market.Synthetic(s.Origin) && p.Until.Sub(p.At) > market.PegTTL {
 		return market.Peg{}, market.ErrInvalid
 	}
 	return p, nil

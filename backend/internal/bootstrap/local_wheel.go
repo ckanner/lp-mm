@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -18,7 +20,6 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
-	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 // Empty in ordinary builds and in the default read-only demo. The private
@@ -26,13 +27,6 @@ import (
 var localHedge string
 
 const wheelStep = "0.00000001"
-
-type wheelFacts interface {
-	LockPosition(context.Context, risk.Key) (risk.Position, error)
-	ReserveHedge(context.Context, postgres.HedgeRequest) (postgres.HedgeResult, error)
-	ExecutionState(context.Context, string) (hedge.Control, error)
-	WithdrawHedge(context.Context, hedge.Intent, string, string) (postgres.Result, error)
-}
 
 type wheelStore interface {
 	localSource
@@ -43,10 +37,6 @@ type wheelStore interface {
 	CloseFeed(context.Context, market.Source, int64) error
 	AcquireHedge(context.Context, postgres.HedgeRequest) (hedge.Permit, error)
 	decide(context.Context, func(wheelFacts) error) error
-}
-
-func (s localStore) decide(ctx context.Context, run func(wheelFacts) error) error {
-	return s.WithinFacts(ctx, func(f *postgres.Facts) error { return run(f) })
 }
 
 // The site owns the one simulation, its primary session and the writer.

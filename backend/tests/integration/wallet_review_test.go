@@ -1,0 +1,140 @@
+//go:build integration
+
+package integration
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// What the tables themselves say about the way of an application, whatever the
+// program does. Every customer waits at another place: u1 for us, u2 for the
+// provider, u3 has an account, u4 a final refusal, u5 is approved here only and
+// u6 has a request that nobody knows the end of.
+func TestWalletReviewRules(t *testing.T) {
+	d := openTables(t, "00039_wallet_kyc")
+	for i := 1; i <= 6; i++ {
+		d.run(t, kycApplies(fmt.Sprintf("app%d", i), fmt.Sprintf("u%d", i))...)
+	}
+	const asked = "UPDATE wallet_provisioning_steps SET "
+	claim := func(app string, attempt int) string {
+		return fmt.Sprintf("%sstatus='SENDING',attempts=%d,provider='sim',environment='sandbox',error_code='',lease_owner='w1',lease_until={600} WHERE step='KYC_SUBMIT' AND application_id='%s'", asked, attempt, app)
+	}
+	ended := func(app, set string) string {
+		return asked + "lease_owner=NULL,lease_until=NULL," + set + " WHERE step='KYC_SUBMIT' AND application_id='" + app + "'"
+	}
+	moved := func(app, source, from, to string) string { return kycMove(app, 1, source, from, to) }
+	final := strings.Replace(moved("app4", "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET refusal_final=true,", 1)
+	released := strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET released_by='ops-1',release_reference='case-1',released_at='2001-01-01',", 1)
+	d.run(t, kycPath("app2", 1, "APPROVED_INTERNAL")...)
+	d.run(t, moved("app2", "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
+	d.run(t, kycPath("app3", 1, "ACTIVE")...)
+	d.run(t, kycPath("app4", 1, "PENDING_KYC_VENDOR")...)
+	d.run(t, final)
+	d.run(t, kycPath("app5", 1, "APPROVED_INTERNAL")...)
+	d.run(t, kycPath("app6", 1, "APPROVED_INTERNAL")...)
+	d.run(t, moved("app6", "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"), claim("app6", 1), ended("app6", "status='UNKNOWN',error_code='TIMEOUT'"))
+
+	event := func(app string, revision int, source, from, to, basis string) string {
+		return fmt.Sprintf("%s'%s',1,'ops-1','%s','%s','%s','x',%d,%s)", kycReview, app, source, from, to, revision, basis)
+	}
+	const person, nobody = "'TEST','r1','case-1'", "'',NULL,NULL"
+	again := func(app, uid, purpose string, version int) string {
+		return fmt.Sprintf("%s'%s',%d,'%s','INDIVIDUAL','sub%d',1,#c#,1,~p~,1,0,1,3,'%s');%s'%s',%[3]d,'%[4]s',@%[4]sdoc@)", strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1),
+			app, version, uid, version, purpose, kycBind, app) + kycFirst(app, version, uid)
+	}
+	d.refuse(t, []refusal{
+		{"change without a revision", "LP013 changed by someone else", strings.Replace(moved("app1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL"), "revision=revision+1", "revision=revision", 1)},
+		{"change without its event", "LP016 needs its event", "UPDATE kyc_applications SET status='REJECTED_INTERNAL',revision=2 WHERE application_id='app1'"},
+		{"change with the event of another status", "LP016 needs its event", "UPDATE kyc_applications SET status='REJECTED_INTERNAL',revision=2 WHERE application_id='app1';" + event("app1", 2, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL", person)},
+		{"submission without its event", "LP016 needs its event", strings.TrimSuffix(kycRefuse("app1", 1)+";"+again("app1", "u1", "OPENING", 2), kycFirst("app1", 2, "u1"))},
+		{"event without a change", "LP016 needs its change", event("app1", 2, "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", person)},
+		{"event that does not continue", "LP013 does not continue", event("app1", 2, "OPERATOR", "ACTIVE", "SUSPENDED", person)},
+		{"event with a number too far on", "LP013 must continue", event("app1", 3, "CUSTOMER", "UNSUBMITTED", "PENDING_INTERNAL", nobody)},
+		{"submitted twice", "LP013 does not continue", event("app1", 2, "CUSTOMER", "UNSUBMITTED", "PENDING_INTERNAL", nobody)},
+		{"first event from somewhere else", "LP013 does not continue", strings.TrimSuffix(kycRefuse("app1", 1)+";"+again("app1", "u1", "OPENING", 2), kycFirst("app1", 2, "u1")) + ";" +
+			strings.Replace(event("app1", 1, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL", person), "'app1',1,", "'app1',2,", 1)},
+		{"provider who does our review", "23514 kyc_review_move", event("app1", 2, "KYC_VENDOR", "PENDING_INTERNAL", "APPROVED_INTERNAL", nobody)},
+		{"staff who decide for the provider", "23514 kyc_review_move", event("app2", 4, "OPERATOR", "PENDING_KYC_VENDOR", "APPROVED_KYC_VENDOR", person)},
+		{"program that decides for the provider", "23514 kyc_review_move", event("app2", 4, "SYSTEM", "PENDING_KYC_VENDOR", "APPROVED_KYC_VENDOR", nobody)},
+		{"program that suspends", "23514 kyc_review_move", event("app3", 9, "SYSTEM", "ACTIVE", "SUSPENDED", nobody)},
+		{"decision without a number and a case", "23514 kyc_review_basis", event("app1", 2, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL", nobody)},
+		{"decision without a case", "23514 kyc_review_basis", event("app1", 2, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL", "'','r1',NULL")},
+		{"refusal without a word", "23514 kyc_review_basis", event("app1", 2, "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "'','r1','case-1'")},
+		{"provider with a case", "23514 kyc_review_basis", event("app2", 4, "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR", person)},
+		{"one number for two decisions", "23505 kyc_review_request", strings.Replace(kycRefuse("app1", 1), "application_id||':'||version||':'||revision", "'app5:1:2'", 1)},
+
+		{"approved without a request", "LP016 ahead of its request", kycPath("app1", 1, "APPROVED_INTERNAL")[0][:strings.Index(kycPath("app1", 1, "APPROVED_INTERNAL")[0], ";"+kycStep)]},
+		{"judged before it was sent", "LP016 ahead of its request", moved("app2", "KYC_VENDOR", "PENDING_KYC_VENDOR", "APPROVED_KYC_VENDOR")},
+		{"judged before the answer is known", "LP016 ahead of its request", moved("app6", "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR")},
+		{"closed while a request is unknown", "LP013 still open", moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED")},
+		{"closed while a request is under way", "LP013 still open", claim("app2", 1) + ";" + moved("app2", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED")},
+		{"open account closed", "LP013 cannot move", moved("app3", "OPERATOR", "ACTIVE", "CLOSED")},
+		{"open account set up again", "LP013 cannot move", moved("app3", "OPERATOR", "ACTIVE", "PROVISIONING_REVIEW")},
+
+		{"final without a refusal", "23514 kyc_final_refusal", strings.Replace(kycRefuse("app1", 1), "SET ", "SET refusal_final=true,", 1)},
+		{"final afterwards", "LP013 was already decided", strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET refusal_final=false,", 1)},
+		{"release without a name", "23514 kyc_release", strings.Replace(released, "released_by='ops-1',", "", 1)},
+		{"release without a case", "23514 kyc_release", strings.Replace(released, "release_reference='case-1',", "", 1)},
+		{"release of what is not final", "23514 kyc_release", strings.Replace(kycRefuse("app1", 1), "SET ", "SET released_by='ops-1',release_reference='case-1',released_at=now(),", 1)},
+		{"released twice", "LP013 was already decided", released + ";" + released},
+		{"next version after a final refusal", "23505 kyc_one_in_flight", again("app4", "u4", "OPENING", 2)},
+
+		{"renewal without an account", "LP013 only an open account", again("app4", "u4", "RENEWAL", 2)},
+		{"renewal that asks the bank", "23514 kyc_purpose_path", again("app3", "u3", "RENEWAL", 2) + ";" + strings.Join(kycPath("app3", 2, "PENDING_VA_PROVIDER"), ";")},
+		{"application that ends as a renewal", "23514 kyc_purpose_path", strings.Join(kycPath("app1", 1, "APPROVED_KYC_VENDOR"), ";") + ";" + kycMove("app1", 1, "SYSTEM", "APPROVED_KYC_VENDOR", "RENEWED")},
+		{"second renewal under way", "23505 kyc_one_in_flight", again("app3", "u3", "RENEWAL", 2) + ";" + again("app3", "u3", "RENEWAL", 3)},
+		{"second application beside the account", "23505 kyc_one_in_flight", again("app3", "u3", "OPENING", 2)},
+
+		{"request before its turn", "LP013 does not wait", claim("app5", 1)},
+		{"bank asked before its turn", "LP013 does not wait", kycStep + "'app2',1,'VA_OPEN','q1');" + strings.Replace(claim("app2", 1), "KYC_SUBMIT", "VA_OPEN", 1)},
+		{"request to nobody", "23514 wallet_step_sent", strings.Replace(claim("app2", 1), "provider='sim',environment='sandbox',", "", 1)},
+		{"request to an unnamed place", "23514 wallet_step_sent", strings.Replace(claim("app2", 1), "environment='sandbox',", "", 1)},
+		{"request to another provider", "LP013 was already decided", ended("app6", "provider='other'")},
+		{"request to another place", "LP013 was already decided", ended("app6", "environment='production'")},
+		{"more forgiven than tried", "23514 wallet_step_sent", ended("app6", "forgiven=2")},
+		{"open request that nobody looks at", "23514 wallet_step_due", ended("app6", "due_at=NULL")},
+		{"failure without a reason", "23514 wallet_step_failure", ended("app6", "status='FAILED',error_code=''")},
+		{"missing before it can have arrived", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='NOT_FOUND'")},
+		{"lost without ever having a number", "LP013 may still arrive", asked + "status='UNKNOWN' WHERE false;" + ended("app6", "status='FAILED',error_code='REFERENCE_LOST'")},
+	})
+	// Later than any signature lives.
+	d.past(t, asked+"sent_at=sent_at-interval '4 minutes' WHERE application_id='app6'")
+	d.refuse(t, []refusal{
+		{"lost without a number", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='REFERENCE_LOST'")},
+		{"missing with a number", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='NOT_FOUND',external_reference='x1'")},
+		{"other reason for a failure", "LP013 may not go again", ended("app6", "status='FAILED',error_code='REFUSED'") + ";" + ended("app6", "error_code='NOT_FOUND'")},
+		{"lost request goes again", "LP013 may not go again", ended("app6", "status='FAILED',error_code='REFERENCE_LOST',external_reference='x1'") + ";" + ended("app6", "status='PENDING',error_code=''")},
+		{"contradiction forgotten", "LP013 not settled", ended("app6", "error_code='DIVERGENT'") + ";" + ended("app6", "status='DONE',error_code='',external_reference='x1'")},
+		{"contradiction sent again", "LP013 not settled", ended("app6", "status='FAILED',error_code='DIVERGENT'") + ";" + ended("app6", "status='PENDING',error_code=''")},
+	})
+
+	// Money may follow an address or a bank account, so nothing about them goes
+	// again because a search found nothing.
+	bank := strings.Join([]string{kycPath("app1", 1, "APPROVED_KYC_VENDOR")[0], kycPath("app1", 1, "APPROVED_KYC_VENDOR")[1], kycPath("app1", 1, "APPROVED_KYC_VENDOR")[2], kycPath("app1", 1, "PENDING_VA_PROVIDER")[3]}, ";")
+	d.run(t, bank, strings.NewReplacer("KYC_SUBMIT", "VA_OPEN").Replace(claim("app1", 1)), strings.Replace(ended("app1", "status='UNKNOWN'"), "KYC_SUBMIT", "VA_OPEN", 1))
+	d.past(t, asked+"sent_at=sent_at-interval '4 minutes' WHERE application_id='app1'")
+	for _, code := range []string{"NOT_FOUND", "NOT_SUBMITTED"} {
+		d.refuse(t, []refusal{{"bank asked again after " + code, "LP013 may not go again",
+			strings.ReplaceAll(ended("app1", "status='FAILED',error_code='"+code+"'")+";"+ended("app1", "status='PENDING',error_code=''"), "KYC_SUBMIT", "VA_OPEN")}})
+	}
+
+	// A review may go again, and what became of it is known when it is closed.
+	d.run(t, ended("app6", "status='FAILED',error_code='NOT_FOUND'"), ended("app6", "status='PENDING',error_code='',forgiven=1"),
+		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR"), claim("app6", 2), ended("app6", "status='DONE',external_reference='x1'"), ended("app6", "error_code='DIVERGENT',due_at=NULL"),
+		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), again("app6", "u6", "OPENING", 2),
+		moved("app5", "OPERATOR", "APPROVED_INTERNAL", "CLOSED"), again("app5", "u5", "OPENING", 2),
+		released, again("app4", "u4", "OPENING", 2),
+		again("app3", "u3", "RENEWAL", 2))
+	d.run(t, kycPath("app3", 2, "APPROVED_KYC_VENDOR")...)
+	d.run(t, kycMove("app3", 2, "SYSTEM", "APPROVED_KYC_VENDOR", "RENEWED"), again("app3", "u3", "RENEWAL", 3))
+	expect(t, d.b, "(SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id='app6') AND (SELECT released_at>submitted_at FROM kyc_applications WHERE application_id='app4' AND version=1)"+
+		" AND (SELECT status='ACTIVE' FROM kyc_applications WHERE application_id='app3' AND version=1)")
+
+	// Whoever closes and whoever sends meet on the application.
+	d.run(t, kycPath("app4", 2, "APPROVED_INTERNAL")[0], kycMove("app4", 2, "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
+	send := strings.Replace(claim("app4", 1), "application_id='app4'", "application_id='app4' AND version=2", 1)
+	d.onlyOne(t, send, kycMove("app4", 2, "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), "LP013 still open")
+	d.onlyOne(t, moved("app2", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), claim("app2", 1), "LP013 does not wait")
+}

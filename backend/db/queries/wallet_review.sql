@@ -1,0 +1,118 @@
+-- How an application moves on. Lock order: the event and the fact of the inbox,
+-- then the application, its step and the wallet account. Whoever waits for a
+-- lock reads the row again afterwards.
+
+-- name: LockKycApplication :one
+SELECT a.uid, a.applicant_type, a.purpose, a.status, a.revision, a.refusal_final, (a.released_at IS NOT NULL)::boolean AS released, u.locale
+FROM kyc_applications a JOIN wallet_users u USING (entity_id, uid)
+WHERE a.entity_id = sqlc.arg(entity_id) AND a.application_id = sqlc.arg(application_id) AND a.version = sqlc.arg(version) FOR UPDATE OF a;
+
+-- name: KycReviewRequest :one
+-- What an earlier request with this number has decided.
+SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference,
+    e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at
+FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE e.entity_id = sqlc.arg(entity_id) AND e.request_id = sqlc.arg(request_id)::text;
+
+-- name: MoveKycApplication :exec
+UPDATE kyc_applications SET revision = revision + 1, status = sqlc.arg(status), refusal_final = sqlc.arg(refusal_final),
+    released_by = sqlc.narg(released_by), release_reference = sqlc.narg(release_reference), released_at = CASE WHEN sqlc.narg(released_by)::text IS NOT NULL THEN clock_timestamp() END
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version);
+
+-- name: AddKycReview :one
+INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason, request_id, reference,
+    note_cipher, note_key_version)
+VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(revision), sqlc.arg(actor), sqlc.arg(source), sqlc.arg(from_status), sqlc.arg(to_status),
+    sqlc.arg(reason_code), sqlc.arg(customer_reason), nullif(sqlc.arg(request_id)::text, ''), nullif(sqlc.arg(reference)::text, ''),
+    sqlc.arg(note_cipher), CASE WHEN sqlc.arg(note_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END)
+RETURNING created_at;
+
+-- name: SetWalletAccountStatus :execrows
+UPDATE wallet_accounts SET status = sqlc.arg(status) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid);
+
+-- name: KycBankOpen :one
+SELECT EXISTS (SELECT FROM wallet_accounts w JOIN wallet_virtual_accounts v USING (entity_id, wallet_account_id)
+    WHERE w.entity_id = sqlc.arg(entity_id) AND w.uid = sqlc.arg(uid) AND v.status = 'ACTIVE')::boolean;
+
+-- name: AddKycStep :exec
+INSERT INTO wallet_provisioning_steps (entity_id, application_id, version, step, request_id)
+VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), 'KYC_SUBMIT', sqlc.arg(request_id));
+
+-- name: KycStepsOpen :one
+SELECT EXISTS (SELECT FROM wallet_provisioning_steps WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version)
+    AND status IN ('SENDING', 'UNKNOWN'))::boolean;
+
+-- name: ResendKycStep :exec
+-- The same request, under its number. A person also forgives the attempts so far.
+UPDATE wallet_provisioning_steps SET status = 'PENDING', error_code = '', forgiven = sqlc.arg(forgiven), due_at = clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond'
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT';
+
+-- name: DueKycStep :one
+-- The step that has waited longest. Whoever holds the application or the step
+-- right now is about to change it, so it is left alone.
+SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, s.sent_at,
+    a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
+FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
+    AND (s.attempts = 0 OR s.provider = sqlc.arg(provider)::text AND s.environment = sqlc.arg(environment)::text)
+    AND (a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING')
+ORDER BY s.due_at LIMIT 1 FOR UPDATE OF a, s SKIP LOCKED;
+
+-- name: ClaimKycStep :one
+UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = sqlc.arg(provider)::text, environment = sqlc.arg(environment)::text, attempts = attempts + 1, error_code = '',
+    lease_owner = sqlc.arg(lease_owner)::text, lease_until = clock_timestamp() + sqlc.arg(lease_us)::bigint * interval '1 microsecond'
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
+RETURNING attempts, due_at, sent_at;
+
+-- name: ReserveKycStep :one
+-- For a question. The time is also the proof of who may write the answer.
+UPDATE wallet_provisioning_steps SET status = CASE status WHEN 'SENDING' THEN 'UNKNOWN' ELSE status END, lease_owner = NULL, lease_until = NULL,
+    error_code = CASE WHEN status = 'SENDING' AND error_code <> 'DIVERGENT' THEN 'INTERRUPTED' ELSE error_code END, due_at = clock_timestamp() + sqlc.arg(lease_us)::bigint * interval '1 microsecond'
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
+RETURNING attempts, due_at, sent_at;
+
+-- name: LockKycStep :one
+SELECT status, provider, environment, attempts, forgiven, coalesce(lease_owner, '')::text AS lease_owner, due_at, sent_at, coalesce(external_reference, '')::text AS external_reference, error_code,
+    clock_timestamp()::timestamptz AS now
+FROM wallet_provisioning_steps
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT' FOR UPDATE;
+
+-- name: RenewKycStep :one
+UPDATE wallet_provisioning_steps SET lease_until = clock_timestamp() + sqlc.arg(lease_us)::bigint * interval '1 microsecond',
+    external_reference = coalesce(external_reference, nullif(sqlc.arg(external_reference)::text, ''))
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
+RETURNING due_at;
+
+-- name: SettleKycStep :exec
+-- Without a wait nobody looks at it again by itself.
+UPDATE wallet_provisioning_steps SET status = sqlc.arg(status), error_code = sqlc.arg(error_code), lease_owner = NULL, lease_until = NULL,
+    external_reference = coalesce(external_reference, nullif(sqlc.arg(external_reference)::text, '')),
+    due_at = clock_timestamp() + sqlc.narg(wait_us)::bigint * interval '1 microsecond'
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT';
+
+-- name: HurryKycStep :exec
+-- A message only makes the next question come sooner. What somebody is sending
+-- right now stays with him.
+UPDATE wallet_provisioning_steps SET due_at = clock_timestamp()
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
+    AND provider = sqlc.arg(provider)::text AND status IN ('UNKNOWN', 'DONE') AND due_at > clock_timestamp();
+
+-- name: DisputeKycStep :exec
+-- The mark stays, also when the application is closed. Where the provider's
+-- number is known, nothing is left to ask.
+UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHEN status <> 'DONE' THEN due_at END
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
+    AND provider = sqlc.arg(provider)::text AND status IN ('SENDING', 'UNKNOWN', 'DONE');
+
+-- name: KycBacklog :one
+-- For the monitor. An application that was closed needs nobody any more. A
+-- contradiction needs somebody even after the decision.
+SELECT count(*) FILTER (WHERE s.status IN ('PENDING', 'SENDING', 'UNKNOWN') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
+    count(*) FILTER (WHERE s.status = 'DONE' AND s.error_code = '')::bigint AS reviewing,
+    count(*) FILTER (WHERE a.status = 'APPROVED_INTERNAL')::bigint AS unsent,
+    count(*) FILTER (WHERE s.status = 'FAILED' AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT'))::bigint AS failed,
+    count(*) FILTER (WHERE s.error_code = 'REFERENCE_LOST')::bigint AS lost,
+    count(*) FILTER (WHERE s.error_code = 'DIVERGENT')::bigint AS divergent,
+    min(s.created_at)::timestamptz AS oldest
+FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND (a.status IN ('APPROVED_INTERNAL', 'PENDING_KYC_VENDOR') OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED');

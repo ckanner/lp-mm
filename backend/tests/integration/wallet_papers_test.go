@@ -239,7 +239,7 @@ func TestWalletPapers(t *testing.T) {
 	read, err := p.ReadDraft(ctx, me)
 	requireOK(t, err)
 	d.past(t, "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='x',scanned_at=now() WHERE uid='"+me.UID+"' AND attachment_id=@a2@")
-	d.run(t, kycSubmit+"'"+read.ID+"',1,'"+me.UID+"','INDIVIDUAL','sub1',1,#c1#,"+fmt.Sprint(read.Revision)+",~p1~,1,0,1,3);"+kycBind+"'"+read.ID+"',1,'"+me.UID+"',@a2@)")
+	d.run(t, kycSubmit+"'"+read.ID+"',1,'"+me.UID+"','INDIVIDUAL','sub1',1,#c1#,"+fmt.Sprint(read.Revision)+",~p1~,1,0,1,3);"+kycBind+"'"+read.ID+"',1,'"+me.UID+"',@a2@)"+kycFirst(read.ID, 1, me.UID))
 	send(me, document("c1", "passport"), "CONFLICT")
 	drop(me, "a2", "CONFLICT")
 	if again := send(me, document("a2", "passport"), ""); again.Status != "CLEAN" {

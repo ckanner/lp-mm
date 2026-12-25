@@ -57,7 +57,7 @@ class BandTest(unittest.TestCase):
         self.reader = Mock(side_effect=_order)
         self.buyer = Mock(side_effect=lambda path, account: _receipt(int(path[-1])))
         self.dealer = Mock(return_value=dict(scope="ALL", revision="1", commandId="", requestedAt="", phase="RUNNING",
-            required=["simulation-1"], nodes=[dict(id="simulation-1", state="RUNNING", at="")]))
+            required=["executor-1"], nodes=[dict(id="executor-1", state="RUNNING", at="")]))
 
     def run_band(self):
         with patch("builtins.print"):

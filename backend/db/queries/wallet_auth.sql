@@ -134,7 +134,7 @@ SELECT u.uid, u.email_cipher, u.email_key_version, (u.email_verified_at IS NOT N
     (u.fund_revision IS NOT NULL)::boolean AS fund_password, s.scope, s.expires_at, (s.seen_at <= clock_timestamp() - interval '1 minute')::boolean AS unseen,
     EXISTS (SELECT FROM wallet_totp_factors f WHERE f.entity_id = u.entity_id AND f.uid = u.uid AND f.status = 'ACTIVE')::boolean AS two_factor,
     coalesce((SELECT a.status FROM wallet_accounts a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND a.status <> 'PROVISIONING'),
-        (SELECT k.status FROM kyc_applications k WHERE k.entity_id = u.entity_id AND k.uid = u.uid ORDER BY k.submitted_at DESC, k.version DESC LIMIT 1), 'UNSUBMITTED')::text AS kyc_status,
+        (SELECT k.status FROM kyc_applications k WHERE k.entity_id = u.entity_id AND k.uid = u.uid AND k.purpose = 'OPENING' ORDER BY k.submitted_at DESC, k.version DESC LIMIT 1), 'UNSUBMITTED')::text AS kyc_status,
     (SELECT max(c.created_at + c.hours * interval '1 hour') FROM wallet_security_cooldowns c WHERE c.entity_id = u.entity_id AND c.uid = u.uid
         AND c.created_at + c.hours * interval '1 hour' > clock_timestamp())::timestamptz AS cooldown_until
 FROM wallet_sessions s JOIN wallet_users u ON u.entity_id = s.entity_id AND u.uid = s.uid

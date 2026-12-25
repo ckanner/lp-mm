@@ -13,8 +13,8 @@ import rehearse_policy as review
 
 def snapshot():
     return dict(commandId=review.FIRST, scope="ALL", phase="STOPPED", revision="2",
-                requestedAt="2026-01-01T00:00:00.123Z", required=["simulation-1"],
-                nodes=[dict(id="simulation-1", state="STOPPED", at="2026-01-01T00:00:00.456Z")])
+                requestedAt="2026-01-01T00:00:00.123Z", required=["executor-1"],
+                nodes=[dict(id="executor-1", state="STOPPED", at="2026-01-01T00:00:00.456Z")])
 
 
 class ReviewedControl(unittest.TestCase):
@@ -23,7 +23,7 @@ class ReviewedControl(unittest.TestCase):
         self.assertTrue(review.control(stop, 2, review.FIRST))
         wrong = [dict(stop, **{k: v}) for k, v in dict(scope="", commandId=review.LAST, revision="4",
                  required=[], phase="RUNNING", nodes=stop["nodes"]*2).items()]
-        for key, value in (("id", "simulation-2"), ("state", "RUNNING"), ("at", ""),
+        for key, value in (("id", "executor-2"), ("state", "RUNNING"), ("at", ""),
                            ("at", "2026-01-01T00:00:00.122Z")):
             item = copy.deepcopy(stop)
             item["nodes"][0][key] = value
@@ -34,7 +34,7 @@ class ReviewedControl(unittest.TestCase):
 
     def test_receive_is_not_a_barrier_and_changed_request_is_not_same_command(self):
         stop = snapshot()
-        early = dict(stop, phase="RECEIVED", nodes=[dict(at="", id="simulation-1", state="PENDING")])
+        early = dict(stop, phase="RECEIVED", nodes=[dict(at="", id="executor-1", state="PENDING")])
         self.assertFalse(review.control(early, 2, review.FIRST))
         with patch.object(review.time, "sleep"):
             changed = dict(stop, requestedAt="2026-01-01T00:00:00.124Z")
@@ -47,7 +47,7 @@ class ReviewedControl(unittest.TestCase):
 
     def test_running_contains_no_leftover_stop(self):
         current = dict(snapshot(), phase="RUNNING", commandId="", requestedAt="", revision="3",
-                       nodes=[dict(at="", id="simulation-1", state="RUNNING")])
+                       nodes=[dict(at="", id="executor-1", state="RUNNING")])
         self.assertTrue(review.control(current, 3))
         with self.assertRaises(review.LocalError):
             review.control(dict(current, commandId=review.FIRST), 3)

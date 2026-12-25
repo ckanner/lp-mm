@@ -133,10 +133,13 @@ class TestGoParts(unittest.TestCase):
         common = text.split("  exec python3 -B scripts/go_parts.py", 1)[1]
         for gate in ("golangci-lint run", "sqlc_check.py", "go vet", "probe_go.py", "go_quality.py", "go mod tidy -diff",
                      "test_go_targets.py", "-race -shuffle=on ./...", "TestProcess", "TestPreflightLoopback", "govulncheck ./...",
-                     "go mod verify", "go build ",
+                     "go mod verify", "go build -mod=readonly -buildvcs=false -trimpath -o bin/lpmm ./cmd/lpmm\npython3 -B ../deploy/release.py program bin/lpmm\n",
+                     "probe_release.py", "go vet ./...", "for tags in integration,pgrestart,connected simulation,integration,pgrestart,connected; do",
+                     'test -n "$simulated"\ngo test -tags=simulation -count=1 -race -shuffle=on $simulated\n',
                      'if test -n "$unformatted"; then\n    printf \'gofmt required:\\n%s\\n\' "$unformatted" >&2\n    exit 1\n  fi'):
             self.assertIn(gate, common)
         self.assertEqual(common.count("\nif [ "), 1)
+        self.assertIn("go test -count=1 -run '^$' ./... && go test -tags=simulation -count=1 -run '^$' ./...", text.split(common)[0])
         for args in (["all"], ["verify"], [""], ["fifth"], ["first", "second"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)

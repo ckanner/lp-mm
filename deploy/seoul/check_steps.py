@@ -23,8 +23,9 @@ import time
 
 SEOUL = Path(__file__).resolve().parent
 ROOT = SEOUL.parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "deploy")]
 from local_demo import LocalError, require  # noqa: E402
+import release  # noqa: E402
 
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 BLOCK = re.compile(r"^\*\*([UNW]\d) [^\n]*?（(root|lpmm|隔离端)[^\n]*\n\n(?:[^\n]+\n\n)*?```sh\n(.*?)^```$", re.M | re.S)
@@ -33,6 +34,8 @@ HOST, CLIENT, VENUE, ONCE = "lpmm-steps-host", "lpmm-steps-client", "lpmm-steps-
 VOLUME, DATA, SEED = "lpmm-steps-etc", "lpmm-steps-data", "lpmm-steps-seed"
 # What the operator writes, and the local image that stands for it: one program and nothing else.
 IMAGE, BACKEND = "registry.example.test/lpmm-backend@sha256:" + "0" * 64, "lpmm-steps-backend:check"
+# Another one, built by mistake from the program of the tests.
+WRONG, SIMULATED = "registry.example.test/lpmm-backend@sha256:" + "1" * 64, "lpmm-steps-simulated:check"
 # The host owns the gateway address in each of them, as the node does.
 NETWORKS = {f"lpmm-steps-{n}": f"172.28.{n}" for n in (24, 20, 21, 22)}
 TOOLS = "/opt/stand-in:/usr/lib/postgresql/19/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -129,23 +132,31 @@ absent*) echo 'No job(s) with prefix or ID "octoport-test" found'; exit 1 ;;
 *) echo "unexpected: $*"; exit 1 ;;
 esac
 """
-# "docker run" is handed out to Runner, which starts a real container.
+# "docker run" and the check of an image are handed out to Runner, which has the real Docker.
+HAND = r"""
+hand() {
+  printf '%s\0' "$@" > /run/units/run.new; mv /run/units/run.new /run/units/run.args
+  while [ ! -e /run/units/run.code ]; do /usr/bin/sleep 0.1; done
+  code=$(cat /run/units/run.code); rm /run/units/run.code; exit "$code"
+}
+"""
 # docker-hung holds the command that a suspended daemon never answers.
-DOCKER = r"""#!/bin/bash
-hung=$(cat /run/units/docker-hung 2>/dev/null || echo none)
+DOCKER = "#!/bin/bash" + HAND + r"""hung=$(cat /run/units/docker-hung 2>/dev/null || echo none)
 case "$*" in "$hung"*) exec /usr/bin/sleep 600 ;; esac
 case "$*" in
 "ps --quiet --filter name=^run-") [ ! -e /run/units/run-worker ] || echo 1 ;;
 "image inspect registry.example.test/"*) ;;
 "image inspect "*) echo "No such image"; exit 1 ;;
 "rm --force octo-once") ;;
-"run "*)
-  printf '%s\0' "$@" > /run/units/run.new; mv /run/units/run.new /run/units/run.args
-  while [ ! -e /run/units/run.code ]; do /usr/bin/sleep 0.1; done
-  code=$(cat /run/units/run.code); rm /run/units/run.code; exit "$code" ;;
+"run "*) hand "$@" ;;
 "network ls --quiet --filter name=^octoport-wallet$" | "network create "* | "network inspect octoport-wallet "*) ;;
 *) echo "unexpected: $*"; exit 1 ;;
 esac
+"""
+
+# The one use of Python on the node. The file is the one that the operator puts there.
+PYTHON = "#!/bin/bash" + HAND + r"""[ "$1 $2 $3 $#" = "-B /opt/octoport/release.py image 4" ] && [ -s "$2" ] || { echo "unexpected: $*"; exit 1; }
+hand image "$4"
 """
 
 # The image has no ACL tools. A real entry for octologin shows as mode 0710 too, seen on Amazon Linux 2023.
@@ -167,12 +178,16 @@ chown lpmm:lpmm /srv/lpmm
 chmod 0700 /srv/lpmm
 """
 
-# The testnet as far as the first data needs it. It answers signed requests for one key only.
+# The testnet as far as the first data and a worker without orders need it. It answers
+# signed requests for one key only, and pushes one book twice a second.
 STUB = r"""package main
 
 import (
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -188,23 +203,48 @@ var replies = map[string]string{
 	"/account": `{"uid":7,"accountType":"SPOT","canTrade":true,"requireSelfTradePrevention":false,"permissions":["SPOT"],"balances":[{"asset":"BTC","free":"1","locked":"0"},{"asset":"USDT","free":"10000","locked":"0"}]}`,
 	"/exchangeInfo": `{"exchangeFilters":[],"symbols":[{"symbol":"BTCUSDT","baseAsset":"BTC","quoteAsset":"USDT","status":"TRADING","isSpotTradingAllowed":true,"orderTypes":["LIMIT"],"permissionSets":[["SPOT"]],"baseCommissionPrecision":8,"quoteCommissionPrecision":8,"filters":[{"filterType":"PRICE_FILTER","minPrice":"0.01","maxPrice":"1000000","tickSize":"0.01"},{"filterType":"LOT_SIZE","minQty":"0.00001","maxQty":"100","stepSize":"0.00001"},{"filterType":"MIN_NOTIONAL","minNotional":"5"}]}]}`,
 	"/account/commission": `{"symbol":"BTCUSDT","standardCommission":{"maker":"0.0004","taker":"0.0009","buyer":"0.0001","seller":"0.0001"},"specialCommission":` + none + `,"taxCommission":` + none + `,` + discount + `}`,
+	// The first look at the account validates one order per side. Nothing here takes a real one.
+	"/order/test": `{"standardCommissionForOrder":{"maker":"0.0005","taker":"0.001"},"specialCommissionForOrder":{"maker":"0","taker":"0"},"taxCommissionForOrder":{"maker":"0","taker":"0"},` + discount + `}`,
+}
+
+// Five levels on both sides, always the same prices and a new number.
+func push(w http.ResponseWriter, r *http.Request) {
+	accept := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+	_, err = fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString(accept[:]))
+	for n := time.Now().UnixMilli(); err == nil; n++ {
+		text := fmt.Sprintf(`{"stream":"btcusdt@depth5","data":{"lastUpdateId":%d,"bids":[["100","1"],["99","1"],["98","1"],["97","1"],["96","1"]],"asks":[["101","1"],["102","1"],["103","1"],["104","1"],["105","1"]]}}`, n)
+		_, err = conn.Write(append(binary.BigEndian.AppendUint16([]byte{0x81, 126}, uint16(len(text))), text...))
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func main() {
+	http.HandleFunc("stream.testnet.binance.vision/stream", push)
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
 		reply, status := replies[path], 200
 		if path == "/time" {
 			reply = fmt.Sprintf(`{"serverTime":%d}`, time.Now().UnixMilli())
-		} else if strings.HasPrefix(path, "/account") {
-			query, given, _ := strings.Cut(r.URL.RawQuery, "&signature=")
+		} else if strings.HasPrefix(path, "/account") || path == "/order/test" {
+			signed := r.URL.RawQuery
+			if r.Method == "POST" {
+				body, _ := io.ReadAll(r.Body)
+				signed = string(body)
+			}
+			query, given, _ := strings.Cut(signed, "&signature=")
 			mac := hmac.New(sha256.New, []byte(strings.Repeat("b", 32)))
 			_, _ = io.WriteString(mac, query)
 			if r.Header.Get("X-MBX-APIKEY") != strings.Repeat("a", 32) || given != hex.EncodeToString(mac.Sum(nil)) {
 				reply, status = "{}", 401
 			}
 		}
-		if reply == "" || r.Method != "GET" {
+		if reply == "" || (r.Method == "POST") != (path == "/order/test") {
 			reply, status = "{}", 404
 		}
 		fmt.Println(r.Method, path, status)
@@ -300,21 +340,33 @@ def binary(work):
     source = ROOT / "backend"
     arch = docker("version", "--format", "{{.Server.Arch}}").stdout.strip()
     env = {**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch}
-    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", work / "lpmm", "./cmd/lpmm"], cwd=source, env=env, check=True)
+    # The same program that deploy/release.py packs, and nothing that serves tests.
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", work / "lpmm", "./cmd/lpmm"], cwd=source, env=env, check=True)
+    release.program((work / "lpmm").read_bytes())
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=simulation", "-o", work / "simulated", "./cmd/lpmm"], cwd=source, env=env, check=True)
     (work / "stub.go").write_text(STUB)
     subprocess.run(["go", "build", "-o", work / "venue", work / "stub.go"], cwd=work, env=env, check=True)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=stand-in", "-addext",
-                    "subjectAltName=DNS:testnet.binance.vision", "-keyout", work / "key", "-out", work / "crt"], check=True, capture_output=True)
+                    "subjectAltName=DNS:testnet.binance.vision,DNS:stream.testnet.binance.vision", "-keyout", work / "key", "-out", work / "crt"], check=True, capture_output=True)
     # The released image has time zones and authorities of its own. This one gets those of Go and of the stand-in.
     zones = Path(subprocess.run(["go", "env", "GOROOT"], check=True, capture_output=True, text=True).stdout.strip()) / "lib/time/zoneinfo.zip"
     (work / "zones.zip").write_bytes(zones.read_bytes())
-    with tarfile.open(work / "image.tar", "w") as tar:
-        for name in ("lpmm", "venue", "crt", "key", "zones.zip"):
-            info = tar.gettarinfo(work / name, name)
-            info.mode, info.uid, info.gid = 0o555, 0, 0
-            with open(work / name, "rb") as file:
-                tar.addfile(info, file)
-    docker("import", "--platform", "linux/" + arch, "--change", "ENV SSL_CERT_FILE=/crt ZONEINFO=/zones.zip", work / "image.tar", BACKEND)
+    for tag, program in ((BACKEND, "lpmm"), (SIMULATED, "simulated")):
+        with tarfile.open(work / "image.tar", "w") as tar:
+            for name in (program, "venue", "crt", "key", "zones.zip"):
+                info = tar.gettarinfo(work / name, "lpmm" if name == program else name)
+                info.mode, info.uid, info.gid = 0o555, 0, 0
+                with open(work / name, "rb") as file:
+                    tar.addfile(info, file)
+        docker("import", "--platform", "linux/" + arch, "--change", "ENV SSL_CERT_FILE=/crt ZONEINFO=/zones.zip",
+               "--change", 'ENTRYPOINT ["/lpmm"]', work / "image.tar", tag)
+    release.image(BACKEND)
+    try:
+        release.image(SIMULATED)
+    except ValueError as error:
+        require("构建标签" in str(error), f"测试程序的镜像因别的原因被拒 {error}")
+    else:
+        raise LocalError("测试程序的镜像通过了核对")
     return len(list((source / "db/migrations").glob("*.sql")))
 
 
@@ -324,7 +376,7 @@ class Runner(threading.Thread):
     PLACES = {"type=bind,src=/srv/lpmm,dst=/srv/lpmm": f"type=volume,src={DATA},dst=/srv/lpmm",
               "type=bind,src=/run/octo-seed,dst=/run/octo-seed,readonly": f"type=volume,src={SEED},dst=/run/octo-seed,readonly",
               "octoport-worker": "lpmm-steps-22", "testnet.binance.vision:172.28.22.1": "testnet.binance.vision:172.28.22.50",
-              "octo-once": ONCE, IMAGE: BACKEND}
+              "octo-once": ONCE, IMAGE: BACKEND, WRONG: SIMULATED}
     OPTIONS = {"--rm": 0, "--read-only": 0, "--pull": 1, "--name": 1, "--user": 1, "--cap-drop": 1, "--security-opt": 1, "--mount": 1,
                "--entrypoint": 1, "--network": 1, "--ip": 1, "--add-host": 1}
 
@@ -337,14 +389,22 @@ class Runner(threading.Thread):
             asked = docker("exec", HOST, "sh", "-c", "cat /run/units/run.args && rm /run/units/run.args", check=False)
             if asked.returncode:
                 continue
-            args = asked.stdout.split("\0")[1:-1]
+            verb, *args = asked.stdout.split("\0")[:-1]
+            if verb == "image":
+                done = subprocess.run([sys.executable, "-B", ROOT / "deploy/release.py", "image", self.PLACES.get(args[0], args[0])], capture_output=True, text=True)
+                print("　核对镜像", (done.stdout + done.stderr).strip()[-300:], flush=True)
+                self.answer(done.returncode)
+                continue
             self.seen.append(args)
             done = None
             if not self.broken and self.known(args):
                 done = docker("run", *(self.PLACES.get(arg, arg) for arg in args), check=False)
                 if done.returncode:
                     print("　测试网替身收到", docker("logs", "--tail", "6", VENUE).stdout.split("\n"), done.stderr.strip()[-300:], flush=True)
-            docker("exec", HOST, "sh", "-c", f"echo {done.returncode if done else 1} > /run/units/run.part && mv /run/units/run.part /run/units/run.code")
+            self.answer(done.returncode if done else 1)
+
+    def answer(self, code):
+        docker("exec", HOST, "sh", "-c", f"echo {code} > /run/units/run.part && mv /run/units/run.part /run/units/run.code")
 
     def known(self, args):
         """Every option up to the image is one that the runbook is meant to use."""
@@ -376,7 +436,8 @@ def node(work):
             docker("network", "connect", "--ip", prefix + ".1", name, HOST)
         must("root", PREPARE)
         docker("cp", SEOUL / "access/install.sql", f"{HOST}:/opt/octoport/install.sql")
-        for name, text in (("systemctl", SYSTEMCTL), ("nomad", NOMAD), ("docker", DOCKER), ("setfacl", SETFACL)):
+        docker("cp", ROOT / "deploy/release.py", f"{HOST}:/opt/octoport/release.py")
+        for name, text in (("systemctl", SYSTEMCTL), ("nomad", NOMAD), ("docker", DOCKER), ("setfacl", SETFACL), ("python3", PYTHON)):
             must("root", f"cat > /opt/stand-in/{name} <<'END'\n{text}END\nchmod 0755 /opt/stand-in/{name}")
         must("root", "chmod 0644 /opt/octoport/install.sql")
         docker("run", "-d", "--name", VENUE, "--network", "lpmm-steps-22", "--ip", "172.28.22.50", "--entrypoint", "/venue", BACKEND)
@@ -392,7 +453,7 @@ def node(work):
             docker("network", "rm", name, check=False)
         for name in (VOLUME, DATA, SEED):
             docker("volume", "rm", name, check=False)
-        docker("image", "rm", BACKEND, check=False)
+        docker("image", "rm", BACKEND, SIMULATED, check=False)
 
 
 def certificates(steps):
@@ -643,6 +704,10 @@ def refused(steps, given):
     must("root", f"rm {USED}")
     steps.refuse("N1", "镜像没有摘要", "IMAGE 没有摘要", **{**given, "IMAGE": "lpmm-backend:latest"})
     steps.refuse("N1", "节点没有镜像", "先装好镜像", **{**given, "IMAGE": "other@sha256:" + "0" * 64})
+    steps.refuse("N1", "镜像里是测试程序", "镜像里的 /lpmm 不是发布程序", **{**given, "IMAGE": WRONG})
+    must("root", "mv /opt/octoport/release.py /work/release.py")
+    steps.refuse("N1", "节点没有核对工具", "先完成清单第 2 条", **given)
+    must("root", "mv /work/release.py /opt/octoport/release.py")
     steps.refuse("N1", "出网服务是另一模式", "出网服务的模式与 MARKET 不同", **{**given, "MARKET": "multi"})
     must("root", "rm /run/units/octo-egress")
     steps.refuse("N1", "出网服务没有运行", "先完成「worker 受控出网」", **given)
@@ -780,20 +845,25 @@ def spent(steps, given, count):
 
 
 def trades(label, allowed):
-    """The worker as the job runs it. Its directory is mounted read-only and the program checks the file itself."""
+    """The worker as the job runs it. Its directory is mounted read-only and the program checks the file itself.
+
+    It is ready once it holds the lease and has stored a book of the testnet. The three
+    sources of USDT/USD stay out of reach, which stops quotes and hedges but not the worker."""
     docker("run", "-d", "--name", CLIENT, "--network", "lpmm-steps-22", "--ip", "172.28.22.23", "--user", "65532:65532", "--read-only", "--cap-drop=ALL",
            "--security-opt=no-new-privileges", "--mount", f"type=volume,src={VOLUME},dst=/srv/lpmm,volume-subpath=worker,readonly",
-           "--add-host", "testnet.binance.vision:172.28.22.50", "--entrypoint", "/lpmm", BACKEND, "--runtime", "/srv/lpmm",
+           "--add-host", "testnet.binance.vision:172.28.22.50", "--add-host", "stream.testnet.binance.vision:172.28.22.50", "--entrypoint", "/lpmm", BACKEND, "--runtime", "/srv/lpmm",
            "--database-file", "/srv/lpmm/db", "--action", "worker", "--market", "testnet", "--testnet-file", "/srv/lpmm/spot-testnet.json")
     try:
         state = ""
-        for _ in range(16):
+        for _ in range(60):
             time.sleep(0.5)
             state = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CLIENT).stdout.strip()
-            if not state.startswith("true"):
+            logs = docker("logs", CLIENT, check=False)
+            ready = "LPMM_WORKER_READY\n" in logs.stdout
+            if ready or not state.startswith("true"):
                 break
-        require(state == ("true 0" if allowed else "false 1"), f"授权文件{label}时 worker 的结果不符 {state} " + docker("logs", CLIENT, check=False).stderr[-300:])
-        print(f"worker {'接受' if allowed else '拒绝启动'}，授权文件{label}", flush=True)
+        require((state, ready) == (("true 0", True) if allowed else ("false 1", False)), f"授权文件{label}时 worker 的结果不符 {state} " + logs.stderr[-300:])
+        print(f"worker {'报告就绪' if allowed else '拒绝启动'}，授权文件{label}", flush=True)
     finally:
         docker("rm", "--force", "--volumes", CLIENT, check=False)
 

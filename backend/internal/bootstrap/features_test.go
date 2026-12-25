@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/cloudwego/hertz/pkg/common/ut"
+
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
-	"github.com/cloudwego/hertz/pkg/common/ut"
 )
 
 func TestFeatureSwitches(t *testing.T) {
@@ -69,9 +69,6 @@ func TestFeatureAnnouncement(t *testing.T) {
 			if reported != strings.HasSuffix(got, want) || !reported && got != "" || strings.Contains(got, "canary") {
 				t.Errorf("%s %q", action, got)
 			}
-		}
-		if got := started(func() error { return Run(ctx, Config{LocalDemo: true}) }); !strings.HasSuffix(got, want) {
-			t.Errorf("local demo %q", got)
 		}
 	}
 }
@@ -145,14 +142,13 @@ func TestCreditMark(t *testing.T) {
 		if x.DepositOnly == on {
 			t.Error("credit switch", on)
 		}
-		// Both trading entry points carry the mark, even without a market.
+		// The desk carries the mark, even without a market.
 		sites := testSites(t, &seedTrace{t: t})
 		sites.enabled.credit = on
 		r := persistentService{localSites: sites, db: localCluster{ops: &fakeDatabase{t: t, start: errStep}}}
-		for _, d := range []postgres.Desk{sites.desk(), r.leasedDesk(t.Context())} {
-			if d.Snapshot(issuer).DepositOnly == on || d.Snapshot("other").DepositOnly == on {
-				t.Error("unmarked desk", on)
-			}
+		d := r.leasedDesk(t.Context())
+		if d.Snapshot(issuer).DepositOnly == on || d.Snapshot("other").DepositOnly == on {
+			t.Error("unmarked desk", on)
 		}
 	}
 }
@@ -174,11 +170,6 @@ func TestFeatureCombinations(t *testing.T) {
 		if enabled.desk {
 			// The request reaches the origin check of the real handler.
 			want = 403
-		}
-		p, _, err := sites.bind(newListener(), newListener())
-		checkLocal(t, err)
-		if got := ut.PerformRequest(p.Engine, "GET", "/v1/session", nil).Code; got != want {
-			t.Error("local demo", enabled, got)
 		}
 		if got := call(r, id.Platform, "/v1/session"); got != want {
 			t.Error("platform", enabled, got)

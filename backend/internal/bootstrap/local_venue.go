@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -10,32 +12,16 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simvenue"
-	"github.com/ckanner/lp-mm/backend/internal/app/books"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
-	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
-	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
-	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
 const (
-	venueActor  = "local-venue"
 	venueProof  = "verified-partial"
 	venueIntent = "demo-only"
 )
-
-// Keep report application and cancellation out of the material interface.
-// Only the independently authorized operator may review an imported proof.
-type venueFacts interface {
-	LookupOrder(context.Context, orders.Scope, string) (orders.Receipt, error)
-	LockPosition(context.Context, risk.Key) (risk.Position, error)
-	ReserveHedge(context.Context, postgres.HedgeRequest) (postgres.HedgeResult, error)
-	ExternalReview(context.Context, string, string) (postgres.ExternalSnapshot, error)
-	VerifyExternal(context.Context, string, string, string, string, venue.Evidence, []venue.Fill) (postgres.Result, error)
-	ReadBalances(context.Context, ops.Operator, books.BalanceQuery) (books.BalancePage, error)
-}
 
 func venueCommitment(key []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("lpmm/local/venue/v1\n"), key...)))

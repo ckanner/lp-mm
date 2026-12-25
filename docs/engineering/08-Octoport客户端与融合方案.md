@@ -200,14 +200,15 @@ stateDiagram-v2
     PENDING_INTERNAL --> REJECTED_INTERNAL: 运营初审拒绝(必填原因)
 
     APPROVED_INTERNAL --> PENDING_KYC_VENDOR: 异步派发 KYCProviderPort
-    PENDING_KYC_VENDOR --> APPROVED_KYC_VENDOR: KYC 商回调通过
-    PENDING_KYC_VENDOR --> REJECTED_KYC_VENDOR: KYC 商回调拒绝
+    PENDING_KYC_VENDOR --> APPROVED_KYC_VENDOR: 向 KYC 商查证通过(回调只提前查证)
+    PENDING_KYC_VENDOR --> REJECTED_KYC_VENDOR: 向 KYC 商查证拒绝
 
     APPROVED_KYC_VENDOR --> PENDING_VA_PROVIDER: 异步派发 FiatRailPort 开虚拟户
     PENDING_VA_PROVIDER --> VA_OPENED: VA 审核通过并持久化专属银行号
     PENDING_VA_PROVIDER --> REJECTED_VA_PROVIDER: VA 商回调拒绝
 
     VA_OPENED --> ALLOCATING_ADDRESSES: 逐链幂等分配 ERC20/TRC20/SOL 地址
+    VA_OPENED --> PROVISIONING_REVIEW: 合规要求暂缓
     ALLOCATING_ADDRESSES --> PROVISIONING_REVIEW: 任一链重试耗尽或冲突(保留已开VA，人工/定时续配)
     PROVISIONING_REVIEW --> ALLOCATING_ADDRESSES: 恢复续配(只补缺链，不重开VA)
     ALLOCATING_ADDRESSES --> ACTIVE: 三链齐全→单事务建账本户并激活
@@ -216,8 +217,15 @@ stateDiagram-v2
     SUSPENDED --> ACTIVE: 合规复核解除
 
     REJECTED_INTERNAL --> PENDING_INTERNAL: 保留草稿修改重提(vN+1)
-    REJECTED_KYC_VENDOR --> PENDING_INTERNAL: 保留草稿修改重提(vN+1)
+    REJECTED_KYC_VENDOR --> PENDING_INTERNAL: 保留草稿修改重提(vN+1)，最终拒绝须先由合规解锁(待业务确认)
     REJECTED_VA_PROVIDER --> PENDING_INTERNAL: 保留草稿修改重提(vN+1)
+
+    APPROVED_INTERNAL --> CLOSED: 运营终止
+    PENDING_KYC_VENDOR --> CLOSED: 运营终止(没有结果未知的请求)
+    APPROVED_KYC_VENDOR --> CLOSED: 运营终止
+    VA_OPENED --> CLOSED: 运营终止(须先关闭银行账户)
+    PROVISIONING_REVIEW --> CLOSED: 运营终止(须先关闭银行账户)
+    CLOSED --> PENDING_INTERNAL: 保留草稿修改重提(vN+1)
 ```
 
 - **分步开户恢复不变量**：外部 VA 开户成功后无法由本地事务回滚，因此持久化 `VA_OPENED` 与 `ALLOCATING_ADDRESSES`，每条链以稳定请求号幂等分配地址并分别落库；任一链失败进入 `PROVISIONING_REVIEW`，续配只补缺链不重复开户；仅最终建账本户与置 `ACTIVE` 在单一本地事务提交。若 `VA_OPENED` 后、完全激活前已有真实入金，入金先落 `wallet_compliance_hold` 并在激活后按合规流转，绝不丢单。

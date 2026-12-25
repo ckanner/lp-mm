@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -26,7 +28,7 @@ func TestReversalRoles(t *testing.T) {
 	key, ordinary, _ := exampleNote(t)
 	run := fmt.Sprintf("%x", sha256.Sum256(append([]byte("lpmm/local/reversal/v1\n"), key...)))
 	for _, domain := range []string{run, ordinary.Run, venueCommitment(key), reconCommitment(key), policyCommitment(key)} {
-		r := testSites(t, &seedTrace{t: t})
+		r := demoSites(t, &seedTrace{t: t})
 		r.peer = &materialPeer{Conn: &scriptedMaterial{in: bytes.NewReader(key)}, run: domain}
 		defer r.peer.release()
 		users := profiles()

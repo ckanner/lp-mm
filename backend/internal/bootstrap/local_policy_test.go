@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -14,24 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
-	"github.com/jackc/pgx/v5"
 )
-
-func (s *seedTrace) ApprovePolicyChoices(context.Context, postgres.PolicyChoices) (postgres.Result, error) {
-	return postgres.Result{}, s.step("unexpected-policy-choice")
-}
-func (s *seedTrace) CaptureBoardResume(context.Context, string, int64) (board.ResumeCut, error) {
-	return board.ResumeCut{}, s.step("unexpected-policy-cut")
-}
-func (s *seedTrace) ApproveBoardResume(context.Context, board.ResumeProof) (postgres.Result, error) {
-	return postgres.Result{}, s.step("unexpected-policy-proof")
-}
 
 const (
 	firstChoice  = `{"Party":"client","Subject":"client","Pair":"BTC/USDT","Kind":"QUOTE_TEMPLATE","Expected":1,"Proof":"choice-one","Name":"small","Through":"0.02","ExtraBPS":"1","PrivateThrough":"0.06","PrivateExtraBPS":"3"}`
@@ -159,7 +152,7 @@ func policyFixture(t *testing.T) (*localSites, *approvalTrace, time.Time) {
 }
 func sampleCut(now time.Time, revision, stock int64) board.ResumeCut {
 	us := now.Add(-100 * time.Millisecond).UnixMicro()
-	facts := fmt.Appendf(nil, `{"entity": "issuer", "halt": %d, "policy": 2, "nodes": ["simulation-1"], "captured_us": %d, "inventory": [{"revision": %d}, {"revision": %d}], "amount": 1.000000000000000001}`, revision, us, stock, stock)
+	facts := fmt.Appendf(nil, `{"entity": "issuer", "halt": %d, "policy": 2, "nodes": ["executor-1"], "captured_us": %d, "inventory": [{"revision": %d}, {"revision": %d}], "amount": 1.000000000000000001}`, revision, us, stock, stock)
 	return board.ResumeCut{Facts: facts, Fingerprint: fmt.Sprintf("%x", sha256.Sum256(facts)), CapturedUS: us}
 }
 func policyEnvelope(now time.Time, purpose, document string) materialNote {
@@ -331,8 +324,8 @@ func TestPolicyMaterialCutBinding(t *testing.T) {
 		{`"issuer"`, `"other"`},
 		{`"halt": 2`, `"halt": 4`},
 		{`"policy": 2`, `"policy": 1`},
-		{`"simulation-1"`, `"other"`},
-		{`"simulation-1"`, `"simulation-1", "extra"`},
+		{`"executor-1"`, `"other"`},
+		{`"executor-1"`, `"executor-1", "extra"`},
 		{`"captured_us":`, `"missing":`},
 		{`"inventory":`, `"missing":`},
 		{`"revision": 7`, `"revision": 8`},
@@ -359,7 +352,7 @@ func TestPolicyMaterialCutBinding(t *testing.T) {
 }
 
 func signedProof(reply cutReply, now time.Time, alias string) proofNote {
-	return proofNote{Revision: reply.Revision, CommandID: reply.CommandID, Nodes: []string{"simulation-1"},
+	return proofNote{Revision: reply.Revision, CommandID: reply.CommandID, Nodes: []string{"executor-1"},
 		WriterHash: reply.WriterHash, Fingerprint: reply.Fingerprint, CapturedUS: reply.CapturedUS,
 		VerifiedUS: now.Add(-time.Microsecond).UnixMicro(), UntilUS: reply.CapturedUS + 15_000_000, Proof: alias}
 }
@@ -380,7 +373,7 @@ func TestPolicyMaterialProofBinding(t *testing.T) {
 		func(p *proofNote) { p.CommandID = "policy-stop-final" },
 		func(p *proofNote) { p.Nodes = nil },
 		func(p *proofNote) { p.Nodes = []string{"other"} },
-		func(p *proofNote) { p.Nodes = []string{"simulation-1", "simulation-1"} },
+		func(p *proofNote) { p.Nodes = []string{"executor-1", "executor-1"} },
 		func(p *proofNote) { p.WriterHash = strings.Repeat("a", 64) },
 		func(p *proofNote) { p.Fingerprint = strings.Repeat("b", 64) },
 		func(p *proofNote) { p.CapturedUS--; p.UntilUS-- },
@@ -428,7 +421,7 @@ func TestPolicyMaterialLifecycle(t *testing.T) {
 	oldEnvelope := proofEnvelope(t, now, old)
 	policyAnswer(t, r, now, oldEnvelope, "RECORDED")
 	want := board.ResumeProof{Entity: "issuer", Verifier: "local-review", Proof: "stock-old", Writer: "private-writer-generation",
-		Revision: 2, Nodes: []string{"simulation-1"}, Fingerprint: s.cut.Fingerprint, CapturedUS: s.cut.CapturedUS, VerifiedUS: old.VerifiedUS, UntilUS: old.UntilUS}
+		Revision: 2, Nodes: []string{"executor-1"}, Fingerprint: s.cut.Fingerprint, CapturedUS: s.cut.CapturedUS, VerifiedUS: old.VerifiedUS, UntilUS: old.UntilUS}
 	if !reflect.DeepEqual(s.proofs, []board.ResumeProof{want}) || !want.ValidReference() {
 		t.Fatal("incorrect approval authority, cut or period")
 	}

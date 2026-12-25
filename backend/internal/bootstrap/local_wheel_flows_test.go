@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -45,14 +47,14 @@ func TestWheelContinuous(t *testing.T) {
 	r, d := wheelTest(t, "auto")
 	d.tick()
 	w := d.w
-	start := r.snapshot(issuer)
+	start := r.view(issuer)
 	if start.Observations["USDT"].Inventory != fixed("200000") || start.Live[feed()] != 42 || len(w.book.Asks) != 3 {
 		t.Fatal("initial wallet")
 	}
 	d.history = nil
 	d.due()
 	d.tick()
-	if d.intent.Trigger != "sim-3-11" || r.snapshot(issuer).Live != nil || !d.signal.Pending || d.signal.State != "UNKNOWN" {
+	if d.intent.Trigger != "sim-3-11" || r.view(issuer).Live != nil || !d.signal.Pending || d.signal.State != "UNKNOWN" {
 		t.Fatal("reservation was not isolated")
 	}
 	if !slices.Equal(d.history, []string{"lease", "pending", "unsent", "due", "lock", "control", "reserve", "admit", "acquire", "enter", "depth"}) {
@@ -65,7 +67,7 @@ func TestWheelContinuous(t *testing.T) {
 	d.btc, d.usdt = "2.05", "196500"
 	d.tick()
 	d.note(wheelNote{Mode: "auto", Sends: 1, Writes: 1, Lookups: 1, FillQueries: 1})
-	snap := r.snapshot(issuer)
+	snap := r.view(issuer)
 	if snap.Observations["USDT"].Inventory != fixed("196500") || start.Observations["USDT"].Inventory != fixed("200000") ||
 		!slices.Equal(d.expected, []int64{0, 0, 1, 1}) || d.stocks[2].Available != fixed("2.05") || d.prior.Filled != fixed("0.05") || len(d.prior.Fills) != 1 || d.signal.State != "ONLINE" {
 		t.Fatal("wallet refresh")
@@ -142,7 +144,7 @@ func TestWheelRecovery(t *testing.T) {
 			d.history = nil
 			d.tick()
 			if !slices.Equal(d.history, []string{"lease", "pending", "depth"}) || !d.signal.Pending || d.signal.State != "UNKNOWN" || len(d.stocks) != 2 ||
-				r.snapshot(issuer).Live != nil || d.w.book.Session != 43 || d.w.book.Version != 2 {
+				r.view(issuer).Live != nil || d.w.book.Session != 43 || d.w.book.Version != 2 {
 				t.Fatal("backoff allowed work", d.history)
 			}
 			d.noLease = false
@@ -154,7 +156,7 @@ func TestWheelRecovery(t *testing.T) {
 			}
 			if mode == "lost" {
 				d.note(wheelNote{Mode: mode, Sends: 1, Writes: 1, Lookups: 2, FillQueries: 1, Empty: 1, Reconnects: 1, Rebuilds: 1})
-				if d.prior.State != venue.Filled || d.prior.Filled != fixed("0.05") || w.book.Asks[0].Price != fixed("70039.96") || r.snapshot(issuer).Live[feed()] != 43 {
+				if d.prior.State != venue.Filled || d.prior.Filled != fixed("0.05") || w.book.Asks[0].Price != fixed("70039.96") || r.view(issuer).Live[feed()] != 43 {
 					t.Fatal("lost execution")
 				}
 				return
