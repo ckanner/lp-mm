@@ -416,10 +416,15 @@ test("收据的人员、编号、对象或内容与请求不符时不显示原�
     unmount();
   }
   // Nor a page beyond the end of the document.
-  await open({ [`POST ${pagePath}`]: () => image("1", "0") });
+  await open({
+    [`POST ${pagePath}`]: (body) => image(String(body["page"]), body["page"] === "1" ? "2" : "1"),
+  });
   cite();
   click("打开护照资料页");
+  await screen.findByRole("img");
+  click("护照资料页下一页");
   expect(await paperBox().findByText(/没有收到结果/)).toBeVisible();
+  expect(screen.queryByRole("img")).toBeNull();
 });
 
 test.each([

@@ -226,7 +226,7 @@ test("无权岗位没有入口，直接提交也不发请求；授权撤回后�
   client.request.mockRejectedValueOnce(new Error("断线"));
   const service = transactions(client, "operations");
   expect((await service.submit(reject, "N1", signal)).kind).toBe("unknown");
-  client.profile.grants.length = 0;
+  Object.assign(client.profile, { grants: [] });
   expect(() => service.resend(signal)).toThrow("缺少操作授权");
   expect(client.request).toHaveBeenCalledTimes(1);
 });
@@ -270,7 +270,8 @@ test("收据逐类译成结果，编号、对象、人员或类别不符时不�
   ])
     expect(wrong).toThrow();
   expect(walletRefusal(409, "SOMETHING_NEW")).toBeUndefined();
-  expect(() => prepareWallet("N1", { ...agree, recoveryId: "../x" } as never)).toThrow();
+  const elsewhere = { kind: "wallet-recover", recoveryId: "../x", input: consent } as never;
+  expect(() => prepareWallet("N1", elsewhere)).toThrow();
 });
 
 test("复核期限已过的答复按未生效显示，恢复申请回到原申请", async () => {

@@ -24,7 +24,7 @@ test("服务端样例逐项通过，名单、详情与恢复申请原样保留",
 });
 
 test("名单重号、有申请却说没有资料、没有申请却有版本，一律拒绝", () => {
-  const [first, , third] = sample.customers.items as [Row, Row, Row];
+  const [first, , third] = sample.customers.items as unknown as [Row, Row, Row];
   const page = (...items: Row[]) => ({ ...sample.customers, items });
   for (const row of [
     but(first, { content: "NONE" }),
@@ -71,7 +71,7 @@ test("看不到内容、未看完附件或不能预览时，服务端给出的�
 });
 
 test("等待第二位时不得带出第一位的理由，结束以后才有", () => {
-  const [waiting, done] = sample.suspended.reviews as [Row, Row];
+  const [waiting, done] = sample.suspended.reviews as unknown as [Row, Row];
   const given = (patch: Row) => but(sample.suspended, { reviews: [but(waiting, patch), done] });
   refused(wire.walletApplication, given({ reasonCode: "CHECK_CLEARED" }));
   refused(wire.walletApplication, given({ reference: "CASE-7" }));

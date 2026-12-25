@@ -97,7 +97,8 @@ export function WalletHistory({
           <li key={item.revision}>
             <p>
               <strong>{statusName(item.to)}</strong>　{sources[item.source]}
-              {item.source === "OPERATOR" && ` ${item.actor}`}　
+              {item.source === "OPERATOR" && ` ${item.actor}`}
+              {"　"}
               <time dateTime={item.at}>{clock.at(item.at)}</time>
             </p>
             <p className="wallet-line">

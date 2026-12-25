@@ -114,8 +114,9 @@
   font-size: 14px;
   color: var(--text);
 }
+/* It stays, so that a screen reader hears what comes up in it. */
 .wallet-line:empty {
-  display: none;
+  margin: 0;
 }
 .wallet-line[data-warn="true"] {
   color: #7c4400;
