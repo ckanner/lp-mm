@@ -896,7 +896,7 @@ def kyc_review():
     detect(engine, "review.go", "o.Code == \"\" && o.Action == Approve", "o.Code == \"\"", "TestOrders")
     detect(engine, "review.go", " && (o.Action == Reject || o.Reason == \"\")", "", "TestOrders")
     detect(engine, "review.go", "(o.Action == Reject) == (strings.TrimSpace(o.Reason) != \"\") && ", "", "TestOrders")
-    detect(engine, "review.go", "{\"by\", number.MatchString(o.By)}", "{\"by\", true}", "TestOrders")
+    detect(engine, 'review.go', '{"by", staff.MatchString(o.By)}', '{"by", true}', 'TestOrders')
     detect(engine, "review.go", "{\"reference\", number.MatchString(o.Reference)}", "{\"reference\", true}", "TestOrders")
     detect(engine, "review.go", "Closed, Opened: Closed,", "Closed, Opened: Closed, Active: Closed,", "TestActions")
     detect(engine, "review.go", "Suspend: {Active: Suspended,", "Suspend: {Active: Suspended, Suspended: Active,", "TestActions")
@@ -926,16 +926,16 @@ def kyc_review():
     detect(store, "wallet_review.go", "if at.Revision != in.Revision {", "if false {", "TestWalletReviewApplication")
     detect(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletReviewAgain")
     detect(store, "wallet_review.go", "	first := false\n", "	first := true\n", "TestWalletReviewApplication")
-    detect(store, "wallet_review.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletReviewApplication")
-    detect(store, "wallet_review.go", 'refused.ConstraintName == "kyc_review_request"', 'refused.ConstraintName == "kyc_review_once"', "TestWalletReviewApplication")
+    detect(store, 'wallet_review.go', 'if err != nil || was != nil {', 'if err != nil || was != nil && false {', 'TestWalletReviewAgain')
+    detect(store, 'wallet_review.go', '"kyc_review_request", "kyc_paired', '"kyc_review_once", "kyc_paired', 'TestWalletReviewApplication')
     detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "!at.RefusalFinal", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "at.Released", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "if err != nil || open {", "if err != nil || open && false {", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "if step.ErrorCode == kyc.Lost {", "if false {", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "step.Status != \"FAILED\" || ", "", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", " || step.ErrorCode == kyc.Divergent", "", "TestWalletReviewApplication")
-    detect(store, "wallet_review.go", "return was == in && ", "return was.RequestID == in.RequestID && ", "TestWalletReviewAgain")
-    detect(store, "wallet_review.go", " && in.Action.From(old.FromStatus) == old.ToStatus", "", "TestWalletReviewAgain")
+    detect(store, 'wallet_review.go', '*was != in {', 'was.RequestID != in.RequestID {', 'TestWalletReviewAgain')
+    detect(store, 'wallet_review.go', 'if in.Action.From(old.FromStatus) != old.ToStatus {', 'if false {', 'TestWalletReviewAgain')
     detect(store, "kyc_seals.go", "e.CustomerReason, e.RequestID, e.Reference)", "e.CustomerReason, e.RequestID)", "TestWalletNoteSeals")
     detect(store, "kyc_seals.go", "e.ApplicationID, e.Version, e.Revision, e.Actor", "e.ApplicationID, e.Version, e.Actor", "TestWalletNoteSeals")
     detect(store, "kyc_channel.go", "if auth == nil || !channel.Valid() {", "if auth == nil {", "TestKycChannelSetup")
@@ -1247,7 +1247,7 @@ def wallet_channels():
         ("internal/app/inbox/inboxmem", "store.go", "m.plans[key].due = now.Add(m.retry.Lease)", "m.plans[key].due = now", "TestStore"),
         ("internal/adapters/postgres", "inbox_vault.go", "|| k.Version < 1 ", "", "TestVaultKeys"),
         ("internal/adapters/postgres", "inbox_vault.go", "used || ", "used && false || ", "TestVaultKeys"),
-        ("internal/adapters/postgres", "inbox_vault.go", "|| !k.Secret.UsableKey()", "", "TestVaultKeys"),
+        ('internal/adapters/postgres', 'inbox_vault.go', 'k.Version < 1 || !k.Secret.UsableKey() {\n\t\t\treturn', 'k.Version < 1 {\n\t\t\treturn', 'TestVaultKeys'),
         ("internal/adapters/postgres", "inbox_vault.go", "ports.Canonical(p.table, name, p.entity,", "ports.Canonical(p.table, p.entity,", "TestVaultKeys"),
         ("internal/adapters/postgres", "inbox_vault.go", "ports.Canonical(p.table, name, p.entity,", "ports.Canonical(name, p.entity,", "TestInboxPlaces"),
         ("internal/adapters/postgres", "inbox_vault.go", "ports.Canonical(p.table, name, p.entity,", "ports.Canonical(p.table, name,", "TestInboxPlaces"),
@@ -1321,6 +1321,91 @@ def wallet_channels():
         detect(*case)
 
 
+def wallet_console():
+    """OC07: who opens and decides an application, what it shows, two people, and the keys of the console."""
+    store, engine, ops, identity = "internal/adapters/postgres", "internal/app/kyc", "internal/app/operations", "internal/domain/identity"
+    boot, http, authn = "internal/bootstrap", "internal/adapters/httpapi", "internal/app/authn"
+    for case in [
+        (store, 'wallet_review.go', 'return out, true, refused, once(err)', 'return out, false, refused, once(err)', 'TestWalletReviewApplication'),
+        (engine, 'review.go', ' && o.Pair != o.RequestID}', '}', 'TestOrders'),
+        (engine, 'review.go', ' && (!o.Action.Paired() || strings.TrimSpace(o.Note) != "")', '', 'TestOrders'),
+        (engine, 'review.go', 'o.Action.Paired() && number.MatchString(o.Pair)', 'number.MatchString(o.Pair)', 'TestOrders'),
+        (engine, 'review.go', 'o.Pair == "" && !o.Refuse ||', 'o.Pair == "" ||', 'TestOrders'),
+        (engine, 'review.go', 'return a == Resume || a == Release', 'return a == Resume', 'TestOrders'),
+        (engine, 'desk.go', 'case e.Tier == Sensitive:', 'case false:', 'TestApplicantIsMasked'),
+        (engine, 'desk.go', 'if size == len(name) {', 'if size == len(name) && false {', 'TestApplicantIsMasked'),
+        (engine, 'desk.go', 'if len(all) < least {', 'if len(all) < last {', 'TestApplicantIsMasked'),
+        (engine, 'desk.go', 'twice || in.Version < 1', 'in.Version < 1 && !twice', 'TestApplicantOfAnotherForm'),
+        (engine, 'desk.go', 'if len(fields) == 0 || slices', 'if slices', 'TestApplicantOfAnotherForm'),
+        (engine, 'desk.go', 'len(fields) > 0 && seen == len(values)', 'len(fields) > 0', 'TestApplicantOfAnotherForm'),
+        (engine, 'desk.go', 'len(fields) > 0 && seen == len(values)', 'seen == len(values)', 'TestApplicantOfAnotherForm'),
+        (engine, 'desk.go', 'return shown(a[schema].Business.owners, values)', 'return shown(a[schema].Business.Fields, values)', 'TestApplicantIsMasked'),
+        (engine, 'desk.go', 'values["nativeName"]; own != ""', 'values["nativeName"]; false', 'TestCaptions'),
+        (engine, 'desk.go', 'GroupOther:    {Suspended, Closed, Renewed},', 'GroupOther:    {Closed, Renewed},', 'TestStatusGroups'),
+        (ops, 'wallet.go', 'len(c.ReasonCode) > 48 || ', '', 'TestWalletDecision'),
+        (ops, 'wallet.go', '(c.PairID == "") != (c.Consent == "") || ', '', 'TestWalletDecision'),
+        (ops, 'wallet.go', ' && c.Consent != Agree && c.Consent != Refuse', ' && false', 'TestWalletDecision'),
+        (ops, 'wallet.go', 'err != nil || strconv.FormatInt(n, 10) != raw', 'err != nil', 'TestWalletDecision'),
+        (ops, 'wallet.go', 'c.Action, c.Consent, c.PairID', 'c.Action, c.PairID', 'TestWalletIntent'),
+        (ops, 'wallet.go', '[]string{entity, c.ApplicationID', '[]string{c.ApplicationID', 'TestWalletIntent'),
+        (ops, 'wallet.go', 'c.ReasonCode, c.Reference})', 'c.ReasonCode, c.Reference, c.Note})', 'TestWalletIntent'),
+        (ops, 'wallet.go', 'i.reason = kyc.SecondWaits', '_ = kyc.SecondWaits', 'TestWalletIntent'),
+        (ops, 'wallet.go', 's.Has(id.WalletCustomers) || ', 's.Role != "" || ', 'TestWalletGrants'),
+        (ops, 'wallet.go', 'return s.CanWrite(id.WalletCompliance)', 'return s.Has(id.WalletCompliance)', 'TestWalletGrants'),
+        (identity, 'identity.go', '!seen[WalletPayouts] && ', '', 'TestWalletGrants'),
+        (identity, 'identity.go', ' && p.Principal == strings.ToLower(p.Principal)', '', 'TestWalletGrants'),
+        (authn, 'email.go', 'if len(local) > 1 {', 'if len(local) > 0 {', 'TestMaskEmail'),
+        (http, 'ops_console.go', '\n\t\tkyc.Stale, kyc.RequestOpen,', '\n\t\tkyc.RequestOpen,', 'TestOpsListener'),
+        (http, 'ops_console.go', '\t\tx.ApplicationID = ref\n', '\t\t_ = ref\n', 'TestOpsListener'),
+        (store, 'ops_wallet.go', 'if !s.ReviewsCustomers() {\n\t\treturn nil, opForbidden()', 'if false {\n\t\treturn nil, opForbidden()', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', 'if version = opID(q.Version, ""); version == 0 {', 'if version = opID(q.Version, ""); false {', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', 'if !s.ReviewsCustomers() {\n\t\treturn ops.Receipt{}', 'if false {\n\t\treturn ops.Receipt{}', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'if !s.ReadsCustomers() {', 'if false {', 'TestOpsWalletCustomers'),
+        (store, 'ops_wallet.go', 'Section: q.Status, Scope: q.Kind,', 'Section: q.Status,', 'TestOpsWalletCustomers'),
+        (store, 'ops_wallet.go', 'until <= since || !known ||', 'until <= since ||', 'TestOpsWalletCustomers'),
+        (store, 'ops_wallet.go', 'x.Country, known = d.forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); !known {', 'x.Country, known = d.forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); false {', 'TestOpsWalletCustomers'),
+        (store, 'ops_wallet.go', 'if needsContent(in.Action) && at.content != ops.ContentShown {', 'if false {', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'if !known { // Half', 'if false { // Half', 'TestOpsWalletOwners'),
+        (store, 'ops_wallet.go', 'was == nil || *was != in {', 'was == nil {', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'intent = intent.Proposal()', '_ = intent.Proposal()', 'TestOpsWalletProposal'),
+        (store, 'ops_wallet.go', 'errors.Is(err, errTampered) || ', '', 'TestOpsWalletFailure'),
+        (store, 'ops_wallet.go', 'refused, err = back.Refusal, nil', '_ = back', 'TestOpsWalletFailure'),
+        (store, 'ops_wallet.go', 'a == kyc.Approve || a == kyc.Reject || a.Paired()', 'a == kyc.Approve || a.Paired()', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'action == kyc.Release && (!at.RefusalFinal || at.Released)', 'action == kyc.Release && !at.RefusalFinal', 'TestOpsWalletActions'),
+        (store, 'ops_wallet.go', 'action == kyc.Release && (!at.RefusalFinal || at.Released)', 'action == kyc.Release && at.Released', 'TestOpsWalletActions'),
+        (store, 'ops_wallet.go', ' || action == kyc.Close && open ||', ' || action == kyc.Close && open && false ||', 'TestOpsWalletActions'),
+        (store, 'ops_wallet.go', ' || sent.Code == kyc.Divergent)', ')', 'TestOpsWalletActions'),
+        (store, 'ops_wallet.go', 'append([]ops.WalletOwner{}, at.owners...)', 'at.owners', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', 'kyc.Remote(s.External)', 's.External', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', 'at.content != ops.ContentShown || action == kyc.Release', 'false || action == kyc.Release', 'TestOpsWalletActions'),
+        (store, 'ops.go', 'e == nil && p.verify != nil {', 'e == nil && p.verify != nil && false {', 'TestOpsWalletDecision'),
+        (store, 'inbox_vault.go', 'documents, "encryption")', 'documents, "digest")', 'TestReviewKeys'),
+        (store, 'wallet_review.go', 'case row.Expired:', 'case false:', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', 'case row.ProposedBy == in.By:', 'case false:', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', 'case row.Revision != at.Revision:', 'case false:', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', ' || row.Status != "PENDING" {', ' {', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', 'row.Kind != string(in.Action) || ', '', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', 'row.Version != at.version || ', '', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', 'if !row.Expired {', 'if false {', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', 'if in.Action == kyc.Resume { // Nobody', 'if false { // Nobody', 'TestWalletReviewPairs'),
+        (store, 'wallet_review.go', '"kyc_paired_reviews_pkey", ', '', 'TestWalletReviewPairs'),
+        (store, 'kyc_seals.go', '"reason", entity, uid, p.ReviewID, p.ApplicationID, p.Version, p.Kind, p.Revision, p.ProposedBy,', '"reason", entity, uid, p.ReviewID, p.ApplicationID, p.Version, p.Kind, p.Revision,', 'TestWalletPairSeals'),
+        (store, 'kyc_seals.go', 'p.Status, p.DecidedBy, p.DecisionRequest,', 'p.Status, p.DecisionRequest,', 'TestWalletPairSeals'),
+        (store, 'kyc_seals.go', 'r.DecisionCipher != nil && r.DecisionKeyVersion < who.KeyVersion', 'false', 'TestWalletRekeyPapers'),
+        (boot, 'review.go', ' || in.Purpose != reviewPurpose', '', 'TestReviewKeyFile'),
+        (boot, 'review.go', 'os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600', 'os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600', 'TestReviewKeyFile'),
+        (boot, 'review.go', 'os.O_WRONLY, 0600', 'os.O_WRONLY, 0644', 'TestReviewKeyFile'),
+        (boot, 'review.go', 'postgres.NewWalletVault(current, others...)', 'postgres.NewWalletVault(current)', 'TestReviewKeyCommand'),
+        (boot, 'review.go', '\tif keys == nil {\n\t\tslog.Warn', '\tif keys != nil {\n\t\tslog.Warn', 'TestReviewKeysReachTheConsole'),
+        (boot, 'runtime.go', 'r.ReviewFile != "" && !r.console() && !derive || ', '', 'TestReviewKeyCommand'),
+        (boot, 'runtime.go', 'if reviewer, err = readReview(r.ReviewFile); err != nil {', 'if reviewer, err = readReview(r.ReviewFile); false {', 'TestReviewKeysReachTheConsole'),
+        (boot, 'persistent.go', 'openReview(console, cfg.reviewer)', 'openReview(console, nil)', 'TestReviewKeysReachTheConsole'),
+        (boot, 'runtime_database.go', 'err = errors.Join(err, os.Remove(path))', '_ = path', 'TestRuntimeStagedSeed'),
+        (boot, 'local_seed.go', 'return string(p.Role) })', 'return p.Principal })', 'TestWalletStaff'),
+    ]:
+        detect(*case)
+
+
 def main():
     for case in SURFACES:
         detect(*case)
@@ -1329,6 +1414,7 @@ def main():
     wallet_security()
     wallet_kyc()
     kyc_review()
+    wallet_console()
     wallet_submit()
     wallet_papers()
     wallet_channels()

@@ -1363,7 +1363,14 @@ func TestWalletReviewDisputed(t *testing.T) {
 	r.decide(t, kyc.Close, "app1", 2, "")
 	r.decide(t, kyc.Resume, "app1", 1, "")
 	r.decide(t, kyc.Suspend, "app1", 1, "")
+	// The dispute comes between the two people. Nothing of the agreement stays.
+	second, err := r.asked(t, kyc.Resume, "app1", 1)
+	requireOK(t, err)
 	d.run(t, dispute+"1")
+	if _, err = r.store.ReviewApplication(t.Context(), second); codeOf(err) != "KYC_DISPUTED" {
+		t.Error("agreed in a dispute", err)
+	}
+	expect(t, d.b, "(SELECT status='PENDING' FROM kyc_paired_reviews WHERE review_id=$1)", second.Pair)
 	r.decide(t, kyc.Resume, "app1", 1, "KYC_DISPUTED")
 }
 

@@ -32,7 +32,7 @@ func TestWalletDecision(t *testing.T) {
 		"no number": func(c *WalletDecision) { c.OperationID = "" }, "no case": func(c *WalletDecision) { c.Reference = "" }, "a long word": func(c *WalletDecision) { c.ReasonCode = strings.Repeat("A", 49) },
 		"no version": func(c *WalletDecision) { c.Version = "" }, "a version with a sign": func(c *WalletDecision) { c.Version = "+2" }, "a padded one": func(c *WalletDecision) { c.ExpectedVersion = "03" },
 		"a negative one": func(c *WalletDecision) { c.ExpectedVersion = "-3" }, "a huge one": func(c *WalletDecision) { c.Version = "9223372036854775808" }, "another action": func(c *WalletDecision) { c.Action = "DELETE" },
-		"consent alone": func(c *WalletDecision) { c.Consent = "AGREE" }, "a review alone": func(c *WalletDecision) { c.PairID = "ask-1" }, "another consent": func(c *WalletDecision) { c.PairID, c.Consent = "ask-1", "MAYBE" },
+		"consent alone": func(c *WalletDecision) { c.Consent = "AGREE" }, "a review alone": func(c *WalletDecision) { c.PairID = "ask-1" }, "another consent": func(c *WalletDecision) { *c = pair; c.Consent = "MAYBE" }, "an answer to itself": func(c *WalletDecision) { *c = pair; c.PairID = c.OperationID },
 		"nothing for the customer": func(c *WalletDecision) { c.CustomerReason = "" }, "nobody": func(c *WalletDecision) { c.ApplicationID = "" },
 	} {
 		bad := good

@@ -322,8 +322,11 @@ func TestWalletConsoleReview(t *testing.T) {
 
 	// The next version. Nothing about the first one can be decided any more.
 	d.submit(t, "S2")
-	if at = d.one.opens(t, d.app); at.Version != "2" || at.LatestVersion != "2" || at.Status != "PENDING_INTERNAL" {
-		t.Fatal(at.Version, at.Status)
+	if at = d.one.opens(t, d.app); at.Version != "2" || at.LatestVersion != "2" || at.Status != "PENDING_INTERNAL" || len(at.Events) != 1 {
+		t.Fatal(at.Version, at.Status, at.Events)
+	}
+	if page = d.viewer.list(t, ops.Query{}); len(page.Items) != 1 || page.Items[0].Version != "2" || page.Items[0].Status != "PENDING_INTERNAL" {
+		t.Fatalf("%+v", page)
 	}
 	first := d.one.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-application", ID: d.app, Version: "1"}}, "").(ops.WalletApplication)
 	keep(first)
@@ -666,7 +669,7 @@ func TestWalletConsoleList(t *testing.T) {
 	}
 	// A renewal says nothing about where the customer stands.
 	d.run(t, strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1)+"'app3',2,'u3','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1,3,'RENEWAL');"+kycBind+"'app3',2,'u3',@u3doc@)"+kycFirst("app3", 2, "u3"))
-	if got := poor.list(t, ops.Query{Search: "app3"}).Items[0]; got.Status != "ACTIVE" || got.Version != "1" {
+	if got := poor.list(t, ops.Query{Search: "u3"}).Items[0]; got.Status != "ACTIVE" || got.Version != "1" {
 		t.Errorf("%+v", got)
 	}
 }

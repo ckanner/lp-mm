@@ -435,6 +435,8 @@ func TestOpsWalletDecision(t *testing.T) {
 	c = good
 	s = reviewerOf("ops-reader", id.WalletCustomers)
 	deskFail(t, nil, write, "FORBIDDEN")
+	c.Note = "\x00" // Nobody without the right learns what is wrong with a decision.
+	deskFail(t, nil, write, "FORBIDDEN")
 }
 
 // The first of two people gets a receipt that does not say why.
