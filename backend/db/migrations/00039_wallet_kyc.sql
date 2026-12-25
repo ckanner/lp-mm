@@ -513,6 +513,9 @@ CREATE TABLE wallet_provisioning_steps (
     -- Where the first request went. A process for another one leaves it alone.
     provider text CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     environment text CHECK (environment IN ('sandbox', 'production')),
+    -- What a review has to verify, as the first request named it. Only an answer at
+    -- this level counts, whatever the settings say by then.
+    level text CHECK (length(level) BETWEEN 1 AND 512 AND level !~ '[[:cntrl:]]'),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     -- The attempts that no longer count, because a person asked for more.
     forgiven integer NOT NULL DEFAULT 0 CHECK (forgiven >= 0),
@@ -542,6 +545,7 @@ CREATE TABLE wallet_provisioning_steps (
     CONSTRAINT wallet_step_result CHECK (status <> 'DONE' OR external_reference IS NOT NULL),
     CONSTRAINT wallet_step_failure CHECK (status <> 'FAILED' OR error_code <> ''),
     CONSTRAINT wallet_step_sent CHECK (num_nonnulls(provider, environment, sent_at) = CASE attempts WHEN 0 THEN 0 ELSE 3 END AND forgiven <= attempts),
+    CONSTRAINT wallet_step_level CHECK ((level IS NOT NULL) = (step = 'KYC_SUBMIT' AND attempts > 0)),
     -- What has not gone out and is contradicted already waits for a person.
     CONSTRAINT wallet_step_due CHECK (CASE WHEN status = 'DONE' OR status = 'PENDING' AND error_code = 'DIVERGENT' THEN due_at IS NULL
         ELSE due_at IS NOT NULL OR status = 'FAILED' END)
@@ -601,12 +605,12 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER wallet_provisioning_steps_guard BEFORE UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_step_guard();
-CREATE TRIGGER wallet_provisioning_steps_once_provider BEFORE UPDATE OF provider, environment ON wallet_provisioning_steps
-    FOR EACH ROW WHEN (OLD.provider IS NOT NULL AND (NEW.provider, NEW.environment) IS DISTINCT FROM (OLD.provider, OLD.environment)) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_provisioning_steps_once_provider BEFORE UPDATE OF provider, environment, level ON wallet_provisioning_steps
+    FOR EACH ROW WHEN (OLD.provider IS NOT NULL AND (NEW.provider, NEW.environment, NEW.level) IS DISTINCT FROM (OLD.provider, OLD.environment, OLD.level)) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_provisioning_steps_clock BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+status_at');
 CREATE TRIGGER wallet_provisioning_steps_columns BEFORE UPDATE OR DELETE ON wallet_provisioning_steps
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'provider', 'environment', 'attempts', 'forgiven', 'lease_owner', 'lease_until', 'searches', 'due_at', 'heard_at',
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'provider', 'environment', 'level', 'attempts', 'forgiven', 'lease_owner', 'lease_until', 'searches', 'due_at', 'heard_at',
         'external_reference', 'error_code', 'status_at');
 CREATE TRIGGER wallet_provisioning_steps_once_external_reference BEFORE UPDATE OF external_reference ON wallet_provisioning_steps
     FOR EACH ROW WHEN (OLD.external_reference IS NOT NULL AND NEW.external_reference IS DISTINCT FROM OLD.external_reference) EXECUTE FUNCTION wallet_once();

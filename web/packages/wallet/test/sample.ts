@@ -38,6 +38,9 @@ export function gatewayOf(session: Session | null, answers: Answers = {}) {
     upload: vi.fn<Gateway["upload"]>(async () => {
       throw new Error("unexpected upload");
     }),
+    history: vi.fn<Gateway["history"]>(async () => {
+      throw new Error("unexpected history");
+    }),
   };
 }
 

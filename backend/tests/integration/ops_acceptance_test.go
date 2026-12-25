@@ -346,6 +346,7 @@ AND to_regclass('ops_recon_banks') IS NOT NULL AND to_regclass('ops_policy_versi
 // never contacts an exchange, emits a message or changes execution state.
 func TestOpsHealthRefreshTLS(t *testing.T) {
 	d := regBench(t)
+	laterMigrations(t, d.database, "00028_recipients", "00043_wallet_recon")
 	apply(t.Context(), d.a, limitsFor("", 0, dailyRule("500000"))).check(t, nil, false)
 	p := id.Profile{Organization: "issuer", Principal: "monitor", Role: id.OpsReader, Grants: []string{"OPS_CONTEXT", "REGISTRY_READ", "HEALTH_READ", "OPS_ALL_ACCOUNTS", "OPS_ALL_PARTIES"}}
 	reader := consoleSubject(t, d.database, p, true)
@@ -362,7 +363,7 @@ func TestOpsHealthRefreshTLS(t *testing.T) {
 		raw, _ := c.call(t, "GET", "/ops/v1/health", nil, 200)
 		var got ops.HealthSnapshot
 		requireOK(t, json.Unmarshal(raw, &got))
-		if len(got.Items) != 12 {
+		if len(got.Items) != 13 {
 			t.Fatal("incomplete health coverage")
 		}
 		for _, v := range got.Items {

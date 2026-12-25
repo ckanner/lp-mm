@@ -87,7 +87,7 @@ func (s *Store) call(ctx context.Context, method, path string, query url.Values,
 	defer func() { _ = res.Body.Close() }()
 	switch code := res.StatusCode; {
 	case code == http.StatusNotFound:
-		return nil, docstore.ErrMissing
+		return nil, gone(res.Body)
 	case code == http.StatusForbidden || code == http.StatusUnauthorized:
 		return nil, docstore.ErrDenied
 	case code != http.StatusOK && code != http.StatusNoContent:
@@ -101,6 +101,16 @@ func (s *Store) call(ctx context.Context, method, path string, query url.Values,
 		return nil, ports.ErrUpstream
 	}
 	return out, nil
+}
+
+// gone tells an object that is not there from a bucket that is not there. The second is
+// about the configuration, and would make every object look lost.
+func gone(body io.Reader) error {
+	var why struct{ Code string }
+	if xml.NewDecoder(io.LimitReader(body, listing)).Decode(&why) == nil && why.Code == "NoSuchBucket" {
+		return docstore.ErrDenied
+	}
+	return docstore.ErrMissing
 }
 
 // silent drops the text of a broken connection, which names the bucket.

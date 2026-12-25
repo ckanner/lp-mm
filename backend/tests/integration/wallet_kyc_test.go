@@ -56,7 +56,7 @@ func kycRefuse(app string, version int) string {
 // kycSent claims a step and ends it with the number of the provider.
 func kycSent(app string, version int, step string) string {
 	row := fmt.Sprintf(" WHERE application_id='%s' AND version=%d AND step='%s'", app, version, step)
-	return "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=attempts+1,provider='sim',environment='sandbox',lease_owner='w1',lease_until={600}" + row +
+	return "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=attempts+1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='w1',lease_until={600}" + row +
 		";UPDATE wallet_provisioning_steps SET status='DONE',lease_owner=NULL,lease_until=NULL,external_reference='ref-'||application_id||version,due_at=NULL" + row
 }
 
@@ -132,7 +132,7 @@ func TestWalletKYCTables(t *testing.T) {
 	// Another customer waits for the bank and for addresses.
 	d.run(t, kycApplies("app4", "u4")...)
 	d.run(t, kycPath("app4", 1, "PENDING_VA_PROVIDER")...)
-	const claim = "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,provider='sim',environment='sandbox',lease_owner='w1',lease_until="
+	const claim = "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='w1',lease_until="
 	d.run(t,
 		claim+"{600} WHERE step='VA_OPEN'",
 		"UPDATE wallet_provisioning_steps SET status='UNKNOWN',error_code='TIMEOUT',lease_owner=NULL,lease_until=NULL WHERE step='VA_OPEN'",
@@ -275,7 +275,7 @@ func TestWalletKYCRaces(t *testing.T) {
 	d.onlyOne(t, "UPDATE wallet_users SET status='DISABLED',identity_revision=identity_revision+1 WHERE uid='u2'", kycSubmit+"'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1,3);"+kycOwner+"'app2',2,@o1@,~o1~,1,true,NULL,false);"+kycBind+"'app2',2,'u2',@b1@)"+kycFirst("app2", 2, "u2"), "LP013 stopped")
 	save := "UPDATE kyc_drafts SET revision=3 WHERE application_id='app1'"
 	d.onlyOne(t, save, save+" AND revision=2", "")
-	step := "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,provider='sim',environment='sandbox',lease_owner='W',lease_until={600} WHERE step='KYC_SUBMIT'"
+	step := "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='W',lease_until={600} WHERE step='KYC_SUBMIT'"
 	d.run(t, kycPath("app1", 3, "APPROVED_INTERNAL")...)
 	d.run(t, kycMove("app1", 3, "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
 	d.onlyOne(t, strings.Replace(step, "'W'", "'w1'", 1), strings.Replace(step, "'W'", "'w2'", 1), "LP013 another worker")

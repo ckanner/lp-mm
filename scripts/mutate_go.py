@@ -783,7 +783,7 @@ def wallet_signin():
     detect(mail, "smtp.go", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host}", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host, InsecureSkipVerify: true}", "TestNoPlainText")
     detect(mail, "smtp.go", "	if err = body.Close(); err != nil {\n		return permanent(err)", "	if err = body.Close(); err != nil {\n		return nil", "TestOutcomes")
     detect(mail, "smtp.go", "_ = conn.SetDeadline(until)", "_ = until", "TestOutcomes")
-    detect(boot, "runtime.go", "r.WalletFile != \"\" && r.Action != \"wallet\" && r.Action != walletDocuments && !rekey", "false", "TestWalletFileReachesTheService")
+    detect(boot, "runtime.go", "r.WalletFile != \"\" && r.Action != \"wallet\" && !r.background() && !rekey", "false", "TestWalletFileReachesTheService")
     detect(boot, "wallet.go", "strict.DisallowUnknownFields()", "_ = strict", "TestWalletFile")
     detect(boot, "persistent.go", "		if r.courier != nil {", "		if false {", "TestWalletCourierRuns")
     detect(store, "wallet_auth.go", "{within(64), within(56), within(48)}", "{within(64)}", "TestWalletSubjects")
@@ -994,7 +994,10 @@ def kyc_review():
     detect(engine, "steps.go", "case search && reference != \"\":", "case search && false:", "TestSettle")
     detect(engine, "steps.go", "r.Answer != Refused && plan.Code", "plan.Code", "TestSettle")
     detect(engine, "steps.go", "plan.Code != Lost && ", "", "TestSettle")
-    detect(engine, "steps.go", " && plan.Code != Divergent && at.Tries", " && at.Tries", "TestSettle")
+    detect(engine, "steps.go", " && plan.Code != Lost && plan.Code != Divergent; {", " && plan.Code != Lost; {", "TestSettle")
+    # A store that is away costs no attempt, and a review at another level never goes again.
+    detect(engine, "steps.go", "case goes && r.Answer == Halted:", "case goes && r.Answer == Halted && at.Tries < again.Limit:", "TestSettle")
+    detect(engine, "steps.go", "\tcase r.Answer == Mismatched:\n\t\tplan = Plan{Status: \"FAILED\", Code: Divergent}\n", "", "TestSettle")
     detect(engine, "steps.go", "at.Tries < again.Limit", "at.Tries <= again.Limit", "TestSettle")
     detect(engine, "steps.go", "\tif at.Code == Divergent {", "\tif false {", "TestSettle")
     detect(ports, "provider.go", " || s == RejectedFinal", "", "TestSubmissionShape")
@@ -1028,16 +1031,29 @@ def kyc_review():
     detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
     detect(store, "kyc_channel.go", "over = plan.Status == \"FAILED\" && !plan.Resend", "over = false", "TestKycSettle")
     detect(store, "kyc_channel.go", " && at.ExternalReference != \"\" && at.ExternalReference != reference {", " && at.ExternalReference == \"?\" {", "TestKycRenew")
-    detect(store, "kyc_channel.go", "at.Status == kyc.PendingVendor && step.ErrorCode", "step.ErrorCode", "TestKycLearn")
+    detect(store, "kyc_channel.go", "waits := at.Status == kyc.PendingVendor && step.ErrorCode", "waits := step.ErrorCode", "TestKycLearn")
+    detect(store, "kyc_channel.go", "case at.Status == kyc.PendingVendor && step.ErrorCode != kyc.Divergent:", "case at.Status != \"\" && step.ErrorCode != kyc.Divergent:", "TestKycStall")
+    detect(store, "kyc_channel.go", "case at.Status == kyc.PendingVendor && step.ErrorCode != kyc.Divergent:", "case at.Status == kyc.PendingVendor:", "TestKycStall")
+    # Only an answer at the level of the request is one, and nobody has to hear the same twice.
+    detect(store, "kyc_channel.go", "if d.Level != job.Level {", "if false {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "if d.Level != job.Level {", "if d.Level != c.channel.Level {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "result, wait, news = \"\", kyc.Pace(step.Now.Time.Sub(step.SentAt.Time)), n == 1", "result, wait, news = \"\", kyc.Pace(step.Now.Time.Sub(step.SentAt.Time)), n >= 0", "TestKycStall")
+    detect(store, "kyc_channel.go", "result, news = lookupMismatch, step.ErrorCode != kyc.Divergent", "result, news = lookupMismatch, true", "TestKycStall")
+    detect(store, "kyc_channel.go", "job.Task != kyc.Poll || code == kyc.Divergent || ", "job.Task != kyc.Poll || ", "TestKycStall")
+    detect(store, "kyc_channel.go", "level != \"\" && level != known.Level {", "level != \"\" && level != known.Level && false {", "TestKycListener")
+    detect(store, "kyc_channel.go", "if step.ErrorCode != \"\" && step.ErrorCode != kyc.Divergent {", "if false {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "\t\t\t\tat.Forgiven++\n", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "hidden = plan.Code == kyc.Hidden && at.ErrorCode != kyc.Hidden", "hidden = plan.Code == kyc.Hidden", "TestKycSettle")
+    detect(store, "kyc_channel.go", "\t\tif r.Answer == kyc.Mismatched {\n\t\t\twhy = r.Code\n\t\t}\n", "", "TestKycSettle")
     detect(store, "kyc_channel.go", " && step.ErrorCode != kyc.Divergent && known", " && known", "TestKycLearn")
     detect(store, "kyc_channel.go", " && known.Disposition != inbox.Divergent\n", "\n", "TestKycLearn")
-    detect(store, "kyc_channel.go", "step.Status != \"DONE\" || ", "", "TestKycLearn")
-    detect(store, "kyc_channel.go", "!c.has(step) || ", "", "TestKycLearn")
+    detect(store, "kyc_channel.go", "step.Status == \"DONE\" && c.has(step)", "c.has(step)", "TestKycLearn")
+    detect(store, "kyc_channel.go", "step.Status == \"DONE\" && c.has(step) && ", "step.Status == \"DONE\" && ", "TestKycLearn")
     detect(store, "kyc_channel.go", "if done && plan.Wait > 0 {", "if done {", "TestKycSettle")
     detect(store, "kyc_channel.go", "result = lookupDivergent //", "result = lookupFinal //", "TestKycQuestionEnds")
     detect(store, "kyc_channel.go", "\t\tcase waits:\n", "\t\tdefault:\n", "TestKycQuestionEnds")
     detect(store, "kyc_channel.go", "if e.Key.Provider != c.channel.Provider {", "if false {", "TestKycListener")
-    detect(store, "kyc_channel.go", "return inbox.Ended, x.fail(err)", "return inbox.Recorded, x.fail(err)", "TestKycListener")
+    detect(store, "kyc_channel.go", "if !known.Open {\n\t\treturn inbox.Ended, x.fail(err)", "if !known.Open {\n\t\treturn inbox.Recorded, x.fail(err)", "TestKycListener")
     detect(store, "kyc_channel.go", "\tif change.Disposition != inbox.Divergent {", "\tif change.Disposition == inbox.Unchanged {", "TestKycHeard")
     # A process that has lost its question leaves nothing of the answer.
     detect(store, "lookups.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestKycLearn")
@@ -1045,7 +1061,7 @@ def kyc_review():
     detect(store, "lookups.go", "return n == 1, x.fail(err)", "return n >= 0, x.fail(err)", "TestInboxQuestions")
     detect(store, "lookups.go", "return x.fail(x.guard(ctx, x.entity, name))", "return x.guard(ctx, x.entity, name)", "TestInboxQuestions")
     detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
-    detect(store, "kyc_channel.go", " || step.ExternalReference != d.VendorRef {", " {", "TestKycLearn")
+    detect(store, "kyc_channel.go", " && step.ExternalReference == job.Reference, err", ", err", "TestKycLearn")
     detect(store, "kyc_channel.go", "\tif err != nil || id == \"\" {", "\tif err != nil && false || id == \"?\" {", "TestKycHeard")
 
 
@@ -1112,8 +1128,8 @@ def wallet_papers():
     detect(store, "wallet_papers.go", "err != nil || found || refusal != granted {", "err != nil || found && false || refusal != granted {", "TestWalletAddPaper")
     detect(store, "wallet_papers.go", "if err = s.takeBack(ctx, f, who.UID, in.Document); err != nil {", "if false {", "TestWalletAddPaper")
     detect(store, "wallet_papers.go", " || err == nil && row.Slot == \"recoveryIdentity\"", "", "TestWalletDropPaper")
-    detect(boot, "runtime.go", "r.Action == walletDocuments && customers.files == nil", "false", "TestWalletDocumentsProcess")
-    detect(boot, "runtime.go", "r.Action != \"wallet\" && r.Action != walletDocuments && !rekey", "r.Action != \"wallet\" && !rekey", "TestWalletDocumentsProcess")
+    detect(boot, "runtime.go", "!customers.fits(r.Action)", "false", "TestWalletDocumentsProcess")
+    detect(boot, "runtime.go", "r.Action != \"wallet\" && !r.background() && !rekey", "r.Action != \"wallet\" && r.Action != walletChannels && !rekey", "TestWalletDocumentsProcess")
     detect(bucket, "sign.go", "escape(req.URL.Path, true)", "req.URL.Path", "TestSignatureOfAWS")
     detect(bucket, "sign.go", "req.Header.Set(hashed, digest(body))", "req.Header.Set(hashed, digest(nil))", "TestSignatureOfAWS")
     detect(bucket, "store.go", "cfg.Endpoint != \"https://\"+u.Host", "false", "TestConfig")
@@ -1157,6 +1173,9 @@ def wallet_codec():
         (' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, ""))', ' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, "") || true)', "B_ERC20_全小写"),
         ("^[A-Z0-9]{4,34}$", "^[A-Za-z0-9]{4,34}$", "B_未规范化的账号含小写字母"),
         ("return !b.holds(*c.Every, nested, of)", "return !b.holds(*c.Every, nested, of) && false", "C_列表项带_deletedAt"),
+        ("^[0-9a-f]{32}$", "^[0-9a-f-]+$", "兑换_条件版本看得出是第几版"),
+        ("^[0-9a-f]{32}$", "^[0-9a-fA-F]{32}$", "兑换_条件版本用大写"),
+        ("return len(seen) == len(items)", "return len(seen) == len(items) || true", "兑换_条件里买入_USDT_出现两次"),
         ("integer.MatchString(n.String())", "(integer.MatchString(n.String()) || true)", "R12_整数字面量_1.0"),
         ("strings.IndexByte(s, '@') <= 64", "strings.IndexByte(s, '@') <= 65", "R16_邮箱_本地部分_65"),
         ("len(body) <= wallet.limit(descriptor.Name())", "len(body) <= 4*wallet.limit(descriptor.Name())", "R9_其他消息仍是默认上限"),
@@ -1174,6 +1193,9 @@ def wallet_codec():
         ("	default:\n		return ports.Secret{}, ErrWalletMessage\n", "", "TestWalletTargetIdentity"),
     ):
         detect(wire, "target.go", old, new, case)
+    detect(wire, "wallet.go", "[A-Z][A-Za-z0-9_+-]{0,31}(/", "[A-Za-z][A-Za-z0-9_+-]{0,31}(/", "TestWalletSharedContract/历史_导出时区写法不对_5")
+    detect(wire, "wallet.go", "[A-Za-z0-9_+-]{1,31}){1,2})$", "[A-Za-z0-9_+-]{1,31}){0,2})$", "TestWalletSharedContract/历史_导出时区写法不对_1")
+    detect(wire, "wallet.go", "export.Bytes, export.AtOnce, ", "export.Bytes, ", "TestWalletTableLoading")
     detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 
@@ -1349,6 +1371,8 @@ def wallet_channels():
         ("internal/ports/fiatrail", "provider.go", "ports.PlainName(r.HolderName.Reveal())", "r.HolderName.Reveal()", "TestWireTarget"),
         ("internal/ports/porttest", "contract.go", "&& kind == ports.EventPayout && got == want", "&& kind == ports.EventPayout", "TestRailDefects"),
         ("internal/ports/porttest", "contract.go", "&& e.Decision == d", "", "TestKYCDefects"),
+        ("internal/ports/porttest", "contract.go", "errors.Is(err, kyc.ErrLevel) && d.State == kyc.Unknown, ", "true, ", "TestKYCDefects"),
+        ("internal/ports/porttest", "contract.go", "s.rule(d.Level == h.Submission.Level, ", "s.rule(true, ", "TestKYCDefects"),
         ("internal/ports/porttest", "contract.go", "&& e.Account == a", "", "TestRailDefects"),
         ("internal/app/inbox", "fact.go", "if grown < 0 {", "if false {", "TestMerge"),
         ("internal/app/inbox", "service.go", "e.Digest != sha256.Sum256(e.Raw)", "len(e.Digest) != sha256.Size", "TestInvalidEvents"),
@@ -1653,6 +1677,118 @@ def main():
         detect(*case)
 
     for case in [
+        # OC15: the rules of the wallet reconciliation.
+        ("internal/domain/walletrecon", "pool.go", "return []Pool{token, coin}", "return []Pool{token}", "TestChannelReconGas"),
+        ("internal/domain/walletrecon", "pool.go", "\t\tall = append(all, b.Pool)", "\t\t_ = b", "TestChannelReconBookedUnconfigured"),
+        ("internal/domain/walletrecon", "pool.go", "\t\tall = append(all, o.Pool)", "\t\t_ = o", "TestChannelReconUnknownVault"),
+        ("internal/domain/walletrecon", "pool.go", "\t\tall = append(all, l.Pool)", "\t\t_ = l", "TestChannelReconBookedUnconfigured"),
+        ("internal/domain/walletrecon", "pool.go", "\t\tall = append(all, d.Pool)", "\t\t_ = d", "TestChannelReconBookedUnconfigured"),
+        ("internal/domain/walletrecon", "pool.go", "p.Vault == Hot || p.Vault == Cold", "p.Vault != \"\"", "TestChannelReconUnknownVault"),
+        ("internal/domain/walletrecon", "pool.go", "return p.check() != check", "return false && p.check() != check", "TestChannelReconUnconfigured"),
+        ("internal/domain/walletrecon", "pool.go", "\"SOL\": 9, \"ETH\": 18", "\"SOL\": 9, \"ETH\": 8", "TestChannelReconScale"),
+        ("internal/domain/walletrecon", "compare.go", "unique(in.Outside, func(o Outside) Pool { return o.Pool })", "unique(in.Outside, func(o Outside) Pool { o.Network = \"ERC20\"; return o.Pool })", "TestChannelReconNetworks"),
+        ("internal/domain/walletrecon", "compare.go", "unique(in.Outside, func(o Outside) Pool { return o.Pool })", "unique(in.Outside, func(o Outside) Pool { o.Account = \"va-1\"; return o.Pool })", "TestChannelReconAccounts"),
+        ("internal/domain/walletrecon", "compare.go", "unique(in.Outside, func(o Outside) Pool { return o.Pool })", "unique(in.Outside, func(o Outside) Pool { o.Vault = Hot; return o.Pool })", "TestChannelReconVaults"),
+        ("internal/domain/walletrecon", "compare.go", "difference := m.sub(out.Posted, own)", "posted := out.Posted\n\t\tif out.InTransit != nil {\n\t\t\tposted = m.add(posted, *out.InTransit)\n\t\t}\n\t\tdifference := m.sub(posted, own)", "TestChannelReconInTransit"),
+        ("internal/domain/walletrecon", "compare.go", "difference := m.sub(out.Posted, own)", "posted := out.Posted\n\t\tif out.Held != nil {\n\t\t\tposted = m.sub(posted, *out.Held)\n\t\t}\n\t\tdifference := m.sub(posted, own)", "TestChannelReconInTransit"),
+        ("internal/domain/walletrecon", "compare.go", "items = append(append(items, account), found...)", "items = append(items, account)\n\t\tif difference.Sign() != 0 {\n\t\t\titems = append(items, found...)\n\t\t}", "TestChannelReconOffsetLines"),
+        ("internal/domain/walletrecon", "compare.go", "account.State = i.State", "_ = i.State", "TestChannelReconOffsetLines"),
+        ("internal/domain/walletrecon", "compare.go", "i.State == Different || i.State == Unbooked && account.State == Matched", "i.State != Matched", "TestPoolCarriesTheWorst"),
+        ("internal/domain/walletrecon", "compare.go", "out.Step != nil && m.sub(out.Posted, out.Step.Posted) != out.Step.Listed", "false && m.sub(out.Posted, out.Step.Posted) != out.Step.Listed", "TestChannelReconStep"),
+        ("internal/domain/walletrecon", "compare.go", "case Payout, ChannelCost:\n\t\treturn -1", "case Payout:\n\t\treturn -1\n\tcase ChannelCost:\n\t\treturn 1", "TestChannelReconListed"),
+        ("internal/domain/walletrecon", "compare.go", "\treturn group{l.Pool, l.Kind, l.Subject, 0}", "\tif l.Kind == ChannelCost {\n\t\tl.Kind = Payout\n\t}\n\treturn group{l.Pool, l.Kind, l.Subject, 0}", "TestChannelReconCostSplit"),
+        ("internal/domain/walletrecon", "compare.go", "\t\treturn group{l.Pool, l.Kind, \"\", l.ID}", "\t\treturn group{l.Pool, Deposit, \"\", 0}", "TestChannelReconUnknownPayout"),
+        ("internal/domain/walletrecon", "compare.go", "limit > 0 && age >= -skew && age <= limit", "age >= -skew && (limit <= 0 || age <= limit)", "TestChannelReconStale"),
+        ("internal/domain/walletrecon", "compare.go", "limit > 0 && age >= -skew && age <= limit", "limit > 0 && age <= limit", "TestChannelReconStale"),
+        ("internal/domain/walletrecon", "compare.go", "l.At.Before(first.At)", "l.At.After(first.At)", "TestChannelReconPendingLate"),
+        ("internal/domain/walletrecon", "compare.go", "since = doc.At", "_ = doc.At", "TestChannelReconAhead"),
+        ("internal/domain/walletrecon", "compare.go", "case l.Cut > 0 && l.Cut <= out.Cut:", "case l.Cut >= 0 && l.Cut <= out.Cut:", "TestChannelReconAhead"),
+        ("internal/domain/walletrecon", "compare.go", "case l.Cut > 0 && l.Cut <= out.Cut:", "case l.Cut > 0:", "TestChannelReconAhead"),
+        ("internal/domain/walletrecon", "compare.go", "case doc.Dispute != \"\":", "case doc.Dispute != \"\" && false:", "TestChannelReconPending"),
+        ("internal/domain/walletrecon", "compare.go", "case booked.Sign() != 0 && booked.Sign() != key.kind.inward():", "case booked.Sign() != 0 && booked.Sign() != key.kind.inward() && false:", "TestChannelReconAhead"),
+        ("internal/domain/walletrecon", "compare.go", "\treturn cmp.Or(doc.Pending, Divergent)", "\treturn cmp.Or(doc.Pending, KYTPending)", "TestChannelReconPending"),
+        ("internal/domain/walletrecon", "compare.go", "\tcase booked.Sign() != 0:\n\t\treturn Divergent", "\tcase booked.Sign() != 0 && false:\n\t\treturn Divergent", "TestChannelReconListed"),
+        ("internal/domain/walletrecon", "compare.go", "case l.Payout != \"\" || l.Kind == Payout:\n\t\treturn UnknownPayout", "case l.Payout != \"\" || l.Kind == Payout:\n\t\treturn PayoutListed", "TestChannelReconUnknownPayout"),
+        ("internal/domain/walletrecon", "compare.go", "l.Place == Platform && l.Kind == Deposit", "l.Kind == Deposit", "TestChannelReconUnknownPayout"),
+        ("internal/domain/walletrecon", "compare.go", "case out.Cut == 0:\n\t\treturn NotListed", "case out.Cut == 0:\n\t\treturn \"\"", "TestChannelReconPoolGone"),
+        ("internal/domain/walletrecon", "compare.go", "case !within(r.CutAt.Sub(out.AsOf), r.Limits.Statement):", "case false && !within(r.CutAt.Sub(out.AsOf), r.Limits.Statement):", "TestChannelReconPoolGone"),
+        ("internal/domain/walletrecon", "compare.go", "late < 0 || ", "", "TestReconLateClose"),
+        ("internal/domain/walletrecon", "compare.go", "case r.closing() && (l.Cut > 0 && l.Cut <= out.Completed || l.At.After(out.AsOf)):", "case r.closing():", "TestReconNextDayProof"),
+        ("internal/domain/walletrecon", "compare.go", "case r.closing() && (l.Cut > 0 && l.Cut <= out.Completed || l.At.After(out.AsOf)):", "case l.Cut > 0 && l.Cut <= out.Completed || l.At.After(out.AsOf):", "TestReconFirstCut"),
+        ("internal/domain/walletrecon", "compare.go", "case r.closing() && (l.Cut > 0 && l.Cut <= out.Completed || l.At.After(out.AsOf)):", "case r.closing() && l.Cut > 0 && l.Cut <= out.Completed:", "TestReconNextDayProof"),
+        ("internal/domain/walletrecon", "compare.go", "\t\tif ahead.Abs().Cmp(after.Abs()) < 0 {\n\t\t\tlater = ahead\n\t\t}\n", "", "TestReconNextDayProof"),
+        ("internal/domain/walletrecon", "compare.go", "own := m.sub(book.Balance, moved)", "own := m.add(book.Balance, amount.Decimal{})\n\t\t_ = moved", "TestReconFirstCut"),
+        ("internal/domain/walletrecon", "day.go", "at.In(loc).Date()", "at.In(map[bool]*time.Location{true: time.UTC, false: loc}[true]).Date()", "TestReconBusinessDay"),
+        ("internal/domain/walletrecon", "day.go", "end := time.Date(y, m, d+1, 0, 0, 0, 0, loc)", "end := time.Date(y, m, d, 0, 0, 0, 0, loc).Add(24 * time.Hour)", "TestReconDayLength"),
+        ("internal/domain/walletrecon", "day.go", "h+m+s != 0", "h+m+s < 0", "TestReconDayLength"),
+        ("internal/domain/walletrecon", "result.go", "\tcase n.Missing > 0:\n\t\treturn Incomplete\n\tcase n.Differences > 0:\n\t\treturn Unequal", "\tcase n.Differences > 0:\n\t\treturn Unequal\n\tcase n.Missing > 0:\n\t\treturn Incomplete", "TestResultOrder"),
+        ("internal/domain/walletrecon", "result.go", "\t\treturn Waiting\n", "\t\treturn Equal\n", "TestResultOrder"),
+        ("internal/domain/walletrecon", "result.go", "\treturn NoItems\n", "\treturn Equal\n", "TestResultOrder"),
+        ("internal/domain/walletrecon", "result.go", "case i.Reason == \"\":\n", "case i.Reason == \"\" && false:\n", "TestChannelReconPending"),
+        ("internal/domain/walletrecon", "result.go", "\t\t\tn.Missing++\n\t\t\tcontinue", "\t\t\tn.Missing++", "TestChannelReconUnknownVault"),
+        ("internal/domain/walletrecon", "result.go", "string(i.State), string(i.Reason)}", "string(i.Reason)}", "TestReconPendingTurns"),
+        ("internal/domain/walletrecon", "result.go", "\t\treturn \"-\"\n", "\t\treturn \"0\"\n", "TestBalanceUnreported"),
+        ("internal/domain/walletrecon", "result.go", "\tslices.Sort(lines) // The", "\tslices.Sort(lines[:0]) // The", "TestReconUnchanged"),
+        ("internal/domain/walletrecon", "result.go", "fmt.Sprint(i.Transfer),", "fmt.Sprint(i.Transfer, i.Cut),", "TestReconUnchanged"),
+        ("internal/domain/walletrecon", "result.go", "string(o.Result), fmt.Sprint(policy)}", "string(o.Result)}", "TestDigestCovers"),
+        ("internal/domain/walletrecon", "result.go", "\tm.err = cmp.Or(m.err, err)\n", "\t_ = cmp.Or(m.err, err)\n", "TestNothingIsRounded"),
+        ("internal/domain/walletrecon", "cover.go", "\tif a.Category != \"CLIENT\" {", "\tif a.Category == \"TRADING\" {\n\t\treturn true, nil\n\t}\n\tif a.Category != \"CLIENT\" {", "TestCoverageTrading"),
+        ("internal/domain/walletrecon", "cover.go", "\tcase \"wallet_recovery\":\n\t\treturn false, nil", "\tcase \"wallet_recovery\":\n\t\treturn true, nil", "TestCoverageRecovery"),
+        ("internal/domain/walletrecon", "cover.go", "\"wallet_withdraw_frozen\", \"wallet_compliance_hold\":\n\t\treturn true, nil", "\"wallet_withdraw_frozen\":\n\t\treturn true, nil\n\tcase \"wallet_compliance_hold\":\n\t\treturn false, nil", "TestCoverageHeld"),
+        ("internal/domain/walletrecon", "cover.go", "\treturn false, ErrInvalid // A", "\treturn false, nil // A", "TestCoverageRefuses"),
+        ("internal/domain/walletrecon", "cover.go", "\t\tif barred[currency] {", "\t\tif barred[currency] && false {", "TestCoverageMissing"),
+        ("internal/domain/walletrecon", "cover.go", "\t\t\t\tbarred[i.Currency] = true", "\t\t\t\t_ = i.Currency", "TestCoverageMissing"),
+        ("internal/domain/walletrecon", "cover.go", "if i.State == Matched || i.State == Unbooked {", "if i.State == Matched {", "TestCoverageBookValue"),
+        ("internal/domain/walletrecon", "cover.go", "assets[i.Currency] = m.add(assets[i.Currency], *i.Book)\n\t\t\t} else", "assets[i.Currency] = m.add(assets[i.Currency], *i.Outside)\n\t\t\t} else", "TestCoverageBookValue"),
+        ("internal/domain/walletrecon", "cover.go", "\t\t\t\tif i.Reason == NextDay {", "\t\t\t\tif i.Reason == NextDay && false {", "TestCoverageBookValue"),
+        ("internal/domain/walletrecon", "cover.go", "assets[currency].Cmp(debt) < 0", "assets[currency].Cmp(debt) < -1", "TestCoverageConvert"),
+        ("internal/domain/walletrecon", "cover.go", "short := Reason(\"\")\n\t\tif assets[currency].Cmp(debt) < 0", "sum := amount.Decimal{}\n\t\tfor c := range needed {\n\t\t\tsum = m.add(sum, m.sub(assets[c], owed[c]))\n\t\t}\n\t\tshort := Reason(\"\")\n\t\tif sum.Sign() < 0", "TestCoverageCurrencies"),
+        ("internal/domain/walletrecon", "cover.go", "if a.Balance != a.Entries {", "if false && a.Balance != a.Entries {", "TestCoverageLedger"),
+        ("internal/domain/walletrecon", "cover.go", "if totals[currency].Sign() != 0 {", "if false && totals[currency].Sign() != 0 {", "TestCoverageLedger"),
+        ("internal/domain/walletrecon", "cover.go", "\tif idle && len(debts) == 0 {", "\tif idle && len(debts) >= 0 {", "TestCoverageUnconfigured"),
+        ("internal/domain/walletrecon", "compare.go", "\t\tswitch {\n\t\tcase unlisted.Sign() != 0", "\t\tif unlisted.Abs().Cmp(m.keep(amount.Parse(\"0.01\", 2))) <= 0 {\n\t\t\tunlisted = amount.Decimal{}\n\t\t}\n\t\tswitch {\n\t\tcase unlisted.Sign() != 0", "TestChannelReconCent"),
+        ("internal/domain/walletrecon", "compare.go", "\t\tswitch {\n\t\tcase unlisted.Sign() != 0", "\t\tunlisted = m.keep(unlisted.Round(8, amount.TowardZero))\n\t\tswitch {\n\t\tcase unlisted.Sign() != 0", "TestChannelReconScale"),
+        ("internal/domain/walletrecon", "compare.go", "\t\tswitch {\n\t\tcase unlisted.Sign() != 0", "\t\tif len(found) > 0 {\n\t\t\tunlisted = amount.Decimal{}\n\t\t}\n\t\tswitch {\n\t\tcase unlisted.Sign() != 0", "TestChannelReconPendingAndGap"),
+        ("internal/domain/walletrecon", "compare.go", "if out.Base != nil {\n\t\t\tstart", "if false {\n\t\t\tstart", "TestReconBase"),
+        ("internal/domain/walletrecon", "compare.go", "start, held = out.Base.Posted, out.Base.Posted", "start, held = out.Base.Posted, book.Opening", "TestReconBase"),
+        ("internal/domain/walletrecon", "compare.go", "start, held = out.Base.Posted, out.Base.Posted", "start, held = out.Opening, out.Base.Posted", "TestReconBase"),
+        ("internal/domain/walletrecon", "compare.go", "l.Cut <= o.Base.Cut {", "l.Cut < o.Base.Cut {", "TestReconBaseChanged"),
+        ("internal/domain/walletrecon", "compare.go", "o.Base != nil && l.Cut > 0 && l.Cut", "o.Base != nil && l.Cut", "TestReconBaseUnlisted"),
+        ("internal/domain/walletrecon", "compare.go", "m.sub(unlisted, m.sub(listed, settled))", "m.sub(unlisted, listed)", "TestReconBaseChanged"),
+        ("internal/domain/walletrecon", "compare.go", "m.sub(documents[key].Booked, settled)", "documents[key].Booked", "TestReconBaseChanged"),
+        ("internal/domain/walletrecon", "compare.go", "b.Cut > o.Cut || ", "", "TestReconBaseRefused"),
+        ("internal/domain/walletrecon", "compare.go", "b.Cut < 1 || b.Cut", "b.Cut", "TestReconBaseRefused"),
+        ("internal/domain/walletrecon", "compare.go", " || !exact(o.Currency, b.Posted))", ")", "TestReconBaseRefused"),
+        ("internal/domain/walletrecon", "compare.go", "case out.Opening != book.Opening:", "case false && out.Opening != book.Opening:", "TestChannelReconOpening"),
+        ("internal/domain/walletrecon", "compare.go", "unlisted.Sign() != 0 || undocumented.Sign() != 0 ||", "unlisted != undocumented ||", "TestChannelReconLeftOut"),
+        ("internal/domain/walletrecon", "compare.go", "unlisted.Sign() != 0 || undocumented.Sign() != 0 ||", "unlisted.Sign() != 0 ||", "TestChannelReconLeftOut"),
+        ("internal/domain/walletrecon", "compare.go", "unlisted.Sign() != 0 || undocumented.Sign() != 0 ||", "undocumented.Sign() != 0 ||", "TestChannelReconLeftOut"),
+        ("internal/domain/walletrecon", "compare.go", "slices.Contains(patient, item.Reason) && within(now.Sub(since), r.Limits.Pending[item.Reason])", "slices.Contains(patient, item.Reason) && !since.IsZero()", "TestChannelReconPendingLate"),
+        ("internal/domain/walletrecon", "compare.go", "slices.Contains(patient, item.Reason) && within(now.Sub(since), r.Limits.Pending[item.Reason])", "slices.Contains(patient, item.Reason) && since.IsZero()", "TestChannelReconPending"),
+        ("internal/domain/walletrecon", "compare.go", "\t\tnow = out.AsOf", "\t\t_ = out.AsOf", "TestReconNextDayOverdue"),
+        ("internal/domain/walletrecon", "compare.go", "!configured[p] && !book.Used && book.Balance.Sign() == 0 && out.Cut", "!configured[p] && out.Cut", "TestChannelReconBookedUnconfigured"),
+        ("internal/domain/walletrecon", "compare.go", "out.Cut == 0 && len(groups[p]) == 0 {", "out.Cut == 0 && len(groups[p]) == 0 && false {", "TestChannelReconOnlyOpened"),
+        ("internal/domain/walletrecon", "compare.go", "out.Cut == 0 && len(groups[p]) == 0 {", "out.Cut == 0 {", "TestChannelReconBookedUnconfigured"),
+        ("internal/domain/walletrecon", "compare.go", "\tif len(items) == 0 {", "\tif len(items) == 0 && false {", "TestChannelReconUnconfigured"),
+        ("internal/domain/walletrecon", "compare.go", "max(late, read) > r.Limits.Window", "read > r.Limits.Window", "TestReconLateClose"),
+        ("internal/domain/walletrecon", "compare.go", "max(late, read) > r.Limits.Window", "late > r.Limits.Window", "TestReconAfterWindow"),
+        ("internal/domain/walletrecon", "compare.go", " || late-read > skew", "", "TestReconAfterWindow"),
+        ("internal/domain/walletrecon", "compare.go", "r.Limits.Window <= 0 || max(late, read) > r.Limits.Window", "r.Limits.Window > 0 && max(late, read) > r.Limits.Window", "TestReconNoWindow"),
+        ("internal/domain/walletrecon", "compare.go", "o.First != (o.Step == nil) ||", "o.First && o.Step != nil ||", "TestChannelReconStepUnknown"),
+        ("internal/domain/walletrecon", "compare.go", " && !overdue {", " && (!overdue || true) {", "TestReconNextDayOverdue"),
+        ("internal/domain/walletrecon", "compare.go", "overdue := doc.At.Before(out.AsOf) && !within", "overdue := !within", "TestReconNextDayOverdue"),
+        ("internal/domain/walletrecon", "pool.go", " || p.Environment != environment", "", "TestReconOneEnvironment"),
+        ("internal/domain/walletrecon", "result.go", "\tif m.err != nil {\n\t\treturn Outcome{}, m.err", "\tif m.err != nil {\n\t\treturn o, m.err", "TestNothingIsRounded"),
+        ("internal/domain/walletrecon", "cover.go", "needed[held[0]] = needed[held[0]] || o.Result == Failed", "needed[held[0]] = needed[held[0]] || o.Result == Failed && used[held[0]]", "TestCoverageMissing"),
+        ("internal/domain/walletrecon", "cover.go", "\t\t\t\tneeded[currency] = needed[currency] || used[currency]\n\t\t\t\topen", "\t\t\t\topen", "TestCoverageMissing"),
+        ("internal/domain/walletrecon", "cover.go", "\t\t\ti.Level, i.Kind = IndicatorLevel, Existence\n", "\t\t\tif i.State == Missing {\n\t\t\t\tbarred[held[0]] = true\n\t\t\t}\n\t\t\ti.Level, i.Kind = IndicatorLevel, Existence\n", "TestCoverageMissing"),
+        ("internal/domain/walletrecon", "cover.go", "apart = apart || books[currency] != kept[[2]string{category, currency}]", "apart = apart || false && books[currency] != kept[[2]string{category, currency}]", "TestCoverageSameBooks"),
+        ("internal/domain/walletrecon", "cover.go", "apart = apart || balance.Sign() != 0", "_ = balance", "TestCoverageSameBooks"),
+        ("internal/domain/walletrecon", "cover.go", "if i.Level != LineLevel || i.Reason == NextDay {", "if i.Level != LineLevel {", "TestCoverageBookValue"),
+        ("internal/domain/walletrecon", "cover.go", "!bank.CutAt.Equal(r.CutAt) || ", "", "TestCoverageSameCut"),
+        ("internal/domain/walletrecon", "cover.go", "!custody.CutAt.Equal(r.CutAt) || ", "", "TestCoverageSameCut"),
+        ("internal/domain/walletrecon", "cover.go", "bank.Environment != r.Environment || ", "", "TestCoverageSameCut"),
+        ("internal/domain/walletrecon", "cover.go", " || custody.Environment != r.Environment", "", "TestCoverageSameCut"),
         ('internal/domain/recon', 'rate.go', 'gap.Sign() >= 0', 'gap.Sign() > 0', 'TestRebuildSpread'),
         ('internal/domain/recon', 'rate.go', 'unit.RatString() != string(x.UnitCost)', 'false && unit.RatString() != string(x.UnitCost)', 'TestRebuildSpread'),
         ('internal/domain/recon', 'recon.go', 'b.Sub(a)', 'a.Sub(b)', 'TestMatching'),
@@ -1842,7 +1978,7 @@ def main():
         ('internal/app/operations', 'system.go', 'strings.HasSuffix(g, "_ADMIN")', 'strings.HasSuffix(g, "_ADMIN") && false', 'TestStaffScope'),
         ('internal/app/operations', 'system.go', '!x.At.After(old.At)', 'x.At.Before(old.At)', 'TestServiceSignals'),
         ('internal/app/operations', 'system.go', '!at.Before(v.Until)', 'at.After(v.Until)', 'TestServiceSignals'),
-        ('internal/app/operations', 'system.go', 'if detail {', 'if true {', 'TestServiceSignals'),
+        ('internal/app/operations', 'system.go', 'if detail {\n\t\t\t// Keep', 'if true {\n\t\t\t// Keep', 'TestServiceSignals'),
         ('internal/adapters/postgres', 'ops_system.go', 'scope.BusinessZone == "Local"', 'false', 'TestOpsSystemReads'),
         ('internal/adapters/postgres', 'ops_system.go', 'row.Revision != version', 'row.Revision > version', 'TestOpsStaffAdmin'),
         ('internal/adapters/postgres', 'ops_system.go', 'p.Surface() != (id.Profile{Role: role}).Surface()', 'false', 'TestOpsStaffAdmin'),
@@ -2814,6 +2950,122 @@ def testnet_book():
         ('internal/netguard', 'netguard.go', 'strings.Contains(goroutine, "/lp-mm/backend/")', 'strings.Contains(goroutine, "goroutine")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'strings.HasSuffix(found[1], ".TestMain")', 'strings.HasSuffix(found[1], ".TestOther")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'slices.Compact(tests)', 'tests', 'TestReport'),
+        # What leaves for the provider of identity reviews, what counts as its answer, and who may ask.
+        ('internal/adapters/sumsub', 'adapter.go', '!strings.HasPrefix(token, mark) || ', '', 'TestSettings'),
+        ('internal/adapters/sumsub', 'adapter.go', 'slices.Contains(cfg.Webhooks, ports.Secret{})', 'false', 'TestSettings'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case !*out.Exists && want.VendorRef != "":', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case want.VendorRef != "" && out.View.ID != want.VendorRef:', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.Exists == nil || !*out.Exists && out.View.ID != "":', 'case out.Exists == nil:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'out.View.ID != "":\n\t\treturn applicant{}, ports.ErrUpstream', 'out.View.ID != "":\n\t\treturn applicant{}, ports.ErrNotFound', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case refused && no.status == http.StatusNotFound:', 'case refused && no.status == 0:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.View.Review.Level != want.Level:', 'case false:', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.View.Review.Level != want.Level:', 'case out.View.Review.Level != a.level:', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'url.QueryEscape(f.in.Level)', 'url.QueryEscape(f.level)', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'current := name == a.level', 'current := true', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case unclear && over:', 'case false:', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'adapter.go', '\tif out.Items == nil {', '\tif false {', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'make([]byte, 0, len(file)+2<<10)', 'append(make([]byte, 0, 24*len(file)), make([]byte, 20*len(file))...)[:0]', 'TestMemory'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.View.Review.Level == "":', 'case false:', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'webhook.go', 'state == kyc.Unknown || in.Sandbox', 'state == kyc.Unknown || in.Level == "" || in.Sandbox', 'TestWebhook'),
+        ('internal/adapters/postgres', 'kyc_channel.go', ' || d.Level == "" {', ' {', 'TestKycLearn'),
+        ('internal/adapters/postgres', 'kyc_channel.go', ' && level != "" && level != known.Level', ' && level != known.Level', 'TestKycListener'),
+        ('internal/adapters/s3store', 'store.go', 'why.Code == "NoSuchBucket"', 'false', 'TestRefusals'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case at.Inactive:', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if out, err := at.receipt(); err != nil || out.Filed {', 'if out, err := at.receipt(); err != nil {', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if out.Total > len(out.Items) {', 'if false {', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if item.Off {', 'if false {', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'left = slices.DeleteFunc(left, func(p paper) bool { return p.name == item.File.Name })', '', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'hex.EncodeToString(sum[:]) != p.SHA256', 'false && hex.EncodeToString(sum[:]) != p.SHA256', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', '\tdefer clear(file)\n', '', 'TestCleared'),
+        ('internal/adapters/sumsub', 'adapter.go', '\tdefer func() { clear(body.Bytes()) }()\n', '', 'TestCleared'),
+        ('internal/adapters/sumsub', 'adapter.go', 'err = f.in.Hold(ctx, f.ref); err != nil {\n\t\treturn err\n', 'err = f.in.Hold(ctx, f.ref); false {\n\t\treturn err\n', 'TestHeld'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if err == nil && at.Inactive {', 'if false {', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'adapter.go', 'at.Inactive || errors.Is(err, ports.ErrConflict)', 'at.Inactive', 'TestContract'),
+        ('internal/adapters/sumsub', 'adapter.go', 'v.Request != request || ', '', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'adapter.go', 'ok && no.code == sameImage', 'ok && false && no.code == sameImage', 'TestResumed'),
+        ('internal/adapters/sumsub', 'client.go', 'return http.ErrUseLastResponse', 'return nil', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', 'c.now().Unix(), 10)', 'c.now().UnixMilli(), 10)', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'client.go', '\t_, _ = mac.Write(body)\n', '', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'client.go', 'c.until = c.now().Add(wait)', 'c.until = c.now()', 'TestBusy'),
+        ('internal/adapters/sumsub', 'client.go', 'min(time.Duration(seconds)*time.Second, mostQuiet)', 'time.Duration(seconds) * time.Second', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', 'at.Add(gaps[method])', 'at', 'TestPace'),
+        ('internal/adapters/sumsub', 'client.go', 'len(text) > largest || ', '', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', ' && status != http.StatusRequestTimeout:', ':', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', '\treturn ports.ErrUnknown\n', '\treturn err\n', 'TestTransport'),
+        ('internal/adapters/sumsub', 'translate.go', 'if s.Video != "" && s.Video != "disabled" || ', 'if ', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', ' || s.Input.Type != "" && s.Input.Type != "fileUpload" {', ' {', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', 'f.Required && !at && !slices.Contains(person, f.Name)', 'false', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', ' && seen["APPLICANT_DATA"]', '', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', 'if want.address {', 'if true {', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'translate.go', 'if want.proof {', 'if true {', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'translate.go', ' && d.OwnerID == ""', '', 'TestTranslate'),
+        ('internal/adapters/sumsub', 'verdict.go', 'case "completed":', 'case "completed", "init":', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'verdict.go', 'r.Answer == "RED" && r.Reject == "FINAL"', 'r.Answer == "RED"', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'verdict.go', '"SANCTIONS", ', '', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'webhook.go', 'if len(a.webhooks) == 0 {', 'if false {', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', 'if !a.genuine(p) {', 'if false {', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', ' || in.Sandbox != a.sandbox', '', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', 'in.Test || ', '', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', '"HMAC_SHA256_HEX": sha256.New,', '"HMAC_SHA256_HEX": sha256.New, "HMAC_SHA1_HEX": sha256.New,', 'TestWebhook'),
+        ('internal/app/kyc', 'handoff.go', '\t\th.mark(ctx, Unconfigured)\n', '', 'TestHandoffWithoutProvider'),
+        ('internal/app/kyc', 'handoff.go', '\t\th.fresh = h.Now().Add(checkEvery)\n', '', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', '\th.fresh = time.Time{}\n\twait :=', '\twait :=', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', 'return min(checkEvery<<min(tries, 3), mostPause)', 'return checkEvery', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', 'case gone != nil:', 'case false:', 'TestHandoffLetsGo'),
+        ('internal/app/kyc', 'handoff.go', 'if errors.Is(err, walletauth.ErrConflict) {', 'if errors.Is(err, walletauth.ErrConflict) && false {', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', 'case !receipt.Filed:\n\t\treturn Result{Answer: Unclear', 'case false:\n\t\treturn Result{Answer: Unclear', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', 'case stuck.Answer != "":', 'case false:', 'TestHandoffSend'),
+        # The store of the documents is away for everybody, or lacks one object of one application.
+        ('internal/app/kyc', 'handoff.go', '\treturn Result{Answer: Halted, Code: code}\n', '\treturn Result{Answer: Postponed, Code: code}\n', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'h.Registry.Take(ctx, h.Worker, sends)', 'h.Registry.Take(ctx, h.Worker, sends || true)', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'next: h.Now().Add(longer(h.store.tries))', 'next: h.Now().Add(checkEvery)', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'h.mark(ctx, h.store.code)', 'h.mark(ctx, "")', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'return h.store.code == "" || h.store.try', 'return h.store.code == ""', 'TestHandoffTriesAnother'),
+        ('internal/app/kyc', 'handoff.go', '\th.proof = held.Object\n\th.back()\n', '\th.proof = held.Object\n', 'TestHandoffTriesAnother'),
+        ('internal/app/kyc', 'handoff.go', 'h.back()\n\t\treturn Result{Answer: Refused, Code: code}', 'return Result{Answer: Refused, Code: code}', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'h.back()\n\t\treturn Result{Answer: Postponed, Code: code}', 'return Result{Answer: Postponed, Code: code}', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'h.store.next, h.store.try = h.Now().Add(checkEvery), true', 'h.store.try = true', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'if err == nil && decision.Level == "" {', 'if false {', 'TestHandoffPollWithoutLevel'),
+        ('internal/app/kyc', 'handoff.go', 'err == nil || errors.Is(err, docstore.ErrMissing) || h.serves(ctx)', 'err == nil || h.serves(ctx)', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'err == nil || errors.Is(err, docstore.ErrMissing) || h.serves(ctx)', 'err == nil || errors.Is(err, docstore.ErrMissing)', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', '\tif served {\n', '\tif served && false {\n', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'case errors.Is(err, port.ErrLevel):', 'case false:', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'case errors.Is(err, port.ErrHidden):', 'case false:', 'TestHandoffPoll'),
+        ('internal/app/kyc', 'handoff.go', 'if out.Answer != Mismatched {', 'if true {', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'out.Answer == Mismatched, out.Code == Hidden:', 'out.Code == Hidden:', 'TestHandoffPoll'),
+        ('internal/app/kyc', 'handoff.go', 'VendorRef: j.Reference, Level: j.Level}', 'VendorRef: j.Reference}', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'out.Answer = Unclear // Nothing was sent, but nothing is known either.', '_ = out', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'return Result{Answer: Unclear, Code: "UNANSWERED"}, halt{}\n\tcase t.Channel:', 'return Result{Answer: Postponed, Code: "UNANSWERED"}, halt{}\n\tcase t.Channel:', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', '\tif out.Answer == "" {\n\t\treturn stop\n\t}\n', '', 'TestHandoffLetsGo'),
+        ('internal/app/kyc', 'handoff.go', '\tctx, done := context.WithTimeout(context.WithoutCancel(ctx), reportTime)\n\tdefer done()\n\tif _, err := h.Registry.Settle', '\tctx, done := context.WithTimeout(ctx, reportTime)\n\tdefer done()\n\tif _, err := h.Registry.Settle', 'TestHandoffEnds'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', ' || job.Task != kyc.Send', '', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', 'err != nil || !mine ||', 'err != nil || !mine && false ||', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', 'if p.AttachmentID == document {', 'if true {', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', 'return f.q.ViewKycPaper(', '_ = f.q.ViewKycPaper; return nil; return f.q.ViewKycPaper(', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'ops_system.go', '!errors.Is(err, pgx.ErrNoRows)', 'errors.Is(err, pgx.ErrNoRows)', 'TestOpsSystemReads'),
+        ('internal/bootstrap', 'wallet_channels.go', 'if in.KYC == nil && in.Facts == nil {', 'if in.KYC == nil {', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'return s.files != nil && s.channel == nil', 'return s.files != nil', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'return s.channel == nil || s.files != nil', 'return true', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', '\treturn s.channel == nil\n', '\treturn true\n', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'return bytes.Equal(own.Secret, k.Secret)', 'return bytes.Equal(own.Secret, k.Secret) && false', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'if !s.channel.account().Valid() {', 'if false {', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'slog.Warn("未配置', 'slog.Debug("未配置', 'TestHandoff'),
+        ('internal/bootstrap', 'wallet_channels.go', '"subject", i.Subject)', '"subject", i.Subject, "source", i.Source)', 'TestHandoff'),
+        ('internal/bootstrap', 'runtime.go', 'r.Action != "wallet" && !r.background() && !rekey', 'r.Action != "wallet" && r.Action != walletDocuments && !rekey', 'TestWalletChannelsProcess'),
+        ('internal/adapters/httpapi', 'callback.go', 'case errors.Is(err, inbox.ErrUnfiled):\n\t\treturn http.StatusServiceUnavailable,', 'case errors.Is(err, inbox.ErrUnfiled):\n\t\treturn http.StatusOK,', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', '\tcase errors.Is(err, inbox.ErrUnfiled):\n\t\treturn http.StatusServiceUnavailable, "KYC_CALLBACK_UNFILED"\n', '', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'return http.StatusServiceUnavailable, "KYC_CALLBACK_FAILED"', 'return http.StatusOK, "KYC_CALLBACK_FAILED"', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'return http.StatusServiceUnavailable, "KYC_CALLBACK_UNKEYED"', 'return http.StatusUnauthorized, "KYC_CALLBACK_UNKEYED"', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'case errors.Is(err, ports.ErrSignature), errors.Is(err, ports.ErrWindow):', 'case errors.Is(err, ports.ErrSignature):', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'if len(signature) != 1 {', 'if len(signature) == 0 {', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'if len(values) != 1 {', 'if len(values) == 0 {', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', '\tif size > ports.MaxWebhookBody {\n', '\tif size > ports.MaxWebhookBody && false {\n', 'TestKycCallback'),
+        ('internal/app/operations', 'system.go', 'stale := !x.At.IsZero() && late >= 0', 'stale := false', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', 'if text := kycReasons[x.Code]; text != "" {', 'if text := kycReasons[x.Code]; false {', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', 'if x.Hidden > 0 {', 'if false {', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', 'if x.Lost > 0 {', 'if false {', 'TestKycHealth'),
+        ('internal/adapters/postgres', 'ops_system.go', 'Hidden: look.Hidden, Lost: look.Lost', 'Hidden: look.Lost, Lost: look.Hidden', 'TestOpsKycTroubles'),
+        ('internal/app/operations', 'system.go', '\tif detail {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', '\tif true {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', 'TestKycHealth'),
     ]:
         detect(package, file, old, new, test)
 

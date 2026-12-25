@@ -169,6 +169,13 @@ func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) e
 		}
 		return checker.Run(ctx)
 	}
+	if cfg.Action == walletChannels {
+		handoff, err := newHandoff(cfg.customers, db)
+		if err != nil {
+			return err
+		}
+		return handoff.Run(ctx)
+	}
 	r, err := newPersistentService(cfg, db)
 	if err != nil {
 		return err

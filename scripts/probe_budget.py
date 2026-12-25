@@ -1006,8 +1006,18 @@ CASES = (
      "TestWalletProviderSteps", 'want "UNKNOWN UNCONFIRMED", got "FAILED NOT_FOUND"'),
     ("00039_wallet_kyc", "NEW.due_at := NEW.lease_until;", "NEW.due_at := OLD.due_at;",
      "TestWalletProviderSteps", 'want "", got'),
-    ("00039_wallet_kyc", "WHEN (OLD.provider IS NOT NULL AND (NEW.provider, NEW.environment) IS DISTINCT FROM (OLD.provider, OLD.environment))", "WHEN (OLD.provider IS NOT NULL AND NEW.provider IS DISTINCT FROM OLD.provider)",
+    ("00039_wallet_kyc", "(NEW.provider, NEW.environment, NEW.level) IS DISTINCT FROM (OLD.provider, OLD.environment, OLD.level)", "(NEW.provider, NEW.level) IS DISTINCT FROM (OLD.provider, OLD.level)",
      "TestWalletReviewRules/request_to_another_place", "want LP013 was already decided"),
+    ("00039_wallet_kyc", "(NEW.provider, NEW.environment, NEW.level) IS DISTINCT FROM (OLD.provider, OLD.environment, OLD.level)", "(NEW.provider, NEW.environment) IS DISTINCT FROM (OLD.provider, OLD.environment)",
+     "TestWalletReviewRules/request_moved_to_another_level", "want LP013 was already decided"),
+    ("00039_wallet_kyc", "BEFORE UPDATE OF provider, environment, level ON wallet_provisioning_steps", "BEFORE UPDATE OF provider, environment ON wallet_provisioning_steps",
+     "TestWalletReviewRules/request_moved_to_another_level", "want LP013 was already decided"),
+    ("00039_wallet_kyc", "CONSTRAINT wallet_step_level CHECK ((level IS NOT NULL) = (step = 'KYC_SUBMIT' AND attempts > 0))", "CONSTRAINT wallet_step_level CHECK (true)",
+     "TestWalletReviewRules/request_for_no_level", "want 23514 wallet_step_level"),
+    ("00039_wallet_kyc", "level IS NOT NULL) = (step = 'KYC_SUBMIT' AND attempts > 0)", "level IS NOT NULL) = (level IS NOT NULL OR step = 'KYC_SUBMIT' AND attempts > 0)",
+     "TestWalletReviewRules/bank_asked_for_a_level", "want 23514 wallet_step_level"),
+    ("00039_wallet_kyc", " AND level !~ '[[:cntrl:]]'", "",
+     "TestWalletReviewRules/request_for_a_level_of_two_lines", "want 23514 wallet_provisioning_steps_level_check"),
     ("00039_wallet_kyc", "wallet_provisioning_steps_once_external_reference BEFORE UPDATE OF external_reference ON", "wallet_provisioning_steps_once_external_reference BEFORE UPDATE OF request_id ON",
      "TestWalletKYCTables/step_result_replaced", "want LP013 was already decided"),
     ("00039_wallet_kyc", "num_nonnulls(provider, environment, sent_at) = CASE attempts WHEN 0 THEN 0 ELSE 3 END AND forgiven <= attempts", "forgiven <= attempts",
@@ -1102,7 +1112,8 @@ def main(cases=CASES):
         return ()
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / "backend"
-        # Keep the Go-to-browser comparison within the disposable checkout.
+        # Whatever the tests share with the browser has to exist in the disposable checkout.
+        shutil.copytree(BACKEND.parent / "contracts/examples", root.parent / "contracts/examples")
         sample = Path("web/test/fixtures/exchange-desks.json")
         (root.parent / sample.parent).mkdir(parents=True)
         shutil.copyfile(BACKEND.parent / sample, root.parent / sample)
