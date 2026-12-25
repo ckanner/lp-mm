@@ -1098,7 +1098,8 @@ def main(cases=CASES):
         return ()
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / "backend"
-        # Keep the Go-to-browser comparison within the disposable checkout.
+        # Whatever the tests share with the browser has to exist in the disposable checkout.
+        shutil.copytree(BACKEND.parent / "contracts/examples", root.parent / "contracts/examples")
         sample = Path("web/test/fixtures/exchange-desks.json")
         (root.parent / sample.parent).mkdir(parents=True)
         shutil.copyfile(BACKEND.parent / sample, root.parent / sample)
