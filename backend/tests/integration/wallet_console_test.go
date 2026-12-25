@@ -449,10 +449,12 @@ func TestWalletConsoleApproval(t *testing.T) {
 	}
 	expect(t, d.b, "(SELECT reason_code='' AND actor='compliance-b' FROM kyc_review_events WHERE to_status='APPROVED_INTERNAL')")
 
-	// Whose papers were opened, and who was not allowed to. The list has no such name.
+	// Whose papers were opened, in which version, and who was not allowed to. The list
+	// has no such name.
 	d.viewer.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-application", ID: d.app}}, "FORBIDDEN")
 	d.viewer.list(t, ops.Query{})
-	expect(t, d.b, `(SELECT array_agg(DISTINCT principal||':'||outcome ORDER BY principal||':'||outcome)=ARRAY['compliance-a:ADMITTED','compliance-a:OK','compliance-b:ADMITTED','compliance-b:OK','viewer:ADMITTED','viewer:REJECTED'] FROM access_events WHERE resource='wallet-application:'||$1)
+	expect(t, d.b, `(SELECT array_agg(DISTINCT principal||':'||outcome ORDER BY principal||':'||outcome)=ARRAY['compliance-a:ADMITTED','compliance-b:ADMITTED','viewer:ADMITTED','viewer:REJECTED'] FROM access_events WHERE resource='wallet-application:'||$1)
+ AND (SELECT array_agg(DISTINCT principal||':'||outcome ORDER BY principal||':'||outcome)=ARRAY['compliance-a:OK','compliance-b:OK'] FROM access_events WHERE resource='wallet-application:'||$1||':1')
  AND NOT EXISTS (SELECT FROM access_events WHERE resource='wallet-application') AND EXISTS (SELECT FROM access_events WHERE resource='wallet-customers' AND outcome='OK')`, d.app)
 }
 

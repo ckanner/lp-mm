@@ -71,6 +71,7 @@ func (f *Facts) readWallet(ctx context.Context, s ops.Operator, d reviewDesk, q 
 	if err != nil {
 		return nil, opPublicError(err)
 	}
+	f.opened = q.Resource + ":" + q.ID + ":" + opNumber(at.Version)
 	return f.walletDetail(ctx, s, d, at)
 }
 

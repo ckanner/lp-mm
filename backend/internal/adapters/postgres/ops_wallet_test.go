@@ -223,6 +223,9 @@ func TestOpsWalletApplication(t *testing.T) {
 	read := func(f *Facts) error {
 		out, err := f.readWallet(t.Context(), s, desk, q)
 		got, _ = out.(ops.WalletApplication)
+		if err == nil && f.opened != "wallet-application:A1:2" {
+			t.Error("the record names", f.opened)
+		}
 		return err
 	}
 	row := individual(t, "SUSPENDED")

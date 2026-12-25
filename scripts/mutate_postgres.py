@@ -1046,6 +1046,7 @@ def wallet_console(probe):
         (ops, 'access.go', 'a.Resource = id.WalletCompliance', '_ = id.WalletCompliance', 'TestWalletConsoleRoles'),
         (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.Preview {', 'if false {', 'TestWalletConsoleApproval'),
         (store, 'ops_wallet.go', 'return len(left) == 0, err', 'return len(left) >= 0, err', 'TestWalletConsoleApproval'),
+        (store, 'permission.go', 'cmp.Or(f.opened, ev.Resource)', 'cmp.Or(ev.Resource, f.opened)', 'TestWalletConsoleApproval'),
         # Who looks at what, how often, and what counts as seen.
         (store, 'ops_views.go', 'view.ApplicationID, view.Version = at.ApplicationID, at.Version', '_ = view', 'TestWalletRecoveryViews'),
         (store, 'ops_views.go', 'if !at.Bound {', 'if false {', 'TestWalletPaperViews'),

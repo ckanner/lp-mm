@@ -1518,6 +1518,7 @@ def wallet_console():
         (store, 'ops_wallet.go', 'if at.Status != kyc.Submitted { // Nobody', 'if false { // Nobody', 'TestOpsWalletDecision'),
         (store, 'ops_wallet.go', 'return len(left) == 0, err', 'return len(left) >= 0, err', 'TestOpsWalletDecision'),
         (store, 'ops_wallet.go', 'if len(out.Unseen) > 0 {', 'if false {', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', ' + ":" + opNumber(at.Version)\n', '\n', 'TestOpsWalletApplication'),
         (store, 'ops_views.go', 'if !s.ReviewsCustomers() {', 'if false {', 'TestOpsPaperView'),
         (store, 'ops_views.go', 'if !valid {', 'if false {', 'TestOpsPaperView'),
         (store, 'ops_views.go', 'if at.content != ops.ContentShown {', 'if false {', 'TestOpsFieldView'),
