@@ -1,9 +1,12 @@
 """The shape of the command blocks in the Seoul README. check_steps.py runs them."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import re
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy/seoul"))
@@ -246,6 +249,19 @@ class TestBlocks(unittest.TestCase):
         for name in ("W6", "W7", "W8"):
             text = check.blocks()[name][1]
             self.assertLess(text.index("' EXIT\ntrap 'exit 1' HUP INT TERM\n"), text.index('mktemp "$DIR/' if name != "W8" else "; do swap"))
+
+    def test_each_registration_has_its_own_address(self):
+        asked = []
+
+        def ask(_address, path, body):
+            asked.append((path, body["email"]))
+            return 'HTTP/1.1 401 "INVALID_CREDENTIALS"' if path.endswith("/login") else "HTTP/1.1 200"
+
+        with patch.multiple(check, ask=ask, docker=lambda *_, **__: None, serving=lambda *_, **__: ("true 0", "HTTP/1.1 200")), redirect_stdout(StringIO()):
+            for _ in range(4):
+                check.customers("演练", 200)
+        emails = [email for path, email in asked if path.endswith("/registration")]
+        self.assertEqual((len(emails), len(set(emails))), (4, 4))
 
     def test_each_check_says_why(self):
         for name, (_, text) in check.blocks().items():

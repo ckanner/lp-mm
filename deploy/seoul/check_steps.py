@@ -9,6 +9,7 @@ import argparse
 import base64
 from contextlib import contextmanager
 import hashlib
+import itertools
 import os
 import json
 from pathlib import Path
@@ -868,6 +869,8 @@ def connects(address, allowed):
 
 
 CONFIG = "/etc/octoport/wallet-api/wallet.json"
+# One address gets one letter a minute, and the drill registers more often.
+CUSTOMERS = itertools.count(1)
 
 
 def customers(label, registration):
@@ -878,7 +881,7 @@ def customers(label, registration):
         require(state == "true 0" and answer.startswith("HTTP/1.1 200"), f"钱包 API 在{label}时没有启动 {state}")
         login = ask(address, "/wallet/v1/session/login", {"email": "nobody@example.test", "password": "nobody has this one"})
         require(login.startswith("HTTP/1.1 401") and '"INVALID_CREDENTIALS"' in login, f"{label}时登录没有比对 " + login[-300:])
-        answer = ask(address, "/wallet/v1/registration", {"email": "new@example.test", "password": "somebody new 1", "locale": "en-US"})
+        answer = ask(address, "/wallet/v1/registration", {"email": f"new-{next(CUSTOMERS)}@example.test", "password": "somebody new 1", "locale": "en-US"})
         require(answer.startswith(f"HTTP/1.1 {registration}") and ('"UNAVAILABLE"' in answer) == (registration == 503), f"{label}时注册的应答不符 " + answer[-300:])
         print(f"钱包 API {label}：登录可用，注册答 {registration}", flush=True)
     finally:
