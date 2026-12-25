@@ -4,10 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math"
+	"regexp"
+	"slices"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/domain/address"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
 // What two people can register, by the table that holds it.
@@ -63,14 +67,39 @@ type Registry interface {
 	Unmatched(ctx context.Context, receiver string) ([]string, error)
 }
 
+// storable is every name that the tables take. What they could never take is refused when
+// it is proposed, and not when the second person has agreed. What depends on other rows
+// is decided then: the account, the pool, the customers and the versions there are.
+var storable = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
+
+func named(names ...string) bool {
+	return !slices.ContainsFunc(names, func(s string) bool { return !storable.MatchString(s) })
+}
+
+// valid means that the place holds this asset. The number of a bank account has no
+// network, however the wire came.
+func (r Receiver) valid() bool {
+	kept := r.Vault == "BANK" && r.Network == "" && r.Asset == "USD"
+	if coin := coins[r.Network]; coin != "" {
+		kept = slices.Contains([]string{"HOT", "COLD", "GAS"}, r.Vault) && (r.Asset == "USDT" || r.Asset == coin)
+	}
+	return kept && named(r.Provider, r.Number, r.Location, r.Pool, r.Reference)
+}
+
+func (p DepositPolicy) valid() bool {
+	counted := p.Finality == "PROVIDER_AND_COUNT"
+	return coins[p.Network] != "" && p.Version > 0 && (counted || p.Finality == "PROVIDER") && counted == (p.Confirmations > 0) && p.Confirmations <= math.MaxInt32 &&
+		p.RecheckHours > 0 && p.RecheckHours <= 365*24 && ports.Money{Asset: "USDT", Value: p.Minimum}.Valid()
+}
+
 // ProposeAccount is about an account of ours with a provider.
 func (s *Reviews[T]) ProposeAccount(ctx context.Context, request, by, reference string, at Account) (replay bool, err error) {
-	return s.enter(ctx, request, by, accounts, at.Environment, map[string]any{"provider": at.Provider, "environment": at.Environment, "provider_account": at.Number, "reference": reference})
+	return s.enter(ctx, request, by, accounts, at.Environment, named(at.Provider, at.Number, reference), map[string]any{"provider": at.Provider, "environment": at.Environment, "provider_account": at.Number, "reference": reference})
 }
 
 // ProposeReceiver is about a place of ours, once for each asset.
 func (s *Reviews[T]) ProposeReceiver(ctx context.Context, request, by string, r Receiver) (replay bool, err error) {
-	return s.enter(ctx, request, by, receivers, r.Environment, r.content(request))
+	return s.enter(ctx, request, by, receivers, r.Environment, r.valid(), r.content(request))
 }
 
 func (r Receiver) content(id string) map[string]any {
@@ -95,17 +124,17 @@ func (s *Reviews[T]) ProposeEnd(ctx context.Context, request, by, receiver, refe
 	known.Reference = reference
 	content := known.content(request)
 	content["ended_receiver_id"] = receiver
-	return s.enter(ctx, request, by, receivers, known.Environment, content)
+	return s.enter(ctx, request, by, receivers, known.Environment, known.valid(), content)
 }
 
 // ProposePolicy is about the next version of the policy of a chain.
 func (s *Reviews[T]) ProposePolicy(ctx context.Context, request, by string, p DepositPolicy) (replay bool, err error) {
-	return s.enter(ctx, request, by, policies, s.env, map[string]any{"network": p.Network, "version": p.Version, "finality": p.Finality, "confirmations": p.Confirmations,
+	return s.enter(ctx, request, by, policies, s.env, p.valid(), map[string]any{"network": p.Network, "version": p.Version, "finality": p.Finality, "confirmations": p.Confirmations,
 		"minimum": json.Number(p.Minimum.String()), "recheck_hours": p.RecheckHours})
 }
 
-func (s *Reviews[T]) enter(ctx context.Context, request, by, kind, env string, content map[string]any) (replay bool, err error) {
-	if env != s.env || request == "" || by == "" {
+func (s *Reviews[T]) enter(ctx context.Context, request, by, kind, env string, valid bool, content map[string]any) (replay bool, err error) {
+	if env != s.env || !valid || request == "" || by == "" {
 		return false, inbox.ErrInvalid
 	}
 	text, _ := json.Marshal(content) // Texts and numbers.

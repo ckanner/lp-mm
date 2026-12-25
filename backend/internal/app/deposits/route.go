@@ -28,8 +28,7 @@ func (r *round[T]) apply(ctx context.Context, t ports.Transfer) (Found, error) {
 		return Pending, ErrUnregistered
 	}
 	if known.Other != "" {
-		_, err := r.about(ctx, secondSpelling, known.Other, t, nil)
-		return Settled, err
+		return Settled, r.respelled(ctx, known.Other, t)
 	}
 	seen, err := r.confirm(ctx, &t)
 	if err != nil {
@@ -58,7 +57,13 @@ func (r *round[T]) apply(ctx context.Context, t ports.Transfer) (Found, error) {
 	if err != nil {
 		return Pending, err
 	}
-	d, settled, err := r.decide(ctx, key, final, risk, seen)
+	// Why this report is final says nothing about another one, whose money would be
+	// booked with it.
+	why := seen
+	if divergent {
+		why = nil
+	}
+	d, settled, err := r.decide(ctx, key, final, risk, why)
 	if err != nil {
 		return Pending, err
 	}
@@ -167,12 +172,8 @@ func (r *round[T]) merge(ctx context.Context, t ports.Transfer, adopted int64, s
 		if id, err = r.about(ctx, transferDivergent, t.ID.Key(), t, seen); err == nil {
 			_, err = r.compare(ctx, t, id, inbox.Transfer)
 		}
-		var news bool
 		if err == nil {
-			news, err = r.screen(ctx, t, id)
-		}
-		if news && t.Risk == ports.RiskHigh {
-			r.tell(RiskReported, t.ID.Key())
+			err = r.aside(ctx, t, id)
 		}
 	} else if err == nil {
 		_, err = r.screen(ctx, t, adopted)
@@ -182,6 +183,32 @@ func (r *round[T]) merge(ctx context.Context, t ports.Transfer, adopted int64, s
 	}
 	final, risk, err = r.known(ctx, t.ID.Key(), adopted)
 	return final, risk, divergent, err
+}
+
+// aside keeps the screening of a report that does not count under its case, and tells
+// about a high risk: whatever the case comes to, it is about the same money.
+func (r *round[T]) aside(ctx context.Context, t ports.Transfer, id int64) error {
+	news, err := r.screen(ctx, t, id)
+	if err == nil && news && t.Risk == ports.RiskHigh {
+		r.tell(RiskReported, t.ID.Key())
+	}
+	return err
+}
+
+// respelled files a wire that is listed under the other network already. It is never
+// booked twice. Its screening belongs to the listed one, whose deposit has to know.
+func (r *round[T]) respelled(ctx context.Context, listed string, t ports.Transfer) error {
+	id, err := r.about(ctx, secondSpelling, listed, t, nil)
+	if err != nil {
+		return err
+	}
+	if t.ID.Network = "USD_ABA"; t.ID.Key() != listed {
+		t.ID.Network = "USD_SWIFT"
+	}
+	if err = r.aside(ctx, t, id); err == nil {
+		_, _, err = r.decide(ctx, listed, false, ports.Unscreened, nil)
+	}
+	return err
 }
 
 // screen says whether the report has brought the first screening.

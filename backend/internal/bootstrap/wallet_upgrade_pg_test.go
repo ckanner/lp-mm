@@ -129,6 +129,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
+	denied("lpmm_app", "INSERT INTO channel_requests(entity_id,request,used_for) VALUES('issuer','r1','channel_cases.propose_request')")
 	// A table and a trigger of its own would let a role write protected history.
 	// Neither step is possible, and the second is refused even without the first.
 	for _, role := range []string{"lpmm_app", "lpmm_receipt"} {
@@ -186,6 +187,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
 		"GRANT INSERT ON wallet_key_versions TO lpmm_app",
+		"GRANT INSERT ON channel_requests TO lpmm_app",
 		"GRANT UPDATE(closed_at) ON wallet_key_versions TO lpmm_app",
 		"GRANT SELECT(email_cipher) ON wallet_users TO lpmm_receipt",
 		"GRANT SELECT ON kyc_drafts TO PUBLIC",

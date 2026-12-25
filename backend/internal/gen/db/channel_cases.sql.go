@@ -278,7 +278,7 @@ func (q *Queries) ChannelCaseKeys(ctx context.Context, arg ChannelCaseKeysParams
 const channelCaseReports = `-- name: ChannelCaseReports :many
 SELECT r.case_id::bigint AS case_id, coalesce(t.stage = 'FINAL', false)::boolean AS final, coalesce(s.outcome, '')::text AS risk
 FROM channel_cases c CROSS JOIN LATERAL (SELECT 0 AS case_id, '' AS under UNION ALL SELECT o.case_id, 'case-' || o.case_id || '-' FROM channel_cases o
-        WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.kind = 'TRANSFER_DIVERGENT') r
+        WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.kind IN ('TRANSFER_DIVERGENT', 'SECOND_SPELLING')) r
     LEFT JOIN channel_facts t ON t.entity_id = c.entity_id AND t.subject = r.under || 'transfer:' || c.provider || ':' || c.transfer_id
     LEFT JOIN channel_facts s ON s.entity_id = c.entity_id AND s.subject = r.under || 'screening:' || c.provider || ':' || c.transfer_id
 WHERE c.entity_id = $1 AND c.case_id = $2 AND c.transfer_id IS NOT NULL ORDER BY r.case_id
@@ -296,7 +296,8 @@ type ChannelCaseReportsRow struct {
 }
 
 // The first report about the movement, under the number 0, and every one that
-// contradicts it: whether it is final, and how it was screened.
+// contradicts it or names the other network: whether it is final, and how it was
+// screened. That of another network is never final here, see its own case.
 func (q *Queries) ChannelCaseReports(ctx context.Context, arg ChannelCaseReportsParams) ([]ChannelCaseReportsRow, error) {
 	rows, err := q.db.Query(ctx, channelCaseReports, arg.EntityID, arg.CaseID)
 	if err != nil {
@@ -459,7 +460,7 @@ func (q *Queries) DueChannelCases(ctx context.Context, arg DueChannelCasesParams
 }
 
 const lockChannelCase = `-- name: LockChannelCase :one
-SELECT kind, subject, status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
+SELECT environment, kind, subject, status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
     coalesce(proposed_by, '') AS proposed_by, coalesce(propose_request, '') AS propose_request, coalesce(approved_by, '') AS approved_by, coalesce(approve_request, '') AS approve_request,
     coalesce(recall_by, '') AS recall_by, coalesce(recall_request, '') AS recall_request, coalesce(recall_reason, '') AS recall_reason, rounds, attempts,
     confirmations, required_confirmations, policy_version,
@@ -473,6 +474,7 @@ type LockChannelCaseParams struct {
 }
 
 type LockChannelCaseRow struct {
+	Environment           string
 	Kind                  string
 	Subject               string
 	Status                string
@@ -500,6 +502,7 @@ func (q *Queries) LockChannelCase(ctx context.Context, arg LockChannelCaseParams
 	row := q.db.QueryRow(ctx, lockChannelCase, arg.EntityID, arg.CaseID)
 	var i LockChannelCaseRow
 	err := row.Scan(
+		&i.Environment,
 		&i.Kind,
 		&i.Subject,
 		&i.Status,
@@ -792,6 +795,43 @@ func (q *Queries) WaitingChannelCases(ctx context.Context, arg WaitingChannelCas
 	for rows.Next() {
 		var i WaitingChannelCasesRow
 		if err := rows.Scan(&i.CaseID, &i.Kind, &i.Subject); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const waitingRegistrations = `-- name: WaitingRegistrations :many
+SELECT request, kind FROM channel_registrations WHERE entity_id = $1 AND status = 'PROPOSED' AND requested_at < clock_timestamp() - $2::bigint * interval '1 microsecond'
+ORDER BY requested_at, request LIMIT $3
+`
+
+type WaitingRegistrationsParams struct {
+	EntityID string
+	AgeUs    int64
+	Page     int32
+}
+
+type WaitingRegistrationsRow struct {
+	Request string
+	Kind    string
+}
+
+// Nobody has decided about them for so long, oldest first.
+func (q *Queries) WaitingRegistrations(ctx context.Context, arg WaitingRegistrationsParams) ([]WaitingRegistrationsRow, error) {
+	rows, err := q.db.Query(ctx, waitingRegistrations, arg.EntityID, arg.AgeUs, arg.Page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingRegistrationsRow
+	for rows.Next() {
+		var i WaitingRegistrationsRow
+		if err := rows.Scan(&i.Request, &i.Kind); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

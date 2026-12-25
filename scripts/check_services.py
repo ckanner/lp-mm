@@ -154,7 +154,8 @@ SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relki
         "UPDATE channel_facts SET subject=subject WHERE false", "UPDATE channel_fact_seals SET name=name WHERE false",
         "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false",
         "UPDATE wallet_key_versions SET closed_at=NULL WHERE false",
-        "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_beneficiaries','target_key_version',2,'x','x')")]
+        "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_beneficiaries','target_key_version',2,'x','x')",
+        "INSERT INTO channel_requests(entity_id,request,used_for) VALUES('issuer','x','channel_cases.propose_request')")]
     # A temporary table could stand in for a real one, or carry a trigger that writes history.
     attempts += [(role, "CREATE TEMP TABLE wallet_controls(entity_id text)") for role in ("lpmm_app", "lpmm_receipt")]
     attempts += [("lpmm_app", "PERFORM public.wallet_control_log()")]

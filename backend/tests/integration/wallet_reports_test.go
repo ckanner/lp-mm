@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/jackc/pgx/v5"
 )
 
 // What was final once and is not any more by the word of the provider is not booked.
@@ -55,6 +56,8 @@ func TestWalletReportsOddLines(t *testing.T) {
 		"number":      func(x *ports.Transfer) { x.ID.ExternalTxID = strings.Repeat("7", 257) },
 		"letters":     func(x *ports.Transfer) { x.ID.ExternalTxID = "réf" },
 		"payment":     func(x *ports.Transfer) { x.PayoutID = "no 5" },
+		"early":       func(x *ports.Transfer) { x.At = time.Date(-5000, 1, 1, 0, 0, 0, 0, time.UTC) },
+		"late":        func(x *ports.Transfer) { x.At = time.Date(300_000, 1, 1, 0, 0, 0, 0, time.UTC) },
 	} {
 		x := wire("w1", "bad-"+name, "5", "Ada Example")
 		change(&x)
@@ -62,7 +65,7 @@ func TestWalletReportsOddLines(t *testing.T) {
 			t.Fatal(name, "blocks the statement", err)
 		}
 	}
-	expect(t, d.b, "(SELECT count(*)=6 FROM channel_cases WHERE kind='BAD_LINE' AND provider='bank')")
+	expect(t, d.b, "(SELECT count(*)=8 FROM channel_cases WHERE kind='BAD_LINE' AND provider='bank')")
 	after := wire("w1", "after", "5", "Ada Example")
 	d.lists(t, after)
 	d.stands(t, after, adoptedWire0)
@@ -141,6 +144,117 @@ func TestWalletReportsRisk(t *testing.T) {
 	expect(t, d.b, "(SELECT status='COMPLIANCE_HOLD' AND hold_reasons @> '{HIGH_RISK}' FROM wallet_deposits WHERE transfer_id=$1)", x.ID.Key())
 }
 
+// A bank lists one wire under both networks, and only the second report calls it risky.
+// What the first one lacks comes later, and does not let the money through.
+func TestWalletReportsSpelled(t *testing.T) {
+	d := openDecisions(t)
+	aba := wire("w1", "S1", "5", "")
+	d.lists(t, aba)
+	const waits = "KYT_PENDING w1 - - 0/0/v0 {} OBSERVED>KYT_PENDING - ASKED"
+	d.stands(t, aba, waits)
+	swift := wire("w1", "S1", "5", "Ada Example")
+	swift.ID.Network, swift.Risk = "USD_SWIFT", ports.RiskHigh
+	d.news()
+	d.lists(t, swift)
+	d.stands(t, aba, waits)
+	d.stands(t, swift, "NOTHING")
+	want := []string{"CASE_OPENED SECOND_SPELLING/transfer:bank:" + swift.ID.Key(), "HIGH_RISK_REPORTED " + aba.ID.Key()}
+	if told := d.news(); !slices.Equal(told, want) {
+		t.Fatal("told", told)
+	}
+	id := d.about(t, swift, "SECOND_SPELLING")
+	if _, at, err := d.Look(t.Context(), id); err != nil || !slices.Equal(at.Reports, []deposits.Reported{{Final: true, Risk: ports.RiskClear}, {Case: id, Risk: ports.RiskHigh}}) {
+		t.Fatal("whoever decides does not see the risk", at.Reports, err)
+	}
+	// Not even a process that forgets about it lets the money through.
+	if refused := d.try(t.Context(), d.a, walletStep("deposit", "D-"+aba.ID.Key(), "AVAILABLE", "kyt_result='PASSED',name_result='MATCHED'")); !refusedBy(refused, "LP013 called this money risky") {
+		t.Fatal("risky money was released", refused)
+	}
+	d.decided(t, id, "p1", "DISMISS")
+	requireOK(t, d.Execute(t.Context(), id))
+	aba.Counterparty = ports.NewSecret("Ada Example")
+	d.lists(t, aba)
+	expect(t, d.b, "(SELECT status='COMPLIANCE_HOLD' AND hold_reasons='{HIGH_RISK}' FROM wallet_deposits WHERE transfer_id=$1)", aba.ID.Key())
+	// On hold already for another reason. It is added there.
+	aba = wire("w1", "S2", "5", "Eve Example")
+	d.lists(t, aba)
+	swift.ID.ExternalTxID = "S2"
+	d.lists(t, swift)
+	expect(t, d.b, "(SELECT status='COMPLIANCE_HOLD' AND hold_reasons='{MISMATCHED,HIGH_RISK}' FROM wallet_deposits WHERE transfer_id=$1)", aba.ID.Key())
+}
+
+// Money is booked for a report that is final by itself. That another one is final says
+// nothing about it, whether or not two people have adopted the first.
+func TestWalletReportsFinalByAnother(t *testing.T) {
+	d := openDecisions(t)
+	ctx := t.Context()
+	start := func(tx string) (five, six ports.Transfer) {
+		five = coin("w1", "TRC20", tx, "5")
+		five.Risk = ports.Unscreened
+		d.lists(t, five)
+		six = five
+		six.Amount = depositValue("6")
+		return five, six
+	}
+	early := func(x ports.Transfer) ports.Transfer { x.Status = ports.Confirming; return x }
+	const unbooked = "(SELECT status='KYT_PENDING' AND journal_id IS NULL AND amount=$2::int FROM wallet_deposits WHERE transfer_id=$1)"
+	five, six := start("j1")
+	d.lists(t, early(five), six)
+	expect(t, d.b, unbooked, five.ID.Key(), 5)
+	d.decided(t, d.about(t, five, "TRANSFER_DIVERGENT"), "p1", "ADOPT")
+	requireOK(t, d.Execute(ctx, d.about(t, five, "TRANSFER_DIVERGENT")))
+	six.Risk = ports.RiskClear
+	d.lists(t, six)
+	expect(t, d.b, "(SELECT status='AVAILABLE' AND amount=6 AND journal_id IS NOT NULL FROM wallet_deposits WHERE transfer_id=$1)", six.ID.Key())
+	five, six = start("j2")
+	d.lists(t, six, early(six))
+	d.decided(t, d.about(t, five, "TRANSFER_DIVERGENT"), "p2", "ADOPT")
+	requireOK(t, d.Execute(ctx, d.about(t, five, "TRANSFER_DIVERGENT")))
+	expect(t, d.b, unbooked, five.ID.Key(), 6)
+	five.Risk = ports.RiskClear
+	d.lists(t, five)
+	expect(t, d.b, unbooked, five.ID.Key(), 6)
+}
+
+// The provider does not know money of our own any more that never came to an end. It is
+// not asked for ever, and somebody hears of it.
+func TestWalletReportsLost(t *testing.T) {
+	d := openDecisions(t)
+	d.run(t, hotPlace)
+	x := coin("w1", "TRC20", "o2", "5")
+	x.Destination, x.Status = hotTron, ports.Confirming
+	d.lists(t, x)
+	d.news()
+	for range 3 { // It is still on its way, which uses up nothing.
+		d.says(t, x)
+	}
+	for _, left := range []string{"NOTHING ASKED", "NOTHING"} {
+		if told := d.news(); told != nil {
+			t.Fatal("told", told)
+		}
+		requireOK(t, d.Answer(t.Context(), d.question(t, x), ports.Transfer{}, ports.ErrNotFound))
+		d.stands(t, x, left)
+	}
+	expect(t, d.b, "(SELECT recorded AND result='LOST' FROM channel_lookups WHERE reference=$1)", x.ID.Key())
+	if told := d.news(); !slices.Equal(told, []string{"MOVEMENT_LOST " + x.ID.Key()}) {
+		t.Fatal("told", told)
+	}
+	x.Status = ports.Booked // The statement finds it after all.
+	d.lists(t, x)
+	d.stands(t, x, "LISTED")
+	// What is on our books is asked about for ever, and not even a wrong process ends that.
+	y := coin("w1", "TRC20", "o3", "5")
+	y.Status = ports.Confirming
+	d.lists(t, y)
+	for range 3 {
+		requireOK(t, d.Answer(t.Context(), d.question(t, y), ports.Transfer{}, ports.ErrNotFound))
+	}
+	d.question(t, y)
+	if refused := d.try(t.Context(), d.a, "UPDATE channel_lookups SET result='LOST',ended_at=now(),claimed_by=NULL,claimed_until=NULL WHERE reference='"+y.ID.Key()+"'"); !refusedBy(refused, "LP013 on our books") {
+		t.Fatal("money on our books was given up", refused)
+	}
+}
+
 // Money of our own has no amount before it is final. A later change needs two people.
 func TestWalletReportsOwn(t *testing.T) {
 	d := openDecisions(t)
@@ -199,6 +313,56 @@ func TestWalletReportsNotFound(t *testing.T) {
 	d.cases(t, x, "FAKE_TOKEN*1")
 	requireOK(t, d.Answer(ctx, d.question(t, x), ports.Transfer{}, ports.ErrNotFound))
 	d.cases(t, x, "FAKE_TOKEN*1 FAKE_TOKEN*1")
+}
+
+// The evidence of a case cannot be read when nothing has come of the look at it. The
+// question is put off like any other, and the case comes back once the key is there.
+func TestWalletReportsUnreadable(t *testing.T) {
+	d := openDecisions(t)
+	ctx := t.Context()
+	x := coin("w1", "TRC20", "n3", "5")
+	x.Contract = usdtContracts["SOL"]
+	d.lists(t, x)
+	id := d.about(t, x, "FAKE_TOKEN")
+	d.decided(t, id, "p1", "RECHECK")
+	requireOK(t, d.Execute(ctx, id))
+	const bend = "UPDATE channel_cases SET evidence_cipher=set_byte(evidence_cipher,20,get_byte(evidence_cipher,20)#1)"
+	d.past(t, bend)
+	d.news()
+	for n := range 3 {
+		requireOK(t, d.Answer(ctx, d.question(t, x), ports.Transfer{}, ports.ErrNotFound))
+		expect(t, d.b, "(SELECT ended_at IS NULL AND misses=$2 AND due_at>now()+interval '50 seconds' AND case_ids=ARRAY[$3::bigint] FROM channel_lookups WHERE reference=$1)", x.ID.Key(), n+1, id)
+		if told := d.news(); (n > 0) != slices.Equal(told, []string{"CASE_UNREADABLE FAKE_TOKEN/transfer:cobo:" + x.ID.Key()}) {
+			t.Fatal("told", n, told)
+		}
+	}
+	d.cases(t, x, "FAKE_TOKEN*1")
+	d.past(t, bend)
+	requireOK(t, d.Answer(ctx, d.question(t, x), ports.Transfer{}, ports.ErrNotFound))
+	d.cases(t, x, "FAKE_TOKEN*1 FAKE_TOKEN*1")
+	expect(t, d.b, "(SELECT result='NOT_FOUND' AND case_ids='{}' FROM channel_lookups WHERE reference=$1)", x.ID.Key())
+}
+
+// A statement brings the same report again while nothing has come of another look. The
+// case is opened once.
+func TestWalletReportsReopened(t *testing.T) {
+	d := openDecisions(t)
+	ctx := t.Context()
+	x := coin("w1", "TRC20", "n4", "5")
+	x.Contract = usdtContracts["SOL"]
+	d.lists(t, x)
+	id := d.about(t, x, "FAKE_TOKEN")
+	d.decided(t, id, "p1", "RECHECK")
+	requireOK(t, d.Execute(ctx, id))
+	requireOK(t, d.Answer(ctx, d.question(t, x), ports.Transfer{}, ports.ErrNotFound))
+	listed := make(chan error, 1)
+	q := d.question(t, x)
+	requireOK(t, d.traced(t, &after{name: "ChannelCasesAbout ", nth: 1, do: func(*pgx.Conn) {
+		go func() { listed <- d.Line(ctx, accountOf(x), "page-2", x) }()
+		d.blocked(t, 1)
+	}}).Answer(ctx, q, ports.Transfer{}, ports.ErrNotFound))
+	requireOK(t, <-listed)
+	d.cases(t, x, "FAKE_TOKEN*1 FAKE_TOKEN*2")
 }
 
 // A message about a deposit that is done waits behind the others. One about a hold that
@@ -293,7 +457,7 @@ func TestWalletReportsRecalled(t *testing.T) {
 	if due, err := d.books.Due(ctx, 10); err != nil || due != nil {
 		t.Fatal("tried again at once", due, err)
 	}
-	d.past(t, "UPDATE channel_cases SET evidence_cipher=set_byte(evidence_cipher,20,get_byte(evidence_cipher,20)#1)")
+	// It is taken back while the evidence is still broken: nothing else would end it.
 	for _, again := range []bool{false, true} {
 		if replay, err := d.Recall(ctx, id, "p1", "r1", "ops-1", "it does not work"); err != nil || replay != again {
 			t.Fatal(replay, err)
@@ -308,6 +472,19 @@ func TestWalletReportsRecalled(t *testing.T) {
 		}
 	}
 	d.state(t, id, "OPEN 0 1 ops-3 it does not work")
+	if _, err := d.Propose(ctx, id, decision("p2", "DISMISS")); !errors.Is(err, deposits.ErrSealed) {
+		t.Fatal("somebody decides without the evidence", err)
+	}
+	d.past(t, "UPDATE channel_cases SET evidence_cipher=set_byte(evidence_cipher,20,get_byte(evidence_cipher,20)#1)")
+	_, err := d.Propose(ctx, id, decision("p2", "DISMISS"))
+	requireOK(t, err)
+	d.past(t, "UPDATE channel_cases SET evidence_cipher=set_byte(evidence_cipher,20,get_byte(evidence_cipher,20)#1)")
+	if _, err := d.Approve(ctx, id, "p2", "a2", "ops-2"); !errors.Is(err, deposits.ErrSealed) {
+		t.Fatal("somebody agrees without the evidence", err)
+	}
+	_, err = d.Reject(ctx, id, "p2", "ops-2", "not readable")
+	requireOK(t, err)
+	d.past(t, "UPDATE channel_cases SET evidence_cipher=set_byte(evidence_cipher,20,get_byte(evidence_cipher,20)#1)")
 	expect(t, d.b, "(SELECT rounds->0->>'recall_by'='ops-1' AND rounds->0->>'recall_request'='r1' AND recall_by IS NULL FROM channel_cases WHERE case_id=$1)", id)
 	// A number never means two things, also not in another case.
 	if _, err := d.Propose(ctx, id, decision("r1", "DISMISS")); !errors.Is(err, deposits.ErrRequest) {
@@ -315,7 +492,7 @@ func TestWalletReportsRecalled(t *testing.T) {
 	}
 	// Whoever decides sees everything about it, and somebody hears that it waits.
 	c, at, err := d.Look(ctx, id)
-	if err != nil || c.Kind != "FAKE_TOKEN" || !strings.Contains(c.Evidence.Reveal(), usdtContracts["SOL"]) || at.Status != deposits.CaseOpen || len(at.Before) != 1 {
+	if err != nil || c.Kind != "FAKE_TOKEN" || !strings.Contains(c.Evidence.Reveal(), usdtContracts["SOL"]) || at.Status != deposits.CaseOpen || len(at.Before) != 2 {
 		t.Fatal(c.Kind, at, err)
 	}
 	d.news()
@@ -323,9 +500,16 @@ func TestWalletReportsRecalled(t *testing.T) {
 	if told := d.news(); told != nil {
 		t.Fatal("too early", told)
 	}
+	for _, request := range []string{"acc-1", "acc-2", "acc-3"} {
+		_, err := d.ProposeAccount(ctx, request, "ops-1", "letter-1", deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: request})
+		requireOK(t, err)
+	}
+	_, err = d.Admit(ctx, "acc-1", "acc-1-ok", "ops-2")
+	requireOK(t, err)
 	d.past(t, "UPDATE channel_cases SET first_seen_at=now()-interval '2 hours'")
+	d.past(t, "UPDATE channel_registrations SET requested_at=now()-interval '2 hours' WHERE request IN ('acc-1','acc-2')")
 	requireOK(t, d.Remind(ctx, time.Hour, 10))
-	if told := d.news(); !slices.Equal(told, []string{"CASE_WAITING FAKE_TOKEN/transfer:cobo:" + x.ID.Key()}) {
+	if told := d.news(); !slices.Equal(told, []string{"CASE_WAITING FAKE_TOKEN/transfer:cobo:" + x.ID.Key(), "REGISTRATION_WAITING channel_accounts/acc-2"}) {
 		t.Fatal("told", told)
 	}
 }

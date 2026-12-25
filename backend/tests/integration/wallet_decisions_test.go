@@ -298,6 +298,18 @@ func TestWalletDecisionsChanged(t *testing.T) {
 		}
 	}
 	d.state(t, id, "OPEN 0 1 ops-2 it is final now")
+	// Another case is news as well, also if no report has added anything of its own.
+	z := wire("w1", "C3", "5", "Eve Example")
+	_, other := d.contradicts(t, z, eve)
+	if _, err := d.Propose(ctx, other, decision("p5", "ADOPT")); err != nil {
+		t.Fatal(err)
+	}
+	z.Status, z.Risk = ports.Confirming, ports.RiskHigh
+	d.lists(t, z)
+	d.about(t, z, "SCREENING_DIVERGENT")
+	if _, err := d.Approve(ctx, other, "p5", "a5", "ops-2"); !errors.Is(err, deposits.ErrChanged) {
+		t.Fatal("approved without knowing of another case", err)
+	}
 	// An approval names its proposal. It does not count for the next one.
 	if _, err := d.Propose(ctx, id, decision("p4", "KEEP")); err != nil {
 		t.Fatal(err)

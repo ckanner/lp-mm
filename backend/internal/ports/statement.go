@@ -147,8 +147,11 @@ func (t Transfer) Valid() bool {
 		contracts.MatchString(t.Contract) && len(t.Counterparty.Reveal()) <= longest && utf8.ValidString(t.Counterparty.Reveal()) && Money{t.ID.Asset, t.Amount}.Valid() && t.Amount.Sign() > 0 && Money{t.ID.Asset, t.Deducted}.Valid() &&
 		slices.Contains([]TransferKind{Deposit, Payout, PayoutReturn, ChannelCost}, t.Kind) &&
 		(t.Status == Confirming || t.Status == Booked) &&
-		slices.Contains([]Risk{Unscreened, RiskClear, RiskHigh}, t.Risk) && !t.At.IsZero()
+		slices.Contains([]Risk{Unscreened, RiskClear, RiskHigh}, t.Risk) && !t.At.IsZero() && dated(t.At)
 }
+
+// dated is a time that the tables and JSON can hold. No such year is real.
+func dated(at time.Time) bool { year := at.UTC().Year(); return year > 0 && year < 10000 }
 
 // Balance is one account, asset, network and vault. Posted already contains
 // Frozen and InTransit. Adding them again would count the same funds twice.

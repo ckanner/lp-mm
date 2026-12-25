@@ -35,8 +35,11 @@ type desk struct {
 	record    Record
 	next      Replacement
 	was       string
-	sealed    bool // The evidence does not open.
+	sealed    bool  // The evidence does not open.
+	lost      int64 // Nor does that of this one.
+	gap       bool  // Another case has an older key.
 	waiting   []Case
+	proposals []Registration
 	entered   map[string]Registration
 	receiver  Receiver
 	unmatched []string
@@ -122,6 +125,9 @@ func shown(s Step) string {
 
 func (d *desk) File(_ context.Context, c Case) (int64, bool, error) {
 	kind, _, _ := strings.Cut(c.Subject, ":")
+	if d.gap {
+		return 0, false, &inbox.Incomparable{Subject: c.Subject}
+	}
 	d.cases = append(d.cases, c)
 	return 7, !d.filed, d.call("case %s %s", c.Kind, kind)
 }
@@ -153,6 +159,10 @@ func (d *desk) Settle(_ context.Context, _ inbox.Question, end End) error {
 
 func (d *desk) Waiting(context.Context, time.Duration, int) ([]Case, error) {
 	return d.waiting, d.call("")
+}
+
+func (d *desk) Proposed(context.Context, time.Duration, int) ([]Registration, error) {
+	return d.proposals, d.call("")
 }
 
 func newDesk() *desk {
@@ -410,6 +420,78 @@ func TestContradiction(t *testing.T) {
 	tell(coin(), "case TRANSFER_DIVERGENT transfer", "TOLD CASE_OPENED TRANSFER_DIVERGENT/transfer")
 }
 
+// A wire that comes again under the other network is not booked twice. If that report
+// calls it risky, the deposit of the first one hears of it, whichever came first.
+func TestSpelledTwice(t *testing.T) {
+	aba := changed(wire(), func(x *ports.Transfer) { x.Risk = ports.RiskHigh })
+	swift := changed(aba, func(x *ports.Transfer) { x.ID.Network = "USD_SWIFT" })
+	for _, c := range [][2]ports.Transfer{{aba, swift}, {swift, aba}} {
+		listed := c[0].ID.Key()
+		build := func(at Status, again bool) func() *desk {
+			return func() *desk {
+				d := newDesk()
+				d.listing.Other, d.filed = listed, again
+				d.deposit = Deposit{ID: "D1", Status: at, Asset: "USD", Account: "w1", Active: true, Reasons: []string{Mismatched}, RiskReported: true}
+				return d
+			}
+		}
+		opened, told := []string{"guard transfer/", "case SECOND_SPELLING transfer"}, []string{"TOLD CASE_OPENED SECOND_SPELLING/transfer", "TOLD HIGH_RISK_REPORTED " + listed}
+		_, screening := inbox.Subjects("cobo", listed)
+		for at, want := range map[Status][]string{Hold: {"COMPLIANCE_HOLD FINDINGS_ADDED HIGH_RISK", "COMPLIANCE_HOLD FINDINGS_ADDED MISMATCHED+HIGH_RISK"}, KYTPending: nil, Available: nil} {
+			d := build(at, false)()
+			if err := serve(t, d).Line(t.Context(), pool, "p1", c[1]); err != nil || !slices.Equal(d.did, slices.Concat(opened, want, told)) {
+				t.Fatal(at, err, d.did)
+			}
+			if f := d.facts["case-7-"+screening]; len(d.facts) != 1 || f.Outcome != "HIGH" || d.cases[0].Transfer != listed {
+				t.Fatal("recorded", d.facts)
+			}
+			// It was called risky before.
+			d.did, d.filed = nil, true
+			if err := serve(t, d).Line(t.Context(), pool, "p1", c[1]); err != nil || !slices.Equal(d.did, slices.Concat(opened, want)) {
+				t.Fatal("again", at, err, d.did)
+			}
+			broken(t, build(at, false), func(d *desk) error { return serve(t, d).Line(t.Context(), pool, "p1", c[1]) })
+		}
+	}
+}
+
+// Money is booked for what a report says and only when that report is final. Another
+// one that contradicts it says nothing about its end.
+func TestFinalByAnother(t *testing.T) {
+	six, _ := amount.Parse("6", 6)
+	five, other := coin(), changed(coin(), func(x *ports.Transfer) { x.Amount = six })
+	for name, c := range map[string]struct {
+		adopted      int64
+		known, later ports.Transfer
+		booked       bool
+	}{
+		"the first report":     {0, five, other, false},
+		"the adopted report":   {7, other, five, false},
+		"the same report":      {0, five, five, true},
+		"adopted and repeated": {7, other, other, true},
+	} {
+		d := newDesk()
+		s := serve(t, d)
+		lists := func(x ports.Transfer) {
+			t.Helper()
+			d.did = nil
+			if err := s.Line(t.Context(), pool, "p1", x); err != nil {
+				t.Fatal(name, err)
+			}
+		}
+		lists(five)
+		d.listing = Listing{Registered: true, Listed: true, Payer: true, Destination: true, Asked: true}
+		lists(c.known)
+		d.listing.Adopted, d.deposit = c.adopted, Deposit{ID: "D1", Status: KYTPending, Asset: "USDT", Account: "w1", Active: true}
+		// It was final before, and is not any more.
+		lists(changed(c.known, func(x *ports.Transfer) { x.Status = ports.Confirming }))
+		lists(c.later)
+		if booked := strings.Contains(strings.Join(d.did, "|"), "booked"); booked != c.booked {
+			t.Fatal(name, d.did)
+		}
+	}
+}
+
 // An answer counts only for the movement that was asked about, and the question comes
 // last. It goes on while the books wait for more.
 func TestAnswer(t *testing.T) {
@@ -422,27 +504,37 @@ func TestAnswer(t *testing.T) {
 		failure  error
 		recorded bool
 		misses   int32
+		listed   bool
+		lost     int64
+		gap      bool
 		cases    []int64
 		want     []string
 		err      error
 	}{
 		"settled":                              {x: coin(), cases: []int64{9}, want: append(slices.Clone(credited), "settle FINAL 0s missed")},
-		"waiting":                              {x: changed(coin(), func(x *ports.Transfer) { x.Status = ports.Confirming }), misses: 5, want: append(slices.Clone(waiting), "settle  2m0s missed")},
+		"waiting":                              {x: changed(coin(), func(x *ports.Transfer) { x.Status = ports.Confirming }), misses: 5, want: append(slices.Clone(waiting), "settle  2m0s")},
 		"missing once":                         {failure: ports.ErrNotFound, cases: []int64{9}, want: []string{"settle  2m0s missed"}},
-		"missing":                              {failure: fmt.Errorf("no: %w", ports.ErrNotFound), misses: 1, want: []string{"settle NOT_FOUND 0s missed"}},
-		"missing, on our books":                {failure: ports.ErrNotFound, recorded: true, misses: 1, want: []string{"settle  2m0s missed"}},
-		"missing after a review":               {failure: ports.ErrNotFound, misses: 1, cases: []int64{8, 9}, want: []string{"case FAKE_TOKEN transfer", "case FAKE_TOKEN transfer", "settle NOT_FOUND 0s missed returned [8 9]", "TOLD CASE_RETURNED FAKE_TOKEN/transfer", "TOLD CASE_RETURNED FAKE_TOKEN/transfer"}},
-		"missing after a review, on our books": {failure: ports.ErrNotFound, recorded: true, misses: 1, cases: []int64{9}, want: []string{"case FAKE_TOKEN transfer", "settle  2m0s missed returned [9]", "TOLD CASE_RETURNED FAKE_TOKEN/transfer"}},
+		"missing":                              {failure: fmt.Errorf("no: %w", ports.ErrNotFound), misses: 1, want: []string{"guard transfer/", "settle NOT_FOUND 0s missed"}},
+		"missing, on our books":                {failure: ports.ErrNotFound, recorded: true, listed: true, misses: 1, want: []string{"guard transfer/", "settle  2m0s missed"}},
+		"missing once, never listed":           {failure: ports.ErrNotFound, recorded: true, want: []string{"settle  2m0s missed"}},
+		"missing, never listed":                {failure: ports.ErrNotFound, recorded: true, misses: 1, want: []string{"guard transfer/", "settle LOST 0s missed", "TOLD MOVEMENT_LOST " + coin().ID.Key()}},
+		"missing after a review":               {failure: ports.ErrNotFound, misses: 1, cases: []int64{8, 9}, want: []string{"guard transfer/", "case FAKE_TOKEN transfer", "case FAKE_TOKEN transfer", "settle NOT_FOUND 0s missed returned [8 9]", "TOLD CASE_RETURNED FAKE_TOKEN/transfer", "TOLD CASE_RETURNED FAKE_TOKEN/transfer"}},
+		"missing after a review, on our books": {failure: ports.ErrNotFound, recorded: true, listed: true, misses: 1, cases: []int64{9}, want: []string{"guard transfer/", "case FAKE_TOKEN transfer", "settle  2m0s missed returned [9]", "TOLD CASE_RETURNED FAKE_TOKEN/transfer"}},
+		// The question comes back later, and does not ask the provider all the time.
+		"missing, half the evidence is broken": {failure: ports.ErrNotFound, misses: 1, lost: 8, cases: []int64{8, 9}, want: []string{"guard transfer/", "case FAKE_TOKEN transfer", "settle  2m0s missed returned [9]", "TOLD CASE_UNREADABLE FAKE_TOKEN/transfer", "TOLD CASE_RETURNED FAKE_TOKEN/transfer"}},
+		"missing, never listed and broken":     {failure: ports.ErrNotFound, recorded: true, misses: 1, lost: 8, cases: []int64{8}, want: []string{"guard transfer/", "settle  2m0s missed", "TOLD CASE_UNREADABLE FAKE_TOKEN/transfer"}},
+		"missing, and not to be compared":      {failure: ports.ErrNotFound, misses: 1, gap: true, cases: []int64{8}, want: []string{"guard transfer/", "settle  2m0s missed", "TOLD CASE_UNREADABLE FAKE_TOKEN/transfer"}},
 		"unreachable":                          {failure: down, misses: 1, cases: []int64{9}, want: []string{"settle  2m0s"}, err: down},
-		"another":                              {x: changed(coin(), func(x *ports.Transfer) { x.ID.LineIndex = 1 }), want: append(slices.Clone(mismatch), "settle MISMATCH 0s missed", "TOLD CASE_OPENED MISMATCHED_ANSWER/transfer")},
-		"another after a review":               {x: changed(coin(), func(x *ports.Transfer) { x.ID.LineIndex = 1 }), cases: []int64{9}, want: append(slices.Clone(mismatch), "case FAKE_TOKEN transfer", "settle MISMATCH 0s missed returned [9]", "TOLD CASE_OPENED MISMATCHED_ANSWER/transfer", "TOLD CASE_RETURNED FAKE_TOKEN/transfer")},
-		"impossible":                           {x: changed(coin(), func(x *ports.Transfer) { x.At = time.Time{} }), misses: 1, want: []string{"guard transfer/", "case BAD_LINE transfer", "settle EXHAUSTED 0s missed", "TOLD CASE_OPENED BAD_LINE/transfer"}},
+		"another":                              {x: changed(coin(), func(x *ports.Transfer) { x.ID.LineIndex = 1 }), want: append(slices.Clone(mismatch), "guard transfer/", "settle MISMATCH 0s missed", "TOLD CASE_OPENED MISMATCHED_ANSWER/transfer")},
+		"another after a review":               {x: changed(coin(), func(x *ports.Transfer) { x.ID.LineIndex = 1 }), cases: []int64{9}, want: append(slices.Clone(mismatch), "guard transfer/", "case FAKE_TOKEN transfer", "settle MISMATCH 0s missed returned [9]", "TOLD CASE_OPENED MISMATCHED_ANSWER/transfer", "TOLD CASE_RETURNED FAKE_TOKEN/transfer")},
+		"impossible":                           {x: changed(coin(), func(x *ports.Transfer) { x.At = time.Time{} }), misses: 1, want: []string{"guard transfer/", "case BAD_LINE transfer", "guard transfer/", "settle EXHAUSTED 0s missed", "TOLD CASE_OPENED BAD_LINE/transfer"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			q := inbox.Question{ID: 7, Owner: "w1", Attempt: 2, Misses: c.misses, Cases: c.cases, Lookup: inbox.Lookup{Provider: "cobo", Environment: "SIMULATED", Kind: ports.EventTransfer, Reference: coin().ID.Key(), Transfer: coin().ID, Recorded: c.recorded}}
 			run := func(breaks int) (*desk, error) {
 				d := newDesk()
-				d.breaks, d.kase = breaks, Case{Account: pool, Kind: fakeToken, Subject: "transfer:cobo:t1", Transfer: q.Reference}
+				d.listing.Listed, d.lost, d.gap = c.listed, c.lost, c.gap
+				d.breaks, d.kase = breaks, Case{Account: pool, Kind: fakeToken, Subject: "transfer:cobo:t1", Transfer: q.Reference, Evidence: evidence(fakeToken, "cobo", coin(), coin().ID)}
 				return d, serve(t, d).Answer(t.Context(), q, c.x, c.failure)
 			}
 			d, err := run(0)
@@ -475,13 +567,21 @@ func TestAnswer(t *testing.T) {
 	}
 	d.did = nil
 	q := inbox.Question{ID: 7, Owner: "w1", Attempt: 1, Lookup: inbox.Lookup{Provider: "cobo", Environment: "SIMULATED", Kind: ports.EventTransfer, Reference: back.ID.Key(), Transfer: back.ID, Recorded: true}}
-	if err := s.Answer(t.Context(), q, back, nil); err != nil || !slices.Equal(d.did, []string{"guard transfer/", "settle  1m0s missed", "TOLD FINAL_NO_MORE " + back.ID.Key()}) {
+	if err := s.Answer(t.Context(), q, back, nil); err != nil || !slices.Equal(d.did, []string{"guard transfer/", "settle  1m0s", "TOLD FINAL_NO_MORE " + back.ID.Key()}) {
 		t.Fatal(err, d.did)
 	}
 	// Another report says nothing about the end of the first one.
 	d.did = nil
 	six, _ := amount.Parse("6", 6)
-	if err := s.Answer(t.Context(), q, changed(back, func(x *ports.Transfer) { x.Amount = six }), nil); err != nil || !slices.Equal(d.did, []string{"guard transfer/", "case TRANSFER_DIVERGENT transfer", "settle  1m0s missed", "TOLD CASE_OPENED TRANSFER_DIVERGENT/transfer"}) {
+	if err := s.Answer(t.Context(), q, changed(back, func(x *ports.Transfer) { x.Amount = six }), nil); err != nil || !slices.Equal(d.did, []string{"guard transfer/", "case TRANSFER_DIVERGENT transfer", "settle  1m0s", "TOLD CASE_OPENED TRANSFER_DIVERGENT/transfer"}) {
+		t.Fatal(err, d.did)
+	}
+	// A line that nobody could read has a lock of its own, which comes after that of the
+	// movement that was asked about.
+	d = newDesk()
+	d.kase = Case{Account: pool, Kind: badLine, Subject: "line:cobo:pool", Evidence: ports.NewSecret("?")}
+	q.Misses, q.Cases, q.Recorded = 1, []int64{9}, false
+	if err := serve(t, d).Answer(t.Context(), q, ports.Transfer{}, ports.ErrNotFound); err != nil || !slices.Equal(d.did, []string{"guard transfer/", "guard line:cobo", "case BAD_LINE line", "settle NOT_FOUND 0s missed returned [9]", "TOLD CASE_RETURNED BAD_LINE/line"}) {
 		t.Fatal(err, d.did)
 	}
 }
@@ -490,13 +590,16 @@ func TestAnswer(t *testing.T) {
 func TestRemind(t *testing.T) {
 	d := newDesk()
 	d.waiting = []Case{{Kind: fakeToken, Subject: "transfer:1"}, {Kind: badLine, Subject: "line:1"}}
-	if err := serve(t, d).Remind(t.Context(), time.Hour, 5); err != nil || !slices.Equal(d.did, []string{"TOLD CASE_WAITING FAKE_TOKEN/transfer", "TOLD CASE_WAITING BAD_LINE/line"}) {
+	d.proposals = []Registration{{Kind: policies, Request: "r1"}}
+	if err := serve(t, d).Remind(t.Context(), time.Hour, 5); err != nil || !slices.Equal(d.did, []string{"TOLD CASE_WAITING FAKE_TOKEN/transfer", "TOLD CASE_WAITING BAD_LINE/line", "TOLD REGISTRATION_WAITING wallet_deposit_policies/r1"}) {
 		t.Fatal(err, d.did)
 	}
-	d = newDesk()
-	d.breaks, d.waiting = 1, []Case{{}}
-	if err := serve(t, d).Remind(t.Context(), time.Hour, 5); !errors.Is(err, errDown) || d.did != nil {
-		t.Fatal(err, d.did)
+	for n := range 2 {
+		d = newDesk()
+		d.breaks, d.waiting, d.proposals = n+1, []Case{{}}, []Registration{{}}
+		if err := serve(t, d).Remind(t.Context(), time.Hour, 5); !errors.Is(err, errDown) || d.did != nil {
+			t.Fatal(err, d.did)
+		}
 	}
 }
 

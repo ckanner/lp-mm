@@ -202,6 +202,20 @@ $$;
 CREATE CONSTRAINT TRIGGER channel_transfers_adopted AFTER UPDATE ON channel_transfers
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.adopted_case_id IS DISTINCT FROM OLD.adopted_case_id) EXECUTE FUNCTION channel_transfer_adopted();
 
+-- What is on our books is never given up.
+-- +goose StatementBegin
+CREATE FUNCTION channel_lookup_lost() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM channel_transfers t WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.reference) THEN
+        RAISE EXCEPTION 'the movement is on our books' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER channel_lookups_lost BEFORE UPDATE ON channel_lookups
+    FOR EACH ROW WHEN (NEW.result = 'LOST') EXECUTE FUNCTION channel_lookup_lost();
+
 -- Whether any report about the money has called it risky, also one that was not
 -- adopted. Two screenings that differ are always a clear one and a risky one.
 -- +goose StatementBegin
@@ -209,7 +223,7 @@ CREATE FUNCTION wallet_high_risk(org text, transfer text) RETURNS boolean LANGUA
     SELECT EXISTS (SELECT FROM channel_transfers t JOIN channel_facts f ON f.entity_id = t.entity_id AND f.subject = 'screening:' || t.provider || ':' || t.transfer_id
             WHERE t.entity_id = org AND t.transfer_id = transfer AND f.outcome = 'HIGH')
         OR EXISTS (SELECT FROM channel_cases c LEFT JOIN channel_facts f ON f.entity_id = c.entity_id AND f.subject = 'case-' || c.case_id || '-screening:' || c.provider || ':' || c.transfer_id
-            WHERE c.entity_id = org AND c.transfer_id = transfer AND (c.kind = 'SCREENING_DIVERGENT' OR c.kind = 'TRANSFER_DIVERGENT' AND f.outcome = 'HIGH'));
+            WHERE c.entity_id = org AND c.transfer_id = transfer AND (c.kind = 'SCREENING_DIVERGENT' OR c.kind IN ('TRANSFER_DIVERGENT', 'SECOND_SPELLING') AND f.outcome = 'HIGH'));
 $$;
 -- +goose StatementEnd
 
@@ -1620,6 +1634,7 @@ END;
 $$;
 -- +goose StatementEnd
 DROP TRIGGER journals_wallet_deposit ON journals;
+DROP TRIGGER channel_lookups_lost ON channel_lookups;
 DROP INDEX journals_one_wallet_deposit;
 ALTER TABLE wallet_payouts DROP CONSTRAINT wallet_payout_unpaid_fact;
 ALTER TABLE wallet_hold_actions DROP CONSTRAINT wallet_hold_bounce, DROP CONSTRAINT wallet_hold_late_payout;
@@ -1627,7 +1642,7 @@ DROP FUNCTION wallet_payouts_of(text, text, text, text), wallet_paid(wallet_payo
 DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
     withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, wallet_deposit_policies, channel_transfers,
     wallet_control_events, wallet_controls;
-DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
+DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_lookup_lost(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
     wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(),
     wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),

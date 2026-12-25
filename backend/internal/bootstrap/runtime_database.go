@@ -74,13 +74,16 @@ const runtimeGrant = `
 // Customer identity, KYC, channel and cash records. The service role appends
 // to all of them and changes only the columns named here, which are the ones
 // their triggers let move, digests and sealed values only to a later key that the
-// owner has registered. It reads that register and never writes it. Nobody but
+// owner has registered. It reads that register and never writes it. The numbers of
+// requests are written by a trigger only, with the rights of the owner. Nobody but
 // the owner deletes, and no other login role, the receipt importer included,
 // reads any of them. No service role makes
 // temporary tables: with its own table and trigger it could call the functions
 // that write protected history.
 const walletGrant = `
  REVOKE INSERT,UPDATE ON wallet_key_versions FROM lpmm_app;
+ REVOKE INSERT ON channel_requests FROM lpmm_app;
+ ALTER FUNCTION channel_request() SECURITY DEFINER;
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
   wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
@@ -135,6 +138,7 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
+ AND NOT has_any_column_privilege('lpmm_app','public.channel_requests','INSERT,UPDATE')
  AND (SELECT count(*)=59 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'

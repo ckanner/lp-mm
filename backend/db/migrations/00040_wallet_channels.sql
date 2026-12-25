@@ -465,8 +465,8 @@ CREATE TABLE channel_lookups (
     claimed_by text CHECK (claimed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     claimed_until timestamptz,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    -- How many of them were answered without the last word. Patience counts these: a
-    -- provider that does not answer says nothing about the movement.
+    -- After how many of the answers we knew no more than before. Patience counts these:
+    -- a provider that does not answer says nothing about the movement.
     misses integer NOT NULL DEFAULT 0 CHECK (misses >= 0),
     -- The cases whose decision was to ask. They open again if nothing comes of it.
     case_ids bigint[] NOT NULL DEFAULT '{}' CHECK (array_position(case_ids, NULL) IS NULL),
@@ -475,8 +475,9 @@ CREATE TABLE channel_lookups (
     asked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ended_at timestamptz,
-    -- CLOSED means that nobody needs the answer any more.
-    result text CHECK (result IN ('FINAL', 'NOT_FOUND', 'MISMATCH', 'DIVERGENT', 'EXHAUSTED', 'CLOSED')),
+    -- CLOSED means that nobody needs the answer any more, and LOST that the provider
+    -- has forgotten a movement which had not come to its end, and is not on the books.
+    result text CHECK (result IN ('FINAL', 'NOT_FOUND', 'MISMATCH', 'DIVERGENT', 'EXHAUSTED', 'LOST', 'CLOSED')),
     -- Which movement it is about. The reference is a digest and cannot be asked for.
     provider_account text CHECK (provider_account ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     asset text CHECK (asset ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),

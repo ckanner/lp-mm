@@ -46,11 +46,11 @@ func (x *CaseTx) File(ctx context.Context, c deposits.Case) (int64, bool, error)
 	}
 	first, last := int32(versions[0]), int32(versions[len(versions)-1])
 	missing, err := x.q.ChannelCaseKeys(ctx, db.ChannelCaseKeysParams{EntityID: x.entity, Kind: c.Kind, Subject: c.Subject, First: first, Last: last, Gaps: gaps})
-	if err == nil && missing {
-		err = &inbox.Incomparable{Subject: c.Subject, Source: c.Source}
-	}
 	if err != nil {
 		return 0, false, x.fail(err)
+	}
+	if missing { // The caller decides what becomes of the rest.
+		return 0, false, &inbox.Incomparable{Subject: c.Subject, Source: c.Source}
 	}
 	rows, err := x.q.ChannelCasesAbout(ctx, db.ChannelCasesAboutParams{EntityID: x.entity, Kind: c.Kind, Subject: c.Subject, Digests: digests})
 	if err != nil {
@@ -121,7 +121,8 @@ func (s *Deposits) Due(ctx context.Context, limit int) (out []int64, err error) 
 	return out, err
 }
 
-// Case implements deposits.Cases.
+// Case implements deposits.Cases. The rest of the transaction may go on without the
+// evidence.
 func (x *CaseTx) Case(ctx context.Context, id int64) (deposits.Case, error) {
 	row, err := x.q.ChannelCase(ctx, db.ChannelCaseParams{EntityID: x.entity, CaseID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -135,7 +136,7 @@ func (x *CaseTx) Case(ctx context.Context, id int64) (deposits.Case, error) {
 		err = errors.Join(deposits.ErrSealed, err)
 	}
 	return deposits.Case{Account: deposits.Account{Provider: row.Provider, Environment: row.Environment, Number: row.ProviderAccount}, Kind: row.Kind, Subject: row.Subject, Transfer: row.TransferID,
-		Source: inbox.Source{Channel: inbox.Channel(row.SourceChannel), Reference: row.SourceReference}, Evidence: ports.NewSecret(string(text))}, x.fail(err)
+		Source: inbox.Source{Channel: inbox.Channel(row.SourceChannel), Reference: row.SourceReference}, Evidence: ports.NewSecret(string(text))}, err
 }
 
 // earlier is a round as the table keeps it.
@@ -170,7 +171,7 @@ func (x *CaseTx) Ruling(ctx context.Context, id int64) (deposits.Ruling, error) 
 	if err != nil {
 		return deposits.Ruling{}, x.fail(err)
 	}
-	out := deposits.Ruling{Kind: row.Kind, Subject: row.Subject, Status: deposits.CaseStatus(row.Status), Digest: row.DecidedDigest, Attempts: int(row.Attempts), Due: row.Due, Overdue: row.Overdue,
+	out := deposits.Ruling{Environment: row.Environment, Kind: row.Kind, Subject: row.Subject, Status: deposits.CaseStatus(row.Status), Digest: row.DecidedDigest, Attempts: int(row.Attempts), Due: row.Due, Overdue: row.Overdue,
 		Now: earlier{Decision: row.Decision, Movement: row.AskedMovement, Grounds: row.Grounds, By: row.ProposedBy, Request: row.ProposeRequest, Approver: row.ApprovedBy, Approval: row.ApproveRequest,
 			Recall: row.RecallRequest, Recaller: row.RecallBy, Why: row.RecallReason}.round()}
 	if row.Confirmations.Valid {
@@ -266,6 +267,15 @@ func (x *CaseTx) Waiting(ctx context.Context, age time.Duration, limit int) (out
 	rows, err := x.q.WaitingChannelCases(ctx, db.WaitingChannelCasesParams{EntityID: x.entity, AgeUs: age.Microseconds(), Page: page(limit)})
 	for _, row := range rows {
 		out = append(out, deposits.Case{Kind: row.Kind, Subject: row.Subject})
+	}
+	return out, x.fail(err)
+}
+
+// Proposed implements deposits.Tx.
+func (x *CaseTx) Proposed(ctx context.Context, age time.Duration, limit int) (out []deposits.Registration, err error) {
+	rows, err := x.q.WaitingRegistrations(ctx, db.WaitingRegistrationsParams{EntityID: x.entity, AgeUs: age.Microseconds(), Page: page(limit)})
+	for _, row := range rows {
+		out = append(out, deposits.Registration{Request: row.Request, Kind: row.Kind})
 	}
 	return out, x.fail(err)
 }

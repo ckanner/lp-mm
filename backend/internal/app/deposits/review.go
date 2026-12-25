@@ -69,16 +69,16 @@ type Reported struct {
 // those that were sent back. Digest belongs to the facts of the proposal, and Basis and
 // Reports are the facts of today. Final says why the report of the case is final, if it is.
 type Ruling struct {
-	Kind, Subject string
-	Status        CaseStatus
-	Now           Round
-	Before        []Round
-	Final         *Confirmed
-	Digest        []byte
-	Basis         string
-	Reports       []Reported
-	Attempts      int
-	Due, Overdue  bool
+	Environment, Kind, Subject string
+	Status                     CaseStatus
+	Now                        Round
+	Before                     []Round
+	Final                      *Confirmed
+	Digest                     []byte
+	Basis                      string
+	Reports                    []Reported
+	Attempts                   int
+	Due, Overdue               bool
 }
 
 // facts are everything that a decision is bound to.
@@ -94,7 +94,7 @@ type Cases interface {
 	// booked yet: nothing else would end the deposit then.
 	File(ctx context.Context, c Case) (id int64, opened bool, err error)
 	// Case gives what never changes about a case, and Ruling locks the case. If the
-	// evidence does not open, Case is ErrSealed.
+	// evidence does not open, Case is ErrSealed, with everything but the evidence.
 	Case(ctx context.Context, id int64) (Case, error)
 	Ruling(ctx context.Context, id int64) (Ruling, error)
 	// Record is empty if the movement is not on the books.
@@ -134,31 +134,29 @@ func NewReviews[T ReviewTx](store Store[T], env string, alarm inbox.Alarm, term 
 // Look gives everything that somebody has to know who decides about a case: the report
 // itself, and what every report about the same money says about its screening.
 func (s *Reviews[T]) Look(ctx context.Context, id int64) (c Case, at Ruling, err error) {
-	_, err = s.on(ctx, id, nil, func(_ context.Context, _ T, found Case, now Ruling) (bool, error) {
-		c, at = found, now
-		return false, nil
+	_, err = s.on(ctx, id, nil, func(ctx context.Context, tx T, now Ruling) (_ bool, err error) {
+		at = now
+		c, err = tx.Case(ctx, id)
+		return false, err
 	})
 	return c, at, err
 }
 
-// on works on one case. The repetition of a request changes nothing.
-func (s *Reviews[T]) on(ctx context.Context, id int64, numbers []string, do func(context.Context, T, Case, Ruling) (bool, error)) (replay bool, err error) {
+// on works on one case. The repetition of a request changes nothing. Whoever decides
+// has to be able to read the evidence, and whoever takes a decision back does not.
+func (s *Reviews[T]) on(ctx context.Context, id int64, numbers []string, do func(context.Context, T, Ruling) (bool, error)) (replay bool, err error) {
 	if slices.Contains(numbers, "") {
 		return false, inbox.ErrInvalid
 	}
 	err = s.store.Within(ctx, true, func(ctx context.Context, tx T) error {
-		c, err := tx.Case(ctx, id)
-		if err != nil {
-			return err
-		}
-		if c.Environment != s.env {
-			return inbox.ErrInvalid
-		}
 		at, err := tx.Ruling(ctx, id)
 		if err != nil {
 			return err
 		}
-		replay, err = do(ctx, tx, c, at)
+		if at.Environment != s.env {
+			return inbox.ErrInvalid
+		}
+		replay, err = do(ctx, tx, at)
 		return err
 	})
 	return replay, err
@@ -167,7 +165,11 @@ func (s *Reviews[T]) on(ctx context.Context, id int64, numbers []string, do func
 // Propose starts a decision. It is refused at once if the case does not allow it, and
 // bound to the facts that it was made on.
 func (s *Reviews[T]) Propose(ctx context.Context, id int64, d Decision) (replay bool, err error) {
-	return s.on(ctx, id, []string{d.Request, d.By}, func(ctx context.Context, tx T, c Case, at Ruling) (bool, error) {
+	return s.on(ctx, id, []string{d.Request, d.By}, func(ctx context.Context, tx T, at Ruling) (bool, error) {
+		c, err := tx.Case(ctx, id)
+		if err != nil {
+			return false, err
+		}
 		for _, r := range at.rounds() {
 			if r.Request == d.Request && r.Decision == d {
 				return true, nil
@@ -203,7 +205,10 @@ func (s *Reviews[T]) Propose(ctx context.Context, id int64, d Decision) (replay 
 // Approve is the word of a second person on one certain proposal. Nothing is done yet:
 // the process that holds the keys carries it out.
 func (s *Reviews[T]) Approve(ctx context.Context, id int64, proposal, request, by string) (replay bool, err error) {
-	return s.on(ctx, id, []string{proposal, request, by}, func(ctx context.Context, tx T, _ Case, at Ruling) (bool, error) {
+	return s.on(ctx, id, []string{proposal, request, by}, func(ctx context.Context, tx T, at Ruling) (bool, error) {
+		if _, err := tx.Case(ctx, id); err != nil {
+			return false, err
+		}
 		for _, r := range at.rounds() {
 			if r.Approval == request && r.Request == proposal && r.ApprovedBy == by {
 				return true, nil
@@ -225,7 +230,7 @@ func (s *Reviews[T]) Approve(ctx context.Context, id int64, proposal, request, b
 
 // Reject sends a proposal back. The case stays open for another one.
 func (s *Reviews[T]) Reject(ctx context.Context, id int64, proposal, by, reason string) (replay bool, err error) {
-	return s.on(ctx, id, []string{proposal, by}, func(ctx context.Context, tx T, _ Case, at Ruling) (bool, error) {
+	return s.on(ctx, id, []string{proposal, by}, func(ctx context.Context, tx T, at Ruling) (bool, error) {
 		for _, r := range at.Before {
 			if r.Request == proposal && r.ReturnedBy == by && r.Reason == reason {
 				return true, nil
@@ -241,7 +246,7 @@ func (s *Reviews[T]) Reject(ctx context.Context, id int64, proposal, by, reason 
 // Recall asks to take an approved decision back that could not be carried out. Until a
 // second person agrees it is still tried.
 func (s *Reviews[T]) Recall(ctx context.Context, id int64, proposal, request, by, reason string) (replay bool, err error) {
-	return s.on(ctx, id, []string{proposal, request, by}, func(ctx context.Context, tx T, _ Case, at Ruling) (bool, error) {
+	return s.on(ctx, id, []string{proposal, request, by}, func(ctx context.Context, tx T, at Ruling) (bool, error) {
 		for _, r := range at.rounds() {
 			if r.Recall == request && r.Request == proposal && r.RecalledBy == by && r.RecallReason == reason {
 				return true, nil
@@ -262,7 +267,7 @@ func (s *Reviews[T]) Recall(ctx context.Context, id int64, proposal, request, by
 // TakeBack is the word of the second person on a recall. The case is open again, and
 // keeps the decision among its rounds.
 func (s *Reviews[T]) TakeBack(ctx context.Context, id int64, recall, by string) (replay bool, err error) {
-	return s.on(ctx, id, []string{recall, by}, func(ctx context.Context, tx T, _ Case, at Ruling) (bool, error) {
+	return s.on(ctx, id, []string{recall, by}, func(ctx context.Context, tx T, at Ruling) (bool, error) {
 		for _, r := range at.Before {
 			if r.Recall == recall && r.ReturnedBy == by {
 				return true, nil

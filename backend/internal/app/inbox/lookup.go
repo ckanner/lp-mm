@@ -46,7 +46,7 @@ type Question struct {
 	ID      int64
 	Owner   string
 	Attempt int32 // Which question about it this is.
-	Misses  int32 // How many of the earlier ones were answered without the last word.
+	Misses  int32 // After how many of the earlier ones we knew no more than before.
 	Until   time.Time
 	Cases   []int64 // Whose decision was to ask, and which open again if nothing comes of it.
 }

@@ -33,6 +33,7 @@ const (
 	NotFound  = "NOT_FOUND" // Nobody at the provider has ever heard of it.
 	Mismatch  = "MISMATCH"
 	Exhausted = "EXHAUSTED" // It is known, and never came to an end.
+	Lost      = "LOST"      // It was known, never came to an end, and is not known any more.
 )
 
 // Patience says how often a movement is asked about that nobody here has a record
@@ -66,7 +67,8 @@ func (p Patience) After(q inbox.Question, found Found) (string, time.Duration) {
 }
 
 // spent means that this answer is the last one that anybody waits for. A provider that
-// does not answer at all does not count, however often it was asked.
+// does not answer at all does not count, however often it was asked, and neither does an
+// answer after which the books wait for more.
 func (p Patience) spent(q inbox.Question) bool { return int(q.Misses)+1 >= p.pace.Limit }
 
 // lost says whether nothing came of the question. Whoever has decided to ask hears of

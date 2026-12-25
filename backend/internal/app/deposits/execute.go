@@ -39,12 +39,7 @@ func (s *Service[T]) Execute(ctx context.Context, id int64) error {
 		if c.Environment != s.env {
 			return inbox.ErrInvalid
 		}
-		lock := c.Subject // A line that nobody could read, see Refuse.
-		about, known := c.movement()
-		if known {
-			lock = about.Lock()
-		}
-		if err := r.tx.Guard(ctx, lock); err != nil {
+		if err := r.tx.Guard(ctx, c.lock()); err != nil {
 			return err
 		}
 		at, err := r.tx.Ruling(ctx, id)
@@ -59,8 +54,8 @@ func (s *Service[T]) Execute(ctx context.Context, id int64) error {
 	}
 	return errors.Join(err, s.run(ctx, false, "", inbox.Source{}, func(ctx context.Context, r *round[T]) error {
 		at, again := r.tx.Ruling(ctx, id)
-		if again != nil || !at.waits() {
-			return again
+		if again != nil || at.Environment != s.env || !at.waits() {
+			return again // Of another environment nothing has failed here.
 		}
 		if errors.Is(err, ErrSealed) {
 			r.tell(CaseUnreadable, at.Kind+"/"+at.Subject)

@@ -32,7 +32,7 @@ SELECT provider, environment, provider_account, kind, subject, coalesce(transfer
 FROM channel_cases WHERE entity_id = sqlc.arg(entity_id) AND case_id = sqlc.arg(case_id);
 
 -- name: LockChannelCase :one
-SELECT kind, subject, status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
+SELECT environment, kind, subject, status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
     coalesce(proposed_by, '') AS proposed_by, coalesce(propose_request, '') AS propose_request, coalesce(approved_by, '') AS approved_by, coalesce(approve_request, '') AS approve_request,
     coalesce(recall_by, '') AS recall_by, coalesce(recall_request, '') AS recall_request, coalesce(recall_reason, '') AS recall_reason, rounds, attempts,
     confirmations, required_confirmations, policy_version,
@@ -53,10 +53,11 @@ FROM channel_cases c WHERE c.entity_id = sqlc.arg(entity_id) AND c.case_id = sql
 
 -- name: ChannelCaseReports :many
 -- The first report about the movement, under the number 0, and every one that
--- contradicts it: whether it is final, and how it was screened.
+-- contradicts it or names the other network: whether it is final, and how it was
+-- screened. That of another network is never final here, see its own case.
 SELECT r.case_id::bigint AS case_id, coalesce(t.stage = 'FINAL', false)::boolean AS final, coalesce(s.outcome, '')::text AS risk
 FROM channel_cases c CROSS JOIN LATERAL (SELECT 0 AS case_id, '' AS under UNION ALL SELECT o.case_id, 'case-' || o.case_id || '-' FROM channel_cases o
-        WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.kind = 'TRANSFER_DIVERGENT') r
+        WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.kind IN ('TRANSFER_DIVERGENT', 'SECOND_SPELLING')) r
     LEFT JOIN channel_facts t ON t.entity_id = c.entity_id AND t.subject = r.under || 'transfer:' || c.provider || ':' || c.transfer_id
     LEFT JOIN channel_facts s ON s.entity_id = c.entity_id AND s.subject = r.under || 'screening:' || c.provider || ':' || c.transfer_id
 WHERE c.entity_id = sqlc.arg(entity_id) AND c.case_id = sqlc.arg(case_id) AND c.transfer_id IS NOT NULL ORDER BY r.case_id;
@@ -96,6 +97,11 @@ SELECT case_id FROM channel_cases WHERE entity_id = sqlc.arg(entity_id) AND stat
 -- Nobody has decided about them for so long, oldest first.
 SELECT case_id, kind, subject FROM channel_cases WHERE entity_id = sqlc.arg(entity_id) AND status IN ('OPEN', 'PROPOSED') AND first_seen_at < clock_timestamp() - sqlc.arg(age_us)::bigint * interval '1 microsecond'
 ORDER BY first_seen_at, case_id LIMIT sqlc.arg(page);
+
+-- name: WaitingRegistrations :many
+-- Nobody has decided about them for so long, oldest first.
+SELECT request, kind FROM channel_registrations WHERE entity_id = sqlc.arg(entity_id) AND status = 'PROPOSED' AND requested_at < clock_timestamp() - sqlc.arg(age_us)::bigint * interval '1 microsecond'
+ORDER BY requested_at, request LIMIT sqlc.arg(page);
 
 -- name: OwnReceiver :one
 SELECT provider, environment, provider_account, coalesce(network, '') AS network, location, asset, vault, pool_key

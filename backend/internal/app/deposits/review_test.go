@@ -3,6 +3,7 @@ package deposits
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -13,14 +14,20 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
-func (d *desk) Case(context.Context, int64) (Case, error) {
-	if d.sealed {
-		return Case{}, ErrSealed
+func (d *desk) Case(_ context.Context, id int64) (Case, error) {
+	if d.sealed || id == d.lost {
+		closed := d.kase
+		closed.Evidence = ports.Secret{}
+		return closed, ErrSealed
 	}
 	return d.kase, d.call("")
 }
 
-func (d *desk) Ruling(context.Context, int64) (Ruling, error) { return d.ruling, d.call("locked") }
+func (d *desk) Ruling(context.Context, int64) (Ruling, error) {
+	at := d.ruling
+	at.Environment = d.kase.Environment
+	return at, d.call("locked")
+}
 
 func (d *desk) Record(context.Context, string) (Record, error) { return d.record, d.call("") }
 
@@ -336,6 +343,8 @@ func TestReviews(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := c.at()
+			// What is taken back never has to be read.
+			d.sealed = strings.Contains(name, "reject") || strings.Contains(name, "recall") || strings.Contains(name, "taken back")
 			replay, err := c.run(reviews(t, d))
 			if got := strings.Join(slices.DeleteFunc(d.did, func(s string) bool { return s == "locked" }), "|"); !errors.Is(err, c.want) || (c.want == nil) != (err == nil) || replay != c.replay || got != c.did {
 				t.Fatalf("%v %v %q", err, replay, got)
@@ -353,9 +362,17 @@ func TestReviews(t *testing.T) {
 	if c, at, err := reviews(t, d).Look(t.Context(), 7); err != nil || c.Evidence != d.kase.Evidence || !slices.Equal(at.Reports, d.ruling.Reports) {
 		t.Fatal("somebody decides without the reports", at.Reports, err)
 	}
-	d.sealed = true
+	d.sealed, d.did = true, nil
 	if _, _, err := reviews(t, d).Look(t.Context(), 7); !errors.Is(err, ErrSealed) {
 		t.Fatal(err)
+	}
+	if _, err := reviews(t, d).Propose(t.Context(), 7, with(func(d *Decision) { d.Request = "p9" })); !errors.Is(err, ErrSealed) {
+		t.Fatal("proposed without the evidence", err)
+	}
+	d = proposed()
+	d.sealed = true
+	if _, err := reviews(t, d).Approve(t.Context(), 7, "p1", "a1", "ops-2"); !errors.Is(err, ErrSealed) || !slices.Equal(d.did, []string{"locked"}) {
+		t.Fatal("approved without the evidence", err)
 	}
 }
 
@@ -363,7 +380,7 @@ func TestReviews(t *testing.T) {
 func TestRegistry(t *testing.T) {
 	five, _ := amount.Parse("5", 6)
 	hot := Receiver{Account: pool, Network: "ERC20", Location: "0xAB", Asset: "USDT", Vault: "HOT", Pool: "wallet:vault", Reference: "c1"}
-	bank := Receiver{Account: pool, Location: "va 1", Asset: "USD", Vault: "BANK", Pool: "wallet:bank", Reference: "c1"}
+	bank := Receiver{Account: pool, Location: "va-1", Asset: "USD", Vault: "BANK", Pool: "wallet:bank", Reference: "c1"}
 	account := func(s *Reviews[*desk]) (bool, error) { return s.ProposeAccount(t.Context(), "r1", "ops-1", "c1", pool) }
 	for name, c := range map[string]struct {
 		run           func(*Reviews[*desk]) (bool, error)
@@ -373,7 +390,7 @@ func TestRegistry(t *testing.T) {
 		"place": {func(s *Reviews[*desk]) (bool, error) { return s.ProposeReceiver(t.Context(), "r1", "ops-1", hot) }, "channel_own_receivers",
 			`{"asset":"USDT","environment":"SIMULATED","location":"0xab","network":"ERC20","pool_key":"wallet:vault","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c1","vault":"HOT"}`},
 		"bank account": {func(s *Reviews[*desk]) (bool, error) { return s.ProposeReceiver(t.Context(), "r1", "ops-1", bank) }, "channel_own_receivers",
-			`{"asset":"USD","environment":"SIMULATED","location":"va 1","pool_key":"wallet:bank","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c1","vault":"BANK"}`},
+			`{"asset":"USD","environment":"SIMULATED","location":"va-1","pool_key":"wallet:bank","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c1","vault":"BANK"}`},
 		"end": {func(s *Reviews[*desk]) (bool, error) { return s.ProposeEnd(t.Context(), "r1", "ops-1", "r0", "c2") }, "channel_own_receivers",
 			`{"asset":"USDT","ended_receiver_id":"r0","environment":"SIMULATED","location":"0xab","network":"ERC20","pool_key":"wallet:vault","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c2","vault":"HOT"}`},
 		"policy": {func(s *Reviews[*desk]) (bool, error) {
@@ -428,6 +445,80 @@ func TestRegistry(t *testing.T) {
 	} {
 		if !errors.Is(err, inbox.ErrInvalid) || d.calls != 0 {
 			t.Fatal(err, d.calls)
+		}
+	}
+}
+
+// What no table could ever take is refused before a second person has to look at it.
+func TestRegistryRefused(t *testing.T) {
+	one, _ := amount.Parse("1", 6)
+	fine, _ := amount.Parse("0.0000001", 18)
+	place := Receiver{Account: pool, Network: "TRC20", Location: "T1", Asset: "USDT", Vault: "HOT", Pool: "wallet:vault", Reference: "c1"}
+	bank := Receiver{Account: pool, Location: "main-1", Asset: "USD", Vault: "BANK", Pool: "wallet:bank", Reference: "c1"}
+	policy := DepositPolicy{Network: "TRC20", Version: 1, Finality: "PROVIDER", Minimum: one, RecheckHours: 1}
+	counted := policy
+	counted.Finality, counted.Confirmations, counted.RecheckHours, counted.Minimum = "PROVIDER_AND_COUNT", math.MaxInt32, 8760, amount.Decimal{}
+	try := func(run func(*Reviews[*desk]) (bool, error)) error {
+		d := newDesk()
+		d.entered, d.receiver = map[string]Registration{}, place
+		_, err := run(reviews(t, d))
+		if err != nil && len(d.entered) != 0 {
+			t.Error("written down", d.entered)
+		}
+		return err
+	}
+	receiver := func(r Receiver) error {
+		return try(func(s *Reviews[*desk]) (bool, error) { return s.ProposeReceiver(t.Context(), "r1", "ops-1", r) })
+	}
+	rule := func(p DepositPolicy) error {
+		return try(func(s *Reviews[*desk]) (bool, error) { return s.ProposePolicy(t.Context(), "r1", "ops-1", p) })
+	}
+	account := func(reference string, at Account) error {
+		return try(func(s *Reviews[*desk]) (bool, error) {
+			return s.ProposeAccount(t.Context(), "r1", "ops-1", reference, at)
+		})
+	}
+	change := func(r Receiver, do func(*Receiver)) error { do(&r); return receiver(r) }
+	vary := func(p DepositPolicy, do func(*DepositPolicy)) error { do(&p); return rule(p) }
+	coin := func(asset, vault string) func(*Receiver) {
+		return func(r *Receiver) { r.Asset, r.Vault = asset, vault }
+	}
+	for _, err := range []error{receiver(place), receiver(bank), change(place, coin("TRX", "GAS")), change(place, coin("USDT", "COLD")), rule(policy), rule(counted), account("c1", pool)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, err := range map[string]error{
+		"asset of another chain": change(place, coin("ETH", "HOT")),
+		"dollars on a chain":     change(place, coin("USD", "HOT")),
+		"bank on a chain":        change(place, coin("USDT", "BANK")),
+		"unknown vault":          change(place, coin("USDT", "WARM")),
+		"unknown network":        change(place, func(r *Receiver) { r.Network = "BTC" }),
+		"wire network":           change(bank, func(r *Receiver) { r.Network = "USD_ABA" }),
+		"token at a bank":        change(bank, coin("USDT", "BANK")),
+		"hot bank":               change(bank, coin("USD", "HOT")),
+		"spaces":                 change(bank, func(r *Receiver) { r.Location = "main 1" }),
+		"no place":               change(place, func(r *Receiver) { r.Location = "" }),
+		"no pool":                change(place, func(r *Receiver) { r.Pool = "" }),
+		"no letter":              change(place, func(r *Receiver) { r.Reference = "" }),
+		"no provider":            change(place, func(r *Receiver) { r.Provider = "" }),
+		"no number":              change(place, func(r *Receiver) { r.Number = "" }),
+		"end without a letter":   try(func(s *Reviews[*desk]) (bool, error) { return s.ProposeEnd(t.Context(), "r1", "ops-1", "r0", "") }),
+		"network of a wire":      vary(policy, func(p *DepositPolicy) { p.Network = "USD_ABA" }),
+		"no version":             vary(policy, func(p *DepositPolicy) { p.Version = 0 }),
+		"unknown rule":           vary(policy, func(p *DepositPolicy) { p.Finality = "SOON" }),
+		"count without the rule": vary(policy, func(p *DepositPolicy) { p.Confirmations = 1 }),
+		"rule without a count":   vary(counted, func(p *DepositPolicy) { p.Confirmations = 0 }),
+		"too many":               vary(counted, func(p *DepositPolicy) { p.Confirmations++ }),
+		"not looked at again":    vary(policy, func(p *DepositPolicy) { p.RecheckHours = 0 }),
+		"looked at for ever":     vary(policy, func(p *DepositPolicy) { p.RecheckHours = 8761 }),
+		"too fine":               vary(policy, func(p *DepositPolicy) { p.Minimum = fine }),
+		"account without a name": account("c1", Account{"cobo", "SIMULATED", "the pool"}),
+		"nobody's account":       account("c1", Account{"", "SIMULATED", "pool"}),
+		"account, no letter":     account("", pool),
+	} {
+		if !errors.Is(err, inbox.ErrInvalid) {
+			t.Error(name, err)
 		}
 	}
 }
@@ -618,8 +709,8 @@ func TestExecute(t *testing.T) {
 	}
 	d = about(fakeToken, recheck)()
 	d.kase.Environment = "production"
-	if err := serve(t, d).Execute(t.Context(), 7); !errors.Is(err, inbox.ErrInvalid) || !slices.Equal(d.did, []string{"locked", "postponed 2m0s"}) {
-		t.Fatal("a case of another environment", err, d.did)
+	if err := serve(t, d).Execute(t.Context(), 7); !errors.Is(err, inbox.ErrInvalid) || !slices.Equal(d.did, []string{"locked"}) {
+		t.Fatal("a case of another environment has failed here", err, d.did)
 	}
 	// A decision that does not fit the record any more is an error as well.
 	d = approve(contradicted(Available, eve), adopt)

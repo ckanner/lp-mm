@@ -108,6 +108,15 @@ func (c Case) movement() (ports.TransferID, bool) {
 	return ports.TransferID{Env: r.Env, ProviderAccount: r.Account, Asset: r.Content["asset"], Network: r.Content["network"], ExternalTxID: r.Tx, LineIndex: r.Line}, ok
 }
 
+// lock is what whoever works on the case takes first: the lock of the movement, or that
+// of the lines that nobody could read, see Refuse.
+func (c Case) lock() string {
+	if about, known := c.movement(); known {
+		return about.Lock()
+	}
+	return c.Subject
+}
+
 // What two people can decide. RECHECK asks the provider once more, and only the
 // answer to that counts.
 const (

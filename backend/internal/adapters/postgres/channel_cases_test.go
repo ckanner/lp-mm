@@ -59,7 +59,7 @@ func TestCaseStatements(t *testing.T) {
 	}
 	named := asJSON(id)
 	locked := func(final, required pgtype.Int4, policy pgtype.Int8, rounds string) sqlStep {
-		return rowOf("LockChannelCase", "BAD_LINE", "line:bank:bank-1", "APPROVED", "RECHECK", string(named), "why", []byte("digest"), "ops-1", "p2", "ops-2", "a2", "ops-5", "c2", "hopeless", []byte(rounds), int32(4), final, required, policy, true, true)
+		return rowOf("LockChannelCase", "SIMULATED", "BAD_LINE", "line:bank:bank-1", "APPROVED", "RECHECK", string(named), "why", []byte("digest"), "ops-1", "p2", "ops-2", "a2", "ops-5", "c2", "hopeless", []byte(rounds), int32(4), final, required, policy, true, true)
 	}
 	number := func(n int32) pgtype.Int4 { return pgtype.Int4{Int32: n, Valid: true} }
 	rounds := `[{"decision":"DISMISS","asked_movement":null,"grounds":"no","proposed_by":"ops-3","propose_request":"p1","approved_by":null,"approve_request":null,"recall_request":"c1","recall_by":"ops-6","recall_reason":"no use","returned_by":"ops-4","return_reason":"wrong","attempts":0}]`
@@ -86,7 +86,7 @@ func TestCaseStatements(t *testing.T) {
 			return err
 		}
 	}
-	ruled := deposits.Ruling{Kind: "BAD_LINE", Subject: "line:bank:bank-1", Reports: []deposits.Reported{{Risk: ports.RiskClear}, {Case: 7, Final: true, Risk: ports.RiskHigh}}, Status: deposits.CaseApproved, Now: now, Before: before, Digest: []byte("digest"), Basis: "facts", Attempts: 4, Due: true, Overdue: true, Final: &deposits.Confirmed{Confirmations: 4, Required: 3, Policy: 2}}
+	ruled := deposits.Ruling{Environment: "SIMULATED", Kind: "BAD_LINE", Subject: "line:bank:bank-1", Reports: []deposits.Reported{{Risk: ports.RiskClear}, {Case: 7, Final: true, Risk: ports.RiskHigh}}, Status: deposits.CaseApproved, Now: now, Before: before, Digest: []byte("digest"), Basis: "facts", Attempts: 4, Due: true, Overdue: true, Final: &deposits.Confirmed{Confirmations: 4, Required: 3, Policy: 2}}
 	fresh := ruled
 	fresh.Before, fresh.Final, fresh.Reports = nil, nil, nil
 	for title, c := range map[string]struct {
@@ -116,6 +116,13 @@ func TestCaseStatements(t *testing.T) {
 		"approve": {one("ApproveChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Approve(ctx, 7, "a2", "ops-2", time.Hour) }},
 		"return":  {one("ReturnChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Return(ctx, 7, "ops-2", "no") }},
 		"recall":  {one("RecallChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Recall(ctx, 7, "c2", "ops-5", "hopeless") }},
+		"proposed": {[]sqlStep{rowOf("WaitingRegistrations", []any{"r1", "channel_accounts"}, []any{"r2", "wallet_deposit_policies"})}, func(ctx context.Context, x *DepositTx) error {
+			got, err := x.Proposed(ctx, time.Hour, 5)
+			if err == nil && !slices.Equal(got, []deposits.Registration{{Request: "r1", Kind: "channel_accounts"}, {Request: "r2", Kind: "wallet_deposit_policies"}}) {
+				t.Error(got)
+			}
+			return err
+		}},
 		"waiting": {[]sqlStep{rowOf("WaitingChannelCases", []any{int64(7), "BAD_LINE", "line:1"}, []any{int64(9), "REBOOKED", "transfer:1"})}, func(ctx context.Context, x *DepositTx) error {
 			got, err := x.Waiting(ctx, time.Hour, 5)
 			if want := []deposits.Case{{Kind: "BAD_LINE", Subject: "line:1"}, {Kind: "REBOOKED", Subject: "transfer:1"}}; err == nil && !slices.Equal(got, want) {
@@ -196,7 +203,21 @@ func TestCaseStatements(t *testing.T) {
 		"evidence tampered":               {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, errTampered},
 		"evidence does not open":          {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, deposits.ErrSealed},
 		"evidence does not open, closing": {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { return x.Close(ctx, 7, ports.NewSecret("{}")) }, deposits.ErrSealed},
-		"no case to decide":               {[]sqlStep{sqlError("LockChannelCase", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Ruling(ctx, 7); return err }, deposits.ErrNoCase},
+		// Whoever does without the evidence goes on, and it is still known whose it is.
+		"evidence does not open, put off": {[]sqlStep{kase(bent), countOf("PostponeChannelCase", 1)}, func(ctx context.Context, x *DepositTx) error {
+			if got, err := x.Case(ctx, 7); got.Kind != "BAD_LINE" || got.Subject != "line:bank:bank-1" || got.Evidence != (ports.Secret{}) {
+				t.Error(got.Kind, got.Subject, err)
+			}
+			return x.Postpone(ctx, 7, time.Minute)
+		}, nil},
+		"key of another case is gone, put off": {[]sqlStep{rowOf("ChannelCaseKeys", true), countOf("PostponeChannelCase", 1)}, func(ctx context.Context, x *DepositTx) error {
+			var gap *inbox.Incomparable
+			if _, _, err := x.File(ctx, deposits.Case{Kind: "BAD_LINE", Subject: "line:bank:bank-1"}); !errors.As(err, &gap) || gap.Subject != "line:bank:bank-1" {
+				t.Error(err)
+			}
+			return x.Postpone(ctx, 7, time.Minute)
+		}, nil},
+		"no case to decide": {[]sqlStep{sqlError("LockChannelCase", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Ruling(ctx, 7); return err }, deposits.ErrNoCase},
 		"no proposal": {[]sqlStep{sqlError("LockChannelRegistration", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error {
 			_, _, err := x.Registration(ctx, "r2", "{}")
 			return err

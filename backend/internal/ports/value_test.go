@@ -267,6 +267,8 @@ func TestTransferIdentity(t *testing.T) {
 		"scale": func(x *Transfer) { x.Amount = dec(t, "0.0000001") }, "deducted": func(x *Transfer) { x.Deducted = dec(t, "-1") },
 		"kind": func(x *Transfer) { x.Kind = "GIFT" }, "status": func(x *Transfer) { x.Status = "" },
 		"risk": func(x *Transfer) { x.Risk = "MAYBE" }, "time": func(x *Transfer) { x.At = time.Time{} },
+		"before Christ": func(x *Transfer) { x.At = time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC) }, "year nought": func(x *Transfer) { x.At = time.Date(0, 12, 31, 23, 59, 59, 0, time.UTC) },
+		"far future": func(x *Transfer) { x.At = time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC) }, "year 10000": func(x *Transfer) { x.At = time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -3600)) },
 		"place": func(x *Transfer) { x.Destination = "my place" }, "payout": func(x *Transfer) { x.PayoutID = "P 1" }, "contract": func(x *Transfer) { x.Contract = "0x-1" },
 		"long name": func(x *Transfer) { x.Counterparty = NewSecret(strings.Repeat("a", 4001)) }, "odd name": func(x *Transfer) { x.Counterparty = NewSecret("\xff") },
 		"no such chain": func(x *Transfer) { x.ID.Network = "BTC" }, "dollars on a chain": func(x *Transfer) { x.ID.Asset = "USD" },
