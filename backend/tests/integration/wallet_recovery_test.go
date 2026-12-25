@@ -387,6 +387,22 @@ func TestWalletRecoveryGuards(t *testing.T) {
 		compares(uid, "", "", "")
 		open.says(t, verdict("r"+uid[1:], "AGREE", "seen"), ops.RecoveryUnmatched)
 	}
+	// What the provider has said last about a file counts, in whatever order.
+	renews("u21", 3, "u21doc")
+	compares("u21", "", "", "")
+	d.run(t, kycPath("app21", 3, waits)...)
+	compares("u21", "", "", "")
+	d.run(t, kycPath("app21", 3, "APPROVED_KYC_VENDOR")[2])
+	compares("u21", "3", "APPROVED_KYC_VENDOR", "u21doc")
+	renews("u22", 3, "u22b")
+	d.run(t, kycPath("app22", 3, waits)...)
+	d.run(t, "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT' WHERE application_id='app22' AND version=3", kycMove("app22", 3, "OPERATOR", waits, "CLOSED"))
+	compares("u22", "", "", "")
+	renews("u22", 4, "u22b")
+	d.run(t, kycPath("app22", 4, "APPROVED_KYC_VENDOR")...)
+	compares("u22", "4", "APPROVED_KYC_VENDOR", "u22b")
+	d.run(t, "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT' WHERE application_id='app22' AND version=4")
+	compares("u22", "", "", "")
 }
 
 // changed is what an administrator does to one of the staff. Whoever stays keeps his session.
