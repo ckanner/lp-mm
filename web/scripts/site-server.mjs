@@ -297,6 +297,10 @@ async function proxy(config, req, res) {
       "x-request-id",
       "content-length",
       "retry-after",
+      // What belongs to the picture of a page of a document.
+      "x-page-count",
+      "x-page-plain",
+      "x-page-expires",
     ]) {
       const value = response.headers[key];
       if (value !== undefined) res.setHeader(key, value);

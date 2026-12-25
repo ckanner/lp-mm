@@ -1989,6 +1989,9 @@ CASES = [
     ("packages/wallet/src/history.ts", "    return row.detailStatus === \"PARTIAL_REFUNDED\"", "    return !row.detailStatus", "packages/wallet/test/unit/history.test.ts", "每种状态各写什么"),
     ("scripts/site-server.mjs", "      \"content-digest\",\n", "", "test/uploads.test.mjs", "导出的表格原样转发"),
     ("scripts/site-server.mjs", "      \"content-length\",\n", "", "test/uploads.test.mjs", "导出的表格原样转发"),
+    ("scripts/site-server.mjs", "      \"x-page-count\",\n", "", "test/uploads.test.mjs", "附件图像逐字节转发"),
+    ("scripts/site-server.mjs", "      \"x-page-plain\",\n", "", "test/uploads.test.mjs", "附件图像逐字节转发"),
+    ("scripts/site-server.mjs", "      \"x-page-expires\",\n", "", "test/uploads.test.mjs", "附件图像逐字节转发"),
     ("packages/wallet/src/Load.tsx", "fits?.(value) === false ? { issue: { kind: \"unknown\" } } : { value }", "{ value }", "packages/wallet/test/unit/transactions.test.tsx", "详情答复的编号不符"),
     ("packages/wallet/src/Transactions.tsx", "          fits={(order) => order.withdrawalId === transactionId}\n", "", "packages/wallet/test/unit/transactions.test.tsx", "详情答复的编号不符"),
     ("packages/wallet/src/Transactions.tsx", "          fits={(latest) => latest.transactionId === transactionId}\n", "", "packages/wallet/test/unit/transactions.test.tsx", "详情答复的编号不符"),
@@ -2009,7 +2012,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1921
+EXPECTED = 1924
 
 
 def plan(part):

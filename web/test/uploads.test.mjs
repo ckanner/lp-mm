@@ -15,22 +15,23 @@ import { cert } from "./siteCert.mjs";
 // also runs in the mutation workspace, which holds no build.
 const root = mkdtempSync(join(tmpdir(), "lpmm-uploads-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-const site = cert(root, "site", "DNS:wallet.localhost");
+const site = cert(root, "site", "DNS:wallet.localhost,DNS:ops.localhost");
 const api = cert(root, "api", "IP:127.0.0.1");
 const page = '<title>Octoport</title><meta name="lpmm-environment" content="sandbox" />';
-function build(folder, html) {
-  mkdirSync(join(folder, "wallet/assets"), { recursive: true });
-  writeFileSync(join(folder, "wallet/index.html"), html);
+function build(folder, html, entry = "wallet") {
+  mkdirSync(join(folder, entry, "assets"), { recursive: true });
+  writeFileSync(join(folder, entry, "index.html"), html);
   writeFileSync(
-    join(folder, "wallet/site.json"),
+    join(folder, entry, "site.json"),
     JSON.stringify({
-      entry: "wallet",
+      entry,
       files: { "index.html": createHash("sha256").update(html).digest("hex") },
       limits: bodyLimits,
     }),
   );
 }
 build(root, page);
+build(root, page, "ops");
 
 function send(listen, host, path, options = {}) {
   return new Promise((accept, reject) => {
@@ -39,18 +40,19 @@ function send(listen, host, path, options = {}) {
         host: "127.0.0.1",
         port: listen,
         ca: site.cert,
-        servername: "wallet.localhost",
+        servername: host.split(":")[0],
         path,
         agent: false,
         method: options.method ?? "GET",
         headers: { host, ...options.headers },
       },
       (res) => {
-        let body = "";
-        res.on("data", (part) => {
-          body += part;
+        const parts = [];
+        res.on("data", (part) => parts.push(part));
+        res.on("end", () => {
+          const raw = Buffer.concat(parts);
+          accept({ status: res.statusCode, headers: res.headers, body: raw.toString(), raw });
         });
-        res.on("end", () => accept({ status: res.statusCode, headers: res.headers, body }));
       },
     );
     req.on("error", reject);
@@ -169,6 +171,50 @@ test("导出的表格原样转发，摘要、长度与文件名不丢，上游�
   assert.equal(reply.headers["content-digest"], digest);
   assert.equal(reply.headers["content-length"], String(file.length));
   assert.equal(reply.headers["content-disposition"], 'attachment; filename="transactions.csv"');
+  assert.equal(reply.headers["cache-control"], "no-store");
+  assert.equal(reply.headers["x-internal"], undefined);
+});
+
+// The console clears the picture in time, and says when a page looks empty.
+test("附件图像逐字节转发，总页数、几乎同色的提示与到期时刻不丢", async (t) => {
+  const file = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+  const about = {
+    "x-page-count": "12",
+    "x-page-plain": "true",
+    "x-page-expires": "2026-12-25T00:02:00.000Z",
+  };
+  const back = createServer(api, (_, res) => {
+    res.writeHead(200, { ...about, "content-type": "image/png", "x-internal": "kept here" });
+    res.end(file);
+  });
+  back.listen(0, "127.0.0.1");
+  await once(back, "listening");
+  t.onTestFinished(() => back.close());
+  const listen = await free();
+  const host = `ops.localhost:${listen}`;
+  const server = launch(
+    ["ops"],
+    {
+      LPMM_SITE_CERT: site.pem,
+      LPMM_SITE_KEY: join(root, "site.key"),
+      LPMM_SITE_CA: api.pem,
+      LPMM_SITE_PORT: String(listen),
+      LPMM_SITE_ORIGIN: `https://${host}`,
+      LPMM_SITE_API: `https://127.0.0.1:${back.address().port}`,
+    },
+    root,
+  );
+  t.onTestFinished(() => server.close());
+  await once(server, "listening");
+  const reply = await send(listen, host, "/ops/v1/wallet/attachment-views", {
+    method: "POST",
+    headers: { origin: `https://${host}`, "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.raw, file);
+  for (const [name, value] of Object.entries({ ...about, "content-type": "image/png" }))
+    assert.equal(reply.headers[name], value, name);
   assert.equal(reply.headers["cache-control"], "no-store");
   assert.equal(reply.headers["x-internal"], undefined);
 });
