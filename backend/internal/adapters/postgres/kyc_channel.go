@@ -48,8 +48,8 @@ func kycRequest(id string, version int64) string { return fmt.Sprintf("%s:%d", i
 
 // guard keeps everybody else away from the request: other answers, messages and
 // the staff.
-func (s *WalletAuth) guard(ctx context.Context, f *Facts, id string, version int64) error {
-	return f.guard(ctx, s.entity, "kyc:"+kycRequest(id, version))
+func (d kycDesk) guard(ctx context.Context, f *Facts, id string, version int64) error {
+	return f.guard(ctx, d.entity, "kyc:"+kycRequest(id, version))
 }
 
 // Take gives the caller the step that has waited longest, or nothing. Sending and

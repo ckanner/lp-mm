@@ -23,6 +23,11 @@ FROM access_users WHERE entity_id=$1 AND principal=$2;
 SELECT revision,profile,enabled,locked,last_step FROM access_users
 WHERE entity_id=$1 AND principal=$2 FOR UPDATE;
 
+-- name: HoldReviewer :one
+-- The agreement of a first person takes effect by the decision of a second one.
+-- Nobody takes the right away from the first one in between.
+SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE;
+
 -- name: LoginFailure :one
 UPDATE access_users SET failures=failures+1,locked=(failures+1>=sqlc.arg(threshold)::integer)
 WHERE entity_id=$1 AND principal=$2 RETURNING locked;

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -153,10 +154,14 @@ func (s *WalletAuth) hold(ctx context.Context, f *Facts, who subject, c walletau
 // calm ends whatever was issued to the identity before, and starts the cooldown
 // by the clock of the database.
 func (s *WalletAuth) calm(ctx context.Context, f *Facts, uid, reason string) error {
-	if err := f.q.EndWalletIdentity(ctx, db.EndWalletIdentityParams{EntityID: s.entity, Uid: uid}); err != nil {
+	return calm(ctx, f, s.entity, uid, reason, s.rules.Cooldown)
+}
+
+func calm(ctx context.Context, f *Facts, entity, uid, reason string, rest time.Duration) error {
+	if err := f.q.EndWalletIdentity(ctx, db.EndWalletIdentityParams{EntityID: entity, Uid: uid}); err != nil {
 		return err
 	}
-	return f.q.AddWalletCooldown(ctx, db.AddWalletCooldownParams{EntityID: s.entity, Uid: uid, CooldownID: rand.Text(), Reason: reason, Hours: int32(s.rules.Cooldown / time.Hour)})
+	return f.q.AddWalletCooldown(ctx, db.AddWalletCooldownParams{EntityID: entity, Uid: uid, CooldownID: rand.Text(), Reason: reason, Hours: int32(rest / time.Hour)})
 }
 
 // asked decides whether one more letter may go to an address now, and when to
@@ -452,7 +457,7 @@ func (s *WalletAuth) Propose(ctx context.Context, from walletauth.Origin, c wall
 			return granted, err
 		}
 		if err = f.q.AddWalletEmailChange(ctx, db.AddWalletEmailChangeParams{EntityID: s.entity, Uid: c.UID, ChangeID: in.ID, KeyVersion: s.vault.current,
-			NewEmailCipher: s.vault.seal(s.address(c.UID), []byte(in.Email.Reveal())), Digests: next.email.all, Versions: next.email.keys, LifeUs: micros(s.rules.Link)}); err != nil {
+			NewEmailCipher: s.vault.seal(s.address(c.UID), []byte(in.Email.Reveal())), Digests: next.email.all, Versions: next.email.keys, NewEmailMasked: authn.MaskEmail(in.Email.Reveal()), LifeUs: micros(s.rules.Link)}); err != nil {
 			return granted, err
 		}
 		if c.Verified {

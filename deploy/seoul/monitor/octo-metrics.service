@@ -19,7 +19,7 @@ ProtectHome=true
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
-InaccessiblePaths=/srv/lpmm/data /srv/lpmm/backup /srv/lpmm/keys.json /srv/lpmm/users.json /srv/lpmm/postgres.key
+InaccessiblePaths=/srv/lpmm/data /srv/lpmm/backup /srv/lpmm/keys.json /srv/lpmm/users.json -/srv/lpmm/wallet-staff.json /srv/lpmm/postgres.key
 IPAddressDeny=any
 # The collector, and the wallet API whose health is asked.
 IPAddressAllow=172.28.23.10 172.28.24.21

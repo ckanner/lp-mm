@@ -761,7 +761,7 @@ def wallet_tables(probe):
     probe("internal/gen/db", "ledger.sql.go", "ORDER BY a.account_key,a.currency FOR NO KEY UPDATE OF a",
           "ORDER BY a.account_key DESC,a.currency DESC FOR NO KEY UPDATE OF a", case)
     probe("internal/gen/db", "ledger.sql.go", " FOR NO KEY UPDATE OF a", "", case)
-    probe("internal/app/authn", "email.go", "strings.ToLower(email)", "email", "TestWalletEmailCase")
+    probe("internal/app/authn", 'email.go', '|" + strings.ToLower(email)', '|" + email', 'TestWalletEmailCase')
     store, file = "internal/adapters/postgres", "inbox.sql.go"
     sql = "internal/gen/db"
     probe(sql, file, "FROM channel_webhook_events WHERE entity_id = $1 AND provider = $2 AND delivery_event_id = $3\nFOR UPDATE", "FROM channel_webhook_events WHERE entity_id = $1 AND provider = $2 AND delivery_event_id = $3", "TestWalletInboxSameNumber")
@@ -855,8 +855,8 @@ def wallet_security(probe):
     probe(store, "wallet_security.go", "strconv.FormatInt(c.Identity, 10)", 'strconv.FormatInt(0, 10)', "TestWalletFundPassword")
     probe(store, "wallet_security.go", "		if link.Uid != session.UID {", "		if false {", "TestWalletEmailChange")
     probe(store, "wallet_security.go", "	return granted, f.q.VerifyWalletAddress(", "	return granted, nil\n	return granted, f.q.VerifyWalletAddress(", "TestWalletReset")
-    probe(store, "wallet_recovery.go", "		case row.ReviewedBy == in.By:", "		case false:", "TestWalletRecovery")
-    probe(store, "wallet_recovery.go", "	if row.Kind == walletauth.LostTotp {", "	if false {", "TestWalletRecovery")
+    probe('internal/adapters/postgres', 'ops_recovery.go', 'case at.ReviewedBy == s.Actor:', 'case false:', 'TestWalletRecoveryConsole')
+    probe('internal/adapters/postgres', 'ops_recovery.go', 'if at.Kind == walletauth.LostTotp {\n\t\tif err', 'if at.Kind == walletauth.LostFundPassword {\n\t\tif err', 'TestWalletRecovery')
     probe(store, "wallet_rekey.go", "s.vault.current < 2", "s.vault.current < 1", "TestWalletNewKey")
     probe(store, "wallet_security.go", "s.countAll(ctx, f, s.about(from, c.Email), s.looks(c.UID, at))", "s.countAll(ctx, f, s.about(from, c.Email), s.looks(c.UID+strconv.FormatInt(c.Identity, 10), at))", "TestWalletCodeGuesses")
     probe(store, "wallet_security.go", "s.rules.Guess.Day, walletauth.Day}}", "1000, walletauth.Day}}", "TestWalletCodeGuesses")
@@ -875,9 +875,9 @@ def wallet_security(probe):
     probe(store, "wallet_auth.go", "return s.until(ctx, f, locked, all[i+1:])", "return locked, nil", "TestWalletCodeGuesses")
     probe(store, "wallet_auth.go", "err != nil || !enough.IsZero() {", "err != nil || enough.IsZero() && false {", "TestWalletLettersOfADay")
     probe(store, "wallet_security.go", 'gone != nil && row.Status != "PENDING"', "gone != nil && false", "TestWalletNewKeyAfterMove")
-    probe(store, "wallet_recovery.go", "s.overdue(ctx, f, who, uid)", "error(nil)", "TestWalletRecovery")
-    probe(store, "wallet_recovery.go", "s.overdue(ctx, f, who, c.UID)", "error(nil)", "TestWalletRecovery")
-    probe(store, "wallet_recovery.go", "Reviewer: by, Reason: in.Reason}", 'Reviewer: by, Reason: "seen"}', "TestWalletRecovery")
+    probe('internal/adapters/postgres', 'ops_recovery.go', 'overdue(ctx, f, s.Entity, who, uid, recoveryRules.Review)', 'false, error(nil)', 'TestWalletRecoveryDeadline')
+    probe('internal/adapters/postgres', 'wallet_recovery.go', 'overdue(ctx, f, s.entity, who, c.UID, s.rules.Review)', 'false, error(nil)', 'TestWalletRecovery')
+    probe('internal/adapters/postgres', 'ops_recovery.go', 'Reviewer: by, Reason: c.Reason, Status: "REJECTED"}', 'Reviewer: by, Reason: "seen", Status: "REJECTED"}', 'TestWalletRecoveryConsole')
     probe(store, "wallet_rekey.go", "if user.EmailKeyVersion < target {", "if true {", "TestWalletNewKeyAfterMove")
     probe(store, "wallet_rekey.go", "case len(others) > 0:", "case false:", "TestWalletNewKeyElsewhere")
     probe(store, "wallet_rekey.go", "case behind:", "case false:", "TestWalletNewKeyGap")
@@ -895,8 +895,8 @@ def wallet_kyc(probe):
     probe(sql, "wallet_rekey.sql.go", "'kyc_attachments', count(*), 0", "'kyc_attachments', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_rekey.sql.go", "'kyc_review_events', count(*), 0", "'kyc_review_events', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
-    probe(sql, "wallet_auth.sql.go", " AND a.scan_status = 'CLEAN'))::boolean AS checked", "))::boolean AS checked", "TestWalletRecovery")
-    probe(sql, "wallet_auth.sql.go", " AND a.uid = r.uid AND a.attachment_id", " AND a.attachment_id", "TestWalletRecovery")
+    probe('internal/adapters/postgres', 'ops_recovery.go', 'lost && at.State != kyc.Passed', 'false', 'TestWalletRecoveryGuards')
+    probe('internal/gen/db', 'ops_wallet.sql.go', ' AND a.uid = r.uid AND a.attachment_id', ' AND a.uid <> r.uid AND a.attachment_id', 'TestWalletRecoveryGuards')
     probe(store, "wallet_kyc.go", "if err == nil && in.Revision == old.Revision {", "if err == nil && in.Revision == -old.Revision {", "TestWalletDraft")
     probe(sql, "wallet_kyc.sql.go", "FROM kyc_applications WHERE entity_id = $1 AND uid = $2", "FROM kyc_applications WHERE entity_id = $1 AND $2::text <> ''", "TestWalletDraft")
     probe(sql, "wallet_kyc.sql.go", "'REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR'", "'REJECTED_INTERNAL'", "TestWalletDraft")
@@ -1021,8 +1021,8 @@ def kyc_review(probe):
     probe(sql, "wallet_review.sql.go", " OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED'\n", " OR s.error_code = 'DIVERGENT'\n", "TestWalletProviderContradiction")
     probe(sql, "wallet_review.sql.go", "SET status = $1 WHERE entity_id = $2 AND uid = $3", "SET status = $1 WHERE entity_id = $2 AND $3::text <> ''", "TestWalletReviewAccounts")
     probe(sql, "wallet_review.sql.go", "AND w.uid = $2 AND v.status = 'ACTIVE')", "AND w.uid = $2)", "TestWalletReviewAccounts")
-    probe(store, "wallet_review.go", 'ok && refused.ConstraintName == "kyc_review_request"', "ok && false && refused != nil", "TestWalletReviewOrders")
-    probe(store, "wallet_review.go", "return granted, withdrawn{walletauth.ErrConflict}", "return walletauth.ErrConflict, nil", "TestWalletReviewOrders")
+    probe(store, 'wallet_review.go', 'ok && slices.Contains(ownNumbers, refused.ConstraintName)', 'ok && false && slices.Contains(ownNumbers, refused.ConstraintName)', 'TestWalletReviewOrders')
+    probe(store, 'wallet_review.go', 'err = withdrawn{refused} //', '_ = withdrawn{refused} //', 'TestWalletReviewDisputed')
     probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletReviewOrders")
     probe(store, "wallet_review.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestWalletReviewAccounts")
     probe(store, "wallet_review.go", "if err != nil || bank && at.Purpose == \"OPENING\" {", "if err != nil || bank {", "TestWalletReviewAccounts")
@@ -1032,6 +1032,82 @@ def kyc_review(probe):
     probe(store, "kyc_channel.go", "RefusalFinal: state == port.RejectedFinal", "RefusalFinal: false", "TestWalletFinalRefusal")
 
 
+def wallet_console(probe):
+    """OC07: the list, one application, and a decision with everything that belongs to it."""
+    store, ops, sql = "internal/adapters/postgres", "internal/app/operations", "internal/gen/db"
+    for case in [
+        (store, 'permission.go', 'if r.Surface == identity.Operations {\n\t\terr = retry', 'if false {\n\t\terr = retry', 'TestWalletConsoleDeadlock/goes_on'),
+        (store, 'ops_wallet.go', 'Balances: s.Has("BALANCE_READ")', 'Balances: true', 'TestWalletConsoleList'),
+        (store, 'ops_wallet.go', 'if d.keys == nil {\n\t\treturn ops.ContentLocked', 'if d.keys == nil {\n\t\treturn ops.ContentShown', 'TestWalletConsoleKeys'),
+        (store, 'ops_wallet.go', 'intent = intent.Proposal()', '_ = intent.Proposal()', 'TestWalletConsolePairs'),
+        (store, 'ops_wallet.go', 'was == nil || *was != in {', 'was == nil {', 'TestWalletConsoleReview'),
+        (store, 'ops.go', 'if ops.Compliance(row.Action) {', 'if false {', 'TestWalletConsoleReview'),
+        (ops, 'access.go', 'a.Resource = id.WalletCompliance', '_ = id.WalletCompliance', 'TestWalletConsoleRoles'),
+        (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.unviewed {', 'if false {', 'TestWalletConsoleApproval'),
+        (ops, 'wallet.go', 'Code: c.word(), Reason:', 'Code: c.ReasonCode, Reason:', 'TestWalletConsoleApproval'),
+        (ops, 'access.go', 'q.Resource + ":" + q.ID}', 'q.Resource}', 'TestWalletConsoleApproval'),
+        (sql, 'ops_wallet.sql.go', "v.purpose = 'OPENING'", "v.purpose <> ''", 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'ORDER BY v.version DESC LIMIT 1) a', 'ORDER BY v.version LIMIT 1) a', 'TestWalletConsoleReview'),
+        (sql, 'ops_wallet.sql.go', 'w.uid IS NOT NULL THEN trim_scale', 'true THEN trim_scale', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'coalesce(-b.balance, 0)', 'coalesce(b.balance, 0)', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'trim_scale(coalesce(-b.balance, 0))', 'coalesce(-b.balance, 0)', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', '::bigint, u.uid) < ($8::bigint, $9::text)', "::bigint, '') < ($8::bigint, $9::text)", 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'ORDER BY registered_us DESC, u.uid DESC', 'ORDER BY registered_us, u.uid DESC', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'ORDER BY registered_us DESC, u.uid DESC', 'ORDER BY registered_us DESC, u.uid', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', ' OR d.application_id = $5::text)', ')', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'FROM u.registered_at) * 1000000)::bigint < $7::bigint', 'FROM u.registered_at) * 1000000)::bigint <= $7::bigint', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', 'coalesce(a.applicant_type, d.applicant_type) = $4::text', 'a.applicant_type = $4::text', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', "'Code', CASE WHEN p.status = 'PENDING' THEN '' ELSE p.reason_code END", "'Code', p.reason_code", 'TestWalletConsolePairs'),
+        (sql, 'ops_wallet.sql.go', "'Reference', CASE WHEN p.status = 'PENDING' THEN '' ELSE p.reference END", "'Reference', p.reference", 'TestWalletConsolePairs'),
+        (sql, 'ops_wallet.sql.go', "AND now.at >= p.created_at + interval '168 hours' THEN", 'AND false THEN', 'TestWalletConsolePairs'),
+        (sql, 'ops_wallet.sql.go', '(a.version = $3::bigint OR $3::bigint = 0)', '($3::bigint >= 0)', 'TestWalletConsoleReview'),
+        (sql, 'ops_wallet.sql.go', 'AND e.version = a.version)', 'AND e.version <= a.version)', 'TestWalletConsoleReview'),
+        (sql, 'ops_wallet.sql.go', "'Note', e.note_cipher IS NOT NULL", "'Note', false", 'TestWalletConsoleReview'),
+        (sql, 'wallet_review.sql.go', "clock_timestamp() >= created_at + interval '168 hours'", 'clock_timestamp() < created_at', 'TestWalletConsolePairs'),
+        (sql, 'wallet_review.sql.go', '(p.review_id = $2::text OR p.decision_request = $2::text)', 'p.review_id = $2::text', 'TestWalletConsolePairs'),
+        # The review of a request for recovery.
+        (store, 'ops_recovery.go', 'if at.ReviewedBy == "" {', 'if false {', 'TestWalletRecoveryFund'),
+        (store, 'ops_recovery.go', 'case d.seen == nil:\n\t\treturn kyc.NotOpen, nil', 'case d.seen == nil:\n\t\treturn "", nil', 'TestWalletRecoveryGuards'),
+        (store, 'ops_recovery.go', 'case lost && at.ApplicationID == "":', 'case false:', 'TestWalletRecoveryGuards'),
+        (store, 'ops_recovery.go', ' || !at.Current:', ':', 'TestWalletRecoveryRaces'),
+        (store, 'ops_recovery.go', 'if _, err = f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.Entity, Uid: uid}); err != nil {', 'if err != nil {', 'TestWalletRecoveryRaces'),
+        (store, 'ops_recovery.go', 'First: r.Status == kyc.SecondWaits', 'First: true', 'TestWalletRecoveryConsole'),
+        (store, 'ops_recovery.go', 'err == nil && !same {', 'err == nil && !same && false {', 'TestWalletRecoveryConsole'),
+        (store, 'ops_recovery.go', 'recoveryRules.Cooldown', 'walletauth.Day/2', 'TestWalletRecoveryConsole'),
+        (store, 'ops_recovery.go', 'FundRevision: at.FundRevision}', '}', 'TestWalletRecoveryFund'),
+        (store, 'ops_recovery.go', 'c.Last, c.At = rows[size-1].RecoveryID, rows[size-1].SubmittedUs', 'c.Last, c.At = "0", rows[size-1].SubmittedUs', 'TestWalletRecoveryList'),
+        (store, 'hedge_resume.go', 'if ops.Compliance(action) {', 'if false {', 'TestWalletRecoveryConsole'),
+        (store, 'wallet_auth.go', 'Valid: who.sources[0].current != nil', 'Valid: true', 'TestWalletRecoveryDeadline'),
+        (ops, 'access.go', ' || q.Resource == "wallet-recovery"', '', 'TestWalletRecoveryConsole'),
+        (sql, 'ops_wallet.sql.go', "CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text", 'r.review_reason::text', 'TestWalletRecoveryConsole'),
+        (sql, 'ops_wallet.sql.go', "AND e.version = v.version AND e.to_status = 'APPROVED_INTERNAL')", 'AND e.version = v.version)', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', 'AND e.version = v.version AND e.to_status', 'AND e.to_status', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', ' AND p.purged_at IS NULL', '', 'TestWalletRecoveryGuards'),
+        (store, 'ops_recovery.go', 'err != nil || !there {', 'err != nil || !there && false {', 'TestWalletReviewerLeaves'),
+        (store, 'wallet_review.go', 'err != nil || !there {', 'err != nil || !there && false {', 'TestWalletReviewerLeaves'),
+        (store, 'ops_recovery.go', 'err == nil && !row.Enabled', 'false', 'TestWalletReviewerLeaves'),
+        (store, 'ops_recovery.go', 'return slices.Contains(p.Grants, identity.WalletCompliance), err', 'return p.Principal != "" || slices.Contains(p.Grants, identity.WalletCompliance), err', 'TestWalletReviewerLeaves'),
+        (sql, 'identity.sql.go', 'SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE', 'SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2', 'TestWalletReviewerLeaves'),
+        (sql, 'ops_wallet.sql.go', "w.status = 'REJECTED_KYC_VENDOR' AND d.content_sha256", "w.status = 'REJECTED_KYC_VENDOR' AND false AND d.content_sha256", 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', 'd.content_sha256 = p.content_sha256', 'd.attachment_id = p.attachment_id', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', "AND w.status = 'REJECTED_KYC_VENDOR' AND", 'AND', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', "s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT')", "s.step = 'KYC_SUBMIT' AND false)", 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', ' AND p.papers IS NOT NULL', '', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', 'p.slot = ANY ($2::text[])', '$2::text[] IS NOT NULL', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', 'v.entity_id = r.entity_id AND v.uid = r.uid', 'v.entity_id = r.entity_id', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', 'ORDER BY v.submitted_at DESC, v.version DESC', 'ORDER BY v.submitted_at, v.version', 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', "clock_timestamp() THEN 'EXPIRED'\n    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress", "clock_timestamp() AND false THEN 'EXPIRED'\n    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress", 'TestWalletRecoveryDeadline'),
+        (sql, 'ops_wallet.sql.go', "clock_timestamp() THEN 'EXPIRED'\n    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS state", "clock_timestamp() AND false THEN 'EXPIRED'\n    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS state", 'TestWalletRecoveryDeadline'),
+        (sql, 'ops_wallet.sql.go', '(r.reviewed_by IS NOT NULL)::boolean AS agreed', '(r.decided_by IS NOT NULL)::boolean AS agreed', 'TestWalletRecoveryList'),
+        (sql, 'ops_wallet.sql.go', 'ORDER BY submitted_us DESC, r.recovery_id DESC', 'ORDER BY submitted_us, r.recovery_id DESC', 'TestWalletRecoveryList'),
+        (sql, 'ops_wallet.sql.go', 'ORDER BY submitted_us DESC, r.recovery_id DESC', 'ORDER BY submitted_us DESC, r.recovery_id', 'TestWalletRecoveryList'),
+        (sql, 'ops_wallet.sql.go', ' OR r.recovery_id = $5::text)', ')', 'TestWalletRecoveryList'),
+        (sql, 'ops_wallet.sql.go', '(extract(epoch FROM r.created_at) * 1000000)::bigint < $7::bigint', '(extract(epoch FROM r.created_at) * 1000000)::bigint <= $7::bigint', 'TestWalletRecoveryList'),
+        (sql, 'wallet_rekey.sql.go', 'reason_cipher = coalesce($1, reason_cipher), reason_key_version = CASE', 'reason_key_version = CASE', 'TestWalletFinalRefusal'),
+    ]:
+        probe(*case)
+
+
 def register(probe):
     wallet_ledger(probe)
     wallet_tables(probe)
@@ -1039,6 +1115,7 @@ def register(probe):
     wallet_security(probe)
     wallet_kyc(probe)
     kyc_review(probe)
+    wallet_console(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
@@ -1213,6 +1290,7 @@ def register(probe):
         ("internal/app/halts", "halts.go", "\tTrusted   = 12", "\tTrusted   = 4", "TestHaltsTakeTurns"),
         ("internal/app/halts", "halts.go", "\t\t\troom = 0\n", "\t\t\troom += 0\n", "TestHaltsTakeTurns"),
         ("internal/app/halts", "halts.go", "context.WithTimeout(r.base, Attempt)\n\t\tout, err", "context.WithTimeout(r.base, 3*Attempt)\n\t\tout, err", "TestHaltOnSilentLine"),
+        (pg, "permission.go", "once := func() error { return s.withDecisionSlot(ctx, x.Action, t, business) }", "once := func() error {\n\t\tdefer func() { a.request.Arrived = time.Time{} }()\n\t\treturn s.withDecisionSlot(ctx, x.Action, t, business)\n\t}", "TestHaltOnDeadlock"),
         (db, "identity.sql.go", "access_limits.used<$5", "access_limits.used<=$5", "TestIdentityConcurrentBudget"),
         (db, "identity.sql.go", "access_limits.used<$4", "access_limits.used<=$4", "TestIdentityConcurrentBudget"),
         (db, "identity.sql.go", "access_limits.used<$6", "access_limits.used<=$6", "TestIdentityConcurrentBudget"),

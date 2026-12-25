@@ -107,10 +107,12 @@ func TestHaltOnSilentLine(t *testing.T) {
 			}()
 		}
 	}
+	// Nobody waits for silent lines at the end, whatever has gone wrong before.
+	defer s.line.refuse(true)
 	quick := func(a damAnswer, within time.Duration, number string) {
 		t.Helper()
 		if a.status != http.StatusOK || a.took > within {
-			t.Error(number, a)
+			t.Fatal(number, a)
 		}
 		expect(t, s.b, haltedBy, number)
 	}
@@ -132,7 +134,50 @@ func TestHaltOnSilentLine(t *testing.T) {
 	if took := time.Since(at); took > 5*time.Second {
 		t.Error("the pool keeps the process", took)
 	}
-	s.line.refuse(true)
+}
+
+// The database ends one of two transactions that wait for each other. The halt goes on, and
+// whoever could stop when it arrived still can, unless the session was taken away.
+func TestHaltOnDeadlock(t *testing.T) {
+	for name, c := range map[string]struct {
+		change string
+		status int
+	}{
+		"ran out":    {"UPDATE access_sessions SET (idle_until,deadline)=(SELECT at,at FROM (SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at)) WHERE principal=$1", http.StatusOK},
+		"taken away": {"DELETE FROM access_sessions WHERE principal=$1", http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openHaltSites(t)
+			hers := s.lead.login(t)
+			answer := make(chan damAnswer, 1)
+			requireOK(t, pgx.BeginFunc(t.Context(), s.a, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(t.Context(), "INSERT INTO execution_locks(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING"); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(t.Context(), "SELECT 1 FROM execution_locks FOR UPDATE"); err != nil {
+					return err
+				}
+				go func() { answer <- s.order(hers, "tangled") }()
+				var waits bool
+				for end := time.Now().Add(time.Second); !waits && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+					if err := tx.QueryRow(t.Context(), "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
+						return err
+					}
+				}
+				if !waits {
+					return errors.New("the halt does not wait")
+				}
+				// The halt holds the session and has waited longer, so it is the one that ends.
+				_, err := tx.Exec(t.Context(), c.change, s.lead.user.Principal)
+				return err
+			}))
+			// Nothing else would have ended its wait as early.
+			if a := <-answer; a.status != c.status || a.took > 2500*time.Millisecond {
+				t.Fatal(a)
+			}
+			expect(t, s.b, haltedBy+"=$2", "tangled", c.status == http.StatusOK)
+		})
+	}
 }
 
 // The database refuses everybody, or loses its lines after the page has given up. The halt

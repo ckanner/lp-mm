@@ -1,13 +1,13 @@
 #!/bin/sh
 # Usage: sh scripts/check_go.sh from a checkout with the pinned tools in PATH.
-# Full run by default. CI runs "checks" next to four explicit mutation parts and
+# Full run by default. CI runs "checks" next to six explicit mutation parts and
 # matches every receipt.
 set -eu
 case "$#:${1-}" in
   0:) set -- all ;;
-  1:checks|1:first|1:second|1:third|1:fourth) ;;
+  1:checks|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth) ;;
   *)
-    echo 'expected no arguments, checks, first, second, third or fourth' >&2
+    echo 'expected no arguments, checks, first, second, third, fourth, fifth or sixth' >&2
     exit 1
     ;;
 esac

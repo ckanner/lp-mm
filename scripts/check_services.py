@@ -38,6 +38,14 @@ PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
 SIGNED_IN = set()
 
 
+def wallet_tables():
+    """The number that the program itself insists on before it starts. There is no second copy to forget."""
+    text = (local.BACKEND / "internal/bootstrap/runtime_database.go").read_text(encoding="utf-8")
+    found = re.findall(r"SELECT count\(\*\)=(\d+) FROM pg_class c", text)
+    require(len(found) == 1, "程序中的钱包表数不是恰好一处")
+    return int(found[0])
+
+
 # The synthetic market needs the test program for the worker, the seed and the
 # platform that quotes from it. The other processes run the released program.
 RELEASED = "lpmm-release"
@@ -136,7 +144,7 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 52, "钱包业务表数量不符")
+    require(len(tables) == wallet_tables(), "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
@@ -215,7 +223,7 @@ def check_local(root):
         svc.tls(root)
         for action in ("migrate", "seed"):
             svc.maintenance(root, action)
-        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json")]
+        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")]
         svc.maintenance(root, "onboard", "test-alpha")
         other = (root / "users-test-alpha.json").read_bytes()
         svc.maintenance(root, "onboard", "test-alpha")
@@ -260,7 +268,7 @@ def check_local(root):
         svc.maintenance(root, "seed")
         check_registry(root)
         check_wallet_roles(root)
-        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
+        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")],
                 "重启或初始化重放改变了凭证")
         # Neither API depends on its sibling or the worker to read the primary.
         with check_service(root, "web-platform"), check_service(root, "platform"):

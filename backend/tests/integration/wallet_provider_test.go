@@ -40,6 +40,10 @@ const sentAt = "level one"
 func (c *customers) reviews(t *testing.T, d *walletTables, keys inboxKeys) *reviews {
 	t.Helper()
 	r := &reviews{d: d, store: c.store, keys: keys}
+	// Whoever agrees first has to be there when the second one does.
+	d.run(t, `INSERT INTO access_users(entity_id,principal,revision,profile,salt,password_hash,encrypted_factor,enabled)
+		VALUES('issuer','ops-2',1,'{"Organization":"issuer","Principal":"ops-2","Role":"operator","Grants":["WALLET_COMPLIANCE"]}',
+			decode(repeat('00',16),'hex'),sha256('x'),decode(repeat('00',60),'hex'),true) ON CONFLICT DO NOTHING`)
 	var err error
 	r.KycChannel, err = postgres.NewKycChannel(c.store, keys.sealer(t, 1), func(_ context.Context, i inbox.Incident) { r.alarms = append(r.alarms, i) },
 		kyc.Channel{Provider: simkyc.Provider, Environment: "sandbox", Level: sentAt, Types: []string{kyc.Individual}, Lease: time.Minute})
@@ -59,13 +63,36 @@ func (r *reviews) order(t *testing.T, action kyc.Action, app string, version int
 	if action == kyc.Reject {
 		o.Reason = "Send it again."
 	}
+	if action.Paired() {
+		o.Note = "Heard the customer."
+	}
 	requireOK(t, r.d.a.QueryRow(t.Context(), "SELECT revision FROM kyc_applications WHERE application_id=$1 AND version=$2", app, version).Scan(&o.Revision))
 	return o
 }
 
+// asked is an order that somebody else has opened first, where it needs two people.
+func (r *reviews) asked(t *testing.T, action kyc.Action, app string, version int64) (kyc.Order, error) {
+	t.Helper()
+	o := r.order(t, action, app, version)
+	if !action.Paired() {
+		return o, nil
+	}
+	first := r.order(t, action, app, version)
+	first.By, o.Pair = "ops-2", first.RequestID
+	got, err := r.store.ReviewApplication(t.Context(), first)
+	if err == nil && (got.Outcome != kyc.SecondWaits || got.Pair != first.RequestID || got.Revision != first.Revision) {
+		t.Fatal("one person was enough", got)
+	}
+	return o, err
+}
+
 func (r *reviews) decide(t *testing.T, action kyc.Action, app string, version int64, want string) kyc.Verdict {
 	t.Helper()
-	got, err := r.store.ReviewApplication(t.Context(), r.order(t, action, app, version))
+	o, err := r.asked(t, action, app, version)
+	var got kyc.Verdict
+	if err == nil {
+		got, err = r.store.ReviewApplication(t.Context(), o)
+	}
 	if codeOf(err) != want {
 		t.Fatalf("%s: want %q, got %v", action, want, err)
 	}
@@ -1340,7 +1367,14 @@ func TestWalletReviewDisputed(t *testing.T) {
 	r.decide(t, kyc.Close, "app1", 2, "")
 	r.decide(t, kyc.Resume, "app1", 1, "")
 	r.decide(t, kyc.Suspend, "app1", 1, "")
+	// The dispute comes between the two people. Nothing of the agreement stays.
+	second, err := r.asked(t, kyc.Resume, "app1", 1)
+	requireOK(t, err)
 	d.run(t, dispute+"1")
+	if _, err = r.store.ReviewApplication(t.Context(), second); codeOf(err) != "KYC_DISPUTED" {
+		t.Error("agreed in a dispute", err)
+	}
+	expect(t, d.b, "(SELECT status='PENDING' FROM kyc_paired_reviews WHERE review_id=$1)", second.Pair)
 	r.decide(t, kyc.Resume, "app1", 1, "KYC_DISPUTED")
 }
 
@@ -1429,8 +1463,8 @@ func TestWalletFinalRefusal(t *testing.T) {
 	}
 
 	// The release and the next version at the same moment.
-	order := r.order(t, kyc.Release, draft.ID, 2)
-	order.Note = "Heard the customer."
+	order, err := r.asked(t, kyc.Release, draft.ID, 2)
+	requireOK(t, err)
 	first, second := both(func() error { _, err := c.store.ReviewApplication(ctx, order); return err }, func() error { return submit(elsewhere, "S3") })
 	if first != nil || second != nil && codeOf(second) != "CONFLICT" {
 		t.Fatal("neither before nor after", first, second)
@@ -1456,7 +1490,7 @@ func TestWalletFinalRefusal(t *testing.T) {
 	if _, err := next.store.ReviewApplication(ctx, order); err != nil {
 		t.Fatal("does not open any more", err)
 	}
-	expect(t, d.b, "(SELECT note_key_version=2 FROM kyc_review_events WHERE request_id=$1)", order.RequestID)
+	expect(t, d.b, "(SELECT (reason_key_version,decision_key_version)=(2,2) FROM kyc_paired_reviews WHERE decision_request=$1)", order.RequestID)
 }
 
 // counted reads every document like a real provider, and loses answers on demand.

@@ -12,13 +12,14 @@ else:
     import probe_budget
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = ("first", "second", "third", "fourth", "fifth", "sixth")
+PARTS = ("first", "second", "third", "fourth", "fifth", "sixth",
+         "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth")
 # Three jobs run the complete integration suite, each in its own random order,
 # so that a test depending on its predecessor rarely slips through. The others
 # only mutate.
 SUITES = ("suite", "repeat", "again")
 # Update only after reviewing the change to the mutation inventory.
-EXPECTED = (1002, 564)
+EXPECTED = (1070, 593)
 
 
 def plan(part):

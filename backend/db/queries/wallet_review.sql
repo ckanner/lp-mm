@@ -1,6 +1,6 @@
 -- How an application moves on. Lock order: the event of the inbox, the guard of
 -- the request number, the fact, the application, its step, the wallet account and
--- at last the question. Whoever waits for a lock reads the row again afterwards.
+-- at last the question. A review by two people comes right behind the application. Whoever waits for a lock reads the row again afterwards.
 
 -- name: LockKycApplication :one
 SELECT a.uid, a.applicant_type, a.purpose, a.status, a.revision, a.refusal_final, (a.released_at IS NOT NULL)::boolean AS released, u.locale
@@ -9,7 +9,7 @@ WHERE a.entity_id = sqlc.arg(entity_id) AND a.application_id = sqlc.arg(applicat
 
 -- name: KycReviewRequest :one
 -- What an earlier request with this number has decided.
-SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference,
+SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference, coalesce(e.paired_review, '')::text AS paired_review,
     e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = sqlc.arg(entity_id) AND e.request_id = sqlc.arg(request_id)::text;
@@ -21,11 +21,40 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 
 -- name: AddKycReview :one
 INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason, request_id, reference,
-    note_cipher, note_key_version)
+    note_cipher, note_key_version, paired_review)
 VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(revision), sqlc.arg(actor), sqlc.arg(source), sqlc.arg(from_status), sqlc.arg(to_status),
     sqlc.arg(reason_code), sqlc.arg(customer_reason), nullif(sqlc.arg(request_id)::text, ''), nullif(sqlc.arg(reference)::text, ''),
-    sqlc.arg(note_cipher), CASE WHEN sqlc.arg(note_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END)
+    sqlc.arg(note_cipher), CASE WHEN sqlc.arg(note_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END, nullif(sqlc.arg(paired_review)::text, ''))
 RETURNING created_at;
+
+-- name: AddKycPair :one
+-- The first of two people. The application is locked, and stands where they want to change it.
+INSERT INTO kyc_paired_reviews (entity_id, review_id, application_id, version, kind, revision, proposed_by, reason_code, reference, reason_cipher, reason_key_version)
+VALUES (sqlc.arg(entity_id), sqlc.arg(review_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(kind), sqlc.arg(revision), sqlc.arg(proposed_by), sqlc.arg(reason_code), sqlc.arg(reference),
+    sqlc.arg(reason_cipher), sqlc.arg(key_version))
+RETURNING created_at;
+
+-- name: LockKycPair :one
+-- By its number, or without one the review that waits. A week after it was opened nobody can agree on it any more.
+SELECT review_id, application_id, version, kind, revision, status, proposed_by, reason_code, reference, (clock_timestamp() >= created_at + interval '168 hours')::boolean AS expired
+FROM kyc_paired_reviews
+WHERE entity_id = sqlc.arg(entity_id) AND CASE WHEN sqlc.arg(review_id)::text <> '' THEN review_id = sqlc.arg(review_id)::text
+    ELSE application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND kind = sqlc.arg(kind) AND status = 'PENDING' END FOR UPDATE;
+
+-- name: EndKycPair :one
+UPDATE kyc_paired_reviews SET status = sqlc.arg(status), decided_by = sqlc.arg(decided_by)::text, decision_request = nullif(sqlc.arg(decision_request)::text, ''), decision_code = nullif(sqlc.arg(decision_code)::text, ''),
+    decision_reference = nullif(sqlc.arg(decision_reference)::text, ''), decision_cipher = sqlc.arg(decision_cipher), decision_key_version = CASE WHEN sqlc.arg(decision_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END,
+    decided_at = clock_timestamp()
+WHERE entity_id = sqlc.arg(entity_id) AND review_id = sqlc.arg(review_id)
+RETURNING decided_at::timestamptz AS decided_at;
+
+-- name: KycPairRequest :one
+-- What an earlier request with this number has opened or ended.
+SELECT a.uid, p.review_id, p.application_id, p.version, p.kind, p.revision, p.status, p.proposed_by, p.reason_code, p.reference, p.reason_cipher, p.reason_key_version, p.created_at,
+    coalesce(p.decided_by, '')::text AS decided_by, coalesce(p.decision_request, '')::text AS decision_request, coalesce(p.decision_code, '')::text AS decision_code, coalesce(p.decision_reference, '')::text AS decision_reference,
+    p.decision_cipher, coalesce(p.decision_key_version, 0)::integer AS decision_key_version, coalesce(p.decided_at, p.created_at)::timestamptz AS decided_at
+FROM kyc_paired_reviews p JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE p.entity_id = sqlc.arg(entity_id) AND (p.review_id = sqlc.arg(request_id)::text OR p.decision_request = sqlc.arg(request_id)::text);
 
 -- name: SetWalletAccountStatus :execrows
 UPDATE wallet_accounts SET status = sqlc.arg(status) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid);

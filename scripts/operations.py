@@ -66,6 +66,11 @@ MODELS = {
     "allocated": "Receipt", "userChanged": "Receipt", "issue": "Failure",
     "limitLowered": "Receipt",
     "endedCase": "ReviewCase", "hedgeResume": "HedgeResume", "resumed": "Receipt",
+    "wallet.customers": "WalletCustomerPage", "wallet.application": "WalletApplication", "wallet.suspended": "WalletApplication",
+    "wallet.decision": "WalletDecision", "wallet.proposal": "WalletDecision", "wallet.consent": "WalletDecision",
+    "wallet.decided": "Receipt", "wallet.proposed": "Receipt",
+    "wallet.recoveries": "WalletRecoveryPage", "wallet.recovery": "WalletRecovery", "wallet.released": "WalletRecovery",
+    "wallet.agreement": "RecoveryDecision", "wallet.refusal": "RecoveryDecision", "wallet.agreed": "Receipt", "wallet.expired": "Receipt",
 }
 REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
@@ -106,6 +111,10 @@ READ = {
     "Obligation": ("按收付时间与流水号倒序读取，凭据内按核销时间与序号倒序。单凭据可跨页，续页重复来源并附后续核销。limit 计来源与核销组合，版本变化后从首页重读", "SETTLEMENT_READ"),
     "ReviewCase": ("查看外单及最新已核实证据", "EXTERNAL_READ"),
     "CustomerPage": ("查明确授权客户下的账号", "USER_ADMIN"),
+    "WalletCustomerPage": ("钱包客户列表。姓名与邮箱已脱敏，UID 与申请号只做精确匹配。未开户或没有余额权限时 balance 为 null", "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE。余额另需 BALANCE_READ"),
+    "WalletApplication": ("开户申请某一版本的脱敏资料、附件状态、事件链与送审进度，省略 version 为最新版。待第二人决定的复核单不含原因", "WALLET_COMPLIANCE"),
+    "WalletRecoveryPage": ("恢复申请列表，只说明是否已有一人同意，不含人员编号与理由。满 7 天即显示 EXPIRED", "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE"),
+    "WalletRecovery": ("一份恢复申请、随附证件与可比对的开户证件的状态。第一人的理由在作出决定后才显示。不含活体核验", "WALLET_COMPLIANCE"),
 }
 WRITE = {
     "PreviewMovement": ("核对已发生的收付与凭据，预览全部分录、净额与警告，不占用申请号", PAYMENT + " + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"),
@@ -130,6 +139,8 @@ WRITE = {
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
+    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -139,6 +150,18 @@ ERRORS = {
     "503": "服务不可用或提交结果未知。只允许查询原操作号",
 }
 FIAT_CODES = ["AUD", "CAD", "CHF", "EUR", "GBP", "HKD", "JPY", "SGD", "USD"]
+WALLET_ACTIONS = ["APPROVE", "REJECT", "SUSPEND", "RESUME", "CLOSE", "RETRY", "RELEASE"]
+RECOVERY = {
+    "kind": ["LOST_TOTP", "LOST_FUND_PASSWORD"],
+    "status": ["PENDING_REVIEW", "APPROVED", "REJECTED", "EXPIRED", "SUPERSEDED"],
+}
+WALLET = {
+    "kind": ["", "INDIVIDUAL", "BUSINESS"],
+    "content": ["SHOWN", "NONE", "LOCKED", "UNREADABLE", "UNKNOWN"],
+    "group": ["UNSUBMITTED", "PENDING", "APPROVED", "REJECTED", "OTHER"],
+    "status": ["UNSUBMITTED", "PENDING_INTERNAL", "APPROVED_INTERNAL", "REJECTED_INTERNAL", "PENDING_KYC_VENDOR", "APPROVED_KYC_VENDOR", "REJECTED_KYC_VENDOR",
+               "PENDING_VA_PROVIDER", "REJECTED_VA_PROVIDER", "VA_OPENED", "ALLOCATING_ADDRESSES", "PROVISIONING_REVIEW", "ACTIVE", "SUSPENDED", "CLOSED", "RENEWED"],
+}
 ENUMS = {
     "ReviewPage.source": ["LIVE", "RECEIPT"],
     "ReviewFill.comparison": ["NEW", "SAME", "DIFFERENT"],
@@ -172,7 +195,25 @@ ENUMS = {
     "Obligation.reviewReason": ["OVERDUE", "EARLY_DELIVERY", "REVERSED", "DISPUTED"],
     "Obligation.state": ["RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"],
     "Leg.type": ["SPOT", "FX", "ANCHOR"],
-    "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH"],
+    "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH", "SECOND_REVIEW_AWAITED", "SECOND_REVIEW_REFUSED", "SECOND_REVIEW_EXPIRED"],
+    **{f"{model}.{name}": values for name, values in WALLET.items() for model in ("WalletCustomer", "WalletApplication")},
+    "WalletApplication.purpose": ["OPENING", "RENEWAL"],
+    "WalletApplication.userStatus": ["ACTIVE", "DISABLED"],
+    "WalletApplication.accountStatus": ["", "PROVISIONING", "ACTIVE", "SUSPENDED"],
+    "WalletApplication.actions": WALLET_ACTIONS,
+    "WalletDecision.action": WALLET_ACTIONS, "WalletDecision.consent": ["", "AGREE", "REFUSE"],
+    "WalletField.tier": ["BASIC", "PII", "SENSITIVE"],
+    "WalletPaper.state": ["QUARANTINED", "CLEAN", "REJECTED", "PURGED"],
+    "WalletEvent.source": ["CUSTOMER", "OPERATOR", "KYC_VENDOR", "VA_PROVIDER", "SYSTEM"],
+    "WalletReview.action": ["RESUME", "RELEASE"],
+    "WalletReview.state": ["PENDING", "APPROVED", "REJECTED", "EXPIRED"],
+    "WalletStep.status": ["PENDING", "SENDING", "UNKNOWN", "DONE", "FAILED"],
+    "WalletChannel.status": ["ONLINE", "DEGRADED", "DISCONNECTED", "UNKNOWN"],
+    **{f"{model}.{name}": values for name, values in RECOVERY.items() for model in ("WalletRecoveryItem", "WalletRecovery")},
+    "WalletRecovery.userStatus": ["ACTIVE", "DISABLED"],
+    "WalletRecovery.applicationStatus": ["", *WALLET["status"][1:]],
+    "WalletRecovery.actions": ["AGREE", "REFUSE"], "RecoveryDecision.consent": ["AGREE", "REFUSE"],
+    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "APPROVAL_NOT_OPEN", "FIRST_REVIEW_LAPSED"],
     "Receipt.notice": ["BAND_TIGHTENED"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
@@ -401,6 +442,18 @@ def field_type(model, name, go):
             micro = True
             spec["description"] = "原履约截止时间，UTC 六位小数。状态和待复核原因由服务端按当前截点判定。"
         spec.update(format="date-time", pattern=STAMP.replace("{3}", "{6}") if micro else STAMP)
+    if model.startswith("Wallet") and name.endswith("At"):
+        spec.update(format="date-time", pattern=STAMP)
+    if model in ("WalletCustomer", "WalletApplication") and name in ("version", "latestVersion", "revision", "schemaVersion"):
+        spec.update(pattern="^[1-9][0-9]*$" if model == "WalletApplication" else "^([1-9][0-9]*)?$")
+    if model == "WalletRecovery" and name == "version":
+        spec.update(pattern="^([1-9][0-9]*)?$", description="enrolled 所属的开户申请版本。没有可比对的证件时为空")
+    if model == "WalletRecovery" and name == "blocked":
+        spec.update(description="当前人员不能同意的原因。留空即可以同意，或申请已经结束。提交时服务端重新核对。")
+    if model == "WalletCustomer" and name == "balance":
+        spec.update(pattern=NUM, description="USD 可用余额。没有账户或没有权限时为 null，与零不同。")
+    if name == "content" and model in ("WalletCustomer", "WalletApplication"):
+        spec.update(description="SHOWN 可显示。NONE 尚未提交。LOCKED 本进程没有密钥。UNREADABLE 现有密钥解不开。UNKNOWN 不认识该版字段表，不用其他版本代替。")
     if model in ("ReviewCase", "ReviewPreview", "ReviewFill") and name in ("clientId", "remoteId", "fillId"):
         spec.update(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
     if model in ("ReviewPreview", "ReviewFill") and name in ("filled", "quantity", "price", "fee"):
@@ -457,6 +510,17 @@ def field_type(model, name, go):
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
+        if model == "RecoveryDecision" and name == "reason":
+            spec.update(maxLength=500, description="内部理由，两人都必填。不进回执与日志")
+        if model == "WalletDecision":
+            spec.update({
+                "version": {"pattern": "^[1-9][0-9]*$"},
+                "pairId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "答复哪一张两人复核单。留空即发起新单"},
+                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填"},
+                "reference": {"pattern": ID, "description": "依据编号，不填自由文本"},
+                "customerReason": {"maxLength": 500, "description": "只用于拒绝，客户可见"},
+                "note": {"maxLength": 2000, "description": "内部备注，加密保存。两人复核的双方必填。不进回执与日志"},
+            }.get(name, {}))
         if model == "HedgeResume" and name == "filled":
             spec.update(pattern=NUM, description="查得的累计成交量，未成交填 0。与服务端当前值不同即拒绝")
         if name == "amount":
@@ -846,6 +910,16 @@ def routes():
                     "view": ["layer", "currency", "issues"], "tab": ["balances", "settlement", "fees"],
                     "layer": ["TRIAL", "TRADING", "EXTERNAL", "ORDER", "SETTLEMENT"],
                     "referenceType": ["JOURNAL", "ORDER", "CLIENT_ORDER", "HEDGE", "OPERATION"]}[name]}
+            elif kind == "wallet-customers" and name in ("status", "kind"):
+                prop = {"type": "string", "enum": WALLET["group"] if name == "status" else WALLET["kind"][1:]}
+            elif kind == "wallet-recoveries" and name in ("status", "kind"):
+                prop = {"type": "string", "enum": RECOVERY[name]}
+            elif kind == "wallet-recoveries" and name == "search":
+                prop = {"type": "string", "pattern": ID, "description": "UID 或申请编号，精确匹配。"}
+            elif kind == "wallet-customers" and name == "search":
+                prop = {"type": "string", "pattern": ID, "description": "UID 或申请号，精确匹配。姓名与邮箱加密保存，不能搜索。"}
+            elif name == "version":
+                prop = {"type": "string", "pattern": "^[1-9][0-9]*$"}
             elif name == "status":
                 prop = {"type": "string", "enum": ["ACTIVE", "DISABLED"]}
             elif name == "ownerKind":
@@ -996,7 +1070,7 @@ def main():
     examples.update({"history." + name: body for name, body in history.items()})
     for prefix, fixture in (("literal", "recon-literal"), ("movement", "movements"), ("outbound", "payment-registry"),
                             ("batch", "reconciliation-pages"), ("approved", "rule-details"),
-                            ("record", "rule-history"), ("setup", "pair-setup")):
+                            ("record", "rule-history"), ("setup", "pair-setup"), ("wallet", "wallet-review")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
         examples.update({prefix + "." + k: v for k, v in data.items()})
     examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])

@@ -235,6 +235,14 @@ def spec_sources(root):
     # A JSON string literal is also a valid Go string literal.
     go.extend(f"{symbol} = {json.dumps(text, ensure_ascii=False)}" for symbol, text in texts.items())
     go.append(")")
+    # What a customer has submitted is read by the table of its own version. Only the staff do that.
+    old = [path.read_text(encoding="utf-8") for path in sorted((root / "kyc-archive").glob("*.json"))]
+    known = [json.loads(text, object_pairs_hook=unique_keys)["version"] for text in (*old, texts["KycFields"])]
+    if sorted(known) != list(range(min(known), max(known) + 1)) or known[-1] != max(known):
+        raise SystemExit(f"字段表版本缺失或重复: {known}")
+    go.extend(("", "// KycArchive holds the earlier versions of KycFields.", "var KycArchive = []string{"))
+    go.extend(json.dumps(text, ensure_ascii=False) + "," for text in old)
+    go.append("}")
     ts = [header]
     for symbol, text in texts.items():
         ts.append(f"export const {symbol[0].lower() + symbol[1:]} = {text.strip()} as const;")

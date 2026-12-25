@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -42,6 +43,12 @@ func opsExamples(t *testing.T) map[string]json.RawMessage {
 	if err != nil || json.Unmarshal(finance, &examples) != nil {
 		t.Fatal("finance fixtures")
 	}
+	customers, err := os.ReadFile("../../../../web/test/fixtures/wallet-review.json")
+	var desk map[string]json.RawMessage
+	if err != nil || json.Unmarshal(customers, &desk) != nil {
+		t.Fatal("wallet fixtures")
+	}
+	examples["walletDecision"], examples["recoveryDecision"] = desk["decision"], desk["agreement"]
 	entries, err := os.ReadFile("../../../../web/test/fixtures/movements.json")
 	var moves map[string]json.RawMessage
 	if err != nil || json.Unmarshal(entries, &moves) != nil {
@@ -141,6 +148,12 @@ func TestOpsListener(t *testing.T) {
 			if c, ok := in.Command.(ops.Followup); ok && c.Batch != "B-301" {
 				t.Fatal(c)
 			}
+			if c, ok := in.Command.(ops.WalletDecision); ok && (c.ApplicationID != "B-301" || c.Version != "2" || c.ExpectedVersion != "1" || c.Action != "REJECT" || c.ReasonCode != "DOCUMENT_BLURRED") {
+				t.Fatal(c)
+			}
+			if c, ok := in.Command.(ops.RecoveryDecision); ok && (c.RecoveryID != "B-301" || c.Consent != "AGREE" || c.Reason != "证件与开户资料一致") {
+				t.Fatal(c)
+			}
 			if c, ok := in.Command.(ops.Review); ok && c.ExternalID != "B-301" {
 				t.Fatal(c)
 			}
@@ -151,6 +164,41 @@ func TestOpsListener(t *testing.T) {
 	}
 	if calls != len(consoleRoutes) {
 		t.Fatal(calls)
+	}
+	const customer = "/ops/v1/wallet/"
+	call("GET", customer+"customers?status=REFUSED&kind=INDIVIDUAL&search=abc&from=2026-12-01T00:00:00.000Z&until=2026-12-02T00:00:00.000Z&limit=20&cursor=next", "", 200)
+	if in.Query != (ops.Query{Resource: "wallet-customers", Status: "REFUSED", Kind: "INDIVIDUAL", Search: "abc", From: "2026-12-01T00:00:00.000Z", Until: "2026-12-02T00:00:00.000Z", Limit: 20, Cursor: "next"}) {
+		t.Fatal("a filter of the customers is lost", in.Query)
+	}
+	call("GET", customer+"applications/APP-1?version=2", "", 200)
+	if in.Query != (ops.Query{Resource: "wallet-application", ID: "APP-1", Version: "2"}) {
+		t.Fatal("another version", in.Query)
+	}
+	for _, bad := range []string{"customers?version=2", "customers?email=a", "customers?limit=201", "applications/APP-1?version=", "applications/APP-1?version=1&version=2", "applications/APP-1?limit=2"} {
+		call("GET", customer+bad, "", 400)
+	}
+	decision := string(examples["walletDecision"])
+	for _, change := range [][2]string{{"{", `{"actor":"compliance-b",`}, {"{", `{"applicationId":"APP-2",`}, {`"note"`, `"Note"`}, {`"consent": ""`, `"consent": null`}} {
+		altered := strings.Replace(decision, change[0], change[1], 1)
+		if altered == decision {
+			t.Fatal("test failed to alter the decision")
+		}
+		call("POST", customer+"applications/APP-1/decisions", altered, 400)
+	}
+	call("GET", customer+"recoveries?status=EXPIRED&kind=LOST_TOTP&search=abc&from=2026-12-01T00:00:00.000Z&until=2026-12-02T00:00:00.000Z&limit=20&cursor=next", "", 200)
+	if in.Query != (ops.Query{Resource: "wallet-recoveries", Status: "EXPIRED", Kind: "LOST_TOTP", Search: "abc", From: "2026-12-01T00:00:00.000Z", Until: "2026-12-02T00:00:00.000Z", Limit: 20, Cursor: "next"}) {
+		t.Fatal("a filter of the recoveries is lost", in.Query)
+	}
+	for _, bad := range []string{"recoveries?version=2", "recoveries/REC-1?version=1", "recoveries/REC-1?limit=2"} {
+		call("GET", customer+bad, "", 400)
+	}
+	agreement := string(examples["recoveryDecision"])
+	for _, change := range [][2]string{{"{", `{"actor":"compliance-b",`}, {"{", `{"recoveryId":"REC-2",`}, {`"reason"`, `"Reason"`}} {
+		altered := strings.Replace(agreement, change[0], change[1], 1)
+		if altered == agreement {
+			t.Fatal("test failed to alter the decision")
+		}
+		call("POST", customer+"recoveries/REC-1/decisions", altered, 400)
 	}
 	const register = "/ops/v1/movements"
 	const preview = register + "/preview"
@@ -339,7 +387,9 @@ func TestOpsListener(t *testing.T) {
 	if _, err := opsBody("unknown", nil, "", ""); err != id.ErrInvalid {
 		t.Fatal(err)
 	}
-	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422} {
+	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422,
+		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NotOpen: 409, kyc.Lapsed: 409, kyc.Unopened: 422,
+		ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
 	}

@@ -334,6 +334,29 @@ func (q *Queries) HaltSession(ctx context.Context, arg HaltSessionParams) (HaltS
 	return i, err
 }
 
+const holdReviewer = `-- name: HoldReviewer :one
+SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE
+`
+
+type HoldReviewerParams struct {
+	EntityID  string
+	Principal string
+}
+
+type HoldReviewerRow struct {
+	Profile []byte
+	Enabled bool
+}
+
+// The agreement of a first person takes effect by the decision of a second one.
+// Nobody takes the right away from the first one in between.
+func (q *Queries) HoldReviewer(ctx context.Context, arg HoldReviewerParams) (HoldReviewerRow, error) {
+	row := q.db.QueryRow(ctx, holdReviewer, arg.EntityID, arg.Principal)
+	var i HoldReviewerRow
+	err := row.Scan(&i.Profile, &i.Enabled)
+	return i, err
+}
+
 const identityTime = `-- name: IdentityTime :one
 SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
 `

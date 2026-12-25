@@ -47,6 +47,11 @@ func TestConsoleAdmission(t *testing.T) {
 		{Request{Command: Review{}}, id.Access{Action: id.Configure, Resource: "EXTERNAL_REVIEW"}},
 		{Request{Command: HedgeResume{}}, id.Access{Action: id.RestoreSending, Resource: "HEDGE_RESUME"}},
 		{Request{Command: Allocation{}}, id.Access{Action: id.Configure, Resource: "SETTLEMENT_ALLOCATE"}},
+		{Request{Command: WalletDecision{}}, id.Access{Action: id.Configure, Resource: id.WalletCompliance}},
+		{Request{Command: RecoveryDecision{}}, id.Access{Action: id.Configure, Resource: id.WalletCompliance}},
+		{Request{Query: Query{Resource: "wallet-application", ID: "A1", Version: "2"}}, id.Access{Action: id.OpsView, Resource: "wallet-application:A1"}},
+		{Request{Query: Query{Resource: "wallet-recovery", ID: "REC1"}}, id.Access{Action: id.OpsView, Resource: "wallet-recovery:REC1"}},
+		{Request{Query: Query{Resource: "wallet-customers"}}, id.Access{Action: id.OpsView, Resource: "wallet-customers"}},
 	} {
 		a, e := tc.r.Access()
 		if a != tc.want || e != nil {

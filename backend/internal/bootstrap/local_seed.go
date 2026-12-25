@@ -125,10 +125,31 @@ func newScenario(at time.Time, venue string, authKey, bankKey []byte, extra ...r
 	return x, x.prepare(append(localDirectory(venue), extra...))
 }
 
+// walletStaff has the logins of the people who look after the wallet customers.
+// It stands beside users.json, which names one person for each role.
+const walletStaff = "wallet-staff.json"
+
+// staffProfiles are two people who review applications, because some of that
+// takes two, and one who only sees the list. All of them are made up.
+func staffProfiles() []id.Profile {
+	person := func(name string, role id.Role, grant string) id.Profile {
+		return id.Profile{Organization: issuer, Principal: name, Role: role, Grants: []string{"OPS_CONTEXT", "HEALTH_READ", "BALANCE_READ", grant}}
+	}
+	return []id.Profile{person("compliance-a", id.Operator, id.WalletCompliance), person("compliance-b", id.Operator, id.WalletCompliance), person("wallet-viewer", id.OpsReader, id.WalletCustomers)}
+}
+
 // Argon2 and enrollment run before a database transaction is acquired.
 // Generated passwords and OTP material go only to the protected handoff file.
 func (x *localScenario) enroll(root string, accounts []id.Profile) error {
-	users := map[id.Role]demoUser{}
+	return x.enrollAs(filepath.Join(root, "users.json"), accounts, func(p id.Profile) string { return string(p.Role) })
+}
+
+func (x *localScenario) enrollStaff(root string) error {
+	return x.enrollAs(filepath.Join(root, walletStaff), staffProfiles(), func(p id.Profile) string { return p.Principal })
+}
+
+func (x *localScenario) enrollAs(path string, accounts []id.Profile, name func(id.Profile) string) error {
+	users := map[string]demoUser{}
 	for _, p := range accounts {
 		pass, seed := rand.Text(), secret()
 		c, err := x.auth.Enroll(p.Organization, p.Principal, pass, seed)
@@ -138,9 +159,9 @@ func (x *localScenario) enroll(root string, accounts []id.Profile) error {
 			return err
 		}
 		x.identities = append(x.identities, postgres.IdentityChange{Profile: p, Credential: c, Enabled: true})
-		users[p.Role] = demoUser{p.Principal, pass, encoded}
+		users[name(p)] = demoUser{p.Principal, pass, encoded}
 	}
-	file, err := os.OpenFile(filepath.Join(root, "users.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}

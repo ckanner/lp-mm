@@ -764,7 +764,8 @@ grep -qF "$(base64 -w 0 /etc/octo-login/auth)" /srv/lpmm/keys.json""")
 
 def rebuild(steps, runner, given, count):
     """The answer to every failure. What was there before is moved and never written to."""
-    before, keys = content("/srv/lpmm/data"), must("root", "sha256sum < /srv/lpmm/keys.json")
+    seeded = ("keys.json", "users.json", "wallet-staff.json")
+    before, files = content("/srv/lpmm/data"), {name: must("root", f"sha256sum < /srv/lpmm/{name}") for name in seeded}
     still = tool("date", 'case "$*" in *%Y*) echo 20260101T000000Z ;; *) exec /usr/bin/date "$@" ;; esac')
     must("lpmm", "mkdir /srv/lpmm/old-20260101T000000Z")
     steps.refuse("N1", "留存目录已存在", "等一秒后重跑", path=still, **given)
@@ -782,8 +783,8 @@ def rebuild(steps, runner, given, count):
     grant()
     must("root", "sleep 1")
     build(steps, given, count)
-    require(content(old + "/data") == before and must("root", f"sha256sum < {old}/keys.json") == keys, "旧数据没有原样留存")
-    require(must("root", "sha256sum < /srv/lpmm/keys.json") != keys, "新库沿用了旧密钥")
+    require(content(old + "/data") == before and all(must("root", f"sha256sum < {old}/{name}") == was for name, was in files.items()), "旧数据没有原样留存")
+    require(all(must("root", f"sha256sum < /srv/lpmm/{name}") != was for name, was in files.items()), "新库沿用了旧密钥或旧账号")
     steps.run("N2")
     must("root", "cmp /srv/lpmm/keys.json /etc/octoport/wallet-api/keys.json")
     must("root", "rm /etc/octoport/worker/keys.json; mv /etc/octoport/worker /etc/octoport/away")
