@@ -44,7 +44,8 @@ const (
 	// KeyMissing repeats with every attempt until the old key is back. Nothing
 	// has been decided and the funds stay reserved.
 	KeyMissing IncidentKind = "KEY_MISSING"
-	// NeedsPerson means that an event has failed too often and waits for Release.
+	// NeedsPerson means that an event has failed too often and waits for Release, or
+	// that it is about something that has ended here without an answer.
 	NeedsPerson IncidentKind = "NEEDS_PERSON"
 	// Refused means that the store could not hold what a genuine event says. Its
 	// bytes are filed as unreadable, under the subject of the incident.

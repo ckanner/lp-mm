@@ -75,8 +75,8 @@ func (c *KycChannel) Take(ctx context.Context, worker string) (job kyc.Job, foun
 		job = kyc.Job{Task: kyc.Find, ID: row.ApplicationID, Type: row.ApplicantType, Version: row.Version, RequestID: row.RequestID, Reference: row.ExternalReference, Owner: worker}
 		lease := c.channel.Lease.Microseconds()
 		if row.Status != "PENDING" {
-			held, err := f.q.ReserveKycStep(ctx, db.ReserveKycStepParams{EntityID: s.entity, ApplicationID: row.ApplicationID, Version: row.Version, LeaseUs: lease})
-			job.Attempt, job.Due, found = held.Attempts, moment(held.DueAt), err == nil
+			held, err := f.q.ReserveKycStep(ctx, db.ReserveKycStepParams{EntityID: s.entity, ApplicationID: row.ApplicationID, Version: row.Version, LeaseOwner: worker, LeaseUs: lease})
+			job.Attempt, job.Due, found = held.Searches, moment(held.DueAt), err == nil
 			return granted, err
 		}
 		job.Task = kyc.Send
@@ -115,17 +115,18 @@ func (c *KycChannel) question(ctx context.Context, f *Facts, worker string) (kyc
 var taken = map[kyc.Task]string{kyc.Send: "SENDING", kyc.Find: "UNKNOWN"}
 
 // theirs is the step of a job while the caller still has it. Whoever comes too
-// late may not write anything: the step belongs to somebody else by now.
+// late may not write anything: the step belongs to somebody else by now. The number
+// of the claim says so, and never a time, which others may move.
 func (c *KycChannel) theirs(ctx context.Context, f *Facts, job kyc.Job) (db.LockKycStepRow, bool, error) {
 	at, err := c.auth.step(ctx, f, job.ID, job.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return at, false, nil
 	}
-	held := at.LeaseOwner == job.Owner
+	number := at.Attempts
 	if job.Task == kyc.Find {
-		held = moment(at.DueAt).Equal(job.Due)
+		number = at.Searches
 	}
-	return at, held && at.Status == taken[job.Task] && at.Attempts == job.Attempt && c.has(at), err
+	return at, at.LeaseOwner == job.Owner && at.Status == taken[job.Task] && number == job.Attempt && c.has(at), err
 }
 
 // has tells whether the request went to this provider.
@@ -166,6 +167,7 @@ func (c *KycChannel) Settle(ctx context.Context, job kyc.Job, r kyc.Result) (pla
 	}
 	s := c.auth
 	var wrong error
+	var over bool // Nobody can ask about it any more.
 	err = s.decide(ctx, "settle kyc step", func(f *Facts) (walletauth.Refusal, error) {
 		plan, wrong = kyc.Plan{}, nil
 		if err := s.guard(ctx, f, job.ID, job.Version); err != nil {
@@ -175,11 +177,13 @@ func (c *KycChannel) Settle(ctx context.Context, job kyc.Job, r kyc.Result) (pla
 		if err != nil || !mine {
 			return walletauth.ErrConflict, err
 		}
-		plan, wrong = r.Settle(kyc.Step{Status: at.Status, Reference: at.ExternalReference, Code: at.ErrorCode, Tries: int(at.Attempts - at.Forgiven), Since: at.Now.Time.Sub(at.SentAt.Time)})
+		plan, wrong = r.Settle(kyc.Step{Status: at.Status, Reference: at.ExternalReference, Code: at.ErrorCode, Tries: int(at.Attempts - at.Forgiven), Since: at.Now.Time.Sub(at.SentAt.Time),
+			Heard: at.Heard, Asked: at.Now.Time.Sub(at.SearchedAt.Time)})
 		if wrong != nil {
 			return granted, nil
 		}
 		done := plan.Status == "DONE"
+		over = plan.Status == "FAILED" && !plan.Resend
 		wait := pgtype.Int8{Int64: plan.Wait.Microseconds(), Valid: plan.Wait > 0 && !done}
 		if err = f.q.SettleKycStep(ctx, db.SettleKycStepParams{EntityID: s.entity, ApplicationID: job.ID, Version: job.Version, Status: plan.Status, ErrorCode: plan.Code, ExternalReference: r.Reference, WaitUs: wait}); err != nil {
 			return granted, err
@@ -189,7 +193,11 @@ func (c *KycChannel) Settle(ctx context.Context, job kyc.Job, r kyc.Result) (pla
 		}
 		if done && plan.Wait > 0 {
 			_, err = f.q.AskChannelLookup(ctx, db.AskChannelLookupParams{EntityID: s.entity, Provider: c.channel.Provider, Environment: c.channel.Environment, Kind: string(ports.EventDecision),
-				Reference: kycRequest(job.ID, job.Version), Recorded: true, WaitUs: plan.Wait.Microseconds()})
+				Reference: kycRequest(job.ID, job.Version), Recorded: true, WaitUs: plan.Wait.Microseconds(), GapUs: inbox.Gap.Microseconds()})
+		}
+		if over {
+			// A message that comes later is counted at the step.
+			err = f.q.CloseChannelLookup(ctx, db.CloseChannelLookupParams{EntityID: s.entity, Kind: string(ports.EventDecision), Reference: kycRequest(job.ID, job.Version)})
 		}
 		return granted, err
 	})
@@ -199,7 +207,7 @@ func (c *KycChannel) Settle(ctx context.Context, job kyc.Job, r kyc.Result) (pla
 	if err != nil {
 		return kyc.Plan{}, err
 	}
-	if plan.Status == "FAILED" && !plan.Resend {
+	if over {
 		c.needed(ctx, job.ID, job.Version, inbox.Source{Channel: inbox.Query, Reference: plan.Code})
 	}
 	return plan, nil
@@ -303,19 +311,29 @@ func (c *KycChannel) Heard(ctx context.Context, x *InboxTx, change inbox.Change)
 	return c.needed(ctx, id, version, change.Source), x.fail(err)
 }
 
-// knows makes a search come at once if the provider speaks of a request that
-// nobody here knows the end of. Everything else about it is a question.
+// knows makes a search come sooner if the provider speaks of a request that nobody
+// here knows the end of. Everything else about it is a question, unless the request
+// has failed or was closed before it arrived. Nobody would ever ask that one.
 func (c *KycChannel) knows(ctx context.Context, x *InboxTx, e inbox.Event) (inbox.Standing, error) {
-	request := e.Detail["application_id"] + ":" + e.Detail["version"]
-	known, err := x.q.KnowsKycRequest(ctx, db.KnowsKycRequestParams{EntityID: x.entity, RequestID: request, Provider: c.channel.Provider, Environment: c.channel.Environment})
-	if err != nil || !known || e.Key.Provider != c.channel.Provider {
-		return inbox.Stranger, x.fail(err)
+	if e.Key.Provider != c.channel.Provider {
+		return inbox.Stranger, nil
 	}
-	return inbox.Recorded, x.fail(x.q.HurryKycStep(ctx, db.HurryKycStepParams{EntityID: x.entity, RequestID: request}))
+	request := e.Detail["application_id"] + ":" + e.Detail["version"]
+	open, err := x.q.KnowsKycRequest(ctx, db.KnowsKycRequestParams{EntityID: x.entity, RequestID: request, Provider: c.channel.Provider, Environment: c.channel.Environment})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inbox.Stranger, nil
+	}
+	if err == nil {
+		err = x.q.HurryKycStep(ctx, db.HurryKycStepParams{EntityID: x.entity, RequestID: request, GapUs: inbox.Gap.Microseconds()})
+	}
+	if !open {
+		return inbox.Ended, x.fail(err)
+	}
+	return inbox.Recorded, x.fail(err)
 }
 
 // Listener is for the messages of the provider. They move nothing, and only make
-// the next question come at once.
+// the next question come sooner.
 func (c *KycChannel) Listener() inbox.Listener[*InboxTx] {
 	return inbox.Listener[*InboxTx]{Environment: c.channel.Environment, Rules: map[ports.EventKind]inbox.Rule[*InboxTx]{ports.EventDecision: {
 		Lock:  func(e inbox.Event) string { return "kyc:" + e.Detail["application_id"] + ":" + e.Detail["version"] },
@@ -330,7 +348,7 @@ func (c *KycChannel) Merger() *inbox.Merger[*InboxTx] { return c.merger }
 func (s *WalletAuth) KycBacklog(ctx context.Context) (out kyc.Backlog, err error) {
 	err = s.decide(ctx, "read kyc backlog", func(f *Facts) (walletauth.Refusal, error) {
 		row, err := f.q.KycBacklog(ctx, s.entity)
-		out = kyc.Backlog{Unsent: row.Unsent, Waiting: row.Waiting, Reviewing: row.Reviewing, Failed: row.Failed, Lost: row.Lost, Divergent: row.Divergent, Oldest: moment(row.Oldest)}
+		out = kyc.Backlog{Unsent: row.Unsent, Waiting: row.Waiting, Reviewing: row.Reviewing, Failed: row.Failed, Lost: row.Lost, Divergent: row.Divergent, Heard: row.Heard, Oldest: moment(row.Oldest)}
 		return granted, err
 	})
 	return out, err

@@ -25,8 +25,9 @@ var held, over = countOf("GuardChannel", 1), countOf("CloseChannelLookup", 1)
 func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 
 // asked is where the request to the provider stands.
+// asked is a step that was looked up five times, the last time four seconds ago.
 func asked(status, owner, reference, code string, attempts, forgiven int32) sqlStep {
-	return rowOf("LockKycStep", status, pgText("sim"), pgText("sandbox"), attempts, forgiven, owner, stamp(walletAt), stamp(walletAt.Add(-time.Hour)), reference, code, stamp(walletAt))
+	return rowOf("LockKycStep", status, pgText("sim"), pgText("sandbox"), attempts, forgiven, owner, int32(5), stamp(walletAt.Add(-4*time.Second)), false, stamp(walletAt.Add(-time.Hour)), reference, code, stamp(walletAt))
 }
 
 func staffOrder(action kyc.Action) kyc.Order {
@@ -56,7 +57,7 @@ func TestWalletReviewApplication(t *testing.T) {
 		"reject":        {kyc.Reject, "PENDING_INTERNAL", "REJECTED_INTERNAL", nil},
 		"suspend":       {kyc.Suspend, "ACTIVE", "SUSPENDED", []sqlStep{countOf("SetWalletAccountStatus", 1)}},
 		"suspend early": {kyc.Suspend, "VA_OPENED", "PROVISIONING_REVIEW", nil},
-		"resume":        {kyc.Resume, "SUSPENDED", "ACTIVE", []sqlStep{countOf("SetWalletAccountStatus", 1)}},
+		"resume":        {kyc.Resume, "SUSPENDED", "ACTIVE", []sqlStep{rowOf("KycDisputed", false), countOf("SetWalletAccountStatus", 1)}},
 		"close":         {kyc.Close, "PENDING_KYC_VENDOR", "CLOSED", []sqlStep{shut, rowOf("KycBankOpen", false)}},
 		"retry":         {kyc.Retry, "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR", []sqlStep{asked("FAILED", "", "", "RATE_LIMITED", 5, 0), countOf("ResendKycStep", 1)}},
 	} {
@@ -94,6 +95,10 @@ func TestWalletReviewApplication(t *testing.T) {
 	again := []sqlStep{held, reviewed("PENDING_INTERNAL", 3, false, false), fresh, sqlError("AddKycStep", &pgconn.PgError{Code: "40P01"}), sqlError("GuardChannel", io.EOF)}
 	if err := walletRun(t, again, nil, review); err != walletauth.ErrUnknown {
 		t.Error("the second try", err)
+	}
+	in = staffOrder(kyc.Resume)
+	if err := walletRun(t, []sqlStep{held, reviewed("SUSPENDED", 3, false, false), fresh, rowOf("KycDisputed", true)}, nil, review); err != refuse(kyc.Disputed) {
+		t.Error("resumed in a dispute", err)
 	}
 	in = staffOrder(kyc.Suspend)
 	if err := walletRun(t, []sqlStep{held, reviewed("ACTIVE", 3, false, false), fresh, countOf("SetWalletAccountStatus", 0)}, nil, review); err != walletauth.ErrUnavailable {

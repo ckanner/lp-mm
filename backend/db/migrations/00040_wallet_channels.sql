@@ -157,7 +157,7 @@ CREATE TABLE channel_webhook_events (
     released_by text CHECK (released_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     release_reference text CHECK (release_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     released_at timestamptz,
-    disposition text CHECK (disposition IN ('TRIGGERED', 'UNKNOWN_REFERENCE', 'OVERLOADED', 'UNREADABLE')),
+    disposition text CHECK (disposition IN ('TRIGGERED', 'UNKNOWN_REFERENCE', 'OVERLOADED', 'ENDED', 'UNREADABLE')),
     reference text CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- The rest of the first result, or a repeat could not return the same.
     unverified boolean,
@@ -247,11 +247,15 @@ CREATE TABLE channel_lookups (
     claimed_by text CHECK (claimed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     claimed_until timestamptz,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- When it was asked last. The next one keeps its distance, however many
+    -- messages arrive.
+    asked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ended_at timestamptz,
     -- CLOSED means that nobody needs the answer any more.
     result text CHECK (result IN ('FINAL', 'NOT_FOUND', 'MISMATCH', 'DIVERGENT', 'EXHAUSTED', 'CLOSED')),
     CONSTRAINT channel_lookup_heard CHECK (claimed_triggers <= triggers),
+    CONSTRAINT channel_lookup_asked CHECK ((attempts = 0) = (asked_at IS NULL)),
     CONSTRAINT channel_lookup_claim CHECK (num_nonnulls(claimed_by, claimed_until) = CASE WHEN claimed_by IS NULL THEN 0 ELSE 2 END
         AND (claimed_by IS NULL OR claimed_triggers IS NOT NULL)),
     CONSTRAINT channel_lookup_end CHECK ((ended_at IS NULL) = (result IS NULL)
@@ -259,6 +263,7 @@ CREATE TABLE channel_lookups (
 );
 CREATE UNIQUE INDEX channel_lookup_open ON channel_lookups (entity_id, provider, environment, kind, reference) WHERE ended_at IS NULL;
 CREATE INDEX channel_lookup_due ON channel_lookups (entity_id, provider, environment, kind, recorded DESC, due_at) WHERE ended_at IS NULL;
+CREATE INDEX channel_lookup_last ON channel_lookups (entity_id, provider, environment, kind, reference, asked_at);
 
 -- +goose StatementBegin
 CREATE FUNCTION channel_lookup_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -270,6 +275,7 @@ BEGIN
         IF NEW.attempts <> OLD.attempts + 1 OR NEW.claimed_by IS NULL OR NEW.claimed_triggers <> NEW.triggers OR OLD.claimed_until > clock_timestamp() THEN
             RAISE EXCEPTION 'somebody else is asking' USING ERRCODE = 'LP013';
         END IF;
+        NEW.asked_at := clock_timestamp();
     ELSIF NEW.claimed_by IS NOT NULL AND (NEW.claimed_by, NEW.claimed_triggers) IS DISTINCT FROM (OLD.claimed_by, OLD.claimed_triggers) THEN
         RAISE EXCEPTION 'every question is an attempt' USING ERRCODE = 'LP013';
     END IF;

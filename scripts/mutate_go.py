@@ -896,7 +896,13 @@ def kyc_review():
     detect(engine, "steps.go", "wrong = wrong || sent || r.Reference != \"\" || r.Code != \"\"", "wrong = wrong || r.Reference != \"\" || r.Code != \"\"", "TestSettle")
     detect(engine, "steps.go", "[]string{NotFound, NotSubmitted, Lost, Divergent}", "[]string{NotFound, NotSubmitted, Divergent}", "TestSettle")
     detect(engine, "steps.go", "if at.Reference != \"\" && reference != at.Reference {", "if false {", "TestSettle")
-    detect(engine, "steps.go", "case search && at.Since < settled:", "case search && at.Since < 0:", "TestSettle")
+    detect(engine, "steps.go", "(at.Heard || at.Since < settled)", "(at.Heard || at.Since < 0)", "TestSettle")
+    # A message during a search neither takes the search away nor is it forgotten.
+    detect(engine, "steps.go", "(at.Heard || at.Since < settled)", "at.Since < settled", "TestSettle")
+    detect(engine, "steps.go", "if at.Heard && plan.Status == \"UNKNOWN\" {", "if false {", "TestSettle")
+    detect(engine, "steps.go", "if at.Heard && plan.Status == \"UNKNOWN\" {", "if plan.Status == \"UNKNOWN\" {", "TestSettle")
+    detect(engine, "steps.go", "max(inbox.Gap-at.Asked, time.Microsecond)", "time.Microsecond", "TestSettle")
+    detect(engine, "steps.go", "max(inbox.Gap-at.Asked, time.Microsecond)", "inbox.Gap - at.Asked", "TestSettle")
     detect(engine, "steps.go", "case search && reference != \"\":", "case search && false:", "TestSettle")
     detect(engine, "steps.go", "r.Answer != Refused && plan.Code", "plan.Code", "TestSettle")
     detect(engine, "steps.go", "plan.Code != Lost && ", "", "TestSettle")
@@ -921,12 +927,14 @@ def kyc_review():
     detect(store, "kyc_seals.go", "e.CustomerReason, e.RequestID, e.Reference)", "e.CustomerReason, e.RequestID)", "TestWalletNoteSeals")
     detect(store, "kyc_seals.go", "e.ApplicationID, e.Version, e.Revision, e.Actor", "e.ApplicationID, e.Version, e.Actor", "TestWalletNoteSeals")
     detect(store, "kyc_channel.go", "if auth == nil || !channel.Valid() {", "if auth == nil {", "TestKycChannelSetup")
-    detect(store, "kyc_channel.go", "held := at.LeaseOwner == job.Owner", "held := true", "TestKycSettle")
-    detect(store, "kyc_channel.go", "moment(at.DueAt).Equal(job.Due)", "true", "TestKycSettle")
-    detect(store, "kyc_channel.go", "at.Attempts == job.Attempt && ", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "return at, at.LeaseOwner == job.Owner && ", "return at, ", "TestKycSettle")
+    detect(store, "kyc_channel.go", "number = at.Searches", "number = at.Attempts", "TestKycSettle")
+    detect(store, "kyc_channel.go", "number == job.Attempt && ", "number >= job.Attempt && ", "TestKycSettle")
+    detect(store, "kyc_channel.go", "\t\tif over {\n", "\t\tif false {\n", "TestKycSettle")
+    detect(store, "wallet_review.go", "\t\tif action == kyc.Resume {", "\t\tif false {", "TestWalletReviewApplication")
     detect(store, "kyc_channel.go", "at.Provider.String == c.channel.Provider && ", "", "TestKycSettle")
     detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
-    detect(store, "kyc_channel.go", "if plan.Status == \"FAILED\" && !plan.Resend {", "if false {", "TestKycSettle")
+    detect(store, "kyc_channel.go", "over = plan.Status == \"FAILED\" && !plan.Resend", "over = false", "TestKycSettle")
     detect(store, "kyc_channel.go", " && at.ExternalReference != \"\" && at.ExternalReference != reference {", " && at.ExternalReference == \"?\" {", "TestKycRenew")
     detect(store, "kyc_channel.go", "at.Status == kyc.PendingVendor && step.ErrorCode", "step.ErrorCode", "TestKycLearn")
     detect(store, "kyc_channel.go", " && step.ErrorCode != kyc.Divergent && known", " && known", "TestKycLearn")
@@ -936,7 +944,8 @@ def kyc_review():
     detect(store, "kyc_channel.go", "if done && plan.Wait > 0 {", "if done {", "TestKycSettle")
     detect(store, "kyc_channel.go", "result = lookupDivergent //", "result = lookupFinal //", "TestKycQuestionEnds")
     detect(store, "kyc_channel.go", "\t\tcase waits:\n", "\t\tdefault:\n", "TestKycQuestionEnds")
-    detect(store, "kyc_channel.go", " || e.Key.Provider != c.channel.Provider {", " {", "TestKycListener")
+    detect(store, "kyc_channel.go", "if e.Key.Provider != c.channel.Provider {", "if false {", "TestKycListener")
+    detect(store, "kyc_channel.go", "return inbox.Ended, x.fail(err)", "return inbox.Recorded, x.fail(err)", "TestKycListener")
     detect(store, "kyc_channel.go", "\tif change.Disposition != inbox.Divergent {", "\tif change.Disposition == inbox.Unchanged {", "TestKycHeard")
     # A process that has lost its question leaves nothing of the answer.
     detect(store, "lookups.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestKycLearn")
@@ -1127,6 +1136,8 @@ def wallet_channels():
         ("internal/app/inbox", "lookup.go", "if !wanted || !named {", "if !wanted || !named && false {", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", 'if lock == "" {', "if false {", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "if standing == Stranger {", "if false {", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", "if standing == Ended {", "if false {", "TestStrangers"),
+        ("internal/app/inbox", "service.go", ", Unasked: NeedsPerson}", "}", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "ask.Recorded = standing == Recorded", "ask.Recorded = true", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "if !noted {", "if !noted && false {", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "kind == ports.EventUnreadable || ", 'kind == "" || ', "TestUnconfigured"),

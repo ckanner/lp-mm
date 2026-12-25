@@ -620,7 +620,7 @@ func TestInboxQuestions(t *testing.T) {
 		if got := source.args["GuardChannel"]; !slices.Equal(got, []any{"issuer", "deposit/T1"}) {
 			t.Error(got)
 		}
-		if got := source.args["AskChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), int64(0), int32(1 << 30)}) {
+		if got := source.args["AskChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), int64(0), inbox.Gap.Microseconds(), int32(1 << 30)}) {
 			t.Error(got)
 		}
 	}

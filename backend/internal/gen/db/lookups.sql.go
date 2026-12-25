@@ -14,12 +14,13 @@ import (
 const askChannelLookup = `-- name: AskChannelLookup :execrows
 INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at)
 SELECT $1, $2, $3, $4, $5, $6::boolean, $7::integer,
-    clock_timestamp() + $8::bigint * interval '1 microsecond'
+    greatest(clock_timestamp() + $8::bigint * interval '1 microsecond', (SELECT max(o.asked_at) FROM channel_lookups o WHERE o.entity_id = $1
+        AND o.provider = $2 AND o.environment = $3 AND o.kind = $4 AND o.reference = $5) + $9::bigint * interval '1 microsecond')
 WHERE $6::boolean
     OR EXISTS (SELECT FROM channel_lookups o WHERE o.entity_id = $1 AND o.provider = $2 AND o.environment = $3
         AND o.kind = $4 AND o.reference = $5 AND o.ended_at IS NULL)
     OR (SELECT count(*) FROM channel_lookups o WHERE o.entity_id = $1 AND o.provider = $2 AND o.environment = $3
-        AND o.kind = $4 AND NOT o.recorded AND o.ended_at IS NULL) < $9::integer
+        AND o.kind = $4 AND NOT o.recorded AND o.ended_at IS NULL) < $10::integer
 ON CONFLICT (entity_id, provider, environment, kind, reference) WHERE ended_at IS NULL
 DO UPDATE SET triggers = l.triggers + excluded.triggers, recorded = l.recorded OR excluded.recorded, due_at = least(l.due_at, excluded.due_at)
 `
@@ -33,11 +34,13 @@ type AskChannelLookupParams struct {
 	Recorded    bool
 	Triggers    int32
 	WaitUs      int64
+	GapUs       int64
 	Room        int32
 }
 
 // A message counts as one trigger, and a question of our own as none. An open
-// question only becomes due sooner. No row means that there is no room.
+// question only becomes due sooner, and never at once after the last one about the
+// same thing, also if that has ended. No row means that there is no room.
 func (q *Queries) AskChannelLookup(ctx context.Context, arg AskChannelLookupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, askChannelLookup,
 		arg.EntityID,
@@ -48,6 +51,7 @@ func (q *Queries) AskChannelLookup(ctx context.Context, arg AskChannelLookupPara
 		arg.Recorded,
 		arg.Triggers,
 		arg.WaitUs,
+		arg.GapUs,
 		arg.Room,
 	)
 	if err != nil {
@@ -120,13 +124,15 @@ const settleChannelLookup = `-- name: SettleChannelLookup :execrows
 UPDATE channel_lookups SET claimed_by = NULL, claimed_until = NULL,
     result = CASE WHEN triggers = claimed_triggers THEN $1::text END,
     ended_at = CASE WHEN triggers = claimed_triggers AND $1::text IS NOT NULL THEN clock_timestamp() END,
-    due_at = clock_timestamp() + CASE WHEN triggers = claimed_triggers THEN $2::bigint ELSE 0 END * interval '1 microsecond'
-WHERE lookup_id = $3 AND claimed_by = $4::text AND attempts = $5 AND ended_at IS NULL
+    due_at = CASE WHEN triggers = claimed_triggers THEN clock_timestamp() + $2::bigint * interval '1 microsecond'
+        ELSE greatest(clock_timestamp(), asked_at + $3::bigint * interval '1 microsecond') END
+WHERE lookup_id = $4 AND claimed_by = $5::text AND attempts = $6 AND ended_at IS NULL
 `
 
 type SettleChannelLookupParams struct {
 	Result    pgtype.Text
 	WaitUs    int64
+	GapUs     int64
 	LookupID  int64
 	ClaimedBy string
 	Attempt   int32
@@ -134,11 +140,13 @@ type SettleChannelLookupParams struct {
 
 // The last statement with an answer. No row means that somebody else has the
 // question by now, and then nothing of the answer may stay. Without a result the
-// question goes on after the wait. A message in the meantime asks again at once.
+// question goes on after the wait. A message in the meantime asks again as soon as
+// the gap allows.
 func (q *Queries) SettleChannelLookup(ctx context.Context, arg SettleChannelLookupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, settleChannelLookup,
 		arg.Result,
 		arg.WaitUs,
+		arg.GapUs,
 		arg.LookupID,
 		arg.ClaimedBy,
 		arg.Attempt,

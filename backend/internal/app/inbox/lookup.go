@@ -3,9 +3,16 @@ package inbox
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
+
+// Gap is the least time between two questions about the same thing that messages
+// have caused, by the clock of the database. The first message is asked about at
+// once. It is an engineering value and no number of any provider: a storm of
+// messages costs six questions a minute for one thing.
+const Gap = 10 * time.Second
 
 // Lookup is a question to a provider: what has become of this one thing? A message
 // only causes the question. The answer to it, or a line of a statement, is what
@@ -32,6 +39,9 @@ const (
 	Stranger Standing = iota
 	Expected          // It may concern us, for example a payment to one of our addresses.
 	Recorded          // There is a record of it.
+	// Ended is a record that nobody asks about any more. The rule has marked it,
+	// so that it is counted until a person has looked.
+	Ended
 )
 
 // Rule is what the business says about one kind of message.
@@ -41,8 +51,8 @@ type Rule[T Facts] struct {
 	// of them take that lock before anything else. Without a name the event is
 	// about a stranger.
 	Lock func(Event) string
-	// Knows runs under the lock. It may read and lock records, and may not write
-	// down anything that the message says.
+	// Knows runs under the lock. It may read, lock and mark records, and may not
+	// write down anything that the message says.
 	Knows func(context.Context, T, Event) (Standing, error)
 	// Room is how many questions about Expected things may be open at one
 	// provider. What does not fit in is found by the statement later.
@@ -94,6 +104,9 @@ func (l Listener[T]) hear(ctx context.Context, tx T, e Event) (Result, error) {
 	}
 	if standing == Stranger {
 		return stranger, nil
+	}
+	if standing == Ended {
+		return Result{Disposition: Unasked, Reference: ask.Reference}, nil
 	}
 	ask.Recorded = standing == Recorded
 	noted, err := tx.Trigger(ctx, ask, rule.Room)

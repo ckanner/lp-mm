@@ -332,7 +332,7 @@ func (s *Service[T]) consume(ctx context.Context, key Key) (Record, error) {
 	return r, err
 }
 
-var unasked = map[Disposition]IncidentKind{UnknownReference: Unheard, Overloaded: Crowded}
+var unasked = map[Disposition]IncidentKind{UnknownReference: Unheard, Overloaded: Crowded, Unasked: NeedsPerson}
 
 func (s *Service[T]) apply(ctx context.Context, tx T, e Event) (Result, error) {
 	if e.Kind != ports.EventUnreadable {

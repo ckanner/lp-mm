@@ -591,6 +591,9 @@ func TestStrangers(t *testing.T) {
 		"unknown": {rule: func(r *inbox.Rule[memTx]) {
 			r.Knows = func(context.Context, memTx, inbox.Event) (inbox.Standing, error) { return inbox.Stranger, nil }
 		}, want: inbox.UnknownReference, called: inbox.Unheard},
+		"ended": {rule: func(r *inbox.Rule[memTx]) {
+			r.Knows = func(context.Context, memTx, inbox.Event) (inbox.Standing, error) { return inbox.Ended, nil }
+		}, want: inbox.Unasked, called: inbox.NeedsPerson},
 		"no name to lock": {rule: func(r *inbox.Rule[memTx]) { r.Lock = func(inbox.Event) string { return "" } }, want: inbox.UnknownReference, called: inbox.Unheard},
 		"no rule":         {change: func(e *inbox.Event) { e.Kind = ports.EventTransfer }, want: inbox.UnknownReference, called: inbox.Unheard},
 		"other provider":  {change: func(e *inbox.Event) { e.Fact.Subject = "payout:simcobo:P1" }, want: inbox.UnknownReference, called: inbox.Unheard},

@@ -7,10 +7,12 @@ SELECT pg_advisory_xact_lock(hashtextextended('channel/' || sqlc.arg(entity_id):
 
 -- name: AskChannelLookup :execrows
 -- A message counts as one trigger, and a question of our own as none. An open
--- question only becomes due sooner. No row means that there is no room.
+-- question only becomes due sooner, and never at once after the last one about the
+-- same thing, also if that has ended. No row means that there is no room.
 INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at)
 SELECT sqlc.arg(entity_id), sqlc.arg(provider), sqlc.arg(environment), sqlc.arg(kind), sqlc.arg(reference), sqlc.arg(recorded)::boolean, sqlc.arg(triggers)::integer,
-    clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond'
+    greatest(clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond', (SELECT max(o.asked_at) FROM channel_lookups o WHERE o.entity_id = sqlc.arg(entity_id)
+        AND o.provider = sqlc.arg(provider) AND o.environment = sqlc.arg(environment) AND o.kind = sqlc.arg(kind) AND o.reference = sqlc.arg(reference)) + sqlc.arg(gap_us)::bigint * interval '1 microsecond')
 WHERE sqlc.arg(recorded)::boolean
     OR EXISTS (SELECT FROM channel_lookups o WHERE o.entity_id = sqlc.arg(entity_id) AND o.provider = sqlc.arg(provider) AND o.environment = sqlc.arg(environment)
         AND o.kind = sqlc.arg(kind) AND o.reference = sqlc.arg(reference) AND o.ended_at IS NULL)
@@ -28,11 +30,13 @@ WHERE lookup_id = sqlc.arg(lookup_id) RETURNING attempts, claimed_until;
 -- name: SettleChannelLookup :execrows
 -- The last statement with an answer. No row means that somebody else has the
 -- question by now, and then nothing of the answer may stay. Without a result the
--- question goes on after the wait. A message in the meantime asks again at once.
+-- question goes on after the wait. A message in the meantime asks again as soon as
+-- the gap allows.
 UPDATE channel_lookups SET claimed_by = NULL, claimed_until = NULL,
     result = CASE WHEN triggers = claimed_triggers THEN sqlc.narg(result)::text END,
     ended_at = CASE WHEN triggers = claimed_triggers AND sqlc.narg(result)::text IS NOT NULL THEN clock_timestamp() END,
-    due_at = clock_timestamp() + CASE WHEN triggers = claimed_triggers THEN sqlc.arg(wait_us)::bigint ELSE 0 END * interval '1 microsecond'
+    due_at = CASE WHEN triggers = claimed_triggers THEN clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond'
+        ELSE greatest(clock_timestamp(), asked_at + sqlc.arg(gap_us)::bigint * interval '1 microsecond') END
 WHERE lookup_id = sqlc.arg(lookup_id) AND claimed_by = sqlc.arg(claimed_by)::text AND attempts = sqlc.arg(attempt) AND ended_at IS NULL;
 
 -- name: CloseChannelLookup :exec

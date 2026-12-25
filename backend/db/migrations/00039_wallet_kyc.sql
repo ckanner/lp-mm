@@ -149,7 +149,8 @@ $$;
 CREATE TRIGGER kyc_applications_nothing_sent BEFORE UPDATE OF status ON kyc_applications
     FOR EACH ROW WHEN (NEW.status = 'CLOSED') EXECUTE FUNCTION kyc_nothing_sent();
 -- Two answers of the provider contradict each other. Until a person has looked,
--- the application neither ends with one of them nor goes on.
+-- the application neither ends with one of them nor goes on, and a suspended
+-- customer stays suspended, whichever of his versions it is about.
 -- +goose StatementBegin
 CREATE FUNCTION kyc_undisputed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -158,7 +159,8 @@ BEGIN
     -- Whoever marks it right now is waited for, so the mark is read after that.
     SELECT s.error_code INTO known FROM wallet_provisioning_steps s WHERE s.entity_id = NEW.entity_id AND s.application_id = NEW.application_id
         AND s.version = NEW.version AND s.step = 'KYC_SUBMIT' FOR SHARE;
-    IF known = 'DIVERGENT' THEN
+    IF known = 'DIVERGENT' OR NEW.status = 'ACTIVE' AND EXISTS (SELECT FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+        WHERE a.entity_id = NEW.entity_id AND a.uid = NEW.uid AND a.status <> 'CLOSED' AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT') THEN
         RAISE EXCEPTION 'the answers of the provider contradict each other' USING ERRCODE = 'LP013';
     END IF;
     RETURN NEW;
@@ -167,7 +169,7 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER kyc_applications_undisputed BEFORE UPDATE OF status ON kyc_applications
     FOR EACH ROW WHEN (NEW.status <> OLD.status AND (NEW.status IN ('APPROVED_KYC_VENDOR', 'REJECTED_KYC_VENDOR', 'RENEWED', 'PENDING_VA_PROVIDER', 'ALLOCATING_ADDRESSES')
-        OR OLD.status = 'ALLOCATING_ADDRESSES' AND NEW.status = 'ACTIVE')) EXECUTE FUNCTION kyc_undisputed();
+        OR NEW.status = 'ACTIVE')) EXECUTE FUNCTION kyc_undisputed();
 
 CREATE TABLE kyc_beneficial_owners (
     entity_id text NOT NULL,
@@ -514,11 +516,18 @@ CREATE TABLE wallet_provisioning_steps (
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     -- The attempts that no longer count, because a person asked for more.
     forgiven integer NOT NULL DEFAULT 0 CHECK (forgiven >= 0),
+    -- Who is sending it, or looking it up. The attempt or the search tells two
+    -- claims of one process apart. A time never does, because others may move it.
     lease_owner text CHECK (lease_owner ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     lease_until timestamptz,
+    searches integer NOT NULL DEFAULT 0 CHECK (searches >= 0),
+    searched_at timestamptz,
     -- When a process has to send it or look it up. Once it is done, channel_lookups
     -- says when the provider is asked for its decision. Nothing means a person, or nobody.
     due_at timestamptz DEFAULT clock_timestamp(),
+    -- The provider has sent a message about it since somebody took it, or since it
+    -- has failed.
+    heard_at timestamptz,
     -- The last moment at which something may have been sent.
     sent_at timestamptz,
     external_reference text CHECK (external_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
@@ -528,7 +537,8 @@ CREATE TABLE wallet_provisioning_steps (
     PRIMARY KEY (entity_id, application_id, version, step),
     CONSTRAINT wallet_step_request UNIQUE (entity_id, request_id),
     FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
-    CONSTRAINT wallet_step_lease CHECK (num_nonnulls(lease_owner, lease_until) = CASE status WHEN 'SENDING' THEN 2 ELSE 0 END),
+    CONSTRAINT wallet_step_lease CHECK (num_nonnulls(lease_owner, lease_until) = CASE WHEN status = 'SENDING' OR status = 'UNKNOWN' AND lease_owner IS NOT NULL THEN 2 ELSE 0 END),
+    CONSTRAINT wallet_step_searched CHECK ((searches = 0) = (searched_at IS NULL)),
     CONSTRAINT wallet_step_result CHECK (status <> 'DONE' OR external_reference IS NOT NULL),
     CONSTRAINT wallet_step_failure CHECK (status <> 'FAILED' OR error_code <> ''),
     CONSTRAINT wallet_step_sent CHECK (num_nonnulls(provider, environment, sent_at) = CASE attempts WHEN 0 THEN 0 ELSE 3 END AND forgiven <= attempts),
@@ -566,10 +576,19 @@ BEGIN
     IF OLD.error_code = 'DIVERGENT' AND (NEW.error_code <> 'DIVERGENT' OR NEW.status = 'SENDING' AND OLD.status <> 'SENDING') THEN
         RAISE EXCEPTION 'the contradiction is not settled' USING ERRCODE = 'LP013';
     END IF;
+    IF NEW.searches <> OLD.searches THEN
+        IF NEW.status <> 'UNKNOWN' OR NEW.lease_owner IS NULL OR NEW.searches <> OLD.searches + 1 OR OLD.lease_until > clock_timestamp() THEN
+            RAISE EXCEPTION 'somebody else is looking for it' USING ERRCODE = 'LP013';
+        END IF;
+        NEW.searched_at := clock_timestamp();
+    ELSIF NEW.status = 'UNKNOWN' AND NEW.lease_owner IS NOT NULL AND (NEW.status, NEW.lease_owner) IS DISTINCT FROM (OLD.status, OLD.lease_owner) THEN
+        RAISE EXCEPTION 'every search is counted' USING ERRCODE = 'LP013';
+    END IF;
     IF 'SENDING' IN (OLD.status, NEW.status) THEN
         NEW.sent_at := clock_timestamp();
     END IF;
-    IF NEW.status = 'SENDING' THEN
+    -- Nobody else gets it before that, whatever happens in the meantime.
+    IF NEW.lease_until IS NOT NULL THEN
         NEW.due_at := NEW.lease_until;
     END IF;
     RETURN NEW;
@@ -583,7 +602,7 @@ CREATE TRIGGER wallet_provisioning_steps_once_provider BEFORE UPDATE OF provider
 CREATE TRIGGER wallet_provisioning_steps_clock BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+status_at');
 CREATE TRIGGER wallet_provisioning_steps_columns BEFORE UPDATE OR DELETE ON wallet_provisioning_steps
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'provider', 'environment', 'attempts', 'forgiven', 'lease_owner', 'lease_until', 'due_at',
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'provider', 'environment', 'attempts', 'forgiven', 'lease_owner', 'lease_until', 'searches', 'due_at', 'heard_at',
         'external_reference', 'error_code', 'status_at');
 CREATE TRIGGER wallet_provisioning_steps_once_external_reference BEFORE UPDATE OF external_reference ON wallet_provisioning_steps
     FOR EACH ROW WHEN (OLD.external_reference IS NOT NULL AND NEW.external_reference IS DISTINCT FROM OLD.external_reference) EXECUTE FUNCTION wallet_once();

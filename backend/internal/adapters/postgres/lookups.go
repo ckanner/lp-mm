@@ -37,10 +37,10 @@ type inquiry struct {
 
 // answer is the last write of a transaction with an answer. The caller decides
 // whether that was the last word: without a result the question goes on after the
-// wait. Either way it is asked again at once if a message has come in between.
+// wait. Either way it is asked again after the gap if a message has come in between.
 func (f *Facts) answer(ctx context.Context, q inquiry, result string, wait time.Duration) error {
 	n, err := f.q.SettleChannelLookup(ctx, db.SettleChannelLookupParams{LookupID: q.id, ClaimedBy: q.by, Attempt: q.attempt,
-		Result: pgtype.Text{String: result, Valid: result != ""}, WaitUs: wait.Microseconds()})
+		Result: pgtype.Text{String: result, Valid: result != ""}, WaitUs: wait.Microseconds(), GapUs: inbox.Gap.Microseconds()})
 	if err == nil && n != 1 {
 		err = withdrawn{walletauth.ErrConflict}
 	}
@@ -56,6 +56,6 @@ func (x *InboxTx) Guard(ctx context.Context, name string) error {
 // take the last room, which does no harm.
 func (x *InboxTx) Trigger(ctx context.Context, q inbox.Lookup, room int) (bool, error) {
 	n, err := x.q.AskChannelLookup(ctx, db.AskChannelLookupParams{EntityID: x.entity, Provider: q.Provider, Environment: q.Environment, Kind: string(q.Kind),
-		Reference: q.Reference, Recorded: q.Recorded, Triggers: 1, Room: int32(min(room, 1<<30))})
+		Reference: q.Reference, Recorded: q.Recorded, Triggers: 1, GapUs: inbox.Gap.Microseconds(), Room: int32(min(room, 1<<30))})
 	return n == 1, x.fail(err)
 }

@@ -75,7 +75,7 @@ func TestWalletChannelTables(t *testing.T) {
 	expect(t, d.b, "(SELECT bool_and(created_at>now()-interval '1 hour' AND (ended_at IS NULL OR ended_at>created_at)) FROM channel_lookups)")
 	expect(t, d.b, "(SELECT bool_and(created_at>now()-interval '1 hour' AND (changed_at>created_at OR stage='NONE')) FROM channel_facts) AND (SELECT bool_and(recorded_at>now()-interval '1 hour') FROM channel_fact_seals)")
 	expect(t, d.b, "(SELECT bool_and(coalesce(suspended_at,released_at)>=received_at) FROM channel_webhook_events WHERE delivery_event_id IN ('e6','e7'))")
-	for _, disposition := range []string{"TRIGGERED", "UNKNOWN_REFERENCE", "OVERLOADED"} {
+	for _, disposition := range []string{"TRIGGERED", "UNKNOWN_REFERENCE", "OVERLOADED", "ENDED"} {
 		d.run(t, webhookEvent+"'e-"+disposition+"','issuer','PAYOUT',#e#,~e~,1,'{}')", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='"+disposition+"',unverified=false,processed_at=now() WHERE delivery_event_id='e-"+disposition+"'")
 	}
 	expect(t, d.b, "(SELECT bool_and(verified_at>=created_at) AND NOT bool_or(deleted_at<verified_at) FROM wallet_beneficiaries WHERE verified_at IS NOT NULL) AND (SELECT verified_at IS NULL FROM wallet_beneficiaries WHERE beneficiary_id='b3')")
@@ -191,6 +191,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"question ended over a message", "23514 channel_lookup_end", "UPDATE channel_lookups SET triggers=triggers+1 WHERE reference='p2';" + lookupEnd("p2", "FINAL")},
 		{"question answered by nobody", "LP013 nobody has asked", "UPDATE channel_lookups SET claimed_triggers=triggers,result='FINAL',ended_at=now() WHERE reference='p1'"},
 		{"message counted that never came", "23514 channel_lookup_heard", "UPDATE channel_lookups SET claimed_triggers=triggers+1 WHERE reference='p1'"},
+		{"question asked at no time", "23514 channel_lookup_asked", strings.Replace(lookup, "due_at)", "due_at,attempts)", 1) + "'PAYOUT','p9',true,1,now(),1)"},
 		{"question ended while it is asked", "23514 channel_lookup_end", "UPDATE channel_lookups SET result='FINAL',ended_at=now() WHERE reference='p2'"},
 		{"question ended without a result", "23514 channel_lookup_end", "UPDATE channel_lookups SET claimed_by=NULL,claimed_until=NULL,ended_at=now() WHERE reference='p2'"},
 		{"question with a text as its result", "23514 channel_lookups_result_check", lookupEnd("p2", "account 1 is closed")},

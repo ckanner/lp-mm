@@ -3,6 +3,8 @@ package kyc
 import (
 	"testing"
 	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 )
 
 func TestChannel(t *testing.T) {
@@ -39,6 +41,8 @@ func TestSettle(t *testing.T) {
 	}
 	named := func(s *Step) { s.Reference = "V1" }
 	disputed := func(s *Step) { s.Code = Divergent }
+	heard := func(s *Step) { s.Heard, s.Asked = true, 3*time.Second }
+	soon := inbox.Gap - 3*time.Second
 	for name, c := range map[string]struct {
 		at   Step
 		in   Result
@@ -61,6 +65,12 @@ func TestSettle(t *testing.T) {
 		"absent":                      {unknown, Result{Answer: Absent}, Plan{Status: "FAILED", Code: NotFound, Wait: time.Minute, Resend: true}},
 		"absent for the last time":    {with(unknown, func(s *Step) { s.Tries = 5 }), Result{Answer: Absent}, Plan{Status: "FAILED", Code: NotFound}},
 		"lost":                        {with(unknown, named), Result{Answer: Absent}, Plan{Status: "FAILED", Code: Lost}},
+		"absent, and heard of":        {with(unknown, heard), Result{Answer: Absent}, Plan{Status: "UNKNOWN", Code: "UNCONFIRMED", Wait: soon}},
+		"unfinished, and heard of":    {with(unknown, heard), Result{Answer: Unfinished, Reference: "V1"}, Plan{Status: "UNKNOWN", Code: "UNCONFIRMED", Wait: soon}},
+		"unclear, and heard of":       {with(sending, heard), Result{Answer: Unclear, Code: "TIMEOUT"}, Plan{Status: "UNKNOWN", Code: "TIMEOUT", Wait: soon}},
+		"unclear for long, and heard": {with(sending, func(s *Step) { s.Heard, s.Asked = true, time.Hour }), Result{Answer: Unclear, Code: "TIMEOUT"}, Plan{Status: "UNKNOWN", Code: "TIMEOUT", Wait: time.Microsecond}},
+		"filed, and heard of":         {with(unknown, heard), Result{Answer: Filed, Reference: "V1"}, Plan{Status: "DONE", Wait: 30 * time.Second}},
+		"refused, and heard of":       {with(sending, heard), Result{Answer: Refused, Code: "BAD"}, Plan{Status: "FAILED", Code: "BAD"}},
 		"unfinished too early":        {with(unknown, func(s *Step) { s.Since = 0 }), Result{Answer: Unfinished, Reference: "V1"}, Plan{Status: "UNKNOWN", Code: "UNCONFIRMED", Wait: 30 * time.Second}},
 		"unfinished":                  {unknown, Result{Answer: Unfinished, Reference: "V1"}, Plan{Status: "FAILED", Code: NotSubmitted, Wait: time.Minute, Resend: true}},
 		"unfinished as known":         {with(unknown, named), Result{Answer: Unfinished}, Plan{Status: "FAILED", Code: NotSubmitted, Wait: time.Minute, Resend: true}},

@@ -30,8 +30,8 @@ const (
 	Poll Task = "POLL" // Ask for the decision by the number of the provider.
 )
 
-// Job is one step that the caller has for a while. Owner, Attempt and Due prove
-// that it is still his when he reports.
+// Job is one step that the caller has for a while. Owner and Attempt prove that it
+// is still his when he reports. Due only says how long that lasts.
 type Job struct {
 	Task      Task
 	ID, Type  string
@@ -39,7 +39,7 @@ type Job struct {
 	RequestID string
 	Reference string // The number of the provider, once it is known.
 	Owner     string
-	Attempt   int32
+	Attempt   int32 // Of this task: which send, which search or which question.
 	Due       time.Time
 	Lookup    int64 // The question behind a POLL.
 }
@@ -82,6 +82,10 @@ type Step struct {
 	Status, Reference, Code string
 	Tries                   int           // Since a person has asked for more.
 	Since                   time.Duration // Since something may have been sent.
+	// Heard means that the provider has sent a message about the request since the
+	// caller took it. So it knows the request, whatever a search has found.
+	Heard bool
+	Asked time.Duration // Since the last search began.
 }
 
 // Plan is where it goes. Without a wait a person has to look, or nobody.
@@ -136,7 +140,7 @@ func (r Result) Settle(at Step) (Plan, error) {
 	switch search := r.Answer == Absent || r.Answer == Unfinished; {
 	case r.Answer == Filed:
 		plan = Plan{Status: "DONE", Wait: Pace(0)}
-	case search && at.Since < settled:
+	case search && (at.Heard || at.Since < settled):
 		plan.Code = "UNCONFIRMED" // Whoever has sent it may not be done yet.
 	case r.Answer == Unfinished:
 		plan = Plan{Status: "FAILED", Code: NotSubmitted}
@@ -146,6 +150,9 @@ func (r Result) Settle(at Step) (Plan, error) {
 		plan = Plan{Status: "FAILED", Code: NotFound}
 	case r.Answer != Unclear:
 		plan = Plan{Status: "FAILED", Code: r.Code}
+	}
+	if at.Heard && plan.Status == "UNKNOWN" {
+		plan.Wait = max(inbox.Gap-at.Asked, time.Microsecond)
 	}
 	if at.Code == Divergent {
 		plan.Code = Divergent // Nothing else is said about it any more.
@@ -159,7 +166,7 @@ func (r Result) Settle(at Step) (Plan, error) {
 	return plan, nil
 }
 
-// Backlog is for the monitor. Failed, Lost and Divergent above zero need a
+// Backlog is for the monitor. Failed, Lost, Divergent and Heard above zero need a
 // person. Lost is no ordinary failure: the request may never go again.
 type Backlog struct {
 	Unsent    int64 // Approved here, and not claimed by any process.
@@ -168,5 +175,6 @@ type Backlog struct {
 	Failed    int64
 	Lost      int64
 	Divergent int64
+	Heard     int64     // The provider speaks of a request that nobody asks about any more.
 	Oldest    time.Time // Since when the oldest of all these has a step.
 }

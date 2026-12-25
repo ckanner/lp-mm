@@ -44,6 +44,7 @@ func TestWalletReviewRules(t *testing.T) {
 		return fmt.Sprintf("%s'%s',%d,'%s','INDIVIDUAL','sub%d',1,#c#,1,~p~,1,0,1,3,'%s');%s'%s',%[3]d,'%[4]s',@%[4]sdoc@)", strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1),
 			app, version, uid, version, purpose, kycBind, app) + kycFirst(app, version, uid)
 	}
+	search := asked + "searches=searches+1,lease_owner='w1',lease_until={600} WHERE step='KYC_SUBMIT' AND application_id='app6'"
 	d.refuse(t, []refusal{
 		{"change without a revision", "LP013 changed by someone else", strings.Replace(moved("app1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL"), "revision=revision+1", "revision=revision", 1)},
 		{"change without its event", "LP016 needs its event", "UPDATE kyc_applications SET status='REJECTED_INTERNAL',revision=2 WHERE application_id='app1'"},
@@ -101,6 +102,13 @@ func TestWalletReviewRules(t *testing.T) {
 		{"open request that nobody looks at", "23514 wallet_step_due", ended("app6", "due_at=NULL")},
 		{"failure without a reason", "23514 wallet_step_failure", ended("app6", "status='FAILED',error_code=''")},
 		{"missing before it can have arrived", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='NOT_FOUND'")},
+		{"search without a claim", "LP013 somebody else", ended("app6", "searches=1")},
+		{"search counted twice", "LP013 somebody else", strings.Replace(search, "searches+1", "searches+2", 1)},
+		{"search that somebody else has", "LP013 somebody else", search + ";" + search},
+		{"search taken over without counting it", "LP013 every search", strings.Replace(search, "searches=searches+1,", "", 1)},
+		{"search after a send, not counted", "LP013 every search", claim("app2", 1) + ";" + strings.Replace(strings.Replace(search, "searches=searches+1,", "status='UNKNOWN',", 1), "app6", "app2", 1)},
+		{"search kept without an end", "23514 wallet_step_lease", strings.Replace(search, "lease_until={600}", "lease_until=NULL", 1)},
+		{"search at no time", "23514 wallet_step_searched", strings.Replace(kycStep, "request_id)", "request_id,searches)", 1) + "'app2',1,'VA_OPEN','q1',1)"},
 		{"lost without ever having a number", "LP013 may still arrive", asked + "status='UNKNOWN' WHERE false;" + ended("app6", "status='FAILED',error_code='REFERENCE_LOST'")},
 	})
 	disputed := strings.Join([]string{ended("app6", "status='FAILED',error_code='NOT_SENT'"), ended("app6", "status='PENDING',error_code='',due_at=now()"), ended("app6", "error_code='DIVERGENT',due_at=NULL")}, ";")

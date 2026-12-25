@@ -135,8 +135,16 @@ func (r *reviews) asks(t *testing.T, id, app string, version int, state port.Sta
 // later is what the clock does to every step and every question.
 func (r *reviews) later(t *testing.T, by string) {
 	t.Helper()
-	r.d.past(t, "UPDATE wallet_provisioning_steps SET due_at=due_at-interval '"+by+"',lease_until=lease_until-interval '"+by+"',sent_at=sent_at-interval '"+by+"',created_at=created_at-interval '"+by+"'")
-	r.d.past(t, "UPDATE channel_lookups SET due_at=due_at-interval '"+by+"',claimed_until=claimed_until-interval '"+by+"',created_at=created_at-interval '"+by+"'")
+	r.d.past(t, "UPDATE wallet_provisioning_steps SET due_at=due_at-interval '"+by+"',lease_until=lease_until-interval '"+by+"',sent_at=sent_at-interval '"+by+"',searched_at=searched_at-interval '"+by+"',heard_at=heard_at-interval '"+by+"',created_at=created_at-interval '"+by+"'")
+	r.d.past(t, "UPDATE kyc_applications SET status_at=status_at-interval '"+by+"'")
+	r.d.past(t, "UPDATE channel_lookups SET due_at=due_at-interval '"+by+"',asked_at=asked_at-interval '"+by+"',claimed_until=claimed_until-interval '"+by+"',created_at=created_at-interval '"+by+"'")
+}
+
+// gap is as long as a message has to wait after the last question.
+func (r *reviews) gap(t *testing.T) {
+	t.Helper()
+	r.take(t, "", "", 0)
+	r.later(t, "11 seconds")
 }
 
 func (r *reviews) stands(t *testing.T, app string, version int, want string) {
@@ -536,6 +544,7 @@ func TestWalletProviderMessages(t *testing.T) {
 	// the message says nothing new.
 	r.asks(t, "E2", "app1", 1, port.Approved)
 	r.learn(t, job, port.Pending, "", "PENDING_KYC_VENDOR")
+	r.gap(t)
 	// Still nothing, and no message. The question stays open all the same.
 	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Pending, "", "PENDING_KYC_VENDOR")
 	r.take(t, "", "", 0)
@@ -607,6 +616,7 @@ func TestWalletProviderContradiction(t *testing.T) {
 	r.asks(t, "E1", "app1", 1, port.Rejected)
 	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
 	r.asks(t, "E2", "app1", 1, port.Rejected)
+	r.gap(t)
 	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Rejected, "", "APPROVED_KYC_VENDOR")
 	if got, err := c.store.KycBacklog(t.Context()); err != nil || got.Divergent != 1 || got.Failed != 0 || len(r.alarms) != 1 || r.alarms[0].Subject != "kyc:simkyc:app1:1" || r.alarms[0].Kind != inbox.NeedsPerson {
 		t.Fatal("nobody was called", got, r.alarms, err)
@@ -712,6 +722,7 @@ func TestWalletProviderQuestions(t *testing.T) {
 		t.Fatal("answered after the end", err)
 	}
 	r.asks(t, "E1", "app2", 1, port.Approved)
+	r.gap(t) // Counted from the question that was closed.
 	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Pending, "", "CLOSED")
 	r.take(t, "", "", 0)
 	expect(t, d.b, "(SELECT array_agg(result ORDER BY lookup_id)=ARRAY['CLOSED','CLOSED'] FROM channel_lookups WHERE reference='app2:1')")
@@ -725,11 +736,242 @@ func TestWalletProviderQuestions(t *testing.T) {
 	// Even after the final answer, a message in the meantime is asked about.
 	r.asks(t, "E3", "app3", 1, port.Rejected)
 	r.learn(t, job, port.Approved, "", "APPROVED_KYC_VENDOR")
+	r.gap(t)
 	r.learn(t, r.take(t, kyc.Poll, "app3", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
 	r.take(t, "", "", 0)
 	if got, err := c.store.KycBacklog(ctx); err != nil || got.Divergent != 0 {
 		t.Fatal(got, err)
 	}
+}
+
+// A message arrives during every search. The search is still his who has it, its
+// result counts, and only a result that says nothing is followed by another search.
+func TestWalletProviderHeardSearches(t *testing.T) {
+	d, _, r := openReviews(t, 3)
+	unknown := func(app string) {
+		t.Helper()
+		r.decide(t, kyc.Approve, app, 1, "")
+		r.settle(t, r.take(t, kyc.Send, app, 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+		r.later(t, "10 minutes")
+	}
+	unknown("app1")
+	job := r.take(t, kyc.Find, "app1", 1)
+	r.asks(t, "E1", "app1", 1, port.Approved)
+	r.take(t, "", "", 0) // Nobody else gets it because of that.
+	expect(t, d.b, "(SELECT due_at=lease_until AND heard_at IS NOT NULL AND searches=1 FROM wallet_provisioning_steps WHERE application_id='app1')")
+	r.settle(t, job, kyc.Result{Answer: kyc.Filed, Reference: "V-app1"}, "DONE")
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+
+	// The provider does not find what it speaks of. Then it is no proof that nothing
+	// has arrived, and it does not go out again.
+	unknown("app2")
+	for round := 1; round <= 5; round++ {
+		job = r.take(t, kyc.Find, "app2", 1)
+		if job.Attempt != int32(round) {
+			t.Fatal("not the number of the search", job)
+		}
+		r.asks(t, fmt.Sprint("F", round), "app2", 1, port.Approved)
+		stale := job
+		stale.Attempt--
+		impostor := job
+		impostor.Owner = "worker-2"
+		for _, old := range []kyc.Job{stale, impostor} {
+			if _, err := r.Settle(t.Context(), old, kyc.Result{Answer: kyc.Absent}); codeOf(err) != "CONFLICT" {
+				t.Fatal("reported for somebody else", err)
+			}
+		}
+		if plan := r.settle(t, job, kyc.Result{Answer: kyc.Absent}, "UNKNOWN UNCONFIRMED"); plan.Resend || plan.Wait > inbox.Gap || plan.Wait < inbox.Gap/2 {
+			t.Fatal(plan)
+		}
+		r.gap(t)
+	}
+	r.settle(t, r.take(t, kyc.Find, "app2", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app2"}, "DONE")
+	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+
+	// The one who had it has died. Whoever takes over has another number.
+	unknown("app3")
+	job = r.take(t, kyc.Find, "app3", 1)
+	r.asks(t, "G1", "app3", 1, port.Approved)
+	r.later(t, "61 seconds")
+	next := r.take(t, kyc.Find, "app3", 1)
+	if _, err := r.Settle(t.Context(), job, kyc.Result{Answer: kyc.Absent}); codeOf(err) != "CONFLICT" || next.Attempt != job.Attempt+1 {
+		t.Fatal("reported after its time", next, err)
+	}
+	// It has asked after the message, so nothing has to be repeated.
+	r.settle(t, next, kyc.Result{Answer: kyc.Absent}, "FAILED NOT_FOUND")
+
+	// During a send the message waits for its end, and then the search is at once.
+	r.later(t, "61 seconds")
+	job = r.take(t, kyc.Send, "app3", 1)
+	r.asks(t, "G2", "app3", 1, port.Approved)
+	r.take(t, "", "", 0)
+	r.settle(t, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.later(t, "1 second")
+	r.settle(t, r.take(t, kyc.Find, "app3", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
+	if len(r.alarms) != 0 {
+		t.Fatal("somebody was called", r.alarms)
+	}
+}
+
+// However many messages come, the provider is asked about one thing six times a
+// minute at most, also about what has ended, and the first time at once.
+func TestWalletProviderStorm(t *testing.T) {
+	d, _, r := openReviews(t, 4)
+	n := 0
+	storm := func(app string, minutes int, answer func(kyc.Job)) (asked int) {
+		t.Helper()
+		for second := range minutes * 60 {
+			n++
+			r.asks(t, fmt.Sprint("E", n), app, 1, port.Approved)
+			job, found, err := r.Take(t.Context(), "worker-1")
+			requireOK(t, err)
+			if found {
+				asked++
+				answer(job)
+			} else if second == 0 {
+				t.Fatal("the first message has to wait")
+			}
+			r.later(t, "1 second")
+		}
+		return asked
+	}
+	r.decide(t, kyc.Approve, "app1", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app1", 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	if got := storm("app1", 1, func(job kyc.Job) {
+		r.settle(t, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	}); got < 5 || got > 7 {
+		t.Fatal("searched so often", got)
+	}
+	d.past(t, "UPDATE wallet_provisioning_steps SET due_at=due_at+interval '1 day' WHERE application_id='app1'")
+	r.filed(t, "app2", 1)
+	if got := storm("app2", 1, func(job kyc.Job) { r.learn(t, job, port.Pending, "", "PENDING_KYC_VENDOR") }); got < 5 || got > 7 {
+		t.Fatal("asked so often", got)
+	}
+	r.later(t, "31 seconds")
+	if got := storm("app2", 1, func(job kyc.Job) { r.learn(t, job, port.Approved, "", "APPROVED_KYC_VENDOR") }); got < 5 || got > 7 {
+		t.Fatal("asked so often after the end", got)
+	}
+	// Everything keeps its own distance.
+	d.past(t, "UPDATE channel_lookups SET due_at=due_at+interval '1 day' WHERE ended_at IS NULL")
+	r.filed(t, "app3", 1)
+	r.filed(t, "app4", 1)
+	d.past(t, "UPDATE channel_lookups SET due_at=due_at+interval '1 day' WHERE ended_at IS NULL")
+	for _, app := range []string{"app3", "app4"} {
+		r.asks(t, "first-"+app, app, 1, port.Approved)
+		r.learn(t, r.take(t, kyc.Poll, app, 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+	}
+}
+
+// Nobody asks about a request that has failed or was closed before it arrived. A
+// message about it calls a person at once, leaves no question, and is counted.
+func TestWalletProviderEnded(t *testing.T) {
+	d, c, r := openReviews(t, 5)
+	backlog := func(want kyc.Backlog) {
+		t.Helper()
+		got, err := c.store.KycBacklog(t.Context())
+		if got.Oldest = (time.Time{}); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	ended := func(id, app string) {
+		t.Helper()
+		before := len(r.alarms)
+		if got := r.hears(t, id, app, 1, port.Approved); got != (inbox.Result{Disposition: inbox.Unasked, Reference: app + ":1"}) {
+			t.Fatal(got)
+		}
+		if len(r.alarms) != before+1 || r.alarms[before].Kind != inbox.NeedsPerson || r.alarms[before].Subject != "kyc:simkyc:"+app+":1" || r.alarms[before].Source != (inbox.Source{Channel: inbox.Webhook, Reference: id}) {
+			t.Fatal("nobody was called", r.alarms)
+		}
+		r.later(t, "2 days")
+		r.take(t, "", "", 0)
+		expect(t, d.b, "NOT EXISTS (SELECT FROM channel_lookups WHERE reference=$1 AND ended_at IS NULL)", app+":1")
+	}
+	// A question from before the failure ends with it.
+	r.decide(t, kyc.Approve, "app1", 1, "")
+	job := r.take(t, kyc.Send, "app1", 1)
+	r.asks(t, "E1", "app1", 1, port.Pending)
+	r.settle(t, job, kyc.Result{Answer: kyc.Refused, Code: "REJECTED_REQUEST"}, "FAILED REJECTED_REQUEST")
+	expect(t, d.b, "(SELECT count(*)=1 AND bool_and(result='CLOSED') FROM channel_lookups WHERE reference='app1:1')")
+	backlog(kyc.Backlog{Failed: 1, Heard: 1})
+	// A person sends it again, and it fails without a message.
+	r.decide(t, kyc.Retry, "app1", 1, "")
+	r.asks(t, "E1b", "app1", 1, port.Pending) // From before this attempt.
+	r.settle(t, r.take(t, kyc.Send, "app1", 1), kyc.Result{Answer: kyc.Refused, Code: "REJECTED_REQUEST"}, "FAILED REJECTED_REQUEST")
+	backlog(kyc.Backlog{Failed: 1})
+	ended("E2", "app1")
+	backlog(kyc.Backlog{Failed: 1, Heard: 1})
+	// Whoever closes it has seen that.
+	r.decide(t, kyc.Close, "app1", 1, "")
+	backlog(kyc.Backlog{})
+	ended("E3", "app1")
+	backlog(kyc.Backlog{Heard: 1})
+
+	// Closed while it waited to go out again.
+	r.decide(t, kyc.Approve, "app2", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app2", 1), kyc.Result{Answer: kyc.Postponed, Code: "RATE_LIMITED"}, "FAILED RATE_LIMITED")
+	r.asks(t, "E4", "app2", 1, port.Pending) // The next attempt finds out.
+	backlog(kyc.Backlog{Waiting: 1, Heard: 1})
+	r.take(t, "", "", 0) // It waits as long as before.
+	r.decide(t, kyc.Close, "app2", 1, "")
+	backlog(kyc.Backlog{Heard: 1})
+	ended("E5", "app2")
+	backlog(kyc.Backlog{Heard: 2})
+
+	// The provider had lost its own number.
+	r.decide(t, kyc.Approve, "app4", 1, "")
+	job, err := r.Renew(t.Context(), r.take(t, kyc.Send, "app4", 1), "V-app4")
+	requireOK(t, err)
+	r.settle(t, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.later(t, "10 minutes")
+	r.settle(t, r.take(t, kyc.Find, "app4", 1), kyc.Result{Answer: kyc.Absent}, "FAILED REFERENCE_LOST")
+	r.decide(t, kyc.Close, "app4", 1, "")
+	ended("E7", "app4")
+	backlog(kyc.Backlog{Heard: 3})
+
+	// A contradiction keeps it from going out again.
+	r.decide(t, kyc.Approve, "app5", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app5", 1), kyc.Result{Answer: kyc.Postponed, Code: "RATE_LIMITED"}, "FAILED RATE_LIMITED")
+	d.run(t, "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT',due_at=NULL WHERE application_id='app5'")
+	backlog(kyc.Backlog{Divergent: 1, Heard: 3})
+	ended("E8", "app5")
+	backlog(kyc.Backlog{Divergent: 1, Heard: 4})
+	r.decide(t, kyc.Close, "app5", 1, "")
+	backlog(kyc.Backlog{Heard: 3})
+	ended("E9", "app5")
+	backlog(kyc.Backlog{Heard: 4})
+
+	// What the provider has reviewed is compared, also after the end.
+	r.filed(t, "app3", 1)
+	r.decide(t, kyc.Close, "app3", 1, "")
+	r.asks(t, "E6", "app3", 1, port.Approved)
+	r.learn(t, r.take(t, kyc.Poll, "app3", 1), port.Approved, "", "CLOSED")
+	backlog(kyc.Backlog{Heard: 4})
+}
+
+// While the provider contradicts itself about a customer, nobody lets him go on,
+// whichever version it is about.
+func TestWalletReviewDisputed(t *testing.T) {
+	d, _, r := openReviews(t, 1)
+	const dispute = "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT' WHERE step='KYC_SUBMIT' AND version="
+	d.run(t, kycPath("app1", 1, "ACTIVE")...)
+	d.run(t, "INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w1','u1','party1')", "UPDATE wallet_accounts SET status='ACTIVE'")
+	d.run(t, strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1)+"'app1',2,'u1','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1,3,'RENEWAL');"+kycBind+"'app1',2,'u1',@u1doc@)"+kycFirst("app1", 2, "u1"))
+	r.decide(t, kyc.Approve, "app1", 2, "")
+	r.decide(t, kyc.Suspend, "app1", 1, "")
+	resume := kycMove("app1", 1, "OPERATOR", "SUSPENDED", "ACTIVE")
+	for name, version := range map[string]string{"resumed in its own dispute": "1", "resumed in the dispute of a renewal": "2"} {
+		d.refuse(t, []refusal{{name, "LP013 contradict each other", strings.Replace(dispute, "SET ", "SET due_at=NULL,", 1) + version + ";" + resume}})
+	}
+	d.run(t, strings.Replace(dispute, "SET ", "SET due_at=NULL,", 1)+"2")
+	r.decide(t, kyc.Resume, "app1", 1, "KYC_DISPUTED")
+	r.stands(t, "app1", 1, "SUSPENDED")
+	expect(t, d.b, "(SELECT status='SUSPENDED' FROM wallet_accounts)")
+	// The disputed renewal was closed, and says nothing any more.
+	r.decide(t, kyc.Close, "app1", 2, "")
+	r.decide(t, kyc.Resume, "app1", 1, "")
+	r.decide(t, kyc.Suspend, "app1", 1, "")
+	d.run(t, dispute+"1")
+	r.decide(t, kyc.Resume, "app1", 1, "KYC_DISPUTED")
 }
 
 // Whatever concerns one request takes its turn: the end of an attempt, a message,

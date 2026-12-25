@@ -129,6 +129,11 @@ func (s *WalletAuth) reviewed(ctx context.Context, f *Facts, at application, act
 		// Nobody has to be there who sends it. It waits until somebody is.
 		return granted, f.q.AddKycStep(ctx, db.AddKycStepParams{EntityID: s.entity, ApplicationID: at.id, Version: at.version, RequestID: kycRequest(at.id, at.version)})
 	case to == kyc.Suspended || action == kyc.Resume:
+		if action == kyc.Resume {
+			if disputed, err := f.q.KycDisputed(ctx, db.KycDisputedParams{EntityID: s.entity, Uid: at.Uid}); err != nil || disputed {
+				return refuse(kyc.Disputed), err
+			}
+		}
 		n, err := f.q.SetWalletAccountStatus(ctx, db.SetWalletAccountStatusParams{EntityID: s.entity, Uid: at.Uid, Status: to})
 		if err == nil && n != 1 {
 			err = ErrInvalid // An open account without one contradicts itself.

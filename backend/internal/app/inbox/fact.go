@@ -120,6 +120,9 @@ const (
 	UnknownReference Disposition = "UNKNOWN_REFERENCE"
 	// Overloaded means that too many questions are open already.
 	Overloaded Disposition = "OVERLOADED"
+	// Unasked names something of ours that has ended without an answer. Nobody asks
+	// about it, and a person is told.
+	Unasked Disposition = "ENDED"
 )
 
 // CostConflict is a cost in another currency, or two values for the same state at
