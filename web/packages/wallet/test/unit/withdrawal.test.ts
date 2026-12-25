@@ -625,6 +625,24 @@ test("浏览器不能保存编号时什么都不发送；存着的不是编号�
   expect(inputs()).toHaveLength(0);
 });
 
+test("编号写不进磁盘就不算用过：另一标签页存着的编号仍会先查，之后也沿用它", async () => {
+  const { withdrawal, plan, inputs, send } = start();
+  const other = "4".repeat(36);
+  localStorage.setItem(key, other);
+  await withdrawal.preview(plan, account);
+  const denied = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("denied", "SecurityError");
+  });
+  await expect(withdrawal.submit(secrets, account)).rejects.toThrow("denied");
+  expect(inputs()).toHaveLength(0);
+  denied.mockRestore();
+  window.dispatchEvent(new StorageEvent("storage", { key }));
+  expect(withdrawal.read().before).toBe(other);
+  withdrawal.resume();
+  expect(await send()).toBe("sent");
+  expect(inputs()[0]?.clientWithdrawalId).toBe(other);
+});
+
 test("换人或退出即清，迟到的答复不再改动页面；同一客户再登录凭编号找回", async () => {
   const { withdrawal, gateway, plan, funds, handlers, inputs } = start();
   await withdrawal.preview(plan, account);

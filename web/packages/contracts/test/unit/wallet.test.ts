@@ -347,6 +347,28 @@ describe("中英双语文案", () => {
     expect(zhCN["detailStatus.PARTIAL_REFUNDED"]).toBe("部分到账，其余已退回余额");
   });
 
+  test("兑换文案不许诺价格与成交，不透露平台如何管理风险，查不到时不说没有成交", () => {
+    // A conversion promises neither a price nor a result, and tells nothing of the platform.
+    const promises = {
+      zh: /保证|最优|最佳|滑点|风险|1\s*[:：]\s*1|一比一|市场价|等同|对冲|库存|头寸|模式|15/,
+      en: /guarant|best|slippage|risk|1\s*:\s*1|one[- ]to[- ]one|market|same as|hedg|inventory|position|mode|15/i,
+    };
+    const claims = { zh: /没有成交|未成交|失败/, en: /not made|failed|did not go through/i };
+    const about = keys.filter((key) =>
+      /^(convert\.|notice\.conversion|problem\.(CONVERT|QUOTE)_)/.test(key),
+    ) as (keyof typeof zhCN)[];
+    expect(about.length).toBeGreaterThan(50);
+    for (const key of about) {
+      expect(zhCN[key], key).not.toMatch(promises.zh);
+      expect(enUS[key], key).not.toMatch(promises.en);
+      // While nothing is found, nobody knows. Only an order that is there settles it.
+      if (!/earlier/i.test(key)) {
+        expect(zhCN[key], key).not.toMatch(claims.zh);
+        expect(enUS[key], key).not.toMatch(claims.en);
+      }
+    }
+  });
+
   test("受限国家和品牌在渲染时填入，缺少参数即失败", () => {
     const zh = translate("zh-CN", "kyc.field.individual.restrictedCountryTies");
     const en = translate("en-US", "kyc.field.business.restrictedCountryTies");

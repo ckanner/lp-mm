@@ -246,6 +246,13 @@
   align-items: baseline;
   gap: 4px 16px;
 }
+.convert-left {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.convert-left[data-soon="true"] {
+  color: #993423;
+}
 .wallet-total strong {
   font-size: 24px;
 }
@@ -341,6 +348,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 24px;
+}
+.facts + .wallet-action,
+.facts + .kyc-actions {
+  margin-top: 16px;
 }
 .kyc-form .kyc-choice {
   display: inline-flex;

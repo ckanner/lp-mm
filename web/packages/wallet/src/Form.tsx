@@ -165,7 +165,9 @@ export function Act({ visit, action, run, until, plain = false }: ActProps) {
         type="button"
         className={plain ? "wallet-plain" : "wallet-action"}
         blocked={blocked}
-        onClick={() => {
+        onClick={({ detail }) => {
+          // The second half of a double click was meant for what stood here before.
+          if (detail > 1) return;
           if (!blocked) desk.submit(run);
         }}
       >

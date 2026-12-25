@@ -32,6 +32,7 @@ var patterns = map[string]*regexp.Regexp{
 	"base32":    regexp.MustCompile(`^[A-Z2-7]{16,64}$`),
 	"otpauth":   regexp.MustCompile(`^otpauth://totp/[!-~]+$`),
 	"sha256":    regexp.MustCompile(`^[0-9a-f]{64}$`),
+	"hash":      regexp.MustCompile(`^[0-9a-f]{32}$`),
 	"fieldName": regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`),
 	"account":   regexp.MustCompile(`^[A-Za-z0-9]{4,34}$`),
 	"routing":   regexp.MustCompile(`^[0-9]{9}$`),

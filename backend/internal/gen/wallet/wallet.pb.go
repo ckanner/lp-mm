@@ -4104,7 +4104,8 @@ func (x *ConvertQuote) GetTermsRevision() string {
 // one, the first of these that applies is the answer: a quote that does not exist, belongs to
 // somebody else or was used under another number is QUOTE_INVALIDATED, expired or not; one
 // that has expired is QUOTE_EXPIRED; while there is no conversion in that direction it is
-// CONVERT_UNAVAILABLE; terms that are others by now are QUOTE_INVALIDATED. Until it is certain
+// CONVERT_UNAVAILABLE; terms that are others by now are QUOTE_INVALIDATED; then come
+// INSUFFICIENT_BALANCE and CONVERT_LIMIT. Until it is certain
 // that there is no order, a failure is RESULT_UNKNOWN.
 type ConvertRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

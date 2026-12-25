@@ -140,6 +140,7 @@ const patterns: Readonly<Record<string, RegExp>> = {
   base32: /^[A-Z2-7]{16,64}$/,
   otpauth: /^otpauth:\/\/totp\/[!-~]+$/,
   sha256: /^[0-9a-f]{64}$/,
+  hash: /^[0-9a-f]{32}$/,
   fieldName: /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/,
   account: /^[A-Za-z0-9]{4,34}$/,
   routing: /^[0-9]{9}$/,

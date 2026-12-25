@@ -56,8 +56,7 @@ const contact = {
   wrong: "form.emailInvalid",
 } as const satisfies Field;
 
-function amountOf(rail: Rail): Field {
-  const currency = currencyOf(rail);
+export function amountOf(currency: Currency): Field {
   return {
     name: "amount",
     label: amounts[currency],
@@ -124,10 +123,10 @@ function Doubt({ visit, session, doubt }: Own & { doubt: "unclear" | "stuck" }) 
 }
 
 /**
- * What the customer has in that currency. It only informs: the server judges the amount,
+ * What the customer has in these currencies. It only informs: the server judges the amount,
  * and nothing waits for this.
  */
-function Available({ visit, session, currency }: Own & { currency: Currency }) {
+export function Balance({ visit, session, of }: Own & { of: readonly Currency[] }) {
   const { desk } = visit;
   const { t } = useText();
   const [items, show] = useState<Output<"readAssets">["items"]>();
@@ -147,13 +146,26 @@ function Available({ visit, session, currency }: Own & { currency: Currency }) {
       live = false;
     };
   }, [desk, session]);
-  const row = only((items ?? []).filter((item) => item.currency === currency));
   const none = t(items ? "assets.none" : "form.loading");
   return (
+    <dl className="facts">
+      {of.map((currency) => {
+        const row = only((items ?? []).filter((item) => item.currency === currency));
+        return (
+          <Fact key={currency} name="withdraw.available">
+            {row ? formatMoney(row.available, currency) : none}
+          </Fact>
+        );
+      })}
+    </dl>
+  );
+}
+
+function Available({ currency, ...own }: Own & { currency: Currency }) {
+  const { t } = useText();
+  return (
     <>
-      <dl className="facts">
-        <Fact name="withdraw.available">{row ? formatMoney(row.available, currency) : none}</Fact>
-      </dl>
+      <Balance {...own} of={[currency]} />
       <p>{t("withdraw.availableHint")}</p>
     </>
   );
@@ -171,7 +183,7 @@ function Fill({ visit, session, to }: Own & { to: Saved | "new" }) {
     { ...railField, when: !saved },
     ...target,
     { ...bearerField, when: rail === "USD_SWIFT" },
-    ...(rail ? [amountOf(rail)] : []),
+    ...(rail ? [amountOf(currencyOf(rail))] : []),
     contact,
     { ...keepField, when: !saved },
     ...(label ? [{ ...label, when: keep }] : []),

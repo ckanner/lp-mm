@@ -19,6 +19,14 @@ export function keeps(kind: string): boolean {
 }
 
 /**
+ * One tab after the other. Two that send in the same moment would not see the number of each
+ * other yet, and make two. A browser without locks still has the number on disk.
+ */
+export function alone<T>(key: string, run: () => Promise<T>): Promise<T> {
+  return "locks" in navigator ? navigator.locks.request(key, run) : run();
+}
+
+/**
  * The number that this tab has sent, whether it made it, and what went out under it
  * without a clear answer. After a reload that is not known any more.
  */
