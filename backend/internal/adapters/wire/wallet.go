@@ -109,7 +109,9 @@ type cond struct {
 // "csv." and its name in the shared copy.
 type ExportRules struct {
 	Days, Rows, Bytes int
-	Columns           []string
+	// Exports of one customer under way, and in an hour.
+	AtOnce, Hourly int
+	Columns        []string
 }
 
 type walletBook struct {
@@ -196,7 +198,7 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 		return nil, errors.New("钱包格式表缺少邮箱规则、标签与户名规则、默认上限或单页上限")
 	}
 	export := money.TransactionExport
-	if export.Days <= 0 || export.Rows <= 0 || export.Bytes <= 0 || len(export.Columns) == 0 {
+	if min(export.Days, export.Rows, export.Bytes, export.AtOnce, export.Hourly, len(export.Columns)) <= 0 {
 		return nil, errors.New("钱包取值表缺少交易记录导出的上限或列")
 	}
 	b := &walletBook{export: export, fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],

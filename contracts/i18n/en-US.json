@@ -104,6 +104,7 @@
   "failureReason.BANK_REJECTED": "Rejected by the bank",
   "failureReason.NETWORK_REJECTED": "Rejected by the blockchain network",
   "failureReason.RETURNED_TO_SENDER": "Returned to the sender",
+  "failureReason.DEPOSIT_RETURNED": "Returned to whoever sent it",
   "failureReason.DEPOSIT_REVERSED": "This deposit was reversed",
   "rail.USD_ABA": "US bank wire (ABA)",
   "rail.USD_SWIFT": "International wire (SWIFT)",

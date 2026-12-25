@@ -1961,7 +1961,9 @@ export type ConvertQuote = Message<"octoport.wallet.v1.ConvertQuote"> & {
   toAmount: string;
 
   /**
-   * Units of to_currency for one unit of from_currency, before the fee.
+   * USD for one USDT, before the fee, whichever of the two is bought. Buying USDT divides by
+   * it, selling USDT multiplies. Without trailing zeros. One with more than 12 decimals is
+   * not quoted, never cut.
    *
    * @generated from field: string rate = 6;
    */
@@ -2059,6 +2061,8 @@ export type ConvertOrder = Message<"octoport.wallet.v1.ConvertOrder"> & {
   toAmount: string;
 
   /**
+   * As in ConvertQuote.
+   *
    * @generated from field: string rate = 8;
    */
   rate: string;
@@ -2105,7 +2109,9 @@ export const ClientOrderLookupSchema: GenMessage<ClientOrderLookup> = /*@__PURE_
 
 /**
  * Newest first: by created_at, then by type and transaction_id. A record that arrives later
- * does not move the pages already read.
+ * does not move the pages already read, with one exception: a deposit that is claimed late
+ * counts from the moment it was booked, and may belong on a page already read. Reading anew
+ * shows it.
  *
  * @generated from message octoport.wallet.v1.TransactionFilter
  */
@@ -2130,7 +2136,7 @@ export type TransactionFilter = Message<"octoport.wallet.v1.TransactionFilter"> 
   currency?: string | undefined;
 
   /**
-   * Of created_at. from is included, to is not, and from has to be the earlier one.
+   * Of created_at. from is included, to is not. INVALID_REQUEST unless from is the earlier.
    *
    * @generated from field: optional string from = 4;
    */
@@ -2164,8 +2170,10 @@ export const TransactionFilterSchema: GenMessage<TransactionFilter> = /*@__PURE_
 
 /**
  * The whole answer or none: more days, rows or bytes than wallet-values.json
- * "transactionExport" allows are an EXPORT_TOO_LARGE. Those bounds are engineering values.
- * Nothing is ever cut off. The same table lists the columns in their order; the heading of
+ * "transactionExport" allows are an EXPORT_TOO_LARGE. Days are those of the calendar in the
+ * zone asked for, whatever their hours. Nothing is ever cut off. A customer has atOnce
+ * exports under way and hourly ones an hour. Beyond that it is RATE_LIMITED with retry_at.
+ * All these bounds are engineering values. The same table lists the columns in their order; the heading of
  * each one is "csv." and its name in the shared copy, in the language of the request.
  * Amounts stay plain decimals, so that a sheet can add them up. Any other cell that a sheet
  * would run or rewrite starts with an apostrophe.
@@ -2242,8 +2250,9 @@ export const TransactionLookupSchema: GenMessage<TransactionLookup> = /*@__PURE_
  */
 export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   /**
-   * The same identifier as deposit_id, withdrawal_id or order_id. The server starts each of
-   * the three with a prefix of its own, so no two records of any type share one.
+   * The same identifier as deposit_id, withdrawal_id or order_id. The server starts it with
+   * D for a deposit, W for a withdrawal and C for a conversion, there as well as here, so no
+   * two records of any type share one. With the prefix it still has to be an identifier.
    *
    * @generated from field: string transaction_id = 1;
    */
@@ -2268,8 +2277,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
    * Withdrawal: equals settled_amount, present once something has been paid, in
    * requested_currency; fee_currency is the same. fee_amount + actual_amount is
    * requested_amount once completed and never exceeds it before that.
-   * Deposit: the net amount credited, also while the rest of it is still on hold. Absent
-   * again after a REVERSED. Conversion: the net amount bought, in the other currency.
+   * Deposit: the net amount credited, present for AVAILABLE only: a hold releases all that
+   * is left of it or nothing. Conversion: the net amount bought, in the other currency.
    *
    * @generated from field: optional string actual_amount = 5;
    */
@@ -2283,8 +2292,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   /**
    * Withdrawal: the consented fee, not the collected one. Deposit and conversion:
    * the fee taken from the amount. A withdrawal has a fee below requested_amount.
-   * Deposit: actual_amount + fee_amount + returned_amount is requested_amount once AVAILABLE
-   * or RETURNED, and less while money is on hold.
+   * Deposit: only a return costs a fee. actual_amount + fee_amount + returned_amount is
+   * requested_amount once AVAILABLE or RETURNED, and less while money is on hold.
    *
    * @generated from field: string fee_amount = 7;
    */
@@ -2301,8 +2310,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   createdAt: string;
 
   /**
-   * Present exactly when it has ended, that is, not PROCESSING. A deposit that was REVERSED
-   * names the moment of that.
+   * Present exactly when it has ended, that is, not PROCESSING: the moment at which it came
+   * to this detail_status, and not that of a later change to the record.
    *
    * @generated from field: optional string completed_at = 10;
    */
@@ -2319,6 +2328,9 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   detailStatus: string;
 
   /**
+   * DEPOSIT_RETURNED and DEPOSIT_REVERSED belong to RETURNED and REVERSED, and are always
+   * there.
+   *
    * @generated from field: optional string failure_reason_code = 13;
    */
   failureReasonCode?: string | undefined;
@@ -2345,14 +2357,16 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   /**
    * In requested_currency, for withdrawals and deposits, always there.
    * Withdrawal: as in Withdrawal. Above zero, the bank has sent money back, whatever
-   * display_status says. Deposit: what whoever paid it has got back.
+   * display_status says. Deposit: what whoever paid it has got back, without the fee of the
+   * return, which is in fee_amount. It goes down when that money comes back to us, and the
+   * deposit is then on hold again.
    *
    * @generated from field: optional string returned_amount = 17;
    */
   returnedAmount?: string | undefined;
 
   /**
-   * USD for one USDT, before the fee, in both directions. For conversions only.
+   * As in ConvertQuote, for conversions only.
    *
    * @generated from field: optional string rate = 18;
    */

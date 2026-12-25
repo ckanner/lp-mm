@@ -104,6 +104,7 @@
   "failureReason.BANK_REJECTED": "银行拒绝了该笔交易",
   "failureReason.NETWORK_REJECTED": "区块链网络拒绝了该笔交易",
   "failureReason.RETURNED_TO_SENDER": "资金已退回付款方",
+  "failureReason.DEPOSIT_RETURNED": "资金已退回汇款方",
   "failureReason.DEPOSIT_REVERSED": "该笔入账已被撤销",
   "rail.USD_ABA": "美国银行电汇（ABA）",
   "rail.USD_SWIFT": "国际电汇（SWIFT）",

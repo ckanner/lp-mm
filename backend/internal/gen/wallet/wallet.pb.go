@@ -3828,7 +3828,9 @@ type ConvertQuote struct {
 	FromAmount   string                 `protobuf:"bytes,4,opt,name=from_amount,json=fromAmount,proto3" json:"from_amount,omitempty"`
 	// Net of the fee.
 	ToAmount string `protobuf:"bytes,5,opt,name=to_amount,json=toAmount,proto3" json:"to_amount,omitempty"`
-	// Units of to_currency for one unit of from_currency, before the fee.
+	// USD for one USDT, before the fee, whichever of the two is bought. Buying USDT divides by
+	// it, selling USDT multiplies. Without trailing zeros. One with more than 12 decimals is
+	// not quoted, never cut.
 	Rate      string `protobuf:"bytes,6,opt,name=rate,proto3" json:"rate,omitempty"`
 	FeeAmount string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	// The currency of to_amount; the fee is already deducted from it.
@@ -4000,10 +4002,11 @@ type ConvertOrder struct {
 	ToCurrency    string                 `protobuf:"bytes,5,opt,name=to_currency,json=toCurrency,proto3" json:"to_currency,omitempty"`
 	FromAmount    string                 `protobuf:"bytes,6,opt,name=from_amount,json=fromAmount,proto3" json:"from_amount,omitempty"`
 	ToAmount      string                 `protobuf:"bytes,7,opt,name=to_amount,json=toAmount,proto3" json:"to_amount,omitempty"`
-	Rate          string                 `protobuf:"bytes,8,opt,name=rate,proto3" json:"rate,omitempty"`
-	FeeAmount     string                 `protobuf:"bytes,9,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
-	FeeCurrency   string                 `protobuf:"bytes,10,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
-	FilledAt      string                 `protobuf:"bytes,11,opt,name=filled_at,json=filledAt,proto3" json:"filled_at,omitempty"`
+	// As in ConvertQuote.
+	Rate          string `protobuf:"bytes,8,opt,name=rate,proto3" json:"rate,omitempty"`
+	FeeAmount     string `protobuf:"bytes,9,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
+	FeeCurrency   string `protobuf:"bytes,10,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
+	FilledAt      string `protobuf:"bytes,11,opt,name=filled_at,json=filledAt,proto3" json:"filled_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4160,7 +4163,9 @@ func (x *ClientOrderLookup) GetClientOrderId() string {
 }
 
 // Newest first: by created_at, then by type and transaction_id. A record that arrives later
-// does not move the pages already read.
+// does not move the pages already read, with one exception: a deposit that is claimed late
+// counts from the moment it was booked, and may belong on a page already read. Reading anew
+// shows it.
 type TransactionFilter struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Type  *string                `protobuf:"bytes,1,opt,name=type,proto3,oneof" json:"type,omitempty"`
@@ -4168,7 +4173,7 @@ type TransactionFilter struct {
 	Status *string `protobuf:"bytes,2,opt,name=status,proto3,oneof" json:"status,omitempty"`
 	// Either side of a conversion.
 	Currency *string `protobuf:"bytes,3,opt,name=currency,proto3,oneof" json:"currency,omitempty"`
-	// Of created_at. from is included, to is not, and from has to be the earlier one.
+	// Of created_at. from is included, to is not. INVALID_REQUEST unless from is the earlier.
 	From *string `protobuf:"bytes,4,opt,name=from,proto3,oneof" json:"from,omitempty"`
 	To   *string `protobuf:"bytes,5,opt,name=to,proto3,oneof" json:"to,omitempty"`
 	// Opaque, and good only for the same customer and the same filter. Any other one is an
@@ -4259,8 +4264,10 @@ func (x *TransactionFilter) GetLimit() uint32 {
 }
 
 // The whole answer or none: more days, rows or bytes than wallet-values.json
-// "transactionExport" allows are an EXPORT_TOO_LARGE. Those bounds are engineering values.
-// Nothing is ever cut off. The same table lists the columns in their order; the heading of
+// "transactionExport" allows are an EXPORT_TOO_LARGE. Days are those of the calendar in the
+// zone asked for, whatever their hours. Nothing is ever cut off. A customer has atOnce
+// exports under way and hourly ones an hour. Beyond that it is RATE_LIMITED with retry_at.
+// All these bounds are engineering values. The same table lists the columns in their order; the heading of
 // each one is "csv." and its name in the shared copy, in the language of the request.
 // Amounts stay plain decimals, so that a sheet can add them up. Any other cell that a sheet
 // would run or rewrite starts with an apostrophe.
@@ -4404,8 +4411,9 @@ func (x *TransactionLookup) GetTransactionId() string {
 
 type Transaction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The same identifier as deposit_id, withdrawal_id or order_id. The server starts each of
-	// the three with a prefix of its own, so no two records of any type share one.
+	// The same identifier as deposit_id, withdrawal_id or order_id. The server starts it with
+	// D for a deposit, W for a withdrawal and C for a conversion, there as well as here, so no
+	// two records of any type share one. With the prefix it still has to be an identifier.
 	TransactionId     string `protobuf:"bytes,1,opt,name=transaction_id,json=transactionId,proto3" json:"transaction_id,omitempty"`
 	TransactionType   string `protobuf:"bytes,2,opt,name=transaction_type,json=transactionType,proto3" json:"transaction_type,omitempty"`
 	RequestedAmount   string `protobuf:"bytes,3,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
@@ -4413,22 +4421,24 @@ type Transaction struct {
 	// Withdrawal: equals settled_amount, present once something has been paid, in
 	// requested_currency; fee_currency is the same. fee_amount + actual_amount is
 	// requested_amount once completed and never exceeds it before that.
-	// Deposit: the net amount credited, also while the rest of it is still on hold. Absent
-	// again after a REVERSED. Conversion: the net amount bought, in the other currency.
+	// Deposit: the net amount credited, present for AVAILABLE only: a hold releases all that
+	// is left of it or nothing. Conversion: the net amount bought, in the other currency.
 	ActualAmount   *string `protobuf:"bytes,5,opt,name=actual_amount,json=actualAmount,proto3,oneof" json:"actual_amount,omitempty"`
 	ActualCurrency *string `protobuf:"bytes,6,opt,name=actual_currency,json=actualCurrency,proto3,oneof" json:"actual_currency,omitempty"`
 	// Withdrawal: the consented fee, not the collected one. Deposit and conversion:
 	// the fee taken from the amount. A withdrawal has a fee below requested_amount.
-	// Deposit: actual_amount + fee_amount + returned_amount is requested_amount once AVAILABLE
-	// or RETURNED, and less while money is on hold.
+	// Deposit: only a return costs a fee. actual_amount + fee_amount + returned_amount is
+	// requested_amount once AVAILABLE or RETURNED, and less while money is on hold.
 	FeeAmount   string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	FeeCurrency string `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
 	CreatedAt   string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// Present exactly when it has ended, that is, not PROCESSING. A deposit that was REVERSED
-	// names the moment of that.
-	CompletedAt       *string `protobuf:"bytes,10,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
-	DisplayStatus     string  `protobuf:"bytes,11,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
-	DetailStatus      string  `protobuf:"bytes,12,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
+	// Present exactly when it has ended, that is, not PROCESSING: the moment at which it came
+	// to this detail_status, and not that of a later change to the record.
+	CompletedAt   *string `protobuf:"bytes,10,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
+	DisplayStatus string  `protobuf:"bytes,11,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
+	DetailStatus  string  `protobuf:"bytes,12,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
+	// DEPOSIT_RETURNED and DEPOSIT_REVERSED belong to RETURNED and REVERSED, and are always
+	// there.
 	FailureReasonCode *string `protobuf:"bytes,13,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
 	// USD_ABA, USD_SWIFT, ERC20, TRC20, SOL, or INTERNAL for conversions only
 	Rail string `protobuf:"bytes,14,opt,name=rail,proto3" json:"rail,omitempty"`
@@ -4437,9 +4447,11 @@ type Transaction struct {
 	RefundedAmount   *string `protobuf:"bytes,16,opt,name=refunded_amount,json=refundedAmount,proto3,oneof" json:"refunded_amount,omitempty"`
 	// In requested_currency, for withdrawals and deposits, always there.
 	// Withdrawal: as in Withdrawal. Above zero, the bank has sent money back, whatever
-	// display_status says. Deposit: what whoever paid it has got back.
+	// display_status says. Deposit: what whoever paid it has got back, without the fee of the
+	// return, which is in fee_amount. It goes down when that money comes back to us, and the
+	// deposit is then on hold again.
 	ReturnedAmount *string `protobuf:"bytes,17,opt,name=returned_amount,json=returnedAmount,proto3,oneof" json:"returned_amount,omitempty"`
-	// USD for one USDT, before the fee, in both directions. For conversions only.
+	// As in ConvertQuote, for conversions only.
 	Rate          *string `protobuf:"bytes,18,opt,name=rate,proto3,oneof" json:"rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

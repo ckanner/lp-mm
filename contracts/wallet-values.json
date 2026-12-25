@@ -143,6 +143,8 @@
     "days": 366,
     "rows": 5000,
     "bytes": 4194304,
+    "atOnce": 1,
+    "hourly": 10,
     "columns": [
       "transactionId",
       "type",
@@ -178,6 +180,7 @@
     "BANK_REJECTED",
     "NETWORK_REJECTED",
     "RETURNED_TO_SENDER",
+    "DEPOSIT_RETURNED",
     "DEPOSIT_REVERSED"
   ],
   "problems": {

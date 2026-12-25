@@ -150,6 +150,8 @@ export const walletValues = {
     "days": 366,
     "rows": 5000,
     "bytes": 4194304,
+    "atOnce": 1,
+    "hourly": 10,
     "columns": [
       "transactionId",
       "type",
@@ -185,6 +187,7 @@ export const walletValues = {
     "BANK_REJECTED",
     "NETWORK_REJECTED",
     "RETURNED_TO_SENDER",
+    "DEPOSIT_RETURNED",
     "DEPOSIT_REVERSED"
   ],
   "problems": {
@@ -1345,6 +1348,7 @@ export const walletFormats = {
       {"if":{"any":[{"field":"chain.network","present":true},{"all":[{"field":"bank.rail","present":true},{"not":{"field":"bank.rail","in":["USD_SWIFT"]}}]}]},"then":{"field":"charge_bearer","present":false}}
     ],
     "Withdrawal": [
+      {"field":"currency","statusOf":"rail","table":"rails"},
       {"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"},
       {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]},
@@ -1366,8 +1370,11 @@ export const walletFormats = {
       {"if":{"field":"transaction_type","in":["WITHDRAWAL"]},"then":{"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"}},
       {"if":{"field":"transaction_type","in":["CONVERT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"convertStatuses"}},
       {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
+      {"iff":[{"field":"detail_status","in":["RETURNED"]},{"field":"failure_reason_code","in":["DEPOSIT_RETURNED"]}]},
+      {"iff":[{"field":"detail_status","in":["REVERSED"]},{"field":"failure_reason_code","in":["DEPOSIT_REVERSED"]}]},
       {"iff":[{"field":"completed_at","present":true},{"field":"display_status","in":["COMPLETED","FAILED"]}]},
       {"iff":[{"field":"transaction_type","in":["CONVERT"]},{"field":"rail","in":["INTERNAL"]}]},
+      {"if":{"field":"transaction_type","in":["DEPOSIT","WITHDRAWAL"]},"then":{"field":"requested_currency","statusOf":"rail","table":"rails"}},
       {"iff":[{"field":"transaction_type","in":["CONVERT"]},{"field":"rate","present":true}]},
       {"iff":[{"field":"transaction_type","in":["CONVERT"]},{"field":"returned_amount","present":false}]},
       {"iff":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"charged_fee_amount","present":true}]},
@@ -1384,10 +1391,11 @@ export const walletFormats = {
       {"if":{"field":"detail_status","in":["PARTIAL_SETTLED","UNKNOWN_RECONCILING"]},"then":{"all":[{"field":"refunded_amount","zero":true},{"if":{"field":"charged_fee_amount","positive":true},"then":{"field":"actual_amount","present":true}},{"not":{"sum":["actual_amount","charged_fee_amount"],"equals":"requested_amount"}}]}},
       {"if":{"all":[{"field":"transaction_type","in":["WITHDRAWAL"]},{"field":"returned_amount","positive":true}]},"then":{"all":[{"field":"detail_status","in":["BOUNCED_RECORDED","PARTIAL_REFUNDED"]},{"field":"returned_amount","atMost":"actual_amount"}]}},
       {"if":{"field":"detail_status","in":["BOUNCED_RECORDED"]},"then":{"field":"returned_amount","positive":true}},
-      {"if":{"field":"detail_status","in":["OBSERVED","CONFIRMING","KYT_PENDING"]},"then":{"all":[{"field":"actual_amount","present":false},{"field":"fee_amount","zero":true},{"field":"returned_amount","zero":true}]}},
-      {"if":{"field":"detail_status","in":["COMPLIANCE_HOLD","RETURNING"]},"then":{"any":[{"all":[{"sum":["actual_amount","fee_amount","returned_amount"],"atMost":"requested_amount"},{"not":{"sum":["actual_amount","fee_amount","returned_amount"],"equals":"requested_amount"}}]},{"all":[{"field":"actual_amount","present":false},{"sum":["fee_amount","returned_amount"],"atMost":"requested_amount"},{"not":{"sum":["fee_amount","returned_amount"],"equals":"requested_amount"}}]}]}},
+      {"if":{"field":"detail_status","in":["OBSERVED","CONFIRMING","KYT_PENDING"]},"then":{"all":[{"field":"actual_amount","present":false},{"field":"returned_amount","zero":true}]}},
+      {"if":{"field":"detail_status","in":["COMPLIANCE_HOLD","RETURNING"]},"then":{"all":[{"field":"actual_amount","present":false},{"sum":["fee_amount","returned_amount"],"atMost":"requested_amount"},{"not":{"sum":["fee_amount","returned_amount"],"equals":"requested_amount"}}]}},
+      {"if":{"all":[{"field":"transaction_type","in":["DEPOSIT"]},{"field":"fee_amount","positive":true}]},"then":{"field":"returned_amount","positive":true}},
       {"if":{"field":"detail_status","in":["AVAILABLE"]},"then":{"sum":["actual_amount","fee_amount","returned_amount"],"equals":"requested_amount"}},
-      {"if":{"field":"detail_status","in":["RETURNED"]},"then":{"all":[{"field":"actual_amount","present":false},{"field":"returned_amount","positive":true},{"sum":["fee_amount","returned_amount"],"equals":"requested_amount"}]}},
+      {"if":{"field":"detail_status","in":["RETURNED"]},"then":{"all":[{"field":"actual_amount","present":false},{"sum":["fee_amount","returned_amount"],"equals":"requested_amount"}]}},
       {"if":{"field":"detail_status","in":["REVERSED"]},"then":{"all":[{"field":"actual_amount","present":false},{"sum":["fee_amount","returned_amount"],"atMost":"requested_amount"}]}},
       {"if":{"field":"transaction_type","in":["CONVERT"]},"then":{"all":[{"field":"fee_currency","same":"actual_currency"},{"not":{"field":"requested_currency","same":"actual_currency"}}]}}
     ]
@@ -1501,6 +1509,7 @@ export const zhCN = {
   "failureReason.BANK_REJECTED": "银行拒绝了该笔交易",
   "failureReason.NETWORK_REJECTED": "区块链网络拒绝了该笔交易",
   "failureReason.RETURNED_TO_SENDER": "资金已退回付款方",
+  "failureReason.DEPOSIT_RETURNED": "资金已退回汇款方",
   "failureReason.DEPOSIT_REVERSED": "该笔入账已被撤销",
   "rail.USD_ABA": "美国银行电汇（ABA）",
   "rail.USD_SWIFT": "国际电汇（SWIFT）",
@@ -2211,6 +2220,7 @@ export const enUS = {
   "failureReason.BANK_REJECTED": "Rejected by the bank",
   "failureReason.NETWORK_REJECTED": "Rejected by the blockchain network",
   "failureReason.RETURNED_TO_SENDER": "Returned to the sender",
+  "failureReason.DEPOSIT_RETURNED": "Returned to whoever sent it",
   "failureReason.DEPOSIT_REVERSED": "This deposit was reversed",
   "rail.USD_ABA": "US bank wire (ABA)",
   "rail.USD_SWIFT": "International wire (SWIFT)",

@@ -345,7 +345,7 @@ func TestWalletTableLoading(t *testing.T) {
 			t.Error("broken document accepted", i)
 		}
 	}
-	for _, part := range []string{`"days": 366`, `"rows": 5000`, `"bytes": 4194304`, `"columns": [`} {
+	for _, part := range []string{`"days": 366`, `"rows": 5000`, `"bytes": 4194304`, `"atOnce": 1`, `"hourly": 10`, `"columns": [`} {
 		name, _, _ := strings.Cut(part, ":")
 		bad := strings.Replace(good[1], name+":", `"other":`, 1)
 		if _, err := loadWallet(good[0], bad, good[2], good[3]); bad == good[1] || err == nil {
@@ -397,7 +397,7 @@ func TestWalletTableLoading(t *testing.T) {
 
 func TestWalletTransactionExport(t *testing.T) {
 	export := TransactionExport()
-	if export.Days != 366 || export.Rows != 5000 || export.Bytes != 4<<20 ||
+	if export.Days != 366 || export.Rows != 5000 || export.Bytes != 4<<20 || export.AtOnce != 1 || export.Hourly != 10 ||
 		len(slices.Compact(slices.Sorted(slices.Values(export.Columns)))) != 26 || export.Columns[0] != "transactionId" {
 		t.Error("export rules", export)
 	}
@@ -512,7 +512,7 @@ func TestWalletFullPage(t *testing.T) {
 			RequestedAmount: money, RequestedCurrency: "USDT", ActualAmount: &actual,
 			ActualCurrency: proto.String("USDT"), FeeAmount: fee, FeeCurrency: "USDT", CreatedAt: when,
 			CompletedAt: &when, DisplayStatus: "COMPLETED", DetailStatus: "PARTIAL_REFUNDED",
-			FailureReasonCode: &reason, Rail: "USD_SWIFT", ChargedFeeAmount: &charged, RefundedAmount: &refunded,
+			FailureReasonCode: &reason, Rail: "TRC20", ChargedFeeAmount: &charged, RefundedAmount: &refunded,
 			ReturnedAmount: &actual})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
 			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),

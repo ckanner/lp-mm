@@ -458,7 +458,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     displayStatus: "COMPLETED",
     detailStatus: "PARTIAL_REFUNDED",
     failureReasonCode: "RETURNED_TO_SENDER",
-    rail: "USD_SWIFT",
+    rail: "TRC20",
     chargedFeeAmount: "100000000000000000.000000",
     refundedAmount: "399999999999999999.999999",
     returnedAmount: "500000000000000000.000000",
