@@ -28,6 +28,11 @@ const sites = {
   wallet: { port: "5175", api: "8082", prefix: "/wallet/v1/" },
 };
 
+// Only this very word tells customers of the wallet that their real papers are
+// welcome. A missing one keeps the warning, and a misspelt one is no answer.
+const environments = ["sandbox", "production"];
+const mark = (environment) => `name="lpmm-environment" content="${environment}"`;
+
 export function configuration(args, env) {
   const [app] = args;
   assert(args.length === 1 && Object.hasOwn(sites, app), "需指定 platform、ops 或 wallet");
@@ -44,6 +49,8 @@ export function configuration(args, env) {
     isIP(listen) && /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535,
     "监听地址或端口无效",
   );
+  const environment = env.LPMM_SITE_ENVIRONMENT ?? "sandbox";
+  assert(environments.includes(environment), "运行环境只能是 sandbox 或 production");
   const local = `https://${app}.localhost:${port}`;
   const site = endpoint(env.LPMM_SITE_ORIGIN ?? local);
   if (listen !== "127.0.0.1" || site.origin !== local) {
@@ -73,6 +80,7 @@ export function configuration(args, env) {
     listen,
     port: Number(port),
     peer,
+    environment,
     site,
     api,
     tls,
@@ -102,6 +110,14 @@ function loadSite(root, app) {
     result.set(html ? "/app" : "/" + name, { data, type });
   }
   return { files: result, routes: entry === "wallet" ? routesOf(limits) : undefined };
+}
+
+// The page is built once, with the warning. The digest was checked before this.
+function markSite(files, environment) {
+  const page = files.get("/app");
+  const [before, after, ...more] = page.data.toString().split(mark("sandbox"));
+  assert(after !== undefined && !more.length, "钱包入口缺少运行环境标记");
+  files.set("/app", { ...page, data: Buffer.from(before + mark(environment) + after) });
 }
 
 // Only the routes of the shared contract exist here, each with its own limit.
@@ -302,6 +318,7 @@ export function launch(args, env, base) {
     base ? join(base, settings.app) : import.meta.dirname,
     settings.app,
   );
+  if (settings.app === "wallet") markSite(files, settings.environment);
   const config = { ...settings, routes, uploads: new Map() };
   const { key, cert, site } = config;
   // An attachment may take as long as its deadline. The headers never do.

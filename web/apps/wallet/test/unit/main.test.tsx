@@ -30,7 +30,10 @@ test("离线样例逐一给出守卫状态，断线样例第二次恢复", async
 });
 
 test("离线样例没有任何记录，也不接受任何提交", async () => {
-  const { call, now } = sampleGateway("active");
+  const { call, now, upload } = sampleGateway("active");
+  await expect(upload({} as never, {} as never, {} as never, signal)).rejects.toMatchObject({
+    code: "UNAVAILABLE",
+  });
   await expect(call("readRecovery", {})).rejects.toMatchObject({ code: "NOT_FOUND" });
   await expect(call("sendVerification", {})).rejects.toMatchObject({ code: "UNAVAILABLE" });
   expect(Math.abs(now() - Date.now())).toBeLessThan(1000);

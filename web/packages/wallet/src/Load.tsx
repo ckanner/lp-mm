@@ -1,10 +1,10 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { Input, Output } from "./api";
-import { type Issue, issueOf } from "./desk";
 import { Problem, type Visit } from "./Form";
+import { type Issue, issueOf } from "./issue";
 import { useText } from "./text";
 
-type Reads = "readEmailChange" | "readRecovery";
+type Reads = "readEmailChange" | "readRecovery" | "readKyc" | "readKycDraft";
 type Found<N extends Reads> = Readonly<{ value?: Output<N>; issue?: Issue }>;
 
 /** Reads one record of the customer, which may not exist, and then shows it. */

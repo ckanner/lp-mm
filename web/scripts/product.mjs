@@ -23,7 +23,9 @@ export function foreign(entry, source) {
     )
   )
     return true;
-  const wallet = /^packages\/contracts\/(?:src\/wallet\.ts|gen\/wallet_\w+\.ts)$/.test(source);
+  const wallet = /^packages\/contracts\/(?:src\/(?:wallet|kyc)\.ts|gen\/wallet_\w+\.ts)$/.test(
+    source,
+  );
   if (entry !== "wallet") return wallet;
   // The institution session and trading messages live in shared packages.
   return (

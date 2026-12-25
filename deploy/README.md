@@ -325,7 +325,7 @@ export LPMM_SITE_LISTEN=10.20.0.31 LPMM_SITE_PORT=443
 node site.mjs platform
 ```
 
-钱包包为 `web/artifacts/sites/wallet/`，用 `node site.mjs wallet` 启动，上游指向钱包 API，源地址示例 `https://wallet.example.test`。发布包为 `wallet.tar`。业务接口开放前只作私有预览，不要对外发布。
+钱包包为 `web/artifacts/sites/wallet/`，用 `node site.mjs wallet` 启动，上游指向钱包 API，源地址示例 `https://wallet.example.test`。发布包为 `wallet.tar`。业务接口开放前只作私有预览，不要对外发布。`LPMM_SITE_ENVIRONMENT` 默认 `sandbox`，开户页显著提示只能用合成资料；获准接收真实资料后才设为 `production`，其他值拒绝启动。
 
 运营机换用独立证书、`https://ops.example.test`、`https://10.20.0.22:8081`、`10.20.0.32` 和 `node site.mjs ops`。如运行用户不能绑定低端口，可改用 8443，并在网页源和 Go origin 都写上 `:8443`。参见[站点配置](../web/README.md#分机独立构建与启动)。
 
