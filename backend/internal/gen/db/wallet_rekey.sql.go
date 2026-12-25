@@ -192,7 +192,8 @@ func (q *Queries) KycDraftKeys(ctx context.Context, arg KycDraftKeysParams) ([]K
 }
 
 const kycNoteKeys = `-- name: KycNoteKeys :many
-SELECT e.event_id, e.application_id, e.version, e.actor, e.source, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.note_cipher, e.note_key_version::integer AS note_key_version
+SELECT e.event_id, e.application_id, e.version, e.revision, e.actor, e.source, e.from_status, e.to_status, e.reason_code, e.customer_reason,
+    coalesce(e.request_id, '')::text AS request_id, coalesce(e.reference, '')::text AS reference, e.note_cipher, e.note_key_version::integer AS note_key_version
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = $1 AND a.uid = $2 AND e.note_key_version < $3::integer ORDER BY e.event_id FOR NO KEY UPDATE OF e
 `
@@ -207,12 +208,15 @@ type KycNoteKeysRow struct {
 	EventID        int64
 	ApplicationID  string
 	Version        int64
+	Revision       int64
 	Actor          string
 	Source         string
 	FromStatus     string
 	ToStatus       string
 	ReasonCode     string
 	CustomerReason string
+	RequestID      string
+	Reference      string
 	NoteCipher     []byte
 	NoteKeyVersion int32
 }
@@ -230,12 +234,15 @@ func (q *Queries) KycNoteKeys(ctx context.Context, arg KycNoteKeysParams) ([]Kyc
 			&i.EventID,
 			&i.ApplicationID,
 			&i.Version,
+			&i.Revision,
 			&i.Actor,
 			&i.Source,
 			&i.FromStatus,
 			&i.ToStatus,
 			&i.ReasonCode,
 			&i.CustomerReason,
+			&i.RequestID,
+			&i.Reference,
 			&i.NoteCipher,
 			&i.NoteKeyVersion,
 		); err != nil {

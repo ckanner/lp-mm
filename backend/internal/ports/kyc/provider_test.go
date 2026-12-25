@@ -31,7 +31,7 @@ func TestSubmissionShape(t *testing.T) {
 			t.Error("accepted", name)
 		}
 	}
-	for state, final := range map[State]bool{Unknown: false, Pending: false, Approved: true, Rejected: true, "OTHER": false} {
+	for state, final := range map[State]bool{Unknown: false, Pending: false, Approved: true, Rejected: true, RejectedFinal: true, "OTHER": false} {
 		if state.Final() != final {
 			t.Error(state)
 		}

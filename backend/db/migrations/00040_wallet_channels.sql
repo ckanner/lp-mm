@@ -33,6 +33,21 @@ CREATE TRIGGER wallet_virtual_accounts_state BEFORE INSERT OR UPDATE ON wallet_v
     FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'ACTIVE',
         'ACTIVE>CLOSED');
 
+-- An application is not closed while the bank still holds an account for it.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_bank_closed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM wallet_accounts w JOIN wallet_virtual_accounts v USING (entity_id, wallet_account_id)
+        WHERE w.entity_id = NEW.entity_id AND w.uid = NEW.uid AND v.status = 'ACTIVE') THEN
+        RAISE EXCEPTION 'the bank account is still open' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_applications_bank_closed BEFORE UPDATE OF status ON kyc_applications
+    FOR EACH ROW WHEN (NEW.status = 'CLOSED' AND NEW.purpose = 'OPENING') EXECUTE FUNCTION kyc_bank_closed();
+
 -- An address belongs to one account for good. A closed account keeps it, because
 -- money can still arrive.
 CREATE TABLE wallet_crypto_addresses (
@@ -329,5 +344,6 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+DROP TRIGGER kyc_applications_bank_closed ON kyc_applications;
 DROP TABLE channel_fact_seals, channel_facts, channel_webhook_conflicts, channel_webhook_events, wallet_beneficiaries, wallet_crypto_addresses, wallet_virtual_accounts;
-DROP FUNCTION channel_conflict_differs(), channel_fact_guard();
+DROP FUNCTION channel_conflict_differs(), channel_fact_guard(), kyc_bank_closed();
