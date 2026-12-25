@@ -11,6 +11,8 @@ import {
   ChangeEmailRequestSchema,
   ChangePasswordRequestSchema,
   ClientBeneficiaryLookupSchema,
+  ClientWithdrawalLookupSchema,
+  type Currency,
   DepositInstructionsSchema,
   type DescMessage,
   EmailChangeSchema,
@@ -37,9 +39,15 @@ import {
   UploadRequestSchema,
   type WalletRoute,
   WalletSessionSchema,
+  WithdrawalLookupSchema,
+  WithdrawalPreviewRequestSchema,
+  WithdrawalPreviewSchema,
+  WithdrawalRequestSchema,
+  WithdrawalSchema,
 } from "@lpmm/contracts/wallet";
 
 export type Session = Body<typeof WalletSessionSchema>;
+export type Limit = Readonly<{ amount: string; currency: Currency }>;
 /** A refusal the server named. Its text comes from the shared copy. */
 export class WalletFailure extends Error {
   readonly code: ProblemCode;
@@ -47,11 +55,14 @@ export class WalletFailure extends Error {
   readonly retryAt: string | undefined;
   /** What to correct, by name. Never a value. */
   readonly fields: readonly string[];
-  constructor(code: ProblemCode, retryAt?: string, fields: readonly string[] = []) {
+  /** The limit that the amount broke, when the server names it. */
+  readonly limit: Limit | undefined;
+  constructor(code: ProblemCode, retryAt?: string, fields: readonly string[] = [], limit?: Limit) {
     super(code);
     this.code = code;
     this.retryAt = retryAt;
     this.fields = fields;
+    this.limit = limit;
   }
 }
 
@@ -207,6 +218,26 @@ export const calls = {
     route: "DELETE /wallet/v1/beneficiaries/:beneficiaryId",
     input: BeneficiaryLookupSchema,
     output: NothingSchema,
+  },
+  previewWithdrawal: {
+    route: "POST /wallet/v1/withdrawals/preview",
+    input: WithdrawalPreviewRequestSchema,
+    output: WithdrawalPreviewSchema,
+  },
+  submitWithdrawal: {
+    route: "POST /wallet/v1/withdrawals",
+    input: WithdrawalRequestSchema,
+    output: WithdrawalSchema,
+  },
+  readWithdrawal: {
+    route: "GET /wallet/v1/withdrawals/:withdrawalId",
+    input: WithdrawalLookupSchema,
+    output: WithdrawalSchema,
+  },
+  lookupWithdrawal: {
+    route: "GET /wallet/v1/withdrawals/by-client-id/:clientWithdrawalId",
+    input: ClientWithdrawalLookupSchema,
+    output: WithdrawalSchema,
   },
 } as const satisfies Readonly<
   Record<string, Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>>

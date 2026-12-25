@@ -76,7 +76,7 @@ function Shell({
   const connected = useSyncExternalStore(followNetwork, online);
   const link = useSyncExternalStore(desk.links.subscribe, desk.links.read);
   const { busy, work, notice } = useSyncExternalStore(desk.subscribe, desk.read);
-  const { application, recipient } = desk;
+  const { application, recipient, withdrawal } = desk;
   const unsaved = useSyncExternalStore(application.subscribe, application.unsaved);
   const [warned, warn] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -103,8 +103,10 @@ function Shell({
     if (!settled) return;
     application.own(uid);
     recipient.own(uid);
-  }, [application, recipient, settled, uid]);
+    withdrawal.own(uid);
+  }, [application, recipient, withdrawal, settled, uid]);
   useEffect(() => recipient.listen(), [recipient]);
+  useEffect(() => withdrawal.listen(), [withdrawal]);
   useEffect(() => {
     if (!unsaved) return warn(false);
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();

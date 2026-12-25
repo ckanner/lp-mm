@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
@@ -439,13 +438,15 @@ func TestRecovery(t *testing.T) {
 }
 
 func TestLocale(t *testing.T) {
-	d := &desk{}
+	// Nothing comes after the write, so nothing can fail once it is stored.
+	d, want := &desk{failAt: "read", fault: ErrUnavailable}, person()
+	want.Locale = "en-US"
 	s := serviceFor(d, new([]time.Duration))
-	if out, err := s.SetLocale(t.Context(), authn.Issue(), person(), "en-US"); err != nil || out.UID != "U1" || !slices.Equal(d.calls, []string{"locale U1 en-US", "read"}) {
+	if out, err := s.SetLocale(t.Context(), person(), "en-US"); err != nil || out != want || !slices.Equal(d.calls, []string{"locale U1 en-US"}) {
 		t.Error(err, d.calls)
 	}
-	d.failAt = "locale U1 en-US"
-	if _, err := s.SetLocale(t.Context(), authn.Issue(), person(), "en-US"); err != errStore {
+	d.failAt, d.fault = "locale U1 en-US", nil
+	if _, err := s.SetLocale(t.Context(), person(), "en-US"); err != errStore {
 		t.Error(err)
 	}
 }

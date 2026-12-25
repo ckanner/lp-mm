@@ -10,6 +10,7 @@ type Basis<N extends string> = Readonly<{
   when?: boolean;
   /** Typed anew for every request, whatever the answer. */
   once?: boolean;
+  mode?: "decimal";
 }>;
 type Kind = Readonly<
   // A fresh secret is new to the account. A repeat must equal another field.
