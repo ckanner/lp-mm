@@ -574,6 +574,7 @@ export function transactions(
     request: () => Promise<Reply>,
     command: Command | undefined,
     signal: AbortSignal,
+    earlier?: Pointer,
   ): Promise<Outcome> {
     try {
       const reviews =
@@ -703,6 +704,11 @@ export function transactions(
           (issue.operationId && issue.operationId !== pointer.operationId)
         )
           return { kind: "unknown", pointer };
+        // This halt was refused. The one before it, maybe of the same number, is still open.
+        if (earlier) {
+          record.reserve(earlier.operationId, earlier.page);
+          return { kind: "unknown", pointer: earlier, note: "本次未执行，先前的指令仍待核实。" };
+        }
         result = { kind: "rejected", pointer, message };
       }
       if (reviews) signal.throwIfAborted();
@@ -747,9 +753,11 @@ export function transactions(
         posting || (command.kind === "rule" && command.row.kind === "PAIR_SETUP")
           ? structuredClone(command)
           : undefined;
+      const earlier = record.read();
       record.reserve(operationId, page);
       if (snapshot) expectations.set(access, { operationId, page, command: snapshot });
-      return attempt({ operationId, page }, () => access.request(path, { body }), command, signal);
+      const send = () => access.request(path, { body });
+      return attempt({ operationId, page }, send, command, signal, earlier);
     },
     inspect(signal: AbortSignal) {
       const pointer = record.read();

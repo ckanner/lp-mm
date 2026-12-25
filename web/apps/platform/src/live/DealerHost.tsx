@@ -42,7 +42,7 @@ export function DealerHost({
       sending(urgent || kind === "inspect");
       try {
         const fresh = await (urgent
-          ? feed.halt(crypto.randomUUID(), signal)
+          ? feed.halt(id ?? crypto.randomUUID(), signal)
           : feed.read(signal, id));
         if (signal.aborted) return;
         apply(fresh);
@@ -81,13 +81,14 @@ export function DealerHost({
     };
   }, [refresh]);
   const phase = phaseOf(state, state.required);
-  const send = () => (state.commandId ? refresh("inspect", state.commandId) : refresh("halt"));
+  const stop = (id?: string) => refresh("halt", id);
+  const send = () => (state.commandId ? refresh("inspect", state.commandId) : stop());
   return (
     <TraderConsole
       canReadRisk={access.profile.grants.includes("RISK_READ")}
       inquiries={[]}
       positions={feed.positions}
-      status={{ phase, control: state, send, busy, blocked: waiting || phase !== "RUNNING" }}
+      status={{ phase, control: state, send, stop, busy, blocked: waiting || phase !== "RUNNING" }}
       retry={
         failed && !state.commandId
           ? () => {

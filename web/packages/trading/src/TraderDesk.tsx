@@ -26,13 +26,11 @@ function useHalt(port: HaltGateway) {
   const blocked = busy || phase !== "RUNNING";
   useEffect(() => () => request.current?.abort(), []);
 
-  async function send() {
+  async function run(commandId: string, first: boolean) {
     if (request.current || current.current !== control) return;
     const abort = new AbortController();
     request.current = abort;
     setBusy(true);
-    const first = !control.commandId;
-    const commandId = first ? crypto.randomUUID() : control.commandId;
     const baseline: CommandState = {
       ...control,
       commandId,
@@ -53,7 +51,9 @@ function useHalt(port: HaltGateway) {
     update(received);
     setBusy(false);
   }
-  return { phase, control, send, busy, blocked };
+  const stop = (id: string = crypto.randomUUID()) => run(id, true);
+  const send = () => (control.commandId ? run(control.commandId, false) : stop());
+  return { phase, control, send, stop, busy, blocked };
 }
 
 type Frame = {
@@ -76,7 +76,7 @@ export function TraderConsole({
   retry,
 }: Frame & { status: ReturnType<typeof useHalt>; retry?: (() => void) | undefined }) {
   const [risk, showRisk] = useState(false);
-  const { phase, control, send, busy, blocked } = status;
+  const { phase, control, send, stop, busy, blocked } = status;
   const initial = phase === "RUNNING";
   return (
     <>
@@ -109,6 +109,20 @@ export function TraderConsole({
             <span>无法确认当前控制状态。暂停新增，原指令仍需核实。</span>
             <button type="button" className="risk-link" onClick={retry}>
               重新查询控制状态
+            </button>
+          </div>
+        )}
+        {phase === "UNKNOWN" && control.commandId && !busy && (
+          <div className="control-alert" role="alert">
+            <span>
+              停发指令 {control.commandId} 结果未知，发出后 60
+              秒内仍可能生效。可查询、重发或重新急停。
+            </span>
+            <button type="button" className="risk-link" onClick={() => stop(control.commandId)}>
+              以原编号重发
+            </button>
+            <button type="button" className="risk-link" onClick={() => stop()}>
+              重新急停
             </button>
           </div>
         )}

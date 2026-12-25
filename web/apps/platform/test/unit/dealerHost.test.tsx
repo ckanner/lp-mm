@@ -183,6 +183,40 @@ test("停发可抢占首屏慢读，状态待查也只能按原指令核查，�
   expect(sessionStorage.length).toBe(0);
 });
 
+test("停发答复丢失后以原编号重发得到原回执，重新急停使用新编号，周期刷新不得打断", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const client = access("dealer");
+  const sent: string[] = [];
+  let answer = (_: string) => unavailable;
+  client.request.mockImplementation(async (path, input) => {
+    if (path === "/pairs") return catalogue;
+    if (path === "/trader/ladder") return reply(ladder());
+    if (path === "/trader/halt") {
+      const { commandId } = JSON.parse(input?.body ?? "{}");
+      sent.push(commandId);
+      return answer(commandId);
+    }
+    return sent.length ? answer(sent.at(-1) ?? "") : reply(running);
+  });
+  await act(async () => {
+    render(<PlatformDesk access={client} />);
+  });
+  await act(async () => button("一键停止新对冲").click());
+  await act(async () => button("以原编号重发").click());
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => button("重新急停").click());
+  expect(sent).toHaveLength(3);
+  expect(sent[1]).toBe(sent[0]);
+  expect(sent[2]).not.toBe(sent[0]);
+  expect(screen.getByText("暂停新报价与提交")).toBeVisible();
+  answer = (id) => reply(halt(id));
+  await act(async () => button("以原编号重发").click());
+  expect(sent[3]).toBe(sent[2]);
+  expect(button("已停发")).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "重新急停" })).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+});
+
 test.each([false, true])(
   "初读 503 时停发入口独立可用，前台复核发现已恢复时不沿用旧停发状态 · 行情后发=%s",
   async (lateMarket) => {
