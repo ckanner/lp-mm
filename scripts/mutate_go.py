@@ -2526,6 +2526,7 @@ def testnet_book():
         ('internal/bootstrap', 'testnet_recon.go', 'return seen, errAskingLong, ctx.Err()', 'return seen, reason, ctx.Err()', 'TestTestnetReconciliation'),
         ('internal/bootstrap', 'testnet_recon.go', 'return seen, reason, ctx.Err()\n\t\t}\n\t\tselect', 'return seen, reason, nil\n\t\t}\n\t\tselect', 'TestTestnetReconciliationErrors'),
         ('internal/bootstrap', 'testnet_recon.go', 'return seen, nil, reason', 'return nil, nil, reason', 'TestTestnetReconciliationErrors'),
+        ('internal/bootstrap', 'testnet_recon.go', 'return seen, nil, err\n', 'return nil, nil, err\n', 'TestTestnetReconciliationErrors'),
         ('internal/bootstrap', 'testnet_recon.go', 'if len(seen) > 0 && ctx.Err() == nil {', 'if len(seen) > 0 {', 'TestTestnetReconciliationErrors'),
         ('internal/bootstrap', 'testnet_recon.go', 'if len(seen) > 0 && ctx.Err() == nil {', 'if len(seen) > 1 && ctx.Err() == nil {', 'TestTestnetReconciliation'),
         ('internal/bootstrap', 'testnet_recon.go', 'log = log.With("note", "本批曾看到差异", "differences", len(seen))\n', '', 'TestTestnetReconciliation'),

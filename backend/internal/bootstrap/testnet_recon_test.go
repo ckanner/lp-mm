@@ -28,6 +28,7 @@ type booksDB struct {
 	states []venueBooks
 	reads  int
 	err    error
+	after  int // readings that still succeed
 	counts int // batches with an unconfirmed difference
 	full   error
 }
@@ -65,6 +66,9 @@ func (d *booksDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 		b := d.states[min(d.reads, len(d.states)-1)]
 		d.reads++
 		*dest[0].(*bool), *dest[1].(*bool), *dest[2].(*bool), *dest[3].(*string) = b.done, b.open, b.stuck, b.state
+		if d.reads <= d.after {
+			return nil
+		}
 		return d.err
 	})
 }
@@ -248,19 +252,21 @@ func TestTestnetReconciliationErrors(t *testing.T) {
 		diffs  []string
 		change func(*booksDB, *reconLedger) // while the exchange is asked for the last time
 		db     error
+		after  int   // readings of the books before db
 		cancel error // of the exchange, once everything is told to stop
 		want   error
 		counts int
 		log    []string
 	}{
-		"books unreadable":        {db: errStep, want: errStep, log: []string{"level=ERROR msg=对账读写主库失败，本批没有结果，下一分钟重做 batch=demo-20261209T0000Z cause="}},
-		"books unreadable later":  {change: func(d *booksDB, _ *reconLedger) { d.err = errStep }, want: errStep, log: []string{"对账读写主库失败"}},
-		"not stored":              {change: func(_ *booksDB, l *reconLedger) { l.err = errStep }, want: errStep, log: []string{"对账读写主库失败"}},
-		"not stored after a look": {diffs: []string{"7"}, change: func(_ *booksDB, l *reconLedger) { l.err = errStep }, want: errStep, counts: 1, log: []string{"对账看到差异", "note=本批曾看到差异 differences=1 cause="}},
-		"count not stored":        {diffs: []string{"7", ""}, change: func(d *booksDB, _ *reconLedger) { d.full = errStep }, counts: 1, log: []string{"对账看到差异", "差异已消失", "level=ERROR msg=未入库差异的次数没有记上，告警会少计这一批 batch=demo-20261209T0000Z"}},
-		"stopped":                 {cancel: venue.ErrUnavailable, want: context.Canceled},
-		"stopped at the last try": {cancel: cex.ErrTestnetHistory, want: context.Canceled},
-		"stopped after a look":    {diffs: []string{"7"}, cancel: venue.ErrUnavailable, want: context.Canceled, log: []string{"对账看到差异"}},
+		"books unreadable":              {db: errStep, want: errStep, log: []string{"level=ERROR msg=对账读写主库失败，本批没有结果，下一分钟重做 batch=demo-20261209T0000Z cause="}},
+		"books unreadable after a look": {diffs: []string{"7"}, db: errStep, after: 2, want: errStep, counts: 1, log: []string{"对账看到差异", "note=本批曾看到差异 differences=1 cause="}},
+		"books unreadable later":        {change: func(d *booksDB, _ *reconLedger) { d.err = errStep }, want: errStep, log: []string{"对账读写主库失败"}},
+		"not stored":                    {change: func(_ *booksDB, l *reconLedger) { l.err = errStep }, want: errStep, log: []string{"对账读写主库失败"}},
+		"not stored after a look":       {diffs: []string{"7"}, change: func(_ *booksDB, l *reconLedger) { l.err = errStep }, want: errStep, counts: 1, log: []string{"对账看到差异", "note=本批曾看到差异 differences=1 cause="}},
+		"count not stored":              {diffs: []string{"7", ""}, change: func(d *booksDB, _ *reconLedger) { d.full = errStep }, counts: 1, log: []string{"对账看到差异", "差异已消失", "level=ERROR msg=未入库差异的次数没有记上，告警会少计这一批 batch=demo-20261209T0000Z"}},
+		"stopped":                       {cancel: venue.ErrUnavailable, want: context.Canceled},
+		"stopped at the last try":       {cancel: cex.ErrTestnetHistory, want: context.Canceled},
+		"stopped after a look":          {diffs: []string{"7"}, cancel: venue.ErrUnavailable, want: context.Canceled, log: []string{"对账看到差异"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -272,7 +278,7 @@ func TestTestnetReconciliationErrors(t *testing.T) {
 					c.diffs = []string{""}
 				}
 				ledger := &reconLedger{seedTrace: &seedTrace{t: t}, at: at, diffs: c.diffs}
-				db := &booksDB{t: t, states: []venueBooks{{}}, err: c.db}
+				db := &booksDB{t: t, states: []venueBooks{{}}, err: c.db, after: c.after}
 				v := newFixture()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()

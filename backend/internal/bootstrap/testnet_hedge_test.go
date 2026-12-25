@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ type testnetFixture struct {
 	past            []venue.Fill // of the orders before it
 	fee             amount.Decimal
 	until           time.Time
+	pausing         sync.Mutex // the account and the reconciliation are read side by side
 	paused          time.Time
 	pause           time.Duration // asked for by a refusal
 	snapshots       int
@@ -55,10 +57,18 @@ func (s *testnetFixture) OrderExpiryUS() int64 {
 	}
 	return time.Now().Add(time.Hour).UnixMicro()
 }
-func (s *testnetFixture) Batch() string          { return s.batch }
-func (s *testnetFixture) OrdersEnabled() bool    { return !s.readonly && !time.Now().Before(s.paused) }
-func (s *testnetFixture) PausedUntil() time.Time { return s.paused }
+func (s *testnetFixture) Batch() string { return s.batch }
+func (s *testnetFixture) OrdersEnabled() bool {
+	return !s.readonly && !time.Now().Before(s.PausedUntil())
+}
+func (s *testnetFixture) PausedUntil() time.Time {
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
+	return s.paused
+}
 func (s *testnetFixture) PauseUntil(end time.Time) {
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
 	if end.After(s.paused) {
 		s.paused = end
 	}
