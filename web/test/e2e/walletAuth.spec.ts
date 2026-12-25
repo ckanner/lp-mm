@@ -1,5 +1,12 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import {
+  type BrowserContext,
+  expect,
+  type Locator,
+  type Page,
+  type Route,
+  test,
+} from "@playwright/test";
 import { type Locale, type MessageKey, translate } from "../../packages/contracts/src/wallet";
 import { buttonTab } from "./buttonTab";
 import { customer, origin, password, Refusal, totp, WalletServer } from "./walletServer";
@@ -287,6 +294,41 @@ test("钱包认证 · 断线后结果未知只核对，离线不发送，退出�
   const { server, ...on } = await open(context, page, "zh-CN", 375);
   await page.goto(`${origin}/app#/sign-in`);
   await on.fill({ "form.email": customer, "form.password": password });
+  // Another tab has done something. However slow the answer, nothing moves or gets lost.
+  const heading = page.getByRole("heading", { level: 1, name: on.t("page.signIn"), exact: true });
+  const checking = page.getByText(on.t("shell.checking"), { exact: true });
+  const topOf = async (target: Locator) => (await target.boundingBox())?.y ?? Number.NaN;
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    const asked: Route[] = [];
+    await page.route("**/wallet/v1/session", (route) => {
+      asked.push(route);
+    });
+    await on.field("form.password").focus();
+    const before = await topOf(on.field("form.email"));
+    await page.evaluate(() => new BroadcastChannel("lpmm:session:wallet").postMessage("changed"));
+    await expect(checking).toBeVisible();
+    expect(await topOf(on.field("form.email"))).toBe(before);
+    const box = await checking.boundingBox();
+    expect((box?.y ?? Number.NaN) + (box?.height ?? 0)).toBeLessThanOrEqual(await topOf(heading));
+    await on.inspect(`sign-in-checking-${width}`);
+    await expect.poll(() => asked.length).toBe(1);
+    await asked[0]?.abort("connectionreset");
+    await on.alarm("problem.UNAVAILABLE");
+    await expect(on.field("form.password")).toBeFocused();
+    expect(await topOf(page.getByRole("alert"))).toBeLessThan(await topOf(on.field("form.email")));
+    await on.inspect(`sign-in-check-failed-${width}`);
+    await on.press("shell.retry");
+    await expect(checking).toBeVisible();
+    await expect.poll(() => asked.length).toBe(2);
+    await asked[1]?.fallback();
+    await expect(checking).toHaveCount(0);
+    await expect(heading).toBeFocused();
+    expect(await topOf(on.field("form.email"))).toBe(before);
+    await expect(on.field("form.email")).toHaveValue(customer);
+    await expect(on.field("form.password")).toHaveValue(password);
+    await page.unroute("**/wallet/v1/session");
+  }
   await context.setOffline(true);
   await on.see("shell.offline");
   await on.press("action.signIn");

@@ -76,9 +76,13 @@ test("未登录与会话失效分开说明，失败保留服务端代码", async
   await settle();
   expect(store.read()).toEqual({ kind: "guest", ended: false });
   await store.check();
-  expect(store.read()).toEqual({ kind: "failed", during: "check", code: "RATE_LIMITED" });
-  await store.check();
-  expect(store.read()).toEqual({ kind: "failed", during: "check", code: "UNAVAILABLE" });
+  // The page of a guest stays, whatever becomes of the check, and of the next one.
+  const kept = { kind: "failed", during: "check", guest: true };
+  expect(store.read()).toEqual({ ...kept, code: "RATE_LIMITED" });
+  const again = store.check();
+  expect(store.read()).toEqual({ kind: "checking", guest: true });
+  await again;
+  expect(store.read()).toEqual({ ...kept, code: "UNAVAILABLE" });
   await store.check();
   await store.check();
   expect(read.mock.calls[4]?.[1]).toBe(account);

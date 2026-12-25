@@ -5,12 +5,16 @@ export { type Gateway, type Session, WalletFailure } from "./api";
 
 export type SessionState = Readonly<
   // A covered page keeps only its language. Nothing personal is rendered. A guest
-  // has nothing to cover, and goes on typing.
+  // has nothing to cover, and goes on typing, also after a check that failed.
   | { kind: "checking"; locale?: string; guest?: true }
   | { kind: "guest"; ended: boolean }
-  | { kind: "failed"; during: "check" | "signOut"; code: ProblemCode }
+  | { kind: "failed"; during: "check" | "signOut"; code: ProblemCode; guest?: true }
   | { kind: "ready"; session: Session }
 >;
+/** Nobody was signed in when it was last known. The page of a guest stays. */
+export const isGuest = (state: SessionState) =>
+  state.kind === "guest" || (state.kind !== "ready" && state.guest === true);
+const stay = (state: SessionState) => (isGuest(state) ? ({ guest: true } as const) : {});
 
 /**
  * What an accepted write did to the shared cookie: a new session, none any
@@ -82,6 +86,7 @@ export function createSession(gateway: Gateway): SessionStore {
         kind: "failed",
         during,
         code: error instanceof WalletFailure ? error.code : "UNAVAILABLE",
+        ...stay(state),
       };
     }
     if (controller.signal.aborted) return;
@@ -96,12 +101,7 @@ export function createSession(gateway: Gateway): SessionStore {
   }
   function cover() {
     if (state.kind === "ready") held = state.session;
-    const guest = state.kind === "guest" || (state.kind === "checking" && state.guest);
-    publish({
-      kind: "checking",
-      ...(held ? { locale: held.locale } : {}),
-      ...(guest ? { guest } : {}),
-    });
+    publish({ kind: "checking", ...(held ? { locale: held.locale } : {}), ...stay(state) });
   }
   async function check() {
     // A sign-out reports its own outcome. Never cut it short.
