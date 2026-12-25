@@ -74,12 +74,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [first, second, third, fourth]
+        part: [first, second, third, fourth, fifth, sixth]
     outputs:
       first: ${{ steps.verify.outputs.first }}
       second: ${{ steps.verify.outputs.second }}
       third: ${{ steps.verify.outputs.third }}
       fourth: ${{ steps.verify.outputs.fourth }}
+      fifth: ${{ steps.verify.outputs.fifth }}
+      sixth: ${{ steps.verify.outputs.sixth }}
     env:
       PYTHONUNBUFFERED: '1'
       GOTOOLCHAIN: local
@@ -117,6 +119,8 @@ jobs:
           SECOND: ${{ needs.go-mutations.outputs.second }}
           THIRD: ${{ needs.go-mutations.outputs.third }}
           FOURTH: ${{ needs.go-mutations.outputs.fourth }}
+          FIFTH: ${{ needs.go-mutations.outputs.fifth }}
+          SIXTH: ${{ needs.go-mutations.outputs.sixth }}
         run: python3 -B scripts/go_parts.py verify
   pg-tests:
     name: postgres-${{ matrix.part }}
@@ -125,7 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth]
+        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh, eighth]
     outputs:
       suite: ${{ steps.verify.outputs.suite }}
       repeat: ${{ steps.verify.outputs.repeat }}
@@ -136,6 +140,8 @@ jobs:
       fourth: ${{ steps.verify.outputs.fourth }}
       fifth: ${{ steps.verify.outputs.fifth }}
       sixth: ${{ steps.verify.outputs.sixth }}
+      seventh: ${{ steps.verify.outputs.seventh }}
+      eighth: ${{ steps.verify.outputs.eighth }}
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -196,6 +202,8 @@ jobs:
           FOURTH: ${{ needs.pg-tests.outputs.fourth }}
           FIFTH: ${{ needs.pg-tests.outputs.fifth }}
           SIXTH: ${{ needs.pg-tests.outputs.sixth }}
+          SEVENTH: ${{ needs.pg-tests.outputs.seventh }}
+          EIGHTH: ${{ needs.pg-tests.outputs.eighth }}
         run: python3 -B scripts/pg_parts.py verify
   web:
     runs-on: ubuntu-24.04

@@ -5,9 +5,9 @@ set -eu
 # order, next to six explicit mutation parts and checks every receipt.
 case "$#:${1-}" in
   0:) set -- all ;;
-  1:suite|1:repeat|1:again|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth) ;;
+  1:suite|1:repeat|1:again|1:first|1:second|1:third|1:fourth|1:fifth|1:sixth|1:seventh|1:eighth) ;;
   *)
-    echo 'expected no arguments, suite, repeat, again, first, second, third, fourth, fifth or sixth' >&2
+    echo 'expected no arguments, suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh or eighth' >&2
     exit 1
     ;;
 esac
