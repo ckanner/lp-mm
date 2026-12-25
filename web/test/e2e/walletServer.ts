@@ -21,6 +21,7 @@ import {
   upload,
 } from "../../packages/wallet/src/api";
 import { fundsServer } from "../../packages/wallet/test/funds";
+import { digestOf } from "../../packages/wallet/test/history";
 
 export const origin = "http://127.0.0.1:4178";
 export const customer = "customer@example.test";
@@ -33,6 +34,12 @@ export const totp = {
 const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
 // The site answers with its own clock, like every HTTP server.
 const headers = () => ({ "Content-Type": "application/json", Date: new Date().toUTCString() });
+/** What goes with an export. The digest is that of the whole file, whatever is sent. */
+export const csvHeaders = async (file: string) => ({
+  ...headers(),
+  "Content-Type": "text/csv; charset=utf-8",
+  "Content-Digest": await digestOf(file),
+});
 const csrfOf = (n: number) => String(n).padStart(43, "A");
 
 export class Refusal extends Error {
@@ -392,8 +399,7 @@ export class WalletServer {
       const { exporting } = this;
       this.exporting = undefined;
       if (exporting) return exporting(route, file);
-      const type = { ...headers(), "Content-Type": "text/csv; charset=utf-8" };
-      return route.fulfill({ headers: type, body: file });
+      return route.fulfill({ headers: await csvHeaders(file), body: file });
     }
     const found = Object.entries(calls).find(([, call]) => pathOf(call.route, name));
     if (!found) throw new Error(`unexpected ${name}`);

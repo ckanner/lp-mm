@@ -2121,6 +2121,7 @@ export const zhCN = {
   "transactions.to": "结束日期（含当天）",
   "transactions.apply": "应用筛选",
   "transactions.clear": "清除筛选",
+  "transactions.applied": "当前筛选：{picked}",
   "transactions.dateInvalid": "请填写完整、有效的日期",
   "transactions.dateOrder": "结束日期不能早于起始日期",
   "transactions.tooLong": "一次最多导出 {days} 天，请缩短日期范围",
@@ -2129,8 +2130,9 @@ export const zhCN = {
   "transactions.uncharged": "未收取",
   "transactions.bounced": "已被银行退回",
   "transactions.partlyBounced": "部分已被银行退回",
+  "transactions.partlyPaid": "部分到账",
   "transactions.returned": "已退回汇款方",
-  "transactions.completedHint": "按“成功”筛选时，也会列出付出后被银行退回的提现。",
+  "transactions.completedHint": "按“成功”筛选时，也会列出部分到账和付出后被银行退回的提现。",
   "transactions.shown": "已显示 {count} 笔，数据时间：{time}",
   "transactions.empty": "还没有交易记录。",
   "transactions.noMatch": "没有符合筛选条件的记录。",
@@ -2144,7 +2146,10 @@ export const zhCN = {
   "transactions.exporting": "正在导出",
   "transactions.exported": "已生成 {name}，请在浏览器的下载记录中查看。",
   "transactions.exportFailed": "导出没有完成，也没有保存文件。请再导出一次。",
-  "transactions.exportStopped": "离开本页时导出已停止，没有保存文件。请再导出一次。"
+  "transactions.exportStopped": "离开本页时导出已停止，没有保存文件。请再导出一次。",
+  "transactions.exportChecked": "核对登录状态时导出已停止，没有保存文件。请再导出一次。",
+  "transactions.exportFolded": "收起导出栏时导出已停止，没有保存文件。",
+  "transactions.exportFiltered": "筛选条件已改变，导出已停止，没有保存文件。请再导出一次。"
 } as const;
 export const enUS = {
   "problem.INVALID_REQUEST": "The request is not valid. Please check it and try again.",
@@ -2863,6 +2868,7 @@ export const enUS = {
   "transactions.to": "To (including that day)",
   "transactions.apply": "Apply filter",
   "transactions.clear": "Clear filter",
+  "transactions.applied": "Current filter: {picked}",
   "transactions.dateInvalid": "Enter a complete, valid date",
   "transactions.dateOrder": "The end date cannot be before the start date",
   "transactions.tooLong": "An export covers at most {days} days. Choose a shorter range.",
@@ -2871,8 +2877,9 @@ export const enUS = {
   "transactions.uncharged": "Not charged",
   "transactions.bounced": "Sent back by the bank",
   "transactions.partlyBounced": "Partly sent back by the bank",
+  "transactions.partlyPaid": "Partly paid",
   "transactions.returned": "Returned to the sender",
-  "transactions.completedHint": "The filter “Completed” also lists withdrawals that the bank sent back after payout.",
+  "transactions.completedHint": "The filter “Completed” also lists withdrawals that were partly paid, or that the bank sent back after payout.",
   "transactions.shown": "Transactions shown: {count}. As of {time}",
   "transactions.empty": "No transactions yet.",
   "transactions.noMatch": "No transactions match the filter.",
@@ -2886,7 +2893,10 @@ export const enUS = {
   "transactions.exporting": "Exporting",
   "transactions.exported": "{name} is ready. Look in the downloads of your browser.",
   "transactions.exportFailed": "The export did not finish, and no file was saved. Export again.",
-  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again."
+  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again.",
+  "transactions.exportChecked": "The export stopped while your sign-in was being checked, and no file was saved. Export again.",
+  "transactions.exportFolded": "The export stopped when you closed this section, and no file was saved.",
+  "transactions.exportFiltered": "The filter changed, so the export stopped and no file was saved. Export again."
 } as const;
 export const bodyLimits = {
   "POST /wallet/v1/beneficiaries": 65536,

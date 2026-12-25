@@ -2,6 +2,7 @@ import {
   type Currency,
   decodeWallet,
   encodeWallet,
+  type Locale,
   messageBytes,
   NothingSchema,
   type ProblemCode,
@@ -25,6 +26,7 @@ import {
   upload,
   WalletFailure,
 } from "./api";
+import { isTable } from "./history";
 
 type Options = Readonly<{
   signal?: AbortSignal | undefined;
@@ -61,7 +63,13 @@ function resumesAt(response: Response): string | undefined {
   return new Date(gateway.now() + Number(seconds) * 1000).toISOString();
 }
 
-/** Sends one request, once. Resolves to the JSON text of a successful reply. */
+/** RFC 9530, over the very bytes that were read: strict UTF-8 has only one way to write them. */
+async function digestOf(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return `sha-256=:${btoa(String.fromCharCode(...new Uint8Array(digest)))}:`;
+}
+
+/** Sends one request, once. Resolves to the text of a successful reply. */
 export async function send(route: WalletRoute, options: Options): Promise<string> {
   const { signal, body, session, params = {}, type } = options;
   const [method, path] = route.split(" ") as [string, string];
@@ -99,6 +107,9 @@ export async function send(route: WalletRoute, options: Options): Promise<string
   // A refusal is always a message.
   if (reply.type !== ((done && type) || "application/json"))
     throw new TypeError("unexpected reply type");
+  // What was cut off on the way, or changed, must not pass for a whole file.
+  if (done && type && response.headers.get("content-digest") !== (await digestOf(reply.body)))
+    throw new TypeError("broken file");
   if (done) return reply.body;
   const problem = decodeWallet(WalletProblemSchema, reply.body);
   const code = problem.code as ProblemCode;
@@ -153,8 +164,7 @@ export const gateway: Gateway = {
     const most = walletValues.transactionExport.bytes;
     const options = { signal, session, params: request, most, type: "text/csv" } as const;
     const text = await send(history.route, options);
-    // Every line ends in a line break, so a file that was cut off shows.
-    if (!text.startsWith("\u{feff}") || !text.endsWith("\r\n")) throw new TypeError("broken file");
+    if (!isTable(text, request.locale as Locale)) throw new TypeError("unexpected table");
     return text;
   },
 };

@@ -2176,8 +2176,12 @@ export const TransactionFilterSchema: GenMessage<TransactionFilter> = /*@__PURE_
  * "transactionExport" allows are an EXPORT_TOO_LARGE. Days are those of the calendar in the
  * zone asked for, whatever their hours. Nothing is ever cut off. A customer has atOnce
  * exports under way and hourly ones an hour. Beyond that it is RATE_LIMITED with retry_at.
- * All these bounds are engineering values. The same table lists the columns in their order; the heading of
- * each one is "csv." and its name in the shared copy, in the language of the request.
+ * All these bounds are engineering values. The same table lists the columns in their order; the
+ * heading of each one is "csv." and its name in the shared copy, in the language of the request.
+ * The server makes and checks the whole file before it sends the first byte, with its
+ * Content-Length and one Content-Digest (RFC 9530): sha-256=:<base64>: over the bytes of the
+ * body, which has no Content-Encoding. A page keeps nothing of a file whose digest is missing
+ * or wrong, whose headings are not these, or that has a line with fewer or more columns.
  * Amounts stay plain decimals, so that a sheet can add them up. Any other cell that a sheet
  * would run or rewrite starts with an apostrophe.
  *

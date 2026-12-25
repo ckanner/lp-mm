@@ -715,6 +715,7 @@
   "transactions.to": "To (including that day)",
   "transactions.apply": "Apply filter",
   "transactions.clear": "Clear filter",
+  "transactions.applied": "Current filter: {picked}",
   "transactions.dateInvalid": "Enter a complete, valid date",
   "transactions.dateOrder": "The end date cannot be before the start date",
   "transactions.tooLong": "An export covers at most {days} days. Choose a shorter range.",
@@ -723,8 +724,9 @@
   "transactions.uncharged": "Not charged",
   "transactions.bounced": "Sent back by the bank",
   "transactions.partlyBounced": "Partly sent back by the bank",
+  "transactions.partlyPaid": "Partly paid",
   "transactions.returned": "Returned to the sender",
-  "transactions.completedHint": "The filter “Completed” also lists withdrawals that the bank sent back after payout.",
+  "transactions.completedHint": "The filter “Completed” also lists withdrawals that were partly paid, or that the bank sent back after payout.",
   "transactions.shown": "Transactions shown: {count}. As of {time}",
   "transactions.empty": "No transactions yet.",
   "transactions.noMatch": "No transactions match the filter.",
@@ -738,5 +740,8 @@
   "transactions.exporting": "Exporting",
   "transactions.exported": "{name} is ready. Look in the downloads of your browser.",
   "transactions.exportFailed": "The export did not finish, and no file was saved. Export again.",
-  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again."
+  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again.",
+  "transactions.exportChecked": "The export stopped while your sign-in was being checked, and no file was saved. Export again.",
+  "transactions.exportFolded": "The export stopped when you closed this section, and no file was saved.",
+  "transactions.exportFiltered": "The filter changed, so the export stopped and no file was saved. Export again."
 }

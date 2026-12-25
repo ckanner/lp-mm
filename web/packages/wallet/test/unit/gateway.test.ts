@@ -2,6 +2,7 @@ import { problemStatus, walletValues } from "@lpmm/contracts/wallet";
 import { expect, test, vi } from "vitest";
 import { gateway, send } from "../../src/gateway";
 import { WalletFailure } from "../../src/session";
+import { digestOf, everyRow, fileOf } from "../history";
 import { draftOf, paperOf } from "../kyc";
 import { account, token } from "../sample";
 
@@ -312,9 +313,15 @@ test("导出：绑定会话，条件进地址；只收下完整的表格，其�
     locale: "zh-CN",
     type: "DEPOSIT",
   };
-  const file = '\u{feff}"交易编号"\r\n"D1"\r\n';
+  const file = fileOf(everyRow, asked.zone, "zh-CN");
   const csv = "text/csv; charset=utf-8";
-  mock.mockResolvedValueOnce(answer(200, file, csv));
+  /** A reply whose digest is that of `text`, or whatever else is given. */
+  async function table(body: string, text = body, digest?: string) {
+    const reply = answer(200, body, csv);
+    reply.headers.set("Content-Digest", digest ?? (await digestOf(text)));
+    return reply;
+  }
+  mock.mockResolvedValueOnce(await table(file));
   expect(await gateway.history(asked, account, never)).toBe(file);
   const [target, options] = mock.mock.calls[0] ?? [];
   expect(target).toBe(`/wallet/v1/transactions/export?${new URLSearchParams(asked)}`);
@@ -324,23 +331,42 @@ test("导出：绑定会话，条件进地址；只收下完整的表格，其�
   });
   expect(options).not.toHaveProperty("body");
   expect(timeout).toHaveBeenCalledWith(35000);
+  const english = fileOf(everyRow, asked.zone, "en-US");
+  mock.mockResolvedValueOnce(await table(english));
+  const spoken = { ...asked, locale: "en-US" };
+  expect(await gateway.history(spoken, account, never)).toBe(english);
   const { bytes } = walletValues.transactionExport;
-  const whole = `\u{feff}${"a".repeat(bytes - 5)}\r\n`;
-  mock.mockResolvedValueOnce(answer(200, whole, csv));
-  expect(await gateway.history(asked, account, never)).toHaveLength(whole.length);
-  for (const reply of [
-    answer(200, file, "application/json"),
-    answer(200, file, "text/html"),
-    answer(200, file.slice(1), csv),
-    answer(200, file.slice(0, -1), csv),
-    answer(200, `${whole.slice(0, -2)}a\r\n`, csv),
-    answer(422, problem("EXPORT_TOO_LARGE"), csv),
-    new Response(null, { status: 204 }),
-  ]) {
+  const size = new TextEncoder().encode(file).length;
+  const padded = (more: number) => file.replace('"C2"', `"C2${"a".repeat(bytes - size + more)}"`);
+  mock.mockResolvedValueOnce(await table(padded(0)));
+  expect(await gateway.history(asked, account, never)).toBe(padded(0));
+  const digest = await digestOf(file);
+  const typed = (type: string) => {
+    const reply = answer(200, file, type);
+    reply.headers.set("Content-Digest", digest);
+    return reply;
+  };
+  const line = file.indexOf("\r\n", file.length / 2) + 2;
+  for (const [name, reply] of Object.entries({
+    类型是消息: typed("application/json"),
+    类型是网页: typed("text/html"),
+    缺后半且止于行末: await table(file.slice(0, line), file),
+    改了一个字: await table(file.replace("998.003992", "998.003993"), file),
+    没有摘要: answer(200, file, csv),
+    摘要是空的: await table(file, file, ""),
+    只有另一种摘要: await table(file, file, digest.replace("sha-256", "sha-512")),
+    网页带着自己的摘要: await table("\u{feff}<html></html>\r\n"),
+    只有标记与换行: await table("\u{feff}\r\n"),
+    没有表头: await table(`\u{feff}${file.slice(file.indexOf("\r\n") + 2)}`),
+    表头是另一种语言: await table(fileOf(everyRow, asked.zone, "en-US")),
+    太大: await table(padded(1)),
+    拒绝却写成表格: answer(422, problem("EXPORT_TOO_LARGE"), csv),
+    没有内容: new Response(null, { status: 204 }),
+  })) {
     mock.mockResolvedValueOnce(reply);
     const error = await gateway.history(asked, account, never).catch((reason) => reason);
-    expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(WalletFailure);
+    expect(error, name).toBeInstanceOf(Error);
+    expect(error, name).not.toBeInstanceOf(WalletFailure);
   }
   mock.mockResolvedValueOnce(answer(422, problem("EXPORT_TOO_LARGE")));
   await expect(gateway.history(asked, account, never)).rejects.toMatchObject({

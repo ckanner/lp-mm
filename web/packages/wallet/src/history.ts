@@ -1,8 +1,10 @@
 import {
   type Currency,
   compareAmounts,
+  type Locale,
   type MessageKey,
   type Rail,
+  translate,
   walletValues,
 } from "@lpmm/contracts/wallet";
 import { type Input, isZone, type Output } from "./api";
@@ -78,6 +80,14 @@ export function filterOf(chosen: Chosen, zone: string): Input<"readTransactions"
   };
 }
 
+/** The conditions in words, without the days. */
+export const pickedOf = ({ type, status, currency }: Chosen, t: Translate): string[] =>
+  [
+    type && t(`transactionType.${type as "DEPOSIT"}`),
+    status && t(`displayStatus.${status as "COMPLETED"}`),
+    currency,
+  ].filter(Boolean);
+
 /** What is wrong with two days, and with which of them. */
 export function flawOf(
   { from, to }: Pick<Chosen, "from" | "to">,
@@ -96,6 +106,31 @@ export function flawOf(
   return undefined;
 }
 
+const columns = walletValues.transactionExport.columns;
+/**
+ * Whether it is the whole table that was asked for: the known headings, and after them only
+ * full lines. A quoted cell may hold commas, line breaks and doubled quotes.
+ */
+export function isTable(text: string, locale: Locale): boolean {
+  if (!text.startsWith("\u{feff}")) return false;
+  const cell = /"([^"]*(?:""[^"]*)*)"(,|\r\n)/y;
+  cell.lastIndex = 1;
+  let place = 0;
+  let heading = true;
+  while (cell.lastIndex < text.length) {
+    const found = cell.exec(text);
+    if (!found) return false;
+    const [, value, end] = found;
+    if (heading && value !== translate(locale, `csv.${columns[place] as "type"}`)) return false;
+    place += 1;
+    if ((end === "\r\n") !== (place === columns.length)) return false;
+    if (place < columns.length) continue;
+    place = 0;
+    heading = false;
+  }
+  return !heading && place === 0;
+}
+
 /** Names nobody: the file may be passed on. */
 export const nameOf = (from: string, to: string) => `transactions-${from}-${to}.csv`;
 
@@ -112,11 +147,13 @@ export function save(text: string, name: string) {
 const some = (value: string | undefined, currency: string): value is string =>
   value !== undefined && compareAmounts(value, "0", currency as Currency) > 0;
 
-/** Paid out is not the end of it when the bank has sent the money back. */
+/** Paid out is not the end of it when the bank has sent the money back, nor always all of it. */
 export function stateOf(row: Row): MessageKey {
   const { displayStatus, returnedAmount, actualAmount = "0", requestedCurrency } = row;
   if (row.transactionType !== "WITHDRAWAL" || !some(returnedAmount, requestedCurrency))
-    return `displayStatus.${displayStatus as "COMPLETED"}`;
+    return row.detailStatus === "PARTIAL_REFUNDED"
+      ? "transactions.partlyPaid"
+      : `displayStatus.${displayStatus as "COMPLETED"}`;
   return compareAmounts(returnedAmount, actualAmount, requestedCurrency as Currency) < 0
     ? "transactions.partlyBounced"
     : "transactions.bounced";

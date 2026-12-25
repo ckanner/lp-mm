@@ -14,6 +14,7 @@ import {
   filterOf,
   flawOf,
   paidOf,
+  pickedOf,
   type Row,
   returnedOf,
   rowOf,
@@ -294,12 +295,19 @@ function Detail({ visit, row, closed }: { visit: Visit; row: Row; closed: () => 
           visit={visit}
           name="readWithdrawal"
           by={{ withdrawalId: transactionId }}
+          fits={(order) => order.withdrawalId === transactionId}
           meanwhile={known}
         >
           {(order) => (order ? <Record row={rowOf(order)} order={order} /> : lost)}
         </Load>
       ) : (
-        <Load visit={visit} name="readTransaction" by={{ transactionId }} meanwhile={known}>
+        <Load
+          visit={visit}
+          name="readTransaction"
+          by={{ transactionId }}
+          fits={(latest) => latest.transactionId === transactionId}
+          meanwhile={known}
+        >
           {(latest) => (latest ? <Record row={latest} /> : lost)}
         </Load>
       )}
@@ -355,6 +363,9 @@ export function Transactions({ visit, session }: Own) {
   const { list, more } = useList(visit, session, chosen, round);
   const { items, next, readAt, busy, anew, issue } = list;
   const filtered = Object.values(chosen).some(Boolean);
+  const days = (["from", "to"] as const).flatMap((name) =>
+    chosen[name] ? [`${t(`transactions.${name}`)} ${chosen[name]}`] : [],
+  );
   let said = "";
   if (busy) said = t("form.loading");
   else if (items.length)
@@ -369,6 +380,11 @@ export function Transactions({ visit, session }: Own) {
           ask({ chosen, round: round + 1 });
         }}
       />
+      {filtered && (
+        <p className="history-applied">
+          {t("transactions.applied", { picked: [...pickedOf(chosen, t), ...days].join(", ") })}
+        </p>
+      )}
       <Export visit={visit} session={session} chosen={chosen} />
       {anew && <p className="notice">{t("transactions.anew")}</p>}
       <div className="history-news">
