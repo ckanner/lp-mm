@@ -55,7 +55,7 @@ CASES = (
      "TestWalletAuthTables/recovery_reason_of_the_reviewer_replaced", "want LP013 was already decided"),
     ("00038_wallet_auth", "num_nonnulls(reviewed_by, reviewed_at, review_request) IN (0, 3)", "(reviewed_by IS NULL) = (reviewed_at IS NULL)",
      "TestWalletAuthTables/recovery_reviewed_without_a_request", "want 23514 wallet_recovery_review"),
-    ("00038_wallet_auth", "CHECK (num_nonnulls(review_application, review_version) = CASE WHEN reviewed_by IS NOT NULL AND kind = 'LOST_TOTP' THEN 2 ELSE 0 END)", "CHECK (true)",
+    ("00038_wallet_auth", "CHECK (num_nonnulls(review_application, review_version, review_approvals) = CASE WHEN reviewed_by IS NOT NULL AND kind = 'LOST_TOTP' THEN 3 ELSE 0 END)", "CHECK (true)",
      "TestWalletAuthTables/recovery_compared_without_documents", "want 23514 wallet_recovery_compared"),
     ("00038_wallet_auth", "(NEW.status <> 'PENDING_REVIEW' OR NEW.review_request", "(NEW.review_request",
      "TestWalletAuthTables/recovery_agreement_replaced_by_the_decision", "want LP013 was already decided"),
