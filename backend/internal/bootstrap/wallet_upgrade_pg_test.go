@@ -113,7 +113,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 53 {
+	if len(seen) != 54 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -260,6 +260,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	ctx := t.Context()
 	_, err := owner.Exec(ctx, `BEGIN; SET LOCAL session_replication_role=replica;
 		INSERT INTO access_users(entity_id,principal,revision,profile,salt,password_hash,encrypted_factor,enabled) VALUES ('issuer','ops-first',1,'{"Organization":"issuer","Principal":"ops-first","Role":"operator","Grants":["WALLET_COMPLIANCE"]}',decode(repeat('00',16),'hex'),sha256('x'),decode(repeat('00',60),'hex'),true);
+		INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES ('issuer','ops-first','P1',1,'WALLET_REVIEW_RESUME',repeat('0',64));
 		INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,schema_version,client_submission_id,content_hmac,content_hmac_key_version,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count)
 		 VALUES ('issuer','A1',1,'u1','INDIVIDUAL',1,'S1',sha256('a'),1,1,decode(repeat('00',60),'hex'),1,0,1);
 		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status) VALUES ('issuer','A1',1,1,'u1','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL');

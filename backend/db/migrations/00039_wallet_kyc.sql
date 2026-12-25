@@ -229,7 +229,9 @@ CREATE TABLE kyc_attachments (
 CREATE UNIQUE INDEX kyc_one_current_document ON kyc_attachments (entity_id, uid, slot, coalesce(owner_id, '')) WHERE detached_at IS NULL;
 
 ALTER TABLE wallet_recoveries ADD CONSTRAINT wallet_recovery_document FOREIGN KEY (entity_id, uid, attachment_id)
-    REFERENCES kyc_attachments (entity_id, uid, attachment_id);
+    REFERENCES kyc_attachments (entity_id, uid, attachment_id),
+    ADD CONSTRAINT wallet_recovery_version FOREIGN KEY (entity_id, uid, review_application, review_version)
+    REFERENCES kyc_applications (entity_id, uid, application_id, version);
 CREATE TABLE kyc_application_attachments (
     entity_id text NOT NULL,
     application_id text NOT NULL,
@@ -764,7 +766,7 @@ END;
 $$;
 -- +goose StatementEnd
 DROP TRIGGER wallet_recoveries_checked ON wallet_recoveries;
-ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document;
+ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document, DROP CONSTRAINT wallet_recovery_version;
 DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_paired_reviews, kyc_application_attachments,
     kyc_attachments, kyc_beneficial_owners, kyc_applications, kyc_drafts;
 DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_pair_opened(), kyc_review_agreed(), kyc_pair_carried(), kyc_history(), kyc_nothing_sent(), kyc_undisputed(),

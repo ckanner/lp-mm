@@ -345,7 +345,7 @@ func TestWalletAuthTables(t *testing.T) {
 	d := openTables(t, "00037_wallet_ledger")
 	d.reversible(t, "00038_wallet_auth")
 	d.names = append(d.names, "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-		"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+		"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_recovery_lapses", "wallet_mail_outbox")
 	d.users(t)
 	fund := `INSERT INTO wallet_fund_passwords(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer',`
 	d.run(t,
@@ -376,7 +376,8 @@ func TestWalletAuthTables(t *testing.T) {
 		"INSERT INTO wallet_security_events(entity_id,uid,kind,succeeded,reason_code,request_id,created_at) VALUES('issuer','u1','SIGN_IN',false,'BAD_PASSWORD','r1','2001-01-01'),('issuer',NULL,'SIGN_IN',false,'NO_USER','r2','2001-01-01')",
 		"INSERT INTO wallet_login_guards(entity_id,kind,subject_hmac_key_version,subject_hmac,failures,locked_until) VALUES('issuer','EMAIL',1,#u1@mail#,5,{600}),('issuer','EMAIL',1,#u2@mail#,5,clock_timestamp()+interval '500 milliseconds')",
 		"INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,fund_revision,identity_revision) VALUES('issuer','r1','u1','LOST_FUND_PASSWORD',2,2)",
-		"UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen' WHERE recovery_id='r1'",
+		"UPDATE wallet_recoveries SET reviewed_by='third',reviewed_at=now(),review_reason='seen',review_request='q0' WHERE recovery_id='r1'",
+		"UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen',review_request='q1' WHERE recovery_id='r1'",
 		"INSERT INTO wallet_mail_outbox(entity_id,mail_id,uid,idempotency_key,template,payload_hmac_key_version,payload_hmac,payload_cipher,payload_key_version,max_attempts) VALUES('issuer','m1','u1','k1','mail.verifyEmail',1,#m1#,~m1~,1,2),('issuer','m2','u1','k2','mail.verifyEmail',1,#m2#,~m2~,1,1),('issuer','m3','u1','k3','mail.verifyEmail',1,#m3#,~m3~,1,2),('issuer','m4','u1','k4','mail.verifyEmail',1,#m4#,~m4~,1,2)",
 		"UPDATE wallet_mail_outbox SET status='SENDING',attempts=1,lease_owner='w1',lease_until=clock_timestamp()+interval '500 milliseconds' WHERE mail_id='m4'",
 		"UPDATE wallet_mail_outbox SET status='SENDING',attempts=1,lease_owner='w1',lease_until={600} WHERE mail_id='m1'",
@@ -528,14 +529,21 @@ func TestWalletAuthTables(t *testing.T) {
 		{"recovery by one person", "23514 wallet_recovery_two_people", "UPDATE wallet_recoveries SET status='APPROVED',decided_by='first',decided_at=now(),reason='seen' WHERE recovery_id='r1'"},
 		{"recovery refused without a reason", "23514 wallet_recovery_reason", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now() WHERE recovery_id='r1'"},
 		{"recovery approved without a reason", "23514 wallet_recovery_reason", "UPDATE wallet_recoveries SET status='APPROVED',decided_by='second',decided_at=now() WHERE recovery_id='r1'"},
-		{"recovery reviewed without a reason", "23514 wallet_recovery_review", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; " + recovery + "'u1','LOST_FUND_PASSWORD',NULL,2,2); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now() WHERE recovery_id='r9'"},
+		{"recovery reviewed without a reason", "23514 wallet_recovery_review", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; " + recovery + "'u1','LOST_FUND_PASSWORD',NULL,2,2); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_request='q1' WHERE recovery_id='r9'"},
 		{"recovery reviewer in another spelling", "23514 wallet_recoveries_decided_by_check", "UPDATE wallet_recoveries SET status='APPROVED',decided_by='First',decided_at=now(),reason='seen' WHERE recovery_id='r1'"},
-		{"recovery reviewed by the system", "23514 wallet_recoveries_reviewed_by_check", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; " + recovery + "'u1','LOST_FUND_PASSWORD',NULL,2,2); UPDATE wallet_recoveries SET reviewed_by='system:first',reviewed_at=now(),review_reason='seen' WHERE recovery_id='r9'"},
+		{"recovery reviewed by the system", "23514 wallet_recoveries_reviewed_by_check", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; " + recovery + "'u1','LOST_FUND_PASSWORD',NULL,2,2); UPDATE wallet_recoveries SET reviewed_by='system:first',reviewed_at=now(),review_reason='seen',review_request='q1' WHERE recovery_id='r9'"},
 		{"recovery reason of the reviewer replaced", "LP013 was already decided", "UPDATE wallet_recoveries SET review_reason='other' WHERE recovery_id='r1'"},
 		{"recovery approved after a week", "23514 wallet_recovery_in_time", "SET LOCAL session_replication_role=replica; UPDATE wallet_recoveries SET created_at=now()-interval '168 hours',status='APPROVED',decided_by='second',decided_at=now(),reason='seen' WHERE recovery_id='r1'"},
 		{"recovery decided by nobody", "23514 wallet_recovery_decision", "UPDATE wallet_recoveries SET status='REJECTED',reason='no' WHERE recovery_id='r1'"},
 		{"recovery reviewer replaced", "LP013 was already decided", "UPDATE wallet_recoveries SET reviewed_by='third' WHERE recovery_id='r1'"},
-		{"recovery reviewed without a time", "23514 wallet_recovery_review", fund + "'u2',1,'ARGON2ID',19456,2,1,#salt#,#fund1#);" + recovery + "'u2','LOST_FUND_PASSWORD',NULL,1,1); UPDATE wallet_recoveries SET reviewed_by='first' WHERE recovery_id='r9'"},
+		{"recovery reviewed without a request", "23514 wallet_recovery_review", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; " + recovery + "'u1','LOST_FUND_PASSWORD',NULL,2,2); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen' WHERE recovery_id='r9'"},
+		{"recovery compared without documents", "23514 wallet_recovery_compared", "UPDATE wallet_recoveries SET review_application='app1',review_version=1,review_request='q2' WHERE recovery_id='r1'"},
+		{"recovery agreement replaced by the decision", "LP013 was already decided", "UPDATE wallet_recoveries SET reviewed_by='third',review_request='q2',status='APPROVED',decided_by='second',decided_at=now(),reason='seen' WHERE recovery_id='r1'"},
+		{"recovery agreement replaced afterwards", "LP013 was already decided", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no' WHERE recovery_id='r1'; UPDATE wallet_recoveries SET reviewed_by='third',review_request='q2' WHERE recovery_id='r1'"},
+		{"recovery lapse written by hand", "LP003 write its history", "INSERT INTO wallet_recovery_lapses(entity_id,review_request,recovery_id,reviewed_by,reviewed_at,review_reason) VALUES('issuer','q3','r1','first',now(),'seen')"},
+		{"recovery lapse rewritten", "LP003", "UPDATE wallet_recovery_lapses SET review_reason='other'"},
+		{"recovery agreement with a number used before", "23505 wallet_recovery_lapses_pkey", "UPDATE wallet_recoveries SET reviewed_by='third',review_request='q0' WHERE recovery_id='r1'; UPDATE wallet_recoveries SET reviewed_by='first',review_request='q4' WHERE recovery_id='r1'"},
+		{"recovery reviewed without a time", "23514 wallet_recovery_review", fund + "'u2',1,'ARGON2ID',19456,2,1,#salt#,#fund1#);" + recovery + "'u2','LOST_FUND_PASSWORD',NULL,1,1); UPDATE wallet_recoveries SET reviewed_by='first',review_reason='seen',review_request='q1' WHERE recovery_id='r9'"},
 		{"recovery moved to another user", "LP003", "UPDATE wallet_recoveries SET uid='u2'"},
 		{"recovery starts approved", "LP013 cannot start", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,fund_revision,identity_revision,status,reviewed_by,reviewed_at,decided_by,decided_at) VALUES('issuer','r9','u1','LOST_FUND_PASSWORD',2,2,'APPROVED','first',now(),'second',now())"},
 		{"recovery reopened", "LP013 cannot move", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='second',decided_at=now(),reason='no'; UPDATE wallet_recoveries SET status='PENDING_REVIEW'"},
@@ -600,7 +608,7 @@ func TestWalletAuthTables(t *testing.T) {
 	})
 	t.Run("downgrade", func(t *testing.T) {
 		d.keeps(t, "00038_wallet_auth", "wallet_key_versions", "wallet_rekeys", "wallet_users", "wallet_login_credentials", "wallet_fund_passwords", "wallet_totp_factors", "wallet_email_tokens", "wallet_email_changes",
-			"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_mail_outbox")
+			"wallet_sessions", "wallet_devices", "wallet_security_cooldowns", "wallet_security_events", "wallet_login_guards", "wallet_recoveries", "wallet_recovery_lapses", "wallet_mail_outbox")
 	})
 
 	// The permitted path still works after all those refusals, and an address
@@ -611,7 +619,7 @@ func TestWalletAuthTables(t *testing.T) {
 	d.run(t, verifiedUser("u1", "u1-next"),
 		login+"2,'ARGON2ID',19456,2,1,#salt#,#login2#); UPDATE wallet_users SET login_revision=2,identity_revision=4 WHERE uid='u1'",
 		"UPDATE wallet_recoveries SET status='REJECTED',decided_by='first',decided_at=now(),reason='unreadable'",
-		recovery+"'u1','LOST_FUND_PASSWORD',NULL,2,4); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen' WHERE recovery_id='r9'",
+		recovery+"'u1','LOST_FUND_PASSWORD',NULL,2,4); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen',review_request='q1' WHERE recovery_id='r9'",
 		"UPDATE wallet_recoveries SET status='APPROVED',decided_by='second',decided_at=now(),reason='seen' WHERE recovery_id='r9'",
 		// Another worker takes over once the lease is over, and a change that can no
 		// longer be finished is closed.

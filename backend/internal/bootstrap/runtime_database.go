@@ -83,7 +83,7 @@ const walletGrant = `
  REVOKE INSERT,UPDATE ON wallet_key_versions FROM lpmm_app;
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
-  wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
+  wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_recovery_lapses,wallet_mail_outbox,
   kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_paired_reviews,kyc_review_events,
   kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_transfers,wallet_deposits,wallet_hold_actions,
@@ -97,7 +97,7 @@ const walletGrant = `
   new_email_hmac,new_email_hmac_key_version) ON wallet_email_changes TO lpmm_app;
  GRANT UPDATE(seen_at,revoked_at) ON wallet_sessions TO lpmm_app;
  GRANT UPDATE(failures,window_from,locked_until,updated_at,subject_hmac,subject_hmac_key_version) ON wallet_login_guards TO lpmm_app;
- GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
+ GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,review_request,review_application,review_version,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
  GRANT UPDATE(status,attempts,due_at,lease_owner,lease_until,last_error,status_at,payload_hmac,payload_hmac_key_version,payload_cipher,payload_key_version) ON wallet_mail_outbox TO lpmm_app;
  GRANT UPDATE(applicant_type,schema_version,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
  GRANT UPDATE(status,status_at,revision,refusal_final,released_by,release_reference,released_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
@@ -131,7 +131,7 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=53 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=54 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

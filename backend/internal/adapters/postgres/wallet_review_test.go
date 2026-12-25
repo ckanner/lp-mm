@@ -14,7 +14,6 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
-	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
@@ -196,7 +195,7 @@ func TestWalletReviewPairs(t *testing.T) {
 	nobody, fine, disputed := sqlError("LockKycPair", pgx.ErrNoRows), rowOf("KycDisputed", false), rowOf("KycDisputed", true)
 	added, ended := rowOf("AddKycPair", stamp(walletAt)), rowOf("EndKycPair", stamp(walletAt))
 	account, move, event := countOf("SetWalletAccountStatus", 1), countOf("MoveKycApplication", 1), rowOf("AddKycReview", stamp(walletAt))
-	there := holds("ops-2", identity.Operator, true, identity.WalletCompliance)
+	there, still := countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", false)
 	ask := staffOrder(kyc.Resume)
 	agree := ask
 	agree.Pair = "P1"
@@ -216,9 +215,9 @@ func TestWalletReviewPairs(t *testing.T) {
 		"opened in a dispute":      {ask, []sqlStep{nobody, disputed}, kyc.Verdict{}, refuse(kyc.Disputed)},
 		"opened twice":             {ask, []sqlStep{pairRow("PENDING", "ops-2", 3, false), fine}, kyc.Verdict{}, refuse(kyc.Awaited)},
 		"opened after a week":      {ask, []sqlStep{pairRow("PENDING", "ops-2", 3, true), fine, ended, added}, waits, nil},
-		"agreed":                   {agree, []sqlStep{pairRow("PENDING", "ops-2", 3, false), there, ended, fine, account, move, event}, kyc.Verdict{Status: "ACTIVE", Revision: 4, At: walletAt, Pair: "P1"}, nil},
+		"agreed":                   {agree, []sqlStep{pairRow("PENDING", "ops-2", 3, false), there, still, ended, fine, account, move, event}, kyc.Verdict{Status: "ACTIVE", Revision: 4, At: walletAt, Pair: "P1"}, nil},
 		"agreed with oneself":      {agree, []sqlStep{pairRow("PENDING", "ops-1", 3, false)}, kyc.Verdict{}, refuse(kyc.SamePerson)},
-		"agreed with one who left": {agree, []sqlStep{pairRow("PENDING", "ops-2", 3, false), holds("ops-2", identity.Operator, false, identity.WalletCompliance)}, kyc.Verdict{}, refuse(kyc.Lapsed)},
+		"agreed with one who left": {agree, []sqlStep{pairRow("PENDING", "ops-2", 3, false), there, rowOf("ReviewerLapsed", true)}, kyc.Verdict{}, refuse(kyc.Lapsed)},
 		"agreed to an old one":     {agree, []sqlStep{pairRow("PENDING", "ops-2", 2, false)}, kyc.Verdict{}, refuse(kyc.Stale)},
 		"agreed too late":          {agree, []sqlStep{pairRow("PENDING", "ops-2", 3, true), ended}, over(kyc.SecondExpired), nil},
 		"agreed twice":             {agree, []sqlStep{pairRow("APPROVED", "ops-2", 3, false)}, kyc.Verdict{}, walletauth.ErrConflict},
@@ -244,11 +243,11 @@ func TestWalletReviewPairs(t *testing.T) {
 		}
 	}
 	// A dispute since then takes the agreement back as well.
-	if err := walletRun(t, append(slices.Clone(suspended), pairRow("PENDING", "ops-2", 3, false), there, ended, disputed), nil, review); err != refuse(kyc.Disputed) {
+	if err := walletRun(t, append(slices.Clone(suspended), pairRow("PENDING", "ops-2", 3, false), there, still, ended, disputed), nil, review); err != refuse(kyc.Disputed) {
 		t.Error("resumed in a dispute", err)
 	}
 	for rule, steps := range map[string][]sqlStep{"kyc_paired_reviews_pkey": {nobody, fine, sqlError("AddKycPair", &pgconn.PgError{Code: "23505", ConstraintName: "kyc_paired_reviews_pkey"})},
-		"kyc_pair_request": {pairRow("PENDING", "ops-2", 3, false), there, sqlError("EndKycPair", &pgconn.PgError{Code: "23505", ConstraintName: "kyc_pair_request"})}} {
+		"kyc_pair_request": {pairRow("PENDING", "ops-2", 3, false), there, still, sqlError("EndKycPair", &pgconn.PgError{Code: "23505", ConstraintName: "kyc_pair_request"})}} {
 		if in = ask; rule == "kyc_pair_request" {
 			in = agree
 		}
@@ -260,7 +259,7 @@ func TestWalletReviewPairs(t *testing.T) {
 	in.Pair = "P1"
 	row := pairRow("PENDING", "ops-2", 3, false)
 	row.values[3] = "RELEASE"
-	steps := append(begin("REJECTED_KYC_VENDOR", true), row, there, ended, move, event)
+	steps := append(begin("REJECTED_KYC_VENDOR", true), row, there, still, ended, move, event)
 	if err := walletRun(t, steps, nil, review); err != nil || got != (kyc.Verdict{Status: "REJECTED_KYC_VENDOR", Revision: 4, At: walletAt, Pair: "P1"}) {
 		t.Error("released", got, err)
 	}

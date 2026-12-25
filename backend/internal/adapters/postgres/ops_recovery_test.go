@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"reflect"
 	"slices"
@@ -39,12 +38,6 @@ func caseOf(at db.WalletRecoveryCaseRow) sqlStep {
 	return rowOf("WalletRecoveryCase", rowValues(at)...)
 }
 
-// holds is what the console finds out about whoever has agreed first.
-func holds(who string, role id.Role, enabled bool, grants ...string) sqlStep {
-	profile, _ := json.Marshal(id.Profile{Organization: "issuer", Principal: who, Role: role, Grants: grants})
-	return rowOf("HoldReviewer", profile, enabled)
-}
-
 func digestOf(t *testing.T, s ops.Operator, intent protectedIntent) string {
 	t.Helper()
 	m, err := opAction(s, preparedCommand{protectedIntent: intent})
@@ -57,10 +50,12 @@ func digestOf(t *testing.T, s ops.Operator, intent protectedIntent) string {
 func seenAll(context.Context, *Facts, string, Comparison) (bool, error) { return true, nil }
 
 func TestOpsRecoveryDecision(t *testing.T) {
-	first, second := func(at *db.WalletRecoveryCaseRow) {}, func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy = "ops-2" }
+	first, second := func(at *db.WalletRecoveryCaseRow) {}, func(at *db.WalletRecoveryCaseRow) {
+		at.ReviewedBy, at.ReviewRequest, at.ReviewApplication, at.ReviewVersion = "ops-2", "R0", at.ApplicationID, at.Version
+	}
 	owner, user, intime, event := rowOf("WalletRecoveryOwner", "U1"), userRow("ACTIVE", 3, 2, true), countOf("EndWalletRecovery", 0), countOf("AddWalletEvent", 1)
 	agreed, decided := countOf("ReviewWalletRecovery", 1), countOf("DecideWalletRecovery", 1)
-	there := holds("ops-2", id.Operator, true, id.WalletCompliance)
+	there, still, left := countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", false), rowOf("ReviewerLapsed", true)
 	calm := []sqlStep{rowOf("MoveWalletUser", int64(4)), countOf("EndWalletIdentity", 1), countOf("AddWalletCooldown", 1), event}
 	both := func(changes ...func(*db.WalletRecoveryCaseRow)) func(*db.WalletRecoveryCaseRow) {
 		return func(at *db.WalletRecoveryCaseRow) {
@@ -78,30 +73,30 @@ func TestOpsRecoveryDecision(t *testing.T) {
 		code        string
 	}{
 		"first":                    {"AGREE", first, seenAll, []sqlStep{intime, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
-		"second":                   {"AGREE", second, seenAll, slices.Concat([]sqlStep{intime, there, decided, countOf("RetireWalletFactor", 1)}, calm), "APPROVED", "APPLIED", ""},
-		"second about a password":  {"AGREE", both(forgotFund, second), func(context.Context, *Facts, string, Comparison) (bool, error) { return false, nil }, slices.Concat([]sqlStep{intime, there, decided}, calm), "APPROVED", "APPLIED", ""},
+		"second":                   {"AGREE", second, seenAll, slices.Concat([]sqlStep{intime, there, still, decided, countOf("RetireWalletFactor", 1)}, calm), "APPROVED", "APPLIED", ""},
+		"second about a password":  {"AGREE", both(forgotFund, second), func(context.Context, *Facts, string, Comparison) (bool, error) { return false, nil }, slices.Concat([]sqlStep{intime, there, still, decided}, calm), "APPROVED", "APPLIED", ""},
 		"refused":                  {"REFUSE", first, nil, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
 		"refused by the first one": {"REFUSE", func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy = "ops-1" }, nil, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
 		"refused for somebody else": {"REFUSE", func(at *db.WalletRecoveryCaseRow) {
 			at.UserStatus, at.Current, at.State, at.ApplicationID = "DISABLED", false, "QUARANTINED", ""
 		}, nil, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
-		"too late":                      {"AGREE", second, seenAll, []sqlStep{countOf("EndWalletRecovery", 1), event}, "EXPIRED", kyc.SecondExpired, ""},
-		"too late to refuse":            {"REFUSE", second, seenAll, []sqlStep{countOf("EndWalletRecovery", 1), event}, "EXPIRED", kyc.SecondExpired, ""},
-		"decided":                       {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.Status, at.Progress = "REJECTED", "REJECTED" }, seenAll, nil, "", "", kyc.Conflict},
-		"disabled":                      {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.UserStatus = "DISABLED" }, seenAll, []sqlStep{intime}, "", "", kyc.Conflict},
-		"changed since":                 {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.Current = false }, seenAll, []sqlStep{intime}, "", "", kyc.Conflict},
-		"twice by one":                  {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy = "ops-1" }, seenAll, []sqlStep{intime}, "", "", kyc.SamePerson},
-		"not scanned":                   {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.State = "QUARANTINED" }, seenAll, []sqlStep{intime}, "", "", ops.RecoveryUnchecked},
-		"not scanned, second":           {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.State = "REJECTED" }), seenAll, []sqlStep{intime, there}, "", "", ops.RecoveryUnchecked},
-		"the first one has left":        {"AGREE", second, seenAll, []sqlStep{intime, holds("ops-2", id.Operator, false, id.WalletCompliance)}, "", "", kyc.Lapsed},
-		"the first one is unknown":      {"AGREE", second, seenAll, []sqlStep{intime, sqlError("HoldReviewer", pgx.ErrNoRows)}, "", "", kyc.Lapsed},
-		"the first one does other work": {"AGREE", second, seenAll, []sqlStep{intime, holds("ops-2", id.Operator, true)}, "", "", kyc.Lapsed},
-		"the first one only reads":      {"AGREE", both(forgotFund, second), seenAll, []sqlStep{intime, holds("ops-2", id.OpsReader, true, id.WalletCustomers)}, "", "", kyc.Lapsed},
-		"refused after that":            {"REFUSE", second, nil, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
-		"nothing to compare":            {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.ApplicationID = "" }, seenAll, []sqlStep{intime}, "", "", ops.RecoveryUnmatched},
-		"nobody can look":               {"AGREE", first, nil, []sqlStep{intime}, "", "", kyc.NotOpen},
-		"nobody can look, a password":   {"AGREE", forgotFund, nil, []sqlStep{intime}, "", "", kyc.NotOpen},
-		"has not looked":                {"AGREE", second, func(context.Context, *Facts, string, Comparison) (bool, error) { return false, nil }, []sqlStep{intime, there}, "", "", ops.RecoveryUnseen},
+		"too late":                     {"AGREE", second, seenAll, []sqlStep{countOf("EndWalletRecovery", 1), event}, "EXPIRED", kyc.SecondExpired, ""},
+		"too late to refuse":           {"REFUSE", second, seenAll, []sqlStep{countOf("EndWalletRecovery", 1), event}, "EXPIRED", kyc.SecondExpired, ""},
+		"decided":                      {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.Status, at.Progress = "REJECTED", "REJECTED" }, seenAll, nil, "", "", kyc.Conflict},
+		"disabled":                     {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.UserStatus = "DISABLED" }, seenAll, []sqlStep{intime}, "", "", kyc.Conflict},
+		"changed since":                {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.Current = false }, seenAll, []sqlStep{intime}, "", "", kyc.Conflict},
+		"twice by one":                 {"AGREE", both(forgotFund, func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy = "ops-1" }), seenAll, []sqlStep{intime, there, still}, "", "", kyc.SamePerson},
+		"not scanned":                  {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.State = "QUARANTINED" }, seenAll, []sqlStep{intime}, "", "", ops.RecoveryUnchecked},
+		"not scanned, second":          {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.State = "REJECTED" }), seenAll, []sqlStep{intime, there, still}, "", "", ops.RecoveryUnchecked},
+		"the first one has left":       {"AGREE", second, seenAll, []sqlStep{intime, there, left, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
+		"another application":          {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.ReviewApplication = "A0" }), seenAll, []sqlStep{intime, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
+		"another version":              {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.ReviewVersion = 1 }), seenAll, []sqlStep{intime, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
+		"another version by the first": {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy, at.ReviewVersion = "ops-1", 1 }), seenAll, []sqlStep{intime, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
+		"refused after that":           {"REFUSE", second, nil, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
+		"nothing to compare":           {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.ApplicationID = "" }, seenAll, []sqlStep{intime}, "", "", ops.RecoveryUnmatched},
+		"nobody can look":              {"AGREE", first, nil, []sqlStep{intime}, "", "", kyc.NotOpen},
+		"nobody can look, a password":  {"AGREE", forgotFund, nil, []sqlStep{intime}, "", "", kyc.NotOpen},
+		"has not looked":               {"AGREE", second, func(context.Context, *Facts, string, Comparison) (bool, error) { return false, nil }, []sqlStep{intime, there, still}, "", "", ops.RecoveryUnseen},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, desk := reviewerOf("operator", id.WalletCompliance), reviewDesk{seen: c.seen}
@@ -152,9 +147,9 @@ func TestOpsRecoveryDecision(t *testing.T) {
 	}
 	deskFail(t, []sqlStep{opClaim(), rowOf("WalletRecoveryOwner", "")}, write, "NOT_FOUND")
 	// The week ends while the second one agrees.
-	deskFail(t, []sqlStep{opClaim(), owner, user, caseOf(lostSeed(second)), intime, there, sqlError("DecideWalletRecovery", &pgconn.PgError{Code: "23514", ConstraintName: "wallet_recovery_in_time"})}, write, kyc.Conflict)
+	deskFail(t, []sqlStep{opClaim(), owner, user, caseOf(lostSeed(second)), intime, there, still, sqlError("DecideWalletRecovery", &pgconn.PgError{Code: "23514", ConstraintName: "wallet_recovery_in_time"})}, write, kyc.Conflict)
 	other := &pgconn.PgError{Code: "23514", ConstraintName: "wallet_recovery_two_people"}
-	runSQL(t, []sqlStep{opClaim(), owner, user, caseOf(lostSeed(second)), intime, there, sqlError("DecideWalletRecovery", other)}, write, other)
+	runSQL(t, []sqlStep{opClaim(), owner, user, caseOf(lostSeed(second)), intime, there, still, sqlError("DecideWalletRecovery", other)}, write, other)
 	in.Reason = " "
 	deskFail(t, nil, write, "INVALID_CONFIG")
 	s = reviewerOf("ops-reader", id.WalletCustomers)
@@ -237,12 +232,20 @@ func TestOpsRecoveryCase(t *testing.T) {
 	if got.Status != "EXPIRED" || len(got.Actions) != 0 {
 		t.Errorf("%+v", got)
 	}
-	agreed := caseOf(lostSeed(func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy, at.ReviewedUs = "ops-2", orderUS }))
-	deskPath(t, []sqlStep{agreed, papers, holds("ops-2", id.Operator, false)}, read)
-	if got.Blocked != kyc.Lapsed || !slices.Equal(got.Actions, []string{"REFUSE"}) {
+	agreed := caseOf(lostSeed(func(at *db.WalletRecoveryCaseRow) {
+		at.ReviewedBy, at.ReviewedUs, at.ReviewApplication, at.ReviewVersion = "ops-2", orderUS, "A1", 2
+	}))
+	deskPath(t, []sqlStep{agreed, papers, countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", true)}, read)
+	runSQL(t, []sqlStep{agreed, papers, countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", true)}, read, nil)
+	if !got.AgreementLapsed || got.AgreedBy != "" || got.AgreedAt != nil || got.Blocked != "" {
 		t.Errorf("%+v", got)
 	}
-	runSQL(t, []sqlStep{agreed, papers, rowOf("HoldReviewer", []byte("{}"), true)}, read, id.ErrInvalid)
+	stays := []sqlStep{agreed, papers, countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", false)}
+	deskPath(t, stays, read)
+	runSQL(t, stays, read, nil)
+	if got.AgreementLapsed || got.AgreedBy != "ops-2" || got.AgreedAt == nil || got.Blocked != "" {
+		t.Errorf("%+v", got)
+	}
 	desk.seen = func(context.Context, *Facts, string, Comparison) (bool, error) { return false, io.EOF }
 	runSQL(t, path, read, io.EOF)
 	deskFail(t, []sqlStep{sqlError("WalletRecoveryCase", pgx.ErrNoRows)}, read, "NOT_FOUND")

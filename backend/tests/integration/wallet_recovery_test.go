@@ -236,7 +236,7 @@ func TestWalletRecoveryConsole(t *testing.T) {
 // person and none of it.
 func TestWalletRecoveryGuards(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
-	open, _ := d.reviewers(t, allSeen)
+	open, second := d.reviewers(t, allSeen)
 	console := func(seen postgres.Viewing) *staff {
 		s := *open
 		s.store = d.console(t)
@@ -348,8 +348,21 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	replaces("u20", "u20b", "u20b")
 	renews("u20", 2, "u20b")
 	compares("u20", "1", "ACTIVE", "u20doc")
+	// Whoever agrees has compared with this version, and not with the one after it.
+	open.says(t, verdict("r20", "AGREE", "seen"), "")
+	if at := second.recovery(t, "r20"); at.AgreedBy != "compliance-a" || at.AgreementLapsed {
+		t.Errorf("%+v", at)
+	}
 	d.run(t, kycPath("app20", 2, "APPROVED_INTERNAL")...)
+	if at := second.recovery(t, "r20"); at.AgreedBy != "" || !at.AgreementLapsed || at.Blocked != "" {
+		t.Errorf("%+v", at)
+	}
 	compares("u20", "2", "APPROVED_INTERNAL", "u20b")
+	if got := open.says(t, verdict("r20", "AGREE", "seen again"), ""); got.Status != kyc.SecondWaits {
+		t.Errorf("%s %+v", got.Status, got.Audit)
+	}
+	expect(t, d.b, "(SELECT (reviewed_by,review_application,review_version,review_reason)=('compliance-a','app20',2,'seen again') FROM wallet_recoveries WHERE recovery_id='r20')"+
+		" AND (SELECT (reviewed_by,review_application,review_version,review_reason)=('compliance-a','app20',1,'seen') FROM wallet_recovery_lapses WHERE recovery_id='r20')")
 	// The provider refuses the new one, so the one before counts again.
 	const waits, refused = "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"
 	d.run(t, kycPath("app20", 2, waits)[1], kycMove("app20", 2, "KYC_VENDOR", waits, refused))
@@ -376,8 +389,14 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	}
 }
 
-// A forgotten fund password has nothing to do with documents. It still takes two people.
-// An agreement lasts as long as whoever gave it decides about customers.
+// changed is what an administrator does to one of the staff. Whoever stays keeps his session.
+func changed(who, set string) string {
+	return "UPDATE access_users SET revision=revision+1," + set + " WHERE principal='" + who + "';INSERT INTO access_revisions(entity_id,principal,revision,profile,enabled,actor) SELECT entity_id,principal,revision,profile,enabled,'lead' FROM access_users WHERE principal='" + who +
+		"';UPDATE access_sessions s SET revision=u.revision FROM access_users u WHERE u.principal=s.principal AND u.principal='" + who + "'"
+}
+
+// An agreement lasts as long as whoever gave it decides about customers, and does not
+// come back with a new grant.
 func TestWalletReviewerLeaves(t *testing.T) {
 	d := openDesk(t, "elsewhere")
 	for _, s := range []*staff{d.one, d.two} {
@@ -386,32 +405,56 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	three := d.staff(t, d.one.store, "compliance-c", id.Operator, id.WalletCompliance)
 	d.one.decides(t, d.one.decision(t, kyc.Approve, d.app), "")
 	d.opened(t)
-	const leaves, returns = "UPDATE access_users SET enabled=false WHERE principal='compliance-a'", "UPDATE access_users SET enabled=true WHERE principal='compliance-a'"
+	const nothing = "(SELECT status='PENDING_REVIEW' AND decided_by IS NULL FROM wallet_recoveries) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns)"
+	leaves, returns := changed("compliance-a", "enabled=false"), changed("compliance-a", "enabled=true")
+	alone := func(s *staff, by string) {
+		t.Helper()
+		if at := s.recovery(t, "f9"); at.AgreementLapsed != (by == "") || at.AgreedBy != by || (at.AgreedAt == nil) != (by == "") || at.Blocked != "" || !slices.Equal(at.Actions, []string{"AGREE", "REFUSE"}) {
+			t.Errorf("%+v", at)
+		}
+	}
+	first := func(s *staff) {
+		t.Helper()
+		if got := s.says(t, verdict("f9", "AGREE", "heard it too"), ""); got.Status != kyc.SecondWaits {
+			t.Errorf("%s %+v", got.Status, got.Audit)
+		}
+		expect(t, d.b, nothing+" AND (SELECT reviewed_by=$1 FROM wallet_recoveries)", s.user.Principal)
+	}
 
 	d.run(t, strings.ReplaceAll(walletAuthUser, "UID", "u9"))
 	d.forgets(t, "f9", "u9")
-	d.one.says(t, verdict("f9", "AGREE", "called back"), "")
+	before := verdict("f9", "AGREE", "called back")
+	was := d.one.says(t, before, "")
+	alone(d.two, "compliance-a")
 	d.run(t, leaves)
-	if at := d.two.recovery(t, "f9"); at.Blocked != kyc.Lapsed || !slices.Equal(at.Actions, []string{"REFUSE"}) || at.AgreedBy != "compliance-a" {
-		t.Errorf("%+v", at)
+	alone(d.two, "")
+	d.run(t, returns)
+	alone(d.two, "")
+	first(d.two)
+	alone(d.one, "compliance-b")
+	// The number of the first one still says what it said.
+	if again := d.one.says(t, before, ""); !reflect.DeepEqual(again, was) {
+		t.Errorf("%+v", again)
 	}
-	d.two.says(t, verdict("f9", "AGREE", "heard it too"), kyc.Lapsed)
-	// The same person with other work.
-	d.run(t, returns+";UPDATE access_users SET profile=jsonb_set(profile,'{Grants}','[\"WALLET_CUSTOMER_READ\"]') WHERE principal='compliance-a'")
-	d.two.says(t, verdict("f9", "AGREE", "heard it too"), kyc.Lapsed)
-	d.run(t, "UPDATE access_users SET profile=jsonb_set(profile,'{Grants}','[\"WALLET_COMPLIANCE\"]') WHERE principal='compliance-a'")
-	expect(t, d.b, "(SELECT status='PENDING_REVIEW' AND decided_by IS NULL FROM wallet_recoveries) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns)")
+	before.Reason = "other words"
+	d.one.says(t, before, "OPERATION_MISMATCH")
+	expect(t, d.b, "(SELECT (reviewed_by,review_reason,review_request)=('compliance-a','called back',$1) AND review_application IS NULL AND lapsed_at>reviewed_at FROM wallet_recovery_lapses)", before.OperationID)
+	// Another agreement that nobody has carried out, of somebody with other work for a while.
+	d.run(t, changed("compliance-b", `profile=jsonb_set(profile,'{Grants}','["WALLET_CUSTOMER_READ"]')`), changed("compliance-b", `profile=jsonb_set(profile,'{Grants}','["WALLET_COMPLIANCE"]')`))
+	first(three)
+	// One more grant takes nothing away.
+	d.run(t, changed("compliance-c", `profile=jsonb_set(profile,'{Grants}','["WALLET_COMPLIANCE","WALLET_CUSTOMER_READ"]')`))
+	alone(d.one, "compliance-c")
 
 	// He leaves while the second one agrees.
-	err := d.overtakes(t, leaves, "SELECT 1", func() error {
-		_, err := d.two.send(t, ops.Request{Command: verdict("f9", "AGREE", "heard it too")})
+	requireOK(t, d.overtakes(t, changed("compliance-c", "enabled=false"), "SELECT 1", func() error {
+		_, err := d.one.send(t, ops.Request{Command: verdict("f9", "AGREE", "heard it too")})
 		return err
-	})
-	if consoleCode(err) != kyc.Lapsed {
-		t.Fatal(err)
-	}
-	d.run(t, returns)
+	}))
+	expect(t, d.b, nothing+" AND (SELECT reviewed_by='compliance-a' FROM wallet_recoveries) AND (SELECT count(*)=3 FROM wallet_recovery_lapses)")
 	d.two.says(t, verdict("f9", "AGREE", "heard it too"), "")
+	expect(t, d.b, "(SELECT (status,reviewed_by,decided_by)=('APPROVED','compliance-a','compliance-b') FROM wallet_recoveries)")
+	d.run(t, changed("compliance-c", "enabled=true"))
 
 	// The same for an account that is to be used again.
 	d.one.decides(t, d.one.decision(t, kyc.Suspend, d.app), "")
@@ -419,6 +462,8 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	d.one.decides(t, ask, "")
 	d.run(t, leaves)
 	d.two.decides(t, agreed(ask, "op-left", "AGREE"), kyc.Lapsed)
+	d.run(t, returns)
+	d.two.decides(t, agreed(ask, "op-back", "AGREE"), kyc.Lapsed)
 	expect(t, d.b, "(SELECT status='SUSPENDED' FROM wallet_accounts) AND (SELECT status='PENDING' FROM kyc_paired_reviews)")
 	d.two.decides(t, agreed(ask, "op-ends", "REFUSE"), "")
 	ask = d.two.decision(t, kyc.Resume, d.app)
@@ -426,8 +471,15 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	if got := three.decides(t, agreed(ask, "op-both", "AGREE"), ""); got.Audit.NewValue != "ACTIVE" {
 		t.Errorf("%+v", got.Audit)
 	}
+	// Nobody knows since when this one was asked for.
+	d.one.decides(t, d.one.decision(t, kyc.Suspend, d.app), "")
+	d.run(t, strings.Replace(kycPair(d.app, 1, "RESUME"), "'ops-2'", "'compliance-a'", 1))
+	ask = d.one.decision(t, kyc.Resume, d.app)
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT review_id FROM kyc_paired_reviews WHERE status='PENDING'").Scan(&ask.OperationID))
+	d.two.decides(t, agreed(ask, "op-none", "AGREE"), kyc.Lapsed)
 }
 
+// A forgotten fund password has nothing to do with documents. It still takes two people.
 func TestWalletRecoveryFund(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
 	for _, uid := range []string{"u1", "u2"} {

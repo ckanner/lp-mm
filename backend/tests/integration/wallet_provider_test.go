@@ -79,6 +79,7 @@ func (r *reviews) asked(t *testing.T, action kyc.Action, app string, version int
 	}
 	first := r.order(t, action, app, version)
 	first.By, o.Pair = "ops-2", first.RequestID
+	r.d.past(t, "INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES('issuer','ops-2','"+first.RequestID+"',1,'WALLET_REVIEW',repeat('0',64))")
 	got, err := r.store.ReviewApplication(t.Context(), first)
 	if err == nil && (got.Outcome != kyc.SecondWaits || got.Pair != first.RequestID || got.Revision != first.Revision) {
 		t.Fatal("one person was enough", got)

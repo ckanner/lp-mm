@@ -8875,6 +8875,9 @@
           "agreedReason": {
             "type": "string"
           },
+          "agreementLapsed": {
+            "type": "boolean"
+          },
           "applicationId": {
             "type": "string"
           },
@@ -9015,6 +9018,7 @@
           "agreedBy",
           "agreedAt",
           "agreedReason",
+          "agreementLapsed",
           "decidedBy",
           "decidedAt",
           "reason",

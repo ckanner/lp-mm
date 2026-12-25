@@ -74,7 +74,8 @@ type WalletRecoveryItem struct {
 
 // WalletRecovery is a request for the people who decide about it. The reason of
 // the first one appears with the decision. Enrolled are the documents that the one
-// of the request is compared with, from the version that is named here.
+// of the request is compared with, from the version that is named here. An agreement
+// lapses with another version, and when whoever gave it may not review any more.
 type WalletRecovery struct {
 	AsOf              string        `json:"asOf"`
 	RecoveryID        string        `json:"recoveryId"`
@@ -93,6 +94,7 @@ type WalletRecovery struct {
 	AgreedBy          string        `json:"agreedBy"`
 	AgreedAt          *string       `json:"agreedAt"`
 	AgreedReason      string        `json:"agreedReason"`
+	AgreementLapsed   bool          `json:"agreementLapsed"`
 	DecidedBy         string        `json:"decidedBy"`
 	DecidedAt         *string       `json:"decidedAt"`
 	Reason            string        `json:"reason"`

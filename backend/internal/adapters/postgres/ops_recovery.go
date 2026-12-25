@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -106,11 +105,30 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if at.Progress != underReview {
 		return out, nil
 	}
+	if out.AgreementLapsed, err = f.lapse(ctx, s.Entity, &at); err != nil {
+		return nil, err
+	}
+	out.AgreedBy, out.AgreedAt = at.ReviewedBy, opOptionalTime(at.ReviewedUs)
 	out.Actions = []string{ops.Agree, ops.Refuse}
 	if out.Blocked, err = d.blocked(ctx, f, s, id, at); out.Blocked != "" {
 		out.Actions = out.Actions[1:]
 	}
 	return out, err
+}
+
+// lapse forgets an agreement that says nothing any more, and tells whether there was
+// one. The next one to agree is then the first again.
+func (f *Facts) lapse(ctx context.Context, entity string, at *db.WalletRecoveryCaseRow) (bool, error) {
+	if at.ReviewedBy == "" {
+		return false, nil
+	}
+	if at.Kind != walletauth.LostTotp || at.ReviewApplication == at.ApplicationID && at.ReviewVersion == at.Version {
+		if holds, err := f.reviews(ctx, entity, at.ReviewedBy, at.ReviewRequest); err != nil || holds {
+			return false, err
+		}
+	}
+	at.ReviewedBy, at.ReviewedUs = "", 0
+	return true, nil
 }
 
 // blocked says why this person cannot agree. It is asked for the page, and again
@@ -122,11 +140,6 @@ func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id st
 		return kyc.Conflict, nil
 	case at.ReviewedBy == s.Actor:
 		return kyc.SamePerson, nil
-	}
-	if at.ReviewedBy != "" {
-		if there, err := f.reviews(ctx, s.Entity, at.ReviewedBy); err != nil || !there {
-			return kyc.Lapsed, err
-		}
 	}
 	switch {
 	case lost && at.State != kyc.Passed:
@@ -145,18 +158,15 @@ func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id st
 	return ops.RecoveryUnseen, nil
 }
 
-// reviews says whether somebody still works here and decides about customers. An
-// agreement does not outlast that.
-func (f *Facts) reviews(ctx context.Context, entity, principal string) (bool, error) {
-	row, err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal})
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !row.Enabled {
-		return false, nil
-	}
-	if err != nil {
+// reviews says whether somebody still works here and decides about customers, as
+// at every moment since this request. An agreement does not outlast that, and does
+// not come back with a new grant.
+func (f *Facts) reviews(ctx context.Context, entity, principal, request string) (bool, error) {
+	if err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal}); err != nil {
 		return false, err
 	}
-	p, err := decodeGrants(row.Profile, entity, principal)
-	return slices.Contains(p.Grants, identity.WalletCompliance), err // Which only an operator can have.
+	lapsed, err := f.q.ReviewerLapsed(ctx, db.ReviewerLapsedParams{Entity: entity, Request: request, Principal: principal, GrantName: identity.WalletCompliance})
+	return !lapsed, err
 }
 
 // decideRecovery records the decision, its receipt and what becomes of the account together.
@@ -177,7 +187,7 @@ func (f *Facts) decideRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 			if r.Status == kyc.SecondExpired { // Of what came too late only the number is kept.
 				return nil
 			}
-			same, err := f.q.SameRecoveryReason(ctx, db.SameRecoveryReasonParams{First: r.Status == kyc.SecondWaits, Reason: c.Reason, Entity: s.Entity, RecoveryID: c.RecoveryID})
+			same, err := f.q.SameRecoveryReason(ctx, db.SameRecoveryReasonParams{Request: c.OperationID, Reason: c.Reason, Entity: s.Entity, RecoveryID: c.RecoveryID})
 			if err == nil && !same {
 				err = opError("OPERATION_MISMATCH")
 			}
@@ -218,6 +228,9 @@ func (f *Facts) settleRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 		}
 		return decided.Status, "", err
 	}
+	if _, err = f.lapse(ctx, s.Entity, &at); err != nil {
+		return "", "", err
+	}
 	if code, err := d.blocked(ctx, f, s, c.RecoveryID, at); err != nil || code != "" {
 		if err == nil {
 			err = opError(code)
@@ -225,7 +238,11 @@ func (f *Facts) settleRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 		return "", "", err
 	}
 	if at.ReviewedBy == "" {
-		if err = f.q.ReviewWalletRecovery(ctx, db.ReviewWalletRecoveryParams{EntityID: s.Entity, RecoveryID: c.RecoveryID, Reviewer: by, Reason: c.Reason}); err == nil {
+		first := db.ReviewWalletRecoveryParams{EntityID: s.Entity, RecoveryID: c.RecoveryID, Reviewer: by, Reason: c.Reason, Request: pgtype.Text{String: c.OperationID, Valid: true}}
+		if at.Kind == walletauth.LostTotp { // What the second one has to compare as well.
+			first.ApplicationID, first.Version = at.ApplicationID, at.Version
+		}
+		if err = f.q.ReviewWalletRecovery(ctx, first); err == nil {
 			err = remember(ctx, f, s.Entity, who, uid, recoveryReview, "")
 		}
 		return underReview, kyc.SecondWaits, err

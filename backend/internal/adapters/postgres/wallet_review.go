@@ -192,7 +192,7 @@ func (d kycDesk) pair(ctx context.Context, f *Facts, at application, in kyc.Orde
 			return out, refuse(kyc.SamePerson), nil
 		default:
 			// Whoever refuses this review can ask for another one.
-			if there, err := f.reviews(ctx, d.entity, row.ProposedBy); err != nil || !there {
+			if there, err := f.reviews(ctx, d.entity, row.ProposedBy, row.ReviewID); err != nil || !there {
 				return out, refuse(kyc.Lapsed), err
 			}
 			err = end("APPROVED", in.By, in.RequestID, "")

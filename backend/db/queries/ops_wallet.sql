@@ -83,7 +83,8 @@ SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, 
     CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + sqlc.arg(life_us)::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
     WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
     (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us, ((extract(epoch FROM r.created_at) * 1000000)::bigint + sqlc.arg(life_us)::bigint)::bigint AS due_us,
-    coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
+    coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, coalesce(r.review_request, '')::text AS review_request,
+    coalesce(r.review_application, '')::text AS review_application, coalesce(r.review_version, 0)::bigint AS review_version, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
     coalesce(r.decided_by, '')::text AS decided_by, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us, r.reason,
     coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,
     CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE coalesce(a.scan_status, '') END::text AS state, coalesce(extract(epoch FROM a.created_at) * 1000000, 0)::bigint AS uploaded_us,
@@ -103,6 +104,8 @@ FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid)
 WHERE r.entity_id = sqlc.arg(entity) AND r.recovery_id = sqlc.arg(recovery_id);
 
 -- name: SameRecoveryReason :one
--- Whether the first or the last person has said exactly this. It never leaves the database.
-SELECT (CASE WHEN sqlc.arg(first)::boolean THEN review_reason ELSE reason END = sqlc.arg(reason)::text)::boolean AS same
-FROM wallet_recoveries WHERE entity_id = sqlc.arg(entity) AND recovery_id = sqlc.arg(recovery_id);
+-- Whether exactly this was said with this number, by whoever has decided or by one
+-- who has agreed first. It never leaves the database.
+SELECT (coalesce(l.review_reason, CASE WHEN r.review_request = sqlc.arg(request)::text THEN r.review_reason ELSE r.reason END) = sqlc.arg(reason)::text)::boolean AS same
+FROM wallet_recoveries r LEFT JOIN wallet_recovery_lapses l ON l.entity_id = r.entity_id AND l.review_request = sqlc.arg(request)::text
+WHERE r.entity_id = sqlc.arg(entity) AND r.recovery_id = sqlc.arg(recovery_id);

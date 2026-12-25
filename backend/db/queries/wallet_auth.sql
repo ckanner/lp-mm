@@ -307,7 +307,10 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'PEND
 SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id)), '')::text AS uid;
 
 -- name: ReviewWalletRecovery :exec
-UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason) WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
+-- An earlier agreement that does not hold any more leaves its own record.
+UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason), review_request = sqlc.arg(request),
+    review_application = nullif(sqlc.arg(application_id)::text, ''), review_version = nullif(sqlc.arg(version)::bigint, 0)
+WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
 
 -- name: DecideWalletRecovery :exec
 UPDATE wallet_recoveries SET status = sqlc.arg(status), decided_by = sqlc.arg(reviewer), decided_at = clock_timestamp(), reason = sqlc.arg(reason)
